@@ -4604,6 +4604,84 @@ test('PerformanceLogTracker tracks rolling main-thread work ms and clears cleanl
   assert.equal(tracker.getAvgWorkMs(), 4.0);
 });
 
+test('PerformanceLogTracker & PerformanceProfiler capture full per-alert CPU/GPU diagnostics lazily and upgrade on worse spikes', () => {
+  const tracker = new PerformanceLogTracker();
+  let builderCalls = 0;
+  const builder = (
+    severity: 'warn' | 'critical',
+    fps: number,
+    effectiveMs: number,
+    cause: string,
+    mitigation: string
+  ) => {
+    builderCalls++;
+    return {
+      hotspotSummary: `CPU: Spike ${effectiveMs.toFixed(1)}ms (${severity})`,
+      diagnosticReport: `REPORT[${severity}|${fps}|${effectiveMs.toFixed(1)}|${cause}|${mitigation}]`,
+    };
+  };
+
+  // Healthy 60 FPS frames must NEVER invoke buildAlertDiagnostics (zero overhead)
+  for (let i = 0; i < 30; i++) {
+    tracker.recordFrame(6.0, 16.5, false, 'Capytorio Frontier', 1000 + i * 16, 'Monitor', builder);
+  }
+  assert.equal(builderCalls, 0, 'Healthy frames must never build alert diagnostics');
+
+  // First frame drop alert captures diagnostic report
+  tracker.recordFrame(22.0, 26.0, false, 'Capytorio Frontier', 5000, 'LOD->T1', builder);
+  assert.equal(builderCalls, 1);
+  let snap = tracker.getSnapshot(5000);
+  assert.equal(snap.entries.length, 1);
+  assert.ok(snap.entries[0].hotspotSummary?.includes('26.0ms'));
+  assert.ok(snap.entries[0].diagnosticReport?.includes('26.0'));
+
+  // Grouped repeat with milder spike does NOT overwrite the worse diagnostic report
+  tracker.recordFrame(20.0, 22.0, false, 'Capytorio Frontier', 6000, 'LOD->T1', builder);
+  assert.equal(builderCalls, 1, 'Milder repeat must preserve existing worse diagnostic');
+
+  // Grouped repeat with a WORSE spike upgrades the stored diagnostic report
+  tracker.recordFrame(38.0, 44.0, false, 'Capytorio Frontier', 7000, 'LOD->T1', builder);
+  assert.equal(builderCalls, 2, 'Worse spike must upgrade diagnostic report');
+  snap = tracker.getSnapshot(7000);
+  assert.equal(snap.entries.length, 1);
+  assert.ok(snap.entries[0].hotspotSummary?.includes('44.0ms'));
+  assert.ok(snap.entries[0].diagnosticReport?.includes('44.0'));
+
+  // PerformanceProfiler spike-frame culprit & breakdown lines identify CPU vs GPU hotspots cleanly
+  const profiler = new PerformanceProfiler(1000);
+  profiler.setEnabled(true);
+  const origNow = performance.now.bind(performance);
+  let fakeNow = 9000;
+  performance.now = () => fakeNow;
+  try {
+    profiler.beginFrame();
+    profiler.startPhase('district_gameplay');
+    profSubStart('capy_render_sync');
+    fakeNow += 14.5;
+    profSubEnd('capy_render_sync');
+    profiler.endPhase('district_gameplay');
+    profiler.startPhase('gpu_render_submit');
+    fakeNow += 2.0;
+    profiler.endPhase('gpu_render_submit');
+    profiler.endFrame();
+
+    const cpuCulprit = profiler.getSpikeCulpritSummary(28.0, 17.0, 120, 45000);
+    assert.ok(cpuCulprit.startsWith('CPU:'), `Expected CPU culprit, got: ${cpuCulprit}`);
+    const breakdown = profiler.formatSpikeFrameBreakdownLines(28.0, 17.0).join('\n');
+    assert.ok(breakdown.includes('Active District Logic'), 'Breakdown must list top CPU phase');
+    assert.ok(breakdown.includes('14.50ms'), 'Breakdown must include nested Capytorio render sync ms');
+
+    // GPU-wait dominant frame (low JS CPU work, high wall time) flags GPU culprit
+    const gpuCulprit = profiler.getSpikeCulpritSummary(36.0, 6.0, 340, 210000);
+    assert.ok(gpuCulprit.startsWith('GPU:'), `Expected GPU culprit, got: ${gpuCulprit}`);
+    assert.ok(gpuCulprit.includes('340 draws'), 'GPU culprit must include draw calls');
+  } finally {
+    performance.now = origNow;
+    profiler.setEnabled(false);
+    profiler.dispose();
+  }
+});
+
 test('PerformanceProfiler formats depth-3 world-sim sub-phases and points hotspot at deepest leaf', () => {
   const profiler = new PerformanceProfiler(1000);
   profiler.setEnabled(true);

@@ -660,6 +660,7 @@ export const CapyGameView: React.FC = () => {
   const [isDebugReportOpen, setIsDebugReportOpen] = useState<boolean>(
     () => initialWindowState?.isDebugReportOpen ?? false
   );
+  const [debugReportTitle, setDebugReportTitle] = useState<string>('');
   const [debugReportText, setDebugReportText] = useState<string>('');
   const [selectedSnippet, setSelectedSnippet] = useState<string>('');
   const [isReportCopied, setIsReportCopied] = useState<boolean>(false);
@@ -5431,7 +5432,33 @@ export const CapyGameView: React.FC = () => {
     const report = managerRef.current
       ? managerRef.current.generatePerformanceDebugReport()
       : 'CapyGame: Engine not initialized';
+    setDebugReportTitle('');
     setDebugReportText(report);
+    setSelectedSnippet('');
+    setIsDebugReportOpen(true);
+    setIsReportCopied(false);
+  };
+
+  const handleOpenIncidentReport = (entry: PerformanceLogSnapshot['entries'][number]) => {
+    AudioService.playUiClick('tap');
+    const timeLabel =
+      entry.lastElapsedLabel && entry.lastElapsedLabel !== entry.elapsedLabel
+        ? `T+${entry.elapsedLabel}-${entry.lastElapsedLabel}`
+        : `T+${entry.elapsedLabel}`;
+    const fpsLabel =
+      entry.minFps !== undefined && entry.maxFps !== undefined && entry.minFps !== entry.maxFps
+        ? `${entry.minFps}-${entry.maxFps} FPS`
+        : `${entry.fps} FPS`;
+    setDebugReportTitle(`ALERT DIAGNOSTIC · ${timeLabel} · ${fpsLabel}`);
+    const fallback = [
+      '=== CAPYGAME FRAME DROP ALERT DIAGNOSTIC ===',
+      `Time: ${timeLabel} | ${fpsLabel} (Spike ${entry.maxFrameMs ?? entry.frameMs}ms) | ${entry.severity.toUpperCase()}`,
+      `Stage: ${entry.stageLabel}`,
+      `Trigger: ${entry.cause} -> ${entry.mitigation}`,
+      ...(entry.hotspotSummary ? [`Primary Culprit: ${entry.hotspotSummary}`] : []),
+      '=== END OF ALERT DIAGNOSTIC ===',
+    ].join('\n');
+    setDebugReportText(entry.diagnosticReport || fallback);
     setSelectedSnippet('');
     setIsDebugReportOpen(true);
     setIsReportCopied(false);
@@ -7313,6 +7340,7 @@ export const CapyGameView: React.FC = () => {
               }
             }}
             onOpenDebugReport={handleOpenDebugReport}
+            onOpenIncidentReport={handleOpenIncidentReport}
             onClearLog={() => {
               managerRef.current?.clearPerformanceLog();
               if (managerRef.current) {
@@ -7328,6 +7356,7 @@ export const CapyGameView: React.FC = () => {
       {isDebugReportOpen && (
         <Suspense fallback={null}>
           <LazyCapyDebugReportModal
+            reportTitle={debugReportTitle}
             debugReportText={debugReportText}
             selectedSnippet={selectedSnippet}
             isReportCopied={isReportCopied}

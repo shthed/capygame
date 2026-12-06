@@ -1,6 +1,6 @@
 import React from 'react';
-import { Activity, AlertTriangle, Copy, Trash2, X } from 'lucide-react';
-import type { GpuEngineTelemetry, PerformanceLogSnapshot } from '../types';
+import { Activity, AlertTriangle, ChevronRight, Copy, Trash2, X } from 'lucide-react';
+import type { GpuEngineTelemetry, PerformanceLogEntry, PerformanceLogSnapshot } from '../types';
 
 export interface CapyPerfLogPopoverProps {
   perfLog: PerformanceLogSnapshot;
@@ -8,6 +8,7 @@ export interface CapyPerfLogPopoverProps {
   onClose: () => void;
   onToggleLock60: () => void;
   onOpenDebugReport: () => void;
+  onOpenIncidentReport?: (entry: PerformanceLogEntry) => void;
   onClearLog: () => void;
   onCopyIncident: (text: string) => void;
 }
@@ -18,6 +19,7 @@ export const CapyPerfLogPopover: React.FC<CapyPerfLogPopoverProps> = ({
   onClose,
   onToggleLock60,
   onOpenDebugReport,
+  onOpenIncidentReport,
   onClearLog,
   onCopyIncident,
 }) => (
@@ -179,7 +181,7 @@ export const CapyPerfLogPopover: React.FC<CapyPerfLogPopoverProps> = ({
 
     <div
       data-testid="perf-log-entries"
-      className="max-h-44 overflow-y-auto space-y-1.5 pr-0.5"
+      className="max-h-52 overflow-y-auto space-y-1.5 pr-0.5"
     >
       {perfLog.entries.length === 0 ? (
         <div className="p-2.5 rounded-lg bg-emerald-950/35 border border-emerald-500/25 text-emerald-200 text-[11px] font-mono">
@@ -202,23 +204,35 @@ export const CapyPerfLogPopover: React.FC<CapyPerfLogPopoverProps> = ({
             entry.maxFrameMs ? entry.maxFrameMs.toFixed(1) : entry.frameMs
           }ms)${isGrouped ? ` (x${entry.repeatCount})` : ''} · ${entry.stageLabel} · ${
             entry.cause
-          } → ${entry.mitigation}`;
+          } → ${entry.mitigation}${entry.hotspotSummary ? ` · ${entry.hotspotSummary}` : ''}`;
+          const copyPayload = entry.diagnosticReport || incidentLine;
 
           return (
             <div
               key={entry.id}
+              role="button"
+              tabIndex={0}
               data-testid="perf-log-entry-row"
-              className={`p-2 rounded-lg border text-[10px] font-mono space-y-0.5 group transition-colors ${
+              onClick={() => onOpenIncidentReport?.(entry)}
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onOpenIncidentReport?.(entry);
+                }
+              }}
+              title="Tap to view full CPU/GPU diagnostic report for this alert"
+              className={`p-2 rounded-lg border text-[10px] font-mono space-y-0.5 group cursor-pointer transition-colors ${
                 entry.severity === 'critical'
-                  ? 'bg-rose-950/55 border-rose-500/40 text-rose-100'
-                  : 'bg-amber-950/45 border-amber-400/35 text-amber-100'
+                  ? 'bg-rose-950/55 hover:bg-rose-950/80 border-rose-500/40 hover:border-rose-400/70 text-rose-100'
+                  : 'bg-amber-950/45 hover:bg-amber-950/75 border-amber-400/35 hover:border-amber-300/65 text-amber-100'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold flex items-center gap-1 min-w-0">
                   <AlertTriangle className="w-3 h-3 shrink-0" />
                   <span className="truncate">
-                    {timeLabel} · {fpsLabel} ({entry.frameMs}ms)
+                    {timeLabel} · {fpsLabel} ({entry.maxFrameMs ?? entry.frameMs}ms)
                     {isGrouped && (
                       <span className="ml-1 px-1 py-0.2 bg-white/15 text-[9px] rounded font-bold">
                         x{entry.repeatCount}
@@ -226,23 +240,32 @@ export const CapyPerfLogPopover: React.FC<CapyPerfLogPopoverProps> = ({
                     )}
                   </span>
                 </span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="text-[9px] opacity-80 truncate">{entry.stageLabel}</span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <span className="text-[9px] opacity-80 truncate max-w-[78px]">
+                    {entry.stageLabel}
+                  </span>
                   <button
                     type="button"
+                    data-testid="perf-log-entry-copy-btn"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onCopyIncident(incidentLine);
+                      onCopyIncident(copyPayload);
                     }}
                     className="p-1 rounded bg-black/40 hover:bg-black/70 text-zinc-300 hover:text-white transition-colors cursor-pointer"
-                    title="Copy this incident to clipboard"
-                    aria-label="Copy incident entry"
+                    title="Copy full diagnostic report for this alert"
+                    aria-label="Copy alert diagnostic report"
                   >
                     <Copy className="w-2.5 h-2.5" />
                   </button>
+                  <ChevronRight className="w-3 h-3 opacity-60 group-hover:opacity-100 shrink-0" />
                 </div>
               </div>
-              <div className="text-[9px] opacity-85 truncate">
+              {entry.hotspotSummary && (
+                <div className="text-[9px] text-cyan-200/95 truncate">
+                  {entry.hotspotSummary}
+                </div>
+              )}
+              <div className="text-[9px] opacity-80 truncate">
                 {entry.cause} → {entry.mitigation}
               </div>
             </div>
