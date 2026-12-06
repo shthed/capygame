@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.77.0] - 2026-12-05 ([#100](https://github.com/shthed/capygame/pull/100))
+
+- Brought **Capypedia** to **100% live (`379/379` entries, zero `UPCOMING` badges remaining)** by implementing the final four missing Factorio 2.1.26 items with full gameplay, `v7` persistence, HUD inspector controls, and `THREE.Box3`-verified 3D silhouettes (`84` total): `Portable fusion reactor` (`4x4` personal & Tank/Spidertron equipment grid, `2.5 MW` continuous day/night power, unlocked by `Fusion reactor` tech), `2x2` `Power switch` (manual and circuit-controlled copper breaker bridging/isolating adjacent electric pole networks within `9m` with red/green status LED), `1x1` `Programmable speaker` (`2 kW` draw, rising-edge circuit alert events, Web Audio musical pitch synth, and HUD `Test Chime` / `Cycle Pitch` controls), and `1x1` `Display panel` (conditional circuit icon/label rules, strongest-signal fallback, Alt-Mode icon rendering, and HUD icon presets), while promoting all `7` already-implemented stale-metadata entries (`Nuclear fuel`, `Circuit network`, `Quality module`, `Nuclear power`, `Kovarex enrichment process`, `Module tier 2 & 3`, and `Logistic system`) to live (`111` live placeables, `249` live recipes, `74/74` live technologies). *(Est. ~3d by hand / ~25m AI)*
+
 ## [1.76.0] - 2026-12-05 ([#98](https://github.com/shthed/capygame/pull/98))
 
 - Added a **Max Sausage Dog Length** gameplay slider (`2`–`63` segments, default `24`) in **Settings -> Capytorio** so players can configure how long Meadow Sausage Dogs grow before heading home, with live runtime cap enforcement, full `64`-node PBD spine support, and `version: 7` save persistence. *(Est. ~4h by hand / ~8m AI)*

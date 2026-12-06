@@ -9,7 +9,7 @@ data:extend({
     capytorio_label = "Quality module",
     subtitle = "Roll Uncommon and Rare items and machines (+30%/level)",
     effect_summary = "Unlocks Quality module, Uncommon quality, and Rare quality",
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     reward_dna = 10,
     prerequisites = { "modules" },
     effects = {
@@ -427,7 +427,7 @@ data:extend({
     name = "fusion-reactor",
     capytorio_label = "Fusion reactor",
     subtitle = "6x6 million-degree plasma power core and direct 50 MW Fusion generators",
-    effect_summary = "Unlocks Fusion reactor, Fusion generator, and Fusion power cell",
+    effect_summary = "Unlocks Fusion reactor, Fusion generator, Fusion power cell, and Portable fusion reactor",
     capytorio_status = "live",
     reward_dna = 26,
     prerequisites = { "cryogenic-plant" },
@@ -435,6 +435,7 @@ data:extend({
       { type = "unlock-recipe", recipe = "fusion-power-cell" },
       { type = "unlock-recipe", recipe = "fusion-reactor" },
       { type = "unlock-recipe", recipe = "fusion-generator" },
+      { type = "unlock-recipe", recipe = "fusion-reactor-equipment" },
     },
     unit = {
       count = 2000,

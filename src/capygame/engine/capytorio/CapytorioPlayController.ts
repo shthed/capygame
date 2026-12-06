@@ -4,6 +4,7 @@ import { CHRONO_VESSEL_ONE_TO_ONE_SCALE } from '../gpu/FramePerformanceGovernor'
 import { ZONE_LOCATIONS } from '../../types';
 import { AudioService } from '../../services/AudioService';
 import { ProgressionService } from '../../services/ProgressionService';
+import type { SpeakerAlertEvent } from './CapytorioCircuitNetwork';
 import {
   CAPYTORIO_WALK_HOME_STOP_RADIUS,
   TUTORIAL_BUILD_ZOOM_MAX_DIST,
@@ -231,6 +232,7 @@ export class CapytorioPlayController {
   private savedPhysicalHeroZ: number = 4.35;
   private readonly perSurfaceRemoteCam = new Map<string, { x: number; z: number }>();
   private readonly orbitVisualsScratch: CapytorioSpacePlatformOrbitVisual[] = [];
+  private readonly speakerEventsScratch: SpeakerAlertEvent[] = [];
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   public constructor(host: any) {
@@ -2896,6 +2898,15 @@ export class CapytorioPlayController {
 
   public setCapytorioMachineCircuitConfig(gx: number, gz: number, patch: Record<string, unknown>): boolean {
     if (!this.host.capytorioEngine) return false;
+    if (patch.triggerSpeakerTest === true) {
+      const ev = this.host.capytorioEngine.triggerSpeakerTestAt(gx, gz);
+      if (ev) {
+        AudioService.playCapytorioSpeakerNote('chime', ev.noteMidi - 69, 0.75);
+        this.host.emitTelemetry();
+        return true;
+      }
+      return false;
+    }
     const ok = this.host.capytorioEngine.setMachineCircuitConfigAt(gx, gz, patch as never);
     if (ok) {
       AudioService.playCapytorioUiClick('tool');
@@ -5300,6 +5311,15 @@ export class CapytorioPlayController {
         this.host.capytorioEngine.step(dt * activeTutorialSimSpeed, this.host.capytorioStepCallbacks);
         profSubEnd('capy_sim_active');
       }
+    }
+    this.host.capytorioEngine.drainSpeakerEvents(this.speakerEventsScratch);
+    if (this.speakerEventsScratch.length > 0) {
+      const maxNotes = Math.min(3, this.speakerEventsScratch.length);
+      for (let si = 0; si < maxNotes; si++) {
+        const sev = this.speakerEventsScratch[si];
+        AudioService.playCapytorioSpeakerNote('chime', sev.noteMidi - 69, 0.72);
+      }
+      this.speakerEventsScratch.length = 0;
     }
     {
       const topoRev = this.host.capytorioEngine.topologyRevision;

@@ -243,7 +243,10 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   decider_combinator: { baseType: 'chest', tierMult: 1.0, tintHex: 0x0891b2 },
   constant_combinator: { baseType: 'chest', tierMult: 1.0, tintHex: 0x0d9488 },
   selector_combinator: { baseType: 'chest', tierMult: 1.0, tintHex: 0x7c3aed },
+  power_switch: { baseType: 'chest', tierMult: 1.0, tintHex: 0x22c55e },
   small_lamp: { baseType: 'chest', tierMult: 1.0, tintHex: 0xfef08a },
+  programmable_speaker: { baseType: 'chest', tierMult: 1.0, tintHex: 0xeab308 },
+  display_panel: { baseType: 'chest', tierMult: 1.0, tintHex: 0x10b981 },
   small_electric_pole: { baseType: 'chest', tierMult: 1.0, tintHex: 0x92400e },
   medium_electric_pole: { baseType: 'chest', tierMult: 1.2, tintHex: 0x64748b },
   big_electric_pole: { baseType: 'chest', tierMult: 1.4, tintHex: 0x475569 },
@@ -1236,6 +1239,8 @@ const PASSIVE_NO_POWER_VARIANTS = new Set<string>([
   'lightning_collector',
   'captive_sausage_dog_kennel',
   'constant_combinator',
+  'power_switch',
+  'display_panel',
   'active_provider_chest',
   'passive_provider_chest',
   'storage_chest',
@@ -1476,6 +1481,7 @@ export function getCapytorioMachineBasePowerDemandMw(m: {
   if (v === 'recycler') return 0.18;
   if (v === 'arithmetic_combinator' || v === 'decider_combinator' || v === 'selector_combinator') return 0.001;
   if (v === 'small_lamp') return 0.005;
+  if (v === 'programmable_speaker') return 0.002;
   if (v === 'pump') return 0.029;
   if (v === 'laser_turret') return 0.024;
   if (v === 'assembling_machine_2') return 0.15;
@@ -1614,6 +1620,8 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'lightning_rod' ||
     variantItemId === 'constant_combinator' ||
     variantItemId === 'small_lamp' ||
+    variantItemId === 'programmable_speaker' ||
+    variantItemId === 'display_panel' ||
     variantItemId === 'stone_wall' ||
     variantItemId === 'gate' ||
     variantItemId === 'rail_signal' ||
@@ -1633,6 +1641,7 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'burner_mining_drill' ||
     variantItemId === 'accumulator' ||
     variantItemId === 'lightning_collector' ||
+    variantItemId === 'power_switch' ||
     variantItemId === 'big_electric_pole' ||
     variantItemId === 'substation' ||
     variantItemId === 'stone_furnace' ||

@@ -96,7 +96,10 @@ export const DEDICATED_CAPYTORIO_VARIANT_MODELS = new Set<string>([
   'decider_combinator',
   'constant_combinator',
   'selector_combinator',
+  'power_switch',
   'small_lamp',
+  'programmable_speaker',
+  'display_panel',
   'active_provider_chest',
   'storage_chest',
   'buffer_chest',
@@ -135,7 +138,10 @@ export function variantSkipsDefaultPlinth(variantItemId?: string): boolean {
     variantItemId === 'decider_combinator' ||
     variantItemId === 'constant_combinator' ||
     variantItemId === 'selector_combinator' ||
+    variantItemId === 'power_switch' ||
     variantItemId === 'small_lamp' ||
+    variantItemId === 'programmable_speaker' ||
+    variantItemId === 'display_panel' ||
     variantItemId === 'rail' ||
     variantItemId === 'rail_ramp' ||
     variantItemId === 'rail_support' ||
@@ -3764,6 +3770,137 @@ export function buildDedicatedVariantModel(
     );
     g.add(bulb);
     g.userData.lampBulbMat = lampBulbMat;
+    return true;
+  }
+
+  if (variantItemId === 'power_switch') {
+    const body = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_power_switch_body', () => {
+          const base = chamferedBox(4.36, 0.42, 4.36, 0.12);
+          base.translate(0, 0.21, 0);
+          const housing = chamferedBox(3.4, 0.92, 2.8, 0.14);
+          housing.translate(0, 0.84, 0);
+          const leftIns = new THREE.CylinderGeometry(0.32, 0.38, 1.35, 10);
+          leftIns.translate(-1.35, 1.12, 0);
+          const rightIns = new THREE.CylinderGeometry(0.32, 0.38, 1.35, 10);
+          rightIns.translate(1.35, 1.12, 0);
+          return mergeGeos([base, housing, leftIns, rightIns]);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(body);
+    const copper = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_power_switch_copper', () => {
+          const leftCap = new THREE.CylinderGeometry(0.24, 0.24, 0.28, 10);
+          leftCap.translate(-1.35, 1.88, 0);
+          const rightCap = new THREE.CylinderGeometry(0.24, 0.24, 0.28, 10);
+          rightCap.translate(1.35, 1.88, 0);
+          const blade = new THREE.BoxGeometry(2.4, 0.18, 0.22);
+          blade.translate(0, 1.86, 0);
+          return mergeGeos([leftCap, rightCap, blade]);
+        }),
+        mats.copper
+      )
+    );
+    g.add(copper);
+    const ledMat = new THREE.MeshStandardMaterial({
+      color: 0x22c55e,
+      emissive: 0x22c55e,
+      emissiveIntensity: 1.4,
+      roughness: 0.25,
+      metalness: 0.1,
+    });
+    const led = new THREE.Mesh(
+      getCachedGeo('var_power_switch_led', () => {
+        const box = new THREE.BoxGeometry(0.7, 0.24, 0.22);
+        box.translate(0, 1.38, 1.42);
+        return box;
+      }),
+      ledMat
+    );
+    g.add(led);
+    g.userData.powerSwitchLedMat = ledMat;
+    return true;
+  }
+
+  if (variantItemId === 'programmable_speaker') {
+    const tower = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_speaker_tower', () => {
+          const base = chamferedBox(1.88, 0.42, 1.88, 0.08);
+          base.translate(0, 0.21, 0);
+          const amp = chamferedBox(1.32, 0.88, 1.32, 0.08);
+          amp.translate(0, 0.84, 0);
+          const mast = new THREE.CylinderGeometry(0.16, 0.2, 0.75, 8);
+          mast.translate(0, 1.62, 0);
+          return mergeGeos([base, amp, mast]);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(tower);
+    const horn = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_speaker_horn', () => {
+          const cone = new THREE.ConeGeometry(0.56, 1.05, 12);
+          cone.rotateX(-Math.PI * 0.5);
+          cone.translate(0, 2.02, 0.18);
+          return cone;
+        }),
+        mats.brass
+      )
+    );
+    g.add(horn);
+    const beaconMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.35,
+      roughness: 0.25,
+      metalness: 0.1,
+    });
+    const beacon = new THREE.Mesh(
+      getCachedGeo('var_speaker_beacon', () => {
+        const sph = new THREE.SphereGeometry(0.22, 10, 8);
+        sph.translate(0, 2.42, -0.18);
+        return sph;
+      }),
+      beaconMat
+    );
+    g.add(beacon);
+    g.userData.speakerBeaconMat = beaconMat;
+    return true;
+  }
+
+  if (variantItemId === 'display_panel') {
+    const frame = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_display_panel_frame', () => {
+          const base = chamferedBox(1.92, 0.32, 1.92, 0.08);
+          base.translate(0, 0.16, 0);
+          const stand = chamferedBox(1.38, 0.52, 0.65, 0.06);
+          stand.translate(0, 0.54, -0.25);
+          const bezel = chamferedBox(1.78, 1.24, 0.24, 0.06);
+          bezel.rotateX(-0.32);
+          bezel.translate(0, 1.22, 0.04);
+          return mergeGeos([base, stand, bezel]);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(frame);
+    const screen = new THREE.Mesh(
+      getCachedGeo('var_display_panel_screen', () => {
+        const scr = new THREE.BoxGeometry(1.44, 0.92, 0.08);
+        scr.rotateX(-0.32);
+        scr.translate(0, 1.24, 0.14);
+        return scr;
+      }),
+      mats.cyanGlow
+    );
+    g.add(screen);
     return true;
   }
 

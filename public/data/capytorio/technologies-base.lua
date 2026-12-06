@@ -896,7 +896,7 @@ data:extend({
     capytorio_label = "Circuit network",
     subtitle = "Free Red/Green wires and all 4 Factorio 2.1 Combinators",
     effect_summary = "Unlocks Arithmetic, Decider, Constant, and Selector combinators, Power switch, Lamp, Speaker, and Display panel",
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     reward_dna = 8,
     prerequisites = { "logistics" },
     effects = {
@@ -921,7 +921,7 @@ data:extend({
     capytorio_label = "Nuclear power",
     subtitle = "5x5 Nuclear reactor, Heat pipes, and 500 C Heat exchangers",
     effect_summary = "Unlocks Heat pipe and Heat exchanger for 40+ MW neighbor-bonus nuclear plants",
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     reward_dna = 14,
     prerequisites = { "chemical-science-pack", "concrete" },
     effects = {
@@ -940,7 +940,7 @@ data:extend({
     capytorio_label = "Kovarex enrichment process",
     subtitle = "Breed Uranium-235 from Uranium-238 inside Centrifuges",
     effect_summary = "Unlocks Kovarex enrichment process, Nuclear fuel reprocessing, and Nuclear fuel",
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     reward_dna = 16,
     prerequisites = { "nuclear-power", "production-science-pack" },
     effects = {
@@ -960,7 +960,7 @@ data:extend({
     capytorio_label = "Logistic system",
     subtitle = "Complete 5-chest flying bot logistics network",
     effect_summary = "Unlocks Active provider chest, Storage chest, and Buffer chest",
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     reward_dna = 14,
     prerequisites = { "robotics", "utility-science-pack" },
     effects = {
@@ -1021,7 +1021,7 @@ data:extend({
     capytorio_label = "Module tier 2 & 3",
     subtitle = "High-tier Speed, Efficiency, and Productivity modules",
     effect_summary = "Unlocks Tier 2 and Tier 3 Speed, Efficiency, and Productivity modules",
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     reward_dna = 14,
     prerequisites = { "modules", "processing-unit" },
     effects = {

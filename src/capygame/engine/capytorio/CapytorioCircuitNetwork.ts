@@ -79,6 +79,36 @@ export interface EntityCircuitBehavior {
   lampUseColors?: boolean;
 }
 
+export interface SpeakerConfig {
+  enabled?: boolean;
+  noteMidi?: number; // MIDI note (default 69 = A4 440 Hz)
+  globalPlayback?: boolean;
+  showAlert?: boolean;
+  alertMessage?: string;
+}
+
+export interface SpeakerAlertEvent {
+  machineId: number;
+  gx: number;
+  gz: number;
+  noteMidi: number;
+  alertMessage: string;
+  globalPlayback: boolean;
+}
+
+export interface DisplayPanelRule {
+  condition: CircuitConditionConfig;
+  iconItemId?: string;
+  label?: string;
+}
+
+export interface DisplayPanelConfig {
+  iconItemId?: string;
+  label?: string;
+  showInAltMode?: boolean;
+  rules?: DisplayPanelRule[];
+}
+
 export interface CircuitMachineRef {
   id: number;
   variantItemId?: string;
@@ -95,6 +125,12 @@ export interface CircuitMachineRef {
   circuitBehavior?: EntityCircuitBehavior;
   circuitEnabled?: boolean;
   lampColorHex?: number;
+  powerSwitchClosed?: boolean;
+  speakerConfig?: SpeakerConfig;
+  speakerActive?: boolean;
+  displayPanelConfig?: DisplayPanelConfig;
+  activeDisplayIcon?: string;
+  activeDisplayLabel?: string;
 }
 
 export const CIRCUIT_MAX_WIRE_REACH_TILES = 9;
@@ -205,6 +241,10 @@ export class CapytorioCircuitNetwork {
   };
   private topologyDirty = true;
   private tickCounter = 0;
+  private readonly speakerPrevActive = new Map<number, boolean>();
+  private readonly speakerEvents: SpeakerAlertEvent[] = [];
+  private readonly powerSwitchPrevClosed = new Map<number, boolean>();
+  private powerSwitchStateChanged = false;
 
   public markDirty(): void {
     this.topologyDirty = true;
@@ -212,6 +252,41 @@ export class CapytorioCircuitNetwork {
 
   public getTickCounter(): number {
     return this.tickCounter;
+  }
+
+  public consumePowerSwitchDirty(): boolean {
+    const dirty = this.powerSwitchStateChanged;
+    this.powerSwitchStateChanged = false;
+    return dirty;
+  }
+
+  public drainSpeakerEvents(out: SpeakerAlertEvent[] = []): SpeakerAlertEvent[] {
+    out.length = 0;
+    for (let i = 0; i < this.speakerEvents.length; i++) {
+      out.push(this.speakerEvents[i]);
+    }
+    this.speakerEvents.length = 0;
+    return out;
+  }
+
+  public triggerSpeakerTest(
+    machineId: number,
+    gx: number,
+    gz: number,
+    cfg?: SpeakerConfig
+  ): SpeakerAlertEvent {
+    const ev: SpeakerAlertEvent = {
+      machineId,
+      gx,
+      gz,
+      noteMidi: Math.max(24, Math.min(108, Math.round(cfg?.noteMidi ?? 69))),
+      alertMessage: (cfg?.alertMessage ?? '').trim() || 'Factory alert chime',
+      globalPlayback: cfg?.globalPlayback !== false,
+    };
+    if (this.speakerEvents.length < 32) {
+      this.speakerEvents.push(ev);
+    }
+    return ev;
   }
 
   public connectWire(
@@ -632,6 +707,61 @@ export class CapytorioCircuitNetwork {
         } else if (r > 0 || g > 0 || b > 0) {
           m.lampColorHex = ((r * 255) << 16) | ((g * 255) << 8) | (b * 255);
         }
+      }
+
+      // Power switch breaker state transition tracking (triggers electric grid topology rebuild)
+      if (m.variantItemId === 'power_switch') {
+        const effClosed = m.powerSwitchClosed !== false && m.circuitEnabled !== false;
+        const prevClosed = this.powerSwitchPrevClosed.get(m.id);
+        if ((prevClosed ?? true) !== effClosed) {
+          this.powerSwitchStateChanged = true;
+        }
+        this.powerSwitchPrevClosed.set(m.id, effClosed);
+      }
+
+      // Programmable speaker rising-edge alert & musical chime evaluation
+      if (m.variantItemId === 'programmable_speaker') {
+        const powered = (m.powerSatisfaction01 ?? 1) > 0.05;
+        const cfg = m.speakerConfig;
+        const hasCond = Boolean(m.circuitBehavior?.enableDisable && m.circuitBehavior.condition);
+        const active = powered && cfg?.enabled !== false && hasCond && m.circuitEnabled !== false;
+        const prev = this.speakerPrevActive.get(m.id) ?? false;
+        m.speakerActive = active;
+        if (active && !prev) {
+          this.triggerSpeakerTest(m.id, m.gx, m.gz, cfg);
+        }
+        this.speakerPrevActive.set(m.id, active);
+      }
+
+      // Factorio 2.0 Display panel dynamic conditional icon & label evaluation
+      if (m.variantItemId === 'display_panel') {
+        const cfg = m.displayPanelConfig;
+        let chosenIcon = cfg?.iconItemId;
+        let chosenLabel = cfg?.label;
+        if (cfg?.rules && cfg.rules.length > 0) {
+          for (let ri = 0; ri < cfg.rules.length; ri++) {
+            const rule = cfg.rules[ri];
+            if (this.evaluateCondition(rule.condition, signals)) {
+              chosenIcon = rule.iconItemId ?? chosenIcon;
+              chosenLabel = rule.label ?? chosenLabel;
+              break;
+            }
+          }
+        }
+        if (!chosenIcon && signals.size > 0) {
+          let bestSig = '';
+          let bestAbs = 0;
+          for (const [sigKey, val] of signals) {
+            const a = Math.abs(val);
+            if (a > bestAbs) {
+              bestAbs = a;
+              bestSig = sigKey;
+            }
+          }
+          if (bestSig) chosenIcon = bestSig;
+        }
+        m.activeDisplayIcon = chosenIcon;
+        m.activeDisplayLabel = chosenLabel;
       }
     }
 

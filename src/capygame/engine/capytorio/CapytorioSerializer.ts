@@ -288,6 +288,23 @@ export function serializeCapytorioEngineState(
             },
           }
         : {}),
+      ...(m.powerSwitchClosed === false ? { powerSwitchClosed: false } : {}),
+      ...(m.speakerConfig ? { speakerConfig: { ...m.speakerConfig } } : {}),
+      ...(m.displayPanelConfig
+        ? {
+            displayPanelConfig: {
+              ...m.displayPanelConfig,
+              ...(m.displayPanelConfig.rules
+                ? {
+                    rules: m.displayPanelConfig.rules.map((r) => ({
+                      ...r,
+                      condition: { ...r.condition },
+                    })),
+                  }
+                : {}),
+            },
+          }
+        : {}),
       ...(m.logisticConfig
         ? {
             logisticConfig: {
@@ -828,6 +845,23 @@ export function hydrateCapytorioEngineState(
                 ...sm.circuitBehavior,
                 condition: sm.circuitBehavior.condition
                   ? { ...sm.circuitBehavior.condition }
+                  : undefined,
+              }
+            : undefined,
+        powerSwitchClosed: sm.powerSwitchClosed === false ? false : undefined,
+        speakerConfig:
+          sm.speakerConfig && typeof sm.speakerConfig === 'object'
+            ? { ...sm.speakerConfig }
+            : undefined,
+        displayPanelConfig:
+          sm.displayPanelConfig && typeof sm.displayPanelConfig === 'object'
+            ? {
+                ...sm.displayPanelConfig,
+                rules: Array.isArray(sm.displayPanelConfig.rules)
+                  ? sm.displayPanelConfig.rules
+                      .filter((r) => r && r.condition && typeof r.condition.leftSignal === 'string')
+                      .slice(0, 16)
+                      .map((r) => ({ ...r, condition: { ...r.condition } }))
                   : undefined,
               }
             : undefined,

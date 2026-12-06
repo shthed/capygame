@@ -151,8 +151,8 @@ test('Phase 0A: pinned 2.1.26 footprints, spoilage timers, heating kW, planets, 
   );
   assert.equal(
     CAPYTORIO_TECHS.length,
-    68,
-    'Live active tech count updated to 68 after Milestone 4 PR 4 (Aquilo & Shattered Planet) promotions'
+    74,
+    'All 74 Factorio 2.1.26 Base + Space Age technologies are live (100% live Capypedia)'
   );
   assert.ok(CAPYTORIO_ALL_RECIPES.length >= 350, `Expected >= 350 total catalog recipes, got ${CAPYTORIO_ALL_RECIPES.length}`);
   assert.ok(CAPYTORIO_ALL_TECHS.length >= 70, `Expected >= 70 total technologies, got ${CAPYTORIO_ALL_TECHS.length}`);
@@ -651,4 +651,59 @@ test('Milestone 2 Catalog Parity: live promotions, Nauvis spidertron recipe, 3x3
   }
   assert.equal(getCapytorioPediaEntry('faction:nauvis_meadow_sausage_dog', catalog)?.status, 'live');
 });
+
+test('100% Live Capypedia: zero remaining UPCOMING entries across all 379 entries, 111 placeables, 249 recipes, and 74 technologies', () => {
+  const catalog = buildCapytorioPediaCatalog();
+  const upcomingEntries = catalog.filter((e) => e.status === 'upcoming');
+  assert.deepEqual(
+    upcomingEntries.map((e) => e.id),
+    [],
+    `Expected ZERO upcoming Capypedia entries, found: ${upcomingEntries.map((e) => e.id).join(', ')}`
+  );
+
+  // Zero upcoming entities or technologies
+  assert.deepEqual(
+    Object.values(CAPYTORIO_ENTITY_CATALOG)
+      .filter((e) => e.status === 'upcoming')
+      .map((e) => e.id),
+    []
+  );
+  assert.deepEqual(
+    CAPYTORIO_ALL_TECHS.filter((t) => t.status === 'upcoming').map((t) => t.id),
+    []
+  );
+  assert.equal(CAPYTORIO_TECHS.length, CAPYTORIO_ALL_TECHS.length);
+
+  // All 11 promoted/implemented entries are live in Capypedia & Lua catalogs
+  for (const id of [
+    'fusion_reactor_equipment',
+    'power_switch',
+    'programmable_speaker',
+    'display_panel',
+    'nuclear_fuel',
+  ]) {
+    assert.equal(getCapytorioPediaEntry(id, catalog)?.status, 'live', `Capypedia item/entity ${id} must be live`);
+    assert.equal(ALL_RECIPE_BY_ID.get(id)?.status, 'live', `Recipe ${id} must be live`);
+  }
+  for (const techId of [
+    'circuit_network',
+    'quality_module',
+    'nuclear_power',
+    'kovarex_enrichment_process',
+    'modules_2',
+    'logistic_system',
+  ]) {
+    assert.equal(ALL_TECH_BY_ID.get(techId)?.status, 'live', `Technology ${techId} must be live`);
+    assert.equal(getCapytorioPediaEntry(`tech:${techId}`, catalog)?.status, 'live', `Capypedia tech:${techId} must be live`);
+  }
+
+  // Portable fusion reactor recipe unlocked by fusion_reactor technology
+  const fusionRecipe = ALL_RECIPE_BY_ID.get('fusion_reactor_equipment');
+  assert.equal(
+    fusionRecipe?.requiredTechId,
+    'fusion_reactor',
+    'fusion_reactor technology must unlock fusion_reactor_equipment recipe'
+  );
+});
+
 
