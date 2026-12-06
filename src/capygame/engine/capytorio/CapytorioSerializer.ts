@@ -60,7 +60,11 @@ import type {
   CapytorioRailsSerializedData,
   CapytorioVehiclesSerializedData,
 } from './CapytorioRailContracts';
-import type { CapytorioSausageDogsSerializedData } from './CapytorioDogContracts';
+import type {
+  CapytorioHandheldWeaponId,
+  CapytorioHeroWeaponLoadoutState,
+  CapytorioSausageDogsSerializedData,
+} from './CapytorioDogContracts';
 import type { CapytorioPlanetId } from '../OrbitalFlightPhysics';
 import type {
   CapytorioOrbitalRequest,
@@ -127,6 +131,7 @@ export interface CapytorioSerializerHost {
   topologyRevision: number;
   circuitNetwork?: CapytorioCircuitNetwork;
   equipmentGrid?: PersonalEquipmentGridState;
+  heroWeaponLoadout?: CapytorioHeroWeaponLoadoutState;
   allocateMachineId(): number;
   allocateBeltItemUid(): number;
   allocateSpilledItemUid(): number;
@@ -471,6 +476,25 @@ export function serializeCapytorioEngineState(
             : {}),
         }
       : undefined;
+  const heroWeaponLoadoutOut: CapytorioHeroWeaponLoadoutState | undefined = host.heroWeaponLoadout
+    ? {
+        activeSlotIndex: host.heroWeaponLoadout.activeSlotIndex,
+        slots: [
+          {
+            weaponId: host.heroWeaponLoadout.slots[0].weaponId,
+            ammoId: host.heroWeaponLoadout.slots[0].ammoId,
+          },
+          {
+            weaponId: host.heroWeaponLoadout.slots[1].weaponId,
+            ammoId: host.heroWeaponLoadout.slots[1].ammoId,
+          },
+          {
+            weaponId: host.heroWeaponLoadout.slots[2].weaponId,
+            ammoId: host.heroWeaponLoadout.slots[2].ammoId,
+          },
+        ],
+      }
+    : undefined;
   const railsOut = host.serializeRails?.();
   const vehiclesOut = host.serializeVehicles?.();
   const sausageDogsOut = host.serializeSausageDogs?.();
@@ -518,6 +542,7 @@ export function serializeCapytorioEngineState(
     machines: machinesOut,
     ...(circuitWiresOut ? { circuitWires: circuitWiresOut } : {}),
     ...(equipmentGridOut ? { equipmentGrid: equipmentGridOut } : {}),
+    ...(heroWeaponLoadoutOut ? { heroWeaponLoadout: heroWeaponLoadoutOut } : {}),
     ...(spilledOut ? { spilledItems: spilledOut } : {}),
     ...(host.fallenTrees.length > 0 ? { fallenTrees: serializeFallenTrees(host.fallenTrees) } : {}),
     ...(railsOut ? { rails: railsOut } : {}),
@@ -1212,6 +1237,46 @@ export function hydrateCapytorioEngineState(
             });
           }
         }
+      }
+    }
+  }
+
+  if (host.heroWeaponLoadout) {
+    const VALID_WEAPONS: ReadonlySet<string> = new Set([
+      'pistol',
+      'submachine_gun',
+      'shotgun',
+      'combat_shotgun',
+      'flamethrower',
+      'rocket_launcher',
+      'teslagun',
+      'railgun',
+    ]);
+    host.heroWeaponLoadout.slots[0] = { weaponId: 'pistol', ammoId: 'firearm_magazine' };
+    host.heroWeaponLoadout.slots[1] = { weaponId: null, ammoId: null };
+    host.heroWeaponLoadout.slots[2] = { weaponId: null, ammoId: null };
+    host.heroWeaponLoadout.activeSlotIndex = 0;
+    const rawLoadout = raw.heroWeaponLoadout;
+    if (rawLoadout && Array.isArray(rawLoadout.slots)) {
+      for (let i = 0; i < 3; i++) {
+        const s = rawLoadout.slots[i];
+        if (!s || typeof s !== 'object') continue;
+        const wId =
+          typeof s.weaponId === 'string' && VALID_WEAPONS.has(s.weaponId)
+            ? (s.weaponId as CapytorioHandheldWeaponId)
+            : null;
+        const aId =
+          typeof s.ammoId === 'string' && s.ammoId in CAPYTORIO_ITEM_CATALOG
+            ? (s.ammoId as CapytorioItemId)
+            : null;
+        host.heroWeaponLoadout.slots[i] = { weaponId: wId, ammoId: aId };
+      }
+      if (
+        rawLoadout.activeSlotIndex === 0 ||
+        rawLoadout.activeSlotIndex === 1 ||
+        rawLoadout.activeSlotIndex === 2
+      ) {
+        host.heroWeaponLoadout.activeSlotIndex = rawLoadout.activeSlotIndex;
       }
     }
   }

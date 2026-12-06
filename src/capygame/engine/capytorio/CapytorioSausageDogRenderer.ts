@@ -44,6 +44,24 @@ import {
   MAX_SPINE_NODES,
   SAUSAGE_DOG_VISUAL_SCALE,
 } from './CapytorioSausageDogSystem';
+import {
+  CLOUD_CODE_SLOWDOWN_MIST,
+  DRONE_CODE_DESTROYER,
+  DRONE_CODE_DISTRACTOR,
+  MAX_COMBAT_CLOUDS,
+  MAX_COMBAT_PROJECTILES,
+  MAX_ESCORT_DRONES,
+  PROJ_CODE_ATOMIC_BOMB,
+  PROJ_CODE_CLUSTER_GRENADE,
+  PROJ_CODE_CLUSTER_SUB,
+  PROJ_CODE_DEFENDER_CAPSULE,
+  PROJ_CODE_DESTROYER_CAPSULE,
+  PROJ_CODE_DISTRACTOR_CAPSULE,
+  PROJ_CODE_EXPLOSIVE_ROCKET,
+  PROJ_CODE_POISON_CAPSULE,
+  PROJ_CODE_ROCKET,
+  PROJ_CODE_SLOWDOWN_CAPSULE,
+} from './CapytorioCombatProjectilePool';
 
 const MAX_BODY_TUBE_SLOTS = MAX_SAUSAGE_DOGS * 2;
 const MAX_END_HUB_INSTANCES = MAX_SAUSAGE_DOGS * 2;
@@ -560,6 +578,9 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
   private readonly boopRingMesh: THREE.InstancedMesh;
   private readonly laserBeamMesh: THREE.InstancedMesh;
   private readonly laserImpactMesh: THREE.InstancedMesh;
+  private readonly combatProjectileMesh: THREE.InstancedMesh;
+  private readonly combatCloudMesh: THREE.InstancedMesh;
+  private readonly escortDroneMesh: THREE.InstancedMesh;
   private readonly laserLines: THREE.LineSegments;
   private readonly laserPosArray: Float32Array;
   private readonly laserPosAttr: THREE.BufferAttribute;
@@ -803,6 +824,46 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     this.laserBeamMesh = this.makeInstanced(laserBeamGeo, laserBeamMat, MAX_SAUSAGE_DOG_VFX_EVENTS, 'TurretLaserBeamCylinders');
     this.laserImpactMesh = this.makeInstanced(laserImpactGeo, laserImpactMat, MAX_SAUSAGE_DOG_VFX_EVENTS, 'TurretLaserImpacts');
 
+    // --- Pooled Combat Projectiles, Lingering Clouds & Escort Drones (PR 3B) ---
+    const combatProjGeo = new THREE.SphereGeometry(0.28, 8, 6);
+    const combatCloudGeo = new THREE.CylinderGeometry(1.0, 1.0, 0.35, 18, 1, false);
+    const escortDroneGeo = new THREE.OctahedronGeometry(0.42, 0);
+    const combatProjMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const combatCloudMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    });
+    const escortDroneMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.3,
+      metalness: 0.55,
+      emissive: 0x1e293b,
+      emissiveIntensity: 0.35,
+    });
+    this.combatProjectileMesh = this.makeInstanced(
+      combatProjGeo,
+      combatProjMat,
+      MAX_COMBAT_PROJECTILES,
+      'CombatProjectiles',
+      true
+    );
+    this.combatCloudMesh = this.makeInstanced(
+      combatCloudGeo,
+      combatCloudMat,
+      MAX_COMBAT_CLOUDS,
+      'CombatStatusClouds',
+      true
+    );
+    this.escortDroneMesh = this.makeInstanced(
+      escortDroneGeo,
+      escortDroneMat,
+      MAX_ESCORT_DRONES,
+      'CombatEscortDrones',
+      true
+    );
+
     this.laserPosArray = new Float32Array(MAX_SAUSAGE_DOG_VFX_EVENTS * 2 * 3);
     this.laserPosAttr = new THREE.BufferAttribute(this.laserPosArray, 3);
     this.laserPosAttr.setUsage(THREE.DynamicDrawUsage);
@@ -840,6 +901,9 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
       this.boopRingMesh,
       this.laserBeamMesh,
       this.laserImpactMesh,
+      this.combatProjectileMesh,
+      this.combatCloudMesh,
+      this.escortDroneMesh,
     ];
 
     this.allGeometries = [
@@ -867,6 +931,9 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
       boopRingGeo,
       laserBeamGeo,
       laserImpactGeo,
+      combatProjGeo,
+      combatCloudGeo,
+      escortDroneGeo,
       laserGeo,
       ...bodyGeos,
     ];
@@ -892,6 +959,9 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
       boopMat,
       laserBeamMat,
       laserImpactMat,
+      combatProjMat,
+      combatCloudMat,
+      escortDroneMat,
       laserMat,
     ];
   }
@@ -1620,6 +1690,107 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
       }
     }
 
+    // --- Pooled Combat Projectiles, Lingering Clouds & Escort Drones (PR 3B) ---
+    let combatProjCount = 0;
+    let combatCloudCount = 0;
+    let escortDroneCount = 0;
+    const combatPool = sys.getCombatPool ? sys.getCombatPool() : null;
+    if (combatPool) {
+      const view = combatPool.getRenderView();
+      if (combatPool.getActiveProjectileCount() > 0) {
+        for (let pi = 0; pi < MAX_COMBAT_PROJECTILES && combatProjCount < MAX_COMBAT_PROJECTILES; pi++) {
+          if (view.projActive[pi] === 0) continue;
+          const kind = view.projKind[pi];
+          let hex = 0x65a30d; // grenade olive
+          let scale = 1.0;
+          if (kind === PROJ_CODE_CLUSTER_GRENADE || kind === PROJ_CODE_CLUSTER_SUB) {
+            hex = 0xef4444;
+            scale = kind === PROJ_CODE_CLUSTER_GRENADE ? 1.15 : 0.72;
+          } else if (kind === PROJ_CODE_POISON_CAPSULE) {
+            hex = 0xa3e635;
+          } else if (kind === PROJ_CODE_SLOWDOWN_CAPSULE) {
+            hex = 0x38bdf8;
+          } else if (kind === PROJ_CODE_ROCKET || kind === PROJ_CODE_EXPLOSIVE_ROCKET) {
+            hex = kind === PROJ_CODE_EXPLOSIVE_ROCKET ? 0xef4444 : 0xf97316;
+            scale = 1.1;
+          } else if (kind === PROJ_CODE_ATOMIC_BOMB) {
+            hex = 0x4ade80;
+            scale = 1.55;
+          } else if (
+            kind === PROJ_CODE_DEFENDER_CAPSULE ||
+            kind === PROJ_CODE_DISTRACTOR_CAPSULE ||
+            kind === PROJ_CODE_DESTROYER_CAPSULE
+          ) {
+            hex =
+              kind === PROJ_CODE_DESTROYER_CAPSULE
+                ? 0x38bdf8
+                : kind === PROJ_CODE_DISTRACTOR_CAPSULE
+                  ? 0xf59e0b
+                  : 0x22c55e;
+            scale = 1.05;
+          }
+          _dummy.position.set(
+            DOG_WORLD_ORIGIN_X + view.projX[pi],
+            view.projY[pi],
+            DOG_WORLD_ORIGIN_Z + view.projZ[pi]
+          );
+          _dummy.rotation.set(timeSec * 4.5, timeSec * 3.1, 0);
+          _dummy.scale.set(scale, scale, scale);
+          _dummy.updateMatrix();
+          this.combatProjectileMesh.setMatrixAt(combatProjCount, _dummy.matrix);
+          _color.setHex(hex);
+          this.combatProjectileMesh.setColorAt(combatProjCount, _color);
+          combatProjCount++;
+        }
+      }
+      if (combatPool.getActiveCloudCount() > 0) {
+        for (let ci = 0; ci < MAX_COMBAT_CLOUDS && combatCloudCount < MAX_COMBAT_CLOUDS; ci++) {
+          if (view.cloudActive[ci] === 0) continue;
+          const dur = Math.max(0.5, view.cloudDuration[ci]);
+          const fade = Math.max(0.25, 1.0 - (view.cloudAge[ci] / dur) * 0.65);
+          const pulse = (0.94 + 0.06 * Math.sin(timeSec * 3.2 + ci)) * fade;
+          const rad = view.cloudRadius[ci] * pulse;
+          _dummy.position.set(
+            DOG_WORLD_ORIGIN_X + view.cloudX[ci],
+            0.35,
+            DOG_WORLD_ORIGIN_Z + view.cloudZ[ci]
+          );
+          _dummy.rotation.set(0, timeSec * 0.25 + ci, 0);
+          _dummy.scale.set(rad, 1.0, rad);
+          _dummy.updateMatrix();
+          this.combatCloudMesh.setMatrixAt(combatCloudCount, _dummy.matrix);
+          _color.setHex(view.cloudKind[ci] === CLOUD_CODE_SLOWDOWN_MIST ? 0x38bdf8 : 0xa3e635);
+          this.combatCloudMesh.setColorAt(combatCloudCount, _color);
+          combatCloudCount++;
+        }
+      }
+      if (combatPool.getActiveDroneCount() > 0) {
+        for (let di = 0; di < MAX_ESCORT_DRONES && escortDroneCount < MAX_ESCORT_DRONES; di++) {
+          if (view.droneActive[di] === 0) continue;
+          const kind = view.droneKind[di];
+          const hex =
+            kind === DRONE_CODE_DESTROYER
+              ? 0x38bdf8
+              : kind === DRONE_CODE_DISTRACTOR
+                ? 0xf59e0b
+                : 0x22c55e;
+          const scale = kind === DRONE_CODE_DESTROYER ? 1.2 : kind === DRONE_CODE_DISTRACTOR ? 1.05 : 0.9;
+          _dummy.position.set(
+            DOG_WORLD_ORIGIN_X + view.droneX[di],
+            view.droneY[di],
+            DOG_WORLD_ORIGIN_Z + view.droneZ[di]
+          );
+          _dummy.rotation.set(0, view.droneYaw[di] + timeSec * 1.4, 0);
+          _dummy.scale.set(scale, scale * 0.65, scale);
+          _dummy.updateMatrix();
+          this.escortDroneMesh.setMatrixAt(escortDroneCount, _dummy.matrix);
+          _color.setHex(hex);
+          this.escortDroneMesh.setColorAt(escortDroneCount, _color);
+          escortDroneCount++;
+        }
+      }
+    }
+
     // Flush counts and GPU buffers
     this.flushMesh(this.headMesh, headCount, true);
     this.flushMesh(this.snoutMesh, snoutCount, true);
@@ -1647,6 +1818,9 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     this.flushMesh(this.boopRingMesh, boopCount, true);
     this.flushMesh(this.laserBeamMesh, laserBeamCount, false);
     this.flushMesh(this.laserImpactMesh, laserBeamCount, false);
+    this.flushMesh(this.combatProjectileMesh, combatProjCount, true);
+    this.flushMesh(this.combatCloudMesh, combatCloudCount, true);
+    this.flushMesh(this.escortDroneMesh, escortDroneCount, true);
 
     this.laserLines.geometry.setDrawRange(0, laserVerts);
     if (laserVerts > 0) {

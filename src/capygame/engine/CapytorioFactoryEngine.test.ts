@@ -96,7 +96,7 @@ import {
 } from '../components/capytorio/CapytorioInventoryLogic';
 
 test('Capytorio loads canonical recipe.lua and technology.lua directly with zero duplication', () => {
-  assert.equal(CAPYTORIO_RECIPES.length, 305, `expected 305 live Factorio 2.1.26 recipes, got ${CAPYTORIO_RECIPES.length}`);
+  assert.equal(CAPYTORIO_RECIPES.length, 317, `expected 317 live Factorio 2.1.26 recipes, got ${CAPYTORIO_RECIPES.length}`);
   assert.equal(CAPYTORIO_TECHS.length, 74, `expected 74 Factorio 2.1.26 technologies, got ${CAPYTORIO_TECHS.length}`);
   assert.equal(Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE).length, 112);
   assert.equal(RECIPE_BY_ID.get('iron_plate')?.station, 'furnace');

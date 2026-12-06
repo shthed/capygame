@@ -183,6 +183,12 @@ export interface CapytorioVulcanusKernelHandle {
     rawDamage: number,
     damageType: 'physical' | 'laser' | 'fire' | 'electric' | 'explosion'
   ): { poppedCount: number; retiredAndClaimed: boolean };
+  applyStatusToLavaDog?(
+    dogId: number,
+    slowdownSec: number,
+    stunSec: number,
+    repelSec: number
+  ): boolean;
   /** Free Build helper to summon a 64-segment-capable Lava Mega-Sausage-Dog near `(heroGx, heroGz)`. */
   spawnTestLavaMegaDog(
     engine: CapytorioFactoryEngine,
@@ -291,6 +297,12 @@ export interface CapytorioGlebaKernelHandle {
     rawDamage: number,
     damageType: 'physical' | 'laser' | 'fire' | 'electric' | 'explosion'
   ): { poppedCount: number; retreated: boolean };
+  applyStatusToMarshHound?(
+    dogId: number,
+    slowdownSec: number,
+    stunSec: number,
+    repelSec: number
+  ): boolean;
   drainRecentSpoilageEvents(): CapytorioGlebaSpoilageEvent[];
   drainRecentRocketShots(): CapytorioGlebaRocketShotEvent[];
   getTelemetry(): {

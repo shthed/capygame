@@ -421,6 +421,19 @@ export const WUBE_FACTORIO_DATA_LOCATIONS: Readonly<Record<string, readonly [num
   explosive_uranium_cannon_shell: [5, 3182],
   explosive_rocket: [5, 2917],
   atomic_bomb: [5, 2950],
+  // PR 3B handheld weapons, tactical capsules & escort drones (2.1.26 verified)
+  pistol: [5, 4286],
+  submachine_gun: [5, 4319],
+  shotgun: [5, 4385],
+  combat_shotgun: [5, 3393],
+  flamethrower: [5, 3268],
+  railgun: [8, 557],
+  cluster_grenade: [5, 3734],
+  poison_capsule: [5, 3793],
+  slowdown_capsule: [5, 3848],
+  defender_capsule: [5, 1224],
+  distractor_capsule: [5, 3903],
+  destroyer_capsule: [5, 3958],
 };
 
 export function resolveWubeFactorioDataUrl(entryId: string): string | undefined {

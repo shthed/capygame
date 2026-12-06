@@ -10,6 +10,7 @@
 
 import type { CapytorioDirection, CapytorioItemId } from '../CapytorioData';
 import type {
+  CapytorioCombatProjectilePoolHandle,
   CapytorioDamageType,
   CapytorioDogBoopResult,
   CapytorioDogOrangeTargetOut,
@@ -24,6 +25,7 @@ import type {
   CapytorioSausageDogUndergroundTransitState,
   CapytorioSausageDogsSerializedData,
 } from './CapytorioDogContracts';
+import { CapytorioCombatProjectilePool } from './CapytorioCombatProjectilePool';
 import {
   advanceDisplacementCoupledGaitPhase,
   normalizeSignedAngle,
@@ -422,6 +424,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
   private readonly dogs: CapytorioSausageDogState[] = [];
   private readonly beltJamPacked = new Set<number>();
   private readonly scannedChunks = new Set<number>();
+  private readonly combatPool = new CapytorioCombatProjectilePool();
 
   // Fixed-slot SoA PBD spine storage (zero per-frame heap allocations)
   private readonly spineX = new Float32Array(MAX_SAUSAGE_DOGS * MAX_SPINE_NODES);
@@ -3142,12 +3145,32 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     dog.lz = clampWorldCoord(dog.lz, 0);
 
     const tierStats = getEvolutionTierStats(dog.tier);
-    const isRetreating = dog.state === 'retreating';
     if ((dog.electricSlowSec ?? 0) > 0) {
       dog.electricSlowSec = Math.max(0, (dog.electricSlowSec ?? 0) - dt);
     }
-    const electricSlowMult = (dog.electricSlowSec ?? 0) > 0 ? 0.5 : 1.0;
-    const moveSpeed = tierStats.moveSpeed * (isRetreating ? 1.25 : 1.0) * electricSlowMult;
+    if ((dog.slowdownSec ?? 0) > 0) {
+      dog.slowdownSec = Math.max(0, (dog.slowdownSec ?? 0) - dt);
+    }
+    if ((dog.stunSec ?? 0) > 0) {
+      dog.stunSec = Math.max(0, (dog.stunSec ?? 0) - dt);
+    }
+    if ((dog.repelSec ?? 0) > 0) {
+      dog.repelSec = Math.max(0, (dog.repelSec ?? 0) - dt);
+      if (dog.state === 'raiding' || dog.state === 'snacking') {
+        dog.state = 'retreating';
+        dog.retreatTimerSec = 0;
+      }
+    }
+    const isRetreating = dog.state === 'retreating';
+    const statusSpeedMult =
+      (dog.stunSec ?? 0) > 0
+        ? 0.0
+        : (dog.slowdownSec ?? 0) > 0
+          ? 0.25
+          : (dog.electricSlowSec ?? 0) > 0
+            ? 0.5
+            : 1.0;
+    const moveSpeed = tierStats.moveSpeed * (isRetreating ? 1.25 : 1.0) * statusSpeedMult;
 
     let targetLx = safeHeroLx;
     let targetLz = safeHeroLz;
@@ -4466,6 +4489,38 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     this.totalDogsShooed = 0;
     this.nextDogId = 1;
     this.nextKennelId = 1;
+    this.combatPool.reset();
+  }
+
+  public getCombatPool(): CapytorioCombatProjectilePoolHandle {
+    return this.combatPool;
+  }
+
+  public applyDogStatus(
+    dogId: number,
+    slowdownSec: number,
+    stunSec: number,
+    repelSec: number
+  ): boolean {
+    for (let i = 0; i < this.dogs.length; i++) {
+      const dog = this.dogs[i];
+      if (dog.id !== dogId) continue;
+      if (slowdownSec > 0) {
+        dog.slowdownSec = Math.max(dog.slowdownSec ?? 0, slowdownSec);
+      }
+      if (stunSec > 0) {
+        dog.stunSec = Math.max(dog.stunSec ?? 0, stunSec);
+      }
+      if (repelSec > 0) {
+        dog.repelSec = Math.max(dog.repelSec ?? 0, repelSec);
+        if (dog.state === 'raiding' || dog.state === 'snacking') {
+          dog.state = 'retreating';
+          dog.retreatTimerSec = 0;
+        }
+      }
+      return true;
+    }
+    return false;
   }
 
   public dispose(): void {

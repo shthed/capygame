@@ -356,6 +356,8 @@ export interface CapytorioHudProps {
   ) => void;
   onRemoveVehicleEquipment?: (vehicleId: number, idx: number) => void;
   onBoopShooNearestDog?: (targetDogId?: number) => void;
+  onSelectHeroWeaponSlot?: (index: 0 | 1 | 2) => void;
+  onFireHeroWeaponOrBoop?: () => void;
   onToggleRemoteView?: () => void;
   onOpenRemoteViewSurface?: (surfaceId: string) => void;
   onExitRemoteView?: () => void;
@@ -652,6 +654,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onAddVehicleEquipment,
   onRemoveVehicleEquipment,
   onBoopShooNearestDog,
+  onSelectHeroWeaponSlot,
+  onFireHeroWeaponOrBoop,
   onToggleRemoteView,
   onOpenRemoteViewSurface,
   onExitRemoteView,
@@ -928,7 +932,11 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
     snap.hasEnterableTrain ||
     Boolean(snap.embarkedVehicle) ||
     Boolean(snap.embarkedTrain) ||
-    Boolean(snap.nearestBoopDog);
+    Boolean(snap.nearestBoopDog) ||
+    (snap.heroActiveWeaponAmmoCount ?? 0) > 0 ||
+    (snap.activeEscortDroneCount ?? 0) > 0 ||
+    Boolean(snap.heroWeaponLoadout?.slots[1]?.weaponId) ||
+    Boolean(snap.heroWeaponLoadout?.slots[2]?.weaponId);
   const activeInfoTarget =
     inspectedTile ?? (pointerHoverActive ? snap.hoveredTileInfo : snap.hoveredTileInfo);
   const activeInfoBuildState = activeInfoTarget?.machine
@@ -4304,6 +4312,9 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             embarkedTrainSteerBias={snap.embarkedTrainSteerBias}
             embarkedTrainHasUpcomingJunction={snap.embarkedTrainHasUpcomingJunction}
             nearestBoopDog={snap.nearestBoopDog}
+            heroWeaponLoadout={snap.heroWeaponLoadout}
+            heroActiveWeaponAmmoCount={snap.heroActiveWeaponAmmoCount ?? 0}
+            activeEscortDroneCount={snap.activeEscortDroneCount ?? 0}
             onToggleRailElevatedLayer={() => onToggleRailElevatedLayer?.()}
             onConfirmRailGhost={() => onConfirmRailGhost?.()}
             onRotateRailGhost={() => onRotateRailGhost?.()}
@@ -4336,6 +4347,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               onClearSpidertronWaypoints?.(vehicleId)
             }
             onBoopShooDog={(dogId) => onBoopShooNearestDog?.(dogId)}
+            onSelectHeroWeaponSlot={(idx) => onSelectHeroWeaponSlot?.(idx)}
+            onFireHeroWeaponOrBoop={() => onFireHeroWeaponOrBoop?.()}
           />
         </Suspense>
       )}

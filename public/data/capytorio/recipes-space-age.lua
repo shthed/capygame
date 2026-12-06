@@ -2256,4 +2256,22 @@ data:extend({
     },
     results = { { type = "item", name = "battery-mk3-equipment", amount = 1 } },
   },
+  {
+    type = "recipe",
+    name = "railgun",
+    capytorio_label = "Railgun",
+    categories = { "cryogenics" },
+    subgroup = "combat",
+    enabled = false,
+    energy_required = 10,
+    pocket_craftable = false,
+    capytorio_status = "live",
+    ingredients = {
+      { type = "item", name = "tungsten-plate", amount = 10 },
+      { type = "item", name = "superconductor", amount = 10 },
+      { type = "item", name = "quantum-processor", amount = 20 },
+      { type = "fluid", name = "fluoroketone-cold", amount = 10 },
+    },
+    results = { { type = "item", name = "railgun", amount = 1 } },
+  },
 })
