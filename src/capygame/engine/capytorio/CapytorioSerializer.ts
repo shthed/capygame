@@ -399,7 +399,10 @@ export function serializeCapytorioEngineState(
             baseType: e.baseType,
             dir: e.dir,
             ...(e.flipped ? { flipped: true } : {}),
+            ...(e.quality && e.quality !== 'normal' ? { quality: e.quality } : {}),
+            ...(e.tunnelType ? { tunnelType: e.tunnelType } : {}),
             ...(e.recipeId ? { recipeId: e.recipeId } : {}),
+            ...(e.recipeQuality && e.recipeQuality !== 'normal' ? { recipeQuality: e.recipeQuality } : {}),
             ...(e.splitterInputPriority && e.splitterInputPriority !== 'none'
               ? { splitterInputPriority: e.splitterInputPriority }
               : {}),
@@ -407,17 +410,50 @@ export function serializeCapytorioEngineState(
               ? { splitterOutputPriority: e.splitterOutputPriority }
               : {}),
             ...(e.splitterFilterItem ? { splitterFilterItem: e.splitterFilterItem } : {}),
+            ...(e.filterQuality && e.filterQuality !== 'normal' ? { filterQuality: e.filterQuality } : {}),
             ...(e.inserterFilterMode && e.inserterFilterMode !== 'whitelist'
               ? { inserterFilterMode: e.inserterFilterMode }
               : {}),
             ...(e.inserterFilters && e.inserterFilters.length > 0
               ? { inserterFilters: [...e.inserterFilters] }
               : {}),
+            ...(e.inserterFilterQualities && e.inserterFilterQualities.length > 0
+              ? { inserterFilterQualities: [...e.inserterFilterQualities] }
+              : {}),
             ...(typeof e.inserterStackLimit === 'number'
               ? { inserterStackLimit: e.inserterStackLimit }
               : {}),
             ...(typeof e.chestSlotLimit === 'number' ? { chestSlotLimit: e.chestSlotLimit } : {}),
+            ...(e.modules && e.modules.length > 0 ? { modules: [...e.modules] } : {}),
+            ...(e.moduleQualities && e.moduleQualities.length > 0
+              ? { moduleQualities: [...e.moduleQualities] }
+              : {}),
+            ...(e.constantConfig ? { constantConfig: e.constantConfig } : {}),
+            ...(e.arithmeticConfig ? { arithmeticConfig: e.arithmeticConfig } : {}),
+            ...(e.deciderConfig ? { deciderConfig: e.deciderConfig } : {}),
+            ...(e.selectorConfig ? { selectorConfig: e.selectorConfig } : {}),
+            ...(e.circuitBehavior ? { circuitBehavior: e.circuitBehavior } : {}),
+            ...(e.logisticConfig ? { logisticConfig: e.logisticConfig } : {}),
+            ...(e.speakerConfig ? { speakerConfig: e.speakerConfig } : {}),
+            ...(e.displayPanelConfig ? { displayPanelConfig: e.displayPanelConfig } : {}),
+            ...(typeof e.powerSwitchClosed === 'boolean' ? { powerSwitchClosed: e.powerSwitchClosed } : {}),
+            ...(typeof e.lampColorMode === 'number' ? { lampColorMode: e.lampColorMode } : {}),
+            ...(e.stationName ? { stationName: e.stationName } : {}),
+            ...(typeof e.stationLimit === 'number' ? { stationLimit: e.stationLimit } : {}),
+            ...(e.stationColor ? { stationColor: { ...e.stationColor } } : {}),
+            ...(e.logisticSectionsMeta && e.logisticSectionsMeta.length > 0
+              ? { logisticSectionsMeta: e.logisticSectionsMeta.map((m) => ({ ...m })) }
+              : {}),
           })),
+          ...(bp.rails && bp.rails.length > 0 ? { rails: bp.rails.map((r) => ({ ...r })) } : {}),
+          ...(bp.wires && bp.wires.length > 0 ? { wires: bp.wires.map((w) => ({ ...w })) } : {}),
+          ...(bp.tiles && bp.tiles.length > 0 ? { tiles: bp.tiles.map((t) => ({ ...t })) } : {}),
+          ...(bp.schedules && bp.schedules.length > 0 ? { schedules: bp.schedules } : {}),
+          ...(bp.snapToGrid ? { snapToGrid: { ...bp.snapToGrid } } : {}),
+          ...(bp.parameters && bp.parameters.length > 0
+            ? { parameters: bp.parameters.map((p) => ({ ...p })) }
+            : {}),
+          ...(bp.bookPath && bp.bookPath.length > 0 ? { bookPath: [...bp.bookPath] } : {}),
         }))
       : undefined;
   const equipmentGridOut =
@@ -1060,11 +1096,29 @@ export function hydrateCapytorioEngineState(
     if (Array.isArray(raw.circuitWires)) {
       for (let i = 0; i < raw.circuitWires.length && i < 2048; i++) {
         const w = raw.circuitWires[i];
-        if (!w || (w.color !== 'red' && w.color !== 'green')) continue;
+        if (!w || (w.color !== 'red' && w.color !== 'green' && w.color !== 'copper')) continue;
         const mappedA = serializedMachineIdMap.get(w.machineIdA) ?? w.machineIdA;
         const mappedB = serializedMachineIdMap.get(w.machineIdB) ?? w.machineIdB;
-        if (mappedA !== mappedB) {
-          host.circuitNetwork.connectWire(mappedA, mappedB, w.color);
+        const connA =
+          w.connectorA === 1 ||
+          w.connectorA === 2 ||
+          w.connectorA === 3 ||
+          w.connectorA === 4 ||
+          w.connectorA === 5 ||
+          w.connectorA === 6
+            ? w.connectorA
+            : undefined;
+        const connB =
+          w.connectorB === 1 ||
+          w.connectorB === 2 ||
+          w.connectorB === 3 ||
+          w.connectorB === 4 ||
+          w.connectorB === 5 ||
+          w.connectorB === 6
+            ? w.connectorB
+            : undefined;
+        if (mappedA !== mappedB || (connA !== undefined && connB !== undefined && connA !== connB)) {
+          host.circuitNetwork.connectWire(mappedA, mappedB, w.color, connA, connB);
         }
       }
     }
@@ -1162,10 +1216,14 @@ export function hydrateCapytorioEngineState(
       i++
     ) {
       const bp = raw.blueprintLibrary[i] as CapytorioSavedBlueprint | undefined;
-      if (!bp || !Array.isArray(bp.entries) || bp.entries.length === 0) continue;
+      if (!bp) continue;
+      const rawEntries = Array.isArray(bp.entries) ? bp.entries : [];
+      const rawRails = Array.isArray(bp.rails) ? bp.rails : [];
+      const rawTiles = Array.isArray(bp.tiles) ? bp.tiles : [];
+      if (rawEntries.length === 0 && rawRails.length === 0 && rawTiles.length === 0) continue;
       const cleanEntries: CapytorioBlueprintEntry[] = [];
-      for (let j = 0; j < bp.entries.length && cleanEntries.length < 256; j++) {
-        const e = bp.entries[j] as Partial<CapytorioBlueprintEntry> | undefined;
+      for (let j = 0; j < rawEntries.length && cleanEntries.length < 512; j++) {
+        const e = rawEntries[j] as Partial<CapytorioBlueprintEntry> | undefined;
         if (
           !e ||
           typeof e.dx !== 'number' ||
@@ -1191,23 +1249,49 @@ export function hydrateCapytorioEngineState(
           baseType: resolvedBpType,
           dir: ((e.dir ?? 1) & 3) as CapytorioDirection,
           flipped: e.flipped ? true : undefined,
+          quality: isCapytorioQualityId(e.quality) ? e.quality : undefined,
+          tunnelType: e.tunnelType === 'input' || e.tunnelType === 'output' ? e.tunnelType : undefined,
           recipeId:
-            typeof e.recipeId === 'string' && RECIPE_BY_ID.has(e.recipeId)
+            typeof e.recipeId === 'string' &&
+            (RECIPE_BY_ID.has(e.recipeId) || e.recipeId.startsWith('parameter_'))
               ? e.recipeId
               : undefined,
+          recipeQuality: isCapytorioQualityId(e.recipeQuality) ? e.recipeQuality : undefined,
           splitterInputPriority: e.splitterInputPriority,
           splitterOutputPriority: e.splitterOutputPriority,
           splitterFilterItem: e.splitterFilterItem,
+          filterQuality: isCapytorioQualityId(e.filterQuality) ? e.filterQuality : undefined,
           inserterFilterMode: e.inserterFilterMode,
           inserterFilters: Array.isArray(e.inserterFilters)
             ? e.inserterFilters.slice(0, 5)
             : undefined,
+          inserterFilterQualities: Array.isArray(e.inserterFilterQualities)
+            ? e.inserterFilterQualities.slice(0, 5)
+            : undefined,
           inserterStackLimit: e.inserterStackLimit,
           chestSlotLimit: e.chestSlotLimit,
+          modules: Array.isArray(e.modules) ? e.modules.slice(0, 16) : undefined,
+          moduleQualities: Array.isArray(e.moduleQualities) ? e.moduleQualities.slice(0, 16) : undefined,
+          constantConfig: e.constantConfig,
+          arithmeticConfig: e.arithmeticConfig,
+          deciderConfig: e.deciderConfig,
+          selectorConfig: e.selectorConfig,
+          circuitBehavior: e.circuitBehavior,
+          logisticConfig: e.logisticConfig,
+          speakerConfig: e.speakerConfig,
+          displayPanelConfig: e.displayPanelConfig,
+          powerSwitchClosed: typeof e.powerSwitchClosed === 'boolean' ? e.powerSwitchClosed : undefined,
+          lampColorMode: typeof e.lampColorMode === 'number' ? Math.trunc(e.lampColorMode) : undefined,
+          stationName: typeof e.stationName === 'string' ? e.stationName.slice(0, 80) : undefined,
+          stationLimit: typeof e.stationLimit === 'number' ? Math.max(0, Math.round(e.stationLimit)) : undefined,
+          stationColor: e.stationColor,
+          logisticSectionsMeta: Array.isArray(e.logisticSectionsMeta)
+            ? e.logisticSectionsMeta.slice(0, 16)
+            : undefined,
         });
       }
-      if (cleanEntries.length === 0) continue;
-      const bounds = computeBlueprintBounds(cleanEntries);
+      if (cleanEntries.length === 0 && rawRails.length === 0 && rawTiles.length === 0) continue;
+      const bounds = computeBlueprintBounds(cleanEntries, rawRails, rawTiles);
       host.blueprintLibrary.push({
         id:
           typeof bp.id === 'string' && bp.id.trim().length > 0
@@ -1230,6 +1314,19 @@ export function hydrateCapytorioEngineState(
         width: bounds.width,
         height: bounds.height,
         entries: cleanEntries,
+        ...(rawRails.length > 0 ? { rails: rawRails.slice(0, 512) } : {}),
+        ...(Array.isArray(bp.wires) && bp.wires.length > 0 ? { wires: bp.wires.slice(0, 1024) } : {}),
+        ...(rawTiles.length > 0 ? { tiles: rawTiles.slice(0, 2048) } : {}),
+        ...(Array.isArray(bp.schedules) && bp.schedules.length > 0
+          ? { schedules: bp.schedules.slice(0, 64) }
+          : {}),
+        ...(bp.snapToGrid ? { snapToGrid: { ...bp.snapToGrid } } : {}),
+        ...(Array.isArray(bp.parameters) && bp.parameters.length > 0
+          ? { parameters: bp.parameters.slice(0, 16) }
+          : {}),
+        ...(Array.isArray(bp.bookPath) && bp.bookPath.length > 0
+          ? { bookPath: bp.bookPath.slice(0, 8) }
+          : {}),
       });
     }
   }

@@ -1530,6 +1530,16 @@ export class CapytorioPlayController {
     return picked;
   }
 
+  public applyCapytorioBlueprintParameters(values: Record<string, string>): boolean {
+    if (!this.host.capytorioEngine) return false;
+    const ok = this.host.capytorioEngine.applyClipboardBlueprintParameters(values);
+    if (ok) {
+      AudioService.playCapytorioUiClick('tool');
+      this.host.emitCapytorioSnapshot();
+    }
+    return ok;
+  }
+
   public deleteCapytorioBlueprint(id: string): boolean {
     if (!this.host.capytorioEngine) return false;
     const removed = this.host.capytorioEngine.deleteBlueprintFromLibrary(id);

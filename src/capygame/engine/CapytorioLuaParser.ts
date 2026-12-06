@@ -44,6 +44,15 @@ export function normalizeFactorioId(rawName: string): string {
   return trimmed.toLowerCase().replace(/[\s-]+/g, '_');
 }
 
+const LUA_ENTITY_ALIASES: Readonly<Record<string, string>> = {
+  captive_biter_spawner: 'captive_sausage_dog_kennel',
+};
+
+export function normalizeFactorioEntityId(rawName: string): string {
+  const normalized = normalizeFactorioId(rawName);
+  return LUA_ENTITY_ALIASES[normalized] ?? normalized;
+}
+
 function readLongBracket(src: string, startPos: number): { text: string; nextPos: number } | null {
   if (src[startPos] !== '[') return null;
   let eqCount = 0;
