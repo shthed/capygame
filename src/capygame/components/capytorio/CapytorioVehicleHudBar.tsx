@@ -103,6 +103,7 @@ export interface CapytorioVehicleHudBarProps {
   onInspectEmbarkedTrain: () => void;
   onSetVehicleAutoFire: (vehicleId: number, enabled: boolean) => void;
   onFireVehicleManual: () => void;
+  onSetVehicleFireHeld?: (held: boolean) => void;
   onDisembarkVehicle: () => void;
   onClearSpidertronWaypoints: (vehicleId: number) => void;
   onBoopShooDog: (dogId?: number) => void;
@@ -155,6 +156,7 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
     onInspectEmbarkedTrain,
     onSetVehicleAutoFire,
     onFireVehicleManual,
+    onSetVehicleFireHeld,
     onDisembarkVehicle,
     onClearSpidertronWaypoints,
     onBoopShooDog,
@@ -165,9 +167,15 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
     const showEnterVehicle = !isDriving && hasEnterableVehicle;
     const showPreviewReadout = railPreviewSegments > 0 && (railGhostLocked || railPreviewSegments > 1);
     const [isHoldingBoop, setIsHoldingBoop] = useState(false);
+    const [isHoldingFire, setIsHoldingFire] = useState(false);
+    const holdingFireRef = useRef(false);
     const boopIntervalRef = useRef<number | null>(null);
     const onBoopRef = useRef(onBoopShooDog);
     onBoopRef.current = onBoopShooDog;
+    const onSetVehicleFireHeldRef = useRef(onSetVehicleFireHeld);
+    onSetVehicleFireHeldRef.current = onSetVehicleFireHeld;
+    const onFireVehicleManualRef = useRef(onFireVehicleManual);
+    onFireVehicleManualRef.current = onFireVehicleManual;
 
     const stopRapidBoop = useCallback(() => {
       if (boopIntervalRef.current !== null) {
@@ -175,6 +183,20 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
         boopIntervalRef.current = null;
       }
       setIsHoldingBoop(false);
+    }, []);
+
+    const stopVehicleFireHold = useCallback(() => {
+      if (!holdingFireRef.current) return;
+      holdingFireRef.current = false;
+      setIsHoldingFire(false);
+      onSetVehicleFireHeldRef.current?.(false);
+    }, []);
+
+    const startVehicleFireHold = useCallback(() => {
+      holdingFireRef.current = true;
+      setIsHoldingFire(true);
+      onSetVehicleFireHeldRef.current?.(true);
+      onFireVehicleManualRef.current();
     }, []);
 
     const startRapidBoop = useCallback(() => {
@@ -193,6 +215,12 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
     }, [showBoop, stopRapidBoop]);
 
     useEffect(() => {
+      if (!embarkedVehicle) {
+        stopVehicleFireHold();
+      }
+    }, [embarkedVehicle, stopVehicleFireHold]);
+
+    useEffect(() => {
       if (!isHoldingBoop) return;
       const handleRelease = () => stopRapidBoop();
       window.addEventListener('pointerup', handleRelease);
@@ -205,7 +233,21 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
       };
     }, [isHoldingBoop, stopRapidBoop]);
 
+    useEffect(() => {
+      if (!isHoldingFire) return;
+      const handleRelease = () => stopVehicleFireHold();
+      window.addEventListener('pointerup', handleRelease);
+      window.addEventListener('pointercancel', handleRelease);
+      window.addEventListener('blur', handleRelease);
+      return () => {
+        window.removeEventListener('pointerup', handleRelease);
+        window.removeEventListener('pointercancel', handleRelease);
+        window.removeEventListener('blur', handleRelease);
+      };
+    }, [isHoldingFire, stopVehicleFireHold]);
+
     useEffect(() => stopRapidBoop, [stopRapidBoop]);
+    useEffect(() => stopVehicleFireHold, [stopVehicleFireHold]);
 
     if (
       !isRailToolActive &&
@@ -561,9 +603,24 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
               <button
                 type="button"
                 data-testid="capytorio-vehicle-fire-btn"
-                onClick={onFireVehicleManual}
-                title="Manual Fire [Space]"
-                className={`h-7 px-2 rounded-[2px] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${BTN_ACTIVE}`}
+                onPointerDown={(e) => {
+                  if (e.pointerType === 'mouse' && e.button !== 0) return;
+                  e.preventDefault();
+                  startVehicleFireHold();
+                }}
+                onPointerUp={stopVehicleFireHold}
+                onPointerCancel={stopVehicleFireHold}
+                onPointerLeave={stopVehicleFireHold}
+                onBlur={stopVehicleFireHold}
+                onClick={(e) => {
+                  if (e.detail === 0) {
+                    onFireVehicleManual();
+                  }
+                }}
+                title="Click or hold to fire vehicle weapon continuously [Space]"
+                className={`h-7 px-2 rounded-[2px] flex items-center gap-1 cursor-pointer select-none touch-none whitespace-nowrap shrink-0 transition-transform ${
+                  isHoldingFire ? 'scale-95 ring-2 ring-[#fde68a]/80 ' : ''
+                }${BTN_ACTIVE}`}
               >
                 <Crosshair className="w-3 h-3 shrink-0" />
                 <span>Fire</span>

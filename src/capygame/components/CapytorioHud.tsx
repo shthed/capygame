@@ -198,7 +198,7 @@ export interface CapytorioHudProps {
   onClearInspection: () => void;
   onDemolishMachineAt: (gx: number, gz: number) => void;
   onMoveMachineAt: (gx: number, gz: number) => void;
-  onRotateDir: () => void;
+  onRotateDir: (ccw?: boolean) => void;
   onFlipBlueprintH: () => void;
   onFlipBlueprintV: () => void;
   onActivateLastBlueprint: () => void;
@@ -328,6 +328,7 @@ export interface CapytorioHudProps {
   onDisembarkVehicle?: () => void;
   onSetVehicleAutoFire?: (vehicleId: number, enabled: boolean) => void;
   onFireVehicleManual?: () => void;
+  onSetVehicleFireHeld?: (held: boolean) => void;
   onClearSpidertronWaypoints?: (vehicleId: number) => void;
   onAddVehicleEquipment?: (
     vehicleId: number,
@@ -622,6 +623,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onDisembarkVehicle,
   onSetVehicleAutoFire,
   onFireVehicleManual,
+  onSetVehicleFireHeld,
   onClearSpidertronWaypoints,
   onAddVehicleEquipment,
   onRemoveVehicleEquipment,
@@ -4291,6 +4293,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               onSetVehicleAutoFire?.(vehicleId, enabled)
             }
             onFireVehicleManual={() => onFireVehicleManual?.()}
+            onSetVehicleFireHeld={(held) => onSetVehicleFireHeld?.(held)}
             onDisembarkVehicle={() => onDisembarkVehicle?.()}
             onClearSpidertronWaypoints={(vehicleId) =>
               onClearSpidertronWaypoints?.(vehicleId)
@@ -4493,8 +4496,12 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                   <button
                     type="button"
                     data-testid="capytorio-clip-rotate-btn"
-                    onClick={onRotateDir}
-                    title="Rotate blueprint 90° [R] (Shift+R CCW)"
+                    onClick={() => onRotateDir(false)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      onRotateDir(true);
+                    }}
+                    title="Rotate blueprint 90° [R] (Right-click / Shift+R CCW)"
                     aria-label="Rotate 90°"
                     className={`h-6 px-1.5 rounded-[2px] text-[10px] font-mono cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
                   >

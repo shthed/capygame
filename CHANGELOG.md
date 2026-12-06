@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.80.0] - 2026-12-06 ([#104](https://github.com/shthed/capygame/pull/104))
+
+- Made **Capytorio** fully playable on desktop with just the mouse (matching mobile touch ergonomics so you never need to touch the keyboard): left-dragging in Hand/Inspect, regular building tools, vehicles, trains, UFO flight, or Remote View activates the smooth floating virtual joystick, middle-dragging moves anywhere with any tool, right-dragging on empty ground moves while keeping linear smart-drag tools equipped, quick right-click on empty ground (or clicking an already-selected Quickbar slot) clears back to Hand/Inspect, and 3D Chase camera splits left-drag to walk and right-drag to orbit. *(Est. ~1d by hand / ~12m AI)*
+- Added keyboardless mouse/touch hold controls across Capytorio HUD surfaces: press-and-hold continuous firing on the vehicle **Fire** button, a holdable **Boost** button during UFO air flight, and right-click counter-clockwise 90-degree rotation on Quickbar and Blueprint rotate buttons. *(Est. ~3h by hand / ~5m AI)*
+
 ## [1.79.0] - 2026-12-06 ([#102](https://github.com/shthed/capygame/pull/102))
 
 - Upgraded Capytorio turret defense so Laser turrets emit continuous, rapid-fire 3D beams that pop all stolen items off Sausage Dogs and immediately extinguish when a dog retreats, while Gun, Laser, Flamethrower, Tesla, Rocket, and Railgun turrets intelligently split targets across separate enemies in range and never fire on retreating dogs. *(Est. ~1d by hand / ~12m AI)*

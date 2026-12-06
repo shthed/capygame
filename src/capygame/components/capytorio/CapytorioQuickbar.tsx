@@ -50,7 +50,7 @@ export interface CapytorioQuickbarProps {
   recentSlots: string[];
   dirLabel: string;
   onSelectTool: (toolId: string, promoteToRecent?: boolean) => void;
-  onRotateDir: () => void;
+  onRotateDir: (ccw?: boolean) => void;
   onFlipDir?: () => void;
   onSetClipboardMode: (mode: CapytorioClipboardToolState, shape?: CapytorioSelectionShape) => void;
   onClearClipboard: () => void;
@@ -116,7 +116,7 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
     : null;
 
   let statusName = 'Hand Mine & Inspect';
-  let statusMeta = 'Click tile to inspect · [E] Mine or Pickup';
+  let statusMeta = 'Drag to move · Click tile to inspect/mine';
   if (isClipboardActive) {
     if (clip.toolState === 'paste') {
       statusName = `Blueprint Paste (${clip.count})`;
@@ -241,7 +241,7 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
             )}
           </div>
           <span className="hidden sm:inline font-mono text-[9.5px] text-[#7c8391] whitespace-nowrap shrink-0">
-            [R] Rotate · [Q] Pipette · [Alt+Click] Pedia
+            Drag: Move · R-Click: Demolish/Clear · [R] Rotate · [Q] Pipette
           </span>
         </div>
 
@@ -269,8 +269,8 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                     footprint: `${fp.width}×${fp.height}`,
                     stockCount: count,
                     hint: snap.freeBuildMode
-                      ? 'Free Build · Tap Equip · Hold / Alt+Click Pedia'
-                      : 'Tap Equip · Hold / Alt+Click Pedia',
+                      ? 'Free Build · Click Equip/Unequip · Hold / Alt+Click Pedia'
+                      : 'Click Equip/Unequip · Hold / Alt+Click Pedia',
                   });
                 return (
                   <CapytorioSlotTile
@@ -303,7 +303,7 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                         onOpenPedia(toolId);
                         return;
                       }
-                      onSelectTool(toolId, false);
+                      onSelectTool(selected ? 'mine' : toolId, false);
                     }}
                   />
                 );
@@ -325,7 +325,7 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                   itemShape: shape,
                   color: meta.cssColor,
                   stockCount: count,
-                  hint: 'Tap Select · Click chest/reactor to insert · Hold Pedia',
+                  hint: 'Click Select/Unequip · Click chest/reactor to insert · Hold Pedia',
                 });
               return (
                 <CapytorioSlotTile
@@ -357,7 +357,7 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                       onOpenPedia(toolId);
                       return;
                     }
-                    onSelectTool(toolId, false);
+                    onSelectTool(selected ? 'mine' : toolId, false);
                   }}
                 />
               );
@@ -397,15 +397,19 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
               data-testid="capytorio-rotate-btn"
               title={
                 clip.toolState === 'paste'
-                  ? 'Rotate Blueprint 90° [R]'
+                  ? 'Rotate Blueprint 90° [R] (Right-click CCW)'
                   : inspected
-                    ? `Rotate Selected ${inspectedSpec?.shortName ?? 'Building'} (${dirLabel}) [R]`
-                    : `Rotate Placement Direction (${dirLabel}) [R]`
+                    ? `Rotate Selected ${inspectedSpec?.shortName ?? 'Building'} (${dirLabel}) [R] (Right-click CCW)`
+                    : `Rotate Placement Direction (${dirLabel}) [R] (Right-click CCW)`
               }
               aria-label={
                 clip.toolState === 'paste' ? 'Rotate Blueprint 90°' : `Rotate (${dirLabel})`
               }
-              onClick={onRotateDir}
+              onClick={() => onRotateDir(false)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                onRotateDir(true);
+              }}
               className={`w-8 h-9 sm:w-9 sm:h-9 rounded-[2px] cursor-pointer flex items-center justify-center shrink-0 ${FACTORIO_BTN_IDLE}`}
             >
               <RotateCcw className="w-4 h-4" />

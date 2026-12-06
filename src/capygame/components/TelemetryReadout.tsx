@@ -71,6 +71,7 @@ export type TelemetryReadoutProps =
       activeMode: PlayStyle;
       onBoardUfo: () => void;
       onLandUfo: () => void;
+      onUfoBoostChange?: (held: boolean) => void;
     }
   | {
       variant: 'ufo_rail_actions';
@@ -221,6 +222,67 @@ const UfoHomeActionButton: React.FC<UfoHomeActionButtonProps> = ({
       }`}
     >
       <Home className={iconSize} />
+    </button>
+  );
+};
+
+const UfoBoostHoldButton: React.FC<{ onBoostChange: (held: boolean) => void }> = ({
+  onBoostChange,
+}) => {
+  const [isHolding, setIsHolding] = useState(false);
+  const holdingRef = useRef(false);
+  const onBoostRef = useRef(onBoostChange);
+  onBoostRef.current = onBoostChange;
+
+  const stopBoost = () => {
+    if (!holdingRef.current) return;
+    holdingRef.current = false;
+    setIsHolding(false);
+    onBoostRef.current(false);
+  };
+
+  useEffect(() => {
+    if (!isHolding) return;
+    const handleRelease = () => stopBoost();
+    window.addEventListener('pointerup', handleRelease);
+    window.addEventListener('pointercancel', handleRelease);
+    window.addEventListener('blur', handleRelease);
+    return () => {
+      window.removeEventListener('pointerup', handleRelease);
+      window.removeEventListener('pointercancel', handleRelease);
+      window.removeEventListener('blur', handleRelease);
+    };
+  }, [isHolding]);
+
+  useEffect(() => stopBoost, []);
+
+  return (
+    <button
+      type="button"
+      data-testid="ufo-boost-btn"
+      onPointerDown={(e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        e.preventDefault();
+        holdingRef.current = true;
+        setIsHolding(true);
+        onBoostRef.current(true);
+      }}
+      onPointerUp={stopBoost}
+      onPointerCancel={stopBoost}
+      onPointerLeave={stopBoost}
+      onBlur={stopBoost}
+      title="Hold to boost UFO flight speed [Shift]"
+      className={`min-h-11 px-3.5 py-2 rounded-xl border shadow-2xl flex items-center gap-1.5 text-xs font-semibold cursor-pointer select-none touch-none transition-colors whitespace-nowrap ${
+        isHolding
+          ? 'bg-sky-900/95 border-sky-300 text-sky-100 scale-95'
+          : 'bg-zinc-950/95 hover:bg-zinc-900 border-sky-400/70 text-sky-100'
+      }`}
+    >
+      <Zap className="w-4 h-4 shrink-0 text-sky-300" />
+      <span>Boost</span>
+      <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/45 text-[10px] font-mono text-sky-200">
+        Shift
+      </span>
     </button>
   );
 };
@@ -408,8 +470,11 @@ export const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo((pro
       return (
         <div
           data-testid="ufo-air-flight-controls"
-          className={`fixed left-1/2 -translate-x-1/2 ${bottomClass} z-20 pointer-events-auto flex items-center justify-center`}
+          className={`fixed left-1/2 -translate-x-1/2 ${bottomClass} z-20 pointer-events-auto flex items-center justify-center gap-2`}
         >
+          {props.onUfoBoostChange && (
+            <UfoBoostHoldButton onBoostChange={props.onUfoBoostChange} />
+          )}
           <button
             type="button"
             data-testid="land-ufo-btn"

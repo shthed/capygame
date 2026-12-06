@@ -123,8 +123,10 @@ import {
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_PERFORMANCE_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
+  resolveCapytorioCanvasPointerMode,
   resolveCapytorioClipboardPointerAction,
   resolveContextualHelpPediaTarget,
+  shouldUseCanvasMouseDragMouselook,
 } from '../engine/capytorio/CapytorioStateGuard';
 import type {
   CapytorioCraftGroupTab,
@@ -1495,6 +1497,7 @@ export const CapyGameView: React.FC = () => {
     | 'onDisembarkVehicle'
     | 'onSetVehicleAutoFire'
     | 'onFireVehicleManual'
+    | 'onSetVehicleFireHeld'
     | 'onClearSpidertronWaypoints'
     | 'onAddVehicleEquipment'
     | 'onRemoveVehicleEquipment'
@@ -1706,9 +1709,9 @@ export const CapyGameView: React.FC = () => {
           );
         }
       },
-      onRotateDir: () => {
+      onRotateDir: (ccw = false) => {
         const snapBefore = managerRef.current?.getCapytorioSnapshot();
-        const nextDir = managerRef.current?.rotateCapytorioDirection();
+        const nextDir = managerRef.current?.rotateCapytorioDirection(ccw);
         const snapAfter = managerRef.current?.getCapytorioSnapshot();
         const isRailTool =
           snapBefore?.selectedTool === 'rail' ||
@@ -1717,7 +1720,7 @@ export const CapyGameView: React.FC = () => {
           snapBefore?.selectedTool === 'rail_signal' ||
           snapBefore?.selectedTool === 'rail_chain_signal';
         if (snapBefore?.clipboard.toolState === 'paste') {
-          showToast('Rotated blueprint 90°');
+          showToast(ccw ? 'Rotated blueprint 90° CCW' : 'Rotated blueprint 90°');
         } else if (isRailTool && snapAfter) {
           showToast(`Rail Heading ${snapAfter.railDir16}/16`);
         } else if (snapBefore?.inspectedMachine && nextDir !== undefined) {
@@ -2269,7 +2272,7 @@ export const CapyGameView: React.FC = () => {
             document.activeElement.blur();
           }
           showToast(
-            'Boarded train — W/S Throttle · A/D Switch · [G] Couple · [V] Decouple · [Enter] Exit'
+            'Boarded train — Drag / W·S Throttle · A·D Switch · [G] Couple · [V] Decouple · [Enter] Exit'
           );
         } else {
           showToast('Move closer to a locomotive to board');
@@ -2312,7 +2315,7 @@ export const CapyGameView: React.FC = () => {
           ) {
             document.activeElement.blur();
           }
-          showToast('Boarded vehicle — WASD Drive · [Space] Fire · [Enter] Exit');
+          showToast('Boarded vehicle — Drag / WASD Drive · Fire button or [Space] · [Enter] Exit');
         } else {
           showToast('Move closer to board vehicle');
         }
@@ -2333,6 +2336,9 @@ export const CapyGameView: React.FC = () => {
       },
       onFireVehicleManual: () => {
         managerRef.current?.getCapytorioController()?.fireVehicleManual();
+      },
+      onSetVehicleFireHeld: (held) => {
+        managerRef.current?.getCapytorioController()?.setVehicleFireHeld(held);
       },
       onClearSpidertronWaypoints: (vehicleId) => {
         const ok = managerRef.current
@@ -4290,36 +4296,63 @@ export const CapyGameView: React.FC = () => {
         }
       }
 
-      if (
-        managerRef.current.getCapytorioCameraMode() === 'oblique' &&
-        clipState === 'off' &&
-        !managerRef.current.isUfoAirFlightActive()
-      ) {
+      if (clipState === 'off') {
+        if (e.button === 1) {
+          e.preventDefault();
+        }
         const curTool = cSnap.selectedTool;
-        const isBeltTool =
+        const cameraMode = managerRef.current.getCapytorioCameraMode();
+        const isUfoAirFlight = managerRef.current.isUfoAirFlightActive();
+        const isDrivingVehicleOrTrain = Boolean(cSnap.embarkedVehicle || cSnap.embarkedTrain);
+        const isSmartDragTool =
           managerRef.current.isCapytorioBeltToolSelected() ||
           managerRef.current.isCapytorioUndergroundBeltToolSelected() ||
           managerRef.current.isCapytorioUndergroundPipeToolSelected() ||
           managerRef.current.isCapytorioElectricPoleToolSelected() ||
           managerRef.current.isCapytorioPipeToolSelected() ||
           managerRef.current.isCapytorioRailToolSelected();
-        if ((pointerType === 'mouse' && e.button === 2) || curTool === 'demolish') {
-          if (
-            pointerType === 'mouse' &&
-            e.button === 2 &&
-            (cSnap.hasRailPlannerPreview || cSnap.railPreviewSegments > 0) &&
-            managerRef.current.cancelCapytorioRailGhostPlanner()
-          ) {
+        const hasActiveRailPreview = Boolean(
+          cSnap.hasRailPlannerPreview || cSnap.railPreviewSegments > 0
+        );
+        const hasDemolishableAtCursor =
+          pointerType === 'mouse' && e.button === 2 && cameraMode === 'oblique' && !isUfoAirFlight
+            ? managerRef.current.hasCapytorioDemolishableAtNdc(ndcX, ndcY)
+            : false;
+        const canStartBeltReorient =
+          cameraMode === 'oblique' &&
+          !isUfoAirFlight &&
+          !isDrivingVehicleOrTrain &&
+          e.button === 0 &&
+          (curTool === 'mine' || curTool === 'inspect')
+            ? managerRef.current.canStartCapytorioBeltReorientDragAtNdc(ndcX, ndcY, true).ok
+            : false;
+
+        const pointerMode = resolveCapytorioCanvasPointerMode({
+          pointerType,
+          button: e.button,
+          cameraMode,
+          selectedTool: curTool,
+          isSmartDragTool,
+          canStartBeltReorient,
+          hasActiveRailPreview,
+          hasDemolishableAtCursor,
+          isUfoAirFlightActive: isUfoAirFlight,
+          isDrivingVehicleOrTrain,
+          mouselookEnabled: gameSettingsRef.current.mouselookEnabled !== false,
+        });
+
+        if (pointerMode === 'cancel_rail_preview') {
+          if (managerRef.current.cancelCapytorioRailGhostPlanner()) {
             pointerGestureRef.current.pointerId = null;
             return;
           }
+        } else if (pointerMode === 'demolish') {
           capytorioDragRef.current.active = true;
           capytorioDragRef.current.mode = 'demolish';
           capytorioDragRef.current.originNdcX = ndcX;
           capytorioDragRef.current.originNdcY = ndcY;
           return;
-        }
-        if (e.button === 0 && isBeltTool) {
+        } else if (pointerMode === 'smart_belt') {
           if (managerRef.current.beginCapytorioSmartBeltDrag(ndcX, ndcY, true, e.shiftKey)) {
             capytorioDragRef.current.active = true;
             capytorioDragRef.current.mode = 'smart_belt';
@@ -4327,27 +4360,14 @@ export const CapyGameView: React.FC = () => {
             capytorioDragRef.current.originNdcY = ndcY;
             return;
           }
-        }
-        if (e.button === 0 && curTool === 'mine') {
-          const beltHit = managerRef.current.canStartCapytorioBeltReorientDragAtNdc(
-            ndcX,
-            ndcY,
-            pointerType !== 'mouse'
-          );
-          if (beltHit.ok && managerRef.current.beginCapytorioSmartBeltDrag(ndcX, ndcY, false)) {
+        } else if (pointerMode === 'reorient_belt') {
+          if (managerRef.current.beginCapytorioSmartBeltDrag(ndcX, ndcY, false)) {
             capytorioDragRef.current.active = true;
             capytorioDragRef.current.mode = 'reorient_belt';
             capytorioDragRef.current.originNdcX = ndcX;
             capytorioDragRef.current.originNdcY = ndcY;
             return;
           }
-        }
-        if (pointerType === 'mouse' && e.button === 0 && curTool !== 'mine') {
-          capytorioDragRef.current.active = true;
-          capytorioDragRef.current.mode = 'place';
-          capytorioDragRef.current.originNdcX = ndcX;
-          capytorioDragRef.current.originNdcY = ndcY;
-          return;
         }
       }
     }
@@ -4362,9 +4382,18 @@ export const CapyGameView: React.FC = () => {
       return;
     }
 
-    const useMouseDragMouselook =
-      pointerType === 'mouse' && gameSettingsRef.current.mouselookEnabled !== false;
-    if (!useMouseDragMouselook) {
+    const isCapytorioPlaying =
+      managerRef.current.currentMode === 'capytorio' &&
+      managerRef.current.cosmicStage === 'playing' &&
+      !managerRef.current.getUniverseScaleTelemetry().active;
+    const useMouseDragMouselook = shouldUseCanvasMouseDragMouselook({
+      pointerType,
+      button: e.button,
+      mouselookEnabled: gameSettingsRef.current.mouselookEnabled !== false,
+      isCapytorioPlaying,
+      capytorioCameraMode: managerRef.current.getCapytorioCameraMode(),
+    });
+    if (!useMouseDragMouselook && pointerType !== 'mouse') {
       setTouchVisual({
         active: true,
         originX: e.clientX,
@@ -4632,16 +4661,23 @@ export const CapyGameView: React.FC = () => {
       g.maxDist = dist;
     }
 
-    if (
-      dist > 6 &&
+    const isCapytorioPlaying =
       managerRef.current.currentMode === 'capytorio' &&
       managerRef.current.cosmicStage === 'playing' &&
-      !managerRef.current.getUniverseScaleTelemetry().active
-    ) {
+      !managerRef.current.getUniverseScaleTelemetry().active;
+
+    if (dist > 6 && isCapytorioPlaying) {
       managerRef.current.setCapytorioInspectDragActive(true);
     }
 
-    if (g.pointerType === 'mouse' && gameSettingsRef.current.mouselookEnabled !== false) {
+    const useMouseDragMouselook = shouldUseCanvasMouseDragMouselook({
+      pointerType: g.pointerType,
+      button: g.button,
+      mouselookEnabled: gameSettingsRef.current.mouselookEnabled !== false,
+      isCapytorioPlaying,
+      capytorioCameraMode: managerRef.current.getCapytorioCameraMode(),
+    });
+    if (useMouseDragMouselook) {
       if (!isFreeMouselookRef.current && (stepDx !== 0 || stepDy !== 0)) {
         managerRef.current.applyMouseLookDelta(stepDx, stepDy);
       }
@@ -4652,6 +4688,8 @@ export const CapyGameView: React.FC = () => {
     const clampedX = Math.max(-1, Math.min(1, dx / maxJoystickRadius));
     const clampedZ = Math.max(-1, Math.min(1, dy / maxJoystickRadius));
 
+    const clampedVisDist = Math.min(dist, maxJoystickRadius);
+    const angle = Math.atan2(dy, dx);
     if (dist > 6) {
       managerRef.current.moveInput.x = clampedX;
       managerRef.current.moveInput.z = clampedZ;
@@ -4661,19 +4699,25 @@ export const CapyGameView: React.FC = () => {
         const normX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         managerRef.current.pointerTargetX = Math.max(-1, Math.min(1, normX));
       }
-    }
 
-    const clampedVisDist = Math.min(dist, maxJoystickRadius);
-    const angle = Math.atan2(dy, dx);
-    setTouchVisual((prev) =>
-      prev.active
-        ? {
-            ...prev,
-            currentX: prev.originX + Math.cos(angle) * clampedVisDist,
-            currentY: prev.originY + Math.sin(angle) * clampedVisDist,
-          }
-        : prev
-    );
+      setTouchVisual({
+        active: true,
+        originX: g.originX,
+        originY: g.originY,
+        currentX: g.originX + Math.cos(angle) * clampedVisDist,
+        currentY: g.originY + Math.sin(angle) * clampedVisDist,
+      });
+    } else {
+      setTouchVisual((prev) =>
+        prev.active
+          ? {
+              ...prev,
+              currentX: prev.originX + Math.cos(angle) * clampedVisDist,
+              currentY: prev.originY + Math.sin(angle) * clampedVisDist,
+            }
+          : prev
+      );
+    }
   };
 
   const handleCanvasPointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -4921,12 +4965,23 @@ export const CapyGameView: React.FC = () => {
       return;
     }
 
+    const isCapytorioPlaying = Boolean(
+      managerRef.current &&
+        managerRef.current.currentMode === 'capytorio' &&
+        managerRef.current.cosmicStage === 'playing' &&
+        !managerRef.current.getUniverseScaleTelemetry().active
+    );
     const elapsed = performance.now() - g.startTime;
-    const tapMaxMs = wasCapytorioPress ? 1200 : 350;
+    const tapMaxMs = wasCapytorioPress || isCapytorioPlaying ? 1200 : 350;
     const wasQuickTap = !wasDragPaint && g.maxDist < 14 && elapsed < tapMaxMs;
-    const wasMouseDragMouselook =
-      g.pointerType === 'mouse' && gameSettingsRef.current.mouselookEnabled !== false;
     const releasedButton = g.button;
+    const wasMouseDragMouselook = shouldUseCanvasMouseDragMouselook({
+      pointerType: g.pointerType,
+      button: releasedButton,
+      mouselookEnabled: gameSettingsRef.current.mouselookEnabled !== false,
+      isCapytorioPlaying,
+      capytorioCameraMode: managerRef.current?.getCapytorioCameraMode() ?? 'oblique',
+    });
 
     g.pointerId = null;
     if (wasDragPaint) {
@@ -4950,26 +5005,37 @@ export const CapyGameView: React.FC = () => {
     }
 
     if (managerRef.current) {
-      if (!wasMouseDragMouselook) {
+      if (syncMoveInputRef.current) {
+        syncMoveInputRef.current();
+      } else {
         managerRef.current.moveInput.x = 0;
         managerRef.current.moveInput.z = 0;
-        managerRef.current.pointerTargetX = null;
       }
+      managerRef.current.pointerTargetX = null;
 
       if (wasQuickTap) {
         const rect = e.currentTarget.getBoundingClientRect();
         const ndcX = rect.width > 0 ? ((e.clientX - rect.left) / rect.width) * 2 - 1 : 0;
         const ndcY = rect.height > 0 ? -((e.clientY - rect.top) / rect.height) * 2 + 1 : 0;
 
-        if (
-          managerRef.current.currentMode === 'capytorio' &&
-          managerRef.current.cosmicStage === 'playing' &&
-          !managerRef.current.getUniverseScaleTelemetry().active
-        ) {
+        if (isCapytorioPlaying) {
           if (releasedButton === 2) {
             const removed = managerRef.current.handleCapytorioSecondaryClick(ndcX, ndcY);
             if (removed) {
               showToast('Demolished & refunded 100%');
+            } else {
+              const cSnap = managerRef.current.getCapytorioSnapshot();
+              if (
+                cSnap &&
+                cSnap.clipboard.toolState === 'off' &&
+                cSnap.selectedTool !== 'mine' &&
+                cSnap.selectedTool !== 'inspect'
+              ) {
+                managerRef.current.setCapytorioTool('mine', false);
+                showToast('Hand / Inspect — drag to move');
+              } else if (cSnap?.inspectedTile) {
+                managerRef.current.clearCapytorioInspection();
+              }
             }
             setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
             return;
@@ -4988,6 +5054,8 @@ export const CapyGameView: React.FC = () => {
             setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
             return;
           }
+          setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
+          return;
         }
 
         if (!wasMouseDragMouselook || releasedButton === 0) {
@@ -6485,6 +6553,7 @@ export const CapyGameView: React.FC = () => {
       <div
         ref={mountRef}
         data-testid="capygame-canvas-container"
+        onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
         onPointerDown={handleCanvasPointerDown}
         onPointerMove={handleCanvasPointerMove}
         onPointerUp={handleCanvasPointerUpOrCancel}
@@ -8161,6 +8230,9 @@ export const CapyGameView: React.FC = () => {
             }}
             onLandUfo={() => {
               managerRef.current?.landAirFlightUfo();
+            }}
+            onUfoBoostChange={(held) => {
+              managerRef.current?.setUfoAirBoost(held);
             }}
           />
         )}

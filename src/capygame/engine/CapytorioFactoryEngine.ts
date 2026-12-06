@@ -6895,6 +6895,44 @@ export class CapytorioFactoryEngine {
     return { ok: true };
   }
 
+  /**
+   * Read-only check matching `demolishAt` so desktop right-click/drag can demolish
+   * when initiated over a structure/rail/vehicle and smoothly walk on empty ground.
+   */
+  public hasDemolishableAt(gx: number, gz: number): boolean {
+    if (this.getMachineAt(gx, gz)) return true;
+    const lx = gx * CAPYTORIO_TILE_SIZE;
+    const lz = gz * CAPYTORIO_TILE_SIZE;
+    if (this.vehicleSystem?.getVehicleAt(lx, lz, 2.5)) return true;
+    if (this.railNetwork) {
+      const train = this.railNetwork.findTrainAt(lx, lz, 3.0);
+      if (train && train.cars.length > 0) return true;
+      if (this.railNetwork.getSignalAt(gx, gz, true)) return true;
+      if (this.railNetwork.getSignalAt(gx, gz, false)) return true;
+      if (this.railNetwork.getTrainStopAt(gx, gz)) return true;
+      if (
+        this.railNetwork.getSegmentAt(gx, gz, true) ||
+        this.railNetwork.findSegmentNear(gx, gz, true, 1.6) ||
+        this.railNetwork.getSegmentAt(gx, gz, false) ||
+        this.railNetwork.findSegmentNear(gx, gz, false, 1.6)
+      ) {
+        return true;
+      }
+      const ramps = this.railNetwork.getAllRamps();
+      for (let i = 0; i < ramps.length; i++) {
+        const r = ramps[i];
+        if (Math.abs(r.gx - gx) <= 2 && Math.abs(r.gz - gz) <= 2) return true;
+      }
+      const supports = this.railNetwork.getAllSupports();
+      for (let i = 0; i < supports.length; i++) {
+        const s = supports[i];
+        if (Math.abs(s.gx - gx) <= 1 && Math.abs(s.gz - gz) <= 1) return true;
+      }
+      if (this.railNetwork.hasGhostRailAt(gx, gz)) return true;
+    }
+    return false;
+  }
+
   public demolishAt(gx: number, gz: number): CapytorioMachineType | null {
     const m = this.getMachineAt(gx, gz);
     if (!m) {

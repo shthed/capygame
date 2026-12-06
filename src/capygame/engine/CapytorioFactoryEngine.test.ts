@@ -6,8 +6,10 @@ import * as THREE from 'three';
 import { Capytorio3DRenderer, populateCapytorioAltBadgeSpec } from './CapytorioMeshBuilder';
 import type { CapytorioAltBadgeSpec } from './CapytorioAltIconRenderer';
 import {
+  resolveCapytorioCanvasPointerMode,
   resolveCapytorioClipboardPointerAction,
   sanitizeCapytorioStateShallow,
+  shouldUseCanvasMouseDragMouselook,
 } from './capytorio/CapytorioStateGuard';
 import {
   computeCapytorioAmbientMix,
@@ -5865,4 +5867,226 @@ test('Capytorio machine-loop topology caches invalidate cleanly on belt edits, d
     internals.tileMemoActive = false;
   }
 });
+
+test('Capytorio desktop mouse-only controls: floating joystick movement, right-drag empty ground, middle-drag anywhere, 3D chase split, and keyboardless HUD parity', () => {
+  const baseInput = {
+    pointerType: 'mouse' as const,
+    button: 0,
+    cameraMode: 'oblique' as const,
+    selectedTool: 'mine',
+    isSmartDragTool: false,
+    canStartBeltReorient: false,
+    hasActiveRailPreview: false,
+    hasDemolishableAtCursor: false,
+    isUfoAirFlightActive: false,
+    isDrivingVehicleOrTrain: false,
+    mouselookEnabled: true,
+  };
+
+  // 1. Oblique desktop left-drag in Hand/Inspect or regular placeable tools walks via floating joystick (matching mobile touch)
+  assert.equal(
+    resolveCapytorioCanvasPointerMode(baseInput),
+    'joystick_move',
+    'Desktop mouse left-drag in Hand/Inspect must walk via floating joystick'
+  );
+  assert.equal(
+    resolveCapytorioCanvasPointerMode({ ...baseInput, selectedTool: 'stone_furnace' }),
+    'joystick_move',
+    'Desktop mouse left-drag with regular non-smart building walks like mobile touch (click places 1, drag moves)'
+  );
+  assert.equal(
+    resolveCapytorioCanvasPointerMode({
+      ...baseInput,
+      selectedTool: 'transport_belt',
+      isSmartDragTool: true,
+    }),
+    'smart_belt',
+    'Smart-drag linear tools (belts/pipes/poles/rails) still smart-drag on left-drag'
+  );
+  assert.equal(
+    resolveCapytorioCanvasPointerMode({ ...baseInput, canStartBeltReorient: true }),
+    'reorient_belt',
+    'Dragging from an inspected/rotated belt in Hand/Inspect still reorients belts'
+  );
+  assert.equal(
+    resolveCapytorioCanvasPointerMode({ ...baseInput, selectedTool: 'demolish' }),
+    'demolish',
+    'Demolish tool still drag-demolishes on left-drag'
+  );
+
+  // 2. Right-drag demolishes on buildings / cancels rail preview, and walks on empty ground even while holding a belt tool
+  assert.equal(
+    resolveCapytorioCanvasPointerMode({
+      ...baseInput,
+      button: 2,
+      selectedTool: 'transport_belt',
+      isSmartDragTool: true,
+      hasDemolishableAtCursor: false,
+    }),
+    'joystick_move',
+    'Right-drag on empty ground moves freely without unequipping active belt/build tool'
+  );
+  assert.equal(
+    resolveCapytorioCanvasPointerMode({
+      ...baseInput,
+      button: 2,
+      selectedTool: 'transport_belt',
+      isSmartDragTool: true,
+      hasDemolishableAtCursor: true,
+    }),
+    'demolish',
+    'Right-click/drag over an existing structure still demolishes'
+  );
+  assert.equal(
+    resolveCapytorioCanvasPointerMode({
+      ...baseInput,
+      button: 2,
+      hasActiveRailPreview: true,
+      hasDemolishableAtCursor: true,
+    }),
+    'cancel_rail_preview',
+    'Right-click cancels active rail planner preview first'
+  );
+
+  // 3. Middle-drag ALWAYS moves regardless of tool, building under cursor, or camera mode
+  assert.equal(
+    resolveCapytorioCanvasPointerMode({
+      ...baseInput,
+      button: 1,
+      selectedTool: 'transport_belt',
+      isSmartDragTool: true,
+      hasDemolishableAtCursor: true,
+    }),
+    'joystick_move',
+    'Middle-drag always moves in Oblique mode with any tool'
+  );
+  assert.equal(
+    resolveCapytorioCanvasPointerMode({
+      ...baseInput,
+      button: 1,
+      cameraMode: 'chase',
+    }),
+    'joystick_move',
+    'Middle-drag always moves in 3D Chase mode'
+  );
+
+  // 4. Driving vehicles/trains & flying UFO route left-drag to joystick movement even if a belt tool was selected
+  assert.equal(
+    resolveCapytorioCanvasPointerMode({
+      ...baseInput,
+      selectedTool: 'transport_belt',
+      isSmartDragTool: true,
+      isDrivingVehicleOrTrain: true,
+    }),
+    'joystick_move',
+    'Left-drag while embarked in a vehicle or train always drives/throttles'
+  );
+  assert.equal(
+    resolveCapytorioCanvasPointerMode({
+      ...baseInput,
+      selectedTool: 'transport_belt',
+      isSmartDragTool: true,
+      isUfoAirFlightActive: true,
+    }),
+    'joystick_move',
+    'Left-drag while flying UFO in Capytorio always steers flight smoothly'
+  );
+
+  // 5. 3D Chase camera splits left-drag = walk and right-drag = orbit so zero keyboard is needed in 3D Chase too
+  assert.equal(
+    resolveCapytorioCanvasPointerMode({ ...baseInput, cameraMode: 'chase', button: 0 }),
+    'joystick_move',
+    '3D Chase left-drag walks like mobile touch'
+  );
+  assert.equal(
+    resolveCapytorioCanvasPointerMode({ ...baseInput, cameraMode: 'chase', button: 2 }),
+    'mouselook_orbit',
+    '3D Chase right-drag orbits the 3D camera'
+  );
+
+  // 6. shouldUseCanvasMouseDragMouselook keeps Forest/Universe unchanged while enabling joystick in Capytorio
+  assert.equal(
+    shouldUseCanvasMouseDragMouselook({
+      pointerType: 'mouse',
+      button: 0,
+      mouselookEnabled: true,
+      isCapytorioPlaying: false,
+      capytorioCameraMode: 'oblique',
+    }),
+    true,
+    'Outside Capytorio (Forest Games / Infinite Zoom), mouse-drag mouselook remains enabled'
+  );
+  assert.equal(
+    shouldUseCanvasMouseDragMouselook({
+      pointerType: 'mouse',
+      button: 0,
+      mouselookEnabled: true,
+      isCapytorioPlaying: true,
+      capytorioCameraMode: 'oblique',
+    }),
+    false,
+    'Inside Capytorio Oblique, mouse-drag never routes to no-op mouselook'
+  );
+  assert.equal(
+    shouldUseCanvasMouseDragMouselook({
+      pointerType: 'mouse',
+      button: 1,
+      mouselookEnabled: true,
+      isCapytorioPlaying: true,
+      capytorioCameraMode: 'chase',
+    }),
+    false,
+    'Inside Capytorio 3D Chase, middle-drag moves instead of orbiting'
+  );
+  assert.equal(
+    shouldUseCanvasMouseDragMouselook({
+      pointerType: 'mouse',
+      button: 2,
+      mouselookEnabled: true,
+      isCapytorioPlaying: true,
+      capytorioCameraMode: 'chase',
+    }),
+    true,
+    'Inside Capytorio 3D Chase, right-drag orbits the camera'
+  );
+
+  // 7. Engine read-only hasDemolishableAt tracks structures accurately
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  assert.equal(engine.hasDemolishableAt(6, 6), false, 'Empty ground tile is not demolishable');
+  assert.equal(engine.placeMachine('transport_belt', 6, 6, 1).ok, true);
+  assert.equal(engine.hasDemolishableAt(6, 6), true, 'Placed belt tile is demolishable');
+  assert.equal(engine.demolishAt(6, 6), 'belt');
+  assert.equal(engine.hasDemolishableAt(6, 6), false, 'Demolished tile is no longer demolishable');
+
+  // 8. Verify CapyGameView, Quickbar, VehicleHudBar, and TelemetryReadout keyboardless mouse wiring
+  const viewSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+  assert.match(viewSrc, /resolveCapytorioCanvasPointerMode\(/);
+  assert.match(viewSrc, /shouldUseCanvasMouseDragMouselook\(/);
+  assert.match(viewSrc, /onMouseDown=\{\(e\) => \{\s*if \(e\.button === 1\)/);
+  assert.match(viewSrc, /onUfoBoostChange=\{\(held\) =>/);
+
+  const quickbarSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/capytorio/CapytorioQuickbar.tsx'),
+    'utf8'
+  );
+  assert.match(quickbarSrc, /onSelectTool\(selected \? 'mine' : toolId, false\)/);
+  assert.match(quickbarSrc, /onRotateDir\(true\)/);
+
+  const vehicleBarSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/capytorio/CapytorioVehicleHudBar.tsx'),
+    'utf8'
+  );
+  assert.match(vehicleBarSrc, /startVehicleFireHold/);
+
+  const telemetrySrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/TelemetryReadout.tsx'),
+    'utf8'
+  );
+  assert.match(telemetrySrc, /data-testid="ufo-boost-btn"/);
+});
+
 

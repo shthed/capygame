@@ -2507,6 +2507,19 @@ export class CapytorioPlayController {
     return { ok: false, inspected: true, message: res.reason };
   }
 
+  public hasCapytorioDemolishableAtNdc(ndcX: number, ndcY: number): boolean {
+    if (
+      !this.host.capytorioEngine ||
+      this.host.currentMode !== 'capytorio' ||
+      this.host.cosmicStage !== 'playing'
+    ) {
+      return false;
+    }
+    const hit = this.host.raycastCapytorioGridFloat(ndcX, ndcY);
+    if (!hit) return false;
+    return this.host.capytorioEngine.hasDemolishableAt(hit.gx, hit.gz);
+  }
+
   public handleCapytorioSecondaryClick(ndcX: number, ndcY: number): boolean {
     if (!this.host.capytorioEngine || this.host.currentMode !== 'capytorio' || this.host.cosmicStage !== 'playing') {
       return false;
