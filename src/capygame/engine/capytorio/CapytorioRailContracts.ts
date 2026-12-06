@@ -124,7 +124,11 @@ export interface CapytorioTrainSchedule {
   interrupts: CapytorioTrainInterrupt[];
 }
 
-export type CapytorioRollingStockKind = 'locomotive' | 'cargo_wagon' | 'fluid_wagon';
+export type CapytorioRollingStockKind =
+  | 'locomotive'
+  | 'cargo_wagon'
+  | 'fluid_wagon'
+  | 'artillery_wagon';
 
 export interface CapytorioRollingStockCarState {
   id: number;
@@ -596,6 +600,19 @@ export interface CapytorioRailNetworkHandle {
   addTrainInterrupt(trainId: number, interrupt: CapytorioTrainInterrupt): boolean;
   removeTrainInterrupt(trainId: number, interruptId: string): boolean;
   step(dt: number, ctx: CapytorioRailStepContext): void;
+  findReadyArtilleryWagonInRange?(
+    targetGx: number,
+    targetGz: number,
+    maxRangeTiles: number,
+    freeBuild?: boolean,
+    isCarReady?: (carId: number) => boolean,
+    out?: { trainId: number; carId: number; gx: number; gz: number }
+  ): { trainId: number; carId: number; gx: number; gz: number } | null;
+  hasAnyStationaryArtilleryWagon?(
+    freeBuild?: boolean,
+    isCarReady?: (carId: number) => boolean
+  ): boolean;
+  consumeArtilleryWagonShell?(trainId: number, carId: number): boolean;
 
   // Circuit network integration
   getSignalCircuitOutputs(signalId: number): { green: number; yellow: number; red: number };

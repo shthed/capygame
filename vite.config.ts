@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.68.3';
+      : '1.69.0';
   } catch {
-    return '1.68.3';
+    return '1.69.0';
   }
 })();
 
@@ -305,6 +305,18 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/engine/capytorio/CapytorioTriggerTechs.ts')
             ) {
               return 'feature-capytorio-space';
+            }
+            if (norm.includes('/src/capygame/engine/capytorio/planets/vulcanus/')) {
+              return 'feature-capytorio-planet-vulcanus';
+            }
+            if (norm.includes('/src/capygame/engine/capytorio/planets/fulgora/')) {
+              return 'feature-capytorio-planet-fulgora';
+            }
+            if (norm.includes('/src/capygame/engine/capytorio/planets/gleba/')) {
+              return 'feature-capytorio-planet-gleba';
+            }
+            if (norm.includes('/src/capygame/engine/capytorio/planets/aquilo/')) {
+              return 'feature-capytorio-planet-aquilo';
             }
             if (
               norm.includes('/src/capygame/engine/Capytorio') ||

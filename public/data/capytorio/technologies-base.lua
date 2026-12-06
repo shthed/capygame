@@ -7,12 +7,11 @@ data:extend({
     type = "technology",
     name = "automation",
     capytorio_label = "Automation",
-    subtitle = "Assembling machine 1, long-handed inserters, and metallurgic science",
-    effect_summary = "+25% craft speed · Unlocks metallurgic science pack · +2 electric mining drills & +8 transport belts",
+    subtitle = "Assembling machine 1 and long-handed inserters",
+    effect_summary = "+25% craft speed · Unlocks long-handed inserter · +2 electric mining drills & +8 transport belts",
     reward_dna = 4,
     prerequisites = {},
     effects = {
-      { type = "unlock-recipe", recipe = "metallurgic-science-pack" },
       { type = "unlock-recipe", recipe = "long-handed-inserter" },
       { type = "crafting-speed-modifier", modifier = 0.25 },
     },
@@ -481,7 +480,7 @@ data:extend({
       ingredients = {
         { "automation-science-pack", 8 },
         { "logistic-science-pack", 6 },
-        { "metallurgic-science-pack", 4 },
+        { "chemical-science-pack", 4 },
       },
       time = 20,
     },
@@ -763,9 +762,10 @@ data:extend({
     unit = {
       count = 1,
       ingredients = {
+        { "automation-science-pack", 8 },
         { "logistic-science-pack", 8 },
-        { "metallurgic-science-pack", 6 },
-        { "agricultural-science-pack", 4 },
+        { "chemical-science-pack", 6 },
+        { "production-science-pack", 4 },
       },
       time = 25,
     },
@@ -835,9 +835,9 @@ data:extend({
     unit = {
       count = 1,
       ingredients = {
-        { "metallurgic-science-pack", 8 },
-        { "agricultural-science-pack", 6 },
-        { "electromagnetic-science-pack", 5 },
+        { "automation-science-pack", 8 },
+        { "logistic-science-pack", 8 },
+        { "chemical-science-pack", 6 },
       },
       time = 30,
     },
@@ -1096,7 +1096,7 @@ data:extend({
     capytorio_label = "Artillery",
     subtitle = "Ultra-long-range siege turrets and mobile rail artillery wagons",
     effect_summary = "Unlocks Artillery turret, Artillery wagon, and Artillery shell",
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     reward_dna = 18,
     prerequisites = { "military-2", "utility-science-pack" },
     effects = {

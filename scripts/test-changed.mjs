@@ -150,6 +150,17 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       continue;
     }
     if (
+      file.includes('planets/vulcanus/') ||
+      file.includes('planets/fulgora/') ||
+      file.includes('CapytorioPlanetContracts')
+    ) {
+      add(
+        'src/capygame/engine/capytorio/CapytorioPlanetsWave1.test.ts',
+        'src/capygame/engine/CapytorioFactoryEngine.test.ts'
+      );
+      continue;
+    }
+    if (
       file.includes('CapytorioTutorial') ||
       file.includes('CapytorioRecipeDagSolver')
     ) {
@@ -225,6 +236,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
         'src/capygame/engine/capytorio/CapytorioFallenTreesAndDogs.test.ts',
         'src/capygame/engine/capytorio/CapytorioSausageDogs.test.ts',
         'src/capygame/engine/capytorio/CapytorioSpaceAndRemoteView.test.ts',
+        'src/capygame/engine/capytorio/CapytorioPlanetsWave1.test.ts',
         'src/capygame/engine/capytorio/CapytorioLogisticsMath.test.ts',
         'src/capygame/engine/capytorio/CapytorioElectricNetwork.test.ts',
         'src/capygame/engine/capytorio/CapytorioFluidNetwork.test.ts',

@@ -54,6 +54,7 @@ import {
   getCapytorioItemWeightGrams,
   getCapytorioLegacyGeneratorFuelDurationSec,
   getCapytorioMachineBasePowerDemandMw,
+  getCapytorioMachineBaseProductivity,
   getCapytorioMachinePowerSupplyMw,
   getCapytorioSmeltSpec,
   isCapytorioBurnerMachine,
@@ -83,6 +84,11 @@ import {
   type CapytorioTechId,
   type CapytorioTechSpec,
 } from './CapytorioData';
+import type {
+  CapytorioArtilleryShotEvent,
+  CapytorioPlanetSerializedExtensions,
+  CapytorioVulcanusKernelHandle,
+} from './capytorio/CapytorioPlanetContracts';
 import {
   CAPYTORIO_LANDING_PAD_NODE_ID,
   CapytorioElectricNetwork,
@@ -497,6 +503,7 @@ export interface CapytorioFactoryExtensions {
   spacePlatformEngine?: CapytorioSpacePlatformEngineHandle;
   orbitalLogistics?: CapytorioOrbitalLogisticsHandle;
   triggerTechs?: CapytorioTriggerTechsHandle;
+  vulcanusKernel?: CapytorioVulcanusKernelHandle;
 }
 
 export type CapytorioSplitterPriority = 'left' | 'none' | 'right';
@@ -743,6 +750,7 @@ export interface CapytorioSerializedState {
   rails?: CapytorioRailsSerializedData;
   vehicles?: CapytorioVehiclesSerializedData;
   sausageDogs?: CapytorioSausageDogsSerializedData;
+  planetExtensions?: CapytorioPlanetSerializedExtensions;
   otherSurfaces?: Record<string, CapytorioSerializedState>;
   spacePlatforms?: CapytorioSpacePlatformSerialized[];
   visitedPlanets?: CapytorioPlanetId[];
@@ -1578,6 +1586,8 @@ export class CapytorioFactoryEngine {
   public spacePlatformEngine: CapytorioSpacePlatformEngineHandle | null = null;
   public orbitalLogistics: CapytorioOrbitalLogisticsHandle | null = null;
   public triggerTechs: CapytorioTriggerTechsHandle | null = null;
+  public vulcanusKernel: CapytorioVulcanusKernelHandle | null = null;
+  private stashedPlanetExtensions: CapytorioPlanetSerializedExtensions | null = null;
   public surfaceId: CapytorioSurfaceId = 'nauvis';
   public surfaceProperties: CapytorioSurfaceProperties =
     DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.nauvis;
@@ -2007,6 +2017,7 @@ export class CapytorioFactoryEngine {
       this.spacePlatformEngine = extensions.spacePlatformEngine ?? null;
       this.orbitalLogistics = extensions.orbitalLogistics ?? null;
       this.triggerTechs = extensions.triggerTechs ?? null;
+      this.vulcanusKernel = extensions.vulcanusKernel ?? null;
     }
     this.craftingQueueHost = {
       pocketItems: this.pocketItems,
@@ -2243,6 +2254,25 @@ export class CapytorioFactoryEngine {
         this.sausageDogSystem
           ? this.sausageDogSystem.serialize()
           : (this.stashedSausageDogsData ?? undefined),
+      serializePlanetExtensions: () => {
+        const vulcData = this.vulcanusKernel
+          ? this.vulcanusKernel.serialize()
+          : this.stashedPlanetExtensions?.vulcanus;
+        const hasVulc =
+          Boolean(vulcData) &&
+          ((vulcData!.claimedTerritoryIds?.length ?? 0) > 0 ||
+            (vulcData!.activeTerritoryDogs?.length ?? 0) > 0 ||
+            (vulcData!.totalShellsFired ?? 0) > 0);
+        if (!hasVulc && !this.stashedPlanetExtensions?.tileOverlays?.length) {
+          return undefined;
+        }
+        return {
+          ...(hasVulc && vulcData ? { vulcanus: vulcData } : {}),
+          ...(this.stashedPlanetExtensions?.tileOverlays?.length
+            ? { tileOverlays: this.stashedPlanetExtensions.tileOverlays }
+            : {}),
+        };
+      },
       hydrateRails: (data) => {
         if (this.railNetwork) {
           this.railNetwork.hydrate(data);
@@ -2266,6 +2296,12 @@ export class CapytorioFactoryEngine {
         } else {
           this.stashedSausageDogsData = data ?? null;
         }
+      },
+      hydratePlanetExtensions: (data) => {
+        if (this.vulcanusKernel) {
+          this.vulcanusKernel.hydrate(data?.vulcanus);
+        }
+        this.stashedPlanetExtensions = data ? { ...data } : null;
       },
       markHydratedAndRecomputePower: () => {
         this.machineListDirty = true;
@@ -3003,6 +3039,48 @@ export class CapytorioFactoryEngine {
     this.triggerTechs = triggerTechs;
   }
 
+  public attachVulcanusModule(vulcanusKernel: CapytorioVulcanusKernelHandle | null): void {
+    this.vulcanusKernel = vulcanusKernel;
+    if (this.vulcanusKernel && this.stashedPlanetExtensions?.vulcanus) {
+      this.vulcanusKernel.hydrate(this.stashedPlanetExtensions.vulcanus);
+    }
+  }
+
+  public getVulcanusKernel(): CapytorioVulcanusKernelHandle | null {
+    return this.vulcanusKernel;
+  }
+
+  public getRailNetwork(): CapytorioRailNetworkHandle | null {
+    return this.railNetwork;
+  }
+
+  public getSausageDogSystem(): CapytorioSausageDogSystemHandle | null {
+    return this.sausageDogSystem;
+  }
+
+  public getExtensions(): CapytorioFactoryExtensions {
+    return {
+      railNetwork: this.railNetwork ?? undefined,
+      railPlanner: this.railPlanner ?? undefined,
+      vehicleSystem: this.vehicleSystem ?? undefined,
+      sausageDogSystem: this.sausageDogSystem ?? undefined,
+      spacePlatformEngine: this.spacePlatformEngine ?? undefined,
+      orbitalLogistics: this.orbitalLogistics ?? undefined,
+      triggerTechs: this.triggerTechs ?? undefined,
+      vulcanusKernel: this.vulcanusKernel ?? undefined,
+    };
+  }
+
+  public fireArtilleryAtTile(
+    targetGx: number,
+    targetGz: number,
+    options?: { freeBuild?: boolean; maxRangeTiles?: number }
+  ): CapytorioArtilleryShotEvent | null {
+    return this.vulcanusKernel
+      ? this.vulcanusKernel.fireArtilleryAtTile(this, targetGx, targetGz, options)
+      : null;
+  }
+
   public getMachinePowerSatisfaction(m: CapytorioMachine): number {
     if (!doesCapytorioMachineRequireElectricPower(m)) return 1.0;
     return m.powerSatisfaction01 ?? 0;
@@ -3282,6 +3360,65 @@ export class CapytorioFactoryEngine {
     baseExtractedOil: number
   ): number => this.sampleAndDepleteOilForPumpjack(gx, gz, baseExtractedOil);
 
+  private readonly shorelineFluidScratch: { fluidId: CapytorioFluidId; temperatureC: number } = {
+    fluidId: 'water',
+    temperatureC: 15,
+  };
+
+  private readonly sampleShorelineFluidFn = (
+    gx: number,
+    gz: number,
+    dir: CapytorioDirection
+  ): { fluidId: CapytorioFluidId; temperatureC: number } | null => {
+    const backGx = gx - DIR_DX[dir];
+    const backGz = gz - DIR_DZ[dir];
+    const detail = sampleCapytorioTerrainDetail(backGx, backGz);
+    const kind = detail.liquidKind;
+    if (kind === 'lava' || (!kind && this.surfaceId === 'vulcanus')) {
+      this.shorelineFluidScratch.fluidId = 'lava';
+      this.shorelineFluidScratch.temperatureC = 1500;
+      return this.shorelineFluidScratch;
+    }
+    if (kind === 'heavy_oil' || (!kind && this.surfaceId === 'fulgora')) {
+      this.shorelineFluidScratch.fluidId = 'heavy_oil';
+      this.shorelineFluidScratch.temperatureC = 25;
+      return this.shorelineFluidScratch;
+    }
+    if (kind === 'ammonia' || (!kind && this.surfaceId === 'aquilo')) {
+      this.shorelineFluidScratch.fluidId = 'ammoniacal_solution';
+      this.shorelineFluidScratch.temperatureC = -50;
+      return this.shorelineFluidScratch;
+    }
+    this.shorelineFluidScratch.fluidId = 'water';
+    this.shorelineFluidScratch.temperatureC = 15;
+    return this.shorelineFluidScratch;
+  };
+
+  private readonly samplePumpjackFluidFn = (gx: number, gz: number): CapytorioFluidId | null => {
+    const ore = this.findFirstOreInFootprint(gx, gz, 3, 3, 'oil');
+    if (
+      ore &&
+      (ore.resource === 'crude_oil' ||
+        ore.resource === 'sulfuric_acid' ||
+        ore.resource === 'lithium_brine' ||
+        ore.resource === 'fluorine')
+    ) {
+      return ore.resource;
+    }
+    if (this.surfaceId === 'vulcanus') return 'sulfuric_acid';
+    if (this.surfaceId === 'aquilo') return 'lithium_brine';
+    return 'crude_oil';
+  };
+
+  private static isFluidResourcePatch(resource: CapytorioItemId): boolean {
+    return (
+      resource === 'crude_oil' ||
+      resource === 'sulfuric_acid' ||
+      resource === 'lithium_brine' ||
+      resource === 'fluorine'
+    );
+  }
+
   public findFirstOreInFootprint(
     gx: number,
     gz: number,
@@ -3296,7 +3433,9 @@ export class CapytorioFactoryEngine {
     if (
       centerOre &&
       (mode === 'any' ||
-        (mode === 'oil' ? centerOre.resource === 'crude_oil' : centerOre.resource !== 'crude_oil'))
+        (mode === 'oil'
+          ? CapytorioFactoryEngine.isFluidResourcePatch(centerOre.resource)
+          : !CapytorioFactoryEngine.isFluidResourcePatch(centerOre.resource)))
     ) {
       return centerOre;
     }
@@ -3306,7 +3445,9 @@ export class CapytorioFactoryEngine {
         if (
           ore &&
           (mode === 'any' ||
-            (mode === 'oil' ? ore.resource === 'crude_oil' : ore.resource !== 'crude_oil'))
+            (mode === 'oil'
+              ? CapytorioFactoryEngine.isFluidResourcePatch(ore.resource)
+              : !CapytorioFactoryEngine.isFluidResourcePatch(ore.resource)))
         ) {
           return ore;
         }
@@ -3431,9 +3572,11 @@ export class CapytorioFactoryEngine {
     this.stashedRailsData = null;
     this.stashedVehiclesData = null;
     this.stashedSausageDogsData = null;
+    this.stashedPlanetExtensions = null;
     this.railNetwork?.reset();
     this.vehicleSystem?.reset();
     this.sausageDogSystem?.reset();
+    this.vulcanusKernel?.reset();
     this.railDir16 = 4;
     this.railElevatedLayer = false;
     this.activeRailPlannerPreview = null;
@@ -4738,6 +4881,29 @@ export class CapytorioFactoryEngine {
             : 'Electric mining drills must cover at least one solid ore tile',
         };
       }
+      if (!isPumpjack && variantItemId !== 'big_mining_drill' && ore.resource === 'tungsten_ore') {
+        let hasNonTungstenSolid = false;
+        for (let dz = 0; dz < fp.height && !hasNonTungstenSolid; dz++) {
+          for (let dx = 0; dx < fp.width; dx++) {
+            const tile = this.getResourceAt(gx + dx, gz + dz);
+            const res = tile?.resource;
+            if (
+              res &&
+              res !== 'tungsten_ore' &&
+              !CapytorioFactoryEngine.isFluidResourcePatch(res)
+            ) {
+              hasNonTungstenSolid = true;
+              break;
+            }
+          }
+        }
+        if (!hasNonTungstenSolid) {
+          return {
+            ok: false,
+            reason: 'Tungsten ore is too dense — requires a 5×5 Big mining drill',
+          };
+        }
+      }
     }
 
     // Resolve default recipe for specialized craft buildings honoring craftingCategories & surfaceConditions
@@ -5467,7 +5633,15 @@ export class CapytorioFactoryEngine {
       if (typeof catalogSlots === 'number' && Number.isFinite(catalogSlots)) {
         return Math.max(0, Math.floor(catalogSlots));
       }
-      if (v === 'rocket_silo' || v === 'recycler' || v === 'assembling_machine_3') return 4;
+      if (
+        v === 'rocket_silo' ||
+        v === 'recycler' ||
+        v === 'assembling_machine_3' ||
+        v === 'foundry' ||
+        v === 'big_mining_drill'
+      ) {
+        return 4;
+      }
       if (v === 'electric_mining_drill' || v === 'oil_refinery' || v === 'chemical_plant') return 3;
       if (
         v === 'beacon' ||
@@ -11021,6 +11195,7 @@ export class CapytorioFactoryEngine {
   }
 
   public ensureFluidNetworkSynced(): void {
+    this.fluidNetwork.setSurfacePlanetId(this.surfaceId);
     this.ensureMachineList();
     if (
       this.topologyRevision !== this.lastFluidTopologyRevision ||
@@ -11448,6 +11623,14 @@ export class CapytorioFactoryEngine {
       return true;
     }
 
+    if (target.variantItemId === 'artillery_turret') {
+      if (item !== 'artillery_shell') return false;
+      const curShells = target.inputBuffer.artillery_shell ?? 0;
+      if (curShells >= 15) return false;
+      target.inputBuffer.artillery_shell = curShells + 1;
+      return true;
+    }
+
     return false;
   }
 
@@ -11663,7 +11846,9 @@ export class CapytorioFactoryEngine {
       this.machineStepList,
       this.isTileWaterFn,
       this.sampleAndDepleteOilFn,
-      this.drawHeatForExchangerFn
+      this.drawHeatForExchangerFn,
+      this.sampleShorelineFluidFn,
+      this.samplePumpjackFluidFn
     );
     // Decrement Boiler fuel strictly proportional to actual steam boiled (idle boilers conserve fuel)
     let frameEmissionUnits = 0;
@@ -11803,12 +11988,20 @@ export class CapytorioFactoryEngine {
           m.depleted = !oreRes;
           const bufferedOut = this.countMapValues(m.outputBuffer);
           const circuitOk = m.circuitEnabled !== false;
+          const canMineHardOre =
+            !oreRes ||
+            oreRes !== 'tungsten_ore' ||
+            (this.vulcanusKernel
+              ? this.vulcanusKernel.canDrillMineResource(m.variantItemId, oreRes)
+              : m.variantItemId === 'big_mining_drill');
           const needsAcid =
-            oreRes === 'uranium_ore' && m.variantItemId === 'electric_mining_drill';
+            oreRes === 'uranium_ore' &&
+            (m.variantItemId === 'electric_mining_drill' ||
+              m.variantItemId === 'big_mining_drill');
           const hasAcid =
             !needsAcid ||
             this.fluidNetwork.hasMachineFluidIngredients(m.id, CapytorioFactoryEngine.URANIUM_ACID_REQ);
-          if (oreRes && circuitOk && hasAcid && bufferedOut < CAPYTORIO_DRILL_OUTPUT_CAP) {
+          if (oreRes && canMineHardOre && circuitOk && hasAcid && bufferedOut < CAPYTORIO_DRILL_OUTPUT_CAP) {
             const isBurnerDrill = isCapytorioBurnerMachine(m);
             const hasEnergy = isBurnerDrill
               ? this.consumeBurnerFuelForActiveStep(m, clampedDt)
@@ -11824,7 +12017,13 @@ export class CapytorioFactoryEngine {
                     CapytorioFactoryEngine.URANIUM_ACID_REQ
                   );
                 }
-                const drainMult = getCapytorioQualityInfo(m.quality).miningDrillDrainMultiplier;
+                const drillDrainFactor = this.vulcanusKernel
+                  ? this.vulcanusKernel.getDrillResourceDrainMultiplier(m.variantItemId)
+                  : m.variantItemId === 'big_mining_drill'
+                    ? 0.5
+                    : 1.0;
+                const drainMult =
+                  getCapytorioQualityInfo(m.quality).miningDrillDrainMultiplier * drillDrainFactor;
                 const shouldDeplete = drainMult >= 0.999 || Math.random() < drainMult;
                 const mined = shouldDeplete
                   ? this.depleteOreAt(m._cachedOreGx!, m._cachedOreGz!, 1)
@@ -12163,7 +12362,8 @@ export class CapytorioFactoryEngine {
                 this.totalProduced += counted;
                 this.score += 6 * counted;
 
-                m.productivityProgress += prodBonus + mods.prodBonus;
+                const machineBaseProd = getCapytorioMachineBaseProductivity(m.variantItemId);
+                m.productivityProgress += prodBonus + mods.prodBonus + machineBaseProd;
                 if (m.productivityProgress >= 1.0) {
                   const bonusSolidOk = !hasSolidResult || this.hasAssemblerSolidOutputRoom(m, rec);
                   const bonusFluidOk =
@@ -13199,6 +13399,7 @@ export class CapytorioFactoryEngine {
           this.sausageDogSystem.step(clampedDt, this.dogStepCtx);
         }
       }
+      this.vulcanusKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
       this.orbitalLogistics?.stepSiloTimers(this, clampedDt);
       profSubStart('capy_world_spills');
       this.stepSpilledItems(clampedDt);
@@ -13996,6 +14197,10 @@ export class CapytorioFactoryEngine {
         (target.inputBuffer.piercing_rounds_magazine ?? 0) +
         (target.inputBuffer.uranium_rounds_magazine ?? 0);
       return totalMags < 10;
+    }
+    if (target.variantItemId === 'artillery_turret') {
+      if (item !== 'artillery_shell') return false;
+      return (target.inputBuffer.artillery_shell ?? 0) < 15;
     }
     return false;
   }

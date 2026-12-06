@@ -32,7 +32,7 @@ data:extend({
     type = "sausage-dog",
     name = "vulcanus-lava-sausage-dog",
     capytorio_label = "Lava Mega-Sausage-Dog",
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     planet = "vulcanus",
     css_color = "#ea580c",
     natural_segments = 3,

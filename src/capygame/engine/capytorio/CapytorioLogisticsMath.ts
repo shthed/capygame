@@ -213,7 +213,8 @@ export function isCapytorioBeltToolId(toolOrType: string): boolean {
     toolOrType === 'belt' ||
     toolOrType === 'transport_belt' ||
     toolOrType === 'fast_transport_belt' ||
-    toolOrType === 'express_transport_belt'
+    toolOrType === 'express_transport_belt' ||
+    toolOrType === 'turbo_transport_belt'
   );
 }
 

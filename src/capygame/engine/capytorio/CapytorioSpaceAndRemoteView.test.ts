@@ -155,7 +155,7 @@ test('M3 Catalog Parity: promoted live entities, items, fluids, space-platform, 
   assert.ok(TECH_BY_ID.has('planet_discovery_gleba'));
   assert.equal(TECH_BY_ID.has('planet_discovery_aquilo'), false);
   assert.ok(CAPYTORIO_RECIPES.length >= 183);
-  assert.equal(CAPYTORIO_TECHS.length, 52);
+  assert.ok(CAPYTORIO_TECHS.length >= 52);
 });
 
 test('Feature #9: 9x9 Rocket Silo 50-part cycle, 1,000 kg payload cap, Starter Pack founding & cargo launch', () => {

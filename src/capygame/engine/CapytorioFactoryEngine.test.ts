@@ -94,11 +94,11 @@ import {
 } from '../components/capytorio/CapytorioInventoryLogic';
 
 test('Capytorio loads canonical recipe.lua and technology.lua directly with zero duplication', () => {
-  assert.equal(CAPYTORIO_RECIPES.length, 183, `expected 183 live Factorio 2.1.26 recipes, got ${CAPYTORIO_RECIPES.length}`);
-  assert.equal(CAPYTORIO_TECHS.length, 52, `expected 52 Factorio 2.1.26 technologies, got ${CAPYTORIO_TECHS.length}`);
-  assert.equal(Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE).length, 87);
+  assert.equal(CAPYTORIO_RECIPES.length, 198, `expected 198 live Factorio 2.1.26 recipes, got ${CAPYTORIO_RECIPES.length}`);
+  assert.equal(CAPYTORIO_TECHS.length, 56, `expected 56 Factorio 2.1.26 technologies, got ${CAPYTORIO_TECHS.length}`);
+  assert.equal(Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE).length, 94);
   assert.equal(RECIPE_BY_ID.get('iron_plate')?.station, 'furnace');
-  assert.equal(RECIPE_BY_ID.get('metallurgic_science_pack')?.requiredTechId, 'automation');
+  assert.equal(RECIPE_BY_ID.get('metallurgic_science_pack')?.requiredTechId, 'foundry');
   assert.equal(RECIPE_BY_ID.get('metallurgic_science_pack')?.unlockedByDefault, false);
   assert.equal(RECIPE_BY_ID.get('rocket_part')?.requiredTechId, 'rocket_silo');
   assert.equal(TECH_BY_ID.get('rocket_part_productivity')?.repeatable, true);
@@ -392,7 +392,7 @@ test('Capytorio Splitters, Underground belts, Inserters, Labs & Tech Unlock', ()
 
   assert.ok(engine.powerSupplyMw >= 6.0, 'steam engine boosts supply to 6 MW');
   assert.equal(completedTechs.includes('automation'), true);
-  assert.equal(engine.isRecipeUnlocked('metallurgic_science_pack'), true);
+  assert.equal(engine.isRecipeUnlocked('long_handed_inserter'), true);
 
   // Serialization & Hydration round trip
   const json = JSON.parse(JSON.stringify(engine.serialize()));
@@ -400,7 +400,7 @@ test('Capytorio Splitters, Underground belts, Inserters, Labs & Tech Unlock', ()
   assert.ok(sanitized);
   const restored = new CapytorioFactoryEngine(sanitized);
   assert.equal(restored.machines.size, engine.machines.size);
-  assert.equal(restored.isRecipeUnlocked('metallurgic_science_pack'), true);
+  assert.equal(restored.isRecipeUnlocked('long_handed_inserter'), true);
 });
 
 test('Capytorio belt momentum pushes hero vector without allocation', () => {

@@ -110,7 +110,10 @@ data:extend({
     essential = true,
     reward_dna = 20,
     prerequisites = { "space-platform-thruster" },
-    effects = { { type = "unlock-space-location", space_location = "vulcanus" } },
+    effects = {
+      { type = "unlock-space-location", space_location = "vulcanus" },
+      { type = "unlock-recipe", recipe = "tungsten-carbide" },
+    },
     unit = {
       count = 1000,
       ingredients = {
@@ -127,8 +130,8 @@ data:extend({
     name = "foundry",
     capytorio_label = "Foundry",
     subtitle = "5x5 molten metal casting forge with +50% built-in productivity",
-    effect_summary = "Unlocks Foundry, Molten iron/copper from lava, and metal casting",
-    capytorio_status = "upcoming",
+    effect_summary = "Unlocks Foundry, Molten iron/copper from lava, Tungsten plate, Metallurgic science pack, and metal casting",
+    capytorio_status = "live",
     essential = true,
     reward_dna = 18,
     prerequisites = { "planet-discovery-vulcanus" },
@@ -144,6 +147,8 @@ data:extend({
       { type = "unlock-recipe", recipe = "casting-iron" },
       { type = "unlock-recipe", recipe = "casting-copper" },
       { type = "unlock-recipe", recipe = "casting-steel" },
+      { type = "unlock-recipe", recipe = "tungsten-plate" },
+      { type = "unlock-recipe", recipe = "metallurgic-science-pack" },
     },
   },
   {
@@ -152,7 +157,8 @@ data:extend({
     capytorio_label = "Big mining drill",
     subtitle = "5x5 heavy Vulcanus tungsten extractor with 50% resource drain",
     effect_summary = "Unlocks Big mining drill",
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
+    essential = true,
     reward_dna = 18,
     prerequisites = { "foundry" },
     research_trigger = {
@@ -167,7 +173,7 @@ data:extend({
     capytorio_label = "Turbo transport belt",
     subtitle = "60 items/s Vulcanus tungsten conveyor belts",
     effect_summary = "Unlocks Turbo transport belt, Turbo underground belt, and Turbo splitter",
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     reward_dna = 18,
     prerequisites = { "logistics-3", "foundry" },
     effects = {
