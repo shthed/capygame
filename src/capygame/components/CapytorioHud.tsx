@@ -2868,6 +2868,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                 <strong className="text-[#7dd3fc]">
                                   {inspectedTile.machine.activeDisplayLabel ||
                                     inspectedTile.machine.activeDisplayIcon ||
+                                    inspectedTile.machine.displayPanelConfig?.label ||
+                                    inspectedTile.machine.displayPanelConfig?.iconItemId ||
                                     'Awaiting signal'}
                                 </strong>
                               </span>
@@ -2883,14 +2885,16 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                       { iconItemId: 'automation_science_pack', label: 'Science' },
                                       { iconItemId: 'uranium_fuel_cell', label: 'Power Grid' },
                                     ];
-                                    const curIcon = inspectedTile.machine?.displayPanelConfig?.iconItemId;
+                                    const curCfg = inspectedTile.machine?.displayPanelConfig;
+                                    const curIcon = curCfg?.iconItemId;
                                     const idx = presets.findIndex((p) => p.iconItemId === curIcon);
                                     const next = presets[(idx + 1) % presets.length];
                                     onSetMachineCircuitConfig(inspected.gx, inspected.gz, {
                                       displayPanelConfig: {
+                                        ...curCfg,
                                         iconItemId: next.iconItemId,
                                         label: next.label,
-                                        showInAltMode: true,
+                                        showInAltMode: curCfg?.showInAltMode ?? true,
                                       },
                                     });
                                   }}

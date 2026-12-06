@@ -1434,20 +1434,26 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                     data-testid="capytorio-info-circuit-device"
                     className="pt-1 border-t border-[#242730] flex items-center justify-between gap-1 text-[8.5px] font-mono"
                   >
-                    {m.variantItemId === 'power_switch' && (
-                      <>
-                        <span className="text-[#9aa0ac]">Breaker</span>
-                        <span
-                          className={
-                            m.powerSwitchClosed !== false
-                              ? 'text-[#4ade80] font-bold'
-                              : 'text-[#f87171] font-bold'
-                          }
-                        >
-                          {m.powerSwitchClosed !== false ? 'CLOSED (ON)' : 'OPEN (OFF)'}
-                        </span>
-                      </>
-                    )}
+                    {m.variantItemId === 'power_switch' && (() => {
+                      const effClosed = m.powerSwitchClosed !== false && m.circuitEnabled !== false;
+                      const statusText = effClosed
+                        ? 'CLOSED (ON)'
+                        : m.powerSwitchClosed !== false && m.circuitEnabled === false
+                          ? 'OPEN (CIRCUIT)'
+                          : 'OPEN (OFF)';
+                      return (
+                        <>
+                          <span className="text-[#9aa0ac]">Breaker</span>
+                          <span
+                            className={
+                              effClosed ? 'text-[#4ade80] font-bold' : 'text-[#f87171] font-bold'
+                            }
+                          >
+                            {statusText}
+                          </span>
+                        </>
+                      );
+                    })()}
                     {m.variantItemId === 'programmable_speaker' && (
                       <>
                         <span className="text-[#9aa0ac]">
@@ -1462,7 +1468,11 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                       <>
                         <span className="text-[#9aa0ac]">Display</span>
                         <span className="text-[#7dd3fc] font-semibold truncate">
-                          {m.activeDisplayLabel || m.activeDisplayIcon || 'Idle'}
+                          {m.activeDisplayLabel ||
+                            m.activeDisplayIcon ||
+                            m.displayPanelConfig?.label ||
+                            m.displayPanelConfig?.iconItemId ||
+                            'Idle'}
                         </span>
                       </>
                     )}

@@ -573,9 +573,11 @@ test('Portable fusion reactor (4x4, 2.5 MW), Power switch (2x2 breaker), Program
   engine.drainSpeakerEvents(events);
   assert.equal(events.length, 0, 'Sustained true condition must not spam speaker events');
 
-  // Manual test chime
+  // Manual test chime must return event without double-enqueuing into drainSpeakerEvents
   const testEv = engine.triggerSpeakerTestAt(4, -2);
   assert.ok(testEv && testEv.noteMidi === 72);
+  engine.drainSpeakerEvents(events);
+  assert.equal(events.length, 0, 'triggerSpeakerTestAt must not double-enqueue into speakerEvents');
 
   // 4. Display panel (1x1): rule evaluation, Alt-Mode icon badge, and v7 persistence
   const dispRes = engine.placeMachine('display_panel', 6, -2, 0);
@@ -611,6 +613,37 @@ test('Portable fusion reactor (4x4, 2.5 MW), Power switch (2x2 breaker), Program
   };
   assert.equal(populateCapytorioAltBadgeSpec(engine, dispRes.machine, badgeSpec as never), true);
   assert.equal(badgeSpec.key, 'display:iron_plate');
+
+  // Wire disconnect regressions:
+  // (a) Disconnecting wire from a circuit-opened power switch must re-close and re-bridge electric networks
+  engine.setMachineCircuitConfigAt(22, 2, {
+    constantConfig: { enabled: true, signals: [{ signal: 'iron_plate', count: 1 }] },
+  });
+  for (let i = 0; i < 3; i++) engine.step(0.05);
+  assert.notEqual(
+    pLeft.machine!.powerNetworkId ?? 0,
+    pRight.machine!.powerNetworkId ?? 0,
+    'Power switch must be open under circuit condition before wire disconnect'
+  );
+  assert.equal(engine.disconnectCircuitWireAt(22, 2, 24, 0, 'red'), true);
+  for (let i = 0; i < 2; i++) engine.step(0.05);
+  assert.equal(
+    pLeft.machine!.powerNetworkId ?? 0,
+    pRight.machine!.powerNetworkId ?? 0,
+    'Disconnecting circuit wire from a circuit-opened power switch must immediately re-bridge grids'
+  );
+
+  // (b) Disconnecting wires from active speaker & display panel must clear speakerActive and revert panel defaults
+  assert.equal(engine.disconnectCircuitWireAt(4, -4, 4, -2, 'green'), true);
+  assert.equal(engine.disconnectCircuitWireAt(4, -4, 6, -2, 'green'), true);
+  engine.step(0.05);
+  assert.equal(spkRes.machine!.speakerActive, false, 'Unwired speaker must reset speakerActive to false');
+  assert.equal(dispRes.machine.activeDisplayIcon, 'copper_plate', 'Unwired display panel must revert to default icon');
+  assert.equal(dispRes.machine.activeDisplayLabel, 'Idle', 'Unwired display panel must revert to default label');
+
+  // Vehicle equipment grid parity: Portable fusion reactor registered for Tank/Spidertron grids
+  const { VEHICLE_EQUIPMENT_SPECS } = await import('./CapytorioVehicleSystem');
+  assert.equal(VEHICLE_EQUIPMENT_SPECS.fusion_reactor_equipment?.powerGenKw, 2500);
 
   // All 3 dedicated 3D models are registered (total 84 models)
   for (const id of ['power_switch', 'programmable_speaker', 'display_panel']) {

@@ -275,7 +275,7 @@ export class CapytorioCircuitNetwork {
     gz: number,
     cfg?: SpeakerConfig
   ): SpeakerAlertEvent {
-    const ev: SpeakerAlertEvent = {
+    return {
       machineId,
       gx,
       gz,
@@ -283,10 +283,6 @@ export class CapytorioCircuitNetwork {
       alertMessage: (cfg?.alertMessage ?? '').trim() || 'Factory alert chime',
       globalPlayback: cfg?.globalPlayback !== false,
     };
-    if (this.speakerEvents.length < 32) {
-      this.speakerEvents.push(ev);
-    }
-    return ev;
   }
 
   public connectWire(
@@ -338,6 +334,8 @@ export class CapytorioCircuitNetwork {
     this.combinatorLastOutput.delete(machineId);
     this.combinatorNextOutput.delete(machineId);
     this.randomPickCache.delete(machineId);
+    this.speakerPrevActive.delete(machineId);
+    this.powerSwitchPrevClosed.delete(machineId);
     if (removed) this.topologyDirty = true;
   }
 
@@ -352,6 +350,10 @@ export class CapytorioCircuitNetwork {
     this.combinatorLastOutput.clear();
     this.combinatorNextOutput.clear();
     this.randomPickCache.clear();
+    this.speakerPrevActive.clear();
+    this.powerSwitchPrevClosed.clear();
+    this.speakerEvents.length = 0;
+    this.powerSwitchStateChanged = false;
     this.topologyDirty = true;
   }
 
@@ -615,6 +617,19 @@ export class CapytorioCircuitNetwork {
         this.redNetworkByMachine.has(m.id) || this.greenNetworkByMachine.has(m.id);
       if (!hasWire) {
         m.circuitEnabled = true;
+        if (m.variantItemId === 'power_switch') {
+          const prevCirc = this.powerSwitchPrevClosed.get(m.id);
+          if (prevCirc === false) {
+            this.powerSwitchStateChanged = true;
+          }
+          this.powerSwitchPrevClosed.set(m.id, true);
+        } else if (m.variantItemId === 'programmable_speaker') {
+          m.speakerActive = false;
+          this.speakerPrevActive.set(m.id, false);
+        } else if (m.variantItemId === 'display_panel') {
+          m.activeDisplayIcon = m.displayPanelConfig?.iconItemId;
+          m.activeDisplayLabel = m.displayPanelConfig?.label;
+        }
         continue;
       }
 
@@ -709,14 +724,14 @@ export class CapytorioCircuitNetwork {
         }
       }
 
-      // Power switch breaker state transition tracking (triggers electric grid topology rebuild)
+      // Power switch breaker circuit-enable transition tracking (triggers electric grid topology rebuild)
       if (m.variantItemId === 'power_switch') {
-        const effClosed = m.powerSwitchClosed !== false && m.circuitEnabled !== false;
-        const prevClosed = this.powerSwitchPrevClosed.get(m.id);
-        if ((prevClosed ?? true) !== effClosed) {
+        const circEnabled = m.circuitEnabled !== false;
+        const prevCirc = this.powerSwitchPrevClosed.get(m.id);
+        if ((prevCirc ?? true) !== circEnabled) {
           this.powerSwitchStateChanged = true;
         }
-        this.powerSwitchPrevClosed.set(m.id, effClosed);
+        this.powerSwitchPrevClosed.set(m.id, circEnabled);
       }
 
       // Programmable speaker rising-edge alert & musical chime evaluation
@@ -727,8 +742,8 @@ export class CapytorioCircuitNetwork {
         const active = powered && cfg?.enabled !== false && hasCond && m.circuitEnabled !== false;
         const prev = this.speakerPrevActive.get(m.id) ?? false;
         m.speakerActive = active;
-        if (active && !prev) {
-          this.triggerSpeakerTest(m.id, m.gx, m.gz, cfg);
+        if (active && !prev && this.speakerEvents.length < 32) {
+          this.speakerEvents.push(this.triggerSpeakerTest(m.id, m.gx, m.gz, cfg));
         }
         this.speakerPrevActive.set(m.id, active);
       }

@@ -86,6 +86,17 @@ export const VEHICLE_EQUIPMENT_SPECS: Readonly<Record<string, VehicleEquipmentSp
     roboportRadiusTiles: 0,
     shieldHp: 0,
   },
+  fusion_reactor_equipment: {
+    moduleId: 'fusion_reactor_equipment',
+    w: 4,
+    h: 4,
+    powerGenKw: 2500,
+    powerDrawKw: 0,
+    batteryMj: 0,
+    speedBonusPct: 0,
+    roboportRadiusTiles: 0,
+    shieldHp: 0,
+  },
   battery_equipment: {
     moduleId: 'battery_equipment',
     w: 1,
