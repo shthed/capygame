@@ -1206,7 +1206,7 @@ data:extend({
   },
 
   -- =========================================================================
-  -- 7. AQUILO CRYOGENICS, FUSION, RAILGUN & PROMETHIUM ENDGAME (Upcoming)
+  -- 7. AQUILO CRYOGENICS, FUSION, RAILGUN & PROMETHIUM ENDGAME (Live)
   -- =========================================================================
   {
     type = "recipe",
@@ -1217,7 +1217,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "refined-concrete", amount = 40 },
       { type = "item", name = "superconductor", amount = 20 },
@@ -1236,12 +1236,30 @@ data:extend({
     auto_recycle = false,
     energy_required = 1,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = { { type = "fluid", name = "ammoniacal-solution", amount = 50 } },
     results = {
       { type = "item", name = "ice", amount = 5 },
       { type = "fluid", name = "ammonia", amount = 50 },
     },
+  },
+  {
+    type = "recipe",
+    name = "solid-fuel-from-ammonia",
+    capytorio_label = "Solid fuel from ammonia",
+    categories = { "chemistry-or-cryogenics" },
+    subgroup = "intermediate",
+    enabled = false,
+    auto_recycle = false,
+    allow_productivity = true,
+    energy_required = 2,
+    pocket_craftable = false,
+    capytorio_status = "live",
+    ingredients = {
+      { type = "fluid", name = "ammonia", amount = 15 },
+      { type = "fluid", name = "crude-oil", amount = 6 },
+    },
+    results = { { type = "item", name = "solid-fuel", amount = 1 } },
   },
   {
     type = "recipe",
@@ -1252,7 +1270,7 @@ data:extend({
     enabled = false,
     energy_required = 30,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "fluid", name = "ammonia", amount = 400 },
       { type = "item", name = "ice", amount = 50 },
@@ -1268,7 +1286,7 @@ data:extend({
     enabled = false,
     energy_required = 30,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "tungsten-plate", amount = 4 },
       { type = "item", name = "lithium-plate", amount = 4 },
@@ -1289,7 +1307,7 @@ data:extend({
     allow_productivity = true,
     energy_required = 20,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "fluid", name = "lithium-brine", amount = 50 },
       { type = "fluid", name = "ammonia", amount = 50 },
@@ -1308,7 +1326,7 @@ data:extend({
     allow_productivity = true,
     energy_required = 6.4,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = { { type = "item", name = "lithium", amount = 1 } },
     results = { { type = "item", name = "lithium-plate", amount = 1 } },
   },
@@ -1323,7 +1341,7 @@ data:extend({
     allow_productivity = true,
     energy_required = 10,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "fluid", name = "fluorine", amount = 50 },
       { type = "fluid", name = "ammonia", amount = 50 },
@@ -1342,7 +1360,7 @@ data:extend({
     auto_recycle = false,
     energy_required = 5,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = { { type = "fluid", name = "fluoroketone-hot", amount = 10 } },
     results = { { type = "fluid", name = "fluoroketone-cold", amount = 10 } },
   },
@@ -1356,7 +1374,7 @@ data:extend({
     allow_productivity = true,
     energy_required = 30,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "tungsten-carbide", amount = 1 },
       { type = "item", name = "processing-unit", amount = 1 },
@@ -1380,7 +1398,7 @@ data:extend({
     allow_productivity = true,
     energy_required = 10,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "lithium-plate", amount = 5 },
       { type = "item", name = "holmium-plate", amount = 1 },
@@ -1397,7 +1415,7 @@ data:extend({
     enabled = false,
     energy_required = 60,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "tungsten-plate", amount = 200 },
       { type = "item", name = "superconductor", amount = 200 },
@@ -1414,7 +1432,7 @@ data:extend({
     enabled = false,
     energy_required = 30,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "tungsten-plate", amount = 100 },
       { type = "item", name = "superconductor", amount = 100 },
@@ -1431,7 +1449,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "quantum-processor", amount = 100 },
       { type = "item", name = "tungsten-plate", amount = 30 },
@@ -1450,7 +1468,7 @@ data:extend({
     enabled = false,
     energy_required = 25,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "steel-plate", amount = 5 },
       { type = "item", name = "copper-cable", amount = 10 },
@@ -1468,7 +1486,7 @@ data:extend({
     allow_productivity = true,
     energy_required = 20,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     surface_conditions = { { property = "pressure", min = 300, max = 300 } },
     ingredients = {
       { type = "item", name = "ice", amount = 3 },
@@ -1490,7 +1508,7 @@ data:extend({
     allow_productivity = true,
     energy_required = 5,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     surface_conditions = { { property = "gravity", min = 0, max = 0 } },
     ingredients = {
       { type = "item", name = "promethium-asteroid-chunk", amount = 25 },

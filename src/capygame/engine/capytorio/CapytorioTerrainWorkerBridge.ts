@@ -191,6 +191,43 @@ export class CapytorioTerrainWorkerBridge {
       return;
     }
 
+    if (msg.type === 'planet_map_ready') {
+      const pId = msg.planetId ?? 'nauvis';
+      const existing = this.planetMapsByPlanet.get(pId);
+      // Never let an older lower-resolution overview overwrite an already-baked full pyramid at the same revision
+      if (
+        existing &&
+        existing.revision === this.syncedRevision &&
+        existing.regionalRgba &&
+        !msg.regionalRgba
+      ) {
+        return;
+      }
+      const baked: BakedNauvisPlanetSurfaceMap = {
+        planetId: pId,
+        revision: this.syncedRevision,
+        width: msg.width,
+        height: msg.height,
+        rgba: msg.rgba,
+        avgColorHex: msg.avgColorHex,
+        landFraction: msg.landFraction,
+        regionalSize: msg.regionalSize,
+        regionalSpanTiles: msg.regionalSpanTiles,
+        regionalRgba: msg.regionalRgba,
+        continentalSize: msg.continentalSize,
+        continentalSpanTiles: msg.continentalSpanTiles,
+        continentalRgba: msg.continentalRgba,
+      };
+      this.planetMapsByPlanet.set(baked.planetId, baked);
+      if (baked.planetId === this.syncedPlanetId) {
+        this.planetMap = baked;
+      }
+      for (let i = 0; i < this.planetMapListeners.length; i++) {
+        this.planetMapListeners[i](baked);
+      }
+      return;
+    }
+
     if (msg.revision !== this.syncedRevision) {
       return;
     }
@@ -228,31 +265,6 @@ export class CapytorioTerrainWorkerBridge {
       }
       this.storeCachedChunk(key, msg.rgba);
       return;
-    }
-
-    if (msg.type === 'planet_map_ready') {
-      const baked: BakedNauvisPlanetSurfaceMap = {
-        planetId: msg.planetId ?? 'nauvis',
-        revision: msg.revision,
-        width: msg.width,
-        height: msg.height,
-        rgba: msg.rgba,
-        avgColorHex: msg.avgColorHex,
-        landFraction: msg.landFraction,
-        regionalSize: msg.regionalSize,
-        regionalSpanTiles: msg.regionalSpanTiles,
-        regionalRgba: msg.regionalRgba,
-        continentalSize: msg.continentalSize,
-        continentalSpanTiles: msg.continentalSpanTiles,
-        continentalRgba: msg.continentalRgba,
-      };
-      this.planetMapsByPlanet.set(baked.planetId, baked);
-      if (baked.planetId === this.syncedPlanetId) {
-        this.planetMap = baked;
-      }
-      for (let i = 0; i < this.planetMapListeners.length; i++) {
-        this.planetMapListeners[i](baked);
-      }
     }
   }
 
@@ -578,7 +590,9 @@ export class CapytorioTerrainWorkerBridge {
 
     const reqKey = `${this.syncedRevision}:${planetId}:${width}x${height}:${includeOrbitalPyramid ? 1 : 0}`;
     const worker = this.ensureWorker();
-    if (worker) {
+    const wantImmediateLightweightSync =
+      allowSyncFallback && !existing && !includeOrbitalPyramid && width <= 128;
+    if (worker && !wantImmediateLightweightSync) {
       if (!this.requestedPlanetMapKeys.has(reqKey)) {
         this.requestedPlanetMapKeys.add(reqKey);
         const msg: CapytorioTerrainWorkerInboundMessage = {

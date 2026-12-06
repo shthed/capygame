@@ -534,7 +534,11 @@ export function resolveMachineVisualScale(
     variantItemId === 'stack_inserter' ||
     variantItemId === 'biolab' ||
     variantItemId === 'captive_sausage_dog_kennel' ||
-    variantItemId === 'rocket_turret'
+    variantItemId === 'rocket_turret' ||
+    variantItemId === 'cryogenic_plant' ||
+    variantItemId === 'fusion_reactor' ||
+    variantItemId === 'fusion_generator' ||
+    variantItemId === 'railgun_turret'
   ) {
     // Constructed natively at exact local tile proportions
     out[0] = 1.0;
@@ -4977,6 +4981,51 @@ export class Capytorio3DRenderer {
     this.tutorialBeaconMat.opacity = 0.36 + 0.16 * (0.5 + 0.5 * Math.sin(elapsedSec * 5.2));
   }
 
+  private lastSyncedEngineRef: CapytorioFactoryEngine | null = null;
+  private lastSyncedWaterSurfaceId = '';
+  private waterMatBaseOpacity = 0.76;
+
+  private syncWaterMaterialForSurface(surfaceId: string): void {
+    if (surfaceId === this.lastSyncedWaterSurfaceId) return;
+    this.lastSyncedWaterSurfaceId = surfaceId;
+    if (surfaceId === 'vulcanus') {
+      this.waterMat.emissive.setHex(0xe83b00);
+      this.waterMat.emissiveIntensity = 0.62;
+      this.waterMat.roughness = 0.45;
+      this.waterMat.metalness = 0.04;
+      this.waterMat.envMapIntensity = 0.14;
+      this.waterMatBaseOpacity = 0.95;
+    } else if (surfaceId === 'fulgora') {
+      this.waterMat.emissive.setHex(0x16071c);
+      this.waterMat.emissiveIntensity = 0.18;
+      this.waterMat.roughness = 0.22;
+      this.waterMat.metalness = 0.22;
+      this.waterMat.envMapIntensity = 0.42;
+      this.waterMatBaseOpacity = 0.94;
+    } else if (surfaceId === 'aquilo') {
+      this.waterMat.emissive.setHex(0x05142b);
+      this.waterMat.emissiveIntensity = 0.15;
+      this.waterMat.roughness = 0.26;
+      this.waterMat.metalness = 0.08;
+      this.waterMat.envMapIntensity = 0.45;
+      this.waterMatBaseOpacity = 0.9;
+    } else if (surfaceId === 'gleba') {
+      this.waterMat.emissive.setHex(0x041e18);
+      this.waterMat.emissiveIntensity = 0.12;
+      this.waterMat.roughness = 0.3;
+      this.waterMat.metalness = 0.05;
+      this.waterMat.envMapIntensity = 0.48;
+      this.waterMatBaseOpacity = 0.86;
+    } else {
+      this.waterMat.emissive.setHex(0x000000);
+      this.waterMat.emissiveIntensity = 0;
+      this.waterMat.roughness = 0.34;
+      this.waterMat.metalness = 0.04;
+      this.waterMat.envMapIntensity = 0.65;
+      this.waterMatBaseOpacity = 0.76;
+    }
+  }
+
   public sync(
     engine: CapytorioFactoryEngine,
     camX: number,
@@ -4989,6 +5038,15 @@ export class Capytorio3DRenderer {
     fovDeg: number = 58,
     viewportHeightPx: number = 1080
   ): void {
+    if (engine !== this.lastSyncedEngineRef) {
+      this.lastSyncedEngineRef = engine;
+      this.lastTerrainTopoRev = -1;
+      this.lastBeltTopoRev = -1;
+      this.lastCircuitTopoRev = -1;
+      this.lastCircuitWireCount = -1;
+      this.lastProxyTopoRev = -1;
+    }
+    this.syncWaterMaterialForSurface(engine.surfaceId);
     const isSpacePlatform = engine.surfaceId.startsWith('space_platform');
 
     // 1. FPS-driven adaptive LOD & view distance governor (only throttles when FPS drops below target)
@@ -5176,7 +5234,7 @@ export class Capytorio3DRenderer {
       this.deckMat.opacity = deckAlpha;
       this.deckMat.depthWrite = deckDepthWrites;
       if (showWaterDeck) {
-        this.waterMat.opacity = 0.76 * waterAlpha;
+        this.waterMat.opacity = this.waterMatBaseOpacity * waterAlpha;
       }
 
       // Keep 3D groundDeck strictly crisp (lodStep 1..2 only); distant vistas use mipmapped clipmap rings!
@@ -6931,14 +6989,14 @@ export class Capytorio3DRenderer {
           const d = sample.waterDepth;
           const lKind = sample.liquidKind ?? 'water';
           if (lKind === 'lava') {
-            // Glowing molten lava river/lake on Vulcanus
+            // Glowing molten lava river/lake on Vulcanus (rich crimson-orange crust -> fiery incandescent core)
             const t = Math.min(1, d);
-            r = 0.72 * (1 - t) + 0.98 * t;
-            g = 0.20 * (1 - t) + 0.56 * t;
-            b = 0.04 * (1 - t) + 0.16 * t;
-            wr = 0.86 * (1 - t) + 1.0 * t;
-            wg = 0.28 * (1 - t) + 0.64 * t;
-            wb = 0.05 * (1 - t) + 0.18 * t;
+            r = 0.68 * (1 - t) + 1.0 * t;
+            g = 0.14 * (1 - t) + 0.36 * t;
+            b = 0.02 * (1 - t) + 0.04 * t;
+            wr = 0.78 * (1 - t) + 1.0 * t;
+            wg = 0.18 * (1 - t) + 0.42 * t;
+            wb = 0.02 * (1 - t) + 0.05 * t;
           } else if (lKind === 'heavy_oil') {
             // Iridescent dark burgundy-violet heavy oil sea on Fulgora
             const t = Math.min(1, d);

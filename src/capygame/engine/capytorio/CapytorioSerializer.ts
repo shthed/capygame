@@ -110,6 +110,7 @@ export interface CapytorioSerializerHost {
   activeBlueprintId: string | null;
   altModeEnabled: boolean;
   rocketLaunches: number;
+  researchProductivityLevel?: number;
   totalProduced: number;
   score: number;
   lastReportedScore: number;
@@ -134,7 +135,10 @@ export interface CapytorioSerializerHost {
     width: number,
     height: number,
     ignoreMachine?: CapytorioMachine,
-    allowWater?: boolean
+    allowWater?: boolean,
+    allowReplaceBelts?: boolean,
+    allowReplacePipes?: boolean,
+    variantItemId?: string
   ): boolean;
   getMachineModuleSlotLimit(m: CapytorioMachine): number;
   registerMachineOccupancy(m: CapytorioMachine): void;
@@ -242,6 +246,9 @@ export function serializeCapytorioEngineState(
       ...(m.manualDepositHold ? { manualDepositHold: true } : {}),
       ...(m.modules && m.modules.length > 0 ? { modules: [...m.modules] } : {}),
       ...(typeof m.integrity === 'number' && m.integrity < 100 ? { integrity: m.integrity } : {}),
+      ...(typeof m.integrity01 === 'number' && Number.isFinite(m.integrity01) && m.integrity01 < 0.999
+        ? { integrity01: +Math.max(0.25, Math.min(1, m.integrity01)).toFixed(3) }
+        : {}),
       ...(m.variantItemId === 'accumulator' &&
       typeof m.accumulatorEnergyMj === 'number' &&
       m.accumulatorEnergyMj > 0
@@ -454,6 +461,9 @@ export function serializeCapytorioEngineState(
     ...(blueprintsOut ? { blueprintLibrary: blueprintsOut } : {}),
     ...(host.altModeEnabled ? {} : { altModeEnabled: false }),
     rocketLaunches: host.rocketLaunches,
+    ...(typeof host.researchProductivityLevel === 'number' && host.researchProductivityLevel > 0
+      ? { researchProductivityLevel: Math.floor(host.researchProductivityLevel) }
+      : {}),
     totalProduced: host.totalProduced,
     score: host.score,
   };
@@ -616,6 +626,11 @@ export function hydrateCapytorioEngineState(
     typeof raw.rocketLaunches === 'number' && Number.isFinite(raw.rocketLaunches)
       ? Math.max(0, Math.round(raw.rocketLaunches))
       : 0;
+  host.researchProductivityLevel =
+    typeof raw.researchProductivityLevel === 'number' &&
+    Number.isFinite(raw.researchProductivityLevel)
+      ? Math.max(0, Math.floor(raw.researchProductivityLevel))
+      : 0;
   host.totalProduced =
     typeof raw.totalProduced === 'number' && Number.isFinite(raw.totalProduced)
       ? Math.max(0, Math.round(raw.totalProduced))
@@ -685,7 +700,10 @@ export function hydrateCapytorioEngineState(
           fp.width,
           fp.height,
           undefined,
-          cleanVariant === 'offshore_pump'
+          cleanVariant === 'offshore_pump' || cleanVariant === 'rail_support',
+          false,
+          false,
+          cleanVariant
         )
       ) {
         continue;
@@ -886,6 +904,12 @@ export function hydrateCapytorioEngineState(
         integrity:
           typeof sm.integrity === 'number' && Number.isFinite(sm.integrity)
             ? Math.max(10, Math.min(100, Math.round(sm.integrity)))
+            : undefined,
+        integrity01:
+          typeof sm.integrity01 === 'number' &&
+          Number.isFinite(sm.integrity01) &&
+          sm.integrity01 < 0.999
+            ? Math.max(0.25, Math.min(1.0, sm.integrity01))
             : undefined,
         accumulatorEnergyMj:
           cleanVariant === 'accumulator' &&

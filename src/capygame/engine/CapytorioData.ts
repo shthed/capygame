@@ -140,18 +140,18 @@ export const CAPYTORIO_FLUID_SPECS: Record<CapytorioFluidId, CapytorioFluidSpec>
   sulfuric_acid: { id: 'sulfuric_acid', name: 'Sulfuric acid', shortName: 'Sulf acid', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xeab308, cssColor: '#eab308', autoBarrel: true, status: 'live' },
   thruster_fuel: { id: 'thruster_fuel', name: 'Thruster fuel', shortName: 'Thr fuel', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', fuelValue: '50kJ', colorHex: 0xdc3d24, cssColor: '#dc3d24', autoBarrel: false, status: 'live' },
   thruster_oxidizer: { id: 'thruster_oxidizer', name: 'Thruster oxidizer', shortName: 'Thr ox', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', fuelValue: '50kJ', colorHex: 0x1e8ff0, cssColor: '#1e8ff0', autoBarrel: false, status: 'live' },
-  lava: { id: 'lava', name: 'Lava', shortName: 'Lava', defaultTemperature: 1500, maxTemperature: 1500, heatCapacity: '0.2kJ', colorHex: 0xff661a, cssColor: '#ff661a', autoBarrel: false, status: 'upcoming' },
-  molten_iron: { id: 'molten_iron', name: 'Molten iron', shortName: 'Molt iron', defaultTemperature: 1500, maxTemperature: 1500, heatCapacity: '0.2kJ', colorHex: 0x3b82f6, cssColor: '#3b82f6', autoBarrel: false, status: 'upcoming' },
-  molten_copper: { id: 'molten_copper', name: 'Molten copper', shortName: 'Molt cop', defaultTemperature: 1100, maxTemperature: 1100, heatCapacity: '0.2kJ', colorHex: 0xea580c, cssColor: '#ea580c', autoBarrel: false, status: 'upcoming' },
-  holmium_solution: { id: 'holmium_solution', name: 'Holmium solution', shortName: 'Holm sol', defaultTemperature: 15, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xc026d3, cssColor: '#c026d3', autoBarrel: false, status: 'upcoming' },
-  electrolyte: { id: 'electrolyte', name: 'Electrolyte', shortName: 'Electrol', defaultTemperature: 15, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xe11d48, cssColor: '#e11d48', autoBarrel: false, status: 'upcoming' },
-  ammoniacal_solution: { id: 'ammoniacal_solution', name: 'Ammoniacal solution', shortName: 'Ammon sol', defaultTemperature: -50, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x1d4ed8, cssColor: '#1d4ed8', autoBarrel: false, status: 'upcoming' },
-  ammonia: { id: 'ammonia', name: 'Ammonia', shortName: 'Ammonia', defaultTemperature: -35, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x3b82f6, cssColor: '#3b82f6', autoBarrel: false, status: 'upcoming' },
-  fluorine: { id: 'fluorine', name: 'Fluorine', shortName: 'Fluorine', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x10b981, cssColor: '#10b981', autoBarrel: false, status: 'upcoming' },
-  fluoroketone_cold: { id: 'fluoroketone_cold', name: 'Fluoroketone (cold)', shortName: 'FK cold', defaultTemperature: -150, maxTemperature: 180, heatCapacity: '1kJ', colorHex: 0x14b8a6, cssColor: '#14b8a6', autoBarrel: true, status: 'upcoming' },
-  fluoroketone_hot: { id: 'fluoroketone_hot', name: 'Fluoroketone (hot)', shortName: 'FK hot', defaultTemperature: 180, maxTemperature: 180, heatCapacity: '1kJ', colorHex: 0x84cc16, cssColor: '#84cc16', autoBarrel: true, status: 'upcoming' },
-  lithium_brine: { id: 'lithium_brine', name: 'Lithium brine', shortName: 'Li brine', defaultTemperature: 15, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xcbd5e1, cssColor: '#cbd5e1', autoBarrel: false, status: 'upcoming' },
-  fusion_plasma: { id: 'fusion_plasma', name: 'Fusion plasma', shortName: 'Plasma', defaultTemperature: 1000000, maxTemperature: 10000000, heatCapacity: '25J', colorHex: 0x38bdf8, cssColor: '#38bdf8', autoBarrel: false, status: 'upcoming' },
+  lava: { id: 'lava', name: 'Lava', shortName: 'Lava', defaultTemperature: 1500, maxTemperature: 1500, heatCapacity: '0.2kJ', colorHex: 0xff661a, cssColor: '#ff661a', autoBarrel: false, status: 'live' },
+  molten_iron: { id: 'molten_iron', name: 'Molten iron', shortName: 'Molt iron', defaultTemperature: 1500, maxTemperature: 1500, heatCapacity: '0.2kJ', colorHex: 0x3b82f6, cssColor: '#3b82f6', autoBarrel: false, status: 'live' },
+  molten_copper: { id: 'molten_copper', name: 'Molten copper', shortName: 'Molt cop', defaultTemperature: 1100, maxTemperature: 1100, heatCapacity: '0.2kJ', colorHex: 0xea580c, cssColor: '#ea580c', autoBarrel: false, status: 'live' },
+  holmium_solution: { id: 'holmium_solution', name: 'Holmium solution', shortName: 'Holm sol', defaultTemperature: 15, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xc026d3, cssColor: '#c026d3', autoBarrel: false, status: 'live' },
+  electrolyte: { id: 'electrolyte', name: 'Electrolyte', shortName: 'Electrol', defaultTemperature: 15, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xe11d48, cssColor: '#e11d48', autoBarrel: false, status: 'live' },
+  ammoniacal_solution: { id: 'ammoniacal_solution', name: 'Ammoniacal solution', shortName: 'Ammon sol', defaultTemperature: -50, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x1d4ed8, cssColor: '#1d4ed8', autoBarrel: false, status: 'live' },
+  ammonia: { id: 'ammonia', name: 'Ammonia', shortName: 'Ammonia', defaultTemperature: -35, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x3b82f6, cssColor: '#3b82f6', autoBarrel: false, status: 'live' },
+  fluorine: { id: 'fluorine', name: 'Fluorine', shortName: 'Fluorine', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x10b981, cssColor: '#10b981', autoBarrel: false, status: 'live' },
+  fluoroketone_cold: { id: 'fluoroketone_cold', name: 'Fluoroketone (cold)', shortName: 'FK cold', defaultTemperature: -150, maxTemperature: 180, heatCapacity: '1kJ', colorHex: 0x14b8a6, cssColor: '#14b8a6', autoBarrel: true, status: 'live' },
+  fluoroketone_hot: { id: 'fluoroketone_hot', name: 'Fluoroketone (hot)', shortName: 'FK hot', defaultTemperature: 180, maxTemperature: 180, heatCapacity: '1kJ', colorHex: 0x84cc16, cssColor: '#84cc16', autoBarrel: true, status: 'live' },
+  lithium_brine: { id: 'lithium_brine', name: 'Lithium brine', shortName: 'Li brine', defaultTemperature: 15, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xcbd5e1, cssColor: '#cbd5e1', autoBarrel: false, status: 'live' },
+  fusion_plasma: { id: 'fusion_plasma', name: 'Fusion plasma', shortName: 'Plasma', defaultTemperature: 1000000, maxTemperature: 10000000, heatCapacity: '25J', colorHex: 0x38bdf8, cssColor: '#38bdf8', autoBarrel: false, status: 'live' },
 };
 
 export function isCapytorioFluidId(id: string | null | undefined): id is CapytorioFluidId {
@@ -218,6 +218,7 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   foundry: { baseType: 'assembler', tierMult: 4.0, tintHex: 0xf97316 },
   electromagnetic_plant: { baseType: 'assembler', tierMult: 2.0, tintHex: 0xc026d3 },
   biochamber: { baseType: 'assembler', tierMult: 2.0, tintHex: 0x84cc16 },
+  cryogenic_plant: { baseType: 'assembler', tierMult: 2.0, tintHex: 0x22d3ee },
   agricultural_tower: { baseType: 'chest', tierMult: 1.0, tintHex: 0x65a30d },
   captive_sausage_dog_kennel: { baseType: 'chest', tierMult: 1.0, tintHex: 0x10b981 },
   boiler: { baseType: 'boiler', tierMult: 1.0, tintHex: 0x64748b },
@@ -231,6 +232,8 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   solar_panel: { baseType: 'generator', tierMult: 1.25, tintHex: 0x1d4ed8 },
   accumulator: { baseType: 'generator', tierMult: 1.0, tintHex: 0x0ea5e9 },
   nuclear_reactor: { baseType: 'generator', tierMult: 4.0, tintHex: 0x22c55e },
+  fusion_reactor: { baseType: 'generator', tierMult: 10.0, tintHex: 0x38bdf8 },
+  fusion_generator: { baseType: 'generator', tierMult: 10.0, tintHex: 0x06b6d4 },
   lab: { baseType: 'lab', tierMult: 1.0, tintHex: 0xa855f7 },
   biolab: { baseType: 'lab', tierMult: 2.0, tintHex: 0x84cc16 },
   beacon: { baseType: 'lab', tierMult: 1.5, tintHex: 0x38bdf8 },
@@ -253,6 +256,7 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   rocket_turret: { baseType: 'chest', tierMult: 2.5, tintHex: 0xf59e0b },
   tesla_turret: { baseType: 'chest', tierMult: 3.0, tintHex: 0x38bdf8 },
   artillery_turret: { baseType: 'chest', tierMult: 3.0, tintHex: 0xdc2626 },
+  railgun_turret: { baseType: 'chest', tierMult: 4.0, tintHex: 0x22d3ee },
   rocket_silo: { baseType: 'assembler', tierMult: 2.0, tintHex: 0xf59e0b },
   // Fluids & Chemical Processing
   pipe: { baseType: 'chest', tierMult: 1.0, tintHex: 0x94a3b8 },
@@ -1173,6 +1177,7 @@ const TURRET_VARIANTS = new Set<string>([
   'rocket_turret',
   'tesla_turret',
   'artillery_turret',
+  'railgun_turret',
 ]);
 const RAIL_STRUCTURE_VARIANTS = new Set<string>([
   'rail',
@@ -1273,6 +1278,8 @@ const FLUID_ENTITY_VARIANTS = new Set<string>([
   'heat_exchanger',
   'steam_engine',
   'steam_turbine',
+  'fusion_reactor',
+  'fusion_generator',
   'pumpjack',
   'electric_mining_drill',
   'big_mining_drill',
@@ -1281,6 +1288,7 @@ const FLUID_ENTITY_VARIANTS = new Set<string>([
   'foundry',
   'electromagnetic_plant',
   'biochamber',
+  'cryogenic_plant',
   'assembling_machine_2',
   'assembling_machine_3',
   'flamethrower_turret',
@@ -1322,6 +1330,8 @@ const FUEL_FREE_GENERATOR_VARIANTS = new Set<string>([
   'solar_panel',
   'accumulator',
   'nuclear_reactor',
+  'fusion_reactor',
+  'fusion_generator',
 ]);
 
 const ELECTRIC_POLE_VARIANTS = new Set<string>([
@@ -1472,6 +1482,10 @@ export function getCapytorioMachineBasePowerDemandMw(m: {
   if (v === 'assembling_machine_3') return 0.375;
   if (v === 'foundry') return 2.5;
   if (v === 'electromagnetic_plant') return 2.0;
+  if (v === 'cryogenic_plant') return 1.5;
+  if (v === 'fusion_reactor') return 10.0;
+  if (v === 'fusion_generator') return 0;
+  if (v === 'railgun_turret') return 5.0;
   if (v === 'tesla_turret') return 1.0;
   if (v === 'lightning_rod' || v === 'lightning_collector') return 0;
   if (v === 'agricultural_tower') return 0.1;
@@ -1532,9 +1546,12 @@ export function getCapytorioMachinePowerSupplyMw(
     // Accumulators buffer surplus and discharge dynamically via CapytorioElectricNetwork (300 kW max)
     return 0;
   }
-  if (v === 'nuclear_reactor') {
-    // Nuclear reactors output 40+ MW thermal heat to Heat pipes -> Heat exchangers -> Steam turbines
+  if (v === 'nuclear_reactor' || v === 'fusion_reactor') {
+    // Reactors supply thermal heat or million-degree plasma to turbines/fusion generators
     return 0;
+  }
+  if (v === 'fusion_generator') {
+    return Math.max(0, m.steamSupplyMw ?? 0) * genBonus;
   }
   if (v === 'steam_turbine') {
     if (m.hasSteamConnection) {
@@ -1577,6 +1594,7 @@ const FP_5X4: CapytorioFootprint = Object.freeze({ width: 5, height: 4 });
 const FP_4X16: CapytorioFootprint = Object.freeze({ width: 4, height: 16 });
 const FP_16X4: CapytorioFootprint = Object.freeze({ width: 16, height: 4 });
 const FP_5X5: CapytorioFootprint = Object.freeze({ width: 5, height: 5 });
+const FP_6X6: CapytorioFootprint = Object.freeze({ width: 6, height: 6 });
 const FP_8X8: CapytorioFootprint = Object.freeze({ width: 8, height: 8 });
 const FP_9X9: CapytorioFootprint = Object.freeze({ width: 9, height: 9 });
 
@@ -1644,7 +1662,12 @@ export function getCapytorioBaseFootprint(
   if (variantItemId === 'boiler' || variantItemId === 'heat_exchanger') {
     return FP_3X2;
   }
-  if (variantItemId === 'steam_engine' || variantItemId === 'steam_turbine') {
+  if (
+    variantItemId === 'steam_engine' ||
+    variantItemId === 'steam_turbine' ||
+    variantItemId === 'fusion_generator' ||
+    variantItemId === 'railgun_turret'
+  ) {
     return FP_3X5;
   }
   if (
@@ -1667,9 +1690,13 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'foundry' ||
     variantItemId === 'big_mining_drill' ||
     variantItemId === 'biolab' ||
-    variantItemId === 'captive_sausage_dog_kennel'
+    variantItemId === 'captive_sausage_dog_kennel' ||
+    variantItemId === 'cryogenic_plant'
   ) {
     return FP_5X5;
+  }
+  if (variantItemId === 'fusion_reactor') {
+    return FP_6X6;
   }
   if (variantItemId === 'cargo_landing_pad' || variantItemId === 'space_platform_hub') {
     return FP_8X8;
@@ -2041,7 +2068,7 @@ export function canMachineCraftRecipe(
     DEFAULT_CRAFTING_CATEGORIES_BY_VARIANT[variant];
   if (entityCats && entityCats.length > 0) {
     if (entityCats.includes(recCat)) return true;
-    // Allow standard assembling machines to craft 'electronics' / 'pressing' / 'organic-or-assembling' recipes
+    // Allow standard assembling machines to craft 'electronics' / 'pressing' / 'organic-or-assembling' / 'cryogenics-or-assembling' recipes
     if (
       (variant === 'assembling_machine_1' ||
         variant === 'assembling_machine_2' ||
@@ -2049,7 +2076,8 @@ export function canMachineCraftRecipe(
       (recCat === 'electronics' ||
         recCat === 'pressing' ||
         recCat === 'electronics-or-assembling' ||
-        recCat === 'organic-or-assembling')
+        recCat === 'organic-or-assembling' ||
+        recCat === 'cryogenics-or-assembling')
     ) {
       return true;
     }
@@ -2062,8 +2090,20 @@ export function canMachineCraftRecipe(
       return true;
     }
     if (
+      variant === 'chemical_plant' &&
+      (recCat === 'chemistry-or-cryogenics' || recCat === 'organic-or-chemistry')
+    ) {
+      return true;
+    }
+    if (
       variant === 'electromagnetic_plant' &&
       (recCat === 'electronics-or-assembling' || recCat === 'electronics-with-fluid')
+    ) {
+      return true;
+    }
+    if (
+      variant === 'cryogenic_plant' &&
+      (recCat === 'cryogenics' || recCat === 'chemistry-or-cryogenics' || recCat === 'cryogenics-or-assembling')
     ) {
       return true;
     }

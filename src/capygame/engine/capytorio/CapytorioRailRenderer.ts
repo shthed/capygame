@@ -1123,9 +1123,12 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     }
   }
 
+  private lastGhostNetworkRef: CapytorioRailNetworkHandle | null = null;
+
   private syncPersistentGhosts(railNetwork: CapytorioRailNetworkHandle | null): void {
     const rev = railNetwork ? railNetwork.ghostRevision : 0;
-    if (rev === this.lastGhostRevision) return;
+    if (railNetwork === this.lastGhostNetworkRef && rev === this.lastGhostRevision) return;
+    this.lastGhostNetworkRef = railNetwork;
     this.lastGhostRevision = rev;
 
     let gTieCount = 0;

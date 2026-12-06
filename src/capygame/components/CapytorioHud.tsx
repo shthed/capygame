@@ -104,6 +104,11 @@ const LazyCapytorioRemoteViewBar = React.lazy(() =>
     default: m.CapytorioRemoteViewBar,
   }))
 );
+const LazyCapytorioVictoryBanner = React.lazy(() =>
+  import('./capytorio/CapytorioVictoryBanner').then((m) => ({
+    default: m.CapytorioVictoryBanner,
+  }))
+);
 import type {
   CapytorioTrainInterrupt,
   CapytorioTrainMode,
@@ -322,7 +327,14 @@ export interface CapytorioHudProps {
   onSetRocketSiloAutoFulfill?: (gx: number, gz: number, enabled: boolean) => void;
   onSetRocketSiloTargetPlatform?: (gx: number, gz: number, platformId: string | null) => void;
   onSetOrbitalRequest?: (gx: number, gz: number, itemId: CapytorioItemId, minCount: number) => void;
-  onSetSpacePlatformDestination?: (surfaceId: string, planetId: CapytorioPlanetId | null) => void;
+  onSetSpacePlatformDestination?: (
+    surfaceId: string,
+    planetId:
+      | CapytorioPlanetId
+      | 'solar_system_edge'
+      | 'shattered_planet'
+      | null
+  ) => void;
   showToast: (msg: string) => void;
 }
 
@@ -617,6 +629,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
     useState<CapytorioRecipeGroup>('logistics');
   const [hoverTooltip, setHoverTooltip] = useState<CapytorioHoverTooltipState | null>(null);
   const [modulesExpanded, setModulesExpanded] = useState(false);
+  const [victoryBannerDismissed, setVictoryBannerDismissed] = useState(false);
   const [chestPocketOpen, setChestPocketOpen] = useState(false);
   const [chestPocketSearch, setChestPocketSearch] = useState('');
   const [chestPocketShowAll, setChestPocketShowAll] = useState(false);
@@ -985,6 +998,33 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
           />
         </Suspense>
       )}
+
+      {/* CELEBRATORY NON-BLOCKING SPACE AGE VICTORY BANNER (Solar System Edge -> Shattered Planet) */}
+      {!victoryBannerDismissed &&
+        snap.spacePlatforms &&
+        (() => {
+          const edgePlatform = snap.spacePlatforms.find((p) => p.solarSystemEdgeReached);
+          if (!edgePlatform) return null;
+          return (
+            <Suspense fallback={null}>
+              <LazyCapytorioVictoryBanner
+                visible
+                platformName={edgePlatform.name}
+                shatteredDistanceKm={edgePlatform.maxShatteredDistanceKm ?? 0}
+                promethiumChunks={snap.pocketItems.promethium_asteroid_chunk ?? 0}
+                onContinueShatteredPlanet={
+                  onSetSpacePlatformDestination
+                    ? () => {
+                        onSetSpacePlatformDestination(edgePlatform.surfaceId, 'shattered_planet');
+                        setVictoryBannerDismissed(true);
+                      }
+                    : undefined
+                }
+                onDismiss={() => setVictoryBannerDismissed(true)}
+              />
+            </Suspense>
+          );
+        })()}
 
       {/* NON-OBSTRUCTIVE DOCKED FACTORIO WORLD GENERATOR DRAWER (Live 3D terrain remains visible!) */}
       {drawerTab === 'worldgen' && onApplyMapGen && (

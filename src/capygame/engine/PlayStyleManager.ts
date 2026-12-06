@@ -9049,7 +9049,7 @@ export class PlayStyleManager {
 
   public setCapytorioSpacePlatformDestination(
     surfaceId: string,
-    destinationPlanetId: CapytorioPlanetId | null
+    destinationPlanetId: import('./capytorio/CapytorioSpaceContracts').CapytorioSpaceLocationId | null
   ): { ok: boolean; reason?: string } {
     return this.capytorioController
       ? this.capytorioController.setSpacePlatformDestination(surfaceId, destinationPlanetId)
@@ -17019,8 +17019,23 @@ export class PlayStyleManager {
     if (!this.seamlessUniverse || !this.capytorioRenderer) return;
     const layer = this.capytorioRenderer.planetarySurfaceLayer;
     const activePlanet = planetOverride ?? this.activeCapytorioPlanetId;
-    const bakedPlanetMap = layer.getBakedPlanetMap(activePlanet);
-    if (bakedPlanetMap && this.lastSyncedNauvisPlanetRev !== bakedPlanetMap.revision) {
+    if (this.seamlessUniverse.getFocusedCapytorioPlanet() !== activePlanet) {
+      this.seamlessUniverse.setFocusedCapytorioPlanet(activePlanet);
+    }
+    let bakedPlanetMap = layer.getBakedPlanetMap(activePlanet);
+    const hasUploadedMap = this.seamlessUniverse.hasCapytorioPlanetSurfaceMap(activePlanet);
+    if (!bakedPlanetMap && !hasUploadedMap) {
+      // Instant ~4 ms 128x64 seed-faithful WASM overview so zooming out on Vulcanus/Fulgora/Gleba/Aquilo
+      // NEVER flashes a placeholder or Earth texture while the full 512x256 4-tier pyramid bakes off-thread.
+      bakedPlanetMap = layer.ensurePlanetMapBakedSync(128, 64, activePlanet);
+      layer.requestPlanetMapForPlanet(activePlanet, true, false);
+    } else if (bakedPlanetMap && !bakedPlanetMap.regionalRgba) {
+      layer.requestPlanetMapForPlanet(activePlanet, true, false);
+    }
+    if (
+      bakedPlanetMap &&
+      (!hasUploadedMap || this.lastSyncedNauvisPlanetRev !== bakedPlanetMap.revision)
+    ) {
       this.lastSyncedNauvisPlanetRev = bakedPlanetMap.revision;
       this.seamlessUniverse.setCapytorioPlanetSurfaceMap(
         bakedPlanetMap.rgba,

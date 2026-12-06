@@ -112,6 +112,7 @@ export interface ContextualHelpTileLike {
   tree?: unknown | null;
   resource?: { id: string } | null;
   isBeacon?: boolean;
+  liquidKind?: string;
 }
 
 export interface ContextualHelpPediaInput<
@@ -141,6 +142,10 @@ export function resolveTilePediaEntryId(tile: ContextualHelpTileLike): string {
   if (tile.isBeacon) {
     return 'world:beacon';
   }
+  if (tile.liquidKind === 'lava') return 'lava';
+  if (tile.liquidKind === 'heavy_oil') return 'heavy_oil';
+  if (tile.liquidKind === 'ammonia') return 'ammoniacal_solution';
+  if (tile.liquidKind === 'water' || tile.liquidKind === 'marsh') return 'water';
   return 'world:terrain';
 }
 

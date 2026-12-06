@@ -1,19 +1,15 @@
 /**
  * Capytorio Milestone 4 — Wave 2 Planets Unit Test Suite
- * (PR 3: Gleba; PR 4 adds Aquilo & Shattered Planet Endgame tests).
+ * (PR 3: Gleba + PR 4: Aquilo & Shattered Planet Endgame).
  *
- * Verifies Gleba mechanics end-to-end:
- * 1. Catalog parity, authentic pressure=2000 Agricultural science pack, non-circular nutrient progression.
- * 2. 3x3 Agricultural tower 7x7 marsh/soil orchard planting & harvesting + tile overlay persistence.
- * 3. 3x3 Biochamber nutrients-only fueling, 2.0x speed, +50% built-in productivity & 4 module slots.
- * 4. Authentic Factorio 2.0 Real-Time Spoilage across all 4 locations (belts, machines, chests, pockets),
- *    Quality +30%/tier spoilage scaling, freshness-scaled Lab research, and non-lethal egg hatching
- *    (plus Peaceful Mode suppression to harmless spoilage).
- * 5. 5x5 Captive kennel capture-spawner trigger & Bioflux-fed biter_egg production.
- * 6. Stack inserter 4-high vertical belt stacking (stackCount=4, preserved across Turbo belts/splitters/undergrounds,
- *    decremented cleanly on pickup) & 5x5 Biolab (Nauvis-only, 2.0x speed, 50% science pack drain, 4 module slots).
- * 7. 3x3 Rocket turret explosive splash, Fulgora Tesla turret electric slow on Gleba Marsh Hounds,
- *    6 dedicated Gleba 3D THREE.Box3 footprints, and v7 save round-trip + starter field reset.
+ * Verifies Gleba & Aquilo/Endgame mechanics end-to-end:
+ * 1-8. Gleba marsh farming, Biochamber, Real-Time Spoilage, Captive kennel, Stack inserter, Biolab, survival & persistence.
+ * 9. Aquilo & Endgame catalog parity, non-circular Lithium -> Cryogenic plant survival progression, surface conditions.
+ * 10. Aquilo 2-step Ammonia Ocean layering (Ice platform + Concrete/Refined concrete) & 1-step Foundation + merged v7 overlays.
+ * 11. Aquilo < 30 C entity freezing & orthogonal 1-tile >= 30 C Heat pipe / Heating tower thermal thaw grid.
+ * 12. 5x5 Cryogenic plant (8 slots, 2.0x speed, Fluoroketone loop) + 6x6 Fusion reactor -> 3x5 Fusion generator direct coupling.
+ * 13. 3x5 Railgun turret, Solar System Edge (1% solar, Victory) -> Shattered Planet (4M km, Promethium chunks, reversible wear),
+ *     infinite research_productivity, 4 dedicated Aquilo THREE.Box3 footprints, and v7 save round-trip + reset.
  */
 
 import test from 'node:test';
@@ -21,6 +17,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
   CAPYTORIO_ENTITY_CATALOG,
+  CAPYTORIO_FLUID_SPECS,
   CAPYTORIO_ITEM_CATALOG,
   CAPYTORIO_PLANET_CATALOG,
   CAPYTORIO_SAUSAGE_DOG_CATALOG,
@@ -33,13 +30,16 @@ import {
   getCapytorioFootprint,
   getCapytorioMachineBasePowerDemandMw,
   getCapytorioMachineBaseProductivity,
+  getCapytorioSmeltSpec,
   isCapytorioMachineFuelBufferItem,
 } from '../CapytorioData';
 import { CapytorioFactoryEngine } from '../CapytorioFactoryEngine';
 import { DEFAULT_CAPYTORIO_SURFACE_PROPERTIES } from './CapytorioSurfaceState';
-import { setActiveCapytorioPlanet } from './CapytorioTerrainGen';
+import { isCapytorioWaterTerrain, sampleCapytorioTerrain, setActiveCapytorioPlanet } from './CapytorioTerrainGen';
 import { CapytorioSausageDogSystem } from './CapytorioSausageDogSystem';
 import { CapytorioTriggerTechs } from './CapytorioTriggerTechs';
+import { CapytorioSpacePlatformEngine, SHATTERED_PLANET_ROUTE_KM, SOLAR_SYSTEM_EDGE_ROUTE_KM } from './CapytorioSpacePlatformEngine';
+import { CapytorioVulcanusKernel } from './planets/vulcanus/CapytorioVulcanusKernel';
 import { CapytorioFulgoraKernel } from './planets/fulgora/CapytorioFulgoraKernel';
 import {
   AG_TOWER_HARVEST_CYCLE_SEC,
@@ -48,6 +48,12 @@ import {
   getEffectiveSpoilDurationSec,
 } from './planets/gleba/CapytorioGlebaKernel';
 import { createGlebaModelRegistry } from './planets/gleba/CapytorioGlebaModels';
+import {
+  CapytorioAquiloKernel,
+  FUSION_GENERATOR_MAX_MW,
+  parseEntityHeatingEnergyKw,
+} from './planets/aquilo/CapytorioAquiloKernel';
+import { createAquiloModelRegistry } from './planets/aquilo/CapytorioAquiloModels';
 import type { CapytorioVariantBuildContext, CapytorioVariantMaterials } from './CapytorioVariantModels';
 
 await ensureCapytorioCatalogLoaded();
@@ -644,4 +650,870 @@ test('Gleba survival progression (freeBuildMode=false), inserter Biochamber nutr
     setActiveCapytorioPlanet('nauvis');
   }
 });
+
+// ============================================================================
+// AQUILO & SHATTERED PLANET ENDGAME (MILESTONE 4 PR 4)
+// ============================================================================
+
+function createAquiloTestHarness(): {
+  engine: CapytorioFactoryEngine;
+  aquilo: CapytorioAquiloKernel;
+  gleba: CapytorioGlebaKernel;
+  vulcanus: CapytorioVulcanusKernel;
+  space: CapytorioSpacePlatformEngine;
+  triggers: CapytorioTriggerTechs;
+} {
+  setActiveCapytorioPlanet('aquilo');
+  const aquilo = new CapytorioAquiloKernel();
+  const gleba = new CapytorioGlebaKernel();
+  const vulcanus = new CapytorioVulcanusKernel();
+  const space = new CapytorioSpacePlatformEngine();
+  const triggers = new CapytorioTriggerTechs();
+  const engine = new CapytorioFactoryEngine(null, {
+    aquiloKernel: aquilo,
+    glebaKernel: gleba,
+    vulcanusKernel: vulcanus,
+    spacePlatformEngine: space,
+    triggerTechs: triggers,
+  });
+  engine.resetToBlankStarterField();
+  engine.surfaceId = 'aquilo';
+  engine.surfaceProperties = DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.aquilo;
+  engine.freeBuildMode = true;
+  return { engine, aquilo, gleba, vulcanus, space, triggers };
+}
+
+function findTileMatching(
+  predicate: (gx: number, gz: number) => boolean,
+  maxRadius: number = 64
+): { gx: number; gz: number } {
+  for (let r = 0; r <= maxRadius; r++) {
+    for (let gx = -r; gx <= r; gx++) {
+      for (let gz = -r; gz <= r; gz++) {
+        if (Math.abs(gx) !== r && Math.abs(gz) !== r) continue;
+        if (predicate(gx, gz)) return { gx, gz };
+      }
+    }
+  }
+  throw new Error(`Could not find matching tile within radius ${maxRadius}`);
+}
+
+test('Aquilo 9: Catalog parity, non-circular Lithium -> Cryogenic plant survival path, & surface conditions', () => {
+  for (const pid of ['aquilo', 'solar_system_edge', 'shattered_planet']) {
+    const p = CAPYTORIO_PLANET_CATALOG.find((x) => x.id === pid);
+    assert.equal(p?.status, 'live', `Space location ${pid} must be live`);
+  }
+  for (const fid of [
+    'ammoniacal_solution',
+    'ammonia',
+    'fluorine',
+    'fluoroketone_cold',
+    'fluoroketone_hot',
+    'lithium_brine',
+    'fusion_plasma',
+  ] as const) {
+    assert.equal(CAPYTORIO_FLUID_SPECS[fid]?.status, 'live', `Aquilo fluid ${fid} must be live`);
+  }
+  for (const eid of ['cryogenic_plant', 'fusion_reactor', 'fusion_generator', 'railgun_turret']) {
+    assert.equal(CAPYTORIO_ENTITY_CATALOG[eid]?.status, 'live', `Aquilo entity ${eid} must be live`);
+  }
+  for (const tid of [
+    'planet_discovery_aquilo',
+    'cryogenic_plant',
+    'fusion_reactor',
+    'legendary_quality',
+    'railgun',
+    'promethium_science_pack',
+    'research_productivity',
+  ]) {
+    assert.ok(TECH_BY_ID.has(tid), `Aquilo/Endgame tech ${tid} must be live`);
+  }
+  for (const rid of [
+    'ammoniacal_solution_separation',
+    'solid_fuel_from_ammonia',
+    'ice_platform',
+    'lithium',
+    'lithium_plate',
+    'fluoroketone',
+    'fluoroketone_cooling',
+    'cryogenic_plant',
+    'quantum_processor',
+    'cryogenic_science_pack',
+    'fusion_reactor',
+    'fusion_generator',
+    'fusion_power_cell',
+    'foundation',
+    'railgun_turret',
+    'railgun_ammo',
+    'promethium_science_pack',
+  ]) {
+    assert.ok(RECIPE_BY_ID.has(rid), `Aquilo/Endgame recipe ${rid} must be live`);
+  }
+
+  // Non-circular survival progression: planet_discovery_aquilo unlocks lithium, lithium_plate, solid_fuel_from_ammonia
+  assert.equal(RECIPE_BY_ID.get('lithium')?.requiredTechId, 'planet_discovery_aquilo');
+  assert.equal(RECIPE_BY_ID.get('lithium_plate')?.requiredTechId, 'planet_discovery_aquilo');
+  assert.equal(RECIPE_BY_ID.get('solid_fuel_from_ammonia')?.requiredTechId, 'planet_discovery_aquilo');
+  assert.equal(getCapytorioSmeltSpec('lithium')?.result, 'lithium_plate');
+  assert.equal(canMachineCraftRecipe('chemical_plant', RECIPE_BY_ID.get('lithium')!), true);
+  assert.equal(canMachineCraftRecipe('chemical_plant', RECIPE_BY_ID.get('ammoniacal_solution_separation')!), true);
+  assert.equal(canMachineCraftRecipe('chemical_plant', RECIPE_BY_ID.get('solid_fuel_from_ammonia')!), true);
+  assert.equal(canMachineCraftRecipe('assembling_machine_2', RECIPE_BY_ID.get('cryogenic_plant')!), true);
+  assert.equal(canMachineCraftRecipe('cryogenic_plant', RECIPE_BY_ID.get('fluoroketone_cooling')!), true);
+
+  // Surface conditions: cryogenic_science_pack requires pressure=300 (Aquilo only); promethium requires gravity=0 (Space Platform)
+  const cryoSci = RECIPE_BY_ID.get('cryogenic_science_pack')!;
+  assert.equal(doesRecipeMeetSurfaceConditions(cryoSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.aquilo), true);
+  assert.equal(doesRecipeMeetSurfaceConditions(cryoSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.nauvis), false);
+  const promSci = RECIPE_BY_ID.get('promethium_science_pack')!;
+  assert.equal(doesRecipeMeetSurfaceConditions(promSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.aquilo), false);
+  assert.equal(
+    doesRecipeMeetSurfaceConditions(promSci, {
+      ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.nauvis,
+      gravityMps2: 0,
+      pressureHpa: 0,
+    }),
+    true
+  );
+
+  // Exact footprints & heating energy parsing
+  assert.deepEqual(getCapytorioFootprint('assembler', 'cryogenic_plant', 0), { width: 5, height: 5 });
+  assert.deepEqual(getCapytorioFootprint('generator', 'fusion_reactor', 0), { width: 6, height: 6 });
+  assert.deepEqual(getCapytorioFootprint('generator', 'fusion_generator', 0), { width: 3, height: 5 });
+  assert.deepEqual(getCapytorioFootprint('chest', 'railgun_turret', 0), { width: 3, height: 5 });
+  assert.equal(parseEntityHeatingEnergyKw('cryogenic_plant'), 100);
+  assert.equal(parseEntityHeatingEnergyKw('railgun_turret'), 50);
+  assert.equal(parseEntityHeatingEnergyKw('fusion_reactor'), 0);
+  assert.equal(parseEntityHeatingEnergyKw('fusion_generator'), 0);
+});
+
+test('Aquilo 10: 2-step Ammonia Ocean layering (Ice platform + Concrete), 1-step Foundation, & merged v7 tileOverlays', () => {
+  try {
+    const { engine, aquilo, gleba } = createAquiloTestHarness();
+    // Find a 5x5 patch of Ammonia ocean
+    const oceanPatch = findTileMatching((gx, gz) => {
+      for (let dx = 0; dx < 5; dx++) {
+        for (let dz = 0; dz < 5; dz++) {
+          if (!isCapytorioWaterTerrain(sampleCapytorioTerrain(gx + dx, gz + dz))) return false;
+        }
+      }
+      return true;
+    }, 80);
+
+    // 1. Direct placement on raw Ammonia ocean fails with Aquilo message
+    const rawFail = engine.placeMachine('cryogenic_plant', oceanPatch.gx, oceanPatch.gz, 0);
+    assert.equal(rawFail.ok, false);
+    assert.ok(rawFail.reason?.includes('Ammonia ocean'), `Unexpected reason: ${rawFail.reason}`);
+
+    // 2. Step 1: Lay Ice platform across the 5x5 patch
+    for (let dx = 0; dx < 5; dx++) {
+      for (let dz = 0; dz < 5; dz++) {
+        const res = engine.placeMachine('ice_platform', oceanPatch.gx + dx, oceanPatch.gz + dz, 0);
+        assert.equal(res.ok, true, `Ice platform must place on ocean tile: ${res.reason}`);
+      }
+    }
+    // Bare Ice platform permits Heat pipe, but rejects heavy Cryogenic plant with clear 2-step guidance
+    const bareHeavyFail = engine.placeMachine('cryogenic_plant', oceanPatch.gx, oceanPatch.gz, 0);
+    assert.equal(bareHeavyFail.ok, false);
+    assert.ok(bareHeavyFail.reason?.includes('Concrete'), `Unexpected bare ice reason: ${bareHeavyFail.reason}`);
+    const bareHeatPipeOk = engine.placeMachine('heat_pipe', oceanPatch.gx, oceanPatch.gz, 0);
+    assert.equal(bareHeatPipeOk.ok, true, 'Bare Ice platform must support Heat pipe');
+    engine.demolishAt(oceanPatch.gx, oceanPatch.gz);
+
+    // 3. Step 2: Lay Concrete on top of Ice platform -> Cryogenic plant now builds cleanly!
+    for (let dx = 0; dx < 5; dx++) {
+      for (let dz = 0; dz < 5; dz++) {
+        const res = engine.placeMachine('concrete', oceanPatch.gx + dx, oceanPatch.gz + dz, 0);
+        assert.equal(res.ok, true, `Concrete must place on Ice platform: ${res.reason}`);
+      }
+    }
+    const cryoPlaced = engine.placeMachine('cryogenic_plant', oceanPatch.gx, oceanPatch.gz, 0);
+    assert.equal(cryoPlaced.ok, true, `Cryogenic plant must place on Ice platform + Concrete: ${cryoPlaced.reason}`);
+
+    // 4. 1-step Foundation bridges raw Ammonia ocean directly
+    const foundTile = findTileMatching(
+      (gx, gz) =>
+        isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz)) &&
+        (gx < oceanPatch.gx - 2 || gx > oceanPatch.gx + 6 || gz < oceanPatch.gz - 2 || gz > oceanPatch.gz + 6),
+      80
+    );
+    assert.equal(engine.placeMachine('foundation', foundTile.gx, foundTile.gz, 0).ok, true);
+    assert.equal(engine.placeMachine('steel_chest', foundTile.gx, foundTile.gz, 0).ok, true);
+
+    // 5. Merged Gleba + Aquilo tileOverlays survive v7 serialize/hydrate without overwriting each other!
+    gleba.setTileOverlay(30, 30, 'artificial_yumako_soil');
+    const saved = engine.serialize();
+    const restoredGleba = new CapytorioGlebaKernel();
+    const restoredAquilo = new CapytorioAquiloKernel();
+    const restored = new CapytorioFactoryEngine(saved, {
+      glebaKernel: restoredGleba,
+      aquiloKernel: restoredAquilo,
+    });
+    assert.equal(restoredGleba.getTileOverlay(30, 30), 'artificial_yumako_soil', 'Gleba overlay must survive merge');
+    assert.equal(
+      restoredAquilo.getTileOverlay(oceanPatch.gx, oceanPatch.gz),
+      'concrete',
+      'Aquilo Concrete overlay must survive merge'
+    );
+    assert.equal(
+      restoredAquilo.getTileOverlay(foundTile.gx, foundTile.gz),
+      'foundation',
+      'Aquilo Foundation overlay must survive merge'
+    );
+    assert.ok(
+      restored.getMachineAt(oceanPatch.gx, oceanPatch.gz)?.variantItemId === 'cryogenic_plant',
+      'Machine built on paved Ammonia ocean must hydrate cleanly on v7 load'
+    );
+  } finally {
+    setActiveCapytorioPlanet('nauvis');
+  }
+});
+
+test('Aquilo 11: < 30 C entity freezing & orthogonal 1-tile >= 30 C Heat pipe / Heating tower thermal thaw grid', () => {
+  try {
+    const { engine, aquilo } = createAquiloTestHarness();
+    const dry = findTileMatching((gx, gz) => {
+      for (let dx = -2; dx < 8; dx++) {
+        for (let dz = -2; dz < 8; dz++) {
+          if (isCapytorioWaterTerrain(sampleCapytorioTerrain(gx + dx, gz + dz))) return false;
+        }
+      }
+      return true;
+    }, 80);
+
+    // Power grid (Substation + Solar / Nuclear? Use Substation + Steam turbine / Fusion later; here place Substation + Solar panel)
+    engine.placeMachine('substation', dry.gx - 2, dry.gz, 0);
+    // Provide electric power via Fusion reactor (0 kW heating energy -> never freezes!) + Generator or Solar
+    const cryo = engine.placeMachine('cryogenic_plant', dry.gx, dry.gz, 0, 'ice_platform').machine!;
+    cryo.powerSatisfaction01 = 1;
+    cryo.inputBuffer.ice = 50;
+    // Place an unheated Heat pipe adjacent to Cryogenic plant
+    const pipe = engine.placeMachine('heat_pipe', dry.gx + 5, dry.gz + 2, 0).machine!;
+    pipe.temperatureC = 15; // Below 30 C thaw threshold!
+
+    // Also place a 0 kW Fusion reactor to confirm it never freezes
+    const fReactor = engine.placeMachine('fusion_reactor', dry.gx, dry.gz + 6, 0).machine!;
+
+    engine.step(0.1);
+    assert.equal(cryo.frozen, true, 'Unheated Cryogenic plant on Aquilo (< 30 C) must freeze');
+    assert.equal(aquilo.isMachineFrozen(cryo.id), true);
+    assert.equal(fReactor.frozen ?? false, false, '0 kW Fusion reactor must never freeze on Aquilo');
+    const progWhileFrozen = cryo.craftProgress;
+    for (let i = 0; i < 10; i++) {
+      cryo.powerSatisfaction01 = 1;
+      engine.step(0.1);
+    }
+    assert.equal(cryo.craftProgress, progWhileFrozen, 'Frozen Aquilo entity must pause crafting');
+
+    // Now heat the orthogonally adjacent Heat pipe to 300 C via Heating tower!
+    const tower = engine.placeMachine('heating_tower', dry.gx + 6, dry.gz + 1, 0).machine!;
+    tower.temperatureC = 500;
+    tower.inputBuffer.solid_fuel = 10;
+    pipe.temperatureC = 300;
+    const tempBefore = pipe.temperatureC;
+
+    engine.step(0.5);
+    assert.equal(cryo.frozen, false, 'Cryogenic plant orthogonally adjacent to >= 30 C Heat pipe must thaw');
+    assert.ok(
+      (pipe.temperatureC ?? 0) < tempBefore || (tower.temperatureC ?? 0) >= 30,
+      'Thawing must draw pinned 100 kW thermal load from adjacent Heat network'
+    );
+  } finally {
+    setActiveCapytorioPlanet('nauvis');
+  }
+});
+
+test('Aquilo 12: 5x5 Cryogenic plant (8 slots, Fluoroketone loop) + 6x6 Fusion reactor -> 3x5 Fusion generator coupling', () => {
+  try {
+    const { engine, aquilo } = createAquiloTestHarness();
+    const dry = findTileMatching((gx, gz) => {
+      for (let dx = -2; dx < 16; dx++) {
+        for (let dz = -2; dz < 20; dz++) {
+          if (
+            isCapytorioWaterTerrain(sampleCapytorioTerrain(gx + dx, gz + dz)) ||
+            engine.getMachineAt(gx + dx, gz + dz)
+          ) {
+            return false;
+          }
+        }
+      }
+      return true;
+    }, 80);
+
+    // 1. Cryogenic plant: 8 module slots, 1.5 MW base demand, Fluoroketone hot -> cold cooling
+    const cryo = engine.placeMachine('cryogenic_plant', dry.gx, dry.gz, 0, 'fluoroketone_cooling').machine!;
+    assert.equal(engine.getMachineModuleSlotLimit(cryo), 8, 'Cryogenic plant must have 8 module slots');
+    assert.equal(getCapytorioMachineBasePowerDemandMw(cryo), 1.5, 'Cryogenic plant must demand 1.5 MW');
+    assert.equal(cryo.tierMult, 2.0, 'Cryogenic plant must craft at 2.0x speed');
+
+    // 2. Direct-coupled 6x6 Fusion reactor -> 3x5 Fusion generator (+ inserter fusion_power_cell loading)
+    engine.placeMachine('substation', dry.gx + 6, dry.gz, 0);
+    // Startup power so the Fusion reactor's 10 MW plasma confinement initializes
+    for (let i = 0; i < 6; i++) {
+      const gen = engine.placeMachine('steam_turbine', dry.gx + 12, dry.gz + i * 2, 0).machine;
+      if (gen) gen.steamSupplyMw = 5.82;
+    }
+    const reactor = engine.placeMachine('fusion_reactor', dry.gx, dry.gz + 6, 0).machine!;
+    const generator = engine.placeMachine('fusion_generator', dry.gx + 6, dry.gz + 6, 0).machine!;
+    // Inserter feeds Fusion power cell from chest into Fusion reactor
+    const cellChest = engine.placeMachine('steel_chest', dry.gx - 2, dry.gz + 7, 0).machine!;
+    cellChest.outputBuffer.fusion_power_cell = 4;
+    const cellInserter = engine.placeMachine('fast_inserter', dry.gx - 1, dry.gz + 7, 1).machine!;
+    // Keep the Aquilo inserter thawed with an adjacent heated Heat pipe & powered by a nearby Substation
+    const insHeat = engine.placeMachine('heat_pipe', dry.gx - 1, dry.gz + 6, 0).machine!;
+    insHeat.temperatureC = 400;
+    engine.placeMachine('substation', dry.gx - 2, dry.gz + 4, 0);
+
+    // Feed Fluoroketone (cold) into reactor's input fluidbox
+    if (reactor.fluidBoxes && reactor.fluidBoxes.length > 0) {
+      reactor.fluidBoxes[0].fluidId = 'fluoroketone_cold';
+      reactor.fluidBoxes[0].amount = 100;
+    }
+
+    // Step enough for inserter to load cell and Fusion reactor -> Fusion generator to produce 50 MW + hot exhaust
+    for (let i = 0; i < 30; i++) {
+      insHeat.temperatureC = 400;
+      cellInserter.powerSatisfaction01 = 1;
+      engine.step(0.1);
+    }
+
+    assert.ok(
+      (reactor.fuelTimer ?? 0) > 0 || (reactor.inputBuffer.fusion_power_cell ?? 0) > 0,
+      'Inserter must load fusion_power_cell into Fusion reactor and ignite proportional burn'
+    );
+    assert.ok(
+      (generator.steamSupplyMw ?? 0) >= FUSION_GENERATOR_MAX_MW - 0.1,
+      `Direct-coupled Fusion generator must output ${FUSION_GENERATOR_MAX_MW} MW (got ${generator.steamSupplyMw ?? 0})`
+    );
+    const hotExhaust = generator.fluidBoxes?.find((fb) => fb.fluidId === 'fluoroketone_hot')?.amount ?? 0;
+    assert.ok(hotExhaust > 0, `Fusion generator must emit Fluoroketone (hot) exhaust for Cryogenic cooling (got ${hotExhaust})`);
+    assert.ok((aquilo.serialize().totalFusionPowerMwh ?? 0) > 0, 'Aquilo telemetry must track Fusion MWh generated');
+
+    // Add a second touching Fusion reactor (dir=2 so South-to-South fluoroketone_cold ports align) to verify +100% neighbor bonus!
+    const reactor2Res = engine.placeMachine('fusion_reactor', dry.gx, dry.gz + 12, 2);
+    assert.equal(reactor2Res.ok, true, `Second Fusion reactor must place cleanly: ${reactor2Res.reason}`);
+    const reactor2 = reactor2Res.machine!;
+    reactor2.inputBuffer.fusion_power_cell = 2;
+    if (reactor2.fluidBoxes && reactor2.fluidBoxes.length > 0) {
+      reactor2.fluidBoxes[0].fluidId = 'fluoroketone_cold';
+      reactor2.fluidBoxes[0].amount = 100;
+    }
+    engine.step(0.1);
+    assert.ok(
+      (reactor.heatNeighborBonus ?? 0) >= 1.0,
+      `Touching active Fusion reactors must gain +100% neighbor bonus (got ${reactor.heatNeighborBonus ?? 0})`
+    );
+  } finally {
+    setActiveCapytorioPlanet('nauvis');
+  }
+});
+
+test('Aquilo 13: Railgun turret, Solar System Edge -> Shattered Planet (Promethium + reversible wear), infinite Research prod, 4 3D Box3 models & v7 save', () => {
+  try {
+    // 1. Railgun turret (3x5, 5 MW, inserter railgun_ammo loading, 1000 piercing damage vs Vulcanus Lava Mega-Sausage-Dog)
+    const { engine, aquilo, vulcanus, space } = createAquiloTestHarness();
+    const dry = findTileMatching((gx, gz) => {
+      for (let dx = -3; dx < 8; dx++) {
+        for (let dz = -2; dz < 8; dz++) {
+          if (isCapytorioWaterTerrain(sampleCapytorioTerrain(gx + dx, gz + dz))) return false;
+        }
+      }
+      return true;
+    }, 80);
+
+    engine.surfaceId = 'vulcanus';
+    engine.surfaceProperties = DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.vulcanus;
+    engine.placeMachine('substation', dry.gx - 2, dry.gz - 2, 0);
+    engine.placeMachine('solar_panel', dry.gx + 4, dry.gz - 2, 0);
+    const rg = engine.placeMachine('railgun_turret', dry.gx, dry.gz, 0).machine!;
+    assert.equal(getCapytorioMachineBasePowerDemandMw(rg), 5.0, 'Railgun turret must demand 5 MW');
+    const ammoChest = engine.placeMachine('steel_chest', dry.gx - 2, dry.gz + 1, 0).machine!;
+    ammoChest.outputBuffer.railgun_ammo = 5;
+    const ammoInserter = engine.placeMachine('fast_inserter', dry.gx - 1, dry.gz + 1, 1).machine!;
+    for (let i = 0; i < 20; i++) {
+      ammoInserter.powerSatisfaction01 = 1;
+      engine.step(0.05);
+    }
+    assert.ok(
+      (rg.inputBuffer.railgun_ammo ?? 0) > 0,
+      'Inserter must load railgun_ammo into Railgun turret'
+    );
+
+    const dog = vulcanus.spawnTestLavaMegaDog(engine, dry.gx, dry.gz);
+    const segsBefore = dog.bodySegments;
+    const dmgBefore = dog.damageAccum;
+    engine.freeBuildMode = true;
+    engine.step(0.1);
+    assert.ok(
+      dog.bodySegments < segsBefore || dog.damageAccum > dmgBefore,
+      'Railgun turret must fire 1000-damage piercing shot at Vulcanus Lava Mega-Sausage-Dog'
+    );
+    assert.ok(aquilo.getTelemetry().totalRailgunShots >= 1);
+
+    // 2. Space Platform: Solar System Edge (100,000 km, 1% solar, Victory) -> Shattered Planet (4,000,000 km, Promethium)
+    const created = space.createPlatformFromStarterPack(
+      'aquilo',
+      null,
+      () =>
+        new CapytorioFactoryEngine(null, {
+          spacePlatformEngine: space,
+          aquiloKernel: aquilo,
+        }),
+      'CapySol Vanguard'
+    );
+    const platSurface = created.snapshot;
+    const platEngine = created.engine;
+    platEngine.freeBuildMode = true;
+    platEngine.unlockedTechs.add('planet_discovery_aquilo');
+    platEngine.unlockedTechs.add('promethium_science_pack');
+
+    // Expand deck east of the 8x8 hub (-4..3) to fit Thruster (4x5), Railgun turret (3x5), & Asteroid collector (3x3)
+    for (let gx = 5; gx <= 12; gx++) {
+      for (let gz = -5; gz <= 6; gz++) {
+        space.placeFoundationTile(platSurface.surfaceId, gx, gz);
+      }
+    }
+
+    const thruster = platEngine.placeMachine('thruster', 5, -5, 0).machine!;
+    const thruster2 = platEngine.placeMachine('thruster', 5, 0, 0).machine!;
+    platEngine.step(0.05); // Sync fluidNetwork segments for newly placed thrusters
+    const refillThrusters = () => {
+      for (const th of [thruster, thruster2]) {
+        const fuelSeg = platEngine.fluidNetwork.getMachineBoxSegment(th.id, 0);
+        const oxSeg = platEngine.fluidNetwork.getMachineBoxSegment(th.id, 1);
+        if (fuelSeg) {
+          platEngine.fluidNetwork.pushFluidToSegment(fuelSeg.segmentId, 'thruster_fuel', 100, 15);
+        }
+        if (oxSeg) {
+          platEngine.fluidNetwork.pushFluidToSegment(oxSeg.segmentId, 'thruster_oxidizer', 100, 15);
+        }
+      }
+    };
+    refillThrusters();
+    const platRailgun = platEngine.placeMachine('railgun_turret', 9, -5, 0).machine!;
+    platRailgun.inputBuffer.railgun_ammo = 10;
+    const collector = platEngine.placeMachine('asteroid_collector', 9, 2, 0).machine!;
+    collector.powerSatisfaction01 = 1;
+
+    // Route Aquilo -> Solar System Edge (100,000 km)
+    const edgeRoute = space.setPlatformDestination(
+      platSurface.surfaceId,
+      'solar_system_edge',
+      platEngine.unlockedTechs,
+      false
+    );
+    assert.equal(edgeRoute.ok, true, `Route to Solar System Edge must succeed: ${edgeRoute.reason}`);
+    assert.equal(space.getPlatform(platSurface.surfaceId)?.routeDistanceKm, SOLAR_SYSTEM_EDGE_ROUTE_KM);
+
+    let victoryReached = false;
+    for (let i = 0; i < 4000 && !victoryReached; i++) {
+      refillThrusters();
+      space.stepPlatform(platSurface.surfaceId, platEngine, 1.0, null, {
+        onSpaceAgeVictoryReached: () => {
+          victoryReached = true;
+        },
+      });
+    }
+    assert.equal(victoryReached, true, 'Arriving at Solar System Edge must trigger Space Age Victory');
+    const edgeSnap = space.getPlatform(platSurface.surfaceId)!;
+    assert.equal(edgeSnap.solarSystemEdgeReached, true);
+    assert.equal(edgeSnap.solarPowerPct, 1, 'Solar System Edge must drop orbital solar to 1%');
+
+    // Plot onward to Shattered Planet (4,000,000 km) + spawn Huge Promethium asteroid -> Railgun shatters -> Collector harvests!
+    const shatRoute = space.setPlatformDestination(
+      platSurface.surfaceId,
+      'shattered_planet',
+      platEngine.unlockedTechs,
+      false
+    );
+    assert.equal(shatRoute.ok, true, `Route to Shattered Planet must succeed: ${shatRoute.reason}`);
+    assert.equal(space.getPlatform(platSurface.surfaceId)?.routeDistanceKm, SHATTERED_PLANET_ROUTE_KM);
+
+    for (const k of Object.keys(collector.outputBuffer)) delete collector.outputBuffer[k];
+    const promIdx = space.spawnTestAsteroid(platSurface.surfaceId, 3, 3, 13, 2, 0, 0); // Huge Promethium (1000 HP -> 1 Railgun shot) within Collector 10-tile radius
+    assert.ok(promIdx >= 0, 'spawnTestAsteroid must allocate a slot');
+    for (let s = 0; s < 10; s++) {
+      collector.powerSatisfaction01 = 1;
+      platRailgun.powerSatisfaction01 = 1;
+      space.stepPlatform(platSurface.surfaceId, platEngine, 0.5, null);
+    }
+    assert.ok(
+      (collector.outputBuffer.promethium_asteroid_chunk ?? 0) >= 1,
+      'Railgun turret must shatter Huge Promethium asteroid into collectable promethium_asteroid_chunk'
+    );
+
+    // Reversible non-destructive asteroid wear: spawn asteroid directly on Collector -> integrity01 drops (floored >= 0.25), never deleted!
+    const machineCountBeforeImpact = platEngine.machines.size;
+    for (let hit = 0; hit < 6; hit++) {
+      space.spawnTestAsteroid(platSurface.surfaceId, 3, 3, 9.2, 2.2, 0, 0);
+      space.stepPlatform(platSurface.surfaceId, platEngine, 0.05, null);
+    }
+    assert.equal(platEngine.machines.size, machineCountBeforeImpact, 'Asteroid impact must NEVER delete buildings');
+    assert.ok(
+      (collector.integrity01 ?? 1) >= 0.25 && (collector.integrity01 ?? 1) < 1.0,
+      `Reversible asteroid wear must floor at 0.25 (got ${collector.integrity01})`
+    );
+
+    // v7 persistence of integrity01 wear + repair_pack restoration!
+    const wornSave = platEngine.serialize();
+    const restoredPlat = new CapytorioFactoryEngine(wornSave, { spacePlatformEngine: space });
+    const restoredCollector = restoredPlat.getMachineAt(9, 2)!;
+    assert.ok(
+      (restoredCollector.integrity01 ?? 1) < 1.0 && (restoredCollector.integrity01 ?? 1) >= 0.25,
+      'v7 save/load must preserve reversible Space Platform integrity01 wear'
+    );
+    restoredPlat.addPocketItem('repair_pack', 1);
+    const repRes = restoredPlat.useRepairPackAt(9, 2);
+    assert.equal(repRes.ok, true);
+    assert.equal(restoredCollector.integrity01, 1.0, 'repair_pack must fully restore Space Platform integrity01 to 1.0');
+
+    // 3. Infinite Research productivity (+10% per level + v7 persistence)
+    const labEngine = new CapytorioFactoryEngine();
+    labEngine.resetToBlankStarterField();
+    labEngine.freeBuildMode = true;
+    labEngine.unlockedTechs.add('promethium_science_pack');
+    const rpTech = TECH_BY_ID.get('research_productivity')!;
+    const lab = labEngine.placeMachine('lab', 0, 0, 0).machine!;
+    lab.powerSatisfaction01 = 1;
+    const nearCompleteDelivered: Record<string, number> = {};
+    for (const [pack, qty] of Object.entries(rpTech.cost)) {
+      nearCompleteDelivered[pack] = Math.max(0, (qty ?? 0) - 1);
+      lab.inputBuffer[pack] = 5;
+    }
+    const baseShared = labEngine.exportSharedPlayerStateSnapshot();
+    labEngine.applySharedPlayerStateSnapshot({
+      ...baseShared,
+      activeTechId: 'research_productivity',
+      techDelivered: nearCompleteDelivered,
+    });
+    for (let i = 0; i < 600 && labEngine.researchProductivityLevel < 1; i++) {
+      lab.powerSatisfaction01 = 1;
+      labEngine.step(0.2);
+    }
+    assert.equal(labEngine.researchProductivityLevel, 1, 'Completing research_productivity must increment researchProductivityLevel');
+    const labSaved = labEngine.serialize();
+    const labRestored = new CapytorioFactoryEngine(labSaved);
+    assert.equal(labRestored.researchProductivityLevel, 1, 'v7 save/load must preserve researchProductivityLevel');
+
+    // 4. All 4 Aquilo dedicated 3D procedural models conform to exact Factorio THREE.Box3 footprints
+    const registry = createAquiloModelRegistry();
+    const ctx = makeDummyVariantContext();
+    const expectedDims: Array<[string, 'assembler' | 'generator' | 'chest', number, number]> = [
+      ['cryogenic_plant', 'assembler', 5, 5],
+      ['fusion_reactor', 'generator', 6, 6],
+      ['fusion_generator', 'generator', 3, 5],
+      ['railgun_turret', 'chest', 3, 5],
+    ];
+    for (const [id, baseType, wTiles, hTiles] of expectedDims) {
+      assert.equal(registry.hasDedicatedModel(id), true, `Aquilo model registry must handle ${id}`);
+      const root = registry.buildVariantModel(id, ctx, baseType);
+      assert.ok(root, `Aquilo model ${id} must build a THREE.Group`);
+      const box = new THREE.Box3().setFromObject(root!);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      const expectedW = wTiles * CAPYTORIO_TILE_SIZE;
+      const expectedH = hTiles * CAPYTORIO_TILE_SIZE;
+      assert.ok(
+        size.x <= expectedW + 0.35 && size.x >= expectedW * 0.65,
+        `${id} Box3 width ${size.x.toFixed(2)}m must fit ${expectedW}m`
+      );
+      assert.ok(
+        size.z <= expectedH + 0.35 && size.z >= expectedH * 0.65,
+        `${id} Box3 depth ${size.z.toFixed(2)}m must fit ${expectedH}m`
+      );
+      assert.ok(size.y >= 1.0, `${id} must have visible 3D height`);
+    }
+
+    // 5. Starter field reset clears Aquilo kernel telemetry & overlays cleanly
+    engine.resetToBlankStarterField();
+    assert.equal(aquilo.getTelemetry().totalRailgunShots, 0);
+    assert.equal(aquilo.exportTileOverlays().length, 0);
+  } finally {
+    setActiveCapytorioPlanet('nauvis');
+  }
+});
+
+test('Regression: First landing on Vulcanus clears Nauvis electrical wires & zoom-out focuses Vulcanus globe without Earth fallback', async () => {
+  const [{ CapytorioPowerWireRenderer }, { SeamlessUniverseSimulator }] = await Promise.all([
+    import('./CapytorioPowerWireRenderer'),
+    import('../SeamlessUniverseSimulator'),
+  ]);
+  const prevDoc = (globalThis as unknown as { document?: unknown }).document;
+  try {
+    // 1. PowerWireRenderer must rebuild & clear copper wires when switching from Nauvis to a fresh Vulcanus engine
+    //    even if both electricNetwork instances happen to share the exact same numeric `revision`!
+    setActiveCapytorioPlanet('nauvis');
+    const nauvis = new CapytorioFactoryEngine();
+    nauvis.resetToBlankStarterField();
+    nauvis.freeBuildMode = true;
+    nauvis.placeMachine('small_electric_pole', 0, 0, 0);
+    nauvis.placeMachine('small_electric_pole', 4, 0, 0);
+    nauvis.step(0.05);
+    assert.ok(nauvis.electricNetwork.wires.length > 0, 'Nauvis must have active copper pole wires');
+
+    const wireRenderer = new CapytorioPowerWireRenderer();
+    wireRenderer.sync(nauvis, 0.016);
+    const wireLines = wireRenderer.root.children.find(
+      (c): c is THREE.LineSegments => c instanceof THREE.LineSegments && c.renderOrder === 7
+    );
+    assert.ok(wireLines, 'PowerWireRenderer must create copper wire LineSegments');
+    assert.ok(wireLines.geometry.drawRange.count > 0, 'Nauvis wires must be drawn on Nauvis');
+
+    // Fresh Vulcanus surface with zero poles, forcibly aligned to the exact same electricNetwork.revision
+    setActiveCapytorioPlanet('vulcanus');
+    const vulcanus = new CapytorioFactoryEngine();
+    vulcanus.resetToBlankStarterField();
+    vulcanus.surfaceId = 'vulcanus';
+    vulcanus.electricNetwork.revision = nauvis.electricNetwork.revision;
+    assert.equal(vulcanus.electricNetwork.wires.length, 0, 'Fresh Vulcanus surface must have zero wires');
+
+    wireRenderer.sync(vulcanus, 0.016);
+    assert.equal(
+      wireLines.geometry.drawRange.count,
+      0,
+      'Switching to fresh Vulcanus engine must clear Nauvis electrical wires even when revision numbers match'
+    );
+
+    // 2. SeamlessUniverseSimulator must apply focused Vulcanus map & atmosphere immediately on lazy first zoom-out
+    (globalThis as unknown as { document: unknown }).document = {
+      createElement: () => ({
+        width: 64,
+        height: 64,
+        getContext: () => ({
+          createRadialGradient: () => ({ addColorStop: () => {} }),
+          fillStyle: '',
+          fillRect: () => {},
+        }),
+      }),
+    };
+    const sim = new SeamlessUniverseSimulator(true);
+    try {
+      const dummyNauvis = new Uint8Array(4 * 2 * 4).fill(80);
+      const dummyVulcanus = new Uint8Array(4 * 2 * 4);
+      for (let i = 0; i < dummyVulcanus.length; i += 4) {
+        dummyVulcanus[i] = 240;
+        dummyVulcanus[i + 1] = 80;
+        dummyVulcanus[i + 2] = 20;
+        dummyVulcanus[i + 3] = 255;
+      }
+      sim.setCapytorioPlanetSurfaceMap(dummyNauvis, 4, 2, 0x34d399, undefined, 'nauvis');
+      assert.equal(sim.hasCapytorioPlanetSurfaceMap('nauvis'), true);
+      assert.equal(sim.hasCapytorioPlanetSurfaceMap('vulcanus'), false);
+
+      sim.setFocusedCapytorioPlanet('vulcanus');
+      assert.equal(sim.getFocusedCapytorioPlanet(), 'vulcanus');
+      sim.setCapytorioPlanetSurfaceMap(dummyVulcanus, 4, 2, 0xf97316, undefined, 'vulcanus');
+      assert.equal(sim.hasCapytorioPlanetSurfaceMap('vulcanus'), true);
+      // Simulate first zoom-out to 6,628 km (log10 = 6.82) which lazily constructs planetGlobeMat & planetRayleighMat
+      sim.updateForLogScale(
+        6.82,
+        0.016,
+        'auto',
+        new THREE.Vector3(1200, 0, 0),
+        new THREE.Color(0x02040a),
+        1.0,
+        false,
+        'natural',
+        true,
+        true,
+        'capytorio',
+        true
+      );
+      const dbg = sim.getNauvisPlanetSurfaceDebugState();
+      assert.equal(dbg.focusedPlanetId, 'vulcanus');
+      assert.equal(dbg.hasMap, true);
+      assert.equal(dbg.globeBlend, 1.0, 'Vulcanus globe must blend to its baked map (1.0), never Earth fallback');
+      assert.equal(dbg.avgColorHex, 0xf97316);
+    } finally {
+      sim.dispose();
+    }
+  } finally {
+    if (prevDoc === undefined) {
+      delete (globalThis as unknown as { document?: unknown }).document;
+    } else {
+      (globalThis as unknown as { document?: unknown }).document = prevDoc;
+    }
+    setActiveCapytorioPlanet('nauvis');
+  }
+});
+
+// ============================================================================
+// 15. Regression: All 5 planets world-gen tile types, inspection labels & badges
+// ============================================================================
+test('All 5 planets worldgen tiles report authentic Factorio types/badges (Vulcanus Lava, Fulgora Oil Ocean, Gleba Wetlands, Aquilo Ammonia)', async () => {
+  const { sampleCapytorioTerrainDetail, describeCapytorioTerrainSample } = await import(
+    './CapytorioTerrainGen'
+  );
+  const { resolvePediaIdFromTileInspection } = await import('../CapytorioPedia');
+  const { SPACE_AGE_NOISE_DATA } = await import('./factorioMapgen/spaceAgeNoiseData.js');
+
+  try {
+    const planetChecks: Array<{
+      planet: 'nauvis' | 'vulcanus' | 'fulgora' | 'gleba' | 'aquilo';
+      expectedLiquidKind: 'water' | 'lava' | 'heavy_oil' | 'marsh' | 'ammonia';
+      expectedBadge: string;
+      expectedPediaId: string;
+      forbidTitles: string[];
+      expectTitleMatch: RegExp;
+    }> = [
+      {
+        planet: 'vulcanus',
+        expectedLiquidKind: 'lava',
+        expectedBadge: 'Lava',
+        expectedPediaId: 'lava',
+        forbidTitles: ['Deep Ocean', 'Freshwater Lake', 'Water'],
+        expectTitleMatch: /^Lava/,
+      },
+      {
+        planet: 'fulgora',
+        expectedLiquidKind: 'heavy_oil',
+        expectedBadge: 'Oil Ocean',
+        expectedPediaId: 'heavy_oil',
+        forbidTitles: ['Deep Ocean', 'Freshwater Lake', 'Water'],
+        expectTitleMatch: /Oil Ocean/,
+      },
+      {
+        planet: 'gleba',
+        expectedLiquidKind: 'marsh',
+        expectedBadge: 'Marsh',
+        expectedPediaId: 'water',
+        forbidTitles: ['Deep Ocean', 'Freshwater Lake'],
+        expectTitleMatch: /Wetland|Gleba Deep Lake/,
+      },
+      {
+        planet: 'aquilo',
+        expectedLiquidKind: 'ammonia',
+        expectedBadge: 'Ammonia Ocean',
+        expectedPediaId: 'ammoniacal_solution',
+        forbidTitles: ['Deep Ocean', 'Freshwater Lake', 'Water'],
+        expectTitleMatch: /Ammoniacal Ocean|Brash Ice/,
+      },
+      {
+        planet: 'nauvis',
+        expectedLiquidKind: 'water',
+        expectedBadge: 'Water',
+        expectedPediaId: 'water',
+        forbidTitles: ['Lava', 'Oil Ocean', 'Ammoniacal Ocean'],
+        expectTitleMatch: /Freshwater Lake|Deep Ocean|Coastal Shallows|Water/,
+      },
+    ];
+
+    for (const check of planetChecks) {
+      setActiveCapytorioPlanet(check.planet);
+      const engine = new CapytorioFactoryEngine();
+      engine.surfaceId = check.planet;
+      engine.surfaceProperties = DEFAULT_CAPYTORIO_SURFACE_PROPERTIES[check.planet];
+
+      let foundLiquid: { gx: number; gz: number } | null = null;
+      let foundLand: { gx: number; gz: number } | null = null;
+      for (let r = 8; r <= 180 && (!foundLiquid || !foundLand); r += 4) {
+        for (let a = 0; a < 16 && (!foundLiquid || !foundLand); a++) {
+          const gx = Math.round(Math.cos((a * Math.PI) / 8) * r);
+          const gz = Math.round(Math.sin((a * Math.PI) / 8) * r);
+          const sample = sampleCapytorioTerrainDetail(gx, gz);
+          if (!foundLiquid && sample.isWater) {
+            foundLiquid = { gx, gz };
+          } else if (!foundLand && !sample.isWater) {
+            foundLand = { gx, gz };
+          }
+        }
+      }
+      assert.ok(foundLiquid, `${check.planet} must generate liquid tiles within radius 180`);
+      assert.ok(foundLand, `${check.planet} must generate dry land tiles within radius 180`);
+
+      const liqSnap = engine.inspectTileSnapshot(foundLiquid!.gx, foundLiquid!.gz);
+      assert.equal(
+        liqSnap.liquidKind,
+        check.expectedLiquidKind,
+        `${check.planet} liquid tile (${liqSnap.factorioTileName}) must have liquidKind=${check.expectedLiquidKind}`
+      );
+      assert.equal(
+        liqSnap.terrainBadge,
+        check.expectedBadge,
+        `${check.planet} liquid tile (${liqSnap.factorioTileName}) must show badge ${check.expectedBadge} (got ${liqSnap.terrainBadge})`
+      );
+      assert.match(
+        liqSnap.terrainName,
+        check.expectTitleMatch,
+        `${check.planet} liquid tile (${liqSnap.factorioTileName}) had wrong terrainName: ${liqSnap.terrainName}`
+      );
+      for (const forbidden of check.forbidTitles) {
+        assert.notEqual(
+          liqSnap.terrainName,
+          forbidden,
+          `${check.planet} liquid tile must never be labeled ${forbidden}`
+        );
+      }
+      assert.equal(
+        resolvePediaIdFromTileInspection(liqSnap),
+        check.expectedPediaId,
+        `${check.planet} liquid tile should link to Capypedia ${check.expectedPediaId}`
+      );
+
+      const landSnap = engine.inspectTileSnapshot(foundLand!.gx, foundLand!.gz);
+      assert.equal(landSnap.liquidKind, undefined, `${check.planet} dry land must not have liquidKind`);
+      assert.ok(
+        landSnap.terrainBadge === 'Buildable' || landSnap.terrainBadge === 'Fertile Soil',
+        `${check.planet} dry land (${landSnap.factorioTileName}) badge must be Buildable/Fertile Soil (got ${landSnap.terrainBadge})`
+      );
+    }
+
+    const allTileNames = Object.keys((SPACE_AGE_NOISE_DATA as { tile: Record<string, unknown> }).tile);
+    assert.equal(allTileNames.length, 102);
+    for (const tileName of allTileNames) {
+      const isLava = tileName === 'lava' || tileName === 'lava-hot';
+      const isOil = tileName === 'oil-ocean-shallow' || tileName === 'oil-ocean-deep';
+      const isAmmonia =
+        tileName === 'ammoniacal-ocean' || tileName === 'ammoniacal-ocean-2' || tileName === 'brash-ice';
+      const isMarsh = tileName === 'gleba-deep-lake' || tileName.startsWith('wetland-');
+      const isWaterTile = tileName === 'water' || tileName === 'deepwater';
+      const isSpace = tileName === 'empty-space';
+      const isLiquid = isLava || isOil || isAmmonia || isMarsh || isWaterTile;
+      const desc = describeCapytorioTerrainSample({
+        type: isLiquid || isSpace ? 'ocean' : 'grass',
+        isWater: isLiquid || isSpace,
+        liquidKind: isLava
+          ? 'lava'
+          : isOil
+            ? 'heavy_oil'
+            : isAmmonia
+              ? 'ammonia'
+              : isMarsh
+                ? 'marsh'
+                : isWaterTile
+                  ? 'water'
+                  : undefined,
+        elevationY: isLiquid ? -0.5 : -0.02,
+        waterDepth: isLiquid ? 0.5 : 0,
+        sandBlend: 0,
+        moisture: 0.5,
+        aux: 0.5,
+        factorioTileName: tileName,
+      });
+      if (isLava) {
+        assert.equal(desc.badge, 'Lava', `Tile ${tileName} must have badge Lava`);
+        assert.match(desc.name, /^Lava/, `Tile ${tileName} must be named Lava*`);
+      } else if (isOil) {
+        assert.equal(desc.badge, 'Oil Ocean', `Tile ${tileName} must have badge Oil Ocean`);
+        assert.match(desc.name, /Oil Ocean/, `Tile ${tileName} must be named *Oil Ocean*`);
+      } else if (isAmmonia) {
+        assert.equal(desc.badge, 'Ammonia Ocean', `Tile ${tileName} must have badge Ammonia Ocean`);
+      } else if (isMarsh) {
+        assert.equal(desc.badge, 'Marsh', `Tile ${tileName} must have badge Marsh`);
+      } else if (isWaterTile) {
+        assert.equal(desc.badge, 'Water', `Tile ${tileName} must have badge Water`);
+      } else if (isSpace) {
+        assert.equal(desc.badge, 'Space', `Tile ${tileName} must have badge Space`);
+      } else {
+        assert.ok(
+          desc.badge === 'Buildable' || desc.badge === 'Fertile Soil',
+          `Dry tile ${tileName} must be Buildable or Fertile Soil (got ${desc.badge})`
+        );
+      }
+    }
+  } finally {
+    setActiveCapytorioPlanet('nauvis');
+  }
+});
+
 

@@ -46,8 +46,13 @@ export interface CapytorioOrbitalRequest {
   importFromPlanet?: CapytorioPlanetId;
 }
 
+export type CapytorioSpaceLocationId =
+  | CapytorioPlanetId
+  | 'solar_system_edge'
+  | 'shattered_planet';
+
 export interface CapytorioSpaceRouteStop {
-  planetId: CapytorioPlanetId;
+  planetId: CapytorioSpaceLocationId;
   waitCondition?: 'cargo_full' | 'cargo_empty' | 'time_elapsed';
   waitSec?: number;
 }
@@ -55,8 +60,8 @@ export interface CapytorioSpaceRouteStop {
 export interface CapytorioSpacePlatformSerialized {
   surfaceId: string;
   name: string;
-  locationPlanetId: CapytorioPlanetId;
-  destinationPlanetId: CapytorioPlanetId | null;
+  locationPlanetId: CapytorioSpaceLocationId;
+  destinationPlanetId: CapytorioSpaceLocationId | null;
   inTransit: boolean;
   transitProgress01: number;
   routeDistanceKm: number;
@@ -67,13 +72,15 @@ export interface CapytorioSpacePlatformSerialized {
   schedule?: CapytorioSpaceRouteStop[];
   scheduleIndex?: number;
   schedulePaused?: boolean;
+  solarSystemEdgeReached?: boolean;
+  maxShatteredDistanceKm?: number;
 }
 
 export interface CapytorioSpacePlatformSnapshot {
   surfaceId: string;
   name: string;
-  locationPlanetId: CapytorioPlanetId;
-  destinationPlanetId: CapytorioPlanetId | null;
+  locationPlanetId: CapytorioSpaceLocationId;
+  destinationPlanetId: CapytorioSpaceLocationId | null;
   inTransit: boolean;
   transitProgress01: number;
   routeDistanceKm: number;
@@ -85,11 +92,13 @@ export interface CapytorioSpacePlatformSnapshot {
   hubSlotCount: number;
   orbitalRequests: CapytorioOrbitalRequest[];
   activeAsteroidCount: number;
+  solarSystemEdgeReached?: boolean;
+  maxShatteredDistanceKm?: number;
 }
 
 export interface CapytorioSpacePlatformLogisticsView {
   readonly surfaceId: string;
-  readonly locationPlanetId: CapytorioPlanetId;
+  readonly locationPlanetId: CapytorioSpaceLocationId;
   readonly inTransit: boolean;
   readonly orbitalRequests: readonly CapytorioOrbitalRequest[];
 }
@@ -97,8 +106,8 @@ export interface CapytorioSpacePlatformLogisticsView {
 export interface CapytorioSpacePlatformOrbitVisual {
   surfaceId: string;
   name: string;
-  locationPlanetId: CapytorioPlanetId;
-  destinationPlanetId: CapytorioPlanetId | null;
+  locationPlanetId: CapytorioSpaceLocationId;
+  destinationPlanetId: CapytorioSpaceLocationId | null;
   inTransit: boolean;
   transitProgress01: number;
   velocityKmPerSec: number;
@@ -110,6 +119,8 @@ export interface CapytorioAsteroidChunkRenderView {
   readonly activeCount: number;
   readonly chunkActive: Uint8Array;
   readonly chunkKind: Uint8Array;
+  /** 0 = collectable Chunk, 1 = Medium asteroid, 2 = Big asteroid, 3 = Huge asteroid */
+  readonly chunkTier: Uint8Array;
   readonly chunkX: Float32Array;
   readonly chunkZ: Float32Array;
   readonly chunkVx: Float32Array;
@@ -219,7 +230,7 @@ export interface CapytorioSpacePlatformEngineHandle {
   canBuildVariantOnSpacePlatform(variantItemId: string): { ok: boolean; reason?: string };
   setPlatformDestination(
     surfaceId: string,
-    destinationPlanetId: CapytorioPlanetId | null,
+    destinationPlanetId: CapytorioSpaceLocationId | null,
     unlockedTechs: ReadonlySet<string>,
     freeBuildMode: boolean
   ): { ok: boolean; reason?: string };

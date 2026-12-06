@@ -29,6 +29,7 @@ import {
 import type {
   CapytorioAsteroidChunkRenderView,
   CapytorioOrbitalRequest,
+  CapytorioSpaceLocationId,
   CapytorioSpacePlatformEngineHandle,
   CapytorioSpacePlatformLogisticsView,
   CapytorioSpacePlatformOrbitVisual,
@@ -40,6 +41,8 @@ import type {
 } from './CapytorioSpaceContracts';
 
 export const MAX_ASTEROID_CHUNKS = 64;
+export const SOLAR_SYSTEM_EDGE_ROUTE_KM = 100_000;
+export const SHATTERED_PLANET_ROUTE_KM = 4_000_000;
 
 const VALID_SPACE_PLANET_IDS: ReadonlySet<string> = new Set<CapytorioPlanetId>([
   'nauvis',
@@ -49,30 +52,53 @@ const VALID_SPACE_PLANET_IDS: ReadonlySet<string> = new Set<CapytorioPlanetId>([
   'aquilo',
 ]);
 
+const VALID_SPACE_LOCATION_IDS: ReadonlySet<string> = new Set<CapytorioSpaceLocationId>([
+  'nauvis',
+  'vulcanus',
+  'gleba',
+  'fulgora',
+  'aquilo',
+  'solar_system_edge',
+  'shattered_planet',
+]);
+
 const ASTEROID_KIND_ITEMS: readonly CapytorioItemId[] = [
   'metallic_asteroid_chunk',
   'carbonic_asteroid_chunk',
   'oxide_asteroid_chunk',
+  'promethium_asteroid_chunk',
 ];
 
-/** Authentic Factorio 2.0/2.1 interplanetary route distances in km (symmetric matrix). */
-const PLANET_ORBIT_INDEX: Readonly<Record<CapytorioPlanetId, number>> = {
+/** Authentic Factorio 2.0/2.1 interplanetary & deep-space route distances in km (symmetric matrix). */
+const PLANET_ORBIT_INDEX: Readonly<Record<CapytorioSpaceLocationId, number>> = {
   vulcanus: 1,
   nauvis: 2,
   gleba: 3,
   fulgora: 4,
   aquilo: 5,
+  solar_system_edge: 6,
+  shattered_planet: 7,
 };
 
 export function getInterplanetaryRouteDistanceKm(
-  fromPlanet: CapytorioPlanetId,
-  toPlanet: CapytorioPlanetId
+  fromLocation: CapytorioSpaceLocationId,
+  toLocation: CapytorioSpaceLocationId
 ): number {
-  if (fromPlanet === toPlanet) return 0;
-  const a = PLANET_ORBIT_INDEX[fromPlanet] ?? 2;
-  const b = PLANET_ORBIT_INDEX[toPlanet] ?? 2;
+  if (fromLocation === toLocation) return 0;
+  if (fromLocation === 'shattered_planet' || toLocation === 'shattered_planet') {
+    const other = fromLocation === 'shattered_planet' ? toLocation : fromLocation;
+    if (other === 'solar_system_edge') return SHATTERED_PLANET_ROUTE_KM;
+    return SHATTERED_PLANET_ROUTE_KM + getInterplanetaryRouteDistanceKm(other, 'solar_system_edge');
+  }
+  if (fromLocation === 'solar_system_edge' || toLocation === 'solar_system_edge') {
+    const other = fromLocation === 'solar_system_edge' ? toLocation : fromLocation;
+    if (other === 'aquilo') return SOLAR_SYSTEM_EDGE_ROUTE_KM;
+    return SOLAR_SYSTEM_EDGE_ROUTE_KM + getInterplanetaryRouteDistanceKm(other, 'aquilo');
+  }
+  const a = PLANET_ORBIT_INDEX[fromLocation] ?? 2;
+  const b = PLANET_ORBIT_INDEX[toLocation] ?? 2;
   const hops = Math.abs(a - b);
-  if (fromPlanet === 'aquilo' || toPlanet === 'aquilo') {
+  if (fromLocation === 'aquilo' || toLocation === 'aquilo') {
     return 30_000 + Math.max(0, hops - 1) * 15_000;
   }
   return 15_000 * hops;
@@ -124,8 +150,8 @@ function unpackTileZ(key: number): number {
 interface SpacePlatformRuntime {
   surfaceId: string;
   name: string;
-  locationPlanetId: CapytorioPlanetId;
-  destinationPlanetId: CapytorioPlanetId | null;
+  locationPlanetId: CapytorioSpaceLocationId;
+  destinationPlanetId: CapytorioSpaceLocationId | null;
   inTransit: boolean;
   transitProgress01: number;
   routeDistanceKm: number;
@@ -142,15 +168,20 @@ interface SpacePlatformRuntime {
   schedulePaused: boolean;
   hubMachineId: number | null;
   hubSlotCount: number;
-  // Pre-allocated zero-alloc SoA asteroid chunk pool
+  solarSystemEdgeReached: boolean;
+  maxShatteredDistanceKm: number;
+  // Pre-allocated zero-alloc SoA asteroid chunk/hazard pool
   chunkActive: Uint8Array;
   chunkKind: Uint8Array;
+  chunkTier: Uint8Array;
+  chunkHp: Float32Array;
   chunkX: Float32Array;
   chunkZ: Float32Array;
   chunkVx: Float32Array;
   chunkVz: Float32Array;
   activeChunkCount: number;
   spawnAccumSec: number;
+  turretFireAccumSec: number;
   rngState: number;
   renderView: CapytorioAsteroidChunkRenderView;
 }
@@ -203,12 +234,14 @@ function syncRenderViewRef(rt: SpacePlatformRuntime): void {
 function createRuntimeRecord(
   surfaceId: string,
   name: string,
-  locationPlanetId: CapytorioPlanetId,
+  locationPlanetId: CapytorioSpaceLocationId,
   solarPowerPct: number,
   seed: number
 ): SpacePlatformRuntime {
   const chunkActive = new Uint8Array(MAX_ASTEROID_CHUNKS);
   const chunkKind = new Uint8Array(MAX_ASTEROID_CHUNKS);
+  const chunkTier = new Uint8Array(MAX_ASTEROID_CHUNKS);
+  const chunkHp = new Float32Array(MAX_ASTEROID_CHUNKS);
   const chunkX = new Float32Array(MAX_ASTEROID_CHUNKS);
   const chunkZ = new Float32Array(MAX_ASTEROID_CHUNKS);
   const chunkVx = new Float32Array(MAX_ASTEROID_CHUNKS);
@@ -236,20 +269,26 @@ function createRuntimeRecord(
     schedulePaused: false,
     hubMachineId: null,
     hubSlotCount: 59,
+    solarSystemEdgeReached: false,
+    maxShatteredDistanceKm: 0,
     chunkActive,
     chunkKind,
+    chunkTier,
+    chunkHp,
     chunkX,
     chunkZ,
     chunkVx,
     chunkVz,
     activeChunkCount: 0,
     spawnAccumSec: 0,
+    turretFireAccumSec: 0,
     rngState: seed | 0 || 0x13579bdf,
     renderView: {
       maxChunks: MAX_ASTEROID_CHUNKS,
       activeCount: 0,
       chunkActive,
       chunkKind,
+      chunkTier,
       chunkX,
       chunkZ,
       chunkVx,
@@ -453,7 +492,7 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
 
   public setPlatformDestination(
     surfaceId: string,
-    destinationPlanetId: CapytorioPlanetId | null,
+    destinationPlanetId: CapytorioSpaceLocationId | null,
     unlockedTechs: ReadonlySet<string>,
     freeBuildMode: boolean
   ): { ok: boolean; reason?: string } {
@@ -470,16 +509,26 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
       return { ok: true };
     }
 
+    if (!VALID_SPACE_LOCATION_IDS.has(destinationPlanetId)) {
+      return { ok: false, reason: `Unknown space destination: ${destinationPlanetId}` };
+    }
+
     if (destinationPlanetId === rt.locationPlanetId && !rt.inTransit) {
       return { ok: false, reason: `Already orbiting ${destinationPlanetId}` };
     }
 
     if (destinationPlanetId !== 'nauvis' && !freeBuildMode) {
-      const discoveryTech = `planet_discovery_${destinationPlanetId}`;
+      const discoveryTech =
+        destinationPlanetId === 'solar_system_edge' || destinationPlanetId === 'shattered_planet'
+          ? 'promethium_science_pack'
+          : `planet_discovery_${destinationPlanetId}`;
       if (!unlockedTechs.has(discoveryTech)) {
         return {
           ok: false,
-          reason: `Research Planet discovery ${destinationPlanetId} before plotting this route`,
+          reason:
+            discoveryTech === 'promethium_science_pack'
+              ? 'Research Promethium science pack before plotting deep-space routes beyond Aquilo'
+              : `Research Planet discovery ${destinationPlanetId} before plotting this route`,
         };
       }
     }
@@ -612,6 +661,13 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
           1,
           rt.transitProgress01 + (rt.velocityKmPerSec * safeDt) / rt.routeDistanceKm
         );
+        if (rt.destinationPlanetId === 'shattered_planet') {
+          const distKm = Math.round(rt.transitProgress01 * rt.routeDistanceKm);
+          if (distKm > rt.maxShatteredDistanceKm) {
+            rt.maxShatteredDistanceKm = distKm;
+            engine.getAquiloKernel()?.recordPromethiumProgress(distKm, 0);
+          }
+        }
       }
 
       const originSolar = resolveSpacePlatformOrbitSolarPct(rt.locationPlanetId);
@@ -627,7 +683,21 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
         rt.velocityKmPerSec = 0;
         rt.thrustMn = 0;
         rt.solarPowerPct = destSolar;
-        universeHost?.markPlanetVisited(arrived);
+        if (VALID_SPACE_PLANET_IDS.has(arrived)) {
+          universeHost?.markPlanetVisited(arrived as CapytorioPlanetId);
+        }
+        if (arrived === 'solar_system_edge' || arrived === 'shattered_planet') {
+          const firstVictory = !rt.solarSystemEdgeReached;
+          rt.solarSystemEdgeReached = true;
+          engine.getAquiloKernel()?.markSolarSystemEdgeReached();
+          if (arrived === 'shattered_planet') {
+            rt.maxShatteredDistanceKm = Math.max(rt.maxShatteredDistanceKm, SHATTERED_PLANET_ROUTE_KM);
+            engine.getAquiloKernel()?.recordPromethiumProgress(rt.maxShatteredDistanceKm, 0);
+          }
+          if (firstVictory) {
+            callbacks?.onSpaceAgeVictoryReached?.(surfaceId, arrived);
+          }
+        }
         callbacks?.onSpacePlatformArrived?.(surfaceId, arrived);
       }
     } else {
@@ -635,9 +705,9 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
       rt.solarPowerPct = resolveSpacePlatformOrbitSolarPct(rt.locationPlanetId);
     }
 
-    // Push continuous orbital solar output to engine (never clamped to 100%, zero per-frame alloc)
+    // Push continuous orbital solar output to engine (1%..1000%, zero per-frame alloc)
     const clampedSolar = Number.isFinite(rt.solarPowerPct)
-      ? Math.max(10, Math.min(1000, rt.solarPowerPct))
+      ? Math.max(1, Math.min(1000, rt.solarPowerPct))
       : 300;
     engine.solarOutput01 = clampedSolar / 100;
     if (universeHost) {
@@ -663,7 +733,7 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
       }
     }
 
-    // 3. Deterministic zero-alloc SoA asteroid chunk spawning & drift
+    // 3. Deterministic zero-alloc SoA asteroid chunk & hazard spawning + drift
     const spawnRatePerSec = rt.inTransit
       ? 1.4 + Math.min(4.0, rt.velocityKmPerSec / 60)
       : 0.55;
@@ -687,10 +757,83 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
         rt.chunkActive[i] = 0;
         continue;
       }
+
+      // Reversible non-destructive asteroid impact wear (floored at 25% speed until repaired; never deletes buildings!)
+      if (rt.chunkTier[i] >= 1) {
+        const gx = Math.floor(rt.chunkX[i]);
+        const gz = Math.floor(rt.chunkZ[i]);
+        const hitMachine = engine.getMachineAt(gx, gz);
+        if (hitMachine) {
+          const wear = rt.chunkTier[i] === 3 ? 0.3 : rt.chunkTier[i] === 2 ? 0.2 : 0.12;
+          const prev = hitMachine.integrity01 ?? 1.0;
+          hitMachine.integrity01 = Math.max(0.25, prev - wear);
+          // Asteroid deflects/shatters into a collectable chunk on impact
+          rt.chunkTier[i] = 0;
+          rt.chunkHp[i] = 0;
+        }
+      }
       activeCount++;
     }
 
-    // 4. Powered Asteroid collectors (3x3, 60 kW, 39 slots) harvest chunks within 10-tile radius
+    // 4. Space Platform turret asteroid shattering (Gun -> Medium, Rocket -> Big, Railgun -> Huge/Promethium)
+    rt.turretFireAccumSec += safeDt;
+    if (rt.turretFireAccumSec >= 0.4) {
+      rt.turretFireAccumSec = 0;
+      for (let mi = 0; mi < machines.length; mi++) {
+        const m = machines[mi];
+        const v = m.variantItemId;
+        const maxTier =
+          v === 'railgun_turret' ? 3 : v === 'rocket_turret' ? 2 : v === 'gun_turret' ? 1 : 0;
+        if (maxTier === 0) continue;
+        if (v === 'railgun_turret' && engine.getMachinePowerSatisfaction(m) < 0.25 && !engine.freeBuildMode) {
+          continue;
+        }
+        const ammoKey: CapytorioItemId =
+          v === 'railgun_turret'
+            ? 'railgun_ammo'
+            : v === 'rocket_turret'
+              ? 'rocket'
+              : (m.inputBuffer.uranium_rounds_magazine ?? 0) > 0
+                ? 'uranium_rounds_magazine'
+                : (m.inputBuffer.piercing_rounds_magazine ?? 0) > 0
+                  ? 'piercing_rounds_magazine'
+                  : 'firearm_magazine';
+        const ammo = m.inputBuffer[ammoKey] ?? 0;
+        if (ammo < 1 && !engine.freeBuildMode) continue;
+
+        const rangeTiles = v === 'railgun_turret' ? 40 : v === 'rocket_turret' ? 36 : 18;
+        const rangeSq = rangeTiles * rangeTiles;
+        const damage = v === 'railgun_turret' ? 1200 : v === 'rocket_turret' ? 320 : 80;
+
+        for (let i = 0; i < MAX_ASTEROID_CHUNKS; i++) {
+          if (rt.chunkActive[i] === 0 || rt.chunkTier[i] === 0 || rt.chunkTier[i] > maxTier) continue;
+          const dx = rt.chunkX[i] - m.gx;
+          const dz = rt.chunkZ[i] - m.gz;
+          if (dx * dx + dz * dz > rangeSq) continue;
+
+          if (!engine.freeBuildMode) {
+            const rem = ammo - 1;
+            if (rem <= 0) delete m.inputBuffer[ammoKey];
+            else m.inputBuffer[ammoKey] = rem;
+          }
+          rt.chunkHp[i] -= damage;
+          if (rt.chunkHp[i] <= 0) {
+            // Shatter asteroid into collectable Chunk (tier 0) + spawn bonus chunk for Big/Huge!
+            const origTier = rt.chunkTier[i];
+            const origKind = rt.chunkKind[i];
+            rt.chunkTier[i] = 0;
+            rt.chunkHp[i] = 0;
+            if (origTier >= 2) {
+              this.spawnShatteredChunkAt(rt, origKind, rt.chunkX[i] + 1.2, rt.chunkZ[i] - 0.8);
+              activeCount = Math.min(MAX_ASTEROID_CHUNKS, activeCount + 1);
+            }
+          }
+          break;
+        }
+      }
+    }
+
+    // 5. Powered Asteroid collectors (3x3, 60 kW, 39 slots) harvest tier-0 chunks within 10-tile radius
     const collectRadiusSq = 10 * 10;
     const collectorSlots = getCapytorioChestSlotCount('asteroid_collector');
     for (let mi = 0; mi < machines.length; mi++) {
@@ -701,13 +844,16 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
       const cx = m.gx + 1.0;
       const cz = m.gz + 1.0;
       for (let i = 0; i < MAX_ASTEROID_CHUNKS; i++) {
-        if (rt.chunkActive[i] === 0) continue;
+        if (rt.chunkActive[i] === 0 || rt.chunkTier[i] !== 0) continue;
         const dx = rt.chunkX[i] - cx;
         const dz = rt.chunkZ[i] - cz;
         if (dx * dx + dz * dz > collectRadiusSq) continue;
         const chunkItem = ASTEROID_KIND_ITEMS[rt.chunkKind[i]] ?? 'metallic_asteroid_chunk';
         if (!canChestAcceptItem(m.outputBuffer, chunkItem, 1, null, collectorSlots)) continue;
         m.outputBuffer[chunkItem] = (m.outputBuffer[chunkItem] ?? 0) + 1;
+        if (chunkItem === 'promethium_asteroid_chunk') {
+          engine.getAquiloKernel()?.recordPromethiumProgress(rt.maxShatteredDistanceKm, 1);
+        }
         rt.chunkActive[i] = 0;
         activeCount = Math.max(0, activeCount - 1);
         break; // 1 chunk grabbed per collector tick
@@ -716,6 +862,55 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
 
     rt.activeChunkCount = activeCount;
     syncRenderViewRef(rt);
+  }
+
+  /** Test & gameplay helper: spawns a specific asteroid tier (0=Chunk, 1=Medium, 2=Big, 3=Huge) and kind (0..3, 3=Promethium). */
+  public spawnTestAsteroid(
+    surfaceId: string,
+    kind: 0 | 1 | 2 | 3,
+    tier: 0 | 1 | 2 | 3,
+    x: number,
+    z: number,
+    vx = 0,
+    vz = 2.5
+  ): number {
+    const rt = this.platforms.get(surfaceId);
+    if (!rt) return -1;
+    let slot = -1;
+    for (let i = 0; i < MAX_ASTEROID_CHUNKS; i++) {
+      if (rt.chunkActive[i] === 0) {
+        slot = i;
+        rt.activeChunkCount++;
+        break;
+      }
+    }
+    if (slot < 0) slot = 0;
+    rt.chunkActive[slot] = 1;
+    rt.chunkKind[slot] = kind;
+    rt.chunkTier[slot] = tier;
+    rt.chunkHp[slot] = tier === 3 ? 1000 : tier === 2 ? 300 : tier === 1 ? 60 : 0;
+    rt.chunkX[slot] = x;
+    rt.chunkZ[slot] = z;
+    rt.chunkVx[slot] = vx;
+    rt.chunkVz[slot] = vz;
+    syncRenderViewRef(rt);
+    return slot;
+  }
+
+  private spawnShatteredChunkAt(rt: SpacePlatformRuntime, kind: number, x: number, z: number): void {
+    for (let i = 0; i < MAX_ASTEROID_CHUNKS; i++) {
+      if (rt.chunkActive[i] === 0) {
+        rt.chunkActive[i] = 1;
+        rt.chunkKind[i] = kind;
+        rt.chunkTier[i] = 0;
+        rt.chunkHp[i] = 0;
+        rt.chunkX[i] = x;
+        rt.chunkZ[i] = z;
+        rt.chunkVx[i] = 0;
+        rt.chunkVz[i] = 1.2;
+        return;
+      }
+    }
   }
 
   private spawnAsteroidChunk(rt: SpacePlatformRuntime): void {
@@ -728,10 +923,49 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
     }
     if (slot < 0) return;
 
+    const isShatteredRoute =
+      rt.locationPlanetId === 'shattered_planet' || rt.destinationPlanetId === 'shattered_planet';
+    const isEdgeRoute =
+      rt.locationPlanetId === 'solar_system_edge' || rt.destinationPlanetId === 'solar_system_edge';
+    const isAquiloRoute =
+      rt.locationPlanetId === 'aquilo' || rt.destinationPlanetId === 'aquilo';
+
     const rKind = nextPlatformRng(rt);
-    const kind = rKind < 0.36 ? 0 : rKind < 0.68 ? 1 : 2;
+    const kind = isShatteredRoute && rKind < 0.42
+      ? 3 // Promethium asteroid!
+      : rKind < 0.36
+        ? 0
+        : rKind < 0.68
+          ? 1
+          : 2;
+
+    const rTier = nextPlatformRng(rt);
+    const tier: 0 | 1 | 2 | 3 = isShatteredRoute
+      ? rTier < 0.45
+        ? 3
+        : rTier < 0.8
+          ? 2
+          : 0
+      : isEdgeRoute
+        ? rTier < 0.35
+          ? 3
+          : rTier < 0.7
+            ? 2
+            : 1
+        : isAquiloRoute && rt.inTransit
+          ? rTier < 0.4
+            ? 2
+            : rTier < 0.75
+              ? 1
+              : 0
+          : rt.inTransit && rTier < 0.28
+            ? 1
+            : 0;
+
     rt.chunkActive[slot] = 1;
     rt.chunkKind[slot] = kind;
+    rt.chunkTier[slot] = tier;
+    rt.chunkHp[slot] = tier === 3 ? 1000 : tier === 2 ? 300 : tier === 1 ? 60 : 0;
 
     if (rt.inTransit) {
       // Stream from bow (-Z) toward stern (+Z)
@@ -792,6 +1026,10 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
         velocityKmPerSec: Number(rt.velocityKmPerSec.toFixed(2)),
         solarPowerPct: Math.round(rt.solarPowerPct),
         foundationTiles,
+        ...(rt.solarSystemEdgeReached ? { solarSystemEdgeReached: true } : {}),
+        ...(rt.maxShatteredDistanceKm > 0
+          ? { maxShatteredDistanceKm: rt.maxShatteredDistanceKm }
+          : {}),
         ...(rt.orbitalRequests.length > 0
           ? { orbitalRequests: rt.orbitalRequests.map((r) => ({ ...r })) }
           : {}),
@@ -818,16 +1056,16 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
       if (!raw || typeof raw.surfaceId !== 'string' || !raw.surfaceId.startsWith('space_platform')) {
         continue;
       }
-      const loc: CapytorioPlanetId = VALID_SPACE_PLANET_IDS.has(raw.locationPlanetId)
+      const loc: CapytorioSpaceLocationId = VALID_SPACE_LOCATION_IDS.has(raw.locationPlanetId)
         ? raw.locationPlanetId
         : 'nauvis';
-      const dest: CapytorioPlanetId | null =
-        raw.destinationPlanetId && VALID_SPACE_PLANET_IDS.has(raw.destinationPlanetId)
+      const dest: CapytorioSpaceLocationId | null =
+        raw.destinationPlanetId && VALID_SPACE_LOCATION_IDS.has(raw.destinationPlanetId)
           ? raw.destinationPlanetId
           : null;
       const solarPct =
         typeof raw.solarPowerPct === 'number' && Number.isFinite(raw.solarPowerPct)
-          ? Math.max(10, Math.min(1000, raw.solarPowerPct))
+          ? Math.max(1, Math.min(1000, raw.solarPowerPct))
           : resolveSpacePlatformOrbitSolarPct(loc);
       const name =
         typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : `Space platform ${i + 1}`;
@@ -853,6 +1091,11 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
       rt.velocityKmPerSec =
         typeof raw.velocityKmPerSec === 'number' && Number.isFinite(raw.velocityKmPerSec)
           ? Math.max(0, Math.min(450, raw.velocityKmPerSec))
+          : 0;
+      rt.solarSystemEdgeReached = Boolean(raw.solarSystemEdgeReached);
+      rt.maxShatteredDistanceKm =
+        typeof raw.maxShatteredDistanceKm === 'number' && Number.isFinite(raw.maxShatteredDistanceKm)
+          ? Math.max(0, Math.round(raw.maxShatteredDistanceKm))
           : 0;
 
       if (Array.isArray(raw.foundationTiles) && raw.foundationTiles.length > 0) {
@@ -893,7 +1136,7 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
       }
       if (Array.isArray(raw.schedule)) {
         rt.schedule = raw.schedule
-          .filter((s) => s && VALID_SPACE_PLANET_IDS.has(s.planetId))
+          .filter((s) => s && VALID_SPACE_LOCATION_IDS.has(s.planetId))
           .map((s) => ({ ...s }));
         const rawIdx =
           typeof raw.scheduleIndex === 'number' && Number.isFinite(raw.scheduleIndex)
@@ -937,6 +1180,10 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
       hubSlotCount: rt.hubSlotCount,
       orbitalRequests: rt.orbitalRequests.map((r) => ({ ...r })),
       activeAsteroidCount: rt.activeChunkCount,
+      ...(rt.solarSystemEdgeReached ? { solarSystemEdgeReached: true } : {}),
+      ...(rt.maxShatteredDistanceKm > 0
+        ? { maxShatteredDistanceKm: rt.maxShatteredDistanceKm }
+        : {}),
     };
   }
 }
