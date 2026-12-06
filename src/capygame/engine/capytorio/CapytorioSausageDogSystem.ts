@@ -755,8 +755,14 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     this.maxDogLength = next;
     for (let i = 0; i < this.dogs.length; i++) {
       const dog = this.dogs[i];
-      dog.maxSegments = next;
-      const maxStolen = Math.max(0, next - dog.naturalSegments);
+      const clampedNext = Math.max(dog.naturalSegments, Math.min(MAX_SPINE_NODES - 1, next));
+      const requiredForCargo = Math.min(
+        MAX_SPINE_NODES - 1,
+        dog.naturalSegments + dog.stolenItems.length
+      );
+      // Preserve carried items across serialize()/hydrate() and boop shrink while enforcing the new cap.
+      dog.maxSegments = Math.max(clampedNext, requiredForCargo);
+      const maxStolen = Math.max(0, clampedNext - dog.naturalSegments);
       if (
         (dog.state === 'raiding' || dog.state === 'snacking') &&
         dog.stolenItems.length >= maxStolen
@@ -883,6 +889,30 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       k.sleeping = true;
     }
     return move;
+  }
+
+  /**
+   * Zero-allocation primitive withdrawal for hot-path inserter grabs.
+   * Returns the exact number of items removed from the Kennel chest.
+   */
+  public takeSingleItemFromKennel(
+    kennelId: number,
+    itemId: CapytorioItemId,
+    maxAmount: number = 1
+  ): number {
+    if (!itemId || typeof itemId !== 'string') return 0;
+    const safeLimit = Number.isFinite(maxAmount) ? Math.floor(maxAmount) : 1;
+    if (safeLimit <= 0) return 0;
+    const k = this.findKennelById(kennelId);
+    if (!k || !k.storage) return 0;
+    const stored = Math.max(0, Math.floor(k.storage[itemId] ?? 0));
+    if (stored <= 0) return 0;
+    const take = Math.min(stored, safeLimit);
+    const remaining = stored - take;
+    if (remaining <= 0) delete k.storage[itemId];
+    else k.storage[itemId] = remaining;
+    this.kennelSpatialGridDirty = true;
+    return take;
   }
 
   /**
@@ -3563,7 +3593,11 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       }
 
       // 3) Belt & ground item snacking -> linear Snake-like PBD spine growth
-      const maxStolen = Math.max(0, dog.maxSegments - dog.naturalSegments);
+      const effectiveMaxSegments = Math.max(
+        dog.naturalSegments,
+        Math.min(dog.maxSegments, this.maxDogLength)
+      );
+      const maxStolen = Math.max(0, effectiveMaxSegments - dog.naturalSegments);
       if (this.slotSnackCooldown[slot] <= 0 && dog.stolenItems.length < maxStolen) {
         const stolen = ctx.tryStealBeltOrSpilledItemAt(headGx, headGz);
         if (stolen) {

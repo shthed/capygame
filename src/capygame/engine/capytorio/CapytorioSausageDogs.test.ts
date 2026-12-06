@@ -4283,7 +4283,7 @@ test('31. Gameplay option: capytorioMaxSausageDogLength sanitization, live cap e
   // Lower limit live to 4 while dog 1 is carrying 5 items -> retreats home with all 5 items intact
   sys.setMaxDogLength(4);
   const dog1 = sys.getActiveDogs()[0];
-  assert.equal(dog1.maxSegments, 4);
+  assert.equal(dog1.maxSegments, 6, 'maxSegments preserves room for already-carried items across save/reload');
   assert.equal(dog1.state, 'retreating', 'already-over-cap dog must retreat home immediately');
   assert.equal(dog1.stolenItems.length, 5, 'lowering max length must not delete already-carried items');
 
@@ -4293,7 +4293,7 @@ test('31. Gameplay option: capytorioMaxSausageDogLength sanitization, live cap e
   const newDog = sys.getActiveDogs().find((d) => d.id !== 1)!;
   assert.equal(newDog.maxSegments, 4);
 
-  // Serialize/hydrate preserves maxDogLength and kennel chest storage
+  // Serialize/hydrate preserves maxDogLength, kennel chest storage, AND all 5 carried items on over-cap dog
   sys.depositItemIntoKennel(1, 'copper_plate', 17, false);
   const saved = sys.serialize();
   assert.equal(saved.maxDogLength, 4);
@@ -4303,6 +4303,11 @@ test('31. Gameplay option: capytorioMaxSausageDogLength sanitization, live cap e
   sys2.hydrate(saved);
   assert.equal(sys2.getMaxDogLength(), 4);
   assert.equal(sys2.getKennelStoredTotal(1), 17);
+  const reloadedDog1 = sys2.getActiveDogs().find((d) => d.id === 1)!;
+  assert.equal(reloadedDog1.stolenItems.length, 5, 'serialize/hydrate must preserve all 5 carried items after live cap reduction');
+  assert.equal(reloadedDog1.state, 'retreating');
+  assert.equal(sys2.takeSingleItemFromKennel(1, 'copper_plate', 2), 2);
+  assert.equal(sys2.getKennelStoredTotal(1), 15);
 
   // 3. Max length 63 supports 62 carried items / 64 spine nodes without NaN or OOB
   sys2.setMaxDogLength(63);

@@ -309,6 +309,12 @@ export interface CapytorioSausageDogSystemHandle {
     itemId?: CapytorioItemId,
     maxAmount?: number
   ): Array<{ item: CapytorioItemId; count: number }>;
+  /** Zero-allocation primitive withdrawal for hot-path inserter grabs. */
+  takeSingleItemFromKennel?(
+    kennelId: number,
+    itemId: CapytorioItemId,
+    maxAmount?: number
+  ): number;
   getActiveDogs(): readonly CapytorioSausageDogState[];
   /** Surface dogs currently in the far distance-LOD band (diagnostics only). */
   getFarLodDogCount?(): number;

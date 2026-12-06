@@ -10488,6 +10488,7 @@ export class CapytorioFactoryEngine {
       }
     }
 
+    let pickedKennelId = -1;
     if (!m && total === 0 && this.sausageDogSystem) {
       const kennel = this.sausageDogSystem.getKennelAt(gx, gz);
       if (kennel && this.sausageDogSystem.withdrawItemFromKennel) {
@@ -10502,17 +10503,26 @@ export class CapytorioFactoryEngine {
           }
         }
         if (total > 0) {
+          pickedKennelId = kennel.id;
           this.wakeMachinesAroundKennel(kennel.gx, kennel.gz);
         }
       }
     }
 
-    if (
-      total > 0 &&
-      (this.inspectedKey === tileKey(gx, gz) ||
-        (this.inspectedTile?.gx === gx && this.inspectedTile?.gz === gz))
-    ) {
-      this.inspectTileAt(gx, gz);
+    if (total > 0) {
+      if (
+        this.inspectedKey === tileKey(gx, gz) ||
+        (this.inspectedTile?.gx === gx && this.inspectedTile?.gz === gz)
+      ) {
+        this.inspectTileAt(gx, gz);
+      } else if (
+        pickedKennelId >= 0 &&
+        this.inspectedTile &&
+        this.sausageDogSystem?.getKennelAt(this.inspectedTile.gx, this.inspectedTile.gz)?.id ===
+          pickedKennelId
+      ) {
+        this.inspectTileAt(this.inspectedTile.gx, this.inspectedTile.gz);
+      }
     }
 
     const items: Array<{ item: CapytorioItemId; count: number }> = [];
@@ -13803,13 +13813,11 @@ export class CapytorioFactoryEngine {
                 ) {
                   targetReady = true;
                   if (shouldGrabNow) {
-                    const taken = this.sausageDogSystem?.withdrawItemFromKennel?.(
-                      srcKennel.id,
-                      cand,
-                      1
-                    );
-                    if (taken && taken.length > 0 && taken[0].count > 0) {
+                    const takenCount =
+                      this.sausageDogSystem?.takeSingleItemFromKennel?.(srcKennel.id, cand, 1) ?? 0;
+                    if (takenCount > 0) {
                       grabbedItem = cand;
+                      this.wakeMachinesAroundKennel(srcKennel.gx, srcKennel.gz);
                     }
                   }
                   break;
@@ -13987,6 +13995,9 @@ export class CapytorioFactoryEngine {
                           ) ?? 0) > 0
                         : false;
               if (delivered) {
+                if (!dstTarget && !dstIsLandingPad && !dstCargoWagon && !dstLoco && dstKennel) {
+                  this.wakeMachinesAroundKennel(dstKennel.gx, dstKennel.gz);
+                }
                 if (isBeltStackDrop && beltStackDropCount > 1) {
                   let extraConsumed = beltStackDropCount - 1;
                   if (beltStackFromBelt && srcM) {
