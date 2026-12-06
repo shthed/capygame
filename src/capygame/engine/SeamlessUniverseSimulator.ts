@@ -371,6 +371,7 @@ export class SeamlessUniverseSimulator {
   private nauvisAnchorTileOffsetZ: number = 0;
   private nauvisPlanetAvgColorHex: number | null = null;
   private hasNauvisPlanetMap: boolean = false;
+  private disposed: boolean = false;
 
   private atomicNuclearClusterGroup: THREE.Group | null = null;
   private nucleonMeshes: Array<{
@@ -3912,7 +3913,7 @@ export class SeamlessUniverseSimulator {
   ): (dt: number, elapsed: number) => void {
     let loaded = false;
     void import('./ForestMicroDioramaBuilder').then(({ buildForestMicroDiorama }) => {
-      if (loaded || !group.parent) return;
+      if (loaded || this.disposed || !group.parent) return;
       loaded = true;
       const diorama = buildForestMicroDiorama(
         group,
@@ -6565,6 +6566,8 @@ export class SeamlessUniverseSimulator {
   }
 
   public dispose() {
+    this.disposed = true;
+    this.forestDiorama = null;
     this.markerAnchors.length = 0;
     this.activeProjectedMarkers.length = 0;
     this.activeSolarPlanets.length = 0;

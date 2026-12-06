@@ -3263,8 +3263,8 @@ export class Capytorio3DRenderer {
       return existing;
     }
 
-    // Enforce 64-entry LRU eviction cap so badge textures/materials stay well within mobile VRAM budgets
-    while (this.altModeMatCache.size >= 64) {
+    // Enforce 192-entry LRU eviction cap so large factories with >64 distinct recipes/fluids never thrash per-frame
+    while (this.altModeMatCache.size >= 192) {
       const oldestKey = this.altModeMatCache.keys().next().value;
       if (oldestKey === undefined) break;
       const evictedMat = this.altModeMatCache.get(oldestKey);
@@ -3560,6 +3560,19 @@ export class Capytorio3DRenderer {
     return this.createCompositeMachineMesh(type, variantItemId);
   }
 
+  private disposeMachineGroupPerInstanceMaterials(group: THREE.Group): void {
+    const heatGlowMat = group.userData.heatGlowMat as THREE.Material | undefined;
+    if (heatGlowMat && !heatGlowMat.userData?.sharedAsset) {
+      heatGlowMat.dispose();
+      delete group.userData.heatGlowMat;
+    }
+    const lampBulbMat = group.userData.lampBulbMat as THREE.Material | undefined;
+    if (lampBulbMat && !lampBulbMat.userData?.sharedAsset) {
+      lampBulbMat.dispose();
+      delete group.userData.lampBulbMat;
+    }
+  }
+
   private releaseMachineGroup(meshKey: string, group: THREE.Group): void {
     group.visible = false;
     this.root.remove(group);
@@ -3567,6 +3580,11 @@ export class Capytorio3DRenderer {
     if (!pool) {
       pool = [];
       this.inactivePoolByType.set(meshKey, pool);
+    }
+    // Cap pooled inactive machine groups per variant so surface switches / panning never retain unbounded groups
+    if (pool.length >= 64) {
+      this.disposeMachineGroupPerInstanceMaterials(group);
+      return;
     }
     pool.push(group);
   }
@@ -4881,6 +4899,9 @@ export class Capytorio3DRenderer {
         }
       }
     });
+
+    // Dispose any per-instance heat/lamp materials replaced by shared ghost materials
+    this.disposeMachineGroupPerInstanceMaterials(g);
 
     g.userData.ghostPrimaryMeshes = primaryMeshes;
     g.userData.ghostAccentMeshes = accentMeshes;
@@ -7203,6 +7224,14 @@ export class Capytorio3DRenderer {
     this.altModeMatCache.clear();
     this.altModeTexCache.clear();
     this.altModeSpritePool.length = 0;
+    this.activeMachineGroups.forEach((group) => {
+      this.disposeMachineGroupPerInstanceMaterials(group);
+    });
+    this.inactivePoolByType.forEach((pool) => {
+      for (let i = 0; i < pool.length; i++) {
+        this.disposeMachineGroupPerInstanceMaterials(pool[i]);
+      }
+    });
     this.activeMachineGroups.clear();
     this.inactivePoolByType.clear();
     this.ghostPoolByType.clear();

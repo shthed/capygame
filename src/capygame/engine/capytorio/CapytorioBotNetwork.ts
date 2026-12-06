@@ -549,23 +549,51 @@ export class CapytorioBotNetwork {
     const safeDt = Math.max(0, Math.min(0.25, Number.isFinite(dt) ? dt : 0));
     if (safeDt <= 0) return;
 
+    this.dispatchAccum += safeDt;
+    const shouldDispatch = this.dispatchAccum >= 0.2;
+
+    // Fast path: when no bots are flying and it's not a 5 Hz dispatch tick, skip the full O(N) factory scan
+    if (this.activeBotCount === 0 && !shouldDispatch) {
+      return;
+    }
+
     this.roboportsScratch.length = 0;
     this.chestsScratch.length = 0;
-    this.machineByIdScratch.clear();
 
-    for (let i = 0; i < machines.length; i++) {
-      const m = machines[i];
-      this.machineByIdScratch.set(m.id, m);
-      if (m.variantItemId === 'roboport') {
-        this.roboportsScratch.push(m);
-      } else if (isLogisticChestVariant(m.variantItemId)) {
-        this.chestsScratch.push(m);
+    if (this.activeBotCount === 0) {
+      // Only scan for roboports/chests first; skip O(N) Map rebuild completely if no roboports exist
+      for (let i = 0; i < machines.length; i++) {
+        const m = machines[i];
+        if (m.variantItemId === 'roboport') {
+          this.roboportsScratch.push(m);
+        } else if (isLogisticChestVariant(m.variantItemId)) {
+          this.chestsScratch.push(m);
+        }
+      }
+      if (this.roboportsScratch.length === 0) {
+        this.dispatchAccum = 0;
+        return;
+      }
+      this.machineByIdScratch.clear();
+      for (let i = 0; i < machines.length; i++) {
+        const m = machines[i];
+        this.machineByIdScratch.set(m.id, m);
+      }
+    } else {
+      this.machineByIdScratch.clear();
+      for (let i = 0; i < machines.length; i++) {
+        const m = machines[i];
+        this.machineByIdScratch.set(m.id, m);
+        if (m.variantItemId === 'roboport') {
+          this.roboportsScratch.push(m);
+        } else if (isLogisticChestVariant(m.variantItemId)) {
+          this.chestsScratch.push(m);
+        }
       }
     }
 
     // 1. Dispatch new logistic & construction tasks at 5 Hz (every 0.2s)
-    this.dispatchAccum += safeDt;
-    if (this.dispatchAccum >= 0.2 && this.roboportsScratch.length > 0) {
+    if (shouldDispatch && this.roboportsScratch.length > 0) {
       this.dispatchAccum = 0;
       this.dispatchLogisticTasks();
       this.dispatchConstructionTasks(machines);

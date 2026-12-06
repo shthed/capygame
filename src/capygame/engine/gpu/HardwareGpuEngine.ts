@@ -298,6 +298,7 @@ export class HardwareGpuEngine {
   public moonLight: THREE.DirectionalLight | null = null;
   public readonly rimLight: THREE.DirectionalLight;
   public studioAreaLight: THREE.RectAreaLight | null = null;
+  private studioAreaLightEnabled: boolean = false;
   public iblEnvironmentTexture: THREE.Texture | null;
   public readonly heroContactShadowMesh: THREE.Mesh;
   private readonly heroContactShadowMat: THREE.MeshBasicMaterial;
@@ -541,12 +542,15 @@ export class HardwareGpuEngine {
 
   private shouldEnableStudioAreaLight(preset: GpuQualityPreset): boolean {
     if (this.isSoftwareGl || this.isMobileDevice) return false;
-    // Skip expensive LTC RectAreaLight shader path on low ('performance') and medium ('balanced') presets
-    return preset === 'high' || preset === 'ultra';
+    // RectAreaLight injects heavy LTC 2-LUT fragment math into every MeshStandardMaterial,
+    // causing multi-second D3D11 HLSL compile stalls on Windows ANGLE and full-scene shader
+    // invalidations when Auto-LOD steps down from 'high' to 'balanced'. Reserve it for 'ultra' only.
+    return preset === 'ultra';
   }
 
   private syncStudioAreaLightForPreset(preset: GpuQualityPreset): void {
     const allow = this.shouldEnableStudioAreaLight(preset);
+    this.studioAreaLightEnabled = allow;
     if (allow) {
       if (!this.studioAreaLight) {
         try {
@@ -560,18 +564,15 @@ export class HardwareGpuEngine {
       }
       if (this.studioAreaLight) {
         this.studioAreaLight.visible = true;
+        this.studioAreaLight.intensity = 0.22;
         if (!this.studioAreaLight.parent) {
           this.scene.add(this.studioAreaLight);
         }
       }
     } else if (this.studioAreaLight) {
-      this.studioAreaLight.visible = false;
+      // Keep the light attached at zero intensity if already compiled on 'ultra' so stepping down
+      // presets does not change NUM_RECT_AREA_LIGHTS and trigger a full-scene shader recompile storm.
       this.studioAreaLight.intensity = 0;
-      if (this.studioAreaLight.parent) {
-        this.studioAreaLight.parent.remove(this.studioAreaLight);
-      }
-      this.studioAreaLight.dispose();
-      this.studioAreaLight = null;
     }
   }
 
@@ -1208,10 +1209,12 @@ export class HardwareGpuEngine {
         this.rimLight.target.updateMatrixWorld();
         this.rimLight.intensity = THREE.MathUtils.lerp(0.14, 0.24, nightFactor);
 
-        if (this.studioAreaLight) {
+        if (this.studioAreaLight && this.studioAreaLightEnabled) {
           this.studioAreaLight.position.set(heroWorldX + 4.5, heroWorldY + 8.5, heroWorldZ + 9.5);
           this.studioAreaLight.lookAt(heroWorldX, heroWorldY + 0.6, heroWorldZ);
           this.studioAreaLight.intensity = 0.16 * (1.0 - nightFactor * 0.7);
+        } else if (this.studioAreaLight) {
+          this.studioAreaLight.intensity = 0;
         }
       }
     }

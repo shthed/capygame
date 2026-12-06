@@ -79,6 +79,95 @@ export function compileSingleObjectSafe(
   }
 }
 
+export function getMaterialShaderSignature(
+  material: THREE.Material,
+  obj: THREE.Object3D
+): string {
+  const std = material as THREE.MeshStandardMaterial;
+  const shader = material as THREE.ShaderMaterial;
+  const customKey =
+    typeof material.customProgramCacheKey === 'function'
+      ? material.customProgramCacheKey()
+      : '';
+  const objKind = (obj as THREE.InstancedMesh).isInstancedMesh
+    ? 'I'
+    : (obj as THREE.Points).isPoints
+      ? 'P'
+      : (obj as THREE.Line).isLine
+        ? 'L'
+        : (obj as THREE.Sprite).isSprite
+          ? 'S'
+          : 'M';
+  const shaderKey =
+    shader.isShaderMaterial
+      ? `${shader.vertexShader.length}:${shader.fragmentShader.length}:${shader.vertexShader.slice(0, 48)}:${shader.fragmentShader.slice(0, 48)}`
+      : '';
+  const flags =
+    (material.transparent ? 1 : 0) |
+    (material.vertexColors ? 2 : 0) |
+    (std.flatShading ? 4 : 0) |
+    (std.wireframe ? 8 : 0) |
+    (std.fog === false ? 0 : 16) |
+    (std.map ? 32 : 0) |
+    (std.normalMap ? 64 : 0) |
+    (std.roughnessMap ? 128 : 0) |
+    (std.aoMap ? 256 : 0) |
+    (std.emissiveMap ? 512 : 0) |
+    (std.bumpMap ? 1024 : 0) |
+    (std.alphaMap ? 2048 : 0) |
+    (std.envMap ? 4096 : 0) |
+    (obj.receiveShadow ? 8192 : 0) |
+    ((obj as THREE.InstancedMesh).instanceColor ? 16384 : 0);
+  return `${objKind}|${material.type}|${material.side}|${flags}|${customKey}|${shaderKey}`;
+}
+
+/**
+ * Collects one representative renderable per unique compiled WebGL shader program signature,
+ * avoiding dozens of redundant `renderer.compile()` stalls across materials that differ only
+ * by uniform color/roughness values.
+ */
+export function collectUniqueProgramRenderables(
+  targets: readonly (THREE.Object3D | null | undefined)[]
+): THREE.Object3D[] {
+  const seenSigs = new Set<string>();
+  const queue: THREE.Object3D[] = [];
+
+  for (let t = 0; t < targets.length; t++) {
+    const root = targets[t];
+    if (!root) continue;
+    root.traverse((obj) => {
+      const rend = obj as THREE.Mesh;
+      if (
+        !rend.isMesh &&
+        !(obj as THREE.Points).isPoints &&
+        !(obj as THREE.Line).isLine &&
+        !(obj as THREE.Sprite).isSprite
+      ) {
+        return;
+      }
+      const mat = rend.material;
+      if (!mat) return;
+      const mats = Array.isArray(mat) ? mat : [mat];
+      let hasNewProgram = false;
+      for (let i = 0; i < mats.length; i++) {
+        const m = mats[i];
+        if (m && m.visible !== false) {
+          const sig = getMaterialShaderSignature(m, obj);
+          if (!seenSigs.has(sig)) {
+            seenSigs.add(sig);
+            hasNewProgram = true;
+          }
+        }
+      }
+      if (hasNewProgram) {
+        queue.push(obj);
+      }
+    });
+  }
+
+  return queue;
+}
+
 export interface SafeAsyncCompileOptions {
   renderer: SafeShaderCompileRenderer | null | undefined;
   targets: readonly (THREE.Object3D | null | undefined)[];
@@ -88,6 +177,7 @@ export interface SafeAsyncCompileOptions {
   onComplete?: () => void;
   scheduleFrame?: (cb: () => void) => number;
   cancelFrame?: (id: number) => void;
+  dedupeByProgram?: boolean;
 }
 
 /**
@@ -141,7 +231,9 @@ export function scheduleSafeAsyncShaderCompile(
     };
   }
 
-  const queue = collectUniqueMaterialRenderables(targets);
+  const queue = options.dedupeByProgram
+    ? collectUniqueProgramRenderables(targets)
+    : collectUniqueMaterialRenderables(targets);
   if (queue.length === 0) {
     finish();
     return () => {

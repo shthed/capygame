@@ -2394,6 +2394,7 @@ export function readAllCanonicalLuaPacksFromNodeDisk(): CapytorioRawLuaPacks | n
   }
 }
 
+const MAX_DERIVED_ITEM_META_CACHE = 2048;
 const _qualityMetaCache = new Map<string, CapytorioItemMeta>();
 const _proceduralItemMetaCache = new Map<string, CapytorioItemMeta>();
 const QUALITY_LABEL_BY_ID: Readonly<Record<string, string>> = {
@@ -2424,12 +2425,20 @@ export function getCapytorioItemMeta(id: CapytorioItemId): CapytorioItemMeta {
           shortName: `${baseMeta.shortName} (${qLabel[0]})`,
         }
       : baseMeta;
+    if (_qualityMetaCache.size >= MAX_DERIVED_ITEM_META_CACHE) {
+      const oldest = _qualityMetaCache.keys().next().value;
+      if (oldest !== undefined) _qualityMetaCache.delete(oldest);
+    }
     _qualityMetaCache.set(id, derived);
     return derived;
   }
   const cachedProcedural = _proceduralItemMetaCache.get(id);
   if (cachedProcedural) return cachedProcedural;
   const generated = createProceduralItemMeta(id);
+  if (_proceduralItemMetaCache.size >= MAX_DERIVED_ITEM_META_CACHE) {
+    const oldest = _proceduralItemMetaCache.keys().next().value;
+    if (oldest !== undefined) _proceduralItemMetaCache.delete(oldest);
+  }
   _proceduralItemMetaCache.set(id, generated);
   return generated;
 }
@@ -2601,6 +2610,8 @@ export function applyCapytorioLuaPackBundle(
   packs: CapytorioRawLuaPacks,
   mode: CapytorioLuaSourceMode = 'live_server'
 ): CapytorioLuaCatalogInfo {
+  _qualityMetaCache.clear();
+  _proceduralItemMetaCache.clear();
   activeRawPacks = { ...packs };
   activeRecipeLuaSource = [packs.recipesBaseLua ?? '', packs.recipesSpaceAgeLua ?? ''].filter(Boolean).join('\n');
   activeTechLuaSource = [packs.technologiesBaseLua ?? '', packs.technologiesSpaceAgeLua ?? ''].filter(Boolean).join('\n');

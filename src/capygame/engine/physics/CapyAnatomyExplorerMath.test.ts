@@ -633,7 +633,7 @@ test('Test 10: PlayStyleManager & CapyGameView camera, exit-zoom, Escape, touchc
   // 8. Capytorio hover ghost suppressed while Anatomy Explorer is active, and dropdown trigger has aria-expanded
   assert.match(
     capyGameViewSrc,
-    /!managerRef\.current\.getUniverseScaleTelemetry\(\)\.active &&\s*!managerRef\.current\.isAnatomyExplorerActive\(\)/
+    /!managerRef\.current\.(?:isSeamlessZoomActive\(\)|getUniverseScaleTelemetry\(\)\.active) &&\s*!managerRef\.current\.isAnatomyExplorerActive\(\)/
   );
   assert.match(
     capyGameViewSrc,

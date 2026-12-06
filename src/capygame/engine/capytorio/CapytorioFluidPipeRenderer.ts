@@ -809,33 +809,54 @@ export class CapytorioFluidPipeRenderer {
     }
 
     this.hubMesh.count = hubCount;
-    this.hubMesh.instanceMatrix.needsUpdate = true;
+    this.hubMesh.visible = hubCount > 0;
+    if (hubCount > 0) {
+      this.hubMesh.instanceMatrix.needsUpdate = true;
+    }
 
     this.armMesh.count = armCount;
-    this.armMesh.instanceMatrix.needsUpdate = true;
+    this.armMesh.visible = armCount > 0;
+    if (armCount > 0) {
+      this.armMesh.instanceMatrix.needsUpdate = true;
+    }
 
     this.windowMesh.count = winCount;
-    this.windowMesh.instanceMatrix.needsUpdate = true;
-    if (this.windowMesh.instanceColor) {
-      this.windowMesh.instanceColor.needsUpdate = true;
+    this.windowMesh.visible = winCount > 0;
+    if (winCount > 0) {
+      this.windowMesh.instanceMatrix.needsUpdate = true;
+      if (this.windowMesh.instanceColor) {
+        this.windowMesh.instanceColor.needsUpdate = true;
+      }
     }
 
     this.heatHubMesh.count = heatHubCount;
-    this.heatHubMesh.instanceMatrix.needsUpdate = true;
+    this.heatHubMesh.visible = heatHubCount > 0;
+    if (heatHubCount > 0) {
+      this.heatHubMesh.instanceMatrix.needsUpdate = true;
+    }
 
     this.heatArmMesh.count = heatArmCount;
-    this.heatArmMesh.instanceMatrix.needsUpdate = true;
+    this.heatArmMesh.visible = heatArmCount > 0;
+    if (heatArmCount > 0) {
+      this.heatArmMesh.instanceMatrix.needsUpdate = true;
+    }
 
     this.heatCoreMesh.count = heatHubCount;
-    this.heatCoreMesh.instanceMatrix.needsUpdate = true;
-    if (this.heatCoreMesh.instanceColor) {
-      this.heatCoreMesh.instanceColor.needsUpdate = true;
+    this.heatCoreMesh.visible = heatHubCount > 0;
+    if (heatHubCount > 0) {
+      this.heatCoreMesh.instanceMatrix.needsUpdate = true;
+      if (this.heatCoreMesh.instanceColor) {
+        this.heatCoreMesh.instanceColor.needsUpdate = true;
+      }
     }
 
     this.heatArmGlowMesh.count = heatArmCount;
-    this.heatArmGlowMesh.instanceMatrix.needsUpdate = true;
-    if (this.heatArmGlowMesh.instanceColor) {
-      this.heatArmGlowMesh.instanceColor.needsUpdate = true;
+    this.heatArmGlowMesh.visible = heatArmCount > 0;
+    if (heatArmCount > 0) {
+      this.heatArmGlowMesh.instanceMatrix.needsUpdate = true;
+      if (this.heatArmGlowMesh.instanceColor) {
+        this.heatArmGlowMesh.instanceColor.needsUpdate = true;
+      }
     }
 
     // 4. Existing underground pipe connector dashed lines (Alt-mode / holding fluid tool)

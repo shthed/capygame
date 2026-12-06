@@ -1001,10 +1001,18 @@ function compileWorldKernel(
 
 const initialDefaultConfig = sanitizeCapytorioMapGenConfig(DEFAULT_CAPYTORIO_MAP_GEN_CONFIG);
 let activePlanetId: CapytorioPlanetId = 'nauvis';
+let activeConfigPending: CapytorioMapGenConfig = initialDefaultConfig;
 let activeKernelKey: string = serializeCapytorioMapGenKey(initialDefaultConfig, activePlanetId);
-let activeKernel: CompiledWorldKernel = compileWorldKernel(initialDefaultConfig, activePlanetId);
-kernelCache.set(activeKernelKey, activeKernel);
+let activeKernel: CompiledWorldKernel | null = null;
 let mapGenRevision = 1;
+
+function ensureActiveKernel(): CompiledWorldKernel {
+  if (activeKernel) return activeKernel;
+  const compiled = compileWorldKernel(activeConfigPending, activePlanetId);
+  kernelCache.set(activeKernelKey, compiled);
+  activeKernel = compiled;
+  return compiled;
+}
 
 export function getCapytorioMapGenRevision(): number {
   return mapGenRevision;
@@ -1015,7 +1023,7 @@ export function getActiveCapytorioPlanet(): CapytorioPlanetId {
 }
 
 export function getActiveCapytorioMapGen(): CapytorioMapGenConfig {
-  return cloneCapytorioMapGenConfig(activeKernel.config);
+  return cloneCapytorioMapGenConfig(activeKernel ? activeKernel.config : activeConfigPending);
 }
 
 function activateKernelForConfigAndPlanet(
@@ -1025,9 +1033,10 @@ function activateKernelForConfigAndPlanet(
   const sanitized = sanitizeCapytorioMapGenConfig(config);
   const safePlanet: CapytorioPlanetId = isCapytorioPlanetId(planetId) ? planetId : 'nauvis';
   const key = serializeCapytorioMapGenKey(sanitized, safePlanet);
-  if (key === activeKernelKey && safePlanet === activePlanetId) {
+  if (activeKernel && key === activeKernelKey && safePlanet === activePlanetId) {
     const presetChanged = activeKernel.config.preset !== sanitized.preset;
     activeKernel.config = sanitized;
+    activeConfigPending = sanitized;
     kernelSameConfigSkips++;
     if (presetChanged) {
       mapGenRevision++;
@@ -1036,6 +1045,7 @@ function activateKernelForConfigAndPlanet(
   }
 
   activePlanetId = safePlanet;
+  activeConfigPending = sanitized;
   const cached = kernelCache.get(key);
   if (cached) {
     cached.config = sanitized;
@@ -1063,7 +1073,10 @@ function activateKernelForConfigAndPlanet(
 }
 
 export function setActiveCapytorioPlanet(planetId: CapytorioPlanetId): CapytorioPlanetId {
-  activateKernelForConfigAndPlanet(activeKernel.config, planetId);
+  activateKernelForConfigAndPlanet(
+    activeKernel ? activeKernel.config : activeConfigPending,
+    planetId
+  );
   return activePlanetId;
 }
 
@@ -1094,9 +1107,9 @@ export function getFactorioMapGenDiagnostics(): {
   return {
     planetId: activePlanetId,
     wasmEnabled: FactorioNoise.wasm(),
-    cachedFullChunks: activeKernel.fullChunks.size,
-    cachedOverviewChunks: activeKernel.overviewChunks.size,
-    tileCount: activeKernel.tileNames.length,
+    cachedFullChunks: activeKernel ? activeKernel.fullChunks.size : 0,
+    cachedOverviewChunks: activeKernel ? activeKernel.overviewChunks.size : 0,
+    tileCount: activeKernel ? activeKernel.tileNames.length : 0,
     cachedKernels: kernelCache.size,
     maxCachedKernels: MAX_CACHED_KERNELS,
     kernelCacheHits,
@@ -1252,7 +1265,7 @@ export interface CapytorioGameplayChunkPayload {
  * Zero-allocation: returns the chunk's cached `Int16Array` directly.
  */
 export function sampleCapytorioBiterSpawnersInChunk(cx: number, cy: number): Int16Array {
-  const k = activeKernel;
+  const k = ensureActiveKernel();
   if (k.planetId !== 'nauvis' || (k.config.sausageDogKennelFrequency ?? 1) <= 0) {
     return EMPTY_SPAWNER_COORDS;
   }
@@ -1263,7 +1276,7 @@ export function sampleCapytorioBiterSpawnersInChunk(cx: number, cy: number): Int
  * Returns true when the active planet kernel already has gameplay chunk (cx, cy) cached in O(1).
  */
 export function hasCachedCapytorioGameplayChunk(cx: number, cy: number): boolean {
-  const k = activeKernel;
+  const k = ensureActiveKernel();
   if (k.lastFullChunk && k.lastFullCx === cx && k.lastFullCy === cy) {
     return true;
   }
@@ -1280,7 +1293,7 @@ export function injectPrebakedCapytorioGameplayChunk(
   planetId: CapytorioPlanetId,
   payload: CapytorioGameplayChunkPayload
 ): boolean {
-  if (revision !== mapGenRevision || planetId !== activeKernel.planetId) {
+  if (revision !== mapGenRevision || planetId !== ensureActiveKernel().planetId) {
     return false;
   }
   if (
@@ -1294,7 +1307,7 @@ export function injectPrebakedCapytorioGameplayChunk(
   ) {
     return false;
   }
-  const k = activeKernel;
+  const k = ensureActiveKernel();
   const cx = Math.trunc(payload.cx);
   const cy = Math.trunc(payload.cy);
   const key = (cx + 32768) * 65536 + (cy + 32768);
@@ -1332,7 +1345,7 @@ export function bakeCapytorioGameplayChunkForWorker(
   cy: number
 ): CapytorioGameplayChunkPayload {
   activateKernelForConfigAndPlanet(config, planetId);
-  const chunk = getOrGenerateFullChunk(activeKernel, Math.trunc(cx), Math.trunc(cy));
+  const chunk = getOrGenerateFullChunk(ensureActiveKernel(), Math.trunc(cx), Math.trunc(cy));
   return {
     cx: chunk.cx,
     cy: chunk.cy,
@@ -1417,7 +1430,7 @@ export function sampleCapytorioTerrainDetail(
   gz: number,
   out: CapytorioTerrainSample = _terrainScratch
 ): CapytorioTerrainSample {
-  const k = activeKernel;
+  const k = ensureActiveKernel();
   const ix = Math.floor(gx);
   const iz = Math.floor(gz);
   const cx = Math.floor(ix / CHUNK_SIZE);
@@ -1443,7 +1456,7 @@ export function sampleCapytorioTerrainForDeck(
   if (lodStep <= 2) {
     return sampleCapytorioTerrainDetail(gx, gz, out);
   }
-  const k = activeKernel;
+  const k = ensureActiveKernel();
   const scale = lodStep >= 8 ? 8 : 4;
   const tileId = getOrGenerateOverviewTileId(k, Math.floor(gx), Math.floor(gz), scale);
   return populateTerrainSampleFromTileId(k, tileId, out);
@@ -1457,7 +1470,7 @@ export function sampleCapytorioBaseResource(
   gx: number,
   gz: number
 ): { resource: CapytorioItemId; initialAmount: number } | null {
-  const k = activeKernel;
+  const k = ensureActiveKernel();
   const ix = Math.floor(gx);
   const iz = Math.floor(gz);
   const cx = Math.floor(ix / CHUNK_SIZE);
@@ -1502,7 +1515,7 @@ export function sampleCapytorioTreeDetail(
     out.offsetZ = 0;
     return out;
   }
-  const k = activeKernel;
+  const k = ensureActiveKernel();
   const cx = Math.floor(ix / CHUNK_SIZE);
   const cy = Math.floor(iz / CHUNK_SIZE);
   const chunk = getOrGenerateFullChunk(k, cx, cy);
@@ -1585,7 +1598,7 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
   cx: number,
   cy: number
 ): Uint8Array {
-  const k = activeKernel;
+  const k = ensureActiveKernel();
   const safeScale = scale <= 1 ? 1 : Math.round(scale);
   const key = `${safeScale}:${cx},${cy}`;
   const existing = k.clipmapRgbaChunks.get(key);
@@ -1935,7 +1948,7 @@ function bakeCenteredOrbitalNauvisTexture(
  * Factorio planet seed & mapgen preset for planetary orbit viewing.
  */
 export function bakeCapytorioOrbitalPlanetMaps(): CapytorioOrbitalPlanetMaps {
-  const k = activeKernel;
+  const k = ensureActiveKernel();
   const rev = getCapytorioMapGenRevision();
   if (
     cachedOrbitalPlanetMaps &&
