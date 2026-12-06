@@ -4,7 +4,7 @@
  * adds to initial boot or `feature-capytorio-hud` weight.
  */
 
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Maximize2, Plus, X, ZoomIn, ZoomOut } from 'lucide-react';
 import {
   CAPYTORIO_TECHS,
@@ -16,6 +16,7 @@ import type { CapytorioUiSnapshot } from '../../engine/CapytorioFactoryEngine';
 import {
   MAX_RESEARCH_QUEUE_SLOTS,
   classifyTechPlanet,
+  isTechMaxedOut,
   type CapytorioTechPlanetGroup,
 } from '../../engine/capytorio/CapytorioTechModifiers';
 import {
@@ -142,15 +143,22 @@ export const CapytorioTechTreeDag: React.FC<CapytorioTechTreeDagProps> = React.m
       }
     }, []);
 
-    const handleWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
-      e.preventDefault();
-      const delta = e.deltaY > 0 ? -0.08 : 0.08;
-      setZoom((prev) => Math.max(0.32, Math.min(1.45, +(prev + delta).toFixed(2))));
+    const viewportRef = useRef<HTMLDivElement | null>(null);
+    useEffect(() => {
+      const el = viewportRef.current;
+      if (!el) return;
+      const onNativeWheel = (e: WheelEvent) => {
+        e.preventDefault();
+        const delta = e.deltaY > 0 ? -0.08 : 0.08;
+        setZoom((prev) => Math.max(0.32, Math.min(1.45, +(prev + delta).toFixed(2))));
+      };
+      el.addEventListener('wheel', onNativeWheel, { passive: false });
+      return () => el.removeEventListener('wheel', onNativeWheel);
     }, []);
 
     const selectedSpec = selectedNodeId ? TECH_BY_ID.get(selectedNodeId) ?? null : null;
     const selectedDone = selectedSpec
-      ? !selectedSpec.repeatable && unlockedSet.has(selectedSpec.id)
+      ? isTechMaxedOut(selectedSpec, unlockedSet, repLevels)
       : false;
     const selectedPrereqsMet = selectedSpec
       ? selectedSpec.prerequisites.every((p) => unlockedSet.has(p))
@@ -275,10 +283,10 @@ export const CapytorioTechTreeDag: React.FC<CapytorioTechTreeDagProps> = React.m
 
         {/* Interactive Pan/Zoom DAG Viewport */}
         <div
+          ref={viewportRef}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          onWheel={handleWheel}
           className="relative flex-1 min-h-[260px] overflow-hidden cursor-grab active:cursor-grabbing select-none touch-none bg-[radial-gradient(#262b36_1px,transparent_1px)] [background-size:18px_18px]"
         >
           <div
@@ -324,7 +332,7 @@ export const CapytorioTechTreeDag: React.FC<CapytorioTechTreeDagProps> = React.m
             {/* Technology Node Cards */}
             {layout.nodes.map((node) => {
               const t = node.spec;
-              const isDone = !t.repeatable && unlockedSet.has(t.id);
+              const isDone = isTechMaxedOut(t, unlockedSet, repLevels);
               const isActive = snap.activeTechId === t.id;
               const isQueued = queuedSet.has(t.id);
               const prereqsMet = t.prerequisites.every((p) => unlockedSet.has(p));

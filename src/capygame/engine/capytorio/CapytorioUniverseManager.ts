@@ -740,6 +740,9 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       root.triggerProgress = mainRootSnap.triggerProgress;
       root.techDelivered = mainRootSnap.techDelivered;
       root.activeTechId = mainRootSnap.activeTechId;
+      root.researchProductivityLevel = mainRootSnap.researchProductivityLevel;
+      root.repeatableTechLevels = mainRootSnap.repeatableTechLevels;
+      root.researchQueue = mainRootSnap.researchQueue;
       root.completedMilestones = mainRootSnap.completedMilestones;
       root.blueprintLibrary = mainRootSnap.blueprintLibrary;
       root.recentTools = mainRootSnap.recentTools;
@@ -783,6 +786,8 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       delete child.recentTools;
       delete child.equipmentGrid;
       delete child.triggerProgress;
+      delete child.repeatableTechLevels;
+      delete child.researchQueue;
       otherSurfaces[surfaceId] = child;
       otherCount++;
     }

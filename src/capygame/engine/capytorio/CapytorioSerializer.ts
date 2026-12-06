@@ -67,6 +67,7 @@ import type {
 } from './CapytorioDogContracts';
 import {
   MAX_RESEARCH_QUEUE_SLOTS,
+  isTechMaxedOut,
   migrateAndExpandUnlockedTechs,
 } from './CapytorioTechModifiers';
 import type { CapytorioPlanetId } from '../OrbitalFlightPhysics';
@@ -799,11 +800,11 @@ export function hydrateCapytorioEngineState(
     if (Array.isArray(raw.researchQueue)) {
       for (let i = 0; i < raw.researchQueue.length && host.researchQueue.length < MAX_RESEARCH_QUEUE_SLOTS; i++) {
         const tid = raw.researchQueue[i];
+        const tSpec = typeof tid === 'string' ? TECH_BY_ID.get(tid) : undefined;
         if (
-          typeof tid === 'string' &&
-          TECH_BY_ID.has(tid) &&
+          tSpec &&
           !host.researchQueue.includes(tid) &&
-          (TECH_BY_ID.get(tid)!.repeatable || !host.unlockedTechs.has(tid))
+          !isTechMaxedOut(tSpec, host.unlockedTechs, host.repeatableTechLevels)
         ) {
           host.researchQueue.push(tid);
         }

@@ -325,6 +325,29 @@ describe('Factorio 2.1.26 275-Node Tech Tree, Modifiers, Triggers, Queue & DAG',
     assert.ok(Math.abs(engine.getRecipeProductivityBonus('steel_plate') - 0.3) < 1e-6);
     assert.ok(Math.abs(engine.getLabProductivityBonusFraction() - 0.2) < 1e-6);
 
+    // Finite multi-level repeatable tech (follower_robot_count_1, maxLevel = 4) is treated as maxed out at level 4
+    const followerSpec = TECH_BY_ID.get('follower_robot_count_1')!;
+    assert.equal(followerSpec.repeatable, true);
+    assert.equal(followerSpec.maxLevel, 4);
+    engine.hydrate({
+      ...baseState,
+      unlockedTechs: ['follower_robot_count_1'],
+      repeatableTechLevels: { follower_robot_count_1: 4 },
+      researchQueue: ['follower_robot_count_1', 'logistics'],
+    });
+    assert.equal(engine.isTechAvailable('follower_robot_count_1'), false, 'Maxed finite repeatable tech must not be available');
+    assert.equal(engine.selectActiveTech('follower_robot_count_1'), false);
+    assert.equal(engine.enqueueResearch('follower_robot_count_1').ok, false);
+    assert.equal(
+      engine.getUiSnapshot().researchQueue?.includes('follower_robot_count_1'),
+      false,
+      'Serializer must prune maxed-out finite repeatable tech from hydrated researchQueue'
+    );
+    assert.ok(
+      engine.getEffectiveTechCostMultiplier(TECH_BY_ID.get('research_productivity')!) >= 1,
+      'Zero-alloc cost multiplier helper must return valid >=1 multiplier'
+    );
+
     // resetToBlankStarterField clears repeatableTechLevels, researchQueue, and recomputes clean baseline modifiers
     engine.resetToBlankStarterField();
     const blankSnap = engine.getUiSnapshot();

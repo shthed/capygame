@@ -170,6 +170,27 @@ export function evaluateRepeatableTechCostMultiplier(
 }
 
 /**
+ * Returns true when a technology has no remaining researchable levels
+ * (either a non-repeatable tech already unlocked, or a finite multi-level
+ * repeatable tech like `follower_robot_count_1` that reached `maxLevel`).
+ */
+export function isTechMaxedOut(
+  tech: CapytorioTechSpec,
+  unlockedTechs: ReadonlySet<CapytorioTechId> | readonly CapytorioTechId[],
+  repeatableTechLevels?: Readonly<Record<string, number>>
+): boolean {
+  if (tech.repeatable) {
+    return (
+      typeof tech.maxLevel === 'number' &&
+      (repeatableTechLevels?.[tech.id] ?? 0) >= tech.maxLevel
+    );
+  }
+  return Array.isArray(unlockedTechs)
+    ? unlockedTechs.includes(tech.id)
+    : (unlockedTechs as ReadonlySet<CapytorioTechId>).has(tech.id);
+}
+
+/**
  * Recomputes all 25 Factorio 2.1.26 technology modifier families in-place (zero allocations)
  * from `unlockedTechs` and `repeatableTechLevels`.
  */

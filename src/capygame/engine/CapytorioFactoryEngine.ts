@@ -213,6 +213,7 @@ import {
   createEmptyTechModifierSummary,
   evaluateRepeatableTechCostMultiplier,
   getUnlockedBeltStackHeight,
+  isTechMaxedOut,
   recomputeTechModifiers,
   type CapytorioTechModifierSummary,
 } from './capytorio/CapytorioTechModifiers';
@@ -5512,7 +5513,12 @@ export class CapytorioFactoryEngine {
       this.researchQueue.length = 0;
       for (let i = 0; i < snapshot.researchQueue.length && this.researchQueue.length < MAX_RESEARCH_QUEUE_SLOTS; i++) {
         const id = snapshot.researchQueue[i];
-        if (TECH_BY_ID.has(id) && !this.researchQueue.includes(id)) {
+        const tSpec = TECH_BY_ID.get(id);
+        if (
+          tSpec &&
+          !this.researchQueue.includes(id) &&
+          !isTechMaxedOut(tSpec, this.unlockedTechs, this.repeatableTechLevels)
+        ) {
           this.researchQueue.push(id);
         }
       }
@@ -5520,10 +5526,9 @@ export class CapytorioFactoryEngine {
     this.refreshTechModifiers();
     if (snapshot.activeTechId && TECH_BY_ID.has(snapshot.activeTechId)) {
       const tech = TECH_BY_ID.get(snapshot.activeTechId)!;
-      this.activeTechId =
-        tech.repeatable || !this.unlockedTechs.has(snapshot.activeTechId)
-          ? snapshot.activeTechId
-          : this.advanceResearchQueueOrFallback();
+      this.activeTechId = !isTechMaxedOut(tech, this.unlockedTechs, this.repeatableTechLevels)
+        ? snapshot.activeTechId
+        : this.advanceResearchQueueOrFallback();
     } else if (snapshot.activeTechId === null) {
       this.activeTechId = null;
     }
@@ -5742,14 +5747,22 @@ export class CapytorioFactoryEngine {
     return this.findNextLabResearchableTechId();
   }
 
-  /** Returns scaled science pack requirements for `techId` (applying repeatable level formula when applicable). */
+  /**
+   * Zero-allocation scalar multiplier for repeatable technology costs (used directly in `step()`
+   * and `checkAndCompleteActiveTech()` so researching repeatable techs never allocates per frame).
+   */
+  public getEffectiveTechCostMultiplier(tech: CapytorioTechSpec): number {
+    if (!tech.repeatable) return 1;
+    const completed = this.repeatableTechLevels[tech.id] ?? 0;
+    return completed > 0 ? evaluateRepeatableTechCostMultiplier(tech, completed) : 1;
+  }
+
+  /** Returns scaled science pack requirements for `techId` (for UI/tests/pocket feed; never call inside `step()`). */
   public getEffectiveTechCost(techId: CapytorioTechId): Partial<Record<CapytorioItemId, number>> {
     const tech = TECH_BY_ID.get(techId);
     if (!tech) return {};
-    if (!tech.repeatable) return tech.cost;
-    const completed = this.repeatableTechLevels[techId] ?? 0;
-    if (completed <= 0) return tech.cost;
-    const mult = evaluateRepeatableTechCostMultiplier(tech, completed);
+    const mult = this.getEffectiveTechCostMultiplier(tech);
+    if (mult <= 1) return tech.cost;
     const scaled: Partial<Record<CapytorioItemId, number>> = {};
     for (const itemId in tech.cost) {
       if (!Object.prototype.hasOwnProperty.call(tech.cost, itemId)) continue;
@@ -15006,10 +15019,12 @@ export class CapytorioFactoryEngine {
     // CRITICAL: Trigger techs have empty `cost: {}` and must NEVER auto-complete via lab checks
     if (tech.researchTrigger || !hasTechScienceCost(tech)) return;
 
-    const effectiveCost = this.getEffectiveTechCost(tech.id);
-    for (const itemId in effectiveCost) {
-      if (!Object.prototype.hasOwnProperty.call(effectiveCost, itemId)) continue;
-      const reqCount = effectiveCost[itemId as CapytorioItemId] ?? 0;
+    const costMult = this.getEffectiveTechCostMultiplier(tech);
+    for (const itemId in tech.cost) {
+      if (!Object.prototype.hasOwnProperty.call(tech.cost, itemId)) continue;
+      const baseReq = tech.cost[itemId as CapytorioItemId] ?? 0;
+      if (baseReq <= 0) continue;
+      const reqCount = costMult > 1 ? Math.max(1, Math.round(baseReq * costMult)) : baseReq;
       if ((this.techDelivered[itemId] ?? 0) < reqCount) {
         return;
       }
@@ -15829,10 +15844,12 @@ export class CapytorioFactoryEngine {
             const isBiolab = m.variantItemId === 'biolab';
             const biolabSpeedMult = isBiolab ? 2.0 : 1.0;
             const packDrainRate = isBiolab ? 0.5 : 1.0;
-            const labEffectiveCost = this.getEffectiveTechCost(tech.id);
-            for (const sciId in labEffectiveCost) {
-              if (!Object.prototype.hasOwnProperty.call(labEffectiveCost, sciId)) continue;
-              const reqCount = labEffectiveCost[sciId as CapytorioItemId] ?? 0;
+            const labCostMult = this.getEffectiveTechCostMultiplier(tech);
+            for (const sciId in tech.cost) {
+              if (!Object.prototype.hasOwnProperty.call(tech.cost, sciId)) continue;
+              const baseReq = tech.cost[sciId as CapytorioItemId] ?? 0;
+              if (baseReq <= 0) continue;
+              const reqCount = labCostMult > 1 ? Math.max(1, Math.round(baseReq * labCostMult)) : baseReq;
               const deliv = this.techDelivered[sciId] ?? 0;
               if (deliv < reqCount && (m.inputBuffer[sciId] ?? 0) > 0) {
                 const freshnessMult =

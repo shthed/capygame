@@ -8,7 +8,7 @@ import {
   type CapytorioTechId,
 } from '../../engine/CapytorioData';
 import type { CapytorioUiSnapshot } from '../../engine/CapytorioFactoryEngine';
-import { MAX_RESEARCH_QUEUE_SLOTS } from '../../engine/capytorio/CapytorioTechModifiers';
+import { MAX_RESEARCH_QUEUE_SLOTS, isTechMaxedOut } from '../../engine/capytorio/CapytorioTechModifiers';
 import {
   FACTORIO_BTN_ACTIVE,
   FACTORIO_BTN_IDLE,
@@ -258,6 +258,7 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
             );
           }).map((tech) => {
             const completed = snap.unlockedTechs.includes(tech.id);
+            const isMaxed = isTechMaxedOut(tech, snap.unlockedTechs, repeatableLevels);
             const isActive = snap.activeTechId === tech.id;
             const queueIdx = researchQueue.indexOf(tech.id);
             const isQueued = queueIdx >= 0;
@@ -299,7 +300,7 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
                     ? 'bg-[#3b2913] border-[#e58926] text-[#ffe4b5]'
                     : isQueued
                       ? 'bg-[#2a2216] border-[#d69e2e]/80 text-[#fde0a6]'
-                      : completed && !tech.repeatable
+                      : isMaxed
                         ? 'bg-[#17281a] border-[#45b649]/70 text-[#9df2a5]'
                         : prereqsMet
                           ? 'bg-[#16181c] hover:bg-[#23262d] border-[#3d414b] text-[#e4e6eb]'
@@ -311,10 +312,10 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
                   <div className="flex items-center gap-1 shrink-0">
                     {tech.repeatable && (
                       <span className="text-[9px] font-mono px-1 py-0.5 rounded-[2px] bg-[#2a233b] text-[#d6bcfa]">
-                        Lv {repLevel}
+                        {typeof tech.maxLevel === 'number' ? `Lv ${repLevel}/${tech.maxLevel}` : `Lv ${repLevel}`}
                       </span>
                     )}
-                    {onEnqueueTech && !isActive && !isQueued && (!completed || tech.repeatable) && !trigger && (
+                    {onEnqueueTech && !isActive && !isQueued && !isMaxed && !trigger && (
                       <button
                         type="button"
                         data-testid={`capytorio-tech-queue-${tech.id}`}
@@ -334,7 +335,7 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
                           ? 'bg-[#e58926] text-[#151618]'
                           : isQueued
                             ? 'bg-[#d69e2e] text-[#151618]'
-                            : completed && !tech.repeatable
+                            : isMaxed
                               ? 'bg-[#214226] text-[#86ef92]'
                               : prereqsMet && trigger
                                 ? 'bg-sky-500/25 text-sky-300'
@@ -349,7 +350,7 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
                           : 'Active'
                         : isQueued
                           ? `Q#${queueIdx + 1}`
-                          : completed && !tech.repeatable
+                          : isMaxed
                             ? 'Done'
                             : prereqsMet
                               ? trigger
