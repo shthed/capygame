@@ -2709,7 +2709,11 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
 
     const tierStats = getEvolutionTierStats(dog.tier);
     const isRetreating = dog.state === 'retreating';
-    const moveSpeed = tierStats.moveSpeed * (isRetreating ? 1.25 : 1.0);
+    if ((dog.electricSlowSec ?? 0) > 0) {
+      dog.electricSlowSec = Math.max(0, (dog.electricSlowSec ?? 0) - dt);
+    }
+    const electricSlowMult = (dog.electricSlowSec ?? 0) > 0 ? 0.5 : 1.0;
+    const moveSpeed = tierStats.moveSpeed * (isRetreating ? 1.25 : 1.0) * electricSlowMult;
 
     let targetLx = safeHeroLx;
     let targetLz = safeHeroLz;
@@ -3266,6 +3270,9 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     }
 
     const appliedDamage = computeFactorioAppliedDamage(rawDamage, damageType, dog.tier);
+    if (damageType === 'electric') {
+      dog.electricSlowSec = Math.max(dog.electricSlowSec ?? 0, 2.0);
+    }
     const out = computeNonLethalSegmentOutcome(
       dog.bodySegments,
       dog.naturalSegments,

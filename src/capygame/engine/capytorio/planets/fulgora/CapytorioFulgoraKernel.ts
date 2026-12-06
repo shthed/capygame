@@ -70,8 +70,23 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
   private totalUnprotectedStuns = 0;
   private totalTeslaZaps = 0;
 
-  private readonly stunRemainingByMachineId = new Map<number, number>();
-  private readonly teslaCooldownByMachineId = new Map<number, number>();
+  // Zero-allocation parallel indexed arrays for active stun & Tesla cooldown timers
+  private readonly stunMachineIds: number[] = [];
+  private readonly stunRemainingSecs: number[] = [];
+  private readonly stunIndexByMachineId = new Map<number, number>();
+  private readonly teslaMachineIds: number[] = [];
+  private readonly teslaCooldownSecs: number[] = [];
+  private readonly teslaIndexByMachineId = new Map<number, number>();
+
+  // Hoisted callback context to avoid per-zap closure allocations
+  private activeRecoveryEngine: CapytorioFactoryEngine | null = null;
+  private readonly hoistedDogRecoveryCtx = {
+    spawnProtectedRecoveryItem: (itemId: CapytorioItemId, lx: number, lz: number): boolean =>
+      this.activeRecoveryEngine
+        ? this.activeRecoveryEngine.spawnProtectedRecoveryItem(itemId, lx, lz)
+        : false,
+  };
+
   private readonly recentLightningStrikes: CapytorioLightningStrikeEvent[] = [];
   private readonly recentTeslaZaps: CapytorioTeslaZapEvent[] = [];
 
@@ -81,6 +96,35 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
   private readonly cachedAccumulators: CapytorioMachine[] = [];
   private readonly cachedTeslaTurrets: CapytorioMachine[] = [];
   private readonly cachedOtherMachines: CapytorioMachine[] = [];
+
+  private setMachineStunSec(machineId: number, sec: number): void {
+    const existingIdx = this.stunIndexByMachineId.get(machineId);
+    if (existingIdx !== undefined) {
+      this.stunRemainingSecs[existingIdx] = sec;
+      return;
+    }
+    const idx = this.stunMachineIds.length;
+    this.stunMachineIds.push(machineId);
+    this.stunRemainingSecs.push(sec);
+    this.stunIndexByMachineId.set(machineId, idx);
+  }
+
+  private setTeslaCooldownSec(machineId: number, sec: number): void {
+    const existingIdx = this.teslaIndexByMachineId.get(machineId);
+    if (existingIdx !== undefined) {
+      this.teslaCooldownSecs[existingIdx] = sec;
+      return;
+    }
+    const idx = this.teslaMachineIds.length;
+    this.teslaMachineIds.push(machineId);
+    this.teslaCooldownSecs.push(sec);
+    this.teslaIndexByMachineId.set(machineId, idx);
+  }
+
+  private getTeslaCooldownSec(machineId: number): number {
+    const idx = this.teslaIndexByMachineId.get(machineId);
+    return idx !== undefined ? this.teslaCooldownSecs[idx] : 0;
+  }
 
   private syncTopologyCaches(engine: CapytorioFactoryEngine): void {
     if (engine.topologyRevision === this.lastScannedTopologyRev) return;
@@ -120,11 +164,12 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
   }
 
   public getMachineOverloadStunSec(machineId: number): number {
-    return this.stunRemainingByMachineId.get(machineId) ?? 0;
+    const idx = this.stunIndexByMachineId.get(machineId);
+    return idx !== undefined ? this.stunRemainingSecs[idx] : 0;
   }
 
   public isMachineStunned(machineId: number): boolean {
-    return (this.stunRemainingByMachineId.get(machineId) ?? 0) > 0.001;
+    return this.getMachineOverloadStunSec(machineId) > 0.001;
   }
 
   public getHeroStaticHopSec(): number {
@@ -185,7 +230,8 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
       const efficiency = isCollector ? LIGHTNING_COLLECTOR_EFFICIENCY : LIGHTNING_ROD_EFFICIENCY;
       const availableMj = FULGORA_BOLT_ENERGY_MJ * efficiency;
 
-      // Distribute harvested storm energy into placed Accumulator banks (5 MJ each)
+      // Distribute harvested storm energy into placed Accumulator banks (5 MJ each).
+      // `harvestedMj` consistently reports actual energy stored in Accumulator capacity (`0` if absent/full).
       let remainingMj = availableMj;
       for (let i = 0; i < this.cachedAccumulators.length && remainingMj > 1e-4; i++) {
         const acc = this.cachedAccumulators[i];
@@ -197,10 +243,6 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
         remainingMj -= add;
         harvestedMj += add;
       }
-      // Always credit protector capture even when accumulator banks are full or empty
-      if (harvestedMj <= 0) {
-        harvestedMj = availableMj;
-      }
       this.totalStrikesHarvested += 1;
       this.totalEnergyHarvestedMj += harvestedMj;
     } else {
@@ -211,7 +253,7 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
         hitMachine.variantItemId !== 'lightning_rod' &&
         hitMachine.variantItemId !== 'lightning_collector'
       ) {
-        this.stunRemainingByMachineId.set(hitMachine.id, LIGHTNING_OVERLOAD_STUN_SEC);
+        this.setMachineStunSec(hitMachine.id, LIGHTNING_OVERLOAD_STUN_SEC);
         stunnedMachineId = hitMachine.id;
         this.totalUnprotectedStuns += 1;
       }
@@ -264,11 +306,11 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
     for (let i = 0; i < this.cachedTeslaTurrets.length; i++) {
       const turret = this.cachedTeslaTurrets[i];
       if (this.isMachineStunned(turret.id)) continue;
-      if ((this.teslaCooldownByMachineId.get(turret.id) ?? 0) > 0.001) continue;
+      if (this.getTeslaCooldownSec(turret.id) > 0.001) continue;
       if (!freeBuild && (turret.powerSatisfaction01 ?? 0) < 0.4) continue;
 
-      const tLx = (turret.gx + 2) * CAPYTORIO_TILE_SIZE;
-      const tLz = (turret.gz + 2) * CAPYTORIO_TILE_SIZE;
+      const tLx = (turret.gx + 1.5) * CAPYTORIO_TILE_SIZE;
+      const tLz = (turret.gz + 1.5) * CAPYTORIO_TILE_SIZE;
 
       // Prefer nearest active surface Sausage Dog or Vulcanus Lava Mega-Sausage-Dog
       let primaryId = -1;
@@ -310,7 +352,7 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
 
       if (primaryId < 0) continue;
 
-      this.teslaCooldownByMachineId.set(turret.id, TESLA_TURRET_COOLDOWN_SEC);
+      this.setTeslaCooldownSec(turret.id, TESLA_TURRET_COOLDOWN_SEC);
       this.totalTeslaZaps += 1;
 
       let totalDamage = TESLA_TURRET_PRIMARY_DAMAGE;
@@ -328,18 +370,24 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
             _chainIdsScratch.push(other.id);
           }
         }
-        dogSys.applyTurretDamage(primaryId, TESLA_TURRET_PRIMARY_DAMAGE, 'electric', {
-          spawnProtectedRecoveryItem: (itemId: CapytorioItemId, lx: number, lz: number) =>
-            engine.spawnProtectedRecoveryItem(itemId, lx, lz),
-        });
+        this.activeRecoveryEngine = engine;
+        dogSys.applyTurretDamage(
+          primaryId,
+          TESLA_TURRET_PRIMARY_DAMAGE,
+          'electric',
+          this.hoistedDogRecoveryCtx
+        );
         for (let c = 0; c < _chainIdsScratch.length; c++) {
-          dogSys.applyTurretDamage(_chainIdsScratch[c], TESLA_TURRET_CHAIN_DAMAGE, 'electric', {
-            spawnProtectedRecoveryItem: (itemId: CapytorioItemId, lx: number, lz: number) =>
-              engine.spawnProtectedRecoveryItem(itemId, lx, lz),
-          });
+          dogSys.applyTurretDamage(
+            _chainIdsScratch[c],
+            TESLA_TURRET_CHAIN_DAMAGE,
+            'electric',
+            this.hoistedDogRecoveryCtx
+          );
           chainedCount += 1;
           totalDamage += TESLA_TURRET_CHAIN_DAMAGE;
         }
+        this.activeRecoveryEngine = null;
       } else if (primaryIsLava && vulcanus && lavaDogs) {
         for (let d = 0; d < lavaDogs.length && _chainIdsScratch.length < TESLA_TURRET_MAX_CHAINS - 1; d++) {
           const other = lavaDogs[d];
@@ -361,8 +409,8 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
 
       const evt: CapytorioTeslaZapEvent = {
         turretMachineId: turret.id,
-        fromGx: turret.gx + 2,
-        fromGz: turret.gz + 2,
+        fromGx: turret.gx + 1.5,
+        fromGz: turret.gz + 1.5,
         primaryTargetDogId: primaryId,
         chainedCount,
         damageDealt: totalDamage,
@@ -386,25 +434,41 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
 
     this.syncTopologyCaches(engine);
 
-    // 1. Tick non-destructive machine overload stun timers and Tesla turret cooldowns
-    if (this.stunRemainingByMachineId.size > 0) {
-      for (const [id, rem] of this.stunRemainingByMachineId) {
-        const next = rem - safeDt;
-        if (next <= 0) {
-          this.stunRemainingByMachineId.delete(id);
-        } else {
-          this.stunRemainingByMachineId.set(id, next);
+    // 1. Tick non-destructive machine overload stun timers and Tesla turret cooldowns (zero allocations)
+    for (let i = this.stunMachineIds.length - 1; i >= 0; i--) {
+      const next = this.stunRemainingSecs[i] - safeDt;
+      if (next <= 0) {
+        const expiredId = this.stunMachineIds[i];
+        const lastIdx = this.stunMachineIds.length - 1;
+        if (i !== lastIdx) {
+          const movedId = this.stunMachineIds[lastIdx];
+          this.stunMachineIds[i] = movedId;
+          this.stunRemainingSecs[i] = this.stunRemainingSecs[lastIdx];
+          this.stunIndexByMachineId.set(movedId, i);
         }
+        this.stunMachineIds.pop();
+        this.stunRemainingSecs.pop();
+        this.stunIndexByMachineId.delete(expiredId);
+      } else {
+        this.stunRemainingSecs[i] = next;
       }
     }
-    if (this.teslaCooldownByMachineId.size > 0) {
-      for (const [id, cd] of this.teslaCooldownByMachineId) {
-        const next = cd - safeDt;
-        if (next <= 0) {
-          this.teslaCooldownByMachineId.delete(id);
-        } else {
-          this.teslaCooldownByMachineId.set(id, next);
+    for (let i = this.teslaMachineIds.length - 1; i >= 0; i--) {
+      const next = this.teslaCooldownSecs[i] - safeDt;
+      if (next <= 0) {
+        const expiredId = this.teslaMachineIds[i];
+        const lastIdx = this.teslaMachineIds.length - 1;
+        if (i !== lastIdx) {
+          const movedId = this.teslaMachineIds[lastIdx];
+          this.teslaMachineIds[i] = movedId;
+          this.teslaCooldownSecs[i] = this.teslaCooldownSecs[lastIdx];
+          this.teslaIndexByMachineId.set(movedId, i);
         }
+        this.teslaMachineIds.pop();
+        this.teslaCooldownSecs.pop();
+        this.teslaIndexByMachineId.delete(expiredId);
+      } else {
+        this.teslaCooldownSecs[i] = next;
       }
     }
     if (this.heroStaticHopSec > 0) {
@@ -514,8 +578,13 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
     this.totalEnergyHarvestedMj = 0;
     this.totalUnprotectedStuns = 0;
     this.totalTeslaZaps = 0;
-    this.stunRemainingByMachineId.clear();
-    this.teslaCooldownByMachineId.clear();
+    this.stunMachineIds.length = 0;
+    this.stunRemainingSecs.length = 0;
+    this.stunIndexByMachineId.clear();
+    this.teslaMachineIds.length = 0;
+    this.teslaCooldownSecs.length = 0;
+    this.teslaIndexByMachineId.clear();
+    this.activeRecoveryEngine = null;
     this.recentLightningStrikes.length = 0;
     this.recentTeslaZaps.length = 0;
     this.lastScannedTopologyRev = -1;

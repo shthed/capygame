@@ -615,6 +615,32 @@ test('Fulgora catalog prototypes, authentic Electromagnetic science surface cond
 
   assert.equal(TECH_BY_ID.get('recycling')?.status, 'live');
   assert.equal(TECH_BY_ID.get('electromagnetic_plant')?.status, 'live');
+
+  // Verify non-circular survival progression: recycling unlocks holmium_solution/holmium_plate
+  // before electromagnetic_plant's craft-fluid(holmium-solution) trigger, and teslagun/tesla_ammo
+  // plus Tier-1 modules are craftable in electromagnetic_plant!
+  const holmiumSol = RECIPE_BY_ID.get('holmium_solution');
+  assert.ok(holmiumSol && holmiumSol.status === 'live', 'holmium_solution must be live');
+  assert.equal(
+    holmiumSol.requiredTechId,
+    'recycling',
+    'holmium_solution must unlock under recycling so electromagnetic_plant trigger is never circular'
+  );
+  const teslaGun = RECIPE_BY_ID.get('teslagun');
+  const teslaAmmo = RECIPE_BY_ID.get('tesla_ammo');
+  assert.ok(teslaGun && teslaGun.status === 'live', 'teslagun recipe must be live for tesla_turret crafting');
+  assert.ok(teslaAmmo && teslaAmmo.status === 'live', 'tesla_ammo recipe must be live');
+  assert.equal(canMachineCraftRecipe('electromagnetic_plant', teslaGun), true);
+  assert.equal(canMachineCraftRecipe('electromagnetic_plant', teslaAmmo), true);
+  for (const modId of ['speed_module', 'efficiency_module', 'productivity_module'] as const) {
+    const modRec = RECIPE_BY_ID.get(modId);
+    assert.ok(modRec, `${modId} recipe must exist`);
+    assert.equal(
+      canMachineCraftRecipe('electromagnetic_plant', modRec),
+      true,
+      `Electromagnetic plant must be able to craft Tier-1 ${modId}`
+    );
+  }
 });
 
 test('Fulgora 12-output scrap-recycling rolls authentic Factorio 2.1 shared_probability intervals', () => {
@@ -661,11 +687,19 @@ test('Fulgora nocturnal lightning storms charge Accumulators via Rods/Collectors
     fulgora.setStormTimeSec(FULGORA_STORM_CYCLE_SEC + 5);
     assert.equal(fulgora.isStormActive(), false);
 
-    // 2. Place Lightning rod (15t, 20%), Lightning collector (25t, 40%), and Accumulators on dry plateau
+    // 2. Place Lightning rod (15t, 20%) and Lightning collector (25t, 40%) BEFORE placing Accumulators:
+    //    striking a protected zone with 0 Accumulators must still protect the zone while reporting 0 MJ stored.
     const rodRes = engine.placeMachine('lightning_rod', 6, 2, 0);
     assert.equal(rodRes.ok, true);
     const colRes = engine.placeMachine('lightning_collector', 12, 12, 0);
     assert.equal(colRes.ok, true);
+
+    const noAccEvt = fulgora.triggerLightningStrikeAt(engine, 14, 14);
+    assert.equal(noAccEvt.protectorVariant, 'lightning_collector');
+    assert.equal(noAccEvt.harvestedMj, 0, 'With 0 accumulators, stored harvestedMj must be 0 (never inflated)');
+    assert.equal(fulgora.getTelemetry().totalEnergyHarvestedMj, 0);
+
+    // Now place 2 empty Accumulators (10 MJ total room) and verify exact stored energy + 0 MJ once full
     const acc1 = engine.placeMachine('accumulator', 4, 2, 0);
     const acc2 = engine.placeMachine('accumulator', 8, 2, 0);
     assert.equal(acc1.ok && acc2.ok, true);
@@ -676,12 +710,18 @@ test('Fulgora nocturnal lightning storms charge Accumulators via Rods/Collectors
     assert.equal(fulgora.isTileLightningProtected(engine, 12 + LIGHTNING_COLLECTOR_RADIUS_TILES - 1, 12), true);
     assert.equal(fulgora.isTileLightningProtected(engine, -14, -14), false);
 
-    // Protected strike inside Collector radius harvests energy into Accumulators
+    // Protected strike inside Collector radius stores exactly 10 MJ into the 2 empty 5 MJ Accumulators
     const harvestedEvt = fulgora.triggerLightningStrikeAt(engine, 14, 14);
     assert.equal(harvestedEvt.protectorVariant, 'lightning_collector');
-    assert.ok(harvestedEvt.harvestedMj > 0, 'Collector must harvest lightning energy');
+    assert.equal(harvestedEvt.harvestedMj, 10, 'Collector must report exact 10 MJ stored across 2 empty accumulators');
     assert.equal(acc1.machine!.accumulatorEnergyMj, 5.0, 'First accumulator charged to 5 MJ cap');
     assert.equal(acc2.machine!.accumulatorEnergyMj, 5.0, 'Second accumulator charged to 5 MJ cap');
+
+    // Subsequent strike when both Accumulators are full must store 0 MJ
+    const fullAccEvt = fulgora.triggerLightningStrikeAt(engine, 14, 14);
+    assert.equal(fullAccEvt.protectorVariant, 'lightning_collector');
+    assert.equal(fullAccEvt.harvestedMj, 0, 'Full accumulator bank must report 0 additional harvestedMj');
+    assert.equal(fulgora.getTelemetry().totalEnergyHarvestedMj, 10);
 
     // 3. Unprotected strike applies ~2.5s non-destructive overload stun & hero static-fur hop (zero building deletion!)
     const asmRes = engine.placeMachine('assembling_machine_2', -14, -14, 0, 'iron_gear_wheel');
@@ -778,7 +818,7 @@ test('Fulgora 4x4 Tesla turret chain-lightning slow, Mech armor jetpack hover, e
     assert.equal(engine.isHeroJetpackHoverActive(), true, 'Mech armor must activate jetpack hover');
     assert.equal(engine.isHeroBeltImmune(), true, 'Mech armor flight thruster must confer belt immunity');
 
-    // 3. 4x4 Tesla turret chains non-lethal electric zaps onto active Lava Mega-Sausage-Dogs
+    // 3. 4x4 Tesla turret chains non-lethal electric zaps AND applies electric slow onto active Lava Dogs
     const vulcanus = new CapytorioVulcanusKernel();
     engine.attachVulcanusModule(vulcanus);
     const teslaRes = engine.placeMachine('tesla_turret', 6, 6, 0);
@@ -790,8 +830,25 @@ test('Fulgora 4x4 Tesla turret chain-lightning slow, Mech armor jetpack hover, e
     engine.step(0.1);
     const zaps = fulgora.drainRecentTeslaZaps();
     assert.equal(zaps.length, 1, 'Tesla turret must zap within 30-tile range');
+    assert.equal(zaps[0].fromGx, 7.5, '4x4 Tesla turret center X must be gx + 1.5');
+    assert.equal(zaps[0].fromGz, 7.5, '4x4 Tesla turret center Z must be gz + 1.5');
     assert.ok(zaps[0].chainedCount >= 2, `Tesla turret must chain across nearby targets (chained=${zaps[0].chainedCount})`);
     assert.ok(dog1.bodySegments <= seg1Before && dog2.bodySegments <= seg2Before);
+    assert.ok((dog1.electricSlowSec ?? 0) > 1.5, 'Primary Tesla target must receive electric slow debuff');
+    assert.ok((dog2.electricSlowSec ?? 0) > 1.5, 'Chained Tesla target must receive electric slow debuff');
+
+    // Verify electric slow also triggers on Nauvis Meadow Sausage Dogs via applyTurretDamage
+    const spawnedCount = dogSystem.spawnTestRaid(0, 0, {
+      isTileWater: () => false,
+      isTileSolidForDogs: () => false,
+    });
+    assert.ok(spawnedCount >= 1, 'Nauvis test Sausage Dog raid must spawn');
+    const nauvisDog = dogSystem.getActiveDogs()[0];
+    assert.ok(nauvisDog, 'Nauvis test Sausage Dog must be active');
+    dogSystem.applyTurretDamage(nauvisDog.id, 10, 'electric', {
+      spawnProtectedRecoveryItem: () => true,
+    });
+    assert.ok((nauvisDog.electricSlowSec ?? 0) >= 1.9, 'Nauvis Sausage Dog must receive 2.0s electric slow debuff');
 
     // 4. v7 serialization round-trip preserves Fulgora storm clock & telemetry
     fulgora.setStormTimeSec(123.5);
