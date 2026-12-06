@@ -75,7 +75,10 @@ import {
   type VolumetricShaftProjection,
 } from './gpu/GpuCullingAndClusterMath';
 import { DEFAULT_GPU_PIPELINE_CONFIG } from './gpu/GpuEngineTypes';
-import { HardwareGpuEngine } from './gpu/HardwareGpuEngine';
+import {
+  HardwareGpuEngine,
+  computeComposerMsaaSamples,
+} from './gpu/HardwareGpuEngine';
 import {
   bakePbrSpecialPixels,
   bakePbrSurfacePixels,
@@ -1826,6 +1829,77 @@ test('Zoom-adaptive directional shadows tighten frustum down to 6m on close zoom
     assert.equal(sunLight.shadow.camera.right, 6, 'Zooming in must tighten shadow camera half-extent to 6m');
     assert.ok(sunLight.shadow.normalBias < wideNormalBias, 'Close-zoom normalBias must scale down to avoid peter-panning');
     assert.ok(sunLight.shadow.radius < wideRadius, 'Close-zoom PCF radius must tighten for sharper shadows');
+  } finally {
+    gpu.dispose();
+  }
+});
+
+test('HardwareGpuEngine MSAA: keeps 4x MSAA on high/ultra and 2x on balanced even when SSAO depth capture is enabled', () => {
+  assert.equal(computeComposerMsaaSamples('msaa_fxaa', 'ultra', true, false, 4), 4);
+  assert.equal(computeComposerMsaaSamples('msaa_fxaa', 'high', true, false, 4), 4);
+  assert.equal(computeComposerMsaaSamples('msaa_fxaa', 'balanced', true, false, 4), 2);
+  assert.equal(computeComposerMsaaSamples('msaa_fxaa', 'high', true, false, 2), 2);
+  assert.equal(computeComposerMsaaSamples('fxaa', 'high', true, false, 4), 0);
+  assert.equal(computeComposerMsaaSamples('none', 'ultra', true, false, 4), 0);
+  assert.equal(computeComposerMsaaSamples('msaa_fxaa', 'ultra', false, false, 4), 0);
+  assert.equal(computeComposerMsaaSamples('msaa_fxaa', 'ultra', true, true, 4), 0);
+
+  const mockRenderer = {
+    domElement: { addEventListener: () => {}, removeEventListener: () => {} },
+    capabilities: { isWebGL2: true, maxSamples: 4, getMaxAnisotropy: () => 16 },
+    getContext: () => ({
+      getExtension: () => ({}),
+    }),
+    getPixelRatio: () => 1,
+    setPixelRatio: () => {},
+    setSize: () => {},
+    setRenderTarget: () => {},
+    render: () => {},
+    shadowMap: { enabled: false, autoUpdate: false, type: THREE.PCFSoftShadowMap, needsUpdate: false },
+    toneMapping: THREE.ACESFilmicToneMapping,
+    toneMappingExposure: 1.0,
+    info: { render: { calls: 0, triangles: 0 }, memory: { textures: 0, geometries: 0 } },
+  } as unknown as THREE.WebGLRenderer;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000);
+  const sunLight = new THREE.DirectionalLight(0xffffff, 1);
+  const gpu = new HardwareGpuEngine(mockRenderer, scene, camera, sunLight, true, 1280, 720, {
+    qualityPreset: 'high',
+    ssaoEnabled: true,
+    antiAliasing: 'msaa_fxaa',
+    postProcessingEnabled: false,
+  });
+  try {
+    (gpu as unknown as { isSoftwareGl: boolean }).isSoftwareGl = false;
+    const targets = (
+      gpu as unknown as {
+        buildComposerTargets: (
+          w: number,
+          h: number,
+          s: number
+        ) => { pingPongTarget: THREE.WebGLRenderTarget; sceneCaptureTarget: THREE.WebGLRenderTarget | null };
+      }
+    ).buildComposerTargets(1280, 720, 4);
+    assert.ok(targets.sceneCaptureTarget !== null, 'SSAO creates sceneCaptureTarget');
+    assert.equal(
+      targets.sceneCaptureTarget?.samples,
+      4,
+      'sceneCaptureTarget must retain 4x WebGL2 MSAA even when SSAO depth capture is enabled'
+    );
+    assert.equal(
+      targets.sceneCaptureTarget?.resolveDepthBuffer,
+      true,
+      'sceneCaptureTarget must resolve depth buffer for SSAO sampling'
+    );
+    assert.equal(
+      targets.pingPongTarget.samples,
+      0,
+      'pingPongTarget skips redundant MSAA when sceneCaptureTarget already handles 3D geometry'
+    );
+    assert.equal(gpu.getTelemetry().msaaSamples, 4);
+    targets.pingPongTarget.dispose();
+    targets.sceneCaptureTarget?.dispose();
   } finally {
     gpu.dispose();
   }

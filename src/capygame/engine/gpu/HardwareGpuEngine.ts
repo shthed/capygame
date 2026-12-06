@@ -174,8 +174,9 @@ const CapyGpuMasterFilterShader = {
           vec3 minC = min(col, min(min(n, s), min(e, w)));
           vec3 maxC = max(col, max(max(n, s), max(e, w)));
           vec3 localRange = maxC - minC;
-          float casWeight = clamp(1.0 - dot(localRange, vec3(0.333)) * 0.65, 0.15, 1.0);
-          col = max(vec3(0.0), col + (col - avg) * (uSharpen * 1.35 * casWeight));
+          // Suppress sharpening on harsh 1px high-contrast edges (e.g. thin distant belts/rails) so FXAA stays smooth
+          float casWeight = clamp(1.0 - dot(localRange, vec3(0.333)) * 1.45, 0.0, 1.0);
+          col = max(vec3(0.0), col + (col - avg) * (uSharpen * 1.25 * casWeight));
         }
       }
 
@@ -260,6 +261,29 @@ const CapyGpuMasterFilterShader = {
  *   `UnrealBloomPass` + Fused `CapyGpuMasterFilterShader` [SSAO Cavity + CAS Sharpen + Chromatic + Vignette +
  *   6 Color Grading Filters] + `OutputPass` + `FXAAShader`)
  */
+/**
+ * Computes WebGL2 hardware MSAA sample count for the 3D scene render target.
+ * Keeps real hardware MSAA active even when SSAO depth capture is enabled (via WebGL2
+ * `resolveDepthBuffer`), giving 4x MSAA on High/Ultra and 2x on-tile MSAA on Balanced.
+ */
+export function computeComposerMsaaSamples(
+  antiAliasing: GpuPipelineConfig['antiAliasing'],
+  qualityPreset: GpuQualityPreset,
+  isWebGL2: boolean,
+  isSoftwareGl: boolean,
+  maxHardwareSamples: number = 4
+): number {
+  if (isSoftwareGl || !isWebGL2 || antiAliasing !== 'msaa_fxaa') {
+    return 0;
+  }
+  const safeMax =
+    Number.isFinite(maxHardwareSamples) && maxHardwareSamples > 0
+      ? Math.floor(maxHardwareSamples)
+      : 4;
+  const desired = qualityPreset === 'balanced' ? 2 : 4;
+  return Math.max(0, Math.min(desired, safeMax));
+}
+
 export class HardwareGpuEngine {
   public readonly renderer: THREE.WebGLRenderer;
   public readonly scene: THREE.Scene;
@@ -606,10 +630,18 @@ export class HardwareGpuEngine {
           gl.getExtension('EXT_color_buffer_half_float')
       );
     const useDepthCapture = canDepthTex && this.config.ssaoEnabled;
-    const effectiveSamples =
-      !this.isSoftwareGl && canDepthTex && !useDepthCapture
-        ? samples
-        : 0;
+    const rawMaxSamples = glRenderer.capabilities?.maxSamples;
+    const maxHardwareSamples =
+      typeof rawMaxSamples === 'number' && Number.isFinite(rawMaxSamples) && rawMaxSamples > 0
+        ? rawMaxSamples
+        : 4;
+    const effectiveSamples = computeComposerMsaaSamples(
+      this.config.antiAliasing,
+      this.config.qualityPreset,
+      canDepthTex,
+      this.isSoftwareGl,
+      Math.min(samples, maxHardwareSamples)
+    );
     this.activeMsaaSamples = effectiveSamples;
 
     const rtType = canRenderHalfFloat
@@ -618,12 +650,14 @@ export class HardwareGpuEngine {
 
     // Ping-pong target used by EffectComposer NEVER carries `depthTexture` so ShaderPass
     // never triggers a WebGL2 framebuffer-texture feedback loop!
+    // When `useDepthCapture` is active, 3D geometry renders into `sceneCaptureTarget` with
+    // hardware MSAA + WebGL2 depth resolve, so `pingPongTarget` only needs fullscreen post-passes (`samples: 0`).
     const pingPongTarget = new THREE.WebGLRenderTarget(rtW, rtH, {
       type: rtType,
       format: THREE.RGBAFormat,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
-      samples: effectiveSamples,
+      samples: useDepthCapture ? 0 : effectiveSamples,
       depthBuffer: !useDepthCapture,
       stencilBuffer: false,
     });
@@ -639,8 +673,9 @@ export class HardwareGpuEngine {
         format: THREE.RGBAFormat,
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
-        samples: 0,
+        samples: effectiveSamples,
         depthBuffer: true,
+        resolveDepthBuffer: true,
         stencilBuffer: false,
       });
       captureRt.depthTexture = this.depthTexture;
@@ -678,12 +713,13 @@ export class HardwareGpuEngine {
       const glRenderer = this.renderer as THREE.WebGLRenderer;
       this.disposeComposerTargets();
 
-      const desiredMsaa =
-        this.config.antiAliasing === 'msaa_fxaa'
-          ? this.config.qualityPreset === 'ultra'
-            ? 4
-            : 2
-          : 0;
+      const desiredMsaa = computeComposerMsaaSamples(
+        this.config.antiAliasing,
+        this.config.qualityPreset,
+        Boolean(glRenderer.capabilities?.isWebGL2),
+        this.isSoftwareGl,
+        glRenderer.capabilities?.maxSamples ?? 4
+      );
 
       const targets = this.buildComposerTargets(
         this.viewportWidth,
@@ -810,11 +846,11 @@ export class HardwareGpuEngine {
         bloomEnabled: true,
         bloomStrength: 0.12,
         ssaoEnabled: false,
-        sharpenAmount: 0.18,
+        sharpenAmount: 0.16,
         textureFilter: 'trilinear_aniso',
-        anisotropyLevel: 4,
+        anisotropyLevel: 8,
         shadowQuality: 'pcf',
-        antiAliasing: 'fxaa',
+        antiAliasing: 'msaa_fxaa',
         resolutionScale: 1.0,
         drawDistance: 280,
       };
