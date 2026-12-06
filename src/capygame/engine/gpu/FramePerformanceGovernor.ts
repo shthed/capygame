@@ -1043,7 +1043,14 @@ export class PerformanceLogTracker {
     isSoftwareGl: boolean,
     stageLabel: string,
     nowMs: number,
-    mitigationLabel: string = 'Monitor'
+    mitigationLabel: string = 'Monitor',
+    buildAlertDiagnostics?: (
+      severity: 'warn' | 'critical',
+      fps: number,
+      effectiveMs: number,
+      cause: string,
+      mitigation: string
+    ) => { hotspotSummary: string; diagnosticReport: string }
   ): { isLagDrop: boolean; shouldReduceLoad: boolean } {
     const effTarget = this.getEffectiveTargetFps();
     const displayCap = this.getDisplayFpsCap();
@@ -1092,18 +1099,22 @@ export class PerformanceLogTracker {
       this.droppedFramesCount++;
       const debounceMs = isCrit ? 400 : 850;
       if (nowMs - this.lastAlertTimestampMs >= debounceMs) {
+        const severity: 'warn' | 'critical' = isCrit ? 'critical' : 'warn';
+        const roundedFps = Math.max(1, Math.round(rawInstantFps));
+        const cause = isSoftwareGl
+          ? 'Software GL CPU raster spike'
+          : isCrit
+            ? `Heavy GPU/physics frame hitch (>${critMs.toFixed(0)}ms)`
+            : `Frame budget exceeded (>${warnMs.toFixed(1)}ms for ${effTarget} FPS)`;
         this.pushEntry(
           nowMs,
-          isCrit ? 'critical' : 'warn',
-          Math.max(1, Math.round(rawInstantFps)),
+          severity,
+          roundedFps,
           effectiveMs,
           stageLabel,
-          isSoftwareGl
-            ? 'Software GL CPU raster spike'
-            : isCrit
-              ? `Heavy GPU/physics frame hitch (>${critMs.toFixed(0)}ms)`
-              : `Frame budget exceeded (>${warnMs.toFixed(1)}ms for ${effTarget} FPS)`,
-          mitigationLabel
+          cause,
+          mitigationLabel,
+          buildAlertDiagnostics
         );
       }
     }
@@ -1118,7 +1129,14 @@ export class PerformanceLogTracker {
     frameMs: number,
     stageLabel: string,
     mitigation: string = 'Dropped LOD / GPU load to hit FPS target',
-    nowMs: number = Date.now()
+    nowMs: number = Date.now(),
+    buildAlertDiagnostics?: (
+      severity: 'warn' | 'critical',
+      fps: number,
+      effectiveMs: number,
+      cause: string,
+      mitigation: string
+    ) => { hotspotSummary: string; diagnosticReport: string }
   ) {
     const fps = Math.max(1, Math.round(1000 / Math.max(4, frameMs)));
     const cappedFps = Math.min(this.getDisplayFpsCap(), fps);
@@ -1138,7 +1156,8 @@ export class PerformanceLogTracker {
       frameMs,
       stageLabel,
       `Detected ${frameMs.toFixed(1)} ms frame spike (${fps} FPS)`,
-      mitigation
+      mitigation,
+      buildAlertDiagnostics
     );
   }
 
@@ -1149,7 +1168,14 @@ export class PerformanceLogTracker {
     frameMs: number,
     stageLabel: string,
     cause: string,
-    mitigation: string
+    mitigation: string,
+    buildAlertDiagnostics?: (
+      severity: 'warn' | 'critical',
+      fps: number,
+      effectiveMs: number,
+      cause: string,
+      mitigation: string
+    ) => { hotspotSummary: string; diagnosticReport: string }
   ) {
     this.lastAlertTimestampMs = nowMs;
     const elapsedSec = Math.max(0, (nowMs - this.startTimestampMs) / 1000);
@@ -1169,27 +1195,44 @@ export class PerformanceLogTracker {
         nowMs - (latest.lastTimestampMs ?? latest.timestampMs) < 5000);
 
     if (latest && sameIncident && nowMs - (latest.lastTimestampMs ?? latest.timestampMs) < 8000) {
+      const prevMaxMs = latest.maxFrameMs ?? latest.frameMs;
       latest.repeatCount = (latest.repeatCount ?? 1) + 1;
       latest.lastTimestampMs = nowMs;
       latest.lastElapsedLabel = elapsedLabel;
       latest.minFps = Math.min(latest.minFps ?? latest.fps, fps);
       latest.maxFps = Math.max(latest.maxFps ?? latest.fps, fps);
       latest.frameMs = roundedMs;
-      latest.maxFrameMs = Math.max(latest.maxFrameMs ?? latest.frameMs, roundedMs);
+      latest.maxFrameMs = Math.max(prevMaxMs, roundedMs);
       if (severity === 'critical') latest.severity = 'critical';
+      // Upgrade the attached diagnostic report whenever this grouped incident records a worse spike
+      if (buildAlertDiagnostics && (!latest.diagnosticReport || roundedMs > prevMaxMs)) {
+        const diag = buildAlertDiagnostics(severity, fps, frameMs, cause, mitigation);
+        latest.hotspotSummary = diag.hotspotSummary;
+        latest.diagnosticReport = diag.diagnosticReport;
+      }
       return;
     }
 
     // Rate-limit creating brand-new distinct entries (at least 1200ms between new entries in same stage)
     if (latest && nowMs - (latest.lastTimestampMs ?? latest.timestampMs) < 1200 && latest.stageLabel === stageLabel) {
+      const prevMaxMs = latest.maxFrameMs ?? latest.frameMs;
       latest.repeatCount = (latest.repeatCount ?? 1) + 1;
       latest.lastTimestampMs = nowMs;
       latest.lastElapsedLabel = elapsedLabel;
       latest.minFps = Math.min(latest.minFps ?? latest.fps, fps);
       latest.maxFps = Math.max(latest.maxFps ?? latest.fps, fps);
-      latest.maxFrameMs = Math.max(latest.maxFrameMs ?? latest.frameMs, roundedMs);
+      latest.maxFrameMs = Math.max(prevMaxMs, roundedMs);
+      if (buildAlertDiagnostics && (!latest.diagnosticReport || roundedMs > prevMaxMs)) {
+        const diag = buildAlertDiagnostics(severity, fps, frameMs, cause, mitigation);
+        latest.hotspotSummary = diag.hotspotSummary;
+        latest.diagnosticReport = diag.diagnosticReport;
+      }
       return;
     }
+
+    const diag = buildAlertDiagnostics
+      ? buildAlertDiagnostics(severity, fps, frameMs, cause, mitigation)
+      : undefined;
 
     this.entries.unshift({
       id: this.nextEntryId++,
@@ -1207,6 +1250,8 @@ export class PerformanceLogTracker {
       cause,
       mitigation,
       repeatCount: 1,
+      hotspotSummary: diag?.hotspotSummary,
+      diagnosticReport: diag?.diagnosticReport,
     });
     if (this.entries.length > PERF_MAX_LOG_ENTRIES) {
       this.entries.length = PERF_MAX_LOG_ENTRIES;

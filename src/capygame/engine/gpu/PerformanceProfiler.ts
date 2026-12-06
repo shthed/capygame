@@ -479,6 +479,152 @@ export class PerformanceProfiler {
   }
 
   /**
+   * Produces a compact 1-line summary identifying what consumed the most CPU or GPU time
+   * on the current spike frame (invoked lazily only when a frame-drop alert fires).
+   */
+  public getSpikeCulpritSummary(
+    wallFrameMs: number,
+    cpuWorkMs: number,
+    drawCalls: number,
+    triangles: number
+  ): string {
+    const safeWall = Math.max(0.5, wallFrameMs);
+    const safeCpu = Math.max(0, cpuWorkMs);
+    const gpuMs = this.timerAvailable ? this.gpuExecutionMs : this.curFrameMs[GPU_RENDER_SUBMIT_IDX];
+
+    // Find top CPU phase & top nested district sub-phase on THIS exact frame
+    let topPhaseIdx = -1;
+    let topPhaseMs = 0;
+    for (let i = 0; i < PHASE_COUNT; i++) {
+      const v = this.curFrameMs[i];
+      if (v > topPhaseMs) {
+        topPhaseMs = v;
+        topPhaseIdx = i;
+      }
+    }
+
+    let topSubIdx = -1;
+    let topSubMs = 0;
+    for (let i = 0; i < SUB_PHASE_COUNT; i++) {
+      const v = subPhaseFrameMs[i];
+      if (v > topSubMs) {
+        topSubMs = v;
+        topSubIdx = i;
+      }
+    }
+
+    const triK = triangles >= 1000 ? `${(triangles / 1000).toFixed(0)}k` : `${triangles}`;
+    const gpuDominant =
+      (this.timerAvailable && gpuMs >= safeCpu * 0.9 && gpuMs >= 10.0) ||
+      (!this.timerAvailable &&
+        topPhaseIdx === GPU_RENDER_SUBMIT_IDX &&
+        topPhaseMs >= safeCpu * 0.45 &&
+        safeCpu >= 8.0) ||
+      (safeCpu < safeWall * 0.42 && safeWall >= 22.0 && drawCalls > 0);
+
+    if (gpuDominant) {
+      const gpuLabel = this.timerAvailable
+        ? `GPU ${gpuMs.toFixed(1)}ms`
+        : safeCpu < safeWall * 0.42
+          ? `GPU/VSync wait (CPU ${safeCpu.toFixed(1)}ms / Wall ${safeWall.toFixed(1)}ms)`
+          : `GPU Submit ${topPhaseMs.toFixed(1)}ms`;
+      return `GPU: ${gpuLabel} (${drawCalls} draws, ${triK} tris)`;
+    }
+
+    if (topPhaseIdx >= 0 && topPhaseMs >= 1.5) {
+      const phaseLabel = PROFILER_PHASE_LABELS[PROFILER_PHASES[topPhaseIdx]];
+      if (topPhaseIdx === DISTRICT_IDX && topSubIdx >= 0 && topSubMs >= 1.0) {
+        const subLabel = PROFILER_SUB_PHASE_DEFS[topSubIdx].label;
+        return `CPU: ${subLabel} ${topSubMs.toFixed(1)}ms (in ${phaseLabel} ${topPhaseMs.toFixed(1)}ms)`;
+      }
+      return `CPU: ${phaseLabel} ${topPhaseMs.toFixed(1)}ms (total CPU ${safeCpu.toFixed(1)}ms)`;
+    }
+
+    return `Browser/GC/VSync stall (Wall ${safeWall.toFixed(1)}ms vs CPU ${safeCpu.toFixed(1)}ms)`;
+  }
+
+  /**
+   * Formats the exact single-frame CPU phase timings, nested district sub-phases, and rebuild
+   * counters recorded on the current spike frame (called lazily only when logging an alert).
+   */
+  public formatSpikeFrameBreakdownLines(wallFrameMs: number, cpuWorkMs: number): string[] {
+    const lines: string[] = [];
+    const safeWall = Math.max(0.5, wallFrameMs);
+    const gpuMs = this.timerAvailable ? this.gpuExecutionMs : this.curFrameMs[GPU_RENDER_SUBMIT_IDX];
+    const unaccountedMs = Math.max(0, safeWall - cpuWorkMs);
+
+    lines.push(
+      `Spike Frame: Wall ${safeWall.toFixed(1)}ms | Main-Thread CPU ${cpuWorkMs.toFixed(1)}ms | GPU ${
+        this.timerAvailable ? `${gpuMs.toFixed(1)}ms (HW Timer)` : `${gpuMs.toFixed(1)}ms (Submit Est.)`
+      } | Non-JS/GPU-Wait ${unaccountedMs.toFixed(1)}ms`
+    );
+
+    const phases: Array<{ label: string; ms: number; isDistrict: boolean }> = [];
+    for (let i = 0; i < PHASE_COUNT; i++) {
+      const ms = this.curFrameMs[i];
+      if (ms >= 0.05) {
+        phases.push({
+          label: PROFILER_PHASE_LABELS[PROFILER_PHASES[i]],
+          ms,
+          isDistrict: i === DISTRICT_IDX,
+        });
+      }
+    }
+    phases.sort((a, b) => b.ms - a.ms);
+
+    if (phases.length === 0) {
+      lines.push('  (No active CPU phases > 0.05ms recorded on this frame — stall occurred outside JS loop)');
+    } else {
+      for (const p of phases) {
+        const pct = (p.ms / safeWall) * 100;
+        lines.push(`  - ${p.label.padEnd(28, ' ')} ${`${p.ms.toFixed(2)}ms`.padStart(7, ' ')} (${pct.toFixed(1)}% of wall)`);
+        if (p.isDistrict) {
+          const subs: Array<{ label: string; ms: number; depth: number }> = [];
+          for (let si = 0; si < SUB_PHASE_COUNT; si++) {
+            const sms = subPhaseFrameMs[si];
+            if (sms >= 0.05) {
+              subs.push({
+                label: PROFILER_SUB_PHASE_DEFS[si].label,
+                ms: sms,
+                depth: PROFILER_SUB_PHASE_DEFS[si].depth,
+              });
+            }
+          }
+          subs.sort((a, b) => b.ms - a.ms);
+          for (const sp of subs.slice(0, 10)) {
+            const indent = sp.depth >= 3 ? '      · ' : '    - ';
+            lines.push(`  ${indent}${sp.label.padEnd(26, ' ')} ${`${sp.ms.toFixed(2)}ms`.padStart(7, ' ')}`);
+          }
+        }
+      }
+    }
+
+    const firedCounters: string[] = [];
+    for (let ci = 0; ci < COUNTER_COUNT; ci++) {
+      const cVal = counterFrame[ci];
+      if (cVal > 0) {
+        firedCounters.push(`${PROFILER_COUNTER_DEFS[ci].label}: ${Math.round(cVal)}`);
+      }
+    }
+    if (firedCounters.length > 0) {
+      lines.push(`Spike-Frame Rebuilds Fired: ${firedCounters.join(' | ')}`);
+    }
+
+    const activeGauges: string[] = [];
+    for (let gi = 0; gi < GAUGE_COUNT; gi++) {
+      const gVal = gaugeValues[gi];
+      if (gVal > 0) {
+        activeGauges.push(`${PROFILER_GAUGE_DEFS[gi].label}: ${Math.round(gVal)}`);
+      }
+    }
+    if (activeGauges.length > 0) {
+      lines.push(`Active Scene Gauges: ${activeGauges.join(' | ')}`);
+    }
+
+    return lines;
+  }
+
+  /**
    * Analysis report lines without the standalone banner and closing rule, for embedding inside the
    * unified performance log (which supplies its own header and footer).
    */

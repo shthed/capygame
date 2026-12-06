@@ -181,6 +181,10 @@ export interface PerformanceLogEntry {
   cause: string;
   mitigation: string;
   repeatCount?: number;
+  /** Compact 1-line CPU/GPU culprit summary captured at the worst spike of this alert. */
+  hotspotSummary?: string;
+  /** Full multi-section CPU/GPU diagnostic report captured when this alert fired (or hit a worse spike). */
+  diagnosticReport?: string;
 }
 
 export interface PerformanceLogSnapshot {

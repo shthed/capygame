@@ -651,6 +651,24 @@ export class PlayStyleManager {
   public renderer: THREE.WebGLRenderer;
   public readonly isSoftwareGl: boolean;
   public readonly performanceLog = new PerformanceLogTracker();
+  private pendingAlertWorkMs: number = 0;
+  private pendingAlertStageStr: string = '';
+  private readonly boundBuildAlertDiagnostics = (
+    severity: 'warn' | 'critical',
+    fps: number,
+    effectiveMs: number,
+    cause: string,
+    mitigation: string
+  ): { hotspotSummary: string; diagnosticReport: string } =>
+    this.buildAlertDiagnosticSnapshot(
+      severity,
+      fps,
+      effectiveMs,
+      this.pendingAlertWorkMs,
+      this.pendingAlertStageStr,
+      cause,
+      mitigation
+    );
   public readonly profiler = new PerformanceProfiler();
 
   public currentMode: PlayStyle = 'sanctuary';
@@ -7981,11 +7999,152 @@ export class PlayStyleManager {
         const timeRange = e.lastElapsedLabel && e.lastElapsedLabel !== e.elapsedLabel ? `${e.elapsedLabel}-${e.lastElapsedLabel}` : e.elapsedLabel;
         lines.push(`[${idx + 1}]${rep} T+${timeRange} | ${fpsRange} FPS (Spike ${e.maxFrameMs ?? e.frameMs} ms) | ${e.severity.toUpperCase()} | ${e.stageLabel}`);
         lines.push(`    Cause: ${e.cause} -> ${e.mitigation}`);
+        if (e.hotspotSummary) {
+          lines.push(`    Culprit: ${e.hotspotSummary}`);
+        }
       });
     }
     lines.push('=== END OF REPORT ===');
 
     return lines.join('\n');
+  }
+
+  private buildAlertDiagnosticSnapshot(
+    severity: 'warn' | 'critical',
+    fps: number,
+    effectiveMs: number,
+    workMs: number,
+    stageLabel: string,
+    cause: string,
+    mitigation: string
+  ): { hotspotSummary: string; diagnosticReport: string } {
+    const nowMs = Date.now();
+    const perf = this.performanceLog.getSnapshot(nowMs);
+    const gpu = this.gpuEngine.getTelemetry();
+    const rInfo = (this.renderer as unknown as {
+      info?: {
+        render?: { calls?: number; triangles?: number; lines?: number; points?: number };
+        memory?: { geometries?: number; textures?: number };
+      };
+    })?.info;
+
+    const drawCalls = rInfo?.render?.calls ?? gpu.drawCalls;
+    const triangles = rInfo?.render?.triangles ?? gpu.triangles;
+    const profilerOn = this.profiler.isEnabled();
+    const hotspotSummary = profilerOn
+      ? this.profiler.getSpikeCulpritSummary(effectiveMs, workMs, drawCalls, triangles)
+      : `CPU Work ${workMs.toFixed(1)}ms / Wall ${effectiveMs.toFixed(1)}ms (${drawCalls} draws)`;
+
+    const effTarget = this.performanceLog.getEffectiveTargetFps();
+    const budgetMs = 1000 / Math.max(24, effTarget);
+    const gpuTimerMs =
+      profilerOn && this.profiler.isGpuTimerAvailable() ? this.profiler.getAvgGpuExecutionMs() : 0;
+    const avgGpuSubmitMs =
+      profilerOn && !this.profiler.isGpuTimerAvailable()
+        ? this.profiler.getAvgPhaseMs('gpu_render_submit')
+        : 0;
+    const bottleneck = classifyGovernorBottleneck(
+      budgetMs,
+      workMs,
+      gpuTimerMs,
+      profilerOn ? this.profiler.getAvgTotalCpuMs() : workMs,
+      effectiveMs,
+      avgGpuSubmitMs
+    );
+    const bottleneckLabel =
+      bottleneck === 'gpu'
+        ? 'GPU-BOUND'
+        : bottleneck === 'cpu_gpu_headroom'
+          ? 'CPU-BOUND (GPU headroom available)'
+          : 'MIXED / VSYNC / GC STALL';
+
+    const lines: string[] = [];
+    lines.push('=== CAPYGAME FRAME DROP ALERT DIAGNOSTIC ===');
+    lines.push(
+      `Severity: ${severity.toUpperCase()} | Stage: ${stageLabel} | Spike: ${effectiveMs.toFixed(1)}ms (${fps} FPS vs ${effTarget} FPS target / ${budgetMs.toFixed(1)}ms budget)`
+    );
+    lines.push(`Primary Culprit: ${hotspotSummary}`);
+    lines.push(`Bottleneck Classification: ${bottleneckLabel}`);
+    lines.push(`Trigger: ${cause} -> ${mitigation}`);
+    lines.push(
+      `Active Auto-Opt: ${perf.autoOptimizerEnabled ? `ON Tier ${perf.activeGovernorTier}` : 'OFF'} | Reductions: ${
+        perf.disabledFeatures.length > 0 ? perf.disabledFeatures.join(', ') : 'None (Full Quality)'
+      }`
+    );
+    lines.push('');
+    lines.push('--- SPIKE FRAME INSTANT CPU/GPU BREAKDOWN ---');
+    if (profilerOn) {
+      lines.push(...this.profiler.formatSpikeFrameBreakdownLines(effectiveMs, workMs));
+    } else {
+      lines.push(`Wall ${effectiveMs.toFixed(1)}ms | Main-Thread Work ${workMs.toFixed(1)}ms (Profiler OFF)`);
+    }
+    lines.push('');
+    lines.push('--- ROLLING CPU/GPU PROFILER ANALYSIS (LAST 60 FRAMES) ---');
+    if (profilerOn) {
+      lines.push(...this.profiler.formatAnalysisSectionLines());
+    } else {
+      lines.push('Profiler is off: enable Performance Analysis in Settings for per-module timings.');
+    }
+    lines.push('');
+    lines.push('--- SCENE & CAPYTORIO CONTEXT ---');
+    lines.push(
+      `Mode: ${this.currentMode} | Cosmic Stage: ${this.cosmicStage} | Seamless Zoom: ${this.seamlessZoomActive ? 'ON' : 'OFF'} | Scale: ${this.currentLogScaleMeters.toFixed(2)} log-m`
+    );
+    if (this.currentMode === 'capytorio' && this.capytorioEngine) {
+      const altMeters = Math.round(
+        this.getCapytorioCameraMode() === 'oblique' ? 26 * this.capytorioObliqueZoomDist : 26
+      );
+      const dogCount = this.capytorioEngine.sausageDogSystem?.getActiveDogs().length ?? 0;
+      const lodTel = this.capytorioRenderer?.fillLodTelemetry({
+        smoothedFps: fps,
+        effectiveTargetFps: 60,
+        detectedRefreshHz: 60,
+        qualityTier: 0,
+        tierLabel: 'Full Detail',
+        viewDistanceScale: 1,
+        dynamicFpsScaling: this.settings.capytorioLod?.dynamicFpsScaling !== false,
+      });
+      lines.push(
+        `Capytorio: Surface ${this.capytorioEngine.surfaceId} | Camera ${this.getCapytorioCameraMode()} (~${altMeters}m alt) | Machines ${this.capytorioEngine.machines.size} | Spilled Items ${this.capytorioEngine.spilledItems.length} | Active Dogs ${dogCount}`
+      );
+      if (lodTel) {
+        lines.push(
+          `Capytorio LOD: Preset ${this.settings.capytorioLod?.preset ?? 'auto'} | Tier ${lodTel.qualityTier} (${lodTel.tierLabel}, ${Math.round(lodTel.viewDistanceScale * 100)}%) | Target ${lodTel.effectiveTargetFps} FPS (Display ~${lodTel.detectedRefreshHz} Hz)`
+        );
+      }
+      if (perf.simUpsActive) {
+        lines.push(
+          `Sim UPS: Live ${perf.liveUps ?? 60} / Avg ${perf.avgUps ?? 60} (Tick ${(perf.avgSimTickMs ?? 0).toFixed(2)}ms) | Sleeping ${perf.sleepingMachinesPct ?? 0}% | Belt Lines ${perf.activeBeltLines ?? 0} | BG Planets ${perf.backgroundPlanetsOffThread ?? 0}`
+        );
+      }
+    }
+    lines.push('');
+    lines.push('--- GPU PIPELINE, DRAW CALLS & MEMORY ---');
+    lines.push(`Backend: ${gpu.backendLabel} | Renderer: ${gpu.gpuRenderer} | Software GL: ${gpu.isSoftwareGl}`);
+    lines.push(
+      `Preset: ${gpu.qualityPreset} | AA: ${gpu.antiAliasing} (MSAA ${gpu.msaaSamples}) | Scale: ${gpu.resolutionScale}x (DPR ${gpu.effectivePixelRatio}) | Aniso: ${gpu.activeAnisotropy}/${gpu.maxHardwareAnisotropy}`
+    );
+    lines.push(
+      `Shadows: ${gpu.shadowCasterMode.toUpperCase()} (${gpu.shadowMapSize}px, ${gpu.shadowQuality}) | PostFX: ${gpu.postProcessingActive ? 'ON' : 'OFF'} | SSAO: ${gpu.ssaoEnabled ? 'ON' : 'OFF'} | Bloom: ${gpu.bloomEnabled ? 'ON' : 'OFF'}`
+    );
+    lines.push(
+      `Draw Calls: ${drawCalls} | Triangles: ${triangles.toLocaleString()} | Lines: ${rInfo?.render?.lines ?? 0} | Points: ${rInfo?.render?.points ?? 0}`
+    );
+    lines.push(
+      `VRAM Est: ~${gpu.estimatedTotalVramMB} MB (Geo ${rInfo?.memory?.geometries ?? gpu.geometriesInVram} / Tex ${rInfo?.memory?.textures ?? gpu.texturesInVram} / FBO ~${gpu.estimatedRenderTargetVramMB} MB) | Shaders: ${gpu.shaderPrograms}`
+    );
+    lines.push(
+      `JS Heap: ${gpu.jsHeapUsedMB !== null ? `${gpu.jsHeapUsedMB} MB / ${gpu.jsHeapTotalMB ?? '?'} MB` : 'Not exposed'}`
+    );
+    lines.push('');
+    lines.push('--- SYSTEM SUMMARY ---');
+    lines.push(...this.buildSystemSummaryLines());
+    lines.push('=== END OF ALERT DIAGNOSTIC ===');
+
+    return {
+      hotspotSummary,
+      diagnosticReport: lines.join('\n'),
+    };
   }
 
   public setLock60Fps(enabled: boolean): void {
@@ -8014,12 +8173,16 @@ export class PlayStyleManager {
           UNIVERSE_SCALE_BANDS[findNearestScaleBandIndex(this.currentLogScaleMeters)].id
         ).title
       : this.currentMode;
+    this.pendingAlertWorkMs = Math.min(frameMs, 4.0);
+    this.pendingAlertStageStr = stageStr;
     this.performanceLog.recordSyntheticLagSpike(
       frameMs,
       stageStr,
       this.performanceLog.lock60FpsEnabled
         ? 'Stepped LOD & PostFX load down to restore 60 FPS'
-        : 'Logged frame drop alert'
+        : 'Logged frame drop alert',
+      Date.now(),
+      this.boundBuildAlertDiagnostics
     );
   }
 
@@ -11574,13 +11737,16 @@ export class PlayStyleManager {
     } else {
       this.performanceLog.setSimulationUpsTelemetry(false, 60, 60, 60, 0, false, 0, 0, 0);
     }
+    this.pendingAlertWorkMs = workMs;
+    this.pendingAlertStageStr = stageStr;
     const res = this.performanceLog.recordFrame(
       workMs,
       intervalMs,
       this.isSoftwareGl,
       stageStr,
       nowMs,
-      mitigation
+      mitigation,
+      this.boundBuildAlertDiagnostics
     );
 
     if (this.settings.lock60FpsGovernor !== false) {

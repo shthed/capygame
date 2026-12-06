@@ -3,6 +3,7 @@ import { Activity, Check, Copy, X } from 'lucide-react';
 import type { GpuEngineTelemetry, PerformanceLogSnapshot } from '../types';
 
 export interface CapyDebugReportModalProps {
+  reportTitle?: string;
   debugReportText: string;
   selectedSnippet: string;
   isReportCopied: boolean;
@@ -14,6 +15,7 @@ export interface CapyDebugReportModalProps {
 }
 
 export const CapyDebugReportModal: React.FC<CapyDebugReportModalProps> = ({
+  reportTitle,
   debugReportText,
   selectedSnippet,
   isReportCopied,
@@ -34,7 +36,7 @@ export const CapyDebugReportModal: React.FC<CapyDebugReportModalProps> = ({
           <div className="flex items-center gap-2 min-w-0">
             <Activity className="w-4 h-4 text-emerald-400 shrink-0" />
             <h3 className="text-xs sm:text-sm font-mono font-bold text-zinc-100 truncate">
-              FRAME DROP DEBUG LOG & TELEMETRY
+              {reportTitle || 'FRAME DROP DEBUG LOG & TELEMETRY'}
             </h3>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
