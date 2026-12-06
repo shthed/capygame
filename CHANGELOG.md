@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.74.0] - 2026-12-05
+## [1.74.0] - 2026-12-05 ([#96](https://github.com/shthed/capygame/pull/96))
 
 - Added full per-alert CPU/GPU diagnostic report capture for every frame-drop performance alert (zero allocation on healthy frames; automatically upgrades grouped alerts when a worse spike occurs), recording the exact spike-frame CPU phase & nested Capytorio sub-phase breakdown, rebuild counters fired on that frame, bottleneck classification, primary CPU/GPU culprit summary, rolling 60-frame profiler analysis, scene/Capytorio context, and GPU draw/VRAM snapshot. *(Est. ~1d by hand / ~15m AI)*
 - Made every performance alert row in the Performance & FPS Governor popover tappable to open its full diagnostic report in the scrollable debug viewer (with text selection and one-tap Copy), displayed the primary CPU/GPU culprit directly on each alert card, and updated the per-row copy button to copy the alert's full diagnostic report. *(Est. ~4h by hand / ~10m AI)*
