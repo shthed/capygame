@@ -236,6 +236,14 @@ import {
   type CapytorioTerrainType,
   type CapytorioTreeSample,
 } from './capytorio/CapytorioTerrainGen';
+import {
+  refreshCapytorioMapPin,
+  searchCapytorioMap,
+  type CapytorioMapSearchHighlight,
+  type CapytorioMapSearchOptions,
+  type CapytorioMapSearchPin,
+  type CapytorioMapSearchResponse,
+} from './capytorio/CapytorioMapSearch';
 import type { CapytorioLiquidKind } from './OrbitalFlightPhysics';
 
 const EMPTY_BITER_SPAWNERS_INT16 = new Int16Array(0);
@@ -504,6 +512,8 @@ export interface CapytorioSpilledItem {
   isProtectedRecovery?: boolean;
   /** Brief grace period so freshly dropped oranges visibly bounce before walk-over pickup. */
   pickupGraceSec?: number;
+  /** Source belt ID when spilled off a dead-end belt lip so it won't immediately re-snap onto the same belt. */
+  originBeltId?: number;
 }
 
 export interface CapytorioFactoryExtensions {
@@ -630,6 +640,7 @@ export interface CapytorioMachine {
   turretAimYaw?: number;
   turretCooldownSec?: number;
   turretFiringTimer?: number;
+  turretAudioCooldownSec?: number;
   turretTargetDogId?: number | null;
   turretShooCount?: number;
   turretMagShotsLeft?: number;
@@ -983,7 +994,25 @@ export interface CapytorioTileInspection {
   actionHint: string;
 }
 
-export type CapytorioClipboardToolState = 'off' | 'select_copy' | 'select_cut' | 'paste';
+export type CapytorioClipboardToolState =
+  | 'off'
+  | 'select_copy'
+  | 'select_cut'
+  | 'select_deconstruct'
+  | 'paste';
+
+export interface CapytorioDeconstructFilters {
+  buildings: boolean;
+  trees: boolean;
+  groundItems: boolean;
+}
+
+export interface CapytorioDeconstructResult {
+  demolishedBuildings: number;
+  choppedTrees: number;
+  collectedGroundItems: number;
+  totalCount: number;
+}
 export type CapytorioSelectionShape = 'box' | 'lasso';
 
 export interface CapytorioBlueprintEntry {
@@ -1180,6 +1209,7 @@ export interface CapytorioUiSnapshot {
     libraryCount: number;
     hasRememberedSelection: boolean;
     pasteAnchor: { gx: number; gz: number } | null;
+    deconstructFilters: CapytorioDeconstructFilters;
   };
   history: {
     canUndo: boolean;
@@ -1611,6 +1641,13 @@ export class CapytorioFactoryEngine {
   public activeBlueprintId: string | null = null;
   private nextBlueprintUid = 1;
   public readonly previewSelectedKeys = new Set<string>();
+  public readonly previewSelectedExtraTiles = new Set<string>();
+  public mapSearchHighlights: CapytorioMapSearchHighlight[] = [];
+  public deconstructFilters: CapytorioDeconstructFilters = {
+    buildings: true,
+    trees: false,
+    groundItems: false,
+  };
   private undoCutSnapshot: CapytorioMachineUndoSnapshot[] = [];
 
   // Full building action Undo / Redo history stack
@@ -1662,6 +1699,13 @@ export class CapytorioFactoryEngine {
   public railGhostLockedTarget: { gx: number; gz: number } | null = null;
   public embarkedTrainId: number | null = null;
   public showRailSignalBlocks = false;
+  private readonly turretTargetCountsScratch = new Map<number, number>();
+  public getAssignedTurretTargetCount(dogId: number): number {
+    return this.turretTargetCountsScratch.get(dogId) ?? 0;
+  }
+  public recordAssignedTurretTarget(dogId: number): void {
+    this.turretTargetCountsScratch.set(dogId, (this.turretTargetCountsScratch.get(dogId) ?? 0) + 1);
+  }
   private heroLx = 0;
   private heroLy = 0;
   private heroLz = 0;
@@ -4493,6 +4537,45 @@ export class CapytorioFactoryEngine {
       resource: base.resource,
       richness: remaining,
     };
+  }
+
+  public getDemoOreOverridesSnapshot(): Array<{
+    gx: number;
+    gz: number;
+    resource: CapytorioItemId;
+    initialAmount: number;
+  }> {
+    if (this.demoOreOverrides.size === 0) return [];
+    const out: Array<{
+      gx: number;
+      gz: number;
+      resource: CapytorioItemId;
+      initialAmount: number;
+    }> = [];
+    for (const [k, v] of this.demoOreOverrides) {
+      const comma = k.indexOf(',');
+      if (comma <= 0) continue;
+      const gx = Number(k.slice(0, comma));
+      const gz = Number(k.slice(comma + 1));
+      if (!Number.isFinite(gx) || !Number.isFinite(gz)) continue;
+      out.push({ gx, gz, resource: v.resource, initialAmount: v.initialAmount });
+    }
+    return out;
+  }
+
+  public searchMap(
+    query: string,
+    options?: CapytorioMapSearchOptions
+  ): CapytorioMapSearchResponse {
+    return searchCapytorioMap(this, query, options);
+  }
+
+  public refreshMapPin(pin: CapytorioMapSearchPin): CapytorioMapSearchPin {
+    return refreshCapytorioMapPin(this, pin);
+  }
+
+  public setMapSearchHighlights(highlights: ReadonlyArray<CapytorioMapSearchHighlight>): void {
+    this.mapSearchHighlights = highlights.slice(0, 64).map((h) => ({ ...h }));
   }
 
   private depleteOreAt(gx: number, gz: number, amount: number): CapytorioItemId | null {
@@ -9436,6 +9519,24 @@ export class CapytorioFactoryEngine {
       this.clipboardToolState = state;
     }
     this.previewSelectedKeys.clear();
+    this.previewSelectedExtraTiles.clear();
+  }
+
+  public setDeconstructFilters(
+    patch: Partial<CapytorioDeconstructFilters>
+  ): CapytorioDeconstructFilters {
+    if (typeof patch.buildings === 'boolean') {
+      this.deconstructFilters.buildings = patch.buildings;
+    }
+    if (typeof patch.trees === 'boolean') {
+      this.deconstructFilters.trees = patch.trees;
+    }
+    if (typeof patch.groundItems === 'boolean') {
+      this.deconstructFilters.groundItems = patch.groundItems;
+    }
+    this.previewSelectedKeys.clear();
+    this.previewSelectedExtraTiles.clear();
+    return { ...this.deconstructFilters };
   }
 
   public clearClipboard(): void {
@@ -9446,6 +9547,7 @@ export class CapytorioFactoryEngine {
       this.clipboard = null;
     }
     this.previewSelectedKeys.clear();
+    this.previewSelectedExtraTiles.clear();
     this.undoCutSnapshot.length = 0;
   }
 
@@ -9664,22 +9766,317 @@ export class CapytorioFactoryEngine {
     return selectMachinesInPolygonInHost(this.blueprintHost, points);
   }
 
+  private isPointInGridPolygon(
+    px: number,
+    pz: number,
+    points: ReadonlyArray<{ gx: number; gz: number }>
+  ): boolean {
+    if (points.length < 3) return false;
+    let inside = false;
+    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+      const xi = points[i].gx;
+      const zi = points[i].gz;
+      const xj = points[j].gx;
+      const zj = points[j].gz;
+      const intersect =
+        zi > pz !== zj > pz && px < ((xj - xi) * (pz - zi)) / (zj - zi + 1e-9) + xi;
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  }
+
   public previewSelectionBox(gxA: number, gzA: number, gxB: number, gzB: number): number {
     this.previewSelectedKeys.clear();
-    const list = this.selectMachinesInBox(gxA, gzA, gxB, gzB);
-    for (let i = 0; i < list.length; i++) {
-      this.previewSelectedKeys.add(tileKey(list[i].gx, list[i].gz));
+    this.previewSelectedExtraTiles.clear();
+    const isDeconstruct = this.clipboardToolState === 'select_deconstruct';
+    if (!isDeconstruct || this.deconstructFilters.buildings) {
+      const list = this.selectMachinesInBox(gxA, gzA, gxB, gzB);
+      for (let i = 0; i < list.length; i++) {
+        this.previewSelectedKeys.add(tileKey(list[i].gx, list[i].gz));
+      }
     }
-    return list.length;
+    let extraCount = 0;
+    if (isDeconstruct) {
+      const minGx = Math.min(Math.floor(gxA), Math.floor(gxB));
+      const maxGx = Math.max(Math.floor(gxA), Math.floor(gxB));
+      const minGz = Math.min(Math.floor(gzA), Math.floor(gzB));
+      const maxGz = Math.max(Math.floor(gzA), Math.floor(gzB));
+      if (this.deconstructFilters.trees) {
+        const spanX = maxGx - minGx;
+        const spanZ = maxGz - minGz;
+        if (spanX <= 160 && spanZ <= 160) {
+          for (let gz = minGz; gz <= maxGz; gz++) {
+            for (let gx = minGx; gx <= maxGx; gx++) {
+              if (this.hasTreeAt(gx, gz)) {
+                this.previewSelectedExtraTiles.add(tileKey(gx, gz));
+                extraCount++;
+              }
+            }
+          }
+        }
+      }
+      if (this.deconstructFilters.groundItems && this.spilledItems.length > 0) {
+        const minLx = (minGx - 0.5) * CAPYTORIO_TILE_SIZE;
+        const maxLx = (maxGx + 0.5) * CAPYTORIO_TILE_SIZE;
+        const minLz = (minGz - 0.5) * CAPYTORIO_TILE_SIZE;
+        const maxLz = (maxGz + 0.5) * CAPYTORIO_TILE_SIZE;
+        for (let i = 0; i < this.spilledItems.length; i++) {
+          const sp = this.spilledItems[i];
+          if (sp.lx >= minLx && sp.lx <= maxLx && sp.lz >= minLz && sp.lz <= maxLz) {
+            this.previewSelectedExtraTiles.add(
+              tileKey(Math.round(sp.lx / CAPYTORIO_TILE_SIZE), Math.round(sp.lz / CAPYTORIO_TILE_SIZE))
+            );
+            extraCount++;
+          }
+        }
+      }
+    }
+    return this.previewSelectedKeys.size + extraCount;
   }
 
   public previewSelectionPolygon(points: ReadonlyArray<{ gx: number; gz: number }>): number {
     this.previewSelectedKeys.clear();
-    const list = this.selectMachinesInPolygon(points);
-    for (let i = 0; i < list.length; i++) {
-      this.previewSelectedKeys.add(tileKey(list[i].gx, list[i].gz));
+    this.previewSelectedExtraTiles.clear();
+    const isDeconstruct = this.clipboardToolState === 'select_deconstruct';
+    if (!isDeconstruct || this.deconstructFilters.buildings) {
+      const list = this.selectMachinesInPolygon(points);
+      for (let i = 0; i < list.length; i++) {
+        this.previewSelectedKeys.add(tileKey(list[i].gx, list[i].gz));
+      }
     }
-    return list.length;
+    let extraCount = 0;
+    if (isDeconstruct && points.length >= 3) {
+      let minGx = Infinity;
+      let maxGx = -Infinity;
+      let minGz = Infinity;
+      let maxGz = -Infinity;
+      for (let i = 0; i < points.length; i++) {
+        const pt = points[i];
+        if (pt.gx < minGx) minGx = pt.gx;
+        if (pt.gx > maxGx) maxGx = pt.gx;
+        if (pt.gz < minGz) minGz = pt.gz;
+        if (pt.gz > maxGz) maxGz = pt.gz;
+      }
+      const bMinGx = Math.floor(minGx);
+      const bMaxGx = Math.ceil(maxGx);
+      const bMinGz = Math.floor(minGz);
+      const bMaxGz = Math.ceil(maxGz);
+      if (this.deconstructFilters.trees && bMaxGx - bMinGx <= 160 && bMaxGz - bMinGz <= 160) {
+        for (let gz = bMinGz; gz <= bMaxGz; gz++) {
+          for (let gx = bMinGx; gx <= bMaxGx; gx++) {
+            if (this.hasTreeAt(gx, gz) && this.isPointInGridPolygon(gx, gz, points)) {
+              this.previewSelectedExtraTiles.add(tileKey(gx, gz));
+              extraCount++;
+            }
+          }
+        }
+      }
+      if (this.deconstructFilters.groundItems && this.spilledItems.length > 0) {
+        for (let i = 0; i < this.spilledItems.length; i++) {
+          const sp = this.spilledItems[i];
+          const spGx = sp.lx / CAPYTORIO_TILE_SIZE;
+          const spGz = sp.lz / CAPYTORIO_TILE_SIZE;
+          if (
+            spGx >= bMinGx - 0.5 &&
+            spGx <= bMaxGx + 0.5 &&
+            spGz >= bMinGz - 0.5 &&
+            spGz <= bMaxGz + 0.5 &&
+            this.isPointInGridPolygon(spGx, spGz, points)
+          ) {
+            this.previewSelectedExtraTiles.add(
+              tileKey(Math.round(spGx), Math.round(spGz))
+            );
+            extraCount++;
+          }
+        }
+      }
+    }
+    return this.previewSelectedKeys.size + extraCount;
+  }
+
+  /**
+   * Mass-deconstructs selected buildings (100% refunded, undo-batched), chops standing trees,
+   * and/or collects fallen ground items (never touching items on belts) within the given box.
+   */
+  public deconstructInBox(
+    gxA: number,
+    gzA: number,
+    gxB: number,
+    gzB: number,
+    filtersOverride?: Partial<CapytorioDeconstructFilters>
+  ): CapytorioDeconstructResult {
+    this.previewSelectedKeys.clear();
+    this.previewSelectedExtraTiles.clear();
+    const f: CapytorioDeconstructFilters = {
+      buildings: filtersOverride?.buildings ?? this.deconstructFilters.buildings,
+      trees: filtersOverride?.trees ?? this.deconstructFilters.trees,
+      groundItems: filtersOverride?.groundItems ?? this.deconstructFilters.groundItems,
+    };
+
+    const minGx = Math.min(Math.floor(gxA), Math.floor(gxB));
+    const maxGx = Math.max(Math.floor(gxA), Math.floor(gxB));
+    const minGz = Math.min(Math.floor(gzA), Math.floor(gzB));
+    const maxGz = Math.max(Math.floor(gzA), Math.floor(gzB));
+
+    let demolishedBuildings = 0;
+    let choppedTrees = 0;
+    let collectedGroundItems = 0;
+
+    if (f.buildings) {
+      const machines = this.selectMachinesInBox(minGx, minGz, maxGx, maxGz);
+      if (machines.length > 0) {
+        this.beginHistoryBatch(`Deconstruct ${machines.length} building${machines.length === 1 ? '' : 's'}`);
+        for (let i = 0; i < machines.length; i++) {
+          if (this.demolishAt(machines[i].gx, machines[i].gz)) {
+            demolishedBuildings++;
+          }
+        }
+        this.commitHistoryBatch();
+      }
+    }
+
+    // Collect fallen ground items BEFORE chopping trees (or collect existing ground items in the box;
+    // strictly only `spilledItems`, never `beltItems` carried on belts).
+    if (f.groundItems && this.spilledItems.length > 0) {
+      const minLx = (minGx - 0.5) * CAPYTORIO_TILE_SIZE;
+      const maxLx = (maxGx + 0.5) * CAPYTORIO_TILE_SIZE;
+      const minLz = (minGz - 0.5) * CAPYTORIO_TILE_SIZE;
+      const maxLz = (maxGz + 0.5) * CAPYTORIO_TILE_SIZE;
+      for (let i = this.spilledItems.length - 1; i >= 0; i--) {
+        const sp = this.spilledItems[i];
+        if (sp.lx >= minLx && sp.lx <= maxLx && sp.lz >= minLz && sp.lz <= maxLz) {
+          this.addPocketItem(sp.item, 1);
+          this.spilledItems.splice(i, 1);
+          collectedGroundItems++;
+        }
+      }
+      if (collectedGroundItems > 0) {
+        this.spilledSpatialGridDirty = true;
+        this.spilledSeparationDirty = true;
+      }
+    }
+
+    if (f.trees) {
+      const clampedMaxGx = Math.min(maxGx, minGx + 160);
+      const clampedMaxGz = Math.min(maxGz, minGz + 160);
+      for (let gz = minGz; gz <= clampedMaxGz; gz++) {
+        for (let gx = minGx; gx <= clampedMaxGx; gx++) {
+          if (this.hasTreeAt(gx, gz) && this.harvestTreeAt(gx, gz)) {
+            choppedTrees++;
+          }
+        }
+      }
+    }
+
+    return {
+      demolishedBuildings,
+      choppedTrees,
+      collectedGroundItems,
+      totalCount: demolishedBuildings + choppedTrees + collectedGroundItems,
+    };
+  }
+
+  /**
+   * Mass-deconstructs selected buildings, chops standing trees, and/or collects fallen ground items
+   * (excluding items on belts) inside a freeform lasso polygon.
+   */
+  public deconstructInPolygon(
+    points: ReadonlyArray<{ gx: number; gz: number }>,
+    filtersOverride?: Partial<CapytorioDeconstructFilters>
+  ): CapytorioDeconstructResult {
+    this.previewSelectedKeys.clear();
+    this.previewSelectedExtraTiles.clear();
+    if (points.length < 3) {
+      return { demolishedBuildings: 0, choppedTrees: 0, collectedGroundItems: 0, totalCount: 0 };
+    }
+    const f: CapytorioDeconstructFilters = {
+      buildings: filtersOverride?.buildings ?? this.deconstructFilters.buildings,
+      trees: filtersOverride?.trees ?? this.deconstructFilters.trees,
+      groundItems: filtersOverride?.groundItems ?? this.deconstructFilters.groundItems,
+    };
+
+    let minGx = Infinity;
+    let maxGx = -Infinity;
+    let minGz = Infinity;
+    let maxGz = -Infinity;
+    for (let i = 0; i < points.length; i++) {
+      const pt = points[i];
+      if (pt.gx < minGx) minGx = pt.gx;
+      if (pt.gx > maxGx) maxGx = pt.gx;
+      if (pt.gz < minGz) minGz = pt.gz;
+      if (pt.gz > maxGz) maxGz = pt.gz;
+    }
+    const bMinGx = Math.floor(minGx);
+    const bMaxGx = Math.min(Math.ceil(maxGx), bMinGx + 160);
+    const bMinGz = Math.floor(minGz);
+    const bMaxGz = Math.min(Math.ceil(maxGz), bMinGz + 160);
+
+    let demolishedBuildings = 0;
+    let choppedTrees = 0;
+    let collectedGroundItems = 0;
+
+    if (f.buildings) {
+      const machines = this.selectMachinesInPolygon(points);
+      if (machines.length > 0) {
+        this.beginHistoryBatch(`Deconstruct ${machines.length} building${machines.length === 1 ? '' : 's'}`);
+        for (let i = 0; i < machines.length; i++) {
+          if (this.demolishAt(machines[i].gx, machines[i].gz)) {
+            demolishedBuildings++;
+          }
+        }
+        this.commitHistoryBatch();
+      }
+    }
+
+    if (f.groundItems && this.spilledItems.length > 0) {
+      for (let i = this.spilledItems.length - 1; i >= 0; i--) {
+        const sp = this.spilledItems[i];
+        const spGx = sp.lx / CAPYTORIO_TILE_SIZE;
+        const spGz = sp.lz / CAPYTORIO_TILE_SIZE;
+        if (
+          spGx >= bMinGx - 0.5 &&
+          spGx <= bMaxGx + 0.5 &&
+          spGz >= bMinGz - 0.5 &&
+          spGz <= bMaxGz + 0.5 &&
+          this.isPointInGridPolygon(spGx, spGz, points)
+        ) {
+          this.addPocketItem(sp.item, 1);
+          this.spilledItems.splice(i, 1);
+          collectedGroundItems++;
+        }
+      }
+      if (collectedGroundItems > 0) {
+        this.spilledSpatialGridDirty = true;
+        this.spilledSeparationDirty = true;
+      }
+    }
+
+    if (f.trees) {
+      for (let gz = bMinGz; gz <= bMaxGz; gz++) {
+        for (let gx = bMinGx; gx <= bMaxGx; gx++) {
+          if (this.hasTreeAt(gx, gz) && this.isPointInGridPolygon(gx, gz, points)) {
+            if (this.harvestTreeAt(gx, gz)) {
+              choppedTrees++;
+            }
+          }
+        }
+      }
+    }
+
+    return {
+      demolishedBuildings,
+      choppedTrees,
+      collectedGroundItems,
+      totalCount: demolishedBuildings + choppedTrees + collectedGroundItems,
+    };
+  }
+
+  public deconstructAtTile(
+    gx: number,
+    gz: number,
+    filtersOverride?: Partial<CapytorioDeconstructFilters>
+  ): CapytorioDeconstructResult {
+    return this.deconstructInBox(gx, gz, gx, gz, filtersOverride);
   }
 
   public captureBlueprint(
@@ -11000,7 +11397,12 @@ export class CapytorioFactoryEngine {
       const ex = m.gx + dx * dist;
       const ez = m.gz + dz * dist;
       const exitM = this.getMachineAt(ex, ez);
-      if (exitM && exitM.type === 'tunnel' && exitM.dir === m.dir) {
+      if (
+        exitM &&
+        exitM.type === 'tunnel' &&
+        exitM.dir === m.dir &&
+        (exitM.variantItemId ?? 'underground_belt') === variantKey
+      ) {
         const tierMult = m.tierMult && m.tierMult > 0 ? m.tierMult : 1;
         outExit.entryId = m.id;
         outExit.entryGx = m.gx;
@@ -12619,6 +13021,8 @@ export class CapytorioFactoryEngine {
     if (this.spilledItems.length > 0) {
       this.rebuildSpilledSpatialGridIfDirty();
     }
+
+    this.turretTargetCountsScratch.clear();
 
     for (let i = 0; i < this.nonBeltActiveStepList.length; i++) {
       const m = this.nonBeltActiveStepList[i];
@@ -14556,20 +14960,129 @@ export class CapytorioFactoryEngine {
     if ((m.turretFiringTimer ?? 0) > 0) {
       m.turretFiringTimer = Math.max(0, (m.turretFiringTimer ?? 0) - clampedDt);
     }
+    if ((m.turretAudioCooldownSec ?? 0) > 0) {
+      m.turretAudioCooldownSec = Math.max(0, (m.turretAudioCooldownSec ?? 0) - clampedDt);
+    }
     if (!hasActiveDogs || !this.sausageDogSystem) {
       m.turretTargetDogId = null;
+      if (kind === 'laser_turret') {
+        m.turretFiringTimer = 0;
+        this.sausageDogSystem?.clearLaserBeamVfx?.(m.id);
+      }
       return;
     }
+
+    // Check whether this turret has ammo/power/oil available before claiming a target slot
+    // so an unpowered or empty turret never steals a target-spread slot from active weapons.
+    let canEngage = true;
+    if (kind === 'gun_turret') {
+      canEngage =
+        this.freeBuildMode ||
+        (m.inputBuffer.uranium_rounds_magazine ?? 0) > 0 ||
+        (m.inputBuffer.piercing_rounds_magazine ?? 0) > 0 ||
+        (m.inputBuffer.firearm_magazine ?? 0) > 0;
+    } else if (kind === 'laser_turret') {
+      canEngage = this.freeBuildMode || (m.powerSatisfaction01 ?? 0) > 0.25;
+    } else {
+      const seg = this.fluidNetwork.getMachineBoxSegment(m.id, 0);
+      canEngage =
+        this.freeBuildMode ||
+        Boolean(
+          seg &&
+            seg.amount >= 0.5 &&
+            (seg.fluidId === 'light_oil' || seg.fluidId === 'heavy_oil' || seg.fluidId === 'crude_oil')
+        );
+    }
+    if (!canEngage) {
+      m.turretTargetDogId = null;
+      if (kind === 'laser_turret') {
+        m.turretFiringTimer = 0;
+        this.sausageDogSystem.clearLaserBeamVfx?.(m.id);
+      }
+      return;
+    }
+
     const fp = this.getMachineFootprint(m);
     const turretLx = capytorioMachineCenterLocalX(m.gx, fp.width);
     const turretLz = capytorioMachineCenterLocalZ(m.gz, fp.height);
-    const target = this.sausageDogSystem.findBestTurretTarget(turretLx, turretLz, kind, m.dir);
+    const target = this.sausageDogSystem.findBestTurretTarget(
+      turretLx,
+      turretLz,
+      kind,
+      m.dir,
+      this.turretTargetCountsScratch,
+      m.turretTargetDogId
+    );
     if (!target) {
       m.turretTargetDogId = null;
+      if (kind === 'laser_turret') {
+        m.turretFiringTimer = 0;
+        this.sausageDogSystem.clearLaserBeamVfx?.(m.id);
+      }
       return;
     }
     m.turretTargetDogId = target.dogId;
     m.turretAimYaw = Math.atan2(-(target.lx - turretLx), -(target.lz - turretLz));
+    this.turretTargetCountsScratch.set(
+      target.dogId,
+      (this.turretTargetCountsScratch.get(target.dogId) ?? 0) + 1
+    );
+
+    if (kind === 'laser_turret') {
+      // Laser turrets maintain a continuous sustained beam, tracking the target live every tick
+      // and dealing rapid hits (10 Hz) until the dog drops all stolen items and retreats.
+      m.turretFiringTimer = 0.18;
+      if (this.sausageDogSystem.upsertLaserBeamVfx) {
+        this.sausageDogSystem.upsertLaserBeamVfx(
+          m.id,
+          turretLx,
+          1.65,
+          turretLz,
+          target.lx,
+          0.7,
+          target.lz,
+          0.16,
+          0xf43f5e,
+          1.0
+        );
+      } else {
+        this.sausageDogSystem.recordTurretVfx(
+          'laser',
+          turretLx,
+          1.65,
+          turretLz,
+          target.lx,
+          0.7,
+          target.lz,
+          0.16,
+          0xf43f5e,
+          1.0
+        );
+      }
+      if ((m.turretCooldownSec ?? 0) > 0) return;
+      m.turretCooldownSec = 0.1;
+      const dmgRes = this.sausageDogSystem.applyTurretDamage(
+        target.dogId,
+        10,
+        'laser',
+        this.dogStepCtx
+      );
+      if ((m.turretAudioCooldownSec ?? 0) <= 0) {
+        m.turretAudioCooldownSec = 0.32;
+        callbacks?.onTurretFire?.('laser', turretLx, turretLz);
+      }
+      if (dmgRes.enteredRetreat) {
+        m.turretShooCount = (m.turretShooCount ?? 0) + 1;
+        m.turretTargetDogId = null;
+        m.turretFiringTimer = 0;
+        this.sausageDogSystem.clearLaserBeamVfx?.(m.id);
+        const curAssigned = this.turretTargetCountsScratch.get(target.dogId) ?? 0;
+        if (curAssigned > 1) this.turretTargetCountsScratch.set(target.dogId, curAssigned - 1);
+        else this.turretTargetCountsScratch.delete(target.dogId);
+      }
+      return;
+    }
+
     if ((m.turretCooldownSec ?? 0) > 0) return;
 
     if (kind === 'gun_turret') {
@@ -14610,6 +15123,10 @@ export class CapytorioFactoryEngine {
       );
       if (dmgRes.enteredRetreat) {
         m.turretShooCount = (m.turretShooCount ?? 0) + 1;
+        m.turretTargetDogId = null;
+        const curAssigned = this.turretTargetCountsScratch.get(target.dogId) ?? 0;
+        if (curAssigned > 1) this.turretTargetCountsScratch.set(target.dogId, curAssigned - 1);
+        else this.turretTargetCountsScratch.delete(target.dogId);
       }
       this.sausageDogSystem.recordTurretVfx(
         'muzzle',
@@ -14624,32 +15141,6 @@ export class CapytorioFactoryEngine {
         1.0
       );
       callbacks?.onTurretFire?.('physical', turretLx, turretLz);
-    } else if (kind === 'laser_turret') {
-      if ((m.powerSatisfaction01 ?? 0) <= 0.25) return;
-      m.turretCooldownSec = 1 / 1.5;
-      m.turretFiringTimer = 0.7;
-      const dmgRes = this.sausageDogSystem.applyTurretDamage(
-        target.dogId,
-        20,
-        'laser',
-        this.dogStepCtx
-      );
-      if (dmgRes.enteredRetreat) {
-        m.turretShooCount = (m.turretShooCount ?? 0) + 1;
-      }
-      this.sausageDogSystem.recordTurretVfx(
-        'laser',
-        turretLx,
-        1.65,
-        turretLz,
-        target.lx,
-        0.7,
-        target.lz,
-        0.22,
-        0xf43f5e,
-        1.0
-      );
-      callbacks?.onTurretFire?.('laser', turretLx, turretLz);
     } else {
       const seg = this.fluidNetwork.getMachineBoxSegment(m.id, 0);
       let oilMult = 0;
@@ -14674,6 +15165,10 @@ export class CapytorioFactoryEngine {
       );
       if (dmgRes.enteredRetreat) {
         m.turretShooCount = (m.turretShooCount ?? 0) + 1;
+        m.turretTargetDogId = null;
+        const curAssigned = this.turretTargetCountsScratch.get(target.dogId) ?? 0;
+        if (curAssigned > 1) this.turretTargetCountsScratch.set(target.dogId, curAssigned - 1);
+        else this.turretTargetCountsScratch.delete(target.dogId);
       }
       this.sausageDogSystem.recordTurretVfx(
         'flame',
@@ -14761,6 +15256,7 @@ export class CapytorioFactoryEngine {
       squish: 0.35,
       settled: false,
       ageSec: 0,
+      originBeltId: belt.id,
     });
     this.spilledSeparationDirty = true;
     this.spilledSpatialGridDirty = true;
@@ -14856,6 +15352,56 @@ export class CapytorioFactoryEngine {
       Math.round(landLz / CAPYTORIO_TILE_SIZE)
     );
     return true;
+  }
+
+  /**
+   * Attempts to transfer a dropped/fallen ground item (such as fruit falling from a chopped tree
+   * or an item dropped/popped above a belt) onto a transport belt, splitter, or underground belt
+   * tile directly beneath it so the belt carries it just like an inserter-placed item.
+   */
+  private tryPickupSpilledItemOntoBelt(sp: CapytorioSpilledItem): boolean {
+    // Wait until airborne items descend to belt deck height
+    if (sp.y > CAPYTORIO_BELT_SURFACE_Y + 0.14) return false;
+    if (!sp.settled && sp.vy > 0.25) return false;
+
+    const gx = Math.round(sp.lx / CAPYTORIO_TILE_SIZE);
+    const gz = Math.round(sp.lz / CAPYTORIO_TILE_SIZE);
+    const belt = this.getMachineAt(gx, gz);
+    if (!belt) return false;
+    if (belt.type !== 'belt' && belt.type !== 'splitter' && belt.type !== 'tunnel') {
+      return false;
+    }
+    // Avoid immediately re-capturing an item that just spilled off the lip of this exact belt
+    if (sp.originBeltId !== undefined && sp.originBeltId === belt.id && sp.ageSec < 0.45) {
+      return false;
+    }
+
+    const fwdDx = DIR_DX[belt.dir];
+    const fwdDz = DIR_DZ[belt.dir];
+    const rightDx = -fwdDz;
+    const rightDz = fwdDx;
+    const tileCenterX = gx * CAPYTORIO_TILE_SIZE;
+    const tileCenterZ = gz * CAPYTORIO_TILE_SIZE;
+    const relX = sp.lx - tileCenterX;
+    const relZ = sp.lz - tileCenterZ;
+    const halfTile = CAPYTORIO_TILE_SIZE * 0.5;
+    if (Math.abs(relX) > halfTile || Math.abs(relZ) > halfTile) {
+      return false;
+    }
+
+    const lat = relX * rightDx + relZ * rightDz;
+    const primaryLane: 0 | 1 = lat >= 0 ? 1 : 0;
+    if (this.tryAcceptItemIntoTarget(belt, sp.item, belt.gx, belt.gz, primaryLane, undefined, true)) {
+      return true;
+    }
+    // If the item landed near the belt centerline and the primary lane is full, try the opposite lane
+    if (Math.abs(lat) <= 0.55) {
+      const altLane: 0 | 1 = primaryLane === 0 ? 1 : 0;
+      if (this.tryAcceptItemIntoTarget(belt, sp.item, belt.gx, belt.gz, altLane, undefined, true)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private stepSpilledItems(dt: number): void {
@@ -14960,6 +15506,25 @@ export class CapytorioFactoryEngine {
       }
     }
 
+    // Pick up any dropped/fallen ground items (including fruit from chopped trees) that land on belts
+    let anyPickedByBelt = false;
+    for (let i = this.spilledItems.length - 1; i >= 0; i--) {
+      if (this.tryPickupSpilledItemOntoBelt(this.spilledItems[i])) {
+        this.spilledItems.splice(i, 1);
+        anyPickedByBelt = true;
+      }
+    }
+    if (anyPickedByBelt) {
+      this.spilledSpatialGridDirty = true;
+      this.spilledSeparationDirty = true;
+    }
+
+    const remainingCount = this.spilledItems.length;
+    if (remainingCount === 0) {
+      this.spilledSeparationDirty = false;
+      return;
+    }
+
     // Skip pairwise collision loop once all spilled items are settled and separated
     if (unsettledCount === 0 && !this.spilledSeparationDirty) {
       return;
@@ -14971,7 +15536,7 @@ export class CapytorioFactoryEngine {
 
     // Gentle local pile separation via O(1) spatial-grid neighborhood queries
     let anySeparated = false;
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < remainingCount; i++) {
       const a = this.spilledItems[i];
       if (a.y > 0.12) continue;
       const hitCount = this.spilledSpatialGrid.queryRectInto(
@@ -16294,7 +16859,7 @@ export class CapytorioFactoryEngine {
         mode: this.clipboard?.mode ?? null,
         count: this.clipboard?.entries.length ?? 0,
         canUndoCut: this.undoCutSnapshot.length > 0,
-        previewCount: this.previewSelectedKeys.size,
+        previewCount: this.previewSelectedKeys.size + this.previewSelectedExtraTiles.size,
         activeBlueprintId: this.clipboard?.blueprintId ?? this.activeBlueprintId,
         activeBlueprintLabel: this.clipboard?.label ?? null,
         libraryCount: this.blueprintLibrary.length,
@@ -16302,6 +16867,7 @@ export class CapytorioFactoryEngine {
           (this.clipboard !== null && this.clipboard.entries.length > 0) ||
           this.blueprintLibrary.length > 0,
         pasteAnchor: this.pasteAnchor ? { gx: this.pasteAnchor.gx, gz: this.pasteAnchor.gz } : null,
+        deconstructFilters: { ...this.deconstructFilters },
       },
       history: {
         canUndo: this.undoStack.length > 0,

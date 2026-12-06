@@ -2050,6 +2050,9 @@ export class Capytorio3DRenderer {
   private bpTileMat: THREE.MeshBasicMaterial;
   private blueprintTileInstanced: THREE.InstancedMesh;
   private lastBlueprintTileCount = 0;
+  private mapSearchRingInstanced: THREE.InstancedMesh;
+  private mapSearchBeaconInstanced: THREE.InstancedMesh;
+  private lastMapSearchHighlightCount = 0;
 
   // Pooled 3D Alt-Mode sprite badges (zero per-frame allocations)
   private readonly altModeRoot = new THREE.Group();
@@ -3129,6 +3132,44 @@ export class Capytorio3DRenderer {
     this.blueprintTileInstanced.count = 0;
     this.blueprintTileInstanced.userData.ignoreCameraFade = true;
     this.root.add(this.blueprintTileInstanced);
+
+    // Pooled 3D Map Search Highlight Rings & Beacons (FFF-426 resource/building/recipe highlights)
+    const searchRingGeo = new THREE.RingGeometry(0.76, 1.0, 28);
+    searchRingGeo.rotateX(-Math.PI * 0.5);
+    const searchRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      depthTest: false,
+    });
+    this.sharedGeometries.push(searchRingGeo);
+    this.sharedMaterials.push(searchRingMat);
+    this.mapSearchRingInstanced = new THREE.InstancedMesh(searchRingGeo, searchRingMat, 64);
+    this.mapSearchRingInstanced.frustumCulled = false;
+    this.mapSearchRingInstanced.count = 0;
+    this.mapSearchRingInstanced.renderOrder = 24;
+    this.mapSearchRingInstanced.userData.ignoreCameraFade = true;
+    this.root.add(this.mapSearchRingInstanced);
+
+    const searchBeaconGeo = new THREE.CylinderGeometry(0.28, 0.52, 1.0, 10, 1, true);
+    searchBeaconGeo.translate(0, 0.5, 0);
+    const searchBeaconMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.sharedGeometries.push(searchBeaconGeo);
+    this.sharedMaterials.push(searchBeaconMat);
+    this.mapSearchBeaconInstanced = new THREE.InstancedMesh(searchBeaconGeo, searchBeaconMat, 64);
+    this.mapSearchBeaconInstanced.frustumCulled = false;
+    this.mapSearchBeaconInstanced.count = 0;
+    this.mapSearchBeaconInstanced.renderOrder = 23;
+    this.mapSearchBeaconInstanced.userData.ignoreCameraFade = true;
+    this.root.add(this.mapSearchBeaconInstanced);
 
     this.altModePlaceholderMat = new THREE.SpriteMaterial({
       transparent: true,
@@ -6642,7 +6683,9 @@ export class Capytorio3DRenderer {
     const showCursorAndRing = altitudeRadius <= 650;
     const isPasteMode = engine.clipboardToolState === 'paste' && engine.clipboard !== null && engine.clipboard.entries.length > 0;
     const isSelectMode =
-      engine.clipboardToolState === 'select_copy' || engine.clipboardToolState === 'select_cut';
+      engine.clipboardToolState === 'select_copy' ||
+      engine.clipboardToolState === 'select_cut' ||
+      engine.clipboardToolState === 'select_deconstruct';
     const hasRailPlannerPreview = engine.activeRailPlannerPreview !== null;
     const isRailHoverGhost = !isSelectMode && !isPasteMode && engine.selectedTool === 'rail';
 
@@ -6655,8 +6698,9 @@ export class Capytorio3DRenderer {
       this.ghostBodyMesh.scale.set(1, 1, 1);
       if (isSelectMode) {
         const isCut = engine.clipboardToolState === 'select_cut';
-        this.cursorFrameMat.color.setHex(isCut ? 0xf97316 : 0x38bdf8);
-        this.cursorFrameMat.emissive.setHex(isCut ? 0xc2410c : 0x0284c7);
+        const isDeconstruct = engine.clipboardToolState === 'select_deconstruct';
+        this.cursorFrameMat.color.setHex(isDeconstruct ? 0xef4444 : isCut ? 0xf97316 : 0x38bdf8);
+        this.cursorFrameMat.emissive.setHex(isDeconstruct ? 0xdc2626 : isCut ? 0xc2410c : 0x0284c7);
       } else if (engine.selectedTool === 'demolish') {
         this.cursorFrameMat.color.setHex(0xef4444);
         this.cursorFrameMat.emissive.setHex(0xdc2626);
@@ -6914,9 +6958,18 @@ export class Capytorio3DRenderer {
         this.applyGhostMaterialState(ghostGroup, valid);
         ghostGroup.visible = true;
       }
-    } else if (showCursorAndRing && isSelectMode && engine.previewSelectedKeys.size > 0) {
+    } else if (
+      showCursorAndRing &&
+      isSelectMode &&
+      (engine.previewSelectedKeys.size > 0 || engine.previewSelectedExtraTiles.size > 0)
+    ) {
       this.bpTileMat.opacity = 0.46;
-      const selColor = engine.clipboardToolState === 'select_cut' ? 0xf97316 : 0x38bdf8;
+      const selColor =
+        engine.clipboardToolState === 'select_deconstruct'
+          ? 0xef4444
+          : engine.clipboardToolState === 'select_cut'
+            ? 0xf97316
+            : 0x38bdf8;
       for (const key of engine.previewSelectedKeys) {
         if (bpTileCount >= MAX_BLUEPRINT_GHOST_TILES) break;
         const m = engine.machines.get(key);
@@ -6927,6 +6980,22 @@ export class Capytorio3DRenderer {
         _dummy.position.set(wx, 0.08, wz);
         _dummy.rotation.set(0, 0, 0);
         _dummy.scale.set(mfp.width, 1, mfp.height);
+        _dummy.updateMatrix();
+        this.blueprintTileInstanced.setMatrixAt(bpTileCount, _dummy.matrix);
+        _color.setHex(selColor);
+        this.blueprintTileInstanced.setColorAt(bpTileCount, _color);
+        bpTileCount++;
+      }
+      for (const key of engine.previewSelectedExtraTiles) {
+        if (bpTileCount >= MAX_BLUEPRINT_GHOST_TILES) break;
+        const comma = key.indexOf(',');
+        if (comma <= 0) continue;
+        const gx = Number(key.slice(0, comma));
+        const gz = Number(key.slice(comma + 1));
+        if (!Number.isFinite(gx) || !Number.isFinite(gz)) continue;
+        _dummy.position.set(capytorioGridToWorldX(gx), 0.09, capytorioGridToWorldZ(gz));
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(1, 1, 1);
         _dummy.updateMatrix();
         this.blueprintTileInstanced.setMatrixAt(bpTileCount, _dummy.matrix);
         _color.setHex(selColor);
@@ -6950,6 +7019,53 @@ export class Capytorio3DRenderer {
         this.blueprintTileInstanced.instanceColor.needsUpdate = true;
       }
       this.lastBlueprintTileCount = bpTileCount;
+    }
+
+    // 4b. Map Resource & Factory Search Highlights / Pinned Beacons (FFF-426)
+    const searchHighlights = engine.mapSearchHighlights;
+    const searchCount =
+      altitudeRadius <= 2800 && searchHighlights && searchHighlights.length > 0
+        ? Math.min(64, searchHighlights.length)
+        : 0;
+    if (searchCount > 0 || this.lastMapSearchHighlightCount > 0) {
+      const altScale = Math.max(1.0, Math.min(4.5, altitudeRadius / 110));
+      const pulse = 1.0 + 0.14 * Math.sin(timeSec * 5.2);
+      for (let i = 0; i < searchCount; i++) {
+        const h = searchHighlights[i];
+        const wx = capytorioGridToWorldX(h.gx);
+        const wz = capytorioGridToWorldZ(h.gz);
+        const ringRadiusM =
+          Math.max(2.2, Math.max(h.radiusTiles, 1.4) * CAPYTORIO_TILE_SIZE * 0.78) *
+          pulse *
+          Math.max(1.0, altScale * 0.65);
+        _dummy.position.set(wx, 0.35 + altScale * 0.25, wz);
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(ringRadiusM, 1, ringRadiusM);
+        _dummy.updateMatrix();
+        this.mapSearchRingInstanced.setMatrixAt(i, _dummy.matrix);
+        _color.setHex(h.colorHex || 0x38bdf8);
+        this.mapSearchRingInstanced.setColorAt(i, _color);
+
+        const beaconH = (h.pinned ? 14 : 9) * altScale;
+        const beaconW = (h.pinned ? 1.25 : 0.85) * Math.max(1.0, altScale * 0.7);
+        _dummy.position.set(wx, 0.2, wz);
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(beaconW, beaconH, beaconW);
+        _dummy.updateMatrix();
+        this.mapSearchBeaconInstanced.setMatrixAt(i, _dummy.matrix);
+        this.mapSearchBeaconInstanced.setColorAt(i, _color);
+      }
+      this.mapSearchRingInstanced.count = searchCount;
+      this.mapSearchBeaconInstanced.count = searchCount;
+      this.mapSearchRingInstanced.instanceMatrix.needsUpdate = true;
+      this.mapSearchBeaconInstanced.instanceMatrix.needsUpdate = true;
+      if (this.mapSearchRingInstanced.instanceColor) {
+        this.mapSearchRingInstanced.instanceColor.needsUpdate = true;
+      }
+      if (this.mapSearchBeaconInstanced.instanceColor) {
+        this.mapSearchBeaconInstanced.instanceColor.needsUpdate = true;
+      }
+      this.lastMapSearchHighlightCount = searchCount;
     }
 
     // 5. Universal Inspected Tile / Entity Selection Halo (scaled to multi-tile footprint)

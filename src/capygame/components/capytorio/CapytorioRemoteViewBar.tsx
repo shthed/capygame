@@ -21,6 +21,7 @@ export interface CapytorioRemoteViewBarProps {
   onSelectSurface: (surfaceId: CapytorioSurfaceId) => void;
   onExitRemoteView: () => void;
   onFlyUfoToPlanet?: (planetId: CapytorioPlanetId) => void;
+  onOpenMapSearch?: () => void;
 }
 
 export const CapytorioRemoteViewBar: React.FC<CapytorioRemoteViewBarProps> = ({
@@ -28,6 +29,7 @@ export const CapytorioRemoteViewBar: React.FC<CapytorioRemoteViewBarProps> = ({
   onSelectSurface,
   onExitRemoteView,
   onFlyUfoToPlanet,
+  onOpenMapSearch,
 }) => {
   const rv = snap.remoteView;
   const viewedId = rv?.viewedSurfaceId ?? snap.surfaceId ?? 'nauvis';
@@ -50,15 +52,28 @@ export const CapytorioRemoteViewBar: React.FC<CapytorioRemoteViewBarProps> = ({
             Viewing: <span className="font-semibold text-amber-300">{rv?.viewedSurfaceName ?? viewedId}</span>
           </div>
         </div>
-        <button
-          type="button"
-          data-testid="capytorio-remote-view-exit-btn"
-          onClick={onExitRemoteView}
-          className="shrink-0 rounded-sm border border-amber-500/60 bg-amber-500/20 px-2 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/30"
-          title="Return to your Capybara body (M or Esc)"
-        >
-          Return [M]
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          {onOpenMapSearch && (
+            <button
+              type="button"
+              data-testid="capytorio-remote-view-search-btn"
+              onClick={onOpenMapSearch}
+              className="shrink-0 rounded-sm border border-sky-400/60 bg-sky-500/20 px-1.5 py-1 text-[10px] font-bold text-sky-200 hover:bg-sky-500/30 cursor-pointer"
+              title="Search ore patches, oil, buildings, and recipes [Ctrl+F]"
+            >
+              Find
+            </button>
+          )}
+          <button
+            type="button"
+            data-testid="capytorio-remote-view-exit-btn"
+            onClick={onExitRemoteView}
+            className="shrink-0 rounded-sm border border-amber-500/60 bg-amber-500/20 px-2 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/30 cursor-pointer"
+            title="Return to your Capybara body (M or Esc)"
+          >
+            Return [M]
+          </button>
+        </div>
       </div>
 
       <div className="max-h-[60vh] space-y-2 overflow-y-auto p-2 text-[11px]">

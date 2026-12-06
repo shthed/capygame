@@ -315,20 +315,32 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
       const tLx = (turret.gx + 1.5) * CAPYTORIO_TILE_SIZE;
       const tLz = (turret.gz + 1.5) * CAPYTORIO_TILE_SIZE;
 
-      // Prefer nearest active surface Sausage Dog, Vulcanus Lava Mega-Sausage-Dog, or Gleba Marsh Hound
+      // Prefer least-targeted, nearest active threat (skip retreating/sleeping/underground dogs)
       let primaryId = -1;
       let primaryKind: 'nauvis' | 'lava' | 'marsh' = 'nauvis';
       let primaryLx = 0;
       let primaryLz = 0;
+      let bestAssigned = Infinity;
       let bestDistSq = rangeSq;
 
       if (hasNauvisDogs && nauvisDogs) {
         for (let d = 0; d < nauvisDogs.length; d++) {
           const dog = nauvisDogs[d];
+          if (
+            dog.state === 'retreating' ||
+            dog.state === 'sleeping' ||
+            dog.state === 'underground' ||
+            dog.state === 'entering_kennel'
+          ) {
+            continue;
+          }
           const dx = dog.lx - tLx;
           const dz = dog.lz - tLz;
           const dSq = dx * dx + dz * dz;
-          if (dSq <= bestDistSq) {
+          if (dSq > rangeSq) continue;
+          const assigned = engine.getAssignedTurretTargetCount(dog.id);
+          if (assigned < bestAssigned || (assigned === bestAssigned && dSq < bestDistSq)) {
+            bestAssigned = assigned;
             bestDistSq = dSq;
             primaryId = dog.id;
             primaryKind = 'nauvis';
@@ -340,10 +352,12 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
       if (hasLavaDogs && lavaDogs) {
         for (let d = 0; d < lavaDogs.length; d++) {
           const dog = lavaDogs[d];
+          if (dog.state === 'retreating') continue;
           const dx = dog.lx - tLx;
           const dz = dog.lz - tLz;
           const dSq = dx * dx + dz * dz;
-          if (dSq <= bestDistSq) {
+          if (dSq <= rangeSq && (0 < bestAssigned || (0 === bestAssigned && dSq < bestDistSq))) {
+            bestAssigned = 0;
             bestDistSq = dSq;
             primaryId = dog.id;
             primaryKind = 'lava';
@@ -355,10 +369,12 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
       if (hasMarshHounds && marshHounds) {
         for (let d = 0; d < marshHounds.length; d++) {
           const hound = marshHounds[d];
+          if (hound.state === 'retreating') continue;
           const dx = hound.lx - tLx;
           const dz = hound.lz - tLz;
           const dSq = dx * dx + dz * dz;
-          if (dSq <= bestDistSq) {
+          if (dSq <= rangeSq && (0 < bestAssigned || (0 === bestAssigned && dSq < bestDistSq))) {
+            bestAssigned = 0;
             bestDistSq = dSq;
             primaryId = hound.id;
             primaryKind = 'marsh';
@@ -370,6 +386,10 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
 
       if (primaryId < 0) continue;
 
+      if (primaryKind === 'nauvis') {
+        engine.recordAssignedTurretTarget(primaryId);
+      }
+
       this.setTeslaCooldownSec(turret.id, TESLA_TURRET_COOLDOWN_SEC);
       this.totalTeslaZaps += 1;
 
@@ -380,7 +400,15 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
       if (primaryKind === 'nauvis' && dogSys && nauvisDogs) {
         for (let d = 0; d < nauvisDogs.length && _chainIdsScratch.length < TESLA_TURRET_MAX_CHAINS - 1; d++) {
           const other = nauvisDogs[d];
-          if (other.id === primaryId) continue;
+          if (
+            other.id === primaryId ||
+            other.state === 'retreating' ||
+            other.state === 'sleeping' ||
+            other.state === 'underground' ||
+            other.state === 'entering_kennel'
+          ) {
+            continue;
+          }
           const dx = other.lx - primaryLx;
           const dz = other.lz - primaryLz;
           if (dx * dx + dz * dz <= chainRangeSq) {

@@ -41,6 +41,7 @@ import {
   resetWaterSwimState,
   resolveCircleCirclePush,
   resolveCircleRoundedAabbPush,
+  shouldHeroEnterUndergroundBelt,
   stepInserterHeroPickup,
   stepUndergroundBeltTransit,
 } from '../SurfaceCollisionMath';
@@ -221,6 +222,7 @@ export class CapytorioPlayController {
   private vehicleFireHeld: boolean = false;
   private boopHeld: boolean = false;
   private boopHoldTimerSec: number = 0;
+  private heroBeltIdleDragSec: number = 0;
   private readonly nearestStandingTreeScratch = { x: 0, z: 0, distSq: Infinity };
   // Milestone 3 Instant Remote View (M): separates physical Capybara surface from remotely viewed surface
   private physicalSurfaceId: CapytorioPlanetId = 'nauvis';
@@ -293,6 +295,69 @@ export class CapytorioPlayController {
     this.viewedSurfaceId = this.physicalSurfaceId;
     this.emitCapytorioSnapshot();
     return true;
+  }
+
+  /**
+   * Jumps the Remote View camera directly to grid tile `(gx, gz)` on the currently viewed surface
+   * (automatically opening Remote View if not already active so the physical Capybara stays put).
+   */
+  public focusMapTile(
+    gx: number,
+    gz: number,
+    options?: { openRemoteView?: boolean }
+  ): boolean {
+    if (!this.host.capytorioEngine || !Number.isFinite(gx) || !Number.isFinite(gz)) {
+      return false;
+    }
+    if (!this.remoteViewActive && options?.openRemoteView !== false) {
+      this.savedPhysicalHeroX = this.host.heroLocalPos.x;
+      this.savedPhysicalHeroZ = this.host.heroLocalPos.z;
+      this.remoteViewActive = true;
+      this.viewedSurfaceId = this.physicalSurfaceId;
+    }
+    this.remoteCamLocalX = gx * CAPYTORIO_TILE_SIZE;
+    this.remoteCamLocalZ = gz * CAPYTORIO_TILE_SIZE;
+    // Gently pull back camera distance if zoomed very tight so the whole resource patch / factory block is clear
+    if (typeof this.host.targetCameraDist === 'number' && this.host.targetCameraDist < 42) {
+      this.host.targetCameraDist = 48;
+    }
+    this.emitCapytorioSnapshot();
+    return true;
+  }
+
+  public searchMap(
+    query: string,
+    options?: {
+      category?: 'all' | 'resource' | 'building' | 'recipe';
+      scanRadiusTiles?: number;
+      maxResults?: number;
+    }
+  ) {
+    const engine = this.host.capytorioEngine;
+    if (!engine) return null;
+    const camLx = this.remoteViewActive ? this.remoteCamLocalX : this.host.heroLocalPos.x;
+    const camLz = this.remoteViewActive ? this.remoteCamLocalZ : this.host.heroLocalPos.z;
+    return engine.searchMap(query, {
+      category: options?.category ?? 'all',
+      centerGx: Math.round(camLx / CAPYTORIO_TILE_SIZE),
+      centerGz: Math.round(camLz / CAPYTORIO_TILE_SIZE),
+      scanRadiusTiles: options?.scanRadiusTiles ?? 192,
+      maxResults: options?.maxResults ?? 48,
+    });
+  }
+
+  public refreshMapPins(
+    pins: ReadonlyArray<import('./CapytorioMapSearch').CapytorioMapSearchPin>
+  ): import('./CapytorioMapSearch').CapytorioMapSearchPin[] {
+    const engine = this.host.capytorioEngine;
+    if (!engine || pins.length === 0) return [...pins];
+    return pins.map((pin) => engine.refreshMapPin(pin));
+  }
+
+  public setMapSearchHighlights(
+    highlights: ReadonlyArray<import('./CapytorioMapSearch').CapytorioMapSearchHighlight>
+  ): void {
+    this.host.capytorioEngine?.setMapSearchHighlights(highlights);
   }
 
   public openRemoteViewSurface(
@@ -1636,13 +1701,50 @@ export class CapytorioPlayController {
     return count;
   }
 
+  public setCapytorioDeconstructFilters(patch: {
+    buildings?: boolean;
+    trees?: boolean;
+    groundItems?: boolean;
+  }): void {
+    if (!this.host.capytorioEngine) return;
+    this.host.capytorioEngine.setDeconstructFilters(patch);
+    AudioService.playCapytorioUiClick('tool');
+    this.host.emitCapytorioSnapshot();
+  }
+
   public commitCapytorioSelectionBox(
     gxA: number,
     gzA: number,
     gxB: number,
     gzB: number
-  ): { count: number; mode: 'copy' | 'cut' } {
+  ): {
+    count: number;
+    mode: 'copy' | 'cut' | 'deconstruct';
+    demolishedBuildings?: number;
+    choppedTrees?: number;
+    collectedGroundItems?: number;
+  } {
     if (!this.host.capytorioEngine) return { count: 0, mode: 'copy' };
+    if (this.host.capytorioEngine.clipboardToolState === 'select_deconstruct') {
+      const res = this.host.capytorioEngine.deconstructInBox(gxA, gzA, gxB, gzB);
+      if (res.totalCount > 0) {
+        this.host.pauseCapytorioStarterTutorialByInput();
+        if (res.demolishedBuildings > 0) AudioService.playCapytorioDemolish();
+        else if (res.choppedTrees > 0) AudioService.playCapytorioMine('tree');
+        else AudioService.playCapytorioPickup();
+        this.host.markCapytorioDirty();
+        this.host.emitTelemetry();
+      } else {
+        this.host.emitCapytorioSnapshot();
+      }
+      return {
+        count: res.totalCount,
+        mode: 'deconstruct',
+        demolishedBuildings: res.demolishedBuildings,
+        choppedTrees: res.choppedTrees,
+        collectedGroundItems: res.collectedGroundItems,
+      };
+    }
     const mode: 'copy' | 'cut' =
       this.host.capytorioEngine.clipboardToolState === 'select_cut' ? 'cut' : 'copy';
     const keys = this.host.capytorioEngine.selectMachinesInBox(gxA, gzA, gxB, gzB);
@@ -1661,8 +1763,34 @@ export class CapytorioPlayController {
 
   public commitCapytorioSelectionLasso(
     points: ReadonlyArray<{ gx: number; gz: number }>
-  ): { count: number; mode: 'copy' | 'cut' } {
+  ): {
+    count: number;
+    mode: 'copy' | 'cut' | 'deconstruct';
+    demolishedBuildings?: number;
+    choppedTrees?: number;
+    collectedGroundItems?: number;
+  } {
     if (!this.host.capytorioEngine) return { count: 0, mode: 'copy' };
+    if (this.host.capytorioEngine.clipboardToolState === 'select_deconstruct') {
+      const res = this.host.capytorioEngine.deconstructInPolygon(points);
+      if (res.totalCount > 0) {
+        this.host.pauseCapytorioStarterTutorialByInput();
+        if (res.demolishedBuildings > 0) AudioService.playCapytorioDemolish();
+        else if (res.choppedTrees > 0) AudioService.playCapytorioMine('tree');
+        else AudioService.playCapytorioPickup();
+        this.host.markCapytorioDirty();
+        this.host.emitTelemetry();
+      } else {
+        this.host.emitCapytorioSnapshot();
+      }
+      return {
+        count: res.totalCount,
+        mode: 'deconstruct',
+        demolishedBuildings: res.demolishedBuildings,
+        choppedTrees: res.choppedTrees,
+        collectedGroundItems: res.collectedGroundItems,
+      };
+    }
     const mode: 'copy' | 'cut' =
       this.host.capytorioEngine.clipboardToolState === 'select_cut' ? 'cut' : 'copy';
     const keys = this.host.capytorioEngine.selectMachinesInPolygon(points);
@@ -1876,6 +2004,30 @@ export class CapytorioPlayController {
         ok: true,
         inspected: true,
         message: `Blueprint positioned at (${gx}, ${gz}) — click Place or press Enter`,
+      };
+    }
+
+    // Deconstruct mode single-tap: deconstruct building / chop tree / collect ground items on tapped tile
+    if (this.host.capytorioEngine.clipboardToolState === 'select_deconstruct') {
+      const res = this.host.capytorioEngine.deconstructAtTile(gx, gz);
+      if (res.totalCount > 0) {
+        this.host.pauseCapytorioStarterTutorialByInput();
+        if (res.demolishedBuildings > 0) AudioService.playCapytorioDemolish();
+        else if (res.choppedTrees > 0) AudioService.playCapytorioMine('tree');
+        else AudioService.playCapytorioPickup();
+        this.host.markCapytorioDirty();
+        this.host.emitTelemetry();
+        const parts: string[] = [];
+        if (res.demolishedBuildings > 0) parts.push(`${res.demolishedBuildings} building`);
+        if (res.choppedTrees > 0) parts.push(`${res.choppedTrees} tree`);
+        if (res.collectedGroundItems > 0) {
+          parts.push(`${res.collectedGroundItems} ground item${res.collectedGroundItems === 1 ? '' : 's'}`);
+        }
+        return { ok: true, message: `Deconstructed ${parts.join(', ')}` };
+      }
+      return {
+        ok: false,
+        message: 'Drag Box/Lasso or click matching buildings, trees, or ground items to deconstruct',
       };
     }
 
@@ -4719,6 +4871,7 @@ export class CapytorioPlayController {
     }
 
     if (this.host.heroTunnelTransit.active) {
+      this.heroBeltIdleDragSec = 0;
       if (!simPaused) {
       const exitM = this.host.capytorioEngine?.getMachineAt(
         this.host.heroTunnelTransit.exitGx,
@@ -4733,11 +4886,21 @@ export class CapytorioPlayController {
           exitM.type === 'tunnel' &&
           exitM.dir === this.host.heroTunnelTransit.dir
       );
+      const attemptingToMoveInTunnel =
+        Math.hypot(this.host.moveInput.x, this.host.moveInput.z) > 0.04 ||
+        this.host.isJumping ||
+        this.host.heroDashActiveTimer > 0;
       const forceEject =
-        this.host.isJumping || tutorialActive || this.host.ufoFlightState.phase !== 'parked_on_ground';
+        tutorialActive || this.host.ufoFlightState.phase !== 'parked_on_ground';
       this.host.isJumping = false;
 
-      stepUndergroundBeltTransit(this.host.heroTunnelTransit, dt, exitStillValid, forceEject);
+      stepUndergroundBeltTransit(
+        this.host.heroTunnelTransit,
+        dt,
+        exitStillValid,
+        forceEject,
+        attemptingToMoveInTunnel
+      );
 
       const tDir = this.host.heroTunnelTransit.dir;
       const tDx = tDir === 1 ? 1 : tDir === 3 ? -1 : 0;
@@ -4799,11 +4962,12 @@ export class CapytorioPlayController {
       const invDt = 1 / Math.max(0.001, dt);
       const heroWalkVx = (this.host.heroLocalPos.x - prevLx) * invDt;
       const heroWalkVz = (this.host.heroLocalPos.z - prevLz) * invDt;
+      const heroBeltImmune = Boolean(this.host.capytorioEngine?.isHeroBeltImmune());
       if (this.host.capytorioEngine) {
         if (simPaused) {
           _beltVelScratch[0] = 0;
           _beltVelScratch[1] = 0;
-        } else if (tutorialActive || this.host.capytorioEngine.isHeroBeltImmune()) {
+        } else if (tutorialActive || heroBeltImmune) {
           _beltVelScratch[0] = 0;
           _beltVelScratch[1] = 0;
         } else {
@@ -4816,6 +4980,13 @@ export class CapytorioPlayController {
           );
         }
       }
+
+      const hasActiveMoveInputForBelt =
+        Math.hypot(this.host.moveInput.x, this.host.moveInput.z) > 0.04 ||
+        this.host.heroDashActiveTimer > 0 ||
+        this.host.isJumping ||
+        this.host.isGroundPounding;
+      const beltDragSpeed = Math.hypot(_beltVelScratch[0], _beltVelScratch[1]);
 
       const hasWings = this.host.stats.activeMutations.includes('wings');
       const jumpBoost =
@@ -4866,13 +5037,33 @@ export class CapytorioPlayController {
         );
       }
 
-      // 1. Underground belt tunnel transit: riding onto an entry tunnel glides smoothly underground at exact item speed
+      if (
+        !simPaused &&
+        this.host.isGrounded &&
+        !hasActiveMoveInputForBelt &&
+        !heroBeltImmune &&
+        beltDragSpeed > 0.05
+      ) {
+        this.heroBeltIdleDragSec = Math.min(2.0, this.heroBeltIdleDragSec + dt);
+      } else {
+        this.heroBeltIdleDragSec = 0;
+      }
+
+      // 1. Underground belt tunnel transit: only allow entering when the Capybara is sitting idle on a belt
+      // and gets dragged into the entry hood (walking/dashing/jumping across never sucks the player in).
       if (
         !simPaused &&
         this.host.capytorioEngine &&
         !tutorialActive &&
         this.host.ufoFlightState.phase === 'parked_on_ground' &&
         this.host.heroTunnelWarpCooldown <= 0 &&
+        shouldHeroEnterUndergroundBelt(
+          this.host.isGrounded,
+          hasActiveMoveInputForBelt,
+          heroBeltImmune,
+          beltDragSpeed,
+          this.heroBeltIdleDragSec
+        ) &&
         this.host.capytorioEngine.findUndergroundBeltHeroExit(
           this.host.heroLocalPos.x,
           this.host.heroLocalPos.z,
@@ -4897,6 +5088,7 @@ export class CapytorioPlayController {
             this.host.tunnelExitScratch.speedMetersPerSec
           )
         ) {
+          this.heroBeltIdleDragSec = 0;
           resetWaterSwimState(this.host.heroWaterSwimState);
           this.host.heroPipeHopTimer = 0;
           this.host.heroTunnelDustTimer = 0;

@@ -226,6 +226,7 @@ export type CapytorioDogVfxKind = 'muzzle' | 'laser' | 'flame' | 'boop';
 export interface CapytorioDogVfxEvent {
   active: boolean;
   kind: CapytorioDogVfxKind;
+  sourceId: number;
   x0: number;
   y0: number;
   z0: number;
@@ -538,6 +539,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       this.vfxPool.push({
         active: false,
         kind: 'boop',
+        sourceId: -1,
         x0: 0,
         y0: 0,
         z0: 0,
@@ -586,6 +588,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     this.vfxWriteCursor = (this.vfxWriteCursor + 1) % MAX_SAUSAGE_DOG_VFX_EVENTS;
     ev.active = true;
     ev.kind = kind;
+    ev.sourceId = -1;
     ev.x0 = x0;
     ev.y0 = y0;
     ev.z0 = z0;
@@ -596,6 +599,60 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     ev.durationSec = Math.max(0.05, durationSec);
     ev.colorHex = colorHex;
     ev.scale = scale;
+  }
+
+  /**
+   * Maintains a single continuous, zero-flicker laser beam VFX slot per turret `sourceId`,
+   * updating endpoints live as the target sausage dog moves.
+   */
+  public upsertLaserBeamVfx(
+    sourceId: number,
+    x0: number,
+    y0: number,
+    z0: number,
+    x1: number,
+    y1: number,
+    z1: number,
+    durationSec: number,
+    colorHex: number,
+    scale: number = 1
+  ): void {
+    let ev: CapytorioDogVfxEvent | null = null;
+    for (let i = 0; i < MAX_SAUSAGE_DOG_VFX_EVENTS; i++) {
+      const cand = this.vfxPool[i];
+      if (cand.active && cand.kind === 'laser' && cand.sourceId === sourceId) {
+        ev = cand;
+        break;
+      }
+    }
+    if (!ev) {
+      ev = this.vfxPool[this.vfxWriteCursor];
+      this.vfxWriteCursor = (this.vfxWriteCursor + 1) % MAX_SAUSAGE_DOG_VFX_EVENTS;
+    }
+    ev.active = true;
+    ev.kind = 'laser';
+    ev.sourceId = sourceId;
+    ev.x0 = x0;
+    ev.y0 = y0;
+    ev.z0 = z0;
+    ev.x1 = x1;
+    ev.y1 = y1;
+    ev.z1 = z1;
+    ev.ageSec = 0;
+    ev.durationSec = Math.max(0.05, durationSec);
+    ev.colorHex = colorHex;
+    ev.scale = scale;
+  }
+
+  /** Immediately extinguishes any active continuous laser beam emitted by turret `sourceId`. */
+  public clearLaserBeamVfx(sourceId: number): void {
+    for (let i = 0; i < MAX_SAUSAGE_DOG_VFX_EVENTS; i++) {
+      const ev = this.vfxPool[i];
+      if (ev.active && ev.kind === 'laser' && ev.sourceId === sourceId) {
+        ev.active = false;
+        ev.sourceId = -1;
+      }
+    }
   }
 
   public isBeltTileJammedAt(gx: number, gz: number): boolean {
@@ -667,7 +724,9 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     turretLx: number,
     turretLz: number,
     turretKind: 'gun_turret' | 'laser_turret' | 'flamethrower_turret',
-    facingDir: CapytorioDirection
+    facingDir: CapytorioDirection,
+    assignedTargetCounts?: ReadonlyMap<number, number>,
+    preferredDogId?: number | null
   ): { dogId: number; lx: number; lz: number; distMeters: number } | null {
     if (this.dogs.length === 0 || !Number.isFinite(turretLx) || !Number.isFinite(turretLz)) {
       return null;
@@ -686,6 +745,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     );
 
     let bestDog: CapytorioSausageDogState | null = null;
+    let bestAssigned = Infinity;
+    let bestIsPreferred = false;
     let bestDistSq = Infinity;
     for (let qi = 0; qi < hitCount; qi++) {
       const dog = this.dogs[this.queryDogIdsScratch[qi]];
@@ -716,7 +777,19 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       const dx = dog.lx - turretLx;
       const dz = dog.lz - turretLz;
       const dSq = dx * dx + dz * dz;
-      if (dSq < bestDistSq) {
+      const assigned = assignedTargetCounts ? (assignedTargetCounts.get(dog.id) ?? 0) : 0;
+      const isPreferred = preferredDogId != null && dog.id === preferredDogId;
+      // Spread weapons across separate threats first (lowest assigned count);
+      // on ties, keep sticky lock on preferredDogId so continuous beams drain one dog until retreat,
+      // then prefer the closest threat.
+      const better =
+        assigned < bestAssigned ||
+        (assigned === bestAssigned &&
+          ((isPreferred && !bestIsPreferred) ||
+            (isPreferred === bestIsPreferred && dSq < bestDistSq)));
+      if (better) {
+        bestAssigned = assigned;
+        bestIsPreferred = isPreferred;
         bestDistSq = dSq;
         bestDog = dog;
       }
@@ -3665,6 +3738,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       !dog ||
       dog.state === 'underground' ||
       dog.state === 'sleeping' ||
+      dog.state === 'retreating' ||
       dog.state === 'entering_kennel'
     ) {
       return {
@@ -3713,10 +3787,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     }
 
     if (out.enteredRetreat) {
-      if (dog.state !== 'retreating') {
-        dog.state = 'retreating';
-        this.totalDogsShooed++;
-      }
+      dog.state = 'retreating';
+      this.totalDogsShooed++;
       ctx.onDogYip?.(dog.lx, dog.lz);
     }
 

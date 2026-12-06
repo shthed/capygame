@@ -254,11 +254,26 @@ export interface CapytorioSausageDogSystemHandle {
     colorHex: number,
     scale?: number
   ): void;
+  upsertLaserBeamVfx?(
+    sourceId: number,
+    x0: number,
+    y0: number,
+    z0: number,
+    x1: number,
+    y1: number,
+    z1: number,
+    durationSec: number,
+    colorHex: number,
+    scale?: number
+  ): void;
+  clearLaserBeamVfx?(sourceId: number): void;
   findBestTurretTarget(
     turretLx: number,
     turretLz: number,
     turretKind: 'gun_turret' | 'laser_turret' | 'flamethrower_turret',
-    facingDir: CapytorioDirection
+    facingDir: CapytorioDirection,
+    assignedTargetCounts?: ReadonlyMap<number, number>,
+    preferredDogId?: number | null
   ): { dogId: number; lx: number; lz: number; distMeters: number } | null;
   applyTurretDamage(
     dogId: number,

@@ -577,26 +577,44 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
       }
       if (fired) continue;
 
-      // Priority 3: Nauvis Meadow Sausage Dogs
+      // Priority 3: Nauvis Meadow Sausage Dogs (skip non-threats, prefer least-targeted nearest dog)
       if (dogSys) {
         const dogs = dogSys.getActiveDogs();
+        let bestDogId = -1;
+        let bestAssigned = Infinity;
+        let bestDistSq = rangeSq;
         for (let d = 0; d < dogs.length; d++) {
           const dog = dogs[d];
-          if (dog.state === 'retreating') continue;
+          if (
+            dog.state === 'retreating' ||
+            dog.state === 'sleeping' ||
+            dog.state === 'underground' ||
+            dog.state === 'entering_kennel'
+          ) {
+            continue;
+          }
           const dx = dog.lx - tLx;
           const dz = dog.lz - tLz;
-          if (dx * dx + dz * dz <= rangeSq) {
-            this.activeRecoveryEngine = engine;
-            dogSys.applyTurretDamage(
-              dog.id,
-              RAILGUN_TURRET_PIERCING_DAMAGE,
-              'physical',
-              this.hoistedDogRecoveryCtx
-            );
-            this.activeRecoveryEngine = null;
-            this.consumeRailgunShot(engine, turret, idx, 'meadow_dog', dog.id);
-            break;
+          const dSq = dx * dx + dz * dz;
+          if (dSq > rangeSq) continue;
+          const assigned = engine.getAssignedTurretTargetCount(dog.id);
+          if (assigned < bestAssigned || (assigned === bestAssigned && dSq < bestDistSq)) {
+            bestAssigned = assigned;
+            bestDistSq = dSq;
+            bestDogId = dog.id;
           }
+        }
+        if (bestDogId >= 0) {
+          engine.recordAssignedTurretTarget(bestDogId);
+          this.activeRecoveryEngine = engine;
+          dogSys.applyTurretDamage(
+            bestDogId,
+            RAILGUN_TURRET_PIERCING_DAMAGE,
+            'physical',
+            this.hoistedDogRecoveryCtx
+          );
+          this.activeRecoveryEngine = null;
+          this.consumeRailgunShot(engine, turret, idx, 'meadow_dog', bestDogId);
         }
       }
     }

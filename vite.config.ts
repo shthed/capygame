@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.78.0';
+      : '1.79.0';
   } catch {
-    return '1.78.0';
+    return '1.79.0';
   }
 })();
 
@@ -255,7 +255,14 @@ export default defineConfig(({ command }) => {
             if (norm.includes('/src/capygame/engine/capytorio/factorioMapgen/spaceAgeNoiseData')) {
               return 'feature-capytorio-mapgen-data';
             }
-            if (norm.includes('/src/capygame/engine/capytorio/factorioMapgen/')) {
+            if (
+              norm.includes('/src/capygame/engine/capytorio/factorioMapgen/') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioTerrainGen.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioMacroTerrainKernel.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioOrbitalLodMath.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/FactorioMapExchangeCodec.ts') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioMapSearch.ts')
+            ) {
               return 'feature-capytorio-mapgen';
             }
             if (

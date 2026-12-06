@@ -437,6 +437,9 @@ export function updateSmoothSausageBodyTube(
 // Module-scoped zero-alloc scratch objects
 const _dummy = new THREE.Object3D();
 _dummy.rotation.order = 'YXZ';
+const _beamDir = new THREE.Vector3();
+const _beamUp = new THREE.Vector3(0, 1, 0);
+const _beamQuat = new THREE.Quaternion();
 const _color = new THREE.Color();
 const _limbPose: RealisticLimbPose = {
   hipPitch: 0,
@@ -555,6 +558,8 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
   private readonly muzzleMesh: THREE.InstancedMesh;
   private readonly flameMesh: THREE.InstancedMesh;
   private readonly boopRingMesh: THREE.InstancedMesh;
+  private readonly laserBeamMesh: THREE.InstancedMesh;
+  private readonly laserImpactMesh: THREE.InstancedMesh;
   private readonly laserLines: THREE.LineSegments;
   private readonly laserPosArray: Float32Array;
   private readonly laserPosAttr: THREE.BufferAttribute;
@@ -767,6 +772,8 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     flameGeo.rotateX(Math.PI * 0.5);
     const boopRingGeo = new THREE.TorusGeometry(0.68, 0.11, 6, 16);
     boopRingGeo.rotateX(Math.PI * 0.5);
+    const laserBeamGeo = new THREE.CylinderGeometry(0.08, 0.08, 1.0, 6, 1, true);
+    const laserImpactGeo = new THREE.SphereGeometry(0.24, 8, 6);
 
     const muzzleMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
     const flameMat = new THREE.MeshBasicMaterial({
@@ -779,10 +786,22 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
       transparent: true,
       opacity: 0.88,
     });
+    const laserBeamMat = new THREE.MeshBasicMaterial({
+      color: 0xff2a55,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const laserImpactMat = new THREE.MeshBasicMaterial({
+      color: 0xff94a8,
+      transparent: true,
+      opacity: 0.92,
+    });
 
     this.muzzleMesh = this.makeInstanced(muzzleGeo, muzzleMat, MAX_SAUSAGE_DOG_VFX_EVENTS, 'TurretMuzzleVfx');
     this.flameMesh = this.makeInstanced(flameGeo, flameMat, MAX_SAUSAGE_DOG_VFX_EVENTS, 'TurretFlameVfx');
     this.boopRingMesh = this.makeInstanced(boopRingGeo, boopMat, MAX_SAUSAGE_DOG_VFX_EVENTS, 'DogBoopVfx', true);
+    this.laserBeamMesh = this.makeInstanced(laserBeamGeo, laserBeamMat, MAX_SAUSAGE_DOG_VFX_EVENTS, 'TurretLaserBeamCylinders');
+    this.laserImpactMesh = this.makeInstanced(laserImpactGeo, laserImpactMat, MAX_SAUSAGE_DOG_VFX_EVENTS, 'TurretLaserImpacts');
 
     this.laserPosArray = new Float32Array(MAX_SAUSAGE_DOG_VFX_EVENTS * 2 * 3);
     this.laserPosAttr = new THREE.BufferAttribute(this.laserPosArray, 3);
@@ -819,6 +838,8 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
       this.muzzleMesh,
       this.flameMesh,
       this.boopRingMesh,
+      this.laserBeamMesh,
+      this.laserImpactMesh,
     ];
 
     this.allGeometries = [
@@ -844,6 +865,8 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
       muzzleGeo,
       flameGeo,
       boopRingGeo,
+      laserBeamGeo,
+      laserImpactGeo,
       laserGeo,
       ...bodyGeos,
     ];
@@ -867,6 +890,8 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
       muzzleMat,
       flameMat,
       boopMat,
+      laserBeamMat,
+      laserImpactMat,
       laserMat,
     ];
   }
@@ -1517,6 +1542,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     let muzzleCount = 0;
     let flameCount = 0;
     let boopCount = 0;
+    let laserBeamCount = 0;
     let laserVerts = 0;
 
     const vfxPool = sys.getVfxPool ? sys.getVfxPool() : null;
@@ -1568,6 +1594,28 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
           this.laserPosArray[base + 4] = ev.y1;
           this.laserPosArray[base + 5] = wz1;
           laserVerts += 2;
+          if (laserBeamCount < MAX_SAUSAGE_DOG_VFX_EVENTS) {
+            _beamDir.set(wx1 - wx0, ev.y1 - ev.y0, wz1 - wz0);
+            const len = _beamDir.length();
+            if (len > 0.05) {
+              _beamDir.multiplyScalar(1 / len);
+              _beamQuat.setFromUnitVectors(_beamUp, _beamDir);
+              const pulse = 0.85 + 0.28 * Math.sin(timeSec * 36 + vi * 1.7);
+              _dummy.position.set((wx0 + wx1) * 0.5, (ev.y0 + ev.y1) * 0.5, (wz0 + wz1) * 0.5);
+              _dummy.quaternion.copy(_beamQuat);
+              _dummy.scale.set(pulse, len, pulse);
+              _dummy.updateMatrix();
+              this.laserBeamMesh.setMatrixAt(laserBeamCount, _dummy.matrix);
+
+              _dummy.position.set(wx1, ev.y1, wz1);
+              _dummy.quaternion.identity();
+              const impScale = 0.85 + 0.35 * Math.sin(timeSec * 42 + vi * 2.1);
+              _dummy.scale.set(impScale, impScale, impScale);
+              _dummy.updateMatrix();
+              this.laserImpactMesh.setMatrixAt(laserBeamCount, _dummy.matrix);
+              laserBeamCount++;
+            }
+          }
         }
       }
     }
@@ -1597,6 +1645,8 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     this.flushMesh(this.muzzleMesh, muzzleCount, false);
     this.flushMesh(this.flameMesh, flameCount, false);
     this.flushMesh(this.boopRingMesh, boopCount, true);
+    this.flushMesh(this.laserBeamMesh, laserBeamCount, false);
+    this.flushMesh(this.laserImpactMesh, laserBeamCount, false);
 
     this.laserLines.geometry.setDrawRange(0, laserVerts);
     if (laserVerts > 0) {

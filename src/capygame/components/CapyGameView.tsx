@@ -440,7 +440,7 @@ export const CapyGameView: React.FC = () => {
   const resumeAnimLoopRef = useRef<(() => void) | null>(null);
   const [capytorioSelectionOverlay, setCapytorioSelectionOverlay] = useState<{
     active: boolean;
-    mode: 'copy' | 'cut';
+    mode: 'copy' | 'cut' | 'deconstruct';
     shape: 'box' | 'lasso';
     startX: number;
     startY: number;
@@ -1239,7 +1239,7 @@ export const CapyGameView: React.FC = () => {
       | 'copy_settings'
       | 'paste_settings'
       | 'none';
-    clipMode: 'copy' | 'cut';
+    clipMode: 'copy' | 'cut' | 'deconstruct';
     placedAny: boolean;
     batchStarted: boolean;
     prevGx: number | null;
@@ -1437,6 +1437,7 @@ export const CapyGameView: React.FC = () => {
     | 'onExportFactoryString'
     | 'onExportBlueprintBookString'
     | 'onSetClipboardMode'
+    | 'onSetDeconstructFilters'
     | 'onClearClipboard'
     | 'onPlaceBlueprint'
     | 'onUndoCut'
@@ -1539,6 +1540,58 @@ export const CapyGameView: React.FC = () => {
     managerRef.current?.exitCapytorioRemoteView();
     showToast('Returned to Capybara');
   }, [showToast]);
+
+  const [capytorioMapSearchOpen, setCapytorioMapSearchOpen] = useState(false);
+
+  const handleToggleMapSearch = useCallback(() => {
+    setCapytorioMapSearchOpen((prev) => !prev);
+  }, []);
+
+  const handleCloseMapSearch = useCallback(() => {
+    setCapytorioMapSearchOpen(false);
+  }, []);
+
+  const handleSearchMap = useCallback(
+    (
+      query: string,
+      options?: {
+        category?: 'all' | 'resource' | 'building' | 'recipe';
+        scanRadiusTiles?: number;
+        maxResults?: number;
+      }
+    ) => {
+      return managerRef.current?.searchCapytorioMap(query, options) ?? null;
+    },
+    []
+  );
+
+  const handleFocusMapTile = useCallback(
+    (gx: number, gz: number) => {
+      const ok = managerRef.current?.focusCapytorioMapTile(gx, gz, { openRemoteView: true });
+      if (ok) {
+        showToast(`Centered Remote View on (${gx}, ${gz}) · Press M or Esc to return`);
+      }
+    },
+    [showToast]
+  );
+
+  const handleRefreshMapPins = useCallback(
+    (pins: ReadonlyArray<import('../engine/capytorio/CapytorioMapSearch').CapytorioMapSearchPin>) => {
+      return managerRef.current?.refreshCapytorioMapPins(pins) ?? [...pins];
+    },
+    []
+  );
+
+  const handleSetMapSearchHighlights = useCallback(
+    (
+      highlights: ReadonlyArray<
+        import('../engine/capytorio/CapytorioMapSearch').CapytorioMapSearchHighlight
+      >
+    ) => {
+      managerRef.current?.setCapytorioMapSearchHighlights(highlights);
+    },
+    []
+  );
 
   const handleLoadRocketSiloCargo = useCallback(
     (gx: number, gz: number, itemId: string, count?: number) => {
@@ -1796,6 +1849,9 @@ export const CapyGameView: React.FC = () => {
       onSetClipboardMode: (mode, shape) => {
         setCapytorioClipboardMoveMode(false);
         managerRef.current?.setCapytorioClipboardMode(mode, shape);
+      },
+      onSetDeconstructFilters: (patch) => {
+        managerRef.current?.setCapytorioDeconstructFilters(patch);
       },
       onClearClipboard: () => {
         setCapytorioClipboardMoveMode(false);
@@ -3375,6 +3431,21 @@ export const CapyGameView: React.FC = () => {
             }
             return;
           }
+          if (e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat && key === 'd') {
+            e.preventDefault();
+            const curClip = curCapytorioSnap?.clipboard;
+            managerRef.current.setCapytorioClipboardMode(
+              'select_deconstruct',
+              curClip?.selectionShape
+            );
+            showToast('Deconstruct tool — toggle Buildings, Trees, or Ground items and drag');
+            return;
+          }
+          if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.repeat && key === 'f') {
+            e.preventDefault();
+            setCapytorioMapSearchOpen(true);
+            return;
+          }
           if (key >= '0' && key <= '9') {
             const idx = key === '0' ? 9 : parseInt(key, 10) - 1;
             const snapTools = curCapytorioSnap?.recentTools ?? [];
@@ -4197,7 +4268,12 @@ export const CapyGameView: React.FC = () => {
         if (clipAction === 'select_box' || clipAction === 'select_lasso') {
           const hit = managerRef.current.raycastCapytorioGridFloat(ndcX, ndcY);
           if (hit) {
-            const clipMode: 'copy' | 'cut' = clipState === 'select_cut' ? 'cut' : 'copy';
+            const clipMode: 'copy' | 'cut' | 'deconstruct' =
+              clipState === 'select_deconstruct'
+                ? 'deconstruct'
+                : clipState === 'select_cut'
+                  ? 'cut'
+                  : 'copy';
             capytorioDragRef.current.active = true;
             capytorioDragRef.current.mode = clipAction;
             capytorioDragRef.current.clipMode = clipMode;
@@ -4808,13 +4884,38 @@ export const CapyGameView: React.FC = () => {
             )
           : managerRef.current.commitCapytorioSelectionLasso(selLassoPoints);
       if (res.count > 0) {
-        showToast(
-          res.mode === 'cut'
-            ? `Cut ${res.count} building${res.count === 1 ? '' : 's'} — position ghost & tap Place`
-            : `Copied ${res.count} building${res.count === 1 ? '' : 's'} — position ghost & tap Place`
-        );
+        if (res.mode === 'deconstruct') {
+          const parts: string[] = [];
+          if ((res.demolishedBuildings ?? 0) > 0) {
+            const n = res.demolishedBuildings!;
+            parts.push(`${n} building${n === 1 ? '' : 's'}`);
+          }
+          if ((res.choppedTrees ?? 0) > 0) {
+            const n = res.choppedTrees!;
+            parts.push(`${n} tree${n === 1 ? '' : 's'}`);
+          }
+          if ((res.collectedGroundItems ?? 0) > 0) {
+            const n = res.collectedGroundItems!;
+            parts.push(`${n} ground item${n === 1 ? '' : 's'}`);
+          }
+          showToast(
+            parts.length > 0
+              ? `Deconstructed ${parts.join(', ')}`
+              : `Deconstructed ${res.count} item${res.count === 1 ? '' : 's'}`
+          );
+        } else {
+          showToast(
+            res.mode === 'cut'
+              ? `Cut ${res.count} building${res.count === 1 ? '' : 's'} — position ghost & tap Place`
+              : `Copied ${res.count} building${res.count === 1 ? '' : 's'} — position ghost & tap Place`
+          );
+        }
       } else {
-        showToast('No buildings inside selection');
+        showToast(
+          res.mode === 'deconstruct'
+            ? 'Nothing matching enabled deconstruct filters inside selection'
+            : 'No buildings inside selection'
+        );
       }
       setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
       return;
@@ -8231,11 +8332,19 @@ export const CapyGameView: React.FC = () => {
               width={Math.abs(capytorioSelectionOverlay.currentX - capytorioSelectionOverlay.startX)}
               height={Math.abs(capytorioSelectionOverlay.currentY - capytorioSelectionOverlay.startY)}
               fill={
-                capytorioSelectionOverlay.mode === 'cut'
-                  ? 'rgba(249, 115, 22, 0.16)'
-                  : 'rgba(56, 189, 248, 0.16)'
+                capytorioSelectionOverlay.mode === 'deconstruct'
+                  ? 'rgba(239, 68, 68, 0.18)'
+                  : capytorioSelectionOverlay.mode === 'cut'
+                    ? 'rgba(249, 115, 22, 0.16)'
+                    : 'rgba(56, 189, 248, 0.16)'
               }
-              stroke={capytorioSelectionOverlay.mode === 'cut' ? '#fb923c' : '#38bdf8'}
+              stroke={
+                capytorioSelectionOverlay.mode === 'deconstruct'
+                  ? '#f87171'
+                  : capytorioSelectionOverlay.mode === 'cut'
+                    ? '#fb923c'
+                    : '#38bdf8'
+              }
               strokeWidth={2}
               strokeDasharray="6 4"
             />
@@ -8244,11 +8353,19 @@ export const CapyGameView: React.FC = () => {
               <polygon
                 points={capytorioSelectionOverlay.points.map((p) => `${p.x},${p.y}`).join(' ')}
                 fill={
-                  capytorioSelectionOverlay.mode === 'cut'
-                    ? 'rgba(249, 115, 22, 0.14)'
-                    : 'rgba(56, 189, 248, 0.14)'
+                  capytorioSelectionOverlay.mode === 'deconstruct'
+                    ? 'rgba(239, 68, 68, 0.16)'
+                    : capytorioSelectionOverlay.mode === 'cut'
+                      ? 'rgba(249, 115, 22, 0.14)'
+                      : 'rgba(56, 189, 248, 0.14)'
                 }
-                stroke={capytorioSelectionOverlay.mode === 'cut' ? '#fb923c' : '#38bdf8'}
+                stroke={
+                  capytorioSelectionOverlay.mode === 'deconstruct'
+                    ? '#f87171'
+                    : capytorioSelectionOverlay.mode === 'cut'
+                      ? '#fb923c'
+                      : '#38bdf8'
+                }
                 strokeWidth={2.2}
                 strokeLinejoin="round"
                 strokeLinecap="round"
@@ -8305,6 +8422,13 @@ export const CapyGameView: React.FC = () => {
               onToggleRemoteView={handleToggleRemoteView}
               onOpenRemoteViewSurface={handleOpenRemoteViewSurface}
               onExitRemoteView={handleExitRemoteView}
+              mapSearchOpen={capytorioMapSearchOpen}
+              onToggleMapSearch={handleToggleMapSearch}
+              onCloseMapSearch={handleCloseMapSearch}
+              onSearchMap={handleSearchMap}
+              onFocusMapTile={handleFocusMapTile}
+              onRefreshMapPins={handleRefreshMapPins}
+              onSetMapSearchHighlights={handleSetMapSearchHighlights}
               onLoadRocketSiloCargo={handleLoadRocketSiloCargo}
               onLaunchRocketSilo={handleLaunchRocketSilo}
               onSetRocketSiloAutoFulfill={handleSetRocketSiloAutoFulfill}

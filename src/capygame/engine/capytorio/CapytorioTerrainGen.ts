@@ -1489,6 +1489,85 @@ export function sampleCapytorioBaseResource(
   };
 }
 
+export interface CapytorioScannedResourceTile {
+  gx: number;
+  gz: number;
+  resource: CapytorioItemId;
+  baseAmount: number;
+}
+
+/**
+ * Fast O(chunks) resource tile scanner for Map Resource Search (FFF-426).
+ * Scans every already-cached `32x32` chunk on the active planet PLUS ensures all chunks within
+ * `radiusTiles` of `(centerGx, centerGz)` are generated and scanned (capped safely to prevent stalls).
+ */
+export function scanCapytorioResourceTilesInRadius(
+  centerGx: number,
+  centerGz: number,
+  radiusTiles: number = 192,
+  includeAllCachedChunks: boolean = true
+): CapytorioScannedResourceTile[] {
+  const k = ensureActiveKernel();
+  const safeRadius = Math.max(16, Math.min(352, Math.floor(radiusTiles)));
+  const minCx = Math.floor((centerGx - safeRadius) / CHUNK_SIZE);
+  const maxCx = Math.floor((centerGx + safeRadius) / CHUNK_SIZE);
+  const minCy = Math.floor((centerGz - safeRadius) / CHUNK_SIZE);
+  const maxCy = Math.floor((centerGz + safeRadius) / CHUNK_SIZE);
+
+  // Ensure chunks inside the requested radius exist in the cache
+  const visitedChunkKeys = new Set<number>();
+  const chunksToScan: CachedNauvisChunk[] = [];
+
+  for (let cy = minCy; cy <= maxCy; cy++) {
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      const chunk = getOrGenerateFullChunk(k, cx, cy);
+      const key = (cx + 32768) * 65536 + (cy + 32768);
+      if (!visitedChunkKeys.has(key)) {
+        visitedChunkKeys.add(key);
+        chunksToScan.push(chunk);
+      }
+    }
+  }
+
+  if (includeAllCachedChunks) {
+    for (const [key, chunk] of k.fullChunks) {
+      if (!visitedChunkKeys.has(key)) {
+        visitedChunkKeys.add(key);
+        chunksToScan.push(chunk);
+      }
+    }
+  }
+
+  const out: CapytorioScannedResourceTile[] = [];
+  for (let ci = 0; ci < chunksToScan.length; ci++) {
+    const chunk = chunksToScan[ci];
+    const baseGx = chunk.cx * CHUNK_SIZE;
+    const baseGz = chunk.cy * CHUNK_SIZE;
+    const resKind = chunk.resKind;
+    const resAmount = chunk.resAmount;
+    for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+      const rowOff = ly * CHUNK_SIZE;
+      const gz = baseGz + ly;
+      for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+        const idx = rowOff + lx;
+        const rk = resKind[idx];
+        if (rk < 0) continue;
+        const resId = ALL_SPACE_AGE_RESOURCE_IDS[rk];
+        if (!resId) continue;
+        const amt = resAmount[idx];
+        if (amt <= 0) continue;
+        out.push({
+          gx: baseGx + lx,
+          gz,
+          resource: resId,
+          baseAmount: amt,
+        });
+      }
+    }
+  }
+  return out;
+}
+
 const _treeScratch: CapytorioTreeSample = {
   hasTree: false,
   style: 0,

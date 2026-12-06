@@ -49,7 +49,7 @@ export type CapytorioClipboardPointerAction =
   | 'select_lasso';
 
 export interface CapytorioClipboardPointerInput {
-  clipState: 'off' | 'select_copy' | 'select_cut' | 'paste';
+  clipState: 'off' | 'select_copy' | 'select_cut' | 'select_deconstruct' | 'paste';
   selectionShape: 'box' | 'lasso';
   button: number;
   clipboardMoveMode: boolean;
@@ -60,8 +60,8 @@ export interface CapytorioClipboardPointerInput {
 }
 
 /**
- * Pure interaction router for Capytorio Copy/Cut/Paste pointer gestures.
- * Allows moving across the factory while carrying a blueprint or copy/cut tool via:
+ * Pure interaction router for Capytorio Copy/Cut/Deconstruct/Paste pointer gestures.
+ * Allows moving across the factory while carrying a blueprint or copy/cut/deconstruct tool via:
  * - Explicit Move mode toggle in the clipboard bar
  * - Right-click drag or Middle-click drag
  * - Space + Left-drag (hand tool)
@@ -92,7 +92,9 @@ export function resolveCapytorioClipboardPointerAction(
   }
 
   if (
-    (input.clipState === 'select_copy' || input.clipState === 'select_cut') &&
+    (input.clipState === 'select_copy' ||
+      input.clipState === 'select_cut' ||
+      input.clipState === 'select_deconstruct') &&
     input.button === 0
   ) {
     return input.selectionShape === 'lasso' ? 'select_lasso' : 'select_box';
