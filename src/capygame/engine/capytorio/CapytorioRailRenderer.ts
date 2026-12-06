@@ -1028,10 +1028,13 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
             this.locoGlassInstanced.setMatrixAt(locoCount, _dummy.matrix);
             this.locoGlowInstanced.setMatrixAt(locoCount, _dummy.matrix);
             locoCount++;
-          } else if (car.kind === 'cargo_wagon' && cargoCount < CAP_WAGONS) {
+          } else if (
+            (car.kind === 'cargo_wagon' || car.kind === 'artillery_wagon') &&
+            cargoCount < CAP_WAGONS
+          ) {
             _dummy.position.set(lx, car.ly, lz);
             _dummy.rotation.set(renderPitch, renderYaw, 0, 'YXZ');
-            _dummy.scale.set(1, 1, 1);
+            _dummy.scale.set(1, car.kind === 'artillery_wagon' ? 1.12 : 1, 1);
             _dummy.updateMatrix();
             this.cargoWagonInstanced.setMatrixAt(cargoCount, _dummy.matrix);
             this.cargoDarkInstanced.setMatrixAt(cargoCount, _dummy.matrix);

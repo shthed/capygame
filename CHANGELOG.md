@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.69.0] - 2026-12-05 ([#90](https://github.com/shthed/capygame/pull/90))
+
+- Launched full **Vulcanus** Space Age planet gameplay in a new lazy `feature-capytorio-planet-vulcanus` chunk: Offshore pumps draw `1,500 C` Lava from volcanic shorelines, Pumpjacks extract Sulfuric acid geysers, `5x5` Big mining drills mine hard Tungsten ore with `50%` resource drain, `5x5` Foundries cast Molten iron, Molten copper, Steel, Tungsten plates, and authentic Vulcanus-locked Metallurgic science packs with `+50%` built-in productivity, and `60 items/s` Turbo transport belts, `11`-tile Turbo underground belts, and Turbo splitters accelerate megabase logistics. *(Est. ~1.5w by hand / ~25m AI)*
+- Added `3x3` Artillery turrets (`224`-tile siege range) and coupled `2x6` Artillery wagons alongside Demolisher-style outer Vulcanus territories patrolled by `64`-segment non-lethal **Lava Mega-Sausage-Dogs** that glide across lava, hoard Tungsten and Calcite, pop their entire stash onto dry rock when shrunk to 3 segments, and permanently retire so players can claim outer territories safely (persisted in compact `v7` saves with `7` new dedicated `THREE.Box3`-verified 3D silhouettes). *(Est. ~1w by hand / ~20m AI)*
+
 ## [1.68.3] - 2026-12-05 ([#89](https://github.com/shthed/capygame/pull/89))
 
 - Fixed Capytorio orbital navigation, Remote View, and UFO flight controls: stopped parent re-renders from canceling Hold-Home fast dives or sticking button highlights, kept Space Platforms in deep-space void and remote planets on their own sky/globe in Remote View, prevented Forest hemisphere orbit zooms from triggering forced landing too early, aligned mouse-look pitch limits across Solar System and orbital views, cleared stale flight-assist flags on mode/orbit transitions, fixed world-space near-surface daylight shading, and eliminated inner-4 macro terrain double-baking and overview cache wipes on planet switches. *(Est. ~1.5d by hand / ~25m AI)*

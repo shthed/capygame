@@ -110,6 +110,14 @@ export function resolveSmartDragUndergroundMapping(
       maxCenterSpan: CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN.express_underground_belt,
     };
   }
+  if (toolId === 'turbo_transport_belt') {
+    return {
+      kind: 'belt',
+      straightToolId: 'turbo_transport_belt',
+      undergroundToolId: 'turbo_underground_belt',
+      maxCenterSpan: CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN.turbo_underground_belt,
+    };
+  }
   return null;
 }
 

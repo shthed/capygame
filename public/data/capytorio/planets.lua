@@ -43,7 +43,7 @@ data:extend({
     type = "planet",
     name = "vulcanus",
     capytorio_label = "Vulcanus",
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     subtitle = "Volcanic Forge World · 400% Solar · Lava Oceans",
     distance = 10,
     orientation = 0.1,

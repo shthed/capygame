@@ -442,7 +442,8 @@ export function getMachineFluidBoxTemplates(
   gx: number,
   gz: number,
   dir: CapytorioDirection,
-  recipeId?: CapytorioRecipeId
+  recipeId?: CapytorioRecipeId,
+  surfacePlanetId?: string
 ): FluidBoxTemplate[] {
   const v = variantItemId;
   if (!v) return [];
@@ -480,12 +481,20 @@ export function getMachineFluidBoxTemplates(
   }
 
   if (v === 'offshore_pump') {
+    const offshoreFluid: CapytorioFluidId =
+      surfacePlanetId === 'vulcanus'
+        ? 'lava'
+        : surfacePlanetId === 'fulgora'
+          ? 'heavy_oil'
+          : surfacePlanetId === 'aquilo'
+            ? 'ammoniacal_solution'
+            : 'water';
     return [
       {
         boxIndex: 0,
         volume: 100,
         role: 'output',
-        filterFluidId: 'water',
+        filterFluidId: offshoreFluid,
         ports: [{ gx, gz, outDir: dir, role: 'output' }],
       },
     ];
@@ -584,21 +593,31 @@ export function getMachineFluidBoxTemplates(
   if (v === 'pumpjack') {
     const base = getCapytorioBaseFootprint(type, v); // 3x3
     const outP = rotateLocalPort(1, 0, 0, base.width, base.height, dir);
+    const isAquilo = surfacePlanetId === 'aquilo';
+    const filterFluidId: CapytorioFluidId | null = isAquilo
+      ? null
+      : surfacePlanetId === 'vulcanus'
+        ? 'sulfuric_acid'
+        : 'crude_oil';
     return [
       {
         boxIndex: 0,
         volume: 1000,
         role: 'output',
-        filterFluidId: 'crude_oil',
+        filterFluidId,
+        ...(isAquilo
+          ? { allowedFluidIds: ['crude_oil', 'lithium_brine', 'fluorine'] as CapytorioFluidId[] }
+          : {}),
         ports: [{ gx: gx + outP.rx, gz: gz + outP.rz, outDir: outP.outDir, role: 'output' }],
       },
     ];
   }
 
-  if (v === 'electric_mining_drill') {
-    const base = getCapytorioBaseFootprint(type, v); // 3x3
-    const leftP = rotateLocalPort(0, 1, 3, base.width, base.height, dir);
-    const rightP = rotateLocalPort(2, 1, 1, base.width, base.height, dir);
+  if (v === 'electric_mining_drill' || v === 'big_mining_drill') {
+    const base = getCapytorioBaseFootprint(type, v); // 3x3 or 5x5
+    const midZ = Math.floor(base.height / 2);
+    const leftP = rotateLocalPort(0, midZ, 3, base.width, base.height, dir);
+    const rightP = rotateLocalPort(base.width - 1, midZ, 1, base.width, base.height, dir);
     return [
       {
         boxIndex: 0,
@@ -611,6 +630,76 @@ export function getMachineFluidBoxTemplates(
         ],
       },
     ];
+  }
+
+  if (v === 'foundry') {
+    const base = getCapytorioBaseFootprint(type, v); // 5x5
+    const rec = recipeId ? RECIPE_BY_ID.get(recipeId) : undefined;
+    const fIns = rec?.fluidIngredients ?? [];
+    const fOuts = rec?.fluidResults ?? [];
+
+    const in0 = rotateLocalPort(1, 4, 2, base.width, base.height, dir);
+    const in1 = rotateLocalPort(3, 4, 2, base.width, base.height, dir);
+    const out0 = rotateLocalPort(1, 0, 0, base.width, base.height, dir);
+    const out1 = rotateLocalPort(3, 0, 0, base.width, base.height, dir);
+
+    const boxes: FluidBoxTemplate[] = [];
+    if (fIns.length === 1) {
+      boxes.push({
+        boxIndex: boxes.length,
+        volume: 1000,
+        role: 'input',
+        filterFluidId: fIns[0].fluid,
+        ports: [
+          { gx: gx + in0.rx, gz: gz + in0.rz, outDir: in0.outDir, role: 'input' },
+          { gx: gx + in1.rx, gz: gz + in1.rz, outDir: in1.outDir, role: 'input' },
+        ],
+      });
+    } else if (fIns.length >= 2) {
+      boxes.push({
+        boxIndex: boxes.length,
+        volume: 1000,
+        role: 'input',
+        filterFluidId: fIns[0].fluid,
+        ports: [{ gx: gx + in0.rx, gz: gz + in0.rz, outDir: in0.outDir, role: 'input' }],
+      });
+      boxes.push({
+        boxIndex: boxes.length,
+        volume: 1000,
+        role: 'input',
+        filterFluidId: fIns[1].fluid,
+        ports: [{ gx: gx + in1.rx, gz: gz + in1.rz, outDir: in1.outDir, role: 'input' }],
+      });
+    }
+
+    if (fOuts.length === 1) {
+      boxes.push({
+        boxIndex: boxes.length,
+        volume: 1000,
+        role: 'output',
+        filterFluidId: fOuts[0].fluid,
+        ports: [
+          { gx: gx + out0.rx, gz: gz + out0.rz, outDir: out0.outDir, role: 'output' },
+          { gx: gx + out1.rx, gz: gz + out1.rz, outDir: out1.outDir, role: 'output' },
+        ],
+      });
+    } else if (fOuts.length >= 2) {
+      boxes.push({
+        boxIndex: boxes.length,
+        volume: 1000,
+        role: 'output',
+        filterFluidId: fOuts[0].fluid,
+        ports: [{ gx: gx + out0.rx, gz: gz + out0.rz, outDir: out0.outDir, role: 'output' }],
+      });
+      boxes.push({
+        boxIndex: boxes.length,
+        volume: 1000,
+        role: 'output',
+        filterFluidId: fOuts[1].fluid,
+        ports: [{ gx: gx + out1.rx, gz: gz + out1.rz, outDir: out1.outDir, role: 'output' }],
+      });
+    }
+    return boxes;
   }
 
   if (v === 'oil_refinery') {
@@ -949,6 +1038,16 @@ export class CapytorioFluidNetwork {
     }
   }
 
+  private surfacePlanetId = 'nauvis';
+
+  public setSurfacePlanetId(planetId: string): void {
+    const next = planetId || 'nauvis';
+    if (this.surfacePlanetId !== next) {
+      this.surfacePlanetId = next;
+      this.dirty = true;
+    }
+  }
+
   /**
    * Rebuilds all contiguous fluid segments, underground pipe links, and 4-way pipe neighbor bitmasks.
    */
@@ -985,7 +1084,8 @@ export class CapytorioFluidNetwork {
         m.gx,
         m.gz,
         m.dir,
-        m.recipeId
+        m.recipeId,
+        this.surfacePlanetId
       );
       if (templates.length === 0) {
         m.fluidSegmentIds = undefined;
@@ -1682,7 +1782,15 @@ export class CapytorioFluidNetwork {
     recipeId?: CapytorioRecipeId,
     ignoreMachineId?: number
   ): FluidMixingCheckResult {
-    const templates = getMachineFluidBoxTemplates(type, variantItemId, gx, gz, dir, recipeId);
+    const templates = getMachineFluidBoxTemplates(
+      type,
+      variantItemId,
+      gx,
+      gz,
+      dir,
+      recipeId,
+      this.surfacePlanetId
+    );
     if (templates.length === 0) return { ok: true };
 
     for (let ti = 0; ti < templates.length; ti++) {
@@ -2044,7 +2152,13 @@ export class CapytorioFluidNetwork {
     machines: readonly FluidMachineRef[],
     isWaterTile?: (gx: number, gz: number) => boolean,
     sampleAndDepleteOil?: (gx: number, gz: number, baseExtractedOil: number) => number,
-    drawHeatForExchanger?: (machineId: number, requestedMj: number) => number
+    drawHeatForExchanger?: (machineId: number, requestedMj: number) => number,
+    sampleShorelineFluid?: (
+      gx: number,
+      gz: number,
+      dir: CapytorioDirection
+    ) => { fluidId: CapytorioFluidId; temperatureC: number } | null,
+    samplePumpjackFluid?: (gx: number, gz: number) => CapytorioFluidId | null
   ): void {
     if (this.dirty) {
       this.rebuild(machines);
@@ -2052,7 +2166,7 @@ export class CapytorioFluidNetwork {
     const safeDt = Math.max(0, Math.min(0.5, dt));
     if (safeDt <= 0) return;
 
-    // 1. Offshore pumps produce 1200/s Water (15 C) when positioned on valid shoreline
+    // 1. Offshore pumps produce 1200/s planetary shoreline liquid (Water 15 C, Lava 1500 C, Heavy oil 25 C, Ammoniacal solution -50 C)
     for (let i = 0; i < this.offshorePumps.length; i++) {
       const op = this.offshorePumps[i];
       const m = op.machine;
@@ -2060,10 +2174,13 @@ export class CapytorioFluidNetwork {
         continue;
       }
       const segId = this.boxes[op.boxIdx].segmentId;
-      this.pushFluidToSegment(segId, 'water', CAPYTORIO_OFFSHORE_PUMP_RATE_PER_SEC * safeDt, 15);
+      const sampled = sampleShorelineFluid ? sampleShorelineFluid(m.gx, m.gz, m.dir) : null;
+      const fluidId: CapytorioFluidId = sampled ? sampled.fluidId : 'water';
+      const tempC = sampled ? sampled.temperatureC : 15;
+      this.pushFluidToSegment(segId, fluidId, CAPYTORIO_OFFSHORE_PUMP_RATE_PER_SEC * safeDt, tempC);
     }
 
-    // 2. Pumpjacks extract Crude oil scaled by oil-spot yield (20% minimum floor) when electrically powered
+    // 2. Pumpjacks extract Crude oil, Sulfuric acid geysers, Lithium brine, or Fluorine vents when electrically powered
     for (let i = 0; i < this.pumpjacks.length; i++) {
       const pj = this.pumpjacks[i];
       const m = pj.machine;
@@ -2076,7 +2193,9 @@ export class CapytorioFluidNetwork {
       const yieldMult = sampleAndDepleteOil ? sampleAndDepleteOil(m.gx, m.gz, baseRate) : (m.tierMult ?? 1.0);
       const produced = Math.min(Math.max(0, outSeg.capacity - outSeg.amount), baseRate * yieldMult);
       if (produced > 1e-6) {
-        this.pushFluidToSegment(segId, 'crude_oil', produced, 25);
+        const geyserFluid: CapytorioFluidId = samplePumpjackFluid?.(m.gx, m.gz) ?? 'crude_oil';
+        const defaultTemp = CAPYTORIO_FLUID_SPECS[geyserFluid]?.defaultTemperature ?? 25;
+        this.pushFluidToSegment(segId, geyserFluid, produced, defaultTemp);
       }
     }
 

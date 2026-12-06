@@ -2301,7 +2301,7 @@ data:extend({
     enabled = false,
     energy_required = 40,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "tungsten-plate", amount = 60 },
       { type = "item", name = "refined-concrete", amount = 60 },
@@ -2319,7 +2319,7 @@ data:extend({
     enabled = false,
     energy_required = 4,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "engine-unit", amount = 60 },
       { type = "item", name = "iron-gear-wheel", amount = 40 },
@@ -2338,7 +2338,7 @@ data:extend({
     enabled = false,
     energy_required = 15,
     pocket_craftable = false,
-    capytorio_status = "upcoming",
+    capytorio_status = "live",
     ingredients = {
       { type = "item", name = "radar", amount = 1 },
       { type = "item", name = "calcite", amount = 1 },

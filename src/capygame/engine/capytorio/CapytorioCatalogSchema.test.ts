@@ -149,7 +149,11 @@ test('Phase 0A: pinned 2.1.26 footprints, spoilage timers, heating kW, planets, 
     CAPYTORIO_RECIPES.length >= 140,
     `Expected >= 140 live active recipes after Milestone 1 promotions, got ${CAPYTORIO_RECIPES.length}`
   );
-  assert.equal(CAPYTORIO_TECHS.length, 52, 'Live active tech count updated to 52 after Milestone 3 promotions');
+  assert.equal(
+    CAPYTORIO_TECHS.length,
+    56,
+    'Live active tech count updated to 56 after Milestone 4 PR 1 (Vulcanus) promotions'
+  );
   assert.ok(CAPYTORIO_ALL_RECIPES.length >= 350, `Expected >= 350 total catalog recipes, got ${CAPYTORIO_ALL_RECIPES.length}`);
   assert.ok(CAPYTORIO_ALL_TECHS.length >= 70, `Expected >= 70 total technologies, got ${CAPYTORIO_ALL_TECHS.length}`);
 
@@ -573,9 +577,12 @@ test('Milestone 2 Catalog Parity: live promotions, Nauvis spidertron recipe, 3x3
   }
   assert.deepEqual(CAPYTORIO_ENTITY_CATALOG.rail_support.footprint, { width: 3, height: 3 });
 
-  // Space Age combat entities & alien sausage dogs stay strictly upcoming
-  for (const id of ['artillery_wagon', 'rocket_turret', 'tesla_turret', 'artillery_turret', 'railgun_turret']) {
+  // Remaining Space Age combat entities & alien creatures stay upcoming until their planet PRs land
+  for (const id of ['rocket_turret', 'tesla_turret', 'railgun_turret']) {
     assert.equal(CAPYTORIO_ENTITY_CATALOG[id]?.status, 'upcoming', `Space Age entity ${id} must stay upcoming`);
+  }
+  for (const id of ['artillery_wagon', 'artillery_turret']) {
+    assert.equal(CAPYTORIO_ENTITY_CATALOG[id]?.status, 'live', `Vulcanus entity ${id} must be live in Milestone 4 PR 1`);
   }
   assert.equal(
     CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === 'nauvis_meadow_sausage_dog')?.status,
@@ -585,7 +592,11 @@ test('Milestone 2 Catalog Parity: live promotions, Nauvis spidertron recipe, 3x3
     CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === 'sausage_dog_kennel')?.status,
     'live'
   );
-  for (const id of ['vulcanus_lava_sausage_dog', 'gleba_marsh_hound', 'captive_sausage_dog_kennel']) {
+  assert.equal(
+    CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === 'vulcanus_lava_sausage_dog')?.status,
+    'live'
+  );
+  for (const id of ['gleba_marsh_hound', 'captive_sausage_dog_kennel']) {
     assert.equal(
       CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === id)?.status,
       'upcoming',
@@ -629,7 +640,7 @@ test('Milestone 2 Catalog Parity: live promotions, Nauvis spidertron recipe, 3x3
   }
   const elevatedTech = ALL_TECH_BY_ID.get('elevated_rail');
   assert.ok(elevatedTech?.subtitle.includes('3x3') && !elevatedTech.subtitle.includes('4x4'));
-  assert.equal(ALL_TECH_BY_ID.get('artillery')?.status, 'upcoming');
+  assert.equal(ALL_TECH_BY_ID.get('artillery')?.status, 'live');
 
   // Capypedia exposes Live badges and pinned 2.1.26 links for new/promoted items
   const catalog = buildCapytorioPediaCatalog();

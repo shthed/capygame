@@ -179,17 +179,21 @@ export interface CapytorioPlaceableMapping {
 export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlaceableMapping> = {
   burner_mining_drill: { baseType: 'drill', tierMult: 0.75, tintHex: 0x78716c },
   electric_mining_drill: { baseType: 'drill', tierMult: 1.25, tintHex: 0x0ea5e9 },
+  big_mining_drill: { baseType: 'drill', tierMult: 5.0, tintHex: 0xf97316 },
   pumpjack: { baseType: 'drill', tierMult: 1.4, tintHex: 0x334155 },
   offshore_pump: { baseType: 'drill', tierMult: 1.0, tintHex: 0x0284c7 },
   transport_belt: { baseType: 'belt', tierMult: 1.0, tintHex: 0xfacc15 },
   fast_transport_belt: { baseType: 'belt', tierMult: 2.0, tintHex: 0xef4444 },
   express_transport_belt: { baseType: 'belt', tierMult: 3.0, tintHex: 0x06b6d4 },
+  turbo_transport_belt: { baseType: 'belt', tierMult: 4.0, tintHex: 0x22c55e },
   underground_belt: { baseType: 'tunnel', tierMult: 1.0, tintHex: 0xeab308 },
   fast_underground_belt: { baseType: 'tunnel', tierMult: 2.0, tintHex: 0xef4444 },
   express_underground_belt: { baseType: 'tunnel', tierMult: 3.0, tintHex: 0x06b6d4 },
+  turbo_underground_belt: { baseType: 'tunnel', tierMult: 4.0, tintHex: 0x22c55e },
   splitter: { baseType: 'splitter', tierMult: 1.0, tintHex: 0xeab308 },
   fast_splitter: { baseType: 'splitter', tierMult: 2.0, tintHex: 0xef4444 },
   express_splitter: { baseType: 'splitter', tierMult: 3.0, tintHex: 0x06b6d4 },
+  turbo_splitter: { baseType: 'splitter', tierMult: 4.0, tintHex: 0x22c55e },
   burner_inserter: { baseType: 'inserter', tierMult: 0.75, tintHex: 0x78716c },
   inserter: { baseType: 'inserter', tierMult: 1.0, tintHex: 0xf59e0b },
   long_handed_inserter: { baseType: 'inserter', tierMult: 1.25, tintHex: 0xef4444 },
@@ -210,6 +214,7 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   assembling_machine_1: { baseType: 'assembler', tierMult: 1.0, tintHex: 0x60a5fa },
   assembling_machine_2: { baseType: 'assembler', tierMult: 1.5, tintHex: 0x3b82f6 },
   assembling_machine_3: { baseType: 'assembler', tierMult: 2.5, tintHex: 0xeab308 },
+  foundry: { baseType: 'assembler', tierMult: 4.0, tintHex: 0xf97316 },
   boiler: { baseType: 'boiler', tierMult: 1.0, tintHex: 0x64748b },
   heat_exchanger: { baseType: 'boiler', tierMult: 5.55, tintHex: 0xea580c },
   heating_tower: { baseType: 'boiler', tierMult: 22.2, tintHex: 0xdc2626 },
@@ -237,6 +242,7 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   gun_turret: { baseType: 'inserter', tierMult: 1.5, tintHex: 0xf97316 },
   laser_turret: { baseType: 'inserter', tierMult: 2.0, tintHex: 0xef4444 },
   flamethrower_turret: { baseType: 'chest', tierMult: 2.2, tintHex: 0xf97316 },
+  artillery_turret: { baseType: 'chest', tierMult: 3.0, tintHex: 0xdc2626 },
   rocket_silo: { baseType: 'assembler', tierMult: 2.0, tintHex: 0xf59e0b },
   // Fluids & Chemical Processing
   pipe: { baseType: 'chest', tierMult: 1.0, tintHex: 0x94a3b8 },
@@ -256,6 +262,7 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   locomotive: { baseType: 'chest', tierMult: 2.5, tintHex: 0xdc2626 },
   cargo_wagon: { baseType: 'chest', tierMult: 2.0, tintHex: 0xf59e0b },
   fluid_wagon: { baseType: 'chest', tierMult: 2.0, tintHex: 0x0ea5e9 },
+  artillery_wagon: { baseType: 'chest', tierMult: 3.0, tintHex: 0xdc2626 },
   // Drivable Vehicles
   car: { baseType: 'chest', tierMult: 1.5, tintHex: 0xeab308 },
   tank: { baseType: 'chest', tierMult: 2.5, tintHex: 0x65a30d },
@@ -1146,7 +1153,12 @@ const STORAGE_CHEST_VARIANTS = new Set<string>([
 
 const WALL_VARIANTS = new Set<string>(['stone_wall']);
 const GATE_VARIANTS = new Set<string>(['gate']);
-const TURRET_VARIANTS = new Set<string>(['gun_turret', 'laser_turret', 'flamethrower_turret']);
+const TURRET_VARIANTS = new Set<string>([
+  'gun_turret',
+  'laser_turret',
+  'flamethrower_turret',
+  'artillery_turret',
+]);
 const RAIL_STRUCTURE_VARIANTS = new Set<string>([
   'rail',
   'rail_ramp',
@@ -1155,7 +1167,12 @@ const RAIL_STRUCTURE_VARIANTS = new Set<string>([
   'rail_signal',
   'rail_chain_signal',
 ]);
-const ROLLING_STOCK_VARIANTS = new Set<string>(['locomotive', 'cargo_wagon', 'fluid_wagon']);
+const ROLLING_STOCK_VARIANTS = new Set<string>([
+  'locomotive',
+  'cargo_wagon',
+  'fluid_wagon',
+  'artillery_wagon',
+]);
 const VEHICLE_VARIANTS = new Set<string>(['car', 'tank', 'spidertron']);
 
 export function isCapytorioWallVariant(variantItemId?: string | null): boolean {
@@ -1211,12 +1228,14 @@ const PASSIVE_NO_POWER_VARIANTS = new Set<string>([
   'locomotive',
   'cargo_wagon',
   'fluid_wagon',
+  'artillery_wagon',
   'car',
   'tank',
   'spidertron',
   'offshore_pump',
   'gun_turret',
   'flamethrower_turret',
+  'artillery_turret',
   'cargo_landing_pad',
   'cargo_bay',
   'landing_pad_unloading_bay',
@@ -1237,8 +1256,10 @@ const FLUID_ENTITY_VARIANTS = new Set<string>([
   'steam_turbine',
   'pumpjack',
   'electric_mining_drill',
+  'big_mining_drill',
   'oil_refinery',
   'chemical_plant',
+  'foundry',
   'assembling_machine_2',
   'assembling_machine_3',
   'flamethrower_turret',
@@ -1427,6 +1448,9 @@ export function getCapytorioMachineBasePowerDemandMw(m: {
   if (v === 'laser_turret') return 0.024;
   if (v === 'assembling_machine_2') return 0.15;
   if (v === 'assembling_machine_3') return 0.375;
+  if (v === 'foundry') return 2.5;
+  if (v === 'big_mining_drill') return 0.3;
+  if (v === 'artillery_turret' || v === 'artillery_wagon') return 0;
   if (v === 'oil_refinery') return 0.42;
   if (v === 'chemical_plant') return 0.21;
   if (v === 'centrifuge') return 0.35;
@@ -1581,7 +1605,8 @@ export function getCapytorioBaseFootprint(
   if (
     variantItemId === 'locomotive' ||
     variantItemId === 'cargo_wagon' ||
-    variantItemId === 'fluid_wagon'
+    variantItemId === 'fluid_wagon' ||
+    variantItemId === 'artillery_wagon'
   ) {
     return FP_2X6;
   }
@@ -1600,7 +1625,12 @@ export function getCapytorioBaseFootprint(
   if (variantItemId === 'rail_ramp') {
     return FP_4X16;
   }
-  if (variantItemId === 'oil_refinery' || variantItemId === 'nuclear_reactor') {
+  if (
+    variantItemId === 'oil_refinery' ||
+    variantItemId === 'nuclear_reactor' ||
+    variantItemId === 'foundry' ||
+    variantItemId === 'big_mining_drill'
+  ) {
     return FP_5X5;
   }
   if (variantItemId === 'cargo_landing_pad' || variantItemId === 'space_platform_hub') {
@@ -1619,7 +1649,8 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'rail_support' ||
     variantItemId === 'spidertron' ||
     variantItemId === 'radar' ||
-    variantItemId === 'asteroid_collector'
+    variantItemId === 'asteroid_collector' ||
+    variantItemId === 'artillery_turret'
   ) {
     return FP_3X3;
   }
@@ -1978,9 +2009,35 @@ export function canMachineCraftRecipe(
     ) {
       return true;
     }
+    if (
+      (variant === 'assembling_machine_2' || variant === 'assembling_machine_3') &&
+      (recCat === 'metallurgy-or-assembling' || recCat === 'crafting-with-fluid-or-metallurgy')
+    ) {
+      return true;
+    }
     return false;
   }
   return recipe.station === 'assembler';
+}
+
+/**
+ * Returns a crafting machine's built-in Factorio 2.1.26 base productivity bonus
+ * (e.g. `+0.5` for Foundry, Electromagnetic plant, and Biochamber; `0` otherwise).
+ */
+export function getCapytorioMachineBaseProductivity(variantItemId?: string | null): number {
+  if (!variantItemId) return 0;
+  const fromCatalog = CAPYTORIO_ENTITY_CATALOG[variantItemId]?.baseProductivity;
+  if (typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog > 0) {
+    return fromCatalog;
+  }
+  if (
+    variantItemId === 'foundry' ||
+    variantItemId === 'electromagnetic_plant' ||
+    variantItemId === 'biochamber'
+  ) {
+    return 0.5;
+  }
+  return 0;
 }
 
 /**

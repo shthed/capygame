@@ -143,9 +143,13 @@ export interface CapytorioSerializerHost {
   serializeRails?(): CapytorioRailsSerializedData | undefined;
   serializeVehicles?(): CapytorioVehiclesSerializedData | undefined;
   serializeSausageDogs?(): CapytorioSausageDogsSerializedData | undefined;
+  serializePlanetExtensions?(): import('./CapytorioPlanetContracts').CapytorioPlanetSerializedExtensions | undefined;
   hydrateRails?(data: CapytorioRailsSerializedData | undefined): void;
   hydrateVehicles?(data: CapytorioVehiclesSerializedData | undefined): void;
   hydrateSausageDogs?(data: CapytorioSausageDogsSerializedData | undefined): void;
+  hydratePlanetExtensions?(
+    data: import('./CapytorioPlanetContracts').CapytorioPlanetSerializedExtensions | undefined
+  ): void;
   markHydratedAndRecomputePower(): void;
 }
 
@@ -396,6 +400,7 @@ export function serializeCapytorioEngineState(
   const railsOut = host.serializeRails?.();
   const vehiclesOut = host.serializeVehicles?.();
   const sausageDogsOut = host.serializeSausageDogs?.();
+  const planetExtensionsOut = host.serializePlanetExtensions?.();
   const triggerProgressEntries = host.triggerProgress
     ? Object.entries(host.triggerProgress).filter(
         ([, val]) => typeof val === 'number' && Number.isFinite(val) && val > 0
@@ -425,6 +430,7 @@ export function serializeCapytorioEngineState(
     ...(railsOut ? { rails: railsOut } : {}),
     ...(vehiclesOut ? { vehicles: vehiclesOut } : {}),
     ...(sausageDogsOut ? { sausageDogs: sausageDogsOut } : {}),
+    ...(planetExtensionsOut ? { planetExtensions: planetExtensionsOut } : {}),
     depletions: Array.from(host.oreRemainingOverrides.entries()),
     ...(host.harvestedTrees.size > 0 ? { harvestedTrees: Array.from(host.harvestedTrees.values()) } : {}),
     ...(recentToolsOut.length > 0 ? { recentTools: recentToolsOut } : {}),
@@ -626,9 +632,10 @@ export function hydrateCapytorioEngineState(
     return out;
   };
 
-  // Hydrate sausage dog kennels BEFORE validating machine footprints so machines built on
-  // previously cleared kennel tiles are never rejected as colliding with phantom kennels.
+  // Hydrate sausage dog kennels & planet extensions BEFORE validating machine footprints so machines built on
+  // previously cleared kennel/territory tiles are never rejected as colliding with phantom kennels.
   host.hydrateSausageDogs?.(raw.sausageDogs);
+  host.hydratePlanetExtensions?.(raw.planetExtensions);
 
   const serializedMachineIdMap = new Map<number, number>();
   if (Array.isArray(raw.machines)) {

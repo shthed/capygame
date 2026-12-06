@@ -66,6 +66,7 @@ import type {
   CapytorioSharedItemPoolWriter,
 } from './capytorio/CapytorioDogContracts';
 import type { CapytorioSpacePlatformRendererHandle } from './capytorio/CapytorioSpaceContracts';
+import type { CapytorioPlanetModelRegistry } from './capytorio/CapytorioPlanetContracts';
 import { MAX_CAPYTORIO_FALLEN_TREES } from './capytorio/CapytorioFallenTreeSystem';
 import {
   DEDICATED_CAPYTORIO_VARIANT_MODELS,
@@ -442,8 +443,28 @@ export function populateCapytorioAltBadgeSpec(
   return false;
 }
 
+const REGISTERED_PLANET_MODEL_REGISTRIES: CapytorioPlanetModelRegistry[] = [];
+
+export function registerCapytorioPlanetModelRegistry(registry: CapytorioPlanetModelRegistry): void {
+  if (!REGISTERED_PLANET_MODEL_REGISTRIES.includes(registry)) {
+    REGISTERED_PLANET_MODEL_REGISTRIES.push(registry);
+  }
+}
+
+function hasRegisteredPlanetModel(variantItemId?: string): boolean {
+  if (!variantItemId) return false;
+  for (let i = 0; i < REGISTERED_PLANET_MODEL_REGISTRIES.length; i++) {
+    if (REGISTERED_PLANET_MODEL_REGISTRIES[i].hasDedicatedModel(variantItemId)) return true;
+  }
+  return false;
+}
+
 function resolveMachineMeshKey(type: CapytorioMachineType, variantItemId?: string): string {
-  if (variantItemId && DEDICATED_CAPYTORIO_VARIANT_MODELS.has(variantItemId)) {
+  if (
+    variantItemId &&
+    (DEDICATED_CAPYTORIO_VARIANT_MODELS.has(variantItemId) ||
+      hasRegisteredPlanetModel(variantItemId))
+  ) {
     return variantItemId;
   }
   return type;
@@ -487,7 +508,14 @@ export function resolveMachineVisualScale(
     variantItemId === 'space_platform_hub' ||
     variantItemId === 'asteroid_collector' ||
     variantItemId === 'crusher' ||
-    variantItemId === 'thruster'
+    variantItemId === 'thruster' ||
+    variantItemId === 'foundry' ||
+    variantItemId === 'big_mining_drill' ||
+    variantItemId === 'turbo_transport_belt' ||
+    variantItemId === 'turbo_underground_belt' ||
+    variantItemId === 'turbo_splitter' ||
+    variantItemId === 'artillery_turret' ||
+    variantItemId === 'artillery_wagon'
   ) {
     // Constructed natively at exact local tile proportions
     out[0] = 1.0;
@@ -3494,7 +3522,16 @@ export class Capytorio3DRenderer {
     g.userData.ignoreCameraFade = true;
 
     // Stepped cast-iron plinth with corner anchor bolts sitting flush on y = 0
-    if (!variantSkipsDefaultPlinth(variantItemId)) {
+    let planetSkipsPlinth = false;
+    if (variantItemId) {
+      for (let pi = 0; pi < REGISTERED_PLANET_MODEL_REGISTRIES.length; pi++) {
+        if (REGISTERED_PLANET_MODEL_REGISTRIES[pi].skipsDefaultPlinth(variantItemId)) {
+          planetSkipsPlinth = true;
+          break;
+        }
+      }
+    }
+    if (!variantSkipsDefaultPlinth(variantItemId) && !planetSkipsPlinth) {
       const plinth = new THREE.Mesh(
         type === 'splitter'
           ? this.getCachedMachineGeo('plinth_splitter_2x1', () => {
@@ -3531,24 +3568,43 @@ export class Capytorio3DRenderer {
       g.add(plinth);
     }
 
-    // Dedicated procedural 3D silhouette for distinct placeable building variants
-    if (
-      variantItemId &&
-      DEDICATED_CAPYTORIO_VARIANT_MODELS.has(variantItemId) &&
-      buildDedicatedVariantModel(variantItemId, g, {
-        getCachedGeo: (key, builder) => this.getCachedMachineGeo(key, builder),
-        chamferedBox: (w, h, d, bevel = 0.08) => createChamferedBoxGeometry(w, h, d, bevel),
-        mergeGeos: (geos) => mergeSimpleIndexedGeometries(geos),
+    // Dedicated procedural 3D silhouette for distinct placeable building variants (core + lazy planet chunks)
+    if (variantItemId) {
+      const buildCtx = {
+        getCachedGeo: (key: string, builder: () => THREE.BufferGeometry) =>
+          this.getCachedMachineGeo(key, builder),
+        chamferedBox: (w: number, h: number, d: number, bevel = 0.08) =>
+          createChamferedBoxGeometry(w, h, d, bevel),
+        mergeGeos: (geos: THREE.BufferGeometry[]) => mergeSimpleIndexedGeometries(geos),
         mats: this.variantMats,
         accentMat,
         accentMeshes,
-      })
-    ) {
-      g.traverse((node) => {
-        node.userData.__occluderRoot = g;
-        node.userData.ignoreCameraFade = true;
-      });
-      return g;
+      };
+      if (
+        DEDICATED_CAPYTORIO_VARIANT_MODELS.has(variantItemId) &&
+        buildDedicatedVariantModel(variantItemId, g, buildCtx)
+      ) {
+        g.traverse((node) => {
+          node.userData.__occluderRoot = g;
+          node.userData.ignoreCameraFade = true;
+        });
+        return g;
+      }
+      for (let pi = 0; pi < REGISTERED_PLANET_MODEL_REGISTRIES.length; pi++) {
+        const planetGroup = REGISTERED_PLANET_MODEL_REGISTRIES[pi].buildVariantModel(
+          variantItemId,
+          buildCtx,
+          type
+        );
+        if (planetGroup) {
+          g.add(planetGroup);
+          g.traverse((node) => {
+            node.userData.__occluderRoot = g;
+            node.userData.ignoreCameraFade = true;
+          });
+          return g;
+        }
+      }
     }
 
     if (type === 'drill') {

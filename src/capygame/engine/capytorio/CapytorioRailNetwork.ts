@@ -1402,6 +1402,10 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       car.fluidId = null;
       car.fluidAmount = 0;
       car.fluidTemperatureC = 15;
+    } else if (kind === 'artillery_wagon') {
+      car.cargoInventory = {};
+      car.cargoSlotLimit = 1;
+      car.cargoSlotFilters = ['artillery_shell'];
     }
 
     // Attempt directional auto-coupling onto an existing adjacent train's head or tail on connected rails
@@ -2955,7 +2959,8 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
           if (
             rawCar.kind !== 'locomotive' &&
             rawCar.kind !== 'cargo_wagon' &&
-            rawCar.kind !== 'fluid_wagon'
+            rawCar.kind !== 'fluid_wagon' &&
+            rawCar.kind !== 'artillery_wagon'
           ) {
             continue;
           }
@@ -3000,7 +3005,11 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
                 ? rawCar.fuelEnergyRemainingMj
                 : 0;
           }
-          if (rawCar.cargoInventory !== undefined || rawCar.kind === 'cargo_wagon') {
+          if (
+            rawCar.cargoInventory !== undefined ||
+            rawCar.kind === 'cargo_wagon' ||
+            rawCar.kind === 'artillery_wagon'
+          ) {
             sanitizedCar.cargoInventory = sanitizeItemInventory(rawCar.cargoInventory);
           }
           if (rawCar.cargoSlotLimit !== undefined) {
@@ -5653,5 +5662,52 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
         }
       }
     }
+  }
+
+  public findReadyArtilleryWagonInRange(
+    targetGx: number,
+    targetGz: number,
+    maxRangeTiles: number,
+    freeBuild = false
+  ): { trainId: number; carId: number; gx: number; gz: number } | null {
+    const maxDistSq = maxRangeTiles * maxRangeTiles;
+    let best: { trainId: number; carId: number; gx: number; gz: number } | null = null;
+    let bestDistSq = maxDistSq;
+    for (let t = 0; t < this.trains.length; t++) {
+      const tr = this.trains[t];
+      // Artillery wagons fire only when the train is stationary
+      if (Math.abs(tr.speedMps) > 0.08) continue;
+      for (let c = 0; c < tr.cars.length; c++) {
+        const car = tr.cars[c];
+        if (car.kind !== 'artillery_wagon') continue;
+        const shells = car.cargoInventory?.artillery_shell ?? 0;
+        if (!freeBuild && shells < 1) continue;
+        const gx = Math.round(car.lx / CAPYTORIO_TILE_SIZE);
+        const gz = Math.round(car.lz / CAPYTORIO_TILE_SIZE);
+        const dx = targetGx - gx;
+        const dz = targetGz - gz;
+        const dSq = dx * dx + dz * dz;
+        if (dSq <= bestDistSq) {
+          bestDistSq = dSq;
+          best = { trainId: tr.id, carId: car.id, gx, gz };
+        }
+      }
+    }
+    return best;
+  }
+
+  public consumeArtilleryWagonShell(trainId: number, carId: number): boolean {
+    const tr = this.trains.find((t) => t.id === trainId);
+    if (!tr) return false;
+    const car = tr.cars.find((c) => c.id === carId && c.kind === 'artillery_wagon');
+    if (!car || !car.cargoInventory) return false;
+    const cur = car.cargoInventory.artillery_shell ?? 0;
+    if (cur < 1) return false;
+    if (cur <= 1) {
+      delete car.cargoInventory.artillery_shell;
+    } else {
+      car.cargoInventory.artillery_shell = cur - 1;
+    }
+    return true;
   }
 }
