@@ -215,6 +215,7 @@ export const CapyPerfLogPopover: React.FC<CapyPerfLogPopoverProps> = ({
               data-testid="perf-log-entry-row"
               onClick={() => onOpenIncidentReport?.(entry)}
               onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
                   onOpenIncidentReport?.(entry);
