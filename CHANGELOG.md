@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.84.0] - 2026-12-06
+## [1.84.0] - 2026-12-06 ([#108](https://github.com/shthed/capygame/pull/108))
 
 - Completed **Capytorio**'s full Factorio `2.1.26` handheld arsenal and throwable capsule catalog (`12` new items & recipes bringing live recipes to `317`): all `8` handheld weapons (`Pistol`, `Submachine gun`, `Shotgun`, `Combat shotgun`, `Flamethrower`, `Rocket launcher`, `Tesla gun`, `Railgun`) and all `7` non-lethal throwable capsules (`Grenade`, `Cluster grenade` with `7` radial sub-bursts, `Citrus repellent capsule` [`poison-capsule`], `Slowdown capsule`, and `Defender`/`Distractor`/`Destroyer` escort drone capsules), backed by dedicated SVG icons and verified Factorio `2.1.26` Capypedia source links. *(Est. ~2d by hand / ~20m AI)*
 - Added a zero-allocation SoA combat projectile, lingering cloud, and escort drone engine (`CapytorioCombatProjectilePool.ts` in `feature-capytorio-dogs`) with pooled 3D instanced rendering in `CapytorioSausageDogRenderer.ts`: `Slowdown capsule` clouds apply `30 s` `25%`-speed stickers across Nauvis Sausage Dogs, Vulcanus Lava Dogs, and Gleba Marsh Hounds; `Citrus repellent capsule` clouds gently steer raiding dogs into retreat with zero building damage; and `Defender` (`1` orbiter), `Distractor` (`3` stationary laser turrets), and `Destroyer` (`5` electric-beam orbiters) drones honor the `followerRobotCap` (`15`). *(Est. ~2.5d by hand / ~25m AI)*
