@@ -264,8 +264,10 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
         const dx = gx - heroGx;
         const dz = gz - heroGz;
         if (dx * dx + dz * dz <= 16) {
-          this.heroStaticHopSec = HERO_STATIC_HOP_SEC;
-          triggeredHeroHop = true;
+          if (!engine.absorbHeroShockOrStun(25)) {
+            this.heroStaticHopSec = HERO_STATIC_HOP_SEC;
+            triggeredHeroHop = true;
+          }
         }
       }
     }

@@ -545,6 +545,7 @@ export function isCapytorioMachineSolid(machineType: string, variantItemId?: str
     return false;
   }
   if (
+    variantItemId === 'land_mine' ||
     isCapytorioWeavablePoleVariant(variantItemId) ||
     isCapytorioJumpablePipeVariant(variantItemId) ||
     isCapytorioHeatPipeVariant(variantItemId) ||

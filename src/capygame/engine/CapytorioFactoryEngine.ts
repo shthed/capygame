@@ -226,8 +226,13 @@ import type {
   CapytorioUniverseHostLike,
 } from './capytorio/CapytorioSpaceContracts';
 import {
+  ARMOR_GRID_DIMENSIONS,
   CapytorioBotNetwork,
+  EQUIPMENT_GRID_SPECS,
   canPlaceEquipmentInGrid,
+  createEmptyPersonalEquipmentEffects,
+  findFirstFitInRectGrid,
+  isEquipmentItemId,
   isLogisticChestVariant,
   stepPersonalEquipmentGrid,
   type ArmorVariantId,
@@ -1797,19 +1802,24 @@ export class CapytorioFactoryEngine {
     armorId: null,
     modules: [],
     storedEnergyMj: 0,
+    shieldHp: 0,
   };
-  public readonly equipmentEffects: PersonalEquipmentGridEffects = {
-    gridWidth: 0,
-    gridHeight: 0,
-    powerGenKw: 0,
-    powerDrawKw: 0,
-    batteryCapacityMj: 0,
-    storedEnergyMj: 0,
-    walkSpeedMultiplier: 1.0,
-    beltImmunityActive: false,
-    personalRoboportBots: 0,
-    personalRoboportRadius: 0,
-  };
+  public readonly equipmentEffects: PersonalEquipmentGridEffects =
+    createEmptyPersonalEquipmentEffects();
+  private personalRoboportTimerSec = 0;
+  private personalLaserTimerSec = 0;
+  private dischargeDefenseCooldownSec = 0;
+  private landMineScanTimerSec = 0;
+  private readonly equipmentFitScratch = { x: 0, y: 0 };
+  private readonly anyPlanetDogTargetScratch: {
+    planet: 'nauvis' | 'vulcanus' | 'gleba';
+    dogId: number;
+    lx: number;
+    lz: number;
+    distMeters: number;
+  } = { planet: 'nauvis', dogId: -1, lx: 0, lz: 0, distMeters: 0 };
+  private readonly radialSplashIdsScratch: number[] = [];
+  private readonly triggeredLandMineTilesScratch: number[] = [];
   private readonly drawHeatForExchangerFn = (machineId: number, requestedMj: number): number =>
     this.heatNetwork.drawHeatForExchanger(machineId, requestedMj);
   private readonly botStepCallbacks: BotNetworkCallbacks = {
@@ -2872,19 +2882,12 @@ export class CapytorioFactoryEngine {
       hasTreeAt: (gx, gz) => this.hasTreeAt(gx, gz),
       harvestTreeAt: (gx, gz) => this.harvestTreeAtForVehicle(gx, gz),
       findNearestDogTarget: (lx, lz, maxRangeMeters) => {
-        const ds = this.sausageDogSystem;
-        if (!ds) return null;
-        const found = ds.getNearestDogForBoop(
-          lx,
-          lz,
-          maxRangeMeters / CAPYTORIO_TILE_SIZE,
-          this.dogBoopNearestScratch
-        );
+        const found = this.findNearestAnyPlanetDog(lx, lz, maxRangeMeters);
         if (!found) return null;
         this.vehicleDogTargetScratch.dogId = found.dogId;
         this.vehicleDogTargetScratch.lx = found.lx;
         this.vehicleDogTargetScratch.lz = found.lz;
-        this.vehicleDogTargetScratch.distMeters = found.distTiles * CAPYTORIO_TILE_SIZE;
+        this.vehicleDogTargetScratch.distMeters = found.distMeters;
         return this.vehicleDogTargetScratch;
       },
       onWeaponFire: (
@@ -2895,33 +2898,52 @@ export class CapytorioFactoryEngine {
         targetLz,
         rawDamage,
         damageType,
-        splashRadiusMeters
+        splashRadiusMeters,
+        ammoItemId
       ) => {
         const veh = this.vehicleSystem?.getVehicleById(vehicleId);
         const startLx = veh ? veh.lx : targetLx;
         const startLz = veh ? veh.lz : targetLz;
-        const ds = this.sausageDogSystem;
-        if (ds) {
+        if (ammoItemId === 'atomic_bomb') {
+          this.triggerAtomicMegaBoop(targetLx, targetLz);
+        } else {
           if (targetDogId !== null) {
-            ds.applyTurretDamage(targetDogId, rawDamage, damageType, this.dogStepCtx);
+            this.applyUnifiedDamageToDogById(targetDogId, targetLx, targetLz, rawDamage, damageType);
           }
           if (splashRadiusMeters > 0) {
-            const rSq = splashRadiusMeters * splashRadiusMeters;
-            const dogs = ds.getActiveDogs();
-            for (let di = 0; di < dogs.length; di++) {
-              const d = dogs[di];
-              if (d.id === targetDogId || d.state === 'sleeping' || d.state === 'underground') continue;
-              const dx = d.lx - targetLx;
-              const dz = d.lz - targetLz;
-              if (dx * dx + dz * dz <= rSq) {
-                ds.applyTurretDamage(d.id, rawDamage * 0.5, damageType, this.dogStepCtx);
-              }
-            }
+            this.applyRadialNonLethalBurst(
+              targetLx,
+              targetLz,
+              splashRadiusMeters,
+              rawDamage * 0.5,
+              damageType,
+              targetDogId
+            );
           }
+        }
+        const ds = this.sausageDogSystem;
+        if (ds) {
           const vfxKind = damageType === 'fire' ? 'flame' : damageType === 'explosion' ? 'boop' : 'muzzle';
           const vfxColor =
-            damageType === 'fire' ? 0xf97316 : damageType === 'explosion' ? 0xfacc15 : 0xfde047;
-          ds.recordTurretVfx(vfxKind, startLx, 1.3, startLz, targetLx, 0.7, targetLz, 0.18, vfxColor, 1.2);
+            ammoItemId === 'atomic_bomb'
+              ? 0x4ade80
+              : damageType === 'fire'
+                ? 0xf97316
+                : damageType === 'explosion'
+                  ? 0xfacc15
+                  : 0xfde047;
+          ds.recordTurretVfx(
+            vfxKind,
+            startLx,
+            1.3,
+            startLz,
+            targetLx,
+            0.7,
+            targetLz,
+            ammoItemId === 'atomic_bomb' ? 0.5 : 0.18,
+            vfxColor,
+            ammoItemId === 'atomic_bomb' ? 3.5 : 1.2
+          );
         }
         this.activeStepCallbacks?.onTurretFire?.(damageType, startLx, startLz);
       },
@@ -4248,6 +4270,11 @@ export class CapytorioFactoryEngine {
     this.equipmentGrid.armorId = null;
     this.equipmentGrid.modules.length = 0;
     this.equipmentGrid.storedEnergyMj = 0;
+    this.equipmentGrid.shieldHp = 0;
+    this.personalRoboportTimerSec = 0;
+    this.personalLaserTimerSec = 0;
+    this.dischargeDefenseCooldownSec = 0;
+    this.landMineScanTimerSec = 0;
     this.stashedRailsData = null;
     this.stashedVehiclesData = null;
     this.stashedSausageDogsData = null;
@@ -7120,8 +7147,50 @@ export class CapytorioFactoryEngine {
     return true;
   }
 
-  public removeEquipmentModule(x: number, y: number): EquipmentItemId | null {
-    const idx = this.equipmentGrid.modules.findIndex((m) => m.x === x && m.y === y);
+  public installEquipmentModuleAutoFit(
+    moduleId: EquipmentItemId,
+    quality?: CapytorioQualityId
+  ): boolean {
+    if (!this.equipmentGrid.armorId || !isEquipmentItemId(moduleId)) return false;
+    const dims = ARMOR_GRID_DIMENSIONS[this.equipmentGrid.armorId];
+    if (!dims) return false;
+    const fit = findFirstFitInRectGrid(
+      dims.width,
+      dims.height,
+      this.equipmentGrid.modules,
+      moduleId,
+      this.equipmentFitScratch
+    );
+    if (!fit) return false;
+    return this.installEquipmentModule(moduleId, fit.x, fit.y, quality);
+  }
+
+  public removeEquipmentModule(x: number, y?: number): EquipmentItemId | null {
+    let idx = -1;
+    if (y === undefined) {
+      if (Number.isInteger(x) && x >= 0 && x < this.equipmentGrid.modules.length) {
+        idx = x;
+      }
+    } else {
+      for (let i = 0; i < this.equipmentGrid.modules.length; i++) {
+        const m = this.equipmentGrid.modules[i];
+        if (m.x === x && m.y === y) {
+          idx = i;
+          break;
+        }
+        const spec = EQUIPMENT_GRID_SPECS[m.id];
+        if (
+          spec &&
+          x >= m.x &&
+          x < m.x + spec.width &&
+          y >= m.y &&
+          y < m.y + spec.height
+        ) {
+          idx = i;
+          break;
+        }
+      }
+    }
     if (idx < 0) return null;
     const [removed] = this.equipmentGrid.modules.splice(idx, 1);
     if (removed) {
@@ -7142,6 +7211,625 @@ export class CapytorioFactoryEngine {
 
   public isHeroJetpackHoverActive(): boolean {
     return Boolean(this.equipmentEffects.jetpackHoverActive);
+  }
+
+  public isNightVisionActive(): boolean {
+    if (this.equipmentEffects.nightVisionActive) return true;
+    const embarked = this.vehicleSystem?.getEmbarkedVehicle();
+    if (embarked && this.vehicleSystem) {
+      return this.vehicleSystem.isVehicleNightVisionActive(embarked.id);
+    }
+    return false;
+  }
+
+  public getHeroToolbeltBonusSlots(): number {
+    return this.equipmentEffects.toolbeltBonusSlots ?? 0;
+  }
+
+  /**
+   * Absorbs a non-lethal hero shock/stun (e.g., Fulgora lightning crackle or playful dog bump)
+   * using personal Energy Shield MK1/MK2 HP. Returns true when fully absorbed.
+   */
+  public absorbHeroShockOrStun(damagePoints: number): boolean {
+    if (!Number.isFinite(damagePoints) || damagePoints <= 0) return false;
+    const cur = this.equipmentGrid.shieldHp ?? 0;
+    if (cur <= 0) return false;
+    if (cur >= damagePoints) {
+      this.equipmentGrid.shieldHp = cur - damagePoints;
+      this.equipmentEffects.shieldHp = this.equipmentGrid.shieldHp;
+      return true;
+    }
+    this.equipmentGrid.shieldHp = 0;
+    this.equipmentEffects.shieldHp = 0;
+    return false;
+  }
+
+  private findNearestAnyPlanetDog(
+    lx: number,
+    lz: number,
+    maxRangeMeters: number
+  ): {
+    planet: 'nauvis' | 'vulcanus' | 'gleba';
+    dogId: number;
+    lx: number;
+    lz: number;
+    distMeters: number;
+  } | null {
+    let bestDistSq = maxRangeMeters * maxRangeMeters;
+    let found = false;
+    let bestPlanet: 'nauvis' | 'vulcanus' | 'gleba' = 'nauvis';
+    let bestId = -1;
+    let bestLx = 0;
+    let bestLz = 0;
+
+    const ds = this.sausageDogSystem;
+    if (ds) {
+      const nFound = ds.getNearestDogForBoop(
+        lx,
+        lz,
+        maxRangeMeters / CAPYTORIO_TILE_SIZE,
+        this.dogBoopNearestScratch
+      );
+      if (nFound) {
+        const dMeters = nFound.distTiles * CAPYTORIO_TILE_SIZE;
+        const dSq = dMeters * dMeters;
+        if (dSq <= bestDistSq) {
+          bestDistSq = dSq;
+          found = true;
+          bestPlanet = 'nauvis';
+          bestId = nFound.dogId;
+          bestLx = nFound.lx;
+          bestLz = nFound.lz;
+        }
+      }
+    }
+
+    const vk = this.vulcanusKernel;
+    if (vk) {
+      const lavaDogs = vk.listActiveLavaDogs();
+      for (let i = 0; i < lavaDogs.length; i++) {
+        const d = lavaDogs[i];
+        if (d.state === 'retreating') continue;
+        const dx = d.lx - lx;
+        const dz = d.lz - lz;
+        const dSq = dx * dx + dz * dz;
+        if (dSq <= bestDistSq) {
+          bestDistSq = dSq;
+          found = true;
+          bestPlanet = 'vulcanus';
+          bestId = d.id;
+          bestLx = d.lx;
+          bestLz = d.lz;
+        }
+      }
+    }
+
+    const gk = this.glebaKernel;
+    if (gk) {
+      const marshHounds = gk.listActiveMarshHounds();
+      for (let i = 0; i < marshHounds.length; i++) {
+        const d = marshHounds[i];
+        if (d.state === 'retreating') continue;
+        const dx = d.lx - lx;
+        const dz = d.lz - lz;
+        const dSq = dx * dx + dz * dz;
+        if (dSq <= bestDistSq) {
+          bestDistSq = dSq;
+          found = true;
+          bestPlanet = 'gleba';
+          bestId = d.id;
+          bestLx = d.lx;
+          bestLz = d.lz;
+        }
+      }
+    }
+
+    if (!found) return null;
+    this.anyPlanetDogTargetScratch.planet = bestPlanet;
+    this.anyPlanetDogTargetScratch.dogId = bestId;
+    this.anyPlanetDogTargetScratch.lx = bestLx;
+    this.anyPlanetDogTargetScratch.lz = bestLz;
+    this.anyPlanetDogTargetScratch.distMeters = Math.sqrt(bestDistSq);
+    return this.anyPlanetDogTargetScratch;
+  }
+
+  private applyUnifiedDamageToDogById(
+    dogId: number,
+    hintLx: number,
+    hintLz: number,
+    rawDamage: number,
+    damageType: 'physical' | 'laser' | 'fire' | 'electric' | 'explosion'
+  ): boolean {
+    if (this.sausageDogSystem) {
+      const dogs = this.sausageDogSystem.getActiveDogs();
+      for (let i = 0; i < dogs.length; i++) {
+        const d = dogs[i];
+        if (d.id === dogId && Math.abs(d.lx - hintLx) <= 4 && Math.abs(d.lz - hintLz) <= 4) {
+          this.sausageDogSystem.applyTurretDamage(dogId, rawDamage, damageType, this.dogStepCtx);
+          return true;
+        }
+      }
+    }
+    if (this.vulcanusKernel) {
+      const lavaDogs = this.vulcanusKernel.listActiveLavaDogs();
+      for (let i = 0; i < lavaDogs.length; i++) {
+        if (lavaDogs[i].id === dogId) {
+          this.vulcanusKernel.damageLavaDog(this, dogId, rawDamage, damageType);
+          return true;
+        }
+      }
+    }
+    if (this.glebaKernel) {
+      const marshHounds = this.glebaKernel.listActiveMarshHounds();
+      for (let i = 0; i < marshHounds.length; i++) {
+        if (marshHounds[i].id === dogId) {
+          this.glebaKernel.damageMarshHound(this, dogId, rawDamage, damageType);
+          return true;
+        }
+      }
+    }
+    // Fallback: try Nauvis directly if coordinates shifted slightly between find & fire
+    if (this.sausageDogSystem) {
+      const dogs = this.sausageDogSystem.getActiveDogs();
+      for (let i = 0; i < dogs.length; i++) {
+        if (dogs[i].id === dogId) {
+          this.sausageDogSystem.applyTurretDamage(dogId, rawDamage, damageType, this.dogStepCtx);
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private applyRadialNonLethalBurst(
+    centerLx: number,
+    centerLz: number,
+    radiusMeters: number,
+    rawDamage: number,
+    damageType: 'physical' | 'laser' | 'fire' | 'electric' | 'explosion',
+    excludeDogId: number | null = null
+  ): number {
+    const rSq = radiusMeters * radiusMeters;
+    let affected = 0;
+
+    if (this.sausageDogSystem) {
+      this.radialSplashIdsScratch.length = 0;
+      const dogs = this.sausageDogSystem.getActiveDogs();
+      for (let i = 0; i < dogs.length; i++) {
+        const d = dogs[i];
+        if (d.id === excludeDogId || d.state === 'sleeping' || d.state === 'underground') continue;
+        const dx = d.lx - centerLx;
+        const dz = d.lz - centerLz;
+        if (dx * dx + dz * dz <= rSq) {
+          this.radialSplashIdsScratch.push(d.id);
+        }
+      }
+      for (let i = 0; i < this.radialSplashIdsScratch.length; i++) {
+        this.sausageDogSystem.applyTurretDamage(
+          this.radialSplashIdsScratch[i],
+          rawDamage,
+          damageType,
+          this.dogStepCtx
+        );
+        affected++;
+      }
+    }
+
+    if (this.vulcanusKernel) {
+      this.radialSplashIdsScratch.length = 0;
+      const lavaDogs = this.vulcanusKernel.listActiveLavaDogs();
+      for (let i = 0; i < lavaDogs.length; i++) {
+        const d = lavaDogs[i];
+        if (d.id === excludeDogId || d.state === 'retreating') continue;
+        const dx = d.lx - centerLx;
+        const dz = d.lz - centerLz;
+        if (dx * dx + dz * dz <= rSq) {
+          this.radialSplashIdsScratch.push(d.id);
+        }
+      }
+      for (let i = 0; i < this.radialSplashIdsScratch.length; i++) {
+        this.vulcanusKernel.damageLavaDog(this, this.radialSplashIdsScratch[i], rawDamage, damageType);
+        affected++;
+      }
+    }
+
+    if (this.glebaKernel) {
+      this.radialSplashIdsScratch.length = 0;
+      const marshHounds = this.glebaKernel.listActiveMarshHounds();
+      for (let i = 0; i < marshHounds.length; i++) {
+        const d = marshHounds[i];
+        if (d.id === excludeDogId || d.state === 'retreating') continue;
+        const dx = d.lx - centerLx;
+        const dz = d.lz - centerLz;
+        if (dx * dx + dz * dz <= rSq) {
+          this.radialSplashIdsScratch.push(d.id);
+        }
+      }
+      for (let i = 0; i < this.radialSplashIdsScratch.length; i++) {
+        this.glebaKernel.damageMarshHound(this, this.radialSplashIdsScratch[i], rawDamage, damageType);
+        affected++;
+      }
+    }
+
+    this.radialSplashIdsScratch.length = 0;
+    return affected;
+  }
+
+  /**
+   * Non-lethal Atomic Bomb mega-boop (35-tile radius):
+   * - All Sausage Dogs (Nauvis, Vulcanus, Gleba) pop carried items safely onto dry land and
+   *   happy-hop home to their kennels (zero lethal kills).
+   * - Clears nearby wild trees and cliffs while preserving 100% of factory buildings.
+   */
+  public triggerAtomicMegaBoop(
+    targetLx: number,
+    targetLz: number
+  ): { dogsAffected: number; treesCleared: number; cliffsCleared: number } {
+    const radiusMeters = 35 * CAPYTORIO_TILE_SIZE;
+    const dogsAffected = this.applyRadialNonLethalBurst(
+      targetLx,
+      targetLz,
+      radiusMeters,
+      1200,
+      'explosion',
+      null
+    );
+    const centerGx = Math.round(targetLx / CAPYTORIO_TILE_SIZE);
+    const centerGz = Math.round(targetLz / CAPYTORIO_TILE_SIZE);
+    let treesCleared = 0;
+    const treeRadius = 10;
+    for (let dz = -treeRadius; dz <= treeRadius && treesCleared < 28; dz++) {
+      for (let dx = -treeRadius; dx <= treeRadius && treesCleared < 28; dx++) {
+        if (dx * dx + dz * dz > treeRadius * treeRadius) continue;
+        const gx = centerGx + dx;
+        const gz = centerGz + dz;
+        if (this.hasTreeAt(gx, gz) && this.harvestTreeAtForVehicle(gx, gz)) {
+          treesCleared++;
+        }
+      }
+    }
+    const cliffRes = this.throwCliffExplosivesAt(centerGx, centerGz, 8, {
+      freeBuild: true,
+      skipItemCost: true,
+    });
+    return {
+      dogsAffected,
+      treesCleared,
+      cliffsCleared: cliffRes.clearedCount,
+    };
+  }
+
+  /**
+   * Triggers a radial Discharge Defense pulse (8m radius) from Personal Armor or a vehicle grid
+   * (inspected `vehicleId` or embarked vehicle), draining 2 MJ of equipment battery to non-lethally
+   * shoo and stun nearby raiding Sausage Dogs.
+   */
+  public triggerDischargeDefensePulse(
+    centerLx?: number,
+    centerLz?: number,
+    vehicleId?: number
+  ): { ok: boolean; dogsAffected: number; reason?: string } {
+    const targetVehicle =
+      vehicleId !== undefined
+        ? (this.vehicleSystem?.getVehicleById(vehicleId) ?? null)
+        : (this.vehicleSystem?.getEmbarkedVehicle() ?? null);
+    const useSpecificVehicle = vehicleId !== undefined;
+    const personalCount = useSpecificVehicle ? 0 : (this.equipmentEffects.dischargeDefenseCount ?? 0);
+    let vehicleCount = 0;
+    if (targetVehicle) {
+      for (let i = 0; i < targetVehicle.equipmentModules.length; i++) {
+        if (targetVehicle.equipmentModules[i].moduleId === 'discharge_defense_equipment') {
+          vehicleCount++;
+        }
+      }
+    }
+    const totalModules = personalCount + vehicleCount;
+    if (totalModules <= 0) {
+      return { ok: false, dogsAffected: 0, reason: 'Install Discharge defense in armor or vehicle grid first' };
+    }
+    if (this.dischargeDefenseCooldownSec > 0.001) {
+      return { ok: false, dogsAffected: 0, reason: 'Discharge defense recharging' };
+    }
+    const energyCostMj = 2.0;
+    if (!this.freeBuildMode) {
+      if (!useSpecificVehicle && personalCount > 0 && this.equipmentGrid.storedEnergyMj >= energyCostMj) {
+        this.equipmentGrid.storedEnergyMj = Math.max(0, this.equipmentGrid.storedEnergyMj - energyCostMj);
+        this.equipmentEffects.storedEnergyMj = this.equipmentGrid.storedEnergyMj;
+      } else if (targetVehicle && vehicleCount > 0 && targetVehicle.batteryEnergyMj >= energyCostMj) {
+        targetVehicle.batteryEnergyMj = Math.max(0, targetVehicle.batteryEnergyMj - energyCostMj);
+      } else {
+        return { ok: false, dogsAffected: 0, reason: 'Need 2 MJ equipment battery energy for Discharge pulse' };
+      }
+    }
+
+    const pulseLx =
+      centerLx !== undefined ? centerLx : targetVehicle ? targetVehicle.lx : this.heroLx;
+    const pulseLz =
+      centerLz !== undefined ? centerLz : targetVehicle ? targetVehicle.lz : this.heroLz;
+
+    this.dischargeDefenseCooldownSec = 0.5;
+    const radiusMeters = Math.max(
+      8.0,
+      useSpecificVehicle ? 8.0 : (this.equipmentEffects.dischargeDefenseRadiusMeters ?? 8.0)
+    );
+    const damage = 65 * totalModules;
+    const dogsAffected = this.applyRadialNonLethalBurst(
+      pulseLx,
+      pulseLz,
+      radiusMeters,
+      damage,
+      'electric',
+      null
+    );
+    if (this.sausageDogSystem) {
+      this.sausageDogSystem.recordTurretVfx(
+        'boop',
+        pulseLx,
+        1.1,
+        pulseLz,
+        pulseLx,
+        1.1,
+        pulseLz,
+        0.32,
+        0x38bdf8,
+        2.4
+      );
+    }
+    this.activeStepCallbacks?.onTurretFire?.('laser', pulseLx, pulseLz);
+    return { ok: true, dogsAffected };
+  }
+
+  private stepPersonalEquipmentActiveBehaviors(dt: number): void {
+    if (this.dischargeDefenseCooldownSec > 0) {
+      this.dischargeDefenseCooldownSec = Math.max(0, this.dischargeDefenseCooldownSec - dt);
+    }
+
+    // 1. Personal Roboport Dispatch (0.5s cadence, strictly zero-alloc): build ghosts, repair damaged machines, deconstruct, clear marked cliffs
+    const roboBots = this.equipmentEffects.personalRoboportBots;
+    const roboRadius = this.equipmentEffects.personalRoboportRadius;
+    if (roboBots > 0 && roboRadius > 0) {
+      this.personalRoboportTimerSec += dt;
+      if (this.personalRoboportTimerSec >= 0.5) {
+        this.personalRoboportTimerSec = 0;
+        const centerGx = this.heroLx / CAPYTORIO_TILE_SIZE;
+        const centerGz = this.heroLz / CAPYTORIO_TILE_SIZE;
+        const rSq = roboRadius * roboRadius;
+        let opsRemaining = Math.min(4, roboBots);
+
+        // 1a. Construct pending ghosts around hero
+        const ghosts = this.botNetwork.pendingGhosts;
+        for (
+          let g = ghosts.length - 1;
+          g >= 0 && opsRemaining > 0 && (this.freeBuildMode || this.equipmentGrid.storedEnergyMj >= 0.05);
+          g--
+        ) {
+          const ghost = ghosts[g];
+          const dx = ghost.gx - centerGx;
+          const dz = ghost.gz - centerGz;
+          if (dx * dx + dz * dz > rSq) continue;
+          const itemId = ghost.toolId as CapytorioItemId;
+          if (this.freeBuildMode || this.getPocketItemCount(itemId) >= 1) {
+            const res = this.placeMachine(ghost.toolId, ghost.gx, ghost.gz, ghost.dir, ghost.recipeId);
+            if (res.ok) {
+              ghosts.splice(g, 1);
+              if (!this.freeBuildMode) {
+                this.equipmentGrid.storedEnergyMj = Math.max(0, this.equipmentGrid.storedEnergyMj - 0.05);
+                this.equipmentEffects.storedEnergyMj = this.equipmentGrid.storedEnergyMj;
+              }
+              opsRemaining--;
+            }
+          }
+        }
+
+        // 1b. Repair damaged machines & fulfill deconstructions around hero
+        if (opsRemaining > 0 && (this.freeBuildMode || this.equipmentGrid.storedEnergyMj >= 0.05)) {
+          const machines = this.machineStepList;
+          for (
+            let i = 0;
+            i < machines.length &&
+            opsRemaining > 0 &&
+            (this.freeBuildMode || this.equipmentGrid.storedEnergyMj >= 0.05);
+            i++
+          ) {
+            const m = machines[i];
+            const dx = m.gx - centerGx;
+            const dz = m.gz - centerGz;
+            if (dx * dx + dz * dz > rSq) continue;
+            if (m.markedForDeconstruction) {
+              m.markedForDeconstruction = false;
+              if (this.demolishAt(m.gx, m.gz) !== null) {
+                if (!this.freeBuildMode) {
+                  this.equipmentGrid.storedEnergyMj = Math.max(0, this.equipmentGrid.storedEnergyMj - 0.05);
+                  this.equipmentEffects.storedEnergyMj = this.equipmentGrid.storedEnergyMj;
+                }
+                opsRemaining--;
+              }
+              continue;
+            }
+            if ((m.integrity ?? 100) < 100) {
+              if (this.freeBuildMode || this.getPocketItemCount('repair_pack') >= 1) {
+                if (!this.freeBuildMode) this.consumePocketItem('repair_pack', 1);
+                m.integrity = 100;
+                if (!this.freeBuildMode) {
+                  this.equipmentGrid.storedEnergyMj = Math.max(0, this.equipmentGrid.storedEnergyMj - 0.05);
+                  this.equipmentEffects.storedEnergyMj = this.equipmentGrid.storedEnergyMj;
+                }
+                opsRemaining--;
+              }
+            }
+          }
+        }
+
+        // 1c. Clear marked cliffs within personal roboport radius
+        if (
+          opsRemaining > 0 &&
+          (this.freeBuildMode || this.equipmentGrid.storedEnergyMj >= 0.05) &&
+          this.markedCliffDeconstructions.size > 0
+        ) {
+          for (const nk of this.markedCliffDeconstructions.values()) {
+            const [ix, iz] = unpackSurfaceTileKey(nk);
+            if (!this.hasCliffAt(ix, iz)) {
+              this.markedCliffDeconstructions.delete(nk);
+              continue;
+            }
+            const dx = ix - centerGx;
+            const dz = iz - centerGz;
+            if (dx * dx + dz * dz > rSq) continue;
+            if (this.consumeCliffExplosivesFromLogisticsOrPocket()) {
+              this.throwCliffExplosivesAt(ix, iz, 2.5, { freeBuild: true, skipItemCost: true });
+              if (!this.freeBuildMode) {
+                this.equipmentGrid.storedEnergyMj = Math.max(0, this.equipmentGrid.storedEnergyMj - 0.05);
+                this.equipmentEffects.storedEnergyMj = this.equipmentGrid.storedEnergyMj;
+              }
+              opsRemaining--;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Personal & Vehicle Laser Defense (0.5s cadence, 15m auto-zap across Nauvis, Vulcanus, Gleba)
+    const laserCount = this.equipmentEffects.personalLaserCount ?? 0;
+    const laserRange = this.equipmentEffects.personalLaserRangeMeters ?? 0;
+    const allVehicles = this.vehicleSystem ? this.vehicleSystem.getAllVehicles() : null;
+    const hasVehicles = allVehicles !== null && allVehicles.length > 0;
+    if ((laserCount > 0 && laserRange > 0) || hasVehicles) {
+      this.personalLaserTimerSec += dt;
+      if (this.personalLaserTimerSec >= 0.5) {
+        this.personalLaserTimerSec = 0;
+
+        // 2a. Hero personal armor laser defense
+        if (laserCount > 0 && laserRange > 0) {
+          const shots = Math.min(4, laserCount);
+          const dmg = this.equipmentEffects.personalLaserDamage || 75;
+          for (let s = 0; s < shots; s++) {
+            if (!this.freeBuildMode && this.equipmentGrid.storedEnergyMj < 0.05) break;
+            const target = this.findNearestAnyPlanetDog(this.heroLx, this.heroLz, laserRange);
+            if (!target) break;
+            if (!this.freeBuildMode) {
+              this.equipmentGrid.storedEnergyMj = Math.max(0, this.equipmentGrid.storedEnergyMj - 0.05);
+              this.equipmentEffects.storedEnergyMj = this.equipmentGrid.storedEnergyMj;
+            }
+            if (target.planet === 'nauvis' && this.sausageDogSystem) {
+              this.sausageDogSystem.applyTurretDamage(target.dogId, dmg, 'laser', this.dogStepCtx);
+              this.sausageDogSystem.recordTurretVfx(
+                'laser',
+                this.heroLx,
+                1.4,
+                this.heroLz,
+                target.lx,
+                0.7,
+                target.lz,
+                0.16,
+                0x38bdf8,
+                1.0
+              );
+            } else if (target.planet === 'vulcanus' && this.vulcanusKernel) {
+              this.vulcanusKernel.damageLavaDog(this, target.dogId, dmg, 'laser');
+            } else if (target.planet === 'gleba' && this.glebaKernel) {
+              this.glebaKernel.damageMarshHound(this, target.dogId, dmg, 'laser');
+            }
+            this.activeStepCallbacks?.onTurretFire?.('laser', this.heroLx, this.heroLz);
+          }
+        }
+
+        // 2b. Vehicle equipment grid personal laser defense (Tank 6x8, Spidertron 10x6)
+        if (allVehicles) {
+          for (let vi = 0; vi < allVehicles.length; vi++) {
+            const veh = allVehicles[vi];
+            if (veh.equipmentModules.length === 0) continue;
+            let vehLaserCount = 0;
+            for (let mi = 0; mi < veh.equipmentModules.length; mi++) {
+              if (veh.equipmentModules[mi].moduleId === 'personal_laser_defense_equipment') {
+                vehLaserCount++;
+              }
+            }
+            if (vehLaserCount <= 0) continue;
+            const shots = Math.min(4, vehLaserCount);
+            for (let s = 0; s < shots; s++) {
+              if (!this.freeBuildMode && veh.batteryEnergyMj < 0.05) break;
+              const target = this.findNearestAnyPlanetDog(veh.lx, veh.lz, 15.0);
+              if (!target) break;
+              if (!this.freeBuildMode) {
+                veh.batteryEnergyMj = Math.max(0, veh.batteryEnergyMj - 0.05);
+              }
+              if (target.planet === 'nauvis' && this.sausageDogSystem) {
+                this.sausageDogSystem.applyTurretDamage(target.dogId, 75, 'laser', this.dogStepCtx);
+                this.sausageDogSystem.recordTurretVfx(
+                  'laser',
+                  veh.lx,
+                  1.5,
+                  veh.lz,
+                  target.lx,
+                  0.7,
+                  target.lz,
+                  0.16,
+                  0x38bdf8,
+                  1.0
+                );
+              } else if (target.planet === 'vulcanus' && this.vulcanusKernel) {
+                this.vulcanusKernel.damageLavaDog(this, target.dogId, 75, 'laser');
+              } else if (target.planet === 'gleba' && this.glebaKernel) {
+                this.glebaKernel.damageMarshHound(this, target.dogId, 75, 'laser');
+              }
+              this.activeStepCallbacks?.onTurretFire?.('laser', veh.lx, veh.lz);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Non-lethal 1x1 Land Mine boop-pad runtime (0.25s zero-alloc scan):
+   * triggers when any raiding Sausage Dog steps within 2.2m, applying a 5m AoE
+   * non-lethal boop/stun + dry-land item pop and automatically enqueuing a
+   * construction ghost so Roboports / Personal Roboports rebuild it.
+   */
+  private stepLandMineTriggers(dt: number): void {
+    this.landMineScanTimerSec += dt;
+    if (this.landMineScanTimerSec < 0.25) return;
+    this.landMineScanTimerSec = 0;
+
+    const hasNauvisDogs = (this.sausageDogSystem?.getActiveDogs().length ?? 0) > 0;
+    const hasLavaDogs = (this.vulcanusKernel?.listActiveLavaDogs().length ?? 0) > 0;
+    const hasMarshDogs = (this.glebaKernel?.listActiveMarshHounds().length ?? 0) > 0;
+    if (!hasNauvisDogs && !hasLavaDogs && !hasMarshDogs) return;
+
+    this.triggeredLandMineTilesScratch.length = 0;
+    const machines = this.machineStepList;
+    for (let i = 0; i < machines.length; i++) {
+      const m = machines[i];
+      if (m.variantItemId !== 'land_mine') continue;
+      const mx = m.gx * CAPYTORIO_TILE_SIZE;
+      const mz = m.gz * CAPYTORIO_TILE_SIZE;
+      const nearDog = this.findNearestAnyPlanetDog(mx, mz, 2.2);
+      if (nearDog) {
+        this.triggeredLandMineTilesScratch.push(m.gx, m.gz);
+      }
+    }
+
+    for (let t = 0; t + 1 < this.triggeredLandMineTilesScratch.length; t += 2) {
+      const gx = this.triggeredLandMineTilesScratch[t];
+      const gz = this.triggeredLandMineTilesScratch[t + 1];
+      const mx = gx * CAPYTORIO_TILE_SIZE;
+      const mz = gz * CAPYTORIO_TILE_SIZE;
+      this.applyRadialNonLethalBurst(mx, mz, 5.0, 250, 'explosion', null);
+      if (this.sausageDogSystem) {
+        this.sausageDogSystem.recordTurretVfx('boop', mx, 0.35, mz, mx, 0.9, mz, 0.28, 0xfacc15, 1.8);
+      }
+      this.activeStepCallbacks?.onTurretFire?.('explosion', mx, mz);
+      // Consume the spent boop pad (no pocket refund) and leave a construction ghost for automatic rebuild
+      this.demolishAt(gx, gz, true);
+      this.botNetwork.addConstructionGhost({
+        gx,
+        gz,
+        toolId: 'land_mine',
+        dir: 0,
+      });
+    }
+    this.triggeredLandMineTilesScratch.length = 0;
   }
 
   public damageMachineAt(gx: number, gz: number, amount: number): number {
@@ -7583,7 +8271,11 @@ export class CapytorioFactoryEngine {
     return false;
   }
 
-  public demolishAt(gx: number, gz: number): CapytorioMachineType | null {
+  public demolishAt(
+    gx: number,
+    gz: number,
+    skipRefund: boolean = false
+  ): CapytorioMachineType | null {
     const m = this.getMachineAt(gx, gz);
     if (!m) {
       const lx = gx * CAPYTORIO_TILE_SIZE;
@@ -7682,8 +8374,10 @@ export class CapytorioFactoryEngine {
     const beforeSnap = this.snapshotMachineForUndo(m);
     const refundItemId = m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type];
     const resolved = resolveCapytorioPlaceableSpec(refundItemId);
-    // 100% friendly refund of building item + buffered items + belt items
-    this.addPocketItem(refundItemId, 1);
+    // 100% friendly refund of building item + buffered items + belt items (skipped for spent traps)
+    if (!skipRefund) {
+      this.addPocketItem(refundItemId, 1);
+    }
     for (const [k, v] of Object.entries(m.inputBuffer) as Array<[CapytorioItemId, number]>) {
       if (v > 0) this.addPocketItem(k, v);
     }
@@ -13704,8 +14398,10 @@ export class CapytorioFactoryEngine {
     // Step Logistic & Construction Bot Network (SoA zero-allocation flight solver)
     this.botNetwork.step(clampedDt, this.machineStepList, this.botStepCallbacks);
     this.stepBotCliffDeconstructions(clampedDt);
-    // Step Personal Equipment Grid (portable solar/fission, batteries, exoskeleton, belt immunity, personal roboports)
+    // Step Personal Equipment Grid (portable solar/fission/fusion, batteries, shields, exoskeleton, belt immunity, personal roboports, lasers)
     stepPersonalEquipmentGrid(this.equipmentGrid, clampedDt, this.solarOutput01, this.equipmentEffects);
+    this.stepPersonalEquipmentActiveBehaviors(clampedDt);
+    this.stepLandMineTriggers(clampedDt);
     profSubEnd('capy_sim_circuit_bots');
     profSubStart('capy_sim_machines');
     this.simTickCounter = (this.simTickCounter + 1) >>> 0;
@@ -17627,6 +18323,7 @@ export class CapytorioFactoryEngine {
         armorId: this.equipmentGrid.armorId,
         modules: this.equipmentGrid.modules.map((m) => ({ ...m })),
         storedEnergyMj: +this.equipmentGrid.storedEnergyMj.toFixed(2),
+        shieldHp: +(this.equipmentGrid.shieldHp ?? 0).toFixed(1),
       },
       equipmentEffects: { ...this.equipmentEffects },
       circuitWireCount: this.circuitNetwork.wires.length,

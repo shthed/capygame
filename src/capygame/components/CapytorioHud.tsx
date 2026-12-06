@@ -148,6 +148,15 @@ import {
   CapytorioInventoryCraftDrawer,
 } from './capytorio/CapytorioInventoryCraftDrawer';
 import {
+  CapytorioEquipmentGridPanel,
+  type UnifiedPlacedGridModule,
+} from './capytorio/CapytorioEquipmentGridPanel';
+import {
+  EQUIPMENT_GRID_SPECS,
+  isEquipmentItemId,
+  type EquipmentItemId,
+} from '../engine/capytorio/CapytorioEquipmentGrid';
+import {
   hasInspectModalDetails,
   resolveInspectedBuildingBuildState,
   type InspectedBuildingBuildState,
@@ -296,8 +305,9 @@ export interface CapytorioHudProps {
   onSetMachineCircuitConfig?: (gx: number, gz: number, patch: Record<string, unknown>) => void;
   onSetLogisticChestConfig?: (gx: number, gz: number, config: Record<string, unknown>) => void;
   onEquipArmor?: (armorId: string | null) => void;
-  onInstallEquipmentModule?: (moduleId: string, x: number, y: number) => void;
-  onRemoveEquipmentModule?: (index: number) => void;
+  onInstallEquipmentModule?: (moduleId: string, x?: number, y?: number) => void;
+  onRemoveEquipmentModule?: (xOrIndex: number, y?: number) => void;
+  onTriggerDischargeDefense?: (vehicleId?: number) => void;
   onRepairMachine?: (gx: number, gz: number) => void;
   onApplyMapGen?: (
     config: CapytorioMapGenConfig,
@@ -334,14 +344,15 @@ export interface CapytorioHudProps {
   onEmbarkVehicle?: (vehicleId?: number) => void;
   onDisembarkVehicle?: () => void;
   onSetVehicleAutoFire?: (vehicleId: number, enabled: boolean) => void;
+  onSetVehicleSelectedWeapon?: (vehicleId: number, weaponIndex: number) => void;
   onFireVehicleManual?: () => void;
   onSetVehicleFireHeld?: (held: boolean) => void;
   onClearSpidertronWaypoints?: (vehicleId: number) => void;
   onAddVehicleEquipment?: (
     vehicleId: number,
     itemId: CapytorioItemId,
-    gx: number,
-    gy: number
+    gx?: number,
+    gy?: number
   ) => void;
   onRemoveVehicleEquipment?: (vehicleId: number, idx: number) => void;
   onBoopShooNearestDog?: (targetDogId?: number) => void;
@@ -603,6 +614,10 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onRemoveModule,
   onSetRecipeQuality,
   onSetMachineCircuitConfig,
+  onEquipArmor,
+  onInstallEquipmentModule,
+  onRemoveEquipmentModule,
+  onTriggerDischargeDefense,
   onRepairMachine,
   onApplyMapGen,
   onDownloadSaveBackup,
@@ -630,6 +645,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onEmbarkVehicle,
   onDisembarkVehicle,
   onSetVehicleAutoFire,
+  onSetVehicleSelectedWeapon,
   onFireVehicleManual,
   onSetVehicleFireHeld,
   onClearSpidertronWaypoints,
@@ -1256,6 +1272,10 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               onSelectTool={onSelectTool}
               onCraftRecipe={onCraftRecipe}
               onGrantFreeItem={onGrantFreeItem}
+              onEquipArmor={onEquipArmor}
+              onInstallEquipmentModule={onInstallEquipmentModule}
+              onRemoveEquipmentModule={onRemoveEquipmentModule}
+              onTriggerDischargeDefense={onTriggerDischargeDefense}
               onOpenPedia={(entryId) => onOpenPedia(entryId)}
               onSelectedPediaEntryChange={onSelectedPediaEntryChange}
               showSlotTooltip={showSlotTooltip}
@@ -3442,88 +3462,94 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           </div>
                         </div>
 
-                        {inspectedTile.vehicle.equipmentGridWidth > 0 && (
-                          <div className="p-2 rounded-[2px] bg-[#111318] border border-[#2c303a] space-y-1.5">
-                            <div className="flex items-center justify-between text-[9.5px]">
-                              <span className="text-[#7dd3fc] font-semibold">
-                                Equipment Grid ({inspectedTile.vehicle.equipmentGridWidth}×
-                                {inspectedTile.vehicle.equipmentGridHeight})
-                              </span>
-                              <span className="text-[#9aa0ac]">
-                                {inspectedTile.vehicle.equipmentModules.length} installed
-                              </span>
-                            </div>
-
-                            {inspectedTile.vehicle.equipmentModules.length > 0 && (
-                              <div className="flex flex-wrap gap-1">
-                                {inspectedTile.vehicle.equipmentModules.map((mod, idx) => (
-                                  <button
-                                    key={mod.id}
-                                    type="button"
-                                    onClick={() =>
-                                      onRemoveVehicleEquipment?.(inspectedTile.vehicle!.id, idx)
-                                    }
-                                    title="Click to remove equipment module to pocket"
-                                    className="px-1.5 py-0.5 rounded-[2px] bg-[#1c2330] hover:bg-[#3a1a1a] border border-[#38bdf8]/45 text-[9px] text-[#e6e8ec] cursor-pointer"
-                                  >
-                                    {getCapytorioItemMeta(mod.moduleId).shortName} ({mod.x},{mod.y}) ×
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-
-                            {onAddVehicleEquipment && (
-                              <div className="flex flex-wrap gap-1 pt-1 border-t border-[#242833]">
-                                {(
-                                  [
-                                    'solar_panel_equipment',
-                                    'battery_equipment',
-                                    'exoskeleton_equipment',
-                                    'personal_roboport_equipment',
-                                    'energy_shield_equipment',
-                                  ] as const
-                                ).map((eqId) => {
-                                  const stock = snap.pocketItems[eqId] ?? 0;
-                                  const canAdd = snap.freeBuildMode || stock > 0;
-                                  return (
-                                    <button
-                                      key={eqId}
-                                      type="button"
-                                      disabled={!canAdd}
-                                      onClick={() => {
-                                        const v = inspectedTile.vehicle!;
-                                        let placed = false;
-                                        for (let gy = 0; gy < v.equipmentGridHeight && !placed; gy++) {
-                                          for (let gx = 0; gx < v.equipmentGridWidth && !placed; gx++) {
-                                            const occupied = v.equipmentModules.some(
-                                              (m) =>
-                                                gx >= m.x &&
-                                                gx < m.x + m.w &&
-                                                gy >= m.y &&
-                                                gy < m.y + m.h
-                                            );
-                                            if (!occupied) {
-                                              onAddVehicleEquipment(v.id, eqId, gx, gy);
-                                              placed = true;
-                                            }
-                                          }
-                                        }
-                                      }}
-                                      className={`px-1.5 py-0.5 rounded-[2px] text-[9px] ${
-                                        canAdd
-                                          ? `${FACTORIO_BTN_IDLE} cursor-pointer`
-                                          : 'bg-[#1a1d22] border border-[#2b2f38] text-[#5c6270] cursor-not-allowed'
-                                      }`}
-                                    >
-                                      + {getCapytorioItemMeta(eqId).shortName}
-                                      {!snap.freeBuildMode ? ` (${stock})` : ''}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        )}
+                        {inspectedTile.vehicle.equipmentGridWidth > 0 && (() => {
+                          const v = inspectedTile.vehicle!;
+                          let powerGenKw = 0;
+                          let powerDrawKw = 0;
+                          let batteryCapacityMj = 0;
+                          let maxShieldHp = 0;
+                          let walkBonus = 0;
+                          let roboportBots = 0;
+                          let roboportRadius = 0;
+                          let nightVision = false;
+                          let toolbeltBonusSlots = 0;
+                          let personalLaserCount = 0;
+                          let dischargeDefenseCount = 0;
+                          let beltImmunity = false;
+                          const unifiedMods: UnifiedPlacedGridModule[] = [];
+                          for (let i = 0; i < v.equipmentModules.length; i++) {
+                            const mod = v.equipmentModules[i];
+                            const spec = isEquipmentItemId(mod.moduleId)
+                              ? EQUIPMENT_GRID_SPECS[mod.moduleId]
+                              : null;
+                            if (spec) {
+                              powerGenKw += spec.powerGenKw;
+                              powerDrawKw += spec.powerDrawKw > 0 ? spec.powerDrawKw : spec.shieldRechargeKw;
+                              batteryCapacityMj += spec.batteryCapacityMj;
+                              maxShieldHp += spec.shieldHp;
+                              walkBonus += spec.walkSpeedBonus;
+                              if (spec.roboportBots > 0) {
+                                roboportBots += spec.roboportBots;
+                                if (spec.roboportRadius > roboportRadius) {
+                                  roboportRadius = spec.roboportRadius;
+                                }
+                              }
+                              if (spec.nightVision) nightVision = true;
+                              if (spec.beltImmunity) beltImmunity = true;
+                              toolbeltBonusSlots += spec.toolbeltBonusSlots;
+                              if (spec.laserRangeMeters > 0) personalLaserCount++;
+                              if (spec.dischargeRadiusMeters > 0) dischargeDefenseCount++;
+                              unifiedMods.push({
+                                key: mod.id,
+                                index: i,
+                                moduleId: spec.id,
+                                x: mod.x,
+                                y: mod.y,
+                                w: mod.w,
+                                h: mod.h,
+                              });
+                            }
+                          }
+                          const hasPower = powerGenKw > 0 || v.batteryEnergyMj > 0.001;
+                          return (
+                            <CapytorioEquipmentGridPanel
+                              title={`${v.kind === 'spidertron' ? 'Spidertron' : 'Tank'} Equipment Grid`}
+                              mode="vehicle"
+                              gridWidth={v.equipmentGridWidth}
+                              gridHeight={v.equipmentGridHeight}
+                              modules={unifiedMods}
+                              stats={{
+                                powerGenKw,
+                                powerDrawKw,
+                                storedEnergyMj: v.batteryEnergyMj,
+                                batteryCapacityMj,
+                                shieldHp: hasPower ? maxShieldHp : 0,
+                                maxShieldHp,
+                                walkSpeedMultiplier: hasPower ? 1 + walkBonus : 1,
+                                beltImmunityActive: hasPower && beltImmunity,
+                                jetpackHoverActive: false,
+                                nightVisionActive: hasPower && nightVision,
+                                roboportBots: hasPower ? roboportBots : 0,
+                                roboportRadius: hasPower ? roboportRadius : 0,
+                                toolbeltBonusSlots,
+                                personalLaserCount: hasPower ? personalLaserCount : 0,
+                                dischargeDefenseCount: hasPower ? dischargeDefenseCount : 0,
+                              }}
+                              pocketItems={snap.pocketItems}
+                              freeBuildMode={snap.freeBuildMode}
+                              onInstallModule={(modId: EquipmentItemId, x?: number, y?: number) =>
+                                onAddVehicleEquipment?.(v.id, modId as CapytorioItemId, x, y)
+                              }
+                              onRemoveModule={(mod) => onRemoveVehicleEquipment?.(v.id, mod.index)}
+                              onTriggerDischargeDefense={
+                                onTriggerDischargeDefense
+                                  ? () => onTriggerDischargeDefense(v.id)
+                                  : undefined
+                              }
+                              compact
+                            />
+                          );
+                        })()}
 
                         {inspectedTile.vehicle.kind === 'spidertron' && (
                           <div className="p-2 rounded-[2px] bg-[#111318] border border-[#2c303a] flex items-center justify-between gap-2">
@@ -4299,6 +4325,9 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             }}
             onSetVehicleAutoFire={(vehicleId, enabled) =>
               onSetVehicleAutoFire?.(vehicleId, enabled)
+            }
+            onSelectVehicleWeapon={(vehicleId, weaponIndex) =>
+              onSetVehicleSelectedWeapon?.(vehicleId, weaponIndex)
             }
             onFireVehicleManual={() => onFireVehicleManual?.()}
             onSetVehicleFireHeld={(held) => onSetVehicleFireHeld?.(held)}

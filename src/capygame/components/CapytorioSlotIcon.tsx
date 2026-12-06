@@ -681,6 +681,101 @@ export const CapytorioItemIcon: React.FC<CapytorioItemIconProps> = ({
             <circle cx="16" cy="3.8" r="1.3" fill="#fb923c" />
           </svg>
         );
+      case 'land_mine':
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <polygon points="8,4.5 16,4.5 20,9.5 20,14.5 16,19.5 8,19.5 4,14.5 4,9.5" fill="#475569" stroke="#111317" strokeWidth="1.4" />
+            <circle cx="12" cy="12" r="4.6" fill="#eab308" stroke="#111317" strokeWidth="1.2" />
+            <circle cx="12" cy="12" r="1.8" fill="#ef4444" />
+          </svg>
+        );
+      case 'battery_mk3_equipment':
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <rect x="6.5" y="5" width="11" height="14.5" rx="1.6" fill="#0ea5e9" stroke="#111317" strokeWidth="1.4" />
+            <rect x="9.5" y="3" width="5" height="2" rx="0.6" fill="#e2e8f0" stroke="#111317" strokeWidth="1.1" />
+            <path d="M13 8.5L9.8 13H12.2L11 16.5L14.2 12H11.8L13 8.5Z" fill="#fef08a" />
+          </svg>
+        );
+      case 'toolbelt_equipment':
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <rect x="3.5" y="9" width="17" height="6" rx="1.2" fill="#4d7c0f" stroke="#111317" strokeWidth="1.4" />
+            <rect x="5" y="8" width="4" height="8" rx="0.8" fill="#a3e635" stroke="#111317" strokeWidth="1.1" />
+            <rect x="10" y="8" width="4" height="8" rx="0.8" fill="#d9f99d" stroke="#111317" strokeWidth="1.1" />
+            <rect x="15" y="8" width="4" height="8" rx="0.8" fill="#a3e635" stroke="#111317" strokeWidth="1.1" />
+          </svg>
+        );
+      case 'energy_shield_mk2_equipment':
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <path d="M12 3.5L19 6.5V12.5C19 16.3 15.8 19.2 12 20.5C8.2 19.2 5 16.3 5 12.5V6.5L12 3.5Z" fill="#2563eb" stroke="#111317" strokeWidth="1.4" />
+            <path d="M12 6L16.5 8V12.2C16.5 14.8 14.5 16.9 12 17.9C9.5 16.9 7.5 14.8 7.5 12.2V8L12 6Z" fill="#93c5fd" />
+          </svg>
+        );
+      case 'personal_laser_defense_equipment':
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <rect x="5" y="5" width="14" height="14" rx="2.2" fill="#334155" stroke="#111317" strokeWidth="1.4" />
+            <circle cx="12" cy="12" r="4.2" fill="#dc2626" stroke="#111317" strokeWidth="1.2" />
+            <path d="M12 4.5V8M12 16V19.5M4.5 12H8M16 12H19.5" stroke="#fca5a5" strokeWidth="1.6" strokeLinecap="round" />
+          </svg>
+        );
+      case 'discharge_defense_equipment':
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <rect x="4.5" y="4.5" width="15" height="15" rx="2.2" fill="#0f766e" stroke="#111317" strokeWidth="1.4" />
+            <circle cx="12" cy="12" r="5" stroke="#67e8f9" strokeWidth="1.6" strokeDasharray="3 2" />
+            <path d="M13 7.5L9.8 12.2H12.2L11 16.5L14.2 11.8H11.8L13 7.5Z" fill="#e0f2fe" />
+          </svg>
+        );
+      case 'discharge_defense_remote':
+      case 'artillery_targeting_remote': {
+        const isArty = itemId === 'artillery_targeting_remote';
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <rect x="6.5" y="5" width="11" height="15" rx="2" fill={isArty ? '#7c2d12' : '#155e75'} stroke="#111317" strokeWidth="1.4" />
+            <circle cx="12" cy="11" r="3.4" stroke={isArty ? '#fdba74' : '#67e8f9'} strokeWidth="1.5" />
+            <path d="M12 6.5V8.5M12 13.5V15.5M7.5 11H9.5M14.5 11H16.5" stroke={isArty ? '#fed7aa' : '#cffafe'} strokeWidth="1.3" strokeLinecap="round" />
+            <circle cx="12" cy="17.3" r="1.2" fill={isArty ? '#f97316' : '#22d3ee'} />
+          </svg>
+        );
+      }
+      case 'shotgun_shell':
+      case 'piercing_shotgun_shell': {
+        const isPiercing = itemId === 'piercing_shotgun_shell';
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <rect x="5" y="7" width="5.5" height="11.5" rx="1" fill={isPiercing ? '#ea580c' : '#dc2626'} stroke="#111317" strokeWidth="1.3" />
+            <rect x="13.5" y="7" width="5.5" height="11.5" rx="1" fill={isPiercing ? '#ea580c' : '#dc2626'} stroke="#111317" strokeWidth="1.3" />
+            <rect x="5" y="15.5" width="5.5" height="3" fill="#facc15" stroke="#111317" strokeWidth="1.1" />
+            <rect x="13.5" y="15.5" width="5.5" height="3" fill="#facc15" stroke="#111317" strokeWidth="1.1" />
+          </svg>
+        );
+      }
+      case 'explosive_cannon_shell':
+      case 'uranium_cannon_shell':
+      case 'explosive_uranium_cannon_shell': {
+        const isUranium = itemId === 'uranium_cannon_shell' || itemId === 'explosive_uranium_cannon_shell';
+        const isExp = itemId === 'explosive_cannon_shell' || itemId === 'explosive_uranium_cannon_shell';
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <path d="M8.5 19.5V10.5C8.5 7 10.2 4 12 3.5C13.8 4 15.5 7 15.5 10.5V19.5H8.5Z" fill={isUranium ? '#84cc16' : '#64748b'} stroke="#111317" strokeWidth="1.4" />
+            <path d="M8.5 13H15.5" stroke={isExp ? '#ef4444' : '#facc15'} strokeWidth="2.4" />
+            <rect x="8.5" y="16.5" width="7" height="3" fill="#d97706" stroke="#111317" strokeWidth="1.1" />
+          </svg>
+        );
+      }
+      case 'explosive_rocket':
+      case 'atomic_bomb': {
+        const isAtomic = itemId === 'atomic_bomb';
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <path d="M12 3.5C14.8 5.8 15.5 9.2 15.5 13.5L18 16.5H15L14.5 19H9.5L9 16.5H6L8.5 13.5C8.5 9.2 9.2 5.8 12 3.5Z" fill={isAtomic ? '#22c55e' : '#ef4444'} stroke="#111317" strokeWidth="1.4" strokeLinejoin="round" />
+            <circle cx="12" cy="11" r="2.2" fill={isAtomic ? '#fef08a' : '#fed7aa'} stroke="#111317" strokeWidth="1.1" />
+          </svg>
+        );
+      }
       default:
         break;
     }

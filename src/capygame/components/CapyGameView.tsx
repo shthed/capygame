@@ -1496,7 +1496,12 @@ export const CapyGameView: React.FC = () => {
     | 'onSetTrainSteerBias'
     | 'onEmbarkVehicle'
     | 'onDisembarkVehicle'
+    | 'onEquipArmor'
+    | 'onInstallEquipmentModule'
+    | 'onRemoveEquipmentModule'
+    | 'onTriggerDischargeDefense'
     | 'onSetVehicleAutoFire'
+    | 'onSetVehicleSelectedWeapon'
     | 'onFireVehicleManual'
     | 'onSetVehicleFireHeld'
     | 'onClearSpidertronWaypoints'
@@ -2124,11 +2129,21 @@ export const CapyGameView: React.FC = () => {
       onEquipArmor: (armorId: string | null) => {
         managerRef.current?.equipCapytorioArmor(armorId);
       },
-      onInstallEquipmentModule: (moduleId: string, x: number, y: number) => {
+      onInstallEquipmentModule: (moduleId: string, x?: number, y?: number) => {
         managerRef.current?.installCapytorioEquipmentModule(moduleId, x, y);
       },
-      onRemoveEquipmentModule: (index: number) => {
-        managerRef.current?.removeCapytorioEquipmentModule(index);
+      onRemoveEquipmentModule: (xOrIndex: number, y?: number) => {
+        managerRef.current?.removeCapytorioEquipmentModule(xOrIndex, y);
+      },
+      onTriggerDischargeDefense: (vehicleId?: number) => {
+        const res = managerRef.current?.triggerCapytorioDischargeDefense(vehicleId);
+        if (res?.ok) {
+          showToast(
+            `Discharge pulse fired · ${res.dogsAffected} Sausage Dog${res.dogsAffected === 1 ? '' : 's'} shooed`
+          );
+        } else if (res?.reason) {
+          showToast(res.reason);
+        }
       },
       onGrantFreeItem: (itemId: CapytorioItemId, count: number = 10) => {
         const ok = managerRef.current?.grantCapytorioFreeItem(itemId, count);
@@ -2338,6 +2353,13 @@ export const CapyGameView: React.FC = () => {
           ?.setVehicleAutoFire(vehicleId, enabled);
         if (ok) {
           showToast(enabled ? 'Vehicle Auto-Fire ON' : 'Vehicle Auto-Fire OFF');
+        }
+      },
+      onSetVehicleSelectedWeapon: (vehicleId, weaponIndex) => {
+        const ok = managerRef.current?.setCapytorioVehicleSelectedWeapon(vehicleId, weaponIndex);
+        if (ok) {
+          const labels = ['Cannon', 'Flamethrower', 'Machine Gun'];
+          showToast(`Tank weapon: ${labels[weaponIndex] ?? `#${weaponIndex + 1}`}`);
         }
       },
       onFireVehicleManual: () => {

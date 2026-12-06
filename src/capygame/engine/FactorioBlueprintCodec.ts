@@ -188,6 +188,7 @@ const FACTORIO_ENTITY_TO_CAPYTORIO: Record<string, string> = {
   // Defense & turrets
   'stone-wall': 'stone_wall',
   gate: 'gate',
+  'land-mine': 'land_mine',
   'gun-turret': 'gun_turret',
   'laser-turret': 'laser_turret',
   'flamethrower-turret': 'flamethrower_turret',

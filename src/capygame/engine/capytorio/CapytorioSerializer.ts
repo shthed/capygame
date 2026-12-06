@@ -466,6 +466,9 @@ export function serializeCapytorioEngineState(
           armorId: host.equipmentGrid.armorId,
           modules: host.equipmentGrid.modules.map((mod) => ({ ...mod })),
           storedEnergyMj: +Math.max(0, host.equipmentGrid.storedEnergyMj).toFixed(2),
+          ...(typeof host.equipmentGrid.shieldHp === 'number' && host.equipmentGrid.shieldHp > 0
+            ? { shieldHp: +Math.max(0, host.equipmentGrid.shieldHp).toFixed(2) }
+            : {}),
         }
       : undefined;
   const railsOut = host.serializeRails?.();
@@ -1172,6 +1175,7 @@ export function hydrateCapytorioEngineState(
     host.equipmentGrid.armorId = null;
     host.equipmentGrid.modules.length = 0;
     host.equipmentGrid.storedEnergyMj = 0;
+    host.equipmentGrid.shieldHp = 0;
     const rawGrid = raw.equipmentGrid;
     if (
       rawGrid &&
@@ -1184,6 +1188,10 @@ export function hydrateCapytorioEngineState(
       host.equipmentGrid.storedEnergyMj =
         typeof rawGrid.storedEnergyMj === 'number' && Number.isFinite(rawGrid.storedEnergyMj)
           ? Math.max(0, Math.min(5000, rawGrid.storedEnergyMj))
+          : 0;
+      host.equipmentGrid.shieldHp =
+        typeof rawGrid.shieldHp === 'number' && Number.isFinite(rawGrid.shieldHp)
+          ? Math.max(0, Math.min(5000, rawGrid.shieldHp))
           : 0;
       if (Array.isArray(rawGrid.modules)) {
         for (let i = 0; i < rawGrid.modules.length && i < 64; i++) {

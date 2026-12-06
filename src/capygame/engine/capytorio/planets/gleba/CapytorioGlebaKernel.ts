@@ -931,8 +931,10 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
     for (let i = 0; i < this.cachedRocketTurrets.length; i++) {
       const turret = this.cachedRocketTurrets[i];
       if (this.getRocketCooldownSec(turret.id) > 0.001) continue;
+      const explosiveRockets = turret.inputBuffer.explosive_rocket ?? 0;
       const rockets = turret.inputBuffer.rocket ?? 0;
-      if (!freeBuild && rockets < 1) continue;
+      const useExplosiveRocket = explosiveRockets >= 1;
+      if (!freeBuild && !useExplosiveRocket && rockets < 1) continue;
 
       const tLx = (turret.gx + 1) * CAPYTORIO_TILE_SIZE;
       const tLz = (turret.gz + 1) * CAPYTORIO_TILE_SIZE;
@@ -1011,14 +1013,25 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       }
 
       if (!freeBuild) {
-        if (rockets <= 1) delete turret.inputBuffer.rocket;
-        else turret.inputBuffer.rocket = rockets - 1;
+        if (useExplosiveRocket) {
+          if (explosiveRockets <= 1) delete turret.inputBuffer.explosive_rocket;
+          else turret.inputBuffer.explosive_rocket = explosiveRockets - 1;
+        } else {
+          if (rockets <= 1) delete turret.inputBuffer.rocket;
+          else turret.inputBuffer.rocket = rockets - 1;
+        }
       }
       this.setRocketCooldownSec(turret.id, ROCKET_TURRET_COOLDOWN_SEC);
       this.totalRocketsFired += 1;
 
+      const primaryDamage = useExplosiveRocket ? 180 : ROCKET_TURRET_PRIMARY_DAMAGE;
+      const splashDamage = useExplosiveRocket ? 100 : ROCKET_TURRET_SPLASH_DAMAGE;
+      const effectiveSplashSq = useExplosiveRocket
+        ? 6.5 * CAPYTORIO_TILE_SIZE * (6.5 * CAPYTORIO_TILE_SIZE)
+        : splashSq;
+
       let dogsAffected = 1;
-      let damageDealt = ROCKET_TURRET_PRIMARY_DAMAGE;
+      let damageDealt = primaryDamage;
       _splashIdsScratch.length = 0;
 
       if (targetKind === 'marsh') {
@@ -1027,13 +1040,13 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
           if (other.id === targetId || other.state === 'retreating') continue;
           const dx = other.lx - targetLx;
           const dz = other.lz - targetLz;
-          if (dx * dx + dz * dz <= splashSq) _splashIdsScratch.push(other.id);
+          if (dx * dx + dz * dz <= effectiveSplashSq) _splashIdsScratch.push(other.id);
         }
-        this.damageMarshHound(engine, targetId, ROCKET_TURRET_PRIMARY_DAMAGE, 'explosion');
+        this.damageMarshHound(engine, targetId, primaryDamage, 'explosion');
         for (let s = 0; s < _splashIdsScratch.length; s++) {
-          this.damageMarshHound(engine, _splashIdsScratch[s], ROCKET_TURRET_SPLASH_DAMAGE, 'explosion');
+          this.damageMarshHound(engine, _splashIdsScratch[s], splashDamage, 'explosion');
           dogsAffected += 1;
-          damageDealt += ROCKET_TURRET_SPLASH_DAMAGE;
+          damageDealt += splashDamage;
         }
       } else if (targetKind === 'nauvis' && dogSys && nauvisDogs) {
         for (let d = 0; d < nauvisDogs.length; d++) {
@@ -1049,24 +1062,24 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
           }
           const dx = other.lx - targetLx;
           const dz = other.lz - targetLz;
-          if (dx * dx + dz * dz <= splashSq) _splashIdsScratch.push(other.id);
+          if (dx * dx + dz * dz <= effectiveSplashSq) _splashIdsScratch.push(other.id);
         }
         this.activeRecoveryEngine = engine;
         dogSys.applyTurretDamage(
           targetId,
-          ROCKET_TURRET_PRIMARY_DAMAGE,
+          primaryDamage,
           'explosion',
           this.hoistedDogRecoveryCtx
         );
         for (let s = 0; s < _splashIdsScratch.length; s++) {
           dogSys.applyTurretDamage(
             _splashIdsScratch[s],
-            ROCKET_TURRET_SPLASH_DAMAGE,
+            splashDamage,
             'explosion',
             this.hoistedDogRecoveryCtx
           );
           dogsAffected += 1;
-          damageDealt += ROCKET_TURRET_SPLASH_DAMAGE;
+          damageDealt += splashDamage;
         }
         this.activeRecoveryEngine = null;
       } else if (targetKind === 'lava' && vulcanus && lavaDogs) {
@@ -1075,13 +1088,13 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
           if (other.id === targetId) continue;
           const dx = other.lx - targetLx;
           const dz = other.lz - targetLz;
-          if (dx * dx + dz * dz <= splashSq) _splashIdsScratch.push(other.id);
+          if (dx * dx + dz * dz <= effectiveSplashSq) _splashIdsScratch.push(other.id);
         }
-        vulcanus.damageLavaDog(engine, targetId, ROCKET_TURRET_PRIMARY_DAMAGE, 'explosion');
+        vulcanus.damageLavaDog(engine, targetId, primaryDamage, 'explosion');
         for (let s = 0; s < _splashIdsScratch.length; s++) {
-          vulcanus.damageLavaDog(engine, _splashIdsScratch[s], ROCKET_TURRET_SPLASH_DAMAGE, 'explosion');
+          vulcanus.damageLavaDog(engine, _splashIdsScratch[s], splashDamage, 'explosion');
           dogsAffected += 1;
-          damageDealt += ROCKET_TURRET_SPLASH_DAMAGE;
+          damageDealt += splashDamage;
         }
       }
       _splashIdsScratch.length = 0;

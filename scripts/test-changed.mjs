@@ -91,9 +91,14 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       );
       continue;
     }
-    if (file.includes('CapytorioCircuitNetwork') || file.includes('CapytorioBotNetwork')) {
+    if (
+      file.includes('CapytorioCircuitNetwork') ||
+      file.includes('CapytorioBotNetwork') ||
+      file.includes('CapytorioEquipmentGrid')
+    ) {
       add(
         'src/capygame/engine/capytorio/CapytorioCircuitsAndBots.test.ts',
+        'src/capygame/engine/capytorio/CapytorioEquipmentAndArsenal.test.ts',
         'src/capygame/engine/CapytorioFactoryEngine.test.ts'
       );
       continue;
@@ -108,6 +113,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       add(
         'src/capygame/engine/capytorio/CapytorioSausageDogs.test.ts',
         'src/capygame/engine/capytorio/CapytorioFallenTreesAndDogs.test.ts',
+        'src/capygame/engine/capytorio/CapytorioEquipmentAndArsenal.test.ts',
         'src/capygame/engine/CapytorioFactoryEngine.test.ts'
       );
       continue;
@@ -124,6 +130,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     ) {
       add(
         'src/capygame/engine/capytorio/CapytorioRailwaysAndVehicles.test.ts',
+        'src/capygame/engine/capytorio/CapytorioEquipmentAndArsenal.test.ts',
         'src/capygame/engine/CapytorioFactoryEngine.test.ts'
       );
       if (file.includes('CapytorioRailNetwork') || file.includes('CapytorioRailContracts')) {

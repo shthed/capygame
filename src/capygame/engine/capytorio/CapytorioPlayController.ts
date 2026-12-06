@@ -2303,6 +2303,40 @@ export class CapytorioPlayController {
       return { ok: false, message: 'Place a Spidertron first to send Remote waypoints' };
     }
 
+    // Artillery Targeting Remote: tap any tile to request non-lethal Artillery Turret / Wagon fire
+    if (tool === 'artillery_targeting_remote') {
+      const res = this.host.capytorioEngine.fireArtilleryAtTile(gx, gz);
+      if (res) {
+        AudioService.playCapytorioUiClick('tool');
+        this.host.markCapytorioDirty();
+        return {
+          ok: true,
+          message: `Artillery strike targeted at (${gx}, ${gz}) · ${res.dogsAffected} Sausage Dog${res.dogsAffected === 1 ? '' : 's'} calmed`,
+        };
+      }
+      return {
+        ok: false,
+        message: 'No loaded Artillery Turret or Wagon in range',
+      };
+    }
+
+    // Discharge Defense Remote: tap anywhere to trigger 8m radial electric boop pulse around hero
+    if (tool === 'discharge_defense_remote') {
+      const res = this.host.capytorioEngine.triggerDischargeDefensePulse();
+      if (res.ok) {
+        AudioService.playCapytorioUiClick('tool');
+        this.host.markCapytorioDirty();
+        return {
+          ok: true,
+          message: `Discharge pulse fired · ${res.dogsAffected} Sausage Dog${res.dogsAffected === 1 ? '' : 's'} shooed`,
+        };
+      }
+      return {
+        ok: false,
+        message: res.reason ?? 'Install Discharge defense in armor or vehicle grid first',
+      };
+    }
+
     // Blueprint-Style Ghost Rail Planner: position, lock, rotate, and confirm via toolbar button
     if (tool === 'rail' && this.host.capytorioEngine.railNetwork && this.host.capytorioEngine.railPlanner) {
       const eng = this.host.capytorioEngine;
@@ -3202,9 +3236,16 @@ export class CapytorioPlayController {
     return ok;
   }
 
-  public installCapytorioEquipmentModule(moduleId: string, x: number, y: number): boolean {
+  public installCapytorioEquipmentModule(
+    moduleId: string,
+    x?: number,
+    y?: number
+  ): boolean {
     if (!this.host.capytorioEngine) return false;
-    const ok = this.host.capytorioEngine.installEquipmentModule(moduleId as never, x, y);
+    const ok =
+      x === undefined || y === undefined
+        ? this.host.capytorioEngine.installEquipmentModuleAutoFit(moduleId as never)
+        : this.host.capytorioEngine.installEquipmentModule(moduleId as never, x, y);
     if (ok) {
       AudioService.playCapytorioUiClick('tool');
       this.host.markCapytorioDirty();
@@ -3213,15 +3254,30 @@ export class CapytorioPlayController {
     return ok;
   }
 
-  public removeCapytorioEquipmentModule(index: number): string | null {
+  public removeCapytorioEquipmentModule(xOrIndex: number, y?: number): string | null {
     if (!this.host.capytorioEngine) return null;
-    const removed = this.host.capytorioEngine.removeEquipmentModule(index);
+    const removed = this.host.capytorioEngine.removeEquipmentModule(xOrIndex, y);
     if (removed) {
       AudioService.playCapytorioPickup();
       this.host.markCapytorioDirty();
       this.host.emitTelemetry();
     }
     return removed;
+  }
+
+  public triggerCapytorioDischargeDefense(
+    vehicleId?: number
+  ): { ok: boolean; dogsAffected: number; reason?: string } {
+    if (!this.host.capytorioEngine) {
+      return { ok: false, dogsAffected: 0, reason: 'Capytorio engine not ready' };
+    }
+    const res = this.host.capytorioEngine.triggerDischargeDefensePulse(undefined, undefined, vehicleId);
+    if (res.ok) {
+      AudioService.playCapytorioUiClick('tool');
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    return res;
   }
 
   public grantCapytorioFreeItem(itemId: CapytorioItemId, count: number = 10): boolean {
@@ -6984,8 +7040,8 @@ export class CapytorioPlayController {
   public addVehicleEquipment(
     vehicleId: number,
     itemId: CapytorioItemId,
-    gx: number,
-    gy: number
+    gx?: number,
+    gy?: number
   ): boolean {
     const engine = this.host.capytorioEngine;
     const vs = engine?.vehicleSystem;
@@ -7011,5 +7067,17 @@ export class CapytorioPlayController {
       this.host.markCapytorioDirty();
     }
     return removed;
+  }
+
+  public setVehicleSelectedWeapon(vehicleId: number, weaponIndex: number): boolean {
+    const engine = this.host.capytorioEngine;
+    const vs = engine?.vehicleSystem;
+    if (!engine || !vs) return false;
+    const ok = vs.setSelectedWeaponIndex(vehicleId, weaponIndex);
+    if (ok) {
+      AudioService.playCapytorioUiClick('tool');
+      this.host.markCapytorioDirty();
+    }
+    return ok;
   }
 }

@@ -405,6 +405,22 @@ export const WUBE_FACTORIO_DATA_LOCATIONS: Readonly<Record<string, readonly [num
   green_wire: [5, 463],
   copper_wire: [5, 477],
   cliff_explosives: [5, 4011],
+  // PR 3A equipment modules, targeting remotes, land-mine & ammo variants (2.1.26 verified)
+  land_mine: [4, 5697],
+  battery_mk3_equipment: [8, 263],
+  toolbelt_equipment: [8, 250],
+  energy_shield_mk2_equipment: [5, 4557],
+  personal_laser_defense_equipment: [5, 4571],
+  discharge_defense_equipment: [5, 4584],
+  discharge_defense_remote: [5, 4596],
+  artillery_targeting_remote: [5, 4665],
+  shotgun_shell: [5, 4157],
+  piercing_shotgun_shell: [5, 3003],
+  explosive_cannon_shell: [5, 3095],
+  uranium_cannon_shell: [5, 3129],
+  explosive_uranium_cannon_shell: [5, 3182],
+  explosive_rocket: [5, 2917],
+  atomic_bomb: [5, 2950],
 };
 
 export function resolveWubeFactorioDataUrl(entryId: string): string | undefined {

@@ -111,6 +111,7 @@ data:extend({
     prerequisites = {},
     effects = {
       { type = "unlock-recipe", recipe = "grenade" },
+      { type = "unlock-recipe", recipe = "shotgun-shell" },
     },
     unit = {
       count = 4,
@@ -425,6 +426,10 @@ data:extend({
     prerequisites = { "military", "steel-processing", "stone-wall" },
     effects = {
       { type = "unlock-recipe", recipe = "piercing-rounds-magazine" },
+      { type = "unlock-recipe", recipe = "piercing-shotgun-shell" },
+      { type = "unlock-recipe", recipe = "land-mine" },
+      { type = "unlock-recipe", recipe = "explosive-cannon-shell" },
+      { type = "unlock-recipe", recipe = "explosive-rocket" },
       { type = "unlock-recipe", recipe = "rocket-launcher" },
       { type = "unlock-recipe", recipe = "gate" },
       { type = "unlock-recipe", recipe = "heavy-armor" },
@@ -930,6 +935,9 @@ data:extend({
     effects = {
       { type = "unlock-recipe", recipe = "heat-pipe" },
       { type = "unlock-recipe", recipe = "heat-exchanger" },
+      { type = "unlock-recipe", recipe = "uranium-cannon-shell" },
+      { type = "unlock-recipe", recipe = "explosive-uranium-cannon-shell" },
+      { type = "unlock-recipe", recipe = "atomic-bomb" },
     },
     unit = {
       count = 800,
@@ -1060,6 +1068,9 @@ data:extend({
       { type = "unlock-recipe", recipe = "battery-equipment" },
       { type = "unlock-recipe", recipe = "night-vision-equipment" },
       { type = "unlock-recipe", recipe = "energy-shield-equipment" },
+      { type = "unlock-recipe", recipe = "energy-shield-mk2-equipment" },
+      { type = "unlock-recipe", recipe = "personal-laser-defense-equipment" },
+      { type = "unlock-recipe", recipe = "discharge-defense-equipment" },
     },
     unit = {
       count = 400,

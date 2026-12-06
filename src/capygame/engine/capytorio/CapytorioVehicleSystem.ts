@@ -14,6 +14,10 @@ import {
   isCapytorioChemicalFuelItem,
   type CapytorioItemId,
 } from '../CapytorioData';
+import {
+  EQUIPMENT_GRID_MODULE_IDS,
+  EQUIPMENT_GRID_SPECS,
+} from './CapytorioEquipmentGrid';
 import type {
   CapytorioVehicleEquipmentModuleState,
   CapytorioVehicleKind,
@@ -61,131 +65,33 @@ export interface VehicleEquipmentSpec {
   readonly speedBonusPct: number;
   readonly roboportRadiusTiles: number;
   readonly shieldHp: number;
+  readonly nightVision: boolean;
+  readonly personalLaserCount: number;
+  readonly dischargeDefenseCount: number;
 }
 
-export const VEHICLE_EQUIPMENT_SPECS: Readonly<Record<string, VehicleEquipmentSpec>> = {
-  solar_panel_equipment: {
-    moduleId: 'solar_panel_equipment',
-    w: 1,
-    h: 1,
-    powerGenKw: 30,
-    powerDrawKw: 0,
-    batteryMj: 0,
-    speedBonusPct: 0,
-    roboportRadiusTiles: 0,
-    shieldHp: 0,
-  },
-  fission_reactor_equipment: {
-    moduleId: 'fission_reactor_equipment',
-    w: 4,
-    h: 4,
-    powerGenKw: 750,
-    powerDrawKw: 0,
-    batteryMj: 0,
-    speedBonusPct: 0,
-    roboportRadiusTiles: 0,
-    shieldHp: 0,
-  },
-  fusion_reactor_equipment: {
-    moduleId: 'fusion_reactor_equipment',
-    w: 4,
-    h: 4,
-    powerGenKw: 2500,
-    powerDrawKw: 0,
-    batteryMj: 0,
-    speedBonusPct: 0,
-    roboportRadiusTiles: 0,
-    shieldHp: 0,
-  },
-  battery_equipment: {
-    moduleId: 'battery_equipment',
-    w: 1,
-    h: 2,
-    powerGenKw: 0,
-    powerDrawKw: 0,
-    batteryMj: 20,
-    speedBonusPct: 0,
-    roboportRadiusTiles: 0,
-    shieldHp: 0,
-  },
-  battery_mk2_equipment: {
-    moduleId: 'battery_mk2_equipment',
-    w: 1,
-    h: 2,
-    powerGenKw: 0,
-    powerDrawKw: 0,
-    batteryMj: 100,
-    speedBonusPct: 0,
-    roboportRadiusTiles: 0,
-    shieldHp: 0,
-  },
-  exoskeleton_equipment: {
-    moduleId: 'exoskeleton_equipment',
-    w: 2,
-    h: 4,
-    powerGenKw: 0,
-    powerDrawKw: 200,
-    batteryMj: 0,
-    speedBonusPct: 0.3,
-    roboportRadiusTiles: 0,
-    shieldHp: 0,
-  },
-  belt_immunity_equipment: {
-    moduleId: 'belt_immunity_equipment',
-    w: 1,
-    h: 1,
-    powerGenKw: 0,
-    powerDrawKw: 100,
-    batteryMj: 0,
-    speedBonusPct: 0,
-    roboportRadiusTiles: 0,
-    shieldHp: 0,
-  },
-  personal_roboport_equipment: {
-    moduleId: 'personal_roboport_equipment',
-    w: 2,
-    h: 2,
-    powerGenKw: 0,
-    powerDrawKw: 350,
-    batteryMj: 35,
-    speedBonusPct: 0,
-    roboportRadiusTiles: 15,
-    shieldHp: 0,
-  },
-  personal_roboport_mk2_equipment: {
-    moduleId: 'personal_roboport_mk2_equipment',
-    w: 2,
-    h: 2,
-    powerGenKw: 0,
-    powerDrawKw: 500,
-    batteryMj: 35,
-    speedBonusPct: 0,
-    roboportRadiusTiles: 20,
-    shieldHp: 0,
-  },
-  energy_shield_equipment: {
-    moduleId: 'energy_shield_equipment',
-    w: 2,
-    h: 2,
-    powerGenKw: 0,
-    powerDrawKw: 240,
-    batteryMj: 0,
-    speedBonusPct: 0,
-    roboportRadiusTiles: 0,
-    shieldHp: 50,
-  },
-  night_vision_equipment: {
-    moduleId: 'night_vision_equipment',
-    w: 2,
-    h: 2,
-    powerGenKw: 0,
-    powerDrawKw: 10,
-    batteryMj: 0,
-    speedBonusPct: 0,
-    roboportRadiusTiles: 0,
-    shieldHp: 0,
-  },
-};
+export const VEHICLE_EQUIPMENT_SPECS: Readonly<Record<string, VehicleEquipmentSpec>> = (() => {
+  const specs: Record<string, VehicleEquipmentSpec> = {};
+  for (let i = 0; i < EQUIPMENT_GRID_MODULE_IDS.length; i++) {
+    const id = EQUIPMENT_GRID_MODULE_IDS[i];
+    const g = EQUIPMENT_GRID_SPECS[id];
+    specs[id] = Object.freeze({
+      moduleId: id as CapytorioItemId,
+      w: g.width,
+      h: g.height,
+      powerGenKw: g.powerGenKw,
+      powerDrawKw: g.powerDrawKw > 0 ? g.powerDrawKw : g.shieldRechargeKw,
+      batteryMj: g.batteryCapacityMj,
+      speedBonusPct: g.walkSpeedBonus,
+      roboportRadiusTiles: g.roboportRadius,
+      shieldHp: g.shieldHp,
+      nightVision: g.nightVision,
+      personalLaserCount: g.laserRangeMeters > 0 ? 1 : 0,
+      dischargeDefenseCount: g.dischargeRadiusMeters > 0 ? 1 : 0,
+    });
+  }
+  return Object.freeze(specs);
+})();
 
 export interface VehicleEquipmentStats {
   powerGenKw: number;
@@ -195,6 +101,9 @@ export interface VehicleEquipmentStats {
   speedMultiplier: number;
   roboportRadiusTiles: number;
   shieldHp: number;
+  nightVisionActive: boolean;
+  personalLaserCount: number;
+  dischargeDefenseCount: number;
 }
 
 interface VehicleProfileSpec {
@@ -245,7 +154,7 @@ const VEHICLE_PROFILES: Readonly<Record<CapytorioVehicleKind, VehicleProfileSpec
     stepsOverObstacles: false,
     bodyRadiusMeters: 2.6,
     hoverHeightMeters: 0.0,
-    weaponCount: 2,
+    weaponCount: 3,
   },
   spidertron: {
     kind: 'spidertron',
@@ -302,12 +211,28 @@ const SCRATCH_STATS: VehicleEquipmentStats = {
   speedMultiplier: 1.0,
   roboportRadiusTiles: 0,
   shieldHp: 0,
+  nightVisionActive: false,
+  personalLaserCount: 0,
+  dischargeDefenseCount: 0,
 };
 
 const SMG_AMMO_ORDER: readonly CapytorioItemId[] = [
   'uranium_rounds_magazine',
   'piercing_rounds_magazine',
   'firearm_magazine',
+];
+
+const CANNON_AMMO_ORDER: readonly CapytorioItemId[] = [
+  'explosive_uranium_cannon_shell',
+  'uranium_cannon_shell',
+  'explosive_cannon_shell',
+  'cannon_shell',
+];
+
+const ROCKET_AMMO_ORDER: readonly CapytorioItemId[] = [
+  'explosive_rocket',
+  'rocket',
+  'atomic_bomb',
 ];
 
 function getSmgAmmoDamage(ammoId: CapytorioItemId): number {
@@ -431,6 +356,9 @@ function computeVehicleEquipmentStatsInto(
   let exoCount = 0;
   let maxRoboRadius = 0;
   let shieldHp = 0;
+  let wantsNightVision = false;
+  let personalLaserCount = 0;
+  let dischargeDefenseCount = 0;
 
   for (let i = 0; i < vehicle.equipmentModules.length; i++) {
     const spec = VEHICLE_EQUIPMENT_SPECS[vehicle.equipmentModules[i].moduleId];
@@ -441,6 +369,9 @@ function computeVehicleEquipmentStatsInto(
     if (spec.speedBonusPct > 0) exoCount++;
     if (spec.roboportRadiusTiles > maxRoboRadius) maxRoboRadius = spec.roboportRadiusTiles;
     shieldHp += spec.shieldHp;
+    if (spec.nightVision) wantsNightVision = true;
+    personalLaserCount += spec.personalLaserCount;
+    dischargeDefenseCount += spec.dischargeDefenseCount;
   }
 
   const hasPower = genKw > 0 || vehicle.batteryEnergyMj > 0.001;
@@ -451,6 +382,9 @@ function computeVehicleEquipmentStatsInto(
   out.speedMultiplier = hasPower ? 1.0 + exoCount * 0.3 : 1.0;
   out.roboportRadiusTiles = hasPower ? maxRoboRadius : 0;
   out.shieldHp = shieldHp;
+  out.nightVisionActive = hasPower && wantsNightVision;
+  out.personalLaserCount = hasPower ? personalLaserCount : 0;
+  out.dischargeDefenseCount = hasPower ? dischargeDefenseCount : 0;
   return out;
 }
 
@@ -463,6 +397,9 @@ export function getVehicleEquipmentStats(vehicle: CapytorioVehicleState): Vehicl
     speedMultiplier: 1.0,
     roboportRadiusTiles: 0,
     shieldHp: 0,
+    nightVisionActive: false,
+    personalLaserCount: 0,
+    dischargeDefenseCount: 0,
   });
 }
 
@@ -702,6 +639,25 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
     return true;
   }
 
+  public setSelectedWeaponIndex(vehicleId: number, weaponIndex: number): boolean {
+    const v = this.vehicleById.get(vehicleId);
+    if (!v || !Number.isFinite(weaponIndex)) return false;
+    const profile = VEHICLE_PROFILES[v.kind];
+    const count = Math.max(1, profile.weaponCount);
+    const normalized = ((Math.floor(weaponIndex) % count) + count) % count;
+    v.selectedWeaponIndex = normalized;
+    return true;
+  }
+
+  public cycleSelectedWeapon(vehicleId: number): number {
+    const v = this.vehicleById.get(vehicleId);
+    if (!v) return 0;
+    const profile = VEHICLE_PROFILES[v.kind];
+    const count = Math.max(1, profile.weaponCount);
+    v.selectedWeaponIndex = (v.selectedWeaponIndex + 1) % count;
+    return v.selectedWeaponIndex;
+  }
+
   public addSpidertronWaypoint(vehicleId: number, lx: number, lz: number): boolean {
     const v = this.vehicleById.get(vehicleId);
     if (!v || v.kind !== 'spidertron' || !isSafeVehicleCoord(lx, lz)) {
@@ -747,11 +703,14 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
           itemId === 'uranium_rounds_magazine'
         : v.kind === 'tank'
           ? itemId === 'cannon_shell' ||
+            itemId === 'explosive_cannon_shell' ||
+            itemId === 'uranium_cannon_shell' ||
+            itemId === 'explosive_uranium_cannon_shell' ||
             itemId === 'flamethrower_ammo' ||
             itemId === 'firearm_magazine' ||
             itemId === 'piercing_rounds_magazine' ||
             itemId === 'uranium_rounds_magazine'
-          : itemId === 'rocket';
+          : itemId === 'rocket' || itemId === 'explosive_rocket' || itemId === 'atomic_bomb';
     if (!validForVehicle) return 0;
     const cur = v.ammoInventory[itemId] ?? 0;
     const maxCap = Math.max(100, getCapytorioItemStackSize(itemId) * 2);
@@ -764,8 +723,8 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
   public addEquipment(
     vehicleId: number,
     itemId: CapytorioItemId,
-    gridX: number,
-    gridY: number
+    gridX?: number,
+    gridY?: number
   ): boolean {
     const v = this.vehicleById.get(vehicleId);
     if (!v) return false;
@@ -792,6 +751,10 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
     roboportCount: number;
     powerGenKw: number;
     batteryCapKj: number;
+    shieldHp: number;
+    nightVisionActive: boolean;
+    personalLaserCount: number;
+    dischargeDefenseCount: number;
   } {
     const v = this.vehicleById.get(vehicleId);
     if (!v) {
@@ -801,6 +764,10 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
         roboportCount: 0,
         powerGenKw: 0,
         batteryCapKj: 0,
+        shieldHp: 0,
+        nightVisionActive: false,
+        personalLaserCount: 0,
+        dischargeDefenseCount: 0,
       };
     }
     computeVehicleEquipmentStatsInto(v, SCRATCH_STATS);
@@ -817,7 +784,18 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
       roboportCount,
       powerGenKw: SCRATCH_STATS.powerGenKw,
       batteryCapKj: Math.round(SCRATCH_STATS.batteryCapacityMj * 1000),
+      shieldHp: SCRATCH_STATS.shieldHp,
+      nightVisionActive: SCRATCH_STATS.nightVisionActive,
+      personalLaserCount: SCRATCH_STATS.personalLaserCount,
+      dischargeDefenseCount: SCRATCH_STATS.dischargeDefenseCount,
     };
+  }
+
+  public isVehicleNightVisionActive(vehicleId: number): boolean {
+    const v = this.vehicleById.get(vehicleId);
+    if (!v || v.equipmentModules.length === 0) return false;
+    computeVehicleEquipmentStatsInto(v, SCRATCH_STATS);
+    return SCRATCH_STATS.nightVisionActive;
   }
 
   // =========================================================================
@@ -1517,28 +1495,87 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
         damageType = 'fire';
         splashRadiusMeters = 2.5;
         requiredAmmo = 'flamethrower_ammo';
+        if ((v.ammoInventory[requiredAmmo] ?? 0) <= 0 && !ctx.freeBuildMode) {
+          return false;
+        }
+      } else if (v.selectedWeaponIndex === 2) {
+        // Tank Machine Gun (SMG)
+        rangeMeters = 18.0;
+        cooldownSec = 0.12;
+        damageType = 'physical';
+        splashRadiusMeters = 0;
+        for (let i = 0; i < SMG_AMMO_ORDER.length; i++) {
+          const a = SMG_AMMO_ORDER[i];
+          if ((v.ammoInventory[a] ?? 0) > 0) {
+            requiredAmmo = a;
+            rawDamage = getSmgAmmoDamage(a);
+            break;
+          }
+        }
+        if (!requiredAmmo && ctx.freeBuildMode) {
+          rawDamage = 8;
+        } else if (!requiredAmmo) {
+          return false;
+        }
       } else {
-        // Tank Cannon
+        // Tank Cannon (weapon index 0): supports standard, explosive, uranium, and explosive uranium shells
         rangeMeters = 30.0;
         cooldownSec = 1.5;
-        rawDamage = 200;
-        damageType = 'explosion';
-        splashRadiusMeters = 4.0;
-        requiredAmmo = 'cannon_shell';
-      }
-      if ((v.ammoInventory[requiredAmmo] ?? 0) <= 0 && !ctx.freeBuildMode) {
-        return false;
+        for (let i = 0; i < CANNON_AMMO_ORDER.length; i++) {
+          const a = CANNON_AMMO_ORDER[i];
+          if ((v.ammoInventory[a] ?? 0) > 0) {
+            requiredAmmo = a;
+            break;
+          }
+        }
+        if (!requiredAmmo) {
+          if (!ctx.freeBuildMode) return false;
+          requiredAmmo = 'cannon_shell';
+        }
+        if (requiredAmmo === 'explosive_uranium_cannon_shell') {
+          rawDamage = 500;
+          damageType = 'explosion';
+          splashRadiusMeters = 4.25 * CAPYTORIO_TILE_SIZE;
+        } else if (requiredAmmo === 'uranium_cannon_shell') {
+          rawDamage = 400;
+          damageType = 'physical';
+          splashRadiusMeters = 4.0;
+        } else if (requiredAmmo === 'explosive_cannon_shell') {
+          rawDamage = 300;
+          damageType = 'explosion';
+          splashRadiusMeters = 4.0 * CAPYTORIO_TILE_SIZE;
+        } else {
+          rawDamage = 200;
+          damageType = 'explosion';
+          splashRadiusMeters = 4.0;
+        }
       }
     } else {
-      // Spidertron 4-tube Rocket Launcher
+      // Spidertron 4-tube Rocket Launcher (explosive_rocket, rocket, atomic_bomb)
       rangeMeters = 36.0;
       cooldownSec = 0.6;
-      rawDamage = 120;
       damageType = 'explosion';
-      splashRadiusMeters = 3.5;
-      requiredAmmo = 'rocket';
-      if ((v.ammoInventory[requiredAmmo] ?? 0) <= 0 && !ctx.freeBuildMode) {
-        return false;
+      for (let i = 0; i < ROCKET_AMMO_ORDER.length; i++) {
+        const a = ROCKET_AMMO_ORDER[i];
+        if ((v.ammoInventory[a] ?? 0) > 0) {
+          requiredAmmo = a;
+          break;
+        }
+      }
+      if (!requiredAmmo) {
+        if (!ctx.freeBuildMode) return false;
+        requiredAmmo = 'rocket';
+      }
+      if (requiredAmmo === 'atomic_bomb') {
+        rawDamage = 1200;
+        splashRadiusMeters = 35 * CAPYTORIO_TILE_SIZE;
+        cooldownSec = 2.0;
+      } else if (requiredAmmo === 'explosive_rocket') {
+        rawDamage = 180;
+        splashRadiusMeters = 6.5 * CAPYTORIO_TILE_SIZE;
+      } else {
+        rawDamage = 120;
+        splashRadiusMeters = 3.5;
       }
     }
 
@@ -1581,7 +1618,8 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
       targetLz,
       rawDamage,
       damageType,
-      splashRadiusMeters
+      splashRadiusMeters,
+      requiredAmmo
     );
     return true;
   }

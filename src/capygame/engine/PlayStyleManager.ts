@@ -9141,14 +9141,30 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.equipCapytorioArmor(armorId) : false;
   }
 
-  public installCapytorioEquipmentModule(moduleId: string, x: number, y: number): boolean {
+  public installCapytorioEquipmentModule(moduleId: string, x?: number, y?: number): boolean {
     return this.capytorioController
       ? this.capytorioController.installCapytorioEquipmentModule(moduleId, x, y)
       : false;
   }
 
-  public removeCapytorioEquipmentModule(index: number): string | null {
-    return this.capytorioController ? this.capytorioController.removeCapytorioEquipmentModule(index) : null;
+  public removeCapytorioEquipmentModule(xOrIndex: number, y?: number): string | null {
+    return this.capytorioController
+      ? this.capytorioController.removeCapytorioEquipmentModule(xOrIndex, y)
+      : null;
+  }
+
+  public triggerCapytorioDischargeDefense(
+    vehicleId?: number
+  ): { ok: boolean; dogsAffected: number; reason?: string } {
+    return this.capytorioController
+      ? this.capytorioController.triggerCapytorioDischargeDefense(vehicleId)
+      : { ok: false, dogsAffected: 0, reason: 'Capytorio loading' };
+  }
+
+  public setCapytorioVehicleSelectedWeapon(vehicleId: number, weaponIndex: number): boolean {
+    return this.capytorioController
+      ? this.capytorioController.setVehicleSelectedWeapon(vehicleId, weaponIndex)
+      : false;
   }
 
   public repairCapytorioMachine(gx: number, gz: number): { ok: boolean; reason?: string; restored: number; overclockSec: number } {
@@ -12128,6 +12144,22 @@ export class PlayStyleManager {
     const glowBoost = Math.max(night, dusk * 0.68);
     const pulse =
       0.92 + 0.08 * Math.sin((this.worldEnv?.elapsedSeconds || 0) * 3.1);
+
+    // Powered Nightvision equipment lifts Capytorio nocturnal ambient visibility cleanly
+    if (
+      this.currentMode === 'capytorio' &&
+      this.worldEnv &&
+      night > 0.05 &&
+      this.capytorioEngine?.isNightVisionActive()
+    ) {
+      const nvFloor = 0.28 + night * 0.22;
+      if (this.worldEnv.ambientLight.intensity < nvFloor) {
+        this.worldEnv.ambientLight.intensity = nvFloor;
+      }
+      if (this.worldEnv.hemiLight.intensity < 0.55) {
+        this.worldEnv.hemiLight.intensity = 0.55;
+      }
+    }
 
     // 1. Hero Bioluminescent Tail (`glow_tail`) Volumetric Aura + Emissive Plume across all 5 worlds
     const hasGlowTail =

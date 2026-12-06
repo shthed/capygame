@@ -44,6 +44,7 @@ export const DEDICATED_CAPYTORIO_VARIANT_MODELS = new Set<string>([
   // Defenses
   'stone_wall',
   'gate',
+  'land_mine',
   'gun_turret',
   'laser_turret',
   'flamethrower_turret',
@@ -125,6 +126,7 @@ export function variantSkipsDefaultPlinth(variantItemId?: string): boolean {
     variantItemId === 'big_electric_pole' ||
     variantItemId === 'stone_wall' ||
     variantItemId === 'gate' ||
+    variantItemId === 'land_mine' ||
     variantItemId === 'flamethrower_turret' ||
     variantItemId === 'pipe' ||
     variantItemId === 'pipe_to_ground' ||
@@ -523,8 +525,52 @@ export function buildDedicatedVariantModel(
   }
 
   // =========================================================================
-  // 2. DEFENSES (stone_wall, gate, gun_turret, laser_turret)
+  // 2. DEFENSES (land_mine, stone_wall, gate, gun_turret, laser_turret)
   // =========================================================================
+  if (variantItemId === 'land_mine') {
+    // Low-profile 1x1 cushioned octagon boop-pad with glowing amber arming ring
+    const baseDisc = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_land_mine_base', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const rim = new THREE.CylinderGeometry(0.86, 0.96, 0.16, 8);
+          rim.translate(0, 0.08, 0);
+          parts.push(rim);
+          const dome = new THREE.CylinderGeometry(0.58, 0.74, 0.14, 8);
+          dome.translate(0, 0.22, 0);
+          parts.push(dome);
+          return mergeGeos(parts);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(baseDisc);
+
+    const cushionPad = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_land_mine_pad', () => {
+          const pad = new THREE.CylinderGeometry(0.46, 0.52, 0.08, 12);
+          pad.translate(0, 0.31, 0);
+          return pad;
+        }),
+        mats.hazardYellow
+      )
+    );
+    g.add(cushionPad);
+    accentMeshes.push(cushionPad);
+
+    const armBeacon = new THREE.Mesh(
+      getCachedGeo('var_land_mine_beacon', () => {
+        const ring = new THREE.CylinderGeometry(0.16, 0.2, 0.06, 12);
+        ring.translate(0, 0.37, 0);
+        return ring;
+      }),
+      mats.statusLampOn
+    );
+    g.add(armBeacon);
+    return true;
+  }
+
   if (variantItemId === 'stone_wall') {
     const masonry = addCastReceive(
       new THREE.Mesh(
