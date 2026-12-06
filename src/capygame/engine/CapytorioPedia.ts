@@ -46,6 +46,7 @@ import {
 import {
   CAPYPEDIA_ABOUT_ENTRY_ID,
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+  CAPYPEDIA_PERFORMANCE_ENTRY_ID,
   CAPYPEDIA_PR_PREVIEW_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
 } from './capytorio/CapytorioStateGuard';
@@ -67,6 +68,7 @@ export {
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID,
   CAPYPEDIA_DOC_README_ENTRY_ID,
+  CAPYPEDIA_PERFORMANCE_ENTRY_ID,
   CAPYPEDIA_PR_PREVIEW_ENTRY_ID,
   CAPYPEDIA_PROJECT_DOCS,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
@@ -141,6 +143,12 @@ export interface CapytorioPediaExternalLinks {
 export const FACTORIO_WIKI_BASE_URL = 'https://wiki.factorio.com';
 export const FACTORIOPEDIA_ONLINE_BASE_URL = 'https://factoriopedia.lukasbach.com';
 
+export interface CapytorioPediaGuideSection {
+  title: string;
+  summary?: string;
+  items: Array<{ label: string; detail: string }>;
+}
+
 export interface CapytorioPediaEntry {
   id: string;
   kind:
@@ -165,6 +173,7 @@ export interface CapytorioPediaEntry {
   description: string;
   sourceSummary: string;
   tips: string[];
+  guideSections?: CapytorioPediaGuideSection[];
   stats: CapytorioPediaStat[];
   icon: CapytorioPediaIcon;
   docId?: CapypediaProjectDocId;
@@ -1039,6 +1048,186 @@ function buildProjectDocEntries(): CapytorioPediaEntry[] {
   }));
 }
 
+function buildPerformanceGuideEntry(): CapytorioPediaEntry {
+  const guideSections: CapytorioPediaGuideSection[] = [
+    {
+      title: 'Graphics Settings (Settings -> Graphics)',
+      summary: 'Controls GPU rendering quality, anti-aliasing, post-processing, and resolution scaling.',
+      items: [
+        {
+          label: 'Quality Presets (Performance / Balanced / High / Ultra)',
+          detail:
+            'Sets coordinated defaults for post-processing, shadows, SSAO, bloom, anisotropy, resolution scale, and draw distance. Balanced uses 2x on-tile WebGL2 MSAA + FXAA; High and Ultra use 4x WebGL2 MSAA + FXAA.',
+        },
+        {
+          label: 'Anti-Aliasing (MSAA+FX / FXAA / None)',
+          detail:
+            'MSAA+FX runs hardware WebGL2 multisampling on 3D geometry (remaining active even when SSAO depth capture is enabled via WebGL2 depth resolve) followed by post-tonemap FXAA to eliminate stair-stepping on thin zoomed-out belts, rails, and wires.',
+        },
+        {
+          label: 'SSAO / GTAO & Bloom',
+          detail:
+            'SSAO adds depth-based contact occlusion in crevices and around machine bases; Bloom adds specular-safe HDR glow to beacons, lava, and lamps. Turning SSAO or Bloom off frees GPU fill-rate on mobile GPUs.',
+        },
+        {
+          label: 'Shadow Quality & Map Size (Off / PCF / PCF Soft / VSM)',
+          detail:
+            'Controls directional sun shadow cascades. Lowering shadow quality or turning shadows off cuts shadow-pass draw calls in half when GPU-bound.',
+        },
+        {
+          label: 'Resolution Scale & Effective DPR',
+          detail:
+            'Scales the internal WebGL2 render buffer relative to display pixel ratio (capped at 1.35x-1.5x by default on HiDPI phones). Lowering Resolution Scale is the fastest lever for GPU fragment fill-rate.',
+        },
+        {
+          label: 'Texture Filter, Anisotropy & CAS Sharpening',
+          detail:
+            'Trilinear mipmapping with 8x-16x anisotropic filtering keeps oblique belts and ground textures sharp without moire shimmer. Contrast-Adaptive Sharpening (CAS) enhances subtle PBR detail while suppressing harsh 1px aliasing edges.',
+        },
+      ],
+    },
+    {
+      title: 'Capytorio Zoom-Out Level of Detail (Settings -> Capytorio)',
+      summary: 'Keeps full 3D factory models, belts, items, Sausage Dogs, and terrain visible as high as possible until sub-pixel on screen or FPS dips.',
+      items: [
+        {
+          label: 'Detail Distance Presets (Auto Full / High / Balanced / Classic)',
+          detail:
+            'Auto (Full) computes altitude ceilings from your viewport height and camera FOV so 3D machines, belts, belt items, and Sausage Dogs stay rendered until they become sub-pixel on screen. High/Balanced pull ceilings in modestly; Classic restores legacy 260-420 m cutoffs.',
+        },
+        {
+          label: 'Dynamic FPS Scaling (ON / OFF)',
+          detail:
+            'When ON, holds 100% detail while FPS is healthy and only steps down detail progressively if sustained FPS drops below your Dynamic Target FPS, automatically recovering back to Full Detail once headroom returns. Turn OFF to lock full preset detail regardless of FPS.',
+        },
+        {
+          label: 'Dynamic Target FPS (Auto Hz / 30 / 45 / 60 / 90 / 120 / 144)',
+          detail:
+            'Defaults to 60 FPS. Choose Auto to measure your display refresh rate via requestAnimationFrame (snapping to 60/75/90/120/144/165/240 Hz), or pick an explicit target for high-refresh monitors or battery-saving 30/45 FPS play.',
+        },
+        {
+          label: '6-Tier Progressive Shedding Order',
+          detail:
+            'Under sustained low FPS, detail steps down least-noticeable first: T1 Foliage fruits/shadows & dog intermediate paws -> T2 Ore crystals, tree trunks & 3D terrain deck -> T3 Power/circuit wires, fluid pipes & alt-mode -> T4 Belt/spilled items & curved belt rails -> T5 Detailed 3D machines to 1-draw-call proxies -> T6 Sausage dogs, rails/bots & draw-distance relief.',
+        },
+        {
+          label: 'Advanced Per-Category Max LOD Height Sliders',
+          detail:
+            'Enable Advanced Mode in the Settings header to cap Factory Models (280-4000 m), Belts & Items (260-3000 m), Sausage Dogs & Rails (420-4000 m), and Terrain & Foliage (300-2500 m) individually, or tap Auto on any slider to return to screen-pixel sizing.',
+        },
+      ],
+    },
+    {
+      title: 'Performance & FPS Governor (Auto Opt & Sim UPS)',
+      summary: 'Accessible by tapping the live FPS pill in the top bar.',
+      items: [
+        {
+          label: 'Auto Opt (Adaptive GPU Optimizer)',
+          detail:
+            'Monitors rolling frame time against your FPS target and classifies whether the bottleneck is GPU-bound or CPU-bound. Only steps down GPU features (LOD cap -> SSAO -> 0.8x Scale -> Bloom -> Shadows/AA -> Direct Pass) when the GPU is actually the bottleneck, and automatically unwinds reductions when headroom returns.',
+        },
+        {
+          label: 'SIM UPS, Tick ms & Sleeping %',
+          detail:
+            'Capytorio factory simulation runs at a fixed 60 Updates Per Second (UPS) decoupled from render FPS. Idle machines sleep automatically (Sleeping %) and off-world planets simulate in background Web Workers (BG) so large multi-planet bases stay fast.',
+        },
+      ],
+    },
+    {
+      title: 'How Diagnostic Reports Work & What Each Section Means',
+      summary: 'Every frame-drop alert lazily captures a full CPU/GPU snapshot at the exact spike frame (zero overhead on healthy frames) and upgrades if a grouped alert hits a worse spike. Tap any alert card to inspect or copy it.',
+      items: [
+        {
+          label: 'Alert Header (Severity, Spike ms, Primary Culprit & Bottleneck)',
+          detail:
+            'Shows wall frame time vs your FPS target budget (e.g. 16.7ms for 60 FPS), the single biggest CPU or GPU offender on that exact spike frame (Primary Culprit), and whether the stall was GPU-BOUND, CPU-BOUND, or a MIXED / VSYNC / GC STALL.',
+        },
+        {
+          label: 'SPIKE FRAME INSTANT CPU/GPU BREAKDOWN',
+          detail:
+            'Breaks down the exact spike frame into Wall time, Main-Thread CPU work, GPU time (WebGL2 Hardware Timer when available, or CPU Submit estimate), and Non-JS/GPU-Wait (driver/VSync/GC wait outside JS). Lists every CPU subsystem and nested Capytorio sub-phase (render sync, terrain deck, belts, machines, dogs, wires) plus Spike-Frame Rebuilds Fired (e.g. deck_rebuilds, belt_rebuilds) and Active Scene Gauges.',
+        },
+        {
+          label: 'ROLLING CPU/GPU PROFILER ANALYSIS (LAST 60 FRAMES)',
+          detail:
+            'Shows Avg, P95, Max ms, and % of frame budget across the last 60 frames for each engine module and nested district sub-phase, plus Recent Actions & Timed Events—helping distinguish one-off rebuild spikes from sustained per-frame load.',
+        },
+        {
+          label: 'SCENE & CAPYTORIO CONTEXT',
+          detail:
+            'Captures active mode, planet/surface, oblique camera altitude (m), machine/spilled-item/Sausage-Dog counts, active Capytorio LOD preset & tier, and Sim UPS / Sleeping % at the moment of the drop.',
+        },
+        {
+          label: 'GPU PIPELINE, DRAW CALLS & MEMORY',
+          detail:
+            'Logs active WebGL2 backend/GPU renderer, quality preset, MSAA sample count, effective DPR/resolution scale, shadow/post-FX flags, Draw Calls, Triangles, estimated VRAM (geometries, textures, FBOs), and JS Heap usage.',
+        },
+        {
+          label: 'SYSTEM SUMMARY & INCIDENT LOG (GROUPED)',
+          detail:
+            'Records app version, build number, commit SHA, URL/channel, and viewport/device details. In the combined Debug Log, repeated alerts within 8 seconds are grouped with [xN] counts, min-max FPS range, worst spike ms, and primary culprit.',
+        },
+      ],
+    },
+  ];
+
+  const sectionSearchText = guideSections
+    .map(
+      (s) =>
+        `${s.title} ${s.summary ?? ''} ${s.items.map((it) => `${it.label} ${it.detail}`).join(' ')}`
+    )
+    .join(' ');
+
+  return {
+    id: CAPYPEDIA_PERFORMANCE_ENTRY_ID,
+    kind: 'world',
+    title: 'Capytorio Performance',
+    shortName: 'Performance',
+    subtitle: 'Graphics, Dynamic LOD & Diagnostic Reports Guide',
+    category: 'guide',
+    categoryLabel: 'Guide',
+    status: 'live',
+    description:
+      'Complete reference for CapyGame graphics settings, Capytorio dynamic zoom-out Level of Detail, the Adaptive FPS Governor, and how to read per-alert CPU/GPU diagnostic reports.',
+    sourceSummary: 'Graphics pipeline, Dynamic LOD & Profiler reference',
+    tips: [
+      'Tap any frame-drop alert card inside the Performance & FPS Governor popover to view its exact spike-frame CPU/GPU diagnostic report, or tap Copy Full Log to share it.',
+      'If Primary Culprit shows GPU-bound (high Non-JS/GPU-Wait or GPU ms with high draw calls/triangles), lower Resolution Scale, Shadows, or SSAO in Settings -> Graphics.',
+      'If Primary Culprit shows CPU-bound inside Capytorio Render Sync or rebuilds (deck_rebuilds / belt_rebuilds), keep Dynamic FPS Scaling ON or choose the High/Balanced LOD preset in Settings -> Capytorio.',
+      'On 90/120/144 Hz monitors, set Dynamic Target FPS to Auto in Settings -> Capytorio to match your display refresh rate automatically.',
+    ],
+    guideSections,
+    stats: [
+      { label: 'Default Target', value: '60 FPS (30-144 / Auto Hz)' },
+      { label: 'Dynamic LOD', value: 'Screen-Pixel + 6-Tier FPS' },
+      { label: 'Anti-Aliasing', value: 'WebGL2 MSAA + FXAA' },
+      { label: 'Diagnostics', value: 'Zero-Alloc Per-Alert Capture' },
+    ],
+    icon: { kind: 'tutorials', color: '#34d399' },
+    relatedEntryIds: [
+      {
+        id: CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+        label: 'Capytorio Tutorials',
+        description: 'Factory automation basics & Autopilot walkthroughs',
+      },
+      {
+        id: CAPYPEDIA_ABOUT_ENTRY_ID,
+        label: CAPYGAME_OVERVIEW_COPY.heading,
+        description: 'Overview, quick controls, credits & feedback',
+      },
+    ],
+    buildCost: [],
+    producedByRecipes: [],
+    usedInRecipes: [],
+    stationRecipes: [],
+    unlockedByTechs: [],
+    usedAsTechCostIn: [],
+    unlockedRecipesForTech: [],
+    techPrerequisites: [],
+    searchText: `${CAPYPEDIA_PERFORMANCE_ENTRY_ID} capytorio performance graphics settings fps ups lod level of detail anti-aliasing msaa fxaa ssao bloom shadows resolution scale dpr diagnostic report alert profiler cpu gpu bottleneck ${sectionSearchText}`.toLowerCase(),
+  };
+}
+
 export function buildCapytorioPediaCatalog(
   options?: BuildCapytorioPediaCatalogOptions
 ): CapytorioPediaEntry[] {
@@ -1060,6 +1249,11 @@ export function buildCapytorioPediaCatalog(
     entries.push(docEntry);
     seenIds.add(docEntry.id);
   }
+
+  // 0.6. Capytorio Performance, Graphics & Diagnostic Reports Guide
+  const perfGuideEntry = buildPerformanceGuideEntry();
+  entries.push(perfGuideEntry);
+  seenIds.add(perfGuideEntry.id);
 
   // Pre-index all recipes (Base + Space Age + Barrel + Recycler) by result, ingredient, station, and tech
   const recipesByResult = new Map<string, CapytorioRecipeSpec[]>();

@@ -12,6 +12,7 @@ import {
 import {
   CAPYPEDIA_ABOUT_ENTRY_ID,
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+  CAPYPEDIA_PERFORMANCE_ENTRY_ID,
   CAPYPEDIA_PR_PREVIEW_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
   buildCapytorioPediaCatalog,
@@ -681,8 +682,9 @@ test('Capypedia clickable version/PR badges and bundled project documentation (R
   assert.equal(catalog[0]?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
   assert.equal(catalog[1]?.id, CAPYPEDIA_TUTORIALS_ENTRY_ID);
   assert.equal(catalog[2]?.id, CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID);
-  assert.equal(catalog[3]?.id, CAPYPEDIA_DOC_README_ENTRY_ID);
-  assert.equal(catalog[4]?.id, CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID);
+  assert.equal(catalog[3]?.id, CAPYPEDIA_PERFORMANCE_ENTRY_ID);
+  assert.equal(catalog[4]?.id, CAPYPEDIA_DOC_README_ENTRY_ID);
+  assert.equal(catalog[5]?.id, CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID);
 
   const docsOnly = filterCapytorioPediaCatalog(catalog, {
     searchQuery: '',
@@ -1059,6 +1061,47 @@ test('PR Preview Capypedia entry: resolves GitHub repo/URL, parses Human Testing
       prViewSrc.includes('data-testid="pr-preview-human-testing-section"') &&
       prViewSrc.includes('data-testid="pr-preview-refresh-btn"'),
     'CapypediaPrPreviewView must render PR entry, Human Testing checklist section, and Refresh control'
+  );
+});
+
+test('Capytorio Performance Capypedia entry documents graphics/LOD/diagnostic sections and links from Debug Report modal (without Select All helper bar)', () => {
+  const catalog = buildCapytorioPediaCatalog();
+  const perfEntry = getCapytorioPediaEntry(CAPYPEDIA_PERFORMANCE_ENTRY_ID, catalog);
+  assert.ok(perfEntry, 'Capytorio Performance entry must exist in Capypedia catalog');
+  assert.equal(perfEntry?.id, CAPYPEDIA_PERFORMANCE_ENTRY_ID);
+  assert.equal(perfEntry?.title, 'Capytorio Performance');
+  assert.equal(perfEntry?.category, 'guide');
+  assert.ok(
+    (perfEntry?.guideSections?.length ?? 0) >= 4,
+    'Capytorio Performance entry must contain structured guide sections for graphics, LOD, governor, and diagnostics'
+  );
+  const allTitles = (perfEntry?.guideSections ?? []).map((s) => s.title).join(' | ');
+  assert.ok(allTitles.includes('Graphics Settings'));
+  assert.ok(allTitles.includes('Zoom-Out Level of Detail'));
+  assert.ok(allTitles.includes('Diagnostic Reports'));
+
+  const root = process.cwd();
+  const modalSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/CapyDebugReportModal.tsx'),
+    'utf8'
+  );
+  const viewSrc = fs.readFileSync(
+    path.join(root, 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+  assert.equal(
+    modalSrc.includes('select-all-log-btn') || modalSrc.includes('Select any specific line'),
+    false,
+    'CapyDebugReportModal must not render the redundant Select All / select-any-line helper bar'
+  );
+  assert.ok(
+    modalSrc.includes('data-testid="open-perf-guide-btn"') &&
+      modalSrc.includes('onOpenPerformanceGuide'),
+    'CapyDebugReportModal must expose a link button to the Capytorio Performance guide'
+  );
+  assert.ok(
+    viewSrc.includes('openCapytorioPedia(CAPYPEDIA_PERFORMANCE_ENTRY_ID'),
+    'CapyGameView must open Capytorio Performance entry in Capypedia from the Debug/Alert modal'
   );
 });
 

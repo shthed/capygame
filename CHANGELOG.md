@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.75.0] - 2026-12-05 ([#99](https://github.com/shthed/capygame/pull/99))
+
+- Added a **Capytorio Performance** Capypedia guide (`capytorio_performance`) documenting all Graphics settings, Capytorio dynamic zoom-out Level of Detail presets/sliders/6-tier FPS shedding, Auto Opt & Simulation UPS, and how per-alert CPU/GPU diagnostic reports work and what every section means. *(Est. ~6h by hand / ~10m AI)*
+- Removed the redundant "Select any specific line / Select All" helper bar from the Alert Diagnostic & Debug Log modal and added a direct **Capytorio Performance Guide** button linking straight into Capypedia. *(Est. ~2h by hand / ~5m AI)*
+
 ## [1.74.1] - 2026-12-05 ([#97](https://github.com/shthed/capygame/pull/97))
 
 - Upgraded Capytorio pause (`[P]` or **Menu -> Pause**) to a non-blocking interactive simulation freeze: instead of displaying the full-screen blurred **Simulation Paused** modal, Capytorio now shows only a small amber paused icon button in the top-right corner (tap or press `[P]` to resume) and freezes belts, inserters, production, power/fluid/heat/day-night ticks, trains/vehicles, bots, Sausage Dogs, fallen trees, and machine animations while keeping camera orbit/pan/zoom, walking, Remote View, inspection, building, rotating, demolishing, blueprints, and Undo/Redo fully usable. *(Est. ~6h by hand / ~12m AI)*
