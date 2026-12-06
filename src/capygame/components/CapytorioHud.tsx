@@ -307,7 +307,7 @@ export interface CapytorioHudProps {
   onEquipArmor?: (armorId: string | null) => void;
   onInstallEquipmentModule?: (moduleId: string, x?: number, y?: number) => void;
   onRemoveEquipmentModule?: (xOrIndex: number, y?: number) => void;
-  onTriggerDischargeDefense?: () => void;
+  onTriggerDischargeDefense?: (vehicleId?: number) => void;
   onRepairMachine?: (gx: number, gz: number) => void;
   onApplyMapGen?: (
     config: CapytorioMapGenConfig,
@@ -3541,7 +3541,11 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                 onAddVehicleEquipment?.(v.id, modId as CapytorioItemId, x, y)
                               }
                               onRemoveModule={(mod) => onRemoveVehicleEquipment?.(v.id, mod.index)}
-                              onTriggerDischargeDefense={onTriggerDischargeDefense}
+                              onTriggerDischargeDefense={
+                                onTriggerDischargeDefense
+                                  ? () => onTriggerDischargeDefense(v.id)
+                                  : undefined
+                              }
                               compact
                             />
                           );

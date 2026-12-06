@@ -2306,7 +2306,7 @@ export class CapytorioPlayController {
     // Artillery Targeting Remote: tap any tile to request non-lethal Artillery Turret / Wagon fire
     if (tool === 'artillery_targeting_remote') {
       const res = this.host.capytorioEngine.fireArtilleryAtTile(gx, gz);
-      if (res.ok) {
+      if (res) {
         AudioService.playCapytorioUiClick('tool');
         this.host.markCapytorioDirty();
         return {
@@ -2316,7 +2316,7 @@ export class CapytorioPlayController {
       }
       return {
         ok: false,
-        message: res.reason ?? 'No loaded Artillery Turret or Wagon in range',
+        message: 'No loaded Artillery Turret or Wagon in range',
       };
     }
 
@@ -3265,11 +3265,13 @@ export class CapytorioPlayController {
     return removed;
   }
 
-  public triggerCapytorioDischargeDefense(): { ok: boolean; dogsAffected: number; reason?: string } {
+  public triggerCapytorioDischargeDefense(
+    vehicleId?: number
+  ): { ok: boolean; dogsAffected: number; reason?: string } {
     if (!this.host.capytorioEngine) {
       return { ok: false, dogsAffected: 0, reason: 'Capytorio engine not ready' };
     }
-    const res = this.host.capytorioEngine.triggerDischargeDefensePulse();
+    const res = this.host.capytorioEngine.triggerDischargeDefensePulse(undefined, undefined, vehicleId);
     if (res.ok) {
       AudioService.playCapytorioUiClick('tool');
       this.host.markCapytorioDirty();

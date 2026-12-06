@@ -2135,8 +2135,8 @@ export const CapyGameView: React.FC = () => {
       onRemoveEquipmentModule: (xOrIndex: number, y?: number) => {
         managerRef.current?.removeCapytorioEquipmentModule(xOrIndex, y);
       },
-      onTriggerDischargeDefense: () => {
-        const res = managerRef.current?.triggerCapytorioDischargeDefense();
+      onTriggerDischargeDefense: (vehicleId?: number) => {
+        const res = managerRef.current?.triggerCapytorioDischargeDefense(vehicleId);
         if (res?.ok) {
           showToast(
             `Discharge pulse fired · ${res.dogsAffected} Sausage Dog${res.dogsAffected === 1 ? '' : 's'} shooed`

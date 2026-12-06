@@ -7217,7 +7217,7 @@ export class CapytorioFactoryEngine {
     if (this.equipmentEffects.nightVisionActive) return true;
     const embarked = this.vehicleSystem?.getEmbarkedVehicle();
     if (embarked && this.vehicleSystem) {
-      return Boolean(this.vehicleSystem.getEquipmentStats(embarked.id).nightVisionActive);
+      return this.vehicleSystem.isVehicleNightVisionActive(embarked.id);
     }
     return false;
   }
@@ -7500,19 +7500,29 @@ export class CapytorioFactoryEngine {
   }
 
   /**
-   * Triggers a radial Discharge Defense pulse (8m radius) from Personal Armor or embarked vehicle,
-   * draining 2 MJ of equipment battery to non-lethally shoo and stun nearby raiding Sausage Dogs.
+   * Triggers a radial Discharge Defense pulse (8m radius) from Personal Armor or a vehicle grid
+   * (inspected `vehicleId` or embarked vehicle), draining 2 MJ of equipment battery to non-lethally
+   * shoo and stun nearby raiding Sausage Dogs.
    */
   public triggerDischargeDefensePulse(
-    centerLx: number = this.heroLx,
-    centerLz: number = this.heroLz
+    centerLx?: number,
+    centerLz?: number,
+    vehicleId?: number
   ): { ok: boolean; dogsAffected: number; reason?: string } {
-    const personalCount = this.equipmentEffects.dischargeDefenseCount ?? 0;
-    const embarked = this.vehicleSystem?.getEmbarkedVehicle() ?? null;
-    const vehicleCount =
-      embarked && this.vehicleSystem
-        ? (this.vehicleSystem.getEquipmentStats(embarked.id).dischargeDefenseCount ?? 0)
-        : 0;
+    const targetVehicle =
+      vehicleId !== undefined
+        ? (this.vehicleSystem?.getVehicleById(vehicleId) ?? null)
+        : (this.vehicleSystem?.getEmbarkedVehicle() ?? null);
+    const useSpecificVehicle = vehicleId !== undefined;
+    const personalCount = useSpecificVehicle ? 0 : (this.equipmentEffects.dischargeDefenseCount ?? 0);
+    let vehicleCount = 0;
+    if (targetVehicle) {
+      for (let i = 0; i < targetVehicle.equipmentModules.length; i++) {
+        if (targetVehicle.equipmentModules[i].moduleId === 'discharge_defense_equipment') {
+          vehicleCount++;
+        }
+      }
+    }
     const totalModules = personalCount + vehicleCount;
     if (totalModules <= 0) {
       return { ok: false, dogsAffected: 0, reason: 'Install Discharge defense in armor or vehicle grid first' };
@@ -7522,22 +7532,30 @@ export class CapytorioFactoryEngine {
     }
     const energyCostMj = 2.0;
     if (!this.freeBuildMode) {
-      if (personalCount > 0 && this.equipmentGrid.storedEnergyMj >= energyCostMj) {
+      if (!useSpecificVehicle && personalCount > 0 && this.equipmentGrid.storedEnergyMj >= energyCostMj) {
         this.equipmentGrid.storedEnergyMj = Math.max(0, this.equipmentGrid.storedEnergyMj - energyCostMj);
         this.equipmentEffects.storedEnergyMj = this.equipmentGrid.storedEnergyMj;
-      } else if (embarked && vehicleCount > 0 && embarked.batteryEnergyMj >= energyCostMj) {
-        embarked.batteryEnergyMj = Math.max(0, embarked.batteryEnergyMj - energyCostMj);
+      } else if (targetVehicle && vehicleCount > 0 && targetVehicle.batteryEnergyMj >= energyCostMj) {
+        targetVehicle.batteryEnergyMj = Math.max(0, targetVehicle.batteryEnergyMj - energyCostMj);
       } else {
         return { ok: false, dogsAffected: 0, reason: 'Need 2 MJ equipment battery energy for Discharge pulse' };
       }
     }
 
+    const pulseLx =
+      centerLx !== undefined ? centerLx : targetVehicle ? targetVehicle.lx : this.heroLx;
+    const pulseLz =
+      centerLz !== undefined ? centerLz : targetVehicle ? targetVehicle.lz : this.heroLz;
+
     this.dischargeDefenseCooldownSec = 0.5;
-    const radiusMeters = Math.max(8.0, this.equipmentEffects.dischargeDefenseRadiusMeters ?? 8.0);
+    const radiusMeters = Math.max(
+      8.0,
+      useSpecificVehicle ? 8.0 : (this.equipmentEffects.dischargeDefenseRadiusMeters ?? 8.0)
+    );
     const damage = 65 * totalModules;
     const dogsAffected = this.applyRadialNonLethalBurst(
-      centerLx,
-      centerLz,
+      pulseLx,
+      pulseLz,
       radiusMeters,
       damage,
       'electric',
@@ -7546,18 +7564,18 @@ export class CapytorioFactoryEngine {
     if (this.sausageDogSystem) {
       this.sausageDogSystem.recordTurretVfx(
         'boop',
-        centerLx,
+        pulseLx,
         1.1,
-        centerLz,
-        centerLx,
+        pulseLz,
+        pulseLx,
         1.1,
-        centerLz,
+        pulseLz,
         0.32,
         0x38bdf8,
         2.4
       );
     }
-    this.activeStepCallbacks?.onTurretFire?.('laser', centerLx, centerLz);
+    this.activeStepCallbacks?.onTurretFire?.('laser', pulseLx, pulseLz);
     return { ok: true, dogsAffected };
   }
 
@@ -7566,7 +7584,7 @@ export class CapytorioFactoryEngine {
       this.dischargeDefenseCooldownSec = Math.max(0, this.dischargeDefenseCooldownSec - dt);
     }
 
-    // 1. Personal Roboport Dispatch (0.5s cadence): build ghosts, repair damaged machines, deconstruct/upgrade, clear marked cliffs
+    // 1. Personal Roboport Dispatch (0.5s cadence, strictly zero-alloc): build ghosts, repair damaged machines, deconstruct, clear marked cliffs
     const roboBots = this.equipmentEffects.personalRoboportBots;
     const roboRadius = this.equipmentEffects.personalRoboportRadius;
     if (roboBots > 0 && roboRadius > 0) {
@@ -7577,18 +7595,14 @@ export class CapytorioFactoryEngine {
         const centerGz = this.heroLz / CAPYTORIO_TILE_SIZE;
         const rSq = roboRadius * roboRadius;
         let opsRemaining = Math.min(4, roboBots);
-        const canSpendEnergy = (): boolean =>
-          this.freeBuildMode || this.equipmentGrid.storedEnergyMj >= 0.05;
-        const spendEnergy = (): void => {
-          if (!this.freeBuildMode) {
-            this.equipmentGrid.storedEnergyMj = Math.max(0, this.equipmentGrid.storedEnergyMj - 0.05);
-            this.equipmentEffects.storedEnergyMj = this.equipmentGrid.storedEnergyMj;
-          }
-        };
 
         // 1a. Construct pending ghosts around hero
         const ghosts = this.botNetwork.pendingGhosts;
-        for (let g = ghosts.length - 1; g >= 0 && opsRemaining > 0 && canSpendEnergy(); g--) {
+        for (
+          let g = ghosts.length - 1;
+          g >= 0 && opsRemaining > 0 && (this.freeBuildMode || this.equipmentGrid.storedEnergyMj >= 0.05);
+          g--
+        ) {
           const ghost = ghosts[g];
           const dx = ghost.gx - centerGx;
           const dz = ghost.gz - centerGz;
@@ -7598,16 +7612,25 @@ export class CapytorioFactoryEngine {
             const res = this.placeMachine(ghost.toolId, ghost.gx, ghost.gz, ghost.dir, ghost.recipeId);
             if (res.ok) {
               ghosts.splice(g, 1);
-              spendEnergy();
+              if (!this.freeBuildMode) {
+                this.equipmentGrid.storedEnergyMj = Math.max(0, this.equipmentGrid.storedEnergyMj - 0.05);
+                this.equipmentEffects.storedEnergyMj = this.equipmentGrid.storedEnergyMj;
+              }
               opsRemaining--;
             }
           }
         }
 
-        // 1b. Repair damaged machines, fulfill deconstructions & upgrades around hero
-        if (opsRemaining > 0 && canSpendEnergy()) {
+        // 1b. Repair damaged machines & fulfill deconstructions around hero
+        if (opsRemaining > 0 && (this.freeBuildMode || this.equipmentGrid.storedEnergyMj >= 0.05)) {
           const machines = this.machineStepList;
-          for (let i = 0; i < machines.length && opsRemaining > 0 && canSpendEnergy(); i++) {
+          for (
+            let i = 0;
+            i < machines.length &&
+            opsRemaining > 0 &&
+            (this.freeBuildMode || this.equipmentGrid.storedEnergyMj >= 0.05);
+            i++
+          ) {
             const m = machines[i];
             const dx = m.gx - centerGx;
             const dz = m.gz - centerGz;
@@ -7615,7 +7638,10 @@ export class CapytorioFactoryEngine {
             if (m.markedForDeconstruction) {
               m.markedForDeconstruction = false;
               if (this.demolishAt(m.gx, m.gz) !== null) {
-                spendEnergy();
+                if (!this.freeBuildMode) {
+                  this.equipmentGrid.storedEnergyMj = Math.max(0, this.equipmentGrid.storedEnergyMj - 0.05);
+                  this.equipmentEffects.storedEnergyMj = this.equipmentGrid.storedEnergyMj;
+                }
                 opsRemaining--;
               }
               continue;
@@ -7624,7 +7650,10 @@ export class CapytorioFactoryEngine {
               if (this.freeBuildMode || this.getPocketItemCount('repair_pack') >= 1) {
                 if (!this.freeBuildMode) this.consumePocketItem('repair_pack', 1);
                 m.integrity = 100;
-                spendEnergy();
+                if (!this.freeBuildMode) {
+                  this.equipmentGrid.storedEnergyMj = Math.max(0, this.equipmentGrid.storedEnergyMj - 0.05);
+                  this.equipmentEffects.storedEnergyMj = this.equipmentGrid.storedEnergyMj;
+                }
                 opsRemaining--;
               }
             }
@@ -7632,7 +7661,11 @@ export class CapytorioFactoryEngine {
         }
 
         // 1c. Clear marked cliffs within personal roboport radius
-        if (opsRemaining > 0 && canSpendEnergy() && this.markedCliffDeconstructions.size > 0) {
+        if (
+          opsRemaining > 0 &&
+          (this.freeBuildMode || this.equipmentGrid.storedEnergyMj >= 0.05) &&
+          this.markedCliffDeconstructions.size > 0
+        ) {
           for (const nk of this.markedCliffDeconstructions.values()) {
             const [ix, iz] = unpackSurfaceTileKey(nk);
             if (!this.hasCliffAt(ix, iz)) {
@@ -7644,7 +7677,10 @@ export class CapytorioFactoryEngine {
             if (dx * dx + dz * dz > rSq) continue;
             if (this.consumeCliffExplosivesFromLogisticsOrPocket()) {
               this.throwCliffExplosivesAt(ix, iz, 2.5, { freeBuild: true, skipItemCost: true });
-              spendEnergy();
+              if (!this.freeBuildMode) {
+                this.equipmentGrid.storedEnergyMj = Math.max(0, this.equipmentGrid.storedEnergyMj - 0.05);
+                this.equipmentEffects.storedEnergyMj = this.equipmentGrid.storedEnergyMj;
+              }
               opsRemaining--;
               break;
             }
@@ -7653,43 +7689,93 @@ export class CapytorioFactoryEngine {
       }
     }
 
-    // 2. Personal Laser Defense (0.5s cadence, 15m auto-zap across Nauvis, Vulcanus, Gleba)
+    // 2. Personal & Vehicle Laser Defense (0.5s cadence, 15m auto-zap across Nauvis, Vulcanus, Gleba)
     const laserCount = this.equipmentEffects.personalLaserCount ?? 0;
     const laserRange = this.equipmentEffects.personalLaserRangeMeters ?? 0;
-    if (laserCount > 0 && laserRange > 0) {
+    const allVehicles = this.vehicleSystem ? this.vehicleSystem.getAllVehicles() : null;
+    const hasVehicles = allVehicles !== null && allVehicles.length > 0;
+    if ((laserCount > 0 && laserRange > 0) || hasVehicles) {
       this.personalLaserTimerSec += dt;
       if (this.personalLaserTimerSec >= 0.5) {
         this.personalLaserTimerSec = 0;
-        const shots = Math.min(4, laserCount);
-        const dmg = this.equipmentEffects.personalLaserDamage || 75;
-        for (let s = 0; s < shots; s++) {
-          if (!this.freeBuildMode && this.equipmentGrid.storedEnergyMj < 0.05) break;
-          const target = this.findNearestAnyPlanetDog(this.heroLx, this.heroLz, laserRange);
-          if (!target) break;
-          if (!this.freeBuildMode) {
-            this.equipmentGrid.storedEnergyMj = Math.max(0, this.equipmentGrid.storedEnergyMj - 0.05);
-            this.equipmentEffects.storedEnergyMj = this.equipmentGrid.storedEnergyMj;
+
+        // 2a. Hero personal armor laser defense
+        if (laserCount > 0 && laserRange > 0) {
+          const shots = Math.min(4, laserCount);
+          const dmg = this.equipmentEffects.personalLaserDamage || 75;
+          for (let s = 0; s < shots; s++) {
+            if (!this.freeBuildMode && this.equipmentGrid.storedEnergyMj < 0.05) break;
+            const target = this.findNearestAnyPlanetDog(this.heroLx, this.heroLz, laserRange);
+            if (!target) break;
+            if (!this.freeBuildMode) {
+              this.equipmentGrid.storedEnergyMj = Math.max(0, this.equipmentGrid.storedEnergyMj - 0.05);
+              this.equipmentEffects.storedEnergyMj = this.equipmentGrid.storedEnergyMj;
+            }
+            if (target.planet === 'nauvis' && this.sausageDogSystem) {
+              this.sausageDogSystem.applyTurretDamage(target.dogId, dmg, 'laser', this.dogStepCtx);
+              this.sausageDogSystem.recordTurretVfx(
+                'laser',
+                this.heroLx,
+                1.4,
+                this.heroLz,
+                target.lx,
+                0.7,
+                target.lz,
+                0.16,
+                0x38bdf8,
+                1.0
+              );
+            } else if (target.planet === 'vulcanus' && this.vulcanusKernel) {
+              this.vulcanusKernel.damageLavaDog(this, target.dogId, dmg, 'laser');
+            } else if (target.planet === 'gleba' && this.glebaKernel) {
+              this.glebaKernel.damageMarshHound(this, target.dogId, dmg, 'laser');
+            }
+            this.activeStepCallbacks?.onTurretFire?.('laser', this.heroLx, this.heroLz);
           }
-          if (target.planet === 'nauvis' && this.sausageDogSystem) {
-            this.sausageDogSystem.applyTurretDamage(target.dogId, dmg, 'laser', this.dogStepCtx);
-            this.sausageDogSystem.recordTurretVfx(
-              'laser',
-              this.heroLx,
-              1.4,
-              this.heroLz,
-              target.lx,
-              0.7,
-              target.lz,
-              0.16,
-              0x38bdf8,
-              1.0
-            );
-          } else if (target.planet === 'vulcanus' && this.vulcanusKernel) {
-            this.vulcanusKernel.damageLavaDog(this, target.dogId, dmg, 'laser');
-          } else if (target.planet === 'gleba' && this.glebaKernel) {
-            this.glebaKernel.damageMarshHound(this, target.dogId, dmg, 'laser');
+        }
+
+        // 2b. Vehicle equipment grid personal laser defense (Tank 6x8, Spidertron 10x6)
+        if (allVehicles) {
+          for (let vi = 0; vi < allVehicles.length; vi++) {
+            const veh = allVehicles[vi];
+            if (veh.equipmentModules.length === 0) continue;
+            let vehLaserCount = 0;
+            for (let mi = 0; mi < veh.equipmentModules.length; mi++) {
+              if (veh.equipmentModules[mi].moduleId === 'personal_laser_defense_equipment') {
+                vehLaserCount++;
+              }
+            }
+            if (vehLaserCount <= 0) continue;
+            const shots = Math.min(4, vehLaserCount);
+            for (let s = 0; s < shots; s++) {
+              if (!this.freeBuildMode && veh.batteryEnergyMj < 0.05) break;
+              const target = this.findNearestAnyPlanetDog(veh.lx, veh.lz, 15.0);
+              if (!target) break;
+              if (!this.freeBuildMode) {
+                veh.batteryEnergyMj = Math.max(0, veh.batteryEnergyMj - 0.05);
+              }
+              if (target.planet === 'nauvis' && this.sausageDogSystem) {
+                this.sausageDogSystem.applyTurretDamage(target.dogId, 75, 'laser', this.dogStepCtx);
+                this.sausageDogSystem.recordTurretVfx(
+                  'laser',
+                  veh.lx,
+                  1.5,
+                  veh.lz,
+                  target.lx,
+                  0.7,
+                  target.lz,
+                  0.16,
+                  0x38bdf8,
+                  1.0
+                );
+              } else if (target.planet === 'vulcanus' && this.vulcanusKernel) {
+                this.vulcanusKernel.damageLavaDog(this, target.dogId, 75, 'laser');
+              } else if (target.planet === 'gleba' && this.glebaKernel) {
+                this.glebaKernel.damageMarshHound(this, target.dogId, 75, 'laser');
+              }
+              this.activeStepCallbacks?.onTurretFire?.('laser', veh.lx, veh.lz);
+            }
           }
-          this.activeStepCallbacks?.onTurretFire?.('laser', this.heroLx, this.heroLz);
         }
       }
     }

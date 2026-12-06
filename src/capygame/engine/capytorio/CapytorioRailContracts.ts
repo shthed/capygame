@@ -704,6 +704,7 @@ export interface CapytorioVehicleSystemHandle {
     personalLaserCount?: number;
     dischargeDefenseCount?: number;
   };
+  isVehicleNightVisionActive(vehicleId: number): boolean;
   addSpidertronWaypoint(vehicleId: number, lx: number, lz: number): boolean;
   clearSpidertronWaypoints(vehicleId: number): boolean;
   step(dt: number, ctx: CapytorioVehicleStepContext): void;

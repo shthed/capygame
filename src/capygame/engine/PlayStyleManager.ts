@@ -9153,9 +9153,11 @@ export class PlayStyleManager {
       : null;
   }
 
-  public triggerCapytorioDischargeDefense(): { ok: boolean; dogsAffected: number; reason?: string } {
+  public triggerCapytorioDischargeDefense(
+    vehicleId?: number
+  ): { ok: boolean; dogsAffected: number; reason?: string } {
     return this.capytorioController
-      ? this.capytorioController.triggerCapytorioDischargeDefense()
+      ? this.capytorioController.triggerCapytorioDischargeDefense(vehicleId)
       : { ok: false, dogsAffected: 0, reason: 'Capytorio loading' };
   }
 

@@ -791,6 +791,13 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
     };
   }
 
+  public isVehicleNightVisionActive(vehicleId: number): boolean {
+    const v = this.vehicleById.get(vehicleId);
+    if (!v || v.equipmentModules.length === 0) return false;
+    computeVehicleEquipmentStatsInto(v, SCRATCH_STATS);
+    return SCRATCH_STATS.nightVisionActive;
+  }
+
   // =========================================================================
   // Simulation Step (ZERO per-frame heap allocations!)
   // =========================================================================

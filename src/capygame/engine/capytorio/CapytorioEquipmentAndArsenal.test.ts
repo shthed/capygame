@@ -407,6 +407,48 @@ test('Tank 3-weapon selector (0=Cannon, 1=Flamer, 2=SMG), all 7 ammo variants, A
   engine.step(0.1);
   assert.equal(rt.inputBuffer.explosive_rocket, 2, 'Gleba rocket_turret should fire explosive_rocket');
 
+  // Verify zero-alloc vehicle Nightvision check
+  assert.equal(vs.isVehicleNightVisionActive(tank.id), true);
+  assert.equal(engine.isNightVisionActive(), true);
+
+  // Verify parked/inspected vehicle personal_laser_defense_equipment auto-zaps nearby dog and drains vehicle battery
+  tank.batteryEnergyMj = 20;
+  const laserHound = gleba.spawnTestMarshHound(engine, 0, 0);
+  laserHound.lx = 5.0;
+  laserHound.lz = 0;
+  const laserHoundSegBefore = laserHound.bodySegments;
+  const laserHoundDmgBefore = laserHound.damageAccum;
+  for (let i = 0; i < 6; i++) {
+    engine.step(0.1);
+  }
+  assert.ok(
+    laserHound.bodySegments < laserHoundSegBefore ||
+      laserHound.damageAccum > laserHoundDmgBefore ||
+      laserHound.state === 'retreating',
+    'Tank personal_laser_defense_equipment should auto-zap nearby Marsh Hound'
+  );
+
+  // Verify Discharge Defense pulse targeting a specific inspected vehicle centers on that vehicle and drains its battery
+  const vehBatBefore = tank.batteryEnergyMj;
+  const parkedHound = gleba.spawnTestMarshHound(engine, 0, 0);
+  parkedHound.lx = 4.0;
+  parkedHound.lz = 0;
+  const vehPulse = engine.triggerDischargeDefensePulse(undefined, undefined, tank.id);
+  assert.equal(vehPulse.ok, true);
+  assert.ok(vehPulse.dogsAffected >= 1, 'Inspected vehicle Discharge Defense should affect dogs near vehicle');
+  assert.ok(tank.batteryEnergyMj < vehBatBefore, 'Vehicle Discharge Defense should drain 2 MJ from vehicle battery');
+
+  // Verify fireArtilleryAtTile returns null cleanly when no artillery is placed, and fires when loaded artillery turret is present
+  assert.equal(engine.fireArtilleryAtTile(20, 0), null, 'Artillery targeting returns null when no turret is in range');
+  engine.freeBuildMode = true;
+  const artRes = engine.placeMachine('artillery_turret', -8, 0, 0);
+  assert.equal(artRes.ok, true);
+  engine.freeBuildMode = false;
+  const artTurret = engine.getMachineAt(-8, 0)!;
+  artTurret.inputBuffer.artillery_shell = 2;
+  const shotEvt = engine.fireArtilleryAtTile(10, 0);
+  assert.ok(shotEvt !== null && shotEvt.targetGx === 10, 'Loaded artillery turret should fire via remote targeting');
+
   // Verify rect grid pure placement helper rejects out-of-bounds
   assert.equal(canPlaceEquipmentInRectGrid(5, 5, [], 'fission_reactor_equipment', 2, 2), false);
   const fit = findFirstFitInRectGrid(5, 5, [], 'fission_reactor_equipment');
