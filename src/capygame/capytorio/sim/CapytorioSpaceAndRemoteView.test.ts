@@ -645,7 +645,7 @@ test('Feature #13 & #14: Multi-surface v7 save round-trip, legacy v7 compatibili
         ...platSnap,
         machines: [
           ...platSnap.machines,
-          { id: 99999, kind: 'solar', variantItemId: 'solar_panel', gx: 8, gz: -4, dir: 0 },
+          { id: 99999, type: 'generator' as const, variantItemId: 'solar_panel', gx: 8, gz: -4, dir: 0 },
         ],
       },
     },
@@ -673,12 +673,18 @@ test('Feature #13 & #14: Multi-surface v7 save round-trip, legacy v7 compatibili
   };
   const sanitizedEmptyDeck = sanitizeCapytorioState(emptyDeckEnvelope);
   assert.ok(sanitizedEmptyDeck);
+  const emptyDeckMachines = sanitizedEmptyDeck!.surfaces[snapshot.surfaceId].machines;
   assert.equal(
-    sanitizedEmptyDeck!.surfaces[snapshot.surfaceId].machines.some(
+    emptyDeckMachines.some(
       (m) => m.gx === -4 && m.gz === -4 && m.variantItemId === 'space_platform_hub'
     ),
     true,
     'Starter 8x8 hub inside -5..4 fallback deck must survive sanitizeCapytorioState when foundationTiles is empty'
+  );
+  assert.equal(
+    emptyDeckMachines.some((m) => m.gx === 5 && m.gz === -4),
+    false,
+    'Machine outside -5..4 fallback deck must be stripped when foundationTiles is empty'
   );
 
   const legacyV7 = {
