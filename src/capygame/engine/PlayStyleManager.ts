@@ -348,40 +348,41 @@ import {
   tickComboDecay,
 } from './GameplayFunMath';
 import type {
+  ApplyCapytorioMapGenOptions,
+  Capytorio3DRenderer,
+  CapytorioAutopilotRunner,
+  CapytorioAutopilotTutorialKind,
+  CapytorioClipboardToolState,
   CapytorioDirection,
+  CapytorioFactoryEngine,
+  CapytorioHostBridge,
+  CapytorioInserterFilterMode,
   CapytorioItemId,
   CapytorioMachineType,
+  CapytorioMapGenConfig,
+  CapytorioMapSearchHighlight,
+  CapytorioMapSearchPin,
+  CapytorioMapSearchResponse,
+  CapytorioPlayController,
   CapytorioRecipeId,
-  CapytorioTechId,
-} from './CapytorioData';
-import type {
-  CapytorioClipboardToolState,
-  CapytorioFactoryEngine,
-  CapytorioInserterFilterMode,
   CapytorioSavedBlueprint,
   CapytorioSelectionShape,
   CapytorioSerializedState,
+  CapytorioSpaceLocationId,
   CapytorioSplitterPriority,
   CapytorioStepCallbacks,
+  CapytorioTechId,
   CapytorioTileInspection,
   CapytorioUiSnapshot,
+  CapytorioUniverseManager,
   SmartBeltDragSession,
+  SmartPipeDragSession,
+  SmartPoleDragSession,
   SmartUndergroundBeltDragSession,
   SmartUndergroundPipeDragSession,
-} from './CapytorioFactoryEngine';
-import type { SmartPoleDragSession } from './capytorio/CapytorioElectricNetwork';
-import type { SmartPipeDragSession } from './capytorio/CapytorioSmartDragPlanner';
-import type { Capytorio3DRenderer } from './CapytorioMeshBuilder';
-import type {
-  ApplyCapytorioMapGenOptions,
-  CapytorioMapGenConfig,
-} from './capytorio/FactorioMapExchangeCodec';
-import type {
-  CapytorioAutopilotRunner,
-  CapytorioAutopilotTutorialKind,
   StarterTutorialSnapshot,
   StarterTutorialSpeed,
-} from './capytorio/CapytorioTutorialRunnerCore';
+} from '@capytorio/index';
 import {
   CAPYTORIO_TILE_SIZE_CONST as CAPYTORIO_TILE_SIZE,
   CAPYTORIO_WORLD_ORIGIN_X_CONST as CAPYTORIO_WORLD_ORIGIN_X,
@@ -390,15 +391,12 @@ import {
   capytorioGridToWorldZLite as capytorioGridToWorldZ,
   worldToCapytorioGridXLite as worldToCapytorioGridX,
   worldToCapytorioGridZLite as worldToCapytorioGridZ,
-} from './capytorio/CapytorioStateGuard';
+} from '@capytorio/CapytorioStateGuard';
 import {
   getLoadedCapytorioRuntime,
   loadCapytorioRuntime,
   type CapytorioRuntimeBundle,
-} from './capytorio/CapytorioModuleLoader';
-import type { CapytorioPlayController } from './capytorio/CapytorioPlayController';
-import type { CapytorioHostBridge } from './capytorio/CapytorioHostBridge';
-import type { CapytorioUniverseManager } from './capytorio/CapytorioUniverseManager';
+} from '@capytorio/CapytorioModuleLoader';
 import {
   findClearSanctuarySpot,
   getSanctuaryBuildingRadius,
@@ -8986,18 +8984,18 @@ export class PlayStyleManager {
       scanRadiusTiles?: number;
       maxResults?: number;
     }
-  ): import('./capytorio/CapytorioMapSearch').CapytorioMapSearchResponse | null {
+  ): CapytorioMapSearchResponse | null {
     return this.capytorioController ? this.capytorioController.searchMap(query, options) : null;
   }
 
   public refreshCapytorioMapPins(
-    pins: ReadonlyArray<import('./capytorio/CapytorioMapSearch').CapytorioMapSearchPin>
-  ): import('./capytorio/CapytorioMapSearch').CapytorioMapSearchPin[] {
+    pins: ReadonlyArray<CapytorioMapSearchPin>
+  ): CapytorioMapSearchPin[] {
     return this.capytorioController ? this.capytorioController.refreshMapPins(pins) : [...pins];
   }
 
   public setCapytorioMapSearchHighlights(
-    highlights: ReadonlyArray<import('./capytorio/CapytorioMapSearch').CapytorioMapSearchHighlight>
+    highlights: ReadonlyArray<CapytorioMapSearchHighlight>
   ): void {
     this.capytorioController?.setMapSearchHighlights(highlights);
   }
@@ -9643,7 +9641,7 @@ export class PlayStyleManager {
 
   public setCapytorioSpacePlatformDestination(
     surfaceId: string,
-    destinationPlanetId: import('./capytorio/CapytorioSpaceContracts').CapytorioSpaceLocationId | null
+    destinationPlanetId: CapytorioSpaceLocationId | null
   ): { ok: boolean; reason?: string } {
     return this.capytorioController
       ? this.capytorioController.setSpacePlatformDestination(surfaceId, destinationPlanetId)

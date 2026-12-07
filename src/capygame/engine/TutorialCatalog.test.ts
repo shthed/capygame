@@ -17,7 +17,7 @@ import {
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
   buildCapytorioPediaCatalog,
   getCapytorioPediaEntry,
-} from './CapytorioPedia';
+} from '@capytorio/core/CapytorioPedia';
 import {
   clearCheckedPrTestingSteps,
   getCheckedPrTestingSteps,
@@ -130,7 +130,7 @@ test('About CapyGame version and SemVer sync across package.json, package-lock.j
   }
 
   const pediaViewSrc = fs.readFileSync(
-    path.join(root, 'src/capygame/components/CapytorioPediaView.tsx'),
+    path.join(root, 'src/capygame/capytorio/ui/CapytorioPediaView.tsx'),
     'utf8'
   );
 
@@ -331,7 +331,7 @@ test('Wube Software / Factorio attribution and CapyGame bug-report links stay sy
 
   // 2. CapytorioPediaView About entry renders Wube & Frank Hamand attribution card and Report a Bug button safely
   const pediaViewSrc = fs.readFileSync(
-    path.join(root, 'src/capygame/components/CapytorioPediaView.tsx'),
+    path.join(root, 'src/capygame/capytorio/ui/CapytorioPediaView.tsx'),
     'utf8'
   );
   assert.ok(pediaViewSrc.includes('data-testid="about-wube-attribution"'));
@@ -469,11 +469,11 @@ test('Source-available noncommercial dual license, third-party attribution, debu
   );
 
   for (const rel of [
-    'src/capygame/engine/capytorio/CapytorioTerrainGen.ts',
-    'src/capygame/engine/capytorio/factorioMapgen/README.md',
-    'src/capygame/engine/capytorio/factorioMapgen/noise.js',
-    'src/capygame/engine/capytorio/factorioMapgen/preview.js',
-    'src/capygame/engine/capytorio/factorioMapgen/nauvisNoiseData.js',
+    'src/capygame/capytorio/mapgen/CapytorioTerrainGen.ts',
+    'src/capygame/capytorio/mapgen/factorioMapgen/README.md',
+    'src/capygame/capytorio/mapgen/factorioMapgen/noise.js',
+    'src/capygame/capytorio/mapgen/factorioMapgen/preview.js',
+    'src/capygame/capytorio/mapgen/factorioMapgen/nauvisNoiseData.js',
   ]) {
     const content = fs.readFileSync(path.join(root, rel), 'utf8');
     assert.ok(
@@ -596,7 +596,7 @@ test('Capypedia surfaces Official Factorio Wiki and Factoriopedia Online links s
 
   const root = process.cwd();
   const pediaViewSrc = fs.readFileSync(
-    path.join(root, 'src/capygame/components/CapytorioPediaView.tsx'),
+    path.join(root, 'src/capygame/capytorio/ui/CapytorioPediaView.tsx'),
     'utf8'
   );
 
@@ -639,7 +639,7 @@ test('Capypedia clickable version/PR badges and bundled project documentation (R
     resolveProjectDocEntryIdFromHref,
     sanitizeProjectDocMarkdown,
   } = await import('./ProjectDocsCatalog');
-  const { filterCapytorioPediaCatalog } = await import('./CapytorioPedia');
+  const { filterCapytorioPediaCatalog } = await import('@capytorio/core/CapytorioPedia');
 
   // 1. Dynamic repo, PR, beta, and doc GitHub URL resolution
   assert.equal(
@@ -791,7 +791,7 @@ test('Capypedia clickable version/PR badges and bundled project documentation (R
 
   // 6. UI contract: clickable about-version-label -> Changelog, clickable about-channel-badge, and clickable error-channel-badge
   const pediaViewSrc = fs.readFileSync(
-    path.join(root, 'src/capygame/components/CapytorioPediaView.tsx'),
+    path.join(root, 'src/capygame/capytorio/ui/CapytorioPediaView.tsx'),
     'utf8'
   );
   assert.ok(
@@ -1026,7 +1026,7 @@ test('PR Preview Capypedia entry: resolves GitHub repo/URL, parses Human Testing
   // 6. UI contract: PR badge opens CAPYPEDIA_PR_PREVIEW_ENTRY_ID, "Live from GitHub" is replaced by clickable GitHub PR link, and Changelog is accessible from PR view
   const root = process.cwd();
   const pediaViewSrc = fs.readFileSync(
-    path.join(root, 'src/capygame/components/CapytorioPediaView.tsx'),
+    path.join(root, 'src/capygame/capytorio/ui/CapytorioPediaView.tsx'),
     'utf8'
   );
   const prViewSrc = fs.readFileSync(

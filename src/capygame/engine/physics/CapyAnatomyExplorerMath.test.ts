@@ -743,7 +743,7 @@ test('Test 11: Full-extent Capybara pan/zoom bounds, WASD camera pan, frozen out
     'utf8'
   );
   const capytorioHudSrc = fs.readFileSync(
-    path.join(root, 'src/capygame/components/CapytorioHud.tsx'),
+    path.join(root, 'src/capygame/capytorio/ui/CapytorioHud.tsx'),
     'utf8'
   );
   const capyGameViewSrc = fs.readFileSync(

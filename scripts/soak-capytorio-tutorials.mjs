@@ -21,27 +21,27 @@ import {
   CAPYTORIO_WORLD_ORIGIN_Z,
   doesCapytorioMachineRequireElectricPower,
   isCapytorioElectricPoleVariant,
-} from '../src/capygame/engine/CapytorioData';
+} from '../src/capygame/capytorio/core/CapytorioData';
 import {
   CapytorioFactoryEngine,
   capytorioGridToWorldX,
   capytorioGridToWorldZ,
-} from '../src/capygame/engine/CapytorioFactoryEngine';
-import { resetActiveCapytorioMapGenToDefault } from '../src/capygame/engine/capytorio/CapytorioTerrainGen';
-import { createCapytorioMapPreset } from '../src/capygame/engine/capytorio/FactorioMapExchangeCodec';
-import { CapytorioStarterTutorialRunner } from '../src/capygame/engine/capytorio/CapytorioStarterTutorialRunner';
-import { CapytorioCoalPowerTutorialRunner } from '../src/capygame/engine/capytorio/CapytorioCoalPowerTutorialRunner';
-import { CapytorioTutorialScienceRunner } from '../src/capygame/engine/capytorio/CapytorioTutorialScienceRunner';
+} from '../src/capygame/capytorio/sim/CapytorioFactoryEngine';
+import { resetActiveCapytorioMapGenToDefault } from '../src/capygame/capytorio/mapgen/CapytorioTerrainGen';
+import { createCapytorioMapPreset } from '../src/capygame/capytorio/core/FactorioMapExchangeCodec';
+import { CapytorioStarterTutorialRunner } from '../src/capygame/capytorio/tutorial/CapytorioStarterTutorialRunner';
+import { CapytorioCoalPowerTutorialRunner } from '../src/capygame/capytorio/tutorial/CapytorioCoalPowerTutorialRunner';
+import { CapytorioTutorialScienceRunner } from '../src/capygame/capytorio/tutorial/CapytorioTutorialScienceRunner';
 import {
   BLUE_OIL_GATHERING_PREREQ_TECHS,
   BLUE_SCIENCE_PREREQ_TECHS,
   MILITARY_SCIENCE_PREREQ_TECHS,
-} from '../src/capygame/engine/capytorio/CapytorioTutorialSciencePlanner';
+} from '../src/capygame/capytorio/tutorial/CapytorioTutorialSciencePlanner';
 import {
   computeRectGap,
   detectLiveFactoryZones,
   rectsOverlap,
-} from '../src/capygame/engine/capytorio/CapytorioTutorialZonePlanner';
+} from '../src/capygame/capytorio/tutorial/CapytorioTutorialZonePlanner';
 
 function parseArgs(argv) {
   const opts = {
@@ -914,10 +914,10 @@ if (!isMainThread) {
     for (const f of failures.slice(0, 25)) {
       const testFile =
         f.tutorial === 'starter'
-          ? 'src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts'
+          ? 'src/capygame/capytorio/tutorial/CapytorioStarterTutorial.test.ts'
           : f.tutorial === 'coal'
-            ? 'src/capygame/engine/capytorio/CapytorioCoalPowerTutorial.test.ts'
-            : 'src/capygame/engine/capytorio/CapytorioTutorialScience.test.ts';
+            ? 'src/capygame/capytorio/tutorial/CapytorioCoalPowerTutorial.test.ts'
+            : 'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts';
       const fbFlag = opts.freeBuild ? ' --free-build' : '';
       console.error(
         `  - [${f.tutorial}] seed=${f.seed}: ${f.reason}\n` +

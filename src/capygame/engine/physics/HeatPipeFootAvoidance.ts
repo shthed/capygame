@@ -20,7 +20,7 @@ import {
   capytorioGridToWorldZLite,
   worldToCapytorioGridXLite,
   worldToCapytorioGridZLite,
-} from '../capytorio/CapytorioStateGuard';
+} from '@capytorio/CapytorioStateGuard';
 
 export const HEAT_PIPE_HUB_HALF = 0.58;
 export const HEAT_PIPE_CORE_HALF = 0.32;

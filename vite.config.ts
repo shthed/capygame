@@ -52,9 +52,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.87.1';
+      : '1.87.2';
   } catch {
-    return '1.87.1';
+    return '1.87.2';
   }
 })();
 
@@ -110,6 +110,11 @@ export default defineConfig(({ command }) => {
   }
   return {
     base: './',
+    resolve: {
+      alias: {
+        '@capytorio': path.resolve(process.cwd(), 'src/capygame/capytorio'),
+      },
+    },
     define: {
       __CAPYGAME_VERSION__: JSON.stringify(PACKAGE_VERSION),
       __CAPYGAME_BUILD_CODE__: JSON.stringify(BUILD_VERSION_CODE),
@@ -123,82 +128,63 @@ export default defineConfig(({ command }) => {
       output: {
         manualChunks(id) {
           const norm = id.replace(/\\/g, '/');
-          if (norm.includes('/src/capygame/engine/capytorio/factorioMapgen/spaceAgeNoiseData')) {
+          if (norm.includes('/src/capygame/capytorio/mapgen/factorioMapgen/spaceAgeNoiseData')) {
             return 'worker-capytorio-mapgen-data';
           }
           if (
-            norm.includes('/src/capygame/engine/capytorio/factorioMapgen/') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioTerrainGen') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioMacroTerrainKernel') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioOrbitalLodMath') ||
-            norm.includes('/src/capygame/engine/capytorio/FactorioMapExchangeCodec')
+            norm.includes('/src/capygame/capytorio/mapgen/factorioMapgen/') ||
+            norm.includes('/src/capygame/capytorio/mapgen/CapytorioTerrainGen') ||
+            norm.includes('/src/capygame/capytorio/mapgen/CapytorioMacroTerrainKernel') ||
+            norm.includes('/src/capygame/capytorio/mapgen/CapytorioOrbitalLodMath') ||
+            norm.includes('/src/capygame/capytorio/core/FactorioMapExchangeCodec')
           ) {
             return 'worker-capytorio-mapgen';
           }
           if (
-            norm.includes('/src/capygame/engine/FactorioBlueprintCodec') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioBlueprintService') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioBlueprintContracts')
+            norm.includes('/src/capygame/capytorio/core/FactorioBlueprintCodec') ||
+            norm.includes('/src/capygame/capytorio/core/CapytorioBlueprintService') ||
+            norm.includes('/src/capygame/capytorio/core/CapytorioBlueprintContracts')
           ) {
             return 'worker-capytorio-blueprints';
           }
           if (
-            norm.includes('/src/capygame/engine/CapytorioData') ||
-            norm.includes('/src/capygame/engine/CapytorioLuaParser') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioTriggerTechs') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioTechModifiers')
+            norm.includes('/src/capygame/capytorio/core/CapytorioData') ||
+            norm.includes('/src/capygame/capytorio/core/CapytorioLuaParser') ||
+            norm.includes('/src/capygame/capytorio/core/CapytorioTriggerTechs') ||
+            norm.includes('/src/capygame/capytorio/core/CapytorioTechModifiers')
           ) {
             return 'worker-capytorio-catalog';
           }
           if (
-            norm.includes('/src/capygame/engine/capytorio/CapytorioElectricNetwork') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioFluidNetwork') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioHeatNetwork') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioQualitySystem') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioCircuitNetwork') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioBotNetwork') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioEquipmentGrid') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioSurfaceTileLayer') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioCraftingQueue') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioLogisticsMath') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioSmartDragPlanner')
+            norm.includes('/src/capygame/capytorio/networks/') ||
+            norm.includes('/src/capygame/capytorio/core/CapytorioCraftingQueue') ||
+            norm.includes('/src/capygame/capytorio/core/CapytorioLogisticsMath') ||
+            norm.includes('/src/capygame/capytorio/core/CapytorioSmartDragPlanner')
           ) {
             return 'worker-capytorio-networks';
           }
-          if (norm.includes('/src/capygame/engine/capytorio/CapytorioSerializer')) {
+          if (norm.includes('/src/capygame/capytorio/core/CapytorioSerializer')) {
             return 'worker-capytorio-save';
           }
-          if (
-            norm.includes('/src/capygame/engine/capytorio/CapytorioSausageDogSystem') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioCombatProjectilePool') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioDogPhysicsKernel') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioDogPhysicsBridge') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioTurretCombatMath') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioFallenTreeSystem')
-          ) {
+          if (norm.includes('/src/capygame/capytorio/dogs/')) {
             return 'worker-capytorio-dogs';
           }
-          if (
-            norm.includes('/src/capygame/engine/capytorio/CapytorioRailGeometry') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioRailNetwork') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioRailPlanner') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioVehicleSystem')
-          ) {
+          if (norm.includes('/src/capygame/capytorio/rail/')) {
             return 'worker-capytorio-rails';
           }
-          if (norm.includes('/src/capygame/engine/capytorio/planets/vulcanus/')) {
+          if (norm.includes('/src/capygame/capytorio/planets/vulcanus/')) {
             return 'worker-capytorio-planet-vulcanus';
           }
-          if (norm.includes('/src/capygame/engine/capytorio/planets/fulgora/')) {
+          if (norm.includes('/src/capygame/capytorio/planets/fulgora/')) {
             return 'worker-capytorio-planet-fulgora';
           }
-          if (norm.includes('/src/capygame/engine/capytorio/planets/gleba/')) {
+          if (norm.includes('/src/capygame/capytorio/planets/gleba/')) {
             return 'worker-capytorio-planet-gleba';
           }
-          if (norm.includes('/src/capygame/engine/capytorio/planets/aquilo/')) {
+          if (norm.includes('/src/capygame/capytorio/planets/aquilo/')) {
             return 'worker-capytorio-planet-aquilo';
           }
-          if (norm.includes('/src/capygame/engine/CapytorioFactoryEngine')) {
+          if (norm.includes('/src/capygame/capytorio/sim/CapytorioFactoryEngine')) {
             return 'worker-capytorio-sim';
           }
           return undefined;
@@ -244,7 +230,7 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/engine/OrbitalFlightPhysics.ts') ||
             norm.includes('/src/capygame/engine/UrlHashRoute.ts') ||
             norm.includes('/src/capygame/engine/WindowUiState.ts') ||
-            norm.includes('/src/capygame/engine/capytorio/CapytorioStateGuard.ts')
+            norm.includes('/src/capygame/capytorio/CapytorioStateGuard.ts')
           ) {
             return 'capy-shared-core';
           }
@@ -284,190 +270,157 @@ export default defineConfig(({ command }) => {
             return 'feature-universe';
           }
           if (
-            norm.includes('/src/capygame/engine/CapytorioPedia.ts') ||
+            norm.includes('/src/capygame/capytorio/core/CapytorioPedia.ts') ||
             norm.includes('/src/capygame/engine/ProjectDocsCatalog.ts') ||
             norm.includes('/src/capygame/engine/ProjectDocsLoader.ts') ||
             norm.includes('/src/capygame/engine/PrPreviewService.ts') ||
-            norm.includes('/src/capygame/engine/capytorio/FactorioDataSourceIndex.ts') ||
-            norm.includes('/src/capygame/components/CapytorioPediaView.tsx') ||
+            norm.includes('/src/capygame/capytorio/core/FactorioDataSourceIndex.ts') ||
+            norm.includes('/src/capygame/capytorio/ui/CapytorioPediaView.tsx') ||
             norm.includes('/src/capygame/components/CapypediaDocView.tsx') ||
             norm.includes('/src/capygame/components/CapypediaPrPreviewView.tsx')
           ) {
             return 'feature-capytorio-pedia';
           }
           if (
-            !norm.includes('/src/capygame/engine/capytorio/CapytorioStateGuard.ts') &&
-            !norm.includes('/src/capygame/engine/capytorio/CapytorioModuleLoader.ts') &&
-            !norm.includes('/src/capygame/components/CapytorioEntityInfoPanel.tsx') &&
-            !norm.includes('/src/capygame/components/CapytorioPediaView.tsx') &&
-            !norm.includes('/src/capygame/components/capytorio/CapytorioWorldGenDrawer.tsx') &&
-            !norm.includes('/src/capygame/components/capytorio/CapytorioWorldGenSync.ts') &&
-            !norm.includes('/src/capygame/components/CapytorioTutorialDirectorBar.tsx') &&
-            !norm.includes('/src/capygame/components/capytorio/CapytorioRemoteViewBar.tsx') &&
-            !norm.includes('/src/capygame/components/capytorio/CapytorioMapSearchPanel.tsx') &&
-            !norm.includes('/src/capygame/components/capytorio/CapytorioVictoryBanner.tsx')
+            !norm.includes('/src/capygame/capytorio/CapytorioStateGuard.ts') &&
+            !norm.includes('/src/capygame/capytorio/CapytorioModuleLoader.ts') &&
+            !norm.includes('/src/capygame/capytorio/ui/CapytorioEntityInfoPanel.tsx') &&
+            !norm.includes('/src/capygame/capytorio/ui/CapytorioPediaView.tsx') &&
+            !norm.includes('/src/capygame/capytorio/ui/CapytorioWorldGenDrawer.tsx') &&
+            !norm.includes('/src/capygame/capytorio/ui/CapytorioWorldGenSync.ts') &&
+            !norm.includes('/src/capygame/capytorio/ui/CapytorioTutorialDirectorBar.tsx') &&
+            !norm.includes('/src/capygame/capytorio/ui/CapytorioRemoteViewBar.tsx') &&
+            !norm.includes('/src/capygame/capytorio/ui/CapytorioMapSearchPanel.tsx') &&
+            !norm.includes('/src/capygame/capytorio/ui/CapytorioVictoryBanner.tsx')
           ) {
             if (
-              norm.includes('/src/capygame/engine/CapytorioData.ts') ||
-              norm.includes('/src/capygame/engine/CapytorioLuaParser.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioPediaResolver.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioTriggerTechs.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioTechModifiers.ts')
+              norm.includes('/src/capygame/capytorio/core/CapytorioData.ts') ||
+              norm.includes('/src/capygame/capytorio/core/CapytorioLuaParser.ts') ||
+              norm.includes('/src/capygame/capytorio/core/CapytorioPediaResolver.ts') ||
+              norm.includes('/src/capygame/capytorio/core/CapytorioTriggerTechs.ts') ||
+              norm.includes('/src/capygame/capytorio/core/CapytorioTechModifiers.ts')
             ) {
               return 'feature-capytorio-catalog';
             }
             if (
-              norm.includes('/src/capygame/engine/capytorio/CapytorioElectricNetwork.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioFluidNetwork.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioSurfaceTileLayer.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioSmartDragPlanner.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioLogisticsMath.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioCraftingQueue.ts')
+              norm.includes('/src/capygame/capytorio/networks/CapytorioElectricNetwork.ts') ||
+              norm.includes('/src/capygame/capytorio/networks/CapytorioFluidNetwork.ts') ||
+              norm.includes('/src/capygame/capytorio/networks/CapytorioSurfaceTileLayer.ts') ||
+              norm.includes('/src/capygame/capytorio/core/CapytorioSmartDragPlanner.ts') ||
+              norm.includes('/src/capygame/capytorio/core/CapytorioLogisticsMath.ts') ||
+              norm.includes('/src/capygame/capytorio/core/CapytorioCraftingQueue.ts')
             ) {
               return 'feature-capytorio-networks';
             }
-            if (norm.includes('/src/capygame/engine/capytorio/CapytorioSerializer.ts')) {
+            if (norm.includes('/src/capygame/capytorio/core/CapytorioSerializer.ts')) {
               return 'feature-capytorio-save';
             }
             if (
-              norm.includes('/src/capygame/engine/capytorio/CapytorioTechDagLayout.ts') ||
-              norm.includes('/src/capygame/components/capytorio/CapytorioTechTreeDag.tsx')
+              norm.includes('/src/capygame/capytorio/core/CapytorioTechDagLayout.ts') ||
+              norm.includes('/src/capygame/capytorio/ui/CapytorioTechTreeDag.tsx')
             ) {
               return 'feature-capytorio-dag-graphs';
             }
             if (
-              norm.includes('/src/capygame/components/CapytorioSlotIcon.tsx') ||
-              norm.includes('/src/capygame/components/capytorio/CapytorioLongPress.ts')
+              norm.includes('/src/capygame/capytorio/ui/CapytorioSlotIcon.tsx') ||
+              norm.includes('/src/capygame/capytorio/ui/CapytorioLongPress.ts')
             ) {
               return 'feature-capytorio-icons';
             }
-            if (
-              norm.includes('/src/capygame/engine/capytorio/CapytorioSausageDogSystem.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioCombatProjectilePool.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioDogPhysicsKernel.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioDogPhysicsBridge.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioTurretCombatMath.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioSausageDogRenderer.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioFallenTreeSystem.ts')
-            ) {
+            if (norm.includes('/src/capygame/capytorio/dogs/')) {
               return 'feature-capytorio-dogs';
             }
             if (
-              norm.includes('/src/capygame/engine/CapytorioMeshBuilder.ts') ||
-              norm.includes('/src/capygame/engine/CapytorioAltIconRenderer.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioPlanetarySurfaceLayer.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioVariantModels.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioPowerWireRenderer.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioFluidPipeRenderer.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioAdaptiveLod.ts')
+              norm.includes('/src/capygame/capytorio/render/') ||
+              norm.includes('/src/capygame/capytorio/mapgen/CapytorioPlanetarySurfaceLayer.ts')
             ) {
               return 'feature-capytorio-3d';
             }
-            if (norm.includes('/src/capygame/engine/capytorio/factorioMapgen/spaceAgeNoiseData')) {
+            if (norm.includes('/src/capygame/capytorio/mapgen/factorioMapgen/spaceAgeNoiseData')) {
               return 'feature-capytorio-mapgen-data';
             }
             if (
-              norm.includes('/src/capygame/engine/capytorio/factorioMapgen/') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioTerrainGen.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioMacroTerrainKernel.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioOrbitalLodMath.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/FactorioMapExchangeCodec.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioMapSearch.ts')
+              norm.includes('/src/capygame/capytorio/mapgen/') ||
+              norm.includes('/src/capygame/capytorio/core/FactorioMapExchangeCodec.ts')
             ) {
               return 'feature-capytorio-mapgen';
             }
             if (
-              norm.includes('/src/capygame/engine/capytorio/CapytorioTutorialSpatialCore') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioTutorialZonePlanner') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioTutorialRouters') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioTutorialPowerRouter') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioTutorialStampEngine') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioTutorialRunnerCore') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioRecipeDagSolver')
+              norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialSpatialCore') ||
+              norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialZonePlanner') ||
+              norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialRouters') ||
+              norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialPowerRouter') ||
+              norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialStampEngine') ||
+              norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialRunnerCore') ||
+              norm.includes('/src/capygame/capytorio/tutorial/CapytorioRecipeDagSolver')
             ) {
               return 'feature-capytorio-tutorial-core';
             }
-            if (norm.includes('/src/capygame/engine/capytorio/CapytorioStarterTutorial')) {
+            if (norm.includes('/src/capygame/capytorio/tutorial/CapytorioStarterTutorial')) {
               return 'feature-capytorio-tutorial-starter';
             }
-            if (norm.includes('/src/capygame/engine/capytorio/CapytorioCoalPowerTutorial')) {
+            if (norm.includes('/src/capygame/capytorio/tutorial/CapytorioCoalPowerTutorial')) {
               return 'feature-capytorio-tutorial-coal';
             }
-            if (norm.includes('/src/capygame/engine/capytorio/CapytorioTutorialScience')) {
+            if (norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialScience')) {
               return 'feature-capytorio-tutorial-science';
             }
             if (
-              norm.includes('/src/capygame/engine/capytorio/CapytorioPlayController.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioUniverseManager.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioSurfaceState.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioUpsScheduler.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioBackgroundSimBridge.ts')
+              norm.includes('/src/capygame/capytorio/sim/CapytorioPlayController.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioUniverseManager.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioSurfaceState.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioUpsScheduler.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioBackgroundSimBridge.ts')
             ) {
               return 'feature-capytorio-controller';
             }
             if (
-              norm.includes('/src/capygame/engine/capytorio/CapytorioHeatNetwork.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioQualitySystem.ts')
+              norm.includes('/src/capygame/capytorio/networks/CapytorioHeatNetwork.ts') ||
+              norm.includes('/src/capygame/capytorio/networks/CapytorioQualitySystem.ts')
             ) {
               return 'feature-capytorio-thermal-quality';
             }
             if (
-              norm.includes('/src/capygame/engine/capytorio/CapytorioCircuitNetwork.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioBotNetwork.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioEquipmentGrid.ts')
+              norm.includes('/src/capygame/capytorio/networks/CapytorioCircuitNetwork.ts') ||
+              norm.includes('/src/capygame/capytorio/networks/CapytorioBotNetwork.ts') ||
+              norm.includes('/src/capygame/capytorio/networks/CapytorioEquipmentGrid.ts')
             ) {
               return 'feature-capytorio-circuits-bots';
             }
             if (
-              norm.includes('/src/capygame/engine/capytorio/CapytorioRailGeometry.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioRailNetwork.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioRailPlanner.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioVehicleSystem.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioRailRenderer.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioRailVehicleModels.ts') ||
-              norm.includes('/src/capygame/components/capytorio/CapytorioTrainInspectorModal.tsx') ||
-              norm.includes('/src/capygame/components/capytorio/CapytorioVehicleHudBar.tsx')
+              norm.includes('/src/capygame/capytorio/rail/') ||
+              norm.includes('/src/capygame/capytorio/ui/CapytorioTrainInspectorModal.tsx') ||
+              norm.includes('/src/capygame/capytorio/ui/CapytorioVehicleHudBar.tsx')
             ) {
               return 'feature-capytorio-rails';
             }
-            if (
-              norm.includes('/src/capygame/engine/capytorio/CapytorioSpaceContracts.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioSpacePlatformEngine.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioSpacePlatformRenderer.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioOrbitalLogistics.ts')
-            ) {
+            if (norm.includes('/src/capygame/capytorio/space/')) {
               return 'feature-capytorio-space';
             }
-            if (norm.includes('/src/capygame/engine/capytorio/planets/vulcanus/')) {
+            if (norm.includes('/src/capygame/capytorio/planets/vulcanus/')) {
               return 'feature-capytorio-planet-vulcanus';
             }
-            if (norm.includes('/src/capygame/engine/capytorio/planets/fulgora/')) {
+            if (norm.includes('/src/capygame/capytorio/planets/fulgora/')) {
               return 'feature-capytorio-planet-fulgora';
             }
-            if (norm.includes('/src/capygame/engine/capytorio/planets/gleba/')) {
+            if (norm.includes('/src/capygame/capytorio/planets/gleba/')) {
               return 'feature-capytorio-planet-gleba';
             }
-            if (norm.includes('/src/capygame/engine/capytorio/planets/aquilo/')) {
+            if (norm.includes('/src/capygame/capytorio/planets/aquilo/')) {
               return 'feature-capytorio-planet-aquilo';
             }
             if (
-              norm.includes('/src/capygame/engine/FactorioBlueprintCodec.ts') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioBlueprintService.ts') ||
-              norm.includes('/src/capygame/components/capytorio/CapytorioBlueprintParamModal.tsx')
+              norm.includes('/src/capygame/capytorio/core/FactorioBlueprintCodec.ts') ||
+              norm.includes('/src/capygame/capytorio/core/CapytorioBlueprintService.ts') ||
+              norm.includes('/src/capygame/capytorio/ui/CapytorioBlueprintParamModal.tsx')
             ) {
               return 'feature-capytorio-blueprints';
             }
-            if (
-              norm.includes('/src/capygame/engine/Capytorio') ||
-              norm.includes('/src/capygame/engine/capytorio/')
-            ) {
-              return 'feature-capytorio-sim';
-            }
-            if (
-              norm.includes('/src/capygame/components/Capytorio') ||
-              norm.includes('/src/capygame/components/capytorio/')
-            ) {
+            if (norm.includes('/src/capygame/capytorio/ui/')) {
               return 'feature-capytorio-hud';
+            }
+            if (norm.includes('/src/capygame/capytorio/')) {
+              return 'feature-capytorio-sim';
             }
           }
           return undefined;

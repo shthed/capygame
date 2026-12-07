@@ -2431,7 +2431,7 @@ test('Phase 4 perf invariants: static Forest caboose/ChronoPad matrix freeze, Au
 
   // 4. CapytorioMeshBuilder auto-culls zero-count InstancedMeshes and uses 8-tile terrain deck snap hysteresis
   const meshBuilderSrc = fs.readFileSync(
-    path.resolve(process.cwd(), 'src/capygame/engine/CapytorioMeshBuilder.ts'),
+    path.resolve(process.cwd(), 'src/capygame/capytorio/render/CapytorioMeshBuilder.ts'),
     'utf8'
   );
   assert.ok(
@@ -2453,8 +2453,8 @@ test('Phase 4 perf invariants: static Forest caboose/ChronoPad matrix freeze, Au
   );
 
   // 4b. CapytorioPowerWireRenderer must keep supplyMesh hidden when showSupply is false even after nodes populate supplyMesh.count > 0
-  const { CapytorioFactoryEngine } = await import('./CapytorioFactoryEngine.ts');
-  const { CapytorioPowerWireRenderer } = await import('./capytorio/CapytorioPowerWireRenderer.ts');
+  const { CapytorioFactoryEngine } = await import('@capytorio/sim/CapytorioFactoryEngine.ts');
+  const { CapytorioPowerWireRenderer } = await import('@capytorio/render/CapytorioPowerWireRenderer.ts');
   const testEngine = new CapytorioFactoryEngine();
   testEngine.selectedTool = 'none';
   testEngine.inspectedKey = null;

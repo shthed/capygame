@@ -33,7 +33,7 @@ Every milestone below must preserve strict `<= 500 KB` per-chunk sizing for all 
 **Target Lazy Chunks**: `feature-capytorio-dag-graphs` (graphs extension), `feature-capytorio-tutorial-nuclear`, and `feature-capytorio-tutorial-space` (each `<= 500 KB`).
 
 - **Zero-Allocation Power & Production Statistics Graphs**:
-  - Build `src/capygame/engine/capytorio/CapytorioStatsHistory.ts` (`Float32Array` ring buffers across `5s`, `1m`, `10m`, and `1h` time windows with zero per-tick allocations) and `src/capygame/components/capytorio/CapytorioGraphsModal.tsx` showing live MW Production/Consumption curves and Items/min + Fluids/min graphs per surface.
+  - Build `src/capygame/capytorio/sim/CapytorioStatsHistory.ts` (`Float32Array` ring buffers across `5s`, `1m`, `10m`, and `1h` time windows with zero per-tick allocations) and `src/capygame/capytorio/ui/CapytorioGraphsModal.tsx` showing live MW Production/Consumption curves and Items/min + Fluids/min graphs per surface.
 - **Upcoming Lazy Stage Tutorials & Optimize Factory Advisor**:
   - Build upcoming lazy stage tutorials (Purple/Yellow Science, Nuclear Power, First Rocket & Space Platform, Planets) on the shared declarative stamp engine (`CapytorioTutorialStampEngine.ts`), unified routers (`CapytorioTutorialRouters.ts`), zone planner (`CapytorioTutorialZonePlanner.ts`), and `CapytorioRecipeDagSolver.ts`, and expose a live **Optimize Factory** bottleneck advisor in `CapytorioTutorialDirectorBar.tsx`.
 - **Full E2E & Living Doc Sync**:

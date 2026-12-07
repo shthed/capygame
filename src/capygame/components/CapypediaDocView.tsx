@@ -32,7 +32,7 @@ import {
   type DocInlineNode,
 } from '../engine/ProjectDocsCatalog';
 import { loadProjectDocRawMarkdown } from '../engine/ProjectDocsLoader';
-import { CAPYPEDIA_ABOUT_ENTRY_ID } from '../engine/capytorio/CapytorioStateGuard';
+import { CAPYPEDIA_ABOUT_ENTRY_ID } from '@capytorio/CapytorioStateGuard';
 import { AudioService } from '../services/AudioService';
 
 const FACTORIO_BTN_IDLE =
