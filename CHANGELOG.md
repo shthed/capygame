@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.86.0] - 2026-12-06
+## [1.86.0] - 2026-12-06 ([#110](https://github.com/shthed/capygame/pull/110))
 
 - Modularized **Capytorio**'s autopilot tutorials around a shared zero-Three.js runtime core (`CapytorioTutorialRunnerCore.ts`: contracts, pacing, `TutorialHeroNavigator`, `TutorialUndoJournal`, `TutorialSmartBeltExecutor`, `TutorialSmartPipeExecutor`, `syncTutorialAutopilotEngineState`, and `TutorialBeltOrangeCleaner` that automatically scoops fallen tree oranges off conveyor belts into the player's pocket to prevent jams) and split tutorial code into 4 lazy Vite chunks (`feature-capytorio-tutorial-core`, `feature-capytorio-tutorial-starter`, `feature-capytorio-tutorial-coal`, and `feature-capytorio-tutorial-science`), severing cross-tutorial static imports. *(Est. ~2d by hand / ~20m AI)*
 - Added the live cross-tutorial Factory Zone, Runway & Module Spacing Planner (`CapytorioTutorialZonePlanner.ts`) so Starter, Coal Power, Science, and future stage tutorials detect each other's districts and expansion runways directly from the live engine, maintain a default `>= 12`-tile breathing room between modules (expanding search radius outward before stepping down gracefully on cramped seeds), softly steer belts/pipes around foreign expansion runways, and preserve Coal Power's `3x15` expansion lane even after Science completes. *(Est. ~2d by hand / ~20m AI)*
