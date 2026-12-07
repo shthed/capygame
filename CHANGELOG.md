@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.86.4] - 2026-12-07
+## [1.86.4] - 2026-12-07 ([#114](https://github.com/shthed/capygame/pull/114))
 
 - Froze static child matrices across **Forest Games** (`ProceduralFruitTree` trunks/branches/foliage, `DachshundCaboose` rigid parts, `CapyHomePool` masonry/lantern, `SanctuaryChronoPad`, and non-trampoline Sanctuary buildings), paced `prewarmOccluderShaderPrograms()` to 120 ms idle slices, and guarded `syncUfoDomDataset()` writes to cut per-frame matrix CPU and style churn. *(Est. ~1.5d by hand / ~15m AI)*
 - Added zero-count `InstancedMesh` auto-culling in `CapytorioMeshBuilder.ts` (hiding empty belt/bot/proxy/blueprint/search/fallen-tree pools until populated) and widened Capytorio terrain-deck snap hysteresis from `4` to `8` tiles to halve rebuilds during active panning. *(Est. ~1d by hand / ~10m AI)*
