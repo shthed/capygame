@@ -18,7 +18,7 @@ import {
   STARTER_TUTORIAL_SPEEDS,
   type StarterTutorialSnapshot,
   type StarterTutorialSpeed,
-} from '../engine/capytorio/CapytorioStarterTutorialRunner';
+} from '../engine/capytorio/CapytorioTutorialRunnerCore';
 import { AudioService } from '../services/AudioService';
 
 export interface CapytorioTutorialDirectorBarProps {

@@ -2034,11 +2034,15 @@ export class CapytorioFactoryEngine {
   public set maxSausageDogLength(value: number) {
     this.setMaxSausageDogLength(value);
   }
+  private tutorialAutopilotActiveFlag = false;
   public get tutorialSausageDogPause(): boolean {
-    return this.sausageDogSystem ? this.sausageDogSystem.isAutopilotTutorialActive() : false;
+    return this.sausageDogSystem
+      ? this.sausageDogSystem.isAutopilotTutorialActive()
+      : this.tutorialAutopilotActiveFlag;
   }
   public set tutorialSausageDogPause(value: boolean) {
-    this.sausageDogSystem?.setAutopilotTutorialActive(Boolean(value));
+    this.tutorialAutopilotActiveFlag = Boolean(value);
+    this.sausageDogSystem?.setAutopilotTutorialActive(this.tutorialAutopilotActiveFlag);
   }
   public sausageDogsEnabled = true;
   public get heroLocalX(): number {

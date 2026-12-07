@@ -24,7 +24,17 @@ import {
   type GridCoord,
   type HubSymmetryTransform,
   type PlannedMachineBuild,
+  type WorldRect,
 } from './CapytorioTutorialSpatialCore';
+
+export type { WorldRect };
+
+export interface StampClearanceZone {
+  id: string;
+  bounds: WorldRect;
+  expansionRunway?: WorldRect | null;
+  preferredBufferTiles?: number;
+}
 
 export type TutorialStampPortKind = 'belt' | 'pipe' | 'heat' | 'power';
 export type TutorialStampPortFlow = 'input' | 'output' | 'bidirectional';
@@ -88,13 +98,6 @@ export interface ResolvedStampPort {
   resourceTag?: CapytorioItemId;
 }
 
-export interface WorldRect {
-  gx: number;
-  gz: number;
-  width: number;
-  height: number;
-}
-
 export interface InstantiatedTutorialStamp {
   stampId: string;
   transform: HubSymmetryTransform;
@@ -128,6 +131,16 @@ export interface StampSearchOptions {
   minDiversityDist?: number;
   /** Require strict Landing Pad apron exclusion (`±2`) instead of 3x3 center (`±1`) */
   strictApron?: boolean;
+  /** Existing factory zones used for inter-module clearance spacing and runway protection */
+  existingZones?: readonly StampClearanceZone[];
+  /** Hard minimum Chebyshev tile gap to any non-ignored zone in `existingZones` (defaults to 0) */
+  minZoneClearance?: number;
+  /** Optional zone IDs exempt from clearance checks (e.g., parent district being extended) */
+  ignoreZoneIds?: ReadonlySet<string>;
+  /** Soft penalty weight applied per missing tile below a zone's preferredBufferTiles (defaults to 3.5) */
+  zoneClearancePenaltyWeight?: number;
+  /** Additional hard-reserved runway tiles that footprints must never overlap */
+  hardRunwayReserved?: ReadonlySet<string>;
 }
 
 export interface StampPlacementCandidate {
@@ -135,6 +148,8 @@ export interface StampPlacementCandidate {
   score: number;
   oreTileCount: number;
   runwayClearFraction: number;
+  /** Minimum Chebyshev gap in tiles to any foreign zone (Infinity when no foreign zones exist) */
+  minZoneGap: number;
 }
 
 function transformLocalRectToWorld(
@@ -271,10 +286,18 @@ export function reserveInstantiatedStamp(
   }
 }
 
+function computeBoxChebyshevGap(a: WorldRect, b: WorldRect): number {
+  const gapX = Math.max(b.gx - (a.gx + a.width), a.gx - (b.gx + b.width));
+  const gapZ = Math.max(b.gz - (a.gz + a.height), a.gz - (b.gz + b.height));
+  if (gapX < 0 && gapZ < 0) return -1;
+  return Math.max(gapX, gapZ);
+}
+
 /**
  * Validates and scores a single candidate placement of a `TutorialStampSpec` on a live engine map.
- * Returns `null` if the footprint (or a required expansion runway) collides with water, existing
- * machines, reserved tiles, or the Landing Pad.
+ * Returns `null` if the footprint (or a required expansion runway) collides with water, cliffs,
+ * existing machines, reserved tiles, foreign expansion runways, or the Landing Pad, or violates
+ * `options.minZoneClearance`.
  */
 export function evaluateStampPlacement(
   engine: CapytorioFactoryEngine,
@@ -290,9 +313,44 @@ export function evaluateStampPlacement(
   const oddRot = rot === 1 || rot === 3;
   const boxW = oddRot ? stamp.height : stamp.width;
   const boxH = oddRot ? stamp.width : stamp.height;
+  const candBounds: WorldRect = { gx: originGx, gz: originGz, width: boxW, height: boxH };
 
-  if (!canPlaceDryRect(engine, originGx, originGz, boxW, boxH, reserved)) {
+  // Fast O(zones) inter-module clearance & foreign expansion runway overlap check BEFORE terrain sampling
+  let minZoneGap = Infinity;
+  let zoneBufferPenalty = 0;
+  const existingZones = options.existingZones;
+  if (existingZones && existingZones.length > 0) {
+    const minReq = options.minZoneClearance ?? 0;
+    const ignoreIds = options.ignoreZoneIds;
+    const penWeight = options.zoneClearancePenaltyWeight ?? 3.5;
+    for (let i = 0; i < existingZones.length; i++) {
+      const z = existingZones[i];
+      if (ignoreIds && ignoreIds.has(z.id)) continue;
+      // Never overlap an existing zone's reserved expansion runway
+      if (z.expansionRunway && computeBoxChebyshevGap(candBounds, z.expansionRunway) < 0) {
+        return null;
+      }
+      const gap = computeBoxChebyshevGap(candBounds, z.bounds);
+      if (gap < minReq) {
+        return null;
+      }
+      if (gap < minZoneGap) minZoneGap = gap;
+      const pref = z.preferredBufferTiles ?? 0;
+      if (pref > 0 && gap < pref) {
+        zoneBufferPenalty += (pref - gap) * penWeight;
+      }
+    }
+  }
+
+  const strictApron = Boolean(options.strictApron);
+  if (!canPlaceDryRect(engine, originGx, originGz, boxW, boxH, reserved, strictApron)) {
     return null;
+  }
+  const hardRunways = options.hardRunwayReserved;
+  if (hardRunways && hardRunways.size > 0) {
+    if (!canPlaceDryRect(engine, originGx, originGz, boxW, boxH, hardRunways, strictApron)) {
+      return null;
+    }
   }
 
   const instance = instantiateTutorialStamp(stamp, originGx, originGz, rot, effectiveMirror);
@@ -304,13 +362,13 @@ export function evaluateStampPlacement(
     const rb = instance.runwayBounds;
     const totalRunwayTiles = Math.max(1, rb.width * rb.height);
     if (stamp.expansionRunway.required) {
-      if (!canPlaceDryRect(engine, rb.gx, rb.gz, rb.width, rb.height, reserved)) {
+      if (!canPlaceDryRect(engine, rb.gx, rb.gz, rb.width, rb.height, reserved, strictApron)) {
         return null;
       }
     } else {
       for (let dx = 0; dx < rb.width; dx++) {
         for (let dz = 0; dz < rb.height; dz++) {
-          if (!canPlaceDryRect(engine, rb.gx + dx, rb.gz + dz, 1, 1, reserved)) {
+          if (!canPlaceDryRect(engine, rb.gx + dx, rb.gz + dz, 1, 1, reserved, strictApron)) {
             runwayBlockedCount++;
           }
         }
@@ -323,7 +381,10 @@ export function evaluateStampPlacement(
   const orePenalty = options.oreOverlapPenalty ?? 18;
   const runwayPenalty = options.runwayBlockedPenalty ?? 4;
 
-  let score = oreTileCount * orePenalty + runwayBlockedCount * runwayPenalty;
+  let score =
+    oreTileCount * orePenalty +
+    runwayBlockedCount * runwayPenalty +
+    zoneBufferPenalty;
 
   const anchors = options.anchors;
   if (anchors && anchors.length > 0) {
@@ -351,6 +412,7 @@ export function evaluateStampPlacement(
     score,
     oreTileCount,
     runwayClearFraction,
+    minZoneGap,
   };
 }
 

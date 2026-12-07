@@ -170,17 +170,23 @@ export function isWaterTile(gx: number, gz: number): boolean {
   return isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz));
 }
 
+export interface WorldRect {
+  gx: number;
+  gz: number;
+  width: number;
+  height: number;
+}
+
 export function isTileAvailable(
   engine: CapytorioFactoryEngine,
   reserved: ReadonlySet<string>,
   gx: number,
-  gz: number
+  gz: number,
+  strictApron: boolean = true
 ): boolean {
-  if (isLandingPadApron(gx, gz)) return false;
-  if (!isDryTile(gx, gz)) return false;
+  if (strictApron ? isLandingPadApron(gx, gz) : isLandingPadCenter(gx, gz)) return false;
   if (reserved.has(tileKey(gx, gz))) return false;
-  if (engine.getMachineAt(gx, gz)) return false;
-  return true;
+  return engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false);
 }
 
 export function isRectAvailable(
@@ -189,32 +195,15 @@ export function isRectAvailable(
   gx: number,
   gz: number,
   width: number,
-  height: number
-): boolean {
-  for (let dx = 0; dx < width; dx++) {
-    for (let dz = 0; dz < height; dz++) {
-      if (!isTileAvailable(engine, reserved, gx + dx, gz + dz)) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-export function canPlaceDryRect(
-  engine: CapytorioFactoryEngine,
-  gx: number,
-  gz: number,
-  width: number,
   height: number,
-  reserved: ReadonlySet<string>
+  strictApron: boolean = true
 ): boolean {
-  // O(1) landing pad 3x3 bounding-box overlap rejection
+  const padHalf = strictApron ? 2 : 1;
   if (
-    gx <= CAPYTORIO_LANDING_PAD_GX + 1 &&
-    gx + width - 1 >= CAPYTORIO_LANDING_PAD_GX - 1 &&
-    gz <= CAPYTORIO_LANDING_PAD_GZ + 1 &&
-    gz + height - 1 >= CAPYTORIO_LANDING_PAD_GZ - 1
+    gx <= CAPYTORIO_LANDING_PAD_GX + padHalf &&
+    gx + width - 1 >= CAPYTORIO_LANDING_PAD_GX - padHalf &&
+    gz <= CAPYTORIO_LANDING_PAD_GZ + padHalf &&
+    gz + height - 1 >= CAPYTORIO_LANDING_PAD_GZ - padHalf
   ) {
     return false;
   }
@@ -225,7 +214,36 @@ export function canPlaceDryRect(
       }
     }
   }
-  // `canFootprintFit(..., allowWater = false)` checks both machine occupancy and water terrain
+  return engine.canFootprintFit(gx, gz, width, height, undefined, false, false);
+}
+
+export function canPlaceDryRect(
+  engine: CapytorioFactoryEngine,
+  gx: number,
+  gz: number,
+  width: number,
+  height: number,
+  reserved: ReadonlySet<string>,
+  strictApron: boolean = false
+): boolean {
+  const padHalf = strictApron ? 2 : 1;
+  // O(1) landing pad bounding-box overlap rejection
+  if (
+    gx <= CAPYTORIO_LANDING_PAD_GX + padHalf &&
+    gx + width - 1 >= CAPYTORIO_LANDING_PAD_GX - padHalf &&
+    gz <= CAPYTORIO_LANDING_PAD_GZ + padHalf &&
+    gz + height - 1 >= CAPYTORIO_LANDING_PAD_GZ - padHalf
+  ) {
+    return false;
+  }
+  if (reserved.size > 0) {
+    for (let dx = 0; dx < width; dx++) {
+      for (let dz = 0; dz < height; dz++) {
+        if (reserved.has(tileKey(gx + dx, gz + dz))) return false;
+      }
+    }
+  }
+  // `canFootprintFit(..., allowWater = false)` checks machine occupancy, water/landfill, cliffs, and nests
   return engine.canFootprintFit(gx, gz, width, height, undefined, false, false);
 }
 

@@ -16,11 +16,7 @@ import {
   doesFootprintOverlapSupplyBounds,
   type PoleSupplyBounds,
 } from './CapytorioElectricNetwork';
-import {
-  isCapytorioWaterTerrain,
-  sampleCapytorioBaseResource,
-  sampleCapytorioTerrain,
-} from './CapytorioTerrainGen';
+import { sampleCapytorioBaseResource } from './CapytorioTerrainGen';
 
 export type TutorialElectricPoleId =
   | 'small_electric_pole'
@@ -155,12 +151,10 @@ export function isPoleFootprintPlaceable(
       if (Math.abs(tx - CAPYTORIO_LANDING_PAD_GX) <= 1 && Math.abs(tz - CAPYTORIO_LANDING_PAD_GZ) <= 1) {
         return false;
       }
-      if (isCapytorioWaterTerrain(sampleCapytorioTerrain(tx, tz))) return false;
       if (hasOcc && occupiedKeys.has(poleTileKey(tx, tz))) return false;
-      if (engine.getMachineAt(tx, tz)) return false;
     }
   }
-  return true;
+  return engine.canFootprintFit(gx, gz, fp.width, fp.height, undefined, false, false);
 }
 
 export function reservePoleFootprint(

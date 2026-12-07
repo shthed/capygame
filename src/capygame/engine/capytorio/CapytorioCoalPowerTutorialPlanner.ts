@@ -53,6 +53,7 @@ import {
   type TutorialElectricPoleId,
   type TutorialPoleBudget,
 } from './CapytorioTutorialPowerRouter';
+import { detectLiveFactoryZones } from './CapytorioTutorialZonePlanner';
 import {
   canPlaceDryRect,
   countOreTilesInRect,
@@ -3707,6 +3708,25 @@ export function planCoalPowerTutorialForEngine(
 
   // 2. Survey full starter Coal patch + Water ONCE and precompute structured 6-drill Coal Mining Arrays
   const baseReserved = new Set<string>();
+  const liveZones = detectLiveFactoryZones(engine);
+  for (let zi = 0; zi < liveZones.zones.length; zi++) {
+    const z = liveZones.zones[zi];
+    if (
+      z.expansionRunway &&
+      (z.kind === 'starter_smelter' ||
+        z.kind === 'science_labs' ||
+        z.kind === 'science_wing' ||
+        z.kind === 'oil_refinery')
+    ) {
+      reserveRect(
+        baseReserved,
+        z.expansionRunway.gx,
+        z.expansionRunway.gz,
+        z.expansionRunway.width,
+        z.expansionRunway.height
+      );
+    }
+  }
   const cachedCoalTiles = scanStarterCoalTiles(150);
   if (cachedCoalTiles.length === 0) {
     return {
