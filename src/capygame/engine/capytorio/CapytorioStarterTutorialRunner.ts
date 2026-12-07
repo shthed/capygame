@@ -293,11 +293,26 @@ export class CapytorioStarterTutorialRunner {
   private settledBuildGoalGz = Number.NaN;
   private currentTickDt = 0.05;
   private readonly beltOrangeCleaner: TutorialBeltOrangeCleaner;
+  private readonly beltOrangeCleanerCallbacks: {
+    ensureHeroNear(gx: number, gz: number, reachTiles: number): boolean;
+    onBeacon(gx: number, gz: number, kind: StarterTutorialBeaconKind): void;
+    onDetail(detail: string): void;
+  };
 
   constructor(engine: CapytorioFactoryEngine, host: StarterTutorialHost) {
     this.engine = engine;
     this.host = host;
     this.beltOrangeCleaner = new TutorialBeltOrangeCleaner(engine);
+    this.beltOrangeCleanerCallbacks = {
+      ensureHeroNear: (gx, gz, reachTiles) =>
+        this.setWalkGoalToGrid(gx, gz, reachTiles * CAPYTORIO_TILE_SIZE, 'mine', true),
+      onBeacon: (gx, gz, kind) => {
+        this.targetBeacon = { gx, gz, kind };
+      },
+      onDetail: (detail) => {
+        this.setDetail(detail);
+      },
+    };
   }
 
   private setStatus(next: StarterTutorialStatus): void {
@@ -640,16 +655,14 @@ export class CapytorioStarterTutorialRunner {
     const heroGx = worldToCapytorioGridX(this.heroPosScratch.x + CAPYTORIO_WORLD_ORIGIN_X);
     const heroGz = worldToCapytorioGridZ(this.heroPosScratch.z + CAPYTORIO_WORLD_ORIGIN_Z);
     if (
-      this.beltOrangeCleaner.step(heroGx, heroGz, 7.5, scaledDt, allowOrangeDetour, {
-        ensureHeroNear: (gx, gz, reachTiles) =>
-          this.setWalkGoalToGrid(gx, gz, reachTiles * CAPYTORIO_TILE_SIZE, 'mine', true),
-        onBeacon: (gx, gz, kind) => {
-          this.targetBeacon = { gx, gz, kind };
-        },
-        onDetail: (detail) => {
-          this.setDetail(detail);
-        },
-      })
+      this.beltOrangeCleaner.step(
+        heroGx,
+        heroGz,
+        7.5,
+        scaledDt,
+        allowOrangeDetour,
+        this.beltOrangeCleanerCallbacks
+      )
     ) {
       this.maybeEmitThrottledSnapshot(dt);
       return;

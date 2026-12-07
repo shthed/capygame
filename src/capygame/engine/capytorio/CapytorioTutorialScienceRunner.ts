@@ -35,6 +35,8 @@ import {
   isValidStarterTutorialSpeed,
   placePlannedMachineOnEngine,
   syncTutorialAutopilotEngineState,
+  type BeltDragStepCallbacks,
+  type BeltOrangeCleanerCallbacks,
   type CapytorioAutopilotRunner,
   type StarterTutorialHost,
   type StarterTutorialSciencePrereqItem,
@@ -180,6 +182,9 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   ];
 
   private readonly beltOrangeCleaner: TutorialBeltOrangeCleaner;
+  private readonly beltExecutorCallbacks: BeltDragStepCallbacks;
+  private readonly beltOrangeCleanerCallbacks: BeltOrangeCleanerCallbacks;
+  private bootstrapLoadSeq: number = 0;
 
   constructor(
     engine: CapytorioFactoryEngine,
@@ -193,6 +198,27 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.undoJournal = new TutorialUndoJournal(engine);
     this.beltExecutor = new TutorialSmartBeltExecutor(engine, host, this.nav);
     this.beltOrangeCleaner = new TutorialBeltOrangeCleaner(engine);
+    this.beltExecutorCallbacks = {
+      ensurePocketItem: (itemId) => this.stepEnsurePocketItem(itemId, 1),
+      onPlacedCount: (delta) => {
+        this.machinesPlaced += delta;
+      },
+      onBeacon: (gx, gz, kind) => {
+        this.targetBeacon = { gx, gz, kind };
+      },
+      onActionDetail: (detail) => {
+        this.actionDetail = detail;
+      },
+    };
+    this.beltOrangeCleanerCallbacks = {
+      ensureHeroNear: (gx, gz, reachTiles) => this.ensureWalkNear(gx, gz, reachTiles),
+      onBeacon: (gx, gz, kind) => {
+        this.targetBeacon = { gx, gz, kind };
+      },
+      onDetail: (detail) => {
+        this.actionDetail = detail;
+      },
+    };
   }
 
   private setStatus(next: StarterTutorialStatus): void {
@@ -201,6 +227,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   }
 
   public start(): StarterTutorialSnapshot {
+    const loadSeq = ++this.bootstrapLoadSeq;
     this.setStatus('running');
     this.blockedReason = null;
     this.autoQueuePrereqsRequested = false;
@@ -289,11 +316,13 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       this.starterBootstrapLoading = true;
       void import('./CapytorioStarterTutorialRunner')
         .then((mod) => {
+          if (loadSeq !== this.bootstrapLoadSeq) return;
           this.starterBootstrapLoading = false;
           if (this.stage !== 'bootstrap_starter' || this.status === 'idle') return;
           startSubRunner(new mod.CapytorioStarterTutorialRunner(this.engine, subHost));
         })
         .catch(() => {
+          if (loadSeq !== this.bootstrapLoadSeq) return;
           this.starterBootstrapLoading = false;
           if (this.stage !== 'bootstrap_starter') return;
           this.setStatus('blocked');
@@ -550,11 +579,13 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   }
 
   public stop(): void {
+    this.bootstrapLoadSeq++;
     this.starterBootstrapRunner?.stop();
     this.starterBootstrapRunner = null;
     this.starterBootstrapLoading = false;
     this.engine.commitHistoryBatch();
     this.beltExecutor.reset();
+    this.beltOrangeCleaner.reset();
     this.setStatus('idle');
     this.stage = 'idle';
     this.autoQueuePrereqsRequested = false;
@@ -1098,18 +1129,12 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
   private tickDragBeltLine(act: PlannedBeltDrag): void {
     if (this.actionCooldown > 0) return;
-    const res = this.beltExecutor.step(act, this.speed, PLACE_REACH_TILES, {
-      ensurePocketItem: (itemId) => this.stepEnsurePocketItem(itemId, 1),
-      onPlacedCount: (delta) => {
-        this.machinesPlaced += delta;
-      },
-      onBeacon: (gx, gz, kind) => {
-        this.targetBeacon = { gx, gz, kind };
-      },
-      onActionDetail: (detail) => {
-        this.actionDetail = detail;
-      },
-    });
+    const res = this.beltExecutor.step(
+      act,
+      this.speed,
+      PLACE_REACH_TILES,
+      this.beltExecutorCallbacks
+    );
     if (res.cooldownSec > 0) {
       this.actionCooldown = res.cooldownSec;
     }
@@ -1260,15 +1285,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         PLACE_REACH_TILES,
         effDt,
         allowOrangeDetour,
-        {
-          ensureHeroNear: (gx, gz, reachTiles) => this.ensureWalkNear(gx, gz, reachTiles),
-          onBeacon: (gx, gz, kind) => {
-            this.targetBeacon = { gx, gz, kind };
-          },
-          onDetail: (detail) => {
-            this.actionDetail = detail;
-          },
-        }
+        this.beltOrangeCleanerCallbacks
       )
     ) {
       return this.getSnapshot();

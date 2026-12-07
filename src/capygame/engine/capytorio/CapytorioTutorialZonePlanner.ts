@@ -873,8 +873,9 @@ export function searchSpacedStampPlacements(
 
   // Pass 2: Graceful clearance step-down only when lakes/cliffs block full preferred clearance everywhere
   const widestRadius = radiusSteps[radiusSteps.length - 1];
-  for (let ci = 1; ci < clearanceFallbacks.length; ci++) {
+  for (let ci = 0; ci < clearanceFallbacks.length; ci++) {
     const clearance = clearanceFallbacks[ci];
+    if (clearance >= preferredClearance) continue;
     const searchR = clearance >= 4 ? Math.min(widestRadius, Math.max(baseRadius + 24, 88)) : Math.max(baseRadius, 64);
     const effectiveStride = searchR > 80 ? Math.max(baseStride, 3) : baseStride;
     const cands = searchBestStampPlacements(engine, stamp, searchCenter, searchR, reserved, {

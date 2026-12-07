@@ -207,11 +207,23 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     arriveRadius: 0.75,
   };
   private readonly beltOrangeCleaner: TutorialBeltOrangeCleaner;
+  private readonly beltOrangeCleanerCallbacks: {
+    ensureHeroNear(gx: number, gz: number, reachTiles: number): boolean;
+    onBeacon(gx: number, gz: number, kind: StarterTutorialBeaconKind): void;
+    onDetail(detail: string): void;
+  };
 
   constructor(engine: CapytorioFactoryEngine, host: StarterTutorialHost) {
     this.engine = engine;
     this.host = host;
     this.beltOrangeCleaner = new TutorialBeltOrangeCleaner(engine);
+    this.beltOrangeCleanerCallbacks = {
+      ensureHeroNear: (gx, gz, reachTiles) => this.ensureWalkNear(gx, gz, reachTiles),
+      onBeacon: (gx, gz, kind) => this.setBeacon(gx, gz, kind),
+      onDetail: (detail) => {
+        this.actionDetail = detail;
+      },
+    };
   }
 
   private setStatus(next: StarterTutorialStatus): void {
@@ -1304,13 +1316,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
         PLACE_REACH_TILES,
         effDt,
         allowOrangeDetour,
-        {
-          ensureHeroNear: (gx, gz, reachTiles) => this.ensureWalkNear(gx, gz, reachTiles),
-          onBeacon: (gx, gz, kind) => this.setBeacon(gx, gz, kind),
-          onDetail: (detail) => {
-            this.actionDetail = detail;
-          },
-        }
+        this.beltOrangeCleanerCallbacks
       )
     ) {
       return this.getSnapshot();

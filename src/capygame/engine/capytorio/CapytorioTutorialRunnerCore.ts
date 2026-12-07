@@ -546,6 +546,7 @@ export class TutorialHeroNavigator {
   private readonly host: StarterTutorialHost;
 
   private readonly heroPosScratch = { x: 0, z: 0 };
+  private readonly heroGridScratch = { gx: 0, gz: 0, floatGx: 0, floatGz: 0 };
   private readonly walkTargetScratch: StarterTutorialWalkTarget = {
     localX: 0,
     localZ: 0,
@@ -593,12 +594,11 @@ export class TutorialHeroNavigator {
     const worldZ = this.heroPosScratch.z + CAPYTORIO_WORLD_ORIGIN_Z;
     const floatGx = worldToCapytorioGridX(worldX);
     const floatGz = worldToCapytorioGridZ(worldZ);
-    return {
-      gx: Math.round(floatGx),
-      gz: Math.round(floatGz),
-      floatGx,
-      floatGz,
-    };
+    this.heroGridScratch.gx = Math.round(floatGx);
+    this.heroGridScratch.gz = Math.round(floatGz);
+    this.heroGridScratch.floatGx = floatGx;
+    this.heroGridScratch.floatGz = floatGz;
+    return this.heroGridScratch;
   }
 
   public distHeroToTile(gx: number, gz: number): number {
@@ -631,11 +631,12 @@ export class TutorialHeroNavigator {
     this.settledBuildGoalGx = Number.NaN;
     this.settledBuildGoalGz = Number.NaN;
 
-    const targetStand = standTargetOverride ?? { gx, gz };
+    const targetStandGx = standTargetOverride ? standTargetOverride.gx : gx;
+    const targetStandGz = standTargetOverride ? standTargetOverride.gz : gz;
     if (
       this.walkGoalTile &&
-      Math.abs(this.walkGoalTile.gx - targetStand.gx) <= 1 &&
-      Math.abs(this.walkGoalTile.gz - targetStand.gz) <= 1 &&
+      Math.abs(this.walkGoalTile.gx - targetStandGx) <= 1 &&
+      Math.abs(this.walkGoalTile.gz - targetStandGz) <= 1 &&
       this.walkWaypointIdx < this.walkWaypoints.length
     ) {
       this.advanceWalkProgress();
@@ -646,12 +647,12 @@ export class TutorialHeroNavigator {
     const goal =
       findNearestWalkableHeroTile(
         this.engine,
-        targetStand.gx,
-        targetStand.gz,
-        h.gx - targetStand.gx,
-        h.gz - targetStand.gz,
+        targetStandGx,
+        targetStandGz,
+        h.gx - targetStandGx,
+        h.gz - targetStandGz,
         10
-      ) ?? targetStand;
+      ) ?? { gx: targetStandGx, gz: targetStandGz };
     this.walkGoalTile = goal;
 
     let clearLos: boolean;
@@ -1367,11 +1368,16 @@ export function clearFallenOrangesOnBeltsInReach(
     const dz = m.gz - heroGz;
     if (dx * dx + dz * dz > maxDistSq) continue;
 
+    let removedOnTile = 0;
     for (let i = items.length - 1; i >= 0; i--) {
       if (items[i].item === 'orange') {
+        removedOnTile += items[i].stackCount ?? 1;
         items.splice(i, 1);
-        cleared++;
       }
+    }
+    if (removedOnTile > 0) {
+      cleared += removedOnTile;
+      engine.wakeBeltAreaAt(m.gx, m.gz);
     }
   }
 
@@ -1391,8 +1397,9 @@ export function clearFallenOrangesOnBeltsInReach(
       const gz = Math.round(sp.lz / CAPYTORIO_TILE_SIZE);
       const m = engine.getMachineAt(gx, gz);
       if (m && (m.type === 'belt' || m.type === 'tunnel' || m.type === 'splitter')) {
-        spilled.splice(i, 1);
-        cleared++;
+        if (engine.removeSpilledItemAt(i)) {
+          cleared++;
+        }
       }
     }
   }
