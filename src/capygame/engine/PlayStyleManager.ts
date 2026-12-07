@@ -1859,19 +1859,13 @@ export class PlayStyleManager {
       this.setSceneBackgroundHex(0x02040a);
       this.setSkyDomeAlpha(0.0);
       this.tickSeamlessUniverse(0.016);
-      if (!this.isSoftwareGl) {
-        this.schedulePostPaintAsyncCompile([
-          this.chronoVessel.root,
-          this.seamlessUniverse.celestialBackdropGroup,
-        ]);
-      }
       this.emitCosmicState();
       this.callbacks.onUniverseScaleChange?.(this.getUniverseScaleTelemetry());
       this.scheduleDeferredBootWork();
     }
   }
 
-  private schedulePostPaintAsyncCompile(targets: THREE.Object3D[]): void {
+  private schedulePostPaintAsyncCompile(targets: THREE.Object3D[], stepDelayMs: number = 65): void {
     if (
       typeof window === 'undefined' ||
       this.isSoftwareGl ||
@@ -1888,6 +1882,7 @@ export class PlayStyleManager {
       targetScene: this.scene,
       isDisposed: () => this.disposed,
       dedupeByProgram: true,
+      stepDelayMs,
       onComplete: () => {
         if (cancelHandle) {
           this.activeCompileCancels.delete(cancelHandle);
@@ -2389,18 +2384,22 @@ export class PlayStyleManager {
 
     const runChunk = () => {
       if (cancelled || this.disposed || this.isPausedState) return;
-      // Phase 0a: Upgrade fast 64x32 boot IBL to full prefiltered PMREM cubemap after Frame 1 paints
+      // Phase 0a: Upgrade fast 64x32 boot IBL to full prefiltered PMREM cubemap after Frame 1 paints,
+      // then async-compile chronoVessel & backdrop ONCE against the final PMREM CubeUV env map
+      // (avoiding a redundant Equirectangular -> CubeUV double compile on cold boot).
       if (!this.gpuEngine.isPmremUpgraded() && !this.isSoftwareGl) {
         this.gpuEngine.upgradeEnvironmentToPmrem();
+        if (this.chronoVessel && this.seamlessUniverse) {
+          this.schedulePostPaintAsyncCompile([
+            this.chronoVessel.root,
+            this.seamlessUniverse.celestialBackdropGroup,
+          ]);
+        }
         scheduleNext(45);
         return;
       }
-      // Phase 0b: Build & pre-compile deferred heroCapy off the Frame-1 critical path
-      if (!this.heroCapyBuilt) {
-        this.ensureHeroCapyBuilt();
-        scheduleNext(45);
-        return;
-      }
+      // Hero Capybara is built on-demand when entering a surface mode (ensureSurfaceReadyForMode)
+      // or zooming below logMeters <= 2.5, avoiding eager MeshPhysicalMaterial compilation in space.
       // Phase 1: progressively warm remaining universe scale layers (1 per idle slice for zero Long Tasks)
       const moreLayers = this.seamlessUniverse.warmNextPendingLayer();
       if (moreLayers) {
@@ -2697,14 +2696,22 @@ export class PlayStyleManager {
 
   private syncUfoDomDataset(): void {
     if (typeof document === 'undefined' || !document.body) return;
-    document.body.dataset.ufoPhase = this.ufoFlightState.phase;
-    document.body.dataset.nearParkedUfo = this.nearParkedUfoCached ? 'true' : 'false';
-    document.body.dataset.ufoCanLand = this.ufoCanLandHereCached ? 'true' : 'false';
-    document.body.dataset.ufoCanEnterOrbit = this.ufoCanEnterOrbitCached ? 'true' : 'false';
-    document.body.dataset.ufoFlyingHome =
+    const ds = document.body.dataset;
+    const ufoPhase = this.ufoFlightState.phase;
+    if (ds.ufoPhase !== ufoPhase) ds.ufoPhase = ufoPhase;
+    const nearParked = this.nearParkedUfoCached ? 'true' : 'false';
+    if (ds.nearParkedUfo !== nearParked) ds.nearParkedUfo = nearParked;
+    const canLand = this.ufoCanLandHereCached ? 'true' : 'false';
+    if (ds.ufoCanLand !== canLand) ds.ufoCanLand = canLand;
+    const canOrbit = this.ufoCanEnterOrbitCached ? 'true' : 'false';
+    if (ds.ufoCanEnterOrbit !== canOrbit) ds.ufoCanEnterOrbit = canOrbit;
+    const flyingHome =
       this.ufoFlyingHomeActive || this.capytorioWalkHomeActive ? 'true' : 'false';
-    document.body.dataset.ufoAltitudeMeters = String(Math.round(this.ufoAltitudeMetersCached));
-    document.body.dataset.logScale = this.currentLogScaleMeters.toFixed(2);
+    if (ds.ufoFlyingHome !== flyingHome) ds.ufoFlyingHome = flyingHome;
+    const altStr = String(Math.round(this.ufoAltitudeMetersCached));
+    if (ds.ufoAltitudeMeters !== altStr) ds.ufoAltitudeMeters = altStr;
+    const logStr = this.currentLogScaleMeters.toFixed(2);
+    if (ds.logScale !== logStr) ds.logScale = logStr;
   }
 
   private computeDynamicShadowHalfExtent(): number {
@@ -7900,6 +7907,14 @@ export class PlayStyleManager {
       bMesh.userData.__occluderRoot = bMesh;
       this.sanctuaryBuildingMeshes.push(bMesh);
       this.sanctuaryGroup.add(bMesh);
+      // Freeze static Sanctuary building sub-meshes (keep trampoline pads dynamic for XPBD bounce squash)
+      if (b.type !== 'trampoline_pad') {
+        bMesh.updateMatrixWorld(true);
+        bMesh.traverse((node) => {
+          node.updateMatrix();
+          node.matrixAutoUpdate = false;
+        });
+      }
     });
 
     const desiredBuddies = this.getDesiredBuddyCount();
@@ -10934,6 +10949,8 @@ export class PlayStyleManager {
         camera: this.camera,
         targetScene: this.scene,
         isDisposed: () => this.disposed,
+        dedupeByProgram: true,
+        stepDelayMs: 120,
         onComplete: () => {
           if (cancelHandle) {
             this.activeCompileCancels.delete(cancelHandle);
@@ -16045,6 +16062,9 @@ export class PlayStyleManager {
     );
 
     const prevLogVal = this.currentLogScaleMeters;
+    if (!this.heroCapyBuilt && prevLogVal <= 2.5) {
+      this.ensureHeroCapyBuilt();
+    }
 
     if (this.interplanetaryFlight.active) {
       stepInterplanetaryTransfer(this.interplanetaryFlight, dt);

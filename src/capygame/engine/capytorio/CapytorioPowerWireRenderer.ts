@@ -230,6 +230,7 @@ export class CapytorioPowerWireRenderer {
       MAX_NO_POWER_ICONS
     );
     this.noPowerMesh.count = 0;
+    this.noPowerMesh.visible = false;
     this.noPowerMesh.frustumCulled = false;
     this.noPowerMesh.renderOrder = 14;
     this.root.add(this.noPowerMesh);
@@ -420,7 +421,10 @@ export class CapytorioPowerWireRenderer {
       this.noPowerMesh.setMatrixAt(iconIdx++, _mat4);
     }
     this.noPowerMesh.count = iconIdx;
-    this.noPowerMesh.instanceMatrix.needsUpdate = true;
+    this.noPowerMesh.visible = iconIdx > 0;
+    if (iconIdx > 0) {
+      this.noPowerMesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   public dispose(): void {

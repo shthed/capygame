@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.86.4] - 2026-12-07 ([#114](https://github.com/shthed/capygame/pull/114))
+
+- Froze static child matrices across **Forest Games** (`ProceduralFruitTree` trunks/branches/foliage, `DachshundCaboose` rigid parts, `CapyHomePool` masonry/lantern, `SanctuaryChronoPad`, and non-trampoline Sanctuary buildings), paced `prewarmOccluderShaderPrograms()` to 120 ms idle slices, and guarded `syncUfoDomDataset()` writes to cut per-frame matrix CPU and style churn. *(Est. ~1.5d by hand / ~15m AI)*
+- Added zero-count `InstancedMesh` auto-culling in `CapytorioMeshBuilder.ts` (hiding empty belt/bot/proxy/blueprint/search/fallen-tree pools until populated) and widened Capytorio terrain-deck snap hysteresis from `4` to `8` tiles to halve rebuilds during active panning. *(Est. ~1d by hand / ~10m AI)*
+- Eliminated cold-boot Equirectangular-to-PMREM shader double-compilation on `chronoVessel.root`, deferred Hero Capybara synthesis out of deep-space Infinite Zoom boot until surface entry or scale `<= 2.5`, and moved initial `AudioService` `AudioContext` setup to `requestIdleCallback` so Windows WASAPI enumeration never blocks mode-switch mounts. *(Est. ~1d by hand / ~10m AI)*
+
 ## [1.86.3] - 2026-12-07 ([#113](https://github.com/shthed/capygame/pull/113))
 
 - Eliminated governor-induced mid-session WebGL2 shader recompile storms by replacing adaptive Tier 5/6 `shadowQuality` mutations (`pcf_soft` -> `pcf` -> `off`) in `FramePerformanceGovernor.ts` and `HardwareGpuEngine.ts` with zero-recompile `shadowThrottleMode` (`half_res` 1024px every 2nd frame at Tier 5 and `paused` `shadowMap.autoUpdate = false` at Tier 6) while keeping `shadowMap.type` and `USE_SHADOWMAP` constant across adaptive scaling. *(Est. ~1.5d by hand / ~15m AI)*

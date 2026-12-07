@@ -90,6 +90,7 @@ class CapyAudioService {
   private lifecycleHooked: boolean = false;
   private visibilityChangeHandler: (() => void) | null = null;
   private pendingContextInitTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingContextIdleId: number | null = null;
   private isGamePaused: boolean = false;
   private wasMusicPlayingBeforePause: boolean = false;
 
@@ -162,14 +163,28 @@ class CapyAudioService {
       this.ctx = null;
     }
     if (!this.ctx && typeof window !== 'undefined') {
-      // Defer initial new AudioContext() off the synchronous click handler so Windows WASAPI
-      // audio device enumeration (~500ms) never blocks mode switches or UI transitions.
-      if (this.pendingContextInitTimer === null) {
-        this.pendingContextInitTimer = setTimeout(() => {
-          this.pendingContextInitTimer = null;
-          this.openAudioContextNow();
-        }, 0);
-        (this.pendingContextInitTimer as { unref?: () => void }).unref?.();
+      // Defer initial new AudioContext() to browser idle time so Windows WASAPI audio device
+      // enumeration (~500ms) never blocks click handlers, mode switches, or Capytorio mounts.
+      if (this.pendingContextInitTimer === null && this.pendingContextIdleId === null) {
+        const win = window as Window & {
+          requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+          cancelIdleCallback?: (id: number) => void;
+        };
+        if (typeof win.requestIdleCallback === 'function') {
+          this.pendingContextIdleId = win.requestIdleCallback(
+            () => {
+              this.pendingContextIdleId = null;
+              this.openAudioContextNow();
+            },
+            { timeout: 2200 }
+          );
+        } else {
+          this.pendingContextInitTimer = setTimeout(() => {
+            this.pendingContextInitTimer = null;
+            this.openAudioContextNow();
+          }, 900);
+          (this.pendingContextInitTimer as { unref?: () => void }).unref?.();
+        }
       }
       return;
     }
@@ -2726,6 +2741,11 @@ class CapyAudioService {
     if (this.pendingContextInitTimer !== null) {
       clearTimeout(this.pendingContextInitTimer);
       this.pendingContextInitTimer = null;
+    }
+    if (this.pendingContextIdleId !== null && typeof window !== 'undefined') {
+      const win = window as Window & { cancelIdleCallback?: (id: number) => void };
+      win.cancelIdleCallback?.(this.pendingContextIdleId);
+      this.pendingContextIdleId = null;
     }
     if (this.visibilityChangeHandler && typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.visibilityChangeHandler);

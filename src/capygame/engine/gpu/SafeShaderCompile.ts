@@ -178,12 +178,14 @@ export interface SafeAsyncCompileOptions {
   scheduleFrame?: (cb: () => void) => number;
   cancelFrame?: (id: number) => void;
   dedupeByProgram?: boolean;
+  /** Optional minimum delay in ms between compile steps so heavy D3D11/ANGLE compiles do not starve active frames. */
+  stepDelayMs?: number;
 }
 
 /**
  * Incrementally precompiles unique shader materials across `targets` at 1 unique material
- * per animation frame so the main thread never stalls and every pending handle is cleanly
- * cancellable on `dispose()`.
+ * per animation frame (optionally paced by `stepDelayMs`) so the main thread never stalls
+ * and every pending handle is cleanly cancellable on `dispose()`.
  */
 export function scheduleSafeAsyncShaderCompile(
   options: SafeAsyncCompileOptions
@@ -196,9 +198,14 @@ export function scheduleSafeAsyncShaderCompile(
     isDisposed,
     onComplete,
   } = options;
+  const stepDelayMs =
+    typeof options.stepDelayMs === 'number' && Number.isFinite(options.stepDelayMs) && options.stepDelayMs > 0
+      ? options.stepDelayMs
+      : 0;
 
   let cancelled = false;
   let frameId: number | null = null;
+  let delayTimerId: ReturnType<typeof setTimeout> | null = null;
   let finished = false;
 
   const scheduleFrame =
@@ -243,6 +250,28 @@ export function scheduleSafeAsyncShaderCompile(
 
   let index = 0;
 
+  const scheduleNextStep = () => {
+    if (cancelled || isDisposed()) {
+      finish();
+      return;
+    }
+    if (stepDelayMs > 0) {
+      delayTimerId = setTimeout(() => {
+        delayTimerId = null;
+        if (cancelled || isDisposed()) {
+          finish();
+          return;
+        }
+        frameId = scheduleFrame(step);
+      }, stepDelayMs);
+      if (typeof (delayTimerId as { unref?: () => void }).unref === 'function') {
+        (delayTimerId as { unref: () => void }).unref();
+      }
+    } else {
+      frameId = scheduleFrame(step);
+    }
+  };
+
   const step = () => {
     frameId = null;
     if (cancelled || isDisposed()) {
@@ -254,16 +283,20 @@ export function scheduleSafeAsyncShaderCompile(
       compileSingleObjectSafe(renderer, obj, camera, targetScene, isDisposed);
     }
     if (index < queue.length && !cancelled && !isDisposed()) {
-      frameId = scheduleFrame(step);
+      scheduleNextStep();
     } else {
       finish();
     }
   };
 
-  frameId = scheduleFrame(step);
+  scheduleNextStep();
 
   return () => {
     cancelled = true;
+    if (delayTimerId !== null) {
+      clearTimeout(delayTimerId);
+      delayTimerId = null;
+    }
     if (frameId !== null) {
       cancelFrame(frameId);
       frameId = null;

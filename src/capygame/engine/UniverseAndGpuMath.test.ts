@@ -2360,3 +2360,163 @@ test('Phase 3 perf invariants: zero-recompile governor shadow throttling and emp
   engine.dispose();
 });
 
+test('Phase 4 perf invariants: static Forest caboose/ChronoPad matrix freeze, AudioService idle cleanup, and zero-count Capytorio pool culling', async () => {
+  // 1. SanctuaryChronoPad freezes all static children (update() only animates emissive/opacity)
+  const { createSanctuaryChronoPad } = await import('./ChronoVesselRig.ts');
+  const pad = createSanctuaryChronoPad(0, 0);
+  let padAutoCount = 0;
+  pad.group.traverse((n) => {
+    if (n.matrixAutoUpdate) padAutoCount++;
+  });
+  assert.equal(padAutoCount, 0, 'SanctuaryChronoPad must freeze all static child matrices');
+  pad.dispose();
+
+  // 2. CapyModelGenerator.createDachshundCaboose freezes rigid children while keeping leg/tail/toe pivots dynamic
+  const { CapyModelGenerator } = await import('./CapyModelGenerator.ts');
+  const prevDoc = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: unknown }).document = {
+    createElement: () => ({
+      width: 64,
+      height: 64,
+      getContext: () => ({
+        createLinearGradient: () => ({ addColorStop: () => {} }),
+        createRadialGradient: () => ({ addColorStop: () => {} }),
+        fillRect: () => {},
+        beginPath: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        quadraticCurveTo: () => {},
+        arc: () => {},
+        ellipse: () => {},
+        stroke: () => {},
+        fill: () => {},
+        save: () => {},
+        restore: () => {},
+        translate: () => {},
+        rotate: () => {},
+        scale: () => {},
+        getImageData: () => ({ data: new Uint8ClampedArray(64 * 64 * 4) }),
+        putImageData: () => {},
+      }),
+    }),
+  };
+  try {
+    const caboose = CapyModelGenerator.createDachshundCaboose('classic', 2);
+    let frozenCabooseCount = 0;
+    caboose.traverse((n) => {
+      if (n !== caboose && n.matrixAutoUpdate === false) frozenCabooseCount++;
+    });
+    assert.ok(
+      frozenCabooseCount >= 8,
+      `Expected >= 8 frozen rigid caboose children, got ${frozenCabooseCount}`
+    );
+    assert.equal(caboose.userData.tailGroup.matrixAutoUpdate, true);
+    assert.equal(caboose.userData.legBL.matrixAutoUpdate, true);
+    assert.equal(caboose.userData.legBR.matrixAutoUpdate, true);
+  } finally {
+    if (prevDoc === undefined) {
+      delete (globalThis as { document?: unknown }).document;
+    } else {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  }
+
+  // 3. AudioService uses requestIdleCallback with cancelIdleCallback cleanup in dispose()
+  const audioSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/services/AudioService.ts'),
+    'utf8'
+  );
+  assert.ok(audioSrc.includes('requestIdleCallback'), 'AudioService must defer AudioContext via requestIdleCallback');
+  assert.ok(audioSrc.includes('cancelIdleCallback'), 'AudioService.dispose must cancel pending idle callbacks');
+
+  // 4. CapytorioMeshBuilder auto-culls zero-count InstancedMeshes and uses 8-tile terrain deck snap hysteresis
+  const meshBuilderSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/engine/CapytorioMeshBuilder.ts'),
+    'utf8'
+  );
+  assert.ok(
+    meshBuilderSrc.includes('syncAutoCulledInstancedVisibility()'),
+    'CapytorioMeshBuilder.sync must invoke syncAutoCulledInstancedVisibility()'
+  );
+  assert.ok(
+    meshBuilderSrc.includes('Math.max(8, 8 * lodStep)'),
+    'CapytorioMeshBuilder terrain deck must use 8-tile snap hysteresis during panning'
+  );
+  assert.ok(
+    meshBuilderSrc.includes('!isSpacePlatform && lod.showDetailedTrees && this.treeTrunkInstanced.count > 0'),
+    'CapytorioMeshBuilder must gate treeTrunkInstanced.visible on both altitude LOD and non-zero count'
+  );
+  assert.equal(
+    meshBuilderSrc.includes('__capyHiddenByZeroCount'),
+    false,
+    'CapytorioMeshBuilder must not blindly traverse root meshes into autoCullInstancedMeshes'
+  );
+
+  // 4b. CapytorioPowerWireRenderer must keep supplyMesh hidden when showSupply is false even after nodes populate supplyMesh.count > 0
+  const { CapytorioFactoryEngine } = await import('./CapytorioFactoryEngine.ts');
+  const { CapytorioPowerWireRenderer } = await import('./capytorio/CapytorioPowerWireRenderer.ts');
+  const testEngine = new CapytorioFactoryEngine();
+  testEngine.selectedTool = 'none';
+  testEngine.inspectedKey = null;
+  testEngine.hoveredGx = 9999;
+  testEngine.hoveredGz = 9999;
+  const powerRenderer = new CapytorioPowerWireRenderer();
+  powerRenderer.sync(testEngine, 0.016);
+  const supplyMesh = (powerRenderer as unknown as { supplyMesh: THREE.InstancedMesh }).supplyMesh;
+  const noPowerMesh = (powerRenderer as unknown as { noPowerMesh: THREE.InstancedMesh }).noPowerMesh;
+  assert.ok(
+    supplyMesh.count >= 1,
+    `Expected Landing Pad power node to populate supplyMesh.count >= 1, got ${supplyMesh.count}`
+  );
+  assert.equal(
+    supplyMesh.visible,
+    false,
+    'supplyMesh must stay hidden when showSupply is false even with count >= 1'
+  );
+  assert.equal(
+    noPowerMesh.visible,
+    noPowerMesh.count > 0,
+    'noPowerMesh.visible must match noPowerMesh.count > 0'
+  );
+  powerRenderer.dispose();
+
+  // 5. SafeShaderCompile supports stepDelayMs pacing and cancels pending delay timers cleanly
+  const { scheduleSafeAsyncShaderCompile } = await import('./gpu/SafeShaderCompile.ts');
+  const compiledDelayed: THREE.Object3D[] = [];
+  const delayGeo = new THREE.BoxGeometry(1, 1, 1);
+  const delayMatA = new THREE.MeshBasicMaterial({ color: 0xff0000 });
+  const delayMatB = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
+  const delayMeshA = new THREE.Mesh(delayGeo, delayMatA);
+  const delayMeshB = new THREE.Mesh(delayGeo, delayMatB);
+  const delayCam = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
+  let delayCompleteCount = 0;
+  let scheduledFrames = 0;
+  const cancelDelayed = scheduleSafeAsyncShaderCompile({
+    renderer: {
+      compile: (obj) => {
+        compiledDelayed.push(obj);
+      },
+    },
+    targets: [delayMeshA, delayMeshB],
+    camera: delayCam,
+    isDisposed: () => false,
+    stepDelayMs: 25,
+    scheduleFrame: (cb) => {
+      scheduledFrames++;
+      cb();
+      return scheduledFrames;
+    },
+    cancelFrame: () => {},
+    onComplete: () => {
+      delayCompleteCount++;
+    },
+  });
+  assert.equal(scheduledFrames, 0, 'stepDelayMs must delay scheduling before compiling step 0');
+  cancelDelayed();
+  assert.equal(delayCompleteCount, 1, 'Cancelling a delayed compile must invoke onComplete once');
+  assert.equal(compiledDelayed.length, 0, 'Cancelled delayed compile must not compile any materials');
+  delayGeo.dispose();
+  delayMatA.dispose();
+  delayMatB.dispose();
+});
+

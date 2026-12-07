@@ -2145,6 +2145,7 @@ export class Capytorio3DRenderer {
   private lastProxyMachinesOn = false;
   private lastProxyBeltsOn = false;
   private lastProxyScale = -1;
+  private readonly autoCullInstancedMeshes: THREE.InstancedMesh[] = [];
 
   constructor() {
     this.root.name = 'Capytorio3DRendererRoot';
@@ -3316,6 +3317,46 @@ export class Capytorio3DRenderer {
     this.unsubscribeLua = subscribeCapytorioLuaChanges(() => {
       this.clearAltModeBadgeCache();
     });
+
+    // Register only pure count-driven InstancedMesh pools owned by Capytorio3DRenderer so empty
+    // belt/blueprint/search pools skip Three.js traversal & shader compilation until populated.
+    // Toggle- or LOD-managed pools (e.g. powerWireRenderer.supplyMesh, trees, ores, cliffs) manage
+    // their own visibility explicitly so auto-culling never overrides overlays or altitude LODs.
+    this.autoCullInstancedMeshes.push(
+      this.beltChassisInstanced,
+      this.beltRailSideInstanced,
+      this.beltSideBridgeInstanced,
+      ...this.beltDeckInstancedByTier,
+      this.beltChassisCurveLeftInstanced,
+      this.beltChassisCurveRightInstanced,
+      this.beltRailCurveLeftInstanced,
+      this.beltRailCurveRightInstanced,
+      ...this.beltDeckCurveLeftByTier,
+      ...this.beltDeckCurveRightByTier,
+      this.blueprintTileInstanced,
+      this.mapSearchRingInstanced,
+      this.mapSearchBeaconInstanced
+    );
+    for (let i = 0; i < this.autoCullInstancedMeshes.length; i++) {
+      this.autoCullInstancedMeshes[i].visible = false;
+    }
+    this.treeTrunkInstanced.visible = false;
+    this.treeCanopyInstanced.visible = false;
+    this.treeOrangeInstanced.visible = false;
+    this.orePlateInstanced.visible = false;
+    this.oreCrystalInstanced.visible = false;
+    this.cliffInstanced.visible = false;
+  }
+
+  private syncAutoCulledInstancedVisibility(): void {
+    const list = this.autoCullInstancedMeshes;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      const shouldShow = m.count > 0;
+      if (m.visible !== shouldShow) {
+        m.visible = shouldShow;
+      }
+    }
   }
 
   private clearAltModeBadgeCache(): void {
@@ -5367,7 +5408,7 @@ export class Capytorio3DRenderer {
 
       // Keep 3D groundDeck strictly crisp (lodStep 1..2 only); distant vistas use mipmapped clipmap rings!
       const lodStep = lod.groundDeckLodStep;
-      const snapTiles = Math.max(4, 4 * lodStep);
+      const snapTiles = Math.max(8, 8 * lodStep);
       const rawCenterGx = (camX - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE;
       const rawCenterGz = (camZ - CAPYTORIO_WORLD_ORIGIN_Z) / CAPYTORIO_TILE_SIZE;
       // Hysteresis: keep the current snap until the camera drifts > 0.75 * snapTiles from it,
@@ -5418,11 +5459,6 @@ export class Capytorio3DRenderer {
     // 2. Progressive 3D tree & ore visibility (trunks/crystals cull cleanly at regional altitude,
     // canopies/plates stay visible mid-range, and baked clipmap rings carry forests/ores to orbit!)
     const showAny3dProps = !isSpacePlatform && (lod.showDetailedTrees || lod.showCanopyOnlyTrees);
-    this.treeTrunkInstanced.visible = !isSpacePlatform && lod.showDetailedTrees;
-    this.treeCanopyInstanced.visible = showAny3dProps;
-    this.cliffInstanced.visible = showAny3dProps && engine.surfaceId !== 'aquilo';
-    this.oreCrystalInstanced.visible = !isSpacePlatform && lod.showOreCrystals;
-    this.orePlateInstanced.visible = showAny3dProps;
 
     const wantTreeShadows = lod.showTreeShadows;
     if (this.treeTrunkInstanced.castShadow !== wantTreeShadows) {
@@ -5438,7 +5474,6 @@ export class Capytorio3DRenderer {
       ? computeCapytorioVisibleTileRadius(altitudeRadius, this.adaptiveLod, lod.maxTerrainPropAltitudeM)
       : 0;
     const showTreeFruits = !isSpacePlatform && lod.showTreeFruits;
-    this.treeOrangeInstanced.visible = showTreeFruits;
 
     const curMapGenRevForProps = getCapytorioMapGenRevision();
     // Hysteresis: only rescan once the camera drifts >= N tiles (Chebyshev) from the last scan center;
@@ -5679,6 +5714,18 @@ export class Capytorio3DRenderer {
       this.cliffInstanced.instanceMatrix.needsUpdate = true;
       if (this.cliffInstanced.instanceColor) this.cliffInstanced.instanceColor.needsUpdate = true;
     }
+
+    // Apply LOD + non-zero instance-count gating after counts are updated so empty terrain pools
+    // never compile shaders and mid-altitude LOD hides are never overridden.
+    this.treeTrunkInstanced.visible =
+      !isSpacePlatform && lod.showDetailedTrees && this.treeTrunkInstanced.count > 0;
+    this.treeCanopyInstanced.visible = showAny3dProps && this.treeCanopyInstanced.count > 0;
+    this.treeOrangeInstanced.visible = showTreeFruits && this.treeOrangeInstanced.count > 0;
+    this.orePlateInstanced.visible = showAny3dProps && this.orePlateInstanced.count > 0;
+    this.oreCrystalInstanced.visible =
+      !isSpacePlatform && lod.showOreCrystals && this.oreCrystalInstanced.count > 0;
+    this.cliffInstanced.visible =
+      showAny3dProps && engine.surfaceId !== 'aquilo' && this.cliffInstanced.count > 0;
 
     // Dynamic felled rolling trees (never destroyed on chop; topple, bounce, roll & shed oranges!)
     const fallenTrees = engine.fallenTrees;
@@ -7200,6 +7247,7 @@ export class Capytorio3DRenderer {
       this.inspectRingMesh.visible = false;
     }
     profSubEnd('capy_sync_cursor');
+    this.syncAutoCulledInstancedVisibility();
   }
 
   /**

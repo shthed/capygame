@@ -981,6 +981,13 @@ export function createSanctuaryChronoPad(
   geos.push(plinthGeo, brassRimGeo, glyphGeo, postGeo, bulbGeo, glowDiscGeo, haloGeo);
   mats.push(plinthMat, brassRimMat, ringMat, glowDiscMat, haloMat);
 
+  // SanctuaryChronoPad geometry is completely stationary (update() only modulates emissive/opacity).
+  group.updateMatrixWorld(true);
+  group.traverse((node) => {
+    node.updateMatrix();
+    node.matrixAutoUpdate = false;
+  });
+
   let phase = 0;
   return {
     group,
