@@ -19,6 +19,7 @@ import {
 } from './CapytorioTutorialSpatialCore';
 import {
   findCoveringPoleTile,
+  findExistingWaterPipeTaps,
   isHeroWalkTileSolid,
   reserveBeltTunnelSpans,
   routeBeltWithTunnels,
@@ -55,6 +56,7 @@ import {
   solveProductionDag,
 } from './CapytorioRecipeDagSolver';
 import { SCIENCE_LAB_ARRAY_STAMP } from './CapytorioTutorialSciencePlanner';
+import { findNearestCapytorioResourceTiles } from './CapytorioTerrainGen';
 import { CAPYTORIO_TILE_SIZE } from '../CapytorioData';
 
 function createTestEngine(seed: number = 424242): CapytorioFactoryEngine {
@@ -702,4 +704,160 @@ test('CapytorioTutorialRunnerCore: syncTutorialAutopilotEngineState, TutorialUnd
   reserveRect(rSet, 0, 0, 2, 2);
   assert.equal(rSet.size, 4);
 });
+
+test('routeBeltWithTunnels: avoids dead-end foreign belt ejectors to prevent side-loading contamination', () => {
+  const engine = createTestEngine(424242);
+  // Find a clear dry 12x7 patch
+  let baseGx = 20;
+  let baseGz = 20;
+  for (let gz = 14; gz <= 60; gz += 2) {
+    if (engine.canFootprintFit(20, gz, 12, 7, undefined, false, false)) {
+      baseGx = 20;
+      baseGz = gz;
+      break;
+    }
+  }
+  // Place a foreign dead-end belt pointing East (dir=1) at (baseGx + 4, baseGz + 3)
+  // whose open front tile (baseGx + 5, baseGz + 3) sits directly on the straight North->South path.
+  const foreign = engine.placeMachine('transport_belt', baseGx + 4, baseGz + 3, 1);
+  assert.equal(foreign.ok, true);
+
+  const start = { gx: baseGx + 5, gz: baseGz };
+  const goal = { gx: baseGx + 5, gz: baseGz + 6 };
+  const route = routeBeltWithTunnels(engine, start, goal, new Set<string>(), true, 4000);
+  assert.ok(route, 'Belt router should find a detour or tunnel past the foreign ejector tile');
+
+  const hitHazard = route.path.some(
+    (p) => p.gx === baseGx + 5 && p.gz === baseGz + 3
+  );
+  assert.equal(
+    hitHazard,
+    false,
+    'Routed belt must never step onto the open discharge tile of an existing foreign dead-end belt'
+  );
+});
+
+test('Fluid routing & Uranium-only drill fluidbox: non-Uranium drills allow adjacent Water pipes, expectedFluidId avoids incompatible ports, and water taps only use true ports', () => {
+  const engine = createTestEngine(2);
+  // 1. Place an electric_mining_drill on a real Coal patch (seed 2) and verify Water pipe places beside it
+  const coalTiles = findNearestCapytorioResourceTiles('coal', 0, 0, 140, 24);
+  let drillGx = 0;
+  let drillGz = 0;
+  let foundCoalSpot = false;
+  for (let i = 0; i < coalTiles.length; i++) {
+    const gx = coalTiles[i].gx - 1;
+    const gz = coalTiles[i].gz - 1;
+    if (
+      engine.canFootprintFit(gx, gz - 1, 3, 4, undefined, false, false) &&
+      !engine.doesMiningDrillRequireFluid(gx, gz, 'electric_mining_drill')
+    ) {
+      drillGx = gx;
+      drillGz = gz;
+      foundCoalSpot = true;
+      break;
+    }
+  }
+  assert.equal(foundCoalSpot, true, 'Should find a clear Coal tile for electric_mining_drill');
+  const drillRes = engine.placeMachine('electric_mining_drill', drillGx, drillGz, 3);
+  assert.equal(drillRes.ok, true, `Coal drill should place cleanly: ${drillRes.reason}`);
+  assert.equal(
+    engine.doesMiningDrillRequireFluid(drillGx, drillGz, 'electric_mining_drill'),
+    false,
+    'Non-Uranium electric_mining_drill must not require sulfuric_acid'
+  );
+
+  const pipeEast = engine.placeMachine('pipe', drillGx + 2, drillGz - 1, 0);
+  assert.equal(pipeEast.ok, true);
+  engine.ensureFluidNetworkSynced();
+  const segEast = engine.fluidNetwork.getMachineBoxSegment(pipeEast.machine!.id, 0);
+  assert.ok(segEast);
+  segEast.fluidId = 'water';
+  segEast.amount = 100;
+
+  // Placing a Water pipe directly north of the non-Uranium drill's middle column must succeed!
+  const pipeNorth = engine.placeMachine('pipe', drillGx + 1, drillGz - 1, 0);
+  assert.equal(
+    pipeNorth.ok,
+    true,
+    `Water pipe beside non-Uranium drill should succeed, got: ${pipeNorth.reason}`
+  );
+
+  // 2. expectedFluidId in routePipeWithUndergrounds avoids an empty oil_refinery's crude_oil port when routing water
+  let refGx = drillGx + 10;
+  let refGz = drillGz;
+  for (let gx = drillGx + 10; gx <= drillGx + 70; gx += 3) {
+    if (engine.canFootprintFit(gx, drillGz - 3, 11, 11, undefined, false, false)) {
+      refGx = gx + 3;
+      refGz = drillGz;
+      break;
+    }
+  }
+  const refRes = engine.placeMachine('oil_refinery', refGx, refGz, 2, 'basic_oil_processing');
+  assert.equal(refRes.ok, true);
+  engine.ensureFluidNetworkSynced();
+  // Oil refinery dir=2 has a crude_oil input port on its North edge (refGx + 1, refGz - 1).
+  // Routing a 'water' pipe across z = refGz - 1 must avoid touching (refGx + 1, refGz - 1) on the surface!
+  const waterRoute = routePipeWithUndergrounds(
+    engine,
+    { gx: refGx - 1, gz: refGz - 1 },
+    { gx: refGx + 5, gz: refGz - 1 },
+    new Set<string>(),
+    8000,
+    10,
+    undefined,
+    14,
+    false,
+    'water'
+  );
+  assert.ok(waterRoute, 'Water pipe router should route around or under an empty crude_oil port');
+  const touchedCrudePort = waterRoute.path.some(
+    (p) => p.gx === refGx + 1 && p.gz === refGz - 1
+  );
+  assert.equal(
+    touchedCrudePort,
+    false,
+    'Water pipe with expectedFluidId="water" must not place a surface pipe touching a crude_oil port'
+  );
+
+  // 3. findExistingWaterPipeTaps never returns non-port side tiles of a pipe_to_ground
+  const engine2 = createTestEngine(424242);
+  let shoreSite: { gx: number; gz: number; dir: 0 | 1 | 2 | 3 } | null = null;
+  outer: for (let r = 6; r <= 120; r++) {
+    for (let dx = -r; dx <= r; dx++) {
+      for (const [gx, gz] of [
+        [dx, -r],
+        [dx, r],
+      ]) {
+        const res = engine2.placeMachine('offshore_pump', gx, gz, 0);
+        if (res.ok && res.machine) {
+          shoreSite = { gx, gz, dir: res.machine.dir };
+          break outer;
+        }
+      }
+    }
+  }
+  assert.ok(shoreSite, 'Should place a test offshore_pump on shoreline');
+  const ddx = [0, 1, 0, -1][shoreSite.dir];
+  const ddz = [-1, 0, 1, 0][shoreSite.dir];
+  const p0x = shoreSite.gx + ddx;
+  const p0z = shoreSite.gz + ddz;
+  // Place a pipe_to_ground at (p0x, p0z) facing shoreSite.dir (so its ONLY surface port faces back into offshore_pump!)
+  const ptd = engine2.placeMachine('pipe_to_ground', p0x, p0z, shoreSite.dir);
+  assert.equal(ptd.ok, true);
+  const taps = findExistingWaterPipeTaps(engine2, { gx: p0x, gz: p0z }, new Set<string>(), 12);
+  // Neither side perpendicular to offshore_pump or pipe_to_ground should appear as a tap tile
+  const perpX = p0x + ddz;
+  const perpZ = p0z - ddx;
+  const badTap = taps.some(
+    (t) =>
+      (t.gx === perpX && t.gz === perpZ) ||
+      (t.gx === shoreSite!.gx + ddz && t.gz === shoreSite!.gz - ddx)
+  );
+  assert.equal(
+    badTap,
+    false,
+    'findExistingWaterPipeTaps must never return non-port side tiles of offshore_pump or pipe_to_ground'
+  );
+});
+
 

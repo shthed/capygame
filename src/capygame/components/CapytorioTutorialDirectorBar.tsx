@@ -305,6 +305,9 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                   <span className={sciTel.militaryInLabs > 0 ? 'text-slate-200' : 'text-zinc-500'}>
                     Mil {sciTel.militaryInLabs}
                   </span>
+                  <span className={(sciTel.blueInLabs ?? 0) > 0 ? 'text-sky-300' : 'text-zinc-500'}>
+                    Blue {sciTel.blueInLabs ?? 0}
+                  </span>
                   <span className={sciTel.poweredLabs > 0 ? 'text-cyan-300' : 'text-zinc-500'}>
                     Labs {sciTel.poweredLabs}/{Math.max(4, sciTel.totalLabs)}
                   </span>
@@ -356,7 +359,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
               className="rounded-md bg-cyan-500/10 border border-cyan-400/25 px-2 py-1.5 space-y-1.5"
             >
               <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
-                {sciTel.militaryPrereqs.map((req) => (
+                {(sciTel.pendingPrereqs ?? sciTel.militaryPrereqs).map((req) => (
                   <span
                     key={req.techId}
                     className={`px-1.5 py-0.5 rounded border ${
@@ -398,7 +401,9 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                     className="px-2 py-1 rounded text-[11px] font-semibold bg-cyan-400/20 hover:bg-cyan-400/30 text-cyan-100 border border-cyan-300/35 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <span>
-                      {sciTel.autoQueuePrereqsActive ? 'Queuing Military Prereqs...' : 'Queue Prereqs'}
+                      {sciTel.autoQueuePrereqsActive
+                        ? `Queuing ${sciTel.activeTechGateTitle ?? 'Science'} Prereqs...`
+                        : 'Queue Prereqs'}
                     </span>
                   </button>
                 )}

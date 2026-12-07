@@ -1411,6 +1411,78 @@ export function sampleCapytorioBiterSpawnersInChunk(cx: number, cy: number): Int
 }
 
 /**
+ * Fast chunk-level scanner returning up to `maxResults` tiles of `resourceId` (e.g. `crude_oil`)
+ * nearest to `(centerGx, centerGz)` within `maxRadius` tiles by inspecting each 32x32 chunk's
+ * typed `resKind` array directly in expanding chunk rings.
+ */
+export function findNearestCapytorioResourceTiles(
+  resourceId: CapytorioItemId,
+  centerGx: number,
+  centerGz: number,
+  maxRadius: number = 420,
+  maxResults: number = 12
+): Array<{ gx: number; gz: number; amount: number; distSq: number }> {
+  const rIdx = RESOURCE_ID_TO_INDEX[resourceId];
+  if (rIdx === undefined) return [];
+  const k = ensureActiveKernel();
+  const cCx = Math.floor(centerGx / CHUNK_SIZE);
+  const cCz = Math.floor(centerGz / CHUNK_SIZE);
+  const maxChunkR = Math.ceil(maxRadius / CHUNK_SIZE) + 1;
+  const maxDistSq = maxRadius * maxRadius;
+  const found: Array<{ gx: number; gz: number; amount: number; distSq: number }> = [];
+
+  const scanChunk = (cx: number, cy: number): void => {
+    const chunk = getOrGenerateFullChunk(k, cx, cy);
+    const rk = chunk.resKind;
+    const ra = chunk.resAmount;
+    const x0 = cx * CHUNK_SIZE;
+    const z0 = cy * CHUNK_SIZE;
+    for (let idx = 0; idx < CHUNK_TILES; idx++) {
+      if (rk[idx] !== rIdx) continue;
+      const amt = ra[idx];
+      if (amt <= 0) continue;
+      const lx = idx & (CHUNK_SIZE - 1);
+      const ly = idx >>> 5;
+      const gx = x0 + lx;
+      const gz = z0 + ly;
+      const dx = gx - centerGx;
+      const dz = gz - centerGz;
+      const distSq = dx * dx + dz * dz;
+      if (distSq > maxDistSq) continue;
+      found.push({ gx, gz, amount: amt, distSq });
+    }
+  };
+
+  for (let cr = 0; cr <= maxChunkR; cr++) {
+    if (cr === 0) {
+      scanChunk(cCx, cCz);
+    } else {
+      for (let dcx = -cr; dcx <= cr; dcx++) {
+        scanChunk(cCx + dcx, cCz - cr);
+        scanChunk(cCx + dcx, cCz + cr);
+      }
+      for (let dcz = -cr + 1; dcz <= cr - 1; dcz++) {
+        scanChunk(cCx - cr, cCz + dcz);
+        scanChunk(cCx + cr, cCz + dcz);
+      }
+    }
+    // Once we have found candidates inside ring `cr` and also checked `cr + 1` (ring boundary safety), stop!
+    if (found.length >= maxResults) {
+      const nextRingMinDist = Math.max(0, (cr - 1) * CHUNK_SIZE);
+      let withinGuaranteed = 0;
+      const guarSq = nextRingMinDist * nextRingMinDist;
+      for (let i = 0; i < found.length; i++) {
+        if (found[i].distSq <= guarSq) withinGuaranteed++;
+      }
+      if (withinGuaranteed >= maxResults) break;
+    }
+  }
+
+  found.sort((a, b) => a.distSq - b.distSq || b.amount - a.amount);
+  return found.slice(0, maxResults);
+}
+
+/**
  * Zero-allocation procedural cliff query for integer tile `(gx, gz)` on the active planet.
  * Returns `0` when no cliff exists (including inside the guaranteed `r >= 42` Nauvis sanctuary,
  * on Aquilo, over water, or over resource tiles), or `1..15` representing the cliff ledge style.

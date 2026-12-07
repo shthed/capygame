@@ -68,33 +68,34 @@ Implement Capytorio Milestone 6 in lazy chunk `feature-capytorio-lua-vm` (<= 500
 4. Verification: Add `CapytorioLuaVmCompiler.test.ts` validating live `data.raw` compilation, zero missing recipes/items, and deterministic procedural `THREE.Box3` footprint conformance.
 ```
 
-### Milestone 7 (`P1` | `~2.3B--5.2B` tokens) -- Factorio 2.0 Blueprint Parity & Shattered Planet Tutorial / Optimizer Agent
+### Milestone 7 (`P1` | `~2.3B--5.2B` tokens) -- Shattered Planet Tutorial / Optimizer Agent (Factorio-Mod-Portable)
 
 ```text
-Implement Capytorio Milestone 7 across `FactorioBlueprintCodec.ts` and modular lazy stage tutorial chunks (`feature-capytorio-tutorial-*`, each <= 500 KB):
+Implement Capytorio Milestone 7 across modular lazy stage tutorial chunks (`feature-capytorio-tutorial-*`, each <= 500 KB), keeping all planners, stamps, DAG solvers, routers, and zone-spacing modules strictly pure (zero Three.js/DOM) and faithful to Factorio 2.1.26 entity/recipe/fluid/trigger semantics so every tutorial remains portable to an original Factorio mod:
 
-1. Full Factorio 2.0 Blueprint Import/Export Parity: support Blueprint Books, 16-dir & elevated rails, ramps/supports, Space Platform tiles/hubs, parameterized blueprints, 2.0 multi-condition decider/selector combinators, train schedules & interrupts, logistic request sections, modules, quality tags, and tile grids with lossless round-trip tests.
-2. Intelligent End-to-End Tutorial & Factory-Optimizer Agent:
-   - Compose modular stage planners on `CapytorioRecipeDagSolver.ts`, `CapytorioTutorialStampEngine.ts`, and `CapytorioTutorialRouters.ts` covering:
-     (a) Oil Processing, Blue/Purple/Yellow Science & Construction Bots;
+1. Intelligent End-to-End Tutorial & Factory-Optimizer Agent:
+   - Compose modular stage planners on `CapytorioRecipeDagSolver.ts`, `CapytorioTutorialStampEngine.ts`, `CapytorioTutorialZonePlanner.ts`, and `CapytorioTutorialRouters.ts` covering:
+     (a) Purple/Yellow Science & Construction Bots (building on shipped Stage 3 Oil/Blue Science + in-place Lab/Wing scaling);
      (b) Rail Outposts & Nuclear Power (480 MW 2x2 Reactor + Heat Pipe routing via `routeHeatPipePath`);
      (c) First Rocket Silo & Space Platform orbital science;
      (d) Vulcanus Foundry & Big Drill bootstrap, Fulgora Scrap Recycling & Lightning Accumulators, Gleba Spoilage-Safe Biochamber Loops, Aquilo Heat-Wrapped Freezing Defense & Fusion, and Promethium / Shattered Planet ship.
    - Surface live factory bottleneck diagnosis (`auditFactoryBottlenecks`) in the Director Bar so the agent can inspect any player factory, explain bottlenecks in plain English, and automatically apply targeted upgrades on request.
-3. Verification: Add `FactorioBlueprint20Parity.test.ts` and per-stage multi-seed soak tests (`100`--`1000` seeds).
+2. Verification: Per-stage multi-seed coexistence soak tests (`100`--`1000` seeds) via `scripts/soak-capytorio-tutorials.mjs`.
 ```
 
-### Milestone 8 (`P2` | `~0.8B--1.9B` tokens) -- Factorio `.zip` Save Bridge & Official-Server Co-op Bridge
+### Milestone 8 (`P2` | `~0.8B--1.9B` tokens) -- Original Factorio Mod (Autonomous Capybara Player), `.zip` Save Bridge & Official-Server Co-op Bridge
 
 ```text
 Implement Capytorio Milestone 8 using the version-proof Factorio Lua Companion Mod Bridge (avoiding undocumented C++ `level.dat0` binary reverse-engineering and bit-for-bit UDP lockstep CRC desync walls):
 
-1. Factorio `.zip` Save Import/Export Bridge (`CapytorioFactorioSaveBridge.ts` + companion `capytorio-bridge` Factorio Lua mod):
+1. Original Factorio Mod (`capytorio-autonomous-capybara`):
+   - Run Capytorio's modular, Factorio-2.1.26-faithful autonomous factory planners inside original Factorio as an autonomous Capybara player capable of designing, spacing (`>= 12` tiles), and building full expandable factories on any map, with an optional mod toggle enabling the non-lethal Meadow Sausage Dog biter replacement.
+2. Factorio `.zip` Save Import/Export Bridge (`CapytorioFactorioSaveBridge.ts` + companion `capytorio-bridge` Factorio Lua mod):
    - Export/import surfaces, entities, tiles, inventories, train schedules, circuit connections, unlocked techs, and map exchange settings via a clean JSON manifest bundled inside Factorio `.zip` saves (version-proof across every Wube patch).
-2. Live Official Factorio Server Co-op Client Bridge (`CapytorioMultiplayerBridge.ts` + Cloudflare/Node WebSocket <-> RCON/UDP relay + thin server-side Lua sync mod):
+3. Live Official Factorio Server Co-op Client Bridge (`CapytorioMultiplayerBridge.ts` + Cloudflare/Node WebSocket <-> RCON/UDP relay + thin server-side Lua sync mod):
    - Stream live entity/player/chat deltas from an official Factorio headless server to Capytorio 3D browser clients over WebSockets and translate Capytorio player actions (walk, build, mine, rotate, craft, blueprint paste) into authoritative server commands so desktop Factorio players and Capytorio 3D web players play together in the same world with zero desyncs.
    - Also support pure Capytorio <-> Capytorio multiplayer rooms via Cloudflare Durable Objects.
-3. Verification: Add `CapytorioSaveAndMultiplayerBridge.test.ts` testing round-trip save JSON translation and live delta-sync protocol framing.
+4. Verification: Add `CapytorioSaveAndMultiplayerBridge.test.ts` testing round-trip save JSON translation and live delta-sync protocol framing.
 ```
 
 > [!NOTE]

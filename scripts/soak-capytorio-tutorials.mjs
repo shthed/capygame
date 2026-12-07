@@ -31,6 +31,17 @@ import { resetActiveCapytorioMapGenToDefault } from '../src/capygame/engine/capy
 import { createCapytorioMapPreset } from '../src/capygame/engine/capytorio/FactorioMapExchangeCodec';
 import { CapytorioStarterTutorialRunner } from '../src/capygame/engine/capytorio/CapytorioStarterTutorialRunner';
 import { CapytorioCoalPowerTutorialRunner } from '../src/capygame/engine/capytorio/CapytorioCoalPowerTutorialRunner';
+import { CapytorioTutorialScienceRunner } from '../src/capygame/engine/capytorio/CapytorioTutorialScienceRunner';
+import {
+  BLUE_OIL_GATHERING_PREREQ_TECHS,
+  BLUE_SCIENCE_PREREQ_TECHS,
+  MILITARY_SCIENCE_PREREQ_TECHS,
+} from '../src/capygame/engine/capytorio/CapytorioTutorialSciencePlanner';
+import {
+  computeRectGap,
+  detectLiveFactoryZones,
+  rectsOverlap,
+} from '../src/capygame/engine/capytorio/CapytorioTutorialZonePlanner';
 
 function parseArgs(argv) {
   const opts = {
@@ -60,7 +71,9 @@ function parseArgs(argv) {
       if (Number.isFinite(n) && n >= 1) opts.chunkSize = n;
     } else if (arg.startsWith('--mode=')) {
       const m = arg.slice('--mode='.length).trim().toLowerCase();
-      if (m === 'both' || m === 'starter' || m === 'coal') opts.mode = m;
+      if (m === 'both' || m === 'starter' || m === 'coal' || m === 'science' || m === 'all') {
+        opts.mode = m;
+      }
     } else if (arg.startsWith('--preset=')) {
       const p = arg.slice('--preset='.length).trim();
       if (p) opts.preset = p;
@@ -385,6 +398,225 @@ function runCoalPowerSeed(seed, preset, freeBuild) {
   return { ok: true, seed, tutorial: 'coal', planMs, simMs, poles };
 }
 
+function runScienceSeed(seed, preset, freeBuild, includeCoalCoexistence) {
+  const engine = createSeededEngine(seed, preset, freeBuild);
+  const hero = {
+    x: capytorioGridToWorldX(0) - CAPYTORIO_WORLD_ORIGIN_X,
+    z: capytorioGridToWorldZ(4) - CAPYTORIO_WORLD_ORIGIN_Z,
+  };
+  const stepRunner = (runner, maxTicks, onTick) => {
+    const dt = 0.05;
+    for (let step = 0; step < maxTicks; step++) {
+      const st = runner.getStatus();
+      if (st === 'completed' || st === 'blocked' || st === 'paused') break;
+      const wt = runner.getWalkTarget();
+      if (wt) {
+        const dx = wt.localX - hero.x;
+        const dz = wt.localZ - hero.z;
+        const dist = Math.hypot(dx, dz);
+        const walkStep = Math.min(dist, 24 * runner.getSpeed() * dt);
+        if (dist > 1e-4) {
+          hero.x += (dx / dist) * walkStep;
+          hero.z += (dz / dist) * walkStep;
+        }
+      }
+      runner.tick(dt);
+      engine.step(dt * runner.getSpeed());
+      onTick?.();
+    }
+  };
+
+  // 1. Starter Factory
+  const starter = new CapytorioStarterTutorialRunner(engine, {
+    getHeroLocalPos(out) {
+      out.x = hero.x;
+      out.z = hero.z;
+    },
+  });
+  starter.setSpeed(4);
+  starter.start();
+  stepRunner(starter, 12000);
+  if (starter.getStatus() !== 'completed') {
+    return {
+      ok: false,
+      seed,
+      tutorial: includeCoalCoexistence ? 'all' : 'science',
+      planMs: 0,
+      simMs: 0,
+      poles: countPlacedPoles(engine),
+      reason: `Starter prerequisite failed: ${starter.getSnapshot().actionDetail}`,
+    };
+  }
+
+  // 2. Optional Coal Power Plant coexistence before Science
+  let coalRunway = null;
+  let coalBounds = null;
+  if (includeCoalCoexistence) {
+    const coal = new CapytorioCoalPowerTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    coal.setSpeed(4);
+    coal.start();
+    stepRunner(coal, 10000);
+    if (coal.getStatus() !== 'completed') {
+      return {
+        ok: false,
+        seed,
+        tutorial: 'all',
+        planMs: 0,
+        simMs: 0,
+        poles: countPlacedPoles(engine),
+        reason: `Coal Power coexistence prerequisite failed: ${coal.getSnapshot().actionDetail}`,
+      };
+    }
+    const zBefore = detectLiveFactoryZones(engine);
+    const cz = zBefore.zones.find((z) => z.kind === 'coal_power_plant');
+    if (cz) {
+      coalBounds = cz.bounds;
+      coalRunway = cz.expansionRunway;
+    }
+  }
+
+  // 3. Science & Labs (Red -> Green -> Military -> Oil Gathering -> Chemical Blue)
+  const sci = new CapytorioTutorialScienceRunner(
+    engine,
+    {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    },
+    {
+      createStarterRunner: (eng, h) => new CapytorioStarterTutorialRunner(eng, h),
+      createCoalPowerRunner: (eng, h) => new CapytorioCoalPowerTutorialRunner(eng, h),
+      maxStage: 'chemical',
+    }
+  );
+  sci.setSpeed(4);
+  const tPlan0 = performance.now();
+  const startSnap = sci.start();
+  const planMs = performance.now() - tPlan0;
+  if (startSnap.status === 'blocked') {
+    return {
+      ok: false,
+      seed,
+      tutorial: includeCoalCoexistence ? 'all' : 'science',
+      planMs,
+      simMs: 0,
+      poles: countPlacedPoles(engine),
+      reason: `Science start blocked: ${startSnap.blockedReason}`,
+    };
+  }
+
+  const tSim0 = performance.now();
+  const unlockedGates = new Set();
+  let oilTriggerMissing = false;
+  let sawBlueInLabs = false;
+  stepRunner(sci, 40000, () => {
+    const snap = sci.getSnapshot();
+    if ((snap.science?.blueInLabs ?? 0) > 0) {
+      sawBlueInLabs = true;
+    }
+    const gate = snap.science?.activeTechGateStage ?? 'none';
+    if (gate !== 'none' && !unlockedGates.has(gate)) {
+      unlockedGates.add(gate);
+      sci.queueSciencePrereqs();
+      if (gate === 'military') {
+        for (const t of MILITARY_SCIENCE_PREREQ_TECHS) engine.unlockedTechs.add(t);
+      } else if (gate === 'oil_gathering') {
+        for (const t of BLUE_OIL_GATHERING_PREREQ_TECHS) engine.unlockedTechs.add(t);
+      } else if (gate === 'chemical_science') {
+        // Stage 3A pumpjack MUST have unlocked oil_processing naturally before entering this gate!
+        if (!engine.unlockedTechs.has('oil_processing')) {
+          oilTriggerMissing = true;
+        }
+        for (const t of BLUE_SCIENCE_PREREQ_TECHS) engine.unlockedTechs.add(t);
+      }
+    }
+  });
+  const simMs = performance.now() - tSim0;
+  const poles = countPlacedPoles(engine);
+  const snap = sci.getSnapshot();
+  const tutorialTag = includeCoalCoexistence ? 'all' : 'science';
+
+  if (oilTriggerMissing) {
+    return {
+      ok: false,
+      seed,
+      tutorial: tutorialTag,
+      planMs,
+      simMs,
+      poles,
+      reason: 'Stage 3A pumpjack did not unlock oil_processing naturally before chemical_science tech gate',
+    };
+  }
+
+  if (snap.status !== 'completed') {
+    return {
+      ok: false,
+      seed,
+      tutorial: tutorialTag,
+      planMs,
+      simMs,
+      poles,
+      reason: `status=${snap.status} stage=${snap.science?.stage} phase="${snap.phaseTitle}" detail=${snap.actionDetail} blocked=${snap.blockedReason}`,
+    };
+  }
+
+  if (coalRunway) {
+    let invaded = 0;
+    for (let gx = coalRunway.gx; gx < coalRunway.gx + coalRunway.width; gx++) {
+      for (let gz = coalRunway.gz; gz < coalRunway.gz + coalRunway.height; gz++) {
+        if (engine.getMachineAt(gx, gz)) invaded++;
+      }
+    }
+    if (invaded > 0) {
+      return {
+        ok: false,
+        seed,
+        tutorial: tutorialTag,
+        planMs,
+        simMs,
+        poles,
+        reason: `Science invaded ${invaded} tile(s) of Coal Power expansion runway`,
+      };
+    }
+  }
+  if (coalBounds) {
+    const zAfter = detectLiveFactoryZones(engine);
+    const labZone = zAfter.zones.find((z) => z.kind === 'science_labs');
+    if (labZone && rectsOverlap(labZone.bounds, coalBounds)) {
+      return {
+        ok: false,
+        seed,
+        tutorial: tutorialTag,
+        planMs,
+        simMs,
+        poles,
+        reason: `Science Labs overlapped Coal Power bounds (gap=${computeRectGap(labZone.bounds, coalBounds)})`,
+      };
+    }
+  }
+
+  const tel = snap.science;
+  if (!tel || tel.poweredLabs < 4 || (!sawBlueInLabs && (tel.blueInLabs ?? 0) < 1)) {
+    return {
+      ok: false,
+      seed,
+      tutorial: tutorialTag,
+      planMs,
+      simMs,
+      poles,
+      reason: `Labs missing Chemical (Blue) Science: poweredLabs=${tel?.poweredLabs} red=${tel?.redInLabs} green=${tel?.greenInLabs} mil=${tel?.militaryInLabs} blue=${tel?.blueInLabs}`,
+    };
+  }
+
+  return { ok: true, seed, tutorial: tutorialTag, planMs, simMs, poles };
+}
+
 function summarizeTimings(values) {
   if (values.length === 0) return { avg: 0, p50: 0, p95: 0, max: 0 };
   const sorted = values.slice().sort((a, b) => a - b);
@@ -425,11 +657,17 @@ if (!isMainThread) {
           if (mode === 'both' || mode === 'coal') {
             results.push(runCoalPowerSeed(seed, preset, freeBuild));
           }
+          if (mode === 'science') {
+            results.push(runScienceSeed(seed, preset, freeBuild, false));
+          }
+          if (mode === 'all') {
+            results.push(runScienceSeed(seed, preset, freeBuild, true));
+          }
         } catch (err) {
           results.push({
             ok: false,
             seed,
-            tutorial: mode === 'coal' ? 'coal' : 'starter',
+            tutorial: mode === 'coal' ? 'coal' : mode === 'science' ? 'science' : mode === 'all' ? 'all' : 'starter',
             planMs: 0,
             simMs: 0,
             poles: emptyPoleHistogram(),
@@ -457,16 +695,22 @@ if (!isMainThread) {
   const starterSimMs = [];
   const coalPlanMs = [];
   const coalSimMs = [];
+  const sciencePlanMs = [];
+  const scienceSimMs = [];
 
   let starterPass = 0;
   let starterFail = 0;
   let coalPass = 0;
   let coalFail = 0;
+  let sciencePass = 0;
+  let scienceFail = 0;
 
   const starterPoles = emptyPoleHistogram();
   const coalPoles = emptyPoleHistogram();
+  const sciencePoles = emptyPoleHistogram();
   let starterMultiTierSeeds = 0;
   let coalMultiTierSeeds = 0;
+  let scienceMultiTierSeeds = 0;
 
   const failures = [];
   const workers = [];
@@ -531,7 +775,7 @@ if (!isMainThread) {
                 starterFail++;
                 failures.push(r);
               }
-            } else {
+            } else if (r.tutorial === 'coal') {
               coalPlanMs.push(r.planMs);
               coalSimMs.push(r.simMs);
               addPoleHistogram(coalPoles, r.poles);
@@ -541,19 +785,33 @@ if (!isMainThread) {
                 coalFail++;
                 failures.push(r);
               }
+            } else {
+              sciencePlanMs.push(r.planMs);
+              scienceSimMs.push(r.simMs);
+              addPoleHistogram(sciencePoles, r.poles);
+              if (usedHigherTier) scienceMultiTierSeeds++;
+              if (r.ok) sciencePass++;
+              else {
+                scienceFail++;
+                failures.push(r);
+              }
             }
           }
           completedSeeds += seenSeedsInBatch.size;
           const now = performance.now();
           if (
             completedSeeds === opts.seeds ||
-            completedSeeds - lastProgressLog >= Math.max(50, Math.floor(opts.seeds / 10))
+            completedSeeds - lastProgressLog >= Math.max(10, Math.floor(opts.seeds / 10))
           ) {
             lastProgressLog = completedSeeds;
             const elapsedSec = (now - startWall) / 1000;
             const rate = completedSeeds / Math.max(0.001, elapsedSec);
+            const extraSci =
+              opts.mode === 'science' || opts.mode === 'all'
+                ? ` · ${opts.mode}=${sciencePass}/${sciencePass + scienceFail}`
+                : '';
             console.log(
-              `  progress: ${completedSeeds}/${opts.seeds} seeds (${elapsedSec.toFixed(1)}s, ${rate.toFixed(2)} seeds/s) · starter=${starterPass}/${starterPass + starterFail} · coal=${coalPass}/${coalPass + coalFail}`
+              `  progress: ${completedSeeds}/${opts.seeds} seeds (${elapsedSec.toFixed(1)}s, ${rate.toFixed(2)} seeds/s) · starter=${starterPass}/${starterPass + starterFail} · coal=${coalPass}/${coalPass + coalFail}${extraSci}`
             );
           }
           dispatchOrFinish();
@@ -585,6 +843,7 @@ if (!isMainThread) {
   const combinedPoles = emptyPoleHistogram();
   addPoleHistogram(combinedPoles, starterPoles);
   addPoleHistogram(combinedPoles, coalPoles);
+  addPoleHistogram(combinedPoles, sciencePoles);
 
   const formatCi95 = (passed, total) =>
     total > 0 && passed === total
@@ -627,6 +886,23 @@ if (!isMainThread) {
       `Coal Poles    : small=${coalPoles.small_electric_pole} medium=${coalPoles.medium_electric_pole} big=${coalPoles.big_electric_pole} substation=${coalPoles.substation}`
     );
   }
+  if (opts.mode === 'science' || opts.mode === 'all') {
+    const sciTotal = sciencePass + scienceFail;
+    const label = opts.mode === 'all' ? 'Coexistence All' : 'Science & Labs ';
+    console.log(
+      `${label}: ${sciencePass}/${sciTotal} passed (multi-tier poles used on ${scienceMultiTierSeeds} seeds${formatCi95(sciencePass, sciTotal)})`
+    );
+    console.log(
+      formatTimingLine(
+        'Science Timing',
+        summarizeTimings(sciencePlanMs),
+        summarizeTimings(scienceSimMs)
+      )
+    );
+    console.log(
+      `Science Poles : small=${sciencePoles.small_electric_pole} medium=${sciencePoles.medium_electric_pole} big=${sciencePoles.big_electric_pole} substation=${sciencePoles.substation}`
+    );
+  }
   if (opts.mode === 'both') {
     console.log(
       `Combined Poles: small=${combinedPoles.small_electric_pole} medium=${combinedPoles.medium_electric_pole} big=${combinedPoles.big_electric_pole} substation=${combinedPoles.substation}`
@@ -639,7 +915,9 @@ if (!isMainThread) {
       const testFile =
         f.tutorial === 'starter'
           ? 'src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts'
-          : 'src/capygame/engine/capytorio/CapytorioCoalPowerTutorial.test.ts';
+          : f.tutorial === 'coal'
+            ? 'src/capygame/engine/capytorio/CapytorioCoalPowerTutorial.test.ts'
+            : 'src/capygame/engine/capytorio/CapytorioTutorialScience.test.ts';
       const fbFlag = opts.freeBuild ? ' --free-build' : '';
       console.error(
         `  - [${f.tutorial}] seed=${f.seed}: ${f.reason}\n` +

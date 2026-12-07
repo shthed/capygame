@@ -276,8 +276,10 @@ export interface StarterTutorialScienceTelemetry {
   totalLabs: number;
   awaitingMilitaryTech: boolean;
   activeTechGateStage?: 'none' | 'military' | 'oil_gathering' | 'chemical_science';
+  activeTechGateTitle?: string;
   autoQueuePrereqsActive: boolean;
   militaryPrereqs: StarterTutorialSciencePrereqItem[];
+  pendingPrereqs?: StarterTutorialSciencePrereqItem[];
 }
 
 export interface StarterTutorialSnapshot {

@@ -474,7 +474,7 @@ function detectScienceLabZones(
       flowDir = fullBounds.width >= fullBounds.height ? 1 : 2;
     }
 
-    const runwayDepth = 18;
+    const runwayDepth = 24;
     const dx = CAPYTORIO_DIR_DX[flowDir];
     const dz = CAPYTORIO_DIR_DZ[flowDir];
     let expansionRunway: WorldRect;

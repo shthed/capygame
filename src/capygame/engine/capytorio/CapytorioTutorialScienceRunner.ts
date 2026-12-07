@@ -1,6 +1,8 @@
 // Stateful Interactive Autopilot Runner for the Capytorio Science & Labs Tutorial
 // Expands an existing Starter Factory (or delegates to Starter Factory bootstrap if missing)
-// to automate Red (Automation), Green (Logistic), and Military science packs into a 4-Lab array.
+// to automate Red (Automation), Green (Logistic), Military, and Chemical (Blue) science packs
+// feeding an infinitely expandable 4-color Research Lab array, with lazy Coal Power headroom
+// auditing and in-place re-run Lab/Wing scaling.
 // Feeds Labs cleanly while respecting player research choice (never overwrites activeTechId).
 // Zero Three.js dependencies — 100% unit-testable via node:test.
 
@@ -16,16 +18,19 @@ import {
 import type { CapytorioFactoryEngine } from '../CapytorioFactoryEngine';
 import { isCapytorioWaterTerrain, sampleCapytorioTerrain } from './CapytorioTerrainGen';
 import {
+  isRectAvailable,
   tileKey,
   type GridCoord,
   type PlannedBeltDrag,
   type PlannedMachineBuild,
+  type PlannedPipeDrag,
   type StarterResourceType,
 } from './CapytorioTutorialSpatialCore';
 import {
   TutorialBeltOrangeCleaner,
   TutorialHeroNavigator,
   TutorialSmartBeltExecutor,
+  TutorialSmartPipeExecutor,
   TutorialUndoJournal,
   computeRawMaterialsForItem,
   computeTutorialActionCooldownDt,
@@ -48,43 +53,71 @@ import {
   type StarterTutorialWalkTarget,
 } from './CapytorioTutorialRunnerCore';
 import {
+  BLUE_OIL_GATHERING_PREREQ_TECHS,
+  BLUE_SCIENCE_PREREQ_TECHS,
   MILITARY_SCIENCE_PREREQ_TECHS,
+  evaluateSciencePowerHeadroom,
   inspectScienceFactoryReadiness,
   planMilitaryScienceWingForEngine,
   planRedGreenScienceForEngine,
   resolveScienceToolId,
+  type ScienceTechGateAction,
   type ScienceTutorialAction,
   type ScienceTutorialPlan,
   type ScienceVerifyLabsAction,
+  type ScienceVerifyOilTriggerAction,
 } from './CapytorioTutorialSciencePlanner';
+import {
+  planChemicalScienceWingForEngine,
+  planOilGatheringPumpjackForEngine,
+  planScienceInPlaceExpansionForEngine,
+} from './CapytorioTutorialScienceStage3Planner';
 import type { ResolvedStampPort } from './CapytorioTutorialStampEngine';
 
 const PLACE_REACH_TILES = 7.5;
 const MINE_REACH_TILES = 3.8;
 
-const MILITARY_PREREQ_LABELS: Readonly<Record<string, string>> = {
+const SCIENCE_PREREQ_LABELS: Readonly<Record<string, string>> = {
   stone_wall: 'Wall (3R)',
   military: 'Military (4R)',
   steel_processing: 'Steel (5R)',
   military_2: 'Military 2 (1R 1G)',
   military_science_pack: 'Mil Sci (30R 30G)',
+  automation_2: 'Auto 2 (R+G)',
+  engine: 'Engine (R+G)',
+  fluid_handling: 'Fluids (R+G)',
+  oil_gathering: 'Oil Gather (R+G)',
+  oil_processing: 'Oil Proc (Mine Oil)',
+  sulfur_processing: 'Sulfur (R+G)',
+  plastics: 'Plastics (R+G)',
+  advanced_circuit: 'Red Circ (R+G)',
+  chemical_science_pack: 'Blue Sci (R+G)',
 };
 
 const SALVAGE_ITEMS: readonly CapytorioItemId[] = [
   'lab',
   'assembling_machine_1',
+  'assembling_machine_2',
+  'oil_refinery',
+  'chemical_plant',
+  'pumpjack',
+  'offshore_pump',
+  'pipe',
+  'pipe_to_ground',
   'long_handed_inserter',
   'inserter',
   'transport_belt',
   'underground_belt',
   'electric_mining_drill',
   'stone_furnace',
+  'electric_furnace',
   'small_electric_pole',
   'medium_electric_pole',
   'big_electric_pole',
   'substation',
   'iron_plate',
   'copper_plate',
+  'steel_plate',
   'iron_gear_wheel',
   'electronic_circuit',
   'copper_cable',
@@ -101,10 +134,18 @@ function findRecipeProducingItem(itemId: CapytorioItemId): CapytorioRecipeId | n
 type RunnerStage =
   | 'idle'
   | 'bootstrap_starter'
+  | 'bootstrap_power'
   | 'red_green_labs'
   | 'await_military_tech'
   | 'military_wing'
+  | 'await_oil_gathering_tech'
+  | 'oil_gathering_pumpjack'
+  | 'await_blue_science_tech'
+  | 'blue_science_wing'
+  | 'expand_in_place'
   | 'complete';
+
+type PowerAuditNextTarget = 'red_green_labs' | 'blue_science_wing' | 'expand_in_place';
 
 export interface ScienceTutorialRunnerOptions {
   /** Optional synchronous Starter runner factory (used by tests & preloaded controllers without pulling Starter into the Science chunk). */
@@ -112,6 +153,13 @@ export interface ScienceTutorialRunnerOptions {
     engine: CapytorioFactoryEngine,
     host: StarterTutorialHost
   ) => CapytorioAutopilotRunner;
+  /** Optional synchronous Coal Power runner factory (used by tests when exercising the lazy power headroom audit). */
+  createCoalPowerRunner?: (
+    engine: CapytorioFactoryEngine,
+    host: StarterTutorialHost
+  ) => CapytorioAutopilotRunner;
+  /** Optional stage cap: `'chemical'` (default full Red+Green+Mil+Blue pipeline) or `'military'` (stop after Military). */
+  maxStage?: 'military' | 'chemical';
 }
 
 export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner {
@@ -121,16 +169,22 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   private readonly nav: TutorialHeroNavigator;
   private readonly undoJournal: TutorialUndoJournal;
   private readonly beltExecutor: TutorialSmartBeltExecutor;
+  private readonly pipeExecutor: TutorialSmartPipeExecutor;
 
   private status: StarterTutorialStatus = 'idle';
   private speed: StarterTutorialSpeed = 1;
   private stage: RunnerStage = 'idle';
   private adoptedStarter: boolean = false;
 
-  // Optional composed Starter Factory sub-runner when bootstrapping from an empty map (loaded lazily!)
+  // Optional composed Starter Factory / Coal Power sub-runners (loaded lazily on demand!)
   private starterBootstrapRunner: CapytorioAutopilotRunner | null = null;
   private starterBootstrapLoading: boolean = false;
   private starterPhaseOffset: number = 0;
+
+  private powerBootstrapRunner: CapytorioAutopilotRunner | null = null;
+  private powerBootstrapLoading: boolean = false;
+  private powerAuditNextTarget: PowerAuditNextTarget = 'red_green_labs';
+  private powerAuditAttempts: number = 0;
 
   // Active Science stage plan & cursor
   private plan: ScienceTutorialPlan | null = null;
@@ -138,10 +192,11 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   private actionIndex: number = 0;
   private labAnchors: GridCoord[] = [];
   private labMilitaryPort: ResolvedStampPort | null = null;
+  private labBluePort: ResolvedStampPort | null = null;
 
-  // Military tech gate state (strictly opt-in: never overrides activeTechId unless player clicks Queue Prereqs)
+  // Respectful tech gate state (strictly opt-in: never overrides activeTechId unless player clicks Queue Prereqs)
   private autoQueuePrereqsRequested: boolean = false;
-  private lastQueuedMilitaryPrereqId: CapytorioTechId | null = null;
+  private lastQueuedPrereqId: CapytorioTechId | null = null;
 
   private targetBeacon: StarterTutorialTargetBeacon | null = null;
 
@@ -150,9 +205,10 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   private actionCooldown: number = 0;
   private readHoldSec: number = 0;
   private activeRawBatchTarget: {
-    rawItem: 'iron_plate' | 'copper_plate' | 'stone' | 'wood';
+    rawItem: 'iron_plate' | 'copper_plate' | 'stone' | 'wood' | 'steel_plate' | 'stone_brick';
     targetCount: number;
   } | null = null;
+  private helperSteelFurnacesPlaced: number = 0;
 
   // Counters & UI captions
   private actionDetail: string = '';
@@ -166,6 +222,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   private observedRedDelivered: boolean = false;
   private observedGreenDelivered: boolean = false;
   private observedMilitaryDelivered: boolean = false;
+  private observedBlueDelivered: boolean = false;
   private lastVerifyUnlockedCount: number = 0;
   private lastVerifyTechProgress: number = 0;
 
@@ -179,6 +236,13 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     'Build Steel & Piercing Rounds Cell',
     'Build Grenade & Stone Wall Cell',
     'Automate Military Science & Link Labs',
+    'Unlock Oil Gathering Techs',
+    'Tap Crude Oil & Trigger Oil Processing',
+    'Unlock Chemical Science Techs',
+    'Build Oil Refinery, Sulfur & Plastic',
+    'Build Advanced (Red) Circuit Cell',
+    'Build Steel, Pipe & Engine Unit Cell',
+    'Automate Chemical (Blue) Science & Link Labs',
   ];
 
   private readonly beltOrangeCleaner: TutorialBeltOrangeCleaner;
@@ -197,6 +261,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.nav = new TutorialHeroNavigator(engine, host);
     this.undoJournal = new TutorialUndoJournal(engine);
     this.beltExecutor = new TutorialSmartBeltExecutor(engine, host, this.nav);
+    this.pipeExecutor = new TutorialSmartPipeExecutor(engine, host, this.nav);
     this.beltOrangeCleaner = new TutorialBeltOrangeCleaner(engine);
     this.beltExecutorCallbacks = {
       ensurePocketItem: (itemId) => this.stepEnsurePocketItem(itemId, 1),
@@ -231,10 +296,12 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.setStatus('running');
     this.blockedReason = null;
     this.autoQueuePrereqsRequested = false;
-    this.lastQueuedMilitaryPrereqId = null;
+    this.lastQueuedPrereqId = null;
     this.rawWaitElapsedSec = 0;
+    this.helperSteelFurnacesPlaced = 0;
     this.undoJournal.reset();
     this.beltExecutor.reset();
+    this.pipeExecutor.reset();
     this.beltOrangeCleaner.reset();
     this.machinesCrafted = 0;
     this.machinesFromUfo = 0;
@@ -243,14 +310,19 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.starterBootstrapRunner = null;
     this.starterBootstrapLoading = false;
     this.starterPhaseOffset = 0;
+    this.powerBootstrapRunner = null;
+    this.powerBootstrapLoading = false;
+    this.powerAuditAttempts = 0;
     this.plan = null;
     this.phaseIndex = 0;
     this.actionIndex = 0;
     this.labAnchors = [];
     this.labMilitaryPort = null;
+    this.labBluePort = null;
     this.observedRedDelivered = false;
     this.observedGreenDelivered = false;
     this.observedMilitaryDelivered = false;
+    this.observedBlueDelivered = false;
     const initUi = this.engine.getUiSnapshot();
     this.lastVerifyUnlockedCount = initUi.unlockedTechs.length;
     this.lastVerifyTechProgress = initUi.activeTechProgress;
@@ -335,34 +407,157 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     // Existing Starter Factory detected -> adopt directly!
     this.adoptedStarter = true;
 
-    // If Red + Green + 4 Labs are already built on a re-run, jump straight to Military Tech Gate / Military Wing!
+    const maxStage = this.options.maxStage ?? 'chemical';
+
+    // If Red + Green + 4 Labs are already built on a re-run, advance directly to the next incomplete stage
+    // or perform in-place Lab + Wing scaling once all 4 science colors are already online!
     if (
       readiness.existingLabCount >= 4 &&
       readiness.existingRedAssemblerCount >= 2 &&
       readiness.existingGreenAssemblerCount >= 2
     ) {
       if (readiness.existingMilitaryAssemblerCount >= 2) {
-        this.stage = 'complete';
-        this.setStatus('completed');
-        this.actionDetail =
-          'Science & Labs complex already online — Red, Green & Military packs are feeding your Labs!';
-        this.actionThought =
-          'All three Science wings and 4 Labs are already built. Pick any technology in the Tech Drawer (T) to research!';
-        const snap = this.emitSnapshot();
-        this.host.onCompleted?.(snap);
-        return snap;
+        if (maxStage === 'military') {
+          this.finishCompleted(
+            'Science & Labs complex already online — Red, Green & Military packs are feeding your Labs!',
+            'All three Science wings and 4 Labs are already built. Pick any technology in the Tech Drawer (T) to research!'
+          );
+          return this.getSnapshot();
+        }
+        if (readiness.existingBlueAssemblerCount >= 2) {
+          // All 4 Science colors + 4+ Labs already exist -> In-place Lab & bottlenecked wing scaling!
+          if (this.maybeRunPowerAuditBefore('expand_in_place', 2.0)) {
+            return this.emitSnapshot();
+          }
+          this.beginInPlaceExpansionStage();
+          return this.emitSnapshot();
+        }
+        if (readiness.blueScienceTechReady) {
+          if (this.maybeRunPowerAuditBefore('blue_science_wing', 2.2)) {
+            return this.emitSnapshot();
+          }
+          this.beginBlueScienceStage();
+          return this.emitSnapshot();
+        }
+        if (readiness.oilProcessingUnlocked) {
+          this.enterBlueScienceTechGate();
+          return this.emitSnapshot();
+        }
+        if (readiness.oilGatheringTechReady) {
+          this.beginOilGatheringStage();
+          return this.emitSnapshot();
+        }
+        this.enterOilGatheringTechGate();
+        return this.emitSnapshot();
       }
       if (readiness.militaryTechReady) {
         this.beginMilitaryStage();
         return this.emitSnapshot();
       }
-      // Red + Green + Labs exist, waiting on Military 2 unlock
+      // Red + Green + Labs exist, waiting on Military unlock
       this.enterMilitaryTechGateOnly();
       return this.emitSnapshot();
     }
 
+    if (this.maybeRunPowerAuditBefore('red_green_labs', 1.4)) {
+      return this.emitSnapshot();
+    }
     this.beginRedGreenStage();
     return this.emitSnapshot();
+  }
+
+  private createSubRunnerHost(prefix: string): StarterTutorialHost {
+    return {
+      getHeroLocalPos: (out) => this.host.getHeroLocalPos(out),
+      setSelectedTool: (toolId) => this.host.setSelectedTool?.(toolId),
+      onHandMineStrike: (gx, gz, res) => {
+        this.oreHandMined += 1;
+        this.host.onHandMineStrike?.(gx, gz, res);
+      },
+      onMachinePlaced: (gx, gz, mt) => {
+        this.machinesPlaced += 1;
+        this.host.onMachinePlaced?.(gx, gz, mt);
+      },
+      onPhaseAdvanced: (idx, title) => {
+        this.host.onPhaseAdvanced?.(idx, `${prefix}: ${title}`);
+      },
+      onSnapshotChanged: () => {
+        this.emitSnapshot();
+      },
+      onCompleted: () => {
+        // Handled inside tick() so we transition smoothly into the next Science stage
+      },
+    };
+  }
+
+  /**
+   * Checks live electric grid headroom before heavy Science stages; if satisfaction is low or
+   * available capacity is tight, lazily imports and runs `CapytorioCoalPowerTutorialRunner`
+   * (either building a new 3.6 MW station or doubling an existing station along its protected runway!).
+   */
+  private maybeRunPowerAuditBefore(
+    nextTarget: PowerAuditNextTarget,
+    projectedAddedMw: number
+  ): boolean {
+    if (this.powerAuditAttempts >= 2) return false;
+    const audit = evaluateSciencePowerHeadroom(this.engine, projectedAddedMw);
+    if (!audit.needsPowerExpansion) return false;
+
+    this.powerAuditAttempts++;
+    this.powerAuditNextTarget = nextTarget;
+    this.stage = 'bootstrap_power';
+    this.actionDetail = 'Auditing electric grid — expanding Coal Power before continuing Science...';
+    this.actionThought = audit.reason;
+
+    const loadSeq = this.bootstrapLoadSeq;
+    const subHost = this.createSubRunnerHost('Coal Power');
+    const startPowerRunner = (sub: CapytorioAutopilotRunner): void => {
+      sub.setSpeed(this.speed);
+      const subSnap = sub.start();
+      if (subSnap.status === 'blocked' || subSnap.status === 'completed') {
+        // If Coal Power is already healthy or cannot expand on this terrain, proceed cleanly to Science
+        this.powerBootstrapRunner = null;
+        this.resumeAfterPowerAudit();
+        this.emitSnapshot();
+        return;
+      }
+      this.powerBootstrapRunner = sub;
+      this.emitSnapshot();
+    };
+
+    if (this.options.createCoalPowerRunner) {
+      startPowerRunner(this.options.createCoalPowerRunner(this.engine, subHost));
+      return true;
+    }
+
+    this.powerBootstrapLoading = true;
+    void import('./CapytorioCoalPowerTutorialRunner')
+      .then((mod) => {
+        if (loadSeq !== this.bootstrapLoadSeq) return;
+        this.powerBootstrapLoading = false;
+        if (this.stage !== 'bootstrap_power' || this.status === 'idle') return;
+        startPowerRunner(new mod.CapytorioCoalPowerTutorialRunner(this.engine, subHost));
+      })
+      .catch(() => {
+        if (loadSeq !== this.bootstrapLoadSeq) return;
+        this.powerBootstrapLoading = false;
+        if (this.stage !== 'bootstrap_power') return;
+        this.resumeAfterPowerAudit();
+        this.emitSnapshot();
+      });
+    return true;
+  }
+
+  private resumeAfterPowerAudit(): void {
+    this.powerBootstrapRunner = null;
+    this.powerBootstrapLoading = false;
+    if (this.powerAuditNextTarget === 'red_green_labs') {
+      this.beginRedGreenStage();
+    } else if (this.powerAuditNextTarget === 'blue_science_wing') {
+      this.beginBlueScienceStage();
+    } else {
+      this.beginInPlaceExpansionStage();
+    }
   }
 
   private beginRedGreenStage(): void {
@@ -377,6 +572,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.plan = res.plan;
     this.labAnchors = res.plan.labAnchors;
     this.labMilitaryPort = res.plan.labMilitaryPort;
+    this.labBluePort = res.plan.labBluePort;
     this.phaseIndex = 0;
     this.actionIndex = 0;
     this.prepareCurrentAction(true);
@@ -397,6 +593,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       this.labAnchors = this.collectExistingLabAnchors();
     }
     this.stage = 'await_military_tech';
+    this.autoQueuePrereqsRequested = false;
+    this.lastQueuedPrereqId = null;
     this.undoJournal.reset();
     this.plan = {
       stage: 'red_green_labs',
@@ -405,14 +603,14 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
           id: 'science_military_gate',
           title: 'Unlock Military Science Techs',
           summary:
-            'Research Stone Wall, Military, Steel Processing, and Military 2 at your own pace before building the Military Science wing.',
+            'Research Stone Wall, Military, Steel Processing, Military 2, and Military Science Pack at your own pace before building the Military Science wing.',
           actions: [
             {
               kind: 'await_military_tech',
-              label: 'Awaiting Military 2 unlock to build Military Science wing',
+              label: 'Awaiting Military Science unlock to build Military Science wing',
               requiredTechs: MILITARY_SCIENCE_PREREQ_TECHS,
               thought:
-                'Red & Green Science are already feeding your Labs. Research the 4 Military prerequisites in Tech (T) or click Queue Prereqs to auto-step through them.',
+                'Red & Green Science are already feeding your Labs. Research the Military prerequisites in Tech (T) or click Queue Prereqs to auto-step through them.',
             },
           ],
         },
@@ -420,8 +618,9 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       labAnchors: this.labAnchors,
       labStampBounds: null,
       labMilitaryPort: this.labMilitaryPort,
+      labBluePort: this.labBluePort,
       powerNodes: [],
-      targetRatesPerMin: { red: 12, green: 10, military: 12 },
+      targetRatesPerMin: { red: 12, green: 10, military: 12, blue: 5 },
     };
     this.phaseIndex = 0;
     this.actionIndex = 0;
@@ -444,10 +643,15 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       return;
     }
     this.stage = 'military_wing';
+    this.autoQueuePrereqsRequested = false;
+    this.lastQueuedPrereqId = null;
     this.undoJournal.reset();
     this.plan = res.plan;
     if (res.plan.labAnchors.length > 0) {
       this.labAnchors = res.plan.labAnchors;
+    }
+    if (res.plan.labBluePort) {
+      this.labBluePort = res.plan.labBluePort;
     }
     this.phaseIndex = 0;
     this.actionIndex = 0;
@@ -458,76 +662,252 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     );
   }
 
+  private enterOilGatheringTechGate(): void {
+    if (this.labAnchors.length === 0) {
+      this.labAnchors = this.collectExistingLabAnchors();
+    }
+    this.stage = 'await_oil_gathering_tech';
+    this.autoQueuePrereqsRequested = false;
+    this.lastQueuedPrereqId = null;
+    this.undoJournal.reset();
+    this.plan = {
+      stage: 'oil_gathering_pumpjack',
+      phases: [
+        {
+          id: 'science_oil_gathering_gate',
+          title: 'Unlock Oil Gathering Techs',
+          summary:
+            'Research Automation 2, Engine, Fluid Handling, and Oil Gathering to unlock the Pumpjack for Crude Oil extraction.',
+          actions: [
+            {
+              kind: 'await_oil_gathering_tech',
+              gateStage: 'oil_gathering',
+              label: 'Awaiting Oil Gathering unlock to place Crude Oil Pumpjack',
+              requiredTechs: BLUE_OIL_GATHERING_PREREQ_TECHS,
+              thought:
+                'Oil Gathering unlocks Pumpjacks — pumping Crude Oil will automatically trigger Factorio 2.1 Oil Processing. Research at your own pace in Tech (T) or click Queue Prereqs.',
+            },
+          ],
+        },
+      ],
+      labAnchors: this.labAnchors,
+      labStampBounds: null,
+      labMilitaryPort: this.labMilitaryPort,
+      labBluePort: this.labBluePort,
+      powerNodes: [],
+      targetRatesPerMin: { red: 12, green: 10, military: 12, blue: 5 },
+    };
+    this.phaseIndex = 0;
+    this.actionIndex = 0;
+    this.prepareCurrentAction(true);
+  }
+
+  private beginOilGatheringStage(): void {
+    if (this.labAnchors.length === 0) {
+      this.labAnchors = this.collectExistingLabAnchors();
+    }
+    const res = planOilGatheringPumpjackForEngine(this.engine, this.labAnchors);
+    if (!res.ok || !res.plan) {
+      this.setStatus('blocked');
+      this.blockedReason =
+        res.blockedReason ?? 'Could not locate an accessible Crude Oil well on this map.';
+      return;
+    }
+    this.stage = 'oil_gathering_pumpjack';
+    this.autoQueuePrereqsRequested = false;
+    this.lastQueuedPrereqId = null;
+    this.undoJournal.reset();
+    this.plan = res.plan;
+    if (res.plan.labBluePort) this.labBluePort = res.plan.labBluePort;
+    this.phaseIndex = 0;
+    this.actionIndex = 0;
+    this.prepareCurrentAction(true);
+    this.host.onPhaseAdvanced?.(
+      this.computeGlobalPhaseIndex(),
+      res.plan.phases[0]?.title ?? 'Tap Crude Oil & Trigger Oil Processing'
+    );
+  }
+
+  private enterBlueScienceTechGate(): void {
+    if (this.labAnchors.length === 0) {
+      this.labAnchors = this.collectExistingLabAnchors();
+    }
+    this.stage = 'await_blue_science_tech';
+    this.autoQueuePrereqsRequested = false;
+    this.lastQueuedPrereqId = null;
+    this.undoJournal.reset();
+    this.plan = {
+      stage: 'blue_science_wing',
+      phases: [
+        {
+          id: 'science_blue_tech_gate',
+          title: 'Unlock Chemical Science Techs',
+          summary:
+            'Research Sulfur Processing, Plastics, Advanced Circuits, and Chemical Science Pack before automating Blue Science.',
+          actions: [
+            {
+              kind: 'await_blue_science_tech',
+              gateStage: 'chemical_science',
+              label: 'Awaiting Chemical Science unlock to build Oil Refinery & Blue Science wing',
+              requiredTechs: BLUE_SCIENCE_PREREQ_TECHS,
+              thought:
+                'Oil Processing is unlocked! Research Sulfur, Plastics, Advanced Circuits, and Chemical Science in Tech (T) or click Queue Prereqs.',
+            },
+          ],
+        },
+      ],
+      labAnchors: this.labAnchors,
+      labStampBounds: null,
+      labMilitaryPort: this.labMilitaryPort,
+      labBluePort: this.labBluePort,
+      powerNodes: [],
+      targetRatesPerMin: { red: 12, green: 10, military: 12, blue: 5 },
+    };
+    this.phaseIndex = 0;
+    this.actionIndex = 0;
+    this.prepareCurrentAction(true);
+  }
+
+  private beginBlueScienceStage(): void {
+    if (this.labAnchors.length === 0) {
+      this.labAnchors = this.collectExistingLabAnchors();
+    }
+    const res = planChemicalScienceWingForEngine(this.engine, this.labBluePort, this.labAnchors);
+    if (!res.ok || !res.plan) {
+      this.setStatus('blocked');
+      this.blockedReason =
+        res.blockedReason ?? 'Could not plan Oil Refinery & Chemical (Blue) Science wing on this map.';
+      return;
+    }
+    this.stage = 'blue_science_wing';
+    this.autoQueuePrereqsRequested = false;
+    this.lastQueuedPrereqId = null;
+    this.undoJournal.reset();
+    this.plan = res.plan;
+    if (res.plan.labAnchors.length > 0) this.labAnchors = res.plan.labAnchors;
+    if (res.plan.labBluePort) this.labBluePort = res.plan.labBluePort;
+    this.phaseIndex = 0;
+    this.actionIndex = 0;
+    this.prepareCurrentAction(true);
+    this.host.onPhaseAdvanced?.(
+      this.computeGlobalPhaseIndex(),
+      res.plan.phases[0]?.title ?? 'Build Oil Refinery, Sulfur & Plastic'
+    );
+  }
+
+  private beginInPlaceExpansionStage(): void {
+    const res = planScienceInPlaceExpansionForEngine(this.engine);
+    if (!res.ok || !res.plan) {
+      this.finishCompleted(
+        'Science & Labs complex already online — all 4 science packs are feeding your Labs!',
+        res.blockedReason ??
+          'All four Science wings and Labs are already online. Clear extra space past the Lab tail to expand further.'
+      );
+      return;
+    }
+    this.stage = 'expand_in_place';
+    this.autoQueuePrereqsRequested = false;
+    this.lastQueuedPrereqId = null;
+    this.undoJournal.reset();
+    this.plan = res.plan;
+    if (res.plan.labAnchors.length > 0) this.labAnchors = res.plan.labAnchors;
+    this.phaseIndex = 0;
+    this.actionIndex = 0;
+    this.prepareCurrentAction(true);
+    this.host.onPhaseAdvanced?.(
+      this.computeGlobalPhaseIndex(),
+      res.plan.phases[0]?.title ?? 'Expand Research Labs'
+    );
+  }
+
+  private finishCompleted(detail: string, thought: string): void {
+    this.stage = 'complete';
+    this.setStatus('completed');
+    this.clearWalk();
+    this.targetBeacon = null;
+    this.actionDetail = detail;
+    this.actionThought = thought;
+    const snap = this.emitSnapshot();
+    this.host.onCompleted?.(snap);
+  }
+
+  private getActiveTechGatePrereqs(): readonly CapytorioTechId[] {
+    if (this.stage === 'await_oil_gathering_tech') return BLUE_OIL_GATHERING_PREREQ_TECHS;
+    if (this.stage === 'await_blue_science_tech') return BLUE_SCIENCE_PREREQ_TECHS;
+    return MILITARY_SCIENCE_PREREQ_TECHS;
+  }
+
   /**
    * Optional user-triggered convenience action from the Director Bar:
-   * queues the next unresearched Military prerequisite (`stone_wall -> military -> steel_processing -> military_2`)
-   * and advances automatically as each prerequisite finishes, while yielding immediately if the player
-   * manually switches to another technology mid-research.
+   * queues the next unresearched prerequisite for the active Science gate (Military, Oil Gathering,
+   * or Chemical Science) and advances automatically as each prerequisite finishes, while yielding
+   * immediately if the player manually switches to another technology mid-research.
    */
-  public queueMilitaryPrereqs(): boolean {
+  public queueSciencePrereqs(): boolean {
     this.autoQueuePrereqsRequested = true;
-    const queued = this.tryQueueNextMilitaryPrereqIfIdle(true);
+    const queued = this.tryQueueNextPrereqIfIdle(true);
     this.emitSnapshot();
     return queued;
   }
 
-  public queueSciencePrereqs(): boolean {
-    return this.queueMilitaryPrereqs();
+  public queueMilitaryPrereqs(): boolean {
+    return this.queueSciencePrereqs();
   }
 
-  private tryQueueNextMilitaryPrereqIfIdle(explicitUserTrigger: boolean = false): boolean {
+  private tryQueueNextPrereqIfIdle(explicitUserTrigger: boolean = false): boolean {
     if (!this.autoQueuePrereqsRequested) return false;
+    const prereqs = this.getActiveTechGatePrereqs();
     const uiSnap = this.engine.getUiSnapshot();
     const unlockedSet = new Set(uiSnap.unlockedTechs);
     if (
       uiSnap.activeTechId !== null &&
-      MILITARY_SCIENCE_PREREQ_TECHS.includes(uiSnap.activeTechId) &&
+      prereqs.includes(uiSnap.activeTechId) &&
       !unlockedSet.has(uiSnap.activeTechId)
     ) {
-      // A Military prerequisite is already actively researching; adopt it and let it finish.
-      this.lastQueuedMilitaryPrereqId = uiSnap.activeTechId;
+      // A gate prerequisite is already actively researching; adopt it and let it finish.
+      this.lastQueuedPrereqId = uiSnap.activeTechId;
       return false;
     }
     if (!explicitUserTrigger) {
-      if (
-        this.lastQueuedMilitaryPrereqId &&
-        !unlockedSet.has(this.lastQueuedMilitaryPrereqId)
-      ) {
+      if (this.lastQueuedPrereqId && !unlockedSet.has(this.lastQueuedPrereqId)) {
         if (uiSnap.activeTechId !== null && !unlockedSet.has(uiSnap.activeTechId)) {
           // Player manually switched away to a different technology mid-research; respect their choice!
           this.autoQueuePrereqsRequested = false;
-          this.lastQueuedMilitaryPrereqId = null;
+          this.lastQueuedPrereqId = null;
           return false;
         }
       } else if (
         uiSnap.activeTechId !== null &&
         !unlockedSet.has(uiSnap.activeTechId) &&
-        (!this.lastQueuedMilitaryPrereqId || uiSnap.activeTechProgress > 1e-4)
+        (!this.lastQueuedPrereqId || uiSnap.activeTechProgress > 1e-4)
       ) {
-        // Either we never queued a prereq, or our last prereq already finished and the player
-        // has active non-Military research underway — disarm rather than overriding it.
+        // Player has active non-gate research underway — disarm rather than overriding it.
         this.autoQueuePrereqsRequested = false;
-        this.lastQueuedMilitaryPrereqId = null;
+        this.lastQueuedPrereqId = null;
         return false;
       }
     }
-    for (let i = 0; i < MILITARY_SCIENCE_PREREQ_TECHS.length; i++) {
-      const tid = MILITARY_SCIENCE_PREREQ_TECHS[i];
+    for (let i = 0; i < prereqs.length; i++) {
+      const tid = prereqs[i];
       if (!unlockedSet.has(tid) && this.engine.isTechAvailable(tid)) {
         if (this.engine.selectActiveTech(tid)) {
-          this.lastQueuedMilitaryPrereqId = tid;
+          this.lastQueuedPrereqId = tid;
           return true;
         }
       }
     }
-    this.lastQueuedMilitaryPrereqId = null;
+    this.lastQueuedPrereqId = null;
     return false;
   }
 
+  private getActiveSubRunner(): CapytorioAutopilotRunner | null {
+    if (this.stage === 'bootstrap_starter') return this.starterBootstrapRunner;
+    if (this.stage === 'bootstrap_power') return this.powerBootstrapRunner;
+    return null;
+  }
+
   public pause(): void {
-    if (this.starterBootstrapRunner) {
-      this.starterBootstrapRunner.pause();
-    }
+    this.getActiveSubRunner()?.pause();
     if (this.status === 'running' || this.status === 'paused_by_distance') {
       this.setStatus('paused');
       this.clearWalk();
@@ -536,9 +916,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   }
 
   public pauseByManualInput(): void {
-    if (this.starterBootstrapRunner) {
-      this.starterBootstrapRunner.pauseByManualInput();
-    }
+    this.getActiveSubRunner()?.pauseByManualInput();
     if (this.status === 'running' || this.status === 'paused_by_distance') {
       this.setStatus('paused_by_input');
       this.clearWalk();
@@ -547,9 +925,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   }
 
   public pauseByDistance(): void {
-    if (this.starterBootstrapRunner) {
-      this.starterBootstrapRunner.pauseByDistance();
-    }
+    this.getActiveSubRunner()?.pauseByDistance();
     if (this.status === 'running') {
       this.setStatus('paused_by_distance');
       this.clearWalk();
@@ -558,9 +934,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   }
 
   public resume(): void {
-    if (this.starterBootstrapRunner) {
-      this.starterBootstrapRunner.resume();
-    }
+    this.getActiveSubRunner()?.resume();
     if (
       this.status === 'paused' ||
       this.status === 'paused_by_input' ||
@@ -575,6 +949,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     if (!isValidStarterTutorialSpeed(speed)) return;
     this.speed = speed;
     this.starterBootstrapRunner?.setSpeed(speed);
+    this.powerBootstrapRunner?.setSpeed(speed);
     this.emitSnapshot();
   }
 
@@ -583,13 +958,17 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.starterBootstrapRunner?.stop();
     this.starterBootstrapRunner = null;
     this.starterBootstrapLoading = false;
+    this.powerBootstrapRunner?.stop();
+    this.powerBootstrapRunner = null;
+    this.powerBootstrapLoading = false;
     this.engine.commitHistoryBatch();
     this.beltExecutor.reset();
+    this.pipeExecutor.reset();
     this.beltOrangeCleaner.reset();
     this.setStatus('idle');
     this.stage = 'idle';
     this.autoQueuePrereqsRequested = false;
-    this.lastQueuedMilitaryPrereqId = null;
+    this.lastQueuedPrereqId = null;
     this.rawWaitElapsedSec = 0;
     this.clearWalk();
     this.targetBeacon = null;
@@ -609,34 +988,33 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   }
 
   public getTargetBeacon(): StarterTutorialTargetBeacon | null {
-    if (this.starterBootstrapRunner && this.stage === 'bootstrap_starter') {
-      return this.starterBootstrapRunner.getTargetBeacon();
-    }
+    const sub = this.getActiveSubRunner();
+    if (sub) return sub.getTargetBeacon();
     return this.targetBeacon;
   }
 
   public canUndoStep(): boolean {
-    if (this.starterBootstrapRunner && this.stage === 'bootstrap_starter') {
-      return this.starterBootstrapRunner.canUndoStep();
-    }
+    const sub = this.getActiveSubRunner();
+    if (sub) return sub.canUndoStep();
     return this.undoJournal.canUndoStep();
   }
 
   public getNextUndoStepLabel(): string | null {
-    if (this.starterBootstrapRunner && this.stage === 'bootstrap_starter') {
-      return this.starterBootstrapRunner.getNextUndoStepLabel();
-    }
+    const sub = this.getActiveSubRunner();
+    if (sub) return sub.getNextUndoStepLabel();
     return this.undoJournal.getNextUndoStepLabel(this.currentAction()?.label);
   }
 
   public undoLastStep(): { ok: boolean; label: string; changedCount: number } {
-    if (this.starterBootstrapRunner && this.stage === 'bootstrap_starter') {
-      const r = this.starterBootstrapRunner.undoLastStep();
+    const sub = this.getActiveSubRunner();
+    if (sub) {
+      const r = sub.undoLastStep();
       this.emitSnapshot();
       return r;
     }
     this.engine.commitHistoryBatch();
     this.beltExecutor.reset();
+    this.pipeExecutor.reset();
     const res = this.undoJournal.undoLastStep(
       this.phaseIndex,
       this.actionIndex,
@@ -653,9 +1031,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
   public getWalkTarget(): StarterTutorialWalkTarget | null {
     if (this.status !== 'running') return null;
-    if (this.starterBootstrapRunner && this.stage === 'bootstrap_starter') {
-      return this.starterBootstrapRunner.getWalkTarget();
-    }
+    const sub = this.getActiveSubRunner();
+    if (sub) return sub.getWalkTarget();
     return this.nav.getWalkTarget(true);
   }
 
@@ -689,6 +1066,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
   private prepareCurrentAction(enteredNewPhase: boolean = false): void {
     this.beltExecutor.reset();
+    this.pipeExecutor.reset();
     this.verifyElapsed = 0;
     this.clearWalk();
     this.undoJournal.beginActionBatch();
@@ -704,6 +1082,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
     const isComplexStep =
       act.kind === 'drag_belt_line' ||
+      act.kind === 'drag_pipe_line' ||
       (act.kind === 'place_machine' &&
         (isComplexTutorialMachineType(act.machineType) ||
           (act.toolId !== undefined && isComplexTutorialMachineType(act.toolId))));
@@ -716,7 +1095,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       }
     }
 
-    if (act.kind === 'drag_belt_line') {
+    if (act.kind === 'drag_belt_line' || act.kind === 'drag_pipe_line') {
       this.engine.beginHistoryBatch(`Tutorial: ${act.label}`);
       if (act.path.length > 0) {
         this.targetBeacon = { gx: act.path[0].gx, gz: act.path[0].gz, kind: 'build' };
@@ -725,11 +1104,21 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       this.targetBeacon = { gx: act.gx, gz: act.gz, kind: 'build' };
     } else if (act.kind === 'adopt_existing') {
       this.targetBeacon = { gx: act.targetTile.gx, gz: act.targetTile.gz, kind: 'view' };
+    } else if (act.kind === 'verify_oil_trigger') {
+      this.targetBeacon = { gx: act.pumpjackTile.gx, gz: act.pumpjackTile.gz, kind: 'view' };
     } else if (act.kind === 'verify_science_labs') {
       const lab = act.labAnchors[0];
       if (lab) this.targetBeacon = { gx: lab.gx, gz: lab.gz, kind: 'view' };
     } else if (act.kind === 'await_military_tech') {
       this.stage = 'await_military_tech';
+      const lab = this.labAnchors[0];
+      this.targetBeacon = lab ? { gx: lab.gx, gz: lab.gz, kind: 'view' } : null;
+    } else if (act.kind === 'await_oil_gathering_tech') {
+      this.stage = 'await_oil_gathering_tech';
+      const lab = this.labAnchors[0];
+      this.targetBeacon = lab ? { gx: lab.gx, gz: lab.gz, kind: 'view' } : null;
+    } else if (act.kind === 'await_blue_science_tech') {
+      this.stage = 'await_blue_science_tech';
       const lab = this.labAnchors[0];
       this.targetBeacon = lab ? { gx: lab.gx, gz: lab.gz, kind: 'view' } : null;
     }
@@ -739,11 +1128,14 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     if (!this.plan) return;
     this.engine.commitHistoryBatch();
     this.beltExecutor.reset();
+    this.pipeExecutor.reset();
 
     const finished = this.currentAction();
     if (
       finished &&
-      (finished.kind === 'place_machine' || finished.kind === 'drag_belt_line')
+      (finished.kind === 'place_machine' ||
+        finished.kind === 'drag_belt_line' ||
+        finished.kind === 'drag_pipe_line')
     ) {
       this.undoJournal.commitCompletedStep(this.phaseIndex, this.actionIndex, finished.label);
     } else {
@@ -783,17 +1175,70 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       return;
     }
 
-    // Military wing completed!
-    this.stage = 'complete';
-    this.setStatus('completed');
-    this.clearWalk();
-    this.targetBeacon = null;
-    this.actionDetail =
-      'Science & Labs Online — Red, Green & Military packs are feeding your 4 Labs!';
-    this.actionThought =
-      'All three science packs are now flowing into powered Labs on separate belts. Open Tech (T) anytime to choose what your factory researches next!';
-    const snap = this.emitSnapshot();
-    this.host.onCompleted?.(snap);
+    if (this.stage === 'military_wing') {
+      if ((this.options.maxStage ?? 'chemical') === 'military') {
+        this.finishCompleted(
+          'Science & Labs Online — Red, Green & Military packs are feeding your 4 Labs!',
+          'All three science packs are now flowing into powered Labs on separate belts. Open Tech (T) anytime to choose what your factory researches next!'
+        );
+        return;
+      }
+      const readiness = inspectScienceFactoryReadiness(this.engine);
+      if (readiness.blueScienceTechReady) {
+        if (!this.maybeRunPowerAuditBefore('blue_science_wing', 2.2)) {
+          this.beginBlueScienceStage();
+        }
+      } else if (readiness.oilProcessingUnlocked) {
+        this.enterBlueScienceTechGate();
+      } else if (readiness.oilGatheringTechReady) {
+        this.beginOilGatheringStage();
+      } else {
+        this.enterOilGatheringTechGate();
+      }
+      this.emitSnapshot();
+      return;
+    }
+
+    if (this.stage === 'await_oil_gathering_tech') {
+      this.beginOilGatheringStage();
+      this.emitSnapshot();
+      return;
+    }
+
+    if (this.stage === 'oil_gathering_pumpjack') {
+      const readiness = inspectScienceFactoryReadiness(this.engine);
+      if (readiness.blueScienceTechReady) {
+        if (!this.maybeRunPowerAuditBefore('blue_science_wing', 2.2)) {
+          this.beginBlueScienceStage();
+        }
+      } else {
+        this.enterBlueScienceTechGate();
+      }
+      this.emitSnapshot();
+      return;
+    }
+
+    if (this.stage === 'await_blue_science_tech') {
+      if (!this.maybeRunPowerAuditBefore('blue_science_wing', 2.2)) {
+        this.beginBlueScienceStage();
+      }
+      this.emitSnapshot();
+      return;
+    }
+
+    if (this.stage === 'expand_in_place') {
+      this.finishCompleted(
+        `Science & Labs Expanded In-Place — ${this.labAnchors.length} Labs & scaled wings online!`,
+        'Your protected expansion runways allowed Labs and bottlenecked wings to grow cleanly without laying any redundant trunk belts!'
+      );
+      return;
+    }
+
+    // Chemical (Blue) Science wing completed!
+    this.finishCompleted(
+      'Science & Labs Online — Red, Green, Military & Chemical (Blue) packs are feeding your Labs!',
+      'All four science packs are flowing into powered Labs on separate belts. Re-run Science anytime to expand Labs and bottlenecked wings in-place!'
+    );
   }
 
   // ============================================================================
@@ -839,9 +1284,13 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       targetItem,
       'iron_plate',
       'copper_plate',
+      'steel_plate',
+      'stone_brick',
       'iron_gear_wheel',
       'electronic_circuit',
       'copper_cable',
+      'pipe',
+      'pipe_to_ground',
       'transport_belt',
       'inserter',
       'stone',
@@ -857,12 +1306,18 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     ):
       | { ok: true; crafted: CapytorioItemId }
       | { ok: false; uncraftableItem: CapytorioItemId }
-      | { ok: false; missingRaw: 'iron_plate' | 'copper_plate' | 'stone' | 'wood'; shortfall: number } => {
+      | {
+          ok: false;
+          missingRaw: 'iron_plate' | 'copper_plate' | 'stone' | 'wood' | 'steel_plate' | 'stone_brick';
+          shortfall: number;
+        } => {
       if (
         id === 'iron_plate' ||
         id === 'copper_plate' ||
         id === 'stone' ||
-        id === 'wood'
+        id === 'wood' ||
+        id === 'steel_plate' ||
+        id === 'stone_brick'
       ) {
         return {
           ok: false,
@@ -888,7 +1343,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         }
       }
       const batches =
-        id === 'transport_belt'
+        id === 'transport_belt' || id === 'pipe' || id === 'pipe_to_ground'
           ? Math.max(1, Math.min(12, Math.ceil(qty / Math.max(1, rec.resultCount))))
           : 1;
       if (this.engine.pocketCraftRecipe(recId, batches)) {
@@ -924,7 +1379,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       return false;
     }
 
-    // 3. Acquire missing raw material (from existing furnaces/chests, tree chop, or hand-mine)
+    // 3. Acquire missing raw/smelted material (from existing furnaces/chests, helper steel smelting, tree chop, or hand-mine)
     this.stepAcquireRaw(res.missingRaw, res.shortfall);
     return this.engine.getPocketItemCount(targetItem) >= needCount;
   }
@@ -980,8 +1435,53 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     return null;
   }
 
+  private tryPlaceHelperSteelFurnace(): boolean {
+    if (this.helperSteelFurnacesPlaced >= 2) return false;
+    this.salvageFromUfoAndChests(['electric_furnace', 'stone_furnace']);
+    const useElectric = this.engine.getPocketItemCount('electric_furnace') >= 1;
+    const toolId: CapytorioItemId = useElectric ? 'electric_furnace' : 'stone_furnace';
+    if (this.engine.getPocketItemCount(toolId) < 1) return false;
+    const size = useElectric ? 3 : 2;
+    const emptyRes = new Set<string>();
+    const originGx = CAPYTORIO_LANDING_PAD_GX;
+    const originGz = CAPYTORIO_LANDING_PAD_GZ;
+
+    for (let r = 4; r <= 24; r++) {
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+          const gx = originGx + dx;
+          const gz = originGz + dz;
+          if (!isRectAvailable(this.engine, emptyRes, gx, gz, size, size)) continue;
+          // Prefer tiles inside the Landing Pad's 17x17 power zone when placing an electric furnace
+          if (useElectric && (Math.abs(dx) > 7 || Math.abs(dz) > 7)) continue;
+          if (!this.ensureWalkNear(gx, gz, PLACE_REACH_TILES)) return true;
+          const placed = placePlannedMachineOnEngine(
+            this.engine,
+            {
+              kind: 'place_machine',
+              label: 'Helper Steel Smelting Furnace',
+              machineType: 'furnace',
+              toolId,
+              gx,
+              gz,
+              dir: 0,
+            },
+            this.host
+          );
+          if (placed.ok) {
+            this.helperSteelFurnacesPlaced++;
+            this.machinesPlaced++;
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   private stepAcquireRaw(
-    rawItem: 'iron_plate' | 'copper_plate' | 'stone' | 'wood',
+    rawItem: 'iron_plate' | 'copper_plate' | 'stone' | 'wood' | 'steel_plate' | 'stone_brick',
     shortfall: number
   ): boolean {
     const pocketHave = this.engine.getPocketItemCount(rawItem);
@@ -991,6 +1491,92 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     );
     if (!this.activeRawBatchTarget || this.activeRawBatchTarget.rawItem !== rawItem) {
       this.activeRawBatchTarget = { rawItem, targetCount };
+    }
+
+    if (rawItem === 'stone_brick') {
+      // Pull directly from live Starter stone brick chests, furnaces, or belts
+      for (const m of this.engine.machines.values()) {
+        if (m.type === 'furnace' && (m.outputBuffer.stone_brick ?? 0) > 0) {
+          this.engine.takeMachineOutputsToPocket(m.gx, m.gz);
+          this.rawWaitElapsedSec = 0;
+          if (this.engine.getPocketItemCount('stone_brick') >= shortfall) {
+            this.activeRawBatchTarget = null;
+            return true;
+          }
+        }
+      }
+      for (const m of this.engine.machines.values()) {
+        if (isCapytorioStorageChest(m) && (m.outputBuffer.stone_brick ?? 0) > 1) {
+          const take = Math.min((m.outputBuffer.stone_brick ?? 0) - 1, Math.max(1, shortfall));
+          m.outputBuffer.stone_brick = (m.outputBuffer.stone_brick ?? 0) - take;
+          this.engine.addPocketItem('stone_brick', take);
+          this.rawWaitElapsedSec = 0;
+          if (this.engine.getPocketItemCount('stone_brick') >= shortfall) {
+            this.activeRawBatchTarget = null;
+            return true;
+          }
+        }
+      }
+      this.rawWaitElapsedSec += 1 / 60;
+      if (this.rawWaitElapsedSec >= 35) {
+        this.setStatus('blocked');
+        this.blockedReason =
+          'No Stone Bricks available from Starter smelters. Check Stone furnace power/ore or enable Free Build Mode to resume.';
+        this.emitSnapshot();
+        return false;
+      }
+      this.actionDetail = 'Waiting for Starter smelters to output Stone Bricks...';
+      return false;
+    }
+
+    if (rawItem === 'steel_plate') {
+      // 1. Collect any ready steel_plate from furnaces or chests
+      for (const m of this.engine.machines.values()) {
+        if (m.type === 'furnace' && (m.outputBuffer.steel_plate ?? 0) > 0) {
+          this.engine.takeMachineOutputsToPocket(m.gx, m.gz);
+          this.rawWaitElapsedSec = 0;
+          if (this.engine.getPocketItemCount('steel_plate') >= shortfall) {
+            this.activeRawBatchTarget = null;
+            return true;
+          }
+        }
+      }
+      // 2. Find furnaces already smelting iron_plate -> steel_plate (or idle electric furnaces) and keep them loaded!
+      let activeSteelFurnaces = 0;
+      for (const m of this.engine.machines.values()) {
+        if (m.type !== 'furnace') continue;
+        const hasIronIn = (m.inputBuffer.iron_plate ?? 0) > 0;
+        const hasSteelOut = (m.outputBuffer.steel_plate ?? 0) > 0;
+        const isIdleElectric =
+          m.variantItemId === 'electric_furnace' &&
+          Object.keys(m.inputBuffer).length === 0 &&
+          Object.keys(m.outputBuffer).length === 0 &&
+          (m.powerSatisfaction01 ?? 0) > 0.5;
+        if (!hasIronIn && !hasSteelOut && !isIdleElectric) continue;
+        activeSteelFurnaces++;
+        if ((m.inputBuffer.iron_plate ?? 0) < 25) {
+          if (this.engine.getPocketItemCount('iron_plate') < 10) {
+            this.stepAcquireRaw('iron_plate', 25);
+          }
+          if (this.engine.getPocketItemCount('iron_plate') >= 5) {
+            this.engine.insertPocketInputsForMachine(m.gx, m.gz, 5, 'iron_plate');
+          }
+        }
+      }
+      // 3. If fewer than 2 dedicated steel furnaces are running, place up to 2 spare UFO electric furnaces near the Landing Pad!
+      if (activeSteelFurnaces < 2 && this.helperSteelFurnacesPlaced < 2) {
+        this.tryPlaceHelperSteelFurnace();
+      }
+      this.rawWaitElapsedSec += 1 / 60;
+      if (this.rawWaitElapsedSec >= 90) {
+        this.setStatus('blocked');
+        this.blockedReason =
+          'Steel smelting is taking too long — supply Steel Plates to your pocket or enable Free Build Mode to resume.';
+        this.emitSnapshot();
+        return false;
+      }
+      this.actionDetail = `Smelting Steel Plates for Oil & Chemical equipment (${pocketHave}/${pocketHave + shortfall})...`;
+      return false;
     }
 
     if (rawItem === 'iron_plate' || rawItem === 'copper_plate') {
@@ -1143,11 +1729,43 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     }
   }
 
+  private tickDragPipeLine(act: PlannedPipeDrag): void {
+    if (this.actionCooldown > 0) return;
+    const res = this.pipeExecutor.step(
+      act,
+      this.speed,
+      PLACE_REACH_TILES,
+      this.beltExecutorCallbacks
+    );
+    if (res.cooldownSec > 0) {
+      this.actionCooldown = res.cooldownSec;
+    }
+    if (res.done) {
+      this.advanceAction();
+    }
+  }
+
+  private tickVerifyOilTrigger(act: ScienceVerifyOilTriggerAction, effDt: number): void {
+    this.verifyElapsed += effDt;
+    const readiness = inspectScienceFactoryReadiness(this.engine);
+    if (readiness.oilProcessingUnlocked) {
+      this.actionDetail = 'Crude Oil extracted — Oil Processing technology unlocked automatically!';
+      this.advanceAction();
+      return;
+    }
+    this.ensureWalkNear(act.pumpjackTile.gx, act.pumpjackTile.gz, 12);
+    if (this.verifyElapsed >= 90) {
+      this.advanceAction();
+      return;
+    }
+    this.actionDetail = 'Pumping Crude Oil to trigger Oil Processing technology...';
+  }
+
   private tickVerifyScienceLabs(act: ScienceVerifyLabsAction, effDt: number): void {
     this.verifyElapsed += effDt;
     const tel = this.computeScienceTelemetry();
 
-    // Active research consumes Red (and Green/Military) packs immediately upon arrival in powered Labs:
+    // Active research consumes Science packs immediately upon arrival in powered Labs:
     // detect both buffered packs AND active research consumption so Labs never look "empty" while working!
     const uiSnap = this.engine.getUiSnapshot();
     const researchAdvanced =
@@ -1160,27 +1778,33 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     if (tel.redInLabs > 0 || researchAdvanced) this.observedRedDelivered = true;
     if (tel.greenInLabs > 0) this.observedGreenDelivered = true;
     if (tel.militaryInLabs > 0) this.observedMilitaryDelivered = true;
+    if ((tel.blueInLabs ?? 0) > 0) this.observedBlueDelivered = true;
 
     const redOk = tel.redInLabs > 0 || this.observedRedDelivered;
     const greenOk = tel.greenInLabs > 0 || this.observedGreenDelivered;
     const milOk = tel.militaryInLabs > 0 || this.observedMilitaryDelivered;
+    const blueOk = (tel.blueInLabs ?? 0) > 0 || this.observedBlueDelivered;
 
     const allReady =
       act.stage === 'red_green'
         ? redOk && greenOk
-        : redOk && greenOk && milOk;
+        : act.stage === 'all_three'
+          ? redOk && greenOk && milOk
+          : redOk && greenOk && milOk && blueOk;
 
     if (allReady) {
       this.actionDetail =
         act.stage === 'red_green'
           ? `Red & Green Science flowing into ${tel.poweredLabs} powered Labs!`
-          : `All 3 Science Packs online in ${tel.poweredLabs} powered Labs (Red · Green · Military)!`;
+          : act.stage === 'all_three'
+            ? `Red, Green & Military Science online in ${tel.poweredLabs} powered Labs!`
+            : `All 4 Science Packs online in ${tel.poweredLabs} powered Labs (Red · Green · Mil · Blue)!`;
       this.advanceAction();
       return;
     }
 
-    // Generous safety timeout so spaced (>= 12-tile) multi-stage chains finish ramp-up cleanly
-    const verifyTimeoutSec = act.stage === 'all_three' ? 360 : 220;
+    // Generous safety timeout so spaced (>= 12-tile) multi-stage chains (including far-oil Stage 3B) finish ramp-up cleanly
+    const verifyTimeoutSec = act.stage === 'all_four' ? 1500 : act.stage === 'all_three' ? 540 : 220;
     if (this.verifyElapsed >= verifyTimeoutSec) {
       this.advanceAction();
       return;
@@ -1189,7 +1813,9 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.actionDetail =
       act.stage === 'red_green'
         ? `Watching Red (${tel.redInLabs}) & Green (${tel.greenInLabs}) packs reach Labs...`
-        : `Watching Red (${tel.redInLabs}), Green (${tel.greenInLabs}) & Military (${tel.militaryInLabs}) packs reach Labs...`;
+        : act.stage === 'all_three'
+          ? `Watching Red (${tel.redInLabs}), Green (${tel.greenInLabs}) & Military (${tel.militaryInLabs}) packs reach Labs...`
+          : `Watching Red (${tel.redInLabs}), Green (${tel.greenInLabs}), Mil (${tel.militaryInLabs}) & Blue (${tel.blueInLabs ?? 0}) packs reach Labs...`;
   }
 
   private tickMilitaryTechGate(): void {
@@ -1197,21 +1823,52 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.clearWalk();
 
     // Only auto-select the next prerequisite if the user explicitly clicked "Queue Prereqs" AND no tech is active
-    this.tryQueueNextMilitaryPrereqIfIdle();
+    this.tryQueueNextPrereqIfIdle();
 
     const readiness = inspectScienceFactoryReadiness(this.engine);
     if (readiness.militaryTechReady) {
-      this.actionDetail = 'Military 2 unlocked — building Military Science wing!';
+      this.actionDetail = 'Military Science techs unlocked — building Military Science wing!';
       this.advanceAction();
       return;
     }
 
     const uiSnap = this.engine.getUiSnapshot();
     const remaining = readiness.missingMilitaryTechs.length;
-    this.actionDetail =
-      uiSnap.activeTechId
-        ? `Researching (${remaining} Military prereq${remaining === 1 ? '' : 's'} remaining) — Military wing builds automatically once Military 2 unlocks`
-        : `Choose research in Tech (T) — ${remaining} prereq${remaining === 1 ? '' : 's'} left before Military Science wing builds`;
+    this.actionDetail = uiSnap.activeTechId
+      ? `Researching (${remaining} Military prereq${remaining === 1 ? '' : 's'} remaining) — Military wing builds automatically once ready`
+      : `Choose research in Tech (T) — ${remaining} prereq${remaining === 1 ? '' : 's'} left before Military Science wing builds`;
+  }
+
+  private tickScienceTechGate(act: ScienceTechGateAction): void {
+    this.stage =
+      act.gateStage === 'oil_gathering' ? 'await_oil_gathering_tech' : 'await_blue_science_tech';
+    this.clearWalk();
+
+    this.tryQueueNextPrereqIfIdle();
+
+    const readiness = inspectScienceFactoryReadiness(this.engine);
+    const gateUnlocked =
+      act.gateStage === 'oil_gathering'
+        ? readiness.oilGatheringTechReady
+        : readiness.blueScienceTechReady;
+    if (gateUnlocked) {
+      this.actionDetail =
+        act.gateStage === 'oil_gathering'
+          ? 'Oil Gathering unlocked — heading to nearest Crude Oil well to place Pumpjack!'
+          : 'Chemical Science techs unlocked — building Oil Refinery & Blue Science complex!';
+      this.advanceAction();
+      return;
+    }
+
+    const uiSnap = this.engine.getUiSnapshot();
+    const remaining =
+      act.gateStage === 'oil_gathering'
+        ? readiness.missingOilGatheringTechs.length
+        : readiness.missingBlueScienceTechs.length;
+    const gateLabel = act.gateStage === 'oil_gathering' ? 'Oil Gathering' : 'Chemical Science';
+    this.actionDetail = uiSnap.activeTechId
+      ? `Researching (${remaining} ${gateLabel} prereq${remaining === 1 ? '' : 's'} remaining) — next stage builds automatically once ready`
+      : `Choose research in Tech (T) — ${remaining} ${gateLabel} prereq${remaining === 1 ? '' : 's'} remaining (or tap Queue Prereqs)`;
   }
 
   public tick(dtSeconds: number): StarterTutorialSnapshot {
@@ -1238,7 +1895,32 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         this.starterBootstrapRunner.getStatus() === 'completed'
       ) {
         this.starterBootstrapRunner = null;
-        this.beginRedGreenStage();
+        if (!this.maybeRunPowerAuditBefore('red_green_labs', 1.4)) {
+          this.beginRedGreenStage();
+        }
+        return this.emitSnapshot();
+      }
+      this.snapshotEmitTimer += dtSeconds;
+      if (this.snapshotEmitTimer >= 0.25) {
+        this.snapshotEmitTimer = 0;
+        return this.emitSnapshot();
+      }
+      return this.getSnapshot();
+    }
+
+    // Optional Power Audit Stage: lazily invoke Coal Power bootstrap/expansion when grid headroom is tight
+    if (this.stage === 'bootstrap_power') {
+      if (this.powerBootstrapLoading || !this.powerBootstrapRunner) {
+        return this.getSnapshot();
+      }
+      this.powerBootstrapRunner.tick(dtSeconds);
+      const subSnap = this.powerBootstrapRunner.getSnapshot();
+      if (
+        subSnap.status === 'completed' ||
+        subSnap.status === 'blocked' ||
+        this.powerBootstrapRunner.getStatus() === 'completed'
+      ) {
+        this.resumeAfterPowerAudit();
         return this.emitSnapshot();
       }
       this.snapshotEmitTimer += dtSeconds;
@@ -1276,8 +1958,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     const heroGrid = this.nav.getHeroGrid();
     const allowOrangeDetour =
       this.beltOrangeCleaner.isDetourActive() ||
-      act.kind !== 'drag_belt_line' ||
-      !this.beltExecutor.isActiveFor(act);
+      (act.kind !== 'drag_belt_line' && act.kind !== 'drag_pipe_line') ||
+      (act.kind === 'drag_belt_line' && !this.beltExecutor.isActiveFor(act));
     if (
       this.beltOrangeCleaner.step(
         heroGrid.floatGx,
@@ -1308,12 +1990,25 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         this.tickDragBeltLine(act);
         break;
       }
+      case 'drag_pipe_line': {
+        this.tickDragPipeLine(act);
+        break;
+      }
+      case 'verify_oil_trigger': {
+        this.tickVerifyOilTrigger(act, effDt);
+        break;
+      }
       case 'verify_science_labs': {
         this.tickVerifyScienceLabs(act, effDt);
         break;
       }
       case 'await_military_tech': {
         this.tickMilitaryTechGate();
+        break;
+      }
+      case 'await_oil_gathering_tech':
+      case 'await_blue_science_tech': {
+        this.tickScienceTechGate(act);
         break;
       }
       case 'verify_output': {
@@ -1338,6 +2033,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     let redInLabs = 0;
     let greenInLabs = 0;
     let militaryInLabs = 0;
+    let blueInLabs = 0;
     let poweredLabs = 0;
     let totalLabs = 0;
 
@@ -1348,17 +2044,40 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         redInLabs += m.inputBuffer.automation_science_pack ?? 0;
         greenInLabs += m.inputBuffer.logistic_science_pack ?? 0;
         militaryInLabs += m.inputBuffer.military_science_pack ?? 0;
+        blueInLabs += m.inputBuffer.chemical_science_pack ?? 0;
       }
     }
 
     const uiSnap = this.engine.getUiSnapshot();
     const unlockedSet = new Set(uiSnap.unlockedTechs);
-    const militaryPrereqs: StarterTutorialSciencePrereqItem[] = [];
-    for (let i = 0; i < MILITARY_SCIENCE_PREREQ_TECHS.length; i++) {
-      const tid = MILITARY_SCIENCE_PREREQ_TECHS[i];
-      militaryPrereqs.push({
+    const activeTechGateStage: 'none' | 'military' | 'oil_gathering' | 'chemical_science' =
+      this.stage === 'await_military_tech'
+        ? 'military'
+        : this.stage === 'await_oil_gathering_tech'
+          ? 'oil_gathering'
+          : this.stage === 'await_blue_science_tech'
+            ? 'chemical_science'
+            : 'none';
+    const activeTechGateTitle =
+      activeTechGateStage === 'oil_gathering'
+        ? 'Oil Gathering'
+        : activeTechGateStage === 'chemical_science'
+          ? 'Chemical Science'
+          : 'Military Science';
+
+    const activePrereqList =
+      activeTechGateStage === 'oil_gathering'
+        ? BLUE_OIL_GATHERING_PREREQ_TECHS
+        : activeTechGateStage === 'chemical_science'
+          ? BLUE_SCIENCE_PREREQ_TECHS
+          : MILITARY_SCIENCE_PREREQ_TECHS;
+
+    const pendingPrereqs: StarterTutorialSciencePrereqItem[] = [];
+    for (let i = 0; i < activePrereqList.length; i++) {
+      const tid = activePrereqList[i];
+      pendingPrereqs.push({
         techId: tid,
-        label: MILITARY_PREREQ_LABELS[tid] ?? tid,
+        label: SCIENCE_PREREQ_LABELS[tid] ?? tid,
         unlocked: unlockedSet.has(tid),
         active: uiSnap.activeTechId === tid,
       });
@@ -1370,11 +2089,15 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       redInLabs,
       greenInLabs,
       militaryInLabs,
+      blueInLabs,
       poweredLabs,
       totalLabs,
-      awaitingMilitaryTech: this.stage === 'await_military_tech',
+      awaitingMilitaryTech: activeTechGateStage !== 'none',
+      activeTechGateStage,
+      activeTechGateTitle,
       autoQueuePrereqsActive: this.autoQueuePrereqsRequested,
-      militaryPrereqs,
+      militaryPrereqs: pendingPrereqs,
+      pendingPrereqs,
     };
   }
 
@@ -1385,6 +2108,21 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     const baseOffset = this.starterPhaseOffset;
     if (this.stage === 'military_wing') {
       return baseOffset + 5 + this.phaseIndex;
+    }
+    if (this.stage === 'await_oil_gathering_tech') {
+      return baseOffset + 8;
+    }
+    if (this.stage === 'oil_gathering_pumpjack') {
+      return baseOffset + 9;
+    }
+    if (this.stage === 'await_blue_science_tech') {
+      return baseOffset + 10;
+    }
+    if (this.stage === 'blue_science_wing') {
+      return baseOffset + 11 + this.phaseIndex;
+    }
+    if (this.stage === 'expand_in_place') {
+      return Math.min(this.sciencePhaseTitles.length - 1, baseOffset + this.phaseIndex);
     }
     if (this.stage === 'complete') {
       return baseOffset + this.sciencePhaseTitles.length - 1;
@@ -1399,7 +2137,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       const sub = this.starterBootstrapRunner.getSnapshot();
       const allTitles = [...sub.phaseTitles, ...this.sciencePhaseTitles];
       const totalCount = allTitles.length;
-      const progress01 = Math.min(0.45, (sub.progress01 * sub.phaseCount) / Math.max(1, totalCount));
+      const progress01 = Math.min(0.35, (sub.progress01 * sub.phaseCount) / Math.max(1, totalCount));
       return {
         ...sub,
         tutorialId: 'science_factory',
@@ -1413,8 +2151,28 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       };
     }
 
-    const totalPhases = this.starterPhaseOffset + this.sciencePhaseTitles.length;
-    const globalPhaseIdx = Math.min(totalPhases - 1, this.computeGlobalPhaseIndex());
+    if (this.stage === 'bootstrap_power' && this.powerBootstrapRunner) {
+      const sub = this.powerBootstrapRunner.getSnapshot();
+      return {
+        ...sub,
+        tutorialId: 'science_factory',
+        status: this.status,
+        speed: this.speed,
+        phaseTitle: `Coal Power Audit · ${sub.phaseTitle}`,
+        science,
+      };
+    }
+
+    const isExpandMode = this.stage === 'expand_in_place' && this.plan !== null;
+    const activePhaseTitles = isExpandMode
+      ? this.plan!.phases.map((p) => p.title)
+      : this.sciencePhaseTitles;
+    const totalPhases = isExpandMode
+      ? activePhaseTitles.length
+      : this.starterPhaseOffset + activePhaseTitles.length;
+    const globalPhaseIdx = isExpandMode
+      ? Math.min(totalPhases - 1, this.phaseIndex)
+      : Math.min(totalPhases - 1, this.computeGlobalPhaseIndex());
     const phase = this.plan?.phases[this.phaseIndex];
     const phaseActionCount = Math.max(1, phase?.actions.length ?? 1);
     const subProgress = Math.min(1, this.actionIndex / phaseActionCount);
@@ -1424,15 +2182,15 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         : Math.max(0.02, Math.min(0.99, (globalPhaseIdx + subProgress) / Math.max(1, totalPhases)));
 
     const phaseTitles =
-      this.starterPhaseOffset > 0
+      !isExpandMode && this.starterPhaseOffset > 0
         ? [
             ...Array.from(
               { length: this.starterPhaseOffset },
               (_, i) => `Starter Bootstrap #${i + 1}`
             ),
-            ...this.sciencePhaseTitles,
+            ...activePhaseTitles,
           ]
-        : [...this.sciencePhaseTitles];
+        : [...activePhaseTitles];
 
     return {
       tutorialId: 'science_factory',
@@ -1446,7 +2204,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
           : phase?.title ?? 'Science & Labs',
       phaseSummary:
         phase?.summary ??
-        'Automate Red, Green, and Military science packs feeding 4 powered Labs.',
+        'Automate Red, Green, Military, and Chemical (Blue) science packs feeding expandable powered Labs.',
       phaseTitles,
       actionDetail: this.actionDetail || 'Preparing Science & Labs expansion...',
       actionThought: this.actionThought,
@@ -1460,7 +2218,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         ironGear: science.redInLabs,
         transportBelt: science.greenInLabs,
         inserter: science.militaryInLabs,
-        stoneBrick: science.poweredLabs,
+        stoneBrick: science.blueInLabs ?? 0,
       },
       coalPower: null,
       science,
