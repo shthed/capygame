@@ -8,8 +8,10 @@ import {
   CAPYTORIO_LANDING_PAD_GX,
   CAPYTORIO_LANDING_PAD_GZ,
   CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN,
+  getCapytorioInserterReach,
   isCapytorioElectricPoleVariant,
   type CapytorioDirection,
+  type CapytorioFluidId,
 } from '../CapytorioData';
 import type { CapytorioFactoryEngine } from '../CapytorioFactoryEngine';
 import { isCapytorioMachineSolid } from '../SurfaceCollisionMath';
@@ -18,8 +20,13 @@ import {
   doesFootprintOverlapSupplyBounds,
   type PoleSupplyBounds,
 } from './CapytorioElectricNetwork';
-import { oppositeFluidDir } from './CapytorioFluidNetwork';
+import {
+  getMachineFluidBoxTemplates,
+  oppositeFluidDir,
+  resolveOffshorePumpAutoDir,
+} from './CapytorioFluidNetwork';
 import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from './CapytorioLogisticsMath';
+import { isCapytorioWaterTerrain, sampleCapytorioTerrain } from './CapytorioTerrainGen';
 import {
   createTutorialPoleBudget,
   formatTutorialPoleDisplayName,
@@ -193,6 +200,97 @@ export function routeBeltWithTunnels(
 
   const cellIdx = (gx: number, gz: number): number => (gz - minGz) * spanX + (gx - minGx);
   const stateIdx = (idx: number, dir: number): number => idx * 5 + (dir + 1);
+  const startIdx = cellIdx(start.gx, start.gz);
+  const goalIdx = cellIdx(goal.gx, goal.gz);
+
+  // Prevent newly routed surface belts from stepping onto an empty tile that an existing live
+  // dead-end belt, tunnel exit, splitter output, or inserter drop points directly into (which
+  // would side-load foreign items and permanently contaminate the routed line). Tunnels can
+  // still jump cleanly over such tiles because underground spans bypass `clearCache`.
+  const markForeignEjectorTile = (fx: number, fz: number): void => {
+    if (fx < minGx || fx > maxGx || fz < minGz || fz > maxGz) return;
+    const fIdx = cellIdx(fx, fz);
+    if (fIdx === startIdx || fIdx === goalIdx) return;
+    if (!engine.getMachineAt(fx, fz)) {
+      clearCache[fIdx] = 2;
+    }
+  };
+  for (const m of engine.machines.values()) {
+    if (m.type === 'belt') {
+      markForeignEjectorTile(
+        m.gx + CAPYTORIO_DIR_DX[m.dir],
+        m.gz + CAPYTORIO_DIR_DZ[m.dir]
+      );
+    } else if (m.type === 'tunnel') {
+      // Only underground tunnel EXIT hoods discharge onto the surface tile ahead; paired ENTRY
+      // hoods dive underground and leave the surface tile ahead completely safe to cross!
+      const dx = CAPYTORIO_DIR_DX[m.dir];
+      const dz = CAPYTORIO_DIR_DZ[m.dir];
+      const variant = m.variantItemId ?? 'underground_belt';
+      const maxSpan =
+        variant === 'express_underground_belt' || variant === 'turbo_underground_belt'
+          ? 9
+          : variant === 'fast_underground_belt'
+            ? 7
+            : 5;
+      let upstreamCount = 0;
+      let curGx = m.gx;
+      let curGz = m.gz;
+      for (let hop = 0; hop < 16; hop++) {
+        let foundPrev = false;
+        for (let dist = 1; dist <= maxSpan; dist++) {
+          const prevM = engine.getMachineAt(curGx - dx * dist, curGz - dz * dist);
+          if (
+            prevM &&
+            prevM.type === 'tunnel' &&
+            prevM.dir === m.dir &&
+            (prevM.variantItemId ?? 'underground_belt') === variant
+          ) {
+            upstreamCount++;
+            curGx = prevM.gx;
+            curGz = prevM.gz;
+            foundPrev = true;
+            break;
+          }
+        }
+        if (!foundPrev) break;
+      }
+      let isPairedEntry = false;
+      if ((upstreamCount & 1) === 0) {
+        for (let dist = 1; dist <= maxSpan; dist++) {
+          const nextM = engine.getMachineAt(m.gx + dx * dist, m.gz + dz * dist);
+          if (
+            nextM &&
+            nextM.type === 'tunnel' &&
+            nextM.dir === m.dir &&
+            (nextM.variantItemId ?? 'underground_belt') === variant
+          ) {
+            isPairedEntry = true;
+            break;
+          }
+        }
+      }
+      if (!isPairedEntry) {
+        markForeignEjectorTile(m.gx + dx, m.gz + dz);
+      }
+    } else if (m.type === 'splitter') {
+      const dx = CAPYTORIO_DIR_DX[m.dir];
+      const dz = CAPYTORIO_DIR_DZ[m.dir];
+      markForeignEjectorTile(m.gx + dx, m.gz + dz);
+      if (m.dir === 0 || m.dir === 2) {
+        markForeignEjectorTile(m.gx + 1 + dx, m.gz + dz);
+      } else {
+        markForeignEjectorTile(m.gx + dx, m.gz + 1 + dz);
+      }
+    } else if (m.type === 'inserter') {
+      const reach = getCapytorioInserterReach(m.variantItemId);
+      markForeignEjectorTile(
+        m.gx + CAPYTORIO_DIR_DX[m.dir] * reach,
+        m.gz + CAPYTORIO_DIR_DZ[m.dir] * reach
+      );
+    }
+  }
+
   const isClearCached = (gx: number, gz: number, idx: number): boolean => {
     const cached = clearCache[idx];
     if (cached !== 0) return cached === 1;
@@ -208,9 +306,6 @@ export function routeBeltWithTunnels(
     avoidCache[idx] = hit ? 2 : 1;
     return hit ? softAvoidPenalty : 0;
   };
-
-  const startIdx = cellIdx(start.gx, start.gz);
-  const goalIdx = cellIdx(goal.gx, goal.gz);
 
   const open: AStarNode[] = [];
   heapPush(open, {
@@ -477,8 +572,11 @@ export function routePipeWithUndergrounds(
   maxSteps: number = 9000,
   maxUndergroundSpan: number = CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN,
   softAvoidSet?: ReadonlySet<string>,
-  softAvoidPenalty: number = 14
+  softAvoidPenalty: number = 14,
+  preferUnderground: boolean = false,
+  expectedFluidId?: CapytorioFluidId | null
 ): PipeRouteWithUndergroundsResult | null {
+  engine.ensureFluidNetworkSynced();
   const minGx = Math.min(start.gx, goal.gx) - 24;
   const maxGx = Math.max(start.gx, goal.gx) + 24;
   const minGz = Math.min(start.gz, goal.gz) - 24;
@@ -486,6 +584,7 @@ export function routePipeWithUndergrounds(
   const spanX = maxGx - minGx + 1;
   const spanZ = maxGz - minGz + 1;
   const totalCells = spanX * spanZ;
+  const hScale = preferUnderground ? 0.85 : 1.0;
 
   // Flat typed-array cache for surface pipe passability: 0 = uncomputed, 1 = ok, 2 = blocked
   const surfaceOk = new Int8Array(totalCells);
@@ -519,7 +618,18 @@ export function routePipeWithUndergrounds(
       ok = false;
     } else if (!engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false)) {
       ok = false;
-    } else if (!engine.fluidNetwork.checkFluidMixingForPlacement('chest', 'pipe', gx, gz, 0).ok) {
+    } else if (
+      !engine.fluidNetwork.checkFluidMixingForPlacement(
+        'chest',
+        'pipe',
+        gx,
+        gz,
+        0,
+        undefined,
+        undefined,
+        expectedFluidId
+      ).ok
+    ) {
       ok = false;
     }
 
@@ -550,7 +660,7 @@ export function routePipeWithUndergrounds(
     gz: start.gz,
     dir: -1,
     g: 0,
-    f: Math.abs(start.gx - goal.gx) + Math.abs(start.gz - goal.gz),
+    f: (Math.abs(start.gx - goal.gx) + Math.abs(start.gz - goal.gz)) * hScale,
     parent: null,
     tunnelFrom: null,
     tunnelDir: null,
@@ -584,7 +694,8 @@ export function routePipeWithUndergrounds(
       const turnPenalty = cur.dir !== -1 && cur.dir !== d ? 0.35 : 0;
 
       // 1. Standard adjacent surface pipe step
-      if (canPlaceSurfacePipe(nx, nz)) {
+      const surfaceStepOk = canPlaceSurfacePipe(nx, nz);
+      if (surfaceStepOk) {
         const isGoal = nx === goal.gx && nz === goal.gz;
         const avoidCost = isGoal ? 0 : getPipeSoftAvoidCost(nx, nz);
         const ng = cur.g + 1 + turnPenalty + avoidCost;
@@ -596,16 +707,16 @@ export function routePipeWithUndergrounds(
             gz: nz,
             dir: d,
             g: ng,
-            f: ng + Math.abs(nx - goal.gx) + Math.abs(nz - goal.gz),
+            f: ng + (Math.abs(nx - goal.gx) + Math.abs(nz - goal.gz)) * hScale,
             parent: cur,
             tunnelFrom: null,
             tunnelDir: null,
           });
         }
-        continue;
+        if (!preferUnderground) continue;
       }
 
-      // 2. Underground Pipe-to-ground jump over obstacle(s) (span 2..maxUndergroundSpan tiles).
+      // 2. Underground Pipe-to-ground jump over obstacle(s) or long open runs (span 2..maxUndergroundSpan tiles).
       // Entry pipe_to_ground only connects on the surface to oppositeFluidDir(d), so require straight
       // arrival (cur.dir === d), which also guarantees start (cur.dir === -1) stays a 4-way surface pipe.
       if (cur.tunnelFrom !== null || cur.dir !== d) continue;
@@ -614,17 +725,20 @@ export function routePipeWithUndergrounds(
         'pipe_to_ground',
         cur.gx,
         cur.gz,
-        d
+        d,
+        undefined,
+        undefined,
+        expectedFluidId
       );
       if (!entryMix.ok) continue;
 
-      for (let span = 2; span <= maxUndergroundSpan; span++) {
+      const trySpan = (span: number): boolean => {
         const ex = cur.gx + dx * span;
         const ez = cur.gz + dz * span;
-        if (ex < minGx || ex > maxGx || ez < minGz || ez > maxGz) break;
+        if (ex < minGx || ex > maxGx || ez < minGz || ez > maxGz) return false;
         // Keep goal as a 4-way surface pipe so any orthogonal machine port connects reliably.
-        if (ex === goal.gx && ez === goal.gz) continue;
-        if (!canPlaceSurfacePipe(ex, ez)) continue;
+        if (ex === goal.gx && ez === goal.gz) return false;
+        if (!canPlaceSurfacePipe(ex, ez)) return false;
 
         const exitDir = oppositeFluidDir(d);
         const exitMix = engine.fluidNetwork.checkFluidMixingForPlacement(
@@ -632,23 +746,28 @@ export function routePipeWithUndergrounds(
           'pipe_to_ground',
           ex,
           ez,
-          exitDir
+          exitDir,
+          undefined,
+          undefined,
+          expectedFluidId
         );
-        if (!exitMix.ok) continue;
+        if (!exitMix.ok) return false;
 
-        let blockedByOtherUnderground = false;
+        const axisTag = d & 1;
         for (let s = 1; s < span; s++) {
           const mx = cur.gx + dx * s;
           const mz = cur.gz + dz * s;
+          if (blockedTiles.has(`${mx},${mz}|ptd${axisTag}`)) {
+            return false;
+          }
           const existing = engine.getMachineAt(mx, mz);
           if (existing && getMachineVariant(existing) === 'pipe_to_ground') {
-            blockedByOtherUnderground = true;
-            break;
+            return false;
           }
         }
-        if (blockedByOtherUnderground) break;
 
-        const ng = cur.g + span + 2.2 + turnPenalty + getPipeSoftAvoidCost(ex, ez);
+        const tunnelStepCost = preferUnderground ? span * 0.85 + 0.4 : span + 2.2;
+        const ng = cur.g + tunnelStepCost + turnPenalty + getPipeSoftAvoidCost(ex, ez);
         const nStateIdx = ((ez - minGz) * spanX + (ex - minGx)) * 5 + (d + 1);
         if (ng < bestG[nStateIdx]) {
           bestG[nStateIdx] = ng;
@@ -657,13 +776,29 @@ export function routePipeWithUndergrounds(
             gz: ez,
             dir: d,
             g: ng,
-            f: ng + Math.abs(ex - goal.gx) + Math.abs(ez - goal.gz),
+            f: ng + (Math.abs(ex - goal.gx) + Math.abs(ez - goal.gz)) * hScale,
             parent: cur,
             tunnelFrom: { gx: cur.gx, gz: cur.gz },
             tunnelDir: d,
           });
         }
-        break;
+        return true;
+      };
+
+      if (surfaceStepOk && preferUnderground) {
+        // On long open runs, try the maximum clean span (preferring maxUndergroundSpan down to 5)
+        for (let span = maxUndergroundSpan; span >= 5; span--) {
+          if (trySpan(span)) break;
+        }
+      } else {
+        // Jumping an obstacle: pick the shortest clean landing span
+        for (let span = 2; span <= maxUndergroundSpan; span++) {
+          const mx = cur.gx + dx * (span - 1);
+          const mz = cur.gz + dz * (span - 1);
+          const existingMid = span > 2 ? engine.getMachineAt(mx, mz) : null;
+          if (existingMid && getMachineVariant(existingMid) === 'pipe_to_ground') break;
+          if (trySpan(span)) break;
+        }
       }
     }
   }
@@ -688,6 +823,28 @@ export function routePipeWithUndergrounds(
   revPath.reverse();
   revTunnels.reverse();
   return { path: revPath, tunnels: revTunnels };
+}
+
+/**
+ * Reserves collinear underground pipe span tiles along each tunnel's axis (`0` = N/S, `1` = E/W)
+ * so subsequently planned pipelines (e.g., Water vs. Crude Oil) can cross perpendicularly without
+ * ever interleaving collinearly underground.
+ */
+export function reservePipeTunnelSpans(
+  reserved: Set<string>,
+  tunnels: readonly PlannedTunnelPair[]
+): void {
+  for (let i = 0; i < tunnels.length; i++) {
+    const t = tunnels[i];
+    const axisTag = t.dir & 1;
+    const dx = CAPYTORIO_DIR_DX[t.dir];
+    const dz = CAPYTORIO_DIR_DZ[t.dir];
+    const span =
+      Math.abs(t.exit.gx - t.entry.gx) + Math.abs(t.exit.gz - t.entry.gz);
+    for (let s = 0; s <= span; s++) {
+      reserved.add(`${t.entry.gx + dx * s},${t.entry.gz + dz * s}|ptd${axisTag}`);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1354,4 +1511,135 @@ export function formatPoleRelayLabel(
   const allSame = poles.every((p) => p.toolId === firstTier);
   const tierName = allSame ? formatTutorialPoleDisplayName(firstTier) : 'power pole';
   return `${fallbackPrefix} (${poles.length} ${tierName}${poles.length === 1 ? '' : 's'})`;
+}
+
+export interface SharedShorelinePumpSite {
+  gx: number;
+  gz: number;
+  dir: CapytorioDirection;
+  outTile: GridCoord;
+  distToTarget: number;
+}
+
+/**
+ * Shared shoreline scanner finding valid `offshore_pump` placements near `target` without
+ * pulling in the Coal Power chunk.
+ */
+export function findShorelineOffshorePumpSites(
+  engine: CapytorioFactoryEngine,
+  target: GridCoord,
+  reserved: ReadonlySet<string>,
+  maxRadius: number = 140,
+  maxResults: number = 16
+): SharedShorelinePumpSite[] {
+  const isWaterFn = (gx: number, gz: number): boolean =>
+    isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz));
+  const seenCells = new Set<string>();
+  const results: SharedShorelinePumpSite[] = [];
+
+  const check = (gx: number, gz: number): void => {
+    const cellKey = `${Math.floor(gx / 8)},${Math.floor(gz / 8)}`;
+    if (seenCells.has(cellKey)) return;
+    if (isWaterFn(gx, gz)) return;
+    if (isLandingPadApron(gx, gz)) return;
+    if (reserved.has(tileKey(gx, gz))) return;
+    if (!engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false)) return;
+    const dir = resolveOffshorePumpAutoDir(gx, gz, 0, isWaterFn);
+    if (dir === null) return;
+    const outGx = gx + CAPYTORIO_DIR_DX[dir];
+    const outGz = gz + CAPYTORIO_DIR_DZ[dir];
+    if (isWaterFn(outGx, outGz)) return;
+    if (reserved.has(tileKey(outGx, outGz))) return;
+    if (!engine.canFootprintFit(outGx, outGz, 1, 1, undefined, false, false)) return;
+    seenCells.add(cellKey);
+    results.push({
+      gx,
+      gz,
+      dir,
+      outTile: { gx: outGx, gz: outGz },
+      distToTarget: Math.abs(outGx - target.gx) + Math.abs(outGz - target.gz),
+    });
+  };
+
+  for (let r = 2; r <= maxRadius; r++) {
+    for (let dx = -r; dx <= r; dx++) {
+      check(target.gx + dx, target.gz - r);
+      check(target.gx + dx, target.gz + r);
+    }
+    for (let dz = -r + 1; dz <= r - 1; dz++) {
+      check(target.gx - r, target.gz + dz);
+      check(target.gx + r, target.gz + dz);
+    }
+    if (results.length >= maxResults && r >= 36) break;
+  }
+
+  results.sort((a, b) => a.distToTarget - b.distToTarget);
+  return results.slice(0, maxResults);
+}
+
+/**
+ * Finds empty dry tiles adjacent to existing `offshore_pump`-fed water pipes/tanks near `target`
+ * so Oil Refineries & Chemical Plants can tap existing Coal Power water networks cleanly.
+ */
+export function findExistingWaterPipeTaps(
+  engine: CapytorioFactoryEngine,
+  target: GridCoord,
+  reserved: ReadonlySet<string>,
+  maxRadius: number = 140
+): GridCoord[] {
+  engine.ensureFluidNetworkSynced();
+  const waterSegments = new Set<number>();
+  for (const m of engine.machines.values()) {
+    if (getMachineVariant(m) === 'offshore_pump') {
+      const seg = engine.fluidNetwork.getMachineBoxSegment(m.id, 0);
+      if (seg) waterSegments.add(seg.segmentId);
+    }
+  }
+  if (waterSegments.size === 0) return [];
+
+  const seen = new Set<string>();
+  const taps: Array<{ tile: GridCoord; dist: number }> = [];
+  for (const m of engine.machines.values()) {
+    const v = getMachineVariant(m);
+    if (v !== 'pipe' && v !== 'pipe_to_ground' && v !== 'storage_tank' && v !== 'offshore_pump') {
+      continue;
+    }
+    const seg = engine.fluidNetwork.getMachineBoxSegment(m.id, 0);
+    if (!seg || !waterSegments.has(seg.segmentId)) continue;
+    if (Math.abs(m.gx - target.gx) + Math.abs(m.gz - target.gz) > maxRadius) continue;
+
+    const templates = getMachineFluidBoxTemplates(m.type, v, m.gx, m.gz, m.dir, m.recipeId);
+    const box0 = templates[0];
+    if (!box0) continue;
+    for (let pi = 0; pi < box0.ports.length; pi++) {
+      const port = box0.ports[pi];
+      const nx = port.gx + CAPYTORIO_DIR_DX[port.outDir];
+      const nz = port.gz + CAPYTORIO_DIR_DZ[port.outDir];
+      const k = tileKey(nx, nz);
+      if (seen.has(k) || reserved.has(k)) continue;
+      if (!isDryTile(nx, nz)) continue;
+      if (!engine.canFootprintFit(nx, nz, 1, 1, undefined, false, false)) continue;
+      if (
+        !engine.fluidNetwork.checkFluidMixingForPlacement(
+          'chest',
+          'pipe',
+          nx,
+          nz,
+          0,
+          undefined,
+          undefined,
+          'water'
+        ).ok
+      ) {
+        continue;
+      }
+      seen.add(k);
+      taps.push({
+        tile: { gx: nx, gz: nz },
+        dist: Math.abs(nx - target.gx) + Math.abs(nz - target.gz),
+      });
+    }
+  }
+  taps.sort((a, b) => a.dist - b.dist);
+  return taps.slice(0, 12).map((t) => t.tile);
 }

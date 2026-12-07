@@ -2311,6 +2311,9 @@ export class CapytorioFactoryEngine {
     extensions?: CapytorioFactoryExtensions
   ) {
     const self = this;
+    this.fluidNetwork.setDrillFluidPredicate((gx, gz, variantItemId) =>
+      this.doesMiningDrillRequireFluid(gx, gz, variantItemId)
+    );
     if (extensions) {
       this.railNetwork = extensions.railNetwork ?? null;
       this.railPlanner = extensions.railPlanner ?? null;
@@ -4268,6 +4271,30 @@ export class CapytorioFactoryEngine {
       }
     }
     return null;
+  }
+
+  /**
+   * Returns true iff an electric/big mining drill at `(gx, gz)` covers `uranium_ore` and
+   * therefore exposes its authentic Factorio `sulfuric_acid` passthrough fluidbox.
+   */
+  public doesMiningDrillRequireFluid(
+    gx: number,
+    gz: number,
+    variantItemId?: string
+  ): boolean {
+    if (variantItemId !== 'electric_mining_drill' && variantItemId !== 'big_mining_drill') {
+      return false;
+    }
+    const fp = getCapytorioFootprint('drill', variantItemId, 0);
+    for (let dx = 0; dx < fp.width; dx++) {
+      for (let dz = 0; dz < fp.height; dz++) {
+        const ore = this.getResourceAt(gx + dx, gz + dz);
+        if (ore && ore.resource === 'uranium_ore') {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   public getMachineFrontEjectTile(m: CapytorioMachine): MachineFrontEjectCoords {
@@ -15400,8 +15427,24 @@ export class CapytorioFactoryEngine {
 
       if (m.type === 'drill') {
         if (m.variantItemId === 'offshore_pump' || m.variantItemId === 'pumpjack') {
-          // Offshore pumps (Water) and Pumpjacks (Crude oil) output directly into their connected fluid segments
-          m.craftProgress = m.variantItemId === 'offshore_pump' || mPower > 0 ? (m.craftProgress + clampedDt * 0.5) % 1 : 0;
+          // Offshore pumps (Water) and Pumpjacks (Crude oil / Lithium brine / Sulfuric acid / Fluorine)
+          // output directly into their connected fluid segments
+          if (m.variantItemId === 'offshore_pump' || mPower > 0) {
+            const nextProg = m.craftProgress + clampedDt * 0.5;
+            if (nextProg >= 1) {
+              m.craftProgress = nextProg % 1;
+              if (m.variantItemId === 'pumpjack' && this.triggerTechs) {
+                const geyserFluid = this.samplePumpjackFluidFn(m.gx, m.gz);
+                if (geyserFluid) {
+                  this.emitTriggerEventFast('mine-entity', geyserFluid, 1, callbacks);
+                }
+              }
+            } else {
+              m.craftProgress = nextProg;
+            }
+          } else {
+            m.craftProgress = 0;
+          }
         } else {
           if (m._simTopoRev !== topoRev) {
             const fp = this.getMachineFootprint(m);

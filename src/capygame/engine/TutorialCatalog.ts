@@ -94,23 +94,30 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     title: 'Science & Labs (Autopilot)',
     badge: 'Autopilot',
     summary:
-      'Expand your Starter Factory (or bootstrap one automatically) to automate Red (Automation), Green (Logistic), and Military science packs feeding a powered 4-Lab research array while you freely choose what to research.',
-    durationLabel: '8 phases · Interactive',
+      'Expand your Starter Factory (or bootstrap one automatically) to automate Red, Green, Military, and Chemical (Blue) science packs across spaced 12-tile districts feeding an expandable 4-color Lab array—with Crude Oil Pumpjacks, Basic Oil Refining, smart Coal Power headroom auditing, and in-place Lab/Wing scaling on re-run.',
+    durationLabel: '15 phases · Interactive',
     launchTarget: 'capytorio_science_autopilot',
     steps: [
       {
         id: 'science_red_green_labs',
-        title: 'Adopt Starter Factory, Build 4 Labs & Red/Green Wings',
+        title: 'Adopt Starter, Build 4-Color Labs & Red/Green Wings',
         instruction:
-          'Adopts your Starter smelting and mall outputs (or bootstraps them on a fresh map), places a 4-Lab dual-corridor array, and routes dedicated Red and Green science belts directly into every Lab.',
+          'Adopts your Starter smelting and mall outputs (or bootstraps them on a fresh map), places a 4-color dual-corridor Lab array with a 24-tile expansion runway, and routes dedicated Red and Green science belts into every Lab.',
         controlHint: 'Pick Any Tech (T) · Inspect Active · Free Walk & Zoom',
       },
       {
         id: 'science_military_wing',
-        title: 'Unlock Military 2 & Automate Military Science',
+        title: 'Unlock Military Science & Automate Ammo/Grenades/Walls',
         instruction:
-          'Pauses respectfully until Military 2 is researched (or tap Queue Prereqs), then builds direct-insertion Steel & Piercing Rounds, Grenade & Stone Wall cells, and belts Military Science into all 4 Labs.',
+          'Pauses respectfully until Military Science unlocks (or tap Queue Prereqs), then builds direct-insertion Steel & Piercing Rounds, Grenade & Stone Wall cells, and head-fed Military Science feeding all 4 Labs.',
         controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
+      },
+      {
+        id: 'science_oil_and_blue',
+        title: 'Pump Crude Oil, Refine Sulfur/Plastic & Automate Blue Science',
+        instruction:
+          'Places and powers a Crude Oil Pumpjack to trigger Oil Processing naturally, audits electric power headroom (auto-expanding Coal Power if tight), pipes Oil Refinery + Sulfur/Plastic chemical plants, builds Red Circuits & Engine Units, delivers Chemical (Blue) Science to Labs, and scales Labs + bottlenecked wings in-place when re-run.',
+        controlHint: 'Re-Run Anytime to Scale Labs (4 → 6 → 8+)',
       },
     ],
   },

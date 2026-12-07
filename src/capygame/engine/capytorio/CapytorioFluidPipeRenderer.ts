@@ -630,7 +630,11 @@ export class CapytorioFluidPipeRenderer {
           m.gx,
           m.gz,
           m.dir,
-          m.recipeId
+          m.recipeId,
+          engine.surfaceId,
+          v === 'electric_mining_drill' || v === 'big_mining_drill'
+            ? engine.doesMiningDrillRequireFluid(m.gx, m.gz, v)
+            : true
         );
         for (let ti = 0; ti < templates.length; ti++) {
           const tpl = templates[ti];
@@ -742,7 +746,13 @@ export class CapytorioFluidPipeRenderer {
           engine.selectedTool,
           anchor.gx,
           anchor.gz,
-          engine.selectedDir
+          engine.selectedDir,
+          undefined,
+          engine.surfaceId,
+          engine.selectedTool === 'electric_mining_drill' ||
+            engine.selectedTool === 'big_mining_drill'
+            ? engine.doesMiningDrillRequireFluid(anchor.gx, anchor.gz, engine.selectedTool)
+            : true
         );
         for (let ti = 0; ti < templates.length; ti++) {
           const tpl = templates[ti];

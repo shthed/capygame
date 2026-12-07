@@ -443,7 +443,8 @@ export function getMachineFluidBoxTemplates(
   gz: number,
   dir: CapytorioDirection,
   recipeId?: CapytorioRecipeId,
-  surfacePlanetId?: string
+  surfacePlanetId?: string,
+  drillRequiresFluid: boolean = true
 ): FluidBoxTemplate[] {
   const v = variantItemId;
   if (!v) return [];
@@ -614,6 +615,7 @@ export function getMachineFluidBoxTemplates(
   }
 
   if (v === 'electric_mining_drill' || v === 'big_mining_drill') {
+    if (!drillRequiresFluid) return [];
     const base = getCapytorioBaseFootprint(type, v); // 3x3 or 5x5
     const midZ = Math.floor(base.height / 2);
     const leftP = rotateLocalPort(0, midZ, 3, base.width, base.height, dir);
@@ -1096,6 +1098,8 @@ export class CapytorioFluidNetwork {
   }
 
   private surfacePlanetId = 'nauvis';
+  private drillRequiresFluidFn: ((gx: number, gz: number, variantItemId: string) => boolean) | null =
+    null;
 
   public setSurfacePlanetId(planetId: string): void {
     const next = planetId || 'nauvis';
@@ -1103,6 +1107,27 @@ export class CapytorioFluidNetwork {
       this.surfacePlanetId = next;
       this.dirty = true;
     }
+  }
+
+  public setDrillFluidPredicate(
+    fn: ((gx: number, gz: number, variantItemId: string) => boolean) | null
+  ): void {
+    this.drillRequiresFluidFn = fn;
+    this.dirty = true;
+  }
+
+  private resolveDrillRequiresFluid(
+    gx: number,
+    gz: number,
+    variantItemId: string | undefined
+  ): boolean {
+    if (
+      (variantItemId === 'electric_mining_drill' || variantItemId === 'big_mining_drill') &&
+      this.drillRequiresFluidFn
+    ) {
+      return this.drillRequiresFluidFn(gx, gz, variantItemId);
+    }
+    return true;
   }
 
   /**
@@ -1142,7 +1167,8 @@ export class CapytorioFluidNetwork {
         m.gz,
         m.dir,
         m.recipeId,
-        this.surfacePlanetId
+        this.surfacePlanetId,
+        this.resolveDrillRequiresFluid(m.gx, m.gz, m.variantItemId)
       );
       if (templates.length === 0) {
         m.fluidSegmentIds = undefined;
@@ -1837,7 +1863,8 @@ export class CapytorioFluidNetwork {
     gz: number,
     dir: CapytorioDirection,
     recipeId?: CapytorioRecipeId,
-    ignoreMachineId?: number
+    ignoreMachineId?: number,
+    expectedFluidId?: CapytorioFluidId | null
   ): FluidMixingCheckResult {
     const templates = getMachineFluidBoxTemplates(
       type,
@@ -1846,13 +1873,14 @@ export class CapytorioFluidNetwork {
       gz,
       dir,
       recipeId,
-      this.surfacePlanetId
+      this.surfacePlanetId,
+      this.resolveDrillRequiresFluid(gx, gz, variantItemId)
     );
     if (templates.length === 0) return { ok: true };
 
     for (let ti = 0; ti < templates.length; ti++) {
       const tpl = templates[ti];
-      let detectedFluid: CapytorioFluidId | null = tpl.filterFluidId;
+      let detectedFluid: CapytorioFluidId | null = tpl.filterFluidId ?? expectedFluidId ?? null;
       let allowedConstraint: readonly CapytorioFluidId[] | null = tpl.allowedFluidIds ?? null;
 
       if (detectedFluid && allowedConstraint && !allowedConstraint.includes(detectedFluid)) {

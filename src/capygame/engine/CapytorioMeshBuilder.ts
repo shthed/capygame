@@ -6950,7 +6950,15 @@ export class Capytorio3DRenderer {
             anchorGx + entry.dx,
             anchorGz + entry.dz,
             entry.dir,
-            entry.recipeId
+            entry.recipeId,
+            engine.surfaceId,
+            eVariant === 'electric_mining_drill' || eVariant === 'big_mining_drill'
+              ? engine.doesMiningDrillRequireFluid(
+                  anchorGx + entry.dx,
+                  anchorGz + entry.dz,
+                  eVariant
+                )
+              : true
           );
           for (let ti = 0; ti < fluidTpls.length; ti++) {
             const ports = fluidTpls[ti].ports;
