@@ -6,7 +6,6 @@ const MAX_BURST_PARTICLES_HW = 192;
 const MAX_BURST_PARTICLES_SW = 64;
 const MOTES_COUNT_HW = 220;
 const MOTES_COUNT_SW = 64;
-const GOD_RAY_CONES = 4;
 
 const ATMOSPHERIC_MOTES_VERT = /* glsl */ `
   attribute float aPhase;
@@ -75,50 +74,16 @@ const ATMOSPHERIC_MOTES_FRAG = /* glsl */ `
   }
 `;
 
-const GOD_RAY_VERT = /* glsl */ `
-  varying vec2 vUv;
-  varying vec3 vNormalView;
-  varying vec3 vViewDir;
-
-  void main() {
-    vUv = uv;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    vNormalView = normalize(normalMatrix * normal);
-    vViewDir = normalize(-mvPos.xyz);
-    gl_Position = projectionMatrix * mvPos;
-  }
-`;
-
-const GOD_RAY_FRAG = /* glsl */ `
-  uniform vec3 uRayColor;
-  uniform float uRayOpacity;
-
-  varying vec2 vUv;
-  varying vec3 vNormalView;
-  varying vec3 vViewDir;
-
-  void main() {
-    // Grazing-angle silhouette fade + vertical atmospheric attenuation (zero hard cone edges!)
-    float fresnel = pow(abs(dot(normalize(vNormalView), normalize(vViewDir))), 1.85);
-    float verticalFade = smoothstep(0.0, 0.28, vUv.y) * (1.0 - smoothstep(0.55, 1.0, vUv.y));
-    float alpha = fresnel * verticalFade * uRayOpacity;
-    if (alpha <= 0.0015) discard;
-    gl_FragColor = vec4(uRayColor, alpha);
-  }
-`;
-
 /**
  * AAA Zero-Allocation GPU Visual Effects & Atmospheric Subsystem:
  * 1. Pre-allocated `InstancedMesh` ring-buffer particle pool for sprint turf dust, cobblestone sparks,
  *    water splash droplets, citrus harvest bursts, and XPBD soft-body launch shockwaves.
  * 2. Hero-centered GPU vertex-wrapped Tyndall Sun Motes (day) & Bioluminescent Fireflies (dusk/night).
- * 3. Grazing-faded Volumetric Crepuscular Solar God-Ray Shafts aligned to the live directional sun vector.
  */
 export class AaaWorldVfxEngine {
   public readonly rootGroup: THREE.Group;
   public readonly burstInstancedMesh: THREE.InstancedMesh;
   public readonly motesPoints: THREE.Points;
-  public readonly godRayGroup: THREE.Group;
 
   private readonly maxParticles: number;
   private readonly isSoftwareGl: boolean;
@@ -145,11 +110,8 @@ export class AaaWorldVfxEngine {
   private readonly _quat = new THREE.Quaternion();
   private readonly _scale = new THREE.Vector3();
   private readonly _color = new THREE.Color();
-  private readonly _upVec = new THREE.Vector3(0, 1, 0);
-  private readonly _sunDirNorm = new THREE.Vector3(0.4, 0.8, 0.3);
 
   private readonly motesMat: THREE.ShaderMaterial;
-  private readonly godRayMat: THREE.ShaderMaterial;
   private footstepAccumDist: number = 0;
 
   constructor(
@@ -256,40 +218,6 @@ export class AaaWorldVfxEngine {
     this.motesPoints.visible = false; // Disabled: sparkles only come from physical sun reflections on water/metal
     this.motesPoints.userData.ignoreCameraFade = true;
     this.rootGroup.add(this.motesPoints);
-
-    // 3. Crepuscular Solar God-Ray Shafts (Fresnel-softened open-ended cones aligned to Sun)
-    this.godRayGroup = new THREE.Group();
-    this.godRayGroup.name = 'CrepuscularGodRays';
-    this.godRayMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uRayColor: { value: new THREE.Color(0xfff3c4) },
-        uRayOpacity: { value: isSoftwareGl ? 0.0 : 0.055 },
-      },
-      vertexShader: GOD_RAY_VERT,
-      fragmentShader: GOD_RAY_FRAG,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-
-    const rayOffsets: ReadonlyArray<[number, number, number, number]> = [
-      [-11.5, 4.5, 3.6, 26.0],
-      [9.2, -7.8, 4.4, 30.0],
-      [-4.0, -14.5, 3.2, 24.0],
-      [15.0, 8.5, 4.8, 32.0],
-    ];
-    for (let i = 0; i < GOD_RAY_CONES; i++) {
-      const [ox, oz, radius, height] = rayOffsets[i];
-      const coneGeo = new THREE.CylinderGeometry(radius * 0.42, radius, height, 14, 1, true);
-      const cone = new THREE.Mesh(coneGeo, this.godRayMat);
-      cone.position.set(ox, height * 0.42, oz);
-      cone.frustumCulled = false;
-      cone.userData.ignoreCameraFade = true;
-      this.godRayGroup.add(cone);
-    }
-    this.godRayGroup.visible = !isSoftwareGl;
-    this.rootGroup.add(this.godRayGroup);
 
     scene.add(this.rootGroup);
   }
@@ -449,9 +377,6 @@ export class AaaWorldVfxEngine {
     // Keep atmospheric motes hidden when explicitly disabled at startup so update() never clobbers visibility.
     const showLegacyMotes = !perfMode && this.motesPoints.visible;
     this.motesPoints.visible = showLegacyMotes;
-    if (perfMode) {
-      this.godRayGroup.visible = false;
-    }
 
     // 1. Update Atmospheric Sun-Motes / Bioluminescent Fireflies Uniforms (when active)
     if (showLegacyMotes) {
@@ -463,38 +388,10 @@ export class AaaWorldVfxEngine {
         heroWorldZ
       );
     }
+    void sunDirection;
+    void stormFactor;
 
-    // 2. Align Crepuscular Solar God-Rays to Live Sun Vector (Hardware GPUs)
-    if (!perfMode && !this.isSoftwareGl) {
-      if (sunDirection.lengthSq() > 1e-6) {
-        this._sunDirNorm.copy(sunDirection).normalize();
-      } else {
-        this._sunDirNorm.set(0.4, 0.8, 0.3).normalize();
-      }
-      const sunElev = this._sunDirNorm.y;
-      const dayClear = Math.max(0, 1.0 - nightFactor * 1.35) * (1.0 - stormFactor * 0.85);
-      // Peak crepuscular scattering during golden hour (0.12 <= sunElev <= 0.65)
-      const goldenBoost =
-        sunElev > 0.05 ? Math.min(1.35, 0.55 + (1.0 - Math.abs(sunElev - 0.36)) * 0.75) : 0.0;
-      const rayOpacity = 0.024 * dayClear * goldenBoost;
-
-      this.godRayGroup.visible = rayOpacity > 0.004;
-      if (this.godRayGroup.visible) {
-        this.godRayGroup.position.set(heroWorldX, 0, heroWorldZ);
-        this._quat.setFromUnitVectors(this._upVec, this._sunDirNorm);
-        for (let i = 0; i < this.godRayGroup.children.length; i++) {
-          this.godRayGroup.children[i].quaternion.copy(this._quat);
-        }
-        this.godRayMat.uniforms.uRayOpacity.value = rayOpacity;
-        (this.godRayMat.uniforms.uRayColor.value as THREE.Color).setRGB(
-          1.0,
-          0.82 + Math.min(0.15, sunElev * 0.22),
-          0.56 + Math.min(0.32, sunElev * 0.45)
-        );
-      }
-    }
-
-    // 3. Step Pre-Allocated Instanced Particle Pool (O(1) fast-skip when idle!)
+    // 2. Step Pre-Allocated Instanced Particle Pool (O(1) fast-skip when idle!)
     if (!this.hasLiveBurstParticles) {
       this.activeParticleCount = 0;
       return;
@@ -566,12 +463,6 @@ export class AaaWorldVfxEngine {
     } else {
       (this.motesPoints.material as THREE.Material).dispose();
     }
-    this.godRayGroup.children.forEach((c) => {
-      if ((c as THREE.Mesh).geometry) {
-        (c as THREE.Mesh).geometry.dispose();
-      }
-    });
-    this.godRayMat.dispose();
     if (this.rootGroup.parent) {
       this.rootGroup.parent.remove(this.rootGroup);
     }
