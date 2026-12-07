@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.87.2] - 2026-12-07
+## [1.87.2] - 2026-12-07 ([#117](https://github.com/shthed/capygame/pull/117))
 
 - Organized all 148 **Capytorio** source, test, worker, and UI files into clean domain folders under `src/capygame/capytorio/` (`core/`, `sim/`, `networks/`, `rail/`, `dogs/`, `space/`, `planets/`, `mapgen/`, `render/`, `tutorial/`, `ui/`, `workers/`) with `git mv` history preservation while keeping unique `Capytorio*`/`Factorio*` filenames intact. *(Est. ~1d by hand / ~12m AI)*
 - Added the `@capytorio/*` path alias (`tsconfig.json`, `vite.config.ts`) and a strictly types-only `src/capygame/capytorio/index.ts` barrel so `src/capygame/` consumers import Capytorio exclusively through `@capytorio/index`, `@capytorio/CapytorioStateGuard`, `@capytorio/CapytorioModuleLoader`, `@capytorio/CapytorioHostBridge`, or lazy UI shims, while updating Vite main/worker `manualChunks`, `scripts/test-changed.mjs`, and living docs (`CAPYTORIO.md`, `GAME.md`, `THIRD_PARTY_LICENSES.md`, `AGENTS.md`). *(Est. ~4h by hand / ~8m AI)*
