@@ -99,9 +99,9 @@ test('Circuit Network: Free Red/Green wires, 1-tick Int32 Combinators, Radar bus
 
   // Save/hydrate roundtrip preserves circuitWires with remapped machine IDs
   const saved = engine.serialize();
-  assert.ok((saved.circuitWires?.length ?? 0) >= 4);
+  assert.ok((saved.surfaces.nauvis.circuitWires?.length ?? 0) >= 4);
   const restored = new CapytorioFactoryEngine(saved);
-  assert.equal(restored.circuitNetwork.wires.length, saved.circuitWires!.length);
+  assert.equal(restored.circuitNetwork.wires.length, saved.surfaces.nauvis.circuitWires!.length);
   for (let i = 0; i < 4; i++) restored.step(0.05);
   const restoredLamp = restored.getMachineAt(11, 0);
   assert.ok(restoredLamp);

@@ -19,7 +19,7 @@ export {
   type BountyProgressItem,
 };
 
-import type { CapytorioSerializedState } from '@capytorio/index';
+import type { CapytorioSaveEnvelope } from '@capytorio/index';
 export type PlayStyle = 'sanctuary' | 'spore' | 'capytorio' | 'runner' | 'fallguys';
 export type TopLevelGameMode = 'infinite_zoom' | 'forest_games' | 'capytorio';
 export type ForestSubMode = 'sanctuary' | 'spore' | 'runner' | 'fallguys';
@@ -575,7 +575,7 @@ export interface PlayerStats {
   highScoreCapytorio: number;
   highScoreRunner: number;
   highScoreFallGuys: number;
-  capytorioFactory?: CapytorioSerializedState;
+  capytorioFactory?: CapytorioSaveEnvelope;
   capytorioFactoryOverflow?: CapytorioFactoryOverflowPointer;
 
   upgrades: {

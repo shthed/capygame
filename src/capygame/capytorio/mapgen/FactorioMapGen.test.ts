@@ -642,12 +642,22 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
     assert.equal(engine.getMapGenConfig().preset, 'rail_world');
     assert.ok(getCapytorioMapGenRevision() > rev0);
 
-    const savedV7 = engine.serialize();
-    assert.equal(savedV7.version, 7);
-    assert.equal(savedV7.mapGen.seed, 654321);
-    assert.equal(savedV7.mapGen.preset, 'rail_world');
-    assert.ok(sanitizeCapytorioStateShallow(savedV7), 'Shallow guard accepts v7 saves');
-    const legacyV6 = { ...savedV7, version: 6 };
+    const savedEnv = engine.serialize();
+    assert.equal(savedEnv.format, 'capytorio-save-envelope');
+    assert.equal(savedEnv.schemaVersion, 1);
+    assert.equal(savedEnv.surfaces.nauvis.mapGen?.seed, 654321);
+    assert.equal(savedEnv.surfaces.nauvis.mapGen?.preset, 'rail_world');
+    assert.ok(sanitizeCapytorioStateShallow(savedEnv), 'Shallow guard accepts Envelope v1 saves');
+    const legacyV7 = {
+      version: 7,
+      mapGen: savedEnv.surfaces.nauvis.mapGen,
+      machines: [],
+      pocketItems: {},
+      unlockedTechs: [],
+    };
+    assert.equal(sanitizeCapytorioStateShallow(legacyV7), undefined, 'Shallow guard drops legacy v7 saves');
+    assert.equal(sanitizeCapytorioState(legacyV7), undefined, 'Full serializer drops legacy v7 saves');
+    const legacyV6 = { ...legacyV7, version: 6 };
     assert.equal(sanitizeCapytorioStateShallow(legacyV6), undefined, 'Shallow guard drops legacy v6 saves');
     assert.equal(sanitizeCapytorioState(legacyV6), undefined, 'Full serializer drops legacy v6 saves');
 
@@ -737,7 +747,7 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
     // Hydrating into a fresh engine restores mapGen and updates active kernel
     resetActiveCapytorioMapGenToDefault();
     assert.equal(getActiveCapytorioMapGen().seed, DEFAULT_CAPYTORIO_MAP_GEN_CONFIG.seed);
-    const restoredEngine = new CapytorioFactoryEngine(savedV7);
+    const restoredEngine = new CapytorioFactoryEngine(savedEnv);
     assert.equal(restoredEngine.getMapGenConfig().seed, 654321);
     assert.equal(getActiveCapytorioMapGen().seed, 654321);
 

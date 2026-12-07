@@ -774,8 +774,21 @@ test('Phase 2 perf invariants: precompiled catalog-manifest.json parity, tiered 
   ];
   uni.hydrateUniverse(
     {
-      version: 7,
-      activeSurfaceId: 'nauvis',
+      format: 'capytorio-save-envelope',
+      schemaVersion: 1,
+      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+      player: {
+        pocketItems: {},
+        unlockedTechs: [],
+        activeTechId: null,
+        techDelivered: {},
+        rocketLaunches: 0,
+        totalProduced: 0,
+        score: 0,
+      },
+      surfaces: {
+        nauvis: { surfaceId: 'nauvis', machines: [] },
+      },
       spacePlatforms: samplePlatforms as never,
     } as never,
     () => new CapytorioFactoryEngine(null, {})

@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.88.0] - 2026-12-07 ([#119](https://github.com/shthed/capygame/pull/119))
+
+- Introduced the greenfield **`CapytorioSaveEnvelope v1`** (`format: 'capytorio-save-envelope'`, `schemaVersion: 1`) persistence schema (`CapytorioSaveEnvelope.ts`, `CapytorioSerializer.ts`, `CapytorioStateGuard.ts`, `CapytorioFactoryEngine.ts`, `CapytorioUniverseManager.ts`), structurally separating precomputed `meta` (`totalMachineCount`, `surfaceIds`, `requiredTiers`), `universe` navigation pointers, shared `player` state, pure per-surface `surfaces[surfaceId]` snapshots, and optional `spacePlatforms` while cleanly dropping legacy `v1`--`v7` factory payloads and preserving outer `capy_game_save_v3` profile data (coins, DNA, Sanctuary buildings, cosmetics, and settings). *(Est. ~2.5d by hand / ~28m AI)*
+- Eliminated cold-boot `structuredClone` overhead in `CapytorioStateGuard.ts`, unified lazy tier detection via O(1) `extractCapytorioRequiredTiers()` across `PlayStyleManager.ts`, switched background simulation worker checkpoints (`capytorioBackgroundSim.worker.ts`, `CapytorioBackgroundSimBridge.ts`) to pure `CapytorioSurfaceSnapshot` payloads with zero player-global duplication or recall hacks, and fixed multi-surface machine counting, single-stringify `importSaveBundleJson`, single-revision non-worker IndexedDB overflow commits, and UTF-8 compaction byte accounting across `ProgressionService.ts`, `SaveSyncMath.ts`, and `SaveStorageAnalyzer.ts`. *(Est. ~2d by hand / ~22m AI)*
+
 ## [1.87.4] - 2026-12-07 ([#120](https://github.com/shthed/capygame/pull/120))
 
 - Fixed a production Rollup circular-chunk TDZ crash (`ReferenceError: Cannot access 'cr' before initialization` in `feature-capytorio-3d`) that prevented Capytorio (`#factory,0,0`) from loading after `v1.87.2` by keeping pure-math `CapytorioAdaptiveLod.ts` inside `feature-capytorio-mapgen` and `worker-capytorio-mapgen` so `feature-capytorio-mapgen` stays a strict DAG leaf with zero static imports from `feature-capytorio-3d`. *(Est. ~2h by hand / ~8m AI)*

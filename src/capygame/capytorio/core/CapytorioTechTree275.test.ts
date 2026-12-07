@@ -293,12 +293,15 @@ describe('Factorio 2.1.26 275-Node Tech Tree, Modifiers, Triggers, Queue & DAG',
     // Inject legacy v1.80-v1.84 consolidated tech IDs + mid-tree tech without explicit ancestors
     const legacyState = {
       ...baseState,
-      unlockedTechs: ['modules_2', 'power_armor_equipment', 'rocket_silo'],
-      repeatableTechLevels: {
-        steel_plate_productivity: 3,
-        research_productivity: 2,
+      player: {
+        ...baseState.player,
+        unlockedTechs: ['modules_2', 'power_armor_equipment', 'rocket_silo'],
+        repeatableTechLevels: {
+          steel_plate_productivity: 3,
+          research_productivity: 2,
+        },
+        researchQueue: ['logistics', 'optics'],
       },
-      researchQueue: ['logistics', 'optics'],
     };
 
     engine.hydrate(legacyState);
@@ -320,8 +323,8 @@ describe('Factorio 2.1.26 275-Node Tech Tree, Modifiers, Triggers, Queue & DAG',
 
     // Round-trip serialization preserves repeatableTechLevels and researchQueue cleanly
     const roundTripped = engine.serialize();
-    assert.equal(roundTripped.repeatableTechLevels?.steel_plate_productivity, 3);
-    assert.equal(roundTripped.repeatableTechLevels?.research_productivity, 2);
+    assert.equal(roundTripped.player.repeatableTechLevels?.steel_plate_productivity, 3);
+    assert.equal(roundTripped.player.repeatableTechLevels?.research_productivity, 2);
     assert.ok(Math.abs(engine.getRecipeProductivityBonus('steel_plate') - 0.3) < 1e-6);
     assert.ok(Math.abs(engine.getLabProductivityBonusFraction() - 0.2) < 1e-6);
 
@@ -331,9 +334,12 @@ describe('Factorio 2.1.26 275-Node Tech Tree, Modifiers, Triggers, Queue & DAG',
     assert.equal(followerSpec.maxLevel, 4);
     engine.hydrate({
       ...baseState,
-      unlockedTechs: ['follower_robot_count_1'],
-      repeatableTechLevels: { follower_robot_count_1: 4 },
-      researchQueue: ['follower_robot_count_1', 'logistics'],
+      player: {
+        ...baseState.player,
+        unlockedTechs: ['follower_robot_count_1'],
+        repeatableTechLevels: { follower_robot_count_1: 4 },
+        researchQueue: ['follower_robot_count_1', 'logistics'],
+      },
     });
     assert.equal(engine.isTechAvailable('follower_robot_count_1'), false, 'Maxed finite repeatable tech must not be available');
     assert.equal(engine.selectActiveTech('follower_robot_count_1'), false);

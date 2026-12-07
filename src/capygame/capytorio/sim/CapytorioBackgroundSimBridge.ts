@@ -7,7 +7,10 @@
  * on planet switch—with automatic zero-throw synchronous fallback in Node.js tests.
  */
 
-import type { CapytorioSerializedState } from './CapytorioFactoryEngine';
+import type {
+  CapytorioBackgroundWorkerTechContext,
+  CapytorioSurfaceSnapshot,
+} from '../core/CapytorioSaveEnvelope';
 import type { CapytorioSurfaceId } from './CapytorioSurfaceState';
 import type {
   CapytorioBgSimInboundMessage,
@@ -35,7 +38,7 @@ export class CapytorioBackgroundSimBridge {
   private readonly latestSnapshots = new Map<CapytorioSurfaceId, CapytorioBgSurfaceCheckpoint>();
   private readonly pendingExtracts = new Map<
     number,
-    (state: CapytorioSerializedState | null) => void
+    (state: CapytorioSurfaceSnapshot | null) => void
   >();
   private readonly pendingSnapshotAlls = new Map<
     number,
@@ -181,9 +184,10 @@ export class CapytorioBackgroundSimBridge {
 
   public registerBackgroundSurface(
     surfaceId: CapytorioSurfaceId,
-    state: CapytorioSerializedState,
+    state: CapytorioSurfaceSnapshot,
     solarOutput01: number,
-    simSec: number
+    simSec: number,
+    techContext?: CapytorioBackgroundWorkerTechContext
   ): boolean {
     const worker = this.ensureWorker();
     if (!worker) return false;
@@ -197,6 +201,7 @@ export class CapytorioBackgroundSimBridge {
       type: 'register_surface',
       surfaceId,
       state,
+      ...(techContext ? { techContext } : {}),
       solarOutput01,
       simSec,
     };
@@ -263,7 +268,7 @@ export class CapytorioBackgroundSimBridge {
 
   public extractSurfaceAsync(
     surfaceId: CapytorioSurfaceId
-  ): Promise<CapytorioSerializedState | null> {
+  ): Promise<CapytorioSurfaceSnapshot | null> {
     if (!this.worker || this.workerFailed || !this.offloadedSurfaces.has(surfaceId)) {
       return Promise.resolve(null);
     }

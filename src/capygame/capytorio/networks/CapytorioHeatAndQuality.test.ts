@@ -133,9 +133,9 @@ test('Heat Network: Nuclear Reactor neighbor bonus, Heat Pipe conduction & Heat 
 
 test('Factory Engine: Nuclear fuel burn, Recycler salvage, Uranium processing & v6 quality roundtrip', () => {
   const engine = new CapytorioFactoryEngine();
-  // Hydrate unlocked techs cleanly via v6 state
+  // Hydrate unlocked techs cleanly via Envelope v1 state
   const baseState = engine.serialize();
-  baseState.unlockedTechs = ['nuclear_power', 'quality_module', 'recycling', 'uranium_processing'];
+  baseState.player.unlockedTechs = ['nuclear_power', 'quality_module', 'recycling', 'uranium_processing'];
   engine.hydrate(baseState);
   engine.addPocketItem('nuclear_reactor', 2);
   engine.addPocketItem('uranium_fuel_cell', 4);

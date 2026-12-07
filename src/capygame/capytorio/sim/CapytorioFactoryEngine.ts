@@ -384,9 +384,21 @@ import {
   type CapytorioBlueprintHost,
 } from '../core/CapytorioBlueprintService';
 import {
+  CAPYTORIO_SAVE_ENVELOPE_FORMAT,
+  CAPYTORIO_SAVE_ENVELOPE_VERSION,
+  isCapytorioSaveEnvelope,
+  type CapytorioSaveEnvelope,
+  type CapytorioSharedPlayerState,
+  type CapytorioSurfaceSnapshot,
+} from '../core/CapytorioSaveEnvelope';
+import {
   hydrateCapytorioEngineState,
+  hydrateCapytorioSharedPlayerState,
+  hydrateCapytorioSurfaceSnapshot,
   sanitizeCapytorioSerializedState,
   serializeCapytorioEngineState,
+  serializeCapytorioSharedPlayerState,
+  serializeCapytorioSurfaceSnapshot,
   type CapytorioSerializerHost,
 } from '../core/CapytorioSerializer';
 
@@ -780,105 +792,13 @@ export interface CapytorioMilestoneStatus {
   completed: boolean;
 }
 
-export interface CapytorioSerializedState {
-  version: 7;
-  activeSurfaceId?: string;
-  physicalSurfaceId?: CapytorioPlanetId;
-  viewedSurfaceId?: CapytorioSurfaceId;
-  remoteViewActive?: boolean;
-  mapGen: CapytorioMapGenConfig;
-  machines: Array<{
-    id?: number;
-    type: CapytorioMachineType;
-    variantItemId?: CapytorioItemId;
-    tierMult?: number;
-    gx: number;
-    gz: number;
-    dir: CapytorioDirection;
-    flipped?: boolean;
-    recipeId?: CapytorioRecipeId;
-    recipeQuality?: CapytorioQualityId;
-    quality?: CapytorioQualityId;
-    splitterInputPriority?: CapytorioSplitterPriority;
-    splitterOutputPriority?: CapytorioSplitterPriority;
-    splitterFilterItem?: CapytorioItemId | null;
-    inserterFilterMode?: CapytorioInserterFilterMode;
-    inserterFilters?: CapytorioItemId[];
-    inserterStackLimit?: number | null;
-    chestSlotLimit?: number | null;
-    manualDepositHold?: boolean;
-    modules?: CapytorioItemId[];
-    integrity?: number;
-    integrity01?: number;
-    accumulatorEnergyMj?: number;
-    fuelTimer?: number;
-    temperatureC?: number;
-    constantConfig?: ConstantCombinatorConfig;
-    arithmeticConfig?: ArithmeticCombinatorConfig;
-    deciderConfig?: DeciderCombinatorConfig;
-    selectorConfig?: SelectorCombinatorConfig;
-    circuitBehavior?: EntityCircuitBehavior;
-    powerSwitchClosed?: boolean;
-    speakerConfig?: SpeakerConfig;
-    displayPanelConfig?: DisplayPanelConfig;
-    logisticConfig?: LogisticChestConfig;
-    fluidBoxes?: CapytorioFluidBoxState[];
-    siloState?: CapytorioRocketSiloState;
-    orbitalRequests?: CapytorioOrbitalRequest[];
-    inputBuffer?: Partial<Record<CapytorioItemId, number>>;
-    outputBuffer?: Partial<Record<CapytorioItemId, number>>;
-    scienceDrainRemainder?: number;
-    beltItems?: Array<{
-      item: CapytorioItemId;
-      quality?: CapytorioQualityId;
-      progress: number;
-      lane?: 0 | 1;
-      squish?: number;
-      edgeProgress?: number;
-      stackCount?: number;
-      spoilage01?: number;
-    }>;
-  }>;
-  circuitWires?: CircuitWireLink[];
-  equipmentGrid?: PersonalEquipmentGridState;
-  heroWeaponLoadout?: CapytorioHeroWeaponLoadoutState;
-  spilledItems?: Array<{
-    item: CapytorioItemId;
-    lx: number;
-    y: number;
-    lz: number;
-    ry?: number;
-    isProtectedRecovery?: boolean;
-  }>;
-  fallenTrees?: CapytorioFallenTreeSerialized[];
-  rails?: CapytorioRailsSerializedData;
-  vehicles?: CapytorioVehiclesSerializedData;
-  sausageDogs?: CapytorioSausageDogsSerializedData;
-  planetExtensions?: CapytorioPlanetSerializedExtensions;
-  tileOverlays?: Array<[number, number, CapytorioTileOverlayKind]>;
-  clearedCliffs?: Array<[number, number]>;
-  otherSurfaces?: Record<string, CapytorioSerializedState>;
-  spacePlatforms?: CapytorioSpacePlatformSerialized[];
-  visitedPlanets?: CapytorioPlanetId[];
-  triggerProgress?: Record<string, number>;
-  depletions: Array<[string, number]>;
-  harvestedTrees?: string[];
-  recentTools?: string[];
-  pocketItems: Partial<Record<CapytorioItemId, number>>;
-  landingPadStorage?: Partial<Record<CapytorioItemId, number>>;
-  unlockedTechs: CapytorioTechId[];
-  activeTechId: CapytorioTechId | null;
-  techDelivered: Partial<Record<CapytorioItemId, number>>;
-  completedMilestones?: string[];
-  blueprintLibrary?: CapytorioSavedBlueprint[];
-  altModeEnabled?: boolean;
-  rocketLaunches: number;
-  researchProductivityLevel?: number;
-  repeatableTechLevels?: Record<string, number>;
-  researchQueue?: CapytorioTechId[];
-  totalProduced: number;
-  score: number;
-}
+export { CAPYTORIO_SAVE_ENVELOPE_FORMAT, CAPYTORIO_SAVE_ENVELOPE_VERSION };
+export type {
+  CapytorioSaveEnvelope,
+  CapytorioSharedPlayerState,
+  CapytorioSurfaceSnapshot,
+};
+export type CapytorioSerializedState = CapytorioSaveEnvelope;
 
 export interface CapytorioTileItemCount {
   item: CapytorioItemId;
@@ -2307,7 +2227,7 @@ export class CapytorioFactoryEngine {
   } = { gx: 0, gz: 0, dir: 0 };
 
   constructor(
-    initialState?: CapytorioSerializedState | null,
+    initialState?: CapytorioSaveEnvelope | CapytorioSurfaceSnapshot | null,
     extensions?: CapytorioFactoryExtensions
   ) {
     const self = this;
@@ -2911,6 +2831,13 @@ export class CapytorioFactoryEngine {
         }
       },
       hydratePlanetExtensions: (data) => {
+        if (data?.tileOverlays && data.tileOverlays.length > 0) {
+          const existing = this.surfaceTileOverlays.exportEntries();
+          this.surfaceTileOverlays.importEntries(data.tileOverlays, false);
+          if (existing.length > 0) {
+            this.surfaceTileOverlays.importEntries(existing, false);
+          }
+        }
         const mergedOverlays =
           this.surfaceTileOverlays.size > 0
             ? this.surfaceTileOverlays.exportEntries()
@@ -2928,9 +2855,6 @@ export class CapytorioFactoryEngine {
         if (this.aquiloKernel) {
           this.aquiloKernel.hydrate(data?.aquilo);
           this.aquiloKernel.importTileOverlays(mergedOverlays);
-        }
-        if (data?.tileOverlays && data.tileOverlays.length > 0) {
-          this.surfaceTileOverlays.importEntries(data.tileOverlays, false);
         }
         this.stashedPlanetExtensions = data ? { ...data } : null;
       },
@@ -3158,7 +3082,14 @@ export class CapytorioFactoryEngine {
       },
     };
 
-    if (initialState && initialState.version === 7) {
+    const isSurfaceSnap =
+      initialState &&
+      typeof initialState === 'object' &&
+      !isCapytorioSaveEnvelope(initialState) &&
+      typeof (initialState as CapytorioSurfaceSnapshot).surfaceId === 'string' &&
+      Array.isArray((initialState as CapytorioSurfaceSnapshot).machines);
+
+    if (initialState && (isCapytorioSaveEnvelope(initialState) || isSurfaceSnap)) {
       this.applySurfaceContextFromSerialized(initialState);
       this.hydrate(initialState);
     } else {
@@ -3167,10 +3098,15 @@ export class CapytorioFactoryEngine {
     }
   }
 
-  private applySurfaceContextFromSerialized(raw: CapytorioSerializedState): void {
-    const rawSid =
-      typeof raw.activeSurfaceId === 'string' && raw.activeSurfaceId.trim().length > 0
-        ? raw.activeSurfaceId.trim()
+  private applySurfaceContextFromSerialized(
+    raw: CapytorioSaveEnvelope | CapytorioSurfaceSnapshot
+  ): void {
+    const rawSid = isCapytorioSaveEnvelope(raw)
+      ? typeof raw.universe.activeSurfaceId === 'string' && raw.universe.activeSurfaceId.trim().length > 0
+        ? raw.universe.activeSurfaceId.trim()
+        : null
+      : typeof raw.surfaceId === 'string' && raw.surfaceId.trim().length > 0
+        ? raw.surfaceId.trim()
         : null;
     if (!rawSid || rawSid === this.surfaceId) return;
     this.surfaceId = rawSid;
@@ -19597,13 +19533,48 @@ export class CapytorioFactoryEngine {
     return cleared;
   }
 
-  public serialize(): CapytorioSerializedState {
+  public serializeSurface(surfaceId?: CapytorioSurfaceId): CapytorioSurfaceSnapshot {
+    this.ensureFluidNetworkSynced();
+    this.fluidNetwork.syncFluidBoxesToMachines();
+    return serializeCapytorioSurfaceSnapshot(this.serializerHost, surfaceId);
+  }
+
+  public serializeSharedPlayer(): CapytorioSharedPlayerState {
+    return serializeCapytorioSharedPlayerState(this.serializerHost);
+  }
+
+  public hydrateSharedPlayer(
+    player: Partial<CapytorioSharedPlayerState> | null | undefined,
+    visitedPlanets?: ReadonlyArray<CapytorioPlanetId>
+  ): void {
+    hydrateCapytorioSharedPlayerState(this.serializerHost, player, visitedPlanets);
+  }
+
+  public hydrateSurface(raw: CapytorioSurfaceSnapshot): void {
+    this.applySurfaceContextFromSerialized(raw);
+    this.sausageDogSystem?.reset();
+    this.heroWeaponCooldownSec = 0;
+    this.occupancyGridByNum.clear();
+    this.beltLinesTopoRev = -1;
+    this.spilledSpatialGridDirty = true;
+    this.lastBeltJamCount = 0;
+    this.pollutionUnits = 0;
+    this.pollutionRatePerMin = 0;
+    this.pollutionRadiusTiles = 0;
+    this.invalidateTileMemo();
+    this.tileMemoMachine.fill(null);
+    this.hasAnyOverclockedMachine = false;
+    hydrateCapytorioSurfaceSnapshot(this.serializerHost, raw);
+    this.spilledSpatialGridDirty = true;
+  }
+
+  public serialize(): CapytorioSaveEnvelope {
     this.ensureFluidNetworkSynced();
     this.fluidNetwork.syncFluidBoxesToMachines();
     return serializeCapytorioEngineState(this.serializerHost);
   }
 
-  public hydrate(raw: CapytorioSerializedState): void {
+  public hydrate(raw: CapytorioSaveEnvelope | CapytorioSurfaceSnapshot): void {
     this.applySurfaceContextFromSerialized(raw);
     this.sausageDogSystem?.reset();
     this.heroWeaponCooldownSec = 0;
@@ -19622,15 +19593,47 @@ export class CapytorioFactoryEngine {
   }
 }
 
-export function sanitizeCapytorioState(raw: unknown): CapytorioSerializedState | undefined {
-  const prevPlanet = getActiveCapytorioPlanet();
-  const prevMapGen = getActiveCapytorioMapGen();
-  try {
-    return sanitizeCapytorioSerializedState(
-      raw,
-      (candidate) => new CapytorioFactoryEngine(candidate)
-    );
-  } finally {
-    setActiveCapytorioMapGen(prevMapGen, prevPlanet);
-  }
+export function sanitizeCapytorioState(raw: unknown): CapytorioSaveEnvelope | undefined {
+  return sanitizeCapytorioSerializedState(raw, (surfaceId, spacePlatforms) => {
+    const eng = new CapytorioFactoryEngine();
+    eng.surfaceId = surfaceId;
+    eng.surfaceProperties = resolveCapytorioSurfaceProperties(surfaceId, CAPYTORIO_PLANET_CATALOG);
+    eng.sausageDogsEnabled = surfaceId === 'nauvis';
+    if (surfaceId.startsWith('space_platform') && spacePlatforms && spacePlatforms.length > 0) {
+      const plat = spacePlatforms.find((p) => p.surfaceId === surfaceId);
+      if (plat) {
+        const deckSet = new Set<string>();
+        if (Array.isArray(plat.foundationTiles)) {
+          for (let i = 0; i < plat.foundationTiles.length; i++) {
+            const t = plat.foundationTiles[i];
+            if (Array.isArray(t) && Number.isFinite(t[0]) && Number.isFinite(t[1])) {
+              deckSet.add(tileKey(Math.floor(t[0]), Math.floor(t[1])));
+            }
+          }
+        }
+        if (deckSet.size === 0) {
+          // Match CapytorioSpacePlatformEngine.hydrate() starter 10x10 fallback deck
+          for (let gx = -5; gx <= 4; gx++) {
+            for (let gz = -5; gz <= 4; gz++) {
+              deckSet.add(tileKey(gx, gz));
+            }
+          }
+        }
+        eng.spacePlatformEngine = {
+          hasFoundationAt: (sid: string, gx: number, gz: number, width = 1, height = 1) => {
+            if (sid !== surfaceId) return false;
+            const x0 = Math.floor(gx);
+            const z0 = Math.floor(gz);
+            for (let dx = 0; dx < width; dx++) {
+              for (let dz = 0; dz < height; dz++) {
+                if (!deckSet.has(tileKey(x0 + dx, z0 + dz))) return false;
+              }
+            }
+            return true;
+          },
+        } as unknown as CapytorioSpacePlatformEngineHandle;
+      }
+    }
+    return eng;
+  });
 }

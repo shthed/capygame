@@ -3,9 +3,17 @@ import type { CapytorioPlanetId } from '../../engine/OrbitalFlightPhysics';
 import { profGauge, profResume, profSubEnd, profSubStart, profSuspend } from '../../engine/gpu/ProfilerHooks';
 import type {
   CapytorioFactoryEngine,
-  CapytorioSerializedState,
   CapytorioStepCallbacks,
 } from './CapytorioFactoryEngine';
+import {
+  CAPYTORIO_SAVE_ENVELOPE_FORMAT,
+  CAPYTORIO_SAVE_ENVELOPE_VERSION,
+  buildCapytorioSaveEnvelopeMeta,
+  isCapytorioSaveEnvelope,
+  type CapytorioSaveEnvelope,
+  type CapytorioSurfaceSnapshot,
+  type CapytorioUniverseMetadata,
+} from '../core/CapytorioSaveEnvelope';
 import {
   createSpacePlatformSurfaceProperties,
   resolveCapytorioSurfaceProperties,
@@ -67,7 +75,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
   private hydratedRemoteViewActive = false;
   private universeSimSec = 0;
   public spacePlatformEngine: CapytorioSpacePlatformEngineHandle | null = null;
-  private stashedSpacePlatforms: CapytorioSerializedState['spacePlatforms'] | null = null;
+  private stashedSpacePlatforms: CapytorioSaveEnvelope['spacePlatforms'] | null = null;
   public readonly visitedPlanets = new Set<CapytorioPlanetId>(['nauvis']);
   private workerBgAccumSec = 0;
   private backgroundCheckpointVersion = 0;
@@ -212,72 +220,49 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
     if (entry.surfaceId === this.activeSurfaceId) return;
     if (!this.canOffloadSurfaceToWorker(entry.surfaceId)) return;
     entry.offloadGeneration++;
+    const sharedTech = entry.engine.serializeSharedPlayer();
     this.bgWorkerBridge.registerBackgroundSurface(
       entry.surfaceId,
-      entry.engine.serialize(),
+      entry.engine.serializeSurface(entry.surfaceId),
       entry.engine.solarOutput01,
-      simSec
+      simSec,
+      {
+        unlockedTechs: sharedTech.unlockedTechs,
+        ...(sharedTech.repeatableTechLevels
+          ? { repeatableTechLevels: sharedTech.repeatableTechLevels }
+          : {}),
+      }
     );
   }
 
   /**
-   * Hydrates a worker-produced snapshot back onto a main-thread engine while preserving
-   * player-shared state (pocket inventory, unlocked techs, triggers, visited planets,
-   * sandbox flags) and guarding against overwriting edits made after switching back.
+   * Hydrates a worker-produced pure `CapytorioSurfaceSnapshot` back onto a main-thread engine.
+   * Because `hydrateSurface()` touches strictly surface-local fields, player-global state
+   * (pocket inventory, research, blueprints, equipment, weapon loadout, sandbox flags) is
+   * preserved structurally without any snapshot/restore workaround.
    */
   private applyWorkerStatePreservingSharedPlayerState(
     entry: SurfaceEntry,
-    workerState: CapytorioSerializedState,
+    workerSurface: CapytorioSurfaceSnapshot,
     expectedTopologyRev?: number
   ): void {
     const target = entry.engine;
     if (expectedTopologyRev !== undefined && target.topologyRevision !== expectedTopologyRev) {
       return;
     }
-    const savedPocket = target.exportPocketItemsSnapshot();
-    const savedSharedPlayer = target.exportSharedPlayerStateSnapshot();
-    const savedTechs = new Set(target.unlockedTechs);
-    const savedTriggers: Record<string, number> = { ...target.triggerProgress };
-    const savedVisited = new Set(this.visitedPlanets);
-    for (const pid of target.visitedPlanets) savedVisited.add(pid);
-    const savedFreeBuild = target.freeBuildMode;
-    const savedBeltSpill = target.beltEndSpillEnabled;
-    const savedPeaceful = target.peacefulSausageDogs;
-    const savedMaxDogLen = target.maxSausageDogLength;
-
     const prevPlanet = getActiveCapytorioPlanet();
     const prevMapGen = getActiveCapytorioMapGen();
-    const switchedKernel = VALID_PLANET_IDS.has(entry.surfaceId);
+    const switchedKernel = VALID_PLANET_IDS.has(entry.surfaceId) && Boolean(workerSurface.mapGen);
     try {
-      if (switchedKernel) {
-        setActiveCapytorioMapGen(workerState.mapGen, entry.surfaceId as CapytorioPlanetId);
+      if (switchedKernel && workerSurface.mapGen) {
+        setActiveCapytorioMapGen(workerSurface.mapGen, entry.surfaceId as CapytorioPlanetId);
       }
-      target.hydrate(workerState);
+      target.hydrateSurface({ ...workerSurface, surfaceId: entry.surfaceId });
     } finally {
       if (switchedKernel && entry.surfaceId !== this.activeSurfaceId) {
         setActiveCapytorioMapGen(prevMapGen, prevPlanet);
       }
     }
-
-    // Restore player-owned pocket inventory & union shared research/progress
-    target.replacePocketItems(savedPocket);
-    for (const techId of savedTechs) {
-      target.unlockedTechs.add(techId);
-    }
-    for (const [k, v] of Object.entries(savedTriggers)) {
-      target.triggerProgress[k] = Math.max(target.triggerProgress[k] ?? 0, v);
-    }
-    for (const pid of savedVisited) {
-      if (VALID_PLANET_IDS.has(pid)) {
-        target.visitedPlanets.add(pid);
-        this.visitedPlanets.add(pid);
-      }
-    }
-    target.applySharedPlayerStateSnapshot(savedSharedPlayer);
-    target.freeBuildMode = savedFreeBuild;
-    target.beltEndSpillEnabled = savedBeltSpill;
-    target.setPeacefulSausageDogs(savedPeaceful);
-    target.setMaxSausageDogLength(savedMaxDogLen);
   }
 
   /** Pulls every worker-hosted surface back onto its authoritative main-thread engine. */
@@ -709,158 +694,111 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
     entry.lastSteppedSimSec = this.universeSimSec;
   }
 
-  public serializeActiveSurface(): CapytorioSerializedState {
-    const serialized = this.getActiveEngine().serialize();
-    serialized.activeSurfaceId = this.activeSurfaceId;
-    return serialized;
+  public serializeActiveSurface(): CapytorioSaveEnvelope {
+    return this.getActiveEngine().serialize();
   }
 
   /**
-   * Full v7 multi-surface serializer preserving 100% backward compatibility with
-   * single-surface v7 readers by storing the physical planetary surface at the root
-   * and secondary surfaces / Space Platforms / Remote View state in strictly optional fields.
+   * Serializes the entire multi-surface Capytorio universe into a greenfield
+   * `CapytorioSaveEnvelope v1` separating `meta`, `universe`, `player` (owned once at root),
+   * pure per-surface `surfaces[surfaceId]`, and optional `spacePlatforms`.
    */
   public serializeUniverse(options?: {
     physicalSurfaceId?: CapytorioPlanetId;
     viewedSurfaceId?: CapytorioSurfaceId;
     remoteViewActive?: boolean;
-  }): CapytorioSerializedState {
-    // Resolve canonical physical planetary surface as root so pocketItems & factory metrics are never stranded
-    let rootSurfaceId: CapytorioSurfaceId = this.activeSurfaceId;
+  }): CapytorioSaveEnvelope {
+    // Resolve canonical physical planetary surface
+    let resolvedPhysical: CapytorioPlanetId = this.physicalSurfaceId;
     const requestedPhysical = options?.physicalSurfaceId;
     if (
       requestedPhysical &&
       VALID_PLANET_IDS.has(requestedPhysical) &&
       this.surfaces.has(requestedPhysical)
     ) {
-      rootSurfaceId = requestedPhysical;
+      resolvedPhysical = requestedPhysical;
     } else if (this.surfaces.has(this.physicalSurfaceId)) {
-      rootSurfaceId = this.physicalSurfaceId;
+      resolvedPhysical = this.physicalSurfaceId;
     } else if (VALID_PLANET_IDS.has(this.activeSurfaceId) && this.surfaces.has(this.activeSurfaceId)) {
-      rootSurfaceId = this.activeSurfaceId;
+      resolvedPhysical = this.activeSurfaceId as CapytorioPlanetId;
     } else if (this.surfaces.has('nauvis')) {
-      rootSurfaceId = 'nauvis';
+      resolvedPhysical = 'nauvis';
     } else {
       for (let i = 0; i < this.surfaceList.length; i++) {
         const sid = this.surfaceList[i].surfaceId;
         if (VALID_PLANET_IDS.has(sid)) {
-          rootSurfaceId = sid;
+          resolvedPhysical = sid as CapytorioPlanetId;
           break;
         }
       }
     }
 
-    const serializeEntryPreferringWorker = (
+    const serializeSurfacePreferringWorker = (
       surfaceId: CapytorioSurfaceId,
-      entry: SurfaceEntry | undefined
-    ): CapytorioSerializedState => {
-      if (entry && this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)) {
+      entry: SurfaceEntry
+    ): CapytorioSurfaceSnapshot => {
+      if (this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)) {
         const cp = this.bgWorkerBridge.getLatestSnapshot(surfaceId);
         if (cp && cp.lastSteppedSimSec >= entry.lastSteppedSimSec) {
-          return { ...cp.state, activeSurfaceId: surfaceId };
+          return { ...cp.state, surfaceId };
         }
       }
-      return (entry?.engine ?? this.getActiveEngine()).serialize();
+      return entry.engine.serializeSurface(surfaceId);
     };
 
-    const rootEntry = this.surfaces.get(rootSurfaceId);
-    const rootEngine = rootEntry?.engine ?? this.getActiveEngine();
-    const root = serializeEntryPreferringWorker(rootSurfaceId, rootEntry);
-    root.activeSurfaceId = rootSurfaceId;
-    // Always preserve authoritative player pocket & shared research from the main-thread physical engine
-    if (rootEntry && this.bgWorkerBridge.isSurfaceOffloaded(rootSurfaceId)) {
-      const mainRootSnap = rootEngine.serialize();
-      root.pocketItems = mainRootSnap.pocketItems;
-      root.unlockedTechs = mainRootSnap.unlockedTechs;
-      root.triggerProgress = mainRootSnap.triggerProgress;
-      root.techDelivered = mainRootSnap.techDelivered;
-      root.activeTechId = mainRootSnap.activeTechId;
-      root.researchProductivityLevel = mainRootSnap.researchProductivityLevel;
-      root.repeatableTechLevels = mainRootSnap.repeatableTechLevels;
-      root.researchQueue = mainRootSnap.researchQueue;
-      root.completedMilestones = mainRootSnap.completedMilestones;
-      root.blueprintLibrary = mainRootSnap.blueprintLibrary;
-      root.recentTools = mainRootSnap.recentTools;
-      root.equipmentGrid = mainRootSnap.equipmentGrid;
-      root.heroWeaponLoadout = mainRootSnap.heroWeaponLoadout;
+    const surfacesOut: Record<string, CapytorioSurfaceSnapshot> = {};
+    for (const [surfaceId, entry] of this.surfaces.entries()) {
+      surfacesOut[surfaceId] = serializeSurfacePreferringWorker(surfaceId, entry);
     }
 
-    const resolvedPhysical: CapytorioPlanetId = VALID_PLANET_IDS.has(rootSurfaceId)
-      ? (rootSurfaceId as CapytorioPlanetId)
-      : this.physicalSurfaceId;
-    root.physicalSurfaceId = resolvedPhysical;
+    const playerSourceEngine =
+      this.surfaces.get(resolvedPhysical)?.engine ?? this.getActiveEngine();
+    const playerOut = playerSourceEngine.serializeSharedPlayer();
 
     const viewedId: CapytorioSurfaceId = options?.viewedSurfaceId ?? this.activeSurfaceId;
-    const isRemote = Boolean(options?.remoteViewActive || viewedId !== rootSurfaceId);
-    if (isRemote && this.surfaces.has(viewedId)) {
-      root.viewedSurfaceId = viewedId;
-      root.remoteViewActive = true;
-    } else {
-      delete root.viewedSurfaceId;
-      delete root.remoteViewActive;
-    }
-
-    const otherSurfaces: Record<string, CapytorioSerializedState> = {};
-    let otherCount = 0;
-    for (const [surfaceId, entry] of this.surfaces.entries()) {
-      if (surfaceId === rootSurfaceId) continue;
-      const child = serializeEntryPreferringWorker(surfaceId, entry);
-      child.activeSurfaceId = surfaceId;
-      delete child.otherSurfaces;
-      delete child.spacePlatforms;
-      delete child.visitedPlanets;
-      delete child.physicalSurfaceId;
-      delete child.viewedSurfaceId;
-      delete child.remoteViewActive;
-      // Deduplicate player-global state owned by the physical root surface (synced on hydrate)
-      child.unlockedTechs = [];
-      child.pocketItems = {};
-      child.techDelivered = {};
-      child.activeTechId = null;
-      delete child.completedMilestones;
-      delete child.blueprintLibrary;
-      delete child.recentTools;
-      delete child.equipmentGrid;
-      delete child.heroWeaponLoadout;
-      delete child.triggerProgress;
-      delete child.repeatableTechLevels;
-      delete child.researchQueue;
-      otherSurfaces[surfaceId] = child;
-      otherCount++;
-    }
-    if (otherCount > 0) {
-      root.otherSurfaces = otherSurfaces;
-    } else {
-      delete root.otherSurfaces;
-    }
+    const isRemote = Boolean(options?.remoteViewActive || viewedId !== resolvedPhysical);
+    const universeOut: CapytorioUniverseMetadata = {
+      activeSurfaceId: resolvedPhysical,
+      physicalSurfaceId: resolvedPhysical,
+      ...(isRemote && this.surfaces.has(viewedId)
+        ? { viewedSurfaceId: viewedId, remoteViewActive: true }
+        : {}),
+      visitedPlanets: Array.from(this.visitedPlanets),
+    };
 
     const serializedPlatforms =
       this.spacePlatformEngine?.serialize() ?? this.stashedSpacePlatforms ?? undefined;
-    if (serializedPlatforms && serializedPlatforms.length > 0) {
-      root.spacePlatforms = serializedPlatforms;
-    } else {
-      delete root.spacePlatforms;
-    }
+    const spacePlatformsOut =
+      serializedPlatforms && serializedPlatforms.length > 0 ? serializedPlatforms : undefined;
 
-    root.visitedPlanets = Array.from(this.visitedPlanets);
-    return root;
+    return {
+      format: CAPYTORIO_SAVE_ENVELOPE_FORMAT,
+      schemaVersion: CAPYTORIO_SAVE_ENVELOPE_VERSION,
+      meta: buildCapytorioSaveEnvelopeMeta(surfacesOut, spacePlatformsOut, universeOut),
+      universe: universeOut,
+      player: playerOut,
+      surfaces: surfacesOut,
+      ...(spacePlatformsOut ? { spacePlatforms: spacePlatformsOut } : {}),
+    };
   }
 
   /**
-   * Hydrates a full multi-surface v7 save (or legacy single-surface v7 save).
+   * Hydrates a greenfield `CapytorioSaveEnvelope v1` multi-surface save.
    * CRITICAL ORDERING: Hydrates `spacePlatforms` BEFORE hydrating any `space_platform_*`
    * surface engines so `canFootprintFit()` sees the saved `space_platform_foundation` tiles.
    */
   public hydrateUniverse(
-    raw: CapytorioSerializedState,
+    raw: CapytorioSaveEnvelope,
     createSurfaceEngine: CapytorioSurfaceEngineFactoryFn
   ): void {
-    // 1. Hydrate visitedPlanets (defaulting to ['nauvis'] for legacy v7 saves)
+    if (!isCapytorioSaveEnvelope(raw)) return;
+
+    // 1. Hydrate visitedPlanets
     this.visitedPlanets.clear();
     this.visitedPlanets.add('nauvis');
-    if (Array.isArray(raw.visitedPlanets)) {
-      for (let i = 0; i < raw.visitedPlanets.length; i++) {
-        const pid = raw.visitedPlanets[i];
+    if (Array.isArray(raw.universe.visitedPlanets)) {
+      for (let i = 0; i < raw.universe.visitedPlanets.length; i++) {
+        const pid = raw.universe.visitedPlanets[i];
         if (VALID_PLANET_IDS.has(pid)) {
           this.visitedPlanets.add(pid);
         }
@@ -877,15 +815,6 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       this.stashedSpacePlatforms = null;
     }
 
-    // 3. Determine root surface ID & hydrate root surface into active/reused engine
-    const rootSurfaceId: CapytorioSurfaceId =
-      typeof raw.activeSurfaceId === 'string' && raw.activeSurfaceId.trim().length > 0
-        ? raw.activeSurfaceId.trim()
-        : 'nauvis';
-    if (VALID_PLANET_IDS.has(rootSurfaceId)) {
-      this.visitedPlanets.add(rootSurfaceId as CapytorioPlanetId);
-    }
-
     const resolvePropsFor = (sid: CapytorioSurfaceId): CapytorioSurfaceProperties => {
       if (sid.startsWith('space_platform')) {
         const plat = this.spacePlatformEngine?.getPlatform(sid);
@@ -896,50 +825,73 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       return resolveCapytorioSurfaceProperties(sid, CAPYTORIO_PLANET_CATALOG);
     };
 
+    const surfaceEntries = Object.entries(raw.surfaces);
+    if (surfaceEntries.length === 0) return;
+
+    // 3. Determine primary physical planetary surface
+    let primarySurfaceId: CapytorioSurfaceId = raw.universe.physicalSurfaceId;
+    if (!raw.surfaces[primarySurfaceId]) {
+      if (raw.surfaces[raw.universe.activeSurfaceId]) {
+        primarySurfaceId = raw.universe.activeSurfaceId;
+      } else if (raw.surfaces.nauvis) {
+        primarySurfaceId = 'nauvis';
+      } else {
+        primarySurfaceId = surfaceEntries[0][0];
+      }
+    }
+    if (VALID_PLANET_IDS.has(primarySurfaceId)) {
+      this.visitedPlanets.add(primarySurfaceId as CapytorioPlanetId);
+    }
+
     const existingPrimary = this.getActiveEngine();
     this.releaseAllOffloadedSurfaces();
     this.surfaces.clear();
     this.surfaceList.length = 0;
 
-    const activeProps = resolvePropsFor(rootSurfaceId);
-    existingPrimary.surfaceId = rootSurfaceId;
-    existingPrimary.surfaceProperties = activeProps;
+    // 4. Hydrate primary surface + shared player state into reused primary engine
+    const primaryProps = resolvePropsFor(primarySurfaceId);
+    existingPrimary.surfaceId = primarySurfaceId;
+    existingPrimary.surfaceProperties = primaryProps;
     if (this.spacePlatformEngine) {
       existingPrimary.spacePlatformEngine = this.spacePlatformEngine;
     }
-    existingPrimary.hydrate(raw);
+    const visitedArray = Array.from(this.visitedPlanets);
+    existingPrimary.hydrateSharedPlayer(raw.player, visitedArray);
+    existingPrimary.hydrateSurface({ ...raw.surfaces[primarySurfaceId], surfaceId: primarySurfaceId });
     for (const pid of this.visitedPlanets) {
       existingPrimary.visitedPlanets.add(pid);
     }
-    this.registerSurface(rootSurfaceId, existingPrimary, true, activeProps);
+    this.registerSurface(primarySurfaceId, existingPrimary, true, primaryProps);
 
-    // 4. Hydrate all secondary surfaces (`otherSurfaces`) while restoring global terrain kernel cleanly
-    if (raw.otherSurfaces && typeof raw.otherSurfaces === 'object') {
-      const prevPlanet = getActiveCapytorioPlanet();
-      const prevMapGen = getActiveCapytorioMapGen();
-      try {
-        for (const [sid, childRaw] of Object.entries(raw.otherSurfaces)) {
-          if (!childRaw || typeof childRaw !== 'object' || sid === rootSurfaceId) continue;
-          if (childRaw.version !== 7) continue;
-          if (VALID_PLANET_IDS.has(sid)) {
-            this.visitedPlanets.add(sid as CapytorioPlanetId);
+    // 5. Hydrate all secondary surfaces while preserving primary surface's global terrain kernel
+    const prevPlanet = getActiveCapytorioPlanet();
+    const prevMapGen = getActiveCapytorioMapGen();
+    try {
+      for (let i = 0; i < surfaceEntries.length; i++) {
+        const [sid, surfaceSnap] = surfaceEntries[i];
+        if (!surfaceSnap || typeof surfaceSnap !== 'object' || sid === primarySurfaceId) continue;
+        if (!Array.isArray(surfaceSnap.machines)) continue;
+        if (VALID_PLANET_IDS.has(sid)) {
+          this.visitedPlanets.add(sid as CapytorioPlanetId);
+          if (surfaceSnap.mapGen) {
+            setActiveCapytorioMapGen(surfaceSnap.mapGen, sid as CapytorioPlanetId);
           }
-          const props = resolvePropsFor(sid);
-          const childEngine = createSurfaceEngine(sid, props, null);
-          childEngine.surfaceId = sid;
-          childEngine.surfaceProperties = props;
-          if (this.spacePlatformEngine) {
-            childEngine.spacePlatformEngine = this.spacePlatformEngine;
-          }
-          childEngine.hydrate(childRaw);
-          this.registerSurface(sid, childEngine, false, props);
         }
-      } finally {
-        setActiveCapytorioMapGen(prevMapGen, prevPlanet);
+        const props = resolvePropsFor(sid);
+        const childEngine = createSurfaceEngine(sid, props, null);
+        childEngine.surfaceId = sid;
+        childEngine.surfaceProperties = props;
+        if (this.spacePlatformEngine) {
+          childEngine.spacePlatformEngine = this.spacePlatformEngine;
+        }
+        childEngine.hydrateSurface({ ...surfaceSnap, surfaceId: sid });
+        this.registerSurface(sid, childEngine, false, props);
       }
+    } finally {
+      setActiveCapytorioMapGen(prevMapGen, prevPlanet);
     }
 
-    // 5. Ensure every hydrated Space Platform has a registered engine even if `otherSurfaces` omitted it
+    // 6. Ensure every hydrated Space Platform has a registered engine even if `surfaces` omitted it
     if (this.spacePlatformEngine) {
       const plats = this.spacePlatformEngine.listPlatforms();
       for (let i = 0; i < plats.length; i++) {
@@ -955,16 +907,15 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       }
     }
 
-    // 6. Resolve canonical physicalSurfaceId (Option A1: always planetary when available)
+    // 7. Resolve canonical physicalSurfaceId, activeSurfaceId, and Remote View state
     let resolvedPhysical: CapytorioPlanetId = 'nauvis';
     if (
-      typeof raw.physicalSurfaceId === 'string' &&
-      VALID_PLANET_IDS.has(raw.physicalSurfaceId) &&
-      this.surfaces.has(raw.physicalSurfaceId)
+      VALID_PLANET_IDS.has(raw.universe.physicalSurfaceId) &&
+      this.surfaces.has(raw.universe.physicalSurfaceId)
     ) {
-      resolvedPhysical = raw.physicalSurfaceId;
-    } else if (VALID_PLANET_IDS.has(rootSurfaceId)) {
-      resolvedPhysical = rootSurfaceId as CapytorioPlanetId;
+      resolvedPhysical = raw.universe.physicalSurfaceId;
+    } else if (VALID_PLANET_IDS.has(primarySurfaceId)) {
+      resolvedPhysical = primarySurfaceId as CapytorioPlanetId;
     } else if (this.surfaces.has('nauvis')) {
       resolvedPhysical = 'nauvis';
     } else {
@@ -984,47 +935,33 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       }
     }
 
-    // 7. Resolve canonical hydratedViewedSurfaceId & hydratedRemoteViewActive (with pre-fix legacy save recovery)
+    const viewedRaw = raw.universe.viewedSurfaceId;
     let resolvedViewed: CapytorioSurfaceId = resolvedPhysical;
     let resolvedRemote = false;
-    if (typeof raw.viewedSurfaceId === 'string' && this.surfaces.has(raw.viewedSurfaceId)) {
-      resolvedViewed = raw.viewedSurfaceId;
-      resolvedRemote = Boolean(raw.remoteViewActive || resolvedViewed !== resolvedPhysical);
-    } else if (rootSurfaceId.startsWith('space_platform') && this.surfaces.has(rootSurfaceId)) {
-      // Backward-compatible recovery for pre-fix saves saved while viewing a Space Platform
-      resolvedViewed = rootSurfaceId;
+    if (typeof viewedRaw === 'string' && this.surfaces.has(viewedRaw)) {
+      resolvedViewed = viewedRaw;
+      resolvedRemote = Boolean(raw.universe.remoteViewActive || resolvedViewed !== resolvedPhysical);
+    } else if (
+      typeof raw.universe.activeSurfaceId === 'string' &&
+      raw.universe.activeSurfaceId.startsWith('space_platform') &&
+      this.surfaces.has(raw.universe.activeSurfaceId)
+    ) {
+      resolvedViewed = raw.universe.activeSurfaceId;
       resolvedRemote = true;
     } else {
       resolvedViewed = resolvedPhysical;
-      resolvedRemote = Boolean(raw.remoteViewActive);
+      resolvedRemote = Boolean(raw.universe.remoteViewActive);
     }
     this.hydratedViewedSurfaceId = resolvedViewed;
     this.hydratedRemoteViewActive = resolvedRemote;
 
-    // 8. Sync shared research & global planetary terrain kernel
-    const physicalEngine = this.surfaces.get(resolvedPhysical)?.engine;
-    if (physicalEngine && physicalEngine !== existingPrimary) {
-      // Legacy pre-fix recovery: physical planet holds authoritative pocket/blueprints/equipment;
-      // union any techs/triggers/milestones from existingPrimary without wiping physical player state.
-      for (const techId of existingPrimary.unlockedTechs) {
-        physicalEngine.unlockedTechs.add(techId);
-      }
-      for (const [k, v] of Object.entries(existingPrimary.triggerProgress)) {
-        physicalEngine.triggerProgress[k] = Math.max(physicalEngine.triggerProgress[k] ?? 0, v);
-      }
-      physicalEngine.addCompletedMilestones(existingPrimary.getCompletedMilestones());
-      const physPocketEmpty = Object.keys(physicalEngine.exportPocketItemsSnapshot()).length === 0;
-      const rootPocketNonEmpty = Object.keys(existingPrimary.exportPocketItemsSnapshot()).length > 0;
-      if (physPocketEmpty && rootPocketNonEmpty) {
-        physicalEngine.copyPocketItemsFrom(existingPrimary);
-      }
-      this.syncSharedResearchFrom(physicalEngine);
-    } else {
-      this.syncSharedResearchFrom(existingPrimary);
-    }
-    if (physicalEngine && resolvedPhysical !== rootSurfaceId) {
+    // 8. Sync shared player state across all surfaces & restore global terrain kernel
+    const physicalEngine = this.surfaces.get(resolvedPhysical)?.engine ?? existingPrimary;
+    if (physicalEngine !== existingPrimary) {
+      physicalEngine.hydrateSharedPlayer(raw.player, Array.from(this.visitedPlanets));
       setActiveCapytorioMapGen(physicalEngine.getMapGenConfig(), resolvedPhysical);
     }
+    this.syncSharedResearchFrom(physicalEngine);
   }
 
   public dispose(): void {

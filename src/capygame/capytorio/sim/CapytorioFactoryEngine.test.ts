@@ -1452,7 +1452,7 @@ test('Blueprint Library remembers last 100 Cut/Copy selections, persists across 
 
   // 5. Persistence via serialize() -> hydrate() + select/delete/clear
   const serialized = engine.serialize();
-  assert.equal(serialized.blueprintLibrary?.length, MAX_CAPYTORIO_BLUEPRINT_LIBRARY);
+  assert.equal(serialized.player.blueprintLibrary?.length, MAX_CAPYTORIO_BLUEPRINT_LIBRARY);
 
   const restored = new CapytorioFactoryEngine();
   restored.hydrate(serialized);
@@ -2156,7 +2156,7 @@ test('Real-time recursive hand-crafting queue auto-queues intermediates, complet
 
   // Isolate pocket inventory via public hydrate() so automation_science_pack MUST recursively craft iron_gear_wheel
   const baseState = engine.serialize();
-  baseState.pocketItems = { iron_plate: 20, copper_plate: 10 };
+  baseState.player.pocketItems = { iron_plate: 20, copper_plate: 10 };
   engine.hydrate(baseState);
 
   const ironInit = engine.getPocketItemCount('iron_plate');
@@ -3306,10 +3306,14 @@ test('Curved left and right transport belt decks, chassis, and rails have outwar
 test('Phase 2: Hand-crafting queue conserves items exactly on surplus, nested intermediate cancel, and mid-batch cancel', () => {
   const engine = new CapytorioFactoryEngine();
   // Drain existing pocket items cleanly using hydrate to an exact controlled state
+  const baseCraft = engine.serialize();
   engine.hydrate({
-    ...engine.serialize(),
-    pocketItems: { iron_plate: 10, copper_plate: 10 },
-    machines: [],
+    ...baseCraft,
+    player: { ...baseCraft.player, pocketItems: { iron_plate: 10, copper_plate: 10 } },
+    surfaces: {
+      ...baseCraft.surfaces,
+      nauvis: { ...baseCraft.surfaces.nauvis, machines: [] },
+    },
   });
 
   // 1. Electronic circuit needs 1 iron_plate + 3 copper_cable (copper_cable yields 2 per 1 copper_plate -> 2 batches = 4 cables -> 1 surplus copper_cable).
@@ -3328,10 +3332,14 @@ test('Phase 2: Hand-crafting queue conserves items exactly on surplus, nested in
 
   // 2. Queue 1 Lab (Factorio 2.1.26: 10 electronic_circuit + 10 iron_gear_wheel + 4 transport_belt = 40 iron_plate + 15 copper_plate),
   // complete 1 of 15 copper_cable batches, then cancel the root -> exact item mass conservation!
+  const baseLab = engine.serialize();
   engine.hydrate({
-    ...engine.serialize(),
-    pocketItems: { iron_plate: 50, copper_plate: 20 },
-    machines: [],
+    ...baseLab,
+    player: { ...baseLab.player, pocketItems: { iron_plate: 50, copper_plate: 20 } },
+    surfaces: {
+      ...baseLab.surfaces,
+      nauvis: { ...baseLab.surfaces.nauvis, machines: [] },
+    },
   });
   assert.equal(engine.enqueuePocketCraft('lab', 1).ok, true);
   // Step 4 x 0.1s = 0.4s to finish 1 copper_cable batch (0.5s * 0.5 pocket speed = 0.25s..0.35s)
@@ -3359,9 +3367,10 @@ test('Phase 2: feedPocketScienceToLabs completes technology immediately and fire
   const autoCost = tech.cost.automation_science_pack ?? 10;
   engine.addPocketItem('automation_science_pack', autoCost);
   // Place a functional lab on a dry tile
+  const labState = engine.serialize();
   engine.hydrate({
-    ...engine.serialize(),
-    pocketItems: { ...engine.serialize().pocketItems, lab: 2 },
+    ...labState,
+    player: { ...labState.player, pocketItems: { ...labState.player.pocketItems, lab: 2 } },
   });
   let placed = false;
   for (let gx = 4; gx <= 20 && !placed; gx++) {
@@ -3379,7 +3388,7 @@ test('Phase 2: feedPocketScienceToLabs completes technology immediately and fire
   });
   assert.equal(fed, autoCost);
   assert.ok(
-    engine.serialize().unlockedTechs.includes('automation'),
+    engine.serialize().player.unlockedTechs.includes('automation'),
     'Tech completed immediately without extra step()'
   );
   assert.deepEqual(completed, ['automation']);
@@ -3432,9 +3441,13 @@ test('Phase 2: Passive variant capabilities reject mismatched operations and rep
 
 test('Phase 2: Underground belt preserves lane and does not spill from hood when paired exit is full; opposing belts reject head-on merge', () => {
   const engine = new CapytorioFactoryEngine();
+  const beltState = engine.serialize();
   engine.hydrate({
-    ...engine.serialize(),
-    pocketItems: { ...engine.serialize().pocketItems, underground_belt: 4, transport_belt: 4 },
+    ...beltState,
+    player: {
+      ...beltState.player,
+      pocketItems: { ...beltState.player.pocketItems, underground_belt: 4, transport_belt: 4 },
+    },
   });
   let rowGx = 8;
   let rowGz = 0;
@@ -3523,15 +3536,15 @@ test('Phase 2: Drag placement allows offshore_pump on water, getUiSnapshot is re
 
   // 2. getUiSnapshot is strictly read-only on milestones and score
   const beforeSer = engine.serialize();
-  const scoreBefore = beforeSer.score ?? 0;
-  const completedBefore = beforeSer.completedMilestones?.length ?? 0;
+  const scoreBefore = beforeSer.player.score ?? 0;
+  const completedBefore = beforeSer.player.completedMilestones?.length ?? 0;
   // Give enough iron_plate to trigger an uncompleted milestone if getUiSnapshot were mutating
   engine.addPocketItem('iron_plate', 500);
   engine.getUiSnapshot();
   const afterSer = engine.serialize();
-  assert.equal(afterSer.score ?? 0, scoreBefore, 'getUiSnapshot does not mutate score');
+  assert.equal(afterSer.player.score ?? 0, scoreBefore, 'getUiSnapshot does not mutate score');
   assert.equal(
-    afterSer.completedMilestones?.length ?? 0,
+    afterSer.player.completedMilestones?.length ?? 0,
     completedBefore,
     'getUiSnapshot does not mutate completedMilestones'
   );
@@ -3544,9 +3557,13 @@ test('Phase 2: Drag placement allows offshore_pump on water, getUiSnapshot is re
     }
   }
   assert.ok(spot);
+  const asmState = engine.serialize();
   engine.hydrate({
-    ...engine.serialize(),
-    pocketItems: { ...engine.serialize().pocketItems, assembling_machine_2: 2 },
+    ...asmState,
+    player: {
+      ...asmState.player,
+      pocketItems: { ...asmState.player.pocketItems, assembling_machine_2: 2 },
+    },
   });
   engine.addPocketItem('speed_module', 2);
   assert.equal(engine.placeMachine('assembling_machine_2', spot![0], spot![1], 0).ok, true);
@@ -3572,40 +3589,57 @@ test('Phase 2: Drag placement allows offshore_pump on water, getUiSnapshot is re
 });
 
 test('Phase 2: Save hydration sanitizes corrupted data, Factorio codec pairs tunnels, Lua parser handles concat/index/not, and Pedia matches CapytorioData', async () => {
-  // 1. Save hydration sanitization
+  // 1. Save hydration sanitization (Envelope v1)
   const engine = new CapytorioFactoryEngine();
   const sanitized = sanitizeCapytorioState({
-    version: 7,
-    mapGen: engine.getMapGenConfig(),
-    score: Number.NaN,
-    techDelivered: -99,
-    activeTechId: 'nonexistent_tech',
-    machines: [
-      {
-        id: 1,
-        type: 'chest',
-        variantItemId: 'solar_panel', // mismatched baseType ('generator' != 'chest')
-        gx: 10,
-        gz: 0,
-        dir: 0,
-        tierMult: -5,
-        modules: ['speed_module', 'invalid_mod', 'speed_module', 'speed_module', 'speed_module'],
-        beltItems: [{ item: 'iron_ore', progress: 99, lane: 0 }],
-        inputBuffer: { iron_ore: -10, copper_ore: 3 },
-        outputBuffer: { iron_plate: Number.NaN, copper_plate: 2 },
+    format: 'capytorio-save-envelope',
+    schemaVersion: 1,
+    universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+    player: {
+      pocketItems: {},
+      unlockedTechs: [],
+      score: Number.NaN,
+      techDelivered: -99,
+      activeTechId: 'nonexistent_tech',
+      rocketLaunches: 0,
+      totalProduced: 0,
+    },
+    surfaces: {
+      nauvis: {
+        surfaceId: 'nauvis',
+        mapGen: engine.getMapGenConfig(),
+        machines: [
+          {
+            id: 1,
+            type: 'chest',
+            variantItemId: 'solar_panel', // mismatched baseType ('generator' != 'chest')
+            gx: 10,
+            gz: 0,
+            dir: 0,
+            tierMult: -5,
+            modules: ['speed_module', 'invalid_mod', 'speed_module', 'speed_module', 'speed_module'],
+            beltItems: [{ item: 'iron_ore', progress: 99, lane: 0 }],
+            inputBuffer: { iron_ore: -10, copper_ore: 3 },
+            outputBuffer: { iron_plate: Number.NaN, copper_plate: 2 },
+          },
+          {
+            id: 2,
+            type: 'belt',
+            gx: 10,
+            gz: 0, // overlapping footprint with machine 1!
+            dir: 1,
+          },
+        ],
       },
-      {
-        id: 2,
-        type: 'belt',
-        gx: 10,
-        gz: 0, // overlapping footprint with machine 1!
-        dir: 1,
-      },
-    ],
+    },
   });
   assert.ok(sanitized);
   engine.hydrate(sanitized!);
-  assert.equal(engine.serialize().techDelivered.automation_science_pack ?? 0, 0, 'Negative techDelivered sanitized');
+  assert.equal(
+    engine.serialize().player.techDelivered.automation_science_pack ?? 0,
+    0,
+    'Negative techDelivered sanitized'
+  );
   assert.equal(engine.machines.size, 1, 'Overlapping duplicate machine skipped during hydration');
   const hydrated = engine.getMachineAt(10, 0)!;
   assert.equal(hydrated.variantItemId, 'iron_chest', 'Mismatched variantItemId normalized to canonical starter iron_chest');
@@ -4310,14 +4344,18 @@ test('Capytorio hero can walk freely through splitters from any direction withou
 
 test('Assembling Machine stops crafting and freezes 3D working animation when output buffer is full (blocked belt)', () => {
   const engine = new CapytorioFactoryEngine();
+  const baseAsm = engine.serialize();
   engine.hydrate({
-    ...engine.serialize(),
-    pocketItems: {
-      ...engine.serialize().pocketItems,
-      assembling_machine_1: 4,
-      inserter: 4,
-      transport_belt: 4,
-      electric_furnace: 4,
+    ...baseAsm,
+    player: {
+      ...baseAsm.player,
+      pocketItems: {
+        ...baseAsm.player.pocketItems,
+        assembling_machine_1: 4,
+        inserter: 4,
+        transport_belt: 4,
+        electric_furnace: 4,
+      },
     },
   });
 
@@ -4361,7 +4399,7 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
   assert.equal(outputAfterFull, 200, `Assembler output buffer stops at exact stack cap 200 (got ${outputAfterFull})`);
   assert.equal(asm.craftProgress, 0, 'craftProgress must reset to 0 immediately when output buffer hits full');
   const platesAfterFull = asm.inputBuffer.copper_plate ?? 0;
-  const producedAfterFull = engine.serialize().totalProduced;
+  const producedAfterFull = engine.serialize().player.totalProduced;
   const detailFull = engine.inspectTileSnapshot(10, 10);
   assert.equal(detailFull.machine?.status, 'Full', 'Inspected assembler must report Full status');
   assert.equal(detailFull.machine?.craftProgress, 0, 'Inspected assembler must report 0 craftProgress when Full');
@@ -4386,7 +4424,7 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
   }
   assert.equal(asm.outputBuffer.copper_cable, outputAfterFull, 'Output buffer stays frozen while belt is full');
   assert.equal(asm.inputBuffer.copper_plate, platesAfterFull, 'Input ingredients must not drain while output is full');
-  assert.equal(engine.serialize().totalProduced, producedAfterFull, 'totalProduced must not advance while output is full');
+  assert.equal(engine.serialize().player.totalProduced, producedAfterFull, 'totalProduced must not advance while output is full');
   assert.equal(asm.craftProgress, 0, 'craftProgress remains strictly 0 while output is full');
 
   // Verify 3D Capytorio3DRenderer stops spinning gears, parks press head, and dims status lamp when Full
@@ -4593,24 +4631,38 @@ test('Factorio 2.1.26 Catalog Integrity: zero banned legacy names, zero duplicat
   assert.deepEqual(getCapytorioFootprint('chest', 'big_electric_pole', 0), { width: 2, height: 2 });
   assert.deepEqual(getCapytorioFootprint('chest', 'substation', 0), { width: 2, height: 2 });
 
-  // 5. Clean rejection of legacy version: 2..6 saves by BOTH shallow & full sanitizers + version: 7 acceptance
-  const validV7 = freshEngine.serialize();
-  assert.equal(validV7.version, 7);
-  assert.ok(sanitizeCapytorioStateShallow(validV7), 'Shallow guard accepts version 7');
-  assert.ok(sanitizeCapytorioState(validV7), 'Full sanitizer accepts version 7');
-  const legacyV6 = { ...validV7, version: 6 };
+  // 5. Clean rejection of legacy version: 2..7 saves by BOTH shallow & full sanitizers + Envelope v1 acceptance
+  const validEnv = freshEngine.serialize();
+  assert.equal(validEnv.format, 'capytorio-save-envelope');
+  assert.equal(validEnv.schemaVersion, 1);
+  assert.equal(
+    sanitizeCapytorioStateShallow(validEnv),
+    validEnv,
+    'Shallow guard accepts Envelope v1 zero-clone (returns same reference)'
+  );
+  assert.ok(sanitizeCapytorioState(validEnv), 'Full sanitizer accepts Envelope v1');
+  const legacyV7 = {
+    version: 7,
+    mapGen: validEnv.surfaces.nauvis.mapGen,
+    machines: [],
+    pocketItems: {},
+    unlockedTechs: [],
+  };
+  assert.equal(sanitizeCapytorioStateShallow(legacyV7), undefined, 'Shallow guard rejects legacy version 7');
+  assert.equal(sanitizeCapytorioState(legacyV7), undefined, 'Full sanitizer rejects legacy version 7');
+  const legacyV6 = { ...legacyV7, version: 6 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV6), undefined, 'Shallow guard rejects legacy version 6');
   assert.equal(sanitizeCapytorioState(legacyV6), undefined, 'Full sanitizer rejects legacy version 6');
-  const legacyV5 = { ...validV7, version: 5 };
+  const legacyV5 = { ...legacyV7, version: 5 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV5), undefined, 'Shallow guard rejects legacy version 5');
   assert.equal(sanitizeCapytorioState(legacyV5), undefined, 'Full sanitizer rejects legacy version 5');
-  const legacyV4 = { ...validV7, version: 4 };
+  const legacyV4 = { ...legacyV7, version: 4 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV4), undefined, 'Shallow guard rejects legacy version 4');
   assert.equal(sanitizeCapytorioState(legacyV4), undefined, 'Full sanitizer rejects legacy version 4');
-  const legacyV3 = { ...validV7, version: 3 };
+  const legacyV3 = { ...legacyV7, version: 3 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV3), undefined, 'Shallow guard rejects legacy version 3');
   assert.equal(sanitizeCapytorioState(legacyV3), undefined, 'Full sanitizer rejects legacy version 3');
-  const legacyV2 = { ...validV7, version: 2 };
+  const legacyV2 = { ...legacyV7, version: 2 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV2), undefined, 'Shallow guard rejects legacy version 2');
   assert.equal(sanitizeCapytorioState(legacyV2), undefined, 'Full sanitizer rejects legacy version 2');
 

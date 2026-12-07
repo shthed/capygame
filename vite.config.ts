@@ -52,9 +52,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.87.4';
+      : '1.88.0';
   } catch {
-    return '1.87.4';
+    return '1.88.0';
   }
 })();
 
@@ -166,7 +166,10 @@ export default defineConfig(({ command }) => {
           ) {
             return 'worker-capytorio-networks';
           }
-          if (norm.includes('/src/capygame/capytorio/core/CapytorioSerializer')) {
+          if (
+            norm.includes('/src/capygame/capytorio/core/CapytorioSerializer') ||
+            norm.includes('/src/capygame/capytorio/core/CapytorioSaveEnvelope')
+          ) {
             return 'worker-capytorio-save';
           }
           if (norm.includes('/src/capygame/capytorio/dogs/')) {
@@ -314,7 +317,10 @@ export default defineConfig(({ command }) => {
             ) {
               return 'feature-capytorio-networks';
             }
-            if (norm.includes('/src/capygame/capytorio/core/CapytorioSerializer.ts')) {
+            if (
+              norm.includes('/src/capygame/capytorio/core/CapytorioSerializer.ts') ||
+              norm.includes('/src/capygame/capytorio/core/CapytorioSaveEnvelope.ts')
+            ) {
               return 'feature-capytorio-save';
             }
             if (

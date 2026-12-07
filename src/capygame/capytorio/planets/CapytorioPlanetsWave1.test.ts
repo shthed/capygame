@@ -326,10 +326,12 @@ test('Vulcanus 64-segment Lava Mega-Sausage-Dogs, Demolisher territories & Artil
     assert.equal(wagonShot.dogsAffected, 1);
     assert.equal(wagonPlaced.cars[0].cargoInventory?.artillery_shell, 2);
 
-    // 5. v7 Save round-trip preserves claimed territories, Foundry, Big Mining Drill, Turbo belt, and Artillery wagon
+    // 5. Envelope v1 Save round-trip preserves claimed territories, Foundry, Big Mining Drill, Turbo belt, and Artillery wagon
     const saved = engine.serialize();
-    assert.equal(saved.version, 7);
-    assert.ok(saved.planetExtensions?.vulcanus?.claimedTerritoryIds.includes(terr.id));
+    assert.equal(saved.format, 'capytorio-save-envelope');
+    assert.equal(saved.schemaVersion, 1);
+    const savedSurface = saved.surfaces[saved.universe.activeSurfaceId];
+    assert.ok(savedSurface?.planetExtensions?.vulcanus?.claimedTerritoryIds.includes(terr.id));
 
     const vulcanus2 = new CapytorioVulcanusKernel();
     const rail2 = new CapytorioRailNetwork();
@@ -850,11 +852,12 @@ test('Fulgora 4x4 Tesla turret chain-lightning slow, Mech armor jetpack hover, e
     });
     assert.ok((nauvisDog.electricSlowSec ?? 0) >= 1.9, 'Nauvis Sausage Dog must receive 2.0s electric slow debuff');
 
-    // 4. v7 serialization round-trip preserves Fulgora storm clock & telemetry
+    // 4. Envelope v1 serialization round-trip preserves Fulgora storm clock & telemetry
     fulgora.setStormTimeSec(123.5);
     fulgora.triggerLightningStrikeAt(engine, -50, -50);
     const saved = engine.serialize();
-    assert.ok(saved.planetExtensions?.fulgora, 'v7 save must include planetExtensions.fulgora');
+    const savedSurface = saved.surfaces[saved.universe.activeSurfaceId];
+    assert.ok(savedSurface?.planetExtensions?.fulgora, 'Envelope v1 save must include planetExtensions.fulgora');
     const restoredFulgora = new CapytorioFulgoraKernel();
     const restored = new CapytorioFactoryEngine(saved, { fulgoraKernel: restoredFulgora });
     assert.ok(Math.abs(restoredFulgora.getStormTimeSec() - 123.5) < 0.05);

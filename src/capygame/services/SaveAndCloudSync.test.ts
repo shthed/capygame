@@ -840,17 +840,28 @@ test('CloudSyncService: parseGisExpiresInSeconds and GIS script loader remove fa
 test('Off-thread Factory Save Worker pipeline: prebaked JSON assembly, IDB overflow commit, pruning & multi-tab guard', async () => {
   // 1. Prebaked factory JSON assembly produces valid JSON identical to direct serialization
   const shellJson = JSON.stringify({ coins: 42, dna: 7 });
-  const factoryJson = JSON.stringify({ version: 7, machines: [{ id: 1, type: 'belt' }] });
+  const factoryJson = JSON.stringify({
+    format: 'capytorio-save-envelope',
+    schemaVersion: 1,
+    universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+    player: { pocketItems: {}, unlockedTechs: [], activeTechId: null, techDelivered: {}, rocketLaunches: 0, totalProduced: 0, score: 0 },
+    surfaces: { nauvis: { surfaceId: 'nauvis', mapGen: { seed: 1 }, machines: [{ id: 1, type: 'belt' }] } },
+  });
   const assembled = ProgressionService.assembleStatsJsonWithPrebakedFactory(shellJson, factoryJson);
-  const parsed = JSON.parse(assembled) as { coins: number; dna: number; capytorioFactory: { version: number; machines: unknown[] } };
+  const parsed = JSON.parse(assembled) as {
+    coins: number;
+    dna: number;
+    capytorioFactory: { format: string; schemaVersion: number; surfaces: { nauvis: { machines: unknown[] } } };
+  };
   assert.equal(parsed.coins, 42);
   assert.equal(parsed.dna, 7);
-  assert.equal(parsed.capytorioFactory.version, 7);
-  assert.equal(parsed.capytorioFactory.machines.length, 1);
+  assert.equal(parsed.capytorioFactory.format, 'capytorio-save-envelope');
+  assert.equal(parsed.capytorioFactory.schemaVersion, 1);
+  assert.equal(parsed.capytorioFactory.surfaces.nauvis.machines.length, 1);
 
   // Empty shell edge case
   const fromEmpty = ProgressionService.assembleStatsJsonWithPrebakedFactory('{}', factoryJson);
-  assert.equal(JSON.parse(fromEmpty).capytorioFactory.version, 7);
+  assert.equal(JSON.parse(fromEmpty).capytorioFactory.schemaVersion, 1);
 
   // 2. End-to-end off-thread save staging (below threshold inline + above threshold IDB overflow + multi-tab guard)
   const idbRecords = new Map<number, FactoryIdbRevisionRecord>();
@@ -895,20 +906,23 @@ test('Off-thread Factory Save Worker pipeline: prebaked JSON assembly, IDB overf
     };
     (globalThis as Record<string, unknown>).localStorage = mockStorage;
     ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_worker_save_test' });
-    ProgressionService.setFactoryOverflowThresholdForTest(120);
+    ProgressionService.setFactoryOverflowThresholdForTest(550);
 
     // 2a. Small factory stays inline via prebaked assembly (no IDB write)
     const smallFactory = {
-      version: 7,
-      machines: [],
-      inventory: {},
+      format: 'capytorio-save-envelope',
+      schemaVersion: 1,
+      meta: { savedAtMs: 1000, totalMachineCount: 0, surfaceIds: ['nauvis'], requiredTiers: { rails: false, space: false, planets: [] } },
+      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+      player: { pocketItems: {}, unlockedTechs: [], activeTechId: null, techDelivered: {}, rocketLaunches: 0, totalProduced: 0, score: 0 },
+      surfaces: { nauvis: { surfaceId: 'nauvis', mapGen: { seed: 1 }, machines: [] } },
     } as unknown as NonNullable<typeof INITIAL_PLAYER_STATS.capytorioFactory>;
     const smallStage = await stageFactorySaveOffThread({
       rev: 1,
       tabId: 'tab_worker_save_test',
       updatedAtMs: 1000,
       machineCount: 0,
-      overflowThresholdBytes: 120,
+      overflowThresholdBytes: 550,
       factorySnapshot: smallFactory,
     });
     assert.equal(smallStage.ok, true);
@@ -925,21 +939,32 @@ test('Off-thread Factory Save Worker pipeline: prebaked JSON assembly, IDB overf
     assert.equal(inlineCommitted, true);
     const savedInline = JSON.parse(store.get('capy_game_save_v3')!);
     assert.equal(savedInline.coins, 555);
-    assert.equal(savedInline.capytorioFactory.version, 7);
+    assert.equal(savedInline.capytorioFactory.format, 'capytorio-save-envelope');
+    assert.equal(savedInline.capytorioFactory.schemaVersion, 1);
     assert.equal(savedInline.capytorioFactoryOverflow, undefined);
 
-    // 2b. Large factory overflows to IndexedDB off-thread and writes compact pointer to localStorage
-    const bigMachines = Array.from({ length: 12 }, (_, i) => ({
+    // 2b. Large multi-surface factory overflows to IndexedDB off-thread and writes compact pointer with total multi-surface machineCount
+    const bigMachines = Array.from({ length: 10 }, (_, i) => ({
       id: i + 1,
       type: 'belt',
       gx: i,
       gz: 0,
       dir: 0,
     }));
+    const vulcanusMachines = [
+      { id: 1, type: 'belt', gx: 1, gz: 1, dir: 0 },
+      { id: 2, type: 'belt', gx: 2, gz: 1, dir: 0 },
+    ];
     const bigFactory = {
-      version: 7,
-      machines: bigMachines,
-      inventory: { iron_ore: 99 },
+      format: 'capytorio-save-envelope',
+      schemaVersion: 1,
+      meta: { savedAtMs: 3000, totalMachineCount: 12, surfaceIds: ['nauvis', 'vulcanus'], requiredTiers: { rails: false, space: false, planets: ['vulcanus'] } },
+      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+      player: { pocketItems: { iron_ore: 99 }, unlockedTechs: [], activeTechId: null, techDelivered: {}, rocketLaunches: 0, totalProduced: 0, score: 0 },
+      surfaces: {
+        nauvis: { surfaceId: 'nauvis', mapGen: { seed: 1 }, machines: bigMachines },
+        vulcanus: { surfaceId: 'vulcanus', mapGen: { seed: 1 }, machines: vulcanusMachines },
+      },
     } as unknown as NonNullable<typeof INITIAL_PLAYER_STATS.capytorioFactory>;
     const bigStats = {
       ...structuredClone(INITIAL_PLAYER_STATS),
@@ -1019,14 +1044,23 @@ test('Regression: non-factory saveStats preserves active capytorioFactory & newe
 
     // 1. Overflow a Capytorio megabase snapshot into IndexedDB
     const bigFactory = {
-      version: 7,
-      mapGen: { seed: 42 },
-      machines: Array.from({ length: 14 }, (_, i) => ({
-        type: 'belt',
-        gx: i,
-        gz: 0,
-        dir: 1,
-      })),
+      format: 'capytorio-save-envelope',
+      schemaVersion: 1,
+      meta: { savedAtMs: 10_000, totalMachineCount: 14, surfaceIds: ['nauvis'], requiredTiers: { rails: false, space: false, planets: [] } },
+      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+      player: { pocketItems: {}, unlockedTechs: [], activeTechId: null, techDelivered: {}, rocketLaunches: 0, totalProduced: 0, score: 0 },
+      surfaces: {
+        nauvis: {
+          surfaceId: 'nauvis',
+          mapGen: { seed: 42 },
+          machines: Array.from({ length: 14 }, (_, i) => ({
+            type: 'belt',
+            gx: i,
+            gz: 0,
+            dir: 1,
+          })),
+        },
+      },
     } as unknown as NonNullable<typeof INITIAL_PLAYER_STATS.capytorioFactory>;
 
     const baseStats = {
@@ -1107,40 +1141,50 @@ test('SaveStorageAnalyzer: reports exact byte breakdown by data type & compacts 
     (globalThis as Record<string, unknown>).sessionStorage = mockSessionStorage;
     ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_storage_analyzer' });
 
-    // Seed verbose multi-surface Capytorio v7 save, legacy v2 save, pretty-printed procedural config, settings, ghost & stale IDB record
+    // Seed verbose multi-surface Capytorio Envelope v1 save, legacy v2 save, pretty-printed procedural config, settings, ghost & stale IDB record
     const verboseFactory = {
-      version: 7,
-      activeSurfaceId: 'nauvis',
-      mapGen: { seed: 12345 },
-      machines: Array.from({ length: 12 }, (_, i) => ({
-        id: i + 1,
-        type: 'belt',
-        gx: i,
-        gz: 0,
-        dir: 1,
-        inputBuffer: {},
-        outputBuffer: {},
-        beltItems: [],
-      })),
-      otherSurfaces: {
-        vulcanus: {
-          version: 7,
-          activeSurfaceId: 'vulcanus',
+      format: 'capytorio-save-envelope',
+      schemaVersion: 1,
+      meta: { savedAtMs: 1000, totalMachineCount: 13, surfaceIds: ['nauvis', 'vulcanus'], requiredTiers: { rails: false, space: false, planets: ['vulcanus'] } },
+      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+      player: {
+        pocketItems: { iron_plate: 50 },
+        unlockedTechs: ['logistics', 'automation'],
+        activeTechId: null,
+        techDelivered: {},
+        completedMilestones: [],
+        altModeEnabled: true,
+        rocketLaunches: 0,
+        totalProduced: 0,
+        score: 0,
+      },
+      surfaces: {
+        nauvis: {
+          surfaceId: 'nauvis',
           mapGen: { seed: 12345 },
-          machines: [{ id: 1, type: 'belt', gx: 1, gz: 1, dir: 1, inputBuffer: {}, outputBuffer: {}, beltItems: [] }],
-          unlockedTechs: ['logistics', 'automation'],
-          pocketItems: { iron_plate: 50 },
+          machines: Array.from({ length: 12 }, (_, i) => ({
+            id: i + 1,
+            type: 'belt',
+            gx: i,
+            gz: 0,
+            dir: 1,
+            inputBuffer: {},
+            outputBuffer: {},
+            beltItems: [],
+          })),
+          depletions: [],
+          harvestedTrees: [],
+        },
+        vulcanus: {
+          surfaceId: 'vulcanus',
+          mapGen: { seed: 12345 },
+          machines: [
+            { id: 1, type: 'belt', gx: 1, gz: 1, dir: 1, inputBuffer: {}, outputBuffer: {}, beltItems: [] },
+          ],
+          depletions: [],
+          harvestedTrees: [],
         },
       },
-      depletions: [],
-      harvestedTrees: [],
-      pocketItems: { iron_plate: 50 },
-      unlockedTechs: ['logistics', 'automation'],
-      activeTechId: null,
-      techDelivered: {},
-      rocketLaunches: 0,
-      totalProduced: 0,
-      score: 0,
     };
 
     const statsWithFactory = {
@@ -1166,7 +1210,7 @@ test('SaveStorageAnalyzer: reports exact byte breakdown by data type & compacts 
       updatedAtMs: 1000,
       bytes: 200,
       machineCount: 1,
-      factoryJson: JSON.stringify({ version: 7, machines: [], stale: 'x'.repeat(160) }),
+      factoryJson: JSON.stringify({ format: 'capytorio-save-envelope', schemaVersion: 1, stale: 'x'.repeat(160) }),
     });
 
     const before = await analyzeBrowserSaveStorageAsync();
@@ -1235,25 +1279,34 @@ test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B),
 
     // 1. Inline save with circuit wires using canonical machineIdA/machineIdB and altModeEnabled: false
     const inlineFactory = {
-      version: 7,
-      activeSurfaceId: 'nauvis',
-      mapGen: { seed: 42 },
-      altModeEnabled: false,
-      machines: [
-        { id: 101, type: 'chest', gx: 0, gz: 0, dir: 0, inputBuffer: {}, outputBuffer: {}, beltItems: [] },
-        { id: 202, type: 'inserter', gx: 1, gz: 0, dir: 1, inputBuffer: {}, outputBuffer: {}, beltItems: [] },
-        { id: 303, type: 'belt', gx: 2, gz: 0, dir: 1, inputBuffer: {}, outputBuffer: {}, beltItems: [] },
-      ],
-      circuitWires: [{ color: 'red', machineIdA: 101, machineIdB: 202 }],
-      depletions: [],
-      harvestedTrees: [],
-      pocketItems: {},
-      unlockedTechs: [],
-      activeTechId: null,
-      techDelivered: {},
-      rocketLaunches: 0,
-      totalProduced: 0,
-      score: 0,
+      format: 'capytorio-save-envelope',
+      schemaVersion: 1,
+      meta: { savedAtMs: 1000, totalMachineCount: 3, surfaceIds: ['nauvis'], requiredTiers: { rails: false, space: false, planets: [] } },
+      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+      player: {
+        pocketItems: {},
+        unlockedTechs: [],
+        activeTechId: null,
+        techDelivered: {},
+        altModeEnabled: false,
+        rocketLaunches: 0,
+        totalProduced: 0,
+        score: 0,
+      },
+      surfaces: {
+        nauvis: {
+          surfaceId: 'nauvis',
+          mapGen: { seed: 42 },
+          machines: [
+            { id: 101, type: 'chest', gx: 0, gz: 0, dir: 0, inputBuffer: {}, outputBuffer: {}, beltItems: [] },
+            { id: 202, type: 'inserter', gx: 1, gz: 0, dir: 1, inputBuffer: {}, outputBuffer: {}, beltItems: [] },
+            { id: 303, type: 'belt', gx: 2, gz: 0, dir: 1, inputBuffer: {}, outputBuffer: {}, beltItems: [] },
+          ],
+          circuitWires: [{ color: 'red', machineIdA: 101, machineIdB: 202 }],
+          depletions: [],
+          harvestedTrees: [],
+        },
+      },
     };
 
     const statsInline = {
@@ -1266,41 +1319,75 @@ test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B),
     const inlineCompact = await compactBrowserSaveStorageAsync();
     assert.ok(inlineCompact.bytesReclaimed > 0);
     const savedInlineAfter = JSON.parse(env.store.get('capy_game_save_v3')!);
-    const machinesAfter = savedInlineAfter.capytorioFactory.machines as Array<Record<string, unknown>>;
+    const machinesAfter = savedInlineAfter.capytorioFactory.surfaces.nauvis.machines as Array<Record<string, unknown>>;
     assert.equal(machinesAfter[0].id, 101, 'Circuit-wired machineIdA must keep its numeric id');
     assert.equal(machinesAfter[1].id, 202, 'Circuit-wired machineIdB must keep its numeric id');
     assert.equal(machinesAfter[2].id, undefined, 'Unwired machine id should be stripped');
     assert.equal(
-      savedInlineAfter.capytorioFactory.altModeEnabled,
+      savedInlineAfter.capytorioFactory.player.altModeEnabled,
       false,
       'Explicit altModeEnabled=false must never be stripped during compaction'
     );
     const revAfter = ProgressionService.readStoredSaveMeta()?.rev ?? 0;
     assert.ok(revAfter > revBefore, 'Compaction must advance capy_game_save_meta_v1 revision');
 
-    // 2. IndexedDB-overflow megabase compaction compacts IDB payload and atomically advances overflow rev
+    // 2. IndexedDB-overflow megabase compaction compacts IDB payload, counts multi-surface machines, and records exact UTF-8 bytes
+    const multiByteTag = '\u6c34'.repeat(24);
     const verboseIdbFactory = {
-      ...inlineFactory,
-      altModeEnabled: true,
-      machines: Array.from({ length: 20 }, (_, i) => ({
-        id: i + 1,
-        type: 'belt',
-        gx: i,
-        gz: 2,
-        dir: 1,
-        inputBuffer: {},
-        outputBuffer: {},
-        beltItems: [],
-      })),
-      circuitWires: [{ color: 'green', machineIdA: 3, machineIdB: 4 }],
+      format: 'capytorio-save-envelope',
+      schemaVersion: 1,
+      meta: { savedAtMs: 5000, totalMachineCount: 22, surfaceIds: ['nauvis', 'vulcanus'], requiredTiers: { rails: false, space: false, planets: ['vulcanus'] } },
+      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+      player: {
+        pocketItems: {},
+        unlockedTechs: [],
+        activeTechId: null,
+        techDelivered: {},
+        altModeEnabled: true,
+        blueprintLibrary: [
+          { id: 'bp_utf8', label: multiByteTag, sourceMode: 'copy', createdAt: 1, width: 1, height: 1, entries: [] },
+        ],
+        rocketLaunches: 0,
+        totalProduced: 0,
+        score: 0,
+      },
+      surfaces: {
+        nauvis: {
+          surfaceId: 'nauvis',
+          mapGen: { seed: 42 },
+          machines: Array.from({ length: 20 }, (_, i) => ({
+            id: i + 1,
+            type: 'belt',
+            gx: i,
+            gz: 2,
+            dir: 1,
+            inputBuffer: {},
+            outputBuffer: {},
+            beltItems: [],
+          })),
+          circuitWires: [{ color: 'green', machineIdA: 3, machineIdB: 4 }],
+          depletions: [],
+          harvestedTrees: [],
+        },
+        vulcanus: {
+          surfaceId: 'vulcanus',
+          mapGen: { seed: 42 },
+          machines: [
+            { id: 1, type: 'belt', gx: 0, gz: 0, dir: 1, inputBuffer: {}, outputBuffer: {}, beltItems: [] },
+            { id: 2, type: 'belt', gx: 1, gz: 0, dir: 1, inputBuffer: {}, outputBuffer: {}, beltItems: [] },
+          ],
+          depletions: [],
+        },
+      },
     };
     const verboseIdbJson = JSON.stringify(verboseIdbFactory);
+    const verboseIdbBytes = measureUtf8ByteLength(verboseIdbJson);
     idbRecords.set(5, {
       rev: 5,
       tabId: 'tab_compact_regression',
       updatedAtMs: 5000,
-      bytes: verboseIdbJson.length,
-      machineCount: 20,
+      bytes: verboseIdbBytes,
+      machineCount: 22,
       factoryJson: verboseIdbJson,
     });
     const statsOverflow = {
@@ -1309,8 +1396,8 @@ test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B),
       capytorioFactoryOverflow: {
         store: FACTORY_IDB_DB_NAME,
         rev: 5,
-        bytes: verboseIdbJson.length,
-        machineCount: 20,
+        bytes: verboseIdbBytes,
+        machineCount: 22,
         updatedAtMs: 5000,
       },
     };
@@ -1323,11 +1410,24 @@ test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B),
     assert.ok(newRev > 5, 'Compacted IDB save must advance overflow revision pointer');
     assert.equal(idbRecords.size, 1, 'Old IDB revision must be pruned after committing compacted rev');
     const compactedIdbRec = idbRecords.get(newRev)!;
+    const expectedUtf8Bytes = measureUtf8ByteLength(compactedIdbRec.factoryJson);
+    assert.ok(expectedUtf8Bytes > compactedIdbRec.factoryJson.length, 'Multi-byte UTF-8 JSON exceeds UTF-16 length');
+    assert.equal(compactedIdbRec.bytes, expectedUtf8Bytes, 'IDB record bytes must store UTF-8 byte length');
+    assert.equal(
+      savedOverflowAfter.capytorioFactoryOverflow.bytes,
+      expectedUtf8Bytes,
+      'Overflow pointer bytes must store UTF-8 byte length'
+    );
+    assert.equal(
+      savedOverflowAfter.capytorioFactoryOverflow.machineCount,
+      22,
+      'IDB compaction must count machines across all surfaces'
+    );
     const compactedIdbObj = JSON.parse(compactedIdbRec.factoryJson);
-    assert.equal(compactedIdbObj.altModeEnabled, undefined, 'Default altModeEnabled=true should be omitted');
-    assert.equal(compactedIdbObj.machines[2].id, 3, 'IDB compaction preserves machineIdA');
-    assert.equal(compactedIdbObj.machines[3].id, 4, 'IDB compaction preserves machineIdB');
-    assert.equal(compactedIdbObj.machines[0].id, undefined, 'IDB compaction strips unwired machine id');
+    assert.equal(compactedIdbObj.player.altModeEnabled, undefined, 'Default altModeEnabled=true should be omitted');
+    assert.equal(compactedIdbObj.surfaces.nauvis.machines[2].id, 3, 'IDB compaction preserves machineIdA');
+    assert.equal(compactedIdbObj.surfaces.nauvis.machines[3].id, 4, 'IDB compaction preserves machineIdB');
+    assert.equal(compactedIdbObj.surfaces.nauvis.machines[0].id, undefined, 'IDB compaction strips unwired machine id');
   } finally {
     setFactoryIdbAdapterForTest(null);
     ProgressionService.resetMultiTabSyncStateForTest();
@@ -1365,23 +1465,33 @@ test('Regression: same-tab resetStats invalidates in-flight async IDB save so de
     ProgressionService.setFactoryOverflowThresholdForTest(256);
 
     const hugeFactory = {
-      version: 7 as const,
-      mapGen: { seed: 99 },
-      machines: Array.from({ length: 15 }, (_, i) => ({
-        id: i + 1,
-        type: 'belt' as const,
-        gx: i,
-        gz: 0,
-        dir: 1 as const,
-      })),
-      depletions: [],
-      pocketItems: { iron_plate: 999 },
-      unlockedTechs: [],
-      activeTechId: null,
-      techDelivered: {},
-      rocketLaunches: 0,
-      totalProduced: 0,
-      score: 0,
+      format: 'capytorio-save-envelope' as const,
+      schemaVersion: 1 as const,
+      meta: { savedAtMs: 1000, totalMachineCount: 15, surfaceIds: ['nauvis'], requiredTiers: { rails: false, space: false, planets: [] } },
+      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' as const },
+      player: {
+        pocketItems: { iron_plate: 999 },
+        unlockedTechs: [],
+        activeTechId: null,
+        techDelivered: {},
+        rocketLaunches: 0,
+        totalProduced: 0,
+        score: 0,
+      },
+      surfaces: {
+        nauvis: {
+          surfaceId: 'nauvis',
+          mapGen: { seed: 99 },
+          machines: Array.from({ length: 15 }, (_, i) => ({
+            id: i + 1,
+            type: 'belt' as const,
+            gx: i,
+            gz: 0,
+            dir: 1 as const,
+          })),
+          depletions: [],
+        },
+      },
     } as unknown as NonNullable<typeof INITIAL_PLAYER_STATS.capytorioFactory>;
 
     ProgressionService.saveStats({
@@ -1422,12 +1532,18 @@ test('Regression: concurrent other-tab IDB save during compaction is never overw
       if (simulateOtherTabMidStage) {
         simulateOtherTabMidStage = false;
         // Tab B concurrently writes authoritative rev 7 to IDB and advances save meta before Tab A commits
-        const tabBJson = JSON.stringify({ version: 7, machines: [{ type: 'chest', gx: 9, gz: 9, dir: 0 }] });
+        const tabBJson = JSON.stringify({
+          format: 'capytorio-save-envelope',
+          schemaVersion: 1,
+          universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+          player: { pocketItems: {}, unlockedTechs: [], activeTechId: null, techDelivered: {}, rocketLaunches: 0, totalProduced: 0, score: 0 },
+          surfaces: { nauvis: { surfaceId: 'nauvis', mapGen: { seed: 7 }, machines: [{ type: 'chest', gx: 9, gz: 9, dir: 0 }] } },
+        });
         idbRecords.set(7, {
           rev: 7,
           tabId: 'tab_B_winner',
           updatedAtMs: 9000,
-          bytes: tabBJson.length,
+          bytes: measureUtf8ByteLength(tabBJson),
           machineCount: 1,
           factoryJson: tabBJson,
         });
@@ -1455,27 +1571,36 @@ test('Regression: concurrent other-tab IDB save during compaction is never overw
     ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_A_compactor' });
 
     const verboseFactory = {
-      version: 7,
-      activeSurfaceId: 'nauvis',
-      mapGen: { seed: 7 },
-      machines: Array.from({ length: 15 }, (_, i) => ({
-        id: i + 1,
-        type: 'belt',
-        gx: i,
-        gz: 0,
-        dir: 1,
-        inputBuffer: {},
-        outputBuffer: {},
-        beltItems: [],
-      })),
-      depletions: [],
-      pocketItems: {},
-      unlockedTechs: [],
-      activeTechId: null,
-      techDelivered: {},
-      rocketLaunches: 0,
-      totalProduced: 0,
-      score: 0,
+      format: 'capytorio-save-envelope',
+      schemaVersion: 1,
+      meta: { savedAtMs: 5000, totalMachineCount: 15, surfaceIds: ['nauvis'], requiredTiers: { rails: false, space: false, planets: [] } },
+      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+      player: {
+        pocketItems: {},
+        unlockedTechs: [],
+        activeTechId: null,
+        techDelivered: {},
+        rocketLaunches: 0,
+        totalProduced: 0,
+        score: 0,
+      },
+      surfaces: {
+        nauvis: {
+          surfaceId: 'nauvis',
+          mapGen: { seed: 7 },
+          machines: Array.from({ length: 15 }, (_, i) => ({
+            id: i + 1,
+            type: 'belt',
+            gx: i,
+            gz: 0,
+            dir: 1,
+            inputBuffer: {},
+            outputBuffer: {},
+            beltItems: [],
+          })),
+          depletions: [],
+        },
+      },
     };
     const verboseJson = JSON.stringify(verboseFactory);
 
@@ -1484,7 +1609,7 @@ test('Regression: concurrent other-tab IDB save during compaction is never overw
       rev: 5,
       tabId: 'tab_A_compactor',
       updatedAtMs: 5000,
-      bytes: verboseJson.length,
+      bytes: measureUtf8ByteLength(verboseJson),
       machineCount: 15,
       factoryJson: verboseJson,
     });
@@ -1494,7 +1619,7 @@ test('Regression: concurrent other-tab IDB save during compaction is never overw
       updatedAtMs: 6000,
       bytes: 120,
       machineCount: 2,
-      factoryJson: JSON.stringify({ version: 7, machines: [], tabB: true }),
+      factoryJson: JSON.stringify({ format: 'capytorio-save-envelope', schemaVersion: 1, tabB: true }),
     });
     env.store.set(
       'capy_game_save_v3',
@@ -1662,11 +1787,11 @@ test('Regression (Bug 4): UTF-8 byte-length save overflow threshold & cached Ind
       updatedAtMs: 5000,
       bytes: 20,
       machineCount: 1,
-      factoryJson: '{"version":7}',
+      factoryJson: '{"format":"capytorio-save-envelope","schemaVersion":1}',
     });
     assert.equal(okWrite, true);
     const readBack = await readFactoryRevisionFromIdb(10);
-    assert.equal(readBack?.factoryJson, '{"version":7}');
+    assert.equal(readBack?.factoryJson, '{"format":"capytorio-save-envelope","schemaVersion":1}');
     assert.equal(openCalls, 1, 'Second IDB transaction must reuse cached IDBDatabase handle');
     assert.equal(closeCalls, 0, 'Cached IDBDatabase must stay open across transactions');
 
@@ -1675,7 +1800,7 @@ test('Regression (Bug 4): UTF-8 byte-length save overflow threshold & cached Ind
     assert.equal(closeCalls, 1, 'onversionchange must close cached IDBDatabase handle');
 
     const readAfterUpgrade = await readFactoryRevisionFromIdb(10);
-    assert.equal(readAfterUpgrade?.factoryJson, '{"version":7}');
+    assert.equal(readAfterUpgrade?.factoryJson, '{"format":"capytorio-save-envelope","schemaVersion":1}');
     assert.equal(openCalls, 2, 'Next operation after onversionchange must open a fresh IDBDatabase handle');
   } finally {
     closeCachedFactoryIdb();
@@ -1684,6 +1809,124 @@ test('Regression (Bug 4): UTF-8 byte-length save overflow threshold & cached Ind
     } else {
       (globalThis as Record<string, unknown>).indexedDB = prevIndexedDb;
     }
+  }
+});
+
+test('Phase 2: Non-worker IDB overflow advances SAVE_META_KEY once matching pointer rev, and SaveSyncMath counts multi-surface Envelope v1 machines', async () => {
+  const idbRecords = new Map<number, FactoryIdbRevisionRecord>();
+  const env = installMockMultiTabBrowserEnv();
+  setFactoryIdbAdapterForTest({
+    writeRevision: async (rec) => {
+      idbRecords.set(rec.rev, rec);
+      return true;
+    },
+    readRevision: async (rev) => idbRecords.get(rev) ?? null,
+    listAllRevisions: async () => Array.from(idbRecords.values()),
+    pruneExcept: async (keepRev) => {
+      for (const k of Array.from(idbRecords.keys())) {
+        if (k !== keepRev) idbRecords.delete(k);
+      }
+    },
+    clearAll: async () => {
+      idbRecords.clear();
+    },
+  });
+
+  try {
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_single_rev_overflow' });
+    ProgressionService.setFactoryOverflowThresholdForTest(200);
+
+    const multiSurfaceEnvelope = {
+      format: 'capytorio-save-envelope' as const,
+      schemaVersion: 1 as const,
+      meta: {
+        savedAtMs: 5000,
+        totalMachineCount: 15,
+        surfaceIds: ['nauvis', 'vulcanus'],
+        requiredTiers: { rails: false, space: false, planets: ['vulcanus' as const] },
+      },
+      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' as const },
+      player: {
+        pocketItems: { iron_plate: 50 },
+        unlockedTechs: ['automation'],
+        activeTechId: null,
+        techDelivered: {},
+        rocketLaunches: 0,
+        totalProduced: 0,
+        score: 0,
+      },
+      surfaces: {
+        nauvis: {
+          surfaceId: 'nauvis',
+          mapGen: { seed: 11 },
+          machines: Array.from({ length: 10 }, (_, i) => ({
+            type: 'belt' as const,
+            gx: i,
+            gz: 0,
+            dir: 1 as const,
+          })),
+        },
+        vulcanus: {
+          surfaceId: 'vulcanus',
+          mapGen: { seed: 11 },
+          machines: Array.from({ length: 5 }, (_, i) => ({
+            type: 'belt' as const,
+            gx: i,
+            gz: 2,
+            dir: 1 as const,
+          })),
+        },
+      },
+    } as unknown as NonNullable<typeof INITIAL_PLAYER_STATS.capytorioFactory>;
+
+    // 1. SaveSyncMath counts machines across all surfaces (10 + 5 = 15)
+    const summary = buildSaveSnapshotSummary({
+      stats: { ...structuredClone(INITIAL_PLAYER_STATS), capytorioFactory: multiSurfaceEnvelope },
+    });
+    assert.equal(summary.capytorioEntities, 15, 'SaveSyncMath must sum machines across all surfaces');
+
+    // 2. Non-worker overflow commit bumps SAVE_META_KEY exactly once so meta.rev === pointer.rev
+    const revBefore = ProgressionService.readStoredSaveMeta()?.rev ?? 0;
+    ProgressionService.saveStats({
+      ...structuredClone(INITIAL_PLAYER_STATS),
+      coins: 999,
+      capytorioFactory: multiSurfaceEnvelope,
+    });
+    await ProgressionService.flushPendingOverflowCommitForTest();
+
+    const metaAfter = ProgressionService.readStoredSaveMeta()!;
+    const saved = JSON.parse(env.store.get('capy_game_save_v3')!);
+    assert.equal(metaAfter.rev, revBefore + 1, 'Non-worker IDB overflow must advance SAVE_META_KEY exactly once');
+    assert.equal(saved.capytorioFactoryOverflow.rev, metaAfter.rev, 'Overflow pointer rev must equal SAVE_META_KEY rev');
+    assert.equal(saved.capytorioFactoryOverflow.machineCount, 15, 'Overflow pointer must record multi-surface machineCount');
+
+    // 3. Importing an oversized Envelope v1 bundle commits IDB overflow cleanly with matching kind='import'
+    const bundleJson = JSON.stringify({
+      schema: 'capygame-save-bundle-v2',
+      exportedAtIso: new Date(6000).toISOString(),
+      updatedAtMs: 6000,
+      stats: {
+        ...structuredClone(INITIAL_PLAYER_STATS),
+        coins: 2048,
+        capytorioFactory: multiSurfaceEnvelope,
+      },
+      settings: structuredClone(DEFAULT_CAPY_SETTINGS),
+    });
+    const importRes = ProgressionService.importSaveBundleJson(bundleJson);
+    assert.equal(importRes.ok, true);
+    await ProgressionService.flushPendingOverflowCommitForTest();
+
+    const importedRaw = JSON.parse(env.store.get('capy_game_save_v3')!);
+    const importedMeta = ProgressionService.readStoredSaveMeta()!;
+    assert.equal(importedRaw.coins, 2048);
+    assert.equal(importedRaw.capytorioFactoryOverflow.rev, importedMeta.rev);
+    assert.equal(importedMeta.kind, 'import');
+    assert.equal(importedRaw.capytorioFactoryOverflow.machineCount, 15);
+  } finally {
+    ProgressionService.setFactoryOverflowThresholdForTest();
+    setFactoryIdbAdapterForTest(null);
+    ProgressionService.resetMultiTabSyncStateForTest();
+    env.cleanup();
   }
 });
 

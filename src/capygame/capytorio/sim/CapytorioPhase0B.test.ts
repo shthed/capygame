@@ -103,16 +103,18 @@ test('Phase 0B: boiler archetype split, frozen zero-alloc footprints, and legacy
   assert.equal(placed.type, 'boiler');
   assert.equal(placed.variantItemId, 'boiler');
 
-  // Legacy generator+boiler record inside a v6 payload normalizes cleanly to type: 'boiler'
+  // Legacy generator+boiler record inside an Envelope v1 payload normalizes cleanly to type: 'boiler'
   const serialized = engine.serialize();
   const mutated = structuredClone(serialized);
-  const bRec = mutated.machines.find((m) => m.type === 'boiler' || m.variantItemId === 'boiler');
+  const bRec = mutated.surfaces.nauvis.machines.find(
+    (m) => m.type === 'boiler' || m.variantItemId === 'boiler'
+  );
   assert.ok(bRec);
   (bRec as { type: string; variantItemId?: string }).type = 'generator';
   (bRec as { type: string; variantItemId?: string }).variantItemId = 'boiler';
   const cleaned = sanitizeCapytorioState(mutated);
   assert.ok(cleaned);
-  const fixed = cleaned.machines.find((m) => m.gx === 6 && m.gz === 4);
+  const fixed = cleaned.surfaces.nauvis.machines.find((m) => m.gx === 6 && m.gz === 4);
   assert.ok(fixed);
   assert.equal(fixed.type, 'boiler', 'Serializer must migrate legacy generator/boiler to boiler archetype');
   assert.ok(
@@ -164,11 +166,11 @@ test('Phase 0B: CapytorioSurfaceState & CapytorioUniverseManager step active 60 
 
   assert.equal(universe.switchActiveSurface('vulcanus'), true);
   assert.equal(universe.getActiveSurfaceId(), 'vulcanus');
-  assert.equal(universe.serializeActiveSurface().activeSurfaceId, 'vulcanus');
+  assert.equal(universe.serializeActiveSurface().universe.activeSurfaceId, 'vulcanus');
   assert.equal(universe.listSurfaceSummaries().length, 2);
 });
 
-test('Phase 0B: Burner Fuel Contract across all 5 burners (active-only burn, MJ scaling, burner_inserter cold-start self-fuel, v6 fuelTimer round-trip)', () => {
+test('Phase 0B: Burner Fuel Contract across all 5 burners (active-only burn, MJ scaling, burner_inserter cold-start self-fuel, Envelope v1 fuelTimer round-trip)', () => {
   assert.equal(CAPYTORIO_FUEL_ENERGY_MJ.wood, 2);
   assert.equal(CAPYTORIO_FUEL_ENERGY_MJ.coal, 4);
   assert.equal(CAPYTORIO_FUEL_ENERGY_MJ.solid_fuel, 12);
@@ -205,13 +207,14 @@ test('Phase 0B: Burner Fuel Contract across all 5 burners (active-only burn, MJ 
   assert.equal(furnace.inputBuffer.coal, 1, 'Active stone_furnace consumes 1 coal');
   assert.ok(furnace.fuelTimer > 40, `Stone furnace fuelTimer reflects 4 MJ / 0.09 MW, got ${furnace.fuelTimer}`);
 
-  // Persist fuelTimer across v7 serialize/hydrate
+  // Persist fuelTimer across Envelope v1 serialize/hydrate
   const snap = engine.serialize();
-  assert.equal(snap.version, 7);
+  assert.equal(snap.format, 'capytorio-save-envelope');
+  assert.equal(snap.schemaVersion, 1);
   const rehydrated = new CapytorioFactoryEngine(snap);
   const reFurnace = rehydrated.getMachineAt(6, 0);
   assert.ok(reFurnace);
-  assert.ok(Math.abs(reFurnace.fuelTimer - furnace.fuelTimer) < 0.05, 'fuelTimer survives v7 round-trip');
+  assert.ok(Math.abs(reFurnace.fuelTimer - furnace.fuelTimer) < 0.05, 'fuelTimer survives Envelope v1 round-trip');
 
   // Burner inserter starts with cold-start reserve and self-fuels from coal on pickup belt
   const beltRes = engine.placeMachine('transport_belt', 10, 0, 1);
@@ -306,7 +309,9 @@ test('Phase 0B: Factorio 2.1.26 Fidelity Pack (steam_turbine /485, underground s
   assert.ok(automationTech && Array.isArray(automationTech.modifiers) && automationTech.modifiers.length > 0);
   const baseSpeed = engine.getCraftSpeedMultiplier();
   const withTechState = engine.serialize();
-  withTechState.unlockedTechs = Array.from(new Set([...withTechState.unlockedTechs, 'automation']));
+  withTechState.player.unlockedTechs = Array.from(
+    new Set([...withTechState.player.unlockedTechs, 'automation'])
+  );
   const boostedEngine = new CapytorioFactoryEngine(withTechState);
   assert.ok(
     boostedEngine.getCraftSpeedMultiplier() > baseSpeed,
@@ -348,7 +353,7 @@ test('Phase 0B: Factorio 2.1.26 Fidelity Pack (steam_turbine /485, underground s
   assert.ok(pjSegId > 0 || callbackInvoked >= 0);
 });
 
-test('Phase 0B: Two-phase IndexedDB factory overflow (capy_game_factory_idb_v1), pagehide preservation, compact async export, privacy doc, and clean v5->v6 drop', async () => {
+test('Phase 0B: Two-phase IndexedDB factory overflow (capy_game_factory_idb_v1), pagehide preservation, compact async export, privacy doc, and greenfield v7->Envelope v1 drop', async () => {
   const prevWindow = (globalThis as { window?: unknown }).window;
   const prevLocalStorage = (globalThis as { localStorage?: unknown }).localStorage;
   const storage = createMemoryStorage();
@@ -364,28 +369,38 @@ test('Phase 0B: Two-phase IndexedDB factory overflow (capy_game_factory_idb_v1),
     setFactoryIdbAdapterForTest(adapter);
     ProgressionService.resetMultiTabSyncStateForTest();
 
-    // Clean v6->v7 drop preserves outer PlayerStats profile while clearing stale v5/v6 factory
+    // Greenfield v7 -> Envelope v1 drop preserves outer PlayerStats profile while clearing stale v5/v6/v7 factory
     const engine = new CapytorioFactoryEngine();
     engine.resetToBlankStarterField();
-    const v6Factory = { ...engine.serialize(), version: 6 };
+    const envSample = engine.serialize();
+    const v7Factory = {
+      version: 7,
+      mapGen: envSample.surfaces.nauvis.mapGen,
+      machines: [],
+      pocketItems: {},
+      unlockedTechs: [],
+    };
+    assert.equal(sanitizeCapytorioStateShallow(v7Factory), undefined);
+    assert.equal(sanitizeCapytorioState(v7Factory), undefined);
+    const v6Factory = { ...v7Factory, version: 6 };
     assert.equal(sanitizeCapytorioStateShallow(v6Factory), undefined);
     assert.equal(sanitizeCapytorioState(v6Factory), undefined);
-    const v5Factory = { ...engine.serialize(), version: 5 };
+    const v5Factory = { ...v7Factory, version: 5 };
     assert.equal(sanitizeCapytorioStateShallow(v5Factory), undefined);
     assert.equal(sanitizeCapytorioState(v5Factory), undefined);
 
-    // Outer capy_game_save_v3 profile fields survive when a legacy v6 factory blob is discarded on load
+    // Outer capy_game_save_v3 profile fields survive when a legacy v7 factory blob is discarded on load
     storage.setItem(
       SAVE_KEY,
       JSON.stringify({
         ...structuredClone(INITIAL_PLAYER_STATS),
         coins: 7777,
-        capytorioFactory: v6Factory,
+        capytorioFactory: v7Factory,
       })
     );
-    const loadedFromLegacyV6 = ProgressionService.loadStats();
-    assert.equal(loadedFromLegacyV6.coins, 7777, 'Outer profile coins stay intact when legacy v6 factory is dropped');
-    assert.equal(loadedFromLegacyV6.capytorioFactory, undefined, 'Legacy v6 factory must be discarded cleanly');
+    const loadedFromLegacyV7 = ProgressionService.loadStats();
+    assert.equal(loadedFromLegacyV7.coins, 7777, 'Outer profile coins stay intact when legacy v7 factory is dropped');
+    assert.equal(loadedFromLegacyV7.capytorioFactory, undefined, 'Legacy v7 factory must be discarded cleanly');
 
     // Settings sanitization preserves capytorioPeacefulSausageDogs cleanly and rejects malformed truthy values
     ProgressionService.saveSettings({
@@ -404,9 +419,9 @@ test('Phase 0B: Two-phase IndexedDB factory overflow (capy_game_factory_idb_v1),
       );
     }
 
-    // Build an oversized v7 factory payload (> 1.5 MB) to trigger two-phase IDB overflow
+    // Build an oversized Envelope v1 factory payload (> 1.5 MB) to trigger two-phase IDB overflow
     const bigFactory = engine.serialize();
-    bigFactory.blueprintLibrary = Array.from({ length: 120 }, (_, i) => ({
+    bigFactory.player.blueprintLibrary = Array.from({ length: 120 }, (_, i) => ({
       id: `bp_${i}`,
       label: `Pad ${i} ` + 'X'.repeat(14_000),
       width: 1,
@@ -436,8 +451,9 @@ test('Phase 0B: Two-phase IndexedDB factory overflow (capy_game_factory_idb_v1),
     // Hydrate overflow back into PlayerStats cleanly
     const hydrated = await ProgressionService.hydrateOverflowFactoryAsync(rawSaved);
     assert.ok(hydrated.capytorioFactory, 'hydrateOverflowFactoryAsync must restore full factory from IDB');
-    assert.equal(hydrated.capytorioFactory.version, 7);
-    assert.equal(hydrated.capytorioFactory.blueprintLibrary?.length, 120);
+    assert.equal(hydrated.capytorioFactory.format, 'capytorio-save-envelope');
+    assert.equal(hydrated.capytorioFactory.schemaVersion, 1);
+    assert.equal(hydrated.capytorioFactory.player.blueprintLibrary?.length, 120);
 
     // Compact async export (>= 512 KB -> minified JSON) includes full hydrated factory
     const exportedJson = await ProgressionService.exportSaveBundleJsonAsync(rawSaved);

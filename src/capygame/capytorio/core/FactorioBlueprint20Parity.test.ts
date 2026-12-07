@@ -578,7 +578,8 @@ test('Train schedules, groups, interrupts, tiles, snap-to-grid, nested blueprint
   assert.equal(engine.getUiSnapshot().clipboard.pendingParameters, undefined);
 
   const saved = engine.serialize();
-  assert.equal(saved.version, 7);
+  assert.equal(saved.format, 'capytorio-save-envelope');
+  assert.equal(saved.schemaVersion, 1);
   const restored = new CapytorioFactoryEngine();
   restored.hydrate(saved);
   assert.equal(restored.blueprintLibrary.length, 1);

@@ -473,14 +473,15 @@ test('Gleba 3x3 Rocket turret, Tesla turret slow on Marsh Hounds, 6 dedicated 3D
     assert.equal(shots.length, 1, 'Rocket turret must fire at in-range Marsh Hound');
     assert.ok(hound3.bodySegments < segsBefore, 'Rocket turret explosive damage must shrink Marsh Hound non-lethally');
 
-    // 3. v7 save round-trip preserves Gleba telemetry, active Marsh Hounds & soil tileOverlays + reset clears state
+    // 3. Envelope v1 save round-trip preserves Gleba telemetry, active Marsh Hounds & soil tileOverlays + reset clears state
     gleba.setTileOverlay(14, -7, 'artificial_yumako_soil');
     gleba.setTileOverlay(-3, 9, 'artificial_jellynut_soil');
     const saved = engine.serialize();
-    assert.ok(saved.planetExtensions?.gleba, 'v7 save must include planetExtensions.gleba');
+    const savedSurface = saved.surfaces[saved.universe.activeSurfaceId];
+    assert.ok(savedSurface?.planetExtensions?.gleba, 'Envelope v1 save must include planetExtensions.gleba');
     assert.ok(
-      (saved.planetExtensions?.tileOverlays?.length ?? 0) >= 2,
-      'v7 save must include soil tileOverlays'
+      (savedSurface?.planetExtensions?.tileOverlays?.length ?? 0) >= 2,
+      'Envelope v1 save must include soil tileOverlays'
     );
     const restoredGleba = new CapytorioGlebaKernel();
     const restored = new CapytorioFactoryEngine(saved, { glebaKernel: restoredGleba });

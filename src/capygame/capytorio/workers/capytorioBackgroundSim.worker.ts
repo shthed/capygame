@@ -9,8 +9,12 @@
 import {
   CapytorioFactoryEngine,
   type CapytorioFactoryExtensions,
-  type CapytorioSerializedState,
 } from '../sim/CapytorioFactoryEngine';
+import {
+  surfaceSnapshotNeedsRails,
+  type CapytorioBackgroundWorkerTechContext,
+  type CapytorioSurfaceSnapshot,
+} from '../core/CapytorioSaveEnvelope';
 import { isCapytorioPlanetId } from '../../engine/OrbitalFlightPhysics';
 import { setActiveCapytorioMapGen } from '../mapgen/CapytorioTerrainGen';
 import { CapytorioTriggerTechs } from '../core/CapytorioTriggerTechs';
@@ -31,7 +35,7 @@ export interface CapytorioBgSurfaceSummary {
 
 export interface CapytorioBgSurfaceCheckpoint {
   surfaceId: CapytorioSurfaceId;
-  state: CapytorioSerializedState;
+  state: CapytorioSurfaceSnapshot;
   lastSteppedSimSec: number;
 }
 
@@ -39,7 +43,8 @@ export type CapytorioBgSimInboundMessage =
   | {
       type: 'register_surface';
       surfaceId: CapytorioSurfaceId;
-      state: CapytorioSerializedState;
+      state: CapytorioSurfaceSnapshot;
+      techContext?: CapytorioBackgroundWorkerTechContext;
       solarOutput01?: number;
       simSec?: number;
     }
@@ -74,7 +79,7 @@ export type CapytorioBgSimOutboundMessage =
       type: 'surface_extracted';
       requestId: number;
       surfaceId: CapytorioSurfaceId;
-      state: CapytorioSerializedState | null;
+      state: CapytorioSurfaceSnapshot | null;
       lastSteppedSimSec?: number;
     }
   | {
@@ -92,33 +97,16 @@ interface WorkerSurfaceEntry {
 
 function activateWorkerTerrainForSurface(
   surfaceId: CapytorioSurfaceId,
-  mapGen: CapytorioSerializedState['mapGen']
+  mapGen: CapytorioSurfaceSnapshot['mapGen']
 ): void {
-  if (isCapytorioPlanetId(surfaceId)) {
+  if (mapGen && isCapytorioPlanetId(surfaceId)) {
     setActiveCapytorioMapGen(mapGen, surfaceId);
   }
 }
 
-function stateNeedsRailExtensions(state: CapytorioSerializedState): boolean {
-  const r = state.rails;
-  const v = state.vehicles;
-  const hasRails = Boolean(
-    r &&
-      ((r.segments?.length ?? 0) > 0 ||
-        (r.ramps?.length ?? 0) > 0 ||
-        (r.supports?.length ?? 0) > 0 ||
-        (r.trainStops?.length ?? 0) > 0 ||
-        (r.signals?.length ?? 0) > 0 ||
-        (r.trains?.length ?? 0) > 0 ||
-        (r.ghostRails?.length ?? 0) > 0)
-  );
-  const hasVehicles = Boolean(v && (v.vehicles?.length ?? 0) > 0);
-  return hasRails || hasVehicles;
-}
-
 async function loadExtensionsForBackgroundSurface(
   surfaceId: CapytorioSurfaceId,
-  state: CapytorioSerializedState
+  state: CapytorioSurfaceSnapshot
 ): Promise<CapytorioFactoryExtensions> {
   const extensions: CapytorioFactoryExtensions = {
     triggerTechs: new CapytorioTriggerTechs(),
@@ -158,7 +146,7 @@ async function loadExtensionsForBackgroundSurface(
     );
   }
 
-  if (stateNeedsRailExtensions(state)) {
+  if (surfaceSnapshotNeedsRails(state)) {
     tasks.push(
       Promise.all([
         import('../rail/CapytorioRailNetwork'),
@@ -206,8 +194,14 @@ export function createBackgroundSimWorkerRuntime(
       const engine = new CapytorioFactoryEngine(undefined, extensions);
       engine.surfaceId = msg.surfaceId;
       engine.sausageDogsEnabled = msg.surfaceId === 'nauvis';
+      if (msg.techContext) {
+        engine.hydrateSharedPlayer({
+          unlockedTechs: msg.techContext.unlockedTechs,
+          repeatableTechLevels: msg.techContext.repeatableTechLevels,
+        });
+      }
       activateWorkerTerrainForSurface(msg.surfaceId, msg.state.mapGen);
-      engine.hydrate(msg.state);
+      engine.hydrateSurface({ ...msg.state, surfaceId: msg.surfaceId });
       if (typeof msg.solarOutput01 === 'number' && Number.isFinite(msg.solarOutput01)) {
         engine.solarOutput01 = msg.solarOutput01;
       }
@@ -232,12 +226,11 @@ export function createBackgroundSimWorkerRuntime(
 
     if (msg.type === 'extract_surface') {
       const entry = surfaces.get(msg.surfaceId);
-      let state: CapytorioSerializedState | null = null;
+      let state: CapytorioSurfaceSnapshot | null = null;
       let lastSteppedSimSec: number | undefined;
       if (entry) {
         activateWorkerTerrainForSurface(entry.surfaceId, entry.engine.getMapGenConfig());
-        state = entry.engine.serialize();
-        state.activeSurfaceId = entry.surfaceId;
+        state = entry.engine.serializeSurface(entry.surfaceId);
         lastSteppedSimSec = entry.lastSteppedSimSec;
         entry.engine.dispose();
       }
@@ -256,8 +249,7 @@ export function createBackgroundSimWorkerRuntime(
       const snapshots: CapytorioBgSurfaceCheckpoint[] = [];
       for (const entry of surfaces.values()) {
         activateWorkerTerrainForSurface(entry.surfaceId, entry.engine.getMapGenConfig());
-        const state = entry.engine.serialize();
-        state.activeSurfaceId = entry.surfaceId;
+        const state = entry.engine.serializeSurface(entry.surfaceId);
         entry.lastCheckpointSimSec = entry.lastSteppedSimSec;
         snapshots.push({
           surfaceId: entry.surfaceId,
@@ -304,8 +296,7 @@ export function createBackgroundSimWorkerRuntime(
           entry.lastSteppedSimSec - entry.lastCheckpointSimSec >= WORKER_CHECKPOINT_INTERVAL_SEC
         ) {
           entry.lastCheckpointSimSec = entry.lastSteppedSimSec;
-          const state = entry.engine.serialize();
-          state.activeSurfaceId = entry.surfaceId;
+          const state = entry.engine.serializeSurface(entry.surfaceId);
           if (!checkpoints) checkpoints = [];
           checkpoints.push({
             surfaceId: entry.surfaceId,

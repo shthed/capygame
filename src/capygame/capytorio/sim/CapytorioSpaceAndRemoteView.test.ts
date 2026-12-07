@@ -618,21 +618,86 @@ test('Feature #13 & #14: Multi-surface v7 save round-trip, legacy v7 compatibili
   assert.equal(platEngine.placeMachine('crusher', 5, 0, 0, 'oxide_asteroid_crushing').ok, true);
   universe.markPlanetVisited('vulcanus');
 
-  // Serialize full multi-surface universe (stays version: 7!)
+  // Serialize full multi-surface universe in CapytorioSaveEnvelope v1
   const saved = universe.serializeUniverse();
-  assert.equal(saved.version, 7);
-  assert.equal(saved.activeSurfaceId, 'nauvis');
-  assert.ok(saved.otherSurfaces && saved.otherSurfaces[snapshot.surfaceId], 'Secondary Space Platform must serialize in otherSurfaces');
+  assert.equal(saved.format, 'capytorio-save-envelope');
+  assert.equal(saved.schemaVersion, 1);
+  assert.equal(saved.universe.activeSurfaceId, 'nauvis');
+  assert.ok(saved.surfaces[snapshot.surfaceId], 'Secondary Space Platform must serialize in surfaces map');
   assert.equal(saved.spacePlatforms?.length, 1);
   assert.equal(saved.spacePlatforms![0].name, 'Yuzu Orbital Station');
-  assert.ok(saved.visitedPlanets?.includes('vulcanus'));
-  assert.equal(saved.triggerProgress?.space_platform, 1);
+  assert.ok(saved.universe.visitedPlanets?.includes('vulcanus'));
+  assert.equal(saved.player.triggerProgress?.space_platform, 1);
+  assert.equal(saved.meta.requiredTiers.space, true);
+  assert.ok(saved.meta.totalMachineCount >= 4);
 
-  // Verify v7 sanitizer accepts it AND legacy v6 rejection remains intact
+  // Verify Envelope v1 sanitizer accepts it AND legacy v6/v7 rejection remains intact
   assert.ok(sanitizeCapytorioStateShallow(saved));
   assert.ok(sanitizeCapytorioState(saved));
-  assert.equal(sanitizeCapytorioStateShallow({ ...saved, version: 6 }), undefined);
-  assert.equal(sanitizeCapytorioState({ ...saved, version: 6 }), undefined);
+
+  // Verify Space Platform deck shim checks full width x height footprint (strips overhanging multi-tile buildings)
+  const platSnap = saved.surfaces[snapshot.surfaceId];
+  const overhangEnvelope = {
+    ...saved,
+    surfaces: {
+      ...saved.surfaces,
+      [snapshot.surfaceId]: {
+        ...platSnap,
+        machines: [
+          ...platSnap.machines,
+          { id: 99999, type: 'generator' as const, variantItemId: 'solar_panel', gx: 8, gz: -4, dir: 0 },
+        ],
+      },
+    },
+  };
+  const sanitizedOverhang = sanitizeCapytorioState(overhangEnvelope);
+  assert.ok(sanitizedOverhang);
+  const sanitizedPlatMachines = sanitizedOverhang!.surfaces[snapshot.surfaceId].machines;
+  assert.equal(
+    sanitizedPlatMachines.some((m) => m.gx === 8 && m.gz === -4),
+    false,
+    '3x3 solar_panel overhanging past gx=9 into void must be stripped by sanitizeCapytorioState'
+  );
+  assert.equal(
+    sanitizedPlatMachines.some((m) => m.gx === 5 && m.gz === -4 && m.variantItemId === 'solar_panel'),
+    true,
+    'In-bounds 3x3 solar_panel must survive sanitizeCapytorioState'
+  );
+
+  // Verify empty foundationTiles falls back to starter 10x10 deck (-5..4 x -5..4) matching SpacePlatformEngine.hydrate()
+  const emptyDeckEnvelope = {
+    ...saved,
+    spacePlatforms: saved.spacePlatforms!.map((p) =>
+      p.surfaceId === snapshot.surfaceId ? { ...p, foundationTiles: [] as Array<[number, number]> } : p
+    ),
+  };
+  const sanitizedEmptyDeck = sanitizeCapytorioState(emptyDeckEnvelope);
+  assert.ok(sanitizedEmptyDeck);
+  const emptyDeckMachines = sanitizedEmptyDeck!.surfaces[snapshot.surfaceId].machines;
+  assert.equal(
+    emptyDeckMachines.some(
+      (m) => m.gx === -4 && m.gz === -4 && m.variantItemId === 'space_platform_hub'
+    ),
+    true,
+    'Starter 8x8 hub inside -5..4 fallback deck must survive sanitizeCapytorioState when foundationTiles is empty'
+  );
+  assert.equal(
+    emptyDeckMachines.some((m) => m.gx === 5 && m.gz === -4),
+    false,
+    'Machine outside -5..4 fallback deck must be stripped when foundationTiles is empty'
+  );
+
+  const legacyV7 = {
+    version: 7,
+    mapGen: saved.surfaces.nauvis.mapGen,
+    machines: saved.surfaces.nauvis.machines,
+    pocketItems: {},
+    unlockedTechs: [],
+  };
+  assert.equal(sanitizeCapytorioStateShallow(legacyV7), undefined);
+  assert.equal(sanitizeCapytorioState(legacyV7), undefined);
+  assert.equal(sanitizeCapytorioStateShallow({ ...legacyV7, version: 6 }), undefined);
+  assert.equal(sanitizeCapytorioState({ ...legacyV7, version: 6 }), undefined);
 
   // Hydrate into a brand-new universe and verify 100% fidelity across BOTH surfaces!
   const h2 = createSpaceHarness();
@@ -657,14 +722,22 @@ test('Feature #13 & #14: Multi-surface v7 save round-trip, legacy v7 compatibili
   assert.equal(restoredPlatEngine.getMachineAt(5, -4)?.variantItemId, 'solar_panel');
   assert.equal(restoredPlatEngine.getMachineAt(5, 0)?.variantItemId, 'crusher');
 
-  // Legacy single-surface v7 save (without optional M3 fields) still hydrates cleanly
-  const legacyV7 = { ...saved };
-  delete legacyV7.otherSurfaces;
-  delete legacyV7.spacePlatforms;
-  delete legacyV7.visitedPlanets;
-  delete legacyV7.triggerProgress;
+  // Minimal single-surface Envelope v1 save (without optional M3 fields) still hydrates cleanly
+  const minimalEnvelope = {
+    ...saved,
+    universe: {
+      activeSurfaceId: 'nauvis',
+      physicalSurfaceId: 'nauvis' as const,
+    },
+    player: {
+      ...saved.player,
+      triggerProgress: undefined,
+    },
+    surfaces: { nauvis: saved.surfaces.nauvis },
+    spacePlatforms: undefined,
+  };
   const h3 = createSpaceHarness();
-  h3.universe.hydrateUniverse(legacyV7, h3.createSurfaceEngine);
+  h3.universe.hydrateUniverse(minimalEnvelope, h3.createSurfaceEngine);
   assert.deepEqual(h3.universe.getVisitedPlanets(), ['nauvis']);
   assert.equal(h3.spaceEngine.listPlatforms().length, 0);
 });
@@ -887,8 +960,8 @@ test('Regression: hydrate() preserves orbitalRequests & sanitizeCapytorioState()
   assert.ok(sanitized);
   assert.equal(getActiveCapytorioPlanet(), prevPlanet, 'sanitizeCapytorioState must restore global active planet');
 
-  // Verify Space Platform machine over Nauvis water survived inside otherSurfaces
-  const subPlat = sanitized.otherSurfaces?.[snapshot.surfaceId];
+  // Verify Space Platform machine over Nauvis water survived inside surfaces[snapshot.surfaceId]
+  const subPlat = sanitized.surfaces[snapshot.surfaceId];
   assert.ok(subPlat);
   assert.ok(
     subPlat.machines.some((m) => m.variantItemId === 'solar_panel' && m.gx === waterGx && m.gz === waterGz),
@@ -896,14 +969,26 @@ test('Regression: hydrate() preserves orbitalRequests & sanitizeCapytorioState()
   );
 
   // Verify standalone root activeSurfaceId: 'space_platform_1' also preserves machines over Nauvis water
+  const platEnv = platEngine.serialize();
   const rootPlatSanitized = sanitizeCapytorioState({
-    ...platEngine.serialize(),
-    activeSurfaceId: snapshot.surfaceId,
+    ...platEnv,
+    universe: {
+      ...platEnv.universe,
+      activeSurfaceId: snapshot.surfaceId,
+    },
+    surfaces: {
+      [snapshot.surfaceId]: {
+        ...platEnv.surfaces[platEnv.universe.activeSurfaceId],
+        surfaceId: snapshot.surfaceId,
+      },
+    },
     spacePlatforms: spaceEngine.serialize(),
   });
   assert.ok(rootPlatSanitized);
   assert.ok(
-    rootPlatSanitized.machines.some((m) => m.variantItemId === 'solar_panel' && m.gx === waterGx && m.gz === waterGz),
+    rootPlatSanitized.surfaces[snapshot.surfaceId].machines.some(
+      (m) => m.variantItemId === 'solar_panel' && m.gx === waterGx && m.gz === waterGz
+    ),
     'Standalone root space_platform_1 sanitization must preserve machines overlapping Nauvis water'
   );
 
@@ -1008,25 +1093,25 @@ test('Regression: Remote View pocket preservation on planet switch, Option A1 au
   assert.equal(controller.getViewedSurfaceId(), snapshot.surfaceId);
   assert.equal(host.heroCapy.visible, false);
 
-  // 2. Option A1: Serialize while viewing space_platform_1 -> root stays 'nauvis' with intact pocketItems!
+  // 2. Serialize while viewing space_platform_1 -> physical stays 'nauvis' with intact player.pocketItems!
   const savedDuringRemote = universe.serializeUniverse({
     physicalSurfaceId: controller.getPhysicalSurfaceId(),
     viewedSurfaceId: controller.getViewedSurfaceId(),
     remoteViewActive: controller.isRemoteViewActive(),
   });
-  assert.equal(savedDuringRemote.activeSurfaceId, 'nauvis');
-  assert.equal(savedDuringRemote.physicalSurfaceId, 'nauvis');
-  assert.equal(savedDuringRemote.viewedSurfaceId, snapshot.surfaceId);
-  assert.equal(savedDuringRemote.remoteViewActive, true);
-  assert.equal(savedDuringRemote.pocketItems.iron_plate, 77);
-  assert.equal(savedDuringRemote.pocketItems.electronic_circuit, 11);
+  assert.equal(savedDuringRemote.universe.activeSurfaceId, 'nauvis');
+  assert.equal(savedDuringRemote.universe.physicalSurfaceId, 'nauvis');
+  assert.equal(savedDuringRemote.universe.viewedSurfaceId, snapshot.surfaceId);
+  assert.equal(savedDuringRemote.universe.remoteViewActive, true);
+  assert.equal(savedDuringRemote.player.pocketItems.iron_plate, 77);
+  assert.equal(savedDuringRemote.player.pocketItems.electronic_circuit, 11);
 
-  // Also verify zero-arg universe.serializeUniverse() still places physical 'nauvis' at root
+  // Also verify zero-arg universe.serializeUniverse() still places physical 'nauvis' as activeSurfaceId
   const headlessSaved = universe.serializeUniverse();
-  assert.equal(headlessSaved.activeSurfaceId, 'nauvis');
-  assert.equal(headlessSaved.pocketItems.iron_plate, 77);
-  assert.equal(headlessSaved.viewedSurfaceId, snapshot.surfaceId);
-  assert.equal(headlessSaved.remoteViewActive, true);
+  assert.equal(headlessSaved.universe.activeSurfaceId, 'nauvis');
+  assert.equal(headlessSaved.player.pocketItems.iron_plate, 77);
+  assert.equal(headlessSaved.universe.viewedSurfaceId, snapshot.surfaceId);
+  assert.equal(headlessSaved.universe.remoteViewActive, true);
 
   // 3. Hydrate into fresh universe + controller and verify syncAfterUniverseHydrate restores exact Remote View state
   const h2 = createSpaceHarness();
@@ -1059,7 +1144,7 @@ test('Regression: Remote View pocket preservation on planet switch, Option A1 au
   assert.equal(host.capytorioEngine.getPocketItemCount('iron_plate'), 77);
   assert.equal(host.capytorioEngine.getPocketItemCount('electronic_circuit'), 11);
   // Also confirm serializerHost on Vulcanus sees the copied pocketItems (reference not detached!)
-  assert.equal(host.capytorioEngine.serialize().pocketItems.iron_plate, 77);
+  assert.equal(host.capytorioEngine.serialize().player.pocketItems.iron_plate, 77);
 
   // Switch back to Nauvis while remotely viewing space_platform_1 -> pocket still preserved!
   assert.equal(controller.openRemoteViewSurface(snapshot.surfaceId).ok, true);
@@ -1068,22 +1153,18 @@ test('Regression: Remote View pocket preservation on planet switch, Option A1 au
   assert.equal(host.capytorioEngine.getPocketItemCount('iron_plate'), 77);
   assert.equal(host.heroCapy.visible, true);
 
-  // 5. Legacy pre-fix save recovery (root activeSurfaceId === 'space_platform_1', otherSurfaces.nauvis)
-  const legacyPreFixSave = {
-    ...savedDuringRemote.otherSurfaces![snapshot.surfaceId],
-    activeSurfaceId: snapshot.surfaceId,
-    spacePlatforms: savedDuringRemote.spacePlatforms,
-    visitedPlanets: savedDuringRemote.visitedPlanets,
-    otherSurfaces: {
-      nauvis: { ...savedDuringRemote, otherSurfaces: undefined, spacePlatforms: undefined },
+  // 5. Space-platform-active Envelope v1 recovery (activeSurfaceId === 'space_platform_1' without explicit viewedSurfaceId)
+  const platformActiveEnvelope = {
+    ...savedDuringRemote,
+    universe: {
+      activeSurfaceId: snapshot.surfaceId,
+      physicalSurfaceId: 'nauvis' as const,
+      visitedPlanets: savedDuringRemote.universe.visitedPlanets,
     },
   };
-  delete legacyPreFixSave.physicalSurfaceId;
-  delete legacyPreFixSave.viewedSurfaceId;
-  delete legacyPreFixSave.remoteViewActive;
 
   const h3 = createSpaceHarness();
-  h3.universe.hydrateUniverse(legacyPreFixSave, h3.createSurfaceEngine);
+  h3.universe.hydrateUniverse(platformActiveEnvelope, h3.createSurfaceEngine);
   assert.equal(h3.universe.getPhysicalSurfaceId(), 'nauvis');
   assert.equal(h3.universe.getHydratedViewedSurfaceId(), snapshot.surfaceId);
   assert.equal(h3.universe.wasHydratedInRemoteView(), true);
@@ -1272,8 +1353,7 @@ test('Regression: Background worker checkpointing closes save gap and preserves 
             });
             if (msg.includeCheckpoints || entry.lastSteppedSimSec - entry.lastCheckpointSimSec >= 4.0) {
               entry.lastCheckpointSimSec = entry.lastSteppedSimSec;
-              const state = entry.engine.serialize();
-              state.activeSurfaceId = sid;
+              const state = entry.engine.serializeSurface();
               checkpoints.push({ surfaceId: sid, state, lastSteppedSimSec: entry.lastSteppedSimSec });
             }
           }
@@ -1288,7 +1368,7 @@ test('Regression: Background worker checkpointing closes save gap and preserves 
         }
         if (msg.type === 'extract_surface') {
           const entry = workerSurfaces.get(msg.surfaceId);
-          const state = entry ? entry.engine.serialize() : null;
+          const state = entry ? entry.engine.serializeSurface() : null;
           workerSurfaces.delete(msg.surfaceId);
           queueMicrotask(() => {
             worker.onmessage?.({
@@ -1305,8 +1385,7 @@ test('Regression: Background worker checkpointing closes save gap and preserves 
         }
         if (msg.type === 'snapshot_all') {
           const snapshots = Array.from(workerSurfaces.entries()).map(([sid, entry]) => {
-            const state = entry.engine.serialize();
-            state.activeSurfaceId = sid;
+            const state = entry.engine.serializeSurface();
             return { surfaceId: sid, state, lastSteppedSimSec: entry.lastSteppedSimSec };
           });
           queueMicrotask(() => {
@@ -1359,9 +1438,9 @@ test('Regression: Background worker checkpointing closes save gap and preserves 
   // Main-thread nauvis copy is still pre-offload (0 plates), yet serializeUniverse MUST save the worker's smelted plates!
   assert.equal(furnace.outputBuffer.iron_plate ?? 0, 0);
   const savedWhileOffloaded = universe.serializeUniverse({ physicalSurfaceId: 'vulcanus' });
-  const savedNauvis = savedWhileOffloaded.otherSurfaces?.nauvis;
-  assert.ok(savedNauvis, 'Nauvis must be present in otherSurfaces');
-  const savedFurnace = savedNauvis!.machines.find((m) => m.gx === spot.gx && m.gz === spot.gz);
+  const savedNauvis = savedWhileOffloaded.surfaces.nauvis;
+  assert.ok(savedNauvis, 'Nauvis must be present in surfaces map');
+  const savedFurnace = savedNauvis.machines.find((m) => m.gx === spot.gx && m.gz === spot.gz);
   assert.ok(
     (savedFurnace?.outputBuffer?.iron_plate ?? 0) >= 1,
     `serializeUniverse must capture background worker production (got ${savedFurnace?.outputBuffer?.iron_plate ?? 0})`
@@ -1429,8 +1508,14 @@ test('Optimization & Persistence: Compact v7 save format shrinks payload, strips
   const compactSaved = universe.serializeUniverse();
   const compactJson = JSON.stringify(compactSaved);
 
+  // Verify precomputed manifest counts total machines across both surfaces
+  assert.equal(compactSaved.meta.totalMachineCount, nauvis.machines.size + vulcanus.machines.size);
+  assert.deepEqual(compactSaved.meta.requiredTiers.planets, ['vulcanus']);
+
   // Verify default fields are omitted on starter belts
-  const emptyBeltRaw = compactSaved.machines.find((m) => m.gx === origin.gx + 1 && m.gz === origin.gz)!;
+  const emptyBeltRaw = compactSaved.surfaces.nauvis.machines.find(
+    (m) => m.gx === origin.gx + 1 && m.gz === origin.gz
+  )!;
   assert.equal(emptyBeltRaw.variantItemId, undefined, 'Starter variantItemId omitted when default');
   assert.equal(emptyBeltRaw.tierMult, undefined, 'Default tierMult omitted');
   assert.equal(emptyBeltRaw.inputBuffer, undefined, 'Empty inputBuffer omitted');
@@ -1438,19 +1523,21 @@ test('Optimization & Persistence: Compact v7 save format shrinks payload, strips
   assert.equal(emptyBeltRaw.beltItems, undefined, 'Empty beltItems omitted');
 
   // Verify lane-0 is omitted while lane-1 is preserved
-  const loadedBeltRaw = compactSaved.machines.find((m) => m.gx === origin.gx && m.gz === origin.gz)!;
+  const loadedBeltRaw = compactSaved.surfaces.nauvis.machines.find(
+    (m) => m.gx === origin.gx && m.gz === origin.gz
+  )!;
   assert.equal(loadedBeltRaw.beltItems?.[0].lane, undefined);
   assert.equal(loadedBeltRaw.beltItems?.[1].lane, 1);
 
-  // Verify secondary surface deduplicated shared unlockedTechs & pocketItems
-  const vulcChild = compactSaved.otherSurfaces?.vulcanus;
+  // Verify surface snapshot structurally omits player-global keys
+  const vulcChild = compactSaved.surfaces.vulcanus as unknown as Record<string, unknown>;
   assert.ok(vulcChild);
-  assert.equal(vulcChild!.unlockedTechs.length, 0, 'Secondary surface omits duplicated unlockedTechs');
-  assert.deepEqual(vulcChild!.pocketItems, {}, 'Secondary surface omits duplicated pocketItems');
+  assert.equal('unlockedTechs' in vulcChild, false, 'Surface snapshot must omit unlockedTechs');
+  assert.equal('pocketItems' in vulcChild, false, 'Surface snapshot must omit pocketItems');
 
-  // Compare byte size against legacy verbose v7 representation
+  // Compare byte size against verbose machine representation
   const verboseCopy = structuredClone(compactSaved);
-  verboseCopy.machines = verboseCopy.machines.map((m, idx) => ({
+  verboseCopy.surfaces.nauvis.machines = verboseCopy.surfaces.nauvis.machines.map((m, idx) => ({
     id: idx + 1,
     variantItemId: m.variantItemId ?? 'transport_belt',
     tierMult: m.tierMult ?? 1,
@@ -1462,7 +1549,7 @@ test('Optimization & Persistence: Compact v7 save format shrinks payload, strips
   const verboseJson = JSON.stringify(verboseCopy);
   assert.ok(
     compactJson.length < verboseJson.length * 0.85,
-    `Compact v7 save (${compactJson.length} B) must be meaningfully smaller than verbose v7 (${verboseJson.length} B)`
+    `Compact Envelope v1 save (${compactJson.length} B) must be meaningfully smaller than verbose (${verboseJson.length} B)`
   );
 
   // Hydrate compact save into fresh universe and verify 100% fidelity on BOTH planets
@@ -1502,10 +1589,14 @@ test('Regression: multi-planet save reload & switch preserves blueprints, equipm
   nauvis.equipmentGrid.storedEnergyMj = 14.5;
   nauvis.selectActiveTech('logistics');
   // Seed partial tech delivery & custom quickbar pin
+  const baseHydrate = nauvis.serialize();
   nauvis.hydrate({
-    ...nauvis.serialize(),
-    techDelivered: { automation_science_pack: 7 },
-    recentTools: ['fast_transport_belt', 'inserter', 'stone_furnace'],
+    ...baseHydrate,
+    player: {
+      ...baseHydrate.player,
+      techDelivered: { automation_science_pack: 7 },
+      recentTools: ['fast_transport_belt', 'inserter', 'stone_furnace'],
+    },
   });
   nauvis.addCompletedMilestones(['milestone_custom_test']);
 
@@ -1515,8 +1606,12 @@ test('Regression: multi-planet save reload & switch preserves blueprints, equipm
   universe.registerSurface('vulcanus', vulcanus, false);
 
   const saved = JSON.parse(JSON.stringify(universe.serializeUniverse()));
-  assert.equal(saved.altModeEnabled, false, 'Explicit altModeEnabled=false must be persisted');
-  assert.equal(saved.otherSurfaces?.vulcanus?.blueprintLibrary, undefined, 'Secondary surface deduplicates blueprintLibrary');
+  assert.equal(saved.player.altModeEnabled, false, 'Explicit altModeEnabled=false must be persisted');
+  assert.equal(
+    'blueprintLibrary' in saved.surfaces.vulcanus,
+    false,
+    'Surface snapshot must not duplicate blueprintLibrary'
+  );
 
   // Hydrate into a fresh universe and verify altModeEnabled=false and shared state on BOTH planets
   const h2 = createSpaceHarness();
@@ -1530,7 +1625,7 @@ test('Regression: multi-planet save reload & switch preserves blueprints, equipm
   assert.equal(rVulc.equipmentGrid.armorId, 'power_armor', 'Vulcanus must receive equipmentGrid armor on hydrate');
   assert.equal(rVulc.equipmentGrid.modules.length, 1);
   assert.equal(rVulc.getUiSnapshot().activeTechId, 'logistics', 'Vulcanus must receive activeTechId on hydrate');
-  assert.equal(rVulc.serialize().techDelivered.automation_science_pack, 7);
+  assert.equal(rVulc.serialize().player.techDelivered.automation_science_pack, 7);
   assert.equal(rVulc.getUiSnapshot().recentTools[0], 'fast_transport_belt');
   assert.ok(rVulc.getCompletedMilestones().has('milestone_custom_test'));
 
@@ -1576,12 +1671,16 @@ test('Regression: multi-planet save reload & switch preserves blueprints, equipm
   controller.switchCapytorioPlanetSurface('vulcanus');
 
   const savedOnVulcanus = JSON.parse(JSON.stringify(h2.universe.serializeUniverse()));
-  assert.equal(savedOnVulcanus.activeSurfaceId, 'vulcanus');
-  assert.equal(savedOnVulcanus.blueprintLibrary?.length, 1, 'Blueprints must survive switching to Vulcanus and resaving');
-  assert.equal(savedOnVulcanus.equipmentGrid?.armorId, 'power_armor');
-  assert.equal(savedOnVulcanus.activeTechId, 'logistics');
-  assert.equal(savedOnVulcanus.techDelivered?.automation_science_pack, 7);
-  assert.equal(savedOnVulcanus.recentTools?.[0], 'fast_transport_belt');
+  assert.equal(savedOnVulcanus.universe.activeSurfaceId, 'vulcanus');
+  assert.equal(
+    savedOnVulcanus.player.blueprintLibrary?.length,
+    1,
+    'Blueprints must survive switching to Vulcanus and resaving'
+  );
+  assert.equal(savedOnVulcanus.player.equipmentGrid?.armorId, 'power_armor');
+  assert.equal(savedOnVulcanus.player.activeTechId, 'logistics');
+  assert.equal(savedOnVulcanus.player.techDelivered?.automation_science_pack, 7);
+  assert.equal(savedOnVulcanus.player.recentTools?.[0], 'fast_transport_belt');
   setActiveCapytorioPlanet('nauvis');
 });
 
@@ -1678,15 +1777,15 @@ test('Regression (Bug 2): heroWeaponLoadout, equipmentGrid.shieldHp, and deep-cl
   assert.equal(nBp.parameters?.[0].defaultValue, 'iron-ore', 'Blueprint parameters must not share references');
   assert.deepEqual(nBp.bookPath, ['Starter Book', 'Rails'], 'Blueprint bookPath must not share references');
 
-  // Verify serializeUniverse() preserves heroWeaponLoadout at root and strips it from otherSurfaces children
+  // Verify serializeUniverse() preserves heroWeaponLoadout in player and omits it from surface snapshots
   const serialized = universe.serializeUniverse({ physicalSurfaceId: 'nauvis' });
-  assert.equal(serialized.heroWeaponLoadout?.activeSlotIndex, 1);
-  assert.equal(serialized.heroWeaponLoadout?.slots[1]?.weaponId, 'rocket_launcher');
-  assert.equal(serialized.equipmentGrid?.shieldHp, 137.5);
+  assert.equal(serialized.player.heroWeaponLoadout?.activeSlotIndex, 1);
+  assert.equal(serialized.player.heroWeaponLoadout?.slots[1]?.weaponId, 'rocket_launcher');
+  assert.equal(serialized.player.equipmentGrid?.shieldHp, 137.5);
   assert.equal(
-    serialized.otherSurfaces?.vulcanus?.heroWeaponLoadout,
-    undefined,
-    'Secondary surface payloads must strip duplicated heroWeaponLoadout'
+    'heroWeaponLoadout' in (serialized.surfaces.vulcanus as unknown as Record<string, unknown>),
+    false,
+    'Surface snapshots must not duplicate heroWeaponLoadout'
   );
 
   // Verify UI snapshot clone preserves rails, wires, tiles, schedules, parameters & bookPath

@@ -1,6 +1,7 @@
 import type { PlayerStats } from '../types';
 import type { ProceduralGameConfig } from '../config/ProceduralGameConfig';
 import type { QuantizedGhostRun } from '../engine/physics/YuzuGhostRecorder';
+import { countCapytorioEnvelopeMachines } from '@capytorio/CapytorioStateGuard';
 
 export interface SaveSnapshotSummary {
   updatedAtMs: number;
@@ -46,10 +47,9 @@ export function buildSaveSnapshotSummary(input: {
       : new Date(updatedAtMs).toISOString();
 
   const capyFactory = input.stats.capytorioFactory;
-  const capytorioEntities =
-    capyFactory && Array.isArray(capyFactory.machines)
-      ? capyFactory.machines.length
-      : Math.max(0, Math.round(input.stats.capytorioFactoryOverflow?.machineCount ?? 0));
+  const capytorioEntities = capyFactory
+    ? countCapytorioEnvelopeMachines(capyFactory)
+    : Math.max(0, Math.round(input.stats.capytorioFactoryOverflow?.machineCount ?? 0));
 
   return {
     updatedAtMs,
