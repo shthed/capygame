@@ -10,6 +10,8 @@ export type GpuTextureFilterMode = 'trilinear_aniso' | 'bilinear' | 'nearest_ret
 
 export type GpuShadowQualityMode = 'pcf_soft' | 'pcf' | 'vsm' | 'off';
 
+export type GpuShadowThrottleMode = 'full' | 'half_res' | 'paused';
+
 export type GpuVisualFilterPreset =
   | 'natural_pbr'
   | 'cinema_filmic'
@@ -134,6 +136,7 @@ export interface GpuPipelineConfig {
   textureFilter: GpuTextureFilterMode;
   anisotropyLevel: 1 | 4 | 8 | 16;
   shadowQuality: GpuShadowQualityMode;
+  shadowThrottleMode?: GpuShadowThrottleMode;
   antiAliasing: GpuAntiAliasingMode;
   resolutionScale: number;
   bloomEnabled: boolean;

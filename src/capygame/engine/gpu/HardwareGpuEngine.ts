@@ -322,6 +322,8 @@ export class HardwareGpuEngine {
   private viewportHeight: number = 720;
   private activeMsaaSamples: number = 0;
   private activeShadowMapSize: number = 2048;
+  private shadowFrameCounter: number = 0;
+  private shadowThrottleClearedMap: boolean = false;
   private contextLost: boolean = false;
   private composerFaulted: boolean = false;
   private composerLoading: boolean = false;
@@ -963,13 +965,17 @@ export class HardwareGpuEngine {
         this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       }
 
-      const desiredMapSize = this.isSoftwareGl
+      const baseMapSize = this.isSoftwareGl
         ? 1024
         : this.config.qualityPreset === 'ultra'
           ? Math.min(4096, this.maxTextureSize)
           : this.config.qualityPreset === 'performance'
             ? 1024
             : Math.min(2048, this.maxTextureSize);
+      const desiredMapSize =
+        this.config.shadowThrottleMode === 'half_res'
+          ? Math.max(512, baseMapSize >> 1)
+          : baseMapSize;
 
       if (
         this.sunLight.shadow.mapSize.width !== desiredMapSize ||
@@ -1123,25 +1129,46 @@ export class HardwareGpuEngine {
     }
     this.lastShadowCasterMode = effectiveMode;
 
+    const throttleMode = this.config.shadowThrottleMode ?? 'full';
     if (!shadowsAllowed) {
       this.sunLight.castShadow = false;
       if (this.moonLight) {
         this.moonLight.castShadow = false;
       }
       this.renderer.shadowMap.autoUpdate = false;
-    } else if (!isSurfaceVisible) {
-      // Keep the active directional caster's castShadow flag consistent during Infinite Zoom so
-      // NUM_DIR_LIGHT_SHADOWS stays 1 across modes (preventing full-scene USE_SHADOWMAP shader
-      // recompiles when entering Capytorio/Forest), while disabling shadowMap.autoUpdate so zero
-      // shadow render passes execute in space.
+      this.shadowThrottleClearedMap = false;
+    } else if (!isSurfaceVisible || throttleMode === 'paused') {
+      // Keep the active directional caster's castShadow flag consistent during Infinite Zoom and
+      // governor Tier 6 shadow pausing so NUM_DIR_LIGHT_SHADOWS stays 1 across modes (preventing
+      // full-scene USE_SHADOWMAP shader recompiles), while disabling shadowMap.autoUpdate so zero
+      // shadow render passes execute.
       const casterLight = useMoonPhase && this.moonLight ? this.moonLight : this.sunLight;
       this.sunLight.castShadow = casterLight === this.sunLight;
       if (this.moonLight) {
         this.moonLight.castShadow = casterLight === this.moonLight;
       }
       this.renderer.shadowMap.autoUpdate = false;
+      if (throttleMode === 'paused' && isSurfaceVisible && !this.shadowThrottleClearedMap) {
+        this.shadowThrottleClearedMap = true;
+        if (
+          casterLight.shadow.map &&
+          typeof this.renderer.clearDepth === 'function' &&
+          typeof this.renderer.getRenderTarget === 'function'
+        ) {
+          const prevTarget = this.renderer.getRenderTarget();
+          this.renderer.setRenderTarget(casterLight.shadow.map);
+          this.renderer.clearDepth();
+          this.renderer.setRenderTarget(prevTarget);
+        }
+      }
     } else {
-      this.renderer.shadowMap.autoUpdate = true;
+      this.shadowThrottleClearedMap = false;
+      if (throttleMode === 'half_res') {
+        this.renderer.shadowMap.autoUpdate = false;
+        this.renderer.shadowMap.needsUpdate = (this.shadowFrameCounter++ & 1) === 0;
+      } else {
+        this.renderer.shadowMap.autoUpdate = true;
+      }
       const casterLight = useMoonPhase && this.moonLight ? this.moonLight : this.sunLight;
       this.sunLight.castShadow = casterLight === this.sunLight;
       if (this.moonLight) {

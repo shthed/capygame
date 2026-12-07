@@ -424,6 +424,18 @@ export class CapyModelGenerator {
     return share ? this.getCachedMat(`fur:${skin}`, makeMat) : makeMat();
   }
 
+  private static sharedNeutralWhiteMap: THREE.DataTexture | null = null;
+
+  private static getNeutralWhiteMap(): THREE.DataTexture {
+    if (this.sharedNeutralWhiteMap) return this.sharedNeutralWhiteMap;
+    const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    tex.userData.sharedAsset = true;
+    this.sharedNeutralWhiteMap = tex;
+    return tex;
+  }
+
   private static createMuzzleMaterial(
     skin: string,
     share: boolean = true
@@ -435,6 +447,7 @@ export class CapyModelGenerator {
       const sheenCol = blended.clone().lerp(new THREE.Color(0xffe8cc), 0.42);
       return new THREE.MeshPhysicalMaterial({
         color: blended,
+        map: this.getNeutralWhiteMap(),
         normalMap: PbrTextureSynthesizer.getCapyFurNormalMap(),
         normalScale: new THREE.Vector2(0.14, 0.12),
         roughness: 0.80,
@@ -456,6 +469,7 @@ export class CapyModelGenerator {
       base.lerp(new THREE.Color(0xfef3d4), 0.44);
       return new THREE.MeshPhysicalMaterial({
         color: base,
+        map: this.getNeutralWhiteMap(),
         normalMap: PbrTextureSynthesizer.getCapyFurNormalMap(),
         normalScale: new THREE.Vector2(0.14, 0.12),
         roughness: 0.84,

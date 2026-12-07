@@ -873,6 +873,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     const laserMat = new THREE.LineBasicMaterial({ color: 0xff3b30 });
     this.laserLines = new THREE.LineSegments(laserGeo, laserMat);
     this.laserLines.name = 'TurretLaserBeams';
+    this.laserLines.visible = false;
     this.laserLines.frustumCulled = false;
     this.root.add(this.laserLines);
 
@@ -976,6 +977,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     const mesh = new THREE.InstancedMesh(geo, mat, capacity);
     mesh.name = name;
     mesh.count = 0;
+    mesh.visible = false;
     mesh.frustumCulled = false;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     if (hasInstanceColor) {
@@ -1823,6 +1825,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
     this.flushMesh(this.escortDroneMesh, escortDroneCount, true);
 
     this.laserLines.geometry.setDrawRange(0, laserVerts);
+    this.laserLines.visible = laserVerts > 0;
     if (laserVerts > 0) {
       this.laserPosAttr.needsUpdate = true;
     }
@@ -1830,6 +1833,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
 
   private flushMesh(mesh: THREE.InstancedMesh, count: number, hasColor: boolean): void {
     mesh.count = count;
+    mesh.visible = count > 0;
     if (count > 0) {
       mesh.instanceMatrix.needsUpdate = true;
       if (hasColor && mesh.instanceColor) {
@@ -1841,6 +1845,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
   private zeroAllCounts(): void {
     for (let i = 0; i < this.allInstancedMeshes.length; i++) {
       this.allInstancedMeshes[i].count = 0;
+      this.allInstancedMeshes[i].visible = false;
     }
     for (let i = 0; i < this.bodyPool.length; i++) {
       const slot = this.bodyPool[i];
@@ -1848,6 +1853,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
       slot.bodyMesh.geometry.setDrawRange(0, 0);
     }
     this.laserLines.geometry.setDrawRange(0, 0);
+    this.laserLines.visible = false;
   }
 
   public dispose(): void {

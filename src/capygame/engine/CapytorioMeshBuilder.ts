@@ -2168,6 +2168,18 @@ export class Capytorio3DRenderer {
     if (brickTex) this.sharedTextures.push(brickTex);
     if (brickBumpTex) this.sharedTextures.push(brickBumpTex);
 
+    // 1x1 neutral white texture so bump-only industrial materials share the exact same
+    // MeshStandardMaterial (map + bumpMap) WebGL2 program as textured steel/hazard/brick.
+    const neutralWhiteTex = new THREE.DataTexture(
+      new Uint8Array([255, 255, 255, 255]),
+      1,
+      1,
+      THREE.RGBAFormat
+    );
+    neutralWhiteTex.colorSpace = THREE.SRGBColorSpace;
+    neutralWhiteTex.needsUpdate = true;
+    this.sharedTextures.push(neutralWhiteTex);
+
     // Shared calibrated satin-industrial PBR materials (toned-down IBL glare, tactile brushed micro-relief)
     this.matSteelDark = new THREE.MeshStandardMaterial({
       color: steelDarkTex ? 0xffffff : 0x2d3746,
@@ -2189,6 +2201,7 @@ export class Capytorio3DRenderer {
     });
     this.matBrass = new THREE.MeshStandardMaterial({
       color: 0xd98a1c,
+      map: neutralWhiteTex,
       bumpMap: plateBumpTex ?? null,
       bumpScale: 0.02,
       roughness: 0.48,
@@ -2215,6 +2228,7 @@ export class Capytorio3DRenderer {
     });
     this.matCopper = new THREE.MeshStandardMaterial({
       color: 0xc8551d,
+      map: neutralWhiteTex,
       bumpMap: plateBumpTex ?? null,
       bumpScale: 0.02,
       roughness: 0.5,
@@ -2580,6 +2594,7 @@ export class Capytorio3DRenderer {
     beltChassisGeo.translate(0, 0.0625, 0); // Flush bottom y = 0, deck top y = 0.125
     const beltChassisMat = new THREE.MeshStandardMaterial({
       color: 0x283240,
+      map: neutralWhiteTex,
       bumpMap: plateBumpTex ?? null,
       bumpScale: 0.022,
       roughness: 0.78,
@@ -2602,6 +2617,7 @@ export class Capytorio3DRenderer {
     beltSideRailGeo.translate(0, 0.145, 0);
     const beltRailMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
+      map: neutralWhiteTex,
       bumpMap: plateBumpTex ?? null,
       bumpScale: 0.02,
       roughness: 0.62,
