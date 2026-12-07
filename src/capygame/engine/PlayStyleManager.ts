@@ -381,7 +381,7 @@ import type {
   CapytorioAutopilotTutorialKind,
   StarterTutorialSnapshot,
   StarterTutorialSpeed,
-} from './capytorio/CapytorioStarterTutorialRunner';
+} from './capytorio/CapytorioTutorialRunnerCore';
 import {
   CAPYTORIO_TILE_SIZE_CONST as CAPYTORIO_TILE_SIZE,
   CAPYTORIO_WORLD_ORIGIN_X_CONST as CAPYTORIO_WORLD_ORIGIN_X,
@@ -8652,6 +8652,10 @@ export class PlayStyleManager {
 
   public setCapytorioStarterTutorialSpeed(speed: StarterTutorialSpeed): void {
     this.capytorioController?.setCapytorioStarterTutorialSpeed(speed);
+  }
+
+  public queueCapytorioSciencePrereqs(): boolean {
+    return this.capytorioController ? this.capytorioController.queueCapytorioSciencePrereqs() : false;
   }
 
   public stopCapytorioStarterTutorial(notifyTakeover: boolean = false): void {

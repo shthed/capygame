@@ -66,6 +66,7 @@ import {
   type PlannedVerifyOutput,
   type StarterResourceType,
 } from './CapytorioTutorialSpatialCore';
+import { detectLiveFactoryZones } from './CapytorioTutorialZonePlanner';
 import {
   findNearestWalkableHeroTile,
   hasClearHeroLineOfSight,
@@ -4951,6 +4952,25 @@ export function planStarterFactoryForEngine(
 
   const adopted = detectExistingPlayerFactory(engine, oreTiles);
   const baseReserved = new Set<string>();
+  const liveZones = detectLiveFactoryZones(engine);
+  for (let zi = 0; zi < liveZones.zones.length; zi++) {
+    const z = liveZones.zones[zi];
+    if (
+      z.expansionRunway &&
+      (z.kind === 'coal_power_plant' ||
+        z.kind === 'science_labs' ||
+        z.kind === 'science_wing' ||
+        z.kind === 'oil_refinery')
+    ) {
+      reserveRect(
+        baseReserved,
+        z.expansionRunway.gx,
+        z.expansionRunway.gz,
+        z.expansionRunway.width,
+        z.expansionRunway.height
+      );
+    }
+  }
 
   // 1. Starter Power comes directly from the UFO Landing Pad (40 MW) — tutorial skips Coal Power completely
   const coalGeneratorTile: GridCoord = {

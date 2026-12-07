@@ -163,7 +163,7 @@ const LazyCapytorioTutorialDirectorBar = React.lazy(() =>
 import type {
   StarterTutorialSnapshot,
   StarterTutorialSpeed,
-} from '../engine/capytorio/CapytorioStarterTutorialRunner';
+} from '../engine/capytorio/CapytorioTutorialRunnerCore';
 const LazyCapyJsonConfigModal = React.lazy(() =>
   import('./CapyJsonConfigModal').then((m) => ({ default: m.CapyJsonConfigModal }))
 );
@@ -530,8 +530,6 @@ export const CapyGameView: React.FC = () => {
   const [activeTutorial, setActiveTutorial] = useState<ActiveTutorialState | null>(null);
   const [starterTutorialSnap, setStarterTutorialSnap] =
     useState<StarterTutorialSnapshot | null>(null);
-  const autoQueueScienceMilPrereqsRef = useRef<boolean>(false);
-  const lastAutoQueuedScienceMilTechRef = useRef<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(
     () => initialWindowState?.isSettingsOpen ?? false
   );
@@ -5482,51 +5480,6 @@ export const CapyGameView: React.FC = () => {
     isGamePaused,
   ]);
 
-  useEffect(() => {
-    const science = starterTutorialSnap?.science;
-    if (
-      starterTutorialSnap?.tutorialId !== 'science_factory' ||
-      !science?.awaitingMilitaryTech
-    ) {
-      autoQueueScienceMilPrereqsRef.current = false;
-      lastAutoQueuedScienceMilTechRef.current = null;
-      return;
-    }
-    if (!autoQueueScienceMilPrereqsRef.current) return;
-    const activeTechId = capytorioSnap?.activeTechId ?? null;
-    if (activeTechId) {
-      const isLockedPrereqActive = science.militaryPrereqs.some(
-        (r) => r.techId === activeTechId && !r.unlocked
-      );
-      if (isLockedPrereqActive) {
-        lastAutoQueuedScienceMilTechRef.current = activeTechId;
-        return;
-      }
-      // If our previously auto-queued prereq is STILL locked, the user manually switched to a different tech: respect their choice!
-      const prevQueuedId = lastAutoQueuedScienceMilTechRef.current;
-      const prevStillLocked =
-        prevQueuedId !== null &&
-        science.militaryPrereqs.some((r) => r.techId === prevQueuedId && !r.unlocked);
-      if (prevStillLocked) {
-        autoQueueScienceMilPrereqsRef.current = false;
-        lastAutoQueuedScienceMilTechRef.current = null;
-        return;
-      }
-    }
-    const nextReq = science.militaryPrereqs.find((r) => !r.unlocked);
-    if (!nextReq) {
-      autoQueueScienceMilPrereqsRef.current = false;
-      lastAutoQueuedScienceMilTechRef.current = null;
-      return;
-    }
-    lastAutoQueuedScienceMilTechRef.current = nextReq.techId;
-    managerRef.current?.selectCapytorioTech(nextReq.techId);
-  }, [
-    starterTutorialSnap?.tutorialId,
-    starterTutorialSnap?.science,
-    capytorioSnap?.activeTechId,
-  ]);
-
   const handleStartTutorial = (tutorial: CapyTutorial) => {
     closeAllTopBarDrawers();
     setCapytorioDrawerTab('none');
@@ -9297,12 +9250,16 @@ export const CapyGameView: React.FC = () => {
                 setCapytorioDrawerTab('tech');
               }}
               onQueueMilitaryPrereqs={() => {
-                const reqs = starterTutorialSnap.science?.militaryPrereqs ?? [];
-                const nextReq = reqs.find((r) => !r.unlocked);
-                if (nextReq && managerRef.current?.selectCapytorioTech(nextReq.techId)) {
-                  autoQueueScienceMilPrereqsRef.current = true;
-                  lastAutoQueuedScienceMilTechRef.current = nextReq.techId;
-                  showToast(`Queued Military prereqs: ${nextReq.label}`);
+                const queued = managerRef.current?.queueCapytorioSciencePrereqs() ?? false;
+                if (queued) {
+                  const nextReq = (starterTutorialSnap.science?.militaryPrereqs ?? []).find(
+                    (r) => !r.unlocked
+                  );
+                  showToast(
+                    nextReq
+                      ? `Queued Science prereqs: ${nextReq.label}`
+                      : 'Queued Science prerequisites'
+                  );
                 } else {
                   setCapytorioDrawerTab('tech');
                 }

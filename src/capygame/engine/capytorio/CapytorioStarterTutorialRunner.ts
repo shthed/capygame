@@ -46,380 +46,91 @@ import {
 import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from './CapytorioLogisticsMath';
 import { isCapytorioWaterTerrain, sampleCapytorioTerrain } from './CapytorioTerrainGen';
 
-export type StarterTutorialSpeed = 0.1 | 0.5 | 1 | 2 | 4;
-
-export const STARTER_TUTORIAL_SPEEDS: readonly StarterTutorialSpeed[] = [0.1, 0.5, 1, 2, 4];
-
-export function isValidStarterTutorialSpeed(speed: number): speed is StarterTutorialSpeed {
-  return speed === 0.1 || speed === 0.5 || speed === 1 || speed === 2 || speed === 4;
-}
-
-export { computeTutorialAutopilotWalkSpeed } from '../UfoFlightSequence';
-
-/**
- * Computes effective cooldown delta-time so `1x` places buildings slowly and carefully at a
- * child-friendly learning pace (~5x gentler than rapid bursts), `0.5x` and `0.1x` provide
- * extra-slow study speeds, and `4x` stays full speed for quick runs & automated soak tests.
- */
-export function computeTutorialActionCooldownDt(
-  dtSec: number,
-  speed: StarterTutorialSpeed
-): number {
-  const safeDt = Math.max(0.001, Math.min(0.25, dtSec));
-  if (speed >= 4) return safeDt * speed;
-  if (speed >= 2) return (safeDt * speed) / 2.2;
-  return (safeDt * speed) / 5.0;
-}
-
-/**
- * Computes an automatic reading-pause duration (seconds) before starting a new tutorial phase
- * or a major building/routing step so players can read the goal, design thought, and spot the target beacon.
- * Compresses to 0 at 4x fast-forward so rapid runs and soak tests stay brisk.
- */
-export function computeTutorialReadingHoldSec(
-  kind: 'new_phase' | 'complex_step',
-  speed: StarterTutorialSpeed
-): number {
-  if (speed >= 4) return 0;
-  const baseHold = kind === 'new_phase' ? 3.2 : 1.5;
-  return speed >= 2 ? baseHold * 0.56 : baseHold;
-}
-
-/**
- * Returns the ending index of the consecutive straight orthogonal surface-belt run starting at
- * `startIdx` along `path` (stopping before any 90-degree turn, gap, or tunnel tile). Zero allocations.
- */
-export function findStraightBeltRunEndIndex(
-  path: readonly GridCoord[],
-  startIdx: number,
-  tunnelTileLookup?: { has(key: string): boolean } | null
-): number {
-  const len = path.length;
-  if (startIdx < 0 || startIdx >= len) return startIdx;
-  const cur = path[startIdx];
-  if (tunnelTileLookup && tunnelTileLookup.has(tileKey(cur.gx, cur.gz))) {
-    return startIdx;
-  }
-  if (startIdx + 1 >= len) return startIdx;
-  const next = path[startIdx + 1];
-  const dx = next.gx - cur.gx;
-  const dz = next.gz - cur.gz;
-  if (Math.abs(dx) + Math.abs(dz) !== 1) return startIdx;
-  if (tunnelTileLookup && tunnelTileLookup.has(tileKey(next.gx, next.gz))) {
-    return startIdx;
-  }
-  let endIdx = startIdx + 1;
-  while (endIdx + 1 < len) {
-    const a = path[endIdx];
-    const b = path[endIdx + 1];
-    if (b.gx - a.gx !== dx || b.gz - a.gz !== dz) break;
-    if (tunnelTileLookup && tunnelTileLookup.has(tileKey(b.gx, b.gz))) break;
-    endIdx++;
-  }
-  return endIdx;
-}
-
-/**
- * Returns true when `cursorIdx` is part of a straight orthogonal surface-belt run (either continuing
- * forward straight ahead or finishing a straight segment in the same direction as the previous step).
- */
-export function isStraightBeltDragStep(
-  path: readonly GridCoord[],
-  cursorIdx: number,
-  straightEndIdx: number,
-  tunnelTileLookup?: { has(key: string): boolean } | null
-): boolean {
-  if (straightEndIdx > cursorIdx) return true;
-  if (cursorIdx < 2 || cursorIdx >= path.length) return false;
-  const p0 = path[cursorIdx - 2];
-  const p1 = path[cursorIdx - 1];
-  const p2 = path[cursorIdx];
-  if (
-    tunnelTileLookup &&
-    (tunnelTileLookup.has(tileKey(p1.gx, p1.gz)) || tunnelTileLookup.has(tileKey(p2.gx, p2.gz)))
-  ) {
-    return false;
-  }
-  const dx1 = p1.gx - p0.gx;
-  const dz1 = p1.gz - p0.gz;
-  const dx2 = p2.gx - p1.gx;
-  const dz2 = p2.gz - p1.gz;
-  return Math.abs(dx1) + Math.abs(dz1) === 1 && dx1 === dx2 && dz1 === dz2;
-}
-
-/**
- * Computes per-tile cooldown for tutorial surface belt placement.
- * Along straight belt lines, uses a minimal cooldown (~0.04s real time at 1x = 25 belts/s) so
- * belts place continuously as fast as the Capybara runs; corners and isolated tiles use a snappy
- * ~0.18s beat at 1x while still honoring 0.1x/0.5x study speeds and 2x/4x fast-forward.
- */
-export function computeTutorialBeltStepCooldownSec(
-  isStraightRun: boolean,
-  speed: StarterTutorialSpeed
-): number {
-  if (isStraightRun) {
-    return speed >= 4 ? 0.004 : 0.008;
-  }
-  return speed >= 4 ? 0.02 : 0.036;
-}
-
-const COMPLEX_TUTORIAL_MACHINES: ReadonlySet<string> = new Set([
-  // Machine archetypes (used by PlannedMachineBuild.machineType)
-  'drill',
-  'furnace',
-  'assembler',
-  'generator',
-  'boiler',
-  'splitter',
-  'tunnel',
-  // Canonical placeable tool IDs (used by PlannedMachineBuild.toolId)
-  'offshore_pump',
-  'steam_engine',
-  'steam_turbine',
-  'assembling_machine_1',
-  'assembling_machine_2',
-  'assembling_machine_3',
-  'electric_mining_drill',
-  'burner_mining_drill',
-  'stone_furnace',
-  'steel_furnace',
-  'electric_furnace',
-  'lab',
-  'underground_belt',
-  'fast_underground_belt',
-  'express_underground_belt',
-  'pipe_to_ground',
-  'oil_refinery',
-  'chemical_plant',
-  'pumpjack',
-]);
-
-export function isComplexTutorialMachineType(machineType: string): boolean {
-  return COMPLEX_TUTORIAL_MACHINES.has(machineType);
-}
-
-export type StarterTutorialStatus =
-  | 'idle'
-  | 'running'
-  | 'paused'
-  | 'paused_by_input'
-  | 'paused_by_distance'
-  | 'completed'
-  | 'blocked';
-
-export type StarterTutorialBeaconKind = 'mine' | 'build' | 'smelt' | 'pad' | 'view';
-
-export interface StarterTutorialTargetBeacon {
-  gx: number;
-  gz: number;
-  kind: StarterTutorialBeaconKind;
-}
-
-export interface StarterTutorialProductionCounts {
-  ironGear: number;
-  transportBelt: number;
-  inserter: number;
-  stoneBrick: number;
-}
-
-export type CapytorioAutopilotTutorialKind = 'starter_factory' | 'coal_power' | 'science_factory';
-
-export interface StarterTutorialCoalPowerTelemetry {
-  mode: 'build_new' | 'expand_existing' | 'repair_existing' | 'already_healthy';
-  waterFlowPerSec: number;
-  steamTempC: number;
-  steamPowerKw: number;
-  steamCapacityKw: number;
-  coalDrillsActive: number;
-  coalDrillsTotal: number;
-  gridLinked: boolean;
-  adoptedWaterNetwork: boolean;
-}
-
-export interface StarterTutorialSciencePrereqItem {
-  techId: string;
-  label: string;
-  unlocked: boolean;
-  active: boolean;
-}
-
-export interface StarterTutorialScienceTelemetry {
-  stage:
-    | 'bootstrap_starter'
-    | 'red_green_labs'
-    | 'await_military_tech'
-    | 'military_wing'
-    | 'complete';
-  adoptedStarter: boolean;
-  redInLabs: number;
-  greenInLabs: number;
-  militaryInLabs: number;
-  poweredLabs: number;
-  totalLabs: number;
-  awaitingMilitaryTech: boolean;
-  autoQueuePrereqsActive: boolean;
-  militaryPrereqs: StarterTutorialSciencePrereqItem[];
-}
-
-export interface StarterTutorialSnapshot {
-  tutorialId?: CapytorioAutopilotTutorialKind;
-  status: StarterTutorialStatus;
-  speed: StarterTutorialSpeed;
-  phaseIndex: number;
-  phaseCount: number;
-  phaseTitle: string;
-  phaseSummary: string;
-  phaseTitles: string[];
-  actionDetail: string;
-  /** Friendly, educational design rationale explaining WHY the current action/goal is designed this way */
-  actionThought: string;
-  progress01: number;
-  targetBeacon: StarterTutorialTargetBeacon | null;
-  machinesCrafted: number;
-  machinesFromUfo: number;
-  machinesPlaced: number;
-  oreHandMined: number;
-  production: StarterTutorialProductionCounts;
-  coalPower?: StarterTutorialCoalPowerTelemetry | null;
-  science?: StarterTutorialScienceTelemetry | null;
-  blockedReason: string | null;
-  canUndoStep?: boolean;
-  nextUndoStepLabel?: string | null;
-}
-
-export {
-  TUTORIAL_BUILD_ZOOM_MAX_DIST,
-  TUTORIAL_BUILD_ZOOM_MIN_DIST,
-  TUTORIAL_TRAVEL_ZOOM_MAX_DIST,
-  TUTORIAL_TRAVEL_ZOOM_TRIGGER_M,
-  TUTORIAL_PROXIMITY_PAUSE_DIST_M,
-  TUTORIAL_PROXIMITY_RESUME_DIST_M,
-  TUTORIAL_IDLE_RESUME_DELAY_SEC,
-  TUTORIAL_NEARBY_IDLE_HANDOFF_SEC,
+import {
+  STARTER_TUTORIAL_SPEEDS,
+  computeRawMaterialsForItem,
+  computeTutorialActionCooldownDt,
+  computeTutorialAutopilotWalkSpeed,
+  computeTutorialBeltStepCooldownSec,
+  computeTutorialReadingHoldSec,
   createTutorialInteractiveProximityState,
+  findStraightBeltRunEndIndex,
+  isComplexTutorialMachineType,
+  isStraightBeltDragStep,
+  isValidStarterTutorialSpeed,
   resetTutorialInteractiveProximityState,
+  resolveTutorialToolId,
   stepTutorialInteractiveProximity,
   stepTutorialTravelZoomAndWalkSpeed,
+  syncTutorialAutopilotEngineState,
+  TutorialBeltOrangeCleaner,
+  TUTORIAL_BUILD_ZOOM_MAX_DIST,
+  TUTORIAL_BUILD_ZOOM_MIN_DIST,
+  TUTORIAL_IDLE_RESUME_DELAY_SEC,
+  TUTORIAL_NEARBY_IDLE_HANDOFF_SEC,
+  TUTORIAL_PROXIMITY_PAUSE_DIST_M,
+  TUTORIAL_PROXIMITY_RESUME_DIST_M,
+  TUTORIAL_TRAVEL_ZOOM_MAX_DIST,
+  TUTORIAL_TRAVEL_ZOOM_TRIGGER_M,
+  type CapytorioAutopilotRunner,
+  type CapytorioAutopilotTutorialKind,
+  type RawMaterialRequirement,
+  type StarterTutorialBeaconKind,
+  type StarterTutorialCoalPowerTelemetry,
+  type StarterTutorialHost,
+  type StarterTutorialProductionCounts,
+  type StarterTutorialSciencePrereqItem,
+  type StarterTutorialScienceTelemetry,
+  type StarterTutorialSnapshot,
+  type StarterTutorialSpeed,
+  type StarterTutorialStatus,
+  type StarterTutorialTargetBeacon,
+  type StarterTutorialWalkTarget,
   type TutorialInteractiveProximityState,
   type TutorialInteractiveStepAction,
   type TutorialTravelZoomResult,
-} from '../UfoFlightSequence';
+} from './CapytorioTutorialRunnerCore';
 
-export interface StarterTutorialWalkTarget {
-  localX: number;
-  localZ: number;
-  arriveRadius: number;
-  /** Total remaining walk distance (meters) along all active waypoints to the final destination. */
-  remainingMeters?: number;
-}
-
-export interface StarterTutorialHost {
-  getHeroLocalPos(out: { x: number; z: number }): void;
-  setSelectedTool?(toolId: string): void;
-  onHandMineStrike?(gx: number, gz: number, resource: CapytorioItemId): void;
-  onMachinePlaced?(gx: number, gz: number, machineType: CapytorioMachineType): void;
-  onPhaseAdvanced?(phaseIndex: number, phaseTitle: string): void;
-  onSnapshotChanged?(snapshot: StarterTutorialSnapshot): void;
-  onCompleted?(snapshot: StarterTutorialSnapshot): void;
-}
-
-export interface CapytorioAutopilotRunner {
-  start(): StarterTutorialSnapshot;
-  tick(dtSeconds: number): StarterTutorialSnapshot | void;
-  pause(): void;
-  pauseByManualInput(): void;
-  pauseByDistance(): void;
-  resume(): void;
-  setSpeed(speed: StarterTutorialSpeed): void;
-  stop(): void;
-  getStatus(): StarterTutorialStatus;
-  isRunning(): boolean;
-  getSpeed(): StarterTutorialSpeed;
-  getTargetBeacon(): StarterTutorialTargetBeacon | null;
-  getSnapshot(): StarterTutorialSnapshot;
-  getWalkTarget(): StarterTutorialWalkTarget | null;
-  canUndoStep(): boolean;
-  getNextUndoStepLabel(): string | null;
-  undoLastStep(): { ok: boolean; label: string; changedCount: number };
-  queueMilitaryPrereqs?(): boolean;
-}
-
-interface RawMaterialRequirement {
-  iron_plate: number;
-  copper_plate: number;
-  stone: number;
-  wood: number;
-}
-
-function resolveTutorialToolId(
-  machineType: CapytorioMachineType,
-  explicitToolId?: CapytorioItemId
-): CapytorioItemId {
-  return explicitToolId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[machineType];
-}
-
-/**
- * Expands the exact raw materials (`iron_plate`, `copper_plate`, `stone`, `wood`) needed to pocket-craft
- * `count` units of `itemId` recursively from Factorio 2.1.26 `RECIPE_BY_ID`, honoring exact batch
- * outputs (`transport_belt` x2, `underground_belt` x2, `copper_cable` x2 surplus, `iron_gear_wheel` 2:1).
- */
-export function computeRawMaterialsForItem(
-  itemId: CapytorioItemId,
-  count: number = 1
-): RawMaterialRequirement {
-  const req: RawMaterialRequirement = { iron_plate: 0, copper_plate: 0, stone: 0, wood: 0 };
-  if (count <= 0) return req;
-  const surplus = new Map<CapytorioItemId, number>();
-  const visiting = new Set<CapytorioItemId>();
-
-  const expand = (id: CapytorioItemId, qty: number): void => {
-    if (qty <= 0) return;
-    let needed = qty;
-    const availSurplus = surplus.get(id) ?? 0;
-    if (availSurplus > 0) {
-      const take = Math.min(availSurplus, needed);
-      surplus.set(id, availSurplus - take);
-      needed -= take;
-    }
-    if (needed <= 0) return;
-
-    if (id === 'iron_plate') {
-      req.iron_plate += needed;
-      return;
-    }
-    if (id === 'copper_plate') {
-      req.copper_plate += needed;
-      return;
-    }
-    if (id === 'stone') {
-      req.stone += needed;
-      return;
-    }
-    if (id === 'wood') {
-      req.wood += needed;
-      return;
-    }
-
-    if (visiting.has(id)) return;
-    const rec = RECIPE_BY_ID.get(id);
-    if (!rec || !rec.pocketCraftable) return;
-    const resultCount = Math.max(1, rec.resultCount);
-    const batches = Math.ceil(needed / resultCount);
-    const produced = batches * resultCount;
-    if (produced > needed) {
-      surplus.set(id, (surplus.get(id) ?? 0) + (produced - needed));
-    }
-    visiting.add(id);
-    for (let i = 0; i < rec.ingredients.length; i++) {
-      const ing = rec.ingredients[i];
-      expand(ing.item, ing.count * batches);
-    }
-    visiting.delete(id);
-  };
-
-  expand(itemId, count);
-  return req;
-}
+export {
+  STARTER_TUTORIAL_SPEEDS,
+  computeRawMaterialsForItem,
+  computeTutorialActionCooldownDt,
+  computeTutorialAutopilotWalkSpeed,
+  computeTutorialBeltStepCooldownSec,
+  computeTutorialReadingHoldSec,
+  createTutorialInteractiveProximityState,
+  findStraightBeltRunEndIndex,
+  isComplexTutorialMachineType,
+  isStraightBeltDragStep,
+  isValidStarterTutorialSpeed,
+  resetTutorialInteractiveProximityState,
+  stepTutorialInteractiveProximity,
+  stepTutorialTravelZoomAndWalkSpeed,
+  TUTORIAL_BUILD_ZOOM_MAX_DIST,
+  TUTORIAL_BUILD_ZOOM_MIN_DIST,
+  TUTORIAL_IDLE_RESUME_DELAY_SEC,
+  TUTORIAL_NEARBY_IDLE_HANDOFF_SEC,
+  TUTORIAL_PROXIMITY_PAUSE_DIST_M,
+  TUTORIAL_PROXIMITY_RESUME_DIST_M,
+  TUTORIAL_TRAVEL_ZOOM_MAX_DIST,
+  TUTORIAL_TRAVEL_ZOOM_TRIGGER_M,
+  type CapytorioAutopilotRunner,
+  type CapytorioAutopilotTutorialKind,
+  type StarterTutorialBeaconKind,
+  type StarterTutorialCoalPowerTelemetry,
+  type StarterTutorialHost,
+  type StarterTutorialProductionCounts,
+  type StarterTutorialSciencePrereqItem,
+  type StarterTutorialScienceTelemetry,
+  type StarterTutorialSnapshot,
+  type StarterTutorialSpeed,
+  type StarterTutorialStatus,
+  type StarterTutorialTargetBeacon,
+  type StarterTutorialWalkTarget,
+  type TutorialInteractiveProximityState,
+  type TutorialInteractiveStepAction,
+  type TutorialTravelZoomResult,
+};
 
 function gridToLocalX(gx: number): number {
   return capytorioGridToWorldX(gx) - CAPYTORIO_WORLD_ORIGIN_X;
@@ -581,15 +292,32 @@ export class CapytorioStarterTutorialRunner {
   private settledBuildGoalGx = Number.NaN;
   private settledBuildGoalGz = Number.NaN;
   private currentTickDt = 0.05;
+  private readonly beltOrangeCleaner: TutorialBeltOrangeCleaner;
+  private readonly beltOrangeCleanerCallbacks: {
+    ensureHeroNear(gx: number, gz: number, reachTiles: number): boolean;
+    onBeacon(gx: number, gz: number, kind: StarterTutorialBeaconKind): void;
+    onDetail(detail: string): void;
+  };
 
   constructor(engine: CapytorioFactoryEngine, host: StarterTutorialHost) {
     this.engine = engine;
     this.host = host;
+    this.beltOrangeCleaner = new TutorialBeltOrangeCleaner(engine);
+    this.beltOrangeCleanerCallbacks = {
+      ensureHeroNear: (gx, gz, reachTiles) =>
+        this.setWalkGoalToGrid(gx, gz, reachTiles * CAPYTORIO_TILE_SIZE, 'mine', true),
+      onBeacon: (gx, gz, kind) => {
+        this.targetBeacon = { gx, gz, kind };
+      },
+      onDetail: (detail) => {
+        this.setDetail(detail);
+      },
+    };
   }
 
   private setStatus(next: StarterTutorialStatus): void {
     this.status = next;
-    this.engine.tutorialSausageDogPause = next === 'running';
+    syncTutorialAutopilotEngineState(this.engine, next === 'running');
   }
 
   public start(): StarterTutorialSnapshot {
@@ -915,6 +643,31 @@ export class CapytorioStarterTutorialRunner {
     // 0. Continuous reactive power monitoring (`powerSatisfaction < 0.85`)
     this.monitorPowerSatisfaction(scaledDt);
 
+    // 0.5 Smart fallen-orange belt hygiene (scoops nearby belt oranges & detours to clear jams)
+    const curActionForOrange = this.getCurrentAction();
+    const allowOrangeDetour =
+      !this.subGoal &&
+      this.reactiveQueue.length === 0 &&
+      (this.beltOrangeCleaner.isDetourActive() ||
+        curActionForOrange === null ||
+        curActionForOrange.kind !== 'drag_belt_line' ||
+        this.beltDragStepIndex === 0);
+    const heroGx = worldToCapytorioGridX(this.heroPosScratch.x + CAPYTORIO_WORLD_ORIGIN_X);
+    const heroGz = worldToCapytorioGridZ(this.heroPosScratch.z + CAPYTORIO_WORLD_ORIGIN_Z);
+    if (
+      this.beltOrangeCleaner.step(
+        heroGx,
+        heroGz,
+        7.5,
+        scaledDt,
+        allowOrangeDetour,
+        this.beltOrangeCleanerCallbacks
+      )
+    ) {
+      this.maybeEmitThrottledSnapshot(dt);
+      return;
+    }
+
     // 1. Active resource/crafting sub-goal executes first
     if (this.subGoal) {
       this.stepSubGoal(scaledDt);
@@ -958,6 +711,7 @@ export class CapytorioStarterTutorialRunner {
 
   private resetInternalState(): void {
     this.plan = null;
+    this.beltOrangeCleaner.reset();
     this.blockedReason = null;
     this.phaseIndex = 0;
     this.actionIndex = 0;

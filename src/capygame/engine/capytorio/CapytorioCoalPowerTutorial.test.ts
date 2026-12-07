@@ -941,7 +941,9 @@ test('CapytorioTutorialDirectorBar & CapytorioPlayController wire normal walk sp
     'CapytorioPlayController must drive tutorial walking with stepTutorialTravelZoomAndWalkSpeed + computeTutorialAutopilotWalkSpeed'
   );
   assert.ok(
-    ctrlSrc.includes('if (tutorialActive || this.host.capytorioEngine.isHeroBeltImmune())'),
+    ctrlSrc.includes('if (tutorialActive || this.host.capytorioEngine.isHeroBeltImmune())') ||
+      (ctrlSrc.includes('const heroBeltImmune = Boolean(this.host.capytorioEngine?.isHeroBeltImmune())') &&
+        ctrlSrc.includes('if (tutorialActive || heroBeltImmune)')),
     'CapytorioPlayController must suppress passive conveyor belt push while tutorial autopilot is actively running'
   );
 });

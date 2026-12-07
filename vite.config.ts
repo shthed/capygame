@@ -34,9 +34,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.85.0';
+      : '1.86.0';
   } catch {
-    return '1.85.0';
+    return '1.86.0';
   }
 })();
 
@@ -289,12 +289,24 @@ export default defineConfig(({ command }) => {
               return 'feature-capytorio-mapgen';
             }
             if (
-              norm.includes('/src/capygame/engine/capytorio/CapytorioStarterTutorial') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioCoalPowerTutorial') ||
-              norm.includes('/src/capygame/engine/capytorio/CapytorioTutorial') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioTutorialSpatialCore') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioTutorialZonePlanner') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioTutorialRouters') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioTutorialPowerRouter') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioTutorialStampEngine') ||
+              norm.includes('/src/capygame/engine/capytorio/CapytorioTutorialRunnerCore') ||
               norm.includes('/src/capygame/engine/capytorio/CapytorioRecipeDagSolver')
             ) {
-              return 'feature-capytorio-tutorial';
+              return 'feature-capytorio-tutorial-core';
+            }
+            if (norm.includes('/src/capygame/engine/capytorio/CapytorioStarterTutorial')) {
+              return 'feature-capytorio-tutorial-starter';
+            }
+            if (norm.includes('/src/capygame/engine/capytorio/CapytorioCoalPowerTutorial')) {
+              return 'feature-capytorio-tutorial-coal';
+            }
+            if (norm.includes('/src/capygame/engine/capytorio/CapytorioTutorialScience')) {
+              return 'feature-capytorio-tutorial-science';
             }
             if (
               norm.includes('/src/capygame/engine/capytorio/CapytorioPlayController.ts') ||

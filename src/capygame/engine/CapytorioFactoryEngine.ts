@@ -2034,11 +2034,15 @@ export class CapytorioFactoryEngine {
   public set maxSausageDogLength(value: number) {
     this.setMaxSausageDogLength(value);
   }
+  private tutorialAutopilotActiveFlag = false;
   public get tutorialSausageDogPause(): boolean {
-    return this.sausageDogSystem ? this.sausageDogSystem.isAutopilotTutorialActive() : false;
+    return this.sausageDogSystem
+      ? this.sausageDogSystem.isAutopilotTutorialActive()
+      : this.tutorialAutopilotActiveFlag;
   }
   public set tutorialSausageDogPause(value: boolean) {
-    this.sausageDogSystem?.setAutopilotTutorialActive(Boolean(value));
+    this.tutorialAutopilotActiveFlag = Boolean(value);
+    this.sausageDogSystem?.setAutopilotTutorialActive(this.tutorialAutopilotActiveFlag);
   }
   public sausageDogsEnabled = true;
   public get heroLocalX(): number {
@@ -3707,6 +3711,7 @@ export class CapytorioFactoryEngine {
     } else if (this.sausageDogSystem) {
       this.sausageDogSystem.setMaxDogLength?.(this.maxSausageDogLengthValue);
     }
+    this.sausageDogSystem?.setAutopilotTutorialActive(this.tutorialAutopilotActiveFlag);
   }
 
   public attachSpaceModules(
@@ -4861,6 +4866,34 @@ export class CapytorioFactoryEngine {
       Math.round(lz / CAPYTORIO_TILE_SIZE)
     );
     return item;
+  }
+
+  /**
+   * Removes a spilled item by index while keeping spatial-grid and separation caches dirty
+   * and waking nearby belts/machines.
+   */
+  public removeSpilledItemAt(index: number): CapytorioSpilledItem | null {
+    if (index < 0 || index >= this.spilledItems.length) return null;
+    const [removed] = this.spilledItems.splice(index, 1);
+    this.spilledSpatialGridDirty = true;
+    this.spilledSeparationDirty = true;
+    if (removed) {
+      this.wakeNeighborsAroundTile(
+        Math.round(removed.lx / CAPYTORIO_TILE_SIZE),
+        Math.round(removed.lz / CAPYTORIO_TILE_SIZE)
+      );
+    }
+    return removed ?? null;
+  }
+
+  /**
+   * Wakes a belt/tunnel/splitter tile and its immediate neighborhood after external item removal
+   * (such as clearing fallen oranges off a backed-up sleeping belt line).
+   */
+  public wakeBeltAreaAt(gx: number, gz: number): void {
+    const m = this.getMachineAt(gx, gz);
+    if (m) this.wakeMachine(m);
+    this.wakeNeighborsAroundTile(gx, gz, 2);
   }
 
   public nudgeFallenTreesFromHero(

@@ -37,7 +37,6 @@ import {
   isDryTile,
   isLandingPadApron,
   isLandingPadCenter,
-  isWaterTile,
   manhattan,
   tileKey,
   type GridCoord,
@@ -150,9 +149,7 @@ function isSurfaceTileClearForBelt(
   const k = tileKey(gx, gz);
   if (blocked.has(k)) return false;
   if (isLandingPadApron(gx, gz)) return false;
-  if (!isDryTile(gx, gz)) return false;
-  if (engine.getMachineAt(gx, gz)) return false;
-  return true;
+  return engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false);
 }
 
 /**
@@ -167,7 +164,9 @@ export function routeBeltWithTunnels(
   blocked: ReadonlySet<string>,
   allowTunnels: boolean = true,
   maxExpansions: number = 44000,
-  maxTunnelGap: number = 4
+  maxTunnelGap: number = 4,
+  softAvoidSet?: ReadonlySet<string>,
+  softAvoidPenalty: number = 14
 ): BeltRouteWithTunnelsResult | null {
   if (start.gx === goal.gx && start.gz === goal.gz) {
     return { path: [{ gx: start.gx, gz: start.gz }], tunnels: [] };
@@ -188,6 +187,9 @@ export function routeBeltWithTunnels(
   bestG.fill(Infinity);
   // 0 = uncomputed, 1 = clear, 2 = blocked
   const clearCache = new Int8Array(totalCells);
+  const hasSoftAvoid = Boolean(softAvoidSet && softAvoidSet.size > 0 && softAvoidPenalty > 0);
+  // 0 = uncomputed, 1 = normal, 2 = soft-avoid (e.g., another module's expansion runway)
+  const avoidCache = hasSoftAvoid ? new Int8Array(totalCells) : null;
 
   const cellIdx = (gx: number, gz: number): number => (gz - minGz) * spanX + (gx - minGx);
   const stateIdx = (idx: number, dir: number): number => idx * 5 + (dir + 1);
@@ -197,6 +199,14 @@ export function routeBeltWithTunnels(
     const ok = isSurfaceTileClearForBelt(engine, blocked, gx, gz);
     clearCache[idx] = ok ? 1 : 2;
     return ok;
+  };
+  const getSoftAvoidCost = (gx: number, gz: number, idx: number): number => {
+    if (!avoidCache || !softAvoidSet) return 0;
+    const cached = avoidCache[idx];
+    if (cached !== 0) return cached === 2 ? softAvoidPenalty : 0;
+    const hit = softAvoidSet.has(tileKey(gx, gz));
+    avoidCache[idx] = hit ? 2 : 1;
+    return hit ? softAvoidPenalty : 0;
   };
 
   const startIdx = cellIdx(start.gx, start.gz);
@@ -258,7 +268,8 @@ export function routeBeltWithTunnels(
       if (canSurface) {
         if (!isTileOnAncestorChain(cur, nx, nz)) {
           const turnCost = cur.dir !== -1 && cur.dir !== d ? 0.35 : 0;
-          const ng = cur.g + 1 + turnCost;
+          const avoidCost = nIdx === goalIdx ? 0 : getSoftAvoidCost(nx, nz, nIdx);
+          const ng = cur.g + 1 + turnCost + avoidCost;
           const nState = stateIdx(nIdx, d);
           if (ng < bestG[nState] - 1e-6) {
             bestG[nState] = ng;
@@ -283,7 +294,8 @@ export function routeBeltWithTunnels(
             const existing = engine.getMachineAt(sx, sz);
             if (
               (existing && existing.type === 'tunnel' && existing.dir === d) ||
-              hasSameDirAncestorTunnelHood(cur, sx, sz, d)
+              hasSameDirAncestorTunnelHood(cur, sx, sz, d) ||
+              blocked.has(`${sx},${sz}|td${d}`)
             ) {
               spanValid = false;
               break;
@@ -300,6 +312,52 @@ export function routeBeltWithTunnels(
 
           const exitGx = cur.gx + dx * (gap + 1);
           const exitGz = cur.gz + dz * (gap + 1);
+          // Reject collinear same-direction interleaving with any previously planned tunnel span
+          if (
+            blocked.has(`${cur.gx},${cur.gz}|td${d}`) ||
+            blocked.has(`${exitGx},${exitGz}|td${d}`)
+          ) {
+            continue;
+          }
+          // Also reject placing entry or exit inside an existing live engine same-dir tunnel span
+          const maxCheckSpan = maxTunnelGap + 1;
+          let liveInterleave = false;
+          for (let back = 1; back <= maxCheckSpan && !liveInterleave; back++) {
+            const bx = cur.gx - dx * back;
+            const bz = cur.gz - dz * back;
+            const bm = engine.getMachineAt(bx, bz);
+            if (bm && bm.type === 'tunnel' && bm.dir === d) {
+              // Check if this upstream live tunnel reaches across our entry to a downstream hood
+              for (let fwd = 1; fwd <= maxCheckSpan - back; fwd++) {
+                const fx = cur.gx + dx * fwd;
+                const fz = cur.gz + dz * fwd;
+                const fm = engine.getMachineAt(fx, fz);
+                if (fm && fm.type === 'tunnel' && fm.dir === d) {
+                  liveInterleave = true;
+                  break;
+                }
+              }
+              break;
+            }
+          }
+          for (let back = 1; back <= maxCheckSpan && !liveInterleave; back++) {
+            const bx = exitGx - dx * back;
+            const bz = exitGz - dz * back;
+            const bm = engine.getMachineAt(bx, bz);
+            if (bm && bm.type === 'tunnel' && bm.dir === d) {
+              for (let fwd = 1; fwd <= maxCheckSpan - back; fwd++) {
+                const fx = exitGx + dx * fwd;
+                const fz = exitGz + dz * fwd;
+                const fm = engine.getMachineAt(fx, fz);
+                if (fm && fm.type === 'tunnel' && fm.dir === d) {
+                  liveInterleave = true;
+                  break;
+                }
+              }
+              break;
+            }
+          }
+          if (liveInterleave) continue;
           const afterGx = cur.gx + dx * (gap + 2);
           const afterGz = cur.gz + dz * (gap + 2);
           if (
@@ -357,6 +415,27 @@ export function routeBeltWithTunnels(
 }
 
 /**
+ * Reserves directional underground-span markers (`${gx},${gz}|td${dir}`) for every tile along
+ * `[entry..exit]` of `tunnels` inside `reserved`. This prevents subsequent `routeBeltWithTunnels`
+ * calls in the same multi-belt plan from interleaving a collinear same-direction underground belt
+ * while still allowing perpendicular belts and tunnels to cross freely.
+ */
+export function reserveBeltTunnelSpans(
+  reserved: Set<string>,
+  tunnels: readonly PlannedTunnelPair[]
+): void {
+  for (let i = 0; i < tunnels.length; i++) {
+    const t = tunnels[i];
+    const dx = CAPYTORIO_DIR_DX[t.dir];
+    const dz = CAPYTORIO_DIR_DZ[t.dir];
+    const span = Math.abs(t.exit.gx - t.entry.gx) + Math.abs(t.exit.gz - t.entry.gz);
+    for (let s = 0; s <= span; s++) {
+      reserved.add(`${t.entry.gx + dx * s},${t.entry.gz + dz * s}|td${t.dir}`);
+    }
+  }
+}
+
+/**
  * Backwards-compatible surface-only orthogonal belt router.
  */
 export function routeOrthogonalBeltPath(
@@ -396,7 +475,9 @@ export function routePipeWithUndergrounds(
   goal: GridCoord,
   blockedTiles: ReadonlySet<string>,
   maxSteps: number = 9000,
-  maxUndergroundSpan: number = CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN
+  maxUndergroundSpan: number = CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN,
+  softAvoidSet?: ReadonlySet<string>,
+  softAvoidPenalty: number = 14
 ): PipeRouteWithUndergroundsResult | null {
   const minGx = Math.min(start.gx, goal.gx) - 24;
   const maxGx = Math.max(start.gx, goal.gx) + 24;
@@ -408,6 +489,18 @@ export function routePipeWithUndergrounds(
 
   // Flat typed-array cache for surface pipe passability: 0 = uncomputed, 1 = ok, 2 = blocked
   const surfaceOk = new Int8Array(totalCells);
+  const hasSoftAvoid = Boolean(softAvoidSet && softAvoidSet.size > 0 && softAvoidPenalty > 0);
+  const pipeAvoidCache = hasSoftAvoid ? new Int8Array(totalCells) : null;
+  const getPipeSoftAvoidCost = (gx: number, gz: number): number => {
+    if (!pipeAvoidCache || !softAvoidSet) return 0;
+    const cellIdx = (gz - minGz) * spanX + (gx - minGx);
+    if (cellIdx < 0 || cellIdx >= totalCells) return 0;
+    const cached = pipeAvoidCache[cellIdx];
+    if (cached !== 0) return cached === 2 ? softAvoidPenalty : 0;
+    const hit = softAvoidSet.has(tileKey(gx, gz));
+    pipeAvoidCache[cellIdx] = hit ? 2 : 1;
+    return hit ? softAvoidPenalty : 0;
+  };
 
   const canPlaceSurfacePipe = (gx: number, gz: number): boolean => {
     const inBounds = gx >= minGx && gx <= maxGx && gz >= minGz && gz <= maxGz;
@@ -420,7 +513,7 @@ export function routePipeWithUndergrounds(
     let ok = true;
     const isEndpoint =
       (gx === start.gx && gz === start.gz) || (gx === goal.gx && gz === goal.gz);
-    if (isLandingPadCenter(gx, gz) || isWaterTile(gx, gz)) {
+    if (isLandingPadCenter(gx, gz)) {
       ok = false;
     } else if (!isEndpoint && blockedTiles.has(tileKey(gx, gz))) {
       ok = false;
@@ -492,7 +585,9 @@ export function routePipeWithUndergrounds(
 
       // 1. Standard adjacent surface pipe step
       if (canPlaceSurfacePipe(nx, nz)) {
-        const ng = cur.g + 1 + turnPenalty;
+        const isGoal = nx === goal.gx && nz === goal.gz;
+        const avoidCost = isGoal ? 0 : getPipeSoftAvoidCost(nx, nz);
+        const ng = cur.g + 1 + turnPenalty + avoidCost;
         const nStateIdx = ((nz - minGz) * spanX + (nx - minGx)) * 5 + (d + 1);
         if (ng < bestG[nStateIdx]) {
           bestG[nStateIdx] = ng;
@@ -553,7 +648,7 @@ export function routePipeWithUndergrounds(
         }
         if (blockedByOtherUnderground) break;
 
-        const ng = cur.g + span + 2.2 + turnPenalty;
+        const ng = cur.g + span + 2.2 + turnPenalty + getPipeSoftAvoidCost(ex, ez);
         const nStateIdx = ((ez - minGz) * spanX + (ex - minGx)) * 5 + (d + 1);
         if (ng < bestG[nStateIdx]) {
           bestG[nStateIdx] = ng;
@@ -633,11 +728,11 @@ export function routeHeatPipePath(
     const existing = engine.getMachineAt(gx, gz);
     if (existing && getMachineVariant(existing) === 'heat_pipe') {
       status = 2;
-    } else if (isLandingPadCenter(gx, gz) || isWaterTile(gx, gz)) {
+    } else if (isLandingPadCenter(gx, gz)) {
       status = 3;
     } else if (!isEndpoint && blockedTiles.has(tileKey(gx, gz))) {
       status = 3;
-    } else if (existing) {
+    } else if (!engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false)) {
       status = 3;
     }
     cellState[idx] = status;
@@ -743,7 +838,12 @@ export function isHeroWalkTileSolid(
   gx: number,
   gz: number
 ): boolean {
-  if (!isDryTile(gx, gz)) return true;
+  if (!isDryTile(gx, gz) && !engine.canFootprintFit(gx, gz, 1, 1, undefined, false, true)) {
+    return true;
+  }
+  if (engine.hasCliffAt(gx, gz)) {
+    return true;
+  }
   if (isLandingPadCenter(gx, gz)) {
     return true;
   }

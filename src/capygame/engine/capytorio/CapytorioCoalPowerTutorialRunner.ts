@@ -37,16 +37,18 @@ import {
 } from './CapytorioFluidNetwork';
 import { isCapytorioWaterTerrain, sampleCapytorioBaseResource, sampleCapytorioTerrain } from './CapytorioTerrainGen';
 import {
-  findNearestWalkableHeroTile,
-  hasClearHeroLineOfSight,
-  routeWalkableHeroPath,
   tileKey,
   type GridCoord,
   type PlannedBeltDrag,
   type PlannedMachineBuild,
   type PlannedTunnelPair,
   type StarterResourceType,
-} from './CapytorioStarterTutorialPlanner';
+} from './CapytorioTutorialSpatialCore';
+import {
+  findNearestWalkableHeroTile,
+  hasClearHeroLineOfSight,
+  routeWalkableHeroPath,
+} from './CapytorioTutorialRouters';
 import {
   planCoalPowerTutorialForEngine,
   planPoleRelayChain,
@@ -65,6 +67,8 @@ import {
   isComplexTutorialMachineType,
   isStraightBeltDragStep,
   isValidStarterTutorialSpeed,
+  syncTutorialAutopilotEngineState,
+  TutorialBeltOrangeCleaner,
   type CapytorioAutopilotRunner,
   type StarterTutorialBeaconKind,
   type StarterTutorialCoalPowerTelemetry,
@@ -74,7 +78,7 @@ import {
   type StarterTutorialStatus,
   type StarterTutorialTargetBeacon,
   type StarterTutorialWalkTarget,
-} from './CapytorioStarterTutorialRunner';
+} from './CapytorioTutorialRunnerCore';
 
 const SALVAGE_PRIORITY_ITEMS: readonly CapytorioItemId[] = [
   'offshore_pump',
@@ -195,26 +199,41 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   } | null = null;
   private extraGridRelayAttempted: boolean = false;
 
-  // Reusable zero-allocation scratch structs
+  // Reusable zero-allocation scratch structs & shared belt orange hygiene
   private readonly heroPosScratch = { x: 0, z: 0 };
   private readonly walkTargetScratch: StarterTutorialWalkTarget = {
     localX: 0,
     localZ: 0,
     arriveRadius: 0.75,
   };
+  private readonly beltOrangeCleaner: TutorialBeltOrangeCleaner;
+  private readonly beltOrangeCleanerCallbacks: {
+    ensureHeroNear(gx: number, gz: number, reachTiles: number): boolean;
+    onBeacon(gx: number, gz: number, kind: StarterTutorialBeaconKind): void;
+    onDetail(detail: string): void;
+  };
 
   constructor(engine: CapytorioFactoryEngine, host: StarterTutorialHost) {
     this.engine = engine;
     this.host = host;
+    this.beltOrangeCleaner = new TutorialBeltOrangeCleaner(engine);
+    this.beltOrangeCleanerCallbacks = {
+      ensureHeroNear: (gx, gz, reachTiles) => this.ensureWalkNear(gx, gz, reachTiles),
+      onBeacon: (gx, gz, kind) => this.setBeacon(gx, gz, kind),
+      onDetail: (detail) => {
+        this.actionDetail = detail;
+      },
+    };
   }
 
   private setStatus(next: StarterTutorialStatus): void {
     this.status = next;
-    this.engine.tutorialSausageDogPause = next === 'running';
+    syncTutorialAutopilotEngineState(this.engine, next === 'running');
   }
 
   public start(): StarterTutorialSnapshot {
     this.resetRuntimeState();
+    this.beltOrangeCleaner.reset();
     const planned = planCoalPowerTutorialForEngine(this.engine);
     if (!planned.ok) {
       this.plan = null;
@@ -1280,6 +1299,26 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     const act = this.currentAction();
     if (!act) {
       this.advanceAction();
+      return this.getSnapshot();
+    }
+
+    this.host.getHeroLocalPos(this.heroPosScratch);
+    const heroGx = worldToCapytorioGridX(this.heroPosScratch.x + CAPYTORIO_WORLD_ORIGIN_X);
+    const heroGz = worldToCapytorioGridZ(this.heroPosScratch.z + CAPYTORIO_WORLD_ORIGIN_Z);
+    const allowOrangeDetour =
+      this.beltOrangeCleaner.isDetourActive() ||
+      (act.kind !== 'drag_belt_line' && act.kind !== 'drag_pipe_line') ||
+      this.dragCursorIdx === 0;
+    if (
+      this.beltOrangeCleaner.step(
+        heroGx,
+        heroGz,
+        PLACE_REACH_TILES,
+        effDt,
+        allowOrangeDetour,
+        this.beltOrangeCleanerCallbacks
+      )
+    ) {
       return this.getSnapshot();
     }
 

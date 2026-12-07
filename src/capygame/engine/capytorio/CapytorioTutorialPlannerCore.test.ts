@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 import { CapytorioFactoryEngine } from '../CapytorioFactoryEngine';
 import { createCapytorioMapPreset } from './FactorioMapExchangeCodec';
 import {
+  canPlaceDryRect,
   computeMachineSizeForDir,
   createHubSymmetry,
   dirBetweenAdjacentTiles,
+  isRectAvailable,
+  isTileAvailable,
+  reserveRect,
   tileKey,
   transformFrameSubRect,
   transformFrameTile,
@@ -15,11 +19,14 @@ import {
 } from './CapytorioTutorialSpatialCore';
 import {
   findCoveringPoleTile,
+  isHeroWalkTileSolid,
+  reserveBeltTunnelSpans,
   routeBeltWithTunnels,
   routeHeatPipePath,
   routePipeWithUndergrounds,
   routeWalkableHeroPath,
 } from './CapytorioTutorialRouters';
+import { isPoleFootprintPlaceable } from './CapytorioTutorialPowerRouter';
 import {
   evaluateStampPlacement,
   instantiateTutorialStamp,
@@ -28,9 +35,27 @@ import {
   type TutorialStampSpec,
 } from './CapytorioTutorialStampEngine';
 import {
+  DEFAULT_MODULE_CLEARANCE_TILES,
+  computeMinZoneClearance,
+  computeRectGap,
+  detectLiveFactoryZones,
+  rectsOverlap,
+  registerCustomZone,
+  searchSpacedStampPlacements,
+} from './CapytorioTutorialZonePlanner';
+import {
+  TutorialBeltOrangeCleaner,
+  TutorialUndoJournal,
+  clearFallenOrangesOnBeltsInReach,
+  findNearestBeltWithFallenOrange,
+  syncTutorialAutopilotEngineState,
+} from './CapytorioTutorialRunnerCore';
+import {
   auditFactoryBottlenecks,
   solveProductionDag,
 } from './CapytorioRecipeDagSolver';
+import { SCIENCE_LAB_ARRAY_STAMP } from './CapytorioTutorialSciencePlanner';
+import { CAPYTORIO_TILE_SIZE } from '../CapytorioData';
 
 function createTestEngine(seed: number = 424242): CapytorioFactoryEngine {
   const engine = new CapytorioFactoryEngine();
@@ -383,3 +408,298 @@ test('CapytorioRecipeDagSolver: auditFactoryBottlenecks detects missing producer
     'Should emit under_provisioned_stage finding (1/7 assemblers)'
   );
 });
+
+test('CapytorioTutorialZonePlanner: detects live zones & runways, enforces >= 12-tile default clearance, and steps down gracefully on cramped sites', () => {
+  assert.equal(computeRectGap({ gx: 0, gz: 0, width: 4, height: 4 }, { gx: 2, gz: 2, width: 4, height: 4 }), -1);
+  assert.equal(computeRectGap({ gx: 0, gz: 0, width: 4, height: 4 }, { gx: 4, gz: 0, width: 4, height: 4 }), 0);
+  assert.equal(computeRectGap({ gx: 0, gz: 0, width: 4, height: 4 }, { gx: 16, gz: 0, width: 4, height: 4 }), 12);
+  assert.equal(rectsOverlap({ gx: 0, gz: 0, width: 4, height: 4 }, { gx: 3, gz: 3, width: 2, height: 2 }), true);
+  assert.equal(rectsOverlap({ gx: 0, gz: 0, width: 4, height: 4 }, { gx: 4, gz: 0, width: 2, height: 2 }), false);
+
+  const engine = createTestEngine(424242);
+  // Place a 4-Lab stamp rotated 90 deg CW and verify detectLiveFactoryZones finds its zone + runway
+  const labSearch0 = searchBestStampPlacements(
+    engine,
+    SCIENCE_LAB_ARRAY_STAMP,
+    { gx: 24, gz: 24 },
+    32,
+    new Set(),
+    { stride: 2, maxResults: 4 }
+  );
+  assert.ok(labSearch0.length >= 1);
+  const labInst = labSearch0[0].instance;
+  for (const m of labInst.machines) {
+    engine.placeMachine(m.toolId ?? m.machineType, m.gx, m.gz, m.dir, m.recipeId, m.flipped);
+  }
+
+  const zoneMap = detectLiveFactoryZones(engine);
+  const labZone = zoneMap.zones.find((z) => z.kind === 'science_labs');
+  assert.ok(labZone, 'detectLiveFactoryZones must detect live Science Lab arrays');
+  assert.ok(labZone.expansionRunway, 'Science Lab zone must reserve an expansion runway');
+  assert.ok(zoneMap.hardReservedRunways.size > 0, 'Lab expansion runway must populate hardReservedRunways');
+
+  // Search for a second stamp using searchSpacedStampPlacements: should achieve >= 12-tile clearance
+  const miniStamp: TutorialStampSpec = {
+    id: 'test_spaced_module',
+    name: 'Spaced Test Module',
+    width: 6,
+    height: 6,
+    allowMirror: true,
+    entries: [
+      { machineType: 'assembler', toolId: 'assembling_machine_1', lx: 1, lz: 1, dir: 0, label: 'Test Asm' },
+    ],
+    ports: [{ id: 'out', kind: 'belt', flow: 'output', lx: 5, lz: 2, dir: 1 }],
+  };
+  const spaced = searchSpacedStampPlacements(
+    engine,
+    miniStamp,
+    { gx: labZone.bounds.gx, gz: labZone.bounds.gz },
+    48,
+    new Set(zoneMap.hardReservedRunways),
+    zoneMap,
+    { stride: 2, maxResults: 6, preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES }
+  );
+  assert.ok(spaced.candidates.length >= 1, 'Spaced placement search must find candidates');
+  assert.equal(
+    spaced.achievedClearance,
+    DEFAULT_MODULE_CLEARANCE_TILES,
+    'Open map should satisfy full 12-tile default inter-module clearance'
+  );
+  const chosenBounds = spaced.candidates[0].instance.bounds;
+  assert.ok(
+    computeMinZoneClearance(chosenBounds, zoneMap.zones) >= DEFAULT_MODULE_CLEARANCE_TILES,
+    'Chosen module must be >= 12 tiles clear of all existing zones'
+  );
+  assert.equal(
+    rectsOverlap(chosenBounds, labZone.expansionRunway),
+    false,
+    'Chosen module must never overlap foreign expansion runway'
+  );
+
+  // Cramped fallback test: ring a small 14x14 pocket with reserved tiles so only clearance < 12 fits
+  const crampedZones = detectLiveFactoryZones(engine);
+  const anchor = { gx: chosenBounds.gx, gz: chosenBounds.gz };
+  const crampedReserved = new Set<string>(crampedZones.hardReservedRunways);
+  // Wall off outside a 10x10 pocket around anchor, and register a nearby custom zone only 4 tiles away
+  for (let gx = anchor.gx - 30; gx <= anchor.gx + 30; gx++) {
+    for (let gz = anchor.gz - 30; gz <= anchor.gz + 30; gz++) {
+      if (gx < anchor.gx || gx >= anchor.gx + 6 || gz < anchor.gz || gz >= anchor.gz + 6) {
+        crampedReserved.add(tileKey(gx, gz));
+      }
+    }
+  }
+  registerCustomZone(crampedZones, {
+    id: 'cramped_neighbor',
+    kind: 'player_cluster',
+    bounds: { gx: anchor.gx + 10, gz: anchor.gz, width: 4, height: 6 },
+    expansionRunway: null,
+    preferredBufferTiles: DEFAULT_MODULE_CLEARANCE_TILES,
+  });
+  const cramped = searchSpacedStampPlacements(
+    engine,
+    miniStamp,
+    anchor,
+    12,
+    crampedReserved,
+    crampedZones,
+    {
+      stride: 1,
+      maxResults: 4,
+      preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
+      radiusSteps: [12],
+      clearanceFallbacks: [8, 4, 2, 0],
+    }
+  );
+  assert.ok(cramped.candidates.length >= 1, 'Cramped fallback must still find a valid placement');
+  assert.equal(cramped.achievedClearance, 4, 'Cramped fallback should step down cleanly to 4-tile clearance');
+});
+
+test('CapytorioTutorialRouters: reserveBeltTunnelSpans forbids collinear same-direction tunnel interleaving while allowing perpendicular crossings', () => {
+  const engine = createTestEngine(1337);
+  let baseGx = 20;
+  let baseGz = 20;
+  for (let gz = 10; gz <= 45; gz += 2) {
+    if (engine.canFootprintFit(20, gz, 12, 12, undefined, false, false)) {
+      baseGx = 20;
+      baseGz = gz;
+      break;
+    }
+  }
+
+  // Reserve a northbound (dir=0) tunnel along column baseGx+4 from baseGz+7 -> baseGz+2
+  const reserved = new Set<string>();
+  const firstTunnel = {
+    entry: { gx: baseGx + 4, gz: baseGz + 7 },
+    exit: { gx: baseGx + 4, gz: baseGz + 2 },
+    dir: 0 as const,
+  };
+  reserved.add(tileKey(firstTunnel.entry.gx, firstTunnel.entry.gz));
+  reserved.add(tileKey(firstTunnel.exit.gx, firstTunnel.exit.gz));
+  reserveBeltTunnelSpans(reserved, [firstTunnel]);
+
+  // Block a horizontal wall at baseGz+6 across baseGx+3..baseGx+5 so northbound Belt 2 needs a tunnel
+  for (let dx = 2; dx <= 6; dx++) {
+    reserved.add(tileKey(baseGx + dx, baseGz + 6));
+  }
+
+  // Belt 2 routing North from (baseGx+4, baseGz+9) -> (baseGx+4, baseGz) must NOT interleave a dir=0 tunnel on gx=baseGx+4
+  const belt2 = routeBeltWithTunnels(
+    engine,
+    { gx: baseGx + 4, gz: baseGz + 9 },
+    { gx: baseGx + 4, gz: baseGz },
+    reserved,
+    true
+  );
+  assert.ok(belt2, 'Belt 2 should find a non-interleaving route');
+  for (const t of belt2.tunnels) {
+    const overlapsFirst =
+      t.dir === 0 &&
+      t.entry.gx === firstTunnel.entry.gx &&
+      Math.max(t.exit.gz, firstTunnel.exit.gz) <= Math.min(t.entry.gz, firstTunnel.entry.gz);
+    assert.equal(
+      overlapsFirst,
+      false,
+      `Belt 2 must never interleave a collinear dir=0 tunnel with Belt 1: ${JSON.stringify(t)}`
+    );
+  }
+
+  // A perpendicular eastbound belt crossing baseGx+4 at baseGz+4 (middle of Tunnel 1's span) is still allowed
+  const crossBelt = routeBeltWithTunnels(
+    engine,
+    { gx: baseGx + 1, gz: baseGz + 4 },
+    { gx: baseGx + 7, gz: baseGz + 4 },
+    reserved,
+    true
+  );
+  assert.ok(crossBelt, 'Perpendicular surface belt crossing over a tunnel span must remain valid');
+  assert.equal(
+    crossBelt.path.some((p) => p.gx === baseGx + 4 && p.gz === baseGz + 4),
+    true,
+    'Perpendicular belt should cross directly over the reserved northbound tunnel span'
+  );
+});
+
+test('CapytorioTutorialSpatialCore/Routers/PowerRouter: cliff-safety parity beyond r >= 42 rejects cliff tiles consistently', () => {
+  const engine = createTestEngine(424242);
+  // Find any procedural cliff tile on a cliff-enabled map (or verify engine.hasCliffAt parity)
+  const cliffCfg = createCapytorioMapPreset('default', 424242);
+  cliffCfg.startingArea = 0.2;
+  cliffCfg.cliffFrequency = 4;
+  cliffCfg.cliffRichness = 4;
+  engine.applyMapGenConfig(cliffCfg, true);
+  engine.freeBuildMode = true;
+
+  let cliffTile: { gx: number; gz: number } | null = null;
+  outer: for (let r = 44; r <= 340; r += 3) {
+    for (let dx = -r; dx <= r; dx += 3) {
+      for (const dz of [-r, r]) {
+        if (engine.hasCliffAt(dx, dz)) {
+          cliffTile = { gx: dx, gz: dz };
+          break outer;
+        }
+      }
+    }
+  }
+  assert.ok(cliffTile, 'Cliff-enabled preset should produce at least one procedural cliff tile outside starting area');
+  const emptyRes = new Set<string>();
+  assert.equal(isTileAvailable(engine, emptyRes, cliffTile.gx, cliffTile.gz), false);
+  assert.equal(isRectAvailable(engine, emptyRes, cliffTile.gx, cliffTile.gz, 2, 2), false);
+  assert.equal(canPlaceDryRect(engine, cliffTile.gx, cliffTile.gz, 2, 2, emptyRes), false);
+  assert.equal(isHeroWalkTileSolid(engine, cliffTile.gx, cliffTile.gz), true);
+  assert.equal(
+    isPoleFootprintPlaceable(engine, emptyRes, cliffTile.gx, cliffTile.gz, 'small_electric_pole'),
+    false
+  );
+});
+
+test('CapytorioTutorialRunnerCore: syncTutorialAutopilotEngineState, TutorialUndoJournal, and TutorialBeltOrangeCleaner work cleanly', () => {
+  const engine = createTestEngine(777);
+  // 1. Syncs tutorialSausageDogPause cleanly even without sausageDogSystem attached
+  syncTutorialAutopilotEngineState(engine, true);
+  assert.equal(engine.tutorialSausageDogPause, true);
+  syncTutorialAutopilotEngineState(engine, false);
+  assert.equal(engine.tutorialSausageDogPause, false);
+
+  // 2. TutorialUndoJournal rolls back both partial in-progress batches and committed steps
+  let baseGx = 14;
+  let baseGz = 14;
+  for (let gz = 10; gz <= 40; gz += 2) {
+    if (engine.canFootprintFit(14, gz, 6, 4, undefined, false, false)) {
+      baseGx = 14;
+      baseGz = gz;
+      break;
+    }
+  }
+  const journal = new TutorialUndoJournal(engine);
+  journal.beginActionBatch();
+  engine.placeMachine('transport_belt', baseGx, baseGz, 1);
+  journal.commitCompletedStep(0, 0, 'Step 1 Belt');
+  journal.beginActionBatch();
+  engine.placeMachine('transport_belt', baseGx + 1, baseGz, 1);
+  assert.equal(journal.canUndoStep(), true);
+  const partialUndo = journal.undoLastStep(0, 1, 'In-progress Belt');
+  assert.equal(partialUndo.ok, true);
+  assert.equal(engine.getMachineAt(baseGx + 1, baseGz), undefined);
+  assert.ok(engine.getMachineAt(baseGx, baseGz), 'Committed Step 1 belt must remain after partial rollback');
+  const fullUndo = journal.undoLastStep(0, 1);
+  assert.equal(fullUndo.ok, true);
+  assert.equal(fullUndo.restoreActionIndex, 0);
+  assert.equal(engine.getMachineAt(baseGx, baseGz), undefined);
+
+  // 3. TutorialBeltOrangeCleaner scoops stray fallen oranges off belts into pocket & detours to distant belt jams
+  const b0 = engine.placeMachine('transport_belt', baseGx, baseGz, 1).machine!;
+  const b1 = engine.placeMachine('transport_belt', baseGx + 1, baseGz, 1).machine!;
+  assert.ok(b0 && b1);
+  // Spawn a real fallen orange onto b0 and step so it lands onto the belt
+  engine.spawnFallenOrange(
+    baseGx * CAPYTORIO_TILE_SIZE,
+    0.8,
+    baseGz * CAPYTORIO_TILE_SIZE + 0.2,
+    0,
+    -0.5,
+    0,
+    0.5
+  );
+  for (let i = 0; i < 40; i++) engine.step(0.05);
+  assert.ok(
+    findNearestBeltWithFallenOrange(engine, baseGx, baseGz, 20) !== null,
+    'Fallen orange should be detected on the belt'
+  );
+
+  // Distant hero: cleaner should detour toward the jammed belt and then clear it into pocket upon arrival
+  const cleaner = new TutorialBeltOrangeCleaner(engine);
+  let heroGx = baseGx + 25;
+  let heroGz = baseGz;
+  const orangesBefore = engine.getPocketItemCount('orange');
+  let sawDetour = false;
+  for (let tick = 0; tick < 30; tick++) {
+    const busy = cleaner.step(heroGx, heroGz, 4.0, 0.25, true, {
+      ensureHeroNear(gx, gz, reachTiles) {
+        const d = Math.hypot(heroGx - gx, heroGz - gz);
+        if (d <= reachTiles) return true;
+        heroGx += ((gx - heroGx) / d) * Math.min(d, 5);
+        heroGz += ((gz - heroGz) / d) * Math.min(d, 5);
+        return false;
+      },
+    });
+    if (busy) sawDetour = true;
+    if (!busy && findNearestBeltWithFallenOrange(engine, baseGx, baseGz, 20) === null) break;
+  }
+  assert.equal(sawDetour, true, 'Cleaner should detour toward distant jammed belt');
+  assert.equal(
+    findNearestBeltWithFallenOrange(engine, baseGx, baseGz, 20),
+    null,
+    'All fallen oranges must be cleared off the belt'
+  );
+  assert.ok(
+    engine.getPocketItemCount('orange') > orangesBefore,
+    'Cleared belt oranges should be scooped into player pocket'
+  );
+  // Direct reach helper returns 0 when already clean
+  assert.equal(clearFallenOrangesOnBeltsInReach(engine, baseGx, baseGz, 5), 0);
+  // Reserve rect helper sanity check
+  const rSet = new Set<string>();
+  reserveRect(rSet, 0, 0, 2, 2);
+  assert.equal(rSet.size, 4);
+});
+

@@ -33,6 +33,7 @@ import {
   type TutorialStampSpec,
 } from './CapytorioTutorialStampEngine';
 import { CapytorioStarterTutorialRunner } from './CapytorioStarterTutorialRunner';
+import { CapytorioCoalPowerTutorialRunner } from './CapytorioCoalPowerTutorialRunner';
 import {
   GREEN_SCIENCE_WING_STAMP,
   MILITARY_GRENADE_WALL_STAMP,
@@ -43,8 +44,14 @@ import {
   SCIENCE_LAB_ARRAY_STAMP,
   SCIENCE_LAB_TARGET_COUNT,
   inspectScienceFactoryReadiness,
+  planMilitaryScienceWingForEngine,
 } from './CapytorioTutorialSciencePlanner';
 import { CapytorioTutorialScienceRunner } from './CapytorioTutorialScienceRunner';
+import {
+  computeRectGap,
+  detectLiveFactoryZones,
+  rectsOverlap,
+} from './CapytorioTutorialZonePlanner';
 import { CAPYTORIO_TUTORIALS } from '../TutorialCatalog';
 
 function createEngineForSeed(seed: number): CapytorioFactoryEngine {
@@ -428,12 +435,18 @@ test('Science & Labs tutorial auto-bootstraps Starter Factory from a fresh empty
       x: capytorioGridToWorldX(0) - CAPYTORIO_WORLD_ORIGIN_X,
       z: capytorioGridToWorldZ(4) - CAPYTORIO_WORLD_ORIGIN_Z,
     };
-    const runner = new CapytorioTutorialScienceRunner(engine, {
-      getHeroLocalPos(out) {
-        out.x = hero.x;
-        out.z = hero.z;
+    const runner = new CapytorioTutorialScienceRunner(
+      engine,
+      {
+        getHeroLocalPos(out) {
+          out.x = hero.x;
+          out.z = hero.z;
+        },
       },
-    });
+      {
+        createStarterRunner: (eng, h) => new CapytorioStarterTutorialRunner(eng, h),
+      }
+    );
     runner.setSpeed(4);
     const startSnap = runner.start();
     assert.equal(startSnap.science?.stage, 'bootstrap_starter');
@@ -531,4 +544,255 @@ test('Science runner queueMilitaryPrereqs adopts active prereq and disarms when 
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('Science & Labs tutorial completes in Free Build Mode with 0 UFO/pocket items and supports pause, tutorialSausageDogPause sync, and Undo + Resume', () => {
+  try {
+    const engine = createEngineForSeed(424242);
+    engine.freeBuildMode = true;
+    engine.takeLandingPadItemsToPocket();
+    const pocket = (engine as unknown as { pocketItems: Record<string, number> }).pocketItems;
+    for (const k of Object.keys(pocket)) {
+      delete pocket[k];
+    }
+
+    const hero = {
+      x: capytorioGridToWorldX(0) - CAPYTORIO_WORLD_ORIGIN_X,
+      z: capytorioGridToWorldZ(4) - CAPYTORIO_WORLD_ORIGIN_Z,
+    };
+    const starter = runStarterToCompletion(engine, 6500);
+    assert.equal(starter.status, 'completed');
+    hero.x = starter.hero.x;
+    hero.z = starter.hero.z;
+
+    const runner = new CapytorioTutorialScienceRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    runner.setSpeed(4);
+    runner.start();
+    assert.equal(engine.tutorialSausageDogPause, true, 'Running Science tutorial must set tutorialSausageDogPause');
+
+    // Step until at least 12 machines are placed, then verify pause / resume / undo + resume
+    for (let i = 0; i < 600 && runner.getSnapshot().machinesPlaced < 12; i++) {
+      stepAutopilot(engine, runner, hero, 0.05);
+    }
+    assert.ok(runner.getSnapshot().machinesPlaced >= 12);
+    runner.pause();
+    assert.equal(engine.tutorialSausageDogPause, false, 'pause() must clear tutorialSausageDogPause');
+    runner.resume();
+    assert.equal(engine.tutorialSausageDogPause, true, 'resume() must restore tutorialSausageDogPause');
+    assert.equal(runner.canUndoStep(), true);
+    const undoRes = runner.undoLastStep();
+    assert.equal(undoRes.ok, true, 'Science undoLastStep() must succeed');
+    assert.equal(engine.tutorialSausageDogPause, false, 'undoLastStep() pauses runner and clears tutorialSausageDogPause');
+    runner.resume();
+    assert.equal(engine.tutorialSausageDogPause, true);
+
+    let queuedMil = false;
+    let completed = false;
+    for (let i = 0; i < 20000; i++) {
+      stepAutopilot(engine, runner, hero, 0.05);
+      const snap = runner.getSnapshot();
+      if (snap.science?.awaitingMilitaryTech && !queuedMil) {
+        queuedMil = true;
+        runner.queueSciencePrereqs();
+      }
+      if (snap.status === 'blocked') {
+        assert.fail(`Free Build Science blocked: ${snap.blockedReason}`);
+      }
+      if (snap.status === 'completed') {
+        completed = true;
+        break;
+      }
+    }
+    assert.equal(completed, true, 'Free Build Science tutorial must complete cleanly');
+    assert.equal(engine.tutorialSausageDogPause, false, 'Completed Science tutorial must clear tutorialSausageDogPause');
+    assert.equal(runner.getSnapshot().machinesCrafted, 0, 'Free Build Science must skip pocket crafting');
+    const finalLabs = countLabScienceInventory(engine);
+    assert.ok(finalLabs.poweredLabs >= SCIENCE_LAB_TARGET_COUNT);
+    assert.ok(finalLabs.military > 0, `Expected Military science in Labs, got ${JSON.stringify(finalLabs)}`);
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Science Stage 2 detects Lab Military input port across rotated Lab arrays when re-run without Stage 1 override', () => {
+  try {
+    for (const rot of [0, 1, 2, 3] as const) {
+      const engine = createEngineForSeed(424242);
+      engine.freeBuildMode = true;
+      const starter = runStarterToCompletion(engine, 6500);
+      assert.equal(starter.status, 'completed');
+
+      // Find open spot and place SCIENCE_LAB_ARRAY_STAMP at the explicit rotation `rot`
+      let placedInst: ReturnType<typeof instantiateTutorialStamp> | null = null;
+      outer: for (let gx = -56; gx <= 56; gx += 4) {
+        for (let gz = -56; gz <= 56; gz += 4) {
+          const inst = instantiateTutorialStamp(SCIENCE_LAB_ARRAY_STAMP, gx, gz, rot, false);
+          if (
+            engine.canFootprintFit(
+              inst.bounds.gx - 1,
+              inst.bounds.gz - 1,
+              inst.bounds.width + 2,
+              inst.bounds.height + 2,
+              undefined,
+              false,
+              false
+            )
+          ) {
+            for (const m of inst.machines) {
+              engine.placeMachine(m.toolId ?? m.machineType, m.gx, m.gz, m.dir, m.recipeId, m.flipped);
+            }
+            placedInst = inst;
+            break outer;
+          }
+        }
+      }
+      assert.ok(placedInst, `Should find placement for Lab array at rot=${rot}`);
+      const expectedPort = placedInst.ports.find((p) => p.id === 'military_in')!;
+
+      // Plan Stage 2 with labMilitaryPortOverride = null (simulating reload / re-run)
+      const stage2 = planMilitaryScienceWingForEngine(engine, null, null);
+      assert.equal(
+        stage2.ok,
+        true,
+        `Stage 2 should detect rotated Lab array (rot=${rot}) cleanly: ${stage2.blockedReason}`
+      );
+      assert.ok(stage2.plan?.labMilitaryPort, `Stage 2 plan must resolve labMilitaryPort for rot=${rot}`);
+      assert.equal(
+        stage2.plan!.labMilitaryPort!.dir,
+        expectedPort.dir,
+        `Detected Lab military port dir must match rotated stamp (rot=${rot})`
+      );
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Starter + Coal Power + Science coexistence: Science respects >= 12-tile spacing & leaves Coal Power expansion runway 100% open for post-Science boiler scaling', () => {
+  try {
+    const engine = createEngineForSeed(424242);
+    engine.freeBuildMode = true;
+    const hero = {
+      x: capytorioGridToWorldX(0) - CAPYTORIO_WORLD_ORIGIN_X,
+      z: capytorioGridToWorldZ(4) - CAPYTORIO_WORLD_ORIGIN_Z,
+    };
+
+    // 1. Run Starter Factory
+    const starter = runStarterToCompletion(engine, 6500);
+    assert.equal(starter.status, 'completed');
+    hero.x = starter.hero.x;
+    hero.z = starter.hero.z;
+
+    // 2. Run Coal Power Plant (2 Boilers + 4 Steam Engines)
+    const coalRunner = new CapytorioCoalPowerTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    coalRunner.setSpeed(4);
+    coalRunner.start();
+    for (let i = 0; i < 6500 && coalRunner.getStatus() !== 'completed'; i++) {
+      stepAutopilot(engine, coalRunner, hero, 0.05);
+    }
+    assert.equal(coalRunner.getStatus(), 'completed', 'Coal Power tutorial must complete after Starter');
+
+    const zonesBeforeScience = detectLiveFactoryZones(engine);
+    const coalZoneBefore = zonesBeforeScience.zones.find((z) => z.kind === 'coal_power_plant');
+    assert.ok(coalZoneBefore, 'ZonePlanner must detect live Coal Power plant');
+    assert.ok(coalZoneBefore.expansionRunway, 'Coal Power plant must have an open expansion runway');
+    const coalRunway = coalZoneBefore.expansionRunway;
+
+    const boilerCountBefore = Array.from(engine.machines.values()).filter(
+      (m) => m.type === 'boiler'
+    ).length;
+    assert.ok(boilerCountBefore >= 2, `Expected >= 2 Boilers before Science, got ${boilerCountBefore}`);
+
+    // 3. Run full Science & Labs tutorial (Red + Green + Military) on the SAME map
+    const sciRunner = new CapytorioTutorialScienceRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    sciRunner.setSpeed(4);
+    sciRunner.start();
+    let queuedMil = false;
+    for (let i = 0; i < 20000; i++) {
+      stepAutopilot(engine, sciRunner, hero, 0.05);
+      const snap = sciRunner.getSnapshot();
+      if (snap.science?.awaitingMilitaryTech && !queuedMil) {
+        queuedMil = true;
+        sciRunner.queueSciencePrereqs();
+      }
+      if (snap.status === 'blocked') {
+        assert.fail(`Coexistence Science blocked: ${snap.blockedReason}`);
+      }
+      if (snap.status === 'completed') break;
+    }
+    assert.equal(sciRunner.getStatus(), 'completed', 'Science tutorial must complete cleanly alongside Coal Power');
+
+    // Verify zero Science machines invaded Coal Power's reserved expansion runway
+    let invadedRunwayTiles = 0;
+    for (let gx = coalRunway.gx; gx < coalRunway.gx + coalRunway.width; gx++) {
+      for (let gz = coalRunway.gz; gz < coalRunway.gz + coalRunway.height; gz++) {
+        if (engine.getMachineAt(gx, gz)) {
+          invadedRunwayTiles++;
+        }
+      }
+    }
+    assert.equal(
+      invadedRunwayTiles,
+      0,
+      `Science tutorial must leave 100% of Coal Power's expansion runway uninvaded, found ${invadedRunwayTiles} occupied tiles`
+    );
+
+    // Verify Science Labs maintain breathing room away from the Coal Power plant
+    const zonesAfterScience = detectLiveFactoryZones(engine);
+    const labZoneAfter = zonesAfterScience.zones.find((z) => z.kind === 'science_labs');
+    assert.ok(labZoneAfter, 'ZonePlanner must detect live Science Lab array after completion');
+    assert.equal(
+      rectsOverlap(labZoneAfter.bounds, coalZoneBefore.bounds),
+      false,
+      'Science Labs must never overlap Coal Power plant'
+    );
+    const labToCoalGap = computeRectGap(labZoneAfter.bounds, coalZoneBefore.bounds);
+    assert.ok(
+      labToCoalGap >= 12,
+      `Expected >= 12-tile breathing room between Science Labs and Coal Power plant, got ${labToCoalGap}`
+    );
+
+    // 4. Re-run Coal Power AFTER Science completes to prove Coal Power still scales in-place (2 -> 4 Boilers)!
+    const coalExpandRunner = new CapytorioCoalPowerTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    coalExpandRunner.setSpeed(4);
+    coalExpandRunner.start();
+    for (let i = 0; i < 6500 && coalExpandRunner.getStatus() !== 'completed'; i++) {
+      stepAutopilot(engine, coalExpandRunner, hero, 0.05);
+    }
+    assert.equal(
+      coalExpandRunner.getStatus(),
+      'completed',
+      `Post-Science Coal Power expansion must complete cleanly: ${coalExpandRunner.getSnapshot().blockedReason}`
+    );
+    const boilerCountAfter = Array.from(engine.machines.values()).filter(
+      (m) => m.type === 'boiler'
+    ).length;
+    assert.ok(
+      boilerCountAfter > boilerCountBefore,
+      `Coal Power must expand boilers in-place after Science (before=${boilerCountBefore}, after=${boilerCountAfter})`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
