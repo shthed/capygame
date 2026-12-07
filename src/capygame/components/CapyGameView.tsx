@@ -43,7 +43,7 @@ import type {
   PlayStyleManager,
 } from '../engine/PlayStyleManager';
 import type { PhysicsEngineTelemetry } from '../engine/physics/PhysicsTypes';
-import type { CosmicSimTelemetry } from '../engine/CosmicUniverseBuilder';
+import type { CosmicSimTelemetry } from '@universe/CosmicUniverseBuilder';
 import { GamePauseController } from '../engine/GamePauseController';
 import {
   canProcessGameKeyboardEvent,
@@ -77,7 +77,7 @@ import {
   parseAndValidateProceduralConfig,
   cloneProceduralConfig,
 } from '../config/ProceduralGameConfig';
-import { FOREST_MICRO_SPECIMENS } from '../engine/forestMicroSpecimens';
+import { FOREST_MICRO_SPECIMENS } from '@universe/forestMicroSpecimens';
 import {
   formatFlightSpeedReadout,
   resolveTopLevelGameMode,
@@ -177,16 +177,16 @@ const LazyCapyPerfLogPopover = React.lazy(() =>
   import('./CapyPerfLogPopover').then((m) => ({ default: m.CapyPerfLogPopover }))
 );
 const LazyCapyScaleAtlasPanel = React.lazy(() =>
-  import('./CapyScaleAtlasAndOptics').then((m) => ({ default: m.CapyScaleAtlasPanel }))
+  import('@universe/ui/CapyScaleAtlasAndOptics').then((m) => ({ default: m.CapyScaleAtlasPanel }))
 );
 const LazyCapyCosmicOpticsPanel = React.lazy(() =>
-  import('./CapyScaleAtlasAndOptics').then((m) => ({ default: m.CapyCosmicOpticsPanel }))
+  import('@universe/ui/CapyScaleAtlasAndOptics').then((m) => ({ default: m.CapyCosmicOpticsPanel }))
 );
 const LazyCapyInfographicPanel = React.lazy(() =>
   import('./CapyInfographicPanel').then((m) => ({ default: m.CapyInfographicPanel }))
 );
 const LazyCapyForestMenuDrawer = React.lazy(() =>
-  import('./CapyForestMenuDrawer').then((m) => ({ default: m.CapyForestMenuDrawer }))
+  import('@forest/ui/CapyForestMenuDrawer').then((m) => ({ default: m.CapyForestMenuDrawer }))
 );
 const LazyCapyOrgansMenu = React.lazy(() =>
   import('./CapyOrgansMenu').then((m) => ({ default: m.CapyOrgansMenu }))

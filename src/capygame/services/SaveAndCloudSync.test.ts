@@ -327,7 +327,7 @@ test('CloudSyncService: Android Play Games native bridge integrates sign-in, loa
 });
 
 test('Regression Guard: Forest Micro-Glade async loader re-registers layer.materials and syncs active specimen', () => {
-  const simPath = path.resolve(process.cwd(), 'src/capygame/engine/SeamlessUniverseSimulator.ts');
+  const simPath = path.resolve(process.cwd(), 'src/capygame/universe/SeamlessUniverseSimulator.ts');
   const src = fs.readFileSync(simPath, 'utf8');
   const fnIdx = src.indexOf('private populateLeafAndFurMicroLayer(');
   assert.ok(fnIdx !== -1, 'populateLeafAndFurMicroLayer must exist');

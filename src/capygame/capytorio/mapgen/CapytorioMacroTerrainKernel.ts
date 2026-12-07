@@ -21,7 +21,7 @@ import {
   FactorioPreview,
   SPACE_AGE_NOISE_DATA,
   type FactorioMapGenSettings,
-} from './factorioMapgen';
+} from './factorioMapgen/index';
 import { CAPYTORIO_TREE_CLIPMAP_RGB } from './CapytorioOrbitalLodMath';
 
 import {

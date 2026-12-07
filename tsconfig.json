@@ -14,7 +14,9 @@
     "noEmit": true,
     "jsx": "react-jsx",
     "paths": {
-      "@capytorio/*": ["./src/capygame/capytorio/*"]
+      "@capytorio/*": ["./src/capygame/capytorio/*"],
+      "@universe/*": ["./src/capygame/universe/*"],
+      "@forest/*": ["./src/capygame/forest/*"]
     },
 
     /* Linting */

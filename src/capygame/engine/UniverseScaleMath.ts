@@ -1,4 +1,4 @@
-import { FOREST_MICRO_SPECIMENS, type ForestMicroSpecimenId } from './forestMicroSpecimens';
+import { FOREST_MICRO_SPECIMENS, type ForestMicroSpecimenId } from '@universe/forestMicroSpecimens';
 
 /**
  * Discrete smooth cruise-velocity gears expressed in UI "Forward Speed" units:

@@ -18,7 +18,7 @@ import type { CapytorioPlanetId, OrbitalPlanetId } from '../engine/OrbitalFlight
 import type { PhysicsWorldBridge } from '../engine/physics/PhysicsWorldBridge';
 import type { GameEventCallbacks } from '../engine/PlayStyleManager';
 import type { RealisticWorldEnvironment } from '../engine/RealisticWorldEnvironment';
-import type { SeamlessUniverseSimulator } from '../engine/SeamlessUniverseSimulator';
+import type { SeamlessUniverseSimulator } from '@universe/SeamlessUniverseSimulator';
 import type {
   Aabb2DScratch,
   CirclePushScratch,

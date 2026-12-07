@@ -12,9 +12,9 @@ import {
   UNIVERSE_SCALE_BANDS,
   UniverseScaleTelemetry,
 } from '../types';
-import type { CosmicSimTelemetry } from '../engine/CosmicUniverseBuilder';
+import type { CosmicSimTelemetry } from '@universe/CosmicUniverseBuilder';
 import type { PhysicsEngineTelemetry } from '../engine/physics/PhysicsTypes';
-import { KID_FRIENDLY_BAND_DESCRIPTIONS } from './CapyScaleAtlasAndOptics';
+import { KID_FRIENDLY_BAND_DESCRIPTIONS } from '@universe/ui/CapyScaleAtlasAndOptics';
 
 export interface CapyInfographicPanelProps {
   isAdvancedMode: boolean;

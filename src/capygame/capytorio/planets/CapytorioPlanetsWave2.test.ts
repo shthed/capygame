@@ -1237,7 +1237,7 @@ test('Aquilo 13: Railgun turret, Solar System Edge -> Shattered Planet (Promethi
 test('Regression: First landing on Vulcanus clears Nauvis electrical wires & zoom-out focuses Vulcanus globe without Earth fallback', async () => {
   const [{ CapytorioPowerWireRenderer }, { SeamlessUniverseSimulator }] = await Promise.all([
     import('../render/CapytorioPowerWireRenderer'),
-    import('../../engine/SeamlessUniverseSimulator'),
+    import('@universe/SeamlessUniverseSimulator'),
   ]);
   const prevDoc = (globalThis as unknown as { document?: unknown }).document;
   try {

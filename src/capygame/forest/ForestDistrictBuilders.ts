@@ -12,21 +12,21 @@ import {
   CapyMeshGroup,
   CapyModelGenerator,
   DachshundCabooseGroup,
-} from './CapyModelGenerator';
+} from '../engine/CapyModelGenerator';
 import {
   ExponentialFruitTree,
   HomePoolSystem,
   RealisticWorldEnvironment,
-} from './RealisticWorldEnvironment';
-import { SanctuaryChronoPadSystem, createSanctuaryChronoPad } from './ChronoVesselRig';
-import { PbrTextureSynthesizer } from './gpu/PbrTextureSynthesizer';
-import { installFastMatrixCull } from './gpu/FramePerformanceGovernor';
+} from '../engine/RealisticWorldEnvironment';
+import { SanctuaryChronoPadSystem, createSanctuaryChronoPad } from '../engine/ChronoVesselRig';
+import { PbrTextureSynthesizer } from '../engine/gpu/PbrTextureSynthesizer';
+import { installFastMatrixCull } from '../engine/gpu/FramePerformanceGovernor';
 import {
   FOREST_UNIFIED_ISLAND_BEACH_OUTER_RADIUS,
   FOREST_UNIFIED_ISLAND_CENTER_X,
   FOREST_UNIFIED_ISLAND_CENTER_Z,
   FOREST_UNIFIED_ISLAND_RADIUS,
-} from './physics/ContiguousWorldTopology';
+} from '../engine/physics/ContiguousWorldTopology';
 
 const MAX_SANCTUARY_BUDDIES = 12;
 const MAX_SPORE_ORBS = 45;
