@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.86.1] - 2026-12-07
+## [1.86.1] - 2026-12-07 ([#111](https://github.com/shthed/capygame/pull/111))
 
 - Eliminated WebGL2 shader recompile storms across mode switches by replacing the two Forest `THREE.PointLight` instances (`ChronoVesselRig` beacon and Home Pool lantern) with zero-light-cost additive glow meshes, keeping `DirectionalLight.castShadow` consistent while disabling `renderer.shadowMap.autoUpdate` in Infinite Zoom, exempting one-time shader-compile frames from 60 FPS governor shadow downgrades, deferring `AudioService` `AudioContext` initialization off the click handler, and rate-limiting idle Infinite Zoom warmup to 1 shader compile per 120 ms idle slice. *(Est. ~2d by hand / ~20m AI)*
 - Accelerated **Capytorio** cold entry with tiered lazy module loading in `CapytorioModuleLoader` (loading Starter Nauvis Core first while deferring Rails/Vehicles, Space Platforms, 4 alien planets, and the 180 KB Capypedia chunk until needed or required by a save), a build-time precompiled `catalog-manifest.json` with live `.lua` fallback and Mod tab reload, and worker-first coarse terrain deck initialization. *(Est. ~2.5d by hand / ~25m AI)*
