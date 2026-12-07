@@ -5646,6 +5646,7 @@ export class PlayStyleManager {
       textureFilter: s.gpuTextureFilter ?? 'trilinear_aniso',
       anisotropyLevel: s.gpuAnisotropy ?? 8,
       shadowQuality: s.gpuShadowQuality ?? 'pcf_soft',
+      shadowThrottleMode: 'full',
       antiAliasing: s.gpuAntiAliasing ?? 'msaa_fxaa',
       resolutionScale: s.gpuResolutionScale ?? 1.0,
       bloomEnabled: s.gpuBloomEnabled !== false,
@@ -5666,6 +5667,7 @@ export class PlayStyleManager {
     out.textureFilter = s.gpuTextureFilter ?? 'trilinear_aniso';
     out.anisotropyLevel = s.gpuAnisotropy ?? 8;
     out.shadowQuality = s.gpuShadowQuality ?? 'pcf_soft';
+    out.shadowThrottleMode = 'full';
     out.antiAliasing = s.gpuAntiAliasing ?? 'msaa_fxaa';
     out.resolutionScale = s.gpuResolutionScale ?? 1.0;
     out.bloomEnabled = s.gpuBloomEnabled !== false;
@@ -5686,6 +5688,7 @@ export class PlayStyleManager {
       out.ssaoEnabled = m.ssaoEnabled;
       out.bloomEnabled = m.bloomEnabled;
       out.shadowQuality = m.shadowQuality;
+      out.shadowThrottleMode = m.shadowThrottleMode ?? 'full';
       out.antiAliasing = m.antiAliasing;
       out.resolutionScale = m.resolutionScale;
     } else {
@@ -12177,10 +12180,11 @@ export class PlayStyleManager {
     if (compiledNewShadersThisFrame) {
       this.lastKnownProgramCount = currentProgramCount;
       // One-time WebGL2 shader compilation is not a steady-state GPU fill-rate bottleneck;
-      // prevent governor escalation from flipping shadowQuality/castShadow mid-transition and
-      // triggering a cascading secondary shader recompile storm.
-      this.performanceLog.notifyTransitionWarmup(4);
+      // suppress governor escalation for a full cooldown window so transient shader-compile
+      // spikes never misclassify as sustained GPU fill-rate bottlenecks.
+      this.performanceLog.notifyTransitionWarmup(8);
       this.adaptiveLowPerfStreak = 0;
+      this.adaptiveLastStepMs = nowMs;
     }
     this.pendingAlertWorkMs = workMs;
     this.pendingAlertStageStr = stageStr;

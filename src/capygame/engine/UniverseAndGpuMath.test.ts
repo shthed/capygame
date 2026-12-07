@@ -2280,3 +2280,83 @@ test('Phase 2 perf invariants: zero Forest PointLights and rigid Capybara child 
   }
 });
 
+test('Phase 3 perf invariants: zero-recompile governor shadow throttling and empty dog-VFX culling', () => {
+  // 1. Adaptive governor Tiers 5 & 6 must keep shadowQuality constant (zero USE_SHADOWMAP / PCF type recompiles)
+  const baseCfg = { ...DEFAULT_GPU_PIPELINE_CONFIG, shadowQuality: 'pcf_soft' as const };
+  const tier5 = computeAdaptiveGpuMitigation(baseCfg, true, 3, 5);
+  assert.equal(tier5.shadowQuality, 'pcf_soft', 'Tier 5 must not mutate shadowQuality');
+  assert.equal(tier5.shadowThrottleMode, 'half_res', 'Tier 5 throttles shadow map to half_res');
+  assert.ok(tier5.disabledFeatures.includes('Shadows Half-Res'));
+
+  const tier6 = computeAdaptiveGpuMitigation(baseCfg, true, 3, 6);
+  assert.equal(tier6.shadowQuality, 'pcf_soft', 'Tier 6 must not mutate shadowQuality');
+  assert.equal(tier6.shadowThrottleMode, 'paused', 'Tier 6 pauses shadow rendering without recompiling shaders');
+  assert.ok(tier6.disabledFeatures.includes('Shadows Paused'));
+
+  // 2. HardwareGpuEngine applies half_res (halved map size + 2-frame update stride) and paused (castShadow stays true, autoUpdate=false)
+  let pixelRatio = 1;
+  const mockRenderer = {
+    domElement: { addEventListener: () => {}, removeEventListener: () => {} },
+    capabilities: { isWebGL2: true, maxTextureSize: 4096, getMaxAnisotropy: () => 8 },
+    getContext: () => ({
+      RENDERER: 0x1f01,
+      getExtension: () => null,
+      getParameter: () => 'Mock Hardware GL',
+    }),
+    getPixelRatio: () => pixelRatio,
+    setPixelRatio: (pr: number) => {
+      pixelRatio = pr;
+    },
+    setSize: () => {},
+    getRenderTarget: () => null,
+    setRenderTarget: () => {},
+    clearDepth: () => {},
+    render: () => {},
+    shadowMap: { enabled: true, autoUpdate: true, type: THREE.PCFSoftShadowMap, needsUpdate: false },
+    toneMapping: THREE.ACESFilmicToneMapping,
+    toneMappingExposure: 1.0,
+    info: { render: { calls: 0, triangles: 0 }, memory: { textures: 0, geometries: 0 } },
+  } as unknown as THREE.WebGLRenderer;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000);
+  const sunLight = new THREE.DirectionalLight(0xffffff, 1);
+  scene.add(sunLight);
+
+  const engine = new HardwareGpuEngine(mockRenderer, scene, camera, sunLight, true, 1280, 720, {
+    qualityPreset: 'high',
+    shadowQuality: 'pcf_soft',
+    postProcessingEnabled: false,
+  });
+  (engine as unknown as { isSoftwareGl: boolean }).isSoftwareGl = false;
+
+  engine.applyConfig({ shadowQuality: 'pcf_soft', shadowThrottleMode: 'half_res' });
+  assert.equal(mockRenderer.shadowMap.type, THREE.PCFSoftShadowMap, 'half_res preserves PCFSoftShadowMap');
+  assert.equal(mockRenderer.shadowMap.enabled, true, 'half_res keeps shadowMap.enabled true');
+  assert.equal(sunLight.shadow.mapSize.width, 1024, 'half_res halves 2048px shadow map to 1024px');
+
+  const sunDir = new THREE.Vector3(0.4, 0.85, 0.3).normalize();
+  engine.updateLightingAndShadowCascade(0.016, 0, 1, 0, 0, true, 0.0, sunDir, undefined, 'sun');
+  assert.equal(mockRenderer.shadowMap.autoUpdate, false);
+  const firstNeedsUpdate = mockRenderer.shadowMap.needsUpdate;
+  engine.updateLightingAndShadowCascade(0.016, 0, 1, 0, 0, true, 0.0, sunDir, undefined, 'sun');
+  assert.notEqual(mockRenderer.shadowMap.needsUpdate, firstNeedsUpdate, 'half_res updates shadow map every 2nd frame');
+
+  engine.applyConfig({ shadowQuality: 'pcf_soft', shadowThrottleMode: 'paused' });
+  assert.equal(sunLight.shadow.mapSize.width, 1024, 'paused must not upsize shadow map back to 2048px from half_res');
+  assert.equal(mockRenderer.shadowMap.autoUpdate, false, 'paused applyConfig keeps shadowMap.autoUpdate false');
+  assert.equal(mockRenderer.shadowMap.needsUpdate, false, 'paused applyConfig keeps shadowMap.needsUpdate false');
+  engine.updateLightingAndShadowCascade(0.016, 0, 1, 0, 0, true, 0.0, sunDir, undefined, 'sun');
+  assert.equal(mockRenderer.shadowMap.type, THREE.PCFSoftShadowMap, 'paused preserves PCFSoftShadowMap');
+  assert.equal(mockRenderer.shadowMap.enabled, true, 'paused keeps shadowMap.enabled true');
+  assert.equal(sunLight.castShadow, true, 'paused keeps castShadow true so Three.js does not recompile shaders');
+  assert.equal(mockRenderer.shadowMap.autoUpdate, false, 'paused disables shadowMap.autoUpdate');
+  assert.equal(mockRenderer.shadowMap.needsUpdate, false, 'paused keeps shadowMap.needsUpdate false so zero shadow passes execute');
+
+  // Restoring full shadow throttle restores full 2048px map and autoUpdate=true without changing shadowMap.type
+  engine.applyConfig({ shadowQuality: 'pcf_soft', shadowThrottleMode: 'full' });
+  assert.equal(sunLight.shadow.mapSize.width, 2048, 'full throttle restores 2048px shadow map');
+  assert.equal(mockRenderer.shadowMap.autoUpdate, true, 'full throttle restores shadowMap.autoUpdate');
+  engine.dispose();
+});
+

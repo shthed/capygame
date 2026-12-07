@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GpuQualityPreset } from '../../types';
-import type { GpuPipelineConfig, PerformanceLogEntry } from './GpuEngineTypes';
+import type { GpuPipelineConfig, GpuShadowThrottleMode, PerformanceLogEntry } from './GpuEngineTypes';
 import type { CapyLodTier } from '../../types';
 
 export interface SnappedShadowRigPose {
@@ -33,6 +33,7 @@ export interface AdaptiveGpuMitigationResult {
   ssaoEnabled: boolean;
   bloomEnabled: boolean;
   shadowQuality: GpuPipelineConfig['shadowQuality'];
+  shadowThrottleMode?: GpuShadowThrottleMode;
   antiAliasing: GpuPipelineConfig['antiAliasing'];
   resolutionScale: number;
   maxCapyLodTier: CapyLodTier;
@@ -56,7 +57,8 @@ export function computeAdaptiveGpuMitigation(
   let postProcessingEnabled = baseConfig.postProcessingEnabled;
   let ssaoEnabled = baseConfig.ssaoEnabled;
   let bloomEnabled = baseConfig.bloomEnabled;
-  let shadowQuality = baseConfig.shadowQuality;
+  const shadowQuality = baseConfig.shadowQuality;
+  let shadowThrottleMode: GpuShadowThrottleMode = 'full';
   let antiAliasing = baseConfig.antiAliasing;
   let resolutionScale = baseScale;
   let maxCapyLodTier: CapyLodTier = baseAutoLod ? 3 : baseLodTier;
@@ -75,10 +77,10 @@ export function computeAdaptiveGpuMitigation(
   }
   if (clampedLevel >= 5) {
     resolutionScale = Math.min(resolutionScale, 0.7);
-    if (shadowQuality === 'pcf_soft' || shadowQuality === 'vsm') {
-      shadowQuality = 'pcf';
-    } else if (shadowQuality === 'pcf') {
-      shadowQuality = 'off';
+    // Keep shadowQuality (shadowMap.type & USE_SHADOWMAP define) unchanged during adaptive
+    // mitigation so escalating to Tier 5/6 never triggers a cascading full-scene shader recompile.
+    if (shadowQuality !== 'off') {
+      shadowThrottleMode = 'half_res';
     }
     if (antiAliasing === 'msaa_fxaa') {
       antiAliasing = 'fxaa';
@@ -88,7 +90,9 @@ export function computeAdaptiveGpuMitigation(
   }
   if (clampedLevel >= 6) {
     resolutionScale = Math.min(resolutionScale, 0.65);
-    shadowQuality = 'off';
+    if (shadowQuality !== 'off') {
+      shadowThrottleMode = 'paused';
+    }
     postProcessingEnabled = false;
     bloomEnabled = false;
     ssaoEnabled = false;
@@ -105,8 +109,10 @@ export function computeAdaptiveGpuMitigation(
   if (resolutionScale < baseScale - 0.01) {
     features.push(`Scale ${resolutionScale.toFixed(2)}x`);
   }
-  if (shadowQuality !== baseConfig.shadowQuality) {
-    features.push(shadowQuality === 'off' ? 'Shadows OFF' : `Shadows ${shadowQuality.toUpperCase()}`);
+  if (shadowThrottleMode === 'half_res') {
+    features.push('Shadows Half-Res');
+  } else if (shadowThrottleMode === 'paused') {
+    features.push('Shadows Paused');
   }
   if (antiAliasing !== baseConfig.antiAliasing) {
     features.push(antiAliasing === 'none' ? 'AA OFF' : `AA ${antiAliasing.toUpperCase()}`);
@@ -121,6 +127,7 @@ export function computeAdaptiveGpuMitigation(
     out.ssaoEnabled = ssaoEnabled;
     out.bloomEnabled = bloomEnabled;
     out.shadowQuality = shadowQuality;
+    out.shadowThrottleMode = shadowThrottleMode;
     out.antiAliasing = antiAliasing;
     out.resolutionScale = resolutionScale;
     out.maxCapyLodTier = maxCapyLodTier;
@@ -134,6 +141,7 @@ export function computeAdaptiveGpuMitigation(
     ssaoEnabled,
     bloomEnabled,
     shadowQuality,
+    shadowThrottleMode,
     antiAliasing,
     resolutionScale,
     maxCapyLodTier,
@@ -142,7 +150,7 @@ export function computeAdaptiveGpuMitigation(
 }
 
 function mitigationSignature(m: AdaptiveGpuMitigationResult): string {
-  return `${m.postProcessingEnabled}|${m.ssaoEnabled}|${m.bloomEnabled}|${m.shadowQuality}|${m.antiAliasing}|${m.resolutionScale.toFixed(2)}|${m.maxCapyLodTier}`;
+  return `${m.postProcessingEnabled}|${m.ssaoEnabled}|${m.bloomEnabled}|${m.shadowQuality}|${m.shadowThrottleMode ?? 'full'}|${m.antiAliasing}|${m.resolutionScale.toFixed(2)}|${m.maxCapyLodTier}`;
 }
 
 /**

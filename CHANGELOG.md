@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.86.3] - 2026-12-07 ([#113](https://github.com/shthed/capygame/pull/113))
+
+- Eliminated governor-induced mid-session WebGL2 shader recompile storms by replacing adaptive Tier 5/6 `shadowQuality` mutations (`pcf_soft` -> `pcf` -> `off`) in `FramePerformanceGovernor.ts` and `HardwareGpuEngine.ts` with zero-recompile `shadowThrottleMode` (`half_res` 1024px every 2nd frame at Tier 5 and `paused` `shadowMap.autoUpdate = false` at Tier 6) while keeping `shadowMap.type` and `USE_SHADOWMAP` constant across adaptive scaling. *(Est. ~1.5d by hand / ~15m AI)*
+- Reduced cold-entry shader variant compilation in **Capytorio** and **Forest Games** by culling zero-count combat/dog `InstancedMesh` pools in `CapytorioSausageDogRenderer.ts` until populated and unifying PBR `map` texture slots across brass/copper/belt materials (`CapytorioMeshBuilder.ts`) and Capybara muzzle/underbelly materials (`CapyModelGenerator.ts`) via shared `1x1` neutral white `DataTexture`s. *(Est. ~1d by hand / ~12m AI)*
+
 ## [1.86.2] - 2026-12-07 ([#112](https://github.com/shthed/capygame/pull/112))
 
 - Removed the 4 player-following sky god-ray cones (`CrepuscularGodRays`) and their shader from `AaaWorldVfxEngine.ts`, eliminating distracting floating light streaks across Capytorio and Forest Games while saving 4 additive draw calls and a shader program. *(Est. ~1h by hand / ~3m AI)*
