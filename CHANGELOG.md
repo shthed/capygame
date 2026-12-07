@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.90.0] - 2026-12-07 ([#122](https://github.com/shthed/capygame/pull/122))
+
+- Added original Factorio name search aliases across every searchable Capytorio surface — Inventory, Crafting Workbench, Assembler recipe picker, Chest pocket filter, Technology List & 275-node DAG Tree, Capypedia catalog & Markdown documentation filter, Map Search (resources, placed buildings, active recipes, chest contents, and custom train stops), Blueprint Library search, and Blueprint Parameterization — so veteran Factorio players searching familiar terms (e.g. Roboport, Spidertron, Construction/Logistic robot, Kovarex, Vulcanus, Gleba, Fulgora, Aquilo, Nauvis, Yumako, Jellynut, Bioflux, Biter egg, Pentapod, Demolisher) immediately discover their renamed Capytorio replacements while keeping all UI copy, Lua data packs, and `catalog-manifest.json` 100% clean-room Capy-native via quarantined `CapytorioExternalIdCodec.ts`. *(Est. ~1d by hand / ~12m AI)*
+
 ## [1.89.0] - 2026-12-07 ([#121](https://github.com/shthed/capygame/pull/121))
 
 - Completed Capytorio's clean-room lore and trademark rename across all 10 Lua data packs, precompiled catalog manifest, CapySol 3D orbits, multi-surface `CapytorioSaveEnvelope v1` state, and lazy planet chunks (`planets/{lava,swamp,zappy,penguin}/`, `mapgen/noiseWasm/`), introducing **Capys World**, **Lava World**, **Swamp World**, **Zappy World**, **Penguin World**, **Booped Planet**, **Cascade enrichment process**, **Beeport** / **Worker bee** / **Forager bee** / **Escort bees**, **Capytron**, **Yuzu melon**, **Lotus nut**, **Bio-nectar**, **Sausage pup**, **Swamp pup**, and **Swamp Dog** while preserving `Capytorio` branding and all external Wube Software / Factorio Wiki / Factoriopedia Online / `wube/factorio-data` reference links. *(Est. ~3d by hand / ~35m AI)*

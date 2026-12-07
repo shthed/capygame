@@ -2,11 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { CAPYTORIO_RECIPES, buildChestStorageSlots } from '../core/CapytorioData';
+import { CAPYTORIO_ALL_RECIPES, CAPYTORIO_RECIPES, buildChestStorageSlots } from '../core/CapytorioData';
 import {
   buildCapytorioPediaCatalog,
   filterCapytorioPediaCatalog,
+  getCapytorioPediaEntry,
 } from '../core/CapytorioPedia';
+import {
+  expandExternalSearchTerms,
+  matchesExpandedSearchTerms,
+  matchesExternalSearchAlias,
+} from '../core/CapytorioExternalIdCodec';
+import { searchCapytorioMap, type CapytorioMapSearchEngineLike } from '../mapgen/CapytorioMapSearch';
 import {
   buildUnifiedInventory,
   computeMaxCraftableForRecipe,
@@ -1200,6 +1207,206 @@ test('Task 4 & Task 5: Move-to-ghost wiring, standard-size EntityInfoPanel icon 
     'src/index.css must never mutate html { font-size }'
   );
 });
+
+// lore-guard:allow-interop-fixture:start
+test('Original Factorio name search aliases find renamed Capytorio entries across Capypedia, Inventory, Crafting, Techs, Blueprints, Docs, and Map Search', () => {
+  // 1. Capypedia search ranking & deep-link resolution
+  const catalog = buildCapytorioPediaCatalog();
+  const topPedia = (q: string) =>
+    filterCapytorioPediaCatalog(catalog, {
+      categoryFilter: 'all',
+      statusFilter: 'all',
+      searchQuery: q,
+    });
+
+  assert.equal(topPedia('roboport')[0]?.id, 'beeport', 'Searching "roboport" must rank Beeport #1');
+  assert.ok(
+    topPedia('personal roboport').some((e) => e.id === 'personal_beeport_equipment'),
+    'Searching "personal roboport" must find Personal beeport'
+  );
+  assert.equal(topPedia('construction robot')[0]?.id, 'worker_bee', 'Searching "construction robot" must rank Worker bee #1');
+  assert.equal(topPedia('logistic robot')[0]?.id, 'forager_bee', 'Searching "logistic robot" must rank Forager bee #1');
+  assert.equal(topPedia('spidertron')[0]?.id, 'capytron', 'Searching "spidertron" must rank Capytron #1');
+  assert.equal(
+    topPedia('kovarex')[0]?.id,
+    'tech:cascade_enrichment_process',
+    'Searching "kovarex" must rank Cascade enrichment process #1'
+  );
+  assert.equal(topPedia('nauvis')[0]?.id, 'planet:capys_world', 'Searching "nauvis" must rank Capys World #1');
+  assert.equal(topPedia('vulcanus')[0]?.id, 'planet:lava_world', 'Searching "vulcanus" must rank Lava World #1');
+  assert.equal(topPedia('gleba')[0]?.id, 'planet:swamp_world', 'Searching "gleba" must rank Swamp World #1');
+  assert.equal(topPedia('fulgora')[0]?.id, 'planet:zappy_world', 'Searching "fulgora" must rank Zappy World #1');
+  assert.equal(topPedia('aquilo')[0]?.id, 'planet:penguin_world', 'Searching "aquilo" must rank Penguin World #1');
+  assert.equal(topPedia('shattered planet')[0]?.id, 'planet:booped_planet', 'Searching "shattered planet" must rank Booped Planet #1');
+  assert.equal(topPedia('yumako')[0]?.id, 'yuzu_melon', 'Searching "yumako" must rank Yuzu melon #1');
+  assert.equal(topPedia('jellynut')[0]?.id, 'lotus_nut', 'Searching "jellynut" must rank Lotus nut #1');
+  assert.equal(topPedia('bioflux')[0]?.id, 'bio_nectar', 'Searching "bioflux" must rank Bio-nectar #1');
+  assert.equal(topPedia('biter egg')[0]?.id, 'sausage_pup', 'Searching "biter egg" must rank Sausage pup #1');
+  assert.equal(topPedia('pentapod egg')[0]?.id, 'swamp_pup', 'Searching "pentapod egg" must rank Swamp pup #1');
+  assert.equal(
+    topPedia('demolisher')[0]?.id,
+    'faction:lava_world_sausage_dog',
+    'Searching "demolisher" must rank Lava World Sausage Dog #1'
+  );
+  assert.ok(
+    topPedia('pentapod').some((e) => e.id === 'faction:swamp_dog'),
+    'Searching "pentapod" must find Swamp Dog faction'
+  );
+  assert.equal(getCapytorioPediaEntry('roboport', catalog)?.id, 'beeport');
+  assert.equal(getCapytorioPediaEntry('planet:vulcanus', catalog)?.id, 'planet:lava_world');
+  assert.equal(
+    getCapytorioPediaEntry('tech:kovarex_enrichment_process', catalog)?.id,
+    'tech:cascade_enrichment_process'
+  );
+
+  // 2. Unified Inventory & Crafting Workbench search
+  const invRes = buildUnifiedInventory({ pocketItems: {} }, { searchQuery: 'roboport', showAllItems: false });
+  assert.ok(invRes.entries.some((e) => e.id === 'beeport'), 'Inventory search "roboport" must find Beeport');
+  assert.ok(
+    buildUnifiedInventory({ pocketItems: {} }, { searchQuery: 'construction robot', showAllItems: false }).entries.some(
+      (e) => e.id === 'worker_bee'
+    ),
+    'Inventory search "construction robot" must find Worker bee'
+  );
+  assert.ok(
+    buildUnifiedInventory({ pocketItems: {} }, { searchQuery: 'spidertron', showAllItems: false }).entries.some(
+      (e) => e.id === 'capytron'
+    ),
+    'Inventory search "spidertron" must find Capytron'
+  );
+  assert.ok(
+    buildUnifiedInventory({ pocketItems: {} }, { searchQuery: 'yumako mash', showAllItems: false }).entries.some(
+      (e) => e.id === 'yuzu_mash'
+    ),
+    'Inventory search "yumako mash" must find Yuzu mash'
+  );
+
+  const allRecipes = CAPYTORIO_ALL_RECIPES.length > 0 ? CAPYTORIO_ALL_RECIPES : CAPYTORIO_RECIPES;
+  assert.ok(
+    filterCraftCatalog({}, allRecipes, {
+      craftGroup: 'logistics',
+      searchQuery: 'kovarex',
+      showOnlyCraftable: false,
+    }).recipes.some((r) => r.id === 'cascade_enrichment_process'),
+    'Craft search "kovarex" must find Cascade enrichment process'
+  );
+  assert.ok(
+    filterCraftCatalog({}, allRecipes, {
+      craftGroup: 'logistics',
+      searchQuery: 'bioflux',
+      showOnlyCraftable: false,
+    }).recipes.some((r) => r.id === 'bio_nectar'),
+    'Craft search "bioflux" must find Bio-nectar'
+  );
+  assert.ok(
+    filterCraftCatalog({}, allRecipes, {
+      craftGroup: 'logistics',
+      searchQuery: 'logistic robot',
+      showOnlyCraftable: false,
+    }).recipes.some((r) => r.id === 'forager_bee'),
+    'Craft search "logistic robot" must find Forager bee'
+  );
+
+  // 3. Map Search (placed buildings, active recipes, chest contents, custom train stops)
+  const fakeMachines = new Map<string, any>([
+    [
+      '1',
+      {
+        id: '1',
+        type: 'roboport',
+        variantItemId: 'beeport',
+        gx: 10,
+        gz: 12,
+        outputBuffer: {},
+        inputBuffer: {},
+      },
+    ],
+    [
+      '2',
+      {
+        id: '2',
+        type: 'assembler',
+        variantItemId: 'centrifuge',
+        recipeId: 'cascade_enrichment_process',
+        gx: -8,
+        gz: 6,
+        outputBuffer: {},
+        inputBuffer: {},
+      },
+    ],
+    [
+      '3',
+      {
+        id: '3',
+        type: 'chest',
+        variantItemId: 'steel_chest',
+        gx: 4,
+        gz: -5,
+        outputBuffer: { worker_bee: 25, sausage_pup: 6, yuzu_melon: 40 },
+        inputBuffer: {},
+      },
+    ],
+  ]);
+  const fakeEngine: CapytorioMapSearchEngineLike = {
+    surfaceId: 'capys_world',
+    machines: fakeMachines,
+    getResourceAt: () => null,
+    getMachineFootprint: () => ({ width: 2, height: 2 }),
+    railNetwork: {
+      getAllTrainStops: () => [{ id: 7, name: 'Lava World Smelter', gx: 30, gz: -14 }],
+    },
+  };
+
+  assert.ok(
+    searchCapytorioMap(fakeEngine, 'roboport', { overrideScannedTiles: [] }).results.some(
+      (r) => r.kind === 'building' && r.itemId === 'beeport'
+    ),
+    'Map search "roboport" must locate placed Beeport'
+  );
+  assert.ok(
+    searchCapytorioMap(fakeEngine, 'kovarex', { overrideScannedTiles: [] }).results.some(
+      (r) => r.kind === 'recipe' && r.recipeId === 'cascade_enrichment_process'
+    ),
+    'Map search "kovarex" must locate active Cascade enrichment process machine'
+  );
+  assert.ok(
+    searchCapytorioMap(fakeEngine, 'construction robot', { overrideScannedTiles: [] }).results.some(
+      (r) => r.kind === 'chest_item' && r.itemId === 'worker_bee'
+    ),
+    'Map search "construction robot" must locate chest storing Worker bees'
+  );
+  assert.ok(
+    searchCapytorioMap(fakeEngine, 'biter egg', { overrideScannedTiles: [] }).results.some(
+      (r) => r.kind === 'chest_item' && r.itemId === 'sausage_pup'
+    ),
+    'Map search "biter egg" must locate chest storing Sausage pups'
+  );
+  assert.ok(
+    searchCapytorioMap(fakeEngine, 'vulcanus', { overrideScannedTiles: [] }).results.some(
+      (r) => r.kind === 'train_stop' && r.title === 'Lava World Smelter'
+    ),
+    'Map search "vulcanus" must locate custom train stop mentioning Lava World'
+  );
+
+  // 4. Tech, Blueprint & Capypedia Markdown Doc alias matching
+  assert.equal(matchesExternalSearchAlias('bee_flight_speed_3', 'worker robot speed'), true);
+  assert.equal(matchesExternalSearchAlias('planet_discovery_lava_world', 'vulcanus'), true);
+  assert.equal(matchesExternalSearchAlias('captive_sausage_dog_kennel', 'captive biter spawner'), true);
+  assert.equal(
+    matchesExpandedSearchTerms('Beeport Starter Mall', expandExternalSearchTerms('roboport')),
+    true
+  );
+  assert.equal(
+    matchesExpandedSearchTerms('Bio-nectar processing on Swamp World', expandExternalSearchTerms('bioflux')),
+    true
+  );
+  assert.equal(
+    matchesExpandedSearchTerms('Lava World volcanic terrain', expandExternalSearchTerms('vulc')),
+    true
+  );
+});
+// lore-guard:allow-interop-fixture:end
+
 
 
 

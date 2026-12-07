@@ -12,6 +12,11 @@ import {
   getCapytorioItemMeta,
   type CapytorioTechId,
 } from '../core/CapytorioData';
+import {
+  expandExternalSearchTerms,
+  matchesExpandedSearchTerms,
+  matchesExternalSearchAlias,
+} from '../core/CapytorioExternalIdCodec';
 import type { CapytorioUiSnapshot } from '../sim/CapytorioFactoryEngine';
 import {
   MAX_RESEARCH_QUEUE_SLOTS,
@@ -82,16 +87,41 @@ export const CapytorioTechTreeDag: React.FC<CapytorioTechTreeDagProps> = React.m
     const qNorm = searchQuery.trim().toLowerCase();
     const matchedIds = useMemo(() => {
       if (!qNorm) return null;
+      const expandedTerms = expandExternalSearchTerms(qNorm);
       const set = new Set<CapytorioTechId>();
       for (let i = 0; i < layout.nodes.length; i++) {
         const n = layout.nodes[i];
-        if (
-          n.spec.name.toLowerCase().includes(qNorm) ||
-          n.spec.id.toLowerCase().includes(qNorm) ||
-          n.spec.effectSummary.toLowerCase().includes(qNorm)
-        ) {
-          set.add(n.id);
+        const s = n.spec;
+        let hit =
+          s.name.toLowerCase().includes(qNorm) ||
+          s.id.toLowerCase().includes(qNorm) ||
+          s.effectSummary.toLowerCase().includes(qNorm) ||
+          matchesExternalSearchAlias(s.id, qNorm);
+        if (!hit && s.unlocksSpaceLocations) {
+          for (let r = 0; r < s.unlocksSpaceLocations.length; r++) {
+            if (matchesExternalSearchAlias(s.unlocksSpaceLocations[r], qNorm)) {
+              hit = true;
+              break;
+            }
+          }
         }
+        if (
+          !hit &&
+          ((s.researchTrigger?.item && matchesExternalSearchAlias(s.researchTrigger.item, qNorm)) ||
+            (s.researchTrigger?.entity && matchesExternalSearchAlias(s.researchTrigger.entity, qNorm)))
+        ) {
+          hit = true;
+        }
+        if (
+          !hit &&
+          expandedTerms.length > 1 &&
+          (matchesExpandedSearchTerms(s.name, expandedTerms) ||
+            matchesExpandedSearchTerms(s.subtitle, expandedTerms) ||
+            matchesExpandedSearchTerms(s.effectSummary, expandedTerms))
+        ) {
+          hit = true;
+        }
+        if (hit) set.add(n.id);
       }
       return set;
     }, [layout.nodes, qNorm]);

@@ -16,6 +16,7 @@ import {
   resolveCapytorioPlaceableSpec,
   type CapytorioUiSnapshot,
 } from '../sim/CapytorioFactoryEngine';
+import { matchesExternalSearchAlias } from '../core/CapytorioExternalIdCodec';
 import type { CapytorioCraftGroupTab } from './CapytorioHud';
 
 const INVENTORY_CATEGORY_ORDER: Record<string, number> = {
@@ -147,7 +148,8 @@ export function buildUnifiedInventory(
       entry.name.toLowerCase().includes(needle) ||
       entry.shortName.toLowerCase().includes(needle) ||
       entry.id.toLowerCase().includes(needle) ||
-      entry.category.toLowerCase().includes(needle)
+      entry.category.toLowerCase().includes(needle) ||
+      matchesExternalSearchAlias(entry.id, needle)
     );
   });
 
@@ -204,7 +206,9 @@ export function filterCraftCatalog(
           r.id.toLowerCase().includes(needle) ||
           r.group.toLowerCase().includes(needle) ||
           outMeta.name.toLowerCase().includes(needle) ||
-          outMeta.shortName.toLowerCase().includes(needle)
+          outMeta.shortName.toLowerCase().includes(needle) ||
+          matchesExternalSearchAlias(r.id, needle) ||
+          matchesExternalSearchAlias(r.result, needle)
         );
       })
     : options.craftGroup === 'lua'

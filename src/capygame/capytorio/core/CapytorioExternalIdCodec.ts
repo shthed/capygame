@@ -331,3 +331,389 @@ export function toWasmCliffControlKey(planetId: string): string {
   return `${toWasmNoisePlanetName(planetId)}_cliff`;
 }
 
+// ============================================================================
+// External Factorio Search Alias Resolution (Quarantined)
+// ============================================================================
+// Allows Factorio players to search using original Factorio names across items,
+// recipes, technologies, Capypedia, Blueprints, Docs, and Map Search while
+// discovering the renamed Capytorio entries without leaking upstream nouns into
+// UI, Lua packs, or catalog-manifest.json.
+
+const CAPY_EXTRA_SEARCH_ALIASES: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  capys_world: ['nauvis', 'nauvian'],
+  lava_world: ['vulcanus', 'vulcanian'],
+  swamp_world: ['gleba', 'gleban'],
+  zappy_world: ['fulgora', 'fulgoran'],
+  penguin_world: ['aquilo', 'aquilan'],
+  booped_planet: ['shattered planet'],
+  cascade_enrichment_process: ['kovarex', 'kovarex enrichment', 'kovarex enrichment process'],
+  beeport: ['roboport', 'roboports'],
+  personal_beeport_equipment: ['personal roboport', 'personal roboport equipment'],
+  personal_beeport_mk2_equipment: ['personal roboport mk2', 'personal roboport mk 2'],
+  bee_frame: ['flying robot frame', 'robot frame'],
+  worker_bee: ['construction robot', 'construction robots', 'construction bot', 'conbot'],
+  forager_bee: ['logistic robot', 'logistic robots', 'logistics robot', 'logistic bot', 'logibot'],
+  worker_bee_robotics: ['construction robotics', 'construction robot roboport'],
+  forager_bee_robotics: ['logistic robotics', 'logistics robotics'],
+  bee_flight_speed: ['worker robot speed', 'worker robots speed', 'robot speed'],
+  bee_cargo_capacity: ['worker robot cargo size', 'worker robots storage', 'robot cargo'],
+  defender_bee_capsule: ['defender capsule', 'defender'],
+  distractor_bee_capsule: ['distractor capsule', 'distractor'],
+  destroyer_bee_capsule: ['destroyer capsule', 'destroyer'],
+  defender_bee: ['defender', 'defender capsule'],
+  distractor_bee: ['distractor', 'distractor capsule'],
+  destroyer_bee: ['destroyer', 'destroyer capsule'],
+  capytron: ['spidertron', 'spidertrons'],
+  capytron_remote: ['spidertron remote'],
+  yuzu_melon: ['yumako', 'yumakos', 'yumako fruit'],
+  yuzu_melon_seed: ['yumako seed', 'yumako seeds'],
+  yuzu_mash: ['yumako mash'],
+  yuzu_melon_processing: ['yumako processing'],
+  artificial_yuzu_soil: ['artificial yumako soil', 'yumako soil'],
+  overgrowth_yuzu_soil: ['overgrowth yumako soil', 'yumako soil'],
+  yuzu_melon_tree: ['yumako tree'],
+  nutrients_from_yuzu_mash: ['nutrients from yumako mash'],
+  lotus_nut: ['jellynut', 'jellynuts'],
+  lotus_nut_seed: ['jellynut seed', 'jellynut seeds'],
+  lotus_jelly: ['jelly', 'jellynut jelly'],
+  lotus_nut_processing: ['jellynut processing'],
+  artificial_lotus_soil: ['artificial jellynut soil', 'jellynut soil'],
+  overgrowth_lotus_soil: ['overgrowth jellynut soil', 'jellynut soil'],
+  lotus_stem: ['jellystem'],
+  rocket_fuel_from_lotus_jelly: ['rocket fuel from jelly'],
+  bio_nectar: ['bioflux'],
+  bio_nectar_processing: ['bioflux processing'],
+  nutrients_from_bio_nectar: ['nutrients from bioflux'],
+  sausage_pup: ['biter egg', 'biter eggs'],
+  sausage_pup_handling: ['biter egg handling'],
+  nutrients_from_sausage_pup: ['nutrients from biter egg'],
+  captive_sausage_dog_kennel: ['captive biter spawner', 'biter spawner'],
+  sausage_dog_kennel: ['biter spawner', 'spitter spawner', 'spawner', 'biter nest'],
+  capys_meadow_sausage_dog: ['biter', 'biters', 'spitter', 'spitters', 'worm', 'nauvis enemy'],
+  lava_world_sausage_dog: ['demolisher', 'demolishers', 'vulcanus worm', 'vulcanus enemy'],
+  swamp_dog: ['pentapod', 'pentapods', 'stomper', 'wriggler', 'strafer', 'gleba enemy'],
+  swamp_pup: ['pentapod egg', 'pentapod eggs'],
+  planet_discovery_lava_world: ['planet discovery vulcanus'],
+  planet_discovery_swamp_world: ['planet discovery gleba'],
+  planet_discovery_zappy_world: ['planet discovery fulgora'],
+  planet_discovery_penguin_world: ['planet discovery aquilo'],
+});
+
+const EXTERNAL_TO_CAPY_SEARCH_EXPANSIONS: ReadonlyArray<
+  readonly [externalPhrase: string, capyTargets: readonly string[]]
+> = Object.freeze([
+  ['captive biter spawner', ['captive sausage dog kennel']],
+  ['kovarex enrichment process', ['cascade enrichment process']],
+  ['kovarex enrichment', ['cascade enrichment']],
+  ['personal roboport mk2', ['personal beeport mk2']],
+  ['personal roboport', ['personal beeport']],
+  ['construction robotics', ['worker bee robotics']],
+  ['construction robot', ['worker bee']],
+  ['construction bot', ['worker bee']],
+  ['logistic robotics', ['forager bee robotics']],
+  ['logistics robotics', ['forager bee robotics']],
+  ['logistic robot', ['forager bee']],
+  ['logistics robot', ['forager bee']],
+  ['logistic bot', ['forager bee']],
+  ['flying robot frame', ['bee frame']],
+  ['worker robot cargo size', ['bee cargo capacity']],
+  ['worker robots storage', ['bee cargo capacity']],
+  ['worker robot speed', ['bee flight speed']],
+  ['worker robots speed', ['bee flight speed']],
+  ['spidertron remote', ['capytron remote']],
+  ['shattered planet', ['booped planet']],
+  ['defender capsule', ['defender bee capsule']],
+  ['distractor capsule', ['distractor bee capsule']],
+  ['destroyer capsule', ['destroyer bee capsule']],
+  ['artificial yumako soil', ['artificial yuzu soil']],
+  ['overgrowth yumako soil', ['overgrowth yuzu soil']],
+  ['artificial jellynut soil', ['artificial lotus soil']],
+  ['overgrowth jellynut soil', ['overgrowth lotus soil']],
+  ['yumako processing', ['yuzu melon processing']],
+  ['yumako seed', ['yuzu melon seed']],
+  ['yumako mash', ['yuzu mash']],
+  ['yumako tree', ['yuzu melon tree']],
+  ['jellynut processing', ['lotus nut processing']],
+  ['jellynut seed', ['lotus nut seed']],
+  ['bioflux processing', ['bio-nectar processing', 'bio nectar processing']],
+  ['biter egg handling', ['sausage pup handling']],
+  ['biter spawner', ['sausage dog kennel']],
+  ['biter egg', ['sausage pup']],
+  ['pentapod egg', ['swamp pup']],
+  ['nauvian', ['capys world']],
+  ['nauvis', ['capys world']],
+  ['vulcanian', ['lava world']],
+  ['vulcanus', ['lava world']],
+  ['gleban', ['swamp world']],
+  ['gleba', ['swamp world']],
+  ['fulgoran', ['zappy world']],
+  ['fulgora', ['zappy world']],
+  ['aquilan', ['penguin world']],
+  ['aquilo', ['penguin world']],
+  ['kovarex', ['cascade enrichment']],
+  ['roboports', ['beeport']],
+  ['roboport', ['beeport']],
+  ['spidertrons', ['capytron']],
+  ['spidertron', ['capytron']],
+  ['yumakos', ['yuzu melon', 'yuzu']],
+  ['yumako', ['yuzu melon', 'yuzu']],
+  ['jellynuts', ['lotus nut']],
+  ['jellynut', ['lotus nut']],
+  ['jellystem', ['lotus stem']],
+  ['jelly', ['lotus jelly']],
+  ['bioflux', ['bio-nectar', 'bio nectar']],
+  ['demolishers', ['lava world sausage dog']],
+  ['demolisher', ['lava world sausage dog']],
+  ['pentapods', ['swamp dog', 'swamp pup']],
+  ['pentapod', ['swamp dog', 'swamp pup']],
+  ['stomper', ['swamp dog']],
+  ['wriggler', ['swamp dog']],
+  ['strafer', ['swamp dog']],
+  ['biters', ['sausage dog', 'sausage pup']],
+  ['biter', ['sausage dog', 'sausage pup']],
+  ['spitters', ['sausage dog']],
+  ['spitter', ['sausage dog']],
+]);
+
+function normalizeSearchText(raw: string): string {
+  if (!raw) return '';
+  return raw.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+}
+
+function stripEntryPrefix(id: string): string {
+  const trimmed = id.trim();
+  const colonIdx = trimmed.indexOf(':');
+  return colonIdx > 0 ? trimmed.slice(colonIdx + 1) : trimmed;
+}
+
+const aliasCache = new Map<string, readonly string[]>();
+const aliasTextCache = new Map<string, string>();
+const EMPTY_ALIASES: readonly string[] = Object.freeze([]);
+
+/**
+ * Returns all normalized lowercase external Factorio search aliases (space-delimited)
+ * for a Capy-native ID (supporting optional prefixes like `tech:`, `planet:`, `dog:`).
+ * Memoized per ID so repeated search keystrokes stay O(1) and allocation-free.
+ */
+export function getExternalSearchAliases(capyId: string): readonly string[] {
+  const bare = normalizeSlug(stripEntryPrefix(capyId));
+  if (!bare) return EMPTY_ALIASES;
+  const cached = aliasCache.get(bare);
+  if (cached !== undefined) return cached;
+
+  const set = new Set<string>();
+  const add = (phrase: string) => {
+    const norm = normalizeSearchText(phrase);
+    if (norm) set.add(norm);
+  };
+
+  const extUnderscore = toExternalFactorioUnderscoreId(bare);
+  if (extUnderscore && extUnderscore !== bare) {
+    add(extUnderscore);
+  }
+
+  const speedMatch = CAPY_TIERED_SPEED_RE.exec(bare);
+  if (speedMatch) {
+    add(`worker robot speed ${speedMatch[1]}`);
+    add(`worker robots speed ${speedMatch[1]}`);
+    add('robot speed');
+  }
+  const storageMatch = CAPY_TIERED_STORAGE_RE.exec(bare);
+  if (storageMatch) {
+    add(`worker robot cargo size ${storageMatch[1]}`);
+    add(`worker robots storage ${storageMatch[1]}`);
+    add('robot cargo');
+  }
+
+  const wikiTitle = CAPY_TO_EXTERNAL_WIKI_TITLE[bare];
+  if (wikiTitle) {
+    const cleanTitle = wikiTitle.replace(/\s*\(research\)\s*$/i, '').trim();
+    if (cleanTitle.includes('#')) {
+      const [base, frag] = cleanTitle.split('#');
+      if (base) add(base);
+      if (frag) add(frag);
+    } else if (cleanTitle) {
+      add(cleanTitle);
+    }
+  }
+
+  const extras = CAPY_EXTRA_SEARCH_ALIASES[bare];
+  if (extras) {
+    for (let i = 0; i < extras.length; i++) {
+      add(extras[i]);
+    }
+  }
+
+  const result = set.size > 0 ? Object.freeze(Array.from(set)) : EMPTY_ALIASES;
+  aliasCache.set(bare, result);
+  return result;
+}
+
+/**
+ * Returns a space-joined searchable string of external Factorio aliases (including both
+ * spaced and underscored/hyphenated forms) for indexing inside Capypedia or Map Search.
+ */
+export function getExternalSearchAliasText(capyId: string): string {
+  const bare = normalizeSlug(stripEntryPrefix(capyId));
+  if (!bare) return '';
+  const cached = aliasTextCache.get(bare);
+  if (cached !== undefined) return cached;
+
+  const aliases = getExternalSearchAliases(bare);
+  if (aliases.length === 0) {
+    aliasTextCache.set(bare, '');
+    return '';
+  }
+  const parts: string[] = [];
+  for (let i = 0; i < aliases.length; i++) {
+    const a = aliases[i];
+    parts.push(a);
+    if (a.includes(' ')) {
+      parts.push(a.replace(/ /g, '_'));
+      parts.push(a.replace(/ /g, '-'));
+    }
+  }
+  const joined = parts.join(' ');
+  aliasTextCache.set(bare, joined);
+  return joined;
+}
+
+/**
+ * Returns true if the user's raw search query matches any external Factorio alias
+ * for the given Capy-native ID (supporting spaces, hyphens, underscores, prefixes,
+ * and multi-word token queries like `"personal roboport"` or `"yumako soil"`).
+ */
+export function matchesExternalSearchAlias(capyId: string, rawQuery: string): boolean {
+  const qNorm = normalizeSearchText(rawQuery);
+  if (!qNorm) return false;
+  const aliases = getExternalSearchAliases(capyId);
+  if (aliases.length === 0) return false;
+
+  const tokens = qNorm.includes(' ') ? qNorm.split(' ') : null;
+  for (let i = 0; i < aliases.length; i++) {
+    const alias = aliases[i];
+    if (alias.includes(qNorm)) return true;
+    if (tokens) {
+      let allMatch = true;
+      for (let t = 0; t < tokens.length; t++) {
+        if (!alias.includes(tokens[t])) {
+          allMatch = false;
+          break;
+        }
+      }
+      if (allMatch) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Computes a Capypedia relevance tier for an external Factorio alias match:
+ * - `0`: Exact alias match (e.g. `"roboport"` -> `beeport`, `"vulcanus"` -> `lava_world`)
+ * - `1`: Alias prefix match (e.g. `"robo"` -> `beeport`, `"kova"` -> `cascade_enrichment_process`)
+ * - `2`: Alias word-boundary prefix match (e.g. `"roboport"` -> `personal_beeport_equipment`)
+ * - `3`: Alias substring or multi-token match
+ * - `-1`: No alias match
+ */
+export function scoreExternalSearchAliasMatch(capyId: string, rawQuery: string): number {
+  const qNorm = normalizeSearchText(rawQuery);
+  if (!qNorm) return -1;
+  const aliases = getExternalSearchAliases(capyId);
+  if (aliases.length === 0) return -1;
+
+  let best = 99;
+  const tokens = qNorm.includes(' ') ? qNorm.split(' ') : null;
+  for (let i = 0; i < aliases.length; i++) {
+    const alias = aliases[i];
+    if (alias === qNorm) return 0;
+    if (alias.startsWith(qNorm)) {
+      if (best > 1) best = 1;
+      continue;
+    }
+    if (best > 2) {
+      const words = alias.split(' ');
+      for (let w = 0; w < words.length; w++) {
+        if (words[w].startsWith(qNorm)) {
+          best = 2;
+          break;
+        }
+      }
+    }
+    if (best > 3) {
+      if (alias.includes(qNorm)) {
+        best = 3;
+      } else if (tokens) {
+        let allMatch = true;
+        for (let t = 0; t < tokens.length; t++) {
+          if (!alias.includes(tokens[t])) {
+            allMatch = false;
+            break;
+          }
+        }
+        if (allMatch) best = 3;
+      }
+    }
+  }
+  return best <= 3 ? best : -1;
+}
+
+/**
+ * Expands a free-text search query into normalized lowercase terms including Capy-native
+ * equivalents whenever the user types an original Factorio name or >=3-char prefix
+ * (e.g. `"roboport"` -> `["roboport", "beeport"]`, `"vulcanus coal"` -> `["vulcanus coal", "lava world coal"]`).
+ * Used for Blueprint labels, Train Stop names, Tech summaries, and Capypedia Markdown docs.
+ */
+export function expandExternalSearchTerms(rawQuery: string): readonly string[] {
+  const qNorm = normalizeSearchText(rawQuery);
+  if (!qNorm) return EMPTY_ALIASES;
+
+  const out: string[] = [qNorm];
+  const seen = new Set<string>([qNorm]);
+  const pushTerm = (term: string) => {
+    const t = normalizeSearchText(term);
+    if (t && !seen.has(t)) {
+      seen.add(t);
+      out.push(t);
+    }
+  };
+
+  for (let i = 0; i < EXTERNAL_TO_CAPY_SEARCH_EXPANSIONS.length; i++) {
+    const [extPhrase, capyTargets] = EXTERNAL_TO_CAPY_SEARCH_EXPANSIONS[i];
+    if (qNorm === extPhrase) {
+      for (let j = 0; j < capyTargets.length; j++) pushTerm(capyTargets[j]);
+    } else if (qNorm.includes(extPhrase)) {
+      const idx = qNorm.indexOf(extPhrase);
+      const before = idx > 0 ? qNorm[idx - 1] : ' ';
+      const after = idx + extPhrase.length < qNorm.length ? qNorm[idx + extPhrase.length] : ' ';
+      if (before === ' ' && after === ' ') {
+        for (let j = 0; j < capyTargets.length; j++) {
+          pushTerm(qNorm.replace(extPhrase, capyTargets[j]));
+        }
+      }
+    } else if (qNorm.length >= 3 && extPhrase.startsWith(qNorm)) {
+      for (let j = 0; j < capyTargets.length; j++) pushTerm(capyTargets[j]);
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Normalizes a free-text haystack (`_`/`-` -> spaces, lowercase) and checks whether
+ * any term from `expandExternalSearchTerms(query)` matches it.
+ */
+export function matchesExpandedSearchTerms(
+  haystack: string | undefined | null,
+  expandedTerms: readonly string[]
+): boolean {
+  if (!haystack || expandedTerms.length === 0) return false;
+  const hNorm = normalizeSearchText(haystack);
+  if (!hNorm) return false;
+  for (let i = 0; i < expandedTerms.length; i++) {
+    if (hNorm.includes(expandedTerms[i])) return true;
+  }
+  return false;
+}
+
+
+

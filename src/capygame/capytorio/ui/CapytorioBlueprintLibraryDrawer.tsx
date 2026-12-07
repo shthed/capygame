@@ -13,6 +13,11 @@ import {
 } from 'lucide-react';
 import { CAPYTORIO_MACHINE_SPECS } from '../core/CapytorioData';
 import {
+  expandExternalSearchTerms,
+  matchesExpandedSearchTerms,
+  matchesExternalSearchAlias,
+} from '../core/CapytorioExternalIdCodec';
+import {
   MAX_CAPYTORIO_BLUEPRINT_LIBRARY,
   resolveCapytorioPlaceableSpec,
   type CapytorioSavedBlueprint,
@@ -175,14 +180,35 @@ export const CapytorioBlueprintLibraryDrawer: React.FC<CapytorioBlueprintLibrary
 
   const clip = snap.clipboard;
   const q = blueprintSearchQuery.trim().toLowerCase();
-  const filteredPresets = (snap.presetBlueprints ?? []).filter((bp) => {
+  const expandedTerms = q ? expandExternalSearchTerms(q) : [];
+  const matchesBlueprint = (bp: CapytorioSavedBlueprint, extraText: string): boolean => {
     if (!q) return true;
-    return bp.label.toLowerCase().includes(q) || 'preset starter mall sample'.includes(q);
-  });
-  const filteredSaved = snap.blueprintLibrary.filter((bp) => {
-    if (!q) return true;
-    return bp.label.toLowerCase().includes(q) || bp.sourceMode.includes(q);
-  });
+    if (
+      bp.label.toLowerCase().includes(q) ||
+      extraText.includes(q) ||
+      matchesExpandedSearchTerms(bp.label, expandedTerms)
+    ) {
+      return true;
+    }
+    for (let i = 0; i < bp.entries.length; i++) {
+      const entry = bp.entries[i];
+      if (
+        (entry.toolId &&
+          (entry.toolId.toLowerCase().includes(q) ||
+            matchesExternalSearchAlias(entry.toolId, q))) ||
+        (entry.recipeId &&
+          (entry.recipeId.toLowerCase().includes(q) ||
+            matchesExternalSearchAlias(entry.recipeId, q)))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const filteredPresets = (snap.presetBlueprints ?? []).filter((bp) =>
+    matchesBlueprint(bp, 'preset starter mall sample')
+  );
+  const filteredSaved = snap.blueprintLibrary.filter((bp) => matchesBlueprint(bp, bp.sourceMode));
 
   const handleOpenExport = async (
     loader: () => Promise<{

@@ -17,6 +17,10 @@ import {
   type CapytorioItemId,
   type CapytorioRecipeId,
 } from '../core/CapytorioData';
+import {
+  expandExternalSearchTerms,
+  getExternalSearchAliasText,
+} from '../core/CapytorioExternalIdCodec';
 import type { CapytorioMachine, CapytorioResourceTile } from '../sim/CapytorioFactoryEngine';
 import {
   scanCapytorioResourceTilesInRadius,
@@ -172,31 +176,35 @@ function normalizeQuery(raw: string): string {
 
 function scoreTextMatch(queryNorm: string, ...haystacks: Array<string | undefined | null>): number {
   if (!queryNorm) return 1;
-  const tokens = queryNorm.split(' ');
+  const queryTerms = expandExternalSearchTerms(queryNorm);
   let best = 0;
-  for (let i = 0; i < haystacks.length; i++) {
-    const raw = haystacks[i];
-    if (!raw) continue;
-    const h = normalizeQuery(raw);
-    if (!h) continue;
-    if (h === queryNorm) return 4;
-    if (h.startsWith(queryNorm)) {
-      if (best < 3) best = 3;
-      continue;
-    }
-    if (h.includes(queryNorm)) {
-      if (best < 2) best = 2;
-      continue;
-    }
-    if (tokens.length > 1) {
-      let allMatch = true;
-      for (let t = 0; t < tokens.length; t++) {
-        if (!h.includes(tokens[t])) {
-          allMatch = false;
-          break;
-        }
+  for (let qi = 0; qi < queryTerms.length; qi++) {
+    const term = queryTerms[qi];
+    const tokens = term.includes(' ') ? term.split(' ') : null;
+    for (let i = 0; i < haystacks.length; i++) {
+      const raw = haystacks[i];
+      if (!raw) continue;
+      const h = normalizeQuery(raw);
+      if (!h) continue;
+      if (h === term) return 4;
+      if (h.startsWith(term)) {
+        if (best < 3) best = 3;
+        continue;
       }
-      if (allMatch && best < 1.5) best = 1.5;
+      if (h.includes(term)) {
+        if (best < 2) best = 2;
+        continue;
+      }
+      if (tokens) {
+        let allMatch = true;
+        for (let t = 0; t < tokens.length; t++) {
+          if (!h.includes(tokens[t])) {
+            allMatch = false;
+            break;
+          }
+        }
+        if (allMatch && best < 1.5) best = 1.5;
+      }
     }
   }
   return best;
@@ -447,7 +455,13 @@ export function searchCapytorioMap(
           ? 'oil patch pumpjack fluid'
           : 'geyser vent fluid pumpjack'
         : 'ore patch mineral deposit resource';
-      const matchScore = scoreTextMatch(queryNorm, meta.name, p.resourceId, extraKeywords);
+      const matchScore = scoreTextMatch(
+        queryNorm,
+        meta.name,
+        p.resourceId,
+        getExternalSearchAliasText(p.resourceId),
+        extraKeywords
+      );
       if (matchScore <= 0) continue;
 
       const dist = Math.round(Math.hypot(p.gx - centerGx, p.gz - centerGz));
@@ -500,8 +514,10 @@ export function searchCapytorioMap(
           queryNorm,
           activeRecipe.name,
           activeRecipe.id,
+          getExternalSearchAliasText(activeRecipe.id),
           activeOutputMeta?.name,
           activeRecipe.result,
+          getExternalSearchAliasText(activeRecipe.result),
           `${machineLabel} ${activeRecipe.name}`,
           'recipe crafting active'
         );
@@ -539,9 +555,11 @@ export function searchCapytorioMap(
             queryNorm,
             machineLabel,
             variantId,
+            variantId ? getExternalSearchAliasText(variantId) : undefined,
             m.type,
             spec?.shortName,
             activeRecipe?.name,
+            activeRecipe ? getExternalSearchAliasText(activeRecipe.id) : undefined,
             m.depleted ? 'depleted' : undefined
           );
           if (buildingScore > 0) {
@@ -583,7 +601,12 @@ export function searchCapytorioMap(
           if (qty <= 0) continue;
           const storedId = k as CapytorioItemId;
           const storedMeta = getCapytorioItemMeta(storedId);
-          const s = scoreTextMatch(queryNorm, storedMeta.name, storedId);
+          const s = scoreTextMatch(
+            queryNorm,
+            storedMeta.name,
+            storedId,
+            getExternalSearchAliasText(storedId)
+          );
           if (s > bestChestScore) {
             bestChestScore = s;
             matchedItem = storedId;
