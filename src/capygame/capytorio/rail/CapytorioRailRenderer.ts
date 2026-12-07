@@ -1,7 +1,7 @@
 /**
  * Capytorio Milestone 2: Pooled InstancedMesh 3D Renderer for 16-Direction & Elevated
  * Railways, 4x16 Ramps, 3x3 Piers, Train Stops, Emissive Signal Lamps, Articulated
- * Rolling Stock, Drivable Vehicles (Car, Tank + Turret, Spidertron + 8-Leg IK),
+ * Rolling Stock, Drivable Vehicles (Car, Tank + Turret, Capytron + 8-Leg IK),
  * 3-Sleeper Live Hover/Drag Rail Ghosts & Persistent Blueprint Rail Ghosts (PR #69),
  * and Signal Block Color Debug Overlay.
  *
@@ -38,7 +38,7 @@ import {
   buildCargoWagonGeometries,
   buildFluidWagonGeometries,
   buildLocomotiveGeometries,
-  buildSpidertronGeometries,
+  buildCapytronGeometries,
   buildTankGeometries,
   buildTrainStopGeometries,
 } from './CapytorioRailVehicleModels';
@@ -64,7 +64,7 @@ const _junctionScratch: CapytorioTrainJunctionPreview = {
   optionCount: 0,
 };
 
-// 8 hip mount offsets in Spidertron local space (4 right, 4 left)
+// 8 hip mount offsets in Capytron local space (4 right, 4 left)
 const SPIDER_HIP_ANGLES: readonly number[] = [
   0.42, -0.42, 1.02, -1.02, 1.68, -1.68, 2.28, -2.28,
 ];
@@ -97,8 +97,8 @@ const CAP_SIGNALS = 512;
 const CAP_LOCOS = 64;
 const CAP_WAGONS = 128;
 const CAP_VEHICLES = 32;
-const CAP_SPIDER_LEGS = 512; // 32 Spidertrons * 8 legs * 2 segments
-const CAP_SPIDER_JOINTS = 256; // 32 Spidertrons * 8 knees / 8 feet
+const CAP_SPIDER_LEGS = 512; // 32 Capytrons * 8 legs * 2 segments
+const CAP_SPIDER_JOINTS = 256; // 32 Capytrons * 8 knees / 8 feet
 
 const CAP_PREVIEW_TIES = 1536;
 const CAP_PREVIEW_STEELS = 3072;
@@ -574,7 +574,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.tankTurretInstanced = this.createPool(tankGeos.turretArmor, tankTurretMat, CAP_VEHICLES, true, true);
     this.tankTurretSteelInstanced = this.createPool(tankGeos.turretSteel, darkSteelMat, CAP_VEHICLES, true, true);
 
-    const spiderGeos = buildSpidertronGeometries();
+    const spiderGeos = buildCapytronGeometries();
     this.spiderBodyInstanced = this.createPool(spiderGeos.bodyArmor, spiderBodyMat, CAP_VEHICLES, true, true);
     this.spiderDarkInstanced = this.createPool(spiderGeos.bodyDark, darkSteelMat, CAP_VEHICLES, true, true);
     this.spiderDomeInstanced = this.createPool(spiderGeos.cockpitDome, spiderDomeMat, CAP_VEHICLES, false, false);
@@ -1303,7 +1303,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
           this.tankTurretInstanced.setMatrixAt(tankCount, _dummy.matrix);
           this.tankTurretSteelInstanced.setMatrixAt(tankCount, _dummy.matrix);
           tankCount++;
-        } else if (v.kind === 'spidertron' && spiderCount < CAP_VEHICLES) {
+        } else if (v.kind === 'capytron' && spiderCount < CAP_VEHICLES) {
           const bodyY = Math.max(1.5, v.ly) + 0.45;
           _dummy.position.set(lx, bodyY, lz);
           _dummy.rotation.set(0, v.yaw, 0);

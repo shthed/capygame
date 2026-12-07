@@ -84,11 +84,11 @@ export const CAPYPEDIA_PROJECT_DOCS: readonly CapypediaProjectDocSpec[] = [
     shortName: 'CAPYTORIO.md',
     subtitle: 'Factory Engine, Factorio 2.1.26 Catalog, Networks & Tutorials',
     summary:
-      'Deep reference for the Capytorio factory subgame: 10-pack Factorio 2.1.26 Lua catalog, Nauvis WASM mapgen, electric, fluid, heat, nuclear, circuit, bot, quality, blueprint, and autopilot systems.',
+      'Deep reference for the Capytorio factory subgame: 10-pack Factorio 2.1.26 Lua catalog, Capys World WASM mapgen, electric, fluid, heat, nuclear, circuit, bot, quality, blueprint, and autopilot systems.',
     docKind: 'guide',
     accentColor: '#fb923c',
     keywords:
-      'capytorio reference factory automation factorio 2.1 lua catalog nauvis mapgen electric fluid heat nuclear circuits bots quality blueprints autopilot tutorials',
+      'capytorio reference factory automation factorio 2.1 lua catalog capys_world mapgen electric fluid heat nuclear circuits bots quality blueprints autopilot tutorials',
   },
   {
     id: CAPYPEDIA_DOC_TESTING_ENTRY_ID,

@@ -181,7 +181,7 @@ export interface CapytorioTrainState {
   parkedAtStopId?: number | null;
 }
 
-export type CapytorioVehicleKind = 'car' | 'tank' | 'spidertron';
+export type CapytorioVehicleKind = 'car' | 'tank' | 'capytron';
 
 export interface CapytorioVehicleEquipmentModuleState {
   id: string;
@@ -211,12 +211,12 @@ export interface CapytorioVehicleState {
   autoFireEnabled: boolean;
   // Trunk (80 slots)
   trunkInventory: Partial<Record<CapytorioItemId, number>>;
-  // Equipment grid (Tank 6x8, Spidertron 10x6)
+  // Equipment grid (Tank 6x8, Capytron 10x6)
   equipmentGridWidth: number;
   equipmentGridHeight: number;
   equipmentModules: CapytorioVehicleEquipmentModuleState[];
   batteryEnergyMj: number;
-  // Spidertron autopilot waypoint queue (world-local coordinates)
+  // Capytron autopilot waypoint queue (world-local coordinates)
   waypoints: Array<{ lx: number; lz: number }>;
   // Optional zero-alloc leg IK buffer reference (runtime only, not serialized)
   ikFootWorldCoords?: Float32Array;
@@ -362,7 +362,7 @@ export interface CapytorioVehicleStepContext {
     ammoItemId?: CapytorioItemId | null
   ) => void;
   onVehicleHorn?: (lx: number, lz: number, kind: CapytorioVehicleKind) => void;
-  onVehicleRoboportPulse?: (vehicleId: number, lx: number, lz: number, radiusTiles: number) => void;
+  onVehicleBeeportPulse?: (vehicleId: number, lx: number, lz: number, radiusTiles: number) => void;
   freeBuildMode?: boolean;
 }
 
@@ -695,8 +695,8 @@ export interface CapytorioVehicleSystemHandle {
   removeEquipment(vehicleId: number, equipmentIndex: number): CapytorioItemId | null;
   getEquipmentStats(vehicleId: number): {
     speedBonusMult: number;
-    roboportRadiusTiles: number;
-    roboportCount: number;
+    beeportRadiusTiles: number;
+    beeportCount: number;
     powerGenKw: number;
     batteryCapKj: number;
     shieldHp?: number;
@@ -705,8 +705,8 @@ export interface CapytorioVehicleSystemHandle {
     dischargeDefenseCount?: number;
   };
   isVehicleNightVisionActive(vehicleId: number): boolean;
-  addSpidertronWaypoint(vehicleId: number, lx: number, lz: number): boolean;
-  clearSpidertronWaypoints(vehicleId: number): boolean;
+  addCapytronWaypoint(vehicleId: number, lx: number, lz: number): boolean;
+  clearCapytronWaypoints(vehicleId: number): boolean;
   step(dt: number, ctx: CapytorioVehicleStepContext): void;
   fireManual(ctx: CapytorioVehicleStepContext): boolean;
   serialize(): CapytorioVehiclesSerializedData;

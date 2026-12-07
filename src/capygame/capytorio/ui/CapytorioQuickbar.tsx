@@ -35,9 +35,9 @@ import type { CapytorioDrawerTab } from './CapytorioHud';
 import { hasInspectModalDetails } from './CapytorioInventoryLogic';
 import {
   DIR_LABELS,
-  FACTORIO_BTN_ACTIVE,
-  FACTORIO_BTN_IDLE,
-  FACTORIO_PANEL_FRAME,
+  CAPYTORIO_BTN_ACTIVE,
+  CAPYTORIO_BTN_IDLE,
+  CAPYTORIO_PANEL_FRAME,
   hexToCss,
   type CapytorioSlotTooltipData,
 } from './CapytorioTooltip';
@@ -163,7 +163,7 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
       aria-label="Capytorio Factorio Quickbar"
       className="fixed bottom-1.5 hud-safe-bottom hud-safe-quickbar left-1/2 -translate-x-1/2 z-30 pointer-events-auto w-[calc(100vw-12px)] max-w-[780px] text-[#e6e8ec]"
     >
-      <div className={`${FACTORIO_PANEL_FRAME} overflow-hidden`}>
+      <div className={`${CAPYTORIO_PANEL_FRAME} overflow-hidden`}>
         {/* SELECTED ITEM STATUS BAR */}
         <div
           data-testid="capytorio-selected-status-bar"
@@ -385,8 +385,8 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
               }}
               className={`w-8 h-9 sm:w-9 sm:h-9 rounded-[2px] cursor-pointer flex items-center justify-center shrink-0 ${
                 drawerTab === 'inventory' || drawerTab === 'craft'
-                  ? FACTORIO_BTN_ACTIVE
-                  : FACTORIO_BTN_IDLE
+                  ? CAPYTORIO_BTN_ACTIVE
+                  : CAPYTORIO_BTN_IDLE
               }`}
             >
               <Package className="w-4 h-4" />
@@ -410,7 +410,7 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                 e.preventDefault();
                 onRotateDir(true);
               }}
-              className={`w-8 h-9 sm:w-9 sm:h-9 rounded-[2px] cursor-pointer flex items-center justify-center shrink-0 ${FACTORIO_BTN_IDLE}`}
+              className={`w-8 h-9 sm:w-9 sm:h-9 rounded-[2px] cursor-pointer flex items-center justify-center shrink-0 ${CAPYTORIO_BTN_IDLE}`}
             >
               <RotateCcw className="w-4 h-4" />
             </button>
@@ -428,8 +428,8 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                 onClick={onFlipDir}
                 className={`w-8 h-9 sm:w-9 sm:h-9 rounded-[2px] cursor-pointer flex items-center justify-center shrink-0 ${
                   (inspected?.canFlip ? inspected.flipped : snap.selectedFlipped)
-                    ? FACTORIO_BTN_ACTIVE
-                    : FACTORIO_BTN_IDLE
+                    ? CAPYTORIO_BTN_ACTIVE
+                    : CAPYTORIO_BTN_IDLE
                 }`}
               >
                 <FlipHorizontal2 className="w-4 h-4" />
@@ -458,8 +458,8 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
               }}
               className={`w-8 h-9 sm:w-9 sm:h-9 rounded-[2px] cursor-pointer flex items-center justify-center shrink-0 ${
                 drawerTab === 'inspect' || (!isClipboardActive && snap.selectedTool === 'mine')
-                  ? FACTORIO_BTN_ACTIVE
-                  : FACTORIO_BTN_IDLE
+                  ? CAPYTORIO_BTN_ACTIVE
+                  : CAPYTORIO_BTN_IDLE
               }`}
             >
               <Search className="w-4 h-4" />
@@ -480,8 +480,8 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
               }}
               className={`w-8 h-9 sm:w-9 sm:h-9 rounded-[2px] cursor-pointer flex items-center justify-center shrink-0 ${
                 isClipboardActive || drawerTab === 'blueprints'
-                  ? FACTORIO_BTN_ACTIVE
-                  : FACTORIO_BTN_IDLE
+                  ? CAPYTORIO_BTN_ACTIVE
+                  : CAPYTORIO_BTN_IDLE
               }`}
             >
               <Copy className="w-4 h-4" />
@@ -494,7 +494,7 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                 title="Launch Rocket"
                 aria-label="Launch Rocket"
                 onClick={onLaunchRocket}
-                className={`w-8 h-9 sm:w-9 sm:h-9 rounded-[2px] cursor-pointer flex items-center justify-center shrink-0 ${FACTORIO_BTN_ACTIVE}`}
+                className={`w-8 h-9 sm:w-9 sm:h-9 rounded-[2px] cursor-pointer flex items-center justify-center shrink-0 ${CAPYTORIO_BTN_ACTIVE}`}
               >
                 <Rocket className="w-4 h-4" />
               </button>

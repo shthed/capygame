@@ -55,7 +55,7 @@ import {
 import { ProgressionService } from '../../services/ProgressionService';
 import { DEFAULT_CAPY_SETTINGS } from '../../types';
 import {
-  NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE,
+  CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE,
   computeEvolutionFactor,
   computeEvolutionTier,
   computeFactorioAppliedDamage,
@@ -63,7 +63,7 @@ import {
   evaluateGateShouldOpen,
   getFlamethrowerFluidMultiplier,
 } from './CapytorioTurretCombatMath';
-import { createCapytorioMapPreset } from '../core/FactorioMapExchangeCodec';
+import { createCapytorioMapPreset } from '../core/CapytorioMapExchangeCodec';
 import { computeSplitterPortsInto } from '../core/CapytorioLogisticsMath';
 import { CapytorioStarterTutorialRunner } from '../tutorial/CapytorioStarterTutorialRunner';
 import { CapytorioCoalPowerTutorialRunner } from '../tutorial/CapytorioCoalPowerTutorialRunner';
@@ -173,8 +173,8 @@ test('Chopped trees persist as rolling tree objects, roll across the meadow, and
   // Save/load round-trip preserves persistent fallen rolling trees
   const saved = engine.serialize();
   assert.ok(
-    Array.isArray(saved.surfaces.nauvis.fallenTrees) &&
-      saved.surfaces.nauvis.fallenTrees.length === 1
+    Array.isArray(saved.surfaces.capys_world.fallenTrees) &&
+      saved.surfaces.capys_world.fallenTrees.length === 1
   );
   const restored = new CapytorioFactoryEngine(saved, {
     sausageDogSystem: new CapytorioSausageDogSystem(),
@@ -324,18 +324,18 @@ test('Peaceful Sausage Dogs setting and tutorial pause prevent Sausage Dogs from
   assert.equal(dog.stolenItems.length, 0, 'Peaceful Sausage Dogs never steal fallen oranges');
 });
 
-test('Non-Nauvis surfaces disable Nauvis Meadow Sausage Dogs and v7 hydrate restores/resets cleanly', () => {
+test('Non-Capys World surfaces disable Capys World Meadow Sausage Dogs and v7 hydrate restores/resets cleanly', () => {
   const { engine, dogSystem } = createEngineWithDogs();
   engine.sausageDogsEnabled = false;
   engine.setHeroRuntimeState(120 * CAPYTORIO_TILE_SIZE, 0);
   for (let i = 0; i < 10; i++) {
     engine.step(0.05);
   }
-  assert.equal(dogSystem.getKennels().length, 0, 'Non-Nauvis surfaces do not spawn Nauvis Kennels');
-  assert.equal(dogSystem.getActiveDogs().length, 0, 'Non-Nauvis surfaces do not spawn Meadow Sausage Dogs');
+  assert.equal(dogSystem.getKennels().length, 0, 'Non-Capys World surfaces do not spawn Capys World Kennels');
+  assert.equal(dogSystem.getActiveDogs().length, 0, 'Non-Capys World surfaces do not spawn Meadow Sausage Dogs');
   assert.equal(engine.boopSausageDogNear(0, 0, 3).booped, false);
 
-  // Re-enable on Nauvis, spawn raid dogs, serialize/hydrate empty vs saved state cleanly
+  // Re-enable on Capys World, spawn raid dogs, serialize/hydrate empty vs saved state cleanly
   engine.sausageDogsEnabled = true;
   engine.setHeroRuntimeState(0, 0);
   engine.spawnTestSausageDogRaid();
@@ -344,14 +344,14 @@ test('Non-Nauvis surfaces disable Nauvis Meadow Sausage Dogs and v7 hydrate rest
   assert.equal(saved.format, 'capytorio-save-envelope');
   assert.equal(saved.schemaVersion, 1);
   assert.ok(
-    saved.surfaces.nauvis.sausageDogs && saved.surfaces.nauvis.sausageDogs.dogs.length >= 1,
+    saved.surfaces.capys_world.sausageDogs && saved.surfaces.capys_world.sausageDogs.dogs.length >= 1,
     'Envelope v1 save persists active Sausage Dogs'
   );
   const clearedSave = {
     ...saved,
     surfaces: {
       ...saved.surfaces,
-      nauvis: { ...saved.surfaces.nauvis, sausageDogs: undefined },
+      capys_world: { ...saved.surfaces.capys_world, sausageDogs: undefined },
     },
   };
   engine.hydrate(clearedSave);
@@ -871,7 +871,7 @@ test('Flamethrower turret fires pressurized oil cone streams using Factorio comb
   assert.equal(getFlamethrowerFluidMultiplier('light_oil'), 1.1);
   assert.equal(computeFactorioAppliedDamage(20, 'fire', 'small'), 18);
   assert.ok(computeFactorioAppliedDamage(20, 'physical', 'behemoth') < 20);
-  assert.equal(NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.naturalSegments, 1);
+  assert.equal(CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.naturalSegments, 1);
   assert.equal(computeEvolutionTier(computeEvolutionFactor(0)), 'small');
   assert.equal(computeEvolutionTier(0.95), 'behemoth');
   assert.equal(
@@ -1709,7 +1709,7 @@ test('Belt jamming blocks upstream belts and inserters via zero-alloc numeric se
         id: 1,
         gx: bx + 20,
         gz: bz,
-        factionId: 'nauvis-meadow',
+        factionId: 'capys_world-meadow',
         cooldownSec: 20,
         activeDogIds: [1],
         sleeping: false,
@@ -1719,7 +1719,7 @@ test('Belt jamming blocks upstream belts and inserters via zero-alloc numeric se
       {
         id: 1,
         kennelId: 1,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: (bx + 1) * CAPYTORIO_TILE_SIZE,
@@ -1852,7 +1852,7 @@ test('Consecutive collinear underground belt pairs enforce upstream chain parity
       {
         id: 21,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: (x0 + 3) * CAPYTORIO_TILE_SIZE,
@@ -1888,7 +1888,7 @@ test('Consecutive collinear underground belt pairs enforce upstream chain parity
       {
         id: 22,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: (x0 + 6) * CAPYTORIO_TILE_SIZE,
@@ -1948,7 +1948,7 @@ test('Splitter dog chute rejects both-blocked exits without toggling, falls back
       {
         id: 31,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: sx * CAPYTORIO_TILE_SIZE,
@@ -1988,7 +1988,7 @@ test('Splitter dog chute rejects both-blocked exits without toggling, falls back
       {
         id: 32,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: sx * CAPYTORIO_TILE_SIZE,
@@ -2031,7 +2031,7 @@ test('Splitter dog chute rejects both-blocked exits without toggling, falls back
         {
           id: prio === 'left' ? 33 : 34,
           kennelId: 0,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'raiding',
           lx: sx * CAPYTORIO_TILE_SIZE,
@@ -2086,7 +2086,7 @@ test('engine.isGateOpen(m) allows Hero/Vehicles/Smart-Drag through open Gates wh
       {
         id: 41,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: (gx - 1) * CAPYTORIO_TILE_SIZE,
@@ -2246,7 +2246,7 @@ test('Underground exit emerged surface nodes maintain full rounded-AABB wall cle
       {
         id: 51,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'underground',
         lx: exitGx * CAPYTORIO_TILE_SIZE - 0.5,
@@ -2362,7 +2362,7 @@ test('Splitter cross-lane slide next to walled output lane reaches open lane wit
           {
             id: 60 + dir * 2 + (wallSide === 'right' ? 1 : 0),
             kennelId: 0,
-            prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+            prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
             tier: 'small',
             state: 'raiding',
             lx: startLx,
@@ -2456,7 +2456,7 @@ test('Mid-squeeze walling of chosen splitter output lane immediately aborts spli
       {
         id: 71,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: ports.leftGx * CAPYTORIO_TILE_SIZE,
@@ -2560,7 +2560,7 @@ test('Shoreline-pinched wall push-out maintains zero wall AABB penetration and z
       {
         id: 81,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'underground',
         lx: exitGx * CAPYTORIO_TILE_SIZE - 0.5,
@@ -2650,7 +2650,7 @@ test('Sausage Dogs squeeze cleanly sideways between adjacent 3x3 Assemblers and 
       {
         id: 7101,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: seamX - 1.1,
@@ -2728,7 +2728,7 @@ test('Sausage Dogs squeeze cleanly sideways between adjacent 3x3 Assemblers and 
       {
         id: 7102,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: diagCornerX + 2.8,
@@ -2782,7 +2782,7 @@ test('Sausage Dogs squeeze cleanly sideways between adjacent 3x3 Assemblers and 
       {
         id: 7103,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: wBaseGx * CAPYTORIO_TILE_SIZE,
@@ -2827,7 +2827,7 @@ test('Rapid multi-dog Boop sweeps across all nearby Sausage Dogs instead of stal
       {
         id: 8201,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 1.5,
@@ -2845,7 +2845,7 @@ test('Rapid multi-dog Boop sweeps across all nearby Sausage Dogs instead of stal
       {
         id: 8202,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 3.0,
@@ -2863,7 +2863,7 @@ test('Rapid multi-dog Boop sweeps across all nearby Sausage Dogs instead of stal
       {
         id: 8203,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 4.5,

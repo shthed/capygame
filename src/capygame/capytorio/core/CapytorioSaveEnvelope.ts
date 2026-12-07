@@ -18,7 +18,7 @@ import type {
   CapytorioTechId,
 } from './CapytorioData';
 import type { CapytorioSavedBlueprint } from '../sim/CapytorioFactoryEngine';
-import type { CapytorioMapGenConfig } from './FactorioMapExchangeCodec';
+import type { CapytorioMapGenConfig } from './CapytorioMapExchangeCodec';
 import type { CapytorioFluidBoxState } from '../networks/CapytorioFluidNetwork';
 import type { CapytorioQualityId } from '../networks/CapytorioQualitySystem';
 import type {
@@ -196,11 +196,19 @@ export interface CapytorioBackgroundWorkerTechContext {
   repeatableTechLevels?: Record<string, number>;
 }
 
+const VALID_PLANET_IDS: ReadonlySet<string> = new Set([
+  'capys_world',
+  'lava_world',
+  'zappy_world',
+  'swamp_world',
+  'penguin_world',
+]);
+
 const ALIEN_PLANET_IDS: ReadonlySet<CapytorioPlanetId> = new Set([
-  'vulcanus',
-  'fulgora',
-  'gleba',
-  'aquilo',
+  'lava_world',
+  'zappy_world',
+  'swamp_world',
+  'penguin_world',
 ]);
 
 export function surfaceSnapshotNeedsRails(
@@ -271,10 +279,10 @@ export function buildCapytorioSaveEnvelopeMeta(
     }
     const ext = snap.planetExtensions;
     if (ext) {
-      if (ext.vulcanus) planetsSet.add('vulcanus');
-      if (ext.fulgora) planetsSet.add('fulgora');
-      if (ext.gleba) planetsSet.add('gleba');
-      if (ext.aquilo) planetsSet.add('aquilo');
+      if (ext.lavaWorld) planetsSet.add('lava_world');
+      if (ext.zappyWorld) planetsSet.add('zappy_world');
+      if (ext.swampWorld) planetsSet.add('swamp_world');
+      if (ext.penguinWorld) planetsSet.add('penguin_world');
     }
   }
 
@@ -293,15 +301,29 @@ export function buildCapytorioSaveEnvelopeMeta(
 export function isCapytorioSaveEnvelope(raw: unknown): raw is CapytorioSaveEnvelope {
   if (!raw || typeof raw !== 'object') return false;
   const candidate = raw as Partial<CapytorioSaveEnvelope>;
-  return (
-    candidate.format === CAPYTORIO_SAVE_ENVELOPE_FORMAT &&
-    candidate.schemaVersion === CAPYTORIO_SAVE_ENVELOPE_VERSION &&
-    Boolean(candidate.universe && typeof candidate.universe === 'object') &&
-    Boolean(candidate.player && typeof candidate.player === 'object') &&
-    Boolean(
-      candidate.surfaces &&
-        typeof candidate.surfaces === 'object' &&
-        !Array.isArray(candidate.surfaces)
-    )
-  );
+  if (
+    candidate.format !== CAPYTORIO_SAVE_ENVELOPE_FORMAT ||
+    candidate.schemaVersion !== CAPYTORIO_SAVE_ENVELOPE_VERSION ||
+    !candidate.universe ||
+    typeof candidate.universe !== 'object' ||
+    !candidate.player ||
+    typeof candidate.player !== 'object' ||
+    !candidate.surfaces ||
+    typeof candidate.surfaces !== 'object' ||
+    Array.isArray(candidate.surfaces)
+  ) {
+    return false;
+  }
+  if (!VALID_PLANET_IDS.has(candidate.universe.physicalSurfaceId)) {
+    return false;
+  }
+  const surfaceKeys = Object.keys(candidate.surfaces);
+  if (surfaceKeys.length === 0) return false;
+  for (let i = 0; i < surfaceKeys.length; i++) {
+    const sid = surfaceKeys[i];
+    if (!sid.startsWith('space_platform') && !VALID_PLANET_IDS.has(sid)) {
+      return false;
+    }
+  }
+  return true;
 }

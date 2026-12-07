@@ -2,7 +2,7 @@
  * Unified Factorio 2.1.26 Equipment Grid Specification & Zero-Allocation Solver.
  *
  * Shared by Personal Armor grids (Modular 5x5, Power 7x7, Power MK2 10x10, Mech 10x12)
- * and Vehicle grids (Tank 6x8, Spidertron 10x6). Pure simulation module (zero Three.js,
+ * and Vehicle grids (Tank 6x8, Capytron 10x6). Pure simulation module (zero Three.js,
  * zero React, zero per-frame allocations).
  */
 
@@ -26,8 +26,8 @@ export type EquipmentItemId =
   | 'battery_mk3_equipment'
   | 'exoskeleton_equipment'
   | 'belt_immunity_equipment'
-  | 'personal_roboport_equipment'
-  | 'personal_roboport_mk2_equipment'
+  | 'personal_beeport_equipment'
+  | 'personal_beeport_mk2_equipment'
   | 'night_vision_equipment'
   | 'energy_shield_equipment'
   | 'energy_shield_mk2_equipment'
@@ -47,8 +47,8 @@ export interface EquipmentItemSpec {
   readonly batteryCapacityMj: number;
   readonly walkSpeedBonus: number;
   readonly beltImmunity: boolean;
-  readonly roboportBots: number;
-  readonly roboportRadius: number;
+  readonly beeportBots: number;
+  readonly beeportRadius: number;
   readonly nightVision: boolean;
   readonly shieldHp: number;
   readonly shieldRechargeKw: number;
@@ -90,8 +90,8 @@ export const EQUIPMENT_GRID_SPECS: Readonly<Record<EquipmentItemId, EquipmentIte
       batteryCapacityMj: 0,
       walkSpeedBonus: 0,
       beltImmunity: false,
-      roboportBots: 0,
-      roboportRadius: 0,
+      beeportBots: 0,
+      beeportRadius: 0,
       nightVision: false,
       shieldHp: 0,
       shieldRechargeKw: 0,
@@ -114,8 +114,8 @@ export const EQUIPMENT_GRID_SPECS: Readonly<Record<EquipmentItemId, EquipmentIte
       batteryCapacityMj: 0,
       walkSpeedBonus: 0,
       beltImmunity: false,
-      roboportBots: 0,
-      roboportRadius: 0,
+      beeportBots: 0,
+      beeportRadius: 0,
       nightVision: false,
       shieldHp: 0,
       shieldRechargeKw: 0,
@@ -138,8 +138,8 @@ export const EQUIPMENT_GRID_SPECS: Readonly<Record<EquipmentItemId, EquipmentIte
       batteryCapacityMj: 0,
       walkSpeedBonus: 0,
       beltImmunity: false,
-      roboportBots: 0,
-      roboportRadius: 0,
+      beeportBots: 0,
+      beeportRadius: 0,
       nightVision: false,
       shieldHp: 0,
       shieldRechargeKw: 0,
@@ -162,8 +162,8 @@ export const EQUIPMENT_GRID_SPECS: Readonly<Record<EquipmentItemId, EquipmentIte
       batteryCapacityMj: 20,
       walkSpeedBonus: 0,
       beltImmunity: false,
-      roboportBots: 0,
-      roboportRadius: 0,
+      beeportBots: 0,
+      beeportRadius: 0,
       nightVision: false,
       shieldHp: 0,
       shieldRechargeKw: 0,
@@ -186,8 +186,8 @@ export const EQUIPMENT_GRID_SPECS: Readonly<Record<EquipmentItemId, EquipmentIte
       batteryCapacityMj: 100,
       walkSpeedBonus: 0,
       beltImmunity: false,
-      roboportBots: 0,
-      roboportRadius: 0,
+      beeportBots: 0,
+      beeportRadius: 0,
       nightVision: false,
       shieldHp: 0,
       shieldRechargeKw: 0,
@@ -210,8 +210,8 @@ export const EQUIPMENT_GRID_SPECS: Readonly<Record<EquipmentItemId, EquipmentIte
       batteryCapacityMj: 250,
       walkSpeedBonus: 0,
       beltImmunity: false,
-      roboportBots: 0,
-      roboportRadius: 0,
+      beeportBots: 0,
+      beeportRadius: 0,
       nightVision: false,
       shieldHp: 0,
       shieldRechargeKw: 0,
@@ -234,8 +234,8 @@ export const EQUIPMENT_GRID_SPECS: Readonly<Record<EquipmentItemId, EquipmentIte
       batteryCapacityMj: 0,
       walkSpeedBonus: 0.3,
       beltImmunity: false,
-      roboportBots: 0,
-      roboportRadius: 0,
+      beeportBots: 0,
+      beeportRadius: 0,
       nightVision: false,
       shieldHp: 0,
       shieldRechargeKw: 0,
@@ -258,8 +258,8 @@ export const EQUIPMENT_GRID_SPECS: Readonly<Record<EquipmentItemId, EquipmentIte
       batteryCapacityMj: 0,
       walkSpeedBonus: 0,
       beltImmunity: true,
-      roboportBots: 0,
-      roboportRadius: 0,
+      beeportBots: 0,
+      beeportRadius: 0,
       nightVision: false,
       shieldHp: 0,
       shieldRechargeKw: 0,
@@ -270,9 +270,9 @@ export const EQUIPMENT_GRID_SPECS: Readonly<Record<EquipmentItemId, EquipmentIte
       dischargeRadiusMeters: 0,
       dischargeEnergyPerPulseMj: 0,
     }),
-    personal_roboport_equipment: Object.freeze({
-      id: 'personal_roboport_equipment',
-      name: 'Personal roboport',
+    personal_beeport_equipment: Object.freeze({
+      id: 'personal_beeport_equipment',
+      name: 'Personal beeport',
       shortLabel: 'Robo MK1',
       category: 'utility',
       width: 2,
@@ -282,8 +282,8 @@ export const EQUIPMENT_GRID_SPECS: Readonly<Record<EquipmentItemId, EquipmentIte
       batteryCapacityMj: 35,
       walkSpeedBonus: 0,
       beltImmunity: false,
-      roboportBots: 10,
-      roboportRadius: 15,
+      beeportBots: 10,
+      beeportRadius: 15,
       nightVision: false,
       shieldHp: 0,
       shieldRechargeKw: 0,
@@ -294,9 +294,9 @@ export const EQUIPMENT_GRID_SPECS: Readonly<Record<EquipmentItemId, EquipmentIte
       dischargeRadiusMeters: 0,
       dischargeEnergyPerPulseMj: 0,
     }),
-    personal_roboport_mk2_equipment: Object.freeze({
-      id: 'personal_roboport_mk2_equipment',
-      name: 'Personal roboport MK2',
+    personal_beeport_mk2_equipment: Object.freeze({
+      id: 'personal_beeport_mk2_equipment',
+      name: 'Personal beeport MK2',
       shortLabel: 'Robo MK2',
       category: 'utility',
       width: 2,
@@ -306,8 +306,8 @@ export const EQUIPMENT_GRID_SPECS: Readonly<Record<EquipmentItemId, EquipmentIte
       batteryCapacityMj: 35,
       walkSpeedBonus: 0,
       beltImmunity: false,
-      roboportBots: 25,
-      roboportRadius: 20,
+      beeportBots: 25,
+      beeportRadius: 20,
       nightVision: false,
       shieldHp: 0,
       shieldRechargeKw: 0,
@@ -330,8 +330,8 @@ export const EQUIPMENT_GRID_SPECS: Readonly<Record<EquipmentItemId, EquipmentIte
       batteryCapacityMj: 0,
       walkSpeedBonus: 0,
       beltImmunity: false,
-      roboportBots: 0,
-      roboportRadius: 0,
+      beeportBots: 0,
+      beeportRadius: 0,
       nightVision: true,
       shieldHp: 0,
       shieldRechargeKw: 0,
@@ -354,8 +354,8 @@ export const EQUIPMENT_GRID_SPECS: Readonly<Record<EquipmentItemId, EquipmentIte
       batteryCapacityMj: 0,
       walkSpeedBonus: 0,
       beltImmunity: false,
-      roboportBots: 0,
-      roboportRadius: 0,
+      beeportBots: 0,
+      beeportRadius: 0,
       nightVision: false,
       shieldHp: 0,
       shieldRechargeKw: 0,
@@ -378,8 +378,8 @@ export const EQUIPMENT_GRID_SPECS: Readonly<Record<EquipmentItemId, EquipmentIte
       batteryCapacityMj: 0,
       walkSpeedBonus: 0,
       beltImmunity: false,
-      roboportBots: 0,
-      roboportRadius: 0,
+      beeportBots: 0,
+      beeportRadius: 0,
       nightVision: false,
       shieldHp: 50,
       shieldRechargeKw: 240,
@@ -402,8 +402,8 @@ export const EQUIPMENT_GRID_SPECS: Readonly<Record<EquipmentItemId, EquipmentIte
       batteryCapacityMj: 0,
       walkSpeedBonus: 0,
       beltImmunity: false,
-      roboportBots: 0,
-      roboportRadius: 0,
+      beeportBots: 0,
+      beeportRadius: 0,
       nightVision: false,
       shieldHp: 150,
       shieldRechargeKw: 360,
@@ -426,8 +426,8 @@ export const EQUIPMENT_GRID_SPECS: Readonly<Record<EquipmentItemId, EquipmentIte
       batteryCapacityMj: 0.22,
       walkSpeedBonus: 0,
       beltImmunity: false,
-      roboportBots: 0,
-      roboportRadius: 0,
+      beeportBots: 0,
+      beeportRadius: 0,
       nightVision: false,
       shieldHp: 0,
       shieldRechargeKw: 0,
@@ -450,8 +450,8 @@ export const EQUIPMENT_GRID_SPECS: Readonly<Record<EquipmentItemId, EquipmentIte
       batteryCapacityMj: 4.04,
       walkSpeedBonus: 0,
       beltImmunity: false,
-      roboportBots: 0,
-      roboportRadius: 0,
+      beeportBots: 0,
+      beeportRadius: 0,
       nightVision: false,
       shieldHp: 0,
       shieldRechargeKw: 0,
@@ -496,8 +496,8 @@ export interface PersonalEquipmentGridEffects {
   walkSpeedMultiplier: number;
   beltImmunityActive: boolean;
   jetpackHoverActive?: boolean;
-  personalRoboportBots: number;
-  personalRoboportRadius: number;
+  personalBeeportBots: number;
+  personalBeeportRadius: number;
   nightVisionActive?: boolean;
   maxShieldHp?: number;
   shieldHp?: number;
@@ -520,8 +520,8 @@ export function createEmptyPersonalEquipmentEffects(): PersonalEquipmentGridEffe
     walkSpeedMultiplier: 1.0,
     beltImmunityActive: false,
     jetpackHoverActive: false,
-    personalRoboportBots: 0,
-    personalRoboportRadius: 0,
+    personalBeeportBots: 0,
+    personalBeeportRadius: 0,
     nightVisionActive: false,
     maxShieldHp: 0,
     shieldHp: 0,
@@ -627,8 +627,8 @@ export function stepPersonalEquipmentGrid(
   out.walkSpeedMultiplier = 1.0;
   out.beltImmunityActive = false;
   out.jetpackHoverActive = state.armorId === 'mech_armor';
-  out.personalRoboportBots = 0;
-  out.personalRoboportRadius = 0;
+  out.personalBeeportBots = 0;
+  out.personalBeeportRadius = 0;
   out.nightVisionActive = false;
   out.maxShieldHp = 0;
   out.shieldHp = 0;
@@ -669,16 +669,16 @@ export function stepPersonalEquipmentGrid(
         ? spec.powerGenKw * Math.max(0, Math.min(1, solarOutput01)) * qMult
         : spec.powerGenKw * qMult;
     out.powerGenKw += gen;
-    if (spec.roboportBots === 0) {
+    if (spec.beeportBots === 0) {
       out.powerDrawKw += spec.powerDrawKw;
     }
     out.batteryCapacityMj += spec.batteryCapacityMj * qMult;
     rawWalkBonus += spec.walkSpeedBonus * qMult;
     if (spec.beltImmunity) wantsBeltImmunity = true;
     if (spec.nightVision) wantsNightVision = true;
-    if (spec.roboportBots > 0) {
-      out.personalRoboportBots += Math.round(spec.roboportBots * qMult);
-      const r = Math.round(spec.roboportRadius * Math.sqrt(qMult));
+    if (spec.beeportBots > 0) {
+      out.personalBeeportBots += Math.round(spec.beeportBots * qMult);
+      const r = Math.round(spec.beeportRadius * Math.sqrt(qMult));
       if (r > maxRoboRadius) maxRoboRadius = r;
     }
     if (spec.shieldHp > 0) {
@@ -744,7 +744,7 @@ export function stepPersonalEquipmentGrid(
     out.walkSpeedMultiplier = 1.0 + rawWalkBonus;
     out.beltImmunityActive = wantsBeltImmunity;
     out.nightVisionActive = wantsNightVision;
-    out.personalRoboportRadius = maxRoboRadius;
+    out.personalBeeportRadius = maxRoboRadius;
   } else if (state.armorId === 'mech_armor') {
     // Built-in Mech armor flight thruster stays active even with an empty equipment grid
     out.beltImmunityActive = true;

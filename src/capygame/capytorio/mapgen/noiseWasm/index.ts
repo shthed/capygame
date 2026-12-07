@@ -8,5 +8,5 @@ export {
   type FactorioPreviewRenderer,
   type FactorioSampledChunk,
 } from './preview.js';
-export { NAUVIS_NOISE_DATA } from './nauvisNoiseData.js';
+export { NAUVIS_NOISE_DATA, NAUVIS_NOISE_DATA as CAPYS_WORLD_NOISE_DATA } from './capysWorldNoiseData.js';
 export { SPACE_AGE_NOISE_DATA } from './spaceAgeNoiseData.js';

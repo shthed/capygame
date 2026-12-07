@@ -63,11 +63,11 @@ import {
   type CapytorioTileInspection,
   type CapytorioUiSnapshot,
 } from '../sim/CapytorioFactoryEngine';
-import type { FactorioBlueprintImportResult } from '../core/FactorioBlueprintCodec';
+import type { FactorioBlueprintImportResult } from '../core/CapytorioBlueprintCodec';
 import type {
   ApplyCapytorioMapGenOptions,
   CapytorioMapGenConfig,
-} from '../core/FactorioMapExchangeCodec';
+} from '../core/CapytorioMapExchangeCodec';
 import {
   canRequestProgrammaticFocus,
   readDocumentFocusState,
@@ -133,11 +133,11 @@ import type {
 import {
   CapytorioTooltip,
   DIR_LABELS,
-  FACTORIO_BTN_ACTIVE,
-  FACTORIO_BTN_IDLE,
-  FACTORIO_HEADER_BAR,
-  FACTORIO_PANEL_FRAME,
-  FACTORIO_WELL,
+  CAPYTORIO_BTN_ACTIVE,
+  CAPYTORIO_BTN_IDLE,
+  CAPYTORIO_HEADER_BAR,
+  CAPYTORIO_PANEL_FRAME,
+  CAPYTORIO_WELL,
   hexToCss,
   type CapytorioHoverTooltipState,
   type CapytorioSlotTooltipData,
@@ -349,7 +349,7 @@ export interface CapytorioHudProps {
   onSetVehicleSelectedWeapon?: (vehicleId: number, weaponIndex: number) => void;
   onFireVehicleManual?: () => void;
   onSetVehicleFireHeld?: (held: boolean) => void;
-  onClearSpidertronWaypoints?: (vehicleId: number) => void;
+  onClearCapytronWaypoints?: (vehicleId: number) => void;
   onAddVehicleEquipment?: (
     vehicleId: number,
     itemId: CapytorioItemId,
@@ -387,7 +387,7 @@ export interface CapytorioHudProps {
     planetId:
       | CapytorioPlanetId
       | 'solar_system_edge'
-      | 'shattered_planet'
+      | 'booped_planet'
       | null
   ) => void;
   showToast: (msg: string) => void;
@@ -627,7 +627,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onRepairMachine,
   onApplyMapGen,
   onDownloadSaveBackup,
-  activePlanetId = 'nauvis',
+  activePlanetId = 'capys_world',
   onFlyToPlanet,
   onToggleRailElevatedLayer,
   onConfirmRailGhost,
@@ -654,7 +654,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onSetVehicleSelectedWeapon,
   onFireVehicleManual,
   onSetVehicleFireHeld,
-  onClearSpidertronWaypoints,
+  onClearCapytronWaypoints,
   onAddVehicleEquipment,
   onRemoveVehicleEquipment,
   onBoopShooNearestDog,
@@ -678,7 +678,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onSetSpacePlatformDestination,
   showToast,
 }) => {
-  const activeSearchSurfaceId = snap.remoteView?.viewedSurfaceId ?? snap.surfaceId ?? 'nauvis';
+  const activeSearchSurfaceId = snap.remoteView?.viewedSurfaceId ?? snap.surfaceId ?? 'capys_world';
   const [mapPinsBySurface, setMapPinsBySurface] = useState<Record<string, CapytorioMapSearchPin[]>>({});
   const activeSurfacePins = mapPinsBySurface[activeSearchSurfaceId] ?? [];
   const activeSurfacePinCount = activeSurfacePins.length;
@@ -1066,7 +1066,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
           isTopBarVisible ? 'top-[calc(48px+var(--sat))]' : 'top-[calc(0.5rem+var(--sat))]'
         }`}
       >
-        <div className={`${FACTORIO_PANEL_FRAME} p-0.5 flex items-center gap-1 text-[#e6e8ec]`}>
+        <div className={`${CAPYTORIO_PANEL_FRAME} p-0.5 flex items-center gap-1 text-[#e6e8ec]`}>
           <button
             type="button"
             data-testid="capytorio-undo-btn"
@@ -1080,7 +1080,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             aria-label="Undo last building action"
             className={`h-6 w-7 rounded-[2px] flex items-center justify-center shrink-0 ${
               snap.history.canUndo
-                ? `${FACTORIO_BTN_IDLE} cursor-pointer`
+                ? `${CAPYTORIO_BTN_IDLE} cursor-pointer`
                 : 'bg-[#202228] border border-[#323640] text-[#5c6270] cursor-not-allowed'
             }`}
           >
@@ -1098,7 +1098,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                   : 'Redo building action [Ctrl+Y]'
               }
               aria-label="Redo building action"
-              className={`h-6 w-7 rounded-[2px] flex items-center justify-center shrink-0 ${FACTORIO_BTN_IDLE} cursor-pointer`}
+              className={`h-6 w-7 rounded-[2px] flex items-center justify-center shrink-0 ${CAPYTORIO_BTN_IDLE} cursor-pointer`}
             >
               <Redo2 className="w-3.5 h-3.5 shrink-0" />
             </button>
@@ -1111,7 +1111,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               onClick={() => onFlyToPlanet(activePlanetId, false)}
               title={`Launch into orbit around ${getCapytorioPlanetOrbitSpec(activePlanetId).name} and fly to other Space Age planets`}
               aria-label={`Enter orbit around ${getCapytorioPlanetOrbitSpec(activePlanetId).name}`}
-              className={`h-6 px-2 rounded-[2px] flex items-center gap-1.5 shrink-0 text-[10px] font-mono font-semibold cursor-pointer ${FACTORIO_BTN_IDLE}`}
+              className={`h-6 px-2 rounded-[2px] flex items-center gap-1.5 shrink-0 text-[10px] font-mono font-semibold cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
             >
               <span
                 aria-hidden="true"
@@ -1133,7 +1133,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               title="Toggle Instant Remote View [M] across CapySol planets & Space Platforms"
               aria-label="Toggle Remote View"
               className={`h-6 px-1.5 rounded-[2px] flex items-center gap-1 shrink-0 text-[10px] font-mono font-semibold cursor-pointer ${
-                snap.remoteView?.active ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                snap.remoteView?.active ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
               }`}
             >
               <span className="truncate max-w-[56px]">
@@ -1154,7 +1154,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               title="Map Resource & Factory Search — find ore patches, oil, buildings, and active recipes [Ctrl+F]"
               aria-label="Map Search"
               className={`h-6 px-1.5 rounded-[2px] flex items-center gap-1 shrink-0 text-[10px] font-mono font-semibold cursor-pointer ${
-                mapSearchOpen ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                mapSearchOpen ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
               }`}
             >
               <Search className="w-3 h-3 shrink-0 text-[#38bdf8]" aria-hidden="true" />
@@ -1201,7 +1201,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
           </Suspense>
         )}
 
-      {/* CELEBRATORY NON-BLOCKING SPACE AGE VICTORY BANNER (Solar System Edge -> Shattered Planet) */}
+      {/* CELEBRATORY NON-BLOCKING SPACE AGE VICTORY BANNER (Solar System Edge -> Booped Planet) */}
       {!victoryBannerDismissed &&
         snap.spacePlatforms &&
         (() => {
@@ -1217,7 +1217,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                 onContinueShatteredPlanet={
                   onSetSpacePlatformDestination
                     ? () => {
-                        onSetSpacePlatformDestination(edgePlatform.surfaceId, 'shattered_planet');
+                        onSetSpacePlatformDestination(edgePlatform.surfaceId, 'booped_planet');
                         setVictoryBannerDismissed(true);
                       }
                     : undefined
@@ -1351,9 +1351,9 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               role="dialog"
               aria-label="Factorio Entity Inspector"
               onClick={(e) => e.stopPropagation()}
-              className={`${FACTORIO_PANEL_FRAME} w-full max-w-[680px] max-h-full flex flex-col overflow-hidden text-[#e6e8ec]`}
+              className={`${CAPYTORIO_PANEL_FRAME} w-full max-w-[680px] max-h-full flex flex-col overflow-hidden text-[#e6e8ec]`}
             >
-              <div className={FACTORIO_HEADER_BAR}>
+              <div className={CAPYTORIO_HEADER_BAR}>
                 <div className="flex items-center gap-2 min-w-0">
                   {inspected ? (
                     <CapytorioMachineIcon
@@ -1411,7 +1411,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       }}
                       title="Open in Capypedia"
                       aria-label="Open inspected entity in Capypedia"
-                      className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                      className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                     >
                       <BookOpen className="w-3.5 h-3.5 text-[#f4b054]" />
                     </button>
@@ -1420,7 +1420,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     type="button"
                     onClick={() => setDrawerTab('none')}
                     aria-label="Close Entity Inspector"
-                    className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                    className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1429,7 +1429,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
 
               <div className="p-2.5 space-y-2.5 overflow-y-auto">
                 {inspected ? (
-                  <div className={`${FACTORIO_WELL} p-2.5 space-y-2.5`}>
+                  <div className={`${CAPYTORIO_WELL} p-2.5 space-y-2.5`}>
                     {/* Progress / Burn / Belt Gauge */}
                     {inspectedTile?.machine &&
                     (inspected.type === 'belt' ||
@@ -1893,7 +1893,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                         }
                                         className={`px-2 py-0.5 rounded-[2px] font-mono text-[9.5px] ${
                                           canInstallMod
-                                            ? `cursor-pointer ${FACTORIO_BTN_IDLE}`
+                                            ? `cursor-pointer ${CAPYTORIO_BTN_IDLE}`
                                             : 'opacity-40 cursor-not-allowed bg-[#16181d] border border-[#2b2e35] text-[#6d7380]'
                                         }`}
                                       >
@@ -1926,8 +1926,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                 }
                                 className={`px-2 py-0.5 rounded-[2px] font-mono cursor-pointer ${
                                   (inspectedTile.machine?.splitterInputPriority ?? 'none') === prio
-                                    ? FACTORIO_BTN_ACTIVE
-                                    : FACTORIO_BTN_IDLE
+                                    ? CAPYTORIO_BTN_ACTIVE
+                                    : CAPYTORIO_BTN_IDLE
                                 }`}
                               >
                                 {prio === 'left' ? 'Left' : prio === 'right' ? 'Right' : 'Balanced'}
@@ -1949,8 +1949,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                 }
                                 className={`px-2 py-0.5 rounded-[2px] font-mono cursor-pointer ${
                                   (inspectedTile.machine?.splitterOutputPriority ?? 'none') === prio
-                                    ? FACTORIO_BTN_ACTIVE
-                                    : FACTORIO_BTN_IDLE
+                                    ? CAPYTORIO_BTN_ACTIVE
+                                    : CAPYTORIO_BTN_IDLE
                                 }`}
                               >
                                 {prio === 'left' ? 'Left' : prio === 'right' ? 'Right' : 'Balanced'}
@@ -1998,8 +1998,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                 }
                                 className={`px-2 py-0.5 rounded-[2px] font-mono cursor-pointer ${
                                   (inspectedTile.machine?.inserterFilterMode ?? 'whitelist') === mode
-                                    ? FACTORIO_BTN_ACTIVE
-                                    : FACTORIO_BTN_IDLE
+                                    ? CAPYTORIO_BTN_ACTIVE
+                                    : CAPYTORIO_BTN_IDLE
                                 }`}
                               >
                                 {mode === 'whitelist' ? 'Whitelist' : 'Blacklist'}
@@ -2061,7 +2061,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                   stackLimit: Math.max(1, cur - 1),
                                 });
                               }}
-                              className={`w-6 h-6 rounded-[2px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                              className={`w-6 h-6 rounded-[2px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                             >
                               -
                             </button>
@@ -2081,7 +2081,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                   stackLimit: next >= maxS ? null : next,
                                 });
                               }}
-                              className={`w-6 h-6 rounded-[2px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                              className={`w-6 h-6 rounded-[2px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                             >
                               +
                             </button>
@@ -2168,7 +2168,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                       onSetChestSlotLimit(inspected.gx, inspected.gz, null);
                                       setChestLimitMode(false);
                                     }}
-                                    className={`px-1.5 py-0.5 rounded-[2px] text-[9px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                                    className={`px-1.5 py-0.5 rounded-[2px] text-[9px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                                   >
                                     Unlock All
                                   </button>
@@ -2400,14 +2400,14 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                             type="button"
                                             data-testid="capytorio-chest-pin-selected"
                                             onClick={() => onSelectTool(activeSelectedChestId, true)}
-                                            className={`px-2 py-0.5 rounded-[2px] text-[9px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                                            className={`px-2 py-0.5 rounded-[2px] text-[9px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                                           >
                                             Pin Quick Slot
                                           </button>
                                           <button
                                             type="button"
                                             onClick={() => onOpenPedia(activeSelectedChestId)}
-                                            className={`px-1.5 py-0.5 rounded-[2px] text-[9px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                                            className={`px-1.5 py-0.5 rounded-[2px] text-[9px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                                             title={`Open ${activeSelectedChestMeta.name} in Capypedia`}
                                           >
                                             ?
@@ -2574,8 +2574,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                                   }}
                                                   className={`px-2 py-0.5 rounded-[2px] text-[9px] font-mono cursor-pointer ${
                                                     !needle && !chestPocketShowAll
-                                                      ? FACTORIO_BTN_ACTIVE
-                                                      : FACTORIO_BTN_IDLE
+                                                      ? CAPYTORIO_BTN_ACTIVE
+                                                      : CAPYTORIO_BTN_IDLE
                                                   }`}
                                                 >
                                                   Owned ({ownedCount})
@@ -2586,8 +2586,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                                   onClick={() => setChestPocketShowAll(true)}
                                                   className={`px-2 py-0.5 rounded-[2px] text-[9px] font-mono cursor-pointer ${
                                                     chestPocketShowAll || Boolean(needle)
-                                                      ? FACTORIO_BTN_ACTIVE
-                                                      : FACTORIO_BTN_IDLE
+                                                      ? CAPYTORIO_BTN_ACTIVE
+                                                      : CAPYTORIO_BTN_IDLE
                                                   }`}
                                                 >
                                                   All Free
@@ -2721,7 +2721,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                                     onClick={() =>
                                                       onSelectTool(activeSelectedPocketId, true)
                                                     }
-                                                    className={`px-2 py-0.5 rounded-[2px] text-[9px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                                                    className={`px-2 py-0.5 rounded-[2px] text-[9px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                                                   >
                                                     Pin Quick Slot
                                                   </button>
@@ -2730,7 +2730,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                                     onClick={() =>
                                                       onOpenPedia(activeSelectedPocketId)
                                                     }
-                                                    className={`px-1.5 py-0.5 rounded-[2px] text-[9px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                                                    className={`px-1.5 py-0.5 rounded-[2px] text-[9px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                                                     title={`Open ${activeSelectedPocketMeta.name} in Capypedia`}
                                                   >
                                                     ?
@@ -2842,7 +2842,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                             }
                             className={`px-2 py-0.5 rounded-[2px] flex items-center gap-1 ${
                               (snap.pocketItems.repair_pack ?? 0) > 0 || snap.freeBuildMode
-                                ? `cursor-pointer ${FACTORIO_BTN_ACTIVE}`
+                                ? `cursor-pointer ${CAPYTORIO_BTN_ACTIVE}`
                                 : 'opacity-45 cursor-not-allowed bg-[#16181d] border border-[#2b2e35] text-[#6d7380]'
                             }`}
                           >
@@ -2865,7 +2865,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     {typeof inspectedTile?.machine?.temperatureC === 'number' && (
                       <div
                         data-testid="capytorio-modal-heat"
-                        className={`rounded-[2px] p-2 space-y-1 ${FACTORIO_WELL}`}
+                        className={`rounded-[2px] p-2 space-y-1 ${CAPYTORIO_WELL}`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-1 text-[9.5px] font-bold uppercase tracking-wider text-[#fb923c]">
                           <span>
@@ -2906,7 +2906,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       snap.maxUnlockedQuality !== 'normal' && (
                         <div
                           data-testid="capytorio-modal-quality-picker"
-                          className={`rounded-[2px] p-2 space-y-1.5 ${FACTORIO_WELL}`}
+                          className={`rounded-[2px] p-2 space-y-1.5 ${CAPYTORIO_WELL}`}
                         >
                           <div className="flex items-center justify-between text-[9.5px] font-bold uppercase tracking-wider text-[#9aa0ac]">
                             <span>Recipe Quality</span>
@@ -2967,7 +2967,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           Object.keys(inspectedTile.machine.circuitSignals).length > 0)) && (
                         <div
                           data-testid="capytorio-modal-circuit"
-                          className={`rounded-[2px] p-2 space-y-1.5 ${FACTORIO_WELL}`}
+                          className={`rounded-[2px] p-2 space-y-1.5 ${CAPYTORIO_WELL}`}
                         >
                           <div className="flex items-center justify-between gap-1.5 text-[9.5px] font-bold uppercase tracking-wider text-[#4ade80]">
                             <span>Circuit Network</span>
@@ -3136,7 +3136,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       inspectedTile.machine.fluidBoxes.length > 0 && (
                         <div
                           data-testid="capytorio-modal-fluid-boxes"
-                          className={`rounded-[2px] p-2 space-y-1.5 ${FACTORIO_WELL}`}
+                          className={`rounded-[2px] p-2 space-y-1.5 ${CAPYTORIO_WELL}`}
                         >
                           <div className="flex items-center justify-between text-[9.5px] font-bold uppercase tracking-wider text-[#9aa0ac]">
                             <span>Fluid System</span>
@@ -3226,7 +3226,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                         onClick={() =>
                                           onFlushFluidAt(inspected.gx, inspected.gz, fb.boxIndex)
                                         }
-                                        className={`px-2 py-0.5 rounded-[2px] text-[9px] font-mono cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                                        className={`px-2 py-0.5 rounded-[2px] text-[9px] font-mono cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                                       >
                                         Flush Fluid
                                       </button>
@@ -3249,7 +3249,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           type="button"
                           data-testid="capytorio-inspect-fuel-btn"
                           onClick={() => onFuelGenerator(inspected.gx, inspected.gz)}
-                          className={`px-2.5 py-1 rounded-[2px] cursor-pointer flex items-center gap-1 ${FACTORIO_BTN_ACTIVE}`}
+                          className={`px-2.5 py-1 rounded-[2px] cursor-pointer flex items-center gap-1 ${CAPYTORIO_BTN_ACTIVE}`}
                         >
                           <Flame className="w-3 h-3 shrink-0" />
                           <span>
@@ -3268,7 +3268,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           type="button"
                           data-testid="capytorio-inspect-load-btn"
                           onClick={() => onInsertInputs(inspected.gx, inspected.gz)}
-                          className={`px-2.5 py-1 rounded-[2px] font-semibold cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                          className={`px-2.5 py-1 rounded-[2px] font-semibold cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                         >
                           Load Inputs [F]
                         </button>
@@ -3299,7 +3299,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                             type="button"
                             onClick={() => onCopyEntitySettings(inspected.gx, inspected.gz)}
                             title="Copy entity settings [Shift + Right-Click]"
-                            className={`px-2.5 py-1 rounded-[2px] font-mono cursor-pointer flex items-center gap-1 ${FACTORIO_BTN_IDLE}`}
+                            className={`px-2.5 py-1 rounded-[2px] font-mono cursor-pointer flex items-center gap-1 ${CAPYTORIO_BTN_IDLE}`}
                           >
                             <Copy className="w-3 h-3 shrink-0" />
                             <span>Copy Settings</span>
@@ -3309,7 +3309,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                               type="button"
                               onClick={() => onPasteEntitySettings(inspected.gx, inspected.gz)}
                               title="Paste entity settings [Shift + Left-Click]"
-                              className={`px-2.5 py-1 rounded-[2px] font-mono cursor-pointer flex items-center gap-1 ${FACTORIO_BTN_ACTIVE}`}
+                              className={`px-2.5 py-1 rounded-[2px] font-mono cursor-pointer flex items-center gap-1 ${CAPYTORIO_BTN_ACTIVE}`}
                             >
                               <ClipboardPaste className="w-3 h-3 shrink-0" />
                               <span>Paste Settings</span>
@@ -3326,7 +3326,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           onMoveMachineAt(inspected.gx, inspected.gz);
                         }}
                         title="Move building as ghost"
-                        className={`px-2.5 py-1 rounded-[2px] font-mono cursor-pointer flex items-center gap-1 ${FACTORIO_BTN_IDLE}`}
+                        className={`px-2.5 py-1 rounded-[2px] font-mono cursor-pointer flex items-center gap-1 ${CAPYTORIO_BTN_IDLE}`}
                       >
                         <Move className="w-3 h-3 shrink-0" />
                         <span>Move</span>
@@ -3336,7 +3336,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                         type="button"
                         data-testid="capytorio-inspect-rotate-btn"
                         onClick={() => onRotateMachineAt(inspected.gx, inspected.gz)}
-                        className={`px-2.5 py-1 rounded-[2px] font-mono cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                        className={`px-2.5 py-1 rounded-[2px] font-mono cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                       >
                         Rotate
                       </button>
@@ -3348,7 +3348,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           onClick={() => onFlipMachineAt(inspected.gx, inspected.gz)}
                           title="Flip output side [H]"
                           className={`px-2.5 py-1 rounded-[2px] font-mono cursor-pointer flex items-center gap-1 ${
-                            inspected.flipped ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                            inspected.flipped ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
                           }`}
                         >
                           <FlipHorizontal2 className="w-3 h-3 shrink-0" />
@@ -3401,10 +3401,10 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     </div>
                   </div>
                 ) : inspectedTile ? (
-                  <div className={`${FACTORIO_WELL} p-2.5 space-y-2 text-[11px]`}>
+                  <div className={`${CAPYTORIO_WELL} p-2.5 space-y-2 text-[11px]`}>
                     <div className="text-[#c4c9d4]">{inspectedTile.subtitle}</div>
 
-                    {/* Drivable Vehicle Inspector (Car, Tank, Spidertron) */}
+                    {/* Drivable Vehicle Inspector (Car, Tank, Capytron) */}
                     {inspectedTile.vehicle && (
                       <div className="space-y-2 border-t border-[#2b2e35] pt-2 font-mono text-[10px]">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3420,7 +3420,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                 onEmbarkVehicle?.(inspectedTile.vehicle!.id);
                                 setDrawerTab('none');
                               }}
-                              className={`h-7 px-2.5 rounded-[2px] text-[10px] cursor-pointer ${FACTORIO_BTN_ACTIVE}`}
+                              className={`h-7 px-2.5 rounded-[2px] text-[10px] cursor-pointer ${CAPYTORIO_BTN_ACTIVE}`}
                             >
                               Drive [Enter]
                             </button>
@@ -3436,7 +3436,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                               className={`h-7 px-2 rounded-[2px] text-[10px] cursor-pointer ${
                                 inspectedTile.vehicle.autoFireEnabled
                                   ? 'bg-[#1e3121] border border-[#45b649] text-[#86ef92] font-semibold'
-                                  : FACTORIO_BTN_IDLE
+                                  : CAPYTORIO_BTN_IDLE
                               }`}
                             >
                               Auto-Fire: {inspectedTile.vehicle.autoFireEnabled ? 'ON' : 'OFF'}
@@ -3448,7 +3448,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           <div className="p-1.5 rounded-[2px] bg-[#111318] border border-[#2c303a]">
                             <div className="text-[#8e95a2]">Fuel</div>
                             <div className="text-[#f4b054] font-semibold">
-                              {inspectedTile.vehicle.kind === 'spidertron'
+                              {inspectedTile.vehicle.kind === 'capytron'
                                 ? 'Fusion'
                                 : Object.values(inspectedTile.vehicle.fuelInventory).reduce<number>(
                                     (s, q) => s + (q ?? 0),
@@ -3483,8 +3483,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           let batteryCapacityMj = 0;
                           let maxShieldHp = 0;
                           let walkBonus = 0;
-                          let roboportBots = 0;
-                          let roboportRadius = 0;
+                          let beeportBots = 0;
+                          let beeportRadius = 0;
                           let nightVision = false;
                           let toolbeltBonusSlots = 0;
                           let personalLaserCount = 0;
@@ -3502,10 +3502,10 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                               batteryCapacityMj += spec.batteryCapacityMj;
                               maxShieldHp += spec.shieldHp;
                               walkBonus += spec.walkSpeedBonus;
-                              if (spec.roboportBots > 0) {
-                                roboportBots += spec.roboportBots;
-                                if (spec.roboportRadius > roboportRadius) {
-                                  roboportRadius = spec.roboportRadius;
+                              if (spec.beeportBots > 0) {
+                                beeportBots += spec.beeportBots;
+                                if (spec.beeportRadius > beeportRadius) {
+                                  beeportRadius = spec.beeportRadius;
                                 }
                               }
                               if (spec.nightVision) nightVision = true;
@@ -3527,7 +3527,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           const hasPower = powerGenKw > 0 || v.batteryEnergyMj > 0.001;
                           return (
                             <CapytorioEquipmentGridPanel
-                              title={`${v.kind === 'spidertron' ? 'Spidertron' : 'Tank'} Equipment Grid`}
+                              title={`${v.kind === 'capytron' ? 'Capytron' : 'Tank'} Equipment Grid`}
                               mode="vehicle"
                               gridWidth={v.equipmentGridWidth}
                               gridHeight={v.equipmentGridHeight}
@@ -3543,8 +3543,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                 beltImmunityActive: hasPower && beltImmunity,
                                 jetpackHoverActive: false,
                                 nightVisionActive: hasPower && nightVision,
-                                roboportBots: hasPower ? roboportBots : 0,
-                                roboportRadius: hasPower ? roboportRadius : 0,
+                                beeportBots: hasPower ? beeportBots : 0,
+                                beeportRadius: hasPower ? beeportRadius : 0,
                                 toolbeltBonusSlots,
                                 personalLaserCount: hasPower ? personalLaserCount : 0,
                                 dischargeDefenseCount: hasPower ? dischargeDefenseCount : 0,
@@ -3565,18 +3565,18 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           );
                         })()}
 
-                        {inspectedTile.vehicle.kind === 'spidertron' && (
+                        {inspectedTile.vehicle.kind === 'capytron' && (
                           <div className="p-2 rounded-[2px] bg-[#111318] border border-[#2c303a] flex items-center justify-between gap-2">
                             <span className="text-[#7dd3fc]">
-                              Spidertron Remote Waypoints: {inspectedTile.vehicle.waypoints.length}
+                              Capytron Remote Waypoints: {inspectedTile.vehicle.waypoints.length}
                             </span>
                             {inspectedTile.vehicle.waypoints.length > 0 && (
                               <button
                                 type="button"
                                 onClick={() =>
-                                  onClearSpidertronWaypoints?.(inspectedTile.vehicle!.id)
+                                  onClearCapytronWaypoints?.(inspectedTile.vehicle!.id)
                                 }
-                                className={`h-6 px-2 rounded-[2px] text-[9.5px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                                className={`h-6 px-2 rounded-[2px] text-[9.5px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                               >
                                 Clear Waypoints
                               </button>
@@ -3605,7 +3605,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                 onRenameTrainStop?.(inspectedTile.trainStop!.id, trimmed);
                               }
                             }}
-                            className={`h-7 px-2.5 rounded-[2px] cursor-pointer ${FACTORIO_BTN_ACTIVE}`}
+                            className={`h-7 px-2.5 rounded-[2px] cursor-pointer ${CAPYTORIO_BTN_ACTIVE}`}
                           >
                             Rename
                           </button>
@@ -3629,7 +3629,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                   Math.max(0, inspectedTile.trainStop!.trainLimit - 1)
                                 )
                               }
-                              className={`h-6 px-2 rounded-[2px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                              className={`h-6 px-2 rounded-[2px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                             >
                               -
                             </button>
@@ -3641,14 +3641,14 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                   inspectedTile.trainStop!.trainLimit + 1
                                 )
                               }
-                              className={`h-6 px-2 rounded-[2px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                              className={`h-6 px-2 rounded-[2px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                             >
                               +
                             </button>
                             <button
                               type="button"
                               onClick={() => onSetTrainStopLimit?.(inspectedTile.trainStop!.id, 0)}
-                              className={`h-6 px-2 rounded-[2px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                              className={`h-6 px-2 rounded-[2px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                             >
                               ∞
                             </button>
@@ -3876,7 +3876,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                 ? onTakeKennelItems(inspectedTile.gx, inspectedTile.gz)
                                 : onTakeOutputs(inspectedTile.gx, inspectedTile.gz)
                             }
-                            className={`px-2.5 py-1 rounded-[2px] text-[10px] cursor-pointer ${FACTORIO_BTN_ACTIVE}`}
+                            className={`px-2.5 py-1 rounded-[2px] text-[10px] cursor-pointer ${CAPYTORIO_BTN_ACTIVE}`}
                           >
                             Take All ({inspectedTile.kennelChest.storedTotal})
                           </button>
@@ -3891,7 +3891,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                             onClick={() =>
                               onDepositKennelItems(inspectedTile.gx, inspectedTile.gz)
                             }
-                            className={`px-2.5 py-1 rounded-[2px] text-[10px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                            className={`px-2.5 py-1 rounded-[2px] text-[10px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                           >
                             Store Pocket Items
                           </button>
@@ -3905,7 +3905,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                               ? onTakeLandingPadItems()
                               : onTakeOutputs(inspectedTile.gx, inspectedTile.gz)
                           }
-                          className={`px-2.5 py-1 rounded-[2px] text-[10px] cursor-pointer ${FACTORIO_BTN_ACTIVE}`}
+                          className={`px-2.5 py-1 rounded-[2px] text-[10px] cursor-pointer ${CAPYTORIO_BTN_ACTIVE}`}
                         >
                           Take All ({inspectedTile.landingPad.storedTotal})
                         </button>
@@ -3915,7 +3915,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           type="button"
                           data-testid="capytorio-landing-pad-deposit-btn"
                           onClick={() => onDepositLandingPadItems()}
-                          className={`px-2.5 py-1 rounded-[2px] text-[10px] cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                          className={`px-2.5 py-1 rounded-[2px] text-[10px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                         >
                           Store Pocket Items
                         </button>
@@ -3924,7 +3924,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                         <button
                           type="button"
                           onClick={() => onMineTileAt(inspectedTile.gx, inspectedTile.gz)}
-                          className={`px-2.5 py-1 rounded-[2px] text-[10px] cursor-pointer ${FACTORIO_BTN_ACTIVE}`}
+                          className={`px-2.5 py-1 rounded-[2px] text-[10px] cursor-pointer ${CAPYTORIO_BTN_ACTIVE}`}
                         >
                           {inspectedTile.tree ? 'Chop Tree (+3 Wood)' : 'Hand Mine (+2 Ore)'}
                         </button>
@@ -3933,7 +3933,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                         <button
                           type="button"
                           onClick={onCollectAllOutputs}
-                          className={`px-2.5 py-1 rounded-[2px] text-[10px] cursor-pointer ${FACTORIO_BTN_ACTIVE}`}
+                          className={`px-2.5 py-1 rounded-[2px] text-[10px] cursor-pointer ${CAPYTORIO_BTN_ACTIVE}`}
                         >
                           Collect Floor Items
                         </button>
@@ -3947,7 +3947,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                 )}
 
                 {inspected?.type === 'assembler' && (
-                  <div className={`flex flex-col justify-between gap-2 ${FACTORIO_WELL} p-2.5`}>
+                  <div className={`flex flex-col justify-between gap-2 ${CAPYTORIO_WELL} p-2.5`}>
                     <div className="space-y-2">
                       {/* Header bar matching Crafting workbench */}
                       <div className="flex items-center justify-between gap-2 border-b border-[#2b2e35] pb-1">
@@ -4004,7 +4004,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                 setAssemblerRecipeGroup(tab.id);
                               }}
                               className={`px-2 py-1 rounded-[2px] text-[10px] font-semibold cursor-pointer ${
-                                active ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                                active ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
                               }`}
                             >
                               {tab.label}
@@ -4349,8 +4349,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             onFireVehicleManual={() => onFireVehicleManual?.()}
             onSetVehicleFireHeld={(held) => onSetVehicleFireHeld?.(held)}
             onDisembarkVehicle={() => onDisembarkVehicle?.()}
-            onClearSpidertronWaypoints={(vehicleId) =>
-              onClearSpidertronWaypoints?.(vehicleId)
+            onClearCapytronWaypoints={(vehicleId) =>
+              onClearCapytronWaypoints?.(vehicleId)
             }
             onBoopShooDog={(dogId) => onBoopShooNearestDog?.(dogId)}
             onSelectHeroWeaponSlot={(idx) => onSelectHeroWeaponSlot?.(idx)}
@@ -4393,7 +4393,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
           aria-label="Hand-Crafting Queue"
           className="fixed bottom-[calc(86px+var(--sab))] left-[calc(0.5rem+var(--sal))] z-30 pointer-events-auto max-w-[calc(100vw-64px)]"
         >
-          <div className={`${FACTORIO_PANEL_FRAME} p-1 flex items-center gap-1 overflow-x-auto no-scrollbar`}>
+          <div className={`${CAPYTORIO_PANEL_FRAME} p-1 flex items-center gap-1 overflow-x-auto no-scrollbar`}>
             {snap.craftingQueue.slice(0, 8).map((q, idx) => {
               const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[q.resultId];
               const meta = getCapytorioItemMeta(q.resultId);
@@ -4491,7 +4491,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
           className="fixed bottom-[calc(86px+var(--sab))] left-[calc(0.5rem+var(--sal))] sm:left-1/2 sm:-translate-x-1/2 z-30 pointer-events-auto max-w-[calc(100vw-58px)] text-[#e6e8ec]"
         >
           <div
-            className={`${FACTORIO_PANEL_FRAME} ${
+            className={`${CAPYTORIO_PANEL_FRAME} ${
               clipboardIconOnly ? 'px-1 py-1 gap-0.5' : 'px-1.5 py-1 gap-1'
             } flex items-center`}
           >
@@ -4541,7 +4541,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
                         clipboardMoveMode
                           ? 'bg-[#2a3b4d] border border-[#38bdf8] text-[#bae6fd]'
-                          : FACTORIO_BTN_IDLE
+                          : CAPYTORIO_BTN_IDLE
                       }`}
                     >
                       <Move className="w-3.5 h-3.5 shrink-0" />
@@ -4559,7 +4559,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     }}
                     title="Rotate blueprint 90° [R] (Right-click / Shift+R CCW)"
                     aria-label="Rotate 90°"
-                    className={`h-6 px-1.5 rounded-[2px] text-[10px] font-mono cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
+                    className={`h-6 px-1.5 rounded-[2px] text-[10px] font-mono cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${CAPYTORIO_BTN_IDLE}`}
                   >
                     <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                     {!clipboardIconOnly && <span>90°</span>}
@@ -4570,7 +4570,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     onClick={onFlipBlueprintH}
                     title="Flip blueprint horizontally (East ↔ West) [H]"
                     aria-label="Flip H"
-                    className={`h-6 px-1.5 rounded-[2px] text-[10px] font-mono cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
+                    className={`h-6 px-1.5 rounded-[2px] text-[10px] font-mono cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${CAPYTORIO_BTN_IDLE}`}
                   >
                     <FlipHorizontal2 className="w-3.5 h-3.5 shrink-0" />
                     {!clipboardIconOnly && <span>Flip H</span>}
@@ -4581,7 +4581,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     onClick={onFlipBlueprintV}
                     title="Flip blueprint vertically (North ↔ South) [V]"
                     aria-label="Flip V"
-                    className={`h-6 px-1.5 rounded-[2px] text-[10px] font-mono cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
+                    className={`h-6 px-1.5 rounded-[2px] text-[10px] font-mono cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${CAPYTORIO_BTN_IDLE}`}
                   >
                     <FlipVertical2 className="w-3.5 h-3.5 shrink-0" />
                     {!clipboardIconOnly && <span>Flip V</span>}
@@ -4599,7 +4599,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     aria-label={`Library${clip.libraryCount > 0 ? ` (${clip.libraryCount})` : ''}`}
                     className={`h-6 ${
                       clipboardIconOnly ? 'px-1.5' : 'px-2'
-                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
+                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${CAPYTORIO_BTN_IDLE}`}
                   >
                     <BookOpen className="w-3.5 h-3.5 shrink-0 text-[#38bdf8]" />
                     {!clipboardIconOnly && (
@@ -4615,7 +4615,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     aria-label="Copy"
                     className={`h-6 ${
                       clipboardIconOnly ? 'px-1.5' : 'px-2'
-                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
+                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${CAPYTORIO_BTN_IDLE}`}
                   >
                     <Copy className="w-3.5 h-3.5 shrink-0" />
                     {!clipboardIconOnly && <span>Copy</span>}
@@ -4629,7 +4629,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     aria-label="Cut"
                     className={`h-6 ${
                       clipboardIconOnly ? 'px-1.5' : 'px-2'
-                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
+                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${CAPYTORIO_BTN_IDLE}`}
                   >
                     <Scissors className="w-3.5 h-3.5 shrink-0" />
                     {!clipboardIconOnly && <span>Cut</span>}
@@ -4643,7 +4643,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     aria-label="Deconstruct"
                     className={`h-6 ${
                       clipboardIconOnly ? 'px-1.5' : 'px-2'
-                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
+                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${CAPYTORIO_BTN_IDLE}`}
                   >
                     <Trash2 className="w-3.5 h-3.5 shrink-0 text-[#f87171]" />
                     {!clipboardIconOnly && <span>Deconstruct</span>}
@@ -4658,7 +4658,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       aria-label="Restore"
                       className={`h-6 ${
                         clipboardIconOnly ? 'px-1.5' : 'px-2'
-                      } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
+                      } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${CAPYTORIO_BTN_IDLE}`}
                     >
                       <Undo2 className="w-3.5 h-3.5 shrink-0" />
                       {!clipboardIconOnly && <span>Restore</span>}
@@ -4677,7 +4677,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     className={`h-6 ${
                       clipboardIconOnly ? 'px-1.5' : 'px-2'
                     } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
-                      clip.toolState === 'select_copy' ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                      clip.toolState === 'select_copy' ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
                     }`}
                   >
                     <Copy className="w-3.5 h-3.5 shrink-0" />
@@ -4695,7 +4695,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
                       clip.toolState === 'select_cut'
                         ? 'bg-[#b44b1e] hover:bg-[#c85624] border border-[#f59d6d] border-b-[#5a220a] border-r-[#5a220a] text-[#fff3eb] font-bold'
-                        : FACTORIO_BTN_IDLE
+                        : CAPYTORIO_BTN_IDLE
                     }`}
                   >
                     <Scissors className="w-3.5 h-3.5 shrink-0" />
@@ -4713,7 +4713,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
                       clip.toolState === 'select_deconstruct'
                         ? 'bg-[#991b1b] hover:bg-[#b91c1c] border border-[#f87171] border-b-[#450a0a] border-r-[#450a0a] text-[#fef2f2] font-bold'
-                        : FACTORIO_BTN_IDLE
+                        : CAPYTORIO_BTN_IDLE
                     }`}
                   >
                     <Trash2 className="w-3.5 h-3.5 shrink-0" />
@@ -4737,7 +4737,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                         className={`h-6 px-1.5 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
                           clip.deconstructFilters.buildings
                             ? 'bg-[#7f1d1d] border border-[#f87171] text-[#fee2e2]'
-                            : FACTORIO_BTN_IDLE
+                            : CAPYTORIO_BTN_IDLE
                         }`}
                       >
                         <Hammer className="w-3 h-3 shrink-0" />
@@ -4755,7 +4755,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                         className={`h-6 px-1.5 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
                           clip.deconstructFilters.trees
                             ? 'bg-[#14532d] border border-[#4ade80] text-[#dcfce7]'
-                            : FACTORIO_BTN_IDLE
+                            : CAPYTORIO_BTN_IDLE
                         }`}
                       >
                         <Trees className="w-3 h-3 shrink-0" />
@@ -4775,7 +4775,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                         className={`h-6 px-1.5 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
                           clip.deconstructFilters.groundItems
                             ? 'bg-[#713f12] border border-[#facc15] text-[#fef9c3]'
-                            : FACTORIO_BTN_IDLE
+                            : CAPYTORIO_BTN_IDLE
                         }`}
                       >
                         <Package className="w-3 h-3 shrink-0" />
@@ -4800,7 +4800,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
                       clip.selectionShape === 'box'
                         ? 'bg-[#2a3b4d] border border-[#38bdf8] text-[#bae6fd]'
-                        : FACTORIO_BTN_IDLE
+                        : CAPYTORIO_BTN_IDLE
                     }`}
                   >
                     <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
@@ -4820,7 +4820,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
                       clip.selectionShape === 'lasso'
                         ? 'bg-[#2a3b4d] border border-[#38bdf8] text-[#bae6fd]'
-                        : FACTORIO_BTN_IDLE
+                        : CAPYTORIO_BTN_IDLE
                     }`}
                   >
                     <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true">
@@ -4852,7 +4852,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
                         clipboardMoveMode
                           ? 'bg-[#2a3b4d] border border-[#38bdf8] text-[#bae6fd]'
-                          : FACTORIO_BTN_IDLE
+                          : CAPYTORIO_BTN_IDLE
                       }`}
                     >
                       <Move className="w-3.5 h-3.5 shrink-0" />
@@ -4874,7 +4874,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                         aria-label="Paste"
                         className={`h-6 ${
                           clipboardIconOnly ? 'px-1.5' : 'px-2'
-                        } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
+                        } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${CAPYTORIO_BTN_IDLE}`}
                       >
                         <ClipboardPaste className="w-3.5 h-3.5 shrink-0 text-[#7ce680]" />
                         {!clipboardIconOnly && <span>Paste</span>}
@@ -4900,7 +4900,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     aria-label={`Library${clip.libraryCount > 0 ? ` (${clip.libraryCount})` : ''}`}
                     className={`h-6 ${
                       clipboardIconOnly ? 'px-1.5' : 'px-2'
-                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${FACTORIO_BTN_IDLE}`}
+                    } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${CAPYTORIO_BTN_IDLE}`}
                   >
                     <BookOpen className="w-3.5 h-3.5 shrink-0 text-[#38bdf8]" />
                     {!clipboardIconOnly && (
@@ -4917,7 +4917,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               onClick={onClearClipboard}
               title="Cancel selection / paste [Esc]"
               aria-label="Cancel Cut/Copy/Paste"
-              className={`h-6 w-6 rounded-[2px] flex items-center justify-center shrink-0 cursor-pointer ${FACTORIO_BTN_IDLE}`}
+              className={`h-6 w-6 rounded-[2px] flex items-center justify-center shrink-0 cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
             >
               <X className="w-3.5 h-3.5" />
             </button>

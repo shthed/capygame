@@ -6,6 +6,8 @@
  * for deterministic unit tests. Zero copyrighted game assets or third-party packages.
  */
 
+import { toWasmCliffControlKey } from './CapytorioExternalIdCodec';
+
 export type FactorioResourceId =
   | 'iron_ore'
   | 'copper_ore'
@@ -118,7 +120,7 @@ export const CAPYTORIO_MAP_PRESETS: readonly CapytorioMapPresetMeta[] = [
   {
     id: 'default',
     label: 'Default',
-    description: 'Balanced Nauvis continents, lakes, meadows, and all 6 Factorio resources.',
+    description: 'Balanced Capys World continents, lakes, meadows, and all 6 starter resources.',
   },
   {
     id: 'rich_resources',
@@ -1238,8 +1240,9 @@ function parseBinaryExchangePayload(payload: Uint8Array): ParsedRawFactorioSetti
     const interval20 = r.f32();
     r.f32();
     const richness20 = r.f32();
+    const defaultCliffKey = toWasmCliffControlKey('capys_world');
     const cliffCtrl =
-      autoplaceControls[cliffControlName || 'nauvis_cliff'] ?? autoplaceControls.nauvis_cliff;
+      autoplaceControls[cliffControlName || defaultCliffKey] ?? autoplaceControls[defaultCliffKey];
     if (cliffCtrl) {
       cliffFrequency = clampFinite(cliffCtrl.frequency, 0.1667, 6, 1.0);
       cliffRichness = clampFinite(cliffCtrl.size, 0, 6, 1.0);
@@ -1447,11 +1450,12 @@ export async function encodeFactorioMapExchangeString(
   const kennelFreq = clampFinite(cfg.sausageDogKennelFrequency, 0, 6, 1.0);
   const cliffFreq = clampFinite(cfg.cliffFrequency, 0.1667, 6, 1.0);
   const cliffRich = clampFinite(cfg.cliffRichness, 0, 6, 1.0);
+  const defaultCliffKey = toWasmCliffControlKey('capys_world');
   const controls: Record<string, FactorioAutoplaceControl> = {
     water: { frequency: cfg.waterScale, size: cfg.waterCoverage, richness: 1 },
     trees: { frequency: cfg.treesFrequency, size: cfg.treesSize, richness: 1 },
     'enemy-base': { frequency: kennelFreq, size: kennelFreq > 0 ? 1 : 0, richness: 1 },
-    nauvis_cliff: { frequency: cliffFreq, size: cliffRich, richness: 1 },
+    [defaultCliffKey]: { frequency: cliffFreq, size: cliffRich, richness: 1 },
   };
   for (const resId of FACTORIO_RESOURCE_IDS) {
     controls[RESOURCE_TO_FACTORIO_CONTROL[resId]] = cfg.resources[resId];
@@ -1513,7 +1517,7 @@ export async function encodeFactorioMapExchangeString(
 
   // cliff_settings
   w.str('cliff');
-  w.str('nauvis_cliff');
+  w.str(defaultCliffKey);
   w.f32(10);
   w.f32(40 / cliffFreq);
   w.f32(0);

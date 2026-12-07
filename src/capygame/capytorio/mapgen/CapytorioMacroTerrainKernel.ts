@@ -1,5 +1,5 @@
 /**
- * Fast 3-channel (`elevation`, `moisture`, `aux`) Factorio Nauvis WASM SIMD terrain kernel
+ * Fast 3-channel (`elevation`, `moisture`, `aux`) Factorio Capys World WASM SIMD terrain kernel
  * for coarse orbital clipmap rings (scale >= 64) and seed-faithful planetary globe baking.
  *
  * Key performance properties:
@@ -15,13 +15,14 @@ import {
   cloneCapytorioMapGenConfig,
   sanitizeCapytorioMapGenConfig,
   type CapytorioMapGenConfig,
-} from '../core/FactorioMapExchangeCodec';
+} from '../core/CapytorioMapExchangeCodec';
 import {
   FactorioNoise,
   FactorioPreview,
   SPACE_AGE_NOISE_DATA,
   type FactorioMapGenSettings,
-} from './factorioMapgen/index';
+} from './noiseWasm/index'
+import { toWasmCliffControlKey, toWasmNoisePlanetName } from '../core/CapytorioExternalIdCodec';
 import { CAPYTORIO_TREE_CLIPMAP_RGB } from './CapytorioOrbitalLodMath';
 
 import {
@@ -39,13 +40,13 @@ export const WASM_SAFE_BATCH_SIZE = 2048;
  * broad continent cohesion, blended seamlessly with exact 1:1 physical tiles/radian near the
  * Capytorio landing hemisphere (`CAPYTORIO_PLANET_TILES_PER_RAD`).
  */
-export const NAUVIS_PLANET_MACRO_TILES_PER_RAD = 14_000;
+export const CAPYS_WORLD_PLANET_MACRO_TILES_PER_RAD = 14_000;
 
 /** Tangent pyramid spans (tiles) matching Ring 5 (131,072) -> Regional (524,288) -> Continental (2,097,152) */
-export const NAUVIS_PYRAMID_REGIONAL_SIZE = 128;
-export const NAUVIS_PYRAMID_REGIONAL_SCALE = 4096; // 128 * 4096 = 524,288 tiles = 1,310.72 km
-export const NAUVIS_PYRAMID_CONTINENTAL_SIZE = 128;
-export const NAUVIS_PYRAMID_CONTINENTAL_SCALE = 16384; // 128 * 16384 = 2,097,152 tiles = 5,242.88 km
+export const CAPYS_WORLD_PYRAMID_REGIONAL_SIZE = 128;
+export const CAPYS_WORLD_PYRAMID_REGIONAL_SCALE = 4096; // 128 * 4096 = 524,288 tiles = 1,310.72 km
+export const CAPYS_WORLD_PYRAMID_CONTINENTAL_SIZE = 128;
+export const CAPYS_WORLD_PYRAMID_CONTINENTAL_SCALE = 16384; // 128 * 16384 = 2,097,152 tiles = 5,242.88 km
 
 /**
  * Near-anchor tangent blend scale so Ring 4/5 (164-328 km) dissolves smoothly into the planet globe
@@ -159,9 +160,9 @@ function quantizeFloat(v: number): number {
 
 export function buildMacroKernelKey(
   cfg: CapytorioMapGenConfig,
-  planetId: CapytorioPlanetId = 'nauvis'
+  planetId: CapytorioPlanetId = 'capys_world'
 ): string {
-  if (planetId !== 'nauvis') {
+  if (planetId !== 'capys_world') {
     return `${planetId}|${cfg.seed >>> 0}|${quantizeFloat(cfg.startingArea)}`;
   }
   return [
@@ -182,9 +183,9 @@ export function buildMacroKernelKey(
 
 function buildMacroMgs(
   cfg: CapytorioMapGenConfig,
-  planetId: CapytorioPlanetId = 'nauvis'
+  planetId: CapytorioPlanetId = 'capys_world'
 ): FactorioMapGenSettings {
-  if (planetId !== 'nauvis') {
+  if (planetId !== 'capys_world') {
     return {
       seed: cfg.seed >>> 0,
       starting_area: cfg.startingArea,
@@ -207,7 +208,7 @@ function buildMacroMgs(
       trees: { frequency: cfg.treesFrequency, size: cfg.treesSize },
       'enemy-base': { frequency: 1, size: 0 },
       rocks: { frequency: 1, size: 0 },
-      nauvis_cliff: {
+      [toWasmCliffControlKey('capys_world')]: {
         frequency: cfg.cliffFrequency ?? 1,
         size: (cfg.cliffRichness ?? 1) > 0 ? (cfg.cliffRichness ?? 1) : 0,
       },
@@ -220,12 +221,12 @@ const MAX_CACHED_MACRO_KERNELS = 6;
 const cachedMacroKernels = new Map<string, CompiledMacroKernel>();
 
 /**
- * Returns (or compiles & caches) the lightweight 3-channel (Nauvis) or 4-channel (Space Age planets)
+ * Returns (or compiles & caches) the lightweight 3-channel (Capys World) or 4-channel (Space Age planets)
  * WASM SIMD program for the given Capytorio mapgen configuration and planet.
  */
 function ensureMacroKernel(
   config: CapytorioMapGenConfig,
-  planetId: CapytorioPlanetId = 'nauvis'
+  planetId: CapytorioPlanetId = 'capys_world'
 ): CompiledMacroKernel {
   const sanitized = sanitizeCapytorioMapGenConfig(config);
   const key = buildMacroKernelKey(sanitized, planetId);
@@ -237,8 +238,8 @@ function ensureMacroKernel(
   }
 
   const mgs = buildMacroMgs(sanitized, planetId);
-  const ps = FactorioPreview.planetSettings(SPACE_AGE_NOISE_DATA, planetId, mgs);
-  const hasTemperature = planetId !== 'nauvis';
+  const ps = FactorioPreview.planetSettings(SPACE_AGE_NOISE_DATA, toWasmNoisePlanetName(planetId), mgs);
+  const hasTemperature = planetId !== 'capys_world';
   const outputs = hasTemperature
     ? [
         { src: 'elevation' },
@@ -279,7 +280,7 @@ export function resetMacroTerrainKernelCache(resetWasmHeap: boolean = false): vo
 }
 
 /**
- * Evaluates linear daylight Nauvis surface albedo (matching `CapytorioTerrainGen.ts` tile palette)
+ * Evaluates linear daylight Capys World surface albedo (matching `CapytorioTerrainGen.ts` tile palette)
  * directly from `(elevation, moisture, aux)` without running 21 per-tile `noise_layer_noise` calls.
  * Writes sRGB RGB + alpha byte directly into `rgba[outOffset..outOffset+3]`.
  * Returns `landMask01` (0 = deep water, 1 = dry land).
@@ -365,7 +366,7 @@ function shadeNauvisMacroSample(
   let sg = linearToSrgbByteFast(lg * 0.92 + mDelta);
   let sb = linearToSrgbByteFast(lb * 0.92 + mDelta * 0.65);
 
-  // Macro woodland canopy bands matching Ring 2..4 Nauvis forest distribution
+  // Macro woodland canopy bands matching Ring 2..4 Capys World forest distribution
   if (treeCoverageScale > 0.05 && m > 0.34) {
     const forestWave =
       0.5 +
@@ -391,7 +392,7 @@ function shadeNauvisMacroSample(
   return 1;
 }
 
-/** Calibrated Vulcanus macro shader: incandescent lava oceans, volcanic cracks, basalt folds & ashlands */
+/** Calibrated Lava World macro shader: incandescent lava oceans, volcanic cracks, basalt folds & ashlands */
 function shadeVulcanusMacroSample(
   elev: number,
   _moist: number,
@@ -451,7 +452,7 @@ function shadeVulcanusMacroSample(
   return 1;
 }
 
-/** Calibrated Gleba macro shader: deep marsh lakes, bioluminescent yumako/jellynut wetlands, lichen & highlands */
+/** Calibrated Swamp World macro shader: deep marsh lakes, bioluminescent yuzu melon/lotus nut wetlands, lichen & highlands */
 function shadeGlebaMacroSample(
   elev: number,
   moist: number,
@@ -485,14 +486,14 @@ function shadeGlebaMacroSample(
   let isLand = 1;
 
   if (elev < 1.2) {
-    // Vibrant shallow wetlands: Yumako gold-green (low aux), blue-teal slime (mid aux), Jellynut magenta (high aux)
+    // Vibrant shallow wetlands: Yuzu melon gold-green (low aux), blue-teal slime (mid aux), Lotus nut magenta (high aux)
     isLand = elev > -2.2 ? 1 : 0;
-    const yumakoW = 1.0 - smoothstep01(0.24, 0.48, a);
+    const yuzuW = 1.0 - smoothstep01(0.24, 0.48, a);
     const jellyW = smoothstep01(0.68, 0.90, a);
-    const slimeW = Math.max(0, 1.0 - yumakoW - jellyW);
-    lr = yumakoW * 0.44 + slimeW * 0.11 + jellyW * 0.46;
-    lg = yumakoW * 0.46 + slimeW * 0.24 + jellyW * 0.08;
-    lb = yumakoW * 0.07 + slimeW * 0.23 + jellyW * 0.34;
+    const slimeW = Math.max(0, 1.0 - yuzuW - jellyW);
+    lr = yuzuW * 0.44 + slimeW * 0.11 + jellyW * 0.46;
+    lg = yuzuW * 0.46 + slimeW * 0.24 + jellyW * 0.08;
+    lb = yuzuW * 0.07 + slimeW * 0.23 + jellyW * 0.34;
   } else if (elev < 34.0) {
     // Lowland/midland lichen & fertile orchards (olive, chartreuse, cream-coral)
     const midT = clamp01((elev - 1.2) / 32.8);
@@ -524,7 +525,7 @@ function shadeGlebaMacroSample(
   return isLand;
 }
 
-/** Calibrated Fulgora macro shader: heavy oil seas surrounding rust-ochre mesa islands & ancient vault ruins */
+/** Calibrated Zappy World macro shader: heavy oil seas surrounding rust-ochre mesa islands & ancient vault ruins */
 function shadeFulgoraMacroSample(
   elev: number,
   _moist: number,
@@ -550,7 +551,7 @@ function shadeFulgoraMacroSample(
     return 0;
   }
 
-  // Elevated Fulgoran mesa islands: terracotta sand, copper dunes & ancient metallic ruin vaults
+  // Elevated Zappy World mesa islands: terracotta sand, copper dunes & ancient metallic ruin vaults
   const mesaT = clamp01((elev - 72.0) / 34.0);
   const ruinHint = smoothstep01(0.58, 0.88, a) * smoothstep01(86.0, 102.0, elev);
   let lr = 0.44 + 0.11 * mesaT - ruinHint * 0.12;
@@ -568,7 +569,7 @@ function shadeFulgoraMacroSample(
   return 1;
 }
 
-/** Calibrated Aquilo macro shader: midnight indigo ammoniacal ocean, brash ice, glacial shelves & snow islands */
+/** Calibrated Penguin World macro shader: midnight indigo ammoniacal ocean, brash ice, glacial shelves & snow islands */
 function shadeAquiloMacroSample(
   elev: number,
   moist: number,
@@ -645,13 +646,13 @@ function shadePlanetMacroSample(
   outOffset: number
 ): number {
   switch (planetId) {
-    case 'vulcanus':
+    case 'lava_world':
       return shadeVulcanusMacroSample(elev, moist, aux, temp, gx, gz, alphaMode, rgba, outOffset);
-    case 'gleba':
+    case 'swamp_world':
       return shadeGlebaMacroSample(elev, moist, aux, temp, gx, gz, alphaMode, rgba, outOffset);
-    case 'fulgora':
+    case 'zappy_world':
       return shadeFulgoraMacroSample(elev, moist, aux, temp, gx, gz, alphaMode, rgba, outOffset);
-    case 'aquilo':
+    case 'penguin_world':
       return shadeAquiloMacroSample(elev, moist, aux, temp, gx, gz, alphaMode, rgba, outOffset);
     default:
       return shadeNauvisMacroSample(
@@ -670,14 +671,14 @@ function shadePlanetMacroSample(
 
 /**
  * Bakes a 32x32 sRGB RGBA coarse clipmap chunk (`scale >= 64`) using the fast 3/4-channel
- * WASM SIMD program for the given CapySol planet (`nauvis`, `vulcanus`, `gleba`, `fulgora`, `aquilo`).
+ * WASM SIMD program for the given CapySol planet (`capys_world`, `lava_world`, `swamp_world`, `zappy_world`, `penguin_world`).
  */
 export function bakeCapytorioMacroClipmapChunkRGBA(
   config: CapytorioMapGenConfig,
   scale: number,
   cx: number,
   cy: number,
-  planetId: CapytorioPlanetId = 'nauvis'
+  planetId: CapytorioPlanetId = 'capys_world'
 ): Uint8Array {
   const kernel = ensureMacroKernel(config, planetId);
   const safeScale = Math.max(1, Math.round(scale));
@@ -726,10 +727,10 @@ export function bakeCapytorioMacroClipmapChunkRGBA(
 export function bakeNauvisOrbitalPyramidLevel(
   config: CapytorioMapGenConfig,
   scale: number,
-  size: number = NAUVIS_PYRAMID_REGIONAL_SIZE,
+  size: number = CAPYS_WORLD_PYRAMID_REGIONAL_SIZE,
   centerTileX: number = 0,
   centerTileZ: number = 0,
-  planetId: CapytorioPlanetId = 'nauvis'
+  planetId: CapytorioPlanetId = 'capys_world'
 ): { size: number; spanTiles: number; rgba: Uint8Array } {
   const safeSize = Math.max(16, Math.min(256, Math.round(size)));
   const safeScale = Math.max(64, Math.round(scale));
@@ -810,7 +811,7 @@ export function bakeNauvisOrbitalPyramidLevel(
  * Bakes a complete, seed-faithful equirectangular planetary surface map (`width x height`)
  * plus optional 1:1 physical-scale Regional (1,310 km) and Continental (5,243 km) tangent pyramid
  * maps directly from the active mapgen configuration for ANY Space Age planet
- * (`nauvis`, `vulcanus`, `gleba`, `fulgora`, `aquilo`).
+ * (`capys_world`, `lava_world`, `swamp_world`, `zappy_world`, `penguin_world`).
  */
 export function bakePlanetEquirectangularMap(
   planetId: CapytorioPlanetId,
@@ -825,17 +826,17 @@ export function bakePlanetEquirectangularMap(
   const kernel = ensureMacroKernel(config, planetId);
   const treeCoverageScale = Math.max(0, Math.min(2, kernel.config.treesSize));
   const rgba = new Uint8Array(totalPixels * 4);
-  // Smaller macro frequency on Fulgora/Aquilo makes islands/oceans read crisply at globe scale
+  // Smaller macro frequency on Zappy World/Penguin World makes islands/oceans read crisply at globe scale
   const macroTilesPerRad =
-    planetId === 'fulgora'
+    planetId === 'zappy_world'
       ? 2_800
-      : planetId === 'aquilo'
+      : planetId === 'penguin_world'
         ? 3_200
-        : planetId === 'vulcanus'
+        : planetId === 'lava_world'
           ? 7_200
-          : planetId === 'gleba'
+          : planetId === 'swamp_world'
             ? 8_400
-            : NAUVIS_PLANET_MACRO_TILES_PER_RAD;
+            : CAPYS_WORLD_PLANET_MACRO_TILES_PER_RAD;
 
   let sumR = 0;
   let sumG = 0;
@@ -954,16 +955,16 @@ export function bakePlanetEquirectangularMap(
   if (includeOrbitalPyramid) {
     const regional = bakeNauvisOrbitalPyramidLevel(
       config,
-      NAUVIS_PYRAMID_REGIONAL_SCALE,
-      NAUVIS_PYRAMID_REGIONAL_SIZE,
+      CAPYS_WORLD_PYRAMID_REGIONAL_SCALE,
+      CAPYS_WORLD_PYRAMID_REGIONAL_SIZE,
       0,
       0,
       planetId
     );
     const continental = bakeNauvisOrbitalPyramidLevel(
       config,
-      NAUVIS_PYRAMID_CONTINENTAL_SCALE,
-      NAUVIS_PYRAMID_CONTINENTAL_SIZE,
+      CAPYS_WORLD_PYRAMID_CONTINENTAL_SCALE,
+      CAPYS_WORLD_PYRAMID_CONTINENTAL_SIZE,
       0,
       0,
       planetId
@@ -979,13 +980,13 @@ export function bakePlanetEquirectangularMap(
   return result;
 }
 
-/** Backwards-compatible wrapper defaulting to Nauvis (or any specified planetId). */
+/** Backwards-compatible wrapper defaulting to Capys World (or any specified planetId). */
 export function bakeNauvisPlanetEquirectangularMap(
   config: CapytorioMapGenConfig,
   width: number = 512,
   height: number = 256,
   includeOrbitalPyramid: boolean = width >= 256,
-  planetId: CapytorioPlanetId = 'nauvis'
+  planetId: CapytorioPlanetId = 'capys_world'
 ): NauvisPlanetMapResult {
   return bakePlanetEquirectangularMap(planetId, config, width, height, includeOrbitalPyramid);
 }

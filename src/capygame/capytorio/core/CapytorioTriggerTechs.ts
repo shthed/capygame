@@ -1,6 +1,6 @@
 /**
  * Zero-Three.js Factorio 2.1 Trigger Technology progression engine (`research_trigger`).
- * Bundled in `feature-capytorio-catalog` / `worker-capytorio-catalog` so Nauvis trigger
+ * Bundled in `feature-capytorio-catalog` / `worker-capytorio-catalog` so Capys World trigger
  * technologies (`steam_power`, `electronics`, `oil_gathering`) work from tick 1.
  *
  * Supports all 6 canonical Factorio 2.1 `research_trigger` types:
@@ -121,8 +121,8 @@ function doesTriggerMatchEvent(
       if (!trigEntity || trigEntity === evTarget) return true;
       // Match Factorio 2.1.26 rock/tree/iceberg entity names with Capytorio planet resource IDs
       if (trigEntity === 'big_volcanic_rock') return evTarget === 'tungsten_ore' || evTarget === 'tungsten';
-      if (trigEntity === 'yumako_tree') return evTarget === 'yumako' || evTarget === 'yumako_mash';
-      if (trigEntity === 'jellystem') return evTarget === 'jellynut' || evTarget === 'jelly';
+      if (trigEntity === 'yuzu_melon_tree') return evTarget === 'yuzu_melon' || evTarget === 'yuzu_mash';
+      if (trigEntity === 'lotus_stem') return evTarget === 'lotus_nut' || evTarget === 'lotus_jelly';
       if (trigEntity === 'lithium_iceberg_big') return evTarget === 'lithium_brine' || evTarget === 'lithium' || evTarget === 'ice';
       if (trigEntity === 'iron_stromatolite') return evTarget === 'iron_ore' || evTarget === 'iron_bacteria';
       if (trigEntity === 'copper_stromatolite') return evTarget === 'copper_ore' || evTarget === 'copper_bacteria';

@@ -3,10 +3,10 @@ import { SlidersHorizontal, X } from 'lucide-react';
 import { CAPYTORIO_RECIPES } from '../core/CapytorioData';
 import type { CapytorioBlueprintParameterSpec } from '../core/CapytorioBlueprintContracts';
 import {
-  FACTORIO_BTN_ACTIVE,
-  FACTORIO_BTN_IDLE,
-  FACTORIO_HEADER_BAR,
-  FACTORIO_PANEL_FRAME,
+  CAPYTORIO_BTN_ACTIVE,
+  CAPYTORIO_BTN_IDLE,
+  CAPYTORIO_HEADER_BAR,
+  CAPYTORIO_PANEL_FRAME,
 } from './CapytorioTooltip';
 
 export interface CapytorioBlueprintParamModalProps {
@@ -147,9 +147,9 @@ export const CapytorioBlueprintParamModal: React.FC<CapytorioBlueprintParamModal
       >
         <form
           onSubmit={handleSubmit}
-          className={`${FACTORIO_PANEL_FRAME} w-full flex flex-col overflow-hidden text-[#e6e8ec]`}
+          className={`${CAPYTORIO_PANEL_FRAME} w-full flex flex-col overflow-hidden text-[#e6e8ec]`}
         >
-          <div className={FACTORIO_HEADER_BAR}>
+          <div className={CAPYTORIO_HEADER_BAR}>
             <div className="flex items-center gap-2 min-w-0">
               <SlidersHorizontal className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
               <h1
@@ -163,7 +163,7 @@ export const CapytorioBlueprintParamModal: React.FC<CapytorioBlueprintParamModal
               type="button"
               aria-label="Cancel blueprint parameters"
               onClick={handleCancelClick}
-              className={`h-6 w-6 rounded-[2px] flex items-center justify-center shrink-0 cursor-pointer ${FACTORIO_BTN_IDLE}`}
+              className={`h-6 w-6 rounded-[2px] flex items-center justify-center shrink-0 cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -214,14 +214,14 @@ export const CapytorioBlueprintParamModal: React.FC<CapytorioBlueprintParamModal
             <button
               type="button"
               onClick={handleCancelClick}
-              className={`h-7 px-3 rounded-[2px] text-[11px] font-semibold cursor-pointer ${FACTORIO_BTN_IDLE}`}
+              className={`h-7 px-3 rounded-[2px] text-[11px] font-semibold cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
             >
               Skip
             </button>
             <button
               type="submit"
               data-testid="capytorio-blueprint-param-apply-btn"
-              className={`h-7 px-3 rounded-[2px] text-[11px] font-bold cursor-pointer ${FACTORIO_BTN_ACTIVE}`}
+              className={`h-7 px-3 rounded-[2px] text-[11px] font-bold cursor-pointer ${CAPYTORIO_BTN_ACTIVE}`}
             >
               Apply & Place
             </button>

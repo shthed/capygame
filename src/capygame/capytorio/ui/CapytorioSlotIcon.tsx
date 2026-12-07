@@ -415,23 +415,28 @@ export const CapytorioMachineIcon: React.FC<CapytorioMachineIconProps> = ({
             <circle cx="17" cy="15.3" r="1.3" fill="#94a3b8" />
           </svg>
         );
-      case 'spidertron':
+      case 'capytron':
         return (
           <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
             <path d="M8 10L3.5 6.5M8 12L3 13M8 14L4 18.5M16 10L20.5 6.5M16 12L21 13M16 14L20 18.5" stroke="#94a3b8" strokeWidth="1.5" strokeLinecap="round" />
-            <ellipse cx="12" cy="12" rx="4.5" ry="4" fill={color} stroke="#111317" strokeWidth="1.4" />
-            <circle cx="12" cy="11.4" r="1.7" fill="#38bdf8" stroke="#111317" strokeWidth="0.9" />
+            <circle cx="9.1" cy="7.6" r="1.45" fill={color} stroke="#111317" strokeWidth="1.1" />
+            <circle cx="14.9" cy="7.6" r="1.45" fill={color} stroke="#111317" strokeWidth="1.1" />
+            <rect x="7.4" y="8.2" width="9.2" height="7.6" rx="3.4" fill={color} stroke="#111317" strokeWidth="1.4" />
+            <circle cx="10.2" cy="11.2" r="1.05" fill="#38bdf8" stroke="#111317" strokeWidth="0.7" />
+            <circle cx="13.8" cy="11.2" r="1.05" fill="#38bdf8" stroke="#111317" strokeWidth="0.7" />
+            <rect x="10.4" y="13.1" width="3.2" height="1.5" rx="0.6" fill="#1e293b" />
           </svg>
         );
-      case 'roboport':
+      case 'beeport':
         return (
           <svg width={size} height={size} viewBox="1.5 1.5 21 21" fill="none" className={className} aria-hidden="true">
-            <rect x="3.5" y="9.5" width="17" height="10.5" rx="1.5" fill="#334155" stroke="#111317" strokeWidth="1.4" />
-            <rect x="6.5" y="13.5" width="11" height="5" rx="0.8" fill="#0f172a" stroke="#facc15" strokeWidth="1.1" />
-            <circle cx="8" cy="7" r="2.1" fill="#38bdf8" stroke="#111317" strokeWidth="1" />
-            <circle cx="16" cy="7" r="2.1" fill="#f59e0b" stroke="#111317" strokeWidth="1" />
-            <path d="M12 4V9.5" stroke="#cbd5e1" strokeWidth="1.6" strokeLinecap="round" />
-            <circle cx="12" cy="4" r="1.4" fill="#38bdf8" />
+            <polygon points="12,5.5 18.5,9 18.5,16.5 12,20 5.5,16.5 5.5,9" fill="#d97706" stroke="#111317" strokeWidth="1.4" strokeLinejoin="round" />
+            <polygon points="12,8.4 15.8,10.5 15.8,14.8 12,16.9 8.2,14.8 8.2,10.5" fill="#facc15" stroke="#111317" strokeWidth="1.1" strokeLinejoin="round" />
+            <path d="M9.4 11.7H14.6M9.4 13.7H14.6" stroke="#1c1917" strokeWidth="1.1" strokeLinecap="round" />
+            <path d="M12 2.8V5.8" stroke="#fde047" strokeWidth="1.5" strokeLinecap="round" />
+            <circle cx="12" cy="2.9" r="1.3" fill="#fef08a" stroke="#111317" strokeWidth="0.8" />
+            <ellipse cx="6.2" cy="6.2" rx="1.8" ry="1.2" fill="#facc15" stroke="#111317" strokeWidth="0.9" />
+            <ellipse cx="17.8" cy="6.2" rx="1.8" ry="1.2" fill="#f59e0b" stroke="#111317" strokeWidth="0.9" />
           </svg>
         );
       case 'cargo_landing_pad':
@@ -629,17 +634,17 @@ export const CapytorioItemIcon: React.FC<CapytorioItemIconProps> = ({
             <rect x="4" y="4.5" width="16" height="15" rx="1.4" stroke="#111317" strokeWidth="1.4" />
           </svg>
         );
-      case 'artificial_yumako_soil':
-      case 'artificial_jellynut_soil':
-      case 'overgrowth_yumako_soil':
-      case 'overgrowth_jellynut_soil': {
-        const isYumako = itemId.includes('yumako');
+      case 'artificial_yuzu_soil':
+      case 'artificial_lotus_soil':
+      case 'overgrowth_yuzu_soil':
+      case 'overgrowth_lotus_soil': {
+        const isYuzu = itemId.includes('yuzu');
         const isOvergrowth = itemId.startsWith('overgrowth');
         return (
           <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
             <rect x="4" y="5" width="16" height="14" rx="1.6" fill={isOvergrowth ? '#365314' : '#4a3b2c'} stroke="#111317" strokeWidth="1.4" />
-            <circle cx="8.5" cy="10" r="2.2" fill={isYumako ? '#f59e0b' : '#84cc16'} stroke="#111317" strokeWidth="0.9" />
-            <circle cx="15" cy="14" r="2.4" fill={isYumako ? '#fbbf24' : '#a3e635'} stroke="#111317" strokeWidth="0.9" />
+            <circle cx="8.5" cy="10" r="2.2" fill={isYuzu ? '#f59e0b' : '#84cc16'} stroke="#111317" strokeWidth="0.9" />
+            <circle cx="15" cy="14" r="2.4" fill={isYuzu ? '#fbbf24' : '#a3e635'} stroke="#111317" strokeWidth="0.9" />
             {isOvergrowth && (
               <path d="M7 15.5C9.5 13 13 10.5 17 8.5" stroke="#4ade80" strokeWidth="1.6" strokeLinecap="round" />
             )}
@@ -847,18 +852,68 @@ export const CapytorioItemIcon: React.FC<CapytorioItemIconProps> = ({
           </svg>
         );
       }
-      case 'defender_capsule':
-      case 'distractor_capsule':
-      case 'destroyer_capsule': {
-        const ringColor =
-          itemId === 'destroyer_capsule' ? '#38bdf8' : itemId === 'distractor_capsule' ? '#f59e0b' : '#22c55e';
-        const bodyColor =
-          itemId === 'destroyer_capsule' ? '#1e3a8a' : itemId === 'distractor_capsule' ? '#92400e' : '#166534';
+      case 'worker_bee':
+      case 'forager_bee': {
+        const isWorker = itemId === 'worker_bee';
+        const stripeBg = isWorker ? '#facc15' : '#f59e0b';
+        const accentColor = isWorker ? '#38bdf8' : '#fef3c7';
         return (
           <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
-            <circle cx="12" cy="12" r="6.8" fill={bodyColor} stroke="#111317" strokeWidth="1.4" />
-            <circle cx="12" cy="12" r="3.4" fill={ringColor} stroke="#111317" strokeWidth="1.2" />
-            <path d="M12 3.5V6.2M12 17.8V20.5M3.5 12H6.2M17.8 12H20.5" stroke={ringColor} strokeWidth="1.6" strokeLinecap="round" />
+            <ellipse cx="9.2" cy="7.5" rx="3.2" ry="1.9" transform="rotate(-24 9.2 7.5)" fill="#e0f2fe" stroke="#111317" strokeWidth="1" opacity="0.9" />
+            <ellipse cx="14.8" cy="7.5" rx="3.2" ry="1.9" transform="rotate(24 14.8 7.5)" fill="#e0f2fe" stroke="#111317" strokeWidth="1" opacity="0.9" />
+            <ellipse cx="12" cy="13.2" rx="5.6" ry="4.2" fill={stripeBg} stroke="#111317" strokeWidth="1.4" />
+            <path d="M9.6 9.5V16.9M12.4 9.2V17.2M15.1 10.1V16.3" stroke="#18181b" strokeWidth="1.4" />
+            <circle cx="8" cy="12.6" r="1.4" fill={accentColor} stroke="#111317" strokeWidth="0.8" />
+          </svg>
+        );
+      }
+      case 'bee_frame':
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <ellipse cx="12" cy="13" rx="5.4" ry="4" fill="#334155" stroke="#111317" strokeWidth="1.4" />
+            <path d="M7.5 8L11 10.5M16.5 8L13 10.5" stroke="#facc15" strokeWidth="1.6" strokeLinecap="round" />
+            <path d="M9.5 10.2V15.8M14.5 10.2V15.8" stroke="#f59e0b" strokeWidth="1.3" />
+            <circle cx="12" cy="13" r="1.6" fill="#facc15" />
+          </svg>
+        );
+      case 'personal_beeport_equipment':
+      case 'personal_beeport_mk2_equipment': {
+        const isMk2 = itemId === 'personal_beeport_mk2_equipment';
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <rect x="3.5" y="4" width="17" height="16" rx="2.2" fill={isMk2 ? '#78350f' : '#334155'} stroke="#111317" strokeWidth="1.4" />
+            <polygon points="12,6.5 16.8,9.2 16.8,14.8 12,17.5 7.2,14.8 7.2,9.2" fill={isMk2 ? '#facc15' : '#f59e0b'} stroke="#111317" strokeWidth="1.2" />
+            <path d="M9.4 11H14.6M9.4 13.4H14.6" stroke="#18181b" strokeWidth="1.2" strokeLinecap="round" />
+          </svg>
+        );
+      }
+      case 'capytron_remote':
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <rect x="6" y="6.5" width="12" height="13.5" rx="2.4" fill="#475569" stroke="#111317" strokeWidth="1.4" />
+            <path d="M12 3V6.5" stroke="#a855f7" strokeWidth="1.6" strokeLinecap="round" />
+            <circle cx="12" cy="3" r="1.2" fill="#38bdf8" />
+            <circle cx="9.8" cy="10.2" r="1.1" fill="#f59e0b" stroke="#111317" strokeWidth="0.8" />
+            <circle cx="14.2" cy="10.2" r="1.1" fill="#f59e0b" stroke="#111317" strokeWidth="0.8" />
+            <rect x="8.6" y="10.8" width="6.8" height="4.8" rx="2" fill="#d97706" stroke="#111317" strokeWidth="1" />
+            <circle cx="10.5" cy="12.6" r="0.7" fill="#38bdf8" />
+            <circle cx="13.5" cy="12.6" r="0.7" fill="#38bdf8" />
+          </svg>
+        );
+      case 'defender_bee_capsule':
+      case 'distractor_bee_capsule':
+      case 'destroyer_bee_capsule': {
+        const wingColor =
+          itemId === 'destroyer_bee_capsule' ? '#38bdf8' : itemId === 'distractor_bee_capsule' ? '#fde047' : '#86efac';
+        const bodyColor =
+          itemId === 'destroyer_bee_capsule' ? '#a855f7' : itemId === 'distractor_bee_capsule' ? '#f59e0b' : '#eab308';
+        return (
+          <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
+            <ellipse cx="8.6" cy="7.2" rx="3.1" ry="1.8" transform="rotate(-22 8.6 7.2)" fill={wingColor} stroke="#111317" strokeWidth="1" />
+            <ellipse cx="15.4" cy="7.2" rx="3.1" ry="1.8" transform="rotate(22 15.4 7.2)" fill={wingColor} stroke="#111317" strokeWidth="1" />
+            <ellipse cx="12" cy="13.4" rx="5.5" ry="4.4" fill={bodyColor} stroke="#111317" strokeWidth="1.4" />
+            <path d="M9.4 9.7V17.1M12.2 9.2V17.6M14.9 10.2V16.6" stroke="#111317" strokeWidth="1.35" />
+            <circle cx="12" cy="13.4" r="1.4" fill={wingColor} stroke="#111317" strokeWidth="0.7" />
           </svg>
         );
       }

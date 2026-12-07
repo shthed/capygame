@@ -18,6 +18,7 @@ import type {
   CapytorioTechModifier,
   CapytorioTechSpec,
 } from './CapytorioData';
+import { toNativeCapyId, toNativeCapyPlanetId } from './CapytorioExternalIdCodec';
 
 type LuaTokenType = 'string' | 'number' | 'ident' | 'punct' | 'eof';
 
@@ -38,19 +39,12 @@ function isTable(v: LuaVal | undefined): v is LuaTableValue {
   return typeof v === 'object' && v !== null && v.kind === 'table';
 }
 
-export function normalizeFactorioId(rawName: string): string {
-  const trimmed = rawName.trim();
-  if (!trimmed) return '';
-  return trimmed.toLowerCase().replace(/[\s-]+/g, '_');
+export function normalizeCapytorioId(rawName: string): string {
+  return toNativeCapyId(rawName);
 }
 
-const LUA_ENTITY_ALIASES: Readonly<Record<string, string>> = {
-  captive_biter_spawner: 'captive_sausage_dog_kennel',
-};
-
-export function normalizeFactorioEntityId(rawName: string): string {
-  const normalized = normalizeFactorioId(rawName);
-  return LUA_ENTITY_ALIASES[normalized] ?? normalized;
+export function normalizeCapytorioEntityId(rawName: string): string {
+  return toNativeCapyId(rawName);
 }
 
 function readLongBracket(src: string, startPos: number): { text: string; nextPos: number } | null {
@@ -474,7 +468,7 @@ function parseItemAmountEntry(
   if (!isTable(entry)) return null;
   const rawName = getString(entry, 'name') ?? (typeof entry.array[0] === 'string' ? entry.array[0] : undefined);
   if (!rawName) return null;
-  const item = normalizeFactorioId(rawName);
+  const item = normalizeCapytorioId(rawName);
   if (!item) return null;
   const rawType = getString(entry, 'type')?.trim().toLowerCase();
   const entryType: 'item' | 'fluid' = rawType === 'fluid' ? 'fluid' : 'item';
@@ -553,7 +547,9 @@ function inferProceduralCategory(id: string): CapytorioItemMeta['category'] {
     id === 'cargo_wagon' ||
     id === 'train_stop' ||
     id.includes('robot') ||
-    id === 'roboport' ||
+    id === 'beeport' ||
+    id === 'worker_bee' ||
+    id === 'forager_bee' ||
     id === 'pipe' ||
     id === 'pipe_to_ground' ||
     id === 'pump'
@@ -668,9 +664,9 @@ export function resolveCapytorioItemShape(
   if (
     id === 'engine_unit' ||
     id === 'electric_engine_unit' ||
-    id === 'flying_robot_frame' ||
-    id === 'logistic_robot' ||
-    id === 'construction_robot'
+    id === 'bee_frame' ||
+    id === 'forager_bee' ||
+    id === 'worker_bee'
   ) {
     return 'engine';
   }
@@ -823,9 +819,9 @@ export const CURATED_CAPYTORIO_ITEMS: Record<string, CapytorioItemMeta> = {
   train_stop: { id: 'train_stop', name: 'Train stop', shortName: 'Train stop', category: 'logistics', shape: 'crate', colorHex: 0xef4444, cssColor: '#ef4444' },
   locomotive: { id: 'locomotive', name: 'Locomotive', shortName: 'Locomotive', category: 'logistics', shape: 'crate', colorHex: 0xdc2626, cssColor: '#dc2626' },
   cargo_wagon: { id: 'cargo_wagon', name: 'Cargo wagon', shortName: 'Wagon', category: 'logistics', shape: 'crate', colorHex: 0xf59e0b, cssColor: '#f59e0b' },
-  logistic_robot: { id: 'logistic_robot', name: 'Logistic robot', shortName: 'Logi bot', category: 'logistics', shape: 'engine', colorHex: 0xfbbf24, cssColor: '#fbbf24' },
-  construction_robot: { id: 'construction_robot', name: 'Construction robot', shortName: 'Con bot', category: 'logistics', shape: 'engine', colorHex: 0xe2e8f0, cssColor: '#e2e8f0' },
-  roboport: { id: 'roboport', name: 'Roboport', shortName: 'Roboport', category: 'logistics', shape: 'crate', colorHex: 0x3b82f6, cssColor: '#3b82f6' },
+  forager_bee: { id: 'forager_bee', name: 'Forager bee', shortName: 'For bee', category: 'logistics', shape: 'engine', colorHex: 0xf59e0b, cssColor: '#f59e0b' },
+  worker_bee: { id: 'worker_bee', name: 'Worker bee', shortName: 'Wrk bee', category: 'logistics', shape: 'engine', colorHex: 0xfacc15, cssColor: '#facc15' },
+  beeport: { id: 'beeport', name: 'Beeport', shortName: 'Beeport', category: 'logistics', shape: 'crate', colorHex: 0xf59e0b, cssColor: '#f59e0b' },
 
   // Production & Power
   burner_mining_drill: { id: 'burner_mining_drill', name: 'Burner mining drill', shortName: 'Brn drill', category: 'production', shape: 'crate', colorHex: 0x78716c, cssColor: '#78716c' },
@@ -871,7 +867,7 @@ export const CURATED_CAPYTORIO_ITEMS: Record<string, CapytorioItemMeta> = {
   explosives: { id: 'explosives', name: 'Explosives', shortName: 'Explosiv', category: 'intermediate', shape: 'barrel', colorHex: 0xef4444, cssColor: '#ef4444' },
   engine_unit: { id: 'engine_unit', name: 'Engine unit', shortName: 'Engine', category: 'intermediate', shape: 'engine', colorHex: 0xf59e0b, cssColor: '#f59e0b' },
   electric_engine_unit: { id: 'electric_engine_unit', name: 'Electric engine unit', shortName: 'El eng', category: 'intermediate', shape: 'engine', colorHex: 0xef4444, cssColor: '#ef4444' },
-  flying_robot_frame: { id: 'flying_robot_frame', name: 'Flying robot frame', shortName: 'Bot frm', category: 'intermediate', shape: 'engine', colorHex: 0xeab308, cssColor: '#eab308' },
+  bee_frame: { id: 'bee_frame', name: 'Bee frame', shortName: 'Bee frm', category: 'intermediate', shape: 'engine', colorHex: 0xeab308, cssColor: '#eab308' },
   advanced_circuit: { id: 'advanced_circuit', name: 'Advanced circuit', shortName: 'R-Circuit', category: 'intermediate', shape: 'circuit', colorHex: 0xef4444, cssColor: '#ef4444' },
   low_density_structure: { id: 'low_density_structure', name: 'Low density structure', shortName: 'LDS', category: 'intermediate', shape: 'plate', colorHex: 0xfbbf24, cssColor: '#fbbf24' },
   solid_fuel: { id: 'solid_fuel', name: 'Solid fuel', shortName: 'Solid fl', category: 'intermediate', shape: 'barrel', colorHex: 0x334155, cssColor: '#64748b' },
@@ -1227,7 +1223,7 @@ export function parseCapytorioLuaPackBundle(
     if (getString(protoVal, 'type') !== 'fluid') continue;
     const rawName = getString(protoVal, 'name');
     if (!rawName) continue;
-    const id = normalizeFactorioId(rawName) as CapytorioFluidId;
+    const id = normalizeCapytorioId(rawName) as CapytorioFluidId;
     const baseHex = parseColorHexFromTable(getTable(protoVal, 'base_color'), 0x38bdf8);
     const cssColor = getString(protoVal, 'css_color') ?? hexNumToCss(baseHex);
     const colorHex = cssToHexNumber(cssColor, baseHex);
@@ -1282,7 +1278,7 @@ export function parseCapytorioLuaPackBundle(
     if (!ITEM_PROTO_TYPES.has(pType)) continue;
     const rawName = getString(protoVal, 'name');
     if (!rawName) continue;
-    const id = normalizeFactorioId(rawName);
+    const id = normalizeCapytorioId(rawName);
     if (!id || id === 'rocket_control_unit') continue;
     const existing = items[id];
     const rawCat = getString(protoVal, 'category') as CapytorioItemMeta['category'] | undefined;
@@ -1306,9 +1302,9 @@ export function parseCapytorioLuaPackBundle(
       weightGrams: getNumber(protoVal, 'weight') ?? existing?.weightGrams,
       fuelValue: getString(protoVal, 'fuel_value') ?? existing?.fuelValue,
       ...(fuelCategories.length > 0 ? { fuelCategories } : {}),
-      ...(burntResultRaw ? { burntResult: normalizeFactorioId(burntResultRaw) } : {}),
+      ...(burntResultRaw ? { burntResult: normalizeCapytorioId(burntResultRaw) } : {}),
       spoilTicks: getNumber(protoVal, 'spoil_ticks') ?? existing?.spoilTicks,
-      ...(spoilResultRaw ? { spoilResult: normalizeFactorioId(spoilResultRaw) } : {}),
+      ...(spoilResultRaw ? { spoilResult: normalizeCapytorioId(spoilResultRaw) } : {}),
       status,
     };
   }
@@ -1319,7 +1315,7 @@ export function parseCapytorioLuaPackBundle(
     const entityType = getString(protoVal, 'type');
     const rawName = getString(protoVal, 'name');
     if (!entityType || !rawName) continue;
-    const id = normalizeFactorioId(rawName);
+    const id = normalizeCapytorioId(rawName);
     if (!id) continue;
     const fpTbl = getTable(protoVal, 'footprint');
     const width = fpTbl && typeof fpTbl.array[0] === 'number' ? Math.max(1, Math.round(fpTbl.array[0])) : 1;
@@ -1389,7 +1385,7 @@ export function parseCapytorioLuaPackBundle(
     if (pType !== 'planet' && pType !== 'space-location') continue;
     const rawName = getString(protoVal, 'name');
     if (!rawName) continue;
-    const id = normalizeFactorioId(rawName);
+    const id = normalizeCapytorioId(rawName);
     const enemyRaw = getString(protoVal, 'enemy_faction');
     const reqTechRaw = getString(protoVal, 'required_tech');
     planets.push({
@@ -1406,9 +1402,9 @@ export function parseCapytorioLuaPackBundle(
       solarPowerPct: getNumber(protoVal, 'solar_power') ?? 100,
       dayNightCycleSec: getNumber(protoVal, 'day_night_cycle_sec') ?? 0,
       cssColor: getString(protoVal, 'css_color') ?? '#38bdf8',
-      resources: parseStringArray(getTable(protoVal, 'resources')).map(normalizeFactorioId),
-      enemyFactionId: enemyRaw ? normalizeFactorioId(enemyRaw) : null,
-      requiredTechId: reqTechRaw ? normalizeFactorioId(reqTechRaw) : undefined,
+      resources: parseStringArray(getTable(protoVal, 'resources')).map(normalizeCapytorioId),
+      enemyFactionId: enemyRaw ? normalizeCapytorioId(enemyRaw) : null,
+      requiredTechId: reqTechRaw ? normalizeCapytorioId(reqTechRaw) : undefined,
       description: getString(protoVal, 'description') ?? '',
     });
   }
@@ -1419,7 +1415,7 @@ export function parseCapytorioLuaPackBundle(
     if (getString(protoVal, 'type') !== 'quality') continue;
     const rawName = getString(protoVal, 'name');
     if (!rawName) continue;
-    const id = normalizeFactorioId(rawName);
+    const id = normalizeCapytorioId(rawName);
     const colorHex = parseColorHexFromTable(getTable(protoVal, 'color'), 0xb4b4b4);
     const cssColor = getString(protoVal, 'css_color') ?? hexNumToCss(colorHex);
     const nextRaw = getString(protoVal, 'next');
@@ -1433,13 +1429,13 @@ export function parseCapytorioLuaPackBundle(
       statMultiplier: getNumber(protoVal, 'stat_multiplier') ?? +(1 + 0.3 * level).toFixed(2),
       colorHex,
       cssColor,
-      nextId: nextRaw ? normalizeFactorioId(nextRaw) : undefined,
+      nextId: nextRaw ? normalizeCapytorioId(nextRaw) : undefined,
       nextProbability: getNumber(protoVal, 'next_probability'),
       chainProbability: getNumber(protoVal, 'chain_probability'),
       beaconPowerUsageMultiplier: getNumber(protoVal, 'beacon_power_usage_multiplier') ?? 1.0,
       miningDrillResourceDrainMultiplier: getNumber(protoVal, 'mining_drill_resource_drain_multiplier') ?? 1.0,
       sciencePackDrainMultiplier: getNumber(protoVal, 'science_pack_drain_multiplier') ?? 1.0,
-      requiredTechId: reqTechRaw ? normalizeFactorioId(reqTechRaw) : undefined,
+      requiredTechId: reqTechRaw ? normalizeCapytorioId(reqTechRaw) : undefined,
       description: getString(protoVal, 'description') ?? '',
     });
   }
@@ -1451,7 +1447,7 @@ export function parseCapytorioLuaPackBundle(
     if (pType !== 'sausage-dog' && pType !== 'sausage-dog-kennel') continue;
     const rawName = getString(protoVal, 'name');
     if (!rawName) continue;
-    const id = normalizeFactorioId(rawName);
+    const id = normalizeCapytorioId(rawName);
     const fpTbl = getTable(protoVal, 'footprint');
     const resTbl = getTable(protoVal, 'resistances');
     const resistances: Record<string, number> = {};
@@ -1465,7 +1461,7 @@ export function parseCapytorioLuaPackBundle(
       kind: pType === 'sausage-dog-kennel' ? 'kennel' : 'dog',
       name: getString(protoVal, 'capytorio_label') ?? formatProceduralTitle(id),
       status: normalizeCatalogStatus(getString(protoVal, 'capytorio_status')),
-      planetId: normalizeFactorioId(getString(protoVal, 'planet') ?? 'nauvis'),
+      planetId: toNativeCapyPlanetId(getString(protoVal, 'planet') ?? 'capys_world'),
       cssColor: getString(protoVal, 'css_color') ?? '#d97706',
       naturalSegments: getNumber(protoVal, 'natural_segments'),
       maxSegments: getNumber(protoVal, 'max_segments'),
@@ -1495,7 +1491,7 @@ export function parseCapytorioLuaPackBundle(
       if (getString(protoVal, 'type') !== 'technology') continue;
       const rawTechId = getString(protoVal, 'name');
       if (!rawTechId) continue;
-      const id = normalizeFactorioId(rawTechId);
+      const id = normalizeCapytorioId(rawTechId);
       if (!id || seenTechIds.has(id)) continue;
       seenTechIds.add(id);
 
@@ -1503,7 +1499,7 @@ export function parseCapytorioLuaPackBundle(
         ? 'live'
         : normalizeCatalogStatus(getString(protoVal, 'capytorio_status'));
 
-      const prerequisites = parseStringArray(getTable(protoVal, 'prerequisites')).map(normalizeFactorioId);
+      const prerequisites = parseStringArray(getTable(protoVal, 'prerequisites')).map(normalizeCapytorioId);
       const unlockedList: string[] = [];
       const unlocksSpaceLocations: string[] = [];
       const unlocksQualities: string[] = [];
@@ -1516,7 +1512,7 @@ export function parseCapytorioLuaPackBundle(
           if (evType === 'unlock-recipe') {
             const recName = getString(ev, 'recipe');
             if (recName) {
-              const normRec = normalizeFactorioId(recName);
+              const normRec = normalizeCapytorioId(recName);
               unlockedList.push(normRec);
               if (!recipeUnlockedByTech.has(normRec)) {
                 recipeUnlockedByTech.set(normRec, id);
@@ -1524,10 +1520,10 @@ export function parseCapytorioLuaPackBundle(
             }
           } else if (evType === 'unlock-space-location') {
             const loc = getString(ev, 'space_location');
-            if (loc) unlocksSpaceLocations.push(normalizeFactorioId(loc));
+            if (loc) unlocksSpaceLocations.push(normalizeCapytorioId(loc));
           } else if (evType === 'unlock-quality') {
             const q = getString(ev, 'quality');
-            if (q) unlocksQualities.push(normalizeFactorioId(q));
+            if (q) unlocksQualities.push(normalizeCapytorioId(q));
           } else if (evType) {
             const numMod = getNumber(ev, 'modifier') ?? getNumber(ev, 'change');
             const boolMod = getBoolean(ev, 'modifier');
@@ -1546,9 +1542,9 @@ export function parseCapytorioLuaPackBundle(
               modifiers.push({
                 type: evType,
                 modifier: modVal,
-                ...(modRecipe ? { recipe: normalizeFactorioId(modRecipe) } : {}),
-                ...(modAmmoCat ? { ammoCategory: normalizeFactorioId(modAmmoCat) } : {}),
-                ...(modTurretId ? { turretId: normalizeFactorioId(modTurretId) } : {}),
+                ...(modRecipe ? { recipe: normalizeCapytorioId(modRecipe) } : {}),
+                ...(modAmmoCat ? { ammoCategory: normalizeCapytorioId(modAmmoCat) } : {}),
+                ...(modTurretId ? { turretId: normalizeCapytorioId(modTurretId) } : {}),
               });
             }
           }
@@ -1581,9 +1577,9 @@ export function parseCapytorioLuaPackBundle(
           const tFluid = getString(triggerTbl, 'fluid');
           researchTrigger = {
             type: tType,
-            ...(tItem ? { item: normalizeFactorioId(tItem) } : {}),
-            ...(tEntity ? { entity: normalizeFactorioId(tEntity) } : {}),
-            ...(tFluid ? { fluid: normalizeFactorioId(tFluid) } : {}),
+            ...(tItem ? { item: normalizeCapytorioId(tItem) } : {}),
+            ...(tEntity ? { entity: normalizeCapytorioId(tEntity) } : {}),
+            ...(tFluid ? { fluid: normalizeCapytorioId(tFluid) } : {}),
             ...(getNumber(triggerTbl, 'count') !== undefined ? { count: getNumber(triggerTbl, 'count') } : {}),
           };
         }
@@ -1645,7 +1641,7 @@ export function parseCapytorioLuaPackBundle(
       if (getString(protoVal, 'type') !== 'recipe') continue;
       const rawRecName = getString(protoVal, 'name');
       if (!rawRecName) continue;
-      const id = normalizeFactorioId(rawRecName);
+      const id = normalizeCapytorioId(rawRecName);
       if (!id || id === 'rocket_control_unit' || seenRecipeIds.has(id)) continue;
 
       const status: CapytorioCatalogStatus = isCustomOverride
@@ -1733,7 +1729,7 @@ export function parseCapytorioLuaPackBundle(
       if (!result) {
         const singleRes = getString(normalTbl, 'result') ?? getString(protoVal, 'result');
         if (singleRes) {
-          result = normalizeFactorioId(singleRes);
+          result = normalizeCapytorioId(singleRes);
           resultCount = Math.max(
             1,
             Math.round(getNumber(normalTbl, 'result_count') ?? getNumber(protoVal, 'result_count') ?? 1)

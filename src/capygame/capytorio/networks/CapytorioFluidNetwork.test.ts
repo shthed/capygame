@@ -320,11 +320,11 @@ test('Offshore pump shoreline validation & auto-orientation + end-to-end Boiler 
   assert.equal(inlandRes.ok, false);
   assert.match(inlandRes.reason ?? '', /shoreline/i);
 
-  // Find a real shoreline tile on the Nauvis map and verify placement succeeds & pumps water
+  // Find a real shoreline tile on the Capys World map and verify placement succeeds & pumps water
   const shore = findShorelineTile(engine);
   if (shore) {
     const shoreRes = engine.placeMachine('offshore_pump', shore.gx, shore.gz, 0);
-    assert.equal(shoreRes.ok, true, 'Offshore pump places cleanly on real Nauvis shoreline');
+    assert.equal(shoreRes.ok, true, 'Offshore pump places cleanly on real Capys World shoreline');
     engine.step(0.1);
     const snap = engine.fluidNetwork.getMachineFluidSnapshots(shoreRes.machine!.id);
     assert.equal(snap[0]?.fluidId, 'water');
@@ -533,7 +533,7 @@ test('Clean v6 save schema persists fluid levels/temperatures and cleanly discar
   assert.equal(snaps[0]?.temperature, 165, 'Steam temperature round-trips cleanly');
 
   // Legacy v4/v5/v6/v7 saves are cleanly discarded by sanitizeCapytorioStateShallow
-  const legacyV7 = { version: 7, machines: saved.surfaces.nauvis.machines, pocketItems: {}, unlockedTechs: [] };
+  const legacyV7 = { version: 7, machines: saved.surfaces.capys_world.machines, pocketItems: {}, unlockedTechs: [] };
   assert.equal(sanitizeCapytorioStateShallow(legacyV7), undefined, 'Legacy v7 save must be discarded');
   const legacyV6 = { ...legacyV7, version: 6 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV6), undefined, 'Legacy v6 save must be discarded');

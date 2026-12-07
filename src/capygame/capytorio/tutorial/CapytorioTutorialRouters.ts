@@ -848,7 +848,7 @@ export function reservePipeTunnelSpans(
 }
 
 // ---------------------------------------------------------------------------
-// 3. Thermal Heat Pipe Router (Nuclear Power & Aquilo Heating Grids)
+// 3. Thermal Heat Pipe Router (Nuclear Power & Penguin World Heating Grids)
 // ---------------------------------------------------------------------------
 
 /**

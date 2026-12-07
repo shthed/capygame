@@ -54,7 +54,12 @@ import {
   WUBE_FACTORIO_DATA_REPO_URL,
   WUBE_FACTORIO_DATA_TAG,
   resolveWubeFactorioDataUrl,
-} from './FactorioDataSourceIndex';
+} from './CapytorioDataSourceIndex';
+import {
+  toExternalFactorioHyphenId,
+  toExternalFactorioUnderscoreId,
+  toExternalFactorioWikiTitle,
+} from './CapytorioExternalIdCodec';
 import {
   CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID,
   CAPYPEDIA_DOC_README_ENTRY_ID,
@@ -211,7 +216,7 @@ const RESOURCE_DESCRIPTIONS: Record<string, string> = {
   uranium_ore:
     'Luminous radioactive ore veins outside the starting area. Mine with Sulfuric acid piped into Electric mining drills and enrich in a Centrifuge.',
   uranium_235:
-    'Enriched fissile isotope produced by Uranium processing and Kovarex enrichment for fabricating 8 GJ Uranium fuel cells.',
+    'Enriched fissile isotope produced by Uranium processing and Cascade enrichment for fabricating 8 GJ Uranium fuel cells.',
   uranium_fuel_cell:
     'High-density 8 GJ nuclear fuel assembly powering 5×5 Nuclear reactors (and delivering 60.0s sustained burn in Capytorio generators).',
   yuzu_sap:
@@ -222,7 +227,7 @@ const RESOURCE_DESCRIPTIONS: Record<string, string> = {
 
 const VARIANT_DESCRIPTIONS: Record<string, string> = {
   pumpjack: 'Heavy 3×3 nodding-donkey derrick placed directly over Crude oil wells (and Space Age vents) to pump continuous fluid onto your pipeline network.',
-  centrifuge: 'High-speed 3×3 isotopic enrichment plant that refines mined Uranium ore into fissile Uranium-235, Kovarex cycles, and Uranium fuel cells.',
+  centrifuge: 'High-speed 3×3 isotopic enrichment plant that refines mined Uranium ore into fissile Uranium-235, Cascade cycles, and Uranium fuel cells.',
   pipe: 'Pressurized 1×1 industrial fluid conduit connecting Offshore pumps, Boilers, Oil refineries, Chemical plants, and Storage tanks.',
   pipe_to_ground: 'Subterranean 1×1 fluid conduit pair jumping up to 10 tiles (9-tile gap) underneath belt buses and rail yards.',
   pump: 'High-pressure 1×2 directional inline booster pump moving up to 1,200 fluid/s and extending pipelines past 320×320 segments.',
@@ -233,12 +238,12 @@ const VARIANT_DESCRIPTIONS: Record<string, string> = {
   train_stop: 'Automated 2×2 railway station beacon and signal mast that marks loading and unloading zones along rail corridors.',
   locomotive: 'Heavy 600 kW railway engine hauling Cargo, Fluid, and Artillery wagons along automated train schedules.',
   cargo_wagon: '40-slot armored railway freight car built to haul bulk plates, circuits, and ore shipments along rail lines.',
-  roboport: '4×4 autonomous robotics hangar providing a 50×50 logistic zone, 110×110 construction zone, and fast charging pads for flying robots.',
+  beeport: '4×4 golden beehive hangar providing a 50×50 forager zone, 110×110 worker zone, and fast charging pads for Worker and Forager bees.',
   boiler: '3×2 coal/solid-fuel steam boiler consuming 1.8 MW of chemical fuel to convert 6/s Water into 60/s 165 C Steam (feeds 2 Steam engines).',
   steam_engine: '3×5 reciprocating generator consuming 30/s 165 C Steam to supply 900 kW of load-throttled electric power.',
   steam_turbine: 'High-output 3×5 multi-stage steam turbine consuming 60/s 500 C Steam from Heat exchangers to generate 5.82 MW.',
-  solar_panel: 'Clean 3×3 photovoltaic collector array delivering 60 kW peak on Nauvis (400% on Vulcanus, 300% in orbit, 1% on Aquilo).',
-  accumulator: 'High-voltage 2×2 5 MJ capacitor bank charging and discharging at up to 300 kW to buffer solar nights and Fulgora lightning.',
+  solar_panel: 'Clean 3×3 photovoltaic collector array delivering 60 kW peak on Capys World (400% on Lava World, 300% in orbit, 1% on Penguin World).',
+  accumulator: 'High-voltage 2×2 5 MJ capacitor bank charging and discharging at up to 300 kW to buffer solar nights and Zappy World lightning.',
   nuclear_reactor: 'Containment-shielded 5×5 Cherenkov fission core generating 40 MW of thermal heat (+100% per adjacent active reactor).',
   beacon: `3×3 module transmission tower that broadcasts +${Math.round(CAPYTORIO_BEACON_SPEC.baseSpeedBonus * 100)}% base speed plus ${Math.round(CAPYTORIO_BEACON_SPEC.transmissionEfficiency * 100)}% of socketed speed and efficiency module bonuses across a ${CAPYTORIO_BEACON_SPEC.supplyAreaTiles}×${CAPYTORIO_BEACON_SPEC.supplyAreaTiles} square supply area (${CAPYTORIO_BEACON_SPEC.supplyAreaDistance} tiles outward).`,
   radar: '3×3 rotating long-range reconnaissance dish that continuously scans surrounding factory sectors and relays wireless circuit signals.',
@@ -323,7 +328,6 @@ const CAPYTORIO_ORIGINAL_ENTRY_IDS = new Set<string>([
 
 const WIKI_TITLE_OVERRIDES: Record<string, string> = {
   fusion_plasma: 'Plasma',
-  'tech:captive_biter_spawner': 'Captive biter spawner (research)',
   'world:tree': 'Tree',
 };
 
@@ -345,7 +349,7 @@ const FACTORIOPEDIA_ITEM_TYPE_OVERRIDES: Record<string, string> = {
   artillery_wagon: 'item-with-entity-data',
   car: 'item-with-entity-data',
   tank: 'item-with-entity-data',
-  spidertron: 'item-with-entity-data',
+  capytron: 'item-with-entity-data',
   light_armor: 'armor',
   heavy_armor: 'armor',
   modular_armor: 'armor',
@@ -377,7 +381,7 @@ const FACTORIOPEDIA_ITEM_TYPE_OVERRIDES: Record<string, string> = {
   tesla_ammo: 'ammo',
   railgun_ammo: 'ammo',
   capture_robot_rocket: 'ammo',
-  spidertron_remote: 'selection-tool',
+  capytron_remote: 'selection-tool',
   discharge_defense_remote: 'capsule',
   artillery_targeting_remote: 'capsule',
   blueprint: 'blueprint',
@@ -388,16 +392,16 @@ const FACTORIOPEDIA_ITEM_TYPE_OVERRIDES: Record<string, string> = {
   cluster_grenade: 'capsule',
   poison_capsule: 'capsule',
   slowdown_capsule: 'capsule',
-  defender_capsule: 'capsule',
-  distractor_capsule: 'capsule',
-  destroyer_capsule: 'capsule',
+  defender_bee_capsule: 'capsule',
+  distractor_bee_capsule: 'capsule',
+  destroyer_bee_capsule: 'capsule',
   cliff_explosives: 'capsule',
   raw_fish: 'capsule',
-  yumako: 'capsule',
-  jellynut: 'capsule',
-  yumako_mash: 'capsule',
-  jelly: 'capsule',
-  bioflux: 'capsule',
+  yuzu_melon: 'capsule',
+  lotus_nut: 'capsule',
+  yuzu_mash: 'capsule',
+  lotus_jelly: 'capsule',
+  bio_nectar: 'capsule',
 };
 
 const FACTORIOPEDIA_MODULE_RE = /^(?:speed|efficiency|productivity|quality)_module(?:_[23])?$/;
@@ -439,7 +443,10 @@ export function resolveCapytorioExternalLinks(
     return undefined;
   }
 
-  const factorioDataUrl = resolveWubeFactorioDataUrl(entry.id);
+  const strippedId = entry.id.replace(/^(?:planet|tech|quality):/, '');
+  const factorioDataUrl =
+    resolveWubeFactorioDataUrl(entry.id) ??
+    resolveWubeFactorioDataUrl(toExternalFactorioUnderscoreId(strippedId));
   const dataLinkFields = factorioDataUrl
     ? { factorioDataUrl, factorioDataLabel: 'wube/factorio-data' }
     : {};
@@ -482,14 +489,15 @@ export function resolveCapytorioExternalLinks(
   }
 
   if (entry.kind === 'planet') {
-    const slug = entry.id.replace(/^planet:/, '').replace(/_/g, '-');
+    const rawPlanetId = entry.id.replace(/^planet:/, '');
+    const slug = toExternalFactorioHyphenId(rawPlanetId);
     const fpType =
-      slug === 'space-platform'
+      rawPlanetId === 'space_platform'
         ? 'surface'
-        : slug === 'solar-system-edge' || slug === 'shattered-planet'
+        : rawPlanetId === 'solar_system_edge' || rawPlanetId === 'booped_planet'
           ? 'space-location'
           : 'planet';
-    const wikiTitle = WIKI_TITLE_OVERRIDES[entry.id] ?? entry.title;
+    const wikiTitle = WIKI_TITLE_OVERRIDES[entry.id] ?? toExternalFactorioWikiTitle(rawPlanetId, entry.title);
     return {
       wikiUrl: `${FACTORIO_WIKI_BASE_URL}/${encodeFactorioWikiTitle(wikiTitle)}`,
       wikiLabel: 'Factorio Wiki',
@@ -500,10 +508,16 @@ export function resolveCapytorioExternalLinks(
   }
 
   if (entry.kind === 'tech') {
-    const wikiTitle = WIKI_TITLE_OVERRIDES[entry.id] ?? `${entry.title} (research)`;
+    const rawTechId = entry.id.replace(/^tech:/, '');
+    const resolvedTitle =
+      WIKI_TITLE_OVERRIDES[entry.id] ??
+      toExternalFactorioWikiTitle(rawTechId, `${entry.title} (research)`);
+    const wikiTitle = resolvedTitle.endsWith('(research)')
+      ? resolvedTitle
+      : `${resolvedTitle} (research)`;
     const fpSlug =
       FACTORIOPEDIA_TECH_SLUG_OVERRIDES[entry.id] ??
-      entry.id.replace(/^tech:/, '').replace(/_/g, '-');
+      toExternalFactorioHyphenId(rawTechId);
     return {
       wikiUrl: `${FACTORIO_WIKI_BASE_URL}/${encodeFactorioWikiTitle(wikiTitle)}`,
       wikiLabel: 'Factorio Wiki',
@@ -514,7 +528,7 @@ export function resolveCapytorioExternalLinks(
   }
 
   // machine | item
-  const wikiTitle = WIKI_TITLE_OVERRIDES[entry.id] ?? entry.title;
+  const wikiTitle = WIKI_TITLE_OVERRIDES[entry.id] ?? toExternalFactorioWikiTitle(entry.id, entry.title);
   const wikiUrl = `${FACTORIO_WIKI_BASE_URL}/${encodeFactorioWikiTitle(wikiTitle)}`;
   if (FACTORIOPEDIA_OMIT_IDS.has(entry.id)) {
     return {
@@ -523,7 +537,7 @@ export function resolveCapytorioExternalLinks(
       ...dataLinkFields,
     };
   }
-  const slug = entry.id.replace(/_/g, '-');
+  const slug = toExternalFactorioHyphenId(entry.id);
   const fpType = resolveFactoriopediaItemType(entry.id);
   return {
     wikiUrl,
@@ -1464,7 +1478,7 @@ export function buildCapytorioPediaCatalog(
         stats.push({ label: 'Built-in Prod', value: `+${Math.round(entitySpec.baseProductivity * 100)}%` });
       }
       if (entitySpec?.heatingEnergyKw && entitySpec.heatingEnergyKw > 0) {
-        stats.push({ label: 'Aquilo Heat', value: `${entitySpec.heatingEnergy}` });
+        stats.push({ label: 'Penguin World Heat', value: `${entitySpec.heatingEnergy}` });
       }
       if (entitySpec?.inventorySize) {
         stats.push({ label: 'Slots', value: `${entitySpec.inventorySize} slots` });
@@ -1484,7 +1498,7 @@ export function buildCapytorioPediaCatalog(
         });
       }
 
-      if (meta.id === 'roboport') {
+      if (meta.id === 'beeport') {
         tips.push('Provides a 50×50 logistic coverage area and 110×110 construction zone for Logistic and Construction robots.');
       } else if (meta.id === 'beacon') {
         tips.push(
@@ -1528,7 +1542,7 @@ export function buildCapytorioPediaCatalog(
         tips.push('Burns cleanly inside Boilers, Stone/Steel furnaces, and Burner drills.');
       } else {
         tips.push('Stand near or point at a deposit and press [E] to hand-mine directly into your pocket.');
-        tips.push('Place an Electric mining drill (or Big mining drill on Vulcanus) directly over the ore seam to automate extraction.');
+        tips.push('Place an Electric mining drill (or Big mining drill on Lava World) directly over the ore seam to automate extraction.');
       }
     } else {
       const fuelInfo = buildFuelSummary(meta.id);
@@ -1988,7 +2002,7 @@ const CAPYPEDIA_ENTRY_PRIORITY: ReadonlyMap<string, number> = buildOrderIndexMap
   'artillery_turret',
   'car',
   'tank',
-  'spidertron',
+  'capytron',
   // Logistics (Belts -> Inserters -> Chests -> Power Poles & Heat -> Pipes -> Circuits -> Bots -> Rails -> Tiles)
   'transport_belt',
   'fast_transport_belt',
@@ -2035,7 +2049,7 @@ const CAPYPEDIA_ENTRY_PRIORITY: ReadonlyMap<string, number> = buildOrderIndexMap
   'programmable_speaker',
   'display_panel',
   'small_lamp',
-  'roboport',
+  'beeport',
   'construction_robot',
   'logistic_robot',
   'repair_pack',
@@ -2070,8 +2084,8 @@ const CAPYPEDIA_ENTRY_PRIORITY: ReadonlyMap<string, number> = buildOrderIndexMap
   'tungsten_ore',
   'scrap',
   'holmium_ore',
-  'yumako',
-  'jellynut',
+  'yuzu_melon',
+  'lotus_nut',
   'ice',
   'metallic_asteroid_chunk',
   'carbonic_asteroid_chunk',
@@ -2157,14 +2171,14 @@ const CAPYPEDIA_ENTRY_PRIORITY: ReadonlyMap<string, number> = buildOrderIndexMap
   'satellite',
   'space_platform_starter_pack',
   // Planets
-  'planet:nauvis',
+  'planet:capys_world',
   'planet:space_platform',
-  'planet:vulcanus',
-  'planet:fulgora',
-  'planet:gleba',
-  'planet:aquilo',
+  'planet:lava_world',
+  'planet:zappy_world',
+  'planet:swamp_world',
+  'planet:penguin_world',
   'planet:solar_system_edge',
-  'planet:shattered_planet',
+  'planet:booped_planet',
   // World
   'world:beacon',
   'world:tree',
@@ -2187,11 +2201,11 @@ const SCIENCE_PACK_TIER_ORDER: Readonly<Record<string, number>> = {
 };
 
 const PLANET_NAME_TIER_ORDER: Readonly<Record<string, number>> = {
-  nauvis: 0,
-  vulcanus: 1,
-  fulgora: 2,
-  gleba: 3,
-  aquilo: 4,
+  capys_world: 0,
+  lava_world: 1,
+  zappy_world: 2,
+  swamp_world: 3,
+  penguin_world: 4,
 };
 
 function compareNaturalTitle(a: string, b: string): number {

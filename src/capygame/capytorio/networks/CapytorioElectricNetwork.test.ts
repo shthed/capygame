@@ -160,10 +160,10 @@ test('Factorio 7-minute Solar day/night curve and Accumulator 5 MJ charge/discha
   const serialized = engine.serialize();
   assert.equal(serialized.format, 'capytorio-save-envelope');
   assert.equal(serialized.schemaVersion, 1);
-  const accSaved = serialized.surfaces.nauvis.machines.find((m) => m.variantItemId === 'accumulator');
+  const accSaved = serialized.surfaces.capys_world.machines.find((m) => m.variantItemId === 'accumulator');
   assert.ok(accSaved && (accSaved.accumulatorEnergyMj ?? 0) > 0, 'Serialized Envelope v1 state must persist accumulatorEnergyMj');
 
-  const legacyV7 = { version: 7, machines: serialized.surfaces.nauvis.machines, pocketItems: {}, unlockedTechs: [] };
+  const legacyV7 = { version: 7, machines: serialized.surfaces.capys_world.machines, pocketItems: {}, unlockedTechs: [] };
   assert.equal(sanitizeCapytorioStateShallow(legacyV7), undefined, 'Shallow guard must reject legacy v7 saves');
   const legacyV6 = { ...legacyV7, version: 6 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV6), undefined, 'Shallow guard must reject legacy v6 saves');

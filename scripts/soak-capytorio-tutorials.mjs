@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Parallel Capytorio Autopilot Tutorial Soak Harness
-// Runs Starter Factory + Coal Power tutorials across arbitrary Nauvis seeds in parallel
+// Runs Starter Factory + Coal Power tutorials across arbitrary Capys World seeds in parallel
 // via node:worker_threads with dynamic work-stealing chunks and isolated mapgen kernels.
 // Default --seeds=100 gives a fast, statistically useful 95% one-sided CI lower bound >= 97.0%.
 //
@@ -28,7 +28,7 @@ import {
   capytorioGridToWorldZ,
 } from '../src/capygame/capytorio/sim/CapytorioFactoryEngine';
 import { resetActiveCapytorioMapGenToDefault } from '../src/capygame/capytorio/mapgen/CapytorioTerrainGen';
-import { createCapytorioMapPreset } from '../src/capygame/capytorio/core/FactorioMapExchangeCodec';
+import { createCapytorioMapPreset } from '../src/capygame/capytorio/core/CapytorioMapExchangeCodec';
 import { CapytorioStarterTutorialRunner } from '../src/capygame/capytorio/tutorial/CapytorioStarterTutorialRunner';
 import { CapytorioCoalPowerTutorialRunner } from '../src/capygame/capytorio/tutorial/CapytorioCoalPowerTutorialRunner';
 import { CapytorioTutorialScienceRunner } from '../src/capygame/capytorio/tutorial/CapytorioTutorialScienceRunner';

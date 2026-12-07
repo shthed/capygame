@@ -4,19 +4,19 @@ import { CapytorioItemIcon, CapytorioMachineIcon } from './CapytorioSlotIcon';
 
 export const DIR_LABELS = ['N', 'E', 'S', 'W'] as const;
 
-export const FACTORIO_PANEL_FRAME =
+export const CAPYTORIO_PANEL_FRAME =
   'rounded-[3px] bg-[#1f2126] border-2 border-[#3c4049] border-t-[#545966] border-l-[#4c515c] border-b-[#111216] border-r-[#111216] shadow-[0_18px_48px_rgba(0,0,0,0.72)]';
 
-export const FACTORIO_HEADER_BAR =
+export const CAPYTORIO_HEADER_BAR =
   'px-3 py-1.5 bg-[#2c2f36] border-b-2 border-[#121317] flex items-center justify-between gap-2';
 
-export const FACTORIO_WELL =
+export const CAPYTORIO_WELL =
   'rounded-[2px] bg-[#16181c] border border-[#0b0c0e] border-b-[#353942] border-r-[#353942]';
 
-export const FACTORIO_BTN_IDLE =
+export const CAPYTORIO_BTN_IDLE =
   'bg-[#2b2e35] hover:bg-[#393d46] border border-[#4a4f5b] border-b-[#14161a] border-r-[#14161a] text-[#e4e6eb]';
 
-export const FACTORIO_BTN_ACTIVE =
+export const CAPYTORIO_BTN_ACTIVE =
   'bg-[#e58926] hover:bg-[#ef9837] border border-[#f8c173] border-b-[#8b4f0f] border-r-[#8b4f0f] text-[#151618] font-bold';
 
 export function hexToCss(hex: number): string {
@@ -77,7 +77,7 @@ export const CapytorioTooltip: React.FC<CapytorioTooltipProps> = ({ hoverTooltip
       data-testid="capytorio-item-tooltip"
       role="tooltip"
       style={{ left: `${Math.round(left)}px`, width: `${tipWidth}px`, ...verticalStyle }}
-      className={`fixed z-[80] pointer-events-none ${FACTORIO_PANEL_FRAME} bg-[#181a20]/98 text-[#e6e8ec] p-2 space-y-1.5`}
+      className={`fixed z-[80] pointer-events-none ${CAPYTORIO_PANEL_FRAME} bg-[#181a20]/98 text-[#e6e8ec] p-2 space-y-1.5`}
     >
       <div className="flex items-start gap-2">
         <div className="w-7 h-7 rounded-[2px] bg-[#101216] border border-[#2f333d] flex items-center justify-center shrink-0">

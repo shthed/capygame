@@ -43,11 +43,11 @@ export const CAPYTORIO_BACKGROUND_SURFACE_STEP_HZ = 5;
 export const CAPYTORIO_BACKGROUND_SURFACE_QUANTUM_SEC = 1 / CAPYTORIO_BACKGROUND_SURFACE_STEP_HZ;
 
 const VALID_PLANET_IDS: ReadonlySet<string> = new Set<CapytorioPlanetId>([
-  'nauvis',
-  'vulcanus',
-  'gleba',
-  'fulgora',
-  'aquilo',
+  'capys_world',
+  'lava_world',
+  'swamp_world',
+  'zappy_world',
+  'penguin_world',
 ]);
 
 interface SurfaceEntry {
@@ -69,14 +69,14 @@ interface SurfaceEntry {
 export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
   private readonly surfaces = new Map<CapytorioSurfaceId, SurfaceEntry>();
   private readonly surfaceList: SurfaceEntry[] = [];
-  private activeSurfaceId: CapytorioSurfaceId = 'nauvis';
-  private physicalSurfaceId: CapytorioPlanetId = 'nauvis';
-  private hydratedViewedSurfaceId: CapytorioSurfaceId = 'nauvis';
+  private activeSurfaceId: CapytorioSurfaceId = 'capys_world';
+  private physicalSurfaceId: CapytorioPlanetId = 'capys_world';
+  private hydratedViewedSurfaceId: CapytorioSurfaceId = 'capys_world';
   private hydratedRemoteViewActive = false;
   private universeSimSec = 0;
   public spacePlatformEngine: CapytorioSpacePlatformEngineHandle | null = null;
   private stashedSpacePlatforms: CapytorioSaveEnvelope['spacePlatforms'] | null = null;
-  public readonly visitedPlanets = new Set<CapytorioPlanetId>(['nauvis']);
+  public readonly visitedPlanets = new Set<CapytorioPlanetId>(['capys_world']);
   private workerBgAccumSec = 0;
   private backgroundCheckpointVersion = 0;
   public readonly upsScheduler = new CapytorioUpsScheduler(CAPYTORIO_FIXED_UPS_TARGET);
@@ -84,7 +84,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
 
   public constructor(
     primaryEngine: CapytorioFactoryEngine,
-    primarySurfaceId: CapytorioSurfaceId = 'nauvis',
+    primarySurfaceId: CapytorioSurfaceId = 'capys_world',
     spacePlatformEngine?: CapytorioSpacePlatformEngineHandle | null,
     bgWorkerBridge?: CapytorioBackgroundSimBridge
   ) {
@@ -158,7 +158,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       engine.sausageDogsEnabled = false;
       engine.solarOutput01 = properties.solarPowerInSpacePct / 100;
     } else {
-      engine.sausageDogsEnabled = surfaceId === 'nauvis';
+      engine.sausageDogsEnabled = surfaceId === 'capys_world';
       if (engine.solarOutput01 > 1.0) {
         engine.solarOutput01 = 1.0;
       }
@@ -319,8 +319,8 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       if (next) this.activeSurfaceId = next;
     }
     if (this.physicalSurfaceId === surfaceId) {
-      if (this.surfaces.has('nauvis')) {
-        this.physicalSurfaceId = 'nauvis';
+      if (this.surfaces.has('capys_world')) {
+        this.physicalSurfaceId = 'capys_world';
       } else {
         for (let i = 0; i < this.surfaceList.length; i++) {
           const sid = this.surfaceList[i].surfaceId;
@@ -721,8 +721,8 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       resolvedPhysical = this.physicalSurfaceId;
     } else if (VALID_PLANET_IDS.has(this.activeSurfaceId) && this.surfaces.has(this.activeSurfaceId)) {
       resolvedPhysical = this.activeSurfaceId as CapytorioPlanetId;
-    } else if (this.surfaces.has('nauvis')) {
-      resolvedPhysical = 'nauvis';
+    } else if (this.surfaces.has('capys_world')) {
+      resolvedPhysical = 'capys_world';
     } else {
       for (let i = 0; i < this.surfaceList.length; i++) {
         const sid = this.surfaceList[i].surfaceId;
@@ -795,7 +795,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
 
     // 1. Hydrate visitedPlanets
     this.visitedPlanets.clear();
-    this.visitedPlanets.add('nauvis');
+    this.visitedPlanets.add('capys_world');
     if (Array.isArray(raw.universe.visitedPlanets)) {
       for (let i = 0; i < raw.universe.visitedPlanets.length; i++) {
         const pid = raw.universe.visitedPlanets[i];
@@ -833,8 +833,8 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
     if (!raw.surfaces[primarySurfaceId]) {
       if (raw.surfaces[raw.universe.activeSurfaceId]) {
         primarySurfaceId = raw.universe.activeSurfaceId;
-      } else if (raw.surfaces.nauvis) {
-        primarySurfaceId = 'nauvis';
+      } else if (raw.surfaces.capys_world) {
+        primarySurfaceId = 'capys_world';
       } else {
         primarySurfaceId = surfaceEntries[0][0];
       }
@@ -908,7 +908,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
     }
 
     // 7. Resolve canonical physicalSurfaceId, activeSurfaceId, and Remote View state
-    let resolvedPhysical: CapytorioPlanetId = 'nauvis';
+    let resolvedPhysical: CapytorioPlanetId = 'capys_world';
     if (
       VALID_PLANET_IDS.has(raw.universe.physicalSurfaceId) &&
       this.surfaces.has(raw.universe.physicalSurfaceId)
@@ -916,8 +916,8 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       resolvedPhysical = raw.universe.physicalSurfaceId;
     } else if (VALID_PLANET_IDS.has(primarySurfaceId)) {
       resolvedPhysical = primarySurfaceId as CapytorioPlanetId;
-    } else if (this.surfaces.has('nauvis')) {
-      resolvedPhysical = 'nauvis';
+    } else if (this.surfaces.has('capys_world')) {
+      resolvedPhysical = 'capys_world';
     } else {
       for (let i = 0; i < this.surfaceList.length; i++) {
         const sid = this.surfaceList[i].surfaceId;

@@ -2284,7 +2284,7 @@ class CapyAudioService {
     oscB.stop(t + p.durationSec + 0.02);
   }
 
-  // Distinct Car / Tank / Spidertron boarding & warning horn
+  // Distinct Car / Tank / Capytron boarding & warning horn
   public playVehicleHorn(kind: VehicleHornKind = 'car'): void {
     if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;
     const now = this.nowMs();
@@ -2306,7 +2306,7 @@ class CapyAudioService {
     oscA.frequency.setValueAtTime(p.freqAHz, t);
     oscB.type = 'triangle';
     oscB.frequency.setValueAtTime(p.freqBHz, t);
-    if (kind === 'spidertron') {
+    if (kind === 'capytron') {
       oscA.frequency.exponentialRampToValueAtTime(p.freqAHz * 1.18, t + p.durationSec);
       oscB.frequency.exponentialRampToValueAtTime(p.freqBHz * 1.18, t + p.durationSec);
     }

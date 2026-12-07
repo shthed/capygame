@@ -1,7 +1,7 @@
 // Pure Deterministic Spatial Planner for the Capytorio Science & Labs Autopilot Tutorial
 // Expands an existing Starter Factory (or runs after Starter auto-bootstrap) to automate
 // Red (Automation), Green (Logistic), and Military science packs feeding a powered 4-Lab array.
-// Zero Three.js dependencies — 100% unit-testable via node:test across any Nauvis map seed.
+// Zero Three.js dependencies — 100% unit-testable via node:test across any Capys World map seed.
 
 import {
   CAPYTORIO_ELECTRIC_POLE_SPECS,

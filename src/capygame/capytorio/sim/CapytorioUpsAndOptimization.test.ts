@@ -23,7 +23,7 @@ import {
 import {
   DEFAULT_CAPYTORIO_MAP_GEN_CONFIG,
   cloneCapytorioMapGenConfig,
-} from '../core/FactorioMapExchangeCodec';
+} from '../core/CapytorioMapExchangeCodec';
 import { CapytorioSausageDogSystem, kennelCenterTile } from '../dogs/CapytorioSausageDogSystem';
 import type { CapytorioDogStepContext } from '../dogs/CapytorioDogContracts';
 import { createCirclePushScratch } from '../../engine/SurfaceCollisionMath';
@@ -33,7 +33,7 @@ import {
 } from '../workers/capytorioBackgroundSim.worker';
 import { CapytorioRailNetwork } from '../rail/CapytorioRailNetwork';
 import { CapytorioVehicleSystem } from '../rail/CapytorioVehicleSystem';
-import { CapytorioFulgoraKernel } from '../planets/fulgora/CapytorioFulgoraKernel';
+import { CapytorioZappyWorldKernel } from '../planets/zappy/CapytorioZappyWorldKernel';
 
 test('1. CapytorioUpsScheduler runs fixed 60 UPS ticks, clamps stalls, and smoothly lowers UPS under heavy CPU load', () => {
   const sched = new CapytorioUpsScheduler(60);
@@ -125,7 +125,7 @@ test('2. CapytorioUniverseManager stepFixedUps and CapytorioBackgroundSimBridge 
 
   const universe = new CapytorioUniverseManager(new CapytorioFactoryEngine());
   try {
-    universe.registerSurface('vulcanus', new CapytorioFactoryEngine(), false);
+    universe.registerSurface('lava_world', new CapytorioFactoryEngine(), false);
     assert.equal(universe.getOffThreadBackgroundSurfaceCount(), 0);
     const ticks = universe.stepFixedUps(1 / 30, 1);
     assert.ok(ticks >= 1, 'stepFixedUps should advance active surface');
@@ -359,7 +359,7 @@ test('5. Sausage Dog Kennels spawn strictly at Factorio enemy-base nests outside
     cfg.seed = 4242;
     cfg.startingArea = 1.0;
     cfg.sausageDogKennelFrequency = 1.0;
-    setActiveCapytorioMapGen(cfg, 'nauvis');
+    setActiveCapytorioMapGen(cfg, 'capys_world');
 
     // Inside Factorio starting area (chunks [-3..3], within ~128 tiles), zero biter spawners exist
     let insideSpawners = 0;
@@ -377,7 +377,7 @@ test('5. Sausage Dog Kennels spawn strictly at Factorio enemy-base nests outside
         outsideSpawners += sampleCapytorioBiterSpawnersInChunk(cx, cy).length / 2;
       }
     }
-    assert.ok(outsideSpawners > 0, 'Nauvis outside starting area must have authentic Factorio biter spawners');
+    assert.ok(outsideSpawners > 0, 'Capys World outside starting area must have authentic Factorio biter spawners');
 
     // Kennels discovered with Factorio sampler stay strictly outside the starting area
     const dogSys = new CapytorioSausageDogSystem();
@@ -713,22 +713,22 @@ test('7. Regression (Bug 1): background sim worker async-injects alien planet ke
   });
 
   try {
-    // 1. Seed a Fulgora surface with stormTimeSec = 0
+    // 1. Seed a Zappy World surface with stormTimeSec = 0
     const fulgoraEngine = new CapytorioFactoryEngine(undefined, {
-      fulgoraKernel: new CapytorioFulgoraKernel(),
+      zappyWorldKernel: new CapytorioZappyWorldKernel(),
     });
-    fulgoraEngine.surfaceId = 'fulgora';
+    fulgoraEngine.surfaceId = 'zappy_world';
     const initialFulgoraState = fulgoraEngine.serializeSurface();
-    const initialStormTime = initialFulgoraState.planetExtensions?.fulgora?.stormTimeSec ?? 0;
+    const initialStormTime = initialFulgoraState.planetExtensions?.zappyWorld?.stormTimeSec ?? 0;
 
-    // 2. Seed a Nauvis surface with a fueled moving locomotive on a straight East rail track
+    // 2. Seed a Capys World surface with a fueled moving locomotive on a straight East rail track
     const railNet = new CapytorioRailNetwork();
     const vehicleSys = new CapytorioVehicleSystem();
     const nauvisRailEngine = new CapytorioFactoryEngine(undefined, {
       railNetwork: railNet,
       vehicleSystem: vehicleSys,
     });
-    nauvisRailEngine.surfaceId = 'nauvis';
+    nauvisRailEngine.surfaceId = 'capys_world';
     for (let gx = 0; gx <= 40; gx += 2) {
       railNet.placeRail(gx, 0, 4, false, 'straight');
     }
@@ -750,14 +750,14 @@ test('7. Regression (Bug 1): background sim worker async-injects alien planet ke
     //    (proves FIFO async queue holds step_tick & extract_surface until dynamic extension imports complete)
     void runtime.enqueueMessage({
       type: 'register_surface',
-      surfaceId: 'fulgora',
+      surfaceId: 'zappy_world',
       state: initialFulgoraState,
       solarOutput01: 0.2,
       simSec: 0,
     });
     void runtime.enqueueMessage({
       type: 'register_surface',
-      surfaceId: 'nauvis',
+      surfaceId: 'capys_world',
       state: initialRailState,
       solarOutput01: 1.0,
       simSec: 0,
@@ -773,12 +773,12 @@ test('7. Regression (Bug 1): background sim worker async-injects alien planet ke
     const extractFulgoraP = runtime.enqueueMessage({
       type: 'extract_surface',
       requestId: 101,
-      surfaceId: 'fulgora',
+      surfaceId: 'zappy_world',
     });
     const extractNauvisP = runtime.enqueueMessage({
       type: 'extract_surface',
       requestId: 102,
-      surfaceId: 'nauvis',
+      surfaceId: 'capys_world',
     });
     await Promise.all([extractFulgoraP, extractNauvisP]);
 
@@ -791,18 +791,18 @@ test('7. Regression (Bug 1): background sim worker async-injects alien planet ke
         m.type === 'surface_extracted' && m.requestId === 102
     );
 
-    assert.ok(fulgoraExtracted?.state, 'Offloaded Fulgora surface must extract cleanly');
+    assert.ok(fulgoraExtracted?.state, 'Offloaded Zappy World surface must extract cleanly');
     assert.equal('pocketItems' in (fulgoraExtracted.state as unknown as Record<string, unknown>), false);
     assert.equal('unlockedTechs' in (fulgoraExtracted.state as unknown as Record<string, unknown>), false);
-    const steppedStormTime = fulgoraExtracted.state.planetExtensions?.fulgora?.stormTimeSec ?? 0;
+    const steppedStormTime = fulgoraExtracted.state.planetExtensions?.zappyWorld?.stormTimeSec ?? 0;
     assert.ok(
       steppedStormTime > initialStormTime + 1.0,
-      `Fulgora kernel stormTimeSec must actively step in background worker (initial=${initialStormTime}, stepped=${steppedStormTime})`
+      `Zappy World kernel stormTimeSec must actively step in background worker (initial=${initialStormTime}, stepped=${steppedStormTime})`
     );
 
-    assert.ok(nauvisExtracted?.state, 'Offloaded Nauvis rail surface must extract cleanly');
+    assert.ok(nauvisExtracted?.state, 'Offloaded Capys World rail surface must extract cleanly');
     const steppedTrain = nauvisExtracted.state.rails?.trains?.[0];
-    assert.ok(steppedTrain, 'Extracted Nauvis state must preserve train');
+    assert.ok(steppedTrain, 'Extracted Capys World state must preserve train');
     const trainAdvanced =
       steppedTrain.currentSegmentId !== initialSegmentId ||
       Math.abs(steppedTrain.segmentT - initialSegmentT) > 0.05 ||
@@ -821,7 +821,7 @@ test('7. Regression (Bug 1): background sim worker async-injects alien planet ke
         const m = msg as { type?: string; requestId?: number; surfaceId?: string };
         if (m.type === 'extract_surface' && typeof m.requestId === 'number') {
           const reqId = m.requestId;
-          const sid = (m.surfaceId ?? 'fulgora') as 'fulgora';
+          const sid = (m.surfaceId ?? 'zappy_world') as 'zappy_world';
           queueMicrotask(() => {
             this.onmessage?.({
               data: {
@@ -839,9 +839,9 @@ test('7. Regression (Bug 1): background sim worker async-injects alien planet ke
         terminatedCount++;
       },
     }));
-    assert.equal(bridge.registerBackgroundSurface('fulgora', initialFulgoraState, 0.2, 0), true);
+    assert.equal(bridge.registerBackgroundSurface('zappy_world', initialFulgoraState, 0.2, 0), true);
     assert.equal(terminatedCount, 0);
-    const extracted = await bridge.extractSurfaceAsync('fulgora');
+    const extracted = await bridge.extractSurfaceAsync('zappy_world');
     assert.ok(extracted);
     assert.equal(
       terminatedCount,

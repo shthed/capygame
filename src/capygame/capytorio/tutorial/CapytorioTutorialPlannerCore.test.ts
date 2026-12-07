@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
-import { createCapytorioMapPreset } from '../core/FactorioMapExchangeCodec';
+import { createCapytorioMapPreset } from '../core/CapytorioMapExchangeCodec';
 import {
   canPlaceDryRect,
   computeMachineSizeForDir,

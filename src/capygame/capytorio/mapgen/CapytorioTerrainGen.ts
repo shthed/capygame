@@ -1,10 +1,10 @@
 /**
- * Genuine Factorio Nauvis world generator for Capytorio powered by frankh/factorio-mapgen (https://github.com/frankh/factorio-mapgen)
+ * Genuine Factorio Capys World world generator for Capytorio powered by frankh/factorio-mapgen (https://github.com/frankh/factorio-mapgen)
  * (FactorioNoise WASM SIMD compiler + FactorioPreview exact tile, resource & tree autoplace).
  *
  * Every terrain tile (grass-1..4, dirt-1..7, dry-dirt, sand-1..3, red-desert-0..3, water,
  * deepwater), all 6 Factorio resources (iron-ore, copper-ore, coal, stone, crude-oil,
- * uranium-ore) with exact richness, and all 18 Nauvis tree species with exact 1/16-tile
+ * uranium-ore) with exact richness, and all 18 Capys World tree species with exact 1/16-tile
  * off-grid placement are evaluated directly by factorio-mapgen and cached in O(1) 32x32
  * typed-array chunks for zero-allocation 60 FPS hot-path sampling.
  */
@@ -18,14 +18,21 @@ import {
   sanitizeCapytorioMapGenConfig,
   type CapytorioMapGenConfig,
   type FactorioResourceId,
-} from '../core/FactorioMapExchangeCodec';
+} from '../core/CapytorioMapExchangeCodec';
 import {
   FactorioNoise,
   FactorioPreview,
   SPACE_AGE_NOISE_DATA,
   type FactorioMapGenSettings,
   type FactorioPreviewRenderer,
-} from './factorioMapgen/index';
+} from './noiseWasm/index'
+import {
+  isWasmSpawnerEntityName,
+  normalizeWasmTileName,
+  toNativeWasmEntityName,
+  toWasmCliffControlKey,
+  toWasmNoisePlanetName,
+} from '../core/CapytorioExternalIdCodec';
 import {
   CAPYTORIO_ORE_CLIPMAP_RGB,
   CAPYTORIO_TREE_CLIPMAP_RGB,
@@ -413,7 +420,7 @@ function srgbByteToLinear(c: number): number {
 
 /**
  * Resolves calibrated daylight 3D PBR tile metadata for all 102 Factorio Base & Space Age tiles
- * (Nauvis, Vulcanus, Gleba, Fulgora, Aquilo). Uses hand-calibrated Nauvis presets first and
+ * (Capys World, Lava World, Swamp World, Zappy World, Penguin World). Uses hand-calibrated Capys World presets first and
  * synthesizes faithful linear RGB + liquid classification from Factorio's extracted tile palette.
  */
 function buildTileMetaForFactorioTile(
@@ -426,7 +433,7 @@ function buildTileMetaForFactorioTile(
   const rByte = srgbColor ? srgbColor[0] : 112;
   const gByte = srgbColor ? srgbColor[1] : 112;
   const bByte = srgbColor ? srgbColor[2] : 108;
-  // Brighten Factorio's dark map-chart sRGB gently so 3D daylight PBR ground matches Nauvis brightness
+  // Brighten Factorio's dark map-chart sRGB gently so 3D daylight PBR ground matches Capys World brightness
   const lr = Math.min(0.95, srgbByteToLinear(rByte) * 1.48 + 0.035);
   const lg = Math.min(0.95, srgbByteToLinear(gByte) * 1.48 + 0.035);
   const lb = Math.min(0.95, srgbByteToLinear(bByte) * 1.48 + 0.035);
@@ -479,8 +486,8 @@ function buildTileMetaForFactorioTile(
       b: isBrash ? 0.34 : 0.11,
     };
   }
-  if (name === 'gleba-deep-lake' || name.startsWith('wetland-')) {
-    const isDeep = name === 'gleba-deep-lake';
+  if (name === 'swamp-deep-lake' || name.startsWith('wetland-')) {
+    const isDeep = name === 'swamp-deep-lake';
     return {
       terrainType: isDeep ? 'ocean' : 'shallow_water',
       isWater: true,
@@ -510,18 +517,18 @@ function buildTileMetaForFactorioTile(
     };
   }
 
-  // Dry Space Age land tiles (volcanic, fulgoran, gleba lowlands/highlands, aquilo ice & snow)
+  // Dry Space Age land tiles (volcanic, zappy, swamp lowlands/highlands, penguin ice & snow)
   const isSnowOrIce = name.startsWith('snow-') || name.startsWith('ice-');
-  const isFulgora = name.startsWith('fulgoran-');
+  const isZappy = name.startsWith('zappy-');
   const isVolcanic = name.startsWith('volcanic-');
   return {
-    terrainType: isSnowOrIce ? 'sand' : isFulgora ? 'red_desert' : isVolcanic ? 'dirt' : 'grass',
+    terrainType: isSnowOrIce ? 'sand' : isZappy ? 'red_desert' : isVolcanic ? 'dirt' : 'grass',
     isWater: false,
     waterDepth: 0,
     elevationY: -0.02,
-    sandBlend: isSnowOrIce || isFulgora ? 0.18 : 0.04,
+    sandBlend: isSnowOrIce || isZappy ? 0.18 : 0.04,
     moisture: isSnowOrIce ? 0.45 : isVolcanic ? 0.2 : 0.55,
-    aux: isFulgora ? 0.72 : 0.45,
+    aux: isZappy ? 0.72 : 0.45,
     r: isSnowOrIce ? Math.min(0.92, srgbByteToLinear(rByte) * 1.15 + 0.08) : lr,
     g: isSnowOrIce ? Math.min(0.95, srgbByteToLinear(gByte) * 1.15 + 0.09) : lg,
     b: isSnowOrIce ? Math.min(0.98, srgbByteToLinear(bByte) * 1.12 + 0.10) : lb,
@@ -546,7 +553,7 @@ function formatFactorioTileTitle(rawName: string): string {
 
 /**
  * Resolves authentic Factorio 2.0 / Space Age tile names, subtitles, badges, and hints for every
- * tile across Nauvis, Vulcanus, Fulgora, Gleba, Aquilo, Space Platforms, and player tile overlays.
+ * tile across Capys World, Lava World, Zappy World, Swamp World, Penguin World, Space Platforms, and player tile overlays.
  */
 export function describeCapytorioTerrainSample(
   sample: CapytorioTerrainSample,
@@ -574,7 +581,7 @@ export function describeCapytorioTerrainSample(
     return {
       name: 'Ice Platform',
       subtitle: 'Unpaved Ice Platform · Needs Concrete',
-      hint: 'Lay Concrete or Refined concrete on top before building on Aquilo',
+      hint: 'Lay Concrete or Refined concrete on top before building on Penguin World',
       badge: 'Ice Platform',
     };
   }
@@ -611,17 +618,17 @@ export function describeCapytorioTerrainSample(
     };
   }
   if (
-    overlayKind === 'artificial_yumako_soil' ||
-    overlayKind === 'artificial_jellynut_soil' ||
-    overlayKind === 'overgrowth_yumako_soil' ||
-    overlayKind === 'overgrowth_jellynut_soil'
+    overlayKind === 'artificial_yuzu_soil' ||
+    overlayKind === 'artificial_lotus_soil' ||
+    overlayKind === 'overgrowth_yuzu_soil' ||
+    overlayKind === 'overgrowth_lotus_soil'
   ) {
-    const isYumako = overlayKind.includes('yumako');
+    const isYuzu = overlayKind.includes('yuzu');
     const isOvergrowth = overlayKind.startsWith('overgrowth');
     return {
-      name: `${isOvergrowth ? 'Overgrowth' : 'Artificial'} ${isYumako ? 'Yumako' : 'Jellynut'} Soil`,
-      subtitle: `${isOvergrowth ? 'Bio-Enriched' : 'Cultivated'} ${isYumako ? 'Yumako' : 'Jellynut'} Soil · Buildable`,
-      hint: `Plant ${isYumako ? 'Yumako' : 'Jellynut'} trees with an Agricultural tower or build here`,
+      name: `${isOvergrowth ? 'Overgrowth' : 'Artificial'} ${isYuzu ? 'Yuzu melon' : 'Lotus nut'} Soil`,
+      subtitle: `${isOvergrowth ? 'Bio-Enriched' : 'Cultivated'} ${isYuzu ? 'Yuzu melon' : 'Lotus nut'} Soil · Buildable`,
+      hint: `Plant ${isYuzu ? 'Yuzu melon' : 'Lotus nut'} trees with an Agricultural tower or build here`,
       badge: 'Fertile Soil',
     };
   }
@@ -652,7 +659,7 @@ export function describeCapytorioTerrainSample(
     };
   }
 
-  // Planetary liquid tiles (Vulcanus Lava, Fulgora Oil Ocean, Aquilo Ammoniacal Ocean, Gleba Marsh, Nauvis Water)
+  // Planetary liquid tiles (Lava World Lava, Zappy World Oil Ocean, Penguin World Ammoniacal Ocean, Swamp World Marsh, Capys World Water)
   if (raw === 'lava' || raw === 'lava-hot' || sample.liquidKind === 'lava') {
     const isHot = raw === 'lava-hot';
     return {
@@ -685,27 +692,27 @@ export function describeCapytorioTerrainSample(
       badge: 'Ammonia Ocean',
     };
   }
-  if (raw === 'gleba-deep-lake' || raw.startsWith('wetland-') || sample.liquidKind === 'marsh') {
-    if (raw === 'gleba-deep-lake') {
+  if (raw === 'swamp-deep-lake' || raw.startsWith('wetland-') || sample.liquidKind === 'marsh') {
+    if (raw === 'swamp-deep-lake') {
       return {
-        name: 'Gleba Deep Lake',
+        name: 'Swamp World Deep Lake',
         subtitle: 'Deep Marsh Lake · Water Source',
         hint: 'Place an Offshore pump along the marsh shore for Water',
         badge: 'Marsh',
       };
     }
-    if (raw === 'wetland-yumako' || raw === 'wetland-jellynut') {
-      const isYumako = raw === 'wetland-yumako';
+    if (raw === 'wetland-yuzu-melon' || raw === 'wetland-lotus-nut') {
+      const isYuzu = raw === 'wetland-yuzu-melon';
       return {
-        name: isYumako ? 'Yumako Wetland' : 'Jellynut Wetland',
+        name: isYuzu ? 'Yuzu melon Wetland' : 'Lotus nut Wetland',
         subtitle: 'Shallow Marsh Wetland · Needs Soil',
-        hint: `Cover with Artificial ${isYumako ? 'yumako' : 'jellynut'} soil for farming or pump Water along the edge`,
+        hint: `Cover with Artificial ${isYuzu ? 'yuzu' : 'lotus'} soil for farming or pump Water along the edge`,
         badge: 'Marsh',
       };
     }
     return {
-      name: raw ? formatFactorioTileTitle(raw) : 'Gleba Wetland',
-      subtitle: 'Gleba Marsh Wetland · Water Source',
+      name: raw ? formatFactorioTileTitle(raw) : 'Swamp World Wetland',
+      subtitle: 'Swamp World Marsh Wetland · Water Source',
       hint: 'Pump Water along the marsh edge or route underground belts beneath',
       badge: 'Marsh',
     };
@@ -736,27 +743,27 @@ export function describeCapytorioTerrainSample(
   }
 
   // Space Age solid / buildable tiles
-  if (raw === 'natural-yumako-soil' || raw === 'natural-jellynut-soil') {
-    const isYumako = raw === 'natural-yumako-soil';
+  if (raw === 'natural-yuzu-soil' || raw === 'natural-lotus-soil') {
+    const isYuzu = raw === 'natural-yuzu-soil';
     return {
-      name: isYumako ? 'Natural Yumako Soil' : 'Natural Jellynut Soil',
-      subtitle: isYumako ? 'Fertile Yumako Soil · Buildable' : 'Fertile Jellynut Soil · Buildable',
-      hint: `Ideal for Agricultural towers growing ${isYumako ? 'Yumako' : 'Jellynut'} trees`,
+      name: isYuzu ? 'Natural Yuzu melon Soil' : 'Natural Lotus nut Soil',
+      subtitle: isYuzu ? 'Fertile Yuzu melon Soil · Buildable' : 'Fertile Lotus nut Soil · Buildable',
+      hint: `Ideal for Agricultural towers growing ${isYuzu ? 'Yuzu melon' : 'Lotus nut'} trees`,
       badge: 'Fertile Soil',
     };
   }
   if (raw.startsWith('volcanic-')) {
     return {
       name: formatFactorioTileTitle(raw),
-      subtitle: 'Vulcanus Volcanic Ground · Buildable',
+      subtitle: 'Lava World Volcanic Ground · Buildable',
       hint: 'Solid volcanic terrain — select a building from quickbar to place',
       badge: 'Buildable',
     };
   }
-  if (raw.startsWith('fulgoran-')) {
+  if (raw.startsWith('zappy-')) {
     return {
       name: formatFactorioTileTitle(raw),
-      subtitle: 'Fulgoran Plateau · Buildable',
+      subtitle: 'Zappy World Plateau · Buildable',
       hint: 'Elevated scrap plateau — protect machines with Lightning rods or collectors',
       badge: 'Buildable',
     };
@@ -770,7 +777,7 @@ export function describeCapytorioTerrainSample(
           : formatFactorioTileTitle(raw);
     return {
       name: title,
-      subtitle: 'Frozen Aquilo Surface · Buildable',
+      subtitle: 'Frozen Penguin World Surface · Buildable',
       hint: 'Place heated Heat pipes (>= 30 °C) beside buildings to prevent freezing',
       badge: 'Buildable',
     };
@@ -783,13 +790,13 @@ export function describeCapytorioTerrainSample(
   ) {
     return {
       name: formatFactorioTileTitle(raw),
-      subtitle: 'Gleba Terrain · Buildable',
-      hint: 'Solid Gleba ground — select a building from quickbar to place',
+      subtitle: 'Swamp World Terrain · Buildable',
+      hint: 'Solid Swamp World ground — select a building from quickbar to place',
       badge: 'Buildable',
     };
   }
 
-  // Nauvis solid biomes
+  // Capys World solid biomes
   if (sample.type === 'lush_grass') {
     return {
       name: 'Lush Meadow',
@@ -830,10 +837,10 @@ export function describeCapytorioTerrainSample(
   };
 }
 
-function classifyFactorioTreeStyle(name: string): CapytorioTreeStyleCode {
+function classifyCapytorioTreeStyle(name: string): CapytorioTreeStyleCode {
   if (name.startsWith('dead-') || name.startsWith('dry-') || name.includes('ashland')) return 5;
-  if (name.endsWith('-red') || name.includes('boompuff') || name.includes('jellystem')) return 3;
-  if (name.endsWith('-brown') || name.includes('yumako') || name.includes('funneltrunk')) return 4;
+  if (name.endsWith('-red') || name.includes('boompuff') || name.includes('lotus-stem')) return 3;
+  if (name.endsWith('-brown') || name.includes('yuzu-melon') || name.includes('funneltrunk')) return 4;
   if (
     name === 'tree-06' ||
     name === 'tree-07' ||
@@ -858,9 +865,9 @@ const MAX_CACHED_OVERVIEW_CHUNKS = 128;
 
 const EMPTY_SPAWNER_COORDS = new Int16Array(0);
 
-/** Guaranteed cliff-free starting sanctuary radius (tiles) around `(0, 0)` on Nauvis so starter tutorials and ore patches are never blocked. */
-export const CAPYTORIO_NAUVIS_CLIFF_SANCTUARY_RADIUS = 42;
-/** Guaranteed cliff-free landing zone radius (tiles) around `(0, 0)` on Space Age planets (Vulcanus, Gleba, Fulgora). */
+/** Guaranteed cliff-free starting sanctuary radius (tiles) around `(0, 0)` on Capys World so starter tutorials and ore patches are never blocked. */
+export const CAPYTORIO_CAPYS_WORLD_CLIFF_SANCTUARY_RADIUS = 42;
+/** Guaranteed cliff-free landing zone radius (tiles) around `(0, 0)` on Space Age planets (Lava World, Swamp World, Zappy World). */
 export const CAPYTORIO_PLANET_CLIFF_SANCTUARY_RADIUS = 24;
 
 const EMPTY_CLIFF_MASK = new Uint8Array(CHUNK_TILES);
@@ -874,7 +881,7 @@ interface CachedNauvisChunk {
   treeStyle: Uint8Array;
   treeOffX: Int8Array;
   treeOffZ: Int8Array;
-  /** Packed [gx0, gz0, gx1, gz1, ...] of authentic Factorio biter/spitter spawners in this chunk. */
+  /** Packed [gx0, gz0, gx1, gz1, ...] of authentic Factorio wild Sausage Dog kennels in this chunk. */
   spawnerCoords: Int16Array;
   /** Per-tile procedural cliff code (`0` = none, `1..15` = cliff orientation/ledge style). */
   cliffMask: Uint8Array;
@@ -899,30 +906,30 @@ interface CompiledWorldKernel {
 
 function buildFactorioMgsFromConfig(
   cfg: CapytorioMapGenConfig,
-  planetId: CapytorioPlanetId = 'nauvis'
+  planetId: CapytorioPlanetId = 'capys_world'
 ): FactorioMapGenSettings {
   const cliffFreq = cfg.cliffFrequency ?? 1;
   const cliffRich = cfg.cliffRichness ?? 1;
-  if (planetId !== 'nauvis') {
-    if (planetId === 'aquilo') {
+  if (planetId !== 'capys_world') {
+    if (planetId === 'penguin_world') {
       return {
         seed: cfg.seed >>> 0,
         starting_area: cfg.startingArea,
       };
     }
     const autoplace: Record<string, { frequency?: number; size?: number; richness?: number }> = {};
-    if (planetId === 'gleba') {
-      autoplace.gleba_cliff = { frequency: cliffFreq, size: cliffRich > 0 ? cliffRich : 0 };
-    } else if (planetId === 'fulgora') {
-      autoplace.fulgora_cliff = { frequency: cliffFreq, size: cliffRich > 0 ? cliffRich : 0 };
+    if (planetId === 'swamp_world') {
+      autoplace[toWasmCliffControlKey('swamp_world')] = { frequency: cliffFreq, size: cliffRich > 0 ? cliffRich : 0 };
+    } else if (planetId === 'zappy_world') {
+      autoplace[toWasmCliffControlKey('zappy_world')] = { frequency: cliffFreq, size: cliffRich > 0 ? cliffRich : 0 };
     }
     return {
       seed: cfg.seed >>> 0,
       starting_area: cfg.startingArea,
       ...(Object.keys(autoplace).length > 0 ? { autoplace_controls: autoplace } : {}),
-      ...(planetId === 'vulcanus' && cliffRich <= 0
+      ...(planetId === 'lava_world' && cliffRich <= 0
         ? { cliff_settings: { richness: 0 } }
-        : planetId === 'vulcanus'
+        : planetId === 'lava_world'
           ? { cliff_settings: { cliff_elevation_interval: 120 / Math.max(0.1667, cliffFreq), richness: cliffRich } }
           : {}),
     };
@@ -973,14 +980,14 @@ function buildFactorioMgsFromConfig(
         size: cfg.resources.uranium_ore.size,
         richness: cfg.resources.uranium_ore.richness,
       },
-      // Authentic Factorio Nauvis enemy-base autoplace drives Meadow Sausage Dog Kennel placement
+      // Authentic Factorio Capys World enemy-base autoplace drives Meadow Sausage Dog Kennel placement
       // strictly outside the Factorio starting area; enable procedural cliffs (guarded by r >= 42 sanctuary).
       'enemy-base': {
         frequency: (cfg.sausageDogKennelFrequency ?? 1) > 0 ? (cfg.sausageDogKennelFrequency ?? 1) : 1,
         size: (cfg.sausageDogKennelFrequency ?? 1) > 0 ? 1 : 0,
       },
       rocks: { frequency: 1, size: 0 },
-      nauvis_cliff: {
+      [toWasmCliffControlKey('capys_world')]: {
         frequency: cliffFreq,
         size: cliffRich > 0 ? cliffRich : 0,
       },
@@ -997,9 +1004,9 @@ function quantizeMapGenFloat(v: number): number {
 
 function serializeCapytorioMapGenKey(
   cfg: CapytorioMapGenConfig,
-  planetId: CapytorioPlanetId = 'nauvis'
+  planetId: CapytorioPlanetId = 'capys_world'
 ): string {
-  if (planetId !== 'nauvis') {
+  if (planetId !== 'capys_world') {
     return `${planetId}|${cfg.seed}|${quantizeMapGenFloat(cfg.startingArea)}|${quantizeMapGenFloat(cfg.cliffFrequency ?? 1)}|${quantizeMapGenFloat(cfg.cliffRichness ?? 1)}`;
   }
   const parts: Array<string | number> = [
@@ -1038,14 +1045,14 @@ let heapResets = 0;
 
 function compileWorldKernel(
   sanitizedConfig: CapytorioMapGenConfig,
-  planetId: CapytorioPlanetId = 'nauvis'
+  planetId: CapytorioPlanetId = 'capys_world'
 ): CompiledWorldKernel {
   FactorioNoise.resetHeap();
   resetMacroTerrainKernelCache(false);
   heapResets++;
   const mgs = buildFactorioMgsFromConfig(sanitizedConfig, planetId);
-  const fullRenderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, planetId, mgs, 1);
-  const tileNames = fullRenderer.tileNames.slice();
+  const fullRenderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, toWasmNoisePlanetName(planetId), mgs, 1);
+  const tileNames = fullRenderer.tileNames.map((n) => normalizeWasmTileName(n));
   const tileMetaById = tileNames.map((name, idx) =>
     buildTileMetaForFactorioTile(name, fullRenderer.tileColors[idx])
   );
@@ -1071,7 +1078,7 @@ function compileWorldKernel(
 }
 
 const initialDefaultConfig = sanitizeCapytorioMapGenConfig(DEFAULT_CAPYTORIO_MAP_GEN_CONFIG);
-let activePlanetId: CapytorioPlanetId = 'nauvis';
+let activePlanetId: CapytorioPlanetId = 'capys_world';
 let activeConfigPending: CapytorioMapGenConfig = initialDefaultConfig;
 let activeKernelKey: string = serializeCapytorioMapGenKey(initialDefaultConfig, activePlanetId);
 let activeKernel: CompiledWorldKernel | null = null;
@@ -1102,7 +1109,7 @@ function activateKernelForConfigAndPlanet(
   planetId: CapytorioPlanetId
 ): CapytorioMapGenConfig {
   const sanitized = sanitizeCapytorioMapGenConfig(config);
-  const safePlanet: CapytorioPlanetId = isCapytorioPlanetId(planetId) ? planetId : 'nauvis';
+  const safePlanet: CapytorioPlanetId = isCapytorioPlanetId(planetId) ? planetId : 'capys_world';
   const key = serializeCapytorioMapGenKey(sanitized, safePlanet);
   if (activeKernel && key === activeKernelKey && safePlanet === activePlanetId) {
     const presetChanged = activeKernel.config.preset !== sanitized.preset;
@@ -1225,7 +1232,7 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
 
   // On Space Age alien worlds (lava/oil/ammonia oceans), ensure the (0, 0) UFO landing pad
   // always touches down on a compact 7x7 solid planetary foundation plateau if raw noise placed liquid there.
-  if (k.planetId !== 'nauvis' && cx >= -1 && cx <= 0 && cy >= -1 && cy <= 0) {
+  if (k.planetId !== 'capys_world' && cx >= -1 && cx <= 0 && cy >= -1 && cy <= 0) {
     for (let ly = 0; ly < CHUNK_SIZE; ly++) {
       const gz = y0 + ly;
       if (gz < -4 || gz > 4) continue;
@@ -1277,7 +1284,7 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
       }
     } else if (ent.kind === 'tree') {
       if (treeStyle[idx] === 0) {
-        treeStyle[idx] = classifyFactorioTreeStyle(ent.name);
+        treeStyle[idx] = classifyCapytorioTreeStyle(toNativeWasmEntityName(ent.name));
         const ox = Math.max(-0.48, Math.min(0.48, px - tx - 0.5));
         const oz = Math.max(-0.48, Math.min(0.48, py - ty - 0.5));
         treeOffX[idx] = Math.round(ox * 128);
@@ -1285,7 +1292,7 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
       }
     } else if (
       ent.kind === 'enemy' &&
-      (ent.name === 'biter-spawner' || ent.name === 'spitter-spawner')
+      isWasmSpawnerEntityName(ent.name)
     ) {
       if (tx >= -32760 && tx <= 32760 && ty >= -32760 && ty <= 32760) {
         if (!spawnerCoordsTemp) spawnerCoordsTemp = [];
@@ -1296,10 +1303,10 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
 
   const cliffMask = new Uint8Array(CHUNK_TILES);
   const cliffRich = k.config.cliffRichness ?? 1;
-  if (k.planetId !== 'aquilo' && cliffRich > 0 && typeof k.fullRenderer._cliffs === 'function') {
+  if (k.planetId !== 'penguin_world' && cliffRich > 0 && typeof k.fullRenderer._cliffs === 'function') {
     const sanctuaryRadius =
-      k.planetId === 'nauvis'
-        ? CAPYTORIO_NAUVIS_CLIFF_SANCTUARY_RADIUS
+      k.planetId === 'capys_world'
+        ? CAPYTORIO_CAPYS_WORLD_CLIFF_SANCTUARY_RADIUS
         : CAPYTORIO_PLANET_CLIFF_SANCTUARY_RADIUS;
     const sanctuaryRadiusSq = sanctuaryRadius * sanctuaryRadius;
     const rawCliffs = k.fullRenderer._cliffs(cx, cy);
@@ -1399,12 +1406,12 @@ export interface CapytorioGameplayChunkPayload {
 
 /**
  * Returns packed `[gx0, gz0, gx1, gz1, ...]` coordinates of authentic Factorio `enemy-base`
- * (`biter-spawner` / `spitter-spawner`) nests in chunk `(cx, cy)` on Nauvis.
+ * (wild kennel) nests in chunk `(cx, cy)` on Capys World.
  * Zero-allocation: returns the chunk's cached `Int16Array` directly.
  */
 export function sampleCapytorioBiterSpawnersInChunk(cx: number, cy: number): Int16Array {
   const k = ensureActiveKernel();
-  if (k.planetId !== 'nauvis' || (k.config.sausageDogKennelFrequency ?? 1) <= 0) {
+  if (k.planetId !== 'capys_world' || (k.config.sausageDogKennelFrequency ?? 1) <= 0) {
     return EMPTY_SPAWNER_COORDS;
   }
   return getOrGenerateFullChunk(k, Math.trunc(cx), Math.trunc(cy)).spawnerCoords;
@@ -1484,19 +1491,19 @@ export function findNearestCapytorioResourceTiles(
 
 /**
  * Zero-allocation procedural cliff query for integer tile `(gx, gz)` on the active planet.
- * Returns `0` when no cliff exists (including inside the guaranteed `r >= 42` Nauvis sanctuary,
- * on Aquilo, over water, or over resource tiles), or `1..15` representing the cliff ledge style.
+ * Returns `0` when no cliff exists (including inside the guaranteed `r >= 42` Capys World sanctuary,
+ * on Penguin World, over water, or over resource tiles), or `1..15` representing the cliff ledge style.
  */
 export function sampleCapytorioCliffAt(gx: number, gz: number): number {
   const k = ensureActiveKernel();
-  if (k.planetId === 'aquilo' || (k.config.cliffRichness ?? 1) <= 0) {
+  if (k.planetId === 'penguin_world' || (k.config.cliffRichness ?? 1) <= 0) {
     return 0;
   }
   const ix = Math.floor(gx);
   const iz = Math.floor(gz);
   const sanctuaryRadius =
-    k.planetId === 'nauvis'
-      ? CAPYTORIO_NAUVIS_CLIFF_SANCTUARY_RADIUS
+    k.planetId === 'capys_world'
+      ? CAPYTORIO_CAPYS_WORLD_CLIFF_SANCTUARY_RADIUS
       : CAPYTORIO_PLANET_CLIFF_SANCTUARY_RADIUS;
   if (ix * ix + iz * iz < sanctuaryRadius * sanctuaryRadius) {
     return 0;
@@ -1609,7 +1616,7 @@ function getOrGenerateOverviewTileId(
 ): number {
   let renderer = k.overviewRenderers.get(scale);
   if (!renderer) {
-    renderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, k.planetId, k.mgs, scale);
+    renderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, toWasmNoisePlanetName(k.planetId), k.mgs, scale);
     k.overviewRenderers.set(scale, renderer);
   }
   const sx = Math.floor(gx / scale);
@@ -1818,7 +1825,7 @@ const _treeScratch: CapytorioTreeSample = {
 };
 
 /**
- * Samples exact Factorio Nauvis tree presence, species style, and 1/16-tile off-grid offset
+ * Samples exact Factorio Capys World tree presence, species style, and 1/16-tile off-grid offset
  * with zero heap allocations.
  */
 export function sampleCapytorioTreeDetail(
@@ -2009,7 +2016,7 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
   } else {
     let renderer = k.overviewRenderers.get(safeScale);
     if (!renderer) {
-      renderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, k.planetId, k.mgs, safeScale);
+      renderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, toWasmNoisePlanetName(k.planetId), k.mgs, safeScale);
       k.overviewRenderers.set(safeScale, renderer);
     }
     const surf = renderer._sampleOverviewSurface!(cx, cy);
@@ -2022,23 +2029,26 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
     const entResIndex = new Int8Array(entNames.length).fill(-1);
     const entTreeStyle = new Uint8Array(entNames.length);
     for (let i = 0; i < entNames.length; i++) {
-      const name = entNames[i];
-      const mappedRes = SPACE_AGE_ENTITY_TO_RESOURCE[name];
+      const rawName = entNames[i];
+      const mappedRes = SPACE_AGE_ENTITY_TO_RESOURCE[rawName];
       if (mappedRes) {
         entResIndex[i] = RESOURCE_ID_TO_INDEX[mappedRes] ?? -1;
-      } else if (
-        name.includes('tree') ||
-        name.includes('dry') ||
-        name.includes('yumako') ||
-        name.includes('jelly') ||
-        name.includes('boompuff') ||
-        name.includes('sunnycomb')
-      ) {
-        entTreeStyle[i] = classifyFactorioTreeStyle(name);
+      } else {
+        const nativeName = toNativeWasmEntityName(rawName);
+        if (
+          nativeName.includes('tree') ||
+          nativeName.includes('dry') ||
+          nativeName.includes('yuzu-melon') ||
+          nativeName.includes('lotus-stem') ||
+          nativeName.includes('boompuff') ||
+          nativeName.includes('sunnycomb')
+        ) {
+          entTreeStyle[i] = classifyCapytorioTreeStyle(nativeName);
+        }
       }
     }
 
-    const treeCoverageScale = k.planetId === 'nauvis' ? Math.max(0, Math.min(2, k.config.treesSize)) : 0;
+    const treeCoverageScale = k.planetId === 'capys_world' ? Math.max(0, Math.min(2, k.config.treesSize)) : 0;
 
     for (let ly = 0; ly < CHUNK_SIZE; ly++) {
       const gz = baseTileZ + ly * safeScale;
@@ -2146,10 +2156,10 @@ function bakeCenteredOrbitalNauvisTexture(
   const halfChunks = chunksPerAxis >> 1;
   let renderer = k.overviewRenderers.get(scale);
   if (!renderer) {
-    renderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, k.planetId, k.mgs, scale);
+    renderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, toWasmNoisePlanetName(k.planetId), k.mgs, scale);
     k.overviewRenderers.set(scale, renderer);
   }
-  const treeCoverageScale = k.planetId === 'nauvis' ? Math.max(0, Math.min(2, k.config.treesSize)) : 0;
+  const treeCoverageScale = k.planetId === 'capys_world' ? Math.max(0, Math.min(2, k.config.treesSize)) : 0;
 
   for (let cy = -halfChunks; cy < halfChunks; cy++) {
     const destChunkY = cy + halfChunks;
@@ -2165,12 +2175,20 @@ function bakeCenteredOrbitalNauvisTexture(
       const entResIndex = new Int8Array(entNames.length).fill(-1);
       const entTreeStyle = new Uint8Array(entNames.length);
       for (let i = 0; i < entNames.length; i++) {
-        const name = entNames[i];
-        const mappedRes = SPACE_AGE_ENTITY_TO_RESOURCE[name];
+        const rawName = entNames[i];
+        const mappedRes = SPACE_AGE_ENTITY_TO_RESOURCE[rawName];
         if (mappedRes) {
           entResIndex[i] = RESOURCE_ID_TO_INDEX[mappedRes] ?? -1;
-        } else if (name.includes('tree') || name.includes('dry')) {
-          entTreeStyle[i] = classifyFactorioTreeStyle(name);
+        } else {
+          const nativeName = toNativeWasmEntityName(rawName);
+          if (
+            nativeName.includes('tree') ||
+            nativeName.includes('dry') ||
+            nativeName.includes('yuzu-melon') ||
+            nativeName.includes('lotus-stem')
+          ) {
+            entTreeStyle[i] = classifyCapytorioTreeStyle(nativeName);
+          }
         }
       }
 
@@ -2294,7 +2312,7 @@ export function bakeCapytorioOrbitalPlanetMaps(): CapytorioOrbitalPlanetMaps {
 
 /**
  * Renders a crisp 2D top-down preview map (`chunksPerAxis * 32` square) for ANY of the 5 Space Age
- * planets (`nauvis`, `vulcanus`, `gleba`, `fulgora`, `aquilo`) without mutating the active world kernel.
+ * planets (`capys_world`, `lava_world`, `swamp_world`, `zappy_world`, `penguin_world`) without mutating the active world kernel.
  */
 export function renderCapytorioPlanetPreviewRgba(
   planetId: CapytorioPlanetId,
@@ -2302,11 +2320,11 @@ export function renderCapytorioPlanetPreviewRgba(
   scale: number = 4,
   chunksPerAxis: number = 6
 ): { size: number; rgba: Uint8Array } {
-  const safePlanet: CapytorioPlanetId = isCapytorioPlanetId(planetId) ? planetId : 'nauvis';
+  const safePlanet: CapytorioPlanetId = isCapytorioPlanetId(planetId) ? planetId : 'capys_world';
   const sanitized = sanitizeCapytorioMapGenConfig(config);
   const mgs = buildFactorioMgsFromConfig(sanitized, safePlanet);
-  const renderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, safePlanet, mgs, Math.max(1, scale));
-  const tileNames = renderer.tileNames.slice();
+  const renderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, toWasmNoisePlanetName(safePlanet), mgs, Math.max(1, scale));
+  const tileNames = renderer.tileNames.map((name) => normalizeWasmTileName(name));
   const tileMetaById = tileNames.map((name, idx) =>
     buildTileMetaForFactorioTile(name, renderer.tileColors[idx])
   );

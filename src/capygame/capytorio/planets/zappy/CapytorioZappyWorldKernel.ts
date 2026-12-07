@@ -1,7 +1,7 @@
 /**
- * Capytorio Milestone 4 — Fulgora Planet Gameplay Kernel (`feature-capytorio-planet-fulgora`).
+ * Capytorio Milestone 4 — Zappy World Planet Gameplay Kernel (`feature-capytorio-planet-zappy_world`).
  *
- * Implements Fulgora's signature Space Age mechanics in a dedicated lazy chunk:
+ * Implements Zappy World's signature Space Age mechanics in a dedicated lazy chunk:
  * 1. Nocturnal Lightning Storms (`180s` day/storm cycle: `0..90s` calm, `90..180s` high-voltage storm).
  * 2. Lightning Protection & Accumulator Harvesting:
  *    - `Lightning rod` (`1x1`, `15`-tile radius, `20%` harvest efficiency, `200 MJ` per `1,000 MJ` bolt).
@@ -21,16 +21,16 @@ import type {
   CapytorioStepCallbacks,
 } from '../../sim/CapytorioFactoryEngine';
 import type {
-  CapytorioFulgoraKernelHandle,
-  CapytorioFulgoraSerializedData,
+  CapytorioZappyWorldKernelHandle,
+  CapytorioZappyWorldSerializedData,
   CapytorioLightningStrikeEvent,
   CapytorioTeslaZapEvent,
 } from '../CapytorioPlanetContracts';
 
-export const FULGORA_STORM_CYCLE_SEC = 180;
-export const FULGORA_STORM_START_SEC = 90;
-export const FULGORA_STRIKE_INTERVAL_SEC = 1.8;
-export const FULGORA_BOLT_ENERGY_MJ = 1000;
+export const ZAPPY_WORLD_STORM_CYCLE_SEC = 180;
+export const ZAPPY_WORLD_STORM_START_SEC = 90;
+export const ZAPPY_WORLD_STRIKE_INTERVAL_SEC = 1.8;
+export const ZAPPY_WORLD_BOLT_ENERGY_MJ = 1000;
 
 export const LIGHTNING_ROD_RADIUS_TILES = 15;
 export const LIGHTNING_ROD_EFFICIENCY = 0.2;
@@ -57,11 +57,11 @@ function hashStrikeSeed(stepIndex: number): number {
   return (h ^ (h >>> 16)) >>> 0;
 }
 
-export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
-  public readonly planetId = 'fulgora' as const;
+export class CapytorioZappyWorldKernel implements CapytorioZappyWorldKernelHandle {
+  public readonly planetId = 'zappy_world' as const;
 
   private stormTimeSec = 0;
-  private strikeCooldownSec = FULGORA_STRIKE_INTERVAL_SEC;
+  private strikeCooldownSec = ZAPPY_WORLD_STRIKE_INTERVAL_SEC;
   private strikeSequence = 1;
   private heroStaticHopSec = 0;
 
@@ -150,7 +150,7 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
   }
 
   public isStormActive(): boolean {
-    return this.stormTimeSec >= FULGORA_STORM_START_SEC;
+    return this.stormTimeSec >= ZAPPY_WORLD_STORM_START_SEC;
   }
 
   public getStormTimeSec(): number {
@@ -159,8 +159,8 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
 
   public setStormTimeSec(sec: number): void {
     if (!Number.isFinite(sec)) return;
-    const mod = sec % FULGORA_STORM_CYCLE_SEC;
-    this.stormTimeSec = mod < 0 ? mod + FULGORA_STORM_CYCLE_SEC : mod;
+    const mod = sec % ZAPPY_WORLD_STORM_CYCLE_SEC;
+    this.stormTimeSec = mod < 0 ? mod + ZAPPY_WORLD_STORM_CYCLE_SEC : mod;
   }
 
   public getMachineOverloadStunSec(machineId: number): number {
@@ -228,7 +228,7 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
       const isCollector = protector.variantItemId === 'lightning_collector';
       protectorVariant = isCollector ? 'lightning_collector' : 'lightning_rod';
       const efficiency = isCollector ? LIGHTNING_COLLECTOR_EFFICIENCY : LIGHTNING_ROD_EFFICIENCY;
-      const availableMj = FULGORA_BOLT_ENERGY_MJ * efficiency;
+      const availableMj = ZAPPY_WORLD_BOLT_ENERGY_MJ * efficiency;
 
       // Distribute harvested storm energy into placed Accumulator banks (5 MJ each).
       // `harvestedMj` consistently reports actual energy stored in Accumulator capacity (`0` if absent/full).
@@ -292,14 +292,14 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
     if (this.cachedTeslaTurrets.length === 0) return;
 
     const dogSys = engine.getSausageDogSystem();
-    const vulcanus = engine.getVulcanusKernel();
-    const gleba = engine.getGlebaKernel();
+    const lava_world = engine.getLavaWorldKernel();
+    const swamp_world = engine.getSwampWorldKernel();
     const nauvisDogs = dogSys ? dogSys.getActiveDogs() : null;
-    const lavaDogs = vulcanus ? vulcanus.listActiveLavaDogs() : null;
-    const marshHounds = gleba ? gleba.listActiveMarshHounds() : null;
+    const lavaDogs = lava_world ? lava_world.listActiveLavaDogs() : null;
+    const swampDogs = swamp_world ? swamp_world.listActiveSwampDogs() : null;
     const hasNauvisDogs = nauvisDogs !== null && nauvisDogs.length > 0;
     const hasLavaDogs = lavaDogs !== null && lavaDogs.length > 0;
-    const hasMarshHounds = marshHounds !== null && marshHounds.length > 0;
+    const hasMarshHounds = swampDogs !== null && swampDogs.length > 0;
     if (!hasNauvisDogs && !hasLavaDogs && !hasMarshHounds) return;
 
     const rangeM = TESLA_TURRET_RANGE_TILES * CAPYTORIO_TILE_SIZE;
@@ -319,7 +319,7 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
 
       // Prefer least-targeted, nearest active threat (skip retreating/sleeping/underground dogs)
       let primaryId = -1;
-      let primaryKind: 'nauvis' | 'lava' | 'marsh' = 'nauvis';
+      let primaryKind: 'capys_world' | 'lava' | 'marsh' = 'capys_world';
       let primaryLx = 0;
       let primaryLz = 0;
       let bestAssigned = Infinity;
@@ -345,7 +345,7 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
             bestAssigned = assigned;
             bestDistSq = dSq;
             primaryId = dog.id;
-            primaryKind = 'nauvis';
+            primaryKind = 'capys_world';
             primaryLx = dog.lx;
             primaryLz = dog.lz;
           }
@@ -368,9 +368,9 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
           }
         }
       }
-      if (hasMarshHounds && marshHounds) {
-        for (let d = 0; d < marshHounds.length; d++) {
-          const hound = marshHounds[d];
+      if (hasMarshHounds && swampDogs) {
+        for (let d = 0; d < swampDogs.length; d++) {
+          const hound = swampDogs[d];
           if (hound.state === 'retreating') continue;
           const dx = hound.lx - tLx;
           const dz = hound.lz - tLz;
@@ -388,7 +388,7 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
 
       if (primaryId < 0) continue;
 
-      if (primaryKind === 'nauvis') {
+      if (primaryKind === 'capys_world') {
         engine.recordAssignedTurretTarget(primaryId);
       }
 
@@ -399,7 +399,7 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
       let chainedCount = 1;
       _chainIdsScratch.length = 0;
 
-      if (primaryKind === 'nauvis' && dogSys && nauvisDogs) {
+      if (primaryKind === 'capys_world' && dogSys && nauvisDogs) {
         for (let d = 0; d < nauvisDogs.length && _chainIdsScratch.length < TESLA_TURRET_MAX_CHAINS - 1; d++) {
           const other = nauvisDogs[d];
           if (
@@ -435,7 +435,7 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
           totalDamage += TESLA_TURRET_CHAIN_DAMAGE;
         }
         this.activeRecoveryEngine = null;
-      } else if (primaryKind === 'lava' && vulcanus && lavaDogs) {
+      } else if (primaryKind === 'lava' && lava_world && lavaDogs) {
         for (let d = 0; d < lavaDogs.length && _chainIdsScratch.length < TESLA_TURRET_MAX_CHAINS - 1; d++) {
           const other = lavaDogs[d];
           if (other.id === primaryId) continue;
@@ -445,15 +445,15 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
             _chainIdsScratch.push(other.id);
           }
         }
-        vulcanus.damageLavaDog(engine, primaryId, TESLA_TURRET_PRIMARY_DAMAGE, 'electric');
+        lava_world.damageLavaDog(engine, primaryId, TESLA_TURRET_PRIMARY_DAMAGE, 'electric');
         for (let c = 0; c < _chainIdsScratch.length; c++) {
-          vulcanus.damageLavaDog(engine, _chainIdsScratch[c], TESLA_TURRET_CHAIN_DAMAGE, 'electric');
+          lava_world.damageLavaDog(engine, _chainIdsScratch[c], TESLA_TURRET_CHAIN_DAMAGE, 'electric');
           chainedCount += 1;
           totalDamage += TESLA_TURRET_CHAIN_DAMAGE;
         }
-      } else if (primaryKind === 'marsh' && gleba && marshHounds) {
-        for (let d = 0; d < marshHounds.length && _chainIdsScratch.length < TESLA_TURRET_MAX_CHAINS - 1; d++) {
-          const other = marshHounds[d];
+      } else if (primaryKind === 'marsh' && swamp_world && swampDogs) {
+        for (let d = 0; d < swampDogs.length && _chainIdsScratch.length < TESLA_TURRET_MAX_CHAINS - 1; d++) {
+          const other = swampDogs[d];
           if (other.id === primaryId) continue;
           const dx = other.lx - primaryLx;
           const dz = other.lz - primaryLz;
@@ -461,9 +461,9 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
             _chainIdsScratch.push(other.id);
           }
         }
-        gleba.damageMarshHound(engine, primaryId, TESLA_TURRET_PRIMARY_DAMAGE, 'electric');
+        swamp_world.damageSwampDog(engine, primaryId, TESLA_TURRET_PRIMARY_DAMAGE, 'electric');
         for (let c = 0; c < _chainIdsScratch.length; c++) {
-          gleba.damageMarshHound(engine, _chainIdsScratch[c], TESLA_TURRET_CHAIN_DAMAGE, 'electric');
+          swamp_world.damageSwampDog(engine, _chainIdsScratch[c], TESLA_TURRET_CHAIN_DAMAGE, 'electric');
           chainedCount += 1;
           totalDamage += TESLA_TURRET_CHAIN_DAMAGE;
         }
@@ -538,13 +538,13 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
       this.heroStaticHopSec = Math.max(0, this.heroStaticHopSec - safeDt);
     }
 
-    // 2. Step Fulgora nocturnal lightning storm cycle (`0..90s` calm, `90..180s` storm)
-    if (engine.surfaceId === 'fulgora') {
-      this.stormTimeSec = (this.stormTimeSec + safeDt) % FULGORA_STORM_CYCLE_SEC;
-      if (this.stormTimeSec >= FULGORA_STORM_START_SEC) {
+    // 2. Step Zappy World nocturnal lightning storm cycle (`0..90s` calm, `90..180s` storm)
+    if (engine.surfaceId === 'zappy_world') {
+      this.stormTimeSec = (this.stormTimeSec + safeDt) % ZAPPY_WORLD_STORM_CYCLE_SEC;
+      if (this.stormTimeSec >= ZAPPY_WORLD_STORM_START_SEC) {
         this.strikeCooldownSec -= safeDt;
         if (this.strikeCooldownSec <= 0) {
-          this.strikeCooldownSec = FULGORA_STRIKE_INTERVAL_SEC;
+          this.strikeCooldownSec = ZAPPY_WORLD_STRIKE_INTERVAL_SEC;
           const h = hashStrikeSeed(this.strikeSequence++);
           let targetGx = Math.round(heroLx / CAPYTORIO_TILE_SIZE) + ((h % 19) - 9);
           let targetGz = Math.round(heroLz / CAPYTORIO_TILE_SIZE) + (((h >>> 8) % 19) - 9);
@@ -561,7 +561,7 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
           this.triggerLightningStrikeAt(engine, targetGx, targetGz, heroLx, heroLz);
         }
       } else {
-        this.strikeCooldownSec = Math.min(this.strikeCooldownSec, FULGORA_STRIKE_INTERVAL_SEC);
+        this.strikeCooldownSec = Math.min(this.strikeCooldownSec, ZAPPY_WORLD_STRIKE_INTERVAL_SEC);
       }
     }
 
@@ -596,7 +596,7 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
     };
   }
 
-  public serialize(): CapytorioFulgoraSerializedData {
+  public serialize(): CapytorioZappyWorldSerializedData {
     return {
       stormTimeSec: Math.round(this.stormTimeSec * 100) / 100,
       ...(this.totalStrikesHarvested > 0
@@ -612,7 +612,7 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
     };
   }
 
-  public hydrate(data: CapytorioFulgoraSerializedData | null | undefined): void {
+  public hydrate(data: CapytorioZappyWorldSerializedData | null | undefined): void {
     this.reset();
     if (!data || typeof data !== 'object') return;
     if (typeof data.stormTimeSec === 'number' && Number.isFinite(data.stormTimeSec)) {
@@ -634,7 +634,7 @@ export class CapytorioFulgoraKernel implements CapytorioFulgoraKernelHandle {
 
   public reset(): void {
     this.stormTimeSec = 0;
-    this.strikeCooldownSec = FULGORA_STRIKE_INTERVAL_SEC;
+    this.strikeCooldownSec = ZAPPY_WORLD_STRIKE_INTERVAL_SEC;
     this.strikeSequence = 1;
     this.heroStaticHopSec = 0;
     this.totalStrikesHarvested = 0;

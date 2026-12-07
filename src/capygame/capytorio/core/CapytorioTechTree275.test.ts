@@ -1,6 +1,6 @@
 /**
  * Factorio 2.1.26 275-Node Technology Tree, 25 Modifier Families,
- * Tick-1 Nauvis Trigger Techs, 7-Slot Research Queue, Additive v7 Save Migration,
+ * Tick-1 Capys World Trigger Techs, 7-Slot Research Queue, Additive v7 Save Migration,
  * and Acyclic Visual DAG Layout Verification Suite.
  */
 
@@ -14,7 +14,7 @@ import {
 import { buildCapytorioPediaCatalog } from './CapytorioPedia';
 import { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
 import type { CapytorioTriggerEvent } from '../space/CapytorioSpaceContracts';
-import { resolveWubeFactorioDataUrl } from './FactorioDataSourceIndex';
+import { resolveWubeFactorioDataUrl } from './CapytorioDataSourceIndex';
 import {
   BASE_FOLLOWER_ROBOT_CAP,
   MAX_RECIPE_PRODUCTIVITY_BONUS,
@@ -96,12 +96,12 @@ describe('Factorio 2.1.26 275-Node Tech Tree, Modifiers, Triggers, Queue & DAG',
       const p = classifyTechPlanet(tech);
       planetCounts.set(p, (planetCounts.get(p) ?? 0) + 1);
     }
-    for (const domain of ['nauvis', 'space', 'vulcanus', 'fulgora', 'gleba', 'aquilo']) {
+    for (const domain of ['capys_world', 'space', 'lava_world', 'zappy_world', 'swamp_world', 'penguin_world']) {
       assert.ok((planetCounts.get(domain) ?? 0) > 0, `Expected techs classified under ${domain}`);
     }
   });
 
-  it('activates early Nauvis trigger technologies from tick 1 without loading feature-capytorio-space', () => {
+  it('activates early Capys World trigger technologies from tick 1 without loading feature-capytorio-space', () => {
     const engine = new CapytorioFactoryEngine();
     assert.equal(engine.unlockedTechs.has('steam_power'), false);
     assert.equal(engine.unlockedTechs.has('electronics'), false);
@@ -120,7 +120,7 @@ describe('Factorio 2.1.26 275-Node Tech Tree, Modifiers, Triggers, Queue & DAG',
 
     assert.ok(
       unlocked.some((u) => u.techId === 'steam_power'),
-      `steam_power should unlock immediately on Nauvis tick 1 without Space Age module attached (unlocked=${JSON.stringify(unlocked)})`
+      `steam_power should unlock immediately on Capys World tick 1 without Space Age module attached (unlocked=${JSON.stringify(unlocked)})`
     );
     assert.equal(engine.unlockedTechs.has('steam_power'), true);
     engine.dispose();
@@ -136,8 +136,8 @@ describe('Factorio 2.1.26 275-Node Tech Tree, Modifiers, Triggers, Queue & DAG',
       'transport_belt_capacity_2',
       'research_speed_1',
       'mining_productivity_1',
-      'worker_robots_speed_1',
-      'worker_robots_storage_1',
+      'bee_flight_speed_1',
+      'bee_cargo_capacity_1',
       'braking_force_1',
       'follower_robot_count_1',
       'artillery_shell_range_1',
@@ -172,7 +172,7 @@ describe('Factorio 2.1.26 275-Node Tech Tree, Modifiers, Triggers, Queue & DAG',
       'rocket_part_productivity level 5 should grant +50%'
     );
 
-    // Core character, logistics, lab, mining, bot, rail, combat, and Aquilo foundation modifiers
+    // Core character, logistics, lab, mining, bot, rail, combat, and Penguin World foundation modifiers
     assert.ok(summary.manualMiningSpeedMult >= 2.0, `steel_axe must boost manual mining speed (>=2x, got ${summary.manualMiningSpeedMult})`);
     assert.ok(summary.toolbeltBonusSlots >= 10, `toolbelt must add >=10 slots (got ${summary.toolbeltBonusSlots})`);
     assert.ok(summary.bulkInserterBonus >= 1, `inserter_capacity_bonus must raise bulk inserter capacity (got ${summary.bulkInserterBonus})`);
@@ -180,8 +180,8 @@ describe('Factorio 2.1.26 275-Node Tech Tree, Modifiers, Triggers, Queue & DAG',
     assert.ok(summary.labSpeedMult > 1.0, `research_speed_1 must boost labSpeedMult (got ${summary.labSpeedMult})`);
     assert.ok(summary.labProductivityBonus >= 0.4, `research_productivity lv4 must grant >=40% lab productivity (got ${summary.labProductivityBonus})`);
     assert.ok(summary.miningProductivityBonus >= 0.39, `mining_productivity must boost drill output (got ${summary.miningProductivityBonus})`);
-    assert.ok(summary.workerRobotSpeedMult > 1.0, `worker_robots_speed_1 must boost bot speed (got ${summary.workerRobotSpeedMult})`);
-    assert.ok(summary.workerRobotStorageBonus >= 1, `worker_robots_storage_1 must boost bot cargo (got ${summary.workerRobotStorageBonus})`);
+    assert.ok(summary.workerRobotSpeedMult > 1.0, `bee_flight_speed_1 must boost bot speed (got ${summary.workerRobotSpeedMult})`);
+    assert.ok(summary.workerRobotStorageBonus >= 1, `bee_cargo_capacity_1 must boost bot cargo (got ${summary.workerRobotStorageBonus})`);
     assert.ok(summary.trainBrakingForceMult > 1.0, `braking_force_1 must boost train braking force (got ${summary.trainBrakingForceMult})`);
     assert.ok(summary.followerRobotCap > BASE_FOLLOWER_ROBOT_CAP, `follower_robot_count must raise follower cap (got ${summary.followerRobotCap})`);
     assert.ok(summary.artilleryRangeMult > 1.0, `artillery_shell_range_1 must boost artillery range (got ${summary.artilleryRangeMult})`);

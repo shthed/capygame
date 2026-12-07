@@ -12,7 +12,7 @@ export interface CapytorioVictoryBannerProps {
 /**
  * Celebratory non-blocking Space Age Victory Banner shown when a Space Platform
  * first reaches the Solar System Edge, with instant one-tap continuation toward
- * the Shattered Planet (4,000,000 km) for Promethium science & infinite research.
+ * the Booped Planet (4,000,000 km) for Promethium science & infinite research.
  */
 export const CapytorioVictoryBanner: React.FC<CapytorioVictoryBannerProps> = ({
   visible,
@@ -40,8 +40,8 @@ export const CapytorioVictoryBanner: React.FC<CapytorioVictoryBannerProps> = ({
             {platformName ? `${platformName} crossed the Heliopause!` : 'CapySol Heliopause Reached!'}
           </div>
           <p className="mt-1 text-xs leading-snug text-slate-300">
-            Your interplanetary factory conquered Vulcanus, Fulgora, Gleba, and Aquilo. Continue into
-            deep space toward the Shattered Planet (4,000,000 km) to harvest Promethium chunks for
+            Your interplanetary factory conquered Lava World, Zappy World, Swamp World, and Penguin World. Continue into
+            deep space toward the Booped Planet (4,000,000 km) to harvest Promethium chunks for
             infinite Research productivity.
           </p>
           {(shatteredDistanceKm > 0 || promethiumChunks > 0) && (
@@ -67,7 +67,7 @@ export const CapytorioVictoryBanner: React.FC<CapytorioVictoryBannerProps> = ({
             onClick={onContinueShatteredPlanet}
             className="rounded-lg bg-gradient-to-r from-cyan-500 to-rose-500 px-3 py-1.5 text-xs font-bold text-slate-950 shadow hover:brightness-110"
           >
-            Chart Course to Shattered Planet
+            Chart Course to Booped Planet
           </button>
         </div>
       )}

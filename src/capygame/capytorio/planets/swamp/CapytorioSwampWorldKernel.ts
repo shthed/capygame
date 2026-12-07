@@ -1,16 +1,16 @@
 /**
- * Capytorio Milestone 4 — Gleba Planet Gameplay Kernel (`feature-capytorio-planet-gleba`).
+ * Capytorio Milestone 4 — Swamp World Planet Gameplay Kernel (`feature-capytorio-planet-swamp_world`).
  *
- * Implements Gleba's signature Space Age mechanics in a dedicated lazy chunk:
- * 1. Marsh & Highland Farming (`3x3` `Agricultural tower` tending a `7x7` plot grid for Yumako, Jellynut, and Nauvis timber).
+ * Implements Swamp World's signature Space Age mechanics in a dedicated lazy chunk:
+ * 1. Marsh & Highland Farming (`3x3` `Agricultural tower` tending a `7x7` plot grid for Yuzu melon, Lotus nut, and Capys World timber).
  * 2. Authentic Factorio 2.0 Real-Time Spoilage across ALL 4 locations (belts, machine buffers, storage chests, and player pockets):
  *    - Reads canonical `spoilTicks` & `spoilResult` from `items.lua` scaled by Quality tier (`+30%/level` -> `1.0..2.5x`).
  *    - Scales `agricultural_science_pack` Lab/Biolab research value proportionally to remaining freshness (`0.10..1.0`).
- *    - Expired `biter_egg` / `pentapod_egg` hatches a playful non-lethal Meadow Sausage Dog / Gleba Marsh Hound
+ *    - Expired `sausage_pup` / `swamp_pup` hatches a playful non-lethal Meadow Sausage Dog / Swamp World Swamp Dog
  *      (suppressed to harmless `spoilage` when Peaceful Mode is enabled).
- * 3. `5x5` `Captive kennel` (`capture_robot_rocket` on wild Nauvis Kennel -> `capture-spawner` trigger -> Bioflux-fed `biter_egg` output).
+ * 3. `5x5` `Captive kennel` (`capture_robot_rocket` on wild Capys World Kennel -> `capture-spawner` trigger -> Bio-nectar-fed `sausage_pup` output).
  * 4. `3x3` `Rocket turret` (`36`-tile range, `rocket` ammo, non-lethal explosive splash counterplay).
- * 5. Non-lethal **Gleba Marsh Hounds** (`gleba-marsh-hound`, `2..32` segments, shallow-water splashing, `0.5x` electric slow).
+ * 5. Non-lethal **Swamp World Swamp Dogs** (`swamp_world-marsh-hound`, `2..32` segments, shallow-water splashing, `0.5x` electric slow).
  * 6. Zero-allocation steady-state `step()` using `topologyRevision`-cached arrays and parallel indexed timer arrays.
  */
 
@@ -35,10 +35,10 @@ import type {
   CapytorioSausageDogState,
 } from '../../dogs/CapytorioDogContracts';
 import type {
-  CapytorioGlebaKernelHandle,
-  CapytorioGlebaRocketShotEvent,
-  CapytorioGlebaSerializedData,
-  CapytorioGlebaSpoilageEvent,
+  CapytorioSwampWorldKernelHandle,
+  CapytorioSwampWorldRocketShotEvent,
+  CapytorioSwampWorldSerializedData,
+  CapytorioSwampWorldSpoilageEvent,
   CapytorioTileOverlayKind,
 } from '../CapytorioPlanetContracts';
 
@@ -77,9 +77,9 @@ function packOverlayKey(gx: number, gz: number): number {
   return (gx + 131072) * 262144 + (gz + 131072);
 }
 
-function hashPlotSoil(gx: number, gz: number): 'yumako' | 'jellynut' {
+function hashPlotSoil(gx: number, gz: number): 'yuzu_melon' | 'lotus_nut' {
   const h = Math.imul((gx * 374761393) ^ (gz * 668265263), 1274126177) >>> 0;
-  return (h & 1) === 0 ? 'yumako' : 'jellynut';
+  return (h & 1) === 0 ? 'yuzu_melon' : 'lotus_nut';
 }
 
 function applyMarshHoundResistance(rawDamage: number, damageType: CapytorioDamageType): number {
@@ -115,15 +115,15 @@ interface MarshHoundRuntime {
   snackCooldownSec: number;
 }
 
-export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
-  public readonly planetId = 'gleba' as const;
+export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandle {
+  public readonly planetId = 'swamp_world' as const;
 
   // Zero-alloc parallel arrays for Agricultural tower harvest timers
   private readonly farmMachineIds: number[] = [];
   private readonly farmTimersSec: number[] = [];
   private readonly farmIdxByMachineId = new Map<number, number>();
 
-  // Zero-alloc parallel arrays for Captive kennel bioflux & starvation timers
+  // Zero-alloc parallel arrays for Captive kennel bio_nectar & starvation timers
   private readonly kennelMachineIds: number[] = [];
   private readonly kennelCycleSecs: number[] = [];
   private readonly kennelStarveSecs: number[] = [];
@@ -140,12 +140,12 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
   private readonly pocketFreshness = new Map<string, number>();
   private readonly otherFreshness = new Map<string, number>();
 
-  // Tile overlays (`artificial_yumako_soil`, `artificial_jellynut_soil`, etc.)
+  // Tile overlays (`artificial_yuzu_soil`, `artificial_lotus_soil`, etc.)
   private readonly tileOverlays = new Map<number, CapytorioTileOverlayKind>();
 
-  // Non-lethal Gleba Marsh Hounds
+  // Non-lethal Swamp World Swamp Dogs
   private nextHoundId = 70001;
-  private readonly marshHounds: MarshHoundRuntime[] = [];
+  private readonly swampDogs: MarshHoundRuntime[] = [];
   private readonly marshHoundIdxById = new Map<number, number>();
   private readonly activeHoundStatesCache: CapytorioSausageDogState[] = [];
 
@@ -153,10 +153,10 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
   private totalFruitHarvested = 0;
   private totalItemsSpoiled = 0;
   private totalEggsHatched = 0;
-  private totalBiterEggsProduced = 0;
+  private totalSausagePupsProduced = 0;
   private totalRocketsFired = 0;
-  private readonly recentSpoilageEvents: CapytorioGlebaSpoilageEvent[] = [];
-  private readonly recentRocketShots: CapytorioGlebaRocketShotEvent[] = [];
+  private readonly recentSpoilageEvents: CapytorioSwampWorldSpoilageEvent[] = [];
+  private readonly recentRocketShots: CapytorioSwampWorldRocketShotEvent[] = [];
 
   // Topology-cached machine lists (zero allocations on steady state)
   private lastScannedTopologyRev = -1;
@@ -166,7 +166,7 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
   private readonly cachedBelts: CapytorioMachine[] = [];
   private readonly cachedContainerMachines: CapytorioMachine[] = [];
 
-  // Hoisted recovery callback context for zero-alloc Nauvis dog turret damage
+  // Hoisted recovery callback context for zero-alloc Capys World dog turret damage
   private activeRecoveryEngine: CapytorioFactoryEngine | null = null;
   private readonly hoistedDogRecoveryCtx = {
     spawnProtectedRecoveryItem: (itemId: CapytorioItemId, lx: number, lz: number): boolean =>
@@ -262,10 +262,10 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
         kind === 'refined_concrete' ||
         kind === 'refined_hazard_concrete' ||
         kind === 'foundation' ||
-        kind === 'artificial_yumako_soil' ||
-        kind === 'artificial_jellynut_soil' ||
-        kind === 'overgrowth_yumako_soil' ||
-        kind === 'overgrowth_jellynut_soil'
+        kind === 'artificial_yuzu_soil' ||
+        kind === 'artificial_lotus_soil' ||
+        kind === 'overgrowth_yuzu_soil' ||
+        kind === 'overgrowth_lotus_soil'
       ) {
         this.setTileOverlay(entry[0], entry[1], kind);
       }
@@ -341,7 +341,7 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
     return Math.max(0.1, Math.min(1.0, f));
   }
 
-  private recordSpoilageEvent(evt: CapytorioGlebaSpoilageEvent): void {
+  private recordSpoilageEvent(evt: CapytorioSwampWorldSpoilageEvent): void {
     this.recentSpoilageEvents.push(evt);
     if (this.recentSpoilageEvents.length > 32) {
       this.recentSpoilageEvents.shift();
@@ -350,15 +350,15 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
 
   private hatchEggAt(
     engine: CapytorioFactoryEngine,
-    eggItemId: 'biter_egg' | 'pentapod_egg',
+    eggItemId: 'sausage_pup' | 'swamp_pup',
     gx: number,
     gz: number
-  ): 'hatch_meadow_dog' | 'hatch_marsh_hound' | 'spoilage' {
+  ): 'hatch_meadow_dog' | 'hatch_swamp_dog' | 'spoilage' {
     if (engine.peacefulSausageDogs) {
       return 'spoilage';
     }
     this.totalEggsHatched += 1;
-    if (eggItemId === 'biter_egg') {
+    if (eggItemId === 'sausage_pup') {
       const dogSys = engine.getSausageDogSystem();
       if (dogSys) {
         dogSys.spawnTestRaid(gx, gz, {
@@ -368,8 +368,8 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       }
       return 'hatch_meadow_dog';
     }
-    this.spawnTestMarshHound(engine, gx, gz);
-    return 'hatch_marsh_hound';
+    this.spawnTestSwampDog(engine, gx, gz);
+    return 'hatch_swamp_dog';
   }
 
   private stepBufferSpoilage(
@@ -434,7 +434,7 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       _removeKeysScratch.push(rawKey);
       this.totalItemsSpoiled += count;
 
-      if (baseId === 'biter_egg' || baseId === 'pentapod_egg') {
+      if (baseId === 'sausage_pup' || baseId === 'swamp_pup') {
         const outcome = this.hatchEggAt(engine, baseId, originGx, originGz);
         if (outcome === 'spoilage') {
           _addItemKeysScratch.push('spoilage');
@@ -503,7 +503,7 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
         const count = Math.max(1, Math.min(4, bItem.stackCount ?? 1));
         this.totalItemsSpoiled += count;
 
-        if (baseId === 'biter_egg' || baseId === 'pentapod_egg') {
+        if (baseId === 'sausage_pup' || baseId === 'swamp_pup') {
           const outcome = this.hatchEggAt(engine, baseId, belt.gx, belt.gz);
           if (outcome === 'spoilage') {
             bItem.item = 'spoilage';
@@ -552,22 +552,22 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
   ): void {
     if (this.cachedAgTowers.length === 0) return;
     const freeBuild = engine.freeBuildMode;
-    const isGleba = engine.surfaceId === 'gleba';
+    const isGleba = engine.surfaceId === 'swamp_world';
 
     for (let i = 0; i < this.cachedAgTowers.length; i++) {
       const tower = this.cachedAgTowers[i];
       if (!freeBuild && (tower.powerSatisfaction01 ?? 0) < 0.25) continue;
 
-      // Determine crop kind from input seeds, soil overlays in 7x7 grid, or Gleba marsh soil
-      let crop: 'yumako' | 'jellynut' | 'wood' | null = null;
-      const hasYumakoSeed = (tower.inputBuffer.yumako_seed ?? 0) > 0;
-      const hasJellynutSeed = (tower.inputBuffer.jellynut_seed ?? 0) > 0;
+      // Determine crop kind from input seeds, soil overlays in 7x7 grid, or Swamp World marsh soil
+      let crop: 'yuzu_melon' | 'lotus_nut' | 'wood' | null = null;
+      const hasYumakoSeed = (tower.inputBuffer.yuzu_melon_seed ?? 0) > 0;
+      const hasJellynutSeed = (tower.inputBuffer.lotus_nut_seed ?? 0) > 0;
       const hasTreeSeed = (tower.inputBuffer.tree_seed ?? 0) > 0;
 
       if (hasYumakoSeed) {
-        crop = 'yumako';
+        crop = 'yuzu_melon';
       } else if (hasJellynutSeed) {
-        crop = 'jellynut';
+        crop = 'lotus_nut';
       } else if (hasTreeSeed) {
         crop = 'wood';
       } else if (freeBuild) {
@@ -575,18 +575,18 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
           crop = 'wood';
         } else {
           // Check for artificial/overgrowth soil overlay in 7x7 plot grid before falling back to natural soil
-          let overlayCrop: 'yumako' | 'jellynut' | null = null;
+          let overlayCrop: 'yuzu_melon' | 'lotus_nut' | null = null;
           for (let dx = -AG_TOWER_PLOT_RADIUS; dx <= AG_TOWER_PLOT_RADIUS && !overlayCrop; dx++) {
             for (let dz = -AG_TOWER_PLOT_RADIUS; dz <= AG_TOWER_PLOT_RADIUS; dz++) {
               const px = tower.gx + 1 + dx;
               const pz = tower.gz + 1 + dz;
               const ov = engine.getTileOverlayAt(px, pz) ?? this.getTileOverlay(px, pz);
-              if (ov === 'artificial_yumako_soil' || ov === 'overgrowth_yumako_soil') {
-                overlayCrop = 'yumako';
+              if (ov === 'artificial_yuzu_soil' || ov === 'overgrowth_yuzu_soil') {
+                overlayCrop = 'yuzu_melon';
                 break;
               }
-              if (ov === 'artificial_jellynut_soil' || ov === 'overgrowth_jellynut_soil') {
-                overlayCrop = 'jellynut';
+              if (ov === 'artificial_lotus_soil' || ov === 'overgrowth_lotus_soil') {
+                overlayCrop = 'lotus_nut';
                 break;
               }
             }
@@ -597,12 +597,12 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
 
       if (!crop) continue;
 
-      // On Gleba, verify at least one matching soil tile exists in the 7x7 plot grid
+      // On Swamp World, verify at least one matching soil tile exists in the 7x7 plot grid
       if (isGleba && crop !== 'wood') {
         const expectedArtificial: CapytorioTileOverlayKind =
-          crop === 'yumako' ? 'artificial_yumako_soil' : 'artificial_jellynut_soil';
+          crop === 'yuzu_melon' ? 'artificial_yuzu_soil' : 'artificial_lotus_soil';
         const expectedOvergrowth: CapytorioTileOverlayKind =
-          crop === 'yumako' ? 'overgrowth_yumako_soil' : 'overgrowth_jellynut_soil';
+          crop === 'yuzu_melon' ? 'overgrowth_yuzu_soil' : 'overgrowth_lotus_soil';
         let hasSoil = false;
         for (let dx = -AG_TOWER_PLOT_RADIUS; dx <= AG_TOWER_PLOT_RADIUS && !hasSoil; dx++) {
           for (let dz = -AG_TOWER_PLOT_RADIUS; dz <= AG_TOWER_PLOT_RADIUS; dz++) {
@@ -634,7 +634,7 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       // Consume 1 planted seed (if not Free Build) and harvest fresh fruit (50/tree -> seed-sustainable)
       if (!freeBuild) {
         const seedId: CapytorioItemId =
-          crop === 'yumako' ? 'yumako_seed' : crop === 'jellynut' ? 'jellynut_seed' : 'tree_seed';
+          crop === 'yuzu_melon' ? 'yuzu_melon_seed' : crop === 'lotus_nut' ? 'lotus_nut_seed' : 'tree_seed';
         const rem = (tower.inputBuffer[seedId] ?? 0) - 1;
         if (rem <= 0) delete tower.inputBuffer[seedId];
         else tower.inputBuffer[seedId] = rem;
@@ -666,21 +666,21 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
     for (let i = 0; i < this.cachedCaptiveKennels.length; i++) {
       const kennel = this.cachedCaptiveKennels[i];
       const idx = this.getOrCreateKennelIndex(kennel.id);
-      const hasBioflux = freeBuild || (kennel.inputBuffer.bioflux ?? 0) >= 1;
+      const hasBioflux = freeBuild || (kennel.inputBuffer.bio_nectar ?? 0) >= 1;
 
       if (!hasBioflux) {
         this.kennelStarveSecs[idx] += dt;
         if (this.kennelStarveSecs[idx] >= CAPTIVE_KENNEL_STARVE_SEC) {
           this.kennelStarveSecs[idx] = 0;
           if (!engine.peacefulSausageDogs) {
-            this.hatchEggAt(engine, 'biter_egg', kennel.gx + 2, kennel.gz + 2);
+            this.hatchEggAt(engine, 'sausage_pup', kennel.gx + 2, kennel.gz + 2);
           }
         }
         continue;
       }
 
       this.kennelStarveSecs[idx] = 0;
-      const curEggs = kennel.outputBuffer.biter_egg ?? 0;
+      const curEggs = kennel.outputBuffer.sausage_pup ?? 0;
       if (curEggs >= CAPTIVE_KENNEL_OUTPUT_CAP) continue;
 
       this.kennelCycleSecs[idx] += dt;
@@ -688,17 +688,17 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       this.kennelCycleSecs[idx] -= CAPTIVE_KENNEL_CYCLE_SEC;
 
       if (!freeBuild) {
-        const nextBio = (kennel.inputBuffer.bioflux ?? 0) - 1;
-        if (nextBio <= 0) delete kennel.inputBuffer.bioflux;
-        else kennel.inputBuffer.bioflux = nextBio;
+        const nextBio = (kennel.inputBuffer.bio_nectar ?? 0) - 1;
+        if (nextBio <= 0) delete kennel.inputBuffer.bio_nectar;
+        else kennel.inputBuffer.bio_nectar = nextBio;
       }
 
-      kennel.outputBuffer.biter_egg = Math.min(
+      kennel.outputBuffer.sausage_pup = Math.min(
         CAPTIVE_KENNEL_OUTPUT_CAP,
         curEggs + CAPTIVE_KENNEL_EGG_YIELD
       );
-      this.getOrCreateMachineFreshnessMap(this.machineOutFreshness, kennel.id).set('biter_egg', 1.0);
-      this.totalBiterEggsProduced += CAPTIVE_KENNEL_EGG_YIELD;
+      this.getOrCreateMachineFreshnessMap(this.machineOutFreshness, kennel.id).set('sausage_pup', 1.0);
+      this.totalSausagePupsProduced += CAPTIVE_KENNEL_EGG_YIELD;
     }
   }
 
@@ -785,15 +785,15 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
     return { ok: true, machine: placed.machine };
   }
 
-  public listActiveMarshHounds(): readonly CapytorioSausageDogState[] {
+  public listActiveSwampDogs(): readonly CapytorioSausageDogState[] {
     this.activeHoundStatesCache.length = 0;
-    for (let i = 0; i < this.marshHounds.length; i++) {
-      this.activeHoundStatesCache.push(this.marshHounds[i].state);
+    for (let i = 0; i < this.swampDogs.length; i++) {
+      this.activeHoundStatesCache.push(this.swampDogs[i].state);
     }
     return this.activeHoundStatesCache;
   }
 
-  public spawnTestMarshHound(
+  public spawnTestSwampDog(
     _engine: CapytorioFactoryEngine,
     heroGx: number,
     heroGz: number
@@ -811,7 +811,7 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
     const state: CapytorioSausageDogState = {
       id,
       kennelId: -1,
-      prototypeId: 'gleba-marsh-hound',
+      prototypeId: 'swamp_world-marsh-hound',
       tier: 'medium',
       state: 'raiding',
       lx,
@@ -824,11 +824,11 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       bodySegments: segs,
       segmentHp: MARSH_HOUND_SEGMENT_HP,
       damageAccum: 0,
-      stolenItems: ['yumako', 'jellynut'],
+      stolenItems: ['yuzu_melon', 'lotus_nut'],
       spineCoords,
     };
-    const idx = this.marshHounds.length;
-    this.marshHounds.push({
+    const idx = this.swampDogs.length;
+    this.swampDogs.push({
       state,
       homeGx: spawnGx,
       homeGz: spawnGz,
@@ -839,14 +839,14 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
     return state;
   }
 
-  public applyStatusToMarshHound(
+  public applyStatusToSwampDog(
     dogId: number,
     slowdownSec: number,
     stunSec: number,
     repelSec: number
   ): boolean {
-    for (let i = 0; i < this.marshHounds.length; i++) {
-      const st = this.marshHounds[i].state;
+    for (let i = 0; i < this.swampDogs.length; i++) {
+      const st = this.swampDogs[i].state;
       if (st.id !== dogId) continue;
       if (slowdownSec > 0) st.slowdownSec = Math.max(st.slowdownSec ?? 0, slowdownSec);
       if (stunSec > 0) st.stunSec = Math.max(st.stunSec ?? 0, stunSec);
@@ -856,7 +856,7 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
     return false;
   }
 
-  public damageMarshHound(
+  public damageSwampDog(
     engine: CapytorioFactoryEngine,
     dogId: number,
     rawDamage: number,
@@ -864,7 +864,7 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
   ): { poppedCount: number; retreated: boolean } {
     const idx = this.marshHoundIdxById.get(dogId);
     if (idx === undefined) return { poppedCount: 0, retreated: false };
-    const hound = this.marshHounds[idx];
+    const hound = this.swampDogs[idx];
     const st = hound.state;
 
     const effective = applyMarshHoundResistance(rawDamage, damageType);
@@ -880,7 +880,7 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       if (st.spineCoords && st.spineCoords.length > st.bodySegments * 2) {
         st.spineCoords.length = st.bodySegments * 2;
       }
-      const poppedItem = st.stolenItems.pop() ?? (poppedCount % 2 === 0 ? 'yumako' : 'jellynut');
+      const poppedItem = st.stolenItems.pop() ?? (poppedCount % 2 === 0 ? 'yuzu_melon' : 'lotus_nut');
       engine.spawnProtectedRecoveryItem(poppedItem, st.lx, st.lz);
       poppedCount += 1;
     }
@@ -892,18 +892,18 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
         engine.spawnProtectedRecoveryItem(extra, st.lx, st.lz);
         poppedCount += 1;
       }
-      // Drop a starter Pentapod egg on dry land when calming a Gleba Marsh Hound
-      engine.spawnProtectedRecoveryItem('pentapod_egg', st.lx, st.lz);
+      // Drop a starter Swamp pup on dry land when calming a Swamp World Swamp Dog
+      engine.spawnProtectedRecoveryItem('swamp_pup', st.lx, st.lz);
       poppedCount += 1;
       st.state = 'retreating';
       st.damageAccum = 0;
-      const lastIdx = this.marshHounds.length - 1;
+      const lastIdx = this.swampDogs.length - 1;
       if (idx !== lastIdx) {
-        const moved = this.marshHounds[lastIdx];
-        this.marshHounds[idx] = moved;
+        const moved = this.swampDogs[lastIdx];
+        this.swampDogs[idx] = moved;
         this.marshHoundIdxById.set(moved.state.id, idx);
       }
-      this.marshHounds.pop();
+      this.swampDogs.pop();
       this.marshHoundIdxById.delete(dogId);
       retreated = true;
     }
@@ -931,10 +931,10 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
     if (this.cachedRocketTurrets.length === 0) return;
 
     const dogSys = engine.getSausageDogSystem();
-    const vulcanus = engine.getVulcanusKernel();
+    const lava_world = engine.getLavaWorldKernel();
     const nauvisDogs = dogSys ? dogSys.getActiveDogs() : null;
-    const lavaDogs = vulcanus ? vulcanus.listActiveLavaDogs() : null;
-    const hasMarsh = this.marshHounds.length > 0;
+    const lavaDogs = lava_world ? lava_world.listActiveLavaDogs() : null;
+    const hasMarsh = this.swampDogs.length > 0;
     const hasNauvis = nauvisDogs !== null && nauvisDogs.length > 0;
     const hasLava = lavaDogs !== null && lavaDogs.length > 0;
     if (!hasMarsh && !hasNauvis && !hasLava) return;
@@ -957,15 +957,15 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       const tLz = (turret.gz + 1) * CAPYTORIO_TILE_SIZE;
 
       let targetId = -1;
-      let targetKind: 'marsh' | 'nauvis' | 'lava' = 'marsh';
+      let targetKind: 'marsh' | 'capys_world' | 'lava' = 'marsh';
       let targetLx = 0;
       let targetLz = 0;
       let bestAssigned = Infinity;
       let bestDistSq = rangeSq;
 
       if (hasMarsh) {
-        for (let d = 0; d < this.marshHounds.length; d++) {
-          const st = this.marshHounds[d].state;
+        for (let d = 0; d < this.swampDogs.length; d++) {
+          const st = this.swampDogs[d].state;
           if (st.state === 'retreating') continue;
           const dx = st.lx - tLx;
           const dz = st.lz - tLz;
@@ -1000,7 +1000,7 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
             bestAssigned = assigned;
             bestDistSq = dSq;
             targetId = dog.id;
-            targetKind = 'nauvis';
+            targetKind = 'capys_world';
             targetLx = dog.lx;
             targetLz = dog.lz;
           }
@@ -1025,7 +1025,7 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       }
 
       if (targetId < 0) continue;
-      if (targetKind === 'nauvis') {
+      if (targetKind === 'capys_world') {
         engine.recordAssignedTurretTarget(targetId);
       }
 
@@ -1052,20 +1052,20 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       _splashIdsScratch.length = 0;
 
       if (targetKind === 'marsh') {
-        for (let d = 0; d < this.marshHounds.length; d++) {
-          const other = this.marshHounds[d].state;
+        for (let d = 0; d < this.swampDogs.length; d++) {
+          const other = this.swampDogs[d].state;
           if (other.id === targetId || other.state === 'retreating') continue;
           const dx = other.lx - targetLx;
           const dz = other.lz - targetLz;
           if (dx * dx + dz * dz <= effectiveSplashSq) _splashIdsScratch.push(other.id);
         }
-        this.damageMarshHound(engine, targetId, primaryDamage, 'explosion');
+        this.damageSwampDog(engine, targetId, primaryDamage, 'explosion');
         for (let s = 0; s < _splashIdsScratch.length; s++) {
-          this.damageMarshHound(engine, _splashIdsScratch[s], splashDamage, 'explosion');
+          this.damageSwampDog(engine, _splashIdsScratch[s], splashDamage, 'explosion');
           dogsAffected += 1;
           damageDealt += splashDamage;
         }
-      } else if (targetKind === 'nauvis' && dogSys && nauvisDogs) {
+      } else if (targetKind === 'capys_world' && dogSys && nauvisDogs) {
         for (let d = 0; d < nauvisDogs.length; d++) {
           const other = nauvisDogs[d];
           if (
@@ -1099,7 +1099,7 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
           damageDealt += splashDamage;
         }
         this.activeRecoveryEngine = null;
-      } else if (targetKind === 'lava' && vulcanus && lavaDogs) {
+      } else if (targetKind === 'lava' && lava_world && lavaDogs) {
         for (let d = 0; d < lavaDogs.length; d++) {
           const other = lavaDogs[d];
           if (other.id === targetId) continue;
@@ -1107,9 +1107,9 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
           const dz = other.lz - targetLz;
           if (dx * dx + dz * dz <= effectiveSplashSq) _splashIdsScratch.push(other.id);
         }
-        vulcanus.damageLavaDog(engine, targetId, primaryDamage, 'explosion');
+        lava_world.damageLavaDog(engine, targetId, primaryDamage, 'explosion');
         for (let s = 0; s < _splashIdsScratch.length; s++) {
-          vulcanus.damageLavaDog(engine, _splashIdsScratch[s], splashDamage, 'explosion');
+          lava_world.damageLavaDog(engine, _splashIdsScratch[s], splashDamage, 'explosion');
           dogsAffected += 1;
           damageDealt += splashDamage;
         }
@@ -1208,9 +1208,9 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       safeDt
     );
 
-    // 4. Step non-lethal Gleba Marsh Hounds (patrolling / splashing through shallow marshes)
-    for (let i = 0; i < this.marshHounds.length; i++) {
-      const hound = this.marshHounds[i];
+    // 4. Step non-lethal Swamp World Swamp Dogs (patrolling / splashing through shallow marshes)
+    for (let i = 0; i < this.swampDogs.length; i++) {
+      const hound = this.swampDogs[i];
       const st = hound.state;
       hound.snackCooldownSec = Math.max(0, hound.snackCooldownSec - safeDt);
       if ((st.electricSlowSec ?? 0) > 0) {
@@ -1276,14 +1276,14 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
     }
   }
 
-  public drainRecentSpoilageEvents(): CapytorioGlebaSpoilageEvent[] {
+  public drainRecentSpoilageEvents(): CapytorioSwampWorldSpoilageEvent[] {
     if (this.recentSpoilageEvents.length === 0) return [];
     const copy = this.recentSpoilageEvents.slice();
     this.recentSpoilageEvents.length = 0;
     return copy;
   }
 
-  public drainRecentRocketShots(): CapytorioGlebaRocketShotEvent[] {
+  public drainRecentRocketShots(): CapytorioSwampWorldRocketShotEvent[] {
     if (this.recentRocketShots.length === 0) return [];
     const copy = this.recentRocketShots.slice();
     this.recentRocketShots.length = 0;
@@ -1292,20 +1292,20 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
 
   public getTelemetry() {
     return {
-      activeMarshHounds: this.marshHounds.length,
+      activeSwampDogs: this.swampDogs.length,
       totalFruitHarvested: this.totalFruitHarvested,
       totalItemsSpoiled: this.totalItemsSpoiled,
       totalEggsHatched: this.totalEggsHatched,
-      totalBiterEggsProduced: this.totalBiterEggsProduced,
+      totalSausagePupsProduced: this.totalSausagePupsProduced,
       totalRocketsFired: this.totalRocketsFired,
     };
   }
 
-  public serialize(): CapytorioGlebaSerializedData {
-    const activeMarshHounds: CapytorioSausageDogState[] = [];
-    for (let i = 0; i < this.marshHounds.length; i++) {
-      const st = this.marshHounds[i].state;
-      activeMarshHounds.push({
+  public serialize(): CapytorioSwampWorldSerializedData {
+    const activeSwampDogs: CapytorioSausageDogState[] = [];
+    for (let i = 0; i < this.swampDogs.length; i++) {
+      const st = this.swampDogs[i].state;
+      activeSwampDogs.push({
         ...st,
         stolenItems: st.stolenItems.slice(),
         ...(st.spineCoords ? { spineCoords: st.spineCoords.slice() } : {}),
@@ -1329,19 +1329,19 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       freshnessBuckets.push([k, Math.round(f * 1000) / 1000]);
     }
     return {
-      ...(activeMarshHounds.length > 0 ? { activeMarshHounds } : {}),
+      ...(activeSwampDogs.length > 0 ? { activeSwampDogs } : {}),
       ...(freshnessBuckets.length > 0 ? { freshnessBuckets } : {}),
       ...(this.totalFruitHarvested > 0 ? { totalFruitHarvested: this.totalFruitHarvested } : {}),
       ...(this.totalItemsSpoiled > 0 ? { totalItemsSpoiled: this.totalItemsSpoiled } : {}),
       ...(this.totalEggsHatched > 0 ? { totalEggsHatched: this.totalEggsHatched } : {}),
-      ...(this.totalBiterEggsProduced > 0
-        ? { totalBiterEggsProduced: this.totalBiterEggsProduced }
+      ...(this.totalSausagePupsProduced > 0
+        ? { totalSausagePupsProduced: this.totalSausagePupsProduced }
         : {}),
       ...(this.totalRocketsFired > 0 ? { totalRocketsFired: this.totalRocketsFired } : {}),
     };
   }
 
-  public hydrate(data: CapytorioGlebaSerializedData | null | undefined): void {
+  public hydrate(data: CapytorioSwampWorldSerializedData | null | undefined): void {
     this.reset();
     if (!data || typeof data !== 'object') return;
     if (Array.isArray(data.freshnessBuckets)) {
@@ -1352,17 +1352,17 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
         }
       }
     }
-    if (Array.isArray(data.activeMarshHounds)) {
-      for (let i = 0; i < data.activeMarshHounds.length; i++) {
-        const st = data.activeMarshHounds[i];
+    if (Array.isArray(data.activeSwampDogs)) {
+      for (let i = 0; i < data.activeSwampDogs.length; i++) {
+        const st = data.activeSwampDogs[i];
         if (!st || typeof st.id !== 'number') continue;
         const copy: CapytorioSausageDogState = {
           ...st,
           stolenItems: Array.isArray(st.stolenItems) ? st.stolenItems.slice() : [],
           ...(Array.isArray(st.spineCoords) ? { spineCoords: st.spineCoords.slice() } : {}),
         };
-        const idx = this.marshHounds.length;
-        this.marshHounds.push({
+        const idx = this.swampDogs.length;
+        this.swampDogs.push({
           state: copy,
           homeGx: Math.round(copy.lx / CAPYTORIO_TILE_SIZE),
           homeGz: Math.round(copy.lz / CAPYTORIO_TILE_SIZE),
@@ -1383,10 +1383,10 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
       this.totalEggsHatched = Math.max(0, Math.floor(data.totalEggsHatched));
     }
     if (
-      typeof data.totalBiterEggsProduced === 'number' &&
-      Number.isFinite(data.totalBiterEggsProduced)
+      typeof data.totalSausagePupsProduced === 'number' &&
+      Number.isFinite(data.totalSausagePupsProduced)
     ) {
-      this.totalBiterEggsProduced = Math.max(0, Math.floor(data.totalBiterEggsProduced));
+      this.totalSausagePupsProduced = Math.max(0, Math.floor(data.totalSausagePupsProduced));
     }
     if (typeof data.totalRocketsFired === 'number' && Number.isFinite(data.totalRocketsFired)) {
       this.totalRocketsFired = Math.max(0, Math.floor(data.totalRocketsFired));
@@ -1409,13 +1409,13 @@ export class CapytorioGlebaKernel implements CapytorioGlebaKernelHandle {
     this.pocketFreshness.clear();
     this.otherFreshness.clear();
     this.tileOverlays.clear();
-    this.marshHounds.length = 0;
+    this.swampDogs.length = 0;
     this.marshHoundIdxById.clear();
     this.activeHoundStatesCache.length = 0;
     this.totalFruitHarvested = 0;
     this.totalItemsSpoiled = 0;
     this.totalEggsHatched = 0;
-    this.totalBiterEggsProduced = 0;
+    this.totalSausagePupsProduced = 0;
     this.totalRocketsFired = 0;
     this.recentSpoilageEvents.length = 0;
     this.recentRocketShots.length = 0;

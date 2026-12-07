@@ -1,6 +1,6 @@
 /**
- * Capytorio Milestone 4 — Dedicated 3D Silhouettes for Gleba Space Age Buildings
- * (isolated inside lazy `feature-capytorio-planet-gleba` chunk).
+ * Capytorio Milestone 4 — Dedicated 3D Silhouettes for Swamp World Space Age Buildings
+ * (isolated inside lazy `feature-capytorio-planet-swamp_world` chunk).
  *
  * All 6 native silhouettes conform strictly to canonical Factorio 2.1.26 footprints
  * (`CAPYTORIO_TILE_SIZE = 2.5 m` per tile) verified by `THREE.Box3`:
@@ -8,7 +8,7 @@
  * - `biochamber` (`3x3`): translucent lime-green organic fermentation dome with bioluminescent vat.
  * - `stack_inserter` (`1x1`): pearl-white dual-piston stacking inserter arm with vertical clamp.
  * - `biolab` (`5x5`): crystalline living dome super-lab with glowing helix core.
- * - `captive_sausage_dog_kennel` (`5x5`): cozy emerald bio-domed kennel with Bioflux hopper.
+ * - `captive_sausage_dog_kennel` (`5x5`): cozy emerald bio-domed kennel with Bio-nectar hopper.
  * - `rocket_turret` (`3x3`): quad-tube vertical-slewing missile launcher turret.
  */
 
@@ -17,7 +17,7 @@ import type { CapytorioMachineType } from '../../core/CapytorioData';
 import type { CapytorioVariantBuildContext } from '../../render/CapytorioVariantModels';
 import type { CapytorioPlanetModelRegistry } from '../CapytorioPlanetContracts';
 
-export const GLEBA_DEDICATED_MODEL_IDS = [
+export const SWAMP_WORLD_DEDICATED_MODEL_IDS = [
   'agricultural_tower',
   'biochamber',
   'stack_inserter',
@@ -26,7 +26,7 @@ export const GLEBA_DEDICATED_MODEL_IDS = [
   'rocket_turret',
 ] as const;
 
-const DEDICATED_GLEBA_VARIANTS = new Set<string>(GLEBA_DEDICATED_MODEL_IDS);
+const DEDICATED_SWAMP_WORLD_VARIANTS = new Set<string>(SWAMP_WORLD_DEDICATED_MODEL_IDS);
 
 function addPart(
   parent: THREE.Group,
@@ -53,7 +53,7 @@ export function buildGlebaVariantModel(
   ctx: CapytorioVariantBuildContext,
   _baseType: CapytorioMachineType
 ): THREE.Group | null {
-  if (!DEDICATED_GLEBA_VARIANTS.has(variantItemId)) return null;
+  if (!DEDICATED_SWAMP_WORLD_VARIANTS.has(variantItemId)) return null;
   const { getCachedGeo, chamferedBox, mats, accentMat } = ctx;
   const g = new THREE.Group();
 
@@ -123,13 +123,13 @@ export function buildGlebaVariantModel(
   return g;
 }
 
-export function createGlebaModelRegistry(): CapytorioPlanetModelRegistry {
+export function createSwampWorldModelRegistry(): CapytorioPlanetModelRegistry {
   return {
     hasDedicatedModel(variantItemId: string): boolean {
-      return DEDICATED_GLEBA_VARIANTS.has(variantItemId);
+      return DEDICATED_SWAMP_WORLD_VARIANTS.has(variantItemId);
     },
     skipsDefaultPlinth(variantItemId: string): boolean {
-      return DEDICATED_GLEBA_VARIANTS.has(variantItemId);
+      return DEDICATED_SWAMP_WORLD_VARIANTS.has(variantItemId);
     },
     buildVariantModel(
       variantItemId: string,

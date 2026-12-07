@@ -8,7 +8,7 @@
  * - Pre-allocated zero-alloc SoA drifting asteroid chunk pools (`MAX_ASTEROID_CHUNKS = 64`)
  * - Powered `asteroid_collector` (`3x3`, `60 kW`, `39` slots) chunk harvesting
  * - Dual-propellant `thruster` (`4x5`, `thruster_fuel` + `thruster_oxidizer`) thrust & interplanetary travel
- * - Continuous orbital solar output scaling (`600%` Vulcanus / `300%` Nauvis / `200%` Gleba / `120%` Fulgora / `60%` Aquilo)
+ * - Continuous orbital solar output scaling (`600%` Lava World / `300%` Capys World / `200%` Swamp World / `120%` Zappy World / `60%` Penguin World)
  */
 
 import {
@@ -42,24 +42,24 @@ import type {
 
 export const MAX_ASTEROID_CHUNKS = 64;
 export const SOLAR_SYSTEM_EDGE_ROUTE_KM = 100_000;
-export const SHATTERED_PLANET_ROUTE_KM = 4_000_000;
+export const BOOPED_PLANET_ROUTE_KM = 4_000_000;
 
 const VALID_SPACE_PLANET_IDS: ReadonlySet<string> = new Set<CapytorioPlanetId>([
-  'nauvis',
-  'vulcanus',
-  'gleba',
-  'fulgora',
-  'aquilo',
+  'capys_world',
+  'lava_world',
+  'swamp_world',
+  'zappy_world',
+  'penguin_world',
 ]);
 
 const VALID_SPACE_LOCATION_IDS: ReadonlySet<string> = new Set<CapytorioSpaceLocationId>([
-  'nauvis',
-  'vulcanus',
-  'gleba',
-  'fulgora',
-  'aquilo',
+  'capys_world',
+  'lava_world',
+  'swamp_world',
+  'zappy_world',
+  'penguin_world',
   'solar_system_edge',
-  'shattered_planet',
+  'booped_planet',
 ]);
 
 const ASTEROID_KIND_ITEMS: readonly CapytorioItemId[] = [
@@ -71,13 +71,13 @@ const ASTEROID_KIND_ITEMS: readonly CapytorioItemId[] = [
 
 /** Authentic Factorio 2.0/2.1 interplanetary & deep-space route distances in km (symmetric matrix). */
 const PLANET_ORBIT_INDEX: Readonly<Record<CapytorioSpaceLocationId, number>> = {
-  vulcanus: 1,
-  nauvis: 2,
-  gleba: 3,
-  fulgora: 4,
-  aquilo: 5,
+  lava_world: 1,
+  capys_world: 2,
+  swamp_world: 3,
+  zappy_world: 4,
+  penguin_world: 5,
   solar_system_edge: 6,
-  shattered_planet: 7,
+  booped_planet: 7,
 };
 
 export function getInterplanetaryRouteDistanceKm(
@@ -85,20 +85,20 @@ export function getInterplanetaryRouteDistanceKm(
   toLocation: CapytorioSpaceLocationId
 ): number {
   if (fromLocation === toLocation) return 0;
-  if (fromLocation === 'shattered_planet' || toLocation === 'shattered_planet') {
-    const other = fromLocation === 'shattered_planet' ? toLocation : fromLocation;
-    if (other === 'solar_system_edge') return SHATTERED_PLANET_ROUTE_KM;
-    return SHATTERED_PLANET_ROUTE_KM + getInterplanetaryRouteDistanceKm(other, 'solar_system_edge');
+  if (fromLocation === 'booped_planet' || toLocation === 'booped_planet') {
+    const other = fromLocation === 'booped_planet' ? toLocation : fromLocation;
+    if (other === 'solar_system_edge') return BOOPED_PLANET_ROUTE_KM;
+    return BOOPED_PLANET_ROUTE_KM + getInterplanetaryRouteDistanceKm(other, 'solar_system_edge');
   }
   if (fromLocation === 'solar_system_edge' || toLocation === 'solar_system_edge') {
     const other = fromLocation === 'solar_system_edge' ? toLocation : fromLocation;
-    if (other === 'aquilo') return SOLAR_SYSTEM_EDGE_ROUTE_KM;
-    return SOLAR_SYSTEM_EDGE_ROUTE_KM + getInterplanetaryRouteDistanceKm(other, 'aquilo');
+    if (other === 'penguin_world') return SOLAR_SYSTEM_EDGE_ROUTE_KM;
+    return SOLAR_SYSTEM_EDGE_ROUTE_KM + getInterplanetaryRouteDistanceKm(other, 'penguin_world');
   }
   const a = PLANET_ORBIT_INDEX[fromLocation] ?? 2;
   const b = PLANET_ORBIT_INDEX[toLocation] ?? 2;
   const hops = Math.abs(a - b);
-  if (fromLocation === 'aquilo' || toLocation === 'aquilo') {
+  if (fromLocation === 'penguin_world' || toLocation === 'penguin_world') {
     return 30_000 + Math.max(0, hops - 1) * 15_000;
   }
   return 15_000 * hops;
@@ -132,7 +132,7 @@ const FORBIDDEN_SPACE_PLATFORM_VARIANTS = new Set<string>([
   'fluid_wagon',
   'car',
   'tank',
-  'spidertron',
+  'capytron',
 ]);
 
 function packTileKey(gx: number, gz: number): number {
@@ -517,9 +517,9 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
       return { ok: false, reason: `Already orbiting ${destinationPlanetId}` };
     }
 
-    if (destinationPlanetId !== 'nauvis' && !freeBuildMode) {
+    if (destinationPlanetId !== 'capys_world' && !freeBuildMode) {
       const discoveryTech =
-        destinationPlanetId === 'solar_system_edge' || destinationPlanetId === 'shattered_planet'
+        destinationPlanetId === 'solar_system_edge' || destinationPlanetId === 'booped_planet'
           ? 'promethium_science_pack'
           : `planet_discovery_${destinationPlanetId}`;
       if (!unlockedTechs.has(discoveryTech)) {
@@ -527,7 +527,7 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
           ok: false,
           reason:
             discoveryTech === 'promethium_science_pack'
-              ? 'Research Promethium science pack before plotting deep-space routes beyond Aquilo'
+              ? 'Research Promethium science pack before plotting deep-space routes beyond Penguin World'
               : `Research Planet discovery ${destinationPlanetId} before plotting this route`,
         };
       }
@@ -661,11 +661,11 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
           1,
           rt.transitProgress01 + (rt.velocityKmPerSec * safeDt) / rt.routeDistanceKm
         );
-        if (rt.destinationPlanetId === 'shattered_planet') {
+        if (rt.destinationPlanetId === 'booped_planet') {
           const distKm = Math.round(rt.transitProgress01 * rt.routeDistanceKm);
           if (distKm > rt.maxShatteredDistanceKm) {
             rt.maxShatteredDistanceKm = distKm;
-            engine.getAquiloKernel()?.recordPromethiumProgress(distKm, 0);
+            engine.getPenguinWorldKernel()?.recordPromethiumProgress(distKm, 0);
           }
         }
       }
@@ -686,13 +686,13 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
         if (VALID_SPACE_PLANET_IDS.has(arrived)) {
           universeHost?.markPlanetVisited(arrived as CapytorioPlanetId);
         }
-        if (arrived === 'solar_system_edge' || arrived === 'shattered_planet') {
+        if (arrived === 'solar_system_edge' || arrived === 'booped_planet') {
           const firstVictory = !rt.solarSystemEdgeReached;
           rt.solarSystemEdgeReached = true;
-          engine.getAquiloKernel()?.markSolarSystemEdgeReached();
-          if (arrived === 'shattered_planet') {
-            rt.maxShatteredDistanceKm = Math.max(rt.maxShatteredDistanceKm, SHATTERED_PLANET_ROUTE_KM);
-            engine.getAquiloKernel()?.recordPromethiumProgress(rt.maxShatteredDistanceKm, 0);
+          engine.getPenguinWorldKernel()?.markSolarSystemEdgeReached();
+          if (arrived === 'booped_planet') {
+            rt.maxShatteredDistanceKm = Math.max(rt.maxShatteredDistanceKm, BOOPED_PLANET_ROUTE_KM);
+            engine.getPenguinWorldKernel()?.recordPromethiumProgress(rt.maxShatteredDistanceKm, 0);
           }
           if (firstVictory) {
             callbacks?.onSpaceAgeVictoryReached?.(surfaceId, arrived);
@@ -852,7 +852,7 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
         if (!canChestAcceptItem(m.outputBuffer, chunkItem, 1, null, collectorSlots)) continue;
         m.outputBuffer[chunkItem] = (m.outputBuffer[chunkItem] ?? 0) + 1;
         if (chunkItem === 'promethium_asteroid_chunk') {
-          engine.getAquiloKernel()?.recordPromethiumProgress(rt.maxShatteredDistanceKm, 1);
+          engine.getPenguinWorldKernel()?.recordPromethiumProgress(rt.maxShatteredDistanceKm, 1);
         }
         rt.chunkActive[i] = 0;
         activeCount = Math.max(0, activeCount - 1);
@@ -924,11 +924,11 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
     if (slot < 0) return;
 
     const isShatteredRoute =
-      rt.locationPlanetId === 'shattered_planet' || rt.destinationPlanetId === 'shattered_planet';
+      rt.locationPlanetId === 'booped_planet' || rt.destinationPlanetId === 'booped_planet';
     const isEdgeRoute =
       rt.locationPlanetId === 'solar_system_edge' || rt.destinationPlanetId === 'solar_system_edge';
     const isAquiloRoute =
-      rt.locationPlanetId === 'aquilo' || rt.destinationPlanetId === 'aquilo';
+      rt.locationPlanetId === 'penguin_world' || rt.destinationPlanetId === 'penguin_world';
 
     const rKind = nextPlatformRng(rt);
     const kind = isShatteredRoute && rKind < 0.42
@@ -1058,7 +1058,7 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
       }
       const loc: CapytorioSpaceLocationId = VALID_SPACE_LOCATION_IDS.has(raw.locationPlanetId)
         ? raw.locationPlanetId
-        : 'nauvis';
+        : 'capys_world';
       const dest: CapytorioSpaceLocationId | null =
         raw.destinationPlanetId && VALID_SPACE_LOCATION_IDS.has(raw.destinationPlanetId)
           ? raw.destinationPlanetId

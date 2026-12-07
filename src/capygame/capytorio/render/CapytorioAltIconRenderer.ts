@@ -12,7 +12,7 @@ export type CapytorioAltIconKind =
   | 'lab_science'
   | 'radar'
   | 'beacon'
-  | 'roboport'
+  | 'beeport'
   | 'prio_split'
   | 'long_inserter'
   | 'stack_cap'
@@ -1054,7 +1054,7 @@ export function drawCapytorioAltBadgeToCanvas(
       ctx.lineWidth = 1.1;
       ctx.stroke();
       break;
-    case 'roboport':
+    case 'beeport':
       fillStrokeRoundedRect(ctx, 4.5, 11.5, 15, 8, 1.4, '#334155', ink, 1.4);
       ctx.beginPath();
       ctx.arc(12, 8.2, 3.4, 0, Math.PI * 2);

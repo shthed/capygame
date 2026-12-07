@@ -28,7 +28,7 @@ import {
   type CapytorioMapType,
   type FactorioAutoplaceControl,
   type FactorioResourceId,
-} from '../core/FactorioMapExchangeCodec';
+} from '../core/CapytorioMapExchangeCodec';
 import {
   CAPYTORIO_PLANET_IDS,
   CAPYTORIO_SPACE_PLANET_SPECS,
@@ -39,11 +39,11 @@ import {
   loadCapytorioRuntime,
 } from '../CapytorioModuleLoader';
 import {
-  FACTORIO_BTN_ACTIVE,
-  FACTORIO_BTN_IDLE,
-  FACTORIO_HEADER_BAR,
-  FACTORIO_PANEL_FRAME,
-  FACTORIO_WELL,
+  CAPYTORIO_BTN_ACTIVE,
+  CAPYTORIO_BTN_IDLE,
+  CAPYTORIO_HEADER_BAR,
+  CAPYTORIO_PANEL_FRAME,
+  CAPYTORIO_WELL,
 } from './CapytorioTooltip';
 import {
   createWorldGenActiveSyncState,
@@ -113,7 +113,7 @@ type TerrainSliderField =
 
 export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = ({
   activeConfig,
-  activePlanetId = 'nauvis',
+  activePlanetId = 'capys_world',
   machineCount,
   isTopBarVisible,
   onApplyMapGen,
@@ -437,14 +437,14 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
       role="dialog"
       aria-label="Capytorio World Generator"
       onClick={(e) => e.stopPropagation()}
-      className={`fixed z-20 pointer-events-auto flex flex-col overflow-hidden text-[#e6e8ec] ${FACTORIO_PANEL_FRAME} left-[calc(0.5rem+var(--sal))] right-[calc(0.5rem+var(--sar))] bottom-[calc(126px+var(--sab))] max-h-[54vh] sm:left-auto sm:right-[calc(0.5rem+var(--sar))] ${
+      className={`fixed z-20 pointer-events-auto flex flex-col overflow-hidden text-[#e6e8ec] ${CAPYTORIO_PANEL_FRAME} left-[calc(0.5rem+var(--sal))] right-[calc(0.5rem+var(--sar))] bottom-[calc(126px+var(--sab))] max-h-[54vh] sm:left-auto sm:right-[calc(0.5rem+var(--sar))] ${
         isTopBarVisible
           ? 'sm:top-[calc(48px+var(--sat))]'
           : 'sm:top-[calc(44px+var(--sat))]'
       } sm:bottom-[calc(84px+var(--sab))] sm:max-h-none sm:w-[364px]`}
     >
       {/* Header */}
-      <div className={FACTORIO_HEADER_BAR}>
+      <div className={CAPYTORIO_HEADER_BAR}>
         <div className="flex items-center gap-1.5 min-w-0">
           <Globe className="w-3.5 h-3.5 text-[#f4b054] shrink-0" />
           <span className="text-[11px] font-bold tracking-wider uppercase text-[#f4b054] truncate">
@@ -459,7 +459,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
           data-testid="capytorio-worldgen-close-btn"
           onClick={handleCloseDrawer}
           aria-label="Close World Generator"
-          className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${FACTORIO_BTN_IDLE}`}
+          className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -477,7 +477,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
             type="button"
             onClick={handleResetDefaults}
             title="Reset terrain and resources to Default preset (keeps current seed)"
-            className={`h-5 px-1.5 rounded-[2px] text-[9.5px] font-mono flex items-center gap-1 cursor-pointer shrink-0 ${FACTORIO_BTN_IDLE}`}
+            className={`h-5 px-1.5 rounded-[2px] text-[9.5px] font-mono flex items-center gap-1 cursor-pointer shrink-0 ${CAPYTORIO_BTN_IDLE}`}
           >
             <RotateCcw className="w-2.5 h-2.5" />
             <span>Defaults</span>
@@ -499,7 +499,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
               data-testid={`capytorio-worldgen-tab-${tab.id}`}
               onClick={() => setSubTab(tab.id)}
               className={`h-6 px-1 rounded-[2px] text-[10px] font-mono font-semibold cursor-pointer truncate ${
-                subTab === tab.id ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                subTab === tab.id ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
               }`}
             >
               {tab.label}
@@ -512,7 +512,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
       <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5">
         {subTab === 'planets' && (
           <>
-            <div className={`${FACTORIO_WELL} p-2 space-y-2`}>
+            <div className={`${CAPYTORIO_WELL} p-2 space-y-2`}>
               <div className="flex items-center justify-between text-[10px] font-mono uppercase text-[#9aa0ac]">
                 <span>Space Age Planet MapGen</span>
                 <span style={{ color: previewPlanetSpec.colorCss }} className="font-semibold">
@@ -530,7 +530,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                       data-testid={`worldgen-planet-btn-${pid}`}
                       onClick={() => setPreviewPlanetId(pid)}
                       className={`h-7 px-1 rounded-[2px] text-[9.5px] font-mono font-semibold flex items-center justify-center gap-1 cursor-pointer truncate ${
-                        previewPlanetId === pid ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                        previewPlanetId === pid ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
                       }`}
                     >
                       <span
@@ -591,7 +591,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                     type="button"
                     data-testid={`worldgen-orbit-planet-btn-${previewPlanetId}`}
                     onClick={() => onFlyToPlanet(previewPlanetId, false)}
-                    className={`h-8 px-2 rounded-[2px] text-[10.5px] font-mono font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${FACTORIO_BTN_ACTIVE}`}
+                    className={`h-8 px-2 rounded-[2px] text-[10.5px] font-mono font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${CAPYTORIO_BTN_ACTIVE}`}
                   >
                     <Rocket className="w-3.5 h-3.5 shrink-0" />
                     <span>Fly &amp; Orbit</span>
@@ -600,7 +600,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                     type="button"
                     data-testid={`worldgen-land-planet-btn-${previewPlanetId}`}
                     onClick={() => onFlyToPlanet(previewPlanetId, true)}
-                    className={`h-8 px-2 rounded-[2px] text-[10.5px] font-mono font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                    className={`h-8 px-2 rounded-[2px] text-[10.5px] font-mono font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                   >
                     <Globe className="w-3.5 h-3.5 shrink-0" />
                     <span>Land on {previewPlanetSpec.shortLabel}</span>
@@ -614,7 +614,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
         {subTab === 'seed' && (
           <>
             {/* Presets */}
-            <div className={`${FACTORIO_WELL} p-2 space-y-1.5`}>
+            <div className={`${CAPYTORIO_WELL} p-2 space-y-1.5`}>
               <div className="flex items-center justify-between text-[10px] font-mono uppercase text-[#9aa0ac]">
                 <span>World Preset</span>
                 <span className="text-[#f4b054]">
@@ -629,7 +629,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                     data-testid={`capytorio-worldgen-preset-${preset.id}`}
                     onClick={() => handleSelectPreset(preset.id)}
                     className={`h-7 px-2 rounded-[2px] text-[10px] font-mono text-left truncate cursor-pointer ${
-                      draft.preset === preset.id ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                      draft.preset === preset.id ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
                     }`}
                   >
                     {preset.label}
@@ -644,7 +644,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
             </div>
 
             {/* Numeric Seed */}
-            <div className={`${FACTORIO_WELL} p-2 space-y-1.5`}>
+            <div className={`${CAPYTORIO_WELL} p-2 space-y-1.5`}>
               <label
                 htmlFor="capytorio-world-seed-input"
                 className="block text-[10px] font-mono uppercase text-[#9aa0ac]"
@@ -672,7 +672,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                   type="button"
                   data-testid="capytorio-worldgen-apply-seed-btn"
                   onClick={handleSeedCommit}
-                  className={`h-7 px-2 rounded-[2px] text-[10px] font-mono cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                  className={`h-7 px-2 rounded-[2px] text-[10px] font-mono cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                 >
                   Set
                 </button>
@@ -681,7 +681,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                   data-testid="capytorio-worldgen-randomize-btn"
                   onClick={handleRandomizeSeed}
                   title="Generate a fresh random seed"
-                  className={`h-7 px-2 rounded-[2px] text-[10px] font-mono flex items-center gap-1 cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                  className={`h-7 px-2 rounded-[2px] text-[10px] font-mono flex items-center gap-1 cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                 >
                   <RefreshCw className="w-3 h-3" />
                   <span>Random</span>
@@ -690,7 +690,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
             </div>
 
             {/* Factorio Map Exchange String */}
-            <div className={`${FACTORIO_WELL} p-2 space-y-1.5`}>
+            <div className={`${CAPYTORIO_WELL} p-2 space-y-1.5`}>
               <div className="flex items-center justify-between text-[10px] font-mono uppercase text-[#9aa0ac]">
                 <span>Factorio Map Exchange String</span>
                 <span className="text-[9px] text-[#7c8494]">v1.1 / 2.0 / 2.1</span>
@@ -712,7 +712,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                   className={`h-7 px-2 rounded-[2px] text-[10px] font-mono flex items-center justify-center gap-1 ${
                     isBusy || !exchangeInput.trim()
                       ? 'bg-[#202228] border border-[#323640] text-[#5c6270] cursor-not-allowed'
-                      : `${FACTORIO_BTN_ACTIVE} cursor-pointer`
+                      : `${CAPYTORIO_BTN_ACTIVE} cursor-pointer`
                   }`}
                 >
                   <Upload className="w-3 h-3" />
@@ -723,7 +723,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                   data-testid="capytorio-worldgen-export-btn"
                   disabled={isBusy}
                   onClick={handleCopyExchangeString}
-                  className={`h-7 px-2 rounded-[2px] text-[10px] font-mono flex items-center justify-center gap-1 cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                  className={`h-7 px-2 rounded-[2px] text-[10px] font-mono flex items-center justify-center gap-1 cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                 >
                   <Copy className="w-3 h-3" />
                   <span>Copy String</span>
@@ -746,7 +746,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
         )}
 
         {subTab === 'terrain' && (
-          <div className={`${FACTORIO_WELL} p-2.5 space-y-3`}>
+          <div className={`${CAPYTORIO_WELL} p-2.5 space-y-3`}>
             {/* Map Type */}
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[10px] font-mono text-[#9aa0ac]">
@@ -763,7 +763,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                     data-testid={`capytorio-worldgen-maptype-${mode}`}
                     onClick={() => handleSelectMapType(mode)}
                     className={`h-7 rounded-[2px] text-[10px] font-mono cursor-pointer ${
-                      draft.mapType === mode ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                      draft.mapType === mode ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
                     }`}
                   >
                     {mode === 'island' ? 'Island Archipelago' : 'Normal Continents'}
@@ -848,7 +848,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                   aria-pressed={Boolean(draft.peacefulSausageDogs)}
                   onClick={handleTogglePeacefulSausageDogs}
                   className={`h-7 px-3 rounded-[2px] text-[10px] font-mono font-semibold cursor-pointer shrink-0 ${
-                    draft.peacefulSausageDogs ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                    draft.peacefulSausageDogs ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
                   }`}
                 >
                   {draft.peacefulSausageDogs ? 'ON' : 'OFF'}
@@ -880,7 +880,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                 <div
                   key={resId}
                   data-testid={`capytorio-worldgen-res-${resId}`}
-                  className={`${FACTORIO_WELL} p-2 space-y-1.5`}
+                  className={`${CAPYTORIO_WELL} p-2 space-y-1.5`}
                 >
                   <div className="flex items-center justify-between text-[10px] font-mono">
                     <div className="flex items-center gap-1.5">
@@ -957,7 +957,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                     onDownloadSaveBackup();
                     setBackupDownloaded(true);
                   }}
-                  className={`h-7 px-2 rounded-[2px] text-[10px] font-mono flex items-center justify-center gap-1.5 cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                  className={`h-7 px-2 rounded-[2px] text-[10px] font-mono flex items-center justify-center gap-1.5 cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                 >
                   {backupDownloaded ? (
                     <Check className="w-3 h-3 text-[#7ce680]" />
@@ -974,7 +974,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                   <button
                     type="button"
                     onClick={() => setConfirmResetOpen(false)}
-                    className={`h-7 px-2 rounded-[2px] text-[10px] font-mono cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                    className={`h-7 px-2 rounded-[2px] text-[10px] font-mono cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                   >
                     Cancel
                   </button>
@@ -997,7 +997,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
               onClick={handleApplyDraftClicked}
               className={`w-full h-8 px-2.5 rounded-[2px] text-[11px] font-mono font-bold flex items-center justify-center gap-1.5 ${
                 isDirty
-                  ? `${FACTORIO_BTN_ACTIVE} cursor-pointer`
+                  ? `${CAPYTORIO_BTN_ACTIVE} cursor-pointer`
                   : 'bg-[#202228] border border-[#323640] text-[#6d7380] cursor-not-allowed'
               }`}
             >

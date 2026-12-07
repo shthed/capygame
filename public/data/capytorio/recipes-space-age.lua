@@ -1,6 +1,6 @@
 -- Capytorio Canonical Space Age, Quality & Elevated Rails Recipe Prototypes (Factorio 2.1.26)
--- Pinned to wube/factorio-data v2.1.26: includes Space Platform, Vulcanus, Fulgora (`scrap-recycling`
--- exact 12-output shared_probability table), Gleba, Aquilo, Promethium, Quality modules, Recycler,
+-- Pinned to wube/factorio-data v2.1.26: includes Space Platform, Lava World, Zappy World (`scrap-recycling`
+-- exact 12-output shared_probability table), Swamp World, Penguin World, Promethium, Quality modules, Recycler,
 -- Elevated Rails, and Factorio 2.1 Landing pad unloading bay.
 
 data:extend({
@@ -39,8 +39,8 @@ data:extend({
     capytorio_status = "live",
     surface_conditions = { { property = "pressure", min = 2000, max = 2000 } },
     ingredients = {
-      { type = "item", name = "bioflux", amount = 1 },
-      { type = "item", name = "pentapod-egg", amount = 1 },
+      { type = "item", name = "bio-nectar", amount = 1 },
+      { type = "item", name = "swamp-pup", amount = 1 },
     },
     results = { { type = "item", name = "agricultural-science-pack", amount = 1 } },
   },
@@ -432,7 +432,7 @@ data:extend({
   },
 
   -- =========================================================================
-  -- 4. VULCANUS METALLURGY & TURBO LOGISTICS (Upcoming)
+  -- 4. LAVA WORLD METALLURGY & TURBO LOGISTICS (Upcoming)
   -- =========================================================================
   {
     type = "recipe",
@@ -653,7 +653,7 @@ data:extend({
   },
 
   -- =========================================================================
-  -- 5. FULGORA SCRAP RECYCLING & ELECTROMAGNETICS (Pinned 12-Output Table)
+  -- 5. ZAPPY WORLD SCRAP RECYCLING & ELECTROMAGNETICS (Pinned 12-Output Table)
   -- =========================================================================
   {
     type = "recipe",
@@ -904,7 +904,7 @@ data:extend({
   },
 
   -- =========================================================================
-  -- 6. GLEBA AGRICULTURE, SPOILAGE, STACK INSERTER & BIOLAB (Live — Milestone 4 PR 3)
+  -- 6. SWAMP WORLD AGRICULTURE, SPOILAGE, STACK INSERTER & BIOLAB (Live — Milestone 4 PR 3)
   -- =========================================================================
   {
     type = "recipe",
@@ -936,7 +936,7 @@ data:extend({
     capytorio_status = "live",
     ingredients = {
       { type = "item", name = "nutrients", amount = 5 },
-      { type = "item", name = "pentapod-egg", amount = 1 },
+      { type = "item", name = "swamp-pup", amount = 1 },
       { type = "item", name = "iron-plate", amount = 20 },
       { type = "item", name = "electronic-circuit", amount = 5 },
       { type = "item", name = "landfill", amount = 1 },
@@ -945,8 +945,8 @@ data:extend({
   },
   {
     type = "recipe",
-    name = "yumako-processing",
-    capytorio_label = "Yumako processing",
+    name = "yuzu-melon-processing",
+    capytorio_label = "Yuzu melon processing",
     categories = { "organic-or-hand-crafting" },
     subgroup = "intermediate",
     enabled = false,
@@ -955,16 +955,16 @@ data:extend({
     energy_required = 1,
     pocket_craftable = true,
     capytorio_status = "live",
-    ingredients = { { type = "item", name = "yumako", amount = 1 } },
+    ingredients = { { type = "item", name = "yuzu-melon", amount = 1 } },
     results = {
-      { type = "item", name = "yumako-mash", amount = 2 },
-      { type = "item", name = "yumako-seed", amount = 1, probability = 0.02 },
+      { type = "item", name = "yuzu-mash", amount = 2 },
+      { type = "item", name = "yuzu-melon-seed", amount = 1, probability = 0.02 },
     },
   },
   {
     type = "recipe",
-    name = "jellynut-processing",
-    capytorio_label = "Jellynut processing",
+    name = "lotus-nut-processing",
+    capytorio_label = "Lotus nut processing",
     categories = { "organic-or-hand-crafting" },
     subgroup = "intermediate",
     enabled = false,
@@ -973,10 +973,10 @@ data:extend({
     energy_required = 1,
     pocket_craftable = true,
     capytorio_status = "live",
-    ingredients = { { type = "item", name = "jellynut", amount = 1 } },
+    ingredients = { { type = "item", name = "lotus-nut", amount = 1 } },
     results = {
-      { type = "item", name = "jelly", amount = 4 },
-      { type = "item", name = "jellynut-seed", amount = 1, probability = 0.02 },
+      { type = "item", name = "lotus-jelly", amount = 4 },
+      { type = "item", name = "lotus-nut-seed", amount = 1, probability = 0.02 },
     },
   },
   {
@@ -996,8 +996,8 @@ data:extend({
   },
   {
     type = "recipe",
-    name = "nutrients-from-yumako-mash",
-    capytorio_label = "Nutrients from yumako mash",
+    name = "nutrients-from-yuzu-mash",
+    capytorio_label = "Nutrients from yuzu mash",
     categories = { "organic-or-hand-crafting" },
     subgroup = "intermediate",
     enabled = false,
@@ -1006,7 +1006,7 @@ data:extend({
     energy_required = 4,
     pocket_craftable = true,
     capytorio_status = "live",
-    ingredients = { { type = "item", name = "yumako-mash", amount = 4 } },
+    ingredients = { { type = "item", name = "yuzu-mash", amount = 4 } },
     results = { { type = "item", name = "nutrients", amount = 6 } },
   },
   {
@@ -1025,8 +1025,8 @@ data:extend({
   },
   {
     type = "recipe",
-    name = "bioflux",
-    capytorio_label = "Bioflux",
+    name = "bio-nectar",
+    capytorio_label = "Bio-nectar",
     categories = { "organic" },
     subgroup = "intermediate",
     enabled = false,
@@ -1036,15 +1036,15 @@ data:extend({
     pocket_craftable = false,
     capytorio_status = "live",
     ingredients = {
-      { type = "item", name = "yumako-mash", amount = 15 },
-      { type = "item", name = "jelly", amount = 12 },
+      { type = "item", name = "yuzu-mash", amount = 15 },
+      { type = "item", name = "lotus-jelly", amount = 12 },
     },
-    results = { { type = "item", name = "bioflux", amount = 4 } },
+    results = { { type = "item", name = "bio-nectar", amount = 4 } },
   },
   {
     type = "recipe",
-    name = "nutrients-from-bioflux",
-    capytorio_label = "Nutrients from bioflux",
+    name = "nutrients-from-bio-nectar",
+    capytorio_label = "Nutrients from bio-nectar",
     categories = { "organic" },
     subgroup = "intermediate",
     enabled = false,
@@ -1053,13 +1053,13 @@ data:extend({
     energy_required = 2,
     pocket_craftable = false,
     capytorio_status = "live",
-    ingredients = { { type = "item", name = "bioflux", amount = 5 } },
+    ingredients = { { type = "item", name = "bio-nectar", amount = 5 } },
     results = { { type = "item", name = "nutrients", amount = 40 } },
   },
   {
     type = "recipe",
-    name = "pentapod-egg",
-    capytorio_label = "Pentapod egg",
+    name = "swamp-pup",
+    capytorio_label = "Swamp pup",
     categories = { "organic" },
     subgroup = "intermediate",
     enabled = false,
@@ -1071,10 +1071,10 @@ data:extend({
     surface_conditions = { { property = "pressure", min = 2000, max = 2000 } },
     ingredients = {
       { type = "item", name = "nutrients", amount = 30 },
-      { type = "item", name = "pentapod-egg", amount = 1 },
+      { type = "item", name = "swamp-pup", amount = 1 },
       { type = "fluid", name = "water", amount = 60 },
     },
-    results = { { type = "item", name = "pentapod-egg", amount = 2 } },
+    results = { { type = "item", name = "swamp-pup", amount = 2 } },
   },
   {
     type = "recipe",
@@ -1088,7 +1088,7 @@ data:extend({
     pocket_craftable = false,
     capytorio_status = "live",
     ingredients = {
-      { type = "item", name = "yumako-mash", amount = 10 },
+      { type = "item", name = "yuzu-mash", amount = 10 },
       { type = "item", name = "carbon", amount = 1 },
     },
     results = { { type = "item", name = "carbon-fiber", amount = 1 } },
@@ -1107,7 +1107,7 @@ data:extend({
       { type = "item", name = "bulk-inserter", amount = 1 },
       { type = "item", name = "processing-unit", amount = 1 },
       { type = "item", name = "carbon-fiber", amount = 2 },
-      { type = "item", name = "jelly", amount = 10 },
+      { type = "item", name = "lotus-jelly", amount = 10 },
     },
     results = { { type = "item", name = "stack-inserter", amount = 1 } },
   },
@@ -1124,7 +1124,7 @@ data:extend({
     capytorio_status = "live",
     ingredients = {
       { type = "item", name = "lab", amount = 1 },
-      { type = "item", name = "biter-egg", amount = 10 },
+      { type = "item", name = "sausage-pup", amount = 10 },
       { type = "item", name = "refined-concrete", amount = 25 },
       { type = "item", name = "capture-robot-rocket", amount = 2 },
       { type = "item", name = "uranium-235", amount = 3 },
@@ -1143,9 +1143,9 @@ data:extend({
     pocket_craftable = false,
     capytorio_status = "live",
     ingredients = {
-      { type = "item", name = "biter-egg", amount = 10 },
+      { type = "item", name = "sausage-pup", amount = 10 },
       { type = "item", name = "capture-robot-rocket", amount = 1 },
-      { type = "item", name = "bioflux", amount = 10 },
+      { type = "item", name = "bio-nectar", amount = 10 },
       { type = "item", name = "steel-plate", amount = 10 },
     },
     results = { { type = "item", name = "captive-sausage-dog-kennel", amount = 1 } },
@@ -1197,16 +1197,16 @@ data:extend({
     pocket_craftable = false,
     capytorio_status = "live",
     ingredients = {
-      { type = "item", name = "flying-robot-frame", amount = 1 },
+      { type = "item", name = "bee-frame", amount = 1 },
       { type = "item", name = "steel-plate", amount = 2 },
-      { type = "item", name = "bioflux", amount = 20 },
+      { type = "item", name = "bio-nectar", amount = 20 },
       { type = "item", name = "processing-unit", amount = 2 },
     },
     results = { { type = "item", name = "capture-robot-rocket", amount = 1 } },
   },
 
   -- =========================================================================
-  -- 7. AQUILO CRYOGENICS, FUSION, RAILGUN & PROMETHIUM ENDGAME (Live)
+  -- 7. PENGUIN WORLD CRYOGENICS, FUSION, RAILGUN & PROMETHIUM ENDGAME (Live)
   -- =========================================================================
   {
     type = "recipe",
@@ -1532,13 +1532,13 @@ data:extend({
     ingredients = {
       { type = "item", name = "promethium-asteroid-chunk", amount = 25 },
       { type = "item", name = "quantum-processor", amount = 1 },
-      { type = "item", name = "biter-egg", amount = 10 },
+      { type = "item", name = "sausage-pup", amount = 10 },
     },
     results = { { type = "item", name = "promethium-science-pack", amount = 10 } },
   },
 
   -- =========================================================================
-  -- 8. VULCANUS FOUNDRY CASTING, MELTING & CHEMISTRY (14 Recipes)
+  -- 8. LAVA WORLD FOUNDRY CASTING, MELTING & CHEMISTRY (14 Recipes)
   -- =========================================================================
   {
     type = "recipe",
@@ -1766,7 +1766,7 @@ data:extend({
   },
 
   -- =========================================================================
-  -- 9. GLEBA BIOCHAMBER, BACTERIA, SOILS & HUSBANDRY (17 Recipes)
+  -- 9. SWAMP WORLD BIOCHAMBER, BACTERIA, SOILS & HUSBANDRY (17 Recipes)
   -- =========================================================================
   {
     type = "recipe",
@@ -1780,7 +1780,7 @@ data:extend({
     pocket_craftable = true,
     capytorio_status = "live",
     surface_conditions = { { property = "pressure", min = 2000, max = 2000 } },
-    ingredients = { { type = "item", name = "jelly", amount = 6 } },
+    ingredients = { { type = "item", name = "lotus-jelly", amount = 6 } },
     results = {
       { type = "item", name = "iron-bacteria", amount = 1, independent_probability = 0.1 },
       { type = "item", name = "spoilage", amount = 4 },
@@ -1800,7 +1800,7 @@ data:extend({
     surface_conditions = { { property = "pressure", min = 2000, max = 2000 } },
     ingredients = {
       { type = "item", name = "iron-bacteria", amount = 1 },
-      { type = "item", name = "bioflux", amount = 1 },
+      { type = "item", name = "bio-nectar", amount = 1 },
     },
     results = { { type = "item", name = "iron-bacteria", amount = 4 } },
   },
@@ -1816,7 +1816,7 @@ data:extend({
     pocket_craftable = true,
     capytorio_status = "live",
     surface_conditions = { { property = "pressure", min = 2000, max = 2000 } },
-    ingredients = { { type = "item", name = "yumako-mash", amount = 3 } },
+    ingredients = { { type = "item", name = "yuzu-mash", amount = 3 } },
     results = {
       { type = "item", name = "copper-bacteria", amount = 1, independent_probability = 0.1 },
       { type = "item", name = "spoilage", amount = 1 },
@@ -1836,7 +1836,7 @@ data:extend({
     surface_conditions = { { property = "pressure", min = 2000, max = 2000 } },
     ingredients = {
       { type = "item", name = "copper-bacteria", amount = 1 },
-      { type = "item", name = "bioflux", amount = 1 },
+      { type = "item", name = "bio-nectar", amount = 1 },
     },
     results = { { type = "item", name = "copper-bacteria", amount = 4 } },
   },
@@ -1851,7 +1851,7 @@ data:extend({
     energy_required = 3,
     pocket_craftable = false,
     capytorio_status = "live",
-    ingredients = { { type = "item", name = "jelly", amount = 60 } },
+    ingredients = { { type = "item", name = "lotus-jelly", amount = 60 } },
     results = { { type = "fluid", name = "lubricant", amount = 20 } },
   },
   {
@@ -1866,8 +1866,8 @@ data:extend({
     pocket_craftable = false,
     capytorio_status = "live",
     ingredients = {
-      { type = "item", name = "bioflux", amount = 1 },
-      { type = "item", name = "yumako-mash", amount = 4 },
+      { type = "item", name = "bio-nectar", amount = 1 },
+      { type = "item", name = "yuzu-mash", amount = 4 },
     },
     results = { { type = "item", name = "plastic-bar", amount = 3 } },
   },
@@ -1884,14 +1884,14 @@ data:extend({
     capytorio_status = "live",
     ingredients = {
       { type = "item", name = "spoilage", amount = 5 },
-      { type = "item", name = "bioflux", amount = 1 },
+      { type = "item", name = "bio-nectar", amount = 1 },
     },
     results = { { type = "item", name = "sulfur", amount = 2 } },
   },
   {
     type = "recipe",
-    name = "rocket-fuel-from-jelly",
-    capytorio_label = "Rocket fuel from jelly",
+    name = "rocket-fuel-from-lotus-jelly",
+    capytorio_label = "Rocket fuel from lotus jelly",
     categories = { "organic" },
     subgroup = "rocket",
     enabled = false,
@@ -1901,8 +1901,8 @@ data:extend({
     capytorio_status = "live",
     ingredients = {
       { type = "fluid", name = "water", amount = 30 },
-      { type = "item", name = "jelly", amount = 30 },
-      { type = "item", name = "bioflux", amount = 2 },
+      { type = "item", name = "lotus-jelly", amount = 30 },
+      { type = "item", name = "bio-nectar", amount = 2 },
     },
     results = { { type = "item", name = "rocket-fuel", amount = 1 } },
   },
@@ -1921,8 +1921,8 @@ data:extend({
   },
   {
     type = "recipe",
-    name = "nutrients-from-biter-egg",
-    capytorio_label = "Nutrients from biter egg",
+    name = "nutrients-from-sausage-pup",
+    capytorio_label = "Nutrients from sausage pup",
     categories = { "organic", "crafting" },
     subgroup = "intermediate",
     enabled = false,
@@ -1930,13 +1930,13 @@ data:extend({
     energy_required = 2,
     pocket_craftable = true,
     capytorio_status = "live",
-    ingredients = { { type = "item", name = "biter-egg", amount = 1 } },
+    ingredients = { { type = "item", name = "sausage-pup", amount = 1 } },
     results = { { type = "item", name = "nutrients", amount = 20 } },
   },
   {
     type = "recipe",
-    name = "biter-egg",
-    capytorio_label = "Biter egg",
+    name = "sausage-pup",
+    capytorio_label = "Sausage pup",
     categories = { "captive-spawner-process" },
     subgroup = "intermediate",
     enabled = false,
@@ -1944,7 +1944,7 @@ data:extend({
     pocket_craftable = false,
     capytorio_status = "live",
     ingredients = {},
-    results = { { type = "item", name = "biter-egg", amount = 5 } },
+    results = { { type = "item", name = "sausage-pup", amount = 5 } },
   },
   {
     type = "recipe",
@@ -1981,8 +1981,8 @@ data:extend({
   },
   {
     type = "recipe",
-    name = "artificial-yumako-soil",
-    capytorio_label = "Artificial yumako soil",
+    name = "artificial-yuzu-soil",
+    capytorio_label = "Artificial yuzu soil",
     categories = { "crafting" },
     subgroup = "logistics",
     enabled = false,
@@ -1992,16 +1992,16 @@ data:extend({
     capytorio_status = "live",
     surface_conditions = { { property = "pressure", min = 2000, max = 2000 } },
     ingredients = {
-      { type = "item", name = "yumako-seed", amount = 2 },
+      { type = "item", name = "yuzu-melon-seed", amount = 2 },
       { type = "item", name = "nutrients", amount = 50 },
       { type = "item", name = "landfill", amount = 5 },
     },
-    results = { { type = "item", name = "artificial-yumako-soil", amount = 10 } },
+    results = { { type = "item", name = "artificial-yuzu-soil", amount = 10 } },
   },
   {
     type = "recipe",
-    name = "artificial-jellynut-soil",
-    capytorio_label = "Artificial jellynut soil",
+    name = "artificial-lotus-soil",
+    capytorio_label = "Artificial lotus soil",
     categories = { "crafting" },
     subgroup = "logistics",
     enabled = false,
@@ -2011,16 +2011,16 @@ data:extend({
     capytorio_status = "live",
     surface_conditions = { { property = "pressure", min = 2000, max = 2000 } },
     ingredients = {
-      { type = "item", name = "jellynut-seed", amount = 2 },
+      { type = "item", name = "lotus-nut-seed", amount = 2 },
       { type = "item", name = "nutrients", amount = 50 },
       { type = "item", name = "landfill", amount = 5 },
     },
-    results = { { type = "item", name = "artificial-jellynut-soil", amount = 10 } },
+    results = { { type = "item", name = "artificial-lotus-soil", amount = 10 } },
   },
   {
     type = "recipe",
-    name = "overgrowth-yumako-soil",
-    capytorio_label = "Overgrowth yumako soil",
+    name = "overgrowth-yuzu-soil",
+    capytorio_label = "Overgrowth yuzu soil",
     categories = { "crafting-with-fluid" },
     subgroup = "logistics",
     enabled = false,
@@ -2030,18 +2030,18 @@ data:extend({
     capytorio_status = "live",
     surface_conditions = { { property = "pressure", min = 2000, max = 2000 } },
     ingredients = {
-      { type = "item", name = "artificial-yumako-soil", amount = 2 },
-      { type = "item", name = "yumako-seed", amount = 5 },
-      { type = "item", name = "biter-egg", amount = 10 },
+      { type = "item", name = "artificial-yuzu-soil", amount = 2 },
+      { type = "item", name = "yuzu-melon-seed", amount = 5 },
+      { type = "item", name = "sausage-pup", amount = 10 },
       { type = "item", name = "spoilage", amount = 50 },
       { type = "fluid", name = "water", amount = 100 },
     },
-    results = { { type = "item", name = "overgrowth-yumako-soil", amount = 1 } },
+    results = { { type = "item", name = "overgrowth-yuzu-soil", amount = 1 } },
   },
   {
     type = "recipe",
-    name = "overgrowth-jellynut-soil",
-    capytorio_label = "Overgrowth jellynut soil",
+    name = "overgrowth-lotus-soil",
+    capytorio_label = "Overgrowth lotus soil",
     categories = { "crafting-with-fluid" },
     subgroup = "logistics",
     enabled = false,
@@ -2051,17 +2051,17 @@ data:extend({
     capytorio_status = "live",
     surface_conditions = { { property = "pressure", min = 2000, max = 2000 } },
     ingredients = {
-      { type = "item", name = "artificial-jellynut-soil", amount = 2 },
-      { type = "item", name = "jellynut-seed", amount = 5 },
-      { type = "item", name = "biter-egg", amount = 10 },
+      { type = "item", name = "artificial-lotus-soil", amount = 2 },
+      { type = "item", name = "lotus-nut-seed", amount = 5 },
+      { type = "item", name = "sausage-pup", amount = 10 },
       { type = "item", name = "spoilage", amount = 50 },
       { type = "fluid", name = "water", amount = 100 },
     },
-    results = { { type = "item", name = "overgrowth-jellynut-soil", amount = 1 } },
+    results = { { type = "item", name = "overgrowth-lotus-soil", amount = 1 } },
   },
 
   -- =========================================================================
-  -- 10. ORBITAL SPACE PLATFORM ADVANCED CRUSHING, REPROCESSING & AQUILO (9 Recipes)
+  -- 10. ORBITAL SPACE PLATFORM ADVANCED CRUSHING, REPROCESSING & PENGUIN WORLD (9 Recipes)
   -- =========================================================================
   {
     type = "recipe",

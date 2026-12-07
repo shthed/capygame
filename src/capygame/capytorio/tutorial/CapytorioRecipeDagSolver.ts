@@ -1,7 +1,7 @@
 // Data-Driven Production DAG & Ratio Solver + Live Factory Bottleneck Auditor
 // Reads live CapytorioData recipes, machine specs, and fuel energies to compute exact
 // machine counts, belt lanes, fluid rates, raw resource demands, and power budgets for any
-// production target (Starter -> Shattered Planet), and audits live CapytorioFactoryEngine states.
+// production target (Starter -> Booped Planet), and audits live CapytorioFactoryEngine states.
 // Zero Three.js dependencies — 100% unit-testable via node:test.
 
 import {
@@ -87,8 +87,8 @@ export const DEFAULT_RAW_RESOURCES: ReadonlySet<string> = new Set([
   'lithium_brine',
   'fluorine',
   'spoilage',
-  'yumako',
-  'jellynut',
+  'yuzu_melon',
+  'lotus_nut',
 ]);
 
 export interface ProductionTarget {

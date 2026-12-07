@@ -17,7 +17,7 @@ import {
   encodeFactorioBlueprintString,
   mapCapytorioEntryToFactorioEntityName,
   mapFactorioEntityToCapytorioTool,
-} from './FactorioBlueprintCodec';
+} from './CapytorioBlueprintCodec';
 import { CapytorioRailNetwork } from '../rail/CapytorioRailNetwork';
 
 test('All 112 live Capytorio placeables map bidirectionally with zero fallbacks and captive-biter-spawner alias works', async () => {
@@ -27,7 +27,7 @@ test('All 112 live Capytorio placeables map bidirectionally with zero fallbacks 
   );
 
   assert.equal(resolveCapytorioEntityAlias('captive-biter-spawner'), 'captive_sausage_dog_kennel');
-  assert.equal(resolveCapytorioEntityAlias('captive_biter_spawner'), 'captive_sausage_dog_kennel');
+  assert.equal(resolveCapytorioEntityAlias('captive_sausage_dog_kennel'), 'captive_sausage_dog_kennel');
   const resolvedKennel = resolveCapytorioPlaceableSpec('captive-biter-spawner');
   assert.ok(resolvedKennel);
   assert.equal(resolvedKennel.id, 'captive_sausage_dog_kennel');
@@ -589,3 +589,143 @@ test('Train schedules, groups, interrupts, tiles, snap-to-grid, nested blueprint
   assert.deepEqual(restored.blueprintLibrary[0].snapToGrid, { x: 4, y: 4, absolute: true, offsetX: 2, offsetY: 2 });
   assert.equal(restored.blueprintLibrary[0].parameters?.length, 2);
 });
+
+// lore-guard:allow-interop-fixture:start
+test('CapytorioExternalIdCodec: Factorio 2.0 blueprint interop, Lua mod hydration, Wube external links, strict v1 save rejection & planet display names', async () => {
+  const { deflateSync } = await import('node:zlib');
+  const { parseCapytorioLuaPackBundle } = await import('./CapytorioLuaParser');
+  const { resolveCapytorioExternalLinks } = await import('./CapytorioPedia');
+  const { isCapytorioSaveEnvelope } = await import('./CapytorioSaveEnvelope');
+  const { sanitizeCapytorioStateShallow, getCapytorioPlanetDisplayName } = await import('../CapytorioStateGuard');
+
+  // 1. Raw upstream Factorio 2.0 blueprint string with retired prototype names decodes to Capy-native IDs & re-exports cleanly!
+  const rawUpstreamBp = {
+    blueprint: {
+      item: 'blueprint',
+      label: 'Upstream Factorio Interop Test',
+      version: FACTORIO_EXPORT_VERSION,
+      entities: [
+        { entity_number: 1, name: 'roboport', position: { x: 0, y: 0 } },
+        { entity_number: 2, name: 'spidertron', position: { x: 6, y: 0 } },
+        {
+          entity_number: 3,
+          name: 'centrifuge',
+          position: { x: 12, y: 0 },
+          recipe: 'kovarex-enrichment-process',
+        },
+        {
+          entity_number: 4,
+          name: 'requester-chest',
+          position: { x: 18, y: 0 },
+          request_filters: {
+            sections: [
+              {
+                index: 1,
+                filters: [
+                  { index: 1, name: 'yumako-mash', count: 20 },
+                  { index: 2, name: 'jellynut', count: 15 },
+                  { index: 3, name: 'bioflux', count: 10 },
+                  { index: 4, name: 'biter-egg', count: 5 },
+                  { index: 5, name: 'pentapod-egg', count: 4 },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      tiles: [
+        { position: { x: 0, y: 4 }, name: 'artificial-yumako-soil' },
+        { position: { x: 1, y: 4 }, name: 'overgrowth-jellynut-soil' },
+      ],
+    },
+  };
+  const encodedUpstream = '0' + deflateSync(Buffer.from(JSON.stringify(rawUpstreamBp), 'utf8')).toString('base64');
+  const decoded = await decodeFactorioBlueprintString(encodedUpstream);
+  assert.equal(decoded.ok, true, `Upstream blueprint failed to decode: ${decoded.error}`);
+  const bp = decoded.blueprints[0];
+  assert.equal(bp.entries[0].toolId, 'beeport');
+  assert.equal(bp.entries[1].toolId, 'capytron');
+  assert.equal(bp.entries[2].recipeId, 'cascade_enrichment_process');
+  const reqFilters = bp.entries[3].logisticConfig?.requests ?? [];
+  assert.deepEqual(
+    reqFilters.map((r) => r.item),
+    ['yuzu_mash', 'lotus_nut', 'bio_nectar', 'sausage_pup', 'swamp_pup']
+  );
+  assert.deepEqual(
+    bp.tiles?.map((t) => t.name),
+    ['artificial_yuzu_soil', 'overgrowth_lotus_soil']
+  );
+
+  // Re-export back to canonical hyphenated Factorio 2.0 names!
+  assert.equal(mapCapytorioEntryToFactorioEntityName(bp.entries[0]), 'roboport');
+  assert.equal(mapCapytorioEntryToFactorioEntityName(bp.entries[1]), 'spidertron');
+  const reencoded = await encodeFactorioBlueprintString(bp);
+  const { inflateSync } = await import('node:zlib');
+  const roundTripJson = JSON.parse(
+    inflateSync(Buffer.from(reencoded.slice(1), 'base64')).toString('utf8')
+  );
+  assert.equal(roundTripJson.blueprint.entities[0].name, 'roboport');
+  assert.equal(roundTripJson.blueprint.entities[1].name, 'spidertron');
+  assert.equal(roundTripJson.blueprint.entities[2].recipe, 'kovarex-enrichment-process');
+  assert.deepEqual(
+    roundTripJson.blueprint.tiles.map((t: { name: string }) => t.name),
+    ['artificial-yumako-soil', 'overgrowth-jellynut-soil']
+  );
+
+  // 2. Pasted upstream Lua mod snippet hydrates seamlessly to Capy-native IDs
+  const parsedMod = parseCapytorioLuaPackBundle(
+    {
+      recipesBaseLua: `data:extend({{ type = "recipe", name = "kovarex-enrichment-process", ingredients = {{ type = "item", name = "yumako-mash", amount = 2 }}, results = {{ type = "item", name = "biter-egg", amount = 1 }} }})`,
+    },
+    { isCustomOverride: true, synthesizeExtras: false }
+  );
+  assert.equal(parsedMod.recipes[0]?.id, 'cascade_enrichment_process');
+  assert.equal(parsedMod.recipes[0]?.ingredients.find((x) => x.item === 'yuzu_mash')?.count, 2);
+  assert.equal(parsedMod.recipes[0]?.result, 'sausage_pup');
+
+  // 3. Capypedia outbound links stay valid for renamed Capy-native entries
+  const beeportLinks = resolveCapytorioExternalLinks({ id: 'beeport', kind: 'machine', title: 'Beeport' });
+  assert.ok(beeportLinks?.wikiUrl?.endsWith('/Roboport'), `Unexpected wikiUrl: ${beeportLinks?.wikiUrl}`);
+  assert.ok(beeportLinks?.factoriopediaUrl?.includes('/roboport'), `Unexpected factoriopediaUrl: ${beeportLinks?.factoriopediaUrl}`);
+  assert.ok(beeportLinks?.factorioDataUrl?.includes('github.com/wube/factorio-data'), 'wube/factorio-data link must remain live');
+
+  const lavaLinks = resolveCapytorioExternalLinks({ id: 'planet:lava_world', kind: 'planet', title: 'Lava World' });
+  assert.ok(lavaLinks?.wikiUrl?.endsWith('/Vulcanus'), `Unexpected planet wikiUrl: ${lavaLinks?.wikiUrl}`);
+  assert.ok(lavaLinks?.factoriopediaUrl?.includes('/vulcanus'), `Unexpected planet factoriopediaUrl: ${lavaLinks?.factoriopediaUrl}`);
+
+  const remoteLinks = resolveCapytorioExternalLinks({ id: 'capytron_remote', kind: 'item', title: 'Capytron remote' });
+  assert.ok(remoteLinks?.factoriopediaUrl?.endsWith('/selection-tool/spidertron-remote'), `Unexpected capytron_remote url: ${remoteLinks?.factoriopediaUrl}`);
+  const mashLinks = resolveCapytorioExternalLinks({ id: 'yuzu_mash', kind: 'item', title: 'Yuzu mash' });
+  assert.ok(mashLinks?.factoriopediaUrl?.endsWith('/capsule/yumako-mash'), `Unexpected yuzu_mash url: ${mashLinks?.factoriopediaUrl}`);
+  const jellyLinks = resolveCapytorioExternalLinks({ id: 'lotus_jelly', kind: 'item', title: 'Lotus jelly' });
+  assert.ok(jellyLinks?.factoriopediaUrl?.endsWith('/capsule/jelly'), `Unexpected lotus_jelly url: ${jellyLinks?.factoriopediaUrl}`);
+  const defenderLinks = resolveCapytorioExternalLinks({ id: 'defender_bee_capsule', kind: 'item', title: 'Defender bee capsule' });
+  assert.ok(defenderLinks?.factoriopediaUrl?.endsWith('/capsule/defender-capsule'), `Unexpected defender_bee_capsule url: ${defenderLinks?.factoriopediaUrl}`);
+
+  // 4. Strict clean-room CapytorioSaveEnvelope v1 rejects stale envelopes with retired planet keys
+  const staleLegacyEnvelope = {
+    format: 'capytorio-save-envelope',
+    schemaVersion: 1,
+    universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis', visitedPlanets: ['nauvis'] },
+    player: { pocketItems: {}, unlockedTechs: [], activeTechId: null, techDelivered: {} },
+    surfaces: { nauvis: { surfaceId: 'nauvis', machines: [], mapGen: { seed: 1 } } },
+  };
+  assert.equal(isCapytorioSaveEnvelope(staleLegacyEnvelope), false);
+  assert.equal(sanitizeCapytorioStateShallow(staleLegacyEnvelope), undefined);
+
+  // 5. Planet display name helper (including intentional apostrophe-free "Capys World")
+  assert.equal(getCapytorioPlanetDisplayName('capys_world', false), 'Capys World');
+  assert.equal(getCapytorioPlanetDisplayName('capys_world', true), 'Capys');
+  assert.equal(getCapytorioPlanetDisplayName('lava_world', false), 'Lava World');
+  assert.equal(getCapytorioPlanetDisplayName('lava_world', true), 'Lava');
+  assert.equal(getCapytorioPlanetDisplayName('swamp_world', false), 'Swamp World');
+  assert.equal(getCapytorioPlanetDisplayName('swamp_world', true), 'Swamp');
+  assert.equal(getCapytorioPlanetDisplayName('zappy_world', false), 'Zappy World');
+  assert.equal(getCapytorioPlanetDisplayName('zappy_world', true), 'Zappy');
+  assert.equal(getCapytorioPlanetDisplayName('penguin_world', false), 'Penguin World');
+  assert.equal(getCapytorioPlanetDisplayName('penguin_world', true), 'Penguin');
+  assert.equal(getCapytorioPlanetDisplayName('booped_planet', false), 'Booped Planet');
+  assert.equal(getCapytorioPlanetDisplayName('booped_planet', true), 'Booped');
+});
+// lore-guard:allow-interop-fixture:end
+

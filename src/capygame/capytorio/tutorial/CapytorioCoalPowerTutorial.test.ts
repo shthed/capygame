@@ -8,7 +8,7 @@ import {
 import {
   decodeFactorioBlueprintString,
   encodeFactorioBlueprintString,
-} from '../core/FactorioBlueprintCodec';
+} from '../core/CapytorioBlueprintCodec';
 import {
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   CAPYTORIO_TILE_SIZE,
@@ -30,7 +30,7 @@ import { resetActiveCapytorioMapGenToDefault } from '../mapgen/CapytorioTerrainG
 import {
   createCapytorioMapPreset,
   type CapytorioMapPresetId,
-} from '../core/FactorioMapExchangeCodec';
+} from '../core/CapytorioMapExchangeCodec';
 import {
   COAL_POWER_BLOCK_W,
   COAL_POWER_BOILER_COAL_PER_SEC,

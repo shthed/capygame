@@ -412,9 +412,9 @@ export function populateCapytorioAltBadgeSpec(
       out.accentCss = '#38bdf8';
       return true;
     }
-    if (m.variantItemId === 'roboport') {
-      out.key = 'roboport';
-      out.iconKind = 'roboport';
+    if (m.variantItemId === 'beeport') {
+      out.key = 'beeport';
+      out.iconKind = 'beeport';
       out.accentCss = '#fb923c';
       return true;
     }
@@ -509,7 +509,7 @@ export function resolveMachineVisualScale(
     variantItemId === 'rail_chain_signal' ||
     variantItemId === 'car' ||
     variantItemId === 'tank' ||
-    variantItemId === 'spidertron' ||
+    variantItemId === 'capytron' ||
     variantItemId === 'flamethrower_turret' ||
     variantItemId === 'heat_exchanger' ||
     variantItemId === 'heating_tower' ||
@@ -2128,6 +2128,16 @@ export class Capytorio3DRenderer {
   private readonly proxyMachineInstanced: THREE.InstancedMesh;
   private readonly proxyBeltInstanced: THREE.InstancedMesh;
   private readonly flyingBotInstanced: THREE.InstancedMesh;
+  private readonly flyingBeeWingInstanced: THREE.InstancedMesh;
+  private readonly wildlifeControllers = new Map<
+    string,
+    import('../planets/CapytorioPlanetContracts').CapytorioSurfaceWildlifeController
+  >();
+  private readonly wildlifeControllerList: import('../planets/CapytorioPlanetContracts').CapytorioSurfaceWildlifeController[] =
+    [];
+  private wildlifeRegistrySyncCount = 0;
+  private readonly wildlifeIsLiquidCb = (gx: number, gz: number): boolean =>
+    sampleCapytorioTerrainForDeck(gx, gz, 1, _terrainSampleScratch).isWater;
   private readonly circuitRedPositions = new Float32Array(2048 * 6);
   private readonly circuitGreenPositions = new Float32Array(2048 * 6);
   private readonly circuitRedLines: THREE.LineSegments;
@@ -2805,14 +2815,14 @@ export class Capytorio3DRenderer {
     this.fluidPipeRenderer = new CapytorioFluidPipeRenderer();
     this.root.add(this.fluidPipeRenderer.root);
 
-    // 3b2. Zero-allocation Instanced Flying Logistic & Construction Robots (up to 512 simultaneous)
-    const flyingBotGeo = new THREE.OctahedronGeometry(0.32, 0);
-    flyingBotGeo.scale(1.25, 0.72, 1.25);
+    // 3b2. Zero-allocation Instanced Flying Worker & Forager Bees (up to 512 simultaneous)
+    const flyingBotGeo = new THREE.SphereGeometry(0.32, 10, 8);
+    flyingBotGeo.scale(0.92, 0.78, 1.38);
     const flyingBotMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.32,
-      metalness: 0.45,
-      emissive: 0x111827,
+      roughness: 0.36,
+      metalness: 0.18,
+      emissive: 0x1c1404,
       emissiveIntensity: 0.35,
     });
     this.flyingBotInstanced = new THREE.InstancedMesh(flyingBotGeo, flyingBotMat, 512);
@@ -2822,6 +2832,23 @@ export class Capytorio3DRenderer {
     this.root.add(this.flyingBotInstanced);
     this.sharedGeometries.push(flyingBotGeo);
     this.sharedMaterials.push(flyingBotMat);
+
+    const flyingBeeWingGeo = new THREE.BoxGeometry(0.86, 0.04, 0.28);
+    flyingBeeWingGeo.translate(0, 0.24, 0.04);
+    const flyingBeeWingMat = new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      roughness: 0.2,
+      metalness: 0.05,
+      transparent: true,
+      opacity: 0.72,
+    });
+    this.flyingBeeWingInstanced = new THREE.InstancedMesh(flyingBeeWingGeo, flyingBeeWingMat, 512);
+    this.flyingBeeWingInstanced.frustumCulled = false;
+    this.flyingBeeWingInstanced.count = 0;
+    this.flyingBeeWingInstanced.visible = false;
+    this.root.add(this.flyingBeeWingInstanced);
+    this.sharedGeometries.push(flyingBeeWingGeo);
+    this.sharedMaterials.push(flyingBeeWingMat);
 
     // 3b3. Pooled Red & Green Circuit Wire LineSegments (zero per-frame allocations)
     const redWireGeo = new THREE.BufferGeometry();
@@ -3028,7 +3055,7 @@ export class Capytorio3DRenderer {
     this.treeOrangeInstanced.userData.ignoreCameraFade = true;
     this.root.add(this.treeOrangeInstanced);
 
-    // Pooled 3D procedural cliff rock ledges (Nauvis limestone, Vulcanus basalt, Gleba shale, Fulgora sandstone)
+    // Pooled 3D procedural cliff rock ledges (Capys World limestone, Lava World basalt, Swamp World shale, Zappy World sandstone)
     const cliffBase = new THREE.DodecahedronGeometry(1.18, 0);
     cliffBase.scale(1.12, 0.88, 1.08);
     cliffBase.translate(0, 0.82, 0);
@@ -5157,28 +5184,28 @@ export class Capytorio3DRenderer {
   private syncWaterMaterialForSurface(surfaceId: string): void {
     if (surfaceId === this.lastSyncedWaterSurfaceId) return;
     this.lastSyncedWaterSurfaceId = surfaceId;
-    if (surfaceId === 'vulcanus') {
+    if (surfaceId === 'lava_world') {
       this.waterMat.emissive.setHex(0xe83b00);
       this.waterMat.emissiveIntensity = 0.62;
       this.waterMat.roughness = 0.45;
       this.waterMat.metalness = 0.04;
       this.waterMat.envMapIntensity = 0.14;
       this.waterMatBaseOpacity = 0.95;
-    } else if (surfaceId === 'fulgora') {
+    } else if (surfaceId === 'zappy_world') {
       this.waterMat.emissive.setHex(0x16071c);
       this.waterMat.emissiveIntensity = 0.18;
       this.waterMat.roughness = 0.22;
       this.waterMat.metalness = 0.22;
       this.waterMat.envMapIntensity = 0.42;
       this.waterMatBaseOpacity = 0.94;
-    } else if (surfaceId === 'aquilo') {
+    } else if (surfaceId === 'penguin_world') {
       this.waterMat.emissive.setHex(0x05142b);
       this.waterMat.emissiveIntensity = 0.15;
       this.waterMat.roughness = 0.26;
       this.waterMat.metalness = 0.08;
       this.waterMat.envMapIntensity = 0.45;
       this.waterMatBaseOpacity = 0.9;
-    } else if (surfaceId === 'gleba') {
+    } else if (surfaceId === 'swamp_world') {
       this.waterMat.emissive.setHex(0x041e18);
       this.waterMat.emissiveIntensity = 0.12;
       this.waterMat.roughness = 0.3;
@@ -5244,7 +5271,7 @@ export class Capytorio3DRenderer {
     this.root.visible = effectiveVisible;
     if (!effectiveVisible) return;
 
-    // 1b. Nested 5-ring GPU clipmap (exact Nauvis terrain, forests, ores, live factory)
+    // 1b. Nested 5-ring GPU clipmap (exact Capys World terrain, forests, ores, live factory)
     this.planetarySurfaceLayer.root.visible = !isSpacePlatform;
     if (!isSpacePlatform) {
       profSubStart('capy_sync_surface');
@@ -5294,10 +5321,11 @@ export class Capytorio3DRenderer {
     }
     profSubEnd('capy_sync_wires_pipes');
 
-    // 1e. Zero-allocation Instanced Flying Logistic & Construction Robots
+    // 1e. Zero-allocation Instanced Flying Worker & Forager Bees
     const botNet = engine.botNetwork;
     const showBots = lod.showFlyingBots && botNet.activeBotCount > 0;
     this.flyingBotInstanced.visible = showBots;
+    this.flyingBeeWingInstanced.visible = showBots;
     if (showBots) {
       let visibleBotIdx = 0;
       for (let bi = 0; bi < botNet.maxBots; bi++) {
@@ -5312,17 +5340,62 @@ export class Capytorio3DRenderer {
         this.botPosScratch.set(bx, hoverY, bz);
         this.botEulerScratch.set(0, yaw, 0);
         this.botQuatScratch.setFromEuler(this.botEulerScratch);
+        this.botScaleScratch.set(1, 1, 1);
         this.botMatrixScratch.compose(this.botPosScratch, this.botQuatScratch, this.botScaleScratch);
         this.flyingBotInstanced.setMatrixAt(visibleBotIdx, this.botMatrixScratch);
-        // 0 = Logistic (warm amber), 1 = Construction (bright cyan)
-        this.botColorScratch.setHex(botNet.botType[bi] === 1 ? 0x38bdf8 : 0xfbbf24);
+        const wingFlap = 0.65 + Math.abs(Math.sin(timeSec * 36.0 + bi * 1.7)) * 0.55;
+        this.botScaleScratch.set(1, wingFlap, 1);
+        this.botMatrixScratch.compose(this.botPosScratch, this.botQuatScratch, this.botScaleScratch);
+        this.flyingBeeWingInstanced.setMatrixAt(visibleBotIdx, this.botMatrixScratch);
+        // 0 = Forager bee (warm honey-amber), 1 = Worker bee (bright bumblebee yellow)
+        this.botColorScratch.setHex(botNet.botType[bi] === 1 ? 0xfacc15 : 0xf59e0b);
         this.flyingBotInstanced.setColorAt(visibleBotIdx, this.botColorScratch);
         visibleBotIdx++;
       }
+      this.botScaleScratch.set(1, 1, 1);
       this.flyingBotInstanced.count = visibleBotIdx;
       this.flyingBotInstanced.instanceMatrix.needsUpdate = true;
+      this.flyingBeeWingInstanced.count = visibleBotIdx;
+      this.flyingBeeWingInstanced.instanceMatrix.needsUpdate = true;
       if (this.flyingBotInstanced.instanceColor) {
         this.flyingBotInstanced.instanceColor.needsUpdate = true;
+      }
+    }
+
+    // 1e2. Lazy Planetary Ambient Wildlife (e.g., Penguin World waddling & hopping tuxedo Penguins)
+    if (this.wildlifeRegistrySyncCount !== REGISTERED_PLANET_MODEL_REGISTRIES.length) {
+      this.wildlifeRegistrySyncCount = REGISTERED_PLANET_MODEL_REGISTRIES.length;
+      for (let ri = 0; ri < REGISTERED_PLANET_MODEL_REGISTRIES.length; ri++) {
+        const reg = REGISTERED_PLANET_MODEL_REGISTRIES[ri];
+        if (!reg.createSurfaceWildlifeController) continue;
+        const ctrl = reg.createSurfaceWildlifeController();
+        if (ctrl && !this.wildlifeControllers.has(ctrl.planetId)) {
+          this.wildlifeControllers.set(ctrl.planetId, ctrl);
+          this.wildlifeControllerList.push(ctrl);
+          this.root.add(ctrl.root);
+        } else if (ctrl) {
+          ctrl.dispose();
+        }
+      }
+    }
+    if (this.wildlifeControllerList.length > 0) {
+      const anchorGx = Math.round((camX - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE);
+      const anchorGz = Math.round((camZ - CAPYTORIO_WORLD_ORIGIN_Z) / CAPYTORIO_TILE_SIZE);
+      for (let wi = 0; wi < this.wildlifeControllerList.length; wi++) {
+        const ctrl = this.wildlifeControllerList[wi];
+        const showWildlife = visible && !isSpacePlatform && lod.showSausageDogs && engine.surfaceId === ctrl.planetId;
+        ctrl.sync(
+          timeSec,
+          showWildlife,
+          anchorGx,
+          anchorGz,
+          camX,
+          camZ,
+          this.wildlifeIsLiquidCb,
+          CAPYTORIO_WORLD_ORIGIN_X,
+          CAPYTORIO_WORLD_ORIGIN_Z,
+          CAPYTORIO_TILE_SIZE
+        );
       }
     }
 
@@ -5513,19 +5586,19 @@ export class Capytorio3DRenderer {
       let cliffCount = 0;
       const cliffSurface = engine.surfaceId;
       const cliffTintBase =
-        cliffSurface === 'vulcanus'
+        cliffSurface === 'lava_world'
           ? 0x3b3536
-          : cliffSurface === 'gleba'
+          : cliffSurface === 'swamp_world'
             ? 0x4f5c47
-            : cliffSurface === 'fulgora'
+            : cliffSurface === 'zappy_world'
               ? 0x7c4a38
               : 0x7c6f5d;
       const cliffTintAlt =
-        cliffSurface === 'vulcanus'
+        cliffSurface === 'lava_world'
           ? 0x4d3f3c
-          : cliffSurface === 'gleba'
+          : cliffSurface === 'swamp_world'
             ? 0x5c694f
-            : cliffSurface === 'fulgora'
+            : cliffSurface === 'zappy_world'
               ? 0x8f5944
               : 0x8f7f68;
 
@@ -5621,7 +5694,7 @@ export class Capytorio3DRenderer {
           _dummy.updateMatrix();
           this.treeCanopyInstanced.setMatrixAt(treeCount, _dummy.matrix);
 
-          // Authentic Factorio Nauvis tree species foliage tints (lush green, pine/olive, autumn red, warm brown, desert dry)
+          // Authentic Factorio Capys World tree species foliage tints (lush green, pine/olive, autumn red, warm brown, desert dry)
           let canopyHex: number;
           if (td.style === 3) {
             canopyHex = h < 0.5 ? 0x9c4529 : 0xb4532a;
@@ -5725,7 +5798,7 @@ export class Capytorio3DRenderer {
     this.oreCrystalInstanced.visible =
       !isSpacePlatform && lod.showOreCrystals && this.oreCrystalInstanced.count > 0;
     this.cliffInstanced.visible =
-      showAny3dProps && engine.surfaceId !== 'aquilo' && this.cliffInstanced.count > 0;
+      showAny3dProps && engine.surfaceId !== 'penguin_world' && this.cliffInstanced.count > 0;
 
     // Dynamic felled rolling trees (never destroyed on chop; topple, bounce, roll & shed oranges!)
     const fallenTrees = engine.fallenTrees;
@@ -6206,7 +6279,7 @@ export class Capytorio3DRenderer {
           }
           const roboDrones = group.userData.roboDrones as THREE.Object3D[] | undefined;
           if (roboDrones) {
-            const fleet = engine.getRoboportFleetCount(m);
+            const fleet = engine.getBeeportFleetCount(m);
             const activeDrones = fleet < roboDrones.length ? fleet : roboDrones.length;
             for (let di = 0; di < roboDrones.length; di++) {
               const drone = roboDrones[di];
@@ -7305,7 +7378,7 @@ export class Capytorio3DRenderer {
           const d = sample.waterDepth;
           const lKind = sample.liquidKind ?? 'water';
           if (lKind === 'lava') {
-            // Glowing molten lava river/lake on Vulcanus (rich crimson-orange crust -> fiery incandescent core)
+            // Glowing molten lava river/lake on Lava World (rich crimson-orange crust -> fiery incandescent core)
             const t = Math.min(1, d);
             r = 0.68 * (1 - t) + 1.0 * t;
             g = 0.14 * (1 - t) + 0.36 * t;
@@ -7314,7 +7387,7 @@ export class Capytorio3DRenderer {
             wg = 0.18 * (1 - t) + 0.42 * t;
             wb = 0.02 * (1 - t) + 0.05 * t;
           } else if (lKind === 'heavy_oil') {
-            // Iridescent dark burgundy-violet heavy oil sea on Fulgora
+            // Iridescent dark burgundy-violet heavy oil sea on Zappy World
             const t = Math.min(1, d);
             r = 0.22 * (1 - t) + 0.11 * t;
             g = 0.10 * (1 - t) + 0.05 * t;
@@ -7323,7 +7396,7 @@ export class Capytorio3DRenderer {
             wg = 0.14 * (1 - t) + 0.08 * t;
             wb = 0.24 * (1 - t) + 0.15 * t;
           } else if (lKind === 'ammonia') {
-            // Sub-zero midnight indigo ammoniacal ocean & cyan brash ice on Aquilo
+            // Sub-zero midnight indigo ammoniacal ocean & cyan brash ice on Penguin World
             const t = Math.min(1, d);
             r = 0.14 * (1 - t) + 0.03 * t;
             g = 0.28 * (1 - t) + 0.05 * t;
@@ -7332,7 +7405,7 @@ export class Capytorio3DRenderer {
             wg = 0.38 * (1 - t) + 0.10 * t;
             wb = 0.54 * (1 - t) + 0.24 * t;
           } else if (lKind === 'marsh') {
-            // Bioluminescent emerald-teal wetland & deep marsh lake on Gleba
+            // Bioluminescent emerald-teal wetland & deep marsh lake on Swamp World
             const t = Math.min(1, d);
             r = (sample.colorR ?? 0.16) * (1 - t * 0.55);
             g = (sample.colorG ?? 0.36) * (1 - t * 0.45);
@@ -7469,6 +7542,11 @@ export class Capytorio3DRenderer {
   public dispose(): void {
     this.unsubscribeLua?.();
     this.unsubscribeLua = null;
+    for (let wi = 0; wi < this.wildlifeControllerList.length; wi++) {
+      this.wildlifeControllerList[wi].dispose();
+    }
+    this.wildlifeControllerList.length = 0;
+    this.wildlifeControllers.clear();
     this.planetarySurfaceLayer.dispose();
     this.root.traverse((obj) => {
       if ((obj as THREE.InstancedMesh).isInstancedMesh) {

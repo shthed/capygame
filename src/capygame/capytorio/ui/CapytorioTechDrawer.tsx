@@ -10,10 +10,10 @@ import {
 import type { CapytorioUiSnapshot } from '../sim/CapytorioFactoryEngine';
 import { MAX_RESEARCH_QUEUE_SLOTS, isTechMaxedOut } from '../core/CapytorioTechModifiers';
 import {
-  FACTORIO_BTN_ACTIVE,
-  FACTORIO_BTN_IDLE,
-  FACTORIO_HEADER_BAR,
-  FACTORIO_PANEL_FRAME,
+  CAPYTORIO_BTN_ACTIVE,
+  CAPYTORIO_BTN_IDLE,
+  CAPYTORIO_HEADER_BAR,
+  CAPYTORIO_PANEL_FRAME,
 } from './CapytorioTooltip';
 
 const LazyCapytorioTechTreeDag = React.lazy(() =>
@@ -81,11 +81,11 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
       role="dialog"
       aria-label="Factorio Technology Research"
       onClick={(e) => e.stopPropagation()}
-      className={`${FACTORIO_PANEL_FRAME} w-full ${
+      className={`${CAPYTORIO_PANEL_FRAME} w-full ${
         viewMode === 'dag' ? 'max-w-[1100px] h-[82vh]' : 'max-w-[860px]'
       } max-h-full flex flex-col overflow-hidden text-[#e6e8ec]`}
     >
-      <div className={FACTORIO_HEADER_BAR}>
+      <div className={CAPYTORIO_HEADER_BAR}>
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="text-xs font-bold tracking-wider uppercase text-[#f4b054]">
             Technology
@@ -181,7 +181,7 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
             data-testid="capytorio-feed-sci-btn"
             onClick={onFeedScience}
             className={`h-6 px-2.5 rounded-[2px] text-[10px] font-semibold cursor-pointer whitespace-nowrap ${
-              totalSciInPocket > 0 ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+              totalSciInPocket > 0 ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
             }`}
           >
             Feed Sci ({totalSciInPocket})
@@ -190,7 +190,7 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
             type="button"
             onClick={onClose}
             aria-label="Close Technology Window"
-            className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${FACTORIO_BTN_IDLE}`}
+            className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
           >
             <X className="w-3.5 h-3.5" />
           </button>

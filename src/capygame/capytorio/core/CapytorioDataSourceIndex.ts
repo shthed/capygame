@@ -2,6 +2,8 @@
 // Machines link to their entity prototype when available (falling back to item.lua);
 // items, fluids, technologies, planets, and quality tiers link directly to their Lua definitions.
 
+import { toExternalFactorioUnderscoreId } from './CapytorioExternalIdCodec';
+
 export const WUBE_FACTORIO_DATA_REPO_URL = 'https://github.com/wube/factorio-data' as const;
 export const WUBE_FACTORIO_DATA_TAG = '2.1.26' as const;
 
@@ -639,7 +641,15 @@ export const WUBE_FACTORIO_DATA_LOCATIONS: Readonly<Record<string, readonly [num
 };
 
 export function resolveWubeFactorioDataUrl(entryId: string): string | undefined {
-  const loc = WUBE_FACTORIO_DATA_LOCATIONS[entryId];
+  const direct = WUBE_FACTORIO_DATA_LOCATIONS[entryId];
+  let loc = direct;
+  if (!loc) {
+    const prefixMatch = /^(tech:|planet:|quality:)(.+)$/.exec(entryId);
+    const mappedKey = prefixMatch
+      ? `${prefixMatch[1]}${toExternalFactorioUnderscoreId(prefixMatch[2])}`
+      : toExternalFactorioUnderscoreId(entryId);
+    loc = WUBE_FACTORIO_DATA_LOCATIONS[mappedKey];
+  }
   if (!loc) return undefined;
   const file = WUBE_FACTORIO_DATA_FILES[loc[0]];
   if (!file) return undefined;

@@ -48,8 +48,8 @@ export interface CapytorioKennelPrototype {
   readonly colorHex: number;
 }
 
-export const NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE: CapytorioSausageDogPrototype = Object.freeze({
-  id: 'nauvis-meadow-sausage-dog',
+export const CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE: CapytorioSausageDogPrototype = Object.freeze({
+  id: 'capys_world-meadow-sausage-dog',
   label: 'Meadow Sausage Dog',
   naturalSegments: 1,
   maxSegments: 24,
@@ -84,8 +84,8 @@ export const SAUSAGE_DOG_KENNEL_PROTOTYPE: CapytorioKennelPrototype = Object.fre
 
 /** Minimum configurable maximum body length (1 natural segment + 1 carried item = 2 segments). */
 export const SAUSAGE_DOG_MIN_MAX_LENGTH = 2;
-/** Default configurable maximum body length matching NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE. */
-export const SAUSAGE_DOG_DEFAULT_MAX_LENGTH = NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.maxSegments;
+/** Default configurable maximum body length matching CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE. */
+export const SAUSAGE_DOG_DEFAULT_MAX_LENGTH = CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.maxSegments;
 /** Upper configurable maximum body length fitting inside MAX_SPINE_NODES (64 nodes = 63 segments). */
 export const SAUSAGE_DOG_MAX_MAX_LENGTH = 63;
 
@@ -190,8 +190,8 @@ const EVOLUTION_TIER_STATS_TABLE: Readonly<
 > = Object.freeze({
   small: Object.freeze({
     tier: 'small',
-    naturalSegments: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.naturalSegments,
-    maxSegments: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.maxSegments,
+    naturalSegments: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.naturalSegments,
+    maxSegments: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.maxSegments,
     segmentHp: 35,
     moveSpeed: 4.6,
     maxDogsPerKennel: 1,
@@ -212,8 +212,8 @@ const EVOLUTION_TIER_STATS_TABLE: Readonly<
   }),
   medium: Object.freeze({
     tier: 'medium',
-    naturalSegments: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.naturalSegments,
-    maxSegments: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.maxSegments,
+    naturalSegments: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.naturalSegments,
+    maxSegments: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.maxSegments,
     segmentHp: 49,
     moveSpeed: 4.88,
     maxDogsPerKennel: 2,
@@ -234,8 +234,8 @@ const EVOLUTION_TIER_STATS_TABLE: Readonly<
   }),
   big: Object.freeze({
     tier: 'big',
-    naturalSegments: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.naturalSegments,
-    maxSegments: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.maxSegments,
+    naturalSegments: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.naturalSegments,
+    maxSegments: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.maxSegments,
     segmentHp: 70,
     moveSpeed: 5.15,
     maxDogsPerKennel: 2,
@@ -256,8 +256,8 @@ const EVOLUTION_TIER_STATS_TABLE: Readonly<
   }),
   behemoth: Object.freeze({
     tier: 'behemoth',
-    naturalSegments: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.naturalSegments,
-    maxSegments: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.maxSegments,
+    naturalSegments: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.naturalSegments,
+    maxSegments: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.maxSegments,
     segmentHp: 105,
     moveSpeed: 5.43,
     maxDogsPerKennel: 3,
@@ -632,7 +632,7 @@ export function getExtendedAmmoProfile(
 }
 
 export interface CapytorioVehicleWeaponProfile {
-  readonly id: 'car_smg' | 'tank_cannon' | 'tank_flamethrower' | 'tank_smg' | 'spidertron_rocket';
+  readonly id: 'car_smg' | 'tank_cannon' | 'tank_flamethrower' | 'tank_smg' | 'capytron_rocket';
   readonly rangeTiles: number;
   readonly fireRatePerSec: number;
   readonly ammoItemIds: readonly CapytorioItemId[];
@@ -708,8 +708,8 @@ export const CAPYTORIO_VEHICLE_WEAPON_PROFILES: Readonly<
     splashRadiusTiles: 0,
     buildingDamageRatio: 0,
   }),
-  spidertron_rocket: Object.freeze({
-    id: 'spidertron_rocket',
+  capytron_rocket: Object.freeze({
+    id: 'capytron_rocket',
     rangeTiles: 36,
     fireRatePerSec: 1.0,
     ammoItemIds: Object.freeze(['explosive_rocket', 'rocket', 'atomic_bomb']),
@@ -984,10 +984,10 @@ export function computeNonLethalSegmentOutcome(
   const safeNatural = Math.max(1, Math.floor(Number.isFinite(naturalSegments) ? naturalSegments : 1));
   const safeMax = Math.max(
     safeNatural,
-    Math.floor(Number.isFinite(maxSegments) ? maxSegments : NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.maxSegments)
+    Math.floor(Number.isFinite(maxSegments) ? maxSegments : CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.maxSegments)
   );
   const safeStolen = Math.max(0, Math.floor(Number.isFinite(stolenCount) ? stolenCount : 0));
-  const safeHp = Math.max(1, Number.isFinite(segmentHp) ? segmentHp : NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.segmentHp);
+  const safeHp = Math.max(1, Number.isFinite(segmentHp) ? segmentHp : CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.segmentHp);
 
   let accum =
     Math.max(0, Number.isFinite(currentDamageAccum) ? currentDamageAccum : 0) +

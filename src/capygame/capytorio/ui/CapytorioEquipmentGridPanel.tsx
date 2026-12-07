@@ -25,7 +25,7 @@ import {
   type CapytorioItemId,
 } from '../core/CapytorioData';
 import { CapytorioItemIcon } from './CapytorioSlotIcon';
-import { FACTORIO_BTN_ACTIVE, FACTORIO_BTN_IDLE } from './CapytorioTooltip';
+import { CAPYTORIO_BTN_ACTIVE, CAPYTORIO_BTN_IDLE } from './CapytorioTooltip';
 
 const EquipmentIcon: React.FC<{ itemId: CapytorioItemId; size?: number }> = ({
   itemId,
@@ -57,8 +57,8 @@ export interface CapytorioEquipmentGridStatsSummary {
   beltImmunityActive: boolean;
   jetpackHoverActive: boolean;
   nightVisionActive: boolean;
-  roboportBots: number;
-  roboportRadius: number;
+  beeportBots: number;
+  beeportRadius: number;
   toolbeltBonusSlots: number;
   personalLaserCount: number;
   dischargeDefenseCount: number;
@@ -239,9 +239,9 @@ export const CapytorioEquipmentGridPanel: React.FC<CapytorioEquipmentGridPanelPr
                   onClick={() => onEquipArmor(isEquipped ? null : armorId)}
                   className={`min-h-[24px] px-1.5 py-0.5 rounded-[2px] text-[9.5px] inline-flex items-center gap-1 focus-visible:outline-2 focus-visible:outline-[#f4b054] ${
                     isEquipped
-                      ? `${FACTORIO_BTN_ACTIVE} cursor-pointer`
+                      ? `${CAPYTORIO_BTN_ACTIVE} cursor-pointer`
                       : canEquip
-                        ? `${FACTORIO_BTN_IDLE} cursor-pointer`
+                        ? `${CAPYTORIO_BTN_IDLE} cursor-pointer`
                         : 'bg-[#1a1d22] border border-[#2b2f38] text-[#5c6270] cursor-not-allowed'
                   }`}
                 >
@@ -303,10 +303,10 @@ export const CapytorioEquipmentGridPanel: React.FC<CapytorioEquipmentGridPanelPr
                   {stats.walkSpeedMultiplier > 1.01 && (
                     <span>+{Math.round((stats.walkSpeedMultiplier - 1) * 100)}% Spd</span>
                   )}
-                  {stats.roboportBots > 0 && (
+                  {stats.beeportBots > 0 && (
                     <span className="inline-flex items-center gap-0.5 text-[#86efac]">
                       <Bot className="w-2.5 h-2.5" />
-                      {stats.roboportBots} ({stats.roboportRadius}t)
+                      {stats.beeportBots} ({stats.beeportRadius}t)
                     </span>
                   )}
                   {stats.nightVisionActive && (

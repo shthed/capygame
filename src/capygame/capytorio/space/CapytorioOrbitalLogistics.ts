@@ -71,15 +71,15 @@ function isClusterAnchorVariant(variant: string | undefined): variant is 'cargo_
 
 function asPlanetId(surfaceId: string): CapytorioPlanetId {
   if (
-    surfaceId === 'nauvis' ||
-    surfaceId === 'vulcanus' ||
-    surfaceId === 'gleba' ||
-    surfaceId === 'fulgora' ||
-    surfaceId === 'aquilo'
+    surfaceId === 'capys_world' ||
+    surfaceId === 'lava_world' ||
+    surfaceId === 'swamp_world' ||
+    surfaceId === 'zappy_world' ||
+    surfaceId === 'penguin_world'
   ) {
     return surfaceId;
   }
-  return 'nauvis';
+  return 'capys_world';
 }
 
 interface EngineCargoClusterCache {

@@ -1,5 +1,5 @@
 /**
- * Dedicated Factorio 2.1.26 Space Age Fulgora 3D machine silhouettes (`feature-capytorio-planet-fulgora`).
+ * Dedicated Factorio 2.1.26 Space Age Zappy World 3D machine silhouettes (`feature-capytorio-planet-zappy_world`).
  *
  * All 4 models (`lightning_rod`, `lightning_collector`, `electromagnetic_plant`, `tesla_turret`)
  * conform strictly to canonical Factorio footprints (tile size `2.5 m`) and are verified by
@@ -11,14 +11,14 @@ import { CAPYTORIO_TILE_SIZE, type CapytorioMachineType } from '../../core/Capyt
 import type { CapytorioVariantBuildContext } from '../../render/CapytorioVariantModels';
 import type { CapytorioPlanetModelRegistry } from '../CapytorioPlanetContracts';
 
-export const FULGORA_DEDICATED_MODEL_IDS = [
+export const ZAPPY_WORLD_DEDICATED_MODEL_IDS = [
   'lightning_rod',
   'lightning_collector',
   'electromagnetic_plant',
   'tesla_turret',
 ] as const;
 
-const FULGORA_DEDICATED_SET = new Set<string>(FULGORA_DEDICATED_MODEL_IDS);
+const ZAPPY_WORLD_DEDICATED_SET = new Set<string>(ZAPPY_WORLD_DEDICATED_MODEL_IDS);
 
 function addPart(
   parent: THREE.Group,
@@ -45,7 +45,7 @@ export function buildFulgoraVariantModel(
   ctx: CapytorioVariantBuildContext,
   _baseType: CapytorioMachineType
 ): THREE.Group | null {
-  if (!FULGORA_DEDICATED_SET.has(variantItemId)) return null;
+  if (!ZAPPY_WORLD_DEDICATED_SET.has(variantItemId)) return null;
 
   const { getCachedGeo, chamferedBox, mats, accentMat, accentMeshes } = ctx;
   const g = new THREE.Group();
@@ -306,10 +306,10 @@ export function buildFulgoraVariantModel(
   return null;
 }
 
-export function createFulgoraModelRegistry(): CapytorioPlanetModelRegistry {
+export function createZappyWorldModelRegistry(): CapytorioPlanetModelRegistry {
   return {
     buildVariantModel: buildFulgoraVariantModel,
-    hasDedicatedModel: (variantItemId: string) => FULGORA_DEDICATED_SET.has(variantItemId),
-    skipsDefaultPlinth: (variantItemId: string) => FULGORA_DEDICATED_SET.has(variantItemId),
+    hasDedicatedModel: (variantItemId: string) => ZAPPY_WORLD_DEDICATED_SET.has(variantItemId),
+    skipsDefaultPlinth: (variantItemId: string) => ZAPPY_WORLD_DEDICATED_SET.has(variantItemId),
   };
 }

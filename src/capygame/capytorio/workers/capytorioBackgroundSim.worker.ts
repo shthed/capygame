@@ -114,34 +114,34 @@ async function loadExtensionsForBackgroundSurface(
 
   const tasks: Array<Promise<void>> = [];
 
-  if (surfaceId === 'nauvis') {
+  if (surfaceId === 'capys_world') {
     tasks.push(
       import('../dogs/CapytorioSausageDogSystem').then((mod) => {
         extensions.sausageDogSystem = new mod.CapytorioSausageDogSystem();
       })
     );
-  } else if (surfaceId === 'vulcanus') {
+  } else if (surfaceId === 'lava_world') {
     tasks.push(
-      import('../planets/vulcanus/CapytorioVulcanusKernel').then((mod) => {
-        extensions.vulcanusKernel = new mod.CapytorioVulcanusKernel();
+      import('../planets/lava/CapytorioLavaWorldKernel').then((mod) => {
+        extensions.lavaWorldKernel = new mod.CapytorioLavaWorldKernel();
       })
     );
-  } else if (surfaceId === 'fulgora') {
+  } else if (surfaceId === 'zappy_world') {
     tasks.push(
-      import('../planets/fulgora/CapytorioFulgoraKernel').then((mod) => {
-        extensions.fulgoraKernel = new mod.CapytorioFulgoraKernel();
+      import('../planets/zappy/CapytorioZappyWorldKernel').then((mod) => {
+        extensions.zappyWorldKernel = new mod.CapytorioZappyWorldKernel();
       })
     );
-  } else if (surfaceId === 'gleba') {
+  } else if (surfaceId === 'swamp_world') {
     tasks.push(
-      import('../planets/gleba/CapytorioGlebaKernel').then((mod) => {
-        extensions.glebaKernel = new mod.CapytorioGlebaKernel();
+      import('../planets/swamp/CapytorioSwampWorldKernel').then((mod) => {
+        extensions.swampWorldKernel = new mod.CapytorioSwampWorldKernel();
       })
     );
-  } else if (surfaceId === 'aquilo') {
+  } else if (surfaceId === 'penguin_world') {
     tasks.push(
-      import('../planets/aquilo/CapytorioAquiloKernel').then((mod) => {
-        extensions.aquiloKernel = new mod.CapytorioAquiloKernel();
+      import('../planets/penguin/CapytorioPenguinWorldKernel').then((mod) => {
+        extensions.penguinWorldKernel = new mod.CapytorioPenguinWorldKernel();
       })
     );
   }
@@ -193,7 +193,7 @@ export function createBackgroundSimWorkerRuntime(
       const extensions = await loadExtensionsForBackgroundSurface(msg.surfaceId, msg.state);
       const engine = new CapytorioFactoryEngine(undefined, extensions);
       engine.surfaceId = msg.surfaceId;
-      engine.sausageDogsEnabled = msg.surfaceId === 'nauvis';
+      engine.sausageDogsEnabled = msg.surfaceId === 'capys_world';
       if (msg.techContext) {
         engine.hydrateSharedPlayer({
           unlockedTechs: msg.techContext.unlockedTechs,

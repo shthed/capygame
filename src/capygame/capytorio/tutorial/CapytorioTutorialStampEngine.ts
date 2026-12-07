@@ -1,6 +1,6 @@
 // Declarative Parametric Blueprint Stamp Engine for Capytorio Autopilot Tutorials
 // Enables composable factory stages (Starter, Coal Power, Oil, Science, Nuclear, Space Platforms,
-// Vulcanus/Fulgora/Gleba/Aquilo) to declare reusable multi-tile stamps with typed I/O ports and
+// Lava World/Zappy World/Swamp World/Penguin World) to declare reusable multi-tile stamps with typed I/O ports and
 // open expansion runways instead of duplicating hand-coded coordinate arithmetic per tutorial.
 // Zero Three.js dependencies — 100% unit-testable via node:test.
 

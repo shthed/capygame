@@ -1,6 +1,6 @@
 /**
  * Pure type-only contracts for Capytorio Milestone 4 Space Age Planets
- * (`vulcanus`, `fulgora`, `gleba`, `aquilo` & `shattered-planet` endgame).
+ * (`lava_world`, `zappy_world`, `swamp_world`, `penguin_world` & `booped_planet` endgame).
  *
  * INVARIANT: This module MUST contain ONLY `import type`, `export type`, and
  * `export interface` declarations so TypeScript emits ZERO runtime JavaScript
@@ -32,12 +32,12 @@ export type CapytorioTileOverlayKind =
   | 'refined_hazard_concrete'
   | 'ice_platform'
   | 'foundation'
-  | 'artificial_yumako_soil'
-  | 'artificial_jellynut_soil'
-  | 'overgrowth_yumako_soil'
-  | 'overgrowth_jellynut_soil';
+  | 'artificial_yuzu_soil'
+  | 'artificial_lotus_soil'
+  | 'overgrowth_yuzu_soil'
+  | 'overgrowth_lotus_soil';
 
-export interface CapytorioVulcanusTerritoryRecord {
+export interface CapytorioLavaWorldTerritoryRecord {
   readonly id: string;
   readonly centerGx: number;
   readonly centerGz: number;
@@ -58,7 +58,7 @@ export interface CapytorioArtilleryShotEvent {
   readonly territoriesClaimed: number;
 }
 
-export interface CapytorioVulcanusSerializedData {
+export interface CapytorioLavaWorldSerializedData {
   claimedTerritoryIds: string[];
   activeTerritoryDogs?: CapytorioSausageDogState[];
   totalShellsFired?: number;
@@ -84,7 +84,7 @@ export interface CapytorioTeslaZapEvent {
   readonly damageDealt: number;
 }
 
-export interface CapytorioFulgoraSerializedData {
+export interface CapytorioZappyWorldSerializedData {
   stormTimeSec?: number;
   totalStrikesHarvested?: number;
   totalEnergyHarvestedMj?: number;
@@ -92,15 +92,15 @@ export interface CapytorioFulgoraSerializedData {
   totalTeslaZaps?: number;
 }
 
-export interface CapytorioGlebaSpoilageEvent {
+export interface CapytorioSwampWorldSpoilageEvent {
   readonly location: 'belt' | 'machine' | 'pocket';
   readonly machineId: number | null;
   readonly itemId: CapytorioItemId;
-  readonly spoiledInto: CapytorioItemId | 'hatch_meadow_dog' | 'hatch_marsh_hound';
+  readonly spoiledInto: CapytorioItemId | 'hatch_meadow_dog' | 'hatch_swamp_dog';
   readonly count: number;
 }
 
-export interface CapytorioGlebaRocketShotEvent {
+export interface CapytorioSwampWorldRocketShotEvent {
   readonly turretMachineId: number;
   readonly fromGx: number;
   readonly fromGz: number;
@@ -109,13 +109,13 @@ export interface CapytorioGlebaRocketShotEvent {
   readonly dogsAffected: number;
 }
 
-export interface CapytorioGlebaSerializedData {
-  activeMarshHounds?: CapytorioSausageDogState[];
+export interface CapytorioSwampWorldSerializedData {
+  activeSwampDogs?: CapytorioSausageDogState[];
   freshnessBuckets?: Array<[string, number]>;
   totalFruitHarvested?: number;
   totalItemsSpoiled?: number;
   totalEggsHatched?: number;
-  totalBiterEggsProduced?: number;
+  totalSausagePupsProduced?: number;
   totalRocketsFired?: number;
 }
 
@@ -123,25 +123,48 @@ export interface CapytorioRailgunShotEvent {
   readonly turretMachineId: number;
   readonly fromGx: number;
   readonly fromGz: number;
-  readonly targetKind: 'lava_dog' | 'marsh_hound' | 'meadow_dog' | 'asteroid';
+  readonly targetKind: 'lava_dog' | 'swamp_dog' | 'meadow_dog' | 'asteroid';
   readonly targetId: number;
   readonly damageDealt: number;
 }
 
-export interface CapytorioAquiloSerializedData {
+export interface CapytorioPenguinWorldSerializedData {
   solarSystemEdgeReached?: boolean;
-  shatteredPlanetDistanceKm?: number;
+  boopedPlanetDistanceKm?: number;
   totalPromethiumChunksHarvested?: number;
   totalRailgunShots?: number;
   totalFusionPowerMwh?: number;
 }
 
 export interface CapytorioPlanetSerializedExtensions {
-  vulcanus?: CapytorioVulcanusSerializedData;
-  fulgora?: CapytorioFulgoraSerializedData;
-  gleba?: CapytorioGlebaSerializedData;
-  aquilo?: CapytorioAquiloSerializedData;
+  lavaWorld?: CapytorioLavaWorldSerializedData;
+  zappyWorld?: CapytorioZappyWorldSerializedData;
+  swampWorld?: CapytorioSwampWorldSerializedData;
+  penguinWorld?: CapytorioPenguinWorldSerializedData;
   tileOverlays?: Array<[number, number, CapytorioTileOverlayKind]>;
+}
+
+/**
+ * Optional zero-allocation instanced planetary ambient wildlife layer (e.g., Penguin World
+ * tuxedo Penguin colonies waddling near ammonia ice shelves and hopping when the Capybara nears).
+ */
+export interface CapytorioSurfaceWildlifeController {
+  readonly planetId: CapytorioPlanetId;
+  readonly root: THREE.Group;
+  sync(
+    timeSec: number,
+    visible: boolean,
+    anchorGx: number,
+    anchorGz: number,
+    heroWorldX: number,
+    heroWorldZ: number,
+    isLiquidTile: (gx: number, gz: number) => boolean,
+    worldOriginX: number,
+    worldOriginZ: number,
+    tileSize: number
+  ): void;
+  getVisibleCount(): number;
+  dispose(): void;
 }
 
 export interface CapytorioPlanetModelRegistry {
@@ -152,16 +175,17 @@ export interface CapytorioPlanetModelRegistry {
   ): THREE.Group | null;
   hasDedicatedModel(variantItemId: string): boolean;
   skipsDefaultPlinth(variantItemId: string): boolean;
+  createSurfaceWildlifeController?(): CapytorioSurfaceWildlifeController | null;
 }
 
-export interface CapytorioVulcanusKernelHandle {
-  readonly planetId: 'vulcanus';
-  /** Deterministically resolves or spawns the Demolisher-style outer territory containing `(gx, gz)` (null inside the safe landing zone). */
-  getTerritoryAt(gx: number, gz: number): CapytorioVulcanusTerritoryRecord | null;
+export interface CapytorioLavaWorldKernelHandle {
+  readonly planetId: 'lava_world';
+  /** Deterministically resolves or spawns the outer Lava World territory containing `(gx, gz)` (null inside the safe landing zone). */
+  getTerritoryAt(gx: number, gz: number): CapytorioLavaWorldTerritoryRecord | null;
   isTerritoryClaimed(territoryId: string): boolean;
-  listDiscoveredTerritories(): CapytorioVulcanusTerritoryRecord[];
+  listDiscoveredTerritories(): CapytorioLavaWorldTerritoryRecord[];
   listActiveLavaDogs(): readonly CapytorioSausageDogState[];
-  /** Steps Vulcanus territories, 64-segment Lava Mega-Sausage-Dogs, and Artillery turret/wagon auto-targeting. */
+  /** Steps Lava World territories, 64-segment Lava Mega-Sausage-Dogs, and Artillery turret/wagon auto-targeting. */
   step(
     engine: CapytorioFactoryEngine,
     dt: number,
@@ -195,22 +219,22 @@ export interface CapytorioVulcanusKernelHandle {
     heroGx: number,
     heroGz: number
   ): CapytorioSausageDogState;
-  /** Checks whether a drill variant can mine a given resource on Vulcanus (e.g., `tungsten_ore` requires `big_mining_drill`). */
+  /** Checks whether a drill variant can mine a given resource on Lava World (e.g., `tungsten_ore` requires `big_mining_drill`). */
   canDrillMineResource(variantItemId: string | undefined, resourceId: CapytorioItemId): boolean;
   /** Returns resource depletion drain multiplier for a drill variant (0.5 for `big_mining_drill`, 1.0 otherwise). */
   getDrillResourceDrainMultiplier(variantItemId: string | undefined): number;
   /** Returns recent artillery impact events for VFX/telemetry and clears consumed shots. */
   drainRecentArtilleryShots(): CapytorioArtilleryShotEvent[];
-  serialize(): CapytorioVulcanusSerializedData;
-  hydrate(data: CapytorioVulcanusSerializedData | null | undefined): void;
+  serialize(): CapytorioLavaWorldSerializedData;
+  hydrate(data: CapytorioLavaWorldSerializedData | null | undefined): void;
   reset(): void;
 }
 
-export interface CapytorioFulgoraKernelHandle {
-  readonly planetId: 'fulgora';
-  /** True during the nocturnal lightning storm phase (`90s..180s` of the `180s` Fulgora cycle). */
+export interface CapytorioZappyWorldKernelHandle {
+  readonly planetId: 'zappy_world';
+  /** True during the nocturnal lightning storm phase (`90s..180s` of the `180s` Zappy World cycle). */
   isStormActive(): boolean;
-  /** Returns `[0, 180)` seconds inside Fulgora's day/storm cycle. */
+  /** Returns `[0, 180)` seconds inside Zappy World's day/storm cycle. */
   getStormTimeSec(): number;
   /** Sets the storm clock directly (useful for testing and HUD previews). */
   setStormTimeSec(sec: number): void;
@@ -222,7 +246,7 @@ export interface CapytorioFulgoraKernelHandle {
   getHeroStaticHopSec(): number;
   /** Evaluates whether `(gx, gz)` is covered by any placed Lightning rod (15t) or Lightning collector (25t). */
   isTileLightningProtected(engine: CapytorioFactoryEngine, gx: number, gz: number): boolean;
-  /** Triggers a single Fulgora lightning bolt at `(gx, gz)` — harvesting into Accumulators if covered or applying non-destructive stun/hop if uncovered. */
+  /** Triggers a single Zappy World lightning bolt at `(gx, gz)` — harvesting into Accumulators if covered or applying non-destructive stun/hop if uncovered. */
   triggerLightningStrikeAt(
     engine: CapytorioFactoryEngine,
     gx: number,
@@ -230,7 +254,7 @@ export interface CapytorioFulgoraKernelHandle {
     heroLx?: number,
     heroLz?: number
   ): CapytorioLightningStrikeEvent;
-  /** Steps Fulgora's nocturnal lightning cycle, overload stun recovery, and 4x4 Tesla turret chain-lightning slow. */
+  /** Steps Zappy World's nocturnal lightning cycle, overload stun recovery, and 4x4 Tesla turret chain-lightning slow. */
   step(
     engine: CapytorioFactoryEngine,
     dt: number,
@@ -248,14 +272,14 @@ export interface CapytorioFulgoraKernelHandle {
     totalUnprotectedStuns: number;
     totalTeslaZaps: number;
   };
-  serialize(): CapytorioFulgoraSerializedData;
-  hydrate(data: CapytorioFulgoraSerializedData | null | undefined): void;
+  serialize(): CapytorioZappyWorldSerializedData;
+  hydrate(data: CapytorioZappyWorldSerializedData | null | undefined): void;
   reset(): void;
 }
 
-export interface CapytorioGlebaKernelHandle {
-  readonly planetId: 'gleba';
-  /** Steps Agricultural towers, real-time Spoilage across belts/machines/chests/pockets, Captive kennels, Rocket turrets, and Marsh Hounds. */
+export interface CapytorioSwampWorldKernelHandle {
+  readonly planetId: 'swamp_world';
+  /** Steps Agricultural towers, real-time Spoilage across belts/machines/chests/pockets, Captive kennels, Rocket turrets, and Swamp Dogs. */
   step(
     engine: CapytorioFactoryEngine,
     dt: number,
@@ -269,58 +293,58 @@ export interface CapytorioGlebaKernelHandle {
   getContainerFreshness01(bucketKey: string): number;
   /** Sets a container freshness bucket directly (useful for seeding deterministic freshness states). */
   setContainerFreshness01(bucketKey: string, freshness01: number): void;
-  /** Converts a wild Nauvis Sausage Dog Kennel into a domesticated `5x5` Captive Kennel using a `capture_robot_rocket`. */
+  /** Converts a wild Capys World Sausage Dog Kennel into a domesticated `5x5` Captive Kennel using a `capture_robot_rocket`. */
   captureWildKennel(
     engine: CapytorioFactoryEngine,
     kennelId: number,
     options?: { freeBuild?: boolean }
   ): { ok: boolean; machine?: CapytorioMachine; reason?: string };
-  /** Places or inspects a soil/surface overlay tile (e.g., `artificial_yumako_soil`, `artificial_jellynut_soil`). */
+  /** Places or inspects a soil/surface overlay tile (e.g., `artificial_yuzu_soil`, `artificial_lotus_soil`). */
   setTileOverlay(gx: number, gz: number, kind: CapytorioTileOverlayKind): void;
   getTileOverlay(gx: number, gz: number): CapytorioTileOverlayKind | null;
   exportTileOverlays(): Array<[number, number, CapytorioTileOverlayKind]>;
   importTileOverlays(
     entries: ReadonlyArray<[number, number, CapytorioTileOverlayKind]> | null | undefined
   ): void;
-  /** Lists active non-lethal Gleba Marsh Hounds. */
-  listActiveMarshHounds(): readonly CapytorioSausageDogState[];
-  /** Spawns a test non-lethal Gleba Marsh Hound near `(heroGx, heroGz)`. */
-  spawnTestMarshHound(
+  /** Lists active non-lethal Swamp Dogs. */
+  listActiveSwampDogs(): readonly CapytorioSausageDogState[];
+  /** Spawns a test non-lethal Swamp Dog near `(heroGx, heroGz)`. */
+  spawnTestSwampDog(
     engine: CapytorioFactoryEngine,
     heroGx: number,
     heroGz: number
   ): CapytorioSausageDogState;
-  /** Applies non-lethal turret/boop damage to a Gleba Marsh Hound (`electric` applies 0.5x slow). */
-  damageMarshHound(
+  /** Applies non-lethal turret/boop damage to a Swamp Dog (`electric` applies 0.5x slow). */
+  damageSwampDog(
     engine: CapytorioFactoryEngine,
     dogId: number,
     rawDamage: number,
     damageType: 'physical' | 'laser' | 'fire' | 'electric' | 'explosion'
   ): { poppedCount: number; retreated: boolean };
-  applyStatusToMarshHound?(
+  applyStatusToSwampDog?(
     dogId: number,
     slowdownSec: number,
     stunSec: number,
     repelSec: number
   ): boolean;
-  drainRecentSpoilageEvents(): CapytorioGlebaSpoilageEvent[];
-  drainRecentRocketShots(): CapytorioGlebaRocketShotEvent[];
+  drainRecentSpoilageEvents(): CapytorioSwampWorldSpoilageEvent[];
+  drainRecentRocketShots(): CapytorioSwampWorldRocketShotEvent[];
   getTelemetry(): {
-    activeMarshHounds: number;
+    activeSwampDogs: number;
     totalFruitHarvested: number;
     totalItemsSpoiled: number;
     totalEggsHatched: number;
-    totalBiterEggsProduced: number;
+    totalSausagePupsProduced: number;
     totalRocketsFired: number;
   };
-  serialize(): CapytorioGlebaSerializedData;
-  hydrate(data: CapytorioGlebaSerializedData | null | undefined): void;
+  serialize(): CapytorioSwampWorldSerializedData;
+  hydrate(data: CapytorioSwampWorldSerializedData | null | undefined): void;
   reset(): void;
 }
 
-export interface CapytorioAquiloKernelHandle {
-  readonly planetId: 'aquilo';
-  /** Steps Aquilo < 30 C entity freezing/thawing, direct-coupled Fusion reactor/generator power, and 3x5 Railgun turrets. */
+export interface CapytorioPenguinWorldKernelHandle {
+  readonly planetId: 'penguin_world';
+  /** Steps Penguin World < 30 C entity freezing/thawing, direct-coupled Fusion reactor/generator power, and 3x5 Railgun turrets. */
   step(
     engine: CapytorioFactoryEngine,
     dt: number,
@@ -328,7 +352,7 @@ export interface CapytorioAquiloKernelHandle {
     heroLz: number,
     callbacks?: CapytorioStepCallbacks
   ): void;
-  /** Places `ice_platform`, `concrete`, `refined_concrete`, or `foundation` over oceans/land with Aquilo 2-step layering. */
+  /** Places `ice_platform`, `concrete`, `refined_concrete`, or `foundation` over oceans/land with Penguin World 2-step layering. */
   placeOverlayTile(
     engine: CapytorioFactoryEngine,
     kind:
@@ -358,7 +382,7 @@ export interface CapytorioAquiloKernelHandle {
     height: number,
     isWaterFn: (tx: number, tz: number) => boolean
   ): { ok: boolean; reason?: string };
-  /** Evaluates whether a machine is currently frozen on Aquilo (`< 30 C` with `heating_energy > 0` and no orthogonal `>= 30 C` heat pipe). */
+  /** Evaluates whether a machine is currently frozen on Penguin World (`< 30 C` with `heating_energy > 0` and no orthogonal `>= 30 C` heat pipe). */
   isMachineFrozen(machineId: number): boolean;
   /** Marks Solar System Edge victory reached (triggered on platform arrival). */
   markSolarSystemEdgeReached(): void;
@@ -371,19 +395,19 @@ export interface CapytorioAquiloKernelHandle {
     fusionOutputMw: number;
     totalRailgunShots: number;
     solarSystemEdgeReached: boolean;
-    shatteredPlanetDistanceKm: number;
+    boopedPlanetDistanceKm: number;
     totalPromethiumChunksHarvested: number;
   };
-  serialize(): CapytorioAquiloSerializedData;
-  hydrate(data: CapytorioAquiloSerializedData | null | undefined): void;
+  serialize(): CapytorioPenguinWorldSerializedData;
+  hydrate(data: CapytorioPenguinWorldSerializedData | null | undefined): void;
   reset(): void;
 }
 
 export interface CapytorioPlanetKernelBundle {
-  vulcanus?: CapytorioVulcanusKernelHandle;
-  fulgora?: CapytorioFulgoraKernelHandle;
-  gleba?: CapytorioGlebaKernelHandle;
-  aquilo?: CapytorioAquiloKernelHandle;
+  lavaWorld?: CapytorioLavaWorldKernelHandle;
+  zappyWorld?: CapytorioZappyWorldKernelHandle;
+  swampWorld?: CapytorioSwampWorldKernelHandle;
+  penguinWorld?: CapytorioPenguinWorldKernelHandle;
   models?: CapytorioPlanetModelRegistry;
 }
 

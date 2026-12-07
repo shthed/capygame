@@ -52,9 +52,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.88.0';
+      : '1.89.0';
   } catch {
-    return '1.88.0';
+    return '1.89.0';
   }
 })();
 
@@ -130,27 +130,28 @@ export default defineConfig(({ command }) => {
       output: {
         manualChunks(id) {
           const norm = id.replace(/\\/g, '/');
-          if (norm.includes('/src/capygame/capytorio/mapgen/factorioMapgen/spaceAgeNoiseData')) {
+          if (norm.includes('/src/capygame/capytorio/mapgen/noiseWasm/spaceAgeNoiseData')) {
             return 'worker-capytorio-mapgen-data';
           }
           if (
-            norm.includes('/src/capygame/capytorio/mapgen/factorioMapgen/') ||
+            norm.includes('/src/capygame/capytorio/mapgen/noiseWasm/') ||
             norm.includes('/src/capygame/capytorio/mapgen/CapytorioTerrainGen') ||
             norm.includes('/src/capygame/capytorio/mapgen/CapytorioMacroTerrainKernel') ||
             norm.includes('/src/capygame/capytorio/mapgen/CapytorioOrbitalLodMath') ||
             norm.includes('/src/capygame/capytorio/render/CapytorioAdaptiveLod') ||
-            norm.includes('/src/capygame/capytorio/core/FactorioMapExchangeCodec')
+            norm.includes('/src/capygame/capytorio/core/CapytorioMapExchangeCodec')
           ) {
             return 'worker-capytorio-mapgen';
           }
           if (
-            norm.includes('/src/capygame/capytorio/core/FactorioBlueprintCodec') ||
+            norm.includes('/src/capygame/capytorio/core/CapytorioBlueprintCodec') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioBlueprintService') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioBlueprintContracts')
           ) {
             return 'worker-capytorio-blueprints';
           }
           if (
+            norm.includes('/src/capygame/capytorio/core/CapytorioExternalIdCodec') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioData') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioLuaParser') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioTriggerTechs') ||
@@ -178,17 +179,17 @@ export default defineConfig(({ command }) => {
           if (norm.includes('/src/capygame/capytorio/rail/')) {
             return 'worker-capytorio-rails';
           }
-          if (norm.includes('/src/capygame/capytorio/planets/vulcanus/')) {
-            return 'worker-capytorio-planet-vulcanus';
+          if (norm.includes('/src/capygame/capytorio/planets/lava/')) {
+            return 'worker-capytorio-planet-lava';
           }
-          if (norm.includes('/src/capygame/capytorio/planets/fulgora/')) {
-            return 'worker-capytorio-planet-fulgora';
+          if (norm.includes('/src/capygame/capytorio/planets/zappy/')) {
+            return 'worker-capytorio-planet-zappy';
           }
-          if (norm.includes('/src/capygame/capytorio/planets/gleba/')) {
-            return 'worker-capytorio-planet-gleba';
+          if (norm.includes('/src/capygame/capytorio/planets/swamp/')) {
+            return 'worker-capytorio-planet-swamp';
           }
-          if (norm.includes('/src/capygame/capytorio/planets/aquilo/')) {
-            return 'worker-capytorio-planet-aquilo';
+          if (norm.includes('/src/capygame/capytorio/planets/penguin/')) {
+            return 'worker-capytorio-planet-penguin';
           }
           if (norm.includes('/src/capygame/capytorio/sim/CapytorioFactoryEngine')) {
             return 'worker-capytorio-sim';
@@ -279,7 +280,7 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/engine/ProjectDocsCatalog.ts') ||
             norm.includes('/src/capygame/engine/ProjectDocsLoader.ts') ||
             norm.includes('/src/capygame/engine/PrPreviewService.ts') ||
-            norm.includes('/src/capygame/capytorio/core/FactorioDataSourceIndex.ts') ||
+            norm.includes('/src/capygame/capytorio/core/CapytorioDataSourceIndex.ts') ||
             norm.includes('/src/capygame/capytorio/ui/CapytorioPediaView.tsx') ||
             norm.includes('/src/capygame/components/CapypediaDocView.tsx') ||
             norm.includes('/src/capygame/components/CapypediaPrPreviewView.tsx')
@@ -299,6 +300,7 @@ export default defineConfig(({ command }) => {
             !norm.includes('/src/capygame/capytorio/ui/CapytorioVictoryBanner.tsx')
           ) {
             if (
+              norm.includes('/src/capygame/capytorio/core/CapytorioExternalIdCodec.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioData.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioLuaParser.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioPediaResolver.ts') ||
@@ -345,13 +347,13 @@ export default defineConfig(({ command }) => {
             ) {
               return 'feature-capytorio-3d';
             }
-            if (norm.includes('/src/capygame/capytorio/mapgen/factorioMapgen/spaceAgeNoiseData')) {
+            if (norm.includes('/src/capygame/capytorio/mapgen/noiseWasm/spaceAgeNoiseData')) {
               return 'feature-capytorio-mapgen-data';
             }
             if (
               norm.includes('/src/capygame/capytorio/mapgen/') ||
               norm.includes('/src/capygame/capytorio/render/CapytorioAdaptiveLod.ts') ||
-              norm.includes('/src/capygame/capytorio/core/FactorioMapExchangeCodec.ts')
+              norm.includes('/src/capygame/capytorio/core/CapytorioMapExchangeCodec.ts')
             ) {
               return 'feature-capytorio-mapgen';
             }
@@ -407,20 +409,20 @@ export default defineConfig(({ command }) => {
             if (norm.includes('/src/capygame/capytorio/space/')) {
               return 'feature-capytorio-space';
             }
-            if (norm.includes('/src/capygame/capytorio/planets/vulcanus/')) {
-              return 'feature-capytorio-planet-vulcanus';
+            if (norm.includes('/src/capygame/capytorio/planets/lava/')) {
+              return 'feature-capytorio-planet-lava';
             }
-            if (norm.includes('/src/capygame/capytorio/planets/fulgora/')) {
-              return 'feature-capytorio-planet-fulgora';
+            if (norm.includes('/src/capygame/capytorio/planets/zappy/')) {
+              return 'feature-capytorio-planet-zappy';
             }
-            if (norm.includes('/src/capygame/capytorio/planets/gleba/')) {
-              return 'feature-capytorio-planet-gleba';
+            if (norm.includes('/src/capygame/capytorio/planets/swamp/')) {
+              return 'feature-capytorio-planet-swamp';
             }
-            if (norm.includes('/src/capygame/capytorio/planets/aquilo/')) {
-              return 'feature-capytorio-planet-aquilo';
+            if (norm.includes('/src/capygame/capytorio/planets/penguin/')) {
+              return 'feature-capytorio-planet-penguin';
             }
             if (
-              norm.includes('/src/capygame/capytorio/core/FactorioBlueprintCodec.ts') ||
+              norm.includes('/src/capygame/capytorio/core/CapytorioBlueprintCodec.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioBlueprintService.ts') ||
               norm.includes('/src/capygame/capytorio/ui/CapytorioBlueprintParamModal.tsx')
             ) {

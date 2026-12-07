@@ -14,7 +14,7 @@ import {
   type CapytorioItemId,
   type CapytorioRecipeId,
 } from '../core/CapytorioData';
-import { resolveWubeFactorioDataUrl } from '../core/FactorioDataSourceIndex';
+import { resolveWubeFactorioDataUrl } from '../core/CapytorioDataSourceIndex';
 import {
   CAPYTORIO_TILE_OVERLAY_KINDS,
   CAPYTORIO_TILE_OVERLAY_SPECS,
@@ -27,9 +27,9 @@ import {
   decodeFactorioMapExchangeString,
   encodeFactorioMapExchangeString,
   sanitizeCapytorioMapGenConfig,
-} from '../core/FactorioMapExchangeCodec';
+} from '../core/CapytorioMapExchangeCodec';
 import {
-  CAPYTORIO_NAUVIS_CLIFF_SANCTUARY_RADIUS,
+  CAPYTORIO_CAPYS_WORLD_CLIFF_SANCTUARY_RADIUS,
   CAPYTORIO_PLANET_CLIFF_SANCTUARY_RADIUS,
   isCapytorioWaterTerrain,
   resetActiveCapytorioMapGenToDefault,
@@ -42,8 +42,8 @@ import {
 import { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
 import {
   AG_TOWER_HARVEST_CYCLE_SEC,
-  CapytorioGlebaKernel,
-} from '../planets/gleba/CapytorioGlebaKernel';
+  CapytorioSwampWorldKernel,
+} from '../planets/swamp/CapytorioSwampWorldKernel';
 import { CapytorioVehicleSystem } from '../rail/CapytorioVehicleSystem';
 import { CapytorioRailNetwork } from '../rail/CapytorioRailNetwork';
 import type { CapytorioVehicleStepContext } from '../rail/CapytorioRailContracts';
@@ -52,10 +52,10 @@ await ensureCapytorioCatalogLoaded();
 
 const PR2_NEW_ITEMS: ReadonlyArray<CapytorioItemId> = [
   'refined_hazard_concrete',
-  'artificial_yumako_soil',
-  'artificial_jellynut_soil',
-  'overgrowth_yumako_soil',
-  'overgrowth_jellynut_soil',
+  'artificial_yuzu_soil',
+  'artificial_lotus_soil',
+  'overgrowth_yuzu_soil',
+  'overgrowth_lotus_soil',
   'blueprint',
   'blueprint_book',
   'deconstruction_planner',
@@ -74,7 +74,7 @@ const PR2_NEW_RECIPES: ReadonlyArray<{
   { id: 'hazard_concrete', machineVariant: 'assembling_machine_2' },
   { id: 'refined_hazard_concrete', machineVariant: 'assembling_machine_2' },
   { id: 'cliff_explosives', machineVariant: 'assembling_machine_2' },
-  // Vulcanus Foundry & Chemistry (14)
+  // Lava World Foundry & Chemistry (14)
   { id: 'simple_coal_liquefaction', machineVariant: 'oil_refinery' },
   { id: 'acid_neutralisation', machineVariant: 'chemical_plant' },
   { id: 'steam_condensation', machineVariant: 'chemical_plant' },
@@ -89,25 +89,25 @@ const PR2_NEW_RECIPES: ReadonlyArray<{
   { id: 'molten_copper_from_lava', machineVariant: 'foundry' },
   { id: 'carbon', machineVariant: 'chemical_plant' },
   { id: 'coal_synthesis', machineVariant: 'chemical_plant' },
-  // Gleba Biochamber / Soils / Husbandry (17)
+  // Swamp World Biochamber / Soils / Husbandry (17)
   { id: 'nutrients_from_spoilage', machineVariant: 'assembling_machine_2' },
-  { id: 'nutrients_from_yumako_mash', machineVariant: 'biochamber' },
-  { id: 'nutrients_from_bioflux', machineVariant: 'biochamber' },
-  { id: 'nutrients_from_biter_egg', machineVariant: 'biochamber' },
+  { id: 'nutrients_from_yuzu_mash', machineVariant: 'biochamber' },
+  { id: 'nutrients_from_bio_nectar', machineVariant: 'biochamber' },
+  { id: 'nutrients_from_sausage_pup', machineVariant: 'biochamber' },
   { id: 'nutrients_from_fish', machineVariant: 'biochamber' },
   { id: 'iron_bacteria', machineVariant: 'biochamber' },
   { id: 'iron_bacteria_cultivation', machineVariant: 'biochamber' },
   { id: 'copper_bacteria', machineVariant: 'biochamber' },
   { id: 'copper_bacteria_cultivation', machineVariant: 'biochamber' },
   { id: 'burnt_spoilage', machineVariant: 'electric_furnace' },
-  { id: 'artificial_yumako_soil', machineVariant: 'assembling_machine_2' },
-  { id: 'artificial_jellynut_soil', machineVariant: 'assembling_machine_2' },
-  { id: 'overgrowth_yumako_soil', machineVariant: 'assembling_machine_2' },
-  { id: 'overgrowth_jellynut_soil', machineVariant: 'assembling_machine_2' },
+  { id: 'artificial_yuzu_soil', machineVariant: 'assembling_machine_2' },
+  { id: 'artificial_lotus_soil', machineVariant: 'assembling_machine_2' },
+  { id: 'overgrowth_yuzu_soil', machineVariant: 'assembling_machine_2' },
+  { id: 'overgrowth_lotus_soil', machineVariant: 'assembling_machine_2' },
   { id: 'fish_breeding', machineVariant: 'biochamber' },
   { id: 'tree_seed', machineVariant: 'assembling_machine_2' },
-  { id: 'biter_egg', machineVariant: 'captive_sausage_dog_kennel' },
-  // Orbital / Aquilo (10)
+  { id: 'sausage_pup', machineVariant: 'captive_sausage_dog_kennel' },
+  // Orbital / Penguin World (10)
   { id: 'oxide_asteroid_crushing', machineVariant: 'crusher' },
   { id: 'metallic_asteroid_reprocessing', machineVariant: 'crusher' },
   { id: 'carbonic_asteroid_reprocessing', machineVariant: 'crusher' },
@@ -209,7 +209,7 @@ test('PR 2 Catalog: all 13 new items & 44 industrial recipes are live, unlockabl
 test('Unified Surface Tile Overlay Layer: 12 tile types, placement validation, landfill buildability, walk/vehicle speed & v7/blueprint persistence', async () => {
   try {
     resetActiveCapytorioMapGenToDefault();
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
 
     assert.equal(CAPYTORIO_TILE_OVERLAY_KINDS.length, 12);
     assert.equal(normalizeCapytorioTileOverlayKind('stone-path'), 'stone_brick');
@@ -220,22 +220,22 @@ test('Unified Surface Tile Overlay Layer: 12 tile types, placement validation, l
     );
 
     // Placement rules across planets
-    assert.equal(validateSurfaceTileOverlayPlacement('nauvis', 'landfill', true, null).ok, true);
-    assert.equal(validateSurfaceTileOverlayPlacement('nauvis', 'landfill', false, null).ok, false);
-    assert.equal(validateSurfaceTileOverlayPlacement('vulcanus', 'foundation', true, null).ok, true);
-    assert.equal(validateSurfaceTileOverlayPlacement('fulgora', 'foundation', true, null).ok, true);
+    assert.equal(validateSurfaceTileOverlayPlacement('capys_world', 'landfill', true, null).ok, true);
+    assert.equal(validateSurfaceTileOverlayPlacement('capys_world', 'landfill', false, null).ok, false);
+    assert.equal(validateSurfaceTileOverlayPlacement('lava_world', 'foundation', true, null).ok, true);
+    assert.equal(validateSurfaceTileOverlayPlacement('zappy_world', 'foundation', true, null).ok, true);
     assert.equal(
-      validateSurfaceTileOverlayPlacement('nauvis', 'overgrowth_yumako_soil', false, null).ok,
+      validateSurfaceTileOverlayPlacement('capys_world', 'overgrowth_yuzu_soil', false, null).ok,
       false
     );
     assert.equal(
-      validateSurfaceTileOverlayPlacement('gleba', 'overgrowth_yumako_soil', false, null).ok,
+      validateSurfaceTileOverlayPlacement('swamp_world', 'overgrowth_yuzu_soil', false, null).ok,
       true
     );
-    assert.equal(doesSurfaceTileOverlayMakeWaterBuildable('nauvis', 'landfill'), true);
-    assert.equal(validateSurfaceTileOverlayPlacement('nauvis', 'concrete', true, null).ok, false);
+    assert.equal(doesSurfaceTileOverlayMakeWaterBuildable('capys_world', 'landfill'), true);
+    assert.equal(validateSurfaceTileOverlayPlacement('capys_world', 'concrete', true, null).ok, false);
     assert.equal(
-      validateSurfaceTileOverlayPlacement('nauvis', 'concrete', true, 'landfill').ok,
+      validateSurfaceTileOverlayPlacement('capys_world', 'concrete', true, 'landfill').ok,
       true
     );
 
@@ -320,9 +320,9 @@ test('Unified Surface Tile Overlay Layer: 12 tile types, placement validation, l
       `Expected Car on refined concrete (${pavedSpeed.toFixed(2)}) to beat bare ground (${bareSpeed.toFixed(2)})`
     );
 
-    // Landfill makes a Nauvis water tile buildable, non-swimming, and rail/vehicle-placeable
+    // Landfill makes a Capys World water tile buildable, non-swimming, and rail/vehicle-placeable
     const waterTile = findFirstWaterTile(160);
-    assert.ok(waterTile, 'Expected at least one Nauvis water tile within 160 tiles');
+    assert.ok(waterTile, 'Expected at least one Capys World water tile within 160 tiles');
     assert.equal(engine.isTileOpenWater(waterTile.gx, waterTile.gz), true);
     assert.equal(engine.isTileWaterBlockedForPlacement(waterTile.gx, waterTile.gz, 'rail'), true);
     assert.equal(engine.canFootprintFit(waterTile.gx, waterTile.gz, 1, 1), false);
@@ -365,7 +365,7 @@ test('Unified Surface Tile Overlay Layer: 12 tile types, placement validation, l
 
     // Envelope v1 save/load persistence round-trip
     const saved = engine.serialize();
-    assert.ok(saved.surfaces.nauvis.tileOverlays && saved.surfaces.nauvis.tileOverlays.length >= 6);
+    assert.ok(saved.surfaces.capys_world.tileOverlays && saved.surfaces.capys_world.tileOverlays.length >= 6);
     const restored = new CapytorioFactoryEngine();
     restored.hydrate(saved);
     assert.equal(restored.getTileOverlayAt(5, 2), 'refined_concrete');
@@ -374,11 +374,11 @@ test('Unified Surface Tile Overlay Layer: 12 tile types, placement validation, l
 
     // Legacy planetExtensions.tileOverlays fallback on surface snapshot
     const legacyState = engine.serialize();
-    legacyState.surfaces.nauvis.planetExtensions = {
-      ...(legacyState.surfaces.nauvis.planetExtensions ?? {}),
+    legacyState.surfaces.capys_world.planetExtensions = {
+      ...(legacyState.surfaces.capys_world.planetExtensions ?? {}),
       tileOverlays: [[9, 9, 'hazard_concrete']],
     };
-    delete legacyState.surfaces.nauvis.tileOverlays;
+    delete legacyState.surfaces.capys_world.tileOverlays;
     const migrated = new CapytorioFactoryEngine();
     migrated.hydrate(legacyState);
     assert.equal(migrated.getTileOverlayAt(9, 9), 'hazard_concrete');
@@ -393,40 +393,40 @@ test('Unified Surface Tile Overlay Layer: 12 tile types, placement validation, l
     assert.equal(imported.ok, true);
     assert.ok((imported.blueprints[0]?.tiles?.length ?? 0) >= 6);
 
-    // Gleba overgrowth soil works with Agricultural Tower orchard harvesting
-    setActiveCapytorioPlanet('gleba');
+    // Swamp World overgrowth soil works with Agricultural Tower orchard harvesting
+    setActiveCapytorioPlanet('swamp_world');
     const glebaEngine = new CapytorioFactoryEngine();
-    glebaEngine.surfaceId = 'gleba';
+    glebaEngine.surfaceId = 'swamp_world';
     glebaEngine.freeBuildMode = true;
-    const glebaKernel = new CapytorioGlebaKernel();
-    glebaEngine.glebaKernel = glebaKernel;
+    const swampWorldKernel = new CapytorioSwampWorldKernel();
+    glebaEngine.swampWorldKernel = swampWorldKernel;
     assert.equal(
-      glebaEngine.placeTileOverlay('overgrowth_yumako_soil', 4, 4, { freeBuild: true }).ok,
+      glebaEngine.placeTileOverlay('overgrowth_yuzu_soil', 4, 4, { freeBuild: true }).ok,
       true
     );
-    assert.equal(glebaEngine.getTileOverlayAt(4, 4), 'overgrowth_yumako_soil');
+    assert.equal(glebaEngine.getTileOverlayAt(4, 4), 'overgrowth_yuzu_soil');
     const towerPlace = glebaEngine.placeMachine('agricultural_tower', 3, 3, 0);
     assert.equal(towerPlace.ok, true);
     const steps = Math.ceil((AG_TOWER_HARVEST_CYCLE_SEC + 2) / 0.5);
     for (let i = 0; i < steps; i++) {
-      glebaKernel.step(glebaEngine, 0.5, 0, 0);
+      swampWorldKernel.step(glebaEngine, 0.5, 0, 0);
     }
-    const harvested = towerPlace.machine?.outputBuffer.yumako ?? 0;
+    const harvested = towerPlace.machine?.outputBuffer.yuzu_melon ?? 0;
     assert.ok(
       harvested > 0,
-      `Expected Agricultural tower to harvest yumako on overgrowth soil, got ${harvested}`
+      `Expected Agricultural tower to harvest yuzu_melon on overgrowth soil, got ${harvested}`
     );
   } finally {
     resetActiveCapytorioMapGenToDefault();
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
 test('Procedural Cliffs: sanctuary clearance, zero ore/water overlap, mapgen codec, blocking, cliff explosives, bots & v7 persistence', async () => {
   try {
-    // 1. Sanctuary clearance + zero ore/water overlap across 3 Nauvis seeds
+    // 1. Sanctuary clearance + zero ore/water overlap across 3 Capys World seeds
     for (const seed of [12345, 424242, 99999]) {
-      setActiveCapytorioPlanet('nauvis');
+      setActiveCapytorioPlanet('capys_world');
       setActiveCapytorioMapGen({
         ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG,
         seed,
@@ -434,23 +434,23 @@ test('Procedural Cliffs: sanctuary clearance, zero ore/water overlap, mapgen cod
         cliffRichness: 1,
       });
 
-      const rMin = CAPYTORIO_NAUVIS_CLIFF_SANCTUARY_RADIUS - 1;
+      const rMin = CAPYTORIO_CAPYS_WORLD_CLIFF_SANCTUARY_RADIUS - 1;
       for (let gz = -rMin; gz <= rMin; gz += 2) {
         for (let gx = -rMin; gx <= rMin; gx += 2) {
           if (
             gx * gx + gz * gz <
-            CAPYTORIO_NAUVIS_CLIFF_SANCTUARY_RADIUS * CAPYTORIO_NAUVIS_CLIFF_SANCTUARY_RADIUS
+            CAPYTORIO_CAPYS_WORLD_CLIFF_SANCTUARY_RADIUS * CAPYTORIO_CAPYS_WORLD_CLIFF_SANCTUARY_RADIUS
           ) {
             assert.equal(
               sampleCapytorioCliffAt(gx, gz),
               0,
-              `Cliff violated Nauvis sanctuary at (${gx}, ${gz}) for seed ${seed}`
+              `Cliff violated Capys World sanctuary at (${gx}, ${gz}) for seed ${seed}`
             );
           }
         }
       }
 
-      // Check outer band (authentic Factorio Nauvis starting area clears cliffs out to ~200-350 tiles)
+      // Check outer band (authentic Factorio Capys World starting area clears cliffs out to ~200-350 tiles)
       // has authentic cliffs and none overlap water or resource tiles
       let cliffCount = 0;
       for (let gz = -420; gz <= 420; gz += 6) {
@@ -470,11 +470,11 @@ test('Procedural Cliffs: sanctuary clearance, zero ore/water overlap, mapgen cod
           }
         }
       }
-      assert.ok(cliffCount > 0, `Expected procedural cliffs outside sanctuary on Nauvis seed ${seed}`);
+      assert.ok(cliffCount > 0, `Expected procedural cliffs outside sanctuary on Capys World seed ${seed}`);
     }
 
-    // 2. Multi-planet cliff presence (Vulcanus/Gleba/Fulgora have cliffs; Aquilo has zero)
-    for (const planet of ['vulcanus', 'gleba', 'fulgora'] as const) {
+    // 2. Multi-planet cliff presence (Lava World/Swamp World/Zappy World have cliffs; Penguin World has zero)
+    for (const planet of ['lava_world', 'swamp_world', 'zappy_world'] as const) {
       setActiveCapytorioPlanet(planet);
       setActiveCapytorioMapGen({ ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG, seed: 12345 });
       for (let gz = -20; gz <= 20; gz += 4) {
@@ -491,12 +491,12 @@ test('Procedural Cliffs: sanctuary clearance, zero ore/water overlap, mapgen cod
       assert.ok(found, `Expected procedural cliff on ${planet}`);
     }
 
-    setActiveCapytorioPlanet('aquilo');
+    setActiveCapytorioPlanet('penguin_world');
     setActiveCapytorioMapGen({ ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG, seed: 12345 });
-    assert.equal(findFirstCliffTile(2, 120), null, 'Expected zero cliffs on Aquilo');
+    assert.equal(findFirstCliffTile(2, 120), null, 'Expected zero cliffs on Penguin World');
 
     // 3. cliffRichness: 0 disables cliffs; Map Exchange String codec round-trips cliff settings
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
     const noCliffCfg = sanitizeCapytorioMapGenConfig({
       ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG,
       seed: 12345,
@@ -527,7 +527,7 @@ test('Procedural Cliffs: sanctuary clearance, zero ore/water overlap, mapgen cod
       cliffRichness: 1,
     });
     const cliff = findFirstCliffTile(180, 420);
-    assert.ok(cliff, 'Expected cliff tile on Nauvis seed 12345');
+    assert.ok(cliff, 'Expected cliff tile on Capys World seed 12345');
 
     assert.equal(engine.hasCliffAt(cliff.gx, cliff.gz), true);
     assert.equal(
@@ -554,7 +554,7 @@ test('Procedural Cliffs: sanctuary clearance, zero ore/water overlap, mapgen cod
     assert.equal(engine.placeMachine('train_stop', cliff.gx, cliff.gz, 0).ok, false);
     assert.equal(engine.placeMachine('rail', cliff.gx, cliff.gz, 0).ok, false);
     assert.equal(engine.placeMachine('rail_support', cliff.gx, cliff.gz, 0).ok, true);
-    assert.equal(engine.placeMachine('spidertron', cliff.gx, cliff.gz, 0).ok, true);
+    assert.equal(engine.placeMachine('capytron', cliff.gx, cliff.gz, 0).ok, true);
     engine.freeBuildMode = false;
 
     // Cannot throw cliff explosives without ammo in pocket
@@ -571,31 +571,31 @@ test('Procedural Cliffs: sanctuary clearance, zero ore/water overlap, mapgen cod
 
     // Persist clearedCliffs in Envelope v1 save
     const saved = engine.serialize();
-    assert.ok(saved.surfaces.nauvis.clearedCliffs && saved.surfaces.nauvis.clearedCliffs.length > 0);
+    assert.ok(saved.surfaces.capys_world.clearedCliffs && saved.surfaces.capys_world.clearedCliffs.length > 0);
     const restored = new CapytorioFactoryEngine();
     restored.hydrate(saved);
     assert.equal(restored.hasCliffAt(cliff.gx, cliff.gz), false);
 
-    // Construction bot cliff deconstruction via deconstructInBox + nearby Roboport + engine.step()
+    // Construction bot cliff deconstruction via deconstructInBox + nearby Beeport + engine.step()
     const cliff2 = findFirstCliffTile(Math.max(Math.abs(cliff.gx), Math.abs(cliff.gz)) + 16, 460);
     assert.ok(cliff2 && (cliff2.gx !== cliff.gx || cliff2.gz !== cliff.gz));
-    // Place a Roboport stocked with a construction robot within 55 tiles of cliff2
+    // Place a Beeport stocked with a construction robot within 55 tiles of cliff2
     engine.freeBuildMode = true;
-    let placedRoboport = null;
-    for (let ox = 6; ox <= 24 && !placedRoboport; ox += 2) {
-      const rp = engine.placeMachine('roboport', cliff2.gx + ox, cliff2.gz, 0);
+    let placedBeeport = null;
+    for (let ox = 6; ox <= 24 && !placedBeeport; ox += 2) {
+      const rp = engine.placeMachine('beeport', cliff2.gx + ox, cliff2.gz, 0);
       if (rp.ok && rp.machine) {
-        placedRoboport = rp.machine;
+        placedBeeport = rp.machine;
         break;
       }
-      const rp2 = engine.placeMachine('roboport', cliff2.gx - ox, cliff2.gz, 0);
+      const rp2 = engine.placeMachine('beeport', cliff2.gx - ox, cliff2.gz, 0);
       if (rp2.ok && rp2.machine) {
-        placedRoboport = rp2.machine;
+        placedBeeport = rp2.machine;
         break;
       }
     }
-    assert.ok(placedRoboport, 'Expected to place a Roboport near cliff2');
-    placedRoboport.inputBuffer.construction_robot = 4;
+    assert.ok(placedBeeport, 'Expected to place a Beeport near cliff2');
+    placedBeeport.inputBuffer.worker_bee = 4;
     engine.freeBuildMode = false;
 
     engine.deconstructInBox(cliff2.gx - 1, cliff2.gz - 1, cliff2.gx + 1, cliff2.gz + 1, {
@@ -615,6 +615,6 @@ test('Procedural Cliffs: sanctuary clearance, zero ore/water overlap, mapgen cod
     assert.equal(engine.hasCliffAt(cliff2.gx, cliff2.gz), false);
   } finally {
     resetActiveCapytorioMapGenToDefault();
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });

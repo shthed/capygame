@@ -27,7 +27,7 @@ export type { SmartPipeDragSession } from './core/CapytorioSmartDragPlanner';
 export type {
   ApplyCapytorioMapGenOptions,
   CapytorioMapGenConfig,
-} from './core/FactorioMapExchangeCodec';
+} from './core/CapytorioMapExchangeCodec';
 export type {
   CapytorioRequiredTiersManifest,
   CapytorioSaveEnvelope,

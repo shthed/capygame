@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
+import { verifyLoreCleanliness } from './verify-lore-cleanliness.mjs';
 
 const ROOT = process.cwd();
 const errors = [];
@@ -195,10 +196,11 @@ if (fs.existsSync(distIndexPath)) {
       'feature-capytorio-dogs-',
       'feature-capytorio-rails-',
       'feature-capytorio-space-',
-      'feature-capytorio-planet-vulcanus-',
-      'feature-capytorio-planet-fulgora-',
-      'feature-capytorio-planet-gleba-',
-      'feature-capytorio-planet-aquilo-',
+      'feature-capytorio-planet-lava-',
+      'feature-capytorio-planet-zappy-',
+      'feature-capytorio-planet-swamp-',
+      'feature-capytorio-planet-penguin-',
+      'feature-capytorio-catalog-',
       'feature-capytorio-pedia-',
       'feature-capytorio-tutorial-core-',
       'feature-capytorio-tutorial-starter-',
@@ -207,6 +209,7 @@ if (fs.existsSync(distIndexPath)) {
       'CapytorioModuleLoader-',
       'PlayStyleManager-',
       'feature-universe-',
+      'worker-capytorio-catalog-',
       'worker-capytorio-sim-',
       'worker-capytorio-save-',
       'worker-capytorio-mapgen-',
@@ -302,6 +305,16 @@ if (fs.existsSync(distIndexPath)) {
   warnings.push('dist/index.html not found yet; run npm run build to validate production bundle output.');
 }
 
+// 8. Capytorio clean-room lore hygiene guard
+const loreViolations = verifyLoreCleanliness(ROOT);
+if (loreViolations.length > 0) {
+  errors.push(
+    `Lore cleanliness violation (${loreViolations.length} found; first 10 shown): ${loreViolations
+      .slice(0, 10)
+      .join(' | ')}`
+  );
+}
+
 if (warnings.length > 0) {
   console.log('[PlayStore Preflight] Warnings:');
   for (const w of warnings) {
@@ -317,4 +330,4 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log('[PlayStore Preflight] PASSED all Play Store packaging, cold-boot, and ESM chunk TDZ checks.');
+console.log('[PlayStore Preflight] PASSED all Play Store packaging, cold-boot, ESM chunk TDZ, and lore cleanliness checks.');

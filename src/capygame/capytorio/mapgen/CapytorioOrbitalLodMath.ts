@@ -357,7 +357,7 @@ export function evaluateCapytorioAltitudeLod(
   // Daylight sky dome deepens smoothly from troposphere (~7 km) into high orbit (~115 km)
   out.skyDomeAlpha = 1.0 - smoothstep(3.85, 5.06, logAlt);
 
-  // Keep seamlessUniverse orbital globe dormant until high altitude so Nauvis clipmaps own 10 m..32 km
+  // Keep seamlessUniverse orbital globe dormant until high altitude so Capys World clipmaps own 10 m..32 km
   out.planetGlobeActive = alt > CAPYTORIO_PLANET_GLOBE_ACTIVATE_M;
 
   // Smooth proxy scale taper before handing off solely to stamped clipmap pixels
@@ -412,7 +412,7 @@ export function getCapytorioMachineProxyColorHex(
   if (variantItemId === 'oil_refinery' || variantItemId === 'chemical_plant') return 0x6d28d9;
   if (variantItemId === 'pumpjack') return 0x7c3aed;
   if (variantItemId === 'beacon') return 0x0891b2;
-  if (variantItemId === 'roboport') return 0x0ea5e9;
+  if (variantItemId === 'beeport') return 0x0ea5e9;
   if (variantItemId === 'radar') return 0x475569;
   if (variantItemId === 'rocket_silo') return 0xe2e8f0;
   if (variantItemId === 'stone_wall' || variantItemId === 'gate') return 0x9ca3af;
@@ -474,7 +474,7 @@ export function getCapytorioMachineProxyHeight(
   if (variantItemId === 'rocket_silo') return 3.6;
   if (variantItemId === 'nuclear_reactor') return 3.2;
   if (variantItemId === 'oil_refinery') return 2.9;
-  if (variantItemId === 'roboport') return 2.4;
+  if (variantItemId === 'beeport') return 2.4;
   switch (type) {
     case 'belt':
       return 0.16;
@@ -513,12 +513,12 @@ export const CAPYTORIO_ORE_CLIPMAP_RGB: readonly (readonly [number, number, numb
   [226, 224, 214], // 6: calcite (chalk-ivory volcanic mineral)
   [124, 98, 138],  // 7: tungsten_ore (dense dark violet-steel)
   [234, 206, 46],  // 8: sulfuric_acid (bright sulfur yellow geyser)
-  [184, 138, 118], // 9: scrap (metallic fulgoran salvage)
+  [184, 138, 118], // 9: scrap (metallic Zappy World salvage)
   [196, 224, 240], // 10: lithium_brine (pale icy silver-blue)
   [44, 216, 156],  // 11: fluorine (vibrant emerald-teal vent)
 ];
 
-/** Shared daylight RGB palette (0..255 sRGB) for the 5 Nauvis tree species styles (1..5) */
+/** Shared daylight RGB palette (0..255 sRGB) for the 5 Capys World tree species styles (1..5) */
 export const CAPYTORIO_TREE_CLIPMAP_RGB: readonly (readonly [number, number, number])[] = [
   [38, 128, 46],   // 0: fallback green
   [38, 134, 48],   // 1: lush meadow green

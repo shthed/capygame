@@ -25,7 +25,7 @@ import {
   buildCargoWagonGeometries,
   buildFluidWagonGeometries,
   buildLocomotiveGeometries,
-  buildSpidertronGeometries,
+  buildCapytronGeometries,
   buildTankGeometries,
   buildTrainStopGeometries,
 } from './CapytorioRailVehicleModels';
@@ -1072,10 +1072,10 @@ test('Moving ground train triggers lateral boop-hop + whistle with cooldown; ele
 });
 
 // ============================================================================
-// 7. Drivable Vehicles: Car, Tank, Spidertron (Boarding, Kinematics, Grid, IK, Weapons)
+// 7. Drivable Vehicles: Car, Tank, Capytron (Boarding, Kinematics, Grid, IK, Weapons)
 // ============================================================================
 
-test('Drivable Vehicles: explicit boarding, Car Ackermann, Tank pivot+trees+6x8 grid, Spidertron obstacle-step+10x6 grid+waypoints+zero-alloc IK, dual firing', () => {
+test('Drivable Vehicles: explicit boarding, Car Ackermann, Tank pivot+trees+6x8 grid, Capytron obstacle-step+10x6 grid+waypoints+zero-alloc IK, dual firing', () => {
   const vs = new CapytorioVehicleSystem();
 
   // --- CAR: explicit boarding, Ackermann steering, soft building stop, SMG auto/manual fire ---
@@ -1170,8 +1170,8 @@ test('Drivable Vehicles: explicit boarding, Car Ackermann, Tank pivot+trees+6x8 
   assert.equal(manualFired, true);
   vs.disembark({ isTileWater: () => false, isTileSolidBuilding: () => false });
 
-  // --- SPIDERTRON: 10x6 grid, Exoskeleton + Roboport, obstacle-stepping, unmanned waypoints, zero-alloc 8-leg IK ---
-  const spider = vs.placeVehicle('spidertron', 100, 0, 0)!;
+  // --- CAPYTRON: 10x6 grid, Exoskeleton + Beeport, obstacle-stepping, unmanned waypoints, zero-alloc 8-leg IK ---
+  const spider = vs.placeVehicle('capytron', 100, 0, 0)!;
   assert.equal(spider.equipmentGridWidth, 10);
   assert.equal(spider.equipmentGridHeight, 6);
   assert.ok(spider.ikFootWorldCoords instanceof Float32Array);
@@ -1180,14 +1180,14 @@ test('Drivable Vehicles: explicit boarding, Car Ackermann, Tank pivot+trees+6x8 
 
   assert.ok(addVehicleEquipmentModule(spider, 'fission_reactor_equipment'));
   assert.ok(addVehicleEquipmentModule(spider, 'exoskeleton_equipment'));
-  assert.ok(addVehicleEquipmentModule(spider, 'personal_roboport_mk2_equipment'));
+  assert.ok(addVehicleEquipmentModule(spider, 'personal_beeport_mk2_equipment'));
   const stats = getVehicleEquipmentStats(spider);
-  assert.ok(stats.speedMultiplier > 1.25, 'Powered exoskeleton boosts Spidertron speed by +30%');
-  assert.equal(stats.roboportRadiusTiles, 20);
+  assert.ok(stats.speedMultiplier > 1.25, 'Powered exoskeleton boosts Capytron speed by +30%');
+  assert.equal(stats.beeportRadiusTiles, 20);
 
-  // Add Remote waypoint while UNMANNED, with solid buildings + water EVERYWHERE -> Spidertron steps right over them!
-  assert.equal(vs.addSpidertronWaypoint(spider.id, 130, 0), true);
-  let roboportPulses = 0;
+  // Add Remote waypoint while UNMANNED, with solid buildings + water EVERYWHERE -> Capytron steps right over them!
+  assert.equal(vs.addCapytronWaypoint(spider.id, 130, 0), true);
+  let beeportPulses = 0;
   const initialFoot0X = ikBufferRef[0];
 
   for (let i = 0; i < 40; i++) {
@@ -1196,25 +1196,25 @@ test('Drivable Vehicles: explicit boarding, Car Ackermann, Tank pivot+trees+6x8 
       defaultVehicleStepCtx({
         isTileWater: () => true,
         isTileSolidBuilding: () => true,
-        onVehicleRoboportPulse: () => {
-          roboportPulses++;
+        onVehicleBeeportPulse: () => {
+          beeportPulses++;
         },
       })
     );
   }
-  assert.ok(spider.lx > 125, 'Unmanned Spidertron follows Remote waypoints directly over water & solid buildings');
-  assert.ok(roboportPulses >= 4, 'Powered Personal Roboport emits construction/logistics pulses');
+  assert.ok(spider.lx > 125, 'Unmanned Capytron follows Remote waypoints directly over water & solid buildings');
+  assert.ok(beeportPulses >= 4, 'Powered Personal Beeport emits construction/logistics pulses');
   assert.strictEqual(
     spider.ikFootWorldCoords,
     ikBufferRef,
-    'Spidertron IK must reuse the exact same preallocated Float32Array(24) across steps (zero-alloc)'
+    'Capytron IK must reuse the exact same preallocated Float32Array(24) across steps (zero-alloc)'
   );
-  assert.notEqual(ikBufferRef[0], initialFoot0X, 'Spidertron IK foot coordinates advance dynamically');
+  assert.notEqual(ikBufferRef[0], initialFoot0X, 'Capytron IK foot coordinates advance dynamically');
   for (let k = 0; k < 24; k++) {
     assert.ok(Number.isFinite(ikBufferRef[k]), `IK coordinate ${k} must be finite`);
   }
 
-  // R11: Tank Flamethrower (selectedWeaponIndex = 1) & Spidertron Rocket Launcher firing
+  // R11: Tank Flamethrower (selectedWeaponIndex = 1) & Capytron Rocket Launcher firing
   assert.equal(vs.embark(tank.id, tank.lx, tank.lz), true);
   tank.selectedWeaponIndex = 1;
   tank.fireCooldownSec = 0;
@@ -1244,7 +1244,7 @@ test('Drivable Vehicles: explicit boarding, Car Ackermann, Tank pivot+trees+6x8 
       onWeaponFire: (vid, kind, dogId, _tx, _tz, dmg, type, splash) => {
         rocketHit =
           vid === spider.id &&
-          kind === 'spidertron' &&
+          kind === 'capytron' &&
           dogId === 99 &&
           dmg === 120 &&
           type === 'explosion' &&
@@ -1252,7 +1252,7 @@ test('Drivable Vehicles: explicit boarding, Car Ackermann, Tank pivot+trees+6x8 
       },
     })
   );
-  assert.equal(rocketHit, true, 'Spidertron Rocket Launcher must fire explosion damage=120, splash=3.5');
+  assert.equal(rocketHit, true, 'Capytron Rocket Launcher must fire explosion damage=120, splash=3.5');
   assert.equal(spider.ammoInventory.rocket, 3);
 
   // R6: canBoard / embark rejects 2nd vehicle while already embarked
@@ -1374,7 +1374,7 @@ test('Drivable Vehicles: explicit boarding, Car Ackermann, Tank pivot+trees+6x8 
 
   // R8: disembark() surrounded by water/buildings returns null and keeps player embarked & speed intact
   const vsExit = new CapytorioVehicleSystem();
-  const trappedSpider = vsExit.placeVehicle('spidertron', 100, 0, 0)!;
+  const trappedSpider = vsExit.placeVehicle('capytron', 100, 0, 0)!;
   assert.equal(vsExit.embark(trappedSpider.id, 100, 0), true);
   trappedSpider.speedMps = 4.5;
   assert.equal(vsExit.disembark({ isTileWater: () => true, isTileSolidBuilding: () => false }), null);
@@ -1452,7 +1452,7 @@ test('Drivable Vehicles: explicit boarding, Car Ackermann, Tank pivot+trees+6x8 
 // 8. CapytorioRailRenderer Headless Sync, Orbital Culling & Strict Dispose Hygiene
 // ============================================================================
 
-test('CapytorioRailRenderer headless sync (rails, trains, Spidertron IK, ghosts, signal blocks) and strict dispose() hygiene', () => {
+test('CapytorioRailRenderer headless sync (rails, trains, Capytron IK, ghosts, signal blocks) and strict dispose() hygiene', () => {
   const net = new CapytorioRailNetwork();
   net.placeSupport(0, 0);
   net.placeRail(0, 0, 4, false);
@@ -1469,7 +1469,7 @@ test('CapytorioRailRenderer headless sync (rails, trains, Spidertron IK, ghosts,
   const vs = new CapytorioVehicleSystem();
   vs.placeVehicle('car', 0, 10, 0);
   vs.placeVehicle('tank', 10, 10, 0.5);
-  vs.placeVehicle('spidertron', 20, 10, 1.0);
+  vs.placeVehicle('capytron', 20, 10, 1.0);
 
   const planner = new CapytorioRailPlanner();
   const preview = planner.planPath(
@@ -1517,7 +1517,7 @@ test('CapytorioRailRenderer headless sync (rails, trains, Spidertron IK, ghosts,
     'Populated sync must activate track, ramp, support, stop, signal, rolling stock, vehicle, and ghost pools'
   );
   const spiderLegPool = populatedInstanced.find((m) => m.count === 16);
-  assert.ok(spiderLegPool, '1 Spidertron must populate 16 articulated leg segments (8 legs x 2 segments)');
+  assert.ok(spiderLegPool, '1 Capytron must populate 16 articulated leg segments (8 legs x 2 segments)');
 
   // Negative blockId guard: must render finite RGB colors without NaN
   const firstSeg = net.getAllSegments()[0];
@@ -1530,10 +1530,10 @@ test('CapytorioRailRenderer headless sync (rails, trains, Spidertron IK, ghosts,
   }
   firstSeg.blockId = savedBlockId;
 
-  // Add 2nd Spidertron -> 32 leg segments, and hide signal blocks when showSignalBlocks = false
-  vs.placeVehicle('spidertron', 30, 10, 0);
+  // Add 2nd Capytron -> 32 leg segments, and hide signal blocks when showSignalBlocks = false
+  vs.placeVehicle('capytron', 30, 10, 0);
   renderer1.sync(net, vs, previewWithRamp, 1200, 0, 0.016, 1.08, true, 80, false);
-  assert.equal(spiderLegPool.count, 32, '2 Spidertrons must populate 32 articulated leg segments');
+  assert.equal(spiderLegPool.count, 32, '2 Capytrons must populate 32 articulated leg segments');
   assert.equal(blockLines.visible, false, 'blockLines must hide when showSignalBlocks is false');
   assert.equal(blockLines.geometry.drawRange.count, 0);
 
@@ -1606,7 +1606,7 @@ test('CapytorioRailRenderer headless sync (rails, trains, Spidertron IK, ghosts,
 // 9. Version 7 Serialization & Hydration Round-Trip
 // ============================================================================
 
-test('Serialization & hydration round-trip (JSON-safe, strips/rebuilds Spidertron IK buffer, preserves IDs, hydrate(null) resets)', () => {
+test('Serialization & hydration round-trip (JSON-safe, strips/rebuilds Capytron IK buffer, preserves IDs, hydrate(null) resets)', () => {
   const net = new CapytorioRailNetwork();
   net.placeSupport(0, 0);
   net.placeRail(0, 0, 4, false);
@@ -1643,9 +1643,9 @@ test('Serialization & hydration round-trip (JSON-safe, strips/rebuilds Spidertro
 
   // Vehicle serialization round-trip
   const vs = new CapytorioVehicleSystem();
-  const spider = vs.placeVehicle('spidertron', 25, -15, 0.75)!;
+  const spider = vs.placeVehicle('capytron', 25, -15, 0.75)!;
   addVehicleEquipmentModule(spider, 'exoskeleton_equipment');
-  vs.addSpidertronWaypoint(spider.id, 80, 40);
+  vs.addCapytronWaypoint(spider.id, 80, 40);
   vs.embark(spider.id, 25, -15);
 
   const serializedVehicles = vs.serialize();
@@ -1837,7 +1837,7 @@ test('Serialization & hydration round-trip (JSON-safe, strips/rebuilds Spidertro
         },
         {
           id: 2, // Duplicate ID!
-          kind: 'spidertron',
+          kind: 'capytron',
           lx: 15,
           lz: 15,
         },
@@ -2165,8 +2165,8 @@ test('Regression: bounded interrupts on unreachable/saturated targets, trainGrou
       `placeVehicle huge yaw must normalize into [-PI, PI] (got ${placedCar.yaw})`
     );
 
-    // Spidertron stepped with moveX: Infinity must remain 100% finite (zero NaN)
-    const spider = vs.placeVehicle('spidertron', 20, 20, 0);
+    // Capytron stepped with moveX: Infinity must remain 100% finite (zero NaN)
+    const spider = vs.placeVehicle('capytron', 20, 20, 0);
     assert.ok(spider);
     assert.equal(vs.embark(spider.id, 20, 20), true);
     for (let i = 0; i < 10; i++) {
@@ -2182,7 +2182,7 @@ test('Regression: bounded interrupts on unreachable/saturated targets, trainGrou
     assert.ok(Number.isFinite(spider.speedMps) && Number.isFinite(spider.yaw));
     assert.ok(spider.ikFootWorldCoords);
     for (let i = 0; i < spider.ikFootWorldCoords.length; i++) {
-      assert.ok(Number.isFinite(spider.ikFootWorldCoords[i]), `Spidertron IK coord ${i} must stay finite`);
+      assert.ok(Number.isFinite(spider.ikFootWorldCoords[i]), `Capytron IK coord ${i} must stay finite`);
     }
 
     // Also verify Car with moveX: Infinity stays finite
@@ -2358,22 +2358,22 @@ test('Regression: bounded interrupts on unreachable/saturated targets, trainGrou
     for (const c of extremeCoords) {
       assert.equal(vs.placeVehicle('car', c, 0, 0), null);
       assert.equal(vs.placeVehicle('tank', 0, c, 0), null);
-      assert.equal(vs.placeVehicle('spidertron', c, -c, 0), null);
+      assert.equal(vs.placeVehicle('capytron', c, -c, 0), null);
     }
 
-    // addSpidertronWaypoint rejects out-of-bounds finite coordinates
-    const placedSpider = vs.placeVehicle('spidertron', 0, 0, 0)!;
+    // addCapytronWaypoint rejects out-of-bounds finite coordinates
+    const placedSpider = vs.placeVehicle('capytron', 0, 0, 0)!;
     assert.ok(placedSpider);
     for (const c of extremeCoords) {
-      assert.equal(vs.addSpidertronWaypoint(placedSpider.id, c, 0), false);
-      assert.equal(vs.addSpidertronWaypoint(placedSpider.id, 0, c), false);
+      assert.equal(vs.addCapytronWaypoint(placedSpider.id, c, 0), false);
+      assert.equal(vs.addCapytronWaypoint(placedSpider.id, 0, c), false);
     }
     assert.equal(placedSpider.waypoints.length, 0);
 
     // hydrate drops out-of-bounds vehicles, filters out-of-bounds waypoints, and clamps extreme speeds & ly
     const makeRawVehicle = (
       id: number,
-      kind: 'car' | 'tank' | 'spidertron',
+      kind: 'car' | 'tank' | 'capytron',
       lx: number,
       lz: number,
       speedMps: number,
@@ -2410,13 +2410,13 @@ test('Regression: bounded interrupts on unreachable/saturated targets, trainGrou
         makeRawVehicle(2, 'car', 1e20, 0, 0),
         makeRawVehicle(3, 'tank', -1e20, 0, 0),
         makeRawVehicle(4, 'car', 1e308, 0, 0),
-        makeRawVehicle(5, 'spidertron', 1e40, 0, 0),
-        makeRawVehicle(6, 'spidertron', -1e308, 0, 0, 1.5, [{ lx: 1e308, lz: 0 }]),
+        makeRawVehicle(5, 'capytron', 1e40, 0, 0),
+        makeRawVehicle(6, 'capytron', -1e308, 0, 0, 1.5, [{ lx: 1e308, lz: 0 }]),
         // In-bounds vehicles with extreme speeds, extreme ly, and mixed valid/extreme waypoints
         makeRawVehicle(10, 'car', 0, 0, 1e308, 1e20),
         makeRawVehicle(11, 'car', 20, 0, -1e308, -50),
         makeRawVehicle(12, 'tank', 40, 0, 1e20, 500),
-        makeRawVehicle(13, 'spidertron', -100, 50, 1e308, 1e40, [
+        makeRawVehicle(13, 'capytron', -100, 50, 1e308, 1e40, [
           { lx: 1e308, lz: 0 },
           { lx: -1e20, lz: 1e17 },
           { lx: -80, lz: 50 },
@@ -2436,9 +2436,9 @@ test('Regression: bounded interrupts on unreachable/saturated targets, trainGrou
     assert.ok(Math.abs(carPos.speedMps) <= 66, `Car speed must be clamped (got ${carPos.speedMps})`);
     assert.ok(Math.abs(carNeg.speedMps) <= 66, `Negative car speed must be clamped (got ${carNeg.speedMps})`);
     assert.ok(Math.abs(tankFast.speedMps) <= 42, `Tank speed must be clamped (got ${tankFast.speedMps})`);
-    assert.ok(Math.abs(spiderHydrated.speedMps) <= 48, `Spidertron speed must be clamped (got ${spiderHydrated.speedMps})`);
+    assert.ok(Math.abs(spiderHydrated.speedMps) <= 48, `Capytron speed must be clamped (got ${spiderHydrated.speedMps})`);
     assert.ok(carPos.ly >= 0 && carPos.ly <= 100 && carNeg.ly >= 0 && carNeg.ly <= 100);
-    assert.deepEqual(spiderHydrated.waypoints, [{ lx: -80, lz: 50 }], 'Extreme Spidertron waypoints must be filtered out');
+    assert.deepEqual(spiderHydrated.waypoints, [{ lx: -80, lz: 50 }], 'Extreme Capytron waypoints must be filtered out');
 
     // Step immediately without hanging or producing NaN/Infinity anywhere
     for (let i = 0; i < 10; i++) {
@@ -2454,12 +2454,12 @@ test('Regression: bounded interrupts on unreachable/saturated targets, trainGrou
           Number.isFinite(v.speedMps),
         `Vehicle ${v.id} (${v.kind}) must stay strictly finite after step()`
       );
-      if (v.kind === 'spidertron') {
+      if (v.kind === 'capytron') {
         assert.ok(v.ikFootWorldCoords && v.ikFootWorldCoords.length === 24);
         for (let legCoord = 0; legCoord < 24; legCoord++) {
           assert.ok(
             Number.isFinite(v.ikFootWorldCoords[legCoord]),
-            `Spidertron IK coord ${legCoord} must stay strictly finite`
+            `Capytron IK coord ${legCoord} must stay strictly finite`
           );
         }
       }
@@ -3083,7 +3083,7 @@ test('PR #69: Smart Rail Dragging, auto-inferred heading, tangent snap, persiste
   const saved = engine.serialize();
   assert.equal(saved.format, 'capytorio-save-envelope');
   assert.equal(saved.schemaVersion, 1);
-  assert.ok((saved.surfaces.nauvis.rails?.ghostRails?.length ?? 0) > 0);
+  assert.ok((saved.surfaces.capys_world.rails?.ghostRails?.length ?? 0) > 0);
   const hydratedNet = new CapytorioRailNetwork();
   const hydrated = new CapytorioFactoryEngine(saved, {
     railNetwork: hydratedNet,
@@ -3474,7 +3474,7 @@ test('14. Train group schedule sync strips temporary interrupt stops and never l
   );
 });
 
-test('Multi-part 3D Locomotive, Wagon, Car, Tank, Spidertron & Train Stop model builders produce rich finite -Z-aligned geometry', () => {
+test('Multi-part 3D Locomotive, Wagon, Car, Tank, Capytron & Train Stop model builders produce rich finite -Z-aligned geometry', () => {
   const verifyGeo = (name: string, geo: THREE.BufferGeometry, minVerts: number): THREE.Box3 => {
     const pos = geo.getAttribute('position');
     const norm = geo.getAttribute('normal');
@@ -3568,12 +3568,12 @@ test('Multi-part 3D Locomotive, Wagon, Car, Tank, Spidertron & Train Stop model 
     tank.turretSteel.dispose();
   }
 
-  const spider = buildSpidertronGeometries();
+  const spider = buildCapytronGeometries();
   try {
     verifyGeo('spider.bodyArmor', spider.bodyArmor, 100);
     verifyGeo('spider.bodyDark', spider.bodyDark, 300);
     const domeBox = verifyGeo('spider.cockpitDome', spider.cockpitDome, 100);
-    assert.ok(domeBox.max.y > 0.3, `Spidertron cockpit dome must crown upper carapace (got ${domeBox.max.y})`);
+    assert.ok(domeBox.max.y > 0.3, `Capytron cockpit dome must crown upper carapace (got ${domeBox.max.y})`);
   } finally {
     spider.bodyArmor.dispose();
     spider.bodyDark.dispose();
@@ -3821,8 +3821,8 @@ test('18. Factorio 2.1 Rail Planner (S-bend, 90-deg, 180-deg, elevated curves, m
   engine.addPocketItem('stone_furnace', 1);
   assert.ok(engine.placeMachine('stone_furnace', -12, -12).ok || engine.placeMachine('wooden_chest', -12, -12).ok);
   const serializedV2 = engine.serialize();
-  assert.equal(serializedV2.surfaces.nauvis.rails?.railSchemaVersion, 2);
-  assert.ok((serializedV2.surfaces.nauvis.rails?.segments.length ?? 0) >= 2);
+  assert.equal(serializedV2.surfaces.capys_world.rails?.railSchemaVersion, 2);
+  assert.ok((serializedV2.surfaces.capys_world.rails?.segments.length ?? 0) >= 2);
 
   // Rehydrating valid Schema v2 preserves curves AND factory machines
   const engineV2 = new CapytorioFactoryEngine(null, {
@@ -3833,13 +3833,13 @@ test('18. Factorio 2.1 Rail Planner (S-bend, 90-deg, 180-deg, elevated curves, m
   engineV2.hydrate(serializedV2);
   assert.equal(
     engineV2.railNetwork!.getAllSegments().length,
-    serializedV2.surfaces.nauvis.rails!.segments.length
+    serializedV2.surfaces.capys_world.rails!.segments.length
   );
   assert.ok(engineV2.railNetwork!.getAllSegments().some((s) => s.kind === 'curved_a'));
 
   // Rehydrating legacy pre-2.1 save (missing railSchemaVersion) cleanly resets ONLY rails while preserving machines & pocket items
   const legacySave = JSON.parse(JSON.stringify(serializedV2));
-  delete legacySave.surfaces.nauvis.rails.railSchemaVersion;
+  delete legacySave.surfaces.capys_world.rails.railSchemaVersion;
   const engineLegacy = new CapytorioFactoryEngine(null, {
     railNetwork: new CapytorioRailNetwork(),
     railPlanner: new CapytorioRailPlanner(),

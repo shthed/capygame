@@ -67,15 +67,15 @@ function createSpaceHarness() {
     eng.freeBuildMode = true;
     return eng;
   };
-  const nauvis = new CapytorioFactoryEngine(null, {
+  const capys_world = new CapytorioFactoryEngine(null, {
     spacePlatformEngine: spaceEngine,
     orbitalLogistics,
     triggerTechs,
   });
-  nauvis.resetToBlankStarterField();
-  nauvis.freeBuildMode = true;
-  const universe = new CapytorioUniverseManager(nauvis, 'nauvis', spaceEngine);
-  return { spaceEngine, orbitalLogistics, triggerTechs, nauvis, universe, createSurfaceEngine };
+  capys_world.resetToBlankStarterField();
+  capys_world.freeBuildMode = true;
+  const universe = new CapytorioUniverseManager(capys_world, 'capys_world', spaceEngine);
+  return { spaceEngine, orbitalLogistics, triggerTechs, capys_world, universe, createSurfaceEngine };
 }
 
 function findDryRect(
@@ -150,25 +150,25 @@ test('M3 Catalog Parity: promoted live entities, items, fluids, space-platform, 
   // Verify live tech promotions (all 5 planets live after Milestone 4 PR 4)
   assert.ok(TECH_BY_ID.has('space_platform'));
   assert.ok(TECH_BY_ID.has('space_platform_thruster'));
-  assert.ok(TECH_BY_ID.has('planet_discovery_vulcanus'));
-  assert.ok(TECH_BY_ID.has('planet_discovery_fulgora'));
-  assert.ok(TECH_BY_ID.has('planet_discovery_gleba'));
-  assert.equal(TECH_BY_ID.has('planet_discovery_aquilo'), true);
+  assert.ok(TECH_BY_ID.has('planet_discovery_lava_world'));
+  assert.ok(TECH_BY_ID.has('planet_discovery_zappy_world'));
+  assert.ok(TECH_BY_ID.has('planet_discovery_swamp_world'));
+  assert.equal(TECH_BY_ID.has('planet_discovery_penguin_world'), true);
   assert.ok(CAPYTORIO_RECIPES.length >= 183);
   assert.ok(CAPYTORIO_TECHS.length >= 52);
 });
 
 test('Feature #9: 9x9 Rocket Silo 50-part cycle, 1,000 kg payload cap, Starter Pack founding & cargo launch', () => {
-  const { spaceEngine, orbitalLogistics, nauvis, universe, createSurfaceEngine } = createSpaceHarness();
-  nauvis.unlockedTechs.add('rocket_silo');
-  nauvis.unlockedTechs.add('space_science_pack');
-  nauvis.unlockedTechs.add('space_platform');
+  const { spaceEngine, orbitalLogistics, capys_world, universe, createSurfaceEngine } = createSpaceHarness();
+  capys_world.unlockedTechs.add('rocket_silo');
+  capys_world.unlockedTechs.add('space_science_pack');
+  capys_world.unlockedTechs.add('space_platform');
 
-  const spot = findDryRect(nauvis, 9, 9, 10, 10);
-  const placed = nauvis.placeMachine('rocket_silo', spot.gx, spot.gz, 0, 'rocket_part');
+  const spot = findDryRect(capys_world, 9, 9, 10, 10);
+  const placed = capys_world.placeMachine('rocket_silo', spot.gx, spot.gz, 0, 'rocket_part');
   assert.equal(placed.ok, true, `Expected 9x9 rocket_silo placement to succeed: ${placed.reason}`);
   const silo = placed.machine!;
-  assert.equal(nauvis.getMachineModuleSlotLimit(silo), 4);
+  assert.equal(capys_world.getMachineModuleSlotLimit(silo), 4);
 
   // Strict 1,000,000 g (1,000 kg) payload weight enforcement
   assert.equal(getCapytorioItemWeightGrams('space_platform_starter_pack'), 1_000_000);
@@ -194,7 +194,7 @@ test('Feature #9: 9x9 Rocket Silo 50-part cycle, 1,000 kg payload cap, Starter P
 
   // Cannot launch before 50 rocket parts are built
   assert.equal(silo.siloState!.phase, 'building');
-  const earlyLaunch = orbitalLogistics.launchSilo(nauvis, silo, spaceEngine, universe, createSurfaceEngine);
+  const earlyLaunch = orbitalLogistics.launchSilo(capys_world, silo, spaceEngine, universe, createSurfaceEngine);
   assert.equal(earlyLaunch.ok, false);
 
   // Assemble all 50 rocket parts via crafting completion hook
@@ -205,19 +205,19 @@ test('Feature #9: 9x9 Rocket Silo 50-part cycle, 1,000 kg payload cap, Starter P
   assert.equal(silo.siloState!.phase, 'ready');
 
   // Launch Starter Pack -> spawns space_platform_1 with 10x10 foundation + 8x8 hub & unlocks space_platform_thruster trigger tech!
-  const founded = orbitalLogistics.launchSilo(nauvis, silo, spaceEngine, universe, createSurfaceEngine);
+  const founded = orbitalLogistics.launchSilo(capys_world, silo, spaceEngine, universe, createSurfaceEngine);
   assert.equal(founded.ok, true, `Expected starter pack launch to succeed: ${founded.reason}`);
   assert.equal(founded.foundedPlatformId, 'space_platform_1');
   assert.equal(silo.siloState!.phase, 'launching');
   assert.equal(silo.siloState!.rocketPartsBuilt, 0);
-  assert.equal(nauvis.getRocketLaunches(), 1);
+  assert.equal(capys_world.getRocketLaunches(), 1);
   assert.ok(
-    nauvis.unlockedTechs.has('space_platform'),
+    capys_world.unlockedTechs.has('space_platform'),
     'Founding a Space Platform must trigger create-space-platform on space_platform_hub and unlock space_platform'
   );
 
   // Advance launch -> resetting -> building cycle cleanly
-  for (let i = 0; i < 30; i++) orbitalLogistics.stepSiloTimers(nauvis, 0.25);
+  for (let i = 0; i < 30; i++) orbitalLogistics.stepSiloTimers(capys_world, 0.25);
   assert.equal(silo.siloState!.phase, 'building');
 
   // Rebuild 50 parts & test auto-fulfill orbital request delivery to orbiting space_platform_1
@@ -235,57 +235,57 @@ test('Feature #9: 9x9 Rocket Silo 50-part cycle, 1,000 kg payload cap, Starter P
 });
 
 test('Feature #10: Cargo landing pad (8x8), Cargo bay (4x4), Unloading bay (4x5/5x4) BFS cluster, inserter belt extraction & drop-pods', () => {
-  const { spaceEngine, orbitalLogistics, nauvis, universe, createSurfaceEngine } = createSpaceHarness();
+  const { spaceEngine, orbitalLogistics, capys_world, universe, createSurfaceEngine } = createSpaceHarness();
 
   // Create orbiting platform and stock its hub with space_science_pack
   const { engine: platEngine } = spaceEngine.createPlatformFromStarterPack(
-    'nauvis',
+    'capys_world',
     universe,
     createSurfaceEngine
   );
   const hub = platEngine.getMachineAt(-4, -4)!;
   hub.outputBuffer.space_science_pack = 120;
 
-  // Place 8x8 Cargo landing pad on Nauvis
-  const spot = findDryRect(nauvis, 20, 14, 12, 12);
-  const padRes = nauvis.placeMachine('cargo_landing_pad', spot.gx, spot.gz, 0);
+  // Place 8x8 Cargo landing pad on Capys World
+  const spot = findDryRect(capys_world, 20, 14, 12, 12);
+  const padRes = capys_world.placeMachine('cargo_landing_pad', spot.gx, spot.gz, 0);
   assert.equal(padRes.ok, true, `Expected cargo_landing_pad placement: ${padRes.reason}`);
   const pad = padRes.machine!;
 
   // Bare Cargo landing pad has 3 drop-pod hatches (3 + 2*0 = 3)
-  const bareCluster = orbitalLogistics.resolveCargoClusterForMachine(nauvis, pad);
+  const bareCluster = orbitalLogistics.resolveCargoClusterForMachine(capys_world, pad);
   assert.ok(bareCluster);
   assert.equal(bareCluster.totalSlots, 80);
   assert.equal(bareCluster.maxDropPods, 3);
 
   // Enforce max 1 Cargo landing pad per planetary surface
-  const secondPad = nauvis.placeMachine('cargo_landing_pad', spot.gx + 10, spot.gz, 0);
+  const secondPad = capys_world.placeMachine('cargo_landing_pad', spot.gx + 10, spot.gz, 0);
   assert.equal(secondPad.ok, false, 'Only 1 Cargo landing pad allowed per planetary surface');
 
   // Attach 4x4 Cargo bay orthogonally East of the 8x8 pad (gx + 8, gz) => 3 + 2*1 = 5 drop pods
-  const bayRes = nauvis.placeMachine('cargo_bay', spot.gx + 8, spot.gz, 0);
+  const bayRes = capys_world.placeMachine('cargo_bay', spot.gx + 8, spot.gz, 0);
   assert.equal(bayRes.ok, true, `Expected cargo_bay placement: ${bayRes.reason}`);
   const bay = bayRes.machine!;
-  const oneBayCluster = orbitalLogistics.resolveCargoClusterForMachine(nauvis, pad);
+  const oneBayCluster = orbitalLogistics.resolveCargoClusterForMachine(capys_world, pad);
   assert.ok(oneBayCluster);
   assert.equal(oneBayCluster.totalSlots, 100);
   assert.equal(oneBayCluster.maxDropPods, 5);
 
   // Chain a 4x5 Landing pad unloading bay orthogonally East of the Cargo bay (gx + 12, gz)
-  const unloadRes = nauvis.placeMachine('landing_pad_unloading_bay', spot.gx + 12, spot.gz, 0);
+  const unloadRes = capys_world.placeMachine('landing_pad_unloading_bay', spot.gx + 12, spot.gz, 0);
   assert.equal(unloadRes.ok, true, `Expected landing_pad_unloading_bay placement: ${unloadRes.reason}`);
   const unloadBay = unloadRes.machine!;
 
   // Verify BFS shared cluster slot capacity (80 + 20 + 20 = 120) & drop-pod hatches (3 + 2*2 = 7)
-  const cluster = orbitalLogistics.resolveCargoClusterForMachine(nauvis, unloadBay);
+  const cluster = orbitalLogistics.resolveCargoClusterForMachine(capys_world, unloadBay);
   assert.ok(cluster);
   assert.equal(cluster.anchorMachineId, pad.id);
   assert.equal(cluster.totalSlots, 120);
   assert.equal(cluster.maxDropPods, 7);
   assert.equal(cluster.attachedCargoBayCount, 1);
   assert.equal(cluster.attachedUnloadingBayCount, 1);
-  assert.equal(orbitalLogistics.resolveLinkedStorageAnchor(nauvis, bay)?.id, pad.id);
-  assert.equal(orbitalLogistics.resolveLinkedStorageAnchor(nauvis, unloadBay)?.id, pad.id);
+  assert.equal(orbitalLogistics.resolveLinkedStorageAnchor(capys_world, bay)?.id, pad.id);
+  assert.equal(orbitalLogistics.resolveLinkedStorageAnchor(capys_world, unloadBay)?.id, pad.id);
 
   // Request space_science_pack on the Cargo landing pad and step universe so orbital drop-pods deliver!
   pad.orbitalRequests = [{ itemId: 'space_science_pack', minCount: 80 }];
@@ -296,14 +296,14 @@ test('Feature #10: Cargo landing pad (8x8), Cargo bay (4x4), Unloading bay (4x5/
   assert.equal(hub.outputBuffer.space_science_pack, 40, 'Hub stock must decrement by delivered drop-pod amount');
 
   // Place a burner_inserter pulling from the unloading bay (gx+15, gz+1) onto an East belt (gx+17, gz+1)
-  const insRes = nauvis.placeMachine('burner_inserter', spot.gx + 16, spot.gz + 1, 1);
+  const insRes = capys_world.placeMachine('burner_inserter', spot.gx + 16, spot.gz + 1, 1);
   assert.equal(insRes.ok, true, `Expected inserter beside unloading bay: ${insRes.reason}`);
   insRes.machine!.fuelTimer = 30;
-  const beltRes = nauvis.placeMachine('transport_belt', spot.gx + 17, spot.gz + 1, 1);
+  const beltRes = capys_world.placeMachine('transport_belt', spot.gx + 17, spot.gz + 1, 1);
   assert.equal(beltRes.ok, true);
 
   for (let i = 0; i < 40; i++) {
-    nauvis.step(0.1);
+    capys_world.step(0.1);
   }
   assert.ok(
     (pad.outputBuffer.space_science_pack ?? 0) < 80,
@@ -316,29 +316,29 @@ test('Feature #10: Cargo landing pad (8x8), Cargo bay (4x4), Unloading bay (4x5/
 });
 
 test('Feature #11: Space Platform foundation adjacency, vacuum rules, 300%/600% solar, SoA asteroids, Crusher, orbital white science & dual-propellant Thruster transit', () => {
-  const { spaceEngine, nauvis, universe, createSurfaceEngine } = createSpaceHarness();
-  nauvis.unlockedTechs.add('space_platform');
-  nauvis.unlockedTechs.add('space_platform_thruster');
-  nauvis.unlockedTechs.add('planet_discovery_vulcanus');
+  const { spaceEngine, capys_world, universe, createSurfaceEngine } = createSpaceHarness();
+  capys_world.unlockedTechs.add('space_platform');
+  capys_world.unlockedTechs.add('space_platform_thruster');
+  capys_world.unlockedTechs.add('planet_discovery_lava_world');
 
   const { snapshot, engine: platEngine } = spaceEngine.createPlatformFromStarterPack(
-    'nauvis',
+    'capys_world',
     universe,
     createSurfaceEngine,
     'Capy Orbital Express'
   );
   platEngine.unlockedTechs.add('space_platform');
   platEngine.unlockedTechs.add('space_platform_thruster');
-  platEngine.unlockedTechs.add('planet_discovery_vulcanus');
+  platEngine.unlockedTechs.add('planet_discovery_lava_world');
 
-  // 1. Seeded 10x10 foundation + 8x8 hub + zero gravity + 300% Nauvis solar
+  // 1. Seeded 10x10 foundation + 8x8 hub + zero gravity + 300% Capys World solar
   assert.equal(snapshot.foundationCount, 100);
   assert.equal(snapshot.solarPowerPct, 300);
   assert.equal(platEngine.surfaceProperties.gravityMps2, 0);
   assert.equal(platEngine.surfaceProperties.pressureHpa, 0);
   assert.equal(platEngine.solarOutput01, 3.0);
 
-  // Verify 300% Nauvis orbital solar (180 kW/panel) and 600% Vulcanus orbital solar (360 kW/panel)
+  // Verify 300% Capys World orbital solar (180 kW/panel) and 600% Lava World orbital solar (360 kW/panel)
   assert.ok(
     Math.abs(getCapytorioMachinePowerSupplyMw({ type: 'generator', variantItemId: 'solar_panel' }, 1.0, 3.0) - 0.18) < 1e-6
   );
@@ -372,15 +372,15 @@ test('Feature #11: Space Platform foundation adjacency, vacuum rules, 300%/600% 
 
   // 4. surfaceConditions enforcement: space_science_pack_orbital (gravity == 0)
   const orbSci = RECIPE_BY_ID.get('space_science_pack_orbital')!;
-  assert.equal(doesRecipeMeetSurfaceConditions(orbSci, nauvis.surfaceProperties), false);
+  assert.equal(doesRecipeMeetSurfaceConditions(orbSci, capys_world.surfaceProperties), false);
   assert.equal(doesRecipeMeetSurfaceConditions(orbSci, platEngine.surfaceProperties), true);
-  const nauvisAsmSpot = findDryRect(nauvis, 3, 3, 2, 2);
-  const nauvisAsm = nauvis.placeMachine('assembling_machine_2', nauvisAsmSpot.gx, nauvisAsmSpot.gz, 0);
+  const nauvisAsmSpot = findDryRect(capys_world, 3, 3, 2, 2);
+  const nauvisAsm = capys_world.placeMachine('assembling_machine_2', nauvisAsmSpot.gx, nauvisAsmSpot.gz, 0);
   assert.equal(nauvisAsm.ok, true);
   assert.equal(
-    nauvis.setAssemblerRecipeAt(nauvisAsmSpot.gx, nauvisAsmSpot.gz, 'space_science_pack_orbital'),
+    capys_world.setAssemblerRecipeAt(nauvisAsmSpot.gx, nauvisAsmSpot.gz, 'space_science_pack_orbital'),
     false,
-    'Nauvis assembler must reject zero-gravity orbital white science recipe'
+    'Capys World assembler must reject zero-gravity orbital white science recipe'
   );
 
   // Place conductive-hull solar panels (6 * 180 kW = 1.08 MW, zero poles needed!)
@@ -431,7 +431,7 @@ test('Feature #11: Space Platform foundation adjacency, vacuum rules, 300%/600% 
     'Orbital assembler must craft space_science_pack in zero gravity'
   );
 
-  // 5. Dual-propellant side-by-side Thruster bank (4x5) daisy-chain with ZERO fluid mixing + Nauvis -> Vulcanus travel!
+  // 5. Dual-propellant side-by-side Thruster bank (4x5) daisy-chain with ZERO fluid mixing + Capys World -> Lava World travel!
   const thr1 = platEngine.placeMachine('thruster', -4, 5, 0);
   const thr2 = platEngine.placeMachine('thruster', 0, 5, 0);
   assert.equal(thr1.ok, true, `First thruster failed: ${thr1.reason}`);
@@ -447,14 +447,14 @@ test('Feature #11: Space Platform foundation adjacency, vacuum rules, 300%/600% 
   assert.equal(oxSeg1.segmentId, oxSeg2.segmentId, 'Side-by-side thrusters must daisy-chain thruster_oxidizer');
   assert.notEqual(fuelSeg1.segmentId, oxSeg1.segmentId, 'Fuel and oxidizer segments must never mix');
 
-  // Plot route Nauvis -> Vulcanus and inject propellants during travel
+  // Plot route Capys World -> Lava World and inject propellants during travel
   const routeRes = spaceEngine.setPlatformDestination(
     snapshot.surfaceId,
-    'vulcanus',
+    'lava_world',
     platEngine.unlockedTechs,
     false
   );
-  assert.equal(routeRes.ok, true, `Route to Vulcanus failed: ${routeRes.reason}`);
+  assert.equal(routeRes.ok, true, `Route to Lava World failed: ${routeRes.reason}`);
 
   let arrivedPlanet: string | null = null;
   const callbacks: CapytorioStepCallbacks = {
@@ -483,26 +483,26 @@ test('Feature #11: Space Platform foundation adjacency, vacuum rules, 300%/600% 
   const finalPlat = spaceEngine.getPlatform(snapshot.surfaceId)!;
   assert.ok(peakVelocity > 50, `Expected thrust velocity > 50 km/s, got ${peakVelocity}`);
   assert.ok(midSolarSeen > 330 && midSolarSeen < 570, `Expected continuous mid-transit solar interpolation, got ${midSolarSeen}`);
-  assert.equal(finalPlat.inTransit, false, 'Platform must complete transit to Vulcanus');
-  assert.equal(finalPlat.locationPlanetId, 'vulcanus');
-  assert.equal(finalPlat.solarPowerPct, 600, 'Vulcanus orbit must supply 600% solar');
+  assert.equal(finalPlat.inTransit, false, 'Platform must complete transit to Lava World');
+  assert.equal(finalPlat.locationPlanetId, 'lava_world');
+  assert.equal(finalPlat.solarPowerPct, 600, 'Lava World orbit must supply 600% solar');
   assert.equal(platEngine.solarOutput01, 6.0);
-  assert.equal(arrivedPlanet, 'vulcanus');
-  assert.ok(universe.visitedPlanets.has('vulcanus'), 'Arriving at Vulcanus must record planet in visitedPlanets');
+  assert.equal(arrivedPlanet, 'lava_world');
+  assert.ok(universe.visitedPlanets.has('lava_world'), 'Arriving at Lava World must record planet in visitedPlanets');
 });
 
 test('Feature #12: All 6 Trigger Technology types + empty-cost auto-complete prevention guard', () => {
-  const { nauvis, triggerTechs } = createSpaceHarness();
-  nauvis.freeBuildMode = false;
+  const { capys_world, triggerTechs } = createSpaceHarness();
+  capys_world.freeBuildMode = false;
 
   // 1. CRITICAL GUARD: Selecting an empty-cost trigger tech must NEVER auto-complete on step() or checkAndCompleteActiveTech()
-  nauvis.unlockedTechs.add('rocket_silo');
-  assert.equal(nauvis.selectActiveTech('space_platform'), true);
+  capys_world.unlockedTechs.add('rocket_silo');
+  assert.equal(capys_world.selectActiveTech('space_platform'), true);
   for (let i = 0; i < 10; i++) {
-    nauvis.step(0.25);
+    capys_world.step(0.25);
   }
   assert.equal(
-    nauvis.unlockedTechs.has('space_platform'),
+    capys_world.unlockedTechs.has('space_platform'),
     false,
     'Empty-cost trigger tech space_platform must NEVER auto-complete without firing its trigger'
   );
@@ -511,13 +511,13 @@ test('Feature #12: All 6 Trigger Technology types + empty-cost auto-complete pre
   const unlocked = new Set<string>([
     'rocket_silo',
     'space_science_pack',
-    'planet_discovery_vulcanus',
+    'planet_discovery_lava_world',
     'electric_mining_drill',
     'foundry',
-    'planet_discovery_fulgora',
+    'planet_discovery_zappy_world',
     'recycling',
     'holmium_processing',
-    'planet_discovery_gleba',
+    'planet_discovery_swamp_world',
     'biochamber',
     'captivity',
   ]);
@@ -570,9 +570,9 @@ test('Feature #12: All 6 Trigger Technology types + empty-cost auto-complete pre
   const r4 = triggerTechs.recordTriggerEvent({ type: 'craft-fluid', targetId: 'holmium_solution', count: 5 }, unlocked, progress, cb, catalog);
   assert.ok(r4.some((u) => u.techId === 'test_craft_fluid_trigger'));
 
-  // (e) capture-spawner: biter_egg_handling requires capture-spawner (captivity prereq met)
+  // (e) capture-spawner: sausage_pup_handling requires capture-spawner (captivity prereq met)
   const r5 = triggerTechs.recordTriggerEvent({ type: 'capture-spawner', targetId: 'sausage_dog_kennel', count: 1 }, unlocked, progress, cb, catalog);
-  assert.ok(r5.some((u) => u.techId === 'biter_egg_handling'));
+  assert.ok(r5.some((u) => u.techId === 'sausage_pup_handling'));
 
   // (f) send-item-to-orbit: count = 2 accumulates progress before completing
   const r6a = triggerTechs.recordTriggerEvent({ type: 'send-item-to-orbit', targetId: 'radar', count: 1 }, unlocked, progress, cb, catalog);
@@ -586,24 +586,24 @@ test('Feature #12: All 6 Trigger Technology types + empty-cost auto-complete pre
 });
 
 test('Feature #13 & #14: Multi-surface v7 save round-trip, legacy v7 compatibility & v6 rejection guard', () => {
-  const { spaceEngine, orbitalLogistics, nauvis, universe, createSurfaceEngine } = createSpaceHarness();
+  const { spaceEngine, orbitalLogistics, capys_world, universe, createSurfaceEngine } = createSpaceHarness();
 
-  // Configure Nauvis silo + landing pad + trigger progress + visited planet + Space Platform
-  const siloSpot = findDryRect(nauvis, 9, 9, 10, 10);
-  const silo = nauvis.placeMachine('rocket_silo', siloSpot.gx, siloSpot.gz, 0, 'rocket_part').machine!;
+  // Configure Capys World silo + landing pad + trigger progress + visited planet + Space Platform
+  const siloSpot = findDryRect(capys_world, 9, 9, 10, 10);
+  const silo = capys_world.placeMachine('rocket_silo', siloSpot.gx, siloSpot.gz, 0, 'rocket_part').machine!;
   orbitalLogistics.onSiloRocketPartCrafted(silo, 37);
   orbitalLogistics.loadItemIntoSiloCargo(silo, 'iron_plate', 40);
 
-  const padSpot = findDryRect(nauvis, 8, 8, 26, 10);
-  const pad = nauvis.placeMachine('cargo_landing_pad', padSpot.gx, padSpot.gz, 0).machine!;
+  const padSpot = findDryRect(capys_world, 8, 8, 26, 10);
+  const pad = capys_world.placeMachine('cargo_landing_pad', padSpot.gx, padSpot.gz, 0).machine!;
   pad.orbitalRequests = [{ itemId: 'space_science_pack', minCount: 250 }];
 
-  nauvis.triggerProgress.space_platform = 1;
-  nauvis.unlockedTechs.add('rocket_silo');
-  nauvis.unlockedTechs.add('space_platform');
+  capys_world.triggerProgress.space_platform = 1;
+  capys_world.unlockedTechs.add('rocket_silo');
+  capys_world.unlockedTechs.add('space_platform');
 
   const { snapshot, engine: platEngine } = spaceEngine.createPlatformFromStarterPack(
-    'nauvis',
+    'capys_world',
     universe,
     createSurfaceEngine,
     'Yuzu Orbital Station'
@@ -616,17 +616,17 @@ test('Feature #13 & #14: Multi-surface v7 save round-trip, legacy v7 compatibili
   }
   assert.equal(platEngine.placeMachine('solar_panel', 5, -4, 0).ok, true);
   assert.equal(platEngine.placeMachine('crusher', 5, 0, 0, 'oxide_asteroid_crushing').ok, true);
-  universe.markPlanetVisited('vulcanus');
+  universe.markPlanetVisited('lava_world');
 
   // Serialize full multi-surface universe in CapytorioSaveEnvelope v1
   const saved = universe.serializeUniverse();
   assert.equal(saved.format, 'capytorio-save-envelope');
   assert.equal(saved.schemaVersion, 1);
-  assert.equal(saved.universe.activeSurfaceId, 'nauvis');
+  assert.equal(saved.universe.activeSurfaceId, 'capys_world');
   assert.ok(saved.surfaces[snapshot.surfaceId], 'Secondary Space Platform must serialize in surfaces map');
   assert.equal(saved.spacePlatforms?.length, 1);
   assert.equal(saved.spacePlatforms![0].name, 'Yuzu Orbital Station');
-  assert.ok(saved.universe.visitedPlanets?.includes('vulcanus'));
+  assert.ok(saved.universe.visitedPlanets?.includes('lava_world'));
   assert.equal(saved.player.triggerProgress?.space_platform, 1);
   assert.equal(saved.meta.requiredTiers.space, true);
   assert.ok(saved.meta.totalMachineCount >= 4);
@@ -689,8 +689,8 @@ test('Feature #13 & #14: Multi-surface v7 save round-trip, legacy v7 compatibili
 
   const legacyV7 = {
     version: 7,
-    mapGen: saved.surfaces.nauvis.mapGen,
-    machines: saved.surfaces.nauvis.machines,
+    mapGen: saved.surfaces.capys_world.mapGen,
+    machines: saved.surfaces.capys_world.machines,
     pocketItems: {},
     unlockedTechs: [],
   };
@@ -703,9 +703,9 @@ test('Feature #13 & #14: Multi-surface v7 save round-trip, legacy v7 compatibili
   const h2 = createSpaceHarness();
   h2.universe.hydrateUniverse(saved, h2.createSurfaceEngine);
 
-  assert.ok(h2.universe.visitedPlanets.has('nauvis'));
-  assert.ok(h2.universe.visitedPlanets.has('vulcanus'));
-  const restoredNauvis = h2.universe.getSurfaceEngine('nauvis')!;
+  assert.ok(h2.universe.visitedPlanets.has('capys_world'));
+  assert.ok(h2.universe.visitedPlanets.has('lava_world'));
+  const restoredNauvis = h2.universe.getSurfaceEngine('capys_world')!;
   const restoredSilo = restoredNauvis.getMachineAt(siloSpot.gx, siloSpot.gz)!;
   assert.equal(restoredSilo.siloState?.rocketPartsBuilt, 37);
   assert.equal(restoredSilo.siloState?.cargoInventory.iron_plate, 40);
@@ -726,26 +726,26 @@ test('Feature #13 & #14: Multi-surface v7 save round-trip, legacy v7 compatibili
   const minimalEnvelope = {
     ...saved,
     universe: {
-      activeSurfaceId: 'nauvis',
-      physicalSurfaceId: 'nauvis' as const,
+      activeSurfaceId: 'capys_world',
+      physicalSurfaceId: 'capys_world' as const,
     },
     player: {
       ...saved.player,
       triggerProgress: undefined,
     },
-    surfaces: { nauvis: saved.surfaces.nauvis },
+    surfaces: { capys_world: saved.surfaces.capys_world },
     spacePlatforms: undefined,
   };
   const h3 = createSpaceHarness();
   h3.universe.hydrateUniverse(minimalEnvelope, h3.createSurfaceEngine);
-  assert.deepEqual(h3.universe.getVisitedPlanets(), ['nauvis']);
+  assert.deepEqual(h3.universe.getVisitedPlanets(), ['capys_world']);
   assert.equal(h3.spaceEngine.listPlatforms().length, 0);
 });
 
 test('Regression: >16-slot capacity for space_platform_hub (59), cargo_landing_pad (80) & asteroid_collector (39)', () => {
-  const { spaceEngine, orbitalLogistics, nauvis, universe, createSurfaceEngine } = createSpaceHarness();
+  const { spaceEngine, orbitalLogistics, capys_world, universe, createSurfaceEngine } = createSpaceHarness();
   const { snapshot, engine: platEngine } = spaceEngine.createPlatformFromStarterPack(
-    'nauvis',
+    'capys_world',
     universe,
     createSurfaceEngine
   );
@@ -753,28 +753,28 @@ test('Regression: >16-slot capacity for space_platform_hub (59), cargo_landing_p
 
   // 1. space_platform_hub (59 slots): prefill 58.6 stacks of iron_plate (stack size 100 -> 5860)
   // Launching 100 iron_plate must binary-search fit the remaining 40 up to 5900 (59 stacks > 16)
-  const siloSpot = findDryRect(nauvis, 9, 9, 10, 10);
-  const silo = nauvis.placeMachine('rocket_silo', siloSpot.gx, siloSpot.gz, 0, 'rocket_part').machine!;
+  const siloSpot = findDryRect(capys_world, 9, 9, 10, 10);
+  const silo = capys_world.placeMachine('rocket_silo', siloSpot.gx, siloSpot.gz, 0, 'rocket_part').machine!;
   hub.outputBuffer.iron_plate = 5860;
   orbitalLogistics.onSiloRocketPartCrafted(silo, 50);
   assert.equal(orbitalLogistics.loadItemIntoSiloCargo(silo, 'iron_plate', 100).ok, true);
 
-  const launchRes = orbitalLogistics.launchSilo(nauvis, silo, spaceEngine, universe, createSurfaceEngine);
+  const launchRes = orbitalLogistics.launchSilo(capys_world, silo, spaceEngine, universe, createSurfaceEngine);
   assert.equal(launchRes.ok, true, `Expected partial-fit cargo launch to succeed: ${launchRes.reason}`);
   assert.equal(launchRes.deliveredCount, 40);
   assert.equal(hub.outputBuffer.iron_plate, 5900, 'Hub must accept up to 59 full stacks (5,900 iron_plate)');
 
   // Further delivery beyond 59 stacks must be rejected as full
-  for (let i = 0; i < 30; i++) orbitalLogistics.stepSiloTimers(nauvis, 0.25);
+  for (let i = 0; i < 30; i++) orbitalLogistics.stepSiloTimers(capys_world, 0.25);
   orbitalLogistics.onSiloRocketPartCrafted(silo, 50);
-  const overflowLaunch = orbitalLogistics.launchSilo(nauvis, silo, spaceEngine, universe, createSurfaceEngine);
+  const overflowLaunch = orbitalLogistics.launchSilo(capys_world, silo, spaceEngine, universe, createSurfaceEngine);
   assert.equal(overflowLaunch.ok, false, 'Hub at 59/59 stacks must reject additional iron_plate');
 
   // 2. cargo_landing_pad (80 slots): receive 5,000 space_science_pack (25 stacks of 200 > 16) via drop-pods
   delete hub.outputBuffer.iron_plate;
   hub.outputBuffer.space_science_pack = 6000;
-  const padSpot = findDryRect(nauvis, 8, 8, 26, 10);
-  const pad = nauvis.placeMachine('cargo_landing_pad', padSpot.gx, padSpot.gz, 0).machine!;
+  const padSpot = findDryRect(capys_world, 8, 8, 26, 10);
+  const pad = capys_world.placeMachine('cargo_landing_pad', padSpot.gx, padSpot.gz, 0).machine!;
   pad.orbitalRequests = [{ itemId: 'space_science_pack', minCount: 5000 }];
   for (let i = 0; i < 120; i++) {
     universe.step(0.2);
@@ -812,10 +812,10 @@ test('Regression: >16-slot capacity for space_platform_hub (59), cargo_landing_p
   );
 });
 
-test('Regression: Space Platform bans unloading_bay, BFS excludes disconnected cargo_bay, Aquilo 0.036 MW solar & zero-alloc identity', () => {
-  const { spaceEngine, orbitalLogistics, nauvis, universe, createSurfaceEngine } = createSpaceHarness();
+test('Regression: Space Platform bans unloading_bay, BFS excludes disconnected cargo_bay, Penguin World 0.036 MW solar & zero-alloc identity', () => {
+  const { spaceEngine, orbitalLogistics, capys_world, universe, createSurfaceEngine } = createSpaceHarness();
   const { snapshot, engine: platEngine } = spaceEngine.createPlatformFromStarterPack(
-    'nauvis',
+    'capys_world',
     universe,
     createSurfaceEngine
   );
@@ -867,12 +867,12 @@ test('Regression: Space Platform bans unloading_bay, BFS excludes disconnected c
   spaceEngine.stepPlatform(snapshot.surfaceId, platEngine, 0.05, universe);
   assert.equal(spaceEngine.getPlatform(snapshot.surfaceId)?.hubSlotCount, 59);
 
-  // 6. Aquilo 60% solar reports exact 0.036 MW (3-decimal precision) & preserves surfaceProperties object identity
+  // 6. Penguin World 60% solar reports exact 0.036 MW (3-decimal precision) & preserves surfaceProperties object identity
   const { snapshot: aqSnap, engine: aqEngine } = spaceEngine.createPlatformFromStarterPack(
-    'aquilo',
+    'penguin_world',
     universe,
     createSurfaceEngine,
-    'Aquilo Probe'
+    'Penguin World Probe'
   );
   for (let gx = 5; gx <= 9; gx++) {
     for (let gz = -5; gz <= 4; gz++) {
@@ -882,7 +882,7 @@ test('Regression: Space Platform bans unloading_bay, BFS excludes disconnected c
   assert.equal(aqEngine.placeMachine('solar_panel', 5, -4, 0).ok, true);
   universe.switchActiveSurface(aqSnap.surfaceId);
   universe.step(1 / 60);
-  assert.equal(aqEngine.powerSupplyMw, 0.036, 'Single solar panel in 60% Aquilo orbit must report exact 0.036 MW');
+  assert.equal(aqEngine.powerSupplyMw, 0.036, 'Single solar panel in 60% Penguin World orbit must report exact 0.036 MW');
 
   const propsRefBefore = aqEngine.surfaceProperties;
   for (let i = 0; i < 10; i++) {
@@ -893,13 +893,13 @@ test('Regression: Space Platform bans unloading_bay, BFS excludes disconnected c
     propsRefBefore,
     'Stationary Space Platform step must preserve surfaceProperties object identity (zero alloc)'
   );
-  void nauvis;
+  void capys_world;
 });
 
-test('Regression: hydrate() preserves orbitalRequests & sanitizeCapytorioState() preserves Space Platform machines on Nauvis water', () => {
-  const { spaceEngine, nauvis, universe, createSurfaceEngine } = createSpaceHarness();
+test('Regression: hydrate() preserves orbitalRequests & sanitizeCapytorioState() preserves Space Platform machines on Capys World water', () => {
+  const { spaceEngine, capys_world, universe, createSurfaceEngine } = createSpaceHarness();
   const { snapshot, engine: platEngine } = spaceEngine.createPlatformFromStarterPack(
-    'nauvis',
+    'capys_world',
     universe,
     createSurfaceEngine,
     'Hydro Guard Station'
@@ -907,11 +907,11 @@ test('Regression: hydrate() preserves orbitalRequests & sanitizeCapytorioState()
 
   // 1. Configure orbitalRequests (valid + invalid entries tested)
   spaceEngine.setPlatformOrbitalRequests(snapshot.surfaceId, [
-    { itemId: 'steel_plate', minCount: 75, importFromPlanet: 'nauvis' },
+    { itemId: 'steel_plate', minCount: 75, importFromPlanet: 'capys_world' },
     { itemId: 'solar_panel', minCount: 10 },
   ]);
 
-  // 2. Dynamically find a confirmed Nauvis water tile, expand Space Platform foundation to reach it, and place a solar_panel there
+  // 2. Dynamically find a confirmed Capys World water tile, expand Space Platform foundation to reach it, and place a solar_panel there
   let waterGx = 0;
   let waterGz = 0;
   let foundWater = false;
@@ -930,7 +930,7 @@ test('Regression: hydrate() preserves orbitalRequests & sanitizeCapytorioState()
       }
     }
   }
-  assert.equal(foundWater, true, 'Must locate a Nauvis water tile for sanitization regression check');
+  assert.equal(foundWater, true, 'Must locate a Capys World water tile for sanitization regression check');
 
   // Bridge orthogonally from starter deck (-5..4, -5..4) to (waterGx..waterGx+2, waterGz..waterGz+2)
   const stepX = waterGx >= 0 ? 1 : -1;
@@ -948,11 +948,11 @@ test('Regression: hydrate() preserves orbitalRequests & sanitizeCapytorioState()
     }
   }
   const waterPanelRes = platEngine.placeMachine('solar_panel', waterGx, waterGz, 0);
-  assert.equal(waterPanelRes.ok, true, `Expected Space Platform solar_panel over Nauvis water coords: ${waterPanelRes.reason}`);
+  assert.equal(waterPanelRes.ok, true, `Expected Space Platform solar_panel over Capys World water coords: ${waterPanelRes.reason}`);
 
-  // Also register a Vulcanus surface so we can assert global active planet is restored after sanitizeCapytorioState
-  const vulcanus = createSurfaceEngine('vulcanus', universe.getSurfaceProperties('vulcanus'));
-  universe.registerSurface('vulcanus', vulcanus, false);
+  // Also register a Lava World surface so we can assert global active planet is restored after sanitizeCapytorioState
+  const lava_world = createSurfaceEngine('lava_world', universe.getSurfaceProperties('lava_world'));
+  universe.registerSurface('lava_world', lava_world, false);
 
   const saved = JSON.parse(JSON.stringify(universe.serializeUniverse()));
   const prevPlanet = getActiveCapytorioPlanet();
@@ -960,15 +960,15 @@ test('Regression: hydrate() preserves orbitalRequests & sanitizeCapytorioState()
   assert.ok(sanitized);
   assert.equal(getActiveCapytorioPlanet(), prevPlanet, 'sanitizeCapytorioState must restore global active planet');
 
-  // Verify Space Platform machine over Nauvis water survived inside surfaces[snapshot.surfaceId]
+  // Verify Space Platform machine over Capys World water survived inside surfaces[snapshot.surfaceId]
   const subPlat = sanitized.surfaces[snapshot.surfaceId];
   assert.ok(subPlat);
   assert.ok(
     subPlat.machines.some((m) => m.variantItemId === 'solar_panel' && m.gx === waterGx && m.gz === waterGz),
-    'sanitizeCapytorioState must preserve Space Platform machines overlapping Nauvis water coordinates'
+    'sanitizeCapytorioState must preserve Space Platform machines overlapping Capys World water coordinates'
   );
 
-  // Verify standalone root activeSurfaceId: 'space_platform_1' also preserves machines over Nauvis water
+  // Verify standalone root activeSurfaceId: 'space_platform_1' also preserves machines over Capys World water
   const platEnv = platEngine.serialize();
   const rootPlatSanitized = sanitizeCapytorioState({
     ...platEnv,
@@ -989,7 +989,7 @@ test('Regression: hydrate() preserves orbitalRequests & sanitizeCapytorioState()
     rootPlatSanitized.surfaces[snapshot.surfaceId].machines.some(
       (m) => m.variantItemId === 'solar_panel' && m.gx === waterGx && m.gz === waterGz
     ),
-    'Standalone root space_platform_1 sanitization must preserve machines overlapping Nauvis water'
+    'Standalone root space_platform_1 sanitization must preserve machines overlapping Capys World water'
   );
 
   // Hydrate into a fresh universe and verify orbitalRequests survived 100%
@@ -999,7 +999,7 @@ test('Regression: hydrate() preserves orbitalRequests & sanitizeCapytorioState()
   assert.equal(restoredPlat.orbitalRequests.length, 2, 'hydrate() must preserve Space Platform orbitalRequests');
   assert.equal(restoredPlat.orbitalRequests[0].itemId, 'steel_plate');
   assert.equal(restoredPlat.orbitalRequests[0].minCount, 75);
-  assert.equal(restoredPlat.orbitalRequests[0].importFromPlanet, 'nauvis');
+  assert.equal(restoredPlat.orbitalRequests[0].importFromPlanet, 'capys_world');
   assert.equal(restoredPlat.orbitalRequests[1].itemId, 'solar_panel');
   assert.equal(restoredPlat.orbitalRequests[1].minCount, 10);
 
@@ -1008,7 +1008,7 @@ test('Regression: hydrate() preserves orbitalRequests & sanitizeCapytorioState()
     {
       surfaceId: 'space_platform_9',
       name: 'Corrupt Test',
-      locationPlanetId: 'nauvis',
+      locationPlanetId: 'capys_world',
       destinationPlanetId: null,
       inTransit: false,
       transitProgress01: 0,
@@ -1018,9 +1018,9 @@ test('Regression: hydrate() preserves orbitalRequests & sanitizeCapytorioState()
       foundationTiles: [null as unknown as [number, number]],
       orbitalRequests: [
         null as unknown as { itemId: string; minCount: number },
-        { itemId: 'iron_plate', minCount: 20, importFromPlanet: 'bad_planet' as 'nauvis' },
+        { itemId: 'iron_plate', minCount: 20, importFromPlanet: 'bad_planet' as 'capys_world' },
       ],
-      schedule: [{ planetId: 'nauvis' }],
+      schedule: [{ planetId: 'capys_world' }],
       scheduleIndex: Number.NaN,
     },
   ]);
@@ -1028,16 +1028,16 @@ test('Regression: hydrate() preserves orbitalRequests & sanitizeCapytorioState()
   assert.equal(recovered.foundationCount, 100, 'Corrupted foundationTiles must fall back to 10x10 deck');
   assert.equal(recovered.orbitalRequests.length, 1);
   assert.equal(recovered.orbitalRequests[0].importFromPlanet, undefined);
-  void nauvis;
+  void capys_world;
 });
 
 test('Regression: Remote View pocket preservation on planet switch, Option A1 autosave-during-Remote-View parity & legacy recovery', () => {
-  const { spaceEngine, orbitalLogistics, triggerTechs, nauvis, universe, createSurfaceEngine } = createSpaceHarness();
-  nauvis.addPocketItem('iron_plate', 77);
-  nauvis.addPocketItem('electronic_circuit', 11);
+  const { spaceEngine, orbitalLogistics, triggerTechs, capys_world, universe, createSurfaceEngine } = createSpaceHarness();
+  capys_world.addPocketItem('iron_plate', 77);
+  capys_world.addPocketItem('electronic_circuit', 11);
 
   const { snapshot } = spaceEngine.createPlatformFromStarterPack(
-    'nauvis',
+    'capys_world',
     universe,
     createSurfaceEngine,
     'Remote View Deck'
@@ -1065,7 +1065,7 @@ test('Regression: Remote View pocket preservation on planet switch, Option A1 au
     },
     capytorioGroup: { visible: true },
     capytorioStepCallbacks: undefined,
-    activeCapytorioPlanetId: 'nauvis' as const,
+    activeCapytorioPlanetId: 'capys_world' as const,
     heroLocalPos: { x: 3.5, z: -2.25 },
     heroCapy: { visible: true },
     ufoFlightState: { phase: 'parked_on_ground' },
@@ -1080,35 +1080,35 @@ test('Regression: Remote View pocket preservation on planet switch, Option A1 au
     vfxEngine: null,
   });
 
-  const host = makeHost(universe, nauvis);
+  const host = makeHost(universe, capys_world);
   const controller = new CapytorioPlayController(
     host as unknown as ConstructorParameters<typeof CapytorioPlayController>[0]
   );
 
-  // 1. Open Remote View onto space_platform_1 -> heroCapy hides, Nauvis pocket untouched
+  // 1. Open Remote View onto space_platform_1 -> heroCapy hides, Capys World pocket untouched
   const openRes = controller.openRemoteViewSurface(snapshot.surfaceId);
   assert.equal(openRes.ok, true);
   assert.equal(controller.isRemoteViewActive(), true);
-  assert.equal(controller.getPhysicalSurfaceId(), 'nauvis');
+  assert.equal(controller.getPhysicalSurfaceId(), 'capys_world');
   assert.equal(controller.getViewedSurfaceId(), snapshot.surfaceId);
   assert.equal(host.heroCapy.visible, false);
 
-  // 2. Serialize while viewing space_platform_1 -> physical stays 'nauvis' with intact player.pocketItems!
+  // 2. Serialize while viewing space_platform_1 -> physical stays 'capys_world' with intact player.pocketItems!
   const savedDuringRemote = universe.serializeUniverse({
     physicalSurfaceId: controller.getPhysicalSurfaceId(),
     viewedSurfaceId: controller.getViewedSurfaceId(),
     remoteViewActive: controller.isRemoteViewActive(),
   });
-  assert.equal(savedDuringRemote.universe.activeSurfaceId, 'nauvis');
-  assert.equal(savedDuringRemote.universe.physicalSurfaceId, 'nauvis');
+  assert.equal(savedDuringRemote.universe.activeSurfaceId, 'capys_world');
+  assert.equal(savedDuringRemote.universe.physicalSurfaceId, 'capys_world');
   assert.equal(savedDuringRemote.universe.viewedSurfaceId, snapshot.surfaceId);
   assert.equal(savedDuringRemote.universe.remoteViewActive, true);
   assert.equal(savedDuringRemote.player.pocketItems.iron_plate, 77);
   assert.equal(savedDuringRemote.player.pocketItems.electronic_circuit, 11);
 
-  // Also verify zero-arg universe.serializeUniverse() still places physical 'nauvis' as activeSurfaceId
+  // Also verify zero-arg universe.serializeUniverse() still places physical 'capys_world' as activeSurfaceId
   const headlessSaved = universe.serializeUniverse();
-  assert.equal(headlessSaved.universe.activeSurfaceId, 'nauvis');
+  assert.equal(headlessSaved.universe.activeSurfaceId, 'capys_world');
   assert.equal(headlessSaved.player.pocketItems.iron_plate, 77);
   assert.equal(headlessSaved.universe.viewedSurfaceId, snapshot.surfaceId);
   assert.equal(headlessSaved.universe.remoteViewActive, true);
@@ -1123,33 +1123,33 @@ test('Regression: Remote View pocket preservation on planet switch, Option A1 au
   );
   ctrl2.syncAfterUniverseHydrate();
 
-  assert.equal(ctrl2.getPhysicalSurfaceId(), 'nauvis');
+  assert.equal(ctrl2.getPhysicalSurfaceId(), 'capys_world');
   assert.equal(ctrl2.getViewedSurfaceId(), snapshot.surfaceId);
   assert.equal(ctrl2.isRemoteViewActive(), true);
   assert.equal(host2.heroCapy.visible, false);
 
-  // Pressing M (exitRemoteView) returns to Nauvis with heroCapy visible and intact pocketItems
+  // Pressing M (exitRemoteView) returns to Capys World with heroCapy visible and intact pocketItems
   assert.equal(ctrl2.exitRemoteView(), true);
   assert.equal(ctrl2.isRemoteViewActive(), false);
   assert.equal(host2.heroCapy.visible, true);
   assert.equal(host2.capytorioEngine.getPocketItemCount('iron_plate'), 77);
   assert.equal(host2.capytorioEngine.getPocketItemCount('electronic_circuit'), 11);
 
-  // 4. Switch planet surface to Vulcanus while in Remote View on space_platform_1 -> pocket & hero preserved!
-  controller.switchCapytorioPlanetSurface('vulcanus');
+  // 4. Switch planet surface to Lava World while in Remote View on space_platform_1 -> pocket & hero preserved!
+  controller.switchCapytorioPlanetSurface('lava_world');
   assert.equal(controller.isRemoteViewActive(), false);
-  assert.equal(controller.getPhysicalSurfaceId(), 'vulcanus');
-  assert.equal(host.activeCapytorioPlanetId, 'vulcanus');
+  assert.equal(controller.getPhysicalSurfaceId(), 'lava_world');
+  assert.equal(host.activeCapytorioPlanetId, 'lava_world');
   assert.equal(host.heroCapy.visible, true);
   assert.equal(host.capytorioEngine.getPocketItemCount('iron_plate'), 77);
   assert.equal(host.capytorioEngine.getPocketItemCount('electronic_circuit'), 11);
-  // Also confirm serializerHost on Vulcanus sees the copied pocketItems (reference not detached!)
+  // Also confirm serializerHost on Lava World sees the copied pocketItems (reference not detached!)
   assert.equal(host.capytorioEngine.serialize().player.pocketItems.iron_plate, 77);
 
-  // Switch back to Nauvis while remotely viewing space_platform_1 -> pocket still preserved!
+  // Switch back to Capys World while remotely viewing space_platform_1 -> pocket still preserved!
   assert.equal(controller.openRemoteViewSurface(snapshot.surfaceId).ok, true);
-  controller.switchCapytorioPlanetSurface('nauvis');
-  assert.equal(controller.getPhysicalSurfaceId(), 'nauvis');
+  controller.switchCapytorioPlanetSurface('capys_world');
+  assert.equal(controller.getPhysicalSurfaceId(), 'capys_world');
   assert.equal(host.capytorioEngine.getPocketItemCount('iron_plate'), 77);
   assert.equal(host.heroCapy.visible, true);
 
@@ -1158,24 +1158,24 @@ test('Regression: Remote View pocket preservation on planet switch, Option A1 au
     ...savedDuringRemote,
     universe: {
       activeSurfaceId: snapshot.surfaceId,
-      physicalSurfaceId: 'nauvis' as const,
+      physicalSurfaceId: 'capys_world' as const,
       visitedPlanets: savedDuringRemote.universe.visitedPlanets,
     },
   };
 
   const h3 = createSpaceHarness();
   h3.universe.hydrateUniverse(platformActiveEnvelope, h3.createSurfaceEngine);
-  assert.equal(h3.universe.getPhysicalSurfaceId(), 'nauvis');
+  assert.equal(h3.universe.getPhysicalSurfaceId(), 'capys_world');
   assert.equal(h3.universe.getHydratedViewedSurfaceId(), snapshot.surfaceId);
   assert.equal(h3.universe.wasHydratedInRemoteView(), true);
-  assert.equal(h3.universe.getSurfaceEngine('nauvis')?.getPocketItemCount('iron_plate'), 77);
-  setActiveCapytorioPlanet('nauvis');
+  assert.equal(h3.universe.getSurfaceEngine('capys_world')?.getPocketItemCount('iron_plate'), 77);
+  setActiveCapytorioPlanet('capys_world');
 });
 
 test('Regression: CapytorioSpacePlatformRenderer 1200 m world-origin, foundation alignment, asteroids & rotated thruster plumes', () => {
   const { spaceEngine, universe, createSurfaceEngine } = createSpaceHarness();
   const { snapshot, engine: platEngine } = spaceEngine.createPlatformFromStarterPack(
-    'nauvis',
+    'capys_world',
     universe,
     createSurfaceEngine
   );
@@ -1262,23 +1262,23 @@ test('Regression: CapytorioSpacePlatformRenderer 1200 m world-origin, foundation
 });
 
 test('Regression: Quickbar launchRocketManual() wires universeHost/createSurfaceEngine and never silently consumes pocket rocket_part', () => {
-  const { orbitalLogistics, nauvis, universe, createSurfaceEngine } = createSpaceHarness();
-  nauvis.unlockedTechs.add('rocket_silo');
-  nauvis.unlockedTechs.add('space_platform');
+  const { orbitalLogistics, capys_world, universe, createSurfaceEngine } = createSpaceHarness();
+  capys_world.unlockedTechs.add('rocket_silo');
+  capys_world.unlockedTechs.add('space_platform');
 
-  const spot = findDryRect(nauvis, 9, 9, 10, 10);
-  const silo = nauvis.placeMachine('rocket_silo', spot.gx, spot.gz, 0, 'rocket_part').machine!;
+  const spot = findDryRect(capys_world, 9, 9, 10, 10);
+  const silo = capys_world.placeMachine('rocket_silo', spot.gx, spot.gz, 0, 'rocket_part').machine!;
   orbitalLogistics.onSiloRocketPartCrafted(silo, 50);
 
   // 1. Failing ready 9x9 silo (cargo with no orbiting platform) must NOT silently consume pocket rocket_part
-  const prevParts = nauvis.getPocketItemCount('rocket_part');
-  nauvis.addPocketItem('rocket_part', 3);
+  const prevParts = capys_world.getPocketItemCount('rocket_part');
+  capys_world.addPocketItem('rocket_part', 3);
   assert.equal(orbitalLogistics.loadItemIntoSiloCargo(silo, 'iron_plate', 20).ok, true);
-  const failRes = nauvis.launchRocketManual(undefined, universe, createSurfaceEngine);
+  const failRes = capys_world.launchRocketManual(undefined, universe, createSurfaceEngine);
   assert.equal(failRes.ok, false);
   assert.ok(failRes.reason?.toLowerCase().includes('space platform'));
   assert.equal(
-    nauvis.getPocketItemCount('rocket_part'),
+    capys_world.getPocketItemCount('rocket_part'),
     prevParts + 3,
     'Pocket rocket_part must NOT be consumed when ready 9x9 silo fails'
   );
@@ -1286,16 +1286,16 @@ test('Regression: Quickbar launchRocketManual() wires universeHost/createSurface
   // 2. Unload iron_plate, load space_platform_starter_pack -> Quickbar launchRocketManual founds space_platform_1!
   orbitalLogistics.unloadItemFromSiloCargo(silo, 'iron_plate', 20);
   assert.equal(orbitalLogistics.loadItemIntoSiloCargo(silo, 'space_platform_starter_pack', 1).ok, true);
-  const foundRes = nauvis.launchRocketManual(undefined, universe, createSurfaceEngine);
+  const foundRes = capys_world.launchRocketManual(undefined, universe, createSurfaceEngine);
   assert.equal(foundRes.ok, true, `Expected Quickbar launch to found Space Platform: ${foundRes.reason}`);
   assert.equal(foundRes.foundedPlatformId, 'space_platform_1');
   assert.ok(universe.getSurfaceEngine('space_platform_1'));
 
   // 3. Reset silo, load iron_plate cargo -> Quickbar launchRocketManual delivers cargo to orbiting hub!
-  for (let i = 0; i < 30; i++) orbitalLogistics.stepSiloTimers(nauvis, 0.25);
+  for (let i = 0; i < 30; i++) orbitalLogistics.stepSiloTimers(capys_world, 0.25);
   orbitalLogistics.onSiloRocketPartCrafted(silo, 50);
   assert.equal(orbitalLogistics.loadItemIntoSiloCargo(silo, 'iron_plate', 35).ok, true);
-  const cargoRes = nauvis.launchRocketManual(undefined, universe, createSurfaceEngine);
+  const cargoRes = capys_world.launchRocketManual(undefined, universe, createSurfaceEngine);
   assert.equal(cargoRes.ok, true, `Expected Quickbar launch to deliver orbital cargo: ${cargoRes.reason}`);
   assert.equal(cargoRes.deliveredCount, 35);
   const hub = universe.getSurfaceEngine('space_platform_1')!.getMachineAt(-4, -4)!;
@@ -1316,7 +1316,7 @@ test('Regression: Background worker checkpointing closes save gap and preserves 
         if (msg.type === 'register_surface') {
           const eng = new CapytorioFactoryEngine();
           eng.surfaceId = msg.surfaceId;
-          eng.sausageDogsEnabled = msg.surfaceId === 'nauvis';
+          eng.sausageDogsEnabled = msg.surfaceId === 'capys_world';
           eng.hydrate(msg.state);
           workerSurfaces.set(msg.surfaceId, {
             engine: eng,
@@ -1403,29 +1403,29 @@ test('Regression: Background worker checkpointing closes save gap and preserves 
   };
 
   const bridge = new CapytorioBackgroundSimBridge(createInProcessBgWorker);
-  const nauvis = new CapytorioFactoryEngine();
-  nauvis.resetToBlankStarterField();
-  nauvis.freeBuildMode = true;
+  const capys_world = new CapytorioFactoryEngine();
+  capys_world.resetToBlankStarterField();
+  capys_world.freeBuildMode = true;
 
-  // Build a fueled stone furnace on Nauvis ready to smelt iron_ore -> iron_plate
-  const spot = findDryRect(nauvis, 3, 3, 6, 6);
-  const furnace = nauvis.placeMachine('stone_furnace', spot.gx, spot.gz, 0).machine!;
+  // Build a fueled stone furnace on Capys World ready to smelt iron_ore -> iron_plate
+  const spot = findDryRect(capys_world, 3, 3, 6, 6);
+  const furnace = capys_world.placeMachine('stone_furnace', spot.gx, spot.gz, 0).machine!;
   furnace.inputBuffer.iron_ore = 20;
   furnace.inputBuffer.coal = 10;
   assert.equal(furnace.outputBuffer.iron_plate ?? 0, 0);
 
-  // Zero Space Platforms -> switching to Vulcanus offloads Nauvis to the background worker
-  const universe = new CapytorioUniverseManager(nauvis, 'nauvis', null, bridge);
-  const vulcanus = new CapytorioFactoryEngine();
-  vulcanus.surfaceId = 'vulcanus';
-  vulcanus.sausageDogsEnabled = false;
-  vulcanus.resetToBlankStarterField();
-  vulcanus.freeBuildMode = true;
-  universe.registerSurface('vulcanus', vulcanus, true);
-  universe.setPhysicalSurfaceId('vulcanus');
-  assert.equal(universe.getOffThreadBackgroundSurfaceCount(), 1, 'Nauvis must offload to background worker');
+  // Zero Space Platforms -> switching to Lava World offloads Capys World to the background worker
+  const universe = new CapytorioUniverseManager(capys_world, 'capys_world', null, bridge);
+  const lava_world = new CapytorioFactoryEngine();
+  lava_world.surfaceId = 'lava_world';
+  lava_world.sausageDogsEnabled = false;
+  lava_world.resetToBlankStarterField();
+  lava_world.freeBuildMode = true;
+  universe.registerSurface('lava_world', lava_world, true);
+  universe.setPhysicalSurfaceId('lava_world');
+  assert.equal(universe.getOffThreadBackgroundSurfaceCount(), 1, 'Capys World must offload to background worker');
 
-  // Step 5+ seconds of sim time while on Vulcanus so worker smelts plates and emits checkpoints
+  // Step 5+ seconds of sim time while on Lava World so worker smelts plates and emits checkpoints
   const prevCpVer = universe.getBackgroundCheckpointVersion();
   for (let i = 0; i < 30; i++) {
     universe.step(0.2);
@@ -1435,85 +1435,85 @@ test('Regression: Background worker checkpointing closes save gap and preserves 
     'Worker checkpoints must bump backgroundCheckpointVersion so autosave triggers'
   );
 
-  // Main-thread nauvis copy is still pre-offload (0 plates), yet serializeUniverse MUST save the worker's smelted plates!
+  // Main-thread capys_world copy is still pre-offload (0 plates), yet serializeUniverse MUST save the worker's smelted plates!
   assert.equal(furnace.outputBuffer.iron_plate ?? 0, 0);
-  const savedWhileOffloaded = universe.serializeUniverse({ physicalSurfaceId: 'vulcanus' });
-  const savedNauvis = savedWhileOffloaded.surfaces.nauvis;
-  assert.ok(savedNauvis, 'Nauvis must be present in surfaces map');
+  const savedWhileOffloaded = universe.serializeUniverse({ physicalSurfaceId: 'lava_world' });
+  const savedNauvis = savedWhileOffloaded.surfaces.capys_world;
+  assert.ok(savedNauvis, 'Capys World must be present in surfaces map');
   const savedFurnace = savedNauvis.machines.find((m) => m.gx === spot.gx && m.gz === spot.gz);
   assert.ok(
     (savedFurnace?.outputBuffer?.iron_plate ?? 0) >= 1,
     `serializeUniverse must capture background worker production (got ${savedFurnace?.outputBuffer?.iron_plate ?? 0})`
   );
 
-  // Simulate player acquiring pocket items & unlocking a tech on Vulcanus before returning to Nauvis
-  nauvis.addPocketItem('steel_plate', 42);
-  nauvis.unlockedTechs.add('steel_processing');
-  universe.switchActiveSurface('nauvis');
-  universe.setPhysicalSurfaceId('nauvis');
+  // Simulate player acquiring pocket items & unlocking a tech on Lava World before returning to Capys World
+  capys_world.addPocketItem('steel_plate', 42);
+  capys_world.unlockedTechs.add('steel_processing');
+  universe.switchActiveSurface('capys_world');
+  universe.setPhysicalSurfaceId('capys_world');
   await new Promise((r) => setTimeout(r, 10));
 
-  // Returning to Nauvis must BOTH hydrate the worker's smelted plates AND preserve player pocket/techs!
-  const restoredFurnace = nauvis.getMachineAt(spot.gx, spot.gz)!;
+  // Returning to Capys World must BOTH hydrate the worker's smelted plates AND preserve player pocket/techs!
+  const restoredFurnace = capys_world.getMachineAt(spot.gx, spot.gz)!;
   assert.ok(
     (restoredFurnace.outputBuffer.iron_plate ?? 0) >= 1,
     'Returning to offloaded planet must hydrate background worker production'
   );
   assert.equal(
-    nauvis.getPocketItemCount('steel_plate'),
+    capys_world.getPocketItemCount('steel_plate'),
     42,
     'Async worker extraction must never clobber player pocketItems'
   );
   assert.ok(
-    nauvis.unlockedTechs.has('steel_processing'),
+    capys_world.unlockedTechs.has('steel_processing'),
     'Async worker extraction must never clobber unlockedTechs'
   );
 
   universe.dispose();
-  setActiveCapytorioPlanet('nauvis');
+  setActiveCapytorioPlanet('capys_world');
 });
 
 test('Optimization & Persistence: Compact v7 save format shrinks payload, strips secondary duplicates & preserves all planets on hydrate', () => {
-  const { nauvis, universe, createSurfaceEngine } = createSpaceHarness();
-  nauvis.unlockedTechs.add('logistics');
-  nauvis.unlockedTechs.add('automation');
-  nauvis.addPocketItem('iron_plate', 50);
+  const { capys_world, universe, createSurfaceEngine } = createSpaceHarness();
+  capys_world.unlockedTechs.add('logistics');
+  capys_world.unlockedTechs.add('automation');
+  capys_world.addPocketItem('iron_plate', 50);
 
-  // Place a mix of starter belts, poles, inserter, chest, and non-starter assembler on Nauvis
-  const origin = findDryRect(nauvis, 14, 6, 4, 4);
+  // Place a mix of starter belts, poles, inserter, chest, and non-starter assembler on Capys World
+  const origin = findDryRect(capys_world, 14, 6, 4, 4);
   for (let i = 0; i < 10; i++) {
-    assert.equal(nauvis.placeMachine('transport_belt', origin.gx + i, origin.gz, 1).ok, true);
+    assert.equal(capys_world.placeMachine('transport_belt', origin.gx + i, origin.gz, 1).ok, true);
   }
-  const beltWithItem = nauvis.getMachineAt(origin.gx, origin.gz)!;
+  const beltWithItem = capys_world.getMachineAt(origin.gx, origin.gz)!;
   beltWithItem.beltItems.push({ item: 'iron_plate', progress: 0.4, lane: 0 });
   beltWithItem.beltItems.push({ item: 'copper_plate', progress: 0.7, lane: 1 });
 
-  const asm = nauvis.placeMachine('assembling_machine_2', origin.gx, origin.gz + 2, 0, 'iron_gear_wheel').machine!;
+  const asm = capys_world.placeMachine('assembling_machine_2', origin.gx, origin.gz + 2, 0, 'iron_gear_wheel').machine!;
   asm.outputBuffer.iron_gear_wheel = 12;
 
-  // Register Vulcanus with machines too (ensuring non-Nauvis sausageDogsEnabled=false never drops machines)
-  const vulcanus = createSurfaceEngine('vulcanus', universe.getSurfaceProperties('vulcanus'));
-  vulcanus.sausageDogsEnabled = false;
-  vulcanus.resetToBlankStarterField();
-  vulcanus.unlockedTechs.add('logistics');
-  vulcanus.unlockedTechs.add('automation');
-  vulcanus.addPocketItem('iron_plate', 50);
-  setActiveCapytorioPlanet('vulcanus');
-  const vSpot = findDryRect(vulcanus, 6, 6, 6, 6);
-  assert.equal(vulcanus.placeMachine('transport_belt', vSpot.gx, vSpot.gz, 1).ok, true);
-  assert.equal(vulcanus.placeMachine('assembling_machine_2', vSpot.gx + 2, vSpot.gz, 0, 'iron_gear_wheel').ok, true);
-  setActiveCapytorioPlanet('nauvis');
-  universe.registerSurface('vulcanus', vulcanus, false);
+  // Register Lava World with machines too (ensuring non-Capys World sausageDogsEnabled=false never drops machines)
+  const lava_world = createSurfaceEngine('lava_world', universe.getSurfaceProperties('lava_world'));
+  lava_world.sausageDogsEnabled = false;
+  lava_world.resetToBlankStarterField();
+  lava_world.unlockedTechs.add('logistics');
+  lava_world.unlockedTechs.add('automation');
+  lava_world.addPocketItem('iron_plate', 50);
+  setActiveCapytorioPlanet('lava_world');
+  const vSpot = findDryRect(lava_world, 6, 6, 6, 6);
+  assert.equal(lava_world.placeMachine('transport_belt', vSpot.gx, vSpot.gz, 1).ok, true);
+  assert.equal(lava_world.placeMachine('assembling_machine_2', vSpot.gx + 2, vSpot.gz, 0, 'iron_gear_wheel').ok, true);
+  setActiveCapytorioPlanet('capys_world');
+  universe.registerSurface('lava_world', lava_world, false);
 
   const compactSaved = universe.serializeUniverse();
   const compactJson = JSON.stringify(compactSaved);
 
   // Verify precomputed manifest counts total machines across both surfaces
-  assert.equal(compactSaved.meta.totalMachineCount, nauvis.machines.size + vulcanus.machines.size);
-  assert.deepEqual(compactSaved.meta.requiredTiers.planets, ['vulcanus']);
+  assert.equal(compactSaved.meta.totalMachineCount, capys_world.machines.size + lava_world.machines.size);
+  assert.deepEqual(compactSaved.meta.requiredTiers.planets, ['lava_world']);
 
   // Verify default fields are omitted on starter belts
-  const emptyBeltRaw = compactSaved.surfaces.nauvis.machines.find(
+  const emptyBeltRaw = compactSaved.surfaces.capys_world.machines.find(
     (m) => m.gx === origin.gx + 1 && m.gz === origin.gz
   )!;
   assert.equal(emptyBeltRaw.variantItemId, undefined, 'Starter variantItemId omitted when default');
@@ -1523,21 +1523,21 @@ test('Optimization & Persistence: Compact v7 save format shrinks payload, strips
   assert.equal(emptyBeltRaw.beltItems, undefined, 'Empty beltItems omitted');
 
   // Verify lane-0 is omitted while lane-1 is preserved
-  const loadedBeltRaw = compactSaved.surfaces.nauvis.machines.find(
+  const loadedBeltRaw = compactSaved.surfaces.capys_world.machines.find(
     (m) => m.gx === origin.gx && m.gz === origin.gz
   )!;
   assert.equal(loadedBeltRaw.beltItems?.[0].lane, undefined);
   assert.equal(loadedBeltRaw.beltItems?.[1].lane, 1);
 
   // Verify surface snapshot structurally omits player-global keys
-  const vulcChild = compactSaved.surfaces.vulcanus as unknown as Record<string, unknown>;
+  const vulcChild = compactSaved.surfaces.lava_world as unknown as Record<string, unknown>;
   assert.ok(vulcChild);
   assert.equal('unlockedTechs' in vulcChild, false, 'Surface snapshot must omit unlockedTechs');
   assert.equal('pocketItems' in vulcChild, false, 'Surface snapshot must omit pocketItems');
 
   // Compare byte size against verbose machine representation
   const verboseCopy = structuredClone(compactSaved);
-  verboseCopy.surfaces.nauvis.machines = verboseCopy.surfaces.nauvis.machines.map((m, idx) => ({
+  verboseCopy.surfaces.capys_world.machines = verboseCopy.surfaces.capys_world.machines.map((m, idx) => ({
     id: idx + 1,
     variantItemId: m.variantItemId ?? 'transport_belt',
     tierMult: m.tierMult ?? 1,
@@ -1555,25 +1555,25 @@ test('Optimization & Persistence: Compact v7 save format shrinks payload, strips
   // Hydrate compact save into fresh universe and verify 100% fidelity on BOTH planets
   const h2 = createSpaceHarness();
   h2.universe.hydrateUniverse(JSON.parse(compactJson), h2.createSurfaceEngine);
-  const rNauvis = h2.universe.getSurfaceEngine('nauvis')!;
-  const rVulc = h2.universe.getSurfaceEngine('vulcanus')!;
-  assert.equal(rNauvis.machines.size, nauvis.machines.size);
+  const rNauvis = h2.universe.getSurfaceEngine('capys_world')!;
+  const rVulc = h2.universe.getSurfaceEngine('lava_world')!;
+  assert.equal(rNauvis.machines.size, capys_world.machines.size);
   assert.equal(rNauvis.getMachineAt(origin.gx, origin.gz)?.beltItems.length, 2);
   assert.equal(rNauvis.getMachineAt(origin.gx, origin.gz)?.beltItems[0].lane, 0);
   assert.equal(rNauvis.getMachineAt(origin.gx, origin.gz)?.beltItems[1].lane, 1);
   assert.equal(rNauvis.getMachineAt(origin.gx, origin.gz + 2)?.outputBuffer.iron_gear_wheel, 12);
-  assert.equal(rVulc.machines.size, vulcanus.machines.size, 'Vulcanus machines must survive hydrate intact');
-  assert.ok(rVulc.unlockedTechs.has('automation'), 'Shared research must resync to Vulcanus on hydrate');
-  setActiveCapytorioPlanet('nauvis');
+  assert.equal(rVulc.machines.size, lava_world.machines.size, 'Lava World machines must survive hydrate intact');
+  assert.ok(rVulc.unlockedTechs.has('automation'), 'Shared research must resync to Lava World on hydrate');
+  setActiveCapytorioPlanet('capys_world');
 });
 
 test('Regression: multi-planet save reload & switch preserves blueprints, equipmentGrid, activeTechId, techDelivered, recentTools & altModeEnabled=false', () => {
-  const { nauvis, universe, createSurfaceEngine, spaceEngine, orbitalLogistics, triggerTechs } =
+  const { capys_world, universe, createSurfaceEngine, spaceEngine, orbitalLogistics, triggerTechs } =
     createSpaceHarness();
 
-  nauvis.altModeEnabled = false;
-  nauvis.unlockedTechs.add('automation');
-  nauvis.blueprintLibrary = [
+  capys_world.altModeEnabled = false;
+  capys_world.unlockedTechs.add('automation');
+  capys_world.blueprintLibrary = [
     {
       id: 'bp_smelter_1',
       label: 'Iron Smelter Row',
@@ -1584,13 +1584,13 @@ test('Regression: multi-planet save reload & switch preserves blueprints, equipm
       entries: [{ toolId: 'stone_furnace', baseType: 'furnace', dx: 0, dz: 0, dir: 0 }],
     },
   ];
-  nauvis.equipmentGrid.armorId = 'power_armor';
-  nauvis.equipmentGrid.modules = [{ id: 'exoskeleton_equipment', x: 0, y: 0 }];
-  nauvis.equipmentGrid.storedEnergyMj = 14.5;
-  nauvis.selectActiveTech('logistics');
+  capys_world.equipmentGrid.armorId = 'power_armor';
+  capys_world.equipmentGrid.modules = [{ id: 'exoskeleton_equipment', x: 0, y: 0 }];
+  capys_world.equipmentGrid.storedEnergyMj = 14.5;
+  capys_world.selectActiveTech('logistics');
   // Seed partial tech delivery & custom quickbar pin
-  const baseHydrate = nauvis.serialize();
-  nauvis.hydrate({
+  const baseHydrate = capys_world.serialize();
+  capys_world.hydrate({
     ...baseHydrate,
     player: {
       ...baseHydrate.player,
@@ -1598,17 +1598,17 @@ test('Regression: multi-planet save reload & switch preserves blueprints, equipm
       recentTools: ['fast_transport_belt', 'inserter', 'stone_furnace'],
     },
   });
-  nauvis.addCompletedMilestones(['milestone_custom_test']);
+  capys_world.addCompletedMilestones(['milestone_custom_test']);
 
-  // Register visited Vulcanus surface and serialize compact multi-planet universe
-  const vulcanus = createSurfaceEngine('vulcanus', universe.getSurfaceProperties('vulcanus'));
-  vulcanus.resetToBlankStarterField();
-  universe.registerSurface('vulcanus', vulcanus, false);
+  // Register visited Lava World surface and serialize compact multi-planet universe
+  const lava_world = createSurfaceEngine('lava_world', universe.getSurfaceProperties('lava_world'));
+  lava_world.resetToBlankStarterField();
+  universe.registerSurface('lava_world', lava_world, false);
 
   const saved = JSON.parse(JSON.stringify(universe.serializeUniverse()));
   assert.equal(saved.player.altModeEnabled, false, 'Explicit altModeEnabled=false must be persisted');
   assert.equal(
-    'blueprintLibrary' in saved.surfaces.vulcanus,
+    'blueprintLibrary' in saved.surfaces.lava_world,
     false,
     'Surface snapshot must not duplicate blueprintLibrary'
   );
@@ -1616,20 +1616,20 @@ test('Regression: multi-planet save reload & switch preserves blueprints, equipm
   // Hydrate into a fresh universe and verify altModeEnabled=false and shared state on BOTH planets
   const h2 = createSpaceHarness();
   h2.universe.hydrateUniverse(saved, h2.createSurfaceEngine);
-  const rNauvis = h2.universe.getSurfaceEngine('nauvis')!;
-  const rVulc = h2.universe.getSurfaceEngine('vulcanus')!;
+  const rNauvis = h2.universe.getSurfaceEngine('capys_world')!;
+  const rVulc = h2.universe.getSurfaceEngine('lava_world')!;
 
   assert.equal(rNauvis.altModeEnabled, false, 'altModeEnabled=false must survive reload');
-  assert.equal(rVulc.blueprintLibrary.length, 1, 'Vulcanus must receive blueprintLibrary on hydrate');
+  assert.equal(rVulc.blueprintLibrary.length, 1, 'Lava World must receive blueprintLibrary on hydrate');
   assert.equal(rVulc.blueprintLibrary[0].label, 'Iron Smelter Row');
-  assert.equal(rVulc.equipmentGrid.armorId, 'power_armor', 'Vulcanus must receive equipmentGrid armor on hydrate');
+  assert.equal(rVulc.equipmentGrid.armorId, 'power_armor', 'Lava World must receive equipmentGrid armor on hydrate');
   assert.equal(rVulc.equipmentGrid.modules.length, 1);
-  assert.equal(rVulc.getUiSnapshot().activeTechId, 'logistics', 'Vulcanus must receive activeTechId on hydrate');
+  assert.equal(rVulc.getUiSnapshot().activeTechId, 'logistics', 'Lava World must receive activeTechId on hydrate');
   assert.equal(rVulc.serialize().player.techDelivered.automation_science_pack, 7);
   assert.equal(rVulc.getUiSnapshot().recentTools[0], 'fast_transport_belt');
   assert.ok(rVulc.getCompletedMilestones().has('milestone_custom_test'));
 
-  // Now switch physical surface to Vulcanus via CapytorioPlayController, re-serialize, and verify nothing was wiped
+  // Now switch physical surface to Lava World via CapytorioPlayController, re-serialize, and verify nothing was wiped
   const host = {
     capytorioEngine: rNauvis,
     capytorioUniverse: h2.universe,
@@ -1651,7 +1651,7 @@ test('Regression: multi-planet save reload & switch preserves blueprints, equipm
     },
     capytorioGroup: { visible: true },
     capytorioStepCallbacks: undefined,
-    activeCapytorioPlanetId: 'nauvis' as const,
+    activeCapytorioPlanetId: 'capys_world' as const,
     heroLocalPos: { x: 0, z: 0 },
     heroCapy: { visible: true },
     ufoFlightState: { phase: 'parked_on_ground' },
@@ -1668,43 +1668,43 @@ test('Regression: multi-planet save reload & switch preserves blueprints, equipm
   const controller = new CapytorioPlayController(
     host as unknown as ConstructorParameters<typeof CapytorioPlayController>[0]
   );
-  controller.switchCapytorioPlanetSurface('vulcanus');
+  controller.switchCapytorioPlanetSurface('lava_world');
 
   const savedOnVulcanus = JSON.parse(JSON.stringify(h2.universe.serializeUniverse()));
-  assert.equal(savedOnVulcanus.universe.activeSurfaceId, 'vulcanus');
+  assert.equal(savedOnVulcanus.universe.activeSurfaceId, 'lava_world');
   assert.equal(
     savedOnVulcanus.player.blueprintLibrary?.length,
     1,
-    'Blueprints must survive switching to Vulcanus and resaving'
+    'Blueprints must survive switching to Lava World and resaving'
   );
   assert.equal(savedOnVulcanus.player.equipmentGrid?.armorId, 'power_armor');
   assert.equal(savedOnVulcanus.player.activeTechId, 'logistics');
   assert.equal(savedOnVulcanus.player.techDelivered?.automation_science_pack, 7);
   assert.equal(savedOnVulcanus.player.recentTools?.[0], 'fast_transport_belt');
-  setActiveCapytorioPlanet('nauvis');
+  setActiveCapytorioPlanet('capys_world');
 });
 
 test('Regression (Bug 2): heroWeaponLoadout, equipmentGrid.shieldHp, and deep-cloned blueprintLibrary survive switchActiveSurface() and serializeUniverse()', () => {
-  const { nauvis, universe, createSurfaceEngine } = createSpaceHarness();
-  nauvis.freeBuildMode = true;
+  const { capys_world, universe, createSurfaceEngine } = createSpaceHarness();
+  capys_world.freeBuildMode = true;
 
   // 1. Configure custom 3-slot hero weapon loadout (active slot 1)
-  nauvis.heroWeaponLoadout.slots[0] = { weaponId: 'submachine_gun', ammoId: 'piercing_rounds_magazine' };
-  nauvis.heroWeaponLoadout.slots[1] = { weaponId: 'rocket_launcher', ammoId: 'rocket' };
-  nauvis.heroWeaponLoadout.slots[2] = { weaponId: 'teslagun', ammoId: 'tesla_ammo' };
-  nauvis.heroWeaponLoadout.activeSlotIndex = 1;
+  capys_world.heroWeaponLoadout.slots[0] = { weaponId: 'submachine_gun', ammoId: 'piercing_rounds_magazine' };
+  capys_world.heroWeaponLoadout.slots[1] = { weaponId: 'rocket_launcher', ammoId: 'rocket' };
+  capys_world.heroWeaponLoadout.slots[2] = { weaponId: 'teslagun', ammoId: 'tesla_ammo' };
+  capys_world.heroWeaponLoadout.activeSlotIndex = 1;
 
   // 2. Equip armor with Energy Shield MK2 + Battery and set partial shield HP
-  nauvis.equipmentGrid.armorId = 'power_armor_mk2';
-  nauvis.equipmentGrid.modules = [
+  capys_world.equipmentGrid.armorId = 'power_armor_mk2';
+  capys_world.equipmentGrid.modules = [
     { id: 'energy_shield_mk2_equipment', x: 0, y: 0 },
     { id: 'battery_mk2_equipment', x: 2, y: 0 },
   ];
-  nauvis.equipmentGrid.storedEnergyMj = 82.5;
-  nauvis.equipmentGrid.shieldHp = 137.5;
+  capys_world.equipmentGrid.storedEnergyMj = 82.5;
+  capys_world.equipmentGrid.shieldHp = 137.5;
 
   // 3. Seed a Factorio 2.0/2.1 blueprint with nested mutable arrays & objects
-  nauvis.blueprintLibrary = [
+  capys_world.blueprintLibrary = [
     {
       id: 'bp_multi_planet_test',
       label: 'Rail + Wire + Parameter Blueprint',
@@ -1743,23 +1743,23 @@ test('Regression (Bug 2): heroWeaponLoadout, equipmentGrid.shieldHp, and deep-cl
     },
   ];
 
-  // Register Vulcanus and switch active surface directly via UniverseManager.switchActiveSurface()
-  const vulcanus = createSurfaceEngine('vulcanus', universe.getSurfaceProperties('vulcanus'));
-  vulcanus.resetToBlankStarterField();
-  universe.registerSurface('vulcanus', vulcanus, false);
-  assert.equal(universe.switchActiveSurface('vulcanus'), true);
+  // Register Lava World and switch active surface directly via UniverseManager.switchActiveSurface()
+  const lava_world = createSurfaceEngine('lava_world', universe.getSurfaceProperties('lava_world'));
+  lava_world.resetToBlankStarterField();
+  universe.registerSurface('lava_world', lava_world, false);
+  assert.equal(universe.switchActiveSurface('lava_world'), true);
 
   // Verify heroWeaponLoadout & shieldHp survived surface switch
-  assert.equal(vulcanus.heroWeaponLoadout.activeSlotIndex, 1);
-  assert.equal(vulcanus.heroWeaponLoadout.slots[0].weaponId, 'submachine_gun');
-  assert.equal(vulcanus.heroWeaponLoadout.slots[1].weaponId, 'rocket_launcher');
-  assert.equal(vulcanus.heroWeaponLoadout.slots[1].ammoId, 'rocket');
-  assert.equal(vulcanus.heroWeaponLoadout.slots[2].weaponId, 'teslagun');
-  assert.equal(vulcanus.equipmentGrid.shieldHp, 137.5, 'equipmentGrid.shieldHp must persist across switchActiveSurface()');
+  assert.equal(lava_world.heroWeaponLoadout.activeSlotIndex, 1);
+  assert.equal(lava_world.heroWeaponLoadout.slots[0].weaponId, 'submachine_gun');
+  assert.equal(lava_world.heroWeaponLoadout.slots[1].weaponId, 'rocket_launcher');
+  assert.equal(lava_world.heroWeaponLoadout.slots[1].ammoId, 'rocket');
+  assert.equal(lava_world.heroWeaponLoadout.slots[2].weaponId, 'teslagun');
+  assert.equal(lava_world.equipmentGrid.shieldHp, 137.5, 'equipmentGrid.shieldHp must persist across switchActiveSurface()');
 
   // Verify deep clone isolation on all nested blueprint sub-arrays/objects
-  const vBp = vulcanus.blueprintLibrary[0];
-  const nBp = nauvis.blueprintLibrary[0];
+  const vBp = lava_world.blueprintLibrary[0];
+  const nBp = capys_world.blueprintLibrary[0];
   assert.ok(vBp && nBp);
   vBp.entries[0].inserterFilters!.push('copper_plate');
   vBp.wires!.push({ fromIndex: 0, fromConnector: 2, toIndex: 0, toConnector: 4 });
@@ -1778,18 +1778,18 @@ test('Regression (Bug 2): heroWeaponLoadout, equipmentGrid.shieldHp, and deep-cl
   assert.deepEqual(nBp.bookPath, ['Starter Book', 'Rails'], 'Blueprint bookPath must not share references');
 
   // Verify serializeUniverse() preserves heroWeaponLoadout in player and omits it from surface snapshots
-  const serialized = universe.serializeUniverse({ physicalSurfaceId: 'nauvis' });
+  const serialized = universe.serializeUniverse({ physicalSurfaceId: 'capys_world' });
   assert.equal(serialized.player.heroWeaponLoadout?.activeSlotIndex, 1);
   assert.equal(serialized.player.heroWeaponLoadout?.slots[1]?.weaponId, 'rocket_launcher');
   assert.equal(serialized.player.equipmentGrid?.shieldHp, 137.5);
   assert.equal(
-    'heroWeaponLoadout' in (serialized.surfaces.vulcanus as unknown as Record<string, unknown>),
+    'heroWeaponLoadout' in (serialized.surfaces.lava_world as unknown as Record<string, unknown>),
     false,
     'Surface snapshots must not duplicate heroWeaponLoadout'
   );
 
   // Verify UI snapshot clone preserves rails, wires, tiles, schedules, parameters & bookPath
-  const uiSnap = nauvis.getUiSnapshot();
+  const uiSnap = capys_world.getUiSnapshot();
   assert.equal(uiSnap.blueprintLibrary[0]?.wires?.length, 1);
   assert.equal(uiSnap.blueprintLibrary[0]?.tiles?.length, 1);
   assert.equal(uiSnap.blueprintLibrary[0]?.rails?.length, 1);
@@ -1797,7 +1797,7 @@ test('Regression (Bug 2): heroWeaponLoadout, equipmentGrid.shieldHp, and deep-cl
   assert.equal(uiSnap.blueprintLibrary[0]?.parameters?.length, 1);
   assert.deepEqual(uiSnap.blueprintLibrary[0]?.bookPath, ['Starter Book', 'Rails']);
 
-  setActiveCapytorioPlanet('nauvis');
+  setActiveCapytorioPlanet('capys_world');
 });
 
 

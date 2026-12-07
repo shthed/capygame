@@ -49,7 +49,7 @@ export interface CapytorioOrbitalRequest {
 export type CapytorioSpaceLocationId =
   | CapytorioPlanetId
   | 'solar_system_edge'
-  | 'shattered_planet';
+  | 'booped_planet';
 
 export interface CapytorioSpaceRouteStop {
   planetId: CapytorioSpaceLocationId;

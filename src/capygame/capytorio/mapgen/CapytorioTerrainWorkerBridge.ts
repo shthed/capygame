@@ -6,7 +6,7 @@
  * when Web Workers are unavailable (e.g. Node.js tests).
  */
 
-import type { CapytorioMapGenConfig } from '../core/FactorioMapExchangeCodec';
+import type { CapytorioMapGenConfig } from '../core/CapytorioMapExchangeCodec';
 import {
   CAPYTORIO_PLANET_IDS,
   type CapytorioPlanetId,
@@ -25,7 +25,7 @@ import type {
   CapytorioTerrainWorkerOutboundMessage,
 } from '../workers/capytorioTerrain.worker';
 
-export interface BakedNauvisPlanetSurfaceMap {
+export interface BakedCapysWorldPlanetSurfaceMap {
   readonly planetId: CapytorioPlanetId;
   readonly revision: number;
   readonly width: number;
@@ -51,8 +51,8 @@ const MAX_INFLIGHT_CHUNKS = 32;
 const MAX_INFLIGHT_CHUNKS_PER_SCALE = 8;
 const MAX_INFLIGHT_GAMEPLAY_CHUNKS = 12;
 const GAMEPLAY_CHUNK_SIZE = 32;
-export const DEFAULT_NAUVIS_PLANET_MAP_WIDTH = 512;
-export const DEFAULT_NAUVIS_PLANET_MAP_HEIGHT = 256;
+export const DEFAULT_CAPYS_WORLD_PLANET_MAP_WIDTH = 512;
+export const DEFAULT_CAPYS_WORLD_PLANET_MAP_HEIGHT = 256;
 const SOLAR_PLANET_OVERVIEW_WIDTH = 256;
 const SOLAR_PLANET_OVERVIEW_HEIGHT = 128;
 
@@ -135,7 +135,7 @@ export class CapytorioTerrainWorkerBridge {
   private worker: Worker | null = null;
   private workerBroken = false;
   private syncedRevision = -1;
-  private syncedPlanetId: CapytorioPlanetId = 'nauvis';
+  private syncedPlanetId: CapytorioPlanetId = 'capys_world';
   private syncedConfigSignature = '';
   private activeConfig: CapytorioMapGenConfig | null = null;
 
@@ -146,7 +146,7 @@ export class CapytorioTerrainWorkerBridge {
 
   // Velocity-aware gameplay chunk prefetch tracking (zero allocations per frame)
   private lastPrefetchRevision = -1;
-  private lastPrefetchPlanet: CapytorioPlanetId = 'nauvis';
+  private lastPrefetchPlanet: CapytorioPlanetId = 'capys_world';
   private lastPrefetchCx = Number.NaN;
   private lastPrefetchCy = Number.NaN;
   private lastPrefetchDirX = 0;
@@ -163,10 +163,10 @@ export class CapytorioTerrainWorkerBridge {
     }
   >();
 
-  private planetMap: BakedNauvisPlanetSurfaceMap | null = null;
-  private readonly planetMapsByPlanet = new Map<CapytorioPlanetId, BakedNauvisPlanetSurfaceMap>();
+  private planetMap: BakedCapysWorldPlanetSurfaceMap | null = null;
+  private readonly planetMapsByPlanet = new Map<CapytorioPlanetId, BakedCapysWorldPlanetSurfaceMap>();
   private readonly requestedPlanetMapKeys = new Set<string>();
-  private planetMapListeners: Array<(map: BakedNauvisPlanetSurfaceMap) => void> = [];
+  private planetMapListeners: Array<(map: BakedCapysWorldPlanetSurfaceMap) => void> = [];
 
   private ensureWorker(): Worker | null {
     if (this.workerBroken || typeof Worker === 'undefined') {
@@ -230,7 +230,7 @@ export class CapytorioTerrainWorkerBridge {
     }
 
     if (msg.type === 'planet_map_ready') {
-      const pId = msg.planetId ?? 'nauvis';
+      const pId = msg.planetId ?? 'capys_world';
       const existing = this.planetMapsByPlanet.get(pId);
       // Never let an older lower-resolution overview overwrite an already-baked full pyramid at the same revision
       if (
@@ -241,7 +241,7 @@ export class CapytorioTerrainWorkerBridge {
       ) {
         return;
       }
-      const baked: BakedNauvisPlanetSurfaceMap = {
+      const baked: BakedCapysWorldPlanetSurfaceMap = {
         planetId: pId,
         revision: this.syncedRevision,
         width: msg.width,
@@ -327,7 +327,7 @@ export class CapytorioTerrainWorkerBridge {
     revision: number,
     config: CapytorioMapGenConfig,
     autoBakePlanetMap: boolean = true,
-    planetId: CapytorioPlanetId = 'nauvis'
+    planetId: CapytorioPlanetId = 'capys_world'
   ): void {
     if (
       this.syncedRevision === revision &&
@@ -364,12 +364,12 @@ export class CapytorioTerrainWorkerBridge {
       };
       worker.postMessage(msg);
       if (autoBakePlanetMap) {
-        // Only bake the active planet immediately so off-planet Space Age maps (Vulcanus/Gleba/Aquilo)
+        // Only bake the active planet immediately so off-planet Space Age maps (Lava World/Swamp World/Penguin World)
         // never clog the single worker for seconds and starve high-altitude macro clipmap chunks!
         this.requestPlanetMapForPlanet(
           planetId,
-          DEFAULT_NAUVIS_PLANET_MAP_WIDTH,
-          DEFAULT_NAUVIS_PLANET_MAP_HEIGHT,
+          DEFAULT_CAPYS_WORLD_PLANET_MAP_WIDTH,
+          DEFAULT_CAPYS_WORLD_PLANET_MAP_HEIGHT,
           true,
           false
         );
@@ -614,11 +614,11 @@ export class CapytorioTerrainWorkerBridge {
   /** Queues an off-thread bake of any Space Age planet's equirectangular globe (or bakes sync if forced). */
   public requestPlanetMapForPlanet(
     planetId: CapytorioPlanetId,
-    width: number = DEFAULT_NAUVIS_PLANET_MAP_WIDTH,
-    height: number = DEFAULT_NAUVIS_PLANET_MAP_HEIGHT,
+    width: number = DEFAULT_CAPYS_WORLD_PLANET_MAP_WIDTH,
+    height: number = DEFAULT_CAPYS_WORLD_PLANET_MAP_HEIGHT,
     includeOrbitalPyramid: boolean = width >= 256,
     allowSyncFallback: boolean = false
-  ): BakedNauvisPlanetSurfaceMap | null {
+  ): BakedCapysWorldPlanetSurfaceMap | null {
     const existing = this.planetMapsByPlanet.get(planetId);
     const needsPyramidUpgrade =
       includeOrbitalPyramid && existing && !existing.regionalRgba;
@@ -655,7 +655,7 @@ export class CapytorioTerrainWorkerBridge {
         height,
         includeOrbitalPyramid
       );
-      const baked: BakedNauvisPlanetSurfaceMap = {
+      const baked: BakedCapysWorldPlanetSurfaceMap = {
         planetId,
         revision: this.syncedRevision,
         width: result.width,
@@ -682,10 +682,10 @@ export class CapytorioTerrainWorkerBridge {
 
   /** Queues an off-thread bake of the active planet map (backwards-compatible helper). */
   public requestPlanetMap(
-    width: number = DEFAULT_NAUVIS_PLANET_MAP_WIDTH,
-    height: number = DEFAULT_NAUVIS_PLANET_MAP_HEIGHT,
+    width: number = DEFAULT_CAPYS_WORLD_PLANET_MAP_WIDTH,
+    height: number = DEFAULT_CAPYS_WORLD_PLANET_MAP_HEIGHT,
     allowSyncFallback: boolean = false
-  ): BakedNauvisPlanetSurfaceMap | null {
+  ): BakedCapysWorldPlanetSurfaceMap | null {
     return this.requestPlanetMapForPlanet(
       this.syncedPlanetId,
       width,
@@ -695,14 +695,14 @@ export class CapytorioTerrainWorkerBridge {
     );
   }
 
-  public getBakedPlanetMap(planetId: CapytorioPlanetId = this.syncedPlanetId): BakedNauvisPlanetSurfaceMap | null {
+  public getBakedPlanetMap(planetId: CapytorioPlanetId = this.syncedPlanetId): BakedCapysWorldPlanetSurfaceMap | null {
     const map = this.planetMapsByPlanet.get(planetId) ?? (planetId === this.syncedPlanetId ? this.planetMap : null);
     if (!map) return null;
     return map;
   }
 
   public onPlanetMapReady(
-    listener: (map: BakedNauvisPlanetSurfaceMap) => void
+    listener: (map: BakedCapysWorldPlanetSurfaceMap) => void
   ): () => void {
     this.planetMapListeners.push(listener);
     for (const map of this.planetMapsByPlanet.values()) {

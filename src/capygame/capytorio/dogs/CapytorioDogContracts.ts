@@ -54,7 +54,7 @@ export interface CapytorioSausageDogKennelState {
 export interface CapytorioSausageDogState {
   id: number;
   kennelId: number;
-  prototypeId: string; // e.g. 'nauvis-meadow-sausage-dog'
+  prototypeId: string; // e.g. 'capys_world-meadow-sausage-dog'
   tier: CapytorioSausageDogEvolutionTier;
   state: CapytorioSausageDogBehaviorState;
   // Head world-local position & yaw
@@ -378,9 +378,9 @@ export type CapytorioCombatCapsuleId =
   | 'cluster_grenade'
   | 'poison_capsule'
   | 'slowdown_capsule'
-  | 'defender_capsule'
-  | 'distractor_capsule'
-  | 'destroyer_capsule';
+  | 'defender_bee_capsule'
+  | 'distractor_bee_capsule'
+  | 'destroyer_bee_capsule';
 
 export interface CapytorioHeroWeaponSlot {
   weaponId: CapytorioHandheldWeaponId | null;
@@ -401,9 +401,9 @@ export type CapytorioCombatProjectileKind =
   | 'rocket'
   | 'explosive_rocket'
   | 'atomic_bomb'
-  | 'defender_capsule'
-  | 'distractor_capsule'
-  | 'destroyer_capsule';
+  | 'defender_bee_capsule'
+  | 'distractor_bee_capsule'
+  | 'destroyer_bee_capsule';
 
 export type CapytorioCombatCloudKind = 'citrus_repellent' | 'slowdown_mist';
 

@@ -252,7 +252,7 @@ test('Factory Engine: Free Build Mode bypasses tech, ingredient, and stock gates
   assert.equal(engine.getUiSnapshot().maxUnlockedQuality, 'normal');
   assert.equal(engine.isRecipeUnlocked('nuclear_reactor'), false);
   assert.equal(engine.grantFreePocketItem('iron_ore', 10), false);
-  const blockedAgain = engine.placeMachine('roboport', 16, 10, 0);
+  const blockedAgain = engine.placeMachine('beeport', 16, 10, 0);
   assert.equal(blockedAgain.ok, false);
 });
 
@@ -368,16 +368,16 @@ test('3D Model Footprint Guard: all 43 dedicated buildings fit their exact tile 
     assert.equal(variantSkipsDefaultPlinth(id), true, `${id} should skip generic 1x1 plinth`);
   }
 
-  // Verify 4x4 roboport scales cleanly into its 10x10m footprint (0.70..0.95)
+  // Verify 4x4 beeport scales cleanly into its 10x10m footprint (0.70..0.95)
   const roboGroup = new THREE.Group();
-  buildDedicatedVariantModel('roboport', roboGroup, ctx);
-  resolveMachineVisualScale('chest', 'roboport', 4, 4, scaleOut);
+  buildDedicatedVariantModel('beeport', roboGroup, ctx);
+  resolveMachineVisualScale('chest', 'beeport', 4, 4, scaleOut);
   roboGroup.scale.set(scaleOut[0], scaleOut[1], scaleOut[2]);
   roboGroup.updateMatrixWorld(true);
   new THREE.Box3().setFromObject(roboGroup).getSize(sz);
   assert.ok(
     sz.x >= 7.0 && sz.x <= 9.8 && sz.z >= 7.0 && sz.z <= 9.8,
-    `4x4 roboport should fill ~7.6-7.8m of its 10x10m footprint, got ${sz.x.toFixed(2)}x${sz.z.toFixed(2)}m`
+    `4x4 beeport should fill ~7.6-7.8m of its 10x10m footprint, got ${sz.x.toFixed(2)}x${sz.z.toFixed(2)}m`
   );
   dummyMat.dispose();
 });

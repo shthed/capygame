@@ -48,7 +48,7 @@ import {
   encodeFactorioBlueprintBookString,
   encodeFactorioBlueprintString,
   getSampleStarterMallAbsoluteEntries,
-} from '../core/FactorioBlueprintCodec';
+} from '../core/CapytorioBlueprintCodec';
 import {
   CAPYTORIO_BEACON_SPEC,
   CAPYTORIO_ENTITY_CATALOG,
@@ -207,7 +207,7 @@ test('Capytorio spawns as a blank starter ore field with generous starter kit', 
   assert.equal(engine.getLandingPadItemCount('coal'), 20);
   assert.equal(engine.powerSupplyMw, 40);
 
-  // Center landing tile is clean build ground; genuine factorio-mapgen Nauvis spawns all 4 starter resources around origin
+  // Center landing tile is clean build ground; genuine factorio-mapgen Capys World spawns all 4 starter resources around origin
   assert.equal(sampleCapytorioBaseResource(0, 0), null);
   const starterFound = new Set<string>();
   for (let gx = -128; gx <= 128; gx += 2) {
@@ -217,7 +217,7 @@ test('Capytorio spawns as a blank starter ore field with generous starter kit', 
     }
   }
   for (const r of ['iron_ore', 'copper_ore', 'coal', 'stone']) {
-    assert.equal(starterFound.has(r), true, `Nauvis starting area must include ${r}`);
+    assert.equal(starterFound.has(r), true, `Capys World starting area must include ${r}`);
   }
 });
 
@@ -234,7 +234,7 @@ test('Capytorio provides infinite unbounded procedural ore chunks far from origi
     }
     if (foundFarChunkOre) break;
   }
-  assert.equal(foundFarChunkOre, true, 'far away Nauvis chunks should contain procedural ore seams');
+  assert.equal(foundFarChunkOre, true, 'far away Capys World chunks should contain procedural ore seams');
 
   const engine = new CapytorioFactoryEngine();
   // Locate a dry land tile far across the far hemisphere (avoiding procedural oceans/lakes/rivers)
@@ -282,7 +282,7 @@ test('Capytorio hand-mining, full Drill -> Belt -> Furnace -> Chest automation, 
       }
     }
   }
-  assert.equal(foundIron, true, 'Found starter iron_ore tile on Nauvis');
+  assert.equal(foundIron, true, 'Found starter iron_ore tile on Capys World');
   assert.equal(engine.getResourceAt(oreGx, oreGz)?.resource, 'iron_ore');
 
   const mined = engine.handMineAt(oreGx, oreGz, 3);
@@ -490,7 +490,7 @@ test('Capytorio drag belt-painting aligns corners, pipette samples recipes, manu
 test('Capytorio grove trees yield Wood (+ bonus Fresh orange), fuel Steam engines, and milestone/tech callbacks grant zero CapyCoins', () => {
   const engine = new CapytorioFactoryEngine();
 
-  // Locate a deterministic factorio-mapgen tree around the Nauvis starting area
+  // Locate a deterministic factorio-mapgen tree around the Capys World starting area
   let treeGx = 0;
   let treeGz = 0;
   let found = false;
@@ -503,7 +503,7 @@ test('Capytorio grove trees yield Wood (+ bonus Fresh orange), fuel Steam engine
       }
     }
   }
-  assert.equal(found, true, 'expected deterministic Nauvis trees');
+  assert.equal(found, true, 'expected deterministic Capys World trees');
   assert.equal(engine.hasTreeAt(treeGx, treeGz), true);
   assert.equal(engine.getPocketItemCount('wood'), 0);
   assert.equal(engine.getPocketItemCount('orange'), 0);
@@ -545,7 +545,7 @@ test('Capytorio grove trees yield Wood (+ bonus Fresh orange), fuel Steam engine
       }
     }
   }
-  assert.equal(drillPlaced, true, 'Placed drill on Nauvis iron_ore');
+  assert.equal(drillPlaced, true, 'Placed drill on Capys World iron_ore');
   let treeGx2 = 0;
   let treeGz2 = 0;
   let found2 = false;
@@ -1807,7 +1807,7 @@ test('CapytorioPedia resolves machines, variants, ores, trees, beacon, terrain, 
       }
     }
   }
-  assert.equal(foundIronPedia, true, 'Found Nauvis iron_ore seam for CapytorioPedia');
+  assert.equal(foundIronPedia, true, 'Found Capys World iron_ore seam for CapytorioPedia');
   const ironOreInspect = engine.inspectTileSnapshot(ironX, ironZ);
   assert.equal(ironOreInspect.resource?.id, 'iron_ore');
   assert.equal(resolvePediaIdFromTileInspection(ironOreInspect), 'iron_ore');
@@ -2411,7 +2411,7 @@ test('Capytorio terrain generator creates lakes, rivers, and oceans while keepin
     }
   }
 
-  // 2. Scan surrounding Nauvis region (-140..140) and verify authentic Factorio water & biome tiles exist
+  // 2. Scan surrounding Capys World region (-140..140) and verify authentic Factorio water & biome tiles exist
   const counts: Record<string, number> = {
     lush_grass: 0,
     grass: 0,
@@ -2444,7 +2444,7 @@ test('Capytorio terrain generator creates lakes, rivers, and oceans while keepin
   }
 
   assert.ok(counts.grass + counts.lush_grass > 100, 'Expected abundant temperate & lush grass');
-  assert.ok(counts.dirt > 100, 'Expected Nauvis dirt tiles');
+  assert.ok(counts.dirt > 100, 'Expected Capys World dirt tiles');
   assert.ok(counts.sand > 10, 'Expected sandy desert/beach tiles');
   assert.ok(counts.lake > 10, 'Expected inland freshwater water tiles');
   assert.ok(counts.ocean > 50, 'Expected deep water ocean basins');
@@ -2929,7 +2929,7 @@ test('All 10 new infrastructure buildings place with exact footprints, round-tri
     { id: 'train_stop', expectedW: 2, expectedH: 2, factorioName: 'train-stop' },
     { id: 'locomotive', expectedW: 2, expectedH: 6, factorioName: 'locomotive' },
     { id: 'cargo_wagon', expectedW: 2, expectedH: 6, factorioName: 'cargo-wagon' },
-    { id: 'roboport', expectedW: 4, expectedH: 4, factorioName: 'roboport' },
+    { id: 'beeport', expectedW: 4, expectedH: 4, factorioName: 'beeport' },
   ];
 
   const placedCoords: Array<{ id: string; gx: number; gz: number }> = [];
@@ -3132,15 +3132,15 @@ test('Capytorio3DRenderer constructs distinct procedural 3D meshes & ghosts for 
       'Every one of the 29 dedicated variants has a unique procedural geometry signature'
     );
 
-    // 2. Verify live sync() animates roboport hovering drones, radar dish, sentry turret, and steam turbine
-    engine.addPocketItem('roboport', 1);
-    engine.addPocketItem('logistic_robot', 4);
+    // 2. Verify live sync() animates beeport hovering drones, radar dish, sentry turret, and steam turbine
+    engine.addPocketItem('beeport', 1);
+    engine.addPocketItem('forager_bee', 4);
     engine.addPocketItem('radar', 1);
     engine.addPocketItem('laser_turret', 1);
     engine.addPocketItem('steam_turbine', 1);
     const spots: Array<{ id: string; gx: number; gz: number }> = [];
     let sx = 12;
-    for (const vid of ['roboport', 'radar', 'laser_turret', 'steam_turbine']) {
+    for (const vid of ['beeport', 'radar', 'laser_turret', 'steam_turbine']) {
       const fp = getCapytorioFootprint(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[vid].baseType, vid, 0);
       for (let gz = -4; gz <= 20; gz += 4) {
         if (engine.canFootprintFit(sx, gz, fp.width, fp.height)) {
@@ -3164,14 +3164,14 @@ test('Capytorio3DRenderer constructs distinct procedural 3D meshes & ghosts for 
     );
     const activeMap = (renderer as unknown as { activeMachineGroups: Map<string, THREE.Group> })
       .activeMachineGroups;
-    const roboSpot = spots.find((s) => s.id === 'roboport')!;
+    const roboSpot = spots.find((s) => s.id === 'beeport')!;
     const roboGroup = activeMap.get(tileKey(roboSpot.gx, roboSpot.gz));
-    assert.ok(roboGroup, 'Roboport synced to activeMachineGroups');
+    assert.ok(roboGroup, 'Beeport synced to activeMachineGroups');
     const drones = roboGroup.userData.roboDrones as THREE.Object3D[];
     assert.equal(drones.length, 6);
-    assert.equal(drones.filter((d) => d.visible).length, 4, '4 roboport drones visible with 4 pocket bots');
+    assert.equal(drones.filter((d) => d.visible).length, 4, '4 beeport drones visible with 4 pocket bots');
     // Also verify adding 2 more bots activates all 6 pooled drones
-    engine.addPocketItem('construction_robot', 2);
+    engine.addPocketItem('worker_bee', 2);
     renderer.sync(
       engine,
       capytorioGridToWorldX(18),
@@ -3181,7 +3181,7 @@ test('Capytorio3DRenderer constructs distinct procedural 3D meshes & ghosts for 
       true,
       40
     );
-    assert.equal(drones.filter((d) => d.visible).length, 6, 'All 6 roboport drones visible with 6 bots');
+    assert.equal(drones.filter((d) => d.visible).length, 6, 'All 6 beeport drones visible with 6 bots');
 
     // 3. Verify all 16 CAPYTORIO_ITEM_SHAPES geometries exist, are grounded at Y = 0, and fit belt slot pitch
     assert.equal(CAPYTORIO_ITEM_SHAPES.length, 16);
@@ -3312,7 +3312,7 @@ test('Phase 2: Hand-crafting queue conserves items exactly on surplus, nested in
     player: { ...baseCraft.player, pocketItems: { iron_plate: 10, copper_plate: 10 } },
     surfaces: {
       ...baseCraft.surfaces,
-      nauvis: { ...baseCraft.surfaces.nauvis, machines: [] },
+      capys_world: { ...baseCraft.surfaces.capys_world, machines: [] },
     },
   });
 
@@ -3338,7 +3338,7 @@ test('Phase 2: Hand-crafting queue conserves items exactly on surplus, nested in
     player: { ...baseLab.player, pocketItems: { iron_plate: 50, copper_plate: 20 } },
     surfaces: {
       ...baseLab.surfaces,
-      nauvis: { ...baseLab.surfaces.nauvis, machines: [] },
+      capys_world: { ...baseLab.surfaces.capys_world, machines: [] },
     },
   });
   assert.equal(engine.enqueuePocketCraft('lab', 1).ok, true);
@@ -3594,7 +3594,7 @@ test('Phase 2: Save hydration sanitizes corrupted data, Factorio codec pairs tun
   const sanitized = sanitizeCapytorioState({
     format: 'capytorio-save-envelope',
     schemaVersion: 1,
-    universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+    universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
     player: {
       pocketItems: {},
       unlockedTechs: [],
@@ -3605,8 +3605,8 @@ test('Phase 2: Save hydration sanitizes corrupted data, Factorio codec pairs tun
       totalProduced: 0,
     },
     surfaces: {
-      nauvis: {
-        surfaceId: 'nauvis',
+      capys_world: {
+        surfaceId: 'capys_world',
         mapGen: engine.getMapGenConfig(),
         machines: [
           {
@@ -4643,7 +4643,7 @@ test('Factorio 2.1.26 Catalog Integrity: zero banned legacy names, zero duplicat
   assert.ok(sanitizeCapytorioState(validEnv), 'Full sanitizer accepts Envelope v1');
   const legacyV7 = {
     version: 7,
-    mapGen: validEnv.surfaces.nauvis.mapGen,
+    mapGen: validEnv.surfaces.capys_world.mapGen,
     machines: [],
     pocketItems: {},
     unlockedTechs: [],
@@ -5626,20 +5626,20 @@ test('Factorio 2.1.26 machine input/output buffer parity: manual full-stack, ins
   assert.ok(boostedAutoCap > baseAutoCap, `Speed-moduled ASM3 auto-insert cap (${boostedAutoCap}) must exceed base (${baseAutoCap})`);
 
   // 3. High-ingredient & multi-output recipes work end-to-end:
-  //    kovarex_enrichment_process (40 U-235 + 5 U-238 -> 41 U-235 + 2 U-238)
+  //    cascade_enrichment_process (40 U-235 + 5 U-238 -> 41 U-235 + 2 U-238)
   assert.equal(engine.placeMachine('small_electric_pole', 21, 7, 0).ok, true);
   assert.equal(engine.placeMachine('small_electric_pole', 24, 7, 0).ok, true);
-  assert.equal(engine.placeMachine('centrifuge', 25, 7, 0, 'kovarex_enrichment_process').ok, true);
+  assert.equal(engine.placeMachine('centrifuge', 25, 7, 0, 'cascade_enrichment_process').ok, true);
   const cent = engine.getMachineAt(25, 7)!;
-  assert.ok(engine.getMachineAutoInsertInputCap(cent, 'uranium_235') >= 80, 'Kovarex auto-insert accepts >= 80 U-235');
+  assert.ok(engine.getMachineAutoInsertInputCap(cent, 'uranium_235') >= 80, 'Cascade auto-insert accepts >= 80 U-235');
   cent.inputBuffer.uranium_235 = 40;
   cent.inputBuffer.uranium_238 = 5;
   for (let i = 0; i < 700; i++) {
     engine.step(0.1);
     if ((cent.outputBuffer.uranium_235 ?? 0) >= 41) break;
   }
-  assert.equal(cent.outputBuffer.uranium_235, 41, 'Kovarex enrichment completes and emits 41 U-235');
-  assert.equal(cent.outputBuffer.uranium_238, 2, 'Kovarex enrichment completes and emits 2 U-238');
+  assert.equal(cent.outputBuffer.uranium_235, 41, 'Cascade enrichment completes and emits 41 U-235');
+  assert.equal(cent.outputBuffer.uranium_238, 2, 'Cascade enrichment completes and emits 2 U-238');
 
   //    fission_reactor_equipment requires 200 processing_unit (> stack size 100)
   assert.equal(engine.placeMachine('assembling_machine_3', 29, 7, 0, 'fission_reactor_equipment').ok, true);

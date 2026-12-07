@@ -21,12 +21,12 @@ export const MAX_RESEARCH_QUEUE_SLOTS = 7;
 export const BASE_FOLLOWER_ROBOT_CAP = 15;
 
 export type CapytorioTechPlanetGroup =
-  | 'nauvis'
+  | 'capys_world'
   | 'space'
-  | 'vulcanus'
-  | 'fulgora'
-  | 'gleba'
-  | 'aquilo';
+  | 'lava_world'
+  | 'zappy_world'
+  | 'swamp_world'
+  | 'penguin_world';
 
 /**
  * Legacy consolidated Capytorio tech IDs migrated automatically on v7 save load
@@ -46,7 +46,7 @@ export const LEGACY_TECH_MIGRATIONS: Readonly<Record<string, readonly CapytorioT
     'solar_panel_equipment',
     'battery_equipment',
     'exoskeleton_equipment',
-    'personal_roboport_equipment',
+    'personal_beeport_equipment',
     'energy_shield_equipment',
     'night_vision_equipment',
   ],
@@ -327,7 +327,7 @@ export function classifyTechPlanet(tech: CapytorioTechSpec): CapytorioTechPlanet
   const id = tech.id;
   const cost = tech.cost;
   if (
-    id.includes('aquilo') ||
+    id.includes('penguin_world') ||
     id.includes('cryogenic') ||
     id.includes('fusion') ||
     id.includes('railgun') ||
@@ -337,10 +337,10 @@ export function classifyTechPlanet(tech: CapytorioTechSpec): CapytorioTechPlanet
     cost.cryogenic_science_pack ||
     cost.promethium_science_pack
   ) {
-    return 'aquilo';
+    return 'penguin_world';
   }
   if (
-    id.includes('vulcanus') ||
+    id.includes('lava_world') ||
     id.includes('foundry') ||
     id.includes('tungsten') ||
     id.includes('calcite') ||
@@ -349,10 +349,10 @@ export function classifyTechPlanet(tech: CapytorioTechSpec): CapytorioTechPlanet
     id.includes('metallurgic') ||
     cost.metallurgic_science_pack
   ) {
-    return 'vulcanus';
+    return 'lava_world';
   }
   if (
-    id.includes('fulgora') ||
+    id.includes('zappy_world') ||
     id.includes('holmium') ||
     id.includes('electromagnetic') ||
     id.includes('recycling') ||
@@ -362,19 +362,19 @@ export function classifyTechPlanet(tech: CapytorioTechSpec): CapytorioTechPlanet
     id.includes('tesla') ||
     cost.electromagnetic_science_pack
   ) {
-    return 'fulgora';
+    return 'zappy_world';
   }
   if (
-    id.includes('gleba') ||
-    id.includes('yumako') ||
-    id.includes('jellynut') ||
-    id.includes('bioflux') ||
+    id.includes('swamp_world') ||
+    id.includes('yuzu_melon') || id.includes('yuzu_mash') || id.includes('yuzu_soil') ||
+    id.includes('lotus_nut') ||
+    id.includes('bio_nectar') ||
     id.includes('biochamber') ||
     id.includes('biolab') ||
-    id.includes('pentapod') ||
+    id.includes('swamp_pup') ||
     id.includes('spoil') ||
     id.includes('bacteria') ||
-    id.includes('captive_biter') ||
+    id.includes('captive_sausage_dog') ||
     id.includes('artificial_soil') ||
     id.includes('overgrowth_soil') ||
     id.includes('agricultural') ||
@@ -388,7 +388,7 @@ export function classifyTechPlanet(tech: CapytorioTechSpec): CapytorioTechPlanet
     id.includes('belt_capacity') ||
     cost.agricultural_science_pack
   ) {
-    return 'gleba';
+    return 'swamp_world';
   }
   if (
     id.includes('space_platform') ||
@@ -403,7 +403,7 @@ export function classifyTechPlanet(tech: CapytorioTechSpec): CapytorioTechPlanet
   ) {
     return 'space';
   }
-  return 'nauvis';
+  return 'capys_world';
 }
 
 /**

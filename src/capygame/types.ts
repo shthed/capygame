@@ -1895,8 +1895,8 @@ export interface ProjectedObjectMarker {
   colorCss: string;
   targetLogMeters: number;
   isSubPixel: boolean;
-  orbitalPlanetId?: 'earth' | 'nauvis' | 'vulcanus' | 'gleba' | 'fulgora' | 'aquilo';
-  capytorioPlanetId?: 'nauvis' | 'vulcanus' | 'gleba' | 'fulgora' | 'aquilo';
+  orbitalPlanetId?: 'earth' | 'capys_world' | 'lava_world' | 'swamp_world' | 'zappy_world' | 'penguin_world';
+  capytorioPlanetId?: 'capys_world' | 'lava_world' | 'swamp_world' | 'zappy_world' | 'penguin_world';
   isCurrentPlanet?: boolean;
 }
 
@@ -1953,11 +1953,11 @@ export interface UniverseScaleTelemetry {
   orbitalSpeedKmS?: number;
   reentryHeat01?: number;
   reentryMach?: number;
-  orbitedPlanetId?: 'earth' | 'nauvis' | 'vulcanus' | 'gleba' | 'fulgora' | 'aquilo';
+  orbitedPlanetId?: 'earth' | 'capys_world' | 'lava_world' | 'swamp_world' | 'zappy_world' | 'penguin_world';
   orbitedPlanetName?: string;
   interplanetaryTransferActive?: boolean;
-  interplanetaryFromPlanetId?: 'earth' | 'nauvis' | 'vulcanus' | 'gleba' | 'fulgora' | 'aquilo';
-  interplanetaryToPlanetId?: 'earth' | 'nauvis' | 'vulcanus' | 'gleba' | 'fulgora' | 'aquilo';
+  interplanetaryFromPlanetId?: 'earth' | 'capys_world' | 'lava_world' | 'swamp_world' | 'zappy_world' | 'penguin_world';
+  interplanetaryToPlanetId?: 'earth' | 'capys_world' | 'lava_world' | 'swamp_world' | 'zappy_world' | 'penguin_world';
   interplanetaryProgress01?: number;
 }
 

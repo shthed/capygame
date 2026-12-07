@@ -106,7 +106,7 @@ test('Phase 0B: boiler archetype split, frozen zero-alloc footprints, and legacy
   // Legacy generator+boiler record inside an Envelope v1 payload normalizes cleanly to type: 'boiler'
   const serialized = engine.serialize();
   const mutated = structuredClone(serialized);
-  const bRec = mutated.surfaces.nauvis.machines.find(
+  const bRec = mutated.surfaces.capys_world.machines.find(
     (m) => m.type === 'boiler' || m.variantItemId === 'boiler'
   );
   assert.ok(bRec);
@@ -114,7 +114,7 @@ test('Phase 0B: boiler archetype split, frozen zero-alloc footprints, and legacy
   (bRec as { type: string; variantItemId?: string }).variantItemId = 'boiler';
   const cleaned = sanitizeCapytorioState(mutated);
   assert.ok(cleaned);
-  const fixed = cleaned.surfaces.nauvis.machines.find((m) => m.gx === 6 && m.gz === 4);
+  const fixed = cleaned.surfaces.capys_world.machines.find((m) => m.gx === 6 && m.gz === 4);
   assert.ok(fixed);
   assert.equal(fixed.type, 'boiler', 'Serializer must migrate legacy generator/boiler to boiler archetype');
   assert.ok(
@@ -124,32 +124,32 @@ test('Phase 0B: boiler archetype split, frozen zero-alloc footprints, and legacy
 });
 
 test('Phase 0B: CapytorioSurfaceState & CapytorioUniverseManager step active 60 Hz and inactive 5 Hz', () => {
-  const nauvisProps = resolveCapytorioSurfaceProperties('nauvis', CAPYTORIO_PLANET_CATALOG);
-  assert.equal(nauvisProps.surfaceId, 'nauvis');
+  const nauvisProps = resolveCapytorioSurfaceProperties('capys_world', CAPYTORIO_PLANET_CATALOG);
+  assert.equal(nauvisProps.surfaceId, 'capys_world');
   assert.ok(nauvisProps.gravityMps2 > 0);
-  const aquiloProps = resolveCapytorioSurfaceProperties('aquilo', CAPYTORIO_PLANET_CATALOG);
-  assert.equal(aquiloProps.surfaceId, 'aquilo');
+  const aquiloProps = resolveCapytorioSurfaceProperties('penguin_world', CAPYTORIO_PLANET_CATALOG);
+  assert.equal(aquiloProps.surfaceId, 'penguin_world');
   assert.equal(aquiloProps.ambientTempC, -50);
   const platformProps = resolveCapytorioSurfaceProperties('space_platform');
   assert.equal(platformProps.gravityMps2, 0);
 
-  const nauvis = new CapytorioFactoryEngine();
-  nauvis.resetToBlankStarterField();
-  const vulcanus = new CapytorioFactoryEngine();
-  vulcanus.resetToBlankStarterField();
+  const capys_world = new CapytorioFactoryEngine();
+  capys_world.resetToBlankStarterField();
+  const lava_world = new CapytorioFactoryEngine();
+  lava_world.resetToBlankStarterField();
 
-  const universe = new CapytorioUniverseManager(nauvis, 'nauvis');
-  universe.registerSurface('vulcanus', vulcanus, false);
+  const universe = new CapytorioUniverseManager(capys_world, 'capys_world');
+  universe.registerSurface('lava_world', lava_world, false);
 
   let nauvisSteps = 0;
   let vulcanusSteps = 0;
-  const origNauvisStep = nauvis.step.bind(nauvis);
-  const origVulcanusStep = vulcanus.step.bind(vulcanus);
-  nauvis.step = (dt, cb) => {
+  const origNauvisStep = capys_world.step.bind(capys_world);
+  const origVulcanusStep = lava_world.step.bind(lava_world);
+  capys_world.step = (dt, cb) => {
     nauvisSteps++;
     origNauvisStep(dt, cb);
   };
-  vulcanus.step = (dt, cb) => {
+  lava_world.step = (dt, cb) => {
     vulcanusSteps++;
     origVulcanusStep(dt, cb);
   };
@@ -164,9 +164,9 @@ test('Phase 0B: CapytorioSurfaceState & CapytorioUniverseManager step active 60 
     `Inactive surface must step at 5 Hz (${CAPYTORIO_BACKGROUND_SURFACE_QUANTUM_SEC}s quantum), got ${vulcanusSteps}`
   );
 
-  assert.equal(universe.switchActiveSurface('vulcanus'), true);
-  assert.equal(universe.getActiveSurfaceId(), 'vulcanus');
-  assert.equal(universe.serializeActiveSurface().universe.activeSurfaceId, 'vulcanus');
+  assert.equal(universe.switchActiveSurface('lava_world'), true);
+  assert.equal(universe.getActiveSurfaceId(), 'lava_world');
+  assert.equal(universe.serializeActiveSurface().universe.activeSurfaceId, 'lava_world');
   assert.equal(universe.listSurfaceSummaries().length, 2);
 });
 
@@ -375,7 +375,7 @@ test('Phase 0B: Two-phase IndexedDB factory overflow (capy_game_factory_idb_v1),
     const envSample = engine.serialize();
     const v7Factory = {
       version: 7,
-      mapGen: envSample.surfaces.nauvis.mapGen,
+      mapGen: envSample.surfaces.capys_world.mapGen,
       machines: [],
       pocketItems: {},
       unlockedTechs: [],

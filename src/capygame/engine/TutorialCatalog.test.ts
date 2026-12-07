@@ -449,9 +449,9 @@ test('Source-available noncommercial dual license, third-party attribution, debu
     'ASSETS_LICENSE.md scope overview must reference PolyForm-Noncommercial-1.0.0'
   );
 
-  // 4. THIRD_PARTY_LICENSES.md, vendored factorioMapgen headers, CapytorioTerrainGen, and CHANGELOG preserve upstream frankh/factorio-mapgen attribution
+  // 4. THIRD_PARTY_LICENSES.md, vendored noiseWasm headers, CapytorioTerrainGen, and CHANGELOG preserve upstream frankh/factorio-mapgen attribution
   const thirdParty = fs.readFileSync(path.join(root, 'THIRD_PARTY_LICENSES.md'), 'utf8');
-  assert.ok(thirdParty.includes('factorioMapgen'), 'THIRD_PARTY_LICENSES.md must mention factorioMapgen');
+  assert.ok(thirdParty.includes('noiseWasm'), 'THIRD_PARTY_LICENSES.md must mention noiseWasm');
   assert.ok(thirdParty.includes('Frank Hamand'), 'THIRD_PARTY_LICENSES.md must credit Frank Hamand');
   assert.ok(thirdParty.includes('MIT'), 'THIRD_PARTY_LICENSES.md must state MIT license');
   assert.ok(
@@ -470,10 +470,10 @@ test('Source-available noncommercial dual license, third-party attribution, debu
 
   for (const rel of [
     'src/capygame/capytorio/mapgen/CapytorioTerrainGen.ts',
-    'src/capygame/capytorio/mapgen/factorioMapgen/README.md',
-    'src/capygame/capytorio/mapgen/factorioMapgen/noise.js',
-    'src/capygame/capytorio/mapgen/factorioMapgen/preview.js',
-    'src/capygame/capytorio/mapgen/factorioMapgen/nauvisNoiseData.js',
+    'src/capygame/capytorio/mapgen/noiseWasm/README.md',
+    'src/capygame/capytorio/mapgen/noiseWasm/noise.js',
+    'src/capygame/capytorio/mapgen/noiseWasm/preview.js',
+    'src/capygame/capytorio/mapgen/noiseWasm/capysWorldNoiseData.js',
   ]) {
     const content = fs.readFileSync(path.join(root, rel), 'utf8');
     assert.ok(

@@ -99,31 +99,31 @@ test('Circuit Network: Free Red/Green wires, 1-tick Int32 Combinators, Radar bus
 
   // Save/hydrate roundtrip preserves circuitWires with remapped machine IDs
   const saved = engine.serialize();
-  assert.ok((saved.surfaces.nauvis.circuitWires?.length ?? 0) >= 4);
+  assert.ok((saved.surfaces.capys_world.circuitWires?.length ?? 0) >= 4);
   const restored = new CapytorioFactoryEngine(saved);
-  assert.equal(restored.circuitNetwork.wires.length, saved.surfaces.nauvis.circuitWires!.length);
+  assert.equal(restored.circuitNetwork.wires.length, saved.surfaces.capys_world.circuitWires!.length);
   for (let i = 0; i < 4; i++) restored.step(0.05);
   const restoredLamp = restored.getMachineAt(11, 0);
   assert.ok(restoredLamp);
   assert.equal(restoredLamp.circuitEnabled, true);
 });
 
-test('Bot Network: Roboport logistics priority, Construction repair, Upgrade & Deconstruction planners', () => {
+test('Bot Network: Beeport logistics priority, Construction repair, Upgrade & Deconstruction planners', () => {
   const engine = new CapytorioFactoryEngine();
-  engine.addPocketItem('roboport', 2);
-  engine.addPocketItem('logistic_robot', 10);
-  engine.addPocketItem('construction_robot', 10);
+  engine.addPocketItem('beeport', 2);
+  engine.addPocketItem('forager_bee', 10);
+  engine.addPocketItem('worker_bee', 10);
   engine.addPocketItem('active_provider_chest', 2);
   engine.addPocketItem('requester_chest', 2);
   engine.addPocketItem('transport_belt', 4);
   engine.addPocketItem('fast_transport_belt', 4);
   engine.addPocketItem('burner_mining_drill', 2);
 
-  // Place 4x4 Roboport at (2, -8) (occupies x=2..5, z=-8..-5) near powered Landing Pad hub
-  const roboRes = engine.placeMachine('roboport', 2, -8, 0);
+  // Place 4x4 Beeport at (2, -8) (occupies x=2..5, z=-8..-5) near powered Landing Pad hub
+  const roboRes = engine.placeMachine('beeport', 2, -8, 0);
   assert.ok(roboRes.ok && roboRes.machine);
-  roboRes.machine.inputBuffer.logistic_robot = 4;
-  roboRes.machine.inputBuffer.construction_robot = 4;
+  roboRes.machine.inputBuffer.forager_bee = 4;
+  roboRes.machine.inputBuffer.worker_bee = 4;
 
   // Place Active Provider Chest (with iron_plate) and Requester Chest (requesting 10 iron_plate)
   const provRes = engine.placeMachine('active_provider_chest', 2, -2, 0);
@@ -142,7 +142,7 @@ test('Bot Network: Roboport logistics priority, Construction repair, Upgrade & D
   ]);
   assert.equal(markedUpgrades, 1);
 
-  // Find a solid ore tile within the roboport's 110x110 construction zone, place a drill, mark depleted,
+  // Find a solid ore tile within the beeport's 110x110 construction zone, place a drill, mark depleted,
   // and verify Factorio 2.1.26 depletedMinersOnly deconstruction filter removes it via construction bots.
   let oreGx = 0;
   let oreGz = 0;
@@ -199,7 +199,7 @@ test('Personal Equipment Grid: Armor dimensions, Exoskeleton speed, Belt Immunit
   engine.addPocketItem('battery_mk2_equipment', 1);
   engine.addPocketItem('exoskeleton_equipment', 2);
   engine.addPocketItem('belt_immunity_equipment', 1);
-  engine.addPocketItem('personal_roboport_mk2_equipment', 1);
+  engine.addPocketItem('personal_beeport_mk2_equipment', 1);
 
   assert.ok(engine.equipArmor('power_armor_mk2'));
   assert.ok(engine.installEquipmentModule('fission_reactor_equipment', 0, 0));
@@ -207,7 +207,7 @@ test('Personal Equipment Grid: Armor dimensions, Exoskeleton speed, Belt Immunit
   assert.ok(engine.installEquipmentModule('exoskeleton_equipment', 5, 0));
   assert.ok(engine.installEquipmentModule('exoskeleton_equipment', 7, 0));
   assert.ok(engine.installEquipmentModule('belt_immunity_equipment', 9, 0));
-  assert.ok(engine.installEquipmentModule('personal_roboport_mk2_equipment', 0, 4));
+  assert.ok(engine.installEquipmentModule('personal_beeport_mk2_equipment', 0, 4));
   // Overlapping placement should be rejected
   assert.equal(engine.installEquipmentModule('belt_immunity_equipment', 0, 0), false);
 
@@ -217,7 +217,7 @@ test('Personal Equipment Grid: Armor dimensions, Exoskeleton speed, Belt Immunit
     `Two Exoskeletons should grant +60% walk speed, got ${engine.getHeroWalkSpeedMultiplierFromEquipment()}`
   );
   assert.equal(engine.isHeroBeltImmune(), true);
-  assert.ok(engine.equipmentEffects.personalRoboportBots >= 25);
+  assert.ok(engine.equipmentEffects.personalBeeportBots >= 25);
 
   // Verify v6 save/hydrate roundtrip preserves equipmentGrid & effects
   const saved = engine.serialize();
@@ -243,8 +243,8 @@ test('Personal Equipment Grid: Armor dimensions, Exoskeleton speed, Belt Immunit
     storedEnergyMj: 0,
     walkSpeedMultiplier: 1,
     beltImmunityActive: false,
-    personalRoboportBots: 0,
-    personalRoboportRadius: 0,
+    personalBeeportBots: 0,
+    personalBeeportRadius: 0,
   };
   stepPersonalEquipmentGrid(unpowered, 0.1, 0, outEff);
   assert.equal(outEff.walkSpeedMultiplier, 1.0);
@@ -256,7 +256,7 @@ test('In-place chest replacement swaps any 1x1 chest type cleanly while preservi
   engine.addPocketItem('steel_chest', 2);
   engine.addPocketItem('requester_chest', 2);
   engine.addPocketItem('buffer_chest', 2);
-  engine.addPocketItem('roboport', 1);
+  engine.addPocketItem('beeport', 1);
   engine.addPocketItem('constant_combinator', 1);
   engine.addPocketItem('iron_plate', 2000);
 
@@ -320,8 +320,8 @@ test('In-place chest replacement swaps any 1x1 chest type cleanly while preservi
     'Overflow 400 plates safely refunded to player pocket on chest downgrade'
   );
 
-  // 4. Guard: never fast-replace a 4x4 Roboport with a 1x1 chest
-  assert.equal(engine.placeMachine('roboport', 12, 4, 0).ok, true);
+  // 4. Guard: never fast-replace a 4x4 Beeport with a 1x1 chest
+  assert.equal(engine.placeMachine('beeport', 12, 4, 0).ok, true);
   assert.equal(engine.canFastReplaceChestAt(12, 4, 'steel_chest'), false);
   assert.equal(engine.placeMachine('steel_chest', 12, 4, 0).ok, false);
 });
@@ -641,7 +641,7 @@ test('Portable fusion reactor (4x4, 2.5 MW), Power switch (2x2 breaker), Program
   assert.equal(dispRes.machine.activeDisplayIcon, 'copper_plate', 'Unwired display panel must revert to default icon');
   assert.equal(dispRes.machine.activeDisplayLabel, 'Idle', 'Unwired display panel must revert to default label');
 
-  // Vehicle equipment grid parity: Portable fusion reactor registered for Tank/Spidertron grids
+  // Vehicle equipment grid parity: Portable fusion reactor registered for Tank/Capytron grids
   const { VEHICLE_EQUIPMENT_SPECS } = await import('../rail/CapytorioVehicleSystem');
   assert.equal(VEHICLE_EQUIPMENT_SPECS.fusion_reactor_equipment?.powerGenKw, 2500);
 

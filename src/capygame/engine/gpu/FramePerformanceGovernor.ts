@@ -824,7 +824,7 @@ const _dayNightRigResult: DayNightAtmosphereRig = {
 };
 
 /**
- * Canonical Factorio Nauvis day/night cycle (https://wiki.factorio.com/Time & base/prototypes/planet/planet.lua):
+ * Canonical Factorio Capys World day/night cycle (https://wiki.factorio.com/Time & base/prototypes/planet/planet.lua):
  * - Total cycle: 7 minutes (420 seconds = 25,200 ticks at 60 UPS)
  * - Full Day (50% = 210s = 3m 30s): 06:00..18:00 (12.0h)
  * - Dusk     (20% =  84s = 1m 24s): 18:00..22:48 ( 4.8h)
@@ -847,7 +847,7 @@ export function getFactorioDayPhaseLabel(timeOfDayHours: number): string {
 }
 
 /**
- * Exact Factorio 2.1.26 solar panel output multiplier [0..1] across the 7-minute (420s) Nauvis cycle:
+ * Exact Factorio 2.1.26 solar panel output multiplier [0..1] across the 7-minute (420s) Capys World cycle:
  * - Full Day (06:00..18:00): 1.0 (100% output)
  * - Dusk     (18:00..22:48): linear ramp 1.0 -> 0.0
  * - Night    (22:48..01:12): 0.0 (0% output)
@@ -876,7 +876,7 @@ export function computeDayNightAtmosphereRig(
   const h = ((timeOfDayHours % 24) + 24) % 24;
   const dayPhaseLabel = getFactorioDayPhaseLabel(h);
 
-  // Exact Factorio Nauvis daylight & dusk curves across 50% Day / 20% Dusk / 10% Night / 20% Dawn
+  // Exact Factorio Capys World daylight & dusk curves across 50% Day / 20% Dusk / 10% Night / 20% Dawn
   let dayFactor: number;
   let duskFactor = 0;
   let sunElev: number;

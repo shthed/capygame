@@ -23,7 +23,7 @@ import {
 } from '../networks/CapytorioElectricNetwork';
 import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from '../core/CapytorioLogisticsMath';
 import { resetActiveCapytorioMapGenToDefault } from '../mapgen/CapytorioTerrainGen';
-import { createCapytorioMapPreset } from '../core/FactorioMapExchangeCodec';
+import { createCapytorioMapPreset } from '../core/CapytorioMapExchangeCodec';
 import {
   computeMachineSizeForDir,
   tileKey,

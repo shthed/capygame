@@ -86,13 +86,13 @@ import {
   type CapytorioTechSpec,
 } from '../core/CapytorioData';
 import type {
-  CapytorioAquiloKernelHandle,
+  CapytorioPenguinWorldKernelHandle,
   CapytorioArtilleryShotEvent,
-  CapytorioFulgoraKernelHandle,
-  CapytorioGlebaKernelHandle,
+  CapytorioZappyWorldKernelHandle,
+  CapytorioSwampWorldKernelHandle,
   CapytorioPlanetSerializedExtensions,
   CapytorioTileOverlayKind,
-  CapytorioVulcanusKernelHandle,
+  CapytorioLavaWorldKernelHandle,
 } from '../planets/CapytorioPlanetContracts';
 import {
   CAPYTORIO_TILE_OVERLAY_SPECS,
@@ -277,7 +277,7 @@ import {
   createSampleStarterMallBlueprint,
   getSampleStarterMallAbsoluteEntries,
   type FactorioBlueprintImportResult,
-} from '../core/FactorioBlueprintCodec';
+} from '../core/CapytorioBlueprintCodec';
 import {
   getActiveCapytorioMapGen,
   getActiveCapytorioPlanet,
@@ -337,7 +337,7 @@ import {
   cloneCapytorioMapGenConfig,
   sanitizeCapytorioMapGenConfig,
   type CapytorioMapGenConfig,
-} from '../core/FactorioMapExchangeCodec';
+} from '../core/CapytorioMapExchangeCodec';
 import {
   cancelCraftQueueItem as cancelCraftQueueItemInHost,
   canInstantAutoCraftStockInHost,
@@ -562,7 +562,7 @@ export interface CapytorioBeltItem {
   squish?: number; // Legacy field retained as 0 for save compatibility (items stay rigid on belts)
   edgeProgress?: number; // 0..1 overhang progress off an open belt end (when beltEndSpillEnabled)
   stackCount?: number; // 1..4 vertical belt stack height (omitted when 1 for compact v7 saves)
-  spoilage01?: number; // 0..1 remaining freshness for spoilable Gleba items (omitted for non-spoilables)
+  spoilage01?: number; // 0..1 remaining freshness for spoilable Swamp World items (omitted for non-spoilables)
 }
 
 export interface CapytorioSpilledItem {
@@ -598,10 +598,10 @@ export interface CapytorioFactoryExtensions {
   spacePlatformEngine?: CapytorioSpacePlatformEngineHandle;
   orbitalLogistics?: CapytorioOrbitalLogisticsHandle;
   triggerTechs?: CapytorioTriggerTechsHandle;
-  vulcanusKernel?: CapytorioVulcanusKernelHandle;
-  fulgoraKernel?: CapytorioFulgoraKernelHandle;
-  glebaKernel?: CapytorioGlebaKernelHandle;
-  aquiloKernel?: CapytorioAquiloKernelHandle;
+  lavaWorldKernel?: CapytorioLavaWorldKernelHandle;
+  zappyWorldKernel?: CapytorioZappyWorldKernelHandle;
+  swampWorldKernel?: CapytorioSwampWorldKernelHandle;
+  penguinWorldKernel?: CapytorioPenguinWorldKernelHandle;
 }
 
 export type CapytorioSplitterPriority = 'left' | 'none' | 'right';
@@ -677,7 +677,7 @@ export interface CapytorioMachine {
   modules?: CapytorioItemId[];
   integrity?: number; // 0..100 structural condition (restored by repair_pack)
   integrity01?: number; // 0.25..1.0 reversible Space Platform asteroid impact wear (restored by repair_pack/bots)
-  frozen?: boolean; // True on Aquilo when < 30 C without orthogonal heated Heat pipe
+  frozen?: boolean; // True on Penguin World when < 30 C without orthogonal heated Heat pipe
   overclockTimer?: number; // Seconds of +20% maintenance tune-up boost from repair_pack
   powerNetworkId?: number;
   powerSatisfaction01?: number;
@@ -870,7 +870,7 @@ export interface CapytorioInspectedMachineDetail {
   modules?: CapytorioItemId[];
   integrity?: number;
   overclockTimer?: number;
-  roboportFleetCount?: number;
+  beeportFleetCount?: number;
   isStorageChest?: boolean;
   isFunctionalInserter?: boolean;
   isResearchLab?: boolean;
@@ -1709,20 +1709,20 @@ export class CapytorioFactoryEngine {
   public spacePlatformEngine: CapytorioSpacePlatformEngineHandle | null = null;
   public orbitalLogistics: CapytorioOrbitalLogisticsHandle | null = null;
   public triggerTechs: CapytorioTriggerTechsHandle | null = new CapytorioTriggerTechs();
-  public vulcanusKernel: CapytorioVulcanusKernelHandle | null = null;
-  public fulgoraKernel: CapytorioFulgoraKernelHandle | null = null;
-  public glebaKernel: CapytorioGlebaKernelHandle | null = null;
-  public aquiloKernel: CapytorioAquiloKernelHandle | null = null;
+  public lavaWorldKernel: CapytorioLavaWorldKernelHandle | null = null;
+  public zappyWorldKernel: CapytorioZappyWorldKernelHandle | null = null;
+  public swampWorldKernel: CapytorioSwampWorldKernelHandle | null = null;
+  public penguinWorldKernel: CapytorioPenguinWorldKernelHandle | null = null;
   public researchProductivityLevel = 0;
   public readonly repeatableTechLevels: Record<string, number> = {};
   public readonly researchQueue: CapytorioTechId[] = [];
   public readonly techModifiers: CapytorioTechModifierSummary = createEmptyTechModifierSummary();
   private stashedPlanetExtensions: CapytorioPlanetSerializedExtensions | null = null;
-  public surfaceId: CapytorioSurfaceId = 'nauvis';
+  public surfaceId: CapytorioSurfaceId = 'capys_world';
   public surfaceProperties: CapytorioSurfaceProperties =
-    DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.nauvis;
+    DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.capys_world;
   public readonly triggerProgress: Record<string, number> = {};
-  public readonly visitedPlanets = new Set<CapytorioPlanetId>(['nauvis']);
+  public readonly visitedPlanets = new Set<CapytorioPlanetId>(['capys_world']);
   public railDir16 = 4;
   public railElevatedLayer = false;
   public activeRailPlannerPreview: CapytorioRailPlannerPreview | null = null;
@@ -1762,7 +1762,7 @@ export class CapytorioFactoryEngine {
   };
   public readonly equipmentEffects: PersonalEquipmentGridEffects =
     createEmptyPersonalEquipmentEffects();
-  private personalRoboportTimerSec = 0;
+  private personalBeeportTimerSec = 0;
   private personalLaserTimerSec = 0;
   private dischargeDefenseCooldownSec = 0;
   private landMineScanTimerSec = 0;
@@ -1777,12 +1777,12 @@ export class CapytorioFactoryEngine {
   private heroWeaponCooldownSec = 0;
   private readonly equipmentFitScratch = { x: 0, y: 0 };
   private readonly anyPlanetDogTargetScratch: {
-    planet: 'nauvis' | 'vulcanus' | 'gleba';
+    planet: 'capys_world' | 'lava_world' | 'swamp_world';
     dogId: number;
     lx: number;
     lz: number;
     distMeters: number;
-  } = { planet: 'nauvis', dogId: -1, lx: 0, lz: 0, distMeters: 0 };
+  } = { planet: 'capys_world', dogId: -1, lx: 0, lz: 0, distMeters: 0 };
   private readonly radialSplashIdsScratch: number[] = [];
   private readonly triggeredLandMineTilesScratch: number[] = [];
   private readonly combatPoolStepCtx: CapytorioCombatPoolStepContext = {
@@ -2242,10 +2242,10 @@ export class CapytorioFactoryEngine {
       this.spacePlatformEngine = extensions.spacePlatformEngine ?? null;
       this.orbitalLogistics = extensions.orbitalLogistics ?? null;
       this.triggerTechs = extensions.triggerTechs ?? this.triggerTechs ?? new CapytorioTriggerTechs();
-      this.vulcanusKernel = extensions.vulcanusKernel ?? null;
-      this.fulgoraKernel = extensions.fulgoraKernel ?? null;
-      this.glebaKernel = extensions.glebaKernel ?? null;
-      this.aquiloKernel = extensions.aquiloKernel ?? null;
+      this.lavaWorldKernel = extensions.lavaWorldKernel ?? null;
+      this.zappyWorldKernel = extensions.zappyWorldKernel ?? null;
+      this.swampWorldKernel = extensions.swampWorldKernel ?? null;
+      this.penguinWorldKernel = extensions.penguinWorldKernel ?? null;
     }
     this.craftingQueueHost = {
       pocketItems: this.pocketItems,
@@ -2710,7 +2710,7 @@ export class CapytorioFactoryEngine {
         } else {
           const targetPlanet: CapytorioPlanetId = isCapytorioPlanetId(this.surfaceId)
             ? this.surfaceId
-            : 'nauvis';
+            : 'capys_world';
           this.mapGenConfig = setActiveCapytorioMapGen(cfg, targetPlanet);
         }
         this.syncSausageDogMapGenConfig();
@@ -2726,64 +2726,64 @@ export class CapytorioFactoryEngine {
           ? this.sausageDogSystem.serialize()
           : (this.stashedSausageDogsData ?? undefined),
       serializePlanetExtensions: () => {
-        const vulcData = this.vulcanusKernel
-          ? this.vulcanusKernel.serialize()
-          : this.stashedPlanetExtensions?.vulcanus;
+        const vulcData = this.lavaWorldKernel
+          ? this.lavaWorldKernel.serialize()
+          : this.stashedPlanetExtensions?.lavaWorld;
         const hasVulc =
           Boolean(vulcData) &&
           ((vulcData!.claimedTerritoryIds?.length ?? 0) > 0 ||
             (vulcData!.activeTerritoryDogs?.length ?? 0) > 0 ||
             (vulcData!.totalShellsFired ?? 0) > 0);
-        const fulgData = this.fulgoraKernel
-          ? this.fulgoraKernel.serialize()
-          : this.stashedPlanetExtensions?.fulgora;
+        const fulgData = this.zappyWorldKernel
+          ? this.zappyWorldKernel.serialize()
+          : this.stashedPlanetExtensions?.zappyWorld;
         const hasFulg =
           Boolean(fulgData) &&
           ((fulgData!.stormTimeSec ?? 0) > 0 ||
             (fulgData!.totalStrikesHarvested ?? 0) > 0 ||
             (fulgData!.totalUnprotectedStuns ?? 0) > 0 ||
             (fulgData!.totalTeslaZaps ?? 0) > 0);
-        const glebaData = this.glebaKernel
-          ? this.glebaKernel.serialize()
-          : this.stashedPlanetExtensions?.gleba;
+        const glebaData = this.swampWorldKernel
+          ? this.swampWorldKernel.serialize()
+          : this.stashedPlanetExtensions?.swampWorld;
         const hasGleba =
           Boolean(glebaData) &&
-          ((glebaData!.activeMarshHounds?.length ?? 0) > 0 ||
+          ((glebaData!.activeSwampDogs?.length ?? 0) > 0 ||
             (glebaData!.freshnessBuckets?.length ?? 0) > 0 ||
             (glebaData!.totalFruitHarvested ?? 0) > 0 ||
             (glebaData!.totalItemsSpoiled ?? 0) > 0 ||
             (glebaData!.totalEggsHatched ?? 0) > 0 ||
-            (glebaData!.totalBiterEggsProduced ?? 0) > 0 ||
+            (glebaData!.totalSausagePupsProduced ?? 0) > 0 ||
             (glebaData!.totalRocketsFired ?? 0) > 0);
-        const aquiloData = this.aquiloKernel
-          ? this.aquiloKernel.serialize()
-          : this.stashedPlanetExtensions?.aquilo;
+        const aquiloData = this.penguinWorldKernel
+          ? this.penguinWorldKernel.serialize()
+          : this.stashedPlanetExtensions?.penguinWorld;
         const hasAquilo =
           Boolean(aquiloData) &&
           ((aquiloData!.totalFusionPowerMwh ?? 0) > 0 ||
             (aquiloData!.totalRailgunShots ?? 0) > 0 ||
             aquiloData!.solarSystemEdgeReached === true ||
-            (aquiloData!.shatteredPlanetDistanceKm ?? 0) > 0 ||
+            (aquiloData!.boopedPlanetDistanceKm ?? 0) > 0 ||
             (aquiloData!.totalPromethiumChunksHarvested ?? 0) > 0);
         const mergedOverlayMap = new Map<
           string,
           [number, number, import('../planets/CapytorioPlanetContracts').CapytorioTileOverlayKind]
         >();
         const stashOverlays = this.stashedPlanetExtensions?.tileOverlays;
-        if (stashOverlays && (!this.glebaKernel || !this.aquiloKernel)) {
+        if (stashOverlays && (!this.swampWorldKernel || !this.penguinWorldKernel)) {
           for (let i = 0; i < stashOverlays.length; i++) {
             const ov = stashOverlays[i];
             mergedOverlayMap.set(`${ov[0]},${ov[1]}`, ov);
           }
         }
-        if (this.glebaKernel) {
-          const gOv = this.glebaKernel.exportTileOverlays();
+        if (this.swampWorldKernel) {
+          const gOv = this.swampWorldKernel.exportTileOverlays();
           for (let i = 0; i < gOv.length; i++) {
             mergedOverlayMap.set(`${gOv[i][0]},${gOv[i][1]}`, gOv[i]);
           }
         }
-        if (this.aquiloKernel) {
-          const aOv = this.aquiloKernel.exportTileOverlays();
+        if (this.penguinWorldKernel) {
+          const aOv = this.penguinWorldKernel.exportTileOverlays();
           for (let i = 0; i < aOv.length; i++) {
             mergedOverlayMap.set(`${aOv[i][0]},${aOv[i][1]}`, aOv[i]);
           }
@@ -2799,10 +2799,10 @@ export class CapytorioFactoryEngine {
           return undefined;
         }
         return {
-          ...(hasVulc && vulcData ? { vulcanus: vulcData } : {}),
-          ...(hasFulg && fulgData ? { fulgora: fulgData } : {}),
-          ...(hasGleba && glebaData ? { gleba: glebaData } : {}),
-          ...(hasAquilo && aquiloData ? { aquilo: aquiloData } : {}),
+          ...(hasVulc && vulcData ? { lavaWorld: vulcData } : {}),
+          ...(hasFulg && fulgData ? { zappyWorld: fulgData } : {}),
+          ...(hasGleba && glebaData ? { swampWorld: glebaData } : {}),
+          ...(hasAquilo && aquiloData ? { penguinWorld: aquiloData } : {}),
           ...(tileOverlays.length > 0 ? { tileOverlays } : {}),
         };
       },
@@ -2842,19 +2842,19 @@ export class CapytorioFactoryEngine {
           this.surfaceTileOverlays.size > 0
             ? this.surfaceTileOverlays.exportEntries()
             : data?.tileOverlays;
-        if (this.vulcanusKernel) {
-          this.vulcanusKernel.hydrate(data?.vulcanus);
+        if (this.lavaWorldKernel) {
+          this.lavaWorldKernel.hydrate(data?.lavaWorld);
         }
-        if (this.fulgoraKernel) {
-          this.fulgoraKernel.hydrate(data?.fulgora);
+        if (this.zappyWorldKernel) {
+          this.zappyWorldKernel.hydrate(data?.zappyWorld);
         }
-        if (this.glebaKernel) {
-          this.glebaKernel.hydrate(data?.gleba);
-          this.glebaKernel.importTileOverlays(mergedOverlays);
+        if (this.swampWorldKernel) {
+          this.swampWorldKernel.hydrate(data?.swampWorld);
+          this.swampWorldKernel.importTileOverlays(mergedOverlays);
         }
-        if (this.aquiloKernel) {
-          this.aquiloKernel.hydrate(data?.aquilo);
-          this.aquiloKernel.importTileOverlays(mergedOverlays);
+        if (this.penguinWorldKernel) {
+          this.penguinWorldKernel.hydrate(data?.penguinWorld);
+          this.penguinWorldKernel.importTileOverlays(mergedOverlays);
         }
         this.stashedPlanetExtensions = data ? { ...data } : null;
       },
@@ -2989,8 +2989,8 @@ export class CapytorioFactoryEngine {
       onVehicleHorn: (lx, lz, kind) => {
         this.activeStepCallbacks?.onVehicleHorn?.(lx, lz, kind);
       },
-      onVehicleRoboportPulse: (vehicleId, lx, lz, radiusTiles) => {
-        this.handleVehicleRoboportPulse(vehicleId, lx, lz, radiusTiles);
+      onVehicleBeeportPulse: (vehicleId, lx, lz, radiusTiles) => {
+        this.handleVehicleBeeportPulse(vehicleId, lx, lz, radiusTiles);
       },
     };
 
@@ -3004,7 +3004,7 @@ export class CapytorioFactoryEngine {
       pollutionUnits: 0,
       pollutionRadiusTiles: 0,
       sampleFactorioBiterSpawnersInChunk: (cx, cy) =>
-        getActiveCapytorioPlanet() === 'nauvis'
+        getActiveCapytorioPlanet() === 'capys_world'
           ? sampleCapytorioBiterSpawnersInChunk(cx, cy)
           : EMPTY_BITER_SPAWNERS_INT16,
       isTileWater: this.isTileWaterMemoFn,
@@ -3115,7 +3115,7 @@ export class CapytorioFactoryEngine {
       this.sausageDogsEnabled = false;
       this.solarOutput01 = this.surfaceProperties.solarPowerInSpacePct / 100;
     } else {
-      this.sausageDogsEnabled = rawSid === 'nauvis';
+      this.sausageDogsEnabled = rawSid === 'capys_world';
     }
   }
 
@@ -3244,7 +3244,7 @@ export class CapytorioFactoryEngine {
     return hasCircuitNeighbor ? rec : null;
   }
 
-  private handleVehicleRoboportPulse(
+  private handleVehicleBeeportPulse(
     vehicleId: number,
     lx: number,
     lz: number,
@@ -3258,7 +3258,7 @@ export class CapytorioFactoryEngine {
     const rSq = radiusTiles * radiusTiles;
     let opsRemaining = 4;
 
-    // 1. Construct pending ghosts within roboport radius (borrowing from Spidertron trunk first)
+    // 1. Construct pending ghosts within beeport radius (borrowing from Capytron trunk first)
     const ghosts = this.botNetwork.pendingGhosts;
     for (let g = ghosts.length - 1; g >= 0 && opsRemaining > 0; g--) {
       const ghost = ghosts[g];
@@ -3663,60 +3663,60 @@ export class CapytorioFactoryEngine {
     this.triggerTechs = triggerTechs;
   }
 
-  public attachVulcanusModule(vulcanusKernel: CapytorioVulcanusKernelHandle | null): void {
-    this.vulcanusKernel = vulcanusKernel;
-    if (this.vulcanusKernel && this.stashedPlanetExtensions?.vulcanus) {
-      this.vulcanusKernel.hydrate(this.stashedPlanetExtensions.vulcanus);
+  public attachVulcanusModule(lavaWorldKernel: CapytorioLavaWorldKernelHandle | null): void {
+    this.lavaWorldKernel = lavaWorldKernel;
+    if (this.lavaWorldKernel && this.stashedPlanetExtensions?.lavaWorld) {
+      this.lavaWorldKernel.hydrate(this.stashedPlanetExtensions.lavaWorld);
     }
   }
 
-  public getVulcanusKernel(): CapytorioVulcanusKernelHandle | null {
-    return this.vulcanusKernel;
+  public getLavaWorldKernel(): CapytorioLavaWorldKernelHandle | null {
+    return this.lavaWorldKernel;
   }
 
-  public attachFulgoraModule(fulgoraKernel: CapytorioFulgoraKernelHandle | null): void {
-    this.fulgoraKernel = fulgoraKernel;
-    if (this.fulgoraKernel && this.stashedPlanetExtensions?.fulgora) {
-      this.fulgoraKernel.hydrate(this.stashedPlanetExtensions.fulgora);
-    }
-  }
-
-  public getFulgoraKernel(): CapytorioFulgoraKernelHandle | null {
-    return this.fulgoraKernel;
-  }
-
-  public attachGlebaModule(glebaKernel: CapytorioGlebaKernelHandle | null): void {
-    this.glebaKernel = glebaKernel;
-    if (this.glebaKernel && this.stashedPlanetExtensions?.gleba) {
-      this.glebaKernel.hydrate(this.stashedPlanetExtensions.gleba);
-    }
-    if (this.glebaKernel && this.stashedPlanetExtensions?.tileOverlays?.length) {
-      this.glebaKernel.importTileOverlays(this.stashedPlanetExtensions.tileOverlays);
-    }
-    if (this.glebaKernel && this.surfaceTileOverlays.size > 0) {
-      this.glebaKernel.importTileOverlays(this.surfaceTileOverlays.exportEntries());
+  public attachFulgoraModule(zappyWorldKernel: CapytorioZappyWorldKernelHandle | null): void {
+    this.zappyWorldKernel = zappyWorldKernel;
+    if (this.zappyWorldKernel && this.stashedPlanetExtensions?.zappyWorld) {
+      this.zappyWorldKernel.hydrate(this.stashedPlanetExtensions.zappyWorld);
     }
   }
 
-  public getGlebaKernel(): CapytorioGlebaKernelHandle | null {
-    return this.glebaKernel;
+  public getZappyWorldKernel(): CapytorioZappyWorldKernelHandle | null {
+    return this.zappyWorldKernel;
   }
 
-  public attachAquiloModule(aquiloKernel: CapytorioAquiloKernelHandle | null): void {
-    this.aquiloKernel = aquiloKernel;
-    if (this.aquiloKernel && this.stashedPlanetExtensions?.aquilo) {
-      this.aquiloKernel.hydrate(this.stashedPlanetExtensions.aquilo);
+  public attachGlebaModule(swampWorldKernel: CapytorioSwampWorldKernelHandle | null): void {
+    this.swampWorldKernel = swampWorldKernel;
+    if (this.swampWorldKernel && this.stashedPlanetExtensions?.swampWorld) {
+      this.swampWorldKernel.hydrate(this.stashedPlanetExtensions.swampWorld);
     }
-    if (this.aquiloKernel && this.stashedPlanetExtensions?.tileOverlays?.length) {
-      this.aquiloKernel.importTileOverlays(this.stashedPlanetExtensions.tileOverlays);
+    if (this.swampWorldKernel && this.stashedPlanetExtensions?.tileOverlays?.length) {
+      this.swampWorldKernel.importTileOverlays(this.stashedPlanetExtensions.tileOverlays);
     }
-    if (this.aquiloKernel && this.surfaceTileOverlays.size > 0) {
-      this.aquiloKernel.importTileOverlays(this.surfaceTileOverlays.exportEntries());
+    if (this.swampWorldKernel && this.surfaceTileOverlays.size > 0) {
+      this.swampWorldKernel.importTileOverlays(this.surfaceTileOverlays.exportEntries());
     }
   }
 
-  public getAquiloKernel(): CapytorioAquiloKernelHandle | null {
-    return this.aquiloKernel;
+  public getSwampWorldKernel(): CapytorioSwampWorldKernelHandle | null {
+    return this.swampWorldKernel;
+  }
+
+  public attachAquiloModule(penguinWorldKernel: CapytorioPenguinWorldKernelHandle | null): void {
+    this.penguinWorldKernel = penguinWorldKernel;
+    if (this.penguinWorldKernel && this.stashedPlanetExtensions?.penguinWorld) {
+      this.penguinWorldKernel.hydrate(this.stashedPlanetExtensions.penguinWorld);
+    }
+    if (this.penguinWorldKernel && this.stashedPlanetExtensions?.tileOverlays?.length) {
+      this.penguinWorldKernel.importTileOverlays(this.stashedPlanetExtensions.tileOverlays);
+    }
+    if (this.penguinWorldKernel && this.surfaceTileOverlays.size > 0) {
+      this.penguinWorldKernel.importTileOverlays(this.surfaceTileOverlays.exportEntries());
+    }
+  }
+
+  public getPenguinWorldKernel(): CapytorioPenguinWorldKernelHandle | null {
+    return this.penguinWorldKernel;
   }
 
   public markPowerDirty(): void {
@@ -3744,10 +3744,10 @@ export class CapytorioFactoryEngine {
       spacePlatformEngine: this.spacePlatformEngine ?? undefined,
       orbitalLogistics: this.orbitalLogistics ?? undefined,
       triggerTechs: this.triggerTechs ?? undefined,
-      vulcanusKernel: this.vulcanusKernel ?? undefined,
-      fulgoraKernel: this.fulgoraKernel ?? undefined,
-      glebaKernel: this.glebaKernel ?? undefined,
-      aquiloKernel: this.aquiloKernel ?? undefined,
+      lavaWorldKernel: this.lavaWorldKernel ?? undefined,
+      zappyWorldKernel: this.zappyWorldKernel ?? undefined,
+      swampWorldKernel: this.swampWorldKernel ?? undefined,
+      penguinWorldKernel: this.penguinWorldKernel ?? undefined,
     };
   }
 
@@ -3756,8 +3756,8 @@ export class CapytorioFactoryEngine {
     targetGz: number,
     options?: { freeBuild?: boolean; maxRangeTiles?: number }
   ): CapytorioArtilleryShotEvent | null {
-    return this.vulcanusKernel
-      ? this.vulcanusKernel.fireArtilleryAtTile(this, targetGx, targetGz, options)
+    return this.lavaWorldKernel
+      ? this.lavaWorldKernel.fireArtilleryAtTile(this, targetGx, targetGz, options)
       : null;
   }
 
@@ -3839,11 +3839,11 @@ export class CapytorioFactoryEngine {
     resetFactory: boolean = true
   ): CapytorioMapGenConfig {
     const planetArg: CapytorioPlanetId | undefined =
-      this.surfaceId === 'nauvis' ||
-      this.surfaceId === 'vulcanus' ||
-      this.surfaceId === 'gleba' ||
-      this.surfaceId === 'fulgora' ||
-      this.surfaceId === 'aquilo'
+      this.surfaceId === 'capys_world' ||
+      this.surfaceId === 'lava_world' ||
+      this.surfaceId === 'swamp_world' ||
+      this.surfaceId === 'zappy_world' ||
+      this.surfaceId === 'penguin_world'
         ? (this.surfaceId as CapytorioPlanetId)
         : undefined;
     this.mapGenConfig = setActiveCapytorioMapGen(config, planetArg);
@@ -3939,7 +3939,7 @@ export class CapytorioFactoryEngine {
 
   /**
    * Zero-allocation check for whether `(gx, gz)` is blocked by water for ground rail/vehicle/building placement,
-   * respecting Landfill, Foundation, Gleba soil, and Aquilo ocean-overlay placement rules.
+   * respecting Landfill, Foundation, Swamp World soil, and Penguin World ocean-overlay placement rules.
    */
   public isTileWaterBlockedForPlacement(
     gx: number,
@@ -3947,8 +3947,8 @@ export class CapytorioFactoryEngine {
     variantItemId?: string
   ): boolean {
     if (!this.isTileWater(gx, gz)) return false;
-    if (this.surfaceId === 'aquilo' && this.aquiloKernel) {
-      return !this.aquiloKernel.canPlaceOnOceanOverlay(
+    if (this.surfaceId === 'penguin_world' && this.penguinWorldKernel) {
+      return !this.penguinWorldKernel.canPlaceOnOceanOverlay(
         this.surfaceId,
         variantItemId ?? 'rail',
         gx,
@@ -4033,9 +4033,9 @@ export class CapytorioFactoryEngine {
           if (!allowWater && isCapytorioWaterTerrain(sampleCapytorioTerrain(tx, tz))) {
             let pavedOk = false;
             const unifiedOv = this.getTileOverlayAt(tx, tz);
-            if (this.surfaceId === 'aquilo' && this.aquiloKernel) {
+            if (this.surfaceId === 'penguin_world' && this.penguinWorldKernel) {
               if (variantItemId) {
-                pavedOk = this.aquiloKernel.canPlaceOnOceanOverlay(
+                pavedOk = this.penguinWorldKernel.canPlaceOnOceanOverlay(
                   this.surfaceId,
                   variantItemId,
                   tx,
@@ -4127,17 +4127,17 @@ export class CapytorioFactoryEngine {
     const backGz = gz - DIR_DZ[dir];
     const detail = sampleCapytorioTerrainDetail(backGx, backGz);
     const kind = detail.liquidKind;
-    if (kind === 'lava' || (!kind && this.surfaceId === 'vulcanus')) {
+    if (kind === 'lava' || (!kind && this.surfaceId === 'lava_world')) {
       this.shorelineFluidScratch.fluidId = 'lava';
       this.shorelineFluidScratch.temperatureC = 1500;
       return this.shorelineFluidScratch;
     }
-    if (kind === 'heavy_oil' || (!kind && this.surfaceId === 'fulgora')) {
+    if (kind === 'heavy_oil' || (!kind && this.surfaceId === 'zappy_world')) {
       this.shorelineFluidScratch.fluidId = 'heavy_oil';
       this.shorelineFluidScratch.temperatureC = 25;
       return this.shorelineFluidScratch;
     }
-    if (kind === 'ammonia' || (!kind && this.surfaceId === 'aquilo')) {
+    if (kind === 'ammonia' || (!kind && this.surfaceId === 'penguin_world')) {
       this.shorelineFluidScratch.fluidId = 'ammoniacal_solution';
       this.shorelineFluidScratch.temperatureC = -50;
       return this.shorelineFluidScratch;
@@ -4158,8 +4158,8 @@ export class CapytorioFactoryEngine {
     ) {
       return ore.resource;
     }
-    if (this.surfaceId === 'vulcanus') return 'sulfuric_acid';
-    if (this.surfaceId === 'aquilo') return 'lithium_brine';
+    if (this.surfaceId === 'lava_world') return 'sulfuric_acid';
+    if (this.surfaceId === 'penguin_world') return 'lithium_brine';
     return 'crude_oil';
   };
 
@@ -4357,7 +4357,7 @@ export class CapytorioFactoryEngine {
     this.equipmentGrid.modules.length = 0;
     this.equipmentGrid.storedEnergyMj = 0;
     this.equipmentGrid.shieldHp = 0;
-    this.personalRoboportTimerSec = 0;
+    this.personalBeeportTimerSec = 0;
     this.personalLaserTimerSec = 0;
     this.dischargeDefenseCooldownSec = 0;
     this.landMineScanTimerSec = 0;
@@ -4368,10 +4368,10 @@ export class CapytorioFactoryEngine {
     this.railNetwork?.reset();
     this.vehicleSystem?.reset();
     this.sausageDogSystem?.reset();
-    this.vulcanusKernel?.reset();
-    this.fulgoraKernel?.reset();
-    this.glebaKernel?.reset();
-    this.aquiloKernel?.reset();
+    this.lavaWorldKernel?.reset();
+    this.zappyWorldKernel?.reset();
+    this.swampWorldKernel?.reset();
+    this.penguinWorldKernel?.reset();
     this.researchProductivityLevel = 0;
     for (const k of Object.keys(this.repeatableTechLevels)) {
       delete this.repeatableTechLevels[k];
@@ -4475,11 +4475,11 @@ export class CapytorioFactoryEngine {
     this.invalidateTileMemo();
     this.topologyRevision++;
     this.addPocketItem('wood', 3);
-    if (this.surfaceId === 'gleba') {
+    if (this.surfaceId === 'swamp_world') {
       const h = Math.imul((gx * 374761393) ^ (gz * 668265263), 1274126177) >>> 0;
       const isYumako = (h & 1) === 0;
-      this.addPocketItem(isYumako ? 'yumako' : 'jellynut', 6);
-      this.addPocketItem(isYumako ? 'yumako_seed' : 'jellynut_seed', 2);
+      this.addPocketItem(isYumako ? 'yuzu_melon' : 'lotus_nut', 6);
+      this.addPocketItem(isYumako ? 'yuzu_melon_seed' : 'lotus_nut_seed', 2);
       this.addPocketItem('spoilage', 4);
     }
     this.score += 6;
@@ -4501,8 +4501,8 @@ export class CapytorioFactoryEngine {
     const iz = Math.round(gz);
     return (
       this.surfaceTileOverlays.get(ix, iz) ??
-      this.aquiloKernel?.getTileOverlay(ix, iz) ??
-      this.glebaKernel?.getTileOverlay(ix, iz) ??
+      this.penguinWorldKernel?.getTileOverlay(ix, iz) ??
+      this.swampWorldKernel?.getTileOverlay(ix, iz) ??
       null
     );
   }
@@ -4520,10 +4520,10 @@ export class CapytorioFactoryEngine {
     const ix = Math.round(gx);
     const iz = Math.round(gz);
 
-    // Delegate Aquilo ocean-paving rules to aquiloKernel when attached on Aquilo
+    // Delegate Penguin World ocean-paving rules to penguinWorldKernel when attached on Penguin World
     if (
-      this.surfaceId === 'aquilo' &&
-      this.aquiloKernel &&
+      this.surfaceId === 'penguin_world' &&
+      this.penguinWorldKernel &&
       (kind === 'ice_platform' ||
         kind === 'foundation' ||
         kind === 'concrete' ||
@@ -4531,7 +4531,7 @@ export class CapytorioFactoryEngine {
         kind === 'refined_concrete' ||
         kind === 'refined_hazard_concrete')
     ) {
-      return this.aquiloKernel.placeOverlayTile(this, kind, ix, iz, options);
+      return this.penguinWorldKernel.placeOverlayTile(this, kind, ix, iz, options);
     }
 
     const existing = this.getTileOverlayAt(ix, iz);
@@ -4554,14 +4554,14 @@ export class CapytorioFactoryEngine {
     }
 
     this.surfaceTileOverlays.set(ix, iz, kind);
-    if (this.glebaKernel) {
-      this.glebaKernel.setTileOverlay(ix, iz, kind);
+    if (this.swampWorldKernel) {
+      this.swampWorldKernel.setTileOverlay(ix, iz, kind);
     }
     if (
-      this.aquiloKernel &&
+      this.penguinWorldKernel &&
       (kind === 'ice_platform' || kind === 'foundation' || isConcreteOverlayKind(kind))
     ) {
-      this.aquiloKernel.setTileOverlay(ix, iz, kind);
+      this.penguinWorldKernel.setTileOverlay(ix, iz, kind);
     }
     this.invalidateTileMemo();
     this.topologyRevision++;
@@ -4588,7 +4588,7 @@ export class CapytorioFactoryEngine {
 
   /** Zero-allocation active procedural cliff check at integer tile `(gx, gz)`. */
   public hasCliffAt(gx: number, gz: number): boolean {
-    if (this.surfaceId === 'aquilo' || this.surfaceId.startsWith('space_platform')) {
+    if (this.surfaceId === 'penguin_world' || this.surfaceId.startsWith('space_platform')) {
       return false;
     }
     const ix = Math.round(gx);
@@ -4601,7 +4601,7 @@ export class CapytorioFactoryEngine {
 
   /** Zero-allocation solid-body cliff collision check for on-foot hero or ground entity at local `(lx, lz)`. */
   public isCliffBlockedWorldLocal(lx: number, lz: number, radiusMeters: number = 0.65): boolean {
-    if (this.surfaceId === 'aquilo' || this.surfaceId.startsWith('space_platform')) {
+    if (this.surfaceId === 'penguin_world' || this.surfaceId.startsWith('space_platform')) {
       return false;
     }
     const minGx = Math.floor((lx - radiusMeters) / CAPYTORIO_TILE_SIZE + 0.5);
@@ -4722,7 +4722,7 @@ export class CapytorioFactoryEngine {
     if (this.botCliffDeconstructTimerSec < 0.35) return;
     this.botCliffDeconstructTimerSec = 0;
 
-    // Find powered roboports with at least 1 construction robot in stock
+    // Find powered beeports with at least 1 construction robot in stock
     const machines = this.machineStepList;
     let firstTargetKey: number | null = null;
     for (const nk of this.markedCliffDeconstructions.values()) {
@@ -4731,12 +4731,12 @@ export class CapytorioFactoryEngine {
         this.markedCliffDeconstructions.delete(nk);
         continue;
       }
-      // Check if any powered roboport covers (ix, iz) within construction radius (55 tiles)
+      // Check if any powered beeport covers (ix, iz) within construction radius (55 tiles)
       let covered = false;
       for (let i = 0; i < machines.length; i++) {
         const m = machines[i];
-        if (m.variantItemId !== 'roboport') continue;
-        if ((m.inputBuffer.construction_robot ?? 0) < 1 && !this.freeBuildMode) continue;
+        if (m.variantItemId !== 'beeport') continue;
+        if ((m.inputBuffer.worker_bee ?? 0) < 1 && !this.freeBuildMode) continue;
         const dx = m.gx - ix;
         const dz = m.gz - iz;
         if (dx * dx + dz * dz <= 55 * 55) {
@@ -6028,27 +6028,27 @@ export class CapytorioFactoryEngine {
       return res;
     }
     if (this.harvestTreeAt(gx, gz, pushFromLocalX, pushFromLocalZ)) {
-      if (this.surfaceId === 'gleba') {
+      if (this.surfaceId === 'swamp_world') {
         const h = Math.imul((gx * 374761393) ^ (gz * 668265263), 1274126177) >>> 0;
-        const fruitId: CapytorioItemId = (h & 1) === 0 ? 'yumako' : 'jellynut';
+        const fruitId: CapytorioItemId = (h & 1) === 0 ? 'yuzu_melon' : 'lotus_nut';
         this.emitTriggerEvent({ type: 'mine-entity', targetId: fruitId, count: 6 }, this.activeStepCallbacks);
         return fruitId;
       }
       this.emitTriggerEvent({ type: 'mine-entity', targetId: 'wood', count: 1 }, this.activeStepCallbacks);
       return 'wood';
     }
-    if (this.surfaceId === 'gleba' && !isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz))) {
-      // Wild Gleba marsh stromatolite / egg-raft foraging yields starter organic materials & Pentapod egg
+    if (this.surfaceId === 'swamp_world' && !isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz))) {
+      // Wild Swamp World marsh stromatolite / egg-raft foraging yields starter organic materials & Swamp pup
       const h = Math.imul((gx * 374761393) ^ (gz * 668265263), 1274126177) >>> 0;
       const isYumako = (h & 1) === 0;
-      this.addPocketItem('pentapod_egg', 1);
+      this.addPocketItem('swamp_pup', 1);
       this.addPocketItem('spoilage', 4);
       this.addPocketItem('stone', 2);
-      this.addPocketItem(isYumako ? 'yumako' : 'jellynut', 4);
-      this.addPocketItem(isYumako ? 'yumako_seed' : 'jellynut_seed', 1);
+      this.addPocketItem(isYumako ? 'yuzu_melon' : 'lotus_nut', 4);
+      this.addPocketItem(isYumako ? 'yuzu_melon_seed' : 'lotus_nut_seed', 1);
       this.score += 6;
-      this.emitTriggerEvent({ type: 'mine-entity', targetId: 'pentapod_egg', count: 1 }, this.activeStepCallbacks);
-      return 'pentapod_egg';
+      this.emitTriggerEvent({ type: 'mine-entity', targetId: 'swamp_pup', count: 1 }, this.activeStepCallbacks);
+      return 'swamp_pup';
     }
     return null;
   }
@@ -6091,7 +6091,7 @@ export class CapytorioFactoryEngine {
     }
 
     // Intercept all 12 paintable surface tiles (`landfill`, `stone_brick`, `concrete`, `hazard_concrete`,
-    // `refined_concrete`, `refined_hazard_concrete`, `ice_platform`, `foundation`, Gleba soils)
+    // `refined_concrete`, `refined_hazard_concrete`, `ice_platform`, `foundation`, Swamp World soils)
     if (isCapytorioTileOverlayItem(toolOrType)) {
       return this.placeTileOverlay(toolOrType, gx, gz);
     }
@@ -6117,9 +6117,9 @@ export class CapytorioFactoryEngine {
       }
     }
 
-    // Factorio 2.0 Biolab surface condition: Nauvis only (bypassed in Free Build Mode)
-    if (variantItemId === 'biolab' && this.surfaceId !== 'nauvis' && !this.freeBuildMode) {
-      return { ok: false, reason: 'Biolab can only be placed on Nauvis' };
+    // Factorio 2.0 Biolab surface condition: Capys World only (bypassed in Free Build Mode)
+    if (variantItemId === 'biolab' && this.surfaceId !== 'capys_world' && !this.freeBuildMode) {
+      return { ok: false, reason: 'Biolab can only be placed on Capys World' };
     }
 
     // Enforce max 1 Cargo landing pad per planetary surface (and never on Space platforms)
@@ -6154,13 +6154,13 @@ export class CapytorioFactoryEngine {
       const autoDir = resolveOffshorePumpAutoDir(gx, gz, dir, this.isTileWaterFn);
       if (autoDir === null) {
         const shorelineLiquid =
-          this.surfaceId === 'vulcanus'
+          this.surfaceId === 'lava_world'
             ? 'a Lava shoreline'
-            : this.surfaceId === 'fulgora'
+            : this.surfaceId === 'zappy_world'
               ? 'an Oil Ocean shoreline'
-              : this.surfaceId === 'aquilo'
+              : this.surfaceId === 'penguin_world'
                 ? 'an Ammoniacal Ocean shoreline'
-                : this.surfaceId === 'gleba'
+                : this.surfaceId === 'swamp_world'
                   ? 'a Marsh/Water shoreline'
                   : 'a Water shoreline';
         return {
@@ -6341,17 +6341,17 @@ export class CapytorioFactoryEngine {
         }
       }
       let waterReason =
-        this.surfaceId === 'vulcanus'
+        this.surfaceId === 'lava_world'
           ? 'Cannot build on Lava — place on volcanic ground or pave with Foundation'
-          : this.surfaceId === 'fulgora'
+          : this.surfaceId === 'zappy_world'
             ? 'Cannot build on Oil Ocean — build on plateaus, bridge with Elevated rail supports, or pave with Foundation'
-            : this.surfaceId === 'aquilo'
+            : this.surfaceId === 'penguin_world'
               ? 'Cannot build on Ammoniacal Ocean — pave with Ice platform + Concrete or Foundation'
-              : this.surfaceId === 'gleba'
+              : this.surfaceId === 'swamp_world'
                 ? 'Cannot build on Marsh/Wetland — build on solid ground or lay Artificial soil'
                 : 'Cannot build on water — place on solid ground or tunnel under rivers';
-      if (hasWater && this.aquiloKernel) {
-        const oceanCheck = this.aquiloKernel.canPlaceOnOceanOverlay(
+      if (hasWater && this.penguinWorldKernel) {
+        const oceanCheck = this.penguinWorldKernel.canPlaceOnOceanOverlay(
           this.surfaceId,
           variantItemId,
           gx,
@@ -7640,7 +7640,7 @@ export class CapytorioFactoryEngine {
   }
 
   /**
-   * Absorbs a non-lethal hero shock/stun (e.g., Fulgora lightning crackle or playful dog bump)
+   * Absorbs a non-lethal hero shock/stun (e.g., Zappy World lightning crackle or playful dog bump)
    * using personal Energy Shield MK1/MK2 HP. Returns true when fully absorbed.
    */
   public absorbHeroShockOrStun(damagePoints: number): boolean {
@@ -7662,7 +7662,7 @@ export class CapytorioFactoryEngine {
     lz: number,
     maxRangeMeters: number
   ): {
-    planet: 'nauvis' | 'vulcanus' | 'gleba';
+    planet: 'capys_world' | 'lava_world' | 'swamp_world';
     dogId: number;
     lx: number;
     lz: number;
@@ -7670,7 +7670,7 @@ export class CapytorioFactoryEngine {
   } | null {
     let bestDistSq = maxRangeMeters * maxRangeMeters;
     let found = false;
-    let bestPlanet: 'nauvis' | 'vulcanus' | 'gleba' = 'nauvis';
+    let bestPlanet: 'capys_world' | 'lava_world' | 'swamp_world' = 'capys_world';
     let bestId = -1;
     let bestLx = 0;
     let bestLz = 0;
@@ -7689,7 +7689,7 @@ export class CapytorioFactoryEngine {
         if (dSq <= bestDistSq) {
           bestDistSq = dSq;
           found = true;
-          bestPlanet = 'nauvis';
+          bestPlanet = 'capys_world';
           bestId = nFound.dogId;
           bestLx = nFound.lx;
           bestLz = nFound.lz;
@@ -7697,7 +7697,7 @@ export class CapytorioFactoryEngine {
       }
     }
 
-    const vk = this.vulcanusKernel;
+    const vk = this.lavaWorldKernel;
     if (vk) {
       const lavaDogs = vk.listActiveLavaDogs();
       for (let i = 0; i < lavaDogs.length; i++) {
@@ -7709,7 +7709,7 @@ export class CapytorioFactoryEngine {
         if (dSq <= bestDistSq) {
           bestDistSq = dSq;
           found = true;
-          bestPlanet = 'vulcanus';
+          bestPlanet = 'lava_world';
           bestId = d.id;
           bestLx = d.lx;
           bestLz = d.lz;
@@ -7717,11 +7717,11 @@ export class CapytorioFactoryEngine {
       }
     }
 
-    const gk = this.glebaKernel;
+    const gk = this.swampWorldKernel;
     if (gk) {
-      const marshHounds = gk.listActiveMarshHounds();
-      for (let i = 0; i < marshHounds.length; i++) {
-        const d = marshHounds[i];
+      const swampDogs = gk.listActiveSwampDogs();
+      for (let i = 0; i < swampDogs.length; i++) {
+        const d = swampDogs[i];
         if (d.state === 'retreating') continue;
         const dx = d.lx - lx;
         const dz = d.lz - lz;
@@ -7729,7 +7729,7 @@ export class CapytorioFactoryEngine {
         if (dSq <= bestDistSq) {
           bestDistSq = dSq;
           found = true;
-          bestPlanet = 'gleba';
+          bestPlanet = 'swamp_world';
           bestId = d.id;
           bestLx = d.lx;
           bestLz = d.lz;
@@ -7763,25 +7763,25 @@ export class CapytorioFactoryEngine {
         }
       }
     }
-    if (this.vulcanusKernel) {
-      const lavaDogs = this.vulcanusKernel.listActiveLavaDogs();
+    if (this.lavaWorldKernel) {
+      const lavaDogs = this.lavaWorldKernel.listActiveLavaDogs();
       for (let i = 0; i < lavaDogs.length; i++) {
         if (lavaDogs[i].id === dogId) {
-          this.vulcanusKernel.damageLavaDog(this, dogId, rawDamage, damageType);
+          this.lavaWorldKernel.damageLavaDog(this, dogId, rawDamage, damageType);
           return true;
         }
       }
     }
-    if (this.glebaKernel) {
-      const marshHounds = this.glebaKernel.listActiveMarshHounds();
-      for (let i = 0; i < marshHounds.length; i++) {
-        if (marshHounds[i].id === dogId) {
-          this.glebaKernel.damageMarshHound(this, dogId, rawDamage, damageType);
+    if (this.swampWorldKernel) {
+      const swampDogs = this.swampWorldKernel.listActiveSwampDogs();
+      for (let i = 0; i < swampDogs.length; i++) {
+        if (swampDogs[i].id === dogId) {
+          this.swampWorldKernel.damageSwampDog(this, dogId, rawDamage, damageType);
           return true;
         }
       }
     }
-    // Fallback: try Nauvis directly if coordinates shifted slightly between find & fire
+    // Fallback: try Capys World directly if coordinates shifted slightly between find & fire
     if (this.sausageDogSystem) {
       const dogs = this.sausageDogSystem.getActiveDogs();
       for (let i = 0; i < dogs.length; i++) {
@@ -7828,9 +7828,9 @@ export class CapytorioFactoryEngine {
       }
     }
 
-    if (this.vulcanusKernel) {
+    if (this.lavaWorldKernel) {
       this.radialSplashIdsScratch.length = 0;
-      const lavaDogs = this.vulcanusKernel.listActiveLavaDogs();
+      const lavaDogs = this.lavaWorldKernel.listActiveLavaDogs();
       for (let i = 0; i < lavaDogs.length; i++) {
         const d = lavaDogs[i];
         if (d.id === excludeDogId || d.state === 'retreating') continue;
@@ -7841,16 +7841,16 @@ export class CapytorioFactoryEngine {
         }
       }
       for (let i = 0; i < this.radialSplashIdsScratch.length; i++) {
-        this.vulcanusKernel.damageLavaDog(this, this.radialSplashIdsScratch[i], rawDamage, damageType);
+        this.lavaWorldKernel.damageLavaDog(this, this.radialSplashIdsScratch[i], rawDamage, damageType);
         affected++;
       }
     }
 
-    if (this.glebaKernel) {
+    if (this.swampWorldKernel) {
       this.radialSplashIdsScratch.length = 0;
-      const marshHounds = this.glebaKernel.listActiveMarshHounds();
-      for (let i = 0; i < marshHounds.length; i++) {
-        const d = marshHounds[i];
+      const swampDogs = this.swampWorldKernel.listActiveSwampDogs();
+      for (let i = 0; i < swampDogs.length; i++) {
+        const d = swampDogs[i];
         if (d.id === excludeDogId || d.state === 'retreating') continue;
         const dx = d.lx - centerLx;
         const dz = d.lz - centerLz;
@@ -7859,7 +7859,7 @@ export class CapytorioFactoryEngine {
         }
       }
       for (let i = 0; i < this.radialSplashIdsScratch.length; i++) {
-        this.glebaKernel.damageMarshHound(this, this.radialSplashIdsScratch[i], rawDamage, damageType);
+        this.swampWorldKernel.damageSwampDog(this, this.radialSplashIdsScratch[i], rawDamage, damageType);
         affected++;
       }
     }
@@ -7870,7 +7870,7 @@ export class CapytorioFactoryEngine {
 
   /**
    * Non-lethal Atomic Bomb mega-boop (35-tile radius):
-   * - All Sausage Dogs (Nauvis, Vulcanus, Gleba) pop carried items safely onto dry land and
+   * - All Sausage Dogs (Capys World, Lava World, Swamp World) pop carried items safely onto dry land and
    *   happy-hop home to their kennels (zero lethal kills).
    * - Clears nearby wild trees and cliffs while preserving 100% of factory buildings.
    */
@@ -8035,28 +8035,28 @@ export class CapytorioFactoryEngine {
         }
       }
     }
-    if (this.vulcanusKernel?.applyStatusToLavaDog) {
-      const lavaDogs = this.vulcanusKernel.listActiveLavaDogs();
+    if (this.lavaWorldKernel?.applyStatusToLavaDog) {
+      const lavaDogs = this.lavaWorldKernel.listActiveLavaDogs();
       for (let i = 0; i < lavaDogs.length; i++) {
         const d = lavaDogs[i];
         if (d.state === 'retreating') continue;
         const dx = d.lx - centerLx;
         const dz = d.lz - centerLz;
         if (dx * dx + dz * dz <= rSq) {
-          this.vulcanusKernel.applyStatusToLavaDog(d.id, slowdownSec, stunSec, repelSec);
+          this.lavaWorldKernel.applyStatusToLavaDog(d.id, slowdownSec, stunSec, repelSec);
           affected++;
         }
       }
     }
-    if (this.glebaKernel?.applyStatusToMarshHound) {
-      const hounds = this.glebaKernel.listActiveMarshHounds();
+    if (this.swampWorldKernel?.applyStatusToSwampDog) {
+      const hounds = this.swampWorldKernel.listActiveSwampDogs();
       for (let i = 0; i < hounds.length; i++) {
         const d = hounds[i];
         if (d.state === 'retreating') continue;
         const dx = d.lx - centerLx;
         const dz = d.lz - centerLz;
         if (dx * dx + dz * dz <= rSq) {
-          this.glebaKernel.applyStatusToMarshHound(d.id, slowdownSec, stunSec, repelSec);
+          this.swampWorldKernel.applyStatusToSwampDog(d.id, slowdownSec, stunSec, repelSec);
           affected++;
         }
       }
@@ -8233,7 +8233,7 @@ export class CapytorioFactoryEngine {
   /**
    * Throws any of the 7 Factorio 2.1 non-lethal tactical capsules / escort drones
    * (`grenade`, `cluster_grenade`, `poison_capsule` [Citrus Repellent], `slowdown_capsule`,
-   * `defender_capsule`, `distractor_capsule`, `destroyer_capsule`) toward `(targetLx, targetLz)`.
+   * `defender_bee_capsule`, `distractor_bee_capsule`, `destroyer_bee_capsule`) toward `(targetLx, targetLz)`.
    */
   public throwCombatCapsule(
     capsuleId: CapytorioCombatCapsuleId,
@@ -8242,7 +8242,7 @@ export class CapytorioFactoryEngine {
   ): { ok: boolean; message: string } {
     const pool = this.sausageDogSystem?.getCombatPool?.() ?? null;
     if (
-      (capsuleId === 'defender_capsule' || capsuleId === 'destroyer_capsule') &&
+      (capsuleId === 'defender_bee_capsule' || capsuleId === 'destroyer_bee_capsule') &&
       pool &&
       pool.getFollowerDroneCount() >= pool.getFollowerRobotCap()
     ) {
@@ -8468,13 +8468,13 @@ export class CapytorioFactoryEngine {
       this.dischargeDefenseCooldownSec = Math.max(0, this.dischargeDefenseCooldownSec - dt);
     }
 
-    // 1. Personal Roboport Dispatch (0.5s cadence, strictly zero-alloc): build ghosts, repair damaged machines, deconstruct, clear marked cliffs
-    const roboBots = this.equipmentEffects.personalRoboportBots;
-    const roboRadius = this.equipmentEffects.personalRoboportRadius;
+    // 1. Personal Beeport Dispatch (0.5s cadence, strictly zero-alloc): build ghosts, repair damaged machines, deconstruct, clear marked cliffs
+    const roboBots = this.equipmentEffects.personalBeeportBots;
+    const roboRadius = this.equipmentEffects.personalBeeportRadius;
     if (roboBots > 0 && roboRadius > 0) {
-      this.personalRoboportTimerSec += dt;
-      if (this.personalRoboportTimerSec >= 0.5) {
-        this.personalRoboportTimerSec = 0;
+      this.personalBeeportTimerSec += dt;
+      if (this.personalBeeportTimerSec >= 0.5) {
+        this.personalBeeportTimerSec = 0;
         const centerGx = this.heroLx / CAPYTORIO_TILE_SIZE;
         const centerGz = this.heroLz / CAPYTORIO_TILE_SIZE;
         const rSq = roboRadius * roboRadius;
@@ -8544,7 +8544,7 @@ export class CapytorioFactoryEngine {
           }
         }
 
-        // 1c. Clear marked cliffs within personal roboport radius
+        // 1c. Clear marked cliffs within personal beeport radius
         if (
           opsRemaining > 0 &&
           (this.freeBuildMode || this.equipmentGrid.storedEnergyMj >= 0.05) &&
@@ -8573,7 +8573,7 @@ export class CapytorioFactoryEngine {
       }
     }
 
-    // 2. Personal & Vehicle Laser Defense (0.5s cadence, 15m auto-zap across Nauvis, Vulcanus, Gleba)
+    // 2. Personal & Vehicle Laser Defense (0.5s cadence, 15m auto-zap across Capys World, Lava World, Swamp World)
     const laserCount = this.equipmentEffects.personalLaserCount ?? 0;
     const laserRange = this.equipmentEffects.personalLaserRangeMeters ?? 0;
     const allVehicles = this.vehicleSystem ? this.vehicleSystem.getAllVehicles() : null;
@@ -8595,7 +8595,7 @@ export class CapytorioFactoryEngine {
               this.equipmentGrid.storedEnergyMj = Math.max(0, this.equipmentGrid.storedEnergyMj - 0.05);
               this.equipmentEffects.storedEnergyMj = this.equipmentGrid.storedEnergyMj;
             }
-            if (target.planet === 'nauvis' && this.sausageDogSystem) {
+            if (target.planet === 'capys_world' && this.sausageDogSystem) {
               this.sausageDogSystem.applyTurretDamage(target.dogId, dmg, 'laser', this.dogStepCtx);
               this.sausageDogSystem.recordTurretVfx(
                 'laser',
@@ -8609,16 +8609,16 @@ export class CapytorioFactoryEngine {
                 0x38bdf8,
                 1.0
               );
-            } else if (target.planet === 'vulcanus' && this.vulcanusKernel) {
-              this.vulcanusKernel.damageLavaDog(this, target.dogId, dmg, 'laser');
-            } else if (target.planet === 'gleba' && this.glebaKernel) {
-              this.glebaKernel.damageMarshHound(this, target.dogId, dmg, 'laser');
+            } else if (target.planet === 'lava_world' && this.lavaWorldKernel) {
+              this.lavaWorldKernel.damageLavaDog(this, target.dogId, dmg, 'laser');
+            } else if (target.planet === 'swamp_world' && this.swampWorldKernel) {
+              this.swampWorldKernel.damageSwampDog(this, target.dogId, dmg, 'laser');
             }
             this.activeStepCallbacks?.onTurretFire?.('laser', this.heroLx, this.heroLz);
           }
         }
 
-        // 2b. Vehicle equipment grid personal laser defense (Tank 6x8, Spidertron 10x6)
+        // 2b. Vehicle equipment grid personal laser defense (Tank 6x8, Capytron 10x6)
         if (allVehicles) {
           for (let vi = 0; vi < allVehicles.length; vi++) {
             const veh = allVehicles[vi];
@@ -8638,7 +8638,7 @@ export class CapytorioFactoryEngine {
               if (!this.freeBuildMode) {
                 veh.batteryEnergyMj = Math.max(0, veh.batteryEnergyMj - 0.05);
               }
-              if (target.planet === 'nauvis' && this.sausageDogSystem) {
+              if (target.planet === 'capys_world' && this.sausageDogSystem) {
                 this.sausageDogSystem.applyTurretDamage(target.dogId, 75, 'laser', this.dogStepCtx);
                 this.sausageDogSystem.recordTurretVfx(
                   'laser',
@@ -8652,10 +8652,10 @@ export class CapytorioFactoryEngine {
                   0x38bdf8,
                   1.0
                 );
-              } else if (target.planet === 'vulcanus' && this.vulcanusKernel) {
-                this.vulcanusKernel.damageLavaDog(this, target.dogId, 75, 'laser');
-              } else if (target.planet === 'gleba' && this.glebaKernel) {
-                this.glebaKernel.damageMarshHound(this, target.dogId, 75, 'laser');
+              } else if (target.planet === 'lava_world' && this.lavaWorldKernel) {
+                this.lavaWorldKernel.damageLavaDog(this, target.dogId, 75, 'laser');
+              } else if (target.planet === 'swamp_world' && this.swampWorldKernel) {
+                this.swampWorldKernel.damageSwampDog(this, target.dogId, 75, 'laser');
               }
               this.activeStepCallbacks?.onTurretFire?.('laser', veh.lx, veh.lz);
             }
@@ -8669,7 +8669,7 @@ export class CapytorioFactoryEngine {
    * Non-lethal 1x1 Land Mine boop-pad runtime (0.25s zero-alloc scan):
    * triggers when any raiding Sausage Dog steps within 2.2m, applying a 5m AoE
    * non-lethal boop/stun + dry-land item pop and automatically enqueuing a
-   * construction ghost so Roboports / Personal Roboports rebuild it.
+   * construction ghost so Beeports / Personal Beeports rebuild it.
    */
   private stepLandMineTriggers(dt: number): void {
     this.landMineScanTimerSec += dt;
@@ -8677,8 +8677,8 @@ export class CapytorioFactoryEngine {
     this.landMineScanTimerSec = 0;
 
     const hasNauvisDogs = (this.sausageDogSystem?.getActiveDogs().length ?? 0) > 0;
-    const hasLavaDogs = (this.vulcanusKernel?.listActiveLavaDogs().length ?? 0) > 0;
-    const hasMarshDogs = (this.glebaKernel?.listActiveMarshHounds().length ?? 0) > 0;
+    const hasLavaDogs = (this.lavaWorldKernel?.listActiveLavaDogs().length ?? 0) > 0;
+    const hasMarshDogs = (this.swampWorldKernel?.listActiveSwampDogs().length ?? 0) > 0;
     if (!hasNauvisDogs && !hasLavaDogs && !hasMarshDogs) return;
 
     this.triggeredLandMineTilesScratch.length = 0;
@@ -8750,13 +8750,13 @@ export class CapytorioFactoryEngine {
     return { ok: true, restored, overclockSec: 30.0 };
   }
 
-  public getRoboportFleetCount(m: CapytorioMachine): number {
-    if (m.variantItemId !== 'roboport') return 0;
+  public getBeeportFleetCount(m: CapytorioMachine): number {
+    if (m.variantItemId !== 'beeport') return 0;
     const stored =
-      (m.outputBuffer.logistic_robot ?? 0) + (m.outputBuffer.construction_robot ?? 0);
+      (m.outputBuffer.forager_bee ?? 0) + (m.outputBuffer.worker_bee ?? 0);
     const pocket =
-      this.getPocketItemCount('logistic_robot') + this.getPocketItemCount('construction_robot');
-    // Always maintain 2 ambient station drones on a placed Roboport, scaling up to 6 with crafted bots
+      this.getPocketItemCount('forager_bee') + this.getPocketItemCount('worker_bee');
+    // Always maintain 2 ambient station drones on a placed Beeport, scaling up to 6 with crafted bots
     return Math.min(6, Math.max(2, stored + pocket));
   }
 
@@ -8909,10 +8909,10 @@ export class CapytorioFactoryEngine {
       if (!this.vehicleSystem) {
         return { ok: false, reason: 'Vehicle system is still loading' };
       }
-      if (variantItemId !== 'spidertron' && this.isTileWaterBlockedForPlacement(gx, gz, variantItemId)) {
+      if (variantItemId !== 'capytron' && this.isTileWaterBlockedForPlacement(gx, gz, variantItemId)) {
         return { ok: false, reason: 'Place ground vehicles on dry land' };
       }
-      if (variantItemId !== 'spidertron' && this.hasCliffAt(gx, gz)) {
+      if (variantItemId !== 'capytron' && this.hasCliffAt(gx, gz)) {
         return { ok: false, reason: 'Cannot place ground vehicles on a cliff — clear with Cliff explosives first' };
       }
       if (!this.consumeOrAutoCraftPlacementItem(variantItemId)) {
@@ -11993,7 +11993,7 @@ export class CapytorioFactoryEngine {
       for (let i = 0; i < plan.length; i++) {
         const item = plan[i];
         if (item.baseType === 'drill' && !this.findFirstOreInFootprint(item.gx, item.gz, 3, 3, 'solid')) {
-          // Ensure the one-click Starter Mall demo works cleanly on any Factorio Nauvis seed
+          // Ensure the one-click Starter Mall demo works cleanly on any Factorio Capys World seed
           const demoRes: CapytorioItemId =
             item.gz >= 2 ? 'coal' : item.gx >= 0 ? 'copper_ore' : 'iron_ore';
           this.demoOreOverrides.set(tileKey(item.gx + 1, item.gz + 1), {
@@ -15011,7 +15011,7 @@ export class CapytorioFactoryEngine {
     }
 
     if (target.variantItemId === 'agricultural_tower') {
-      if (item !== 'yumako_seed' && item !== 'jellynut_seed' && item !== 'tree_seed') return false;
+      if (item !== 'yuzu_melon_seed' && item !== 'lotus_nut_seed' && item !== 'tree_seed') return false;
       const curSeeds = target.inputBuffer[item] ?? 0;
       if (curSeeds >= 20) return false;
       target.inputBuffer[item] = curSeeds + 1;
@@ -15019,10 +15019,10 @@ export class CapytorioFactoryEngine {
     }
 
     if (target.variantItemId === 'captive_sausage_dog_kennel') {
-      if (item !== 'bioflux') return false;
-      const curBio = target.inputBuffer.bioflux ?? 0;
+      if (item !== 'bio_nectar') return false;
+      const curBio = target.inputBuffer.bio_nectar ?? 0;
       if (curBio >= 20) return false;
-      target.inputBuffer.bioflux = curBio + 1;
+      target.inputBuffer.bio_nectar = curBio + 1;
       return true;
     }
 
@@ -15298,7 +15298,7 @@ export class CapytorioFactoryEngine {
     // Step Logistic & Construction Bot Network (SoA zero-allocation flight solver)
     this.botNetwork.step(clampedDt, this.machineStepList, this.botStepCallbacks);
     this.stepBotCliffDeconstructions(clampedDt);
-    // Step Personal Equipment Grid (portable solar/fission/fusion, batteries, shields, exoskeleton, belt immunity, personal roboports, lasers)
+    // Step Personal Equipment Grid (portable solar/fission/fusion, batteries, shields, exoskeleton, belt immunity, personal beeports, lasers)
     stepPersonalEquipmentGrid(this.equipmentGrid, clampedDt, this.solarOutput01, this.equipmentEffects);
     this.stepPersonalEquipmentActiveBehaviors(clampedDt);
     this.stepLandMineTriggers(clampedDt);
@@ -15394,11 +15394,11 @@ export class CapytorioFactoryEngine {
       const craftRate = baseCraftRate * mPower * wearMult;
       const mTierMult = m.tierMult ?? 1.0;
 
-      // Non-destructive Fulgora lightning overload stun pauses machine work (~2.5s) without deleting buildings
-      if (this.fulgoraKernel && this.fulgoraKernel.isMachineStunned(m.id)) {
+      // Non-destructive Zappy World lightning overload stun pauses machine work (~2.5s) without deleting buildings
+      if (this.zappyWorldKernel && this.zappyWorldKernel.isMachineStunned(m.id)) {
         continue;
       }
-      // Aquilo < 30 C freezing pauses unheated buildings cleanly until thawed by an adjacent Heat pipe
+      // Penguin World < 30 C freezing pauses unheated buildings cleanly until thawed by an adjacent Heat pipe
       if (m.frozen === true) {
         continue;
       }
@@ -15443,8 +15443,8 @@ export class CapytorioFactoryEngine {
           const canMineHardOre =
             !oreRes ||
             oreRes !== 'tungsten_ore' ||
-            (this.vulcanusKernel
-              ? this.vulcanusKernel.canDrillMineResource(m.variantItemId, oreRes)
+            (this.lavaWorldKernel
+              ? this.lavaWorldKernel.canDrillMineResource(m.variantItemId, oreRes)
               : m.variantItemId === 'big_mining_drill');
           const needsAcid =
             oreRes === 'uranium_ore' &&
@@ -15469,8 +15469,8 @@ export class CapytorioFactoryEngine {
                     CapytorioFactoryEngine.URANIUM_ACID_REQ
                   );
                 }
-                const drillDrainFactor = this.vulcanusKernel
-                  ? this.vulcanusKernel.getDrillResourceDrainMultiplier(m.variantItemId)
+                const drillDrainFactor = this.lavaWorldKernel
+                  ? this.lavaWorldKernel.getDrillResourceDrainMultiplier(m.variantItemId)
                   : m.variantItemId === 'big_mining_drill'
                     ? 0.5
                     : 1.0;
@@ -15907,8 +15907,8 @@ export class CapytorioFactoryEngine {
               const deliv = this.techDelivered[sciId] ?? 0;
               if (deliv < reqCount && (m.inputBuffer[sciId] ?? 0) > 0) {
                 const freshnessMult =
-                  sciId === 'agricultural_science_pack' && this.glebaKernel
-                    ? this.glebaKernel.getAgriculturalPackFreshness01(m.id)
+                  sciId === 'agricultural_science_pack' && this.swampWorldKernel
+                    ? this.swampWorldKernel.getAgriculturalPackFreshness01(m.id)
                     : 1.0;
                 const researchProdMult = 1 + this.getLabProductivityBonusFraction();
                 m.craftProgress +=
@@ -17090,7 +17090,7 @@ export class CapytorioFactoryEngine {
         profSubEnd('capy_world_vehicles');
       }
       if (this.sausageDogSystem) {
-        if (!this.sausageDogsEnabled || this.surfaceId === 'fulgora') {
+        if (!this.sausageDogsEnabled || this.surfaceId === 'zappy_world') {
           if (
             this.sausageDogSystem.getActiveDogs().length > 0 ||
             this.sausageDogSystem.getKennels().length > 0
@@ -17121,10 +17121,10 @@ export class CapytorioFactoryEngine {
         this.combatPoolStepCtx.heroLz = this.heroLz;
         combatPool.step(clampedDt, this.combatPoolStepCtx);
       }
-      this.vulcanusKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
-      this.fulgoraKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
-      this.glebaKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
-      this.aquiloKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
+      this.lavaWorldKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
+      this.zappyWorldKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
+      this.swampWorldKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
+      this.penguinWorldKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
       this.orbitalLogistics?.stepSiloTimers(this, clampedDt);
       profSubStart('capy_world_spills');
       this.stepSpilledItems(clampedDt);
@@ -18108,12 +18108,12 @@ export class CapytorioFactoryEngine {
       return (target.inputBuffer.railgun_ammo ?? 0) < 10;
     }
     if (target.variantItemId === 'agricultural_tower') {
-      if (item !== 'yumako_seed' && item !== 'jellynut_seed' && item !== 'tree_seed') return false;
+      if (item !== 'yuzu_melon_seed' && item !== 'lotus_nut_seed' && item !== 'tree_seed') return false;
       return (target.inputBuffer[item] ?? 0) < 20;
     }
     if (target.variantItemId === 'captive_sausage_dog_kennel') {
-      if (item !== 'bioflux') return false;
-      return (target.inputBuffer.bioflux ?? 0) < 20;
+      if (item !== 'bio_nectar') return false;
+      return (target.inputBuffer.bio_nectar ?? 0) < 20;
     }
     return false;
   }
@@ -18522,8 +18522,8 @@ export class CapytorioFactoryEngine {
         modules: machine.modules ? [...machine.modules] : [],
         integrity: machine.integrity ?? 100,
         overclockTimer: +(machine.overclockTimer ?? 0).toFixed(1),
-        roboportFleetCount:
-          machine.variantItemId === 'roboport' ? this.getRoboportFleetCount(machine) : undefined,
+        beeportFleetCount:
+          machine.variantItemId === 'beeport' ? this.getBeeportFleetCount(machine) : undefined,
         isStorageChest: storageChest,
         isFunctionalInserter: functionalInserter,
         isResearchLab: researchLab,
@@ -18724,13 +18724,13 @@ export class CapytorioFactoryEngine {
     } else if (inspectedVehicle) {
       primaryKind = 'vehicle';
       title =
-        inspectedVehicle.kind === 'spidertron'
-          ? 'Spidertron'
+        inspectedVehicle.kind === 'capytron'
+          ? 'Capytron'
           : inspectedVehicle.kind === 'tank'
             ? 'Tank'
             : 'Car';
       subtitle =
-        inspectedVehicle.kind === 'spidertron'
+        inspectedVehicle.kind === 'capytron'
           ? `8-Leg All-Terrain Mech · ${inspectedVehicle.waypoints.length} waypoint${inspectedVehicle.waypoints.length === 1 ? '' : 's'}`
           : inspectedVehicle.kind === 'tank'
             ? 'Heavy Tracked Vehicle · Tree Clearing + 6×8 Grid'
@@ -19598,7 +19598,7 @@ export function sanitizeCapytorioState(raw: unknown): CapytorioSaveEnvelope | un
     const eng = new CapytorioFactoryEngine();
     eng.surfaceId = surfaceId;
     eng.surfaceProperties = resolveCapytorioSurfaceProperties(surfaceId, CAPYTORIO_PLANET_CATALOG);
-    eng.sausageDogsEnabled = surfaceId === 'nauvis';
+    eng.sausageDogsEnabled = surfaceId === 'capys_world';
     if (surfaceId.startsWith('space_platform') && spacePlatforms && spacePlatforms.length > 0) {
       const plat = spacePlatforms.find((p) => p.surfaceId === surfaceId);
       if (plat) {

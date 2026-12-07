@@ -48,12 +48,12 @@ export interface CapytorioTechDagLayout {
 }
 
 const PLANET_SORT_ORDER: Readonly<Record<CapytorioTechPlanetGroup, number>> = {
-  nauvis: 0,
+  capys_world: 0,
   space: 1,
-  vulcanus: 2,
-  fulgora: 3,
-  gleba: 4,
-  aquilo: 5,
+  lava_world: 2,
+  zappy_world: 3,
+  swamp_world: 4,
+  penguin_world: 5,
 };
 
 /**

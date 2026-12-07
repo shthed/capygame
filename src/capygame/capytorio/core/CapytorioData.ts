@@ -15,6 +15,7 @@ import {
   type CapytorioRawLuaPacks,
   type ParsedCapytorioLuaCatalog,
 } from './CapytorioLuaParser';
+import { toNativeCapyId } from './CapytorioExternalIdCodec';
 
 export { CAPYTORIO_ITEM_SHAPES, resolveCapytorioItemShape, type CapytorioItemShape, type CapytorioRawLuaPacks };
 
@@ -171,26 +172,12 @@ export const CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN: Readonly<Record<string, number
 };
 
 /**
- * Bidirectional prototype alias table for Capytorio-themed renames of upstream Factorio entities/items.
- * Technologies keep canonical upstream slugs (e.g. `captive_biter_spawner`), so only entity/item
- * lookups should pass through `resolveCapytorioEntityAlias`.
+ * Resolves any external or hyphenated prototype slug into its canonical Capy-native ID
+ * via the quarantined `CapytorioExternalIdCodec` leaf module.
  */
-export const CAPYTORIO_ENTITY_ALIAS_MAP: Readonly<Record<string, string>> = {
-  captive_biter_spawner: 'captive_sausage_dog_kennel',
-  'captive-biter-spawner': 'captive_sausage_dog_kennel',
-};
-
-export const CAPYTORIO_TO_FACTORIO_ENTITY_ALIAS_MAP: Readonly<Record<string, string>> = {
-  captive_sausage_dog_kennel: 'captive-biter-spawner',
-};
-
 export function resolveCapytorioEntityAlias(rawId: string): string {
-  const key = rawId.trim().toLowerCase();
-  if (!key) return rawId;
-  const direct = CAPYTORIO_ENTITY_ALIAS_MAP[key];
-  if (direct) return direct;
-  const underscored = key.replace(/[\s-]+/g, '_');
-  return CAPYTORIO_ENTITY_ALIAS_MAP[underscored] ?? rawId;
+  const mapped = toNativeCapyId(rawId);
+  return mapped || rawId;
 }
 
 export interface CapytorioPlaceableMapping {
@@ -307,9 +294,9 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   // Drivable Vehicles
   car: { baseType: 'chest', tierMult: 1.5, tintHex: 0xeab308 },
   tank: { baseType: 'chest', tierMult: 2.5, tintHex: 0x65a30d },
-  spidertron: { baseType: 'chest', tierMult: 3.0, tintHex: 0xa855f7 },
+  capytron: { baseType: 'chest', tierMult: 3.0, tintHex: 0xa855f7 },
   // Robotics
-  roboport: { baseType: 'chest', tierMult: 2.0, tintHex: 0x3b82f6 },
+  beeport: { baseType: 'chest', tierMult: 2.0, tintHex: 0x3b82f6 },
   // Space Platforms & Orbital Logistics
   cargo_landing_pad: { baseType: 'chest', tierMult: 2.0, tintHex: 0x38bdf8 },
   cargo_bay: { baseType: 'chest', tierMult: 1.5, tintHex: 0x64748b },
@@ -340,7 +327,7 @@ export const CAPYTORIO_CHEST_SLOTS_BY_VARIANT: Readonly<Record<string, number>> 
   cargo_wagon: 40,
   car: 80,
   tank: 80,
-  spidertron: 80,
+  capytron: 80,
   cargo_landing_pad: 80,
   cargo_bay: 20,
   landing_pad_unloading_bay: 20,
@@ -397,7 +384,7 @@ export const CAPYTORIO_ITEM_STACK_SIZES: Readonly<Partial<Record<CapytorioItemId
   explosives: 50,
   engine_unit: 50,
   electric_engine_unit: 50,
-  flying_robot_frame: 50,
+  bee_frame: 50,
   low_density_structure: 50,
   uranium_235: 100,
   uranium_238: 100,
@@ -448,10 +435,10 @@ export const CAPYTORIO_ITEM_STACK_SIZES: Readonly<Partial<Record<CapytorioItemId
   fluid_wagon: 5,
   car: 1,
   tank: 1,
-  spidertron: 1,
-  construction_robot: 50,
-  logistic_robot: 50,
-  roboport: 10,
+  capytron: 1,
+  worker_bee: 50,
+  forager_bee: 50,
+  beeport: 10,
   small_lamp: 50,
   power_switch: 10,
   programmable_speaker: 10,
@@ -529,9 +516,9 @@ export const CAPYTORIO_ITEM_STACK_SIZES: Readonly<Partial<Record<CapytorioItemId
   cluster_grenade: 100,
   poison_capsule: 100,
   slowdown_capsule: 100,
-  defender_capsule: 100,
-  distractor_capsule: 100,
-  destroyer_capsule: 100,
+  defender_bee_capsule: 100,
+  distractor_bee_capsule: 100,
+  destroyer_bee_capsule: 100,
   rocket: 100,
   explosive_rocket: 100,
   atomic_bomb: 10,
@@ -546,7 +533,7 @@ export const CAPYTORIO_ITEM_STACK_SIZES: Readonly<Partial<Record<CapytorioItemId
   combat_shotgun: 5,
   flamethrower: 5,
   rocket_launcher: 5,
-  spidertron_remote: 1,
+  capytron_remote: 1,
   discharge_defense_remote: 1,
   artillery_targeting_remote: 1,
   teslagun: 5,
@@ -1219,7 +1206,7 @@ const STORAGE_CHEST_VARIANTS = new Set<string>([
   'storage_chest',
   'buffer_chest',
   'requester_chest',
-  'roboport',
+  'beeport',
 ]);
 
 const WALL_VARIANTS = new Set<string>(['stone_wall']);
@@ -1247,7 +1234,7 @@ const ROLLING_STOCK_VARIANTS = new Set<string>([
   'fluid_wagon',
   'artillery_wagon',
 ]);
-const VEHICLE_VARIANTS = new Set<string>(['car', 'tank', 'spidertron']);
+const VEHICLE_VARIANTS = new Set<string>(['car', 'tank', 'capytron']);
 
 export function isCapytorioWallVariant(variantItemId?: string | null): boolean {
   return Boolean(variantItemId && WALL_VARIANTS.has(variantItemId));
@@ -1310,7 +1297,7 @@ const PASSIVE_NO_POWER_VARIANTS = new Set<string>([
   'artillery_wagon',
   'car',
   'tank',
-  'spidertron',
+  'capytron',
   'offshore_pump',
   'gun_turret',
   'flamethrower_turret',
@@ -1367,7 +1354,7 @@ export function isCapytorioRailInfrastructureVariant(toolOrVariant: string | nul
 }
 
 export function isCapytorioDrivableVehicleVariant(toolOrVariant: string | null | undefined): boolean {
-  return toolOrVariant === 'car' || toolOrVariant === 'tank' || toolOrVariant === 'spidertron';
+  return toolOrVariant === 'car' || toolOrVariant === 'tank' || toolOrVariant === 'capytron';
 }
 
 export function isCapytorioPipeToolId(toolOrVariant: string | null | undefined): boolean {
@@ -1526,7 +1513,7 @@ export function getCapytorioMachineBasePowerDemandMw(m: {
   if (v && (PASSIVE_NO_POWER_VARIANTS.has(v) || BURNER_NO_ELECTRIC_VARIANTS.has(v))) {
     return 0;
   }
-  if (v === 'roboport') return 0.05;
+  if (v === 'beeport') return 0.05;
   if (v === 'beacon') return 0.48;
   if (v === 'radar') return 0.3;
   if (v === 'recycler') return 0.18;
@@ -1731,7 +1718,7 @@ export function getCapytorioBaseFootprint(
     return FP_3X5;
   }
   if (
-    variantItemId === 'roboport' ||
+    variantItemId === 'beeport' ||
     variantItemId === 'cargo_bay' ||
     variantItemId === 'electromagnetic_plant' ||
     variantItemId === 'tesla_turret'
@@ -1772,7 +1759,7 @@ export function getCapytorioBaseFootprint(
     variantItemId === 'heating_tower' ||
     variantItemId === 'pumpjack' ||
     variantItemId === 'rail_support' ||
-    variantItemId === 'spidertron' ||
+    variantItemId === 'capytron' ||
     variantItemId === 'radar' ||
     variantItemId === 'asteroid_collector' ||
     variantItemId === 'artillery_turret' ||

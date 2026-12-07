@@ -18,13 +18,13 @@ import {
   type CapytorioSavedBlueprint,
   type CapytorioUiSnapshot,
 } from '../sim/CapytorioFactoryEngine';
-import type { FactorioBlueprintImportResult } from '../core/FactorioBlueprintCodec';
+import type { FactorioBlueprintImportResult } from '../core/CapytorioBlueprintCodec';
 import {
-  FACTORIO_BTN_ACTIVE,
-  FACTORIO_BTN_IDLE,
-  FACTORIO_HEADER_BAR,
-  FACTORIO_PANEL_FRAME,
-  FACTORIO_WELL,
+  CAPYTORIO_BTN_ACTIVE,
+  CAPYTORIO_BTN_IDLE,
+  CAPYTORIO_HEADER_BAR,
+  CAPYTORIO_PANEL_FRAME,
+  CAPYTORIO_WELL,
   hexToCss,
 } from './CapytorioTooltip';
 
@@ -259,9 +259,9 @@ export const CapytorioBlueprintLibraryDrawer: React.FC<CapytorioBlueprintLibrary
       role="dialog"
       aria-label="Blueprint Library"
       onClick={(e) => e.stopPropagation()}
-      className={`${FACTORIO_PANEL_FRAME} w-full max-w-[820px] max-h-full flex flex-col overflow-hidden text-[#e6e8ec]`}
+      className={`${CAPYTORIO_PANEL_FRAME} w-full max-w-[820px] max-h-full flex flex-col overflow-hidden text-[#e6e8ec]`}
     >
-      <div className={`${FACTORIO_HEADER_BAR} flex-wrap gap-y-1.5`}>
+      <div className={`${CAPYTORIO_HEADER_BAR} flex-wrap gap-y-1.5`}>
         <div className="flex items-center gap-2 min-w-0">
           <BookOpen className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
           <span className="text-xs font-bold tracking-wider uppercase text-[#f4b054] whitespace-nowrap">
@@ -305,7 +305,7 @@ export const CapytorioBlueprintLibraryDrawer: React.FC<CapytorioBlueprintLibrary
               onClick={() => {
                 onClearBlueprintLibrary();
               }}
-              className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${FACTORIO_BTN_IDLE}`}
+              className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
             >
               Clear All
             </button>
@@ -314,7 +314,7 @@ export const CapytorioBlueprintLibraryDrawer: React.FC<CapytorioBlueprintLibrary
             type="button"
             aria-label="Close Blueprint Library"
             onClick={onClose}
-            className={`h-6 w-6 rounded-[2px] flex items-center justify-center shrink-0 cursor-pointer ${FACTORIO_BTN_IDLE}`}
+            className={`h-6 w-6 rounded-[2px] flex items-center justify-center shrink-0 cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -344,7 +344,7 @@ export const CapytorioBlueprintLibraryDrawer: React.FC<CapytorioBlueprintLibrary
               setBlueprintIoMode((prev) => (prev === 'import' ? 'none' : 'import'));
             }}
             className={`h-7 px-2.5 rounded-[2px] flex items-center gap-1.5 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-              blueprintIoMode === 'import' ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+              blueprintIoMode === 'import' ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
             }`}
           >
             <Upload className="w-3.5 h-3.5 shrink-0" />
@@ -356,7 +356,7 @@ export const CapytorioBlueprintLibraryDrawer: React.FC<CapytorioBlueprintLibrary
             onClick={() => {
               void handleOpenExport(onExportFactoryString);
             }}
-            className={`h-7 px-2.5 rounded-[2px] flex items-center gap-1.5 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${FACTORIO_BTN_IDLE}`}
+            className={`h-7 px-2.5 rounded-[2px] flex items-center gap-1.5 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
           >
             <Download className="w-3.5 h-3.5 shrink-0" />
             <span>Export Factory</span>
@@ -367,7 +367,7 @@ export const CapytorioBlueprintLibraryDrawer: React.FC<CapytorioBlueprintLibrary
             onClick={() => {
               void handleOpenExport(onExportBlueprintBookString);
             }}
-            className={`h-7 px-2.5 rounded-[2px] flex items-center gap-1.5 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${FACTORIO_BTN_IDLE}`}
+            className={`h-7 px-2.5 rounded-[2px] flex items-center gap-1.5 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
           >
             <BookOpen className="w-3.5 h-3.5 shrink-0" />
             <span>Export Book</span>
@@ -525,7 +525,7 @@ export const CapytorioBlueprintLibraryDrawer: React.FC<CapytorioBlueprintLibrary
               <button
                 type="button"
                 onClick={() => setBlueprintIoMode('none')}
-                className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
               >
                 Hide
               </button>
@@ -612,7 +612,7 @@ export const CapytorioBlueprintLibraryDrawer: React.FC<CapytorioBlueprintLibrary
                             e.stopPropagation();
                             void handleOpenExport(() => onExportBlueprintString(bp.id));
                           }}
-                          className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                          className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                         >
                           Export 0e
                         </button>
@@ -635,7 +635,7 @@ export const CapytorioBlueprintLibraryDrawer: React.FC<CapytorioBlueprintLibrary
           {snap.blueprintLibrary.length === 0 ? (
             <div
               data-testid="capytorio-blueprint-library-empty"
-              className={`${FACTORIO_WELL} p-5 text-center space-y-1`}
+              className={`${CAPYTORIO_WELL} p-5 text-center space-y-1`}
             >
               <div className="text-xs font-semibold text-[#e4e6eb]">No saved blueprints yet</div>
               <p className="text-[11px] text-[#9aa0ac]">
@@ -644,7 +644,7 @@ export const CapytorioBlueprintLibraryDrawer: React.FC<CapytorioBlueprintLibrary
               </p>
             </div>
           ) : filteredSaved.length === 0 ? (
-            <div className={`${FACTORIO_WELL} p-4 text-center text-[11px] text-[#9aa0ac]`}>
+            <div className={`${CAPYTORIO_WELL} p-4 text-center text-[11px] text-[#9aa0ac]`}>
               No blueprints match &ldquo;{blueprintSearchQuery}&rdquo;.
             </div>
           ) : (

@@ -113,7 +113,7 @@ export interface CapytorioVehicleHudBarProps {
   onFireVehicleManual: () => void;
   onSetVehicleFireHeld?: (held: boolean) => void;
   onDisembarkVehicle: () => void;
-  onClearSpidertronWaypoints: (vehicleId: number) => void;
+  onClearCapytronWaypoints: (vehicleId: number) => void;
   onBoopShooDog: (dogId?: number) => void;
   onSelectHeroWeaponSlot?: (index: 0 | 1 | 2) => void;
   onFireHeroWeaponOrBoop?: () => void;
@@ -122,7 +122,7 @@ export interface CapytorioVehicleHudBarProps {
 const VEHICLE_LABELS: Record<CapytorioVehicleState['kind'], string> = {
   car: 'Car',
   tank: 'Tank',
-  spidertron: 'Spidertron',
+  capytron: 'Capytron',
 };
 
 const TANK_WEAPON_LABELS: readonly string[] = ['Cannon', 'Flamer', 'SMG'];
@@ -185,7 +185,7 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
     onFireVehicleManual,
     onSetVehicleFireHeld,
     onDisembarkVehicle,
-    onClearSpidertronWaypoints,
+    onClearCapytronWaypoints,
     onBoopShooDog,
     onSelectHeroWeaponSlot,
     onFireHeroWeaponOrBoop,
@@ -617,7 +617,7 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
 
               <span className="inline-flex items-center gap-1 text-[#cbd5e1] tabular-nums whitespace-nowrap shrink-0">
                 <Flame className="w-3 h-3 text-[#f59e0b] shrink-0" />
-                <span>{embarkedVehicle.kind === 'spidertron' ? 'Fusion' : `${safeFuelPct}%`}</span>
+                <span>{embarkedVehicle.kind === 'capytron' ? 'Fusion' : `${safeFuelPct}%`}</span>
               </span>
 
               <button
@@ -690,7 +690,7 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
                 <span>Fire</span>
               </button>
 
-              {embarkedVehicle.kind === 'spidertron' && (
+              {embarkedVehicle.kind === 'capytron' && (
                 <div className="flex items-center gap-1 shrink-0">
                   <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[2px] bg-[#141923] border border-[#38bdf8]/40 text-[#7dd3fc] tabular-nums whitespace-nowrap">
                     <Navigation className="w-3 h-3 shrink-0" />
@@ -699,8 +699,8 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
                   {embarkedVehicle.waypoints.length > 0 && (
                     <button
                       type="button"
-                      data-testid="capytorio-spidertron-clear-wp-btn"
-                      onClick={() => onClearSpidertronWaypoints(embarkedVehicle.id)}
+                      data-testid="capytorio-capytron-clear-wp-btn"
+                      onClick={() => onClearCapytronWaypoints(embarkedVehicle.id)}
                       className={`h-7 px-1.5 rounded-[2px] cursor-pointer whitespace-nowrap shrink-0 ${BTN_IDLE}`}
                     >
                       Clear

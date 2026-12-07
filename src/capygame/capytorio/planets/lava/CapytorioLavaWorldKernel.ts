@@ -1,10 +1,10 @@
 /**
- * Zero-Three.js Factorio Space Age Vulcanus gameplay simulation kernel.
- * Isolated inside the lazy `feature-capytorio-planet-vulcanus` Rollup chunk.
+ * Zero-Three.js Factorio Space Age Lava World gameplay simulation kernel.
+ * Isolated inside the lazy `feature-capytorio-planet-lava_world` Rollup chunk.
  *
  * Manages:
- * - Demolisher-style outer Vulcanus territories outside the safe 95-tile landing zone
- * - 64-segment non-lethal Lava Mega-Sausage-Dogs (`vulcanus-lava-sausage-dog`) that patrol
+ * - Lava Mega-Sausage-Dog-style outer Lava World territories outside the safe 95-tile landing zone
+ * - 64-segment non-lethal Lava Mega-Sausage-Dogs (`lava_world-lava-sausage-dog`) that patrol
  *   territories, glide seamlessly across lava lakes, hoard Tungsten/Calcite, pop their entire
  *   stash onto nearest dry rock when shrunk to 3 segments, and permanently retire (claiming
  *   that territory for safe Big Mining Drill expansion)
@@ -28,20 +28,20 @@ import type {
 } from '../../dogs/CapytorioDogContracts';
 import type {
   CapytorioArtilleryShotEvent,
-  CapytorioVulcanusKernelHandle,
-  CapytorioVulcanusSerializedData,
-  CapytorioVulcanusTerritoryRecord,
+  CapytorioLavaWorldKernelHandle,
+  CapytorioLavaWorldSerializedData,
+  CapytorioLavaWorldTerritoryRecord,
 } from '../CapytorioPlanetContracts';
 
-export const VULCANUS_SAFE_LANDING_RADIUS_TILES = 95;
-export const VULCANUS_TERRITORY_CELL_TILES = 64;
-export const VULCANUS_TERRITORY_RADIUS_TILES = 36;
-export const VULCANUS_LAVA_DOG_PROTOTYPE_ID = 'vulcanus-lava-sausage-dog';
-export const VULCANUS_LAVA_DOG_NATURAL_SEGMENTS = 3;
-export const VULCANUS_LAVA_DOG_INITIAL_PATROL_SEGMENTS = 12;
-export const VULCANUS_LAVA_DOG_MAX_SEGMENTS = 64;
-export const VULCANUS_LAVA_DOG_SEGMENT_HP = 180;
-export const VULCANUS_LAVA_DOG_MOVE_SPEED = 5.2;
+export const LAVA_WORLD_SAFE_LANDING_RADIUS_TILES = 95;
+export const LAVA_WORLD_TERRITORY_CELL_TILES = 64;
+export const LAVA_WORLD_TERRITORY_RADIUS_TILES = 36;
+export const LAVA_WORLD_LAVA_DOG_PROTOTYPE_ID = 'lava_world-lava-sausage-dog';
+export const LAVA_WORLD_LAVA_DOG_NATURAL_SEGMENTS = 3;
+export const LAVA_WORLD_LAVA_DOG_INITIAL_PATROL_SEGMENTS = 12;
+export const LAVA_WORLD_LAVA_DOG_MAX_SEGMENTS = 64;
+export const LAVA_WORLD_LAVA_DOG_SEGMENT_HP = 180;
+export const LAVA_WORLD_LAVA_DOG_MOVE_SPEED = 5.2;
 
 export const ARTILLERY_RANGE_TILES = 224;
 export const ARTILLERY_COOLDOWN_SEC = 3.5;
@@ -49,7 +49,7 @@ export const ARTILLERY_PHYSICAL_DAMAGE = 500;
 export const ARTILLERY_EXPLOSION_DAMAGE = 500;
 export const ARTILLERY_SPLASH_RADIUS_TILES = 6;
 
-export const VULCANUS_LAVA_DOG_RESISTANCES: Readonly<Record<CapytorioDamageType, number>> =
+export const LAVA_WORLD_LAVA_DOG_RESISTANCES: Readonly<Record<CapytorioDamageType, number>> =
   Object.freeze({
     physical: 30,
     laser: 50,
@@ -72,7 +72,7 @@ function computeTerritoryId(cx: number, cz: number): string {
 
 function applyLavaDogResistance(rawDamage: number, damageType: CapytorioDamageType): number {
   if (!Number.isFinite(rawDamage) || rawDamage <= 0) return 0;
-  const pct = VULCANUS_LAVA_DOG_RESISTANCES[damageType] ?? 0;
+  const pct = LAVA_WORLD_LAVA_DOG_RESISTANCES[damageType] ?? 0;
   return Math.max(0.5, rawDamage * (1 - pct / 100));
 }
 
@@ -147,8 +147,8 @@ function packTerritoryCellKey(cx: number, cz: number): number {
   return (cx + 32768) * 65536 + (cz + 32768);
 }
 
-export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
-  public readonly planetId = 'vulcanus' as const;
+export class CapytorioLavaWorldKernel implements CapytorioLavaWorldKernelHandle {
+  public readonly planetId = 'lava_world' as const;
 
   private readonly claimedTerritories = new Set<string>();
   private readonly territoriesById = new Map<string, TerritoryRuntime>();
@@ -189,13 +189,13 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
     return this.claimedTerritories.has(territoryId);
   }
 
-  public getTerritoryAt(gx: number, gz: number): CapytorioVulcanusTerritoryRecord | null {
+  public getTerritoryAt(gx: number, gz: number): CapytorioLavaWorldTerritoryRecord | null {
     const distFromOrigin = Math.hypot(gx, gz);
-    if (distFromOrigin < VULCANUS_SAFE_LANDING_RADIUS_TILES) {
+    if (distFromOrigin < LAVA_WORLD_SAFE_LANDING_RADIUS_TILES) {
       return null;
     }
-    const cx = Math.floor(gx / VULCANUS_TERRITORY_CELL_TILES);
-    const cz = Math.floor(gz / VULCANUS_TERRITORY_CELL_TILES);
+    const cx = Math.floor(gx / LAVA_WORLD_TERRITORY_CELL_TILES);
+    const cz = Math.floor(gz / LAVA_WORLD_TERRITORY_CELL_TILES);
     const rt = this.ensureTerritoryCell(cx, cz);
     if (!rt) return null;
     return {
@@ -210,18 +210,18 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
 
   /** Zero-allocation hot-path territory touch used inside `step()`. */
   private touchTerritoryAt(gx: number, gz: number): void {
-    if (gx * gx + gz * gz < VULCANUS_SAFE_LANDING_RADIUS_TILES * VULCANUS_SAFE_LANDING_RADIUS_TILES) {
+    if (gx * gx + gz * gz < LAVA_WORLD_SAFE_LANDING_RADIUS_TILES * LAVA_WORLD_SAFE_LANDING_RADIUS_TILES) {
       return;
     }
-    const cx = Math.floor(gx / VULCANUS_TERRITORY_CELL_TILES);
-    const cz = Math.floor(gz / VULCANUS_TERRITORY_CELL_TILES);
+    const cx = Math.floor(gx / LAVA_WORLD_TERRITORY_CELL_TILES);
+    const cz = Math.floor(gz / LAVA_WORLD_TERRITORY_CELL_TILES);
     const key = packTerritoryCellKey(cx, cz);
     if (this.territoriesByCellKey.has(key)) return;
     this.ensureTerritoryCell(cx, cz);
   }
 
-  public listDiscoveredTerritories(): CapytorioVulcanusTerritoryRecord[] {
-    const out: CapytorioVulcanusTerritoryRecord[] = [];
+  public listDiscoveredTerritories(): CapytorioLavaWorldTerritoryRecord[] {
+    const out: CapytorioLavaWorldTerritoryRecord[] = [];
     for (const rt of this.territoriesById.values()) {
       out.push({
         id: rt.id,
@@ -263,12 +263,12 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
     const jitterX = ((h & 0xff) / 255 - 0.5) * 20;
     const jitterZ = (((h >>> 8) & 0xff) / 255 - 0.5) * 20;
     const centerGx = Math.round(
-      cx * VULCANUS_TERRITORY_CELL_TILES + VULCANUS_TERRITORY_CELL_TILES * 0.5 + jitterX
+      cx * LAVA_WORLD_TERRITORY_CELL_TILES + LAVA_WORLD_TERRITORY_CELL_TILES * 0.5 + jitterX
     );
     const centerGz = Math.round(
-      cz * VULCANUS_TERRITORY_CELL_TILES + VULCANUS_TERRITORY_CELL_TILES * 0.5 + jitterZ
+      cz * LAVA_WORLD_TERRITORY_CELL_TILES + LAVA_WORLD_TERRITORY_CELL_TILES * 0.5 + jitterZ
     );
-    if (Math.hypot(centerGx, centerGz) < VULCANUS_SAFE_LANDING_RADIUS_TILES) {
+    if (Math.hypot(centerGx, centerGz) < LAVA_WORLD_SAFE_LANDING_RADIUS_TILES) {
       this.territoriesByCellKey.set(cellKey, null);
       return null;
     }
@@ -279,7 +279,7 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
       cz,
       centerGx,
       centerGz,
-      radiusTiles: VULCANUS_TERRITORY_RADIUS_TILES,
+      radiusTiles: LAVA_WORLD_TERRITORY_RADIUS_TILES,
       claimed,
       dogId: null,
     };
@@ -298,8 +298,8 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
     initialSegments: number
   ): CapytorioSausageDogState {
     const segs = Math.max(
-      VULCANUS_LAVA_DOG_NATURAL_SEGMENTS,
-      Math.min(VULCANUS_LAVA_DOG_MAX_SEGMENTS, initialSegments)
+      LAVA_WORLD_LAVA_DOG_NATURAL_SEGMENTS,
+      Math.min(LAVA_WORLD_LAVA_DOG_MAX_SEGMENTS, initialSegments)
     );
     const lx = gx * CAPYTORIO_TILE_SIZE;
     const lz = gz * CAPYTORIO_TILE_SIZE;
@@ -308,14 +308,14 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
       spineCoords.push(lx - i * SEGMENT_SPACING_M, lz);
     }
     const stolenItems: CapytorioItemId[] = [];
-    const hoardCount = Math.max(0, segs - VULCANUS_LAVA_DOG_NATURAL_SEGMENTS);
+    const hoardCount = Math.max(0, segs - LAVA_WORLD_LAVA_DOG_NATURAL_SEGMENTS);
     for (let i = 0; i < hoardCount; i++) {
       stolenItems.push(i % 2 === 0 ? 'tungsten_ore' : 'calcite');
     }
     return {
       id,
       kennelId: -1,
-      prototypeId: VULCANUS_LAVA_DOG_PROTOTYPE_ID,
+      prototypeId: LAVA_WORLD_LAVA_DOG_PROTOTYPE_ID,
       tier: 'behemoth',
       state: 'raiding',
       lx,
@@ -323,10 +323,10 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
       lz,
       yaw: 0,
       gaitPhase: 0,
-      naturalSegments: VULCANUS_LAVA_DOG_NATURAL_SEGMENTS,
-      maxSegments: VULCANUS_LAVA_DOG_MAX_SEGMENTS,
+      naturalSegments: LAVA_WORLD_LAVA_DOG_NATURAL_SEGMENTS,
+      maxSegments: LAVA_WORLD_LAVA_DOG_MAX_SEGMENTS,
       bodySegments: segs,
-      segmentHp: VULCANUS_LAVA_DOG_SEGMENT_HP,
+      segmentHp: LAVA_WORLD_LAVA_DOG_SEGMENT_HP,
       damageAccum: 0,
       stolenItems,
       spineCoords,
@@ -341,7 +341,7 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
       id,
       rt.centerGx,
       rt.centerGz,
-      VULCANUS_LAVA_DOG_INITIAL_PATROL_SEGMENTS
+      LAVA_WORLD_LAVA_DOG_INITIAL_PATROL_SEGMENTS
     );
     const dog: LavaDogRuntime = {
       state,
@@ -368,7 +368,7 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
       id,
       spawnGx,
       spawnGz,
-      VULCANUS_LAVA_DOG_INITIAL_PATROL_SEGMENTS
+      LAVA_WORLD_LAVA_DOG_INITIAL_PATROL_SEGMENTS
     );
     const dog: LavaDogRuntime = {
       state,
@@ -567,7 +567,7 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
     }
     _hitDogIdsScratch.length = 0;
 
-    // Also calm nearby Nauvis/surface Meadow Sausage Dogs via the shared dog system
+    // Also calm nearby Capys World/surface Meadow Sausage Dogs via the shared dog system
     let kennelsCalmed = 0;
     const dogSys = engine.getSausageDogSystem();
     if (dogSys) {
@@ -658,16 +658,16 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
       }
     }
 
-    const isVulcanus = engine.surfaceId === 'vulcanus';
+    const isVulcanus = engine.surfaceId === 'lava_world';
     const peaceful = engine.peacefulSausageDogs;
 
-    // 2. Discover territories near hero and outer Vulcanus machines (zero allocations on steady state)
+    // 2. Discover territories near hero and outer Lava World machines (zero allocations on steady state)
     if (isVulcanus) {
       const heroGx = Math.round(heroLx / CAPYTORIO_TILE_SIZE);
       const heroGz = Math.round(heroLz / CAPYTORIO_TILE_SIZE);
       const heroCellKey = packTerritoryCellKey(
-        Math.floor(heroGx / VULCANUS_TERRITORY_CELL_TILES),
-        Math.floor(heroGz / VULCANUS_TERRITORY_CELL_TILES)
+        Math.floor(heroGx / LAVA_WORLD_TERRITORY_CELL_TILES),
+        Math.floor(heroGz / LAVA_WORLD_TERRITORY_CELL_TILES)
       );
       if (heroCellKey !== this.lastHeroCellKey) {
         this.lastHeroCellKey = heroCellKey;
@@ -678,7 +678,7 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
         for (const m of engine.machines.values()) {
           if (
             m.gx * m.gx + m.gz * m.gz >=
-            VULCANUS_SAFE_LANDING_RADIUS_TILES * VULCANUS_SAFE_LANDING_RADIUS_TILES
+            LAVA_WORLD_SAFE_LANDING_RADIUS_TILES * LAVA_WORLD_SAFE_LANDING_RADIUS_TILES
           ) {
             this.touchTerritoryAt(m.gx, m.gz);
           }
@@ -697,7 +697,7 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
 
         if (!peaceful) {
           // Investigate player buildings inside this territory radius
-          const terrRadiusM = VULCANUS_TERRITORY_RADIUS_TILES * CAPYTORIO_TILE_SIZE;
+          const terrRadiusM = LAVA_WORLD_TERRITORY_RADIUS_TILES * CAPYTORIO_TILE_SIZE;
           const homeLx = dog.homeGx * CAPYTORIO_TILE_SIZE;
           const homeLz = dog.homeGz * CAPYTORIO_TILE_SIZE;
           let nearestIntruderDistSq = terrRadiusM * terrRadiusM;
@@ -720,12 +720,12 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
             if (
               nearestIntruderDistSq < CAPYTORIO_TILE_SIZE * CAPYTORIO_TILE_SIZE * 2.25 &&
               dog.snackCooldownSec <= 0 &&
-              st.bodySegments < VULCANUS_LAVA_DOG_MAX_SEGMENTS
+              st.bodySegments < LAVA_WORLD_LAVA_DOG_MAX_SEGMENTS
             ) {
               if (foundIntruder.type === 'belt' && foundIntruder.beltItems.length > 0) {
                 const stolen = foundIntruder.beltItems.pop()!;
                 st.stolenItems.push(stolen.item);
-                st.bodySegments = Math.min(VULCANUS_LAVA_DOG_MAX_SEGMENTS, st.bodySegments + 1);
+                st.bodySegments = Math.min(LAVA_WORLD_LAVA_DOG_MAX_SEGMENTS, st.bodySegments + 1);
                 if (st.spineCoords) {
                   const lastX = st.spineCoords[st.spineCoords.length - 2] ?? st.lx;
                   const lastZ = st.spineCoords[st.spineCoords.length - 1] ?? st.lz;
@@ -767,7 +767,7 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
         }
         const dist = Math.hypot(dx, dz);
         if (dist > 0.2 && statusSpeedMult > 0) {
-          const stepM = Math.min(dist, VULCANUS_LAVA_DOG_MOVE_SPEED * statusSpeedMult * safeDt);
+          const stepM = Math.min(dist, LAVA_WORLD_LAVA_DOG_MOVE_SPEED * statusSpeedMult * safeDt);
           st.lx += (dx / dist) * stepM;
           st.lz += (dz / dist) * stepM;
           st.yaw = Math.atan2(dx, dz);
@@ -815,7 +815,7 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
     return copy;
   }
 
-  public serialize(): CapytorioVulcanusSerializedData {
+  public serialize(): CapytorioLavaWorldSerializedData {
     const claimedTerritoryIds = Array.from(this.claimedTerritories);
     const activeTerritoryDogs: CapytorioSausageDogState[] = [];
     for (const dog of this.lavaDogs.values()) {
@@ -835,7 +835,7 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
     };
   }
 
-  public hydrate(data: CapytorioVulcanusSerializedData | null | undefined): void {
+  public hydrate(data: CapytorioLavaWorldSerializedData | null | undefined): void {
     this.reset();
     if (!data) return;
     if (Array.isArray(data.claimedTerritoryIds)) {
@@ -853,23 +853,23 @@ export class CapytorioVulcanusKernel implements CapytorioVulcanusKernelHandle {
         const gx = Math.round((raw.lx ?? 0) / CAPYTORIO_TILE_SIZE);
         const gz = Math.round((raw.lz ?? 0) / CAPYTORIO_TILE_SIZE);
         const segs = Math.max(
-          VULCANUS_LAVA_DOG_NATURAL_SEGMENTS,
-          Math.min(VULCANUS_LAVA_DOG_MAX_SEGMENTS, Math.round(raw.bodySegments ?? 12))
+          LAVA_WORLD_LAVA_DOG_NATURAL_SEGMENTS,
+          Math.min(LAVA_WORLD_LAVA_DOG_MAX_SEGMENTS, Math.round(raw.bodySegments ?? 12))
         );
         const state: CapytorioSausageDogState = {
           ...raw,
-          prototypeId: VULCANUS_LAVA_DOG_PROTOTYPE_ID,
-          naturalSegments: VULCANUS_LAVA_DOG_NATURAL_SEGMENTS,
-          maxSegments: VULCANUS_LAVA_DOG_MAX_SEGMENTS,
+          prototypeId: LAVA_WORLD_LAVA_DOG_PROTOTYPE_ID,
+          naturalSegments: LAVA_WORLD_LAVA_DOG_NATURAL_SEGMENTS,
+          maxSegments: LAVA_WORLD_LAVA_DOG_MAX_SEGMENTS,
           bodySegments: segs,
-          segmentHp: VULCANUS_LAVA_DOG_SEGMENT_HP,
+          segmentHp: LAVA_WORLD_LAVA_DOG_SEGMENT_HP,
           stolenItems: Array.isArray(raw.stolenItems) ? raw.stolenItems.slice() : [],
           spineCoords: Array.isArray(raw.spineCoords) ? raw.spineCoords.slice() : undefined,
         };
-        const cx = Math.floor(gx / VULCANUS_TERRITORY_CELL_TILES);
-        const cz = Math.floor(gz / VULCANUS_TERRITORY_CELL_TILES);
+        const cx = Math.floor(gx / LAVA_WORLD_TERRITORY_CELL_TILES);
+        const cz = Math.floor(gz / LAVA_WORLD_TERRITORY_CELL_TILES);
         const maybeTid =
-          Math.hypot(gx, gz) >= VULCANUS_SAFE_LANDING_RADIUS_TILES
+          Math.hypot(gx, gz) >= LAVA_WORLD_SAFE_LANDING_RADIUS_TILES
             ? computeTerritoryId(cx, cz)
             : null;
         if (maybeTid && this.claimedTerritories.has(maybeTid)) continue;

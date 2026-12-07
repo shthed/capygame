@@ -61,7 +61,7 @@ data:extend({
     base_color = { 0.71, 0.33, 0.04 },
     css_color = "#b45309",
     auto_barrel = true,
-    description = "Dense refinery distillate used to synthesize Lubricant, crack into Light oil, or pump directly from Fulgora's oceans.",
+    description = "Dense refinery distillate used to synthesize Lubricant, crack into Light oil, or pump directly from Zappy World's oceans.",
   },
   {
     type = "fluid",
@@ -118,7 +118,7 @@ data:extend({
     base_color = { 0.92, 0.70, 0.03 },
     css_color = "#eab308",
     auto_barrel = true,
-    description = "Corrosive chemical reagent required for Batteries, Processing units, Uranium ore mining, and Vulcanus geyser steam.",
+    description = "Corrosive chemical reagent required for Batteries, Processing units, Uranium ore mining, and Lava World geyser steam.",
   },
 
   -- =========================================================================
@@ -166,7 +166,7 @@ data:extend({
     base_color = { 1.0, 0.40, 0.10 },
     css_color = "#ff661a",
     auto_barrel = false,
-    description = "Incandescent 1,500 C volcanic magma pumped on Vulcanus and refined with Calcite inside Foundries into Molten iron and Molten copper.",
+    description = "Incandescent 1,500 C volcanic magma pumped on Lava World and refined with Calcite inside Foundries into Molten iron and Molten copper.",
   },
   {
     type = "fluid",
@@ -208,7 +208,7 @@ data:extend({
     base_color = { 0.68, 0.24, 0.72 },
     css_color = "#c026d3",
     auto_barrel = false,
-    description = "Rare pink-violet Fulgoran extract dissolved from Holmium ore and Stone to cast Holmium plates and synthesize Electrolyte.",
+    description = "Rare pink-violet Zappy World extract dissolved from Holmium ore and Stone to cast Holmium plates and synthesize Electrolyte.",
   },
   {
     type = "fluid",
@@ -222,7 +222,7 @@ data:extend({
     base_color = { 0.88, 0.12, 0.32 },
     css_color = "#e11d48",
     auto_barrel = false,
-    description = "Conductive Fulgoran ionic fluid essential for Supercapacitors, Electromagnetic plants, Tesla turrets, and Electromagnetic science packs.",
+    description = "Conductive Zappy World ionic fluid essential for Supercapacitors, Electromagnetic plants, Tesla turrets, and Electromagnetic science packs.",
   },
   {
     type = "fluid",
@@ -236,7 +236,7 @@ data:extend({
     base_color = { 0.08, 0.36, 0.72 },
     css_color = "#1d4ed8",
     auto_barrel = false,
-    description = "Sub-zero (-50 C) Aquilo ocean liquid pumped via Offshore pumps and separated into Ice and liquid Ammonia.",
+    description = "Sub-zero (-50 C) Penguin World ocean liquid pumped via Offshore pumps and separated into Ice and liquid Ammonia.",
   },
   {
     type = "fluid",
@@ -265,7 +265,7 @@ data:extend({
     base_color = { 0.06, 0.56, 0.36 },
     css_color = "#10b981",
     auto_barrel = false,
-    description = "Reactive pale-green gas pumped from Aquilo fluorine vents to synthesize Fluoroketone coolant and Cryogenic science packs.",
+    description = "Reactive pale-green gas pumped from Penguin World fluorine vents to synthesize Fluoroketone coolant and Cryogenic science packs.",
   },
   {
     type = "fluid",
@@ -307,7 +307,7 @@ data:extend({
     base_color = { 0.78, 0.84, 0.80 },
     css_color = "#cbd5e1",
     auto_barrel = false,
-    description = "Mineral-rich brine extracted from Aquilo brine wells and refined into Lithium for Quantum processors and Fusion power.",
+    description = "Mineral-rich brine extracted from Penguin World brine wells and refined into Lithium for Quantum processors and Fusion power.",
   },
   {
     type = "fluid",

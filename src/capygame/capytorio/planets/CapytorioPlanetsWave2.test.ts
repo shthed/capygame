@@ -1,15 +1,15 @@
 /**
  * Capytorio Milestone 4 — Wave 2 Planets Unit Test Suite
- * (PR 3: Gleba + PR 4: Aquilo & Shattered Planet Endgame).
+ * (PR 3: Swamp World + PR 4: Penguin World & Booped Planet Endgame).
  *
- * Verifies Gleba & Aquilo/Endgame mechanics end-to-end:
- * 1-8. Gleba marsh farming, Biochamber, Real-Time Spoilage, Captive kennel, Stack inserter, Biolab, survival & persistence.
- * 9. Aquilo & Endgame catalog parity, non-circular Lithium -> Cryogenic plant survival progression, surface conditions.
- * 10. Aquilo 2-step Ammonia Ocean layering (Ice platform + Concrete/Refined concrete) & 1-step Foundation + merged v7 overlays.
- * 11. Aquilo < 30 C entity freezing & orthogonal 1-tile >= 30 C Heat pipe / Heating tower thermal thaw grid.
+ * Verifies Swamp World & Penguin World/Endgame mechanics end-to-end:
+ * 1-8. Swamp World marsh farming, Biochamber, Real-Time Spoilage, Captive kennel, Stack inserter, Biolab, survival & persistence.
+ * 9. Penguin World & Endgame catalog parity, non-circular Lithium -> Cryogenic plant survival progression, surface conditions.
+ * 10. Penguin World 2-step Ammonia Ocean layering (Ice platform + Concrete/Refined concrete) & 1-step Foundation + merged v7 overlays.
+ * 11. Penguin World < 30 C entity freezing & orthogonal 1-tile >= 30 C Heat pipe / Heating tower thermal thaw grid.
  * 12. 5x5 Cryogenic plant (8 slots, 2.0x speed, Fluoroketone loop) + 6x6 Fusion reactor -> 3x5 Fusion generator direct coupling.
- * 13. 3x5 Railgun turret, Solar System Edge (1% solar, Victory) -> Shattered Planet (4M km, Promethium chunks, reversible wear),
- *     infinite research_productivity, 4 dedicated Aquilo THREE.Box3 footprints, and v7 save round-trip + reset.
+ * 13. 3x5 Railgun turret, Solar System Edge (1% solar, Victory) -> Booped Planet (4M km, Promethium chunks, reversible wear),
+ *     infinite research_productivity, 4 dedicated Penguin World THREE.Box3 footprints, and v7 save round-trip + reset.
  */
 
 import test from 'node:test';
@@ -38,22 +38,22 @@ import { DEFAULT_CAPYTORIO_SURFACE_PROPERTIES } from '../sim/CapytorioSurfaceSta
 import { isCapytorioWaterTerrain, sampleCapytorioTerrain, setActiveCapytorioPlanet } from '../mapgen/CapytorioTerrainGen';
 import { CapytorioSausageDogSystem } from '../dogs/CapytorioSausageDogSystem';
 import { CapytorioTriggerTechs } from '../core/CapytorioTriggerTechs';
-import { CapytorioSpacePlatformEngine, SHATTERED_PLANET_ROUTE_KM, SOLAR_SYSTEM_EDGE_ROUTE_KM } from '../space/CapytorioSpacePlatformEngine';
-import { CapytorioVulcanusKernel } from './vulcanus/CapytorioVulcanusKernel';
-import { CapytorioFulgoraKernel } from './fulgora/CapytorioFulgoraKernel';
+import { CapytorioSpacePlatformEngine, BOOPED_PLANET_ROUTE_KM, SOLAR_SYSTEM_EDGE_ROUTE_KM } from '../space/CapytorioSpacePlatformEngine';
+import { CapytorioLavaWorldKernel } from './lava/CapytorioLavaWorldKernel';
+import { CapytorioZappyWorldKernel } from './zappy/CapytorioZappyWorldKernel';
 import {
   AG_TOWER_HARVEST_CYCLE_SEC,
   CAPTIVE_KENNEL_CYCLE_SEC,
-  CapytorioGlebaKernel,
+  CapytorioSwampWorldKernel,
   getEffectiveSpoilDurationSec,
-} from './gleba/CapytorioGlebaKernel';
-import { createGlebaModelRegistry } from './gleba/CapytorioGlebaModels';
+} from './swamp/CapytorioSwampWorldKernel';
+import { createSwampWorldModelRegistry } from './swamp/CapytorioSwampWorldModels';
 import {
-  CapytorioAquiloKernel,
+  CapytorioPenguinWorldKernel,
   FUSION_GENERATOR_MAX_MW,
   parseEntityHeatingEnergyKw,
-} from './aquilo/CapytorioAquiloKernel';
-import { createAquiloModelRegistry } from './aquilo/CapytorioAquiloModels';
+} from './penguin/CapytorioPenguinWorldKernel';
+import { createPenguinWorldModelRegistry } from './penguin/CapytorioPenguinWorldModels';
 import type { CapytorioVariantBuildContext, CapytorioVariantMaterials } from '../render/CapytorioVariantModels';
 
 await ensureCapytorioCatalogLoaded();
@@ -103,15 +103,15 @@ function makeDummyVariantContext(): CapytorioVariantBuildContext {
   };
 }
 
-function createGlebaEngine(surface: 'gleba' | 'nauvis' = 'gleba') {
+function createGlebaEngine(surface: 'swamp_world' | 'capys_world' = 'swamp_world') {
   setActiveCapytorioPlanet(surface);
-  const gleba = new CapytorioGlebaKernel();
-  const fulgora = new CapytorioFulgoraKernel();
+  const swamp_world = new CapytorioSwampWorldKernel();
+  const zappy_world = new CapytorioZappyWorldKernel();
   const dogSystem = new CapytorioSausageDogSystem();
   const triggerTechs = new CapytorioTriggerTechs();
   const engine = new CapytorioFactoryEngine(undefined, {
-    glebaKernel: gleba,
-    fulgoraKernel: fulgora,
+    swampWorldKernel: swamp_world,
+    zappyWorldKernel: zappy_world,
     sausageDogSystem: dogSystem,
     triggerTechs,
   });
@@ -119,15 +119,15 @@ function createGlebaEngine(surface: 'gleba' | 'nauvis' = 'gleba') {
   engine.surfaceProperties = { ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES[surface] };
   engine.freeBuildMode = true;
   engine.peacefulSausageDogs = false;
-  return { engine, gleba, fulgora, dogSystem, triggerTechs };
+  return { engine, swamp_world, zappy_world, dogSystem, triggerTechs };
 }
 
-test('Gleba catalog prototypes, authentic Agricultural science surface conditions & non-circular nutrient progression', () => {
-  const glebaPlanet = CAPYTORIO_PLANET_CATALOG.find((p) => p.id === 'gleba');
-  assert.ok(glebaPlanet, 'gleba planet prototype must exist');
+test('Swamp World catalog prototypes, authentic Agricultural science surface conditions & non-circular nutrient progression', () => {
+  const glebaPlanet = CAPYTORIO_PLANET_CATALOG.find((p) => p.id === 'swamp_world');
+  assert.ok(glebaPlanet, 'swamp_world planet prototype must exist');
   assert.equal(glebaPlanet.status, 'live');
   assert.equal(glebaPlanet.pressure, 2000);
-  assert.equal(glebaPlanet.enemyFactionId, 'gleba_marsh_hound');
+  assert.equal(glebaPlanet.enemyFactionId, 'swamp_dog');
 
   for (const id of [
     'agricultural_tower',
@@ -141,17 +141,17 @@ test('Gleba catalog prototypes, authentic Agricultural science surface condition
   }
 
   for (const id of [
-    'yumako',
-    'jellynut',
-    'yumako_seed',
-    'jellynut_seed',
-    'yumako_mash',
-    'jelly',
-    'bioflux',
+    'yuzu_melon',
+    'lotus_nut',
+    'yuzu_melon_seed',
+    'lotus_nut_seed',
+    'yuzu_mash',
+    'lotus_jelly',
+    'bio_nectar',
     'nutrients',
     'spoilage',
-    'pentapod_egg',
-    'biter_egg',
+    'swamp_pup',
+    'sausage_pup',
     'carbon_fiber',
     'capture_robot_rocket',
   ]) {
@@ -159,7 +159,7 @@ test('Gleba catalog prototypes, authentic Agricultural science surface condition
   }
 
   assert.equal(
-    CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === 'gleba_marsh_hound')?.status,
+    CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === 'swamp_dog')?.status,
     'live'
   );
   assert.equal(
@@ -182,7 +182,7 @@ test('Gleba catalog prototypes, authentic Agricultural science surface condition
 
   // Non-circular progression: agriculture unlocks starter nutrient recipes before biochamber's trigger
   const nutrSpoil = RECIPE_BY_ID.get('nutrients_from_spoilage');
-  const nutrMash = RECIPE_BY_ID.get('nutrients_from_yumako_mash');
+  const nutrMash = RECIPE_BY_ID.get('nutrients_from_yuzu_mash');
   assert.ok(nutrSpoil && nutrSpoil.status === 'live');
   assert.ok(nutrMash && nutrMash.status === 'live');
   assert.equal(nutrSpoil.requiredTechId, 'agriculture');
@@ -194,92 +194,92 @@ test('Gleba catalog prototypes, authentic Agricultural science surface condition
   assert.equal(agSci.requiredTechId, 'agricultural_science_pack');
   assert.equal(canMachineCraftRecipe('biochamber', agSci), true);
   assert.equal(canMachineCraftRecipe('assembling_machine_3', agSci), false);
-  assert.equal(doesRecipeMeetSurfaceConditions(agSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.gleba), true);
-  assert.equal(doesRecipeMeetSurfaceConditions(agSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.nauvis), false);
-  assert.equal(doesRecipeMeetSurfaceConditions(agSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.vulcanus), false);
+  assert.equal(doesRecipeMeetSurfaceConditions(agSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.swamp_world), true);
+  assert.equal(doesRecipeMeetSurfaceConditions(agSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.capys_world), false);
+  assert.equal(doesRecipeMeetSurfaceConditions(agSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.lava_world), false);
 
   assert.equal(TECH_BY_ID.get('biochamber')?.status, 'live');
-  assert.equal(TECH_BY_ID.get('captive_biter_spawner')?.status, 'live');
+  assert.equal(TECH_BY_ID.get('captive_sausage_dog_kennel')?.status, 'live');
   assert.equal(TECH_BY_ID.get('epic_quality')?.status, 'live');
 });
 
-test('Gleba 3x3 Agricultural tower harvests Yumako/Jellynut across 7x7 orchard grid with soil overlays', () => {
-  const { engine, gleba } = createGlebaEngine('gleba');
+test('Swamp World 3x3 Agricultural tower harvests Yuzu melon/Lotus nut across 7x7 orchard grid with soil overlays', () => {
+  const { engine, swamp_world } = createGlebaEngine('swamp_world');
   try {
     engine.freeBuildMode = false;
     engine.addPocketItem('agricultural_tower', 2);
-    gleba.setTileOverlay(7, 7, 'artificial_yumako_soil');
-    assert.equal(gleba.getTileOverlay(7, 7), 'artificial_yumako_soil');
+    swamp_world.setTileOverlay(7, 7, 'artificial_yuzu_soil');
+    assert.equal(swamp_world.getTileOverlay(7, 7), 'artificial_yuzu_soil');
 
     const res = engine.placeMachine('agricultural_tower', 6, 6, 0);
     assert.equal(res.ok, true);
     const tower = res.machine!;
     tower.powerSatisfaction01 = 1.0;
-    tower.inputBuffer.yumako_seed = 3;
+    tower.inputBuffer.yuzu_melon_seed = 3;
 
     // Step across one full harvest cycle (`AG_TOWER_HARVEST_CYCLE_SEC` = 30s)
     const steps = Math.ceil((AG_TOWER_HARVEST_CYCLE_SEC + 1) / 0.5);
     for (let i = 0; i < steps; i++) {
-      gleba.step(engine, 0.5, 0, 0);
+      swamp_world.step(engine, 0.5, 0, 0);
     }
 
-    assert.ok((tower.outputBuffer.yumako ?? 0) >= 12, 'Agricultural tower must harvest fresh Yumako fruit');
-    assert.equal(tower.inputBuffer.yumako_seed, 2, 'Agricultural tower must consume 1 planted seed per harvest');
-    assert.ok(gleba.getTelemetry().totalFruitHarvested >= 12);
+    assert.ok((tower.outputBuffer.yuzu_melon ?? 0) >= 12, 'Agricultural tower must harvest fresh Yuzu melon fruit');
+    assert.equal(tower.inputBuffer.yuzu_melon_seed, 2, 'Agricultural tower must consume 1 planted seed per harvest');
+    assert.ok(swamp_world.getTelemetry().totalFruitHarvested >= 12);
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
-test('Gleba 3x3 Biochamber runs on nutrients-only fuel at 2.0x speed with +50% built-in productivity & 4 module slots', () => {
-  const { engine } = createGlebaEngine('gleba');
+test('Swamp World 3x3 Biochamber runs on nutrients-only fuel at 2.0x speed with +50% built-in productivity & 4 module slots', () => {
+  const { engine } = createGlebaEngine('swamp_world');
   try {
     assert.equal(isCapytorioMachineFuelBufferItem({ type: 'assembler', variantItemId: 'biochamber' }, 'nutrients'), true);
     assert.equal(isCapytorioMachineFuelBufferItem({ type: 'assembler', variantItemId: 'biochamber' }, 'coal'), false);
 
-    const bioRes = engine.placeMachine('biochamber', 4, 4, 0, 'bioflux');
+    const bioRes = engine.placeMachine('biochamber', 4, 4, 0, 'bio_nectar');
     assert.equal(bioRes.ok, true);
     const bio = bioRes.machine!;
     assert.equal(engine.getMachineModuleSlotLimit(bio), 4, 'Biochamber must have 4 module slots');
 
     // Outside Free Build Mode, Biochamber pauses without nutrients fuel and runs once fed nutrients
     engine.freeBuildMode = false;
-    bio.inputBuffer.yumako_mash = 60;
-    bio.inputBuffer.jelly = 48;
+    bio.inputBuffer.yuzu_mash = 60;
+    bio.inputBuffer.lotus_jelly = 48;
     engine.step(0.2);
     assert.equal(bio.craftProgress, 0, 'Biochamber must pause when nutrients fuel is empty');
 
     bio.inputBuffer.nutrients = 20;
     for (let i = 0; i < 80; i++) engine.step(0.1);
-    const biofluxOut = bio.outputBuffer.bioflux ?? 0;
-    // 2 crafts * 4 = 8 base + 1 bonus craft from +50% built-in productivity = 12 Bioflux
-    assert.ok(biofluxOut >= 12, `Expected >= 12 Bioflux with +50% productivity, got ${biofluxOut}`);
+    const biofluxOut = bio.outputBuffer.bio_nectar ?? 0;
+    // 2 crafts * 4 = 8 base + 1 bonus craft from +50% built-in productivity = 12 Bio-nectar
+    assert.ok(biofluxOut >= 12, `Expected >= 12 Bio-nectar with +50% productivity, got ${biofluxOut}`);
     assert.ok((bio.inputBuffer.nutrients ?? 0) < 20, 'Biochamber must burn nutrients while active');
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
-test('Gleba real-time Spoilage across belts/machines/chests/pockets, Quality +30%/tier scaling & non-lethal egg hatching', () => {
-  const { engine, gleba, dogSystem } = createGlebaEngine('gleba');
+test('Swamp World real-time Spoilage across belts/machines/chests/pockets, Quality +30%/tier scaling & non-lethal egg hatching', () => {
+  const { engine, swamp_world, dogSystem } = createGlebaEngine('swamp_world');
   try {
     const pockets = engine.getPocketItemsRef();
 
     // 1. Verify Quality scales spoilage timers (+30% per tier -> legendary 2.5x)
-    const normalSec = getEffectiveSpoilDurationSec('yumako_mash', 'normal');
-    const uncommonSec = getEffectiveSpoilDurationSec('yumako_mash', 'uncommon');
-    const legendarySec = getEffectiveSpoilDurationSec('yumako_mash', 'legendary');
+    const normalSec = getEffectiveSpoilDurationSec('yuzu_mash', 'normal');
+    const uncommonSec = getEffectiveSpoilDurationSec('yuzu_mash', 'uncommon');
+    const legendarySec = getEffectiveSpoilDurationSec('yuzu_mash', 'legendary');
     assert.equal(normalSec, 180); // 10,800 ticks / 60
     assert.ok(Math.abs(uncommonSec - normalSec * 1.3) < 0.01);
     assert.ok(Math.abs(legendarySec - normalSec * 2.5) < 0.01);
 
-    // 2. Spoilage on a transport belt (iron_bacteria -> iron_ore, yumako_mash -> spoilage)
+    // 2. Spoilage on a transport belt (iron_bacteria -> iron_ore, yuzu_mash -> spoilage)
     const beltRes = engine.placeMachine('transport_belt', 4, 4, 1);
     assert.equal(beltRes.ok, true);
     const belt = beltRes.machine!;
     belt.beltItems.push(
       { uid: 901, item: 'iron_bacteria', progress: 0.2, lane: 0, spoilage01: 0.005 },
-      { uid: 902, item: 'yumako_mash', progress: 0.6, lane: 1, spoilage01: 0.001 }
+      { uid: 902, item: 'yuzu_mash', progress: 0.6, lane: 1, spoilage01: 0.001 }
     );
 
     // 3. Spoilage in a storage chest AND in player pockets
@@ -287,51 +287,51 @@ test('Gleba real-time Spoilage across belts/machines/chests/pockets, Quality +30
     assert.equal(chestRes.ok, true);
     const chest = chestRes.machine!;
     chest.outputBuffer.nutrients = 5;
-    gleba.setContainerFreshness01(`m:${chest.id}:out:nutrients`, 0.0005);
+    swamp_world.setContainerFreshness01(`m:${chest.id}:out:nutrients`, 0.0005);
 
-    pockets.jelly = 4;
-    gleba.setContainerFreshness01('p:jelly', 0.0005);
+    pockets.lotus_jelly = 4;
+    swamp_world.setContainerFreshness01('p:lotus_jelly', 0.0005);
 
-    gleba.step(engine, 0.5, 0, 0);
+    swamp_world.step(engine, 0.5, 0, 0);
 
     assert.equal(belt.beltItems[0].item, 'iron_ore', 'Expired iron_bacteria on belt must spoil into iron_ore');
-    assert.equal(belt.beltItems[1].item, 'spoilage', 'Expired yumako_mash on belt must spoil into spoilage');
+    assert.equal(belt.beltItems[1].item, 'spoilage', 'Expired yuzu_mash on belt must spoil into spoilage');
     assert.equal(chest.outputBuffer.nutrients ?? 0, 0);
     assert.equal(chest.outputBuffer.spoilage, 5, 'Expired nutrients in chest must become spoilage');
-    assert.equal(pockets.jelly ?? 0, 0);
+    assert.equal(pockets.lotus_jelly ?? 0, 0);
     assert.equal(pockets.spoilage, 4, 'Expired jelly in player pockets must become spoilage');
 
-    // 4. Egg hatching when Peaceful Mode is OFF (`pentapod_egg` -> Marsh Hound; `biter_egg` -> Meadow Dog)
+    // 4. Egg hatching when Peaceful Mode is OFF (`swamp_pup` -> Swamp Dog; `sausage_pup` -> Meadow Dog)
     engine.peacefulSausageDogs = false;
-    pockets.pentapod_egg = 1;
-    gleba.setContainerFreshness01('p:pentapod_egg', 0.0001);
-    gleba.step(engine, 0.5, 0, 0);
-    assert.equal(pockets.pentapod_egg ?? 0, 0);
-    assert.ok(gleba.listActiveMarshHounds().length >= 1, 'Expired pentapod_egg must hatch a non-lethal Marsh Hound');
+    pockets.swamp_pup = 1;
+    swamp_world.setContainerFreshness01('p:swamp_pup', 0.0001);
+    swamp_world.step(engine, 0.5, 0, 0);
+    assert.equal(pockets.swamp_pup ?? 0, 0);
+    assert.ok(swamp_world.listActiveSwampDogs().length >= 1, 'Expired swamp_pup must hatch a non-lethal Swamp Dog');
 
     // 5. Peaceful Mode suppresses egg hatching cleanly into harmless spoilage
     engine.peacefulSausageDogs = true;
     const dogsBefore = dogSystem.getActiveDogs().length;
-    const houndsBefore = gleba.listActiveMarshHounds().length;
-    pockets.biter_egg = 2;
-    gleba.setContainerFreshness01('p:biter_egg', 0.0001);
-    gleba.step(engine, 0.5, 0, 0);
-    assert.equal(dogSystem.getActiveDogs().length, dogsBefore, 'Peaceful Mode must suppress biter_egg hatching');
-    assert.equal(gleba.listActiveMarshHounds().length, houndsBefore);
+    const houndsBefore = swamp_world.listActiveSwampDogs().length;
+    pockets.sausage_pup = 2;
+    swamp_world.setContainerFreshness01('p:sausage_pup', 0.0001);
+    swamp_world.step(engine, 0.5, 0, 0);
+    assert.equal(dogSystem.getActiveDogs().length, dogsBefore, 'Peaceful Mode must suppress sausage_pup hatching');
+    assert.equal(swamp_world.listActiveSwampDogs().length, houndsBefore);
     assert.equal(pockets.spoilage, 6, 'Peaceful Mode must convert expired egg into harmless spoilage');
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
-test('Gleba 5x5 Captive kennel capture-spawner trigger & Bioflux-fed Biter egg production', () => {
-  const { engine, gleba, dogSystem } = createGlebaEngine('nauvis');
+test('Swamp World 5x5 Captive kennel capture-spawner trigger & Bio-nectar-fed Sausage pup production', () => {
+  const { engine, swamp_world, dogSystem } = createGlebaEngine('capys_world');
   try {
     engine.unlockedTechs.add('biochamber');
     engine.unlockedTechs.add('captivity');
     const kennel = dogSystem.getKennels()[0] ?? (() => {
       dogSystem.hydrate({
-        kennels: [{ id: 1, gx: 10, gz: 10, factionId: 'nauvis', cooldownSec: 0, activeDogIds: [], sleeping: false }],
+        kennels: [{ id: 1, gx: 10, gz: 10, factionId: 'capys_world', cooldownSec: 0, activeDogIds: [], sleeping: false }],
         dogs: [],
         activityScore: 0,
         evolutionFactor: 0,
@@ -339,33 +339,33 @@ test('Gleba 5x5 Captive kennel capture-spawner trigger & Bioflux-fed Biter egg p
       });
       return dogSystem.getKennels()[0];
     })();
-    assert.ok(kennel, 'Wild Nauvis kennel must exist');
+    assert.ok(kennel, 'Wild Capys World kennel must exist');
 
     engine.freeBuildMode = false;
     engine.addPocketItem('capture_robot_rocket', 1);
-    const capRes = gleba.captureWildKennel(engine, kennel.id);
+    const capRes = swamp_world.captureWildKennel(engine, kennel.id);
     assert.equal(capRes.ok, true, `Capture should succeed: ${capRes.reason}`);
     assert.equal(engine.getPocketItemCount('capture_robot_rocket'), 0, 'Must consume 1 capture_robot_rocket');
     assert.equal(
-      engine.unlockedTechs.has('biter_egg_handling'),
+      engine.unlockedTechs.has('sausage_pup_handling'),
       true,
-      'Capturing wild kennel must complete biter_egg_handling capture-spawner trigger tech'
+      'Capturing wild kennel must complete sausage_pup_handling capture-spawner trigger tech'
     );
 
     const captive = capRes.machine!;
-    captive.inputBuffer.bioflux = 2;
+    captive.inputBuffer.bio_nectar = 2;
     const steps = Math.ceil((CAPTIVE_KENNEL_CYCLE_SEC + 1) / 0.5);
-    for (let i = 0; i < steps; i++) gleba.step(engine, 0.5, 0, 0);
+    for (let i = 0; i < steps; i++) swamp_world.step(engine, 0.5, 0, 0);
 
-    assert.ok((captive.outputBuffer.biter_egg ?? 0) >= 5, 'Bioflux-fed Captive kennel must produce Biter eggs');
-    assert.equal(captive.inputBuffer.bioflux, 1, 'Captive kennel must consume 1 Bioflux per cycle');
+    assert.ok((captive.outputBuffer.sausage_pup ?? 0) >= 5, 'Bio-nectar-fed Captive kennel must produce Sausage pups');
+    assert.equal(captive.inputBuffer.bio_nectar, 1, 'Captive kennel must consume 1 Bio-nectar per cycle');
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
-test('Gleba Stack inserter 4-high belt stacking (240 items/s on Turbo belts) & 5x5 Biolab 50% science drain + freshness scaling', () => {
-  const { engine, gleba } = createGlebaEngine('nauvis');
+test('Swamp World Stack inserter 4-high belt stacking (240 items/s on Turbo belts) & 5x5 Biolab 50% science drain + freshness scaling', () => {
+  const { engine, swamp_world } = createGlebaEngine('capys_world');
   try {
     // 1. Stack inserter bundles up to 4 items per belt slot and preserves stackCount across Turbo belts
     const srcChest = engine.placeMachine('steel_chest', 2, 2, 0).machine!;
@@ -384,14 +384,14 @@ test('Gleba Stack inserter 4-high belt stacking (240 items/s on Turbo belts) & 5
     );
     assert.ok(turbo2.beltItems.some((it) => (it.stackCount ?? 1) === 4), 'Turbo belt transfer must preserve stackCount=4');
 
-    // 2. 5x5 Biolab is Nauvis-only outside Free Build Mode, has 4 module slots, 2.0x speed, 50% science pack drain,
+    // 2. 5x5 Biolab is Capys World-only outside Free Build Mode, has 4 module slots, 2.0x speed, 50% science pack drain,
     //    and scales agricultural_science_pack progress by remaining freshness!
     engine.freeBuildMode = false;
-    engine.surfaceId = 'gleba';
+    engine.surfaceId = 'swamp_world';
     const rejectedOnGleba = engine.placeMachine('biolab', 14, 14, 0);
-    assert.equal(rejectedOnGleba.ok, false, 'Biolab must reject non-Nauvis placement outside Free Build Mode');
+    assert.equal(rejectedOnGleba.ok, false, 'Biolab must reject non-Capys World placement outside Free Build Mode');
 
-    engine.surfaceId = 'nauvis';
+    engine.surfaceId = 'capys_world';
     engine.freeBuildMode = true;
     engine.placeMachine('substation', 12, 14, 0);
     for (let s = 0; s < 6; s++) {
@@ -405,14 +405,14 @@ test('Gleba Stack inserter 4-high belt stacking (240 items/s on Turbo belts) & 5
     biolab.inputBuffer.agricultural_science_pack = 2;
 
     // Freshness = 1.0 -> measure progress vs stale freshness = 0.2
-    gleba.setContainerFreshness01(`m:${biolab.id}:in:agricultural_science_pack`, 1.0);
-    assert.equal(gleba.getAgriculturalPackFreshness01(biolab.id), 1.0);
+    swamp_world.setContainerFreshness01(`m:${biolab.id}:in:agricultural_science_pack`, 1.0);
+    assert.equal(swamp_world.getAgriculturalPackFreshness01(biolab.id), 1.0);
     engine.step(0.1);
     const freshDelta = biolab.craftProgress;
 
     biolab.craftProgress = 0;
-    gleba.setContainerFreshness01(`m:${biolab.id}:in:agricultural_science_pack`, 0.2);
-    assert.ok(Math.abs(gleba.getAgriculturalPackFreshness01(biolab.id) - 0.2) < 0.01);
+    swamp_world.setContainerFreshness01(`m:${biolab.id}:in:agricultural_science_pack`, 0.2);
+    assert.ok(Math.abs(swamp_world.getAgriculturalPackFreshness01(biolab.id) - 0.2) < 0.01);
     engine.step(0.1);
     const staleDelta = biolab.craftProgress;
     assert.ok(
@@ -421,7 +421,7 @@ test('Gleba Stack inserter 4-high belt stacking (240 items/s on Turbo belts) & 5
     );
 
     // Restore 1.0 freshness and verify 50% pack drain: 2 research cycles consume only 1 pack!
-    gleba.setContainerFreshness01(`m:${biolab.id}:in:agricultural_science_pack`, 1.0);
+    swamp_world.setContainerFreshness01(`m:${biolab.id}:in:agricultural_science_pack`, 1.0);
     biolab.craftProgress = 0;
     biolab.scienceDrainRemainder = 0;
     biolab.inputBuffer.agricultural_science_pack = 2;
@@ -444,59 +444,59 @@ test('Gleba Stack inserter 4-high belt stacking (240 items/s on Turbo belts) & 5
       'Biolab 50% science pack drain must consume only 1 pack across 2 delivered cycles'
     );
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
-test('Gleba 3x3 Rocket turret, Tesla turret slow on Marsh Hounds, 6 dedicated 3D Box3 footprints & v7 save round-trip', () => {
-  const { engine, gleba, fulgora } = createGlebaEngine('gleba');
+test('Swamp World 3x3 Rocket turret, Tesla turret slow on Swamp Dogs, 6 dedicated 3D Box3 footprints & v7 save round-trip', () => {
+  const { engine, swamp_world, zappy_world } = createGlebaEngine('swamp_world');
   try {
-    // 1. Tesla turret zaps and slows Gleba Marsh Hounds (`0.5x` speed)
+    // 1. Tesla turret zaps and slows Swamp World Swamp Dogs (`0.5x` speed)
     const tesla = engine.placeMachine('tesla_turret', 2, 2, 0).machine!;
     assert.ok(tesla);
-    const hound1 = gleba.spawnTestMarshHound(engine, 6, 2);
-    const hound2 = gleba.spawnTestMarshHound(engine, 8, 2);
+    const hound1 = swamp_world.spawnTestSwampDog(engine, 6, 2);
+    const hound2 = swamp_world.spawnTestSwampDog(engine, 8, 2);
     engine.step(0.1);
-    const zaps = fulgora.drainRecentTeslaZaps();
-    assert.equal(zaps.length, 1, 'Tesla turret must zap Gleba Marsh Hounds');
+    const zaps = zappy_world.drainRecentTeslaZaps();
+    assert.equal(zaps.length, 1, 'Tesla turret must zap Swamp World Swamp Dogs');
     assert.ok(zaps[0].chainedCount >= 2);
-    assert.ok((hound1.electricSlowSec ?? 0) > 1.5, 'Marsh Hound must receive electric slow debuff');
+    assert.ok((hound1.electricSlowSec ?? 0) > 1.5, 'Swamp Dog must receive electric slow debuff');
     assert.ok((hound2.electricSlowSec ?? 0) > 1.5);
 
-    // 2. 3x3 Rocket turret fires explosive splash at Marsh Hounds within 36 tiles
+    // 2. 3x3 Rocket turret fires explosive splash at Swamp Dogs within 36 tiles
     const rkt = engine.placeMachine('rocket_turret', -8, 2, 0).machine!;
     rkt.inputBuffer.rocket = 10;
-    const hound3 = gleba.spawnTestMarshHound(engine, -2, 2);
+    const hound3 = swamp_world.spawnTestSwampDog(engine, -2, 2);
     const segsBefore = hound3.bodySegments;
     engine.step(0.1);
-    const shots = gleba.drainRecentRocketShots();
-    assert.equal(shots.length, 1, 'Rocket turret must fire at in-range Marsh Hound');
-    assert.ok(hound3.bodySegments < segsBefore, 'Rocket turret explosive damage must shrink Marsh Hound non-lethally');
+    const shots = swamp_world.drainRecentRocketShots();
+    assert.equal(shots.length, 1, 'Rocket turret must fire at in-range Swamp Dog');
+    assert.ok(hound3.bodySegments < segsBefore, 'Rocket turret explosive damage must shrink Swamp Dog non-lethally');
 
-    // 3. Envelope v1 save round-trip preserves Gleba telemetry, active Marsh Hounds & soil tileOverlays + reset clears state
-    gleba.setTileOverlay(14, -7, 'artificial_yumako_soil');
-    gleba.setTileOverlay(-3, 9, 'artificial_jellynut_soil');
+    // 3. Envelope v1 save round-trip preserves Swamp World telemetry, active Swamp Dogs & soil tileOverlays + reset clears state
+    swamp_world.setTileOverlay(14, -7, 'artificial_yuzu_soil');
+    swamp_world.setTileOverlay(-3, 9, 'artificial_lotus_soil');
     const saved = engine.serialize();
     const savedSurface = saved.surfaces[saved.universe.activeSurfaceId];
-    assert.ok(savedSurface?.planetExtensions?.gleba, 'Envelope v1 save must include planetExtensions.gleba');
+    assert.ok(savedSurface?.planetExtensions?.swampWorld, 'Envelope v1 save must include planetExtensions.swampWorld');
     assert.ok(
       (savedSurface?.planetExtensions?.tileOverlays?.length ?? 0) >= 2,
       'Envelope v1 save must include soil tileOverlays'
     );
-    const restoredGleba = new CapytorioGlebaKernel();
-    const restored = new CapytorioFactoryEngine(saved, { glebaKernel: restoredGleba });
+    const restoredGleba = new CapytorioSwampWorldKernel();
+    const restored = new CapytorioFactoryEngine(saved, { swampWorldKernel: restoredGleba });
     assert.equal(restoredGleba.getTelemetry().totalRocketsFired, 1);
-    assert.ok(restoredGleba.listActiveMarshHounds().length >= 1);
-    assert.equal(restoredGleba.getTileOverlay(14, -7), 'artificial_yumako_soil');
-    assert.equal(restoredGleba.getTileOverlay(-3, 9), 'artificial_jellynut_soil');
+    assert.ok(restoredGleba.listActiveSwampDogs().length >= 1);
+    assert.equal(restoredGleba.getTileOverlay(14, -7), 'artificial_yuzu_soil');
+    assert.equal(restoredGleba.getTileOverlay(-3, 9), 'artificial_lotus_soil');
 
     restored.resetToBlankStarterField();
     assert.equal(restoredGleba.getTelemetry().totalRocketsFired, 0);
-    assert.equal(restoredGleba.listActiveMarshHounds().length, 0);
+    assert.equal(restoredGleba.listActiveSwampDogs().length, 0);
     assert.equal(restoredGleba.getTileOverlay(14, -7), null);
 
-    // 4. All 6 dedicated Gleba 3D silhouettes conform to canonical Factorio 2.1.26 THREE.Box3 footprints
-    const registry = createGlebaModelRegistry();
+    // 4. All 6 dedicated Swamp World 3D silhouettes conform to canonical Factorio 2.1.26 THREE.Box3 footprints
+    const registry = createSwampWorldModelRegistry();
     const ctx = makeDummyVariantContext();
 
     const cases: Array<[string, 'assembler' | 'chest' | 'inserter' | 'lab', number, number]> = [
@@ -523,50 +523,50 @@ test('Gleba 3x3 Rocket turret, Tesla turret slow on Marsh Hounds, 6 dedicated 3D
       assert.ok(size.y > 0.5, `${variantId} must have positive 3D height`);
     }
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
-test('Gleba survival progression (freeBuildMode=false), inserter Biochamber nutrients, stacked belt v7 round-trip & freshness pruning', () => {
-  const { engine, gleba } = createGlebaEngine('gleba');
+test('Swamp World survival progression (freeBuildMode=false), inserter Biochamber nutrients, stacked belt v7 round-trip & freshness pruning', () => {
+  const { engine, swamp_world } = createGlebaEngine('swamp_world');
   try {
     engine.freeBuildMode = false;
 
-    // 1. Survival foraging on Gleba yields starter pentapod_egg, fruit, seeds, and spoilage
+    // 1. Survival foraging on Swamp World yields starter swamp_pup, fruit, seeds, and spoilage
     const pockets = engine.getPocketItemsRef();
     for (const k of Object.keys(pockets)) delete pockets[k];
     const mined = engine.handMineAt(12, 12);
-    assert.ok(mined !== null, 'Survival hand-mining on Gleba dry land must forage starter organic resources');
-    assert.ok((pockets.pentapod_egg ?? 0) >= 1 || (pockets.yumako ?? 0) >= 4 || (pockets.jellynut ?? 0) >= 4);
-    assert.ok((pockets.spoilage ?? 0) >= 4, 'Gleba foraging must provide starter spoilage');
+    assert.ok(mined !== null, 'Survival hand-mining on Swamp World dry land must forage starter organic resources');
+    assert.ok((pockets.swamp_pup ?? 0) >= 1 || (pockets.yuzu_melon ?? 0) >= 4 || (pockets.lotus_nut ?? 0) >= 4);
+    assert.ok((pockets.spoilage ?? 0) >= 4, 'Swamp World foraging must provide starter spoilage');
 
-    // Find a dry non-tree tile to verify guaranteed starter pentapod_egg marsh foraging
-    let gotEgg = (pockets.pentapod_egg ?? 0) >= 1;
+    // Find a dry non-tree tile to verify guaranteed starter swamp_pup marsh foraging
+    let gotEgg = (pockets.swamp_pup ?? 0) >= 1;
     for (let gx = 10; gx <= 24 && !gotEgg; gx++) {
       if (!engine.hasTreeAt(gx, 12) && !engine.isTileWater(gx, 12)) {
         engine.handMineAt(gx, 12);
-        gotEgg = (pockets.pentapod_egg ?? 0) >= 1;
+        gotEgg = (pockets.swamp_pup ?? 0) >= 1;
       }
     }
-    assert.equal(gotEgg, true, 'Survival player on Gleba must obtain starter pentapod_egg without circular Biochamber lock');
+    assert.equal(gotEgg, true, 'Survival player on Swamp World must obtain starter swamp_pup without circular Biochamber lock');
 
     // 2. Assembling machines can craft organic-or-assembling recipes (Biochamber, starter nutrients, Captive kennel)
     assert.equal(canMachineCraftRecipe('assembling_machine_2', RECIPE_BY_ID.get('biochamber')!), true);
     assert.equal(canMachineCraftRecipe('assembling_machine_2', RECIPE_BY_ID.get('nutrients_from_spoilage')!), true);
     assert.equal(canMachineCraftRecipe('assembling_machine_2', RECIPE_BY_ID.get('captive_sausage_dog_kennel')!), true);
 
-    // 3. Inserter feeds nutrients fuel into a Biochamber crafting bioflux (freeBuildMode = false)
+    // 3. Inserter feeds nutrients fuel into a Biochamber crafting bio_nectar (freeBuildMode = false)
     engine.freeBuildMode = true;
     const nutChest = engine.placeMachine('steel_chest', 0, 6, 0).machine!;
     nutChest.outputBuffer.nutrients = 10;
     engine.placeMachine('fast_inserter', 1, 6, 1);
-    const bio = engine.placeMachine('biochamber', 2, 5, 0, 'bioflux').machine!;
+    const bio = engine.placeMachine('biochamber', 2, 5, 0, 'bio_nectar').machine!;
     engine.freeBuildMode = false;
 
     for (let i = 0; i < 30; i++) engine.step(0.05);
     assert.ok(
       (bio.inputBuffer.nutrients ?? 0) > 0,
-      `Inserter must feed nutrients fuel into Biochamber crafting bioflux (got ${bio.inputBuffer.nutrients ?? 0})`
+      `Inserter must feed nutrients fuel into Biochamber crafting bio_nectar (got ${bio.inputBuffer.nutrients ?? 0})`
     );
 
     // 4. Stacked belt items (stackCount=4, spoilage01=0.42) & Biolab scienceDrainRemainder survive v7 serialize/hydrate
@@ -574,7 +574,7 @@ test('Gleba survival progression (freeBuildMode=false), inserter Biochamber nutr
     const beltA = engine.placeMachine('turbo_transport_belt', -4, 6, 1).machine!;
     beltA.beltItems.push({
       uid: 901,
-      item: 'yumako',
+      item: 'yuzu_melon',
       progress: 0.45,
       lane: 0,
       squish: 0,
@@ -584,20 +584,20 @@ test('Gleba survival progression (freeBuildMode=false), inserter Biochamber nutr
     });
     const inspected = engine.inspectTileAt(-4, 6);
     assert.equal(
-      inspected?.machine?.beltItemsByType?.find((e) => e.item === 'yumako')?.count,
+      inspected?.machine?.beltItemsByType?.find((e) => e.item === 'yuzu_melon')?.count,
       4,
       'inspectTileAt must count stackCount=4 on stacked belts'
     );
 
-    engine.surfaceId = 'nauvis';
+    engine.surfaceId = 'capys_world';
     const biolab = engine.placeMachine('biolab', 10, -10, 0).machine!;
     biolab.scienceDrainRemainder = 0.5;
     biolab.inputBuffer.agricultural_science_pack = 1;
-    gleba.setContainerFreshness01(`m:${biolab.id}:in:agricultural_science_pack`, 0.25);
+    swamp_world.setContainerFreshness01(`m:${biolab.id}:in:agricultural_science_pack`, 0.25);
 
     const saved = engine.serialize();
-    const restoredGleba = new CapytorioGlebaKernel();
-    const restored = new CapytorioFactoryEngine(saved, { glebaKernel: restoredGleba });
+    const restoredGleba = new CapytorioSwampWorldKernel();
+    const restored = new CapytorioFactoryEngine(saved, { swampWorldKernel: restoredGleba });
     const restoredBelt = restored.getMachineAt(-4, 6)!;
     assert.equal(restoredBelt.beltItems[0]?.stackCount, 4, 'v7 save/load must preserve belt stackCount=4');
     assert.ok(
@@ -634,55 +634,55 @@ test('Gleba survival progression (freeBuildMode=false), inserter Biochamber nutr
     delete biolab.inputBuffer.agricultural_science_pack;
     engine.step(0.05);
     assert.equal(
-      gleba.getAgriculturalPackFreshness01(biolab.id),
+      swamp_world.getAgriculturalPackFreshness01(biolab.id),
       1.0,
       'Emptying a Biolab slot must prune stale freshness so refilled packs start at 1.0'
     );
     biolab.inputBuffer.agricultural_science_pack = 1;
-    gleba.setContainerFreshness01(`m:${biolab.id}:in:agricultural_science_pack`, 0.3);
+    swamp_world.setContainerFreshness01(`m:${biolab.id}:in:agricultural_science_pack`, 0.3);
     engine.demolishAt(10, -10);
     engine.step(0.05);
-    const afterDemolishBuckets = gleba.serialize().freshnessBuckets ?? [];
+    const afterDemolishBuckets = swamp_world.serialize().freshnessBuckets ?? [];
     assert.equal(
       afterDemolishBuckets.some(([k]) => k.startsWith(`m:${biolab.id}:`)),
       false,
       'Demolishing a machine must prune its freshness buckets from memory and v7 saves'
     );
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
 // ============================================================================
-// AQUILO & SHATTERED PLANET ENDGAME (MILESTONE 4 PR 4)
+// PENGUIN WORLD & Booped Planet ENDGAME (MILESTONE 4 PR 4)
 // ============================================================================
 
 function createAquiloTestHarness(): {
   engine: CapytorioFactoryEngine;
-  aquilo: CapytorioAquiloKernel;
-  gleba: CapytorioGlebaKernel;
-  vulcanus: CapytorioVulcanusKernel;
+  penguin_world: CapytorioPenguinWorldKernel;
+  swamp_world: CapytorioSwampWorldKernel;
+  lava_world: CapytorioLavaWorldKernel;
   space: CapytorioSpacePlatformEngine;
   triggers: CapytorioTriggerTechs;
 } {
-  setActiveCapytorioPlanet('aquilo');
-  const aquilo = new CapytorioAquiloKernel();
-  const gleba = new CapytorioGlebaKernel();
-  const vulcanus = new CapytorioVulcanusKernel();
+  setActiveCapytorioPlanet('penguin_world');
+  const penguin_world = new CapytorioPenguinWorldKernel();
+  const swamp_world = new CapytorioSwampWorldKernel();
+  const lava_world = new CapytorioLavaWorldKernel();
   const space = new CapytorioSpacePlatformEngine();
   const triggers = new CapytorioTriggerTechs();
   const engine = new CapytorioFactoryEngine(null, {
-    aquiloKernel: aquilo,
-    glebaKernel: gleba,
-    vulcanusKernel: vulcanus,
+    penguinWorldKernel: penguin_world,
+    swampWorldKernel: swamp_world,
+    lavaWorldKernel: lava_world,
     spacePlatformEngine: space,
     triggerTechs: triggers,
   });
   engine.resetToBlankStarterField();
-  engine.surfaceId = 'aquilo';
-  engine.surfaceProperties = DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.aquilo;
+  engine.surfaceId = 'penguin_world';
+  engine.surfaceProperties = DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.penguin_world;
   engine.freeBuildMode = true;
-  return { engine, aquilo, gleba, vulcanus, space, triggers };
+  return { engine, penguin_world, swamp_world, lava_world, space, triggers };
 }
 
 function findTileMatching(
@@ -700,8 +700,8 @@ function findTileMatching(
   throw new Error(`Could not find matching tile within radius ${maxRadius}`);
 }
 
-test('Aquilo 9: Catalog parity, non-circular Lithium -> Cryogenic plant survival path, & surface conditions', () => {
-  for (const pid of ['aquilo', 'solar_system_edge', 'shattered_planet']) {
+test('Penguin World 9: Catalog parity, non-circular Lithium -> Cryogenic plant survival path, & surface conditions', () => {
+  for (const pid of ['penguin_world', 'solar_system_edge', 'booped_planet']) {
     const p = CAPYTORIO_PLANET_CATALOG.find((x) => x.id === pid);
     assert.equal(p?.status, 'live', `Space location ${pid} must be live`);
   }
@@ -714,13 +714,13 @@ test('Aquilo 9: Catalog parity, non-circular Lithium -> Cryogenic plant survival
     'lithium_brine',
     'fusion_plasma',
   ] as const) {
-    assert.equal(CAPYTORIO_FLUID_SPECS[fid]?.status, 'live', `Aquilo fluid ${fid} must be live`);
+    assert.equal(CAPYTORIO_FLUID_SPECS[fid]?.status, 'live', `Penguin World fluid ${fid} must be live`);
   }
   for (const eid of ['cryogenic_plant', 'fusion_reactor', 'fusion_generator', 'railgun_turret']) {
-    assert.equal(CAPYTORIO_ENTITY_CATALOG[eid]?.status, 'live', `Aquilo entity ${eid} must be live`);
+    assert.equal(CAPYTORIO_ENTITY_CATALOG[eid]?.status, 'live', `Penguin World entity ${eid} must be live`);
   }
   for (const tid of [
-    'planet_discovery_aquilo',
+    'planet_discovery_penguin_world',
     'cryogenic_plant',
     'fusion_reactor',
     'legendary_quality',
@@ -728,7 +728,7 @@ test('Aquilo 9: Catalog parity, non-circular Lithium -> Cryogenic plant survival
     'promethium_science_pack',
     'research_productivity',
   ]) {
-    assert.ok(TECH_BY_ID.has(tid), `Aquilo/Endgame tech ${tid} must be live`);
+    assert.ok(TECH_BY_ID.has(tid), `Penguin World/Endgame tech ${tid} must be live`);
   }
   for (const rid of [
     'ammoniacal_solution_separation',
@@ -749,13 +749,13 @@ test('Aquilo 9: Catalog parity, non-circular Lithium -> Cryogenic plant survival
     'railgun_ammo',
     'promethium_science_pack',
   ]) {
-    assert.ok(RECIPE_BY_ID.has(rid), `Aquilo/Endgame recipe ${rid} must be live`);
+    assert.ok(RECIPE_BY_ID.has(rid), `Penguin World/Endgame recipe ${rid} must be live`);
   }
 
-  // Non-circular survival progression: lithium_processing unlocks lithium & lithium_plate; planet_discovery_aquilo unlocks solid_fuel_from_ammonia
+  // Non-circular survival progression: lithium_processing unlocks lithium & lithium_plate; planet_discovery_penguin_world unlocks solid_fuel_from_ammonia
   assert.equal(RECIPE_BY_ID.get('lithium')?.requiredTechId, 'lithium_processing');
   assert.equal(RECIPE_BY_ID.get('lithium_plate')?.requiredTechId, 'lithium_processing');
-  assert.equal(RECIPE_BY_ID.get('solid_fuel_from_ammonia')?.requiredTechId, 'planet_discovery_aquilo');
+  assert.equal(RECIPE_BY_ID.get('solid_fuel_from_ammonia')?.requiredTechId, 'planet_discovery_penguin_world');
   assert.equal(getCapytorioSmeltSpec('lithium')?.result, 'lithium_plate');
   assert.equal(canMachineCraftRecipe('chemical_plant', RECIPE_BY_ID.get('lithium')!), true);
   assert.equal(canMachineCraftRecipe('chemical_plant', RECIPE_BY_ID.get('ammoniacal_solution_separation')!), true);
@@ -763,15 +763,15 @@ test('Aquilo 9: Catalog parity, non-circular Lithium -> Cryogenic plant survival
   assert.equal(canMachineCraftRecipe('assembling_machine_2', RECIPE_BY_ID.get('cryogenic_plant')!), true);
   assert.equal(canMachineCraftRecipe('cryogenic_plant', RECIPE_BY_ID.get('fluoroketone_cooling')!), true);
 
-  // Surface conditions: cryogenic_science_pack requires pressure=300 (Aquilo only); promethium requires gravity=0 (Space Platform)
+  // Surface conditions: cryogenic_science_pack requires pressure=300 (Penguin World only); promethium requires gravity=0 (Space Platform)
   const cryoSci = RECIPE_BY_ID.get('cryogenic_science_pack')!;
-  assert.equal(doesRecipeMeetSurfaceConditions(cryoSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.aquilo), true);
-  assert.equal(doesRecipeMeetSurfaceConditions(cryoSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.nauvis), false);
+  assert.equal(doesRecipeMeetSurfaceConditions(cryoSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.penguin_world), true);
+  assert.equal(doesRecipeMeetSurfaceConditions(cryoSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.capys_world), false);
   const promSci = RECIPE_BY_ID.get('promethium_science_pack')!;
-  assert.equal(doesRecipeMeetSurfaceConditions(promSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.aquilo), false);
+  assert.equal(doesRecipeMeetSurfaceConditions(promSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.penguin_world), false);
   assert.equal(
     doesRecipeMeetSurfaceConditions(promSci, {
-      ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.nauvis,
+      ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.capys_world,
       gravityMps2: 0,
       pressureHpa: 0,
     }),
@@ -789,9 +789,9 @@ test('Aquilo 9: Catalog parity, non-circular Lithium -> Cryogenic plant survival
   assert.equal(parseEntityHeatingEnergyKw('fusion_generator'), 0);
 });
 
-test('Aquilo 10: 2-step Ammonia Ocean layering (Ice platform + Concrete), 1-step Foundation, & merged v7 tileOverlays', () => {
+test('Penguin World 10: 2-step Ammonia Ocean layering (Ice platform + Concrete), 1-step Foundation, & merged v7 tileOverlays', () => {
   try {
-    const { engine, aquilo, gleba } = createAquiloTestHarness();
+    const { engine, penguin_world, swamp_world } = createAquiloTestHarness();
     // Find a 5x5 patch of Ammonia ocean
     const oceanPatch = findTileMatching((gx, gz) => {
       for (let dx = 0; dx < 5; dx++) {
@@ -802,7 +802,7 @@ test('Aquilo 10: 2-step Ammonia Ocean layering (Ice platform + Concrete), 1-step
       return true;
     }, 80);
 
-    // 1. Direct placement on raw Ammonia ocean fails with Aquilo message
+    // 1. Direct placement on raw Ammonia ocean fails with Penguin World message
     const rawFail = engine.placeMachine('cryogenic_plant', oceanPatch.gx, oceanPatch.gz, 0);
     assert.equal(rawFail.ok, false);
     assert.ok(rawFail.reason?.includes('Ammonia ocean'), `Unexpected reason: ${rawFail.reason}`);
@@ -842,38 +842,38 @@ test('Aquilo 10: 2-step Ammonia Ocean layering (Ice platform + Concrete), 1-step
     assert.equal(engine.placeMachine('foundation', foundTile.gx, foundTile.gz, 0).ok, true);
     assert.equal(engine.placeMachine('steel_chest', foundTile.gx, foundTile.gz, 0).ok, true);
 
-    // 5. Merged Gleba + Aquilo tileOverlays survive v7 serialize/hydrate without overwriting each other!
-    gleba.setTileOverlay(30, 30, 'artificial_yumako_soil');
+    // 5. Merged Swamp World + Penguin World tileOverlays survive v7 serialize/hydrate without overwriting each other!
+    swamp_world.setTileOverlay(30, 30, 'artificial_yuzu_soil');
     const saved = engine.serialize();
-    const restoredGleba = new CapytorioGlebaKernel();
-    const restoredAquilo = new CapytorioAquiloKernel();
+    const restoredGleba = new CapytorioSwampWorldKernel();
+    const restoredAquilo = new CapytorioPenguinWorldKernel();
     const restored = new CapytorioFactoryEngine(saved, {
-      glebaKernel: restoredGleba,
-      aquiloKernel: restoredAquilo,
+      swampWorldKernel: restoredGleba,
+      penguinWorldKernel: restoredAquilo,
     });
-    assert.equal(restoredGleba.getTileOverlay(30, 30), 'artificial_yumako_soil', 'Gleba overlay must survive merge');
+    assert.equal(restoredGleba.getTileOverlay(30, 30), 'artificial_yuzu_soil', 'Swamp World overlay must survive merge');
     assert.equal(
       restoredAquilo.getTileOverlay(oceanPatch.gx, oceanPatch.gz),
       'concrete',
-      'Aquilo Concrete overlay must survive merge'
+      'Penguin World Concrete overlay must survive merge'
     );
     assert.equal(
       restoredAquilo.getTileOverlay(foundTile.gx, foundTile.gz),
       'foundation',
-      'Aquilo Foundation overlay must survive merge'
+      'Penguin World Foundation overlay must survive merge'
     );
     assert.ok(
       restored.getMachineAt(oceanPatch.gx, oceanPatch.gz)?.variantItemId === 'cryogenic_plant',
       'Machine built on paved Ammonia ocean must hydrate cleanly on v7 load'
     );
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
-test('Aquilo 11: < 30 C entity freezing & orthogonal 1-tile >= 30 C Heat pipe / Heating tower thermal thaw grid', () => {
+test('Penguin World 11: < 30 C entity freezing & orthogonal 1-tile >= 30 C Heat pipe / Heating tower thermal thaw grid', () => {
   try {
-    const { engine, aquilo } = createAquiloTestHarness();
+    const { engine, penguin_world } = createAquiloTestHarness();
     const dry = findTileMatching((gx, gz) => {
       for (let dx = -2; dx < 8; dx++) {
         for (let dz = -2; dz < 8; dz++) {
@@ -897,15 +897,15 @@ test('Aquilo 11: < 30 C entity freezing & orthogonal 1-tile >= 30 C Heat pipe / 
     const fReactor = engine.placeMachine('fusion_reactor', dry.gx, dry.gz + 6, 0).machine!;
 
     engine.step(0.1);
-    assert.equal(cryo.frozen, true, 'Unheated Cryogenic plant on Aquilo (< 30 C) must freeze');
-    assert.equal(aquilo.isMachineFrozen(cryo.id), true);
-    assert.equal(fReactor.frozen ?? false, false, '0 kW Fusion reactor must never freeze on Aquilo');
+    assert.equal(cryo.frozen, true, 'Unheated Cryogenic plant on Penguin World (< 30 C) must freeze');
+    assert.equal(penguin_world.isMachineFrozen(cryo.id), true);
+    assert.equal(fReactor.frozen ?? false, false, '0 kW Fusion reactor must never freeze on Penguin World');
     const progWhileFrozen = cryo.craftProgress;
     for (let i = 0; i < 10; i++) {
       cryo.powerSatisfaction01 = 1;
       engine.step(0.1);
     }
-    assert.equal(cryo.craftProgress, progWhileFrozen, 'Frozen Aquilo entity must pause crafting');
+    assert.equal(cryo.craftProgress, progWhileFrozen, 'Frozen Penguin World entity must pause crafting');
 
     // Now heat the orthogonally adjacent Heat pipe to 300 C via Heating tower!
     const tower = engine.placeMachine('heating_tower', dry.gx + 6, dry.gz + 1, 0).machine!;
@@ -921,13 +921,13 @@ test('Aquilo 11: < 30 C entity freezing & orthogonal 1-tile >= 30 C Heat pipe / 
       'Thawing must draw pinned 100 kW thermal load from adjacent Heat network'
     );
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
-test('Aquilo 12: 5x5 Cryogenic plant (8 slots, Fluoroketone loop) + 6x6 Fusion reactor -> 3x5 Fusion generator coupling', () => {
+test('Penguin World 12: 5x5 Cryogenic plant (8 slots, Fluoroketone loop) + 6x6 Fusion reactor -> 3x5 Fusion generator coupling', () => {
   try {
-    const { engine, aquilo } = createAquiloTestHarness();
+    const { engine, penguin_world } = createAquiloTestHarness();
     const dry = findTileMatching((gx, gz) => {
       for (let dx = -2; dx < 16; dx++) {
         for (let dz = -2; dz < 20; dz++) {
@@ -961,7 +961,7 @@ test('Aquilo 12: 5x5 Cryogenic plant (8 slots, Fluoroketone loop) + 6x6 Fusion r
     const cellChest = engine.placeMachine('steel_chest', dry.gx - 2, dry.gz + 7, 0).machine!;
     cellChest.outputBuffer.fusion_power_cell = 4;
     const cellInserter = engine.placeMachine('fast_inserter', dry.gx - 1, dry.gz + 7, 1).machine!;
-    // Keep the Aquilo inserter thawed with an adjacent heated Heat pipe & powered by a nearby Substation
+    // Keep the Penguin World inserter thawed with an adjacent heated Heat pipe & powered by a nearby Substation
     const insHeat = engine.placeMachine('heat_pipe', dry.gx - 1, dry.gz + 6, 0).machine!;
     insHeat.temperatureC = 400;
     engine.placeMachine('substation', dry.gx - 2, dry.gz + 4, 0);
@@ -989,7 +989,7 @@ test('Aquilo 12: 5x5 Cryogenic plant (8 slots, Fluoroketone loop) + 6x6 Fusion r
     );
     const hotExhaust = generator.fluidBoxes?.find((fb) => fb.fluidId === 'fluoroketone_hot')?.amount ?? 0;
     assert.ok(hotExhaust > 0, `Fusion generator must emit Fluoroketone (hot) exhaust for Cryogenic cooling (got ${hotExhaust})`);
-    assert.ok((aquilo.serialize().totalFusionPowerMwh ?? 0) > 0, 'Aquilo telemetry must track Fusion MWh generated');
+    assert.ok((penguin_world.serialize().totalFusionPowerMwh ?? 0) > 0, 'Penguin World telemetry must track Fusion MWh generated');
 
     // Add a second touching Fusion reactor (dir=2 so South-to-South fluoroketone_cold ports align) to verify +100% neighbor bonus!
     const reactor2Res = engine.placeMachine('fusion_reactor', dry.gx, dry.gz + 12, 2);
@@ -1006,14 +1006,14 @@ test('Aquilo 12: 5x5 Cryogenic plant (8 slots, Fluoroketone loop) + 6x6 Fusion r
       `Touching active Fusion reactors must gain +100% neighbor bonus (got ${reactor.heatNeighborBonus ?? 0})`
     );
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
-test('Aquilo 13: Railgun turret, Solar System Edge -> Shattered Planet (Promethium + reversible wear), infinite Research prod, 4 3D Box3 models & v7 save', () => {
+test('Penguin World 13: Railgun turret, Solar System Edge -> Booped Planet (Promethium + reversible wear), infinite Research prod, 4 3D Box3 models & v7 save', () => {
   try {
-    // 1. Railgun turret (3x5, 5 MW, inserter railgun_ammo loading, 1000 piercing damage vs Vulcanus Lava Mega-Sausage-Dog)
-    const { engine, aquilo, vulcanus, space } = createAquiloTestHarness();
+    // 1. Railgun turret (3x5, 5 MW, inserter railgun_ammo loading, 1000 piercing damage vs Lava World Lava Mega-Sausage-Dog)
+    const { engine, penguin_world, lava_world, space } = createAquiloTestHarness();
     const dry = findTileMatching((gx, gz) => {
       for (let dx = -3; dx < 8; dx++) {
         for (let dz = -2; dz < 8; dz++) {
@@ -1023,8 +1023,8 @@ test('Aquilo 13: Railgun turret, Solar System Edge -> Shattered Planet (Promethi
       return true;
     }, 80);
 
-    engine.surfaceId = 'vulcanus';
-    engine.surfaceProperties = DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.vulcanus;
+    engine.surfaceId = 'lava_world';
+    engine.surfaceProperties = DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.lava_world;
     engine.placeMachine('substation', dry.gx - 2, dry.gz - 2, 0);
     engine.placeMachine('solar_panel', dry.gx + 4, dry.gz - 2, 0);
     const rg = engine.placeMachine('railgun_turret', dry.gx, dry.gz, 0).machine!;
@@ -1041,32 +1041,32 @@ test('Aquilo 13: Railgun turret, Solar System Edge -> Shattered Planet (Promethi
       'Inserter must load railgun_ammo into Railgun turret'
     );
 
-    const dog = vulcanus.spawnTestLavaMegaDog(engine, dry.gx, dry.gz);
+    const dog = lava_world.spawnTestLavaMegaDog(engine, dry.gx, dry.gz);
     const segsBefore = dog.bodySegments;
     const dmgBefore = dog.damageAccum;
     engine.freeBuildMode = true;
     engine.step(0.1);
     assert.ok(
       dog.bodySegments < segsBefore || dog.damageAccum > dmgBefore,
-      'Railgun turret must fire 1000-damage piercing shot at Vulcanus Lava Mega-Sausage-Dog'
+      'Railgun turret must fire 1000-damage piercing shot at Lava World Lava Mega-Sausage-Dog'
     );
-    assert.ok(aquilo.getTelemetry().totalRailgunShots >= 1);
+    assert.ok(penguin_world.getTelemetry().totalRailgunShots >= 1);
 
-    // 2. Space Platform: Solar System Edge (100,000 km, 1% solar, Victory) -> Shattered Planet (4,000,000 km, Promethium)
+    // 2. Space Platform: Solar System Edge (100,000 km, 1% solar, Victory) -> Booped Planet (4,000,000 km, Promethium)
     const created = space.createPlatformFromStarterPack(
-      'aquilo',
+      'penguin_world',
       null,
       () =>
         new CapytorioFactoryEngine(null, {
           spacePlatformEngine: space,
-          aquiloKernel: aquilo,
+          penguinWorldKernel: penguin_world,
         }),
       'CapySol Vanguard'
     );
     const platSurface = created.snapshot;
     const platEngine = created.engine;
     platEngine.freeBuildMode = true;
-    platEngine.unlockedTechs.add('planet_discovery_aquilo');
+    platEngine.unlockedTechs.add('planet_discovery_penguin_world');
     platEngine.unlockedTechs.add('promethium_science_pack');
 
     // Expand deck east of the 8x8 hub (-4..3) to fit Thruster (4x5), Railgun turret (3x5), & Asteroid collector (3x3)
@@ -1097,7 +1097,7 @@ test('Aquilo 13: Railgun turret, Solar System Edge -> Shattered Planet (Promethi
     const collector = platEngine.placeMachine('asteroid_collector', 9, 2, 0).machine!;
     collector.powerSatisfaction01 = 1;
 
-    // Route Aquilo -> Solar System Edge (100,000 km)
+    // Route Penguin World -> Solar System Edge (100,000 km)
     const edgeRoute = space.setPlatformDestination(
       platSurface.surfaceId,
       'solar_system_edge',
@@ -1121,15 +1121,15 @@ test('Aquilo 13: Railgun turret, Solar System Edge -> Shattered Planet (Promethi
     assert.equal(edgeSnap.solarSystemEdgeReached, true);
     assert.equal(edgeSnap.solarPowerPct, 1, 'Solar System Edge must drop orbital solar to 1%');
 
-    // Plot onward to Shattered Planet (4,000,000 km) + spawn Huge Promethium asteroid -> Railgun shatters -> Collector harvests!
+    // Plot onward to Booped Planet (4,000,000 km) + spawn Huge Promethium asteroid -> Railgun shatters -> Collector harvests!
     const shatRoute = space.setPlatformDestination(
       platSurface.surfaceId,
-      'shattered_planet',
+      'booped_planet',
       platEngine.unlockedTechs,
       false
     );
-    assert.equal(shatRoute.ok, true, `Route to Shattered Planet must succeed: ${shatRoute.reason}`);
-    assert.equal(space.getPlatform(platSurface.surfaceId)?.routeDistanceKm, SHATTERED_PLANET_ROUTE_KM);
+    assert.equal(shatRoute.ok, true, `Route to Booped Planet must succeed: ${shatRoute.reason}`);
+    assert.equal(space.getPlatform(platSurface.surfaceId)?.routeDistanceKm, BOOPED_PLANET_ROUTE_KM);
 
     for (const k of Object.keys(collector.outputBuffer)) delete collector.outputBuffer[k];
     const promIdx = space.spawnTestAsteroid(platSurface.surfaceId, 3, 3, 13, 2, 0, 0); // Huge Promethium (1000 HP -> 1 Railgun shot) within Collector 10-tile radius
@@ -1197,8 +1197,8 @@ test('Aquilo 13: Railgun turret, Solar System Edge -> Shattered Planet (Promethi
     const labRestored = new CapytorioFactoryEngine(labSaved);
     assert.equal(labRestored.researchProductivityLevel, 1, 'v7 save/load must preserve researchProductivityLevel');
 
-    // 4. All 4 Aquilo dedicated 3D procedural models conform to exact Factorio THREE.Box3 footprints
-    const registry = createAquiloModelRegistry();
+    // 4. All 4 Penguin World dedicated 3D procedural models conform to exact Factorio THREE.Box3 footprints
+    const registry = createPenguinWorldModelRegistry();
     const ctx = makeDummyVariantContext();
     const expectedDims: Array<[string, 'assembler' | 'generator' | 'chest', number, number]> = [
       ['cryogenic_plant', 'assembler', 5, 5],
@@ -1207,9 +1207,9 @@ test('Aquilo 13: Railgun turret, Solar System Edge -> Shattered Planet (Promethi
       ['railgun_turret', 'chest', 3, 5],
     ];
     for (const [id, baseType, wTiles, hTiles] of expectedDims) {
-      assert.equal(registry.hasDedicatedModel(id), true, `Aquilo model registry must handle ${id}`);
+      assert.equal(registry.hasDedicatedModel(id), true, `Penguin World model registry must handle ${id}`);
       const root = registry.buildVariantModel(id, ctx, baseType);
-      assert.ok(root, `Aquilo model ${id} must build a THREE.Group`);
+      assert.ok(root, `Penguin World model ${id} must build a THREE.Group`);
       const box = new THREE.Box3().setFromObject(root!);
       const size = new THREE.Vector3();
       box.getSize(size);
@@ -1226,57 +1226,57 @@ test('Aquilo 13: Railgun turret, Solar System Edge -> Shattered Planet (Promethi
       assert.ok(size.y >= 1.0, `${id} must have visible 3D height`);
     }
 
-    // 5. Starter field reset clears Aquilo kernel telemetry & overlays cleanly
+    // 5. Starter field reset clears Penguin World kernel telemetry & overlays cleanly
     engine.resetToBlankStarterField();
-    assert.equal(aquilo.getTelemetry().totalRailgunShots, 0);
-    assert.equal(aquilo.exportTileOverlays().length, 0);
+    assert.equal(penguin_world.getTelemetry().totalRailgunShots, 0);
+    assert.equal(penguin_world.exportTileOverlays().length, 0);
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
-test('Regression: First landing on Vulcanus clears Nauvis electrical wires & zoom-out focuses Vulcanus globe without Earth fallback', async () => {
+test('Regression: First landing on Lava World clears Capys World electrical wires & zoom-out focuses Lava World globe without Earth fallback', async () => {
   const [{ CapytorioPowerWireRenderer }, { SeamlessUniverseSimulator }] = await Promise.all([
     import('../render/CapytorioPowerWireRenderer'),
     import('@universe/SeamlessUniverseSimulator'),
   ]);
   const prevDoc = (globalThis as unknown as { document?: unknown }).document;
   try {
-    // 1. PowerWireRenderer must rebuild & clear copper wires when switching from Nauvis to a fresh Vulcanus engine
+    // 1. PowerWireRenderer must rebuild & clear copper wires when switching from Capys World to a fresh Lava World engine
     //    even if both electricNetwork instances happen to share the exact same numeric `revision`!
-    setActiveCapytorioPlanet('nauvis');
-    const nauvis = new CapytorioFactoryEngine();
-    nauvis.resetToBlankStarterField();
-    nauvis.freeBuildMode = true;
-    nauvis.placeMachine('small_electric_pole', 0, 0, 0);
-    nauvis.placeMachine('small_electric_pole', 4, 0, 0);
-    nauvis.step(0.05);
-    assert.ok(nauvis.electricNetwork.wires.length > 0, 'Nauvis must have active copper pole wires');
+    setActiveCapytorioPlanet('capys_world');
+    const capys_world = new CapytorioFactoryEngine();
+    capys_world.resetToBlankStarterField();
+    capys_world.freeBuildMode = true;
+    capys_world.placeMachine('small_electric_pole', 0, 0, 0);
+    capys_world.placeMachine('small_electric_pole', 4, 0, 0);
+    capys_world.step(0.05);
+    assert.ok(capys_world.electricNetwork.wires.length > 0, 'Capys World must have active copper pole wires');
 
     const wireRenderer = new CapytorioPowerWireRenderer();
-    wireRenderer.sync(nauvis, 0.016);
+    wireRenderer.sync(capys_world, 0.016);
     const wireLines = wireRenderer.root.children.find(
       (c): c is THREE.LineSegments => c instanceof THREE.LineSegments && c.renderOrder === 7
     );
     assert.ok(wireLines, 'PowerWireRenderer must create copper wire LineSegments');
-    assert.ok(wireLines.geometry.drawRange.count > 0, 'Nauvis wires must be drawn on Nauvis');
+    assert.ok(wireLines.geometry.drawRange.count > 0, 'Capys World wires must be drawn on Capys World');
 
-    // Fresh Vulcanus surface with zero poles, forcibly aligned to the exact same electricNetwork.revision
-    setActiveCapytorioPlanet('vulcanus');
-    const vulcanus = new CapytorioFactoryEngine();
-    vulcanus.resetToBlankStarterField();
-    vulcanus.surfaceId = 'vulcanus';
-    vulcanus.electricNetwork.revision = nauvis.electricNetwork.revision;
-    assert.equal(vulcanus.electricNetwork.wires.length, 0, 'Fresh Vulcanus surface must have zero wires');
+    // Fresh Lava World surface with zero poles, forcibly aligned to the exact same electricNetwork.revision
+    setActiveCapytorioPlanet('lava_world');
+    const lava_world = new CapytorioFactoryEngine();
+    lava_world.resetToBlankStarterField();
+    lava_world.surfaceId = 'lava_world';
+    lava_world.electricNetwork.revision = capys_world.electricNetwork.revision;
+    assert.equal(lava_world.electricNetwork.wires.length, 0, 'Fresh Lava World surface must have zero wires');
 
-    wireRenderer.sync(vulcanus, 0.016);
+    wireRenderer.sync(lava_world, 0.016);
     assert.equal(
       wireLines.geometry.drawRange.count,
       0,
-      'Switching to fresh Vulcanus engine must clear Nauvis electrical wires even when revision numbers match'
+      'Switching to fresh Lava World engine must clear Capys World electrical wires even when revision numbers match'
     );
 
-    // 2. SeamlessUniverseSimulator must apply focused Vulcanus map & atmosphere immediately on lazy first zoom-out
+    // 2. SeamlessUniverseSimulator must apply focused Lava World map & atmosphere immediately on lazy first zoom-out
     (globalThis as unknown as { document: unknown }).document = {
       createElement: () => ({
         width: 64,
@@ -1298,14 +1298,14 @@ test('Regression: First landing on Vulcanus clears Nauvis electrical wires & zoo
         dummyVulcanus[i + 2] = 20;
         dummyVulcanus[i + 3] = 255;
       }
-      sim.setCapytorioPlanetSurfaceMap(dummyNauvis, 4, 2, 0x34d399, undefined, 'nauvis');
-      assert.equal(sim.hasCapytorioPlanetSurfaceMap('nauvis'), true);
-      assert.equal(sim.hasCapytorioPlanetSurfaceMap('vulcanus'), false);
+      sim.setCapytorioPlanetSurfaceMap(dummyNauvis, 4, 2, 0x34d399, undefined, 'capys_world');
+      assert.equal(sim.hasCapytorioPlanetSurfaceMap('capys_world'), true);
+      assert.equal(sim.hasCapytorioPlanetSurfaceMap('lava_world'), false);
 
-      sim.setFocusedCapytorioPlanet('vulcanus');
-      assert.equal(sim.getFocusedCapytorioPlanet(), 'vulcanus');
-      sim.setCapytorioPlanetSurfaceMap(dummyVulcanus, 4, 2, 0xf97316, undefined, 'vulcanus');
-      assert.equal(sim.hasCapytorioPlanetSurfaceMap('vulcanus'), true);
+      sim.setFocusedCapytorioPlanet('lava_world');
+      assert.equal(sim.getFocusedCapytorioPlanet(), 'lava_world');
+      sim.setCapytorioPlanetSurfaceMap(dummyVulcanus, 4, 2, 0xf97316, undefined, 'lava_world');
+      assert.equal(sim.hasCapytorioPlanetSurfaceMap('lava_world'), true);
       // Simulate first zoom-out to 6,628 km (log10 = 6.82) which lazily constructs planetGlobeMat & planetRayleighMat
       sim.updateForLogScale(
         6.82,
@@ -1321,10 +1321,10 @@ test('Regression: First landing on Vulcanus clears Nauvis electrical wires & zoo
         'capytorio',
         true
       );
-      const dbg = sim.getNauvisPlanetSurfaceDebugState();
-      assert.equal(dbg.focusedPlanetId, 'vulcanus');
+      const dbg = sim.getCapysWorldPlanetSurfaceDebugState();
+      assert.equal(dbg.focusedPlanetId, 'lava_world');
       assert.equal(dbg.hasMap, true);
-      assert.equal(dbg.globeBlend, 1.0, 'Vulcanus globe must blend to its baked map (1.0), never Earth fallback');
+      assert.equal(dbg.globeBlend, 1.0, 'Lava World globe must blend to its baked map (1.0), never Earth fallback');
       assert.equal(dbg.avgColorHex, 0xf97316);
     } finally {
       sim.dispose();
@@ -1335,23 +1335,23 @@ test('Regression: First landing on Vulcanus clears Nauvis electrical wires & zoo
     } else {
       (globalThis as unknown as { document?: unknown }).document = prevDoc;
     }
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
 // ============================================================================
 // 15. Regression: All 5 planets world-gen tile types, inspection labels & badges
 // ============================================================================
-test('All 5 planets worldgen tiles report authentic Factorio types/badges (Vulcanus Lava, Fulgora Oil Ocean, Gleba Wetlands, Aquilo Ammonia)', async () => {
+test('All 5 planets worldgen tiles report authentic Factorio types/badges (Lava World Lava, Zappy World Oil Ocean, Swamp World Wetlands, Penguin World Ammonia)', async () => {
   const { sampleCapytorioTerrainDetail, describeCapytorioTerrainSample } = await import(
     '../mapgen/CapytorioTerrainGen'
   );
   const { resolvePediaIdFromTileInspection } = await import('../core/CapytorioPedia');
-  const { SPACE_AGE_NOISE_DATA } = await import('../mapgen/factorioMapgen/spaceAgeNoiseData.js');
+  const { SPACE_AGE_NOISE_DATA } = await import('../mapgen/noiseWasm/spaceAgeNoiseData.js');
 
   try {
     const planetChecks: Array<{
-      planet: 'nauvis' | 'vulcanus' | 'fulgora' | 'gleba' | 'aquilo';
+      planet: 'capys_world' | 'lava_world' | 'zappy_world' | 'swamp_world' | 'penguin_world';
       expectedLiquidKind: 'water' | 'lava' | 'heavy_oil' | 'marsh' | 'ammonia';
       expectedBadge: string;
       expectedPediaId: string;
@@ -1359,7 +1359,7 @@ test('All 5 planets worldgen tiles report authentic Factorio types/badges (Vulca
       expectTitleMatch: RegExp;
     }> = [
       {
-        planet: 'vulcanus',
+        planet: 'lava_world',
         expectedLiquidKind: 'lava',
         expectedBadge: 'Lava',
         expectedPediaId: 'lava',
@@ -1367,7 +1367,7 @@ test('All 5 planets worldgen tiles report authentic Factorio types/badges (Vulca
         expectTitleMatch: /^Lava/,
       },
       {
-        planet: 'fulgora',
+        planet: 'zappy_world',
         expectedLiquidKind: 'heavy_oil',
         expectedBadge: 'Oil Ocean',
         expectedPediaId: 'heavy_oil',
@@ -1375,15 +1375,15 @@ test('All 5 planets worldgen tiles report authentic Factorio types/badges (Vulca
         expectTitleMatch: /Oil Ocean/,
       },
       {
-        planet: 'gleba',
+        planet: 'swamp_world',
         expectedLiquidKind: 'marsh',
         expectedBadge: 'Marsh',
         expectedPediaId: 'water',
         forbidTitles: ['Deep Ocean', 'Freshwater Lake'],
-        expectTitleMatch: /Wetland|Gleba Deep Lake/,
+        expectTitleMatch: /Wetland|Swamp World Deep Lake/,
       },
       {
-        planet: 'aquilo',
+        planet: 'penguin_world',
         expectedLiquidKind: 'ammonia',
         expectedBadge: 'Ammonia Ocean',
         expectedPediaId: 'ammoniacal_solution',
@@ -1391,7 +1391,7 @@ test('All 5 planets worldgen tiles report authentic Factorio types/badges (Vulca
         expectTitleMatch: /Ammoniacal Ocean|Brash Ice/,
       },
       {
-        planet: 'nauvis',
+        planet: 'capys_world',
         expectedLiquidKind: 'water',
         expectedBadge: 'Water',
         expectedPediaId: 'water',
@@ -1467,7 +1467,7 @@ test('All 5 planets worldgen tiles report authentic Factorio types/badges (Vulca
       const isOil = tileName === 'oil-ocean-shallow' || tileName === 'oil-ocean-deep';
       const isAmmonia =
         tileName === 'ammoniacal-ocean' || tileName === 'ammoniacal-ocean-2' || tileName === 'brash-ice';
-      const isMarsh = tileName === 'gleba-deep-lake' || tileName.startsWith('wetland-');
+      const isMarsh = tileName === 'swamp-deep-lake' || tileName.startsWith('wetland-');
       const isWaterTile = tileName === 'water' || tileName === 'deepwater';
       const isSpace = tileName === 'empty-space';
       const isLiquid = isLava || isOil || isAmmonia || isMarsh || isWaterTile;
@@ -1514,8 +1514,31 @@ test('All 5 planets worldgen tiles report authentic Factorio types/badges (Vulca
       }
     }
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
+
+test('Penguin World 15: 3D tuxedo Penguin wildlife controller spawns deterministically along ammonia shorelines and animates zero-alloc hops', async () => {
+  const { createPenguinWorldModelRegistry } = await import('./penguin/CapytorioPenguinWorldModels');
+  const registry = createPenguinWorldModelRegistry();
+  assert.equal(typeof registry.createSurfaceWildlifeController, 'function');
+  const ctrl = registry.createSurfaceWildlifeController!()!;
+  assert.ok(ctrl, 'Penguin World model registry must provide a wildlife controller');
+  assert.equal(ctrl.planetId, 'penguin_world');
+
+  // Synthetic shoreline: liquid when gx >= 8, solid snow/ice when gx < 8
+  const isLiquid = (gx: number, _gz: number) => gx >= 8;
+  ctrl.sync(0.5, true, 0, 0, 1200, 0, isLiquid, 1200, 0, 2.5);
+  const countA = ctrl.getVisibleCount();
+  assert.ok(countA > 0, `Expected shoreline Penguin colony to spawn (got ${countA})`);
+
+  // Step idle waddle and Capybara proximity excited hop (near shoreline gx=6 -> worldX=1215)
+  ctrl.sync(1.25, true, 0, 0, 1215, 0, isLiquid, 1200, 0, 2.5);
+  assert.equal(ctrl.getVisibleCount(), countA, 'Penguin count stays stable without rebuild');
+  ctrl.sync(1.5, false, 0, 0, 1215, 0, isLiquid, 1200, 0, 2.5);
+  assert.equal(ctrl.root.visible, false, 'Wildlife hides cleanly when off Penguin World');
+  ctrl.dispose();
+});
+
 
 
