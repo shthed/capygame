@@ -52,9 +52,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.87.3';
+      : '1.87.4';
   } catch {
-    return '1.87.3';
+    return '1.87.4';
   }
 })();
 
@@ -138,6 +138,7 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/capytorio/mapgen/CapytorioTerrainGen') ||
             norm.includes('/src/capygame/capytorio/mapgen/CapytorioMacroTerrainKernel') ||
             norm.includes('/src/capygame/capytorio/mapgen/CapytorioOrbitalLodMath') ||
+            norm.includes('/src/capygame/capytorio/render/CapytorioAdaptiveLod') ||
             norm.includes('/src/capygame/capytorio/core/FactorioMapExchangeCodec')
           ) {
             return 'worker-capytorio-mapgen';
@@ -332,7 +333,8 @@ export default defineConfig(({ command }) => {
               return 'feature-capytorio-dogs';
             }
             if (
-              norm.includes('/src/capygame/capytorio/render/') ||
+              (norm.includes('/src/capygame/capytorio/render/') &&
+                !norm.includes('/src/capygame/capytorio/render/CapytorioAdaptiveLod.ts')) ||
               norm.includes('/src/capygame/capytorio/mapgen/CapytorioPlanetarySurfaceLayer.ts')
             ) {
               return 'feature-capytorio-3d';
@@ -342,6 +344,7 @@ export default defineConfig(({ command }) => {
             }
             if (
               norm.includes('/src/capygame/capytorio/mapgen/') ||
+              norm.includes('/src/capygame/capytorio/render/CapytorioAdaptiveLod.ts') ||
               norm.includes('/src/capygame/capytorio/core/FactorioMapExchangeCodec.ts')
             ) {
               return 'feature-capytorio-mapgen';

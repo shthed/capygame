@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { Worker } from 'node:worker_threads';
 
 const ROOT = process.cwd();
 const errors = [];
@@ -157,6 +159,144 @@ if (fs.existsSync(distIndexPath)) {
         `Feature chunk budget exceeded (>500 KB): dist/assets/${file} is ${(bytes / 1024).toFixed(1)} KB`
       );
     }
+
+    // 7a. Static ES chunk-boundary guard: feature-capytorio-mapgen must remain a pure DAG leaf
+    // (never statically importing 3D render/sim/controller/hud/save chunks, which creates Rollup TDZ cycles).
+    for (const mapgenFile of assetFiles.filter(
+      (f) => f.startsWith('feature-capytorio-mapgen-') && !f.includes('mapgen-data')
+    )) {
+      const head = fs.readFileSync(path.join(distAssetsDir, mapgenFile), 'utf8').slice(0, 4000);
+      const forbiddenMapgenImports = [
+        'feature-capytorio-3d-',
+        'feature-capytorio-sim-',
+        'feature-capytorio-save-',
+        'feature-capytorio-controller-',
+        'feature-capytorio-hud-',
+      ];
+      for (const badPrefix of forbiddenMapgenImports) {
+        assertCond(
+          !head.includes(`./${badPrefix}`),
+          `Circular chunk hazard: dist/assets/${mapgenFile} statically imports ${badPrefix}*`
+        );
+      }
+    }
+
+    // 7b. Isolated V8 ESM evaluation smoke across every critical lazy feature & worker chunk.
+    // Catches Rollup circular-chunk TDZ ReferenceErrors (e.g., "Cannot access 'X' before initialization")
+    // regardless of which entry chunk triggers module-graph evaluation first.
+    const esmSmokePrefixes = [
+      'feature-capytorio-mapgen-',
+      'feature-capytorio-3d-',
+      'feature-capytorio-sim-',
+      'feature-capytorio-save-',
+      'feature-capytorio-controller-',
+      'feature-capytorio-hud-',
+      'feature-capytorio-blueprints-',
+      'feature-capytorio-dogs-',
+      'feature-capytorio-rails-',
+      'feature-capytorio-space-',
+      'feature-capytorio-planet-vulcanus-',
+      'feature-capytorio-planet-fulgora-',
+      'feature-capytorio-planet-gleba-',
+      'feature-capytorio-planet-aquilo-',
+      'feature-capytorio-pedia-',
+      'feature-capytorio-tutorial-core-',
+      'feature-capytorio-tutorial-starter-',
+      'feature-capytorio-tutorial-coal-',
+      'feature-capytorio-tutorial-science-',
+      'CapytorioModuleLoader-',
+      'PlayStyleManager-',
+      'feature-universe-',
+      'worker-capytorio-sim-',
+      'worker-capytorio-save-',
+      'worker-capytorio-mapgen-',
+      'worker-capytorio-blueprints-',
+      'worker-capytorio-dogs-',
+    ];
+    const esmTargets = [];
+    for (const prefix of esmSmokePrefixes) {
+      for (const file of assetFiles) {
+        if (file.startsWith(prefix) && !file.includes('mapgen-data')) {
+          esmTargets.push(file);
+        }
+      }
+    }
+    const esmProbeWorkerCode = `
+      import { parentPort, workerData } from 'node:worker_threads';
+      globalThis.window ??= globalThis;
+      globalThis.self ??= globalThis;
+      globalThis.addEventListener ??= () => {};
+      globalThis.removeEventListener ??= () => {};
+      globalThis.dispatchEvent ??= () => true;
+      globalThis.document ??= {
+        createElement: () => ({ getContext: () => null, style: {}, setAttribute: () => {}, addEventListener: () => {}, width: 0, height: 0 }),
+        createElementNS: () => ({ style: {}, setAttribute: () => {} }),
+        head: { appendChild: () => {} },
+        body: { appendChild: () => {}, classList: { add() {}, remove() {}, toggle() {} } },
+        documentElement: { style: {}, classList: { add() {}, remove() {}, toggle() {} } },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        getElementById: () => null,
+        createTextNode: () => ({}),
+      };
+      globalThis.localStorage ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+      globalThis.sessionStorage ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+      globalThis.location ??= { href: 'https://capyboop.com/', hash: '', pathname: '/', search: '', origin: 'https://capyboop.com' };
+      globalThis.matchMedia ??= () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} });
+      globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
+      globalThis.IntersectionObserver ??= class { observe() {} unobserve() {} disconnect() {} };
+      globalThis.MutationObserver ??= class { observe() {} disconnect() {} takeRecords() { return []; } };
+      globalThis.requestAnimationFrame ??= () => 0;
+      globalThis.cancelAnimationFrame ??= () => {};
+      globalThis.Image ??= class {};
+      globalThis.OffscreenCanvas ??= class { constructor(w, h) { this.width = w; this.height = h; } getContext() { return null; } };
+      globalThis.HTMLCanvasElement ??= class {};
+      globalThis.AudioContext ??= class {};
+      globalThis.Worker ??= class { postMessage() {} terminate() {} addEventListener() {} };
+      try {
+        await import(workerData.url);
+        parentPort.postMessage({ ok: true, file: workerData.file });
+      } catch (err) {
+        parentPort.postMessage({
+          ok: false,
+          file: workerData.file,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    `;
+    let targetIdx = 0;
+    const workerCount = Math.min(4, esmTargets.length);
+    const runProbePool = async () => {
+      while (targetIdx < esmTargets.length) {
+        const file = esmTargets[targetIdx++];
+        const url = pathToFileURL(path.join(distAssetsDir, file)).href;
+        const result = await new Promise((resolve) => {
+          const worker = new Worker(esmProbeWorkerCode, { eval: true, workerData: { url, file } });
+          const timer = setTimeout(() => {
+            worker.terminate().catch(() => {});
+            resolve({ ok: false, file, error: 'Timed out (>15s) evaluating ESM module' });
+          }, 15000);
+          timer.unref?.();
+          worker.once('message', (msg) => {
+            clearTimeout(timer);
+            worker.terminate().catch(() => {});
+            resolve(msg);
+          });
+          worker.once('error', (err) => {
+            clearTimeout(timer);
+            worker.terminate().catch(() => {});
+            resolve({ ok: false, file, error: err instanceof Error ? err.message : String(err) });
+          });
+        });
+        assertCond(
+          result.ok,
+          `Built ESM chunk failed top-level V8 evaluation (TDZ/circular chunk bug): dist/assets/${result.file} -> ${result.error}`
+        );
+      }
+    };
+    await Promise.all(Array.from({ length: workerCount }, () => runProbePool()));
   }
 } else {
   warnings.push('dist/index.html not found yet; run npm run build to validate production bundle output.');
@@ -177,4 +317,4 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log('[PlayStore Preflight] PASSED all Play Store packaging and cold-boot checks.');
+console.log('[PlayStore Preflight] PASSED all Play Store packaging, cold-boot, and ESM chunk TDZ checks.');

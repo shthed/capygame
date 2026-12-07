@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.87.4] - 2026-12-07 ([#120](https://github.com/shthed/capygame/pull/120))
+
+- Fixed a production Rollup circular-chunk TDZ crash (`ReferenceError: Cannot access 'cr' before initialization` in `feature-capytorio-3d`) that prevented Capytorio (`#factory,0,0`) from loading after `v1.87.2` by keeping pure-math `CapytorioAdaptiveLod.ts` inside `feature-capytorio-mapgen` and `worker-capytorio-mapgen` so `feature-capytorio-mapgen` stays a strict DAG leaf with zero static imports from `feature-capytorio-3d`. *(Est. ~2h by hand / ~8m AI)*
+- Added a permanent static `feature-capytorio-mapgen` leaf check plus an isolated V8 ESM evaluation probe across all 29 lazy feature and worker chunk entry points inside `scripts/verify-playstore-readiness.mjs` so every local build and CI run catches Rollup circular-chunk TDZ crashes automatically before deployment. *(Est. ~3h by hand / ~10m AI)*
+
 ## [1.87.3] - 2026-12-07 ([#118](https://github.com/shthed/capygame/pull/118))
 
 - Organized the **Infinite Zoom** (`7` files) and **Forest Mini-Games** (`4` files) subsystems into dedicated sibling folders `src/capygame/universe/` (`SeamlessUniverseSimulator.ts`, `UniverseShaders.ts`, `CosmicUniverseBuilder.ts`, `ForestMicroDioramaBuilder.ts`, `forestMicroSpecimens.ts`, `ui/CapyScaleAtlasAndOptics.tsx`) and `src/capygame/forest/` (`ForestDistrictBuilders.ts`, `ForestPlacementMath.ts`, `ui/CapyForestMenuDrawer.tsx`) via `git mv`, symmetrical with `src/capygame/capytorio/`. *(Est. ~3h by hand / ~8m AI)*
