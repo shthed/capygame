@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.87.3] - 2026-12-07
+## [1.87.3] - 2026-12-07 ([#118](https://github.com/shthed/capygame/pull/118))
 
 - Organized the **Infinite Zoom** (`7` files) and **Forest Mini-Games** (`4` files) subsystems into dedicated sibling folders `src/capygame/universe/` (`SeamlessUniverseSimulator.ts`, `UniverseShaders.ts`, `CosmicUniverseBuilder.ts`, `ForestMicroDioramaBuilder.ts`, `forestMicroSpecimens.ts`, `ui/CapyScaleAtlasAndOptics.tsx`) and `src/capygame/forest/` (`ForestDistrictBuilders.ts`, `ForestPlacementMath.ts`, `ui/CapyForestMenuDrawer.tsx`) via `git mv`, symmetrical with `src/capygame/capytorio/`. *(Est. ~3h by hand / ~8m AI)*
 - Added `@universe/*` and `@forest/*` path aliases (`tsconfig.json`, `vite.config.ts`) and strictly types-only `index.ts` barrels while preserving exact cold-boot `capy-shared-core` and lazy chunk splits, updating `scripts/test-changed.mjs`, `scripts/run-unit-tests.mjs`, and living docs (`GAME.md`, `AGENTS.md`). *(Est. ~2h by hand / ~5m AI)*
