@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.87.1] - 2026-12-07
+## [1.87.1] - 2026-12-07 ([#116](https://github.com/shthed/capygame/pull/116))
 
 - Fixed **Capytorio** off-thread background simulation (`capytorioBackgroundSim.worker.ts`, `CapytorioBackgroundSimBridge.ts`, `CapytorioUniverseManager.ts`) so inactive offloaded planets asynchronously load and step their Nauvis Sausage Dog, Vulcanus/Fulgora/Gleba/Aquilo planet kernel, and Rail/Vehicle extensions through an async FIFO queue, guard recalls with a monotonic `offloadGeneration` token, and dispose the idle worker once the last offloaded surface is extracted. *(Est. ~1.5d by hand / ~18m AI)*
 - Fixed multi-planet shared player state persistence (`CapytorioFactoryEngine.ts`, `CapytorioUniverseManager.ts`) so `heroWeaponLoadout`, `equipmentGrid.shieldHp`, and deeply cloned `blueprintLibrary` sub-arrays (`wires`, `tiles`, `rails`, `schedules`, `parameters`, `bookPath`, and entry configs) survive `switchActiveSurface()` and `serializeUniverse()` without aliasing or child duplication; standardized IndexedDB overflow byte checks on UTF-8 `TextEncoder` (`FactoryIdbConstants.ts`, `FactoryIndexedDbStore.ts`, `factorySave.worker.ts`, `ProgressionService.ts`) with cached `IDBDatabase` handles and `onversionchange` cleanup; and removed legacy `wx >= 500` Earth continental-shelf remnants (`ContiguousWorldTopology.ts`, `scripts/test-capygame.mjs`). *(Est. ~1.5d by hand / ~18m AI)*
