@@ -996,7 +996,9 @@ test('Regression: Remote View pocket preservation on planet switch, Option A1 au
   });
 
   const host = makeHost(universe, nauvis);
-  const controller = new CapytorioPlayController(host);
+  const controller = new CapytorioPlayController(
+    host as unknown as ConstructorParameters<typeof CapytorioPlayController>[0]
+  );
 
   // 1. Open Remote View onto space_platform_1 -> heroCapy hides, Nauvis pocket untouched
   const openRes = controller.openRemoteViewSurface(snapshot.surfaceId);
@@ -1031,7 +1033,9 @@ test('Regression: Remote View pocket preservation on planet switch, Option A1 au
   const sanitized = sanitizeCapytorioState(savedDuringRemote)!;
   h2.universe.hydrateUniverse(sanitized, h2.createSurfaceEngine);
   const host2 = makeHost(h2.universe, h2.universe.getActiveEngine());
-  const ctrl2 = new CapytorioPlayController(host2);
+  const ctrl2 = new CapytorioPlayController(
+    host2 as unknown as ConstructorParameters<typeof CapytorioPlayController>[0]
+  );
   ctrl2.syncAfterUniverseHydrate();
 
   assert.equal(ctrl2.getPhysicalSurfaceId(), 'nauvis');
@@ -1566,7 +1570,9 @@ test('Regression: multi-planet save reload & switch preserves blueprints, equipm
     addCameraTrauma: () => {},
     vfxEngine: null,
   };
-  const controller = new CapytorioPlayController(host);
+  const controller = new CapytorioPlayController(
+    host as unknown as ConstructorParameters<typeof CapytorioPlayController>[0]
+  );
   controller.switchCapytorioPlanetSurface('vulcanus');
 
   const savedOnVulcanus = JSON.parse(JSON.stringify(h2.universe.serializeUniverse()));
@@ -1578,5 +1584,122 @@ test('Regression: multi-planet save reload & switch preserves blueprints, equipm
   assert.equal(savedOnVulcanus.recentTools?.[0], 'fast_transport_belt');
   setActiveCapytorioPlanet('nauvis');
 });
+
+test('Regression (Bug 2): heroWeaponLoadout, equipmentGrid.shieldHp, and deep-cloned blueprintLibrary survive switchActiveSurface() and serializeUniverse()', () => {
+  const { nauvis, universe, createSurfaceEngine } = createSpaceHarness();
+  nauvis.freeBuildMode = true;
+
+  // 1. Configure custom 3-slot hero weapon loadout (active slot 1)
+  nauvis.heroWeaponLoadout.slots[0] = { weaponId: 'submachine_gun', ammoId: 'piercing_rounds_magazine' };
+  nauvis.heroWeaponLoadout.slots[1] = { weaponId: 'rocket_launcher', ammoId: 'rocket' };
+  nauvis.heroWeaponLoadout.slots[2] = { weaponId: 'teslagun', ammoId: 'tesla_ammo' };
+  nauvis.heroWeaponLoadout.activeSlotIndex = 1;
+
+  // 2. Equip armor with Energy Shield MK2 + Battery and set partial shield HP
+  nauvis.equipmentGrid.armorId = 'power_armor_mk2';
+  nauvis.equipmentGrid.modules = [
+    { id: 'energy_shield_mk2_equipment', x: 0, y: 0 },
+    { id: 'battery_mk2_equipment', x: 2, y: 0 },
+  ];
+  nauvis.equipmentGrid.storedEnergyMj = 82.5;
+  nauvis.equipmentGrid.shieldHp = 137.5;
+
+  // 3. Seed a Factorio 2.0/2.1 blueprint with nested mutable arrays & objects
+  nauvis.blueprintLibrary = [
+    {
+      id: 'bp_multi_planet_test',
+      label: 'Rail + Wire + Parameter Blueprint',
+      sourceMode: 'import',
+      createdAt: 1700000000000,
+      width: 6,
+      height: 4,
+      entries: [
+        {
+          dx: 0,
+          dz: 0,
+          toolId: 'fast_inserter',
+          baseType: 'inserter',
+          dir: 1,
+          inserterFilters: ['iron_plate'],
+          modules: ['speed_module'],
+        },
+      ],
+      rails: [{ kind: 'rail', dx: 0, dz: 2, dir16: 4, elevated: false, railKind: 'straight' }],
+      wires: [{ fromIndex: 0, fromConnector: 1, toIndex: 0, toConnector: 3 }],
+      tiles: [{ dx: 0, dz: 0, name: 'refined-concrete' }],
+      schedules: [
+        {
+          locomotiveIndices: [0],
+          schedule: {
+            stops: [{ stationName: 'Iron Drop', waitConditions: [{ type: 'empty_cargo' }] }],
+            interrupts: [],
+          },
+          groupName: 'Iron Express',
+          color: { r: 0.9, g: 0.2, b: 0.1, a: 1 },
+        },
+      ],
+      snapToGrid: { x: 4, y: 4, absolute: true, offsetX: 1, offsetY: 2 },
+      parameters: [{ id: 'parameter-0', name: 'Target Ore', type: 'id', defaultValue: 'iron-ore' }],
+      bookPath: ['Starter Book', 'Rails'],
+    },
+  ];
+
+  // Register Vulcanus and switch active surface directly via UniverseManager.switchActiveSurface()
+  const vulcanus = createSurfaceEngine('vulcanus', universe.getSurfaceProperties('vulcanus'));
+  vulcanus.resetToBlankStarterField();
+  universe.registerSurface('vulcanus', vulcanus, false);
+  assert.equal(universe.switchActiveSurface('vulcanus'), true);
+
+  // Verify heroWeaponLoadout & shieldHp survived surface switch
+  assert.equal(vulcanus.heroWeaponLoadout.activeSlotIndex, 1);
+  assert.equal(vulcanus.heroWeaponLoadout.slots[0].weaponId, 'submachine_gun');
+  assert.equal(vulcanus.heroWeaponLoadout.slots[1].weaponId, 'rocket_launcher');
+  assert.equal(vulcanus.heroWeaponLoadout.slots[1].ammoId, 'rocket');
+  assert.equal(vulcanus.heroWeaponLoadout.slots[2].weaponId, 'teslagun');
+  assert.equal(vulcanus.equipmentGrid.shieldHp, 137.5, 'equipmentGrid.shieldHp must persist across switchActiveSurface()');
+
+  // Verify deep clone isolation on all nested blueprint sub-arrays/objects
+  const vBp = vulcanus.blueprintLibrary[0];
+  const nBp = nauvis.blueprintLibrary[0];
+  assert.ok(vBp && nBp);
+  vBp.entries[0].inserterFilters!.push('copper_plate');
+  vBp.wires!.push({ fromIndex: 0, fromConnector: 2, toIndex: 0, toConnector: 4 });
+  vBp.tiles!.push({ dx: 1, dz: 1, name: 'concrete' });
+  vBp.rails!.push({ kind: 'rail', dx: 2, dz: 2, dir16: 4, elevated: false, railKind: 'straight' });
+  vBp.schedules![0].locomotiveIndices.push(1);
+  vBp.parameters![0].defaultValue = 'copper-ore';
+  vBp.bookPath!.push('Nested');
+
+  assert.deepEqual(nBp.entries[0].inserterFilters, ['iron_plate'], 'Blueprint entry filters must not share references');
+  assert.equal(nBp.wires?.length, 1, 'Blueprint wires must not share references');
+  assert.equal(nBp.tiles?.length, 1, 'Blueprint tiles must not share references');
+  assert.equal(nBp.rails?.length, 1, 'Blueprint rails must not share references');
+  assert.deepEqual(nBp.schedules?.[0].locomotiveIndices, [0], 'Blueprint schedules must not share references');
+  assert.equal(nBp.parameters?.[0].defaultValue, 'iron-ore', 'Blueprint parameters must not share references');
+  assert.deepEqual(nBp.bookPath, ['Starter Book', 'Rails'], 'Blueprint bookPath must not share references');
+
+  // Verify serializeUniverse() preserves heroWeaponLoadout at root and strips it from otherSurfaces children
+  const serialized = universe.serializeUniverse({ physicalSurfaceId: 'nauvis' });
+  assert.equal(serialized.heroWeaponLoadout?.activeSlotIndex, 1);
+  assert.equal(serialized.heroWeaponLoadout?.slots[1]?.weaponId, 'rocket_launcher');
+  assert.equal(serialized.equipmentGrid?.shieldHp, 137.5);
+  assert.equal(
+    serialized.otherSurfaces?.vulcanus?.heroWeaponLoadout,
+    undefined,
+    'Secondary surface payloads must strip duplicated heroWeaponLoadout'
+  );
+
+  // Verify UI snapshot clone preserves rails, wires, tiles, schedules, parameters & bookPath
+  const uiSnap = nauvis.getUiSnapshot();
+  assert.equal(uiSnap.blueprintLibrary[0]?.wires?.length, 1);
+  assert.equal(uiSnap.blueprintLibrary[0]?.tiles?.length, 1);
+  assert.equal(uiSnap.blueprintLibrary[0]?.rails?.length, 1);
+  assert.equal(uiSnap.blueprintLibrary[0]?.schedules?.length, 1);
+  assert.equal(uiSnap.blueprintLibrary[0]?.parameters?.length, 1);
+  assert.deepEqual(uiSnap.blueprintLibrary[0]?.bookPath, ['Starter Book', 'Rails']);
+
+  setActiveCapytorioPlanet('nauvis');
+});
+
 
 

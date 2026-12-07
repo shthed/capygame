@@ -27,6 +27,13 @@ import {
 import { CapytorioSausageDogSystem, kennelCenterTile } from './CapytorioSausageDogSystem';
 import type { CapytorioDogStepContext } from './CapytorioDogContracts';
 import { createCirclePushScratch } from '../SurfaceCollisionMath';
+import {
+  createBackgroundSimWorkerRuntime,
+  type CapytorioBgSimOutboundMessage,
+} from './capytorioBackgroundSim.worker';
+import { CapytorioRailNetwork } from './CapytorioRailNetwork';
+import { CapytorioVehicleSystem } from './CapytorioVehicleSystem';
+import { CapytorioFulgoraKernel } from './planets/fulgora/CapytorioFulgoraKernel';
 
 test('1. CapytorioUpsScheduler runs fixed 60 UPS ticks, clamps stalls, and smoothly lowers UPS under heavy CPU load', () => {
   const sched = new CapytorioUpsScheduler(60);
@@ -625,7 +632,9 @@ test('6. Capytorio interactive simulation pause freezes belts, inserters, produc
     scheduleIdleCapytorioAutosave: () => {},
   };
 
-  const controller = new CapytorioPlayController(mockHost);
+  const controller = new CapytorioPlayController(
+    mockHost as unknown as ConstructorParameters<typeof CapytorioPlayController>[0]
+  );
 
   const beltProgressBefore = belt.beltItems[0]?.progress ?? 0;
   const beltScrollBefore = engine.beltScrollPhase;
@@ -696,4 +705,151 @@ test('6. Capytorio interactive simulation pause freezes belts, inserters, produc
     'PlayStyleManager must expose setCapytorioSimulationPaused and reset UPS scheduler on resume'
   );
 });
+
+test('7. Regression (Bug 1): background sim worker async-injects alien planet kernels & rail/vehicle extensions, preserves FIFO ordering, and disposes idle bridge worker', async () => {
+  const outbound: CapytorioBgSimOutboundMessage[] = [];
+  const runtime = createBackgroundSimWorkerRuntime((msg) => {
+    outbound.push(msg);
+  });
+
+  try {
+    // 1. Seed a Fulgora surface with stormTimeSec = 0
+    const fulgoraEngine = new CapytorioFactoryEngine(undefined, {
+      fulgoraKernel: new CapytorioFulgoraKernel(),
+    });
+    fulgoraEngine.surfaceId = 'fulgora';
+    const initialFulgoraState = fulgoraEngine.serialize();
+    const initialStormTime = initialFulgoraState.planetExtensions?.fulgora?.stormTimeSec ?? 0;
+
+    // 2. Seed a Nauvis surface with a fueled moving locomotive on a straight East rail track
+    const railNet = new CapytorioRailNetwork();
+    const vehicleSys = new CapytorioVehicleSystem();
+    const nauvisRailEngine = new CapytorioFactoryEngine(undefined, {
+      railNetwork: railNet,
+      vehicleSystem: vehicleSys,
+    });
+    nauvisRailEngine.surfaceId = 'nauvis';
+    for (let gx = 0; gx <= 40; gx += 2) {
+      railNet.placeRail(gx, 0, 4, false, 'straight');
+    }
+    const loco = railNet.placeRollingStock('locomotive', 4, 0, false);
+    assert.ok(loco, 'Locomotive must place on straight rail track');
+    if (loco.cars[0].fuelInventory) {
+      loco.cars[0].fuelInventory.coal = 10;
+    } else {
+      loco.cars[0].fuelInventory = { coal: 10 };
+    }
+    railNet.setTrainManualThrottle(loco.id, 1);
+    const initialRailState = nauvisRailEngine.serialize();
+    const initialTrain = initialRailState.rails?.trains?.[0];
+    assert.ok(initialTrain, 'Serialized rail state must include initial train');
+    const initialSegmentId = initialTrain.currentSegmentId;
+    const initialSegmentT = initialTrain.segmentT;
+
+    // 3. Fire register_surface + step_tick + extract_surface WITHOUT awaiting register_surface first
+    //    (proves FIFO async queue holds step_tick & extract_surface until dynamic extension imports complete)
+    void runtime.enqueueMessage({
+      type: 'register_surface',
+      surfaceId: 'fulgora',
+      state: initialFulgoraState,
+      solarOutput01: 0.2,
+      simSec: 0,
+    });
+    void runtime.enqueueMessage({
+      type: 'register_surface',
+      surfaceId: 'nauvis',
+      state: initialRailState,
+      solarOutput01: 1.0,
+      simSec: 0,
+    });
+    for (let i = 1; i <= 4; i++) {
+      void runtime.enqueueMessage({
+        type: 'step_tick',
+        dtSec: 0.5,
+        solarOutput01: 1.0,
+        universeSimSec: i * 0.5,
+      });
+    }
+    const extractFulgoraP = runtime.enqueueMessage({
+      type: 'extract_surface',
+      requestId: 101,
+      surfaceId: 'fulgora',
+    });
+    const extractNauvisP = runtime.enqueueMessage({
+      type: 'extract_surface',
+      requestId: 102,
+      surfaceId: 'nauvis',
+    });
+    await Promise.all([extractFulgoraP, extractNauvisP]);
+
+    const fulgoraExtracted = outbound.find(
+      (m): m is Extract<CapytorioBgSimOutboundMessage, { type: 'surface_extracted' }> =>
+        m.type === 'surface_extracted' && m.requestId === 101
+    );
+    const nauvisExtracted = outbound.find(
+      (m): m is Extract<CapytorioBgSimOutboundMessage, { type: 'surface_extracted' }> =>
+        m.type === 'surface_extracted' && m.requestId === 102
+    );
+
+    assert.ok(fulgoraExtracted?.state, 'Offloaded Fulgora surface must extract cleanly');
+    const steppedStormTime = fulgoraExtracted.state.planetExtensions?.fulgora?.stormTimeSec ?? 0;
+    assert.ok(
+      steppedStormTime > initialStormTime + 1.0,
+      `Fulgora kernel stormTimeSec must actively step in background worker (initial=${initialStormTime}, stepped=${steppedStormTime})`
+    );
+
+    assert.ok(nauvisExtracted?.state, 'Offloaded Nauvis rail surface must extract cleanly');
+    const steppedTrain = nauvisExtracted.state.rails?.trains?.[0];
+    assert.ok(steppedTrain, 'Extracted Nauvis state must preserve train');
+    const trainAdvanced =
+      steppedTrain.currentSegmentId !== initialSegmentId ||
+      Math.abs(steppedTrain.segmentT - initialSegmentT) > 0.05 ||
+      Math.abs(steppedTrain.speedMps) > 0.1;
+    assert.ok(
+      trainAdvanced,
+      `Offloaded train must advance in background worker (seg ${initialSegmentId}->${steppedTrain.currentSegmentId}, t ${initialSegmentT}->${steppedTrain.segmentT}, speedMps=${steppedTrain.speedMps})`
+    );
+
+    // 4. Verify CapytorioBackgroundSimBridge disposes its idle worker after the final surface_extracted
+    let terminatedCount = 0;
+    const bridge = new CapytorioBackgroundSimBridge(() => ({
+      onmessage: null,
+      onerror: null,
+      postMessage(msg: unknown): void {
+        const m = msg as { type?: string; requestId?: number; surfaceId?: string };
+        if (m.type === 'extract_surface' && typeof m.requestId === 'number') {
+          const reqId = m.requestId;
+          const sid = (m.surfaceId ?? 'fulgora') as 'fulgora';
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: {
+                type: 'surface_extracted',
+                requestId: reqId,
+                surfaceId: sid,
+                state: initialFulgoraState,
+                lastSteppedSimSec: 1.0,
+              },
+            } as MessageEvent<CapytorioBgSimOutboundMessage>);
+          });
+        }
+      },
+      terminate(): void {
+        terminatedCount++;
+      },
+    }));
+    assert.equal(bridge.registerBackgroundSurface('fulgora', initialFulgoraState, 0.2, 0), true);
+    assert.equal(terminatedCount, 0);
+    const extracted = await bridge.extractSurfaceAsync('fulgora');
+    assert.ok(extracted);
+    assert.equal(
+      terminatedCount,
+      1,
+      'BackgroundSimBridge must dispose the idle worker once the final offloaded surface is extracted'
+    );
+  } finally {
+    runtime.disposeAll();
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 

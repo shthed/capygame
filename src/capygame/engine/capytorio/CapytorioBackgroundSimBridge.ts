@@ -118,6 +118,13 @@ export class CapytorioBackgroundSimBridge {
             this.pendingExtracts.delete(msg.requestId);
             resolve(msg.state);
           }
+          if (
+            this.offloadedSurfaces.size === 0 &&
+            this.pendingExtracts.size === 0 &&
+            this.pendingSnapshotAlls.size === 0
+          ) {
+            this.dispose();
+          }
           return;
         }
         if (msg.type === 'snapshots_ready') {

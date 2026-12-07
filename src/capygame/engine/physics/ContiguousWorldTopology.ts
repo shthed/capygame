@@ -84,17 +84,6 @@ export function getArchipelagoDistrictFootprints(): DistrictBoundingBox2D[] {
       maxZ: ZONE_LOCATIONS.spore.z + 42.0,
     },
     {
-      mode: 'capytorio',
-      shape: 'circle',
-      cx: ZONE_LOCATIONS.capytorio.x,
-      cz: ZONE_LOCATIONS.capytorio.z,
-      radius: 45.0,
-      minX: ZONE_LOCATIONS.capytorio.x - 45.0,
-      maxX: ZONE_LOCATIONS.capytorio.x + 45.0,
-      minZ: ZONE_LOCATIONS.capytorio.z - 45.0,
-      maxZ: ZONE_LOCATIONS.capytorio.z + 45.0,
-    },
-    {
       mode: 'runner',
       shape: 'box',
       cx: ZONE_LOCATIONS.runner.x,
@@ -183,19 +172,13 @@ export const _walkableClampScratch = {
 
 /**
  * Signed distance (negative = over built landmass, positive = open ocean)
- * across the unified Forest Games island and far-hemisphere Capytorio plain.
+ * across the unified Forest Games island on Earth.
  */
 export function evaluateContiguousWalkableSdf(wx: number, wz: number): number {
-  const dUnifiedIsland =
+  return (
     Math.hypot(wx - FOREST_UNIFIED_ISLAND_CENTER_X, wz - FOREST_UNIFIED_ISLAND_CENTER_Z) -
-    FOREST_UNIFIED_ISLAND_RADIUS;
-  let minSdf = dUnifiedIsland;
-
-  // Far-hemisphere Capytorio continental shelf starts at wx >= 500
-  const dCapytorio = 500.0 - wx;
-  if (dCapytorio < minSdf) minSdf = dCapytorio;
-
-  return minSdf;
+    FOREST_UNIFIED_ISLAND_RADIUS
+  );
 }
 
 /**
@@ -324,18 +307,7 @@ export function sampleContiguousGroundY(
     return OPEN_OCEAN_SEABED_Y * beachT;
   }
 
-  // 5. Legacy unbounded shelf only when called without activeMode (Forest modes keep pure open ocean)
-  if (activeMode === undefined) {
-    if (wx >= 500.0) {
-      return 0.0;
-    }
-    if (wx >= 490.0) {
-      const shoreT = (500.0 - wx) / 10.0;
-      return OPEN_OCEAN_SEABED_Y * shoreT;
-    }
-  }
-
-  // 6. Open Ocean Seabed outside the unified island shoreline
+  // 5. Open Ocean Seabed outside the unified island shoreline
   return OPEN_OCEAN_SEABED_Y;
 }
 
@@ -443,7 +415,8 @@ export class ShallowWaterFluidSolver {
     wy: number,
     wz: number,
     bodyRadius: number,
-    homePool: { x: number; z: number; radius: number; waterY: number } | null
+    homePool: { x: number; z: number; radius: number; waterY: number } | null,
+    activeMode?: PlayStyle
   ): FluidSampleResult {
     _fluidScratch.inFluid = false;
     _fluidScratch.surfaceY = OPEN_OCEAN_SURFACE_Y;
@@ -453,6 +426,10 @@ export class ShallowWaterFluidSolver {
     _fluidScratch.flowVz = 0;
     _fluidScratch.buoyancyAccelY = 0;
     _fluidScratch.dragFactor = 0;
+
+    if (activeMode === 'capytorio') {
+      return _fluidScratch;
+    }
 
     // 1. Sanctuary Home Pool
     if (homePool) {
@@ -504,8 +481,8 @@ export class ShallowWaterFluidSolver {
       return _fluidScratch;
     }
 
-    // 3. Endless Open Ocean surrounding all 5 islands and causeways
-    const groundAtPos = sampleContiguousGroundY(wx, wz, homePool, 0);
+    // 3. Endless Open Ocean surrounding Earth's Forest Games island
+    const groundAtPos = sampleContiguousGroundY(wx, wz, homePool, 0, activeMode);
     if (groundAtPos < OPEN_OCEAN_SURFACE_Y + 0.12) {
       const oceanWave =
         Math.sin(this.simTime * 1.9 + wx * 0.16 + wz * 0.11) * 0.045 +

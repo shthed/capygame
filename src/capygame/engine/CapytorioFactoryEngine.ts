@@ -5495,6 +5495,32 @@ export class CapytorioFactoryEngine {
     }
   }
 
+  private cloneSavedBlueprintDeep(bp: CapytorioSavedBlueprint): CapytorioSavedBlueprint {
+    if (typeof structuredClone === 'function') {
+      try {
+        return structuredClone(bp);
+      } catch {
+        // Fall through to JSON clone fallback
+      }
+    }
+    return JSON.parse(JSON.stringify(bp)) as CapytorioSavedBlueprint;
+  }
+
+  private cloneHeroWeaponLoadout(
+    src: CapytorioHeroWeaponLoadoutState
+  ): CapytorioHeroWeaponLoadoutState {
+    const activeSlotIndex: 0 | 1 | 2 =
+      src.activeSlotIndex === 1 || src.activeSlotIndex === 2 ? src.activeSlotIndex : 0;
+    return {
+      activeSlotIndex,
+      slots: [
+        { weaponId: src.slots[0]?.weaponId ?? null, ammoId: src.slots[0]?.ammoId ?? null },
+        { weaponId: src.slots[1]?.weaponId ?? null, ammoId: src.slots[1]?.ammoId ?? null },
+        { weaponId: src.slots[2]?.weaponId ?? null, ammoId: src.slots[2]?.ammoId ?? null },
+      ],
+    };
+  }
+
   public exportSharedPlayerStateSnapshot(): {
     activeTechId: CapytorioTechId | null;
     techDelivered: Partial<Record<CapytorioItemId, number>>;
@@ -5505,6 +5531,7 @@ export class CapytorioFactoryEngine {
     blueprintLibrary: CapytorioSavedBlueprint[];
     recentTools: string[];
     equipmentGrid: PersonalEquipmentGridState;
+    heroWeaponLoadout: CapytorioHeroWeaponLoadoutState;
   } {
     const techDelivered: Partial<Record<CapytorioItemId, number>> = {};
     for (const [k, v] of Object.entries(this.techDelivered) as Array<[CapytorioItemId, number]>) {
@@ -5519,16 +5546,18 @@ export class CapytorioFactoryEngine {
       repeatableTechLevels: { ...this.repeatableTechLevels },
       researchQueue: [...this.researchQueue],
       completedMilestones: Array.from(this.completedMilestones),
-      blueprintLibrary: this.blueprintLibrary.map((bp) => ({
-        ...bp,
-        entries: bp.entries.map((ent) => ({ ...ent })),
-      })),
+      blueprintLibrary: this.blueprintLibrary.map((bp) => this.cloneSavedBlueprintDeep(bp)),
       recentTools: [...this.recentTools],
       equipmentGrid: {
         armorId: this.equipmentGrid.armorId,
         modules: this.equipmentGrid.modules.map((mod) => ({ ...mod })),
         storedEnergyMj: this.equipmentGrid.storedEnergyMj,
+        ...(typeof this.equipmentGrid.shieldHp === 'number' &&
+        Number.isFinite(this.equipmentGrid.shieldHp)
+          ? { shieldHp: this.equipmentGrid.shieldHp }
+          : {}),
       },
+      heroWeaponLoadout: this.cloneHeroWeaponLoadout(this.heroWeaponLoadout),
     };
   }
 
@@ -5542,6 +5571,7 @@ export class CapytorioFactoryEngine {
     blueprintLibrary: CapytorioSavedBlueprint[];
     recentTools: string[];
     equipmentGrid: PersonalEquipmentGridState;
+    heroWeaponLoadout?: CapytorioHeroWeaponLoadoutState;
   }): void {
     this.addCompletedMilestones(snapshot.completedMilestones);
     if (snapshot.repeatableTechLevels) {
@@ -5599,17 +5629,29 @@ export class CapytorioFactoryEngine {
       }
     }
     this.techDelivered = nextDelivered;
-    this.blueprintLibrary = snapshot.blueprintLibrary.map((bp) => ({
-      ...bp,
-      entries: bp.entries.map((ent) => ({ ...ent })),
-    }));
+    this.blueprintLibrary = snapshot.blueprintLibrary.map((bp) => this.cloneSavedBlueprintDeep(bp));
     if (snapshot.recentTools.length > 0) {
       this.recentTools = [...snapshot.recentTools];
     }
     this.equipmentGrid.armorId = snapshot.equipmentGrid.armorId;
     this.equipmentGrid.modules = snapshot.equipmentGrid.modules.map((mod) => ({ ...mod }));
     this.equipmentGrid.storedEnergyMj = snapshot.equipmentGrid.storedEnergyMj;
+    if (
+      typeof snapshot.equipmentGrid.shieldHp === 'number' &&
+      Number.isFinite(snapshot.equipmentGrid.shieldHp)
+    ) {
+      this.equipmentGrid.shieldHp = Math.max(0, snapshot.equipmentGrid.shieldHp);
+    } else {
+      delete this.equipmentGrid.shieldHp;
+    }
     stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
+    if (snapshot.heroWeaponLoadout) {
+      const cloned = this.cloneHeroWeaponLoadout(snapshot.heroWeaponLoadout);
+      this.heroWeaponLoadout.activeSlotIndex = cloned.activeSlotIndex;
+      this.heroWeaponLoadout.slots[0] = cloned.slots[0];
+      this.heroWeaponLoadout.slots[1] = cloned.slots[1];
+      this.heroWeaponLoadout.slots[2] = cloned.slots[2];
+    }
   }
 
   public copySharedPlayerStateFrom(source: CapytorioFactoryEngine): void {
@@ -5621,7 +5663,7 @@ export class CapytorioFactoryEngine {
     this.sausageDogSystem?.dispose?.();
   }
 
-  private consumePocketItem(id: CapytorioItemId, count: number): boolean {
+  public consumePocketItem(id: CapytorioItemId, count: number): boolean {
     const cur = this.pocketItems[id] ?? 0;
     if (cur < count) return false;
     const next = cur - count;
@@ -19027,18 +19069,7 @@ export class CapytorioFactoryEngine {
   private cloneSavedBlueprintForUi(bp: CapytorioSavedBlueprint): CapytorioSavedBlueprint {
     let c = this.uiBlueprintCloneCache.get(bp);
     if (!c) {
-      c = {
-        id: bp.id,
-        label: bp.label,
-        sourceMode: bp.sourceMode,
-        createdAt: bp.createdAt,
-        width: bp.width,
-        height: bp.height,
-        entries: bp.entries.map((e) => ({
-          ...e,
-          inserterFilters: e.inserterFilters ? [...e.inserterFilters] : undefined,
-        })),
-      };
+      c = this.cloneSavedBlueprintDeep(bp);
       this.uiBlueprintCloneCache.set(bp, c);
     }
     return c;
