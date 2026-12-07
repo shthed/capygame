@@ -66,6 +66,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
   private hydratedRemoteViewActive = false;
   private universeSimSec = 0;
   public spacePlatformEngine: CapytorioSpacePlatformEngineHandle | null = null;
+  private stashedSpacePlatforms: CapytorioSerializedState['spacePlatforms'] | null = null;
   public readonly visitedPlanets = new Set<CapytorioPlanetId>(['nauvis']);
   private workerBgAccumSec = 0;
   private backgroundCheckpointVersion = 0;
@@ -122,6 +123,10 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
     spacePlatformEngine: CapytorioSpacePlatformEngineHandle | null
   ): void {
     this.spacePlatformEngine = spacePlatformEngine;
+    if (spacePlatformEngine && this.stashedSpacePlatforms && this.stashedSpacePlatforms.length > 0) {
+      spacePlatformEngine.hydrate(this.stashedSpacePlatforms);
+      this.stashedSpacePlatforms = null;
+    }
     for (let i = 0; i < this.surfaceList.length; i++) {
       this.surfaceList[i].engine.spacePlatformEngine = spacePlatformEngine;
     }
@@ -797,7 +802,8 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       delete root.otherSurfaces;
     }
 
-    const serializedPlatforms = this.spacePlatformEngine?.serialize();
+    const serializedPlatforms =
+      this.spacePlatformEngine?.serialize() ?? this.stashedSpacePlatforms ?? undefined;
     if (serializedPlatforms && serializedPlatforms.length > 0) {
       root.spacePlatforms = serializedPlatforms;
     } else {
@@ -829,8 +835,15 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       }
     }
 
-    // 2. Hydrate Space Platform metadata & foundation tile decks FIRST
-    this.spacePlatformEngine?.hydrate(raw.spacePlatforms);
+    // 2. Hydrate Space Platform metadata & foundation tile decks FIRST (or stash until lazy space tier attaches)
+    if (this.spacePlatformEngine) {
+      this.spacePlatformEngine.hydrate(raw.spacePlatforms);
+      this.stashedSpacePlatforms = null;
+    } else if (Array.isArray(raw.spacePlatforms) && raw.spacePlatforms.length > 0) {
+      this.stashedSpacePlatforms = raw.spacePlatforms;
+    } else {
+      this.stashedSpacePlatforms = null;
+    }
 
     // 3. Determine root surface ID & hydrate root surface into active/reused engine
     const rootSurfaceId: CapytorioSurfaceId =

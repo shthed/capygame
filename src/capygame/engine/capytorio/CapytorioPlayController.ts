@@ -375,6 +375,15 @@ export class CapytorioPlayController {
     if (!universe || !rt) {
       return { ok: false, reason: 'Capytorio runtime not loaded' };
     }
+    if (surfaceId.startsWith('space_platform') && rt.isSpaceTierLoaded?.() === false) {
+      void this.ensureSpaceTierAttachedAsync();
+    } else if (
+      !surfaceId.startsWith('space_platform') &&
+      surfaceId !== 'nauvis' &&
+      rt.isPlanetTierLoaded?.(surfaceId as CapytorioPlanetId) === false
+    ) {
+      void this.ensurePlanetTierAttachedAsync(surfaceId as CapytorioPlanetId);
+    }
     if (!this.remoteViewActive) {
       this.savedPhysicalHeroX = this.host.heroLocalPos.x;
       this.savedPhysicalHeroZ = this.host.heroLocalPos.z;
@@ -624,8 +633,12 @@ export class CapytorioPlayController {
     const engine = this.host.capytorioEngine;
     const universe = this.host.capytorioUniverse;
     const rt: CapytorioRuntimeBundle | null = this.host.capytorioRuntime ?? null;
-    if (!engine || !engine.orbitalLogistics || !universe || !rt) {
+    if (!engine || !universe || !rt) {
       return { ok: false, reason: 'Orbital logistics not loaded' };
+    }
+    if (!engine.orbitalLogistics || !universe.spacePlatformEngine) {
+      void this.ensureSpaceTierAttachedAsync();
+      return { ok: false, reason: 'Loading orbital logistics… retry in a moment' };
     }
     const m = engine.getMachineAt(gx, gz);
     if (!m || m.variantItemId !== 'rocket_silo') {
@@ -766,9 +779,15 @@ export class CapytorioPlayController {
       if (!rt) return null;
       this.host.capytorioRuntime = rt;
       const renderer = new rt.Capytorio3DRenderer();
-      renderer.attachRailRenderer(rt.createRailRenderer());
+      const railRenderer = rt.createRailRenderer();
+      if (railRenderer) {
+        renderer.attachRailRenderer(railRenderer);
+      }
       renderer.attachSausageDogRenderer(rt.createSausageDogRenderer());
-      renderer.attachSpacePlatformRenderer(rt.createSpacePlatformRenderer());
+      const spaceRenderer = rt.createSpacePlatformRenderer();
+      if (spaceRenderer) {
+        renderer.attachSpacePlatformRenderer(spaceRenderer);
+      }
       if (this.host.settings.capytorioLod) {
         renderer.setLodSettings(this.host.settings.capytorioLod);
       }
@@ -797,11 +816,116 @@ export class CapytorioPlayController {
     return this.host.capytorioRenderer;
   }
 
+  public ensureRailsTierAttachedAsync(): Promise<void> {
+    const rt: CapytorioRuntimeBundle | null = this.host.capytorioRuntime ?? null;
+    if (!rt) return Promise.resolve();
+    return rt.ensureRailsTierLoaded().then((tier) => {
+      if (this.host.disposed) return;
+      const universe = this.host.capytorioUniverse;
+      if (universe) {
+        for (const sid of universe.listSurfaceIds()) {
+          const eng = universe.getSurfaceEngine(sid);
+          if (eng && !eng.railNetwork) {
+            eng.attachRailModules(
+              tier.createRailNetwork(),
+              tier.createRailPlanner(),
+              tier.createVehicleSystem()
+            );
+          }
+        }
+      } else if (this.host.capytorioEngine && !this.host.capytorioEngine.railNetwork) {
+        this.host.capytorioEngine.attachRailModules(
+          tier.createRailNetwork(),
+          tier.createRailPlanner(),
+          tier.createVehicleSystem()
+        );
+      }
+      if (this.host.capytorioRenderer && !this.host.capytorioRenderer.railRenderer) {
+        this.host.capytorioRenderer.attachRailRenderer(tier.createRailRenderer());
+      }
+      this.emitCapytorioSnapshot();
+    });
+  }
+
+  public ensureSpaceTierAttachedAsync(): Promise<void> {
+    const rt: CapytorioRuntimeBundle | null = this.host.capytorioRuntime ?? null;
+    if (!rt) return Promise.resolve();
+    return rt.ensureSpaceTierLoaded().then((tier) => {
+      if (this.host.disposed) return;
+      const universe = this.host.capytorioUniverse;
+      let sharedSpace = universe?.spacePlatformEngine ?? this.host.capytorioEngine?.spacePlatformEngine ?? null;
+      if (!sharedSpace) {
+        sharedSpace = tier.createSpacePlatformEngine();
+      }
+      if (universe && universe.spacePlatformEngine !== sharedSpace) {
+        universe.attachSpacePlatformEngine(sharedSpace);
+      }
+      if (universe) {
+        for (const sid of universe.listSurfaceIds()) {
+          const eng = universe.getSurfaceEngine(sid);
+          if (eng && (!eng.spacePlatformEngine || !eng.orbitalLogistics)) {
+            eng.attachSpaceModules(
+              sharedSpace,
+              eng.orbitalLogistics ?? tier.createOrbitalLogistics(),
+              eng.triggerTechs ?? rt.createTriggerTechs()
+            );
+          }
+        }
+      } else if (this.host.capytorioEngine && !this.host.capytorioEngine.spacePlatformEngine) {
+        this.host.capytorioEngine.attachSpaceModules(
+          sharedSpace,
+          tier.createOrbitalLogistics(),
+          this.host.capytorioEngine.triggerTechs ?? rt.createTriggerTechs()
+        );
+      }
+      if (this.host.capytorioRenderer && !this.host.capytorioRenderer.spacePlatformRenderer) {
+        this.host.capytorioRenderer.attachSpacePlatformRenderer(tier.createSpacePlatformRenderer());
+      }
+      this.emitCapytorioSnapshot();
+    });
+  }
+
+  public ensurePlanetTierAttachedAsync(
+    planetId: 'nauvis' | 'vulcanus' | 'gleba' | 'fulgora' | 'aquilo'
+  ): Promise<void> {
+    const rt: CapytorioRuntimeBundle | null = this.host.capytorioRuntime ?? null;
+    if (!rt || planetId === 'nauvis') return Promise.resolve();
+    return rt.ensurePlanetTierLoaded(planetId).then((tier) => {
+      if (!tier || this.host.disposed) return;
+      const universe = this.host.capytorioUniverse;
+      const engines: CapytorioFactoryEngine[] = [];
+      if (universe) {
+        for (const sid of universe.listSurfaceIds()) {
+          const eng = universe.getSurfaceEngine(sid);
+          if (eng) engines.push(eng);
+        }
+      } else if (this.host.capytorioEngine) {
+        engines.push(this.host.capytorioEngine);
+      }
+      for (let i = 0; i < engines.length; i++) {
+        const eng = engines[i];
+        if (planetId === 'vulcanus' && !eng.vulcanusKernel) {
+          eng.attachVulcanusModule(tier.createKernel() as Parameters<typeof eng.attachVulcanusModule>[0]);
+        } else if (planetId === 'fulgora' && !eng.fulgoraKernel) {
+          eng.attachFulgoraModule(tier.createKernel() as Parameters<typeof eng.attachFulgoraModule>[0]);
+        } else if (planetId === 'gleba' && !eng.glebaKernel) {
+          eng.attachGlebaModule(tier.createKernel() as Parameters<typeof eng.attachGlebaModule>[0]);
+        } else if (planetId === 'aquilo' && !eng.aquiloKernel) {
+          eng.attachAquiloModule(tier.createKernel() as Parameters<typeof eng.attachAquiloModule>[0]);
+        }
+      }
+      this.emitCapytorioSnapshot();
+    });
+  }
+
   public switchCapytorioPlanetSurface(
     planetId: 'nauvis' | 'vulcanus' | 'gleba' | 'fulgora' | 'aquilo'
   ): void {
     const rt: CapytorioRuntimeBundle | null = this.host.capytorioRuntime ?? null;
     if (!rt) return;
+    if (planetId !== 'nauvis' && rt.isPlanetTierLoaded?.(planetId) === false) {
+      void this.ensurePlanetTierAttachedAsync(planetId);
+    }
     const prevPhysicalSurfaceId = this.physicalSurfaceId;
     const prevViewedSurfaceId = this.viewedSurfaceId;
     const wasRemoteViewing = this.remoteViewActive;
@@ -2695,6 +2819,36 @@ export class CapytorioPlayController {
 
   public setCapytorioTool(tool: string, promoteToRecent: boolean = false): void {
     if (!this.host.capytorioEngine) return;
+    if (
+      tool === 'rail' ||
+      tool === 'rail_ramp' ||
+      tool === 'rail_support' ||
+      tool === 'rail_signal' ||
+      tool === 'rail_chain_signal' ||
+      tool === 'train_stop' ||
+      tool === 'locomotive' ||
+      tool === 'cargo_wagon' ||
+      tool === 'fluid_wagon' ||
+      tool === 'artillery_wagon' ||
+      tool === 'car' ||
+      tool === 'tank' ||
+      tool === 'spidertron'
+    ) {
+      if (this.host.capytorioRuntime?.isRailsTierLoaded?.() === false) {
+        void this.ensureRailsTierAttachedAsync();
+      }
+    } else if (
+      tool === 'rocket_silo' ||
+      tool === 'cargo_landing_pad' ||
+      tool === 'space_platform_foundation' ||
+      tool === 'asteroid_collector' ||
+      tool === 'crusher' ||
+      tool === 'thruster'
+    ) {
+      if (this.host.capytorioRuntime?.isSpaceTierLoaded?.() === false) {
+        void this.ensureSpaceTierAttachedAsync();
+      }
+    }
     if (this.isTutorialInteractiveActive() && tool !== 'inspect') {
       this.ensureTutorialInspectToolActive();
       AudioService.playCapytorioUiClick('tool');
@@ -6614,7 +6768,11 @@ export class CapytorioPlayController {
   public embarkVehicle(vehicleId?: number): boolean {
     const engine = this.host.capytorioEngine;
     const vs = engine?.vehicleSystem;
-    if (!engine || !vs) return false;
+    if (!engine) return false;
+    if (!vs) {
+      void this.ensureRailsTierAttachedAsync();
+      return false;
+    }
 
     let targetId = vehicleId;
     if (targetId === undefined) {

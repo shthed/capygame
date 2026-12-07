@@ -682,6 +682,7 @@ export class PlayStyleManager {
   private adaptiveLastStepMs: number = 0;
   private adaptiveRecoveryAccumSec: number = 0;
   private adaptiveLowPerfStreak: number = 0;
+  private lastKnownProgramCount: number = 0;
   private pendingAdaptiveGpuConfig: GpuPipelineConfig | null = null;
   private readonly adaptiveMitigationResult: AdaptiveGpuMitigationResult = {
     level: 0,
@@ -1444,6 +1445,8 @@ export class PlayStyleManager {
   private deferredBootCancel: (() => void) | null = null;
   private forestHydrationCancel: (() => void) | null = null;
   private pendingProceduralConfigSync: boolean = false;
+  private lastEmittedSnakeTelemetry: CapySnakeTelemetry | null = null;
+  private lastEmittedModeTelemetry: LiveModeTelemetry | null = null;
 
   constructor(
     container: HTMLElement,
@@ -2156,9 +2159,6 @@ export class PlayStyleManager {
     if (
       this.archipelagoBaseBuilt &&
       this.sanctuaryBuilt &&
-      this.sporeBuilt &&
-      this.runnerBuilt &&
-      this.fallGuysBuilt &&
       this.physicsInitialized &&
       this.occludersPrewarmed
     ) {
@@ -2193,18 +2193,6 @@ export class PlayStyleManager {
       this.ensureSanctuaryBuilt();
       return true;
     }
-    if (!this.sporeBuilt) {
-      this.ensureSporeBuilt();
-      return true;
-    }
-    if (!this.runnerBuilt) {
-      this.ensureRunnerBuilt();
-      return true;
-    }
-    if (!this.fallGuysBuilt) {
-      this.ensureFallGuysBuilt();
-      return true;
-    }
     if (!this.physicsInitialized) {
       this.ensurePhysicsInitialized();
       return true;
@@ -2212,9 +2200,6 @@ export class PlayStyleManager {
     if (!this.occludersPrewarmed) {
       this.ensureOccludersPrewarmed();
       return true;
-    }
-    if (!this.isSoftwareGl && this.seamlessUniverse) {
-      this.seamlessUniverse.ensureWoodlandGroveBuilt();
     }
     this.checkAndMarkSurfaceWorldsBuilt();
     return false;
@@ -2515,7 +2500,8 @@ export class PlayStyleManager {
     let timerId: number | null = null;
     let idleId: number | null = null;
     let cancelled = false;
-    const stepDelayMs = this.isSoftwareGl ? 120 : 25;
+    // Rate-limit full 27-band idle warmup to 1 shader compile per 120ms idle slice so active frames stay smooth
+    const stepDelayMs = 120;
 
     const win = window as Window & {
       requestIdleCallback?: (
@@ -2545,7 +2531,12 @@ export class PlayStyleManager {
           (deadline) => {
             idleId = null;
             if (cancelled || this.disposed || this.isPausedState) return;
-            if (deadline.timeRemaining() > 4 || deadline.didTimeout) {
+            // Pause background shader compiles while actively cruising across universe scales
+            if (this.seamlessZoomActive && Math.abs(this.cruiseVelocityLogPerSec) > 0.05) {
+              timerId = window.setTimeout(scheduleNext, stepDelayMs);
+              return;
+            }
+            if (deadline.timeRemaining() > 8 || deadline.didTimeout) {
               const target = queue[index++];
               if (target) {
                 void compileTargetAsync(target)
@@ -2561,7 +2552,7 @@ export class PlayStyleManager {
                 return;
               }
             }
-            scheduleNext();
+            timerId = window.setTimeout(scheduleNext, stepDelayMs);
           },
           { timeout: 650 }
         );
@@ -5059,9 +5050,8 @@ export class PlayStyleManager {
     this.fallGuysGroup.visible = showRemoteDistricts;
     this.fallGuysGroup.matrixWorldAutoUpdate = showRemoteDistricts;
     if (this.seamlessUniverse) {
-      const showForestGrove = !isCapytorioTarget;
-      this.seamlessUniverse.forestGroveGroup.visible = showForestGrove;
-      this.seamlessUniverse.forestGroveGroup.matrixWorldAutoUpdate = showForestGrove;
+      this.seamlessUniverse.forestGroveGroup.visible = false;
+      this.seamlessUniverse.forestGroveGroup.matrixWorldAutoUpdate = false;
     }
     if (this.dachshundGroup) {
       this.dachshundGroup.visible = false;
@@ -6001,14 +5991,15 @@ export class PlayStyleManager {
       this.archipelagoStructuresGroup.matrixWorldAutoUpdate = showArchStructures;
 
       if (this.seamlessUniverse) {
+        // forestGroveGroup is the Infinite Zoom woodland transition glade; during ground Forest
+        // gameplay Sanctuary already renders its own trees/capys, so keep forestGroveGroup culled.
         const showForestGrove =
           isSurfaceVisible &&
           !suppressArchipelagoForCapytorio &&
           (this.currentMode !== 'capytorio' || this.zoneTransition.active) &&
-          ((this.seamlessZoomActive &&
-            this.currentLogScaleMeters >= -0.85 &&
-            this.currentLogScaleMeters <= 3.1) ||
-            (!this.seamlessZoomActive && this.cosmicStage === 'playing'));
+          this.seamlessZoomActive &&
+          this.currentLogScaleMeters >= -0.85 &&
+          this.currentLogScaleMeters <= 3.1;
         this.seamlessUniverse.forestGroveGroup.visible = showForestGrove;
         this.seamlessUniverse.forestGroveGroup.matrixWorldAutoUpdate = showForestGrove;
       }
@@ -6018,6 +6009,7 @@ export class PlayStyleManager {
       if (!this.zoneTransition.active) {
         const camX = this.camera.position.x;
         const camZ = this.camera.position.z;
+        const districtDrawDist = Math.min(drawDist, 66);
 
         const visSanctuary =
           !suppressArchipelagoForCapytorio &&
@@ -6027,7 +6019,7 @@ export class PlayStyleManager {
             40,
             camX,
             camZ,
-            drawDist,
+            districtDrawDist,
             this.currentMode === 'sanctuary'
           );
         const visSpore =
@@ -6038,7 +6030,7 @@ export class PlayStyleManager {
             44,
             camX,
             camZ,
-            drawDist,
+            districtDrawDist,
             this.currentMode === 'spore'
           );
         const visCapytorio = this.currentMode === 'capytorio';
@@ -6050,7 +6042,7 @@ export class PlayStyleManager {
             64,
             camX,
             camZ,
-            drawDist,
+            districtDrawDist,
             this.currentMode === 'runner'
           );
         const visFallGuys =
@@ -6061,20 +6053,44 @@ export class PlayStyleManager {
             48,
             camX,
             camZ,
-            drawDist,
+            districtDrawDist,
             this.currentMode === 'fallguys'
           );
 
-        this.sanctuaryGroup.visible = visSanctuary;
-        this.sanctuaryGroup.matrixWorldAutoUpdate = visSanctuary;
-        this.sporeGroup.visible = visSpore;
-        this.sporeGroup.matrixWorldAutoUpdate = visSpore;
+        // Proximity-triggered lazy district hydration when walking toward neighboring districts
+        if (this.forestBuildersMod) {
+          let hydratedNeighbor = false;
+          if (visSanctuary && !this.sanctuaryBuilt) {
+            this.ensureSanctuaryBuilt();
+            hydratedNeighbor = true;
+          }
+          if (visSpore && !this.sporeBuilt) {
+            this.ensureSporeBuilt();
+            hydratedNeighbor = true;
+          }
+          if (visRunner && !this.runnerBuilt) {
+            this.ensureRunnerBuilt();
+            hydratedNeighbor = true;
+          }
+          if (visFallGuys && !this.fallGuysBuilt) {
+            this.ensureFallGuysBuilt();
+            hydratedNeighbor = true;
+          }
+          if (hydratedNeighbor && this.physicsInitialized) {
+            this.syncWorldPhysicsColliders();
+          }
+        }
+
+        this.sanctuaryGroup.visible = visSanctuary && this.sanctuaryBuilt;
+        this.sanctuaryGroup.matrixWorldAutoUpdate = this.sanctuaryGroup.visible;
+        this.sporeGroup.visible = visSpore && this.sporeBuilt;
+        this.sporeGroup.matrixWorldAutoUpdate = this.sporeGroup.visible;
         this.capytorioGroup.visible = visCapytorio;
         this.capytorioGroup.matrixWorldAutoUpdate = visCapytorio;
-        this.runnerGroup.visible = visRunner;
-        this.runnerGroup.matrixWorldAutoUpdate = visRunner;
-        this.fallGuysGroup.visible = visFallGuys;
-        this.fallGuysGroup.matrixWorldAutoUpdate = visFallGuys;
+        this.runnerGroup.visible = visRunner && this.runnerBuilt;
+        this.runnerGroup.matrixWorldAutoUpdate = this.runnerGroup.visible;
+        this.fallGuysGroup.visible = visFallGuys && this.fallGuysBuilt;
+        this.fallGuysGroup.matrixWorldAutoUpdate = this.fallGuysGroup.visible;
       } else if (suppressArchipelagoForCapytorio) {
         this.sanctuaryGroup.visible = false;
         this.sanctuaryGroup.matrixWorldAutoUpdate = false;
@@ -6094,6 +6110,8 @@ export class PlayStyleManager {
 
   public switchMode(mode: PlayStyle, instant: boolean = false) {
     if (this.disposed) return;
+    this.performanceLog.notifyTransitionWarmup(8);
+    this.adaptiveLowPerfStreak = 0;
     if (mode === 'capytorio') {
       this.forestHydrationCancel?.();
       this.forestHydrationCancel = null;
@@ -6142,19 +6160,19 @@ export class PlayStyleManager {
       );
       this.worldEnv.mountainMesh.visible = showForestIsland && switchFarInfo.showMountains;
     }
-    this.sanctuaryGroup.visible = showForestIsland;
-    this.sanctuaryGroup.matrixWorldAutoUpdate = showForestIsland;
-    this.sporeGroup.visible = showForestIsland;
-    this.sporeGroup.matrixWorldAutoUpdate = showForestIsland;
+    this.sanctuaryGroup.visible = showForestIsland && mode === 'sanctuary' && this.sanctuaryBuilt;
+    this.sanctuaryGroup.matrixWorldAutoUpdate = this.sanctuaryGroup.visible;
+    this.sporeGroup.visible = showForestIsland && mode === 'spore' && this.sporeBuilt;
+    this.sporeGroup.matrixWorldAutoUpdate = this.sporeGroup.visible;
     this.capytorioGroup.visible = !showForestIsland;
     this.capytorioGroup.matrixWorldAutoUpdate = !showForestIsland;
-    this.runnerGroup.visible = showForestIsland;
-    this.runnerGroup.matrixWorldAutoUpdate = showForestIsland;
-    this.fallGuysGroup.visible = showForestIsland;
-    this.fallGuysGroup.matrixWorldAutoUpdate = showForestIsland;
+    this.runnerGroup.visible = showForestIsland && mode === 'runner' && this.runnerBuilt;
+    this.runnerGroup.matrixWorldAutoUpdate = this.runnerGroup.visible;
+    this.fallGuysGroup.visible = showForestIsland && mode === 'fallguys' && this.fallGuysBuilt;
+    this.fallGuysGroup.matrixWorldAutoUpdate = this.fallGuysGroup.visible;
     if (this.seamlessUniverse) {
-      this.seamlessUniverse.forestGroveGroup.visible = showForestIsland;
-      this.seamlessUniverse.forestGroveGroup.matrixWorldAutoUpdate = showForestIsland;
+      this.seamlessUniverse.forestGroveGroup.visible = false;
+      this.seamlessUniverse.forestGroveGroup.matrixWorldAutoUpdate = false;
     }
 
     this.heroVelocity.set(0, 0, 0);
@@ -6677,9 +6695,8 @@ export class PlayStyleManager {
     }
     if (this.seamlessUniverse) {
       this.seamlessUniverse.hide();
-      const showForestGrove = stage === 'playing' && this.currentMode !== 'capytorio';
-      this.seamlessUniverse.forestGroveGroup.visible = showForestGrove;
-      this.seamlessUniverse.forestGroveGroup.matrixWorldAutoUpdate = showForestGrove;
+      this.seamlessUniverse.forestGroveGroup.visible = false;
+      this.seamlessUniverse.forestGroveGroup.matrixWorldAutoUpdate = false;
     }
     const legacyCosmic = stage !== 'playing' && stage !== 'capy_selection';
     if (legacyCosmic && !this.cosmicBuilder) {
@@ -8421,25 +8438,98 @@ export class PlayStyleManager {
     if (!this.capytorioLoadPromise) {
       const latestStats = ProgressionService.loadStats();
       this.stats = latestStats;
+      const hydrateRequiredTiers = async (
+        runtime: CapytorioRuntimeBundle,
+        saved: PlayerStats['capytorioFactory'] | null | undefined,
+        pendingPlanet: CapytorioPlanetId | null
+      ) => {
+        const tierLoads: Promise<unknown>[] = [];
+        const surfaceStates: Array<NonNullable<PlayerStats['capytorioFactory']>> = [];
+        if (saved) {
+          surfaceStates.push(saved);
+          if (saved.otherSurfaces) {
+            for (const sub of Object.values(saved.otherSurfaces)) {
+              if (sub) surfaceStates.push(sub as NonNullable<PlayerStats['capytorioFactory']>);
+            }
+          }
+        }
+        const needsRails = surfaceStates.some((s) => {
+          const r = s.rails;
+          const v = s.vehicles;
+          return Boolean(
+            (r &&
+              ((r.segments?.length ?? 0) > 0 ||
+                (r.ramps?.length ?? 0) > 0 ||
+                (r.supports?.length ?? 0) > 0 ||
+                (r.trains?.length ?? 0) > 0 ||
+                (r.trainStops?.length ?? 0) > 0 ||
+                (r.signals?.length ?? 0) > 0 ||
+                (r.ghostRails?.length ?? 0) > 0)) ||
+              (v && (v.vehicles?.length ?? 0) > 0)
+          );
+        });
+        const needsSpace = Boolean(
+          (saved?.spacePlatforms?.length ?? 0) > 0 ||
+            saved?.activeSurfaceId?.startsWith('space_platform') ||
+            saved?.viewedSurfaceId?.startsWith('space_platform') ||
+            (saved?.otherSurfaces &&
+              Object.keys(saved.otherSurfaces).some((k) => k.startsWith('space_platform'))) ||
+            surfaceStates.some((s) =>
+              s.machines?.some((m) => m.variantItemId === 'rocket_silo')
+            )
+        );
+        const alienPlanets = new Set<CapytorioPlanetId>();
+        const maybeAddPlanet = (id?: string | null) => {
+          if (id === 'vulcanus' || id === 'fulgora' || id === 'gleba' || id === 'aquilo') {
+            alienPlanets.add(id);
+          }
+        };
+        maybeAddPlanet(pendingPlanet);
+        maybeAddPlanet(saved?.activeSurfaceId);
+        maybeAddPlanet(saved?.physicalSurfaceId);
+        maybeAddPlanet(saved?.viewedSurfaceId);
+        if (saved?.otherSurfaces) {
+          for (const sid of Object.keys(saved.otherSurfaces)) maybeAddPlanet(sid);
+        }
+        for (const s of surfaceStates) {
+          if (s.planetExtensions) {
+            if (s.planetExtensions.vulcanus) alienPlanets.add('vulcanus');
+            if (s.planetExtensions.fulgora) alienPlanets.add('fulgora');
+            if (s.planetExtensions.gleba) alienPlanets.add('gleba');
+            if (s.planetExtensions.aquilo) alienPlanets.add('aquilo');
+          }
+        }
+        if (needsRails) tierLoads.push(runtime.ensureRailsTierLoaded());
+        if (needsSpace) tierLoads.push(runtime.ensureSpaceTierLoaded());
+        for (const pid of alienPlanets) {
+          tierLoads.push(runtime.ensurePlanetTierLoaded(pid));
+        }
+        if (tierLoads.length > 0) {
+          await Promise.all(tierLoads);
+        }
+      };
+
       this.capytorioLoadPromise = Promise.all([
         loadCapytorioRuntime(),
         ProgressionService.hydrateOverflowFactoryAsync(latestStats),
       ])
-        .then(([runtime, hydratedOverflow]) => {
+        .then(async ([runtime, hydratedOverflow]) => {
           if (this.disposed) return null;
           this.capytorioRuntime = runtime;
+          const initialFactory =
+            hydratedOverflow?.capytorioFactory ??
+            latestStats.capytorioFactory ??
+            this.stats.capytorioFactory ??
+            null;
+          await hydrateRequiredTiers(runtime, initialFactory, this.pendingCapytorioPlanetSurface);
+          if (this.disposed) return null;
           if (!this.capytorioController) {
             this.capytorioController = new runtime.CapytorioPlayController(this);
             this.capytorioController.wireM2StepCallbacks(this.capytorioStepCallbacks);
           }
           if (!this.capytorioEngine) {
-            const initialFactory =
-              hydratedOverflow?.capytorioFactory ??
-              latestStats.capytorioFactory ??
-              this.stats.capytorioFactory ??
-              null;
             const sharedSpaceEngine = runtime.createSpacePlatformEngine();
-            if (initialFactory?.spacePlatforms) {
+            if (sharedSpaceEngine && initialFactory?.spacePlatforms) {
               sharedSpaceEngine.hydrate(initialFactory.spacePlatforms);
             }
             this.capytorioEngine = new runtime.CapytorioFactoryEngine(
@@ -8524,6 +8614,8 @@ export class PlayStyleManager {
           }
           this.emitCapytorioSnapshot();
           this.emitTelemetry();
+          this.performanceLog.notifyTransitionWarmup(8);
+          this.adaptiveLowPerfStreak = 0;
           return this.capytorioEngine;
         })
         .catch((err) => {
@@ -8585,6 +8677,56 @@ export class PlayStyleManager {
         });
         this.capytorioEngine = this.capytorioUniverse.getActiveEngine();
         this.capytorioController?.syncAfterUniverseHydrate();
+        // Ensure any lazy tiers required by imported/restored saves attach cleanly
+        const allSavedSurfaces = [saved, ...Object.values(saved.otherSurfaces ?? {})];
+        const hasRailsOrVehicles = allSavedSurfaces.some((s) => {
+          const r = s?.rails;
+          const v = s?.vehicles;
+          return Boolean(
+            (r &&
+              ((r.segments?.length ?? 0) > 0 ||
+                (r.ramps?.length ?? 0) > 0 ||
+                (r.supports?.length ?? 0) > 0 ||
+                (r.trains?.length ?? 0) > 0 ||
+                (r.trainStops?.length ?? 0) > 0 ||
+                (r.signals?.length ?? 0) > 0 ||
+                (r.ghostRails?.length ?? 0) > 0)) ||
+              (v && (v.vehicles?.length ?? 0) > 0)
+          );
+        });
+        if (hasRailsOrVehicles && rt.isRailsTierLoaded?.() === false) {
+          void this.capytorioController?.ensureRailsTierAttachedAsync();
+        }
+        const hasSpace =
+          (saved.spacePlatforms?.length ?? 0) > 0 ||
+          Boolean(saved.activeSurfaceId?.startsWith('space_platform')) ||
+          Boolean(saved.viewedSurfaceId?.startsWith('space_platform')) ||
+          Object.keys(saved.otherSurfaces ?? {}).some((k) => k.startsWith('space_platform')) ||
+          allSavedSurfaces.some((s) => s?.machines?.some((m) => m.variantItemId === 'rocket_silo'));
+        if (hasSpace && rt.isSpaceTierLoaded?.() === false) {
+          void this.capytorioController?.ensureSpaceTierAttachedAsync();
+        }
+        const alienIds = new Set<'vulcanus' | 'fulgora' | 'gleba' | 'aquilo'>();
+        const maybeQueuePlanet = (sid?: string | null) => {
+          if (sid === 'vulcanus' || sid === 'fulgora' || sid === 'gleba' || sid === 'aquilo') {
+            alienIds.add(sid);
+          }
+        };
+        maybeQueuePlanet(saved.activeSurfaceId);
+        maybeQueuePlanet(saved.physicalSurfaceId);
+        maybeQueuePlanet(saved.viewedSurfaceId);
+        for (const sid of Object.keys(saved.otherSurfaces ?? {})) maybeQueuePlanet(sid);
+        for (const s of allSavedSurfaces) {
+          if (s?.planetExtensions?.vulcanus) alienIds.add('vulcanus');
+          if (s?.planetExtensions?.fulgora) alienIds.add('fulgora');
+          if (s?.planetExtensions?.gleba) alienIds.add('gleba');
+          if (s?.planetExtensions?.aquilo) alienIds.add('aquilo');
+        }
+        for (const pid of alienIds) {
+          if (rt.isPlanetTierLoaded?.(pid) === false) {
+            void this.capytorioController?.ensurePlanetTierAttachedAsync(pid);
+          }
+        }
       } else {
         this.capytorioEngine?.hydrate(saved);
       }
@@ -12031,6 +12173,16 @@ export class PlayStyleManager {
     } else {
       this.performanceLog.setSimulationUpsTelemetry(false, 60, 60, 60, 0, false, 0, 0, 0);
     }
+    const currentProgramCount = this.renderer.info.programs?.length ?? 0;
+    const compiledNewShadersThisFrame = currentProgramCount > this.lastKnownProgramCount;
+    if (compiledNewShadersThisFrame) {
+      this.lastKnownProgramCount = currentProgramCount;
+      // One-time WebGL2 shader compilation is not a steady-state GPU fill-rate bottleneck;
+      // prevent governor escalation from flipping shadowQuality/castShadow mid-transition and
+      // triggering a cascading secondary shader recompile storm.
+      this.performanceLog.notifyTransitionWarmup(4);
+      this.adaptiveLowPerfStreak = 0;
+    }
     this.pendingAlertWorkMs = workMs;
     this.pendingAlertStageStr = stageStr;
     const res = this.performanceLog.recordFrame(
@@ -12043,7 +12195,7 @@ export class PlayStyleManager {
       this.boundBuildAlertDiagnostics
     );
 
-    if (this.settings.lock60FpsGovernor !== false) {
+    if (this.settings.lock60FpsGovernor !== false && !compiledNewShadersThisFrame) {
       // GPU feature tiers (SSAO/Bloom/Scale/Shadows/AA) only help when the GPU is the bottleneck.
       const profilerOn = this.profiler.isEnabled();
       const gpuTimerMs =
@@ -12491,10 +12643,103 @@ export class PlayStyleManager {
     }
   }
 
+  private static isSnakeTelemetryEqual(a: CapySnakeTelemetry | null, b: CapySnakeTelemetry): boolean {
+    if (!a) return false;
+    if (
+      a.bodySegments !== b.bodySegments ||
+      a.bestSegments !== b.bestSegments ||
+      a.lengthMeters !== b.lengthMeters ||
+      a.orangesCollected !== b.orangesCollected ||
+      a.fruitsCarried !== b.fruitsCarried ||
+      a.mouthMaxRadiusCm !== b.mouthMaxRadiusCm ||
+      a.groundRollingFruits !== b.groundRollingFruits ||
+      a.pondFruits !== b.pondFruits ||
+      a.pondOverflowing !== b.pondOverflowing ||
+      a.pondMessPercent !== b.pondMessPercent ||
+      a.groundedFeet !== b.groundedFeet ||
+      a.totalFeet !== b.totalFeet ||
+      a.isWalkingBackward !== b.isWalkingBackward ||
+      a.isStuckNoFooting !== b.isStuckNoFooting ||
+      a.occludedObjectsFaded !== b.occludedObjectsFaded ||
+      a.headOrangeName !== b.headOrangeName ||
+      a.headOrangeCss !== b.headOrangeCss ||
+      a.headOrangeHex !== b.headOrangeHex ||
+      a.timeOfDayHours !== b.timeOfDayHours ||
+      a.dayPhaseLabel !== b.dayPhaseLabel ||
+      a.weather !== b.weather ||
+      a.weatherLabel !== b.weatherLabel ||
+      a.fps !== b.fps ||
+      a.lodTier !== b.lodTier ||
+      a.lodLabel !== b.lodLabel ||
+      a.trianglesPerCapy !== b.trianglesPerCapy ||
+      a.autoLodEnabled !== b.autoLodEnabled
+    ) {
+      return false;
+    }
+    const al = a.capytorioLod;
+    const bl = b.capytorioLod;
+    if (al === bl) return true;
+    if (!al || !bl) return false;
+    return (
+      al.smoothedFps === bl.smoothedFps &&
+      al.effectiveTargetFps === bl.effectiveTargetFps &&
+      al.detectedRefreshHz === bl.detectedRefreshHz &&
+      al.qualityTier === bl.qualityTier &&
+      al.tierLabel === bl.tierLabel &&
+      al.viewDistanceScale === bl.viewDistanceScale &&
+      al.dynamicFpsScaling === bl.dynamicFpsScaling
+    );
+  }
+
+  private static isModeTelemetryEqual(a: LiveModeTelemetry | null, b: LiveModeTelemetry): boolean {
+    if (!a) return false;
+    if (
+      a.mode !== b.mode ||
+      a.primaryLabel !== b.primaryLabel ||
+      a.primaryValue !== b.primaryValue ||
+      a.secondaryLabel !== b.secondaryLabel ||
+      a.secondaryValue !== b.secondaryValue ||
+      a.zoneCoordsLabel !== b.zoneCoordsLabel ||
+      a.dashCooldownFrac !== b.dashCooldownFrac ||
+      a.canDive !== b.canDive ||
+      a.ufoFlightPhase !== b.ufoFlightPhase ||
+      a.nearParkedUfo !== b.nearParkedUfo ||
+      a.ufoCanLandHere !== b.ufoCanLandHere ||
+      a.ufoCanEnterOrbit !== b.ufoCanEnterOrbit ||
+      a.ufoFlyingHome !== b.ufoFlyingHome ||
+      a.ufoAltitudeMeters !== b.ufoAltitudeMeters ||
+      a.viewAltitudeMeters !== b.viewAltitudeMeters ||
+      a.anatomyLayerLabel !== b.anatomyLayerLabel ||
+      a.anatomyHeartBpm !== b.anatomyHeartBpm ||
+      a.pawMaxTempC !== b.pawMaxTempC ||
+      a.anatomyExplorerActive !== b.anatomyExplorerActive ||
+      a.anatomySelectedSubsystem !== b.anatomySelectedSubsystem
+    ) {
+      return false;
+    }
+    const ac = a.arcadeCombo;
+    const bc = b.arcadeCombo;
+    if (ac === bc) return true;
+    if (!ac || !bc) return false;
+    return (
+      ac.active === bc.active &&
+      ac.count === bc.count &&
+      ac.multiplier === bc.multiplier &&
+      ac.timeRemainingSec === bc.timeRemainingSec &&
+      ac.maxWindowSec === bc.maxWindowSec &&
+      ac.feverActive === bc.feverActive &&
+      ac.lastActionLabel === bc.lastActionLabel
+    );
+  }
+
   private emitTelemetry() {
     const zone = ZONE_LOCATIONS[this.currentMode];
     const coords = `(${zone.x}, ${zone.z})`;
-    this.callbacks.onSnakeTelemetryUpdate?.(this.getCapySnakeTelemetry());
+    const snake = this.getCapySnakeTelemetry();
+    if (!PlayStyleManager.isSnakeTelemetryEqual(this.lastEmittedSnakeTelemetry, snake)) {
+      this.lastEmittedSnakeTelemetry = snake;
+      this.callbacks.onSnakeTelemetryUpdate?.(snake);
+    }
 
     this.comboTelemetryScratch.active = this.comboState.active;
     this.comboTelemetryScratch.count = this.comboState.count;
@@ -12542,9 +12787,9 @@ export class PlayStyleManager {
         ? Math.round(this.heroSkeletalState.events.maxPawTempC)
         : undefined;
 
+    let nextLive: LiveModeTelemetry | null = null;
     if (this.currentMode === 'sanctuary') {
-      const snake = this.getCapySnakeTelemetry();
-      this.callbacks.onTelemetryUpdate({
+      nextLive = {
         mode: 'sanctuary',
         primaryLabel: 'Dachshund Body',
         primaryValue: `${snake.lengthMeters}m (${snake.bodySegments})`,
@@ -12564,9 +12809,9 @@ export class PlayStyleManager {
         anatomyHeartBpm,
         anatomyExplorerActive,
         anatomySelectedSubsystem,
-      });
+      };
     } else if (this.currentMode === 'spore') {
-      this.callbacks.onTelemetryUpdate({
+      nextLive = {
         mode: 'spore',
         primaryLabel: 'Spore Mass',
         primaryValue: `${Math.round(this.sporeMass)} kg`,
@@ -12586,10 +12831,10 @@ export class PlayStyleManager {
         anatomyHeartBpm,
         anatomyExplorerActive,
         anatomySelectedSubsystem,
-      });
+      };
     } else if (this.currentMode === 'capytorio') {
       const snap = this.capytorioEngine?.getUiSnapshot();
-      this.callbacks.onTelemetryUpdate({
+      nextLive = {
         mode: 'capytorio',
         primaryLabel: 'Items Produced',
         primaryValue: snap ? `${snap.totalProduced} (${snap.machineCount}m)` : 'Loading…',
@@ -12613,9 +12858,9 @@ export class PlayStyleManager {
         pawMaxTempC,
         anatomyExplorerActive,
         anatomySelectedSubsystem,
-      });
+      };
     } else if (this.currentMode === 'runner') {
-      this.callbacks.onTelemetryUpdate({
+      nextLive = {
         mode: 'runner',
         primaryLabel: 'Capy Herd',
         primaryValue: `${this.runnerCapyCount} Capys`,
@@ -12635,7 +12880,7 @@ export class PlayStyleManager {
         anatomyHeartBpm,
         anatomyExplorerActive,
         anatomySelectedSubsystem,
-      });
+      };
     } else if (this.currentMode === 'fallguys') {
       const pbLabel = this.yuzuBestGhostRun
         ? ` · PB ${(this.yuzuBestGhostRun.durationMs / 1000).toFixed(2)}s`
@@ -12643,7 +12888,7 @@ export class PlayStyleManager {
       const runLabel = this.yuzuGhostRunActive
         ? `R${this.fallGuysRound} · ${this.yuzuGhostRunElapsedSec.toFixed(1)}s${pbLabel}`
         : `Round ${this.fallGuysRound}${pbLabel}`;
-      this.callbacks.onTelemetryUpdate({
+      nextLive = {
         mode: 'fallguys',
         primaryLabel: 'Crowns Won',
         primaryValue: this.fallGuysCrowns,
@@ -12663,7 +12908,11 @@ export class PlayStyleManager {
         anatomyHeartBpm,
         anatomyExplorerActive,
         anatomySelectedSubsystem,
-      });
+      };
+    }
+    if (nextLive && !PlayStyleManager.isModeTelemetryEqual(this.lastEmittedModeTelemetry, nextLive)) {
+      this.lastEmittedModeTelemetry = nextLive;
+      this.callbacks.onTelemetryUpdate(nextLive);
     }
   }
 
@@ -16245,8 +16494,8 @@ export class PlayStyleManager {
     }
     this.sanctuaryGroup.visible = showForestLandingSurface;
     this.sanctuaryGroup.matrixWorldAutoUpdate = showForestLandingSurface;
-    this.seamlessUniverse.forestGroveGroup.visible = showForestLandingSurface;
-    this.seamlessUniverse.forestGroveGroup.matrixWorldAutoUpdate = showForestLandingSurface;
+    this.seamlessUniverse.forestGroveGroup.visible = false;
+    this.seamlessUniverse.forestGroveGroup.matrixWorldAutoUpdate = false;
     this.sporeGroup.visible = showForestLandingSurface;
     this.sporeGroup.matrixWorldAutoUpdate = showForestLandingSurface;
     this.runnerGroup.visible = showForestLandingSurface;

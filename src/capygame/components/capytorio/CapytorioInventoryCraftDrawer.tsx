@@ -825,6 +825,11 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                       setCraftGroup(tab.id);
                       if (tab.id !== 'lua') {
                         setLastInteractedPane('craft');
+                      } else {
+                        // Lazily fetch full raw .lua sources when opening the Mod .lua tab after JSON manifest boot
+                        void reloadCapytorioLuaFromServer(false).then((info) => {
+                          setLuaCatalogInfo(info);
+                        });
                       }
                     }}
                     className={`px-2 py-1 rounded-[2px] text-[10px] font-semibold cursor-pointer ${

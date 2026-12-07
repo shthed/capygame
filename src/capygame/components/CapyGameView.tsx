@@ -493,6 +493,8 @@ export const CapyGameView: React.FC = () => {
   const [isInfographicExpanded, setIsInfographicExpanded] = useState<boolean>(
     () => initialWindowState?.isInfographicExpanded ?? false
   );
+  const isInfographicExpandedRef = useRef<boolean>(isInfographicExpanded);
+  isInfographicExpandedRef.current = isInfographicExpanded;
   const [allFeaturesUnlocked, setAllFeaturesUnlocked] = useState<boolean>(() =>
     isSurfaceUrlHashRoute(readInitialLocationRoute())
   );
@@ -533,6 +535,13 @@ export const CapyGameView: React.FC = () => {
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(
     () => initialWindowState?.isSettingsOpen ?? false
   );
+  const isSettingsOpenRef = useRef<boolean>(isSettingsOpen);
+  isSettingsOpenRef.current = isSettingsOpen;
+  useEffect(() => {
+    if ((isInfographicExpanded || isSettingsOpen) && managerRef.current) {
+      setSnakeTelemetry(managerRef.current.getCapySnakeTelemetry());
+    }
+  }, [isInfographicExpanded, isSettingsOpen]);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>(
     () => initialWindowState?.settingsTab ?? 'gameplay'
   );
@@ -2717,7 +2726,20 @@ export const CapyGameView: React.FC = () => {
           }
         },
         onSnakeTelemetryUpdate: (snake: CapySnakeTelemetry) => {
-          setSnakeTelemetry(snake);
+          setSnakeTelemetry((prev) => {
+            if (!isInfographicExpandedRef.current && !isSettingsOpenRef.current) {
+              if (
+                prev.headOrangeCss === snake.headOrangeCss &&
+                prev.headOrangeName === snake.headOrangeName &&
+                prev.lengthMeters === snake.lengthMeters &&
+                prev.bodySegments === snake.bodySegments &&
+                prev.lodLabel === snake.lodLabel
+              ) {
+                return prev;
+              }
+            }
+            return snake;
+          });
         },
         onModeNotification: (msg: string) => {
           setStatusBanner(msg);

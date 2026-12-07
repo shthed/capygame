@@ -1,5 +1,11 @@
 import type { CapytorioFactoryExtensions } from '../CapytorioFactoryEngine';
-import type { CapytorioRailRendererHandle } from './CapytorioRailContracts';
+import type { CapytorioPlanetId } from '../OrbitalFlightPhysics';
+import type {
+  CapytorioRailNetworkHandle,
+  CapytorioRailPlannerHandle,
+  CapytorioRailRendererHandle,
+  CapytorioVehicleSystemHandle,
+} from './CapytorioRailContracts';
 import type { CapytorioSausageDogRendererHandle } from './CapytorioDogContracts';
 import type {
   CapytorioOrbitalLogisticsHandle,
@@ -15,6 +21,31 @@ import type {
   CapytorioVulcanusKernelHandle,
 } from './CapytorioPlanetContracts';
 
+export interface CapytorioRailsTier {
+  createRailNetwork: () => CapytorioRailNetworkHandle;
+  createRailPlanner: () => CapytorioRailPlannerHandle;
+  createVehicleSystem: () => CapytorioVehicleSystemHandle;
+  createRailRenderer: () => CapytorioRailRendererHandle;
+}
+
+export interface CapytorioSpaceTier {
+  createSpacePlatformEngine: () => CapytorioSpacePlatformEngineHandle;
+  createOrbitalLogistics: () => CapytorioOrbitalLogisticsHandle;
+  createSpacePlatformRenderer: () => CapytorioSpacePlatformRendererHandle;
+}
+
+export type CapytorioAlienPlanetId = Exclude<CapytorioPlanetId, 'nauvis'>;
+
+export interface CapytorioPlanetTier {
+  planetId: CapytorioAlienPlanetId;
+  createKernel: () =>
+    | CapytorioVulcanusKernelHandle
+    | CapytorioFulgoraKernelHandle
+    | CapytorioGlebaKernelHandle
+    | CapytorioAquiloKernelHandle;
+  createModelRegistry: () => CapytorioPlanetModelRegistry;
+}
+
 export interface CapytorioRuntimeBundle {
   CapytorioFactoryEngine: typeof import('../CapytorioFactoryEngine').CapytorioFactoryEngine;
   canCapytorioToolFlip: typeof import('../CapytorioFactoryEngine').canCapytorioToolFlip;
@@ -25,7 +56,7 @@ export interface CapytorioRuntimeBundle {
   worldToCapytorioGridZ: typeof import('../CapytorioFactoryEngine').worldToCapytorioGridZ;
   getCapytorioPlacementAnchor: typeof import('../CapytorioFactoryEngine').getCapytorioPlacementAnchor;
   Capytorio3DRenderer: typeof import('../CapytorioMeshBuilder').Capytorio3DRenderer;
-  resolvePediaIdFromTileInspection: typeof import('../CapytorioPedia').resolvePediaIdFromTileInspection;
+  resolvePediaIdFromTileInspection: typeof import('./CapytorioPediaResolver').resolvePediaIdFromTileInspection;
   CAPYTORIO_HOTBAR_ORDER: typeof import('../CapytorioData').CAPYTORIO_HOTBAR_ORDER;
   CAPYTORIO_MACHINE_SPECS: typeof import('../CapytorioData').CAPYTORIO_MACHINE_SPECS;
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: typeof import('../CapytorioData').CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE;
@@ -48,29 +79,155 @@ export interface CapytorioRuntimeBundle {
   createFactoryExtensions: (
     sharedSpacePlatformEngine?: CapytorioSpacePlatformEngineHandle | null
   ) => CapytorioFactoryExtensions;
-  createRailRenderer: () => CapytorioRailRendererHandle;
+  createRailRenderer: () => CapytorioRailRendererHandle | null;
   createSausageDogRenderer: () => CapytorioSausageDogRendererHandle;
-  createSpacePlatformEngine: () => CapytorioSpacePlatformEngineHandle;
-  createSpacePlatformRenderer: () => CapytorioSpacePlatformRendererHandle;
-  createOrbitalLogistics: () => CapytorioOrbitalLogisticsHandle;
+  createSpacePlatformEngine: () => CapytorioSpacePlatformEngineHandle | null;
+  createSpacePlatformRenderer: () => CapytorioSpacePlatformRendererHandle | null;
+  createOrbitalLogistics: () => CapytorioOrbitalLogisticsHandle | null;
   createTriggerTechs: () => CapytorioTriggerTechsHandle;
-  createVulcanusKernel: () => CapytorioVulcanusKernelHandle;
-  createVulcanusModelRegistry: () => CapytorioPlanetModelRegistry;
-  createFulgoraKernel: () => CapytorioFulgoraKernelHandle;
-  createFulgoraModelRegistry: () => CapytorioPlanetModelRegistry;
-  createGlebaKernel: () => CapytorioGlebaKernelHandle;
-  createGlebaModelRegistry: () => CapytorioPlanetModelRegistry;
-  createAquiloKernel: () => CapytorioAquiloKernelHandle;
-  createAquiloModelRegistry: () => CapytorioPlanetModelRegistry;
+  ensureRailsTierLoaded: () => Promise<CapytorioRailsTier>;
+  ensureSpaceTierLoaded: () => Promise<CapytorioSpaceTier>;
+  ensurePlanetTierLoaded: (planetId: CapytorioPlanetId) => Promise<CapytorioPlanetTier | null>;
+  isRailsTierLoaded: () => boolean;
+  isSpaceTierLoaded: () => boolean;
+  isPlanetTierLoaded: (planetId: CapytorioPlanetId) => boolean;
 }
 
 let loadedBundle: CapytorioRuntimeBundle | null = null;
 let pendingBundlePromise: Promise<CapytorioRuntimeBundle> | null = null;
+let registerModelRegistryFn: ((registry: CapytorioPlanetModelRegistry) => void) | null = null;
+
+let loadedRailsTier: CapytorioRailsTier | null = null;
+let pendingRailsTier: Promise<CapytorioRailsTier> | null = null;
+
+let loadedSpaceTier: CapytorioSpaceTier | null = null;
+let pendingSpaceTier: Promise<CapytorioSpaceTier> | null = null;
+
+const loadedPlanetTiers = new Map<CapytorioAlienPlanetId, CapytorioPlanetTier>();
+const pendingPlanetTiers = new Map<CapytorioAlienPlanetId, Promise<CapytorioPlanetTier>>();
 
 export function getLoadedCapytorioRuntime(): CapytorioRuntimeBundle | null {
   return loadedBundle;
 }
 
+export function loadCapytorioRailsTier(): Promise<CapytorioRailsTier> {
+  if (loadedRailsTier) return Promise.resolve(loadedRailsTier);
+  if (!pendingRailsTier) {
+    pendingRailsTier = Promise.all([
+      import('./CapytorioRailNetwork'),
+      import('./CapytorioRailPlanner'),
+      import('./CapytorioVehicleSystem'),
+      import('./CapytorioRailRenderer'),
+    ])
+      .then(([railNetMod, railPlannerMod, vehicleMod, railRendererMod]) => {
+        loadedRailsTier = {
+          createRailNetwork: () => new railNetMod.CapytorioRailNetwork(),
+          createRailPlanner: () => new railPlannerMod.CapytorioRailPlanner(),
+          createVehicleSystem: () => new vehicleMod.CapytorioVehicleSystem(),
+          createRailRenderer: () => new railRendererMod.CapytorioRailRenderer(),
+        };
+        return loadedRailsTier;
+      })
+      .catch((err) => {
+        pendingRailsTier = null;
+        throw err;
+      });
+  }
+  return pendingRailsTier;
+}
+
+export function loadCapytorioSpaceTier(): Promise<CapytorioSpaceTier> {
+  if (loadedSpaceTier) return Promise.resolve(loadedSpaceTier);
+  if (!pendingSpaceTier) {
+    pendingSpaceTier = Promise.all([
+      import('./CapytorioSpacePlatformEngine'),
+      import('./CapytorioOrbitalLogistics'),
+      import('./CapytorioSpacePlatformRenderer'),
+    ])
+      .then(([spaceEngineMod, orbitalLogisticsMod, spaceRendererMod]) => {
+        loadedSpaceTier = {
+          createSpacePlatformEngine: () => new spaceEngineMod.CapytorioSpacePlatformEngine(),
+          createOrbitalLogistics: () => new orbitalLogisticsMod.CapytorioOrbitalLogistics(),
+          createSpacePlatformRenderer: () =>
+            new spaceRendererMod.CapytorioSpacePlatformRenderer(),
+        };
+        return loadedSpaceTier;
+      })
+      .catch((err) => {
+        pendingSpaceTier = null;
+        throw err;
+      });
+  }
+  return pendingSpaceTier;
+}
+
+export function loadCapytorioPlanetTier(
+  planetId: CapytorioPlanetId
+): Promise<CapytorioPlanetTier | null> {
+  if (planetId === 'nauvis') return Promise.resolve(null);
+  const existing = loadedPlanetTiers.get(planetId);
+  if (existing) return Promise.resolve(existing);
+  const pending = pendingPlanetTiers.get(planetId);
+  if (pending) return pending;
+
+  let loadPromise: Promise<CapytorioPlanetTier>;
+  if (planetId === 'vulcanus') {
+    loadPromise = Promise.all([
+      import('./planets/vulcanus/CapytorioVulcanusKernel'),
+      import('./planets/vulcanus/CapytorioVulcanusModels'),
+    ]).then(([kMod, mMod]) => ({
+      planetId: 'vulcanus',
+      createKernel: () => new kMod.CapytorioVulcanusKernel(),
+      createModelRegistry: () => mMod.createVulcanusModelRegistry(),
+    }));
+  } else if (planetId === 'fulgora') {
+    loadPromise = Promise.all([
+      import('./planets/fulgora/CapytorioFulgoraKernel'),
+      import('./planets/fulgora/CapytorioFulgoraModels'),
+    ]).then(([kMod, mMod]) => ({
+      planetId: 'fulgora',
+      createKernel: () => new kMod.CapytorioFulgoraKernel(),
+      createModelRegistry: () => mMod.createFulgoraModelRegistry(),
+    }));
+  } else if (planetId === 'gleba') {
+    loadPromise = Promise.all([
+      import('./planets/gleba/CapytorioGlebaKernel'),
+      import('./planets/gleba/CapytorioGlebaModels'),
+    ]).then(([kMod, mMod]) => ({
+      planetId: 'gleba',
+      createKernel: () => new kMod.CapytorioGlebaKernel(),
+      createModelRegistry: () => mMod.createGlebaModelRegistry(),
+    }));
+  } else {
+    loadPromise = Promise.all([
+      import('./planets/aquilo/CapytorioAquiloKernel'),
+      import('./planets/aquilo/CapytorioAquiloModels'),
+    ]).then(([kMod, mMod]) => ({
+      planetId: 'aquilo',
+      createKernel: () => new kMod.CapytorioAquiloKernel(),
+      createModelRegistry: () => mMod.createAquiloModelRegistry(),
+    }));
+  }
+
+  const tracked = loadPromise
+    .then((tier) => {
+      loadedPlanetTiers.set(planetId, tier);
+      pendingPlanetTiers.delete(planetId);
+      registerModelRegistryFn?.(tier.createModelRegistry());
+      return tier;
+    })
+    .catch((err) => {
+      pendingPlanetTiers.delete(planetId);
+      throw err;
+    });
+  pendingPlanetTiers.set(planetId, tracked);
+  return tracked;
+}
+
+/**
+ * Loads Tier 0 (Starter Nauvis Core) immediately on Capytorio entry, keeping Capypedia,
+ * Rails/Vehicles, Space Platforms, and the 4 Space Age alien planets lazily split until needed.
+ */
 export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
   if (loadedBundle) {
     return Promise.resolve(loadedBundle);
@@ -80,72 +237,34 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
       import('../CapytorioFactoryEngine'),
       import('../CapytorioMeshBuilder'),
       import('../CapytorioData'),
-      import('../CapytorioPedia'),
+      import('./CapytorioPediaResolver'),
       import('./CapytorioTerrainGen'),
       import('./CapytorioUniverseManager'),
       import('./CapytorioPlayController'),
-      import('./CapytorioRailNetwork'),
-      import('./CapytorioRailPlanner'),
-      import('./CapytorioVehicleSystem'),
-      import('./CapytorioRailRenderer'),
       import('./CapytorioSausageDogSystem'),
       import('./CapytorioSausageDogRenderer'),
       import('./CapytorioTerrainWorkerBridge'),
-      import('./CapytorioSpacePlatformEngine'),
-      import('./CapytorioOrbitalLogistics'),
       import('./CapytorioTriggerTechs'),
-      import('./CapytorioSpacePlatformRenderer'),
-      import('./planets/vulcanus/CapytorioVulcanusKernel'),
-      import('./planets/vulcanus/CapytorioVulcanusModels'),
-      import('./planets/fulgora/CapytorioFulgoraKernel'),
-      import('./planets/fulgora/CapytorioFulgoraModels'),
-      import('./planets/gleba/CapytorioGlebaKernel'),
-      import('./planets/gleba/CapytorioGlebaModels'),
-      import('./planets/aquilo/CapytorioAquiloKernel'),
-      import('./planets/aquilo/CapytorioAquiloModels'),
     ])
       .then(
         async ([
           engineMod,
           meshMod,
           dataMod,
-          pediaMod,
+          pediaResolverMod,
           terrainMod,
           universeMod,
           controllerMod,
-          railNetMod,
-          railPlannerMod,
-          vehicleMod,
-          railRendererMod,
           dogSysMod,
           dogRendererMod,
           terrainBridgeMod,
-          spaceEngineMod,
-          orbitalLogisticsMod,
           triggerTechsMod,
-          spaceRendererMod,
-          vulcanusKernelMod,
-          vulcanusModelsMod,
-          fulgoraKernelMod,
-          fulgoraModelsMod,
-          glebaKernelMod,
-          glebaModelsMod,
-          aquiloKernelMod,
-          aquiloModelsMod,
         ]) => {
+          registerModelRegistryFn = meshMod.registerCapytorioPlanetModelRegistry;
+          for (const tier of loadedPlanetTiers.values()) {
+            registerModelRegistryFn(tier.createModelRegistry());
+          }
           await dataMod.ensureCapytorioCatalogLoaded();
-          meshMod.registerCapytorioPlanetModelRegistry(
-            vulcanusModelsMod.createVulcanusModelRegistry()
-          );
-          meshMod.registerCapytorioPlanetModelRegistry(
-            fulgoraModelsMod.createFulgoraModelRegistry()
-          );
-          meshMod.registerCapytorioPlanetModelRegistry(
-            glebaModelsMod.createGlebaModelRegistry()
-          );
-          meshMod.registerCapytorioPlanetModelRegistry(
-            aquiloModelsMod.createAquiloModelRegistry()
-          );
           loadedBundle = {
             CapytorioFactoryEngine: engineMod.CapytorioFactoryEngine,
             canCapytorioToolFlip: engineMod.canCapytorioToolFlip,
@@ -156,7 +275,7 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
             worldToCapytorioGridZ: engineMod.worldToCapytorioGridZ,
             getCapytorioPlacementAnchor: engineMod.getCapytorioPlacementAnchor,
             Capytorio3DRenderer: meshMod.Capytorio3DRenderer,
-            resolvePediaIdFromTileInspection: pediaMod.resolvePediaIdFromTileInspection,
+            resolvePediaIdFromTileInspection: pediaResolverMod.resolvePediaIdFromTileInspection,
             CAPYTORIO_HOTBAR_ORDER: dataMod.CAPYTORIO_HOTBAR_ORDER,
             CAPYTORIO_MACHINE_SPECS: dataMod.CAPYTORIO_MACHINE_SPECS,
             CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: dataMod.CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
@@ -177,34 +296,42 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
             CapytorioUniverseManager: universeMod.CapytorioUniverseManager,
             CapytorioPlayController: controllerMod.CapytorioPlayController,
             createFactoryExtensions: (sharedSpacePlatformEngine) => ({
-              railNetwork: new railNetMod.CapytorioRailNetwork(),
-              railPlanner: new railPlannerMod.CapytorioRailPlanner(),
-              vehicleSystem: new vehicleMod.CapytorioVehicleSystem(),
+              railNetwork: loadedRailsTier?.createRailNetwork(),
+              railPlanner: loadedRailsTier?.createRailPlanner(),
+              vehicleSystem: loadedRailsTier?.createVehicleSystem(),
               sausageDogSystem: new dogSysMod.CapytorioSausageDogSystem(),
               spacePlatformEngine:
-                sharedSpacePlatformEngine ?? new spaceEngineMod.CapytorioSpacePlatformEngine(),
-              orbitalLogistics: new orbitalLogisticsMod.CapytorioOrbitalLogistics(),
+                sharedSpacePlatformEngine ?? loadedSpaceTier?.createSpacePlatformEngine(),
+              orbitalLogistics: loadedSpaceTier?.createOrbitalLogistics(),
               triggerTechs: new triggerTechsMod.CapytorioTriggerTechs(),
-              vulcanusKernel: new vulcanusKernelMod.CapytorioVulcanusKernel(),
-              fulgoraKernel: new fulgoraKernelMod.CapytorioFulgoraKernel(),
-              glebaKernel: new glebaKernelMod.CapytorioGlebaKernel(),
-              aquiloKernel: new aquiloKernelMod.CapytorioAquiloKernel(),
+              vulcanusKernel: loadedPlanetTiers.get('vulcanus')?.createKernel() as
+                | CapytorioVulcanusKernelHandle
+                | undefined,
+              fulgoraKernel: loadedPlanetTiers.get('fulgora')?.createKernel() as
+                | CapytorioFulgoraKernelHandle
+                | undefined,
+              glebaKernel: loadedPlanetTiers.get('gleba')?.createKernel() as
+                | CapytorioGlebaKernelHandle
+                | undefined,
+              aquiloKernel: loadedPlanetTiers.get('aquilo')?.createKernel() as
+                | CapytorioAquiloKernelHandle
+                | undefined,
             }),
-            createRailRenderer: () => new railRendererMod.CapytorioRailRenderer(),
+            createRailRenderer: () => loadedRailsTier?.createRailRenderer() ?? null,
             createSausageDogRenderer: () => new dogRendererMod.CapytorioSausageDogRenderer(),
-            createSpacePlatformEngine: () => new spaceEngineMod.CapytorioSpacePlatformEngine(),
+            createSpacePlatformEngine: () =>
+              loadedSpaceTier?.createSpacePlatformEngine() ?? null,
             createSpacePlatformRenderer: () =>
-              new spaceRendererMod.CapytorioSpacePlatformRenderer(),
-            createOrbitalLogistics: () => new orbitalLogisticsMod.CapytorioOrbitalLogistics(),
+              loadedSpaceTier?.createSpacePlatformRenderer() ?? null,
+            createOrbitalLogistics: () => loadedSpaceTier?.createOrbitalLogistics() ?? null,
             createTriggerTechs: () => new triggerTechsMod.CapytorioTriggerTechs(),
-            createVulcanusKernel: () => new vulcanusKernelMod.CapytorioVulcanusKernel(),
-            createVulcanusModelRegistry: () => vulcanusModelsMod.createVulcanusModelRegistry(),
-            createFulgoraKernel: () => new fulgoraKernelMod.CapytorioFulgoraKernel(),
-            createFulgoraModelRegistry: () => fulgoraModelsMod.createFulgoraModelRegistry(),
-            createGlebaKernel: () => new glebaKernelMod.CapytorioGlebaKernel(),
-            createGlebaModelRegistry: () => glebaModelsMod.createGlebaModelRegistry(),
-            createAquiloKernel: () => new aquiloKernelMod.CapytorioAquiloKernel(),
-            createAquiloModelRegistry: () => aquiloModelsMod.createAquiloModelRegistry(),
+            ensureRailsTierLoaded: loadCapytorioRailsTier,
+            ensureSpaceTierLoaded: loadCapytorioSpaceTier,
+            ensurePlanetTierLoaded: loadCapytorioPlanetTier,
+            isRailsTierLoaded: () => loadedRailsTier !== null,
+            isSpaceTierLoaded: () => loadedSpaceTier !== null,
+            isPlanetTierLoaded: (planetId) =>
+              planetId === 'nauvis' || loadedPlanetTiers.has(planetId),
           };
           return loadedBundle;
         }

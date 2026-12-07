@@ -738,10 +738,12 @@ test('HardwareGpuEngine enforces mutually exclusive sun/moon shadows, skips Rect
   engine.updateLightingAndShadowCascade(0.016, 0, 1, 0, 0, true, 0.8, sunDir, moonDir, 'sun');
   assert.notEqual(sunLight.castShadow, moonLight.castShadow, 'Sun and moon never cast shadows in the same frame');
 
-  // Surface hidden (space/orbit) -> neither casts shadow
+  // Surface hidden (space/orbit) with shadows enabled -> keep active caster castShadow=true to avoid
+  // USE_SHADOWMAP shader recompiles while disabling shadowMap.autoUpdate to skip the shadow render pass
   engine.updateLightingAndShadowCascade(0.016, 0, 1, 0, 0, false, 0.0, sunDir, moonDir, 'sun');
-  assert.equal(sunLight.castShadow, false);
+  assert.equal(sunLight.castShadow, true, 'Sun keeps castShadow=true in space so Three.js does not recompile shaders');
   assert.equal(moonLight.castShadow, false);
+  assert.equal(mockRenderer.shadowMap.autoUpdate, false, 'Shadow map render pass is skipped while surface is hidden');
 
   engine.dispose();
 });
@@ -2187,5 +2189,93 @@ test('Chrome GPU & memory optimization invariants: WebGL2 DataTexture resize dis
     /shouldEnableStudioAreaLight[\s\S]{0,450}return preset === 'ultra';/,
     'RectAreaLight must be restricted to ultra preset only'
   );
+});
+
+test('Phase 2 perf invariants: zero Forest PointLights and rigid Capybara child matrix freeze', async () => {
+  // 1. ChronoVesselRig and RealisticWorldEnvironment must not instantiate THREE.PointLight
+  //    (prevents NUM_POINT_LIGHTS 0 -> 2 shader recompile storms when entering Forest Games)
+  const vesselSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/engine/ChronoVesselRig.ts'),
+    'utf8'
+  );
+  const worldEnvSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/engine/RealisticWorldEnvironment.ts'),
+    'utf8'
+  );
+  assert.equal(
+    /new\s+THREE\.PointLight\b/.test(vesselSrc),
+    false,
+    'ChronoVesselRig must use emissive glow meshes instead of THREE.PointLight'
+  );
+  assert.equal(
+    /new\s+THREE\.PointLight\b/.test(worldEnvSrc),
+    false,
+    'RealisticWorldEnvironment must use emissive lantern glow meshes instead of THREE.PointLight'
+  );
+
+  // 2. CapyModelGenerator freezes rigid decorative sub-meshes (matrixAutoUpdate = false)
+  //    while keeping dynamic skeletal/IK pivots (legFL/FR/BL/BR, headGroup, bodyGroup) animated
+  const { CapyModelGenerator } = await import('./CapyModelGenerator.ts');
+  const prevDoc = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: unknown }).document = {
+    createElement: () => ({
+      width: 64,
+      height: 64,
+      getContext: () => ({
+        createLinearGradient: () => ({ addColorStop: () => {} }),
+        createRadialGradient: () => ({ addColorStop: () => {} }),
+        fillRect: () => {},
+        beginPath: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        quadraticCurveTo: () => {},
+        arc: () => {},
+        ellipse: () => {},
+        stroke: () => {},
+        fill: () => {},
+        save: () => {},
+        restore: () => {},
+        translate: () => {},
+        rotate: () => {},
+        scale: () => {},
+        getImageData: () => ({ data: new Uint8ClampedArray(64 * 64 * 4) }),
+        putImageData: () => {},
+      }),
+    }),
+  };
+  try {
+    const capy = CapyModelGenerator.createCapybara('none', 1.0, 'classic', [], 2, 0xf97316, false);
+    let frozenRigidCount = 0;
+    capy.traverse((obj) => {
+      if (obj !== capy && obj.matrixAutoUpdate === false) frozenRigidCount++;
+    });
+    assert.ok(
+      frozenRigidCount >= 15,
+      `Expected >= 15 rigid decorative Capybara children with matrixAutoUpdate=false, got ${frozenRigidCount}`
+    );
+    assert.equal(capy.matrixAutoUpdate, true, 'Capybara root must remain dynamic');
+    assert.equal(capy.userData.head.matrixAutoUpdate, true, 'head pivot must remain dynamic');
+    for (const leg of [
+      capy.userData.legFL,
+      capy.userData.legFR,
+      capy.userData.legBL,
+      capy.userData.legBR,
+    ]) {
+      assert.equal(leg.matrixAutoUpdate, true, 'leg pivots must remain dynamic');
+      if (leg.userData?.toeGroup) {
+        assert.equal(
+          (leg.userData.toeGroup as THREE.Object3D).matrixAutoUpdate,
+          true,
+          'toeGroup pivots must remain dynamic for skeletal toe flexion'
+        );
+      }
+    }
+  } finally {
+    if (prevDoc === undefined) {
+      delete (globalThis as { document?: unknown }).document;
+    } else {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  }
 });
 

@@ -33,7 +33,7 @@ import type {
   CapytorioSplitterPriority,
   CapytorioTileInspection,
 } from '../engine/CapytorioFactoryEngine';
-import { resolvePediaIdFromTileInspection } from '../engine/CapytorioPedia';
+import { resolvePediaIdFromTileInspection } from '../engine/capytorio/CapytorioPediaResolver';
 import { formatUfoAltitudeMeters } from '../engine/UfoFlightSequence';
 import {
   CapytorioItemIcon,

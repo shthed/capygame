@@ -1123,12 +1123,25 @@ export class HardwareGpuEngine {
     }
     this.lastShadowCasterMode = effectiveMode;
 
-    if (!isSurfaceVisible || !shadowsAllowed) {
+    if (!shadowsAllowed) {
       this.sunLight.castShadow = false;
       if (this.moonLight) {
         this.moonLight.castShadow = false;
       }
+      this.renderer.shadowMap.autoUpdate = false;
+    } else if (!isSurfaceVisible) {
+      // Keep the active directional caster's castShadow flag consistent during Infinite Zoom so
+      // NUM_DIR_LIGHT_SHADOWS stays 1 across modes (preventing full-scene USE_SHADOWMAP shader
+      // recompiles when entering Capytorio/Forest), while disabling shadowMap.autoUpdate so zero
+      // shadow render passes execute in space.
+      const casterLight = useMoonPhase && this.moonLight ? this.moonLight : this.sunLight;
+      this.sunLight.castShadow = casterLight === this.sunLight;
+      if (this.moonLight) {
+        this.moonLight.castShadow = casterLight === this.moonLight;
+      }
+      this.renderer.shadowMap.autoUpdate = false;
     } else {
+      this.renderer.shadowMap.autoUpdate = true;
       const casterLight = useMoonPhase && this.moonLight ? this.moonLight : this.sunLight;
       this.sunLight.castShadow = casterLight === this.sunLight;
       if (this.moonLight) {

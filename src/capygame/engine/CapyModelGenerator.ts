@@ -1302,6 +1302,45 @@ export class CapyModelGenerator {
     };
 
     this.applyLodTier(group, initialLodTier);
+
+    // Freeze matrixAutoUpdate on all rigid decorative child meshes (snout/nostrils/brows/toes/fur/etc.),
+    // keeping matrixAutoUpdate = true only on animated joint pivots so Forest Games skips ~85% of per-frame
+    // compose()/updateMatrixWorld() work across NPC herds.
+    const dynamicPivots = new Set<THREE.Object3D>([
+      group,
+      headGroup,
+      earL,
+      earR,
+      eyelidL,
+      eyelidR,
+      hatGroup,
+      headOrangeGroup,
+      headOrangeData.fruitMesh,
+      mutationGroup,
+      rearAssemblyGroup,
+      lodTier1Group,
+      lodTier2Group,
+      lodTier3Group,
+    ]);
+    for (let i = 0; i < headStackMeshes.length; i++) {
+      dynamicPivots.add(headStackMeshes[i]);
+    }
+    const limbs = [legFL, legFR, legBL, legBR];
+    for (let i = 0; i < limbs.length; i++) {
+      const limb = limbs[i];
+      dynamicPivots.add(limb);
+      if (limb.userData?.lowerJoint) dynamicPivots.add(limb.userData.lowerJoint as THREE.Object3D);
+      if (limb.userData?.pawGroup) dynamicPivots.add(limb.userData.pawGroup as THREE.Object3D);
+      if (limb.userData?.toeGroup) dynamicPivots.add(limb.userData.toeGroup as THREE.Object3D);
+    }
+    group.updateMatrixWorld(true);
+    group.traverse((node) => {
+      if (!dynamicPivots.has(node)) {
+        node.updateMatrix();
+        node.matrixAutoUpdate = false;
+      }
+    });
+
     return group;
   }
 

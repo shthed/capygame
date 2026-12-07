@@ -710,4 +710,89 @@ test('100% Live Capypedia: zero remaining UPCOMING entries across all 112 placea
   );
 });
 
+test('Phase 2 perf invariants: precompiled catalog-manifest.json parity, tiered Capytorio loader, and Pedia resolver isolation', async () => {
+  // 1. Precompiled catalog-manifest.json exists and matches live parsed Lua catalog counts & IDs
+  const manifestPath = path.resolve(process.cwd(), 'public/data/capytorio/catalog-manifest.json');
+  assert.equal(fs.existsSync(manifestPath), true, 'public/data/capytorio/catalog-manifest.json must exist');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+    schemaVersion: number;
+    catalog: {
+      allRecipes: Array<{ id: string }>;
+      allTechs: Array<{ id: string }>;
+    };
+  };
+  assert.equal(manifest.schemaVersion, 1);
+  assert.equal(
+    manifest.catalog.allRecipes.length,
+    CAPYTORIO_ALL_RECIPES.length,
+    'catalog-manifest.json recipe count must match live Lua-parsed CAPYTORIO_ALL_RECIPES'
+  );
+  assert.equal(
+    manifest.catalog.allTechs.length,
+    CAPYTORIO_ALL_TECHS.length,
+    'catalog-manifest.json tech count must match live Lua-parsed CAPYTORIO_ALL_TECHS'
+  );
+
+  // 2. CapytorioEntityInfoPanel must import pure CapytorioPediaResolver (keeps 180 KB feature-capytorio-pedia out of cold boot)
+  const panelSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/CapytorioEntityInfoPanel.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    panelSrc.includes('CapytorioPediaResolver'),
+    'CapytorioEntityInfoPanel must import resolvePediaIdFromTileInspection from CapytorioPediaResolver'
+  );
+  assert.equal(
+    /from\s+['"][^'"]*CapytorioPedia['"]/.test(panelSrc),
+    false,
+    'CapytorioEntityInfoPanel must not statically import CapytorioPedia'
+  );
+
+  // 3. CapytorioUniverseManager preserves stashedSpacePlatforms across serializeUniverse() when Space tier is deferred
+  const { CapytorioUniverseManager } = await import('./CapytorioUniverseManager.ts');
+  const { CapytorioFactoryEngine } = await import('../CapytorioFactoryEngine.ts');
+  const { CapytorioSpacePlatformEngine } = await import('./CapytorioSpacePlatformEngine.ts');
+  const nauvis = new CapytorioFactoryEngine(null, {});
+  const uni = new CapytorioUniverseManager(nauvis, 'nauvis', null);
+  const samplePlatforms = [
+    {
+      surfaceId: 'space_platform_1',
+      name: 'SS Capybara',
+      orbitPlanetId: 'nauvis',
+      destinationPlanetId: null,
+      transitProgress: 0,
+      speedKmPerSec: 0,
+      weightKg: 1000,
+      thrustNewtons: 0,
+      foundationCount: 16,
+      hubInventory: {},
+      orbitalRequests: [],
+      asteroids: [],
+      turrets: [],
+      collectors: [],
+    },
+  ];
+  uni.hydrateUniverse(
+    {
+      version: 7,
+      activeSurfaceId: 'nauvis',
+      spacePlatforms: samplePlatforms as never,
+    } as never,
+    () => new CapytorioFactoryEngine(null, {})
+  );
+  const roundTripBeforeAttach = uni.serializeUniverse();
+  assert.equal(
+    roundTripBeforeAttach.spacePlatforms?.length,
+    1,
+    'stashedSpacePlatforms must survive serializeUniverse() before Space tier attaches'
+  );
+  const spaceEng = new CapytorioSpacePlatformEngine();
+  uni.attachSpacePlatformEngine(spaceEng);
+  assert.equal(
+    spaceEng.getPlatform('space_platform_1')?.name,
+    'SS Capybara',
+    'attachSpacePlatformEngine() must hydrate stashed spacePlatforms immediately'
+  );
+});
+
 

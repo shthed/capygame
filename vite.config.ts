@@ -1,8 +1,26 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+
+function capytorioCatalogManifestPlugin(): Plugin {
+  let built = false;
+  return {
+    name: 'capy:build-capytorio-catalog-manifest',
+    apply: 'build',
+    buildStart() {
+      if (built) return;
+      built = true;
+      const tsxCli = path.resolve(process.cwd(), 'node_modules/tsx/dist/cli.mjs');
+      const scriptPath = path.resolve(process.cwd(), 'scripts/build-capytorio-catalog-manifest.mjs');
+      if (fs.existsSync(tsxCli) && fs.existsSync(scriptPath)) {
+        execFileSync(process.execPath, [tsxCli, scriptPath], { stdio: 'inherit' });
+      }
+    },
+  };
+}
 
 function disableViteHmrWebSocketPlugin(): Plugin {
   return {
@@ -34,9 +52,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.86.0';
+      : '1.86.1';
   } catch {
-    return '1.86.0';
+    return '1.86.1';
   }
 })();
 
@@ -98,7 +116,7 @@ export default defineConfig(({ command }) => {
       __CAPYGAME_BUILD_SHA__: JSON.stringify(BUILD_COMMIT_SHA),
       __CAPYGAME_BUILD_TIME__: JSON.stringify(command === 'build' ? new Date().toISOString() : ''),
     },
-  plugins: [react(), tailwindcss(), disableViteHmrWebSocketPlugin()],
+  plugins: [react(), tailwindcss(), disableViteHmrWebSocketPlugin(), capytorioCatalogManifestPlugin()],
   worker: {
     format: 'es',
     rollupOptions: {

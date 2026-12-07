@@ -2811,6 +2811,41 @@ export async function reloadCapytorioLuaFromServer(
  * - In browser runtime: fetches all 10 `.lua` packs once on first Capytorio or Capypedia open
  *   (deduplicating concurrent callers and respecting custom localStorage overrides).
  */
+export function applyPrecompiledCapytorioCatalog(
+  parsed: ParsedCapytorioLuaCatalog,
+  mode: CapytorioLuaSourceMode = 'live_server'
+): CapytorioLuaCatalogInfo {
+  return commitParsedCatalog(parsed, mode, false);
+}
+
+async function fetchPrecompiledCatalogManifest(): Promise<ParsedCapytorioLuaCatalog | null> {
+  if (typeof fetch !== 'function' || typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const res = await fetch('./data/capytorio/catalog-manifest.json', { cache: 'default' });
+    if (!res.ok) return null;
+    const payload = (await res.json()) as {
+      schemaVersion?: number;
+      catalog?: ParsedCapytorioLuaCatalog;
+    } | null;
+    if (
+      payload &&
+      payload.schemaVersion === 1 &&
+      payload.catalog &&
+      Array.isArray(payload.catalog.recipes) &&
+      payload.catalog.recipes.length > 0 &&
+      Array.isArray(payload.catalog.techs) &&
+      payload.catalog.techs.length > 0
+    ) {
+      return payload.catalog;
+    }
+  } catch {
+    // Fall back cleanly to live 10-pack .lua fetch + parse
+  }
+  return null;
+}
+
 export function ensureCapytorioCatalogLoaded(force: boolean = false): Promise<CapytorioLuaCatalogInfo> {
   if (!force && catalogHydrated) {
     return Promise.resolve(getCapytorioLuaCatalogInfo());
@@ -2825,7 +2860,16 @@ export function ensureCapytorioCatalogLoaded(force: boolean = false): Promise<Ca
   if (!force && pendingCatalogLoadPromise) {
     return pendingCatalogLoadPromise;
   }
-  const loadPromise = reloadCapytorioLuaFromServer(force).finally(() => {
+  const isDev = Boolean((import.meta as { env?: { DEV?: boolean } }).env?.DEV);
+  const loadPromise = (async () => {
+    if (!force && !isDev) {
+      const precompiled = await fetchPrecompiledCatalogManifest();
+      if (precompiled) {
+        return applyPrecompiledCapytorioCatalog(precompiled, 'live_server');
+      }
+    }
+    return reloadCapytorioLuaFromServer(force);
+  })().finally(() => {
     if (pendingCatalogLoadPromise === loadPromise) {
       pendingCatalogLoadPromise = null;
     }

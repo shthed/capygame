@@ -256,7 +256,7 @@ export interface HomePoolSystem {
   waterMat: THREE.MeshPhysicalMaterial;
   tapStreamMesh: THREE.Mesh;
   tapFoamRing: THREE.Mesh;
-  lanternLight: THREE.PointLight;
+  lanternLight: { intensity: number; color: THREE.Color; visible: boolean };
   rimColliders: StoneCollider[];
   messGroup: THREE.Group;
   messLobes: THREE.Mesh[];
@@ -829,7 +829,7 @@ export class RealisticWorldEnvironment {
     this.mountainMesh.name = 'BackgroundAlpineMountains';
     this.mountainMesh.userData.ignoreCameraFade = true;
 
-    // 3. Volumetric Low-Altitude Drifting Cloud Clusters
+    // 3. Volumetric Low-Altitude Cloud Clusters (batched into 1 InstancedMesh, hidden by default)
     const cloudMat = new THREE.MeshStandardMaterial({
       color: 0xf8fafc,
       roughness: 0.92,
@@ -840,19 +840,29 @@ export class RealisticWorldEnvironment {
     const puffGeo = new THREE.DodecahedronGeometry(10, 1);
     puffGeo.scale(1.8, 0.48, 1.25);
     const cloudCount = isSoftwareGl ? 8 : 16;
+    const totalPuffs = cloudCount * 3;
+    const cloudInstanced = new THREE.InstancedMesh(puffGeo, cloudMat, totalPuffs);
+    const cloudDummy = new THREE.Object3D();
+    let puffIdx = 0;
     for (let i = 0; i < cloudCount; i++) {
       const a = (i / cloudCount) * Math.PI * 2;
       const dist = 95 + (i % 3) * 42;
-      const cluster = new THREE.Group();
-      cluster.position.set(Math.cos(a) * dist, 52 + (i % 4) * 7, Math.sin(a) * dist);
+      const cx = Math.cos(a) * dist;
+      const cy = 52 + (i % 4) * 7;
+      const cz = Math.sin(a) * dist;
       for (let p = 0; p < 3; p++) {
-        const puff = new THREE.Mesh(puffGeo, cloudMat);
-        puff.position.set((p - 1) * 11, (p % 2) * 2.5, (p - 1) * 4);
-        puff.scale.setScalar(0.75 + ((i + p) % 3) * 0.25);
-        cluster.add(puff);
+        cloudDummy.position.set(cx + (p - 1) * 11, cy + (p % 2) * 2.5, cz + (p - 1) * 4);
+        cloudDummy.scale.setScalar(0.75 + ((i + p) % 3) * 0.25);
+        cloudDummy.updateMatrix();
+        cloudInstanced.setMatrixAt(puffIdx++, cloudDummy.matrix);
       }
-      this.cloudGroup.add(cluster);
     }
+    cloudInstanced.instanceMatrix.needsUpdate = true;
+    cloudInstanced.matrixAutoUpdate = false;
+    cloudInstanced.updateMatrix();
+    this.cloudGroup.add(cloudInstanced);
+    this.cloudGroup.visible = false;
+    this.cloudGroup.matrixWorldAutoUpdate = false;
 
     // 4. Hardware-Accelerated GPU Weather Precipitation InstancedMesh (Rain / Storm / Snow)
     this.maxWeatherParticles = isSoftwareGl ? 260 : 780;
@@ -1419,46 +1429,68 @@ export class RealisticWorldEnvironment {
     });
     this.registerWettableMaterial(wallMat, 0.42);
 
-    // 20 Sculpted River-Basalt Rim Boulders with an entry step opening facing East (+X toward spawn!)
+    // 20 Sculpted River-Basalt Rim Boulders batched into 2 InstancedMeshes (step stones + rim rocks)
     const rimColliders: StoneCollider[] = [];
     const rockCount = 20;
+    const stepGeo = new THREE.CylinderGeometry(0.55, 0.65, 0.14, 10);
+    const rockGeo = new THREE.DodecahedronGeometry(0.58, 1);
+    const stepMatrices: THREE.Matrix4[] = [];
+    const rockMatrices: THREE.Matrix4[] = [];
+    const rimDummy = new THREE.Object3D();
     for (let i = 0; i < rockCount; i++) {
       const angle = (i / rockCount) * Math.PI * 2;
       // Leave a welcoming gentle wading entrance on the +X side (angle near 0) so Capybara walks right in!
       if (Math.abs(Math.atan2(Math.sin(angle), Math.cos(angle))) < 0.46) {
-        const stepStone = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.55, 0.65, 0.14, 10),
-          wallMat
-        );
-        stepStone.position.set(
+        rimDummy.position.set(
           Math.cos(angle) * (basinRadius - 0.1),
           0.07,
           Math.sin(angle) * (basinRadius - 0.1)
         );
-        stepStone.receiveShadow = true;
-        stepStone.userData.ignoreCameraFade = true;
-        group.add(stepStone);
+        rimDummy.rotation.set(0, 0, 0);
+        rimDummy.scale.set(1, 1, 1);
+        rimDummy.updateMatrix();
+        stepMatrices.push(rimDummy.matrix.clone());
         continue;
       }
 
-      const rockRadius = 0.58;
-      const rockGeo = new THREE.DodecahedronGeometry(rockRadius, 1);
-      const rock = new THREE.Mesh(rockGeo, wallMat);
       const rx = Math.cos(angle) * basinRadius;
       const rz = Math.sin(angle) * basinRadius;
-      rock.position.set(rx, 0.24, rz);
-      rock.scale.set(1.12, 0.72, 1.12);
-      rock.rotation.set(i * 0.4, angle, i * 0.2);
-      rock.castShadow = true;
-      rock.receiveShadow = true;
-      rock.userData.ignoreCameraFade = true;
-      group.add(rock);
+      rimDummy.position.set(rx, 0.24, rz);
+      rimDummy.scale.set(1.12, 0.72, 1.12);
+      rimDummy.rotation.set(i * 0.4, angle, i * 0.2);
+      rimDummy.updateMatrix();
+      rockMatrices.push(rimDummy.matrix.clone());
 
       rimColliders.push({
         x: centerX + rx,
         z: centerZ + rz,
         radius: 0.56,
       });
+    }
+    if (stepMatrices.length > 0) {
+      const stepInst = new THREE.InstancedMesh(stepGeo, wallMat, stepMatrices.length);
+      for (let i = 0; i < stepMatrices.length; i++) stepInst.setMatrixAt(i, stepMatrices[i]);
+      stepInst.instanceMatrix.needsUpdate = true;
+      stepInst.receiveShadow = true;
+      stepInst.userData.ignoreCameraFade = true;
+      stepInst.matrixAutoUpdate = false;
+      stepInst.updateMatrix();
+      group.add(stepInst);
+    } else {
+      stepGeo.dispose();
+    }
+    if (rockMatrices.length > 0) {
+      const rockInst = new THREE.InstancedMesh(rockGeo, wallMat, rockMatrices.length);
+      for (let i = 0; i < rockMatrices.length; i++) rockInst.setMatrixAt(i, rockMatrices[i]);
+      rockInst.instanceMatrix.needsUpdate = true;
+      rockInst.castShadow = true;
+      rockInst.receiveShadow = true;
+      rockInst.userData.ignoreCameraFade = true;
+      rockInst.matrixAutoUpdate = false;
+      rockInst.updateMatrix();
+      group.add(rockInst);
+    } else {
+      rockGeo.dispose();
     }
 
     // Photorealistic Clearcoat Specular Pool Water Surface with 24x24 Fluid DataTexture Ripples
@@ -1586,9 +1618,70 @@ export class RealisticWorldEnvironment {
     lanternCore.position.set(postX, 2.52, 0);
     tapFixtureGroup.add(lanternFrame, lanternCore);
 
-    const lanternLight = new THREE.PointLight(0xfbbf24, 0.4, 18, 1.8);
-    lanternLight.position.set(postX, 2.6, 0);
-    group.add(lanternLight);
+    // Zero-light-cost additive lantern halo & warm pool glow disc (replaces THREE.PointLight
+    // so Forest Games keeps NUM_POINT_LIGHTS = 0 and avoids a +108 shader recompile storm)
+    const lanternHaloMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.28,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const lanternHalo = new THREE.Mesh(new THREE.SphereGeometry(0.52, 12, 10), lanternHaloMat);
+    lanternHalo.position.set(postX, 2.55, 0);
+    lanternHalo.matrixAutoUpdate = false;
+    lanternHalo.updateMatrix();
+    tapFixtureGroup.add(lanternHalo);
+
+    const lanternGroundGlowMat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.14,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+    });
+    const lanternGroundGlow = new THREE.Mesh(
+      new THREE.CircleGeometry(3.6, 20),
+      lanternGroundGlowMat
+    );
+    lanternGroundGlow.rotation.x = -Math.PI * 0.5;
+    lanternGroundGlow.position.set(postX, baseWaterY + 0.08, 0);
+    lanternGroundGlow.matrixAutoUpdate = false;
+    lanternGroundGlow.updateMatrix();
+    group.add(lanternGroundGlow);
+
+    let lanternIntensity = 0.4;
+    let lanternVisible = true;
+    const lanternColor = new THREE.Color(0xfbbf24);
+    const syncLanternGlow = () => {
+      const clamped = Math.max(0, Math.min(3.0, lanternIntensity));
+      const show = lanternVisible && clamped > 0.01;
+      lanternHalo.visible = show;
+      lanternGroundGlow.visible = show;
+      if (show) {
+        lanternHaloMat.opacity = Math.min(0.55, clamped * 0.22);
+        lanternGroundGlowMat.opacity = Math.min(0.28, clamped * 0.1);
+      }
+    };
+    const lanternLight = {
+      color: lanternColor,
+      get intensity() {
+        return lanternIntensity;
+      },
+      set intensity(v: number) {
+        lanternIntensity = v;
+        syncLanternGlow();
+      },
+      get visible() {
+        return lanternVisible;
+      },
+      set visible(v: boolean) {
+        lanternVisible = v;
+        syncLanternGlow();
+      },
+    };
 
     // Persistent Overflow Wet Puddle & Muddy Mess Group around the outside of the Home Pool
     const messGroup = new THREE.Group();
@@ -2671,7 +2764,7 @@ export class RealisticWorldEnvironment {
     scene: THREE.Scene,
     renderer: THREE.WebGLRenderer,
     _fogEnabled: boolean,
-    poolLantern?: THREE.PointLight,
+    poolLantern?: { intensity: number },
     exposureScale: number = 1.0,
     dayCycleSpeed: number = 1.0,
     _fogDensityScale: number = 1.0,

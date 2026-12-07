@@ -827,10 +827,16 @@ export class ChronoVesselRig {
   }
 }
 
+export interface EmissiveLightHandle {
+  color: THREE.Color;
+  intensity: number;
+  visible: boolean;
+}
+
 export interface SanctuaryChronoPadSystem {
   group: THREE.Group;
   ringMat: THREE.MeshStandardMaterial;
-  beaconLight: THREE.PointLight;
+  beaconLight: EmissiveLightHandle;
   wx: number;
   wz: number;
   radius: number;
@@ -906,12 +912,74 @@ export function createSanctuaryChronoPad(
     group.add(post, bulb);
   }
 
-  const beaconLight = new THREE.PointLight(0x06b6d4, 0.75, 10, 1.8);
-  beaconLight.position.set(0, 0.85, 0);
-  group.add(beaconLight);
+  // Zero-light-cost additive beacon glow disc + halo sphere (replaces THREE.PointLight so entering
+  // Forest Games never flips NUM_POINT_LIGHTS and triggers a full-scene shader recompile storm)
+  const glowDiscGeo = new THREE.CircleGeometry(3.4, 24);
+  const glowDiscMat = new THREE.MeshBasicMaterial({
+    color: 0x06b6d4,
+    transparent: true,
+    opacity: 0.22,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+  });
+  const glowDisc = new THREE.Mesh(glowDiscGeo, glowDiscMat);
+  glowDisc.rotation.x = -Math.PI * 0.5;
+  glowDisc.position.y = 0.24;
+  glowDisc.matrixAutoUpdate = false;
+  glowDisc.updateMatrix();
+  group.add(glowDisc);
 
-  geos.push(plinthGeo, brassRimGeo, glyphGeo, postGeo, bulbGeo);
-  mats.push(plinthMat, brassRimMat, ringMat);
+  const haloGeo = new THREE.SphereGeometry(0.46, 12, 10);
+  const haloMat = new THREE.MeshBasicMaterial({
+    color: 0x06b6d4,
+    transparent: true,
+    opacity: 0.28,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const haloMesh = new THREE.Mesh(haloGeo, haloMat);
+  haloMesh.position.set(0, 0.85, 0);
+  haloMesh.matrixAutoUpdate = false;
+  haloMesh.updateMatrix();
+  group.add(haloMesh);
+
+  let beaconIntensity = 0.75;
+  let beaconVisible = true;
+  const beaconColor = new THREE.Color(0x06b6d4);
+  const syncBeaconGlow = () => {
+    const clamped = Math.max(0, Math.min(2.0, beaconIntensity));
+    const show = beaconVisible && clamped > 0.005;
+    glowDisc.visible = show;
+    haloMesh.visible = show;
+    if (show) {
+      glowDiscMat.color.copy(beaconColor);
+      haloMat.color.copy(beaconColor);
+      glowDiscMat.opacity = Math.min(0.42, clamped * 0.22);
+      haloMat.opacity = Math.min(0.48, clamped * 0.28);
+    }
+  };
+  const beaconLight: EmissiveLightHandle = {
+    color: beaconColor,
+    get intensity() {
+      return beaconIntensity;
+    },
+    set intensity(v: number) {
+      beaconIntensity = v;
+      syncBeaconGlow();
+    },
+    get visible() {
+      return beaconVisible;
+    },
+    set visible(v: boolean) {
+      beaconVisible = v;
+      syncBeaconGlow();
+    },
+  };
+
+  geos.push(plinthGeo, brassRimGeo, glyphGeo, postGeo, bulbGeo, glowDiscGeo, haloGeo);
+  mats.push(plinthMat, brassRimMat, ringMat, glowDiscMat, haloMat);
 
   let phase = 0;
   return {
@@ -926,7 +994,7 @@ export function createSanctuaryChronoPad(
       if (typeof cherenkovHex === 'number') {
         ringMat.color.setHex(cherenkovHex);
         ringMat.emissive.setHex(cherenkovHex);
-        beaconLight.color.setHex(cherenkovHex);
+        beaconColor.setHex(cherenkovHex);
       }
       const pulse = 0.85 + Math.sin(phase) * 0.28;
       ringMat.emissiveIntensity = (docked ? 0.95 : 1.55) * pulse;
