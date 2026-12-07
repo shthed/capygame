@@ -53,6 +53,7 @@ import {
   FACTORY_IDB_DB_NAME,
   canUseFactorySaveWorker,
   clearAllFactoryRevisionsInIdb,
+  measureUtf8ByteLength,
   disposeFactorySaveWorker,
   pruneFactoryRevisionsInIdb,
   readFactoryRevisionFromIdb,
@@ -1420,7 +1421,7 @@ export class ProgressionService {
     this.cachedStats = importedClean;
     this.cachedSettings = res.settings;
     const importedFactoryBytes = importedClean.capytorioFactory
-      ? JSON.stringify(importedClean.capytorioFactory).length
+      ? measureUtf8ByteLength(JSON.stringify(importedClean.capytorioFactory))
       : 0;
     if (importedFactoryBytes < this.factoryOverflowThresholdBytes) {
       void clearAllFactoryRevisionsInIdb();
@@ -1483,6 +1484,7 @@ export class ProgressionService {
     const targetRev = Math.max(this.lastKnownRev, storedMeta?.rev ?? 0) + 1;
     const machineCount = stats.capytorioFactory?.machines?.length ?? 0;
     const tabId = this.getTabId();
+    const factoryBytes = measureUtf8ByteLength(factoryJson);
 
     const commitPromise = (async (): Promise<boolean> => {
       // Phase 1: Durably stage the oversized factory blob into IndexedDB keyed by targetRev
@@ -1490,7 +1492,7 @@ export class ProgressionService {
         rev: targetRev,
         tabId,
         updatedAtMs: timestampMs,
-        bytes: factoryJson.length,
+        bytes: factoryBytes,
         machineCount,
         factoryJson,
       });
@@ -1504,7 +1506,7 @@ export class ProgressionService {
       const pointer: CapytorioFactoryOverflowPointer = {
         store: FACTORY_IDB_DB_NAME,
         rev: targetRev,
-        bytes: factoryJson.length,
+        bytes: factoryBytes,
         machineCount,
         updatedAtMs: timestampMs,
       };
@@ -1754,7 +1756,8 @@ export class ProgressionService {
 
     const factoryJson = stats.capytorioFactory ? JSON.stringify(stats.capytorioFactory) : '';
     const exceedsOverflowThreshold =
-      Boolean(stats.capytorioFactory) && factoryJson.length >= this.factoryOverflowThresholdBytes;
+      Boolean(stats.capytorioFactory) &&
+      measureUtf8ByteLength(factoryJson) >= this.factoryOverflowThresholdBytes;
 
     if (exceedsOverflowThreshold) {
       // Preserve existing overflow pointer synchronously (especially during pagehide/beforeunload)

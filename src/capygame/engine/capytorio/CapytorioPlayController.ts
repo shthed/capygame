@@ -112,6 +112,7 @@ import {
   worldToCapytorioGridZLite as worldToCapytorioGridZ,
 } from './CapytorioStateGuard';
 import type { CapytorioRuntimeBundle } from './CapytorioModuleLoader';
+import type { CapytorioHostBridge } from './CapytorioHostBridge';
 
 const CAPYTORIO_OBLIQUE_PITCH_RAD = (68 * Math.PI) / 180;
 const CAPYTORIO_HIGH_ORBIT_PITCH_RAD = (84 * Math.PI) / 180;
@@ -179,8 +180,7 @@ const _charStepInputScratch = {
  * and Capytorio controller code only loads on Capytorio mode entry.
  */
 export class CapytorioPlayController {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private readonly host: any;
+  private readonly host: CapytorioHostBridge;
   private tutorialTravelZoomActive: boolean = false;
   private wasTutorialActive: boolean = false;
   /** Last engine topology revision seen by the profiler (counts rebuild-triggering bumps per frame). */
@@ -237,8 +237,7 @@ export class CapytorioPlayController {
   private readonly orbitVisualsScratch: CapytorioSpacePlatformOrbitVisual[] = [];
   private readonly speakerEventsScratch: SpeakerAlertEvent[] = [];
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  public constructor(host: any) {
+  public constructor(host: CapytorioHostBridge) {
     this.host = host;
   }
 
@@ -823,7 +822,7 @@ export class CapytorioPlayController {
       if (this.host.disposed) return;
       const universe = this.host.capytorioUniverse;
       if (universe) {
-        for (const sid of universe.listSurfaceIds()) {
+        for (const sid of universe.listSurfaces()) {
           const eng = universe.getSurfaceEngine(sid);
           if (eng && !eng.railNetwork) {
             eng.attachRailModules(
@@ -840,7 +839,7 @@ export class CapytorioPlayController {
           tier.createVehicleSystem()
         );
       }
-      if (this.host.capytorioRenderer && !this.host.capytorioRenderer.railRenderer) {
+      if (this.host.capytorioRenderer && !this.host.capytorioRenderer.hasRailRenderer()) {
         this.host.capytorioRenderer.attachRailRenderer(tier.createRailRenderer());
       }
       this.emitCapytorioSnapshot();
@@ -861,7 +860,7 @@ export class CapytorioPlayController {
         universe.attachSpacePlatformEngine(sharedSpace);
       }
       if (universe) {
-        for (const sid of universe.listSurfaceIds()) {
+        for (const sid of universe.listSurfaces()) {
           const eng = universe.getSurfaceEngine(sid);
           if (eng && (!eng.spacePlatformEngine || !eng.orbitalLogistics)) {
             eng.attachSpaceModules(
@@ -878,7 +877,7 @@ export class CapytorioPlayController {
           this.host.capytorioEngine.triggerTechs ?? rt.createTriggerTechs()
         );
       }
-      if (this.host.capytorioRenderer && !this.host.capytorioRenderer.spacePlatformRenderer) {
+      if (this.host.capytorioRenderer && !this.host.capytorioRenderer.hasSpacePlatformRenderer()) {
         this.host.capytorioRenderer.attachSpacePlatformRenderer(tier.createSpacePlatformRenderer());
       }
       this.emitCapytorioSnapshot();
@@ -895,7 +894,7 @@ export class CapytorioPlayController {
       const universe = this.host.capytorioUniverse;
       const engines: CapytorioFactoryEngine[] = [];
       if (universe) {
-        for (const sid of universe.listSurfaceIds()) {
+        for (const sid of universe.listSurfaces()) {
           const eng = universe.getSurfaceEngine(sid);
           if (eng) engines.push(eng);
         }
@@ -2535,7 +2534,7 @@ export class CapytorioPlayController {
     // Blueprint-Style Ghost Rail Planner: position, lock, rotate, and confirm via toolbar button
     if (tool === 'rail' && this.host.capytorioEngine.railNetwork && this.host.capytorioEngine.railPlanner) {
       const eng = this.host.capytorioEngine;
-      const rn = eng.railNetwork;
+      const rn = eng.railNetwork!;
       const elevated = eng.railElevatedLayer && eng.isElevatedRailsUnlocked();
 
       // Clicking an open green build arrow anchors the curved path planner at that rail port
@@ -3348,7 +3347,8 @@ export class CapytorioPlayController {
     if (typeof gx === 'number' && typeof gz === 'number') {
       ok = this.host.capytorioEngine.setMachineRecipeQualityAt(gx, gz, quality as never);
     } else {
-      ok = this.host.capytorioEngine.setSelectedRecipeQuality(quality as never);
+      this.host.capytorioEngine.setSelectedRecipeQuality(quality as never);
+      ok = true;
     }
     if (ok) {
       AudioService.playCapytorioUiClick('tool');
@@ -3382,8 +3382,12 @@ export class CapytorioPlayController {
     gzB: number,
     color?: 'red' | 'green'
   ): boolean {
-    if (!this.host.capytorioEngine) return false;
-    const ok = this.host.capytorioEngine.disconnectCircuitWireAt(gxA, gzA, gxB, gzB, color);
+    const engine = this.host.capytorioEngine;
+    if (!engine) return false;
+    const ok = color
+      ? engine.disconnectCircuitWireAt(gxA, gzA, gxB, gzB, color)
+      : engine.disconnectCircuitWireAt(gxA, gzA, gxB, gzB, 'red') ||
+        engine.disconnectCircuitWireAt(gxA, gzA, gxB, gzB, 'green');
     if (ok) {
       AudioService.playCapytorioUiClick('tool');
       this.host.markCapytorioDirty();
@@ -3613,10 +3617,12 @@ export class CapytorioPlayController {
       this.host.capytorioEngine.railPlanner
     ) {
       const eng = this.host.capytorioEngine;
+      const rn = eng.railNetwork!;
+      const rp = eng.railPlanner!;
       if (!this.railPlannerAnchor) {
         const anchorGx = prevPlacedGx ?? gx;
         const anchorGz = prevPlacedGz ?? gz;
-        const arrow = eng.railNetwork.findNearestBuildArrowPort(
+        const arrow = rn.findNearestBuildArrowPort(
           anchorGx,
           anchorGz,
           eng.railElevatedLayer,
@@ -3631,8 +3637,8 @@ export class CapytorioPlayController {
           });
         } else {
           const existingSeg =
-            eng.railNetwork.getSegmentAt(anchorGx, anchorGz, eng.railElevatedLayer) ??
-            eng.railNetwork.getSegmentAt(anchorGx, anchorGz, !eng.railElevatedLayer);
+            rn.getSegmentAt(anchorGx, anchorGz, eng.railElevatedLayer) ??
+            rn.getSegmentAt(anchorGx, anchorGz, !eng.railElevatedLayer);
           if (existingSeg) {
             this.setRailPlannerAnchor({
               gx: existingSeg.gx,
@@ -3641,12 +3647,12 @@ export class CapytorioPlayController {
               elevated: existingSeg.elevated,
             });
           } else {
-            const snapped = eng.railPlanner.snapSinglePiece(
+            const snapped = rp.snapSinglePiece(
               anchorGx,
               anchorGz,
               eng.railDir16,
               eng.railElevatedLayer,
-              eng.railNetwork
+              rn
             );
             this.setRailPlannerAnchor({
               gx: snapped.gx,
@@ -3861,7 +3867,7 @@ export class CapytorioPlayController {
           anchoredClickCommit: true,
         };
       } else {
-        const arrow = eng.railNetwork.findNearestBuildArrowPort(hit.gx, hit.gz, elevated, 3.2);
+        const arrow = eng.railNetwork?.findNearestBuildArrowPort(hit.gx, hit.gz, elevated, 3.2) ?? null;
         if (arrow) {
           this.activeSmartRailDragOrigin = {
             gx: arrow.gx,
@@ -4832,7 +4838,7 @@ export class CapytorioPlayController {
       this.boopHeld = false;
       this.boopHoldTimerSec = 0;
       this.host.heroCapy.visible = false;
-      this.host.capytorioEngine.setVehicleDriveInput(
+      this.host.capytorioEngine?.setVehicleDriveInput(
         simPaused ? 0 : this.host.moveInput.x,
         simPaused ? 0 : this.host.moveInput.z,
         simPaused ? false : this.vehicleFireHeld
@@ -6671,7 +6677,7 @@ export class CapytorioPlayController {
       this.refreshLockedRailGhostPreview();
     } else if (this.activeSmartRailDragOrigin) {
       this.refreshSmartRailDragPreview();
-    } else if (this.railPlannerAnchor) {
+    } else if (this.railPlannerAnchor && this.host.capytorioEngine) {
       this.refreshRailPlannerPreview(
         this.host.capytorioEngine.hoveredGx,
         this.host.capytorioEngine.hoveredGz

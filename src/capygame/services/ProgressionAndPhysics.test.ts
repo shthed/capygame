@@ -1450,12 +1450,14 @@ test('Open-World Unified Forest Island: zero overlapping areas, zero bridges, se
   const openGroundY = sampleContiguousGroundY(280, 0, null, 0);
   assert.equal(openGroundY, OPEN_OCEAN_SEABED_Y);
 
-  // 5. Far-hemisphere Capytorio endless continental terrain (wx >= 500) is flat at y = 0.0 with no bounds
-  assert.equal(sampleContiguousGroundY(1200, 0, null, 0), 0.0);
-  assert.equal(sampleContiguousGroundY(4200, -1850, null, 0), 0.0);
+  // 5. Capytorio (Nauvis) is flat at y = 0.0 everywhere while Earth stays open ocean past the island beach rim
+  assert.equal(sampleContiguousGroundY(1200, 0, null, 0, 'capytorio'), 0.0);
+  assert.equal(sampleContiguousGroundY(4200, -1850, null, 0, 'capytorio'), 0.0);
+  assert.equal(sampleContiguousGroundY(1200, 0, null, 0, 'sanctuary'), OPEN_OCEAN_SEABED_Y);
+  assert.equal(sampleContiguousGroundY(1200, 0, null, 0), OPEN_OCEAN_SEABED_Y);
 
   const fluid = new ShallowWaterFluidSolver();
-  const sample = fluid.sampleFluid(280, OPEN_OCEAN_SURFACE_Y - 0.1, 0, 0.68, null);
+  const sample = fluid.sampleFluid(280, OPEN_OCEAN_SURFACE_Y - 0.1, 0, 0.68, null, 'sanctuary');
   assert.equal(sample.inFluid, true);
   assert.ok(sample.buoyancyAccelY > 15, 'Open ocean supplies upward Archimedes buoyancy');
 });

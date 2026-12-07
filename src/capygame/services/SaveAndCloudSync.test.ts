@@ -12,8 +12,12 @@ import {
 } from './ProgressionService';
 import {
   FACTORY_IDB_DB_NAME,
+  closeCachedFactoryIdb,
+  measureUtf8ByteLength,
+  readFactoryRevisionFromIdb,
   setFactoryIdbAdapterForTest,
   stageFactorySaveOffThread,
+  writeFactoryRevisionToIdb,
   type FactoryIdbRevisionRecord,
 } from './FactoryIndexedDbStore';
 import {
@@ -1535,6 +1539,154 @@ test('Regression: concurrent other-tab IDB save during compaction is never overw
     env.cleanup();
   }
 });
+
+test('Regression (Bug 4): UTF-8 byte-length save overflow threshold & cached IndexedDB connection handle with onversionchange cleanup', async () => {
+  // 1. Multi-byte UTF-8 characters must be counted in UTF-8 bytes, not UTF-16 .length
+  const ascii = 'capy';
+  const multiByte = '\u6c34'.repeat(40); // 40 UTF-16 code units = 120 UTF-8 bytes (3 bytes each)
+  assert.equal(measureUtf8ByteLength(ascii), 4);
+  assert.equal(multiByte.length, 40);
+  assert.equal(measureUtf8ByteLength(multiByte), 120);
+
+  const idbRecords = new Map<number, FactoryIdbRevisionRecord>();
+  setFactoryIdbAdapterForTest({
+    writeRevision: async (rec) => {
+      idbRecords.set(rec.rev, rec);
+      return true;
+    },
+    readRevision: async (rev) => idbRecords.get(rev) ?? null,
+    listAllRevisions: async () => Array.from(idbRecords.values()),
+    pruneExcept: async (keepRev) => {
+      for (const k of Array.from(idbRecords.keys())) {
+        if (k !== keepRev) idbRecords.delete(k);
+      }
+    },
+    clearAll: async () => {
+      idbRecords.clear();
+    },
+  });
+
+  try {
+    const payload = { version: 7, mapGen: { seed: 1 }, machines: [], note: multiByte };
+    const json = JSON.stringify(payload);
+    const utf16Len = json.length;
+    const utf8Bytes = measureUtf8ByteLength(json);
+    assert.ok(utf8Bytes > utf16Len + 40, 'Multi-byte JSON must exceed UTF-16 length by >40 bytes');
+
+    // Threshold sits strictly between UTF-16 length and UTF-8 byte length -> must overflow!
+    const threshold = utf16Len + 10;
+    const staged = await stageFactorySaveOffThread({
+      rev: 1,
+      tabId: 'tab_utf8',
+      updatedAtMs: 1234,
+      machineCount: 0,
+      overflowThresholdBytes: threshold,
+      factorySnapshot: payload,
+    });
+    assert.equal(staged.ok, true);
+    assert.equal(staged.overflowed, true, 'UTF-8 byte measurement must trigger overflow even when .length < threshold');
+    assert.equal(staged.bytes, utf8Bytes);
+    assert.equal(idbRecords.get(1)?.bytes, utf8Bytes);
+  } finally {
+    setFactoryIdbAdapterForTest(null);
+  }
+
+  // 2. Real IndexedDB handle caching & onversionchange invalidation
+  const prevIndexedDb = (globalThis as Record<string, unknown>).indexedDB;
+  let openCalls = 0;
+  let closeCalls = 0;
+  const mockStore = new Map<number, FactoryIdbRevisionRecord>();
+  const openedDbs: Array<{ onversionchange: (() => void) | null; onclose: (() => void) | null }> = [];
+
+  const mockIndexedDb = {
+    open: () => {
+      openCalls++;
+      const req: Record<string, unknown> = {
+        result: null,
+        onupgradeneeded: null,
+        onsuccess: null,
+        onerror: null,
+        onblocked: null,
+      };
+      const fakeDb = {
+        objectStoreNames: { contains: () => true },
+        onversionchange: null as (() => void) | null,
+        onclose: null as (() => void) | null,
+        close: () => {
+          closeCalls++;
+        },
+        transaction: () => {
+          const tx: Record<string, unknown> = {
+            oncomplete: null,
+            onerror: null,
+            onabort: null,
+            objectStore: () => ({
+              put: (rec: FactoryIdbRevisionRecord) => {
+                mockStore.set(rec.rev, rec);
+                queueMicrotask(() => {
+                  (tx.oncomplete as (() => void) | null)?.();
+                });
+              },
+              get: (rev: number) => {
+                const getReq: Record<string, unknown> = {
+                  result: mockStore.get(rev),
+                  onsuccess: null,
+                  onerror: null,
+                };
+                queueMicrotask(() => {
+                  (getReq.onsuccess as (() => void) | null)?.();
+                });
+                return getReq;
+              },
+            }),
+          };
+          return tx;
+        },
+      };
+      openedDbs.push(fakeDb);
+      req.result = fakeDb;
+      queueMicrotask(() => {
+        (req.onsuccess as (() => void) | null)?.();
+      });
+      return req;
+    },
+  };
+
+  try {
+    closeCachedFactoryIdb();
+    (globalThis as Record<string, unknown>).indexedDB = mockIndexedDb;
+
+    const okWrite = await writeFactoryRevisionToIdb({
+      rev: 10,
+      tabId: 'tab_cache',
+      updatedAtMs: 5000,
+      bytes: 20,
+      machineCount: 1,
+      factoryJson: '{"version":7}',
+    });
+    assert.equal(okWrite, true);
+    const readBack = await readFactoryRevisionFromIdb(10);
+    assert.equal(readBack?.factoryJson, '{"version":7}');
+    assert.equal(openCalls, 1, 'Second IDB transaction must reuse cached IDBDatabase handle');
+    assert.equal(closeCalls, 0, 'Cached IDBDatabase must stay open across transactions');
+
+    // Simulate another tab upgrading schema -> onversionchange closes & clears cache
+    openedDbs[0].onversionchange?.();
+    assert.equal(closeCalls, 1, 'onversionchange must close cached IDBDatabase handle');
+
+    const readAfterUpgrade = await readFactoryRevisionFromIdb(10);
+    assert.equal(readAfterUpgrade?.factoryJson, '{"version":7}');
+    assert.equal(openCalls, 2, 'Next operation after onversionchange must open a fresh IDBDatabase handle');
+  } finally {
+    closeCachedFactoryIdb();
+    if (prevIndexedDb === undefined) {
+      delete (globalThis as Record<string, unknown>).indexedDB;
+    } else {
+      (globalThis as Record<string, unknown>).indexedDB = prevIndexedDb;
+    }
+  }
+});
+
 
 
 

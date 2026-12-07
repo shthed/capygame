@@ -48,6 +48,7 @@ interface SurfaceEntry {
   engine: CapytorioFactoryEngine;
   backgroundAccumSec: number;
   lastSteppedSimSec: number;
+  offloadGeneration: number;
 }
 
 /**
@@ -161,6 +162,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       engine,
       backgroundAccumSec: 0,
       lastSteppedSimSec: this.universeSimSec,
+      offloadGeneration: 0,
     };
     this.surfaces.set(surfaceId, nextEntry);
     if (prevEntry) {
@@ -174,6 +176,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
     if (makeActive) {
       this.activeSurfaceId = surfaceId;
       if (this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)) {
+        nextEntry.offloadGeneration++;
         this.bgWorkerBridge.unregisterBackgroundSurface(surfaceId);
       }
       // Hand off the outgoing previously active surface to the background worker if eligible
@@ -185,6 +188,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       }
     } else if (surfaceId !== this.activeSurfaceId) {
       if (this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)) {
+        nextEntry.offloadGeneration++;
         this.bgWorkerBridge.unregisterBackgroundSurface(surfaceId);
       }
       this.tryOffloadSurfaceToWorker(nextEntry, this.universeSimSec);
@@ -207,6 +211,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
   private tryOffloadSurfaceToWorker(entry: SurfaceEntry, simSec: number): void {
     if (entry.surfaceId === this.activeSurfaceId) return;
     if (!this.canOffloadSurfaceToWorker(entry.surfaceId)) return;
+    entry.offloadGeneration++;
     this.bgWorkerBridge.registerBackgroundSurface(
       entry.surfaceId,
       entry.engine.serialize(),
@@ -281,6 +286,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       const entry = this.surfaceList[i];
       if (!this.bgWorkerBridge.isSurfaceOffloaded(entry.surfaceId)) continue;
       const surfaceId = entry.surfaceId;
+      const expectedGen = ++entry.offloadGeneration;
       const cached = this.bgWorkerBridge.getLatestSnapshot(surfaceId);
       if (cached && cached.lastSteppedSimSec >= entry.lastSteppedSimSec) {
         this.applyWorkerStatePreservingSharedPlayerState(entry, cached.state);
@@ -288,7 +294,12 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       }
       const revAfterSync = entry.engine.topologyRevision;
       void this.bgWorkerBridge.extractSurfaceAsync(surfaceId).then((workerState) => {
-        if (workerState && this.surfaces.get(surfaceId) === entry) {
+        if (
+          workerState &&
+          this.surfaces.get(surfaceId) === entry &&
+          entry.offloadGeneration === expectedGen &&
+          !this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)
+        ) {
           this.applyWorkerStatePreservingSharedPlayerState(entry, workerState, revAfterSync);
           entry.lastSteppedSimSec = Math.max(entry.lastSteppedSimSec, this.universeSimSec);
         }
@@ -300,6 +311,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
   private releaseAllOffloadedSurfaces(): void {
     for (const entry of this.surfaceList) {
       if (this.bgWorkerBridge.isSurfaceOffloaded(entry.surfaceId)) {
+        entry.offloadGeneration++;
         this.bgWorkerBridge.unregisterBackgroundSurface(entry.surfaceId);
       }
     }
@@ -460,10 +472,14 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
     const nextEntry = this.surfaces.get(surfaceId);
     this.activeSurfaceId = surfaceId;
 
+    if (prevEntry && nextEntry) {
+      nextEntry.engine.copySharedPlayerStateFrom(prevEntry.engine);
+    }
     if (prevEntry) {
       this.tryOffloadSurfaceToWorker(prevEntry, prevEntry.lastSteppedSimSec);
     }
     if (nextEntry && this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)) {
+      const expectedGen = ++nextEntry.offloadGeneration;
       const cached = this.bgWorkerBridge.getLatestSnapshot(surfaceId);
       if (cached && cached.lastSteppedSimSec >= nextEntry.lastSteppedSimSec) {
         this.applyWorkerStatePreservingSharedPlayerState(nextEntry, cached.state);
@@ -471,7 +487,12 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       }
       const revAfterSync = nextEntry.engine.topologyRevision;
       void this.bgWorkerBridge.extractSurfaceAsync(surfaceId).then((workerState) => {
-        if (workerState && this.surfaces.get(surfaceId) === nextEntry) {
+        if (
+          workerState &&
+          this.surfaces.get(surfaceId) === nextEntry &&
+          nextEntry.offloadGeneration === expectedGen &&
+          !this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)
+        ) {
           this.applyWorkerStatePreservingSharedPlayerState(nextEntry, workerState, revAfterSync);
           nextEntry.lastSteppedSimSec = Math.max(nextEntry.lastSteppedSimSec, this.universeSimSec);
         }
@@ -488,9 +509,18 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
     const nextEntry = this.surfaces.get(surfaceId);
     this.activeSurfaceId = surfaceId;
 
+    if (prevEntry && nextEntry) {
+      nextEntry.engine.copySharedPlayerStateFrom(prevEntry.engine);
+    }
     if (nextEntry && this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)) {
+      const expectedGen = ++nextEntry.offloadGeneration;
       const workerState = await this.bgWorkerBridge.extractSurfaceAsync(surfaceId);
-      if (workerState && this.surfaces.get(surfaceId) === nextEntry) {
+      if (
+        workerState &&
+        this.surfaces.get(surfaceId) === nextEntry &&
+        nextEntry.offloadGeneration === expectedGen &&
+        !this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)
+      ) {
         this.applyWorkerStatePreservingSharedPlayerState(nextEntry, workerState);
         nextEntry.lastSteppedSimSec = Math.max(nextEntry.lastSteppedSimSec, this.universeSimSec);
       }
@@ -752,6 +782,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       root.blueprintLibrary = mainRootSnap.blueprintLibrary;
       root.recentTools = mainRootSnap.recentTools;
       root.equipmentGrid = mainRootSnap.equipmentGrid;
+      root.heroWeaponLoadout = mainRootSnap.heroWeaponLoadout;
     }
 
     const resolvedPhysical: CapytorioPlanetId = VALID_PLANET_IDS.has(rootSurfaceId)
@@ -790,6 +821,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       delete child.blueprintLibrary;
       delete child.recentTools;
       delete child.equipmentGrid;
+      delete child.heroWeaponLoadout;
       delete child.triggerProgress;
       delete child.repeatableTechLevels;
       delete child.researchQueue;

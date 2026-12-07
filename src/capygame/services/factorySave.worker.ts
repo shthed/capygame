@@ -3,18 +3,13 @@
 // Dedicated Web Worker for CapyGame factory autosave serialization and IndexedDB staging.
 // Moves heavy JSON.stringify() and IndexedDB transactions off the UI/render main thread.
 
-const FACTORY_IDB_DB_NAME = 'capy_game_factory_idb_v1';
-const FACTORY_IDB_STORE_NAME = 'factory_revisions';
-const FACTORY_IDB_DB_VERSION = 1;
-
-interface FactoryIdbRevisionRecord {
-  rev: number;
-  tabId: string;
-  updatedAtMs: number;
-  bytes: number;
-  machineCount: number;
-  factoryJson: string;
-}
+import {
+  FACTORY_IDB_DB_NAME,
+  FACTORY_IDB_DB_VERSION,
+  FACTORY_IDB_STORE_NAME,
+  measureUtf8ByteLength,
+  type FactoryIdbRevisionRecord,
+} from './FactoryIdbConstants';
 
 type WorkerInboundMessage =
   | {
@@ -56,9 +51,25 @@ type WorkerOutboundMessage =
       ok: boolean;
     };
 
+let cachedWorkerIdb: IDBDatabase | null = null;
+let pendingWorkerIdbOpen: Promise<IDBDatabase | null> | null = null;
+
+function closeCachedWorkerIdb(): void {
+  if (cachedWorkerIdb) {
+    try {
+      cachedWorkerIdb.close();
+    } catch {
+      // Ignore close errors
+    }
+    cachedWorkerIdb = null;
+  }
+}
+
 function openWorkerFactoryIdb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  return new Promise((resolve) => {
+  if (cachedWorkerIdb) return Promise.resolve(cachedWorkerIdb);
+  if (pendingWorkerIdbOpen) return pendingWorkerIdbOpen;
+  pendingWorkerIdbOpen = new Promise<IDBDatabase | null>((resolve) => {
     try {
       const req = indexedDB.open(FACTORY_IDB_DB_NAME, FACTORY_IDB_DB_VERSION);
       req.onupgradeneeded = () => {
@@ -67,13 +78,41 @@ function openWorkerFactoryIdb(): Promise<IDBDatabase | null> {
           db.createObjectStore(FACTORY_IDB_STORE_NAME, { keyPath: 'rev' });
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-      req.onblocked = () => resolve(null);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          if (cachedWorkerIdb === db) {
+            cachedWorkerIdb = null;
+          }
+          try {
+            db.close();
+          } catch {
+            // Ignore close errors on versionchange
+          }
+        };
+        db.onclose = () => {
+          if (cachedWorkerIdb === db) {
+            cachedWorkerIdb = null;
+          }
+        };
+        cachedWorkerIdb = db;
+        pendingWorkerIdbOpen = null;
+        resolve(db);
+      };
+      req.onerror = () => {
+        pendingWorkerIdbOpen = null;
+        resolve(null);
+      };
+      req.onblocked = () => {
+        pendingWorkerIdbOpen = null;
+        resolve(null);
+      };
     } catch {
+      pendingWorkerIdbOpen = null;
       resolve(null);
     }
   });
+  return pendingWorkerIdbOpen;
 }
 
 async function writeRevisionInWorker(record: FactoryIdbRevisionRecord): Promise<boolean> {
@@ -83,20 +122,11 @@ async function writeRevisionInWorker(record: FactoryIdbRevisionRecord): Promise<
     try {
       const tx = db.transaction(FACTORY_IDB_STORE_NAME, 'readwrite');
       tx.objectStore(FACTORY_IDB_STORE_NAME).put(record);
-      tx.oncomplete = () => {
-        db.close();
-        resolve(true);
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve(false);
-      };
-      tx.onabort = () => {
-        db.close();
-        resolve(false);
-      };
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
     } catch {
-      db.close();
+      closeCachedWorkerIdb();
       resolve(false);
     }
   });
@@ -118,20 +148,11 @@ async function pruneRevisionsInWorker(keepRev: number): Promise<boolean> {
           }
         }
       };
-      tx.oncomplete = () => {
-        db.close();
-        resolve(true);
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve(false);
-      };
-      tx.onabort = () => {
-        db.close();
-        resolve(false);
-      };
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
     } catch {
-      db.close();
+      closeCachedWorkerIdb();
       resolve(false);
     }
   });
@@ -144,20 +165,11 @@ async function clearAllRevisionsInWorker(): Promise<boolean> {
     try {
       const tx = db.transaction(FACTORY_IDB_STORE_NAME, 'readwrite');
       tx.objectStore(FACTORY_IDB_STORE_NAME).clear();
-      tx.oncomplete = () => {
-        db.close();
-        resolve(true);
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve(false);
-      };
-      tx.onabort = () => {
-        db.close();
-        resolve(false);
-      };
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
     } catch {
-      db.close();
+      closeCachedWorkerIdb();
       resolve(false);
     }
   });
@@ -188,7 +200,7 @@ workerScope.onmessage = async (event: MessageEvent<WorkerInboundMessage>) => {
       return;
     }
 
-    const bytes = factoryJson.length;
+    const bytes = measureUtf8ByteLength(factoryJson);
     const shouldOverflow = Boolean(msg.forceIdb) || bytes >= msg.overflowThresholdBytes;
     if (shouldOverflow) {
       const staged = await writeRevisionInWorker({

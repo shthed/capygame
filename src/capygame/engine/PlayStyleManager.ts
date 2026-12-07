@@ -397,6 +397,7 @@ import {
   type CapytorioRuntimeBundle,
 } from './capytorio/CapytorioModuleLoader';
 import type { CapytorioPlayController } from './capytorio/CapytorioPlayController';
+import type { CapytorioHostBridge } from './capytorio/CapytorioHostBridge';
 import type { CapytorioUniverseManager } from './capytorio/CapytorioUniverseManager';
 import {
   findClearSanctuarySpot,
@@ -8541,7 +8542,9 @@ export class PlayStyleManager {
           await hydrateRequiredTiers(runtime, initialFactory, this.pendingCapytorioPlanetSurface);
           if (this.disposed) return null;
           if (!this.capytorioController) {
-            this.capytorioController = new runtime.CapytorioPlayController(this);
+            this.capytorioController = new runtime.CapytorioPlayController(
+              this as unknown as CapytorioHostBridge
+            );
             this.capytorioController.wireM2StepCallbacks(this.capytorioStepCallbacks);
           }
           if (!this.capytorioEngine) {
@@ -10559,7 +10562,7 @@ export class PlayStyleManager {
         }
       : null;
     const seeSawTilt = this.physicsBridge?.getSeeSawTiltAngle() ?? 0;
-    return sampleContiguousGroundY(wx, wz, poolSpec, seeSawTilt);
+    return sampleContiguousGroundY(wx, wz, poolSpec, seeSawTilt, this.currentMode);
   }
 
   /**

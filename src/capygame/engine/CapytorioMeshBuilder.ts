@@ -7446,6 +7446,14 @@ export class Capytorio3DRenderer {
     }
   }
 
+  public hasRailRenderer(): boolean {
+    return this.railRenderer !== null;
+  }
+
+  public hasSpacePlatformRenderer(): boolean {
+    return this.spacePlatformRenderer !== null;
+  }
+
   public attachSpacePlatformRenderer(
     renderer: CapytorioSpacePlatformRendererHandle | null
   ): void {

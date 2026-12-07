@@ -1,15 +1,18 @@
-export const FACTORY_IDB_DB_NAME = 'capy_game_factory_idb_v1';
-export const FACTORY_IDB_STORE_NAME = 'factory_revisions';
-export const FACTORY_IDB_DB_VERSION = 1;
+import {
+  FACTORY_IDB_DB_NAME,
+  FACTORY_IDB_DB_VERSION,
+  FACTORY_IDB_STORE_NAME,
+  measureUtf8ByteLength,
+  type FactoryIdbRevisionRecord,
+} from './FactoryIdbConstants';
 
-export interface FactoryIdbRevisionRecord {
-  rev: number;
-  tabId: string;
-  updatedAtMs: number;
-  bytes: number;
-  machineCount: number;
-  factoryJson: string;
-}
+export {
+  FACTORY_IDB_DB_NAME,
+  FACTORY_IDB_DB_VERSION,
+  FACTORY_IDB_STORE_NAME,
+  measureUtf8ByteLength,
+  type FactoryIdbRevisionRecord,
+};
 
 export interface FactoryIdbAdapter {
   writeRevision(record: FactoryIdbRevisionRecord): Promise<boolean>;
@@ -52,9 +55,24 @@ let factorySaveWorkerDisabled = false;
 let factorySaveNextRequestId = 1;
 let factorySaveIdleTimer: ReturnType<typeof setTimeout> | null = null;
 const pendingWorkerRequests = new Map<number, PendingWorkerRequest>();
+let cachedFactoryIdb: IDBDatabase | null = null;
+let pendingFactoryIdbOpen: Promise<IDBDatabase | null> | null = null;
+
+export function closeCachedFactoryIdb(): void {
+  if (cachedFactoryIdb) {
+    try {
+      cachedFactoryIdb.close();
+    } catch {
+      // Ignore close errors
+    }
+    cachedFactoryIdb = null;
+  }
+  pendingFactoryIdbOpen = null;
+}
 
 export function setFactoryIdbAdapterForTest(adapter: FactoryIdbAdapter | null): void {
   testAdapterOverride = adapter;
+  closeCachedFactoryIdb();
   if (adapter) {
     disposeFactorySaveWorker();
   }
@@ -176,7 +194,7 @@ export async function stageFactorySaveSyncOrIdbFallback(
       updatedAtMs: req.updatedAtMs,
     };
   }
-  const bytes = factoryJson.length;
+  const bytes = measureUtf8ByteLength(factoryJson);
   const shouldOverflow = Boolean(req.forceIdb) || bytes >= req.overflowThresholdBytes;
   if (shouldOverflow) {
     const staged = await writeFactoryRevisionToIdb({
@@ -248,7 +266,9 @@ export async function stageFactorySaveOffThread(
 
 function openFactoryIdb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  return new Promise((resolve) => {
+  if (cachedFactoryIdb) return Promise.resolve(cachedFactoryIdb);
+  if (pendingFactoryIdbOpen) return pendingFactoryIdbOpen;
+  pendingFactoryIdbOpen = new Promise<IDBDatabase | null>((resolve) => {
     try {
       const req = indexedDB.open(FACTORY_IDB_DB_NAME, FACTORY_IDB_DB_VERSION);
       req.onupgradeneeded = () => {
@@ -257,13 +277,41 @@ function openFactoryIdb(): Promise<IDBDatabase | null> {
           db.createObjectStore(FACTORY_IDB_STORE_NAME, { keyPath: 'rev' });
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-      req.onblocked = () => resolve(null);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          if (cachedFactoryIdb === db) {
+            cachedFactoryIdb = null;
+          }
+          try {
+            db.close();
+          } catch {
+            // Ignore close errors on versionchange
+          }
+        };
+        db.onclose = () => {
+          if (cachedFactoryIdb === db) {
+            cachedFactoryIdb = null;
+          }
+        };
+        cachedFactoryIdb = db;
+        pendingFactoryIdbOpen = null;
+        resolve(db);
+      };
+      req.onerror = () => {
+        pendingFactoryIdbOpen = null;
+        resolve(null);
+      };
+      req.onblocked = () => {
+        pendingFactoryIdbOpen = null;
+        resolve(null);
+      };
     } catch {
+      pendingFactoryIdbOpen = null;
       resolve(null);
     }
   });
+  return pendingFactoryIdbOpen;
 }
 
 export async function writeFactoryRevisionToIdb(
@@ -278,20 +326,11 @@ export async function writeFactoryRevisionToIdb(
     try {
       const tx = db.transaction(FACTORY_IDB_STORE_NAME, 'readwrite');
       tx.objectStore(FACTORY_IDB_STORE_NAME).put(record);
-      tx.oncomplete = () => {
-        db.close();
-        resolve(true);
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve(false);
-      };
-      tx.onabort = () => {
-        db.close();
-        resolve(false);
-      };
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
     } catch {
-      db.close();
+      closeCachedFactoryIdb();
       resolve(false);
     }
   });
@@ -312,15 +351,11 @@ export async function readFactoryRevisionFromIdb(
       const req = tx.objectStore(FACTORY_IDB_STORE_NAME).get(rev);
       req.onsuccess = () => {
         const result = req.result as FactoryIdbRevisionRecord | undefined;
-        db.close();
         resolve(result && typeof result.factoryJson === 'string' ? result : null);
       };
-      req.onerror = () => {
-        db.close();
-        resolve(null);
-      };
+      req.onerror = () => resolve(null);
     } catch {
-      db.close();
+      closeCachedFactoryIdb();
       resolve(null);
     }
   });
@@ -359,15 +394,11 @@ export async function readAllFactoryRevisionsFromIdb(): Promise<FactoryIdbRevisi
               (r) => r && typeof r.rev === 'number' && typeof r.factoryJson === 'string'
             )
           : [];
-        db.close();
         resolve(rows);
       };
-      req.onerror = () => {
-        db.close();
-        resolve([]);
-      };
+      req.onerror = () => resolve([]);
     } catch {
-      db.close();
+      closeCachedFactoryIdb();
       resolve([]);
     }
   });
@@ -414,20 +445,11 @@ export async function pruneFactoryRevisionsInIdb(keepRev: number): Promise<void>
           }
         }
       };
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve();
-      };
-      tx.onabort = () => {
-        db.close();
-        resolve();
-      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
     } catch {
-      db.close();
+      closeCachedFactoryIdb();
       resolve();
     }
   });
@@ -464,20 +486,11 @@ export async function clearAllFactoryRevisionsInIdb(): Promise<void> {
     try {
       const tx = db.transaction(FACTORY_IDB_STORE_NAME, 'readwrite');
       tx.objectStore(FACTORY_IDB_STORE_NAME).clear();
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve();
-      };
-      tx.onabort = () => {
-        db.close();
-        resolve();
-      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
     } catch {
-      db.close();
+      closeCachedFactoryIdb();
       resolve();
     }
   });

@@ -1888,17 +1888,19 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     const walkBackFromSpore = walkOverlandToward(-24.0, -24.0, 320);
     const modeBackInSanctuary = mgr.currentMode;
 
-    // 2. Swim/Walk East across the open ocean shelf onto Capytorio Frontier Far Hemisphere (wx >= 500) & verify infinite build plains!
+    // 2. Swim East past wx >= 500 on Earth and verify Earth stays open ocean (orbit-only transit to Nauvis), then enter Nauvis cleanly!
     mgr.heroLocalPos.set(484.0, 0, 0.0);
     mgr.resetDachshundTrail();
     mgr.tick(0.03);
-    const walkOntoCapytorio = walkOverlandToward(512.0, 0.0, 220);
+    const walkOntoFarEastOcean = walkOverlandToward(512.0, 0.0, 220);
     const modeOnFarHemisphere = mgr.currentMode;
+    const farEastOceanSwimming = mgr.isSwimmingInPool;
 
-    // Verify blank ore field, starter kit, unbounded far-hemisphere coordinates, and factory automation + belt gliding!
+    // Verify blank ore field, starter kit, unbounded Nauvis coordinates, and factory automation + belt gliding!
     await mgr.ensureCapytorioLoaded();
     mgr.switchMode('capytorio', true);
     mgr.tick(0.03);
+    const modeAfterNauvisEntry = mgr.currentMode;
     const initialSnap = mgr.getCapytorioSnapshot();
     mgr.heroLocalPos.set(1600, 0, -900); // 1.6 km away from (1200, 0) on infinite plain!
     mgr.tick(0.05);
@@ -1923,7 +1925,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     const gensAfterDemolish = mgr.getCapytorioSnapshot().pocketItems.steam_engine ?? 0;
     mgr.resetCapytorioToBlankField();
 
-    // Walk back overland to Sanctuary
+    // Return to Earth Sanctuary
     mgr.switchMode('sanctuary', true);
 
     // 3. Walk SE from Sanctuary (+20.5, +20.5) -> Yuzu Mountain (+110, +137) & test See-Saw torque + Hammer angular impulse!
@@ -1960,8 +1962,10 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
       swimmingInLagoon,
       walkBackFromSporeReached: walkBackFromSpore.reached,
       modeBackInSanctuary,
-      walkOntoCapytorioReached: walkOntoCapytorio.reached,
+      walkOntoFarEastOceanReached: walkOntoFarEastOcean.reached,
       modeOnFarHemisphere,
+      farEastOceanSwimming,
+      modeAfterNauvisEntry,
       infinitePlainGrounded,
       capytorioBlankStart: initialSnap.machineCount === 0,
       capytorioAutomated:
@@ -1993,8 +1997,10 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     contiguousAndPhysicsCheck.modeInSpore !== 'spore' ||
     !contiguousAndPhysicsCheck.walkBackFromSporeReached ||
     contiguousAndPhysicsCheck.modeBackInSanctuary !== 'sanctuary' ||
-    !contiguousAndPhysicsCheck.walkOntoCapytorioReached ||
-    contiguousAndPhysicsCheck.modeOnFarHemisphere !== 'capytorio' ||
+    !contiguousAndPhysicsCheck.walkOntoFarEastOceanReached ||
+    contiguousAndPhysicsCheck.modeOnFarHemisphere !== 'sanctuary' ||
+    !contiguousAndPhysicsCheck.farEastOceanSwimming ||
+    contiguousAndPhysicsCheck.modeAfterNauvisEntry !== 'capytorio' ||
     !contiguousAndPhysicsCheck.infinitePlainGrounded ||
     !contiguousAndPhysicsCheck.capytorioBlankStart ||
     !contiguousAndPhysicsCheck.capytorioAutomated ||

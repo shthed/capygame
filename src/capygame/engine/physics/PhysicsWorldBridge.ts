@@ -389,7 +389,14 @@ export class PhysicsWorldBridge {
     }
 
     // 1. Sample Shallow-Water / SPH Fluid Field for Archimedes Buoyancy & Drag
-    const fluid = this.fluidSolver.sampleFluid(wx, wy, wz, input.radius, this.homePoolSpec);
+    const fluid = this.fluidSolver.sampleFluid(
+      wx,
+      wy,
+      wz,
+      input.radius,
+      this.homePoolSpec,
+      this.activeDistrict
+    );
     const totalVx = input.desiredMoveVx + vx + fluid.flowVx * 0.35;
     const totalVz = input.desiredMoveVz + vz + fluid.flowVz * 0.35;
     const stepHorizDist = Math.hypot(totalVx * dt, totalVz * dt);
@@ -555,7 +562,14 @@ export class PhysicsWorldBridge {
       this.activeDistrict
     );
 
-    const postFluid = this.fluidSolver.sampleFluid(wx, wy, wz, input.radius, this.homePoolSpec);
+    const postFluid = this.fluidSolver.sampleFluid(
+      wx,
+      wy,
+      wz,
+      input.radius,
+      this.homePoolSpec,
+      this.activeDistrict
+    );
     if (postFluid.inFluid) {
       // Coupled gravity + Archimedes upward buoyancy + hydrodynamic vertical/horizontal damping
       vy += (-24.0 * input.gravityScale + postFluid.buoyancyAccelY) * dt;

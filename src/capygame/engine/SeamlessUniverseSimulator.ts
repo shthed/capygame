@@ -6555,8 +6555,8 @@ export class SeamlessUniverseSimulator {
    */
   public syncSpacePlatformMarkers(
     snapshots: ReadonlyArray<{
-      locationPlanetId: CapytorioPlanetId;
-      destinationPlanetId: CapytorioPlanetId | null;
+      locationPlanetId: string;
+      destinationPlanetId: string | null;
       inTransit: boolean;
       transitProgress01: number;
       orbitPhaseRad?: number;
@@ -6592,7 +6592,7 @@ export class SeamlessUniverseSimulator {
     for (let i = 0; i < count; i++) {
       const s = snapshots[i];
       const origin =
-        this.solarPlanetsByCapytorioId.get(s.locationPlanetId) ??
+        this.solarPlanetsByCapytorioId.get(s.locationPlanetId as CapytorioPlanetId) ??
         this.solarPlanetsByCapytorioId.get('nauvis') ??
         this.capyEarthPlanet;
       if (!origin) continue;
@@ -6609,7 +6609,8 @@ export class SeamlessUniverseSimulator {
       let yaw = elapsedSec * 1.1 + i * 0.9;
 
       if (s.inTransit && s.destinationPlanetId) {
-        const dest = this.solarPlanetsByCapytorioId.get(s.destinationPlanetId) ?? origin;
+        const dest =
+          this.solarPlanetsByCapytorioId.get(s.destinationPlanetId as CapytorioPlanetId) ?? origin;
         const dAng = dest.pivot.rotation.y;
         const dCos = Math.cos(dAng);
         const dSin = Math.sin(dAng);
