@@ -19601,17 +19601,36 @@ export function sanitizeCapytorioState(raw: unknown): CapytorioSaveEnvelope | un
     eng.sausageDogsEnabled = surfaceId === 'nauvis';
     if (surfaceId.startsWith('space_platform') && spacePlatforms && spacePlatforms.length > 0) {
       const plat = spacePlatforms.find((p) => p.surfaceId === surfaceId);
-      if (plat && Array.isArray(plat.foundationTiles)) {
+      if (plat) {
         const deckSet = new Set<string>();
-        for (let i = 0; i < plat.foundationTiles.length; i++) {
-          const t = plat.foundationTiles[i];
-          if (Array.isArray(t) && typeof t[0] === 'number' && typeof t[1] === 'number') {
-            deckSet.add(tileKey(Math.round(t[0]), Math.round(t[1])));
+        if (Array.isArray(plat.foundationTiles)) {
+          for (let i = 0; i < plat.foundationTiles.length; i++) {
+            const t = plat.foundationTiles[i];
+            if (Array.isArray(t) && Number.isFinite(t[0]) && Number.isFinite(t[1])) {
+              deckSet.add(tileKey(Math.floor(t[0]), Math.floor(t[1])));
+            }
+          }
+        }
+        if (deckSet.size === 0) {
+          // Match CapytorioSpacePlatformEngine.hydrate() starter 10x10 fallback deck
+          for (let gx = -5; gx <= 4; gx++) {
+            for (let gz = -5; gz <= 4; gz++) {
+              deckSet.add(tileKey(gx, gz));
+            }
           }
         }
         eng.spacePlatformEngine = {
-          hasFoundationAt: (sid: string, gx: number, gz: number) =>
-            sid === surfaceId && deckSet.has(tileKey(gx, gz)),
+          hasFoundationAt: (sid: string, gx: number, gz: number, width = 1, height = 1) => {
+            if (sid !== surfaceId) return false;
+            const x0 = Math.floor(gx);
+            const z0 = Math.floor(gz);
+            for (let dx = 0; dx < width; dx++) {
+              for (let dz = 0; dz < height; dz++) {
+                if (!deckSet.has(tileKey(x0 + dx, z0 + dz))) return false;
+              }
+            }
+            return true;
+          },
         } as unknown as CapytorioSpacePlatformEngineHandle;
       }
     }

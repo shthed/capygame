@@ -634,6 +634,53 @@ test('Feature #13 & #14: Multi-surface v7 save round-trip, legacy v7 compatibili
   // Verify Envelope v1 sanitizer accepts it AND legacy v6/v7 rejection remains intact
   assert.ok(sanitizeCapytorioStateShallow(saved));
   assert.ok(sanitizeCapytorioState(saved));
+
+  // Verify Space Platform deck shim checks full width x height footprint (strips overhanging multi-tile buildings)
+  const platSnap = saved.surfaces[snapshot.surfaceId];
+  const overhangEnvelope = {
+    ...saved,
+    surfaces: {
+      ...saved.surfaces,
+      [snapshot.surfaceId]: {
+        ...platSnap,
+        machines: [
+          ...platSnap.machines,
+          { id: 99999, kind: 'solar', variantItemId: 'solar_panel', gx: 8, gz: -4, dir: 0 },
+        ],
+      },
+    },
+  };
+  const sanitizedOverhang = sanitizeCapytorioState(overhangEnvelope);
+  assert.ok(sanitizedOverhang);
+  const sanitizedPlatMachines = sanitizedOverhang!.surfaces[snapshot.surfaceId].machines;
+  assert.equal(
+    sanitizedPlatMachines.some((m) => m.gx === 8 && m.gz === -4),
+    false,
+    '3x3 solar_panel overhanging past gx=9 into void must be stripped by sanitizeCapytorioState'
+  );
+  assert.equal(
+    sanitizedPlatMachines.some((m) => m.gx === 5 && m.gz === -4 && m.variantItemId === 'solar_panel'),
+    true,
+    'In-bounds 3x3 solar_panel must survive sanitizeCapytorioState'
+  );
+
+  // Verify empty foundationTiles falls back to starter 10x10 deck (-5..4 x -5..4) matching SpacePlatformEngine.hydrate()
+  const emptyDeckEnvelope = {
+    ...saved,
+    spacePlatforms: saved.spacePlatforms!.map((p) =>
+      p.surfaceId === snapshot.surfaceId ? { ...p, foundationTiles: [] as Array<[number, number]> } : p
+    ),
+  };
+  const sanitizedEmptyDeck = sanitizeCapytorioState(emptyDeckEnvelope);
+  assert.ok(sanitizedEmptyDeck);
+  assert.equal(
+    sanitizedEmptyDeck!.surfaces[snapshot.surfaceId].machines.some(
+      (m) => m.gx === -4 && m.gz === -4 && m.variantItemId === 'space_platform_hub'
+    ),
+    true,
+    'Starter 8x8 hub inside -5..4 fallback deck must survive sanitizeCapytorioState when foundationTiles is empty'
+  );
+
   const legacyV7 = {
     version: 7,
     mapGen: saved.surfaces.nauvis.mapGen,
