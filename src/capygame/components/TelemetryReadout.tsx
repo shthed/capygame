@@ -388,8 +388,8 @@ export const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo((pro
         </div>
         <div className="mt-1.5 h-1 w-full rounded-full bg-zinc-800 overflow-hidden">
           <div
-            style={{ width: `${pct}%` }}
-            className={`h-full transition-[width] duration-75 ${
+            style={{ transform: `scaleX(${Math.max(0, Math.min(1, pct / 100))})` }}
+            className={`h-full w-full origin-left transition-transform duration-75 will-change-transform ${
               combo.feverActive ? 'bg-amber-400' : 'bg-sky-400'
             }`}
           />

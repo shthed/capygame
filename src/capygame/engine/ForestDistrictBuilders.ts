@@ -502,14 +502,6 @@ export function buildSanctuaryOnHost(host: ForestBuilderHost): void {
   host.sanctuaryGroup.add(host.homePool.group);
   if (host.isSoftwareGl) {
     host.homePool.lanternLight.visible = false;
-    host.homePool.group.remove(host.homePool.lanternLight);
-  } else {
-    const lanternWorldPos = new THREE.Vector3();
-    host.homePool.group.updateMatrixWorld(true);
-    host.homePool.lanternLight.getWorldPosition(lanternWorldPos);
-    host.homePool.group.remove(host.homePool.lanternLight);
-    host.homePool.lanternLight.position.copy(lanternWorldPos);
-    host.scene.add(host.homePool.lanternLight);
   }
 
   const treeBlueprints: Array<{
@@ -605,11 +597,6 @@ export function buildSanctuaryOnHost(host: ForestBuilderHost): void {
   host.sanctuaryGroup.add(host.chronoPad.group);
   if (host.isSoftwareGl) {
     host.chronoPad.beaconLight.visible = false;
-    host.chronoPad.group.remove(host.chronoPad.beaconLight);
-  } else {
-    host.chronoPad.group.remove(host.chronoPad.beaconLight);
-    host.chronoPad.beaconLight.position.set(host.chronoPadX, 0.85, host.chronoPadZ);
-    host.scene.add(host.chronoPad.beaconLight);
   }
 
   const pebbleGeo = new THREE.DodecahedronGeometry(0.22);
@@ -832,22 +819,35 @@ export function buildSporeWorldOnHost(host: ForestBuilderHost): void {
     new THREE.CylinderGeometry(2.2, 2.2, 0.25, 16)
   );
   const coralGeo = PbrTextureSynthesizer.prepareGeometryForPbr(new THREE.DodecahedronGeometry(0.9));
+  const lilyInst = new THREE.InstancedMesh(lilyGeo, lilyMat, 14);
+  const coralInst = new THREE.InstancedMesh(coralGeo, coralMat, 7);
+  const sporePropDummy = new THREE.Object3D();
+  let coralIdx = 0;
   for (let i = 0; i < 14; i++) {
     const a = (i / 14) * Math.PI * 2;
     const dist = 10 + (i % 3) * 8;
-    const pad = new THREE.Mesh(lilyGeo, lilyMat);
-    pad.position.set(Math.cos(a) * dist, 0.08, Math.sin(a) * dist);
-    pad.receiveShadow = true;
-    pad.userData.ignoreCameraFade = true;
-    host.sporeGroup.add(pad);
+    sporePropDummy.position.set(Math.cos(a) * dist, 0.08, Math.sin(a) * dist);
+    sporePropDummy.rotation.set(0, 0, 0);
+    sporePropDummy.scale.set(1, 1, 1);
+    sporePropDummy.updateMatrix();
+    lilyInst.setMatrixAt(i, sporePropDummy.matrix);
 
-    if (i % 2 === 0) {
-      const coral = new THREE.Mesh(coralGeo, coralMat);
-      coral.position.set(Math.cos(a) * dist, 0.65, Math.sin(a) * dist);
-      coral.castShadow = true;
-      host.sporeGroup.add(coral);
+    if (i % 2 === 0 && coralIdx < 7) {
+      sporePropDummy.position.set(Math.cos(a) * dist, 0.65, Math.sin(a) * dist);
+      sporePropDummy.updateMatrix();
+      coralInst.setMatrixAt(coralIdx++, sporePropDummy.matrix);
     }
   }
+  lilyInst.instanceMatrix.needsUpdate = true;
+  lilyInst.receiveShadow = true;
+  lilyInst.userData.ignoreCameraFade = true;
+  lilyInst.matrixAutoUpdate = false;
+  lilyInst.updateMatrix();
+  coralInst.instanceMatrix.needsUpdate = true;
+  coralInst.castShadow = true;
+  coralInst.matrixAutoUpdate = false;
+  coralInst.updateMatrix();
+  host.sporeGroup.add(lilyInst, coralInst);
 
   host.sporeRippleTexture = RealisticWorldEnvironment.createWaterRippleDataTexture();
   const lagoonWaterHex = parseHexColorString(host.proceduralConfig.world.waterColorHex, 0x0ea5e9);
@@ -874,6 +874,11 @@ export function buildSporeWorldOnHost(host: ForestBuilderHost): void {
   host.resetSporeGame();
 }
 
+let sharedRunnerTrackGeo: THREE.BufferGeometry | null = null;
+let sharedRunnerTrackMat: THREE.MeshStandardMaterial | null = null;
+let sharedRunnerRailGeo: THREE.BufferGeometry | null = null;
+let sharedRunnerRailMat: THREE.MeshStandardMaterial | null = null;
+
 export function spawnRunnerTrackSegmentOnHost(host: ForestBuilderHost, zPos: number): void {
   const basaltTex = RealisticWorldEnvironment.getTextureSet('basalt');
   const timberTex = RealisticWorldEnvironment.getTextureSet('timber');
@@ -881,10 +886,14 @@ export function spawnRunnerTrackSegmentOnHost(host: ForestBuilderHost, zPos: num
   segment.position.set(0, 0, zPos);
   segment.userData.ignoreCameraFade = true;
 
-  const trackGeo = PbrTextureSynthesizer.prepareGeometryForPbr(new THREE.BoxGeometry(9.2, 0.4, 24));
-  const track = new THREE.Mesh(
-    trackGeo,
-    new THREE.MeshStandardMaterial({
+  if (!sharedRunnerTrackGeo) {
+    sharedRunnerTrackGeo = PbrTextureSynthesizer.prepareGeometryForPbr(
+      new THREE.BoxGeometry(9.2, 0.4, 24)
+    );
+    sharedRunnerTrackGeo.userData.sharedAsset = true;
+  }
+  if (!sharedRunnerTrackMat) {
+    sharedRunnerTrackMat = new THREE.MeshStandardMaterial({
       color: 0x3b82f6,
       map: basaltTex.albedo,
       normalMap: basaltTex.normal,
@@ -893,26 +902,42 @@ export function spawnRunnerTrackSegmentOnHost(host: ForestBuilderHost, zPos: num
       aoMap: basaltTex.ao,
       roughness: 0.52,
       metalness: 0.14,
-    })
-  );
+    });
+    sharedRunnerTrackMat.userData.sharedAsset = true;
+  }
+  const track = new THREE.Mesh(sharedRunnerTrackGeo, sharedRunnerTrackMat);
   track.position.set(0, -0.2, 0);
   track.receiveShadow = true;
+  track.matrixAutoUpdate = false;
+  track.updateMatrix();
   segment.add(track);
 
-  const railMat = new THREE.MeshStandardMaterial({
-    color: 0xfacc15,
-    map: timberTex.albedo,
-    normalMap: timberTex.normal,
-    normalScale: new THREE.Vector2(0.64, 0.64),
-    roughnessMap: timberTex.roughness,
-    aoMap: timberTex.ao,
-    roughness: 0.35,
-  });
-  const railGeo = PbrTextureSynthesizer.prepareGeometryForPbr(new THREE.BoxGeometry(0.3, 0.35, 24));
-  const railL = new THREE.Mesh(railGeo, railMat);
+  if (!sharedRunnerRailMat) {
+    sharedRunnerRailMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      map: timberTex.albedo,
+      normalMap: timberTex.normal,
+      normalScale: new THREE.Vector2(0.64, 0.64),
+      roughnessMap: timberTex.roughness,
+      aoMap: timberTex.ao,
+      roughness: 0.35,
+    });
+    sharedRunnerRailMat.userData.sharedAsset = true;
+  }
+  if (!sharedRunnerRailGeo) {
+    sharedRunnerRailGeo = PbrTextureSynthesizer.prepareGeometryForPbr(
+      new THREE.BoxGeometry(0.3, 0.35, 24)
+    );
+    sharedRunnerRailGeo.userData.sharedAsset = true;
+  }
+  const railL = new THREE.Mesh(sharedRunnerRailGeo, sharedRunnerRailMat);
   railL.position.set(-4.5, 0.1, 0);
-  const railR = railL.clone();
-  railR.position.x = 4.5;
+  railL.matrixAutoUpdate = false;
+  railL.updateMatrix();
+  const railR = new THREE.Mesh(sharedRunnerRailGeo, sharedRunnerRailMat);
+  railR.position.set(4.5, 0.1, 0);
+  railR.matrixAutoUpdate = false;
+  railR.updateMatrix();
   segment.add(railL, railR);
 
   host.runnerGroup.add(segment);

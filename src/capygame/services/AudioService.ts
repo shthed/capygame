@@ -89,6 +89,7 @@ class CapyAudioService {
 
   private lifecycleHooked: boolean = false;
   private visibilityChangeHandler: (() => void) | null = null;
+  private pendingContextInitTimer: ReturnType<typeof setTimeout> | null = null;
   private isGamePaused: boolean = false;
   private wasMusicPlayingBeforePause: boolean = false;
 
@@ -130,6 +131,30 @@ class CapyAudioService {
     document.addEventListener('visibilitychange', this.visibilityChangeHandler);
   }
 
+  private openAudioContextNow(): void {
+    if (this.ctx && this.ctx.state !== 'closed') {
+      if (this.ctx.state === 'suspended' && !this.isGamePaused && !this.isMuted) {
+        this.ctx.resume().catch(() => {});
+      }
+      return;
+    }
+    if (typeof window === 'undefined') return;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (AudioCtx) {
+      try {
+        this.ctx = new AudioCtx();
+        this.setupStudioMasterBus(this.ctx);
+      } catch {
+        this.ctx = null;
+      }
+    }
+    if (this.ctx && this.ctx.state === 'suspended' && !this.isGamePaused && !this.isMuted) {
+      this.ctx.resume().catch(() => {});
+    }
+  }
+
   private initContext(): void {
     this.ensureLifecycleHooks();
     if (this.ctx && this.ctx.state === 'closed') {
@@ -137,17 +162,16 @@ class CapyAudioService {
       this.ctx = null;
     }
     if (!this.ctx && typeof window !== 'undefined') {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (AudioCtx) {
-        try {
-          this.ctx = new AudioCtx();
-          this.setupStudioMasterBus(this.ctx);
-        } catch {
-          this.ctx = null;
-        }
+      // Defer initial new AudioContext() off the synchronous click handler so Windows WASAPI
+      // audio device enumeration (~500ms) never blocks mode switches or UI transitions.
+      if (this.pendingContextInitTimer === null) {
+        this.pendingContextInitTimer = setTimeout(() => {
+          this.pendingContextInitTimer = null;
+          this.openAudioContextNow();
+        }, 0);
+        (this.pendingContextInitTimer as { unref?: () => void }).unref?.();
       }
+      return;
     }
     if (this.ctx && this.ctx.state === 'suspended' && !this.isGamePaused && !this.isMuted) {
       this.ctx.resume().catch(() => {});
@@ -2699,6 +2723,10 @@ class CapyAudioService {
   public dispose(): void {
     this.isGamePaused = false;
     this.wasMusicPlayingBeforePause = false;
+    if (this.pendingContextInitTimer !== null) {
+      clearTimeout(this.pendingContextInitTimer);
+      this.pendingContextInitTimer = null;
+    }
     if (this.visibilityChangeHandler && typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.visibilityChangeHandler);
       this.visibilityChangeHandler = null;

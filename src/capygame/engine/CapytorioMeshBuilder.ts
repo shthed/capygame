@@ -2491,8 +2491,15 @@ export class Capytorio3DRenderer {
     this.sharedGeometries.push(waterGeo);
     this.sharedMaterials.push(waterMat);
 
-    // Populate initial terrain elevation, water mask & biome colors around origin immediately
-    this.rebuildTerrainDeckGeometry(0, 0, 1);
+    // Populate initial terrain deck without blocking main-thread WASM on 25 full chunks:
+    // when Web Workers are available, start with a fast coarse overview deck (lodStep=4) and let
+    // the first synced worker gameplay chunks upgrade cleanly to lodStep=1 in sync().
+    if (typeof Worker !== 'undefined') {
+      this.rebuildTerrainDeckGeometry(0, 0, 4);
+      this.lastDeckMapGenRev = -1;
+    } else {
+      this.rebuildTerrainDeckGeometry(0, 0, 1);
+    }
 
     // Legacy straight coast strip kept hidden now that organic procedural ocean shorelines replace it
     const coastGeo = new THREE.BoxGeometry(12, 1.8, 360);

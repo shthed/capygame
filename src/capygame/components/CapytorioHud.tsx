@@ -942,7 +942,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
     Boolean(snap.heroWeaponLoadout?.slots[1]?.weaponId) ||
     Boolean(snap.heroWeaponLoadout?.slots[2]?.weaponId);
   const activeInfoTarget =
-    inspectedTile ?? (pointerHoverActive ? snap.hoveredTileInfo : snap.hoveredTileInfo);
+    inspectedTile ?? (pointerHoverActive ? snap.hoveredTileInfo : null);
   const activeInfoBuildState = activeInfoTarget?.machine
     ? resolveInspectedBuildingBuildState(snap, activeInfoTarget.machine)
     : null;

@@ -4917,7 +4917,7 @@ export class SeamlessUniverseSimulator {
       { x: -6.2, z: -5.4, scale: 0.64, hat: 'flower', skin: 'sakura', radius: 0.9, speed: 0.74 },
     ];
 
-    const lodTier: CapyLodTier = 2;
+    const lodTier: CapyLodTier = 0;
     for (let i = 0; i < allHerdSpecs.length; i++) {
       const hs = allHerdSpecs[i];
       const capy = CapyModelGenerator.createCapybara(
