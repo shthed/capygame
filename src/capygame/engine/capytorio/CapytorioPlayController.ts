@@ -2834,7 +2834,7 @@ export class CapytorioPlayController {
       tool === 'tank' ||
       tool === 'spidertron'
     ) {
-      if (!this.host.capytorioRuntime?.isRailsTierLoaded()) {
+      if (this.host.capytorioRuntime?.isRailsTierLoaded?.() === false) {
         void this.ensureRailsTierAttachedAsync();
       }
     } else if (
@@ -2845,7 +2845,7 @@ export class CapytorioPlayController {
       tool === 'crusher' ||
       tool === 'thruster'
     ) {
-      if (!this.host.capytorioRuntime?.isSpaceTierLoaded()) {
+      if (this.host.capytorioRuntime?.isSpaceTierLoaded?.() === false) {
         void this.ensureSpaceTierAttachedAsync();
       }
     }

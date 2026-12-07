@@ -2262,6 +2262,13 @@ test('Phase 2 perf invariants: zero Forest PointLights and rigid Capybara child 
       capy.userData.legBR,
     ]) {
       assert.equal(leg.matrixAutoUpdate, true, 'leg pivots must remain dynamic');
+      if (leg.userData?.toeGroup) {
+        assert.equal(
+          (leg.userData.toeGroup as THREE.Object3D).matrixAutoUpdate,
+          true,
+          'toeGroup pivots must remain dynamic for skeletal toe flexion'
+        );
+      }
     }
   } finally {
     if (prevDoc === undefined) {

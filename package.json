@@ -6,8 +6,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
-    "build": "tsx scripts/build-capytorio-catalog-manifest.mjs && tsc -p tsconfig.json --noEmit && vite build",
-    "build:vite": "tsx scripts/build-capytorio-catalog-manifest.mjs && vite build",
+    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "build:vite": "vite build",
     "lint": "tsc -p tsconfig.json --noEmit",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "test:unit": "node scripts/run-unit-tests.mjs --group=all",

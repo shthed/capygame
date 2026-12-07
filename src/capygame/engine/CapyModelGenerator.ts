@@ -1331,6 +1331,7 @@ export class CapyModelGenerator {
       dynamicPivots.add(limb);
       if (limb.userData?.lowerJoint) dynamicPivots.add(limb.userData.lowerJoint as THREE.Object3D);
       if (limb.userData?.pawGroup) dynamicPivots.add(limb.userData.pawGroup as THREE.Object3D);
+      if (limb.userData?.toeGroup) dynamicPivots.add(limb.userData.toeGroup as THREE.Object3D);
     }
     group.updateMatrixWorld(true);
     group.traverse((node) => {
