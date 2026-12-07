@@ -2697,16 +2697,21 @@ export class PlayStyleManager {
   private syncUfoDomDataset(): void {
     if (typeof document === 'undefined' || !document.body) return;
     const ds = document.body.dataset;
-    const setAttr = (key: string, val: string) => {
-      if (ds[key] !== val) ds[key] = val;
-    };
-    setAttr('ufoPhase', this.ufoFlightState.phase);
-    setAttr('nearParkedUfo', this.nearParkedUfoCached ? 'true' : 'false');
-    setAttr('ufoCanLand', this.ufoCanLandHereCached ? 'true' : 'false');
-    setAttr('ufoCanEnterOrbit', this.ufoCanEnterOrbitCached ? 'true' : 'false');
-    setAttr('ufoFlyingHome', this.ufoFlyingHomeActive || this.capytorioWalkHomeActive ? 'true' : 'false');
-    setAttr('ufoAltitudeMeters', String(Math.round(this.ufoAltitudeMetersCached)));
-    setAttr('logScale', this.currentLogScaleMeters.toFixed(2));
+    const ufoPhase = this.ufoFlightState.phase;
+    if (ds.ufoPhase !== ufoPhase) ds.ufoPhase = ufoPhase;
+    const nearParked = this.nearParkedUfoCached ? 'true' : 'false';
+    if (ds.nearParkedUfo !== nearParked) ds.nearParkedUfo = nearParked;
+    const canLand = this.ufoCanLandHereCached ? 'true' : 'false';
+    if (ds.ufoCanLand !== canLand) ds.ufoCanLand = canLand;
+    const canOrbit = this.ufoCanEnterOrbitCached ? 'true' : 'false';
+    if (ds.ufoCanEnterOrbit !== canOrbit) ds.ufoCanEnterOrbit = canOrbit;
+    const flyingHome =
+      this.ufoFlyingHomeActive || this.capytorioWalkHomeActive ? 'true' : 'false';
+    if (ds.ufoFlyingHome !== flyingHome) ds.ufoFlyingHome = flyingHome;
+    const altStr = String(Math.round(this.ufoAltitudeMetersCached));
+    if (ds.ufoAltitudeMeters !== altStr) ds.ufoAltitudeMeters = altStr;
+    const logStr = this.currentLogScaleMeters.toFixed(2);
+    if (ds.logScale !== logStr) ds.logScale = logStr;
   }
 
   private computeDynamicShadowHalfExtent(): number {

@@ -222,6 +222,7 @@ export class CapytorioFluidPipeRenderer {
     });
     this.hubMesh = new THREE.InstancedMesh(this.hubGeo, this.hubMat, MAX_PIPES);
     this.hubMesh.count = 0;
+    this.hubMesh.visible = false;
     this.hubMesh.castShadow = true;
     this.hubMesh.receiveShadow = true;
     this.hubMesh.frustumCulled = false;
@@ -239,6 +240,7 @@ export class CapytorioFluidPipeRenderer {
     });
     this.armMesh = new THREE.InstancedMesh(this.armGeo, this.armMat, MAX_PIPE_ARMS);
     this.armMesh.count = 0;
+    this.armMesh.visible = false;
     this.armMesh.castShadow = true;
     this.armMesh.receiveShadow = true;
     this.armMesh.frustumCulled = false;
@@ -255,6 +257,7 @@ export class CapytorioFluidPipeRenderer {
     });
     this.windowMesh = new THREE.InstancedMesh(this.windowGeo, this.windowMat, MAX_FLUID_WINDOWS);
     this.windowMesh.count = 0;
+    this.windowMesh.visible = false;
     this.windowMesh.frustumCulled = false;
     this.root.add(this.windowMesh);
 
@@ -294,6 +297,7 @@ export class CapytorioFluidPipeRenderer {
     });
     this.arrowMesh = new THREE.InstancedMesh(this.arrowGeo, this.arrowMat, MAX_PORT_ARROWS);
     this.arrowMesh.count = 0;
+    this.arrowMesh.visible = false;
     this.arrowMesh.frustumCulled = false;
     this.root.add(this.arrowMesh);
 
@@ -307,6 +311,7 @@ export class CapytorioFluidPipeRenderer {
     });
     this.heatHubMesh = new THREE.InstancedMesh(this.heatHubGeo, this.heatHubMat, MAX_PIPES);
     this.heatHubMesh.count = 0;
+    this.heatHubMesh.visible = false;
     this.heatHubMesh.castShadow = true;
     this.heatHubMesh.receiveShadow = true;
     this.heatHubMesh.frustumCulled = false;
@@ -323,6 +328,7 @@ export class CapytorioFluidPipeRenderer {
     });
     this.heatArmMesh = new THREE.InstancedMesh(this.heatArmGeo, this.heatArmMat, MAX_PIPE_ARMS);
     this.heatArmMesh.count = 0;
+    this.heatArmMesh.visible = false;
     this.heatArmMesh.castShadow = true;
     this.heatArmMesh.receiveShadow = true;
     this.heatArmMesh.frustumCulled = false;
@@ -336,6 +342,7 @@ export class CapytorioFluidPipeRenderer {
     });
     this.heatCoreMesh = new THREE.InstancedMesh(this.heatCoreGeo, this.heatCoreMat, MAX_PIPES);
     this.heatCoreMesh.count = 0;
+    this.heatCoreMesh.visible = false;
     this.heatCoreMesh.frustumCulled = false;
     this.root.add(this.heatCoreMesh);
 
@@ -347,6 +354,7 @@ export class CapytorioFluidPipeRenderer {
       MAX_PIPE_ARMS
     );
     this.heatArmGlowMesh.count = 0;
+    this.heatArmGlowMesh.visible = false;
     this.heatArmGlowMesh.frustumCulled = false;
     this.root.add(this.heatArmGlowMesh);
 
@@ -365,6 +373,7 @@ export class CapytorioFluidPipeRenderer {
       MAX_NETWORK_TILES
     );
     this.networkTileMesh.count = 0;
+    this.networkTileMesh.visible = false;
     this.networkTileMesh.frustumCulled = false;
     this.networkTileMesh.renderOrder = 6;
     this.networkTileMesh.userData.ignoreCameraFade = true;
@@ -387,6 +396,7 @@ export class CapytorioFluidPipeRenderer {
       MAX_NETWORK_TILES
     );
     this.networkHubGlowMesh.count = 0;
+    this.networkHubGlowMesh.visible = false;
     this.networkHubGlowMesh.frustumCulled = false;
     this.networkHubGlowMesh.renderOrder = 8;
     this.networkHubGlowMesh.userData.ignoreCameraFade = true;
@@ -398,6 +408,7 @@ export class CapytorioFluidPipeRenderer {
       MAX_PIPE_ARMS
     );
     this.networkArmGlowMesh.count = 0;
+    this.networkArmGlowMesh.visible = false;
     this.networkArmGlowMesh.frustumCulled = false;
     this.networkArmGlowMesh.renderOrder = 8;
     this.networkArmGlowMesh.userData.ignoreCameraFade = true;
@@ -417,6 +428,7 @@ export class CapytorioFluidPipeRenderer {
       MAX_NETWORK_TUNNEL_DASHES
     );
     this.networkTunnelDashMesh.count = 0;
+    this.networkTunnelDashMesh.visible = false;
     this.networkTunnelDashMesh.frustumCulled = false;
     this.networkTunnelDashMesh.renderOrder = 9;
     this.networkTunnelDashMesh.userData.ignoreCameraFade = true;
@@ -1103,12 +1115,16 @@ export class CapytorioFluidPipeRenderer {
     }
 
     this.arrowMesh.count = arrowCount;
-    this.arrowMesh.instanceMatrix.needsUpdate = true;
-    if (this.arrowMesh.instanceColor) {
-      this.arrowMesh.instanceColor.needsUpdate = true;
+    this.arrowMesh.visible = arrowCount > 0;
+    if (arrowCount > 0) {
+      this.arrowMesh.instanceMatrix.needsUpdate = true;
+      if (this.arrowMesh.instanceColor) {
+        this.arrowMesh.instanceColor.needsUpdate = true;
+      }
     }
 
     this.networkTileMesh.count = netTileCount;
+    this.networkTileMesh.visible = netTileCount > 0;
     if (netTileCount > 0) {
       this.networkTileMesh.instanceMatrix.needsUpdate = true;
       if (this.networkTileMesh.instanceColor) {
@@ -1117,6 +1133,7 @@ export class CapytorioFluidPipeRenderer {
     }
 
     this.networkHubGlowMesh.count = netHubCount;
+    this.networkHubGlowMesh.visible = netHubCount > 0;
     if (netHubCount > 0) {
       this.networkHubGlowMesh.instanceMatrix.needsUpdate = true;
       if (this.networkHubGlowMesh.instanceColor) {
@@ -1125,6 +1142,7 @@ export class CapytorioFluidPipeRenderer {
     }
 
     this.networkArmGlowMesh.count = netArmCount;
+    this.networkArmGlowMesh.visible = netArmCount > 0;
     if (netArmCount > 0) {
       this.networkArmGlowMesh.instanceMatrix.needsUpdate = true;
       if (this.networkArmGlowMesh.instanceColor) {
@@ -1133,6 +1151,7 @@ export class CapytorioFluidPipeRenderer {
     }
 
     this.networkTunnelDashMesh.count = netDashCount;
+    this.networkTunnelDashMesh.visible = netDashCount > 0;
     if (netDashCount > 0) {
       this.networkTunnelDashMesh.instanceMatrix.needsUpdate = true;
       if (this.networkTunnelDashMesh.instanceColor) {

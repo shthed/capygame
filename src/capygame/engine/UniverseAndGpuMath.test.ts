@@ -2442,6 +2442,43 @@ test('Phase 4 perf invariants: static Forest caboose/ChronoPad matrix freeze, Au
     meshBuilderSrc.includes('Math.max(8, 8 * lodStep)'),
     'CapytorioMeshBuilder terrain deck must use 8-tile snap hysteresis during panning'
   );
+  assert.ok(
+    meshBuilderSrc.includes('!isSpacePlatform && lod.showDetailedTrees && this.treeTrunkInstanced.count > 0'),
+    'CapytorioMeshBuilder must gate treeTrunkInstanced.visible on both altitude LOD and non-zero count'
+  );
+  assert.equal(
+    meshBuilderSrc.includes('__capyHiddenByZeroCount'),
+    false,
+    'CapytorioMeshBuilder must not blindly traverse root meshes into autoCullInstancedMeshes'
+  );
+
+  // 4b. CapytorioPowerWireRenderer must keep supplyMesh hidden when showSupply is false even after nodes populate supplyMesh.count > 0
+  const { CapytorioFactoryEngine } = await import('./CapytorioFactoryEngine.ts');
+  const { CapytorioPowerWireRenderer } = await import('./capytorio/CapytorioPowerWireRenderer.ts');
+  const testEngine = new CapytorioFactoryEngine();
+  testEngine.selectedTool = 'none';
+  testEngine.inspectedKey = null;
+  testEngine.hoveredGx = 9999;
+  testEngine.hoveredGz = 9999;
+  const powerRenderer = new CapytorioPowerWireRenderer();
+  powerRenderer.sync(testEngine, 0.016);
+  const supplyMesh = (powerRenderer as unknown as { supplyMesh: THREE.InstancedMesh }).supplyMesh;
+  const noPowerMesh = (powerRenderer as unknown as { noPowerMesh: THREE.InstancedMesh }).noPowerMesh;
+  assert.ok(
+    supplyMesh.count >= 1,
+    `Expected Landing Pad power node to populate supplyMesh.count >= 1, got ${supplyMesh.count}`
+  );
+  assert.equal(
+    supplyMesh.visible,
+    false,
+    'supplyMesh must stay hidden when showSupply is false even with count >= 1'
+  );
+  assert.equal(
+    noPowerMesh.visible,
+    noPowerMesh.count > 0,
+    'noPowerMesh.visible must match noPowerMesh.count > 0'
+  );
+  powerRenderer.dispose();
 
   // 5. SafeShaderCompile supports stepDelayMs pacing and cancels pending delay timers cleanly
   const { scheduleSafeAsyncShaderCompile } = await import('./gpu/SafeShaderCompile.ts');
