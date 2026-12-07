@@ -36,12 +36,12 @@ export interface CapytorioTechTreeDagProps {
 
 const PLANET_TABS: ReadonlyArray<{ id: 'all' | CapytorioTechPlanetGroup; label: string }> = [
   { id: 'all', label: 'All (275)' },
-  { id: 'nauvis', label: 'Nauvis' },
+  { id: 'capys_world', label: 'Capys World' },
   { id: 'space', label: 'Space' },
-  { id: 'vulcanus', label: 'Vulcanus' },
-  { id: 'fulgora', label: 'Fulgora' },
-  { id: 'gleba', label: 'Gleba' },
-  { id: 'aquilo', label: 'Aquilo' },
+  { id: 'lava_world', label: 'Lava World' },
+  { id: 'zappy_world', label: 'Zappy World' },
+  { id: 'swamp_world', label: 'Swamp World' },
+  { id: 'penguin_world', label: 'Penguin World' },
 ];
 
 export const CapytorioTechTreeDag: React.FC<CapytorioTechTreeDagProps> = React.memo(

@@ -118,7 +118,7 @@ export const CAPYTORIO_MAP_PRESETS: readonly CapytorioMapPresetMeta[] = [
   {
     id: 'default',
     label: 'Default',
-    description: 'Balanced Nauvis continents, lakes, meadows, and all 6 Factorio resources.',
+    description: 'Balanced Capys World continents, lakes, meadows, and all 6 starter resources.',
   },
   {
     id: 'rich_resources',

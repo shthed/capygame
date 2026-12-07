@@ -483,11 +483,11 @@ export function getMachineFluidBoxTemplates(
 
   if (v === 'offshore_pump') {
     const offshoreFluid: CapytorioFluidId =
-      surfacePlanetId === 'vulcanus'
+      surfacePlanetId === 'lava_world'
         ? 'lava'
-        : surfacePlanetId === 'fulgora'
+        : surfacePlanetId === 'zappy_world'
           ? 'heavy_oil'
-          : surfacePlanetId === 'aquilo'
+          : surfacePlanetId === 'penguin_world'
             ? 'ammoniacal_solution'
             : 'water';
     return [
@@ -594,10 +594,10 @@ export function getMachineFluidBoxTemplates(
   if (v === 'pumpjack') {
     const base = getCapytorioBaseFootprint(type, v); // 3x3
     const outP = rotateLocalPort(1, 0, 0, base.width, base.height, dir);
-    const isAquilo = surfacePlanetId === 'aquilo';
+    const isAquilo = surfacePlanetId === 'penguin_world';
     const filterFluidId: CapytorioFluidId | null = isAquilo
       ? null
-      : surfacePlanetId === 'vulcanus'
+      : surfacePlanetId === 'lava_world'
         ? 'sulfuric_acid'
         : 'crude_oil';
     return [
@@ -1097,12 +1097,12 @@ export class CapytorioFluidNetwork {
     }
   }
 
-  private surfacePlanetId = 'nauvis';
+  private surfacePlanetId = 'capys_world';
   private drillRequiresFluidFn: ((gx: number, gz: number, variantItemId: string) => boolean) | null =
     null;
 
   public setSurfacePlanetId(planetId: string): void {
-    const next = planetId || 'nauvis';
+    const next = planetId || 'capys_world';
     if (this.surfacePlanetId !== next) {
       this.surfacePlanetId = next;
       this.dirty = true;

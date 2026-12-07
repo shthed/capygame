@@ -50,7 +50,7 @@ export const CAPYTORIO_ATTRIBUTION_COPY = {
   repoLabel: 'wube/factorio-data',
   repoUrl: 'https://github.com/wube/factorio-data',
   mapgenCredit:
-    'Capytorio Nauvis terrain and ore autoplace generation is powered by factorio-mapgen by Frank Hamand (MIT License).',
+    'Capytorio Capys World terrain and ore autoplace generation is powered by factorio-mapgen by Frank Hamand (MIT License).',
   mapgenRepoLabel: 'frankh/factorio-mapgen',
   mapgenRepoUrl: 'https://github.com/frankh/factorio-mapgen',
   externalReferencesNote:

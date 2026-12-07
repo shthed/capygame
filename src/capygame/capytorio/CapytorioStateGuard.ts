@@ -3,7 +3,12 @@ import type {
   CapytorioSaveEnvelope,
   CapytorioSurfaceSnapshot,
 } from './core/CapytorioSaveEnvelope';
-import type { CapytorioPlanetId } from '../engine/OrbitalFlightPhysics';
+import {
+  getCapytorioPlanetDisplayName,
+  type CapytorioPlanetId,
+} from '../engine/OrbitalFlightPhysics';
+
+export { getCapytorioPlanetDisplayName };
 
 export const CAPYTORIO_SAVE_ENVELOPE_FORMAT_CONST = 'capytorio-save-envelope' as const;
 export const CAPYTORIO_SAVE_ENVELOPE_VERSION_CONST = 1 as const;
@@ -12,8 +17,19 @@ export const CAPYTORIO_WORLD_ORIGIN_X_CONST = 1200;
 export const CAPYTORIO_WORLD_ORIGIN_Z_CONST = 0;
 export const CAPYTORIO_TILE_SIZE_CONST = 2.5;
 
-const VALID_PLANET_IDS_GUARD = new Set<string>(['nauvis', 'vulcanus', 'gleba', 'fulgora', 'aquilo']);
-const ALIEN_PLANET_IDS_GUARD = new Set<CapytorioPlanetId>(['vulcanus', 'fulgora', 'gleba', 'aquilo']);
+const VALID_PLANET_IDS_GUARD = new Set<string>([
+  'capys_world',
+  'lava_world',
+  'swamp_world',
+  'zappy_world',
+  'penguin_world',
+]);
+const ALIEN_PLANET_IDS_GUARD = new Set<CapytorioPlanetId>([
+  'lava_world',
+  'zappy_world',
+  'swamp_world',
+  'penguin_world',
+]);
 
 export function capytorioGridToWorldXLite(gx: number): number {
   return CAPYTORIO_WORLD_ORIGIN_X_CONST + gx * CAPYTORIO_TILE_SIZE_CONST;
@@ -33,8 +49,8 @@ export function worldToCapytorioGridZLite(wz: number): number {
 
 /**
  * Lightweight zero-dependency, zero-clone structural guard for Capytorio saved state during cold boot.
- * Accepts greenfield `CapytorioSaveEnvelope v1` and cleanly discards legacy `v1`--`v7` factory payloads
- * while preserving outer `capy_game_save_v3` profile progress (coins, DNA, Sanctuary, settings).
+ * Accepts greenfield `CapytorioSaveEnvelope v1` with Capy-native planet IDs and cleanly discards
+ * stale or retired payloads while preserving outer `capy_game_save_v3` profile progress.
  * Full machine/recipe/tech validation runs lazily when Capytorio hydrates on mode entry.
  */
 export function sanitizeCapytorioStateShallow(
@@ -59,6 +75,12 @@ export function sanitizeCapytorioStateShallow(
   ) {
     return undefined;
   }
+  if (
+    !uni.activeSurfaceId.startsWith('space_platform') &&
+    !VALID_PLANET_IDS_GUARD.has(uni.activeSurfaceId)
+  ) {
+    return undefined;
+  }
   const player = candidate.player;
   if (
     !player ||
@@ -79,6 +101,9 @@ export function sanitizeCapytorioStateShallow(
   let validSurfaceCount = 0;
   for (let i = 0; i < surfaceKeys.length; i++) {
     const sid = surfaceKeys[i];
+    if (!sid.startsWith('space_platform') && !VALID_PLANET_IDS_GUARD.has(sid)) {
+      return undefined;
+    }
     const snap = (surfaces as Record<string, unknown>)[sid] as Partial<CapytorioSurfaceSnapshot> | null;
     if (!snap || typeof snap !== 'object' || Array.isArray(snap)) return undefined;
     if (!Array.isArray(snap.machines)) return undefined;
@@ -190,10 +215,10 @@ export function extractCapytorioRequiredTiers(
       }
     }
     if (snap.planetExtensions) {
-      if (snap.planetExtensions.vulcanus) planets.add('vulcanus');
-      if (snap.planetExtensions.fulgora) planets.add('fulgora');
-      if (snap.planetExtensions.gleba) planets.add('gleba');
-      if (snap.planetExtensions.aquilo) planets.add('aquilo');
+      if (snap.planetExtensions.lavaWorld) planets.add('lava_world');
+      if (snap.planetExtensions.zappyWorld) planets.add('zappy_world');
+      if (snap.planetExtensions.swampWorld) planets.add('swamp_world');
+      if (snap.planetExtensions.penguinWorld) planets.add('penguin_world');
     }
   }
   return { rails, space, planets: Array.from(planets) };

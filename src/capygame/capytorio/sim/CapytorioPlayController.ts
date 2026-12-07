@@ -96,7 +96,7 @@ import type { Capytorio3DRenderer } from '../render/CapytorioMeshBuilder';
 import type {
   ApplyCapytorioMapGenOptions,
   CapytorioMapGenConfig,
-} from '../core/FactorioMapExchangeCodec';
+} from '../core/CapytorioMapExchangeCodec';
 import type {
   CapytorioAutopilotTutorialKind,
   StarterTutorialSnapshot,
@@ -226,8 +226,8 @@ export class CapytorioPlayController {
   private heroBeltIdleDragSec: number = 0;
   private readonly nearestStandingTreeScratch = { x: 0, z: 0, distSq: Infinity };
   // Milestone 3 Instant Remote View (M): separates physical Capybara surface from remotely viewed surface
-  private physicalSurfaceId: CapytorioPlanetId = 'nauvis';
-  private viewedSurfaceId: CapytorioSurfaceId = 'nauvis';
+  private physicalSurfaceId: CapytorioPlanetId = 'capys_world';
+  private viewedSurfaceId: CapytorioSurfaceId = 'capys_world';
   private remoteViewActive: boolean = false;
   private remoteCamLocalX: number = 0;
   private remoteCamLocalZ: number = 0;
@@ -266,7 +266,7 @@ export class CapytorioPlayController {
   }
 
   public canRemoteViewSurface(surfaceId: CapytorioSurfaceId): boolean {
-    if (surfaceId === 'nauvis') return true;
+    if (surfaceId === 'capys_world') return true;
     const universe = this.host.capytorioUniverse;
     const engine = this.host.capytorioEngine;
     if (surfaceId.startsWith('space_platform')) {
@@ -378,7 +378,7 @@ export class CapytorioPlayController {
       void this.ensureSpaceTierAttachedAsync();
     } else if (
       !surfaceId.startsWith('space_platform') &&
-      surfaceId !== 'nauvis' &&
+      surfaceId !== 'capys_world' &&
       rt.isPlanetTierLoaded?.(surfaceId as CapytorioPlanetId) === false
     ) {
       void this.ensurePlanetTierAttachedAsync(surfaceId as CapytorioPlanetId);
@@ -410,7 +410,7 @@ export class CapytorioPlayController {
         targetEngine.freeBuildMode = prevEngine.freeBuildMode;
         targetEngine.beltEndSpillEnabled = prevEngine.beltEndSpillEnabled;
       }
-      targetEngine.sausageDogsEnabled = surfaceId === 'nauvis';
+      targetEngine.sausageDogsEnabled = surfaceId === 'capys_world';
       targetEngine.setPeacefulSausageDogs(Boolean(this.host.settings.capytorioPeacefulSausageDogs));
       targetEngine.setMaxSausageDogLength(this.host.settings.capytorioMaxSausageDogLength ?? 24);
       universe.registerSurface(surfaceId, targetEngine, true);
@@ -795,7 +795,7 @@ export class CapytorioPlayController {
       const syncedPlanetKeys = new Map<string, string>();
       renderer.planetarySurfaceLayer.onPlanetMapReady((planetMap) => {
         if (!this.host.seamlessUniverse) return;
-        const pId = planetMap.planetId ?? 'nauvis';
+        const pId = planetMap.planetId ?? 'capys_world';
         const sig = `${planetMap.revision}:${planetMap.width}x${planetMap.height}:${planetMap.regionalRgba ? 1 : 0}`;
         if (syncedPlanetKeys.get(pId) === sig) return;
         syncedPlanetKeys.set(pId, sig);
@@ -885,10 +885,10 @@ export class CapytorioPlayController {
   }
 
   public ensurePlanetTierAttachedAsync(
-    planetId: 'nauvis' | 'vulcanus' | 'gleba' | 'fulgora' | 'aquilo'
+    planetId: 'capys_world' | 'lava_world' | 'swamp_world' | 'zappy_world' | 'penguin_world'
   ): Promise<void> {
     const rt: CapytorioRuntimeBundle | null = this.host.capytorioRuntime ?? null;
-    if (!rt || planetId === 'nauvis') return Promise.resolve();
+    if (!rt || planetId === 'capys_world') return Promise.resolve();
     return rt.ensurePlanetTierLoaded(planetId).then((tier) => {
       if (!tier || this.host.disposed) return;
       const universe = this.host.capytorioUniverse;
@@ -903,13 +903,13 @@ export class CapytorioPlayController {
       }
       for (let i = 0; i < engines.length; i++) {
         const eng = engines[i];
-        if (planetId === 'vulcanus' && !eng.vulcanusKernel) {
+        if (planetId === 'lava_world' && !eng.lavaWorldKernel) {
           eng.attachVulcanusModule(tier.createKernel() as Parameters<typeof eng.attachVulcanusModule>[0]);
-        } else if (planetId === 'fulgora' && !eng.fulgoraKernel) {
+        } else if (planetId === 'zappy_world' && !eng.zappyWorldKernel) {
           eng.attachFulgoraModule(tier.createKernel() as Parameters<typeof eng.attachFulgoraModule>[0]);
-        } else if (planetId === 'gleba' && !eng.glebaKernel) {
+        } else if (planetId === 'swamp_world' && !eng.swampWorldKernel) {
           eng.attachGlebaModule(tier.createKernel() as Parameters<typeof eng.attachGlebaModule>[0]);
-        } else if (planetId === 'aquilo' && !eng.aquiloKernel) {
+        } else if (planetId === 'penguin_world' && !eng.penguinWorldKernel) {
           eng.attachAquiloModule(tier.createKernel() as Parameters<typeof eng.attachAquiloModule>[0]);
         }
       }
@@ -918,11 +918,11 @@ export class CapytorioPlayController {
   }
 
   public switchCapytorioPlanetSurface(
-    planetId: 'nauvis' | 'vulcanus' | 'gleba' | 'fulgora' | 'aquilo'
+    planetId: 'capys_world' | 'lava_world' | 'swamp_world' | 'zappy_world' | 'penguin_world'
   ): void {
     const rt: CapytorioRuntimeBundle | null = this.host.capytorioRuntime ?? null;
     if (!rt) return;
-    if (planetId !== 'nauvis' && rt.isPlanetTierLoaded?.(planetId) === false) {
+    if (planetId !== 'capys_world' && rt.isPlanetTierLoaded?.(planetId) === false) {
       void this.ensurePlanetTierAttachedAsync(planetId);
     }
     const prevPhysicalSurfaceId = this.physicalSurfaceId;
@@ -967,7 +967,7 @@ export class CapytorioPlayController {
           rt.createFactoryExtensions(universe.spacePlatformEngine)
         );
         targetEngine.surfaceId = planetId;
-        targetEngine.sausageDogsEnabled = planetId === 'nauvis';
+        targetEngine.sausageDogsEnabled = planetId === 'capys_world';
         targetEngine.resetToBlankStarterField();
         if (prevPhysicalEngine) {
           targetEngine.applyMapGenConfig(prevPhysicalEngine.getMapGenConfig(), true);
@@ -996,7 +996,7 @@ export class CapytorioPlayController {
           targetEngine.freeBuildMode = prevPhysicalEngine.freeBuildMode;
           targetEngine.beltEndSpillEnabled = prevPhysicalEngine.beltEndSpillEnabled;
         }
-        targetEngine.sausageDogsEnabled = planetId === 'nauvis';
+        targetEngine.sausageDogsEnabled = planetId === 'capys_world';
         targetEngine.setPeacefulSausageDogs(peacefulSetting);
         targetEngine.setMaxSausageDogLength(this.host.settings.capytorioMaxSausageDogLength ?? 24);
         targetEngine.sausageDogSystem?.setAutopilotTutorialActive(false);
@@ -2394,8 +2394,8 @@ export class CapytorioPlayController {
       };
     }
 
-    // Spidertron Remote: tap ground to queue autonomous Spidertron waypoint
-    if (tool === 'spidertron_remote') {
+    // Capytron Remote: tap ground to queue autonomous Capytron waypoint
+    if (tool === 'capytron_remote') {
       const vs = this.host.capytorioEngine.vehicleSystem;
       if (vs) {
         const inspectedV =
@@ -2409,31 +2409,31 @@ export class CapytorioPlayController {
                 )
               : null;
         let spider =
-          inspectedV && inspectedV.kind === 'spidertron'
+          inspectedV && inspectedV.kind === 'capytron'
             ? inspectedV
-            : vs.getEmbarkedVehicle()?.kind === 'spidertron'
+            : vs.getEmbarkedVehicle()?.kind === 'capytron'
               ? vs.getEmbarkedVehicle()
               : null;
         if (!spider) {
           const allV = vs.getAllVehicles();
           for (let i = 0; i < allV.length; i++) {
-            if (allV[i].kind === 'spidertron') {
+            if (allV[i].kind === 'capytron') {
               spider = allV[i];
               break;
             }
           }
         }
         if (spider) {
-          vs.addSpidertronWaypoint(spider.id, gx * CAPYTORIO_TILE_SIZE, gz * CAPYTORIO_TILE_SIZE);
+          vs.addCapytronWaypoint(spider.id, gx * CAPYTORIO_TILE_SIZE, gz * CAPYTORIO_TILE_SIZE);
           AudioService.playCapytorioUiClick('pipette');
           this.host.markCapytorioDirty();
           return {
             ok: true,
-            message: `Spidertron waypoint queued at (${gx}, ${gz})`,
+            message: `Capytron waypoint queued at (${gx}, ${gz})`,
           };
         }
       }
-      return { ok: false, message: 'Place a Spidertron first to send Remote waypoints' };
+      return { ok: false, message: 'Place a Capytron first to send Remote waypoints' };
     }
 
     // Artillery Targeting Remote: tap any tile to request non-lethal Artillery Turret / Wagon fire
@@ -2476,9 +2476,9 @@ export class CapytorioPlayController {
       tool === 'cluster_grenade' ||
       tool === 'poison_capsule' ||
       tool === 'slowdown_capsule' ||
-      tool === 'defender_capsule' ||
-      tool === 'distractor_capsule' ||
-      tool === 'destroyer_capsule'
+      tool === 'defender_bee_capsule' ||
+      tool === 'distractor_bee_capsule' ||
+      tool === 'destroyer_bee_capsule'
     ) {
       const targetLx = gx * CAPYTORIO_TILE_SIZE;
       const targetLz = gz * CAPYTORIO_TILE_SIZE;
@@ -2647,7 +2647,7 @@ export class CapytorioPlayController {
         const itemId = tool as CapytorioItemId;
         const meta = this.host.capytorioRuntime.getCapytorioItemMeta(itemId);
         let moved = 0;
-        if (existing.type === 'chest' && existing.variantItemId !== 'roboport') {
+        if (existing.type === 'chest' && existing.variantItemId !== 'beeport') {
           moved = this.host.capytorioEngine.depositPocketItemToChest(
             existing.gx,
             existing.gz,
@@ -2831,7 +2831,7 @@ export class CapytorioPlayController {
       tool === 'artillery_wagon' ||
       tool === 'car' ||
       tool === 'tank' ||
-      tool === 'spidertron'
+      tool === 'capytron'
     ) {
       if (this.host.capytorioRuntime?.isRailsTierLoaded?.() === false) {
         void this.ensureRailsTierAttachedAsync();
@@ -3742,7 +3742,7 @@ export class CapytorioPlayController {
     if (!toggled) {
       return {
         embarked: wasVehicle || wasTrain,
-        label: 'Move closer to a Locomotive, Car, Tank, or Spidertron',
+        label: 'Move closer to a Locomotive, Car, Tank, or Capytron',
       };
     }
     if (wasVehicle || wasTrain) {
@@ -5713,7 +5713,7 @@ export class CapytorioPlayController {
         this.heroJetpackBobPhase = (this.heroJetpackBobPhase + dt * 5.0) % (Math.PI * 2);
       }
       const jetpackHoverY = jetpackHoverActive ? 0.92 + Math.sin(this.heroJetpackBobPhase) * 0.08 : 0;
-      const staticHopSec = this.host.capytorioEngine.getFulgoraKernel()?.getHeroStaticHopSec() ?? 0;
+      const staticHopSec = this.host.capytorioEngine.getZappyWorldKernel()?.getHeroStaticHopSec() ?? 0;
       const staticHopY = staticHopSec > 0 ? Math.sin((staticHopSec / 0.85) * Math.PI) * 0.55 : 0;
 
       this.host.heroCapy.position.x += this.host.heroPoleWeaveOffsetX;
@@ -5882,7 +5882,7 @@ export class CapytorioPlayController {
     const activeTutorialSimSpeed = this.host.capytorioStarterTutorial?.isRunning()
       ? this.host.capytorioStarterTutorial.getSpeed()
       : 1;
-    // Never overwrite constant orbital solar % on space_platform_* surfaces with Nauvis day/night cycle
+    // Never overwrite constant orbital solar % on space_platform_* surfaces with Capys World day/night cycle
     if (!this.host.capytorioEngine.surfaceId.startsWith('space_platform')) {
       this.host.capytorioEngine.solarOutput01 = this.host.worldEnv?.getSolarOutput01() ?? 1.0;
     }
@@ -7072,7 +7072,7 @@ export class CapytorioPlayController {
     if (vs?.getEmbarkedVehicle()) {
       return this.disembarkVehicle();
     }
-    // Check whichever is closer: a Car/Tank/Spidertron or a Locomotive/Train
+    // Check whichever is closer: a Car/Tank/Capytron or a Locomotive/Train
     const heroX = this.host.heroLocalPos.x;
     const heroZ = this.host.heroLocalPos.z;
     const nearVeh = vs?.getVehicleAt(heroX, heroZ, 4.5 * CAPYTORIO_TILE_SIZE) ?? null;
@@ -7313,10 +7313,10 @@ export class CapytorioPlayController {
     this.vehicleFireHeld = Boolean(held);
   }
 
-  public clearSpidertronWaypoints(vehicleId: number): boolean {
+  public clearCapytronWaypoints(vehicleId: number): boolean {
     const vs = this.host.capytorioEngine?.vehicleSystem;
     if (!vs) return false;
-    const ok = vs.clearSpidertronWaypoints(vehicleId);
+    const ok = vs.clearCapytronWaypoints(vehicleId);
     if (ok) {
       AudioService.playCapytorioUiClick('tool');
       this.host.markCapytorioDirty();

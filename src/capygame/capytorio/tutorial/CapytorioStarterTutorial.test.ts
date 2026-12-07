@@ -23,7 +23,7 @@ import {
   cloneCapytorioMapGenConfig,
   createCapytorioMapPreset,
   type CapytorioMapPresetId,
-} from '../core/FactorioMapExchangeCodec';
+} from '../core/CapytorioMapExchangeCodec';
 import {
   computeDirectInsertionFoundryForDrill,
   forEachSmelterExpansionCorridorTile,

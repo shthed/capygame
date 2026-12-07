@@ -1135,7 +1135,7 @@ test('UFO flies forward (-Z nose along velocity), auto-lands over pad on zoom-in
   assert.match(readoutSrc, /telemetry\.mode === 'capytorio' && telemetry\.ufoFlightPhase === 'parked_on_ground'/);
 });
 
-test('Earth (Forest Games) and Nauvis (Capytorio) are cleanly split into separate planets with zero Forest loading or visibility in Capytorio mode', async () => {
+test('Earth (Forest Games) and Capys World (Capytorio) are cleanly split into separate planets with zero Forest loading or visibility in Capytorio mode', async () => {
   const {
     CAPYTORIO_SPACE_PLANET_SPECS,
     EARTH_ORBIT_SPEC,
@@ -1150,23 +1150,23 @@ test('Earth (Forest Games) and Nauvis (Capytorio) are cleanly split into separat
   } = await import('./physics/ContiguousWorldTopology');
   const { PhysicsWorldBridge } = await import('./physics/PhysicsWorldBridge');
 
-  // 1. Earth (1.00 AU, Forest Games) and Nauvis (1.24 AU, Capytorio start) are completely separate planets
-  assert.deepEqual([...ORBITAL_PLANET_IDS], ['vulcanus', 'earth', 'nauvis', 'gleba', 'fulgora', 'aquilo']);
+  // 1. Earth (1.00 AU, Forest Games) and Capys World (1.24 AU, Capytorio start) are completely separate planets
+  assert.deepEqual([...ORBITAL_PLANET_IDS], ['lava_world', 'earth', 'capys_world', 'swamp_world', 'zappy_world', 'penguin_world']);
   assert.equal(EARTH_ORBIT_SPEC.id, 'earth');
   assert.equal(EARTH_ORBIT_SPEC.isForestWorld, true);
   assert.equal(EARTH_ORBIT_SPEC.isCapytorioWorld, false);
   assert.equal(EARTH_ORBIT_SPEC.semiMajorAu, 1.0);
-  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.nauvis.isForestWorld, false);
-  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.nauvis.isCapytorioWorld, true);
-  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.nauvis.hasForestHemisphere, false);
-  assert.notEqual(CAPYTORIO_SPACE_PLANET_SPECS.nauvis.solarPlanetId, EARTH_ORBIT_SPEC.solarPlanetId);
-  assert.ok(CAPYTORIO_SPACE_PLANET_SPECS.nauvis.semiMajorAu > EARTH_ORBIT_SPEC.semiMajorAu);
+  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.capys_world.isForestWorld, false);
+  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.capys_world.isCapytorioWorld, true);
+  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.capys_world.hasForestHemisphere, false);
+  assert.notEqual(CAPYTORIO_SPACE_PLANET_SPECS.capys_world.solarPlanetId, EARTH_ORBIT_SPEC.solarPlanetId);
+  assert.ok(CAPYTORIO_SPACE_PLANET_SPECS.capys_world.semiMajorAu > EARTH_ORBIT_SPEC.semiMajorAu);
   assert.equal(resolveOrbitalPlanetFromMarkerId('marker_planet_earth'), 'earth');
-  assert.equal(resolveOrbitalPlanetFromMarkerId('marker_planet_nauvis'), 'nauvis');
+  assert.equal(resolveOrbitalPlanetFromMarkerId('marker_planet_capys_world'), 'capys_world');
   assert.equal(ORBITAL_PLANET_SPECS.earth.name, 'Earth');
-  assert.equal(ORBITAL_PLANET_SPECS.nauvis.name, 'Nauvis');
+  assert.equal(ORBITAL_PLANET_SPECS.capys_world.name, 'Capys World');
 
-  // 2. Topology & district classification strictly isolate Capytorio (Nauvis) and Forest Games (Earth)
+  // 2. Topology & district classification strictly isolate Capytorio (Capys World) and Forest Games (Earth)
   const poolSpec = { x: -8.8, z: 3.0, radius: 5.5, waterY: -0.05 };
   assert.equal(sampleContiguousGroundY(-5, 42.5, poolSpec, 0, 'capytorio'), 0.0);
   assert.equal(sampleContiguousGroundY(-8.8, 3.0, poolSpec, 0, 'capytorio'), 0.0);
@@ -1231,16 +1231,16 @@ test('Earth (Forest Games) and Nauvis (Capytorio) are cleanly split into separat
   assert.match(managerSrc, /public flyToOrbitalPlanet\(/);
   assert.match(managerSrc, /if \(this\.activeOrbitalPlanetId !== 'earth'\)\s*\{\s*this\.flyToOrbitalPlanet\('earth', \{ autoLand: true \}\)/);
 
-  // 5. Verify SeamlessUniverseSimulator defines distinct Earth & Nauvis planets and hides Earth's Moon on non-Earth planets
+  // 5. Verify SeamlessUniverseSimulator defines distinct Earth & Capys World planets and hides Earth's Moon on non-Earth planets
   const simSrc = fs.readFileSync(
     path.join(repoRoot, 'src/capygame/universe/SeamlessUniverseSimulator.ts'),
     'utf8'
   );
   assert.match(simSrc, /id: 'earth',\s*orbitalPlanetId: 'earth'/);
-  assert.match(simSrc, /id: 'nauvis',\s*orbitalPlanetId: 'nauvis'/);
+  assert.match(simSrc, /id: 'capys_world',\s*orbitalPlanetId: 'capys_world'/);
   assert.match(simSrc, /if \(isPlanetarySystem && this\.focusedOrbitalPlanetId !== 'earth'\)/);
   assert.match(simSrc, /public setFocusedOrbitalPlanet\(planetId: OrbitalPlanetId\): void/);
-  assert.doesNotMatch(simSrc, /planetId === 'nauvis' \? this\.capyEarthBodyMat/);
+  assert.doesNotMatch(simSrc, /planetId === 'capys_world' \? this\.capyEarthBodyMat/);
 
   // 6. Verify CapyGameView removes legacy hemisphere toggle and wires 6-planet orbital flight (including Earth)
   const viewSrc = fs.readFileSync(
@@ -1939,9 +1939,9 @@ test('6-planet CapySol specs (Earth + 5 Space Age worlds), 3-phase interplanetar
     stepOrbitalAndReentryPhysics,
   } = await import('./OrbitalFlightPhysics.ts');
 
-  // 1. All 5 Space Age planets & Earth have monotonically increasing AU orbits, clean markers, and zero Forest hemisphere on Nauvis
-  assert.deepEqual([...CAPYTORIO_PLANET_IDS], ['vulcanus', 'nauvis', 'gleba', 'fulgora', 'aquilo']);
-  assert.deepEqual([...ORBITAL_PLANET_IDS], ['vulcanus', 'earth', 'nauvis', 'gleba', 'fulgora', 'aquilo']);
+  // 1. All 5 Space Age planets & Earth have monotonically increasing AU orbits, clean markers, and zero Forest hemisphere on Capys World
+  assert.deepEqual([...CAPYTORIO_PLANET_IDS], ['lava_world', 'capys_world', 'swamp_world', 'zappy_world', 'penguin_world']);
+  assert.deepEqual([...ORBITAL_PLANET_IDS], ['lava_world', 'earth', 'capys_world', 'swamp_world', 'zappy_world', 'penguin_world']);
   let prevAu = 0;
   for (const pid of ORBITAL_PLANET_IDS) {
     const spec = ORBITAL_PLANET_SPECS[pid];
@@ -1957,17 +1957,17 @@ test('6-planet CapySol specs (Earth + 5 Space Age worlds), 3-phase interplanetar
     assert.equal(resolveCapytorioPlanetFromMarkerId(spec.solarMarkerId), pid);
     assert.equal(spec.hasForestHemisphere, false);
   }
-  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.vulcanus.lavaEmissiveStrength, 1.0);
-  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.vulcanus.liquidKind, 'lava');
-  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.fulgora.liquidKind, 'heavy_oil');
-  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.aquilo.liquidKind, 'ammonia');
+  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.lava_world.lavaEmissiveStrength, 1.0);
+  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.lava_world.liquidKind, 'lava');
+  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.zappy_world.liquidKind, 'heavy_oil');
+  assert.equal(CAPYTORIO_SPACE_PLANET_SPECS.penguin_world.liquidKind, 'ammonia');
 
   // 2. Interplanetary transfer progresses departure_burn -> heliocentric_cruise (midpoint swap) -> orbital_capture -> arrived
-  //    Verify both Capytorio-to-Capytorio (nauvis -> vulcanus) AND Capytorio-to-Earth (nauvis -> earth) UFO transfers
+  //    Verify both Capytorio-to-Capytorio (capys_world -> lava_world) AND Capytorio-to-Earth (capys_world -> earth) UFO transfers
   for (const [fromP, toP] of [
-    ['nauvis', 'vulcanus'],
-    ['nauvis', 'earth'],
-    ['earth', 'nauvis'],
+    ['capys_world', 'lava_world'],
+    ['capys_world', 'earth'],
+    ['earth', 'capys_world'],
   ] as const) {
     const transfer = createInterplanetaryFlightState();
     startInterplanetaryTransfer(transfer, fromP, toP, 7.1, INTERPLANETARY_ARRIVAL_ORBIT_LOG);
@@ -2012,7 +2012,7 @@ test('6-planet CapySol specs (Earth + 5 Space Age worlds), 3-phase interplanetar
     assert.ok(Math.abs(transfer.currentLogScale - INTERPLANETARY_ARRIVAL_ORBIT_LOG) < 1e-4);
   }
 
-  // 3. Atmospheric re-entry convective heating & aerobraking drag scale physically with planet pressure (Vulcanus 4000 hPa > Aquilo 300 hPa)
+  // 3. Atmospheric re-entry convective heating & aerobraking drag scale physically with planet pressure (Lava World 4000 hPa > Penguin World 300 hPa)
   const navVulcanus = createOrbitalNavigationState();
   const navAquilo = createOrbitalNavigationState();
   navVulcanus.orbitalSpeedMps = 7500;
@@ -2036,7 +2036,7 @@ test('6-planet CapySol specs (Earth + 5 Space Age worlds), 3-phase interplanetar
         isCapytorioContext: true,
         isHemisphereSlewing: false,
         idleLookMs: 1000,
-        atmospherePressureHpa: CAPYTORIO_SPACE_PLANET_SPECS.vulcanus.pressureHpa,
+        atmospherePressureHpa: CAPYTORIO_SPACE_PLANET_SPECS.lava_world.pressureHpa,
       },
       0.05
     );
@@ -2054,7 +2054,7 @@ test('6-planet CapySol specs (Earth + 5 Space Age worlds), 3-phase interplanetar
         isCapytorioContext: true,
         isHemisphereSlewing: false,
         idleLookMs: 1000,
-        atmospherePressureHpa: CAPYTORIO_SPACE_PLANET_SPECS.aquilo.pressureHpa,
+        atmospherePressureHpa: CAPYTORIO_SPACE_PLANET_SPECS.penguin_world.pressureHpa,
       },
       0.05
     );
@@ -2065,11 +2065,11 @@ test('6-planet CapySol specs (Earth + 5 Space Age worlds), 3-phase interplanetar
   }
   assert.ok(
     peakHeatVulcanus > peakHeatAquilo + 0.15,
-    `Dense Vulcanus (4000 hPa) must heat more intensely than thin Aquilo (300 hPa): vulcanus=${peakHeatVulcanus.toFixed(3)}, aquilo=${peakHeatAquilo.toFixed(3)}`
+    `Dense Lava World (4000 hPa) must heat more intensely than thin Penguin World (300 hPa): lava_world=${peakHeatVulcanus.toFixed(3)}, penguin_world=${peakHeatAquilo.toFixed(3)}`
   );
   assert.ok(
     peakDragVulcanus > peakDragAquilo * 3.0,
-    `Dense Vulcanus (4000 hPa) must exert much stronger aerobraking drag than thin Aquilo (300 hPa): vulcanus=${peakDragVulcanus.toFixed(3)}, aquilo=${peakDragAquilo.toFixed(3)}`
+    `Dense Lava World (4000 hPa) must exert much stronger aerobraking drag than thin Penguin World (300 hPa): lava_world=${peakDragVulcanus.toFixed(3)}, penguin_world=${peakDragAquilo.toFixed(3)}`
   );
 });
 

@@ -4,10 +4,10 @@
  * Off-thread WebAssembly SIMD multi-planet terrain, gameplay chunk & WorldGen preview baker for Capytorio.
  * Generates seed-faithful macro clipmaps, orbital globe pyramids, live 32x32 gameplay chunks
  * (tiles + ores + trees), and WorldGen Drawer preview bitmaps for all 5 Space Age planets
- * (`nauvis`, `vulcanus`, `gleba`, `fulgora`, `aquilo`) using zero-copy transferable ArrayBuffers.
+ * (`capys_world`, `lava_world`, `swamp_world`, `zappy_world`, `penguin_world`) using zero-copy transferable ArrayBuffers.
  */
 
-import type { CapytorioMapGenConfig } from '../core/FactorioMapExchangeCodec';
+import type { CapytorioMapGenConfig } from '../core/CapytorioMapExchangeCodec';
 import type { CapytorioPlanetId } from '../../engine/OrbitalFlightPhysics';
 import {
   bakeCapytorioMacroClipmapChunkRGBA,
@@ -107,7 +107,7 @@ export type CapytorioTerrainWorkerOutboundMessage =
     };
 
 let activeRevision = -1;
-let activePlanetId: CapytorioPlanetId = 'nauvis';
+let activePlanetId: CapytorioPlanetId = 'capys_world';
 let activeConfig: CapytorioMapGenConfig | null = null;
 let lastSeed = -1;
 
@@ -119,7 +119,7 @@ self.onmessage = (ev: MessageEvent<CapytorioTerrainWorkerInboundMessage>) => {
     if (msg.revision !== activeRevision) {
       const nextSeed = msg.config.seed >>> 0;
       activeRevision = msg.revision;
-      activePlanetId = msg.planetId ?? 'nauvis';
+      activePlanetId = msg.planetId ?? 'capys_world';
       activeConfig = msg.config;
       // Only reset the worker WASM heap when seed changes so multi-planet kernels stay warm across switches
       if (lastSeed >= 0 && nextSeed !== lastSeed) {

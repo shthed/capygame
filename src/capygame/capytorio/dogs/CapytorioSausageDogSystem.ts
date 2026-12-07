@@ -64,7 +64,7 @@ import {
   getKennelStoredItemTotal,
   isKennelChestFullByCount,
   isTargetInTurretRangeAndArc,
-  NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE,
+  CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE,
   type NonLethalSegmentOutcome,
   sanitizeSausageDogMaxLength,
   SAUSAGE_DOG_DEFAULT_MAX_LENGTH,
@@ -1063,7 +1063,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
 
   /**
    * Deterministically discovers dry-land 4x4 Kennels outside the Factorio starting area.
-   * When `sampleFactorioBiterSpawnersInChunk` is provided (standard Nauvis gameplay), Kennels
+   * When `sampleFactorioBiterSpawnersInChunk` is provided (standard Capys World gameplay), Kennels
    * spawn strictly at genuine Factorio `enemy-base` (`biter-spawner` / `spitter-spawner`)
    * locations outside the starting area — never inside the starting area and never synthetically.
    */
@@ -1262,7 +1262,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         id: this.nextKennelId++,
         gx: placedGx,
         gz: placedGz,
-        factionId: 'nauvis-meadow',
+        factionId: 'capys_world-meadow',
         cooldownSec: 0,
         activeDogIds: [],
         sleeping: true,
@@ -1327,7 +1327,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       id: this.nextKennelId++,
       gx,
       gz,
-      factionId: 'nauvis-meadow',
+      factionId: 'capys_world-meadow',
       cooldownSec: 0,
       activeDogIds: [],
       sleeping: paused || this.activityScore < KENNEL_WAKE_ACTIVITY_THRESHOLD,
@@ -1524,7 +1524,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
               k.activeDogIds.push(spawnedDog.id);
               if (k.activeDogIds.length >= effectiveMaxDogs) {
                 k.cooldownSec = computeKennelSpawnCooldownSec(
-                  NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.kennelCooldownSec,
+                  CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.kennelCooldownSec,
                   this.evolutionFactor,
                   storedTotal
                 );
@@ -3002,7 +3002,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       homeKennel.cooldownSec = Math.max(
         homeKennel.cooldownSec,
         computeKennelSpawnCooldownSec(
-          NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.kennelCooldownSec,
+          CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.kennelCooldownSec,
           this.evolutionFactor,
           nextStoredTotal
         ) * 0.45
@@ -4186,7 +4186,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           id,
           gx: clampTileCoord(raw.gx, 100),
           gz: clampTileCoord(raw.gz, 0),
-          factionId: typeof raw.factionId === 'string' && raw.factionId ? raw.factionId : 'nauvis-meadow',
+          factionId: typeof raw.factionId === 'string' && raw.factionId ? raw.factionId : 'capys_world-meadow',
           cooldownSec: Math.max(0, clampFinite(raw.cooldownSec, 0)),
           activeDogIds: [],
           sleeping: Boolean(raw.sleeping) || isKennelChestFullByCount(getKennelStoredItemTotal(sanitizedStorage)),
@@ -4340,7 +4340,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           prototypeId:
             typeof raw.prototypeId === 'string' && raw.prototypeId
               ? raw.prototypeId
-              : NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+              : CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier,
           state: validState,
           lx: safeLx,
@@ -4693,7 +4693,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     const dog: CapytorioSausageDogState = {
       id,
       kennelId,
-      prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+      prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
       tier: this.evolutionTier,
       state: 'raiding',
       lx: safeLx,

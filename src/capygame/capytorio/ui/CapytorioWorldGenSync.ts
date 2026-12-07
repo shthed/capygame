@@ -4,7 +4,7 @@ import {
   sanitizeCapytorioMapGenConfig,
   type ApplyCapytorioMapGenOptions,
   type CapytorioMapGenConfig,
-} from '../core/FactorioMapExchangeCodec';
+} from '../core/CapytorioMapExchangeCodec';
 
 /** Trailing debounce delay (ms) for live 3D slider previews on empty worlds. */
 export const WORLDGEN_SLIDER_DEBOUNCE_MS = 200;

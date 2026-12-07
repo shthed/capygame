@@ -166,7 +166,7 @@ test('Phase 0A: pinned 2.1.26 footprints, spoilage timers, heating kW, planets, 
     cargo_bay: [4, 4],
     landing_pad_unloading_bay: [4, 5],
     space_platform_hub: [8, 8],
-    roboport: [4, 4],
+    beeport: [4, 4],
     recycler: [2, 4],
     rail_ramp: [4, 16],
     rail_support: [3, 3],
@@ -198,12 +198,12 @@ test('Phase 0A: pinned 2.1.26 footprints, spoilage timers, heating kW, planets, 
   assert.equal(CAPYTORIO_ENTITY_CATALOG.foundry.heatingEnergyKw, 300);
 
   // Pinned spoilage timers & fuel values
-  assert.equal(CAPYTORIO_ITEM_CATALOG.yumako.spoilTicks, 216_000);
+  assert.equal(CAPYTORIO_ITEM_CATALOG.yuzu_melon.spoilTicks, 216_000);
   assert.equal(CAPYTORIO_ITEM_CATALOG.nutrients.spoilTicks, 18_000);
-  assert.equal(CAPYTORIO_ITEM_CATALOG.bioflux.spoilTicks, 432_000);
-  assert.equal(CAPYTORIO_ITEM_CATALOG.pentapod_egg.spoilTicks, 54_000);
-  assert.equal(CAPYTORIO_ITEM_CATALOG.pentapod_egg.fuelValue, '5MJ');
-  assert.equal(CAPYTORIO_ITEM_CATALOG.biter_egg.spoilTicks, 108_000);
+  assert.equal(CAPYTORIO_ITEM_CATALOG.bio_nectar.spoilTicks, 432_000);
+  assert.equal(CAPYTORIO_ITEM_CATALOG.swamp_pup.spoilTicks, 54_000);
+  assert.equal(CAPYTORIO_ITEM_CATALOG.swamp_pup.fuelValue, '5MJ');
+  assert.equal(CAPYTORIO_ITEM_CATALOG.sausage_pup.spoilTicks, 108_000);
   assert.equal(CAPYTORIO_ITEM_CATALOG.raw_fish.spoilTicks, 453_000);
   assert.equal(CAPYTORIO_ITEM_CATALOG.coal.fuelValue, '4MJ');
   assert.equal(CAPYTORIO_ITEM_CATALOG.rocket_fuel.fuelValue, '100MJ');
@@ -212,12 +212,12 @@ test('Phase 0A: pinned 2.1.26 footprints, spoilage timers, heating kW, planets, 
 
   // 8 CapySol planets & space locations
   assert.equal(CAPYTORIO_PLANET_CATALOG.length, 8);
-  const fulgora = CAPYTORIO_PLANET_CATALOG.find((p) => p.id === 'fulgora');
-  assert.ok(fulgora);
-  assert.equal(fulgora.enemyFactionId, null, 'Fulgora has zero Sausage Dog enemy factions');
-  assert.equal(fulgora.magneticField, 99);
-  assert.equal(CAPYTORIO_PLANET_CATALOG.find((p) => p.id === 'vulcanus')?.solarPowerPct, 400);
-  assert.equal(CAPYTORIO_PLANET_CATALOG.find((p) => p.id === 'aquilo')?.solarPowerPct, 1);
+  const zappy_world = CAPYTORIO_PLANET_CATALOG.find((p) => p.id === 'zappy_world');
+  assert.ok(zappy_world);
+  assert.equal(zappy_world.enemyFactionId, null, 'Zappy World has zero Sausage Dog enemy factions');
+  assert.equal(zappy_world.magneticField, 99);
+  assert.equal(CAPYTORIO_PLANET_CATALOG.find((p) => p.id === 'lava_world')?.solarPowerPct, 400);
+  assert.equal(CAPYTORIO_PLANET_CATALOG.find((p) => p.id === 'penguin_world')?.solarPowerPct, 1);
 
   // 5 Quality tiers (levels 0, 1, 2, 3, 5)
   assert.deepEqual(
@@ -238,9 +238,9 @@ test('Phase 0A: pinned 2.1.26 footprints, spoilage timers, heating kW, planets, 
 
   // Non-lethal Sausage Dog factions & Kennels
   assert.equal(CAPYTORIO_SAUSAGE_DOG_CATALOG.length, 5);
-  const lavaDog = CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === 'vulcanus_lava_sausage_dog');
+  const lavaDog = CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === 'lava_world_sausage_dog');
   assert.equal(lavaDog?.maxSegments, 64);
-  const meadowDog = CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === 'nauvis_meadow_sausage_dog');
+  const meadowDog = CAPYTORIO_SAUSAGE_DOG_CATALOG.find((d) => d.id === 'capys_meadow_sausage_dog');
   assert.equal(meadowDog?.jamsRegularBelts, true);
   assert.equal(meadowDog?.sucksThroughUndergroundBelts, true);
   assert.equal(meadowDog?.squeezesThroughSplitters, true);
@@ -250,7 +250,7 @@ test('Phase 0A: pinned 2.1.26 footprints, spoilage timers, heating kW, planets, 
   assert.equal(ALL_TECH_BY_ID.get('space_platform')?.researchTrigger?.type, 'create-space-platform');
   assert.equal(ALL_TECH_BY_ID.get('electromagnetic_plant')?.researchTrigger?.type, 'craft-item');
   assert.equal(ALL_TECH_BY_ID.get('steam_power')?.researchTrigger?.type, 'craft-item');
-  assert.equal(ALL_TECH_BY_ID.get('biter_egg_handling')?.researchTrigger?.type, 'capture-spawner');
+  assert.equal(ALL_TECH_BY_ID.get('sausage_pup_handling')?.researchTrigger?.type, 'capture-spawner');
   assert.equal(ALL_TECH_BY_ID.get('space_science_pack')?.researchTrigger?.type, 'send-item-to-orbit');
 });
 
@@ -333,9 +333,9 @@ test('Phase 0A: Capypedia 2.0 exposes all 22 fluids, planets, quality tiers, Sau
   const catalog = buildCapytorioPediaCatalog();
   assert.ok(catalog.some((e) => e.category === 'fluids' && e.id === 'fusion_plasma' && e.status === 'live'));
   assert.ok(catalog.some((e) => e.category === 'fluids' && e.id === 'water' && e.status === 'live'));
-  assert.ok(catalog.some((e) => e.category === 'planets' && e.id === 'planet:vulcanus'));
+  assert.ok(catalog.some((e) => e.category === 'planets' && e.id === 'planet:lava_world'));
   assert.ok(catalog.some((e) => e.category === 'quality' && e.id === 'quality:legendary'));
-  assert.ok(catalog.some((e) => e.category === 'factions' && e.id === 'faction:nauvis_meadow_sausage_dog'));
+  assert.ok(catalog.some((e) => e.category === 'factions' && e.id === 'faction:capys_meadow_sausage_dog'));
 
   const refinery = getCapytorioPediaEntry('oil_refinery', catalog);
   assert.ok(refinery?.subtitle.includes('5×5'), 'Oil refinery Capypedia subtitle must show 5×5');
@@ -458,7 +458,7 @@ test('Capypedia: attaches exact Official Factorio Wiki and Factoriopedia Online 
     'https://github.com/wube/factorio-data/blob/2.1.26/recycler/data.lua#L73'
   );
 
-  const captiveTech = getCapytorioPediaEntry('tech:captive_biter_spawner', catalog);
+  const captiveTech = getCapytorioPediaEntry('tech:captive_sausage_dog_kennel', catalog);
   assert.equal(
     captiveTech?.externalLinks?.wikiUrl,
     'https://wiki.factorio.com/Captive_biter_spawner_(research)'
@@ -468,15 +468,16 @@ test('Capypedia: attaches exact Official Factorio Wiki and Factoriopedia Online 
     'https://factoriopedia.lukasbach.com/#/technology/captive-biter-spawner'
   );
 
-  // Planets, orbital surface & space locations
-  const vulcanus = getCapytorioPediaEntry('planet:vulcanus', catalog);
-  assert.equal(vulcanus?.externalLinks?.wikiUrl, 'https://wiki.factorio.com/Vulcanus');
+  // lore-guard:allow-interop-fixture:start
+  // Planets, orbital surface & space locations (renamed Capy-native IDs still resolve live Wube/Factoriopedia URLs)
+  const lava_world = getCapytorioPediaEntry('planet:lava_world', catalog);
+  assert.equal(lava_world?.externalLinks?.wikiUrl, 'https://wiki.factorio.com/Vulcanus');
   assert.equal(
-    vulcanus?.externalLinks?.factoriopediaUrl,
+    lava_world?.externalLinks?.factoriopediaUrl,
     'https://factoriopedia.lukasbach.com/#/pedia/planet/vulcanus'
   );
   assert.equal(
-    vulcanus?.externalLinks?.factorioDataUrl,
+    lava_world?.externalLinks?.factorioDataUrl,
     'https://github.com/wube/factorio-data/blob/2.1.26/space-age/prototypes/planet/planet.lua#L18'
   );
   const spacePlatform = getCapytorioPediaEntry('planet:space_platform', catalog);
@@ -488,11 +489,12 @@ test('Capypedia: attaches exact Official Factorio Wiki and Factoriopedia Online 
     spacePlatform?.externalLinks?.factorioDataUrl,
     'https://github.com/wube/factorio-data/blob/2.1.26/space-age/prototypes/surface.lua#L5'
   );
-  const shattered = getCapytorioPediaEntry('planet:shattered_planet', catalog);
+  const booped = getCapytorioPediaEntry('planet:booped_planet', catalog);
   assert.equal(
-    shattered?.externalLinks?.factoriopediaUrl,
+    booped?.externalLinks?.factoriopediaUrl,
     'https://factoriopedia.lukasbach.com/#/pedia/space-location/shattered-planet'
   );
+  // lore-guard:allow-interop-fixture:end
 
   // Quality tiers
   const legendary = getCapytorioPediaEntry('quality:legendary', catalog);
@@ -522,7 +524,7 @@ test('Capypedia: attaches exact Official Factorio Wiki and Factoriopedia Online 
   for (const originalId of [
     'orange',
     'yuzu_sap',
-    'faction:nauvis_meadow_sausage_dog',
+    'faction:capys_meadow_sausage_dog',
     'world:beacon',
     'world:terrain',
   ]) {
@@ -560,7 +562,7 @@ test('Capypedia: attaches exact Official Factorio Wiki and Factoriopedia Online 
   }
 });
 
-test('Milestone 2 Catalog Parity: live promotions, Nauvis spidertron recipe, 3x3 rail-support, Space Age upcoming guard, and Capypedia badges', () => {
+test('Milestone 2 Catalog Parity: live promotions, Capys World capytron recipe, 3x3 rail-support, Space Age upcoming guard, and Capypedia badges', () => {
   // Promoted Milestone 2 entities are live
   for (const id of [
     'rail_ramp',
@@ -570,14 +572,14 @@ test('Milestone 2 Catalog Parity: live promotions, Nauvis spidertron recipe, 3x3
     'fluid_wagon',
     'car',
     'tank',
-    'spidertron',
+    'capytron',
     'flamethrower_turret',
   ]) {
     assert.equal(CAPYTORIO_ENTITY_CATALOG[id]?.status, 'live', `Entity ${id} must be live in Milestone 2`);
   }
   assert.deepEqual(CAPYTORIO_ENTITY_CATALOG.rail_support.footprint, { width: 3, height: 3 });
 
-  // All Space Age combat & Aquilo endgame entities are live as of Milestone 4 PR 4
+  // All Space Age combat & Penguin World endgame entities are live as of Milestone 4 PR 4
   for (const id of [
     'artillery_wagon',
     'artillery_turret',
@@ -591,10 +593,10 @@ test('Milestone 2 Catalog Parity: live promotions, Nauvis spidertron recipe, 3x3
     assert.equal(CAPYTORIO_ENTITY_CATALOG[id]?.status, 'live', `Space Age entity ${id} must be live`);
   }
   for (const id of [
-    'nauvis_meadow_sausage_dog',
+    'capys_meadow_sausage_dog',
     'sausage_dog_kennel',
-    'vulcanus_lava_sausage_dog',
-    'gleba_marsh_hound',
+    'lava_world_sausage_dog',
+    'swamp_dog',
     'captive_sausage_dog_kennel',
   ]) {
     assert.equal(
@@ -609,7 +611,7 @@ test('Milestone 2 Catalog Parity: live promotions, Nauvis spidertron recipe, 3x3
     'uranium_rounds_magazine',
     'rocket',
     'rocket_launcher',
-    'spidertron_remote',
+    'capytron_remote',
     'cannon_shell',
     'flamethrower_ammo',
   ]) {
@@ -617,12 +619,12 @@ test('Milestone 2 Catalog Parity: live promotions, Nauvis spidertron recipe, 3x3
     assert.equal(ALL_RECIPE_BY_ID.get(id)?.status, 'live', `Recipe ${id} must be live`);
   }
 
-  // Spidertron recipe is 100% craftable on Nauvis without Space Age Gleba ingredients
-  const spiderRecipe = ALL_RECIPE_BY_ID.get('spidertron');
+  // Capytron recipe is 100% craftable on Capys World without Space Age Swamp World ingredients
+  const spiderRecipe = ALL_RECIPE_BY_ID.get('capytron');
   assert.ok(spiderRecipe && spiderRecipe.status === 'live');
   for (const ing of spiderRecipe.ingredients) {
     const ingStatus = CAPYTORIO_ENTITY_CATALOG[ing.item]?.status ?? CAPYTORIO_ITEM_CATALOG[ing.item]?.status;
-    assert.equal(ingStatus, 'live', `Spidertron ingredient ${ing.item} must be live on Nauvis`);
+    assert.equal(ingStatus, 'live', `Capytron ingredient ${ing.item} must be live on Capys World`);
   }
   assert.equal(spiderRecipe.ingredients.some((i) => i.item === 'rocket_turret'), false);
   assert.equal(spiderRecipe.ingredients.some((i) => i.item === 'raw_fish'), false);
@@ -634,7 +636,7 @@ test('Milestone 2 Catalog Parity: live promotions, Nauvis spidertron recipe, 3x3
     'power_armor',
     'power_armor_mk2',
     'flamethrower',
-    'spidertron',
+    'capytron',
     'elevated_rail',
   ]) {
     assert.equal(ALL_TECH_BY_ID.get(id)?.status, 'live', `Tech ${id} must be live`);
@@ -645,12 +647,12 @@ test('Milestone 2 Catalog Parity: live promotions, Nauvis spidertron recipe, 3x3
 
   // Capypedia exposes Live badges and pinned 2.1.26 links for new/promoted items
   const catalog = buildCapytorioPediaCatalog();
-  for (const id of ['spidertron_remote', 'cannon_shell', 'flamethrower_ammo', 'rail_ramp', 'rail_support', 'flamethrower_turret']) {
+  for (const id of ['capytron_remote', 'cannon_shell', 'flamethrower_ammo', 'rail_ramp', 'rail_support', 'flamethrower_turret']) {
     const entry = getCapytorioPediaEntry(id, catalog);
     assert.equal(entry?.status, 'live', `Capypedia entry ${id} must have Live status`);
     assert.match(entry?.externalLinks?.factorioDataUrl ?? '', /^https:\/\/github\.com\/wube\/factorio-data\/blob\/2\.1\.26\//);
   }
-  assert.equal(getCapytorioPediaEntry('faction:nauvis_meadow_sausage_dog', catalog)?.status, 'live');
+  assert.equal(getCapytorioPediaEntry('faction:capys_meadow_sausage_dog', catalog)?.status, 'live');
 });
 
 test('100% Live Capypedia: zero remaining UPCOMING entries across all 112 placeables, 317 recipes, and 275 technologies', () => {
@@ -691,7 +693,7 @@ test('100% Live Capypedia: zero remaining UPCOMING entries across all 112 placea
     'circuit_network',
     'quality_module',
     'nuclear_power',
-    'kovarex_enrichment_process',
+    'cascade_enrichment_process',
     'speed_module_2',
     'efficiency_module_2',
     'productivity_module_2',
@@ -752,13 +754,13 @@ test('Phase 2 perf invariants: precompiled catalog-manifest.json parity, tiered 
   const { CapytorioUniverseManager } = await import('../sim/CapytorioUniverseManager.ts');
   const { CapytorioFactoryEngine } = await import('../sim/CapytorioFactoryEngine.ts');
   const { CapytorioSpacePlatformEngine } = await import('../space/CapytorioSpacePlatformEngine.ts');
-  const nauvis = new CapytorioFactoryEngine(null, {});
-  const uni = new CapytorioUniverseManager(nauvis, 'nauvis', null);
+  const capys_world = new CapytorioFactoryEngine(null, {});
+  const uni = new CapytorioUniverseManager(capys_world, 'capys_world', null);
   const samplePlatforms = [
     {
       surfaceId: 'space_platform_1',
       name: 'SS Capybara',
-      orbitPlanetId: 'nauvis',
+      orbitPlanetId: 'capys_world',
       destinationPlanetId: null,
       transitProgress: 0,
       speedKmPerSec: 0,
@@ -776,7 +778,7 @@ test('Phase 2 perf invariants: precompiled catalog-manifest.json parity, tiered 
     {
       format: 'capytorio-save-envelope',
       schemaVersion: 1,
-      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+      universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
       player: {
         pocketItems: {},
         unlockedTechs: [],
@@ -787,7 +789,7 @@ test('Phase 2 perf invariants: precompiled catalog-manifest.json parity, tiered 
         score: 0,
       },
       surfaces: {
-        nauvis: { surfaceId: 'nauvis', machines: [] },
+        capys_world: { surfaceId: 'capys_world', machines: [] },
       },
       spacePlatforms: samplePlatforms as never,
     } as never,

@@ -1,6 +1,6 @@
 /**
- * Dedicated procedural 3D silhouettes for Vulcanus Milestone 4 buildings & rolling stock.
- * Isolated inside the lazy `feature-capytorio-planet-vulcanus` Rollup chunk so
+ * Dedicated procedural 3D silhouettes for Lava World Milestone 4 buildings & rolling stock.
+ * Isolated inside the lazy `feature-capytorio-planet-lava_world` Rollup chunk so
  * `feature-capytorio-3d` stays lean and well under the 500 kB CI gate.
  *
  * Every model stays strictly within its canonical Factorio 2.1.26 tile footprint (`THREE.Box3` verified):
@@ -16,7 +16,7 @@ import { CAPYTORIO_TILE_SIZE, type CapytorioMachineType } from '../../core/Capyt
 import type { CapytorioVariantBuildContext } from '../../render/CapytorioVariantModels';
 import type { CapytorioPlanetModelRegistry } from '../CapytorioPlanetContracts';
 
-export const VULCANUS_DEDICATED_MODEL_IDS: ReadonlySet<string> = new Set([
+export const LAVA_WORLD_DEDICATED_MODEL_IDS: ReadonlySet<string> = new Set([
   'foundry',
   'big_mining_drill',
   'turbo_transport_belt',
@@ -49,7 +49,7 @@ export function buildVulcanusVariantModel(
   ctx: CapytorioVariantBuildContext,
   _baseType: CapytorioMachineType
 ): THREE.Group | null {
-  if (!VULCANUS_DEDICATED_MODEL_IDS.has(variantItemId)) return null;
+  if (!LAVA_WORLD_DEDICATED_MODEL_IDS.has(variantItemId)) return null;
   const { getCachedGeo, chamferedBox, mats, accentMat, accentMeshes } = ctx;
   const T = CAPYTORIO_TILE_SIZE; // 2.5 m
   const group = new THREE.Group();
@@ -314,14 +314,14 @@ export function buildVulcanusVariantModel(
   return null;
 }
 
-export function createVulcanusModelRegistry(): CapytorioPlanetModelRegistry {
+export function createLavaWorldModelRegistry(): CapytorioPlanetModelRegistry {
   return {
     buildVariantModel: buildVulcanusVariantModel,
     hasDedicatedModel(variantItemId: string): boolean {
-      return VULCANUS_DEDICATED_MODEL_IDS.has(variantItemId);
+      return LAVA_WORLD_DEDICATED_MODEL_IDS.has(variantItemId);
     },
     skipsDefaultPlinth(variantItemId: string): boolean {
-      return VULCANUS_DEDICATED_MODEL_IDS.has(variantItemId);
+      return LAVA_WORLD_DEDICATED_MODEL_IDS.has(variantItemId);
     },
   };
 }

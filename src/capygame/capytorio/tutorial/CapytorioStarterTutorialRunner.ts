@@ -1914,7 +1914,7 @@ export class CapytorioStarterTutorialRunner {
     const targetCopper = Math.max(actionReq.copper_plate, phaseReq.copper_plate);
     const targetIron = Math.max(actionReq.iron_plate, phaseReq.iron_plate);
 
-    // Check Wood shortfall first (for extra Small electric poles on sprawling Nauvis seeds)
+    // Check Wood shortfall first (for extra Small electric poles on sprawling Capys World seeds)
     const pocketWood = this.engine.getPocketItemCount('wood');
     if (targetWood > 0 && pocketWood < targetWood) {
       this.host.getHeroLocalPos(this.heroPosScratch);

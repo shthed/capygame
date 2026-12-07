@@ -955,7 +955,7 @@ export class PlayStyleManager {
   private launchedFromSurfaceOrbit: boolean = false;
   private lastPublishedPlanetHemisphere: PlanetHemisphereId = 'forest';
   public activeOrbitalPlanetId: OrbitalPlanetId = 'earth';
-  public activeCapytorioPlanetId: CapytorioPlanetId = 'nauvis';
+  public activeCapytorioPlanetId: CapytorioPlanetId = 'capys_world';
   private pendingCapytorioPlanetSurface: CapytorioPlanetId | null = null;
   private interplanetaryFlight: InterplanetaryFlightState = createInterplanetaryFlightState();
   private interplanetaryAutoLandOnArrival: boolean = false;
@@ -1244,7 +1244,7 @@ export class PlayStyleManager {
   private capytorioRuntime: CapytorioRuntimeBundle | null = null;
   private capytorioLoadPromise: Promise<CapytorioFactoryEngine | null> | null = null;
   private capytorioRenderer: Capytorio3DRenderer | null = null;
-  private lastSyncedNauvisPlanetRev: number = -1;
+  private lastSyncedCapysWorldPlanetRev: number = -1;
   private capytorioUiAccum: number = 0;
   private capytorioAutoSaveDirty: boolean = false;
   private capytorioAutoSaveTimer: number = 0;
@@ -1715,7 +1715,7 @@ export class PlayStyleManager {
     this.scene.add(this.heroCapy);
 
     // 5. Place All 5 Game Zone Groups in the Shared 3D World
-    //    Keep Forest Games groups hidden on Multiverse OR Capytorio boot so Earth never leaks onto Nauvis!
+    //    Keep Forest Games groups hidden on Multiverse OR Capytorio boot so Earth never leaks onto Capys World!
     const showForestAtBoot = skipCosmic && !bootIntoCapytorio;
     this.sanctuaryGroup.position.set(ZONE_LOCATIONS.sanctuary.x, 0, ZONE_LOCATIONS.sanctuary.z);
     this.sporeGroup.position.set(ZONE_LOCATIONS.spore.x, 0, ZONE_LOCATIONS.spore.z);
@@ -1809,7 +1809,7 @@ export class PlayStyleManager {
       this.vesselMode = 'landed';
       this.chronoVessel.setMode('landed');
       if (bootIntoCapytorio) {
-        // Standalone Capytorio on Nauvis: NEVER build or load Forest Games districts, Alpine mountains, or Rapier3D physics!
+        // Standalone Capytorio on Capys World: NEVER build or load Forest Games districts, Alpine mountains, or Rapier3D physics!
         this.enterCapytorio(true, {
           gx: initialHashRoute?.kind === 'factory' ? initialHashRoute.gx : 0,
           gz: initialHashRoute?.kind === 'factory' ? initialHashRoute.gz : 0,
@@ -2251,7 +2251,7 @@ export class PlayStyleManager {
   private ensureSurfaceReadyForMode(mode: PlayStyle, stage?: CosmicStage): void {
     this.ensureHeroCapyBuilt();
     if (mode === 'capytorio' && stage !== 'capy_selection') {
-      // Standalone Capytorio on Nauvis never bakes Earth/Forest PBR textures, builds Forest districts, or downloads the 4.24 MB Rapier3D worker
+      // Standalone Capytorio on Capys World never bakes Earth/Forest PBR textures, builds Forest districts, or downloads the 4.24 MB Rapier3D worker
       this.buildCapytorioWorld();
       return;
     }
@@ -4251,10 +4251,10 @@ export class PlayStyleManager {
    * orbital globe textures, Rayleigh atmosphere & clouds) to any of the 5 Space Age planets.
    */
   public applyActiveCapytorioPlanetSurface(planetId: CapytorioPlanetId): void {
-    const safePlanet: CapytorioPlanetId = isCapytorioPlanetId(planetId) ? planetId : 'nauvis';
+    const safePlanet: CapytorioPlanetId = isCapytorioPlanetId(planetId) ? planetId : 'capys_world';
     this.activeCapytorioPlanetId = safePlanet;
     this.activeOrbitalPlanetId = safePlanet;
-    this.lastSyncedNauvisPlanetRev = -1;
+    this.lastSyncedCapysWorldPlanetRev = -1;
     this.seamlessUniverse?.setFocusedOrbitalPlanet(safePlanet);
     if (this.capytorioController) {
       this.pendingCapytorioPlanetSurface = null;
@@ -4276,7 +4276,7 @@ export class PlayStyleManager {
   /**
    * Launches the UFO (if on the ground) and flies a smooth 3-phase interplanetary transfer arc
    * across the CapySol solar system into stable orbital capture around any of the 6 landable
-   * planets (`earth` for Forest Games, or `nauvis`, `vulcanus`, `gleba`, `fulgora`, `aquilo` for Capytorio).
+   * planets (`earth` for Forest Games, or `capys_world`, `lava_world`, `swamp_world`, `zappy_world`, `penguin_world` for Capytorio).
    *
    * Note: Flying to Earth in orbit NEVER loads Forest Games until the player explicitly lands on Earth.
    */
@@ -4287,7 +4287,7 @@ export class PlayStyleManager {
     if (this.disposed) return;
     const target: OrbitalPlanetId = isOrbitalPlanetId(targetPlanetId)
       ? targetPlanetId
-      : 'nauvis';
+      : 'capys_world';
     const isEarthTarget = target === 'earth';
     const autoLand = options?.autoLand === true;
     const spec = getOrbitalPlanetOrbitSpec(target);
@@ -4376,7 +4376,7 @@ export class PlayStyleManager {
   /**
    * Launches the UFO (if on the ground) and flies a smooth 3-phase interplanetary transfer arc
    * across the CapySol solar system into stable orbital capture around any of the 5 Space Age
-   * planets (`nauvis`, `vulcanus`, `gleba`, `fulgora`, `aquilo`).
+   * planets (`capys_world`, `lava_world`, `swamp_world`, `zappy_world`, `penguin_world`).
    */
   public flyToCapytorioPlanet(
     targetPlanetId: CapytorioPlanetId,
@@ -4384,7 +4384,7 @@ export class PlayStyleManager {
   ): void {
     const safeTarget: CapytorioPlanetId = isCapytorioPlanetId(targetPlanetId)
       ? targetPlanetId
-      : 'nauvis';
+      : 'capys_world';
     this.flyToOrbitalPlanet(safeTarget, options);
   }
 
@@ -4740,7 +4740,7 @@ export class PlayStyleManager {
   }
 
   /**
-   * Switches cleanly into standalone Capytorio factory mode on Nauvis (or active Space Age planet)
+   * Switches cleanly into standalone Capytorio factory mode on Capys World (or active Space Age planet)
    * with Earth's Forest Games and Infinite Zoom paused, hidden, and never loaded unless explicitly flown to.
    */
   public enterCapytorio(
@@ -7204,7 +7204,7 @@ export class PlayStyleManager {
   }
 
   public engageForestLanding(options?: { rapidFromUniverse?: boolean }): void {
-    // Forest Games lives strictly on Earth — if orbiting another planet (e.g. Nauvis), fly the UFO to Earth first!
+    // Forest Games lives strictly on Earth — if orbiting another planet (e.g. Capys World), fly the UFO to Earth first!
     if (this.activeOrbitalPlanetId !== 'earth') {
       this.flyToOrbitalPlanet('earth', { autoLand: true });
       return;
@@ -7324,7 +7324,7 @@ export class PlayStyleManager {
     beginOrbitalDescent(this.ufoFlightState, site, CHRONO_VESSEL_ONE_TO_ONE_SCALE);
 
     // When rapid-diving from the initial cosmic scene into Capytorio, preserve high universe scales
-    // so the player races cleanly through galaxies -> solar system -> Nauvis -> clouds -> surface!
+    // so the player races cleanly through galaxies -> solar system -> Capys World -> clouds -> surface!
     this.currentLogScaleMeters = this.autoLandRapidUniverseActive
       ? resolveRapidUniverseDescentStartLog(this.currentLogScaleMeters)
       : resolveSmoothDescentStartLog(this.currentLogScaleMeters);
@@ -8515,7 +8515,7 @@ export class PlayStyleManager {
             );
             this.capytorioUniverse = new runtime.CapytorioUniverseManager(
               this.capytorioEngine,
-              initialFactory?.universe?.activeSurfaceId ?? 'nauvis',
+              initialFactory?.universe?.activeSurfaceId ?? 'capys_world',
               sharedSpaceEngine
             );
             if (initialFactory) {
@@ -17747,7 +17747,7 @@ export class PlayStyleManager {
     let bakedPlanetMap = layer.getBakedPlanetMap(activePlanet);
     const hasUploadedMap = this.seamlessUniverse.hasCapytorioPlanetSurfaceMap(activePlanet);
     if (!bakedPlanetMap && !hasUploadedMap) {
-      // Instant ~4 ms 128x64 seed-faithful WASM overview so zooming out on Vulcanus/Fulgora/Gleba/Aquilo
+      // Instant ~4 ms 128x64 seed-faithful WASM overview so zooming out on Lava World/Zappy World/Swamp World/Penguin World
       // NEVER flashes a placeholder or Earth texture while the full 512x256 4-tier pyramid bakes off-thread.
       bakedPlanetMap = layer.ensurePlanetMapBakedSync(128, 64, activePlanet);
       layer.requestPlanetMapForPlanet(activePlanet, true, false);
@@ -17756,9 +17756,9 @@ export class PlayStyleManager {
     }
     if (
       bakedPlanetMap &&
-      (!hasUploadedMap || this.lastSyncedNauvisPlanetRev !== bakedPlanetMap.revision)
+      (!hasUploadedMap || this.lastSyncedCapysWorldPlanetRev !== bakedPlanetMap.revision)
     ) {
-      this.lastSyncedNauvisPlanetRev = bakedPlanetMap.revision;
+      this.lastSyncedCapysWorldPlanetRev = bakedPlanetMap.revision;
       this.seamlessUniverse.setCapytorioPlanetSurfaceMap(
         bakedPlanetMap.rgba,
         bakedPlanetMap.width,
@@ -17830,15 +17830,15 @@ export class PlayStyleManager {
           this.oceanMesh.visible = false;
         }
       }
-      this.setSkyDomeAlpha(displayPlanet === 'nauvis' ? skyAlpha : skyAlpha * 0.25);
-      if (displayPlanet !== 'nauvis') {
+      this.setSkyDomeAlpha(displayPlanet === 'capys_world' ? skyAlpha : skyAlpha * 0.25);
+      if (displayPlanet !== 'capys_world') {
         _colorHelper.setHex(pSpec.skyHorizonHex);
       } else if (this.worldEnv) {
         _colorHelper.copy(this.worldEnv.currentHorizonSkyColor);
       } else {
         _colorHelper.setHex(this.activeBiome?.skyHex ?? 0x38bdf8);
       }
-      _seamlessSkyColor.setHex(displayPlanet !== 'nauvis' ? pSpec.skyTopHex : 0x0b1a36);
+      _seamlessSkyColor.setHex(displayPlanet !== 'capys_world' ? pSpec.skyTopHex : 0x0b1a36);
       _colorHelper.lerp(_seamlessSkyColor, 1.0 - skyAlpha);
       if (this.scene.background instanceof THREE.Color) {
         this.scene.background.copy(_colorHelper);
@@ -17879,8 +17879,8 @@ export class PlayStyleManager {
     this.seamlessUniverse.forestGroveGroup.visible = false;
     this.seamlessUniverse.forestGroveGroup.matrixWorldAutoUpdate = false;
 
-    this.setSkyDomeAlpha(displayPlanet === 'nauvis' ? skyAlpha : skyAlpha * 0.25);
-    if (displayPlanet !== 'nauvis') {
+    this.setSkyDomeAlpha(displayPlanet === 'capys_world' ? skyAlpha : skyAlpha * 0.25);
+    if (displayPlanet !== 'capys_world') {
       _colorHelper.setHex(pSpec.skyHorizonHex);
     } else if (this.worldEnv) {
       _colorHelper.copy(this.worldEnv.currentHorizonSkyColor);

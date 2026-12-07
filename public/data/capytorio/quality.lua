@@ -84,7 +84,7 @@ data:extend({
     locomotive_power_multiplier = 1.6,
     rolling_stock_max_speed_multiplier = 1.09,
     required_tech = "epic-quality",
-    description = "Quality level 3 (+90% speed, health, power output, and spoilage time; 50% drill resource drain and beacon power usage). Unlocked via Gleba research.",
+    description = "Quality level 3 (+90% speed, health, power output, and spoilage time; 50% drill resource drain and beacon power usage). Unlocked via Swamp World research.",
   },
   {
     type = "quality",
@@ -102,6 +102,6 @@ data:extend({
     locomotive_power_multiplier = 2.0,
     rolling_stock_max_speed_multiplier = 1.15,
     required_tech = "legendary-quality",
-    description = "Pinnacle quality level 5 (+150% speed, health, power output, and spoilage time; 1/6 drill resource drain and beacon power usage). Unlocked via Aquilo research.",
+    description = "Pinnacle quality level 5 (+150% speed, health, power output, and spoilage time; 1/6 drill resource drain and beacon power usage). Unlocked via Penguin World research.",
   },
 })

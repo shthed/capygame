@@ -152,16 +152,16 @@ export function formatStorageBytes(bytes: number): string {
 
 function formatSurfaceDisplayName(surfaceId: string): string {
   switch (surfaceId) {
-    case 'nauvis':
-      return 'Nauvis';
-    case 'vulcanus':
-      return 'Vulcanus';
-    case 'gleba':
-      return 'Gleba';
-    case 'fulgora':
-      return 'Fulgora';
-    case 'aquilo':
-      return 'Aquilo';
+    case 'capys_world':
+      return 'Capys World';
+    case 'lava_world':
+      return 'Lava World';
+    case 'swamp_world':
+      return 'Swamp World';
+    case 'zappy_world':
+      return 'Zappy World';
+    case 'penguin_world':
+      return 'Penguin World';
     default:
       if (surfaceId.startsWith('space_platform')) {
         const suffix = surfaceId.replace(/^space_platform_?/, '');

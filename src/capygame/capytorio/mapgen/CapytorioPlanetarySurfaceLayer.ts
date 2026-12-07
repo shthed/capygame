@@ -38,10 +38,10 @@ import {
 } from '../../engine/OrbitalFlightPhysics';
 import {
   CapytorioTerrainWorkerBridge,
-  DEFAULT_NAUVIS_PLANET_MAP_HEIGHT,
-  DEFAULT_NAUVIS_PLANET_MAP_WIDTH,
+  DEFAULT_CAPYS_WORLD_PLANET_MAP_HEIGHT,
+  DEFAULT_CAPYS_WORLD_PLANET_MAP_WIDTH,
   registerSharedCapytorioTerrainBridge,
-  type BakedNauvisPlanetSurfaceMap,
+  type BakedCapysWorldPlanetSurfaceMap,
 } from './CapytorioTerrainWorkerBridge';
 import { CAPYTORIO_TILE_OVERLAY_SPECS } from '../networks/CapytorioSurfaceTileLayer';
 
@@ -407,7 +407,7 @@ uniform vec3 uHazeColor;`
     this.cloudUpperMesh.userData.ignoreCameraFade = true;
     this.root.add(this.cloudUpperMesh);
 
-    // Zero-allocation 3D painted surface tile decal layer (stone brick, concrete, hazard stripes, landfill, ice, Gleba soils)
+    // Zero-allocation 3D painted surface tile decal layer (stone brick, concrete, hazard stripes, landfill, ice, Swamp World soils)
     this.tileOverlayDecalGeo = new THREE.PlaneGeometry(
       CAPYTORIO_TILE_SIZE * 0.99,
       CAPYTORIO_TILE_SIZE * 0.99
@@ -594,7 +594,7 @@ uniform vec3 uHazeColor;`
       // Always keep depthTest ON so the flying UFO (opaque pass, 20..36 m from camera) cleanly
       // occludes all clipmap terrain rings at every altitude from 10 m through 234 km+.
       // SeamlessUniverseSimulator composites planetGlobe/LOD patches at renderOrder -25..-22 with
-      // depthWrite OFF during Capytorio high-altitude blend so Nauvis rings (-16..-11) dissolve
+      // depthWrite OFF during Capytorio high-altitude blend so Capys World rings (-16..-11) dissolve
       // smoothly onto the globe without ever painting over the UFO!
       if (!ring.material.depthTest) {
         ring.material.depthTest = true;
@@ -841,7 +841,7 @@ uniform vec3 uHazeColor;`
   }
 
   /**
-   * Copies pure baked Nauvis terrain into the GPU texture buffer and stamps every live built
+   * Copies pure baked Capys World terrain into the GPU texture buffer and stamps every live built
    * machine & transport belt footprint so the player's factory shrinks naturally down to 1 pixel.
    */
   private compositeFactoryIntoRing(ring: ClipmapRingRuntime, engine: CapytorioFactoryEngine): void {
@@ -858,7 +858,7 @@ uniform vec3 uHazeColor;`
     const maxTileX = originTileX + texSize * scale;
     const maxTileZ = originTileZ + texSize * scale;
 
-    // 1. Stamp painted surface tiles (landfill, concrete, hazard stripes, Gleba soils, etc.) first
+    // 1. Stamp painted surface tiles (landfill, concrete, hazard stripes, Swamp World soils, etc.) first
     if (engine.surfaceTileOverlays.size > 0) {
       engine.surfaceTileOverlays.forEachTile((gx, gz, kind) => {
         if (gx < originTileX || gx >= maxTileX || gz < originTileZ || gz >= maxTileZ) {
@@ -927,7 +927,7 @@ uniform vec3 uHazeColor;`
   }
 
   /** Returns the latest off-thread baked equirectangular planet map if ready. */
-  public getBakedPlanetMap(planetId: CapytorioPlanetId = getActiveCapytorioPlanet()): BakedNauvisPlanetSurfaceMap | null {
+  public getBakedPlanetMap(planetId: CapytorioPlanetId = getActiveCapytorioPlanet()): BakedCapysWorldPlanetSurfaceMap | null {
     return this.terrainWorker.getBakedPlanetMap(planetId);
   }
 
@@ -936,13 +936,13 @@ uniform vec3 uHazeColor;`
     planetId: CapytorioPlanetId,
     includePyramid: boolean = true,
     allowSyncFallback: boolean = false
-  ): BakedNauvisPlanetSurfaceMap | null {
+  ): BakedCapysWorldPlanetSurfaceMap | null {
     const rev = getCapytorioMapGenRevision();
     this.terrainWorker.syncConfig(rev, getActiveCapytorioMapGen(), false, getActiveCapytorioPlanet());
     return this.terrainWorker.requestPlanetMapForPlanet(
       planetId,
-      DEFAULT_NAUVIS_PLANET_MAP_WIDTH,
-      DEFAULT_NAUVIS_PLANET_MAP_HEIGHT,
+      DEFAULT_CAPYS_WORLD_PLANET_MAP_WIDTH,
+      DEFAULT_CAPYS_WORLD_PLANET_MAP_HEIGHT,
       includePyramid,
       allowSyncFallback
     );
@@ -960,17 +960,17 @@ uniform vec3 uHazeColor;`
    * if Web Workers are unavailable (e.g. Node.js tests or immediate orbital jump before worker finishes).
    */
   public ensurePlanetMapBakedSync(
-    width: number = DEFAULT_NAUVIS_PLANET_MAP_WIDTH,
-    height: number = DEFAULT_NAUVIS_PLANET_MAP_HEIGHT,
+    width: number = DEFAULT_CAPYS_WORLD_PLANET_MAP_WIDTH,
+    height: number = DEFAULT_CAPYS_WORLD_PLANET_MAP_HEIGHT,
     planetId: CapytorioPlanetId = getActiveCapytorioPlanet()
-  ): BakedNauvisPlanetSurfaceMap | null {
+  ): BakedCapysWorldPlanetSurfaceMap | null {
     const rev = getCapytorioMapGenRevision();
     this.terrainWorker.syncConfig(rev, getActiveCapytorioMapGen(), false, planetId);
     return this.terrainWorker.requestPlanetMapForPlanet(planetId, width, height, width >= 256, true);
   }
 
   public onPlanetMapReady(
-    listener: (map: BakedNauvisPlanetSurfaceMap) => void
+    listener: (map: BakedCapysWorldPlanetSurfaceMap) => void
   ): () => void {
     return this.terrainWorker.onPlanetMapReady(listener);
   }

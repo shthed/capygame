@@ -230,7 +230,7 @@ export function computeCapytorioAmbientMix(
   return { targetGain, filterHz, humHz };
 }
 
-export type VehicleHornKind = 'car' | 'tank' | 'spidertron';
+export type VehicleHornKind = 'car' | 'tank' | 'capytron';
 export type TurretPopKind = 'physical' | 'laser' | 'fire' | 'explosion';
 
 export interface TrainWhistleParams {
@@ -351,7 +351,7 @@ export function computeVehicleHornParams(
     out.durationSec = 0.34;
     out.filterHz = 780;
     out.peakGain = 0.095;
-  } else if (kind === 'spidertron') {
+  } else if (kind === 'capytron') {
     const base = humanizePitch(523.25, stepCounter, 0.04); // Playful C5 + G5 mech chirp
     out.freqAHz = base;
     out.freqBHz = +(base * 1.498).toFixed(3);

@@ -1,18 +1,18 @@
 /**
- * Lazy Space Age Aquilo & Shattered Planet Endgame runtime kernel.
- * Isolated inside the `feature-capytorio-planet-aquilo` Rollup chunk (zero Three.js imports).
+ * Lazy Space Age Penguin World & Booped Planet Endgame runtime kernel.
+ * Isolated inside the `feature-capytorio-planet-penguin_world` Rollup chunk (zero Three.js imports).
  *
  * Implements:
  * - Authentic 2-step Ammonia Ocean layering: `Ice platform` (walkable ice supporting Heat pipes,
  *   Offshore pumps, Electric poles, and Rail supports) + `Concrete`/`Refined concrete` on top for
  *   factory buildings, OR 1-step `Foundation` directly over Ammonia/Lava/Heavy oil oceans.
- * - Authentic `< 30 C` Aquilo entity freezing & orthogonal 1-tile `>= 30 C` Heat pipe / Heating tower /
+ * - Authentic `< 30 C` Penguin World entity freezing & orthogonal 1-tile `>= 30 C` Heat pipe / Heating tower /
  *   Nuclear reactor thermal thaw grid drawing pinned `entities.lua` `heating_energy` kW.
  * - Direct-coupled `6x6` `Fusion reactor` (`10 MW` startup draw, `40 GJ` `Fusion power cell` proportional
  *   burn, `+100%` neighbor bonus) -> `3x5` `Fusion generator` (`50 MW` electricity + `Fluoroketone (hot)` exhaust).
  * - `3x5` `Railgun turret` (`40`-tile range, `5 MW`, piercing `1000`-damage shots against Lava Mega-Sausage-Dogs,
- *   Gleba Marsh Hounds, and Nauvis Sausage Dogs).
- * - Space Age Victory & Shattered Planet Promethium endgame telemetry + `v7` persistence.
+ *   Swamp World Swamp Dogs, and Capys World Sausage Dogs).
+ * - Space Age Victory & Booped Planet Promethium endgame telemetry + `v7` persistence.
  */
 
 import {
@@ -27,14 +27,14 @@ import type {
   CapytorioStepCallbacks,
 } from '../../sim/CapytorioFactoryEngine';
 import type {
-  CapytorioAquiloKernelHandle,
-  CapytorioAquiloSerializedData,
+  CapytorioPenguinWorldKernelHandle,
+  CapytorioPenguinWorldSerializedData,
   CapytorioRailgunShotEvent,
   CapytorioTileOverlayKind,
 } from '../CapytorioPlanetContracts';
 
-export const AQUILO_AMBIENT_TEMP_C = -50;
-export const AQUILO_THAW_MIN_TEMP_C = 30;
+export const PENGUIN_WORLD_AMBIENT_TEMP_C = -50;
+export const PENGUIN_WORLD_THAW_MIN_TEMP_C = 30;
 export const FUSION_REACTOR_BASE_PLASMA_MW = 75;
 export const FUSION_GENERATOR_MAX_MW = 50;
 export const FUSION_CELL_ENERGY_MJ = 40_000; // 40 GJ per Fusion power cell
@@ -76,8 +76,8 @@ export function parseEntityHeatingEnergyKw(variantItemId: string | undefined): n
   return num;
 }
 
-export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
-  public readonly planetId = 'aquilo' as const;
+export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelHandle {
+  public readonly planetId = 'penguin_world' as const;
 
   // Packed surface overlays (`ice_platform`, `concrete`, `refined_concrete`, `foundation`)
   private readonly tileOverlays = new Map<number, CapytorioTileOverlayKind>();
@@ -115,7 +115,7 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
   private totalFusionPowerMwh = 0;
   private totalRailgunShots = 0;
   private solarSystemEdgeReached = false;
-  private shatteredPlanetDistanceKm = 0;
+  private boopedPlanetDistanceKm = 0;
   private totalPromethiumChunksHarvested = 0;
   private readonly recentRailgunShots: CapytorioRailgunShotEvent[] = [];
 
@@ -216,7 +216,7 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
 
     if (kind === 'ice_platform') {
       if (!isWater) {
-        return { ok: false, reason: 'Ice platform must be placed over Aquilo Ammonia ocean or water' };
+        return { ok: false, reason: 'Ice platform must be placed over Penguin World Ammonia ocean or water' };
       }
       if (
         existing === 'ice_platform' ||
@@ -300,7 +300,7 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
         return {
           ok: false,
           reason:
-            surfaceId === 'aquilo'
+            surfaceId === 'penguin_world'
               ? 'Cannot build directly on Ammonia ocean — lay Ice platform + Concrete or Foundation first'
               : 'Cannot build on liquid ocean — place Foundation or build on solid ground',
         };
@@ -330,19 +330,19 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
     const heat = engine.heatNetwork;
     // Top & bottom orthogonal edges (1 tile outward)
     for (let dx = 0; dx < w; dx++) {
-      if (heat.drainHeatKwAtTile(gx + dx, gz - 1, drawKw, dt, AQUILO_THAW_MIN_TEMP_C)) {
+      if (heat.drainHeatKwAtTile(gx + dx, gz - 1, drawKw, dt, PENGUIN_WORLD_THAW_MIN_TEMP_C)) {
         return true;
       }
-      if (heat.drainHeatKwAtTile(gx + dx, gz + h, drawKw, dt, AQUILO_THAW_MIN_TEMP_C)) {
+      if (heat.drainHeatKwAtTile(gx + dx, gz + h, drawKw, dt, PENGUIN_WORLD_THAW_MIN_TEMP_C)) {
         return true;
       }
     }
     // Left & right orthogonal edges (1 tile outward)
     for (let dz = 0; dz < h; dz++) {
-      if (heat.drainHeatKwAtTile(gx - 1, gz + dz, drawKw, dt, AQUILO_THAW_MIN_TEMP_C)) {
+      if (heat.drainHeatKwAtTile(gx - 1, gz + dz, drawKw, dt, PENGUIN_WORLD_THAW_MIN_TEMP_C)) {
         return true;
       }
-      if (heat.drainHeatKwAtTile(gx + w, gz + dz, drawKw, dt, AQUILO_THAW_MIN_TEMP_C)) {
+      if (heat.drainHeatKwAtTile(gx + w, gz + dz, drawKw, dt, PENGUIN_WORLD_THAW_MIN_TEMP_C)) {
         return true;
       }
     }
@@ -350,7 +350,7 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
   }
 
   private stepAquiloFreezing(engine: CapytorioFactoryEngine, dt: number): void {
-    const isAquilo = engine.surfaceId === 'aquilo';
+    const isAquilo = engine.surfaceId === 'penguin_world';
     if (!isAquilo) {
       if (this.frozenMachineCount > 0) {
         for (let i = 0; i < this.cachedFreezable.length; i++) {
@@ -361,7 +361,7 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
       return;
     }
 
-    engine.heatNetwork.setAmbientTempC(AQUILO_AMBIENT_TEMP_C);
+    engine.heatNetwork.setAmbientTempC(PENGUIN_WORLD_AMBIENT_TEMP_C);
     let frozenCount = 0;
     for (let i = 0; i < this.cachedFreezable.length; i++) {
       const m = this.cachedFreezable[i];
@@ -546,8 +546,8 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
     if (count === 0) return;
     const rangeM = RAILGUN_TURRET_RANGE_TILES * CAPYTORIO_TILE_SIZE;
     const rangeSq = rangeM * rangeM;
-    const vulcKernel = engine.getVulcanusKernel();
-    const glebaKernel = engine.getGlebaKernel();
+    const vulcKernel = engine.getLavaWorldKernel();
+    const swampWorldKernel = engine.getSwampWorldKernel();
     const dogSys = engine.getSausageDogSystem();
 
     for (let i = 0; i < count; i++) {
@@ -567,7 +567,7 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
       const tLx = (turret.gx + 1.5) * CAPYTORIO_TILE_SIZE;
       const tLz = (turret.gz + 2.5) * CAPYTORIO_TILE_SIZE;
 
-      // Priority 1: Vulcanus 64-segment Lava Mega-Sausage-Dogs
+      // Priority 1: Lava World 64-segment Lava Mega-Sausage-Dogs
       let fired = false;
       if (vulcKernel) {
         const lavaDogs = vulcKernel.listActiveLavaDogs();
@@ -586,17 +586,17 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
       }
       if (fired) continue;
 
-      // Priority 2: Gleba Marsh Hounds
-      if (glebaKernel) {
-        const hounds = glebaKernel.listActiveMarshHounds();
+      // Priority 2: Swamp World Swamp Dogs
+      if (swampWorldKernel) {
+        const hounds = swampWorldKernel.listActiveSwampDogs();
         for (let d = 0; d < hounds.length; d++) {
           const h = hounds[d];
           if (h.state === 'retreating') continue;
           const dx = h.lx - tLx;
           const dz = h.lz - tLz;
           if (dx * dx + dz * dz <= rangeSq) {
-            glebaKernel.damageMarshHound(engine, h.id, RAILGUN_TURRET_PIERCING_DAMAGE, 'physical');
-            this.consumeRailgunShot(engine, turret, idx, 'marsh_hound', h.id);
+            swampWorldKernel.damageSwampDog(engine, h.id, RAILGUN_TURRET_PIERCING_DAMAGE, 'physical');
+            this.consumeRailgunShot(engine, turret, idx, 'swamp_dog', h.id);
             fired = true;
             break;
           }
@@ -604,7 +604,7 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
       }
       if (fired) continue;
 
-      // Priority 3: Nauvis Meadow Sausage Dogs (skip non-threats, prefer least-targeted nearest dog)
+      // Priority 3: Capys World Meadow Sausage Dogs (skip non-threats, prefer least-targeted nearest dog)
       if (dogSys) {
         const dogs = dogSys.getActiveDogs();
         let bestDogId = -1;
@@ -651,7 +651,7 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
     engine: CapytorioFactoryEngine,
     turret: CapytorioMachine,
     cooldownIdx: number,
-    targetKind: 'lava_dog' | 'marsh_hound' | 'meadow_dog',
+    targetKind: 'lava_dog' | 'swamp_dog' | 'meadow_dog',
     targetId: number
   ): void {
     if (!engine.freeBuildMode) {
@@ -701,8 +701,8 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
   }
 
   public recordPromethiumProgress(distanceKm: number, chunksHarvested: number = 0): void {
-    if (Number.isFinite(distanceKm) && distanceKm > this.shatteredPlanetDistanceKm) {
-      this.shatteredPlanetDistanceKm = Math.round(distanceKm);
+    if (Number.isFinite(distanceKm) && distanceKm > this.boopedPlanetDistanceKm) {
+      this.boopedPlanetDistanceKm = Math.round(distanceKm);
     }
     if (Number.isFinite(chunksHarvested) && chunksHarvested > 0) {
       this.totalPromethiumChunksHarvested += Math.floor(chunksHarvested);
@@ -723,16 +723,16 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
       fusionOutputMw: this.lastFusionOutputMw,
       totalRailgunShots: this.totalRailgunShots,
       solarSystemEdgeReached: this.solarSystemEdgeReached,
-      shatteredPlanetDistanceKm: this.shatteredPlanetDistanceKm,
+      boopedPlanetDistanceKm: this.boopedPlanetDistanceKm,
       totalPromethiumChunksHarvested: this.totalPromethiumChunksHarvested,
     };
   }
 
-  public serialize(): CapytorioAquiloSerializedData {
+  public serialize(): CapytorioPenguinWorldSerializedData {
     return {
       ...(this.solarSystemEdgeReached ? { solarSystemEdgeReached: true } : {}),
-      ...(this.shatteredPlanetDistanceKm > 0
-        ? { shatteredPlanetDistanceKm: this.shatteredPlanetDistanceKm }
+      ...(this.boopedPlanetDistanceKm > 0
+        ? { boopedPlanetDistanceKm: this.boopedPlanetDistanceKm }
         : {}),
       ...(this.totalPromethiumChunksHarvested > 0
         ? { totalPromethiumChunksHarvested: this.totalPromethiumChunksHarvested }
@@ -744,15 +744,15 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
     };
   }
 
-  public hydrate(data: CapytorioAquiloSerializedData | null | undefined): void {
+  public hydrate(data: CapytorioPenguinWorldSerializedData | null | undefined): void {
     this.reset();
     if (!data || typeof data !== 'object') return;
     this.solarSystemEdgeReached = Boolean(data.solarSystemEdgeReached);
     if (
-      typeof data.shatteredPlanetDistanceKm === 'number' &&
-      Number.isFinite(data.shatteredPlanetDistanceKm)
+      typeof data.boopedPlanetDistanceKm === 'number' &&
+      Number.isFinite(data.boopedPlanetDistanceKm)
     ) {
-      this.shatteredPlanetDistanceKm = Math.max(0, Math.round(data.shatteredPlanetDistanceKm));
+      this.boopedPlanetDistanceKm = Math.max(0, Math.round(data.boopedPlanetDistanceKm));
     }
     if (
       typeof data.totalPromethiumChunksHarvested === 'number' &&
@@ -789,7 +789,7 @@ export class CapytorioAquiloKernel implements CapytorioAquiloKernelHandle {
     this.totalFusionPowerMwh = 0;
     this.totalRailgunShots = 0;
     this.solarSystemEdgeReached = false;
-    this.shatteredPlanetDistanceKm = 0;
+    this.boopedPlanetDistanceKm = 0;
     this.totalPromethiumChunksHarvested = 0;
     this.recentRailgunShots.length = 0;
     this.activeRecoveryEngine = null;

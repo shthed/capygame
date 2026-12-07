@@ -34,14 +34,14 @@ import {
   HANDHELD_WEAPON_IDS,
   HANDHELD_WEAPON_SPECS,
 } from '../dogs/CapytorioCombatProjectilePool';
-import { resolveWubeFactorioDataUrl } from '../core/FactorioDataSourceIndex';
-import { CapytorioFulgoraKernel } from '../planets/fulgora/CapytorioFulgoraKernel';
-import { CapytorioVulcanusKernel } from '../planets/vulcanus/CapytorioVulcanusKernel';
-import { CapytorioGlebaKernel } from '../planets/gleba/CapytorioGlebaKernel';
+import { resolveWubeFactorioDataUrl } from '../core/CapytorioDataSourceIndex';
+import { CapytorioZappyWorldKernel } from '../planets/zappy/CapytorioZappyWorldKernel';
+import { CapytorioLavaWorldKernel } from '../planets/lava/CapytorioLavaWorldKernel';
+import { CapytorioSwampWorldKernel } from '../planets/swamp/CapytorioSwampWorldKernel';
 import {
   mapCapytorioEntryToFactorioEntityName,
   mapFactorioEntityToCapytorioTool,
-} from '../core/FactorioBlueprintCodec';
+} from '../core/CapytorioBlueprintCodec';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   DEDICATED_CAPYTORIO_VARIANT_MODELS,
@@ -170,11 +170,11 @@ test('Personal Equipment Grid: all 16 modules, removeEquipmentModule(x, y) & ind
   assert.equal(removedByIndex, firstModId);
 });
 
-test('Energy Shield absorbs Fulgora lightning hero static hop cleanly', async () => {
+test('Energy Shield absorbs Zappy World lightning hero static hop cleanly', async () => {
   const engine = new CapytorioFactoryEngine();
   engine.freeBuildMode = true;
-  const fulgora = new CapytorioFulgoraKernel();
-  engine.attachFulgoraModule(fulgora);
+  const zappy_world = new CapytorioZappyWorldKernel();
+  engine.attachFulgoraModule(zappy_world);
 
   engine.equipArmor('power_armor');
   engine.installEquipmentModule('fission_reactor_equipment', 0, 0);
@@ -185,24 +185,24 @@ test('Energy Shield absorbs Fulgora lightning hero static hop cleanly', async ()
   assert.ok(beforeShield >= 45, `Expected shield >= 45 HP, got ${beforeShield}`);
 
   // Lightning strike directly on hero tile (0, 0) is absorbed by shield without triggering hop!
-  const evt = fulgora.triggerLightningStrikeAt(engine, 0, 0, 0, 0);
+  const evt = zappy_world.triggerLightningStrikeAt(engine, 0, 0, 0, 0);
   assert.equal(evt.triggeredHeroHop, false, 'Shield should absorb hero lightning static hop');
-  assert.equal(fulgora.getHeroStaticHopSec(), 0);
+  assert.equal(zappy_world.getHeroStaticHopSec(), 0);
   assert.ok((engine.equipmentGrid.shieldHp ?? 0) < beforeShield, 'Shield HP should decrease after absorption');
 });
 
-test('Personal Roboport builds ghosts, repairs damaged machines, and clears marked cliffs around hero', async () => {
+test('Personal Beeport builds ghosts, repairs damaged machines, and clears marked cliffs around hero', async () => {
   const engine = new CapytorioFactoryEngine();
   engine.freeBuildMode = false;
   engine.addPocketItem('power_armor', 1);
   engine.addPocketItem('fission_reactor_equipment', 1);
-  engine.addPocketItem('personal_roboport_equipment', 1);
+  engine.addPocketItem('personal_beeport_equipment', 1);
   engine.addPocketItem('wooden_chest', 2);
   engine.addPocketItem('repair_pack', 2);
 
   assert.equal(engine.equipArmor('power_armor'), true);
   assert.equal(engine.installEquipmentModule('fission_reactor_equipment', 0, 0), true);
-  assert.equal(engine.installEquipmentModule('personal_roboport_equipment', 4, 0), true);
+  assert.equal(engine.installEquipmentModule('personal_beeport_equipment', 4, 0), true);
   engine.equipmentGrid.storedEnergyMj = 20;
 
   // Place a damaged chest nearby and enqueue a wooden_chest ghost nearby
@@ -218,8 +218,8 @@ test('Personal Roboport builds ghosts, repairs damaged machines, and clears mark
   for (let i = 0; i < 5; i++) {
     engine.step(0.25);
   }
-  assert.ok(engine.getMachineAt(3, 2), 'Personal roboport should construct ghost within radius');
-  assert.equal(engine.getMachineAt(2, 2)?.integrity, 100, 'Personal roboport should repair damaged machine');
+  assert.ok(engine.getMachineAt(3, 2), 'Personal beeport should construct ghost within radius');
+  assert.equal(engine.getMachineAt(2, 2)?.integrity, 100, 'Personal beeport should repair damaged machine');
   assert.ok(engine.equipmentGrid.storedEnergyMj < energyBefore + 1.0);
 });
 
@@ -298,7 +298,7 @@ test('Personal Laser Defense, Discharge Defense pulse, and Land Mine boop-pad + 
   );
   assert.ok(
     engine.botNetwork.pendingGhosts.some((g) => g.gx === 6 && g.gz === 0 && g.toolId === 'land_mine'),
-    'Triggered land_mine must leave an automatic construction ghost for roboports'
+    'Triggered land_mine must leave an automatic construction ghost for beeports'
   );
 });
 
@@ -322,11 +322,11 @@ test('Tank 3-weapon selector (0=Cannon, 1=Flamer, 2=SMG), all 7 ammo variants, A
   const engine = new CapytorioFactoryEngine();
   engine.freeBuildMode = false;
   const vs = new CapytorioVehicleSystem();
-  const vulcanus = new CapytorioVulcanusKernel();
-  const gleba = new CapytorioGlebaKernel();
+  const lava_world = new CapytorioLavaWorldKernel();
+  const swamp_world = new CapytorioSwampWorldKernel();
   engine.attachRailModules(null, null, vs);
-  engine.attachVulcanusModule(vulcanus);
-  engine.attachGlebaModule(gleba);
+  engine.attachVulcanusModule(lava_world);
+  engine.attachGlebaModule(swamp_world);
 
   // Place Tank at (0, 0) and verify Tank 6x8 grid accepts all 16 equipment modules (e.g. battery_mk3 + discharge + laser)
   const tank = vs.placeVehicle('tank', 0, 0, 0)!;
@@ -351,8 +351,8 @@ test('Tank 3-weapon selector (0=Cannon, 1=Flamer, 2=SMG), all 7 ammo variants, A
   assert.equal(vs.cycleSelectedWeapon(tank.id), 2);
   assert.equal(vs.cycleSelectedWeapon(tank.id), 0);
 
-  // Spawn a Vulcanus Lava Dog within Tank range and verify multi-planet vehicle targeting fires Cannon -> SMG!
-  const lavaDog = vulcanus.spawnTestLavaMegaDog(engine, 0, 0);
+  // Spawn a Lava World Lava Dog within Tank range and verify multi-planet vehicle targeting fires Cannon -> SMG!
+  const lavaDog = lava_world.spawnTestLavaMegaDog(engine, 0, 0);
   lavaDog.lx = 10.0;
   lavaDog.lz = 0;
   const initialLavaSegs = lavaDog.bodySegments;
@@ -364,32 +364,32 @@ test('Tank 3-weapon selector (0=Cannon, 1=Flamer, 2=SMG), all 7 ammo variants, A
   assert.equal(
     tank.ammoInventory.explosive_uranium_cannon_shell,
     4,
-    'Tank weapon 0 should fire explosive_uranium_cannon_shell at Vulcanus Lava Dog'
+    'Tank weapon 0 should fire explosive_uranium_cannon_shell at Lava World Lava Dog'
   );
   assert.ok(
     lavaDog.bodySegments < initialLavaSegs ||
       lavaDog.damageAccum > 0 ||
       lavaDog.state === 'retreating',
-    'Vulcanus Lava Dog should take non-lethal cannon damage'
+    'Lava World Lava Dog should take non-lethal cannon damage'
   );
 
-  // Switch Tank to weapon 2 (SMG) and verify uranium_rounds_magazine fires at Gleba Marsh Hound!
+  // Switch Tank to weapon 2 (SMG) and verify uranium_rounds_magazine fires at Swamp World Swamp Dog!
   vs.setSelectedWeaponIndex(tank.id, 2);
   tank.fireCooldownSec = 0;
-  const marshHound = gleba.spawnTestMarshHound(engine, 0, 0);
-  marshHound.lx = 8.0;
-  marshHound.lz = 0;
-  const marshSegBefore = marshHound.bodySegments;
+  const swampDog = swamp_world.spawnTestSwampDog(engine, 0, 0);
+  swampDog.lx = 8.0;
+  swampDog.lz = 0;
+  const marshSegBefore = swampDog.bodySegments;
   engine.step(0.1);
   assert.equal(
     tank.ammoInventory.uranium_rounds_magazine,
     4,
-    'Tank weapon 2 (SMG) should consume uranium_rounds_magazine against Gleba Marsh Hound'
+    'Tank weapon 2 (SMG) should consume uranium_rounds_magazine against Swamp World Swamp Dog'
   );
-  assert.ok(marshHound.bodySegments <= marshSegBefore);
+  assert.ok(swampDog.bodySegments <= marshSegBefore);
 
-  // Verify Spidertron accepts explosive_rocket & atomic_bomb, and Atomic Bomb triggers 35-tile non-lethal mega-boop without damaging factory buildings!
-  const spider = vs.placeVehicle('spidertron', 10, 0, 0)!;
+  // Verify Capytron accepts explosive_rocket & atomic_bomb, and Atomic Bomb triggers 35-tile non-lethal mega-boop without damaging factory buildings!
+  const spider = vs.placeVehicle('capytron', 10, 0, 0)!;
   assert.equal(vs.insertAmmo(spider.id, 'atomic_bomb', 2), 2);
   engine.freeBuildMode = true;
   const chestRes = engine.placeMachine('wooden_chest', 5, 0, 0);
@@ -400,7 +400,7 @@ test('Tank 3-weapon selector (0=Cannon, 1=Flamer, 2=SMG), all 7 ammo variants, A
   assert.ok(engine.getMachineAt(5, 0), 'Atomic bomb must preserve 100% of factory buildings');
   assert.equal(engine.getMachineAt(5, 0)?.integrity ?? 100, 100);
 
-  // Verify Gleba rocket_turret loads & fires explosive_rocket
+  // Verify Swamp World rocket_turret loads & fires explosive_rocket
   tank.autoFireEnabled = false;
   spider.autoFireEnabled = false;
   engine.freeBuildMode = true;
@@ -409,12 +409,12 @@ test('Tank 3-weapon selector (0=Cannon, 1=Flamer, 2=SMG), all 7 ammo variants, A
   engine.freeBuildMode = false;
   const rt = engine.getMachineAt(-2, 0)!;
   rt.inputBuffer.explosive_rocket = 3;
-  const hound2 = gleba.spawnTestMarshHound(engine, 0, 0);
+  const hound2 = swamp_world.spawnTestSwampDog(engine, 0, 0);
   hound2.lx = 10.0;
   hound2.lz = 0;
   assert.ok(hound2);
   engine.step(0.1);
-  assert.equal(rt.inputBuffer.explosive_rocket, 2, 'Gleba rocket_turret should fire explosive_rocket');
+  assert.equal(rt.inputBuffer.explosive_rocket, 2, 'Swamp World rocket_turret should fire explosive_rocket');
 
   // Verify zero-alloc vehicle Nightvision check
   assert.equal(vs.isVehicleNightVisionActive(tank.id), true);
@@ -422,7 +422,7 @@ test('Tank 3-weapon selector (0=Cannon, 1=Flamer, 2=SMG), all 7 ammo variants, A
 
   // Verify parked/inspected vehicle personal_laser_defense_equipment auto-zaps nearby dog and drains vehicle battery
   tank.batteryEnergyMj = 20;
-  const laserHound = gleba.spawnTestMarshHound(engine, 0, 0);
+  const laserHound = swamp_world.spawnTestSwampDog(engine, 0, 0);
   laserHound.lx = 5.0;
   laserHound.lz = 0;
   const laserHoundSegBefore = laserHound.bodySegments;
@@ -434,12 +434,12 @@ test('Tank 3-weapon selector (0=Cannon, 1=Flamer, 2=SMG), all 7 ammo variants, A
     laserHound.bodySegments < laserHoundSegBefore ||
       laserHound.damageAccum > laserHoundDmgBefore ||
       laserHound.state === 'retreating',
-    'Tank personal_laser_defense_equipment should auto-zap nearby Marsh Hound'
+    'Tank personal_laser_defense_equipment should auto-zap nearby Swamp Dog'
   );
 
   // Verify Discharge Defense pulse targeting a specific inspected vehicle centers on that vehicle and drains its battery
   const vehBatBefore = tank.batteryEnergyMj;
-  const parkedHound = gleba.spawnTestMarshHound(engine, 0, 0);
+  const parkedHound = swamp_world.spawnTestSwampDog(engine, 0, 0);
   parkedHound.lx = 4.0;
   parkedHound.lz = 0;
   const vehPulse = engine.triggerDischargeDefensePulse(undefined, undefined, tank.id);
@@ -572,11 +572,11 @@ test('PR 3B all 7 throwable capsules, cluster sub-bursts, Citrus/Slowdown clouds
   const engine = new CapytorioFactoryEngine();
   engine.freeBuildMode = true;
   const dogs = new CapytorioSausageDogSystem();
-  const vulcanus = new CapytorioVulcanusKernel();
-  const gleba = new CapytorioGlebaKernel();
+  const lava_world = new CapytorioLavaWorldKernel();
+  const swamp_world = new CapytorioSwampWorldKernel();
   engine.attachSausageDogModule(dogs);
-  engine.attachVulcanusModule(vulcanus);
-  engine.attachGlebaModule(gleba);
+  engine.attachVulcanusModule(lava_world);
+  engine.attachGlebaModule(swamp_world);
 
   const pool = dogs.getCombatPool();
 
@@ -584,18 +584,18 @@ test('PR 3B all 7 throwable capsules, cluster sub-bursts, Citrus/Slowdown clouds
   const asmRes = engine.placeMachine('assembling_machine_1', 3, 0, 0);
   assert.equal(asmRes.ok, true);
 
-  // Spawn dogs on Nauvis, Vulcanus, and Gleba near (7.5, 0)
+  // Spawn dogs on Capys World, Lava World, and Swamp World near (7.5, 0)
   engine.spawnTestSausageDogRaid();
   const nauvisDog = dogs.getActiveDogs()[0];
   nauvisDog.lx = 7.5;
   nauvisDog.lz = 0;
   nauvisDog.state = 'raiding';
-  const lavaDog = vulcanus.spawnTestLavaMegaDog(engine, 3, 0);
+  const lavaDog = lava_world.spawnTestLavaMegaDog(engine, 3, 0);
   lavaDog.lx = 7.5;
   lavaDog.lz = 0;
-  const marshHound = gleba.spawnTestMarshHound(engine, 3, 0);
-  marshHound.lx = 7.5;
-  marshHound.lz = 0;
+  const swampDog = swamp_world.spawnTestSwampDog(engine, 3, 0);
+  swampDog.lx = 7.5;
+  swampDog.lz = 0;
 
   // 1. Cluster grenade spawns 7 radial sub-bursts on primary detonation
   const clusterRes = engine.throwCombatCapsule('cluster_grenade', 7.5, 0);
@@ -611,14 +611,14 @@ test('PR 3B all 7 throwable capsules, cluster sub-bursts, Citrus/Slowdown clouds
   assert.equal(sawSubBursts, true, 'cluster_grenade must spawn 7 radial sub-burst projectiles on impact');
   assert.ok(engine.getMachineAt(3, 0), 'Cluster grenade must never damage factory buildings');
 
-  // 2. Slowdown capsule creates lingering cloud and applies 30s slowdownSec sticker across Nauvis/Vulcanus/Gleba
+  // 2. Slowdown capsule creates lingering cloud and applies 30s slowdownSec sticker across Capys World/Lava World/Swamp World
   const slowRes = engine.throwCombatCapsule('slowdown_capsule', 7.5, 0);
   assert.equal(slowRes.ok, true);
   for (let i = 0; i < 10; i++) engine.step(0.1);
   assert.ok(pool.getActiveCloudCount() >= 1, 'slowdown_capsule should spawn lingering slowdown_mist cloud');
-  assert.ok((nauvisDog.slowdownSec ?? 0) > 5, 'Nauvis Sausage Dog should receive slowdownSec sticker');
-  assert.ok((lavaDog.slowdownSec ?? 0) > 5, 'Vulcanus Lava Dog should receive slowdownSec sticker');
-  assert.ok((marshHound.slowdownSec ?? 0) > 5, 'Gleba Marsh Hound should receive slowdownSec sticker');
+  assert.ok((nauvisDog.slowdownSec ?? 0) > 5, 'Capys World Sausage Dog should receive slowdownSec sticker');
+  assert.ok((lavaDog.slowdownSec ?? 0) > 5, 'Lava World Lava Dog should receive slowdownSec sticker');
+  assert.ok((swampDog.slowdownSec ?? 0) > 5, 'Swamp World Swamp Dog should receive slowdownSec sticker');
 
   // 3. Poison capsule (Citrus Repellent) creates lingering cloud and steers raiding dogs into retreat
   nauvisDog.state = 'raiding';
@@ -633,16 +633,16 @@ test('PR 3B all 7 throwable capsules, cluster sub-bursts, Citrus/Slowdown clouds
   assert.ok(engine.getMachineAt(3, 0), 'Citrus repellent must preserve 100% of factory buildings');
 
   // 4. Escort drones: Defender (1), Distractor (3 stationary), Destroyer (5 orbiters) + followerRobotCap
-  engine.throwCombatCapsule('defender_capsule', 4, 0);
-  engine.throwCombatCapsule('distractor_capsule', 6, 0);
-  engine.throwCombatCapsule('destroyer_capsule', 4, 2);
+  engine.throwCombatCapsule('defender_bee_capsule', 4, 0);
+  engine.throwCombatCapsule('distractor_bee_capsule', 6, 0);
+  engine.throwCombatCapsule('destroyer_bee_capsule', 4, 2);
   for (let i = 0; i < 10; i++) engine.step(0.1);
   assert.equal(pool.getFollowerDroneCount(), 6, '1 Defender + 5 Destroyers = 6 follower drones');
   assert.equal(pool.getActiveDroneCount(), 9, '6 followers + 3 stationary Distractors = 9 active drones');
 
   // Verify followerRobotCap (default 15) blocks over-spawning followers while preserving pocket capsules
   for (let k = 0; k < 5; k++) {
-    engine.throwCombatCapsule('destroyer_capsule', 4, 0);
+    engine.throwCombatCapsule('destroyer_bee_capsule', 4, 0);
   }
   for (let i = 0; i < 10; i++) engine.step(0.1);
   assert.equal(
@@ -651,11 +651,11 @@ test('PR 3B all 7 throwable capsules, cluster sub-bursts, Citrus/Slowdown clouds
     `Follower escort drones must be capped at ${DEFAULT_FOLLOWER_ROBOT_CAP}`
   );
   engine.freeBuildMode = false;
-  engine.addPocketItem('defender_capsule', 2);
-  const cappedThrow = engine.throwCombatCapsule('defender_capsule', 4, 0);
+  engine.addPocketItem('defender_bee_capsule', 2);
+  const cappedThrow = engine.throwCombatCapsule('defender_bee_capsule', 4, 0);
   assert.equal(cappedThrow.ok, false, 'Follower capsule throw at cap should reject cleanly');
   assert.equal(
-    engine.getPocketItemCount('defender_capsule'),
+    engine.getPocketItemCount('defender_bee_capsule'),
     2,
     'Rejected follower capsule throw at cap must not consume pocket capsules'
   );

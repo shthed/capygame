@@ -13,7 +13,7 @@ import {
   encodeFactorioBlueprintBookString,
   encodeFactorioBlueprintString,
   type FactorioBlueprintImportResult,
-} from './FactorioBlueprintCodec';
+} from './CapytorioBlueprintCodec';
 import type {
   CircuitWireColor,
   CircuitWireLink,

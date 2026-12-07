@@ -1,5 +1,5 @@
 // Pure Deterministic Capytorio Smart Starter-Factory Spatial Planner
-// Zero Three.js dependencies — 100% unit-testable via node:test across any Nauvis map seed.
+// Zero Three.js dependencies — 100% unit-testable via node:test across any Capys World map seed.
 
 import {
   CAPYTORIO_ELECTRIC_POLE_SPECS,
@@ -4921,7 +4921,7 @@ function buildExpansionModeStarterPlan(
 }
 
 /**
- * Dynamically scans the live Capytorio Nauvis terrain around (0, 0) to discover starter patches
+ * Dynamically scans the live Capytorio Capys World terrain around (0, 0) to discover starter patches
  * of iron_ore, copper_ore, coal, and stone, adopts already-working player machines when present,
  * and computes a collision-free starter factory plan featuring:
  *  - UFO starter salvage collection first + unified Stone & Stone brick outpost (never duplicated!)

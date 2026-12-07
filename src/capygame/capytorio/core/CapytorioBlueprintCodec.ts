@@ -11,6 +11,10 @@ import {
   type CapytorioMachineType,
   type CapytorioRecipeId,
 } from './CapytorioData';
+import {
+  toExternalFactorioHyphenId,
+  toNativeCapyId,
+} from './CapytorioExternalIdCodec';
 import { canCapytorioToolFlip } from './CapytorioLogisticsMath';
 import {
   isCapytorioQualityId,
@@ -151,7 +155,6 @@ const FACTORIO_ENTITY_TO_CAPYTORIO: Record<string, string> = {
   biochamber: 'biochamber',
   'cryogenic-plant': 'cryogenic_plant',
   'agricultural-tower': 'agricultural_tower',
-  'captive-biter-spawner': 'captive_sausage_dog_kennel',
   'captive-sausage-dog-kennel': 'captive_sausage_dog_kennel',
   // Power, thermal & lightning
   boiler: 'boiler',
@@ -227,8 +230,8 @@ const FACTORIO_ENTITY_TO_CAPYTORIO: Record<string, string> = {
   'artillery-wagon': 'artillery_wagon',
   car: 'car',
   tank: 'tank',
-  spidertron: 'spidertron',
-  roboport: 'roboport',
+  capytron: 'capytron',
+  beeport: 'beeport',
 };
 
 const CAPYTORIO_TO_FACTORIO_ENTITY: Record<string, string> = {};
@@ -239,7 +242,6 @@ for (const [factorioName, capyId] of Object.entries(FACTORIO_ENTITY_TO_CAPYTORIO
 }
 // Ensure canonical Factorio 2.0/2.1 export names for aliased entities
 CAPYTORIO_TO_FACTORIO_ENTITY.rail = 'straight-rail';
-CAPYTORIO_TO_FACTORIO_ENTITY.captive_sausage_dog_kennel = 'captive-biter-spawner';
 
 /** Factorio 2.0/2.1 rail prototypes mapped to 16-direction rail entries. */
 const FACTORIO_RAIL_PROTOTYPE_INFO: Readonly<
@@ -290,21 +292,16 @@ const BASE_MACHINE_TO_FACTORIO_ENTITY: Record<CapytorioMachineType, string> = {
   lab: 'lab',
 };
 
-/** Exact bidirectional exceptions where Factorio's hyphenated ID differs from Capytorio's underscored ID. */
-const FACTORIO_ITEM_TO_CAPYTORIO_EXCEPTIONS: Record<string, string> = {
-  'captive-biter-spawner': 'captive_sausage_dog_kennel',
-};
-
-const CAPYTORIO_ITEM_TO_FACTORIO_EXCEPTIONS: Record<string, string> = {
-  captive_sausage_dog_kennel: 'captive-biter-spawner',
-};
-
 export function mapFactorioEntityToCapytorioTool(factorioName: string): {
   toolId: string;
   baseType: CapytorioMachineType;
 } | null {
   const key = factorioName.trim().toLowerCase();
-  const toolId = FACTORIO_ENTITY_TO_CAPYTORIO[key];
+  const nativeId = toNativeCapyId(key);
+  const toolId =
+    FACTORIO_ENTITY_TO_CAPYTORIO[key] ??
+    FACTORIO_ENTITY_TO_CAPYTORIO[nativeId.replace(/_/g, '-')] ??
+    (CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[nativeId] ? nativeId : undefined);
   if (!toolId) return null;
   const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[toolId];
   if (!placeable) return null;
@@ -312,6 +309,10 @@ export function mapFactorioEntityToCapytorioTool(factorioName: string): {
 }
 
 export function mapCapytorioEntryToFactorioEntityName(entry: CapytorioBlueprintEntry): string {
+  const externalHyphen = toExternalFactorioHyphenId(entry.toolId);
+  if (externalHyphen !== entry.toolId.replace(/_/g, '-')) {
+    return externalHyphen;
+  }
   if (CAPYTORIO_TO_FACTORIO_ENTITY[entry.toolId]) {
     return CAPYTORIO_TO_FACTORIO_ENTITY[entry.toolId];
   }
@@ -333,11 +334,7 @@ export function mapFactorioItemOrRecipeToCapytorio(rawName: unknown): string | u
   if (/^signal-[A-Z]$/.test(trimmed)) {
     return `signal_${trimmed[7]}`;
   }
-  const cleaned = trimmed.toLowerCase();
-  if (FACTORIO_ITEM_TO_CAPYTORIO_EXCEPTIONS[cleaned]) {
-    return FACTORIO_ITEM_TO_CAPYTORIO_EXCEPTIONS[cleaned];
-  }
-  return cleaned.replace(/-/g, '_');
+  return toNativeCapyId(trimmed);
 }
 
 export function extractFactorioQuality(raw: unknown): CapytorioQualityId | undefined {
@@ -353,10 +350,10 @@ export function extractFactorioQuality(raw: unknown): CapytorioQualityId | undef
 }
 
 export function mapCapytorioItemOrRecipeToFactorio(capyId: string): string {
-  if (CAPYTORIO_ITEM_TO_FACTORIO_EXCEPTIONS[capyId]) {
-    return CAPYTORIO_ITEM_TO_FACTORIO_EXCEPTIONS[capyId];
+  if (/^signal_[A-Z]$/.test(capyId)) {
+    return `signal-${capyId[7]}`;
   }
-  return capyId.replace(/_/g, '-');
+  return toExternalFactorioHyphenId(capyId);
 }
 
 function mapFactorioSignalToCapytorio(sig: unknown): string | undefined {
@@ -1698,7 +1695,7 @@ function decodeSingleBlueprintObject(
     if (!t || typeof t.name !== 'string' || !t.name.trim()) continue;
     const gx = typeof t.position?.x === 'number' && Number.isFinite(t.position.x) ? Math.floor(t.position.x) : 0;
     const gz = typeof t.position?.y === 'number' && Number.isFinite(t.position.y) ? Math.floor(t.position.y) : 0;
-    decodedTilesRaw.push({ gx, gz, name: t.name.trim().toLowerCase() });
+    decodedTilesRaw.push({ gx, gz, name: toNativeCapyId(t.name) });
   }
 
   if (decodedRaw.length === 0 && decodedRailsRaw.length === 0 && decodedTilesRaw.length === 0) {
@@ -2562,8 +2559,9 @@ function buildFactorioBlueprintPayload(input: FactorioBlueprintEncodeInput): Fac
   if (input.tiles && input.tiles.length > 0) {
     for (let ti = 0; ti < input.tiles.length; ti++) {
       const t = input.tiles[ti];
-      tiles.push({ position: { x: t.dx, y: t.dz }, name: t.name });
-      iconCounts.set(t.name, (iconCounts.get(t.name) ?? 0) + 1);
+      const extTile = toExternalFactorioHyphenId(t.name);
+      tiles.push({ position: { x: t.dx, y: t.dz }, name: extTile });
+      iconCounts.set(extTile, (iconCounts.get(extTile) ?? 0) + 1);
     }
   }
 

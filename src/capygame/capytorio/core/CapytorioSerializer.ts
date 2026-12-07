@@ -52,7 +52,7 @@ import {
   cloneCapytorioMapGenConfig,
   sanitizeCapytorioMapGenConfig,
   type CapytorioMapGenConfig,
-} from './FactorioMapExchangeCodec';
+} from './CapytorioMapExchangeCodec';
 import {
   getActiveCapytorioMapGen,
   getActiveCapytorioPlanet,
@@ -107,11 +107,11 @@ const VALID_SILO_PHASES: ReadonlySet<string> = new Set<CapytorioRocketSiloPhase>
 ]);
 
 const VALID_PLANET_IDS_SERIALIZER: ReadonlySet<string> = new Set<CapytorioPlanetId>([
-  'nauvis',
-  'vulcanus',
-  'gleba',
-  'fulgora',
-  'aquilo',
+  'capys_world',
+  'lava_world',
+  'swamp_world',
+  'zappy_world',
+  'penguin_world',
 ]);
 
 export interface CapytorioSerializerHost {
@@ -208,7 +208,7 @@ export function serializeCapytorioSurfaceSnapshot(
   host: CapytorioSerializerHost,
   surfaceIdOverride?: CapytorioSurfaceId
 ): CapytorioSurfaceSnapshot {
-  const resolvedSurfaceId: CapytorioSurfaceId = surfaceIdOverride ?? host.surfaceId ?? 'nauvis';
+  const resolvedSurfaceId: CapytorioSurfaceId = surfaceIdOverride ?? host.surfaceId ?? 'capys_world';
   const circuitWiresOut =
     host.circuitNetwork && host.circuitNetwork.wires.length > 0
       ? host.circuitNetwork.wires.map((w) => ({ ...w }))
@@ -633,10 +633,10 @@ export function serializeCapytorioSharedPlayerState(
 export function serializeCapytorioEngineState(
   host: CapytorioSerializerHost
 ): CapytorioSaveEnvelope {
-  const surfaceId: CapytorioSurfaceId = host.surfaceId ?? 'nauvis';
+  const surfaceId: CapytorioSurfaceId = host.surfaceId ?? 'capys_world';
   const physicalSurfaceId: CapytorioPlanetId = VALID_PLANET_IDS_SERIALIZER.has(surfaceId)
     ? (surfaceId as CapytorioPlanetId)
-    : 'nauvis';
+    : 'capys_world';
   const visitedPlanetsOut =
     host.visitedPlanets && host.visitedPlanets.size > 0
       ? Array.from(host.visitedPlanets)
@@ -758,7 +758,7 @@ export function hydrateCapytorioSharedPlayerState(
   }
   if (host.visitedPlanets) {
     host.visitedPlanets.clear();
-    host.visitedPlanets.add('nauvis');
+    host.visitedPlanets.add('capys_world');
     if (Array.isArray(visitedPlanets)) {
       for (let i = 0; i < visitedPlanets.length; i++) {
         const pid = visitedPlanets[i];
@@ -1617,7 +1617,7 @@ export function sanitizeCapytorioSerializedState(
       ? structuredClone(raw.spacePlatforms)
       : undefined;
 
-  const cleanVisited = new Set<CapytorioPlanetId>(['nauvis']);
+  const cleanVisited = new Set<CapytorioPlanetId>(['capys_world']);
   if (Array.isArray(raw.universe.visitedPlanets)) {
     for (let i = 0; i < raw.universe.visitedPlanets.length; i++) {
       const pid = raw.universe.visitedPlanets[i];
@@ -1639,7 +1639,7 @@ export function sanitizeCapytorioSerializedState(
         continue;
       }
       const isSpacePlatform = sid.startsWith('space_platform');
-      if (!isSpacePlatform && (!sub.mapGen || typeof sub.mapGen !== 'object')) {
+      if (!isSpacePlatform && (!VALID_PLANET_IDS_SERIALIZER.has(sid) || !sub.mapGen || typeof sub.mapGen !== 'object')) {
         continue;
       }
       if (VALID_PLANET_IDS_SERIALIZER.has(sid)) {
@@ -1660,14 +1660,14 @@ export function sanitizeCapytorioSerializedState(
     const cleanSurfaceIds = Object.keys(cleanSurfaces);
     if (cleanSurfaceIds.length === 0 || !cleanPlayer) return undefined;
 
-    let physicalSurfaceId: CapytorioPlanetId = 'nauvis';
+    let physicalSurfaceId: CapytorioPlanetId = 'capys_world';
     if (
       VALID_PLANET_IDS_SERIALIZER.has(raw.universe.physicalSurfaceId) &&
       cleanSurfaces[raw.universe.physicalSurfaceId]
     ) {
       physicalSurfaceId = raw.universe.physicalSurfaceId;
-    } else if (cleanSurfaces.nauvis) {
-      physicalSurfaceId = 'nauvis';
+    } else if (cleanSurfaces.capys_world) {
+      physicalSurfaceId = 'capys_world';
     } else {
       for (let i = 0; i < cleanSurfaceIds.length; i++) {
         if (VALID_PLANET_IDS_SERIALIZER.has(cleanSurfaceIds[i])) {

@@ -177,8 +177,8 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       continue;
     }
     if (
-      file.includes('planets/vulcanus/') ||
-      file.includes('planets/fulgora/') ||
+      file.includes('planets/lava/') ||
+      file.includes('planets/zappy/') ||
       file.includes('CapytorioPlanetContracts')
     ) {
       add(
@@ -188,7 +188,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       );
       continue;
     }
-    if (file.includes('planets/gleba/') || file.includes('planets/aquilo/')) {
+    if (file.includes('planets/swamp/') || file.includes('planets/penguin/')) {
       add(
         'src/capygame/capytorio/planets/CapytorioPlanetsWave2.test.ts',
         'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts'
@@ -236,14 +236,14 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     }
     if (
       file.startsWith('src/capygame/capytorio/mapgen/') ||
-      file.includes('factorioMapgen') ||
-      file.includes('FactorioMapExchange') ||
+      file.includes('noiseWasm') ||
+      file.includes('CapytorioMapExchange') ||
       file.includes('CapytorioTerrainGen') ||
       file.includes('capytorioTerrain.worker') ||
       file.includes('CapytorioSurfaceTileLayer')
     ) {
       add(
-        'src/capygame/capytorio/mapgen/FactorioMapGen.test.ts',
+        'src/capygame/capytorio/mapgen/CapytorioMapGen.test.ts',
         'src/capygame/capytorio/networks/CapytorioTilesAndCliffs.test.ts',
         'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts'
       );
@@ -269,12 +269,13 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       file.startsWith('src/capygame/capytorio/') ||
       file.includes('Capytorio') ||
       file.includes('capytorio') ||
-      file.includes('FactorioBlueprint') ||
+      file.includes('CapytorioBlueprint') ||
       file.startsWith('public/data/capytorio/')
     ) {
       add(
         'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts',
         'src/capygame/capytorio/core/CapytorioCatalogSchema.test.ts',
+        'src/capygame/capytorio/core/CapytorioBlueprint20Parity.test.ts',
         'src/capygame/capytorio/sim/CapytorioPhase0B.test.ts',
         'src/capygame/capytorio/rail/CapytorioRailwaysAndVehicles.test.ts',
         'src/capygame/capytorio/dogs/CapytorioFallenTreesAndDogs.test.ts',

@@ -16,7 +16,7 @@ import {
   sanitizeCapytorioMapGenConfig,
   type ApplyCapytorioMapGenOptions,
   type CapytorioMapGenConfig,
-} from '../core/FactorioMapExchangeCodec';
+} from '../core/CapytorioMapExchangeCodec';
 import {
   bakeCapytorioGameplayChunkForWorker,
   getActiveCapytorioMapGen,
@@ -192,7 +192,7 @@ function buildSyntheticFactorio11ExchangeString(seed: number): string {
   return `>>>${compressed.toString('base64')}<<<`;
 }
 
-test('FactorioMapExchangeCodec: round-trips custom v2.0 exchange strings, imports v1.1 & numeric seeds, and rejects corrupted strings', async () => {
+test('CapytorioMapExchangeCodec: round-trips custom v2.0 exchange strings, imports v1.1 & numeric seeds, and rejects corrupted strings', async () => {
   const custom = createCapytorioMapPreset('desert_frontier', 13379001);
   custom.preset = 'custom';
   custom.mapType = 'island';
@@ -261,20 +261,20 @@ test('FactorioMapExchangeCodec: round-trips custom v2.0 exchange strings, import
   assert.equal(corruptRes.ok, false, 'Corrupted exchange string must fail cleanly');
 });
 
-test('CapytorioTerrainGen (factorio-mapgen): deterministic Nauvis tiles, Island & Desert presets, trees, water exclusion, and all 6 Factorio resources', () => {
+test('CapytorioTerrainGen (factorio-mapgen): deterministic Capys World tiles, Island & Desert presets, trees, water exclusion, and all 6 Factorio resources', () => {
   try {
     assert.equal(CAPYTORIO_MAP_PRESETS.length, 5);
 
-    // 1. Default Nauvis determinism + genuine Factorio tile prototypes + all 6 resources + trees
+    // 1. Default Capys World determinism + genuine Factorio tile prototypes + all 6 resources + trees
     resetActiveCapytorioMapGenToDefault();
     const diag = getFactorioMapGenDiagnostics();
-    assert.ok(diag.tileCount >= 21, `Expected all 21 Nauvis tile prototypes, got ${diag.tileCount}`);
+    assert.ok(diag.tileCount >= 21, `Expected all 21 Capys World tile prototypes, got ${diag.tileCount}`);
 
     const foundResources = new Set<string>();
     const foundTreeStyles = new Set<number>();
     let waterTiles = 0;
     let treeTiles = 0;
-    // Scan genuine Nauvis starting + mid-frontier ring (crude-oil & uranium spawn outside starting area ~180..480 tiles)
+    // Scan genuine Capys World starting + mid-frontier ring (crude-oil & uranium spawn outside starting area ~180..480 tiles)
     for (let gx = -128; gx <= 128; gx += 2) {
       for (let gz = -128; gz <= 128; gz += 2) {
         const t = sampleCapytorioTerrainDetail(gx, gz);
@@ -294,7 +294,7 @@ test('CapytorioTerrainGen (factorio-mapgen): deterministic Nauvis tiles, Island 
         }
       }
     }
-    // Verify outer frontier spawns genuine crude-oil & uranium-ore (exact Nauvis spot-noise radius)
+    // Verify outer frontier spawns genuine crude-oil & uranium-ore (exact Capys World spot-noise radius)
     for (let gx = -480; gx <= 480 && (foundResources.size < 6); gx += 3) {
       for (let gz = -480; gz <= 480 && (foundResources.size < 6); gz += 3) {
         if (Math.abs(gx) < 280 && Math.abs(gz) < 280) continue;
@@ -312,9 +312,9 @@ test('CapytorioTerrainGen (factorio-mapgen): deterministic Nauvis tiles, Island 
         }
       }
     }
-    assert.ok(waterTiles > 100, 'Default Nauvis world includes water basins');
-    assert.ok(treeTiles > 200, `Default Nauvis world includes genuine forests, got ${treeTiles}`);
-    assert.ok(foundTreeStyles.size >= 2, 'Nauvis generates multiple Factorio tree species styles');
+    assert.ok(waterTiles > 100, 'Default Capys World world includes water basins');
+    assert.ok(treeTiles > 200, `Default Capys World world includes genuine forests, got ${treeTiles}`);
+    assert.ok(foundTreeStyles.size >= 2, 'Capys World generates multiple Factorio tree species styles');
     for (const id of FACTORIO_RESOURCE_IDS) {
       assert.equal(foundResources.has(id), true, `Expected Factorio resource "${id}" to spawn`);
     }
@@ -339,7 +339,7 @@ test('CapytorioTerrainGen (factorio-mapgen): deterministic Nauvis tiles, Island 
       assert.equal(
         customStarterFound.has(starter),
         true,
-        `Custom seed must guarantee Nauvis starter patch for ${starter}`
+        `Custom seed must guarantee Capys World starter patch for ${starter}`
       );
     }
 
@@ -355,7 +355,7 @@ test('CapytorioTerrainGen (factorio-mapgen): deterministic Nauvis tiles, Island 
     }
     assert.ok(outerOceanCount >= 22, `Island outer ring should be ocean, got ${outerOceanCount}/24`);
 
-    // 4. Desert Frontier preset shifts Nauvis moisture/aux toward arid terrain
+    // 4. Desert Frontier preset shifts Capys World moisture/aux toward arid terrain
     setActiveCapytorioMapGen(createCapytorioMapPreset('desert_frontier', 54321));
     let aridCount = 0;
     let lushCount = 0;
@@ -496,9 +496,9 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
         if (!ironTile && res?.resource === 'iron_ore') ironTile = [gx, gz];
       }
     }
-    assert.ok(oilTile, 'Found crude_oil well on Nauvis map');
-    assert.ok(uraniumTile, 'Found uranium_ore deposit on Nauvis map');
-    assert.ok(ironTile, 'Found iron_ore deposit on Nauvis map');
+    assert.ok(oilTile, 'Found crude_oil well on Capys World map');
+    assert.ok(uraniumTile, 'Found uranium_ore deposit on Capys World map');
+    assert.ok(ironTile, 'Found iron_ore deposit on Capys World map');
 
     // Pumpjack cannot be placed on solid iron ore or empty ground
     engine.addPocketItem('pumpjack', 4);
@@ -645,12 +645,12 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
     const savedEnv = engine.serialize();
     assert.equal(savedEnv.format, 'capytorio-save-envelope');
     assert.equal(savedEnv.schemaVersion, 1);
-    assert.equal(savedEnv.surfaces.nauvis.mapGen?.seed, 654321);
-    assert.equal(savedEnv.surfaces.nauvis.mapGen?.preset, 'rail_world');
+    assert.equal(savedEnv.surfaces.capys_world.mapGen?.seed, 654321);
+    assert.equal(savedEnv.surfaces.capys_world.mapGen?.preset, 'rail_world');
     assert.ok(sanitizeCapytorioStateShallow(savedEnv), 'Shallow guard accepts Envelope v1 saves');
     const legacyV7 = {
       version: 7,
-      mapGen: savedEnv.surfaces.nauvis.mapGen,
+      mapGen: savedEnv.surfaces.capys_world.mapGen,
       machines: [],
       pocketItems: {},
       unlockedTechs: [],
@@ -940,7 +940,7 @@ test('Multi-scale clipmap chunk baking (scales 1..256) and live factory pixel st
       }
       assert.ok(
         uniqueColors.size >= 4,
-        `Scale ${scale} chunk should contain rich multi-tone Nauvis terrain/forest/ore variation (got ${uniqueColors.size})`
+        `Scale ${scale} chunk should contain rich multi-tone Capys World terrain/forest/ore variation (got ${uniqueColors.size})`
       );
     }
 
@@ -972,7 +972,7 @@ test('Multi-scale clipmap chunk baking (scales 1..256) and live factory pixel st
       engine.addPocketItem('assembling_machine_1', 2);
       engine.addPocketItem('transport_belt', 4);
       const placed = engine.placeMachine('assembling_machine_1', placeX, placeZ, 0);
-      assert.ok(placed, 'Assembler should place cleanly on dry Nauvis land');
+      assert.ok(placed, 'Assembler should place cleanly on dry Capys World land');
 
       const camX = 1200 + placeX * 2.5;
       const camZ = placeZ * 2.5;
@@ -1696,7 +1696,7 @@ test('3-channel macro WASM kernel samples O(1) far-field terrain up to Ring 5 (3
       }
       assert.ok(
         uniqueColors.size >= 4,
-        `Macro kernel at scale ${scale} must produce multi-tone Nauvis biomes (got ${uniqueColors.size})`
+        `Macro kernel at scale ${scale} must produce multi-tone Capys World biomes (got ${uniqueColors.size})`
       );
     }
 
@@ -1708,7 +1708,7 @@ test('3-channel macro WASM kernel samples O(1) far-field terrain up to Ring 5 (3
   }
 });
 
-test('Seed-faithful equirectangular Nauvis planet map differentiates presets and binds cleanly to SeamlessUniverseSimulator', () => {
+test('Seed-faithful equirectangular Capys World planet map differentiates presets and binds cleanly to SeamlessUniverseSimulator', () => {
   resetActiveCapytorioMapGenToDefault();
   try {
     const defaultCfg = createCapytorioMapPreset('default', 424242);
@@ -1735,14 +1735,14 @@ test('Seed-faithful equirectangular Nauvis planet map differentiates presets and
     }
     assert.ok(hasOceanAlpha && hasLandAlpha, 'Planet map alpha must encode both ocean and dry land masks');
 
-    // Desert frontier average planet tint is warmer (higher R - G delta) than default lush Nauvis
+    // Desert frontier average planet tint is warmer (higher R - G delta) than default lush Capys World
     const defR = (defaultMap.avgColorHex >> 16) & 0xff;
     const defG = (defaultMap.avgColorHex >> 8) & 0xff;
     const desR = (desertMap.avgColorHex >> 16) & 0xff;
     const desG = (desertMap.avgColorHex >> 8) & 0xff;
     assert.ok(
       desR - desG > defR - defG,
-      `Desert frontier planet tint (0x${desertMap.avgColorHex.toString(16)}) should be warmer than default Nauvis (0x${defaultMap.avgColorHex.toString(16)})`
+      `Desert frontier planet tint (0x${desertMap.avgColorHex.toString(16)}) should be warmer than default Capys World (0x${defaultMap.avgColorHex.toString(16)})`
     );
 
     // Worker bridge sync fallback & revision invalidation (zero hanging timers/workers in Node.js)
@@ -1763,7 +1763,7 @@ test('Seed-faithful equirectangular Nauvis planet map differentiates presets and
       bridge.dispose();
     }
 
-    // Verify SeamlessUniverseSimulator keeps Earth free of Nauvis mapgen and binds Nauvis on its own planet
+    // Verify SeamlessUniverseSimulator keeps Earth free of Capys World mapgen and binds Capys World on its own planet
     const prevDocument = (globalThis as unknown as { document?: unknown }).document;
     (globalThis as unknown as { document: unknown }).document = {
       createElement: () => ({
@@ -1787,15 +1787,15 @@ test('Seed-faithful equirectangular Nauvis planet map differentiates presets and
       const focal = new THREE.Vector3(0, 0, 0);
       const skyOut = new THREE.Color();
 
-      // Default focus is Earth (Forest Games home world): Nauvis map upload must NOT stamp Earth
+      // Default focus is Earth (Forest Games home world): Capys World map upload must NOT stamp Earth
       sim.updateForLogScale(6.5, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', false, false, 'forest');
-      const earthDefaultState = sim.getNauvisPlanetSurfaceDebugState();
+      const earthDefaultState = sim.getCapysWorldPlanetSurfaceDebugState();
       assert.equal(earthDefaultState.focusedPlanetId, 'earth');
       assert.equal(earthDefaultState.hasMap, false);
       assert.equal(earthDefaultState.globeBlend, 0.0);
 
-      // Focus Nauvis at planetary orbit scale (logScale 6.5): uNauvisBlend = 1.0
-      sim.setFocusedOrbitalPlanet('nauvis');
+      // Focus Capys World at planetary orbit scale (logScale 6.5): uCapysWorldBlend = 1.0
+      sim.setFocusedOrbitalPlanet('capys_world');
       const regionalLevel = bakeNauvisOrbitalPyramidLevel(desertCfg, 4096, 32, 0, 0);
       const continentalLevel = bakeNauvisOrbitalPyramidLevel(desertCfg, 16384, 32, 0, 0);
       assert.equal(regionalLevel.rgba.length, 32 * 32 * 4);
@@ -1818,8 +1818,8 @@ test('Seed-faithful equirectangular Nauvis planet map differentiates presets and
       sim.setCapytorioDetailSurfaceTexture(dummyDetailTex, 0, 0, 131_072, 0, 0);
 
       sim.updateForLogScale(6.5, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', true, true, 'capytorio');
-      const capyState = sim.getNauvisPlanetSurfaceDebugState();
-      assert.equal(capyState.focusedPlanetId, 'nauvis');
+      const capyState = sim.getCapysWorldPlanetSurfaceDebugState();
+      assert.equal(capyState.focusedPlanetId, 'capys_world');
       assert.equal(capyState.hasMap, true);
       assert.equal(capyState.width, 64);
       assert.equal(capyState.height, 32);
@@ -1834,7 +1834,7 @@ test('Seed-faithful equirectangular Nauvis planet map differentiates presets and
       // must keep the globe strictly tangent at y = 0 (blend === 1.0) so the camera never goes underground
       // inside the backface-culled sphere, with zero clouds and zero additive blue Rayleigh washout!
       sim.updateForLogScale(5.415, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', true, true, 'capytorio', true);
-      const lockedState = sim.getNauvisPlanetSurfaceDebugState();
+      const lockedState = sim.getCapysWorldPlanetSurfaceDebugState();
       assert.equal(lockedState.planetSurfaceFocusBlend, 1.0, 'High-altitude surface zoom must keep planet surface tangent-locked at blend=1.0');
       assert.equal(lockedState.planetCloudsVisible, false, 'High-altitude planet globe must have zero clouds');
       assert.equal(lockedState.planetRayleighVisible, false, 'Additive Rayleigh shell must be suppressed below 630 km while looking down');
@@ -1842,16 +1842,16 @@ test('Seed-faithful equirectangular Nauvis planet map differentiates presets and
       // Continuing smoothly out to full low-orbit globe view (~12,610 km, logAlt 7.10) keeps tangent lock
       // at blend === 1.0, zero clouds, and fades in the sapphire Rayleigh atmospheric limb around the curved horizon
       sim.updateForLogScale(7.10, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', true, true, 'capytorio', true);
-      const lowOrbitState = sim.getNauvisPlanetSurfaceDebugState();
+      const lowOrbitState = sim.getCapysWorldPlanetSurfaceDebugState();
       assert.equal(lowOrbitState.planetSurfaceFocusBlend, 1.0, 'Low-orbit on-foot view must keep planet surface tangent-locked');
       assert.equal(lowOrbitState.planetCloudsVisible, false, 'Low-orbit globe must remain cloud-free');
       assert.equal(lowOrbitState.planetRayleighVisible, true, 'Curved low-orbit horizon should show sapphire Rayleigh limb glow');
       dummyDetailTex.dispose();
 
-      // Switching orbital focus to Earth (Forest Games): uNauvisBlend resets to 0.0 so Earth stays untouched
+      // Switching orbital focus to Earth (Forest Games): uCapysWorldBlend resets to 0.0 so Earth stays untouched
       sim.setFocusedOrbitalPlanet('earth');
       sim.updateForLogScale(6.5, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', false, false, 'forest');
-      const earthReturnState = sim.getNauvisPlanetSurfaceDebugState();
+      const earthReturnState = sim.getCapysWorldPlanetSurfaceDebugState();
       assert.equal(earthReturnState.focusedPlanetId, 'earth');
       assert.equal(earthReturnState.hasMap, false);
       assert.equal(earthReturnState.globeBlend, 0.0);
@@ -1868,20 +1868,20 @@ test('Seed-faithful equirectangular Nauvis planet map differentiates presets and
   }
 });
 
-test('Space Age multi-planet WASM mapgen generates all 5 planets (Nauvis, Vulcanus, Gleba, Fulgora, Aquilo) and binds 3D orbital globes', () => {
+test('Space Age multi-planet WASM mapgen generates all 5 planets (Capys World, Lava World, Swamp World, Zappy World, Penguin World) and binds 3D orbital globes', () => {
   const prevDocument = (globalThis as unknown as { document?: unknown }).document;
   try {
     const cfg = cloneCapytorioMapGenConfig(DEFAULT_CAPYTORIO_MAP_GEN_CONFIG);
     cfg.seed = 424242;
-    setActiveCapytorioMapGen(cfg, 'nauvis');
+    setActiveCapytorioMapGen(cfg, 'capys_world');
 
     const avgColors = new Map<CapytorioPlanetId, number>();
     const expectedTilePrefixes: Record<CapytorioPlanetId, string[]> = {
-      nauvis: ['grass-', 'dirt-', 'sand-', 'red-desert-', 'water', 'deepwater', 'dry-dirt'],
-      vulcanus: ['volcanic-', 'lava'],
-      gleba: ['gleba-', 'wetland-', 'lowland-', 'midland-', 'highland-', 'natural-'],
-      fulgora: ['fulgoran-', 'oil-ocean-'],
-      aquilo: ['snow-', 'ice-', 'brash-ice', 'ammoniacal-ocean'],
+      capys_world: ['grass-', 'dirt-', 'sand-', 'red-desert-', 'water', 'deepwater', 'dry-dirt'],
+      lava_world: ['volcanic-', 'lava'],
+      swamp_world: ['swamp-', 'wetland-', 'lowland-', 'midland-', 'highland-', 'natural-'],
+      zappy_world: ['zappy-', 'oil-ocean-'],
+      penguin_world: ['snow-', 'ice-', 'brash-ice', 'ammoniacal-ocean'],
     };
 
     (globalThis as unknown as { document: unknown }).document = {
@@ -1957,7 +1957,7 @@ test('Space Age multi-planet WASM mapgen generates all 5 planets (Nauvis, Vulcan
       for (const pid of CAPYTORIO_PLANET_IDS) {
         sim.setFocusedCapytorioPlanet(pid);
         sim.updateForLogScale(7.1, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', true, true, 'capytorio');
-        const dbg = sim.getNauvisPlanetSurfaceDebugState();
+        const dbg = sim.getCapysWorldPlanetSurfaceDebugState();
         assert.equal(dbg.focusedPlanetId, pid);
         assert.equal(dbg.bakedPlanetCount, 5);
         assert.equal(dbg.hasMap, true);
@@ -1966,9 +1966,9 @@ test('Space Age multi-planet WASM mapgen generates all 5 planets (Nauvis, Vulcan
       }
 
       // Smooth interplanetary solar-system focus interpolation works without throwing
-      sim.setInterplanetarySolarFocus('nauvis', 'vulcanus', 0.5, true);
+      sim.setInterplanetarySolarFocus('capys_world', 'lava_world', 0.5, true);
       sim.updateForLogScale(11.45, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', true, true, 'capytorio');
-      sim.setInterplanetarySolarFocus('vulcanus', 'vulcanus', 1.0, false);
+      sim.setInterplanetarySolarFocus('lava_world', 'lava_world', 1.0, false);
     } finally {
       sim.dispose();
       if (prevDocument === undefined) {
@@ -1978,7 +1978,7 @@ test('Space Age multi-planet WASM mapgen generates all 5 planets (Nauvis, Vulcan
       }
     }
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
     resetActiveCapytorioMapGenToDefault();
   }
 });
@@ -1987,7 +1987,7 @@ test('Off-thread gameplay chunk bake, cache injection parity, stale-revision rej
   resetActiveCapytorioMapGenToDefault();
   const cfg = createCapytorioMapPreset('default', 246810);
   try {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
     setActiveCapytorioMapGen(cfg);
 
     // Target a chunk far enough from origin so it is not yet cached
@@ -1996,7 +1996,7 @@ test('Off-thread gameplay chunk bake, cache injection parity, stale-revision rej
     assert.equal(hasCachedCapytorioGameplayChunk(testCx, testCy), false);
 
     // Bake chunk via the pure worker helper (returns transferable owned TypedArrays)
-    const baked = bakeCapytorioGameplayChunkForWorker('nauvis', cfg, testCx, testCy);
+    const baked = bakeCapytorioGameplayChunkForWorker('capys_world', cfg, testCx, testCy);
     assert.equal(baked.cx, testCx);
     assert.equal(baked.cy, testCy);
     assert.equal(baked.tileIds.length, 32 * 32);
@@ -2018,12 +2018,12 @@ test('Off-thread gameplay chunk bake, cache injection parity, stale-revision rej
     assert.equal(hasCachedCapytorioGameplayChunk(testCx, testCy), false);
 
     // Stale revision or mismatched planet MUST be rejected cleanly
-    assert.equal(injectPrebakedCapytorioGameplayChunk(freshRev - 1, 'nauvis', baked), false);
-    assert.equal(injectPrebakedCapytorioGameplayChunk(freshRev, 'vulcanus', baked), false);
+    assert.equal(injectPrebakedCapytorioGameplayChunk(freshRev - 1, 'capys_world', baked), false);
+    assert.equal(injectPrebakedCapytorioGameplayChunk(freshRev, 'lava_world', baked), false);
     assert.equal(hasCachedCapytorioGameplayChunk(testCx, testCy), false);
 
     // Matching revision + planet hydrates directly into the gameplay chunk cache
-    assert.equal(injectPrebakedCapytorioGameplayChunk(freshRev, 'nauvis', baked), true);
+    assert.equal(injectPrebakedCapytorioGameplayChunk(freshRev, 'capys_world', baked), true);
     assert.equal(hasCachedCapytorioGameplayChunk(testCx, testCy), true);
 
     // Sample injected tiles, resources, and trees
@@ -2064,19 +2064,19 @@ test('Off-thread gameplay chunk bake, cache injection parity, stale-revision rej
     }
 
     // Async WorldGen preview falls back deterministically in Node and matches synchronous render
-    const syncPreview = renderCapytorioPlanetPreviewRgba('nauvis', cfg, 4, 2);
-    const asyncPreview = await renderCapytorioPlanetPreviewRgbaAsync('nauvis', cfg, 4, 2);
+    const syncPreview = renderCapytorioPlanetPreviewRgba('capys_world', cfg, 4, 2);
+    const asyncPreview = await renderCapytorioPlanetPreviewRgbaAsync('capys_world', cfg, 4, 2);
     assert.equal(asyncPreview.size, syncPreview.size);
     assert.deepEqual(asyncPreview.rgba, syncPreview.rgba);
 
     // Bridge prefetch in non-Worker Node environment is a safe zero-throw no-op
     const bridge = new CapytorioTerrainWorkerBridge();
-    bridge.syncConfig(getCapytorioMapGenRevision(), cfg, false, 'nauvis');
+    bridge.syncConfig(getCapytorioMapGenRevision(), cfg, false, 'capys_world');
     bridge.prefetchGameplayChunksAround(0, 0, 2);
     assert.equal(bridge.getGameplayChunksHydratedCount(), 0);
     bridge.dispose();
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
     resetActiveCapytorioMapGenToDefault();
   }
 });

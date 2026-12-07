@@ -3,7 +3,7 @@
  * and escort drone pool for Capytorio handheld weapons & throwable capsules.
  *
  * - Strictly non-lethal: every projectile, cloud, and escort drone shrinks
- *   raiding Sausage Dogs / Lava Dogs / Marsh Hounds, pops carried items onto
+ *   raiding Sausage Dogs / Lava Dogs / Swamp Dogs, pops carried items onto
  *   dry ground via `isProtectedRecovery`, or applies non-lethal status stickers
  *   (`slowdownSec`, `stunSec`, `repelSec`), with zero factory building damage.
  * - Chunk target: `feature-capytorio-dogs` (isolated from `feature-capytorio-sim`
@@ -58,9 +58,9 @@ const PROJ_KIND_TO_CODE: Record<CapytorioCombatProjectileKind, number> = {
   rocket: PROJ_CODE_ROCKET,
   explosive_rocket: PROJ_CODE_EXPLOSIVE_ROCKET,
   atomic_bomb: PROJ_CODE_ATOMIC_BOMB,
-  defender_capsule: PROJ_CODE_DEFENDER_CAPSULE,
-  distractor_capsule: PROJ_CODE_DISTRACTOR_CAPSULE,
-  destroyer_capsule: PROJ_CODE_DESTROYER_CAPSULE,
+  defender_bee_capsule: PROJ_CODE_DEFENDER_CAPSULE,
+  distractor_bee_capsule: PROJ_CODE_DISTRACTOR_CAPSULE,
+  destroyer_bee_capsule: PROJ_CODE_DESTROYER_CAPSULE,
 };
 
 const CLOUD_KIND_TO_CODE: Record<CapytorioCombatCloudKind, number> = {
@@ -246,9 +246,9 @@ export const COMBAT_CAPSULE_IDS: readonly CapytorioCombatCapsuleId[] = [
   'cluster_grenade',
   'poison_capsule',
   'slowdown_capsule',
-  'defender_capsule',
-  'distractor_capsule',
-  'destroyer_capsule',
+  'defender_bee_capsule',
+  'distractor_bee_capsule',
+  'destroyer_bee_capsule',
 ];
 
 const HANDHELD_WEAPON_SET = new Set<string>(HANDHELD_WEAPON_IDS);

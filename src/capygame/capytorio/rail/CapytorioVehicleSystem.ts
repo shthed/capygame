@@ -1,6 +1,6 @@
 /**
- * Capytorio Milestone 2: Drivable Vehicles (Car, Tank, Spidertron), Equipment Grids
- * (Tank 6x8, Spidertron 10x6), Spidertron 8-Leg Procedural IK (Zero-Alloc Float32Array),
+ * Capytorio Milestone 2: Drivable Vehicles (Car, Tank, Capytron), Equipment Grids
+ * (Tank 6x8, Capytron 10x6), Capytron 8-Leg Procedural IK (Zero-Alloc Float32Array),
  * Remote Autopilot Waypoints, and Non-Lethal Dual Auto/Manual Weapons.
  *
  * Pure simulation module (ZERO Three.js imports, ZERO per-frame allocations in step()).
@@ -34,7 +34,7 @@ import type {
 
 export const CAPYTORIO_VEHICLE_BOARD_RADIUS_METERS = 4.5 * CAPYTORIO_TILE_SIZE; // 11.25 m
 export const CAPYTORIO_VEHICLE_TRUNK_SLOTS = 80;
-export const CAPYTORIO_SPIDERTRON_LEG_COUNT = 8;
+export const CAPYTORIO_CAPYTRON_LEG_COUNT = 8;
 
 const MAX_SAFE_VEHICLE_ID = 1_000_000_000;
 const MAX_SAFE_VEHICLE_COORD_METERS = 1_000_000;
@@ -63,7 +63,7 @@ export interface VehicleEquipmentSpec {
   readonly powerDrawKw: number;
   readonly batteryMj: number;
   readonly speedBonusPct: number;
-  readonly roboportRadiusTiles: number;
+  readonly beeportRadiusTiles: number;
   readonly shieldHp: number;
   readonly nightVision: boolean;
   readonly personalLaserCount: number;
@@ -83,7 +83,7 @@ export const VEHICLE_EQUIPMENT_SPECS: Readonly<Record<string, VehicleEquipmentSp
       powerDrawKw: g.powerDrawKw > 0 ? g.powerDrawKw : g.shieldRechargeKw,
       batteryMj: g.batteryCapacityMj,
       speedBonusPct: g.walkSpeedBonus,
-      roboportRadiusTiles: g.roboportRadius,
+      beeportRadiusTiles: g.beeportRadius,
       shieldHp: g.shieldHp,
       nightVision: g.nightVision,
       personalLaserCount: g.laserRangeMeters > 0 ? 1 : 0,
@@ -99,7 +99,7 @@ export interface VehicleEquipmentStats {
   batteryCapacityMj: number;
   exoskeletonCount: number;
   speedMultiplier: number;
-  roboportRadiusTiles: number;
+  beeportRadiusTiles: number;
   shieldHp: number;
   nightVisionActive: boolean;
   personalLaserCount: number;
@@ -156,8 +156,8 @@ const VEHICLE_PROFILES: Readonly<Record<CapytorioVehicleKind, VehicleProfileSpec
     hoverHeightMeters: 0.0,
     weaponCount: 3,
   },
-  spidertron: {
-    kind: 'spidertron',
+  capytron: {
+    kind: 'capytron',
     topSpeedMps: 14.0,
     accelMps2: 18.0,
     brakeMps2: 26.0,
@@ -174,7 +174,7 @@ const VEHICLE_PROFILES: Readonly<Record<CapytorioVehicleKind, VehicleProfileSpec
   },
 };
 
-interface SpidertronIkRuntime {
+interface CapytronIkRuntime {
   readonly startX: Float32Array;
   readonly startZ: Float32Array;
   readonly targetX: Float32Array;
@@ -186,7 +186,7 @@ interface SpidertronIkRuntime {
   initialized: boolean;
 }
 
-// 8 symmetric leg stance offsets around Spidertron body (4 right, 4 left)
+// 8 symmetric leg stance offsets around Capytron body (4 right, 4 left)
 const SPIDER_LEG_ANGLES: readonly number[] = [
   0.42,   // 0: Front-Right
   -0.42,  // 1: Front-Left
@@ -209,7 +209,7 @@ const SCRATCH_STATS: VehicleEquipmentStats = {
   batteryCapacityMj: 0,
   exoskeletonCount: 0,
   speedMultiplier: 1.0,
-  roboportRadiusTiles: 0,
+  beeportRadiusTiles: 0,
   shieldHp: 0,
   nightVisionActive: false,
   personalLaserCount: 0,
@@ -367,7 +367,7 @@ function computeVehicleEquipmentStatsInto(
     drawKw += spec.powerDrawKw;
     batMj += spec.batteryMj;
     if (spec.speedBonusPct > 0) exoCount++;
-    if (spec.roboportRadiusTiles > maxRoboRadius) maxRoboRadius = spec.roboportRadiusTiles;
+    if (spec.beeportRadiusTiles > maxRoboRadius) maxRoboRadius = spec.beeportRadiusTiles;
     shieldHp += spec.shieldHp;
     if (spec.nightVision) wantsNightVision = true;
     personalLaserCount += spec.personalLaserCount;
@@ -380,7 +380,7 @@ function computeVehicleEquipmentStatsInto(
   out.batteryCapacityMj = batMj;
   out.exoskeletonCount = exoCount;
   out.speedMultiplier = hasPower ? 1.0 + exoCount * 0.3 : 1.0;
-  out.roboportRadiusTiles = hasPower ? maxRoboRadius : 0;
+  out.beeportRadiusTiles = hasPower ? maxRoboRadius : 0;
   out.shieldHp = shieldHp;
   out.nightVisionActive = hasPower && wantsNightVision;
   out.personalLaserCount = hasPower ? personalLaserCount : 0;
@@ -395,7 +395,7 @@ export function getVehicleEquipmentStats(vehicle: CapytorioVehicleState): Vehicl
     batteryCapacityMj: 0,
     exoskeletonCount: 0,
     speedMultiplier: 1.0,
-    roboportRadiusTiles: 0,
+    beeportRadiusTiles: 0,
     shieldHp: 0,
     nightVisionActive: false,
     personalLaserCount: 0,
@@ -459,8 +459,8 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
   private nextVehicleId = 1;
 
   // Preallocated runtime maps (never allocated per-frame inside step())
-  private spiderIkById: Map<number, SpidertronIkRuntime> = new Map();
-  private roboportCooldownById: Map<number, number> = new Map();
+  private spiderIkById: Map<number, CapytronIkRuntime> = new Map();
+  private beeportCooldownById: Map<number, number> = new Map();
 
   // =========================================================================
   // Vehicle Lifecycle & Queries
@@ -501,8 +501,8 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
       waypoints: [],
     };
 
-    if (kind === 'spidertron') {
-      this.initSpidertronIk(vehicle);
+    if (kind === 'capytron') {
+      this.initCapytronIk(vehicle);
     }
 
     this.vehicles.push(vehicle);
@@ -516,7 +516,7 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
     this.vehicles.splice(idx, 1);
     this.vehicleById.delete(id);
     this.spiderIkById.delete(id);
-    this.roboportCooldownById.delete(id);
+    this.beeportCooldownById.delete(id);
     if (this.embarkedVehicleId === id) {
       this.embarkedVehicleId = null;
     }
@@ -614,7 +614,7 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
 
     this.embarkedVehicleId = null;
     // Decelerate manual ground vehicle cleanly on exit
-    if (v.kind !== 'spidertron' || v.waypoints.length === 0) {
+    if (v.kind !== 'capytron' || v.waypoints.length === 0) {
       v.speedMps = 0;
     }
     return {
@@ -629,7 +629,7 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
   }
 
   // =========================================================================
-  // Weapons Toggle & Spidertron Waypoints
+  // Weapons Toggle & Capytron Waypoints
   // =========================================================================
 
   public setAutoFire(vehicleId: number, enabled: boolean): boolean {
@@ -658,18 +658,18 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
     return v.selectedWeaponIndex;
   }
 
-  public addSpidertronWaypoint(vehicleId: number, lx: number, lz: number): boolean {
+  public addCapytronWaypoint(vehicleId: number, lx: number, lz: number): boolean {
     const v = this.vehicleById.get(vehicleId);
-    if (!v || v.kind !== 'spidertron' || !isSafeVehicleCoord(lx, lz)) {
+    if (!v || v.kind !== 'capytron' || !isSafeVehicleCoord(lx, lz)) {
       return false;
     }
     v.waypoints.push({ lx, lz });
     return true;
   }
 
-  public clearSpidertronWaypoints(vehicleId: number): boolean {
+  public clearCapytronWaypoints(vehicleId: number): boolean {
     const v = this.vehicleById.get(vehicleId);
-    if (!v || v.kind !== 'spidertron') return false;
+    if (!v || v.kind !== 'capytron') return false;
     v.waypoints.length = 0;
     return true;
   }
@@ -747,8 +747,8 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
 
   public getEquipmentStats(vehicleId: number): {
     speedBonusMult: number;
-    roboportRadiusTiles: number;
-    roboportCount: number;
+    beeportRadiusTiles: number;
+    beeportCount: number;
     powerGenKw: number;
     batteryCapKj: number;
     shieldHp: number;
@@ -760,8 +760,8 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
     if (!v) {
       return {
         speedBonusMult: 1.0,
-        roboportRadiusTiles: 0,
-        roboportCount: 0,
+        beeportRadiusTiles: 0,
+        beeportCount: 0,
         powerGenKw: 0,
         batteryCapKj: 0,
         shieldHp: 0,
@@ -771,17 +771,17 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
       };
     }
     computeVehicleEquipmentStatsInto(v, SCRATCH_STATS);
-    let roboportCount = 0;
+    let beeportCount = 0;
     for (let i = 0; i < v.equipmentModules.length; i++) {
       const modId = v.equipmentModules[i].moduleId;
-      if (modId === 'personal_roboport_equipment' || modId === 'personal_roboport_mk2_equipment') {
-        roboportCount++;
+      if (modId === 'personal_beeport_equipment' || modId === 'personal_beeport_mk2_equipment') {
+        beeportCount++;
       }
     }
     return {
       speedBonusMult: SCRATCH_STATS.speedMultiplier,
-      roboportRadiusTiles: SCRATCH_STATS.roboportRadiusTiles,
-      roboportCount,
+      beeportRadiusTiles: SCRATCH_STATS.beeportRadiusTiles,
+      beeportCount,
       powerGenKw: SCRATCH_STATS.powerGenKw,
       batteryCapKj: Math.round(SCRATCH_STATS.batteryCapacityMj * 1000),
       shieldHp: SCRATCH_STATS.shieldHp,
@@ -816,20 +816,20 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
         v.fireCooldownSec = Math.max(0, v.fireCooldownSec - clampedDt);
       }
 
-      // 2. Equipment grid power, battery & Personal Roboport pulse
+      // 2. Equipment grid power, battery & Personal Beeport pulse
       computeVehicleEquipmentStatsInto(v, SCRATCH_STATS);
       if (SCRATCH_STATS.batteryCapacityMj > 0 || SCRATCH_STATS.powerGenKw > 0) {
         const netMw = (SCRATCH_STATS.powerGenKw - SCRATCH_STATS.powerDrawKw) * 0.001;
         const cap = Math.max(0.5, SCRATCH_STATS.batteryCapacityMj);
         v.batteryEnergyMj = Math.max(0, Math.min(cap, v.batteryEnergyMj + netMw * clampedDt));
       }
-      if (SCRATCH_STATS.roboportRadiusTiles > 0 && ctx.onVehicleRoboportPulse) {
-        const nextCd = (this.roboportCooldownById.get(v.id) ?? 0) - clampedDt;
+      if (SCRATCH_STATS.beeportRadiusTiles > 0 && ctx.onVehicleBeeportPulse) {
+        const nextCd = (this.beeportCooldownById.get(v.id) ?? 0) - clampedDt;
         if (nextCd <= 0) {
-          this.roboportCooldownById.set(v.id, 0.5);
-          ctx.onVehicleRoboportPulse(v.id, v.lx, v.lz, SCRATCH_STATS.roboportRadiusTiles);
+          this.beeportCooldownById.set(v.id, 0.5);
+          ctx.onVehicleBeeportPulse(v.id, v.lx, v.lz, SCRATCH_STATS.beeportRadiusTiles);
         } else {
-          this.roboportCooldownById.set(v.id, nextCd);
+          this.beeportCooldownById.set(v.id, nextCd);
         }
       }
 
@@ -839,14 +839,14 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
       } else if (v.kind === 'tank') {
         this.stepTankKinematics(v, profile, isEmbarked ? ctx.moveX : 0, isEmbarked ? ctx.moveZ : 0, clampedDt, ctx);
       } else {
-        this.stepSpidertronKinematics(v, profile, isEmbarked, ctx.moveX, ctx.moveZ, clampedDt, SCRATCH_STATS.speedMultiplier);
+        this.stepCapytronKinematics(v, profile, isEmbarked, ctx.moveX, ctx.moveZ, clampedDt, SCRATCH_STATS.speedMultiplier);
       }
 
       // 4. Dual Auto-Target + Manual Firing
       if (v.fireCooldownSec <= 0) {
         if (isEmbarked && ctx.fireHeld) {
           this.tryFireVehicleWeapon(v, ctx, true);
-        } else if (v.autoFireEnabled && (isEmbarked || v.kind === 'spidertron')) {
+        } else if (v.autoFireEnabled && (isEmbarked || v.kind === 'capytron')) {
           this.tryFireVehicleWeapon(v, ctx, false);
         }
       }
@@ -883,7 +883,7 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
           continue;
         }
         const kind: CapytorioVehicleKind =
-          raw.kind === 'tank' || raw.kind === 'spidertron' ? raw.kind : 'car';
+          raw.kind === 'tank' || raw.kind === 'capytron' ? raw.kind : 'car';
         const profile = VEHICLE_PROFILES[kind];
         const maxHydratedSpeed = profile.topSpeedMps * 3;
         const flooredId =
@@ -985,8 +985,8 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
           }
         }
 
-        if (kind === 'spidertron') {
-          this.initSpidertronIk(v);
+        if (kind === 'capytron') {
+          this.initCapytronIk(v);
         }
 
         this.vehicles.push(v);
@@ -1013,7 +1013,7 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
     this.vehicles = [];
     this.vehicleById.clear();
     this.spiderIkById.clear();
-    this.roboportCooldownById.clear();
+    this.beeportCooldownById.clear();
     this.embarkedVehicleId = null;
     this.nextVehicleId = 1;
   }
@@ -1214,7 +1214,7 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
     v.ly = 0;
   }
 
-  private stepSpidertronKinematics(
+  private stepCapytronKinematics(
     v: CapytorioVehicleState,
     profile: VehicleProfileSpec,
     isEmbarked: boolean,
@@ -1225,7 +1225,7 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
   ): void {
     let ik = this.spiderIkById.get(v.id);
     if (!ik || !v.ikFootWorldCoords) {
-      this.initSpidertronIk(v);
+      this.initCapytronIk(v);
       ik = this.spiderIkById.get(v.id)!;
     }
 
@@ -1278,31 +1278,31 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
     }
 
     // Update 8-leg procedural IK foot targets IN-PLACE in preallocated Float32Array(24)
-    this.updateSpidertronLegIkInPlace(v, ik, dt);
+    this.updateCapytronLegIkInPlace(v, ik, dt);
   }
 
-  private initSpidertronIk(v: CapytorioVehicleState): void {
-    if (!v.ikFootWorldCoords || v.ikFootWorldCoords.length !== CAPYTORIO_SPIDERTRON_LEG_COUNT * 3) {
-      v.ikFootWorldCoords = new Float32Array(CAPYTORIO_SPIDERTRON_LEG_COUNT * 3);
+  private initCapytronIk(v: CapytorioVehicleState): void {
+    if (!v.ikFootWorldCoords || v.ikFootWorldCoords.length !== CAPYTORIO_CAPYTRON_LEG_COUNT * 3) {
+      v.ikFootWorldCoords = new Float32Array(CAPYTORIO_CAPYTRON_LEG_COUNT * 3);
     }
-    const ik: SpidertronIkRuntime = {
-      startX: new Float32Array(CAPYTORIO_SPIDERTRON_LEG_COUNT),
-      startZ: new Float32Array(CAPYTORIO_SPIDERTRON_LEG_COUNT),
-      targetX: new Float32Array(CAPYTORIO_SPIDERTRON_LEG_COUNT),
-      targetZ: new Float32Array(CAPYTORIO_SPIDERTRON_LEG_COUNT),
-      stepProgress: new Float32Array(CAPYTORIO_SPIDERTRON_LEG_COUNT),
-      stepping: new Uint8Array(CAPYTORIO_SPIDERTRON_LEG_COUNT),
+    const ik: CapytronIkRuntime = {
+      startX: new Float32Array(CAPYTORIO_CAPYTRON_LEG_COUNT),
+      startZ: new Float32Array(CAPYTORIO_CAPYTRON_LEG_COUNT),
+      targetX: new Float32Array(CAPYTORIO_CAPYTRON_LEG_COUNT),
+      targetZ: new Float32Array(CAPYTORIO_CAPYTRON_LEG_COUNT),
+      stepProgress: new Float32Array(CAPYTORIO_CAPYTRON_LEG_COUNT),
+      stepping: new Uint8Array(CAPYTORIO_CAPYTRON_LEG_COUNT),
       velX: 0,
       velZ: 0,
       initialized: false,
     };
     this.spiderIkById.set(v.id, ik);
-    this.resetSpidertronFootPlacements(v, ik);
+    this.resetCapytronFootPlacements(v, ik);
   }
 
-  private resetSpidertronFootPlacements(v: CapytorioVehicleState, ik: SpidertronIkRuntime): void {
+  private resetCapytronFootPlacements(v: CapytorioVehicleState, ik: CapytronIkRuntime): void {
     const coords = v.ikFootWorldCoords!;
-    for (let leg = 0; leg < CAPYTORIO_SPIDERTRON_LEG_COUNT; leg++) {
+    for (let leg = 0; leg < CAPYTORIO_CAPYTRON_LEG_COUNT; leg++) {
       const worldAngle = v.yaw + SPIDER_LEG_ANGLES[leg];
       const fx = v.lx - Math.sin(worldAngle) * SPIDER_LEG_STANCE_RADIUS;
       const fz = v.lz - Math.cos(worldAngle) * SPIDER_LEG_STANCE_RADIUS;
@@ -1320,17 +1320,17 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
     ik.initialized = true;
   }
 
-  private updateSpidertronLegIkInPlace(v: CapytorioVehicleState, ik: SpidertronIkRuntime, dt: number): void {
+  private updateCapytronLegIkInPlace(v: CapytorioVehicleState, ik: CapytronIkRuntime, dt: number): void {
     const coords = v.ikFootWorldCoords!;
     if (!ik.initialized) {
-      this.resetSpidertronFootPlacements(v, ik);
+      this.resetCapytronFootPlacements(v, ik);
       return;
     }
 
     // Count currently airborne legs per alternating parity group (0 vs 1) for stable tetrapod gait
     let evenStepping = 0;
     let oddStepping = 0;
-    for (let leg = 0; leg < CAPYTORIO_SPIDERTRON_LEG_COUNT; leg++) {
+    for (let leg = 0; leg < CAPYTORIO_CAPYTRON_LEG_COUNT; leg++) {
       if (ik.stepping[leg] === 1) {
         if ((leg & 1) === 0) evenStepping++;
         else oddStepping++;
@@ -1340,7 +1340,7 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
     const leadX = ik.velX * 0.16;
     const leadZ = ik.velZ * 0.16;
 
-    for (let leg = 0; leg < CAPYTORIO_SPIDERTRON_LEG_COUNT; leg++) {
+    for (let leg = 0; leg < CAPYTORIO_CAPYTRON_LEG_COUNT; leg++) {
       const base = leg * 3;
       const worldAngle = v.yaw + SPIDER_LEG_ANGLES[leg];
       const idealX = v.lx - Math.sin(worldAngle) * SPIDER_LEG_STANCE_RADIUS + leadX;
@@ -1551,7 +1551,7 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
         }
       }
     } else {
-      // Spidertron 4-tube Rocket Launcher (explosive_rocket, rocket, atomic_bomb)
+      // Capytron 4-tube Rocket Launcher (explosive_rocket, rocket, atomic_bomb)
       rangeMeters = 36.0;
       cooldownSec = 0.6;
       damageType = 'explosion';

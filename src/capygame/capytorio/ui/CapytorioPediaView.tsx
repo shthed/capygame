@@ -101,19 +101,19 @@ import {
   CapytorioWorldIcon,
 } from './CapytorioSlotIcon';
 
-const FACTORIO_PANEL_FRAME =
+const CAPYTORIO_PANEL_FRAME =
   'rounded-[3px] bg-[#1f2126] border-2 border-[#3c4049] border-t-[#545966] border-l-[#4c515c] border-b-[#111216] border-r-[#111216] shadow-[0_18px_48px_rgba(0,0,0,0.72)]';
 
-const FACTORIO_HEADER_BAR =
+const CAPYTORIO_HEADER_BAR =
   'px-3 py-1.5 bg-[#2c2f36] border-b-2 border-[#121317] flex items-center justify-between gap-2';
 
-const FACTORIO_WELL =
+const CAPYTORIO_WELL =
   'rounded-[2px] bg-[#16181c] border border-[#0b0c0e] border-b-[#353942] border-r-[#353942]';
 
-const FACTORIO_BTN_IDLE =
+const CAPYTORIO_BTN_IDLE =
   'bg-[#2b2e35] hover:bg-[#393d46] border border-[#4a4f5b] border-b-[#14161a] border-r-[#14161a] text-[#e4e6eb]';
 
-const FACTORIO_BTN_ACTIVE =
+const CAPYTORIO_BTN_ACTIVE =
   'bg-[#e58926] hover:bg-[#ef9837] border border-[#f8c173] border-b-[#8b4f0f] border-r-[#8b4f0f] text-[#151618] font-bold';
 
 const CATEGORY_FILTERS: Array<{ id: 'all' | CapytorioPediaCategory; label: string }> = [
@@ -727,10 +727,10 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
       role="dialog"
       aria-label="Capypedia Encyclopedia and Help"
       onClick={(e) => e.stopPropagation()}
-      className={`${FACTORIO_PANEL_FRAME} w-full max-w-[960px] h-full max-h-[86vh] sm:max-h-[82vh] flex flex-col overflow-hidden text-[#e6e8ec]`}
+      className={`${CAPYTORIO_PANEL_FRAME} w-full max-w-[960px] h-full max-h-[86vh] sm:max-h-[82vh] flex flex-col overflow-hidden text-[#e6e8ec]`}
     >
       {/* HEADER */}
-      <div className={`${FACTORIO_HEADER_BAR} flex-wrap shrink-0`}>
+      <div className={`${CAPYTORIO_HEADER_BAR} flex-wrap shrink-0`}>
         <div className="flex items-center gap-1.5 min-w-0">
           <button
             type="button"
@@ -741,7 +741,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
             aria-label="Back"
             className={`w-6 h-6 rounded-[2px] flex items-center justify-center shrink-0 ${
               canGoBack
-                ? `${FACTORIO_BTN_IDLE} cursor-pointer`
+                ? `${CAPYTORIO_BTN_IDLE} cursor-pointer`
                 : 'bg-[#1d1f24] border border-[#2d3038] text-[#555a66] cursor-not-allowed'
             }`}
           >
@@ -756,7 +756,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
             aria-label="Forward"
             className={`w-6 h-6 rounded-[2px] flex items-center justify-center shrink-0 ${
               canGoForward
-                ? `${FACTORIO_BTN_IDLE} cursor-pointer`
+                ? `${CAPYTORIO_BTN_IDLE} cursor-pointer`
                 : 'bg-[#1d1f24] border border-[#2d3038] text-[#555a66] cursor-not-allowed'
             }`}
           >
@@ -782,7 +782,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
             data-testid="capypedia-header-wiki-link"
             title="Open the Official Factorio Wiki in a new tab"
             onClick={() => AudioService.playUiClick('tap')}
-            className={`hidden sm:inline-flex items-center gap-1 h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer whitespace-nowrap ${FACTORIO_BTN_IDLE}`}
+            className={`hidden sm:inline-flex items-center gap-1 h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer whitespace-nowrap ${CAPYTORIO_BTN_IDLE}`}
           >
             <span>Factorio Wiki</span>
             <ExternalLink className="w-2.5 h-2.5 text-[#7dd3fc] shrink-0" />
@@ -794,7 +794,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
             data-testid="capypedia-header-factoriopedia-link"
             title="Open Factoriopedia Online in a new tab"
             onClick={() => AudioService.playUiClick('tap')}
-            className={`hidden sm:inline-flex items-center gap-1 h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer whitespace-nowrap ${FACTORIO_BTN_IDLE}`}
+            className={`hidden sm:inline-flex items-center gap-1 h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer whitespace-nowrap ${CAPYTORIO_BTN_IDLE}`}
           >
             <span>Factoriopedia</span>
             <ExternalLink className="w-2.5 h-2.5 text-[#f4b054] shrink-0" />
@@ -806,7 +806,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
             data-testid="capypedia-header-factorio-data-link"
             title={`Open Wube Software wube/factorio-data (v${WUBE_FACTORIO_DATA_TAG}) on GitHub`}
             onClick={() => AudioService.playUiClick('tap')}
-            className={`hidden md:inline-flex items-center gap-1 h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer whitespace-nowrap ${FACTORIO_BTN_IDLE}`}
+            className={`hidden md:inline-flex items-center gap-1 h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer whitespace-nowrap ${CAPYTORIO_BTN_IDLE}`}
           >
             <span>factorio-data</span>
             <ExternalLink className="w-2.5 h-2.5 text-[#7ce680] shrink-0" />
@@ -815,7 +815,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
             type="button"
             onClick={() => setMobileShowIndex((prev) => !prev)}
             className={`md:hidden h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer whitespace-nowrap ${
-              mobileShowIndex ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+              mobileShowIndex ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
             }`}
           >
             {mobileShowIndex ? 'Article' : `Index (${catalog.length})`}
@@ -825,7 +825,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
             data-testid="capytorio-pedia-close-btn"
             onClick={onClose}
             aria-label="Close Capypedia"
-            className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${FACTORIO_BTN_IDLE}`}
+            className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -838,7 +838,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
         <div
           className={`${
             mobileShowIndex ? 'flex' : 'hidden md:flex'
-          } md:col-span-4 flex-col gap-2 min-h-0 ${FACTORIO_WELL} p-2`}
+          } md:col-span-4 flex-col gap-2 min-h-0 ${CAPYTORIO_WELL} p-2`}
         >
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-[#8e95a2] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -876,7 +876,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                     handleCategoryFilterSelect(cat.id);
                   }}
                   className={`px-1.5 py-0.5 rounded-[2px] text-[9.5px] font-semibold cursor-pointer ${
-                    catActive ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                    catActive ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
                   }`}
                 >
                   {cat.label}
@@ -969,7 +969,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
           data-testid="capytorio-pedia-detail"
           className={`${
             mobileShowIndex ? 'hidden md:flex' : 'flex'
-          } md:col-span-8 flex-col gap-2.5 overflow-y-auto flex-1 min-h-0 ${FACTORIO_WELL} p-3`}
+          } md:col-span-8 flex-col gap-2.5 overflow-y-auto flex-1 min-h-0 ${CAPYTORIO_WELL} p-3`}
         >
           {entry?.kind === 'about' ? (
             <div data-testid="capygame-about-modal" className="space-y-3.5">
@@ -1201,7 +1201,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                         AudioService.playUiClick('tap');
                         jumpTo(CAPYPEDIA_DOC_GAME_ENTRY_ID);
                       }}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[2px] text-[11px] font-medium transition-colors cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[2px] text-[11px] font-medium transition-colors cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                     >
                       <span>GAME.md</span>
                     </button>
@@ -1212,7 +1212,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                         AudioService.playUiClick('tap');
                         jumpTo(CAPYPEDIA_DOC_CAPYTORIO_ENTRY_ID);
                       }}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[2px] text-[11px] font-medium transition-colors cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[2px] text-[11px] font-medium transition-colors cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                     >
                       <span>CAPYTORIO.md</span>
                     </button>
@@ -1439,7 +1439,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                           AudioService.playUiClick('tap');
                           jumpTo(siblingEntryId);
                         }}
-                        className={`h-7 px-2.5 rounded-[2px] text-[10px] font-semibold cursor-pointer inline-flex items-center gap-1 shrink-0 ${FACTORIO_BTN_IDLE}`}
+                        className={`h-7 px-2.5 rounded-[2px] text-[10px] font-semibold cursor-pointer inline-flex items-center gap-1 shrink-0 ${CAPYTORIO_BTN_IDLE}`}
                       >
                         {isCapytorioTutorialsPage ? (
                           <GraduationCap className="w-3 h-3 text-sky-400 shrink-0" />
@@ -1455,7 +1455,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                           AudioService.playUiClick('tap');
                           jumpTo(CAPYPEDIA_ABOUT_ENTRY_ID);
                         }}
-                        className={`h-7 px-2.5 rounded-[2px] text-[10px] font-semibold cursor-pointer inline-flex items-center gap-1 shrink-0 ${FACTORIO_BTN_IDLE}`}
+                        className={`h-7 px-2.5 rounded-[2px] text-[10px] font-semibold cursor-pointer inline-flex items-center gap-1 shrink-0 ${CAPYTORIO_BTN_IDLE}`}
                       >
                         <Info className="w-3 h-3 text-sky-400 shrink-0" />
                         <span>About CapyGame</span>
@@ -1630,7 +1630,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                           onSelectTool(entry.placeableToolId!, true);
                           onClose();
                         }}
-                        className={`h-7 px-2.5 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 ${FACTORIO_BTN_ACTIVE}`}
+                        className={`h-7 px-2.5 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 ${CAPYTORIO_BTN_ACTIVE}`}
                       >
                         <Wrench className="w-3 h-3 shrink-0" />
                         <span>Equip</span>
@@ -1654,7 +1654,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                         type="button"
                         data-testid="capytorio-pedia-research-btn"
                         onClick={() => onSelectTech(entry.techId!)}
-                        className={`h-7 px-2.5 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 ${FACTORIO_BTN_ACTIVE}`}
+                        className={`h-7 px-2.5 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 ${CAPYTORIO_BTN_ACTIVE}`}
                       >
                         <FlaskConical className="w-3 h-3 shrink-0" />
                         <span>

@@ -17,11 +17,11 @@ import type { CapytorioUiSnapshot } from '../sim/CapytorioFactoryEngine';
 import { CapytorioSlotTile } from './CapytorioSlotIcon';
 import type { CapytorioCraftGroupTab, CapytorioDrawerTab } from './CapytorioHud';
 import {
-  FACTORIO_BTN_ACTIVE,
-  FACTORIO_BTN_IDLE,
-  FACTORIO_HEADER_BAR,
-  FACTORIO_PANEL_FRAME,
-  FACTORIO_WELL,
+  CAPYTORIO_BTN_ACTIVE,
+  CAPYTORIO_BTN_IDLE,
+  CAPYTORIO_HEADER_BAR,
+  CAPYTORIO_PANEL_FRAME,
+  CAPYTORIO_WELL,
   hexToCss,
   type CapytorioSlotTooltipData,
 } from './CapytorioTooltip';
@@ -214,10 +214,10 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
       role="dialog"
       aria-label="Factorio Character Inventory and Crafting"
       onClick={(e) => e.stopPropagation()}
-      className={`${FACTORIO_PANEL_FRAME} w-full max-w-[940px] max-h-full flex flex-col overflow-hidden text-[#e6e8ec]`}
+      className={`${CAPYTORIO_PANEL_FRAME} w-full max-w-[940px] max-h-full flex flex-col overflow-hidden text-[#e6e8ec]`}
     >
       {/* Window Title Bar */}
-      <div className={`${FACTORIO_HEADER_BAR} flex-wrap`}>
+      <div className={`${CAPYTORIO_HEADER_BAR} flex-wrap`}>
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-xs font-bold tracking-wider uppercase text-[#f4b054] whitespace-nowrap">
             Character
@@ -245,7 +245,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                 setDrawerTab('inventory');
               }}
               className={`px-2 py-0.5 rounded-[2px] text-[10px] font-semibold cursor-pointer ${
-                drawerTab === 'inventory' ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                drawerTab === 'inventory' ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
               }`}
             >
               Inventory
@@ -258,7 +258,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                 setDrawerTab('craft');
               }}
               className={`px-2 py-0.5 rounded-[2px] text-[10px] font-semibold cursor-pointer ${
-                drawerTab === 'craft' ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                drawerTab === 'craft' ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
               }`}
             >
               Crafting
@@ -294,7 +294,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
             className={`h-6 px-2 rounded-[2px] text-[10px] font-semibold cursor-pointer whitespace-nowrap ${
               totalSciInPocket > 0
                 ? 'bg-[#3b2a14] hover:bg-[#4d371a] border border-[#e58926] text-[#ffd58a]'
-                : FACTORIO_BTN_IDLE
+                : CAPYTORIO_BTN_IDLE
             }`}
           >
             Feed Sci ({totalSciInPocket})
@@ -303,7 +303,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
             type="button"
             onClick={() => setDrawerTab('none')}
             aria-label="Close Factorio Window"
-            className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${FACTORIO_BTN_IDLE}`}
+            className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -316,7 +316,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
         <div
           className={`${
             drawerTab === 'inventory' ? 'flex' : 'hidden lg:flex'
-          } lg:col-span-5 flex-col gap-2 ${FACTORIO_WELL} p-2.5`}
+          } lg:col-span-5 flex-col gap-2 ${CAPYTORIO_WELL} p-2.5`}
         >
           <div className="flex items-center justify-between gap-2 border-b border-[#2b2e35] pb-1">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#f4b054] shrink-0">
@@ -377,7 +377,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                       setShowAllInventoryItems(false);
                     }}
                     className={`px-2 py-0.5 rounded-[2px] text-[10px] font-semibold cursor-pointer ${
-                      ownedActive ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                      ownedActive ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
                     }`}
                   >
                     Owned ({unifiedInventory.ownedCount})
@@ -388,7 +388,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                     aria-pressed={allActive}
                     onClick={() => setShowAllInventoryItems(true)}
                     className={`px-2 py-0.5 rounded-[2px] text-[10px] font-semibold cursor-pointer ${
-                      allActive ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                      allActive ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
                     }`}
                   >
                     All Items ({unifiedInventory.allCount})
@@ -399,7 +399,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                       data-testid="capytorio-armor-grid-toggle-btn"
                       onClick={() => setShowArmorGridPanel((prev) => !prev)}
                       className={`px-2 py-0.5 rounded-[2px] text-[10px] font-semibold cursor-pointer ${
-                        showArmorGridPanel ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                        showArmorGridPanel ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
                       }`}
                     >
                       Armor Grid
@@ -451,8 +451,8 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                   beltImmunityActive: Boolean(snap.equipmentEffects?.beltImmunityActive),
                   jetpackHoverActive: Boolean(snap.equipmentEffects?.jetpackHoverActive),
                   nightVisionActive: Boolean(snap.equipmentEffects?.nightVisionActive),
-                  roboportBots: snap.equipmentEffects?.personalRoboportBots ?? 0,
-                  roboportRadius: snap.equipmentEffects?.personalRoboportRadius ?? 0,
+                  beeportBots: snap.equipmentEffects?.personalBeeportBots ?? 0,
+                  beeportRadius: snap.equipmentEffects?.personalBeeportRadius ?? 0,
                   toolbeltBonusSlots: snap.equipmentEffects?.toolbeltBonusSlots ?? 0,
                   personalLaserCount: snap.equipmentEffects?.personalLaserCount ?? 0,
                   dischargeDefenseCount: snap.equipmentEffects?.dischargeDefenseCount ?? 0,
@@ -482,7 +482,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                   <button
                     type="button"
                     onClick={() => setShowAllInventoryItems(true)}
-                    className={`px-2.5 py-1 rounded-[2px] text-[10px] font-semibold cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                    className={`px-2.5 py-1 rounded-[2px] text-[10px] font-semibold cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                   >
                     Show All Items
                   </button>
@@ -625,7 +625,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                             : `Pinned ${activeMeta.name} to Quickbar Slot 1`
                         );
                       }}
-                      className={`px-2 py-0.5 rounded-[2px] font-mono text-[9.5px] cursor-pointer ${FACTORIO_BTN_ACTIVE}`}
+                      className={`px-2 py-0.5 rounded-[2px] font-mono text-[9.5px] cursor-pointer ${CAPYTORIO_BTN_ACTIVE}`}
                     >
                       {activePlaceable ? 'Equip' : '+ Quick Slot'}
                     </button>
@@ -703,7 +703,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                         onClick={() => onCraftRecipe(invRecipe.id, 5, false)}
                         className={`px-2.5 py-1 rounded-[2px] font-mono ${
                           canInvCraft
-                            ? `${FACTORIO_BTN_ACTIVE} cursor-pointer`
+                            ? `${CAPYTORIO_BTN_ACTIVE} cursor-pointer`
                             : 'bg-[#1a1d22] border border-[#2f333d] text-[#666d7a] cursor-not-allowed'
                         }`}
                       >
@@ -718,7 +718,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                         }
                         className={`px-2 py-1 rounded-[2px] font-mono ${
                           canInvCraft
-                            ? `${FACTORIO_BTN_IDLE} cursor-pointer`
+                            ? `${CAPYTORIO_BTN_IDLE} cursor-pointer`
                             : 'bg-[#1a1d22] border border-[#2f333d] text-[#666d7a] cursor-not-allowed'
                         }`}
                       >
@@ -738,7 +738,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
         <div
           className={`${
             drawerTab === 'craft' ? 'flex' : 'hidden lg:flex'
-          } lg:col-span-7 flex-col justify-between gap-2 ${FACTORIO_WELL} p-2.5`}
+          } lg:col-span-7 flex-col justify-between gap-2 ${CAPYTORIO_WELL} p-2.5`}
         >
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2b2e35] pb-1">
@@ -787,8 +787,8 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                     onClick={() => setShowOnlyCraftable(false)}
                     className={`px-2 py-0.5 rounded-[2px] text-[10px] font-semibold cursor-pointer ${
                       Boolean(craftNeedle) || !showOnlyCraftable
-                        ? FACTORIO_BTN_ACTIVE
-                        : FACTORIO_BTN_IDLE
+                        ? CAPYTORIO_BTN_ACTIVE
+                        : CAPYTORIO_BTN_IDLE
                     }`}
                   >
                     All ({craftCatalog.totalInViewCount})
@@ -802,7 +802,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                       setShowOnlyCraftable(true);
                     }}
                     className={`px-2 py-0.5 rounded-[2px] text-[10px] font-semibold cursor-pointer ${
-                      !craftNeedle && showOnlyCraftable ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                      !craftNeedle && showOnlyCraftable ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
                     }`}
                   >
                     Craftable ({craftCatalog.craftableCount})
@@ -833,7 +833,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                       }
                     }}
                     className={`px-2 py-1 rounded-[2px] text-[10px] font-semibold cursor-pointer ${
-                      active ? FACTORIO_BTN_ACTIVE : FACTORIO_BTN_IDLE
+                      active ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
                     }`}
                   >
                     {tab.label}
@@ -897,7 +897,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                       setLuaCatalogInfo(info);
                       showToast(`Reloaded .lua (${info.recipeCount} recipes)`);
                     }}
-                    className={`px-2.5 py-1 rounded-[2px] text-[10px] font-semibold cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                    className={`px-2.5 py-1 rounded-[2px] text-[10px] font-semibold cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                   >
                     Reload .lua
                   </button>
@@ -905,7 +905,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                     type="button"
                     data-testid="capytorio-upload-recipe-lua-btn"
                     onClick={() => recipeLuaInputRef.current?.click()}
-                    className={`px-2.5 py-1 rounded-[2px] text-[10px] font-semibold cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                    className={`px-2.5 py-1 rounded-[2px] text-[10px] font-semibold cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                   >
                     Load recipe.lua
                   </button>
@@ -913,7 +913,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                     type="button"
                     data-testid="capytorio-upload-tech-lua-btn"
                     onClick={() => techLuaInputRef.current?.click()}
-                    className={`px-2.5 py-1 rounded-[2px] text-[10px] font-semibold cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                    className={`px-2.5 py-1 rounded-[2px] text-[10px] font-semibold cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                   >
                     Load tech.lua
                   </button>
@@ -1038,7 +1038,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                       <button
                         type="button"
                         onClick={() => setShowOnlyCraftable(false)}
-                        className={`px-2 py-0.5 rounded-[2px] text-[10px] font-semibold cursor-pointer ${FACTORIO_BTN_IDLE}`}
+                        className={`px-2 py-0.5 rounded-[2px] text-[10px] font-semibold cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                       >
                         Show All Recipes
                       </button>
@@ -1133,7 +1133,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                         onClick={() => onCraftRecipe(detailRecipe.id, 5, false)}
                         className={`px-2.5 py-1 rounded-[2px] font-mono ${
                           canCraft
-                            ? `${FACTORIO_BTN_ACTIVE} cursor-pointer`
+                            ? `${CAPYTORIO_BTN_ACTIVE} cursor-pointer`
                             : 'bg-[#1a1d22] border border-[#2f333d] text-[#666d7a] cursor-not-allowed'
                         }`}
                       >
@@ -1148,7 +1148,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                         }
                         className={`px-2 py-1 rounded-[2px] font-mono ${
                           canCraft
-                            ? `${FACTORIO_BTN_IDLE} cursor-pointer`
+                            ? `${CAPYTORIO_BTN_IDLE} cursor-pointer`
                             : 'bg-[#1a1d22] border border-[#2f333d] text-[#666d7a] cursor-not-allowed'
                         }`}
                       >

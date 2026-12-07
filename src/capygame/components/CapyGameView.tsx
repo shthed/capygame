@@ -272,11 +272,11 @@ const PLAY_STYLE_LIST: Array<{
   {
     id: 'capytorio',
     title: 'Capytorio Frontier',
-    subtitle: '3D Factory Automation on Nauvis',
-    compass: 'Nauvis (1.24 AU)',
+    subtitle: '3D Factory Automation on Capys World',
+    compass: 'Capys World (1.24 AU)',
     accentColor: '#f59e0b',
     description:
-      'Start on Nauvis with electric mining drills, transport belts, inserters, furnaces, assembling machines, and labs, then launch your UFO across the CapySol solar system.',
+      'Start on Capys World with electric mining drills, transport belts, inserters, furnaces, assembling machines, and labs, then launch your UFO across the CapySol solar system.',
     requiredDna: 12,
   },
   {
@@ -1509,7 +1509,7 @@ export const CapyGameView: React.FC = () => {
     | 'onSetVehicleSelectedWeapon'
     | 'onFireVehicleManual'
     | 'onSetVehicleFireHeld'
-    | 'onClearSpidertronWaypoints'
+    | 'onClearCapytronWaypoints'
     | 'onAddVehicleEquipment'
     | 'onRemoveVehicleEquipment'
     | 'onBoopShooNearestDog'
@@ -1653,7 +1653,7 @@ export const CapyGameView: React.FC = () => {
   const handleSetSpacePlatformDestination = useCallback(
     (
       surfaceId: string,
-      planetId: CapytorioPlanetId | 'solar_system_edge' | 'shattered_planet' | null
+      planetId: CapytorioPlanetId | 'solar_system_edge' | 'booped_planet' | null
     ) => {
       const res = managerRef.current?.setCapytorioSpacePlatformDestination(surfaceId, planetId);
       if (res && !res.ok && res.reason) {
@@ -2389,12 +2389,12 @@ export const CapyGameView: React.FC = () => {
       onSetVehicleFireHeld: (held) => {
         managerRef.current?.getCapytorioController()?.setVehicleFireHeld(held);
       },
-      onClearSpidertronWaypoints: (vehicleId) => {
+      onClearCapytronWaypoints: (vehicleId) => {
         const ok = managerRef.current
           ?.getCapytorioController()
-          ?.clearSpidertronWaypoints(vehicleId);
+          ?.clearCapytronWaypoints(vehicleId);
         if (ok) {
-          showToast('Cleared Spidertron waypoints');
+          showToast('Cleared Capytron waypoints');
         }
       },
       onAddVehicleEquipment: (vehicleId, itemId, gx, gy) => {
@@ -8531,7 +8531,7 @@ export const CapyGameView: React.FC = () => {
               activePlanetId={
                 universeScale.orbitedPlanetId && universeScale.orbitedPlanetId !== 'earth'
                   ? universeScale.orbitedPlanetId
-                  : (managerRef.current?.getActiveCapytorioPlanetId() ?? 'nauvis')
+                  : (managerRef.current?.getActiveCapytorioPlanetId() ?? 'capys_world')
               }
               onFlyToPlanet={handleFlyToPlanet}
               onToggleRemoteView={handleToggleRemoteView}

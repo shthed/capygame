@@ -14,11 +14,11 @@ import type {
   CapytorioTriggerTechsHandle,
 } from './space/CapytorioSpaceContracts';
 import type {
-  CapytorioAquiloKernelHandle,
-  CapytorioFulgoraKernelHandle,
-  CapytorioGlebaKernelHandle,
+  CapytorioPenguinWorldKernelHandle,
+  CapytorioZappyWorldKernelHandle,
+  CapytorioSwampWorldKernelHandle,
   CapytorioPlanetModelRegistry,
-  CapytorioVulcanusKernelHandle,
+  CapytorioLavaWorldKernelHandle,
 } from './planets/CapytorioPlanetContracts';
 
 export interface CapytorioRailsTier {
@@ -34,15 +34,15 @@ export interface CapytorioSpaceTier {
   createSpacePlatformRenderer: () => CapytorioSpacePlatformRendererHandle;
 }
 
-export type CapytorioAlienPlanetId = Exclude<CapytorioPlanetId, 'nauvis'>;
+export type CapytorioAlienPlanetId = Exclude<CapytorioPlanetId, 'capys_world'>;
 
 export interface CapytorioPlanetTier {
   planetId: CapytorioAlienPlanetId;
   createKernel: () =>
-    | CapytorioVulcanusKernelHandle
-    | CapytorioFulgoraKernelHandle
-    | CapytorioGlebaKernelHandle
-    | CapytorioAquiloKernelHandle;
+    | CapytorioLavaWorldKernelHandle
+    | CapytorioZappyWorldKernelHandle
+    | CapytorioSwampWorldKernelHandle
+    | CapytorioPenguinWorldKernelHandle;
   createModelRegistry: () => CapytorioPlanetModelRegistry;
 }
 
@@ -164,48 +164,48 @@ export function loadCapytorioSpaceTier(): Promise<CapytorioSpaceTier> {
 export function loadCapytorioPlanetTier(
   planetId: CapytorioPlanetId
 ): Promise<CapytorioPlanetTier | null> {
-  if (planetId === 'nauvis') return Promise.resolve(null);
+  if (planetId === 'capys_world') return Promise.resolve(null);
   const existing = loadedPlanetTiers.get(planetId);
   if (existing) return Promise.resolve(existing);
   const pending = pendingPlanetTiers.get(planetId);
   if (pending) return pending;
 
   let loadPromise: Promise<CapytorioPlanetTier>;
-  if (planetId === 'vulcanus') {
+  if (planetId === 'lava_world') {
     loadPromise = Promise.all([
-      import('./planets/vulcanus/CapytorioVulcanusKernel'),
-      import('./planets/vulcanus/CapytorioVulcanusModels'),
+      import('./planets/lava/CapytorioLavaWorldKernel'),
+      import('./planets/lava/CapytorioLavaWorldModels'),
     ]).then(([kMod, mMod]) => ({
-      planetId: 'vulcanus',
-      createKernel: () => new kMod.CapytorioVulcanusKernel(),
-      createModelRegistry: () => mMod.createVulcanusModelRegistry(),
+      planetId: 'lava_world',
+      createKernel: () => new kMod.CapytorioLavaWorldKernel(),
+      createModelRegistry: () => mMod.createLavaWorldModelRegistry(),
     }));
-  } else if (planetId === 'fulgora') {
+  } else if (planetId === 'zappy_world') {
     loadPromise = Promise.all([
-      import('./planets/fulgora/CapytorioFulgoraKernel'),
-      import('./planets/fulgora/CapytorioFulgoraModels'),
+      import('./planets/zappy/CapytorioZappyWorldKernel'),
+      import('./planets/zappy/CapytorioZappyWorldModels'),
     ]).then(([kMod, mMod]) => ({
-      planetId: 'fulgora',
-      createKernel: () => new kMod.CapytorioFulgoraKernel(),
-      createModelRegistry: () => mMod.createFulgoraModelRegistry(),
+      planetId: 'zappy_world',
+      createKernel: () => new kMod.CapytorioZappyWorldKernel(),
+      createModelRegistry: () => mMod.createZappyWorldModelRegistry(),
     }));
-  } else if (planetId === 'gleba') {
+  } else if (planetId === 'swamp_world') {
     loadPromise = Promise.all([
-      import('./planets/gleba/CapytorioGlebaKernel'),
-      import('./planets/gleba/CapytorioGlebaModels'),
+      import('./planets/swamp/CapytorioSwampWorldKernel'),
+      import('./planets/swamp/CapytorioSwampWorldModels'),
     ]).then(([kMod, mMod]) => ({
-      planetId: 'gleba',
-      createKernel: () => new kMod.CapytorioGlebaKernel(),
-      createModelRegistry: () => mMod.createGlebaModelRegistry(),
+      planetId: 'swamp_world',
+      createKernel: () => new kMod.CapytorioSwampWorldKernel(),
+      createModelRegistry: () => mMod.createSwampWorldModelRegistry(),
     }));
   } else {
     loadPromise = Promise.all([
-      import('./planets/aquilo/CapytorioAquiloKernel'),
-      import('./planets/aquilo/CapytorioAquiloModels'),
+      import('./planets/penguin/CapytorioPenguinWorldKernel'),
+      import('./planets/penguin/CapytorioPenguinWorldModels'),
     ]).then(([kMod, mMod]) => ({
-      planetId: 'aquilo',
-      createKernel: () => new kMod.CapytorioAquiloKernel(),
-      createModelRegistry: () => mMod.createAquiloModelRegistry(),
+      planetId: 'penguin_world',
+      createKernel: () => new kMod.CapytorioPenguinWorldKernel(),
+      createModelRegistry: () => mMod.createPenguinWorldModelRegistry(),
     }));
   }
 
@@ -225,7 +225,7 @@ export function loadCapytorioPlanetTier(
 }
 
 /**
- * Loads Tier 0 (Starter Nauvis Core) immediately on Capytorio entry, keeping Capypedia,
+ * Loads Tier 0 (Starter Capys World Core) immediately on Capytorio entry, keeping Capypedia,
  * Rails/Vehicles, Space Platforms, and the 4 Space Age alien planets lazily split until needed.
  */
 export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
@@ -304,17 +304,17 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
                 sharedSpacePlatformEngine ?? loadedSpaceTier?.createSpacePlatformEngine(),
               orbitalLogistics: loadedSpaceTier?.createOrbitalLogistics(),
               triggerTechs: new triggerTechsMod.CapytorioTriggerTechs(),
-              vulcanusKernel: loadedPlanetTiers.get('vulcanus')?.createKernel() as
-                | CapytorioVulcanusKernelHandle
+              vulcanusKernel: loadedPlanetTiers.get('lava_world')?.createKernel() as
+                | CapytorioLavaWorldKernelHandle
                 | undefined,
-              fulgoraKernel: loadedPlanetTiers.get('fulgora')?.createKernel() as
-                | CapytorioFulgoraKernelHandle
+              fulgoraKernel: loadedPlanetTiers.get('zappy_world')?.createKernel() as
+                | CapytorioZappyWorldKernelHandle
                 | undefined,
-              glebaKernel: loadedPlanetTiers.get('gleba')?.createKernel() as
-                | CapytorioGlebaKernelHandle
+              glebaKernel: loadedPlanetTiers.get('swamp_world')?.createKernel() as
+                | CapytorioSwampWorldKernelHandle
                 | undefined,
-              aquiloKernel: loadedPlanetTiers.get('aquilo')?.createKernel() as
-                | CapytorioAquiloKernelHandle
+              aquiloKernel: loadedPlanetTiers.get('penguin_world')?.createKernel() as
+                | CapytorioPenguinWorldKernelHandle
                 | undefined,
             }),
             createRailRenderer: () => loadedRailsTier?.createRailRenderer() ?? null,
@@ -331,7 +331,7 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
             isRailsTierLoaded: () => loadedRailsTier !== null,
             isSpaceTierLoaded: () => loadedSpaceTier !== null,
             isPlanetTierLoaded: (planetId) =>
-              planetId === 'nauvis' || loadedPlanetTiers.has(planetId),
+              planetId === 'capys_world' || loadedPlanetTiers.has(planetId),
           };
           return loadedBundle;
         }

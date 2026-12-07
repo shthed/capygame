@@ -2,8 +2,8 @@
  * Unified per-surface tile overlay store, placement validator, and Factorio 2.1 movement speed
  * multiplier registry for all 12 paintable planetary surface tiles (`landfill`, `stone_brick`,
  * `concrete`, `hazard_concrete`, `refined_concrete`, `refined_hazard_concrete`, `ice_platform`,
- * `foundation`, `artificial_yumako_soil`, `artificial_jellynut_soil`, `overgrowth_yumako_soil`,
- * `overgrowth_jellynut_soil`).
+ * `foundation`, `artificial_yuzu_soil`, `artificial_lotus_soil`, `overgrowth_yuzu_soil`,
+ * `overgrowth_lotus_soil`).
  *
  * Designed for zero per-frame allocations on lookups (`get`, `getWalkSpeedMultiplierAt`) while
  * keeping legacy `planetExtensions.tileOverlays` saves 100% backward-compatible.
@@ -21,10 +21,10 @@ export const CAPYTORIO_TILE_OVERLAY_KINDS: readonly CapytorioTileOverlayKind[] =
   'refined_hazard_concrete',
   'ice_platform',
   'foundation',
-  'artificial_yumako_soil',
-  'artificial_jellynut_soil',
-  'overgrowth_yumako_soil',
-  'overgrowth_jellynut_soil',
+  'artificial_yuzu_soil',
+  'artificial_lotus_soil',
+  'overgrowth_yuzu_soil',
+  'overgrowth_lotus_soil',
 ] as const;
 
 export type CapytorioTileOverlayPattern =
@@ -47,7 +47,7 @@ export interface CapytorioTileOverlaySpec {
   readonly label: string;
   /** Factorio 2.1 hero walking speed multiplier (1.3 = Stone path, 1.4 = Concrete, 1.5 = Refined concrete). */
   readonly walkSpeedMultiplier: number;
-  /** Factorio 2.1 ground vehicle (Car/Tank) road speed multiplier; Spidertron ignores ground drag. */
+  /** Factorio 2.1 ground vehicle (Car/Tank) road speed multiplier; Capytron ignores ground drag. */
   readonly vehicleSpeedMultiplier: number;
   /** True when placing this tile turns liquid/water into buildable dry surface. */
   readonly solidifiesWater: boolean;
@@ -56,7 +56,7 @@ export interface CapytorioTileOverlaySpec {
   /** Secondary stripe / mortar accent hex color for procedural canvas textures. */
   readonly accentColorHex: number;
   readonly pattern: CapytorioTileOverlayPattern;
-  readonly glebaCrop: 'yumako' | 'jellynut' | null;
+  readonly glebaCrop: 'yuzu_melon' | 'lotus_nut' | null;
 }
 
 export const CAPYTORIO_TILE_OVERLAY_SPECS: Readonly<
@@ -158,53 +158,53 @@ export const CAPYTORIO_TILE_OVERLAY_SPECS: Readonly<
     pattern: 'foundation',
     glebaCrop: null,
   }),
-  artificial_yumako_soil: Object.freeze({
-    kind: 'artificial_yumako_soil',
-    itemId: 'artificial_yumako_soil',
-    label: 'Artificial yumako soil',
+  artificial_yuzu_soil: Object.freeze({
+    kind: 'artificial_yuzu_soil',
+    itemId: 'artificial_yuzu_soil',
+    label: 'Artificial yuzu_melon soil',
     walkSpeedMultiplier: 1.0,
     vehicleSpeedMultiplier: 1.0,
     solidifiesWater: true,
     colorHex: 0xa16207,
     accentColorHex: 0xd97706,
     pattern: 'soil_yumako',
-    glebaCrop: 'yumako',
+    glebaCrop: 'yuzu_melon',
   }),
-  artificial_jellynut_soil: Object.freeze({
-    kind: 'artificial_jellynut_soil',
-    itemId: 'artificial_jellynut_soil',
-    label: 'Artificial jellynut soil',
+  artificial_lotus_soil: Object.freeze({
+    kind: 'artificial_lotus_soil',
+    itemId: 'artificial_lotus_soil',
+    label: 'Artificial lotus_nut soil',
     walkSpeedMultiplier: 1.0,
     vehicleSpeedMultiplier: 1.0,
     solidifiesWater: true,
     colorHex: 0x4d7c0f,
     accentColorHex: 0x84cc16,
     pattern: 'soil_jellynut',
-    glebaCrop: 'jellynut',
+    glebaCrop: 'lotus_nut',
   }),
-  overgrowth_yumako_soil: Object.freeze({
-    kind: 'overgrowth_yumako_soil',
-    itemId: 'overgrowth_yumako_soil',
-    label: 'Overgrowth yumako soil',
+  overgrowth_yuzu_soil: Object.freeze({
+    kind: 'overgrowth_yuzu_soil',
+    itemId: 'overgrowth_yuzu_soil',
+    label: 'Overgrowth yuzu_melon soil',
     walkSpeedMultiplier: 1.0,
     vehicleSpeedMultiplier: 1.0,
     solidifiesWater: true,
     colorHex: 0xb45309,
     accentColorHex: 0xf59e0b,
     pattern: 'overgrowth_yumako',
-    glebaCrop: 'yumako',
+    glebaCrop: 'yuzu_melon',
   }),
-  overgrowth_jellynut_soil: Object.freeze({
-    kind: 'overgrowth_jellynut_soil',
-    itemId: 'overgrowth_jellynut_soil',
-    label: 'Overgrowth jellynut soil',
+  overgrowth_lotus_soil: Object.freeze({
+    kind: 'overgrowth_lotus_soil',
+    itemId: 'overgrowth_lotus_soil',
+    label: 'Overgrowth lotus_nut soil',
     walkSpeedMultiplier: 1.0,
     vehicleSpeedMultiplier: 1.0,
     solidifiesWater: true,
     colorHex: 0x3f6212,
     accentColorHex: 0xa3e635,
     pattern: 'overgrowth_jellynut',
-    glebaCrop: 'jellynut',
+    glebaCrop: 'lotus_nut',
   }),
 });
 
@@ -222,10 +222,10 @@ const FACTORIO_TILE_NAME_ALIASES: Readonly<Record<string, CapytorioTileOverlayKi
   refined_hazard_concrete_right: 'refined_hazard_concrete',
   ice_platform: 'ice_platform',
   foundation: 'foundation',
-  artificial_yumako_soil: 'artificial_yumako_soil',
-  artificial_jellynut_soil: 'artificial_jellynut_soil',
-  overgrowth_yumako_soil: 'overgrowth_yumako_soil',
-  overgrowth_jellynut_soil: 'overgrowth_jellynut_soil',
+  artificial_yuzu_soil: 'artificial_yuzu_soil',
+  artificial_lotus_soil: 'artificial_lotus_soil',
+  overgrowth_yuzu_soil: 'overgrowth_yuzu_soil',
+  overgrowth_lotus_soil: 'overgrowth_lotus_soil',
 };
 
 const OVERLAY_KEY_STRIDE = 131_072;
@@ -276,10 +276,10 @@ export function isConcreteOverlayKind(kind: CapytorioTileOverlayKind | null | un
 
 export function isGlebaSoilOverlayKind(kind: CapytorioTileOverlayKind | null | undefined): boolean {
   return (
-    kind === 'artificial_yumako_soil' ||
-    kind === 'artificial_jellynut_soil' ||
-    kind === 'overgrowth_yumako_soil' ||
-    kind === 'overgrowth_jellynut_soil'
+    kind === 'artificial_yuzu_soil' ||
+    kind === 'artificial_lotus_soil' ||
+    kind === 'overgrowth_yuzu_soil' ||
+    kind === 'overgrowth_lotus_soil'
   );
 }
 
@@ -300,10 +300,10 @@ export function validateSurfaceTileOverlayPlacement(
   }
 
   if (kind === 'landfill') {
-    if (surfaceId === 'vulcanus' || surfaceId === 'fulgora' || surfaceId === 'aquilo') {
+    if (surfaceId === 'lava_world' || surfaceId === 'zappy_world' || surfaceId === 'penguin_world') {
       return {
         ok: false,
-        reason: `Landfill cannot bridge ${surfaceId === 'vulcanus' ? 'lava' : surfaceId === 'fulgora' ? 'oil ocean' : 'ammoniacal ocean'} — use Foundation`,
+        reason: `Landfill cannot bridge ${surfaceId === 'lava_world' ? 'lava' : surfaceId === 'zappy_world' ? 'oil ocean' : 'ammoniacal ocean'} — use Foundation`,
       };
     }
     if (!isWaterTile || doesSurfaceTileOverlayMakeWaterBuildable(surfaceId, existingOverlay)) {
@@ -327,8 +327,8 @@ export function validateSurfaceTileOverlayPlacement(
   }
 
   if (isGlebaSoilOverlayKind(kind)) {
-    if (surfaceId !== 'gleba') {
-      return { ok: false, reason: `${CAPYTORIO_TILE_OVERLAY_SPECS[kind].label} can only be placed on Gleba` };
+    if (surfaceId !== 'swamp_world') {
+      return { ok: false, reason: `${CAPYTORIO_TILE_OVERLAY_SPECS[kind].label} can only be placed on Swamp World` };
     }
     return { ok: true };
   }
@@ -340,8 +340,8 @@ export function validateSurfaceTileOverlayPlacement(
       existingOverlay === 'foundation' ||
       (existingOverlay === 'ice_platform' && isConcreteOverlayKind(kind));
     if (!canPaveOverExisting) {
-      if (surfaceId === 'aquilo' && isConcreteOverlayKind(kind)) {
-        return { ok: false, reason: 'Place Ice platform before paving concrete on Aquilo ocean' };
+      if (surfaceId === 'penguin_world' && isConcreteOverlayKind(kind)) {
+        return { ok: false, reason: 'Place Ice platform before paving concrete on Penguin World ocean' };
       }
       return { ok: false, reason: `Place Landfill or Foundation before paving ${CAPYTORIO_TILE_OVERLAY_SPECS[kind].label}` };
     }
@@ -352,7 +352,7 @@ export function validateSurfaceTileOverlayPlacement(
 
 /**
  * Returns true if an active tile overlay turns a naturally liquid/water tile into a buildable
- * dry surface for non-Aquilo planets (Aquilo concrete-over-ice rules are handled by `CapytorioAquiloKernel`).
+ * dry surface for non-Penguin World planets (Penguin World concrete-over-ice rules are handled by `CapytorioPenguinWorldKernel`).
  */
 export function doesSurfaceTileOverlayMakeWaterBuildable(
   surfaceId: CapytorioSurfaceId,
@@ -367,10 +367,10 @@ export function doesSurfaceTileOverlayMakeWaterBuildable(
   ) {
     return true;
   }
-  if (isGlebaSoilOverlayKind(kind) && surfaceId === 'gleba') {
+  if (isGlebaSoilOverlayKind(kind) && surfaceId === 'swamp_world') {
     return true;
   }
-  if (kind === 'ice_platform' && surfaceId !== 'aquilo') {
+  if (kind === 'ice_platform' && surfaceId !== 'penguin_world') {
     return true;
   }
   return false;
@@ -378,7 +378,7 @@ export function doesSurfaceTileOverlayMakeWaterBuildable(
 
 /**
  * Fast numeric-keyed per-surface tile overlay map shared by `CapytorioFactoryEngine`,
- * `CapytorioPlanetarySurfaceLayer`, `CapytorioGlebaKernel`, and `CapytorioAquiloKernel`.
+ * `CapytorioPlanetarySurfaceLayer`, `CapytorioSwampWorldKernel`, and `CapytorioPenguinWorldKernel`.
  */
 export class CapytorioSurfaceTileOverlayMap {
   private readonly tiles = new Map<number, CapytorioTileOverlayKind>();

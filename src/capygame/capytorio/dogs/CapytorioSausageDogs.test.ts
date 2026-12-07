@@ -31,7 +31,7 @@ import {
   getKennelStoredItemTotal,
   isKennelChestFullByCount,
   isTargetInTurretRangeAndArc,
-  NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE,
+  CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE,
   sanitizeSausageDogMaxLength,
   SAUSAGE_DOG_DEFAULT_MAX_LENGTH,
   SAUSAGE_DOG_KENNEL_CHEST_SOFT_LIMIT,
@@ -299,7 +299,7 @@ test('5. QuadrupedGaitSolver PBD spine growth (1 + stolenItems), finite coords, 
       {
         id: 1,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 0,
@@ -381,7 +381,7 @@ test('6. Belt snacking and beltJamTiles registration/unregistration', () => {
       {
         id: 10,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 5 * DOG_TILE_SIZE,
@@ -470,7 +470,7 @@ test('7. Playful Underground Belt suction (1x/2x/3x speed, segment-by-segment di
         {
           id: 1,
           kennelId: 0,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'raiding',
           lx: 2 * DOG_TILE_SIZE,
@@ -554,7 +554,7 @@ test('7. Playful Underground Belt suction (1x/2x/3x speed, segment-by-segment di
       {
         id: 2,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'underground',
         lx: 4 * DOG_TILE_SIZE,
@@ -619,7 +619,7 @@ test('8. Playful 2x1 Splitter chute squeeze-through emerges along resolved outpu
       {
         id: 7,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 3 * DOG_TILE_SIZE,
@@ -727,8 +727,8 @@ test('9. Factorio damage/resistance formula, turret profiles (Gun/Laser/Flamethr
   assert.equal(CAPYTORIO_VEHICLE_WEAPON_PROFILES.tank_cannon.baseDamage, 200);
   assert.equal(CAPYTORIO_VEHICLE_WEAPON_PROFILES.tank_cannon.buildingDamageRatio, 0);
   assert.equal(CAPYTORIO_VEHICLE_WEAPON_PROFILES.tank_flamethrower.damageType, 'fire');
-  assert.equal(CAPYTORIO_VEHICLE_WEAPON_PROFILES.spidertron_rocket.damageType, 'explosion');
-  assert.equal(CAPYTORIO_VEHICLE_WEAPON_PROFILES.spidertron_rocket.rangeTiles, 36);
+  assert.equal(CAPYTORIO_VEHICLE_WEAPON_PROFILES.capytron_rocket.damageType, 'explosion');
+  assert.equal(CAPYTORIO_VEHICLE_WEAPON_PROFILES.capytron_rocket.rangeTiles, 36);
 });
 
 test('10. Non-lethal segment shrink & 100% protected recovery item pop onto dry ground (eviction-immune in real CapytorioFactoryEngine)', () => {
@@ -736,7 +736,7 @@ test('10. Non-lethal segment shrink & 100% protected recovery item pop onto dry 
   const sys = new CapytorioSausageDogSystem();
   engine.attachSausageDogModule(sys);
 
-  // Find a water tile on real Nauvis mapgen (or fallback coordinates) to test dry-land rescue
+  // Find a water tile on real Capys World mapgen (or fallback coordinates) to test dry-land rescue
   let waterGx = 0;
   let waterGz = 0;
   let foundWater = false;
@@ -761,7 +761,7 @@ test('10. Non-lethal segment shrink & 100% protected recovery item pop onto dry 
       {
         id: 42,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: waterGx * DOG_TILE_SIZE,
@@ -844,7 +844,7 @@ test('11. Playful Capybara hop-nip (4.5s cooldown, zero harm) & on-foot Boop/Sho
       {
         id: 15,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 0.8,
@@ -951,7 +951,7 @@ test('12. Wall channeling & Gate opening logic (opens for Capybara, vehicles, tr
       {
         id: 1,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 0,
@@ -996,7 +996,7 @@ test('13. CapytorioSausageDogRenderer writes stolen items to shared pool with wo
         id: 1,
         gx: 10,
         gz: 20,
-        factionId: 'nauvis-meadow',
+        factionId: 'capys_world-meadow',
         cooldownSec: 15,
         activeDogIds: [1],
         sleeping: true,
@@ -1006,7 +1006,7 @@ test('13. CapytorioSausageDogRenderer writes stolen items to shared pool with wo
       {
         id: 1,
         kennelId: 1,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 4,
@@ -1161,7 +1161,7 @@ test('14. Version 7 serialize/hydrate round-trip standalone AND attached to real
         id: 3,
         gx: 96,
         gz: 12,
-        factionId: 'nauvis-meadow',
+        factionId: 'capys_world-meadow',
         cooldownSec: 22.5,
         activeDogIds: [9],
         sleeping: true,
@@ -1171,7 +1171,7 @@ test('14. Version 7 serialize/hydrate round-trip standalone AND attached to real
       {
         id: 9,
         kennelId: 3,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'big',
         state: 'raiding',
         lx: 12.5,
@@ -1214,7 +1214,7 @@ test('14. Version 7 serialize/hydrate round-trip standalone AND attached to real
   const savedState = engineA.serialize();
   assert.equal(savedState.format, 'capytorio-save-envelope');
   assert.equal(savedState.schemaVersion, 1);
-  assert.ok(savedState.surfaces.nauvis.sausageDogs);
+  assert.ok(savedState.surfaces.capys_world.sausageDogs);
 
   const sysC = new CapytorioSausageDogSystem();
   const engineB = new CapytorioFactoryEngine(savedState, { sausageDogSystem: sysC });
@@ -1239,7 +1239,7 @@ test('15. Zero-item-loss on retreat Kennel arrival, 90s timeout, and Peaceful/Au
         id: 1,
         gx: 100,
         gz: 0,
-        factionId: 'nauvis-meadow',
+        factionId: 'capys_world-meadow',
         cooldownSec: 0,
         activeDogIds: [1, 2],
         sleeping: false,
@@ -1249,7 +1249,7 @@ test('15. Zero-item-loss on retreat Kennel arrival, 90s timeout, and Peaceful/Au
       {
         id: 1,
         kennelId: 1,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'retreating',
         lx: kCenterLx,
@@ -1267,7 +1267,7 @@ test('15. Zero-item-loss on retreat Kennel arrival, 90s timeout, and Peaceful/Au
       {
         id: 2,
         kennelId: 1,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'retreating',
         lx: 0,
@@ -1328,7 +1328,7 @@ test('15. Zero-item-loss on retreat Kennel arrival, 90s timeout, and Peaceful/Au
         id: 1,
         gx: 100,
         gz: 0,
-        factionId: 'nauvis-meadow',
+        factionId: 'capys_world-meadow',
         cooldownSec: 0,
         activeDogIds: [3],
         sleeping: false,
@@ -1338,7 +1338,7 @@ test('15. Zero-item-loss on retreat Kennel arrival, 90s timeout, and Peaceful/Au
       {
         id: 3,
         kennelId: 1,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 10,
@@ -1391,7 +1391,7 @@ test('15. Zero-item-loss on retreat Kennel arrival, 90s timeout, and Peaceful/Au
       {
         id: 4,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 5,
@@ -1445,7 +1445,7 @@ test('16. Mid-underground Peaceful & Autopilot safe dry-land ejection (zero wate
         {
           id: 21,
           kennelId: 0,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'underground',
           lx: 7.5,
@@ -1541,7 +1541,7 @@ test('17. Mid-splitter serialize/hydrate no-teleport AND every-tick intermediate
       {
         id: 31,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 100 * DOG_TILE_SIZE,
@@ -1604,7 +1604,7 @@ test('17. Mid-splitter serialize/hydrate no-teleport AND every-tick intermediate
       {
         id: 32,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 3 * DOG_TILE_SIZE,
@@ -1678,7 +1678,7 @@ test('18. Belt snack tail growth immediate push-out AND underground emerging nod
       {
         id: 41,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 0,
@@ -1741,7 +1741,7 @@ test('18. Belt snack tail growth immediate push-out AND underground emerging nod
         {
           id: 42,
           kennelId: 0,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'underground',
           lx: 4.5,
@@ -1893,7 +1893,7 @@ test('20. On-foot Boop/Shoo retreats dogs with naturalSegments > 1 cleanly and r
       {
         id: 12,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 2.5,
@@ -1940,7 +1940,7 @@ test('20. On-foot Boop/Shoo retreats dogs with naturalSegments > 1 cleanly and r
       {
         id: 13,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 2.5,
@@ -1984,7 +1984,7 @@ test('21. Hostile hydrate() fuzzing (corrupt undergroundTransit, duplicate IDs /
       {
         id: 1,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'underground',
         lx: 5,
@@ -2003,7 +2003,7 @@ test('21. Hostile hydrate() fuzzing (corrupt undergroundTransit, duplicate IDs /
       {
         id: 2,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'underground',
         lx: 5,
@@ -2027,7 +2027,7 @@ test('21. Hostile hydrate() fuzzing (corrupt undergroundTransit, duplicate IDs /
       {
         id: 3,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'underground',
         lx: 5,
@@ -2065,14 +2065,14 @@ test('21. Hostile hydrate() fuzzing (corrupt undergroundTransit, duplicate IDs /
   const sys2 = new CapytorioSausageDogSystem();
   sys2.hydrate({
     kennels: [
-      { id: 5, gx: 100, gz: 0, factionId: 'nauvis-meadow', cooldownSec: 0, activeDogIds: [], sleeping: true },
-      { id: 5, gx: 120, gz: 0, factionId: 'nauvis-meadow', cooldownSec: 0, activeDogIds: [], sleeping: true },
+      { id: 5, gx: 100, gz: 0, factionId: 'capys_world-meadow', cooldownSec: 0, activeDogIds: [], sleeping: true },
+      { id: 5, gx: 120, gz: 0, factionId: 'capys_world-meadow', cooldownSec: 0, activeDogIds: [], sleeping: true },
     ],
     dogs: [
       {
         id: 7,
         kennelId: 5,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 10,
@@ -2090,7 +2090,7 @@ test('21. Hostile hydrate() fuzzing (corrupt undergroundTransit, duplicate IDs /
       {
         id: 7,
         kennelId: 5,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 20,
@@ -2108,7 +2108,7 @@ test('21. Hostile hydrate() fuzzing (corrupt undergroundTransit, duplicate IDs /
       {
         id: -99,
         kennelId: 5,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 30,
@@ -2126,7 +2126,7 @@ test('21. Hostile hydrate() fuzzing (corrupt undergroundTransit, duplicate IDs /
       {
         id: -42,
         kennelId: 5,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 40,
@@ -2184,7 +2184,7 @@ test('21. Hostile hydrate() fuzzing (corrupt undergroundTransit, duplicate IDs /
       {
         id: 101,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 0,
@@ -2202,7 +2202,7 @@ test('21. Hostile hydrate() fuzzing (corrupt undergroundTransit, duplicate IDs /
       {
         id: 102,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 5,
@@ -2220,7 +2220,7 @@ test('21. Hostile hydrate() fuzzing (corrupt undergroundTransit, duplicate IDs /
       {
         id: 103,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 1e40,
@@ -2269,7 +2269,7 @@ test('21. Hostile hydrate() fuzzing (corrupt undergroundTransit, duplicate IDs /
       {
         id: 201,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 5,
@@ -2310,7 +2310,7 @@ test('22. Zero cross-wall push-out teleports (North/West walls, corridor U-turns
         {
           id: 501,
           kennelId: 0,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'raiding',
           lx: 0,
@@ -2374,7 +2374,7 @@ test('22. Zero cross-wall push-out teleports (North/West walls, corridor U-turns
         {
           id: 502,
           kennelId: 0,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'raiding',
           lx: 0,
@@ -2438,7 +2438,7 @@ test('22. Zero cross-wall push-out teleports (North/West walls, corridor U-turns
         {
           id: 503,
           kennelId: 0,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'raiding',
           lx: 0,
@@ -2509,7 +2509,7 @@ test('22. Zero cross-wall push-out teleports (North/West walls, corridor U-turns
         {
           id: 504,
           kennelId: 0,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'underground',
           lx: 4.5,
@@ -2580,7 +2580,7 @@ test('22. Zero cross-wall push-out teleports (North/West walls, corridor U-turns
           id: 1e30,
           gx: 100,
           gz: 0,
-          factionId: 'nauvis-meadow',
+          factionId: 'capys_world-meadow',
           cooldownSec: 0,
           activeDogIds: [1e30],
           sleeping: false,
@@ -2590,7 +2590,7 @@ test('22. Zero cross-wall push-out teleports (North/West walls, corridor U-turns
         {
           id: 1e30,
           kennelId: 1e30,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'raiding',
           lx: 10,
@@ -2643,7 +2643,7 @@ test('22. Zero cross-wall push-out teleports (North/West walls, corridor U-turns
           id: 1,
           gx: kGx,
           gz: kGz,
-          factionId: 'nauvis-meadow',
+          factionId: 'capys_world-meadow',
           cooldownSec: 0,
           activeDogIds: [77],
           sleeping: false,
@@ -2653,7 +2653,7 @@ test('22. Zero cross-wall push-out teleports (North/West walls, corridor U-turns
         {
           id: 77,
           kennelId: 1,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'retreating',
           lx: kCenterLx,
@@ -2764,7 +2764,7 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
           {
             id: 601,
             kennelId: 0,
-            prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+            prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
             tier: 'small',
             state: 'raiding',
             lx: 0,
@@ -2833,7 +2833,7 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
           {
             id: 603,
             kennelId: 0,
-            prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+            prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
             tier: 'small',
             state: 'underground',
             lx: 4.5,
@@ -2920,7 +2920,7 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
           {
             id: 604,
             kennelId: 0,
-            prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+            prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
             tier: 'small',
             state: 'underground',
             lx: 0,
@@ -2982,7 +2982,7 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
         {
           id: 602,
           kennelId: 0,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'raiding',
           lx: 0,
@@ -3054,7 +3054,7 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
           id: 1e30,
           gx: 100,
           gz: 0,
-          factionId: 'nauvis-meadow',
+          factionId: 'capys_world-meadow',
           cooldownSec: 0,
           activeDogIds: [1e30, Number.MAX_SAFE_INTEGER],
           sleeping: false,
@@ -3063,7 +3063,7 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
           id: Number.MAX_SAFE_INTEGER,
           gx: 112,
           gz: 0,
-          factionId: 'nauvis-meadow',
+          factionId: 'capys_world-meadow',
           cooldownSec: 0,
           activeDogIds: [],
           sleeping: false,
@@ -3072,7 +3072,7 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
           id: 1,
           gx: 124,
           gz: 0,
-          factionId: 'nauvis-meadow',
+          factionId: 'capys_world-meadow',
           cooldownSec: 0,
           activeDogIds: [1],
           sleeping: false,
@@ -3082,7 +3082,7 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
         {
           id: 1e30,
           kennelId: 1e30,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'raiding',
           lx: 10,
@@ -3100,7 +3100,7 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
         {
           id: Number.MAX_SAFE_INTEGER,
           kennelId: 1e30,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'raiding',
           lx: 15,
@@ -3118,7 +3118,7 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
         {
           id: 1,
           kennelId: 1,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'raiding',
           lx: 20,
@@ -3257,7 +3257,7 @@ test('24. Hostile non-positive/sub-1 hydrate() IDs (-5, 0, 0.5) never hijack val
           id: 2,
           gx: 100,
           gz: 0,
-          factionId: 'nauvis-meadow',
+          factionId: 'capys_world-meadow',
           cooldownSec: 0,
           activeDogIds: [1],
           sleeping: false,
@@ -3266,7 +3266,7 @@ test('24. Hostile non-positive/sub-1 hydrate() IDs (-5, 0, 0.5) never hijack val
           id: 3,
           gx: 130,
           gz: 0,
-          factionId: 'nauvis-meadow',
+          factionId: 'capys_world-meadow',
           cooldownSec: 0,
           activeDogIds: [-5, 0, 0.5],
           sleeping: false,
@@ -3275,7 +3275,7 @@ test('24. Hostile non-positive/sub-1 hydrate() IDs (-5, 0, 0.5) never hijack val
           id: -5,
           gx: 145,
           gz: 0,
-          factionId: 'nauvis-meadow',
+          factionId: 'capys_world-meadow',
           cooldownSec: 0,
           activeDogIds: [-5],
           sleeping: false,
@@ -3284,7 +3284,7 @@ test('24. Hostile non-positive/sub-1 hydrate() IDs (-5, 0, 0.5) never hijack val
           id: 0,
           gx: 160,
           gz: 0,
-          factionId: 'nauvis-meadow',
+          factionId: 'capys_world-meadow',
           cooldownSec: 0,
           activeDogIds: [0],
           sleeping: false,
@@ -3293,7 +3293,7 @@ test('24. Hostile non-positive/sub-1 hydrate() IDs (-5, 0, 0.5) never hijack val
           id: 0.5,
           gx: 175,
           gz: 0,
-          factionId: 'nauvis-meadow',
+          factionId: 'capys_world-meadow',
           cooldownSec: 0,
           activeDogIds: [0.5],
           sleeping: false,
@@ -3302,7 +3302,7 @@ test('24. Hostile non-positive/sub-1 hydrate() IDs (-5, 0, 0.5) never hijack val
           id: 1,
           gx: 190,
           gz: 12,
-          factionId: 'nauvis-meadow',
+          factionId: 'capys_world-meadow',
           cooldownSec: 0,
           activeDogIds: [],
           sleeping: false,
@@ -3312,7 +3312,7 @@ test('24. Hostile non-positive/sub-1 hydrate() IDs (-5, 0, 0.5) never hijack val
         {
           id: -5,
           kennelId: -5,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'raiding',
           lx: 10,
@@ -3330,7 +3330,7 @@ test('24. Hostile non-positive/sub-1 hydrate() IDs (-5, 0, 0.5) never hijack val
         {
           id: 0,
           kennelId: 0,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'raiding',
           lx: 20,
@@ -3348,7 +3348,7 @@ test('24. Hostile non-positive/sub-1 hydrate() IDs (-5, 0, 0.5) never hijack val
         {
           id: 0.5,
           kennelId: 0.5,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'raiding',
           lx: 30,
@@ -3366,7 +3366,7 @@ test('24. Hostile non-positive/sub-1 hydrate() IDs (-5, 0, 0.5) never hijack val
         {
           id: 1,
           kennelId: 2,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'raiding',
           lx: 50,
@@ -3469,7 +3469,7 @@ test('24. Hostile non-positive/sub-1 hydrate() IDs (-5, 0, 0.5) never hijack val
         id: rawId as number,
         gx: 100 + idx * 10,
         gz: 0,
-        factionId: 'nauvis-meadow',
+        factionId: 'capys_world-meadow',
         cooldownSec: 0,
         activeDogIds: idx === 9 ? [1] : [rawId as number],
         sleeping: false,
@@ -3477,7 +3477,7 @@ test('24. Hostile non-positive/sub-1 hydrate() IDs (-5, 0, 0.5) never hijack val
       dogs: hostileIds.map((rawId, idx) => ({
         id: rawId as number,
         kennelId: rawId as number,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small' as const,
         state: 'raiding' as const,
         lx: (idx + 1) * 10,
@@ -3532,7 +3532,7 @@ test('25. Fallen-orange scent attraction prioritizes findNearestOrangeSource (32
         {
           id: 901,
           kennelId: 0,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'raiding',
           lx: 0,
@@ -3593,7 +3593,7 @@ test('25. Fallen-orange scent attraction prioritizes findNearestOrangeSource (32
         {
           id: 902,
           kennelId: 0,
-          prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
           tier: 'small',
           state: 'raiding',
           lx: 0,
@@ -3643,7 +3643,7 @@ test('26. PR #67 regression guard: Sausage Dog spine resolves solid walls/buildi
       {
         id: 951,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 8.65,
@@ -3696,7 +3696,7 @@ test('26. PR #67 regression guard: Sausage Dog spine resolves solid walls/buildi
       {
         id: 952,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 25.3,
@@ -3764,7 +3764,7 @@ test('27. PR #70 renderer splits above-ground runs during underground belt subme
       {
         id: 970,
         kennelId: 0,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'medium',
         state: 'underground',
         lx: 8.5,
@@ -3860,7 +3860,7 @@ test('28. Distance LOD: far dogs step on a stride but keep moving and jamming be
   const makeDog = (id: number, lx: number, lz: number) => ({
     id,
     kennelId: 0,
-    prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+    prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
     tier: 'small' as const,
     state: 'raiding' as const,
     lx,
@@ -3968,7 +3968,7 @@ test('28. Distance LOD: far dogs step on a stride but keep moving and jamming be
   const arriveSys = new CapytorioSausageDogSystem();
   arriveSys.hydrate({
     kennels: [
-      { id: 1, gx: 100, gz: 0, factionId: 'nauvis-meadow', cooldownSec: 0, activeDogIds: [9], sleeping: false },
+      { id: 1, gx: 100, gz: 0, factionId: 'capys_world-meadow', cooldownSec: 0, activeDogIds: [9], sleeping: false },
     ],
     dogs: [
       {
@@ -4000,14 +4000,14 @@ test('29. Sausage Dog collision pass early-out preserves dog-vs-dog and kennel s
   sys.farLodEnabled = false;
   sys.hydrate({
     kennels: [
-      { id: 1, gx: 10, gz: 0, factionId: 'nauvis-meadow', cooldownSec: 0, activeDogIds: [1, 2], sleeping: false },
+      { id: 1, gx: 10, gz: 0, factionId: 'capys_world-meadow', cooldownSec: 0, activeDogIds: [1, 2], sleeping: false },
     ],
     dogs: [
       // Two overlapping dogs right next to each other + a third inside a kennel
       {
         id: 1,
         kennelId: 1,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 0,
@@ -4025,7 +4025,7 @@ test('29. Sausage Dog collision pass early-out preserves dog-vs-dog and kennel s
       {
         id: 2,
         kennelId: 1,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 0.1,
@@ -4043,7 +4043,7 @@ test('29. Sausage Dog collision pass early-out preserves dog-vs-dog and kennel s
       {
         id: 3,
         kennelId: 1,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: kennelCenterLocal(10),
@@ -4253,13 +4253,13 @@ test('31. Gameplay option: capytorioMaxSausageDogLength sanitization, live cap e
 
   sys.hydrate({
     kennels: [
-      { id: 1, gx: 100, gz: 0, factionId: 'nauvis-meadow', cooldownSec: 0, activeDogIds: [1], sleeping: false, storage: {} },
+      { id: 1, gx: 100, gz: 0, factionId: 'capys_world-meadow', cooldownSec: 0, activeDogIds: [1], sleeping: false, storage: {} },
     ],
     dogs: [
       {
         id: 1,
         kennelId: 1,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'raiding',
         lx: 0,
@@ -4315,12 +4315,12 @@ test('31. Gameplay option: capytorioMaxSausageDogLength sanitization, live cap e
   const megaItems: CapytorioItemId[] = [];
   for (let i = 0; i < 62; i++) megaItems.push('iron_plate');
   sys2.hydrate({
-    kennels: [{ id: 1, gx: 100, gz: 0, factionId: 'nauvis-meadow', cooldownSec: 0, activeDogIds: [1], sleeping: false }],
+    kennels: [{ id: 1, gx: 100, gz: 0, factionId: 'capys_world-meadow', cooldownSec: 0, activeDogIds: [1], sleeping: false }],
     dogs: [
       {
         id: 1,
         kennelId: 1,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'behemoth',
         state: 'raiding',
         lx: 20,
@@ -4385,7 +4385,7 @@ test('32. Kennel doorway entry animation, Kennel chest deposit/withdraw/auto-pic
         id: 1,
         gx: kGx,
         gz: kGz,
-        factionId: 'nauvis-meadow',
+        factionId: 'capys_world-meadow',
         cooldownSec: 0,
         activeDogIds: [1],
         sleeping: false,
@@ -4396,7 +4396,7 @@ test('32. Kennel doorway entry animation, Kennel chest deposit/withdraw/auto-pic
       {
         id: 1,
         kennelId: 1,
-        prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
         tier: 'small',
         state: 'retreating',
         lx: klx,
@@ -4477,7 +4477,7 @@ test('32. Kennel doorway entry animation, Kennel chest deposit/withdraw/auto-pic
         id: 1,
         gx: 100,
         gz: 0,
-        factionId: 'nauvis-meadow',
+        factionId: 'capys_world-meadow',
         cooldownSec: 0,
         activeDogIds: [],
         sleeping: false,
@@ -4573,7 +4573,7 @@ test('32. Kennel doorway entry animation, Kennel chest deposit/withdraw/auto-pic
         id: 1,
         gx: 20,
         gz: 20,
-        factionId: 'nauvis-meadow',
+        factionId: 'capys_world-meadow',
         cooldownSec: 100,
         activeDogIds: [],
         sleeping: true,

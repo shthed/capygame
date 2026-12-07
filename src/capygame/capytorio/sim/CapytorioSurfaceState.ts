@@ -2,11 +2,11 @@ import type { CapytorioPlanetSpec } from '../core/CapytorioData';
 import type { CapytorioSerializedState } from './CapytorioFactoryEngine';
 
 export type CapytorioSurfaceId =
-  | 'nauvis'
-  | 'vulcanus'
-  | 'fulgora'
-  | 'gleba'
-  | 'aquilo'
+  | 'capys_world'
+  | 'lava_world'
+  | 'zappy_world'
+  | 'swamp_world'
+  | 'penguin_world'
   | (string & {});
 
 export interface CapytorioSurfaceProperties {
@@ -25,9 +25,9 @@ export interface CapytorioSurfaceProperties {
 export const DEFAULT_CAPYTORIO_SURFACE_PROPERTIES: Readonly<
   Record<string, CapytorioSurfaceProperties>
 > = Object.freeze({
-  nauvis: Object.freeze({
-    surfaceId: 'nauvis',
-    name: 'Nauvis',
+  capys_world: Object.freeze({
+    surfaceId: 'capys_world',
+    name: 'Capys World',
     gravityMps2: 10,
     pressureHpa: 1000,
     magneticFieldPct: 90,
@@ -37,9 +37,9 @@ export const DEFAULT_CAPYTORIO_SURFACE_PROPERTIES: Readonly<
     ambientTempC: 15,
     enemyFaction: 'sausage_dogs',
   }),
-  vulcanus: Object.freeze({
-    surfaceId: 'vulcanus',
-    name: 'Vulcanus',
+  lava_world: Object.freeze({
+    surfaceId: 'lava_world',
+    name: 'Lava World',
     gravityMps2: 40,
     pressureHpa: 4000,
     magneticFieldPct: 25,
@@ -49,9 +49,9 @@ export const DEFAULT_CAPYTORIO_SURFACE_PROPERTIES: Readonly<
     ambientTempC: 120,
     enemyFaction: 'lava_mega_sausage_dogs',
   }),
-  fulgora: Object.freeze({
-    surfaceId: 'fulgora',
-    name: 'Fulgora',
+  zappy_world: Object.freeze({
+    surfaceId: 'zappy_world',
+    name: 'Zappy World',
     gravityMps2: 8,
     pressureHpa: 800,
     magneticFieldPct: 99,
@@ -61,9 +61,9 @@ export const DEFAULT_CAPYTORIO_SURFACE_PROPERTIES: Readonly<
     ambientTempC: 5,
     enemyFaction: null,
   }),
-  gleba: Object.freeze({
-    surfaceId: 'gleba',
-    name: 'Gleba',
+  swamp_world: Object.freeze({
+    surfaceId: 'swamp_world',
+    name: 'Swamp World',
     gravityMps2: 20,
     pressureHpa: 2000,
     magneticFieldPct: 25,
@@ -73,9 +73,9 @@ export const DEFAULT_CAPYTORIO_SURFACE_PROPERTIES: Readonly<
     ambientTempC: 24,
     enemyFaction: 'marsh_hounds',
   }),
-  aquilo: Object.freeze({
-    surfaceId: 'aquilo',
-    name: 'Aquilo',
+  penguin_world: Object.freeze({
+    surfaceId: 'penguin_world',
+    name: 'Penguin World',
     gravityMps2: 15,
     pressureHpa: 300,
     magneticFieldPct: 10,
@@ -107,7 +107,7 @@ export function resolveCapytorioSurfaceProperties(
     DEFAULT_CAPYTORIO_SURFACE_PROPERTIES[surfaceId] ??
     (surfaceId.startsWith('space_platform')
       ? DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.space_platform
-      : DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.nauvis);
+      : DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.capys_world);
   const catalogSpec = Array.isArray(planetCatalog)
     ? planetCatalog.find((p) => p.id === surfaceId)
     : (planetCatalog as Readonly<Record<string, CapytorioPlanetSpec>> | undefined)?.[surfaceId];
@@ -129,7 +129,7 @@ export function resolveCapytorioSurfaceProperties(
 }
 
 export function resolveSpacePlatformOrbitSolarPct(planetId: string): number {
-  if (planetId === 'solar_system_edge' || planetId === 'shattered_planet') return 1;
+  if (planetId === 'solar_system_edge' || planetId === 'booped_planet') return 1;
   return DEFAULT_CAPYTORIO_SURFACE_PROPERTIES[planetId]?.solarPowerInSpacePct ?? 300;
 }
 

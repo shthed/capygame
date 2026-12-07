@@ -132,7 +132,7 @@ describe('AudioSynthesisMath (Studio 3-Bus Mixer & Anti-Fatigue DSP)', () => {
       filterHz: 0,
       peakGain: 0,
     });
-    const spiderHorn = computeVehicleHornParams('spidertron', 1, {
+    const spiderHorn = computeVehicleHornParams('capytron', 1, {
       freqAHz: 0,
       freqBHz: 0,
       durationSec: 0,
@@ -212,7 +212,7 @@ describe('AudioSynthesisMath (Studio 3-Bus Mixer & Anti-Fatigue DSP)', () => {
       const whistle = computeTrainWhistleParams(bad);
       for (const v of Object.values(whistle)) assert.ok(Number.isFinite(v));
 
-      for (const kind of ['car', 'tank', 'spidertron'] as const) {
+      for (const kind of ['car', 'tank', 'capytron'] as const) {
         const horn = computeVehicleHornParams(kind, bad);
         for (const v of Object.values(horn)) assert.ok(Number.isFinite(v));
       }

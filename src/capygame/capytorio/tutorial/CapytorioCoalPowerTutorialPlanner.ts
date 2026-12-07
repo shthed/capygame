@@ -1,5 +1,5 @@
 // Pure Deterministic Capytorio Coal Power Plant (Autopilot) Spatial Planner
-// Zero Three.js dependencies — 100% unit-testable via node:test across any Nauvis map seed.
+// Zero Three.js dependencies — 100% unit-testable via node:test across any Capys World map seed.
 //
 // Capabilities:
 // 1. Detects existing Coal Power Stations (Boiler / Steam engine clusters) and repairs broken ones

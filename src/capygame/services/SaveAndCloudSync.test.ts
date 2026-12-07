@@ -843,21 +843,21 @@ test('Off-thread Factory Save Worker pipeline: prebaked JSON assembly, IDB overf
   const factoryJson = JSON.stringify({
     format: 'capytorio-save-envelope',
     schemaVersion: 1,
-    universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+    universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
     player: { pocketItems: {}, unlockedTechs: [], activeTechId: null, techDelivered: {}, rocketLaunches: 0, totalProduced: 0, score: 0 },
-    surfaces: { nauvis: { surfaceId: 'nauvis', mapGen: { seed: 1 }, machines: [{ id: 1, type: 'belt' }] } },
+    surfaces: { capys_world: { surfaceId: 'capys_world', mapGen: { seed: 1 }, machines: [{ id: 1, type: 'belt' }] } },
   });
   const assembled = ProgressionService.assembleStatsJsonWithPrebakedFactory(shellJson, factoryJson);
   const parsed = JSON.parse(assembled) as {
     coins: number;
     dna: number;
-    capytorioFactory: { format: string; schemaVersion: number; surfaces: { nauvis: { machines: unknown[] } } };
+    capytorioFactory: { format: string; schemaVersion: number; surfaces: { capys_world: { machines: unknown[] } } };
   };
   assert.equal(parsed.coins, 42);
   assert.equal(parsed.dna, 7);
   assert.equal(parsed.capytorioFactory.format, 'capytorio-save-envelope');
   assert.equal(parsed.capytorioFactory.schemaVersion, 1);
-  assert.equal(parsed.capytorioFactory.surfaces.nauvis.machines.length, 1);
+  assert.equal(parsed.capytorioFactory.surfaces.capys_world.machines.length, 1);
 
   // Empty shell edge case
   const fromEmpty = ProgressionService.assembleStatsJsonWithPrebakedFactory('{}', factoryJson);
@@ -912,10 +912,10 @@ test('Off-thread Factory Save Worker pipeline: prebaked JSON assembly, IDB overf
     const smallFactory = {
       format: 'capytorio-save-envelope',
       schemaVersion: 1,
-      meta: { savedAtMs: 1000, totalMachineCount: 0, surfaceIds: ['nauvis'], requiredTiers: { rails: false, space: false, planets: [] } },
-      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+      meta: { savedAtMs: 1000, totalMachineCount: 0, surfaceIds: ['capys_world'], requiredTiers: { rails: false, space: false, planets: [] } },
+      universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
       player: { pocketItems: {}, unlockedTechs: [], activeTechId: null, techDelivered: {}, rocketLaunches: 0, totalProduced: 0, score: 0 },
-      surfaces: { nauvis: { surfaceId: 'nauvis', mapGen: { seed: 1 }, machines: [] } },
+      surfaces: { capys_world: { surfaceId: 'capys_world', mapGen: { seed: 1 }, machines: [] } },
     } as unknown as NonNullable<typeof INITIAL_PLAYER_STATS.capytorioFactory>;
     const smallStage = await stageFactorySaveOffThread({
       rev: 1,
@@ -958,12 +958,12 @@ test('Off-thread Factory Save Worker pipeline: prebaked JSON assembly, IDB overf
     const bigFactory = {
       format: 'capytorio-save-envelope',
       schemaVersion: 1,
-      meta: { savedAtMs: 3000, totalMachineCount: 12, surfaceIds: ['nauvis', 'vulcanus'], requiredTiers: { rails: false, space: false, planets: ['vulcanus'] } },
-      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+      meta: { savedAtMs: 3000, totalMachineCount: 12, surfaceIds: ['capys_world', 'lava_world'], requiredTiers: { rails: false, space: false, planets: ['lava_world'] } },
+      universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
       player: { pocketItems: { iron_ore: 99 }, unlockedTechs: [], activeTechId: null, techDelivered: {}, rocketLaunches: 0, totalProduced: 0, score: 0 },
       surfaces: {
-        nauvis: { surfaceId: 'nauvis', mapGen: { seed: 1 }, machines: bigMachines },
-        vulcanus: { surfaceId: 'vulcanus', mapGen: { seed: 1 }, machines: vulcanusMachines },
+        capys_world: { surfaceId: 'capys_world', mapGen: { seed: 1 }, machines: bigMachines },
+        lava_world: { surfaceId: 'lava_world', mapGen: { seed: 1 }, machines: vulcanusMachines },
       },
     } as unknown as NonNullable<typeof INITIAL_PLAYER_STATS.capytorioFactory>;
     const bigStats = {
@@ -1046,12 +1046,12 @@ test('Regression: non-factory saveStats preserves active capytorioFactory & newe
     const bigFactory = {
       format: 'capytorio-save-envelope',
       schemaVersion: 1,
-      meta: { savedAtMs: 10_000, totalMachineCount: 14, surfaceIds: ['nauvis'], requiredTiers: { rails: false, space: false, planets: [] } },
-      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+      meta: { savedAtMs: 10_000, totalMachineCount: 14, surfaceIds: ['capys_world'], requiredTiers: { rails: false, space: false, planets: [] } },
+      universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
       player: { pocketItems: {}, unlockedTechs: [], activeTechId: null, techDelivered: {}, rocketLaunches: 0, totalProduced: 0, score: 0 },
       surfaces: {
-        nauvis: {
-          surfaceId: 'nauvis',
+        capys_world: {
+          surfaceId: 'capys_world',
           mapGen: { seed: 42 },
           machines: Array.from({ length: 14 }, (_, i) => ({
             type: 'belt',
@@ -1145,8 +1145,8 @@ test('SaveStorageAnalyzer: reports exact byte breakdown by data type & compacts 
     const verboseFactory = {
       format: 'capytorio-save-envelope',
       schemaVersion: 1,
-      meta: { savedAtMs: 1000, totalMachineCount: 13, surfaceIds: ['nauvis', 'vulcanus'], requiredTiers: { rails: false, space: false, planets: ['vulcanus'] } },
-      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+      meta: { savedAtMs: 1000, totalMachineCount: 13, surfaceIds: ['capys_world', 'lava_world'], requiredTiers: { rails: false, space: false, planets: ['lava_world'] } },
+      universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
       player: {
         pocketItems: { iron_plate: 50 },
         unlockedTechs: ['logistics', 'automation'],
@@ -1159,8 +1159,8 @@ test('SaveStorageAnalyzer: reports exact byte breakdown by data type & compacts 
         score: 0,
       },
       surfaces: {
-        nauvis: {
-          surfaceId: 'nauvis',
+        capys_world: {
+          surfaceId: 'capys_world',
           mapGen: { seed: 12345 },
           machines: Array.from({ length: 12 }, (_, i) => ({
             id: i + 1,
@@ -1175,8 +1175,8 @@ test('SaveStorageAnalyzer: reports exact byte breakdown by data type & compacts 
           depletions: [],
           harvestedTrees: [],
         },
-        vulcanus: {
-          surfaceId: 'vulcanus',
+        lava_world: {
+          surfaceId: 'lava_world',
           mapGen: { seed: 12345 },
           machines: [
             { id: 1, type: 'belt', gx: 1, gz: 1, dir: 1, inputBuffer: {}, outputBuffer: {}, beltItems: [] },
@@ -1281,8 +1281,8 @@ test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B),
     const inlineFactory = {
       format: 'capytorio-save-envelope',
       schemaVersion: 1,
-      meta: { savedAtMs: 1000, totalMachineCount: 3, surfaceIds: ['nauvis'], requiredTiers: { rails: false, space: false, planets: [] } },
-      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+      meta: { savedAtMs: 1000, totalMachineCount: 3, surfaceIds: ['capys_world'], requiredTiers: { rails: false, space: false, planets: [] } },
+      universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
       player: {
         pocketItems: {},
         unlockedTechs: [],
@@ -1294,8 +1294,8 @@ test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B),
         score: 0,
       },
       surfaces: {
-        nauvis: {
-          surfaceId: 'nauvis',
+        capys_world: {
+          surfaceId: 'capys_world',
           mapGen: { seed: 42 },
           machines: [
             { id: 101, type: 'chest', gx: 0, gz: 0, dir: 0, inputBuffer: {}, outputBuffer: {}, beltItems: [] },
@@ -1319,7 +1319,7 @@ test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B),
     const inlineCompact = await compactBrowserSaveStorageAsync();
     assert.ok(inlineCompact.bytesReclaimed > 0);
     const savedInlineAfter = JSON.parse(env.store.get('capy_game_save_v3')!);
-    const machinesAfter = savedInlineAfter.capytorioFactory.surfaces.nauvis.machines as Array<Record<string, unknown>>;
+    const machinesAfter = savedInlineAfter.capytorioFactory.surfaces.capys_world.machines as Array<Record<string, unknown>>;
     assert.equal(machinesAfter[0].id, 101, 'Circuit-wired machineIdA must keep its numeric id');
     assert.equal(machinesAfter[1].id, 202, 'Circuit-wired machineIdB must keep its numeric id');
     assert.equal(machinesAfter[2].id, undefined, 'Unwired machine id should be stripped');
@@ -1336,8 +1336,8 @@ test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B),
     const verboseIdbFactory = {
       format: 'capytorio-save-envelope',
       schemaVersion: 1,
-      meta: { savedAtMs: 5000, totalMachineCount: 22, surfaceIds: ['nauvis', 'vulcanus'], requiredTiers: { rails: false, space: false, planets: ['vulcanus'] } },
-      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+      meta: { savedAtMs: 5000, totalMachineCount: 22, surfaceIds: ['capys_world', 'lava_world'], requiredTiers: { rails: false, space: false, planets: ['lava_world'] } },
+      universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
       player: {
         pocketItems: {},
         unlockedTechs: [],
@@ -1352,8 +1352,8 @@ test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B),
         score: 0,
       },
       surfaces: {
-        nauvis: {
-          surfaceId: 'nauvis',
+        capys_world: {
+          surfaceId: 'capys_world',
           mapGen: { seed: 42 },
           machines: Array.from({ length: 20 }, (_, i) => ({
             id: i + 1,
@@ -1369,8 +1369,8 @@ test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B),
           depletions: [],
           harvestedTrees: [],
         },
-        vulcanus: {
-          surfaceId: 'vulcanus',
+        lava_world: {
+          surfaceId: 'lava_world',
           mapGen: { seed: 42 },
           machines: [
             { id: 1, type: 'belt', gx: 0, gz: 0, dir: 1, inputBuffer: {}, outputBuffer: {}, beltItems: [] },
@@ -1425,9 +1425,9 @@ test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B),
     );
     const compactedIdbObj = JSON.parse(compactedIdbRec.factoryJson);
     assert.equal(compactedIdbObj.player.altModeEnabled, undefined, 'Default altModeEnabled=true should be omitted');
-    assert.equal(compactedIdbObj.surfaces.nauvis.machines[2].id, 3, 'IDB compaction preserves machineIdA');
-    assert.equal(compactedIdbObj.surfaces.nauvis.machines[3].id, 4, 'IDB compaction preserves machineIdB');
-    assert.equal(compactedIdbObj.surfaces.nauvis.machines[0].id, undefined, 'IDB compaction strips unwired machine id');
+    assert.equal(compactedIdbObj.surfaces.capys_world.machines[2].id, 3, 'IDB compaction preserves machineIdA');
+    assert.equal(compactedIdbObj.surfaces.capys_world.machines[3].id, 4, 'IDB compaction preserves machineIdB');
+    assert.equal(compactedIdbObj.surfaces.capys_world.machines[0].id, undefined, 'IDB compaction strips unwired machine id');
   } finally {
     setFactoryIdbAdapterForTest(null);
     ProgressionService.resetMultiTabSyncStateForTest();
@@ -1467,8 +1467,8 @@ test('Regression: same-tab resetStats invalidates in-flight async IDB save so de
     const hugeFactory = {
       format: 'capytorio-save-envelope' as const,
       schemaVersion: 1 as const,
-      meta: { savedAtMs: 1000, totalMachineCount: 15, surfaceIds: ['nauvis'], requiredTiers: { rails: false, space: false, planets: [] } },
-      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' as const },
+      meta: { savedAtMs: 1000, totalMachineCount: 15, surfaceIds: ['capys_world'], requiredTiers: { rails: false, space: false, planets: [] } },
+      universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' as const },
       player: {
         pocketItems: { iron_plate: 999 },
         unlockedTechs: [],
@@ -1479,8 +1479,8 @@ test('Regression: same-tab resetStats invalidates in-flight async IDB save so de
         score: 0,
       },
       surfaces: {
-        nauvis: {
-          surfaceId: 'nauvis',
+        capys_world: {
+          surfaceId: 'capys_world',
           mapGen: { seed: 99 },
           machines: Array.from({ length: 15 }, (_, i) => ({
             id: i + 1,
@@ -1535,9 +1535,9 @@ test('Regression: concurrent other-tab IDB save during compaction is never overw
         const tabBJson = JSON.stringify({
           format: 'capytorio-save-envelope',
           schemaVersion: 1,
-          universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+          universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
           player: { pocketItems: {}, unlockedTechs: [], activeTechId: null, techDelivered: {}, rocketLaunches: 0, totalProduced: 0, score: 0 },
-          surfaces: { nauvis: { surfaceId: 'nauvis', mapGen: { seed: 7 }, machines: [{ type: 'chest', gx: 9, gz: 9, dir: 0 }] } },
+          surfaces: { capys_world: { surfaceId: 'capys_world', mapGen: { seed: 7 }, machines: [{ type: 'chest', gx: 9, gz: 9, dir: 0 }] } },
         });
         idbRecords.set(7, {
           rev: 7,
@@ -1573,8 +1573,8 @@ test('Regression: concurrent other-tab IDB save during compaction is never overw
     const verboseFactory = {
       format: 'capytorio-save-envelope',
       schemaVersion: 1,
-      meta: { savedAtMs: 5000, totalMachineCount: 15, surfaceIds: ['nauvis'], requiredTiers: { rails: false, space: false, planets: [] } },
-      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' },
+      meta: { savedAtMs: 5000, totalMachineCount: 15, surfaceIds: ['capys_world'], requiredTiers: { rails: false, space: false, planets: [] } },
+      universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
       player: {
         pocketItems: {},
         unlockedTechs: [],
@@ -1585,8 +1585,8 @@ test('Regression: concurrent other-tab IDB save during compaction is never overw
         score: 0,
       },
       surfaces: {
-        nauvis: {
-          surfaceId: 'nauvis',
+        capys_world: {
+          surfaceId: 'capys_world',
           mapGen: { seed: 7 },
           machines: Array.from({ length: 15 }, (_, i) => ({
             id: i + 1,
@@ -1842,10 +1842,10 @@ test('Phase 2: Non-worker IDB overflow advances SAVE_META_KEY once matching poin
       meta: {
         savedAtMs: 5000,
         totalMachineCount: 15,
-        surfaceIds: ['nauvis', 'vulcanus'],
-        requiredTiers: { rails: false, space: false, planets: ['vulcanus' as const] },
+        surfaceIds: ['capys_world', 'lava_world'],
+        requiredTiers: { rails: false, space: false, planets: ['lava_world' as const] },
       },
-      universe: { activeSurfaceId: 'nauvis', physicalSurfaceId: 'nauvis' as const },
+      universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' as const },
       player: {
         pocketItems: { iron_plate: 50 },
         unlockedTechs: ['automation'],
@@ -1856,8 +1856,8 @@ test('Phase 2: Non-worker IDB overflow advances SAVE_META_KEY once matching poin
         score: 0,
       },
       surfaces: {
-        nauvis: {
-          surfaceId: 'nauvis',
+        capys_world: {
+          surfaceId: 'capys_world',
           mapGen: { seed: 11 },
           machines: Array.from({ length: 10 }, (_, i) => ({
             type: 'belt' as const,
@@ -1866,8 +1866,8 @@ test('Phase 2: Non-worker IDB overflow advances SAVE_META_KEY once matching poin
             dir: 1 as const,
           })),
         },
-        vulcanus: {
-          surfaceId: 'vulcanus',
+        lava_world: {
+          surfaceId: 'lava_world',
           mapGen: { seed: 11 },
           machines: Array.from({ length: 5 }, (_, i) => ({
             type: 'belt' as const,

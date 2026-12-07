@@ -6,13 +6,13 @@
  */
 
 /**
- * Exact physical radius (meters) of the Capy-Earth / Nauvis planet sphere in world coordinates:
+ * Exact physical radius (meters) of the Capy-Earth / Capys World planet sphere in world coordinates:
  * `PLANET_BASE_RADIUS (9.0) * 10^(PLANET_CANON_LOG (7.10) - logScale) * (10^logScale / 38.0)`.
  */
 export const CAPYTORIO_PLANET_PHYSICAL_RADIUS_M = (9.0 * Math.pow(10, 7.1)) / 38.0; // ~2,981,658.2 m
 
 /**
- * Exact Factorio Nauvis tile count per radian on the curved planet sphere (`1 tile = 2.5 m`).
+ * Exact Capys World tile count per radian on the curved planet sphere (`1 tile = 2.5 m`).
  * Aligning the orbital shader pyramid to this exact constant guarantees 1:1 scale continuity
  * between Clipmap Ring 5 (327.68 km) and the curved planetary globe from 40 km to deep space.
  */
@@ -62,25 +62,30 @@ export interface OrbitalNavigationState {
   phase: OrbitalFlightPhaseLabel;
 }
 
-export type CapytorioPlanetId = 'nauvis' | 'vulcanus' | 'gleba' | 'fulgora' | 'aquilo';
+export type CapytorioPlanetId =
+  | 'capys_world'
+  | 'lava_world'
+  | 'swamp_world'
+  | 'zappy_world'
+  | 'penguin_world';
 
 export type OrbitalPlanetId = CapytorioPlanetId | 'earth';
 
 export const CAPYTORIO_PLANET_IDS: readonly CapytorioPlanetId[] = Object.freeze([
-  'vulcanus',
-  'nauvis',
-  'gleba',
-  'fulgora',
-  'aquilo',
+  'lava_world',
+  'capys_world',
+  'swamp_world',
+  'zappy_world',
+  'penguin_world',
 ]);
 
 export const ORBITAL_PLANET_IDS: readonly OrbitalPlanetId[] = Object.freeze([
-  'vulcanus',
+  'lava_world',
   'earth',
-  'nauvis',
-  'gleba',
-  'fulgora',
-  'aquilo',
+  'capys_world',
+  'swamp_world',
+  'zappy_world',
+  'penguin_world',
 ]);
 
 export type CapytorioLiquidKind = 'water' | 'lava' | 'marsh' | 'heavy_oil' | 'ammonia';
@@ -160,13 +165,13 @@ export const EARTH_ORBIT_SPEC: OrbitalPlanetOrbitSpec<'earth'> = Object.freeze({
 export const CAPYTORIO_SPACE_PLANET_SPECS: Readonly<
   Record<CapytorioPlanetId, CapytorioPlanetOrbitSpec>
 > = Object.freeze({
-  vulcanus: Object.freeze({
-    id: 'vulcanus',
-    name: 'Vulcanus',
-    shortLabel: 'Vulcanus',
+  lava_world: Object.freeze({
+    id: 'lava_world',
+    name: 'Lava World',
+    shortLabel: 'Lava',
     subtitle: '0.56 AU · Volcanic Forge · 400% Solar · Lava Oceans',
-    solarPlanetId: 'vulcanus',
-    solarMarkerId: 'marker_planet_vulcanus',
+    solarPlanetId: 'lava_world',
+    solarMarkerId: 'marker_planet_lava_world',
     semiMajorAu: 0.56,
     radiusKm: 6120,
     eccentricity: 0.042,
@@ -194,13 +199,13 @@ export const CAPYTORIO_SPACE_PLANET_SPECS: Readonly<
     isCapytorioWorld: true,
     liquidKind: 'lava',
   }),
-  nauvis: Object.freeze({
-    id: 'nauvis',
-    name: 'Nauvis',
-    shortLabel: 'Nauvis',
+  capys_world: Object.freeze({
+    id: 'capys_world',
+    name: 'Capys World',
+    shortLabel: 'Capys',
     subtitle: '1.24 AU · Temperate Frontier · Capytorio Starting World',
-    solarPlanetId: 'nauvis',
-    solarMarkerId: 'marker_planet_nauvis',
+    solarPlanetId: 'capys_world',
+    solarMarkerId: 'marker_planet_capys_world',
     semiMajorAu: 1.24,
     radiusKm: 6371,
     eccentricity: 0.022,
@@ -228,13 +233,13 @@ export const CAPYTORIO_SPACE_PLANET_SPECS: Readonly<
     isCapytorioWorld: true,
     liquidKind: 'water',
   }),
-  gleba: Object.freeze({
-    id: 'gleba',
-    name: 'Gleba',
-    shortLabel: 'Gleba',
+  swamp_world: Object.freeze({
+    id: 'swamp_world',
+    name: 'Swamp World',
+    shortLabel: 'Swamp',
     subtitle: '1.88 AU · Bioluminescent Marsh · Living Wetlands',
-    solarPlanetId: 'gleba',
-    solarMarkerId: 'marker_planet_gleba',
+    solarPlanetId: 'swamp_world',
+    solarMarkerId: 'marker_planet_swamp_world',
     semiMajorAu: 1.88,
     radiusKm: 6980,
     eccentricity: 0.031,
@@ -262,13 +267,13 @@ export const CAPYTORIO_SPACE_PLANET_SPECS: Readonly<
     isCapytorioWorld: true,
     liquidKind: 'marsh',
   }),
-  fulgora: Object.freeze({
-    id: 'fulgora',
-    name: 'Fulgora',
-    shortLabel: 'Fulgora',
+  zappy_world: Object.freeze({
+    id: 'zappy_world',
+    name: 'Zappy World',
+    shortLabel: 'Zappy',
     subtitle: '3.15 AU · Neon Lightning Ruins · Heavy Oil Seas',
-    solarPlanetId: 'fulgora',
-    solarMarkerId: 'marker_planet_fulgora',
+    solarPlanetId: 'zappy_world',
+    solarMarkerId: 'marker_planet_zappy_world',
     semiMajorAu: 3.15,
     radiusKm: 5480,
     eccentricity: 0.064,
@@ -296,13 +301,13 @@ export const CAPYTORIO_SPACE_PLANET_SPECS: Readonly<
     isCapytorioWorld: true,
     liquidKind: 'heavy_oil',
   }),
-  aquilo: Object.freeze({
-    id: 'aquilo',
-    name: 'Aquilo',
-    shortLabel: 'Aquilo',
-    subtitle: '7.40 AU · Frozen Ammonia Ocean · -50 C Cryosphere',
-    solarPlanetId: 'aquilo',
-    solarMarkerId: 'marker_planet_aquilo',
+  penguin_world: Object.freeze({
+    id: 'penguin_world',
+    name: 'Penguin World',
+    shortLabel: 'Penguin',
+    subtitle: '7.40 AU · Frozen Ammonia Ocean · Waddling Penguin Colonies',
+    solarPlanetId: 'penguin_world',
+    solarMarkerId: 'marker_planet_penguin_world',
     semiMajorAu: 7.4,
     radiusKm: 6620,
     eccentricity: 0.048,
@@ -341,11 +346,11 @@ export const ORBITAL_PLANET_SPECS: Readonly<
 
 export function isCapytorioPlanetId(value: unknown): value is CapytorioPlanetId {
   return (
-    value === 'nauvis' ||
-    value === 'vulcanus' ||
-    value === 'gleba' ||
-    value === 'fulgora' ||
-    value === 'aquilo'
+    value === 'capys_world' ||
+    value === 'lava_world' ||
+    value === 'swamp_world' ||
+    value === 'zappy_world' ||
+    value === 'penguin_world'
   );
 }
 
@@ -357,7 +362,21 @@ export function getCapytorioPlanetOrbitSpec(planetId: string | null | undefined)
   if (isCapytorioPlanetId(planetId)) {
     return CAPYTORIO_SPACE_PLANET_SPECS[planetId];
   }
-  return CAPYTORIO_SPACE_PLANET_SPECS.nauvis;
+  return CAPYTORIO_SPACE_PLANET_SPECS.capys_world;
+}
+
+export function getCapytorioPlanetDisplayName(
+  id: CapytorioPlanetId | 'booped_planet' | 'solar_system_edge' | 'earth' | string,
+  compact = false
+): string {
+  if (id === 'booped_planet') return compact ? 'Booped' : 'Booped Planet';
+  if (id === 'solar_system_edge') return compact ? 'Edge' : 'Solar system edge';
+  if (id === 'earth') return 'Earth';
+  if (isCapytorioPlanetId(id)) {
+    const spec = CAPYTORIO_SPACE_PLANET_SPECS[id];
+    return compact ? spec.shortLabel : spec.name;
+  }
+  return compact ? 'Capys' : 'Capys World';
 }
 
 export function getOrbitalPlanetOrbitSpec(planetId: string | null | undefined): OrbitalPlanetOrbitSpec {
@@ -426,8 +445,8 @@ export function createInterplanetaryFlightState(): InterplanetaryFlightState {
   return {
     active: false,
     phase: 'idle',
-    fromPlanet: 'nauvis',
-    toPlanet: 'nauvis',
+    fromPlanet: 'capys_world',
+    toPlanet: 'capys_world',
     elapsedSec: 0,
     durationSec: 4.2,
     startLogScale: INTERPLANETARY_ARRIVAL_ORBIT_LOG,
@@ -457,7 +476,7 @@ export function startInterplanetaryTransfer(
   const safeStartLog = Number.isFinite(startLogScale)
     ? clamp(startLogScale, 4.5, 14.0)
     : INTERPLANETARY_ARRIVAL_ORBIT_LOG;
-  // Peak cruise log scale scales slightly higher for outer-system transfers (Fulgora / Aquilo)
+  // Peak cruise log scale scales slightly higher for outer-system transfers (Zappy World / Penguin World)
   const cruiseLog = clamp(
     Math.max(safeStartLog, INTERPLANETARY_CRUISE_LOG_SCALE + Math.log10(Math.max(1, Math.max(fromAu, toAu))) * 0.55),
     11.35,
@@ -564,7 +583,7 @@ export interface OrbitalPhysicsStepInput {
   isHemisphereSlewing: boolean;
   /** Elapsed time since last manual pointer/mouselook drag (ms) */
   idleLookMs: number;
-  /** Optional planet atmospheric surface pressure in hPa (default 1000 hPa Nauvis) */
+  /** Optional planet atmospheric surface pressure in hPa (default 1000 hPa Capys World) */
   atmospherePressureHpa?: number;
 }
 

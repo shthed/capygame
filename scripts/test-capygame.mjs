@@ -1888,7 +1888,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     const walkBackFromSpore = walkOverlandToward(-24.0, -24.0, 320);
     const modeBackInSanctuary = mgr.currentMode;
 
-    // 2. Swim East past wx >= 500 on Earth and verify Earth stays open ocean (orbit-only transit to Nauvis), then enter Nauvis cleanly!
+    // 2. Swim East past wx >= 500 on Earth and verify Earth stays open ocean (orbit-only transit to Capys World), then enter Capys World cleanly!
     mgr.heroLocalPos.set(484.0, 0, 0.0);
     mgr.resetDachshundTrail();
     mgr.tick(0.03);
@@ -1896,7 +1896,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     const modeOnFarHemisphere = mgr.currentMode;
     const farEastOceanSwimming = mgr.isSwimmingInPool;
 
-    // Verify blank ore field, starter kit, unbounded Nauvis coordinates, and factory automation + belt gliding!
+    // Verify blank ore field, starter kit, unbounded Capys World coordinates, and factory automation + belt gliding!
     await mgr.ensureCapytorioLoaded();
     mgr.switchMode('capytorio', true);
     mgr.tick(0.03);
@@ -2779,12 +2779,12 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
       { id: 'fluid_wagon', title: 'Fluid wagon', expectedStatus: 'live' },
       { id: 'car', title: 'Car', expectedStatus: 'live' },
       { id: 'tank', title: 'Tank', expectedStatus: 'live' },
-      { id: 'spidertron', title: 'Spidertron', expectedStatus: 'live' },
+      { id: 'capytron', title: 'Capytron', expectedStatus: 'live' },
       { id: 'flamethrower_turret', title: 'Flamethrower turret', expectedStatus: 'live' },
-      { id: 'faction:nauvis_meadow_sausage_dog', title: 'Meadow Sausage Dog', expectedStatus: 'live' },
+      { id: 'faction:capys_meadow_sausage_dog', title: 'Meadow Sausage Dog', expectedStatus: 'live' },
       { id: 'faction:sausage_dog_kennel', title: 'Sausage Dog Kennel', expectedStatus: 'live' },
       { id: 'artillery_turret', title: 'Artillery turret', expectedStatus: 'upcoming' },
-      { id: 'faction:vulcanus_lava_sausage_dog', title: 'Lava Mega-Sausage-Dog', expectedStatus: 'upcoming' },
+      { id: 'faction:lava_world_sausage_dog', title: 'Lava Mega-Sausage-Dog', expectedStatus: 'upcoming' },
     ];
 
     for (const entry of pediaEntries) {
@@ -3096,7 +3096,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     await stepCapytorioTicks(2, 0.05);
     await assertNoMobileOverflow('14H-train-inspector-closed');
 
-    // 14H.7 Drivable Vehicles (Car, Tank, Spidertron): Tap Inspects Only + Explicit Drive + [Enter] Disembark
+    // 14H.7 Drivable Vehicles (Car, Tank, Capytron): Tap Inspects Only + Explicit Drive + [Enter] Disembark
     const vehicleSetup = await page.evaluate(() => {
       const mgr = window.__capyManager;
       const engine = mgr?.capytorioEngine;
@@ -3153,7 +3153,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
 
       const car = vs.placeVehicle('car', carTile.gx * 2.5, carTile.gz * 2.5, 0);
       const tank = vs.placeVehicle('tank', tankTile.gx * 2.5, tankTile.gz * 2.5, 0);
-      const spider = vs.placeVehicle('spidertron', spiderTile.gx * 2.5, spiderTile.gz * 2.5, 0);
+      const spider = vs.placeVehicle('capytron', spiderTile.gx * 2.5, spiderTile.gz * 2.5, 0);
 
       for (let i = 0; i < 3; i++) mgr.tick(0.05);
       return {
@@ -3273,10 +3273,10 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
       );
     }
 
-    // Inspect Tank and Spidertron -> confirm explicit Drive button and NO auto-board for both
+    // Inspect Tank and Capytron -> confirm explicit Drive button and NO auto-board for both
     for (const [vehName, vehInfo] of [
       ['tank', vehicleSetup.tank],
-      ['spidertron', vehicleSetup.spider],
+      ['capytron', vehicleSetup.spider],
     ]) {
       await page.evaluate(
         ({ gx, gz }) => {

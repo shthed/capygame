@@ -25,29 +25,29 @@ import { CapytorioTriggerTechs } from '../core/CapytorioTriggerTechs';
 import { setActiveCapytorioPlanet } from '../mapgen/CapytorioTerrainGen';
 import {
   ARTILLERY_RANGE_TILES,
-  CapytorioVulcanusKernel,
-  VULCANUS_LAVA_DOG_MAX_SEGMENTS,
-  VULCANUS_LAVA_DOG_NATURAL_SEGMENTS,
-  VULCANUS_LAVA_DOG_PROTOTYPE_ID,
-  VULCANUS_SAFE_LANDING_RADIUS_TILES,
-} from './vulcanus/CapytorioVulcanusKernel';
+  CapytorioLavaWorldKernel,
+  LAVA_WORLD_LAVA_DOG_MAX_SEGMENTS,
+  LAVA_WORLD_LAVA_DOG_NATURAL_SEGMENTS,
+  LAVA_WORLD_LAVA_DOG_PROTOTYPE_ID,
+  LAVA_WORLD_SAFE_LANDING_RADIUS_TILES,
+} from './lava/CapytorioLavaWorldKernel';
 import {
-  VULCANUS_DEDICATED_MODEL_IDS,
+  LAVA_WORLD_DEDICATED_MODEL_IDS,
   buildVulcanusVariantModel,
-  createVulcanusModelRegistry,
-} from './vulcanus/CapytorioVulcanusModels';
+  createLavaWorldModelRegistry,
+} from './lava/CapytorioLavaWorldModels';
 import {
-  CapytorioFulgoraKernel,
-  FULGORA_STORM_CYCLE_SEC,
-  FULGORA_STORM_START_SEC,
+  CapytorioZappyWorldKernel,
+  ZAPPY_WORLD_STORM_CYCLE_SEC,
+  ZAPPY_WORLD_STORM_START_SEC,
   LIGHTNING_COLLECTOR_RADIUS_TILES,
   LIGHTNING_ROD_RADIUS_TILES,
-} from './fulgora/CapytorioFulgoraKernel';
+} from './zappy/CapytorioZappyWorldKernel';
 import {
-  FULGORA_DEDICATED_MODEL_IDS,
+  ZAPPY_WORLD_DEDICATED_MODEL_IDS,
   buildFulgoraVariantModel,
-  createFulgoraModelRegistry,
-} from './fulgora/CapytorioFulgoraModels';
+  createZappyWorldModelRegistry,
+} from './zappy/CapytorioZappyWorldModels';
 import { computeRecyclerSalvageOutputs } from '../networks/CapytorioQualitySystem';
 import { CapytorioSausageDogSystem } from '../dogs/CapytorioSausageDogSystem';
 import type { CapytorioVariantMaterials } from '../render/CapytorioVariantModels';
@@ -56,23 +56,23 @@ await ensureCapytorioCatalogLoaded();
 
 function createVulcanusEngine(): {
   engine: CapytorioFactoryEngine;
-  vulcanus: CapytorioVulcanusKernel;
+  lava_world: CapytorioLavaWorldKernel;
   railNetwork: CapytorioRailNetwork;
   triggerTechs: CapytorioTriggerTechs;
 } {
-  setActiveCapytorioPlanet('vulcanus');
-  const vulcanus = new CapytorioVulcanusKernel();
+  setActiveCapytorioPlanet('lava_world');
+  const lava_world = new CapytorioLavaWorldKernel();
   const railNetwork = new CapytorioRailNetwork();
   const triggerTechs = new CapytorioTriggerTechs();
   const engine = new CapytorioFactoryEngine(null, {
-    vulcanusKernel: vulcanus,
+    lavaWorldKernel: lava_world,
     railNetwork,
     triggerTechs,
   });
-  engine.surfaceId = 'vulcanus';
-  engine.surfaceProperties = DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.vulcanus;
+  engine.surfaceId = 'lava_world';
+  engine.surfaceProperties = DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.lava_world;
   engine.freeBuildMode = true;
-  return { engine, vulcanus, railNetwork, triggerTechs };
+  return { engine, lava_world, railNetwork, triggerTechs };
 }
 
 function makeDummyVariantMaterials(): CapytorioVariantMaterials {
@@ -99,9 +99,9 @@ function makeDummyVariantMaterials(): CapytorioVariantMaterials {
   };
 }
 
-test('Vulcanus catalog prototypes, authentic Metallurgic science surface conditions & tech triggers', () => {
-  const vulcanusPlanet = CAPYTORIO_PLANET_CATALOG.find((p) => p.id === 'vulcanus');
-  assert.ok(vulcanusPlanet, 'vulcanus planet prototype must exist');
+test('Lava World catalog prototypes, authentic Metallurgic science surface conditions & tech triggers', () => {
+  const vulcanusPlanet = CAPYTORIO_PLANET_CATALOG.find((p) => p.id === 'lava_world');
+  assert.ok(vulcanusPlanet, 'lava_world planet prototype must exist');
   assert.equal(vulcanusPlanet.status, 'live');
   assert.equal(vulcanusPlanet.pressure, 4000);
 
@@ -126,22 +126,22 @@ test('Vulcanus catalog prototypes, authentic Metallurgic science surface conditi
     0.3
   );
 
-  // Authentic Factorio 2.1.26 Metallurgic science pack requires Vulcanus pressure (4000 hPa) & Foundry
+  // Authentic Factorio 2.1.26 Metallurgic science pack requires Lava World pressure (4000 hPa) & Foundry
   const metSci = RECIPE_BY_ID.get('metallurgic_science_pack');
   assert.ok(metSci, 'metallurgic_science_pack recipe must exist');
   assert.equal(canMachineCraftRecipe('foundry', metSci), true);
   assert.equal(canMachineCraftRecipe('assembling_machine_3', metSci), false);
   assert.equal(
-    doesRecipeMeetSurfaceConditions(metSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.nauvis),
+    doesRecipeMeetSurfaceConditions(metSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.capys_world),
     false
   );
   assert.equal(
-    doesRecipeMeetSurfaceConditions(metSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.vulcanus),
+    doesRecipeMeetSurfaceConditions(metSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.lava_world),
     true
   );
   assert.ok(metSci.fluidIngredients?.some((f) => f.fluid === 'molten_copper' && f.amount === 200));
 
-  // Foundry can be crafted in Assembling machine 2/3 on Vulcanus to bootstrap
+  // Foundry can be crafted in Assembling machine 2/3 on Lava World to bootstrap
   const foundryRec = RECIPE_BY_ID.get('foundry');
   assert.ok(foundryRec);
   assert.equal(canMachineCraftRecipe('assembling_machine_2', foundryRec), true);
@@ -154,10 +154,10 @@ test('Vulcanus catalog prototypes, authentic Metallurgic science surface conditi
   assert.equal(TECH_BY_ID.get('artillery')?.status, 'live');
 });
 
-test('Vulcanus Foundry +50% built-in productivity casts molten iron into bonus plates', () => {
+test('Lava World Foundry +50% built-in productivity casts molten iron into bonus plates', () => {
   const { engine } = createVulcanusEngine();
   try {
-    // Place Substation + Solar panels near landing pad for ample Vulcanus 400% solar power
+    // Place Substation + Solar panels near landing pad for ample Lava World 400% solar power
     const sub = engine.placeMachine('substation', 4, 0, 0);
     assert.equal(sub.ok, true);
     for (let i = 0; i < 6; i++) {
@@ -198,25 +198,25 @@ test('Vulcanus Foundry +50% built-in productivity casts molten iron into bonus p
     // Verify molten iron was actually consumed from segment
     assert.ok(seg.amount < 2000, 'Expected Foundry to draw molten_iron from connected fluid segment');
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
-test('Vulcanus Big Mining Drill enforces Tungsten hardness and 50% resource depletion drain', () => {
-  const { vulcanus } = createVulcanusEngine();
+test('Lava World Big Mining Drill enforces Tungsten hardness and 50% resource depletion drain', () => {
+  const { lava_world } = createVulcanusEngine();
   try {
-    assert.equal(vulcanus.canDrillMineResource('burner_mining_drill', 'tungsten_ore'), false);
-    assert.equal(vulcanus.canDrillMineResource('electric_mining_drill', 'tungsten_ore'), false);
-    assert.equal(vulcanus.canDrillMineResource('big_mining_drill', 'tungsten_ore'), true);
-    assert.equal(vulcanus.canDrillMineResource('electric_mining_drill', 'calcite'), true);
-    assert.equal(vulcanus.getDrillResourceDrainMultiplier('big_mining_drill'), 0.5);
-    assert.equal(vulcanus.getDrillResourceDrainMultiplier('electric_mining_drill'), 1.0);
+    assert.equal(lava_world.canDrillMineResource('burner_mining_drill', 'tungsten_ore'), false);
+    assert.equal(lava_world.canDrillMineResource('electric_mining_drill', 'tungsten_ore'), false);
+    assert.equal(lava_world.canDrillMineResource('big_mining_drill', 'tungsten_ore'), true);
+    assert.equal(lava_world.canDrillMineResource('electric_mining_drill', 'calcite'), true);
+    assert.equal(lava_world.getDrillResourceDrainMultiplier('big_mining_drill'), 0.5);
+    assert.equal(lava_world.getDrillResourceDrainMultiplier('electric_mining_drill'), 1.0);
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
-test('Vulcanus Turbo belts, 11-tile underground span & smart drag spec', () => {
+test('Lava World Turbo belts, 11-tile underground span & smart drag spec', () => {
   assert.equal(isCapytorioBeltToolId('turbo_transport_belt'), true);
   assert.equal(CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN.turbo_underground_belt, 11);
   const spec = resolveSmartDragUndergroundMapping('turbo_transport_belt');
@@ -233,33 +233,33 @@ test('Vulcanus Turbo belts, 11-tile underground span & smart drag spec', () => {
     assert.ok(belt);
     assert.equal(belt.tierMult, 4.0);
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
-test('Vulcanus 64-segment Lava Mega-Sausage-Dogs, Demolisher territories & Artillery turret/wagon counterplay', () => {
-  const { engine, vulcanus, railNetwork } = createVulcanusEngine();
+test('Lava World 64-segment Lava Mega-Sausage-Dogs, Lava Mega-Sausage-Dog territories & Artillery turret/wagon counterplay', () => {
+  const { engine, lava_world, railNetwork } = createVulcanusEngine();
   try {
     // 1. Safe landing zone (< 95 tiles) has no territory
-    assert.equal(vulcanus.getTerritoryAt(0, 0), null);
-    assert.equal(vulcanus.getTerritoryAt(50, 50), null);
-    assert.ok(VULCANUS_SAFE_LANDING_RADIUS_TILES >= 95);
+    assert.equal(lava_world.getTerritoryAt(0, 0), null);
+    assert.equal(lava_world.getTerritoryAt(50, 50), null);
+    assert.ok(LAVA_WORLD_SAFE_LANDING_RADIUS_TILES >= 95);
 
     // 2. Outer territory spawns a 64-segment-capable Lava Mega-Sausage-Dog
-    const terr = vulcanus.getTerritoryAt(130, 40);
-    assert.ok(terr, 'Expected outer Vulcanus territory beyond safe landing radius');
+    const terr = lava_world.getTerritoryAt(130, 40);
+    assert.ok(terr, 'Expected outer Lava World territory beyond safe landing radius');
     assert.equal(terr.claimed, false);
     assert.ok(terr.activeDogId !== null);
 
-    const dogsBefore = vulcanus.listActiveLavaDogs();
+    const dogsBefore = lava_world.listActiveLavaDogs();
     assert.equal(dogsBefore.length, 1);
     const lavaDog = dogsBefore[0];
-    assert.equal(lavaDog.prototypeId, VULCANUS_LAVA_DOG_PROTOTYPE_ID);
-    assert.equal(lavaDog.maxSegments, VULCANUS_LAVA_DOG_MAX_SEGMENTS);
-    assert.equal(lavaDog.naturalSegments, VULCANUS_LAVA_DOG_NATURAL_SEGMENTS);
+    assert.equal(lavaDog.prototypeId, LAVA_WORLD_LAVA_DOG_PROTOTYPE_ID);
+    assert.equal(lavaDog.maxSegments, LAVA_WORLD_LAVA_DOG_MAX_SEGMENTS);
+    assert.equal(lavaDog.naturalSegments, LAVA_WORLD_LAVA_DOG_NATURAL_SEGMENTS);
 
     // Fire resistance (95%) barely scratches Lava Mega-Dog compared to Physical/Explosion Artillery
-    const fireHit = vulcanus.damageLavaDog(engine, lavaDog.id, 100, 'fire');
+    const fireHit = lava_world.damageLavaDog(engine, lavaDog.id, 100, 'fire');
     assert.equal(fireHit.poppedCount, 0);
     assert.equal(fireHit.retiredAndClaimed, false);
 
@@ -280,7 +280,7 @@ test('Vulcanus 64-segment Lava Mega-Sausage-Dogs, Demolisher territories & Artil
     let totalShellsUsed = 0;
     for (let shot = 0; shot < 8 && !retired; shot++) {
       for (let s = 0; s < 40; s++) engine.step(0.1);
-      const currentDog = vulcanus.listActiveLavaDogs().find((d) => d.id === lavaDog.id);
+      const currentDog = lava_world.listActiveLavaDogs().find((d) => d.id === lavaDog.id);
       if (!currentDog) {
         retired = true;
         break;
@@ -295,8 +295,8 @@ test('Vulcanus 64-segment Lava Mega-Sausage-Dogs, Demolisher territories & Artil
       }
     }
 
-    assert.equal(vulcanus.isTerritoryClaimed(terr.id), true, 'Territory must be permanently claimed after retiring Lava Mega-Dog');
-    assert.equal(vulcanus.listActiveLavaDogs().length, 0);
+    assert.equal(lava_world.isTerritoryClaimed(terr.id), true, 'Territory must be permanently claimed after retiring Lava Mega-Dog');
+    assert.equal(lava_world.listActiveLavaDogs().length, 0);
     // Verify popped tungsten/calcite stash landed safely with isProtectedRecovery = true
     assert.ok(
       engine.spilledItems.some(
@@ -313,8 +313,8 @@ test('Vulcanus 64-segment Lava Mega-Sausage-Dogs, Demolisher territories & Artil
     assert.ok(wagonPlaced, 'Artillery wagon must place onto rail segment');
     wagonPlaced.cars[0].cargoInventory = { artillery_shell: 3 };
 
-    const testDog = vulcanus.spawnTestLavaMegaDog(engine, 25, 25);
-    assert.equal(testDog.prototypeId, VULCANUS_LAVA_DOG_PROTOTYPE_ID);
+    const testDog = lava_world.spawnTestLavaMegaDog(engine, 25, 25);
+    assert.equal(testDog.prototypeId, LAVA_WORLD_LAVA_DOG_PROTOTYPE_ID);
     // Clear turret cooldown or fire directly with artillery_wagon
     artyMachine.inputBuffer.artillery_shell = 0;
     const wagonShot = engine.fireArtilleryAtTile(
@@ -331,12 +331,12 @@ test('Vulcanus 64-segment Lava Mega-Sausage-Dogs, Demolisher territories & Artil
     assert.equal(saved.format, 'capytorio-save-envelope');
     assert.equal(saved.schemaVersion, 1);
     const savedSurface = saved.surfaces[saved.universe.activeSurfaceId];
-    assert.ok(savedSurface?.planetExtensions?.vulcanus?.claimedTerritoryIds.includes(terr.id));
+    assert.ok(savedSurface?.planetExtensions?.lavaWorld?.claimedTerritoryIds.includes(terr.id));
 
-    const vulcanus2 = new CapytorioVulcanusKernel();
+    const vulcanus2 = new CapytorioLavaWorldKernel();
     const rail2 = new CapytorioRailNetwork();
     const engine2 = new CapytorioFactoryEngine(saved, {
-      vulcanusKernel: vulcanus2,
+      lavaWorldKernel: vulcanus2,
       railNetwork: rail2,
     });
     assert.equal(vulcanus2.isTerritoryClaimed(terr.id), true);
@@ -344,14 +344,14 @@ test('Vulcanus 64-segment Lava Mega-Sausage-Dogs, Demolisher territories & Artil
     assert.equal(rail2.getAllTrains().length, 1);
     assert.equal(rail2.getAllTrains()[0].cars[0].kind, 'artillery_wagon');
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
-test('Vulcanus fluid extraction pumps 1500 C Lava from shorelines and Sulfuric acid from geysers', () => {
+test('Lava World fluid extraction pumps 1500 C Lava from shorelines and Sulfuric acid from geysers', () => {
   const { engine } = createVulcanusEngine();
   try {
-    // 1. Verify Pumpjack on a Vulcanus Sulfuric acid geyser pumps sulfuric_acid into connected pipe
+    // 1. Verify Pumpjack on a Lava World Sulfuric acid geyser pumps sulfuric_acid into connected pipe
     const pjMachine = {
       id: 701,
       type: 'drill' as const,
@@ -381,7 +381,7 @@ test('Vulcanus fluid extraction pumps 1500 C Lava from shorelines and Sulfuric a
       fuelTimer: 0,
     };
     const fluidMachines = [pjMachine, pjPipe, opMachine];
-    engine.fluidNetwork.setSurfacePlanetId('vulcanus');
+    engine.fluidNetwork.setSurfacePlanetId('lava_world');
     engine.fluidNetwork.rebuild(fluidMachines);
     engine.fluidNetwork.step(
       0.5,
@@ -396,20 +396,20 @@ test('Vulcanus fluid extraction pumps 1500 C Lava from shorelines and Sulfuric a
     const pjSeg = engine.fluidNetwork.getMachineBoxSegment(702, 0);
     assert.ok(pjSeg, 'Pumpjack output pipe must have fluid segment');
     assert.equal(pjSeg.fluidId, 'sulfuric_acid');
-    assert.ok(pjSeg.amount > 0, 'Pumpjack on Vulcanus must pump sulfuric_acid');
+    assert.ok(pjSeg.amount > 0, 'Pumpjack on Lava World must pump sulfuric_acid');
 
     const lavaSeg = engine.fluidNetwork.getMachineBoxSegment(777, 0);
     assert.ok(lavaSeg, 'Offshore pump must have fluid segment');
     assert.equal(lavaSeg.fluidId, 'lava');
     assert.equal(lavaSeg.temperature, 1500);
-    assert.ok(lavaSeg.amount > 0, 'Offshore pump on Vulcanus shoreline must pump 1500 C lava');
+    assert.ok(lavaSeg.amount > 0, 'Offshore pump on Lava World shoreline must pump 1500 C lava');
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
-test('Vulcanus 3D silhouettes conform to exact canonical Factorio 2.1.26 THREE.Box3 footprints', () => {
-  const registry = createVulcanusModelRegistry();
+test('Lava World 3D silhouettes conform to exact canonical Factorio 2.1.26 THREE.Box3 footprints', () => {
+  const registry = createLavaWorldModelRegistry();
   const mats = makeDummyVariantMaterials();
   const accentMat = new THREE.MeshStandardMaterial({ color: 0xf97316 });
   const geoCache = new Map<string, THREE.BufferGeometry>();
@@ -424,7 +424,7 @@ test('Vulcanus 3D silhouettes conform to exact canonical Factorio 2.1.26 THREE.B
     artillery_wagon: [2, 6],
   };
 
-  for (const variantId of VULCANUS_DEDICATED_MODEL_IDS) {
+  for (const variantId of LAVA_WORLD_DEDICATED_MODEL_IDS) {
     assert.equal(registry.hasDedicatedModel(variantId), true);
     assert.equal(registry.skipsDefaultPlinth(variantId), true);
     const accentMeshes: THREE.Mesh[] = [];
@@ -460,8 +460,8 @@ test('Vulcanus 3D silhouettes conform to exact canonical Factorio 2.1.26 THREE.B
   }
 });
 
-test('Vulcanus inserter artillery shell loading, multi-wagon/multi-dog targeting, Tungsten placement guard, and reset hygiene', () => {
-  const { engine, vulcanus, railNetwork } = createVulcanusEngine();
+test('Lava World inserter artillery shell loading, multi-wagon/multi-dog targeting, Tungsten placement guard, and reset hygiene', () => {
+  const { engine, lava_world, railNetwork } = createVulcanusEngine();
   try {
     engine.freeBuildMode = false;
     engine.unlockedTechs.add('artillery');
@@ -517,12 +517,12 @@ test('Vulcanus inserter artillery shell loading, multi-wagon/multi-dog targeting
     engine.demolishAt(6, 4);
 
     // 3. Multi-dog targeting: first discovered dog out of 224-tile range, second dog inside range
-    const farTerr = vulcanus.getTerritoryAt(420, 0);
-    const nearTerr = vulcanus.getTerritoryAt(140, 20);
+    const farTerr = lava_world.getTerritoryAt(420, 0);
+    const nearTerr = lava_world.getTerritoryAt(140, 20);
     assert.ok(farTerr && nearTerr, 'Both territories discovered');
     // Step once: auto-targeting must skip the out-of-range far dog and fire at the near dog
     engine.step(0.1);
-    const shots1 = vulcanus.drainRecentArtilleryShots();
+    const shots1 = lava_world.drainRecentArtilleryShots();
     assert.equal(shots1.length, 1, 'Auto-targeting must skip out-of-range dog and shoot in-range dog');
     // Immediately fire a second shot manually: cooled-down car1 must be skipped so car2 fires immediately
     const secondShot = engine.fireArtilleryAtTile(nearTerr.centerGx, nearTerr.centerGz);
@@ -541,47 +541,47 @@ test('Vulcanus inserter artillery shell loading, multi-wagon/multi-dog targeting
     const bigPlace = engine.placeMachine('big_mining_drill', -10, -10, 0);
     assert.equal(bigPlace.ok, true, 'Big mining drill must be accepted on tungsten_ore');
 
-    // 5. resetToBlankStarterField clears Vulcanus kernel territories & dogs
-    assert.ok(vulcanus.listDiscoveredTerritories().length >= 2);
+    // 5. resetToBlankStarterField clears Lava World kernel territories & dogs
+    assert.ok(lava_world.listDiscoveredTerritories().length >= 2);
     engine.resetToBlankStarterField();
-    assert.equal(vulcanus.listDiscoveredTerritories().length, 0);
-    assert.equal(vulcanus.listActiveLavaDogs().length, 0);
+    assert.equal(lava_world.listDiscoveredTerritories().length, 0);
+    assert.equal(lava_world.listActiveLavaDogs().length, 0);
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
 // ============================================================================
-// FULGORA TESTS (Milestone 4 Wave 1 — PR 2)
+// ZAPPY WORLD TESTS (Milestone 4 Wave 1 — PR 2)
 // ============================================================================
 
 function createFulgoraEngine(): {
   engine: CapytorioFactoryEngine;
-  fulgora: CapytorioFulgoraKernel;
+  zappy_world: CapytorioZappyWorldKernel;
   railNetwork: CapytorioRailNetwork;
   triggerTechs: CapytorioTriggerTechs;
   dogSystem: CapytorioSausageDogSystem;
 } {
-  setActiveCapytorioPlanet('fulgora');
-  const fulgora = new CapytorioFulgoraKernel();
+  setActiveCapytorioPlanet('zappy_world');
+  const zappy_world = new CapytorioZappyWorldKernel();
   const railNetwork = new CapytorioRailNetwork();
   const triggerTechs = new CapytorioTriggerTechs();
   const dogSystem = new CapytorioSausageDogSystem();
   const engine = new CapytorioFactoryEngine(undefined, {
-    fulgoraKernel: fulgora,
+    zappyWorldKernel: zappy_world,
     railNetwork,
     triggerTechs,
     sausageDogSystem: dogSystem,
   });
-  engine.surfaceId = 'fulgora';
-  engine.surfaceProperties = DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.fulgora;
+  engine.surfaceId = 'zappy_world';
+  engine.surfaceProperties = DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.zappy_world;
   engine.freeBuildMode = true;
-  return { engine, fulgora, railNetwork, triggerTechs, dogSystem };
+  return { engine, zappy_world, railNetwork, triggerTechs, dogSystem };
 }
 
-test('Fulgora catalog prototypes, authentic Electromagnetic science surface conditions & tech triggers', () => {
-  const fulgoraPlanet = CAPYTORIO_PLANET_CATALOG.find((p) => p.id === 'fulgora');
-  assert.ok(fulgoraPlanet, 'fulgora planet prototype must exist');
+test('Zappy World catalog prototypes, authentic Electromagnetic science surface conditions & tech triggers', () => {
+  const fulgoraPlanet = CAPYTORIO_PLANET_CATALOG.find((p) => p.id === 'zappy_world');
+  assert.ok(fulgoraPlanet, 'zappy_world planet prototype must exist');
   assert.equal(fulgoraPlanet.status, 'live');
   assert.equal(fulgoraPlanet.magneticField, 99);
   assert.equal(fulgoraPlanet.enemyFactionId ?? null, null);
@@ -611,9 +611,9 @@ test('Fulgora catalog prototypes, authentic Electromagnetic science surface cond
   assert.equal(emSci.requiredTechId, 'electromagnetic_science_pack');
   assert.equal(canMachineCraftRecipe('electromagnetic_plant', emSci), true);
   assert.equal(canMachineCraftRecipe('assembling_machine_3', emSci), false);
-  assert.equal(doesRecipeMeetSurfaceConditions(emSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.fulgora), true);
-  assert.equal(doesRecipeMeetSurfaceConditions(emSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.nauvis), false);
-  assert.equal(doesRecipeMeetSurfaceConditions(emSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.vulcanus), false);
+  assert.equal(doesRecipeMeetSurfaceConditions(emSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.zappy_world), true);
+  assert.equal(doesRecipeMeetSurfaceConditions(emSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.capys_world), false);
+  assert.equal(doesRecipeMeetSurfaceConditions(emSci, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.lava_world), false);
 
   assert.equal(TECH_BY_ID.get('recycling')?.status, 'live');
   assert.equal(TECH_BY_ID.get('electromagnetic_plant')?.status, 'live');
@@ -645,7 +645,7 @@ test('Fulgora catalog prototypes, authentic Electromagnetic science surface cond
   }
 });
 
-test('Fulgora 12-output scrap-recycling rolls authentic Factorio 2.1 shared_probability intervals', () => {
+test('Zappy World 12-output scrap-recycling rolls authentic Factorio 2.1 shared_probability intervals', () => {
   const scrapRec = RECIPE_BY_ID.get('scrap_recycling');
   assert.ok(scrapRec, 'scrap_recycling recipe must exist');
   assert.equal(scrapRec.status, 'live');
@@ -678,16 +678,16 @@ test('Fulgora 12-output scrap-recycling rolls authentic Factorio 2.1 shared_prob
   }
 });
 
-test('Fulgora nocturnal lightning storms charge Accumulators via Rods/Collectors and non-destructively stun unprotected machines', () => {
-  const { engine, fulgora } = createFulgoraEngine();
+test('Zappy World nocturnal lightning storms charge Accumulators via Rods/Collectors and non-destructively stun unprotected machines', () => {
+  const { engine, zappy_world } = createFulgoraEngine();
   try {
     // 1. Verify 180s day/storm cycle phase boundaries
-    fulgora.setStormTimeSec(45);
-    assert.equal(fulgora.isStormActive(), false);
-    fulgora.setStormTimeSec(FULGORA_STORM_START_SEC + 10);
-    assert.equal(fulgora.isStormActive(), true);
-    fulgora.setStormTimeSec(FULGORA_STORM_CYCLE_SEC + 5);
-    assert.equal(fulgora.isStormActive(), false);
+    zappy_world.setStormTimeSec(45);
+    assert.equal(zappy_world.isStormActive(), false);
+    zappy_world.setStormTimeSec(ZAPPY_WORLD_STORM_START_SEC + 10);
+    assert.equal(zappy_world.isStormActive(), true);
+    zappy_world.setStormTimeSec(ZAPPY_WORLD_STORM_CYCLE_SEC + 5);
+    assert.equal(zappy_world.isStormActive(), false);
 
     // 2. Place Lightning rod (15t, 20%) and Lightning collector (25t, 40%) BEFORE placing Accumulators:
     //    striking a protected zone with 0 Accumulators must still protect the zone while reporting 0 MJ stored.
@@ -696,10 +696,10 @@ test('Fulgora nocturnal lightning storms charge Accumulators via Rods/Collectors
     const colRes = engine.placeMachine('lightning_collector', 12, 12, 0);
     assert.equal(colRes.ok, true);
 
-    const noAccEvt = fulgora.triggerLightningStrikeAt(engine, 14, 14);
+    const noAccEvt = zappy_world.triggerLightningStrikeAt(engine, 14, 14);
     assert.equal(noAccEvt.protectorVariant, 'lightning_collector');
     assert.equal(noAccEvt.harvestedMj, 0, 'With 0 accumulators, stored harvestedMj must be 0 (never inflated)');
-    assert.equal(fulgora.getTelemetry().totalEnergyHarvestedMj, 0);
+    assert.equal(zappy_world.getTelemetry().totalEnergyHarvestedMj, 0);
 
     // Now place 2 empty Accumulators (10 MJ total room) and verify exact stored energy + 0 MJ once full
     const acc1 = engine.placeMachine('accumulator', 4, 2, 0);
@@ -708,22 +708,22 @@ test('Fulgora nocturnal lightning storms charge Accumulators via Rods/Collectors
     acc1.machine!.accumulatorEnergyMj = 0;
     acc2.machine!.accumulatorEnergyMj = 0;
 
-    assert.equal(fulgora.isTileLightningProtected(engine, 6 + LIGHTNING_ROD_RADIUS_TILES - 1, 2), true);
-    assert.equal(fulgora.isTileLightningProtected(engine, 12 + LIGHTNING_COLLECTOR_RADIUS_TILES - 1, 12), true);
-    assert.equal(fulgora.isTileLightningProtected(engine, -14, -14), false);
+    assert.equal(zappy_world.isTileLightningProtected(engine, 6 + LIGHTNING_ROD_RADIUS_TILES - 1, 2), true);
+    assert.equal(zappy_world.isTileLightningProtected(engine, 12 + LIGHTNING_COLLECTOR_RADIUS_TILES - 1, 12), true);
+    assert.equal(zappy_world.isTileLightningProtected(engine, -14, -14), false);
 
     // Protected strike inside Collector radius stores exactly 10 MJ into the 2 empty 5 MJ Accumulators
-    const harvestedEvt = fulgora.triggerLightningStrikeAt(engine, 14, 14);
+    const harvestedEvt = zappy_world.triggerLightningStrikeAt(engine, 14, 14);
     assert.equal(harvestedEvt.protectorVariant, 'lightning_collector');
     assert.equal(harvestedEvt.harvestedMj, 10, 'Collector must report exact 10 MJ stored across 2 empty accumulators');
     assert.equal(acc1.machine!.accumulatorEnergyMj, 5.0, 'First accumulator charged to 5 MJ cap');
     assert.equal(acc2.machine!.accumulatorEnergyMj, 5.0, 'Second accumulator charged to 5 MJ cap');
 
     // Subsequent strike when both Accumulators are full must store 0 MJ
-    const fullAccEvt = fulgora.triggerLightningStrikeAt(engine, 14, 14);
+    const fullAccEvt = zappy_world.triggerLightningStrikeAt(engine, 14, 14);
     assert.equal(fullAccEvt.protectorVariant, 'lightning_collector');
     assert.equal(fullAccEvt.harvestedMj, 0, 'Full accumulator bank must report 0 additional harvestedMj');
-    assert.equal(fulgora.getTelemetry().totalEnergyHarvestedMj, 10);
+    assert.equal(zappy_world.getTelemetry().totalEnergyHarvestedMj, 10);
 
     // 3. Unprotected strike applies ~2.5s non-destructive overload stun & hero static-fur hop (zero building deletion!)
     const asmRes = engine.placeMachine('assembling_machine_2', -14, -14, 0, 'iron_gear_wheel');
@@ -731,7 +731,7 @@ test('Fulgora nocturnal lightning storms charge Accumulators via Rods/Collectors
     const asm = asmRes.machine!;
     asm.inputBuffer.iron_plate = 20;
     const machineCountBefore = engine.machines.size;
-    const hitEvt = fulgora.triggerLightningStrikeAt(
+    const hitEvt = zappy_world.triggerLightningStrikeAt(
       engine,
       -14,
       -14,
@@ -741,8 +741,8 @@ test('Fulgora nocturnal lightning storms charge Accumulators via Rods/Collectors
     assert.equal(hitEvt.protectedByMachineId, null);
     assert.equal(hitEvt.stunnedMachineId, asm.id);
     assert.equal(hitEvt.triggeredHeroHop, true);
-    assert.equal(fulgora.isMachineStunned(asm.id), true);
-    assert.ok(fulgora.getHeroStaticHopSec() > 0.5, 'Hero must do a playful static-fur hop');
+    assert.equal(zappy_world.isMachineStunned(asm.id), true);
+    assert.ok(zappy_world.getHeroStaticHopSec() > 0.5, 'Hero must do a playful static-fur hop');
     assert.equal(engine.machines.size, machineCountBefore, 'Lightning must NEVER destroy or delete buildings');
 
     // While stunned, assembler craftProgress stays paused; after 2.6s it clears cleanly
@@ -750,14 +750,14 @@ test('Fulgora nocturnal lightning storms charge Accumulators via Rods/Collectors
     engine.step(0.1);
     assert.equal(asm.craftProgress, progressBefore, 'Stunned machine must pause production');
     for (let i = 0; i < 30; i++) engine.step(0.1);
-    assert.equal(fulgora.isMachineStunned(asm.id), false, 'Overload stun must recover after ~2.5s');
-    assert.equal(fulgora.getHeroStaticHopSec(), 0, 'Hero static-fur hop timer must settle back to 0');
+    assert.equal(zappy_world.isMachineStunned(asm.id), false, 'Overload stun must recover after ~2.5s');
+    assert.equal(zappy_world.getHeroStaticHopSec(), 0, 'Hero static-fur hop timer must settle back to 0');
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
-test('Fulgora 4x4 Electromagnetic plant (+50% prod, 5 module slots), Heavy oil pumping & elevated Rail supports over Heavy oil', () => {
+test('Zappy World 4x4 Electromagnetic plant (+50% prod, 5 module slots), Heavy oil pumping & elevated Rail supports over Heavy oil', () => {
   const { engine, railNetwork } = createFulgoraEngine();
   try {
     // 1. 4x4 Electromagnetic plant with 5 module slots & +50% built-in productivity
@@ -771,7 +771,7 @@ test('Fulgora 4x4 Electromagnetic plant (+50% prod, 5 module slots), Heavy oil p
     const produced = emp.outputBuffer.electronic_circuit ?? 0;
     assert.ok(produced >= 6, `Expected built-in +50% productivity bonus circuits, got ${produced}`);
 
-    // 2. Fulgora Offshore pump draws heavy_oil from Heavy oil oceans
+    // 2. Zappy World Offshore pump draws heavy_oil from Heavy oil oceans
     const opMachine = {
       id: 801,
       type: 'drill' as const,
@@ -781,7 +781,7 @@ test('Fulgora 4x4 Electromagnetic plant (+50% prod, 5 module slots), Heavy oil p
       dir: 2 as const,
       fuelTimer: 0,
     };
-    engine.fluidNetwork.setSurfacePlanetId('fulgora');
+    engine.fluidNetwork.setSurfacePlanetId('zappy_world');
     engine.fluidNetwork.rebuild([opMachine]);
     engine.fluidNetwork.step(
       0.5,
@@ -792,21 +792,21 @@ test('Fulgora 4x4 Electromagnetic plant (+50% prod, 5 module slots), Heavy oil p
       () => ({ fluidId: 'heavy_oil', temperatureC: 25 })
     );
     const oilSeg = engine.fluidNetwork.getMachineBoxSegment(801, 0);
-    assert.ok(oilSeg && oilSeg.fluidId === 'heavy_oil' && oilSeg.amount > 0, 'Offshore pump on Fulgora must pump heavy_oil');
+    assert.ok(oilSeg && oilSeg.fluidId === 'heavy_oil' && oilSeg.amount > 0, 'Offshore pump on Zappy World must pump heavy_oil');
 
-    // 3. Elevated Rail supports can be placed directly over Fulgora Heavy oil oceans
+    // 3. Elevated Rail supports can be placed directly over Zappy World Heavy oil oceans
     engine.unlockedTechs.add('elevated_rail');
     const sup = railNetwork.placeSupport(60, 60);
-    assert.ok(sup, '3x3 Rail support must place cleanly to bridge Fulgora elevated rail plateaus');
+    assert.ok(sup, '3x3 Rail support must place cleanly to bridge Zappy World elevated rail plateaus');
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
-test('Fulgora 4x4 Tesla turret chain-lightning slow, Mech armor jetpack hover, enemy-free Fulgora & v7 round-trip', () => {
-  const { engine, fulgora, dogSystem } = createFulgoraEngine();
+test('Zappy World 4x4 Tesla turret chain-lightning slow, Mech armor jetpack hover, enemy-free Zappy World & v7 round-trip', () => {
+  const { engine, zappy_world, dogSystem } = createFulgoraEngine();
   try {
-    // 1. Fulgora has zero wild Sausage Dogs (enemyFaction = null)
+    // 1. Zappy World has zero wild Sausage Dogs (enemyFaction = null)
     engine.step(0.1);
     assert.equal(dogSystem.getActiveDogs().length, 0);
     assert.equal(dogSystem.getKennels().length, 0);
@@ -821,16 +821,16 @@ test('Fulgora 4x4 Tesla turret chain-lightning slow, Mech armor jetpack hover, e
     assert.equal(engine.isHeroBeltImmune(), true, 'Mech armor flight thruster must confer belt immunity');
 
     // 3. 4x4 Tesla turret chains non-lethal electric zaps AND applies electric slow onto active Lava Dogs
-    const vulcanus = new CapytorioVulcanusKernel();
-    engine.attachVulcanusModule(vulcanus);
+    const lava_world = new CapytorioLavaWorldKernel();
+    engine.attachVulcanusModule(lava_world);
     const teslaRes = engine.placeMachine('tesla_turret', 6, 6, 0);
     assert.equal(teslaRes.ok, true);
-    const dog1 = vulcanus.spawnTestLavaMegaDog(engine, 14, 6);
-    const dog2 = vulcanus.spawnTestLavaMegaDog(engine, 18, 6);
+    const dog1 = lava_world.spawnTestLavaMegaDog(engine, 14, 6);
+    const dog2 = lava_world.spawnTestLavaMegaDog(engine, 18, 6);
     const seg1Before = dog1.bodySegments;
     const seg2Before = dog2.bodySegments;
     engine.step(0.1);
-    const zaps = fulgora.drainRecentTeslaZaps();
+    const zaps = zappy_world.drainRecentTeslaZaps();
     assert.equal(zaps.length, 1, 'Tesla turret must zap within 30-tile range');
     assert.equal(zaps[0].fromGx, 7.5, '4x4 Tesla turret center X must be gx + 1.5');
     assert.equal(zaps[0].fromGz, 7.5, '4x4 Tesla turret center Z must be gz + 1.5');
@@ -839,41 +839,41 @@ test('Fulgora 4x4 Tesla turret chain-lightning slow, Mech armor jetpack hover, e
     assert.ok((dog1.electricSlowSec ?? 0) > 1.5, 'Primary Tesla target must receive electric slow debuff');
     assert.ok((dog2.electricSlowSec ?? 0) > 1.5, 'Chained Tesla target must receive electric slow debuff');
 
-    // Verify electric slow also triggers on Nauvis Meadow Sausage Dogs via applyTurretDamage
+    // Verify electric slow also triggers on Capys World Meadow Sausage Dogs via applyTurretDamage
     const spawnedCount = dogSystem.spawnTestRaid(0, 0, {
       isTileWater: () => false,
       isTileSolidForDogs: () => false,
     });
-    assert.ok(spawnedCount >= 1, 'Nauvis test Sausage Dog raid must spawn');
+    assert.ok(spawnedCount >= 1, 'Capys World test Sausage Dog raid must spawn');
     const nauvisDog = dogSystem.getActiveDogs()[0];
-    assert.ok(nauvisDog, 'Nauvis test Sausage Dog must be active');
+    assert.ok(nauvisDog, 'Capys World test Sausage Dog must be active');
     dogSystem.applyTurretDamage(nauvisDog.id, 10, 'electric', {
       spawnProtectedRecoveryItem: () => true,
     });
-    assert.ok((nauvisDog.electricSlowSec ?? 0) >= 1.9, 'Nauvis Sausage Dog must receive 2.0s electric slow debuff');
+    assert.ok((nauvisDog.electricSlowSec ?? 0) >= 1.9, 'Capys World Sausage Dog must receive 2.0s electric slow debuff');
 
-    // 4. Envelope v1 serialization round-trip preserves Fulgora storm clock & telemetry
-    fulgora.setStormTimeSec(123.5);
-    fulgora.triggerLightningStrikeAt(engine, -50, -50);
+    // 4. Envelope v1 serialization round-trip preserves Zappy World storm clock & telemetry
+    zappy_world.setStormTimeSec(123.5);
+    zappy_world.triggerLightningStrikeAt(engine, -50, -50);
     const saved = engine.serialize();
     const savedSurface = saved.surfaces[saved.universe.activeSurfaceId];
-    assert.ok(savedSurface?.planetExtensions?.fulgora, 'Envelope v1 save must include planetExtensions.fulgora');
-    const restoredFulgora = new CapytorioFulgoraKernel();
-    const restored = new CapytorioFactoryEngine(saved, { fulgoraKernel: restoredFulgora });
+    assert.ok(savedSurface?.planetExtensions?.zappyWorld, 'Envelope v1 save must include planetExtensions.zappyWorld');
+    const restoredFulgora = new CapytorioZappyWorldKernel();
+    const restored = new CapytorioFactoryEngine(saved, { zappyWorldKernel: restoredFulgora });
     assert.ok(Math.abs(restoredFulgora.getStormTimeSec() - 123.5) < 0.05);
     assert.equal(restoredFulgora.getTelemetry().totalTeslaZaps, 1);
 
-    // 5. resetToBlankStarterField clears Fulgora kernel state cleanly
+    // 5. resetToBlankStarterField clears Zappy World kernel state cleanly
     restored.resetToBlankStarterField();
     assert.equal(restoredFulgora.getStormTimeSec(), 0);
     assert.equal(restoredFulgora.getTelemetry().totalTeslaZaps, 0);
   } finally {
-    setActiveCapytorioPlanet('nauvis');
+    setActiveCapytorioPlanet('capys_world');
   }
 });
 
-test('Fulgora 3D silhouettes conform to exact canonical Factorio 2.1.26 THREE.Box3 footprints', () => {
-  const registry = createFulgoraModelRegistry();
+test('Zappy World 3D silhouettes conform to exact canonical Factorio 2.1.26 THREE.Box3 footprints', () => {
+  const registry = createZappyWorldModelRegistry();
   const mats = makeDummyVariantMaterials();
   const accentMat = new THREE.MeshStandardMaterial({ color: 0xc026d3 });
   const geoCache = new Map<string, THREE.BufferGeometry>();
@@ -885,7 +885,7 @@ test('Fulgora 3D silhouettes conform to exact canonical Factorio 2.1.26 THREE.Bo
     tesla_turret: [4, 4],
   };
 
-  for (const variantId of FULGORA_DEDICATED_MODEL_IDS) {
+  for (const variantId of ZAPPY_WORLD_DEDICATED_MODEL_IDS) {
     assert.equal(registry.hasDedicatedModel(variantId), true);
     assert.equal(registry.skipsDefaultPlinth(variantId), true);
     const accentMeshes: THREE.Mesh[] = [];

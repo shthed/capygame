@@ -8,7 +8,7 @@ import {
 } from '../core/CapytorioData';
 import { CapytorioFactoryEngine } from './CapytorioFactoryEngine';
 import { CapytorioSausageDogSystem } from '../dogs/CapytorioSausageDogSystem';
-import { NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE } from '../dogs/CapytorioTurretCombatMath';
+import { CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE } from '../dogs/CapytorioTurretCombatMath';
 import { resolveCapytorioClipboardPointerAction } from '../CapytorioStateGuard';
 import {
   CAPYTORIO_UNDERGROUND_IDLE_DRAG_MIN_SEC,
@@ -19,8 +19,8 @@ import {
 } from '../../engine/SurfaceCollisionMath';
 import type { CapytorioMapSearchPin } from '../mapgen/CapytorioMapSearch';
 import { scanCapytorioResourceTilesInRadius } from '../mapgen/CapytorioTerrainGen';
-import { CapytorioFulgoraKernel } from '../planets/fulgora/CapytorioFulgoraKernel';
-import { CapytorioGlebaKernel } from '../planets/gleba/CapytorioGlebaKernel';
+import { CapytorioZappyWorldKernel } from '../planets/zappy/CapytorioZappyWorldKernel';
+import { CapytorioSwampWorldKernel } from '../planets/swamp/CapytorioSwampWorldKernel';
 
 // Hydrate canonical Lua catalog synchronously once for Node unit tests
 const diskPacks = readAllCanonicalLuaPacksFromNodeDisk();
@@ -38,7 +38,7 @@ function makeTestDog(
   return {
     id,
     kennelId: 0,
-    prototypeId: NAUVIS_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+    prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
     tier: 'small' as const,
     state,
     lx: tileX * CAPYTORIO_TILE_SIZE,
@@ -202,7 +202,7 @@ test('3. Deconstruct tool supports Buildings, Trees, and Ground Items toggles in
   engine.spawnProtectedRecoveryItem('copper_plate', 22 * CAPYTORIO_TILE_SIZE, 22 * CAPYTORIO_TILE_SIZE);
   assert.equal(engine.spilledItems.length, 2);
 
-  // Find a region containing at least 2 standing trees on Nauvis
+  // Find a region containing at least 2 standing trees on Capys World
   let treeMinGx = 0;
   let treeMinGz = 0;
   let foundTrees = 0;
@@ -224,7 +224,7 @@ test('3. Deconstruct tool supports Buildings, Trees, and Ground Items toggles in
       }
     }
   }
-  assert.ok(foundTrees >= 2, 'should find a grove with >= 2 standing trees on Nauvis');
+  assert.ok(foundTrees >= 2, 'should find a grove with >= 2 standing trees on Capys World');
 
   // 3A. Ground-items-only mode collects fallen ground items WITHOUT removing buildings or items on belts
   engine.setClipboardToolMode('select_deconstruct', 'box');
@@ -536,10 +536,10 @@ test('7. Cross-weapon target spreading (Laser + Tesla) picks separate threats an
   engine.resetToBlankStarterField();
   engine.freeBuildMode = true;
 
-  const fulgoraKernel = new CapytorioFulgoraKernel();
-  const glebaKernel = new CapytorioGlebaKernel();
-  engine.attachFulgoraModule(fulgoraKernel);
-  engine.attachGlebaModule(glebaKernel);
+  const zappyWorldKernel = new CapytorioZappyWorldKernel();
+  const swampWorldKernel = new CapytorioSwampWorldKernel();
+  engine.attachFulgoraModule(zappyWorldKernel);
+  engine.attachGlebaModule(swampWorldKernel);
 
   const dogSys = new CapytorioSausageDogSystem();
   engine.attachSausageDogModule(dogSys);
@@ -565,7 +565,7 @@ test('7. Cross-weapon target spreading (Laser + Tesla) picks separate threats an
   engine.step(0.1);
 
   // Laser picks closest dog (401); Tesla shares engine's per-tick target assignment table and picks 402
-  const teslaEvents = fulgoraKernel.drainRecentTeslaZaps();
+  const teslaEvents = zappyWorldKernel.drainRecentTeslaZaps();
   assert.ok(teslaEvents.length >= 1, 'Tesla turret should fire');
   assert.equal(laser.turretTargetDogId, 401, 'Laser turret should engage closest threat 401');
   assert.equal(
@@ -575,7 +575,7 @@ test('7. Cross-weapon target spreading (Laser + Tesla) picks separate threats an
   );
 
   // Now switch all dogs to retreating -> Rocket turret must NOT fire any rockets
-  const rocketsBefore = glebaKernel.getTelemetry().totalRocketsFired;
+  const rocketsBefore = swampWorldKernel.getTelemetry().totalRocketsFired;
   dogSys.hydrate({
     activityScore: 0,
     evolutionFactor: 0,
@@ -588,7 +588,7 @@ test('7. Cross-weapon target spreading (Laser + Tesla) picks separate threats an
   });
   engine.step(1.5);
   assert.equal(
-    glebaKernel.getTelemetry().totalRocketsFired,
+    swampWorldKernel.getTelemetry().totalRocketsFired,
     rocketsBefore,
     'Rocket turret must never fire on retreating Sausage Dogs'
   );

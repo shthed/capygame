@@ -1,7 +1,7 @@
 /**
  * Detailed Factorio-inspired multi-material static BufferGeometry builders for
  * Capytorio Rolling Stock (Locomotive, Cargo Wagon, Fluid Wagon), Drivable Vehicles
- * (Car, Tank Hull + Rotating Turret, Spidertron), and Train Stops.
+ * (Car, Tank Hull + Rotating Turret, Capytron), and Train Stops.
  *
  * - Runs ONCE during `CapytorioRailRenderer` construction (ZERO per-frame heap allocations).
  * - Local coordinate convention matches `CapytorioRailNetwork` & `CapytorioVehicleSystem`:
@@ -590,35 +590,42 @@ export function buildTankGeometries(): TankGeometrySet {
   };
 }
 
-export interface SpidertronGeometrySet {
+export interface CapytronGeometrySet {
   bodyArmor: THREE.BufferGeometry;
   bodyDark: THREE.BufferGeometry;
   cockpitDome: THREE.BufferGeometry;
 }
 
 /**
- * Iconic 8-Legged Factorio Spidertron Body (`3x3` carapace, `-Z` forward):
- * octagonal industrial amber-gold armor carapace, 8 radial hip socket cowlings,
- * 4-tube dorsal rocket launcher pod, rear reactor core, and glowing cyan glass cockpit dome.
+ * Iconic 8-Legged Capytron Mech Walker (`3x3` carapace, `-Z` forward):
+ * octagonal golden armor carapace with rounded Capybara ears and a boxy Capybara snoot turret head,
+ * 8 radial hip socket cowlings, 4-tube dorsal rocket launcher pod, rear reactor core, and glowing eyes.
  */
-export function buildSpidertronGeometries(): SpidertronGeometrySet {
+export function buildCapytronGeometries(): CapytronGeometrySet {
   const bodyArmorParts: StaticGeoPart[] = [
     // Octagonal upper armored carapace
     cyl(1.65, 1.95, 0.78, 8, 0, 0.18, 0),
     // Upper shoulder fairing & rear abdomen armor
     cyl(1.22, 1.56, 0.42, 8, 0, 0.64, 0.12),
     box(1.65, 0.46, 1.15, 0, 0.34, 1.32),
+    // Boxy Capybara snoot turret prow extending forward (-Z)
+    box(1.38, 0.76, 1.24, 0, 0.42, -1.26),
+    // Cute rounded Capybara ears perched symmetrically atop the carapace
+    sph(0.34, 10, 8, -0.78, 1.12, -0.22, 0.85, 1.1, 0.65),
+    sph(0.34, 10, 8, 0.78, 1.12, -0.22, 0.85, 1.1, 0.65),
   ];
 
   const bodyDarkParts: StaticGeoPart[] = [
     // Gunmetal lower underbelly ring
     cyl(1.72, 1.35, 0.42, 8, 0, -0.32, 0),
+    // Dark Capybara nose-pad accent on front of snoot (-Z)
+    box(0.56, 0.32, 0.18, 0, 0.32, -1.92),
     // 4-tube dorsal rocket launcher pod angled slightly forward (-Z)
-    box(1.28, 0.52, 1.12, 0, 1.02, 0.35, 0.12, 0, 0),
-    cyl(0.14, 0.14, 0.45, 8, -0.38, 1.12, -0.28, Math.PI * 0.5, 0, 0),
-    cyl(0.14, 0.14, 0.45, 8, -0.13, 1.12, -0.28, Math.PI * 0.5, 0, 0),
-    cyl(0.14, 0.14, 0.45, 8, 0.13, 1.12, -0.28, Math.PI * 0.5, 0, 0),
-    cyl(0.14, 0.14, 0.45, 8, 0.38, 1.12, -0.28, Math.PI * 0.5, 0, 0),
+    box(1.28, 0.52, 1.12, 0, 1.02, 0.45, 0.12, 0, 0),
+    cyl(0.14, 0.14, 0.45, 8, -0.38, 1.12, -0.18, Math.PI * 0.5, 0, 0),
+    cyl(0.14, 0.14, 0.45, 8, -0.13, 1.12, -0.18, Math.PI * 0.5, 0, 0),
+    cyl(0.14, 0.14, 0.45, 8, 0.13, 1.12, -0.18, Math.PI * 0.5, 0, 0),
+    cyl(0.14, 0.14, 0.45, 8, 0.38, 1.12, -0.18, Math.PI * 0.5, 0, 0),
     // Rear reactor vents
     cyl(0.42, 0.48, 0.46, 8, 0, 0.54, 1.85),
   ];
@@ -633,9 +640,10 @@ export function buildSpidertronGeometries(): SpidertronGeometrySet {
   }
 
   const cockpitDomeParts: StaticGeoPart[] = [
-    // Glowing cyan armored cockpit glass canopy + forward optical sensor eye (-Z)
-    sph(0.92, 12, 8, 0, 0.72, -0.45, 1.0, 0.72, 1.15),
-    sph(0.34, 10, 8, 0, 0.36, -1.62),
+    // Glowing cyan armored cockpit glass canopy + twin optical sensor eyes on snoot sides
+    sph(0.88, 12, 8, 0, 0.76, -0.38, 1.0, 0.68, 1.08),
+    sph(0.22, 10, 8, -0.44, 0.58, -1.84),
+    sph(0.22, 10, 8, 0.44, 0.58, -1.84),
   ];
 
   return {

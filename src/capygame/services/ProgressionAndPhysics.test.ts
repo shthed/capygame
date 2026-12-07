@@ -639,7 +639,7 @@ test('Chrono-Vessel 1:1 Physical Scale: keeps constant Capybara-proportioned phy
 });
 
 test('AAA Day/Night & Dual Sun+Moon Shadow Rig: Factorio 7-minute (420s) phases & clean Sun/Moon shadow handoff', () => {
-  // Exact Factorio Nauvis 7-minute cycle (420s): 50% Day (210s), 20% Dusk (84s), 10% Night (42s), 20% Dawn (84s)
+  // Exact Factorio Capys World 7-minute cycle (420s): 50% Day (210s), 20% Dusk (84s), 10% Night (42s), 20% Dawn (84s)
   assert.equal(FACTORIO_DAY_CYCLE_SECONDS, 420);
   assert.ok(Math.abs(FACTORIO_DAY_HOURS_PER_SEC * 420 - 24) < 1e-9);
 
@@ -1450,7 +1450,7 @@ test('Open-World Unified Forest Island: zero overlapping areas, zero bridges, se
   const openGroundY = sampleContiguousGroundY(280, 0, null, 0);
   assert.equal(openGroundY, OPEN_OCEAN_SEABED_Y);
 
-  // 5. Capytorio (Nauvis) is flat at y = 0.0 everywhere while Earth stays open ocean past the island beach rim
+  // 5. Capytorio (Capys World) is flat at y = 0.0 everywhere while Earth stays open ocean past the island beach rim
   assert.equal(sampleContiguousGroundY(1200, 0, null, 0, 'capytorio'), 0.0);
   assert.equal(sampleContiguousGroundY(4200, -1850, null, 0, 'capytorio'), 0.0);
   assert.equal(sampleContiguousGroundY(1200, 0, null, 0, 'sanctuary'), OPEN_OCEAN_SEABED_Y);

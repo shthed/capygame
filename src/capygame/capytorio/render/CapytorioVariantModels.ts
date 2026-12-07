@@ -84,9 +84,9 @@ export const DEDICATED_CAPYTORIO_VARIANT_MODELS = new Set<string>([
   // Drivable Vehicles
   'car',
   'tank',
-  'spidertron',
+  'capytron',
   // Robotics
-  'roboport',
+  'beeport',
   // Heat & Quality (Milestone 1)
   'heat_pipe',
   'heat_exchanger',
@@ -155,7 +155,7 @@ export function variantSkipsDefaultPlinth(variantItemId?: string): boolean {
     variantItemId === 'fluid_wagon' ||
     variantItemId === 'car' ||
     variantItemId === 'tank' ||
-    variantItemId === 'spidertron' ||
+    variantItemId === 'capytron' ||
     variantItemId === 'burner_mining_drill' ||
     variantItemId === 'offshore_pump' ||
     variantItemId === 'rocket_silo' ||
@@ -3400,10 +3400,10 @@ export function buildDedicatedVariantModel(
     return true;
   }
 
-  if (variantItemId === 'spidertron') {
+  if (variantItemId === 'capytron') {
     const legs = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_spidertron_legs_3x3', () => {
+        getCachedGeo('var_capytron_legs_3x3', () => {
           const parts: THREE.BufferGeometry[] = [];
           const angles = [-0.55, -1.15, -1.95, -2.55, 0.55, 1.15, 1.95, 2.55];
           for (const a of angles) {
@@ -3429,11 +3429,24 @@ export function buildDedicatedVariantModel(
 
     const dome = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_spidertron_dome_3x3', () => {
-          const s = new THREE.SphereGeometry(1.55, 14, 10);
-          s.scale(1.0, 0.72, 1.0);
-          s.translate(0, 1.85, 0);
-          return s;
+        getCachedGeo('var_capytron_dome_3x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const body = new THREE.SphereGeometry(1.48, 14, 10);
+          body.scale(1.0, 0.72, 1.05);
+          body.translate(0, 1.84, 0.08);
+          parts.push(body);
+          // Boxy Capybara snoot profile facing forward (-Z)
+          const snoot = chamferedBox(1.18, 0.78, 1.12, 0.14);
+          snoot.translate(0, 1.84, -1.06);
+          parts.push(snoot);
+          // Cute rounded Capybara ears perched on top-sides of the turret dome
+          for (const sx of [-0.66, 0.66]) {
+            const ear = new THREE.SphereGeometry(0.28, 10, 8);
+            ear.scale(0.85, 1.05, 0.62);
+            ear.translate(sx, 2.68, -0.18);
+            parts.push(ear);
+          }
+          return mergeGeos(parts);
         }),
         accentMat
       )
@@ -3442,10 +3455,17 @@ export function buildDedicatedVariantModel(
     accentMeshes.push(dome);
 
     const visor = new THREE.Mesh(
-      getCachedGeo('var_spidertron_visor_3x3', () => {
-        const s = new THREE.SphereGeometry(0.56, 10, 8);
-        s.translate(0, 1.92, -1.18);
-        return s;
+      getCachedGeo('var_capytron_visor_3x3', () => {
+        const parts: THREE.BufferGeometry[] = [];
+        // Glowing twin visor strip + rounded Capybara nose pad
+        const eyeL = new THREE.SphereGeometry(0.18, 8, 6);
+        eyeL.translate(-0.36, 2.02, -1.56);
+        const eyeR = new THREE.SphereGeometry(0.18, 8, 6);
+        eyeR.translate(0.36, 2.02, -1.56);
+        const nose = chamferedBox(0.46, 0.24, 0.14, 0.05);
+        nose.translate(0, 1.72, -1.64);
+        parts.push(eyeL, eyeR, nose);
+        return mergeGeos(parts);
       }),
       mats.cyanGlow
     );
@@ -3454,27 +3474,31 @@ export function buildDedicatedVariantModel(
   }
 
   // =========================================================================
-  // 8. ROBOTICS (roboport 3x3 + hovering animated logistic/construction mini-drones!)
+  // 8. BEEHIVE LOGISTICS (golden hexagonal Beeport 4x4 + hovering buzzing mini-bees!)
   // =========================================================================
-  if (variantItemId === 'roboport') {
+  if (variantItemId === 'beeport') {
     const hangar = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_roboport_hangar', () => {
+        getCachedGeo('var_beeport_hangar', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const base = chamferedBox(1.94, 0.86, 1.94, 0.12);
-          base.translate(0, 0.66, 0);
-          // Raised octagonal landing pad roof
-          const pad = new THREE.CylinderGeometry(0.84, 0.92, 0.16, 8);
-          pad.translate(0, 1.16, 0);
-          // Corner charging pylons
-          for (const px of [-0.82, 0.82]) {
-            for (const pz of [-0.82, 0.82]) {
-              const pylon = new THREE.CylinderGeometry(0.08, 0.12, 0.62, 6);
+          // Hexagonal dark structural foundation frame
+          const plinth = new THREE.CylinderGeometry(1.12, 1.24, 0.34, 6);
+          plinth.translate(0, 0.26, 0);
+          parts.push(plinth);
+          // Lower & upper hexagonal beehive tiers
+          const lowerHive = new THREE.CylinderGeometry(1.02, 1.1, 0.56, 6);
+          lowerHive.translate(0, 0.72, 0);
+          const upperPad = new THREE.CylinderGeometry(0.86, 0.96, 0.24, 6);
+          upperPad.translate(0, 1.12, 0);
+          parts.push(lowerHive, upperPad);
+          // 4 hexagonal charging corner pylons
+          for (const px of [-0.84, 0.84]) {
+            for (const pz of [-0.84, 0.84]) {
+              const pylon = new THREE.CylinderGeometry(0.09, 0.13, 0.72, 6);
               pylon.translate(px, 1.38, pz);
               parts.push(pylon);
             }
           }
-          parts.push(base, pad);
           return mergeGeos(parts);
         }),
         mats.steelDark
@@ -3484,14 +3508,19 @@ export function buildDedicatedVariantModel(
 
     const bayAccent = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_roboport_accent', () => {
-          const doorF = chamferedBox(1.12, 0.52, 0.14, 0.04);
-          doorF.translate(0, 0.56, -0.96);
-          const doorB = chamferedBox(1.12, 0.52, 0.14, 0.04);
-          doorB.translate(0, 0.56, 0.96);
-          return mergeGeos([doorF, doorB]);
+        getCachedGeo('var_beeport_accent', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          // Warm golden hexagonal beehive ribs + entrance arches
+          const goldBand1 = new THREE.CylinderGeometry(1.08, 1.12, 0.18, 6);
+          goldBand1.translate(0, 0.54, 0);
+          const goldBand2 = new THREE.CylinderGeometry(1.04, 1.08, 0.18, 6);
+          goldBand2.translate(0, 0.86, 0);
+          const cupola = new THREE.CylinderGeometry(0.46, 0.68, 0.34, 6);
+          cupola.translate(0, 1.38, 0);
+          parts.push(goldBand1, goldBand2, cupola);
+          return mergeGeos(parts);
         }),
-        accentMat
+        mats.brass
       )
     );
     g.add(bayAccent);
@@ -3499,58 +3528,61 @@ export function buildDedicatedVariantModel(
 
     const beacons = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_roboport_beacons', () => {
+        getCachedGeo('var_beeport_beacons', () => {
           const parts: THREE.BufferGeometry[] = [];
-          // Landing pad glowing cyan ring + corner beacon caps
-          const ring = new THREE.TorusGeometry(0.62, 0.05, 6, 16);
+          // Glowing golden-honey honeycomb landing ring + corner charge globes
+          const ring = new THREE.TorusGeometry(0.72, 0.055, 6, 6);
           ring.rotateX(Math.PI * 0.5);
-          ring.translate(0, 1.26, 0);
+          ring.translate(0, 1.28, 0);
           parts.push(ring);
-          for (const px of [-0.82, 0.82]) {
-            for (const pz of [-0.82, 0.82]) {
-              const tip = new THREE.SphereGeometry(0.09, 8, 6);
-              tip.translate(px, 1.72, pz);
+          for (const px of [-0.84, 0.84]) {
+            for (const pz of [-0.84, 0.84]) {
+              const tip = new THREE.SphereGeometry(0.1, 8, 6);
+              tip.translate(px, 1.78, pz);
               parts.push(tip);
             }
           }
           return mergeGeos(parts);
         }),
-        mats.cyanGlow
+        mats.hazardYellow
       ),
       false,
       false
     );
     g.add(beacons);
 
-    // Side communications radar mast spinning smoothly
+    // Wireless golden beehive charge antenna mast spinning smoothly
     const mastSpin = new THREE.Mesh(
-      getCachedGeo('var_roboport_radar', () => {
-        const rod = new THREE.CylinderGeometry(0.05, 0.06, 0.44, 6);
-        const bar = new THREE.BoxGeometry(0.54, 0.09, 0.08);
-        bar.translate(0, 0.22, 0);
-        return mergeGeos([rod, bar]);
+      getCachedGeo('var_beeport_radar', () => {
+        const rod = new THREE.CylinderGeometry(0.05, 0.06, 0.52, 6);
+        const crown = new THREE.TorusGeometry(0.24, 0.045, 6, 6);
+        crown.rotateX(Math.PI * 0.5);
+        crown.translate(0, 0.24, 0);
+        return mergeGeos([rod, crown]);
       }),
-      mats.steelLight
+      mats.brass
     );
-    mastSpin.position.set(0.76, 1.84, 0.76);
+    mastSpin.position.set(0, 1.82, 0);
     g.add(mastSpin);
     g.userData.spinPart = mastSpin;
     g.userData.isRadarDish = true;
 
-    // 6 pooled hovering mini-drones (matches getRoboportFleetCount max of 6)
+    // 6 pooled hovering buzzing mini-bees (matches getBeeportFleetCount max of 6)
     // Animated in sync() with zero per-frame allocations!
-    const droneBodyGeo = getCachedGeo('var_roboport_drone_body', () => {
-      const hull = new THREE.OctahedronGeometry(0.14, 0);
-      hull.scale(1.2, 0.75, 1.2);
-      const rotor = new THREE.BoxGeometry(0.46, 0.025, 0.07);
-      rotor.translate(0, 0.14, 0);
-      const rotor2 = new THREE.BoxGeometry(0.07, 0.025, 0.46);
-      rotor2.translate(0, 0.14, 0);
-      return mergeGeos([hull, rotor, rotor2]);
+    const droneBodyGeo = getCachedGeo('var_beeport_drone_body', () => {
+      const abdomen = new THREE.SphereGeometry(0.15, 8, 6);
+      abdomen.scale(0.95, 0.85, 1.45);
+      const wingL = new THREE.BoxGeometry(0.32, 0.02, 0.14);
+      wingL.translate(-0.18, 0.12, 0.02);
+      wingL.rotateZ(0.28);
+      const wingR = new THREE.BoxGeometry(0.32, 0.02, 0.14);
+      wingR.translate(0.18, 0.12, 0.02);
+      wingR.rotateZ(-0.28);
+      return mergeGeos([abdomen, wingL, wingR]);
     });
     const roboDrones: THREE.Mesh[] = [];
     for (let d = 0; d < 6; d++) {
-      const drone = new THREE.Mesh(droneBodyGeo, d % 2 === 0 ? mats.brass : mats.steelLight);
+      const drone = new THREE.Mesh(droneBodyGeo, d % 2 === 0 ? mats.hazardYellow : mats.brass);
       drone.position.set(0, 1.9 + d * 0.2, 0);
       drone.castShadow = false;
       g.add(drone);

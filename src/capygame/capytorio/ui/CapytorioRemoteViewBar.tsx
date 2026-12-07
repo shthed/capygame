@@ -1,19 +1,23 @@
 import React from 'react';
-import type { CapytorioPlanetId } from '../../engine/OrbitalFlightPhysics';
+import {
+  getCapytorioPlanetDisplayName,
+  type CapytorioPlanetId,
+} from '../../engine/OrbitalFlightPhysics';
 import type { CapytorioUiSnapshot } from '../sim/CapytorioFactoryEngine';
 import type { CapytorioSurfaceId } from '../sim/CapytorioSurfaceState';
 
 const PLANET_ROWS: ReadonlyArray<{
   id: CapytorioPlanetId;
   name: string;
+  fullName: string;
   accent: string;
   solarPct: number;
 }> = [
-  { id: 'nauvis', name: 'Nauvis', accent: '#34d399', solarPct: 100 },
-  { id: 'vulcanus', name: 'Vulcanus', accent: '#fb923c', solarPct: 400 },
-  { id: 'gleba', name: 'Gleba', accent: '#a3e635', solarPct: 50 },
-  { id: 'fulgora', name: 'Fulgora', accent: '#c084fc', solarPct: 20 },
-  { id: 'aquilo', name: 'Aquilo', accent: '#38bdf8', solarPct: 1 },
+  { id: 'capys_world', name: getCapytorioPlanetDisplayName('capys_world', true), fullName: getCapytorioPlanetDisplayName('capys_world', false), accent: '#34d399', solarPct: 100 },
+  { id: 'lava_world', name: getCapytorioPlanetDisplayName('lava_world', true), fullName: getCapytorioPlanetDisplayName('lava_world', false), accent: '#fb923c', solarPct: 400 },
+  { id: 'swamp_world', name: getCapytorioPlanetDisplayName('swamp_world', true), fullName: getCapytorioPlanetDisplayName('swamp_world', false), accent: '#a3e635', solarPct: 50 },
+  { id: 'zappy_world', name: getCapytorioPlanetDisplayName('zappy_world', true), fullName: getCapytorioPlanetDisplayName('zappy_world', false), accent: '#c084fc', solarPct: 20 },
+  { id: 'penguin_world', name: getCapytorioPlanetDisplayName('penguin_world', true), fullName: getCapytorioPlanetDisplayName('penguin_world', false), accent: '#38bdf8', solarPct: 1 },
 ];
 
 export interface CapytorioRemoteViewBarProps {
@@ -32,9 +36,9 @@ export const CapytorioRemoteViewBar: React.FC<CapytorioRemoteViewBarProps> = ({
   onOpenMapSearch,
 }) => {
   const rv = snap.remoteView;
-  const viewedId = rv?.viewedSurfaceId ?? snap.surfaceId ?? 'nauvis';
-  const physicalId = rv?.physicalSurfaceId ?? 'nauvis';
-  const visitedSet = new Set<CapytorioPlanetId>(rv?.visitedPlanets ?? ['nauvis']);
+  const viewedId = rv?.viewedSurfaceId ?? snap.surfaceId ?? 'capys_world';
+  const physicalId = rv?.physicalSurfaceId ?? 'capys_world';
+  const visitedSet = new Set<CapytorioPlanetId>(rv?.visitedPlanets ?? ['capys_world']);
   const unlockedSet = new Set<string>(snap.unlockedTechs ?? []);
   const platforms = snap.spacePlatforms ?? [];
 
@@ -86,11 +90,11 @@ export const CapytorioRemoteViewBar: React.FC<CapytorioRemoteViewBarProps> = ({
               const isPhysical = physicalId === p.id;
               const isViewed = viewedId === p.id;
               const discovered =
-                p.id === 'nauvis' ||
+                p.id === 'capys_world' ||
                 snap.freeBuildMode ||
                 unlockedSet.has(`planet_discovery_${p.id}`);
-              const visited = p.id === 'nauvis' || visitedSet.has(p.id);
-              const canView = p.id === 'nauvis' || snap.freeBuildMode || (discovered && visited);
+              const visited = p.id === 'capys_world' || visitedSet.has(p.id);
+              const canView = p.id === 'capys_world' || snap.freeBuildMode || (discovered && visited);
 
               return (
                 <div
@@ -104,6 +108,7 @@ export const CapytorioRemoteViewBar: React.FC<CapytorioRemoteViewBarProps> = ({
                   <button
                     type="button"
                     data-testid={`remote-surface-${p.id}`}
+                    title={p.fullName}
                     disabled={!canView}
                     onClick={() => onSelectSurface(p.id)}
                     className={`flex min-w-0 flex-1 items-center gap-1.5 text-left ${

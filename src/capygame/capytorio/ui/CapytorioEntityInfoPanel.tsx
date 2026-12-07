@@ -196,13 +196,13 @@ export interface CapytorioEntityInfoPanelProps {
   onSetSpacePlatformDestination?: (
     surfaceId: string,
     planetId:
-      | 'nauvis'
-      | 'vulcanus'
-      | 'gleba'
-      | 'fulgora'
-      | 'aquilo'
+      | 'capys_world'
+      | 'lava_world'
+      | 'swamp_world'
+      | 'zappy_world'
+      | 'penguin_world'
       | 'solar_system_edge'
-      | 'shattered_planet'
+      | 'booped_planet'
       | null
   ) => void;
 }
@@ -416,7 +416,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
               {veh.kind} · {Math.abs(veh.speedMps).toFixed(1)}m/s
             </span>
             <span className="text-[#9aa0ac] shrink-0">
-              {veh.kind === 'spidertron' ? `WP ${veh.waypoints.length}` : `Fuel ${fuelTotal}`}
+              {veh.kind === 'capytron' ? `WP ${veh.waypoints.length}` : `Fuel ${fuelTotal}`}
             </span>
           </div>
           <div className="flex items-center justify-end gap-1 px-1.5 py-1 border-t border-[#242730] bg-[#16181d]">
@@ -1026,7 +1026,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                     </span>
                   )}
                 </div>
-                {info.vehicle.kind === 'spidertron' && (
+                {info.vehicle.kind === 'capytron' && (
                   <div className="text-[#9aa0ac]">
                     Remote Waypoints: {info.vehicle.waypoints.length}
                   </div>
@@ -2172,13 +2172,13 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                       <div className="flex flex-wrap gap-1">
                         {(
                           [
-                            'nauvis',
-                            'vulcanus',
-                            'gleba',
-                            'fulgora',
-                            'aquilo',
+                            'capys_world',
+                            'lava_world',
+                            'swamp_world',
+                            'zappy_world',
+                            'penguin_world',
                             'solar_system_edge',
-                            'shattered_planet',
+                            'booped_planet',
                           ] as const
                         ).map((pid) => (
                           <button

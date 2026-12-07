@@ -168,7 +168,7 @@ export class CapytorioHeatNetwork {
   }
 
   /**
-   * Zero-allocation Aquilo thermal thaw hook: checks whether `(gx, gz)` hosts a heat source/conduit
+   * Zero-allocation Penguin World thermal thaw hook: checks whether `(gx, gz)` hosts a heat source/conduit
    * (`heat_pipe`, `heating_tower`, or `nuclear_reactor`) at `>= minTempC` (default `30 C`), and if so
    * deducts `(drawKw / 1000) * dt` MJ of heat down to `minTempC`.
    */
