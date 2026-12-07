@@ -1330,19 +1330,20 @@ test('Phase 3: HardwareGpuEngine updates uTexelSize without FXAA, resizes bloom 
   assert.equal(priv.heroContactShadowMesh.parent, null, 'dispose() removes heroContactShadowMesh from scene');
 });
 
-test('Phase 3: AaaWorldVfxEngine preserves disabled motes visibility and guards zero sunDirection; shaders and __sourceGeometry dispose safely', () => {
+test('Phase 3: AaaWorldVfxEngine preserves disabled motes visibility and omits player-following god-ray cones; shaders and __sourceGeometry dispose safely', () => {
   const vfxScene = new THREE.Scene();
   const vfx = new AaaWorldVfxEngine(vfxScene, false, 1);
   const vfxPriv = vfx as unknown as {
     motesPoints: THREE.Points;
-    godRayGroup: THREE.Group;
   };
   assert.equal(vfxPriv.motesPoints.visible, false);
+  assert.equal(
+    vfx.rootGroup.getObjectByName('CrepuscularGodRays'),
+    undefined,
+    'AaaWorldVfxEngine must not spawn player-following sky god-ray cones'
+  );
   vfx.update(0.016, 1.0, 0, 1, 0, new THREE.Vector3(0, 0, 0), 0, 0, true, false);
   assert.equal(vfxPriv.motesPoints.visible, false, 'update() never re-enables disabled motesPoints');
-  for (const child of vfxPriv.godRayGroup.children) {
-    assert.ok(Number.isFinite(child.quaternion.x) && Number.isFinite(child.quaternion.w), 'Zero sun vector yields finite god-ray quaternion');
-  }
   vfx.dispose();
 
   const manifoldMat = createSpacetimeManifoldMaterial();

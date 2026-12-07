@@ -4594,7 +4594,6 @@ export class PlayStyleManager {
     if (this.vfxEngine) {
       this.vfxEngine.rootGroup.visible = false;
       this.vfxEngine.rootGroup.matrixWorldAutoUpdate = false;
-      this.vfxEngine.godRayGroup.visible = false;
     }
     this.selectableCapyGroup.visible = false;
     this.selectableCapyGroup.matrixWorldAutoUpdate = false;
@@ -16513,9 +16512,6 @@ export class PlayStyleManager {
     if (this.vfxEngine) {
       this.vfxEngine.rootGroup.visible = showPlayableSurface;
       this.vfxEngine.rootGroup.matrixWorldAutoUpdate = showPlayableSurface;
-      if (!showPlayableSurface) {
-        this.vfxEngine.godRayGroup.visible = false;
-      }
     }
     if (this.dachshundGroup) {
       this.dachshundGroup.visible = false;
