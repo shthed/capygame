@@ -56,9 +56,14 @@ import {
   resolveWubeFactorioDataUrl,
 } from './CapytorioDataSourceIndex';
 import {
+  expandExternalSearchTerms,
+  getExternalSearchAliasText,
+  matchesExpandedSearchTerms,
+  scoreExternalSearchAliasMatch,
   toExternalFactorioHyphenId,
   toExternalFactorioUnderscoreId,
   toExternalFactorioWikiTitle,
+  toNativeCapyId,
 } from './CapytorioExternalIdCodec';
 import {
   CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID,
@@ -1910,9 +1915,24 @@ export function buildCapytorioPediaCatalog(
   }
 
   for (let i = 0; i < entries.length; i++) {
-    const ext = resolveCapytorioExternalLinks(entries[i]);
+    const entry = entries[i];
+    const ext = resolveCapytorioExternalLinks(entry);
     if (ext) {
-      entries[i].externalLinks = ext;
+      entry.externalLinks = ext;
+    }
+    const aliasChunks: string[] = [];
+    const primaryAlias = getExternalSearchAliasText(entry.id);
+    if (primaryAlias) aliasChunks.push(primaryAlias);
+    for (let r = 0; r < entry.producedByRecipes.length; r++) {
+      const recAlias = getExternalSearchAliasText(entry.producedByRecipes[r].id);
+      if (recAlias) aliasChunks.push(recAlias);
+    }
+    for (let r = 0; r < entry.unlockedRecipesForTech.length; r++) {
+      const recAlias = getExternalSearchAliasText(entry.unlockedRecipesForTech[r].id);
+      if (recAlias) aliasChunks.push(recAlias);
+    }
+    if (aliasChunks.length > 0) {
+      entry.searchText = `${entry.searchText} ${aliasChunks.join(' ')}`;
     }
   }
 
@@ -2358,6 +2378,17 @@ export function getCapytorioPediaEntry(
   const direct = list.find((e) => e.id === trimmedId);
   if (direct) return direct;
 
+  // Support external Factorio deep-link IDs via quarantined CapytorioExternalIdCodec
+  const colonIdx = trimmedId.indexOf(':');
+  const translatedId =
+    colonIdx > 0
+      ? `${trimmedId.slice(0, colonIdx + 1)}${toNativeCapyId(trimmedId.slice(colonIdx + 1))}`
+      : toNativeCapyId(trimmedId);
+  if (translatedId && translatedId !== trimmedId) {
+    const aliased = list.find((e) => e.id === translatedId);
+    if (aliased) return aliased;
+  }
+
   // Graceful fallback if a caller passes a simulation archetype ID (e.g. 'drill', 'furnace')
   if (Object.prototype.hasOwnProperty.call(CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE, trimmedId)) {
     const canonicalId = CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[trimmedId as CapytorioMachineType];
@@ -2403,7 +2434,7 @@ export function getCapytorioPediaEntry(
         usedAsTechCostIn: [],
         unlockedRecipesForTech: [],
         techPrerequisites: [],
-        searchText: `${meta.id} ${meta.name}`.toLowerCase(),
+        searchText: `${meta.id} ${meta.name} ${getExternalSearchAliasText(meta.id)}`.toLowerCase(),
       };
       const ext = resolveCapytorioExternalLinks(dynamicEntry);
       if (ext) dynamicEntry.externalLinks = ext;
@@ -2414,29 +2445,69 @@ export function getCapytorioPediaEntry(
   return fallbackAbout;
 }
 
-function computePediaSearchRelevance(entry: CapytorioPediaEntry, q: string): number {
+function computePediaSearchRelevance(
+  entry: CapytorioPediaEntry,
+  q: string,
+  expandedTerms: readonly string[]
+): number {
   const title = entry.title.toLowerCase();
   const shortName = entry.shortName.toLowerCase();
   const bareId = entry.id.replace(/^[a-z]+:/, '').toLowerCase();
   const bareIdSpaced = bareId.replace(/_/g, ' ');
 
-  if (title === q || shortName === q || bareId === q || bareIdSpaced === q) return 0;
-  if (title.startsWith(q) || shortName.startsWith(q) || bareIdSpaced.startsWith(q)) return 1;
-
-  // Word-boundary prefix match in title (e.g. "belt" -> "Transport belt", "Fast transport belt")
-  const words = title.split(/[\s\-_/:]+/);
-  for (let i = 0; i < words.length; i++) {
-    if (words[i].startsWith(q)) return 2;
+  let best = 5;
+  if (title === q || shortName === q || bareId === q || bareIdSpaced === q) {
+    best = 0;
+  } else if (title.startsWith(q) || shortName.startsWith(q) || bareIdSpaced.startsWith(q)) {
+    best = 1;
+  } else {
+    // Word-boundary prefix match in title (e.g. "belt" -> "Transport belt", "Fast transport belt")
+    const words = title.split(/[\s\-_/:]+/);
+    for (let i = 0; i < words.length; i++) {
+      if (words[i].startsWith(q)) {
+        best = 2;
+        break;
+      }
+    }
+    if (best > 3 && (title.includes(q) || shortName.includes(q) || bareId.includes(q))) {
+      best = 3;
+    }
+    if (
+      best > 4 &&
+      (entry.subtitle.toLowerCase().includes(q) ||
+        entry.categoryLabel.toLowerCase().includes(q) ||
+        (expandedTerms.length > 1 &&
+          (matchesExpandedSearchTerms(entry.title, expandedTerms) ||
+            matchesExpandedSearchTerms(entry.subtitle, expandedTerms))))
+    ) {
+      best = 4;
+    }
   }
 
-  if (title.includes(q) || shortName.includes(q) || bareId.includes(q)) return 3;
-  if (
-    entry.subtitle.toLowerCase().includes(q) ||
-    entry.categoryLabel.toLowerCase().includes(q)
-  ) {
-    return 4;
+  if (best > 0) {
+    const aliasScore = scoreExternalSearchAliasMatch(entry.id, q);
+    if (aliasScore >= 0 && aliasScore < best) {
+      best = aliasScore;
+    }
   }
-  return 5;
+  if (best > 2) {
+    for (let r = 0; r < entry.producedByRecipes.length; r++) {
+      const recScore = scoreExternalSearchAliasMatch(entry.producedByRecipes[r].id, q);
+      if (recScore >= 0) {
+        const mapped = Math.min(3, recScore + 1);
+        if (mapped < best) best = mapped;
+      }
+    }
+    for (let r = 0; r < entry.unlockedRecipesForTech.length; r++) {
+      const recScore = scoreExternalSearchAliasMatch(entry.unlockedRecipesForTech[r].id, q);
+      if (recScore >= 0) {
+        const mapped = Math.min(3, recScore + 2);
+        if (mapped < best) best = mapped;
+      }
+    }
+  }
+
+  return best;
 }
 
 /**
@@ -2455,11 +2526,21 @@ export function filterCapytorioPediaCatalog(
 ): CapytorioPediaEntry[] {
   const q = options.searchQuery.trim().toLowerCase();
   if (q.length > 0) {
+    const qSpace = q.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+    const expandedTerms = expandExternalSearchTerms(q);
     const scored: Array<{ entry: CapytorioPediaEntry; relevance: number; idx: number }> = [];
     for (let i = 0; i < catalog.length; i++) {
       const item = catalog[i];
-      if (!item.searchText.includes(q)) continue;
-      scored.push({ entry: item, relevance: computePediaSearchRelevance(item, q), idx: i });
+      const hit =
+        item.searchText.includes(q) ||
+        (qSpace !== q && item.searchText.includes(qSpace)) ||
+        (expandedTerms.length > 1 && matchesExpandedSearchTerms(item.searchText, expandedTerms));
+      if (!hit) continue;
+      scored.push({
+        entry: item,
+        relevance: computePediaSearchRelevance(item, q, expandedTerms),
+        idx: i,
+      });
     }
     scored.sort((a, b) => {
       if (a.relevance !== b.relevance) return a.relevance - b.relevance;

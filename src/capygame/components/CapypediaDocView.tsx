@@ -33,6 +33,10 @@ import {
 } from '../engine/ProjectDocsCatalog';
 import { loadProjectDocRawMarkdown } from '../engine/ProjectDocsLoader';
 import { CAPYPEDIA_ABOUT_ENTRY_ID } from '@capytorio/CapytorioStateGuard';
+import {
+  expandExternalSearchTerms,
+  matchesExpandedSearchTerms,
+} from '@capytorio/core/CapytorioExternalIdCodec';
 import { AudioService } from '../services/AudioService';
 
 const FACTORIO_BTN_IDLE =
@@ -211,9 +215,16 @@ export const CapypediaDocView: React.FC<CapypediaDocViewProps> = ({ docId, onNav
     }
     if (current.length > 0) sections.push(current);
 
+    const expandedTerms = expandExternalSearchTerms(query);
     const matched: DocBlockNode[] = [];
     for (const section of sections) {
-      const hasMatch = section.some((b) => blockToPlainText(b).toLowerCase().includes(query));
+      const hasMatch = section.some((b) => {
+        const plain = blockToPlainText(b);
+        return (
+          plain.toLowerCase().includes(query) ||
+          (expandedTerms.length > 1 && matchesExpandedSearchTerms(plain, expandedTerms))
+        );
+      });
       if (hasMatch) {
         matched.push(...section);
       }

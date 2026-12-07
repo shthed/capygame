@@ -51,6 +51,7 @@ import {
   type CapytorioRecipeId,
   type CapytorioTechId,
 } from '../core/CapytorioData';
+import { matchesExternalSearchAlias } from '../core/CapytorioExternalIdCodec';
 import type { ElectricNetworkInfoSnapshot } from '../networks/CapytorioElectricNetwork';
 import {
   CAPYTORIO_DRILL_OUTPUT_CAP,
@@ -1043,7 +1044,9 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
           r.id.toLowerCase().includes(assemblerNeedle) ||
           r.group.toLowerCase().includes(assemblerNeedle) ||
           outMeta.name.toLowerCase().includes(assemblerNeedle) ||
-          outMeta.shortName.toLowerCase().includes(assemblerNeedle)
+          outMeta.shortName.toLowerCase().includes(assemblerNeedle) ||
+          matchesExternalSearchAlias(r.id, assemblerNeedle) ||
+          matchesExternalSearchAlias(r.result, assemblerNeedle)
         );
       })
     : assemblerRecipes.filter((r) => r.group === effectiveAssemblerGroup);
@@ -2318,7 +2321,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                       (item) =>
                                         item.name.toLowerCase().includes(needle) ||
                                         item.shortName.toLowerCase().includes(needle) ||
-                                        item.id.toLowerCase().includes(needle)
+                                        item.id.toLowerCase().includes(needle) ||
+                                        matchesExternalSearchAlias(item.id, needle)
                                     )
                                     .sort((a, b) => {
                                       const aOwned = (snap.pocketItems[a.id] ?? 0) > 0 ? 1 : 0;

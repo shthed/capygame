@@ -8,6 +8,11 @@ import {
   type CapytorioTechId,
 } from '../core/CapytorioData';
 import type { CapytorioUiSnapshot } from '../sim/CapytorioFactoryEngine';
+import {
+  expandExternalSearchTerms,
+  matchesExpandedSearchTerms,
+  matchesExternalSearchAlias,
+} from '../core/CapytorioExternalIdCodec';
 import { MAX_RESEARCH_QUEUE_SLOTS, isTechMaxedOut } from '../core/CapytorioTechModifiers';
 import {
   CAPYTORIO_BTN_ACTIVE,
@@ -250,11 +255,33 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
             const q = techSearchQuery.trim().toLowerCase();
             if (!q) return true;
             const trigStr = t.researchTrigger ? describeResearchTrigger(t.researchTrigger).toLowerCase() : '';
-            return (
+            if (
               t.name.toLowerCase().includes(q) ||
               t.id.toLowerCase().includes(q) ||
               t.effectSummary.toLowerCase().includes(q) ||
-              trigStr.includes(q)
+              trigStr.includes(q) ||
+              matchesExternalSearchAlias(t.id, q)
+            ) {
+              return true;
+            }
+            if (t.unlocksSpaceLocations) {
+              for (let i = 0; i < t.unlocksSpaceLocations.length; i++) {
+                if (matchesExternalSearchAlias(t.unlocksSpaceLocations[i], q)) return true;
+              }
+            }
+            if (
+              (t.researchTrigger?.item && matchesExternalSearchAlias(t.researchTrigger.item, q)) ||
+              (t.researchTrigger?.entity && matchesExternalSearchAlias(t.researchTrigger.entity, q))
+            ) {
+              return true;
+            }
+            const expandedTerms = expandExternalSearchTerms(q);
+            return (
+              expandedTerms.length > 1 &&
+              (matchesExpandedSearchTerms(t.name, expandedTerms) ||
+                matchesExpandedSearchTerms(t.subtitle, expandedTerms) ||
+                matchesExpandedSearchTerms(t.effectSummary, expandedTerms) ||
+                matchesExpandedSearchTerms(trigStr, expandedTerms))
             );
           }).map((tech) => {
             const completed = snap.unlockedTechs.includes(tech.id);

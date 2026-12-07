@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { SlidersHorizontal, X } from 'lucide-react';
 import { CAPYTORIO_RECIPES } from '../core/CapytorioData';
+import { toNativeCapyId } from '../core/CapytorioExternalIdCodec';
 import type { CapytorioBlueprintParameterSpec } from '../core/CapytorioBlueprintContracts';
 import {
   CAPYTORIO_BTN_ACTIVE,
@@ -105,7 +106,16 @@ export const CapytorioBlueprintParamModal: React.FC<CapytorioBlueprintParamModal
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onApply(values);
+    const normalized: Record<string, string> = {};
+    for (let i = 0; i < parameters.length; i++) {
+      const p = parameters[i];
+      const raw = values[p.id] ?? '';
+      normalized[p.id] =
+        p.type === 'id' && raw.trim()
+          ? toNativeCapyId(raw.trim()).replace(/_/g, '-')
+          : raw;
+    }
+    onApply(normalized);
     if (dialogRef.current?.open) {
       dialogRef.current.close('apply');
     }
@@ -175,7 +185,7 @@ export const CapytorioBlueprintParamModal: React.FC<CapytorioBlueprintParamModal
             </p>
 
             <datalist id={listId}>
-              {CAPYTORIO_RECIPES.slice(0, 120).map((r) => (
+              {CAPYTORIO_RECIPES.map((r) => (
                 <option key={r.id} value={r.id.replace(/_/g, '-')}>
                   {r.name}
                 </option>
