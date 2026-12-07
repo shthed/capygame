@@ -42,7 +42,7 @@ import type {
 
 export const MAX_ASTEROID_CHUNKS = 64;
 export const SOLAR_SYSTEM_EDGE_ROUTE_KM = 100_000;
-export const SHATTERED_PLANET_ROUTE_KM = 4_000_000;
+export const BOOPED_PLANET_ROUTE_KM = 4_000_000;
 
 const VALID_SPACE_PLANET_IDS: ReadonlySet<string> = new Set<CapytorioPlanetId>([
   'capys_world',
@@ -87,8 +87,8 @@ export function getInterplanetaryRouteDistanceKm(
   if (fromLocation === toLocation) return 0;
   if (fromLocation === 'booped_planet' || toLocation === 'booped_planet') {
     const other = fromLocation === 'booped_planet' ? toLocation : fromLocation;
-    if (other === 'solar_system_edge') return SHATTERED_PLANET_ROUTE_KM;
-    return SHATTERED_PLANET_ROUTE_KM + getInterplanetaryRouteDistanceKm(other, 'solar_system_edge');
+    if (other === 'solar_system_edge') return BOOPED_PLANET_ROUTE_KM;
+    return BOOPED_PLANET_ROUTE_KM + getInterplanetaryRouteDistanceKm(other, 'solar_system_edge');
   }
   if (fromLocation === 'solar_system_edge' || toLocation === 'solar_system_edge') {
     const other = fromLocation === 'solar_system_edge' ? toLocation : fromLocation;
@@ -691,7 +691,7 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
           rt.solarSystemEdgeReached = true;
           engine.getPenguinWorldKernel()?.markSolarSystemEdgeReached();
           if (arrived === 'booped_planet') {
-            rt.maxShatteredDistanceKm = Math.max(rt.maxShatteredDistanceKm, SHATTERED_PLANET_ROUTE_KM);
+            rt.maxShatteredDistanceKm = Math.max(rt.maxShatteredDistanceKm, BOOPED_PLANET_ROUTE_KM);
             engine.getPenguinWorldKernel()?.recordPromethiumProgress(rt.maxShatteredDistanceKm, 0);
           }
           if (firstVictory) {

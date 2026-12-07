@@ -3,7 +3,7 @@
  *
  * Pure, zero-Three.js search & patch-clustering engine supporting:
  * - Ore patches, oil fields, geysers, scrap, and fluid vents across all 5 Space Age planets
- * - Placed buildings & machines (turrets, roboports, rocket silos, labs, boilers, pumpjacks, etc.)
+ * - Placed buildings & machines (turrets, beeports, rocket silos, labs, boilers, pumpjacks, etc.)
  * - Assemblers / furnaces / refineries / chemical plants / foundries / biochambers / EM plants
  *   filtered by active recipe or recipe output item
  * - Train stops (by station name) & storage/logistic chests (by stored item)

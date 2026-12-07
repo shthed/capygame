@@ -693,6 +693,15 @@ test('CapytorioExternalIdCodec: Factorio 2.0 blueprint interop, Lua mod hydratio
   assert.ok(lavaLinks?.wikiUrl?.endsWith('/Vulcanus'), `Unexpected planet wikiUrl: ${lavaLinks?.wikiUrl}`);
   assert.ok(lavaLinks?.factoriopediaUrl?.includes('/vulcanus'), `Unexpected planet factoriopediaUrl: ${lavaLinks?.factoriopediaUrl}`);
 
+  const remoteLinks = resolveCapytorioExternalLinks({ id: 'capytron_remote', kind: 'item', title: 'Capytron remote' });
+  assert.ok(remoteLinks?.factoriopediaUrl?.endsWith('/selection-tool/spidertron-remote'), `Unexpected capytron_remote url: ${remoteLinks?.factoriopediaUrl}`);
+  const mashLinks = resolveCapytorioExternalLinks({ id: 'yuzu_mash', kind: 'item', title: 'Yuzu mash' });
+  assert.ok(mashLinks?.factoriopediaUrl?.endsWith('/capsule/yumako-mash'), `Unexpected yuzu_mash url: ${mashLinks?.factoriopediaUrl}`);
+  const jellyLinks = resolveCapytorioExternalLinks({ id: 'lotus_jelly', kind: 'item', title: 'Lotus jelly' });
+  assert.ok(jellyLinks?.factoriopediaUrl?.endsWith('/capsule/jelly'), `Unexpected lotus_jelly url: ${jellyLinks?.factoriopediaUrl}`);
+  const defenderLinks = resolveCapytorioExternalLinks({ id: 'defender_bee_capsule', kind: 'item', title: 'Defender bee capsule' });
+  assert.ok(defenderLinks?.factoriopediaUrl?.endsWith('/capsule/defender-capsule'), `Unexpected defender_bee_capsule url: ${defenderLinks?.factoriopediaUrl}`);
+
   // 4. Strict clean-room CapytorioSaveEnvelope v1 rejects stale envelopes with retired planet keys
   const staleLegacyEnvelope = {
     format: 'capytorio-save-envelope',

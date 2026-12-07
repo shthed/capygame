@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const RETIRED_LORE_REGEX =
-  /\b(nauvis|nauvian|vulcanus|vulcanian|fulgora|fulgoran|gleba|gleban|aquilo|aquilan|shattered[_ -]planet|kovarex|yumako|jellynut|jellystem|bioflux|spidertron|roboport|biter[_ -]egg|pentapod|demolisher)\b/gi;
+  /(?<![a-z0-9])(nauvis|nauvian|vulcanus|vulcanian|fulgora|fulgoran|gleba|gleban|aquilo|aquilan|shattered[_ -]planet|kovarex|yumako|jellynut|jellystem|bioflux|spidertron|roboport|biter[_ -]egg|pentapod|demolisher)s?(?![a-z0-9])/gi;
 
 const FULL_FILE_ALLOWLIST = new Set([
   'src/capygame/capytorio/core/CapytorioExternalIdCodec.ts',

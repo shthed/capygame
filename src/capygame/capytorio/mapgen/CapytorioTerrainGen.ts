@@ -2029,19 +2029,22 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
     const entResIndex = new Int8Array(entNames.length).fill(-1);
     const entTreeStyle = new Uint8Array(entNames.length);
     for (let i = 0; i < entNames.length; i++) {
-      const name = entNames[i];
-      const mappedRes = SPACE_AGE_ENTITY_TO_RESOURCE[name];
+      const rawName = entNames[i];
+      const mappedRes = SPACE_AGE_ENTITY_TO_RESOURCE[rawName];
       if (mappedRes) {
         entResIndex[i] = RESOURCE_ID_TO_INDEX[mappedRes] ?? -1;
-      } else if (
-        name.includes('tree') ||
-        name.includes('dry') ||
-        name.includes('yuzu-melon') ||
-        name.includes('jelly') ||
-        name.includes('boompuff') ||
-        name.includes('sunnycomb')
-      ) {
-        entTreeStyle[i] = classifyCapytorioTreeStyle(name);
+      } else {
+        const nativeName = toNativeWasmEntityName(rawName);
+        if (
+          nativeName.includes('tree') ||
+          nativeName.includes('dry') ||
+          nativeName.includes('yuzu-melon') ||
+          nativeName.includes('lotus-stem') ||
+          nativeName.includes('boompuff') ||
+          nativeName.includes('sunnycomb')
+        ) {
+          entTreeStyle[i] = classifyCapytorioTreeStyle(nativeName);
+        }
       }
     }
 
@@ -2172,12 +2175,20 @@ function bakeCenteredOrbitalNauvisTexture(
       const entResIndex = new Int8Array(entNames.length).fill(-1);
       const entTreeStyle = new Uint8Array(entNames.length);
       for (let i = 0; i < entNames.length; i++) {
-        const name = entNames[i];
-        const mappedRes = SPACE_AGE_ENTITY_TO_RESOURCE[name];
+        const rawName = entNames[i];
+        const mappedRes = SPACE_AGE_ENTITY_TO_RESOURCE[rawName];
         if (mappedRes) {
           entResIndex[i] = RESOURCE_ID_TO_INDEX[mappedRes] ?? -1;
-        } else if (name.includes('tree') || name.includes('dry')) {
-          entTreeStyle[i] = classifyCapytorioTreeStyle(name);
+        } else {
+          const nativeName = toNativeWasmEntityName(rawName);
+          if (
+            nativeName.includes('tree') ||
+            nativeName.includes('dry') ||
+            nativeName.includes('yuzu-melon') ||
+            nativeName.includes('lotus-stem')
+          ) {
+            entTreeStyle[i] = classifyCapytorioTreeStyle(nativeName);
+          }
         }
       }
 
@@ -2313,7 +2324,7 @@ export function renderCapytorioPlanetPreviewRgba(
   const sanitized = sanitizeCapytorioMapGenConfig(config);
   const mgs = buildFactorioMgsFromConfig(sanitized, safePlanet);
   const renderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, toWasmNoisePlanetName(safePlanet), mgs, Math.max(1, scale));
-  const tileNames = renderer.tileNames.slice();
+  const tileNames = renderer.tileNames.map((name) => normalizeWasmTileName(name));
   const tileMetaById = tileNames.map((name, idx) =>
     buildTileMetaForFactorioTile(name, renderer.tileColors[idx])
   );

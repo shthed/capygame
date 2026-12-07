@@ -638,13 +638,13 @@ export const CapytorioItemIcon: React.FC<CapytorioItemIconProps> = ({
       case 'artificial_lotus_soil':
       case 'overgrowth_yuzu_soil':
       case 'overgrowth_lotus_soil': {
-        const isYumako = itemId.includes('yuzu_melon');
+        const isYuzu = itemId.includes('yuzu');
         const isOvergrowth = itemId.startsWith('overgrowth');
         return (
           <svg width={size} height={size} viewBox="2 2 20 20" fill="none" className={className} aria-hidden="true">
             <rect x="4" y="5" width="16" height="14" rx="1.6" fill={isOvergrowth ? '#365314' : '#4a3b2c'} stroke="#111317" strokeWidth="1.4" />
-            <circle cx="8.5" cy="10" r="2.2" fill={isYumako ? '#f59e0b' : '#84cc16'} stroke="#111317" strokeWidth="0.9" />
-            <circle cx="15" cy="14" r="2.4" fill={isYumako ? '#fbbf24' : '#a3e635'} stroke="#111317" strokeWidth="0.9" />
+            <circle cx="8.5" cy="10" r="2.2" fill={isYuzu ? '#f59e0b' : '#84cc16'} stroke="#111317" strokeWidth="0.9" />
+            <circle cx="15" cy="14" r="2.4" fill={isYuzu ? '#fbbf24' : '#a3e635'} stroke="#111317" strokeWidth="0.9" />
             {isOvergrowth && (
               <path d="M7 15.5C9.5 13 13 10.5 17 8.5" stroke="#4ade80" strokeWidth="1.6" strokeLinecap="round" />
             )}

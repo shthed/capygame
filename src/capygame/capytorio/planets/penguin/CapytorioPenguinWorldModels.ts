@@ -169,12 +169,16 @@ function mergeSimpleGeos(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   let totalVerts = 0;
   const nonIndexed: THREE.BufferGeometry[] = [];
   for (let i = 0; i < parts.length; i++) {
-    const g = parts[i].index ? parts[i].toNonIndexed() : parts[i];
+    const src = parts[i];
+    const g = src.index ? src.toNonIndexed() : src;
+    if (g !== src) src.dispose();
     if (!g.getAttribute('normal')) g.computeVertexNormals();
     const pos = g.getAttribute('position');
     if (pos) {
       totalVerts += pos.count;
       nonIndexed.push(g);
+    } else {
+      g.dispose();
     }
   }
   const positions = new Float32Array(totalVerts * 3);
@@ -387,6 +391,9 @@ export function createPenguinWorldWildlifeController(): import('../CapytorioPlan
       return activeCount;
     },
     dispose() {
+      tuxInst.dispose();
+      bellyInst.dispose();
+      accentInst.dispose();
       tuxGeo.dispose();
       bellyGeo.dispose();
       accentGeo.dispose();

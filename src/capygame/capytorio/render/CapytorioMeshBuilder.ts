@@ -2133,6 +2133,8 @@ export class Capytorio3DRenderer {
     string,
     import('../planets/CapytorioPlanetContracts').CapytorioSurfaceWildlifeController
   >();
+  private readonly wildlifeControllerList: import('../planets/CapytorioPlanetContracts').CapytorioSurfaceWildlifeController[] =
+    [];
   private wildlifeRegistrySyncCount = 0;
   private readonly wildlifeIsLiquidCb = (gx: number, gz: number): boolean =>
     sampleCapytorioTerrainForDeck(gx, gz, 1, _terrainSampleScratch).isWater;
@@ -5369,17 +5371,19 @@ export class Capytorio3DRenderer {
         const ctrl = reg.createSurfaceWildlifeController();
         if (ctrl && !this.wildlifeControllers.has(ctrl.planetId)) {
           this.wildlifeControllers.set(ctrl.planetId, ctrl);
+          this.wildlifeControllerList.push(ctrl);
           this.root.add(ctrl.root);
         } else if (ctrl) {
           ctrl.dispose();
         }
       }
     }
-    if (this.wildlifeControllers.size > 0) {
+    if (this.wildlifeControllerList.length > 0) {
       const anchorGx = Math.round((camX - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE);
       const anchorGz = Math.round((camZ - CAPYTORIO_WORLD_ORIGIN_Z) / CAPYTORIO_TILE_SIZE);
-      for (const [planetId, ctrl] of this.wildlifeControllers) {
-        const showWildlife = visible && !isSpacePlatform && lod.showSausageDogs && engine.surfaceId === planetId;
+      for (let wi = 0; wi < this.wildlifeControllerList.length; wi++) {
+        const ctrl = this.wildlifeControllerList[wi];
+        const showWildlife = visible && !isSpacePlatform && lod.showSausageDogs && engine.surfaceId === ctrl.planetId;
         ctrl.sync(
           timeSec,
           showWildlife,
@@ -7538,9 +7542,10 @@ export class Capytorio3DRenderer {
   public dispose(): void {
     this.unsubscribeLua?.();
     this.unsubscribeLua = null;
-    for (const ctrl of this.wildlifeControllers.values()) {
-      ctrl.dispose();
+    for (let wi = 0; wi < this.wildlifeControllerList.length; wi++) {
+      this.wildlifeControllerList[wi].dispose();
     }
+    this.wildlifeControllerList.length = 0;
     this.wildlifeControllers.clear();
     this.planetarySurfaceLayer.dispose();
     this.root.traverse((obj) => {

@@ -36,10 +36,10 @@ export type CapytorioTileOverlayPattern =
   | 'refined_hazard'
   | 'ice'
   | 'foundation'
-  | 'soil_yumako'
-  | 'soil_jellynut'
-  | 'overgrowth_yumako'
-  | 'overgrowth_jellynut';
+  | 'soil_yuzu'
+  | 'soil_lotus'
+  | 'overgrowth_yuzu'
+  | 'overgrowth_lotus';
 
 export interface CapytorioTileOverlaySpec {
   readonly kind: CapytorioTileOverlayKind;
@@ -56,7 +56,7 @@ export interface CapytorioTileOverlaySpec {
   /** Secondary stripe / mortar accent hex color for procedural canvas textures. */
   readonly accentColorHex: number;
   readonly pattern: CapytorioTileOverlayPattern;
-  readonly glebaCrop: 'yuzu_melon' | 'lotus_nut' | null;
+  readonly swampCrop: 'yuzu_melon' | 'lotus_nut' | null;
 }
 
 export const CAPYTORIO_TILE_OVERLAY_SPECS: Readonly<
@@ -72,7 +72,7 @@ export const CAPYTORIO_TILE_OVERLAY_SPECS: Readonly<
     colorHex: 0x6f7c42,
     accentColorHex: 0x566233,
     pattern: 'landfill',
-    glebaCrop: null,
+    swampCrop: null,
   }),
   stone_brick: Object.freeze({
     kind: 'stone_brick',
@@ -84,7 +84,7 @@ export const CAPYTORIO_TILE_OVERLAY_SPECS: Readonly<
     colorHex: 0x9b958c,
     accentColorHex: 0x6b665f,
     pattern: 'brick',
-    glebaCrop: null,
+    swampCrop: null,
   }),
   concrete: Object.freeze({
     kind: 'concrete',
@@ -96,7 +96,7 @@ export const CAPYTORIO_TILE_OVERLAY_SPECS: Readonly<
     colorHex: 0x8a9099,
     accentColorHex: 0x686e77,
     pattern: 'concrete',
-    glebaCrop: null,
+    swampCrop: null,
   }),
   hazard_concrete: Object.freeze({
     kind: 'hazard_concrete',
@@ -108,7 +108,7 @@ export const CAPYTORIO_TILE_OVERLAY_SPECS: Readonly<
     colorHex: 0xd9a81e,
     accentColorHex: 0x2a2d34,
     pattern: 'hazard',
-    glebaCrop: null,
+    swampCrop: null,
   }),
   refined_concrete: Object.freeze({
     kind: 'refined_concrete',
@@ -120,7 +120,7 @@ export const CAPYTORIO_TILE_OVERLAY_SPECS: Readonly<
     colorHex: 0x6c7380,
     accentColorHex: 0x4b515c,
     pattern: 'refined',
-    glebaCrop: null,
+    swampCrop: null,
   }),
   refined_hazard_concrete: Object.freeze({
     kind: 'refined_hazard_concrete',
@@ -132,7 +132,7 @@ export const CAPYTORIO_TILE_OVERLAY_SPECS: Readonly<
     colorHex: 0xeab308,
     accentColorHex: 0x1f242b,
     pattern: 'refined_hazard',
-    glebaCrop: null,
+    swampCrop: null,
   }),
   ice_platform: Object.freeze({
     kind: 'ice_platform',
@@ -144,7 +144,7 @@ export const CAPYTORIO_TILE_OVERLAY_SPECS: Readonly<
     colorHex: 0x9bd7f2,
     accentColorHex: 0xcbeeff,
     pattern: 'ice',
-    glebaCrop: null,
+    swampCrop: null,
   }),
   foundation: Object.freeze({
     kind: 'foundation',
@@ -156,55 +156,55 @@ export const CAPYTORIO_TILE_OVERLAY_SPECS: Readonly<
     colorHex: 0x475569,
     accentColorHex: 0x334155,
     pattern: 'foundation',
-    glebaCrop: null,
+    swampCrop: null,
   }),
   artificial_yuzu_soil: Object.freeze({
     kind: 'artificial_yuzu_soil',
     itemId: 'artificial_yuzu_soil',
-    label: 'Artificial yuzu_melon soil',
+    label: 'Artificial yuzu soil',
     walkSpeedMultiplier: 1.0,
     vehicleSpeedMultiplier: 1.0,
     solidifiesWater: true,
     colorHex: 0xa16207,
     accentColorHex: 0xd97706,
-    pattern: 'soil_yumako',
-    glebaCrop: 'yuzu_melon',
+    pattern: 'soil_yuzu',
+    swampCrop: 'yuzu_melon',
   }),
   artificial_lotus_soil: Object.freeze({
     kind: 'artificial_lotus_soil',
     itemId: 'artificial_lotus_soil',
-    label: 'Artificial lotus_nut soil',
+    label: 'Artificial lotus soil',
     walkSpeedMultiplier: 1.0,
     vehicleSpeedMultiplier: 1.0,
     solidifiesWater: true,
     colorHex: 0x4d7c0f,
     accentColorHex: 0x84cc16,
-    pattern: 'soil_jellynut',
-    glebaCrop: 'lotus_nut',
+    pattern: 'soil_lotus',
+    swampCrop: 'lotus_nut',
   }),
   overgrowth_yuzu_soil: Object.freeze({
     kind: 'overgrowth_yuzu_soil',
     itemId: 'overgrowth_yuzu_soil',
-    label: 'Overgrowth yuzu_melon soil',
+    label: 'Overgrowth yuzu soil',
     walkSpeedMultiplier: 1.0,
     vehicleSpeedMultiplier: 1.0,
     solidifiesWater: true,
     colorHex: 0xb45309,
     accentColorHex: 0xf59e0b,
-    pattern: 'overgrowth_yumako',
-    glebaCrop: 'yuzu_melon',
+    pattern: 'overgrowth_yuzu',
+    swampCrop: 'yuzu_melon',
   }),
   overgrowth_lotus_soil: Object.freeze({
     kind: 'overgrowth_lotus_soil',
     itemId: 'overgrowth_lotus_soil',
-    label: 'Overgrowth lotus_nut soil',
+    label: 'Overgrowth lotus soil',
     walkSpeedMultiplier: 1.0,
     vehicleSpeedMultiplier: 1.0,
     solidifiesWater: true,
     colorHex: 0x3f6212,
     accentColorHex: 0xa3e635,
-    pattern: 'overgrowth_jellynut',
-    glebaCrop: 'lotus_nut',
+    pattern: 'overgrowth_lotus',
+    swampCrop: 'lotus_nut',
   }),
 });
 

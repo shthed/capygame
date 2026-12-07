@@ -40,13 +40,13 @@ export const WASM_SAFE_BATCH_SIZE = 2048;
  * broad continent cohesion, blended seamlessly with exact 1:1 physical tiles/radian near the
  * Capytorio landing hemisphere (`CAPYTORIO_PLANET_TILES_PER_RAD`).
  */
-export const NAUVIS_PLANET_MACRO_TILES_PER_RAD = 14_000;
+export const CAPYS_WORLD_PLANET_MACRO_TILES_PER_RAD = 14_000;
 
 /** Tangent pyramid spans (tiles) matching Ring 5 (131,072) -> Regional (524,288) -> Continental (2,097,152) */
-export const NAUVIS_PYRAMID_REGIONAL_SIZE = 128;
-export const NAUVIS_PYRAMID_REGIONAL_SCALE = 4096; // 128 * 4096 = 524,288 tiles = 1,310.72 km
-export const NAUVIS_PYRAMID_CONTINENTAL_SIZE = 128;
-export const NAUVIS_PYRAMID_CONTINENTAL_SCALE = 16384; // 128 * 16384 = 2,097,152 tiles = 5,242.88 km
+export const CAPYS_WORLD_PYRAMID_REGIONAL_SIZE = 128;
+export const CAPYS_WORLD_PYRAMID_REGIONAL_SCALE = 4096; // 128 * 4096 = 524,288 tiles = 1,310.72 km
+export const CAPYS_WORLD_PYRAMID_CONTINENTAL_SIZE = 128;
+export const CAPYS_WORLD_PYRAMID_CONTINENTAL_SCALE = 16384; // 128 * 16384 = 2,097,152 tiles = 5,242.88 km
 
 /**
  * Near-anchor tangent blend scale so Ring 4/5 (164-328 km) dissolves smoothly into the planet globe
@@ -727,7 +727,7 @@ export function bakeCapytorioMacroClipmapChunkRGBA(
 export function bakeNauvisOrbitalPyramidLevel(
   config: CapytorioMapGenConfig,
   scale: number,
-  size: number = NAUVIS_PYRAMID_REGIONAL_SIZE,
+  size: number = CAPYS_WORLD_PYRAMID_REGIONAL_SIZE,
   centerTileX: number = 0,
   centerTileZ: number = 0,
   planetId: CapytorioPlanetId = 'capys_world'
@@ -836,7 +836,7 @@ export function bakePlanetEquirectangularMap(
           ? 7_200
           : planetId === 'swamp_world'
             ? 8_400
-            : NAUVIS_PLANET_MACRO_TILES_PER_RAD;
+            : CAPYS_WORLD_PLANET_MACRO_TILES_PER_RAD;
 
   let sumR = 0;
   let sumG = 0;
@@ -955,16 +955,16 @@ export function bakePlanetEquirectangularMap(
   if (includeOrbitalPyramid) {
     const regional = bakeNauvisOrbitalPyramidLevel(
       config,
-      NAUVIS_PYRAMID_REGIONAL_SCALE,
-      NAUVIS_PYRAMID_REGIONAL_SIZE,
+      CAPYS_WORLD_PYRAMID_REGIONAL_SCALE,
+      CAPYS_WORLD_PYRAMID_REGIONAL_SIZE,
       0,
       0,
       planetId
     );
     const continental = bakeNauvisOrbitalPyramidLevel(
       config,
-      NAUVIS_PYRAMID_CONTINENTAL_SCALE,
-      NAUVIS_PYRAMID_CONTINENTAL_SIZE,
+      CAPYS_WORLD_PYRAMID_CONTINENTAL_SCALE,
+      CAPYS_WORLD_PYRAMID_CONTINENTAL_SIZE,
       0,
       0,
       planetId

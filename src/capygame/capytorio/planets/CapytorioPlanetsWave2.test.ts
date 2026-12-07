@@ -38,7 +38,7 @@ import { DEFAULT_CAPYTORIO_SURFACE_PROPERTIES } from '../sim/CapytorioSurfaceSta
 import { isCapytorioWaterTerrain, sampleCapytorioTerrain, setActiveCapytorioPlanet } from '../mapgen/CapytorioTerrainGen';
 import { CapytorioSausageDogSystem } from '../dogs/CapytorioSausageDogSystem';
 import { CapytorioTriggerTechs } from '../core/CapytorioTriggerTechs';
-import { CapytorioSpacePlatformEngine, SHATTERED_PLANET_ROUTE_KM, SOLAR_SYSTEM_EDGE_ROUTE_KM } from '../space/CapytorioSpacePlatformEngine';
+import { CapytorioSpacePlatformEngine, BOOPED_PLANET_ROUTE_KM, SOLAR_SYSTEM_EDGE_ROUTE_KM } from '../space/CapytorioSpacePlatformEngine';
 import { CapytorioLavaWorldKernel } from './lava/CapytorioLavaWorldKernel';
 import { CapytorioZappyWorldKernel } from './zappy/CapytorioZappyWorldKernel';
 import {
@@ -357,7 +357,7 @@ test('Swamp World 5x5 Captive kennel capture-spawner trigger & Bio-nectar-fed Sa
     const steps = Math.ceil((CAPTIVE_KENNEL_CYCLE_SEC + 1) / 0.5);
     for (let i = 0; i < steps; i++) swamp_world.step(engine, 0.5, 0, 0);
 
-    assert.ok((captive.outputBuffer.sausage_pup ?? 0) >= 5, 'Bio-nectar-fed Captive kennel must produce Biter eggs');
+    assert.ok((captive.outputBuffer.sausage_pup ?? 0) >= 5, 'Bio-nectar-fed Captive kennel must produce Sausage pups');
     assert.equal(captive.inputBuffer.bio_nectar, 1, 'Captive kennel must consume 1 Bio-nectar per cycle');
   } finally {
     setActiveCapytorioPlanet('capys_world');
@@ -1129,7 +1129,7 @@ test('Penguin World 13: Railgun turret, Solar System Edge -> Booped Planet (Prom
       false
     );
     assert.equal(shatRoute.ok, true, `Route to Booped Planet must succeed: ${shatRoute.reason}`);
-    assert.equal(space.getPlatform(platSurface.surfaceId)?.routeDistanceKm, SHATTERED_PLANET_ROUTE_KM);
+    assert.equal(space.getPlatform(platSurface.surfaceId)?.routeDistanceKm, BOOPED_PLANET_ROUTE_KM);
 
     for (const k of Object.keys(collector.outputBuffer)) delete collector.outputBuffer[k];
     const promIdx = space.spawnTestAsteroid(platSurface.surfaceId, 3, 3, 13, 2, 0, 0); // Huge Promethium (1000 HP -> 1 Railgun shot) within Collector 10-tile radius
