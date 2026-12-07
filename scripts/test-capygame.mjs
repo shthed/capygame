@@ -2173,7 +2173,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
       hasAaaVfxEngine: Boolean(
         mgr.vfxEngine?.burstInstancedMesh &&
           mgr.vfxEngine?.motesPoints &&
-          mgr.vfxEngine?.godRayGroup
+          !mgr.vfxEngine?.rootGroup?.getObjectByName('CrepuscularGodRays')
       ),
       vfxBurstActive: activeBurstParticles >= 4,
       cameraTraumaDecays: traumaPeak >= 0.48 && traumaAfterStep < traumaPeak,
