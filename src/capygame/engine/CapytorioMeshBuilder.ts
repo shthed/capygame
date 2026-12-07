@@ -2145,6 +2145,7 @@ export class Capytorio3DRenderer {
   private lastProxyMachinesOn = false;
   private lastProxyBeltsOn = false;
   private lastProxyScale = -1;
+  private readonly autoCullInstancedMeshes: THREE.InstancedMesh[] = [];
 
   constructor() {
     this.root.name = 'Capytorio3DRendererRoot';
@@ -3316,6 +3317,35 @@ export class Capytorio3DRenderer {
     this.unsubscribeLua = subscribeCapytorioLuaChanges(() => {
       this.clearAltModeBadgeCache();
     });
+
+    // Collect all initially empty InstancedMeshes under this.root and hide them until populated
+    // so Three.js skips walking and compiling shaders for unbuilt belt/bot/proxy/search pools on cold boot.
+    this.root.traverse((obj) => {
+      if ((obj as THREE.InstancedMesh).isInstancedMesh) {
+        const inst = obj as THREE.InstancedMesh;
+        if (inst.count === 0) {
+          this.autoCullInstancedMeshes.push(inst);
+          inst.visible = false;
+          inst.userData.__capyHiddenByZeroCount = true;
+        }
+      }
+    });
+  }
+
+  private syncAutoCulledInstancedVisibility(): void {
+    const list = this.autoCullInstancedMeshes;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      if (m.count <= 0) {
+        if (m.visible) {
+          m.visible = false;
+          m.userData.__capyHiddenByZeroCount = true;
+        }
+      } else if (m.userData.__capyHiddenByZeroCount) {
+        m.visible = true;
+        m.userData.__capyHiddenByZeroCount = false;
+      }
+    }
   }
 
   private clearAltModeBadgeCache(): void {
@@ -5367,7 +5397,7 @@ export class Capytorio3DRenderer {
 
       // Keep 3D groundDeck strictly crisp (lodStep 1..2 only); distant vistas use mipmapped clipmap rings!
       const lodStep = lod.groundDeckLodStep;
-      const snapTiles = Math.max(4, 4 * lodStep);
+      const snapTiles = Math.max(8, 8 * lodStep);
       const rawCenterGx = (camX - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE;
       const rawCenterGz = (camZ - CAPYTORIO_WORLD_ORIGIN_Z) / CAPYTORIO_TILE_SIZE;
       // Hysteresis: keep the current snap until the camera drifts > 0.75 * snapTiles from it,
@@ -7200,6 +7230,7 @@ export class Capytorio3DRenderer {
       this.inspectRingMesh.visible = false;
     }
     profSubEnd('capy_sync_cursor');
+    this.syncAutoCulledInstancedVisibility();
   }
 
   /**

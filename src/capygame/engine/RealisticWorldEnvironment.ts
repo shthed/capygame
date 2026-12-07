@@ -1757,6 +1757,24 @@ export class RealisticWorldEnvironment {
     splashInstanced.instanceMatrix.needsUpdate = true;
     group.add(splashInstanced);
 
+    // Freeze all static Home Pool masonry, boulders, tap post, and lantern meshes so Forest Games
+    // skips per-frame matrix recomputation while keeping animated water/stream/foam/mess/splashes dynamic.
+    const poolDynamic = new Set<THREE.Object3D>([
+      waterMesh,
+      tapStreamMesh,
+      tapFoamRing,
+      messGroup,
+      splashInstanced,
+      ...messLobes,
+    ]);
+    group.updateMatrixWorld(true);
+    group.traverse((node) => {
+      if (!poolDynamic.has(node)) {
+        node.updateMatrix();
+        node.matrixAutoUpdate = false;
+      }
+    });
+
     return {
       group,
       tapFixtureGroup,
@@ -2603,6 +2621,23 @@ export class RealisticWorldEnvironment {
       this.applyProceduralFruitGrowthVisuals(slot, variety.colorHex);
       slots.push(slot);
     }
+
+    // Freeze static trunk, branch skeleton, foliage instanced mesh, and rigid blossom/calyx geometry;
+    // only swayPivot and each fruit slot's growing mesh/sphere/blossom/calyx pivots animate.
+    const treeDynamic = new Set<THREE.Object3D>([swayPivot]);
+    for (let i = 0; i < slots.length; i++) {
+      treeDynamic.add(slots[i].mesh);
+      treeDynamic.add(slots[i].fruitSphere);
+      treeDynamic.add(slots[i].blossomGroup);
+      treeDynamic.add(slots[i].calyxGroup);
+    }
+    rootGroup.updateMatrixWorld(true);
+    rootGroup.traverse((node) => {
+      if (!treeDynamic.has(node)) {
+        node.updateMatrix();
+        node.matrixAutoUpdate = false;
+      }
+    });
 
     return {
       id,

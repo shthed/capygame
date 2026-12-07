@@ -1659,6 +1659,30 @@ export class CapyModelGenerator {
     };
 
     this.applyCabooseLodTier(group, initialLodTier);
+
+    // Freeze matrixAutoUpdate on rigid decorative caboose children while keeping animated joints dynamic
+    const cabooseDynamic = new Set<THREE.Object3D>([
+      group,
+      tailGroup,
+      lodTier1Group,
+      lodTier2Group,
+      lodTier3Group,
+      legBL,
+      legBR,
+    ]);
+    for (const limb of [legBL, legBR]) {
+      if (limb.userData?.lowerJoint) cabooseDynamic.add(limb.userData.lowerJoint as THREE.Object3D);
+      if (limb.userData?.pawGroup) cabooseDynamic.add(limb.userData.pawGroup as THREE.Object3D);
+      if (limb.userData?.toeGroup) cabooseDynamic.add(limb.userData.toeGroup as THREE.Object3D);
+    }
+    group.updateMatrixWorld(true);
+    group.traverse((node) => {
+      if (!cabooseDynamic.has(node)) {
+        node.updateMatrix();
+        node.matrixAutoUpdate = false;
+      }
+    });
+
     return group;
   }
 
