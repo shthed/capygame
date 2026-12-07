@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.86.2] - 2026-12-07
+## [1.86.2] - 2026-12-07 ([#112](https://github.com/shthed/capygame/pull/112))
 
 - Removed the 4 player-following sky god-ray cones (`CrepuscularGodRays`) and their shader from `AaaWorldVfxEngine.ts`, eliminating distracting floating light streaks across Capytorio and Forest Games while saving 4 additive draw calls and a shader program. *(Est. ~1h by hand / ~3m AI)*
 
