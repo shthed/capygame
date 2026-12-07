@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseCapytorioLuaPackBundle } from '../src/capygame/engine/CapytorioLuaParser.ts';
+import { parseCapytorioLuaPackBundle } from '../src/capygame/capytorio/core/CapytorioLuaParser.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'public/data/capytorio');
 const OUT_PATH = path.join(DATA_DIR, 'catalog-manifest.json');

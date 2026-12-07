@@ -6,7 +6,7 @@ CapyGame's own source code is licensed under **PolyForm Noncommercial License 1.
 
 ## 1. Vendored Third-Party Code
 
-### `factorio-mapgen` (`src/capygame/engine/capytorio/factorioMapgen/`)
+### `factorio-mapgen` (`src/capygame/capytorio/mapgen/factorioMapgen/`)
 
 - **Component**: Multi-planet Space Age (`nauvis`, `vulcanus`, `gleba`, `fulgora`, `aquilo`) noise-expression compiler, WebAssembly SIMD noise kernel, and chunk tile/entity autoplace engine (`noise.js`, `preview.js`, `index.ts`, and TypeScript declarations).
 - **Upstream Repository**: [frankh/factorio-mapgen](https://github.com/frankh/factorio-mapgen)
@@ -37,7 +37,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Factorio Map Exchange String Codec (`src/capygame/engine/capytorio/FactorioMapExchangeCodec.ts`)
+### Factorio Map Exchange String Codec (`src/capygame/capytorio/core/FactorioMapExchangeCodec.ts`)
 
 - **Component**: Factorio 1.1 / 2.0 / 2.1 Map Exchange String (`>>>...<<<`) binary codec and world-generation presets.
 - **License**: `MIT`
@@ -46,7 +46,7 @@ SOFTWARE.
 
 ## 2. Factorio & Wube Software Data Notice
 
-- **Files**: `src/capygame/engine/capytorio/factorioMapgen/spaceAgeNoiseData.js`, `src/capygame/engine/capytorio/factorioMapgen/nauvisNoiseData.js` (and Lua prototype reference data used to inspire Capytorio recipes and technologies).
+- **Files**: `src/capygame/capytorio/mapgen/factorioMapgen/spaceAgeNoiseData.js`, `src/capygame/capytorio/mapgen/factorioMapgen/nauvisNoiseData.js` (and Lua prototype reference data used to inspire Capytorio recipes and technologies).
 - **Notice**: `spaceAgeNoiseData.js` contains extracted Base + Space Age (`nauvis`, `vulcanus`, `gleba`, `fulgora`, `aquilo`) noise-expression and autoplace prototype reference definitions from **Factorio** (**Copyright Wube Software**; public reference repository: [wube/factorio-data](https://github.com/wube/factorio-data)).
 - **Non-Affiliation**: CapyGame and Capytorio are unofficial fan tributes and are not affiliated with or endorsed by Wube Software. Factorio is a trademark and copyright of Wube Software.
 

@@ -21,7 +21,7 @@ import {
 } from '../config/appVersion';
 import {
   CAPYPEDIA_ABOUT_ENTRY_ID,
-} from '../engine/capytorio/CapytorioStateGuard';
+} from '@capytorio/CapytorioStateGuard';
 import { CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID } from '../engine/ProjectDocsCatalog';
 import {
   clearCheckedPrTestingSteps,

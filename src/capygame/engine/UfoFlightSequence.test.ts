@@ -666,7 +666,7 @@ test('Capytorio UFO air flight gates Land UFO by low altitude + dry land, shows 
     ) +
     '\n' +
     fs.readFileSync(
-      path.join(repoRoot, 'src/capygame/engine/capytorio/CapytorioPlayController.ts'),
+      path.join(repoRoot, 'src/capygame/capytorio/sim/CapytorioPlayController.ts'),
       'utf8'
     );
   assert.match(managerSrc, /public flyAirFlightUfoHome\(\): boolean/);
@@ -678,7 +678,7 @@ test('Capytorio UFO air flight gates Land UFO by low altitude + dry land, shows 
   assert.match(managerSrc, /if \(this\.(?:host\.)?ufoFlightState\.phase === 'air_flight'\) return;/);
 
   const infoPanelSrc = fs.readFileSync(
-    path.join(repoRoot, 'src/capygame/components/CapytorioEntityInfoPanel.tsx'),
+    path.join(repoRoot, 'src/capygame/capytorio/ui/CapytorioEntityInfoPanel.tsx'),
     'utf8'
   );
   assert.match(infoPanelSrc, /data-testid="capytorio-info-coords"/);
@@ -817,7 +817,7 @@ test('Capytorio rapid universe descent zooms all the way from Multiverse to plan
   assert.match(viewSrc, /deployLandingPadOnTouchdown:\s*!curScale\.isCapytorioOrbitalFlight/);
 
   const meshSrc = fs.readFileSync(
-    path.join(repoRoot, 'src/capygame/engine/CapytorioMeshBuilder.ts'),
+    path.join(repoRoot, 'src/capygame/capytorio/render/CapytorioMeshBuilder.ts'),
     'utf8'
   );
   assert.match(meshSrc, /public setLandingPadDeployProgress\(progress01:\s*number\)/);
@@ -902,7 +902,7 @@ test('flying UFO HUD height readout, UFO-locked camera framing across all altitu
   // 5. Verify inline altitude HUD in CapytorioEntityInfoPanel and PlayStyleManager air-flight culling + camera lock wiring
   const repoRoot = path.resolve(import.meta.dirname, '../../..');
   const infoPanelSrc = fs.readFileSync(
-    path.join(repoRoot, 'src/capygame/components/CapytorioEntityInfoPanel.tsx'),
+    path.join(repoRoot, 'src/capygame/capytorio/ui/CapytorioEntityInfoPanel.tsx'),
     'utf8'
   );
   assert.match(infoPanelSrc, /data-testid="ufo-altitude-readout"/);
@@ -1000,7 +1000,7 @@ test('high-altitude UFO stays solid above 7 km (clipmap depthTest always ON) and
   // 3. Verify rendering depth-sorting invariants so UFO never turns transparent or disappears between 7 km and 240 km
   const repoRoot = path.resolve(import.meta.dirname, '../../..');
   const clipmapSrc = fs.readFileSync(
-    path.join(repoRoot, 'src/capygame/engine/capytorio/CapytorioPlanetarySurfaceLayer.ts'),
+    path.join(repoRoot, 'src/capygame/capytorio/mapgen/CapytorioPlanetarySurfaceLayer.ts'),
     'utf8'
   );
   assert.doesNotMatch(
@@ -1048,7 +1048,7 @@ test('UFO flies forward (-Z nose along velocity), auto-lands over pad on zoom-in
     CAPYTORIO_ZOOM_MIN_DIST,
     computeCapytorioZoomStep,
   } = await import('./UniverseScaleMath');
-  const { CapytorioFactoryEngine } = await import('./CapytorioFactoryEngine');
+  const { CapytorioFactoryEngine } = await import('@capytorio/sim/CapytorioFactoryEngine');
 
   // 1. UFO forward orientation: local -Z nose = (-sin(yaw), -cos(yaw)) must align with travel direction
   const site = getUfoLandingSiteSpec('capytorio');
@@ -1264,7 +1264,7 @@ test('Parked UFO never auto-boards on click or [E] key; only the Board UFO butto
     ) +
     '\n' +
     fs.readFileSync(
-      path.join(repoRoot, 'src/capygame/engine/capytorio/CapytorioPlayController.ts'),
+      path.join(repoRoot, 'src/capygame/capytorio/sim/CapytorioPlayController.ts'),
       'utf8'
     );
   const viewSrc = fs.readFileSync(
@@ -1372,7 +1372,7 @@ test('on-foot Home walks back to wherever the UFO is landed while in-flight Home
     ) +
     '\n' +
     fs.readFileSync(
-      path.join(repoRoot, 'src/capygame/engine/capytorio/CapytorioPlayController.ts'),
+      path.join(repoRoot, 'src/capygame/capytorio/sim/CapytorioPlayController.ts'),
       'utf8'
     );
   assert.match(
@@ -1903,7 +1903,7 @@ test('Orbital UFO landing into Capytorio keeps PhysicsWorldBridge activeDistrict
     'utf8'
   );
   const controllerSrc = fs.readFileSync(
-    path.join(repoRoot, 'src/capygame/engine/capytorio/CapytorioPlayController.ts'),
+    path.join(repoRoot, 'src/capygame/capytorio/sim/CapytorioPlayController.ts'),
     'utf8'
   );
 
@@ -2218,14 +2218,14 @@ test('Capytorio Undo toast sits cleanly below top-left Undo/Redo bar and tutoria
   assert.match(viewSrc, /data-testid="cosmic-hud"[\s\S]{0,400}isCapytorioGame \|\| \(!toastText && !isAdvancedMode\)[\s\S]{0,60}\? 'hidden'/);
 
   const directorSrc = fs.readFileSync(
-    path.join(repoRoot, 'src/capygame/components/CapytorioTutorialDirectorBar.tsx'),
+    path.join(repoRoot, 'src/capygame/capytorio/ui/CapytorioTutorialDirectorBar.tsx'),
     'utf8'
   );
   assert.match(directorSrc, /snapshot\.status === 'paused_by_distance'/);
   assert.match(directorSrc, /Paused · Return to Resume/);
 
   const controllerSrc = fs.readFileSync(
-    path.join(repoRoot, 'src/capygame/engine/capytorio/CapytorioPlayController.ts'),
+    path.join(repoRoot, 'src/capygame/capytorio/sim/CapytorioPlayController.ts'),
     'utf8'
   );
   assert.match(controllerSrc, /ensureTutorialInspectToolActive/);
@@ -2333,7 +2333,7 @@ test('resolveTreeClusterWeavePush lets the Capybara weave and squeeze through de
 test('Boop HUD button is labeled Boop [Space] and supports press-and-hold rapid booping', () => {
   const repoRoot = path.resolve(import.meta.dirname, '../../..');
   const barSrc = fs.readFileSync(
-    path.join(repoRoot, 'src/capygame/components/capytorio/CapytorioVehicleHudBar.tsx'),
+    path.join(repoRoot, 'src/capygame/capytorio/ui/CapytorioVehicleHudBar.tsx'),
     'utf8'
   );
   assert.match(barSrc, /<span>Boop \[Space\]<\/span>/);

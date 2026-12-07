@@ -19,7 +19,7 @@ export {
   type BountyProgressItem,
 };
 
-import type { CapytorioSerializedState } from './engine/CapytorioFactoryEngine';
+import type { CapytorioSerializedState } from '@capytorio/index';
 export type PlayStyle = 'sanctuary' | 'spore' | 'capytorio' | 'runner' | 'fallguys';
 export type TopLevelGameMode = 'infinite_zoom' | 'forest_games' | 'capytorio';
 export type ForestSubMode = 'sanctuary' | 'spore' | 'runner' | 'fallguys';

@@ -35,7 +35,7 @@ import {
   type BountyEventType,
 } from '../engine/GameplayFunMath';
 
-import { sanitizeCapytorioStateShallow } from '../engine/capytorio/CapytorioStateGuard';
+import { sanitizeCapytorioStateShallow } from '@capytorio/CapytorioStateGuard';
 import { CAPYGAME_VERSION } from '../config/appVersion';
 import {
   type ProceduralGameConfig,

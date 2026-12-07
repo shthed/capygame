@@ -39,7 +39,7 @@ import {
 import {
   capytorioGridToWorldXLite,
   capytorioGridToWorldZLite,
-} from '../capytorio/CapytorioStateGuard';
+} from '@capytorio/CapytorioStateGuard';
 
 test('heat_pipe is walkable (non-solid) while solid buildings remain colliders', () => {
   assert.equal(isCapytorioHeatPipeVariant('heat_pipe'), true);

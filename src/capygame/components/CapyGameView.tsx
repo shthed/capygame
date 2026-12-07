@@ -106,18 +106,23 @@ import {
   type PersistedPediaCategory,
 } from '../engine/WindowUiState';
 import type {
+  CapytorioCraftGroupTab,
+  CapytorioDrawerTab,
+  CapytorioHudProps,
   CapytorioItemId,
   CapytorioLuaCatalogInfo,
+  CapytorioMapSearchHighlight,
+  CapytorioMapSearchPin,
   CapytorioRecipeId,
-} from '../engine/CapytorioData';
-import type {
   CapytorioTileInspection,
   CapytorioUiSnapshot,
-} from '../engine/CapytorioFactoryEngine';
+  StarterTutorialSnapshot,
+  StarterTutorialSpeed,
+} from '@capytorio/index';
 import {
   getLoadedCapytorioRuntime,
   loadCapytorioRuntime,
-} from '../engine/capytorio/CapytorioModuleLoader';
+} from '@capytorio/CapytorioModuleLoader';
 import {
   CAPYPEDIA_ABOUT_ENTRY_ID,
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
@@ -127,21 +132,16 @@ import {
   resolveCapytorioClipboardPointerAction,
   resolveContextualHelpPediaTarget,
   shouldUseCanvasMouseDragMouselook,
-} from '../engine/capytorio/CapytorioStateGuard';
-import type {
-  CapytorioCraftGroupTab,
-  CapytorioDrawerTab,
-  CapytorioHudProps,
-} from './CapytorioHud';
+} from '@capytorio/CapytorioStateGuard';
 import { createLiveTelemetryStore, TelemetryReadout } from './TelemetryReadout';
 import { CapyWebGlContextBanner } from './hud/CapyWebGlContextBanner';
 import { CapySaveConflictBanner } from './hud/CapySaveConflictBanner';
 
 const LazyCapytorioHud = React.lazy(() =>
-  import('./CapytorioHud').then((m) => ({ default: m.CapytorioHud }))
+  import('@capytorio/ui/CapytorioHud').then((m) => ({ default: m.CapytorioHud }))
 );
 const LazyCapytorioPediaView = React.lazy(() =>
-  import('./CapytorioPediaView').then((m) => ({ default: m.CapytorioPediaView }))
+  import('@capytorio/ui/CapytorioPediaView').then((m) => ({ default: m.CapytorioPediaView }))
 );
 const LazyCapyPrivacyModal = React.lazy(() =>
   import('./CapyAboutModal').then((m) => ({ default: m.CapyPrivacyModal }))
@@ -156,14 +156,10 @@ const LazyCapyTutorialBanner = React.lazy(() =>
   import('./CapyAboutModal').then((m) => ({ default: m.CapyTutorialBanner }))
 );
 const LazyCapytorioTutorialDirectorBar = React.lazy(() =>
-  import('./CapytorioTutorialDirectorBar').then((m) => ({
+  import('@capytorio/ui/CapytorioTutorialDirectorBar').then((m) => ({
     default: m.CapytorioTutorialDirectorBar,
   }))
 );
-import type {
-  StarterTutorialSnapshot,
-  StarterTutorialSpeed,
-} from '../engine/capytorio/CapytorioTutorialRunnerCore';
 const LazyCapyJsonConfigModal = React.lazy(() =>
   import('./CapyJsonConfigModal').then((m) => ({ default: m.CapyJsonConfigModal }))
 );
@@ -1596,18 +1592,14 @@ export const CapyGameView: React.FC = () => {
   );
 
   const handleRefreshMapPins = useCallback(
-    (pins: ReadonlyArray<import('../engine/capytorio/CapytorioMapSearch').CapytorioMapSearchPin>) => {
+    (pins: ReadonlyArray<CapytorioMapSearchPin>) => {
       return managerRef.current?.refreshCapytorioMapPins(pins) ?? [...pins];
     },
     []
   );
 
   const handleSetMapSearchHighlights = useCallback(
-    (
-      highlights: ReadonlyArray<
-        import('../engine/capytorio/CapytorioMapSearch').CapytorioMapSearchHighlight
-      >
-    ) => {
+    (highlights: ReadonlyArray<CapytorioMapSearchHighlight>) => {
       managerRef.current?.setCapytorioMapSearchHighlights(highlights);
     },
     []

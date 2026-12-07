@@ -2227,7 +2227,7 @@ test('Cold-load LCP & lazy-boot optimization: GPU presets, lazy Alpine mountains
 
   // 10. Capytorio secondary top-right bar removes duplicate Pause/Help/Settings/Menu buttons
   const capytorioHudSrc = fs.readFileSync(
-    path.resolve(root, 'src/capygame/components/CapytorioHud.tsx'),
+    path.resolve(root, 'src/capygame/capytorio/ui/CapytorioHud.tsx'),
     'utf8'
   );
   assert.equal(
@@ -2259,7 +2259,7 @@ test('Phase 6 Runtime Performance Invariants: Mode-Scoped Lazy Surface Build, Le
     'utf8'
   );
   const capytorioDataSrc = fs.readFileSync(
-    path.resolve(root, 'src/capygame/engine/CapytorioData.ts'),
+    path.resolve(root, 'src/capygame/capytorio/core/CapytorioData.ts'),
     'utf8'
   );
   const viewSrc = fs.readFileSync(
@@ -2312,11 +2312,11 @@ test('Phase 6 Runtime Performance Invariants: Mode-Scoped Lazy Surface Build, Le
 
   // 5. Unified Capypedia, Legal/Tutorial & JSON Config modals are lazily split out of CapyGameView cold-boot bundle
   assert.ok(
-    viewSrc.includes("import('./CapytorioPediaView')"),
+    viewSrc.includes("import('@capytorio/ui/CapytorioPediaView')"),
     'CapyGameView must lazy-load CapytorioPediaView'
   );
   assert.equal(
-    /^\s*import\s+(?!type\b)[\s\S]*?from\s+['"](\.\/CapytorioPediaView|\.\.\/engine\/CapytorioPedia)['"]/m.test(
+    /^\s*import\s+(?!type\b)[\s\S]*?from\s+['"](@capytorio\/ui\/CapytorioPediaView|@capytorio\/core\/CapytorioPedia|\.\/CapytorioPediaView|\.\.\/engine\/CapytorioPedia)['"]/m.test(
       viewSrc
     ),
     false,
@@ -2454,7 +2454,7 @@ test('v1.3.0 Chunk Split, Safe-Area Cutouts, Android Back Sentinel & TWA Manifes
     'utf8'
   );
   const quickbarSrc = fs.readFileSync(
-    path.resolve(process.cwd(), 'src/capygame/components/capytorio/CapytorioQuickbar.tsx'),
+    path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioQuickbar.tsx'),
     'utf8'
   );
   const nativeBridgeSrc = fs.readFileSync(
@@ -2561,11 +2561,11 @@ test('v1.5.2 Window Title & Mobile HUD Layout Invariants: CapyBoop Game title, t
   const indexHtml = fs.readFileSync(path.resolve(root, 'index.html'), 'utf8');
   const cssSrc = fs.readFileSync(path.resolve(root, 'src/index.css'), 'utf8');
   const quickbarSrc = fs.readFileSync(
-    path.resolve(root, 'src/capygame/components/capytorio/CapytorioQuickbar.tsx'),
+    path.resolve(root, 'src/capygame/capytorio/ui/CapytorioQuickbar.tsx'),
     'utf8'
   );
   const infoPanelSrc = fs.readFileSync(
-    path.resolve(root, 'src/capygame/components/CapytorioEntityInfoPanel.tsx'),
+    path.resolve(root, 'src/capygame/capytorio/ui/CapytorioEntityInfoPanel.tsx'),
     'utf8'
   );
   const viewSrc = fs.readFileSync(
@@ -2706,7 +2706,7 @@ test('v1.10.0 Tabbed Settings Menu Invariants: 6 accessible tabs (including Capy
 test('v1.11.0 Rationalised Capytorio Top Line, Menu-Hidden World/Alt, and Dedicated Capytorio Settings Tab', () => {
   const root = process.cwd();
   const hudSrc = fs.readFileSync(
-    path.resolve(root, 'src/capygame/components/CapytorioHud.tsx'),
+    path.resolve(root, 'src/capygame/capytorio/ui/CapytorioHud.tsx'),
     'utf8'
   );
   const viewSrc = fs.readFileSync(
@@ -4069,11 +4069,11 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
   );
   assert.equal(
     twoCoreBatches[0][0],
-    'src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts'
+    'src/capygame/capytorio/tutorial/CapytorioStarterTutorial.test.ts'
   );
   assert.equal(
     twoCoreBatches[1][0],
-    'src/capygame/engine/capytorio/CapytorioTutorialScience.test.ts'
+    'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts'
   );
 
   // Audio-only change runs only AudioSynthesisMath.test.ts
@@ -4083,28 +4083,28 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
 
   // Starter tutorial change runs CapytorioStarterTutorial.test.ts locally, but defers to fast PlannerCore in --ci mode
   assert.deepEqual(
-    selectTestSuitesForFiles(['src/capygame/engine/capytorio/CapytorioStarterTutorialPlanner.ts'])
+    selectTestSuitesForFiles(['src/capygame/capytorio/tutorial/CapytorioStarterTutorialPlanner.ts'])
       .suites,
-    ['src/capygame/engine/capytorio/CapytorioStarterTutorial.test.ts']
+    ['src/capygame/capytorio/tutorial/CapytorioStarterTutorial.test.ts']
   );
   assert.deepEqual(
-    selectTestSuitesForFiles(['src/capygame/engine/capytorio/CapytorioStarterTutorialPlanner.ts'], {
+    selectTestSuitesForFiles(['src/capygame/capytorio/tutorial/CapytorioStarterTutorialPlanner.ts'], {
       ci: true,
     }).suites,
-    ['src/capygame/engine/capytorio/CapytorioTutorialPlannerCore.test.ts']
+    ['src/capygame/capytorio/tutorial/CapytorioTutorialPlannerCore.test.ts']
   );
 
   // Science tutorial change runs CapytorioTutorialScience.test.ts locally, but defers to fast PlannerCore in --ci mode
   assert.deepEqual(
-    selectTestSuitesForFiles(['src/capygame/engine/capytorio/CapytorioTutorialSciencePlanner.ts'])
+    selectTestSuitesForFiles(['src/capygame/capytorio/tutorial/CapytorioTutorialSciencePlanner.ts'])
       .suites,
-    ['src/capygame/engine/capytorio/CapytorioTutorialScience.test.ts']
+    ['src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts']
   );
   assert.deepEqual(
-    selectTestSuitesForFiles(['src/capygame/engine/capytorio/CapytorioTutorialSciencePlanner.ts'], {
+    selectTestSuitesForFiles(['src/capygame/capytorio/tutorial/CapytorioTutorialSciencePlanner.ts'], {
       ci: true,
     }).suites,
-    ['src/capygame/engine/capytorio/CapytorioTutorialPlannerCore.test.ts']
+    ['src/capygame/capytorio/tutorial/CapytorioTutorialPlannerCore.test.ts']
   );
 
   // Privacy Policy edit runs SaveAndCloudSync.test.ts and AnalyticsAndWorker.test.ts
