@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.89.0] - 2026-12-07
+## [1.89.0] - 2026-12-07 ([#121](https://github.com/shthed/capygame/pull/121))
 
 - Completed Capytorio's clean-room lore and trademark rename across all 10 Lua data packs, precompiled catalog manifest, CapySol 3D orbits, multi-surface `CapytorioSaveEnvelope v1` state, and lazy planet chunks (`planets/{lava,swamp,zappy,penguin}/`, `mapgen/noiseWasm/`), introducing **Capys World**, **Lava World**, **Swamp World**, **Zappy World**, **Penguin World**, **Booped Planet**, **Cascade enrichment process**, **Beeport** / **Worker bee** / **Forager bee** / **Escort bees**, **Capytron**, **Yuzu melon**, **Lotus nut**, **Bio-nectar**, **Sausage pup**, **Swamp pup**, and **Swamp Dog** while preserving `Capytorio` branding and all external Wube Software / Factorio Wiki / Factoriopedia Online / `wube/factorio-data` reference links. *(Est. ~3d by hand / ~35m AI)*
 - Quarantined 100% of external upstream prototype and planet ID translation into the zero-dependency pure leaf module `CapytorioExternalIdCodec.ts` (`feature-capytorio-catalog` / `worker-capytorio-catalog`) for full Factorio 2.0/2.1 Blueprint round-trip parity, Map Exchange strings, pasted Lua mod hydration, WASM noise evaluation, and Capypedia outbound links, enforced strict clean-room `CapytorioSaveEnvelope v1` validation, and added an automated lore-cleanliness CI guard (`scripts/verify-lore-cleanliness.mjs`) wired into `npm run verify:playstore`. *(Est. ~1.5d by hand / ~18m AI)*
