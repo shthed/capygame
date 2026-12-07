@@ -519,26 +519,29 @@ test('Clean v6 save schema persists fluid levels/temperatures and cleanly discar
   engine.fluidNetwork.pushFluidToSegment(segId, 'steam', 12500, 165);
 
   const saved = engine.serialize();
-  assert.equal(saved.version, 7, 'Serialized save version must be 7');
+  assert.equal(saved.format, 'capytorio-save-envelope', 'Serialized save must use Envelope v1 format');
+  assert.equal(saved.schemaVersion, 1, 'Serialized save schemaVersion must be 1');
 
   const restored = new CapytorioFactoryEngine();
   restored.hydrate(saved);
   restored.ensureFluidNetworkSynced();
   const restoredTank = restored.getMachineAt(8, 8);
-  assert.ok(restoredTank, 'Storage tank restored from v7 save');
+  assert.ok(restoredTank, 'Storage tank restored from Envelope v1 save');
   const snaps = restored.fluidNetwork.getMachineFluidSnapshots(restoredTank.id);
   assert.equal(snaps[0]?.fluidId, 'steam');
   assert.ok(Math.abs((snaps[0]?.amount ?? 0) - 12500) < 1, 'Steam volume round-trips cleanly');
   assert.equal(snaps[0]?.temperature, 165, 'Steam temperature round-trips cleanly');
 
-  // Legacy v4/v5/v6 saves are cleanly discarded by sanitizeCapytorioStateShallow
-  const legacyV6 = { ...saved, version: 6 };
+  // Legacy v4/v5/v6/v7 saves are cleanly discarded by sanitizeCapytorioStateShallow
+  const legacyV7 = { version: 7, machines: saved.surfaces.nauvis.machines, pocketItems: {}, unlockedTechs: [] };
+  assert.equal(sanitizeCapytorioStateShallow(legacyV7), undefined, 'Legacy v7 save must be discarded');
+  const legacyV6 = { ...legacyV7, version: 6 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV6), undefined, 'Legacy v6 save must be discarded');
-  const legacyV5 = { ...saved, version: 5 };
+  const legacyV5 = { ...legacyV7, version: 5 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV5), undefined, 'Legacy v5 save must be discarded');
-  const legacyV4 = { ...saved, version: 4 };
+  const legacyV4 = { ...legacyV7, version: 4 };
   assert.equal(sanitizeCapytorioStateShallow(legacyV4), undefined, 'Legacy v4 save must be discarded');
-  assert.ok(sanitizeCapytorioStateShallow(saved), 'Valid v7 save passes state guard');
+  assert.ok(sanitizeCapytorioStateShallow(saved), 'Valid Envelope v1 save passes state guard');
 
   // Flamethrower turret (2x3) accepts crude/heavy/light oil on its rear lateral passthrough ports and rejects water
   const oilEngine = new CapytorioFactoryEngine();

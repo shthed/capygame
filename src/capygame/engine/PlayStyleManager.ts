@@ -389,6 +389,7 @@ import {
   CAPYTORIO_WORLD_ORIGIN_Z_CONST as CAPYTORIO_WORLD_ORIGIN_Z,
   capytorioGridToWorldXLite as capytorioGridToWorldX,
   capytorioGridToWorldZLite as capytorioGridToWorldZ,
+  extractCapytorioRequiredTiers,
   worldToCapytorioGridXLite as worldToCapytorioGridX,
   worldToCapytorioGridZLite as worldToCapytorioGridZ,
 } from '@capytorio/CapytorioStateGuard';
@@ -8459,65 +8460,11 @@ export class PlayStyleManager {
         saved: PlayerStats['capytorioFactory'] | null | undefined,
         pendingPlanet: CapytorioPlanetId | null
       ) => {
+        const tiers = extractCapytorioRequiredTiers(saved, pendingPlanet);
         const tierLoads: Promise<unknown>[] = [];
-        const surfaceStates: Array<NonNullable<PlayerStats['capytorioFactory']>> = [];
-        if (saved) {
-          surfaceStates.push(saved);
-          if (saved.otherSurfaces) {
-            for (const sub of Object.values(saved.otherSurfaces)) {
-              if (sub) surfaceStates.push(sub as NonNullable<PlayerStats['capytorioFactory']>);
-            }
-          }
-        }
-        const needsRails = surfaceStates.some((s) => {
-          const r = s.rails;
-          const v = s.vehicles;
-          return Boolean(
-            (r &&
-              ((r.segments?.length ?? 0) > 0 ||
-                (r.ramps?.length ?? 0) > 0 ||
-                (r.supports?.length ?? 0) > 0 ||
-                (r.trains?.length ?? 0) > 0 ||
-                (r.trainStops?.length ?? 0) > 0 ||
-                (r.signals?.length ?? 0) > 0 ||
-                (r.ghostRails?.length ?? 0) > 0)) ||
-              (v && (v.vehicles?.length ?? 0) > 0)
-          );
-        });
-        const needsSpace = Boolean(
-          (saved?.spacePlatforms?.length ?? 0) > 0 ||
-            saved?.activeSurfaceId?.startsWith('space_platform') ||
-            saved?.viewedSurfaceId?.startsWith('space_platform') ||
-            (saved?.otherSurfaces &&
-              Object.keys(saved.otherSurfaces).some((k) => k.startsWith('space_platform'))) ||
-            surfaceStates.some((s) =>
-              s.machines?.some((m) => m.variantItemId === 'rocket_silo')
-            )
-        );
-        const alienPlanets = new Set<CapytorioPlanetId>();
-        const maybeAddPlanet = (id?: string | null) => {
-          if (id === 'vulcanus' || id === 'fulgora' || id === 'gleba' || id === 'aquilo') {
-            alienPlanets.add(id);
-          }
-        };
-        maybeAddPlanet(pendingPlanet);
-        maybeAddPlanet(saved?.activeSurfaceId);
-        maybeAddPlanet(saved?.physicalSurfaceId);
-        maybeAddPlanet(saved?.viewedSurfaceId);
-        if (saved?.otherSurfaces) {
-          for (const sid of Object.keys(saved.otherSurfaces)) maybeAddPlanet(sid);
-        }
-        for (const s of surfaceStates) {
-          if (s.planetExtensions) {
-            if (s.planetExtensions.vulcanus) alienPlanets.add('vulcanus');
-            if (s.planetExtensions.fulgora) alienPlanets.add('fulgora');
-            if (s.planetExtensions.gleba) alienPlanets.add('gleba');
-            if (s.planetExtensions.aquilo) alienPlanets.add('aquilo');
-          }
-        }
-        if (needsRails) tierLoads.push(runtime.ensureRailsTierLoaded());
-        if (needsSpace) tierLoads.push(runtime.ensureSpaceTierLoaded());
-        for (const pid of alienPlanets) {
+        if (tiers.rails) tierLoads.push(runtime.ensureRailsTierLoaded());
+        if (tiers.space) tierLoads.push(runtime.ensureSpaceTierLoaded());
+        for (const pid of tiers.planets) {
           tierLoads.push(runtime.ensurePlanetTierLoaded(pid));
         }
         if (tierLoads.length > 0) {
@@ -8568,7 +8515,7 @@ export class PlayStyleManager {
             );
             this.capytorioUniverse = new runtime.CapytorioUniverseManager(
               this.capytorioEngine,
-              initialFactory?.activeSurfaceId ?? 'nauvis',
+              initialFactory?.universe?.activeSurfaceId ?? 'nauvis',
               sharedSpaceEngine
             );
             if (initialFactory) {
@@ -8696,51 +8643,14 @@ export class PlayStyleManager {
         this.capytorioEngine = this.capytorioUniverse.getActiveEngine();
         this.capytorioController?.syncAfterUniverseHydrate();
         // Ensure any lazy tiers required by imported/restored saves attach cleanly
-        const allSavedSurfaces = [saved, ...Object.values(saved.otherSurfaces ?? {})];
-        const hasRailsOrVehicles = allSavedSurfaces.some((s) => {
-          const r = s?.rails;
-          const v = s?.vehicles;
-          return Boolean(
-            (r &&
-              ((r.segments?.length ?? 0) > 0 ||
-                (r.ramps?.length ?? 0) > 0 ||
-                (r.supports?.length ?? 0) > 0 ||
-                (r.trains?.length ?? 0) > 0 ||
-                (r.trainStops?.length ?? 0) > 0 ||
-                (r.signals?.length ?? 0) > 0 ||
-                (r.ghostRails?.length ?? 0) > 0)) ||
-              (v && (v.vehicles?.length ?? 0) > 0)
-          );
-        });
-        if (hasRailsOrVehicles && rt.isRailsTierLoaded?.() === false) {
+        const tiers = extractCapytorioRequiredTiers(saved);
+        if (tiers.rails && rt.isRailsTierLoaded?.() === false) {
           void this.capytorioController?.ensureRailsTierAttachedAsync();
         }
-        const hasSpace =
-          (saved.spacePlatforms?.length ?? 0) > 0 ||
-          Boolean(saved.activeSurfaceId?.startsWith('space_platform')) ||
-          Boolean(saved.viewedSurfaceId?.startsWith('space_platform')) ||
-          Object.keys(saved.otherSurfaces ?? {}).some((k) => k.startsWith('space_platform')) ||
-          allSavedSurfaces.some((s) => s?.machines?.some((m) => m.variantItemId === 'rocket_silo'));
-        if (hasSpace && rt.isSpaceTierLoaded?.() === false) {
+        if (tiers.space && rt.isSpaceTierLoaded?.() === false) {
           void this.capytorioController?.ensureSpaceTierAttachedAsync();
         }
-        const alienIds = new Set<'vulcanus' | 'fulgora' | 'gleba' | 'aquilo'>();
-        const maybeQueuePlanet = (sid?: string | null) => {
-          if (sid === 'vulcanus' || sid === 'fulgora' || sid === 'gleba' || sid === 'aquilo') {
-            alienIds.add(sid);
-          }
-        };
-        maybeQueuePlanet(saved.activeSurfaceId);
-        maybeQueuePlanet(saved.physicalSurfaceId);
-        maybeQueuePlanet(saved.viewedSurfaceId);
-        for (const sid of Object.keys(saved.otherSurfaces ?? {})) maybeQueuePlanet(sid);
-        for (const s of allSavedSurfaces) {
-          if (s?.planetExtensions?.vulcanus) alienIds.add('vulcanus');
-          if (s?.planetExtensions?.fulgora) alienIds.add('fulgora');
-          if (s?.planetExtensions?.gleba) alienIds.add('gleba');
-          if (s?.planetExtensions?.aquilo) alienIds.add('aquilo');
-        }
-        for (const pid of alienIds) {
+        for (const pid of tiers.planets) {
           if (rt.isPlanetTierLoaded?.(pid) === false) {
             void this.capytorioController?.ensurePlanetTierAttachedAsync(pid);
           }

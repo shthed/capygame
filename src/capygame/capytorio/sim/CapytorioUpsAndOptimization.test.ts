@@ -718,7 +718,7 @@ test('7. Regression (Bug 1): background sim worker async-injects alien planet ke
       fulgoraKernel: new CapytorioFulgoraKernel(),
     });
     fulgoraEngine.surfaceId = 'fulgora';
-    const initialFulgoraState = fulgoraEngine.serialize();
+    const initialFulgoraState = fulgoraEngine.serializeSurface();
     const initialStormTime = initialFulgoraState.planetExtensions?.fulgora?.stormTimeSec ?? 0;
 
     // 2. Seed a Nauvis surface with a fueled moving locomotive on a straight East rail track
@@ -740,7 +740,7 @@ test('7. Regression (Bug 1): background sim worker async-injects alien planet ke
       loco.cars[0].fuelInventory = { coal: 10 };
     }
     railNet.setTrainManualThrottle(loco.id, 1);
-    const initialRailState = nauvisRailEngine.serialize();
+    const initialRailState = nauvisRailEngine.serializeSurface();
     const initialTrain = initialRailState.rails?.trains?.[0];
     assert.ok(initialTrain, 'Serialized rail state must include initial train');
     const initialSegmentId = initialTrain.currentSegmentId;
@@ -792,6 +792,8 @@ test('7. Regression (Bug 1): background sim worker async-injects alien planet ke
     );
 
     assert.ok(fulgoraExtracted?.state, 'Offloaded Fulgora surface must extract cleanly');
+    assert.equal('pocketItems' in (fulgoraExtracted.state as unknown as Record<string, unknown>), false);
+    assert.equal('unlockedTechs' in (fulgoraExtracted.state as unknown as Record<string, unknown>), false);
     const steppedStormTime = fulgoraExtracted.state.planetExtensions?.fulgora?.stormTimeSec ?? 0;
     assert.ok(
       steppedStormTime > initialStormTime + 1.0,

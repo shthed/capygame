@@ -164,12 +164,12 @@ export interface CapytorioSurfaceSummary {
 }
 
 /**
- * Multi-surface v6 wrapper metadata persisted alongside the active Nauvis surface
- * so Phase 5–7 planets and Space Platforms plug cleanly into the same schema.
+ * Multi-surface wrapper metadata holding a pure per-surface snapshot (`CapytorioSurfaceSnapshot`)
+ * decoupled from player-global state in `CapytorioSaveEnvelope v1`.
  */
 export interface CapytorioSurfaceStateRecord {
   surfaceId: CapytorioSurfaceId;
   properties: CapytorioSurfaceProperties;
-  snapshot: CapytorioSerializedState | null;
+  snapshot: import('../core/CapytorioSaveEnvelope').CapytorioSurfaceSnapshot | null;
   lastSteppedSimSec: number;
 }

@@ -3079,10 +3079,11 @@ test('PR #69: Smart Rail Dragging, auto-inferred heading, tangent snap, persiste
   assert.equal(railNetwork.getTotalGhostCount(), ghostsBeforeDemolish - 1);
   assert.equal(engine.getPocketItemCount('rail'), 14, 'Demolishing a rail ghost must not refund pocket items');
 
-  // 6. v7 serialize/hydrate round-trip preserves committed ghostRails (plus ramps/supports)
+  // 6. Envelope v1 serialize/hydrate round-trip preserves committed ghostRails (plus ramps/supports)
   const saved = engine.serialize();
-  assert.equal(saved.version, 7);
-  assert.ok((saved.rails?.ghostRails?.length ?? 0) > 0);
+  assert.equal(saved.format, 'capytorio-save-envelope');
+  assert.equal(saved.schemaVersion, 1);
+  assert.ok((saved.surfaces.nauvis.rails?.ghostRails?.length ?? 0) > 0);
   const hydratedNet = new CapytorioRailNetwork();
   const hydrated = new CapytorioFactoryEngine(saved, {
     railNetwork: hydratedNet,
@@ -3820,8 +3821,8 @@ test('18. Factorio 2.1 Rail Planner (S-bend, 90-deg, 180-deg, elevated curves, m
   engine.addPocketItem('stone_furnace', 1);
   assert.ok(engine.placeMachine('stone_furnace', -12, -12).ok || engine.placeMachine('wooden_chest', -12, -12).ok);
   const serializedV2 = engine.serialize();
-  assert.equal(serializedV2.rails?.railSchemaVersion, 2);
-  assert.ok((serializedV2.rails?.segments.length ?? 0) >= 2);
+  assert.equal(serializedV2.surfaces.nauvis.rails?.railSchemaVersion, 2);
+  assert.ok((serializedV2.surfaces.nauvis.rails?.segments.length ?? 0) >= 2);
 
   // Rehydrating valid Schema v2 preserves curves AND factory machines
   const engineV2 = new CapytorioFactoryEngine(null, {
@@ -3830,12 +3831,15 @@ test('18. Factorio 2.1 Rail Planner (S-bend, 90-deg, 180-deg, elevated curves, m
     vehicleSystem: new CapytorioVehicleSystem(),
   });
   engineV2.hydrate(serializedV2);
-  assert.equal(engineV2.railNetwork!.getAllSegments().length, serializedV2.rails!.segments.length);
+  assert.equal(
+    engineV2.railNetwork!.getAllSegments().length,
+    serializedV2.surfaces.nauvis.rails!.segments.length
+  );
   assert.ok(engineV2.railNetwork!.getAllSegments().some((s) => s.kind === 'curved_a'));
 
   // Rehydrating legacy pre-2.1 save (missing railSchemaVersion) cleanly resets ONLY rails while preserving machines & pocket items
   const legacySave = JSON.parse(JSON.stringify(serializedV2));
-  delete legacySave.rails.railSchemaVersion;
+  delete legacySave.surfaces.nauvis.rails.railSchemaVersion;
   const engineLegacy = new CapytorioFactoryEngine(null, {
     railNetwork: new CapytorioRailNetwork(),
     railPlanner: new CapytorioRailPlanner(),

@@ -172,7 +172,10 @@ test('Chopped trees persist as rolling tree objects, roll across the meadow, and
 
   // Save/load round-trip preserves persistent fallen rolling trees
   const saved = engine.serialize();
-  assert.ok(Array.isArray(saved.fallenTrees) && saved.fallenTrees.length === 1);
+  assert.ok(
+    Array.isArray(saved.surfaces.nauvis.fallenTrees) &&
+      saved.surfaces.nauvis.fallenTrees.length === 1
+  );
   const restored = new CapytorioFactoryEngine(saved, {
     sausageDogSystem: new CapytorioSausageDogSystem(),
   });
@@ -338,9 +341,19 @@ test('Non-Nauvis surfaces disable Nauvis Meadow Sausage Dogs and v7 hydrate rest
   engine.spawnTestSausageDogRaid();
   assert.ok(dogSystem.getActiveDogs().length >= 1);
   const saved = engine.serialize();
-  assert.equal(saved.version, 7);
-  assert.ok(saved.sausageDogs && saved.sausageDogs.dogs.length >= 1, 'v7 save persists active Sausage Dogs');
-  const clearedSave = { ...saved, sausageDogs: undefined };
+  assert.equal(saved.format, 'capytorio-save-envelope');
+  assert.equal(saved.schemaVersion, 1);
+  assert.ok(
+    saved.surfaces.nauvis.sausageDogs && saved.surfaces.nauvis.sausageDogs.dogs.length >= 1,
+    'Envelope v1 save persists active Sausage Dogs'
+  );
+  const clearedSave = {
+    ...saved,
+    surfaces: {
+      ...saved.surfaces,
+      nauvis: { ...saved.surfaces.nauvis, sausageDogs: undefined },
+    },
+  };
   engine.hydrate(clearedSave);
   assert.equal(dogSystem.getActiveDogs().length, 0, 'Hydrating a save without sausageDogs resets stale dogs cleanly');
   assert.equal(dogSystem.getKennels().length, 0, 'Hydrating a save without sausageDogs resets stale Kennels cleanly');

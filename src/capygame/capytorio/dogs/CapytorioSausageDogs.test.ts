@@ -1208,12 +1208,13 @@ test('14. Version 7 serialize/hydrate round-trip standalone AND attached to real
   assert.equal(sysB.getSnapshot().totalDogsShooed, 4);
   assert.equal(sysB.getSnapshot().evolutionTier, 'big');
 
-  // Attached to real CapytorioFactoryEngine (version: 7 save round-trip)
+  // Attached to real CapytorioFactoryEngine (Envelope v1 save round-trip)
   const engineA = new CapytorioFactoryEngine(null);
   engineA.attachSausageDogModule(sysB);
   const savedState = engineA.serialize();
-  assert.equal(savedState.version, 7);
-  assert.ok(savedState.sausageDogs);
+  assert.equal(savedState.format, 'capytorio-save-envelope');
+  assert.equal(savedState.schemaVersion, 1);
+  assert.ok(savedState.surfaces.nauvis.sausageDogs);
 
   const sysC = new CapytorioSausageDogSystem();
   const engineB = new CapytorioFactoryEngine(savedState, { sausageDogSystem: sysC });

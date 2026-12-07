@@ -1,8 +1,19 @@
-import type { CapytorioSerializedState } from './sim/CapytorioFactoryEngine';
+import type {
+  CapytorioRequiredTiersManifest,
+  CapytorioSaveEnvelope,
+  CapytorioSurfaceSnapshot,
+} from './core/CapytorioSaveEnvelope';
+import type { CapytorioPlanetId } from '../engine/OrbitalFlightPhysics';
+
+export const CAPYTORIO_SAVE_ENVELOPE_FORMAT_CONST = 'capytorio-save-envelope' as const;
+export const CAPYTORIO_SAVE_ENVELOPE_VERSION_CONST = 1 as const;
 
 export const CAPYTORIO_WORLD_ORIGIN_X_CONST = 1200;
 export const CAPYTORIO_WORLD_ORIGIN_Z_CONST = 0;
 export const CAPYTORIO_TILE_SIZE_CONST = 2.5;
+
+const VALID_PLANET_IDS_GUARD = new Set<string>(['nauvis', 'vulcanus', 'gleba', 'fulgora', 'aquilo']);
+const ALIEN_PLANET_IDS_GUARD = new Set<CapytorioPlanetId>(['vulcanus', 'fulgora', 'gleba', 'aquilo']);
 
 export function capytorioGridToWorldXLite(gx: number): number {
   return CAPYTORIO_WORLD_ORIGIN_X_CONST + gx * CAPYTORIO_TILE_SIZE_CONST;
@@ -21,23 +32,171 @@ export function worldToCapytorioGridZLite(wz: number): number {
 }
 
 /**
- * Lightweight zero-dependency structural guard for Capytorio saved state during cold boot.
- * Full machine/recipe/tech validation runs lazily when CapytorioFactoryEngine hydrates on mode entry,
- * keeping CapytorioFactoryEngine, FactorioBlueprintCodec, and Lua catalogs out of the boot bundle.
+ * Lightweight zero-dependency, zero-clone structural guard for Capytorio saved state during cold boot.
+ * Accepts greenfield `CapytorioSaveEnvelope v1` and cleanly discards legacy `v1`--`v7` factory payloads
+ * while preserving outer `capy_game_save_v3` profile progress (coins, DNA, Sanctuary, settings).
+ * Full machine/recipe/tech validation runs lazily when Capytorio hydrates on mode entry.
  */
 export function sanitizeCapytorioStateShallow(
   raw: unknown
-): CapytorioSerializedState | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const candidate = raw as Partial<CapytorioSerializedState>;
-  if (candidate.version !== 7) return undefined;
-  if (!candidate.mapGen || typeof candidate.mapGen !== 'object') return undefined;
-  if (!Array.isArray(candidate.machines)) return undefined;
-  try {
-    return structuredClone(candidate) as CapytorioSerializedState;
-  } catch {
-    return candidate as CapytorioSerializedState;
+): CapytorioSaveEnvelope | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const candidate = raw as Partial<CapytorioSaveEnvelope>;
+  if (
+    candidate.format !== CAPYTORIO_SAVE_ENVELOPE_FORMAT_CONST ||
+    candidate.schemaVersion !== CAPYTORIO_SAVE_ENVELOPE_VERSION_CONST
+  ) {
+    return undefined;
   }
+  const uni = candidate.universe;
+  if (
+    !uni ||
+    typeof uni !== 'object' ||
+    typeof uni.activeSurfaceId !== 'string' ||
+    uni.activeSurfaceId.trim().length === 0 ||
+    typeof uni.physicalSurfaceId !== 'string' ||
+    !VALID_PLANET_IDS_GUARD.has(uni.physicalSurfaceId)
+  ) {
+    return undefined;
+  }
+  const player = candidate.player;
+  if (
+    !player ||
+    typeof player !== 'object' ||
+    !player.pocketItems ||
+    typeof player.pocketItems !== 'object' ||
+    Array.isArray(player.pocketItems) ||
+    !Array.isArray(player.unlockedTechs)
+  ) {
+    return undefined;
+  }
+  const surfaces = candidate.surfaces;
+  if (!surfaces || typeof surfaces !== 'object' || Array.isArray(surfaces)) {
+    return undefined;
+  }
+  const surfaceKeys = Object.keys(surfaces);
+  if (surfaceKeys.length === 0) return undefined;
+  let validSurfaceCount = 0;
+  for (let i = 0; i < surfaceKeys.length; i++) {
+    const sid = surfaceKeys[i];
+    const snap = (surfaces as Record<string, unknown>)[sid] as Partial<CapytorioSurfaceSnapshot> | null;
+    if (!snap || typeof snap !== 'object' || Array.isArray(snap)) return undefined;
+    if (!Array.isArray(snap.machines)) return undefined;
+    if (!sid.startsWith('space_platform') && (!snap.mapGen || typeof snap.mapGen !== 'object')) {
+      return undefined;
+    }
+    validSurfaceCount++;
+  }
+  if (validSurfaceCount === 0) return undefined;
+  if (candidate.spacePlatforms !== undefined && !Array.isArray(candidate.spacePlatforms)) {
+    return undefined;
+  }
+  return candidate as CapytorioSaveEnvelope;
+}
+
+/**
+ * Counts total machines across all surfaces in a `CapytorioSaveEnvelope v1`, preferring
+ * the precomputed `meta.totalMachineCount` manifest when valid.
+ */
+export function countCapytorioEnvelopeMachines(
+  envelope: CapytorioSaveEnvelope | null | undefined
+): number {
+  if (!envelope || typeof envelope !== 'object') return 0;
+  const metaCount = envelope.meta?.totalMachineCount;
+  if (typeof metaCount === 'number' && Number.isFinite(metaCount) && metaCount >= 0) {
+    return Math.round(metaCount);
+  }
+  const surfaces = envelope.surfaces;
+  if (!surfaces || typeof surfaces !== 'object') return 0;
+  let total = 0;
+  for (const snap of Object.values(surfaces)) {
+    if (snap && Array.isArray(snap.machines)) {
+      total += snap.machines.length;
+    }
+  }
+  return total;
+}
+
+/**
+ * Reads the lazy Capytorio runtime tiers required to hydrate `envelope` in O(1) from
+ * `envelope.meta.requiredTiers` (with a safe fallback scan if a synthetic envelope omitted `meta`).
+ */
+export function extractCapytorioRequiredTiers(
+  envelope: CapytorioSaveEnvelope | null | undefined,
+  pendingPlanet?: CapytorioPlanetId | null
+): CapytorioRequiredTiersManifest {
+  const planets = new Set<CapytorioPlanetId>();
+  if (pendingPlanet && ALIEN_PLANET_IDS_GUARD.has(pendingPlanet)) {
+    planets.add(pendingPlanet);
+  }
+  if (!envelope) {
+    return { rails: false, space: false, planets: Array.from(planets) };
+  }
+  const metaTiers = envelope.meta?.requiredTiers;
+  if (
+    metaTiers &&
+    typeof metaTiers.rails === 'boolean' &&
+    typeof metaTiers.space === 'boolean' &&
+    Array.isArray(metaTiers.planets)
+  ) {
+    for (let i = 0; i < metaTiers.planets.length; i++) {
+      const pid = metaTiers.planets[i];
+      if (ALIEN_PLANET_IDS_GUARD.has(pid)) planets.add(pid);
+    }
+    return {
+      rails: metaTiers.rails,
+      space: metaTiers.space,
+      planets: Array.from(planets),
+    };
+  }
+  let rails = false;
+  let space = Boolean(
+    (envelope.spacePlatforms?.length ?? 0) > 0 ||
+      envelope.universe?.activeSurfaceId?.startsWith('space_platform') ||
+      envelope.universe?.viewedSurfaceId?.startsWith('space_platform')
+  );
+  const maybeAdd = (id?: string | null) => {
+    if (id && ALIEN_PLANET_IDS_GUARD.has(id as CapytorioPlanetId)) {
+      planets.add(id as CapytorioPlanetId);
+    }
+  };
+  maybeAdd(envelope.universe?.activeSurfaceId);
+  maybeAdd(envelope.universe?.physicalSurfaceId);
+  maybeAdd(envelope.universe?.viewedSurfaceId);
+  for (const [sid, snap] of Object.entries(envelope.surfaces ?? {})) {
+    maybeAdd(sid);
+    if (sid.startsWith('space_platform')) space = true;
+    if (!snap) continue;
+    if (
+      !rails &&
+      ((snap.rails &&
+        ((snap.rails.segments?.length ?? 0) > 0 ||
+          (snap.rails.ramps?.length ?? 0) > 0 ||
+          (snap.rails.supports?.length ?? 0) > 0 ||
+          (snap.rails.trains?.length ?? 0) > 0 ||
+          (snap.rails.trainStops?.length ?? 0) > 0 ||
+          (snap.rails.signals?.length ?? 0) > 0 ||
+          (snap.rails.ghostRails?.length ?? 0) > 0)) ||
+        (snap.vehicles && (snap.vehicles.vehicles?.length ?? 0) > 0))
+    ) {
+      rails = true;
+    }
+    if (!space && Array.isArray(snap.machines)) {
+      for (let i = 0; i < snap.machines.length; i++) {
+        if (snap.machines[i]?.variantItemId === 'rocket_silo') {
+          space = true;
+          break;
+        }
+      }
+    }
+    if (snap.planetExtensions) {
+      if (snap.planetExtensions.vulcanus) planets.add('vulcanus');
+      if (snap.planetExtensions.fulgora) planets.add('fulgora');
+      if (snap.planetExtensions.gleba) planets.add('gleba');
+      if (snap.planetExtensions.aquilo) planets.add('aquilo');
+    }
+  }
+  return { rails, space, planets: Array.from(planets) };
 }
 
 export type CapytorioClipboardPointerAction =

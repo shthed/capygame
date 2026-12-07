@@ -28,6 +28,17 @@ export type {
   ApplyCapytorioMapGenOptions,
   CapytorioMapGenConfig,
 } from './core/FactorioMapExchangeCodec';
+export type {
+  CapytorioRequiredTiersManifest,
+  CapytorioSaveEnvelope,
+  CapytorioSaveEnvelopeMeta,
+  CapytorioSerializedBeltItem,
+  CapytorioSerializedMachine,
+  CapytorioSerializedSpilledItem,
+  CapytorioSharedPlayerState,
+  CapytorioSurfaceSnapshot,
+  CapytorioUniverseMetadata,
+} from './core/CapytorioSaveEnvelope';
 
 export type {
   CapytorioClipboardToolState,

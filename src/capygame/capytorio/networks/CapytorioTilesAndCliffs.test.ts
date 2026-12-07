@@ -363,22 +363,22 @@ test('Unified Surface Tile Overlay Layer: 12 tile types, placement validation, l
       `Expected inspectTileAt to describe Refined concrete, got: ${tileInfo.title} / ${tileInfo.subtitle}`
     );
 
-    // v7 save/load persistence round-trip
+    // Envelope v1 save/load persistence round-trip
     const saved = engine.serialize();
-    assert.ok(saved.tileOverlays && saved.tileOverlays.length >= 6);
+    assert.ok(saved.surfaces.nauvis.tileOverlays && saved.surfaces.nauvis.tileOverlays.length >= 6);
     const restored = new CapytorioFactoryEngine();
     restored.hydrate(saved);
     assert.equal(restored.getTileOverlayAt(5, 2), 'refined_concrete');
     assert.equal(restored.getTileOverlayAt(6, 2), 'refined_hazard_concrete');
     assert.equal(restored.getTileOverlayAt(waterTile.gx, waterTile.gz), 'landfill');
 
-    // Legacy planetExtensions.tileOverlays migration
+    // Legacy planetExtensions.tileOverlays fallback on surface snapshot
     const legacyState = engine.serialize();
-    legacyState.planetExtensions = {
-      ...(legacyState.planetExtensions ?? {}),
+    legacyState.surfaces.nauvis.planetExtensions = {
+      ...(legacyState.surfaces.nauvis.planetExtensions ?? {}),
       tileOverlays: [[9, 9, 'hazard_concrete']],
     };
-    delete legacyState.tileOverlays;
+    delete legacyState.surfaces.nauvis.tileOverlays;
     const migrated = new CapytorioFactoryEngine();
     migrated.hydrate(legacyState);
     assert.equal(migrated.getTileOverlayAt(9, 9), 'hazard_concrete');
@@ -569,9 +569,9 @@ test('Procedural Cliffs: sanctuary clearance, zero ore/water overlap, mapgen cod
     assert.equal(engine.hasCliffAt(cliff.gx, cliff.gz), false);
     assert.equal(engine.canFootprintFit(cliff.gx, cliff.gz, 1, 1), true);
 
-    // Persist clearedCliffs in v7 save
+    // Persist clearedCliffs in Envelope v1 save
     const saved = engine.serialize();
-    assert.ok(saved.clearedCliffs && saved.clearedCliffs.length > 0);
+    assert.ok(saved.surfaces.nauvis.clearedCliffs && saved.surfaces.nauvis.clearedCliffs.length > 0);
     const restored = new CapytorioFactoryEngine();
     restored.hydrate(saved);
     assert.equal(restored.hasCliffAt(cliff.gx, cliff.gz), false);

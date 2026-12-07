@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.88.0] - 2026-12-07
+
+- Introduced the greenfield **`CapytorioSaveEnvelope v1`** (`format: 'capytorio-save-envelope'`, `schemaVersion: 1`) persistence schema (`CapytorioSaveEnvelope.ts`, `CapytorioSerializer.ts`, `CapytorioStateGuard.ts`, `CapytorioFactoryEngine.ts`, `CapytorioUniverseManager.ts`), structurally separating precomputed `meta` (`totalMachineCount`, `surfaceIds`, `requiredTiers`), `universe` navigation pointers, shared `player` state, pure per-surface `surfaces[surfaceId]` snapshots, and optional `spacePlatforms` while cleanly dropping legacy `v1`--`v7` factory payloads and preserving outer `capy_game_save_v3` profile data (coins, DNA, Sanctuary buildings, cosmetics, and settings). *(Est. ~2.5d by hand / ~28m AI)*
+- Eliminated cold-boot `structuredClone` overhead in `CapytorioStateGuard.ts`, unified lazy tier detection via O(1) `extractCapytorioRequiredTiers()` across `PlayStyleManager.ts`, switched background simulation worker checkpoints (`capytorioBackgroundSim.worker.ts`, `CapytorioBackgroundSimBridge.ts`) to pure `CapytorioSurfaceSnapshot` payloads with zero player-global duplication or recall hacks, and fixed multi-surface machine counting, single-stringify `importSaveBundleJson`, single-revision non-worker IndexedDB overflow commits, and UTF-8 compaction byte accounting across `ProgressionService.ts`, `SaveSyncMath.ts`, and `SaveStorageAnalyzer.ts`. *(Est. ~2d by hand / ~22m AI)*
+
 ## [1.87.3] - 2026-12-07 ([#118](https://github.com/shthed/capygame/pull/118))
 
 - Organized the **Infinite Zoom** (`7` files) and **Forest Mini-Games** (`4` files) subsystems into dedicated sibling folders `src/capygame/universe/` (`SeamlessUniverseSimulator.ts`, `UniverseShaders.ts`, `CosmicUniverseBuilder.ts`, `ForestMicroDioramaBuilder.ts`, `forestMicroSpecimens.ts`, `ui/CapyScaleAtlasAndOptics.tsx`) and `src/capygame/forest/` (`ForestDistrictBuilders.ts`, `ForestPlacementMath.ts`, `ui/CapyForestMenuDrawer.tsx`) via `git mv`, symmetrical with `src/capygame/capytorio/`. *(Est. ~3h by hand / ~8m AI)*

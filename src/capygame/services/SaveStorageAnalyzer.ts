@@ -16,6 +16,12 @@ import {
 } from './FactoryIndexedDbStore';
 import { ProgressionService, SAVE_META_KEY } from './ProgressionService';
 import type { CapytorioFactoryOverflowPointer, PlayerStats } from '../types';
+import {
+  CAPYTORIO_SAVE_ENVELOPE_FORMAT_CONST,
+  CAPYTORIO_SAVE_ENVELOPE_VERSION_CONST,
+  countCapytorioEnvelopeMachines,
+} from '@capytorio/CapytorioStateGuard';
+import type { CapytorioSaveEnvelope } from '@capytorio/index';
 
 export const LOCAL_STORAGE_BUDGET_BYTES = 5 * 1024 * 1024; // 5 MiB standard browser localStorage quota
 
@@ -196,12 +202,11 @@ function isPlainEmptyObject(v: unknown): boolean {
 }
 
 /**
- * Strips legacy verbose default fields from a parsed Capytorio v7 object in-place-safely
- * (returns a compacted copy) without altering any gameplay values or breaking v7 hydration.
+ * Strips redundant verbose default fields from a single `CapytorioSurfaceSnapshot`
+ * without altering gameplay values or breaking Envelope v1 hydration.
  */
-function compactCapytorioSurfaceObject(
-  surface: Record<string, unknown>,
-  isSecondarySurface: boolean
+function compactCapytorioSurfaceSnapshot(
+  surface: Record<string, unknown>
 ): { compacted: Record<string, unknown>; changed: boolean } {
   let changed = false;
   const out: Record<string, unknown> = { ...surface };
@@ -218,6 +223,7 @@ function compactCapytorioSurfaceObject(
       if (typeof w.toMachineId === 'number') wiredIds.add(w.toMachineId);
     }
 
+    let anyMachineChanged = false;
     const nextMachines = surface.machines.map((rawM) => {
       if (!rawM || typeof rawM !== 'object' || Array.isArray(rawM)) return rawM;
       const m = { ...(rawM as Record<string, unknown>) };
@@ -283,11 +289,12 @@ function compactCapytorioSurfaceObject(
         delete m.chestSlotLimit;
         mChanged = true;
       }
-      if (mChanged) changed = true;
+      if (mChanged) anyMachineChanged = true;
       return mChanged ? m : rawM;
     });
-    if (changed) {
+    if (anyMachineChanged) {
       out.machines = nextMachines;
+      changed = true;
     }
   }
 
@@ -295,69 +302,76 @@ function compactCapytorioSurfaceObject(
     delete out.harvestedTrees;
     changed = true;
   }
-  if (Array.isArray(out.completedMilestones) && out.completedMilestones.length === 0) {
-    delete out.completedMilestones;
-    changed = true;
-  }
   if (isPlainEmptyObject(out.landingPadStorage)) {
     delete out.landingPadStorage;
     changed = true;
   }
-  if (out.altModeEnabled === true) {
-    delete out.altModeEnabled;
+
+  return { compacted: changed ? out : surface, changed };
+}
+
+/**
+ * Compacts verbose default fields inside a parsed `CapytorioSaveEnvelope v1`
+ * (each surface snapshot under `surfaces` plus optional player defaults) cleanly.
+ */
+function compactCapytorioSaveEnvelope(
+  envelope: Record<string, unknown>
+): { compacted: Record<string, unknown>; changed: boolean } {
+  if (
+    envelope.format !== CAPYTORIO_SAVE_ENVELOPE_FORMAT_CONST ||
+    envelope.schemaVersion !== CAPYTORIO_SAVE_ENVELOPE_VERSION_CONST ||
+    !envelope.surfaces ||
+    typeof envelope.surfaces !== 'object' ||
+    Array.isArray(envelope.surfaces)
+  ) {
+    return { compacted: envelope, changed: false };
+  }
+
+  let changed = false;
+  const out: Record<string, unknown> = { ...envelope };
+
+  const nextSurfaces: Record<string, unknown> = {};
+  let surfacesChanged = false;
+  for (const [sid, rawSurface] of Object.entries(envelope.surfaces as Record<string, unknown>)) {
+    if (rawSurface && typeof rawSurface === 'object' && !Array.isArray(rawSurface)) {
+      const res = compactCapytorioSurfaceSnapshot(rawSurface as Record<string, unknown>);
+      nextSurfaces[sid] = res.compacted;
+      if (res.changed) surfacesChanged = true;
+    } else {
+      nextSurfaces[sid] = rawSurface;
+    }
+  }
+  if (surfacesChanged) {
+    out.surfaces = nextSurfaces;
     changed = true;
   }
 
-  if (isSecondarySurface) {
-    if (Array.isArray(out.unlockedTechs) && out.unlockedTechs.length > 0) {
-      out.unlockedTechs = [];
-      changed = true;
+  if (envelope.player && typeof envelope.player === 'object' && !Array.isArray(envelope.player)) {
+    const player = { ...(envelope.player as Record<string, unknown>) };
+    let playerChanged = false;
+    if (Array.isArray(player.completedMilestones) && player.completedMilestones.length === 0) {
+      delete player.completedMilestones;
+      playerChanged = true;
     }
-    if (out.pocketItems && !isPlainEmptyObject(out.pocketItems)) {
-      out.pocketItems = {};
-      changed = true;
+    if (player.altModeEnabled === true) {
+      delete player.altModeEnabled;
+      playerChanged = true;
     }
-    if (out.techDelivered && !isPlainEmptyObject(out.techDelivered)) {
-      out.techDelivered = {};
-      changed = true;
+    if (Array.isArray(player.blueprintLibrary) && player.blueprintLibrary.length === 0) {
+      delete player.blueprintLibrary;
+      playerChanged = true;
     }
-    if (out.activeTechId !== null && out.activeTechId !== undefined) {
-      out.activeTechId = null;
-      changed = true;
+    if (Array.isArray(player.recentTools) && player.recentTools.length === 0) {
+      delete player.recentTools;
+      playerChanged = true;
     }
-    for (const sharedKey of [
-      'completedMilestones',
-      'blueprintLibrary',
-      'recentTools',
-      'equipmentGrid',
-      'triggerProgress',
-    ]) {
-      if (sharedKey in out) {
-        delete out[sharedKey];
-        changed = true;
-      }
-    }
-  }
-
-  if (!isSecondarySurface && out.otherSurfaces && typeof out.otherSurfaces === 'object') {
-    const nextOther: Record<string, unknown> = {};
-    let otherChanged = false;
-    for (const [sid, child] of Object.entries(out.otherSurfaces as Record<string, unknown>)) {
-      if (child && typeof child === 'object' && !Array.isArray(child)) {
-        const res = compactCapytorioSurfaceObject(child as Record<string, unknown>, true);
-        nextOther[sid] = res.compacted;
-        if (res.changed) otherChanged = true;
-      } else {
-        nextOther[sid] = child;
-      }
-    }
-    if (otherChanged) {
-      out.otherSurfaces = nextOther;
+    if (playerChanged) {
+      out.player = player;
       changed = true;
     }
   }
 
-  return { compacted: changed ? out : surface, changed };
+  return { compacted: changed ? out : envelope, changed };
 }
 
 function analyzeCapytorioFactoryObject(
@@ -370,35 +384,38 @@ function analyzeCapytorioFactoryObject(
   breakdown: CapytorioStorageBreakdown;
   estimatedCompactableBytes: number;
 } {
-  const rootSurfaceId =
-    typeof factoryObj.activeSurfaceId === 'string' && factoryObj.activeSurfaceId.trim().length > 0
-      ? factoryObj.activeSurfaceId.trim()
-      : 'nauvis';
+  const surfacesMap =
+    factoryObj.surfaces && typeof factoryObj.surfaces === 'object' && !Array.isArray(factoryObj.surfaces)
+      ? (factoryObj.surfaces as Record<string, unknown>)
+      : null;
 
-  const surfaceObjects: Array<{ id: string; obj: Record<string, unknown>; isRoot: boolean }> = [
-    { id: rootSurfaceId, obj: factoryObj, isRoot: true },
-  ];
-  if (factoryObj.otherSurfaces && typeof factoryObj.otherSurfaces === 'object') {
-    for (const [sid, child] of Object.entries(factoryObj.otherSurfaces as Record<string, unknown>)) {
+  const surfaceObjects: Array<{ id: string; obj: Record<string, unknown> }> = [];
+  if (surfacesMap) {
+    for (const [sid, child] of Object.entries(surfacesMap)) {
       if (child && typeof child === 'object' && !Array.isArray(child)) {
-        surfaceObjects.push({ id: sid, obj: child as Record<string, unknown>, isRoot: false });
+        surfaceObjects.push({ id: sid, obj: child as Record<string, unknown> });
       }
     }
   }
+
+  const playerObj =
+    factoryObj.player && typeof factoryObj.player === 'object' && !Array.isArray(factoryObj.player)
+      ? (factoryObj.player as Record<string, unknown>)
+      : null;
 
   let totalMachines = 0;
   let totalBeltItems = 0;
   let machinesBytes = 0;
   let mapGenBytes = 0;
   let railsVehiclesBytes = 0;
-  let blueprintsBytes = 0;
+  const blueprintsBytes = measureJsonBytes(playerObj?.blueprintLibrary);
   let worldDeltasBytes = 0;
   const spacePlatformsBytes = measureJsonBytes(factoryObj.spacePlatforms);
 
   const surfaces: StorageSubItem[] = [];
 
   for (let i = 0; i < surfaceObjects.length; i++) {
-    const { id, obj, isRoot } = surfaceObjects[i];
+    const { id, obj } = surfaceObjects[i];
     const machines = Array.isArray(obj.machines) ? obj.machines : [];
     const machineCount = machines.length;
     totalMachines += machineCount;
@@ -412,7 +429,6 @@ function analyzeCapytorioFactoryObject(
     const sMachinesBytes = measureJsonBytes(obj.machines);
     const sMapGenBytes = measureJsonBytes(obj.mapGen);
     const sRailsBytes = measureJsonBytes(obj.rails) + measureJsonBytes(obj.vehicles);
-    const sBlueprintsBytes = measureJsonBytes(obj.blueprintLibrary);
     const sDeltasBytes =
       measureJsonBytes(obj.depletions) +
       measureJsonBytes(obj.harvestedTrees) +
@@ -423,19 +439,9 @@ function analyzeCapytorioFactoryObject(
     machinesBytes += sMachinesBytes;
     mapGenBytes += sMapGenBytes;
     railsVehiclesBytes += sRailsBytes;
-    blueprintsBytes += sBlueprintsBytes;
     worldDeltasBytes += sDeltasBytes;
 
-    // Surface size excludes `otherSurfaces` & `spacePlatforms` on root so surface sums are intuitive
-    let surfaceBytes: number;
-    if (isRoot) {
-      const rootOnly: Record<string, unknown> = { ...obj };
-      delete rootOnly.otherSurfaces;
-      delete rootOnly.spacePlatforms;
-      surfaceBytes = measureJsonBytes(rootOnly);
-    } else {
-      surfaceBytes = measureJsonBytes(obj);
-    }
+    const surfaceBytes = measureJsonBytes(obj);
 
     surfaces.push({
       id: `surface_${id}`,
@@ -481,8 +487,8 @@ function analyzeCapytorioFactoryObject(
       id: 'capytorio_blueprints',
       label: 'Blueprint Library',
       bytes: blueprintsBytes,
-      detail: Array.isArray(factoryObj.blueprintLibrary)
-        ? `${factoryObj.blueprintLibrary.length} saved`
+      detail: Array.isArray(playerObj?.blueprintLibrary)
+        ? `${playerObj.blueprintLibrary.length} saved`
         : undefined,
     },
     {
@@ -507,7 +513,7 @@ function analyzeCapytorioFactoryObject(
     .filter((c) => c.bytes > 0)
     .sort((a, b) => b.bytes - a.bytes);
 
-  const compactCheck = compactCapytorioSurfaceObject(factoryObj, false);
+  const compactCheck = compactCapytorioSaveEnvelope(factoryObj);
   const estimatedCompactableBytes = compactCheck.changed
     ? Math.max(0, measureJsonBytes(factoryObj) - measureJsonBytes(compactCheck.compacted))
     : 0;
@@ -1127,7 +1133,7 @@ export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactio
     }
   }
 
-  // 4a. Compact verbose legacy defaults in inline Capytorio v7 save via multi-tab guarded commit
+  // 4a. Compact verbose defaults in inline Capytorio Envelope v1 save via multi-tab guarded commit
   if (
     local &&
     parsedSaveV3 &&
@@ -1136,9 +1142,8 @@ export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactio
     typeof parsedSaveV3.capytorioFactory === 'object' &&
     !Array.isArray(parsedSaveV3.capytorioFactory)
   ) {
-    const res = compactCapytorioSurfaceObject(
-      parsedSaveV3.capytorioFactory as Record<string, unknown>,
-      false
+    const res = compactCapytorioSaveEnvelope(
+      parsedSaveV3.capytorioFactory as Record<string, unknown>
     );
     if (res.changed) {
       const nextSave = { ...parsedSaveV3, capytorioFactory: res.compacted };
@@ -1153,14 +1158,16 @@ export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactio
           })
         ) {
           bytesReclaimed += before - after;
-          actions.push(`Compacted Capytorio v7 defaults (${formatStorageBytes(before - after)})`);
+          actions.push(
+            `Compacted Capytorio Envelope v1 defaults (${formatStorageBytes(before - after)})`
+          );
         }
       } catch {
         // Ignore quota errors
       }
     }
   } else if (local && parsedSaveV3 && canMutateActiveSave && activeRev !== null) {
-    // 4b. Compact verbose legacy defaults in IndexedDB-overflow Capytorio v7 megabase save
+    // 4b. Compact verbose defaults in IndexedDB-overflow Capytorio Envelope v1 megabase save
     try {
       const activeRec = await readFactoryRevisionFromIdb(activeRev);
       if (
@@ -1170,10 +1177,7 @@ export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactio
       ) {
         const parsedFactory = JSON.parse(activeRec.factoryJson);
         if (parsedFactory && typeof parsedFactory === 'object' && !Array.isArray(parsedFactory)) {
-          const res = compactCapytorioSurfaceObject(
-            parsedFactory as Record<string, unknown>,
-            false
-          );
+          const res = compactCapytorioSaveEnvelope(parsedFactory as Record<string, unknown>);
           if (res.changed) {
             const nextFactoryJson = JSON.stringify(res.compacted);
             const before = measureUtf8Bytes(activeRec.factoryJson);
@@ -1183,14 +1187,14 @@ export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactio
               const storedMetaRev = ProgressionService.readStoredSaveMeta()?.rev ?? 0;
               const nextRev =
                 Math.max(activeRev, ProgressionService.getLastKnownRevision(), storedMetaRev) + 1;
-              const machineCount = Array.isArray((res.compacted as { machines?: unknown }).machines)
-                ? (res.compacted as { machines: unknown[] }).machines.length
-                : activeRec.machineCount;
+              const machineCount = countCapytorioEnvelopeMachines(
+                res.compacted as unknown as CapytorioSaveEnvelope
+              );
               const staged = await writeFactoryRevisionToIdb({
                 rev: nextRev,
                 tabId: ProgressionService.getTabId(),
                 updatedAtMs: nowMs,
-                bytes: nextFactoryJson.length,
+                bytes: after,
                 machineCount,
                 factoryJson: nextFactoryJson,
               });
@@ -1198,7 +1202,7 @@ export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactio
                 const nextPointer: CapytorioFactoryOverflowPointer = {
                   store: FACTORY_IDB_DB_NAME,
                   rev: nextRev,
-                  bytes: nextFactoryJson.length,
+                  bytes: after,
                   machineCount,
                   updatedAtMs: nowMs,
                 };
@@ -1218,7 +1222,7 @@ export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactio
                   await pruneFactoryRevisionsInIdb(nextRev);
                   bytesReclaimed += before - after;
                   actions.push(
-                    `Compacted IndexedDB Capytorio v7 defaults (${formatStorageBytes(before - after)})`
+                    `Compacted IndexedDB Capytorio Envelope v1 defaults (${formatStorageBytes(before - after)})`
                   );
                 }
                 // Note: If commit failed (e.g. another tab concurrently advanced save meta),

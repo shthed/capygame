@@ -35,7 +35,10 @@ import {
   type BountyEventType,
 } from '../engine/GameplayFunMath';
 
-import { sanitizeCapytorioStateShallow } from '@capytorio/CapytorioStateGuard';
+import {
+  countCapytorioEnvelopeMachines,
+  sanitizeCapytorioStateShallow,
+} from '@capytorio/CapytorioStateGuard';
 import { CAPYGAME_VERSION } from '../config/appVersion';
 import {
   type ProceduralGameConfig,
@@ -1420,13 +1423,39 @@ export class ProgressionService {
     };
     this.cachedStats = importedClean;
     this.cachedSettings = res.settings;
-    const importedFactoryBytes = importedClean.capytorioFactory
-      ? measureUtf8ByteLength(JSON.stringify(importedClean.capytorioFactory))
+    const prebakedFactoryJson = importedClean.capytorioFactory
+      ? JSON.stringify(importedClean.capytorioFactory)
+      : '';
+    const importedFactoryBytes = prebakedFactoryJson
+      ? measureUtf8ByteLength(prebakedFactoryJson)
       : 0;
-    if (importedFactoryBytes < this.factoryOverflowThresholdBytes) {
+    const overflowsIdb =
+      Boolean(importedClean.capytorioFactory) &&
+      importedFactoryBytes >= this.factoryOverflowThresholdBytes;
+
+    if (!overflowsIdb) {
       void clearAllFactoryRevisionsInIdb();
+      this.persistStatsToStorageRaw(
+        importedClean,
+        res.updatedAtMs,
+        false,
+        false,
+        prebakedFactoryJson
+      );
+    } else if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+      const compactImported: PlayerStats = {
+        ...importedClean,
+        capytorioFactory: undefined,
+        capytorioFactoryOverflow: undefined,
+      };
+      try {
+        localStorage.setItem(SAVE_KEY, JSON.stringify(compactImported));
+        this.localWriteEpoch++;
+        this.recordLocalSaveTimestampMs(res.updatedAtMs);
+      } catch (e) {
+        console.warn('Failed to flush compact imported CapyGame stats before IDB staging', e);
+      }
     }
-    this.persistStatsToStorageRaw(importedClean, res.updatedAtMs, false);
     this.persistSettingsToStorageRaw(res.settings);
     if (res.proceduralConfig) {
       saveProceduralConfig(res.proceduralConfig);
@@ -1445,6 +1474,14 @@ export class ProgressionService {
       action: 'claimed_ownership',
       rev: meta.rev,
     });
+    if (overflowsIdb) {
+      void this.startTwoPhaseFactoryIdbCommit(
+        importedClean,
+        prebakedFactoryJson,
+        res.updatedAtMs,
+        'import'
+      );
+    }
     return res;
   }
 
@@ -1477,12 +1514,13 @@ export class ProgressionService {
   private static startTwoPhaseFactoryIdbCommit(
     stats: PlayerStats,
     factoryJson: string,
-    timestampMs: number
+    timestampMs: number,
+    metaKind: SaveMetaKind = 'save'
   ): Promise<boolean> {
     const capturedEpoch = this.localWriteEpoch;
     const storedMeta = this.readStoredSaveMeta();
     const targetRev = Math.max(this.lastKnownRev, storedMeta?.rev ?? 0) + 1;
-    const machineCount = stats.capytorioFactory?.machines?.length ?? 0;
+    const machineCount = countCapytorioEnvelopeMachines(stats.capytorioFactory);
     const tabId = this.getTabId();
     const factoryBytes = measureUtf8ByteLength(factoryJson);
 
@@ -1526,7 +1564,8 @@ export class ProgressionService {
           localStorage.setItem(SAVE_KEY, JSON.stringify(compactStats));
           this.localWriteEpoch++;
           this.recordLocalSaveTimestampMs(timestampMs);
-          this.writeSaveMeta('save', timestampMs);
+          this.writeSaveMeta(metaKind, timestampMs, targetRev);
+          this.hasUnsavedLocalChanges = false;
         }
         await pruneFactoryRevisionsInIdb(targetRev);
         return true;
@@ -1565,11 +1604,17 @@ export class ProgressionService {
           const capturedEpoch = this.localWriteEpoch;
 
           if (!item.stats.capytorioFactory) {
-            lastOk = this.persistStatsToStorageRaw(item.stats, item.timestampMs, false, false);
+            const persistRes = this.persistStatsToStorageRaw(
+              item.stats,
+              item.timestampMs,
+              false,
+              false
+            );
+            lastOk = persistRes.ok;
           } else {
             const storedMeta = this.readStoredSaveMeta();
             const targetRev = Math.max(this.lastKnownRev, storedMeta?.rev ?? 0) + 1;
-            const machineCount = item.stats.capytorioFactory.machines?.length ?? 0;
+            const machineCount = countCapytorioEnvelopeMachines(item.stats.capytorioFactory);
             const tabId = this.getTabId();
 
             const staged = await stageFactorySaveOffThread({
@@ -1620,7 +1665,7 @@ export class ProgressionService {
                     localStorage.setItem(SAVE_KEY, JSON.stringify(compactStats));
                     this.localWriteEpoch++;
                     this.recordLocalSaveTimestampMs(item.timestampMs);
-                    this.writeSaveMeta('save', item.timestampMs);
+                    this.writeSaveMeta('save', item.timestampMs, staged.rev);
                     this.hasUnsavedLocalChanges = false;
                   }
                   await pruneFactoryRevisionsInIdb(staged.rev);
@@ -1702,7 +1747,7 @@ export class ProgressionService {
                             localStorage.setItem(SAVE_KEY, JSON.stringify(compactStats));
                             this.localWriteEpoch++;
                             this.recordLocalSaveTimestampMs(item.timestampMs);
-                            this.writeSaveMeta('save', item.timestampMs);
+                            this.writeSaveMeta('save', item.timestampMs, forced.rev);
                             this.hasUnsavedLocalChanges = false;
                           }
                           await pruneFactoryRevisionsInIdb(forced.rev);
@@ -1740,9 +1785,12 @@ export class ProgressionService {
     stats: PlayerStats,
     timestampMs: number = Date.now(),
     isPageTeardown: boolean = false,
-    preferOffThreadFactory: boolean = false
-  ): boolean {
-    if (typeof window === 'undefined' || typeof localStorage === 'undefined') return false;
+    preferOffThreadFactory: boolean = false,
+    prebakedFactoryJson?: string
+  ): { ok: boolean; deferredMetaWrite: boolean } {
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined') {
+      return { ok: false, deferredMetaWrite: false };
+    }
 
     if (
       preferOffThreadFactory &&
@@ -1751,10 +1799,15 @@ export class ProgressionService {
       canUseFactorySaveWorker()
     ) {
       void this.startOffThreadFactorySave(stats, timestampMs);
-      return true;
+      return { ok: true, deferredMetaWrite: true };
     }
 
-    const factoryJson = stats.capytorioFactory ? JSON.stringify(stats.capytorioFactory) : '';
+    const factoryJson =
+      typeof prebakedFactoryJson === 'string' && prebakedFactoryJson.length > 0
+        ? prebakedFactoryJson
+        : stats.capytorioFactory
+          ? JSON.stringify(stats.capytorioFactory)
+          : '';
     const exceedsOverflowThreshold =
       Boolean(stats.capytorioFactory) &&
       measureUtf8ByteLength(factoryJson) >= this.factoryOverflowThresholdBytes;
@@ -1779,16 +1832,27 @@ export class ProgressionService {
       }
       if (!isPageTeardown) {
         void this.startTwoPhaseFactoryIdbCommit(stats, factoryJson, timestampMs);
+        return { ok: wroteCore, deferredMetaWrite: true };
       }
-      return wroteCore;
+      return { ok: wroteCore, deferredMetaWrite: false };
     }
 
     try {
       const hadOverflowPointer = Boolean(stats.capytorioFactory && stats.capytorioFactoryOverflow);
-      const inlineStats: PlayerStats = hadOverflowPointer
-        ? { ...stats, capytorioFactoryOverflow: undefined }
-        : stats;
-      localStorage.setItem(SAVE_KEY, JSON.stringify(inlineStats));
+      const payloadJson =
+        stats.capytorioFactory && factoryJson
+          ? this.assembleStatsJsonWithPrebakedFactory(
+              JSON.stringify({
+                ...stats,
+                capytorioFactory: undefined,
+                capytorioFactoryOverflow: undefined,
+              }),
+              factoryJson
+            )
+          : JSON.stringify(
+              hadOverflowPointer ? { ...stats, capytorioFactoryOverflow: undefined } : stats
+            );
+      localStorage.setItem(SAVE_KEY, payloadJson);
       this.localWriteEpoch++;
       this.recordLocalSaveTimestampMs(timestampMs);
       if (hadOverflowPointer && !isPageTeardown) {
@@ -1800,7 +1864,7 @@ export class ProgressionService {
         }
         void clearAllFactoryRevisionsInIdb();
       }
-      return true;
+      return { ok: true, deferredMetaWrite: false };
     } catch (e) {
       // On QuotaExceededError, preserve existing IDB pointer (and stage to IDB if not tearing down)
       const isQuotaError =
@@ -1818,16 +1882,18 @@ export class ProgressionService {
           this.recordLocalSaveTimestampMs(timestampMs);
           if (!isPageTeardown && factoryJson) {
             void this.startTwoPhaseFactoryIdbCommit(stats, factoryJson, timestampMs);
+            console.warn('Storage quota exceeded; saved core CapyGame stats with IndexedDB overflow fallback.');
+            return { ok: true, deferredMetaWrite: true };
           }
           console.warn('Storage quota exceeded; saved core CapyGame stats with IndexedDB overflow fallback.');
-          return true;
+          return { ok: true, deferredMetaWrite: false };
         } catch (retryErr) {
           console.warn('Failed to flush compact CapyGame stats', retryErr);
-          return false;
+          return { ok: false, deferredMetaWrite: false };
         }
       }
       console.warn('Failed to flush CapyGame stats', e);
-      return false;
+      return { ok: false, deferredMetaWrite: false };
     }
   }
 
@@ -1885,12 +1951,17 @@ export class ProgressionService {
       !isPageTeardown &&
       Boolean(this.cachedStats.capytorioFactory) &&
       canUseFactorySaveWorker();
-    const ok = this.persistStatsToStorageRaw(this.cachedStats, nowMs, isPageTeardown, useOffThread);
-    if (ok && !useOffThread) {
+    const persistRes = this.persistStatsToStorageRaw(
+      this.cachedStats,
+      nowMs,
+      isPageTeardown,
+      useOffThread
+    );
+    if (persistRes.ok && !persistRes.deferredMetaWrite) {
       this.writeSaveMeta('save', nowMs);
       this.hasUnsavedLocalChanges = false;
     }
-    return ok;
+    return persistRes.ok;
   }
 
   /**

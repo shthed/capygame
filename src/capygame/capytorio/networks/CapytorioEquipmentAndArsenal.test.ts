@@ -153,9 +153,9 @@ test('Personal Equipment Grid: all 16 modules, removeEquipmentModule(x, y) & ind
   assert.equal(engine.equipmentEffects.personalLaserCount, 1);
   assert.equal(engine.equipmentEffects.dischargeDefenseCount, 1);
 
-  // v7 save/load preserves shieldHp & all new module IDs
+  // Envelope v1 save/load preserves shieldHp & all new module IDs
   const saved = engine.serialize();
-  assert.ok((saved.equipmentGrid?.shieldHp ?? 0) > 100);
+  assert.ok((saved.player.equipmentGrid?.shieldHp ?? 0) > 100);
   const restored = new CapytorioFactoryEngine();
   restored.hydrate(saved);
   assert.equal(restored.equipmentGrid.armorId, 'mech_armor');
@@ -500,13 +500,14 @@ test('PR 3B all 8 handheld weapons, 3-slot loadout cycling, v7 persistence, and 
   assert.equal(engine.cycleHeroWeaponSlot(), 2);
   assert.equal(engine.cycleHeroWeaponSlot(), 0);
 
-  // Verify v7 serialization round-trip preserves 3-slot loadout and active slot
+  // Verify Envelope v1 serialization round-trip preserves 3-slot loadout and active slot
   engine.selectHeroWeaponSlot(2);
   const saved = engine.serialize();
-  assert.equal(saved.version, 7);
-  assert.equal(saved.heroWeaponLoadout?.activeSlotIndex, 2);
-  assert.equal(saved.heroWeaponLoadout?.slots[1].weaponId, 'combat_shotgun');
-  assert.equal(saved.heroWeaponLoadout?.slots[2].weaponId, 'railgun');
+  assert.equal(saved.format, 'capytorio-save-envelope');
+  assert.equal(saved.schemaVersion, 1);
+  assert.equal(saved.player.heroWeaponLoadout?.activeSlotIndex, 2);
+  assert.equal(saved.player.heroWeaponLoadout?.slots[1].weaponId, 'combat_shotgun');
+  assert.equal(saved.player.heroWeaponLoadout?.slots[2].weaponId, 'railgun');
 
   const reloaded = new CapytorioFactoryEngine();
   reloaded.hydrate(saved);
