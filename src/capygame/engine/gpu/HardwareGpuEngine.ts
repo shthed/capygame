@@ -950,8 +950,9 @@ export class HardwareGpuEngine {
     } else {
       const prevEnabled = this.renderer.shadowMap.enabled;
       const prevType = this.renderer.shadowMap.type;
+      const throttleMode = this.config.shadowThrottleMode ?? 'full';
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.autoUpdate = true;
+      this.renderer.shadowMap.autoUpdate = throttleMode === 'full';
       this.sunLight.castShadow = this.lastShadowCasterMode === 'sun';
       if (this.moonLight) {
         this.moonLight.castShadow = this.lastShadowCasterMode === 'moon';
@@ -973,7 +974,7 @@ export class HardwareGpuEngine {
             ? 1024
             : Math.min(2048, this.maxTextureSize);
       const desiredMapSize =
-        this.config.shadowThrottleMode === 'half_res'
+        throttleMode === 'half_res' || throttleMode === 'paused'
           ? Math.max(512, baseMapSize >> 1)
           : baseMapSize;
 
@@ -992,7 +993,7 @@ export class HardwareGpuEngine {
         }
       }
       this.activeShadowMapSize = desiredMapSize;
-      this.renderer.shadowMap.needsUpdate = true;
+      this.renderer.shadowMap.needsUpdate = throttleMode !== 'paused';
     }
 
     // 3. Global Texture Filtering & Hardware Anisotropy across all PBR DataTextures & CanvasTextures
@@ -1148,16 +1149,22 @@ export class HardwareGpuEngine {
         this.moonLight.castShadow = casterLight === this.moonLight;
       }
       this.renderer.shadowMap.autoUpdate = false;
-      if (throttleMode === 'paused' && isSurfaceVisible && !this.shadowThrottleClearedMap) {
+      this.renderer.shadowMap.needsUpdate = false;
+      if (
+        throttleMode === 'paused' &&
+        isSurfaceVisible &&
+        !this.shadowThrottleClearedMap &&
+        casterLight.shadow.map
+      ) {
         this.shadowThrottleClearedMap = true;
-        if (
-          casterLight.shadow.map &&
-          typeof this.renderer.clearDepth === 'function' &&
-          typeof this.renderer.getRenderTarget === 'function'
-        ) {
+        if (typeof this.renderer.getRenderTarget === 'function') {
           const prevTarget = this.renderer.getRenderTarget();
           this.renderer.setRenderTarget(casterLight.shadow.map);
-          this.renderer.clearDepth();
+          if (this.config.shadowQuality === 'vsm' && typeof this.renderer.clear === 'function') {
+            this.renderer.clear(true, true, false);
+          } else if (typeof this.renderer.clearDepth === 'function') {
+            this.renderer.clearDepth();
+          }
           this.renderer.setRenderTarget(prevTarget);
         }
       }

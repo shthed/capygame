@@ -2343,11 +2343,20 @@ test('Phase 3 perf invariants: zero-recompile governor shadow throttling and emp
   assert.notEqual(mockRenderer.shadowMap.needsUpdate, firstNeedsUpdate, 'half_res updates shadow map every 2nd frame');
 
   engine.applyConfig({ shadowQuality: 'pcf_soft', shadowThrottleMode: 'paused' });
+  assert.equal(sunLight.shadow.mapSize.width, 1024, 'paused must not upsize shadow map back to 2048px from half_res');
+  assert.equal(mockRenderer.shadowMap.autoUpdate, false, 'paused applyConfig keeps shadowMap.autoUpdate false');
+  assert.equal(mockRenderer.shadowMap.needsUpdate, false, 'paused applyConfig keeps shadowMap.needsUpdate false');
   engine.updateLightingAndShadowCascade(0.016, 0, 1, 0, 0, true, 0.0, sunDir, undefined, 'sun');
   assert.equal(mockRenderer.shadowMap.type, THREE.PCFSoftShadowMap, 'paused preserves PCFSoftShadowMap');
   assert.equal(mockRenderer.shadowMap.enabled, true, 'paused keeps shadowMap.enabled true');
   assert.equal(sunLight.castShadow, true, 'paused keeps castShadow true so Three.js does not recompile shaders');
   assert.equal(mockRenderer.shadowMap.autoUpdate, false, 'paused disables shadowMap.autoUpdate');
+  assert.equal(mockRenderer.shadowMap.needsUpdate, false, 'paused keeps shadowMap.needsUpdate false so zero shadow passes execute');
+
+  // Restoring full shadow throttle restores full 2048px map and autoUpdate=true without changing shadowMap.type
+  engine.applyConfig({ shadowQuality: 'pcf_soft', shadowThrottleMode: 'full' });
+  assert.equal(sunLight.shadow.mapSize.width, 2048, 'full throttle restores 2048px shadow map');
+  assert.equal(mockRenderer.shadowMap.autoUpdate, true, 'full throttle restores shadowMap.autoUpdate');
   engine.dispose();
 });
 
