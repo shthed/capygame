@@ -78,7 +78,7 @@ import {
   CapytorioTerrainWorkerBridge,
   renderCapytorioPlanetPreviewRgbaAsync,
 } from './CapytorioTerrainWorkerBridge';
-import { SeamlessUniverseSimulator } from '../../engine/SeamlessUniverseSimulator';
+import { SeamlessUniverseSimulator } from '@universe/SeamlessUniverseSimulator';
 import * as THREE from 'three';
 import { sanitizeCapytorioStateShallow } from '../CapytorioStateGuard';
 import {

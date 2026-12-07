@@ -1012,7 +1012,7 @@ test('high-altitude UFO stays solid above 7 km (clipmap depthTest always ON) and
   assert.match(clipmapSrc, /ring\.mesh\.renderOrder\s*=\s*cfg\.renderOrder/);
 
   const simSrc = fs.readFileSync(
-    path.join(repoRoot, 'src/capygame/engine/SeamlessUniverseSimulator.ts'),
+    path.join(repoRoot, 'src/capygame/universe/SeamlessUniverseSimulator.ts'),
     'utf8'
   );
   assert.match(simSrc, /compositeUnderCapytorioClipmap/);
@@ -1233,7 +1233,7 @@ test('Earth (Forest Games) and Nauvis (Capytorio) are cleanly split into separat
 
   // 5. Verify SeamlessUniverseSimulator defines distinct Earth & Nauvis planets and hides Earth's Moon on non-Earth planets
   const simSrc = fs.readFileSync(
-    path.join(repoRoot, 'src/capygame/engine/SeamlessUniverseSimulator.ts'),
+    path.join(repoRoot, 'src/capygame/universe/SeamlessUniverseSimulator.ts'),
     'utf8'
   );
   assert.match(simSrc, /id: 'earth',\s*orbitalPlanetId: 'earth'/);
@@ -1664,7 +1664,7 @@ test('Playful idle inserter hero pickup state machine: reaches, lifts in polar a
 
 test('1:1 planet anchor orientation lock, natural gravity-turn orbital insertion, peaceful inertial LEO/HEO piloting, and supersonic re-entry heat resistance', async () => {
   const THREE = await import('three');
-  const { buildSurfaceAnchorUpQuaternion } = await import('./SeamlessUniverseSimulator');
+  const { buildSurfaceAnchorUpQuaternion } = await import('@universe/SeamlessUniverseSimulator');
   const {
     CAPYTORIO_PLANET_PHYSICAL_RADIUS_M,
     CAPYTORIO_PLANET_TILES_PER_RAD,

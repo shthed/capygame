@@ -52,9 +52,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.87.2';
+      : '1.87.3';
   } catch {
-    return '1.87.2';
+    return '1.87.3';
   }
 })();
 
@@ -113,6 +113,8 @@ export default defineConfig(({ command }) => {
     resolve: {
       alias: {
         '@capytorio': path.resolve(process.cwd(), 'src/capygame/capytorio'),
+        '@universe': path.resolve(process.cwd(), 'src/capygame/universe'),
+        '@forest': path.resolve(process.cwd(), 'src/capygame/forest'),
       },
     },
     define: {
@@ -210,8 +212,8 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/types.ts') ||
             norm.includes('/src/capygame/engine/UniverseScaleMath.ts') ||
             norm.includes('/src/capygame/engine/GameplayFunMath.ts') ||
-            norm.includes('/src/capygame/engine/forestMicroSpecimens.ts') ||
-            norm.includes('/src/capygame/engine/controllers/ForestPlacementMath.ts') ||
+            norm.includes('/src/capygame/universe/forestMicroSpecimens.ts') ||
+            norm.includes('/src/capygame/forest/ForestPlacementMath.ts') ||
             norm.includes('/src/capygame/services/AudioSynthesisMath.ts') ||
             norm.includes('/src/capygame/services/AudioService.ts') ||
             norm.includes('/src/capygame/services/FactoryIdbConstants.ts') ||
@@ -263,9 +265,8 @@ export default defineConfig(({ command }) => {
             return 'capy-world-renderer';
           }
           if (
-            norm.includes('/src/capygame/engine/SeamlessUniverseSimulator.ts') ||
-            norm.includes('/src/capygame/engine/UniverseShaders.ts') ||
-            norm.includes('/src/capygame/engine/universe/')
+            norm.includes('/src/capygame/universe/SeamlessUniverseSimulator.ts') ||
+            norm.includes('/src/capygame/universe/UniverseShaders.ts')
           ) {
             return 'feature-universe';
           }

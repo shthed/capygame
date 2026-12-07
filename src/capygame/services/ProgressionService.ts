@@ -23,7 +23,7 @@ import {
   parseAndValidateGhostRun,
   saveYuzuGhostRunDirect,
 } from '../engine/physics/YuzuGhostRecorder';
-import type { ForestMicroSpecimenId } from '../engine/forestMicroSpecimens';
+import type { ForestMicroSpecimenId } from '@universe/forestMicroSpecimens';
 import {
   mergeDiscoveredSpecimen,
   sanitizeDiscoveredSpecimens,

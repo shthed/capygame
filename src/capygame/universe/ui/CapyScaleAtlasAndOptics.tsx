@@ -15,9 +15,9 @@ import {
   UniverseScaleBandId,
   UniverseScaleTelemetry,
   formatPhysicalScaleMeters,
-} from '../types';
-import { FOREST_MICRO_SPECIMENS, ForestMicroSpecimenId } from '../engine/forestMicroSpecimens';
-import { AudioService } from '../services/AudioService';
+} from '../../types';
+import { FOREST_MICRO_SPECIMENS, ForestMicroSpecimenId } from '../forestMicroSpecimens';
+import { AudioService } from '../../services/AudioService';
 
 export const KID_FRIENDLY_BAND_DESCRIPTIONS: Record<UniverseScaleBandId, string> = {
   multiverse: 'Floating bubbles of different universes in deep space.',

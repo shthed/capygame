@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.87.3] - 2026-12-07
+
+- Organized the **Infinite Zoom** (`7` files) and **Forest Mini-Games** (`4` files) subsystems into dedicated sibling folders `src/capygame/universe/` (`SeamlessUniverseSimulator.ts`, `UniverseShaders.ts`, `CosmicUniverseBuilder.ts`, `ForestMicroDioramaBuilder.ts`, `forestMicroSpecimens.ts`, `ui/CapyScaleAtlasAndOptics.tsx`) and `src/capygame/forest/` (`ForestDistrictBuilders.ts`, `ForestPlacementMath.ts`, `ui/CapyForestMenuDrawer.tsx`) via `git mv`, symmetrical with `src/capygame/capytorio/`. *(Est. ~3h by hand / ~8m AI)*
+- Added `@universe/*` and `@forest/*` path aliases (`tsconfig.json`, `vite.config.ts`) and strictly types-only `index.ts` barrels while preserving exact cold-boot `capy-shared-core` and lazy chunk splits, updating `scripts/test-changed.mjs`, `scripts/run-unit-tests.mjs`, and living docs (`GAME.md`, `AGENTS.md`). *(Est. ~2h by hand / ~5m AI)*
+
 ## [1.87.2] - 2026-12-07 ([#117](https://github.com/shthed/capygame/pull/117))
 
 - Organized all 148 **Capytorio** source, test, worker, and UI files into clean domain folders under `src/capygame/capytorio/` (`core/`, `sim/`, `networks/`, `rail/`, `dogs/`, `space/`, `planets/`, `mapgen/`, `render/`, `tutorial/`, `ui/`, `workers/`) with `git mv` history preservation while keeping unique `Capytorio*`/`Factorio*` filenames intact. *(Est. ~1d by hand / ~12m AI)*

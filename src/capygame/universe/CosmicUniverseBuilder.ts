@@ -9,7 +9,7 @@ import {
   ORBIT_TIME_SCALES,
   OrbitTelemetry,
 } from '../types';
-import { disposeObject3DTree } from './gpu/ThreeDisposal';
+import { disposeObject3DTree } from '../engine/gpu/ThreeDisposal';
 
 const MAX_HARDWARE_PARTICLES = 16000;
 const MAX_SOFTWARE_PARTICLES = 5000;

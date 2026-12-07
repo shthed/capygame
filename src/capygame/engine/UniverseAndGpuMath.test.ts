@@ -101,7 +101,7 @@ import {
   STUDIO_IBL_PMREM_SIGMA_RADIANS,
 } from './gpu/PbrTextureSynthesizer';
 import { disposeObject3DTree } from './gpu/ThreeDisposal';
-import { createSpacetimeManifoldMaterial } from './UniverseShaders';
+import { createSpacetimeManifoldMaterial } from '@universe/UniverseShaders';
 import {
   RealisticWorldEnvironment,
   installSightlineEdgeFadeShader,

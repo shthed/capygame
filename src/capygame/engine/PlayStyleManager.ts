@@ -9,8 +9,8 @@ import {
 import type {
   CosmicUniverseBuilder,
   StellarColorMappingMode,
-} from './CosmicUniverseBuilder';
-import { SeamlessUniverseSimulator } from './SeamlessUniverseSimulator';
+} from '@universe/CosmicUniverseBuilder';
+import { SeamlessUniverseSimulator } from '@universe/SeamlessUniverseSimulator';
 import { formatSystemSummaryLines } from '../config/systemSummary';
 import {
   ExponentialFruitTree,
@@ -181,7 +181,7 @@ import {
   ChronoVesselRig,
   SanctuaryChronoPadSystem,
 } from './ChronoVesselRig';
-import type { ForestBuilderHost } from './ForestDistrictBuilders';
+import type { ForestBuilderHost } from '@forest/ForestDistrictBuilders';
 import {
   CAPYTORIO_WALK_HOME_ALREADY_AT_RADIUS,
   CAPYTORIO_WALK_HOME_STOP_RADIUS,
@@ -301,7 +301,7 @@ import {
   mulberry32,
   parseHexColorString,
 } from '../config/ProceduralGameConfig';
-import { computeCosmicAgeGyr } from './SeamlessUniverseSimulator';
+import { computeCosmicAgeGyr } from '@universe/SeamlessUniverseSimulator';
 import {
   CAPYBARA_FOREST_LAUNCH_BASE_LOG,
   CAPYTORIO_ANATOMY_ZOOM_MIN_DIST,
@@ -401,7 +401,7 @@ import {
   findClearSanctuarySpot,
   getSanctuaryBuildingRadius,
   isSanctuarySpotClear,
-} from './controllers/ForestPlacementMath';
+} from '@forest/ForestPlacementMath';
 import {
   isSurfaceUrlHashRoute,
   readInitialLocationRoute,
@@ -909,8 +909,8 @@ export class PlayStyleManager {
   public allFeaturesUnlockedOverride: boolean = false;
   private disposed: boolean = false;
   private idleWarmupCancel: (() => void) | null = null;
-  private forestBuildersMod: typeof import('./ForestDistrictBuilders') | null = null;
-  private forestBuildersPromise: Promise<typeof import('./ForestDistrictBuilders')> | null = null;
+  private forestBuildersMod: typeof import('@forest/ForestDistrictBuilders') | null = null;
+  private forestBuildersPromise: Promise<typeof import('@forest/ForestDistrictBuilders')> | null = null;
   private readonly chronoPadX: number = CHRONO_PAD_X;
   private readonly chronoPadZ: number = CHRONO_PAD_Z;
 
@@ -2023,12 +2023,12 @@ export class PlayStyleManager {
     return this as unknown as ForestBuilderHost;
   }
 
-  private ensureForestBuildersLoaded(): Promise<typeof import('./ForestDistrictBuilders')> {
+  private ensureForestBuildersLoaded(): Promise<typeof import('@forest/ForestDistrictBuilders')> {
     if (this.forestBuildersMod) {
       return Promise.resolve(this.forestBuildersMod);
     }
     if (!this.forestBuildersPromise) {
-      this.forestBuildersPromise = import('./ForestDistrictBuilders').then((mod) => {
+      this.forestBuildersPromise = import('@forest/ForestDistrictBuilders').then((mod) => {
         this.forestBuildersMod = mod;
         if (!this.disposed) {
           const needsForest =
@@ -4525,7 +4525,7 @@ export class PlayStyleManager {
     if (this.disposed) return Promise.resolve(null);
     if (this.cosmicBuilder) return Promise.resolve(this.cosmicBuilder);
     if (!this.cosmicBuilderLoadPromise) {
-      this.cosmicBuilderLoadPromise = import('./CosmicUniverseBuilder')
+      this.cosmicBuilderLoadPromise = import('@universe/CosmicUniverseBuilder')
         .then((mod) => {
           if (this.disposed) return null;
           const builder = new mod.CosmicUniverseBuilder(

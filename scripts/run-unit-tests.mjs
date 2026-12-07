@@ -30,8 +30,8 @@ export const SUITE_GROUPS = {
   universe: [
     'src/capygame/engine/physics/CapyAnatomyExplorerMath.test.ts',
     'src/capygame/engine/UniverseAndGpuMath.test.ts',
-    'src/capygame/engine/controllers/ForestPlacementMath.test.ts',
-    'src/capygame/engine/forestMicroSpecimens.test.ts',
+    'src/capygame/forest/ForestPlacementMath.test.ts',
+    'src/capygame/universe/forestMicroSpecimens.test.ts',
     'src/capygame/engine/UfoFlightSequence.test.ts',
     'src/capygame/engine/TutorialCatalog.test.ts',
     'src/capygame/engine/FocusGuard.test.ts',

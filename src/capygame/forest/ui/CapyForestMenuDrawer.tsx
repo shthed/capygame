@@ -24,10 +24,10 @@ import {
   PlayerStats,
   SPORE_MUTATIONS,
   isForestGameMode,
-} from '../types';
-import { ProgressionService } from '../services/ProgressionService';
-import { AudioService } from '../services/AudioService';
-import type { ProceduralGameConfig } from '../config/ProceduralGameConfig';
+} from '../../types';
+import { ProgressionService } from '../../services/ProgressionService';
+import { AudioService } from '../../services/AudioService';
+import type { ProceduralGameConfig } from '../../config/ProceduralGameConfig';
 
 export type ForestDockTab = 'modes' | 'build' | 'dna' | 'upgrades' | 'wardrobe';
 

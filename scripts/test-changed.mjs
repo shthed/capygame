@@ -339,30 +339,35 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     }
 
     // Universe / GPU / Forest / Routing / Tutorials / Focus
+    if (file.includes('ForestMicro') || file.includes('forestMicro')) {
+      add(
+        'src/capygame/universe/forestMicroSpecimens.test.ts',
+        'src/capygame/services/SaveAndCloudSync.test.ts'
+      );
+      continue;
+    }
     if (
+      file.startsWith('src/capygame/universe/') ||
       file.includes('Universe') ||
       file.includes('GameplayFunMath') ||
       file.includes('ChronoVessel') ||
       file.startsWith('src/capygame/engine/gpu/')
     ) {
       add('src/capygame/engine/UniverseAndGpuMath.test.ts');
-      continue;
-    }
-    if (file.includes('ForestMicro') || file.includes('forestMicro')) {
-      add(
-        'src/capygame/engine/forestMicroSpecimens.test.ts',
-        'src/capygame/services/SaveAndCloudSync.test.ts'
-      );
+      if (file.startsWith('src/capygame/universe/ui/')) {
+        add('src/capygame/services/ProgressionAndPhysics.test.ts');
+      }
       continue;
     }
     if (
+      file.startsWith('src/capygame/forest/') ||
       file.includes('Forest') ||
       file.includes('CapyModel') ||
       file.includes('CapyAnatomy') ||
       file.includes('RealisticWorld')
     ) {
       add(
-        'src/capygame/engine/controllers/ForestPlacementMath.test.ts',
+        'src/capygame/forest/ForestPlacementMath.test.ts',
         'src/capygame/services/ProgressionAndPhysics.test.ts',
         'src/capygame/engine/physics/CapyBiomechanicsAndHeatAvoidance.test.ts',
         'src/capygame/engine/physics/CapyAnatomyExplorerMath.test.ts'

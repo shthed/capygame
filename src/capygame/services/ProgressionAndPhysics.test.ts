@@ -30,7 +30,7 @@ import {
   MAX_UNIVERSE_LOG_METERS,
   GalaxyMorphology,
 } from '../types';
-import { createSpiralGalaxyDiscMaterial } from '../engine/UniverseShaders';
+import { createSpiralGalaxyDiscMaterial } from '@universe/UniverseShaders';
 import { ProgressionService } from './ProgressionService';
 import {
   clampStarSystemIndex,
@@ -82,7 +82,7 @@ import {
   PLANET_CANON_LOG,
   computeCosmicAgeGyr,
   computeSinglePlanetWorldRadius,
-} from '../engine/SeamlessUniverseSimulator';
+} from '@universe/SeamlessUniverseSimulator';
 import {
   CHRONO_VESSEL_HUD_SCALE,
   CHRONO_VESSEL_ONE_TO_ONE_SCALE,
@@ -2395,7 +2395,7 @@ test('Bundle-Diet & Cleanup Pass (v1.2.10): SW precache trim, idle Capytorio aut
     'CapyGameView must lazy-load CapyPerfLogPopover'
   );
   assert.ok(
-    viewSrc.includes("import('./CapyScaleAtlasAndOptics')"),
+    viewSrc.includes("import('@universe/ui/CapyScaleAtlasAndOptics')"),
     'CapyGameView must lazy-load CapyScaleAtlasAndOptics'
   );
   assert.ok(
@@ -2403,7 +2403,7 @@ test('Bundle-Diet & Cleanup Pass (v1.2.10): SW precache trim, idle Capytorio aut
     'CapyGameView must lazy-load CapyInfographicPanel'
   );
   assert.ok(
-    viewSrc.includes("import('./CapyForestMenuDrawer')"),
+    viewSrc.includes("import('@forest/ui/CapyForestMenuDrawer')"),
     'CapyGameView must lazy-load CapyForestMenuDrawer'
   );
 
@@ -2413,7 +2413,7 @@ test('Bundle-Diet & Cleanup Pass (v1.2.10): SW precache trim, idle Capytorio aut
     'PlayStyleManager must import CosmicUniverseBuilder as type-only at top level'
   );
   assert.ok(
-    managerSrc.includes("import('./CosmicUniverseBuilder')"),
+    managerSrc.includes("import('@universe/CosmicUniverseBuilder')"),
     'PlayStyleManager must dynamically import CosmicUniverseBuilder on demand'
   );
   assert.equal(
@@ -2440,7 +2440,7 @@ test('v1.3.0 Chunk Split, Safe-Area Cutouts, Android Back Sentinel & TWA Manifes
     'utf8'
   );
   const simSrc = fs.readFileSync(
-    path.resolve(process.cwd(), 'src/capygame/engine/SeamlessUniverseSimulator.ts'),
+    path.resolve(process.cwd(), 'src/capygame/universe/SeamlessUniverseSimulator.ts'),
     'utf8'
   );
   const viteSrc = fs.readFileSync(path.resolve(process.cwd(), 'vite.config.ts'), 'utf8');
@@ -2464,7 +2464,7 @@ test('v1.3.0 Chunk Split, Safe-Area Cutouts, Android Back Sentinel & TWA Manifes
 
   // 1. ForestDistrictBuilders and ForestMicroDioramaBuilder are dynamically imported on demand
   assert.ok(
-    managerSrc.includes("import('./ForestDistrictBuilders')"),
+    managerSrc.includes("import('@forest/ForestDistrictBuilders')"),
     'PlayStyleManager must dynamically import ForestDistrictBuilders on demand'
   );
   assert.ok(
@@ -2484,6 +2484,17 @@ test('v1.3.0 Chunk Split, Safe-Area Cutouts, Android Back Sentinel & TWA Manifes
     viteSrc.includes("return 'feature-universe';"),
     'vite.config.ts must isolate SeamlessUniverseSimulator + UniverseShaders into feature-universe chunk'
   );
+  for (const barrelRel of [
+    'src/capygame/universe/index.ts',
+    'src/capygame/forest/index.ts',
+  ]) {
+    const barrelSrc = fs.readFileSync(path.resolve(process.cwd(), barrelRel), 'utf8');
+    assert.equal(
+      /^\s*(?:import|export)\s+(?!type\b)/m.test(barrelSrc),
+      false,
+      `${barrelRel} must contain strictly type-only exports (zero runtime imports)`
+    );
+  }
 
   // 2. Obsolete breakout gallery screenshot is removed
   assert.equal(

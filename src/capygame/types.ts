@@ -1,4 +1,4 @@
-import type { ForestMicroSpecimenId } from './engine/forestMicroSpecimens';
+import type { ForestMicroSpecimenId } from '@universe/forestMicroSpecimens';
 import type { UfoFlightPhase } from './engine/UfoFlightSequence';
 import { formatRealisticScaleMeters } from './engine/UniverseScaleMath';
 import {

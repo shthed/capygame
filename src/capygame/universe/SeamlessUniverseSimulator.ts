@@ -12,8 +12,8 @@ import {
   OrbitTimeScaleId,
   ORBIT_TIME_SCALES,
 } from '../types';
-import { CapyMeshGroup, CapyModelGenerator } from './CapyModelGenerator';
-import { disposeObject3DTree } from './gpu/ThreeDisposal';
+import { CapyMeshGroup, CapyModelGenerator } from '../engine/CapyModelGenerator';
+import { disposeObject3DTree } from '../engine/gpu/ThreeDisposal';
 import {
   blackbodyKelvinToRgb,
   createAtmosphereScatteringMaterial,
@@ -44,7 +44,7 @@ import {
   FOREST_FAR_HEMISPHERE_LAT_DEG,
   FOREST_FAR_HEMISPHERE_LON_DEG,
   installFastMatrixCull,
-} from './gpu/FramePerformanceGovernor';
+} from '../engine/gpu/FramePerformanceGovernor';
 import type {
   ForestMicroDioramaHandle,
 } from './ForestMicroDioramaBuilder';
@@ -60,7 +60,7 @@ import {
   evaluateCellNucleusOpacity,
   evaluateChromatinBridgeAlpha,
   evaluateInfiniteZoomBandAlpha,
-} from './UniverseScaleMath';
+} from '../engine/UniverseScaleMath';
 import {
   CAPYTORIO_SPACE_PLANET_SPECS,
   EARTH_ORBIT_SPEC,
@@ -70,7 +70,7 @@ import {
   type CapytorioPlanetId,
   type OrbitalPlanetId,
   type OrbitalPlanetOrbitSpec,
-} from './OrbitalFlightPhysics';
+} from '../engine/OrbitalFlightPhysics';
 
 interface TrackedMaterialEntry {
   mat: THREE.Material;
