@@ -105,6 +105,26 @@ export {
   type StarterResourceType,
 };
 
+/** Yellow transport belt capacity: 1.65 tiles/s × 8 items/tile = 13.2 items/s. */
+export const STARTER_FULL_BELT_ITEMS_PER_SEC = 13.2;
+/** Electric mining drill output rate (~0.55 ore/s); 24 drills saturate one full yellow belt. */
+export const STARTER_ELECTRIC_DRILL_ORE_PER_SEC = 0.55;
+export const STARTER_FULL_BELT_TARGET_DRILLS = 24;
+/** Electric furnace plate throughput (craftingSpeed 2.0 / 3.2s craft time = 0.625 plates/s). */
+export const STARTER_ELECTRIC_FURNACE_PLATES_PER_SEC = 0.625;
+
+/**
+ * Computes an even double-row Electric furnace count that processes the full ore output of
+ * `drillCount` Electric mining drills (capped at 24 furnaces = 12 pairs for a full yellow belt).
+ */
+export function computeMatchedSmelterFurnaceCount(drillCount: number): number {
+  const needed =
+    (Math.max(1, drillCount) * STARTER_ELECTRIC_DRILL_ORE_PER_SEC) /
+    STARTER_ELECTRIC_FURNACE_PLATES_PER_SEC;
+  const evenCount = Math.ceil(needed / 2) * 2;
+  return Math.min(24, Math.max(4, evenCount));
+}
+
 export type StarterTutorialAction =
   | PlannedCollectUfo
   | PlannedAdoptExisting
@@ -199,6 +219,8 @@ export interface OffPatchIronSmelterArrayPlan {
   expansionFrontWidth: number;
   /** Matching mining exit tileKey when aligned straight-ahead of the mining array */
   alignedExitKey?: string;
+  /** Normalized radial dot product of `expansionDir` vs `(headCenter - landingPad)` (> 0 = outward away from factory core) */
+  outwardAlignment?: number;
 }
 
 export type OffPatchSmelterArrayPlan = OffPatchIronSmelterArrayPlan;
@@ -534,6 +556,8 @@ interface DirectSmelterArrayCandidate {
 interface ScalableIronMiningArrayCandidate {
   drills: IronMiningDrillPlan[];
   oreBelt: GridCoord[];
+  /** Parallel auxiliary mining-column belts that side-load cleanly onto the primary `oreBelt` */
+  auxBelts?: Array<{ path: GridCoord[]; finalDir: CapytorioDirection }>;
   exitTile: GridCoord;
   beltDir: CapytorioDirection;
   symmetric: boolean;
@@ -2966,7 +2990,328 @@ function findScalableMiningArrayCandidates(
     if (used.has(i)) continue;
     diverse.push(results[i]);
   }
-  return diverse;
+  if (targetDrills <= 4 || diverse.length === 0) {
+    return diverse;
+  }
+
+  // Expand each diverse mining seed across the primary opposing column AND parallel adjacent
+  // opposing columns (8-tile lateral spacing: 3-tile drill + 1-tile belt + 3-tile drill + 1-tile pole/walk strip)
+  // until we reach `targetDrills` (24 drills = full yellow belt) or saturate the ore patch.
+  const expanded = diverse.map((cand) =>
+    expandMiningArrayToFullBelt(engine, cand, oreTiles, targetResource, reserved, targetDrills)
+  );
+  expanded.sort((a, b) => {
+    if (b.drills.length !== a.drills.length) return b.drills.length - a.drills.length;
+    return b.score - a.score;
+  });
+  return expanded;
+}
+
+function expandMiningArrayToFullBelt(
+  engine: CapytorioFactoryEngine,
+  base: ScalableIronMiningArrayCandidate,
+  oreTiles: readonly GridCoord[],
+  targetResource: 'iron_ore' | 'copper_ore',
+  reserved: ReadonlySet<string>,
+  targetDrills: number
+): ScalableIronMiningArrayCandidate {
+  if (base.drills.length === 0 || base.oreBelt.length === 0 || base.drills.length >= targetDrills) {
+    return base;
+  }
+
+  const isVert = base.beltDir === 0 || base.beltDir === 2;
+  const fwd: 1 | -1 = base.beltDir === 2 || base.beltDir === 1 ? 1 : -1;
+  const primaryCross = isVert ? base.exitTile.gx : base.exitTile.gz;
+  const toWorld = (along: number, cross: number): GridCoord =>
+    isVert ? { gx: cross, gz: along } : { gx: along, gz: cross };
+  const leftDir: CapytorioDirection = isVert ? 1 : 2;
+  const rightDir: CapytorioDirection = isVert ? 3 : 0;
+
+  // Full patch bounds across all ore tiles (no 200-tile cap) so large starter patches pack completely
+  let patchMinAlong = Infinity;
+  let patchMaxAlong = -Infinity;
+  let patchMinCross = Infinity;
+  let patchMaxCross = -Infinity;
+  for (let i = 0; i < oreTiles.length; i++) {
+    const t = oreTiles[i];
+    const a = isVert ? t.gz : t.gx;
+    const c = isVert ? t.gx : t.gz;
+    if (a < patchMinAlong) patchMinAlong = a;
+    if (a > patchMaxAlong) patchMaxAlong = a;
+    if (c < patchMinCross) patchMinCross = c;
+    if (c > patchMaxCross) patchMaxCross = c;
+  }
+
+  const localRes = new Set<string>(reserved);
+  const drills: IronMiningDrillPlan[] = base.drills.slice();
+  const oreBelt: GridCoord[] = base.oreBelt.slice();
+  const auxBelts: Array<{ path: GridCoord[]; finalDir: CapytorioDirection }> = [];
+
+  for (let i = 0; i < drills.length; i++) {
+    reserveRect(localRes, drills[i].gx, drills[i].gz, 3, 3);
+  }
+  for (let i = 0; i < oreBelt.length; i++) {
+    localRes.add(tileKey(oreBelt[i].gx, oreBelt[i].gz));
+  }
+
+  let minDrillAlong = Infinity;
+  let maxDrillAlong = -Infinity;
+  for (let i = 0; i < drills.length; i++) {
+    const a = isVert ? drills[i].gz : drills[i].gx;
+    if (a < minDrillAlong) minDrillAlong = a;
+    if (a > maxDrillAlong) maxDrillAlong = a;
+  }
+  const rowPhase = ((minDrillAlong % 3) + 3) % 3;
+
+  let beltStartAlong = isVert ? oreBelt[0].gz : oreBelt[0].gx;
+  let beltEndAlong = isVert ? oreBelt[oreBelt.length - 1].gz : oreBelt[oreBelt.length - 1].gx;
+
+  const tryDrillAt = (
+    rowAlong: number,
+    colCross: number,
+    side: 'left' | 'right',
+    resSet: ReadonlySet<string>
+  ): IronMiningDrillPlan | null => {
+    const origin = toWorld(rowAlong, side === 'left' ? colCross - 3 : colCross + 1);
+    if (!isRectAvailable(engine, resSet, origin.gx, origin.gz, 3, 3)) return null;
+    if (!evaluateDrillOreMatch(engine, origin.gx, origin.gz, targetResource).valid) return null;
+    return {
+      gx: origin.gx,
+      gz: origin.gz,
+      dir: side === 'left' ? leftDir : rightDir,
+      ejectTile: toWorld(rowAlong + 1, colCross),
+      side,
+    };
+  };
+
+  // Step 1: Extend primary opposing column backward along -fwd (step = 3)
+  let backRow = fwd > 0 ? minDrillAlong - 3 : maxDrillAlong + 3;
+  for (let stepIdx = 0; stepIdx < 14 && drills.length < targetDrills; stepIdx++) {
+    if (backRow < patchMinAlong - 2 || backRow > patchMaxAlong) break;
+    const candLeft = tryDrillAt(backRow, primaryCross, 'left', localRes);
+    const candRight = tryDrillAt(backRow, primaryCross, 'right', localRes);
+    if (candLeft || candRight) {
+      const ejectAlong = backRow + 1;
+      const prepend: GridCoord[] = [];
+      let beltOk = true;
+      for (let a = ejectAlong; a !== beltStartAlong; a += fwd) {
+        const pt = toWorld(a, primaryCross);
+        if (!isTileAvailable(engine, localRes, pt.gx, pt.gz)) {
+          beltOk = false;
+          break;
+        }
+        prepend.push(pt);
+      }
+      if (beltOk) {
+        if (candLeft && drills.length < targetDrills) {
+          drills.push(candLeft);
+          reserveRect(localRes, candLeft.gx, candLeft.gz, 3, 3);
+        }
+        if (candRight && drills.length < targetDrills) {
+          drills.push(candRight);
+          reserveRect(localRes, candRight.gx, candRight.gz, 3, 3);
+        }
+        if (prepend.length > 0) {
+          for (let i = 0; i < prepend.length; i++) {
+            localRes.add(tileKey(prepend[i].gx, prepend[i].gz));
+          }
+          oreBelt.unshift(...prepend);
+          beltStartAlong = ejectAlong;
+        }
+        if (backRow < minDrillAlong) minDrillAlong = backRow;
+        if (backRow > maxDrillAlong) maxDrillAlong = backRow;
+      }
+    }
+    backRow -= fwd * 3;
+  }
+
+  // Step 2: Extend primary opposing column forward along +fwd (step = 3)
+  let fwdRow = fwd > 0 ? maxDrillAlong + 3 : minDrillAlong - 3;
+  for (let stepIdx = 0; stepIdx < 14 && drills.length < targetDrills; stepIdx++) {
+    if (fwdRow < patchMinAlong - 2 || fwdRow > patchMaxAlong) break;
+    const candLeft = tryDrillAt(fwdRow, primaryCross, 'left', localRes);
+    const candRight = tryDrillAt(fwdRow, primaryCross, 'right', localRes);
+    if (candLeft || candRight) {
+      const needFront = fwd > 0 ? Math.max(beltEndAlong, fwdRow + 3) : Math.min(beltEndAlong, fwdRow - 1);
+      const append: GridCoord[] = [];
+      let beltOk = true;
+      for (let a = beltEndAlong + fwd; fwd > 0 ? a <= needFront : a >= needFront; a += fwd) {
+        const pt = toWorld(a, primaryCross);
+        if (!isTileAvailable(engine, localRes, pt.gx, pt.gz)) {
+          beltOk = false;
+          break;
+        }
+        append.push(pt);
+      }
+      if (beltOk) {
+        if (candLeft && drills.length < targetDrills) {
+          drills.push(candLeft);
+          reserveRect(localRes, candLeft.gx, candLeft.gz, 3, 3);
+        }
+        if (candRight && drills.length < targetDrills) {
+          drills.push(candRight);
+          reserveRect(localRes, candRight.gx, candRight.gz, 3, 3);
+        }
+        if (append.length > 0) {
+          for (let i = 0; i < append.length; i++) {
+            localRes.add(tileKey(append[i].gx, append[i].gz));
+          }
+          oreBelt.push(...append);
+          beltEndAlong = needFront;
+        }
+        if (fwdRow < minDrillAlong) minDrillAlong = fwdRow;
+        if (fwdRow > maxDrillAlong) maxDrillAlong = fwdRow;
+      }
+    }
+    fwdRow += fwd * 3;
+  }
+
+  // Track frontmost occupied drill edge along +fwd so auxiliary lateral merge belts never collide with drills
+  let frontMostDrillEdge = fwd > 0 ? maxDrillAlong + 2 : minDrillAlong;
+
+  // Step 3: Pack parallel adjacent opposing columns (+/-8, +/-16, +/-24 tiles laterally)
+  // and side-load their center belts cleanly into the primary ore belt just ahead of the drills.
+  const colOffsets = [8, -8, 16, -16, 24, -24];
+  const alignStart = (() => {
+    const raw = patchMinAlong - 2;
+    const rem = ((raw % 3) + 3) % 3;
+    const delta = (rowPhase - rem + 3) % 3;
+    return raw + delta;
+  })();
+
+  for (let oi = 0; oi < colOffsets.length && drills.length < targetDrills; oi++) {
+    const colOffset = colOffsets[oi];
+    const auxCross = primaryCross + colOffset;
+    if (auxCross + 3 < patchMinCross || auxCross - 3 > patchMaxCross) continue;
+
+    const colRes = new Set<string>(localRes);
+    const colDrills: IronMiningDrillPlan[] = [];
+    const remainingBudget = targetDrills - drills.length;
+
+    for (let r = alignStart; r <= patchMaxAlong && colDrills.length < remainingBudget; r += 3) {
+      const l = tryDrillAt(r, auxCross, 'left', colRes);
+      if (l && colDrills.length < remainingBudget) {
+        colDrills.push(l);
+        reserveRect(colRes, l.gx, l.gz, 3, 3);
+      }
+      const rt = tryDrillAt(r, auxCross, 'right', colRes);
+      if (rt && colDrills.length < remainingBudget) {
+        colDrills.push(rt);
+        reserveRect(colRes, rt.gx, rt.gz, 3, 3);
+      }
+    }
+    if (colDrills.length === 0) continue;
+
+    let auxBackEject = fwd > 0 ? Infinity : -Infinity;
+    let auxFrontEdge = fwd > 0 ? -Infinity : Infinity;
+    for (let i = 0; i < colDrills.length; i++) {
+      const a = isVert ? colDrills[i].gz : colDrills[i].gx;
+      const ejectA = a + 1;
+      const edgeA = fwd > 0 ? a + 2 : a;
+      if (fwd > 0) {
+        if (ejectA < auxBackEject) auxBackEject = ejectA;
+        if (edgeA > auxFrontEdge) auxFrontEdge = edgeA;
+      } else {
+        if (ejectA > auxBackEject) auxBackEject = ejectA;
+        if (edgeA < auxFrontEdge) auxFrontEdge = edgeA;
+      }
+    }
+
+    const combinedFrontEdge =
+      fwd > 0
+        ? Math.max(frontMostDrillEdge, auxFrontEdge)
+        : Math.min(frontMostDrillEdge, auxFrontEdge);
+    const crossStep = colOffset > 0 ? -1 : 1;
+    const turnDir: CapytorioDirection = isVert
+      ? crossStep < 0
+        ? 3
+        : 1
+      : crossStep < 0
+        ? 0
+        : 2;
+
+    let merged = false;
+    for (let ahead = 1; ahead <= 5 && !merged; ahead++) {
+      const mergeAlong = combinedFrontEdge + fwd * ahead;
+      const needPrimaryFront =
+        fwd > 0
+          ? Math.max(beltEndAlong, mergeAlong + fwd)
+          : Math.min(beltEndAlong, mergeAlong + fwd);
+
+      const primaryExt: GridCoord[] = [];
+      let ok = true;
+      for (let a = beltEndAlong + fwd; fwd > 0 ? a <= needPrimaryFront : a >= needPrimaryFront; a += fwd) {
+        const pt = toWorld(a, primaryCross);
+        if (!isTileAvailable(engine, colRes, pt.gx, pt.gz)) {
+          ok = false;
+          break;
+        }
+        primaryExt.push(pt);
+      }
+      if (!ok) continue;
+
+      const auxPath: GridCoord[] = [];
+      for (let a = auxBackEject; fwd > 0 ? a <= mergeAlong : a >= mergeAlong; a += fwd) {
+        const pt = toWorld(a, auxCross);
+        if (!isTileAvailable(engine, colRes, pt.gx, pt.gz)) {
+          ok = false;
+          break;
+        }
+        auxPath.push(pt);
+      }
+      if (!ok) continue;
+
+      for (let c = auxCross + crossStep; c !== primaryCross; c += crossStep) {
+        const pt = toWorld(mergeAlong, c);
+        if (!isTileAvailable(engine, colRes, pt.gx, pt.gz)) {
+          ok = false;
+          break;
+        }
+        auxPath.push(pt);
+      }
+      if (!ok || auxPath.length < 2) continue;
+
+      // Commit auxiliary column drills + primary belt extension + side-loading merge belt
+      for (let i = 0; i < colDrills.length; i++) {
+        drills.push(colDrills[i]);
+        reserveRect(localRes, colDrills[i].gx, colDrills[i].gz, 3, 3);
+      }
+      for (let i = 0; i < primaryExt.length; i++) {
+        oreBelt.push(primaryExt[i]);
+        localRes.add(tileKey(primaryExt[i].gx, primaryExt[i].gz));
+      }
+      for (let i = 0; i < auxPath.length; i++) {
+        localRes.add(tileKey(auxPath[i].gx, auxPath[i].gz));
+      }
+      auxBelts.push({ path: auxPath, finalDir: turnDir });
+      beltEndAlong = needPrimaryFront;
+      frontMostDrillEdge = combinedFrontEdge;
+      merged = true;
+    }
+  }
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (let i = 0; i < drills.length; i++) {
+    const d = drills[i];
+    if (d.gx < minX) minX = d.gx;
+    if (d.gx + 2 > maxX) maxX = d.gx + 2;
+    if (d.gz < minZ) minZ = d.gz;
+    if (d.gz + 2 > maxZ) maxZ = d.gz + 2;
+  }
+
+  return {
+    drills,
+    oreBelt,
+    auxBelts: auxBelts.length > 0 ? auxBelts : undefined,
+    exitTile: oreBelt[oreBelt.length - 1],
+    beltDir: base.beltDir,
+    symmetric: base.symmetric,
+    score: base.score + (drills.length - base.drills.length) * 140,
+    expansionClearanceTiles: computeMiningTailClearance(minX, maxX, minZ, maxZ, base.beltDir),
+  };
 }
 
 /**
@@ -2996,7 +3341,8 @@ function buildOffPatchSmelterTemplate(
   layout: 'double_row' | 'single_row',
   furnaceCount: number,
   oreOverlap: number,
-  alignedExitKey?: string
+  alignedExitKey?: string,
+  outwardAlignment?: number
 ): OffPatchIronSmelterArrayPlan {
   const isIron = resource === 'iron_ore';
   const resName = isIron ? 'Iron' : 'Copper';
@@ -3183,7 +3529,7 @@ function buildOffPatchSmelterTemplate(
     );
 
     const expansionClearanceTiles: GridCoord[] = [];
-    for (let z = bottomZ + 1; z <= bottomZ + 9; z++) {
+    for (let z = bottomZ + 1; z <= bottomZ + 24; z++) {
       for (let x = 0; x <= 12; x++) {
         expansionClearanceTiles.push(transformHubPoint(sym, x, z));
       }
@@ -3221,6 +3567,7 @@ function buildOffPatchSmelterTemplate(
       expansionFrontPerpDz: front1.gz - front0.gz,
       expansionFrontWidth: 13,
       alignedExitKey,
+      outwardAlignment,
     };
   }
 
@@ -3322,7 +3669,7 @@ function buildOffPatchSmelterTemplate(
   );
 
   const expansionClearanceTiles: GridCoord[] = [];
-  for (let z = bottomZ + 1; z <= bottomZ + 9; z++) {
+  for (let z = bottomZ + 1; z <= bottomZ + 24; z++) {
     for (let x = 0; x <= 6; x++) {
       expansionClearanceTiles.push(transformHubPoint(sym, x, z));
     }
@@ -3359,6 +3706,7 @@ function buildOffPatchSmelterTemplate(
     expansionFrontPerpDz: front1.gz - front0.gz,
     expansionFrontWidth: 7,
     alignedExitKey,
+    outwardAlignment,
   };
 }
 
@@ -3406,7 +3754,7 @@ function findOffPatchSmeltingArrayCandidates(
   reserved: ReadonlySet<string>,
   miningExits: ReadonlyArray<{ exitTile: GridCoord; beltDir: CapytorioDirection }>,
   hubHint: GridCoord,
-  targetFurnaces: 4 | 2,
+  targetFurnaces: number,
   maxCandidates: number
 ): OffPatchIronSmelterArrayPlan[] {
   interface RawSmelterCandidate {
@@ -3416,9 +3764,12 @@ function findOffPatchSmeltingArrayCandidates(
     anyOreTiles: number;
     alignedExitKey?: string;
     flowDir: CapytorioDirection;
+    outwardAlignment: number;
+    isOutward: boolean;
     score: number;
   }
 
+  const normalizedTarget = Math.max(2, Math.min(24, Math.floor(targetFurnaces / 2) * 2));
   const candidates: RawSmelterCandidate[] = [];
   const seenBuckets = new Set<string>();
   const miningAnchor = miningExits[0]?.exitTile ?? { gx: 0, gz: 0 };
@@ -3443,16 +3794,17 @@ function findOffPatchSmeltingArrayCandidates(
     if (cz - pad < minGz) minGz = cz - pad;
     if (cz + pad > maxGz) maxGz = cz + pad;
   };
-  expandBounds(searchCenters[0].gx, searchCenters[0].gz, 72);
-  expandBounds(searchCenters[1].gx, searchCenters[1].gz, 64);
-  expandBounds(searchCenters[2].gx, searchCenters[2].gz, 64);
+  const maxDimPad = Math.max(76, 56 + Math.floor(normalizedTarget / 2) * 3 + 24);
+  expandBounds(searchCenters[0].gx, searchCenters[0].gz, maxDimPad);
+  expandBounds(searchCenters[1].gx, searchCenters[1].gz, Math.max(68, maxDimPad - 10));
+  expandBounds(searchCenters[2].gx, searchCenters[2].gz, Math.max(68, maxDimPad - 10));
   for (let mi = 0; mi < probeCount; mi++) {
-    expandBounds(miningExits[mi].exitTile.gx, miningExits[mi].exitTile.gz, 52);
+    expandBounds(miningExits[mi].exitTile.gx, miningExits[mi].exitTile.gz, Math.max(58, maxDimPad - 20));
   }
 
   const gridW = maxGx - minGx + 1;
   const gridH = maxGz - minGz + 1;
-  const usePrefixCache = gridW > 0 && gridH > 0 && gridW * gridH <= 260_000;
+  const usePrefixCache = gridW > 0 && gridH > 0 && gridW * gridH <= 560_000;
   const stride = gridW + 1;
   const blockedGrid = usePrefixCache ? new Uint8Array(gridW * gridH) : null;
   const anyOreGrid = usePrefixCache ? new Uint8Array(gridW * gridH) : null;
@@ -3574,9 +3926,12 @@ function findOffPatchSmeltingArrayCandidates(
     let total3 = 0;
     let clear12 = 0;
     let total12 = 0;
-    for (let dz = 0; dz < 12; dz++) {
+    let clear24 = 0;
+    let total24 = 0;
+    for (let dz = 0; dz < 24; dz++) {
       for (let lx = 0; lx < checkW; lx += 2) {
-        total12++;
+        total24++;
+        if (dz < 12) total12++;
         if (dz < 3) total3++;
         const pt = transformHubPoint(sym, lx, canonH + dz);
         let clearAndOffOre: boolean;
@@ -3596,7 +3951,8 @@ function findOffPatchSmeltingArrayCandidates(
             sampleCapytorioBaseResource(pt.gx, pt.gz) === null;
         }
         if (clearAndOffOre) {
-          clear12++;
+          clear24++;
+          if (dz < 12) clear12++;
           if (dz < 3) clear3++;
         }
       }
@@ -3605,6 +3961,8 @@ function findOffPatchSmeltingArrayCandidates(
     if (total3 > 0 && clear3 >= total3 * 0.75) bonus += 40;
     if (total12 > 0 && clear12 >= total12 * 0.85) bonus += 80;
     else if (total12 > 0 && clear12 >= total12 * 0.6) bonus += 40;
+    if (total24 > 0 && clear24 >= total24 * 0.8) bonus += 120;
+    else if (total24 > 0 && clear24 >= total24 * 0.55) bonus += 60;
     return bonus;
   };
 
@@ -3648,17 +4006,33 @@ function findOffPatchSmeltingArrayCandidates(
     seenBuckets.add(bucketKey);
     const intakePt = transformHubPoint(sym, intakeLocal[0], intakeLocal[1]);
     const exitPt = transformHubPoint(sym, exitLocal[0], exitLocal[1]);
+    const flowDir = transformHubDir(2, sym.rot, sym.mirrorX);
+
+    // Outward radial alignment away from the factory core (Landing Pad):
+    // Head sits near the factory core/bus while expansion tail grows radially outward to infinity.
+    const headCenter = transformHubPoint(sym, Math.floor(sym.canonW * 0.5), 3);
+    const rx = headCenter.gx - CAPYTORIO_LANDING_PAD_GX;
+    const rz = headCenter.gz - CAPYTORIO_LANDING_PAD_GZ;
+    const rLen = Math.hypot(rx, rz);
+    const fx = CAPYTORIO_DIR_DX[flowDir];
+    const fz = CAPYTORIO_DIR_DZ[flowDir];
+    const outwardAlignment = rLen > 0.5 ? (rx * fx + rz * fz) / rLen : 1;
+    const isOutward = outwardAlignment > 0.15;
 
     const distMining = Math.hypot(intakePt.gx - alignAnchor.gx, intakePt.gz - alignAnchor.gz);
     const distHub = Math.hypot(exitPt.gx - hubHint.gx, exitPt.gz - hubHint.gz);
     const distOrigin = Math.hypot(gx + boxW * 0.5, gz + boxH * 0.5);
-    const alignBonus = alignedExitKey ? 280 : 0;
+    const alignBonus = alignedExitKey ? 260 : 0;
     const expBonus = countExpansionClearanceBonus(sym, sym.canonW, sym.canonH);
+    const outwardScore = isOutward
+      ? 1800 + outwardAlignment * 320
+      : outwardAlignment * 700;
 
     const score =
       layoutBonus +
       alignBonus +
-      expBonus -
+      expBonus +
+      outwardScore -
       targetOreTiles * 220 -
       anyOreTiles * 55 -
       distMining * 2.2 -
@@ -3671,27 +4045,26 @@ function findOffPatchSmeltingArrayCandidates(
       furnaceCount,
       anyOreTiles,
       alignedExitKey,
-      flowDir: transformHubDir(2, sym.rot, sym.mirrorX),
+      flowDir,
+      outwardAlignment,
+      isOutward,
       score,
     });
   };
 
+  const makeDoubleFurnaceOrigins = (rows: number): Array<[number, number]> => {
+    const origins: Array<[number, number]> = [];
+    for (let r = 0; r < rows; r++) {
+      origins.push([2, 6 + r * 3], [8, 6 + r * 3]);
+    }
+    return origins;
+  };
+
   // --- Step 1: Straight-line aligned probe directly off each mining array's ore belt ---
-  const doubleRows = targetFurnaces === 4 ? 2 : 1;
+  const primaryRows = Math.max(1, Math.floor(normalizedTarget / 2));
   const doubleCanonW = 15;
-  const doubleCanonH = 6 + doubleRows * 3;
-  const doubleFurnaceOrigins: Array<[number, number]> =
-    doubleRows === 2
-      ? [
-          [2, 6],
-          [8, 6],
-          [2, 9],
-          [8, 9],
-        ]
-      : [
-          [2, 6],
-          [8, 6],
-        ];
+  const doubleCanonH = 6 + primaryRows * 3;
+  const doubleFurnaceOrigins = makeDoubleFurnaceOrigins(primaryRows);
 
   for (let mi = 0; mi < probeCount; mi++) {
     const me = miningExits[mi];
@@ -3731,11 +4104,11 @@ function findOffPatchSmeltingArrayCandidates(
         evaluateCandidateSym(
           sym,
           'double_row',
-          targetFurnaces,
+          normalizedTarget,
           doubleFurnaceOrigins,
           [0, 0],
           [14, 4],
-          900,
+          900 + normalizedTarget * 24,
           me.exitTile,
           exitKey
         );
@@ -3756,7 +4129,7 @@ function findOffPatchSmeltingArrayCandidates(
   ): void => {
     for (let ci = 0; ci < searchCenters.length; ci++) {
       const center = searchCenters[ci];
-      const maxR = ci === 0 ? 42 : 34;
+      const maxR = ci === 0 ? 52 : 42;
 
       for (let r = 0; r <= maxR; r += r < 14 ? 2 : 3) {
         const step = r <= 12 ? 2 : 3;
@@ -3799,57 +4172,65 @@ function findOffPatchSmeltingArrayCandidates(
     }
   };
 
-  // Tier 1: Classic Factorio 2-sided counter-flow Electric smelting column (15 x 12 or 15 x 9)
-  evaluateTemplateSpec(
-    'double_row',
-    doubleCanonW,
-    doubleCanonH,
-    targetFurnaces,
-    doubleFurnaceOrigins,
-    [0, 0],
-    [14, 4],
-    900
-  );
+  // Tier 1: Classic Factorio 2-sided counter-flow Electric smelting column scaled to match mining drills,
+  // stepping down gracefully only if water/cliffs prevent placing the full length on cramped seeds.
+  const doubleTiers: number[] = [];
+  const pushTier = (n: number): void => {
+    const even = Math.max(2, Math.min(24, Math.floor(n / 2) * 2));
+    if (!doubleTiers.includes(even)) doubleTiers.push(even);
+  };
+  pushTier(normalizedTarget);
+  if (normalizedTarget > 12) pushTier(normalizedTarget - 4);
+  if (normalizedTarget > 8) pushTier(Math.max(8, Math.floor(normalizedTarget / 4) * 2));
+  if (normalizedTarget > 6) pushTier(8);
+  if (normalizedTarget > 4) pushTier(4);
+  if (normalizedTarget > 2) pushTier(2);
 
-  // Tier 1b (Iron fallback): 2-furnace counter-flow double-row (15 x 9) if 4-furnace double-row is tight
-  const hasCleanDoubleRow = candidates.some(
-    (c) => c.layout === 'double_row' && c.anyOreTiles === 0
-  );
-  if (targetFurnaces === 4 && (!hasCleanDoubleRow || candidates.length < 12)) {
+  for (let ti = 0; ti < doubleTiers.length; ti++) {
+    const fCount = doubleTiers[ti];
+    const rows = Math.max(1, Math.floor(fCount / 2));
+    const tCanonH = 6 + rows * 3;
+    const tOrigins = makeDoubleFurnaceOrigins(rows);
     evaluateTemplateSpec(
       'double_row',
       15,
-      9,
-      2,
-      [
-        [2, 6],
-        [8, 6],
-      ],
+      tCanonH,
+      fCount,
+      tOrigins,
       [0, 0],
       [14, 4],
-      740
+      900 + fCount * 24
     );
+
+    const cleanOutwardDouble = candidates.filter(
+      (c) => c.layout === 'double_row' && c.anyOreTiles === 0 && c.isOutward
+    ).length;
+    if (cleanOutwardDouble >= 12) break;
   }
 
-  // Tier 2: Compact counter-flow single-row extendable Electric smelting line
-  if (!hasCleanDoubleRow || candidates.length < 16) {
-    const singleH = 2 + targetFurnaces * 3;
+  // Tier 2: Compact counter-flow single-row extendable Electric smelting line for cramped/island seeds
+  const hasCleanDoubleRow = candidates.some(
+    (c) => c.layout === 'double_row' && c.anyOreTiles === 0
+  );
+  if (!hasCleanDoubleRow || candidates.length < 12) {
+    const singleCount = Math.min(normalizedTarget, 8);
+    const singleH = 2 + singleCount * 3;
     const singleOrigins: Array<[number, number]> = [];
-    for (let i = 0; i < targetFurnaces; i++) singleOrigins.push([2, 2 + i * 3]);
+    for (let i = 0; i < singleCount; i++) singleOrigins.push([2, 2 + i * 3]);
     evaluateTemplateSpec(
       'single_row',
       7,
       singleH,
-      targetFurnaces,
+      singleCount,
       singleOrigins,
       [0, 0],
       [6, 0],
-      620
+      620 + singleCount * 12
     );
   }
 
   // Tier 3: Ultra-compact single-row 2-furnace fallback (7 x 8) for severely cramped/watery island seeds
-  if (targetFurnaces === 4 && candidates.length < 8) {
+  if (candidates.length < 8) {
     evaluateTemplateSpec(
       'single_row',
       7,
@@ -3867,14 +4248,15 @@ function findOffPatchSmeltingArrayCandidates(
 
   candidates.sort((a, b) => b.score - a.score);
 
-  // Preserve top straight-aligned candidates first, then orientation diversity across all 4 flow directions
+  // Preserve top outward-facing candidates first (aligned + diverse flow directions), only falling back
+  // to non-outward candidates if terrain prevents enough outward options.
   const diverseRaw: RawSmelterCandidate[] = [];
   const used = new Set<number>();
 
   let alignedPicked = 0;
   const alignedCap = Math.max(8, Math.floor(maxCandidates * 0.4));
   for (let i = 0; i < candidates.length && alignedPicked < alignedCap && diverseRaw.length < maxCandidates; i++) {
-    if (!candidates[i].alignedExitKey) continue;
+    if (!candidates[i].alignedExitKey || !candidates[i].isOutward) continue;
     used.add(i);
     diverseRaw.push(candidates[i]);
     alignedPicked++;
@@ -3885,10 +4267,17 @@ function findOffPatchSmeltingArrayCandidates(
   for (let i = 0; i < candidates.length && diverseRaw.length < maxCandidates; i++) {
     if (used.has(i)) continue;
     const c = candidates[i];
+    if (!c.isOutward) continue;
     if (dirCounts[c.flowDir] >= quota) continue;
     dirCounts[c.flowDir]++;
     used.add(i);
     diverseRaw.push(c);
+  }
+  for (let i = 0; i < candidates.length && diverseRaw.length < maxCandidates; i++) {
+    if (used.has(i)) continue;
+    if (!candidates[i].isOutward) continue;
+    used.add(i);
+    diverseRaw.push(candidates[i]);
   }
   for (let i = 0; i < candidates.length && diverseRaw.length < maxCandidates; i++) {
     if (used.has(i)) continue;
@@ -3903,7 +4292,8 @@ function findOffPatchSmeltingArrayCandidates(
       c.layout,
       c.furnaceCount,
       c.anyOreTiles,
-      c.alignedExitKey
+      c.alignedExitKey,
+      c.outwardAlignment
     )
   );
 }
@@ -3986,6 +4376,14 @@ function reserveIronMiningArray(
   for (let i = 0; i < arr.oreBelt.length; i++) {
     reserved.add(tileKey(arr.oreBelt[i].gx, arr.oreBelt[i].gz));
   }
+  if (arr.auxBelts) {
+    for (let bi = 0; bi < arr.auxBelts.length; bi++) {
+      const path = arr.auxBelts[bi].path;
+      for (let i = 0; i < path.length; i++) {
+        reserved.add(tileKey(path[i].gx, path[i].gz));
+      }
+    }
+  }
 }
 
 function isIronMiningArrayAvailable(
@@ -4001,6 +4399,14 @@ function isIronMiningArrayAvailable(
   for (let i = 0; i < arr.oreBelt.length; i++) {
     const pt = arr.oreBelt[i];
     if (!isTileAvailable(engine, reserved, pt.gx, pt.gz)) return false;
+  }
+  if (arr.auxBelts) {
+    for (let bi = 0; bi < arr.auxBelts.length; bi++) {
+      const path = arr.auxBelts[bi].path;
+      for (let i = 0; i < path.length; i++) {
+        if (!isTileAvailable(engine, reserved, path[i].gx, path[i].gz)) return false;
+      }
+    }
   }
   return true;
 }
@@ -4263,15 +4669,8 @@ function buildExpansionModeStarterPlan(
   const expandReserved = new Set<string>(baseReserved);
   const softClearanceTiles: GridCoord[] = [];
 
-  // Phase 1: Collect any remaining UFO items + Adopt (or build if missing) Stone outpost
-  const phase1Actions: StarterTutorialAction[] = [
-    {
-      kind: 'collect_ufo',
-      label: 'Collecting any remaining items from UFO Landing Pad',
-      thought:
-        'Checking the UFO Landing Pad first ensures any spare Electric furnaces or poles are in our pocket before we expand existing lines.',
-    },
-  ];
+  // Phase 1: Adopt (or build if missing) Stone outpost — tutorials run in scoped Free Build Mode with zero UFO salvage
+  const phase1Actions: StarterTutorialAction[] = [];
   if (stoneBootstrapOutpost.adopted) {
     phase1Actions.push({
       kind: 'adopt_existing',
@@ -4935,6 +5334,26 @@ export function planStarterFactoryForEngine(
   engine: CapytorioFactoryEngine,
   scanRadius: number = DEFAULT_SCAN_RADIUS
 ): StarterTutorialPlanResult {
+  const full = planStarterFactoryForEngineWithCaps(
+    engine,
+    scanRadius,
+    STARTER_FULL_BELT_TARGET_DRILLS,
+    24
+  );
+  if (full.ok || (full.missingResources && full.missingResources.length > 0)) {
+    return full;
+  }
+  const medium = planStarterFactoryForEngineWithCaps(engine, scanRadius, 8, 8);
+  if (medium.ok) return medium;
+  return planStarterFactoryForEngineWithCaps(engine, scanRadius, 4, 4);
+}
+
+function planStarterFactoryForEngineWithCaps(
+  engine: CapytorioFactoryEngine,
+  scanRadius: number,
+  maxDrillCap: number,
+  maxFurnaceCap: number
+): StarterTutorialPlanResult {
   const oreTiles = findNearestOreTiles(engine, scanRadius);
   const requiredStarterResources: readonly StarterResourceType[] = ['iron_ore', 'copper_ore', 'stone'];
   const missing: StarterResourceType[] = [];
@@ -5100,7 +5519,7 @@ export function planStarterFactoryForEngine(
       oreTiles.iron_ore,
       'iron_ore',
       baseReserved,
-      4,
+      maxDrillCap,
       2,
       24
     );
@@ -5110,7 +5529,7 @@ export function planStarterFactoryForEngine(
         oreTiles.iron_ore,
         'iron_ore',
         baseReserved,
-        4,
+        maxDrillCap,
         1,
         16
       );
@@ -5124,7 +5543,7 @@ export function planStarterFactoryForEngine(
       oreTiles.copper_ore,
       'copper_ore',
       baseReserved,
-      2,
+      maxDrillCap,
       2,
       24
     );
@@ -5134,7 +5553,7 @@ export function planStarterFactoryForEngine(
         oreTiles.copper_ore,
         'copper_ore',
         baseReserved,
-        2,
+        maxDrillCap,
         1,
         16
       );
@@ -5163,6 +5582,15 @@ export function planStarterFactoryForEngine(
     gz: Math.round((rawIronAnchor.gz + rawCopperAnchor.gz) * 0.5),
   };
 
+  // Size each off-patch counter-flow smelting array to match the full-belt mining output (up to maxFurnaceCap),
+  // orienting every smelting tail radially outward away from the factory core for infinite outward expansion.
+  const ironTargetFurnaces = adoptedIronDirectArr
+    ? 4
+    : Math.min(maxFurnaceCap, computeMatchedSmelterFurnaceCount(ironMiningArrays[0].drills.length));
+  const copperTargetFurnaces = adoptedCopperDirectArr
+    ? 4
+    : Math.min(maxFurnaceCap, computeMatchedSmelterFurnaceCount(copperMiningArrays[0].drills.length));
+
   // Precompute diverse off-patch counter-flow smelting array candidates (with straight-ahead alignment probes!)
   const offPatchIronSmelters = adoptedIronDirectArr
     ? []
@@ -5172,7 +5600,7 @@ export function planStarterFactoryForEngine(
         baseReserved,
         ironMiningArrays.map((a) => ({ exitTile: a.exitTile, beltDir: a.beltDir })),
         rawMidpoint,
-        4,
+        ironTargetFurnaces,
         48
       );
   const offPatchCopperSmelters = adoptedCopperDirectArr
@@ -5183,7 +5611,7 @@ export function planStarterFactoryForEngine(
         baseReserved,
         copperMiningArrays.map((a) => ({ exitTile: a.exitTile, beltDir: a.beltDir })),
         rawMidpoint,
-        2,
+        copperTargetFurnaces,
         48
       );
 
@@ -5276,6 +5704,7 @@ export function planStarterFactoryForEngine(
     reserveSelectedPipeline(blockedBase, fePipe);
     reserveSelectedPipeline(blockedBase, cuPipe);
 
+    const STARTER_ROUTE_MAX_EXPANSIONS = 14000;
     const routeOneOrder = (
       baseWithCorridor: ReadonlySet<string>,
       ironFirst: boolean
@@ -5284,6 +5713,7 @@ export function planStarterFactoryForEngine(
       fePlate: BeltRouteWithTunnelsResult;
       cuOre: BeltRouteWithTunnelsResult | null;
       cuPlate: BeltRouteWithTunnelsResult;
+      failedFirst?: boolean;
     } | null => {
       const blocked = new Set(baseWithCorridor);
       const routePipeline = (
@@ -5293,7 +5723,14 @@ export function planStarterFactoryForEngine(
         if (pipe.adopted) {
           const b = new Set(blocked);
           b.delete(tileKey(pipe.adopted.exitTile.gx, pipe.adopted.exitTile.gz));
-          const plate = routeBeltWithTunnels(engine, pipe.adopted.exitTile, goal, b, allowTunnels);
+          const plate = routeBeltWithTunnels(
+            engine,
+            pipe.adopted.exitTile,
+            goal,
+            b,
+            allowTunnels,
+            STARTER_ROUTE_MAX_EXPANSIONS
+          );
           if (!plate) return null;
           for (let i = 0; i < plate.path.length; i++) {
             blocked.add(tileKey(plate.path[i].gx, plate.path[i].gz));
@@ -5310,7 +5747,8 @@ export function planStarterFactoryForEngine(
           pipe.mine.exitTile,
           pipe.smelt.intakeTile,
           bOre,
-          allowTunnels
+          allowTunnels,
+          STARTER_ROUTE_MAX_EXPANSIONS
         );
         if (!ore) return null;
         for (let i = 0; i < ore.path.length; i++) {
@@ -5319,7 +5757,14 @@ export function planStarterFactoryForEngine(
 
         const bPlate = new Set(blocked);
         bPlate.delete(tileKey(pipe.smelt.exitTile.gx, pipe.smelt.exitTile.gz));
-        const plate = routeBeltWithTunnels(engine, pipe.smelt.exitTile, goal, bPlate, allowTunnels);
+        const plate = routeBeltWithTunnels(
+          engine,
+          pipe.smelt.exitTile,
+          goal,
+          bPlate,
+          allowTunnels,
+          STARTER_ROUTE_MAX_EXPANSIONS
+        );
         if (!plate) return null;
         for (let i = 0; i < plate.path.length; i++) {
           blocked.add(tileKey(plate.path[i].gx, plate.path[i].gz));
@@ -5329,7 +5774,7 @@ export function planStarterFactoryForEngine(
 
       if (ironFirst) {
         const fe = routePipeline(fePipe, ironGoal);
-        if (!fe) return null;
+        if (!fe) return { feOre: null, fePlate: null as unknown as BeltRouteWithTunnelsResult, cuOre: null, cuPlate: null as unknown as BeltRouteWithTunnelsResult, failedFirst: true };
         const cu = routePipeline(cuPipe, copperGoal);
         if (!cu) return null;
         return { feOre: fe.ore, fePlate: fe.plate, cuOre: cu.ore, cuPlate: cu.plate };
@@ -5342,24 +5787,35 @@ export function planStarterFactoryForEngine(
       }
     };
 
-    // Protect the full open expansion corridor straight ahead of BOTH off-patch smelting arrays
-    // (15 tiles = 5 full furnace rows) so routed ore/plate belts NEVER cut in front of the
-    // smelting array expansion area. Only relax on extreme island/ribbon maps when no route exists.
-    const depths = fePipe.smelt || cuPipe.smelt ? [15, 9, 6, 0] : [0];
-    for (let di = 0; di < depths.length; di++) {
-      const depth = depths[di];
+    const tryDepth = (depth: number) => {
       const baseWithCorridor = depth > 0 ? new Set(blockedBase) : blockedBase;
       if (depth > 0) {
         reserveSmelterExpansionCorridor(baseWithCorridor, fePipe.smelt, depth);
         reserveSmelterExpansionCorridor(baseWithCorridor, cuPipe.smelt, depth);
       }
-      const res =
-        routeOneOrder(baseWithCorridor, true) ?? routeOneOrder(baseWithCorridor, false);
-      if (res) {
-        return { ...res, corridorDepth: depth };
-      }
+      const first = routeOneOrder(baseWithCorridor, true);
+      if (first && !first.failedFirst) return first;
+      // If Iron itself cannot route with zero Copper belts placed yet, reversing order cannot fix Iron
+      if (first?.failedFirst) return null;
+      return routeOneOrder(baseWithCorridor, false);
+    };
+
+    // Protect the full open expansion corridor straight ahead of BOTH off-patch smelting arrays
+    // (15 tiles = 5 full furnace rows). If depth=15 fails, verify depth=0 next so unroutable
+    // pairs fail fast instead of burning 4x A* expansions on impossible intermediate depths (9, 6).
+    if (fePipe.smelt || cuPipe.smelt) {
+      const full = tryDepth(15);
+      if (full) return { ...full, corridorDepth: 15 };
+      const relaxed = tryDepth(0);
+      if (!relaxed) return null;
+      const d9 = tryDepth(9);
+      if (d9) return { ...d9, corridorDepth: 9 };
+      const d6 = tryDepth(6);
+      if (d6) return { ...d6, corridorDepth: 6 };
+      return { ...relaxed, corridorDepth: 0 };
     }
-    return null;
+    const base = tryDepth(0);
+    return base ? { ...base, corridorDepth: 0 } : null;
   };
 
   const pickBestSmeltersForHub = (
@@ -5380,27 +5836,30 @@ export function planStarterFactoryForEngine(
         reservedSoFar,
         [{ exitTile: mine.exitTile, beltDir: mine.beltDir }],
         hubGoal,
-        resource === 'iron_ore' ? 4 : 2,
+        Math.min(maxFurnaceCap, computeMatchedSmelterFurnaceCount(mine.drills.length)),
         8
       );
     }
     const mineExitKey = tileKey(mine.exitTile.gx, mine.exitTile.gz);
     return pool
       .sort((a, b) => {
-        const aCorridorClear = doesSmelterExpansionCorridorOverlapReserved(reservedSoFar, a, 12)
+        const aOutward = (a.outwardAlignment ?? 0) > 0.15 ? 1 : 0;
+        const bOutward = (b.outwardAlignment ?? 0) > 0.15 ? 1 : 0;
+        if (bOutward !== aOutward) return bOutward - aOutward;
+        const aCorridorClear = doesSmelterExpansionCorridorOverlapReserved(reservedSoFar, a, 15)
           ? 0
           : 1;
-        const bCorridorClear = doesSmelterExpansionCorridorOverlapReserved(reservedSoFar, b, 12)
+        const bCorridorClear = doesSmelterExpansionCorridorOverlapReserved(reservedSoFar, b, 15)
           ? 0
           : 1;
         if (bCorridorClear !== aCorridorClear) return bCorridorClear - aCorridorClear;
-        const aAlignedClean = a.alignedExitKey === mineExitKey && a.oreOverlap === 0 ? 1 : 0;
-        const bAlignedClean = b.alignedExitKey === mineExitKey && b.oreOverlap === 0 ? 1 : 0;
-        if (bAlignedClean !== aAlignedClean) return bAlignedClean - aAlignedClean;
         const doubleDiff = (b.layout === 'double_row' ? 1 : 0) - (a.layout === 'double_row' ? 1 : 0);
         if (doubleDiff !== 0) return doubleDiff;
         const furnDiff = b.furnaces.length - a.furnaces.length;
         if (furnDiff !== 0) return furnDiff;
+        const aAlignedClean = a.alignedExitKey === mineExitKey && a.oreOverlap === 0 ? 1 : 0;
+        const bAlignedClean = b.alignedExitKey === mineExitKey && b.oreOverlap === 0 ? 1 : 0;
+        if (bAlignedClean !== aAlignedClean) return bAlignedClean - aAlignedClean;
         const oreDiff = a.oreOverlap - b.oreOverlap;
         if (oreDiff !== 0) return oreDiff;
         const distA =
@@ -5450,7 +5909,8 @@ export function planStarterFactoryForEngine(
       })
       .slice(0, limit);
 
-  const sitesToTest = unifiedSites.slice(0, 32);
+  const sitesToTest = unifiedSites.slice(0, 18);
+  let cleanMatchedSites = 0;
   for (let si = 0; si < sitesToTest.length; si++) {
     const site = sitesToTest[si];
     const sym = site.sym;
@@ -5608,10 +6068,11 @@ export function planStarterFactoryForEngine(
         }
         if (corridorFallbackPenalty === 0 && hubCorridorPenalty === 0) {
           siteMatched = true;
+          cleanMatchedSites++;
         }
       }
     }
-    if (chosenUnifiedSym && bestLayoutCost < 25) break;
+    if (chosenUnifiedSym && (bestLayoutCost < 25 || cleanMatchedSites >= 6)) break;
   }
 
   // 5. Automatic 2-Block Split Hub Fallback on cramped/watery seeds:
@@ -6653,15 +7114,8 @@ export function planStarterFactoryForEngine(
     standAnchor.gz + CAPYTORIO_DIR_DZ[transformHubDir(2, symB.rot, symB.mirrorX)] * 3
   );
 
-  // --- Phase 1: Collect UFO salvage -> Unified Stone Mining, Raw Stone Chest & Stone brick Smelter (Single Visit!) ---
-  const phase1Actions: StarterTutorialAction[] = [
-    {
-      kind: 'collect_ufo',
-      label: 'Collecting all starter items from UFO Landing Pad',
-      thought:
-        'First, let us gather the drills, electric furnaces, belts, inserters, and poles stowed in the UFO Landing Pad so we can start building right away without hand-crafting everything from scratch.',
-    },
-  ];
+  // --- Phase 1: Unified Stone Mining, Raw Stone Chest & Stone brick Smelter (Scoped Tutorial Free Build Mode) ---
+  const phase1Actions: StarterTutorialAction[] = [];
   if (stoneBootstrapOutpost.adopted) {
     phase1Actions.push({
       kind: 'adopt_existing',
@@ -6901,6 +7355,19 @@ export function planStarterFactoryForEngine(
         dir: d.dir,
       });
     }
+    if (chosenIronMiningArr.auxBelts) {
+      for (let abi = 0; abi < chosenIronMiningArr.auxBelts.length; abi++) {
+        const ab = chosenIronMiningArr.auxBelts[abi];
+        phase2Actions.push({
+          kind: 'drag_belt_line',
+          label: `Merging parallel Iron mining column #${abi + 2} onto main Iron ore belt`,
+          thought:
+            'Side-loading parallel opposing drill columns onto the main ore spine fills both lanes to a full yellow belt without wasting patch space.',
+          path: ab.path,
+          finalDirOverride: ab.finalDir,
+        });
+      }
+    }
     phase2Actions.push({
       kind: 'drag_belt_line',
       label: 'Dragging Iron ore belt to off-patch smelting array',
@@ -7034,6 +7501,19 @@ export function planStarterFactoryForEngine(
         gz: d.gz,
         dir: d.dir,
       });
+    }
+    if (chosenCopperMiningArr.auxBelts) {
+      for (let abi = 0; abi < chosenCopperMiningArr.auxBelts.length; abi++) {
+        const ab = chosenCopperMiningArr.auxBelts[abi];
+        phase3Actions.push({
+          kind: 'drag_belt_line',
+          label: `Merging parallel Copper mining column #${abi + 2} onto main Copper ore belt`,
+          thought:
+            'Side-loading parallel Copper drill columns onto the main ore spine saturates a full yellow Copper belt cleanly.',
+          path: ab.path,
+          finalDirOverride: ab.finalDir,
+        });
+      }
     }
     phase3Actions.push({
       kind: 'drag_belt_line',

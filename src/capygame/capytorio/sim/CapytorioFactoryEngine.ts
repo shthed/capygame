@@ -5571,6 +5571,29 @@ export class CapytorioFactoryEngine {
     };
   }
 
+  public getActiveTechId(): CapytorioTechId | null {
+    return this.activeTechId;
+  }
+
+  public getActiveTechProgress(): number {
+    if (!this.activeTechId) return 0;
+    const activeTech = TECH_BY_ID.get(this.activeTechId);
+    if (!activeTech) return 0;
+    if (activeTech.researchTrigger) {
+      const req = Math.max(1, activeTech.researchTrigger.count ?? 1);
+      const cur = Math.min(req, this.triggerProgress[activeTech.id] ?? 0);
+      return cur / req;
+    }
+    let totalReq = 0;
+    let totalDeliv = 0;
+    const effectiveCost = this.getEffectiveTechCost(activeTech.id);
+    for (const [k, req] of Object.entries(effectiveCost) as Array<[CapytorioItemId, number]>) {
+      totalReq += req;
+      totalDeliv += Math.min(req, this.techDelivered[k] ?? 0);
+    }
+    return totalReq > 0 ? totalDeliv / totalReq : 0;
+  }
+
   public exportSharedPlayerStateSnapshot(): {
     activeTechId: CapytorioTechId | null;
     techDelivered: Partial<Record<CapytorioItemId, number>>;

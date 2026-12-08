@@ -531,6 +531,125 @@ export function reserveBeltTunnelSpans(
 }
 
 /**
+ * Post-pass optimizer for long straight surface belt runs (`>= minStraightRun` collinear tiles):
+ * collapses interior 6-tile straight spans (`entry` + 4 skipped underground tiles + `exit`, separated
+ * by 5 surface belts so `entry2 - exit1 = 6 > maxSpan = 5` and every pair stays 100% isolated from
+ * collinear chain-parity coupling) into paired `underground_belt` hops.
+ */
+export function compactStraightBeltRunWithUndergrounds(
+  engine: CapytorioFactoryEngine,
+  route: BeltRouteWithTunnelsResult,
+  blocked: ReadonlySet<string>,
+  minStraightRun: number = 14
+): BeltRouteWithTunnelsResult {
+  const path = route.path;
+  if (path.length < minStraightRun) return route;
+
+  const existingTunnelTiles = new Set<string>();
+  for (let i = 0; i < route.tunnels.length; i++) {
+    const t = route.tunnels[i];
+    existingTunnelTiles.add(tileKey(t.entry.gx, t.entry.gz));
+    existingTunnelTiles.add(tileKey(t.exit.gx, t.exit.gz));
+  }
+
+  const dirForStep = (a: GridCoord, b: GridCoord): CapytorioDirection | null => {
+    const dx = b.gx - a.gx;
+    const dz = b.gz - a.gz;
+    if (Math.abs(dx) + Math.abs(dz) !== 1) return null;
+    if (dx === 1) return 1;
+    if (dx === -1) return 3;
+    if (dz === 1) return 2;
+    return 0;
+  };
+
+  const canPlaceCompactHop = (entry: GridCoord, exit: GridCoord, d: CapytorioDirection): boolean => {
+    const dx = CAPYTORIO_DIR_DX[d];
+    const dz = CAPYTORIO_DIR_DZ[d];
+    // Reject if any planned same-direction tunnel tag or existing tunnel sits within 6 tiles (> maxSpan=5)
+    for (let s = -6; s <= 11; s++) {
+      const gx = entry.gx + dx * s;
+      const gz = entry.gz + dz * s;
+      if (blocked.has(`${gx},${gz}|td${d}`)) return false;
+      if (existingTunnelTiles.has(tileKey(gx, gz))) return false;
+    }
+    // Check live engine same-direction tunnels within 6 tiles of entry or exit to prevent chain coupling
+    for (const pt of [entry, exit]) {
+      for (let s = -6; s <= 6; s++) {
+        if (s === 0) continue;
+        const m = engine.getMachineAt(pt.gx + dx * s, pt.gz + dz * s);
+        if (m && m.type === 'tunnel' && m.dir === d) return false;
+      }
+    }
+    return true;
+  };
+
+  const newPath: GridCoord[] = [];
+  const newTunnels: PlannedTunnelPair[] = [...route.tunnels];
+  let idx = 0;
+
+  while (idx < path.length) {
+    // Check if a straight surface run begins at idx
+    if (
+      idx + minStraightRun - 1 < path.length &&
+      !existingTunnelTiles.has(tileKey(path[idx].gx, path[idx].gz))
+    ) {
+      const d = dirForStep(path[idx], path[idx + 1]);
+      if (d !== null) {
+        let end = idx + 1;
+        while (
+          end + 1 < path.length &&
+          !existingTunnelTiles.has(tileKey(path[end].gx, path[end].gz)) &&
+          !existingTunnelTiles.has(tileKey(path[end + 1].gx, path[end + 1].gz)) &&
+          dirForStep(path[end], path[end + 1]) === d
+        ) {
+          end++;
+        }
+        const runLen = end - idx + 1;
+        if (runLen >= minStraightRun) {
+          // Keep leading 2 tiles as surface belts so turns/ports stay clean
+          newPath.push(path[idx], path[idx + 1]);
+          let cur = idx + 2;
+          // Leave at least 2 trailing surface belts before `end`
+          while (cur + 5 <= end - 2) {
+            const entry = path[cur];
+            const exit = path[cur + 5];
+            if (canPlaceCompactHop(entry, exit, d)) {
+              newPath.push(entry, exit);
+              newTunnels.push({ entry, exit, dir: d });
+              existingTunnelTiles.add(tileKey(entry.gx, entry.gz));
+              existingTunnelTiles.add(tileKey(exit.gx, exit.gz));
+              // Emit 5 surface belts after `exit` so next `entry` is 6 tiles away (> maxSpan=5),
+              // guaranteeing 100% isolated tunnel pairs with zero chain parity coupling.
+              cur += 6;
+              for (let pad = 0; pad < 5 && cur <= end - 2; pad++) {
+                newPath.push(path[cur]);
+                cur += 1;
+              }
+            } else {
+              newPath.push(path[cur]);
+              cur += 1;
+            }
+          }
+          while (cur <= end) {
+            newPath.push(path[cur]);
+            cur += 1;
+          }
+          idx = end + 1;
+          continue;
+        }
+      }
+    }
+    newPath.push(path[idx]);
+    idx += 1;
+  }
+
+  return {
+    path: newPath,
+    tunnels: newTunnels,
+  };
+}
+
+/**
  * Backwards-compatible surface-only orthogonal belt router.
  */
 export function routeOrthogonalBeltPath(

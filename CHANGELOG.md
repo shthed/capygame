@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.95.0] - 2026-12-08
+
+- Upgraded all Capytorio autopilot tutorials (`Starter Factory`, `Coal Power Plant`, and `Science & Labs`) to build in scoped Tutorial Free Build Mode (`withTutorialFreeBuild`), eliminating pocket-crafting stalls, hand-mining, and UFO/starter-item dependencies while preserving the player's own `Free Build Mode` setting untouched. *(Est. ~1.5d by hand / ~20m AI)*
+- Scaled the Starter Factory tutorial's on-patch Iron and Copper mines across multi-column opposing drill arrays up to a full yellow belt (`24` drills at `13.2` ore/s, or patch saturation) paired with matched off-patch counter-flow Electric Furnace columns oriented radially outward away from the Landing Pad (`24`-tile protected outward expansion runways) so smelting lines can expand infinitely outward. *(Est. ~2d by hand / ~25m AI)*
+- Accelerated Science & Labs and Starter tutorial planning by `15x`--`20x` (`planRedGreenScienceForEngine` `p50 = 363 ms`, down from `5.8 s`) via 2D `Int32Array` prefix-sum stamp search with deferred top-K instantiation, `O(1)` tech-gate and `O(4)` Lab verification ticks, `6`-tile intra-wing sibling clustering (preserving `>= 12`-tile foreign-district clearance), isolated underground belt compaction on long straight supply runs, and fast-fail Starter A* corridor routing (`Seed 10` cut `6.9x`). *(Est. ~2d by hand / ~25m AI)*
+
 ## [1.94.0] - 2026-12-08 ([#130](https://github.com/shthed/capygame/pull/130))
 
 - Upgraded Capytorio Railways 2.0/2.1 signaling with 2D geometric crossing block merging on ground tracks and ramp ground-foots (while keeping elevated overpasses in independent blocks), 4-state `rail_chain_signal` (`green`/`yellow`/`red`/`blue` with blue circuit output and dynamic open-platform re-pathing), strict right-hand stop/signal binding with paired bidirectional one-way barriers, and sloped `rail_ramp` signal/stop exclusion. *(Est. ~2d by hand / ~25m AI)*

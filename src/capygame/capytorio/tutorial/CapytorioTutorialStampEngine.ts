@@ -5,6 +5,8 @@
 // Zero Three.js dependencies — 100% unit-testable via node:test.
 
 import {
+  CAPYTORIO_LANDING_PAD_GX,
+  CAPYTORIO_LANDING_PAD_GZ,
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   type CapytorioDirection,
   type CapytorioItemId,
@@ -12,6 +14,7 @@ import {
   type CapytorioRecipeId,
 } from '../core/CapytorioData';
 import { canCapytorioToolFlip, isCapytorioInserterToolId } from '../core/CapytorioLogisticsMath';
+import { sampleCapytorioBaseResource } from '../mapgen/CapytorioTerrainGen';
 import type { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
 import {
   canPlaceDryRect,
@@ -334,7 +337,9 @@ export function evaluateStampPlacement(
         return null;
       }
       const gap = computeBoxChebyshevGap(candBounds, z.bounds);
-      if (gap < minReq) {
+      const zoneMinReq =
+        z.preferredBufferTiles !== undefined ? Math.min(minReq, z.preferredBufferTiles) : minReq;
+      if (gap < zoneMinReq) {
         return null;
       }
       if (gap < minZoneGap) minZoneGap = gap;
@@ -419,10 +424,103 @@ export function evaluateStampPlacement(
   };
 }
 
+interface StampSearchPrefixGrid {
+  minGx: number;
+  minGz: number;
+  width: number;
+  height: number;
+  stride: number;
+  blockedSum: Int32Array;
+  oreSum: Int32Array;
+}
+
+function queryPrefixRectSum(
+  grid: StampSearchPrefixGrid,
+  sum: Int32Array,
+  gx: number,
+  gz: number,
+  w: number,
+  h: number
+): number {
+  const x0 = gx - grid.minGx;
+  const z0 = gz - grid.minGz;
+  const x1 = x0 + w;
+  const z1 = z0 + h;
+  const s = grid.stride;
+  return sum[z1 * s + x1] - sum[z0 * s + x1] - sum[z1 * s + x0] + sum[z0 * s + x0];
+}
+
+function isRectInPrefixGrid(
+  grid: StampSearchPrefixGrid,
+  gx: number,
+  gz: number,
+  w: number,
+  h: number
+): boolean {
+  return (
+    gx >= grid.minGx &&
+    gz >= grid.minGz &&
+    gx + w <= grid.minGx + grid.width &&
+    gz + h <= grid.minGz + grid.height
+  );
+}
+
+function buildStampSearchPrefixGrid(
+  engine: CapytorioFactoryEngine,
+  minGx: number,
+  minGz: number,
+  width: number,
+  height: number,
+  reserved: ReadonlySet<string>,
+  hardRunways: ReadonlySet<string> | undefined,
+  strictApron: boolean
+): StampSearchPrefixGrid {
+  const stride = width + 1;
+  const blockedSum = new Int32Array(stride * (height + 1));
+  const oreSum = new Int32Array(stride * (height + 1));
+  const padHalf = strictApron ? 2 : 1;
+  const hasReserved = reserved.size > 0;
+  const hasHardRunways = Boolean(hardRunways && hardRunways.size > 0);
+
+  for (let dz = 0; dz < height; dz++) {
+    const gz = minGz + dz;
+    const inPadZ = Math.abs(gz - CAPYTORIO_LANDING_PAD_GZ) <= padHalf;
+    const rowOff = (dz + 1) * stride;
+    const prevRowOff = dz * stride;
+    let rowBlocked = 0;
+    let rowOre = 0;
+    for (let dx = 0; dx < width; dx++) {
+      const gx = minGx + dx;
+      let blocked = 0;
+      if (inPadZ && Math.abs(gx - CAPYTORIO_LANDING_PAD_GX) <= padHalf) {
+        blocked = 1;
+      } else if (hasReserved && reserved.has(`${gx},${gz}`)) {
+        blocked = 1;
+      } else if (hasHardRunways && hardRunways!.has(`${gx},${gz}`)) {
+        blocked = 1;
+      } else if (!engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false)) {
+        blocked = 1;
+      }
+      rowBlocked += blocked;
+      blockedSum[rowOff + dx + 1] = blockedSum[prevRowOff + dx + 1] + rowBlocked;
+
+      if (sampleCapytorioBaseResource(gx, gz) !== null) {
+        rowOre += 1;
+      }
+      oreSum[rowOff + dx + 1] = oreSum[prevRowOff + dx + 1] + rowOre;
+    }
+  }
+
+  return { minGx, minGz, width, height, stride, blockedSum, oreSum };
+}
+
 /**
  * Deterministic spatial search scanning around `searchCenter` within `searchRadius` across all
  * allowed rotations (and mirrors if `stamp.allowMirror` is enabled), returning the top spatially
  * diverse valid stamp placements ordered by lowest score.
+ *
+ * Uses a single 2D `Int32Array` summed-area table (prefix-sum integral image) per search so
+ * footprint, runway, and ore-overlap checks run in O(1) instead of rescanning tiles per candidate.
  */
 export function searchBestStampPlacements(
   engine: CapytorioFactoryEngine,
@@ -437,29 +535,247 @@ export function searchBestStampPlacements(
   const stride = Math.max(1, Math.floor(options.stride ?? 2));
   const maxResults = Math.max(1, options.maxResults ?? 6);
   const minDiversityDist = Math.max(1, options.minDiversityDist ?? 6);
+  const strictApron = Boolean(options.strictApron);
+  const existingZones = options.existingZones;
+  const hasExistingZones = Boolean(existingZones && existingZones.length > 0);
+  const minReq = options.minZoneClearance ?? 0;
+  const ignoreIds = options.ignoreZoneIds;
+  const penWeight = options.zoneClearancePenaltyWeight ?? 3.5;
+  const orePenalty = options.oreOverlapPenalty ?? 18;
+  const runwayPenalty = options.runwayBlockedPenalty ?? 4;
+  const anchors = options.anchors;
 
-  const all: StampPlacementCandidate[] = [];
+  // Compute tight bounding box covering all stamp footprints + optional expansion runways
+  const maxStampDim = Math.max(stamp.width, stamp.height);
+  let runwayPad = 0;
+  if (stamp.expansionRunway) {
+    const rw = stamp.expansionRunway;
+    runwayPad = Math.max(
+      Math.abs(rw.lx),
+      Math.abs(rw.lz),
+      Math.abs(rw.lx + rw.width),
+      Math.abs(rw.lz + rw.height)
+    );
+  }
+  const padLo = runwayPad + 2;
+  const padHi = maxStampDim + runwayPad + 2;
+  const gridMinGx = searchCenter.gx - searchRadius - padLo;
+  const gridMinGz = searchCenter.gz - searchRadius - padLo;
+  const gridW = searchRadius * 2 + padLo + padHi + 1;
+  const gridH = searchRadius * 2 + padLo + padHi + 1;
+
+  const prefixGrid = buildStampSearchPrefixGrid(
+    engine,
+    gridMinGx,
+    gridMinGz,
+    gridW,
+    gridH,
+    reserved,
+    options.hardRunwayReserved,
+    strictApron
+  );
+
+  // Separate prefix grid without hardRunways for scoring non-required expansion runways
+  // (preserves exact evaluateStampPlacement semantics where runway uses `reserved` only).
+  const hasHardRunways = Boolean(options.hardRunwayReserved && options.hardRunwayReserved.size > 0);
+  const runwayGrid =
+    stamp.expansionRunway && hasHardRunways
+      ? buildStampSearchPrefixGrid(
+          engine,
+          gridMinGx,
+          gridMinGz,
+          gridW,
+          gridH,
+          reserved,
+          undefined,
+          strictApron
+        )
+      : prefixGrid;
+
+  interface ScoredPlacementStub {
+    ox: number;
+    oz: number;
+    rot: CapytorioDirection;
+    mirrorX: boolean;
+    score: number;
+    oreTileCount: number;
+    runwayClearFraction: number;
+    minZoneGap: number;
+  }
+
+  const all: ScoredPlacementStub[] = [];
+  const candBounds: WorldRect = { gx: 0, gz: 0, width: 0, height: 0 };
+
+  // Pre-resolve anchor port descriptors once outside the inner loop
+  const anchorPortIndices: number[] | null =
+    anchors && anchors.length > 0
+      ? anchors.map((a) =>
+          a.portId ? stamp.ports.findIndex((p) => p.id === a.portId) : -1
+        )
+      : null;
 
   for (let dz = -searchRadius; dz <= searchRadius; dz += stride) {
+    const oz = searchCenter.gz + dz;
     for (let dx = -searchRadius; dx <= searchRadius; dx += stride) {
       const ox = searchCenter.gx + dx;
-      const oz = searchCenter.gz + dz;
+
+      // Cache even-rot (W x H) and odd-rot (H x W) box clearance & zone scores once per (ox, oz)
+      let evenChecked = false;
+      let evenOk = false;
+      let evenMinZoneGap = Infinity;
+      let evenZonePenalty = 0;
+      let evenOreCount = 0;
+
+      let oddChecked = false;
+      let oddOk = false;
+      let oddMinZoneGap = Infinity;
+      let oddZonePenalty = 0;
+      let oddOreCount = 0;
+
       for (let r = 0; r < rotations.length; r++) {
         const rot = rotations[r];
+        const oddRot = rot === 1 || rot === 3;
+        const boxW = oddRot ? stamp.height : stamp.width;
+        const boxH = oddRot ? stamp.width : stamp.height;
+
+        if (oddRot ? !oddChecked : !evenChecked) {
+          let ok = true;
+          let minZoneGap = Infinity;
+          let zoneBufferPenalty = 0;
+          candBounds.gx = ox;
+          candBounds.gz = oz;
+          candBounds.width = boxW;
+          candBounds.height = boxH;
+
+          if (hasExistingZones) {
+            for (let zi = 0; zi < existingZones!.length; zi++) {
+              const z = existingZones![zi];
+              if (ignoreIds && ignoreIds.has(z.id)) continue;
+              if (z.expansionRunway && computeBoxChebyshevGap(candBounds, z.expansionRunway) < 0) {
+                ok = false;
+                break;
+              }
+              const gap = computeBoxChebyshevGap(candBounds, z.bounds);
+              const zoneMinReq =
+                z.preferredBufferTiles !== undefined ? Math.min(minReq, z.preferredBufferTiles) : minReq;
+              if (gap < zoneMinReq) {
+                ok = false;
+                break;
+              }
+              if (gap < minZoneGap) minZoneGap = gap;
+              const pref = z.preferredBufferTiles ?? 0;
+              if (pref > 0 && gap < pref) {
+                zoneBufferPenalty += (pref - gap) * penWeight;
+              }
+            }
+          }
+
+          let oreTileCount = 0;
+          if (ok) {
+            if (isRectInPrefixGrid(prefixGrid, ox, oz, boxW, boxH)) {
+              ok = queryPrefixRectSum(prefixGrid, prefixGrid.blockedSum, ox, oz, boxW, boxH) === 0;
+              if (ok) {
+                oreTileCount = queryPrefixRectSum(prefixGrid, prefixGrid.oreSum, ox, oz, boxW, boxH);
+              }
+            } else {
+              ok = canPlaceDryRect(engine, ox, oz, boxW, boxH, reserved, strictApron);
+              if (ok && hasHardRunways) {
+                ok = canPlaceDryRect(engine, ox, oz, boxW, boxH, options.hardRunwayReserved!, strictApron);
+              }
+              if (ok) {
+                oreTileCount = countOreTilesInRect(ox, oz, boxW, boxH);
+              }
+            }
+          }
+
+          if (oddRot) {
+            oddChecked = true;
+            oddOk = ok;
+            oddMinZoneGap = minZoneGap;
+            oddZonePenalty = zoneBufferPenalty;
+            oddOreCount = oreTileCount;
+          } else {
+            evenChecked = true;
+            evenOk = ok;
+            evenMinZoneGap = minZoneGap;
+            evenZonePenalty = zoneBufferPenalty;
+            evenOreCount = oreTileCount;
+          }
+        }
+
+        if (!(oddRot ? oddOk : evenOk)) continue;
+
+        const minZoneGap = oddRot ? oddMinZoneGap : evenMinZoneGap;
+        const zoneBufferPenalty = oddRot ? oddZonePenalty : evenZonePenalty;
+        const oreTileCount = oddRot ? oddOreCount : evenOreCount;
+        const centerGx = Math.round(ox + (boxW - 1) * 0.5);
+        const centerGz = Math.round(oz + (boxH - 1) * 0.5);
+
         for (let m = 0; m < mirrors.length; m++) {
-          const cand = evaluateStampPlacement(
-            engine,
-            stamp,
+          const effectiveMirror = Boolean(mirrors[m] && stamp.allowMirror);
+          const transform = createHubSymmetry(ox, oz, stamp.width, stamp.height, rot, effectiveMirror);
+
+          let runwayClearFraction = 1.0;
+          let runwayBlockedCount = 0;
+          if (stamp.expansionRunway) {
+            const rw = stamp.expansionRunway;
+            const rb = transformLocalRectToWorld(transform, rw.lx, rw.lz, rw.width, rw.height);
+            const totalRunwayTiles = Math.max(1, rb.width * rb.height);
+            if (isRectInPrefixGrid(runwayGrid, rb.gx, rb.gz, rb.width, rb.height)) {
+              runwayBlockedCount = queryPrefixRectSum(
+                runwayGrid,
+                runwayGrid.blockedSum,
+                rb.gx,
+                rb.gz,
+                rb.width,
+                rb.height
+              );
+            } else {
+              for (let rdx = 0; rdx < rb.width; rdx++) {
+                for (let rdz = 0; rdz < rb.height; rdz++) {
+                  if (!canPlaceDryRect(engine, rb.gx + rdx, rb.gz + rdz, 1, 1, reserved, strictApron)) {
+                    runwayBlockedCount++;
+                  }
+                }
+              }
+            }
+            if (rw.required && runwayBlockedCount > 0) {
+              continue;
+            }
+            runwayClearFraction = Math.max(0, 1 - runwayBlockedCount / totalRunwayTiles);
+          }
+
+          let score =
+            oreTileCount * orePenalty +
+            runwayBlockedCount * runwayPenalty +
+            zoneBufferPenalty;
+
+          if (anchors && anchorPortIndices) {
+            for (let ai = 0; ai < anchors.length; ai++) {
+              const a = anchors[ai];
+              const pIdx = anchorPortIndices[ai];
+              let fx = centerGx;
+              let fz = centerGz;
+              if (pIdx >= 0) {
+                const p = stamp.ports[pIdx];
+                const pt = transformHubPoint(transform, p.lx, p.lz);
+                fx = pt.gx;
+                fz = pt.gz;
+              }
+              score += (Math.abs(fx - a.target.gx) + Math.abs(fz - a.target.gz)) * a.weight;
+            }
+          }
+
+          all.push({
             ox,
             oz,
             rot,
-            mirrors[m],
-            reserved,
-            options
-          );
-          if (cand) {
-            all.push(cand);
-          }
+            mirrorX: effectiveMirror,
+            score,
+            oreTileCount,
+            runwayClearFraction,
+            minZoneGap,
+          });
         }
       }
     }
@@ -469,19 +785,23 @@ export function searchBestStampPlacements(
 
   const diverse: StampPlacementCandidate[] = [];
   for (let i = 0; i < all.length && diverse.length < maxResults; i++) {
-    const cand = all[i];
-    const cx = cand.instance.bounds.gx;
-    const cz = cand.instance.bounds.gz;
+    const stub = all[i];
     let tooClose = false;
     for (let j = 0; j < diverse.length; j++) {
       const d = diverse[j].instance.bounds;
-      if (Math.abs(d.gx - cx) + Math.abs(d.gz - cz) < minDiversityDist) {
+      if (Math.abs(d.gx - stub.ox) + Math.abs(d.gz - stub.oz) < minDiversityDist) {
         tooClose = true;
         break;
       }
     }
     if (!tooClose) {
-      diverse.push(cand);
+      diverse.push({
+        instance: instantiateTutorialStamp(stamp, stub.ox, stub.oz, stub.rot, stub.mirrorX),
+        score: stub.score,
+        oreTileCount: stub.oreTileCount,
+        runwayClearFraction: stub.runwayClearFraction,
+        minZoneGap: stub.minZoneGap,
+      });
     }
   }
 
