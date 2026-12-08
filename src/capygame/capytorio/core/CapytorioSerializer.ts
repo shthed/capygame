@@ -584,6 +584,7 @@ export function serializeCapytorioSharedPlayerState(
             ...(typeof e.lampColorMode === 'number' ? { lampColorMode: e.lampColorMode } : {}),
             ...(e.stationName ? { stationName: e.stationName } : {}),
             ...(typeof e.stationLimit === 'number' ? { stationLimit: e.stationLimit } : {}),
+            ...(typeof e.stationPriority === 'number' ? { stationPriority: e.stationPriority } : {}),
             ...(e.stationColor ? { stationColor: { ...e.stationColor } } : {}),
             ...(e.logisticSectionsMeta && e.logisticSectionsMeta.length > 0
               ? { logisticSectionsMeta: e.logisticSectionsMeta.map((m) => ({ ...m })) }
@@ -1051,6 +1052,10 @@ export function hydrateCapytorioSharedPlayerState(
           lampColorMode: typeof e.lampColorMode === 'number' ? Math.trunc(e.lampColorMode) : undefined,
           stationName: typeof e.stationName === 'string' ? e.stationName.slice(0, 80) : undefined,
           stationLimit: typeof e.stationLimit === 'number' ? Math.max(0, Math.round(e.stationLimit)) : undefined,
+          stationPriority:
+            typeof e.stationPriority === 'number'
+              ? Math.max(0, Math.min(255, Math.round(e.stationPriority)))
+              : undefined,
           stationColor: e.stationColor,
           logisticSectionsMeta: Array.isArray(e.logisticSectionsMeta)
             ? e.logisticSectionsMeta.slice(0, 16)

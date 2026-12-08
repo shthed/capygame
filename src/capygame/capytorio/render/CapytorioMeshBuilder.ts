@@ -122,6 +122,13 @@ const _railHoverGhostScratch: CapytorioRailHoverGhost = {
   dir16: 0,
   elevated: false,
 };
+const _railWagonGuidesScratch: Array<{
+  lx: number;
+  ly: number;
+  lz: number;
+  yaw: number;
+  valid: boolean;
+}> = [];
 const _treeSampleScratch: CapytorioTreeSample = {
   hasTree: false,
   style: 0,
@@ -7339,9 +7346,20 @@ export class Capytorio3DRenderer {
         st === 'train_stop';
       const isRailHoverTool =
         engine.selectedTool === 'rail' && engine.clipboardToolState === 'off';
+      const isWagonGuideHoverTool =
+        engine.clipboardToolState === 'off' &&
+        (st === 'train_stop' ||
+          st === 'rail_signal' ||
+          st === 'rail_chain_signal' ||
+          st === 'locomotive' ||
+          st === 'cargo_wagon' ||
+          st === 'fluid_wagon' ||
+          st === 'artillery_wagon');
       if (isRailHoverTool) {
         const hoverElevated =
           engine.railElevatedLayer && engine.isElevatedRailsUnlocked();
+        _railHoverGhostScratch.toolKind = 'rail';
+        _railHoverGhostScratch.wagonGuides = undefined;
         if (engine.railPlanner && engine.railNetwork) {
           const snapped = engine.railPlanner.snapSinglePiece(
             engine.hoveredGx,
@@ -7391,6 +7409,31 @@ export class Capytorio3DRenderer {
         }
         _railHoverGhostScratch.activeAnchor = engine.activeRailPlannerAnchor;
         _railHoverGhostScratch.locked = engine.railGhostLocked;
+      } else if (isWagonGuideHoverTool && engine.railNetwork) {
+        const hoverElevated =
+          st !== 'train_stop' && engine.railElevatedLayer && engine.isElevatedRailsUnlocked();
+        const guideDir16 =
+          st === 'train_stop' ? (engine.selectedDir & 3) * 4 : engine.railDir16;
+        engine.railNetwork.computeWagonAlignmentGuides(
+          st,
+          engine.hoveredGx,
+          engine.hoveredGz,
+          guideDir16,
+          hoverElevated,
+          _railWagonGuidesScratch
+        );
+        _railHoverGhostScratch.gx = engine.hoveredGx;
+        _railHoverGhostScratch.gz = engine.hoveredGz;
+        _railHoverGhostScratch.dir16 = guideDir16;
+        _railHoverGhostScratch.elevated = hoverElevated;
+        _railHoverGhostScratch.kind = undefined;
+        _railHoverGhostScratch.curveEndDir16 = undefined;
+        _railHoverGhostScratch.toolKind = st;
+        _railHoverGhostScratch.wagonGuides = _railWagonGuidesScratch;
+        _railHoverGhostScratch.buildArrows = undefined;
+        _railHoverGhostScratch.hoveredArrowIndex = -1;
+        _railHoverGhostScratch.activeAnchor = null;
+        _railHoverGhostScratch.locked = false;
       }
       this.railRenderer.sync(
         engine.railNetwork,
@@ -7403,7 +7446,9 @@ export class Capytorio3DRenderer {
         visible,
         altitudeRadius,
         showSignalBlocks,
-        isRailHoverTool ? _railHoverGhostScratch : null,
+        isRailHoverTool || (isWagonGuideHoverTool && _railWagonGuidesScratch.length > 0)
+          ? _railHoverGhostScratch
+          : null,
         engine.embarkedTrainId,
         lod.showRailsAndVehicles
       );

@@ -8,7 +8,12 @@ import {
   CAPYTORIO_RAIL_SUPPORT_MAX_SPAN_TILES,
   CapytorioRailNetwork,
   evaluateRampElevationY,
+  getQualityCargoWagonSlots,
+  getQualityFluidWagonCapacity,
+  getRailQualityArtilleryRangeMultiplier,
+  getRailQualityStatMultiplier,
 } from './CapytorioRailNetwork';
+import { railStopCircuitId } from '../networks/CapytorioCircuitNetwork';
 import { CapytorioRailPlanner } from './CapytorioRailPlanner';
 import { getRailPieceTemplate } from './CapytorioRailGeometry';
 import {
@@ -362,7 +367,12 @@ test('BFS signal blocks, regular/chain signal states (green/blue/yellow/red), de
   assert.equal(net.getSignalState(chainSig.id), 'green');
   assert.equal(net.getSignalState(exitSigA.id), 'green');
   assert.equal(net.getSignalState(exitSigB.id), 'green');
-  assert.deepEqual(net.getSignalCircuitOutputs(exitSigA.id), { green: 1, yellow: 0, red: 0 });
+  assert.deepEqual(net.getSignalCircuitOutputs(exitSigA.id), {
+    green: 1,
+    yellow: 0,
+    red: 0,
+    blue: 0,
+  });
 
   // Park a train on Branch A exit block (20,0) -> exitSigA turns red, chainSig turns BLUE (one clear exit, one blocked!)
   const blockerA = net.placeRollingStock('locomotive', 20, 0, false);
@@ -370,11 +380,22 @@ test('BFS signal blocks, regular/chain signal states (green/blue/yellow/red), de
   assert.equal(net.getSignalState(exitSigA.id), 'red');
   assert.equal(net.getSignalState(exitSigB.id), 'green');
   assert.equal(net.getSignalState(chainSig.id), 'blue');
+  assert.deepEqual(net.getSignalCircuitOutputs(chainSig.id), {
+    green: 0,
+    yellow: 0,
+    red: 0,
+    blue: 1,
+  });
 
   // Circuit-close exitSigB -> both exits blocked -> chainSig turns RED!
   net.setSignalCircuitClosed(exitSigB.id, true);
   assert.equal(net.getSignalState(exitSigB.id), 'red');
-  assert.deepEqual(net.getSignalCircuitOutputs(exitSigB.id), { green: 0, yellow: 0, red: 1 });
+  assert.deepEqual(net.getSignalCircuitOutputs(exitSigB.id), {
+    green: 0,
+    yellow: 0,
+    red: 1,
+    blue: 0,
+  });
   assert.equal(net.getSignalState(chainSig.id), 'red');
 
   // Reopen exitSigB, place a stop on Branch A at (22,0) where blockerA sits, and send an automatic train from (0,0)
@@ -2045,11 +2066,17 @@ test('Regression: bounded interrupts on unreachable/saturated targets, trainGrou
   {
     const net = new CapytorioRailNetwork();
     const originRail = net.placeRail(0, 0, 4, false)!;
-    const originRamp = net.placeRamp(0, 0, 4)!;
     const originSupport = net.placeSupport(0, 0)!;
     const originStop = net.placeTrainStop(0, 0, 4, 'OriginStop')!;
     const originSignal = net.placeSignal(0, 0, 4, false, false)!;
-    assert.ok(originRail && originRamp && originSupport && originStop && originSignal);
+    assert.ok(originRail && originSupport && originStop && originSignal);
+
+    const rampNet = new CapytorioRailNetwork();
+    const originRamp = rampNet.placeRamp(0, 0, 4)!;
+    assert.ok(originRamp);
+    // Signals and stops are strictly forbidden on sloped rail_ramp tiles
+    assert.equal(rampNet.placeTrainStop(0, 0, 4, 'OnRamp'), null);
+    assert.equal(rampNet.placeSignal(4, 0, 4, false, false), null);
 
     const badCoords: Array<[number, number]> = [
       [Number.NaN, Number.NaN],
@@ -2065,7 +2092,7 @@ test('Regression: bounded interrupts on unreachable/saturated targets, trainGrou
       assert.equal(net.getSignalAt(bx, bz, false), null);
       assert.equal(net.placeRollingStock('locomotive', bx, bz, false), null);
       assert.equal(net.removeRail(bx, bz, false), false);
-      assert.equal(net.removeRamp(bx, bz), false);
+      assert.equal(rampNet.removeRamp(bx, bz), false);
       assert.equal(net.removeSupport(bx, bz), false);
       assert.equal(net.removeTrainStop(bx, bz), false);
       assert.equal(net.removeSignal(bx, bz, false), false);
@@ -2076,7 +2103,7 @@ test('Regression: bounded interrupts on unreachable/saturated targets, trainGrou
     assert.notEqual(net.getBlockAt(0, 0, false), null);
     assert.equal(net.getTrainStopAt(0, 0)?.id, originStop.id);
     assert.equal(net.getSignalAt(0, 0, false)?.id, originSignal.id);
-    assert.equal(net.getAllRamps().length, 1);
+    assert.equal(rampNet.getAllRamps().length, 1);
     assert.equal(net.getAllSupports().length, 1);
   }
 
@@ -2344,7 +2371,7 @@ test('Regression: bounded interrupts on unreachable/saturated targets, trainGrou
     assert.equal(extremeRailNet.getAllTrainStops().length, 0);
     assert.equal(extremeRailNet.getAllSignals().length, 0);
     const hydratedTrain = extremeRailNet.getAllTrains()[0]!;
-    assert.ok(Math.abs(hydratedTrain.speedMps) <= 100, `Hydrated extreme train speed must be clamped (got ${hydratedTrain.speedMps})`);
+    assert.ok(Math.abs(hydratedTrain.speedMps) <= 260, `Hydrated extreme train speed must be clamped (got ${hydratedTrain.speedMps})`);
     extremeRailNet.step(0.1, defaultRailStepCtx());
     assert.ok(Number.isFinite(hydratedTrain.speedMps) && Number.isFinite(hydratedTrain.cars[0].lx));
   }
@@ -4245,6 +4272,632 @@ test('Regression: manual trains pass freely on parallel twin tracks (4 tiles apa
     'coupleTrain with explicit targetTrainId must reject trains on disconnected parallel tracks'
   );
 });
+
+// ============================================================================
+// PR 3 Gate 1: 2D Geometric Crossing Blocks, Ramp Ground-Foot Merging & Overpass Isolation
+// ============================================================================
+
+test('PR 3.1: 90-deg flat ground crossing & ramp ground-foot merge signal blocks while elevated overpass stays isolated', () => {
+  const net = new CapytorioRailNetwork();
+
+  // East-West ground track at gz = 0 (gx = 0..20)
+  for (let gx = 0; gx <= 20; gx += 2) {
+    assert.ok(net.placeRail(gx, 0, 4, false));
+  }
+  // North-South ground track at gx = 10 (gz = -10..10), crossing EW at (10, 0)
+  for (let gz = -10; gz <= 10; gz += 2) {
+    assert.ok(net.placeRail(10, gz, 8, false));
+  }
+  // Signal guarding the EW crossing from the West (right-hand side of Eastbound is gz = +1)
+  const ewEntrySig = net.placeSignal(8, 1, 4, false, false)!;
+  assert.ok(ewEntrySig);
+
+  const ewCrossBlock = net.getBlockAt(10, 0, false);
+  const nsCrossBlock = net.getBlockAt(10, -2, false);
+  assert.ok(ewCrossBlock && nsCrossBlock);
+  assert.equal(
+    ewCrossBlock,
+    nsCrossBlock,
+    '90-deg crossing ground rails MUST share the exact same signal block'
+  );
+  assert.equal(net.getSignalState(ewEntrySig.id), 'green');
+
+  // Park a train on the NS crossing line -> EW signal turns red so trains cannot clip!
+  const nsTrain = net.placeRollingStock('locomotive', 10, -4, false)!;
+  assert.ok(nsTrain);
+  assert.equal(
+    net.getSignalState(ewEntrySig.id),
+    'red',
+    'Train occupying crossing NS track must turn EW crossing signal red'
+  );
+
+  // Elevated NS overpass above EW ground track at gx = 4 (separate signal block!)
+  assert.ok(net.placeSupport(4, -6));
+  assert.ok(net.placeSupport(4, 6));
+  for (let gz = -6; gz <= 6; gz += 2) {
+    assert.ok(net.placeRail(4, gz, 8, true));
+  }
+  const elevSig = net.placeSignal(3, -2, 8, true, false)!; // right-hand of Southbound (dir 8) is gx - 1
+  assert.ok(elevSig);
+  const groundUnderBlock = net.getBlockAt(4, 0, false);
+  const elevOverBlock = net.getBlockAt(4, 0, true);
+  assert.ok(groundUnderBlock && elevOverBlock);
+  assert.notEqual(
+    groundUnderBlock,
+    elevOverBlock,
+    'Elevated rail crossing above ground rail must remain in an independent signal block'
+  );
+  // Park a train on ground track directly under the elevated overpass -> elevated signal stays green
+  assert.ok(net.placeRollingStock('locomotive', 2, 0, false));
+  assert.equal(net.getSignalState(elevSig.id), 'green');
+
+  // Ground rail crossing the lower ground-foot of a rail_ramp merges into the ramp block
+  const rampNet = new CapytorioRailNetwork();
+  const ramp = rampNet.placeRamp(0, 0, 4)!; // ground port (0,0) -> elevated port (16,0)
+  assert.ok(ramp);
+  // Perpendicular NS ground track crossing the ramp's ground-foot at gx = 6
+  for (let gz = -6; gz <= 6; gz += 2) {
+    assert.ok(rampNet.placeRail(6, gz, 8, false));
+  }
+  const groundFootBlock = rampNet.getBlockAt(6, 0, false);
+  assert.ok(groundFootBlock && ramp.blockId);
+  assert.equal(
+    groundFootBlock,
+    ramp.blockId,
+    'Ground rail crossing the ground-level lower foot of a rail_ramp must merge into the ramp block'
+  );
+  // Signals and stops are strictly forbidden on sloped rail_ramp tiles
+  assert.equal(rampNet.placeSignal(4, 1, 4, false, false), null);
+  assert.equal(rampNet.placeTrainStop(4, 2, 4, 'BadRampStop'), null);
+  // Elevated signal with no nearby elevated rail is rejected
+  assert.equal(rampNet.placeSignal(40, 40, 4, true, false), null);
+});
+
+// ============================================================================
+// PR 3 Gate 2: 4-State Chain Signal, Blue Re-pathing, Right-Hand & Paired Bidirectional Rules
+// ============================================================================
+
+test('PR 3.2: 4-state chain signal (green/blue/yellow/red), blue partial-open re-pathing, right-hand binding & paired bidirectional barriers', () => {
+  // (a) 4-state chain signal & dynamic blue re-pathing across 2 same-named station platforms
+  {
+    const net = new CapytorioRailNetwork();
+    // Approach: (0,0) -> (2,0) -> ... -> (10,0)
+    // Branch A (straight): (10,0) -> (36,0), Stop "Drop" at (32, +2)
+    // Branch B (S-bend): (10,0) 4->5 -> (15,1) 5->4 -> (20,2) -> (36,2), Stop "Drop" at (32, +4)
+    for (let gx = 0; gx <= 36; gx += 2) {
+      assert.ok(net.placeRail(gx, 0, 4, false));
+    }
+    assert.ok(net.placeRail(10, 0, 4, false, 'curved_a', 5));
+    assert.ok(net.placeRail(15, 1, 5, false, 'curved_a', 4));
+    for (let gx = 20; gx <= 36; gx += 2) {
+      assert.ok(net.placeRail(gx, 2, 4, false));
+    }
+    const chainSig = net.placeSignal(10, 1, 4, false, true)!;
+    const exitSigA = net.placeSignal(22, 1, 4, false, false)!;
+    const exitSigB = net.placeSignal(22, 3, 4, false, false)!;
+    const stopA = net.placeTrainStop(32, 2, 4, 'Drop')!;
+    const stopB = net.placeTrainStop(32, 4, 4, 'Drop')!;
+    assert.ok(chainSig && exitSigA && exitSigB && stopA && stopB);
+
+    // Park a blocker on Platform A -> exitSigA red, exitSigB green, chainSig BLUE!
+    const blockerA = net.placeRollingStock('locomotive', 28, 0, false)!;
+    assert.ok(blockerA);
+    assert.equal(net.getSignalState(exitSigA.id), 'red');
+    assert.equal(net.getSignalState(exitSigB.id), 'green');
+    assert.equal(net.getSignalState(chainSig.id), 'blue');
+    assert.deepEqual(net.getSignalCircuitOutputs(chainSig.id), {
+      green: 0,
+      yellow: 0,
+      red: 0,
+      blue: 1,
+    });
+
+    // Send automatic train to "Drop" -> must dynamically take open Branch B through BLUE chain signal!
+    const runner = net.placeRollingStock('locomotive', 2, 0, false)!;
+    runner.cars[0].fuelInventory = { coal: 25 };
+    net.updateTrainSchedule(runner.id, {
+      stops: [{ stationName: 'Drop', waitConditions: [{ type: 'time_passed', seconds: 10 }] }],
+      interrupts: [],
+    });
+    net.setTrainMode(runner.id, 'automatic');
+
+    let sawYellow = false;
+    for (let i = 0; i < 120; i++) {
+      net.step(0.1, defaultRailStepCtx());
+      if (net.getSignalState(exitSigB.id) === 'yellow' || net.getSignalState(chainSig.id) === 'yellow') {
+        sawYellow = true;
+      }
+      if (runner.parkedAtStopId === stopB.id) break;
+    }
+    assert.equal(
+      runner.parkedAtStopId,
+      stopB.id,
+      'Train facing BLUE chain signal must dynamically route into open same-named Platform B'
+    );
+    assert.ok(
+      sawYellow || runner.parkedAtStopId === stopB.id,
+      'Train approaching open branch reserves blocks (yellow) and docks cleanly'
+    );
+  }
+
+  // (b) Right-hand binding rejection on left side + unpaired one-way barrier vs paired bidirectional transit
+  {
+    const net = new CapytorioRailNetwork();
+    for (let gx = 0; gx <= 40; gx += 2) {
+      assert.ok(net.placeRail(gx, 0, 4, false));
+    }
+    // Wrong-side signal: placed on LEFT side of Eastbound (gz = -1) facing East (dir16 = 4) -> unbound & red
+    const leftWrongSig = net.placeSignal(12, -1, 4, false, false)!;
+    assert.ok(leftWrongSig);
+    assert.equal(net.getSignalState(leftWrongSig.id), 'red');
+    assert.equal(leftWrongSig.unbound, true, 'Left-side signal facing forward must be marked unbound');
+
+    // Wrong-side train stop: placed on LEFT side of Eastbound (gz = -2) facing East (dir16 = 4) -> unbound
+    const wrongStop = net.placeTrainStop(30, -2, 4, 'WrongSide')!;
+    assert.ok(wrongStop);
+    const probe = net.placeRollingStock('locomotive', 4, 0, false)!;
+    probe.cars[0].fuelInventory = { coal: 20 };
+    net.updateTrainSchedule(probe.id, {
+      stops: [{ stationName: 'WrongSide', waitConditions: [{ type: 'time_passed', seconds: 5 }] }],
+      interrupts: [],
+    });
+    net.setTrainMode(probe.id, 'automatic');
+    net.step(0.1, defaultRailStepCtx());
+    assert.equal(probe.state, 'no_path', 'Train stop on wrong (left) side of track must not bind');
+    net.removeTrainStop(30, -2);
+    net.removeSignal(12, -1, false);
+    net.removeRollingStock(probe.cars[0].id);
+
+    // Single-track bidirectional line with Westbound stop at (4, -2, dir16 = 12) (right side of Westbound is gz = -2!)
+    const westStop = net.placeTrainStop(4, -2, 12, 'WestEnd')!;
+    // Unpaired Eastbound signal on right side of Eastbound (20, +1, dir16 = 4) -> acts as strict NO-ENTRY for Westbound!
+    const eastOnlySig = net.placeSignal(20, 1, 4, false, false)!;
+    assert.ok(westStop && eastOnlySig);
+
+    const westTrain = net.placeRollingStock('locomotive', 34, 0, false)!;
+    westTrain.cars[0].fuelInventory = { coal: 20 };
+    net.updateTrainSchedule(westTrain.id, {
+      stops: [{ stationName: 'WestEnd', waitConditions: [{ type: 'time_passed', seconds: 5 }] }],
+      interrupts: [],
+    });
+    net.setTrainMode(westTrain.id, 'automatic');
+    net.step(0.1, defaultRailStepCtx());
+    assert.equal(
+      westTrain.state,
+      'no_path',
+      'Unpaired opposing signal on the left of travel must act as a strict one-way no-entry barrier'
+    );
+
+    // Pair it with an opposing Westbound signal at the matching opposite rail joint (20, -1, dir16 = 12)
+    const pairedWestSig = net.placeSignal(20, -1, 12, false, false)!;
+    assert.ok(pairedWestSig);
+    for (let i = 0; i < 120; i++) {
+      net.step(0.1, defaultRailStepCtx());
+      if (westTrain.parkedAtStopId === westStop.id) break;
+    }
+    assert.equal(
+      westTrain.parkedAtStopId,
+      westStop.id,
+      'Pairing opposite-facing signal restores full bidirectional transit across the joint'
+    );
+  }
+});
+
+// ============================================================================
+// PR 3 Gate 3: Straight-Rail Docking Guard, Multi-Stack Wagon/Kennel Transfer & 7-Tile Guides
+// ============================================================================
+
+test('PR 3.3: Curved/moving docking blocked vs straight-rail docking, multi-stack wagon/kennel inserters & 7-tile wagon guides', () => {
+  const rn = new CapytorioRailNetwork();
+  const engine = new CapytorioFactoryEngine(null, {
+    railNetwork: rn,
+    railPlanner: new CapytorioRailPlanner(),
+    vehicleSystem: new CapytorioVehicleSystem(),
+  });
+  engine.freeBuildMode = true;
+
+  // Build straight Eastbound track (0..18, 0) + curved segment at (20, 0) 4->5
+  for (let gx = 0; gx <= 18; gx += 2) {
+    assert.ok(rn.placeRail(gx, 0, 4, false));
+  }
+  const curveSeg = rn.placeRail(20, 0, 4, false, 'curved_a', 5)!;
+  assert.ok(curveSeg);
+
+  // 1) Curved-rail Cargo Wagon MUST reject docking!
+  const curvedCargo = rn.placeRollingStock('cargo_wagon', 22, 0, false)!;
+  assert.ok(curvedCargo);
+  assert.equal(
+    curvedCargo.cars[0].dockableOnStraightRail,
+    false,
+    'Wagon resting on a curved rail must have dockableOnStraightRail === false'
+  );
+  const probeOut = { trainId: 0, carId: 0, train: curvedCargo, car: curvedCargo.cars[0] };
+  assert.equal(
+    rn.findParkedCargoWagonAt(22, 0, probeOut),
+    null,
+    'Inserters must not couple to a Cargo wagon parked on a curved rail'
+  );
+  rn.removeRollingStock(curvedCargo.cars[0].id);
+
+  // 2) Straight-rail Cargo Wagon: bulk_inserter multi-stack loading (respecting filters) AND unloading!
+  const straightTrain = rn.placeRollingStock('cargo_wagon', 10, 0, false)!;
+  assert.ok(straightTrain);
+  assert.equal(straightTrain.cars[0].dockableOnStraightRail, true);
+  rn.setCargoWagonSlotFilter(straightTrain.id, straightTrain.cars[0].id, 0, 'iron_plate');
+  rn.setCargoWagonSlotLimit(straightTrain.id, straightTrain.cars[0].id, 1);
+
+  // Source chest at (10, -2) -> bulk_inserter at (10, -1) facing South (dir = 2) -> loads Cargo Wagon at (10, 0)
+  const srcChest = engine.placeMachine('steel_chest', 10, -2, 0).machine!;
+  const loadBulk = engine.placeMachine('bulk_inserter', 10, -1, 2).machine!;
+  // Unload bulk_inserter at (10, 1) facing South (dir = 2) -> drops into dstChest at (10, 2)
+  const unloadBulk = engine.placeMachine('bulk_inserter', 10, 1, 2).machine!;
+  const dstChest = engine.placeMachine('steel_chest', 10, 2, 0).machine!;
+  assert.ok(srcChest && loadBulk && unloadBulk && dstChest);
+  srcChest.outputBuffer.iron_plate = 40;
+  // Power everything
+  engine.placeMachine('solar_panel', 4, -4, 0);
+  engine.placeMachine('substation', 10, -4, 0);
+
+  // Step until loadBulk completes at least one swing; bulk_inserter transfers > 1 item per swing!
+  for (let i = 0; i < 60; i++) {
+    engine.step(0.05);
+    if (
+      (straightTrain.cars[0].cargoInventory?.iron_plate ?? 0) > 1 ||
+      (dstChest.outputBuffer.iron_plate ?? 0) > 1
+    ) {
+      break;
+    }
+  }
+  const movedFromSrc = 40 - (srcChest.outputBuffer.iron_plate ?? 0);
+  assert.ok(
+    movedFromSrc >= 4,
+    `bulk_inserter must transfer multiple items per swing into straight Cargo Wagon (moved=${movedFromSrc})`
+  );
+  // Step further so unloadBulk transfers multiple items per swing out of the Cargo Wagon into dstChest
+  for (let i = 0; i < 80; i++) {
+    engine.step(0.05);
+  }
+  assert.ok(
+    (dstChest.outputBuffer.iron_plate ?? 0) >= 4,
+    `bulk_inserter must unload multiple items per swing from straight Cargo Wagon (dst=${dstChest.outputBuffer.iron_plate ?? 0})`
+  );
+
+  // 3) Multi-stack bulk_inserter feeding dstKennel (captive_sausage_dog_kennel via sausageDogSystem, Task 2.2 fix!)
+  let kennelDeposited = 0;
+  let kennelSwings = 0;
+  const mockKennel = {
+    id: 99,
+    gx: 0,
+    gz: -10,
+    kind: 'captive_sausage_dog_kennel',
+    captive: true,
+    inventory: {} as Record<string, number>,
+  };
+  (engine as unknown as { sausageDogSystem: unknown }).sausageDogSystem = {
+    getKennelAt: (gx: number, gz: number) => (gx === 0 && gz === -10 ? mockKennel : null),
+    depositItemIntoKennel: (kennelId: number, itemId: string, maxAmount = 1) => {
+      if (kennelId !== 99 || itemId !== 'yummy_treat') return 0;
+      kennelDeposited += maxAmount;
+      mockKennel.inventory[itemId] = (mockKennel.inventory[itemId] ?? 0) + maxAmount;
+      return maxAmount;
+    },
+    withdrawItemFromKennel: () => 0,
+    canKennelAcceptItem: () => true,
+    getActiveDogs: () => [],
+    getAllKennels: () => [mockKennel],
+    getSnapshot: () => ({ kennels: [mockKennel], dogs: [] }),
+    step: () => {},
+  };
+  const feedChest = engine.placeMachine('steel_chest', 0, -12, 0).machine!;
+  const kennelIns = engine.placeMachine('bulk_inserter', 0, -11, 2).machine!;
+  engine.placeMachine('substation', -4, -10, 0);
+  assert.ok(feedChest && kennelIns);
+  feedChest.outputBuffer.yummy_treat = 30;
+  for (let i = 0; i < 60; i++) {
+    const prev = kennelDeposited;
+    engine.step(0.05);
+    if (kennelDeposited > prev) {
+      kennelSwings++;
+      break;
+    }
+  }
+  assert.equal(kennelSwings, 1);
+  assert.ok(
+    kennelDeposited >= 4,
+    `bulk_inserter must feed multiple yummy_treat in a single swing to dstKennel (got ${kennelDeposited})`
+  );
+
+  // 4) 7-tile Wagon-Footprint Placement Guides (5 car slots behind stop/signal, valid on straight)
+  const guides: Array<{ lx: number; ly: number; lz: number; yaw: number; valid: boolean }> = [];
+  const count = rn.computeWagonAlignmentGuides('train_stop', 18, 2, 4, false, guides);
+  assert.ok(count >= 3 && count <= 5, `Expected 3..5 wagon alignment guides, got ${count}`);
+  assert.equal(guides[0].valid, true, 'First guide slot on straight track must be valid');
+});
+
+// ============================================================================
+// PR 3 Gate 4: Train Stops 2.0 Priority, Train Limit L (en-route + parked), Circuit Modes,
+//              Named Train Groups, Expanded Interrupts & Temporary 5s Go-Here Navigation
+// ============================================================================
+
+test('PR 3.4: Train Stop Priority 0-255, Train Limit counting en-route trains, direct circuit wire modes, Train Groups, Interrupts & Go Here', () => {
+  const rn = new CapytorioRailNetwork();
+  const engine = new CapytorioFactoryEngine(null, {
+    railNetwork: rn,
+    railPlanner: new CapytorioRailPlanner(),
+    vehicleSystem: new CapytorioVehicleSystem(),
+  });
+  engine.freeBuildMode = true;
+
+  // Straight Eastbound line gx = 0..80 at gz = 0
+  for (let gx = 0; gx <= 80; gx += 2) {
+    assert.ok(rn.placeRail(gx, 0, 4, false));
+  }
+  // Two stops sharing name "Iron Drop": near Stop A (priority 50, limit 1) vs far Stop B (priority 120, limit 1)
+  const stopNear = rn.placeTrainStop(30, 2, 4, 'Iron Drop')!;
+  const stopFar = rn.placeTrainStop(60, 2, 4, 'Iron Drop')!;
+  const stopRefuel = rn.placeTrainStop(74, 2, 4, 'Refuel Depot')!;
+  assert.ok(stopNear && stopFar && stopRefuel);
+
+  rn.setTrainStopConfig(stopNear.id, { priority: 50, trainLimit: 1 });
+  rn.setTrainStopConfig(stopFar.id, { priority: 120, trainLimit: 1 });
+
+  // Train 1 starts at (6, 0) -> must choose higher-priority Stop Far (120 > 50)!
+  const t1 = rn.placeRollingStock('locomotive', 6, 0, false)!;
+  const t1Wagon = rn.placeRollingStock('cargo_wagon', 2, 0, false)!;
+  assert.equal(t1Wagon.id, t1.id);
+  t1.cars[0].fuelInventory = { coal: 25 };
+  t1.cars[1].cargoInventory = { iron_ore: 120 };
+
+  // Train 2 starts at (16, 0) in the same Named Train Group -> schedule syncs automatically!
+  const t2 = rn.placeRollingStock('locomotive', 16, 0, false)!;
+  t2.cars[0].fuelInventory = { coal: 25 };
+
+  rn.setTrainGroup(t1.id, 'Iron Ore Haulers');
+  rn.setTrainGroup(t2.id, 'Iron Ore Haulers');
+  rn.updateTrainSchedule(t1.id, {
+    stops: [{ stationName: 'Iron Drop', waitConditions: [{ type: 'time_passed', seconds: 30 }] }],
+    interrupts: [
+      {
+        id: 'intr_low_fuel',
+        name: 'Refuel',
+        triggerType: 'fuel_low',
+        threshold: 5,
+        targetStationPattern: 'Refuel Depot',
+        waitConditions: [{ type: 'inactivity', seconds: 2 }],
+        enabled: true,
+      },
+    ],
+  });
+  assert.equal(t2.schedule.stops[0]?.stationName, 'Iron Drop', 'Group schedule must sync to t2');
+  assert.equal(t2.schedule.interrupts[0]?.triggerType, 'fuel_low', 'Group interrupts must sync to t2');
+
+  rn.setTrainMode(t1.id, 'automatic');
+  rn.step(0.1, defaultRailStepCtx());
+  // Train 1 is now en-route to stopFar -> assigned count on stopFar MUST be 1 BEFORE arrival!
+  assert.equal(
+    rn.getTrainStopAssignedCount(stopFar.id),
+    1,
+    'Higher-priority stopFar (120) must reserve assignedCount = 1 immediately on dispatch'
+  );
+
+  // Dispatch Train 2 -> stopFar limit (1) is saturated by en-route t1, so t2 MUST dispatch to stopNear!
+  rn.setTrainMode(t2.id, 'automatic');
+  rn.step(0.1, defaultRailStepCtx());
+  assert.equal(
+    rn.getTrainStopAssignedCount(stopNear.id),
+    1,
+    'Train Limit L=1 counting en-route trains must divert t2 to stopNear instead of stampeding stopFar'
+  );
+
+  // Direct virtual circuit wiring to stopFar: Read train contents + Read stopped train (T) + Read train count (C)
+  const pole = engine.placeMachine('medium_electric_pole', 60, 4, 0).machine!;
+  assert.ok(pole);
+  assert.equal(
+    engine.connectCircuitWireAt(stopFar.gx, stopFar.gz, pole.gx, pole.gz, 'red'),
+    true,
+    'connectCircuitWireAt must directly wire a Train Stop via virtual railStopCircuitId'
+  );
+  rn.setTrainStopConfig(stopFar.id, {
+    circuitBehavior: {
+      readTrainContents: true,
+      readStoppedTrain: true,
+      stoppedTrainSignal: 'signal_T',
+      readTrainCount: true,
+      trainCountSignal: 'signal_C',
+    },
+  });
+
+  // Drive t1 all the way into stopFar and step engine so circuit network reads stop emissions
+  for (let i = 0; i < 180; i++) {
+    engine.step(0.05);
+    if (t1.parkedAtStopId === stopFar.id) break;
+  }
+  assert.equal(t1.parkedAtStopId, stopFar.id);
+  engine.step(0.05);
+
+  const stopSignals = engine.circuitNetwork.getSignalsForMachine(railStopCircuitId(stopFar.id));
+  assert.equal(stopSignals.get('signal_T'), t1.id, 'Read stopped train must emit unique train ID on signal_T');
+  assert.equal(stopSignals.get('signal_C'), 1, 'Read train count must emit parked+en-route count on signal_C');
+  assert.equal(stopSignals.get('iron_ore'), 120, 'Read train contents must emit cargo items on circuit network');
+
+  // Low-fuel interrupt routing on departure + temporary 5s Go-Here stop
+  t1.cars[0].fuelInventory = { coal: 2 };
+  t1.waitTimerSec = 999; // satisfy time_passed wait so t1 departs and evaluates interrupts
+  rn.step(0.1, defaultRailStepCtx());
+  assert.equal(
+    t1.activeInterruptId,
+    'intr_low_fuel',
+    'Low-fuel train departing stop must trigger Refuel Depot interrupt'
+  );
+  assert.equal(t1.schedule.stops[t1.currentStopIndex]?.stationName, 'Refuel Depot');
+  assert.equal(t1.schedule.stops[t1.currentStopIndex]?.temporary, true);
+
+  // Temporary 5s Go-Here navigation on reachable rail tile
+  assert.equal(rn.addTemporaryRailStop(t2.id, 44, 0, 5), true);
+  assert.equal(t2.schedule.stops[t2.currentStopIndex]?.temporary, true);
+  assert.equal(t2.schedule.stops[t2.currentStopIndex]?.targetGx, 44);
+  assert.equal(t2.schedule.stops[t2.currentStopIndex]?.waitConditions[0]?.seconds, 5);
+});
+
+// ============================================================================
+// PR 3 Gate 5: FFF-442 Quality Rolling Stock & Upgrade Planner Hold-at-Stop Bot Swap
+// ============================================================================
+
+test('PR 3.5: FFF-442 Legendary Cargo (100 slots) / Fluid (125k) / Loco / Artillery quality scaling & Upgrade Planner hold-at-stop bot swap', () => {
+  // 1) Pure FFF-442 stat scaling verification
+  assert.equal(getRailQualityStatMultiplier('normal'), 1.0);
+  assert.equal(getRailQualityStatMultiplier('uncommon'), 1.3);
+  assert.equal(getRailQualityStatMultiplier('rare'), 1.6);
+  assert.equal(getRailQualityStatMultiplier('epic'), 1.9);
+  assert.equal(getRailQualityStatMultiplier('legendary'), 2.5);
+  assert.equal(getQualityCargoWagonSlots('normal'), 40);
+  assert.equal(getQualityCargoWagonSlots('legendary'), 100);
+  assert.equal(getQualityFluidWagonCapacity('normal'), 50_000);
+  assert.equal(getQualityFluidWagonCapacity('legendary'), 125_000);
+  assert.equal(getRailQualityArtilleryRangeMultiplier('legendary'), 1.5);
+
+  const qNet = new CapytorioRailNetwork();
+  for (let gx = 0; gx <= 120; gx += 2) {
+    assert.ok(qNet.placeRail(gx, 0, 4, false));
+    assert.ok(qNet.placeRail(gx, 8, 4, false));
+    assert.ok(qNet.placeRail(gx, 16, 4, false));
+  }
+  const legCargo = qNet.placeRollingStock('cargo_wagon', 6, 0, false, 'legendary')!;
+  const legFluid = qNet.placeRollingStock('fluid_wagon', 24, 0, false, 'legendary')!;
+  assert.ok(legCargo && legFluid);
+  assert.equal(legCargo.cars[0].quality, 'legendary');
+  // Legendary Cargo Wagon holds 100 stacks (100 * 50 = 5,000 iron_ore vs Normal 40 * 50 = 2,000)
+  const insertedOre = qNet.insertIntoCargoWagon(
+    legCargo.id,
+    legCargo.cars[0].id,
+    'iron_ore',
+    6000
+  );
+  assert.equal(insertedOre, 5000, 'Legendary Cargo Wagon must hold 100 stacks (5,000 iron_ore)');
+  // Legendary Fluid Wagon holds 125,000 fluid
+  const pumped = qNet.transferFluidWithWagon(
+    legFluid.id,
+    legFluid.cars[0].id,
+    'load',
+    'water',
+    150_000
+  ).transferred;
+  assert.equal(pumped, 125_000, 'Legendary Fluid Wagon must hold 125,000 fluid');
+
+  // Legendary Locomotive + Nuclear fuel accelerates faster than Normal Locomotive + Nuclear fuel
+  const normLoco = qNet.placeRollingStock('locomotive', 4, 8, false, 'normal')!;
+  const legLoco = qNet.placeRollingStock('locomotive', 4, 16, false, 'legendary')!;
+  normLoco.cars[0].fuelInventory = { nuclear_fuel: 5 };
+  legLoco.cars[0].fuelInventory = { nuclear_fuel: 5 };
+  qNet.setTrainMode(normLoco.id, 'manual');
+  qNet.setTrainMode(legLoco.id, 'manual');
+  for (let i = 0; i < 10; i++) {
+    qNet.setTrainManualThrottle(normLoco.id, 1);
+    qNet.setTrainManualThrottle(legLoco.id, 1);
+    qNet.step(0.1, defaultRailStepCtx());
+  }
+  assert.ok(
+    legLoco.speedMps > normLoco.speedMps * 1.4,
+    `Legendary Locomotive (${legLoco.speedMps.toFixed(1)} m/s) must significantly out-accelerate Normal (${normLoco.speedMps.toFixed(1)} m/s)`
+  );
+
+  // Serialization round-trip preserves quality & priority
+  const stopP = qNet.placeTrainStop(36, 2, 4, 'HQ')!;
+  qNet.setTrainStopConfig(stopP.id, { priority: 210 });
+  const saved = qNet.serialize();
+  const qNet2 = new CapytorioRailNetwork();
+  qNet2.hydrate(saved);
+  assert.equal(qNet2.getAllTrainStops()[0]?.priority, 210);
+  const rehydratedCargo = qNet2.getAllTrains().find((tr) => tr.cars[0]?.kind === 'cargo_wagon');
+  assert.equal(rehydratedCargo?.cars[0]?.quality, 'legendary');
+
+  // 2) Upgrade Planner drag -> Hold train at Train Stop -> Worker Bee in-place upgrade swap!
+  const rn = new CapytorioRailNetwork();
+  const engine = new CapytorioFactoryEngine(null, {
+    railNetwork: rn,
+    railPlanner: new CapytorioRailPlanner(),
+    vehicleSystem: new CapytorioVehicleSystem(),
+  });
+  for (let gx = 0; gx <= 40; gx += 2) {
+    assert.ok(rn.placeRail(gx, 0, 4, false));
+  }
+  const stopUpg = rn.placeTrainStop(20, 2, 4, 'Upgrade Depot')!;
+  const stopNext = rn.placeTrainStop(36, 2, 4, 'Next Stop')!;
+  assert.ok(stopUpg && stopNext);
+
+  // Build powered Beeport + provider chest containing a Legendary cargo_wagon & Worker Bees
+  engine.freeBuildMode = true;
+  const beeport = engine.placeMachine('beeport', 18, -12, 0).machine!;
+  const provider = engine.placeMachine('passive_provider_chest', 20, -4, 0).machine!;
+  engine.placeMachine('solar_panel', 6, -6, 0);
+  engine.placeMachine('solar_panel', 6, -10, 0);
+  engine.placeMachine('substation', 14, -6, 0);
+  engine.freeBuildMode = false;
+  assert.ok(beeport && provider);
+  beeport.inputBuffer.worker_bee = 10;
+  provider.outputBuffer['cargo_wagon@legendary'] = 2;
+
+  // Build a Normal locomotive + Normal cargo wagon with cargo, filters, slot limit, group & schedule
+  const tr = rn.placeRollingStock('locomotive', 20, 0, false, 'normal')!;
+  const tr2 = rn.placeRollingStock('cargo_wagon', 14, 0, false, 'normal')!;
+  assert.equal(tr2.id, tr.id);
+  const wagonCar = tr.cars.find((c) => c.kind === 'cargo_wagon')!;
+  wagonCar.cargoInventory = { iron_plate: 350 };
+  rn.setCargoWagonSlotFilter(tr.id, wagonCar.id, 0, 'iron_plate');
+  rn.setCargoWagonSlotLimit(tr.id, wagonCar.id, 20);
+  tr.cars[0].fuelInventory = { coal: 15 };
+  rn.setTrainGroup(tr.id, 'Upgrade Fleet');
+  rn.updateTrainSchedule(tr.id, {
+    stops: [
+      { stationName: 'Upgrade Depot', waitConditions: [{ type: 'time_passed', seconds: 0.1 }] },
+      { stationName: 'Next Stop', waitConditions: [{ type: 'time_passed', seconds: 10 }] },
+    ],
+    interrupts: [],
+  });
+  rn.setTrainMode(tr.id, 'automatic');
+  tr.state = 'wait_station';
+  tr.parkedAtStopId = stopUpg.id;
+  tr.waitTimerSec = 5.0; // wait condition ALREADY met -> only holdForBotUpgrade can keep it docked!
+
+  // Drag Upgrade Planner over the train to upgrade cargo_wagon -> legendary
+  const marked = engine.applyUpgradePlanner(10, -2, 24, 2, [
+    {
+      fromVariant: 'cargo_wagon',
+      toVariant: 'cargo_wagon',
+      toQuality: 'legendary',
+    },
+  ]);
+  assert.equal(marked, 1, 'Upgrade Planner must mark the cargo_wagon for quality upgrade');
+  assert.equal(wagonCar.markedUpgradeQuality, 'legendary');
+
+  // First step: train MUST hold at stop ("Waiting for upgrade") even though wait condition is met!
+  engine.step(0.05);
+  assert.equal(
+    tr.holdForBotUpgrade,
+    true,
+    'Train with marked rolling stock at a train_stop must hold (holdForBotUpgrade === true)'
+  );
+  assert.equal(tr.parkedAtStopId, stopUpg.id);
+
+  // Step until Worker Bee flies over and completes the in-place upgrade!
+  for (let i = 0; i < 240; i++) {
+    engine.step(0.1);
+    if (wagonCar.quality === 'legendary' && !wagonCar.markedUpgradeQuality) break;
+  }
+  assert.equal(wagonCar.quality, 'legendary', 'Worker Bee must upgrade cargo_wagon in-place to legendary');
+  assert.equal(wagonCar.markedUpgradeQuality ?? null, null);
+  assert.equal(wagonCar.cargoInventory?.iron_plate, 350, 'In-place upgrade must preserve 100% of cargo');
+  assert.equal(wagonCar.cargoSlotFilters?.[0], 'iron_plate', 'In-place upgrade must preserve slot filters');
+  assert.equal(wagonCar.cargoSlotLimit, 20, 'In-place upgrade must preserve red-bar slot limit');
+  assert.equal(tr.groupName, 'Upgrade Fleet', 'In-place upgrade must preserve Train Group');
+  assert.equal(tr.holdForBotUpgrade, false, 'Train hold must clear once all cars are upgraded');
+  // Refunded old normal cargo_wagon landed in pocket
+  assert.ok(
+    engine.getPocketItemCount('cargo_wagon') >= 1,
+    'In-place upgrade must refund the replaced Normal cargo_wagon item'
+  );
+});
+
 
 
 

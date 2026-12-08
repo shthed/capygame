@@ -452,20 +452,29 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
 
     if (info.trainStop) {
       const ts = info.trainStop;
+      const tel = info.trainStopTelemetry;
+      const effPrio = tel ? tel.effectivePriority : (ts.priority ?? 50);
+      const effLim = tel ? tel.effectiveLimit : ts.trainLimit;
+      const assigned = tel ? tel.assignedCount : 0;
       return (
         <div className="border-t border-[#2c303a] font-mono tabular-nums text-[9.5px] leading-tight">
           <div className="flex items-center justify-between gap-1.5 px-2 py-1 min-w-0">
             <span className="text-[#f4b054] font-semibold truncate">{ts.name}</span>
             <span className="text-[#9aa0ac] shrink-0">
-              Limit {ts.trainLimit > 0 ? ts.trainLimit : '∞'}
+              P{effPrio} · {assigned}/{effLim > 0 ? effLim : '∞'}
             </span>
           </div>
+          {tel?.stoppedTrainId != null && (
+            <div className="px-2 pb-1 text-[9px] text-[#7dd3fc]">
+              Stopped Train T=#{tel.stoppedTrainId}
+            </div>
+          )}
           <div className="flex items-center justify-end gap-1 px-1.5 py-1 border-t border-[#242730] bg-[#16181d]">
             <button
               type="button"
               data-testid="capytorio-info-open-btn"
               onClick={() => onOpenMachineModal(info.gx, info.gz)}
-              title="Configure Train Stop Name & Train Limit"
+              title="Configure Train Stop Priority, Train Limit & Circuit Modes"
               aria-label="Configure Train Stop"
               className={`w-7 h-7 rounded-[2px] flex items-center justify-center cursor-pointer shrink-0 ${FACTORIO_INFO_BTN_AMBER}`}
             >
@@ -1055,9 +1064,18 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                 <div className="flex items-center justify-between text-[#f4b054]">
                   <span className="font-semibold truncate">{info.trainStop.name}</span>
                   <span>
-                    Limit: {info.trainStop.trainLimit > 0 ? info.trainStop.trainLimit : '∞'}
+                    P{info.trainStopTelemetry?.effectivePriority ?? info.trainStop.priority ?? 50} ·{' '}
+                    {info.trainStopTelemetry?.assignedCount ?? 0}/
+                    {(info.trainStopTelemetry?.effectiveLimit ?? info.trainStop.trainLimit) > 0
+                      ? (info.trainStopTelemetry?.effectiveLimit ?? info.trainStop.trainLimit)
+                      : '∞'}
                   </span>
                 </div>
+                {info.trainStopTelemetry?.stoppedTrainId != null && (
+                  <div className="text-[#7dd3fc]">
+                    Stopped Train (T): #{info.trainStopTelemetry.stoppedTrainId}
+                  </div>
+                )}
               </div>
             )}
 

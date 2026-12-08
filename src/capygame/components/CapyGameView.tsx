@@ -1636,6 +1636,10 @@ export const CapyGameView: React.FC = () => {
     | 'onRemoveTrainInterrupt'
     | 'onRenameTrainStop'
     | 'onSetTrainStopLimit'
+    | 'onUpdateTrainStopConfig'
+    | 'onAddTemporaryRailStop'
+    | 'onSetGoHerePickTrainId'
+    | 'onCancelRollingStockUpgrade'
     | 'onSetCargoWagonSlotLimit'
     | 'onEmbarkTrain'
     | 'onDisembarkTrain'
@@ -2457,6 +2461,29 @@ export const CapyGameView: React.FC = () => {
       },
       onSetTrainStopLimit: (stopId, limit) => {
         managerRef.current?.getCapytorioController()?.setTrainStopLimit(stopId, limit);
+      },
+      onUpdateTrainStopConfig: (stopId, patch) => {
+        managerRef.current?.getCapytorioController()?.updateTrainStopConfig(stopId, patch);
+      },
+      onAddTemporaryRailStop: (trainId, gx, gz, waitSeconds) => {
+        const ok =
+          managerRef.current
+            ?.getCapytorioController()
+            ?.addTemporaryRailStop(trainId, gx, gz, waitSeconds) ?? false;
+        if (ok) {
+          showToast(`Sent Train #${trainId} to (${gx}, ${gz}) for ${waitSeconds ?? 5}s`);
+        } else {
+          showToast('No reachable path to that rail track');
+        }
+      },
+      onSetGoHerePickTrainId: (trainId) => {
+        managerRef.current?.getCapytorioController()?.setGoHerePickTrainId(trainId);
+        if (trainId !== null) {
+          showToast('Click or tap any rail track to send train there (5s)');
+        }
+      },
+      onCancelRollingStockUpgrade: (trainId, carId) => {
+        managerRef.current?.getCapytorioController()?.cancelRollingStockUpgrade(trainId, carId);
       },
       onSetCargoWagonSlotLimit: (trainId, carId, limit) => {
         managerRef.current

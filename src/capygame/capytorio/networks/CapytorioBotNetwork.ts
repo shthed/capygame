@@ -138,6 +138,14 @@ export const BOT_STATE_TO_PICKUP = 1;
 export const BOT_STATE_TO_DROPOFF = 2;
 export const BOT_STATE_RETURNING = 3;
 
+export interface BotRollingStockUpgradeTarget {
+  trainId: number;
+  carId: number;
+  gx: number;
+  gz: number;
+  toQuality: CapytorioQualityId;
+}
+
 export interface BotNetworkCallbacks {
   onBuildGhost?: (ghost: BotConstructionGhost) => boolean;
   onDeconstructMachine?: (machineId: number) => boolean;
@@ -145,6 +153,11 @@ export interface BotNetworkCallbacks {
     machineId: number,
     toVariant: CapytorioItemId,
     toQuality?: CapytorioQualityId
+  ) => boolean;
+  onUpgradeRollingStock?: (
+    trainId: number,
+    carId: number,
+    toQuality: CapytorioQualityId
   ) => boolean;
   onRepairMachine?: (machineId: number) => boolean;
 }
@@ -178,7 +191,7 @@ function ghostsOverlapOnSameLayer(a: BotConstructionGhost, b: BotConstructionGho
  * - Dispatches Logistic bots with authentic Factorio chest priority:
  *     Active provider > Storage / Buffer > Passive provider -> Requester > Buffer > Storage
  * - Dispatches Construction bots to build ghosts, deconstruct marked entities (including 2.1.26 depleted drills),
- *   execute Upgrade Planner swaps, and repair damaged machines.
+ *   execute Upgrade Planner swaps (machines & stopped rolling stock), and repair damaged machines.
  */
 export class CapytorioBotNetwork {
   // SoA buffers for up to 512 simultaneous flying bots (zero per-frame allocations)
@@ -193,10 +206,13 @@ export class CapytorioBotNetwork {
   public readonly homeBeeportId = new Int32Array(CAPYTORIO_MAX_FLYING_BOTS);
   public readonly sourceMachineId = new Int32Array(CAPYTORIO_MAX_FLYING_BOTS);
   public readonly targetMachineId = new Int32Array(CAPYTORIO_MAX_FLYING_BOTS);
+  public readonly targetTrainId = new Int32Array(CAPYTORIO_MAX_FLYING_BOTS);
+  public readonly targetCarId = new Int32Array(CAPYTORIO_MAX_FLYING_BOTS);
   public readonly carryCount = new Int32Array(CAPYTORIO_MAX_FLYING_BOTS);
   public readonly carryItem: Array<CapytorioItemId | null> = new Array(CAPYTORIO_MAX_FLYING_BOTS).fill(null);
-  public readonly taskKind: Array<'logistic' | 'build' | 'deconstruct' | 'upgrade' | 'repair' | null> =
-    new Array(CAPYTORIO_MAX_FLYING_BOTS).fill(null);
+  public readonly taskKind: Array<
+    'logistic' | 'build' | 'deconstruct' | 'upgrade' | 'upgrade_rolling_stock' | 'repair' | null
+  > = new Array(CAPYTORIO_MAX_FLYING_BOTS).fill(null);
   public readonly taskGhost: Array<BotConstructionGhost | null> = new Array(CAPYTORIO_MAX_FLYING_BOTS).fill(null);
   public readonly taskUpgradeVariant: Array<CapytorioItemId | null> = new Array(CAPYTORIO_MAX_FLYING_BOTS).fill(null);
   public readonly taskUpgradeQuality: Array<CapytorioQualityId | null> = new Array(CAPYTORIO_MAX_FLYING_BOTS).fill(null);
@@ -382,7 +398,8 @@ export class CapytorioBotNetwork {
   public step(
     dt: number,
     machines: ReadonlyArray<BotNetworkMachineRef>,
-    callbacks?: BotNetworkCallbacks
+    callbacks?: BotNetworkCallbacks,
+    rollingStockTargets?: ReadonlyArray<BotRollingStockUpgradeTarget>
   ): void {
     const safeDt = Math.max(0, Math.min(0.25, Number.isFinite(dt) ? dt : 0));
     if (safeDt <= 0) return;
@@ -434,7 +451,7 @@ export class CapytorioBotNetwork {
     if (shouldDispatch && this.beeportsScratch.length > 0) {
       this.dispatchAccum = 0;
       this.dispatchLogisticTasks();
-      this.dispatchConstructionTasks(machines);
+      this.dispatchConstructionTasks(machines, rollingStockTargets);
     }
 
     // 2. Step all flying bots in zero-alloc SoA loop
@@ -517,6 +534,12 @@ export class CapytorioBotNetwork {
               targetM.markedUpgradeQuality = toQuality ?? null;
             }
           }
+        } else if (kind === 'upgrade_rolling_stock' && this.taskUpgradeQuality[i]) {
+          callbacks?.onUpgradeRollingStock?.(
+            this.targetTrainId[i],
+            this.targetCarId[i],
+            this.taskUpgradeQuality[i]!
+          );
         } else if (kind === 'repair') {
           callbacks?.onRepairMachine?.(this.targetMachineId[i]);
         }
@@ -537,6 +560,8 @@ export class CapytorioBotNetwork {
         this.taskGhost[i] = null;
         this.taskUpgradeVariant[i] = null;
         this.taskUpgradeQuality[i] = null;
+        this.targetTrainId[i] = 0;
+        this.targetCarId[i] = 0;
         activeCount--;
       }
     }
@@ -675,7 +700,10 @@ export class CapytorioBotNetwork {
     }
   }
 
-  private dispatchConstructionTasks(machines: ReadonlyArray<BotNetworkMachineRef>): void {
+  private dispatchConstructionTasks(
+    machines: ReadonlyArray<BotNetworkMachineRef>,
+    rollingStockTargets?: ReadonlyArray<BotRollingStockUpgradeTarget>
+  ): void {
     // 1. Build pending ghosts
     for (let g = this.pendingGhosts.length - 1; g >= 0; g--) {
       const ghost = this.pendingGhosts[g];
@@ -720,6 +748,43 @@ export class CapytorioBotNetwork {
         m.markedUpgradeQuality = null;
       } else {
         this.taskKind[slot] = 'repair';
+      }
+    }
+
+    // 3. FFF-442 Upgrade Planner swaps on stopped rolling stock held at train stops
+    if (rollingStockTargets && rollingStockTargets.length > 0) {
+      for (let t = 0; t < rollingStockTargets.length; t++) {
+        const target = rollingStockTargets[t];
+        let alreadyDispatched = false;
+        for (let b = 0; b < this.maxBots; b++) {
+          if (
+            this.botState[b] !== BOT_STATE_IDLE &&
+            this.taskKind[b] === 'upgrade_rolling_stock' &&
+            this.targetTrainId[b] === target.trainId &&
+            this.targetCarId[b] === target.carId
+          ) {
+            alreadyDispatched = true;
+            break;
+          }
+        }
+        if (alreadyDispatched) continue;
+
+        const rp = this.isInAnyBeeportRadius(
+          target.gx,
+          target.gz,
+          CAPYTORIO_BEEPORT_CONSTRUCTION_RADIUS
+        );
+        if (!rp || Math.floor(rp.inputBuffer.worker_bee ?? 0) < 1) continue;
+        const slot = this.checkoutBotFromBeeport(rp, 'worker_bee');
+        if (slot < 0) return;
+
+        this.botState[slot] = BOT_STATE_TO_DROPOFF;
+        this.taskKind[slot] = 'upgrade_rolling_stock';
+        this.targetTrainId[slot] = target.trainId;
+        this.targetCarId[slot] = target.carId;
+        this.taskUpgradeQuality[slot] = target.toQuality;
+        this.targetX[slot] = target.gx;
+        this.targetZ[slot] = target.gz;
       }
     }
   }

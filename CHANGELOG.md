@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.94.0] - 2026-12-08
+
+- Upgraded Capytorio Railways 2.0/2.1 signaling with 2D geometric crossing block merging on ground tracks and ramp ground-foots (while keeping elevated overpasses in independent blocks), 4-state `rail_chain_signal` (`green`/`yellow`/`red`/`blue` with blue circuit output and dynamic open-platform re-pathing), strict right-hand stop/signal binding with paired bidirectional one-way barriers, and sloped `rail_ramp` signal/stop exclusion. *(Est. ~2d by hand / ~25m AI)*
+- Added straight-rail docking guards for `Cargo wagon`, `Locomotive`, `Artillery wagon`, and perpendicular `Fluid wagon` pumps, fixed multi-stack `Bulk inserter` / `Stack inserter` handoffs across wagons and `Captive kennel` feeders, and added 3D translucent 7-tile rolling-stock alignment guides (5 car slots) when hovering stops, signals, or rolling stock. *(Est. ~1.5d by hand / ~20m AI)*
+- Added Train Stops 2.0 Priority (`0–255`), en-route-aware Train Limits (`L`), direct Red/Green circuit wiring (`Enable/disable`, `Set priority`, `Set train limit`, `Read train contents`, `Read stopped train T`, `Read train count C`), Named Train Groups, expanded Schedule Interrupts with `Ctrl+Click` / mobile `Go Here` 5-second temporary navigation, FFF-442 quality-scaled locomotives and wagons (up to 100 Cargo slots, 125,000 Fluid capacity, and +50% Artillery range), and Upgrade Planner in-place Worker Bee rolling-stock swaps that hold trains at stops without losing cargo or schedules. *(Est. ~3d by hand / ~35m AI)*
+
 ## [1.93.1] - 2026-12-08 ([#129](https://github.com/shthed/capygame/pull/129))
 
 - Accelerated the unit-test runner (`scripts/run-unit-tests.mjs`) with V8 bytecode compilation caching (`NODE_COMPILE_CACHE`), auto-calibrated EMA per-suite LPT timing weights (`node_modules/.cache/capygame-unit-timings.json`), workload-aware multi-core worker scaling (up to 10 workers), transparent virtual within-file sharding for heavy Capytorio tutorial suites, accurate leaf-test counting, `--bail`/`-b` fail-fast worker termination, strict CLI flag validation, and slowest-suites telemetry. *(Est. ~1d by hand / ~18m AI)*

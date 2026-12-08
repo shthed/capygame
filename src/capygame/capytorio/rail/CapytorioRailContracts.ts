@@ -11,6 +11,7 @@
 import type * as THREE from 'three';
 import type { CapytorioFluidId, CapytorioItemId } from '../core/CapytorioData';
 import type { CircuitComparator, EntityCircuitBehavior } from '../networks/CapytorioCircuitNetwork';
+import type { CapytorioQualityId } from '../networks/CapytorioQualitySystem';
 
 export type CapytorioRailSignalColor = 'green' | 'yellow' | 'red' | 'blue';
 
@@ -57,6 +58,7 @@ export interface CapytorioTrainStopState {
   dir16: number;
   name: string;
   colorHex?: number;
+  priority?: number; // 0..255 (default 50)
   trainLimit: number; // 0 = unlimited
   enabled?: boolean;
   circuitBehavior?: EntityCircuitBehavior;
@@ -70,6 +72,7 @@ export interface CapytorioRailSignalState {
   elevated: boolean;
   isChain: boolean;
   color: CapytorioRailSignalColor;
+  unbound?: boolean;
   circuitClosed?: boolean;
   circuitBehavior?: EntityCircuitBehavior;
 }
@@ -96,6 +99,10 @@ export interface CapytorioTrainWaitCondition {
 
 export type CapytorioTrainInterruptTriggerType =
   | 'fuel_low'
+  | 'cargo_empty'
+  | 'cargo_full'
+  | 'item_count'
+  | 'fluid_count'
   | 'destination_full_or_no_path'
   | 'circuit_condition'
   | 'any_item_wildcard'
@@ -106,6 +113,8 @@ export interface CapytorioTrainInterrupt {
   name: string;
   triggerType: CapytorioTrainInterruptTriggerType;
   threshold?: number;
+  itemId?: CapytorioItemId;
+  fluidId?: CapytorioFluidId;
   signalId?: string;
   comparator?: CircuitComparator;
   targetStationPattern: string; // Supports '[item]' / '[fluid]' wildcard substitution
@@ -117,6 +126,9 @@ export interface CapytorioTrainScheduleStop {
   stationName: string;
   waitConditions: CapytorioTrainWaitCondition[];
   temporary?: boolean;
+  targetRailSegmentId?: number;
+  targetGx?: number;
+  targetGz?: number;
 }
 
 export interface CapytorioTrainSchedule {
@@ -133,6 +145,9 @@ export type CapytorioRollingStockKind =
 export interface CapytorioRollingStockCarState {
   id: number;
   kind: CapytorioRollingStockKind;
+  quality?: CapytorioQualityId;
+  markedUpgradeQuality?: CapytorioQualityId | null;
+  dockableOnStraightRail?: boolean;
   reversed?: boolean;
   // World/local kinematic pose updated each step
   lx: number;
@@ -141,15 +156,15 @@ export interface CapytorioRollingStockCarState {
   yaw: number;
   pitch?: number;
   elevated: boolean;
-  // Locomotive fuel state (3 slots, 600 kW)
+  // Locomotive fuel state (3 slots, 600 kW base scaled by quality)
   fuelInventory?: Partial<Record<CapytorioItemId, number>>;
   activeFuelId?: CapytorioItemId | null;
   fuelEnergyRemainingMj?: number;
-  // Cargo wagon state (40 slots, filters & red-bar slot limit)
+  // Cargo wagon state (40..100 slots by quality, filters & red-bar slot limit)
   cargoInventory?: Partial<Record<CapytorioItemId, number>>;
   cargoSlotLimit?: number | null;
   cargoSlotFilters?: Array<CapytorioItemId | null>;
-  // Fluid wagon state (50,000 capacity)
+  // Fluid wagon state (50,000..125,000 capacity by quality)
   fluidId?: CapytorioFluidId | null;
   fluidAmount?: number;
   fluidTemperatureC?: number;
@@ -179,6 +194,8 @@ export interface CapytorioTrainState {
   activeInterruptId?: string | null;
   resolvedWildcardStation?: string | null;
   parkedAtStopId?: number | null;
+  holdForBotUpgrade?: boolean;
+  repathCooldownSec?: number;
 }
 
 export type CapytorioVehicleKind = 'car' | 'tank' | 'capytron';
@@ -295,6 +312,21 @@ export interface CapytorioRailSignalSnap {
   travelDir: 1 | -1;
 }
 
+export interface CapytorioRailWagonGuide {
+  lx: number;
+  ly: number;
+  lz: number;
+  yaw: number;
+  valid: boolean;
+}
+
+export interface CapytorioTrainStopCircuitEmission {
+  stopId: number;
+  gx: number;
+  gz: number;
+  signals: Array<{ signal: string; value: number }>;
+}
+
 export interface CapytorioRailHoverGhost {
   gx: number;
   gz: number;
@@ -302,6 +334,16 @@ export interface CapytorioRailHoverGhost {
   elevated: boolean;
   kind?: CapytorioRailSegmentKind;
   curveEndDir16?: number;
+  toolKind?:
+    | 'rail'
+    | 'train_stop'
+    | 'rail_signal'
+    | 'rail_chain_signal'
+    | 'locomotive'
+    | 'cargo_wagon'
+    | 'fluid_wagon'
+    | 'artillery_wagon';
+  wagonGuides?: readonly CapytorioRailWagonGuide[];
   buildArrows?: readonly CapytorioRailBuildArrow[];
   hoveredArrowIndex?: number;
   activeAnchor?: {
@@ -509,7 +551,8 @@ export interface CapytorioRailNetworkHandle {
     kind: CapytorioRollingStockKind,
     gx: number,
     gz: number,
-    elevated?: boolean
+    elevated?: boolean,
+    quality?: CapytorioQualityId
   ): CapytorioTrainState | null;
   removeRollingStock(carId: number): boolean;
   findParkedCargoWagonAt(
@@ -555,9 +598,21 @@ export interface CapytorioRailNetworkHandle {
   ): number;
   findTrainAt(lx: number, lz: number, radiusMeters?: number): CapytorioTrainState | null;
   getTrainById(trainId: number): CapytorioTrainState | null;
+  getTrainStopById(stopId: number): CapytorioTrainStopState | null;
+  getTrainStopEffectiveLimit(stopId: number): number;
+  getTrainStopEffectivePriority(stopId: number): number;
+  getTrainStopAssignedCount(stopId: number): number;
+  getTrainStopStoppedTrainId(stopId: number): number | null;
   setTrainStopConfig(
     stopId: number,
-    patch: { name?: string; trainLimit?: number; enabled?: boolean; colorHex?: number }
+    patch: {
+      name?: string;
+      trainLimit?: number;
+      priority?: number;
+      enabled?: boolean;
+      colorHex?: number;
+      circuitBehavior?: EntityCircuitBehavior;
+    }
   ): boolean;
   setCargoWagonSlotLimit(trainId: number, carId: number, limit: number | null): boolean;
   setCargoWagonSlotFilter(
@@ -597,11 +652,42 @@ export interface CapytorioRailNetworkHandle {
   ): CapytorioTrainState | null;
   setTrainMode(trainId: number, mode: CapytorioTrainMode): boolean;
   setTrainGroup(trainId: number, groupName: string | null): boolean;
+  getAllTrainGroupNames(): string[];
+  addTemporaryRailStop(trainId: number, gx: number, gz: number, waitSeconds?: number): boolean;
+  computeWagonAlignmentGuides(
+    toolKind: string,
+    gx: number,
+    gz: number,
+    dir16: number,
+    elevated: boolean,
+    outGuides: CapytorioRailWagonGuide[]
+  ): number;
   applyQuickPreset(trainId: number, preset: CapytorioTrainQuickPreset, stationA?: string, stationB?: string): boolean;
   updateGroupSchedule(groupName: string, schedule: CapytorioTrainSchedule): boolean;
   updateTrainSchedule(trainId: number, schedule: CapytorioTrainSchedule): boolean;
   addTrainInterrupt(trainId: number, interrupt: CapytorioTrainInterrupt): boolean;
   removeTrainInterrupt(trainId: number, interruptId: string): boolean;
+  markRollingStockUpgradeInBox(
+    minGx: number,
+    minGz: number,
+    maxGx: number,
+    maxGz: number,
+    mappings: ReadonlyArray<{
+      fromVariant: CapytorioItemId;
+      fromQuality?: CapytorioQualityId | null;
+      toVariant: CapytorioItemId;
+      toQuality?: CapytorioQualityId | null;
+    }>
+  ): number;
+  cancelRollingStockUpgrade(trainId: number, carId?: number): boolean;
+  upgradeRollingStockCarInPlace(
+    trainId: number,
+    carId: number,
+    targetQuality: CapytorioQualityId
+  ): { kind: CapytorioRollingStockKind; oldQuality: CapytorioQualityId } | null;
+  getCargoWagonMaxSlots(car: Pick<CapytorioRollingStockCarState, 'kind' | 'quality'>): number;
+  getFluidWagonCapacity(car: Pick<CapytorioRollingStockCarState, 'kind' | 'quality'>): number;
+  getArtilleryWagonRangeMultiplier(quality?: CapytorioQualityId): number;
   step(dt: number, ctx: CapytorioRailStepContext): void;
   findReadyArtilleryWagonInRange?(
     targetGx: number,
@@ -618,8 +704,9 @@ export interface CapytorioRailNetworkHandle {
   consumeArtilleryWagonShell?(trainId: number, carId: number): boolean;
 
   // Circuit network integration
-  getSignalCircuitOutputs(signalId: number): { green: number; yellow: number; red: number };
+  getSignalCircuitOutputs(signalId: number): { green: number; yellow: number; red: number; blue: number };
   setSignalCircuitClosed(signalId: number, closed: boolean): void;
+  collectTrainStopCircuitEmissions(out: CapytorioTrainStopCircuitEmission[]): void;
 
   // Persistent blueprint rail ghosts (PR #69)
   readonly topologyRevision?: number;

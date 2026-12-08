@@ -800,3 +800,98 @@ export function getRailPieceSignalSlots(
     });
   }
 }
+
+/**
+ * Returns true when tile/point (px, pz) lies strictly on the right-hand side of a rail
+ * centered at (railGx, railGz) heading along `travelDir16`.
+ * In XZ (+X east, +Z south), right-hand normal is (-dz, +dx).
+ */
+export function isPointOnRightSideOfRail(
+  railGx: number,
+  railGz: number,
+  travelDir16: number,
+  px: number,
+  pz: number,
+  allowCenterline = false
+): boolean {
+  const v = DIR16_UNIT_VECTORS[normalizeDir16(travelDir16)];
+  const rx = -v.dz;
+  const rz = v.dx;
+  const sideDot = (px - railGx) * rx + (pz - railGz) * rz;
+  return allowCenterline ? sideDot >= -0.25 : sideDot > 0.25;
+}
+
+/**
+ * Returns true if grid tile (gx, gz) falls inside the sloped 4x16 footprint of a rail ramp
+ * rooted at (rampGx, rampGz) heading along cardinal `rampDir16` (ground port 0 -> elevated port 16).
+ */
+export function isTileInsideRampFootprint(
+  rampGx: number,
+  rampGz: number,
+  rampDir16: number,
+  gx: number,
+  gz: number
+): boolean {
+  const v = DIR16_UNIT_VECTORS[normalizeDir16(rampDir16)];
+  const dx = gx - rampGx;
+  const dz = gz - rampGz;
+  const along = dx * v.dx + dz * v.dz;
+  const across = Math.abs(dx * -v.dz + dz * v.dx);
+  return along >= -0.5 && along <= 16.5 && across <= 2.25;
+}
+
+/**
+ * Returns true if a ground-layer rail segment physically crosses or overlaps the ground-level
+ * lower span (steps 0..9) of a rail_ramp, without triggering false positives at the shared ground port 0.
+ */
+export function doRailRampAndGroundSegmentCross2D(
+  rampGx: number,
+  rampGz: number,
+  rampDir16: number,
+  segGx: number,
+  segGz: number,
+  segDir16: number,
+  segCurveEndDir16?: number
+): boolean {
+  const v = DIR16_UNIT_VECTORS[normalizeDir16(rampDir16)];
+  // Ground-level clearance extends along steps 0..9 of the 16-tile ramp before rail clears ground height
+  const rx0 = rampGx;
+  const rz0 = rampGz;
+  const rx1 = rampGx + v.dx * 9;
+  const rz1 = rampGz + v.dz * 9;
+
+  const rMinX = Math.min(rx0, rx1) - 1.5;
+  const rMaxX = Math.max(rx0, rx1) + 1.5;
+  const rMinZ = Math.min(rz0, rz1) - 1.5;
+  const rMaxZ = Math.max(rz0, rz1) + 1.5;
+
+  const tpl = getRailPieceTemplate(segDir16, segCurveEndDir16);
+  if (
+    segGx + tpl.maxRx < rMinX ||
+    segGx + tpl.minRx > rMaxX ||
+    segGz + tpl.maxRz < rMinZ ||
+    segGz + tpl.minRz > rMaxZ
+  ) {
+    return false;
+  }
+
+  const pB = tpl.polyRel;
+  const segsB = tpl.samplePointCount - 1;
+  for (let j = 0; j < segsB; j++) {
+    const bx0 = segGx + pB[j * 2];
+    const bz0 = segGz + pB[j * 2 + 1];
+    const bx1 = segGx + pB[(j + 1) * 2];
+    const bz1 = segGz + pB[(j + 1) * 2 + 1];
+    if (segmentsProperlyIntersect2D(rx0, rz0, rx1, rz1, bx0, bz0, bx1, bz1)) {
+      return true;
+    }
+  }
+
+  // Also detect collinear overlap along the ramp's interior (exclude shared port 0)
+  const midX = segGx + tpl.dgx * 0.5;
+  const midZ = segGz + tpl.dgz * 0.5;
+  const along = (midX - rampGx) * v.dx + (midZ - rampGz) * v.dz;
+  const across = Math.abs((midX - rampGx) * -v.dz + (midZ - rampGz) * v.dx);
+  return along > 0.5 && along < 9.5 && across < 1.25;
+}
+

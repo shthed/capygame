@@ -90,6 +90,35 @@ export interface EntityCircuitBehavior {
   readContents?: boolean;
   setFilters?: boolean;
   lampUseColors?: boolean;
+  // Train Stop 2.0 circuit modes
+  setTrainLimit?: boolean;
+  trainLimitSignal?: string;
+  setPriority?: boolean;
+  prioritySignal?: string;
+  readTrainContents?: boolean;
+  readStoppedTrain?: boolean;
+  stoppedTrainSignal?: string;
+  readTrainCount?: boolean;
+  trainCountSignal?: string;
+}
+
+/** Virtual circuit network endpoint namespace for rail train stops (negative IDs avoid colliding with positive CapytorioMachine IDs). */
+export const RAIL_STOP_CIRCUIT_ID_BASE = -1_000_000;
+
+export function railStopCircuitId(stopId: number): number {
+  return RAIL_STOP_CIRCUIT_ID_BASE - Math.max(1, Math.floor(stopId));
+}
+
+export function isRailStopCircuitId(endpointId: number): number | null {
+  if (endpointId < RAIL_STOP_CIRCUIT_ID_BASE) {
+    return RAIL_STOP_CIRCUIT_ID_BASE - endpointId;
+  }
+  return null;
+}
+
+export interface CircuitExternalEmission {
+  machineId: number;
+  signals: ReadonlyArray<{ signal: string; value: number }>;
 }
 
 export interface SpeakerConfig {
@@ -695,7 +724,8 @@ export class CapytorioCircuitNetwork {
     readMachineFluidSegment?: (
       machineId: number,
       out: { fluidId: string | null; amount: number }
-    ) => boolean
+    ) => boolean,
+    extraEmissions?: ReadonlyArray<CircuitExternalEmission>
   ): void {
     this.tickCounter++;
     if (this.wires.length === 0 && !this.topologyDirty && !this.needsEmptyCircuitReset) {
@@ -790,6 +820,24 @@ export class CapytorioCircuitNetwork {
             const bi = m.beltItems[b];
             const key = encodeQualityItemKey(bi.item, bi.quality);
             this.emitFromMachine(m.id, key, bi.stackCount ?? 1);
+          }
+        }
+      }
+    }
+
+    // 1b. Publish external emissions (e.g. wired Train Stops emitting contents, T, C)
+    if (extraEmissions && extraEmissions.length > 0) {
+      for (let i = 0; i < extraEmissions.length; i++) {
+        const em = extraEmissions[i];
+        const hasWire =
+          this.redNetworkByMachine.has(em.machineId) ||
+          this.greenNetworkByMachine.has(em.machineId);
+        if (!hasWire) continue;
+        const sigs = em.signals;
+        for (let s = 0; s < sigs.length; s++) {
+          const entry = sigs[s];
+          if (entry.signal && entry.value !== 0) {
+            this.emitFromMachine(em.machineId, entry.signal, entry.value | 0, false);
           }
         }
       }

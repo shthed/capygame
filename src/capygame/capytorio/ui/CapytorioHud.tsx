@@ -340,6 +340,20 @@ export interface CapytorioHudProps {
   onRemoveTrainInterrupt?: (trainId: number, interruptId: string) => void;
   onRenameTrainStop?: (stopId: number, name: string) => void;
   onSetTrainStopLimit?: (stopId: number, limit: number) => void;
+  onUpdateTrainStopConfig?: (
+    stopId: number,
+    patch: {
+      name?: string;
+      trainLimit?: number;
+      priority?: number;
+      enabled?: boolean;
+      colorHex?: number;
+      circuitBehavior?: import('../networks/CapytorioCircuitNetwork').EntityCircuitBehavior;
+    }
+  ) => void;
+  onAddTemporaryRailStop?: (trainId: number, gx: number, gz: number, waitSeconds?: number) => void;
+  onSetGoHerePickTrainId?: (trainId: number | null) => void;
+  onCancelRollingStockUpgrade?: (trainId: number, carId?: number) => void;
   onSetCargoWagonSlotLimit?: (trainId: number, carId: number, limit: number | null) => void;
   onEmbarkTrain?: (trainId?: number) => void;
   onDisembarkTrain?: () => void;
@@ -647,6 +661,10 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onRemoveTrainInterrupt,
   onRenameTrainStop,
   onSetTrainStopLimit,
+  onUpdateTrainStopConfig,
+  onAddTemporaryRailStop,
+  onSetGoHerePickTrainId,
+  onCancelRollingStockUpgrade,
   onSetCargoWagonSlotLimit,
   onEmbarkTrain,
   onDisembarkTrain,
@@ -1294,12 +1312,33 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             />
           )}
 
+          {/* 3D MAP GO-HERE PICK BANNER */}
+          {snap.goHerePickTrainId !== null && (
+            <div className="pointer-events-auto fixed top-14 left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-[3px] bg-[#1f2126]/95 border-2 border-[#e58926] text-[#f5f6f8] font-mono text-[11px] flex items-center gap-2.5 shadow-lg">
+              <span className="text-[#f4b054] font-bold">
+                Go Here (Train #{snap.goHerePickTrainId})
+              </span>
+              <span className="text-[#c5c9d1]">
+                Ctrl+Click or tap any reachable rail track (5s temp stop)
+              </span>
+              <button
+                type="button"
+                onClick={() => onSetGoHerePickTrainId?.(null)}
+                className={`h-6 px-2 rounded-[2px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
           {/* TRAIN INSPECTOR MODAL (Lazily Loaded in feature-capytorio-rails) */}
           {drawerTab === 'inspect' && inspectedTile?.train && (
             <Suspense fallback={null}>
               <LazyCapytorioTrainInspectorModal
                 train={inspectedTile.train}
                 allTrainStops={snap.allTrainStops}
+                allTrainGroups={snap.allTrainGroups}
+                railMapSegments={snap.railMapSegments}
                 onClose={() => setDrawerTab('none')}
                 onSetTrainMode={(trainId, mode) => onSetTrainMode?.(trainId, mode)}
                 onSetTrainGroup={(trainId, groupName) => onSetTrainGroup?.(trainId, groupName)}
@@ -1314,6 +1353,16 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                 }
                 onRemoveTrainInterrupt={(trainId, interruptId) =>
                   onRemoveTrainInterrupt?.(trainId, interruptId)
+                }
+                onAddTemporaryRailStop={(trainId, gx, gz, waitSeconds) =>
+                  onAddTemporaryRailStop?.(trainId, gx, gz, waitSeconds)
+                }
+                onStartGoHereMapPick={(trainId) => {
+                  onSetGoHerePickTrainId?.(trainId);
+                  setDrawerTab('none');
+                }}
+                onCancelRollingStockUpgrade={(trainId, carId) =>
+                  onCancelRollingStockUpgrade?.(trainId, carId)
                 }
                 onSetCargoWagonSlotLimit={onSetCargoWagonSlotLimit}
                 isEmbarked={snap.embarkedTrain?.id === inspectedTile.train.id}
@@ -3670,76 +3719,259 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       </div>
                     )}
 
-                    {/* Train Stop Configuration */}
-                    {inspectedTile.trainStop && (
-                      <div className="space-y-2 border-t border-[#2b2e35] pt-2 font-mono text-[10px]">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <input
-                            type="text"
-                            value={trainStopNameDraft}
-                            onChange={(e) => setTrainStopNameDraft(e.target.value)}
-                            aria-label="Train Stop Station Name"
-                            className="flex-1 min-w-[120px] h-7 px-2 rounded-[2px] bg-[#0e1013] border border-[#4a4f5b] focus:border-[#f4b054] focus:outline-none text-[10.5px] text-[#e6e8ec]"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const trimmed = trainStopNameDraft.trim();
-                              if (trimmed) {
-                                onRenameTrainStop?.(inspectedTile.trainStop!.id, trimmed);
-                              }
-                            }}
-                            className={`h-7 px-2.5 rounded-[2px] cursor-pointer ${CAPYTORIO_BTN_ACTIVE}`}
-                          >
-                            Rename
-                          </button>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[#9aa0ac]">
-                            Train Limit:{' '}
-                            <strong className="text-[#f4b054]">
-                              {inspectedTile.trainStop.trainLimit > 0
-                                ? inspectedTile.trainStop.trainLimit
-                                : 'Unlimited (∞)'}
-                            </strong>
-                          </span>
-                          <div className="flex items-center gap-1">
+                    {/* Train Stop 2.0 Configuration (Priority, Limits, Telemetry & Circuit Modes) */}
+                    {inspectedTile.trainStop && (() => {
+                      const stop = inspectedTile.trainStop;
+                      const tel = inspectedTile.trainStopTelemetry;
+                      const cb = stop.circuitBehavior ?? {};
+                      const priority = stop.priority ?? 50;
+                      const patchStop = (
+                        patch: Parameters<NonNullable<typeof onUpdateTrainStopConfig>>[1]
+                      ) => {
+                        onUpdateTrainStopConfig?.(stop.id, patch);
+                      };
+                      const patchCircuit = (
+                        cbPatch: Partial<NonNullable<typeof stop.circuitBehavior>>
+                      ) => {
+                        patchStop({ circuitBehavior: { ...cb, ...cbPatch } });
+                      };
+                      return (
+                        <div className="space-y-2.5 border-t border-[#2b2e35] pt-2 font-mono text-[10px]">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={trainStopNameDraft}
+                              onChange={(e) => setTrainStopNameDraft(e.target.value)}
+                              aria-label="Train Stop Station Name"
+                              className="flex-1 min-w-[120px] h-7 px-2 rounded-[2px] bg-[#0e1013] border border-[#4a4f5b] focus:border-[#f4b054] focus:outline-none text-[10.5px] text-[#e6e8ec]"
+                            />
                             <button
                               type="button"
-                              onClick={() =>
-                                onSetTrainStopLimit?.(
-                                  inspectedTile.trainStop!.id,
-                                  Math.max(0, inspectedTile.trainStop!.trainLimit - 1)
-                                )
-                              }
-                              className={`h-6 px-2 rounded-[2px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
+                              onClick={() => {
+                                const trimmed = trainStopNameDraft.trim();
+                                if (trimmed) {
+                                  onRenameTrainStop?.(stop.id, trimmed);
+                                }
+                              }}
+                              className={`h-7 px-2.5 rounded-[2px] cursor-pointer ${CAPYTORIO_BTN_ACTIVE}`}
                             >
-                              -
+                              Rename
                             </button>
                             <button
                               type="button"
-                              onClick={() =>
-                                onSetTrainStopLimit?.(
-                                  inspectedTile.trainStop!.id,
-                                  inspectedTile.trainStop!.trainLimit + 1
-                                )
-                              }
-                              className={`h-6 px-2 rounded-[2px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
+                              onClick={() => patchStop({ enabled: stop.enabled === false })}
+                              className={`h-7 px-2 rounded-[2px] cursor-pointer ${
+                                stop.enabled === false ? CAPYTORIO_BTN_IDLE : CAPYTORIO_BTN_ACTIVE
+                              }`}
                             >
-                              +
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onSetTrainStopLimit?.(inspectedTile.trainStop!.id, 0)}
-                              className={`h-6 px-2 rounded-[2px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
-                            >
-                              ∞
+                              {stop.enabled === false ? 'Disabled' : 'Enabled'}
                             </button>
                           </div>
+
+                          {/* Live Telemetry: En-route+Parked Count (C) & Stopped Train ID (T) */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1 rounded-[2px] bg-[#121418] border border-[#2c303a] tabular-nums">
+                            <span className="text-[#9aa0ac]">
+                              Trains (C):{' '}
+                              <strong className="text-[#f4b054]">
+                                {tel?.assignedCount ?? 0} /{' '}
+                                {(tel?.effectiveLimit ?? stop.trainLimit) > 0
+                                  ? (tel?.effectiveLimit ?? stop.trainLimit)
+                                  : '∞'}
+                              </strong>
+                            </span>
+                            <span className="text-[#9aa0ac]">
+                              Stopped (T):{' '}
+                              <strong className="text-[#7dd3fc]">
+                                {tel?.stoppedTrainId != null ? `#${tel.stoppedTrainId}` : 'None'}
+                              </strong>
+                            </span>
+                          </div>
+
+                          {/* Priority (0..255, default 50) */}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label
+                              htmlFor={`train-stop-priority-${stop.id}`}
+                              className="text-[#9aa0ac]"
+                            >
+                              Priority (0–255):{' '}
+                              <strong className="text-[#f4b054]">
+                                {tel?.effectivePriority ?? priority}
+                              </strong>
+                            </label>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => patchStop({ priority: Math.max(0, priority - 10) })}
+                                className={`h-6 px-1.5 rounded-[2px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
+                              >
+                                -10
+                              </button>
+                              <input
+                                id={`train-stop-priority-${stop.id}`}
+                                type="number"
+                                inputMode="numeric"
+                                min={0}
+                                max={255}
+                                value={priority}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  if (Number.isFinite(v)) {
+                                    patchStop({ priority: Math.max(0, Math.min(255, Math.floor(v))) });
+                                  }
+                                }}
+                                className="w-14 h-6 px-1.5 rounded-[2px] bg-[#0e1013] border border-[#4a4f5b] text-[#e6e8ec] text-center tabular-nums"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => patchStop({ priority: Math.min(255, priority + 10) })}
+                                className={`h-6 px-1.5 rounded-[2px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
+                              >
+                                +10
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Train Limit (L) */}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-1.5 text-[#9aa0ac] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={stop.trainLimit > 0}
+                                onChange={(e) =>
+                                  onSetTrainStopLimit?.(stop.id, e.target.checked ? 1 : 0)
+                                }
+                                className="accent-[#e58926]"
+                              />
+                              <span>
+                                Enable Train Limit:{' '}
+                                <strong className="text-[#f4b054]">
+                                  {stop.trainLimit > 0 ? stop.trainLimit : '∞'}
+                                </strong>
+                              </span>
+                            </label>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onSetTrainStopLimit?.(stop.id, Math.max(0, stop.trainLimit - 1))
+                                }
+                                className={`h-6 px-2 rounded-[2px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
+                              >
+                                -
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onSetTrainStopLimit?.(stop.id, stop.trainLimit + 1)}
+                                className={`h-6 px-2 rounded-[2px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
+                              >
+                                +
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onSetTrainStopLimit?.(stop.id, 0)}
+                                className={`h-6 px-2 rounded-[2px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
+                              >
+                                ∞
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Circuit Network Modes */}
+                          <fieldset className="p-2 rounded-[2px] bg-[#121418] border border-[#2c303a] space-y-1.5">
+                            <legend className="px-1 text-[9.5px] font-semibold text-[#9aa0ac] uppercase tracking-wide">
+                              Circuit Network Modes
+                            </legend>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[9.5px] text-[#cfd3db]">
+                              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(cb.enableDisable)}
+                                  onChange={(e) =>
+                                    patchCircuit({
+                                      enableDisable: e.target.checked,
+                                      condition: cb.condition ?? {
+                                        leftSignal: 'signal_check',
+                                        comparator: '>',
+                                        rightConstant: 0,
+                                      },
+                                    })
+                                  }
+                                  className="accent-[#e58926]"
+                                />
+                                <span>Enable / Disable</span>
+                              </label>
+                              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(cb.setPriority)}
+                                  onChange={(e) =>
+                                    patchCircuit({
+                                      setPriority: e.target.checked,
+                                      prioritySignal: cb.prioritySignal || 'signal_P',
+                                    })
+                                  }
+                                  className="accent-[#e58926]"
+                                />
+                                <span>Set Priority (P)</span>
+                              </label>
+                              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(cb.setTrainLimit)}
+                                  onChange={(e) =>
+                                    patchCircuit({
+                                      setTrainLimit: e.target.checked,
+                                      trainLimitSignal: cb.trainLimitSignal || 'signal_L',
+                                    })
+                                  }
+                                  className="accent-[#e58926]"
+                                />
+                                <span>Set Train Limit (L)</span>
+                              </label>
+                              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(cb.readTrainContents)}
+                                  onChange={(e) =>
+                                    patchCircuit({ readTrainContents: e.target.checked })
+                                  }
+                                  className="accent-[#e58926]"
+                                />
+                                <span>Read Train Contents</span>
+                              </label>
+                              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(cb.readStoppedTrain)}
+                                  onChange={(e) =>
+                                    patchCircuit({
+                                      readStoppedTrain: e.target.checked,
+                                      stoppedTrainSignal: cb.stoppedTrainSignal || 'signal_T',
+                                    })
+                                  }
+                                  className="accent-[#e58926]"
+                                />
+                                <span>Read Stopped Train (T)</span>
+                              </label>
+                              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(cb.readTrainCount)}
+                                  onChange={(e) =>
+                                    patchCircuit({
+                                      readTrainCount: e.target.checked,
+                                      trainCountSignal: cb.trainCountSignal || 'signal_C',
+                                    })
+                                  }
+                                  className="accent-[#e58926]"
+                                />
+                                <span>Read Train Count (C)</span>
+                              </label>
+                            </div>
+                          </fieldset>
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                     {/* Rail Signal / Chain Signal Readout */}
                     {inspectedTile.railSignal && (

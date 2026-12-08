@@ -2631,6 +2631,23 @@ export class CapytorioPlayController {
       return { ok: false, message: 'Nothing to demolish at cursor', inspected: true };
     }
 
+    const goHereTrainId = this.host.capytorioEngine.goHerePickTrainId;
+    if (goHereTrainId !== null) {
+      const ok = this.addTemporaryRailStop(goHereTrainId, gx, gz, 5);
+      if (ok) {
+        this.host.capytorioEngine.goHerePickTrainId = null;
+        this.host.emitCapytorioSnapshot();
+        return {
+          ok: true,
+          message: `Sent Train #${goHereTrainId} to temporary stop (${gx}, ${gz}) for 5s`,
+        };
+      }
+      return {
+        ok: false,
+        message: 'Tap or Ctrl+Click directly on a reachable rail track',
+      };
+    }
+
     if (isInspectHandMode) {
       // Tapping a Train or Vehicle ALWAYS inspects it (NEVER auto-boards vehicles!)
       const tileLx = gx * CAPYTORIO_TILE_SIZE;
@@ -7964,6 +7981,56 @@ export class CapytorioPlayController {
     const ok = rn.setTrainStopConfig(stopId, { trainLimit: limit });
     if (ok) {
       this.host.markCapytorioDirty();
+    }
+    return ok;
+  }
+
+  public updateTrainStopConfig(
+    stopId: number,
+    patch: Parameters<NonNullable<NonNullable<typeof this.host.capytorioEngine>['railNetwork']>['setTrainStopConfig']>[1]
+  ): boolean {
+    const rn = this.host.capytorioEngine?.railNetwork;
+    if (!rn) return false;
+    const ok = rn.setTrainStopConfig(stopId, patch);
+    if (ok) {
+      this.host.markCapytorioDirty();
+      this.host.emitCapytorioSnapshot();
+    }
+    return ok;
+  }
+
+  public addTemporaryRailStop(
+    trainId: number,
+    gx: number,
+    gz: number,
+    waitSeconds = 5
+  ): boolean {
+    const rn = this.host.capytorioEngine?.railNetwork;
+    if (!rn) return false;
+    const ok = rn.addTemporaryRailStop(trainId, gx, gz, waitSeconds);
+    if (ok) {
+      AudioService.playCapytorioUiClick('pipette');
+      this.host.markCapytorioDirty();
+      this.host.emitCapytorioSnapshot();
+    }
+    return ok;
+  }
+
+  public setGoHerePickTrainId(trainId: number | null): void {
+    const engine = this.host.capytorioEngine;
+    if (!engine) return;
+    engine.goHerePickTrainId = trainId;
+    this.host.emitCapytorioSnapshot();
+  }
+
+  public cancelRollingStockUpgrade(trainId: number, carId?: number): boolean {
+    const rn = this.host.capytorioEngine?.railNetwork;
+    if (!rn) return false;
+    const ok = rn.cancelRollingStockUpgrade(trainId, carId);
+    if (ok) {
+      AudioService.playCapytorioUiClick('tool');
+      this.host.markCapytorioDirty();
+      this.host.emitCapytorioSnapshot();
     }
     return ok;
   }
