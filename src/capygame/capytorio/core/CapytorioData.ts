@@ -2450,6 +2450,74 @@ export function readAllCanonicalLuaPacksFromNodeDisk(): CapytorioRawLuaPacks | n
   }
 }
 
+export function readPrecompiledCatalogManifestFromNodeDisk(): ParsedCapytorioLuaCatalog | null {
+  if (typeof process === 'undefined') {
+    return null;
+  }
+  if (process.env?.CAPY_FORCE_LUA_PARSE === '1') {
+    return null;
+  }
+  const getBuiltin = (process as { getBuiltinModule?: (id: string) => unknown }).getBuiltinModule;
+  if (typeof getBuiltin !== 'function') {
+    return null;
+  }
+  try {
+    const fsMod = getBuiltin('node:fs') as {
+      existsSync: (p: string) => boolean;
+      readFileSync: (p: string, enc: BufferEncoding) => string;
+      statSync: (p: string) => { mtimeMs: number };
+    };
+    const pathMod = getBuiltin('node:path') as {
+      resolve: (...segments: string[]) => string;
+    };
+    const dataDir = pathMod.resolve(process.cwd(), 'public/data/capytorio');
+    const manifestPath = pathMod.resolve(dataDir, 'catalog-manifest.json');
+    if (!fsMod.existsSync(manifestPath)) {
+      return null;
+    }
+    const manifestMtimeMs = fsMod.statSync(manifestPath).mtimeMs;
+    for (const file of CAPYTORIO_LUA_PACK_FILES) {
+      const luaPath = pathMod.resolve(dataDir, file);
+      if (fsMod.existsSync(luaPath) && fsMod.statSync(luaPath).mtimeMs > manifestMtimeMs) {
+        return null;
+      }
+    }
+    const payload = JSON.parse(fsMod.readFileSync(manifestPath, 'utf8')) as {
+      schemaVersion?: number;
+      catalog?: ParsedCapytorioLuaCatalog;
+    } | null;
+    if (
+      payload &&
+      payload.schemaVersion === 1 &&
+      payload.catalog &&
+      Array.isArray(payload.catalog.recipes) &&
+      payload.catalog.recipes.length > 0 &&
+      Array.isArray(payload.catalog.techs) &&
+      payload.catalog.techs.length > 0
+    ) {
+      return payload.catalog;
+    }
+  } catch {
+    // Fall back cleanly to raw .lua parsing
+  }
+  return null;
+}
+
+function ensureNodeRawLuaPacksLoaded(): void {
+  if (activeRecipeLuaSource && activeTechLuaSource && Object.keys(activeRawPacks).length > 0) {
+    return;
+  }
+  const diskPacks = readAllCanonicalLuaPacksFromNodeDisk();
+  if (!diskPacks) return;
+  activeRawPacks = { ...diskPacks };
+  activeRecipeLuaSource = [diskPacks.recipesBaseLua ?? '', diskPacks.recipesSpaceAgeLua ?? '']
+    .filter(Boolean)
+    .join('\n');
+  activeTechLuaSource = [diskPacks.technologiesBaseLua ?? '', diskPacks.technologiesSpaceAgeLua ?? '']
+    .filter(Boolean)
+    .join('\n');
+}
+
 const MAX_DERIVED_ITEM_META_CACHE = 2048;
 const _qualityMetaCache = new Map<string, CapytorioItemMeta>();
 const _proceduralItemMetaCache = new Map<string, CapytorioItemMeta>();
@@ -2695,6 +2763,9 @@ export function getActiveCapytorioLuaSources(): {
   packs: CapytorioRawLuaPacks;
   sourceMode: CapytorioLuaSourceMode;
 } {
+  if (typeof window === 'undefined') {
+    ensureNodeRawLuaPacksLoaded();
+  }
   return {
     recipeLua: activeRecipeLuaSource,
     techLua: activeTechLuaSource,
@@ -2707,6 +2778,9 @@ export function setCustomCapytorioLuaSources(
   recipeLua?: string | null,
   techLua?: string | null
 ): CapytorioLuaCatalogInfo {
+  if (typeof window === 'undefined') {
+    ensureNodeRawLuaPacksLoaded();
+  }
   const nextRecipe =
     typeof recipeLua === 'string' && recipeLua.trim().length > 0
       ? recipeLua
@@ -2839,6 +2913,12 @@ export function ensureCapytorioCatalogLoaded(force: boolean = false): Promise<Ca
     return Promise.resolve(getCapytorioLuaCatalogInfo());
   }
   if (typeof window === 'undefined' || typeof fetch !== 'function') {
+    if (!force) {
+      const precompiled = readPrecompiledCatalogManifestFromNodeDisk();
+      if (precompiled) {
+        return Promise.resolve(applyPrecompiledCapytorioCatalog(precompiled, 'bundled'));
+      }
+    }
     const diskPacks = readAllCanonicalLuaPacksFromNodeDisk();
     if (diskPacks) {
       return Promise.resolve(applyCapytorioLuaPackBundle(diskPacks, 'bundled'));
@@ -2876,8 +2956,8 @@ export function ensureLiveCapytorioLuaSync(): void {
   }
 }
 
-// Synchronous initialization in Node (disk packs) or saved custom override in browser.
-// Production browser bundles never inline `.lua` text — they hydrate lazily via `ensureCapytorioCatalogLoaded()`.
+// Synchronous initialization in Node (fresh precompiled catalog-manifest.json fast-path with automatic raw .lua fallback)
+// or saved custom override in browser. Production browser bundles never inline `.lua` text — they hydrate lazily via `ensureCapytorioCatalogLoaded()`.
 (function initCapytorioCatalogFromLua() {
   try {
     if (typeof localStorage !== 'undefined') {
@@ -2892,6 +2972,12 @@ export function ensureLiveCapytorioLuaSync(): void {
     }
   } catch {
     // Ignore localStorage parse errors
+  }
+
+  const precompiled = readPrecompiledCatalogManifestFromNodeDisk();
+  if (precompiled) {
+    applyPrecompiledCapytorioCatalog(precompiled, 'bundled');
+    return;
   }
 
   const diskPacks = readAllCanonicalLuaPacksFromNodeDisk();

@@ -30,13 +30,16 @@ import {
   CAPYTORIO_SAUSAGE_DOG_CATALOG,
   CAPYTORIO_SYNTHESIZED_RECIPES,
   CAPYTORIO_TECHS,
+  getActiveCapytorioLuaSources,
   getCapytorioBurntInventoryMaxCount,
   getCapytorioBurntInventorySlots,
   getCapytorioFuelInventoryMaxCount,
   getCapytorioInserterFuelInsertLimit,
   getCapytorioItemStackSize,
   isCapytorioCatalogHydrated,
+  readAllCanonicalLuaPacksFromNodeDisk,
 } from './CapytorioData.ts';
+import { parseCapytorioLuaPackBundle } from './CapytorioLuaParser.ts';
 import {
   buildCapytorioPediaCatalog,
   getCapytorioPediaEntry,
@@ -724,26 +727,83 @@ test('100% Live Capypedia: zero remaining UPCOMING entries across all 112 placea
 });
 
 test('Phase 2 perf invariants: precompiled catalog-manifest.json parity, tiered Capytorio loader, and Pedia resolver isolation', async () => {
-  // 1. Precompiled catalog-manifest.json exists and matches live parsed Lua catalog counts & IDs
+  // 1. Precompiled catalog-manifest.json exists and matches fresh raw-Lua CapytorioLuaParser output (never circular)
   const manifestPath = path.resolve(process.cwd(), 'public/data/capytorio/catalog-manifest.json');
   assert.equal(fs.existsSync(manifestPath), true, 'public/data/capytorio/catalog-manifest.json must exist');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
     schemaVersion: number;
     catalog: {
+      recipes: Array<{ id: string }>;
       allRecipes: Array<{ id: string }>;
+      techs: Array<{ id: string }>;
       allTechs: Array<{ id: string }>;
+      items: Record<string, unknown>;
     };
   };
   assert.equal(manifest.schemaVersion, 1);
+
+  const rawPacks = readAllCanonicalLuaPacksFromNodeDisk();
+  assert.ok(rawPacks, 'readAllCanonicalLuaPacksFromNodeDisk() must load all 10 canonical .lua packs');
+  const liveParsed = parseCapytorioLuaPackBundle(rawPacks, {
+    isCustomOverride: false,
+    synthesizeExtras: true,
+  });
+
+  assert.equal(
+    manifest.catalog.recipes.length,
+    liveParsed.recipes.length,
+    'catalog-manifest.json playable recipe count must match raw .lua parse'
+  );
   assert.equal(
     manifest.catalog.allRecipes.length,
-    CAPYTORIO_ALL_RECIPES.length,
-    'catalog-manifest.json recipe count must match live Lua-parsed CAPYTORIO_ALL_RECIPES'
+    liveParsed.allRecipes.length,
+    'catalog-manifest.json allRecipes count must match raw .lua parse'
+  );
+  assert.deepEqual(
+    manifest.catalog.allRecipes.map((r) => r.id),
+    liveParsed.allRecipes.map((r) => r.id),
+    'catalog-manifest.json allRecipes IDs must match raw .lua parse exactly'
+  );
+  assert.equal(
+    manifest.catalog.techs.length,
+    liveParsed.techs.length,
+    'catalog-manifest.json playable tech count must match raw .lua parse'
   );
   assert.equal(
     manifest.catalog.allTechs.length,
+    liveParsed.allTechs.length,
+    'catalog-manifest.json allTechs count must match raw .lua parse'
+  );
+  assert.deepEqual(
+    manifest.catalog.allTechs.map((t) => t.id),
+    liveParsed.allTechs.map((t) => t.id),
+    'catalog-manifest.json allTechs IDs must match raw .lua parse exactly'
+  );
+  assert.equal(
+    Object.keys(manifest.catalog.items).length,
+    Object.keys(liveParsed.items).length,
+    'catalog-manifest.json item count must match raw .lua parse'
+  );
+  assert.equal(
+    CAPYTORIO_ALL_RECIPES.length,
+    liveParsed.allRecipes.length,
+    'Hydrated CAPYTORIO_ALL_RECIPES must match raw .lua parse'
+  );
+  assert.equal(
     CAPYTORIO_ALL_TECHS.length,
-    'catalog-manifest.json tech count must match live Lua-parsed CAPYTORIO_ALL_TECHS'
+    liveParsed.allTechs.length,
+    'Hydrated CAPYTORIO_ALL_TECHS must match raw .lua parse'
+  );
+
+  // Lazy raw Lua source accessor must still populate packs in Node even when startup used catalog-manifest.json
+  const activeSources = getActiveCapytorioLuaSources();
+  assert.ok(
+    activeSources.recipeLua.includes('data:extend'),
+    'getActiveCapytorioLuaSources() must lazily expose canonical recipe Lua in Node'
+  );
+  assert.ok(
+    activeSources.techLua.includes('data:extend'),
+    'getActiveCapytorioLuaSources() must lazily expose canonical tech Lua in Node'
   );
 
   // 2. CapytorioEntityInfoPanel must import pure CapytorioPediaResolver (keeps 180 KB feature-capytorio-pedia out of cold boot)
