@@ -18,6 +18,7 @@ import {
 import type { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
 import { isCapytorioWaterTerrain, sampleCapytorioTerrain } from '../mapgen/CapytorioTerrainGen';
 import {
+  computeMachineSizeForDir,
   isRectAvailable,
   tileKey,
   type GridCoord,
@@ -26,12 +27,14 @@ import {
   type PlannedPipeDrag,
   type StarterResourceType,
 } from './CapytorioTutorialSpatialCore';
+import { isCapytorioMachineSolid } from '../../engine/SurfaceCollisionMath';
 import {
   TutorialBeltOrangeCleaner,
   TutorialHeroNavigator,
   TutorialSmartBeltExecutor,
   TutorialSmartPipeExecutor,
   TutorialUndoJournal,
+  collectUpcomingPlannedSolidKeys,
   computeRawMaterialsForItem,
   computeTutorialActionCooldownDt,
   computeTutorialReadingHoldSec,
@@ -51,6 +54,7 @@ import {
   type StarterTutorialStatus,
   type StarterTutorialTargetBeacon,
   type StarterTutorialWalkTarget,
+  type TutorialBuildFootprint,
 } from './CapytorioTutorialRunnerCore';
 import {
   BLUE_OIL_GATHERING_PREREQ_TECHS,
@@ -877,9 +881,9 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
           return false;
         }
       } else if (
+        !this.lastQueuedPrereqId &&
         uiSnap.activeTechId !== null &&
-        !unlockedSet.has(uiSnap.activeTechId) &&
-        (!this.lastQueuedPrereqId || uiSnap.activeTechProgress > 1e-4)
+        !unlockedSet.has(uiSnap.activeTechId)
       ) {
         // Player has active non-gate research underway — disarm rather than overriding it.
         this.autoQueuePrereqsRequested = false;
@@ -1049,12 +1053,49 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     return this.nav.distHeroToTile(gx, gz);
   }
 
+  private readonly upcomingSolidKeysScratch = new Set<string>();
+  private upcomingSolidCachePlan: unknown = null;
+  private upcomingSolidCachePhase: number = -1;
+  private upcomingSolidCacheAction: number = -1;
+  private readonly buildFootprintScratch: TutorialBuildFootprint = {
+    gx: 0,
+    gz: 0,
+    w: 1,
+    h: 1,
+    isSolid: true,
+  };
+
+  private getUpcomingSolidKeys(): ReadonlySet<string> {
+    if (
+      this.upcomingSolidCachePlan === this.plan &&
+      this.upcomingSolidCachePhase === this.phaseIndex &&
+      this.upcomingSolidCacheAction === this.actionIndex
+    ) {
+      return this.upcomingSolidKeysScratch;
+    }
+    this.upcomingSolidCachePlan = this.plan;
+    this.upcomingSolidCachePhase = this.phaseIndex;
+    this.upcomingSolidCacheAction = this.actionIndex;
+    const phase = this.plan?.phases[this.phaseIndex];
+    if (!phase) {
+      this.upcomingSolidKeysScratch.clear();
+      return this.upcomingSolidKeysScratch;
+    }
+    return collectUpcomingPlannedSolidKeys(
+      phase.actions,
+      this.actionIndex + 1,
+      this.upcomingSolidKeysScratch
+    );
+  }
+
   private ensureWalkNear(
     targetGx: number,
     targetGz: number,
-    reachTiles: number
+    reachTiles: number,
+    buildFootprint?: TutorialBuildFootprint | null
   ): boolean {
-    return this.nav.ensureHeroNear(targetGx, targetGz, reachTiles);
+    const upcoming = buildFootprint ? this.getUpcomingSolidKeys() : undefined;
+    return this.nav.ensureHeroNear(targetGx, targetGz, reachTiles, null, buildFootprint, upcoming);
   }
 
   private currentAction(): ScienceTutorialAction | null {
@@ -1585,7 +1626,13 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     if (!this.stepEnsurePocketItem(toolId, 1)) return;
 
     this.targetBeacon = { gx: act.gx, gz: act.gz, kind: 'build' };
-    if (!this.ensureWalkNear(act.gx, act.gz, PLACE_REACH_TILES)) return;
+    const placeFp = computeMachineSizeForDir(act.machineType, act.dir, toolId);
+    this.buildFootprintScratch.gx = act.gx;
+    this.buildFootprintScratch.gz = act.gz;
+    this.buildFootprintScratch.w = placeFp.w;
+    this.buildFootprintScratch.h = placeFp.h;
+    this.buildFootprintScratch.isSolid = isCapytorioMachineSolid(act.machineType, toolId);
+    if (!this.ensureWalkNear(act.gx, act.gz, PLACE_REACH_TILES, this.buildFootprintScratch)) return;
     if (this.actionCooldown > 0) return;
 
     const placed = placePlannedMachineOnEngine(
@@ -1696,8 +1743,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       return;
     }
 
-    // Generous safety timeout so spaced (>= 12-tile) multi-stage chains (including far-oil Stage 3B) finish ramp-up cleanly
-    const verifyTimeoutSec = act.stage === 'all_four' ? 1500 : act.stage === 'all_three' ? 540 : 220;
+    // Generous safety timeout so spaced (>= 12-tile) multi-stage chains (including dedicated 4-stage Green Science & far-oil Stage 3B) finish ramp-up cleanly
+    const verifyTimeoutSec = act.stage === 'all_four' ? 1500 : act.stage === 'all_three' ? 540 : 480;
     if (this.verifyElapsed >= verifyTimeoutSec) {
       this.advanceAction();
       return;

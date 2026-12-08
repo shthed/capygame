@@ -66,7 +66,12 @@ import {
   type PlannedVerifyOutput,
   type StarterResourceType,
 } from './CapytorioTutorialSpatialCore';
-import { detectLiveFactoryZones } from './CapytorioTutorialZonePlanner';
+import {
+  DEFAULT_MODULE_CLEARANCE_TILES,
+  computeRectGap,
+  detectLiveFactoryZones,
+} from './CapytorioTutorialZonePlanner';
+import type { WorldRect } from './CapytorioTutorialSpatialCore';
 import {
   findNearestWalkableHeroTile,
   hasClearHeroLineOfSight,
@@ -264,11 +269,15 @@ export interface StarterTutorialPlan {
     transportBelt: GridCoord;
     inserter: GridCoord;
     stoneBrick: GridCoord;
+    assemblingMachine1?: GridCoord;
+    electricMiningDrill?: GridCoord;
   };
   assemblerTiles: {
     ironGear: GridCoord[];
     transportBelt: GridCoord;
     inserter: GridCoord;
+    assemblingMachine1?: GridCoord;
+    electricMiningDrill?: GridCoord;
   };
   ironBeltPath: GridCoord[];
   ironBeltTunnels: PlannedTunnelPair[];
@@ -293,7 +302,7 @@ export interface StarterTutorialPlanResult {
 }
 
 const UNIFIED_HUB_W = 17;
-const UNIFIED_HUB_H = 15;
+const UNIFIED_HUB_H = 20;
 const SPLIT_BLOCK_A_W = 17;
 const SPLIT_BLOCK_A_H = 9;
 const SPLIT_BLOCK_B_W = 17;
@@ -309,7 +318,8 @@ function evaluateDrillOreMatch(
   engine: CapytorioFactoryEngine,
   gx: number,
   gz: number,
-  targetResource: StarterResourceType
+  targetResource: StarterResourceType,
+  allowMixed: boolean = false
 ): { valid: boolean; matchingTiles: number; totalRichness: number } {
   const firstSolid = engine.findFirstOreInFootprint(gx, gz, 3, 3, 'solid')?.resource ?? null;
   if (firstSolid !== targetResource) {
@@ -331,7 +341,7 @@ function evaluateDrillOreMatch(
     }
   }
   return {
-    valid: matchingTiles > 0,
+    valid: matchingTiles > 0 && (allowMixed || otherSolidTiles === 0),
     matchingTiles: Math.max(1, matchingTiles - otherSolidTiles * 3),
     totalRichness,
   };
@@ -4528,7 +4538,31 @@ function buildStraightTransformedBelt(
 interface HubSiteCandidate {
   sym: HubSymmetryTransform;
   oreOverlap: number;
+  minSectionGap: number;
+  bufferPenalty: number;
   priority: number;
+}
+
+function computeStarterSectionBufferPenalty(
+  minGap: number,
+  preferredBuffer: number = DEFAULT_MODULE_CLEARANCE_TILES
+): number {
+  if (minGap >= preferredBuffer) return 0;
+  if (minGap >= 8) return (preferredBuffer - minGap) * 18;
+  if (minGap >= 4) return 120 + (8 - minGap) * 55;
+  return 1200 + Math.max(0, 4 - minGap) * 400;
+}
+
+function computeMinRectGapToZones(rect: WorldRect, zones: readonly WorldRect[]): number {
+  let minGap = Infinity;
+  for (let i = 0; i < zones.length; i++) {
+    const gap = computeRectGap(rect, zones[i]);
+    if (gap < minGap) {
+      minGap = gap;
+      if (minGap < 0) return -1;
+    }
+  }
+  return minGap;
 }
 
 function searchBoxSymmetrySites(
@@ -4540,7 +4574,9 @@ function searchBoxSymmetrySites(
   copperIntakeCanon: [number, number],
   ironAnchor: GridCoord,
   copperAnchor: GridCoord,
-  centers: readonly GridCoord[]
+  centers: readonly GridCoord[],
+  sectionZones: readonly WorldRect[] = [],
+  preferredBufferTiles: number = DEFAULT_MODULE_CLEARANCE_TILES
 ): HubSiteCandidate[] {
   const candidates: HubSiteCandidate[] = [];
   const seenPos = new Set<string>();
@@ -4555,28 +4591,54 @@ function searchBoxSymmetrySites(
     const fitsRotated = isRectAvailable(engine, baseReserved, hx, hz, canonH, canonW);
     if (!fitsNormal && !fitsRotated) return;
 
-    const countOre = (w: number, h: number): number => {
+    const gapNormal = fitsNormal
+      ? computeMinRectGapToZones({ gx: hx, gz: hz, width: canonW, height: canonH }, sectionZones)
+      : -1;
+    const gapRotated = fitsRotated
+      ? computeMinRectGapToZones({ gx: hx, gz: hz, width: canonH, height: canonW }, sectionZones)
+      : -1;
+
+    // Fast gap-gated ore check: coarse stride-4 probe when >= 4 tiles from every known zone,
+    // falling back to exact stride-1 count when near any ore patch or coarse probe hits ore.
+    const countOre = (w: number, h: number, zoneGap: number): number => {
+      if (sectionZones.length > 0 && zoneGap >= 4) {
+        let coarseHit = false;
+        for (let ix = 0; ix < w && !coarseHit; ix += 4) {
+          for (let iz = 0; iz < h; iz += 4) {
+            if (sampleCapytorioBaseResource(hx + ix, hz + iz)) {
+              coarseHit = true;
+              break;
+            }
+          }
+        }
+        if (!coarseHit) return 0;
+      }
       let overlap = 0;
-      for (let ix = 0; ix < w; ix += 2) {
-        for (let iz = 0; iz < h; iz += 2) {
+      for (let ix = 0; ix < w; ix++) {
+        for (let iz = 0; iz < h; iz++) {
           if (sampleCapytorioBaseResource(hx + ix, hz + iz)) overlap++;
         }
       }
       return overlap;
     };
 
-    const oreNormal = fitsNormal ? countOre(canonW, canonH) : 999;
-    const oreRotated = fitsRotated ? countOre(canonH, canonW) : 999;
+    const oreNormal = fitsNormal ? countOre(canonW, canonH, gapNormal) : 999;
+    const oreRotated = fitsRotated ? countOre(canonH, canonW, gapRotated) : 999;
 
     let bestSym: HubSymmetryTransform | null = null;
     let bestScore = Infinity;
     let bestOre = 0;
+    let bestGap = -1;
+    let bestBufPen = 0;
 
     for (let rot = 0; rot < 4; rot++) {
       const odd = rot === 1 || rot === 3;
       if (odd && !fitsRotated) continue;
       if (!odd && !fitsNormal) continue;
       const oreOv = odd ? oreRotated : oreNormal;
+      const secGap = odd ? gapRotated : gapNormal;
+      const bufPen = computeStarterSectionBufferPenalty(secGap, preferredBufferTiles);
+      const orePen = oreOv > 0 ? 20000 + oreOv * 200 : 0;
 
       for (let mi = 0; mi < 2; mi++) {
         const mirrorX = mi === 1;
@@ -4593,25 +4655,35 @@ function searchBoxSymmetrySites(
         const dFe = Math.hypot(fePt.gx - ironAnchor.gx, fePt.gz - ironAnchor.gz);
         const dCu = Math.hypot(cuPt.gx - copperAnchor.gx, cuPt.gz - copperAnchor.gz);
         const dOrg = Math.hypot(hx + sym.boxW * 0.5, hz + sym.boxH * 0.5);
-        const score = dFe + dCu + dOrg * 0.08 + oreOv * 26;
+        const score = dFe + dCu + dOrg * 0.08 + orePen + bufPen;
         if (score < bestScore) {
           bestScore = score;
           bestSym = sym;
           bestOre = oreOv;
+          bestGap = secGap;
+          bestBufPen = bufPen;
         }
       }
     }
 
     if (bestSym) {
-      candidates.push({ sym: bestSym, oreOverlap: bestOre, priority: bestScore });
+      candidates.push({
+        sym: bestSym,
+        oreOverlap: bestOre,
+        minSectionGap: bestGap,
+        bufferPenalty: bestBufPen,
+        priority: bestScore,
+      });
     }
   };
 
+  let totalBufferedClean = 0;
   for (let ci = 0; ci < centers.length; ci++) {
+    if (ci >= 2 && totalBufferedClean >= 16) break;
     const c = centers[ci];
-    const maxR = ci === 0 ? 52 : 38;
-    const step = ci === 0 ? 2 : 3;
-    let cleanCount = 0;
+    const maxR = ci === 0 ? 69 : 48;
+    const step = ci === 0 ? 3 : 4;
+    let bufferedCleanCount = 0;
     for (let r = 0; r <= maxR; r += step) {
       for (let dz = -r; dz <= r; dz += step) {
         for (let dx = -r; dx <= r; dx += step) {
@@ -4621,20 +4693,24 @@ function searchBoxSymmetrySites(
             c.gx + dx - Math.floor(canonW * 0.5),
             c.gz + dz - Math.floor(canonH * 0.5)
           );
-          if (candidates.length > prevLen && candidates[candidates.length - 1].oreOverlap === 0) {
-            cleanCount++;
+          if (candidates.length > prevLen) {
+            const added = candidates[candidates.length - 1];
+            if (added.oreOverlap === 0 && added.minSectionGap >= preferredBufferTiles) {
+              bufferedCleanCount++;
+              totalBufferedClean++;
+            }
           }
         }
       }
-      if (ci === 0 && cleanCount >= 28 && candidates.length >= 44) break;
-      if (ci > 0 && candidates.length >= 90) break;
+      if (ci === 0 && bufferedCleanCount >= 18) break;
+      if (ci > 0 && (bufferedCleanCount >= 8 || candidates.length >= 72)) break;
     }
   }
 
   if (candidates.length === 0) {
-    for (let r = 3; r <= 44 && candidates.length < 24; r++) {
-      for (let dz = -r; dz <= r && candidates.length < 24; dz++) {
-        for (let dx = -r; dx <= r && candidates.length < 24; dx++) {
+    for (let r = 3; r <= 60 && candidates.length < 24; r += 2) {
+      for (let dz = -r; dz <= r && candidates.length < 24; dz += 2) {
+        for (let dx = -r; dx <= r && candidates.length < 24; dx += 2) {
           if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
           evalSite(dx - Math.floor(canonW * 0.5), dz - Math.floor(canonH * 0.5));
         }
@@ -5641,7 +5717,48 @@ function planStarterFactoryForEngineWithCaps(
     gz: Math.round((ironAnchor.gz + copperAnchor.gz) * 0.5),
   };
 
-  // 4. Evaluate 8-symmetry (4 rotations x 2 mirrors) Unified 17x15 Hub sites
+  // Build inter-section exclusion rects (all ore patches, landing pad, existing factory zones,
+  // and the Stone outpost) so the Starter Mall enforces the canonical >= 12-tile section buffer.
+  const hubSectionZones: WorldRect[] = [];
+  for (let zi = 0; zi < liveZones.zones.length; zi++) {
+    hubSectionZones.push(liveZones.zones[zi].bounds);
+  }
+  {
+    let sMinX = Infinity;
+    let sMinZ = Infinity;
+    let sMaxX = -Infinity;
+    let sMaxZ = -Infinity;
+    for (let i = 0; i < stoneBootstrapOutpost.drills.length; i++) {
+      const d = stoneBootstrapOutpost.drills[i];
+      if (d.gx < sMinX) sMinX = d.gx;
+      if (d.gz < sMinZ) sMinZ = d.gz;
+      if (d.gx + 2 > sMaxX) sMaxX = d.gx + 2;
+      if (d.gz + 2 > sMaxZ) sMaxZ = d.gz + 2;
+    }
+    const stonePts = [
+      stoneBootstrapOutpost.chest,
+      stoneBootstrapOutpost.furnace,
+      { gx: stoneBootstrapOutpost.furnace.gx + 2, gz: stoneBootstrapOutpost.furnace.gz + 2 },
+      stoneBootstrapOutpost.brickChest,
+    ];
+    for (let i = 0; i < stonePts.length; i++) {
+      const p = stonePts[i];
+      if (p.gx < sMinX) sMinX = p.gx;
+      if (p.gz < sMinZ) sMinZ = p.gz;
+      if (p.gx > sMaxX) sMaxX = p.gx;
+      if (p.gz > sMaxZ) sMaxZ = p.gz;
+    }
+    if (Number.isFinite(sMinX)) {
+      hubSectionZones.push({
+        gx: sMinX,
+        gz: sMinZ,
+        width: sMaxX - sMinX + 1,
+        height: sMaxZ - sMinZ + 1,
+      });
+    }
+  }
+
+  // 4. Evaluate 8-symmetry (4 rotations x 2 mirrors) Unified 17x20 Hub sites with >= 12-tile section buffer
   const unifiedSites = searchBoxSymmetrySites(
     engine,
     baseReserved,
@@ -5651,7 +5768,9 @@ function planStarterFactoryForEngineWithCaps(
     [0, 14],
     ironAnchor,
     copperAnchor,
-    [midpoint, { gx: 0, gz: 0 }, ironAnchor, copperAnchor]
+    [midpoint, { gx: 0, gz: 0 }, ironAnchor, copperAnchor],
+    hubSectionZones,
+    DEFAULT_MODULE_CLEARANCE_TILES
   );
 
   let chosenUnifiedSym: HubSymmetryTransform | null = null;
@@ -5841,36 +5960,21 @@ function planStarterFactoryForEngineWithCaps(
       );
     }
     const mineExitKey = tileKey(mine.exitTile.gx, mine.exitTile.gz);
-    return pool
-      .sort((a, b) => {
-        const aOutward = (a.outwardAlignment ?? 0) > 0.15 ? 1 : 0;
-        const bOutward = (b.outwardAlignment ?? 0) > 0.15 ? 1 : 0;
-        if (bOutward !== aOutward) return bOutward - aOutward;
-        const aCorridorClear = doesSmelterExpansionCorridorOverlapReserved(reservedSoFar, a, 15)
-          ? 0
-          : 1;
-        const bCorridorClear = doesSmelterExpansionCorridorOverlapReserved(reservedSoFar, b, 15)
-          ? 0
-          : 1;
-        if (bCorridorClear !== aCorridorClear) return bCorridorClear - aCorridorClear;
-        const doubleDiff = (b.layout === 'double_row' ? 1 : 0) - (a.layout === 'double_row' ? 1 : 0);
-        if (doubleDiff !== 0) return doubleDiff;
-        const furnDiff = b.furnaces.length - a.furnaces.length;
-        if (furnDiff !== 0) return furnDiff;
-        const aAlignedClean = a.alignedExitKey === mineExitKey && a.oreOverlap === 0 ? 1 : 0;
-        const bAlignedClean = b.alignedExitKey === mineExitKey && b.oreOverlap === 0 ? 1 : 0;
-        if (bAlignedClean !== aAlignedClean) return bAlignedClean - aAlignedClean;
-        const oreDiff = a.oreOverlap - b.oreOverlap;
-        if (oreDiff !== 0) return oreDiff;
-        const distA =
-          Math.hypot(a.intakeTile.gx - mine.exitTile.gx, a.intakeTile.gz - mine.exitTile.gz) +
-          Math.hypot(a.exitTile.gx - hubGoal.gx, a.exitTile.gz - hubGoal.gz);
-        const distB =
-          Math.hypot(b.intakeTile.gx - mine.exitTile.gx, b.intakeTile.gz - mine.exitTile.gz) +
-          Math.hypot(b.exitTile.gx - hubGoal.gx, b.exitTile.gz - hubGoal.gz);
-        return distA - distB;
-      })
-      .slice(0, limit);
+    const scoreSmelter = (s: OffPatchIronSmelterArrayPlan): number => {
+      const dist =
+        Math.hypot(s.intakeTile.gx - mine.exitTile.gx, s.intakeTile.gz - mine.exitTile.gz) +
+        Math.hypot(s.exitTile.gx - hubGoal.gx, s.exitTile.gz - hubGoal.gz);
+      const outwardBonus = (s.outwardAlignment ?? 0) > 0.15 ? -22 : 0;
+      const corridorBonus = doesSmelterExpansionCorridorOverlapReserved(reservedSoFar, s, 15)
+        ? 0
+        : -26;
+      const doubleBonus = s.layout === 'double_row' ? -22 : 0;
+      const furnBonus = -s.furnaces.length * 4;
+      const alignedBonus = s.alignedExitKey === mineExitKey && s.oreOverlap === 0 ? -24 : 0;
+      const orePen = s.oreOverlap * 45;
+      return dist + outwardBonus + corridorBonus + doubleBonus + furnBonus + alignedBonus + orePen;
+    };
+    return pool.sort((a, b) => scoreSmelter(a) - scoreSmelter(b)).slice(0, limit);
   };
 
   const ironAlignedKeys = new Set<string>();
@@ -5909,11 +6013,50 @@ function planStarterFactoryForEngineWithCaps(
       })
       .slice(0, limit);
 
-  const sitesToTest = unifiedSites.slice(0, 18);
+  const computePipelineBounds = (pipe: SelectedPipeline): WorldRect[] => {
+    const rects: WorldRect[] = [];
+    if (pipe.mine && pipe.mine.drills.length > 0) {
+      let minX = Infinity;
+      let minZ = Infinity;
+      let maxX = -Infinity;
+      let maxZ = -Infinity;
+      for (let i = 0; i < pipe.mine.drills.length; i++) {
+        const d = pipe.mine.drills[i];
+        if (d.gx < minX) minX = d.gx;
+        if (d.gz < minZ) minZ = d.gz;
+        if (d.gx + 2 > maxX) maxX = d.gx + 2;
+        if (d.gz + 2 > maxZ) maxZ = d.gz + 2;
+      }
+      rects.push({ gx: minX, gz: minZ, width: maxX - minX + 1, height: maxZ - minZ + 1 });
+    }
+    if (pipe.smelt && pipe.smelt.furnaces.length > 0) {
+      let minX = Infinity;
+      let minZ = Infinity;
+      let maxX = -Infinity;
+      let maxZ = -Infinity;
+      for (let i = 0; i < pipe.smelt.furnaces.length; i++) {
+        const f = pipe.smelt.furnaces[i];
+        if (f.gx < minX) minX = f.gx;
+        if (f.gz < minZ) minZ = f.gz;
+        if (f.gx + 2 > maxX) maxX = f.gx + 2;
+        if (f.gz + 2 > maxZ) maxZ = f.gz + 2;
+      }
+      rects.push({ gx: minX, gz: minZ, width: maxX - minX + 1, height: maxZ - minZ + 1 });
+    }
+    return rects;
+  };
+
+  const sitesToTest = unifiedSites.slice(0, 14);
   let cleanMatchedSites = 0;
   for (let si = 0; si < sitesToTest.length; si++) {
     const site = sitesToTest[si];
     const sym = site.sym;
+    const hubRect: WorldRect = {
+      gx: sym.originGx,
+      gz: sym.originGz,
+      width: sym.boxW,
+      height: sym.boxH,
+    };
     const hubReserved = new Set(baseReserved);
     reserveRect(hubReserved, sym.originGx, sym.originGz, sym.boxW, sym.boxH);
 
@@ -5949,6 +6092,7 @@ function planStarterFactoryForEngineWithCaps(
     let siteMatched = false;
     for (let fpi = 0; fpi < fePipelines.length && !siteMatched; fpi++) {
       const fePipe = fePipelines[fpi];
+      const feBounds = computePipelineBounds(fePipe);
       const withFe = new Set(hubReserved);
       reserveSelectedPipeline(withFe, fePipe);
 
@@ -5978,6 +6122,7 @@ function planStarterFactoryForEngineWithCaps(
 
       for (let cpi = 0; cpi < cuPipelines.length && !siteMatched; cpi++) {
         const cuPipe = cuPipelines[cpi];
+        const cuBounds = computePipelineBounds(cuPipe);
         const routed = tryRouteBothPipelines(
           hubReserved,
           fePipe,
@@ -6019,6 +6164,14 @@ function planStarterFactoryForEngineWithCaps(
           12
         );
         const hubCorridorPenalty = (feCorridorBlocked ? 450 : 0) + (cuCorridorBlocked ? 450 : 0);
+        const minPipelineGap = Math.min(
+          computeMinRectGapToZones(hubRect, feBounds),
+          computeMinRectGapToZones(hubRect, cuBounds)
+        );
+        const pipelineBufferPenalty = computeStarterSectionBufferPenalty(
+          minPipelineGap,
+          DEFAULT_MODULE_CLEARANCE_TILES
+        );
         const feAlignedBonus =
           fePipe.mine &&
           fePipe.smelt &&
@@ -6046,7 +6199,9 @@ function planStarterFactoryForEngineWithCaps(
           tunnelPenalty +
           corridorFallbackPenalty +
           hubCorridorPenalty +
-          site.oreOverlap * 24 +
+          site.bufferPenalty +
+          pipelineBufferPenalty +
+          (site.oreOverlap > 0 ? 20000 + site.oreOverlap * 200 : 0) +
           (fePipe.smelt?.oreOverlap ?? 0) * 40 +
           (cuPipe.smelt?.oreOverlap ?? 0) * 40 +
           Math.hypot(sym.originGx + sym.boxW * 0.5, sym.originGz + sym.boxH * 0.5) * 0.2 +
@@ -6066,18 +6221,24 @@ function planStarterFactoryForEngineWithCaps(
           chosenIronRoute = routed.fePlate;
           chosenCopperRoute = routed.cuPlate;
         }
-        if (corridorFallbackPenalty === 0 && hubCorridorPenalty === 0) {
+        if (
+          corridorFallbackPenalty === 0 &&
+          hubCorridorPenalty === 0 &&
+          site.oreOverlap === 0 &&
+          site.bufferPenalty === 0 &&
+          pipelineBufferPenalty === 0
+        ) {
           siteMatched = true;
           cleanMatchedSites++;
         }
       }
     }
-    if (chosenUnifiedSym && (bestLayoutCost < 25 || cleanMatchedSites >= 6)) break;
+    if (chosenUnifiedSym && (bestLayoutCost < 25 || cleanMatchedSites >= 3)) break;
   }
 
   // 5. Automatic 2-Block Split Hub Fallback on cramped/watery seeds:
   //    Block A (17x9): Iron Intake + Splitter + 3-Assembler Extendable Gear Line + Gear Splitter & Chest
-  //    Block B (17x7): Mall (Cable, Circuit, Inserter, Belt Assemblers + output Inserters) + Copper Intake
+  //    Block B (17x12): Expanded Base-Expansion Mall (Cable, Circuit, Inserter, Belt, Asm1, Drill) + Copper Intake
   if (!chosenUnifiedSym) {
     const sitesA = searchBoxSymmetrySites(
       engine,
@@ -6088,7 +6249,9 @@ function planStarterFactoryForEngineWithCaps(
       [12, 8],
       ironAnchor,
       copperAnchor,
-      [ironAnchor, midpoint, { gx: 0, gz: 0 }]
+      [ironAnchor, midpoint, { gx: 0, gz: 0 }],
+      hubSectionZones,
+      DEFAULT_MODULE_CLEARANCE_TILES
     ).slice(0, 14);
 
     for (let ai = 0; ai < sitesA.length && !chosenSplitSymA; ai++) {
@@ -6114,6 +6277,11 @@ function planStarterFactoryForEngineWithCaps(
       }
       reserveSelectedPipeline(resA, fePipe);
 
+      const splitBZones: WorldRect[] = [
+        ...hubSectionZones,
+        { gx: symA.originGx, gz: symA.originGz, width: symA.boxW, height: symA.boxH },
+        ...computePipelineBounds(fePipe),
+      ];
       const sitesB = searchBoxSymmetrySites(
         engine,
         resA,
@@ -6123,7 +6291,9 @@ function planStarterFactoryForEngineWithCaps(
         [0, 6],
         transformHubPoint(symA, 16, 8),
         copperAnchor,
-        [midpoint, copperAnchor, { gx: 0, gz: 0 }]
+        [midpoint, copperAnchor, { gx: 0, gz: 0 }],
+        splitBZones,
+        DEFAULT_MODULE_CLEARANCE_TILES
       ).slice(0, 12);
 
       for (let bi = 0; bi < sitesB.length && !chosenSplitSymA; bi++) {
@@ -6275,7 +6445,7 @@ function planStarterFactoryForEngineWithCaps(
     for (const p of chosenSplitGearLink.path) allReserved.add(tileKey(p.gx, p.gz));
   }
 
-  // Row offset for Mall block (rows 8..14 in Unified Hub become rows 0..6 in Split Block B)
+  // Row offset for Mall block (rows 8..19 in Unified Hub become rows 0..11 in Split Block B)
   const mallRowOffset = isSplitHub ? -8 : 0;
   const mallPt = (lx: number, unifiedLz: number): GridCoord =>
     transformHubPoint(symB, lx, unifiedLz + mallRowOffset);
@@ -6287,9 +6457,21 @@ function planStarterFactoryForEngineWithCaps(
     label: string,
     recipeId?: CapytorioRecipeId,
     chestSlotLimit?: number,
-    thought?: string
+    thought?: string,
+    toolId?: CapytorioItemId
   ): PlannedMachineBuild =>
-    transformHubMachine(symB, type, lx, unifiedLz + mallRowOffset, dir, label, recipeId, chestSlotLimit, thought);
+    transformHubMachine(
+      symB,
+      type,
+      lx,
+      unifiedLz + mallRowOffset,
+      dir,
+      label,
+      recipeId,
+      chestSlotLimit,
+      thought,
+      toolId
+    );
 
   // --- Transform key Hub machines ---
   const ironSplitterBuild = transformHubMachine(
@@ -6474,17 +6656,17 @@ function planStarterFactoryForEngineWithCaps(
     1,
     'Placing Iron gear wheel Iron chest',
     undefined,
-    undefined,
-    'Stores ready-to-grab Iron gear wheels so you can top up your pocket anytime without hand-crafting.'
+    2,
+    'Stores ready-to-grab Iron gear wheels (capped to 2 slots) so you can top up your pocket anytime without draining Iron from the rest of the base.'
   );
 
-  // Copper Intake & fallback Mall Iron chest (inline smelter buffer chest is canonical on fresh maps)
+  // Copper Intake & fallback Mall Copper chest (inline smelter buffer chest is canonical on fresh maps)
   const copperUsesInlineSmelterChest = Boolean(
     chosenCopperSmelterArr?.bufferInserter && chosenCopperSmelterArr?.bufferChest
   );
   const copperIntakeInternalBelt = buildStraightTransformedBelt(
     symB,
-    copperUsesInlineSmelterChest
+    !isSplitHub || copperUsesInlineSmelterChest
       ? [
           [0, 14 + mallRowOffset],
           [1, 14 + mallRowOffset],
@@ -6508,9 +6690,9 @@ function planStarterFactoryForEngineWithCaps(
   );
   const copperChestInsBuild = mallMachine(
     'inserter',
-    3,
-    13,
-    0,
+    isSplitHub ? 3 : 0,
+    isSplitHub ? 13 : 15,
+    isSplitHub ? 0 : 2,
     'Placing Copper plate chest Inserter',
     undefined,
     undefined,
@@ -6518,16 +6700,16 @@ function planStarterFactoryForEngineWithCaps(
   );
   const copperSupplyChestBuild = mallMachine(
     'chest',
-    3,
-    12,
-    0,
+    isSplitHub ? 3 : 0,
+    isSplitHub ? 12 : 16,
+    isSplitHub ? 0 : 2,
     'Placing Copper plate Iron chest',
     undefined,
     2,
     'Capping this Copper chest to 2 slots gives us a handy personal supply without draining the belt meant for Electronic circuits.'
   );
 
-  // Starter Mall Row (Copper cable -> Electronic circuit -> Inserter -> Transport belt)
+  // Starter Mall Row 1 (Copper cable -> Electronic circuit -> Inserter -> Transport belt)
   const cableAsmBuild = mallMachine(
     'assembler',
     0,
@@ -6538,15 +6720,35 @@ function planStarterFactoryForEngineWithCaps(
     undefined,
     'One Copper plate turns into 2 Copper cables. Keeping this assembler right next to the Circuit assembler lets us pass cables directly!'
   );
+  const cableToCircuitInsTop = mallMachine(
+    'inserter',
+    3,
+    10,
+    1,
+    'Placing Copper cable -> Circuit direct Inserter #1',
+    undefined,
+    undefined,
+    'Parallel direct-insertion arms keep Electronic circuits running at full speed without putting bulky cables onto belts.'
+  );
   const cableToCircuitIns = mallMachine(
     'inserter',
     3,
     11,
     1,
-    'Placing Copper cable -> Circuit direct Inserter',
+    'Placing Copper cable -> Circuit direct Inserter #2',
     undefined,
     undefined,
     'Direct insertion passes Copper cables straight from one assembler to the next—preventing bulky cables from clogging a belt.'
+  );
+  const cableToCircuitInsBot = mallMachine(
+    'inserter',
+    3,
+    12,
+    1,
+    'Placing Copper cable -> Circuit direct Inserter #3',
+    undefined,
+    undefined,
+    'A third direct-insertion arm matches the 3:1 Cable-to-Circuit recipe ratio for steady Mall throughput.'
   );
   const circuitAsmBuild = mallMachine(
     'assembler',
@@ -6556,7 +6758,7 @@ function planStarterFactoryForEngineWithCaps(
     'Placing Electronic circuit Assembling machine',
     'electronic_circuit',
     undefined,
-    'Electronic circuits combine Copper cables and Iron plates. They are the brains inside Inserters, Drills, and advanced machines.'
+    'Electronic circuits combine Copper cables and Iron plates. They are the brains inside Inserters, Assemblers, and Electric mining drills.'
   );
   const ironToCircuitIns = mallMachine(
     'inserter',
@@ -6568,16 +6770,31 @@ function planStarterFactoryForEngineWithCaps(
     undefined,
     'Reaches down to the Main Iron bus so our Electronic circuit assembler gets its Iron plates right alongside its Copper cables.'
   );
-  const circuitToInsArm = mallMachine(
-    'inserter',
-    7,
-    11,
-    1,
-    'Placing Circuit -> Inserter direct Inserter',
-    undefined,
-    undefined,
-    'Another clean direct-insertion handoff: fresh Electronic circuits swing straight into the Inserter assembler with zero extra belts.'
-  );
+  // On Unified Hub, Electronic circuits ride Row 15 (`mallGearCircuitBus`) with Inserter FIRST at (8,15)
+  // so Inserters never starve while overflow feeds Assembling machine 1 (9,15) and Electric mining drill (13,15).
+  // On compact Split Hub Block B (17x7), direct insertion at (7,11) feeds Inserter directly.
+  const circuitToInsArm = isSplitHub
+    ? mallMachine(
+        'inserter',
+        7,
+        11,
+        1,
+        'Placing Circuit -> Inserter direct Inserter',
+        undefined,
+        undefined,
+        'Clean direct-insertion handoff: fresh Electronic circuits swing straight into the Inserter assembler with zero extra belts.'
+      )
+    : mallMachine(
+        'inserter',
+        8,
+        13,
+        0,
+        'Placing Expansion Bus -> Inserter Long-handed inserter',
+        undefined,
+        undefined,
+        'Inserters sit first along our Gear+Circuit Mall bus so they always receive Electronic circuits first before overflow stocks Assemblers and Drills.',
+        'long_handed_inserter'
+      );
   const inserterAsmBuild = mallMachine(
     'assembler',
     8,
@@ -6606,7 +6823,7 @@ function planStarterFactoryForEngineWithCaps(
     'Placing Iron plate -> Inserter arm',
     undefined,
     undefined,
-    'Feeds Iron plates from the bottom Main Iron bus straight into the Inserter assembling machine.'
+    'Feeds Iron plates from the central Main Iron bus straight into the Inserter assembling machine.'
   );
   const inserterOutInsBuild = mallMachine(
     'inserter',
@@ -6625,8 +6842,8 @@ function planStarterFactoryForEngineWithCaps(
     1,
     'Placing Inserter Iron chest',
     undefined,
-    undefined,
-    'Collects automated Inserters extracted by our output Inserter so expanding your factory later is effortless.'
+    1,
+    'Collects automated Inserters (capped to 1 slot = 50 inserters) so expanding your base later is effortless without starving other mall machines.'
   );
 
   const beltAsmBuild = mallMachine(
@@ -6637,7 +6854,7 @@ function planStarterFactoryForEngineWithCaps(
     'Placing Transport belt Assembling machine',
     'transport_belt',
     undefined,
-    'Transport belts are the roads of every factory. Automating them in the Mall means you will never run out while expanding!'
+    'Transport belts are the roads of every factory. Automating them in the Starter Mall means you will never run out while expanding!'
   );
   const gearToBeltArm = mallMachine(
     'inserter',
@@ -6657,7 +6874,7 @@ function planStarterFactoryForEngineWithCaps(
     'Placing Iron plate -> Belt Inserter',
     undefined,
     undefined,
-    'Pulls Iron plates from the bottom Main Iron bus to pair with Gears inside the Transport belt assembler.'
+    'Pulls Iron plates from the central Main Iron bus to pair with Gears inside the Transport belt assembler.'
   );
   const beltOutInsBuild = mallMachine(
     'inserter',
@@ -6677,7 +6894,160 @@ function planStarterFactoryForEngineWithCaps(
     'Placing Transport belt Iron chest',
     undefined,
     1,
-    'Capping this chest to 1 slot (100 belts) keeps a fresh stack ready without over-consuming Iron before Inserters get going.'
+    'Capping this chest to 1 slot (100 belts) keeps a fresh stack ready for base expansion without over-consuming Iron.'
+  );
+
+  // Starter Mall Row 2 (Unified Hub Base-Expansion Buildings: Assembling Machine 1 & Electric Mining Drill)
+  // Row 15 carries a clean 2-lane belt: Lane 0 = Iron Gears (from south mallGearAsm), Lane 1 = Circuits (from north circuitAsmBuild).
+  // Consumer order along Row 15 East: (8,15) Inserter FIRST -> (9,15) Assembling machine 1 -> (13,15) Electric mining drill!
+  const mallGearCircuitBusPts: Array<[number, number]> = [];
+  for (let x = 3; x <= 14; x++) mallGearCircuitBusPts.push([x, 15 + mallRowOffset]);
+  const mallGearCircuitBus = buildStraightTransformedBelt(symB, mallGearCircuitBusPts);
+  const mallGearCircuitBusFinalDir = transformHubDir(1, symB.rot, symB.mirrorX);
+
+  const circuitToMallBusIns = mallMachine(
+    'inserter',
+    4,
+    13,
+    2,
+    'Placing Circuit -> Expansion Mall Long-handed inserter',
+    undefined,
+    undefined,
+    'Reaches across the Main Iron bus to drop Electronic circuits onto the far lane of our Expansion Mall belt.',
+    'long_handed_inserter'
+  );
+  const mallGearAsm = mallMachine(
+    'assembler',
+    2,
+    17,
+    0,
+    'Placing Expansion Mall Iron gear wheel Assembler',
+    'iron_gear_wheel',
+    undefined,
+    'A dedicated Gear assembler feeds Iron gear wheels onto the opposite lane of the Expansion Mall belt so Assemblers and Drills never compete with Belts.'
+  );
+  const ironToMallGearIns = mallMachine(
+    'inserter',
+    4,
+    16,
+    2,
+    'Placing Iron -> Expansion Mall Gear Long-handed inserter',
+    undefined,
+    undefined,
+    'Grabs Iron plates across the Gear+Circuit belt into our dedicated Expansion Mall Gear assembler.',
+    'long_handed_inserter'
+  );
+  const mallGearOutIns = mallMachine(
+    'inserter',
+    3,
+    16,
+    0,
+    'Placing Expansion Mall Gear -> Bus Inserter',
+    undefined,
+    undefined,
+    'Places finished Iron gear wheels onto the near lane opposite Electronic circuits so both ingredients ride one clean belt.'
+  );
+  const asm1MallAsm = mallMachine(
+    'assembler',
+    7,
+    17,
+    0,
+    'Placing Assembling machine 1 Mall Assembler',
+    'assembling_machine_1',
+    undefined,
+    'Automates Assembling machine 1s from Iron plates, Gears, and Circuits so you always have fresh assemblers ready for scaling up Science and smelting!'
+  );
+  const ironToAsm1Ins = mallMachine(
+    'inserter',
+    7,
+    16,
+    2,
+    'Placing Iron -> Assembling machine 1 Long-handed inserter',
+    undefined,
+    undefined,
+    'Reaches across to the Main Iron bus to supply Iron plates to our Assembling machine 1 mall station.',
+    'long_handed_inserter'
+  );
+  const gearCircuitToAsm1Ins = mallMachine(
+    'inserter',
+    9,
+    16,
+    2,
+    'Placing Gear & Circuit -> Assembling machine 1 Inserter',
+    undefined,
+    undefined,
+    'Pulls both Iron gears and Electronic circuits from the shared 2-lane Expansion Mall belt.'
+  );
+  const asm1OutIns = mallMachine(
+    'inserter',
+    10,
+    18,
+    1,
+    'Placing Assembling machine 1 output Inserter',
+    undefined,
+    undefined,
+    'Unloads completed Assembling machine 1s straight into a capped grab-and-go chest.'
+  );
+  const asm1ChestBuild = mallMachine(
+    'chest',
+    11,
+    18,
+    1,
+    'Placing Assembling machine 1 Iron chest',
+    undefined,
+    1,
+    'Capped to 1 slot (50 Assembling machine 1s) — plenty of buildings for expanding your base while keeping our Starter Mall completely separate from Science!'
+  );
+  const drillMallAsm = mallMachine(
+    'assembler',
+    12,
+    17,
+    0,
+    'Placing Electric mining drill Mall Assembler',
+    'electric_mining_drill',
+    undefined,
+    'Automates Electric mining drills from the exact same Iron + Gear + Circuit bus so opening new ore patches is effortless.'
+  );
+  const ironToDrillIns = mallMachine(
+    'inserter',
+    12,
+    16,
+    2,
+    'Placing Iron -> Electric mining drill Long-handed inserter',
+    undefined,
+    undefined,
+    'Supplies Iron plates from the Main Iron bus to our Electric mining drill mall station.',
+    'long_handed_inserter'
+  );
+  const gearCircuitToDrillIns = mallMachine(
+    'inserter',
+    13,
+    16,
+    2,
+    'Placing Gear & Circuit -> Electric mining drill Inserter',
+    undefined,
+    undefined,
+    'Feeds both Iron gears and Electronic circuits into the Electric mining drill assembler.'
+  );
+  const drillOutIns = mallMachine(
+    'inserter',
+    15,
+    18,
+    1,
+    'Placing Electric mining drill output Inserter',
+    undefined,
+    undefined,
+    'Extracts finished Electric mining drills into our expansion chest.'
+  );
+  const drillChestBuild = mallMachine(
+    'chest',
+    16,
+    18,
+    1,
+    'Placing Electric mining drill Iron chest',
+    undefined,
+    1,
+    'Capped to 1 slot (50 Electric mining drills) so you can always grab drills for new Iron, Copper, Coal, or Stone outposts.'
   );
 
   // --- Assemble Belt Lines ---
@@ -6814,14 +7184,14 @@ function planStarterFactoryForEngineWithCaps(
     gearSplitBranchFinalDir = transformHubDir(2, symB.rot, symB.mirrorX);
   }
 
-  // 4. Main Iron Plate Bus: (16, 2) -> (16, 14) -> (5, 14) (or Block A -> link -> Block B)
+  // 4. Main Iron Plate Bus: (16, 2) -> (16, 14) -> (3, 14) (or Block A -> link -> Block B)
   let mainIronBusPath: GridCoord[];
   let mainIronBusTunnels: PlannedTunnelPair[] = [];
-  const mainIronBusFinalDir = transformHubDir(0, symB.rot, symB.mirrorX);
+  const mainIronBusFinalDir = transformHubDir(3, symB.rot, symB.mirrorX);
   if (!isSplitHub) {
     const pts: Array<[number, number]> = [];
     for (let z = 2; z <= 14; z++) pts.push([16, z]);
-    for (let x = 15; x >= 5; x--) pts.push([x, 14]);
+    for (let x = 15; x >= 3; x--) pts.push([x, 14]);
     mainIronBusPath = buildStraightTransformedBelt(symA, pts);
   } else {
     const legA: Array<[number, number]> = [];
@@ -7095,6 +7465,12 @@ function planStarterFactoryForEngineWithCaps(
     transportBelt: { gx: beltChestBuild.gx, gz: beltChestBuild.gz },
     inserter: { gx: inserterChestBuild.gx, gz: inserterChestBuild.gz },
     stoneBrick: { gx: stoneBootstrapOutpost.brickChest.gx, gz: stoneBootstrapOutpost.brickChest.gz },
+    ...(!isSplitHub
+      ? {
+          assemblingMachine1: { gx: asm1ChestBuild.gx, gz: asm1ChestBuild.gz },
+          electricMiningDrill: { gx: drillChestBuild.gx, gz: drillChestBuild.gz },
+        }
+      : {}),
   };
   const assemblerTiles = {
     ironGear: [
@@ -7104,9 +7480,15 @@ function planStarterFactoryForEngineWithCaps(
     ],
     transportBelt: { gx: beltAsmBuild.gx, gz: beltAsmBuild.gz },
     inserter: { gx: inserterAsmBuild.gx, gz: inserterAsmBuild.gz },
+    ...(!isSplitHub
+      ? {
+          assemblingMachine1: { gx: asm1MallAsm.gx, gz: asm1MallAsm.gz },
+          electricMiningDrill: { gx: drillMallAsm.gx, gz: drillMallAsm.gz },
+        }
+      : {}),
   };
 
-  const standAnchor = mallPt(7, 14);
+  const standAnchor = mallPt(7, isSplitHub ? 14 : 19);
   const standTile = findDryStandTileNear(
     engine,
     allReserved,
@@ -7642,22 +8024,58 @@ function planStarterFactoryForEngineWithCaps(
     beltChestBuild,
   ];
 
-  // --- Phase 6: Automate Copper cables, Electronic circuits & Inserters (spatial West-to-East sweep) ---
+  // --- Phase 6: Automate Electronic circuits, Inserters, Assembling machine 1s & Electric mining drills ---
   const phase6Actions: StarterTutorialAction[] = [
-    // Station 1: Copper cable
+    // Station 1: Copper cable (3 parallel direct inserters matching the 3:1 Cable-to-Circuit ratio)
     copperCableInsBuild,
     cableAsmBuild,
+    cableToCircuitInsTop,
     cableToCircuitIns,
+    ...(!isSplitHub || copperUsesInlineSmelterChest ? [cableToCircuitInsBot] : []),
     // Station 2: Electronic circuits
     ironToCircuitIns,
     circuitAsmBuild,
+    // Station 3: Expansion Mall Gear + Circuit 2-lane bus (Unified Hub: Inserter sits FIRST at (8,15)!)
+    ...(!isSplitHub
+      ? [
+          {
+            kind: 'drag_belt_line' as const,
+            label: 'Dragging Expansion Mall Gear & Circuit bus',
+            thought:
+              'A dedicated 2-lane belt carries Iron gears on one lane and Electronic circuits on the other so our Starter Mall automates base-expansion buildings cleanly without sharing lines with Science.',
+            path: mallGearCircuitBus,
+            finalDirOverride: mallGearCircuitBusFinalDir,
+          },
+          circuitToMallBusIns,
+        ]
+      : []),
+    // Station 4: Inserters + output Inserter + Iron chest (first consumer on Row 15!)
     circuitToInsArm,
-    // Station 3: Inserters + output Inserter + Iron chest
     gearToInsArm,
     ironToInsArm,
     inserterAsmBuild,
     inserterOutInsBuild,
     inserterChestBuild,
+    ...(!isSplitHub
+      ? [
+          // Station 5: Dedicated Expansion Mall Gear assembler
+          ironToMallGearIns,
+          mallGearAsm,
+          mallGearOutIns,
+          // Station 6: Assembling machine 1
+          ironToAsm1Ins,
+          gearCircuitToAsm1Ins,
+          asm1MallAsm,
+          asm1OutIns,
+          asm1ChestBuild,
+          // Station 7: Electric mining drill
+          ironToDrillIns,
+          gearCircuitToDrillIns,
+          drillMallAsm,
+          drillOutIns,
+          drillChestBuild,
+        ]
+      : []),
   ];
 
   // --- Automatic Outpost Power-Line Planning (Multi-tier poles wired to UFO Landing Pad hub) ---
@@ -7965,22 +8383,22 @@ function planStarterFactoryForEngineWithCaps(
     },
     {
       id: 'automate_inserters',
-      title: 'Automate Electronic circuits & Inserters',
+      title: 'Starter Mall: Circuits, Inserters, Assemblers & Drills',
       summary:
-        'Goal: Chain Copper cables -> Electronic circuits -> Inserters using direct insertion between assemblers, keeping bulky Copper cables off the belts and automating Inserters for expansion.',
+        'Goal: Chain Copper cables -> Electronic circuits -> Inserters, then feed a shared Gear+Circuit bus into Assembling machine 1 and Electric mining drill stations so your Starter Mall supplies base-expansion buildings separately from Science.',
       actions: phase6Actions,
     },
     {
       id: 'verify_live_factory',
       title: 'Starter Factory Online',
       summary:
-        'Goal: Step back, watch ore smelt and flow down the belts, and confirm Iron gear wheels, Transport belts, Inserters, and Stone bricks all reach their chests cleanly.',
+        'Goal: Step back, watch ore smelt and flow down the belts, and confirm Iron gear wheels, Transport belts, Inserters, Assembling machine 1s, Electric mining drills, and Stone bricks all reach their chests cleanly.',
       actions: [
         {
           kind: 'verify_output',
-          label: 'Waiting for Iron gear wheels, Transport belts & Inserters to reach Iron chests',
+          label: 'Waiting for Starter Mall buildings (Belts, Inserters, Assemblers, Drills) & Gears to reach chests',
           thought:
-            'Every machine is wired and running! Let us stand back and watch the full chain—from opposing ore drills to expandable counter-flow smelters to assemblers—deliver finished parts into our pickup chests.',
+            'Every machine is wired and running! Let us stand back and watch the Starter Mall stockpile base-expansion buildings cleanly away from our ore patches and smelting lines.',
           standTile,
           chestTiles: outputChests,
         },

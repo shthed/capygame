@@ -34,12 +34,52 @@ import {
   type PlannedPipeDrag,
   type PlannedTunnelPair,
 } from './CapytorioTutorialSpatialCore';
+import { isCapytorioMachineSolid } from '../../engine/SurfaceCollisionMath';
 import {
   findNearestWalkableHeroTile,
+  findSafeTutorialStandTile,
   hasClearHeroLineOfSight,
+  isHeroInFootprintOrPlannedSolid,
   routeBeltWithTunnels,
   routeWalkableHeroPath,
 } from './CapytorioTutorialRouters';
+
+/**
+ * Populates `outSet` with tile keys of upcoming solid `place_machine` actions starting at
+ * `fromIdx` (skipping `fromIdx` itself if `excludeCurrent` is true) so tutorial runners keep
+ * the Capybara standing out of the way of future buildings.
+ */
+export function collectUpcomingPlannedSolidKeys(
+  actions: readonly {
+    kind: string;
+    gx?: number;
+    gz?: number;
+    machineType?: CapytorioMachineType;
+    toolId?: CapytorioItemId;
+    dir?: CapytorioDirection;
+  }[],
+  fromIdx: number,
+  outSet: Set<string>,
+  maxLookaheadActions: number = 64
+): Set<string> {
+  outSet.clear();
+  const end = Math.min(actions.length, fromIdx + maxLookaheadActions);
+  for (let i = Math.max(0, fromIdx); i < end; i++) {
+    const a = actions[i];
+    if (a.kind !== 'place_machine' || a.gx === undefined || a.gz === undefined || !a.machineType) {
+      continue;
+    }
+    const toolId = a.toolId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[a.machineType];
+    if (!isCapytorioMachineSolid(a.machineType, toolId)) continue;
+    const fp = computeMachineSizeForDir(a.machineType, a.dir ?? 0, toolId);
+    for (let dz = 0; dz < fp.h; dz++) {
+      for (let dx = 0; dx < fp.w; dx++) {
+        outSet.add(tileKey(a.gx + dx, a.gz + dz));
+      }
+    }
+  }
+  return outSet;
+}
 
 export type StarterTutorialSpeed = 0.1 | 0.5 | 1 | 2 | 4;
 
@@ -546,12 +586,21 @@ export function placePlannedMachineOnEngine(
 // Shared LOS-Memoized Octile Hero Navigator (zero per-frame allocations)
 // ============================================================================
 
+export interface TutorialBuildFootprint {
+  gx: number;
+  gz: number;
+  w: number;
+  h: number;
+  isSolid?: boolean;
+}
+
 export class TutorialHeroNavigator {
   private readonly engine: CapytorioFactoryEngine;
   private readonly host: StarterTutorialHost;
 
   private readonly heroPosScratch = { x: 0, z: 0 };
   private readonly heroGridScratch = { gx: 0, gz: 0, floatGx: 0, floatGz: 0 };
+  private readonly startFloatScratch = { x: 0, z: 0 };
   private readonly walkTargetScratch: StarterTutorialWalkTarget = {
     localX: 0,
     localZ: 0,
@@ -562,13 +611,19 @@ export class TutorialHeroNavigator {
   private walkWaypoints: GridCoord[] = [];
   private walkWaypointIdx: number = 0;
   private walkGoalTile: GridCoord | null = null;
+  private walkPathTopoRev: number = -1;
+  private activeBuildGoalGx: number = Number.NaN;
+  private activeBuildGoalGz: number = Number.NaN;
   private settledBuildGoalGx: number = Number.NaN;
   private settledBuildGoalGz: number = Number.NaN;
-
+  private stuckCheckCalls: number = 0;
+  private lastProgressX: number = Number.NaN;
+  private lastProgressZ: number = Number.NaN;
   private losMemoGoalGx: number = Number.NaN;
   private losMemoGoalGz: number = Number.NaN;
   private losMemoHeroGx: number = Number.NaN;
   private losMemoHeroGz: number = Number.NaN;
+  private losMemoTopoRev: number = -1;
   private losMemoResult: boolean = false;
 
   constructor(engine: CapytorioFactoryEngine, host: StarterTutorialHost) {
@@ -580,8 +635,14 @@ export class TutorialHeroNavigator {
     this.walkWaypoints = [];
     this.walkWaypointIdx = 0;
     this.walkGoalTile = null;
+    this.walkPathTopoRev = -1;
+    this.activeBuildGoalGx = Number.NaN;
+    this.activeBuildGoalGz = Number.NaN;
     this.settledBuildGoalGx = Number.NaN;
     this.settledBuildGoalGz = Number.NaN;
+    this.stuckCheckCalls = 0;
+    this.lastProgressX = Number.NaN;
+    this.lastProgressZ = Number.NaN;
     this.invalidateLosMemo();
   }
 
@@ -590,15 +651,15 @@ export class TutorialHeroNavigator {
     this.losMemoGoalGz = Number.NaN;
     this.losMemoHeroGx = Number.NaN;
     this.losMemoHeroGz = Number.NaN;
+    this.losMemoTopoRev = -1;
     this.losMemoResult = false;
   }
 
   public getHeroGrid(): { gx: number; gz: number; floatGx: number; floatGz: number } {
     this.host.getHeroLocalPos(this.heroPosScratch);
-    const worldX = this.heroPosScratch.x + CAPYTORIO_WORLD_ORIGIN_X;
-    const worldZ = this.heroPosScratch.z + CAPYTORIO_WORLD_ORIGIN_Z;
-    const floatGx = worldToCapytorioGridX(worldX);
-    const floatGz = worldToCapytorioGridZ(worldZ);
+    // True continuous grid coordinates (without premature integer rounding)
+    const floatGx = this.heroPosScratch.x / CAPYTORIO_TILE_SIZE;
+    const floatGz = this.heroPosScratch.z / CAPYTORIO_TILE_SIZE;
     this.heroGridScratch.gx = Math.round(floatGx);
     this.heroGridScratch.gz = Math.round(floatGz);
     this.heroGridScratch.floatGx = floatGx;
@@ -612,23 +673,68 @@ export class TutorialHeroNavigator {
   }
 
   /**
-   * Ensures the hero is within `reachTiles` of `(gx, gz)`. Returns `true` when already in reach,
-   * or queues a walkable octile path with LOS memoization and returns `false` while walking.
+   * Ensures the hero is within `reachTiles` of `(gx, gz)` AND standing cleanly outside the
+   * current building footprint (plus upcoming planned solid footprints when a clear exterior tile exists).
+   * Returns `true` when already in a safe build position, or queues an obstacle-avoiding octile
+   * path and returns `false` while walking.
    */
   public ensureHeroNear(
     gx: number,
     gz: number,
     reachTiles: number,
-    standTargetOverride?: GridCoord | null
+    standTargetOverride?: GridCoord | null,
+    buildFootprint?: TutorialBuildFootprint | null,
+    upcomingSolidKeys?: ReadonlySet<string>
   ): boolean {
-    const dist = this.distHeroToTile(gx, gz);
-    if (dist <= reachTiles) {
+    const h = this.getHeroGrid();
+    const fpGx = buildFootprint ? buildFootprint.gx : gx;
+    const fpGz = buildFootprint ? buildFootprint.gz : gz;
+    const fpW = buildFootprint ? buildFootprint.w : 1;
+    const fpH = buildFootprint ? buildFootprint.h : 1;
+    const isSolidBuild = buildFootprint ? buildFootprint.isSolid !== false : false;
+    const targetCx = fpGx + (fpW - 1) * 0.5;
+    const targetCz = fpGz + (fpH - 1) * 0.5;
+    const dist = Math.hypot(h.floatGx - targetCx, h.floatGz - targetCz);
+
+    const inCurrentFootprint =
+      buildFootprint != null &&
+      isSolidBuild &&
+      isHeroInFootprintOrPlannedSolid(h.floatGx, h.floatGz, fpGx, fpGz, fpW, fpH, 0.55);
+    const inUpcomingSolid =
+      !inCurrentFootprint &&
+      buildFootprint != null &&
+      isSolidBuild &&
+      upcomingSolidKeys != null &&
+      upcomingSolidKeys.size > 0 &&
+      isHeroInFootprintOrPlannedSolid(
+        h.floatGx,
+        h.floatGz,
+        fpGx,
+        fpGz,
+        fpW,
+        fpH,
+        0.55,
+        upcomingSolidKeys
+      );
+
+    const sameBuildTarget = this.activeBuildGoalGx === gx && this.activeBuildGoalGz === gz;
+    const atChosenStand =
+      sameBuildTarget &&
+      this.walkGoalTile != null &&
+      Math.hypot(h.floatGx - this.walkGoalTile.gx, h.floatGz - this.walkGoalTile.gz) <= 0.5;
+
+    // If hero is in reach, outside the current building footprint, and either outside upcoming
+    // planned solids OR already standing at the best available exterior stand tile -> ready to place!
+    if (dist <= reachTiles && !inCurrentFootprint && (!inUpcomingSolid || atChosenStand)) {
       if (this.settledBuildGoalGx !== gx || this.settledBuildGoalGz !== gz) {
         this.walkWaypoints = [];
         this.walkWaypointIdx = 0;
         this.walkGoalTile = null;
+        this.activeBuildGoalGx = Number.NaN;
+        this.activeBuildGoalGz = Number.NaN;
         this.settledBuildGoalGx = gx;
         this.settledBuildGoalGz = gz;
+        this.stuckCheckCalls = 0;
       }
       return true;
     }
@@ -636,20 +742,65 @@ export class TutorialHeroNavigator {
     this.settledBuildGoalGx = Number.NaN;
     this.settledBuildGoalGz = Number.NaN;
 
-    const targetStandGx = standTargetOverride ? standTargetOverride.gx : gx;
-    const targetStandGz = standTargetOverride ? standTargetOverride.gz : gz;
+    const topoRev = this.engine.topologyRevision;
+
+    // Detect stall against an obstacle and force an immediate A* replan
+    let stalled = false;
+    if (sameBuildTarget && this.walkWaypointIdx < this.walkWaypoints.length) {
+      if (!Number.isFinite(this.lastProgressX)) {
+        this.lastProgressX = this.heroPosScratch.x;
+        this.lastProgressZ = this.heroPosScratch.z;
+        this.stuckCheckCalls = 0;
+      } else {
+        this.stuckCheckCalls++;
+        if (this.stuckCheckCalls >= 12) {
+          const movedM = Math.hypot(
+            this.heroPosScratch.x - this.lastProgressX,
+            this.heroPosScratch.z - this.lastProgressZ
+          );
+          this.lastProgressX = this.heroPosScratch.x;
+          this.lastProgressZ = this.heroPosScratch.z;
+          this.stuckCheckCalls = 0;
+          if (movedM < 0.18) {
+            stalled = true;
+          }
+        }
+      }
+    }
+
+    // Fast path: already walking on a valid path for this exact build target (zero per-tick recomputation!)
     if (
-      this.walkGoalTile &&
-      Math.abs(this.walkGoalTile.gx - targetStandGx) <= 1 &&
-      Math.abs(this.walkGoalTile.gz - targetStandGz) <= 1 &&
+      !stalled &&
+      sameBuildTarget &&
+      this.walkPathTopoRev === topoRev &&
+      this.walkGoalTile != null &&
       this.walkWaypointIdx < this.walkWaypoints.length
     ) {
       this.advanceWalkProgress();
       return false;
     }
 
-    const h = this.getHeroGrid();
+    let safeStand: GridCoord | null = standTargetOverride ?? null;
+    if (!safeStand && (buildFootprint != null || (upcomingSolidKeys && upcomingSolidKeys.size > 0))) {
+      safeStand = findSafeTutorialStandTile(
+        this.engine,
+        fpGx,
+        fpGz,
+        fpW,
+        fpH,
+        h.floatGx,
+        h.floatGz,
+        reachTiles,
+        upcomingSolidKeys,
+        isSolidBuild
+      );
+    }
+
+    const targetStandGx = safeStand ? safeStand.gx : gx;
+    const targetStandGz = safeStand ? safeStand.gz : gz;
+
     const goal =
+      safeStand ??
       findNearestWalkableHeroTile(
         this.engine,
         targetStandGx,
@@ -659,9 +810,31 @@ export class TutorialHeroNavigator {
         10
       ) ?? { gx: targetStandGx, gz: targetStandGz };
     this.walkGoalTile = goal;
+    this.activeBuildGoalGx = gx;
+    this.activeBuildGoalGz = gz;
+    this.walkPathTopoRev = topoRev;
+    this.lastProgressX = this.heroPosScratch.x;
+    this.lastProgressZ = this.heroPosScratch.z;
+    this.stuckCheckCalls = 0;
+
+    // If the best exterior stand tile is already where the hero stands and hero is in reach & outside current footprint, allow immediately
+    if (
+      dist <= reachTiles &&
+      !inCurrentFootprint &&
+      Math.hypot(h.floatGx - goal.gx, h.floatGz - goal.gz) <= 0.5
+    ) {
+      this.walkWaypoints = [];
+      this.walkWaypointIdx = 0;
+      this.walkGoalTile = null;
+      this.activeBuildGoalGx = Number.NaN;
+      this.activeBuildGoalGz = Number.NaN;
+      return true;
+    }
 
     let clearLos: boolean;
     if (
+      !stalled &&
+      this.losMemoTopoRev === topoRev &&
       this.losMemoHeroGx === h.gx &&
       this.losMemoHeroGz === h.gz &&
       this.losMemoGoalGx === goal.gx &&
@@ -669,11 +842,14 @@ export class TutorialHeroNavigator {
     ) {
       clearLos = this.losMemoResult;
     } else {
-      clearLos = hasClearHeroLineOfSight(this.engine, h.floatGx, h.floatGz, goal.gx, goal.gz);
+      clearLos =
+        !stalled &&
+        hasClearHeroLineOfSight(this.engine, h.floatGx, h.floatGz, goal.gx, goal.gz, 0.44);
       this.losMemoHeroGx = h.gx;
       this.losMemoHeroGz = h.gz;
       this.losMemoGoalGx = goal.gx;
       this.losMemoGoalGz = goal.gz;
+      this.losMemoTopoRev = topoRev;
       this.losMemoResult = clearLos;
     }
 
@@ -681,7 +857,16 @@ export class TutorialHeroNavigator {
       this.walkWaypoints = [goal];
       this.walkWaypointIdx = 0;
     } else {
-      const route = routeWalkableHeroPath(this.engine, { gx: h.gx, gz: h.gz }, goal);
+      this.startFloatScratch.x = h.floatGx;
+      this.startFloatScratch.z = h.floatGz;
+      const route = routeWalkableHeroPath(
+        this.engine,
+        { gx: h.gx, gz: h.gz },
+        goal,
+        safeStand ? 0 : 1,
+        6500,
+        this.startFloatScratch
+      );
       this.walkWaypoints = route && route.length > 0 ? route : [goal];
       this.walkWaypointIdx = 0;
     }
@@ -693,15 +878,32 @@ export class TutorialHeroNavigator {
    * Queues a continuous lookahead walk target ahead along a straight belt/pipe run without
    * clearing in-reach placement flow.
    */
-  public setLookaheadTarget(targetTile: GridCoord): void {
+  public setLookaheadTarget(targetTile: GridCoord, upcomingSolidKeys?: ReadonlySet<string>): void {
     const h = this.getHeroGrid();
     if (Math.hypot(h.floatGx - targetTile.gx, h.floatGz - targetTile.gz) <= 1.2) {
       return;
     }
+    const topoRev = this.engine.topologyRevision;
+    const preferred =
+      upcomingSolidKeys && upcomingSolidKeys.has(tileKey(targetTile.gx, targetTile.gz))
+        ? findSafeTutorialStandTile(
+            this.engine,
+            targetTile.gx,
+            targetTile.gz,
+            1,
+            1,
+            h.floatGx,
+            h.floatGz,
+            5,
+            upcomingSolidKeys,
+            false
+          ) ?? targetTile
+        : targetTile;
     if (
+      this.walkPathTopoRev === topoRev &&
       this.walkGoalTile &&
-      this.walkGoalTile.gx === targetTile.gx &&
-      this.walkGoalTile.gz === targetTile.gz &&
+      this.walkGoalTile.gx === preferred.gx &&
+      this.walkGoalTile.gz === preferred.gz &&
       this.walkWaypointIdx < this.walkWaypoints.length
     ) {
       this.advanceWalkProgress();
@@ -710,18 +912,28 @@ export class TutorialHeroNavigator {
     const goal =
       findNearestWalkableHeroTile(
         this.engine,
-        targetTile.gx,
-        targetTile.gz,
-        h.gx - targetTile.gx,
-        h.gz - targetTile.gz,
+        preferred.gx,
+        preferred.gz,
+        h.gx - preferred.gx,
+        h.gz - preferred.gz,
         6
-      ) ?? targetTile;
+      ) ?? preferred;
     this.walkGoalTile = goal;
-    if (hasClearHeroLineOfSight(this.engine, h.floatGx, h.floatGz, goal.gx, goal.gz)) {
+    this.walkPathTopoRev = topoRev;
+    if (hasClearHeroLineOfSight(this.engine, h.floatGx, h.floatGz, goal.gx, goal.gz, 0.44)) {
       this.walkWaypoints = [goal];
       this.walkWaypointIdx = 0;
     } else {
-      const route = routeWalkableHeroPath(this.engine, { gx: h.gx, gz: h.gz }, goal);
+      this.startFloatScratch.x = h.floatGx;
+      this.startFloatScratch.z = h.floatGz;
+      const route = routeWalkableHeroPath(
+        this.engine,
+        { gx: h.gx, gz: h.gz },
+        goal,
+        1,
+        6500,
+        this.startFloatScratch
+      );
       this.walkWaypoints = route && route.length > 0 ? route : [goal];
       this.walkWaypointIdx = 0;
     }
@@ -735,7 +947,7 @@ export class TutorialHeroNavigator {
       const wp = this.walkWaypoints[this.walkWaypointIdx];
       const d = Math.hypot(h.floatGx - wp.gx, h.floatGz - wp.gz);
       const isLast = this.walkWaypointIdx === this.walkWaypoints.length - 1;
-      if (d <= (isLast ? 0.95 : 1.35)) {
+      if (d <= (isLast ? 0.32 : 1.05)) {
         this.walkWaypointIdx++;
       } else {
         break;
@@ -760,7 +972,7 @@ export class TutorialHeroNavigator {
     this.walkTargetScratch.localX = gridToHeroLocalX(wp.gx);
     this.walkTargetScratch.localZ = gridToHeroLocalZ(wp.gz);
     this.walkTargetScratch.arriveRadius =
-      this.walkWaypointIdx === this.walkWaypoints.length - 1 ? 0.85 : 1.15;
+      this.walkWaypointIdx === this.walkWaypoints.length - 1 ? 0.7 : 0.95;
     this.walkTargetScratch.remainingMeters = remTiles * CAPYTORIO_TILE_SIZE;
     return this.walkTargetScratch;
   }

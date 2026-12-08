@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.99.0] - 2026-12-08 ([#135](https://github.com/shthed/capygame/pull/135))
+
+- Restored `>= 12`-tile inter-section buffers between the Capytorio Starter Mall, solid ore patches (`detectRawOrePatchZones`), mining drills, and smelters, enforced pure-ore drill footprints (`evaluateDrillOreMatch`), and expanded the Starter Mall into a dedicated base-expansion hub automating `Transport belt`, `Inserter`, `Assembling machine 1`, and `Electric mining drill` (plus `Iron gear wheel` and `Stone brick`). *(Est. ~1.5d by hand / ~25m AI)*
+- Separated the Science & Labs tutorial completely from Starter Mall output chests by tapping Iron and Copper plate buses via splitters into dedicated extendable ingredient lines (Iron Gears, 3:2 Copper Cable-to-Electronic Circuits, and Belt/Inserter Logistics Feeders) feeding extendable `10`-Red and `12`-Green double-row science wings whose half-belts merge onto 1 combined belt feeding all Labs. *(Est. ~2d by hand / ~35m AI)*
+- Upgraded Capybara hero pathfinding (`CapytorioHeroPathfinder.ts`, `CapytorioPlayController.ts`, and tutorial runners) with sub-tile diagonal-corner line-of-sight checks, squeezed-start exterior snapping, `topologyRevision` and stall replanning, and exterior non-trapping tutorial stand positioning (`findSafeTutorialStandTile`) so the Capybara immediately routes around buildings and stands out of the way of current and upcoming placements. *(Est. ~1.5d by hand / ~25m AI)*
+
 ## [1.98.0] - 2026-12-08 ([#134](https://github.com/shthed/capygame/pull/134))
 
 - Upgraded Meadow Sausage Dog intelligence with a zero-allocation cached 8-directional A* pathfinder (`CapytorioDogPathfinder.ts`) that routes cleanly around factory buildings, stone walls, gates, water, kennels, and trees while blacklisting walled-off targets and reserving tight building seams strictly as a fallback, and fixed the off-thread worker-physics `'snacking'` exclusion bug so a dog's head and first body segment never stretch away from the body while eating items. *(Est. ~2d by hand / ~25m AI)*

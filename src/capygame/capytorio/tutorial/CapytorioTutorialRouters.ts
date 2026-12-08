@@ -1125,13 +1125,13 @@ export function isHeroWalkTileSolid(
   }
   const m = engine.getMachineAt(gx, gz);
   if (!m) return false;
-  return isCapytorioMachineSolid(m.type, m.variantItemId);
+  return isCapytorioMachineSolid(m.type, m.variantItemId) && !engine.isGateOpen(m);
 }
 
 /**
  * Checks whether a straight line-of-sight corridor between two grid coordinates
  * stays clear of water, solid factory machinery, and the parked UFO hull with
- * lateral body clearance matching the Capybara's physical collision radius.
+ * lateral and diagonal body clearance matching the Capybara's physical collision radius.
  */
 export function hasClearHeroLineOfSight(
   engine: CapytorioFactoryEngine,
@@ -1139,7 +1139,7 @@ export function hasClearHeroLineOfSight(
   z0: number,
   x1: number,
   z1: number,
-  clearanceTiles: number = 0.42
+  clearanceTiles: number = 0.44
 ): boolean {
   const dx = x1 - x0;
   const dz = z1 - z0;
@@ -1148,8 +1148,10 @@ export function hasClearHeroLineOfSight(
 
   const nx = -dz / dist;
   const nz = dx / dist;
-  const steps = Math.max(2, Math.ceil(dist * 4));
+  const steps = Math.max(2, Math.ceil(dist * 5));
   const checkRails = clearanceTiles > 0.05;
+  let prevGx = Math.round(x0);
+  let prevGz = Math.round(z0);
 
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
@@ -1160,7 +1162,12 @@ export function hasClearHeroLineOfSight(
     if (isHeroWalkTileSolid(engine, cgx, cgz)) {
       return false;
     }
-    if (checkRails && i < steps) {
+    if (cgx !== prevGx && cgz !== prevGz) {
+      if (isHeroWalkTileSolid(engine, cgx, prevGz) || isHeroWalkTileSolid(engine, prevGx, cgz)) {
+        return false;
+      }
+    }
+    if (checkRails) {
       const lx = Math.round(px + nx * clearanceTiles);
       const lz = Math.round(pz + nz * clearanceTiles);
       if ((lx !== cgx || lz !== cgz) && isHeroWalkTileSolid(engine, lx, lz)) {
@@ -1171,9 +1178,130 @@ export function hasClearHeroLineOfSight(
       if ((rx !== cgx || rz !== cgz) && isHeroWalkTileSolid(engine, rx, rz)) {
         return false;
       }
+      // Check axis-aligned & diagonal corner offsets to match hero rounded-AABB squeeze
+      const gxMin = Math.round(px - clearanceTiles);
+      const gxMax = Math.round(px + clearanceTiles);
+      const gzMin = Math.round(pz - clearanceTiles);
+      const gzMax = Math.round(pz + clearanceTiles);
+      if (
+        ((gxMin !== cgx || gzMin !== cgz) && isHeroWalkTileSolid(engine, gxMin, gzMin)) ||
+        ((gxMin !== cgx || gzMax !== cgz) && isHeroWalkTileSolid(engine, gxMin, gzMax)) ||
+        ((gxMax !== cgx || gzMin !== cgz) && isHeroWalkTileSolid(engine, gxMax, gzMin)) ||
+        ((gxMax !== cgx || gzMax !== cgz) && isHeroWalkTileSolid(engine, gxMax, gzMax))
+      ) {
+        return false;
+      }
     }
+    prevGx = cgx;
+    prevGz = cgz;
   }
   return true;
+}
+
+/**
+ * Returns `true` if the hero's continuous grid position `(heroFloatGx, heroFloatGz)` lies inside
+ * a footprint `(fpGx..fpGx+fpW-1, fpGz..fpGz+fpH-1)` expanded by `marginTiles` (or inside an
+ * upcoming planned solid tile).
+ */
+export function isHeroInFootprintOrPlannedSolid(
+  heroFloatGx: number,
+  heroFloatGz: number,
+  fpGx: number,
+  fpGz: number,
+  fpW: number,
+  fpH: number,
+  marginTiles: number = 0.75,
+  upcomingSolidKeys?: ReadonlySet<string>
+): boolean {
+  const minX = fpGx - 0.5 - marginTiles;
+  const maxX = fpGx + fpW - 0.5 + marginTiles;
+  const minZ = fpGz - 0.5 - marginTiles;
+  const maxZ = fpGz + fpH - 0.5 + marginTiles;
+  if (heroFloatGx >= minX && heroFloatGx <= maxX && heroFloatGz >= minZ && heroFloatGz <= maxZ) {
+    return true;
+  }
+  if (upcomingSolidKeys && upcomingSolidKeys.size > 0) {
+    const hgx = Math.round(heroFloatGx);
+    const hgz = Math.round(heroFloatGz);
+    if (upcomingSolidKeys.has(tileKey(hgx, hgz))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Finds an exterior, non-trapping stand tile within `reachTiles` of a target building footprint
+ * so the Capybara stays out of the way of both the building currently being placed and upcoming
+ * planned solid buildings, never boxing itself into an enclosed courtyard.
+ */
+export function findSafeTutorialStandTile(
+  engine: CapytorioFactoryEngine,
+  fpGx: number,
+  fpGz: number,
+  fpW: number,
+  fpH: number,
+  heroFloatGx: number,
+  heroFloatGz: number,
+  reachTiles: number,
+  upcomingSolidKeys?: ReadonlySet<string>,
+  isCurrentSolid: boolean = true
+): GridCoord | null {
+  const cx = fpGx + (fpW - 1) * 0.5;
+  const cz = fpGz + (fpH - 1) * 0.5;
+  const maxR = Math.max(2, Math.min(10, Math.floor(reachTiles - 0.35)));
+  const minPad = isCurrentSolid ? 1 : 0;
+  const excMinX = fpGx - minPad;
+  const excMaxX = fpGx + fpW - 1 + minPad;
+  const excMinZ = fpGz - minPad;
+  const excMaxZ = fpGz + fpH - 1 + minPad;
+
+  let best: GridCoord | null = null;
+  let bestScore = Infinity;
+
+  const scanMinX = Math.floor(cx - maxR);
+  const scanMaxX = Math.ceil(cx + maxR);
+  const scanMinZ = Math.floor(cz - maxR);
+  const scanMaxZ = Math.ceil(cz + maxR);
+
+  for (let gz = scanMinZ; gz <= scanMaxZ; gz++) {
+    for (let gx = scanMinX; gx <= scanMaxX; gx++) {
+      const distToTarget = Math.hypot(gx - cx, gz - cz);
+      if (distToTarget > reachTiles - 0.4) continue;
+      if (gx >= excMinX && gx <= excMaxX && gz >= excMinZ && gz <= excMaxZ) continue;
+      if (isHeroWalkTileSolid(engine, gx, gz)) continue;
+
+      const k = tileKey(gx, gz);
+      const inUpcoming = Boolean(upcomingSolidKeys && upcomingSolidKeys.has(k));
+
+      let openNeighbors = 0;
+      let upcomingNeighbors = 0;
+      for (let d = 0; d < 4; d++) {
+        const nx = gx + CAPYTORIO_DIR_DX[d];
+        const nz = gz + CAPYTORIO_DIR_DZ[d];
+        const inCurFp = nx >= fpGx && nx <= fpGx + fpW - 1 && nz >= fpGz && nz <= fpGz + fpH - 1;
+        const inUpc = Boolean(upcomingSolidKeys && upcomingSolidKeys.has(tileKey(nx, nz)));
+        if (inUpc) upcomingNeighbors++;
+        if (!inCurFp && !inUpc && !isHeroWalkTileSolid(engine, nx, nz)) {
+          openNeighbors++;
+        }
+      }
+
+      const distFromHero = Math.hypot(gx - heroFloatGx, gz - heroFloatGz);
+      const upcomingPenalty = inUpcoming ? 40 : 0;
+      const trapPenalty = openNeighbors === 0 ? 60 : openNeighbors === 1 ? 16 : 0;
+      const crowdPenalty = upcomingNeighbors * 2.2;
+      const edgeGapPenalty = distToTarget < Math.max(fpW, fpH) * 0.5 + 1.1 ? 3.5 : 0;
+      const score = distFromHero + upcomingPenalty + trapPenalty + crowdPenalty + edgeGapPenalty;
+
+      if (score < bestScore) {
+        bestScore = score;
+        best = { gx, gz };
+      }
+    }
+  }
+
+  return best;
 }
 
 /**
@@ -1265,39 +1393,70 @@ export function routeWalkableHeroPath(
   start: GridCoord,
   goal: GridCoord,
   arriveTileRadius: number = 1,
-  maxExpansions: number = 6500
+  maxExpansions: number = 6500,
+  startFloat?: { x: number; z: number }
 ): GridCoord[] {
-  const startEuclid = Math.hypot(goal.gx - start.gx, goal.gz - start.gz);
+  const sFx = startFloat ? startFloat.x : start.gx;
+  const sFz = startFloat ? startFloat.z : start.gz;
+  let effectiveStart: GridCoord = start;
+  let startWasSolid = false;
+
+  // If the hero is squeezed tightly against a solid building (±0.46 tiles from building center),
+  // Math.round can land inside the building's solid tile; snap immediately to the open neighbor
+  // on the hero's actual side so A* begins cleanly in open space.
+  if (isHeroWalkTileSolid(engine, start.gx, start.gz)) {
+    startWasSolid = true;
+    const snapped = findNearestWalkableHeroTile(
+      engine,
+      start.gx,
+      start.gz,
+      sFx - start.gx,
+      sFz - start.gz,
+      4
+    );
+    if (snapped) {
+      effectiveStart = snapped;
+    }
+  }
+
+  const startEuclid = Math.hypot(goal.gx - effectiveStart.gx, goal.gz - effectiveStart.gz);
   const goalIsSolid = isHeroWalkTileSolid(engine, goal.gx, goal.gz);
 
-  if (startEuclid <= arriveTileRadius && (!goalIsSolid || arriveTileRadius > 0)) {
-    return goalIsSolid ? [{ gx: start.gx, gz: start.gz }] : [{ gx: goal.gx, gz: goal.gz }];
+  if (
+    !startWasSolid &&
+    startEuclid <= arriveTileRadius &&
+    (!goalIsSolid || arriveTileRadius > 0)
+  ) {
+    return goalIsSolid
+      ? [{ gx: effectiveStart.gx, gz: effectiveStart.gz }]
+      : [{ gx: goal.gx, gz: goal.gz }];
   }
 
   if (
+    !startWasSolid &&
     !goalIsSolid &&
-    hasClearHeroLineOfSight(engine, start.gx, start.gz, goal.gx, goal.gz, 0.42) &&
-    countStandingTreesOnSegment(engine, start.gx, start.gz, goal.gx, goal.gz, 2) < 2
+    hasClearHeroLineOfSight(engine, sFx, sFz, goal.gx, goal.gz, 0.44) &&
+    countStandingTreesOnSegment(engine, sFx, sFz, goal.gx, goal.gz, 2) < 2
   ) {
     return [{ gx: goal.gx, gz: goal.gz }];
   }
 
-  const minGx = Math.min(start.gx, goal.gx) - 36;
-  const maxGx = Math.max(start.gx, goal.gx) + 36;
-  const minGz = Math.min(start.gz, goal.gz) - 36;
-  const maxGz = Math.max(start.gz, goal.gz) + 36;
+  const minGx = Math.min(effectiveStart.gx, goal.gx) - 36;
+  const maxGx = Math.max(effectiveStart.gx, goal.gx) + 36;
+  const minGz = Math.min(effectiveStart.gz, goal.gz) - 36;
+  const maxGz = Math.max(effectiveStart.gz, goal.gz) + 36;
 
   const open: AStarNode[] = [];
   heapPush(open, {
-    gx: start.gx,
-    gz: start.gz,
+    gx: effectiveStart.gx,
+    gz: effectiveStart.gz,
     dir: -1,
     g: 0,
     f: startEuclid,
     parent: null,
   });
   const bestG = new Map<string, number>();
-  bestG.set(tileKey(start.gx, start.gz), 0);
+  bestG.set(tileKey(effectiveStart.gx, effectiveStart.gz), 0);
 
   let bestReached: AStarNode = open[0];
   let bestReachedDist = startEuclid;
@@ -1309,7 +1468,7 @@ export function routeWalkableHeroPath(
     expansions++;
 
     const distToGoal = Math.hypot(goal.gx - cur.gx, goal.gz - cur.gz);
-    const curIsStart = cur.gx === start.gx && cur.gz === start.gz;
+    const curIsStart = cur.gx === effectiveStart.gx && cur.gz === effectiveStart.gz;
     if (
       (!curIsStart || !isHeroWalkTileSolid(engine, cur.gx, cur.gz)) &&
       distToGoal < bestReachedDist
@@ -1387,13 +1546,16 @@ export function routeWalkableHeroPath(
   }
   raw.reverse();
   if (raw.length <= 1) {
+    if (startWasSolid) {
+      return [effectiveStart];
+    }
     if (goalIsSolid) {
       const safe = findNearestWalkableHeroTile(
         engine,
-        start.gx,
-        start.gz,
-        goal.gx - start.gx,
-        goal.gz - start.gz,
+        effectiveStart.gx,
+        effectiveStart.gz,
+        goal.gx - effectiveStart.gx,
+        goal.gz - effectiveStart.gz,
         4
       );
       return safe ? [safe] : [{ gx: goal.gx, gz: goal.gz }];
@@ -1409,7 +1571,7 @@ export function routeWalkableHeroPath(
     const anchor = raw[anchorIdx];
     for (let j = raw.length - 1; j > anchorIdx + 1; j--) {
       if (
-        hasClearHeroLineOfSight(engine, anchor.gx, anchor.gz, raw[j].gx, raw[j].gz, 0.42) &&
+        hasClearHeroLineOfSight(engine, anchor.gx, anchor.gz, raw[j].gx, raw[j].gz, 0.44) &&
         countStandingTreesOnSegment(engine, anchor.gx, anchor.gz, raw[j].gx, raw[j].gz, 2) < 2
       ) {
         nextIdx = j;
@@ -1420,7 +1582,18 @@ export function routeWalkableHeroPath(
     anchorIdx = nextIdx;
   }
 
-  return smoothed.length > 0 ? smoothed : [raw[raw.length - 1]];
+  if (smoothed.length > 0) {
+    const first = smoothed[0];
+    const needStartPivot =
+      (startWasSolid || !hasClearHeroLineOfSight(engine, sFx, sFz, first.gx, first.gz, 0.44)) &&
+      Math.hypot(effectiveStart.gx - sFx, effectiveStart.gz - sFz) > 0.15;
+    if (needStartPivot) {
+      smoothed.unshift(effectiveStart);
+    }
+    return smoothed;
+  }
+
+  return [raw[raw.length - 1]];
 }
 
 // ---------------------------------------------------------------------------

@@ -236,78 +236,80 @@ function buildBeltRowEntries(
 }
 
 /**
- * 12x9 double-sided 4-Lab Research Array (Red, Green, Military, and Chemical/Blue Science):
- * - Row 0: Red Science Belt (East) -> long-handed inserters at Row 2 (reach 2 -> Lab Row 4)
- * - Row 1: Green Science Belt (East) -> standard inserters at Row 2 (reach 1 -> Lab Row 3)
- * - Rows 3..5: 4 Labs (3x3 each at lx=0,3,6,9)
- * - Row 6: North-facing standard inserters (lx=1,4,7,10: Row 7 Military -> Lab Row 5) &
- *          North-facing long-handed inserters (lx=0,3,6,9: Row 8 Blue -> Lab Row 4)
+ * 14x9 double-sided 4-Lab Research Array with Combined Red+Green Single-Belt Feed:
+ * - Built-in West T-Junction Lane Merger:
+ *     - (1,0) South (`red_in`, entry at (1,-1) outside North edge): loads Red Science onto Lane 0 (full half belt)
+ *     - (0,2) East (`green_in`, entry at (-1,2) outside West edge) -> (1,2) North: loads Green Science onto Lane 1 (full half belt)
+ *     - Row 1 (1..13, East): SINGLE Combined Red+Green Science Belt feeding all 4 Labs!
+ * - Row 2: Standard inserters (lx=2,5,8,11) pull BOTH Red & Green from the 1 shared belt -> Labs Row 3
+ * - Rows 3..5: 4 Labs (3x3 each at lx=2,5,8,11)
+ * - Row 6: North-facing standard inserters (lx=3,6,9,12: Row 7 Military -> Lab Row 5) &
+ *          North-facing long-handed inserters (lx=2,5,8,11: Row 8 Blue -> Lab Row 4)
  * - Row 7: Military Science Belt (East)
  * - Row 8: Chemical (Blue) Science Belt (East)
- * - Poles at (2,2), (8,2), (2,6), (8,6) guarantee 100% power coverage and wire links <= 6 tiles.
- * - Expansion Runway: 24-tile open East corridor (lx=12..35) for infinite 2-Lab extension slices!
+ * - Poles at (4,2), (10,2), (4,6), (10,6) guarantee 100% power coverage and wire links <= 6 tiles.
+ * - Expansion Runway: 24-tile open East corridor (lx=14..37) for infinite 2-Lab extension slices!
  */
 export const SCIENCE_LAB_ARRAY_STAMP: TutorialStampSpec = {
   id: 'science_lab_array_4',
-  name: '4-Lab 4-Color Dual-Corridor Research Array',
-  width: 12,
+  name: '4-Lab Combined Red+Green Single-Belt Research Array',
+  width: 14,
   height: 9,
   allowMirror: true,
   entries: [
-    ...buildBeltRowEntries(0, 11, 0, 1, 'Red Science Lab Belt'),
-    ...buildBeltRowEntries(0, 11, 1, 1, 'Green Science Lab Belt'),
+    // Built-in Red (Lane 0) + Green (Lane 1) half-belt T-junction merger onto 1 combined Lab belt
+    { machineType: 'belt', toolId: 'transport_belt', lx: 1, lz: 0, dir: 2, label: 'Red Half-Belt Merge Entry' },
+    ...buildBeltRowEntries(1, 13, 1, 1, 'Combined Red+Green Science Lab Belt'),
+    { machineType: 'belt', toolId: 'transport_belt', lx: 0, lz: 2, dir: 1, label: 'Green Half-Belt Merge Stub' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 1, lz: 2, dir: 0, label: 'Green Half-Belt Merge Entry' },
     {
       machineType: 'lab',
       toolId: 'lab',
-      lx: 0,
+      lx: 2,
       lz: 3,
       dir: 0,
       label: 'Research Lab #1',
       thought:
-        'Labs consume Red, Green, Military, and Chemical (Blue) science packs from four dedicated belts with an open East runway for infinite Lab scaling.',
+        'Red Science rides one half-belt and Green Science rides the other half-belt, combining into 1 shared belt feeding all 4 Labs cleanly.',
     },
-    { machineType: 'lab', toolId: 'lab', lx: 3, lz: 3, dir: 0, label: 'Research Lab #2' },
-    { machineType: 'lab', toolId: 'lab', lx: 6, lz: 3, dir: 0, label: 'Research Lab #3' },
-    { machineType: 'lab', toolId: 'lab', lx: 9, lz: 3, dir: 0, label: 'Research Lab #4' },
-    // North Red (long-handed reach 2: z=0 -> z=4) & Green (reach 1: z=1 -> z=3) inserters
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 2, dir: 2, label: 'Lab #1 Red Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 2, dir: 2, label: 'Lab #1 Green Inserter' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Lab Array North Pole W' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 3, lz: 2, dir: 2, label: 'Lab #2 Red Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 2, dir: 2, label: 'Lab #2 Green Inserter' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 6, lz: 2, dir: 2, label: 'Lab #3 Red Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 7, lz: 2, dir: 2, label: 'Lab #3 Green Inserter' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 8, lz: 2, dir: 0, label: 'Lab Array North Pole E' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 9, lz: 2, dir: 2, label: 'Lab #4 Red Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 10, lz: 2, dir: 2, label: 'Lab #4 Green Inserter' },
+    { machineType: 'lab', toolId: 'lab', lx: 5, lz: 3, dir: 0, label: 'Research Lab #2' },
+    { machineType: 'lab', toolId: 'lab', lx: 8, lz: 3, dir: 0, label: 'Research Lab #3' },
+    { machineType: 'lab', toolId: 'lab', lx: 11, lz: 3, dir: 0, label: 'Research Lab #4' },
+    // North single-belt Red+Green standard inserters & poles
+    { machineType: 'inserter', toolId: 'inserter', lx: 2, lz: 2, dir: 2, label: 'Lab #1 Red+Green Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 4, lz: 2, dir: 0, label: 'Lab Array North Pole W' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 5, lz: 2, dir: 2, label: 'Lab #2 Red+Green Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 8, lz: 2, dir: 2, label: 'Lab #3 Red+Green Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 10, lz: 2, dir: 0, label: 'Lab Array North Pole E' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 11, lz: 2, dir: 2, label: 'Lab #4 Red+Green Inserter' },
     // South Military (reach 1: z=7 -> z=5) & Chemical/Blue (long-handed reach 2: z=8 -> z=4) inserters & poles
-    ...buildBeltRowEntries(0, 11, 7, 1, 'Military Science Lab Belt'),
-    ...buildBeltRowEntries(0, 11, 8, 1, 'Chemical Science Lab Belt'),
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 6, dir: 0, label: 'Lab #1 Blue Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 6, dir: 0, label: 'Lab #1 Military Inserter' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 6, dir: 0, label: 'Lab Array South Pole W' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 3, lz: 6, dir: 0, label: 'Lab #2 Blue Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 6, dir: 0, label: 'Lab #2 Military Inserter' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 6, lz: 6, dir: 0, label: 'Lab #3 Blue Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 7, lz: 6, dir: 0, label: 'Lab #3 Military Inserter' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 8, lz: 6, dir: 0, label: 'Lab Array South Pole E' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 9, lz: 6, dir: 0, label: 'Lab #4 Blue Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 10, lz: 6, dir: 0, label: 'Lab #4 Military Inserter' },
+    ...buildBeltRowEntries(0, 13, 7, 1, 'Military Science Lab Belt'),
+    ...buildBeltRowEntries(0, 13, 8, 1, 'Chemical Science Lab Belt'),
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 2, lz: 6, dir: 0, label: 'Lab #1 Blue Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 3, lz: 6, dir: 0, label: 'Lab #1 Military Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 4, lz: 6, dir: 0, label: 'Lab Array South Pole W' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 5, lz: 6, dir: 0, label: 'Lab #2 Blue Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 6, lz: 6, dir: 0, label: 'Lab #2 Military Inserter' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 8, lz: 6, dir: 0, label: 'Lab #3 Blue Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 9, lz: 6, dir: 0, label: 'Lab #3 Military Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 10, lz: 6, dir: 0, label: 'Lab Array South Pole E' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 11, lz: 6, dir: 0, label: 'Lab #4 Blue Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 12, lz: 6, dir: 0, label: 'Lab #4 Military Inserter' },
   ],
   ports: [
-    { id: 'red_in', kind: 'belt', flow: 'input', lx: 0, lz: 0, dir: 1, resourceTag: 'automation_science_pack' },
-    { id: 'green_in', kind: 'belt', flow: 'input', lx: 0, lz: 1, dir: 1, resourceTag: 'logistic_science_pack' },
+    { id: 'red_in', kind: 'belt', flow: 'input', lx: 1, lz: 0, dir: 2, resourceTag: 'automation_science_pack' },
+    { id: 'green_in', kind: 'belt', flow: 'input', lx: 0, lz: 2, dir: 1, resourceTag: 'logistic_science_pack' },
     { id: 'military_in', kind: 'belt', flow: 'input', lx: 0, lz: 7, dir: 1, resourceTag: 'military_science_pack' },
     { id: 'blue_in', kind: 'belt', flow: 'input', lx: 0, lz: 8, dir: 1, resourceTag: 'chemical_science_pack' },
-    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 2, lz: 2, dir: 0 },
+    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 4, lz: 2, dir: 0 },
   ],
-  expansionRunway: { lx: 12, lz: 0, width: 24, height: 9, required: false },
+  expansionRunway: { lx: 14, lz: 0, width: 24, height: 9, required: false },
 };
 
 /**
  * 6x9 Repeatable 2-Lab Extension Slice:
- * Splices directly onto the downstream end of `SCIENCE_LAB_ARRAY_STAMP` (`lx = 12 + 6*k`) so
- * all 4 science belts (`Red, Green, Military, Blue`) and poles (`6`-tile wire pitch) extend infinitely!
+ * Splices directly onto the downstream end of `SCIENCE_LAB_ARRAY_STAMP` (`lx = 14 + 6*k`) so
+ * the combined Red+Green belt (Row 1), Military belt (Row 7), Blue belt (Row 8), and poles extend infinitely!
  */
 export const SCIENCE_LAB_EXTENSION_STAMP: TutorialStampSpec = {
   id: 'science_lab_extension_2',
@@ -316,8 +318,7 @@ export const SCIENCE_LAB_EXTENSION_STAMP: TutorialStampSpec = {
   height: 9,
   allowMirror: true,
   entries: [
-    ...buildBeltRowEntries(0, 5, 0, 1, 'Extended Red Science Belt'),
-    ...buildBeltRowEntries(0, 5, 1, 1, 'Extended Green Science Belt'),
+    ...buildBeltRowEntries(0, 5, 1, 1, 'Extended Combined Red+Green Science Belt'),
     {
       machineType: 'lab',
       toolId: 'lab',
@@ -326,14 +327,12 @@ export const SCIENCE_LAB_EXTENSION_STAMP: TutorialStampSpec = {
       dir: 0,
       label: 'Expanded Research Lab #A',
       thought:
-        'Splicing a 2-Lab extension directly onto the protected Lab runway doubles research speed with zero belt rerouting.',
+        'Splicing a 2-Lab extension directly onto the protected Lab runway extends the combined Red+Green belt with zero rerouting.',
     },
     { machineType: 'lab', toolId: 'lab', lx: 3, lz: 3, dir: 0, label: 'Expanded Research Lab #B' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 2, dir: 2, label: 'Ext Lab #A Red Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 2, dir: 2, label: 'Ext Lab #A Green Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 0, lz: 2, dir: 2, label: 'Ext Lab #A Red+Green Inserter' },
     { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Ext Lab North Pole' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 3, lz: 2, dir: 2, label: 'Ext Lab #B Red Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 2, dir: 2, label: 'Ext Lab #B Green Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 3, lz: 2, dir: 2, label: 'Ext Lab #B Red+Green Inserter' },
     ...buildBeltRowEntries(0, 5, 7, 1, 'Extended Military Science Belt'),
     ...buildBeltRowEntries(0, 5, 8, 1, 'Extended Chemical Science Belt'),
     { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 6, dir: 0, label: 'Ext Lab #A Blue Inserter' },
@@ -343,7 +342,6 @@ export const SCIENCE_LAB_EXTENSION_STAMP: TutorialStampSpec = {
     { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 6, dir: 0, label: 'Ext Lab #B Military Inserter' },
   ],
   ports: [
-    { id: 'red_in', kind: 'belt', flow: 'input', lx: 0, lz: 0, dir: 1, resourceTag: 'automation_science_pack' },
     { id: 'green_in', kind: 'belt', flow: 'input', lx: 0, lz: 1, dir: 1, resourceTag: 'logistic_science_pack' },
     { id: 'military_in', kind: 'belt', flow: 'input', lx: 0, lz: 7, dir: 1, resourceTag: 'military_science_pack' },
     { id: 'blue_in', kind: 'belt', flow: 'input', lx: 0, lz: 8, dir: 1, resourceTag: 'chemical_science_pack' },
@@ -353,126 +351,393 @@ export const SCIENCE_LAB_EXTENSION_STAMP: TutorialStampSpec = {
 };
 
 /**
- * 6x8 Head-Fed / Head-Drained Two-Assembler Red Science (Automation science pack) Wing:
- * - Row 0: Copper Plate Belt (East, enters at (0,0)) -> long-handed inserters at Row 2
- * - Row 1: Iron Gear Belt (East, enters at (0,1)) -> standard inserters at Row 2
- * - Rows 3..5: 2 Assemblers crafting `automation_science_pack`
- * - Row 6: Output inserters -> Row 7 Red Science Output Belt (West, exits head at (0,7))
- * - Entire East tail (lx=6..17) stays 100% clear for infinite 2-assembler extensions!
+ * 6x7 Dedicated Extendable Iron Gear Line for Red Science (4.0 gears/s, open 12x7 East runway):
+ * Completely separate from the Starter Mall so Science never drains base-expansion gear chests!
  */
-export const RED_SCIENCE_WING_STAMP: TutorialStampSpec = {
-  id: 'science_red_wing',
-  name: 'Automation (Red) Science Wing',
+export const SCIENCE_GEAR_LINE_STAMP: TutorialStampSpec = {
+  id: 'science_red_gear_line',
+  name: 'Dedicated Science Iron Gear Line',
   width: 6,
-  height: 8,
+  height: 7,
   allowMirror: true,
   entries: [
-    ...buildBeltRowEntries(0, 5, 0, 1, 'Red Science Copper Belt'),
-    ...buildBeltRowEntries(0, 5, 1, 1, 'Red Science Gear Belt'),
+    ...buildBeltRowEntries(0, 5, 0, 1, 'Science Gear Iron Belt'),
+    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 1, dir: 2, label: 'Sci Gear #1 Iron In' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 1, dir: 0, label: 'Sci Gear North Pole' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 1, dir: 2, label: 'Sci Gear #2 Iron In' },
     {
       machineType: 'assembler',
       toolId: 'assembling_machine_1',
       lx: 0,
-      lz: 3,
+      lz: 2,
       dir: 0,
-      label: 'Red Science Assembler #1',
-      recipeId: 'automation_science_pack',
+      label: 'Science Iron Gear Assembler #1',
+      recipeId: 'iron_gear_wheel',
       thought:
-        'Two head-fed Automation Science assemblers turn Copper Plates and Iron Gears into steady Red Science while keeping the East tail wide open to double in-place.',
+        'Dedicated extendable Iron Gear assemblers supply Red Science directly from the Iron plate bus—keeping the Starter Mall 100% separate for base expansion.',
     },
     {
       machineType: 'assembler',
       toolId: 'assembling_machine_1',
       lx: 3,
-      lz: 3,
+      lz: 2,
       dir: 0,
-      label: 'Red Science Assembler #2',
-      recipeId: 'automation_science_pack',
+      label: 'Science Iron Gear Assembler #2',
+      recipeId: 'iron_gear_wheel',
     },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 2, dir: 2, label: 'Red #1 Copper Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 2, dir: 2, label: 'Red #1 Gear Inserter' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Red Wing North Pole' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 3, lz: 2, dir: 2, label: 'Red #2 Copper Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 2, dir: 2, label: 'Red #2 Gear Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 6, dir: 2, label: 'Red #1 Output Inserter' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 6, dir: 0, label: 'Red Wing South Pole' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 6, dir: 2, label: 'Red #2 Output Inserter' },
-    ...buildBeltRowEntries(0, 5, 7, 3, 'Red Science Output Belt'),
+    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 5, dir: 2, label: 'Sci Gear #1 Out' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 5, dir: 0, label: 'Sci Gear South Pole' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 5, dir: 2, label: 'Sci Gear #2 Out' },
+    ...buildBeltRowEntries(0, 5, 6, 3, 'Science Gear Output Belt'),
   ],
   ports: [
-    { id: 'copper_in', kind: 'belt', flow: 'input', lx: 0, lz: 0, dir: 1, resourceTag: 'copper_plate' },
-    { id: 'gear_in', kind: 'belt', flow: 'input', lx: 0, lz: 1, dir: 1, resourceTag: 'iron_gear_wheel' },
-    { id: 'red_out', kind: 'belt', flow: 'output', lx: 0, lz: 7, dir: 3, resourceTag: 'automation_science_pack' },
-    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 2, lz: 2, dir: 0 },
+    { id: 'iron_in', kind: 'belt', flow: 'input', lx: 0, lz: 0, dir: 1, resourceTag: 'iron_plate' },
+    { id: 'gear_out', kind: 'belt', flow: 'output', lx: 0, lz: 6, dir: 3, resourceTag: 'iron_gear_wheel' },
+    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 2, lz: 1, dir: 0 },
   ],
-  expansionRunway: { lx: 6, lz: 0, width: 12, height: 8, required: false },
-};
-
-export const RED_SCIENCE_WING_EXTENSION_STAMP: TutorialStampSpec = {
-  ...RED_SCIENCE_WING_STAMP,
-  id: 'science_red_wing_ext',
-  name: 'Automation (Red) Science Wing Extension',
+  expansionRunway: { lx: 6, lz: 0, width: 12, height: 7, required: false },
 };
 
 /**
- * 6x8 Head-Fed / Head-Drained Two-Assembler Green Science (Logistic science pack) Wing:
- * - Row 0: Transport Belt Input Belt (East, enters (0,0)) -> long-handed inserters at Row 2
- * - Row 1: Inserter Input Belt (East, enters (0,1)) -> standard inserters at Row 2
- * - Rows 3..5: 2 Assemblers crafting `logistic_science_pack`
- * - Row 6: Output inserters -> Row 7 Green Science Output Belt (West, exits head at (0,7))
+ * 18x10 Extendable Double-Row 10-Assembler Red Science (Automation science pack) Production Line:
+ * - Built-in West T-Junction Lane Merger with outer West stubs at (0,3) Copper & (0,5) Gear
+ *   merges Copper (Lane 0) + Iron Gears (Lane 1) onto central mixed belt Row 4 East (lx=1..17).
+ * - 5 North + 5 South assemblers (`10` AM1s = `2.0` packs/s nominal) output onto Row 5 West -> (2,9) South.
+ * - Open 18x10 East expansion runway allows splicing repeatable 4-assembler slices right up to a full half-belt!
  */
-export const GREEN_SCIENCE_WING_STAMP: TutorialStampSpec = {
-  id: 'science_green_wing',
-  name: 'Logistic (Green) Science Wing',
-  width: 6,
-  height: 8,
+export const RED_SCIENCE_WING_STAMP: TutorialStampSpec = {
+  id: 'science_red_wing',
+  name: 'Extendable 10-Assembler Red Science Line',
+  width: 18,
+  height: 10,
   allowMirror: true,
   entries: [
-    ...buildBeltRowEntries(0, 5, 0, 1, 'Green Science Belt Input'),
-    ...buildBeltRowEntries(0, 5, 1, 1, 'Green Science Inserter Input'),
+    // West T-merge head: Copper (0,3)->(1,3) South -> Lane 0, Gear (0,5)->(1,5) North -> Lane 1 of (1,4) East
+    { machineType: 'belt', toolId: 'transport_belt', lx: 0, lz: 3, dir: 1, label: 'Red Line Copper Stub' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 1, lz: 3, dir: 2, label: 'Red Line Copper Merge' },
+    ...buildBeltRowEntries(1, 17, 4, 1, 'Red Science Mixed Copper+Gear Belt'),
+    { machineType: 'belt', toolId: 'transport_belt', lx: 0, lz: 5, dir: 1, label: 'Red Line Gear Stub' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 1, lz: 5, dir: 0, label: 'Red Line Gear Merge' },
+    // Output spine: Row 5 West (17..3) -> vertical South exit (2,5..9)
+    ...buildBeltRowEntries(3, 17, 5, 3, 'Red Science Output Spine'),
+    { machineType: 'belt', toolId: 'transport_belt', lx: 2, lz: 5, dir: 2, label: 'Red Output Turn' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 2, lz: 6, dir: 2, label: 'Red Output Exit' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 2, lz: 7, dir: 2, label: 'Red Output Exit' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 2, lz: 8, dir: 2, label: 'Red Output Exit' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 2, lz: 9, dir: 2, label: 'Red Output Exit' },
+    // North Row: 5 Red Science Assemblers + Inserters + Poles
+    ...[3, 6, 9, 12, 15].flatMap((lx, idx) => [
+      {
+        machineType: 'assembler' as const,
+        toolId: 'assembling_machine_1' as const,
+        lx,
+        lz: 0,
+        dir: 0 as const,
+        label: `Red Science Assembler #${idx + 1}`,
+        recipeId: 'automation_science_pack' as const,
+        ...(idx === 0
+          ? {
+              thought:
+                'Ten opposing Automation Science assemblers share one mixed Copper+Gear center belt and one Red Science output spine—extendable East all the way to a full half-belt!',
+            }
+          : {}),
+      },
+      { machineType: 'inserter' as const, toolId: 'inserter' as const, lx, lz: 3, dir: 0 as const, label: `Red N#${idx + 1} In` },
+      { machineType: 'inserter' as const, toolId: 'long_handed_inserter' as const, lx: lx + 1, lz: 3, dir: 2 as const, label: `Red N#${idx + 1} Out` },
+    ]),
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 5, lz: 3, dir: 0, label: 'Red Line N Pole #1' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 11, lz: 3, dir: 0, label: 'Red Line N Pole #2' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 17, lz: 3, dir: 0, label: 'Red Line N Pole #3' },
+    // South Row: 5 Red Science Assemblers + Inserters + Poles
+    ...[3, 6, 9, 12, 15].flatMap((lx, idx) => [
+      {
+        machineType: 'assembler' as const,
+        toolId: 'assembling_machine_1' as const,
+        lx,
+        lz: 7,
+        dir: 0 as const,
+        label: `Red Science Assembler #${idx + 6}`,
+        recipeId: 'automation_science_pack' as const,
+      },
+      { machineType: 'inserter' as const, toolId: 'long_handed_inserter' as const, lx, lz: 6, dir: 2 as const, label: `Red S#${idx + 1} In` },
+      { machineType: 'inserter' as const, toolId: 'inserter' as const, lx: lx + 1, lz: 6, dir: 0 as const, label: `Red S#${idx + 1} Out` },
+    ]),
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 5, lz: 6, dir: 0, label: 'Red Line S Pole #1' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 11, lz: 6, dir: 0, label: 'Red Line S Pole #2' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 17, lz: 6, dir: 0, label: 'Red Line S Pole #3' },
+  ],
+  ports: [
+    { id: 'copper_in', kind: 'belt', flow: 'input', lx: 0, lz: 3, dir: 1, resourceTag: 'copper_plate' },
+    { id: 'gear_in', kind: 'belt', flow: 'input', lx: 0, lz: 5, dir: 1, resourceTag: 'iron_gear_wheel' },
+    { id: 'red_out', kind: 'belt', flow: 'output', lx: 2, lz: 9, dir: 2, resourceTag: 'automation_science_pack' },
+    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 5, lz: 3, dir: 0 },
+  ],
+  expansionRunway: { lx: 18, lz: 0, width: 18, height: 10, required: false },
+};
+
+/**
+ * 6x10 Repeatable 4-Assembler Red Science Extension Slice (splices onto Row 4 East + Row 5 West).
+ */
+export const RED_SCIENCE_WING_EXTENSION_STAMP: TutorialStampSpec = {
+  id: 'science_red_wing_ext',
+  name: 'Red Science 4-Assembler Extension Slice',
+  width: 6,
+  height: 10,
+  allowMirror: true,
+  entries: [
+    ...buildBeltRowEntries(0, 5, 4, 1, 'Ext Red Mixed Input Belt'),
+    ...buildBeltRowEntries(0, 5, 5, 3, 'Ext Red Output Belt'),
+    ...[0, 3].flatMap((lx, idx) => [
+      { machineType: 'assembler' as const, toolId: 'assembling_machine_1' as const, lx, lz: 0, dir: 0 as const, label: `Ext Red N#${idx + 1}`, recipeId: 'automation_science_pack' as const },
+      { machineType: 'inserter' as const, toolId: 'inserter' as const, lx, lz: 3, dir: 0 as const, label: `Ext Red N#${idx + 1} In` },
+      { machineType: 'inserter' as const, toolId: 'long_handed_inserter' as const, lx: lx + 1, lz: 3, dir: 2 as const, label: `Ext Red N#${idx + 1} Out` },
+      { machineType: 'assembler' as const, toolId: 'assembling_machine_1' as const, lx, lz: 7, dir: 0 as const, label: `Ext Red S#${idx + 1}`, recipeId: 'automation_science_pack' as const },
+      { machineType: 'inserter' as const, toolId: 'long_handed_inserter' as const, lx, lz: 6, dir: 2 as const, label: `Ext Red S#${idx + 1} In` },
+      { machineType: 'inserter' as const, toolId: 'inserter' as const, lx: lx + 1, lz: 6, dir: 0 as const, label: `Ext Red S#${idx + 1} Out` },
+    ]),
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 3, dir: 0, label: 'Ext Red N Pole' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 6, dir: 0, label: 'Ext Red S Pole' },
+  ],
+  ports: [
+    { id: 'mixed_in', kind: 'belt', flow: 'input', lx: 0, lz: 4, dir: 1, resourceTag: 'copper_plate' },
+    { id: 'red_out', kind: 'belt', flow: 'output', lx: 0, lz: 5, dir: 3, resourceTag: 'automation_science_pack' },
+    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 2, lz: 3, dir: 0 },
+  ],
+  expansionRunway: { lx: 6, lz: 0, width: 12, height: 10, required: false },
+};
+
+/**
+ * 9x12 Dedicated Extendable 3:2 Copper Cable -> Electronic Circuit Line for Science (4.0 circuits/s):
+ * Classic Factorio 3:2 direct-insertion ratio with open 12x12 East expansion runway.
+ */
+export const SCIENCE_CIRCUIT_LINE_STAMP: TutorialStampSpec = {
+  id: 'science_circuit_line_3_2',
+  name: 'Dedicated Science 3:2 Electronic Circuit Line',
+  width: 9,
+  height: 12,
+  allowMirror: true,
+  entries: [
+    ...buildBeltRowEntries(0, 8, 0, 1, 'Science Circuit Copper Belt'),
+    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 1, dir: 2, label: 'Sci Cable #1 Copper In' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 1, dir: 0, label: 'Sci Circuit N Pole W' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 1, dir: 2, label: 'Sci Cable #2 Copper In' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 6, lz: 1, dir: 0, label: 'Sci Circuit N Pole E' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 7, lz: 1, dir: 2, label: 'Sci Cable #3 Copper In' },
     {
       machineType: 'assembler',
       toolId: 'assembling_machine_1',
       lx: 0,
-      lz: 3,
+      lz: 2,
       dir: 0,
-      label: 'Green Science Assembler #1',
-      recipeId: 'logistic_science_pack',
+      label: 'Science Copper Cable #1',
+      recipeId: 'copper_cable',
       thought:
-        'Tapping Transport Belts and Inserters directly from our Starter Mall automates Green Science with an open East tail for future doubling.',
+        'A dedicated 3:2 Copper Cable to Electronic Circuit line supplies Green Science mass production without touching our Starter Mall.',
     },
+    { machineType: 'assembler', toolId: 'assembling_machine_1', lx: 3, lz: 2, dir: 0, label: 'Science Copper Cable #2', recipeId: 'copper_cable' },
+    { machineType: 'assembler', toolId: 'assembling_machine_1', lx: 6, lz: 2, dir: 0, label: 'Science Copper Cable #3', recipeId: 'copper_cable' },
+    // Direct-insertion 3:2 Cable -> Circuit bridge
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 0, lz: 5, dir: 0, label: 'Sci Circuit Mid Pole W' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 5, dir: 2, label: 'Cable #1 -> Circuit #1 A' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 2, lz: 5, dir: 2, label: 'Cable #1 -> Circuit #1 B' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 3, lz: 5, dir: 2, label: 'Cable #2 -> Circuit #1' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 4, lz: 5, dir: 0, label: 'Sci Circuit Mid Pole C' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 5, lz: 5, dir: 2, label: 'Cable #2 -> Circuit #2' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 6, lz: 5, dir: 2, label: 'Cable #3 -> Circuit #2 A' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 7, lz: 5, dir: 2, label: 'Cable #3 -> Circuit #2 B' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 8, lz: 5, dir: 0, label: 'Sci Circuit Mid Pole E' },
+    { machineType: 'assembler', toolId: 'assembling_machine_1', lx: 1, lz: 6, dir: 0, label: 'Science Electronic Circuit #1', recipeId: 'electronic_circuit' },
+    { machineType: 'assembler', toolId: 'assembling_machine_1', lx: 5, lz: 6, dir: 0, label: 'Science Electronic Circuit #2', recipeId: 'electronic_circuit' },
+    // Row 9: Iron input (Row 10) & Circuit output (Row 11)
+    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 9, dir: 0, label: 'Sci Circuit #1 Iron In' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 2, lz: 9, dir: 2, label: 'Sci Circuit #1 Out' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 3, lz: 9, dir: 0, label: 'Sci Circuit S Pole W' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 5, lz: 9, dir: 0, label: 'Sci Circuit #2 Iron In' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 6, lz: 9, dir: 2, label: 'Sci Circuit #2 Out' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 7, lz: 9, dir: 0, label: 'Sci Circuit S Pole E' },
+    ...buildBeltRowEntries(0, 8, 10, 1, 'Science Circuit Iron Belt'),
+    ...buildBeltRowEntries(0, 8, 11, 3, 'Science Circuit Output Belt'),
+  ],
+  ports: [
+    { id: 'copper_in', kind: 'belt', flow: 'input', lx: 0, lz: 0, dir: 1, resourceTag: 'copper_plate' },
+    { id: 'iron_in', kind: 'belt', flow: 'input', lx: 0, lz: 10, dir: 1, resourceTag: 'iron_plate' },
+    { id: 'circuit_out', kind: 'belt', flow: 'output', lx: 0, lz: 11, dir: 3, resourceTag: 'electronic_circuit' },
+    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 2, lz: 1, dir: 0 },
+  ],
+  expansionRunway: { lx: 9, lz: 0, width: 12, height: 12, required: false },
+};
+
+/**
+ * 9x15 Dedicated Extendable Green Science Logistics Feeder (2 Gears = 4.0/s -> 1 Belt = 4.0/s + 1 Inserter = 2.0/s):
+ * Produces dedicated Transport Belts and Inserters strictly for Green Science mass production (12 AM1s = 2.0/s),
+ * with Transport Belt fed ahead of Inserter so neither ingredient can ever starve the other.
+ */
+export const SCIENCE_LOGISTICS_FEEDER_STAMP: TutorialStampSpec = {
+  id: 'science_green_logistics_feeder',
+  name: 'Dedicated Science Belt & Inserter Feeder',
+  width: 9,
+  height: 15,
+  allowMirror: true,
+  entries: [
+    ...buildBeltRowEntries(0, 8, 0, 3, 'Science Transport Belt Out'),
+    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 1, dir: 0, label: 'Sci Belt Out Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 1, dir: 0, label: 'Sci Feeder Top Pole W' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 6, lz: 1, dir: 0, label: 'Sci Feeder Top Pole E' },
+    // North Row: Transport Belt (0,2) FIRST on Iron -> Gear #1 (3,2) -> Gear #2 (6,2)
     {
       machineType: 'assembler',
       toolId: 'assembling_machine_1',
-      lx: 3,
-      lz: 3,
+      lx: 0,
+      lz: 2,
       dir: 0,
-      label: 'Green Science Assembler #2',
-      recipeId: 'logistic_science_pack',
+      label: 'Science Transport Belt Assembler',
+      recipeId: 'transport_belt',
+      thought:
+        'Dedicated Science Gear, Transport Belt, and Inserter lines feed Green Science at mass-production rates while keeping your Starter Mall untouched.',
     },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 2, dir: 2, label: 'Green #1 Belt Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 2, dir: 2, label: 'Green #1 Ins Input' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Green Wing North Pole' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 3, lz: 2, dir: 2, label: 'Green #2 Belt Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 2, dir: 2, label: 'Green #2 Ins Input' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 6, dir: 2, label: 'Green #1 Output Inserter' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 6, dir: 0, label: 'Green Wing South Pole' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 6, dir: 2, label: 'Green #2 Output Inserter' },
-    ...buildBeltRowEntries(0, 5, 7, 3, 'Green Science Output Belt'),
+    { machineType: 'assembler', toolId: 'assembling_machine_1', lx: 3, lz: 2, dir: 0, label: 'Science Green Gear #1', recipeId: 'iron_gear_wheel' },
+    { machineType: 'assembler', toolId: 'assembling_machine_1', lx: 6, lz: 2, dir: 0, label: 'Science Green Gear #2', recipeId: 'iron_gear_wheel' },
+    // Row 5: North inserter strip between North assemblers & Row 6 Iron (East) / Row 7 Gear (West)
+    { machineType: 'inserter', toolId: 'inserter', lx: 0, lz: 5, dir: 0, label: 'Sci Belt Iron In' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 1, lz: 5, dir: 0, label: 'Sci Belt Gear In' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 5, dir: 0, label: 'Sci Feeder Mid Pole W' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 3, lz: 5, dir: 0, label: 'Green Gear #1 Iron In' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 4, lz: 5, dir: 2, label: 'Green Gear #1 Out' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 6, lz: 5, dir: 0, label: 'Green Gear #2 Iron In' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 7, lz: 5, dir: 2, label: 'Green Gear #2 Out' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 8, lz: 5, dir: 0, label: 'Sci Feeder Mid Pole E' },
+    // Row 6: Iron Plate bus (East), Row 7: Internal Gear bus (West, feeding lx=0 Belt & Inserter)
+    ...buildBeltRowEntries(0, 8, 6, 1, 'Science Logistics Iron Belt'),
+    ...buildBeltRowEntries(0, 8, 7, 3, 'Science Logistics Gear Belt'),
+    // Row 8: South inserter strip feeding Science Inserter Assembler FIRST on Iron (lx=0) & Gears (lx=1)
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 8, dir: 2, label: 'Sci Inserter Iron In' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 8, dir: 2, label: 'Sci Inserter Gear In' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 8, dir: 0, label: 'Sci Feeder Ins Pole' },
+    // Rows 9..11: Dedicated Science Inserter Assembler (2.0 inserters/s = full 12-assembler Green Science feed)
+    { machineType: 'assembler', toolId: 'assembling_machine_1', lx: 0, lz: 9, dir: 0, label: 'Science Inserter Assembler', recipeId: 'inserter' },
+    // Row 12: Circuit input (Row 13) & Inserter output (Row 14)
+    { machineType: 'inserter', toolId: 'inserter', lx: 0, lz: 12, dir: 0, label: 'Sci Inserter Circuit In' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 1, lz: 12, dir: 2, label: 'Sci Inserter Out' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 12, dir: 0, label: 'Sci Feeder Bottom Pole' },
+    ...buildBeltRowEntries(0, 8, 13, 1, 'Science Logistics Circuit Belt'),
+    ...buildBeltRowEntries(0, 8, 14, 3, 'Science Inserter Output Belt'),
   ],
   ports: [
-    { id: 'belt_in', kind: 'belt', flow: 'input', lx: 0, lz: 0, dir: 1, resourceTag: 'transport_belt' },
-    { id: 'inserter_in', kind: 'belt', flow: 'input', lx: 0, lz: 1, dir: 1, resourceTag: 'inserter' },
-    { id: 'green_out', kind: 'belt', flow: 'output', lx: 0, lz: 7, dir: 3, resourceTag: 'logistic_science_pack' },
-    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 2, lz: 2, dir: 0 },
+    { id: 'belt_out', kind: 'belt', flow: 'output', lx: 0, lz: 0, dir: 3, resourceTag: 'transport_belt' },
+    { id: 'iron_in', kind: 'belt', flow: 'input', lx: 0, lz: 6, dir: 1, resourceTag: 'iron_plate' },
+    { id: 'circuit_in', kind: 'belt', flow: 'input', lx: 0, lz: 13, dir: 1, resourceTag: 'electronic_circuit' },
+    { id: 'inserter_out', kind: 'belt', flow: 'output', lx: 0, lz: 14, dir: 3, resourceTag: 'inserter' },
+    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 2, lz: 5, dir: 0 },
   ],
-  expansionRunway: { lx: 6, lz: 0, width: 12, height: 8, required: false },
+  expansionRunway: { lx: 9, lz: 0, width: 12, height: 15, required: false },
 };
 
+/**
+ * 21x10 Extendable Double-Row 12-Assembler Green Science (Logistic science pack) Production Line:
+ * - Built-in West T-Junction Lane Merger with outer West stubs at (0,3) Belt & (0,5) Inserter
+ *   merges Transport Belts (Lane 0) + Inserters (Lane 1) onto central mixed belt Row 4 East (lx=1..20).
+ * - 6 North + 6 South assemblers (`12` AM1s = `2.0` packs/s nominal) output onto Row 5 West -> (2,9) South.
+ * - Open 18x10 East expansion runway allows splicing repeatable 4-assembler slices right up to a full half-belt!
+ */
+export const GREEN_SCIENCE_WING_STAMP: TutorialStampSpec = {
+  id: 'science_green_wing',
+  name: 'Extendable 12-Assembler Green Science Line',
+  width: 21,
+  height: 10,
+  allowMirror: true,
+  entries: [
+    // West T-merge head: Belt (0,3)->(1,3) South -> Lane 0, Inserter (0,5)->(1,5) North -> Lane 1 of (1,4) East
+    { machineType: 'belt', toolId: 'transport_belt', lx: 0, lz: 3, dir: 1, label: 'Green Line Belt Stub' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 1, lz: 3, dir: 2, label: 'Green Line Belt Merge' },
+    ...buildBeltRowEntries(1, 20, 4, 1, 'Green Science Mixed Belt+Inserter Belt'),
+    { machineType: 'belt', toolId: 'transport_belt', lx: 0, lz: 5, dir: 1, label: 'Green Line Inserter Stub' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 1, lz: 5, dir: 0, label: 'Green Line Inserter Merge' },
+    // Output spine: Row 5 West (20..3) -> vertical South exit (2,5..9)
+    ...buildBeltRowEntries(3, 20, 5, 3, 'Green Science Output Spine'),
+    { machineType: 'belt', toolId: 'transport_belt', lx: 2, lz: 5, dir: 2, label: 'Green Output Turn' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 2, lz: 6, dir: 2, label: 'Green Output Exit' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 2, lz: 7, dir: 2, label: 'Green Output Exit' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 2, lz: 8, dir: 2, label: 'Green Output Exit' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 2, lz: 9, dir: 2, label: 'Green Output Exit' },
+    // North Row: 6 Green Science Assemblers + Inserters + Poles
+    ...[3, 6, 9, 12, 15, 18].flatMap((lx, idx) => [
+      {
+        machineType: 'assembler' as const,
+        toolId: 'assembling_machine_1' as const,
+        lx,
+        lz: 0,
+        dir: 0 as const,
+        label: `Green Science Assembler #${idx + 1}`,
+        recipeId: 'logistic_science_pack' as const,
+        ...(idx === 0
+          ? {
+              thought:
+                'Twelve opposing Logistic Science assemblers turn our dedicated Belts and Inserters into Green Science, merging onto the opposite half-belt alongside Red Science for Labs!',
+            }
+          : {}),
+      },
+      { machineType: 'inserter' as const, toolId: 'inserter' as const, lx, lz: 3, dir: 0 as const, label: `Green N#${idx + 1} In` },
+      { machineType: 'inserter' as const, toolId: 'long_handed_inserter' as const, lx: lx + 1, lz: 3, dir: 2 as const, label: `Green N#${idx + 1} Out` },
+    ]),
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 5, lz: 3, dir: 0, label: 'Green Line N Pole #1' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 11, lz: 3, dir: 0, label: 'Green Line N Pole #2' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 17, lz: 3, dir: 0, label: 'Green Line N Pole #3' },
+    // South Row: 6 Green Science Assemblers + Inserters + Poles
+    ...[3, 6, 9, 12, 15, 18].flatMap((lx, idx) => [
+      {
+        machineType: 'assembler' as const,
+        toolId: 'assembling_machine_1' as const,
+        lx,
+        lz: 7,
+        dir: 0 as const,
+        label: `Green Science Assembler #${idx + 7}`,
+        recipeId: 'logistic_science_pack' as const,
+      },
+      { machineType: 'inserter' as const, toolId: 'long_handed_inserter' as const, lx, lz: 6, dir: 2 as const, label: `Green S#${idx + 1} In` },
+      { machineType: 'inserter' as const, toolId: 'inserter' as const, lx: lx + 1, lz: 6, dir: 0 as const, label: `Green S#${idx + 1} Out` },
+    ]),
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 5, lz: 6, dir: 0, label: 'Green Line S Pole #1' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 11, lz: 6, dir: 0, label: 'Green Line S Pole #2' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 17, lz: 6, dir: 0, label: 'Green Line S Pole #3' },
+  ],
+  ports: [
+    { id: 'belt_in', kind: 'belt', flow: 'input', lx: 0, lz: 3, dir: 1, resourceTag: 'transport_belt' },
+    { id: 'inserter_in', kind: 'belt', flow: 'input', lx: 0, lz: 5, dir: 1, resourceTag: 'inserter' },
+    { id: 'green_out', kind: 'belt', flow: 'output', lx: 2, lz: 9, dir: 2, resourceTag: 'logistic_science_pack' },
+    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 5, lz: 3, dir: 0 },
+  ],
+  expansionRunway: { lx: 21, lz: 0, width: 18, height: 10, required: false },
+};
+
+/**
+ * 6x10 Repeatable 4-Assembler Green Science Extension Slice (splices onto Row 4 East + Row 5 West).
+ */
 export const GREEN_SCIENCE_WING_EXTENSION_STAMP: TutorialStampSpec = {
-  ...GREEN_SCIENCE_WING_STAMP,
   id: 'science_green_wing_ext',
-  name: 'Logistic (Green) Science Wing Extension',
+  name: 'Green Science 4-Assembler Extension Slice',
+  width: 6,
+  height: 10,
+  allowMirror: true,
+  entries: [
+    ...buildBeltRowEntries(0, 5, 4, 1, 'Ext Green Mixed Input Belt'),
+    ...buildBeltRowEntries(0, 5, 5, 3, 'Ext Green Output Belt'),
+    ...[0, 3].flatMap((lx, idx) => [
+      { machineType: 'assembler' as const, toolId: 'assembling_machine_1' as const, lx, lz: 0, dir: 0 as const, label: `Ext Green N#${idx + 1}`, recipeId: 'logistic_science_pack' as const },
+      { machineType: 'inserter' as const, toolId: 'inserter' as const, lx, lz: 3, dir: 0 as const, label: `Ext Green N#${idx + 1} In` },
+      { machineType: 'inserter' as const, toolId: 'long_handed_inserter' as const, lx: lx + 1, lz: 3, dir: 2 as const, label: `Ext Green N#${idx + 1} Out` },
+      { machineType: 'assembler' as const, toolId: 'assembling_machine_1' as const, lx, lz: 7, dir: 0 as const, label: `Ext Green S#${idx + 1}`, recipeId: 'logistic_science_pack' as const },
+      { machineType: 'inserter' as const, toolId: 'long_handed_inserter' as const, lx, lz: 6, dir: 2 as const, label: `Ext Green S#${idx + 1} In` },
+      { machineType: 'inserter' as const, toolId: 'inserter' as const, lx: lx + 1, lz: 6, dir: 0 as const, label: `Ext Green S#${idx + 1} Out` },
+    ]),
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 3, dir: 0, label: 'Ext Green N Pole' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 6, dir: 0, label: 'Ext Green S Pole' },
+  ],
+  ports: [
+    { id: 'mixed_in', kind: 'belt', flow: 'input', lx: 0, lz: 4, dir: 1, resourceTag: 'transport_belt' },
+    { id: 'green_out', kind: 'belt', flow: 'output', lx: 0, lz: 5, dir: 3, resourceTag: 'logistic_science_pack' },
+    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 2, lz: 3, dir: 0 },
+  ],
+  expansionRunway: { lx: 6, lz: 0, width: 12, height: 10, required: false },
 };
 
 /**
@@ -1802,6 +2067,228 @@ export function buildTapAndBeltActions(
   return { actions: [], ok: false };
 }
 
+/**
+ * High-throughput Main-Bus Plate Tap for mass-production Science lines (`iron_plate` / `copper_plate`):
+ * Searches for a straight pure `itemId` belt tile on the live factory (preferring smelter output
+ * belts away from Starter Mall chests/assemblers) where a 2x1 `splitter` can be dropped directly
+ * onto the existing belt to peel off a full 50%/100%-overflow belt (`6.6-13.2 plates/s`) without
+ * any inserter throughput cap or Starter Mall interference.
+ * Falls back cleanly to a non-chest producer tap if no open adjacent splitter tile is available.
+ */
+export function buildPlateSplitterTapAndBeltActions(
+  engine: CapytorioFactoryEngine,
+  itemId: CapytorioItemId,
+  itemDisplayName: string,
+  destPort: ResolvedStampPort,
+  reserved: Set<string>,
+  powerNodes: PlannedPowerNode[],
+  tappedSources?: Set<string>,
+  softAvoidRunways?: ReadonlySet<string>,
+  poleBudget?: TutorialPoleBudget
+): { actions: ScienceTutorialAction[]; ok: boolean } {
+  interface SplitterTapCand {
+    splitterGx: number;
+    splitterGz: number;
+    dir: CapytorioDirection;
+    sourceBeltKey: string;
+    adjGx: number;
+    adjGz: number;
+    branchExitGx: number;
+    branchExitGz: number;
+    score: number;
+  }
+
+  const cands: SplitterTapCand[] = [];
+  for (const m of engine.machines.values()) {
+    if (m.type !== 'belt' || m.beltItems.length === 0) continue;
+    let allMatch = true;
+    for (let bi = 0; bi < m.beltItems.length; bi++) {
+      if (m.beltItems[bi].item !== itemId) {
+        allMatch = false;
+        break;
+      }
+    }
+    if (!allMatch) continue;
+
+    const dir = m.dir;
+    const dx = CAPYTORIO_DIR_DX[dir];
+    const dz = CAPYTORIO_DIR_DZ[dir];
+    const prev = engine.getMachineAt(m.gx - dx, m.gz - dz);
+    const next = engine.getMachineAt(m.gx + dx, m.gz + dz);
+    if (!prev || prev.type !== 'belt' || prev.dir !== dir) continue;
+    if (!next || next.type !== 'belt' || next.dir !== dir) continue;
+    if (reserved.has(tileKey(m.gx, m.gz))) continue;
+
+    // Avoid belts sitting immediately beside an inserter (e.g. inside the Starter Mall)
+    let nearInserter = false;
+    for (let nd = 0; nd < 4; nd++) {
+      const nb = engine.getMachineAt(m.gx + CAPYTORIO_DIR_DX[nd], m.gz + CAPYTORIO_DIR_DZ[nd]);
+      if (nb && nb.type === 'inserter') {
+        nearInserter = true;
+        break;
+      }
+    }
+    if (nearInserter) continue;
+
+    const beltKey = tileKey(m.gx, m.gz);
+    const prevKey = tileKey(m.gx - dx, m.gz - dz);
+    const nextKey = tileKey(m.gx + dx, m.gz + dz);
+    if (tappedSources?.has(beltKey) || tappedSources?.has(prevKey) || tappedSources?.has(nextKey)) continue;
+
+    const isVert = dir === 0 || dir === 2;
+    const offsets: Array<{ sGx: number; sGz: number; adjGx: number; adjGz: number }> = isVert
+      ? [
+          { sGx: m.gx, sGz: m.gz, adjGx: m.gx + 1, adjGz: m.gz },
+          { sGx: m.gx - 1, sGz: m.gz, adjGx: m.gx - 1, adjGz: m.gz },
+        ]
+      : [
+          { sGx: m.gx, sGz: m.gz, adjGx: m.gx, adjGz: m.gz + 1 },
+          { sGx: m.gx, sGz: m.gz - 1, adjGx: m.gx, adjGz: m.gz - 1 },
+        ];
+
+    for (let oi = 0; oi < offsets.length; oi++) {
+      const o = offsets[oi];
+      if (!isTileAvailable(engine, reserved, o.adjGx, o.adjGz)) continue;
+      const exitGx = o.adjGx + dx;
+      const exitGz = o.adjGz + dz;
+      if (!isTileAvailable(engine, reserved, exitGx, exitGz)) continue;
+      const rearAdj = engine.getMachineAt(o.adjGx - dx, o.adjGz - dz);
+      if (rearAdj && (rearAdj.type === 'belt' || rearAdj.type === 'splitter' || rearAdj.type === 'tunnel')) {
+        continue;
+      }
+      const dist = manhattan({ gx: exitGx, gz: exitGz }, destPort);
+      cands.push({
+        splitterGx: o.sGx,
+        splitterGz: o.sGz,
+        dir,
+        sourceBeltKey: beltKey,
+        adjGx: o.adjGx,
+        adjGz: o.adjGz,
+        branchExitGx: exitGx,
+        branchExitGz: exitGz,
+        score: dist,
+      });
+    }
+  }
+
+  cands.sort((a, b) => a.score - b.score);
+  const limit = Math.min(12, cands.length);
+  for (let i = 0; i < limit; i++) {
+    const c = cands[i];
+    const cdx = CAPYTORIO_DIR_DX[c.dir];
+    const cdz = CAPYTORIO_DIR_DZ[c.dir];
+    const srcParts = c.sourceBeltKey.split(',');
+    const srcGx = Number(srcParts[0]);
+    const srcGz = Number(srcParts[1]);
+    const tryReserved = new Set(reserved);
+    tryReserved.add(c.sourceBeltKey);
+    tryReserved.add(tileKey(srcGx - cdx, srcGz - cdz));
+    tryReserved.add(tileKey(srcGx + cdx, srcGz + cdz));
+    tryReserved.add(tileKey(c.adjGx, c.adjGz));
+    tryReserved.add(tileKey(c.branchExitGx, c.branchExitGz));
+
+    const drag = buildBeltDragAction(
+      engine,
+      { gx: c.branchExitGx, gz: c.branchExitGz },
+      { gx: destPort.gx, gz: destPort.gz },
+      destPort.dir,
+      tryReserved,
+      `Route ${itemDisplayName} Bus to Science`,
+      `Splitting ${itemDisplayName} directly off the smelting bus delivers full belt throughput to our dedicated Science line without touching the Starter Mall.`,
+      true,
+      softAvoidRunways
+    );
+    if (!drag) continue;
+
+    reserved.clear();
+    for (const k of tryReserved) reserved.add(k);
+    tappedSources?.add(c.sourceBeltKey);
+    tappedSources?.add(tileKey(c.adjGx, c.adjGz));
+
+    return {
+      ok: true,
+      actions: [
+        {
+          kind: 'place_machine',
+          label: `Split ${itemDisplayName} Bus for Science`,
+          machineType: 'splitter',
+          toolId: 'splitter',
+          gx: c.splitterGx,
+          gz: c.splitterGz,
+          dir: c.dir,
+          thought: `Placing a Splitter straight onto the ${itemDisplayName} smelting belt peels off a dedicated high-throughput feed for Science while leaving the Starter Mall untouched.`,
+        },
+        drag,
+      ],
+    };
+  }
+
+  // Fallback to non-chest producer tap if no open straight belt splitter site exists
+  const tapCands = findTapCandidatesOnExistingProducer(
+    engine,
+    itemId,
+    destPort,
+    reserved,
+    false,
+    16,
+    tappedSources
+  );
+  for (let tIdx = 0; tIdx < tapCands.length; tIdx++) {
+    const tap = tapCands[tIdx];
+    const tryReserved = new Set(reserved);
+    const tryPower = [...powerNodes];
+    const tryBudget = poleBudget ? { ...poleBudget } : undefined;
+    tryReserved.add(tileKey(tap.inserterGx, tap.inserterGz));
+    tryReserved.add(tileKey(tap.beltStartGx, tap.beltStartGz));
+    const insPow = ensureTilePowered(
+      engine,
+      tryPower,
+      tap.inserterGx,
+      tap.inserterGz,
+      tryReserved,
+      `${itemDisplayName} Tap Pole`,
+      tryBudget
+    );
+    const drag = buildBeltDragAction(
+      engine,
+      { gx: tap.beltStartGx, gz: tap.beltStartGz },
+      { gx: destPort.gx, gz: destPort.gz },
+      destPort.dir,
+      tryReserved,
+      `Route ${itemDisplayName} Belt`,
+      `Belting ${itemDisplayName} into our dedicated Science production line.`,
+      true,
+      softAvoidRunways
+    );
+    if (!drag) continue;
+    reserved.clear();
+    for (const k of tryReserved) reserved.add(k);
+    powerNodes.length = 0;
+    for (let p = 0; p < tryPower.length; p++) powerNodes.push(tryPower[p]);
+    if (poleBudget && tryBudget) Object.assign(poleBudget, tryBudget);
+    tappedSources?.add(tileKey(tap.sourceMachine.gx, tap.sourceMachine.gz));
+    return {
+      ok: true,
+      actions: [
+        {
+          kind: 'place_machine',
+          label: `Tap ${itemDisplayName} Inserter`,
+          machineType: 'inserter',
+          toolId: tap.inserterToolId,
+          gx: tap.inserterGx,
+          gz: tap.inserterGz,
+          dir: tap.inserterDir,
+          thought: `Pulling ${itemDisplayName} from the smelting line into our dedicated Science production line.`,
+        },
+        ...insPow,
+        drag,
+      ],
+    };
+  }
+
+  return { actions: [], ok: false };
+}
+
 export function stampBeltMachinesFirstThenBuildings(
   inst: InstantiatedTutorialStamp
 ): PlannedMachineBuild[] {
@@ -1826,11 +2313,11 @@ export function computeScienceTargetRates(): {
   blue: number;
 } {
   const redDag = solveProductionDag(
-    [{ itemId: 'automation_science_pack', ratePerSec: 0.2 }],
+    [{ itemId: 'automation_science_pack', ratePerSec: 1.8 }],
     { assemblerVariant: 'assembling_machine_1' }
   );
   const greenDag = solveProductionDag(
-    [{ itemId: 'logistic_science_pack', ratePerSec: 0.167 }],
+    [{ itemId: 'logistic_science_pack', ratePerSec: 1.8 }],
     { assemblerVariant: 'assembling_machine_1' }
   );
   const milDag = solveProductionDag(
@@ -1842,8 +2329,8 @@ export function computeScienceTargetRates(): {
     { assemblerVariant: 'assembling_machine_1' }
   );
   return {
-    red: Math.round((redDag.targets[0]?.ratePerSec ?? 0.2) * 60),
-    green: Math.round((greenDag.targets[0]?.ratePerSec ?? 0.167) * 60),
+    red: Math.round((redDag.targets[0]?.ratePerSec ?? 1.8) * 60),
+    green: Math.round((greenDag.targets[0]?.ratePerSec ?? 1.8) * 60),
     military: Math.round((milDag.targets[0]?.ratePerSec ?? 0.2) * 60),
     blue: Math.round((blueDag.targets[0]?.ratePerSec ?? 0.083) * 60),
   };
@@ -1894,11 +2381,11 @@ export function evaluateSciencePowerHeadroom(
 
 /**
  * Plans Stage 1 of the Science & Labs Tutorial:
- * - Adopts existing Starter Factory producers
- * - Places the 4-Lab Dual-Corridor Research Array (or adopts existing Labs)
- * - Places & belts Red Science (`automation_science_pack`) Wing -> Lab Red Belt
- * - Places & belts Green Science (`logistic_science_pack`) Wing -> Lab Green Belt
- * - Verifies Red & Green packs arrive in Labs without forcing active research
+ * - Adopts existing Starter Factory Iron & Copper smelting buses (keeping Starter Mall 100% separate!)
+ * - Places the 4-Lab Combined Red+Green Single-Belt Research Array (built-in T-junction merger)
+ * - Places a dedicated extendable Science Gear line + extendable 10-assembler Red Science line -> Red half-belt
+ * - Places a dedicated extendable 3:2 Circuit line + Logistics Feeder + extendable 12-assembler Green Science line -> Green half-belt
+ * - Combines Red (Lane 0) + Green (Lane 1) into 1 belt feeding all Labs without forcing active research
  * - Adds the Military Tech Unlock Gate before Stage 2 (`planMilitaryScienceWingForEngine`)
  */
 export function planRedGreenScienceForEngine(
@@ -1909,19 +2396,22 @@ export function planRedGreenScienceForEngine(
   const reserved = new Set<string>(zoneMap.hardReservedRunways);
   const powerNodes = collectExistingPowerNodes(engine);
   const poleBudget = createTutorialPoleBudget(engine);
+  const tappedSources = new Set<string>();
   const phases: ScienceTutorialPhase[] = [];
 
-  // Phase 1: Adopt Starter Factory
+  // Phase 1: Adopt Starter Factory Plate Buses (keep Starter Mall strictly for base-expansion buildings!)
   phases.push({
     id: 'science_adopt_starter',
-    title: 'Survey & Adopt Starter Factory',
-    summary: 'Inspect Starter smelting and mall outputs so Science taps directly into live plates, gears, belts, and inserters.',
+    title: 'Survey Starter Plate Buses (Keep Mall Separate)',
+    summary:
+      'Tap straight into your Starter Iron and Copper plate smelting buses while leaving the Starter Mall untouched for base-expansion buildings.',
     actions: [
       {
         kind: 'adopt_existing',
-        label: 'Adopted Starter Factory producers for Science expansion',
+        label: 'Adopted Starter Iron & Copper plate buses for dedicated Science lines',
         targetTile: { gx: readiness.factoryCenter.gx, gz: readiness.factoryCenter.gz },
-        thought: 'Reusing your Starter Iron, Copper, Brick, Gear, Belt, and Inserter lines lets us expand cleanly into Science.',
+        thought:
+          'Keeping our Starter Mall dedicated to base-expansion buildings and splitting raw Iron & Copper plates into separate extendable Science lines lets both scale independently!',
       },
     ],
   });
@@ -1932,7 +2422,7 @@ export function planRedGreenScienceForEngine(
     gz: Math.round((readiness.factoryCenter.gz + CAPYTORIO_LANDING_PAD_GZ) * 0.5),
   };
 
-  // Phase 2: 4-Lab Dual-Corridor Research Array (spaced >= 12 tiles from existing districts, runway reserved)
+  // Phase 2: 4-Lab Combined Red+Green Single-Belt Research Array (spaced >= 12 tiles from existing districts & ore patches)
   const labAnchorsInput: StampAnchorTarget[] = [
     { target: readiness.factoryCenter, weight: 1.4 },
     { target: { gx: CAPYTORIO_LANDING_PAD_GX, gz: CAPYTORIO_LANDING_PAD_GZ }, weight: 0.6 },
@@ -1941,7 +2431,7 @@ export function planRedGreenScienceForEngine(
     engine,
     SCIENCE_LAB_ARRAY_STAMP,
     searchCenter,
-    60,
+    64,
     reserved,
     zoneMap,
     {
@@ -1974,8 +2464,6 @@ export function planRedGreenScienceForEngine(
   const labMilitaryPort = getPort(labInst, 'military_in');
   const labBluePort = getPort(labInst, 'blue_in');
   const labPowerPort = getPort(labInst, 'power_in');
-  // Reserve 5-tile intake funnels ahead of Green, Military, and Blue Lab belts so Stage 1
-  // belts & poles can never seal inner/future Lab ports inside a 1-tile pocket.
   const labGreenCorridor = reservePortCorridor(reserved, labGreenPort, 5);
   reservePortCorridor(reserved, labMilitaryPort, 5);
   reservePortCorridor(reserved, labBluePort, 5);
@@ -1996,56 +2484,97 @@ export function planRedGreenScienceForEngine(
 
   phases.push({
     id: 'science_lab_array',
-    title: 'Build 4-Lab Research Array',
+    title: 'Build 4-Lab Combined-Belt Research Array',
     summary:
-      'Place 4 powered Labs with dedicated north belts for Red/Green, south belts ready for Military & Chemical (Blue) Science, and an open expansion runway.',
+      'Place 4 powered Labs with a built-in Red + Green half-belt T-merger combining both packs onto 1 shared Lab belt, plus south belts ready for Military & Blue Science.',
     actions: [...stampBeltMachinesFirstThenBuildings(labInst), ...labPowerBridge],
   });
 
-  // Phase 3: Red Science Wing (Automation science pack)
+  const routePortToPort = (
+    outPort: ResolvedStampPort,
+    inPort: ResolvedStampPort,
+    tryRes: Set<string>,
+    label: string,
+    thought: string
+  ): { ok: boolean; action: PlannedBeltDrag | null } => {
+    const startTile: GridCoord = {
+      gx: outPort.gx + CAPYTORIO_DIR_DX[outPort.dir],
+      gz: outPort.gz + CAPYTORIO_DIR_DZ[outPort.dir],
+    };
+    if (startTile.gx === inPort.gx && startTile.gz === inPort.gz) {
+      return { ok: true, action: null };
+    }
+    const drag = buildBeltDragAction(
+      engine,
+      startTile,
+      { gx: inPort.gx, gz: inPort.gz },
+      inPort.dir,
+      tryRes,
+      label,
+      thought,
+      true,
+      zoneMap.runwayLogisticsAvoid
+    );
+    return { ok: Boolean(drag), action: drag };
+  };
+
+  // Phase 3: Dedicated Extendable Red Science Production Line (Dedicated Gear Line + 10x Red Science AM1s -> Red Half-Belt)
   const redSearch = searchSpacedStampPlacements(
     engine,
     RED_SCIENCE_WING_STAMP,
     { gx: labRedPort.gx, gz: labRedPort.gz },
-    56,
+    64,
     reserved,
     zoneMap,
     {
-      stride: 2,
+      stride: 3,
       anchors: [
         { portId: 'red_out', target: labRedPort, weight: 1.8 },
         { target: readiness.factoryCenter, weight: 1.0 },
       ],
-      maxResults: 12,
+      maxResults: 6,
       preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
     }
   );
-  const redCands = redSearch.candidates;
-  if (redCands.length === 0) {
+  if (redSearch.candidates.length === 0) {
     return {
       ok: false,
       plan: null,
       blockedReason:
-        'Could not find open dry ground for the Automation (Red) Science assembly wing.',
+        'Could not find open dry ground for the extendable 10-assembler Red Science production line.',
     };
   }
-  let redActions: ScienceTutorialAction[] | null = null;
-  let redInstChosen: InstantiatedTutorialStamp | null = null;
+
+  let redWingActions: ScienceTutorialAction[] | null = null;
+  let redWingInstChosen: InstantiatedTutorialStamp | null = null;
+  let redGearInstChosen: InstantiatedTutorialStamp | null = null;
   let redFailDetail = '';
-  for (let ci = 0; ci < redCands.length; ci++) {
-    const candInst = redCands[ci].instance;
-    if (!areStampBeltPortApronsOpen(engine, candInst, reserved)) continue;
+
+  for (let ci = 0; ci < redSearch.candidates.length; ci++) {
+    const redInst = redSearch.candidates[ci].instance;
+    if (!areStampBeltPortApronsOpen(engine, redInst, reserved)) continue;
     const tryRes = new Set(reserved);
     const tryPow = [...powerNodes];
     const tryBudget = { ...poleBudget };
-    reserveInstantiatedStamp(tryRes, candInst, false);
-    reserveStampPortAprons(tryRes, candInst);
-    const redCopperPort = getPort(candInst, 'copper_in');
-    const redGearPort = getPort(candInst, 'gear_in');
-    const redOutPort = getPort(candInst, 'red_out');
-    const redPowerPort = getPort(candInst, 'power_in');
+    const tryTapped = new Set(tappedSources);
+    const tryZones: FactoryZoneMap = {
+      zones: [...zoneMap.zones],
+      hardReservedRunways: new Set(zoneMap.hardReservedRunways),
+      runwayLogisticsAvoid: new Set(zoneMap.runwayLogisticsAvoid),
+    };
+    registerStampZone(tryZones, redInst, 'science_wing', tryRes, {
+      id: 'science_red_wing_try',
+      preferredBufferTiles: INTRA_SCIENCE_WING_BUFFER_TILES,
+      reserveRunwayInHardSet: true,
+    });
+    reserveStampPortAprons(tryRes, redInst);
+
+    const redCopperPort = getPort(redInst, 'copper_in');
+    const redGearPort = getPort(redInst, 'gear_in');
+    const redOutPort = getPort(redInst, 'red_out');
+    const redPowerPort = getPort(redInst, 'power_in');
     const redGearCorridor = reservePortCorridor(tryRes, redGearPort, 3);
-    const redOutCorridor = reservePortCorridor(tryRes, redOutPort, 3);
+    const redCopperCorridor = reservePortCorridor(tryRes, redCopperPort, 3);
 
     const redPowerBridge = planPowerLink(
       engine,
@@ -2055,136 +2584,231 @@ export function planRedGreenScienceForEngine(
       'Red Science Pole',
       tryBudget
     );
-    appendStampPowerNodes(tryPow, candInst);
+    appendStampPowerNodes(tryPow, redInst);
 
-    const redCopperTap = buildTapAndBeltActions(
+    // Route Red -> Labs and Copper -> Red FIRST (fast!) before searching for dedicated Gear line
+    const redToLabs = routePortToPort(
+      redOutPort,
+      labRedPort,
+      tryRes,
+      'Belt Red Science Half-Belt to Lab Merger',
+      'Routing Red Science into the north side of the Lab T-junction merger so Red fills Lane 0 of our combined 1-belt Lab feed.'
+    );
+    if (!redToLabs.ok) {
+      redFailDetail = 'toLabs=false';
+      continue;
+    }
+
+    releasePortCorridor(tryRes, redCopperCorridor);
+    const redCopperTap = buildPlateSplitterTapAndBeltActions(
       engine,
       'copper_plate',
       'Copper Plate',
       redCopperPort,
       tryRes,
       tryPow,
-      undefined,
-      zoneMap.runwayLogisticsAvoid,
+      tryTapped,
+      tryZones.runwayLogisticsAvoid,
       tryBudget
     );
+    if (!redCopperTap.ok) {
+      redFailDetail = 'copper=false';
+      continue;
+    }
+
     releasePortCorridor(tryRes, redGearCorridor);
-    const redGearTap = buildTapAndBeltActions(
+    // Place dedicated extendable Science Iron Gear line beside Red Science Wing
+    const gearSearch = searchSpacedStampPlacements(
       engine,
-      'iron_gear_wheel',
-      'Iron Gear',
-      redGearPort,
+      SCIENCE_GEAR_LINE_STAMP,
+      { gx: redGearPort.gx, gz: redGearPort.gz },
+      54,
       tryRes,
-      tryPow,
-      undefined,
-      zoneMap.runwayLogisticsAvoid,
-      tryBudget
+      tryZones,
+      {
+        stride: 3,
+        anchors: [
+          { portId: 'gear_out', target: redGearPort, weight: 2.0 },
+          { target: readiness.factoryCenter, weight: 0.9 },
+        ],
+        maxResults: 4,
+        preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
+      }
     );
 
-    releasePortCorridor(tryRes, redOutCorridor);
-    const redStartTile: GridCoord = {
-      gx: redOutPort.gx + CAPYTORIO_DIR_DX[redOutPort.dir],
-      gz: redOutPort.gz + CAPYTORIO_DIR_DZ[redOutPort.dir],
-    };
-    const redAdjacentAlready =
-      redStartTile.gx === labRedPort.gx && redStartTile.gz === labRedPort.gz;
-    const redToLabs = redAdjacentAlready
-      ? null
-      : buildBeltDragAction(
-          engine,
-          redStartTile,
-          { gx: labRedPort.gx, gz: labRedPort.gz },
-          labRedPort.dir,
-          tryRes,
-          'Belt Red Science to Labs',
-          'Connecting Automation (Red) Science directly to the Labs’ dedicated outer north belt.',
-          true,
-          zoneMap.runwayLogisticsAvoid
-        );
-    if (redCopperTap.ok && redGearTap.ok && (redAdjacentAlready || redToLabs)) {
-      reserved.clear();
-      for (const k of tryRes) reserved.add(k);
-      powerNodes.length = 0;
-      for (let p = 0; p < tryPow.length; p++) powerNodes.push(tryPow[p]);
-      Object.assign(poleBudget, tryBudget);
-      redInstChosen = candInst;
-      redActions = [
-        ...stampBeltMachinesFirstThenBuildings(candInst),
-        ...redPowerBridge,
-        ...redCopperTap.actions,
-        ...redGearTap.actions,
-        ...(redToLabs ? [redToLabs] : []),
-      ];
-      break;
+    let gearBuiltActions: ScienceTutorialAction[] | null = null;
+    let gearInstPick: InstantiatedTutorialStamp | null = null;
+    for (let gi = 0; gi < gearSearch.candidates.length; gi++) {
+      const gInst = gearSearch.candidates[gi].instance;
+      if (!areStampBeltPortApronsOpen(engine, gInst, tryRes)) continue;
+      const gRes = new Set(tryRes);
+      const gPow = [...tryPow];
+      const gBudget = { ...tryBudget };
+      const gTapped = new Set(tryTapped);
+      reserveInstantiatedStamp(gRes, gInst, true);
+      reserveStampPortAprons(gRes, gInst);
+      const gIronPort = getPort(gInst, 'iron_in');
+      const gOutPort = getPort(gInst, 'gear_out');
+      const gPowerPort = getPort(gInst, 'power_in');
+      const gOutCorr = reservePortCorridor(gRes, gOutPort, 3);
+      const gPowBridge = planPowerLink(
+        engine,
+        gPow,
+        { gx: gPowerPort.gx, gz: gPowerPort.gz },
+        gRes,
+        'Science Gear Pole',
+        gBudget
+      );
+      appendStampPowerNodes(gPow, gInst);
+
+      const gIronTap = buildPlateSplitterTapAndBeltActions(
+        engine,
+        'iron_plate',
+        'Iron Plate',
+        gIronPort,
+        gRes,
+        gPow,
+        gTapped,
+        tryZones.runwayLogisticsAvoid,
+        gBudget
+      );
+      if (!gIronTap.ok) continue;
+
+      releasePortCorridor(gRes, gOutCorr);
+      const gToRed = routePortToPort(
+        gOutPort,
+        redGearPort,
+        gRes,
+        'Belt Science Gears to Red Science Line',
+        'Delivering dedicated Science Iron Gears into Lane 1 of the Red Science mixed belt.'
+      );
+      if (gToRed.ok) {
+        tryRes.clear();
+        for (const k of gRes) tryRes.add(k);
+        tryPow.length = 0;
+        for (let p = 0; p < gPow.length; p++) tryPow.push(gPow[p]);
+        Object.assign(tryBudget, gBudget);
+        tryTapped.clear();
+        for (const k of gTapped) tryTapped.add(k);
+        gearInstPick = gInst;
+        gearBuiltActions = [
+          ...stampBeltMachinesFirstThenBuildings(gInst),
+          ...gPowBridge,
+          ...gIronTap.actions,
+          ...(gToRed.action ? [gToRed.action] : []),
+        ];
+        break;
+      }
     }
-    redFailDetail = `copper=${redCopperTap.ok}, gear=${redGearTap.ok}, toLabs=${redAdjacentAlready || Boolean(redToLabs)}`;
+    if (!gearBuiltActions || !gearInstPick) {
+      redFailDetail = 'dedicatedGearLine=false';
+      continue;
+    }
+
+    reserved.clear();
+    for (const k of tryRes) reserved.add(k);
+    powerNodes.length = 0;
+    for (let p = 0; p < tryPow.length; p++) powerNodes.push(tryPow[p]);
+    Object.assign(poleBudget, tryBudget);
+    tappedSources.clear();
+    for (const k of tryTapped) tappedSources.add(k);
+    redWingInstChosen = redInst;
+    redGearInstChosen = gearInstPick;
+    redWingActions = [
+      ...gearBuiltActions,
+      ...stampBeltMachinesFirstThenBuildings(redInst),
+      ...redPowerBridge,
+      ...redCopperTap.actions,
+      ...(redToLabs.action ? [redToLabs.action] : []),
+    ];
+    break;
   }
-  if (!redActions || !redInstChosen) {
+
+  if (!redWingActions || !redWingInstChosen || !redGearInstChosen) {
     return {
       ok: false,
       plan: null,
-      blockedReason: `Could not route Copper Plates, Iron Gears, and Red Science belts cleanly to the Labs (${redFailDetail}).`,
+      blockedReason: `Could not route dedicated Iron Gears, Copper Plates, and Red Science line to the Labs (${redFailDetail}).`,
     };
   }
-  registerStampZone(zoneMap, redInstChosen, 'science_wing', undefined, {
+  registerStampZone(zoneMap, redGearInstChosen, 'science_wing', undefined, {
+    id: 'science_red_gear_planned',
+    preferredBufferTiles: INTRA_SCIENCE_WING_BUFFER_TILES,
+  });
+  registerStampZone(zoneMap, redWingInstChosen, 'science_wing', undefined, {
     id: 'science_red_wing_planned',
     preferredBufferTiles: INTRA_SCIENCE_WING_BUFFER_TILES,
   });
 
   phases.push({
     id: 'science_red_wing',
-    title: 'Automate Red Science',
-    summary: 'Tap Copper Plates and Iron Gears into 2 Automation Science assemblers and belt packs straight into the Labs.',
-    actions: redActions,
+    title: 'Automate Extendable Red Science Line (Half-Belt)',
+    summary:
+      'Build a dedicated extendable Iron Gear line and 10-assembler Red Science line fed straight from the smelting buses, loading Lane 0 of the combined Lab belt.',
+    actions: redWingActions,
   });
 
   // Release Green Lab belt's dedicated 5-tile intake corridor now that Red Science is placed
   releasePortCorridor(reserved, labGreenCorridor);
 
-  // Phase 4: Green Science Wing (Logistic science pack)
+  // Phase 4: Dedicated Extendable Green Science Line (3:2 Circuits + Logistics Feeder + 12x Green Science AM1s -> Green Half-Belt)
   const greenSearch = searchSpacedStampPlacements(
     engine,
     GREEN_SCIENCE_WING_STAMP,
     { gx: labGreenPort.gx, gz: labGreenPort.gz },
-    56,
+    68,
     reserved,
     zoneMap,
     {
-      stride: 2,
+      stride: 3,
       anchors: [
         { portId: 'green_out', target: labGreenPort, weight: 1.8 },
         { target: readiness.factoryCenter, weight: 1.0 },
       ],
-      maxResults: 12,
+      maxResults: 6,
       preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
     }
   );
-  const greenCands = greenSearch.candidates;
-  if (greenCands.length === 0) {
+  if (greenSearch.candidates.length === 0) {
     return {
       ok: false,
       plan: null,
       blockedReason:
-        'Could not find open dry ground for the Logistic (Green) Science assembly wing.',
+        'Could not find open dry ground for the extendable 12-assembler Green Science production line.',
     };
   }
-  let greenActions: ScienceTutorialAction[] | null = null;
-  let greenInstChosen: InstantiatedTutorialStamp | null = null;
+
+  let greenWingActions: ScienceTutorialAction[] | null = null;
+  let greenWingInstChosen: InstantiatedTutorialStamp | null = null;
+  let greenFeederInstChosen: InstantiatedTutorialStamp | null = null;
+  let greenCircuitInstChosen: InstantiatedTutorialStamp | null = null;
   let greenFailDetail = '';
-  for (let ci = 0; ci < greenCands.length; ci++) {
-    const candInst = greenCands[ci].instance;
-    if (!areStampBeltPortApronsOpen(engine, candInst, reserved)) continue;
+
+  for (let ci = 0; ci < greenSearch.candidates.length; ci++) {
+    const greenInst = greenSearch.candidates[ci].instance;
+    if (!areStampBeltPortApronsOpen(engine, greenInst, reserved)) continue;
     const tryRes = new Set(reserved);
     const tryPow = [...powerNodes];
     const tryBudget = { ...poleBudget };
-    reserveInstantiatedStamp(tryRes, candInst, false);
-    reserveStampPortAprons(tryRes, candInst);
-    const greenBeltPort = getPort(candInst, 'belt_in');
-    const greenInsPort = getPort(candInst, 'inserter_in');
-    const greenOutPort = getPort(candInst, 'green_out');
-    const greenPowerPort = getPort(candInst, 'power_in');
-    const greenInsCorridor = reservePortCorridor(tryRes, greenInsPort, 3);
-    const greenOutCorridor = reservePortCorridor(tryRes, greenOutPort, 3);
+    const tryTapped = new Set(tappedSources);
+    const tryZones: FactoryZoneMap = {
+      zones: [...zoneMap.zones],
+      hardReservedRunways: new Set(zoneMap.hardReservedRunways),
+      runwayLogisticsAvoid: new Set(zoneMap.runwayLogisticsAvoid),
+    };
+    registerStampZone(tryZones, greenInst, 'science_wing', tryRes, {
+      id: 'science_green_wing_try',
+      preferredBufferTiles: INTRA_SCIENCE_WING_BUFFER_TILES,
+      reserveRunwayInHardSet: true,
+    });
+    reserveStampPortAprons(tryRes, greenInst);
+
+    const greenBeltPort = getPort(greenInst, 'belt_in');
+    const greenInsPort = getPort(greenInst, 'inserter_in');
+    const greenOutPort = getPort(greenInst, 'green_out');
+    const greenPowerPort = getPort(greenInst, 'power_in');
+    const greenBeltCorr = reservePortCorridor(tryRes, greenBeltPort, 3);
+    const greenInsCorr = reservePortCorridor(tryRes, greenInsPort, 3);
 
     const greenPowerBridge = planPowerLink(
       engine,
@@ -2194,95 +2818,286 @@ export function planRedGreenScienceForEngine(
       'Green Science Pole',
       tryBudget
     );
-    appendStampPowerNodes(tryPow, candInst);
+    appendStampPowerNodes(tryPow, greenInst);
 
-    const greenBeltTap = buildTapAndBeltActions(
-      engine,
-      'transport_belt',
-      'Transport Belt',
-      greenBeltPort,
+    const greenToLabs = routePortToPort(
+      greenOutPort,
+      labGreenPort,
       tryRes,
-      tryPow,
-      undefined,
-      zoneMap.runwayLogisticsAvoid,
-      tryBudget
+      'Belt Green Science Half-Belt to Lab Merger',
+      'Merging Green Science onto Lane 1 opposite Red Science so 1 combined belt feeds both packs into all Labs!'
     );
-    releasePortCorridor(tryRes, greenInsCorridor);
-    const greenInsTap = buildTapAndBeltActions(
+    if (!greenToLabs.ok) {
+      greenFailDetail = 'toLabs=false';
+      continue;
+    }
+
+    releasePortCorridor(tryRes, greenBeltCorr);
+    releasePortCorridor(tryRes, greenInsCorr);
+
+    const feederSearch = searchSpacedStampPlacements(
       engine,
-      'inserter',
-      'Inserter',
-      greenInsPort,
+      SCIENCE_LOGISTICS_FEEDER_STAMP,
+      { gx: greenBeltPort.gx, gz: greenBeltPort.gz },
+      56,
       tryRes,
-      tryPow,
-      undefined,
-      zoneMap.runwayLogisticsAvoid,
-      tryBudget
+      tryZones,
+      {
+        stride: 3,
+        anchors: [
+          { portId: 'belt_out', target: greenBeltPort, weight: 1.6 },
+          { portId: 'inserter_out', target: greenInsPort, weight: 1.6 },
+          { target: readiness.factoryCenter, weight: 0.7 },
+        ],
+        maxResults: 4,
+        preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
+      }
     );
 
-    releasePortCorridor(tryRes, greenOutCorridor);
-    const greenStartTile: GridCoord = {
-      gx: greenOutPort.gx + CAPYTORIO_DIR_DX[greenOutPort.dir],
-      gz: greenOutPort.gz + CAPYTORIO_DIR_DZ[greenOutPort.dir],
-    };
-    const greenAdjacentAlready =
-      greenStartTile.gx === labGreenPort.gx && greenStartTile.gz === labGreenPort.gz;
-    const greenToLabs = greenAdjacentAlready
-      ? null
-      : buildBeltDragAction(
+    let feederActions: ScienceTutorialAction[] | null = null;
+    let feederInstPick: InstantiatedTutorialStamp | null = null;
+    let circuitActions: ScienceTutorialAction[] | null = null;
+    let circuitInstPick: InstantiatedTutorialStamp | null = null;
+
+    for (let fi = 0; fi < feederSearch.candidates.length; fi++) {
+      const fInst = feederSearch.candidates[fi].instance;
+      if (!areStampBeltPortApronsOpen(engine, fInst, tryRes)) continue;
+      const fRes = new Set(tryRes);
+      const fPow = [...tryPow];
+      const fBudget = { ...tryBudget };
+      const fTapped = new Set(tryTapped);
+      const fZones: FactoryZoneMap = {
+        zones: [...tryZones.zones],
+        hardReservedRunways: new Set(tryZones.hardReservedRunways),
+        runwayLogisticsAvoid: new Set(tryZones.runwayLogisticsAvoid),
+      };
+      registerStampZone(fZones, fInst, 'science_wing', fRes, {
+        id: 'science_green_feeder_try',
+        preferredBufferTiles: INTRA_SCIENCE_WING_BUFFER_TILES,
+        reserveRunwayInHardSet: true,
+      });
+      reserveStampPortAprons(fRes, fInst);
+
+      const fBeltOut = getPort(fInst, 'belt_out');
+      const fInsOut = getPort(fInst, 'inserter_out');
+      const fIronIn = getPort(fInst, 'iron_in');
+      const fCircIn = getPort(fInst, 'circuit_in');
+      const fPowerPort = getPort(fInst, 'power_in');
+      const fCircCorr = reservePortCorridor(fRes, fCircIn, 3);
+      const fIronCorr = reservePortCorridor(fRes, fIronIn, 3);
+
+      const fPowBridge = planPowerLink(
+        engine,
+        fPow,
+        { gx: fPowerPort.gx, gz: fPowerPort.gz },
+        fRes,
+        'Science Feeder Pole',
+        fBudget
+      );
+      appendStampPowerNodes(fPow, fInst);
+
+      const beltRoute = routePortToPort(
+        fBeltOut,
+        greenBeltPort,
+        fRes,
+        'Belt Science Transport Belts to Green Line',
+        'Delivering dedicated Transport Belts into Lane 0 of the Green Science mixed input belt.'
+      );
+      if (!beltRoute.ok) continue;
+
+      const insRoute = routePortToPort(
+        fInsOut,
+        greenInsPort,
+        fRes,
+        'Belt Science Inserters to Green Line',
+        'Delivering dedicated Inserters into Lane 1 of the Green Science mixed input belt.'
+      );
+      if (!insRoute.ok) continue;
+
+      releasePortCorridor(fRes, fIronCorr);
+      const fIronTap = buildPlateSplitterTapAndBeltActions(
+        engine,
+        'iron_plate',
+        'Iron Plate',
+        fIronIn,
+        fRes,
+        fPow,
+        fTapped,
+        fZones.runwayLogisticsAvoid,
+        fBudget
+      );
+      if (!fIronTap.ok) continue;
+
+      releasePortCorridor(fRes, fCircCorr);
+
+      const circSearch = searchSpacedStampPlacements(
+        engine,
+        SCIENCE_CIRCUIT_LINE_STAMP,
+        { gx: fCircIn.gx, gz: fCircIn.gz },
+        56,
+        fRes,
+        fZones,
+        {
+          stride: 3,
+          anchors: [
+            { portId: 'circuit_out', target: fCircIn, weight: 2.0 },
+            { target: readiness.factoryCenter, weight: 0.9 },
+          ],
+          maxResults: 4,
+          preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
+        }
+      );
+
+      for (let ki = 0; ki < circSearch.candidates.length; ki++) {
+        const cInst = circSearch.candidates[ki].instance;
+        if (!areStampBeltPortApronsOpen(engine, cInst, fRes)) continue;
+        const cRes = new Set(fRes);
+        const cPow = [...fPow];
+        const cBudget = { ...fBudget };
+        const cTapped = new Set(fTapped);
+        reserveInstantiatedStamp(cRes, cInst, true);
+        reserveStampPortAprons(cRes, cInst);
+
+        const cCopperIn = getPort(cInst, 'copper_in');
+        const cIronIn = getPort(cInst, 'iron_in');
+        const cOut = getPort(cInst, 'circuit_out');
+        const cPowerPort = getPort(cInst, 'power_in');
+        const cIronCorr = reservePortCorridor(cRes, cIronIn, 3);
+        const cOutCorr = reservePortCorridor(cRes, cOut, 3);
+
+        const cPowBridge = planPowerLink(
           engine,
-          greenStartTile,
-          { gx: labGreenPort.gx, gz: labGreenPort.gz },
-          labGreenPort.dir,
-          tryRes,
-          'Belt Green Science to Labs',
-          'Routing Logistic (Green) Science onto its own dedicated north belt so Red and Green never block each other.',
-          true,
-          zoneMap.runwayLogisticsAvoid
+          cPow,
+          { gx: cPowerPort.gx, gz: cPowerPort.gz },
+          cRes,
+          'Science Circuit Pole',
+          cBudget
         );
-    if (greenBeltTap.ok && greenInsTap.ok && (greenAdjacentAlready || greenToLabs)) {
+        appendStampPowerNodes(cPow, cInst);
+
+        const cCopperTap = buildPlateSplitterTapAndBeltActions(
+          engine,
+          'copper_plate',
+          'Copper Plate',
+          cCopperIn,
+          cRes,
+          cPow,
+          cTapped,
+          fZones.runwayLogisticsAvoid,
+          cBudget
+        );
+        if (!cCopperTap.ok) continue;
+
+        releasePortCorridor(cRes, cIronCorr);
+        const cIronTap = buildPlateSplitterTapAndBeltActions(
+          engine,
+          'iron_plate',
+          'Iron Plate',
+          cIronIn,
+          cRes,
+          cPow,
+          cTapped,
+          fZones.runwayLogisticsAvoid,
+          cBudget
+        );
+        if (!cIronTap.ok) continue;
+
+        releasePortCorridor(cRes, cOutCorr);
+        const cToFeeder = routePortToPort(
+          cOut,
+          fCircIn,
+          cRes,
+          'Belt Science Circuits to Logistics Feeder',
+          'Routing dedicated Electronic Circuits straight into our Green Science Inserter assemblers.'
+        );
+        if (!cToFeeder.ok) continue;
+
+        tryRes.clear();
+        for (const k of cRes) tryRes.add(k);
+        tryPow.length = 0;
+        for (let p = 0; p < cPow.length; p++) tryPow.push(cPow[p]);
+        Object.assign(tryBudget, cBudget);
+        tryTapped.clear();
+        for (const k of cTapped) tryTapped.add(k);
+        feederInstPick = fInst;
+        circuitInstPick = cInst;
+        circuitActions = [
+          ...stampBeltMachinesFirstThenBuildings(cInst),
+          ...cPowBridge,
+          ...cCopperTap.actions,
+          ...cIronTap.actions,
+          ...(cToFeeder.action ? [cToFeeder.action] : []),
+        ];
+        feederActions = [
+          ...stampBeltMachinesFirstThenBuildings(fInst),
+          ...fPowBridge,
+          ...fIronTap.actions,
+          ...(beltRoute.action ? [beltRoute.action] : []),
+          ...(insRoute.action ? [insRoute.action] : []),
+        ];
+        break;
+      }
+      if (feederActions && circuitActions) break;
+    }
+
+    if (feederActions && circuitActions && feederInstPick && circuitInstPick) {
       reserved.clear();
       for (const k of tryRes) reserved.add(k);
       powerNodes.length = 0;
       for (let p = 0; p < tryPow.length; p++) powerNodes.push(tryPow[p]);
       Object.assign(poleBudget, tryBudget);
-      greenInstChosen = candInst;
-      greenActions = [
-        ...stampBeltMachinesFirstThenBuildings(candInst),
+      tappedSources.clear();
+      for (const k of tryTapped) tappedSources.add(k);
+      greenWingInstChosen = greenInst;
+      greenFeederInstChosen = feederInstPick;
+      greenCircuitInstChosen = circuitInstPick;
+      greenWingActions = [
+        ...circuitActions,
+        ...feederActions,
+        ...stampBeltMachinesFirstThenBuildings(greenInst),
         ...greenPowerBridge,
-        ...greenBeltTap.actions,
-        ...greenInsTap.actions,
-        ...(greenToLabs ? [greenToLabs] : []),
+        ...(greenToLabs.action ? [greenToLabs.action] : []),
       ];
       break;
     }
-    greenFailDetail = `belt=${greenBeltTap.ok}, inserter=${greenInsTap.ok}, toLabs=${greenAdjacentAlready || Boolean(greenToLabs)}`;
+    greenFailDetail = `feeder=${Boolean(feederActions)}, circuit=${Boolean(circuitActions)}`;
   }
-  if (!greenActions || !greenInstChosen) {
+
+  if (!greenWingActions || !greenWingInstChosen || !greenFeederInstChosen || !greenCircuitInstChosen) {
     return {
       ok: false,
       plan: null,
-      blockedReason: `Could not route Transport Belts, Inserters, and Green Science belts cleanly to the Labs (${greenFailDetail}).`,
+      blockedReason: `Could not build dedicated Circuit, Belt/Inserter, and Green Science lines to the Labs (${greenFailDetail}).`,
     };
   }
-  registerStampZone(zoneMap, greenInstChosen, 'science_wing', undefined, {
+  registerStampZone(zoneMap, greenCircuitInstChosen, 'science_wing', undefined, {
+    id: 'science_circuit_line_planned',
+    preferredBufferTiles: INTRA_SCIENCE_WING_BUFFER_TILES,
+  });
+  registerStampZone(zoneMap, greenFeederInstChosen, 'science_wing', undefined, {
+    id: 'science_green_feeder_planned',
+    preferredBufferTiles: INTRA_SCIENCE_WING_BUFFER_TILES,
+  });
+  registerStampZone(zoneMap, greenWingInstChosen, 'science_wing', undefined, {
     id: 'science_green_wing_planned',
     preferredBufferTiles: INTRA_SCIENCE_WING_BUFFER_TILES,
   });
 
   phases.push({
     id: 'science_green_wing',
-    title: 'Automate Green Science',
-    summary: 'Tap Transport Belts and Inserters from the Starter Mall into 2 Logistic Science assemblers feeding all 4 Labs.',
+    title: 'Automate Extendable Green Science Line (Half-Belt)',
+    summary:
+      'Build dedicated extendable 3:2 Circuits, Gears/Belts/Inserters, and 12 Green Science assemblers merging onto Lane 1 of the combined Red+Green Lab belt.',
     actions: [
-      ...greenActions,
+      ...greenWingActions,
       {
         kind: 'verify_science_labs',
         label: 'Verify Red & Green Science buffered in Labs',
         stage: 'red_green',
         requiredPacks: ['automation_science_pack', 'logistic_science_pack'],
         labAnchors: labCoords,
-        thought: 'Both Red and Green Science are now flowing into your powered Labs — pick any technology you want in the Tech Drawer (T)!',
+        thought:
+          'Both Red and Green Science are now flowing on opposite lanes of 1 combined belt into your powered Labs — while your Starter Mall stays 100% separate for base expansion!',
       },
     ],
   });
@@ -2291,13 +3106,15 @@ export function planRedGreenScienceForEngine(
   phases.push({
     id: 'science_military_gate',
     title: 'Unlock Military Science Techs',
-    summary: 'Research Stone Wall, Military, Steel Processing, and Military 2 at your own pace (17 Red + 4 Green) before building the Military wing.',
+    summary:
+      'Research Stone Wall, Military, Steel Processing, and Military 2 at your own pace (17 Red + 4 Green) before building the Military wing.',
     actions: [
       {
         kind: 'await_military_tech',
         label: 'Awaiting Military 2 unlock to build Military Science wing',
         requiredTechs: MILITARY_SCIENCE_PREREQ_TECHS,
-        thought: 'Steel, Walls, Grenades, and Piercing Rounds require Military 2. Choose your own research in Tech (T), or click Queue Prereqs to auto-step through them.',
+        thought:
+          'Steel, Walls, Grenades, and Piercing Rounds require Military 2. Choose your own research in Tech (T), or click Queue Prereqs to auto-step through them.',
       },
     ],
   });
@@ -2525,8 +3342,9 @@ export function detectLabArrayPortsFromEngine(
     if (s.innerFedExternally && s.outerFedExternally) score += 80;
     else if (s.innerFedExternally) score += 30;
     else if (s.outerFedExternally) score += 30;
-    // Legacy 12x8 Lab array had outer belt ONLY on the North side
-    if (!s.outerHead && !s.hasOuterLongInserter) score -= 40;
+    // Current 14x9 Lab array has 1 combined Red+Green belt on North and 2 belts (Military + Blue) on South
+    if (!s.outerHead && !s.hasOuterLongInserter) score += 40;
+    else if (s.outerHead && s.hasOuterLongInserter) score -= 20;
     // Canonical tie-breaker when neither side has items or feeders yet: dir 2 (South-facing inserter = North side)
     if (s.inserterDir === 2) score += 2;
     else if (s.inserterDir === 0) score -= 2;
@@ -2555,7 +3373,9 @@ export function detectLabArrayPortsFromEngine(
       : null;
 
   return {
-    redPort: northSide ? makePort('red_in', northSide.outerHead, 'automation_science_pack') : null,
+    redPort: northSide
+      ? makePort('red_in', northSide.outerHead ?? northSide.innerHead, 'automation_science_pack')
+      : null,
     greenPort: northSide ? makePort('green_in', northSide.innerHead, 'logistic_science_pack') : null,
     militaryPort: makePort('military_in', southSide.innerHead, 'military_science_pack'),
     bluePort: makePort('blue_in', southSide.outerHead, 'chemical_science_pack'),

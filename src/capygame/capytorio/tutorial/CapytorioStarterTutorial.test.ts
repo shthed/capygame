@@ -51,6 +51,7 @@ import {
   type PlannedPowerNode,
   type TutorialPoleBudget,
 } from './CapytorioTutorialPowerRouter';
+import { computeRectGap, detectRawOrePatchZones } from './CapytorioTutorialZonePlanner';
 
 function createEngineForSeed(
   seed: number,
@@ -2275,6 +2276,74 @@ test('CapytorioStarterTutorialRunner: pauseByDistance keeps target beacon visibl
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('CapytorioStarterTutorialPlanner: Starter Mall enforces inter-section buffer from ore patches & miners and produces base-expansion buildings', () => {
+  try {
+    for (const seed of [424242, 840]) {
+      const engine = createEngineForSeed(seed, 'default');
+      const res = planStarterFactoryForEngine(engine);
+      assert.equal(res.ok, true, `Seed ${seed}: Starter plan must succeed`);
+      const plan = res.plan!;
+
+      // Derive exact Starter Mall bounding box from all hub assemblers and chests
+      const hubPts = [
+        ...plan.assemblerTiles.ironGear,
+        plan.assemblerTiles.transportBelt,
+        plan.assemblerTiles.inserter,
+        ...(plan.assemblerTiles.assemblingMachine1 ? [plan.assemblerTiles.assemblingMachine1] : []),
+        ...(plan.assemblerTiles.electricMiningDrill ? [plan.assemblerTiles.electricMiningDrill] : []),
+      ];
+      let minX = Infinity;
+      let minZ = Infinity;
+      let maxX = -Infinity;
+      let maxZ = -Infinity;
+      for (const pt of hubPts) {
+        if (pt.gx < minX) minX = pt.gx;
+        if (pt.gz < minZ) minZ = pt.gz;
+        if (pt.gx + 2 > maxX) maxX = pt.gx + 2;
+        if (pt.gz + 2 > maxZ) maxZ = pt.gz + 2;
+      }
+      const mallRect = {
+        gx: minX,
+        gz: minZ,
+        width: maxX - minX + 1,
+        height: maxZ - minZ + 1,
+      };
+
+      // Verify zero hugging against every solid ore patch zone and every planned drill
+      const oreZones = detectRawOrePatchZones();
+      assert.ok(oreZones.length >= 3, `Seed ${seed}: detectRawOrePatchZones must discover solid ore patches`);
+      for (const z of oreZones) {
+        const gap = computeRectGap(mallRect, z.bounds);
+        assert.ok(
+          gap >= 8,
+          `Seed ${seed}: Starter Mall must keep clean inter-section buffer from ${z.id} (got gap=${gap} tiles)`
+        );
+      }
+      for (const d of [...plan.ironMiningDrills, ...plan.copperMiningDrills]) {
+        const drillRect = { gx: d.gx, gz: d.gz, width: 3, height: 3 };
+        const gap = computeRectGap(mallRect, drillRect);
+        assert.ok(
+          gap >= 8,
+          `Seed ${seed}: Starter Mall must stay well clear of mining drill at (${d.gx},${d.gz}), got gap=${gap} tiles`
+        );
+      }
+
+      // Verify expanded Starter Mall includes dedicated Assembling Machine 1 and Electric Mining Drill automation
+      assert.ok(
+        plan.assemblerTiles.assemblingMachine1 && plan.outputChests.assemblingMachine1,
+        `Seed ${seed}: Unified Starter Mall must automate Assembling Machine 1 for base expansion`
+      );
+      assert.ok(
+        plan.assemblerTiles.electricMiningDrill && plan.outputChests.electricMiningDrill,
+        `Seed ${seed}: Unified Starter Mall must automate Electric Mining Drills for base expansion`
+      );
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 
 

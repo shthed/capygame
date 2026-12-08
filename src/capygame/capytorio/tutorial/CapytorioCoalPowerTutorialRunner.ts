@@ -45,9 +45,12 @@ import {
   type PlannedTunnelPair,
   type StarterResourceType,
 } from './CapytorioTutorialSpatialCore';
+import { isCapytorioMachineSolid } from '../../engine/SurfaceCollisionMath';
 import {
   findNearestWalkableHeroTile,
+  findSafeTutorialStandTile,
   hasClearHeroLineOfSight,
+  isHeroInFootprintOrPlannedSolid,
   routeWalkableHeroPath,
 } from './CapytorioTutorialRouters';
 import {
@@ -60,6 +63,7 @@ import {
 } from './CapytorioCoalPowerTutorialPlanner';
 import type { TutorialElectricPoleId } from './CapytorioTutorialPowerRouter';
 import {
+  collectUpcomingPlannedSolidKeys,
   computeRawMaterialsForItem,
   computeTutorialActionCooldownDt,
   computeTutorialBeltStepCooldownSec,
@@ -79,6 +83,7 @@ import {
   type StarterTutorialStatus,
   type StarterTutorialTargetBeacon,
   type StarterTutorialWalkTarget,
+  type TutorialBuildFootprint,
 } from './CapytorioTutorialRunnerCore';
 
 const SALVAGE_PRIORITY_ITEMS: readonly CapytorioItemId[] = [
@@ -532,9 +537,11 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
         break;
       }
     }
-    // heroPosScratch was refreshed at the top of advanceWalkProgress (same tile as getHeroGridTile()).
-    const hgx = worldToCapytorioGridX(CAPYTORIO_WORLD_ORIGIN_X + this.heroPosScratch.x);
-    const hgz = worldToCapytorioGridZ(CAPYTORIO_WORLD_ORIGIN_Z + this.heroPosScratch.z);
+    // Use true continuous hero coordinates for LOS shortcut checks
+    const floatGx = this.heroPosScratch.x / CAPYTORIO_TILE_SIZE;
+    const floatGz = this.heroPosScratch.z / CAPYTORIO_TILE_SIZE;
+    const hgx = Math.round(floatGx);
+    const hgz = Math.round(floatGz);
     if (this.walkWaypointIdx < this.walkWaypoints.length - 1) {
       const topoRev = this.engine.topologyRevision;
       if (
@@ -546,7 +553,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       ) {
         for (let j = this.walkWaypoints.length - 1; j > this.walkWaypointIdx; j--) {
           const cand = this.walkWaypoints[j];
-          if (hasClearHeroLineOfSight(this.engine, hgx, hgz, cand.gx, cand.gz, 0.42)) {
+          if (hasClearHeroLineOfSight(this.engine, floatGx, floatGz, cand.gx, cand.gz, 0.44)) {
             this.walkWaypointIdx = j;
             break;
           }
@@ -560,16 +567,95 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     }
   }
 
+  private readonly upcomingSolidKeysScratch = new Set<string>();
+  private upcomingSolidCachePlan: unknown = null;
+  private upcomingSolidCachePhase: number = -1;
+  private upcomingSolidCacheAction: number = -1;
+  private walkPathTopoRev: number = -1;
+  private walkStuckCalls: number = 0;
+  private walkLastX: number = Number.NaN;
+  private walkLastZ: number = Number.NaN;
+  private readonly startFloatScratch = { x: 0, z: 0 };
+  private readonly buildFootprintScratch: TutorialBuildFootprint = {
+    gx: 0,
+    gz: 0,
+    w: 1,
+    h: 1,
+    isSolid: true,
+  };
+
+  private getUpcomingSolidKeys(): ReadonlySet<string> {
+    if (
+      this.upcomingSolidCachePlan === this.plan &&
+      this.upcomingSolidCachePhase === this.phaseIndex &&
+      this.upcomingSolidCacheAction === this.actionIndex
+    ) {
+      return this.upcomingSolidKeysScratch;
+    }
+    this.upcomingSolidCachePlan = this.plan;
+    this.upcomingSolidCachePhase = this.phaseIndex;
+    this.upcomingSolidCacheAction = this.actionIndex;
+    const phase = this.plan?.phases[this.phaseIndex];
+    if (!phase) {
+      this.upcomingSolidKeysScratch.clear();
+      return this.upcomingSolidKeysScratch;
+    }
+    return collectUpcomingPlannedSolidKeys(
+      phase.actions,
+      this.actionIndex + 1,
+      this.upcomingSolidKeysScratch
+    );
+  }
+
   private ensureWalkNear(
     targetGx: number,
     targetGz: number,
     reachTiles: number,
-    settleBuildAim: boolean = false
+    settleBuildAim: boolean = false,
+    buildFootprint?: TutorialBuildFootprint | null
   ): boolean {
     this.advanceWalkProgress();
-    if (this.distHeroToTile(targetGx, targetGz) <= reachTiles) {
+    this.host.getHeroLocalPos(this.heroPosScratch);
+    const floatGx = this.heroPosScratch.x / CAPYTORIO_TILE_SIZE;
+    const floatGz = this.heroPosScratch.z / CAPYTORIO_TILE_SIZE;
+    const fpGx = buildFootprint ? buildFootprint.gx : targetGx;
+    const fpGz = buildFootprint ? buildFootprint.gz : targetGz;
+    const fpW = buildFootprint ? buildFootprint.w : 1;
+    const fpH = buildFootprint ? buildFootprint.h : 1;
+    const isSolidBuild = buildFootprint ? buildFootprint.isSolid !== false : false;
+    const targetCx = fpGx + (fpW - 1) * 0.5;
+    const targetCz = fpGz + (fpH - 1) * 0.5;
+    const dist = Math.hypot(floatGx - targetCx, floatGz - targetCz);
+    const upcomingSolid = buildFootprint ? this.getUpcomingSolidKeys() : undefined;
+    const inCurrentFootprint =
+      buildFootprint != null &&
+      isSolidBuild &&
+      isHeroInFootprintOrPlannedSolid(floatGx, floatGz, fpGx, fpGz, fpW, fpH, 0.55);
+    const inUpcomingSolid =
+      !inCurrentFootprint &&
+      buildFootprint != null &&
+      isSolidBuild &&
+      upcomingSolid != null &&
+      upcomingSolid.size > 0 &&
+      isHeroInFootprintOrPlannedSolid(
+        floatGx,
+        floatGz,
+        fpGx,
+        fpGz,
+        fpW,
+        fpH,
+        0.55,
+        upcomingSolid
+      );
+
+    const atChosenStand =
+      this.walkGoalTile != null &&
+      Math.hypot(floatGx - this.walkGoalTile.gx, floatGz - this.walkGoalTile.gz) <= 0.85;
+
+    if (dist <= reachTiles && !inCurrentFootprint && (!inUpcomingSolid || atChosenStand)) {
       const wasWalking = this.walkGoalTile !== null || this.walkWaypointIdx < this.walkWaypoints.length;
       this.clearWalk();
+      this.walkStuckCalls = 0;
       if (
         wasWalking &&
         settleBuildAim &&
@@ -584,22 +670,92 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       return true;
     }
 
+    const topoRev = this.engine.topologyRevision;
+    let stalled = false;
+    if (this.walkWaypointIdx < this.walkWaypoints.length) {
+      if (!Number.isFinite(this.walkLastX)) {
+        this.walkLastX = this.heroPosScratch.x;
+        this.walkLastZ = this.heroPosScratch.z;
+        this.walkStuckCalls = 0;
+      } else {
+        this.walkStuckCalls++;
+        if (this.walkStuckCalls >= 12) {
+          const movedM = Math.hypot(
+            this.heroPosScratch.x - this.walkLastX,
+            this.heroPosScratch.z - this.walkLastZ
+          );
+          this.walkLastX = this.heroPosScratch.x;
+          this.walkLastZ = this.heroPosScratch.z;
+          this.walkStuckCalls = 0;
+          if (movedM < 0.18) stalled = true;
+        }
+      }
+    }
+
     if (
+      !stalled &&
+      this.walkPathTopoRev === topoRev &&
       this.walkGoalTile &&
-      Math.abs(this.walkGoalTile.gx - targetGx) <= 2 &&
-      Math.abs(this.walkGoalTile.gz - targetGz) <= 2 &&
+      Math.hypot(this.walkGoalTile.gx - targetCx, this.walkGoalTile.gz - targetCz) <= reachTiles + 0.5 &&
       this.walkWaypointIdx < this.walkWaypoints.length
     ) {
       return false;
     }
 
+    const safeStand =
+      buildFootprint != null
+        ? findSafeTutorialStandTile(
+            this.engine,
+            fpGx,
+            fpGz,
+            fpW,
+            fpH,
+            floatGx,
+            floatGz,
+            reachTiles,
+            upcomingSolid,
+            isSolidBuild
+          )
+        : null;
+
+    if (
+      dist <= reachTiles &&
+      !inCurrentFootprint &&
+      safeStand != null &&
+      Math.hypot(floatGx - safeStand.gx, floatGz - safeStand.gz) <= 0.85
+    ) {
+      this.clearWalk();
+      return true;
+    }
+
     const heroTile = this.getHeroGridTile();
     const stand =
-      findNearestWalkableHeroTile(this.engine, targetGx, targetGz, 6) ?? {
+      safeStand ??
+      findNearestWalkableHeroTile(
+        this.engine,
+        targetGx,
+        targetGz,
+        heroTile.gx - targetGx,
+        heroTile.gz - targetGz,
+        6
+      ) ?? {
         gx: targetGx,
         gz: targetGz,
       };
-    const path = routeWalkableHeroPath(this.engine, heroTile, stand, 1800);
+    this.startFloatScratch.x = floatGx;
+    this.startFloatScratch.z = floatGz;
+    const path = routeWalkableHeroPath(
+      this.engine,
+      heroTile,
+      stand,
+      safeStand ? 0 : 1,
+      6500,
+      this.startFloatScratch
+    );
+    this.walkPathTopoRev = topoRev;
+    this.walkLastX = this.heroPosScratch.x;
+    this.walkLastZ = this.heroPosScratch.z;
+    this.walkStuckCalls = 0;
     if (path && path.length > 0) {
       this.walkWaypoints = path;
       this.walkWaypointIdx = 0;
@@ -1429,7 +1585,15 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     this.setBeacon(act.gx, act.gz, 'build');
     this.actionDetail = act.label;
     if (act.thought) this.actionThought = act.thought;
-    if (!this.ensureWalkNear(act.gx, act.gz, PLACE_REACH_TILES, true)) return;
+    const placeFp = getCapytorioFootprint(act.machineType, toolId, act.dir);
+    this.buildFootprintScratch.gx = act.gx;
+    this.buildFootprintScratch.gz = act.gz;
+    this.buildFootprintScratch.w = placeFp.width;
+    this.buildFootprintScratch.h = placeFp.height;
+    this.buildFootprintScratch.isSolid = isCapytorioMachineSolid(act.machineType, toolId);
+    if (!this.ensureWalkNear(act.gx, act.gz, PLACE_REACH_TILES, true, this.buildFootprintScratch)) {
+      return;
+    }
     if (this.actionCooldown > 0) return;
 
     this.host.setSelectedTool?.(toolId);
