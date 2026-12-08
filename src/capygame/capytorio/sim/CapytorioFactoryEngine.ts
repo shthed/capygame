@@ -242,6 +242,12 @@ import type {
 } from '../dogs/CapytorioDogContracts';
 import { CapytorioTriggerTechs } from '../core/CapytorioTriggerTechs';
 import {
+  CapytorioStatsHistory,
+  type CapytorioStatsHistorySnapshot,
+  type CapytorioStatsWindowId,
+} from '../networks/CapytorioStatsHistory';
+export type { CapytorioStatsHistorySnapshot, CapytorioStatsWindowId };
+import {
   MAX_RECIPE_PRODUCTIVITY_BONUS,
   MAX_RESEARCH_QUEUE_SLOTS,
   createEmptyTechModifierSummary,
@@ -1843,6 +1849,13 @@ export class CapytorioFactoryEngine {
   public readonly heatNetwork = new CapytorioHeatNetwork();
   public readonly circuitNetwork = new CapytorioCircuitNetwork();
   public readonly botNetwork = new CapytorioBotNetwork();
+  public readonly statsHistory = new CapytorioStatsHistory();
+
+  public getStatsHistorySnapshot(
+    windowId: CapytorioStatsWindowId = '1m'
+  ): CapytorioStatsHistorySnapshot {
+    return this.statsHistory.getSnapshot(windowId);
+  }
   // Lazy-injected Milestone 2 & 3 subsystems (decoupled via type-only contracts to keep feature-capytorio-sim <= 500 KB)
   public railNetwork: CapytorioRailNetworkHandle | null = null;
   public railPlanner: CapytorioRailPlannerHandle | null = null;
@@ -2379,6 +2392,10 @@ export class CapytorioFactoryEngine {
     this.fluidNetwork.setDrillFluidPredicate((gx, gz, variantItemId) =>
       this.doesMiningDrillRequireFluid(gx, gz, variantItemId)
     );
+    this.fluidNetwork.setTelemetryHooks(
+      (fluidId, amount) => this.statsHistory.recordFluidProduced(fluidId, amount),
+      (fluidId, amount) => this.statsHistory.recordFluidConsumed(fluidId, amount)
+    );
     if (extensions) {
       this.railNetwork = extensions.railNetwork ?? null;
       this.railPlanner = extensions.railPlanner ?? null;
@@ -2415,6 +2432,7 @@ export class CapytorioFactoryEngine {
       recordRecentTool: (toolId) => this.recordRecentTool(toolId),
       getCraftSpeedMultiplier: () => this.getCraftSpeedMultiplier(),
       onCraftItemCompleted: (itemId, count, callbacks) => {
+        this.statsHistory.recordItemProduced(itemId, count);
         this.emitTriggerEvent({ type: 'craft-item', targetId: itemId, count }, callbacks);
       },
     };
@@ -4559,6 +4577,7 @@ export class CapytorioFactoryEngine {
     this.beltScrollPhase = 0;
     this.rocketLaunches = 0;
     this.totalProduced = 0;
+    this.statsHistory.reset();
     this.score = 0;
     this.lastReportedScore = 0;
     this.inspectedKey = null;
@@ -6238,6 +6257,7 @@ export class CapytorioFactoryEngine {
       const totalOut = Math.max(1, rec.resultCount) * safeBatches;
       this.addPocketItem(rec.result, totalOut);
       this.totalProduced += totalOut;
+      this.statsHistory.recordItemProduced(rec.result, totalOut);
       this.emitTriggerEvent({ type: 'craft-item', targetId: rec.result, count: totalOut }, this.activeStepCallbacks);
       if (CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[rec.result]) {
         this.recordRecentTool(rec.result);
@@ -6250,9 +6270,11 @@ export class CapytorioFactoryEngine {
       if (!this.canAffordPocketRecipe(recipeId)) break;
       for (let i = 0; i < rec.ingredients.length; i++) {
         this.consumePocketItem(rec.ingredients[i].item, rec.ingredients[i].count);
+        this.statsHistory.recordItemConsumed(rec.ingredients[i].item, rec.ingredients[i].count);
       }
       this.addPocketItem(rec.result, rec.resultCount);
       this.totalProduced += rec.resultCount;
+      this.statsHistory.recordItemProduced(rec.result, rec.resultCount);
       this.score += 5 * rec.resultCount;
       totalCrafted += rec.resultCount;
       craftedAny = true;
@@ -16657,6 +16679,15 @@ export class CapytorioFactoryEngine {
       this.powerDemandMw = Math.round(demandMw * 1000) / 1000;
       this.powerEfficiency = Math.round(sat * 1000) / 1000;
       this.unpoweredMachineCount = unpowered;
+      this.electricNetwork.recordConductiveHullTelemetry(
+        this.machineStepList,
+        genBonus,
+        this.solarOutput01,
+        this.getMachinePowerDemandMult,
+        sat,
+        supplyMw,
+        demandMw
+      );
       this.lastPowerTopologyRevision = this.topologyRevision;
       this.lastPowerBiofluxUnlocked = biofluxUnlocked;
       this.lastActiveGeneratorCount = activeGenerators;
@@ -17340,6 +17371,7 @@ export class CapytorioFactoryEngine {
       if (cur > 0) {
         if (cur <= 1) delete m.inputBuffer[fuelId];
         else m.inputBuffer[fuelId] = cur - 1;
+        this.statsHistory.recordItemConsumed(fuelId, 1);
         m.fuelTimer = isBurner
           ? getCapytorioBurnerFuelDurationSec(fuelId, m)
           : getCapytorioLegacyGeneratorFuelDurationSec(fuelId);
@@ -17767,6 +17799,7 @@ export class CapytorioFactoryEngine {
                   const outKey = encodeQualityItemKey(mined, outQuality);
                   m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + 1;
                   this.totalProduced += 1;
+                  this.statsHistory.recordItemProduced(mined, 1);
                   this.score += 1;
                   this.emitTriggerEventFast('mine-entity', mined, 1, callbacks);
                   m.productivityProgress += miningProdBonus + mods.prodBonus;
@@ -17780,6 +17813,7 @@ export class CapytorioFactoryEngine {
                       const prodKey = encodeQualityItemKey(mined, prodQuality);
                       m.outputBuffer[prodKey] = (m.outputBuffer[prodKey] ?? 0) + 1;
                       this.totalProduced += 1;
+                      this.statsHistory.recordItemProduced(mined, 1);
                       this.emitTriggerEventFast('mine-entity', mined, 1, callbacks);
                     } else {
                       m.productivityProgress = Math.min(m.productivityProgress, 1.0);
@@ -17835,6 +17869,7 @@ export class CapytorioFactoryEngine {
               m.craftProgress -= 1.0;
               m.inputBuffer[recycleKey] = (m.inputBuffer[recycleKey] ?? 1) - 1;
               if (m.inputBuffer[recycleKey]! <= 0) delete m.inputBuffer[recycleKey];
+              this.statsHistory.recordItemConsumed(decodedIn.itemId, 1);
               const salvage = computeRecyclerSalvageOutputs(
                 decodedIn.itemId,
                 decodedIn.quality,
@@ -17848,6 +17883,7 @@ export class CapytorioFactoryEngine {
                 if ((m.outputBuffer[outKey] ?? 0) + sOut.count <= outCap) {
                   m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + sOut.count;
                   this.totalProduced += sOut.count;
+                  this.statsHistory.recordItemProduced(sOut.item, sOut.count);
                 }
               }
               if ((m.inputBuffer[recycleKey] ?? 0) < 1 || !this.hasRecyclerOutputRoom(m)) {
@@ -17889,6 +17925,10 @@ export class CapytorioFactoryEngine {
                 m.craftProgress -= 1.0;
                 m.inputBuffer[activeInput] = (m.inputBuffer[activeInput] ?? smeltSpec.inputCount) - smeltSpec.inputCount;
                 if (m.inputBuffer[activeInput]! <= 0) delete m.inputBuffer[activeInput];
+                this.statsHistory.recordItemConsumed(
+                  decodeQualityItemKey(activeInput, _decodeKeyScratch).itemId,
+                  smeltSpec.inputCount
+                );
                 const outQuality =
                   mods.qualityBonus > 0
                     ? rollCapytorioQualityUpgrade(activeInputQuality, mods.qualityBonus, maxUnlockedQuality)
@@ -17896,6 +17936,7 @@ export class CapytorioFactoryEngine {
                 const outKey = encodeQualityItemKey(smeltSpec.result, outQuality);
                 m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + resultCount;
                 this.totalProduced += resultCount;
+                this.statsHistory.recordItemProduced(smeltSpec.result, resultCount);
                 this.score += 3 * resultCount;
                 this.emitTriggerEventFast('craft-item', smeltSpec.result, resultCount, callbacks);
                 m.productivityProgress += prodBonus + mods.prodBonus;
@@ -17909,6 +17950,7 @@ export class CapytorioFactoryEngine {
                     const prodKey = encodeQualityItemKey(smeltSpec.result, prodQuality);
                     m.outputBuffer[prodKey] = (m.outputBuffer[prodKey] ?? 0) + resultCount;
                     this.totalProduced += resultCount;
+                    this.statsHistory.recordItemProduced(smeltSpec.result, resultCount);
                     this.emitTriggerEventFast('craft-item', smeltSpec.result, resultCount, callbacks);
                   } else {
                     m.productivityProgress = Math.min(m.productivityProgress, 1.0);
@@ -18067,6 +18109,7 @@ export class CapytorioFactoryEngine {
                   const ingKey = encodeQualityItemKey(ing.item, reqQuality);
                   m.inputBuffer[ingKey] = (m.inputBuffer[ingKey] ?? ing.count) - ing.count;
                   if (m.inputBuffer[ingKey]! <= 0) delete m.inputBuffer[ingKey];
+                  this.statsHistory.recordItemConsumed(ing.item, ing.count);
                   if ((m.inputBuffer[ingKey] ?? 0) < ing.count) {
                     stillHasAll = false;
                   }
@@ -18081,6 +18124,7 @@ export class CapytorioFactoryEngine {
                 const emitSolidOutputs = (isBonus: boolean): number => {
                   if (isManagedSilo && this.orbitalLogistics) {
                     this.orbitalLogistics.onSiloRocketPartCrafted(m, rec.resultCount);
+                    this.statsHistory.recordItemProduced('rocket_part', rec.resultCount);
                     if (!isBonus) {
                       callbacks?.onMilestoneItem?.('rocket_part', rec.resultCount);
                     }
@@ -18109,6 +18153,7 @@ export class CapytorioFactoryEngine {
                           : reqQuality;
                       const outKey = encodeQualityItemKey(res.item, outQ);
                       m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + res.count;
+                      this.statsHistory.recordItemProduced(res.item, res.count);
                       emitted += res.count;
                       if (!isBonus) {
                         callbacks?.onMilestoneItem?.(res.item, res.count);
@@ -18122,6 +18167,7 @@ export class CapytorioFactoryEngine {
                         : reqQuality;
                     const outKey = encodeQualityItemKey(rec.result, outQ);
                     m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + rec.resultCount;
+                    this.statsHistory.recordItemProduced(rec.result, rec.resultCount);
                     emitted += rec.resultCount;
                     if (!isBonus) {
                       callbacks?.onMilestoneItem?.(rec.result, rec.resultCount);
@@ -18250,6 +18296,7 @@ export class CapytorioFactoryEngine {
                     m.scienceDrainRemainder = Math.max(0, nextDrain - 1.0);
                     m.inputBuffer[sciId] = (m.inputBuffer[sciId] ?? 1) - 1;
                     if (m.inputBuffer[sciId]! <= 0) delete m.inputBuffer[sciId];
+                    this.statsHistory.recordItemConsumed(sciId, 1);
                   } else {
                     m.scienceDrainRemainder = nextDrain;
                   }
@@ -19437,6 +19484,7 @@ export class CapytorioFactoryEngine {
       this.tileMemoActive = false;
     }
     profSubEnd('capy_sim_world');
+    this.statsHistory.stepTick(clampedDt, this.electricNetwork.getLastTelemetryScratch());
     this.evaluateMilestonesIfDirty(this.lastActiveGeneratorCount, callbacks);
 
     if (this.score !== this.lastReportedScore) {
@@ -22036,6 +22084,7 @@ export class CapytorioFactoryEngine {
     this.spilledSpatialGridDirty = true;
     this.lastBeltJamCount = 0;
     this.pollutionGrid.reset();
+    this.statsHistory.reset();
     this.pollutionUnits = 0;
     this.pollutionRatePerMin = 0;
     this.pollutionRadiusTiles = 0;

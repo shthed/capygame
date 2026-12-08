@@ -58,6 +58,7 @@ export const SUITE_GROUPS = {
     'src/capygame/capytorio/core/CapytorioLogisticsMath.test.ts',
     'src/capygame/capytorio/networks/CapytorioElectricNetwork.test.ts',
     'src/capygame/capytorio/networks/CapytorioFluidNetwork.test.ts',
+    'src/capygame/capytorio/networks/CapytorioStatsHistory.test.ts',
     'src/capygame/capytorio/ui/CapytorioInventoryLogic.test.ts',
     'src/capygame/capytorio/mapgen/CapytorioMapGen.test.ts',
     'src/capygame/capytorio/tutorial/CapytorioTutorialPlannerCore.test.ts',
@@ -129,6 +130,7 @@ const SUITE_WEIGHT_HINT = {
   'src/capygame/capytorio/networks/CapytorioHeatAndQuality.test.ts': 0.3,
   'src/capygame/capytorio/networks/CapytorioEquipmentAndArsenal.test.ts': 0.3,
   'src/capygame/capytorio/core/CapytorioTechTree275.test.ts': 0.3,
+  'src/capygame/capytorio/networks/CapytorioStatsHistory.test.ts': 0.4,
 };
 const DEFAULT_SUITE_WEIGHT = 0.25;
 const TIMING_CACHE_REL_PATH = path.join('node_modules', '.cache', 'capygame-unit-timings.json');

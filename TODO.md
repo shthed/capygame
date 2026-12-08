@@ -28,12 +28,10 @@ Every milestone below must preserve strict `<= 500 KB` per-chunk sizing for all 
 - **Space Age Progression with UFO Personal Synergy**: Space Platforms handle automated orbital science and bulk interplanetary freight; planets unlock for instant **Remote View (`M`)** once their planet-discovery technology is researched and first reached; the Capybara UFO can fly freely to any unlocked CapySol planet carrying personal pocket items while automated freight stays on Space Platforms.
 - **Factorio-Mod-Portable Autonomous Capybara Builder**: Keep all tutorial planners, declarative stamps, DAG ratio solvers, spatial/belt/pipe/power routers, and zone-spacing planners pure (zero Three.js/DOM) and faithful to canonical Factorio `2.1.26` entity footprints, fluidboxes, recipes, and trigger-tech semantics so the autonomous Capybara factory builder (plus optional Meadow Sausage Dog biter replacement) can also be packaged as a mod for original Factorio in Milestone 8.
 
-### Milestone 5 (`P1` | Next Up) -- Power/Production Graphs, Lazy Stage Tutorials & Full E2E
+### Milestone 5 (`P1` | Next Up) -- Lazy Stage Tutorials & Full E2E
 
-**Target Lazy Chunks**: `feature-capytorio-dag-graphs` (graphs extension), `feature-capytorio-tutorial-nuclear`, and `feature-capytorio-tutorial-space` (each `<= 500 KB`).
+**Target Lazy Chunks**: `feature-capytorio-tutorial-nuclear` and `feature-capytorio-tutorial-space` (each `<= 500 KB`).
 
-- **Zero-Allocation Power & Production Statistics Graphs**:
-  - Build `src/capygame/capytorio/sim/CapytorioStatsHistory.ts` (`Float32Array` ring buffers across `5s`, `1m`, `10m`, and `1h` time windows with zero per-tick allocations) and `src/capygame/capytorio/ui/CapytorioGraphsModal.tsx` showing live MW Production/Consumption curves and Items/min + Fluids/min graphs per surface.
 - **Upcoming Lazy Stage Tutorials & Optimize Factory Advisor**:
   - Build upcoming lazy stage tutorials (Purple/Yellow Science, Nuclear Power, First Rocket & Space Platform, Planets) on the shared declarative stamp engine (`CapytorioTutorialStampEngine.ts`), unified routers (`CapytorioTutorialRouters.ts`), zone planner (`CapytorioTutorialZonePlanner.ts`), and `CapytorioRecipeDagSolver.ts`, and expose a live **Optimize Factory** bottleneck advisor in `CapytorioTutorialDirectorBar.tsx`.
 - **Full E2E & Living Doc Sync**:
