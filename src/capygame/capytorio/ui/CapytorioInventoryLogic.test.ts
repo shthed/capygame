@@ -1023,10 +1023,14 @@ test('hasInspectModalDetails blocks bare terrain modals and Assembler Recipe pic
     /\{inspected\?\.type === 'assembler' && \(/,
     'CapytorioHud must restrict the Assembler Recipe picker strictly to assembling machines'
   );
-  assert.match(
-    quickbarSrc,
-    /hasInspectModalDetails\(inspectedTile\)/,
-    'CapytorioQuickbar must not open the centered inspect modal for bare terrain tiles'
+  assert.equal(
+    quickbarSrc.includes("setDrawerTab('inspect')"),
+    false,
+    'CapytorioQuickbar must not open the centered inspect modal for bare terrain tiles (Inspect button toggles Inspect / Pipette instead)'
+  );
+  assert.ok(
+    quickbarSrc.includes('onToggleInspectPipetteMode'),
+    'CapytorioQuickbar Inspect button must wire onToggleInspectPipetteMode'
   );
 });
 

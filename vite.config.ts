@@ -52,9 +52,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.90.0';
+      : '1.91.0';
   } catch {
-    return '1.90.0';
+    return '1.91.0';
   }
 })();
 
@@ -379,6 +379,7 @@ export default defineConfig(({ command }) => {
             }
             if (
               norm.includes('/src/capygame/capytorio/sim/CapytorioPlayController.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioHeroPathfinder.ts') ||
               norm.includes('/src/capygame/capytorio/sim/CapytorioUniverseManager.ts') ||
               norm.includes('/src/capygame/capytorio/sim/CapytorioSurfaceState.ts') ||
               norm.includes('/src/capygame/capytorio/sim/CapytorioUpsScheduler.ts') ||

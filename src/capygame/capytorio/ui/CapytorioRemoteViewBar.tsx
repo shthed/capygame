@@ -25,7 +25,6 @@ export interface CapytorioRemoteViewBarProps {
   onSelectSurface: (surfaceId: CapytorioSurfaceId) => void;
   onExitRemoteView: () => void;
   onFlyUfoToPlanet?: (planetId: CapytorioPlanetId) => void;
-  onOpenMapSearch?: () => void;
 }
 
 export const CapytorioRemoteViewBar: React.FC<CapytorioRemoteViewBarProps> = ({
@@ -33,11 +32,13 @@ export const CapytorioRemoteViewBar: React.FC<CapytorioRemoteViewBarProps> = ({
   onSelectSurface,
   onExitRemoteView,
   onFlyUfoToPlanet,
-  onOpenMapSearch,
 }) => {
   const rv = snap.remoteView;
   const viewedId = rv?.viewedSurfaceId ?? snap.surfaceId ?? 'capys_world';
   const physicalId = rv?.physicalSurfaceId ?? 'capys_world';
+  const isActivelyRemoteViewing = Boolean(
+    rv?.isActivelyRemoteViewing ?? viewedId !== physicalId
+  );
   const visitedSet = new Set<CapytorioPlanetId>(rv?.visitedPlanets ?? ['capys_world']);
   const unlockedSet = new Set<string>(snap.unlockedTechs ?? []);
   const platforms = snap.spacePlatforms ?? [];
@@ -48,26 +49,13 @@ export const CapytorioRemoteViewBar: React.FC<CapytorioRemoteViewBarProps> = ({
       className="pointer-events-auto fixed left-2 top-14 z-40 w-[236px] max-w-[calc(100vw-1rem)] rounded-sm border border-[#4a4f59] bg-[#1e2127]/95 text-[#e2e8f0] shadow-[0_8px_24px_rgba(0,0,0,0.65)] backdrop-blur-sm"
     >
       <div className="flex items-center justify-between gap-1.5 border-b border-[#3a3f48] bg-[#262a32] px-2.5 py-1.5">
-        <div className="min-w-0">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
-            Remote View [M]
-          </div>
-          <div className="truncate text-[10px] text-slate-400">
-            Viewing: <span className="font-semibold text-amber-300">{rv?.viewedSurfaceName ?? viewedId}</span>
-          </div>
+        <div className="min-w-0 truncate text-[10px] text-slate-400">
+          Viewing:{' '}
+          <span className="font-semibold text-amber-300">
+            {rv?.viewedSurfaceName ?? viewedId}
+          </span>
         </div>
-        <div className="flex items-center gap-1 shrink-0">
-          {onOpenMapSearch && (
-            <button
-              type="button"
-              data-testid="capytorio-remote-view-search-btn"
-              onClick={onOpenMapSearch}
-              className="shrink-0 rounded-sm border border-sky-400/60 bg-sky-500/20 px-1.5 py-1 text-[10px] font-bold text-sky-200 hover:bg-sky-500/30 cursor-pointer"
-              title="Search ore patches, oil, buildings, and recipes [Ctrl+F]"
-            >
-              Find
-            </button>
-          )}
+        {isActivelyRemoteViewing && (
           <button
             type="button"
             data-testid="capytorio-remote-view-exit-btn"
@@ -77,7 +65,7 @@ export const CapytorioRemoteViewBar: React.FC<CapytorioRemoteViewBarProps> = ({
           >
             Return [M]
           </button>
-        </div>
+        )}
       </div>
 
       <div className="max-h-[60vh] space-y-2 overflow-y-auto p-2 text-[11px]">
@@ -147,16 +135,12 @@ export const CapytorioRemoteViewBar: React.FC<CapytorioRemoteViewBarProps> = ({
           </div>
         </div>
 
-        <div>
-          <div className="mb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            <span>Space Platforms</span>
-            <span className="font-mono text-sky-300">{platforms.length}</span>
-          </div>
-          {platforms.length === 0 ? (
-            <div className="rounded-sm border border-dashed border-[#3f4552] bg-[#181b20] px-2 py-1.5 text-[10px] text-slate-400">
-              Launch a Space platform starter pack from a 9x9 Rocket silo to build an orbital platform.
+        {platforms.length > 0 && (
+          <div>
+            <div className="mb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              <span>Space Platforms</span>
+              <span className="font-mono text-sky-300">{platforms.length}</span>
             </div>
-          ) : (
             <div className="space-y-1">
               {platforms.map((plat) => {
                 const isViewed = viewedId === plat.surfaceId;
@@ -187,8 +171,8 @@ export const CapytorioRemoteViewBar: React.FC<CapytorioRemoteViewBarProps> = ({
                 );
               })}
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

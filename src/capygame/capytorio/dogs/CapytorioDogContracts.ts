@@ -294,7 +294,8 @@ export interface CapytorioSausageDogSystemHandle {
     heroLx: number,
     heroLz: number,
     maxRangeTiles?: number,
-    out?: { dogId: number; distTiles: number; lx: number; lz: number }
+    out?: { dogId: number; distTiles: number; lx: number; lz: number },
+    attackingOnly?: boolean
   ): { dogId: number; distTiles: number; lx: number; lz: number } | null;
   spawnTestRaid(
     nearGx: number,

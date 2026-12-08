@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   CAPYTORIO_TILE_SIZE,
   applyCapytorioLuaPackBundle,
@@ -7,6 +9,12 @@ import {
   type CapytorioItemId,
 } from '../core/CapytorioData';
 import { CapytorioFactoryEngine } from './CapytorioFactoryEngine';
+import {
+  HERO_PATH_MAX_WAYPOINTS,
+  computeCapytorioHeroPath,
+  createHeroPathStepScratch,
+  stepHeroPathMovement,
+} from './CapytorioHeroPathfinder';
 import { CapytorioSausageDogSystem } from '../dogs/CapytorioSausageDogSystem';
 import { CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE } from '../dogs/CapytorioTurretCombatMath';
 import { resolveCapytorioClipboardPointerAction } from '../CapytorioStateGuard';
@@ -603,4 +611,268 @@ test('8. scanCapytorioResourceTilesInRadius deduplicates cached chunks without d
     seen.add(key);
   }
 });
+
+test('9. CapytorioHeroPathfinder A* routes cleanly around walls/water, snaps blocked goals, and steps with zero allocations', () => {
+  const pathX = new Float32Array(HERO_PATH_MAX_WAYPOINTS);
+  const pathZ = new Float32Array(HERO_PATH_MAX_WAYPOINTS);
+
+  // 1. Open ground collapses to a single direct waypoint at the exact clicked coordinate
+  const directLen = computeCapytorioHeroPath(
+    0,
+    0,
+    11.2,
+    4.6,
+    () => false,
+    pathX,
+    pathZ
+  );
+  assert.equal(directLen, 1, 'Clear straight path should simplify to 1 waypoint');
+  assert.ok(Math.abs(pathX[0] - 11.2) < 1e-4);
+  assert.ok(Math.abs(pathZ[0] - 4.6) < 1e-4);
+
+  // 2. Vertical wall at gx=3 spanning gz=-3..3 forces A* to detour cleanly around it without touching blocked tiles
+  const isWallBlocked = (gx: number, gz: number) => gx === 3 && gz >= -3 && gz <= 3;
+  const detourLen = computeCapytorioHeroPath(
+    0,
+    0,
+    12,
+    0,
+    isWallBlocked,
+    pathX,
+    pathZ
+  );
+  assert.ok(detourLen >= 2, `Expected detour waypoints around wall, got ${detourLen}`);
+  assert.ok(Math.abs(pathX[detourLen - 1] - 12) < 1e-4);
+  assert.ok(Math.abs(pathZ[detourLen - 1] - 0) < 1e-4);
+
+  // Walk the full path with stepHeroPathMovement and verify the hero arrives without ever entering the wall
+  const scratch = createHeroPathStepScratch();
+  let hx = 0;
+  let hz = 0;
+  let yaw = 0;
+  let idx = 0;
+  let arrived = false;
+  for (let tick = 0; tick < 200; tick++) {
+    stepHeroPathMovement(hx, hz, yaw, pathX, pathZ, detourLen, idx, 12, 0.05, scratch);
+    hx = scratch.nextX;
+    hz = scratch.nextZ;
+    yaw = scratch.yaw;
+    idx = scratch.nextIndex;
+    const gx = Math.round(hx / CAPYTORIO_TILE_SIZE);
+    const gz = Math.round(hz / CAPYTORIO_TILE_SIZE);
+    assert.equal(isWallBlocked(gx, gz), false, `Hero must not clip into blocked wall tile (${gx},${gz})`);
+    if (scratch.arrived) {
+      arrived = true;
+      break;
+    }
+  }
+  assert.equal(arrived, true, 'Hero must arrive cleanly at destination after detouring around wall');
+  assert.ok(Math.hypot(hx - 12, hz) < 0.35);
+
+  // 3. Clicking directly on a blocked wall tile snaps to nearest walkable neighbor
+  const snapLen = computeCapytorioHeroPath(
+    0,
+    0,
+    6,
+    0,
+    isWallBlocked,
+    pathX,
+    pathZ
+  );
+  assert.ok(snapLen >= 1, 'Blocked goal should snap to closest walkable neighbor');
+  const endGx = Math.round(pathX[snapLen - 1] / CAPYTORIO_TILE_SIZE);
+  const endGz = Math.round(pathZ[snapLen - 1] / CAPYTORIO_TILE_SIZE);
+  assert.equal(isWallBlocked(endGx, endGz), false, 'Snapped final tile must be walkable');
+});
+
+test('10. Smart belt drag preserves perpendicular colliding belts and automatically places paired underground belts', () => {
+  const engine = new CapytorioFactoryEngine(null);
+  engine.resetToBlankStarterField();
+  engine.addPocketItem('transport_belt', 20);
+  engine.addPocketItem('underground_belt', 6);
+
+  // Place a 2-belt North-South crossing bus at gx=6 and gx=7 (facing South dir=2)
+  assert.equal(engine.placeMachine('transport_belt', 6, 4, 2).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 6, 5, 2).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 6, 6, 2).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 7, 4, 2).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 7, 5, 2).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 7, 6, 2).ok, true);
+
+  // Smart-drag an East-facing belt line along gz=5 from gx=4 straight across gx=6,7 to gx=9
+  engine.selectedTool = 'transport_belt';
+  engine.beginHistoryBatch('Smart belt jump');
+  const session = engine.createSmartBeltDragSession('transport_belt', 4, 5, true);
+  const step = engine.stepSmartBeltDrag(session, 9, 5);
+  engine.commitHistoryBatch('Smart belt jump');
+
+  assert.equal(step.changed, true);
+  // Both perpendicular crossing belts remain intact facing South!
+  assert.equal(engine.getMachineAt(6, 5)?.type, 'belt');
+  assert.equal(engine.getMachineAt(6, 5)?.dir, 2, 'First crossing belt must keep South orientation');
+  assert.equal(engine.getMachineAt(7, 5)?.type, 'belt');
+  assert.equal(engine.getMachineAt(7, 5)?.dir, 2, 'Second crossing belt must keep South orientation');
+  // Entry and exit underground belts placed automatically on either side of the crossing bus!
+  assert.equal(engine.getMachineAt(5, 5)?.type, 'tunnel', 'Pre-collision tile must auto-convert to entrance underground belt');
+  assert.equal(engine.getMachineAt(5, 5)?.dir, 1);
+  assert.equal(engine.getMachineAt(8, 5)?.type, 'tunnel', 'Far-side tile must auto-place exit underground belt');
+  assert.equal(engine.getMachineAt(8, 5)?.dir, 1);
+  assert.equal(engine.getMachineAt(9, 5)?.type, 'belt', 'Regular belt resumes after exit tunnel');
+});
+
+test('11. Peaceful mode & retreating dogs suppress Boop prompt; attacking raiding dogs show Boop; weapons bar stays hidden', () => {
+  const { engine, dogSys } = attachPoweredTurretEngine();
+  engine.setHeroRuntimeState(0, 0);
+
+  // Peaceful mode ON with nearby dog -> nearestBoopDog MUST be null
+  dogSys.hydrate({
+    kennels: [],
+    dogs: [makeTestDog(901, 1, 0, [], 'raiding')],
+    activityScore: 10,
+    evolutionFactor: 0.01,
+    peacefulMode: true,
+  });
+  assert.equal(
+    engine.getUiSnapshot().nearestBoopDog,
+    null,
+    'Peaceful mode must suppress nearestBoopDog so Boop button never appears'
+  );
+
+  // Retreating dog nearby (peaceful OFF) -> nearestBoopDog MUST be null
+  dogSys.hydrate({
+    kennels: [],
+    dogs: [makeTestDog(902, 1, 0, [], 'retreating')],
+    activityScore: 10,
+    evolutionFactor: 0.01,
+    peacefulMode: false,
+  });
+  assert.equal(
+    engine.getUiSnapshot().nearestBoopDog,
+    null,
+    'Retreating sausage dog must not trigger attacking Boop prompt'
+  );
+
+  // Actively raiding dog in range (peaceful OFF) -> nearestBoopDog MUST be populated
+  dogSys.hydrate({
+    kennels: [],
+    dogs: [makeTestDog(903, 1, 0, [], 'raiding')],
+    activityScore: 10,
+    evolutionFactor: 0.01,
+    peacefulMode: false,
+  });
+  const boopSnap = engine.getUiSnapshot().nearestBoopDog;
+  assert.ok(boopSnap !== null && boopSnap.dogId === 903, 'Attacking raiding dog in range must expose nearestBoopDog');
+
+  const vehicleHudSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioVehicleHudBar.tsx'),
+    'utf8'
+  );
+  assert.equal(
+    vehicleHudSrc.includes('data-testid="capytorio-hero-weapon-bar"'),
+    false,
+    'Weapons menu must remain hidden until combat is finalized'
+  );
+  assert.ok(
+    vehicleHudSrc.includes('data-testid="capytorio-boop-shoo-btn"') &&
+      vehicleHudSrc.includes('{showBoop && ('),
+    'Vehicle HUD bar must only show Boop when in range of an attacking sausage dog'
+  );
+});
+
+test('12. Desktop/mobile HUD polish, Inspect/Pipette mode, blueprint stride, Q/Inspect clipboard clear & WASD smart drag wiring', () => {
+  const engine = new CapytorioFactoryEngine(null);
+  engine.resetToBlankStarterField();
+
+  // 1. Inspect/Pipette mode flag & blueprint stride helper
+  assert.equal(engine.getUiSnapshot().inspectPipetteMode, false);
+  engine.inspectPipetteMode = true;
+  assert.equal(engine.getUiSnapshot().inspectPipetteMode, true);
+  assert.equal(engine.isInHistoryBatch(), false);
+  engine.beginHistoryBatch('Test batch');
+  assert.equal(engine.isInHistoryBatch(), true);
+  engine.commitHistoryBatch('Test batch');
+  assert.equal(engine.isInHistoryBatch(), false);
+
+  assert.equal(engine.placeMachine('transport_belt', 2, 2, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 3, 2, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 2, 3, 1).ok, true);
+  engine.captureBlueprint(
+    [engine.getMachineAt(2, 2)!, engine.getMachineAt(3, 2)!, engine.getMachineAt(2, 3)!],
+    'copy'
+  );
+  assert.deepEqual(
+    engine.getActiveBlueprintStride(),
+    { width: 2, height: 2 },
+    'Active blueprint stride must report bounding box footprint for Factorio-style tiled dragging'
+  );
+
+  // 2. Desktop vs mobile paste action routing
+  assert.equal(
+    resolveCapytorioClipboardPointerAction({
+      clipState: 'paste',
+      selectionShape: 'box',
+      button: 0,
+      clipboardMoveMode: false,
+      isSpaceHeld: false,
+      hitInsideBlueprintGhost: false,
+      pointerType: 'mouse',
+      hasLockedPasteAnchor: false,
+    }),
+    'stamp_blueprint'
+  );
+  assert.equal(
+    resolveCapytorioClipboardPointerAction({
+      clipState: 'paste',
+      selectionShape: 'box',
+      button: 0,
+      clipboardMoveMode: false,
+      isSpaceHeld: false,
+      hitInsideBlueprintGhost: true,
+      pointerType: 'touch',
+      hasLockedPasteAnchor: false,
+    }),
+    'position_blueprint'
+  );
+
+  // 3. UI layout & control wiring invariants across CapyGameView, CapytorioHud, RemoteViewBar, Quickbar, and Controller
+  const root = process.cwd();
+  const viewSrc = fs.readFileSync(path.resolve(root, 'src/capygame/components/CapyGameView.tsx'), 'utf8');
+  const hudSrc = fs.readFileSync(path.resolve(root, 'src/capygame/capytorio/ui/CapytorioHud.tsx'), 'utf8');
+  const remoteSrc = fs.readFileSync(path.resolve(root, 'src/capygame/capytorio/ui/CapytorioRemoteViewBar.tsx'), 'utf8');
+  const quickbarSrc = fs.readFileSync(path.resolve(root, 'src/capygame/capytorio/ui/CapytorioQuickbar.tsx'), 'utf8');
+  const ctrlSrc = fs.readFileSync(path.resolve(root, 'src/capygame/capytorio/sim/CapytorioPlayController.ts'), 'utf8');
+
+  // Menu reorganization: no mode switcher, no Organs button, Settings first top-left
+  assert.equal(viewSrc.includes('data-testid="game-mode-switcher"'), false);
+  assert.equal(viewSrc.includes('data-testid="menu-organs-explorer-btn"'), false);
+  assert.equal(viewSrc.includes('data-testid="toggle-organs-menu-btn"'), false);
+  const menuStart = viewSrc.indexOf('data-testid="top-menu-dropdown"');
+  const settingsIdx = viewSrc.indexOf('data-testid="open-settings-btn"', menuStart);
+  const pauseIdx = viewSrc.indexOf('data-testid="toggle-pause-btn"', menuStart);
+  assert.ok(menuStart > 0 && settingsIdx > menuStart && settingsIdx < pauseIdx, 'Settings button must be first (top-left) inside top-menu-dropdown');
+
+  // Desktop mouse never triggers touch joystick indicator; right-click paths & runs
+  assert.ok(viewSrc.includes("if (g.pointerType !== 'mouse') {"));
+  assert.ok(viewSrc.includes('commandCapytorioHeroPathToNdc('));
+  assert.ok(viewSrc.includes('commandForestHeroWalkToNdc('));
+  assert.ok(viewSrc.includes('beginCapytorioBlueprintStampDrag('));
+
+  // Top-left Capys Orbit button removed; Remote View bar cleaned up
+  assert.equal(hudSrc.includes('data-testid="capytorio-planet-orbit-btn"'), false);
+  assert.equal(remoteSrc.includes('Remote View [M]'), false);
+  assert.equal(remoteSrc.includes('data-testid="capytorio-remote-view-search-btn"'), false);
+  assert.ok(remoteSrc.includes('{isActivelyRemoteViewing && ('));
+  assert.ok(remoteSrc.includes('{platforms.length > 0 && ('));
+
+  // Quickbar status line removed; Inspect/Pipette toggle & FREE badge wired
+  assert.equal(quickbarSrc.includes('data-testid="capytorio-selected-status-bar"'), false);
+  assert.ok(quickbarSrc.includes('data-testid="capytorio-quickbar-free-badge"'));
+  assert.ok(quickbarSrc.includes('data-inspect-mode={inspectPipetteMode ? \'inspect_pipette\' : \'inspect\'}'));
+
+  // Controller clears copy/paste on Q & inspect, and steps WASD smart drag without pointermove
+  assert.ok(ctrlSrc.includes("label: 'Cleared copy / paste mode'"));
+  assert.ok(ctrlSrc.includes('if (hasSmartDragSession && (heroMoved || (this.host.smartDragFollowActive && smartDragCamMoved)))'));
+  assert.ok(ctrlSrc.includes('if (this.blueprintStampDragActive && heroMoved)'));
+});
+
 

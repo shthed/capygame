@@ -780,6 +780,11 @@ export class PlayStyleManager {
   private ufoFlyingHomeActive: boolean = false;
   private capytorioWalkHomeActive: boolean = false;
   private capytorioWalkHomeFastDiveHeld: boolean = false;
+  private forestAutoWalkActive: boolean = false;
+  private forestAutoWalkTargetX: number = 0;
+  private forestAutoWalkTargetZ: number = 0;
+  private readonly forestGroundPlaneScratch = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private readonly forestGroundHitScratch = new THREE.Vector3();
   private readonly capytorioWalkHomeTargetScratch: CapytorioWalkHomeTargetScratch =
     createCapytorioWalkHomeTargetScratch();
   private ufoAltitudeMetersCached: number = 0;
@@ -8964,6 +8969,29 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.pasteCapytorioBlueprintAtNdc(ndcX, ndcY) : { ok: false, placedCount: 0, updatedRecipesCount: 0, skippedCount: 0, message: 'Capytorio loading' };
   }
 
+  public beginCapytorioBlueprintStampDrag(ndcX: number, ndcY: number): { ok: boolean; applied: number } {
+    if (this.isAnatomyExplorerActive()) return { ok: false, applied: 0 };
+    return this.capytorioController ? this.capytorioController.beginCapytorioBlueprintStampDrag(ndcX, ndcY) : { ok: false, applied: 0 };
+  }
+
+  public stepCapytorioBlueprintStampDrag(ndcX: number, ndcY: number): { appliedDelta: number } {
+    if (this.isAnatomyExplorerActive()) return { appliedDelta: 0 };
+    return this.capytorioController ? this.capytorioController.stepCapytorioBlueprintStampDrag(ndcX, ndcY) : { appliedDelta: 0 };
+  }
+
+  public endCapytorioBlueprintStampDrag(): {
+    ok: boolean;
+    stampCount: number;
+    placedCount: number;
+    updatedRecipesCount: number;
+    skippedCount: number;
+    message: string;
+  } {
+    return this.capytorioController
+      ? this.capytorioController.endCapytorioBlueprintStampDrag()
+      : { ok: false, stampCount: 0, placedCount: 0, updatedRecipesCount: 0, skippedCount: 0, message: '' };
+  }
+
   public handleCapytorioPrimaryClick(ndcX: number, ndcY: number): { ok: boolean; message?: string; inspected?: boolean; openInspectorModal?: boolean } {
     if (this.isAnatomyExplorerActive()) return { ok: false };
     return this.capytorioController ? this.capytorioController.handleCapytorioPrimaryClick(ndcX, ndcY) : { ok: false };
@@ -8977,6 +9005,47 @@ export class PlayStyleManager {
   public handleCapytorioSecondaryClick(ndcX: number, ndcY: number): boolean {
     if (this.isAnatomyExplorerActive()) return false;
     return this.capytorioController ? this.capytorioController.handleCapytorioSecondaryClick(ndcX, ndcY) : false;
+  }
+
+  public commandCapytorioHeroPathToNdc(ndcX: number, ndcY: number): boolean {
+    if (this.isAnatomyExplorerActive()) return false;
+    return this.capytorioController ? this.capytorioController.commandHeroPathToNdc(ndcX, ndcY) : false;
+  }
+
+  public commandForestHeroWalkToNdc(ndcX: number, ndcY: number): boolean {
+    if (
+      this.currentMode === 'capytorio' ||
+      this.cosmicStage !== 'playing' ||
+      this.seamlessZoomActive ||
+      this.isAnatomyExplorerActive() ||
+      this.ufoFlightState.phase !== 'parked_on_ground'
+    ) {
+      return false;
+    }
+    _pointerNdc.set(ndcX, ndcY);
+    _raycaster.setFromCamera(_pointerNdc, this.camera);
+    this.forestGroundPlaneScratch.constant = -this.heroLocalPos.y;
+    if (!_raycaster.ray.intersectPlane(this.forestGroundPlaneScratch, this.forestGroundHitScratch)) {
+      return false;
+    }
+    const zone = ZONE_LOCATIONS[this.currentMode];
+    const targetLx = this.forestGroundHitScratch.x - zone.x;
+    const targetLz = this.forestGroundHitScratch.z - zone.z;
+    if (!Number.isFinite(targetLx) || !Number.isFinite(targetLz)) {
+      return false;
+    }
+    if (Math.hypot(targetLx - this.heroLocalPos.x, targetLz - this.heroLocalPos.z) <= 0.45) {
+      this.forestAutoWalkActive = false;
+      return false;
+    }
+    this.forestAutoWalkTargetX = targetLx;
+    this.forestAutoWalkTargetZ = targetLz;
+    this.forestAutoWalkActive = true;
+    return true;
+  }
+
+  public toggleCapytorioInspectPipetteMode(): boolean {
+    return this.capytorioController ? this.capytorioController.toggleInspectPipetteMode() : false;
   }
 
   public setCapytorioTool(tool: string, promoteToRecent: boolean = false): void {
@@ -12955,6 +13024,61 @@ export class PlayStyleManager {
     const turnSens = this.settings.turnSensitivity || 1.0;
     const tractionMult =
       enforceFootTraction && this.isStuckNoFooting ? 0.0 : 1.0;
+
+    const hasManualInput =
+      Math.abs(this.moveInput.x) > 0.04 || Math.abs(this.moveInput.z) > 0.04;
+    if (
+      this.forestAutoWalkActive &&
+      (this.currentMode === 'capytorio' ||
+        hasManualInput ||
+        this.ufoFlightState.phase !== 'parked_on_ground' ||
+        this.seamlessZoomActive)
+    ) {
+      this.forestAutoWalkActive = false;
+    }
+
+    if (this.forestAutoWalkActive && this.currentMode !== 'capytorio') {
+      const dx = this.forestAutoWalkTargetX - this.heroLocalPos.x;
+      const dz = this.forestAutoWalkTargetZ - this.heroLocalPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= 0.45) {
+        this.forestAutoWalkActive = false;
+        this.resetCapyLegs(this.heroCapy, dt);
+        _moveIntentScratch.forwardInput = 0;
+        _moveIntentScratch.walkDir = 1;
+        _moveIntentScratch.hasWalkIntent = false;
+        _moveIntentScratch.tractionMult = tractionMult;
+        _moveIntentScratch.effectiveSpeed = speed * tractionMult;
+        return _moveIntentScratch;
+      }
+      this.isWalkingBackward = false;
+      const targetYaw = Math.atan2(dx, dz);
+      const effectiveSpeed = speed * tractionMult;
+      if (tractionMult > 0) {
+        this.heroYaw = dampShortestAngle(this.heroYaw, targetYaw, 10.0 * turnSens, dt);
+        this.heroCapy.rotation.y = this.heroYaw;
+      }
+      if (deferBidirectionalSpine) {
+        _moveIntentScratch.forwardInput = 1;
+        _moveIntentScratch.walkDir = 1;
+        _moveIntentScratch.hasWalkIntent = true;
+        _moveIntentScratch.tractionMult = tractionMult;
+        _moveIntentScratch.effectiveSpeed = effectiveSpeed;
+        return _moveIntentScratch;
+      }
+      const stepDist = Math.min(dist, effectiveSpeed * dt);
+      if (tractionMult > 0) {
+        this.heroLocalPos.x += (dx / dist) * stepDist + this.heroVelocity.x * dt;
+        this.heroLocalPos.z += (dz / dist) * stepDist + this.heroVelocity.z * dt;
+      }
+      this.animateCapyLegs(this.heroCapy, dt, 14, 1);
+      _moveIntentScratch.forwardInput = 1;
+      _moveIntentScratch.walkDir = 1;
+      _moveIntentScratch.hasWalkIntent = true;
+      _moveIntentScratch.tractionMult = tractionMult;
+      _moveIntentScratch.effectiveSpeed = effectiveSpeed;
+      return _moveIntentScratch;
+    }
 
     const useObliqueFactorioMove =
       this.currentMode === 'capytorio' && this.getCapytorioCameraMode() === 'oblique';
