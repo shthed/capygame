@@ -733,6 +733,7 @@ interface FactorioRawEntity {
   always_show?: boolean;
   station?: string;
   manual_trains_limit?: number;
+  priority?: number;
   color?: FactorioRgbaColor;
   // Factorio 1.1 wire connections fallback
   connections?: Record<
@@ -1422,6 +1423,9 @@ function decodeSingleBlueprintObject(
     }
     if (typeof ent.manual_trains_limit === 'number' && Number.isFinite(ent.manual_trains_limit)) {
       entryCore.stationLimit = Math.max(0, Math.round(ent.manual_trains_limit));
+    }
+    if (typeof ent.priority === 'number' && Number.isFinite(ent.priority)) {
+      entryCore.stationPriority = Math.max(0, Math.min(255, Math.round(ent.priority)));
     }
     if (
       ent.color &&
@@ -2365,6 +2369,7 @@ function buildFactorioBlueprintPayload(input: FactorioBlueprintEncodeInput): Fac
 
     if (e.stationName) ent.station = e.stationName;
     if (typeof e.stationLimit === 'number') ent.manual_trains_limit = e.stationLimit;
+    if (typeof e.stationPriority === 'number') ent.priority = e.stationPriority;
     if (e.stationColor) ent.color = { ...e.stationColor };
     if (e.toolId === 'power_switch' && typeof e.powerSwitchClosed === 'boolean') {
       ent.switch_state = e.powerSwitchClosed;

@@ -161,7 +161,8 @@ export interface CapytorioBlueprintHost {
     gz: number,
     stationName?: string,
     stationLimit?: number,
-    stationColor?: FactorioRgbaColor
+    stationColor?: FactorioRgbaColor,
+    stationPriority?: number
   ): boolean;
   getFactoryBlueprintSchedules?(
     entryIndexByMachineId: ReadonlyMap<number, number>
@@ -835,8 +836,21 @@ export function pasteBlueprintAt(
       if (entry.modules && entry.modules.length > 0) {
         host.reinstallModulesFromPocket?.(placed.machine, entry.modules, entry.moduleQualities);
       }
-      if (entry.toolId === 'train_stop' && (entry.stationName || entry.stationLimit !== undefined || entry.stationColor)) {
-        host.configureTrainStopAt?.(gx, gz, entry.stationName, entry.stationLimit, entry.stationColor);
+      if (
+        entry.toolId === 'train_stop' &&
+        (entry.stationName ||
+          entry.stationLimit !== undefined ||
+          entry.stationPriority !== undefined ||
+          entry.stationColor)
+      ) {
+        host.configureTrainStopAt?.(
+          gx,
+          gz,
+          entry.stationName,
+          entry.stationLimit,
+          entry.stationColor,
+          entry.stationPriority
+        );
       }
     } else {
       if (!wasCut && placed.missingStock && host.addConstructionGhost) {

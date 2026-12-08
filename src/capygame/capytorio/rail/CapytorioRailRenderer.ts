@@ -256,6 +256,11 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
   private readonly previewRampInstanced: THREE.InstancedMesh;
   private readonly previewSupportInstanced: THREE.InstancedMesh;
   private readonly buildArrowInstanced: THREE.InstancedMesh;
+  private readonly wagonGuideInstanced: THREE.InstancedMesh;
+  private readonly wagonGuideOutlinePositions: Float32Array;
+  private readonly wagonGuideOutlineColors: Float32Array;
+  private readonly wagonGuideOutlineGeometry: THREE.BufferGeometry;
+  private readonly wagonGuideOutlines: THREE.LineSegments;
 
   // Persistent committed blueprint rail ghost pools (rebuilt only on ghostRevision change)
   private readonly ghostTieInstanced: THREE.InstancedMesh;
@@ -693,6 +698,48 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.previewSupportInstanced.setColorAt(0, _color);
     this.buildArrowInstanced.setColorAt(0, _color);
 
+    // --- 7-Tile Rolling-Stock Alignment Placement Guides (up to 5 cars behind hovered stop/signal/wagon) ---
+    const wagonGuideGeo = this.trackGeo(
+      new THREE.BoxGeometry(2.1 * CAPYTORIO_TILE_SIZE, 0.06, 6.2 * CAPYTORIO_TILE_SIZE)
+    );
+    const wagonGuideMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.24,
+        depthWrite: false,
+      })
+    );
+    this.wagonGuideInstanced = this.createPoolSharedGeo(wagonGuideGeo, wagonGuideMat, 5, false, false);
+    this.wagonGuideInstanced.setColorAt(0, _color);
+
+    // 5 cars * 4 rectangle edges * 2 vertices * 3 floats = 120 floats
+    this.wagonGuideOutlinePositions = new Float32Array(5 * 4 * 6);
+    this.wagonGuideOutlineColors = new Float32Array(5 * 4 * 6);
+    this.wagonGuideOutlineGeometry = this.trackGeo(new THREE.BufferGeometry());
+    this.wagonGuideOutlineGeometry.setAttribute(
+      'position',
+      new THREE.BufferAttribute(this.wagonGuideOutlinePositions, 3)
+    );
+    this.wagonGuideOutlineGeometry.setAttribute(
+      'color',
+      new THREE.BufferAttribute(this.wagonGuideOutlineColors, 3)
+    );
+    this.wagonGuideOutlineGeometry.setDrawRange(0, 0);
+    const wagonOutlineMat = this.trackMat(
+      new THREE.LineBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.92,
+      })
+    );
+    this.wagonGuideOutlines = new THREE.LineSegments(
+      this.wagonGuideOutlineGeometry,
+      wagonOutlineMat
+    );
+    this.wagonGuideOutlines.frustumCulled = false;
+    this.wagonGuideOutlines.visible = false;
+
     // --- Signal Block Debug Line Overlay (Zero-Alloc Float32Array buffers) ---
     this.blockLinePositions = new Float32Array(MAX_BLOCK_LINE_SEGMENTS * 6);
     this.blockLineColors = new Float32Array(MAX_BLOCK_LINE_SEGMENTS * 6);
@@ -717,6 +764,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.blockLines.frustumCulled = false;
     this.blockLines.visible = false;
     this.root.add(this.blockLines);
+    this.root.add(this.wagonGuideOutlines);
   }
 
   public sync(
@@ -1572,7 +1620,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
         this.previewSupportInstanced.setColorAt(pSupportCount, _color);
         pSupportCount++;
       }
-    } else if (hoverGhost) {
+    } else if (hoverGhost && (!hoverGhost.toolKind || hoverGhost.toolKind === 'rail')) {
       // Rail tool equipped without active drag -> crisp cyan 3-sleeper translucent hover ghost
       this.pushPreviewRailPiece(
         hoverGhost.gx,
@@ -1583,6 +1631,62 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
         counts,
         hoverGhost.curveEndDir16
       );
+    }
+
+    // 7-tile rolling-stock alignment footprint guides (up to 5 cars behind hovered stop/signal/wagon)
+    let guideCount = 0;
+    let outlineVerts = 0;
+    const guides = hoverGhost?.wagonGuides;
+    if (guides && guides.length > 0) {
+      const halfW = 1.05 * CAPYTORIO_TILE_SIZE;
+      const halfL = 3.1 * CAPYTORIO_TILE_SIZE;
+      const posArr = this.wagonGuideOutlinePositions;
+      const colArr = this.wagonGuideOutlineColors;
+      const maxGuides = Math.min(5, guides.length);
+      for (let gi = 0; gi < maxGuides; gi++) {
+        const g = guides[gi];
+        const y = g.ly + 0.16;
+        _dummy.position.set(g.lx, y, g.lz);
+        _dummy.rotation.set(0, g.yaw, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        this.wagonGuideInstanced.setMatrixAt(guideCount, _dummy.matrix);
+        _color.setHex(g.valid ? 0x38bdf8 : 0xf59e0b);
+        this.wagonGuideInstanced.setColorAt(guideCount, _color);
+        guideCount++;
+
+        const fx = -Math.sin(g.yaw);
+        const fz = -Math.cos(g.yaw);
+        const rx = Math.cos(g.yaw);
+        const rz = -Math.sin(g.yaw);
+        const c0x = g.lx + fx * halfL + rx * halfW;
+        const c0z = g.lz + fz * halfL + rz * halfW;
+        const c1x = g.lx + fx * halfL - rx * halfW;
+        const c1z = g.lz + fz * halfL - rz * halfW;
+        const c2x = g.lx - fx * halfL - rx * halfW;
+        const c2z = g.lz - fz * halfL - rz * halfW;
+        const c3x = g.lx - fx * halfL + rx * halfW;
+        const c3z = g.lz - fz * halfL + rz * halfW;
+        const yLine = y + 0.05;
+        const rCol = _color.r;
+        const gCol = _color.g;
+        const bCol = _color.b;
+
+        outlineVerts = this.writeWagonGuideEdge(posArr, colArr, outlineVerts, c0x, c0z, c1x, c1z, yLine, rCol, gCol, bCol);
+        outlineVerts = this.writeWagonGuideEdge(posArr, colArr, outlineVerts, c1x, c1z, c2x, c2z, yLine, rCol, gCol, bCol);
+        outlineVerts = this.writeWagonGuideEdge(posArr, colArr, outlineVerts, c2x, c2z, c3x, c3z, yLine, rCol, gCol, bCol);
+        outlineVerts = this.writeWagonGuideEdge(posArr, colArr, outlineVerts, c3x, c3z, c0x, c0z, yLine, rCol, gCol, bCol);
+      }
+    }
+    this.commitInstancedCount(this.wagonGuideInstanced, guideCount, true);
+    if (outlineVerts > 0) {
+      this.wagonGuideOutlineGeometry.setDrawRange(0, outlineVerts);
+      (this.wagonGuideOutlineGeometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      (this.wagonGuideOutlineGeometry.attributes.color as THREE.BufferAttribute).needsUpdate = true;
+      this.wagonGuideOutlines.visible = true;
+    } else {
+      this.wagonGuideOutlineGeometry.setDrawRange(0, 0);
+      this.wagonGuideOutlines.visible = false;
     }
 
     // Factorio-style pulsing emerald green build arrows on open rail ends & active planner anchor
@@ -1657,6 +1761,35 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.commitInstancedCount(this.previewRampInstanced, pRampCount, true);
     this.commitInstancedCount(this.previewSupportInstanced, pSupportCount, true);
     this.commitInstancedCount(this.buildArrowInstanced, arrowCount, true);
+  }
+
+  private writeWagonGuideEdge(
+    posArr: Float32Array,
+    colArr: Float32Array,
+    outlineVerts: number,
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number,
+    yLine: number,
+    rCol: number,
+    gCol: number,
+    bCol: number
+  ): number {
+    const base = outlineVerts * 3;
+    posArr[base] = ax;
+    posArr[base + 1] = yLine;
+    posArr[base + 2] = az;
+    posArr[base + 3] = bx;
+    posArr[base + 4] = yLine;
+    posArr[base + 5] = bz;
+    colArr[base] = rCol;
+    colArr[base + 1] = gCol;
+    colArr[base + 2] = bCol;
+    colArr[base + 3] = rCol;
+    colArr[base + 4] = gCol;
+    colArr[base + 5] = bCol;
+    return outlineVerts + 2;
   }
 
   private commitInstancedCount(
