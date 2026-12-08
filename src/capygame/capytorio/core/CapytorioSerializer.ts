@@ -1403,11 +1403,20 @@ export function hydrateCapytorioSurfaceSnapshot(
         deciderConfig:
           sm.deciderConfig && Array.isArray(sm.deciderConfig.conditions)
             ? {
-                conditions: sm.deciderConfig.conditions.slice(0, 8).map((c) => ({ ...c })),
+                conditions: sm.deciderConfig.conditions.slice(0, 8).map((c) => ({
+                  ...c,
+                  leftNetworks: c.leftNetworks ? { ...c.leftNetworks } : undefined,
+                  rightNetworks: c.rightNetworks ? { ...c.rightNetworks } : undefined,
+                })),
                 outputs: Array.isArray(sm.deciderConfig.outputs)
                   ? sm.deciderConfig.outputs.slice(0, 8).map((o) => ({
                       signal: o.signal,
                       copyCountFromInput: Boolean(o.copyCountFromInput),
+                      networks: o.networks ? { ...o.networks } : undefined,
+                      constantValue:
+                        typeof o.constantValue === 'number' && Number.isFinite(o.constantValue)
+                          ? Math.trunc(o.constantValue) | 0
+                          : undefined,
                     }))
                   : [],
               }
@@ -1421,7 +1430,15 @@ export function hydrateCapytorioSurfaceSnapshot(
             ? {
                 ...sm.circuitBehavior,
                 condition: sm.circuitBehavior.condition
-                  ? { ...sm.circuitBehavior.condition }
+                  ? {
+                      ...sm.circuitBehavior.condition,
+                      leftNetworks: sm.circuitBehavior.condition.leftNetworks
+                        ? { ...sm.circuitBehavior.condition.leftNetworks }
+                        : undefined,
+                      rightNetworks: sm.circuitBehavior.condition.rightNetworks
+                        ? { ...sm.circuitBehavior.condition.rightNetworks }
+                        : undefined,
+                    }
                   : undefined,
               }
             : undefined,

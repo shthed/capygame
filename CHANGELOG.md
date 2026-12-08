@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.95.0] - 2026-12-08
+
+- Completed Factorio 2.0 Capytorio circuit control modes across belts (`Pulse`, `Hold`, and cached O(1) `Whole belt` spanning linked underground spans while stopping at splitters and side-loads, plus belt `Enable/disable` halt), crafting machines (`Set recipe` with zero-stall incompatible input transfer to `outputBuffer`, `Read ingredients`, `Read contents` including multi-box fluids, `Read working`, and 1-tick `Read recipe finished` pulse), 50-tile Union-Find partitioned `Beeport` readouts (`Read logistic network contents` vs `Read bee statistics` on configurable `X`/`Y`/`Z`/`T`), `Nuclear reactor` / `Heating tower` (`Read temperature` in `°C` and `Read fuel` including active burning fuel), and `Mining drill` / `Pumpjack` (`Read resources` for `This drill` vs cached flood-fill `Entire patch`, plus pumpjack `Enable/disable`). *(Est. ~2.5d by hand / ~22m AI)*
+- Upgraded `Decider combinator` 2.0 with per-clause and per-output `R`/`G` wire source masks, `AND`-over-`OR` DNF precedence, custom output constants, and `SIGNAL_EACH` iteration, refined `Selector combinator` (`indexSignal` candidate exclusion, quality filter comparator, and target count preservation), preserved all fields across `CapytorioSerializer` and `CapytorioBlueprintCodec`, and added full interactive circuit configuration controls and combinator editors inside `CapytorioEntityInfoPanel.tsx` (`CapytorioCircuitConfigSection.tsx`). *(Est. ~2d by hand / ~18m AI)*
+
 ## [1.94.0] - 2026-12-08 ([#130](https://github.com/shthed/capygame/pull/130))
 
 - Upgraded Capytorio Railways 2.0/2.1 signaling with 2D geometric crossing block merging on ground tracks and ramp ground-foots (while keeping elevated overpasses in independent blocks), 4-state `rail_chain_signal` (`green`/`yellow`/`red`/`blue` with blue circuit output and dynamic open-platform re-pathing), strict right-hand stop/signal binding with paired bidirectional one-way barriers, and sloped `rail_ramp` signal/stop exclusion. *(Est. ~2d by hand / ~25m AI)*

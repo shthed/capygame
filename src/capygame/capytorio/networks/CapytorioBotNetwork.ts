@@ -171,6 +171,13 @@ export interface BotNetworkSnapshot {
   pendingGhosts: number;
 }
 
+export interface BeeportNetworkStats {
+  availableLogistic: number;
+  totalLogistic: number;
+  availableConstruction: number;
+  totalConstruction: number;
+}
+
 function ghostsOverlapOnSameLayer(a: BotConstructionGhost, b: BotConstructionGhost): boolean {
   if (isElevatedRailTool(a.toolId) !== isElevatedRailTool(b.toolId)) {
     return false;
@@ -225,6 +232,13 @@ export class CapytorioBotNetwork {
   private readonly beeportsScratch: BotNetworkMachineRef[] = [];
   private readonly chestsScratch: BotNetworkMachineRef[] = [];
   private readonly machineByIdScratch = new Map<number, BotNetworkMachineRef>();
+
+  // Cached 50-tile Chebyshev Union-Find logistic network partition (invalidated on topologyRevision)
+  private partitionTopoRev = -1;
+  private readonly beeportNetworkById = new Map<number, number>();
+  private readonly beeportMembersByNet = new Map<number, BotNetworkMachineRef[]>();
+  private readonly providerChestsByNet = new Map<number, BotNetworkMachineRef[]>();
+  private readonly logisticContentsScratch = new Map<string, number>();
 
   public addConstructionGhost(ghost: BotConstructionGhost): boolean {
     for (let i = 0; i < this.pendingGhosts.length; i++) {
@@ -393,6 +407,184 @@ export class CapytorioBotNetwork {
       }
     }
     return null;
+  }
+
+  private ensureLogisticNetworkPartition(
+    machines: ReadonlyArray<BotNetworkMachineRef>,
+    topologyRevision: number
+  ): void {
+    if (this.partitionTopoRev === topologyRevision) return;
+    this.partitionTopoRev = topologyRevision;
+    this.beeportNetworkById.clear();
+    this.beeportMembersByNet.clear();
+    this.providerChestsByNet.clear();
+
+    const bps: BotNetworkMachineRef[] = [];
+    const chests: BotNetworkMachineRef[] = [];
+    for (let i = 0; i < machines.length; i++) {
+      const m = machines[i];
+      if (m.variantItemId === 'beeport') {
+        bps.push(m);
+      } else if (
+        m.variantItemId === 'active_provider_chest' ||
+        m.variantItemId === 'passive_provider_chest' ||
+        m.variantItemId === 'storage_chest' ||
+        m.variantItemId === 'buffer_chest'
+      ) {
+        chests.push(m);
+      }
+    }
+    if (bps.length === 0) return;
+
+    const parent = new Int32Array(bps.length);
+    for (let i = 0; i < bps.length; i++) parent[i] = i;
+    const find = (x: number): number => {
+      let r = x;
+      while (parent[r] !== r) r = parent[r];
+      let c = x;
+      while (parent[c] !== r) {
+        const nxt = parent[c];
+        parent[c] = r;
+        c = nxt;
+      }
+      return r;
+    };
+    const union = (a: number, b: number) => {
+      const ra = find(a);
+      const rb = find(b);
+      if (ra !== rb) parent[rb] = ra;
+    };
+
+    for (let i = 0; i < bps.length; i++) {
+      const a = bps[i];
+      for (let j = i + 1; j < bps.length; j++) {
+        const b = bps[j];
+        if (
+          Math.abs(a.gx - b.gx) <= CAPYTORIO_BEEPORT_LINK_RANGE &&
+          Math.abs(a.gz - b.gz) <= CAPYTORIO_BEEPORT_LINK_RANGE
+        ) {
+          union(i, j);
+        }
+      }
+    }
+
+    const rootToNetId = new Map<number, number>();
+    let nextNetId = 1;
+    for (let i = 0; i < bps.length; i++) {
+      const root = find(i);
+      let netId = rootToNetId.get(root);
+      if (netId === undefined) {
+        netId = nextNetId++;
+        rootToNetId.set(root, netId);
+        this.beeportMembersByNet.set(netId, []);
+        this.providerChestsByNet.set(netId, []);
+      }
+      const bp = bps[i];
+      this.beeportNetworkById.set(bp.id, netId);
+      this.beeportMembersByNet.get(netId)!.push(bp);
+    }
+
+    for (let c = 0; c < chests.length; c++) {
+      const chest = chests[c];
+      let bestNet = 0;
+      let bestDistSq = Infinity;
+      for (let i = 0; i < bps.length; i++) {
+        const bp = bps[i];
+        const dx = Math.abs(chest.gx - bp.gx);
+        const dz = Math.abs(chest.gz - bp.gz);
+        if (dx <= CAPYTORIO_BEEPORT_LOGISTIC_RADIUS && dz <= CAPYTORIO_BEEPORT_LOGISTIC_RADIUS) {
+          const d2 = dx * dx + dz * dz;
+          if (d2 < bestDistSq) {
+            bestDistSq = d2;
+            bestNet = this.beeportNetworkById.get(bp.id) ?? 0;
+          }
+        }
+      }
+      if (bestNet > 0) {
+        this.providerChestsByNet.get(bestNet)!.push(chest);
+      }
+    }
+  }
+
+  /**
+   * Zero-allocation readout of all provider/storage/buffer chest items belonging to the same
+   * 50-tile connected Beeport logistic network as `beeportId`.
+   */
+  public forEachLogisticNetworkItem(
+    beeportId: number,
+    machines: ReadonlyArray<BotNetworkMachineRef>,
+    topologyRevision: number,
+    emitCb: (itemId: string, count: number) => void
+  ): void {
+    this.ensureLogisticNetworkPartition(machines, topologyRevision);
+    const netId = this.beeportNetworkById.get(beeportId);
+    if (!netId) return;
+    const chests = this.providerChestsByNet.get(netId);
+    if (!chests || chests.length === 0) return;
+
+    const totals = this.logisticContentsScratch;
+    totals.clear();
+    for (let i = 0; i < chests.length; i++) {
+      const ch = chests[i];
+      for (const k in ch.outputBuffer) {
+        const q = Math.floor(ch.outputBuffer[k] ?? 0);
+        if (q > 0) totals.set(k, (totals.get(k) ?? 0) + q);
+      }
+      for (const k in ch.inputBuffer) {
+        const q = Math.floor(ch.inputBuffer[k] ?? 0);
+        if (q > 0) totals.set(k, (totals.get(k) ?? 0) + q);
+      }
+    }
+    for (const [itemId, count] of totals) {
+      if (count > 0) emitCb(itemId, count);
+    }
+  }
+
+  /**
+   * Zero-allocation readout of available & total Forager (logistic) and Worker (construction)
+   * bees across the 50-tile connected Beeport network containing `beeportId`.
+   */
+  public readBeeportNetworkStatsInto(
+    beeportId: number,
+    machines: ReadonlyArray<BotNetworkMachineRef>,
+    topologyRevision: number,
+    out: BeeportNetworkStats
+  ): boolean {
+    this.ensureLogisticNetworkPartition(machines, topologyRevision);
+    const netId = this.beeportNetworkById.get(beeportId);
+    if (!netId) {
+      out.availableLogistic = 0;
+      out.totalLogistic = 0;
+      out.availableConstruction = 0;
+      out.totalConstruction = 0;
+      return false;
+    }
+    const members = this.beeportMembersByNet.get(netId);
+    let availLog = 0;
+    let availCon = 0;
+    if (members) {
+      for (let i = 0; i < members.length; i++) {
+        const bp = members[i];
+        availLog += Math.floor(bp.inputBuffer.forager_bee ?? 0);
+        availCon += Math.floor(bp.inputBuffer.worker_bee ?? 0);
+      }
+    }
+    let activeLog = 0;
+    let activeCon = 0;
+    if (this.activeBotCount > 0) {
+      for (let b = 0; b < this.maxBots; b++) {
+        if (this.botState[b] === BOT_STATE_IDLE) continue;
+        const homeNet = this.beeportNetworkById.get(this.homeBeeportId[b]);
+        if (homeNet !== netId) continue;
+        if (this.botType[b] === BOT_TYPE_LOGISTIC) activeLog++;
+        else if (this.botType[b] === BOT_TYPE_CONSTRUCTION) activeCon++;
+      }
+    }
+    out.availableLogistic = availLog;
+    out.totalLogistic = availLog + activeLog;
+    out.availableConstruction = availCon;
+    out.totalConstruction = availCon + activeCon;
+    return true;
   }
 
   public step(

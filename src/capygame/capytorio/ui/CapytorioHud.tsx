@@ -4564,6 +4564,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             onSetSplitterConfig={onSetSplitterConfig}
             onSetInserterConfig={onSetInserterConfig}
             onSetChestSlotLimit={onSetChestSlotLimit}
+            onSetMachineCircuitConfig={onSetMachineCircuitConfig}
             onDepositChestItem={onDepositChestItem}
             onWithdrawChestItem={onWithdrawChestItem}
             selectedTool={snap.selectedTool}
