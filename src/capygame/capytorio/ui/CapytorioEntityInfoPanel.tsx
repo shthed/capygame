@@ -38,6 +38,7 @@ import type {
 } from '../sim/CapytorioFactoryEngine';
 import { resolvePediaIdFromTileInspection } from '../core/CapytorioPediaResolver';
 import { formatUfoAltitudeMeters } from '../../engine/UfoFlightSequence';
+import { CapytorioCircuitConfigSection } from './CapytorioCircuitConfigSection';
 import {
   CapytorioItemIcon,
   CapytorioMachineIcon,
@@ -166,6 +167,7 @@ export interface CapytorioEntityInfoPanelProps {
     }
   ) => void;
   onSetChestSlotLimit?: (gx: number, gz: number, slotLimit: number | null) => void;
+  onSetMachineCircuitConfig?: (gx: number, gz: number, patch: Record<string, unknown>) => void;
   onDepositChestItem?: (gx: number, gz: number, itemId: CapytorioItemId, count?: number) => void;
   onWithdrawChestItem?: (gx: number, gz: number, itemId: CapytorioItemId, count?: number) => void;
   selectedTool?: string;
@@ -234,6 +236,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
   onSetSplitterConfig,
   onSetInserterConfig,
   onSetChestSlotLimit,
+  onSetMachineCircuitConfig,
   onDepositChestItem,
   onWithdrawChestItem,
   selectedTool,
@@ -1531,6 +1534,16 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                         </span>
                       ))}
                   </div>
+                )}
+
+                {/* Factorio 2.0 Circuit Network Controls & Combinator Editors */}
+                {onSetMachineCircuitConfig && (
+                  <CapytorioCircuitConfigSection
+                    machine={m}
+                    gx={m.gx}
+                    gz={m.gz}
+                    onSetMachineCircuitConfig={onSetMachineCircuitConfig}
+                  />
                 )}
 
                 {/* Fluid System Gauges (Factorio 2.0/2.1 FFF-442 Segments, Filters & Mixing Lock) */}

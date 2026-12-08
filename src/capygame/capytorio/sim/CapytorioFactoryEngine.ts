@@ -157,17 +157,24 @@ import {
   railStopCircuitId,
   type ArithmeticCombinatorConfig,
   type CircuitExternalEmission,
+  type CircuitMachineRef,
+  type CircuitStepCallbacks,
   type CircuitWireColor,
   type CircuitWireLink,
   type ConstantCombinatorConfig,
   type DeciderCombinatorConfig,
   type DisplayPanelConfig,
+  type DrillResourceReadMode,
   type EntityCircuitBehavior,
   type FactorioWireConnectorId,
   type SelectorCombinatorConfig,
   type SpeakerAlertEvent,
   type SpeakerConfig,
 } from '../networks/CapytorioCircuitNetwork';
+import {
+  CapytorioDrillResourceCache,
+  CapytorioWholeBeltCache,
+} from '../networks/CapytorioCircuitReadHelpers';
 import type {
   CapytorioBlueprintBookTreeNode,
   CapytorioBlueprintLogisticSectionMeta,
@@ -776,6 +783,9 @@ export interface CapytorioMachine {
   _simBeltLineIdx?: number;
   _simSleepInCount?: number;
   _simSleepOutCount?: number;
+  activeFuelItemId?: CapytorioItemId | null;
+  circuitIsWorking?: boolean;
+  circuitRecipeFinishedPulse?: boolean;
   inputBuffer: Partial<Record<CapytorioItemId, number>>;
   outputBuffer: Partial<Record<CapytorioItemId, number>>;
   beltItems: CapytorioBeltItem[];
@@ -920,6 +930,7 @@ export interface CapytorioInspectedMachineDetail {
   deciderConfig?: DeciderCombinatorConfig;
   selectorConfig?: SelectorCombinatorConfig;
   circuitBehavior?: EntityCircuitBehavior;
+  hasCircuitWire?: boolean;
   logisticConfig?: LogisticChestConfig;
   circuitSignals?: Record<string, number>;
   siloState?: CapytorioRocketSiloState & { payloadWeightGrams: number };
@@ -1675,6 +1686,86 @@ export class CapytorioFactoryEngine {
     machineId: number,
     out: { fluidId: string | null; amount: number }
   ): boolean => this.fluidNetwork.getSegmentFluidReadoutForMachine(machineId, out);
+  private readonly wholeBeltCache = new CapytorioWholeBeltCache();
+  private readonly drillResourceCache = new CapytorioDrillResourceCache();
+  private oreDepletionRevision = 0;
+  private readonly recipeByResultCache = new Map<CapytorioItemId, CapytorioRecipeId>();
+  private readonly keepIngredientKeysScratch = new Set<string>();
+  private readonly getMachineAtCb = (gx: number, gz: number) => this.getMachineAt(gx, gz);
+  private readonly getResourceAtCb = (tx: number, tz: number) => this.getResourceAt(tx, tz);
+  private readonly resolveTunnelTopologyCb = (m: { id: number }, topoRev: number) => {
+    this.resolveTunnelTopology(m as CapytorioMachine, topoRev);
+  };
+  private readonly circuitStepCallbacks: CircuitStepCallbacks = {
+    forEachWholeBeltItem: (machineId, emit) => {
+      const topoRev = this.topologyRevision;
+      this.ensureBeltTransportLines(topoRev);
+      this.wholeBeltCache.ensureBuilt(
+        this.beltLikeStepList,
+        this.getMachineAtCb,
+        this.resolveTunnelTopologyCb,
+        topoRev
+      );
+      this.wholeBeltCache.forEachWholeBeltItem(machineId, emit);
+    },
+    forEachMachineFluidBox: (machineId, emit) => {
+      this.fluidNetwork.forEachMachineFluidBox(machineId, emit);
+    },
+    forEachRecipeIngredient: (m, emit) => {
+      const rec = m.recipeId ? RECIPE_BY_ID.get(m.recipeId) : undefined;
+      if (!rec) return;
+      const q = m.recipeQuality ?? 'normal';
+      for (let i = 0; i < rec.ingredients.length; i++) {
+        const ing = rec.ingredients[i];
+        emit(encodeQualityItemKey(ing.item, q), ing.count);
+      }
+      if (rec.fluidIngredients) {
+        for (let i = 0; i < rec.fluidIngredients.length; i++) {
+          const fi = rec.fluidIngredients[i];
+          emit(fi.fluid, fi.amount);
+        }
+      }
+    },
+    forEachBeeportLogisticItem: (machineId, emit) => {
+      this.botNetwork.forEachLogisticNetworkItem(
+        machineId,
+        this.machineStepList,
+        this.topologyRevision,
+        emit
+      );
+    },
+    readBeeportStats: (machineId, out) =>
+      this.botNetwork.readBeeportNetworkStatsInto(
+        machineId,
+        this.machineStepList,
+        this.topologyRevision,
+        out
+      ),
+    forEachDrillResource: (m, mode: DrillResourceReadMode, emit) => {
+      const mach = m as CapytorioMachine;
+      const fp = this.getMachineFootprint(mach);
+      const isPumpjack = mach.variantItemId === 'pumpjack';
+      const entries = this.drillResourceCache.getResourcesForDrill(
+        mach.id,
+        mach.gx,
+        mach.gz,
+        fp.width,
+        fp.height,
+        mode,
+        isPumpjack,
+        this.getResourceAtCb,
+        this.samplePumpjackFluidFn,
+        this.topologyRevision,
+        this.oreDepletionRevision
+      );
+      for (let i = 0; i < entries.length; i++) {
+        emit(entries[i].resource, entries[i].amount);
+      }
+    },
+    applyCircuitSetRecipe: (m, signals) => {
+      this.applyCircuitSetRecipeInternal(m as CapytorioMachine, signals);
+    },
+  };
   public selectedRecipeId: CapytorioRecipeId = getDefaultAssemblerRecipeId();
   public selectedRecipeQuality: CapytorioQualityId = 'normal';
   public hoveredGx = 0;
@@ -5462,10 +5553,12 @@ export class CapytorioFactoryEngine {
       const floorRichness = Math.max(200, Math.round(initialRichness * 0.2));
       const next = Math.max(floorRichness, tile.richness - amount);
       this.oreRemainingOverrides.set(tileKey(gx, gz), next);
+      this.oreDepletionRevision++;
       return tile.resource;
     }
     const next = Math.max(0, tile.richness - amount);
     this.oreRemainingOverrides.set(tileKey(gx, gz), next);
+    this.oreDepletionRevision++;
     if (next <= 0) {
       this.topologyRevision++;
     }
@@ -5500,6 +5593,7 @@ export class CapytorioFactoryEngine {
     if (depleteDelta > 0 && currentRichness > floorRichness) {
       const nextRichness = Math.max(floorRichness, currentRichness - depleteDelta);
       this.oreRemainingOverrides.set(tileKey(oilTile.gx, oilTile.gz), nextRichness);
+      this.oreDepletionRevision++;
     }
     return yieldMult;
   }
@@ -7106,6 +7200,108 @@ export class CapytorioFactoryEngine {
     }
     this.selectedRecipeId = recipeId;
     return false;
+  }
+
+  /**
+   * Factorio 2.0 Circuit `Set recipe`: selects the highest-value unlocked recipe signal valid for
+   * this crafting machine and current surface. Keeps overlapping ingredients in `inputBuffer`,
+   * moves incompatible `inputBuffer` items cleanly into `outputBuffer` so output inserters/bots
+   * drain them without stalling, flushes incompatible fluid boxes, and avoids mutating undo history.
+   */
+  private applyCircuitSetRecipeInternal(
+    m: CapytorioMachine,
+    signals: ReadonlyMap<string, number>
+  ): void {
+    if (m.type !== 'assembler') return;
+    if (this.recipeByResultCache.size === 0) {
+      for (const [rId, spec] of RECIPE_BY_ID) {
+        if (spec.station === 'assembler' && !this.recipeByResultCache.has(spec.result)) {
+          this.recipeByResultCache.set(spec.result, rId);
+        }
+      }
+    }
+
+    let bestRecipeId: CapytorioRecipeId | null = null;
+    let bestQuality: CapytorioQualityId = 'normal';
+    let bestVal = 0;
+
+    for (const [sigKey, val] of signals) {
+      if (val <= 0) continue;
+      const decoded = decodeQualityItemKey(sigKey, _qualityDecodeScratch);
+      let candidateRec = RECIPE_BY_ID.get(decoded.itemId);
+      if (!candidateRec || candidateRec.station !== 'assembler') {
+        const mappedId = this.recipeByResultCache.get(decoded.itemId);
+        candidateRec = mappedId ? RECIPE_BY_ID.get(mappedId) : undefined;
+      }
+      if (!candidateRec || candidateRec.station !== 'assembler') continue;
+      if (!this.isRecipeUnlocked(candidateRec.id)) continue;
+      if (!canMachineCraftRecipe(m.variantItemId, candidateRec)) continue;
+      if (!doesRecipeMeetSurfaceConditions(candidateRec, this.surfaceProperties)) continue;
+
+      if (
+        val > bestVal ||
+        (val === bestVal && bestRecipeId !== null && candidateRec.id < bestRecipeId)
+      ) {
+        bestVal = val;
+        bestRecipeId = candidateRec.id;
+        bestQuality = decoded.quality;
+      }
+    }
+
+    if (!bestRecipeId) return;
+    const curQuality = m.recipeQuality ?? 'normal';
+    if (m.recipeId === bestRecipeId && curQuality === bestQuality) return;
+
+    const newRec = RECIPE_BY_ID.get(bestRecipeId);
+    if (!newRec) return;
+
+    const keepKeys = this.keepIngredientKeysScratch;
+    keepKeys.clear();
+    for (let i = 0; i < newRec.ingredients.length; i++) {
+      keepKeys.add(encodeQualityItemKey(newRec.ingredients[i].item, bestQuality));
+    }
+    if (m.variantItemId === 'biochamber') {
+      keepKeys.add('nutrients');
+    }
+
+    for (const k in m.inputBuffer) {
+      const qty = m.inputBuffer[k] ?? 0;
+      if (qty > 0 && !keepKeys.has(k)) {
+        m.outputBuffer[k] = (m.outputBuffer[k] ?? 0) + qty;
+        delete m.inputBuffer[k];
+      }
+    }
+
+    m.craftProgress = 0;
+    m.productivityProgress = 0;
+    m.recipeId = bestRecipeId;
+    m.recipeQuality = bestQuality;
+
+    if (m.modules && m.modules.length > 0) {
+      const allowProd = this.canRecipeAcceptProductivity(bestRecipeId);
+      const allowQual = this.canRecipeAcceptQuality(bestRecipeId);
+      let changed = false;
+      const kept: CapytorioItemId[] = [];
+      for (let mi = 0; mi < m.modules.length; mi++) {
+        const modKey = m.modules[mi];
+        const decoded = decodeQualityItemKey(modKey, _qualityDecodeScratch);
+        const isProd = decoded.itemId.startsWith('productivity_');
+        const isQual = decoded.itemId.startsWith('quality_');
+        if ((isProd && !allowProd) || (isQual && !allowQual)) {
+          m.outputBuffer[modKey] = (m.outputBuffer[modKey] ?? 0) + 1;
+          changed = true;
+        } else {
+          kept.push(modKey);
+        }
+      }
+      if (changed) {
+        m.modules = kept;
+        this.powerDirty = true;
+      }
+    }
+
+    this.topologyRevision++;
+    this.fluidNetwork.markDirty();
   }
 
   public setSplitterConfigAt(
@@ -15352,6 +15548,10 @@ export class CapytorioFactoryEngine {
         const m = tiles[ti];
         if (m.beltItems.length === 0) continue;
         awakeBeltTiles++;
+        if (m.circuitEnabled === false) {
+          lineActive = true;
+          continue;
+        }
         if (hasActiveDogs && this.isMachineBeltTileJammed(m)) {
           lineActive = true;
           continue;
@@ -15973,6 +16173,7 @@ export class CapytorioFactoryEngine {
     }
     m._simTunnelSteppedTick = this.simTickCounter;
 
+    if (m.circuitEnabled === false) return;
     if (m.beltItems.length === 0) return;
     if (hasActiveDogs && this.isMachineBeltTileJammed(m)) return;
 
@@ -17099,7 +17300,8 @@ export class CapytorioFactoryEngine {
     this.circuitNetwork.stepTick(
       this.machineStepList,
       this.readMachineFluidSegmentCb,
-      this.circuitExtraEmissionsScratch
+      this.circuitExtraEmissionsScratch,
+      this.circuitStepCallbacks
     );
     if (this.circuitNetwork.consumePowerSwitchDirty()) {
       this.electricNetwork.markDirty();
@@ -17250,7 +17452,8 @@ export class CapytorioFactoryEngine {
         if (m.variantItemId === 'offshore_pump' || m.variantItemId === 'pumpjack') {
           // Offshore pumps (Water) and Pumpjacks (Crude oil / Lithium brine / Sulfuric acid / Fluorine)
           // output directly into their connected fluid segments
-          if (m.variantItemId === 'offshore_pump' || mPower > 0) {
+          const pumpCircuitOk = m.variantItemId !== 'pumpjack' || m.circuitEnabled !== false;
+          if (pumpCircuitOk && (m.variantItemId === 'offshore_pump' || mPower > 0)) {
             const nextProg = m.craftProgress + clampedDt * 0.5;
             if (nextProg >= 1) {
               m.craftProgress = nextProg % 1;
@@ -17525,6 +17728,8 @@ export class CapytorioFactoryEngine {
           }
         }
       } else if (m.type === 'assembler') {
+        m.circuitIsWorking = false;
+        m.circuitRecipeFinishedPulse = false;
         const rec = RECIPE_BY_ID.get(m.recipeId ?? getDefaultAssemblerRecipeId());
         const circuitOk = m.circuitEnabled !== false;
         const surfaceCondOk = rec ? doesRecipeMeetSurfaceConditions(rec, this.surfaceProperties) : false;
@@ -17590,6 +17795,7 @@ export class CapytorioFactoryEngine {
               if (m.craftProgress < 1.0) {
                 m.craftProgress +=
                   (clampedDt * craftRate * mTierMult * mods.speedMult) / rec.craftTimeSec;
+                m.circuitIsWorking = true;
               }
               let craftsThisTick = 0;
               while (m.craftProgress >= 1.0 && craftsThisTick < 32) {
@@ -17621,6 +17827,8 @@ export class CapytorioFactoryEngine {
                   break;
                 }
                 craftsThisTick++;
+                m.circuitIsWorking = true;
+                m.circuitRecipeFinishedPulse = true;
                 m.craftProgress -= 1.0;
                 let stillHasAll = true;
                 for (let j = 0; j < rec.ingredients.length; j++) {
@@ -20485,6 +20693,7 @@ export class CapytorioFactoryEngine {
         deciderConfig: machine.deciderConfig,
         selectorConfig: machine.selectorConfig,
         circuitBehavior: machine.circuitBehavior,
+        hasCircuitWire: this.circuitNetwork.hasCircuitWire(machine.id),
         logisticConfig: machine.logisticConfig,
         circuitSignals: (() => {
           const sigs = this.circuitNetwork.getSignalsForMachine(machine.id);

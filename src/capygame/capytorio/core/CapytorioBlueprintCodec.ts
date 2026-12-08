@@ -592,12 +592,19 @@ interface FactorioRawSignal {
   quality?: string;
 }
 
+interface FactorioRawWireNetworks {
+  red?: boolean;
+  green?: boolean;
+}
+
 interface FactorioRawCondition {
   first_signal?: FactorioRawSignal;
   comparator?: string;
   second_signal?: FactorioRawSignal;
   constant?: number;
   compare_type?: 'and' | 'or';
+  first_signal_networks?: FactorioRawWireNetworks;
+  second_signal_networks?: FactorioRawWireNetworks;
 }
 
 interface FactorioRawModuleInsertPlan {
@@ -641,7 +648,12 @@ interface FactorioRawControlBehavior {
   };
   decider_conditions?: {
     conditions?: FactorioRawCondition[];
-    outputs?: Array<{ signal?: FactorioRawSignal; copy_count_from_input?: boolean }>;
+    outputs?: Array<{
+      signal?: FactorioRawSignal;
+      copy_count_from_input?: boolean;
+      networks?: FactorioRawWireNetworks;
+      constant?: number;
+    }>;
     // Factorio 1.1 single-condition fallback
     first_signal?: FactorioRawSignal;
     comparator?: string;
@@ -656,15 +668,35 @@ interface FactorioRawControlBehavior {
   index_signal?: FactorioRawSignal;
   count_signal?: FactorioRawSignal;
   random_update_interval?: number;
-  quality_filter?: string | { name?: string };
+  quality_filter?: string | { name?: string; comparator?: string };
   select_quality_from_signal?: FactorioRawSignal;
+  select_quality_copy_count?: boolean;
   use_colors?: boolean;
   color_mode?: number;
   circuit_enabled?: boolean;
   circuit_condition?: FactorioRawCondition;
   circuit_read_contents?: boolean;
+  circuit_contents_read_mode?: number;
   circuit_read_hand_contents?: boolean;
   circuit_set_filters?: boolean;
+  circuit_set_recipe?: boolean;
+  circuit_read_ingredients?: boolean;
+  circuit_read_working?: boolean;
+  circuit_working_signal?: FactorioRawSignal;
+  circuit_read_recipe_finished?: boolean;
+  circuit_recipe_finished_signal?: FactorioRawSignal;
+  circuit_include_in_crafting?: boolean;
+  read_logistics?: boolean;
+  read_robot_stats?: boolean;
+  available_logistic_output_signal?: FactorioRawSignal;
+  total_logistic_output_signal?: FactorioRawSignal;
+  available_construction_output_signal?: FactorioRawSignal;
+  total_construction_output_signal?: FactorioRawSignal;
+  read_temperature?: boolean;
+  temperature_signal?: FactorioRawSignal;
+  read_fuel?: boolean;
+  circuit_read_resources?: boolean;
+  circuit_resource_read_mode?: number;
   circuit_parameters?: {
     signal_value_is_pitch?: boolean;
     instrument_id?: number;
@@ -887,6 +919,18 @@ function decodeCondition(raw: FactorioRawCondition | undefined): CircuitConditio
   } else if (raw.compare_type === 'and') {
     out.logicOp = 'AND';
   }
+  if (raw.first_signal_networks) {
+    out.leftNetworks = {
+      red: raw.first_signal_networks.red !== false,
+      green: raw.first_signal_networks.green !== false,
+    };
+  }
+  if (raw.second_signal_networks) {
+    out.rightNetworks = {
+      red: raw.second_signal_networks.red !== false,
+      green: raw.second_signal_networks.green !== false,
+    };
+  }
   return out;
 }
 
@@ -902,6 +946,12 @@ function encodeCondition(cond: CircuitConditionConfig, includeCompareType: boole
   }
   if (includeCompareType && cond.logicOp) {
     out.compare_type = cond.logicOp === 'OR' ? 'or' : 'and';
+  }
+  if (cond.leftNetworks && (!cond.leftNetworks.red || !cond.leftNetworks.green)) {
+    out.first_signal_networks = { red: cond.leftNetworks.red, green: cond.leftNetworks.green };
+  }
+  if (cond.rightNetworks && (!cond.rightNetworks.red || !cond.rightNetworks.green)) {
+    out.second_signal_networks = { red: cond.rightNetworks.red, green: cond.rightNetworks.green };
   }
   return out;
 }
@@ -1594,7 +1644,7 @@ function decodeSingleBlueprintObject(
       } else if (mapped.toolId === 'decider_combinator' && cb.decider_conditions) {
         const dc = cb.decider_conditions;
         const conditions: CircuitConditionConfig[] = [];
-        const outputs: Array<{ signal: string; copyCountFromInput: boolean }> = [];
+        const outputs: DeciderCombinatorConfig['outputs'] = [];
         if (Array.isArray(dc.conditions)) {
           for (let ci = 0; ci < dc.conditions.length; ci++) {
             const parsed = decodeCondition(dc.conditions[ci]);
@@ -1609,7 +1659,16 @@ function decodeSingleBlueprintObject(
             const o = dc.outputs[oi];
             const sig = mapFactorioSignalToCapytorio(o?.signal);
             if (sig) {
-              outputs.push({ signal: sig, copyCountFromInput: o.copy_count_from_input !== false });
+              outputs.push({
+                signal: sig,
+                copyCountFromInput: o.copy_count_from_input !== false,
+                ...(o.networks
+                  ? { networks: { red: o.networks.red !== false, green: o.networks.green !== false } }
+                  : {}),
+                ...(typeof o.constant === 'number' && Number.isFinite(o.constant)
+                  ? { constantValue: Math.trunc(o.constant) }
+                  : {}),
+              });
             }
           }
         } else if (dc.output_signal) {
@@ -1637,10 +1696,16 @@ function decodeSingleBlueprintObject(
                 qualityFilter: normalizeCapytorioQuality(
                   typeof cb.quality_filter === 'string' ? cb.quality_filter : cb.quality_filter.name
                 ),
+                ...(typeof cb.quality_filter === 'object' && cb.quality_filter.comparator
+                  ? { qualityComparator: normalizeFactorioComparator(cb.quality_filter.comparator) }
+                  : {}),
               }
             : {}),
           ...(cb.select_quality_from_signal
             ? { qualityTargetSignal: mapFactorioSignalToCapytorio(cb.select_quality_from_signal) }
+            : {}),
+          ...(typeof cb.select_quality_copy_count === 'boolean'
+            ? { copyTargetCount: cb.select_quality_copy_count }
             : {}),
         };
         entryCore.selectorConfig = selCfg;
@@ -1691,7 +1756,7 @@ function decodeSingleBlueprintObject(
         entryCore.displayPanelConfig = dpCfg;
       }
 
-      // Generic circuit behavior (enable/disable, read contents, set filters, lamp colors)
+      // Generic & Factorio 2.0 entity circuit behavior
       const parsedCircCond = decodeCondition(cb.circuit_condition);
       const circBeh: EntityCircuitBehavior = {};
       if (cb.circuit_enabled === true || parsedCircCond) {
@@ -1701,11 +1766,59 @@ function decodeSingleBlueprintObject(
       if (cb.circuit_read_contents === true || cb.circuit_read_hand_contents === true) {
         circBeh.readContents = true;
       }
-      if (cb.circuit_set_filters === true) {
-        circBeh.setFilters = true;
+      if (typeof cb.circuit_contents_read_mode === 'number') {
+        circBeh.beltReadMode =
+          cb.circuit_contents_read_mode === 0
+            ? 'pulse'
+            : cb.circuit_contents_read_mode === 2
+              ? 'whole_belt'
+              : 'hold';
       }
-      if (cb.use_colors === true) {
-        circBeh.lampUseColors = true;
+      if (cb.circuit_set_filters === true) circBeh.setFilters = true;
+      if (cb.use_colors === true) circBeh.lampUseColors = true;
+      if (cb.circuit_set_recipe === true) circBeh.setRecipe = true;
+      if (cb.circuit_read_ingredients === true) circBeh.readIngredients = true;
+      if (cb.circuit_read_working === true) circBeh.readWorking = true;
+      if (cb.circuit_working_signal) {
+        const sig = mapFactorioSignalToCapytorio(cb.circuit_working_signal);
+        if (sig) circBeh.workingSignal = sig;
+      }
+      if (cb.circuit_read_recipe_finished === true) circBeh.readRecipeFinished = true;
+      if (cb.circuit_recipe_finished_signal) {
+        const sig = mapFactorioSignalToCapytorio(cb.circuit_recipe_finished_signal);
+        if (sig) circBeh.recipeFinishedSignal = sig;
+      }
+      if (cb.circuit_include_in_crafting === true) circBeh.readContentsIncludeInCrafting = true;
+      if (cb.read_robot_stats === true) {
+        circBeh.beeportReadMode = 'bee_stats';
+      } else if (cb.read_logistics === true) {
+        circBeh.beeportReadMode = 'logistic_contents';
+      }
+      if (cb.available_logistic_output_signal) {
+        const sig = mapFactorioSignalToCapytorio(cb.available_logistic_output_signal);
+        if (sig) circBeh.availableLogisticSignal = sig;
+      }
+      if (cb.total_logistic_output_signal) {
+        const sig = mapFactorioSignalToCapytorio(cb.total_logistic_output_signal);
+        if (sig) circBeh.totalLogisticSignal = sig;
+      }
+      if (cb.available_construction_output_signal) {
+        const sig = mapFactorioSignalToCapytorio(cb.available_construction_output_signal);
+        if (sig) circBeh.availableConstructionSignal = sig;
+      }
+      if (cb.total_construction_output_signal) {
+        const sig = mapFactorioSignalToCapytorio(cb.total_construction_output_signal);
+        if (sig) circBeh.totalConstructionSignal = sig;
+      }
+      if (cb.read_temperature === true) circBeh.readTemperature = true;
+      if (cb.temperature_signal) {
+        const sig = mapFactorioSignalToCapytorio(cb.temperature_signal);
+        if (sig) circBeh.temperatureSignal = sig;
+      }
+      if (cb.read_fuel === true) circBeh.readFuel = true;
+      if (cb.circuit_read_resources === true) {
+        circBeh.readResources = true;
+        circBeh.resourceReadMode = cb.circuit_resource_read_mode === 1 ? 'entire_patch' : 'this_miner';
       }
       if (typeof cb.color_mode === 'number' && Number.isFinite(cb.color_mode)) {
         entryCore.lampColorMode = Math.trunc(cb.color_mode);
@@ -2451,6 +2564,12 @@ function buildFactorioBlueprintPayload(input: FactorioBlueprintEncodeInput): Fac
         outputs: e.deciderConfig.outputs.map((o) => ({
           signal: mapCapytorioSignalToFactorio(o.signal),
           copy_count_from_input: o.copyCountFromInput,
+          ...(o.networks && (!o.networks.red || !o.networks.green)
+            ? { networks: { red: o.networks.red, green: o.networks.green } }
+            : {}),
+          ...(typeof o.constantValue === 'number' && o.constantValue !== 1
+            ? { constant: Math.trunc(o.constantValue) }
+            : {}),
         })),
       };
     }
@@ -2472,10 +2591,18 @@ function buildFactorioBlueprintPayload(input: FactorioBlueprintEncodeInput): Fac
         cb.random_update_interval = e.selectorConfig.randomIntervalTicks;
       }
       if (e.selectorConfig.qualityFilter) {
-        cb.quality_filter = { name: e.selectorConfig.qualityFilter };
+        cb.quality_filter = {
+          name: e.selectorConfig.qualityFilter,
+          ...(e.selectorConfig.qualityComparator
+            ? { comparator: e.selectorConfig.qualityComparator }
+            : {}),
+        };
       }
       if (e.selectorConfig.qualityTargetSignal) {
         cb.select_quality_from_signal = mapCapytorioSignalToFactorio(e.selectorConfig.qualityTargetSignal);
+      }
+      if (e.selectorConfig.copyTargetCount !== undefined) {
+        cb.select_quality_copy_count = e.selectorConfig.copyTargetCount;
       }
     }
     if (e.speakerConfig) {
@@ -2514,20 +2641,50 @@ function buildFactorioBlueprintPayload(input: FactorioBlueprintEncodeInput): Fac
       }
     }
     if (e.circuitBehavior) {
-      if (e.circuitBehavior.enableDisable !== undefined) {
-        cb.circuit_enabled = e.circuitBehavior.enableDisable;
+      const b = e.circuitBehavior;
+      if (b.enableDisable !== undefined) cb.circuit_enabled = b.enableDisable;
+      if (b.condition) cb.circuit_condition = encodeCondition(b.condition);
+      if (b.readContents) cb.circuit_read_contents = true;
+      if (b.beltReadMode) {
+        cb.circuit_contents_read_mode =
+          b.beltReadMode === 'pulse' ? 0 : b.beltReadMode === 'whole_belt' ? 2 : 1;
       }
-      if (e.circuitBehavior.condition) {
-        cb.circuit_condition = encodeCondition(e.circuitBehavior.condition);
+      if (b.setFilters) cb.circuit_set_filters = true;
+      if (b.lampUseColors) cb.use_colors = true;
+      if (b.setRecipe) cb.circuit_set_recipe = true;
+      if (b.readIngredients) cb.circuit_read_ingredients = true;
+      if (b.readWorking) cb.circuit_read_working = true;
+      if (b.workingSignal) cb.circuit_working_signal = mapCapytorioSignalToFactorio(b.workingSignal);
+      if (b.readRecipeFinished) cb.circuit_read_recipe_finished = true;
+      if (b.recipeFinishedSignal) {
+        cb.circuit_recipe_finished_signal = mapCapytorioSignalToFactorio(b.recipeFinishedSignal);
       }
-      if (e.circuitBehavior.readContents) {
-        cb.circuit_read_contents = true;
+      if (b.readContentsIncludeInCrafting) cb.circuit_include_in_crafting = true;
+      if (b.beeportReadMode === 'bee_stats') {
+        cb.read_robot_stats = true;
+      } else if (b.beeportReadMode === 'logistic_contents') {
+        cb.read_logistics = true;
       }
-      if (e.circuitBehavior.setFilters) {
-        cb.circuit_set_filters = true;
+      if (b.availableLogisticSignal) {
+        cb.available_logistic_output_signal = mapCapytorioSignalToFactorio(b.availableLogisticSignal);
       }
-      if (e.circuitBehavior.lampUseColors) {
-        cb.use_colors = true;
+      if (b.totalLogisticSignal) {
+        cb.total_logistic_output_signal = mapCapytorioSignalToFactorio(b.totalLogisticSignal);
+      }
+      if (b.availableConstructionSignal) {
+        cb.available_construction_output_signal = mapCapytorioSignalToFactorio(
+          b.availableConstructionSignal
+        );
+      }
+      if (b.totalConstructionSignal) {
+        cb.total_construction_output_signal = mapCapytorioSignalToFactorio(b.totalConstructionSignal);
+      }
+      if (b.readTemperature) cb.read_temperature = true;
+      if (b.temperatureSignal) cb.temperature_signal = mapCapytorioSignalToFactorio(b.temperatureSignal);
+      if (b.readFuel) cb.read_fuel = true;
+      if (b.readResources) {
+        cb.circuit_read_resources = true;
+        cb.circuit_resource_read_mode = b.resourceReadMode === 'entire_patch' ? 1 : 0;
       }
     }
     if (typeof e.lampColorMode === 'number') {

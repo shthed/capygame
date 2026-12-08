@@ -922,6 +922,583 @@ test('Task 4: Rich BotConstructionGhost metadata, deferred wires, layer-aware AA
   assert.deepEqual(clip.entries[0].moduleQualities, ['legendary']);
 });
 
+test('PR 4A-1: Belt Reader Whole belt across underground spans (stopping at splitters/side-loads), Pulse edge, and Belt circuitEnabled halt', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+
+  const b0 = engine.placeMachine('transport_belt', 0, 0, 1).machine!;
+  const b1 = engine.placeMachine('transport_belt', 1, 0, 1).machine!;
+  const tIn = engine.placeMachine('underground_belt', 2, 0, 1).machine!;
+  const tOut = engine.placeMachine('underground_belt', 5, 0, 1).machine!;
+  const b6 = engine.placeMachine('transport_belt', 6, 0, 1).machine!;
+  engine.placeMachine('splitter', 7, 0, 1);
+  const b8 = engine.placeMachine('transport_belt', 8, 0, 1).machine!;
+
+  const pole = engine.placeMachine('small_electric_pole', 0, 2, 0).machine!;
+  assert.equal(engine.connectCircuitWireAt(0, 0, 0, 2, 'red'), true);
+
+  b0.beltItems.push({ uid: 101, item: 'iron_plate', lane: 0, progress: 0.2, stackCount: 1 });
+  b1.beltItems.push({ uid: 102, item: 'iron_plate', lane: 1, progress: 0.3, stackCount: 1 });
+  tIn.beltItems.push({ uid: 103, item: 'iron_plate', lane: 0, progress: 0.4, stackCount: 1 });
+  tOut.beltItems.push({ uid: 104, item: 'copper_plate', lane: 1, progress: 0.5, stackCount: 1 });
+  b6.beltItems.push({ uid: 105, item: 'copper_plate', lane: 0, progress: 0.2, stackCount: 1 });
+  b8.beltItems.push({ uid: 106, item: 'coal', lane: 0, progress: 0.2, stackCount: 1 });
+
+  engine.setMachineCircuitConfigAt(0, 0, {
+    circuitBehavior: {
+      readContents: true,
+      beltReadMode: 'whole_belt',
+      enableDisable: true,
+      condition: { leftSignal: 'signal_Z', comparator: '>', rightConstant: 99 },
+    },
+  });
+  engine.step(0.016);
+  assert.equal(b0.circuitEnabled, false, 'Belt must honor enableDisable circuit condition');
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(pole.id, 'iron_plate'),
+    3,
+    'Whole belt must sum iron_plate across b0 + b1 + underground entrance'
+  );
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(pole.id, 'copper_plate'),
+    2,
+    'Whole belt must span linked underground exit + downstream b6'
+  );
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(pole.id, 'coal'),
+    0,
+    'Whole belt must stop cleanly at splitters'
+  );
+
+  const prevProg = b0.beltItems[0].progress;
+  engine.step(0.05);
+  assert.equal(b0.beltItems[0].progress, prevProg, 'Circuit-disabled belt must halt item movement');
+
+  // Side-load merge at (1,-1) feeding into (1,0) splits the segment at the merge point
+  engine.placeMachine('transport_belt', 1, -1, 2);
+  engine.step(0.016);
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(pole.id, 'copper_plate'),
+    0,
+    'Side-load merge into (1,0) must split the whole-belt segment so downstream copper_plate is excluded from b0'
+  );
+
+  // Pulse mode: emits each newly arrived item UID for exactly 1 tick
+  const bPulse = engine.placeMachine('transport_belt', 0, 5, 1).machine!;
+  const poleP = engine.placeMachine('small_electric_pole', 0, 7, 0).machine!;
+  assert.equal(engine.connectCircuitWireAt(0, 5, 0, 7, 'green'), true);
+  engine.setMachineCircuitConfigAt(0, 5, {
+    circuitBehavior: {
+      readContents: true,
+      beltReadMode: 'pulse',
+      enableDisable: true,
+      condition: { leftSignal: 'signal_Z', comparator: '>', rightConstant: 99 },
+    },
+  });
+  bPulse.beltItems.push({ uid: 501, item: 'stone', lane: 0, progress: 0.2, stackCount: 1 });
+  engine.step(0.016);
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(poleP.id, 'stone'),
+    1,
+    'Pulse mode must emit 1 on the tick an item arrives'
+  );
+  engine.step(0.016);
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(poleP.id, 'stone'),
+    0,
+    'Pulse mode must drop back to 0 on subsequent ticks while the same item UID remains on tile'
+  );
+});
+
+test('PR 4A-2: Crafting Machine 2.0 Set recipe, Read ingredients, Read contents, Read working & Read recipe finished pulse', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  engine.placeMachine('solar_panel', -8, 0, 0);
+  engine.placeMachine('substation', 0, 0, 0);
+
+  const asm = engine.placeMachine('assembling_machine_2', 4, 0, 0, 'copper_cable').machine!;
+  engine.placeMachine('constant_combinator', 0, 4, 0);
+  const obs = engine.placeMachine('small_electric_pole', 8, 0, 0).machine!;
+
+  assert.equal(engine.connectCircuitWireAt(0, 4, 4, 0, 'red'), true);
+  assert.equal(engine.connectCircuitWireAt(4, 0, 8, 0, 'green'), true);
+
+  asm.inputBuffer.copper_plate = 5;
+  asm.inputBuffer.iron_plate = 4;
+
+  engine.setMachineCircuitConfigAt(0, 4, {
+    constantConfig: {
+      enabled: true,
+      signals: [
+        { signal: 'iron_gear_wheel', count: 10 },
+        { signal: 'copper_cable', count: 2 },
+      ],
+    },
+  });
+  engine.setMachineCircuitConfigAt(4, 0, {
+    circuitBehavior: {
+      setRecipe: true,
+      readIngredients: true,
+      readWorking: true,
+      workingSignal: 'signal_W',
+      readRecipeFinished: true,
+      recipeFinishedSignal: 'signal_F',
+    },
+  });
+
+  engine.step(0.05);
+  assert.equal(asm.recipeId, 'iron_gear_wheel', 'Set recipe must select highest-value unlocked recipe signal');
+  assert.equal(asm.inputBuffer.copper_plate ?? 0, 0, 'Incompatible inputBuffer item must be removed from inputBuffer');
+  assert.equal(asm.outputBuffer.copper_plate, 5, 'Incompatible inputBuffer item must move cleanly to outputBuffer');
+  assert.equal(asm.inputBuffer.iron_plate, 4, 'Compatible overlapping inputBuffer item must stay in inputBuffer');
+
+  engine.step(0.05);
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(obs.id, 'iron_plate'),
+    2,
+    'Read ingredients must emit required iron_plate count (2) for iron_gear_wheel'
+  );
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(obs.id, 'signal_W'),
+    1,
+    'Read working must emit 1 on workingSignal while crafting progresses'
+  );
+
+  let sawFinishedPulse = false;
+  let clearedAfterPulse = false;
+  for (let i = 0; i < 40; i++) {
+    engine.step(0.05);
+    const fVal = engine.circuitNetwork.getSignalValueForMachine(obs.id, 'signal_F');
+    if (fVal === 1) {
+      sawFinishedPulse = true;
+    } else if (sawFinishedPulse && fVal === 0) {
+      clearedAfterPulse = true;
+      break;
+    }
+  }
+  assert.equal(sawFinishedPulse, true, 'Read recipe finished must emit 1-tick pulse when craft completes');
+  assert.equal(clearedAfterPulse, true, 'Read recipe finished pulse must clear to 0 on next non-completing tick');
+  assert.ok((asm.outputBuffer.iron_gear_wheel ?? 0) >= 1);
+  assert.equal(engine.inspectTileSnapshot(4, 0).machine?.hasCircuitWire, true);
+});
+
+test('PR 4A-3: Beeport 50-tile Union-Find logistic contents & bee statistics (X/Y/Z/T), Reactor/Tower temp & fuel, Drill/Pumpjack resources', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+
+  const bpA = engine.placeMachine('beeport', 0, 0, 0).machine!;
+  const bpB = engine.placeMachine('beeport', 80, 0, 0).machine!;
+  bpA.inputBuffer.forager_bee = 12;
+  bpA.inputBuffer.worker_bee = 7;
+  bpB.inputBuffer.forager_bee = 99;
+  bpB.inputBuffer.worker_bee = 55;
+
+  const provA = engine.placeMachine('passive_provider_chest', 6, 0, 0).machine!;
+  provA.outputBuffer.iron_plate = 40;
+  const reqA = engine.placeMachine('requester_chest', 8, 0, 0).machine!;
+  reqA.outputBuffer.iron_plate = 500;
+  const provB = engine.placeMachine('passive_provider_chest', 86, 0, 0).machine!;
+  provB.outputBuffer.iron_plate = 300;
+
+  const poleA = engine.placeMachine('small_electric_pole', 0, 6, 0).machine!;
+  assert.equal(engine.connectCircuitWireAt(0, 0, 0, 6, 'red'), true);
+  engine.setMachineCircuitConfigAt(0, 0, {
+    circuitBehavior: { readContents: true, beeportReadMode: 'logistic_contents' },
+  });
+  engine.step(0.05);
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(poleA.id, 'iron_plate'),
+    40,
+    'Beeport logistic_contents must read only connected 50-tile network provider/storage/buffer chests (excluding requesters & remote networks)'
+  );
+
+  engine.setMachineCircuitConfigAt(0, 0, {
+    circuitBehavior: {
+      readContents: true,
+      beeportReadMode: 'bee_stats',
+      availableLogisticSignal: 'signal_X',
+      totalLogisticSignal: 'signal_Y',
+      availableConstructionSignal: 'signal_Z',
+      totalConstructionSignal: 'signal_T',
+    },
+  });
+  engine.step(0.05);
+  assert.equal(engine.circuitNetwork.getSignalValueForMachine(poleA.id, 'signal_X'), 12);
+  assert.equal(engine.circuitNetwork.getSignalValueForMachine(poleA.id, 'signal_Y'), 12);
+  assert.equal(engine.circuitNetwork.getSignalValueForMachine(poleA.id, 'signal_Z'), 7);
+  assert.equal(engine.circuitNetwork.getSignalValueForMachine(poleA.id, 'signal_T'), 7);
+
+  const reactor = engine.placeMachine('nuclear_reactor', 20, 0, 0).machine!;
+  reactor.inputBuffer.uranium_fuel_cell = 2;
+  const poleR = engine.placeMachine('small_electric_pole', 20, 6, 0).machine!;
+  assert.equal(engine.connectCircuitWireAt(20, 0, 20, 6, 'green'), true);
+  engine.setMachineCircuitConfigAt(20, 0, {
+    circuitBehavior: { readTemperature: true, temperatureSignal: 'signal_T', readFuel: true },
+  });
+  for (let i = 0; i < 10; i++) engine.step(0.1);
+  assert.ok(
+    engine.circuitNetwork.getSignalValueForMachine(poleR.id, 'signal_T') > 15,
+    'Reactor Read temperature must emit rising temperature in C on signal_T'
+  );
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(poleR.id, 'uranium_fuel_cell'),
+    2,
+    'Reactor Read fuel must include both buffered cells (1) and currently burning cell (1)'
+  );
+
+  const tower = engine.placeMachine('heating_tower', 30, 0, 0).machine!;
+  tower.inputBuffer.coal = 1;
+  const poleT = engine.placeMachine('small_electric_pole', 30, 5, 0).machine!;
+  assert.equal(engine.connectCircuitWireAt(30, 0, 30, 5, 'red'), true);
+  engine.setMachineCircuitConfigAt(30, 0, {
+    circuitBehavior: { readTemperature: true, readFuel: true },
+  });
+  engine.step(0.1);
+  engine.step(0.1);
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(poleT.id, 'coal'),
+    1,
+    'Heating tower Read fuel must emit active burning fuel item (coal) while fuelTimer > 0'
+  );
+
+  const oreOverrides = (
+    engine as unknown as {
+      demoOreOverrides: Map<string, { resource: string; initialAmount: number }>;
+    }
+  ).demoOreOverrides;
+  oreOverrides.set('40,20', { resource: 'copper_ore', initialAmount: 500 });
+  oreOverrides.set('41,20', { resource: 'copper_ore', initialAmount: 500 });
+  oreOverrides.set('42,20', { resource: 'copper_ore', initialAmount: 800 });
+
+  const drill = engine.placeMachine('burner_mining_drill', 40, 20, 0).machine!;
+  const poleD = engine.placeMachine('small_electric_pole', 40, 23, 0).machine!;
+  assert.equal(engine.connectCircuitWireAt(40, 20, 40, 23, 'red'), true);
+  engine.setMachineCircuitConfigAt(40, 20, {
+    circuitBehavior: { readResources: true, resourceReadMode: 'this_miner' },
+  });
+  engine.step(0.05);
+  const underDrill = engine.circuitNetwork.getSignalValueForMachine(poleD.id, 'copper_ore');
+  assert.ok(underDrill >= 1000, `this_miner should sum tiles beneath drill (got ${underDrill})`);
+
+  engine.setMachineCircuitConfigAt(40, 20, {
+    circuitBehavior: { readResources: true, resourceReadMode: 'entire_patch' },
+  });
+  engine.step(0.05);
+  const entirePatch = engine.circuitNetwork.getSignalValueForMachine(poleD.id, 'copper_ore');
+  assert.ok(
+    entirePatch >= underDrill + 800,
+    `entire_patch (${entirePatch}) must include contiguous adjacent ore tiles beyond drill footprint (${underDrill})`
+  );
+  assert.ok(drill.id > 0);
+});
+
+test('PR 4A-4: Decider 2.0 per-clause R/G wire source masks, AND-over-OR DNF, multi-output & SIGNAL_EACH, Selector modes, Serializer & Blueprint roundtrip', async () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  engine.placeMachine('solar_panel', -10, 0, 0);
+  engine.placeMachine('substation', -4, 0, 0);
+
+  engine.placeMachine('constant_combinator', 0, 0, 0);
+  engine.placeMachine('constant_combinator', 0, 2, 0);
+  const dec = engine.placeMachine('decider_combinator', 4, 0, 0).machine!;
+  const obs = engine.placeMachine('small_electric_pole', 8, 0, 0).machine!;
+
+  engine.setMachineCircuitConfigAt(0, 0, {
+    constantConfig: {
+      enabled: true,
+      signals: [
+        { signal: 'signal_A', count: 10 },
+        { signal: 'signal_B', count: 5 },
+      ],
+    },
+  });
+  engine.setMachineCircuitConfigAt(0, 2, {
+    constantConfig: {
+      enabled: true,
+      signals: [
+        { signal: 'signal_A', count: 2 },
+        { signal: 'signal_B', count: 20 },
+      ],
+    },
+  });
+
+  assert.equal(engine.connectCircuitWireAt(0, 0, 4, 0, 'red', 1, 1), true);
+  assert.equal(engine.connectCircuitWireAt(0, 2, 4, 0, 'green', 2, 2), true);
+  assert.equal(engine.connectCircuitWireAt(4, 0, 8, 0, 'red', 3, 1), true);
+
+  engine.setMachineCircuitConfigAt(4, 0, {
+    deciderConfig: {
+      conditions: [
+        {
+          leftSignal: 'signal_A',
+          comparator: '>',
+          rightSignal: 'signal_A',
+          leftNetworks: { red: true, green: false },
+          rightNetworks: { red: false, green: true },
+        },
+        {
+          leftSignal: 'signal_B',
+          comparator: '>=',
+          rightConstant: 20,
+          logicOp: 'AND',
+          leftNetworks: { red: false, green: true },
+        },
+      ],
+      outputs: [
+        { signal: 'signal_A', copyCountFromInput: true, networks: { red: true, green: false } },
+        { signal: 'signal_B', copyCountFromInput: false, constantValue: 7 },
+      ],
+    },
+  });
+
+  for (let i = 0; i < 3; i++) engine.step(0.05);
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(obs.id, 'signal_A'),
+    10,
+    'Decider 2.0 per-output Red wire mask must emit Red A (10), not combined R+G (12)'
+  );
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(obs.id, 'signal_B'),
+    7,
+    'Decider 2.0 multi-output row must emit custom constantValue (7)'
+  );
+
+  const sel = engine.placeMachine('selector_combinator', 4, 4, 0).machine!;
+  const obsSel = engine.placeMachine('small_electric_pole', 8, 4, 0).machine!;
+  engine.placeMachine('constant_combinator', 0, 4, 0);
+  engine.setMachineCircuitConfigAt(0, 4, {
+    constantConfig: {
+      enabled: true,
+      signals: [
+        { signal: 'iron_plate', count: 50 },
+        { signal: 'copper_plate', count: 30 },
+        { signal: 'signal_I', count: 1 },
+      ],
+    },
+  });
+  assert.equal(engine.connectCircuitWireAt(0, 4, 4, 4, 'red', 1, 1), true);
+  assert.equal(engine.connectCircuitWireAt(4, 4, 8, 4, 'red', 3, 1), true);
+  engine.setMachineCircuitConfigAt(4, 4, {
+    selectorConfig: { mode: 'select', sortDescending: true, indexSignal: 'signal_I' },
+  });
+  for (let i = 0; i < 3; i++) engine.step(0.05);
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(obsSel.id, 'copper_plate'),
+    30,
+    'Selector select mode must exclude indexSignal from candidates and pick index 1 (copper_plate=30)'
+  );
+
+  const saved = engine.serialize();
+  const restored = new CapytorioFactoryEngine(saved);
+  const restoredDec = restored.getMachineAt(4, 0)!;
+  assert.deepEqual(restoredDec.deciderConfig?.conditions[0].leftNetworks, { red: true, green: false });
+  assert.deepEqual(restoredDec.deciderConfig?.conditions[0].rightNetworks, { red: false, green: true });
+  assert.deepEqual(restoredDec.deciderConfig?.outputs[0].networks, { red: true, green: false });
+  assert.equal(restoredDec.deciderConfig?.outputs[1].constantValue, 7);
+
+  const { encodeFactorioBlueprintString, decodeFactorioBlueprintString } = await import(
+    '../core/CapytorioBlueprintCodec'
+  );
+  const bpStr = await encodeFactorioBlueprintString({
+    label: 'Circuits 2.0 Test',
+    entries: [
+      {
+        dx: 0,
+        dz: 0,
+        toolId: 'decider_combinator',
+        baseType: dec.type,
+        dir: 0,
+        deciderConfig: dec.deciderConfig,
+      },
+      {
+        dx: 2,
+        dz: 0,
+        toolId: 'nuclear_reactor',
+        baseType: 'generator',
+        dir: 0,
+        circuitBehavior: { readTemperature: true, temperatureSignal: 'signal_T', readFuel: true },
+      },
+    ],
+  });
+  const decodedBp = await decodeFactorioBlueprintString(bpStr);
+  assert.equal(decodedBp.ok, true);
+  const firstBp = decodedBp.blueprints[0]!;
+  const bpDec = firstBp.entries.find((e) => e.toolId === 'decider_combinator')!;
+  assert.deepEqual(bpDec.deciderConfig?.conditions[0].leftNetworks, { red: true, green: false });
+  assert.deepEqual(bpDec.deciderConfig?.outputs[0].networks, { red: true, green: false });
+  assert.equal(bpDec.deciderConfig?.outputs[1].constantValue, 7);
+  const bpReactor = firstBp.entries.find((e) => e.toolId === 'nuclear_reactor')!;
+  assert.equal(bpReactor.circuitBehavior?.readTemperature, true);
+  assert.equal(bpReactor.circuitBehavior?.readFuel, true);
+  assert.ok(sel.id > 0);
+});
+
+test('PR 4A-5: Pumpjack fluid-only resource readout & circuitEnabled, Tunnel circuitEnabled, Decider DNF/SIGNAL_EACH, fluid Crafter Read contents & Selector copyTargetCount blueprint roundtrip', async () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  engine.placeMachine('solar_panel', -10, 0, 0);
+  engine.placeMachine('substation', -4, 0, 0);
+
+  // 1. Pumpjack Read resources ignores adjacent solid ore tiles & honors circuitEnabled === false
+  const oreOverrides = (
+    engine as unknown as {
+      demoOreOverrides: Map<string, { resource: string; initialAmount: number }>;
+    }
+  ).demoOreOverrides;
+  oreOverrides.set('20,20', { resource: 'crude_oil', initialAmount: 5000 });
+  oreOverrides.set('25,20', { resource: 'crude_oil', initialAmount: 3000 });
+  // Place solid iron_ore right next to the pumpjack (must NEVER contaminate pumpjack readout!)
+  oreOverrides.set('21,20', { resource: 'iron_ore', initialAmount: 99999 });
+
+  const pj = engine.placeMachine('pumpjack', 20, 20, 0).machine!;
+  const polePj = engine.placeMachine('small_electric_pole', 20, 24, 0).machine!;
+  assert.equal(engine.connectCircuitWireAt(20, 20, 20, 24, 'red'), true);
+  engine.setMachineCircuitConfigAt(20, 20, {
+    circuitBehavior: {
+      readResources: true,
+      resourceReadMode: 'entire_patch',
+      enableDisable: true,
+      condition: { leftSignal: 'signal_Z', comparator: '>', rightConstant: 10 },
+    },
+  });
+  engine.step(0.05);
+  assert.equal(pj.circuitEnabled, false, 'Pumpjack must honor circuitEnabled === false');
+  assert.equal(pj.craftProgress, 0, 'Circuit-disabled pumpjack must not advance extraction');
+  const pjOil = engine.circuitNetwork.getSignalValueForMachine(polePj.id, 'crude_oil');
+  assert.equal(
+    pjOil,
+    8000,
+    `Pumpjack entire_patch must sum only fluid tiles (5000+3000=8000), never adjacent solid ore (got ${pjOil})`
+  );
+
+  // 2. Underground belt tunnel honors circuitEnabled === false
+  const tIn = engine.placeMachine('underground_belt', 30, 0, 1).machine!;
+  engine.placeMachine('underground_belt', 33, 0, 1);
+  const poleTun = engine.placeMachine('small_electric_pole', 30, 2, 0).machine!;
+  assert.equal(engine.connectCircuitWireAt(30, 0, 30, 2, 'red'), true);
+  engine.setMachineCircuitConfigAt(30, 0, {
+    circuitBehavior: {
+      enableDisable: true,
+      condition: { leftSignal: 'signal_Z', comparator: '>', rightConstant: 5 },
+    },
+  });
+  tIn.beltItems.push({ uid: 901, item: 'iron_plate', lane: 0, progress: 0.2, stackCount: 1 });
+  engine.step(0.05);
+  const progAfterFirst = tIn.beltItems[0]?.progress ?? 0;
+  engine.step(0.1);
+  assert.equal(
+    tIn.beltItems[0]?.progress ?? 0,
+    progAfterFirst,
+    'Circuit-disabled underground belt tunnel must halt item progress'
+  );
+  assert.ok(poleTun.id > 0);
+
+  // 3. Decider 2.0 AND-over-OR DNF precedence: (false AND false) OR (true AND true) === true,
+  //    and (true) OR (true AND false) === true (whereas naive left-to-right would fail `(true OR true) AND false === false`)
+  engine.placeMachine('constant_combinator', 0, 0, 0);
+  engine.setMachineCircuitConfigAt(0, 0, {
+    constantConfig: {
+      enabled: true,
+      signals: [
+        { signal: 'signal_A', count: 5 },
+        { signal: 'signal_B', count: 10 },
+        { signal: 'signal_C', count: 0 },
+      ],
+    },
+  });
+  engine.placeMachine('decider_combinator', 4, 0, 0);
+  const obsDnf = engine.placeMachine('small_electric_pole', 8, 0, 0).machine!;
+  assert.equal(engine.connectCircuitWireAt(0, 0, 4, 0, 'red', 1, 1), true);
+  assert.equal(engine.connectCircuitWireAt(4, 0, 8, 0, 'red', 3, 1), true);
+  engine.setMachineCircuitConfigAt(4, 0, {
+    deciderConfig: {
+      conditions: [
+        { leftSignal: 'signal_A', comparator: '>', rightConstant: 0 }, // true
+        { leftSignal: 'signal_B', comparator: '>', rightConstant: 0, logicOp: 'OR' }, // true
+        { leftSignal: 'signal_C', comparator: '>', rightConstant: 0, logicOp: 'AND' }, // false
+      ],
+      outputs: [
+        { signal: 'signal_X', copyCountFromInput: false, constantValue: 1 },
+        { signal: 'signal_anything', copyCountFromInput: false, constantValue: 99 }, // invalid wildcard must be ignored
+      ],
+    },
+  });
+  for (let i = 0; i < 3; i++) engine.step(0.05);
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(obsDnf.id, 'signal_X'),
+    1,
+    'DNF precedence must evaluate A OR (B AND C) as true when A is true and C is false'
+  );
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(obsDnf.id, 'signal_anything'),
+    0,
+    'Invalid SIGNAL_ANYTHING decider output must never leak onto the wire'
+  );
+
+  // 4. Decider 2.0 SIGNAL_EACH iteration
+  engine.placeMachine('decider_combinator', 4, 4, 0);
+  const obsEach = engine.placeMachine('small_electric_pole', 8, 4, 0).machine!;
+  assert.equal(engine.connectCircuitWireAt(0, 0, 4, 4, 'red', 1, 1), true);
+  assert.equal(engine.connectCircuitWireAt(4, 4, 8, 4, 'red', 3, 1), true);
+  engine.setMachineCircuitConfigAt(4, 4, {
+    deciderConfig: {
+      conditions: [{ leftSignal: 'signal_each', comparator: '>=', rightConstant: 6 }],
+      outputs: [{ signal: 'signal_each', copyCountFromInput: true }],
+    },
+  });
+  for (let i = 0; i < 3; i++) engine.step(0.05);
+  assert.equal(engine.circuitNetwork.getSignalValueForMachine(obsEach.id, 'signal_A'), 0);
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(obsEach.id, 'signal_B'),
+    10,
+    'Decider SIGNAL_EACH must pass only signals >= 6 (signal_B=10)'
+  );
+
+  // 5. Crafting Machine Read contents includes fluid box contents + readContentsIncludeInCrafting
+  const chem = engine.placeMachine('chemical_plant', 10, 10, 0, 'sulfur').machine!;
+  const poleChem = engine.placeMachine('small_electric_pole', 14, 10, 0).machine!;
+  assert.equal(engine.connectCircuitWireAt(10, 10, 14, 10, 'green'), true);
+  engine.setMachineCircuitConfigAt(10, 10, {
+    circuitBehavior: { readContents: true, readContentsIncludeInCrafting: true },
+  });
+  engine.step(0.05);
+  // Inject water into the chemical plant's input fluidbox directly via fluidNetwork
+  const chemFluidBoxes = engine.fluidNetwork.getMachineFluidSnapshots(chem.id);
+  if (chemFluidBoxes.length > 0) {
+    engine.fluidNetwork.pushFluidToSegment(chemFluidBoxes[0].segmentId, 'water', 60, 15);
+  }
+  engine.step(0.05);
+  assert.ok(
+    engine.circuitNetwork.getSignalValueForMachine(poleChem.id, 'water') >= 50,
+    'Crafting Machine Read contents must emit connected fluid box contents (water)'
+  );
+
+  // 6. Selector copyTargetCount BlueprintCodec roundtrip
+  const { encodeFactorioBlueprintString, decodeFactorioBlueprintString } = await import(
+    '../core/CapytorioBlueprintCodec'
+  );
+  const bpStr = await encodeFactorioBlueprintString({
+    label: 'Selector CopyCount Test',
+    entries: [
+      {
+        dx: 0,
+        dz: 0,
+        toolId: 'selector_combinator',
+        baseType: engine.getMachineAt(4, 0)!.type,
+        dir: 0,
+        selectorConfig: {
+          mode: 'quality_transfer',
+          qualityTargetSignal: 'iron_plate',
+          copyTargetCount: true,
+        },
+      },
+    ],
+  });
+  const decBp = await decodeFactorioBlueprintString(bpStr);
+  assert.equal(decBp.ok, true);
+  assert.equal(decBp.blueprints[0]!.entries[0].selectorConfig?.copyTargetCount, true);
+});
+
 
 
 

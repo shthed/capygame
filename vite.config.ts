@@ -52,9 +52,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.95.0';
+      : '1.96.0';
   } catch {
-    return '1.95.0';
+    return '1.96.0';
   }
 })();
 
@@ -301,6 +301,7 @@ export default defineConfig(({ command }) => {
             !norm.includes('/src/capygame/capytorio/CapytorioStateGuard.ts') &&
             !norm.includes('/src/capygame/capytorio/CapytorioModuleLoader.ts') &&
             !norm.includes('/src/capygame/capytorio/ui/CapytorioEntityInfoPanel.tsx') &&
+            !norm.includes('/src/capygame/capytorio/ui/CapytorioCircuitConfigSection.tsx') &&
             !norm.includes('/src/capygame/capytorio/ui/CapytorioPediaView.tsx') &&
             !norm.includes('/src/capygame/capytorio/ui/CapytorioWorldGenDrawer.tsx') &&
             !norm.includes('/src/capygame/capytorio/ui/CapytorioWorldGenSync.ts') &&
@@ -407,6 +408,7 @@ export default defineConfig(({ command }) => {
             }
             if (
               norm.includes('/src/capygame/capytorio/networks/CapytorioCircuitNetwork.ts') ||
+              norm.includes('/src/capygame/capytorio/networks/CapytorioCircuitReadHelpers.ts') ||
               norm.includes('/src/capygame/capytorio/networks/CapytorioBotNetwork.ts') ||
               norm.includes('/src/capygame/capytorio/networks/CapytorioEquipmentGrid.ts')
             ) {

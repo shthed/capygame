@@ -29,6 +29,7 @@ export interface HeatMachineRef {
   gz: number;
   dir: CapytorioDirection;
   fuelTimer: number;
+  activeFuelItemId?: CapytorioItemId | null;
   temperatureC?: number;
   heatNeighborBonus?: number;
   qualityLevel?: number;
@@ -485,6 +486,7 @@ export class CapytorioHeatNetwork {
       const m = n.machine;
       if (n.kind === 'reactor') {
         if (m.fuelTimer <= 0) {
+          m.activeFuelItemId = null;
           const cells = m.inputBuffer.uranium_fuel_cell ?? 0;
           const spent = m.outputBuffer.depleted_uranium_fuel_cell ?? 0;
           const maxSpent = getCapytorioBurntInventoryMaxCount(m, 'depleted_uranium_fuel_cell');
@@ -493,22 +495,27 @@ export class CapytorioHeatNetwork {
             m.inputBuffer.uranium_fuel_cell = cells - 1;
             if (m.inputBuffer.uranium_fuel_cell <= 0) delete m.inputBuffer.uranium_fuel_cell;
             m.fuelTimer = CAPYTORIO_NUCLEAR_FUEL_CELL_BURN_SEC;
+            m.activeFuelItemId = 'uranium_fuel_cell';
           }
         }
         if (m.fuelTimer > 0) {
           n.active = true;
+          if (!m.activeFuelItemId) m.activeFuelItemId = 'uranium_fuel_cell';
           m.fuelTimer -= safeDt;
           if (m.fuelTimer <= 0) {
             m.fuelTimer = 0;
+            m.activeFuelItemId = null;
             // Eject 1 depleted_uranium_fuel_cell into output buffer when the fuel cell finishes burning
             m.outputBuffer.depleted_uranium_fuel_cell =
               (m.outputBuffer.depleted_uranium_fuel_cell ?? 0) + 1;
           }
         } else {
           n.active = false;
+          m.activeFuelItemId = null;
         }
       } else if (n.kind === 'tower') {
         if (m.fuelTimer <= 0) {
+          m.activeFuelItemId = null;
           for (let f = 0; f < HEAT_FUEL_PRIORITY.length; f++) {
             const fId = HEAT_FUEL_PRIORITY[f];
             const avail = m.inputBuffer[fId] ?? 0;
@@ -517,6 +524,7 @@ export class CapytorioHeatNetwork {
               if ((m.inputBuffer[fId] ?? 0) <= 0) delete m.inputBuffer[fId];
               // Heating tower draws fuel at 40 MW / 2.5 = 16 MW fuel energy rate via shared helper
               m.fuelTimer = getCapytorioBurnerFuelDurationSec(fId, m);
+              m.activeFuelItemId = fId;
               break;
             }
           }
@@ -524,8 +532,12 @@ export class CapytorioHeatNetwork {
         if (m.fuelTimer > 0) {
           n.active = true;
           m.fuelTimer = Math.max(0, m.fuelTimer - safeDt);
+          if (m.fuelTimer <= 0) {
+            m.activeFuelItemId = null;
+          }
         } else {
           n.active = false;
+          m.activeFuelItemId = null;
         }
       } else {
         n.active = n.tempC >= CAPYTORIO_HEAT_EXCHANGER_MIN_TEMP_C;

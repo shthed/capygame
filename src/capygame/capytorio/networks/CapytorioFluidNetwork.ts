@@ -2563,6 +2563,28 @@ export class CapytorioFluidNetwork {
   }
 
   /**
+   * Zero-allocation iterator over all non-empty fluidboxes attached to `machineId`,
+   * invoking `cb(fluidId, boxAmount)` for each box with > 0 fluid (used by Crafting Machine Read contents).
+   */
+  public forEachMachineFluidBox(
+    machineId: number,
+    cb: (fluidId: string, amount: number) => void
+  ): void {
+    const indices = this.boxIndicesByMachineId.get(machineId);
+    if (!indices || indices.length === 0) return;
+    for (let i = 0; i < indices.length; i++) {
+      const box = this.boxes[indices[i]];
+      const seg = this.segmentById.get(box.segmentId);
+      if (!seg || !seg.fluidId || seg.amount <= 1e-4 || seg.capacity <= 0) continue;
+      const ratio = Math.max(0, Math.min(1, seg.amount / seg.capacity));
+      const boxAmt = box.volume * ratio;
+      if (boxAmt > 1e-4) {
+        cb(seg.fluidId, boxAmt);
+      }
+    }
+  }
+
+  /**
    * Returns the paired underground link for a placed `pipe_to_ground` machine in O(1), or `null` if unpaired.
    */
   public getUndergroundLinkForMachine(machineId: number): UndergroundPipeLink | null {
@@ -2736,6 +2758,7 @@ export class CapytorioFluidNetwork {
     for (let i = 0; i < this.pumpjacks.length; i++) {
       const pj = this.pumpjacks[i];
       const m = pj.machine;
+      if (m.circuitEnabled === false) continue;
       const sat = m.powerSatisfaction01 ?? 0;
       if (sat <= 0.001) continue;
       const segId = this.boxes[pj.boxIdx].segmentId;
