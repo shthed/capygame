@@ -210,6 +210,15 @@ describe('CapytorioLogisticsMath (Pure Grid, Splitter & Power Math)', () => {
     // Facing West (3): H reverses to East (1), V toggles flipped
     assert.deepEqual(computeEntityFlipTransform(3, false, 'horizontal'), { dir: 1, flipped: false });
     assert.deepEqual(computeEntityFlipTransform(3, true, 'vertical'), { dir: 3, flipped: false });
+
+    // Chiral asymmetric buildings perform true 2D geometric reflection (toggling flipped on BOTH axes)
+    assert.deepEqual(computeEntityFlipTransform(0, false, 'vertical', 'oil_refinery'), { dir: 2, flipped: true });
+    assert.deepEqual(computeEntityFlipTransform(1, false, 'horizontal', 'pumpjack'), { dir: 3, flipped: true });
+
+    // Centered-port fluid assemblers only flip along their fluid axis and never set flipped (no double-inversion)
+    assert.deepEqual(computeEntityFlipTransform(0, false, 'vertical', 'assembling_machine_2'), { dir: 2, flipped: false });
+    assert.deepEqual(computeEntityFlipTransform(0, false, 'horizontal', 'assembling_machine_2'), { dir: 0, flipped: false });
+    assert.deepEqual(computeEntityFlipTransform(1, false, 'horizontal', 'assembling_machine_3'), { dir: 3, flipped: false });
   });
 
   it('FFF-442: computes canonical inserter drop-lane (perpendicular far/near & parallel right/left) and +/-0.22 tile arrow offsets', () => {

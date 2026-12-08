@@ -2150,6 +2150,18 @@ test('PR 2 (FFF-442): Bidirectional mixing lock + auto-merge after flush, unidir
     'Cleared pipe must auto-merge into refinery crude_oil input segment immediately after flush'
   );
 
+  // Clicking "Flush Conflicting Fluid" directly on the flipped Oil refinery's water input box (box 0)
+  // must clear the conflicting crude_oil pipe (12) across blockedMixingSeams and immediately auto-merge!
+  assert.equal(mixNet.hasMixingWarningForMachine(12), true);
+  assert.equal(mixNet.flushMachineFluid(10, 0), true);
+  assert.equal(mixNet.hasMixingWarningForMachine(10), false, 'Flushing from flipped refinery box must clear refinery mixing warning');
+  assert.equal(mixNet.hasMixingWarningForMachine(12), false, 'Flushing from flipped refinery box must clear conflicting pipe warning');
+  assert.equal(
+    mixNet.getMachineBoxSegment(12, 0)!.segmentId,
+    mixNet.getMachineBoxSegment(10, 0)!.segmentId,
+    'Conflicting pipe must auto-merge into refinery water input segment when flushed from the refinery'
+  );
+
   // 2. Unidirectional smoothie pipe legality + pump filter & circuit-disabled check valve
   const smNet = new CapytorioFluidNetwork();
   const srcWater: FluidMachineRef = {

@@ -2468,9 +2468,34 @@ export class CapytorioFluidNetwork {
     const seg = this.segmentById.get(segmentId);
     if (!seg) return false;
     const hadMixingWarning = seg.hasMixingWarning;
+    const prevFluidId = seg.fluidId;
+    const prevAmount = seg.amount;
     seg.fluidId = null;
     seg.amount = 0;
     seg.temperature = 15;
+    if (hadMixingWarning) {
+      // If the player clicked "Flush Conflicting Fluid" on a filtered/empty machine port (e.g. a flipped
+      // Oil refinery input), clear the conflicting fluid held in the adjacent unmerged pipe segment so
+      // the seam immediately auto-merges on rebuild.
+      for (let i = 0; i < this.blockedMixingSeams.length; i++) {
+        const seam = this.blockedMixingSeams[i];
+        const segAId = this.boxes[seam.boxIdxA]?.segmentId;
+        const segBId = this.boxes[seam.boxIdxB]?.segmentId;
+        if (segAId !== segmentId && segBId !== segmentId) continue;
+        const otherSegId = segAId === segmentId ? segBId : segAId;
+        if (otherSegId === undefined || otherSegId === segmentId) continue;
+        const otherSeg = this.segmentById.get(otherSegId);
+        if (!otherSeg || otherSeg.amount <= 1e-4 || !otherSeg.fluidId) continue;
+        const conflictsWithSelfFilter =
+          (seg.filterFluidId !== null && otherSeg.fluidId !== seg.filterFluidId) ||
+          (seg.allowedFluidIds !== null && !seg.allowedFluidIds.includes(otherSeg.fluidId));
+        if (conflictsWithSelfFilter || prevAmount <= 1e-4 || !prevFluidId) {
+          otherSeg.fluidId = null;
+          otherSeg.amount = 0;
+          otherSeg.temperature = 15;
+        }
+      }
+    }
     this.syncFluidBoxesToMachines();
     if (hadMixingWarning && this.lastMachines.length > 0) {
       this.rebuild(this.lastMachines);

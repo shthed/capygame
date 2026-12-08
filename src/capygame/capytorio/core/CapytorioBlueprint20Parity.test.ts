@@ -820,5 +820,27 @@ test('PR 2 (FFF-442): Blueprint round-trip & H/V flip parity for pumpjack, refin
   const clipV = engine.clipboard!;
   const vFt = clipV.entries.find((e) => e.toolId === 'flamethrower_turret')!;
   assert.equal(vFt.turretDir8, 1, 'Vertical blueprint flip must mirror SE(3) flamethrower_turret -> NE(1)');
+
+  // Verify centered-port assembling_machine_2 never double-inverts on blueprint H/V flip
+  engine.clipboard = {
+    mode: 'copy',
+    canUndoCut: false,
+    entries: [
+      {
+        dx: 0,
+        dz: 0,
+        toolId: 'assembling_machine_2',
+        baseType: 'assembler',
+        dir: 0,
+        recipeId: 'electric_engine_unit',
+      },
+    ],
+  };
+  assert.equal(engine.flipBlueprintHorizontal(), true);
+  assert.equal(engine.clipboard.entries[0].dir, 0, 'Horizontal flip of North AM2 keeps North fluid port');
+  assert.equal(Boolean(engine.clipboard.entries[0].flipped), false, 'Horizontal flip of North AM2 must not invert flipped flag');
+  assert.equal(engine.flipBlueprintVertical(), true);
+  assert.equal(engine.clipboard.entries[0].dir, 2, 'Vertical flip of North AM2 reverses dir 0 -> 2');
+  assert.equal(Boolean(engine.clipboard.entries[0].flipped), false, 'Vertical flip of North AM2 must not double-invert via flipped flag');
 });
 

@@ -7629,7 +7629,9 @@ export class Capytorio3DRenderer {
                   anchorGz + entry.dz,
                   eVariant
                 )
-              : true
+              : true,
+            Boolean(entry.flipped),
+            eVariant === 'flamethrower_turret' ? entry.turretDir8 : undefined
           );
           for (let ti = 0; ti < fluidTpls.length; ti++) {
             const ports = fluidTpls[ti].ports;
@@ -7645,7 +7647,12 @@ export class Capytorio3DRenderer {
         const entry = entries[i];
         const gx = anchorGx + entry.dx;
         const gz = anchorGz + entry.dz;
-        const efp = getCapytorioToolFootprint(entry.toolId, entry.dir);
+        const efp =
+          entry.toolId === 'flamethrower_turret' &&
+          entry.turretDir8 !== undefined &&
+          (entry.turretDir8 & 1) === 1
+            ? DIAGONAL_TURRET_FOOTPRINT
+            : getCapytorioToolFootprint(entry.toolId, entry.dir);
         const existingAt = engine.machines.get(tileKey(gx, gz));
         let selfOverlaps = false;
         for (let ox = 0; ox < efp.width && !selfOverlaps; ox++) {

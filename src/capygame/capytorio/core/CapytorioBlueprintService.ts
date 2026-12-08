@@ -1,4 +1,7 @@
-import { canCapytorioToolFlip } from './CapytorioLogisticsMath';
+import {
+  canCapytorioToolFlip,
+  isCapytorioCenteredFluidAssembler,
+} from './CapytorioLogisticsMath';
 import {
   CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
@@ -194,6 +197,15 @@ export function buildBlueprintLabel(entries: ReadonlyArray<CapytorioBlueprintEnt
   return ranked.length > 2 ? `${topTwo} +${ranked.length - 2}` : topTwo;
 }
 
+const DIAGONAL_FLAMETHROWER_FOOTPRINT = { width: 3, height: 3 } as const;
+
+function resolveBlueprintEntryFootprint(e: CapytorioBlueprintEntry): { width: number; height: number } {
+  if (e.toolId === 'flamethrower_turret' && e.turretDir8 !== undefined && (e.turretDir8 & 1) === 1) {
+    return DIAGONAL_FLAMETHROWER_FOOTPRINT;
+  }
+  return getCapytorioToolFootprint(e.toolId, e.dir);
+}
+
 export function computeBlueprintBounds(
   entries: ReadonlyArray<CapytorioBlueprintEntry>,
   rails?: ReadonlyArray<CapytorioBlueprintRailEntry>,
@@ -211,7 +223,7 @@ export function computeBlueprintBounds(
   let maxZ = -Infinity;
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
-    const fp = getCapytorioToolFootprint(e.toolId, e.dir);
+    const fp = resolveBlueprintEntryFootprint(e);
     if (e.dx < minX) minX = e.dx;
     if (e.dx + fp.width - 1 > maxX) maxX = e.dx + fp.width - 1;
     if (e.dz < minZ) minZ = e.dz;
@@ -467,8 +479,10 @@ export function flipBlueprintEntriesHorizontal(entries: CapytorioBlueprintEntry[
       if (e.splitterOutputPriority === 'left') e.splitterOutputPriority = 'right';
       else if (e.splitterOutputPriority === 'right') e.splitterOutputPriority = 'left';
     }
-    if (canCapytorioToolFlip(e.toolId)) {
+    if (canCapytorioToolFlip(e.toolId) && !isCapytorioCenteredFluidAssembler(e.toolId)) {
       e.flipped = e.flipped ? undefined : true;
+    } else if (isCapytorioCenteredFluidAssembler(e.toolId)) {
+      e.flipped = undefined;
     }
   }
   return true;
@@ -478,9 +492,7 @@ export function flipBlueprintEntriesVertical(entries: CapytorioBlueprintEntry[])
   if (entries.length === 0) return false;
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
-    const isDiagTurret =
-      e.toolId === 'flamethrower_turret' && e.turretDir8 !== undefined && (e.turretDir8 & 1) === 1;
-    const fp = isDiagTurret ? { width: 3, height: 3 } : getCapytorioToolFootprint(e.toolId, e.dir);
+    const fp = resolveBlueprintEntryFootprint(e);
     const cz = e.dz + (fp.height - 1) * 0.5;
     e.dz = Math.round(-cz - (fp.height - 1) * 0.5);
     if (e.turretDir8 !== undefined) {
@@ -497,8 +509,10 @@ export function flipBlueprintEntriesVertical(entries: CapytorioBlueprintEntry[])
       if (e.splitterOutputPriority === 'left') e.splitterOutputPriority = 'right';
       else if (e.splitterOutputPriority === 'right') e.splitterOutputPriority = 'left';
     }
-    if (canCapytorioToolFlip(e.toolId)) {
+    if (canCapytorioToolFlip(e.toolId) && !isCapytorioCenteredFluidAssembler(e.toolId)) {
       e.flipped = e.flipped ? undefined : true;
+    } else if (isCapytorioCenteredFluidAssembler(e.toolId)) {
+      e.flipped = undefined;
     }
   }
   return true;
@@ -616,7 +630,7 @@ export function evaluateBlueprintPlacementAt(
     const entry = host.clipboard.entries[i];
     const gx = originGx + entry.dx;
     const gz = originGz + entry.dz;
-    const fp = getCapytorioToolFootprint(entry.toolId, entry.dir);
+    const fp = resolveBlueprintEntryFootprint(entry);
     const key = tileKey(gx, gz);
     const existingAnchor = host.machines.get(key);
     if (existingAnchor) {

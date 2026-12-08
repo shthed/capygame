@@ -2134,6 +2134,7 @@ export class CapytorioFactoryEngine {
   private powerDirty = true;
   private lastPowerTopologyRevision = -1;
   private lastFluidTopologyRevision = -1;
+  private lastFluidScaleCheckTick = -1;
   private lastPowerBiofluxUnlocked = false;
   // Zero-allocation hero splitter-transit state (tracks which exit lane the capybara was dispatched to)
   private heroSplitterRideId = -1;
@@ -3839,6 +3840,8 @@ export class CapytorioFactoryEngine {
     return this.getMapGenConfig();
   }
 
+  private static readonly DIAGONAL_FLAMETHROWER_FOOTPRINT = { width: 3, height: 3 } as const;
+
   public resolveMachineFootprint(
     type: CapytorioMachineType,
     variantItemId: string | undefined,
@@ -3846,7 +3849,7 @@ export class CapytorioFactoryEngine {
     turretDir8?: CapytorioDir8
   ): { width: number; height: number } {
     if (variantItemId === 'flamethrower_turret' && turretDir8 !== undefined && (turretDir8 & 1) === 1) {
-      return { width: 3, height: 3 };
+      return CapytorioFactoryEngine.DIAGONAL_FLAMETHROWER_FOOTPRINT;
     }
     return getCapytorioFootprint(type, variantItemId, dir);
   }
@@ -6858,7 +6861,10 @@ export class CapytorioFactoryEngine {
     if (!m) return null;
     const toolId = m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type];
     if (!this.canMachineFlip(m)) return null;
-    const next = computeEntityFlipTransform(m.dir, Boolean(m.flipped), axis);
+    const next = computeEntityFlipTransform(m.dir, Boolean(m.flipped), axis, toolId);
+    if (next.dir === m.dir && next.flipped === Boolean(m.flipped)) {
+      return null;
+    }
     const curFp = this.getMachineFootprint(m);
     const nextFp = this.resolveMachineFootprint(m.type, m.variantItemId, next.dir, m.turretDir8);
     if (nextFp.width !== curFp.width || nextFp.height !== curFp.height) {
@@ -6906,7 +6912,16 @@ export class CapytorioFactoryEngine {
         reason: `Cannot flip ${label}`,
       };
     }
-    const next = computeEntityFlipTransform(this.selectedDir, this.selectedFlipped, axis);
+    const next = computeEntityFlipTransform(this.selectedDir, this.selectedFlipped, axis, toolId);
+    if (next.dir === this.selectedDir && next.flipped === this.selectedFlipped) {
+      return {
+        ok: false,
+        dir: this.selectedDir,
+        flipped: this.selectedFlipped,
+        label,
+        reason: `Flip ${label} along its fluid axis`,
+      };
+    }
     this.selectedDir = next.dir;
     this.selectedFlipped = next.flipped;
     this.selectedTurretDir8 = ((next.dir * 2) & 7) as CapytorioDir8;
@@ -15884,23 +15899,26 @@ export class CapytorioFactoryEngine {
 
   public ensureFluidNetworkSynced(): void {
     this.fluidNetwork.setSurfacePlanetId(this.surfaceId);
+    const topoDirty =
+      this.topologyRevision !== this.lastFluidTopologyRevision || this.fluidNetwork.isDirty();
+    const needsScaleScan = topoDirty || this.simTickCounter !== this.lastFluidScaleCheckTick;
+    if (!needsScaleScan) {
+      return;
+    }
     this.ensureMachineList();
     let scaleChanged = false;
     for (let i = 0; i < this.machineStepList.length; i++) {
       const m = this.machineStepList[i];
       if (m.type === 'assembler' || m.variantItemId === 'fusion_reactor' || m.variantItemId === 'fusion_generator') {
-        const nextScale = +this.computeCraftingFluidOutputScale(m).toFixed(2);
+        const nextScale = Math.round(this.computeCraftingFluidOutputScale(m) * 100) * 0.01;
         if (Math.abs((m.fluidOutputScale ?? 1) - nextScale) > 0.05) {
           m.fluidOutputScale = nextScale;
           scaleChanged = true;
         }
       }
     }
-    if (
-      scaleChanged ||
-      this.topologyRevision !== this.lastFluidTopologyRevision ||
-      this.fluidNetwork.isDirty()
-    ) {
+    this.lastFluidScaleCheckTick = this.simTickCounter;
+    if (scaleChanged || topoDirty) {
       this.fluidNetwork.rebuild(this.machineStepList);
       this.lastFluidTopologyRevision = this.topologyRevision;
     }

@@ -6813,8 +6813,10 @@ test('PR 2 (FFF-442): Inserter spoilage priority (spoiled_first vs freshest_firs
   assert.ok(stop && sig && am2Dry && am2Fluid);
   assert.equal(engine.flipMachineAt(18, 2, 'horizontal'), null, 'train_stop must remain non-flippable');
   assert.equal(engine.flipMachineAt(18, 6, 'vertical'), null, 'rail_signal must remain non-flippable');
-  assert.equal(engine.flipMachineAt(18, 10, 'horizontal'), null, 'assembling_machine_2 without fluid recipe is non-flippable');
-  assert.equal(engine.flipMachineAt(18, 14, 'horizontal'), true, 'assembling_machine_2 with fluid recipe must flip');
+  assert.equal(engine.flipMachineAt(18, 10, 'vertical'), null, 'assembling_machine_2 without fluid recipe is non-flippable');
+  assert.equal(engine.flipMachineAt(18, 14, 'horizontal'), null, 'North-facing assembling_machine_2 does not flip perpendicular to its fluid axis');
+  assert.equal(engine.flipMachineAt(18, 14, 'vertical'), false, 'North-facing assembling_machine_2 with fluid recipe flips vertically (dir 0 -> 2, flipped=false)');
+  assert.equal(am2Fluid.dir, 2);
 
   const saved = engine.serialize();
   const restored = new CapytorioFactoryEngine(saved);

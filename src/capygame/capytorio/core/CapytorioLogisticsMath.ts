@@ -81,6 +81,28 @@ export function isCapytorioInserterToolId(toolOrVariantId?: string): boolean {
 }
 
 /**
+ * Returns true for centered-port fluid assemblers (`assembling_machine_2` / `assembling_machine_3`),
+ * which are left-right symmetric and only flip along their fluid axis (reversing `dir`, never toggling `flipped`).
+ */
+export function isCapytorioCenteredFluidAssembler(toolOrVariantId?: string): boolean {
+  return toolOrVariantId === 'assembling_machine_2' || toolOrVariantId === 'assembling_machine_3';
+}
+
+/**
+ * Returns true for chiral asymmetric buildings (e.g. `pumpjack`, `burner_mining_drill`, `oil_refinery`,
+ * `chemical_plant`, `foundry`, etc.) where any 2D reflection (`[H]` or `[V]`) toggles `flipped`
+ * in addition to reversing parallel `dir`, matching blueprint H/V reflection and Three.js `scale.x = -1`.
+ */
+export function isCapytorioChiralBuilding(toolOrVariantId?: string): boolean {
+  if (!toolOrVariantId) return false;
+  return (
+    CAPYTORIO_FLIPPABLE_TOOL_IDS.has(toolOrVariantId) &&
+    !isCapytorioInserterToolId(toolOrVariantId) &&
+    !isCapytorioCenteredFluidAssembler(toolOrVariantId)
+  );
+}
+
+/**
  * Returns true if the given building tool/variant supports FFF-442 `[H]` / `[V]` flipping.
  * Train stops and rail signals strictly return `false`.
  */
@@ -91,18 +113,32 @@ export function canCapytorioToolFlip(toolOrVariantId?: string): boolean {
 
 /**
  * Zero-allocation FFF-442 entity flip transform:
- * - Flipping parallel to the entity's facing axis reverses `dir` (`N <-> S` for vertical, `E <-> W` for horizontal).
- * - Flipping perpendicular to the entity's facing axis toggles `flipped` (mirroring belt drop lane or asymmetric ports).
+ * - Chiral asymmetric buildings (`pumpjack`, `oil_refinery`, `burner_mining_drill`, etc.): true 2D
+ *   reflection — reverses `dir` when parallel to the flip axis AND toggles `flipped` on both axes.
+ * - Centered-port fluid assemblers (`assembling_machine_2`/`3`): reverses `dir` when flipped along
+ *   their fluid axis and keeps `flipped = false` (no double-inversion).
+ * - Inserters / default: parallel reverses `dir`, perpendicular toggles `flipped` (drop-lane swap).
  */
 export function computeEntityFlipTransformInto(
   dir: CapytorioGridDir,
   flipped: boolean,
   axis: CapytorioFlipAxis,
-  out: EntityFlipTransformResult
+  out: EntityFlipTransformResult,
+  toolOrVariantId?: string
 ): EntityFlipTransformResult {
   const isParallel =
     (axis === 'vertical' && (dir === 0 || dir === 2)) ||
     (axis === 'horizontal' && (dir === 1 || dir === 3));
+  if (isCapytorioCenteredFluidAssembler(toolOrVariantId)) {
+    out.dir = isParallel ? (((dir + 2) & 3) as CapytorioGridDir) : dir;
+    out.flipped = false;
+    return out;
+  }
+  if (isCapytorioChiralBuilding(toolOrVariantId)) {
+    out.dir = isParallel ? (((dir + 2) & 3) as CapytorioGridDir) : dir;
+    out.flipped = !flipped;
+    return out;
+  }
   if (isParallel) {
     out.dir = ((dir + 2) & 3) as CapytorioGridDir;
     out.flipped = flipped;
@@ -116,9 +152,10 @@ export function computeEntityFlipTransformInto(
 export function computeEntityFlipTransform(
   dir: CapytorioGridDir,
   flipped: boolean,
-  axis: CapytorioFlipAxis
+  axis: CapytorioFlipAxis,
+  toolOrVariantId?: string
 ): EntityFlipTransformResult {
-  return computeEntityFlipTransformInto(dir, flipped, axis, { dir, flipped });
+  return computeEntityFlipTransformInto(dir, flipped, axis, { dir, flipped }, toolOrVariantId);
 }
 
 /**
