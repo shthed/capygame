@@ -191,9 +191,7 @@ const ResponsiveSvgLineChart: React.FC<{
               const val = maxVal * frac;
               const label =
                 yUnit === 'MW'
-                  ? val >= 10
-                    ? `${val.toFixed(0)}MW`
-                    : `${val.toFixed(1)}MW`
+                  ? formatCapytorioPowerMw(val)
                   : val >= 100
                     ? `${Math.round(val)}`
                     : val.toFixed(1);
@@ -369,6 +367,14 @@ export const CapytorioGraphsModal: React.FC<CapytorioGraphsModalProps> = React.m
       return out;
     }, [snapshot]);
 
+    const seriesColorById = useMemo<Map<string, string>>(() => {
+      const map = new Map<string, string>();
+      for (let i = 0; i < filteredThroughputSeries.length; i++) {
+        map.set(filteredThroughputSeries[i].id, SERIES_PALETTE[i % SERIES_PALETTE.length]);
+      }
+      return map;
+    }, [filteredThroughputSeries]);
+
     const throughputChartLines = useMemo<ChartLineSpec[]>(() => {
       const targetList = focusedSeriesId
         ? filteredThroughputSeries.filter((s) => s.id === focusedSeriesId)
@@ -376,7 +382,7 @@ export const CapytorioGraphsModal: React.FC<CapytorioGraphsModalProps> = React.m
       const out: ChartLineSpec[] = [];
       for (let i = 0; i < targetList.length; i++) {
         const s = targetList[i];
-        const color = SERIES_PALETTE[i % SERIES_PALETTE.length];
+        const color = seriesColorById.get(s.id) ?? SERIES_PALETTE[i % SERIES_PALETTE.length];
         const name = resolveSeriesDisplayName(s.id, s.isFluid);
         if (s.totalProduced > 0 || s.avgProducedPerMin > 0) {
           out.push({
@@ -399,7 +405,7 @@ export const CapytorioGraphsModal: React.FC<CapytorioGraphsModalProps> = React.m
         }
       }
       return out;
-    }, [filteredThroughputSeries, focusedSeriesId]);
+    }, [filteredThroughputSeries, focusedSeriesId, seriesColorById]);
 
     const satPct = Math.round((snapshot?.electric.currentSatisfaction01 ?? 1) * 100);
     const satColorClass =
@@ -771,9 +777,11 @@ export const CapytorioGraphsModal: React.FC<CapytorioGraphsModalProps> = React.m
                   bucketSec={snapshot.bucketSec}
                   yUnit="/m"
                   emptyLabel={
-                    activeTab === 'fluids'
-                      ? 'No fluid production or consumption recorded on this surface yet.'
-                      : 'No item production or consumption recorded on this surface yet.'
+                    filteredThroughputSeries.length > 0
+                      ? `Collecting ${windowId} window samples...`
+                      : activeTab === 'fluids'
+                        ? 'No fluid production or consumption recorded on this surface yet.'
+                        : 'No item production or consumption recorded on this surface yet.'
                   }
                 />
 
@@ -807,7 +815,9 @@ export const CapytorioGraphsModal: React.FC<CapytorioGraphsModalProps> = React.m
                                 <span
                                   className="w-2 h-2 rounded-full shrink-0"
                                   style={{
-                                    backgroundColor: SERIES_PALETTE[idx % SERIES_PALETTE.length],
+                                    backgroundColor:
+                                      seriesColorById.get(s.id) ??
+                                      SERIES_PALETTE[idx % SERIES_PALETTE.length],
                                   }}
                                 />
                                 <span className="truncate text-[#dce0e8]">
@@ -856,7 +866,9 @@ export const CapytorioGraphsModal: React.FC<CapytorioGraphsModalProps> = React.m
                                 <span
                                   className="w-2 h-2 rounded-full shrink-0"
                                   style={{
-                                    backgroundColor: SERIES_PALETTE[idx % SERIES_PALETTE.length],
+                                    backgroundColor:
+                                      seriesColorById.get(s.id) ??
+                                      SERIES_PALETTE[idx % SERIES_PALETTE.length],
                                   }}
                                 />
                                 <span className="truncate text-[#dce0e8]">

@@ -224,3 +224,44 @@ test('3. Multi-surface isolation in CapytorioUniverseManager, ExternalIdCodec al
   assert.ok(viewSrc.includes('handleToggleCapytorioGraphs()'));
   assert.ok(viewSrc.includes("e.code === 'Space'"));
 });
+
+test('4. Space Platform conductive-hull electric telemetry and hydrate() session reset', () => {
+  const platform = new CapytorioFactoryEngine(null);
+  platform.resetToBlankStarterField();
+  platform.surfaceId = 'space_platform_1';
+  platform.freeBuildMode = true;
+
+  // Space Platform uses conductive hull (no electric poles needed)
+  const solar = platform.placeMachine('solar_panel', 5, 0, 0).machine!;
+  const asm = platform.placeMachine('assembling_machine_2', 9, 0, 0).machine!;
+  assert.ok(solar && asm);
+  platform.setAssemblerRecipeAt(9, 0, 'iron_gear_wheel');
+  asm.inputBuffer.iron_plate = 20;
+
+  for (let i = 0; i < 60; i++) {
+    platform.step(1 / 60);
+  }
+
+  const platSnap = platform.getStatsHistorySnapshot('5s');
+  assert.ok(platSnap.sampleCount >= 8, 'Space Platform should populate 5s ring buffer');
+  assert.ok(platSnap.electric.currentProductionMw > 0, 'Space Platform solar production MW must be recorded');
+  assert.ok(platSnap.electric.currentConsumptionMw > 0, 'Space Platform assembler demand MW must be recorded');
+  assert.ok(
+    (platSnap.electric.producers.find((p) => p.id === 'solar')?.avgMw ?? 0) > 0,
+    'Space Platform solar producer category must be >0 MW'
+  );
+  assert.ok(
+    (platSnap.electric.consumers.find((c) => c.id === 'assembler')?.avgMw ?? 0) > 0,
+    'Space Platform assembler consumer category must be >0 MW'
+  );
+
+  // Loading a save via hydrate() must reset prior-session statsHistory so graphs never leak across saves
+  const saved = platform.serialize();
+  platform.statsHistory.recordItemProduced('copper_plate', 50);
+  assert.ok(platform.getStatsHistorySnapshot('5s').items.some((s) => s.id === 'copper_plate'));
+  platform.hydrate(saved);
+  const afterHydrate = platform.getStatsHistorySnapshot('5s');
+  assert.equal(afterHydrate.sampleCount, 0, 'hydrate() must reset statsHistory ring buffers');
+  assert.equal(afterHydrate.items.length, 0, 'hydrate() must clear prior-session item series');
+});
+

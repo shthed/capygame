@@ -2432,6 +2432,7 @@ export class CapytorioFactoryEngine {
       recordRecentTool: (toolId) => this.recordRecentTool(toolId),
       getCraftSpeedMultiplier: () => this.getCraftSpeedMultiplier(),
       onCraftItemCompleted: (itemId, count, callbacks) => {
+        this.statsHistory.recordItemProduced(itemId, count);
         this.emitTriggerEvent({ type: 'craft-item', targetId: itemId, count }, callbacks);
       },
     };
@@ -16678,6 +16679,15 @@ export class CapytorioFactoryEngine {
       this.powerDemandMw = Math.round(demandMw * 1000) / 1000;
       this.powerEfficiency = Math.round(sat * 1000) / 1000;
       this.unpoweredMachineCount = unpowered;
+      this.electricNetwork.recordConductiveHullTelemetry(
+        this.machineStepList,
+        genBonus,
+        this.solarOutput01,
+        this.getMachinePowerDemandMult,
+        sat,
+        supplyMw,
+        demandMw
+      );
       this.lastPowerTopologyRevision = this.topologyRevision;
       this.lastPowerBiofluxUnlocked = biofluxUnlocked;
       this.lastActiveGeneratorCount = activeGenerators;
@@ -22074,6 +22084,7 @@ export class CapytorioFactoryEngine {
     this.spilledSpatialGridDirty = true;
     this.lastBeltJamCount = 0;
     this.pollutionGrid.reset();
+    this.statsHistory.reset();
     this.pollutionUnits = 0;
     this.pollutionRatePerMin = 0;
     this.pollutionRadiusTiles = 0;

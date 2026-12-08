@@ -955,6 +955,94 @@ export class CapytorioElectricNetwork {
     }
   }
 
+  /**
+   * Zero-allocation telemetry capture for Space Platform conductive-hull grids,
+   * which bypass pole-network partitioning in `recomputePowerMetrics()`.
+   */
+  public recordConductiveHullTelemetry(
+    machines: readonly ElectricMachineRef[],
+    genBonus: number,
+    solarOutput01: number,
+    machineDemandMultFn: ((m: ElectricMachineRef) => number) | undefined,
+    satisfaction01: number,
+    maxSupplyMw: number,
+    demandMw: number
+  ): void {
+    const telem = this.telemetryScratch;
+    const prodCats = telem.producerMw;
+    const consCats = telem.consumerMw;
+    prodCats.fill(0);
+    consCats.fill(0);
+    telem.totalProductionMw = 0;
+    telem.totalConsumptionMw = 0;
+    telem.totalMaxCapacityMw = Math.max(0, maxSupplyMw);
+    telem.accumulatorChargeMj = 0;
+    telem.accumulatorCapacityMj = 0;
+    telem.satisfaction01 = Math.max(0, Math.min(1, satisfaction01));
+
+    const safeSolar = Number.isFinite(solarOutput01) ? Math.max(0, solarOutput01) : 1;
+    const activeDrawMw = Math.max(0, demandMw) * telem.satisfaction01;
+    const genThrottle = maxSupplyMw > 1e-6 ? Math.min(1, activeDrawMw / maxSupplyMw) : 0;
+
+    for (let i = 0; i < machines.length; i++) {
+      const m = machines[i];
+      if (m.variantItemId === 'accumulator') {
+        telem.accumulatorCapacityMj += CAPYTORIO_ACCUMULATOR_CAPACITY_MJ;
+        telem.accumulatorChargeMj += Math.max(
+          0,
+          Math.min(CAPYTORIO_ACCUMULATOR_CAPACITY_MJ, m.accumulatorEnergyMj ?? 0)
+        );
+      }
+      if (m.type === 'generator') {
+        const capMw = getCapytorioMachinePowerSupplyMw(m, genBonus, safeSolar);
+        if (capMw > 0) {
+          const outMw = capMw * genThrottle;
+          if (m.variantItemId === 'solar_panel') {
+            prodCats[0] += outMw;
+          } else if (m.variantItemId === 'steam_turbine') {
+            prodCats[2] += outMw;
+          } else if (m.variantItemId === 'fusion_generator') {
+            prodCats[3] += outMw;
+          } else {
+            prodCats[1] += outMw;
+          }
+        }
+      }
+      const baseMw = getCapytorioMachineBasePowerDemandMw(m);
+      if (baseMw > 0) {
+        const mult = machineDemandMultFn ? machineDemandMultFn(m) : 1.0;
+        const activeMw = baseMw * mult * telem.satisfaction01;
+        if (m.type === 'drill' || m.variantItemId === 'pumpjack') {
+          consCats[0] += activeMw;
+        } else if (m.type === 'assembler' || m.type === 'furnace') {
+          consCats[1] += activeMw;
+        } else if (m.variantItemId === 'beacon') {
+          consCats[2] += activeMw;
+        } else if (m.variantItemId === 'beeport') {
+          consCats[3] += activeMw;
+        } else if (
+          m.variantItemId === 'laser_turret' ||
+          m.variantItemId === 'tesla_turret'
+        ) {
+          consCats[4] += activeMw;
+        } else {
+          consCats[5] += activeMw;
+        }
+      }
+    }
+
+    telem.totalProductionMw =
+      prodCats[0] + prodCats[1] + prodCats[2] + prodCats[3] + prodCats[4] + prodCats[5];
+    telem.totalConsumptionMw =
+      consCats[0] +
+      consCats[1] +
+      consCats[2] +
+      consCats[3] +
+      consCats[4] +
+      consCats[5] +
+      consCats[6];
+  }
+
   public getNodeById(nodeId: number): ElectricPoleNode | undefined {
     return this.nodeById.get(nodeId);
   }
