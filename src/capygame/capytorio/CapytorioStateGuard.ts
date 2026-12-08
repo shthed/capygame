@@ -229,6 +229,7 @@ export type CapytorioClipboardPointerAction =
   | 'clipboard_move'
   | 'position_blueprint'
   | 'paste_tap_or_move'
+  | 'stamp_blueprint'
   | 'select_box'
   | 'select_lasso';
 
@@ -249,8 +250,8 @@ export interface CapytorioClipboardPointerInput {
  * - Explicit Move mode toggle in the clipboard bar
  * - Right-click drag or Middle-click drag
  * - Space + Left-drag (hand tool)
- * - Dragging on desktop while the paste ghost is unlocked (click locks; drag walks)
- * - Dragging outside the blueprint footprint in Paste mode (quick tap snaps the ghost; drag walks)
+ * - Desktop mouse left-click/drag in Paste mode immediately builds the blueprint and smart-tiles
+ *   copies when dragged (Factorio style), while mobile touch keeps ghost positioning + Place confirm.
  */
 export function resolveCapytorioClipboardPointerAction(
   input: CapytorioClipboardPointerInput
@@ -268,10 +269,11 @@ export function resolveCapytorioClipboardPointerAction(
   }
 
   if (input.clipState === 'paste' && input.button === 0) {
-    // On mouse, an unlocked ghost tracks hover continuously; left-click locks it and left-drag walks.
-    if (input.pointerType === 'mouse' && input.hasLockedPasteAnchor === false) {
-      return 'paste_tap_or_move';
+    // Desktop mouse is accurate: left-click builds immediately and dragging smart-tiles copies.
+    if (input.pointerType === 'mouse') {
+      return 'stamp_blueprint';
     }
+    // Mobile touch keeps ghost positioning & adjustment before tapping Place.
     return input.hitInsideBlueprintGhost ? 'position_blueprint' : 'paste_tap_or_move';
   }
 

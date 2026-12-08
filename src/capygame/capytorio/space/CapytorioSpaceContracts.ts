@@ -175,6 +175,8 @@ export interface CapytorioRemoteViewUiSnapshot {
   viewedSurfaceName: string;
   isViewingSpacePlatform: boolean;
   visitedPlanets: CapytorioPlanetId[];
+  /** True only when viewing a different surface or when the remote camera has panned away from the hero. */
+  isActivelyRemoteViewing?: boolean;
 }
 
 export interface CapytorioUniverseHostLike {

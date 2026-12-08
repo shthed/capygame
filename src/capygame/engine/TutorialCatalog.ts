@@ -35,7 +35,7 @@ export const CAPYGAME_OVERVIEW_COPY = {
   summary:
     'CapyGame is a seamless 3D universe explorer and cozy capybara playground. Fly a time-traveling Chrono-Vessel from galaxies down to subatomic foam, roam a sunny 3D island sanctuary to grow your Capy-Snake trail, or automate belt-fed factories in Capytorio.',
   controlsSummary:
-    'Move with WASD or Arrow keys (drag on touch), Space to jump, drag mouse or press M to look around, and scroll or pinch to zoom continuously between ground and deep space.',
+    'Move with WASD/Arrows or drag the screen (right-click empty ground to auto-path & run there), Space to jump, scroll or pinch to zoom continuously between ground and deep space. In Capytorio: right-click to demolish a building or clear your active tool, press [R] to rotate, [H] to flip, [M] for Remote View, [Q] to Pipette, or tap the Inspect toolbar button to toggle Inspect / Pipette mode on mobile.',
 } as const;
 
 export const CAPYGAME_BUG_REPORT_URL =
