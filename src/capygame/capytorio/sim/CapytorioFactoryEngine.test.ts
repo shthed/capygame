@@ -3,7 +3,11 @@ import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Capytorio3DRenderer, populateCapytorioAltBadgeSpec } from '../render/CapytorioMeshBuilder';
+import {
+  Capytorio3DRenderer,
+  evalUndergroundBeltItemRampPose,
+  populateCapytorioAltBadgeSpec,
+} from '../render/CapytorioMeshBuilder';
 import type { CapytorioAltBadgeSpec } from '../render/CapytorioAltIconRenderer';
 import {
   resolveCapytorioCanvasPointerMode,
@@ -355,11 +359,12 @@ test('Capytorio Splitters, Underground belts, Inserters, Labs & Tech Unlock', ()
   assert.equal(engine.placeMachine('iron_chest', 6, 0, 1).ok, true);
   assert.equal(engine.placeMachine('iron_chest', 6, 1, 1).ok, true);
 
-  // Seed 6 copper ores onto belt (0,0) and step
+  // Seed 6 copper ores onto belt (0,0) and step across entry tunnel -> exit tunnel -> splitter -> chests
   for (let n = 0; n < 6; n++) {
     const startBelt = engine.machines.get(tileKey(0, 0))!;
     startBelt.beltItems.push({ item: 'copper_ore', progress: 0.99 });
-    for (let s = 0; s < 30; s++) {
+    engine.wakeMachine(startBelt);
+    for (let s = 0; s < 45; s++) {
       engine.step(0.05);
     }
   }
@@ -3474,17 +3479,25 @@ test('Phase 2: Underground belt preserves lane and does not spill from hood when
   assert.equal(engine.placeMachine('transport_belt', rowGx + 3, rowGz, 1).ok, true);
   const entry = engine.getMachineAt(rowGx, rowGz)!;
   const middleBelt = engine.getMachineAt(rowGx + 1, rowGz)!;
+  const exit = engine.getMachineAt(rowGx + 2, rowGz)!;
   const afterExitBelt = engine.getMachineAt(rowGx + 3, rowGz)!;
-  // Place a single item on right lane (lane = 1) at entrance
+  // Place a single item on right lane (lane = 1) near bottom of entrance ramp
   entry.beltItems.push({ item: 'iron_ore', progress: 0.96, lane: 1 });
   engine.step(0.15);
-  assert.equal(afterExitBelt.beltItems.length, 1, 'Item warped through underground belt to belt after exit');
+  assert.equal(exit.beltItems.length, 1, 'Item visibly emerges inside exit underground belt ramp');
+  assert.equal(exit.beltItems[0].lane, 1, 'Right lane preserved inside exit underground belt');
+  assert.equal(middleBelt.beltItems.length, 0, 'Middle belt untouched during underground transit');
+  for (let s = 0; s < 16; s++) {
+    engine.step(0.05);
+  }
+  assert.equal(afterExitBelt.beltItems.length, 1, 'Item emerged from exit underground belt onto belt after exit');
   assert.equal(afterExitBelt.beltItems[0].lane, 1, 'Right lane preserved across underground belt');
-  assert.equal(middleBelt.beltItems.length, 0, 'Middle belt untouched during underground warp');
+  assert.equal(middleBelt.beltItems.length, 0, 'Middle belt untouched during underground transit');
 
-  // Fill afterExitBelt completely on lane 1 so warp is blocked; item must wait instead of ejecting onto middleBelt!
-  for (let i = 0; i < 6; i++) {
-    afterExitBelt.beltItems.push({ item: 'copper_ore', progress: 0.05 + i * 0.16, lane: 1 });
+  // Fill afterExitBelt and exit completely on lane 1 so warp is blocked; item must wait instead of ejecting onto middleBelt!
+  for (let i = 0; i < 4; i++) {
+    afterExitBelt.beltItems.push({ item: 'copper_ore', progress: 0.08 + i * 0.25, lane: 1 });
+    exit.beltItems.push({ item: 'copper_ore', progress: 0.08 + i * 0.25, lane: 1 });
   }
   entry.beltItems.push({ item: 'iron_plate', progress: 0.98, lane: 1 });
   engine.step(0.2);
@@ -6140,5 +6153,265 @@ test('Capytorio desktop mouse-only controls: floating joystick movement, right-d
   );
   assert.match(telemetrySrc, /data-testid="ufo-boost-btn"/);
 });
+
+test('Underground belt independent lanes: blocking one lane never stalls the opposite lane across entrance and exit', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.addPocketItem('transport_belt', 12);
+  engine.addPocketItem('underground_belt', 6);
+  engine.addPocketItem('iron_chest', 4);
+
+  // Build East-facing conveyor: feeder(2,0) -> entry(3,0) ... exit(6,0) -> afterExit(7,0)
+  assert.equal(engine.placeMachine('transport_belt', 2, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('underground_belt', 3, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('underground_belt', 6, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 7, 0, 1).ok, true);
+
+  const feeder = engine.getMachineAt(2, 0)!;
+  const entry = engine.getMachineAt(3, 0)!;
+  const exit = engine.getMachineAt(6, 0)!;
+  const afterExit = engine.getMachineAt(7, 0)!;
+
+  assert.equal(engine.getTunnelRole(entry), 'input', 'Upstream underground belt resolves as entrance');
+  assert.equal(engine.getTunnelRole(exit), 'output', 'Downstream underground belt resolves as exit');
+
+  // Completely saturate lane 0 on afterExit, exit, AND entry so lane 0 is 100% blocked
+  for (let i = 0; i < CAPYTORIO_BELT_ITEMS_PER_LANE; i++) {
+    const p = 0.12 + i * 0.25;
+    afterExit.beltItems.push({ item: 'coal', progress: p, lane: 0 });
+    exit.beltItems.push({ item: 'coal', progress: p, lane: 0 });
+    entry.beltItems.push({ item: 'coal', progress: p, lane: 0 });
+  }
+
+  // Feed 3 iron plates on lane 1 while lane 0 is completely jammed
+  for (let n = 0; n < 3; n++) {
+    feeder.beltItems.push({ item: 'iron_plate', progress: 0.9, lane: 1 });
+    for (let s = 0; s < 14; s++) {
+      engine.step(0.05);
+    }
+  }
+  for (let s = 0; s < 40; s++) {
+    engine.step(0.05);
+  }
+
+  const lane1Delivered = afterExit.beltItems.filter((b) => b.lane === 1 && b.item === 'iron_plate').length;
+  assert.equal(
+    lane1Delivered,
+    3,
+    'All 3 lane-1 items must pass freely through the underground belt even while lane 0 is completely blocked'
+  );
+  const lane0CountAfter = afterExit.beltItems.filter((b) => (b.lane ?? 0) === 0).length;
+  assert.equal(lane0CountAfter, CAPYTORIO_BELT_ITEMS_PER_LANE, 'Blocked lane 0 stays intact');
+
+  // Reverse test: saturate lane 1 completely and verify lane 0 passes freely
+  afterExit.beltItems.length = 0;
+  exit.beltItems.length = 0;
+  entry.beltItems.length = 0;
+  feeder.beltItems.length = 0;
+  for (let i = 0; i < CAPYTORIO_BELT_ITEMS_PER_LANE; i++) {
+    const p = 0.12 + i * 0.25;
+    afterExit.beltItems.push({ item: 'stone', progress: p, lane: 1 });
+    exit.beltItems.push({ item: 'stone', progress: p, lane: 1 });
+    entry.beltItems.push({ item: 'stone', progress: p, lane: 1 });
+  }
+  for (let n = 0; n < 3; n++) {
+    feeder.beltItems.push({ item: 'copper_plate', progress: 0.9, lane: 0 });
+    for (let s = 0; s < 14; s++) {
+      engine.step(0.05);
+    }
+  }
+  for (let s = 0; s < 40; s++) {
+    engine.step(0.05);
+  }
+  const lane0Delivered = afterExit.beltItems.filter((b) => (b.lane ?? 0) === 0 && b.item === 'copper_plate').length;
+  assert.equal(
+    lane0Delivered,
+    3,
+    'All 3 lane-0 items must pass freely through the underground belt even while lane 1 is completely blocked'
+  );
+});
+
+test('Underground belt chain parity, open-half side-loading, ramp descent/ascent poses, and Factorio 3D hood/pit structure', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.addPocketItem('transport_belt', 12);
+  engine.addPocketItem('underground_belt', 8);
+
+  // Chained pairs along row z=2: entry1(2,2) -> exit1(4,2), entry2(6,2) -> exit2(8,2)
+  assert.equal(engine.placeMachine('underground_belt', 2, 2, 1).ok, true);
+  assert.equal(engine.placeMachine('underground_belt', 4, 2, 1).ok, true);
+  assert.equal(engine.placeMachine('underground_belt', 6, 2, 1).ok, true);
+  assert.equal(engine.placeMachine('underground_belt', 8, 2, 1).ok, true);
+  const e1 = engine.getMachineAt(2, 2)!;
+  const x1 = engine.getMachineAt(4, 2)!;
+  const e2 = engine.getMachineAt(6, 2)!;
+  const x2 = engine.getMachineAt(8, 2)!;
+  assert.equal(engine.getTunnelRole(e1), 'input');
+  assert.equal(engine.getTunnelRole(x1), 'output');
+  assert.equal(engine.getTunnelRole(e2), 'input');
+  assert.equal(engine.getTunnelRole(x2), 'output');
+  assert.equal(engine.getTunnelPartner(e1)?.id, x1.id);
+  assert.equal(engine.getTunnelPartner(x1)?.id, e1.id);
+  assert.equal(engine.getTunnelPartner(e2)?.id, x2.id);
+
+  // Side-loading into entrance (south belt at (2,3) facing North=0 feeds right lane=1 of East-facing entry1)
+  // and into exit (south belt at (4,3) facing North=0 feeds right lane=1 of East-facing exit1 -> belt(5,2))
+  assert.equal(engine.placeMachine('transport_belt', 2, 3, 0).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 5, 2, 1).ok, true);
+  const sideFeed = engine.getMachineAt(2, 3)!;
+  const betweenBelt = engine.getMachineAt(5, 2)!;
+  sideFeed.beltItems.push({ item: 'iron_gear_wheel', progress: 0.86, lane: 0 });
+  for (let s = 0; s < 2; s++) engine.step(0.05);
+  assert.equal(e1.beltItems.length, 1, 'Perpendicular belt side-loads onto open half of entrance underground belt');
+  assert.equal(e1.beltItems[0].lane, 1, 'South side-load maps to right lane of East-facing entrance');
+  assert.ok(e1.beltItems[0].progress < 0.5, 'Side-loaded entrance item lands on the open rear belt half');
+
+  for (let s = 0; s < 24; s++) engine.step(0.05);
+  assert.equal(
+    betweenBelt.beltItems.length,
+    1,
+    'Side-loaded item descends entrance, emerges from exit, and glides onto outgoing surface belt'
+  );
+  for (let s = 0; s < 35; s++) engine.step(0.05);
+  assert.equal(
+    x2.beltItems.length,
+    1,
+    'Item continues through the second chained underground belt pair to exit2'
+  );
+
+  // Verify ramp pose math: entrance tilts nose-down below ground, exit climbs nose-up out of ground
+  const pose: [number, number] = [0, 0];
+  evalUndergroundBeltItemRampPose('input', 0.1, pose);
+  assert.equal(pose[0], 0, 'Entrance open belt half stays flush at surface height');
+  assert.equal(pose[1], 0, 'Entrance open belt half stays level');
+  evalUndergroundBeltItemRampPose('input', 0.65, pose);
+  assert.ok(pose[0] < -0.3, 'Entrance descending ramp drops items visibly below ground');
+  assert.ok(pose[1] < -0.2, 'Entrance descending ramp pitches items nose-down');
+
+  evalUndergroundBeltItemRampPose('output', 0.35, pose);
+  assert.ok(pose[0] < -0.3, 'Exit ascending ramp starts visibly below ground');
+  assert.ok(pose[1] > 0.2, 'Exit ascending ramp pitches items nose-up');
+  evalUndergroundBeltItemRampPose('output', 0.85, pose);
+  assert.equal(pose[0], 0, 'Exit open belt half levels flush at surface height');
+  assert.equal(pose[1], 0, 'Exit open belt half stays level');
+
+  // Verify 3D renderer builds distinct entrance/exit hoods, depth-punched recessed pit, and splitter decks
+  const renderer = new Capytorio3DRenderer();
+  try {
+    engine.addPocketItem('splitter', 1);
+    assert.equal(engine.placeMachine('splitter', 10, 2, 1).ok, true);
+    const sp = engine.getMachineAt(10, 2)!;
+    renderer.sync(
+      engine,
+      capytorioGridToWorldX(6),
+      capytorioGridToWorldZ(2),
+      0.016,
+      1.0,
+      true,
+      32
+    );
+    const activeGroups = (renderer as unknown as { activeMachineGroups: Map<string, THREE.Group> })
+      .activeMachineGroups;
+    const entryGroup = activeGroups.get(tileKey(e1.gx, e1.gz));
+    const exitGroup = activeGroups.get(tileKey(x1.gx, x1.gz));
+    const splitterGroup = activeGroups.get(tileKey(sp.gx, sp.gz));
+    assert.ok(entryGroup && exitGroup && splitterGroup, '3D renderer built groups for tunnels and splitter');
+    assert.equal((entryGroup.userData.tunnelInputRoot as THREE.Object3D).visible, true);
+    assert.equal((entryGroup.userData.tunnelOutputRoot as THREE.Object3D).visible, false);
+    assert.equal((exitGroup.userData.tunnelInputRoot as THREE.Object3D).visible, false);
+    assert.equal((exitGroup.userData.tunnelOutputRoot as THREE.Object3D).visible, true);
+
+    let hasDepthPunch = false;
+    let hasRecessedPit = false;
+    entryGroup.traverse((n) => {
+      if ((n as THREE.Mesh).isMesh) {
+        if (n.renderOrder === -4) hasDepthPunch = true;
+        if (n.renderOrder === -3) hasRecessedPit = true;
+      }
+    });
+    assert.equal(hasDepthPunch, true, 'Underground belt includes renderOrder=-4 depth-punch portal quad');
+    assert.equal(hasRecessedPit, true, 'Underground belt includes renderOrder=-3 recessed pit and ramp meshes');
+    assert.ok(
+      Array.isArray(splitterGroup.userData.beltDeckMeshes) &&
+        (splitterGroup.userData.beltDeckMeshes as THREE.Mesh[]).length > 0,
+      'Splitter includes animated conveyor belt decks running smoothly into its entrance/exit mouths'
+    );
+  } finally {
+    renderer.dispose();
+  }
+});
+
+test('Splitter smooth entrance/exit transit: items glide into splitter entrance without vanishing and reroute cleanly when one output blocks', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.addPocketItem('transport_belt', 12);
+  engine.addPocketItem('splitter', 2);
+
+  // North-facing (dir=0) 2x1 splitter at (4,4) & (5,4):
+  // Left input belt (4,5) -> Left output belt (4,3), Right output belt (5,3)
+  assert.equal(engine.placeMachine('transport_belt', 4, 5, 0).ok, true);
+  assert.equal(engine.placeMachine('splitter', 4, 4, 0).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 4, 3, 0).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 5, 3, 0).ok, true);
+
+  const feeder = engine.getMachineAt(4, 5)!;
+  const splitter = engine.getMachineAt(4, 4)!;
+  const leftOut = engine.getMachineAt(4, 3)!;
+  const rightOut = engine.getMachineAt(5, 3)!;
+
+  // Place item at progress=0.84 on feeder; verify it does NOT vanish early at 0.875 — it crosses seamlessly at 1.0
+  feeder.beltItems.push({ item: 'iron_ore', progress: 0.84, lane: 1 });
+  engine.step(0.05); // +0.0825 -> ~0.9225 (still on feeder, past old 0.875 cutoff!)
+  assert.equal(feeder.beltItems.length, 1, 'Item glides smoothly past 0.875 up to the splitter entrance seam');
+  assert.ok(feeder.beltItems[0].progress > 0.9, 'Feeder item advances continuously beyond 0.90 into splitter seam');
+
+  // Next step crosses seam (1.0) into splitter entrance at low progress (< 0.25) on left input side (side=0), preserving lane=1
+  engine.step(0.05);
+  assert.equal(feeder.beltItems.length, 0, 'Item crossed cleanly into splitter entrance');
+  assert.equal(splitter.beltItems.length, 1, 'Item is now visibly riding inside the splitter entrance');
+  assert.equal(splitter.beltItems[0].splitterSide, 0, 'Item entered on left input belt (side=0)');
+  assert.equal(splitter.beltItems[0].lane, 1, 'Sub-lane preserved when entering splitter');
+  assert.equal(splitter.beltItems[0].splitterRouted, false, 'Item has not yet reached midpoint sorting hood');
+  assert.ok(
+    splitter.beltItems[0].progress < 0.25,
+    `Item enters right at splitter entrance edge (progress=${splitter.beltItems[0].progress})`
+  );
+
+  // Verify serialize/hydrate preserves splitterSide and splitterRouted mid-transit
+  const saved = engine.serialize();
+  const rehydrated = new CapytorioFactoryEngine();
+  rehydrated.hydrate(saved);
+  const reSplitter = rehydrated.getMachineAt(4, 4)!;
+  assert.equal(reSplitter.beltItems.length, 1);
+  assert.equal(reSplitter.beltItems[0].splitterSide, 0);
+
+  // Step through midpoint sorting hood and verify item emerges smoothly onto outgoing belt
+  for (let s = 0; s < 16; s++) engine.step(0.05);
+  assert.equal(splitter.beltItems.length, 0, 'Item exited splitter cleanly');
+  assert.equal(
+    leftOut.beltItems.length + rightOut.beltItems.length,
+    1,
+    'Item emerged cleanly onto one of the output belts'
+  );
+
+  // Regression guard: completely fill leftOut (lane 1) so left output backs up, then feed 3 more items into left input
+  // -> items entering on left input must STILL reach midpoint and reroute cleanly to the open right output!
+  leftOut.beltItems.length = 0;
+  rightOut.beltItems.length = 0;
+  for (let i = 0; i < CAPYTORIO_BELT_ITEMS_PER_LANE; i++) {
+    leftOut.beltItems.push({ item: 'coal', progress: 0.12 + i * 0.25, lane: 1 });
+  }
+  for (let n = 0; n < 3; n++) {
+    feeder.beltItems.push({ item: 'copper_ore', progress: 0.92, lane: 1 });
+    for (let s = 0; s < 10; s++) engine.step(0.05);
+  }
+  for (let s = 0; s < 35; s++) engine.step(0.05);
+  const routedRight = rightOut.beltItems.filter((b) => b.item === 'copper_ore').length;
+  assert.ok(
+    routedRight >= 2,
+    `Backed-up same-side output must not block midpoint rerouting to open opposite output (got ${routedRight})`
+  );
+});
+
 
 
