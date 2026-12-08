@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.100.0] - 2026-12-08
+
+- Added zero-allocation per-surface Power & Production Statistics ring buffers (`CapytorioStatsHistory.ts`, session-transient `Float32Array(60)` buffers across `5s`, `1m`, `10m`, and `1h` rolling windows) tracking Electric Network MW production/consumption, accumulator charge (`MJ`), per-building-type power breakdown (`Solar`, `Steam engines`, `Steam turbines`, `Fusion`, `UFO Landing Pad`, `Accumulators` vs `Drills`, `Crafting/Furnaces`, `Beacons`, `Beeports`, `Laser/Tesla turrets`, `Labs/Inserters/Other`), and Item/Fluid production and consumption rates (`items/min`, `fluids/min`). *(Est. ~2d by hand / ~18m AI)*
+- Added the lazy-loaded `CapytorioGraphsModal.tsx` (`feature-capytorio-dag-graphs`) with surface selector tabs, `5s | 1m | 10m | 1h` window pills, `CapytorioExternalIdCodec` alias search, interactive SVG line charts with scrub tooltips, and `390px` portrait mobile layout; added a clickable top-HUD MW satisfaction bar (`capytorio-hud-power-bar`) and mapped `[P]` inside Capytorio to Power & Production Graphs (moving Capytorio interactive pause to `Shift+Space` while keeping `[P]` as Pause outside Capytorio). *(Est. ~2d by hand / ~20m AI)*
+
 ## [1.99.0] - 2026-12-08 ([#135](https://github.com/shthed/capygame/pull/135))
 
 - Restored `>= 12`-tile inter-section buffers between the Capytorio Starter Mall, solid ore patches (`detectRawOrePatchZones`), mining drills, and smelters, enforced pure-ore drill footprints (`evaluateDrillOreMatch`), and expanded the Starter Mall into a dedicated base-expansion hub automating `Transport belt`, `Inserter`, `Assembling machine 1`, and `Electric mining drill` (plus `Iron gear wheel` and `Stone brick`). *(Est. ~1.5d by hand / ~25m AI)*

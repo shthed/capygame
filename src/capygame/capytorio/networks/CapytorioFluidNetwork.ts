@@ -1183,6 +1183,16 @@ export class CapytorioFluidNetwork {
   private readonly boilers: BoilerLinkRuntime[] = [];
   private readonly steamGens: SteamGenRuntime[] = [];
   private readonly offshorePumps: Array<{ machine: FluidMachineRef; boxIdx: number }> = [];
+  private onFluidProducedHook: ((fluidId: CapytorioFluidId, amount: number) => void) | null = null;
+  private onFluidConsumedHook: ((fluidId: CapytorioFluidId, amount: number) => void) | null = null;
+
+  public setTelemetryHooks(
+    onProduced: ((fluidId: CapytorioFluidId, amount: number) => void) | null,
+    onConsumed: ((fluidId: CapytorioFluidId, amount: number) => void) | null
+  ): void {
+    this.onFluidProducedHook = onProduced;
+    this.onFluidConsumedHook = onConsumed;
+  }
   private readonly pumpjacks: Array<{ machine: FluidMachineRef; boxIdx: number }> = [];
 
   public markDirty(): void {
@@ -2166,7 +2176,10 @@ export class CapytorioFluidNetwork {
         if (box.filterFluidId && box.filterFluidId !== req.fluid) continue;
         const seg = this.segmentById.get(box.segmentId);
         if (seg && seg.fluidId === req.fluid && seg.amount >= req.amount - 1e-5) {
-          this.pullFluidFromSegment(seg.segmentId, req.fluid, req.amount);
+          const pulled = this.pullFluidFromSegment(seg.segmentId, req.fluid, req.amount);
+          if (pulled > 1e-6 && this.onFluidConsumedHook) {
+            this.onFluidConsumedHook(req.fluid, pulled);
+          }
           break;
         }
       }
@@ -2195,10 +2208,14 @@ export class CapytorioFluidNetwork {
         if (seg.fluidId && seg.fluidId !== res.fluid && seg.amount > 1e-4) continue;
         const pushedLocal = this.pushFluidToSegment(seg.segmentId, res.fluid, res.amount, res.temperature);
         this.flushUnidirectionalOutletsForBox(box.nodeIdx, 1);
+        let totalPushed = pushedLocal;
         const rem = res.amount - pushedLocal;
         if (rem > 1e-5) {
-          this.pushFluidToSegment(seg.segmentId, res.fluid, rem, res.temperature);
+          totalPushed += this.pushFluidToSegment(seg.segmentId, res.fluid, rem, res.temperature);
           this.flushUnidirectionalOutletsForBox(box.nodeIdx, 1);
+        }
+        if (totalPushed > 1e-6 && this.onFluidProducedHook) {
+          this.onFluidProducedHook(res.fluid, totalPushed);
         }
         break;
       }
@@ -2751,7 +2768,15 @@ export class CapytorioFluidNetwork {
       const sampled = sampleShorelineFluid ? sampleShorelineFluid(m.gx, m.gz, m.dir) : null;
       const fluidId: CapytorioFluidId = sampled ? sampled.fluidId : 'water';
       const tempC = sampled ? sampled.temperatureC : 15;
-      this.pushFluidToSegment(segId, fluidId, CAPYTORIO_OFFSHORE_PUMP_RATE_PER_SEC * safeDt, tempC);
+      const pushed = this.pushFluidToSegment(
+        segId,
+        fluidId,
+        CAPYTORIO_OFFSHORE_PUMP_RATE_PER_SEC * safeDt,
+        tempC
+      );
+      if (pushed > 1e-6 && this.onFluidProducedHook) {
+        this.onFluidProducedHook(fluidId, pushed);
+      }
     }
 
     // 2. Pumpjacks extract Crude oil, Sulfuric acid geysers, Lithium brine, or Fluorine vents when electrically powered
@@ -2770,7 +2795,10 @@ export class CapytorioFluidNetwork {
       if (produced > 1e-6) {
         const geyserFluid: CapytorioFluidId = samplePumpjackFluid?.(m.gx, m.gz) ?? 'crude_oil';
         const defaultTemp = CAPYTORIO_FLUID_SPECS[geyserFluid]?.defaultTemperature ?? 25;
-        this.pushFluidToSegment(segId, geyserFluid, produced, defaultTemp);
+        const pushed = this.pushFluidToSegment(segId, geyserFluid, produced, defaultTemp);
+        if (pushed > 1e-6 && this.onFluidProducedHook) {
+          this.onFluidProducedHook(geyserFluid, pushed);
+        }
       }
     }
 
@@ -2833,8 +2861,18 @@ export class CapytorioFluidNetwork {
           const thermalRatio = drawHeatForExchanger ? drawHeatForExchanger(b.machine.id, reqMj) : 0;
           const boiled = targetBoil * thermalRatio;
           if (boiled > 1e-6) {
-            this.pullFluidFromSegment(wSeg.segmentId, 'water', boiled / CAPYTORIO_WATER_TO_STEAM_RATIO);
-            this.pushFluidToSegment(sSeg.segmentId, 'steam', boiled, 500);
+            const waterPulled = this.pullFluidFromSegment(
+              wSeg.segmentId,
+              'water',
+              boiled / CAPYTORIO_WATER_TO_STEAM_RATIO
+            );
+            const steamPushed = this.pushFluidToSegment(sSeg.segmentId, 'steam', boiled, 500);
+            if (waterPulled > 1e-6 && this.onFluidConsumedHook) {
+              this.onFluidConsumedHook('water', waterPulled);
+            }
+            if (steamPushed > 1e-6 && this.onFluidProducedHook) {
+              this.onFluidProducedHook('steam', steamPushed);
+            }
             b.machine.lastBoilerLoad01 = maxBoil > 0 ? Math.min(1, boiled / maxBoil) : 1;
           }
         }
@@ -2847,8 +2885,18 @@ export class CapytorioFluidNetwork {
       const maxSteamFromWater = wSeg.amount * CAPYTORIO_WATER_TO_STEAM_RATIO;
       const boiled = Math.min(maxBoil, maxSteamFromWater, freeSteam);
       if (boiled > 1e-6) {
-        this.pullFluidFromSegment(wSeg.segmentId, 'water', boiled / CAPYTORIO_WATER_TO_STEAM_RATIO);
-        this.pushFluidToSegment(sSeg.segmentId, 'steam', boiled, 165);
+        const waterPulled = this.pullFluidFromSegment(
+          wSeg.segmentId,
+          'water',
+          boiled / CAPYTORIO_WATER_TO_STEAM_RATIO
+        );
+        const steamPushed = this.pushFluidToSegment(sSeg.segmentId, 'steam', boiled, 165);
+        if (waterPulled > 1e-6 && this.onFluidConsumedHook) {
+          this.onFluidConsumedHook('water', waterPulled);
+        }
+        if (steamPushed > 1e-6 && this.onFluidProducedHook) {
+          this.onFluidProducedHook('steam', steamPushed);
+        }
         b.machine.lastBoilerLoad01 = maxBoil > 0 ? Math.min(1, boiled / maxBoil) : 1;
       }
     }
@@ -2901,7 +2949,10 @@ export class CapytorioFluidNetwork {
       const load01 = Math.max(0, Math.min(1, getGeneratorLoad01(sg.machine.id)));
       if (load01 <= 1e-5) continue;
       const sSegId = this.boxes[sg.steamBoxIdx].segmentId;
-      this.pullFluidFromSegment(sSegId, 'steam', sg.availableSteamThisTick * load01);
+      const pulled = this.pullFluidFromSegment(sSegId, 'steam', sg.availableSteamThisTick * load01);
+      if (pulled > 1e-6 && this.onFluidConsumedHook) {
+        this.onFluidConsumedHook('steam', pulled);
+      }
     }
   }
 }

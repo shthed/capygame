@@ -52,9 +52,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.99.0';
+      : '1.100.0';
   } catch {
-    return '1.99.0';
+    return '1.100.0';
   }
 })();
 
@@ -328,6 +328,7 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/capytorio/networks/CapytorioElectricNetwork.ts') ||
               norm.includes('/src/capygame/capytorio/networks/CapytorioFluidNetwork.ts') ||
               norm.includes('/src/capygame/capytorio/networks/CapytorioSurfaceTileLayer.ts') ||
+              norm.includes('/src/capygame/capytorio/networks/CapytorioStatsHistory.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioSmartDragPlanner.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioLogisticsMath.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioCraftingQueue.ts')
@@ -342,7 +343,8 @@ export default defineConfig(({ command }) => {
             }
             if (
               norm.includes('/src/capygame/capytorio/core/CapytorioTechDagLayout.ts') ||
-              norm.includes('/src/capygame/capytorio/ui/CapytorioTechTreeDag.tsx')
+              norm.includes('/src/capygame/capytorio/ui/CapytorioTechTreeDag.tsx') ||
+              norm.includes('/src/capygame/capytorio/ui/CapytorioGraphsModal.tsx')
             ) {
               return 'feature-capytorio-dag-graphs';
             }

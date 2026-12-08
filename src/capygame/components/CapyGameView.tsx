@@ -1768,6 +1768,38 @@ export const CapyGameView: React.FC = () => {
     setCapytorioMapSearchOpen(false);
   }, []);
 
+  const [capytorioGraphsOpen, setCapytorioGraphsOpen] = useState(false);
+  const capytorioGraphsOpenRef = useRef(false);
+  capytorioGraphsOpenRef.current = capytorioGraphsOpen;
+
+  const handleToggleCapytorioGraphs = useCallback(() => {
+    setCapytorioGraphsOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setCapytorioDrawerTab('none');
+      }
+      return next;
+    });
+  }, []);
+
+  const handleCloseCapytorioGraphs = useCallback(() => {
+    setCapytorioGraphsOpen(false);
+  }, []);
+
+  const handleGetCapytorioStatsHistorySnapshot = useCallback(
+    (
+      surfaceId: import('@capytorio/sim/CapytorioSurfaceState').CapytorioSurfaceId,
+      windowId: import('@capytorio/networks/CapytorioStatsHistory').CapytorioStatsWindowId
+    ) => {
+      return managerRef.current?.getCapytorioStatsHistorySnapshot(surfaceId, windowId) ?? null;
+    },
+    []
+  );
+
+  const handleListCapytorioSurfaces = useCallback(() => {
+    return managerRef.current?.listCapytorioSurfaces() ?? [];
+  }, []);
+
   const handleSearchMap = useCallback(
     (
       query: string,
@@ -3498,8 +3530,23 @@ export const CapyGameView: React.FC = () => {
           return;
         }
         const key = e.key.toLowerCase();
+        const isCapytorioPlayingForKeys =
+          managerRef.current.currentMode === 'capytorio' &&
+          managerRef.current.cosmicStage === 'playing' &&
+          !managerRef.current.isAnatomyExplorerActive();
         if (
-          key === 'p' &&
+          key === 'escape' &&
+          !e.repeat &&
+          capytorioGraphsOpenRef.current
+        ) {
+          e.preventDefault();
+          setCapytorioGraphsOpen(false);
+          return;
+        }
+        if (
+          isCapytorioPlayingForKeys &&
+          e.shiftKey &&
+          (e.code === 'Space' || key === ' ') &&
           !e.repeat &&
           !e.ctrlKey &&
           !e.metaKey &&
@@ -3509,6 +3556,24 @@ export const CapyGameView: React.FC = () => {
         ) {
           e.preventDefault();
           toggleGamePause();
+          return;
+        }
+        if (
+          key === 'p' &&
+          !e.repeat &&
+          !e.shiftKey &&
+          !e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey &&
+          !modalOpenRef.current &&
+          !firstRunSetupOpenRef.current
+        ) {
+          e.preventDefault();
+          if (isCapytorioPlayingForKeys) {
+            handleToggleCapytorioGraphs();
+          } else {
+            toggleGamePause();
+          }
           return;
         }
         if (isFullLoopPaused()) {
@@ -7959,7 +8024,7 @@ export const CapyGameView: React.FC = () => {
                 AudioService.playUiClick('tap');
                 setGamePaused(false);
               }}
-              title="Simulation Paused · Click or press [P] to resume"
+              title="Simulation Paused · Click or press [Shift+Space] to resume"
               aria-label="Simulation paused. Resume simulation"
               aria-pressed={true}
               className="h-7 w-7 rounded-md border border-amber-400/70 bg-amber-500/20 hover:bg-amber-500/35 text-amber-300 shadow-lg flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
@@ -8017,9 +8082,11 @@ export const CapyGameView: React.FC = () => {
                 }}
                 title={
                   isGamePaused
-                    ? 'Resume Simulation [P]'
+                    ? isCapytorioGame
+                      ? 'Resume Simulation [Shift+Space]'
+                      : 'Resume Simulation [P]'
                     : isCapytorioGame
-                      ? 'Pause Factory Simulation [P]'
+                      ? 'Pause Factory Simulation [Shift+Space]'
                       : 'Pause & Hibernate Simulation [P]'
                 }
                 aria-label={isGamePaused ? 'Resume simulation' : 'Pause simulation'}
@@ -8933,6 +9000,11 @@ export const CapyGameView: React.FC = () => {
               mapSearchOpen={capytorioMapSearchOpen}
               onToggleMapSearch={handleToggleMapSearch}
               onCloseMapSearch={handleCloseMapSearch}
+              graphsOpen={capytorioGraphsOpen}
+              onToggleGraphs={handleToggleCapytorioGraphs}
+              onCloseGraphs={handleCloseCapytorioGraphs}
+              getStatsHistorySnapshot={handleGetCapytorioStatsHistorySnapshot}
+              listCapytorioSurfaces={handleListCapytorioSurfaces}
               onSearchMap={handleSearchMap}
               onFocusMapTile={handleFocusMapTile}
               onRefreshMapPins={handleRefreshMapPins}

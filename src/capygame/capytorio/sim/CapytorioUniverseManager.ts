@@ -544,6 +544,15 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
     return out;
   }
 
+  public getSurfaceStatsHistorySnapshot(
+    surfaceId?: CapytorioSurfaceId | null,
+    windowId: import('../networks/CapytorioStatsHistory').CapytorioStatsWindowId = '1m'
+  ): import('../networks/CapytorioStatsHistory').CapytorioStatsHistorySnapshot | null {
+    const targetId = surfaceId ?? this.activeSurfaceId;
+    const entry = this.surfaces.get(targetId) ?? this.surfaces.get(this.activeSurfaceId);
+    return entry ? entry.engine.getStatsHistorySnapshot(windowId) : null;
+  }
+
   /**
    * Decoupled fixed-60-UPS time-budgeted frame advance for live 60 FPS gameplay.
    * Executes fixed `1/60 s` ticks within the frame CPU budget so display FPS stays

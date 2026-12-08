@@ -181,6 +181,11 @@ const LazyCapytorioBlueprintParamModal = React.lazy(() =>
     default: m.CapytorioBlueprintParamModal,
   }))
 );
+const LazyCapytorioGraphsModal = React.lazy(() =>
+  import('./CapytorioGraphsModal').then((m) => ({
+    default: m.CapytorioGraphsModal,
+  }))
+);
 
 export type CapytorioDrawerTab =
   | 'none'
@@ -395,6 +400,14 @@ export interface CapytorioHudProps {
   mapSearchOpen?: boolean;
   onToggleMapSearch?: () => void;
   onCloseMapSearch?: () => void;
+  graphsOpen?: boolean;
+  onToggleGraphs?: () => void;
+  onCloseGraphs?: () => void;
+  getStatsHistorySnapshot?: (
+    surfaceId: import('../sim/CapytorioSurfaceState').CapytorioSurfaceId,
+    windowId: import('../networks/CapytorioStatsHistory').CapytorioStatsWindowId
+  ) => import('../networks/CapytorioStatsHistory').CapytorioStatsHistorySnapshot | null;
+  listCapytorioSurfaces?: () => import('../sim/CapytorioSurfaceState').CapytorioSurfaceSummary[];
   onSearchMap?: (
     query: string,
     options?: {
@@ -706,6 +719,11 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   mapSearchOpen = false,
   onToggleMapSearch,
   onCloseMapSearch,
+  graphsOpen = false,
+  onToggleGraphs,
+  onCloseGraphs,
+  getStatsHistorySnapshot,
+  listCapytorioSurfaces,
   onSearchMap,
   onFocusMapTile,
   onRefreshMapPins,
@@ -1178,6 +1196,47 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               <span className="hidden sm:inline">Find</span>
             </button>
           )}
+
+          {onToggleGraphs && (() => {
+            const sat01 = Math.max(
+              0,
+              Math.min(
+                1,
+                snap.powerDemandMw > 1e-4
+                  ? snap.powerSupplyMw / snap.powerDemandMw
+                  : snap.powerSupplyMw > 1e-4
+                    ? 1
+                    : 0
+              )
+            );
+            const satPct = Math.round(sat01 * 100);
+            const barColor =
+              satPct >= 95 ? 'bg-[#4ade80]' : satPct >= 60 ? 'bg-[#f4b054]' : 'bg-[#f87171]';
+            const zapColor =
+              satPct >= 95 ? 'text-[#4ade80]' : satPct >= 60 ? 'text-[#f4b054]' : 'text-[#f87171]';
+            return (
+              <button
+                type="button"
+                data-testid="capytorio-hud-power-bar"
+                aria-pressed={graphsOpen}
+                onClick={onToggleGraphs}
+                title={`Power & Production Graphs [P] — ${formatCapytorioPowerMw(snap.powerDemandMw)} / ${formatCapytorioPowerMw(snap.powerSupplyMw)} (${satPct}% satisfaction)`}
+                aria-label="Open Power and Production Statistics"
+                className={`h-6 px-1.5 rounded-[2px] flex items-center gap-1.5 shrink-0 text-[10px] font-mono tabular-nums cursor-pointer ${
+                  graphsOpen ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
+                }`}
+              >
+                <Zap className={`w-3 h-3 shrink-0 ${graphsOpen ? 'text-[#151618]' : zapColor}`} aria-hidden="true" />
+                <span className="whitespace-nowrap">
+                  {formatCapytorioPowerMw(snap.powerDemandMw)}/{formatCapytorioPowerMw(snap.powerSupplyMw)}
+                </span>
+                <span className="hidden xs:inline-block sm:inline-block w-7 h-1.5 rounded-[1px] bg-[#14171d] border border-[#3a404d] overflow-hidden shrink-0">
+                  <span className={`block h-full ${barColor}`} style={{ width: `${satPct}%` }} />
+                </span>
+                <span className="hidden sm:inline opacity-80">[P]</span>
+              </button>
+            );
+          })()}
         </div>
       </div>
 
@@ -5449,6 +5508,18 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             />
           </Suspense>
         )}
+
+      {/* MILESTONE 5 POWER & PRODUCTION STATISTICS GRAPHS MODAL (lazy feature-capytorio-dag-graphs) */}
+      {graphsOpen && getStatsHistorySnapshot && onCloseGraphs && (
+        <Suspense fallback={null}>
+          <LazyCapytorioGraphsModal
+            activeSurfaceId={snap.remoteView?.viewedSurfaceId ?? activePlanetId}
+            surfaces={listCapytorioSurfaces ? listCapytorioSurfaces() : []}
+            getStatsSnapshot={getStatsHistorySnapshot}
+            onClose={onCloseGraphs}
+          />
+        </Suspense>
+      )}
 
       {/* FLOATING FACTORIO-STYLE ITEM / RECIPE HOVER TOOLTIP */}
       <CapytorioTooltip hoverTooltip={hoverTooltip} />

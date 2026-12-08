@@ -8935,6 +8935,20 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.searchMap(query, options) : null;
   }
 
+  public getCapytorioStatsHistorySnapshot(
+    surfaceId?: import('../capytorio/sim/CapytorioSurfaceState').CapytorioSurfaceId | null,
+    windowId: import('../capytorio/networks/CapytorioStatsHistory').CapytorioStatsWindowId = '1m'
+  ): import('../capytorio/networks/CapytorioStatsHistory').CapytorioStatsHistorySnapshot | null {
+    if (this.capytorioUniverse) {
+      return this.capytorioUniverse.getSurfaceStatsHistorySnapshot(surfaceId, windowId);
+    }
+    return this.capytorioEngine ? this.capytorioEngine.getStatsHistorySnapshot(windowId) : null;
+  }
+
+  public listCapytorioSurfaces(): import('../capytorio/sim/CapytorioSurfaceState').CapytorioSurfaceSummary[] {
+    return this.capytorioUniverse ? this.capytorioUniverse.listSurfaceSummaries() : [];
+  }
+
   public refreshCapytorioMapPins(
     pins: ReadonlyArray<CapytorioMapSearchPin>
   ): CapytorioMapSearchPin[] {
