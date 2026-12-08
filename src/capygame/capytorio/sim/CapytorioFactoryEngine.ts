@@ -6216,11 +6216,13 @@ export class CapytorioFactoryEngine {
         isCapytorioReplaceableChestVariant(variantItemId) &&
         isCapytorioReplaceableChestVariant(existingVariant);
       if (isReplacingChest) {
+        const replaceQuality = normalizeCapytorioQuality(quality);
+        const replaceConsumeKey = encodeQualityItemKey(resolved.id, replaceQuality);
         if (!this.freeBuildMode) {
-          const itemQty = this.getPocketItemCount(resolved.id);
+          const itemQty = this.getPocketItemCount(replaceConsumeKey);
           if (itemQty > 0) {
-            this.consumePocketItem(resolved.id, 1);
-          } else {
+            this.consumePocketItem(replaceConsumeKey, 1);
+          } else if (replaceQuality === 'normal') {
             let autoCrafted = false;
             for (let i = 0; i < CAPYTORIO_RECIPES.length; i++) {
               const rec = CAPYTORIO_RECIPES[i];
@@ -6233,17 +6235,28 @@ export class CapytorioFactoryEngine {
               }
             }
             if (!autoCrafted) {
-              return { ok: false, reason: `Craft ${resolved.name} in the Craft menu first` };
+              return {
+                ok: false,
+                missingStock: true,
+                reason: `Craft ${resolved.name} in the Craft menu first`,
+              };
             }
+          } else {
+            return {
+              ok: false,
+              missingStock: true,
+              reason: `No ${getCapytorioItemMeta(replaceConsumeKey).name} in pocket`,
+            };
           }
-          // Friendly 100% refund of the replaced chest into the player's pocket
-          this.addPocketItem(existingVariant, 1);
+          // Friendly 100% refund of the replaced chest preserving its exact quality tier
+          this.addPocketItem(encodeQualityItemKey(existingVariant, existingAnchor.quality), 1);
         }
 
         const beforeSnap = this.snapshotMachineForUndo(existingAnchor);
         const oldSpec = resolveCapytorioPlaceableSpec(existingVariant);
         existingAnchor.variantItemId = variantItemId;
         existingAnchor.tierMult = resolved.tierMult;
+        existingAnchor.quality = replaceQuality !== 'normal' ? replaceQuality : undefined;
 
         const newMaxSlots = getCapytorioChestSlotCount(variantItemId);
         if (typeof existingAnchor.chestSlotLimit === 'number') {
@@ -11609,7 +11622,10 @@ export class CapytorioFactoryEngine {
       m.quality = normalizeCapytorioQuality(snap.quality);
     }
     if (m.type === 'assembler' && snap.recipeId) {
-      m.recipeId = snap.recipeId;
+      const snapRec = RECIPE_BY_ID.get(snap.recipeId);
+      if (snapRec && canMachineCraftRecipe(m.variantItemId, snapRec)) {
+        m.recipeId = snap.recipeId;
+      }
     }
     if (snap.recipeQuality !== undefined) {
       m.recipeQuality = normalizeCapytorioQuality(snap.recipeQuality);
@@ -12779,6 +12795,7 @@ export class CapytorioFactoryEngine {
         baseType: m.type,
         dir: m.dir,
         flipped: m.flipped ? true : undefined,
+        quality: m.quality && m.quality !== 'normal' ? m.quality : undefined,
         recipeId: m.recipeId,
         recipeQuality: m.recipeQuality,
         splitterInputPriority: m.splitterInputPriority,
@@ -12789,7 +12806,26 @@ export class CapytorioFactoryEngine {
         inserterStackLimit: m.inserterStackLimit,
         chestSlotLimit: m.chestSlotLimit,
         manualDepositHold: m.manualDepositHold,
-        modules: m.modules && m.modules.length > 0 ? [...m.modules] : undefined,
+        ...(() => {
+          if (!m.modules || m.modules.length === 0) return {};
+          const baseMods: CapytorioItemId[] = [];
+          const modQuals: Array<CapytorioQualityId | undefined> = [];
+          let hasNonNormal = false;
+          for (let mi = 0; mi < m.modules.length; mi++) {
+            const decoded = decodeQualityItemKey(m.modules[mi], _qualityDecodeScratch);
+            baseMods.push(decoded.itemId as CapytorioItemId);
+            if (decoded.quality !== 'normal') {
+              modQuals.push(decoded.quality);
+              hasNonNormal = true;
+            } else {
+              modQuals.push(undefined);
+            }
+          }
+          return {
+            modules: baseMods,
+            ...(hasNonNormal ? { moduleQualities: modQuals } : {}),
+          };
+        })(),
         constantConfig: m.constantConfig
           ? {
               enabled: m.constantConfig.enabled,

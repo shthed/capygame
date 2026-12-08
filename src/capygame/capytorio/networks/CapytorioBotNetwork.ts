@@ -503,11 +503,20 @@ export class CapytorioBotNetwork {
         } else if (kind === 'deconstruct') {
           callbacks?.onDeconstructMachine?.(this.targetMachineId[i]);
         } else if (kind === 'upgrade' && this.taskUpgradeVariant[i]) {
-          callbacks?.onUpgradeMachine?.(
+          const toVariant = this.taskUpgradeVariant[i]!;
+          const toQuality = this.taskUpgradeQuality[i] ?? undefined;
+          const upgraded = callbacks?.onUpgradeMachine?.(
             this.targetMachineId[i],
-            this.taskUpgradeVariant[i]!,
-            this.taskUpgradeQuality[i] ?? undefined
+            toVariant,
+            toQuality
           );
+          if (upgraded === false) {
+            const targetM = this.machineByIdScratch.get(this.targetMachineId[i]);
+            if (targetM && !targetM.markedUpgradeVariant) {
+              targetM.markedUpgradeVariant = toVariant;
+              targetM.markedUpgradeQuality = toQuality ?? null;
+            }
+          }
         } else if (kind === 'repair') {
           callbacks?.onRepairMachine?.(this.targetMachineId[i]);
         }

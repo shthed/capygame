@@ -840,6 +840,86 @@ test('Task 4: Rich BotConstructionGhost metadata, deferred wires, layer-aware AA
     ),
     'Upgrade must preserve connected circuit wire'
   );
+
+  // 4. Regression: fast-replace chest upgrade preserves quality on consume & refund (iron_chest@rare -> steel_chest@legendary)
+  restored.addPocketItem('iron_chest@rare', 1);
+  const chestRes = restored.placeMachine('iron_chest', 4, 6, 0, undefined, undefined, 'rare');
+  assert.equal(chestRes.ok, true);
+  chestRes.machine!.outputBuffer.iron_plate = 25;
+  // Mark upgrade BEFORE supplying stock -> Surface Beeport bot arrives, fails, and must restore the upgrade mark!
+  assert.equal(
+    restored.applyUpgradePlanner(4, 6, 4, 6, [
+      {
+        fromVariant: 'iron_chest',
+        toVariant: 'steel_chest',
+        fromQuality: 'rare',
+        toQuality: 'legendary',
+      },
+    ]),
+    1
+  );
+  for (let i = 0; i < 60; i++) restored.step(0.1);
+  const waitingChest = restored.getMachineAt(4, 6)!;
+  assert.equal(waitingChest.variantItemId, 'iron_chest', 'Without stock, chest must remain iron_chest');
+  let hasInFlightUpgrade = false;
+  for (let s = 0; s < restored.botNetwork.maxBots; s++) {
+    if (
+      restored.botNetwork.botState[s] !== 0 &&
+      restored.botNetwork.taskKind[s] === 'upgrade' &&
+      restored.botNetwork.targetMachineId[s] === waitingChest.id &&
+      restored.botNetwork.taskUpgradeVariant[s] === 'steel_chest' &&
+      restored.botNetwork.taskUpgradeQuality[s] === 'legendary'
+    ) {
+      hasInFlightUpgrade = true;
+      break;
+    }
+  }
+  assert.ok(
+    (waitingChest.markedUpgradeVariant === 'steel_chest' &&
+      waitingChest.markedUpgradeQuality === 'legendary') ||
+      hasInFlightUpgrade,
+    'Surface Beeport must restore/retain upgrade mark when stock is missing on arrival'
+  );
+
+  // Now supply steel_chest@legendary -> upgrade succeeds, preserves contents, and refunds iron_chest@rare!
+  restored.addPocketItem('steel_chest@legendary', 1);
+  for (let i = 0; i < 160; i++) restored.step(0.1);
+  const upgradedChest = restored.getMachineAt(4, 6)!;
+  assert.equal(upgradedChest.variantItemId, 'steel_chest');
+  assert.equal(upgradedChest.quality, 'legendary');
+  assert.equal(upgradedChest.outputBuffer.iron_plate, 25, 'Fast-replace chest upgrade must preserve stored items');
+  assert.equal(restored.getPocketItemCount('iron_chest@rare'), 1, 'Replaced iron_chest@rare must refund with exact quality');
+
+  // 5. Regression: downgrading AM2 (fill_crude_oil_barrel) -> AM1 must NOT leak fluid recipe onto AM1
+  restored.unlockedTechs.add('fluid_handling');
+  restored.addPocketItem('assembling_machine_2', 1);
+  restored.addPocketItem('assembling_machine_1', 1);
+  const am2Res = restored.placeMachine('assembling_machine_2', 20, 6, 0, 'fill_crude_oil_barrel');
+  assert.equal(am2Res.ok, true);
+  assert.equal(am2Res.machine!.recipeId, 'fill_crude_oil_barrel');
+  assert.equal(
+    restored.applyUpgradePlanner(20, 6, 20, 6, [
+      { fromVariant: 'assembling_machine_2', toVariant: 'assembling_machine_1' },
+    ]),
+    1
+  );
+  for (let i = 0; i < 160; i++) restored.step(0.1);
+  const downgradedAm1 = restored.getMachineAt(20, 6)!;
+  assert.equal(downgradedAm1.variantItemId, 'assembling_machine_1');
+  assert.notEqual(
+    downgradedAm1.recipeId,
+    'fill_crude_oil_barrel',
+    'AM1 must never receive a crafting-with-fluid barrel recipe via snapshot/downgrade'
+  );
+
+  // 6. Regression: captureBlueprint preserves entity quality & splits moduleQualities cleanly
+  const capRes = restored.captureBlueprint([upgradedAsm], 'copy');
+  assert.equal(capRes.count, 1);
+  const clip = restored.clipboard;
+  assert.ok(clip && clip.entries.length === 1);
+  assert.equal(clip.entries[0].quality, 'legendary', 'captureBlueprint must preserve entity quality');
+  assert.deepEqual(clip.entries[0].modules, ['speed_module_2']);
+  assert.deepEqual(clip.entries[0].moduleQualities, ['legendary']);
 });
 
 
