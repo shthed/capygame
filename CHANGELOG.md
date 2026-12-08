@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.94.0] - 2026-12-08
+## [1.94.0] - 2026-12-08 ([#130](https://github.com/shthed/capygame/pull/130))
 
 - Upgraded Capytorio Railways 2.0/2.1 signaling with 2D geometric crossing block merging on ground tracks and ramp ground-foots (while keeping elevated overpasses in independent blocks), 4-state `rail_chain_signal` (`green`/`yellow`/`red`/`blue` with blue circuit output and dynamic open-platform re-pathing), strict right-hand stop/signal binding with paired bidirectional one-way barriers, and sloped `rail_ramp` signal/stop exclusion. *(Est. ~2d by hand / ~25m AI)*
 - Added straight-rail docking guards for `Cargo wagon`, `Locomotive`, `Artillery wagon`, and perpendicular `Fluid wagon` pumps, fixed multi-stack `Bulk inserter` / `Stack inserter` handoffs across wagons and `Captive kennel` feeders, and added 3D translucent 7-tile rolling-stock alignment guides (5 car slots) when hovering stops, signals, or rolling stock. *(Est. ~1.5d by hand / ~20m AI)*
