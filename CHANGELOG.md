@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.95.0] - 2026-12-08
+## [1.95.0] - 2026-12-08 ([#131](https://github.com/shthed/capygame/pull/131))
 
 - Upgraded all Capytorio autopilot tutorials (`Starter Factory`, `Coal Power Plant`, and `Science & Labs`) to build in scoped Tutorial Free Build Mode (`withTutorialFreeBuild`), eliminating pocket-crafting stalls, hand-mining, and UFO/starter-item dependencies while preserving the player's own `Free Build Mode` setting untouched. *(Est. ~1.5d by hand / ~20m AI)*
 - Scaled the Starter Factory tutorial's on-patch Iron and Copper mines across multi-column opposing drill arrays up to a full yellow belt (`24` drills at `13.2` ore/s, or patch saturation) paired with matched off-patch counter-flow Electric Furnace columns oriented radially outward away from the Landing Pad (`24`-tile protected outward expansion runways) so smelting lines can expand infinitely outward. *(Est. ~2d by hand / ~25m AI)*
