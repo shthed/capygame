@@ -83,10 +83,7 @@ import {
 const LazyCapytorioEntityInfoPanel = React.lazy(() =>
   import('./CapytorioEntityInfoPanel').then((m) => ({ default: m.CapytorioEntityInfoPanel }))
 );
-import {
-  getCapytorioPlanetOrbitSpec,
-  type CapytorioPlanetId,
-} from '../../engine/OrbitalFlightPhysics';
+import type { CapytorioPlanetId } from '../../engine/OrbitalFlightPhysics';
 
 const LazyCapytorioWorldGenDrawer = React.lazy(() =>
   import('./CapytorioWorldGenDrawer').then((m) => ({
@@ -209,6 +206,7 @@ export interface CapytorioHudProps {
   onOpenPedia: (entryId: string, contextInfo?: CapytorioTileInspection | null) => void;
   onSelectedPediaEntryChange?: (entryId: string | null) => void;
   onSelectTool: (toolId: string, promoteToRecent?: boolean) => void;
+  onToggleInspectPipetteMode?: () => void;
   onMineTileAt: (gx: number, gz: number) => void;
   onInspectTileAt: (gx: number, gz: number) => void;
   onClearInspection: () => void;
@@ -562,6 +560,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onOpenPedia,
   onSelectedPediaEntryChange,
   onSelectTool,
+  onToggleInspectPipetteMode,
   onMineTileAt,
   onInspectTileAt,
   onClearInspection,
@@ -937,11 +936,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
     snap.hasEnterableTrain ||
     Boolean(snap.embarkedVehicle) ||
     Boolean(snap.embarkedTrain) ||
-    Boolean(snap.nearestBoopDog) ||
-    (snap.heroActiveWeaponAmmoCount ?? 0) > 0 ||
-    (snap.activeEscortDroneCount ?? 0) > 0 ||
-    Boolean(snap.heroWeaponLoadout?.slots[1]?.weaponId) ||
-    Boolean(snap.heroWeaponLoadout?.slots[2]?.weaponId);
+    Boolean(snap.nearestBoopDog);
   const activeInfoTarget =
     inspectedTile ?? (pointerHoverActive ? snap.hoveredTileInfo : null);
   const activeInfoBuildState = activeInfoTarget?.machine
@@ -1107,27 +1102,6 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             </button>
           )}
 
-          {onFlyToPlanet && (
-            <button
-              type="button"
-              data-testid="capytorio-planet-orbit-btn"
-              onClick={() => onFlyToPlanet(activePlanetId, false)}
-              title={`Launch into orbit around ${getCapytorioPlanetOrbitSpec(activePlanetId).name} and fly to other Space Age planets`}
-              aria-label={`Enter orbit around ${getCapytorioPlanetOrbitSpec(activePlanetId).name}`}
-              className={`h-6 px-2 rounded-[2px] flex items-center gap-1.5 shrink-0 text-[10px] font-mono font-semibold cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
-            >
-              <span
-                aria-hidden="true"
-                style={{ backgroundColor: getCapytorioPlanetOrbitSpec(activePlanetId).colorCss }}
-                className="w-2 h-2 rounded-full shrink-0"
-              />
-              <span className="truncate max-w-[68px]">
-                {getCapytorioPlanetOrbitSpec(activePlanetId).shortLabel}
-              </span>
-              <span className="text-[#7dd3fc] hidden sm:inline">· Orbit</span>
-            </button>
-          )}
-
           {onToggleRemoteView && (
             <button
               type="button"
@@ -1174,7 +1148,6 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             snap={snap}
             onSelectSurface={(sid) => onOpenRemoteViewSurface(sid)}
             onExitRemoteView={onExitRemoteView}
-            onOpenMapSearch={onToggleMapSearch}
             onFlyUfoToPlanet={
               onFlyToPlanet ? (pid) => onFlyToPlanet(pid, false) : undefined
             }
@@ -4929,7 +4902,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
         </div>
       )}
 
-      {/* SLIM BOTTOM FACTORIO QUICKBAR WITH SELECTED ITEM STATUS BAR */}
+      {/* SLIM BOTTOM FACTORIO QUICKBAR */}
       <CapytorioQuickbar
         snap={snap}
         drawerTab={drawerTab}
@@ -4938,6 +4911,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
         recentSlots={recentSlots}
         dirLabel={dirLabel}
         onSelectTool={onSelectTool}
+        onToggleInspectPipetteMode={onToggleInspectPipetteMode}
         onRotateDir={onRotateDir}
         onFlipDir={onFlipDir}
         onSetClipboardMode={onSetClipboardMode}

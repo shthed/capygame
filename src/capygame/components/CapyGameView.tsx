@@ -235,7 +235,6 @@ import {
   BookOpen,
   Eye,
   Globe,
-  Heart,
 } from 'lucide-react';
 
 type DockTab = 'modes' | 'build' | 'dna' | 'upgrades' | 'wardrobe';
@@ -1239,6 +1238,7 @@ export const CapyGameView: React.FC = () => {
       | 'select_lasso'
       | 'position_blueprint'
       | 'paste_tap_or_move'
+      | 'stamp_blueprint'
       | 'clipboard_move'
       | 'open_pedia'
       | 'copy_settings'
@@ -1680,6 +1680,14 @@ export const CapyGameView: React.FC = () => {
           lastCapytorioMachineRef.current = toolId;
         }
         managerRef.current?.setCapytorioTool(toolId, promoteToRecent);
+      },
+      onToggleInspectPipetteMode: () => {
+        const enabled = managerRef.current?.toggleCapytorioInspectPipetteMode() ?? false;
+        showToast(
+          enabled
+            ? 'Inspect / Pipette mode — tap a building in inventory to pipette it'
+            : 'Inspect mode — tap tiles or buildings to inspect'
+        );
       },
       onMineTileAt: (gx, gz) => {
         const mined = managerRef.current?.mineCapytorioTileAt(gx, gz);
@@ -4330,7 +4338,7 @@ export const CapyGameView: React.FC = () => {
           capytorioDragRef.current.mode = 'clipboard_move';
           capytorioDragRef.current.originNdcX = ndcX;
           capytorioDragRef.current.originNdcY = ndcY;
-          if (pointerType !== 'mouse' || capytorioClipboardMoveModeRef.current) {
+          if (pointerType !== 'mouse') {
             setTouchVisual({
               active: true,
               originX: e.clientX,
@@ -4340,6 +4348,18 @@ export const CapyGameView: React.FC = () => {
             });
           }
           return;
+        }
+
+        if (clipAction === 'stamp_blueprint') {
+          const stampRes = managerRef.current.beginCapytorioBlueprintStampDrag(ndcX, ndcY);
+          if (stampRes.ok) {
+            capytorioDragRef.current.active = true;
+            capytorioDragRef.current.mode = 'stamp_blueprint';
+            capytorioDragRef.current.originNdcX = ndcX;
+            capytorioDragRef.current.originNdcY = ndcY;
+            capytorioDragRef.current.placedAny = stampRes.applied > 0;
+            return;
+          }
         }
 
         if (clipAction === 'position_blueprint') {
@@ -4574,15 +4594,25 @@ export const CapyGameView: React.FC = () => {
               managerRef.current.moveInput.x = clampedX;
               managerRef.current.moveInput.z = clampedZ;
 
-              const clampedVisDist = Math.min(dist, maxJoystickRadius);
-              const angle = Math.atan2(dyMove, dxMove);
-              setTouchVisual({
-                active: true,
-                originX: g.originX,
-                originY: g.originY,
-                currentX: g.originX + Math.cos(angle) * clampedVisDist,
-                currentY: g.originY + Math.sin(angle) * clampedVisDist,
-              });
+              if (g.pointerType !== 'mouse') {
+                const clampedVisDist = Math.min(dist, maxJoystickRadius);
+                const angle = Math.atan2(dyMove, dxMove);
+                setTouchVisual({
+                  active: true,
+                  originX: g.originX,
+                  originY: g.originY,
+                  currentX: g.originX + Math.cos(angle) * clampedVisDist,
+                  currentY: g.originY + Math.sin(angle) * clampedVisDist,
+                });
+              }
+            }
+            return;
+          }
+
+          if (cDrag.mode === 'stamp_blueprint') {
+            const stampStep = managerRef.current.stepCapytorioBlueprintStampDrag(ndcX, ndcY);
+            if (stampStep.appliedDelta > 0) {
+              cDrag.placedAny = true;
             }
             return;
           }
@@ -4788,14 +4818,16 @@ export const CapyGameView: React.FC = () => {
         managerRef.current.pointerTargetX = Math.max(-1, Math.min(1, normX));
       }
 
-      setTouchVisual({
-        active: true,
-        originX: g.originX,
-        originY: g.originY,
-        currentX: g.originX + Math.cos(angle) * clampedVisDist,
-        currentY: g.originY + Math.sin(angle) * clampedVisDist,
-      });
-    } else {
+      if (g.pointerType !== 'mouse') {
+        setTouchVisual({
+          active: true,
+          originX: g.originX,
+          originY: g.originY,
+          currentX: g.originX + Math.cos(angle) * clampedVisDist,
+          currentY: g.originY + Math.sin(angle) * clampedVisDist,
+        });
+      }
+    } else if (g.pointerType !== 'mouse') {
       setTouchVisual((prev) =>
         prev.active
           ? {
@@ -4831,7 +4863,7 @@ export const CapyGameView: React.FC = () => {
     }
 
     const wasCapytorioPress = capytorioDragRef.current.active;
-    const wasDragPaint = wasCapytorioPress && capytorioDragRef.current.placedAny;
+    let wasDragPaint = wasCapytorioPress && capytorioDragRef.current.placedAny;
     const wasBatchStarted = capytorioDragRef.current.batchStarted;
     const dragCount = capytorioDragRef.current.placedCount;
     const dragReorientedCount = capytorioDragRef.current.reorientedCount;
@@ -4854,6 +4886,16 @@ export const CapyGameView: React.FC = () => {
     capytorioDragRef.current.lassoScreenPoints = [];
     setCapytorioSelectionOverlay(null);
 
+    if (wasCapytorioPress && dragMode === 'stamp_blueprint' && managerRef.current) {
+      const stampEnd = managerRef.current.endCapytorioBlueprintStampDrag();
+      g.pointerId = null;
+      if (stampEnd.message) {
+        showToast(stampEnd.message);
+      }
+      setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
+      return;
+    }
+
     let finalDragCount = dragCount;
     let finalReorientedCount = dragReorientedCount;
     let handledRailAction = false;
@@ -4866,6 +4908,9 @@ export const CapyGameView: React.FC = () => {
       const endRes = managerRef.current.endCapytorioSmartBeltDrag();
       finalDragCount = Math.max(finalDragCount, endRes.placedCount);
       finalReorientedCount = Math.max(finalReorientedCount, endRes.reorientedCount);
+      if (finalDragCount > 0 || finalReorientedCount > 0) {
+        wasDragPaint = true;
+      }
       if (endRes.handledRail) {
         handledRailAction = true;
         railToastMessage = endRes.railMessage;
@@ -5038,8 +5083,8 @@ export const CapyGameView: React.FC = () => {
         } else {
           showToast(
             res.mode === 'cut'
-              ? `Cut ${res.count} building${res.count === 1 ? '' : 's'} — position ghost & tap Place`
-              : `Copied ${res.count} building${res.count === 1 ? '' : 's'} — position ghost & tap Place`
+              ? `Cut ${res.count} building${res.count === 1 ? '' : 's'} — click to place or drag to tile`
+              : `Copied ${res.count} building${res.count === 1 ? '' : 's'} — click to place or drag to tile`
           );
         }
       } else {
@@ -5076,14 +5121,14 @@ export const CapyGameView: React.FC = () => {
       if (dragMode === 'demolish' && dragCount > 1) {
         showToast(`Demolished ${dragCount} structures (100% refunded)`);
       } else if (dragMode === 'smart_belt' || dragMode === 'reorient_belt') {
-        if (dragCount > 0 && dragReorientedCount > 0) {
-          showToast(`Placed ${dragCount} & reoriented ${dragReorientedCount} belts`);
-        } else if (dragReorientedCount > 0) {
+        if (finalDragCount > 0 && finalReorientedCount > 0) {
+          showToast(`Placed ${finalDragCount} & reoriented ${finalReorientedCount} belts`);
+        } else if (finalReorientedCount > 0) {
           showToast(
-            `Reoriented ${dragReorientedCount} belt${dragReorientedCount === 1 ? '' : 's'}`
+            `Reoriented ${finalReorientedCount} belt${finalReorientedCount === 1 ? '' : 's'}`
           );
-        } else if (dragCount > 1) {
-          showToast(`Placed ${dragCount} belts cleanly`);
+        } else if (finalDragCount > 1) {
+          showToast(`Placed ${finalDragCount} belts cleanly`);
         }
       } else if (dragCount > 1) {
         showToast(`Drag-placed ${dragCount} structures cleanly`);
@@ -5121,8 +5166,11 @@ export const CapyGameView: React.FC = () => {
               ) {
                 managerRef.current.setCapytorioTool('mine', false);
                 showToast('Hand / Inspect — drag to move');
-              } else if (cSnap?.inspectedTile) {
-                managerRef.current.clearCapytorioInspection();
+              } else {
+                if (cSnap?.inspectedTile) {
+                  managerRef.current.clearCapytorioInspection();
+                }
+                managerRef.current.commandCapytorioHeroPathToNdc(ndcX, ndcY);
               }
             }
             setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
@@ -5146,7 +5194,9 @@ export const CapyGameView: React.FC = () => {
           return;
         }
 
-        if (!wasMouseDragMouselook || releasedButton === 0) {
+        if (releasedButton === 2) {
+          managerRef.current.commandForestHeroWalkToNdc(ndcX, ndcY);
+        } else if (!wasMouseDragMouselook || releasedButton === 0) {
           const handledByCosmic = managerRef.current.handleCanvasTapRaycast(ndcX, ndcY);
           if (!handledByCosmic && managerRef.current.cosmicStage === 'playing') {
             managerRef.current.isJumping = true;
@@ -7091,24 +7141,6 @@ export const CapyGameView: React.FC = () => {
               </span>
             </button>
           )}
-          {!universeScale.active && isForestGames && cosmicStage === 'playing' && (
-            <button
-              type="button"
-              data-testid="toggle-organs-menu-btn"
-              onClick={handleOpenOrToggleOrgansMenu}
-              aria-expanded={isOrgansMenuOpen}
-              aria-label={isOrgansMenuOpen ? 'Close Organs Explorer' : 'Open Capybara Organs & 3D Biology Explorer'}
-              title="Capybara Organs & 3D Internal Biology Explorer [O]"
-              className={`h-7 px-2 rounded-md border flex items-center justify-center gap-1 text-[11px] font-medium shadow-lg transition-colors cursor-pointer shrink-0 ${
-                isOrgansMenuOpen
-                  ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-100'
-                  : 'bg-zinc-950/90 hover:bg-zinc-900 border-white/15 text-zinc-100'
-              }`}
-            >
-              <Heart className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-              <span className="hidden xs:inline sm:inline">Organs</span>
-            </button>
-          )}
         </div>
 
         {/* CENTER FLOATING PILL: Placement Ghost, Toast, or Desktop Live Status Inspector */}
@@ -7488,179 +7520,26 @@ export const CapyGameView: React.FC = () => {
             role="menu"
             data-testid="top-menu-dropdown"
             aria-label="CapyGame Menu"
-            className="fixed top-[calc(2.65rem+var(--sat))] right-[calc(0.5rem+var(--sar))] z-40 w-[238px] max-w-[calc(100vw-1rem)] rounded-xl bg-zinc-950/95 border border-white/15 shadow-2xl backdrop-blur-md p-2 flex flex-col gap-2 pointer-events-auto"
+            className="fixed top-[calc(2.65rem+var(--sat))] right-[calc(0.5rem+var(--sar))] z-40 w-[244px] max-w-[calc(100vw-1rem)] rounded-xl bg-zinc-950/95 border border-white/15 shadow-2xl backdrop-blur-md p-2 flex flex-col gap-2 pointer-events-auto"
           >
-            {/* 3-Game Standalone Switcher */}
-            <div
-              role="group"
-              data-testid="game-mode-switcher"
-              aria-label="Select Game Mode"
-              className="grid grid-cols-3 gap-0.5 rounded-lg bg-zinc-900/90 border border-white/10 p-0.5"
-            >
+            {/* Unified Equal-Size Menu Grid: Settings first (top-left), Pause, Sound, Full, and Capytorio World/Alt */}
+            <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
-                data-testid="game-switcher-infinite-zoom"
-                aria-pressed={isPureInfiniteZoom}
+                data-testid="open-settings-btn"
                 onClick={() => {
+                  AudioService.playUiClick('tap');
                   setIsTopBarVisible(false);
-                  handleSwitchTopLevelGame('infinite_zoom');
+                  openSettingsModal(isCapytorioGame ? 'capytorio' : 'gameplay');
                 }}
-                className={`h-7 px-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
-                  isPureInfiniteZoom
-                    ? 'bg-sky-500/25 text-sky-200 border border-sky-400/55'
-                    : 'text-zinc-400 hover:text-zinc-100 border border-transparent'
-                }`}
+                title="Settings"
+                aria-label="Open Settings"
+                className="h-8 px-2 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 text-zinc-200 border border-white/10 flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer"
               >
-                Zoom
+                <SettingsIcon className="w-3.5 h-3.5 shrink-0" />
+                <span>Settings</span>
               </button>
-              <button
-                type="button"
-                data-testid="game-switcher-forest-games"
-                aria-pressed={isForestGames}
-                onClick={() => {
-                  setIsTopBarVisible(false);
-                  handleSwitchTopLevelGame('forest_games');
-                }}
-                className={`h-7 px-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
-                  isForestGames
-                    ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/55'
-                    : 'text-zinc-400 hover:text-zinc-100 border border-transparent'
-                }`}
-              >
-                Forest
-              </button>
-              <button
-                type="button"
-                data-testid="game-switcher-capytorio"
-                aria-pressed={isCapytorioGame}
-                onClick={() => {
-                  setIsTopBarVisible(false);
-                  handleSwitchTopLevelGame('capytorio');
-                }}
-                className={`h-7 px-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
-                  isCapytorioGame
-                    ? 'bg-amber-500/25 text-amber-200 border border-amber-400/55'
-                    : 'text-zinc-400 hover:text-zinc-100 border border-transparent'
-                }`}
-              >
-                Capytorio
-              </button>
-            </div>
 
-            {cosmicStage === 'playing' && !universeScale.active && (
-              <div className="flex flex-col gap-1 border-t border-white/10 pt-2">
-                <button
-                  type="button"
-                  data-testid="menu-organs-explorer-btn"
-                  aria-expanded={isOrgansMenuOpen}
-                  title="Explore Capybara Organs & 3D Internal Biology [O]"
-                  onClick={() => {
-                    setIsTopBarVisible(false);
-                    handleOpenOrToggleOrgansMenu();
-                  }}
-                  className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between cursor-pointer transition-colors ${
-                    isOrgansMenuOpen
-                      ? 'bg-cyan-500/20 border-cyan-400/55 text-cyan-100'
-                      : 'bg-zinc-900/90 hover:bg-zinc-800 border-white/10 text-zinc-100'
-                  }`}
-                >
-                  <span className="flex items-center gap-2">
-                    <Heart className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                    <span>Organs &amp; 3D Biology</span>
-                  </span>
-                  <span className="text-[10px] font-mono text-zinc-400">O</span>
-                </button>
-              </div>
-            )}
-
-            {/* Capytorio Quick Actions (World Generator & Alt-Mode) */}
-            {isCapytorioGame && !universeScale.active && capytorioSnap && (
-              <div className="flex flex-col gap-1 border-t border-white/10 pt-2">
-                <button
-                  type="button"
-                  data-testid="capytorio-drawer-worldgen-btn"
-                  title="Factorio World Generator (Seed, Exchange String, Biomes & 6 Resources)"
-                  onClick={() => {
-                    AudioService.playCapytorioUiClick('tool');
-                    setIsTopBarVisible(false);
-                    setCapytorioDrawerTab('worldgen');
-                  }}
-                  className="h-8 px-2.5 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 text-zinc-100 text-xs font-medium flex items-center justify-between cursor-pointer transition-colors"
-                >
-                  <span className="flex items-center gap-2">
-                    <Globe className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                    <span>World Generator</span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="capytorio-alt-mode-btn"
-                  aria-pressed={capytorioSnap.altModeEnabled}
-                  title={
-                    capytorioSnap.altModeEnabled
-                      ? 'Alt-Mode ON — Click or press [Alt] to hide 3D recipe/filter overlays'
-                      : 'Alt-Mode OFF — Click or press [Alt] to show 3D recipe/filter overlays'
-                  }
-                  onClick={capytorioHudActions.onToggleAltMode}
-                  className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between cursor-pointer transition-colors ${
-                    capytorioSnap.altModeEnabled
-                      ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
-                      : 'bg-zinc-900/90 hover:bg-zinc-800 border-white/10 text-zinc-300'
-                  }`}
-                >
-                  <span className="flex items-center gap-2">
-                    <Eye className="w-3.5 h-3.5 shrink-0" />
-                    <span>Alt-Mode</span>
-                  </span>
-                  <span className="text-[10px] font-mono uppercase tracking-wider">
-                    {capytorioSnap.altModeEnabled ? 'ON' : 'OFF'}
-                  </span>
-                </button>
-              </div>
-            )}
-
-            {/* Advanced Telemetry & JSON Configurator (when Advanced Mode is enabled) */}
-            {isAdvancedMode && (
-              <div className="flex flex-col gap-1.5 border-t border-white/10 pt-2">
-                <div className="flex items-center justify-between px-2 py-1 rounded-md bg-zinc-900/70 border border-white/8 text-[10px] font-mono tabular-nums">
-                  <span data-testid="stat-dna" className="text-emerald-300 font-semibold">
-                    {stats.dna} DNA
-                  </span>
-                  {activeMode !== 'capytorio' && (
-                    <span data-testid="stat-coins" className="text-amber-300 font-semibold">
-                      {stats.coins ?? 0}c
-                    </span>
-                  )}
-                  {universeScale.active && (
-                    <span data-testid="top-bar-epoch-badge" className="text-cyan-300">
-                      T+{universeScale.cosmicAgeGyr.toFixed(2)} Gyr
-                    </span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  data-testid="open-json-editor-btn"
-                  onClick={() => {
-                    setIsTopBarVisible(false);
-                    handleOpenJsonEditor();
-                  }}
-                  title="Live Procedural JSON Engine Configurator"
-                  aria-label="Open Procedural JSON Config Editor"
-                  className={`h-8 px-2.5 rounded-lg border flex items-center gap-2 text-xs font-mono transition-colors cursor-pointer ${
-                    isJsonEditorOpen
-                      ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
-                      : 'bg-zinc-900/90 hover:bg-zinc-800 border-cyan-400/25 text-cyan-300'
-                  }`}
-                >
-                  <Code2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>JSON Config</span>
-                </button>
-              </div>
-            )}
-
-            {/* Universal Controls (Pause, Audio, Fullscreen, Settings — zero duplicate Help/Settings) */}
-            <div className="grid grid-cols-2 gap-1.5 border-t border-white/10 pt-2">
               <button
                 type="button"
                 data-testid="toggle-pause-btn"
@@ -7692,22 +7571,6 @@ export const CapyGameView: React.FC = () => {
                   <Pause className="w-3.5 h-3.5 shrink-0" />
                 )}
                 <span>{isGamePaused ? 'Resume' : 'Pause'}</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="open-settings-btn"
-                onClick={() => {
-                  AudioService.playUiClick('tap');
-                  setIsTopBarVisible(false);
-                  openSettingsModal(isCapytorioGame ? 'capytorio' : 'gameplay');
-                }}
-                title="Settings"
-                aria-label="Open Settings"
-                className="h-8 px-2 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 text-zinc-200 border border-white/10 flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer"
-              >
-                <SettingsIcon className="w-3.5 h-3.5 shrink-0" />
-                <span>Settings</span>
               </button>
 
               <button
@@ -7744,7 +7607,86 @@ export const CapyGameView: React.FC = () => {
                 )}
                 <span>{isFullscreen ? 'Window' : 'Full'}</span>
               </button>
+
+              {isCapytorioGame && !universeScale.active && capytorioSnap && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="capytorio-drawer-worldgen-btn"
+                    title="World Generator (Seed, Exchange String, Biomes & 6 Resources)"
+                    aria-label="Open World Generator"
+                    onClick={() => {
+                      AudioService.playCapytorioUiClick('tool');
+                      setIsTopBarVisible(false);
+                      setCapytorioDrawerTab('worldgen');
+                    }}
+                    className="h-8 px-2 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 text-zinc-100 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Globe className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span className="truncate">World Gen</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="capytorio-alt-mode-btn"
+                    aria-pressed={capytorioSnap.altModeEnabled}
+                    title={
+                      capytorioSnap.altModeEnabled
+                        ? 'Alt-Mode ON — Click or press [Alt] to hide 3D recipe/filter overlays'
+                        : 'Alt-Mode OFF — Click or press [Alt] to show 3D recipe/filter overlays'
+                    }
+                    onClick={capytorioHudActions.onToggleAltMode}
+                    className={`h-8 px-2 rounded-lg border text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      capytorioSnap.altModeEnabled
+                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                        : 'bg-zinc-900/90 hover:bg-zinc-800 border-white/10 text-zinc-300'
+                    }`}
+                  >
+                    <Eye className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Alt-Mode</span>
+                  </button>
+                </>
+              )}
             </div>
+
+            {/* Advanced Telemetry & JSON Configurator (when Advanced Mode is enabled) */}
+            {isAdvancedMode && (
+              <div className="flex flex-col gap-1.5 border-t border-white/10 pt-2">
+                <div className="flex items-center justify-between px-2 py-1 rounded-md bg-zinc-900/70 border border-white/8 text-[10px] font-mono tabular-nums">
+                  <span data-testid="stat-dna" className="text-emerald-300 font-semibold">
+                    {stats.dna} DNA
+                  </span>
+                  {activeMode !== 'capytorio' && (
+                    <span data-testid="stat-coins" className="text-amber-300 font-semibold">
+                      {stats.coins ?? 0}c
+                    </span>
+                  )}
+                  {universeScale.active && (
+                    <span data-testid="top-bar-epoch-badge" className="text-cyan-300">
+                      T+{universeScale.cosmicAgeGyr.toFixed(2)} Gyr
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  data-testid="open-json-editor-btn"
+                  onClick={() => {
+                    setIsTopBarVisible(false);
+                    handleOpenJsonEditor();
+                  }}
+                  title="Live Procedural JSON Engine Configurator"
+                  aria-label="Open Procedural JSON Config Editor"
+                  className={`h-8 px-2.5 rounded-lg border flex items-center justify-center gap-2 text-xs font-mono transition-colors cursor-pointer ${
+                    isJsonEditorOpen
+                      ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
+                      : 'bg-zinc-900/90 hover:bg-zinc-800 border-cyan-400/25 text-cyan-300'
+                  }`}
+                >
+                  <Code2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>JSON Config</span>
+                </button>
+              </div>
+            )}
           </div>
         </>
       )}

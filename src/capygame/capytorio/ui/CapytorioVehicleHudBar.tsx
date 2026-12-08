@@ -25,10 +25,7 @@ import type {
   CapytorioTrainState,
   CapytorioVehicleState,
 } from '../rail/CapytorioRailContracts';
-import type {
-  CapytorioHandheldWeaponId,
-  CapytorioHeroWeaponLoadoutState,
-} from '../dogs/CapytorioDogContracts';
+import type { CapytorioHeroWeaponLoadoutState } from '../dogs/CapytorioDogContracts';
 
 const BAR_FRAME =
   'rounded-[3px] bg-[#1b1e24]/95 border border-[#4a4f5b] border-b-[#0e1014] border-r-[#0e1014] shadow-[0_8px_24px_rgba(0,0,0,0.65)]';
@@ -127,17 +124,6 @@ const VEHICLE_LABELS: Record<CapytorioVehicleState['kind'], string> = {
 
 const TANK_WEAPON_LABELS: readonly string[] = ['Cannon', 'Flamer', 'SMG'];
 
-const HERO_WEAPON_SHORT_LABELS: Record<CapytorioHandheldWeaponId, string> = {
-  pistol: 'Pistol',
-  submachine_gun: 'SMG',
-  shotgun: 'Shotgun',
-  combat_shotgun: 'C-Shot',
-  flamethrower: 'Flamer',
-  rocket_launcher: 'Rocket',
-  teslagun: 'Tesla',
-  railgun: 'Railgun',
-};
-
 export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = React.memo(
   ({
     isRailToolActive,
@@ -165,9 +151,6 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
     embarkedTrainSteerBias,
     embarkedTrainHasUpcomingJunction,
     nearestBoopDog,
-    heroWeaponLoadout,
-    heroActiveWeaponAmmoCount = 0,
-    activeEscortDroneCount = 0,
     onToggleRailElevatedLayer,
     onConfirmRailGhost,
     onRotateRailGhost,
@@ -187,19 +170,9 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
     onDisembarkVehicle,
     onClearCapytronWaypoints,
     onBoopShooDog,
-    onSelectHeroWeaponSlot,
-    onFireHeroWeaponOrBoop,
   }) => {
     const isDriving = embarkedVehicle !== null || embarkedTrain !== null;
     const showBoop = !isDriving && nearestBoopDog !== null;
-    const showHeroWeapons =
-      !isDriving &&
-      Boolean(heroWeaponLoadout) &&
-      (showBoop ||
-        heroActiveWeaponAmmoCount > 0 ||
-        activeEscortDroneCount > 0 ||
-        Boolean(heroWeaponLoadout?.slots[1]?.weaponId) ||
-        Boolean(heroWeaponLoadout?.slots[2]?.weaponId));
     const showEnterTrain = !isDriving && hasEnterableTrain;
     const showEnterVehicle = !isDriving && hasEnterableVehicle;
     const showPreviewReadout = railPreviewSegments > 0 && (railGhostLocked || railPreviewSegments > 1);
@@ -208,7 +181,7 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
     const holdingFireRef = useRef(false);
     const boopIntervalRef = useRef<number | null>(null);
     const onBoopRef = useRef<() => void>(() => {});
-    onBoopRef.current = onFireHeroWeaponOrBoop ?? (() => onBoopShooDog());
+    onBoopRef.current = () => onBoopShooDog();
     const onSetVehicleFireHeldRef = useRef(onSetVehicleFireHeld);
     onSetVehicleFireHeldRef.current = onSetVehicleFireHeld;
     const onFireVehicleManualRef = useRef(onFireVehicleManual);
@@ -246,10 +219,10 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
     }, [stopRapidBoop]);
 
     useEffect(() => {
-      if (!showBoop && !showHeroWeapons) {
+      if (!showBoop) {
         stopRapidBoop();
       }
-    }, [showBoop, showHeroWeapons, stopRapidBoop]);
+    }, [showBoop, stopRapidBoop]);
 
     useEffect(() => {
       if (!embarkedVehicle) {
@@ -294,8 +267,7 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
       !showEnterVehicle &&
       !embarkedVehicle &&
       !embarkedTrain &&
-      !showBoop &&
-      !showHeroWeapons
+      !showBoop
     ) {
       return null;
     }
@@ -722,61 +694,12 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
             </div>
           )}
 
-          {/* On-Foot 3-Slot Hero Weapon + Ammo Bar & Holdable Fire / Boop (PR 3B) */}
-          {(showHeroWeapons || showBoop) && (
+          {/* On-Foot Holdable Boop (shown ONLY when in range of an attacking Sausage Dog) */}
+          {showBoop && (
             <div
-              data-testid="capytorio-hero-weapon-bar"
-              className="flex items-center gap-1 flex-wrap sm:flex-nowrap"
+              data-testid="capytorio-boop-bar"
+              className="flex items-center gap-1"
             >
-              {heroWeaponLoadout && (
-                <div
-                  role="group"
-                  aria-label="Hero weapon slots"
-                  className="flex items-center gap-0.5 shrink-0"
-                >
-                  {([0, 1, 2] as const).map((slotIdx) => {
-                    const slot = heroWeaponLoadout.slots[slotIdx];
-                    const active = heroWeaponLoadout.activeSlotIndex === slotIdx;
-                    const label = slot.weaponId
-                      ? HERO_WEAPON_SHORT_LABELS[slot.weaponId]
-                      : 'Empty';
-                    return (
-                      <button
-                        key={slotIdx}
-                        type="button"
-                        data-testid={`capytorio-hero-weapon-slot-${slotIdx}`}
-                        aria-pressed={active}
-                        onClick={() => onSelectHeroWeaponSlot?.(slotIdx)}
-                        title={`Weapon Slot ${slotIdx + 1}: ${label} [Tab to cycle]`}
-                        className={`h-7 min-w-[28px] px-1.5 rounded-[2px] cursor-pointer whitespace-nowrap shrink-0 text-[10px] focus-visible:outline-2 focus-visible:outline-[#fde047] ${
-                          active ? BTN_ACTIVE : BTN_IDLE
-                        }`}
-                      >
-                        <span className="opacity-70 mr-0.5">{slotIdx + 1}:</span>
-                        <span>{label}</span>
-                      </button>
-                    );
-                  })}
-                  <span
-                    data-testid="capytorio-hero-ammo-badge"
-                    className="inline-flex items-center px-1.5 h-7 rounded-[2px] bg-[#141923] border border-[#3a4252] text-[#fde68a] tabular-nums text-[10px] whitespace-nowrap shrink-0"
-                    title="Compatible ammo in pocket for active weapon"
-                  >
-                    {freeBuildMode ? '∞' : heroActiveWeaponAmmoCount}
-                  </span>
-                </div>
-              )}
-
-              {activeEscortDroneCount > 0 && (
-                <span
-                  data-testid="capytorio-escort-drone-badge"
-                  className="inline-flex items-center px-1.5 h-7 rounded-[2px] bg-[#0f293a] border border-[#38bdf8]/50 text-[#7dd3fc] tabular-nums text-[10px] whitespace-nowrap shrink-0"
-                  title="Active Defender / Distractor / Destroyer escort drones"
-                >
-                  Drones {activeEscortDroneCount}
-                </span>
-              )}
-
               <button
                 type="button"
                 data-testid="capytorio-boop-shoo-btn"
@@ -791,33 +714,16 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
                 onBlur={stopRapidBoop}
                 onClick={(e) => {
                   if (e.detail === 0) {
-                    if (onFireHeroWeaponOrBoop) {
-                      onFireHeroWeaponOrBoop();
-                    } else {
-                      onBoopShooDog();
-                    }
+                    onBoopShooDog();
                   }
                 }}
-                title={
-                  heroActiveWeaponAmmoCount > 0 || freeBuildMode
-                    ? 'Tap or hold to fire active weapon (or Boop if out of ammo) [Space]'
-                    : 'Tap or hold to rapidly boop all nearby Sausage Dogs [Space]'
-                }
+                title="Tap or hold to rapidly boop nearby attacking Sausage Dogs [Space]"
                 className={`h-7 px-2.5 rounded-[2px] flex items-center gap-1.5 cursor-pointer select-none touch-none whitespace-nowrap shrink-0 transition-transform focus-visible:outline-2 focus-visible:outline-[#fde047] ${
                   isHoldingBoop ? 'scale-95 ring-2 ring-[#fde68a]/80 ' : ''
                 }${BTN_ACTIVE}`}
               >
-                {heroActiveWeaponAmmoCount > 0 || freeBuildMode ? (
-                  <>
-                    <Crosshair className="w-3.5 h-3.5 shrink-0" />
-                    <span>Fire [Space]</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                    <span>Boop [Space]</span>
-                  </>
-                )}
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>Boop [Space]</span>
               </button>
             </div>
           )}

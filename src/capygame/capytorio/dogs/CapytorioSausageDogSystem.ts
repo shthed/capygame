@@ -3833,9 +3833,11 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     heroLx: number,
     heroLz: number,
     maxRangeTiles: number = SAUSAGE_DOG_BOOP_RANGE_TILES,
-    out?: { dogId: number; distTiles: number; lx: number; lz: number }
+    out?: { dogId: number; distTiles: number; lx: number; lz: number },
+    attackingOnly: boolean = false
   ): { dogId: number; distTiles: number; lx: number; lz: number } | null {
     if (!Number.isFinite(heroLx) || !Number.isFinite(heroLz)) return null;
+    if (attackingOnly && this.peacefulMode) return null;
     const safeRange = Number.isFinite(maxRangeTiles) ? Math.max(0.5, maxRangeTiles) : SAUSAGE_DOG_BOOP_RANGE_TILES;
     const maxMeters = safeRange * DOG_TILE_SIZE;
     let bestActiveDog: CapytorioSausageDogState | null = null;
@@ -3849,6 +3851,14 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         dog.state === 'underground' ||
         dog.state === 'sleeping' ||
         dog.state === 'entering_kennel'
+      ) {
+        continue;
+      }
+      if (
+        attackingOnly &&
+        dog.state !== 'raiding' &&
+        dog.state !== 'snacking' &&
+        dog.state !== 'splitter'
       ) {
         continue;
       }

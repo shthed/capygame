@@ -1146,6 +1146,7 @@ export interface CapytorioUiSnapshot {
   unpoweredMachineCount: number;
   solarOutput01: number;
   selectedTool: string;
+  inspectPipetteMode?: boolean;
   selectedDir: CapytorioDirection;
   selectedFlipped: boolean;
   selectedRecipeId: CapytorioRecipeId;
@@ -1638,6 +1639,7 @@ export class CapytorioFactoryEngine {
 
   // Player build tool state (Inspect / Mine activated by default)
   public selectedTool: string = 'mine';
+  public inspectPipetteMode: boolean = false;
   public selectedDir: CapytorioDirection = 1; // East (+X) by default
   public selectedFlipped = false; // Left output by default; true = flipped Right output for asymmetric buildings
   public selectedRecipeId: CapytorioRecipeId = getDefaultAssemblerRecipeId();
@@ -9594,19 +9596,29 @@ export class CapytorioFactoryEngine {
 
       const existingM = this.getMachineAt(step.gx, step.gz);
       let stepHasBelt = false;
+      let jumpedUnderground = false;
 
       if (existingM) {
         if (existingM.type === 'belt') {
-          stepHasBelt = true;
-          if (this.setBeltDirectionAt(step.gx, step.gz, targetDir)) {
-            reorientedDelta++;
-            session.reorientedCount++;
-            changedTiles.push({ gx: step.gx, gz: step.gz, kind: 'reorient' });
+          const isPerpendicularCrossingBelt =
+            session.allowPlace &&
+            activeFlowMode === 'forward' &&
+            session.autoUnderground !== false &&
+            beltJumpMap !== null &&
+            existingM.dir !== targetDir &&
+            existingM.dir !== oppositeCapytorioDir(targetDir);
+          if (!isPerpendicularCrossingBelt) {
+            stepHasBelt = true;
+            if (this.setBeltDirectionAt(step.gx, step.gz, targetDir)) {
+              reorientedDelta++;
+              session.reorientedCount++;
+              changedTiles.push({ gx: step.gx, gz: step.gz, kind: 'reorient' });
+            }
           }
         }
       } else if (session.allowPlace) {
-        // Check if we crossed one or more obstacle tiles along this axis and can auto-jump with Underground belts!
-        let jumpedUnderground = false;
+        // Check if we crossed one or more obstacle tiles (including perpendicular belts/tunnels)
+        // along this axis and can auto-jump with Underground belts!
         if (
           session.autoUnderground !== false &&
           activeFlowMode === 'forward' &&
@@ -9624,7 +9636,7 @@ export class CapytorioFactoryEngine {
             Boolean(behindM && behindM.type !== 'belt' && behindM.type !== 'tunnel') ||
             Boolean(
               behindM &&
-                behindM.type === 'belt' &&
+                (behindM.type === 'belt' || behindM.type === 'tunnel') &&
                 behindM.dir !== targetDir &&
                 behindM.dir !== oppositeCapytorioDir(targetDir)
             );
@@ -9707,6 +9719,7 @@ export class CapytorioFactoryEngine {
 
       if (
         stepHasBelt &&
+        !jumpedUnderground &&
         activeFlowMode === 'forward' &&
         session.lastTravelDir !== null &&
         step.travelDir !== session.lastTravelDir
@@ -11155,6 +11168,10 @@ export class CapytorioFactoryEngine {
     };
   }
 
+  public isInHistoryBatch(): boolean {
+    return this.activeHistoryBatch !== null;
+  }
+
   public beginHistoryBatch(label: string): void {
     if (this.isReplayingHistory || this.activeHistoryBatch) return;
     this.activeHistoryBatch = { label, deltas: [], railDeltas: [] };
@@ -12554,6 +12571,20 @@ export class CapytorioFactoryEngine {
     originGz: number
   ): { placedCount: number; skippedCount: number; updatedRecipesCount: number } {
     return pasteBlueprintAtInHost(this.blueprintHost, originGx, originGz);
+  }
+
+  public getActiveBlueprintStride(): { width: number; height: number } | null {
+    if (!this.clipboard) return null;
+    const bounds = computeBlueprintBoundsPure(
+      this.clipboard.entries,
+      this.clipboard.rails,
+      this.clipboard.tiles
+    );
+    if (bounds.width <= 0 && bounds.height <= 0) return null;
+    return {
+      width: Math.max(1, bounds.width),
+      height: Math.max(1, bounds.height),
+    };
   }
 
   public undoCut(): { restoredCount: number } {
@@ -19132,6 +19163,7 @@ export class CapytorioFactoryEngine {
       unpoweredMachineCount: this.unpoweredMachineCount,
       solarOutput01: +this.solarOutput01.toFixed(3),
       selectedTool: this.selectedTool,
+      inspectPipetteMode: this.inspectPipetteMode,
       selectedDir: this.selectedDir,
       selectedFlipped: this.selectedFlipped,
       selectedRecipeId: this.selectedRecipeId,
@@ -19322,8 +19354,11 @@ export class CapytorioFactoryEngine {
         return this.railNetwork.getUpcomingManualJunction(tr.id) !== null;
       })(),
       nearestBoopDog:
-        this.sausageDogSystem && !this.vehicleSystem?.getEmbarkedVehicle() && !this.getEmbarkedTrain()
-          ? this.sausageDogSystem.getNearestDogForBoop(this.heroLx, this.heroLz, 3.8)
+        this.sausageDogSystem &&
+        !this.sausageDogSystem.isPeacefulMode() &&
+        !this.vehicleSystem?.getEmbarkedVehicle() &&
+        !this.getEmbarkedTrain()
+          ? this.sausageDogSystem.getNearestDogForBoop(this.heroLx, this.heroLz, 3.8, undefined, true)
           : null,
       heroWeaponLoadout: {
         activeSlotIndex: this.heroWeaponLoadout.activeSlotIndex,

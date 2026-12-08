@@ -630,14 +630,24 @@ test('Test 10: PlayStyleManager & CapyGameView camera, exit-zoom, Escape, touchc
     /if \(!mgr\.isAnatomyExplorerActive\(\)\) \{\s*const focused = mgr\.focusAnatomySubsystem\(selectedAnatomySubsystemRef\.current\);/
   );
 
-  // 8. Capytorio hover ghost suppressed while Anatomy Explorer is active, and dropdown trigger has aria-expanded
+  // 8. Capytorio hover ghost suppressed while Anatomy Explorer is active, and Organs remains a zoom-in hidden easter egg (no menu/top-bar Organs buttons)
   assert.match(
     capyGameViewSrc,
     /!managerRef\.current\.(?:isSeamlessZoomActive\(\)|getUniverseScaleTelemetry\(\)\.active) &&\s*!managerRef\.current\.isAnatomyExplorerActive\(\)/
   );
-  assert.match(
-    capyGameViewSrc,
-    /data-testid="menu-organs-explorer-btn"\s*aria-expanded=\{isOrgansMenuOpen\}/
+  assert.equal(
+    capyGameViewSrc.includes('data-testid="menu-organs-explorer-btn"'),
+    false,
+    'Organs & 3D Biology button must be removed from top-menu-dropdown (hidden zoom-in easter egg)'
+  );
+  assert.equal(
+    capyGameViewSrc.includes('data-testid="toggle-organs-menu-btn"'),
+    false,
+    'Top-bar Organs button must be removed so Organs & 3D Biology only triggers on close zoom'
+  );
+  assert.ok(
+    capyGameViewSrc.includes('<LazyCapyOrgansMenu'),
+    'LazyCapyOrgansMenu must remain mounted when zoom-in anatomy cutaway activates'
   );
 });
 

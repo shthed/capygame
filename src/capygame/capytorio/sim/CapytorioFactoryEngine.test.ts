@@ -3780,8 +3780,8 @@ test('Capytorio Copy/Cut/Paste movement: pointer routing, blueprint footprint hi
       pointerType: 'mouse',
       hasLockedPasteAnchor: true,
     }),
-    'position_blueprint',
-    'Dragging directly on a locked blueprint ghost repositions the ghost'
+    'stamp_blueprint',
+    'Desktop mouse left-click/drag in Paste mode immediately builds & smart-tiles blueprints'
   );
   assert.equal(
     resolveCapytorioClipboardPointerAction({
@@ -3794,8 +3794,8 @@ test('Capytorio Copy/Cut/Paste movement: pointer routing, blueprint footprint hi
       pointerType: 'mouse',
       hasLockedPasteAnchor: false,
     }),
-    'paste_tap_or_move',
-    'Desktop mouse press with an unlocked hover-following ghost allows tap-to-lock or drag-to-move'
+    'stamp_blueprint',
+    'Desktop mouse press with an unlocked hover-following ghost immediately stamps & smart-tiles'
   );
   assert.equal(
     resolveCapytorioClipboardPointerAction({
@@ -3809,7 +3809,7 @@ test('Capytorio Copy/Cut/Paste movement: pointer routing, blueprint footprint hi
       hasLockedPasteAnchor: false,
     }),
     'position_blueprint',
-    'Touch drag directly on an unlocked ghost still slides the ghost'
+    'Touch drag directly on a blueprint ghost still slides/positions the ghost before tapping Place'
   );
   assert.equal(
     resolveCapytorioClipboardPointerAction({
