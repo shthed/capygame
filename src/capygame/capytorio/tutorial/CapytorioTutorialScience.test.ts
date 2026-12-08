@@ -437,7 +437,18 @@ function runScienceAdoptAndMilitaryForSeed(seed: number): void {
         { maxStage: 'military' }
       );
       runner.setSpeed(4);
+      const tStartPlan = performance.now();
       const startSnap = runner.start();
+      const startPlanMs = performance.now() - tStartPlan;
+      assert.ok(
+        startPlanMs < 2000,
+        `Seed ${seed}: Red/Green Science prefix-sum planning must stay fast (< 2000ms), took ${Math.round(startPlanMs)}ms`
+      );
+      assert.equal(
+        engine.freeBuildMode,
+        false,
+        `Seed ${seed}: Science tutorial must preserve engine.freeBuildMode === false`
+      );
       assert.notEqual(
         startSnap.status,
         'blocked',
@@ -1125,13 +1136,13 @@ test('Smart Coal Power headroom audit detects constrained grids and Science runn
       `Lightly loaded Starter grid should pass headroom audit: ${JSON.stringify(healthyAudit)}`
     );
 
-    // Simulate a heavy mid-game factory (+29 MW base draw on the 40 MW Landing Pad -> ~80% load > 78%)
-    // so adding a real 3.6 MW Coal Power plant drops utilization below 78% and restores full headroom.
+    // Simulate a heavy mid-game factory (~32.5 MW base draw on the 40 MW Landing Pad -> ~81% load > 78%)
+    // so adding a real 3.6 MW Coal Power plant drops utilization below 78% (~74.5%) and restores full headroom.
     const origGetElectricNet = engine.getElectricNetworkSnapshot.bind(engine);
     engine.getElectricNetworkSnapshot = ((netId?: number) => {
       const snap = origGetElectricNet(netId);
       if (!snap) return null;
-      const simulatedDemand = snap.totalDemandMw + 29.0;
+      const simulatedDemand = Math.max(snap.totalDemandMw, 32.5);
       const sat = snap.maxCapacityMw > 1e-4 ? Math.min(1, snap.maxCapacityMw / Math.max(1e-4, simulatedDemand)) : 0;
       return {
         ...snap,

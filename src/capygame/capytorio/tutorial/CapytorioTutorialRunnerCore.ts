@@ -27,6 +27,7 @@ import type { SmartPipeDragSession } from '../core/CapytorioSmartDragPlanner';
 import {
   computeMachineSizeForDir,
   tileKey,
+  withTutorialFreeBuild,
   type GridCoord,
   type PlannedBeltDrag,
   type PlannedMachineBuild,
@@ -512,13 +513,15 @@ export function placePlannedMachineOnEngine(
   }
 
   host?.setSelectedTool?.(toolId);
-  const res = engine.placeMachine(
-    toolId,
-    build.gx,
-    build.gz,
-    build.dir,
-    build.recipeId,
-    Boolean(build.flipped)
+  const res = withTutorialFreeBuild(engine, () =>
+    engine.placeMachine(
+      toolId,
+      build.gx,
+      build.gz,
+      build.dir,
+      build.recipeId,
+      Boolean(build.flipped)
+    )
   );
   if (!res.ok) {
     return { ok: false, alreadyMatched: false, reason: res.reason };
@@ -1089,7 +1092,9 @@ export class TutorialSmartBeltExecutor {
         return { done: false, cooldownSec: computeTutorialBeltStepCooldownSec(false, speed) };
       }
       this.host.setSelectedTool?.('underground_belt');
-      const res = this.engine.placeMachine('underground_belt', tile.gx, tile.gz, tunnelPair.dir);
+      const res = withTutorialFreeBuild(this.engine, () =>
+        this.engine.placeMachine('underground_belt', tile.gx, tile.gz, tunnelPair.dir)
+      );
       if (res.ok) {
         callbacks.onPlacedCount(1);
         this.host.onMachinePlaced?.(tile.gx, tile.gz, 'tunnel');
@@ -1158,42 +1163,44 @@ export class TutorialSmartBeltExecutor {
 
     this.host.setSelectedTool?.('transport_belt');
     let placedOk = false;
-    if (!this.dragSession) {
-      const direct = this.engine.placeMachine('transport_belt', tile.gx, tile.gz, dir);
-      placedOk = direct.ok;
-      if (placedOk) {
-        this.dragSession = this.engine.createSmartBeltDragSession(
-          'transport_belt',
-          tile.gx,
-          tile.gz,
-          true,
-          false,
-          false
-        );
+    withTutorialFreeBuild(this.engine, () => {
+      if (!this.dragSession) {
+        const direct = this.engine.placeMachine('transport_belt', tile.gx, tile.gz, dir);
+        placedOk = direct.ok;
+        if (placedOk) {
+          this.dragSession = this.engine.createSmartBeltDragSession(
+            'transport_belt',
+            tile.gx,
+            tile.gz,
+            true,
+            false,
+            false
+          );
+        }
+      } else {
+        const stepRes = this.engine.stepSmartBeltDrag(this.dragSession, tile.gx, tile.gz);
+        placedOk = stepRes.placedDelta > 0 || Boolean(this.engine.getMachineAt(tile.gx, tile.gz));
+        if (!placedOk) {
+          this.dragSession = null;
+        }
       }
-    } else {
-      const stepRes = this.engine.stepSmartBeltDrag(this.dragSession, tile.gx, tile.gz);
-      placedOk = stepRes.placedDelta > 0 || Boolean(this.engine.getMachineAt(tile.gx, tile.gz));
-      if (!placedOk) {
-        this.dragSession = null;
-      }
-    }
 
-    // Fallback direct placement if drag step didn't reach an isolated/post-tunnel tile
-    if (!placedOk) {
-      const direct = this.engine.placeMachine('transport_belt', tile.gx, tile.gz, dir);
-      placedOk = direct.ok;
-      if (placedOk) {
-        this.dragSession = this.engine.createSmartBeltDragSession(
-          'transport_belt',
-          tile.gx,
-          tile.gz,
-          true,
-          false,
-          false
-        );
+      // Fallback direct placement if drag step didn't reach an isolated/post-tunnel tile
+      if (!placedOk) {
+        const direct = this.engine.placeMachine('transport_belt', tile.gx, tile.gz, dir);
+        placedOk = direct.ok;
+        if (placedOk) {
+          this.dragSession = this.engine.createSmartBeltDragSession(
+            'transport_belt',
+            tile.gx,
+            tile.gz,
+            true,
+            false,
+            false
+          );
+        }
       }
-    }
+    });
 
     // Always align placed surface belt to exact planned outgoing direction (handles corners, pre-tunnels, and finalDirOverride)
     const placedBelt = this.engine.getMachineAt(tile.gx, tile.gz);
@@ -1298,7 +1305,9 @@ export class TutorialSmartPipeExecutor {
       const pair = tEntry ?? tExit!;
       const dir: CapytorioDirection = tEntry ? pair.dir : (((pair.dir + 2) & 3) as CapytorioDirection);
       this.host.setSelectedTool?.('pipe_to_ground');
-      const res = this.engine.placeMachine('pipe_to_ground', tile.gx, tile.gz, dir);
+      const res = withTutorialFreeBuild(this.engine, () =>
+        this.engine.placeMachine('pipe_to_ground', tile.gx, tile.gz, dir)
+      );
       if (res.ok) {
         callbacks.onPlacedCount(1);
         this.host.onMachinePlaced?.(tile.gx, tile.gz, 'chest');
@@ -1315,20 +1324,22 @@ export class TutorialSmartPipeExecutor {
     if (!existing) {
       this.host.setSelectedTool?.('pipe');
       let placedOk = false;
-      if (!this.dragSession) {
-        this.dragSession = this.engine.createSmartPipeDragSession('pipe', tile.gx, tile.gz);
-        placedOk = Boolean(this.engine.getMachineAt(tile.gx, tile.gz));
-      } else {
-        const stepRes = this.engine.stepSmartPipeDrag(this.dragSession, tile.gx, tile.gz);
-        placedOk = stepRes.placedDelta > 0 || Boolean(this.engine.getMachineAt(tile.gx, tile.gz));
-        if (!placedOk) {
-          this.dragSession = null;
+      withTutorialFreeBuild(this.engine, () => {
+        if (!this.dragSession) {
+          this.dragSession = this.engine.createSmartPipeDragSession('pipe', tile.gx, tile.gz);
+          placedOk = Boolean(this.engine.getMachineAt(tile.gx, tile.gz));
+        } else {
+          const stepRes = this.engine.stepSmartPipeDrag(this.dragSession, tile.gx, tile.gz);
+          placedOk = stepRes.placedDelta > 0 || Boolean(this.engine.getMachineAt(tile.gx, tile.gz));
+          if (!placedOk) {
+            this.dragSession = null;
+          }
         }
-      }
-      if (!placedOk) {
-        const direct = this.engine.placeMachine('pipe', tile.gx, tile.gz, 0);
-        placedOk = direct.ok;
-      }
+        if (!placedOk) {
+          const direct = this.engine.placeMachine('pipe', tile.gx, tile.gz, 0);
+          placedOk = direct.ok;
+        }
+      });
       if (placedOk) {
         callbacks.onPlacedCount(1);
         this.host.onMachinePlaced?.(tile.gx, tile.gz, 'chest');

@@ -959,7 +959,7 @@ export function planChemicalScienceWingForEngine(
       Object.assign(poleBudget, tryBudget);
       registerStampZone(zoneMap, candInst, 'science_wing', reserved, {
         id: 'science_blue_pack_planned',
-        preferredBufferTiles: DEFAULT_MODULE_CLEARANCE_TILES,
+        preferredBufferTiles: 6,
         reserveRunwayInHardSet: true,
       });
       chosenBluePack = {
@@ -1252,7 +1252,7 @@ export function planChemicalScienceWingForEngine(
     Object.assign(poleBudget, tryBudget);
     registerStampZone(zoneMap, candInst, 'oil_refinery', reserved, {
       id: 'science_blue_oil_refinery_planned',
-      preferredBufferTiles: DEFAULT_MODULE_CLEARANCE_TILES,
+      preferredBufferTiles: 6,
       reserveRunwayInHardSet: false,
     });
     chosenRefinery = {
@@ -1443,7 +1443,7 @@ export function planChemicalScienceWingForEngine(
       Object.assign(poleBudget, tryBudget);
       registerStampZone(zoneMap, candInst, 'science_wing', reserved, {
         id: 'science_blue_red_circuit_planned',
-        preferredBufferTiles: DEFAULT_MODULE_CLEARANCE_TILES,
+        preferredBufferTiles: 6,
         reserveRunwayInHardSet: false,
       });
       chosenRedCircuit = {
@@ -1618,7 +1618,7 @@ export function planChemicalScienceWingForEngine(
       Object.assign(poleBudget, tryBudget);
       registerStampZone(zoneMap, candInst, 'science_wing', reserved, {
         id: 'science_blue_engine_planned',
-        preferredBufferTiles: DEFAULT_MODULE_CLEARANCE_TILES,
+        preferredBufferTiles: 6,
         reserveRunwayInHardSet: false,
       });
       chosenEngine = {

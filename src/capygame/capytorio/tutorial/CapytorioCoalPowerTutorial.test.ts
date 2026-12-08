@@ -1033,10 +1033,10 @@ test('CapytorioCoalPowerTutorialRunner: Seed 1593868273 regression builds 3.6 MW
   }
 });
 
-test('CapytorioCoalPowerTutorialRunner: completes cleanly in Free Build Mode with 0 UFO items and 0 pocket items', () => {
+test('CapytorioCoalPowerTutorialRunner: completes cleanly in scoped Tutorial Free Build Mode with 0 UFO items, 0 pocket items, and engine.freeBuildMode === false preserved', () => {
   try {
     const engine = createEngineForSeed(1042, 'default');
-    engine.freeBuildMode = true;
+    engine.freeBuildMode = false;
     engine.takeLandingPadItemsToPocket();
     const pocket = (engine as unknown as { pocketItems: Record<string, number> }).pocketItems;
     for (const k of Object.keys(pocket)) {
@@ -1053,7 +1053,12 @@ test('CapytorioCoalPowerTutorialRunner: completes cleanly in Free Build Mode wit
     assert.equal(
       snap.status,
       'completed',
-      `Free Build Coal Power Tutorial must complete, got ${snap.status}: ${snap.actionDetail}`
+      `Scoped Free Build Coal Power Tutorial must complete, got ${snap.status}: ${snap.actionDetail}`
+    );
+    assert.equal(
+      engine.freeBuildMode,
+      false,
+      'Scoped tutorial Free Build Mode must leave engine.freeBuildMode === false untouched after completion'
     );
     assert.equal(snap.machinesFromUfo, 0, 'Free Build must skip UFO salvage');
     assert.equal(snap.machinesCrafted, 0, 'Free Build must skip pocket crafting');

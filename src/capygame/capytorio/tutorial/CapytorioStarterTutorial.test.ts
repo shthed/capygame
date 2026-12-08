@@ -26,10 +26,12 @@ import {
 } from '../core/CapytorioMapExchangeCodec';
 import {
   computeDirectInsertionFoundryForDrill,
+  computeMatchedSmelterFurnaceCount,
   forEachSmelterExpansionCorridorTile,
   planStarterFactoryForEngine,
   routeBeltWithTunnels,
   routeWalkableHeroPath,
+  STARTER_FULL_BELT_TARGET_DRILLS,
   STARTER_RESOURCE_TYPES,
   tileKey,
 } from './CapytorioStarterTutorialPlanner';
@@ -171,9 +173,14 @@ test('CapytorioStarterTutorialPlanner: discovers all 4 starter patches and plans
         `Seed ${seed}: Starter tutorial must NOT revisit Stone in a separate stone_brick_smelter phase`
       );
       assert.equal(
+        plan.phases.some((p) => p.actions.some((a) => a.kind === 'collect_ufo')),
+        false,
+        `Seed ${seed}: Starter tutorial must run in scoped Free Build Mode with zero collect_ufo actions`
+      );
+      assert.equal(
         plan.phases[0].actions[0]?.kind,
-        'collect_ufo',
-        `Seed ${seed}: Action #1 must collect all starter items from UFO first`
+        'place_machine',
+        `Seed ${seed}: Action #1 must start building the Stone outpost directly without UFO salvage`
       );
       assert.ok(
         plan.stoneBootstrapDrills.length >= 1,
@@ -639,44 +646,34 @@ test('CapytorioStarterTutorialRunner: collects UFO items first, walks while pock
       );
       assert.ok(completedSnap !== null, `Seed ${seed} (repro: CAPY_TUTORIAL_SEED=${seed}): onCompleted callback must fire`);
 
-      // Verify UFO starter salvage was collected completely FIRST before building anything
+      // Verify Scoped Tutorial Free Build Mode: completes with 0 UFO salvage, 0 pocket-crafting,
+      // 0 hand-mining, and leaves the player's own `engine.freeBuildMode` setting untouched!
       assert.equal(
-        ufoEmptiedBeforeFirstPlacement,
-        true,
-        `Seed ${seed}: all starter items must be collected from the UFO Landing Pad before first machine placement`
+        engine.freeBuildMode,
+        false,
+        `Seed ${seed}: scoped tutorial Free Build Mode must leave engine.freeBuildMode === false untouched`
       );
-
-      // Verify walk-while-pocket-crafting and streaming belt placement happened naturally during the run!
-      assert.ok(
-        walkedWhileCraftingCount >= 5,
-        `Seed ${seed}: Capybara should walk toward build sites while pocket-crafting, saw ${walkedWhileCraftingCount} ticks`
+      assert.equal(
+        finalSnap.machinesFromUfo,
+        0,
+        `Seed ${seed}: tutorials must not salvage or depend on UFO Landing Pad items, got ${finalSnap.machinesFromUfo}`
       );
-      assert.ok(
-        beltsPlacedWhileCrafting >= 1,
-        `Seed ${seed}: autopilot should start placing belts while remaining belts are still crafting, saw ${beltsPlacedWhileCrafting}`
+      assert.equal(
+        finalSnap.machinesCrafted,
+        0,
+        `Seed ${seed}: tutorials must not pocket-craft machines, got ${finalSnap.machinesCrafted}`
       );
-
-      // Never pick up directly from belts, and keep Iron chest trips batched
+      assert.equal(
+        finalSnap.oreHandMined,
+        0,
+        `Seed ${seed}: tutorials must not hand-mine ore, got ${finalSnap.oreHandMined}`
+      );
       assert.equal(
         directBeltPickups,
         0,
         `Seed ${seed}: autopilot must NEVER collect items directly from belts, got ${directBeltPickups}`
       );
-      assert.ok(
-        supplyChestTrips >= 0 && supplyChestTrips <= 14,
-        `Seed ${seed}: expected batched Iron chest trips in [0..14], got ${supplyChestTrips}`
-      );
-
-      // Strict acquired-stock assertions: every placed machine comes from pocket-crafting or UFO salvage
       assert.ok(placements >= 40, `Seed ${seed}: expected full starter factory built, got ${placements}`);
-      assert.ok(
-        finalSnap.machinesFromUfo >= 16,
-        `Seed ${seed}: UFO salvage must credit at least 16 Electric furnaces, got ${finalSnap.machinesFromUfo}`
-      );
-      assert.ok(
-        finalSnap.machinesCrafted + finalSnap.machinesFromUfo >= finalSnap.machinesPlaced,
-        `Seed ${seed}: every placed machine must be pocket-crafted or salvaged from UFO: crafted=${finalSnap.machinesCrafted}, ufo=${finalSnap.machinesFromUfo}, placed=${finalSnap.machinesPlaced}`
-      );
       for (const m of CAPYTORIO_HOTBAR_ORDER) {
         assert.ok(
           engine.getPocketItemCount(m) >= starterMachinesBefore[m],
@@ -850,9 +847,15 @@ test('CapytorioStarterTutorialRunner: dynamically re-routes belts around mid-run
   }
 });
 
-test('CapytorioStarterTutorialRunner: recovers from empty-chest stall by self-repairing a sabotaged upstream link', () => {
+test('CapytorioStarterTutorialRunner: completes in scoped Tutorial Free Build Mode with 0 UFO items, 0 pocket items, and engine.freeBuildMode === false preserved', () => {
   try {
     const engine = createEngineForSeed(421337, 'default');
+    engine.freeBuildMode = false;
+    // Strip ALL UFO Landing Pad items and ALL pocket items to prove zero starter-item dependency
+    engine.takeLandingPadItemsToPocket();
+    (engine as unknown as { pocketItems: Record<string, number> }).pocketItems = {};
+    assert.equal(engine.getLandingPadStoredCount(), 0);
+
     const hero = { x: 0, z: 4.35 };
     const runner = new CapytorioStarterTutorialRunner(engine, {
       getHeroLocalPos(out) {
@@ -863,49 +866,35 @@ test('CapytorioStarterTutorialRunner: recovers from empty-chest stall by self-re
     runner.start();
     runner.setSpeed(4);
 
-    const plan = runner.getPlan()!;
-    const ironChestTile = plan.supplyChests.ironPlate;
-    // The upstream Iron chest Inserter is the second-to-last item in upstreamIronBuilds
-    const chestInsBuild = plan.upstreamIronBuilds[plan.upstreamIronBuilds.length - 2];
-    let sabotaged = false;
-
     for (let step = 0; step < 7500; step++) {
       if (runner.getStatus() === 'completed' || runner.getStatus() === 'blocked') break;
-      // Once Phase 4 (Gear Line) starts, demolish the Iron chest Inserter, empty the Iron plate chest,
-      // and drain remaining pocket iron plates/gears so the runner must restock from the sabotaged chest!
-      if (!sabotaged && runner.getSnapshot().phaseIndex === 3) {
-        const chest = engine.getMachineAt(ironChestTile.gx, ironChestTile.gz);
-        const ins = engine.getMachineAt(chestInsBuild.gx, chestInsBuild.gz);
-        if (chest && ins) {
-          engine.demolishAt(chestInsBuild.gx, chestInsBuild.gz);
-          chest.outputBuffer = {};
-          const pocket = (engine as unknown as { pocketItems: Record<string, number> }).pocketItems;
-          delete pocket.iron_plate;
-          delete pocket.iron_gear_wheel;
-          sabotaged = true;
-        }
-      }
       stepRunnerSim(engine, runner, hero, 0.05);
     }
 
-    assert.equal(sabotaged, true, 'Test should have sabotaged the Iron plate chest Inserter');
+    const snap = runner.getSnapshot();
     assert.equal(
-      runner.getStatus(),
+      snap.status,
       'completed',
-      `Runner should diagnose empty-chest stall, repair upstream link, and complete cleanly, got ${runner.getStatus()} (${runner.getSnapshot().actionDetail})`
+      `Scoped Free Build Starter tutorial must complete with 0 UFO/pocket items, got ${snap.status} (${snap.actionDetail})`
     );
-    assert.ok(
-      runner.getDiagnostics().upstreamRepairsCompleted >= 1,
-      `Expected >= 1 upstream self-repair completed, got ${runner.getDiagnostics().upstreamRepairsCompleted}`
+    assert.equal(
+      engine.freeBuildMode,
+      false,
+      'Scoped tutorial Free Build Mode must leave engine.freeBuildMode === false untouched after completion'
     );
+    assert.equal(snap.machinesFromUfo, 0, 'Must salvage 0 items from UFO Landing Pad');
+    assert.equal(snap.machinesCrafted, 0, 'Must craft 0 machines in pocket');
+    assert.equal(snap.oreHandMined, 0, 'Must hand-mine 0 ore');
+    assert.ok(snap.machinesPlaced >= 80, `Expected full-belt starter factory placed, got ${snap.machinesPlaced}`);
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }
 });
 
-test('CapytorioStarterTutorialRunner: protects starter pocket stock if player cancels a queued craft mid-tutorial', () => {
+test('CapytorioStarterTutorialRunner: never enqueues pocket crafts or drains pre-existing starter pocket stock', () => {
   try {
     const engine = createEngineForSeed(421337, 'default');
+    engine.freeBuildMode = false;
     const starterDrillsBefore = engine.getPocketItemCount('electric_mining_drill');
     const hero = { x: 0, z: 4.35 };
     const runner = new CapytorioStarterTutorialRunner(engine, {
@@ -917,26 +906,23 @@ test('CapytorioStarterTutorialRunner: protects starter pocket stock if player ca
     runner.start();
     runner.setSpeed(4);
 
-    let cancelledOnce = false;
-    for (let step = 0; step < 3000; step++) {
+    let maxCraftQueueSeen = 0;
+    for (let step = 0; step < 6000; step++) {
       if (runner.getStatus() === 'completed' || runner.getStatus() === 'blocked') break;
       stepRunnerSim(engine, runner, hero, 0.05);
-      if (!cancelledOnce && engine.craftingQueue.length > 0) {
-        const drillCraft = engine.craftingQueue.find(
-          (q) => q.kind === 'recipe' && q.resultId === 'electric_mining_drill'
-        );
-        if (drillCraft) {
-          engine.cancelCraftQueueItem(drillCraft.uid);
-          cancelledOnce = true;
-        }
+      if (engine.craftingQueue.length > maxCraftQueueSeen) {
+        maxCraftQueueSeen = engine.craftingQueue.length;
       }
     }
 
-    assert.equal(cancelledOnce, true, 'Test should have cancelled at least one queued drill craft');
-    assert.ok(
-      engine.getPocketItemCount('electric_mining_drill') >= starterDrillsBefore,
-      `Starter drill stock must remain >= ${starterDrillsBefore} even after a cancelled craft, got ${engine.getPocketItemCount('electric_mining_drill')}`
+    assert.equal(runner.getStatus(), 'completed', 'Starter tutorial must complete cleanly');
+    assert.equal(maxCraftQueueSeen, 0, 'Starter tutorial must never enqueue pocket crafts under scoped Free Build Mode');
+    assert.equal(
+      engine.getPocketItemCount('electric_mining_drill'),
+      starterDrillsBefore,
+      `Starter drill stock must remain completely untouched at ${starterDrillsBefore}`
     );
+    assert.equal(engine.freeBuildMode, false, 'engine.freeBuildMode must remain false');
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }
@@ -1434,25 +1420,40 @@ test('CapytorioStarterTutorialPlanner: builds scalable opposing Iron and Copper 
 
     assert.equal(plan.ironSmelterPairs.length, 0, 'Fresh plan must never use direct-insertion Iron pairs');
     assert.equal(plan.copperSmelterPairs.length, 0, 'Fresh plan must never use direct-insertion Copper pairs');
-    assert.equal(plan.ironMiningDrills.length, 4, 'Default seed should plan 4 opposing scalable Iron drills');
+    assert.ok(
+      plan.ironMiningDrills.length >= 8 && plan.ironMiningDrills.length <= STARTER_FULL_BELT_TARGET_DRILLS,
+      `Default seed should scale Iron drills toward a full yellow belt (8..24), got ${plan.ironMiningDrills.length}`
+    );
     const leftDrills = plan.ironMiningDrills.filter((d) => d.side === 'left');
     const rightDrills = plan.ironMiningDrills.filter((d) => d.side === 'right');
-    assert.equal(leftDrills.length, 2, 'Expected 2 drills on left side of Iron ore belt');
-    assert.equal(rightDrills.length, 2, 'Expected 2 drills on right side of Iron ore belt');
+    assert.ok(leftDrills.length >= 2, `Expected >= 2 drills on left side of Iron ore belt, got ${leftDrills.length}`);
+    assert.ok(rightDrills.length >= 2, `Expected >= 2 drills on right side of Iron ore belt, got ${rightDrills.length}`);
 
-    assert.equal(plan.copperMiningDrills.length, 2, 'Default seed should plan 2 opposing scalable Copper drills');
-    assert.equal(plan.copperMiningDrills.filter((d) => d.side === 'left').length, 1);
-    assert.equal(plan.copperMiningDrills.filter((d) => d.side === 'right').length, 1);
+    assert.ok(
+      plan.copperMiningDrills.length >= 8 && plan.copperMiningDrills.length <= STARTER_FULL_BELT_TARGET_DRILLS,
+      `Default seed should scale Copper drills toward a full yellow belt (8..24), got ${plan.copperMiningDrills.length}`
+    );
+    assert.ok(plan.copperMiningDrills.filter((d) => d.side === 'left').length >= 2);
+    assert.ok(plan.copperMiningDrills.filter((d) => d.side === 'right').length >= 2);
 
     assert.ok(plan.ironSmelterArray, 'Expected separate off-patch Iron smelting array');
     const smelt = plan.ironSmelterArray!;
+    const expectedIronFurnaces = computeMatchedSmelterFurnaceCount(plan.ironMiningDrills.length);
     assert.equal(smelt.layout, 'double_row', 'Default seed should build 2-sided counter-flow double-row Iron smelting column');
     assert.ok(smelt.splitter, 'Double-row Iron smelting array must split incoming Iron ore onto outer belts via a Splitter');
     assert.equal(smelt.oreBelts.length, 2, 'Double-row Iron smelting array must run 2 parallel outer Iron ore belts');
-    assert.equal(smelt.furnaces.length, 4, 'Double-row Iron smelting array must place 4 off-patch Electric furnaces');
-    assert.equal(smelt.inputInserters.length, 4, 'Must place 4 explicit Iron ore input Inserters');
-    assert.equal(smelt.outputInserters.length, 4, 'Must place 4 explicit Iron plate output Inserters');
+    assert.equal(
+      smelt.furnaces.length,
+      expectedIronFurnaces,
+      `Double-row Iron smelting array must match ${plan.ironMiningDrills.length} drills with ${expectedIronFurnaces} Electric furnaces, got ${smelt.furnaces.length}`
+    );
+    assert.equal(smelt.inputInserters.length, expectedIronFurnaces, 'Must place matched Iron ore input Inserters');
+    assert.equal(smelt.outputInserters.length, expectedIronFurnaces, 'Must place matched Iron plate output Inserters');
     assert.equal(smelt.oreOverlap, 0, 'Default seed off-patch Iron smelting array should sit completely off all ore');
+    assert.ok(
+      (smelt.outwardAlignment ?? 0) > 0.15,
+      `Iron smelting line must face radially outward away from Landing Pad for infinite expansion, got outwardAlignment=${smelt.outwardAlignment}`
+    );
     assert.ok(smelt.bufferInserter && smelt.bufferChest, 'Counter-flow Iron smelting array must include inline buffer chest & inserter');
     assert.equal(
       smelt.plateBeltTunnels.length,
@@ -1470,9 +1471,18 @@ test('CapytorioStarterTutorialPlanner: builds scalable opposing Iron and Copper 
 
     assert.ok(plan.copperSmelterArray, 'Expected separate off-patch Copper smelting array');
     const cuSmelt = plan.copperSmelterArray!;
+    const expectedCopperFurnaces = computeMatchedSmelterFurnaceCount(plan.copperMiningDrills.length);
     assert.equal(cuSmelt.layout, 'double_row', 'Default seed should build 2-sided counter-flow double-row Copper smelting column');
     assert.ok(cuSmelt.splitter, 'Double-row Copper smelting array must split incoming Copper ore onto outer belts via a Splitter');
-    assert.equal(cuSmelt.furnaces.length, 2, 'Double-row Copper smelting array must place 2 opposing off-patch Electric furnaces');
+    assert.equal(
+      cuSmelt.furnaces.length,
+      expectedCopperFurnaces,
+      `Double-row Copper smelting array must match ${plan.copperMiningDrills.length} drills with ${expectedCopperFurnaces} Electric furnaces, got ${cuSmelt.furnaces.length}`
+    );
+    assert.ok(
+      (cuSmelt.outwardAlignment ?? 0) > 0.15,
+      `Copper smelting line must face radially outward away from Landing Pad for infinite expansion, got outwardAlignment=${cuSmelt.outwardAlignment}`
+    );
     assert.ok(cuSmelt.bufferInserter && cuSmelt.bufferChest, 'Counter-flow Copper smelting array must include inline buffer chest & inserter');
     assert.equal(
       cuSmelt.plateBeltTunnels.length,
@@ -2147,7 +2157,7 @@ test('CapytorioStarterTutorialRunner: never stalls in a settle-beat treadmill on
     const dt = 0.05;
     const beltVel: [number, number] = [0, 0];
     let completed = false;
-    for (let step = 0; step < 9000; step++) {
+    for (let step = 0; step < 22000; step++) {
       const prevX = hero.x;
       const prevZ = hero.z;
       const wt = runner.getWalkTarget();

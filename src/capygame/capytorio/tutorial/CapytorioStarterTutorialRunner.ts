@@ -43,6 +43,7 @@ import {
   type StarterTutorialAction,
   type StarterTutorialPlan,
 } from './CapytorioStarterTutorialPlanner';
+import { withTutorialFreeBuild } from './CapytorioTutorialSpatialCore';
 import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from '../core/CapytorioLogisticsMath';
 import { isCapytorioWaterTerrain, sampleCapytorioTerrain } from '../mapgen/CapytorioTerrainGen';
 
@@ -1157,74 +1158,20 @@ export class CapytorioStarterTutorialRunner {
   }
 
   /**
-   * Collects ALL starter salvage items from the UFO Landing Pad first (Phase 1, Action #1).
+   * Tutorials always execute in scoped Free Build Mode and never rely on UFO starter items.
    */
-  private stepCollectUfoAction(label: string): void {
-    if (this.engine.freeBuildMode) {
-      this.setDetail('Free Build Mode — skipping UFO salvage');
-      this.advanceToNextAction();
-      return;
-    }
-    if (this.engine.getLandingPadStoredCount() <= 0) {
-      this.advanceToNextAction();
-      return;
-    }
-    const arrived = this.setWalkGoalToGrid(
-      CAPYTORIO_LANDING_PAD_GX,
-      CAPYTORIO_LANDING_PAD_GZ + 2,
-      4.5,
-      'pad'
-    );
-    if (!arrived) {
-      this.setDetail('Walking to UFO Landing Pad to collect all starter items');
-      return;
-    }
-    this.setDetail(label);
-    if (this.actionCooldownSec > 0) return;
-
-    // Empty-arg call sweeps ALL starter items stored on the UFO Landing Pad into pocket!
-    this.collectLandingPadAndCreditSalvage();
-    this.actionCooldownSec = 0.25;
+  private stepCollectUfoAction(_label: string): void {
+    this.setDetail('Tutorial Free Build Mode — skipping UFO salvage');
     this.advanceToNextAction();
   }
 
   private stepExplicitHandMine(
-    resource: StarterResourceType,
-    tile: GridCoord,
-    amount: number,
-    label: string
+    _resource: StarterResourceType,
+    _tile: GridCoord,
+    _amount: number,
+    _label: string
   ): void {
-    if (this.engine.freeBuildMode) {
-      this.advanceToNextAction();
-      return;
-    }
-    if (this.handMineRemaining <= 0) {
-      this.handMineRemaining = amount;
-    }
-    const liveTile = this.findNearbyOreTile(resource, tile) ?? tile;
-    this.host.setSelectedTool?.('mine');
-    const arrived = this.setWalkGoalToGrid(liveTile.gx, liveTile.gz, 4.2, 'mine');
-    if (!arrived) {
-      this.setDetail(`Walking to ${resource.replace('_', ' ')} patch`);
-      return;
-    }
-    const minedSoFar = amount - this.handMineRemaining;
-    this.setDetail(`${label} (${minedSoFar}/${amount})`);
-    if (this.actionCooldownSec > 0) return;
-
-    const mined = this.engine.handMineAt(liveTile.gx, liveTile.gz, 2);
-    if (mined) {
-      this.oreHandMined += 2;
-      this.handMineRemaining = Math.max(0, this.handMineRemaining - 2);
-      this.host.onHandMineStrike?.(liveTile.gx, liveTile.gz, mined);
-      this.actionCooldownSec = 0.42;
-      this.snapshotDirty = true;
-      if (this.handMineRemaining <= 0) {
-        this.advanceToNextAction();
-      }
-    } else {
-      this.advanceToNextAction();
-    }
+    this.advanceToNextAction();
   }
 
   /**
@@ -1475,19 +1422,6 @@ export class CapytorioStarterTutorialRunner {
         this.reactiveQueue.shift();
         return;
       }
-      if (!this.engine.freeBuildMode && this.engine.getPocketItemCount('coal') < 2) {
-        const coalTile =
-          this.findNearbyOreTile('coal', this.plan.patches.coal.mineTile) ??
-          this.plan.patches.coal.mineTile;
-        this.subGoal = {
-          kind: 'mine_ore',
-          resource: 'coal',
-          tile: coalTile,
-          targetPocketCount: Math.max(4, task.amount),
-        };
-        this.setDetail(`${task.reason} · mining Coal`);
-        return;
-      }
       const arrived = this.setWalkGoalToGrid(task.gx + 1, task.gz + 1, 5.5, 'build');
       if (!arrived) {
         this.setDetail(task.reason);
@@ -1495,7 +1429,9 @@ export class CapytorioStarterTutorialRunner {
       }
       this.setDetail(task.reason);
       if (this.actionCooldownSec > 0) return;
-      this.engine.insertPocketFuelToGenerator(task.gx, task.gz, task.amount);
+      withTutorialFreeBuild(this.engine, () =>
+        this.engine.insertPocketFuelToGenerator(task.gx, task.gz, task.amount)
+      );
       this.actionCooldownSec = 0.25;
       this.reactiveQueue.shift();
       this.snapshotDirty = true;
@@ -1545,7 +1481,9 @@ export class CapytorioStarterTutorialRunner {
     if (this.actionCooldownSec > 0) return;
 
     this.engine.selectedDir = b.dir;
-    const res = this.engine.placeMachine(toolId, b.gx, b.gz, b.dir, b.recipeId);
+    const res = withTutorialFreeBuild(this.engine, () =>
+      this.engine.placeMachine(toolId, b.gx, b.gz, b.dir, b.recipeId)
+    );
     if (res.ok) {
       if (b.chestSlotLimit !== undefined && b.machineType === 'chest') {
         this.engine.setChestSlotLimitAt(b.gx, b.gz, b.chestSlotLimit);
@@ -1793,12 +1731,19 @@ export class CapytorioStarterTutorialRunner {
   }
 
   /**
-   * Ensures at least `neededQty` acquired (UFO-salvaged or freshly pocket-crafted) buildings of `toolId`
-   * exist in `this.acquiredBudget`. Collects full phase-sized batches strictly from Iron chests
-   * (never from belts!), converts unit counts into exact recipe batches (`resultCount` aware),
-   * and lets the Capybara walk toward the next build site while crafting!
+   * Tutorials always execute placements in scoped Free Build Mode (`withTutorialFreeBuild`),
+   * so they never wait for UFO salvage, pocket-crafting, or starter items.
    */
   private ensureAcquiredBuildingBudget(
+    _toolId: CapytorioItemId,
+    _neededQty: number,
+    _skipSupplyChestItem?: 'iron_plate' | 'copper_plate'
+  ): boolean {
+    if (!this.plan) return false;
+    return true;
+  }
+
+  private _legacyEnsureAcquiredBuildingBudgetUnused(
     toolId: CapytorioItemId,
     neededQty: number,
     skipSupplyChestItem?: 'iron_plate' | 'copper_plate'
@@ -2896,12 +2841,14 @@ export class CapytorioStarterTutorialRunner {
     if (this.actionCooldownSec > 0) return;
 
     this.engine.selectedDir = action.dir;
-    const res = this.engine.placeMachine(
-      toolId,
-      action.gx,
-      action.gz,
-      action.dir,
-      action.recipeId
+    const res = withTutorialFreeBuild(this.engine, () =>
+      this.engine.placeMachine(
+        toolId,
+        action.gx,
+        action.gz,
+        action.dir,
+        action.recipeId
+      )
     );
     if (res.ok) {
       if (action.chestSlotLimit !== undefined && action.machineType === 'chest') {
@@ -3123,7 +3070,9 @@ export class CapytorioStarterTutorialRunner {
       }
 
       this.engine.selectedDir = tunInfo.pair.dir;
-      const placed = this.engine.placeMachine('underground_belt', tile.gx, tile.gz, tunInfo.pair.dir);
+      const placed = withTutorialFreeBuild(this.engine, () =>
+        this.engine.placeMachine('underground_belt', tile.gx, tile.gz, tunInfo.pair.dir)
+      );
       if (placed.ok) {
         this.acquiredBudget.underground_belt = Math.max(
           0,
@@ -3158,65 +3107,7 @@ export class CapytorioStarterTutorialRunner {
       return;
     }
 
-    const alreadyBelt = existingTile?.type === 'belt';
-    if (!alreadyBelt && !this.engine.freeBuildMode) {
-      let remainingNeeded = 0;
-      for (let i = this.beltDragStepIndex; i < path.length; i++) {
-        const pt = path[i];
-        if (this.activeTunnelByTile.has(tileKey(pt.gx, pt.gz))) continue;
-        const m = this.engine.getMachineAt(pt.gx, pt.gz);
-        if (!m || m.type !== 'belt') remainingNeeded++;
-      }
-      const beltResultCount = Math.max(1, RECIPE_BY_ID.get('transport_belt')?.resultCount ?? 2);
-      const queuedBelts = this.getQueuedBeltCraftCount();
-      const totalPlannedBelts = (this.acquiredBudget.transport_belt ?? 0) + queuedBelts;
-      if (totalPlannedBelts < remainingNeeded) {
-        const shortfallUnits = remainingNeeded - totalPlannedBelts;
-        const batchesToCraft = Math.ceil(shortfallUnits / beltResultCount);
-        const maxAffBatches = this.engine.getMaxAffordableCraftBatches(
-          'transport_belt',
-          batchesToCraft
-        );
-        if (maxAffBatches > 0) {
-          const toEnqueueBatches = Math.min(batchesToCraft, maxAffBatches);
-          const pocketBefore = this.engine.getPocketItemCount('transport_belt');
-          const res = this.engine.enqueuePocketCraft('transport_belt', toEnqueueBatches);
-          if (res.ok && res.queuedBatches > 0) {
-            const expectedUnits = res.queuedBatches * beltResultCount;
-            if (this.streamingBeltPocketBaseline === null) {
-              this.streamingBeltPocketBaseline = pocketBefore;
-              this.streamingBeltCraftedExpected = expectedUnits;
-              this.streamingBeltCraftedCredited = 0;
-            } else {
-              this.streamingBeltCraftedExpected += expectedUnits;
-            }
-            this.snapshotDirty = true;
-          }
-        } else if ((this.acquiredBudget.transport_belt ?? 0) <= 0 && queuedBelts === 0) {
-          // Zero belts ready and zero crafting: go gather/smelt Iron plates first
-          if (!this.ensureAcquiredBuildingBudget('transport_belt', Math.max(1, remainingNeeded))) {
-            return;
-          }
-        }
-      }
-
-      this.syncStreamingBeltCraftProgress();
-
-      // If no belt has finished crafting yet, walk toward the belt tile while the first belt crafts
-      if ((this.acquiredBudget.transport_belt ?? 0) < 1) {
-        this.host.setSelectedTool?.('transport_belt');
-        this.setWalkGoalToGrid(tile.gx, tile.gz, 7.5, 'build');
-        const stillQueued = this.getQueuedBeltCraftCount();
-        this.setDetail(
-          stillQueued > 0
-            ? `Pocket-crafting belts (${stillQueued} queued) · ${action.label} (${this.beltDragStepIndex}/${path.length})`
-            : `${action.label} (${this.beltDragStepIndex}/${path.length})`,
-          action.thought ??
-            'Pocket-crafting Transport belts as we walk keeps the belt line moving smoothly without extra waiting.'
-        );
-        return;
-      }
-    }
+    // Scoped Tutorial Free Build Mode: surface transport belts place directly without pocket-crafting waits.
 
     const straightEndIdx = findStraightBeltRunEndIndex(
       path,
@@ -3281,7 +3172,9 @@ export class CapytorioStarterTutorialRunner {
       }
 
       if (!existingTile) {
-        const placed = this.engine.placeMachine('transport_belt', tile.gx, tile.gz, segDir);
+        const placed = withTutorialFreeBuild(this.engine, () =>
+          this.engine.placeMachine('transport_belt', tile.gx, tile.gz, segDir)
+        );
         if (placed.ok) {
           this.acquiredBudget.transport_belt = Math.max(
             0,
@@ -3294,13 +3187,15 @@ export class CapytorioStarterTutorialRunner {
       } else if (existingTile.type === 'belt') {
         this.engine.setBeltDirectionAt(tile.gx, tile.gz, segDir);
       }
-      this.beltDragSession = this.engine.createSmartBeltDragSession(
-        'transport_belt',
-        tile.gx,
-        tile.gz,
-        true,
-        false,
-        false
+      this.beltDragSession = withTutorialFreeBuild(this.engine, () =>
+        this.engine.createSmartBeltDragSession(
+          'transport_belt',
+          tile.gx,
+          tile.gz,
+          true,
+          false,
+          false
+        )
       );
       this.beltDragStepIndex++;
       this.actionCooldownSec = beltStepCooldown;
@@ -3308,7 +3203,9 @@ export class CapytorioStarterTutorialRunner {
       return;
     }
 
-    const stepRes = this.engine.stepSmartBeltDrag(this.beltDragSession, tile.gx, tile.gz);
+    const stepRes = withTutorialFreeBuild(this.engine, () =>
+      this.engine.stepSmartBeltDrag(this.beltDragSession!, tile.gx, tile.gz)
+    );
     if (stepRes.placedDelta > 0) {
       this.acquiredBudget.transport_belt = Math.max(
         0,
@@ -3373,18 +3270,6 @@ export class CapytorioStarterTutorialRunner {
       this.advanceToNextAction();
       return;
     }
-    if (this.plan && !this.engine.freeBuildMode && this.engine.getPocketItemCount('coal') < 2) {
-      const coalTile =
-        this.findNearbyOreTile('coal', this.plan.patches.coal.mineTile) ??
-        this.plan.patches.coal.mineTile;
-      this.subGoal = {
-        kind: 'mine_ore',
-        resource: 'coal',
-        tile: coalTile,
-        targetPocketCount: Math.max(4, amount),
-      };
-      return;
-    }
     const arrived = this.setWalkGoalToGrid(gx + 1, gz + 1, 5.5, 'build');
     if (!arrived) {
       this.setDetail(
@@ -3399,7 +3284,9 @@ export class CapytorioStarterTutorialRunner {
     );
     if (this.actionCooldownSec > 0) return;
 
-    this.engine.insertPocketFuelToGenerator(gx, gz, amount);
+    withTutorialFreeBuild(this.engine, () =>
+      this.engine.insertPocketFuelToGenerator(gx, gz, amount)
+    );
     this.actionCooldownSec = 0.28;
     this.advanceToNextAction();
   }

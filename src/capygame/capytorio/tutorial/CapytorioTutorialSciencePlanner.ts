@@ -49,6 +49,7 @@ import {
   type PlannedVerifyOutput,
 } from './CapytorioTutorialSpatialCore';
 import {
+  compactStraightBeltRunWithUndergrounds,
   getMainGridNodes,
   reserveBeltTunnelSpans,
   routeBeltWithTunnels,
@@ -69,6 +70,9 @@ import {
   type FactoryZoneMap,
 } from './CapytorioTutorialZonePlanner';
 import { solveProductionDag } from './CapytorioRecipeDagSolver';
+
+/** Tighter intra-wing buffer between sibling Science stamps while foreign districts keep >= 12 tiles. */
+const INTRA_SCIENCE_WING_BUFFER_TILES = 6;
 
 export const MILITARY_SCIENCE_PREREQ_TECHS: readonly CapytorioTechId[] = [
   'stone_wall',
@@ -1675,7 +1679,7 @@ export function buildBeltDragAction(
       softAvoidRunways
     );
     if (res) {
-      routed = res;
+      routed = compactStraightBeltRunWithUndergrounds(engine, res, blocked);
       break;
     }
   }
@@ -1961,7 +1965,7 @@ export function planRedGreenScienceForEngine(
   const labInst = chosenLabCand.instance;
   registerStampZone(zoneMap, labInst, 'science_labs', reserved, {
     id: 'science_labs_planned',
-    preferredBufferTiles: DEFAULT_MODULE_CLEARANCE_TILES,
+    preferredBufferTiles: INTRA_SCIENCE_WING_BUFFER_TILES,
     reserveRunwayInHardSet: true,
   });
   reserveStampPortAprons(reserved, labInst);
@@ -2124,7 +2128,7 @@ export function planRedGreenScienceForEngine(
   }
   registerStampZone(zoneMap, redInstChosen, 'science_wing', undefined, {
     id: 'science_red_wing_planned',
-    preferredBufferTiles: DEFAULT_MODULE_CLEARANCE_TILES,
+    preferredBufferTiles: INTRA_SCIENCE_WING_BUFFER_TILES,
   });
 
   phases.push({
@@ -2263,7 +2267,7 @@ export function planRedGreenScienceForEngine(
   }
   registerStampZone(zoneMap, greenInstChosen, 'science_wing', undefined, {
     id: 'science_green_wing_planned',
-    preferredBufferTiles: DEFAULT_MODULE_CLEARANCE_TILES,
+    preferredBufferTiles: INTRA_SCIENCE_WING_BUFFER_TILES,
   });
 
   phases.push({
@@ -2758,7 +2762,7 @@ export function planMilitaryScienceWingForEngine(
   }
   registerStampZone(zoneMap, chosenMilPack.inst, 'science_wing', undefined, {
     id: 'science_military_pack_planned',
-    preferredBufferTiles: DEFAULT_MODULE_CLEARANCE_TILES,
+    preferredBufferTiles: INTRA_SCIENCE_WING_BUFFER_TILES,
   });
 
   // 2) Place Grenade & Wall Cell FIRST so inner `grenade_in` routes before outer `piercing_in`!
@@ -2979,7 +2983,7 @@ export function planMilitaryScienceWingForEngine(
   }
   registerStampZone(zoneMap, chosenGwInst, 'science_wing', undefined, {
     id: 'science_military_gw_planned',
-    preferredBufferTiles: DEFAULT_MODULE_CLEARANCE_TILES,
+    preferredBufferTiles: INTRA_SCIENCE_WING_BUFFER_TILES,
   });
 
   // 3) Place Steel & Piercing Rounds Cell spaced >= 12 tiles from other modules (exposed outer `piercing_in`)
@@ -3167,7 +3171,7 @@ export function planMilitaryScienceWingForEngine(
   }
   registerStampZone(zoneMap, chosenAmmoInst, 'science_wing', undefined, {
     id: 'science_military_ammo_planned',
-    preferredBufferTiles: DEFAULT_MODULE_CLEARANCE_TILES,
+    preferredBufferTiles: INTRA_SCIENCE_WING_BUFFER_TILES,
   });
 
   phases.push({

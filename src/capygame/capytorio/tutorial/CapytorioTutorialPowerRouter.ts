@@ -110,28 +110,14 @@ export function getEffectivePoleWireReach(
  *   while higher-tier poles use available UFO Landing Pad + pocket stock (plus immediately
  *   pocket-craftable stock if their recipe is already unlocked & materials are on hand).
  */
-export function createTutorialPoleBudget(engine: CapytorioFactoryEngine): TutorialPoleBudget {
-  if (engine.freeBuildMode) {
-    return {
-      small_electric_pole: Infinity,
-      medium_electric_pole: Infinity,
-      big_electric_pole: Infinity,
-      substation: Infinity,
-    };
-  }
-  const availableFor = (id: TutorialElectricPoleId): number => {
-    let total = engine.getPocketItemCount(id) + engine.getLandingPadItemCount(id);
-    if (engine.isRecipeUnlocked(id)) {
-      const resultCount = Math.max(1, RECIPE_BY_ID.get(id)?.resultCount ?? 1);
-      total += engine.getMaxAffordableCraftBatches(id, 32) * resultCount;
-    }
-    return total;
-  };
+export function createTutorialPoleBudget(_engine: CapytorioFactoryEngine): TutorialPoleBudget {
+  // Tutorials always execute placements in scoped Free Build Mode (`withTutorialFreeBuild`),
+  // so they never depend on UFO/pocket pole stock and can always pick clean optimal pole tiers.
   return {
     small_electric_pole: Infinity,
-    medium_electric_pole: availableFor('medium_electric_pole'),
-    big_electric_pole: availableFor('big_electric_pole'),
-    substation: availableFor('substation'),
+    medium_electric_pole: Infinity,
+    big_electric_pole: Infinity,
+    substation: Infinity,
   };
 }
 
