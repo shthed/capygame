@@ -11,6 +11,7 @@ import {
 } from '../core/CapytorioData';
 import type { CapytorioFactoryEngine, CapytorioMachine } from '../sim/CapytorioFactoryEngine';
 import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from '../core/CapytorioLogisticsMath';
+import { getActiveCapytorioMapGen, sampleCapytorioBaseResource } from '../mapgen/CapytorioTerrainGen';
 import {
   canPlaceDryRect,
   computeMachineSizeForDir,
@@ -41,6 +42,7 @@ const COAL_POWER_MAX_BOILERS = 20;
 
 export type FactoryZoneKind =
   | 'landing_pad'
+  | 'ore_patch'
   | 'starter_smelter'
   | 'starter_hub'
   | 'starter_mining'
@@ -731,6 +733,126 @@ function addRunwayToZoneMap(zoneMap: FactoryZoneMap, runway: WorldRect | null): 
   reserveRect(zoneMap.runwayLogisticsAvoid, runway.gx, runway.gz, runway.width, runway.height);
 }
 
+let cachedOreZonesKey = '';
+let cachedOreZonesResult: ReservedFactoryZone[] = [];
+
+/**
+ * Scans solid resource patches (`iron_ore`, `copper_ore`, `coal`, `stone`) within `searchRadius`
+ * tiles of the Landing Pad at stride 4 and clusters them into axis-aligned bounding zones so
+ * non-mining factory districts (Starter Mall, Labs, Science Wings, Refineries) preserve a clean
+ * `>= 12`-tile inter-section buffer around ore patches and their future miners.
+ * Results are memoized per active mapgen config so repeated zone inspections are O(1).
+ */
+export function detectRawOrePatchZones(
+  centerGx: number = CAPYTORIO_LANDING_PAD_GX,
+  centerGz: number = CAPYTORIO_LANDING_PAD_GZ,
+  searchRadius: number = 112
+): ReservedFactoryZone[] {
+  const cfg = getActiveCapytorioMapGen();
+  const cacheKey = `${centerGx},${centerGz},${searchRadius}|${JSON.stringify(cfg)}`;
+  if (cacheKey === cachedOreZonesKey) {
+    return cachedOreZonesResult.map((z) => ({
+      ...z,
+      bounds: { ...z.bounds },
+    }));
+  }
+
+  const step = 4;
+  const minX = centerGx - searchRadius;
+  const maxX = centerGx + searchRadius;
+  const minZ = centerGz - searchRadius;
+  const maxZ = centerGz + searchRadius;
+  const cols = Math.floor((maxX - minX) / step) + 1;
+  const rows = Math.floor((maxZ - minZ) / step) + 1;
+  const grid = new Array<string | null>(cols * rows).fill(null);
+
+  for (let rz = 0; rz < rows; rz++) {
+    const gz = minZ + rz * step;
+    const rowOff = rz * cols;
+    for (let rx = 0; rx < cols; rx++) {
+      const gx = minX + rx * step;
+      const res = sampleCapytorioBaseResource(gx, gz);
+      if (res && res.resource !== 'crude_oil') {
+        grid[rowOff + rx] = res.resource;
+      }
+    }
+  }
+
+  const visited = new Uint8Array(cols * rows);
+  const zones: ReservedFactoryZone[] = [];
+  const queueX: number[] = [];
+  const queueZ: number[] = [];
+
+  for (let rz = 0; rz < rows; rz++) {
+    for (let rx = 0; rx < cols; rx++) {
+      const startIdx = rz * cols + rx;
+      const resType = grid[startIdx];
+      if (!resType || visited[startIdx]) continue;
+
+      visited[startIdx] = 1;
+      queueX.length = 0;
+      queueZ.length = 0;
+      queueX.push(rx);
+      queueZ.push(rz);
+
+      let bMinX = minX + rx * step;
+      let bMaxX = bMinX + step - 1;
+      let bMinZ = minZ + rz * step;
+      let bMaxZ = bMinZ + step - 1;
+      let count = 0;
+
+      for (let head = 0; head < queueX.length; head++) {
+        const cx = queueX[head];
+        const cz = queueZ[head];
+        count++;
+        const wx = minX + cx * step;
+        const wz = minZ + cz * step;
+        if (wx < bMinX) bMinX = wx;
+        if (wx + step - 1 > bMaxX) bMaxX = wx + step - 1;
+        if (wz < bMinZ) bMinZ = wz;
+        if (wz + step - 1 > bMaxZ) bMaxZ = wz + step - 1;
+
+        for (let dz = -1; dz <= 1; dz++) {
+          const nz = cz + dz;
+          if (nz < 0 || nz >= rows) continue;
+          const nOff = nz * cols;
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = cx + dx;
+            if (nx < 0 || nx >= cols) continue;
+            const nIdx = nOff + nx;
+            if (visited[nIdx] || grid[nIdx] !== resType) continue;
+            visited[nIdx] = 1;
+            queueX.push(nx);
+            queueZ.push(nz);
+          }
+        }
+      }
+
+      if (count >= 2) {
+        zones.push({
+          id: `ore_patch_${resType}_${zones.length}`,
+          kind: 'ore_patch',
+          bounds: {
+            gx: bMinX,
+            gz: bMinZ,
+            width: bMaxX - bMinX + 1,
+            height: bMaxZ - bMinZ + 1,
+          },
+          expansionRunway: null,
+          preferredBufferTiles: DEFAULT_MODULE_CLEARANCE_TILES,
+        });
+      }
+    }
+  }
+
+  cachedOreZonesKey = cacheKey;
+  cachedOreZonesResult = zones;
+  return zones.map((z) => ({
+    ...z,
+    bounds: { ...z.bounds },
+  }));
+}
+
 /**
  * Inspects the live `CapytorioFactoryEngine` state and builds a complete cross-tutorial
  * `FactoryZoneMap` containing every existing district's footprint and active expansion runway.
@@ -755,6 +877,13 @@ export function detectLiveFactoryZones(engine: CapytorioFactoryEngine): FactoryZ
     expansionRunway: null,
     preferredBufferTiles: 8,
   });
+
+  // 0b. Register raw ore patches so new factory districts preserve an inter-section buffer
+  // around unmined and mined ore patches alike (never hugging miners or patch edges).
+  const oreZones = detectRawOrePatchZones();
+  for (let i = 0; i < oreZones.length; i++) {
+    zoneMap.zones.push(oreZones[i]);
+  }
 
   const consumed = new Set<number>();
 

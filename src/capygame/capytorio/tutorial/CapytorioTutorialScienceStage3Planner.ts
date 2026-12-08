@@ -1841,22 +1841,28 @@ function tryPlanScienceWingExtension(
     }
   }
 
-  if (!inBeltInner || !inBeltOuter || !outBelt) {
+  const isSingleMixedInput = inPortIdA === inPortIdB;
+  if (!inBeltInner || (!isSingleMixedInput && !inBeltOuter) || !outBelt) {
     return { actions: [], extended: false };
   }
 
   const flowDir = inBeltInner.dir;
   const tailInner = traceBeltTail(engine, { gx: inBeltInner.gx, gz: inBeltInner.gz }, flowDir);
-  const tailOuter = traceBeltTail(engine, { gx: inBeltOuter.gx, gz: inBeltOuter.gz }, flowDir);
+  const tailOuter =
+    !isSingleMixedInput && inBeltOuter
+      ? traceBeltTail(engine, { gx: inBeltOuter.gx, gz: inBeltOuter.gz }, flowDir)
+      : null;
 
   const nextInner: GridCoord = {
     gx: tailInner.gx + CAPYTORIO_DIR_DX[flowDir],
     gz: tailInner.gz + CAPYTORIO_DIR_DZ[flowDir],
   };
-  const nextOuter: GridCoord = {
-    gx: tailOuter.gx + CAPYTORIO_DIR_DX[flowDir],
-    gz: tailOuter.gz + CAPYTORIO_DIR_DZ[flowDir],
-  };
+  const nextOuter: GridCoord | null = tailOuter
+    ? {
+        gx: tailOuter.gx + CAPYTORIO_DIR_DX[flowDir],
+        gz: tailOuter.gz + CAPYTORIO_DIR_DZ[flowDir],
+      }
+    : null;
 
   // For head-drained wings, output belt flows OPPOSITE flowDir, so its tail (upstream start) aligns with tailInner!
   const outExpectedDir = (((flowDir + 2) & 3) as CapytorioDirection);
@@ -1870,16 +1876,19 @@ function tryPlanScienceWingExtension(
     gz: nextInner.gz + perpZ,
   };
 
+  const extraChecks: Array<{ portId: string; expectedTile: GridCoord; expectedDir: CapytorioDirection }> = [];
+  if (!isSingleMixedInput && nextOuter) {
+    extraChecks.push({ portId: inPortIdA, expectedTile: nextOuter, expectedDir: flowDir });
+  }
+  extraChecks.push({ portId: outPortId, expectedTile: nextOut, expectedDir: outExpectedDir });
+
   const inst = findExactSpliceTransform(
     engine,
     extStamp,
     inPortIdB,
     nextInner,
     flowDir,
-    [
-      { portId: inPortIdA, expectedTile: nextOuter, expectedDir: flowDir },
-      { portId: outPortId, expectedTile: nextOut, expectedDir: outExpectedDir },
-    ],
+    extraChecks,
     reserved
   );
   if (!inst) return { actions: [], extended: false };
@@ -1905,9 +1914,9 @@ function tryPlanScienceWingExtension(
  * Plans in-place infinite expansion when the player re-runs Science & Labs after Red, Green,
  * Military, and Chemical (Blue) Science are already online:
  * 1. Audits live production ratios via `auditFactoryBottlenecks` targeting `+2` Labs.
- * 2. Splices `SCIENCE_LAB_EXTENSION_STAMP` (+2 Labs + 4 belt continuations + poles) directly onto
- *    the existing Lab Array's protected expansion runway (`4 -> 6 -> 8 -> 10...` Labs!).
- * 3. Splices repeatable 2-assembler extension slices onto any bottlenecked head-fed Science Wing(s)
+ * 2. Splices `SCIENCE_LAB_EXTENSION_STAMP` (+2 Labs + combined Red+Green, Military, and Blue belt continuations + poles)
+ *    directly onto the existing Lab Array's protected expansion runway (`4 -> 6 -> 8 -> 10...` Labs!).
+ * 3. Splices repeatable extension slices onto any bottlenecked head-fed Science Wing(s)
  *    along their protected tail runways!
  */
 export function planScienceInPlaceExpansionForEngine(
@@ -1958,14 +1967,12 @@ export function planScienceInPlaceExpansionForEngine(
   const allLabAnchors: GridCoord[] = [...existingLabAnchors];
 
   // 1. Splice +2 Labs onto the downstream end of the existing Lab Array along its protected runway
-  if (labPorts.redPort && labPorts.greenPort && labPorts.militaryPort && labPorts.bluePort) {
+  if (labPorts.greenPort && labPorts.militaryPort && labPorts.bluePort) {
     const flowDir = labPorts.flowDir;
-    const redTail = traceBeltTail(engine, labPorts.redPort, flowDir);
     const greenTail = traceBeltTail(engine, labPorts.greenPort, flowDir);
     const milTail = traceBeltTail(engine, labPorts.militaryPort, flowDir);
     const blueTail = traceBeltTail(engine, labPorts.bluePort, flowDir);
 
-    const nextRed = { gx: redTail.gx + CAPYTORIO_DIR_DX[flowDir], gz: redTail.gz + CAPYTORIO_DIR_DZ[flowDir] };
     const nextGreen = { gx: greenTail.gx + CAPYTORIO_DIR_DX[flowDir], gz: greenTail.gz + CAPYTORIO_DIR_DZ[flowDir] };
     const nextMil = { gx: milTail.gx + CAPYTORIO_DIR_DX[flowDir], gz: milTail.gz + CAPYTORIO_DIR_DZ[flowDir] };
     const nextBlue = { gx: blueTail.gx + CAPYTORIO_DIR_DX[flowDir], gz: blueTail.gz + CAPYTORIO_DIR_DZ[flowDir] };
@@ -1973,11 +1980,10 @@ export function planScienceInPlaceExpansionForEngine(
     const labExtInst = findExactSpliceTransform(
       engine,
       SCIENCE_LAB_EXTENSION_STAMP,
-      'red_in',
-      nextRed,
+      'green_in',
+      nextGreen,
       flowDir,
       [
-        { portId: 'green_in', expectedTile: nextGreen, expectedDir: flowDir },
         { portId: 'military_in', expectedTile: nextMil, expectedDir: flowDir },
         { portId: 'blue_in', expectedTile: nextBlue, expectedDir: flowDir },
       ],
@@ -2005,7 +2011,7 @@ export function planScienceInPlaceExpansionForEngine(
         id: 'science_expand_labs',
         title: `Expand Research Labs (${readiness.existingLabCount} -> ${allLabAnchors.length})`,
         summary:
-          'Splice 2 additional powered Labs directly onto the protected Lab runway — all 4 science belts extend seamlessly.',
+          'Splice 2 additional powered Labs directly onto the protected Lab runway — combined Red+Green, Military, and Blue science belts extend seamlessly.',
         actions: [...stampBeltMachinesFirstThenBuildings(labExtInst), ...powBridge],
       });
     }
@@ -2041,8 +2047,8 @@ export function planScienceInPlaceExpansionForEngine(
     {
       recipeId: 'logistic_science_pack',
       stamp: GREEN_SCIENCE_WING_EXTENSION_STAMP,
-      inA: 'belt_in',
-      inB: 'inserter_in',
+      inA: 'mixed_in',
+      inB: 'mixed_in',
       outId: 'green_out',
       label: 'Green Science',
       existingCount: readiness.existingGreenAssemblerCount,
@@ -2050,8 +2056,8 @@ export function planScienceInPlaceExpansionForEngine(
     {
       recipeId: 'automation_science_pack',
       stamp: RED_SCIENCE_WING_EXTENSION_STAMP,
-      inA: 'copper_in',
-      inB: 'gear_in',
+      inA: 'mixed_in',
+      inB: 'mixed_in',
       outId: 'red_out',
       label: 'Red Science',
       existingCount: readiness.existingRedAssemblerCount,

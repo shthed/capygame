@@ -18386,6 +18386,11 @@ export class CapytorioFactoryEngine {
               if (srcM.type === 'belt' || srcM.type === 'splitter' || srcM.type === 'tunnel') {
                 let chosenBeltIdx = -1;
                 let bestScore = spoilPrio === 'spoiled_first' ? Infinity : -Infinity;
+                let bestInputCount = Infinity;
+                const preferLeastBuffered =
+                  spoilPrio === 'none' &&
+                  dstTarget != null &&
+                  (dstTarget.type === 'lab' || dstTarget.type === 'assembler');
                 for (let bi = 0; bi < srcM.beltItems.length; bi++) {
                   const candItem = srcM.beltItems[bi];
                   if (
@@ -18403,8 +18408,17 @@ export class CapytorioFactoryEngine {
                     )
                   ) {
                     if (spoilPrio === 'none') {
-                      chosenBeltIdx = bi;
-                      break;
+                      if (!preferLeastBuffered) {
+                        chosenBeltIdx = bi;
+                        break;
+                      }
+                      const curCnt = dstTarget!.inputBuffer[candItem.item] ?? 0;
+                      if (curCnt < bestInputCount) {
+                        bestInputCount = curCnt;
+                        chosenBeltIdx = bi;
+                        if (curCnt === 0) break;
+                      }
+                      continue;
                     }
                     const score = this.scoreInserterSpoilCandidate(
                       candItem.item,
@@ -18627,6 +18641,11 @@ export class CapytorioFactoryEngine {
                 }
                 if (foundIdx === -1 && srcM.beltItems.length > 0) {
                   let bestScore = spoilPrio === 'spoiled_first' ? Infinity : -Infinity;
+                  let bestInputCount = Infinity;
+                  const preferLeastBuffered =
+                    spoilPrio === 'none' &&
+                    dstTarget != null &&
+                    (dstTarget.type === 'lab' || dstTarget.type === 'assembler');
                   for (let bi = 0; bi < srcM.beltItems.length; bi++) {
                     const candItem = srcM.beltItems[bi];
                     if (
@@ -18644,9 +18663,19 @@ export class CapytorioFactoryEngine {
                       )
                     ) {
                       if (spoilPrio === 'none') {
-                        foundIdx = bi;
-                        m.targetBeltUid = candItem.uid;
-                        break;
+                        if (!preferLeastBuffered) {
+                          foundIdx = bi;
+                          m.targetBeltUid = candItem.uid;
+                          break;
+                        }
+                        const curCnt = dstTarget!.inputBuffer[candItem.item] ?? 0;
+                        if (curCnt < bestInputCount) {
+                          bestInputCount = curCnt;
+                          foundIdx = bi;
+                          m.targetBeltUid = candItem.uid;
+                          if (curCnt === 0) break;
+                        }
+                        continue;
                       }
                       const score = this.scoreInserterSpoilCandidate(
                         candItem.item,

@@ -93,9 +93,9 @@ function heapSiftDown(pos: number, size: number): void {
 }
 
 /**
- * Supercover grid line-of-sight check between two grid tiles.
- * Ensures every tile touched by the straight segment (plus corners on diagonal steps)
- * is walkable so line smoothing never clips into solid machines, water, or cliffs.
+ * Supercover continuous line-of-sight check between two grid-space coordinates (integer or float).
+ * Ensures every tile touched by the straight segment — including cardinal and diagonal clearance
+ * corners — is walkable so line smoothing never clips into solid machines, water, or cliffs.
  */
 function isGridLineWalkable(
   x0: number,
@@ -106,11 +106,11 @@ function isGridLineWalkable(
 ): boolean {
   const dx = x1 - x0;
   const dz = z1 - z0;
-  const steps = Math.max(Math.abs(dx), Math.abs(dz)) * 4;
-  if (steps === 0) return true;
-  const pad = 0.35;
-  let prevGx = x0;
-  let prevGz = z0;
+  const dist = Math.hypot(dx, dz);
+  const steps = Math.max(1, Math.ceil(dist * 5));
+  const pad = 0.42;
+  let prevGx = Math.round(x0);
+  let prevGz = Math.round(z0);
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
     const fx = x0 + dx * t;
@@ -118,7 +118,7 @@ function isGridLineWalkable(
     const gx = Math.round(fx);
     const gz = Math.round(fz);
     if (isTileBlocked(gx, gz)) return false;
-    // Check sub-tile clearance corners so smoothing never grazes a blocked corner tile
+    // Check both cardinal AND diagonal sub-tile clearance corners so smoothing never grazes a building corner
     const gxMin = Math.round(fx - pad);
     const gxMax = Math.round(fx + pad);
     const gzMin = Math.round(fz - pad);
@@ -127,7 +127,11 @@ function isGridLineWalkable(
       (gxMin !== gx && isTileBlocked(gxMin, gz)) ||
       (gxMax !== gx && isTileBlocked(gxMax, gz)) ||
       (gzMin !== gz && isTileBlocked(gx, gzMin)) ||
-      (gzMax !== gz && isTileBlocked(gx, gzMax))
+      (gzMax !== gz && isTileBlocked(gx, gzMax)) ||
+      ((gxMin !== gx || gzMin !== gz) && isTileBlocked(gxMin, gzMin)) ||
+      ((gxMin !== gx || gzMax !== gz) && isTileBlocked(gxMin, gzMax)) ||
+      ((gxMax !== gx || gzMin !== gz) && isTileBlocked(gxMax, gzMin)) ||
+      ((gxMax !== gx || gzMax !== gz) && isTileBlocked(gxMax, gzMax))
     ) {
       return false;
     }
@@ -174,8 +178,44 @@ export function computeCapytorioHeroPath(
     return 0;
   }
 
-  const startGx = Math.round(startLocalX / tileSize);
-  const startGz = Math.round(startLocalZ / tileSize);
+  const startFx = startLocalX / tileSize;
+  const startFz = startLocalZ / tileSize;
+  let startGx = Math.round(startFx);
+  let startGz = Math.round(startFz);
+  let startWasBlocked = false;
+
+  // When squeezed tightly against a solid building (e.g. ±0.46 tiles from building center),
+  // Math.round can place startGx/startGz inside the building's own tile. Snap cleanly to the
+  // closest unblocked neighbor on the hero's actual side so A* starts in open space immediately.
+  if (isTileBlocked(startGx, startGz)) {
+    startWasBlocked = true;
+    let foundStart = false;
+    let bestStartScore = Infinity;
+    let bestStartGx = startGx;
+    let bestStartGz = startGz;
+    for (let radius = 1; radius <= 3 && !foundStart; radius++) {
+      for (let dz = -radius; dz <= radius; dz++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          if (Math.abs(dx) !== radius && Math.abs(dz) !== radius) continue;
+          const candGx = startGx + dx;
+          const candGz = startGz + dz;
+          if (isTileBlocked(candGx, candGz)) continue;
+          const dSq = (candGx - startFx) ** 2 + (candGz - startFz) ** 2;
+          if (dSq < bestStartScore) {
+            bestStartScore = dSq;
+            bestStartGx = candGx;
+            bestStartGz = candGz;
+            foundStart = true;
+          }
+        }
+      }
+    }
+    if (!foundStart) {
+      return 0;
+    }
+    startGx = bestStartGx;
+    startGz = bestStartGz;
+  }
 
   // Clamp very distant clicks onto the local A* window perimeter along the ray to the goal
   let targetLocalX = goalLocalX;
@@ -238,15 +278,24 @@ export function computeCapytorioHeroPath(
     exactGoalWalkable = false;
   }
 
-  // Fast path: clear straight line-of-sight across open ground
-  if (isGridLineWalkable(startGx, startGz, goalGx, goalGz, isTileBlocked)) {
-    const finalX = exactGoalWalkable ? goalLocalX : targetLocalX;
-    const finalZ = exactGoalWalkable ? goalLocalZ : targetLocalZ;
-    if (Math.hypot(finalX - startLocalX, finalZ - startLocalZ) <= HERO_PATH_ARRIVAL_RADIUS_M) {
+  // Fast path: clear continuous sub-tile straight line-of-sight across open ground
+  const directTargetX = exactGoalWalkable ? goalLocalX : targetLocalX;
+  const directTargetZ = exactGoalWalkable ? goalLocalZ : targetLocalZ;
+  if (
+    !startWasBlocked &&
+    isGridLineWalkable(
+      startFx,
+      startFz,
+      directTargetX / tileSize,
+      directTargetZ / tileSize,
+      isTileBlocked
+    )
+  ) {
+    if (Math.hypot(directTargetX - startLocalX, directTargetZ - startLocalZ) <= HERO_PATH_ARRIVAL_RADIUS_M) {
       return 0;
     }
-    outX[0] = finalX;
-    outZ[0] = finalZ;
+    outX[0] = directTargetX;
+    outZ[0] = directTargetZ;
     return 1;
   }
 
@@ -394,19 +443,42 @@ export function computeCapytorioHeroPath(
     anchor = furthest;
   }
 
-  for (let i = 0; i < smoothCount; i++) {
+  let outCount = 0;
+  // If start was snapped out of a blocked tile or the hero's exact sub-tile start doesn't have
+  // clean LOS to the first smoothed waypoint, prepend the snapped open start tile center so the
+  // Capybara immediately clears any adjacent building corner before angling around it.
+  if (smoothCount > 0) {
+    const firstGx = _rawGx[_smoothIdx[0]];
+    const firstGz = _rawGz[_smoothIdx[0]];
+    const needStartPivot =
+      (startWasBlocked || !isGridLineWalkable(startFx, startFz, firstGx, firstGz, isTileBlocked)) &&
+      Math.hypot(startGx * tileSize - startLocalX, startGz * tileSize - startLocalZ) > 0.15;
+    if (needStartPivot && outCount < cap) {
+      outX[outCount] = startGx * tileSize;
+      outZ[outCount] = startGz * tileSize;
+      outCount += 1;
+    }
+  }
+
+  for (let i = 0; i < smoothCount && outCount < cap; i++) {
     const rawI = _smoothIdx[i];
-    outX[i] = _rawGx[rawI] * tileSize;
-    outZ[i] = _rawGz[rawI] * tileSize;
+    outX[outCount] = _rawGx[rawI] * tileSize;
+    outZ[outCount] = _rawGz[rawI] * tileSize;
+    outCount += 1;
   }
 
-  // Use the exact sub-tile clicked coordinate for the final waypoint when reachable & unblocked
-  if (reachedGoal && exactGoalWalkable && smoothCount > 0) {
-    outX[smoothCount - 1] = goalLocalX;
-    outZ[smoothCount - 1] = goalLocalZ;
+  // Use the exact sub-tile clicked coordinate for the final waypoint only when the final float
+  // approach segment is completely clear of adjacent building corners.
+  if (reachedGoal && exactGoalWalkable && outCount > 0) {
+    const prevFx = outCount >= 2 ? outX[outCount - 2] / tileSize : startFx;
+    const prevFz = outCount >= 2 ? outZ[outCount - 2] / tileSize : startFz;
+    if (isGridLineWalkable(prevFx, prevFz, goalLocalX / tileSize, goalLocalZ / tileSize, isTileBlocked)) {
+      outX[outCount - 1] = goalLocalX;
+      outZ[outCount - 1] = goalLocalZ;
+    }
   }
 
-  return smoothCount;
+  return outCount;
 }
 
 export interface HeroPathStepScratch {

@@ -46,9 +46,12 @@ import {
   MILITARY_STEEL_AMMO_STAMP,
   RED_SCIENCE_WING_EXTENSION_STAMP,
   RED_SCIENCE_WING_STAMP,
+  SCIENCE_CIRCUIT_LINE_STAMP,
+  SCIENCE_GEAR_LINE_STAMP,
   SCIENCE_LAB_ARRAY_STAMP,
   SCIENCE_LAB_EXTENSION_STAMP,
   SCIENCE_LAB_TARGET_COUNT,
+  SCIENCE_LOGISTICS_FEEDER_STAMP,
   detectLabArrayPortsFromEngine,
   evaluateSciencePowerHeadroom,
   inspectScienceFactoryReadiness,
@@ -328,12 +331,15 @@ test('TutorialCatalog registers Science & Labs autopilot entry in CAPYTORIO_TUTO
   assert.ok(entry.steps.length >= 3, 'Expected descriptive steps for Science & Labs Stages 1-3 + scaling');
 });
 
-test('All 15 Science & Labs declarative stamps (Stages 1-3 + repeatable extension slices) have valid footprints, inserter reach, and full pole coverage across all rotations and allowed mirrors', () => {
+test('All 18 Science & Labs declarative stamps (Stages 1-3 + dedicated ingredient lines + repeatable extension slices) have valid footprints, inserter reach, and full pole coverage across all rotations and allowed mirrors', () => {
   const stamps: TutorialStampSpec[] = [
     SCIENCE_LAB_ARRAY_STAMP,
     SCIENCE_LAB_EXTENSION_STAMP,
+    SCIENCE_GEAR_LINE_STAMP,
     RED_SCIENCE_WING_STAMP,
     RED_SCIENCE_WING_EXTENSION_STAMP,
+    SCIENCE_CIRCUIT_LINE_STAMP,
+    SCIENCE_LOGISTICS_FEEDER_STAMP,
     GREEN_SCIENCE_WING_STAMP,
     GREEN_SCIENCE_WING_EXTENSION_STAMP,
     MILITARY_STEEL_AMMO_STAMP,
@@ -509,6 +515,26 @@ function runScienceAdoptAndMilitaryForSeed(seed: number): void {
       assert.ok(
         labStateAtGate.green > 0,
         `Seed ${seed}: Expected Green science buffered in Labs at gate, got ${labStateAtGate.green}`
+      );
+      const readinessAtGate = inspectScienceFactoryReadiness(engine);
+      assert.ok(
+        readinessAtGate.existingRedAssemblerCount >= 10,
+        `Seed ${seed}: Expected >= 10 extendable Red Science assemblers, got ${readinessAtGate.existingRedAssemblerCount}`
+      );
+      assert.ok(
+        readinessAtGate.existingGreenAssemblerCount >= 12,
+        `Seed ${seed}: Expected >= 12 extendable Green Science assemblers, got ${readinessAtGate.existingGreenAssemblerCount}`
+      );
+      const labAnchorsAtGate = Array.from(engine.machines.values())
+        .filter((m) => isCapytorioResearchLab(m))
+        .map((m) => ({ gx: m.gx, gz: m.gz }));
+      const detectedPortsAtGate = detectLabArrayPortsFromEngine(engine, labAnchorsAtGate);
+      assert.ok(
+        detectedPortsAtGate.redPort &&
+          detectedPortsAtGate.greenPort &&
+          detectedPortsAtGate.redPort.gx === detectedPortsAtGate.greenPort.gx &&
+          detectedPortsAtGate.redPort.gz === detectedPortsAtGate.greenPort.gz,
+        `Seed ${seed}: Red and Green science must merge into 1 combined belt feeding Labs`
       );
 
       // Explicitly invoke the user-clicked "Queue Prereqs" helper — Labs should research all 4 prereqs live

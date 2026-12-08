@@ -29,6 +29,12 @@ import {
   createHeroPathStepScratch,
   stepHeroPathMovement,
 } from './CapytorioHeroPathfinder';
+import {
+  findSafeTutorialStandTile,
+  hasClearHeroLineOfSight,
+  isHeroInFootprintOrPlannedSolid,
+  routeWalkableHeroPath,
+} from '../tutorial/CapytorioTutorialRouters';
 import { CapytorioPlayController } from './CapytorioPlayController';
 import { CapytorioPowerWireRenderer } from '../render/CapytorioPowerWireRenderer';
 import { CapytorioSausageDogSystem } from '../dogs/CapytorioSausageDogSystem';
@@ -1318,4 +1324,90 @@ test('13. PR 4B: Linear building drag, freehand tile paint, expanded copy/paste,
   assert.ok(viewSrc.includes('data-testid="capytorio-touch-hold-ring"'));
 });
 
+test('14. Intelligent hero pathing immediately routes around buildings from squeezed starts and keeps tutorial stand tiles out of the way', () => {
+  const engine = new CapytorioFactoryEngine(null);
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+
+  // Place a 3x3 solid Assembler at (11..13, 10..12)
+  assert.equal(engine.placeMachine('assembling_machine_1', 11, 10, 0).ok, true);
+
+  const isTileBlocked = (gx: number, gz: number): boolean => {
+    const m = engine.getMachineAt(gx, gz);
+    return Boolean(m && m.type !== 'belt' && m.type !== 'tunnel');
+  };
+
+  // 1. Squeezed start right against the West face (floatGx = 10.52 -> rounds to blocked tile 11!)
+  // Hero must immediately snap out on its side and path cleanly around the building to (15, 11).
+  const pathX = new Float32Array(HERO_PATH_MAX_WAYPOINTS);
+  const pathZ = new Float32Array(HERO_PATH_MAX_WAYPOINTS);
+  const squeezedLen = computeCapytorioHeroPath(
+    10.52 * CAPYTORIO_TILE_SIZE,
+    11.0 * CAPYTORIO_TILE_SIZE,
+    15.0 * CAPYTORIO_TILE_SIZE,
+    11.0 * CAPYTORIO_TILE_SIZE,
+    isTileBlocked,
+    pathX,
+    pathZ
+  );
+  assert.ok(squeezedLen >= 2, `Expected multi-waypoint detour around 3x3 building, got ${squeezedLen}`);
+  const firstWpGx = pathX[0] / CAPYTORIO_TILE_SIZE;
+  assert.ok(
+    firstWpGx < 10.75,
+    `First waypoint must move around West exterior rather than walking into blocked tile 11 (got gx=${firstWpGx.toFixed(2)})`
+  );
+  for (let i = 0; i < squeezedLen; i++) {
+    const wx = Math.round(pathX[i] / CAPYTORIO_TILE_SIZE);
+    const wz = Math.round(pathZ[i] / CAPYTORIO_TILE_SIZE);
+    assert.equal(isTileBlocked(wx, wz), false, `Waypoint (${wx},${wz}) must never enter solid building`);
+  }
+
+  // 2. Sub-tile diagonal corner LOS check must reject grazing the corner of (11..13, 10..12)
+  assert.equal(
+    hasClearHeroLineOfSight(engine, 10.4, 9.6, 11.6, 10.4, 0.44),
+    false,
+    'Diagonal corner skim past a solid building must not be treated as clear LOS'
+  );
+  const tutorialRoute = routeWalkableHeroPath(
+    engine,
+    { gx: 10, gz: 11 },
+    { gx: 15, gz: 11 },
+    0,
+    2000,
+    { x: 10.48, z: 11.0 }
+  );
+  assert.ok(tutorialRoute.length >= 2, 'Tutorial hero route must immediately detour around solid Assembler');
+  for (const pt of tutorialRoute) {
+    assert.equal(isTileBlocked(pt.gx, pt.gz), false, `Tutorial waypoint (${pt.gx},${pt.gz}) must not overlap solid Assembler`);
+  }
+
+  // 3. Out-of-the-way tutorial stand selection avoids BOTH current footprint and upcoming planned solids
+  const upcoming = new Set<string>();
+  // Reserve East & South sides as upcoming solid buildings (e.g. next assemblers in the row)
+  for (let gx = 20; gx <= 26; gx++) {
+    for (let gz = 23; gz <= 26; gz++) {
+      upcoming.add(`${gx},${gz}`);
+    }
+  }
+  const stand = findSafeTutorialStandTile(
+    engine,
+    20,
+    20,
+    3,
+    3,
+    21.0,
+    21.0,
+    7.0,
+    upcoming,
+    true
+  );
+  assert.ok(stand, 'Must find a safe exterior stand tile around (20..22, 20..22)');
+  if (stand) {
+    assert.equal(
+      isHeroInFootprintOrPlannedSolid(stand.gx, stand.gz, 20, 20, 3, 3, 0.55, upcoming),
+      false,
+      `Chosen stand (${stand.gx},${stand.gz}) must lie cleanly outside both current footprint and upcoming planned solids`
+    );
+  }
+});
 
