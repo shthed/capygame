@@ -333,10 +333,14 @@ function parseTitleLiteralAt(source, startIdx) {
   return null;
 }
 
+function normalizeHeavyTestTimingKey(name) {
+  return String(name ?? '').replace(/\(seed=[^)]+\)/g, '(seed=*)');
+}
+
 /**
  * Extracts anchored regex patterns for every top-level `test(...)` call in a `.test.ts` file.
- * Returns `null` if the file uses `describe(...)`, indented/looped `test(...)`, or any unparseable title
- * expression so the runner falls back cleanly to unsharded execution with zero risk of dropped tests.
+ * Returns `null` if the file uses `describe(...)`, `test.only`/`test.skip`/`test.todo`, indented/looped `test(...)`,
+ * or any unparseable title expression so the runner falls back cleanly to unsharded execution with zero risk of dropped tests.
  */
 export function extractTopLevelTestPatterns(filePath) {
   let source;
@@ -346,8 +350,12 @@ export function extractTopLevelTestPatterns(filePath) {
     return null;
   }
 
-  // Bail out to unsharded mode if describe() or indented/nested test() calls exist
-  if (/^\s*describe\s*\(/m.test(source) || /^[ \t]+test\s*\(/m.test(source)) {
+  // Bail out to unsharded mode if describe(), test.only/skip/todo, or indented/nested test() calls exist
+  if (
+    /^\s*describe\s*\(/m.test(source) ||
+    /^\s*test\.(only|skip|todo)\s*\(/m.test(source) ||
+    /^[ \t]+test\s*\(/m.test(source)
+  ) {
     return null;
   }
 
@@ -364,7 +372,7 @@ export function extractTopLevelTestPatterns(filePath) {
       const anchored = `^${direct.pattern}$`;
       if (seenPatterns.has(anchored)) return null;
       seenPatterns.add(anchored);
-      results.push({ pattern: anchored, label: direct.label });
+      results.push({ pattern: anchored, label: normalizeHeavyTestTimingKey(direct.label) });
       continue;
     }
 
@@ -387,7 +395,11 @@ export function extractTopLevelTestPatterns(filePath) {
     const anchored = `^(?:${branchA.pattern}|${branchB.pattern})$`;
     if (seenPatterns.has(anchored)) return null;
     seenPatterns.add(anchored);
-    results.push({ pattern: anchored, label: branchA.label });
+    results.push({
+      pattern: anchored,
+      label: normalizeHeavyTestTimingKey(branchA.label),
+      altLabel: normalizeHeavyTestTimingKey(branchB.label),
+    });
   }
 
   return results.length >= 2 ? results : null;
@@ -425,7 +437,9 @@ function buildWorkUnits(uniqueFiles, effectiveWorkers, timingCache) {
         if (hasCachedTests) {
           const weightedEntries = entries
             .map((entry) => {
-              const cached = cachedTests[entry.label];
+              const cached =
+                cachedTests[entry.label] ??
+                (entry.altLabel ? cachedTests[entry.altLabel] : undefined);
               const weight =
                 typeof cached === 'number' && Number.isFinite(cached) && cached > 0
                   ? cached
@@ -506,7 +520,7 @@ async function runWorkerBatch(files, verbose, bail = false) {
       fileDurationMs[relFile] = (fileDurationMs[relFile] ?? 0) + dur;
       if (HEAVY_TUTORIAL_SET.has(relFile) && ev.name && dur > 0) {
         if (!heavyTestDurationMs[relFile]) heavyTestDurationMs[relFile] = {};
-        heavyTestDurationMs[relFile][ev.name] = dur;
+        heavyTestDurationMs[relFile][normalizeHeavyTestTimingKey(ev.name)] = dur;
       }
     }
 
