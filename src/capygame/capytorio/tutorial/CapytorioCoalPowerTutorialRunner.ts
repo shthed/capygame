@@ -568,6 +568,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   }
 
   private readonly upcomingSolidKeysScratch = new Set<string>();
+  private upcomingSolidCachePlan: unknown = null;
   private upcomingSolidCachePhase: number = -1;
   private upcomingSolidCacheAction: number = -1;
   private walkPathTopoRev: number = -1;
@@ -575,14 +576,23 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   private walkLastX: number = Number.NaN;
   private walkLastZ: number = Number.NaN;
   private readonly startFloatScratch = { x: 0, z: 0 };
+  private readonly buildFootprintScratch: TutorialBuildFootprint = {
+    gx: 0,
+    gz: 0,
+    w: 1,
+    h: 1,
+    isSolid: true,
+  };
 
   private getUpcomingSolidKeys(): ReadonlySet<string> {
     if (
+      this.upcomingSolidCachePlan === this.plan &&
       this.upcomingSolidCachePhase === this.phaseIndex &&
       this.upcomingSolidCacheAction === this.actionIndex
     ) {
       return this.upcomingSolidKeysScratch;
     }
+    this.upcomingSolidCachePlan = this.plan;
     this.upcomingSolidCachePhase = this.phaseIndex;
     this.upcomingSolidCacheAction = this.actionIndex;
     const phase = this.plan?.phases[this.phaseIndex];
@@ -1576,15 +1586,12 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     this.actionDetail = act.label;
     if (act.thought) this.actionThought = act.thought;
     const placeFp = getCapytorioFootprint(act.machineType, toolId, act.dir);
-    if (
-      !this.ensureWalkNear(act.gx, act.gz, PLACE_REACH_TILES, true, {
-        gx: act.gx,
-        gz: act.gz,
-        w: placeFp.width,
-        h: placeFp.height,
-        isSolid: isCapytorioMachineSolid(act.machineType, toolId),
-      })
-    ) {
+    this.buildFootprintScratch.gx = act.gx;
+    this.buildFootprintScratch.gz = act.gz;
+    this.buildFootprintScratch.w = placeFp.width;
+    this.buildFootprintScratch.h = placeFp.height;
+    this.buildFootprintScratch.isSolid = isCapytorioMachineSolid(act.machineType, toolId);
+    if (!this.ensureWalkNear(act.gx, act.gz, PLACE_REACH_TILES, true, this.buildFootprintScratch)) {
       return;
     }
     if (this.actionCooldown > 0) return;

@@ -3342,7 +3342,7 @@ export function detectLabArrayPortsFromEngine(
     if (s.innerFedExternally && s.outerFedExternally) score += 80;
     else if (s.innerFedExternally) score += 30;
     else if (s.outerFedExternally) score += 30;
-    // Current 13x9 Lab array has 1 combined Red+Green belt on North and 2 belts (Military + Blue) on South
+    // Current 14x9 Lab array has 1 combined Red+Green belt on North and 2 belts (Military + Blue) on South
     if (!s.outerHead && !s.hasOuterLongInserter) score += 40;
     else if (s.outerHead && s.hasOuterLongInserter) score -= 20;
     // Canonical tie-breaker when neither side has items or feeders yet: dir 2 (South-facing inserter = North side)

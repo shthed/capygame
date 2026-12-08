@@ -1054,6 +1054,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   }
 
   private readonly upcomingSolidKeysScratch = new Set<string>();
+  private upcomingSolidCachePlan: unknown = null;
   private upcomingSolidCachePhase: number = -1;
   private upcomingSolidCacheAction: number = -1;
   private readonly buildFootprintScratch: TutorialBuildFootprint = {
@@ -1066,11 +1067,13 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
   private getUpcomingSolidKeys(): ReadonlySet<string> {
     if (
+      this.upcomingSolidCachePlan === this.plan &&
       this.upcomingSolidCachePhase === this.phaseIndex &&
       this.upcomingSolidCacheAction === this.actionIndex
     ) {
       return this.upcomingSolidKeysScratch;
     }
+    this.upcomingSolidCachePlan = this.plan;
     this.upcomingSolidCachePhase = this.phaseIndex;
     this.upcomingSolidCacheAction = this.actionIndex;
     const phase = this.plan?.phases[this.phaseIndex];

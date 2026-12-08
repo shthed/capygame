@@ -880,6 +880,7 @@ export class CapytorioStarterTutorialRunner {
   }
 
   private readonly upcomingSolidKeysScratch = new Set<string>();
+  private upcomingSolidCachePlan: unknown = null;
   private upcomingSolidCachePhase: number = -1;
   private upcomingSolidCacheAction: number = -1;
   private readonly startFloatScratch = { x: 0, z: 0 };
@@ -893,11 +894,13 @@ export class CapytorioStarterTutorialRunner {
 
   private getUpcomingSolidKeys(): ReadonlySet<string> {
     if (
+      this.upcomingSolidCachePlan === this.plan &&
       this.upcomingSolidCachePhase === this.phaseIndex &&
       this.upcomingSolidCacheAction === this.actionIndex
     ) {
       return this.upcomingSolidKeysScratch;
     }
+    this.upcomingSolidCachePlan = this.plan;
     this.upcomingSolidCachePhase = this.phaseIndex;
     this.upcomingSolidCacheAction = this.actionIndex;
     const phase = this.plan?.phases[this.phaseIndex];

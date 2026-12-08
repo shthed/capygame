@@ -6064,8 +6064,9 @@ export class CapytorioPlayController {
         this.host.applyPlayerMovementAndCamera(dt, moveSpeed, 11.5, 15.5);
       } else {
         const curTopoRev = this.host.capytorioEngine?.topologyRevision ?? -1;
-        let needsReplan = curTopoRev !== this.heroPathTopoRev;
-        if (!needsReplan) {
+        const topoChanged = curTopoRev !== this.heroPathTopoRev;
+        let stallTriggered = false;
+        if (!topoChanged) {
           this.heroPathStuckSec += dt;
           if (this.heroPathStuckSec >= 0.25) {
             const movedDist = Math.hypot(
@@ -6076,14 +6077,14 @@ export class CapytorioPlayController {
             this.heroPathLastZ = this.host.heroLocalPos.z;
             this.heroPathStuckSec = 0;
             if (movedDist < 0.14) {
-              needsReplan = true;
+              stallTriggered = true;
             } else {
               this.heroPathReplanCount = 0;
             }
           }
         }
-        if (needsReplan) {
-          if (this.heroPathReplanCount >= 3) {
+        if (topoChanged || stallTriggered) {
+          if (stallTriggered && this.heroPathReplanCount >= 3) {
             this.cancelHeroPath();
             this.host.resetCapyLegs(this.host.heroCapy, dt);
           } else {
@@ -6108,7 +6109,7 @@ export class CapytorioPlayController {
               this.heroPathStuckSec = 0;
               this.heroPathLastX = this.host.heroLocalPos.x;
               this.heroPathLastZ = this.host.heroLocalPos.z;
-              this.heroPathReplanCount += 1;
+              this.heroPathReplanCount = stallTriggered ? this.heroPathReplanCount + 1 : 0;
             }
           }
         }
