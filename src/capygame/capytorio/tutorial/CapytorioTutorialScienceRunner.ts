@@ -1275,113 +1275,10 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     return gained;
   }
 
-  private stepEnsurePocketItem(targetItem: CapytorioItemId, needCount: number = 1): boolean {
-    if (this.engine.freeBuildMode) return true;
-    if (this.engine.getPocketItemCount(targetItem) >= needCount) return true;
-
-    // 1. Salvage target item + intermediates from UFO & Starter chests
-    this.salvageFromUfoAndChests([
-      targetItem,
-      'iron_plate',
-      'copper_plate',
-      'steel_plate',
-      'stone_brick',
-      'iron_gear_wheel',
-      'electronic_circuit',
-      'copper_cable',
-      'pipe',
-      'pipe_to_ground',
-      'transport_belt',
-      'inserter',
-      'stone',
-      'wood',
-    ]);
-    if (this.engine.getPocketItemCount(targetItem) >= needCount) return true;
-
-    // 2. Recursive pocket craft
-    const visiting = new Set<CapytorioItemId>();
-    const tryCraft = (
-      id: CapytorioItemId,
-      qty: number
-    ):
-      | { ok: true; crafted: CapytorioItemId }
-      | { ok: false; uncraftableItem: CapytorioItemId }
-      | {
-          ok: false;
-          missingRaw: 'iron_plate' | 'copper_plate' | 'stone' | 'wood' | 'steel_plate' | 'stone_brick';
-          shortfall: number;
-        } => {
-      if (
-        id === 'iron_plate' ||
-        id === 'copper_plate' ||
-        id === 'stone' ||
-        id === 'wood' ||
-        id === 'steel_plate' ||
-        id === 'stone_brick'
-      ) {
-        return {
-          ok: false,
-          missingRaw: id,
-          shortfall: Math.max(1, qty - this.engine.getPocketItemCount(id)),
-        };
-      }
-      if (visiting.has(id)) {
-        return { ok: false, uncraftableItem: id };
-      }
-      visiting.add(id);
-
-      const recId = findRecipeProducingItem(id);
-      if (!recId) {
-        return { ok: false, uncraftableItem: id };
-      }
-      const rec = RECIPE_BY_ID.get(recId)!;
-      for (let i = 0; i < rec.ingredients.length; i++) {
-        const ing = rec.ingredients[i];
-        const have = this.engine.getPocketItemCount(ing.item);
-        if (have < ing.count) {
-          return tryCraft(ing.item, ing.count - have);
-        }
-      }
-      const batches =
-        id === 'transport_belt' || id === 'pipe' || id === 'pipe_to_ground'
-          ? Math.max(1, Math.min(12, Math.ceil(qty / Math.max(1, rec.resultCount))))
-          : 1;
-      if (this.engine.pocketCraftRecipe(recId, batches)) {
-        return { ok: true, crafted: id };
-      }
-      const raw = computeRawMaterialsForItem(id, qty);
-      if (raw.iron_plate > this.engine.getPocketItemCount('iron_plate')) {
-        return { ok: false, missingRaw: 'iron_plate', shortfall: raw.iron_plate };
-      }
-      if (raw.copper_plate > this.engine.getPocketItemCount('copper_plate')) {
-        return { ok: false, missingRaw: 'copper_plate', shortfall: raw.copper_plate };
-      }
-      if (raw.stone > this.engine.getPocketItemCount('stone')) {
-        return { ok: false, missingRaw: 'stone', shortfall: raw.stone };
-      }
-      return { ok: false, missingRaw: 'wood', shortfall: Math.max(1, raw.wood) };
-    };
-
-    const res = tryCraft(targetItem, needCount - this.engine.getPocketItemCount(targetItem));
-    if (res.ok) {
-      this.rawWaitElapsedSec = 0;
-      if (res.crafted === targetItem) {
-        this.machinesCrafted++;
-      }
-      this.actionCooldown = 0.08;
-      return this.engine.getPocketItemCount(targetItem) >= needCount;
-    }
-
-    if ('uncraftableItem' in res) {
-      this.setStatus('blocked');
-      this.blockedReason = `Cannot pocket-craft ${res.uncraftableItem.replace(/_/g, ' ')}; supply it to your pocket or enable Free Build Mode to continue.`;
-      this.emitSnapshot();
-      return false;
-    }
-
-    // 3. Acquire missing raw/smelted material (from existing furnaces/chests, helper steel smelting, tree chop, or hand-mine)
-    this.stepAcquireRaw(res.missingRaw, res.shortfall);
-    return this.engine.getPocketItemCount(targetItem) >= needCount;
+  private stepEnsurePocketItem(_targetItem: CapytorioItemId, _needCount: number = 1): boolean {
+    // Tutorial rule: autopilot tutorials always run in scoped Free Build Mode — zero crafting,
+    // zero UFO salvage, and zero dependency on starter items or Starter smelter plates.
+    return true;
   }
 
   private findNearestResourceTile(resource: StarterResourceType, maxRadius: number = 140): GridCoord | null {
@@ -1706,10 +1603,6 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       return;
     }
 
-    // If pocket item ran out mid-step, retry crafting rather than skipping the machine
-    if (!this.engine.freeBuildMode && this.engine.getPocketItemCount(toolId) < 1) {
-      return;
-    }
     this.advanceAction();
   }
 
@@ -1747,8 +1640,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
   private tickVerifyOilTrigger(act: ScienceVerifyOilTriggerAction, effDt: number): void {
     this.verifyElapsed += effDt;
-    const readiness = inspectScienceFactoryReadiness(this.engine);
-    if (readiness.oilProcessingUnlocked) {
+    if (this.engine.unlockedTechs.has('oil_processing')) {
       this.actionDetail = 'Crude Oil extracted — Oil Processing technology unlocked automatically!';
       this.advanceAction();
       return;
@@ -1763,27 +1655,28 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
   private tickVerifyScienceLabs(act: ScienceVerifyLabsAction, effDt: number): void {
     this.verifyElapsed += effDt;
-    const tel = this.computeScienceTelemetry();
+    const tel = this.computeLabInventoryFast();
 
     // Active research consumes Science packs immediately upon arrival in powered Labs:
-    // detect both buffered packs AND active research consumption so Labs never look "empty" while working!
-    const uiSnap = this.engine.getUiSnapshot();
+    // detect both buffered packs AND active research consumption via O(1) engine getters.
+    const unlockedCount = this.engine.unlockedTechs.size;
+    const techProg = this.engine.getActiveTechProgress();
     const researchAdvanced =
       tel.poweredLabs > 0 &&
-      (uiSnap.unlockedTechs.length > this.lastVerifyUnlockedCount ||
-        uiSnap.activeTechProgress > this.lastVerifyTechProgress + 1e-4);
-    this.lastVerifyUnlockedCount = uiSnap.unlockedTechs.length;
-    this.lastVerifyTechProgress = uiSnap.activeTechProgress;
+      (unlockedCount > this.lastVerifyUnlockedCount ||
+        techProg > this.lastVerifyTechProgress + 1e-4);
+    this.lastVerifyUnlockedCount = unlockedCount;
+    this.lastVerifyTechProgress = techProg;
 
     if (tel.redInLabs > 0 || researchAdvanced) this.observedRedDelivered = true;
     if (tel.greenInLabs > 0) this.observedGreenDelivered = true;
     if (tel.militaryInLabs > 0) this.observedMilitaryDelivered = true;
-    if ((tel.blueInLabs ?? 0) > 0) this.observedBlueDelivered = true;
+    if (tel.blueInLabs > 0) this.observedBlueDelivered = true;
 
     const redOk = tel.redInLabs > 0 || this.observedRedDelivered;
     const greenOk = tel.greenInLabs > 0 || this.observedGreenDelivered;
     const milOk = tel.militaryInLabs > 0 || this.observedMilitaryDelivered;
-    const blueOk = (tel.blueInLabs ?? 0) > 0 || this.observedBlueDelivered;
+    const blueOk = tel.blueInLabs > 0 || this.observedBlueDelivered;
 
     const allReady =
       act.stage === 'red_green'
@@ -1815,7 +1708,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         ? `Watching Red (${tel.redInLabs}) & Green (${tel.greenInLabs}) packs reach Labs...`
         : act.stage === 'all_three'
           ? `Watching Red (${tel.redInLabs}), Green (${tel.greenInLabs}) & Military (${tel.militaryInLabs}) packs reach Labs...`
-          : `Watching Red (${tel.redInLabs}), Green (${tel.greenInLabs}), Mil (${tel.militaryInLabs}) & Blue (${tel.blueInLabs ?? 0}) packs reach Labs...`;
+          : `Watching Red (${tel.redInLabs}), Green (${tel.greenInLabs}), Mil (${tel.militaryInLabs}) & Blue (${tel.blueInLabs}) packs reach Labs...`;
   }
 
   private tickMilitaryTechGate(): void {
@@ -1825,16 +1718,18 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     // Only auto-select the next prerequisite if the user explicitly clicked "Queue Prereqs" AND no tech is active
     this.tryQueueNextPrereqIfIdle();
 
-    const readiness = inspectScienceFactoryReadiness(this.engine);
-    if (readiness.militaryTechReady) {
+    let remaining = 0;
+    for (let i = 0; i < MILITARY_SCIENCE_PREREQ_TECHS.length; i++) {
+      if (!this.engine.unlockedTechs.has(MILITARY_SCIENCE_PREREQ_TECHS[i])) remaining++;
+    }
+    if (remaining === 0) {
       this.actionDetail = 'Military Science techs unlocked — building Military Science wing!';
       this.advanceAction();
       return;
     }
 
-    const uiSnap = this.engine.getUiSnapshot();
-    const remaining = readiness.missingMilitaryTechs.length;
-    this.actionDetail = uiSnap.activeTechId
+    const activeTechId = this.engine.getActiveTechId();
+    this.actionDetail = activeTechId
       ? `Researching (${remaining} Military prereq${remaining === 1 ? '' : 's'} remaining) — Military wing builds automatically once ready`
       : `Choose research in Tech (T) — ${remaining} prereq${remaining === 1 ? '' : 's'} left before Military Science wing builds`;
   }
@@ -1846,12 +1741,15 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
     this.tryQueueNextPrereqIfIdle();
 
-    const readiness = inspectScienceFactoryReadiness(this.engine);
-    const gateUnlocked =
+    const prereqList =
       act.gateStage === 'oil_gathering'
-        ? readiness.oilGatheringTechReady
-        : readiness.blueScienceTechReady;
-    if (gateUnlocked) {
+        ? BLUE_OIL_GATHERING_PREREQ_TECHS
+        : BLUE_SCIENCE_PREREQ_TECHS;
+    let remaining = 0;
+    for (let i = 0; i < prereqList.length; i++) {
+      if (!this.engine.unlockedTechs.has(prereqList[i])) remaining++;
+    }
+    if (remaining === 0) {
       this.actionDetail =
         act.gateStage === 'oil_gathering'
           ? 'Oil Gathering unlocked — heading to nearest Crude Oil well to place Pumpjack!'
@@ -1860,13 +1758,9 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       return;
     }
 
-    const uiSnap = this.engine.getUiSnapshot();
-    const remaining =
-      act.gateStage === 'oil_gathering'
-        ? readiness.missingOilGatheringTechs.length
-        : readiness.missingBlueScienceTechs.length;
+    const activeTechId = this.engine.getActiveTechId();
     const gateLabel = act.gateStage === 'oil_gathering' ? 'Oil Gathering' : 'Chemical Science';
-    this.actionDetail = uiSnap.activeTechId
+    this.actionDetail = activeTechId
       ? `Researching (${remaining} ${gateLabel} prereq${remaining === 1 ? '' : 's'} remaining) — next stage builds automatically once ready`
       : `Choose research in Tech (T) — ${remaining} ${gateLabel} prereq${remaining === 1 ? '' : 's'} remaining (or tap Queue Prereqs)`;
   }
@@ -2029,7 +1923,14 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   // Live Science Telemetry & Snapshot Construction
   // ============================================================================
 
-  private computeScienceTelemetry(): StarterTutorialScienceTelemetry {
+  private computeLabInventoryFast(): {
+    redInLabs: number;
+    greenInLabs: number;
+    militaryInLabs: number;
+    blueInLabs: number;
+    poweredLabs: number;
+    totalLabs: number;
+  } {
     let redInLabs = 0;
     let greenInLabs = 0;
     let militaryInLabs = 0;
@@ -2037,19 +1938,41 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     let poweredLabs = 0;
     let totalLabs = 0;
 
-    for (const m of this.engine.machines.values()) {
-      if (m.type === 'lab' && (m.variantItemId ?? 'lab') === 'lab') {
-        totalLabs++;
-        if ((m.powerSatisfaction01 ?? 0) > 0.01) poweredLabs++;
-        redInLabs += m.inputBuffer.automation_science_pack ?? 0;
-        greenInLabs += m.inputBuffer.logistic_science_pack ?? 0;
-        militaryInLabs += m.inputBuffer.military_science_pack ?? 0;
-        blueInLabs += m.inputBuffer.chemical_science_pack ?? 0;
+    if (this.labAnchors.length > 0) {
+      for (let i = 0; i < this.labAnchors.length; i++) {
+        const anchor = this.labAnchors[i];
+        const m = this.engine.getMachineAt(anchor.gx, anchor.gz);
+        if (m && m.type === 'lab' && (m.variantItemId ?? 'lab') === 'lab') {
+          totalLabs++;
+          if ((m.powerSatisfaction01 ?? 0) > 0.01) poweredLabs++;
+          redInLabs += m.inputBuffer.automation_science_pack ?? 0;
+          greenInLabs += m.inputBuffer.logistic_science_pack ?? 0;
+          militaryInLabs += m.inputBuffer.military_science_pack ?? 0;
+          blueInLabs += m.inputBuffer.chemical_science_pack ?? 0;
+        }
+      }
+    } else {
+      for (const m of this.engine.machines.values()) {
+        if (m.type === 'lab' && (m.variantItemId ?? 'lab') === 'lab') {
+          totalLabs++;
+          if ((m.powerSatisfaction01 ?? 0) > 0.01) poweredLabs++;
+          redInLabs += m.inputBuffer.automation_science_pack ?? 0;
+          greenInLabs += m.inputBuffer.logistic_science_pack ?? 0;
+          militaryInLabs += m.inputBuffer.military_science_pack ?? 0;
+          blueInLabs += m.inputBuffer.chemical_science_pack ?? 0;
+        }
       }
     }
 
-    const uiSnap = this.engine.getUiSnapshot();
-    const unlockedSet = new Set(uiSnap.unlockedTechs);
+    return { redInLabs, greenInLabs, militaryInLabs, blueInLabs, poweredLabs, totalLabs };
+  }
+
+  private computeScienceTelemetry(): StarterTutorialScienceTelemetry {
+    const { redInLabs, greenInLabs, militaryInLabs, blueInLabs, poweredLabs, totalLabs } =
+      this.computeLabInventoryFast();
+
+    const unlockedSet = this.engine.unlockedTechs;
+    const activeTechId = this.engine.getActiveTechId();
     const activeTechGateStage: 'none' | 'military' | 'oil_gathering' | 'chemical_science' =
       this.stage === 'await_military_tech'
         ? 'military'
@@ -2079,7 +2002,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         techId: tid,
         label: SCIENCE_PREREQ_LABELS[tid] ?? tid,
         unlocked: unlockedSet.has(tid),
-        active: uiSnap.activeTechId === tid,
+        active: activeTechId === tid,
       });
     }
 

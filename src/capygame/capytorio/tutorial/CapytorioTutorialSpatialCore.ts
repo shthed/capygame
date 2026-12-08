@@ -20,6 +20,20 @@ import {
 } from '../mapgen/CapytorioTerrainGen';
 import type { TutorialElectricPoleId } from './CapytorioTutorialPowerRouter';
 
+/**
+ * Runs a tutorial placement or priming callback with `engine.freeBuildMode = true` scoped
+ * strictly to that call, preserving the player's own survival/Free Build setting afterward.
+ */
+export function withTutorialFreeBuild<T>(engine: CapytorioFactoryEngine, fn: () => T): T {
+  const prev = engine.freeBuildMode;
+  engine.freeBuildMode = true;
+  try {
+    return fn();
+  } finally {
+    engine.freeBuildMode = prev;
+  }
+}
+
 export type StarterResourceType = 'iron_ore' | 'copper_ore' | 'coal' | 'stone';
 
 export const STARTER_RESOURCE_TYPES: readonly StarterResourceType[] = [

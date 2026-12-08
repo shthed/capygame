@@ -584,21 +584,37 @@ function detectSmelterZones(
       }
     }
 
-    // Reserve a 12-tile tail corridor along the longer smelter axis if >= 2 furnaces form an array
+    // Reserve a 24-tile radially outward tail corridor along the longer smelter axis away from the
+    // factory core (Landing Pad) so Coal Power & Science never block infinite outward smelting growth.
     let expansionRunway: WorldRect | null = null;
     if (cluster.length >= 2) {
       const empty = new Set<string>();
       const horizontal = fullBounds.width >= fullBounds.height;
-      const candA: WorldRect = horizontal
-        ? { gx: fullBounds.gx + fullBounds.width, gz: fullBounds.gz, width: 12, height: fullBounds.height }
-        : { gx: fullBounds.gx, gz: fullBounds.gz + fullBounds.height, width: fullBounds.width, height: 12 };
-      const candB: WorldRect = horizontal
-        ? { gx: fullBounds.gx - 12, gz: fullBounds.gz, width: 12, height: fullBounds.height }
-        : { gx: fullBounds.gx, gz: fullBounds.gz - 12, width: fullBounds.width, height: 12 };
-      if (canPlaceDryRect(engine, candA.gx, candA.gz, candA.width, candA.height, empty)) {
-        expansionRunway = candA;
-      } else if (canPlaceDryRect(engine, candB.gx, candB.gz, candB.width, candB.height, empty)) {
-        expansionRunway = candB;
+      const centerGx = fullBounds.gx + fullBounds.width * 0.5;
+      const centerGz = fullBounds.gz + fullBounds.height * 0.5;
+      const outwardPos = horizontal
+        ? centerGx - CAPYTORIO_LANDING_PAD_GX >= 0
+        : centerGz - CAPYTORIO_LANDING_PAD_GZ >= 0;
+      const makeCand = (posSide: boolean, len: number): WorldRect =>
+        horizontal
+          ? posSide
+            ? { gx: fullBounds.gx + fullBounds.width, gz: fullBounds.gz, width: len, height: fullBounds.height }
+            : { gx: fullBounds.gx - len, gz: fullBounds.gz, width: len, height: fullBounds.height }
+          : posSide
+            ? { gx: fullBounds.gx, gz: fullBounds.gz + fullBounds.height, width: fullBounds.width, height: len }
+            : { gx: fullBounds.gx, gz: fullBounds.gz - len, width: fullBounds.width, height: len };
+      const candidates: WorldRect[] = [
+        makeCand(outwardPos, 24),
+        makeCand(outwardPos, 12),
+        makeCand(!outwardPos, 24),
+        makeCand(!outwardPos, 12),
+      ];
+      for (let ci = 0; ci < candidates.length; ci++) {
+        const c = candidates[ci];
+        if (canPlaceDryRect(engine, c.gx, c.gz, c.width, c.height, empty)) {
+          expansionRunway = c;
+          break;
+        }
       }
     }
 

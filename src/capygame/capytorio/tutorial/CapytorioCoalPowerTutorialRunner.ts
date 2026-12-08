@@ -38,6 +38,7 @@ import {
 import { isCapytorioWaterTerrain, sampleCapytorioBaseResource, sampleCapytorioTerrain } from '../mapgen/CapytorioTerrainGen';
 import {
   tileKey,
+  withTutorialFreeBuild,
   type GridCoord,
   type PlannedBeltDrag,
   type PlannedMachineBuild,
@@ -1226,10 +1227,18 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   }
 
   /**
-   * Ensures at least `needCount` of `toolId` is in pocket inventory, salvaging & crafting as needed.
-   * Returns `true` when ready to place.
+   * Tutorials always execute placements in scoped Free Build Mode (`withTutorialFreeBuild`),
+   * so they never wait for pocket-crafting or depend on starter/UFO items.
    */
   private ensureItemInPocket(
+    _toolId: CapytorioItemId,
+    _needCount: number = 1,
+    _craftBatchTarget: number = 1
+  ): boolean {
+    return true;
+  }
+
+  private _legacyEnsureItemInPocketUnused(
     toolId: CapytorioItemId,
     needCount: number = 1,
     craftBatchTarget: number = needCount
@@ -1333,19 +1342,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       }
 
       case 'collect_ufo': {
-        if (this.engine.freeBuildMode) {
-          this.actionDetail = 'Free Build Mode — skipping UFO salvage';
-          this.advanceAction();
-          break;
-        }
-        const landedDist = this.distHeroToTile(CAPYTORIO_LANDING_PAD_GX, CAPYTORIO_LANDING_PAD_GZ);
-        if (landedDist > 6.5 && this.engine.getLandingPadStoredCount() > 0) {
-          this.ensureWalkNear(CAPYTORIO_LANDING_PAD_GX, CAPYTORIO_LANDING_PAD_GZ, 5.5);
-          break;
-        }
-        if (this.actionCooldown > 0) break;
-        this.salvageFromUfoAndChests();
-        this.actionCooldown = 0.24;
+        this.actionDetail = 'Tutorial Free Build Mode — skipping UFO salvage';
         this.advanceAction();
         break;
       }
@@ -1371,37 +1368,8 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       }
 
       case 'hand_mine': {
-        if (this.engine.freeBuildMode) {
-          this.actionDetail = `Free Build Mode — skipping ${act.resource} hand-mining`;
-          this.advanceAction();
-          break;
-        }
-        const targetHave = Math.max(act.amount, 6);
-        if (this.engine.getPocketItemCount(act.resource) >= targetHave || this.handMineDone >= act.amount) {
-          this.advanceAction();
-          break;
-        }
-        const liveRes = this.engine.getResourceAt(act.tile.gx, act.tile.gz);
-        const mineTile =
-          liveRes && liveRes.resource === act.resource && liveRes.richness > 0
-            ? act.tile
-            : this.findNearestResourceTile(act.resource);
-        if (!mineTile) {
-          this.advanceAction();
-          break;
-        }
-        this.setBeacon(mineTile.gx, mineTile.gz, 'mine');
-        if (!this.ensureWalkNear(mineTile.gx, mineTile.gz, MINE_REACH_TILES)) break;
-        if (this.actionCooldown > 0) break;
-        const mined = this.engine.handMineAt(mineTile.gx, mineTile.gz, 2);
-        if (mined) {
-          this.handMineDone += 2;
-          this.oreHandMined += 2;
-          this.host.onHandMineStrike?.(mineTile.gx, mineTile.gz, mined);
-          this.actionCooldown = 0.22;
-        } else {
-          this.advanceAction();
-        }
+        this.actionDetail = `Tutorial Free Build Mode — skipping ${act.resource} hand-mining`;
+        this.advanceAction();
         break;
       }
 
@@ -1409,11 +1377,10 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
         this.setBeacon(act.gx, act.gz, 'smelt');
         if (!this.ensureWalkNear(act.gx, act.gz, PLACE_REACH_TILES, true)) break;
         if (this.actionCooldown > 0) break;
-        if (!this.engine.freeBuildMode && this.engine.getPocketItemCount('coal') < 2) {
-          this.salvageFromUfoAndChests(['coal']);
-        }
         const targetMachine = this.engine.getMachineAt(act.gx, act.gz);
-        const inserted = this.engine.insertPocketFuelToGenerator(act.gx, act.gz, act.amount);
+        const inserted = withTutorialFreeBuild(this.engine, () =>
+          this.engine.insertPocketFuelToGenerator(act.gx, act.gz, act.amount)
+        );
         if (inserted > 0) {
           this.actionDetail =
             targetMachine?.type === 'drill'
@@ -1466,7 +1433,9 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     if (this.actionCooldown > 0) return;
 
     this.host.setSelectedTool?.(toolId);
-    const res = this.engine.placeMachine(toolId, act.gx, act.gz, act.dir, undefined, act.flipped);
+    const res = withTutorialFreeBuild(this.engine, () =>
+      this.engine.placeMachine(toolId, act.gx, act.gz, act.dir, undefined, act.flipped)
+    );
     if (res.ok) {
       this.machinesPlaced++;
       this.host.onMachinePlaced?.(act.gx, act.gz, act.machineType);
@@ -1480,7 +1449,9 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
           this.engine.harvestTreeAt(act.gx + dx, act.gz + dz);
         }
       }
-      const retry = this.engine.placeMachine(toolId, act.gx, act.gz, act.dir, undefined, act.flipped);
+      const retry = withTutorialFreeBuild(this.engine, () =>
+        this.engine.placeMachine(toolId, act.gx, act.gz, act.dir, undefined, act.flipped)
+      );
       if (retry.ok) {
         this.machinesPlaced++;
         this.host.onMachinePlaced?.(act.gx, act.gz, act.machineType);
@@ -1517,13 +1488,15 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       if (this.actionCooldown > 0) return;
 
       this.host.setSelectedTool?.('pipe_to_ground');
-      const r1 = this.engine.placeMachine('pipe_to_ground', tunnel.entry.gx, tunnel.entry.gz, tunnel.dir);
-      const r2 = this.engine.placeMachine(
-        'pipe_to_ground',
-        tunnel.exit.gx,
-        tunnel.exit.gz,
-        oppositeFluidDir(tunnel.dir)
-      );
+      const [r1, r2] = withTutorialFreeBuild(this.engine, () => [
+        this.engine.placeMachine('pipe_to_ground', tunnel.entry.gx, tunnel.entry.gz, tunnel.dir),
+        this.engine.placeMachine(
+          'pipe_to_ground',
+          tunnel.exit.gx,
+          tunnel.exit.gz,
+          oppositeFluidDir(tunnel.dir)
+        ),
+      ]);
       if (r1.ok) {
         this.machinesPlaced++;
         this.host.onMachinePlaced?.(tunnel.entry.gx, tunnel.entry.gz, 'chest');
@@ -1594,7 +1567,9 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
 
     this.host.setSelectedTool?.('pipe');
     if (!this.activePipeSession) {
-      const sess = this.engine.createSmartPipeDragSession('pipe', pt.gx, pt.gz);
+      const sess = withTutorialFreeBuild(this.engine, () =>
+        this.engine.createSmartPipeDragSession('pipe', pt.gx, pt.gz)
+      );
       if (sess) {
         this.activePipeSession = sess;
         if (sess.placedCount > 0) {
@@ -1602,19 +1577,25 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
           this.host.onMachinePlaced?.(pt.gx, pt.gz, 'chest');
         }
       } else {
-        const direct = this.engine.placeMachine('pipe', pt.gx, pt.gz, 0);
+        const direct = withTutorialFreeBuild(this.engine, () =>
+          this.engine.placeMachine('pipe', pt.gx, pt.gz, 0)
+        );
         if (direct.ok) {
           this.machinesPlaced++;
           this.host.onMachinePlaced?.(pt.gx, pt.gz, 'chest');
         }
       }
     } else {
-      const stepRes = this.engine.stepSmartPipeDrag(this.activePipeSession, pt.gx, pt.gz);
+      const stepRes = withTutorialFreeBuild(this.engine, () =>
+        this.engine.stepSmartPipeDrag(this.activePipeSession!, pt.gx, pt.gz)
+      );
       if (stepRes.placedDelta > 0) {
         this.machinesPlaced += stepRes.placedDelta;
         this.host.onMachinePlaced?.(pt.gx, pt.gz, 'chest');
       } else if (!this.engine.getMachineAt(pt.gx, pt.gz)) {
-        const direct = this.engine.placeMachine('pipe', pt.gx, pt.gz, 0);
+        const direct = withTutorialFreeBuild(this.engine, () =>
+          this.engine.placeMachine('pipe', pt.gx, pt.gz, 0)
+        );
         if (direct.ok) {
           this.machinesPlaced++;
           this.host.onMachinePlaced?.(pt.gx, pt.gz, 'chest');
@@ -1657,8 +1638,10 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       if (this.actionCooldown > 0) return;
 
       this.host.setSelectedTool?.('underground_belt');
-      const r1 = this.engine.placeMachine('underground_belt', tunnel.entry.gx, tunnel.entry.gz, tunnel.dir);
-      const r2 = this.engine.placeMachine('underground_belt', tunnel.exit.gx, tunnel.exit.gz, tunnel.dir);
+      const [r1, r2] = withTutorialFreeBuild(this.engine, () => [
+        this.engine.placeMachine('underground_belt', tunnel.entry.gx, tunnel.entry.gz, tunnel.dir),
+        this.engine.placeMachine('underground_belt', tunnel.exit.gx, tunnel.exit.gz, tunnel.dir),
+      ]);
       if (r1.ok) {
         this.machinesPlaced++;
         this.host.onMachinePlaced?.(tunnel.entry.gx, tunnel.entry.gz, 'tunnel');
@@ -1725,13 +1708,17 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     this.host.setSelectedTool?.('transport_belt');
     this.engine.selectedDir = beltDir;
     if (isSingleSurfaceSegment) {
-      const direct = this.engine.placeMachine('transport_belt', pt.gx, pt.gz, beltDir);
+      const direct = withTutorialFreeBuild(this.engine, () =>
+        this.engine.placeMachine('transport_belt', pt.gx, pt.gz, beltDir)
+      );
       if (direct.ok) {
         this.machinesPlaced++;
         this.host.onMachinePlaced?.(pt.gx, pt.gz, 'belt');
       }
     } else if (!this.activeBeltSession) {
-      const sess = this.engine.createSmartBeltDragSession('transport_belt', pt.gx, pt.gz, true, true, false);
+      const sess = withTutorialFreeBuild(this.engine, () =>
+        this.engine.createSmartBeltDragSession('transport_belt', pt.gx, pt.gz, true, true, false)
+      );
       if (sess) {
         this.activeBeltSession = sess;
         if (sess.placedCount > 0) {
@@ -1739,19 +1726,25 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
           this.host.onMachinePlaced?.(pt.gx, pt.gz, 'belt');
         }
       } else {
-        const direct = this.engine.placeMachine('transport_belt', pt.gx, pt.gz, beltDir);
+        const direct = withTutorialFreeBuild(this.engine, () =>
+          this.engine.placeMachine('transport_belt', pt.gx, pt.gz, beltDir)
+        );
         if (direct.ok) {
           this.machinesPlaced++;
           this.host.onMachinePlaced?.(pt.gx, pt.gz, 'belt');
         }
       }
     } else {
-      const stepRes = this.engine.stepSmartBeltDrag(this.activeBeltSession, pt.gx, pt.gz);
+      const stepRes = withTutorialFreeBuild(this.engine, () =>
+        this.engine.stepSmartBeltDrag(this.activeBeltSession!, pt.gx, pt.gz)
+      );
       if (stepRes.placedDelta > 0) {
         this.machinesPlaced += stepRes.placedDelta;
         this.host.onMachinePlaced?.(pt.gx, pt.gz, 'belt');
       } else if (!this.engine.getMachineAt(pt.gx, pt.gz)) {
-        const direct = this.engine.placeMachine('transport_belt', pt.gx, pt.gz, beltDir);
+        const direct = withTutorialFreeBuild(this.engine, () =>
+          this.engine.placeMachine('transport_belt', pt.gx, pt.gz, beltDir)
+        );
         if (direct.ok) {
           this.machinesPlaced++;
           this.host.onMachinePlaced?.(pt.gx, pt.gz, 'belt');
@@ -1785,7 +1778,9 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     if (this.actionCooldown > 0) return;
 
     this.host.setSelectedTool?.(toolId);
-    let res = this.engine.placeMachine(toolId, pt.gx, pt.gz, 0);
+    let res = withTutorialFreeBuild(this.engine, () =>
+      this.engine.placeMachine(toolId, pt.gx, pt.gz, 0)
+    );
     if (!res.ok) {
       const fp = getCapytorioFootprint('chest', toolId, 0);
       for (let dx = 0; dx < fp.width; dx++) {
@@ -1793,7 +1788,9 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
           this.engine.harvestTreeAt(pt.gx + dx, pt.gz + dz);
         }
       }
-      res = this.engine.placeMachine(toolId, pt.gx, pt.gz, 0);
+      res = withTutorialFreeBuild(this.engine, () =>
+        this.engine.placeMachine(toolId, pt.gx, pt.gz, 0)
+      );
     }
     if (res.ok) {
       this.machinesPlaced++;
@@ -1819,11 +1816,12 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       if (
         b0 &&
         b0.fuelTimer <= 0.2 &&
-        (b0.inputBuffer.coal ?? 0) === 0 &&
-        (this.engine.freeBuildMode || this.engine.getPocketItemCount('coal') > 0)
+        (b0.inputBuffer.coal ?? 0) === 0
       ) {
         if (this.ensureWalkNear(b0.gx, b0.gz, PLACE_REACH_TILES)) {
-          this.engine.insertPocketFuelToGenerator(b0.gx, b0.gz, 4);
+          withTutorialFreeBuild(this.engine, () =>
+            this.engine.insertPocketFuelToGenerator(b0.gx, b0.gz, 4)
+          );
         }
       }
     }
@@ -1896,7 +1894,9 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
           for (const ep of extraPoles) {
             const epTool: TutorialElectricPoleId = ep.toolId ?? 'small_electric_pole';
             if (this.ensureItemInPocket(epTool, 1)) {
-              let r = this.engine.placeMachine(epTool, ep.gx, ep.gz, 0);
+              let r = withTutorialFreeBuild(this.engine, () =>
+                this.engine.placeMachine(epTool, ep.gx, ep.gz, 0)
+              );
               if (!r.ok) {
                 const fp = getCapytorioFootprint('chest', epTool, 0);
                 for (let dx = 0; dx < fp.width; dx++) {
@@ -1904,7 +1904,9 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
                     this.engine.harvestTreeAt(ep.gx + dx, ep.gz + dz);
                   }
                 }
-                r = this.engine.placeMachine(epTool, ep.gx, ep.gz, 0);
+                r = withTutorialFreeBuild(this.engine, () =>
+                  this.engine.placeMachine(epTool, ep.gx, ep.gz, 0)
+                );
               }
               if (r.ok) {
                 this.machinesPlaced++;
