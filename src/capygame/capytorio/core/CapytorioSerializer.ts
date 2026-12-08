@@ -27,13 +27,15 @@ import {
   isCapytorioModuleItem,
   resolveCapytorioPlaceableSpec,
   tileKey,
-  type CapytorioBlueprintEntry,
-  type CapytorioCraftQueueItem,
-  type CapytorioEntitySettingsClipboard,
-  type CapytorioHistoryEntry,
-  type CapytorioMachine,
-  type CapytorioSavedBlueprint,
-  type CapytorioSpilledItem,
+} from './CapytorioSimConstants';
+import type {
+  CapytorioBlueprintEntry,
+  CapytorioCraftQueueItem,
+  CapytorioEntitySettingsClipboard,
+  CapytorioHistoryEntry,
+  CapytorioMachine,
+  CapytorioSavedBlueprint,
+  CapytorioSpilledItem,
 } from '../sim/CapytorioFactoryEngine';
 import {
   CAPYTORIO_SAVE_ENVELOPE_FORMAT,

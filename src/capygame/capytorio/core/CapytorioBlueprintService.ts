@@ -32,14 +32,16 @@ import {
   getCapytorioToolFootprint,
   resolveCapytorioPlaceableSpec,
   tileKey,
-  type CapytorioBlueprintClipboard,
-  type CapytorioBlueprintEntry,
-  type CapytorioBlueprintPlacementCheck,
-  type CapytorioClipboardToolState,
-  type CapytorioMachine,
-  type CapytorioMachineUndoSnapshot,
-  type CapytorioResourceTile,
-  type CapytorioSavedBlueprint,
+} from './CapytorioSimConstants';
+import type {
+  CapytorioBlueprintClipboard,
+  CapytorioBlueprintEntry,
+  CapytorioBlueprintPlacementCheck,
+  CapytorioClipboardToolState,
+  CapytorioMachine,
+  CapytorioMachineUndoSnapshot,
+  CapytorioResourceTile,
+  CapytorioSavedBlueprint,
 } from '../sim/CapytorioFactoryEngine';
 
 export interface CapytorioBlueprintHost {

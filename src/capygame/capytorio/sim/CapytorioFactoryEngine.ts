@@ -1,6 +1,22 @@
 import { profGauge, profSubEnd, profSubStart } from '../../engine/gpu/ProfilerHooks';
 import { packNumericTileKey, SpatialHashGrid2D } from '../../engine/SpatialHashGrid2D';
 import {
+  CAPYTORIO_BELT_ITEMS_PER_LANE,
+  CAPYTORIO_BELT_MAX_ITEMS_PER_TILE,
+  CAPYTORIO_DRILL_OUTPUT_CAP,
+  MAX_CAPYTORIO_BLUEPRINT_LIBRARY,
+  MAX_CAPYTORIO_SPILLED_ITEMS,
+  MAX_CAPYTORIO_UNDO_HISTORY,
+  MAX_RECENT_CAPYTORIO_TOOLS,
+  getCapytorioPlacementAnchor,
+  getCapytorioToolFootprint,
+  isCapytorioModuleItem,
+  resolveCapytorioPlaceableSpec,
+  tileKey,
+  type CapytorioPlaceableSpec,
+  type CapytorioPlaceableToolId,
+} from '../core/CapytorioSimConstants';
+import {
   CAPYTORIO_ACCUMULATOR_CAPACITY_MJ,
   CAPYTORIO_BEACON_SPEC,
   CAPYTORIO_CHEST_ITEMS_PER_SLOT,
@@ -415,10 +431,22 @@ export {
   type CapytorioTerrainType,
 };
 
-export const MAX_RECENT_CAPYTORIO_TOOLS = 10;
-export const MAX_CAPYTORIO_BLUEPRINT_LIBRARY = 100;
-export const MAX_CAPYTORIO_UNDO_HISTORY = 100;
-export const CAPYTORIO_DRILL_OUTPUT_CAP = 4;
+export {
+  CAPYTORIO_BELT_ITEMS_PER_LANE,
+  CAPYTORIO_BELT_MAX_ITEMS_PER_TILE,
+  CAPYTORIO_DRILL_OUTPUT_CAP,
+  MAX_CAPYTORIO_BLUEPRINT_LIBRARY,
+  MAX_CAPYTORIO_SPILLED_ITEMS,
+  MAX_CAPYTORIO_UNDO_HISTORY,
+  MAX_RECENT_CAPYTORIO_TOOLS,
+  getCapytorioPlacementAnchor,
+  getCapytorioToolFootprint,
+  isCapytorioModuleItem,
+  resolveCapytorioPlaceableSpec,
+  tileKey,
+  type CapytorioPlaceableSpec,
+  type CapytorioPlaceableToolId,
+};
 
 const EMPTY_TRIGGER_UNLOCKS: CapytorioTriggerUnlockResult[] = [];
 
@@ -492,49 +520,6 @@ export interface SmartUndergroundPipeDragSession {
   placedCount: number;
 }
 
-export type CapytorioPlaceableToolId = CapytorioMachineType | CapytorioItemId;
-
-export interface CapytorioPlaceableSpec {
-  id: CapytorioItemId;
-  baseType: CapytorioMachineType;
-  name: string;
-  shortName: string;
-  description: string;
-  tierMult: number;
-  tintHex: number;
-  hotkey: string;
-}
-
-export function resolveCapytorioPlaceableSpec(toolId: string): CapytorioPlaceableSpec | null {
-  const aliasedToolId = resolveCapytorioEntityAlias(toolId);
-  const canonicalId = Object.prototype.hasOwnProperty.call(
-    CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
-    aliasedToolId
-  )
-    ? aliasedToolId
-    : Object.prototype.hasOwnProperty.call(CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE, aliasedToolId)
-      ? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[aliasedToolId as CapytorioMachineType]
-      : null;
-  if (!canonicalId) return null;
-  const mapping = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[canonicalId];
-  if (!mapping) return null;
-  const baseSpec = CAPYTORIO_MACHINE_SPECS[mapping.baseType];
-  const meta = getCapytorioItemMeta(canonicalId);
-  const isCanonicalStarter = CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[mapping.baseType] === canonicalId;
-  return {
-    id: canonicalId,
-    baseType: mapping.baseType,
-    name: meta.name,
-    shortName: meta.shortName,
-    description: isCanonicalStarter
-      ? baseSpec.description
-      : `${meta.name} (${baseSpec.shortName} · ${mapping.tierMult.toFixed(1)}x speed)`,
-    tierMult: mapping.tierMult,
-    tintHex: mapping.tintHex ?? meta.colorHex,
-    hotkey: baseSpec.hotkey,
-  };
-}
-
 export type CapytorioBeltCurveShape = 'straight' | 'curve_from_left' | 'curve_from_right';
 export type CapytorioInserterPhase = 'idle_pickup' | 'reaching' | 'carrying' | 'returning';
 
@@ -544,13 +529,9 @@ export const BELT_CURVE_OUTER_RADIUS_M = CAPYTORIO_TILE_SIZE * 0.5 + BELT_LANE_O
 export const BELT_CURVE_INNER_ARC_M = (Math.PI * 0.5) * BELT_CURVE_INNER_RADIUS_M; // ~1.194m
 export const BELT_CURVE_OUTER_ARC_M = (Math.PI * 0.5) * BELT_CURVE_OUTER_RADIUS_M; // ~2.733m
 
-// Canonical Factorio belt capacity: 4 items per lane = 8 items per straight tile (0.625 m slot pitch)
-export const CAPYTORIO_BELT_ITEMS_PER_LANE = 4;
-export const CAPYTORIO_BELT_MAX_ITEMS_PER_TILE = CAPYTORIO_BELT_ITEMS_PER_LANE * 2;
 export const CAPYTORIO_BELT_ITEM_SPACING_M = CAPYTORIO_TILE_SIZE / CAPYTORIO_BELT_ITEMS_PER_LANE; // 0.625m
 export const CAPYTORIO_BELT_HALF_ITEM_M = CAPYTORIO_BELT_ITEM_SPACING_M * 0.5; // 0.3125m
 
-export const MAX_CAPYTORIO_SPILLED_ITEMS = 160;
 export const CAPYTORIO_BELT_SURFACE_Y = 0.28;
 
 export interface CapytorioBeltItem {
@@ -1344,10 +1325,6 @@ export const DIR_DX: readonly [number, number, number, number] = [0, 1, 0, -1];
 export const DIR_DZ: readonly [number, number, number, number] = [-1, 0, 1, 0];
 const _inserterPoseScratch: [number, number, number] = [0, 0, 0];
 
-export function tileKey(gx: number, gz: number): string {
-  return `${gx},${gz}`;
-}
-
 export function worldToCapytorioGridX(wx: number): number {
   return Math.round((wx - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE);
 }
@@ -1378,34 +1355,6 @@ export function capytorioMachineCenterLocalX(gx: number, width: number = 1): num
 
 export function capytorioMachineCenterLocalZ(gz: number, height: number = 1): number {
   return (gz + (height - 1) * 0.5) * CAPYTORIO_TILE_SIZE;
-}
-
-export function getCapytorioToolFootprint(
-  toolId: string,
-  dir: CapytorioDirection = 0
-): { width: number; height: number } {
-  const spec = resolveCapytorioPlaceableSpec(toolId);
-  if (!spec) return { width: 1, height: 1 };
-  return getCapytorioFootprint(spec.baseType, spec.id, dir);
-}
-
-/**
- * Maps a cursor-hovered tile `(hoveredGx, hoveredGz)` to the centered top-left placement anchor
- * for any multi-tile building (so 3x3 centers directly on the hovered tile, 2x2 / 2x1 include it cleanly).
- */
-export function getCapytorioPlacementAnchor(
-  hoveredGx: number,
-  hoveredGz: number,
-  toolId: string,
-  dir: CapytorioDirection = 0
-): { gx: number; gz: number; width: number; height: number } {
-  const fp = getCapytorioToolFootprint(toolId, dir);
-  return {
-    gx: hoveredGx - Math.floor((fp.width - 1) * 0.5),
-    gz: hoveredGz - Math.floor((fp.height - 1) * 0.5),
-    width: fp.width,
-    height: fp.height,
-  };
 }
 
 function isBeltLineFeederType(type: CapytorioMachineType): boolean {
@@ -1577,10 +1526,6 @@ const _uraniumAcidReq: ReadonlyArray<{ fluid: CapytorioFluidId; amount: number }
 ]);
 
 const _qualityDecodeScratch = { itemId: '', quality: 'normal' as CapytorioQualityId };
-
-export function isCapytorioModuleItem(itemId: string): boolean {
-  return Object.prototype.hasOwnProperty.call(CAPYTORIO_MODULE_EFFECTS, itemId);
-}
 
 function accumulateSingleModuleEffect(
   modId: string,

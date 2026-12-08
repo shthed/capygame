@@ -3,6 +3,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  CAPYTORIO_BELT_ITEMS_PER_LANE,
+  CAPYTORIO_BELT_MAX_ITEMS_PER_TILE,
+  MAX_CAPYTORIO_BLUEPRINT_LIBRARY,
+  getCapytorioPlacementAnchor,
+  getCapytorioToolFootprint,
+  isCapytorioModuleItem,
+  resolveCapytorioPlaceableSpec,
+  tileKey,
+} from './CapytorioSimConstants.ts';
+import {
   ALL_RECIPE_BY_ID,
   ALL_TECH_BY_ID,
   CAPYTORIO_ALL_RECIPES,
@@ -808,6 +818,41 @@ test('Phase 2 perf invariants: precompiled catalog-manifest.json parity, tiered 
     'SS Capybara',
     'attachSpacePlatformEngine() must hydrate stashed spacePlatforms immediately'
   );
+});
+
+test('CapytorioSimConstants leaf module preserves helper behavior and zero runtime imports from CapytorioFactoryEngine', () => {
+  assert.equal(tileKey(3, -5), '3,-5');
+  assert.equal(CAPYTORIO_BELT_MAX_ITEMS_PER_TILE, CAPYTORIO_BELT_ITEMS_PER_LANE * 2);
+  assert.equal(MAX_CAPYTORIO_BLUEPRINT_LIBRARY, 100);
+  assert.equal(isCapytorioModuleItem('speed_module'), true);
+  assert.equal(isCapytorioModuleItem('iron_plate'), false);
+
+  const spec = resolveCapytorioPlaceableSpec('assembling_machine_1');
+  assert.ok(spec && spec.baseType === 'assembler', 'Expected assembling_machine_1 placeable spec');
+  assert.deepEqual(getCapytorioToolFootprint('assembling_machine_1', 0), { width: 3, height: 3 });
+  assert.deepEqual(getCapytorioPlacementAnchor(10, 20, 'assembling_machine_1', 0), {
+    gx: 9,
+    gz: 19,
+    width: 3,
+    height: 3,
+  });
+
+  // Guard against reintroducing Rollup circular chunks via runtime imports from CapytorioFactoryEngine
+  const leafFiles = [
+    'src/capygame/capytorio/core/CapytorioSimConstants.ts',
+    'src/capygame/capytorio/core/CapytorioBlueprintService.ts',
+    'src/capygame/capytorio/core/CapytorioSerializer.ts',
+  ];
+  const runtimeFactoryImportRe =
+    /\bimport\s+(?!type\b)[^;]*\bfrom\s+['"][^'"]*CapytorioFactoryEngine['"]/;
+  for (const relPath of leafFiles) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
+    assert.equal(
+      runtimeFactoryImportRe.test(src),
+      false,
+      `${relPath} must use type-only imports from CapytorioFactoryEngine to avoid Rollup circular chunks`
+    );
+  }
 });
 
 

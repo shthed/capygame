@@ -161,12 +161,26 @@ if (fs.existsSync(distIndexPath)) {
       );
     }
 
-    // 7a. Static ES chunk-boundary guard: feature-capytorio-mapgen must remain a pure DAG leaf
-    // (never statically importing 3D render/sim/controller/hud/save chunks, which creates Rollup TDZ cycles).
+    // 7a. Static ES chunk-boundary & global DAG cycle guard:
+    // - feature-capytorio-mapgen must remain a pure DAG leaf (never statically importing 3D/sim/save/controller/hud).
+    // - Zero Rollup circular chunk cycles across ALL emitted dist/assets/*.js chunks (main & worker).
+    const staticImportRe = /\b(?:from|import)\s*["']\.\/([^"']+\.js)["']/g;
+    const chunkImportGraph = new Map();
+    for (const jsFile of assetFiles) {
+      if (!jsFile.endsWith('.js') || jsFile.startsWith('physics.worker')) continue;
+      const source = fs.readFileSync(path.join(distAssetsDir, jsFile), 'utf8');
+      const deps = new Set();
+      let match;
+      while ((match = staticImportRe.exec(source))) {
+        const dep = match[1];
+        if (dep !== jsFile) deps.add(dep);
+      }
+      chunkImportGraph.set(jsFile, [...deps]);
+    }
     for (const mapgenFile of assetFiles.filter(
       (f) => f.startsWith('feature-capytorio-mapgen-') && !f.includes('mapgen-data')
     )) {
-      const head = fs.readFileSync(path.join(distAssetsDir, mapgenFile), 'utf8').slice(0, 4000);
+      const deps = chunkImportGraph.get(mapgenFile) ?? [];
       const forbiddenMapgenImports = [
         'feature-capytorio-3d-',
         'feature-capytorio-sim-',
@@ -176,9 +190,34 @@ if (fs.existsSync(distIndexPath)) {
       ];
       for (const badPrefix of forbiddenMapgenImports) {
         assertCond(
-          !head.includes(`./${badPrefix}`),
+          !deps.some((dep) => dep.startsWith(badPrefix)),
           `Circular chunk hazard: dist/assets/${mapgenFile} statically imports ${badPrefix}*`
         );
+      }
+    }
+    const visitState = new Map(); // 0/undefined = unvisited, 1 = on stack, 2 = done
+    const reportedCycleKeys = new Set();
+    const walkChunkDag = (node, stackPath) => {
+      visitState.set(node, 1);
+      for (const dep of chunkImportGraph.get(node) ?? []) {
+        if (!chunkImportGraph.has(dep)) continue;
+        const st = visitState.get(dep);
+        if (st === 1) {
+          const cycle = [...stackPath.slice(stackPath.indexOf(dep)), dep];
+          const key = cycle.join(' -> ');
+          if (!reportedCycleKeys.has(key)) {
+            reportedCycleKeys.add(key);
+            errors.push(`Rollup circular chunk detected in dist/assets/: ${key}`);
+          }
+        } else if (!st) {
+          walkChunkDag(dep, [...stackPath, dep]);
+        }
+      }
+      visitState.set(node, 2);
+    };
+    for (const jsFile of chunkImportGraph.keys()) {
+      if (!visitState.get(jsFile)) {
+        walkChunkDag(jsFile, [jsFile]);
       }
     }
 
@@ -186,6 +225,8 @@ if (fs.existsSync(distIndexPath)) {
     // Catches Rollup circular-chunk TDZ ReferenceErrors (e.g., "Cannot access 'X' before initialization")
     // regardless of which entry chunk triggers module-graph evaluation first.
     const esmSmokePrefixes = [
+      'capy-shared-core-',
+      'capy-world-renderer-',
       'feature-capytorio-mapgen-',
       'feature-capytorio-3d-',
       'feature-capytorio-sim-',
@@ -201,20 +242,38 @@ if (fs.existsSync(distIndexPath)) {
       'feature-capytorio-planet-swamp-',
       'feature-capytorio-planet-penguin-',
       'feature-capytorio-catalog-',
+      'feature-capytorio-networks-',
+      'feature-capytorio-icons-',
+      'feature-capytorio-thermal-quality-',
+      'feature-capytorio-circuits-bots-',
+      'feature-capytorio-dag-graphs-',
       'feature-capytorio-pedia-',
       'feature-capytorio-tutorial-core-',
       'feature-capytorio-tutorial-starter-',
       'feature-capytorio-tutorial-coal-',
       'feature-capytorio-tutorial-science-',
+      'CapytorioBlueprintParamModal-',
       'CapytorioModuleLoader-',
       'PlayStyleManager-',
       'feature-universe-',
+      'worker-capytorio-shared-',
       'worker-capytorio-catalog-',
+      'worker-capytorio-networks-',
+      'worker-capytorio-rails-',
+      'worker-capytorio-planet-lava-',
+      'worker-capytorio-planet-zappy-',
+      'worker-capytorio-planet-swamp-',
+      'worker-capytorio-planet-penguin-',
       'worker-capytorio-sim-',
       'worker-capytorio-save-',
       'worker-capytorio-mapgen-',
       'worker-capytorio-blueprints-',
       'worker-capytorio-dogs-',
+      'capytorioBackgroundSim.worker-',
+      'capytorioTerrain.worker-',
+      'factorySave.worker-',
+      'capytorioDogPhysics.worker-',
+      'pbrTextureBaker.worker-',
     ];
     const esmTargets = [];
     for (const prefix of esmSmokePrefixes) {
@@ -277,20 +336,28 @@ if (fs.existsSync(distIndexPath)) {
         const url = pathToFileURL(path.join(distAssetsDir, file)).href;
         const result = await new Promise((resolve) => {
           const worker = new Worker(esmProbeWorkerCode, { eval: true, workerData: { url, file } });
-          const timer = setTimeout(() => {
+          let settled = false;
+          const finish = (outcome) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
             worker.terminate().catch(() => {});
-            resolve({ ok: false, file, error: 'Timed out (>15s) evaluating ESM module' });
+            resolve(outcome);
+          };
+          const timer = setTimeout(() => {
+            finish({ ok: false, file, error: 'Timed out (>15s) evaluating ESM module' });
           }, 15000);
           timer.unref?.();
-          worker.once('message', (msg) => {
-            clearTimeout(timer);
-            worker.terminate().catch(() => {});
-            resolve(msg);
-          });
-          worker.once('error', (err) => {
-            clearTimeout(timer);
-            worker.terminate().catch(() => {});
-            resolve({ ok: false, file, error: err instanceof Error ? err.message : String(err) });
+          worker.once('message', (msg) => finish(msg));
+          worker.once('error', (err) =>
+            finish({ ok: false, file, error: err instanceof Error ? err.message : String(err) })
+          );
+          worker.once('exit', (code) => {
+            finish({
+              ok: false,
+              file,
+              error: `Worker exited prematurely (code ${code}) without reporting ESM probe result`,
+            });
           });
         });
         assertCond(
