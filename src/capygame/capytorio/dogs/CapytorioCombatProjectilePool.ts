@@ -103,7 +103,7 @@ export const HANDHELD_WEAPON_SPECS: Readonly<
   pistol: {
     id: 'pistol',
     label: 'Pistol',
-    cooldownSec: 0.25,
+    cooldownSec: 0.2,
     rangeMeters: 15,
     damageType: 'physical',
     baseDamage: 12,
@@ -122,7 +122,7 @@ export const HANDHELD_WEAPON_SPECS: Readonly<
   submachine_gun: {
     id: 'submachine_gun',
     label: 'Submachine gun',
-    cooldownSec: 0.1,
+    cooldownSec: 0.083,
     rangeMeters: 18,
     damageType: 'physical',
     baseDamage: 14,

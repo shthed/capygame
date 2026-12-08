@@ -1044,7 +1044,7 @@ export function computeNonLethalSegmentOutcome(
     poppedCount = Math.min(safeStolen, Math.max(0, maxAffordablePops));
     remainingStolen = safeStolen - poppedCount;
     accum = Math.max(0, accum - poppedCount * safeHp);
-    if (remainingStolen === 0 && accum >= safeHp) {
+    if (remainingStolen === 0 && (safeStolen > 0 || accum >= safeHp)) {
       enteredRetreat = true;
       accum = 0;
     }

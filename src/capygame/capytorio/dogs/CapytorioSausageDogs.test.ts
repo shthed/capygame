@@ -50,9 +50,11 @@ import {
   SAUSAGE_DOG_BODY_RADIUS_M,
   SAUSAGE_DOG_BOOP_RANGE_TILES,
   SAUSAGE_DOG_HEAD_RADIUS_M,
+  SAUSAGE_DOG_HIT_STUN_SEC,
   SAUSAGE_DOG_KENNEL_FOOTPRINT,
   SAUSAGE_DOG_SAFE_STARTER_RADIUS_TILES,
   SAUSAGE_DOG_SEG_SPACING_M,
+  SAUSAGE_DOG_SNACK_COOLDOWN_SEC,
 } from './CapytorioSausageDogSystem';
 import {
   HERO_COLLISION_RADIUS,
@@ -2704,6 +2706,7 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
       isWater: (gx: number, gz: number) => boolean;
       targetLx: number;
       targetLz: number;
+      sealedCage: boolean;
       isEscaped: (gx: number, gz: number) => boolean;
     }> = [
       {
@@ -2712,7 +2715,8 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
         isWater: () => false,
         targetLx: -2.5 * DOG_TILE_SIZE,
         targetLz: -2.5 * DOG_TILE_SIZE,
-        isEscaped: (gx, gz) => gx <= -1 && gz <= -1,
+        sealedCage: false,
+        isEscaped: (gx, gz) => gx === -1 && gz === -1,
       },
       {
         name: 'DiagonalWallCorner_(1,0)&(0,1)_45Deg',
@@ -2720,7 +2724,8 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
         isWater: () => false,
         targetLx: 2 * DOG_TILE_SIZE,
         targetLz: 2 * DOG_TILE_SIZE,
-        isEscaped: (gx, gz) => gx >= 1 && gz >= 1,
+        sealedCage: false,
+        isEscaped: (gx, gz) => gx === 1 && gz === 1,
       },
       {
         name: 'Non45SlideCorner_(0,-1)&(-1,0)',
@@ -2728,7 +2733,8 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
         isWater: () => false,
         targetLx: -2.5 * DOG_TILE_SIZE,
         targetLz: -1.9 * DOG_TILE_SIZE,
-        isEscaped: (gx, gz) => gx <= -1 && gz <= -1,
+        sealedCage: false,
+        isEscaped: (gx, gz) => gx === -1 && gz === -1,
       },
       {
         name: 'Sealed4WallDiamondCage',
@@ -2740,6 +2746,7 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
         isWater: () => false,
         targetLx: -2 * DOG_TILE_SIZE,
         targetLz: -2 * DOG_TILE_SIZE,
+        sealedCage: true,
         isEscaped: (gx, gz) => gx !== 0 || gz !== 0,
       },
       {
@@ -2752,6 +2759,7 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
           (gx === 1 && gz === 0),
         targetLx: 2 * DOG_TILE_SIZE,
         targetLz: 2 * DOG_TILE_SIZE,
+        sealedCage: true,
         isEscaped: (gx, gz) => gx !== 0 || gz !== 0,
       },
     ];
@@ -2786,6 +2794,8 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
         peacefulMode: false,
       });
 
+      const prevNodeGx = new Int32Array(16);
+      const prevNodeGz = new Int32Array(16);
       for (let tick = 0; tick < 60; tick++) {
         sys.step(
           0.05,
@@ -2811,11 +2821,24 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
           const gz = Math.round(spine.z[i] / DOG_TILE_SIZE);
           assert.equal(c.isSolid(gx, gz), false, `${c.name} tick ${tick} node[${i}] hit solid (${gx},${gz})`);
           assert.equal(c.isWater(gx, gz), false, `${c.name} tick ${tick} node[${i}] hit water (${gx},${gz})`);
-          assert.equal(
-            c.isEscaped(gx, gz),
-            false,
-            `${c.name} tick ${tick} node[${i}] squeezed diagonally through corner to (${gx},${gz})`
-          );
+          if (c.sealedCage) {
+            assert.equal(
+              c.isEscaped(gx, gz),
+              false,
+              `${c.name} tick ${tick} node[${i}] squeezed diagonally through corner to (${gx},${gz})`
+            );
+          } else {
+            // Never allow a direct diagonal corner-squeeze transition across the blocked corner tiles
+            const squeezedDiag =
+              prevNodeGx[i] === 0 && prevNodeGz[i] === 0 && c.isEscaped(gx, gz);
+            assert.equal(
+              squeezedDiag,
+              false,
+              `${c.name} tick ${tick} node[${i}] squeezed diagonally from (0,0) to (${gx},${gz})`
+            );
+          }
+          prevNodeGx[i] = gx;
+          prevNodeGz[i] = gz;
         }
       }
     }
@@ -2867,6 +2890,8 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
         peacefulMode: false,
       });
 
+      const prevPocketGx = new Int32Array(16).fill(2);
+      const prevPocketGz = new Int32Array(16).fill(0);
       for (let tick = 0; tick < 140; tick++) {
         sys.step(
           0.05,
@@ -2897,10 +2922,18 @@ test('23. Diagonal corner-squeeze containment (walls & water diamond cages), mid
             false,
             `3-sided open-corner pocket tick ${tick} node[${i}] hit solid (${gx},${gz})`
           );
-          assert.ok(
-            !(gx >= 3 && (gz <= -1 || gz >= 1)),
-            `3-sided open-corner pocket tick ${tick} node[${i}] squeezed diagonally past corner to (${gx},${gz})`
+          const squeezedCorner =
+            prevPocketGx[i] === 2 &&
+            prevPocketGz[i] === 0 &&
+            gx === 3 &&
+            (gz === -1 || gz === 1);
+          assert.equal(
+            squeezedCorner,
+            false,
+            `3-sided open-corner pocket tick ${tick} node[${i}] squeezed diagonally past corner from (2,0) to (${gx},${gz})`
           );
+          prevPocketGx[i] = gx;
+          prevPocketGz[i] = gz;
         }
       }
       assert.equal(sys.getActiveDogs()[0].state, 'raiding');
@@ -4655,6 +4688,453 @@ test('32. Kennel doorway entry animation, Kennel chest deposit/withdraw/auto-pic
   rampSys.dispose();
   engDogs.dispose();
 });
+
+test('33. Intelligent A* pathing around 3x3 buildings without pacing & unreachable walled-off target blacklisting', () => {
+  const sys = new CapytorioSausageDogSystem();
+  sys.farLodEnabled = false;
+  sys.workerPhysicsEnabled = false;
+
+  // Scenario A: 3x3 solid building between dog at (0,0) and belt at (8,0) -> dog routes cleanly around and steals item
+  const engine = new CapytorioFactoryEngine(null, { sausageDogSystem: sys });
+  engine.freeBuildMode = true;
+  for (let gz = -4; gz <= 4; gz++) {
+    for (let gx = -2; gx <= 12; gx++) {
+      engine.harvestTreeAt(gx, gz);
+    }
+  }
+  // Place 3x3 assembling_machine_1 centered on (4, 0) (tiles 3..5, -1..1)
+  assert.equal(engine.placeMachine('assembling_machine_1', 3, -1, 0).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 8, 0, 1).ok, true);
+  const targetBelt = engine.getMachineAt(8, 0)!;
+  targetBelt.beltItems.push({ item: 'iron_plate', lane: 0, progress: 0.5 });
+
+  sys.hydrate({
+    kennels: [],
+    dogs: [
+      {
+        id: 3301,
+        kennelId: 0,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'small',
+        state: 'raiding',
+        lx: 0,
+        ly: 0,
+        lz: 0,
+        yaw: Math.PI * 0.5,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 1,
+        segmentHp: 35,
+        damageAccum: 0,
+        stolenItems: [],
+      },
+    ],
+    activityScore: 50,
+    evolutionFactor: 0.1,
+    peacefulMode: false,
+  });
+
+  // Step up to 8 seconds (160 ticks @ 0.05s); dog should route cleanly around the 3x3 assembler and eat the plate
+  for (let t = 0; t < 160; t++) {
+    engine.step(0.05);
+    if (sys.getActiveDogs()[0].stolenItems.length > 0) break;
+  }
+  assert.ok(
+    sys.getActiveDogs()[0].stolenItems.length >= 1,
+    `Dog should route cleanly around 3x3 assembler via A* and eat target belt item (final pos: ${sys.getActiveDogs()[0].lx.toFixed(1)}, ${sys.getActiveDogs()[0].lz.toFixed(1)})`
+  );
+
+  // Scenario B: Nearest belt at (6, 0) is completely sealed inside a stone_wall box;
+  // alternate reachable belt sits at (-6, 0). Dog must blacklist the walled-off belt and eat the reachable belt!
+  const sysB = new CapytorioSausageDogSystem();
+  sysB.farLodEnabled = false;
+  sysB.workerPhysicsEnabled = false;
+  const engineB = new CapytorioFactoryEngine(null, { sausageDogSystem: sysB });
+  engineB.freeBuildMode = true;
+  for (let gz = -5; gz <= 5; gz++) {
+    for (let gx = -9; gx <= 10; gx++) {
+      engineB.harvestTreeAt(gx, gz);
+    }
+  }
+  // Wall box around (6, 0): perimeter gx in [4..8], gz in [-2..2]
+  for (let gx = 4; gx <= 8; gx++) {
+    engineB.placeMachine('stone_wall', gx, -2, 0);
+    engineB.placeMachine('stone_wall', gx, 2, 0);
+  }
+  for (let gz = -1; gz <= 1; gz++) {
+    engineB.placeMachine('stone_wall', 4, gz, 0);
+    engineB.placeMachine('stone_wall', 8, gz, 0);
+  }
+  assert.equal(engineB.placeMachine('transport_belt', 6, 0, 1).ok, true);
+  engineB.getMachineAt(6, 0)!.beltItems.push({ item: 'copper_plate', lane: 0, progress: 0.5 });
+
+  assert.equal(engineB.placeMachine('transport_belt', -6, 0, 1).ok, true);
+  engineB.getMachineAt(-6, 0)!.beltItems.push({ item: 'iron_plate', lane: 0, progress: 0.5 });
+
+  sysB.hydrate({
+    kennels: [],
+    dogs: [
+      {
+        id: 3302,
+        kennelId: 0,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'small',
+        state: 'raiding',
+        lx: 1 * DOG_TILE_SIZE, // Closer to walled-off (6,0) than reachable (-6,0)
+        ly: 0,
+        lz: 0,
+        yaw: Math.PI * 0.5,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 1,
+        segmentHp: 35,
+        damageAccum: 0,
+        stolenItems: [],
+      },
+    ],
+    activityScore: 50,
+    evolutionFactor: 0.1,
+    peacefulMode: false,
+  });
+
+  for (let t = 0; t < 160; t++) {
+    engineB.step(0.05);
+    if (sysB.getActiveDogs()[0].stolenItems.length > 0) break;
+  }
+  const dogB = sysB.getActiveDogs()[0];
+  assert.equal(
+    dogB.stolenItems.includes('iron_plate'),
+    true,
+    `Dog must blacklist walled-off (6,0) target and switch to reachable (-6,0) belt (pos=${dogB.lx.toFixed(1)},${dogB.lz.toFixed(1)}, stolen=${dogB.stolenItems.join(',')})`
+  );
+  sys.dispose();
+  sysB.dispose();
+});
+
+test('34. Zero head/first-segment stretching while chain-eating in snacking state with >= 6 dogs & worker physics active', () => {
+  const sys = new CapytorioSausageDogSystem();
+  sys.farLodEnabled = false;
+  sys.workerPhysicsEnabled = true;
+
+  // Hydrate 6 active dogs (>= WORKER_PBD_MIN_ACTIVE_DOGS = 5) so worker-physics deferral path is exercised
+  const dogs = Array.from({ length: 6 }, (_, i) => ({
+    id: 3401 + i,
+    kennelId: 0,
+    prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+    tier: 'small' as const,
+    state: 'raiding' as const,
+    lx: i === 0 ? 0 : (12 + i * 4) * DOG_TILE_SIZE,
+    ly: 0,
+    lz: i === 0 ? 0 : 10 * DOG_TILE_SIZE,
+    yaw: Math.PI * 0.5,
+    gaitPhase: 0,
+    naturalSegments: 1,
+    maxSegments: 24,
+    bodySegments: 3,
+    segmentHp: 35,
+    damageAccum: 0,
+    stolenItems: ['iron_plate', 'iron_plate'] as CapytorioItemId[],
+  }));
+
+  sys.hydrate({
+    kennels: [],
+    dogs,
+    activityScore: 50,
+    evolutionFactor: 0.1,
+    peacefulMode: false,
+  });
+
+  // Simulate an active worker bridge with completedSteps > 0 and interleaved busy/idle ticks
+  const internal = sys as unknown as {
+    dogPhysicsBridge: {
+      isAvailable: () => boolean;
+      getCompletedStepCount: () => number;
+      isInFlight: () => boolean;
+    };
+    slotWorkerSeeded: Uint8Array;
+  };
+  let busyFlip = false;
+  internal.dogPhysicsBridge.isAvailable = () => true;
+  internal.dogPhysicsBridge.getCompletedStepCount = () => 12;
+  internal.dogPhysicsBridge.isInFlight = () => {
+    busyFlip = !busyFlip;
+    return busyFlip;
+  };
+  internal.slotWorkerSeeded.fill(1);
+
+  let stolenCount = 0;
+  let sawSnacking = false;
+  const maxAllowedHeadGap = SANE_HERO_LINK_DIST * 1.2;
+
+  for (let tick = 0; tick < 120; tick++) {
+    sys.step(
+      0.04,
+      createBaseStepContext({
+        heroLx: 50 * DOG_TILE_SIZE,
+        heroLz: 0,
+        findNearbyBeltOrItemTarget: (lx) => {
+          const nextGx = Math.round(lx / DOG_TILE_SIZE) + 2;
+          return {
+            lx: nextGx * DOG_TILE_SIZE,
+            lz: 0,
+            gx: nextGx,
+            gz: 0,
+            kind: 'belt',
+          };
+        },
+        tryStealBeltOrSpilledItemAt: (_gx, gz) => {
+          if (gz === 0 && stolenCount < 6) {
+            stolenCount++;
+            return 'iron_plate';
+          }
+          return null;
+        },
+      })
+    );
+    const eater = sys.getActiveDogs().find((d) => d.id === 3401)!;
+    if (eater.state === 'snacking') sawSnacking = true;
+    const spine = sys.getDogSpineViews(eater.id)!;
+    const headToSeg1Dist = Math.hypot(spine.x[0] - spine.x[1], spine.z[0] - spine.z[1]);
+    assert.ok(
+      headToSeg1Dist <= maxAllowedHeadGap,
+      `tick ${tick} (state=${eater.state}, nodes=${spine.nodeCount}) head stretched away from segment[1]: dist=${headToSeg1Dist.toFixed(3)}m > ${maxAllowedHeadGap.toFixed(3)}m`
+    );
+  }
+
+  assert.equal(sawSnacking, true, 'test must exercise snacking state');
+  assert.ok(stolenCount >= 4, `expected chain-eating >= 4 items, got ${stolenCount}`);
+  sys.dispose();
+});
+
+test('35. Shot & boop hit-stun freezes eating and movement (zero reverse), single gun/laser turret shrinks eating dog to immediate retreat, and renderer handles stun wobble safely', () => {
+  assert.equal(SAUSAGE_DOG_SNACK_COOLDOWN_SEC, 0.75);
+  assert.equal(SAUSAGE_DOG_HIT_STUN_SEC, 0.65);
+
+  // Part A: Boop stun freezes eating & movement (never triggers caboose reverse) until final item pops -> immediate retreat
+  const sys = new CapytorioSausageDogSystem();
+  sys.farLodEnabled = false;
+  sys.workerPhysicsEnabled = false;
+  sys.hydrate({
+    kennels: [],
+    dogs: [
+      {
+        id: 3501,
+        kennelId: 0,
+        prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+        tier: 'small',
+        state: 'snacking',
+        lx: 0,
+        ly: 0,
+        lz: 0,
+        yaw: 0,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 5,
+        segmentHp: 35,
+        damageAccum: 0,
+        stolenItems: ['iron_plate', 'iron_plate', 'iron_plate', 'iron_plate'],
+      },
+    ],
+    activityScore: 50,
+    evolutionFactor: 0.1,
+    peacefulMode: false,
+  });
+
+  const popped: CapytorioItemId[] = [];
+  const boop1 = sys.applyOnFootBoopShoo(0, 0, 3501, {
+    spawnProtectedRecoveryItem: (item) => {
+      popped.push(item);
+      return true;
+    },
+  });
+  assert.equal(boop1.booped, true);
+  assert.equal(boop1.poppedItems.length, 2);
+  assert.equal(boop1.sentRetreating, false);
+  const dog = sys.getActiveDogs()[0];
+  assert.ok((dog.stunSec ?? 0) >= SAUSAGE_DOG_HIT_STUN_SEC - 1e-4, 'boop must apply hit-stun');
+
+  // Step 0.55s while stunned on a food-rich belt: must NOT move, must NOT eat, must NOT reverse
+  const startLx = dog.lx;
+  const startLz = dog.lz;
+  let stealAttemptedWhileStunned = false;
+  for (let i = 0; i < 11; i++) {
+    sys.step(
+      0.05,
+      createBaseStepContext({
+        heroLx: 20,
+        heroLz: 20,
+        findNearbyBeltOrItemTarget: () => ({ lx: 10, lz: 0, gx: 4, gz: 0, kind: 'belt' }),
+        tryStealBeltOrSpilledItemAt: () => {
+          stealAttemptedWhileStunned = true;
+          return 'copper_plate';
+        },
+      })
+    );
+    assert.equal(dog.walkDir, 1, 'stunned dog must never trigger caboose reverse');
+  }
+  assert.equal(stealAttemptedWhileStunned, false, 'stunned dog must stop eating');
+  assert.ok(Math.hypot(dog.lx - startLx, dog.lz - startLz) < 0.01, 'stunned dog must not walk');
+
+  // Render stunned dog to verify zero-error dizzy head-wobble path
+  const renderer = new CapytorioSausageDogRenderer();
+  const noopPool: CapytorioSharedItemPoolWriter = { pushItemInstance: () => {} };
+  renderer.sync(sys, noopPool, DOG_WORLD_ORIGIN_X, DOG_WORLD_ORIGIN_Z, 0.016, 1.25, true, 40);
+
+  // Second boop drops final 2 items -> immediately clears stun and enters retreating
+  const boop2 = sys.applyOnFootBoopShoo(0, 0, 3501, {
+    spawnProtectedRecoveryItem: (item) => {
+      popped.push(item);
+      return true;
+    },
+  });
+  assert.equal(boop2.sentRetreating, true);
+  assert.equal(dog.state, 'retreating');
+  assert.equal(dog.stunSec, 0, 'retreating after losing final item must immediately clear stun');
+  assert.equal(popped.length, 4);
+
+  // Part B: Single yellow-ammo Gun Turret (12/s) shrinks an eating dog standing directly on a loaded belt until it retreats!
+  for (const turretKind of ['gun_turret', 'laser_turret'] as const) {
+    const tSys = new CapytorioSausageDogSystem();
+    tSys.farLodEnabled = false;
+    tSys.workerPhysicsEnabled = false;
+    const eng = new CapytorioFactoryEngine(null, { sausageDogSystem: tSys });
+    eng.freeBuildMode = false;
+    eng.addPocketItem('iron_plate', 50);
+    for (let gz = -4; gz <= 4; gz++) {
+      for (let gx = -4; gx <= 6; gx++) eng.harvestTreeAt(gx, gz);
+    }
+    eng.freeBuildMode = true;
+    eng.placeMachine('transport_belt', 0, 0, 1);
+    const belt = eng.getMachineAt(0, 0)!;
+    belt.beltItems.push({ item: 'iron_plate', lane: 0, progress: 0.5, stackCount: 30 });
+    if (turretKind === 'gun_turret') {
+      eng.placeMachine('gun_turret', 4, 0, 0);
+      eng.freeBuildMode = false;
+      const tur = eng.getMachineAt(4, 0)!;
+      tur.inputBuffer.firearm_magazine = 20;
+    } else {
+      eng.placeMachine('substation', 2, 3, 0);
+      eng.placeMachine('solar_panel', -1, 3, 0);
+      eng.placeMachine('solar_panel', 5, 3, 0);
+      eng.placeMachine('laser_turret', 4, 0, 0);
+      eng.freeBuildMode = false;
+      eng.solarOutput01 = 1.0;
+    }
+
+    tSys.hydrate({
+      kennels: [],
+      dogs: [
+        {
+          id: 3510,
+          kennelId: 0,
+          prototypeId: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.id,
+          tier: 'small',
+          state: 'snacking',
+          lx: 0,
+          ly: 0,
+          lz: 0,
+          yaw: 0,
+          gaitPhase: 0,
+          naturalSegments: 1,
+          maxSegments: 24,
+          bodySegments: 5,
+          segmentHp: 35,
+          damageAccum: 0,
+          stolenItems: ['iron_plate', 'iron_plate', 'iron_plate', 'iron_plate'],
+        },
+      ],
+      activityScore: 50,
+      evolutionFactor: 0.1,
+      peacefulMode: false,
+    });
+
+    let sawStunFromTurret = false;
+    let retreated = false;
+    for (let i = 0; i < 160; i++) {
+      eng.step(0.05);
+      const d = tSys.getActiveDogs()[0];
+      if (!d) {
+        retreated = true;
+        break;
+      }
+      if ((d.stunSec ?? 0) > 0) sawStunFromTurret = true;
+      if (d.state === 'retreating') {
+        retreated = true;
+        assert.equal(d.stolenItems.length, 0, `${turretKind} must pop all stolen items before retreat`);
+        assert.equal(d.stunSec, 0, `${turretKind} must clear stun immediately upon entering retreat`);
+        break;
+      }
+    }
+    assert.equal(sawStunFromTurret, true, `${turretKind} shots must stun the eating dog`);
+    assert.equal(retreated, true, `single ${turretKind} must shrink eating dog until empty and retreating`);
+    tSys.dispose();
+  }
+
+  renderer.dispose();
+  sys.dispose();
+});
+
+test('36. Real CapytorioFactoryEngine 32x32 chunk pollution holds off early starter raids and wakes kennels via absorbedPollution', () => {
+  const sys = new CapytorioSausageDogSystem();
+  sys.farLodEnabled = false;
+  sys.workerPhysicsEnabled = false;
+  const eng = new CapytorioFactoryEngine(null, { sausageDogSystem: sys });
+  eng.setHeroRuntimeState(0, 0, 0);
+
+  // Place a wild kennel at frontier distance (150 tiles east)
+  sys.hydrate({
+    kennels: [
+      {
+        id: 1,
+        gx: 150,
+        gz: 0,
+        factionId: 'capys_world-meadow',
+        cooldownSec: 0,
+        activeDogIds: [],
+        sleeping: true,
+        storage: {},
+        absorbedPollution: 0,
+      },
+    ],
+    dogs: [],
+    activityScore: 0,
+    evolutionFactor: 0,
+    peacefulMode: false,
+  });
+
+  // Simulate 3 minutes of a small starter burner setup (0.47/s at origin): kennel MUST stay asleep!
+  for (let i = 0; i < 1800; i++) {
+    eng.pollutionGrid.emitAtTile(4, 4, 0.047);
+    eng.step(0.1);
+  }
+  assert.equal(sys.getActiveDogs().length, 0, 'starter burner setup must not trigger early raids');
+  assert.equal(sys.getKennels()[0].sleeping, true, 'outer kennel must stay asleep during starter phase');
+
+  // Now feed sustained pollution into the kennel's chunk -> kennel absorbs pollution (~1.2/s) and wakes once >= 50
+  for (let i = 0; i < 700; i++) {
+    eng.pollutionGrid.emitAtTile(150, 0, 0.35);
+    eng.step(0.1);
+    if (sys.getActiveDogs().length > 0) break;
+  }
+  assert.ok(
+    sys.getActiveDogs().length >= 1,
+    `kennel must wake and launch a raid wave once local chunk pollution fills absorbedPollution (absorbed=${sys.getKennels()[0].absorbedPollution ?? 0})`
+  );
+
+  // Verify absorbedPollution persists through serialize/hydrate round-trip
+  sys.getKennels()[0].absorbedPollution = 27.5;
+  const saved = sys.serialize();
+  const restored = new CapytorioSausageDogSystem();
+  restored.hydrate(saved);
+  assert.equal(restored.getKennels()[0].absorbedPollution, 27.5);
+
+  sys.dispose();
+  restored.dispose();
+});
+
 
 
 

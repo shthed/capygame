@@ -126,6 +126,10 @@ export class CapytorioDogPhysicsBridge {
     }
   }
 
+  public isInFlight(): boolean {
+    return this.inFlight;
+  }
+
   /**
    * Acquires a pre-allocated Float32Array to pack the current tick's dog spines.
    * Returns `null` if the worker is busy or unavailable (caller skips dispatch cleanly).
