@@ -1849,7 +1849,25 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                 <div className="flex flex-wrap items-center gap-1 pt-0.5">
                                   {CAPYTORIO_MODULE_IDS.map((modId) => {
                                     const stock = snap.pocketItems[modId] ?? 0;
-                                    const canInstallMod = stock > 0 || snap.freeBuildMode;
+                                    const activeRec = inspected.recipeId
+                                      ? CAPYTORIO_RECIPES.find((r) => r.id === inspected.recipeId)
+                                      : undefined;
+                                    const isProd = modId.startsWith('productivity_');
+                                    const isQual = modId.startsWith('quality_');
+                                    const variant = inspected.variantItemId;
+                                    let blockReason: string | null = null;
+                                    if (variant === 'beacon' && (isProd || isQual)) {
+                                      blockReason = 'Beacons only accept Speed and Efficiency modules';
+                                    } else if (variant === 'recycler' && isProd) {
+                                      blockReason = 'Recyclers do not accept Productivity modules';
+                                    } else if (inspected.type === 'assembler' && activeRec) {
+                                      if (isQual && activeRec.allowQuality === false) {
+                                        blockReason = 'Quality modules are banned on Asteroid reprocessing';
+                                      } else if (isProd && activeRec.allowProductivity !== true) {
+                                        blockReason = `${activeRec.name} does not accept Productivity modules`;
+                                      }
+                                    }
+                                    const canInstallMod = !blockReason && (stock > 0 || snap.freeBuildMode);
                                     const meta = getCapytorioItemMeta(modId);
                                     return (
                                       <button
@@ -1861,11 +1879,13 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                           onInstallModule!(inspected.gx, inspected.gz, modId)
                                         }
                                         title={
-                                          stock > 0
-                                            ? `Install ${meta.name} (${stock} in pocket)`
-                                            : snap.freeBuildMode
-                                              ? `Install ${meta.name} (Free Build)`
-                                              : `Craft ${meta.name} first`
+                                          blockReason
+                                            ? blockReason
+                                            : stock > 0
+                                              ? `Install ${meta.name} (${stock} in pocket)`
+                                              : snap.freeBuildMode
+                                                ? `Install ${meta.name} (Free Build)`
+                                                : `Craft ${meta.name} first`
                                         }
                                         className={`px-2 py-0.5 rounded-[2px] font-mono text-[9.5px] ${
                                           canInstallMod
@@ -3897,7 +3917,8 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           Store Pocket Items
                         </button>
                       )}
-                      {(inspectedTile.resource || inspectedTile.tree) && (
+                      {((inspectedTile.resource && inspectedTile.resource.handMinable !== false) ||
+                        inspectedTile.tree) && (
                         <button
                           type="button"
                           onClick={() => onMineTileAt(inspectedTile.gx, inspectedTile.gz)}

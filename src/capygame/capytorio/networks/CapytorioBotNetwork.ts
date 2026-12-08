@@ -1,6 +1,16 @@
 import type { CapytorioItemId } from '../core/CapytorioData';
 import {
+  getCapytorioToolFootprint,
+  isElevatedRailTool,
+} from '../core/CapytorioSimConstants';
+import type {
+  CircuitWireColor,
+  FactorioWireConnectorId,
+} from './CapytorioCircuitNetwork';
+import type { CapytorioBlueprintEntry } from '../sim/CapytorioFactoryEngine';
+import {
   getCapytorioQualityInfo,
+  normalizeCapytorioQuality,
   type CapytorioQualityId,
 } from './CapytorioQualitySystem';
 
@@ -34,12 +44,14 @@ export interface BotNetworkMachineRef {
   variantItemId?: string;
   gx: number;
   gz: number;
+  dir?: 0 | 1 | 2 | 3;
   powerSatisfaction01?: number;
   quality?: CapytorioQualityId;
   integrity?: number;
   depleted?: boolean;
   markedForDeconstruction?: boolean;
   markedUpgradeVariant?: CapytorioItemId | null;
+  markedUpgradeQuality?: CapytorioQualityId | null;
   logisticConfig?: LogisticChestConfig;
   inputBuffer: Partial<Record<CapytorioItemId, number>>;
   outputBuffer: Partial<Record<CapytorioItemId, number>>;
@@ -51,6 +63,19 @@ export interface BotConstructionGhost {
   toolId: CapytorioItemId;
   dir: 0 | 1 | 2 | 3;
   recipeId?: string;
+  flipped?: boolean;
+  quality?: CapytorioQualityId;
+  configSnapshot?: Partial<CapytorioBlueprintEntry>;
+}
+
+export interface PendingGhostWire {
+  fromGx: number;
+  fromGz: number;
+  toGx: number;
+  toGz: number;
+  color: CircuitWireColor;
+  fromConnector?: FactorioWireConnectorId;
+  toConnector?: FactorioWireConnectorId;
 }
 
 export interface DeconstructionPlannerFilter {
@@ -62,6 +87,8 @@ export interface DeconstructionPlannerFilter {
 export interface UpgradePlannerMapping {
   fromVariant: CapytorioItemId;
   toVariant: CapytorioItemId;
+  fromQuality?: CapytorioQualityId;
+  toQuality?: CapytorioQualityId;
 }
 
 export function isLogisticChestVariant(v: string | undefined): v is LogisticChestKind {
@@ -114,7 +141,11 @@ export const BOT_STATE_RETURNING = 3;
 export interface BotNetworkCallbacks {
   onBuildGhost?: (ghost: BotConstructionGhost) => boolean;
   onDeconstructMachine?: (machineId: number) => boolean;
-  onUpgradeMachine?: (machineId: number, toVariant: CapytorioItemId) => boolean;
+  onUpgradeMachine?: (
+    machineId: number,
+    toVariant: CapytorioItemId,
+    toQuality?: CapytorioQualityId
+  ) => boolean;
   onRepairMachine?: (machineId: number) => boolean;
 }
 
@@ -125,6 +156,20 @@ export interface BotNetworkSnapshot {
   availableLogisticBots: number;
   availableConstructionBots: number;
   pendingGhosts: number;
+}
+
+function ghostsOverlapOnSameLayer(a: BotConstructionGhost, b: BotConstructionGhost): boolean {
+  if (isElevatedRailTool(a.toolId) !== isElevatedRailTool(b.toolId)) {
+    return false;
+  }
+  const fpA = getCapytorioToolFootprint(a.toolId, a.dir);
+  const fpB = getCapytorioToolFootprint(b.toolId, b.dir);
+  return (
+    a.gx < b.gx + fpB.width &&
+    a.gx + fpA.width > b.gx &&
+    a.gz < b.gz + fpB.height &&
+    a.gz + fpA.height > b.gz
+  );
 }
 
 /**
@@ -154,8 +199,10 @@ export class CapytorioBotNetwork {
     new Array(CAPYTORIO_MAX_FLYING_BOTS).fill(null);
   public readonly taskGhost: Array<BotConstructionGhost | null> = new Array(CAPYTORIO_MAX_FLYING_BOTS).fill(null);
   public readonly taskUpgradeVariant: Array<CapytorioItemId | null> = new Array(CAPYTORIO_MAX_FLYING_BOTS).fill(null);
+  public readonly taskUpgradeQuality: Array<CapytorioQualityId | null> = new Array(CAPYTORIO_MAX_FLYING_BOTS).fill(null);
 
   public readonly pendingGhosts: BotConstructionGhost[] = [];
+  public readonly pendingGhostWires: PendingGhostWire[] = [];
   public activeBotCount = 0;
   private dispatchAccum = 0;
 
@@ -165,16 +212,50 @@ export class CapytorioBotNetwork {
 
   public addConstructionGhost(ghost: BotConstructionGhost): boolean {
     for (let i = 0; i < this.pendingGhosts.length; i++) {
-      if (this.pendingGhosts[i].gx === ghost.gx && this.pendingGhosts[i].gz === ghost.gz) {
+      if (ghostsOverlapOnSameLayer(this.pendingGhosts[i], ghost)) {
         return false;
+      }
+    }
+    for (let i = 0; i < this.maxBots; i++) {
+      if (this.botState[i] !== BOT_STATE_IDLE && this.taskKind[i] === 'build') {
+        const activeGhost = this.taskGhost[i];
+        if (activeGhost && ghostsOverlapOnSameLayer(activeGhost, ghost)) {
+          return false;
+        }
       }
     }
     this.pendingGhosts.push(ghost);
     return true;
   }
 
+  public addPendingGhostWire(wire: PendingGhostWire): boolean {
+    for (let i = 0; i < this.pendingGhostWires.length; i++) {
+      const w = this.pendingGhostWires[i];
+      const sameFwd =
+        w.color === wire.color &&
+        w.fromGx === wire.fromGx &&
+        w.fromGz === wire.fromGz &&
+        w.toGx === wire.toGx &&
+        w.toGz === wire.toGz &&
+        w.fromConnector === wire.fromConnector &&
+        w.toConnector === wire.toConnector;
+      const sameRev =
+        w.color === wire.color &&
+        w.fromGx === wire.toGx &&
+        w.fromGz === wire.toGz &&
+        w.toGx === wire.fromGx &&
+        w.toGz === wire.fromGz &&
+        w.fromConnector === wire.toConnector &&
+        w.toConnector === wire.fromConnector;
+      if (sameFwd || sameRev) return false;
+    }
+    this.pendingGhostWires.push(wire);
+    return true;
+  }
+
   public clearGhosts(): void {
     this.pendingGhosts.length = 0;
+    this.pendingGhostWires.length = 0;
   }
 
   /**
@@ -210,6 +291,7 @@ export class CapytorioBotNetwork {
 
   /**
    * Marks matching machines inside `[minGx..maxGx, minGz..maxGz]` for construction-bot upgrade swaps.
+   * Supports both cross-variant upgrades and same-variant quality tier upgrades.
    */
   public applyUpgradePlanner(
     machines: Iterable<BotNetworkMachineRef>,
@@ -221,14 +303,31 @@ export class CapytorioBotNetwork {
   ): number {
     let marked = 0;
     for (const m of machines) {
-      if (m.gx < minGx || m.gx > maxGx || m.gz < minGz || m.gz > maxGz) continue;
       if (!m.variantItemId) continue;
+      const fp = getCapytorioToolFootprint(m.variantItemId, m.dir ?? 0);
+      const overlapsBox =
+        m.gx <= maxGx &&
+        m.gx + fp.width - 1 >= minGx &&
+        m.gz <= maxGz &&
+        m.gz + fp.height - 1 >= minGz;
+      if (!overlapsBox) continue;
+      const currentQuality = normalizeCapytorioQuality(m.quality);
       for (let i = 0; i < mappings.length; i++) {
-        if (mappings[i].fromVariant === m.variantItemId && mappings[i].toVariant !== m.variantItemId) {
-          m.markedUpgradeVariant = mappings[i].toVariant;
-          marked++;
-          break;
+        const map = mappings[i];
+        if (map.fromVariant !== m.variantItemId) continue;
+        if (map.fromQuality && normalizeCapytorioQuality(map.fromQuality) !== currentQuality) {
+          continue;
         }
+        const targetQuality = map.toQuality
+          ? normalizeCapytorioQuality(map.toQuality)
+          : currentQuality;
+        const variantChanged = map.toVariant !== m.variantItemId;
+        const qualityChanged = targetQuality !== currentQuality;
+        if (!variantChanged && !qualityChanged) continue;
+        m.markedUpgradeVariant = map.toVariant;
+        m.markedUpgradeQuality = targetQuality;
+        marked++;
+        break;
       }
     }
     return marked;
@@ -395,11 +494,29 @@ export class CapytorioBotNetwork {
             dst.outputBuffer[item] = (dst.outputBuffer[item] ?? 0) + this.carryCount[i];
           }
         } else if (kind === 'build' && this.taskGhost[i]) {
-          callbacks?.onBuildGhost?.(this.taskGhost[i]!);
+          const ghost = this.taskGhost[i]!;
+          this.taskGhost[i] = null;
+          const built = callbacks?.onBuildGhost?.(ghost);
+          if (built === false) {
+            this.addConstructionGhost(ghost);
+          }
         } else if (kind === 'deconstruct') {
           callbacks?.onDeconstructMachine?.(this.targetMachineId[i]);
         } else if (kind === 'upgrade' && this.taskUpgradeVariant[i]) {
-          callbacks?.onUpgradeMachine?.(this.targetMachineId[i], this.taskUpgradeVariant[i]!);
+          const toVariant = this.taskUpgradeVariant[i]!;
+          const toQuality = this.taskUpgradeQuality[i] ?? undefined;
+          const upgraded = callbacks?.onUpgradeMachine?.(
+            this.targetMachineId[i],
+            toVariant,
+            toQuality
+          );
+          if (upgraded === false) {
+            const targetM = this.machineByIdScratch.get(this.targetMachineId[i]);
+            if (targetM && !targetM.markedUpgradeVariant) {
+              targetM.markedUpgradeVariant = toVariant;
+              targetM.markedUpgradeQuality = toQuality ?? null;
+            }
+          }
         } else if (kind === 'repair') {
           callbacks?.onRepairMachine?.(this.targetMachineId[i]);
         }
@@ -419,6 +536,7 @@ export class CapytorioBotNetwork {
         this.taskKind[i] = null;
         this.taskGhost[i] = null;
         this.taskUpgradeVariant[i] = null;
+        this.taskUpgradeQuality[i] = null;
         activeCount--;
       }
     }
@@ -597,7 +715,9 @@ export class CapytorioBotNetwork {
       } else if (wantsUpgrade) {
         this.taskKind[slot] = 'upgrade';
         this.taskUpgradeVariant[slot] = m.markedUpgradeVariant ?? null;
+        this.taskUpgradeQuality[slot] = m.markedUpgradeQuality ?? null;
         m.markedUpgradeVariant = null;
+        m.markedUpgradeQuality = null;
       } else {
         this.taskKind[slot] = 'repair';
       }

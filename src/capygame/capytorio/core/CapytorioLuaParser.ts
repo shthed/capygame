@@ -1051,7 +1051,7 @@ function synthesizeBarrelPrototypes(
         cssColor: fluid.cssColor,
         stackSize: 10,
         weightGrams: 10000,
-        status: 'upcoming',
+        status: 'live',
         synthesizedBarrelFluid: fluid.id,
       };
     }
@@ -1072,8 +1072,9 @@ function synthesizeBarrelPrototypes(
         unlockedByDefault: false,
         requiredTechId: 'fluid_handling',
         pocketCraftable: false,
-        status: 'upcoming',
+        status: 'live',
         synthesizedKind: 'barrel',
+        allowProductivity: false,
         autoRecycle: false,
       });
     }
@@ -1094,8 +1095,9 @@ function synthesizeBarrelPrototypes(
         unlockedByDefault: false,
         requiredTechId: 'fluid_handling',
         pocketCraftable: false,
-        status: 'upcoming',
+        status: 'live',
         synthesizedKind: 'barrel',
+        allowProductivity: false,
         autoRecycle: false,
       });
     }
@@ -1818,6 +1820,7 @@ export function parseCapytorioLuaPackBundle(
       }
 
       const allowProductivity = getBoolean(protoVal, 'allow_productivity');
+      const allowQuality = getBoolean(protoVal, 'allow_quality');
       const autoRecycle = getBoolean(protoVal, 'auto_recycle');
 
       seenRecipeIds.add(id);
@@ -1842,6 +1845,7 @@ export function parseCapytorioLuaPackBundle(
         pocketCraftable,
         status,
         ...(allowProductivity !== undefined ? { allowProductivity } : {}),
+        ...(allowQuality !== undefined ? { allowQuality } : {}),
         ...(autoRecycle !== undefined ? { autoRecycle } : {}),
         ...(surfaceConditions.length > 0 ? { surfaceConditions } : {}),
       });
@@ -1862,7 +1866,10 @@ export function parseCapytorioLuaPackBundle(
   const allRecipes = [...explicitRecipes, ...synthesizedRecipes];
   const liveRecipes = isCustomOverride
     ? explicitRecipes
-    : explicitRecipes.filter((r) => r.status !== 'upcoming');
+    : [
+        ...explicitRecipes.filter((r) => r.status !== 'upcoming'),
+        ...synthesizedRecipes.filter((r) => r.status === 'live'),
+      ];
   const liveTechs = isCustomOverride
     ? allTechs
     : allTechs.filter((t) => t.status !== 'upcoming');

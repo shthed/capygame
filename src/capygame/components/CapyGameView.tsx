@@ -3833,7 +3833,9 @@ export const CapyGameView: React.FC = () => {
                     ? `Chopped tree (+${act.total} ${itemName}) — rolling log dropping Fresh oranges!`
                     : `Mined +${act.total} ${itemName}`
                 );
-              } else {
+              } else if (act.blockedReason) {
+                showToast(act.blockedReason);
+              } else if (!act.throttled) {
                 showToast('Point or stand near a belt item or ore seam [E]');
               }
             }

@@ -1158,14 +1158,17 @@ function encodeModuleInsertPlans(
     { name: string; quality?: CapytorioQualityId; stacks: Array<{ inventory: number; stack: number; count: number }> }
   >();
   for (let i = 0; i < modules.length; i++) {
-    const modId = modules[i];
-    const q = moduleQualities?.[i];
+    const rawModId = modules[i];
+    const atIdx = rawModId.indexOf('@');
+    const baseModId = (atIdx > 0 ? rawModId.slice(0, atIdx) : rawModId) as CapytorioItemId;
+    const embeddedQ = (atIdx > 0 ? rawModId.slice(atIdx + 1) : undefined) as CapytorioQualityId | undefined;
+    const q = moduleQualities?.[i] ?? embeddedQ;
     const normQ = q && q !== 'normal' ? q : undefined;
-    const key = `${modId}|${normQ ?? 'normal'}`;
+    const key = `${baseModId}|${normQ ?? 'normal'}`;
     let entry = grouped.get(key);
     if (!entry) {
       entry = {
-        name: mapCapytorioItemOrRecipeToFactorio(modId),
+        name: mapCapytorioItemOrRecipeToFactorio(baseModId),
         quality: normQ,
         stacks: [],
       };
@@ -1311,6 +1314,11 @@ function decodeSingleBlueprintObject(
       const mappedRecipe = mapFactorioItemOrRecipeToCapytorio(ent.recipe) as CapytorioRecipeId | undefined;
       if (mappedRecipe && (RECIPE_BY_ID.has(mappedRecipe) || mappedRecipe.startsWith('parameter_'))) {
         entryCore.recipeId = mappedRecipe;
+      } else if (mappedRecipe && mappedRecipe.endsWith('_barrel')) {
+        const fillCandidate = `fill_${mappedRecipe}` as CapytorioRecipeId;
+        if (RECIPE_BY_ID.has(fillCandidate)) {
+          entryCore.recipeId = fillCandidate;
+        }
       }
       const recQuality = extractFactorioQuality(ent.recipe_quality);
       if (recQuality && recQuality !== 'normal') {

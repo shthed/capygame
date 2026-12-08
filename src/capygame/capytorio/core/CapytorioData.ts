@@ -2072,6 +2072,7 @@ export interface CapytorioRecipeSpec {
   status?: CapytorioCatalogStatus;
   synthesizedKind?: 'barrel' | 'recycling';
   allowProductivity?: boolean;
+  allowQuality?: boolean;
   autoRecycle?: boolean;
   surfaceConditions?: Array<{ property: string; min?: number; max?: number }>;
 }

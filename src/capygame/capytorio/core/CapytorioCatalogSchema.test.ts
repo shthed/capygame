@@ -14,6 +14,7 @@ import {
 } from './CapytorioSimConstants.ts';
 import {
   ALL_RECIPE_BY_ID,
+  RECIPE_BY_ID,
   ALL_TECH_BY_ID,
   CAPYTORIO_ALL_RECIPES,
   CAPYTORIO_ALL_TECHS,
@@ -842,6 +843,7 @@ test('CapytorioSimConstants leaf module preserves helper behavior and zero runti
     'src/capygame/capytorio/core/CapytorioSimConstants.ts',
     'src/capygame/capytorio/core/CapytorioBlueprintService.ts',
     'src/capygame/capytorio/core/CapytorioSerializer.ts',
+    'src/capygame/capytorio/networks/CapytorioBotNetwork.ts',
   ];
   const runtimeFactoryImportRe =
     /\bimport\s+(?!type\b)[^;]*\bfrom\s+['"][^'"]*CapytorioFactoryEngine['"]/;
@@ -852,6 +854,77 @@ test('CapytorioSimConstants leaf module preserves helper behavior and zero runti
       false,
       `${relPath} must use type-only imports from CapytorioFactoryEngine to avoid Rollup circular chunks`
     );
+  }
+});
+
+test('PR 1 Catalog Schema: 9 live barrel items, 18 live barrel recipes, and canonical productivity/quality flags', () => {
+  const expectedBarrels = [
+    'water',
+    'crude_oil',
+    'heavy_oil',
+    'light_oil',
+    'petroleum_gas',
+    'lubricant',
+    'sulfuric_acid',
+    'fluoroketone_cold',
+    'fluoroketone_hot',
+  ];
+  for (const fluidId of expectedBarrels) {
+    const item = CAPYTORIO_ITEM_CATALOG[`${fluidId}_barrel`];
+    assert.ok(item, `${fluidId}_barrel item must exist`);
+    assert.equal(item.status, 'live', `${fluidId}_barrel item must be live`);
+
+    const fillRec = RECIPE_BY_ID.get(`fill_${fluidId}_barrel`);
+    const emptyRec = RECIPE_BY_ID.get(`empty_${fluidId}_barrel`);
+    assert.ok(fillRec, `fill_${fluidId}_barrel must exist in live RECIPE_BY_ID`);
+    assert.ok(emptyRec, `empty_${fluidId}_barrel must exist in live RECIPE_BY_ID`);
+    assert.equal(fillRec.status, 'live');
+    assert.equal(emptyRec.status, 'live');
+    assert.equal(fillRec.requiredTechId, 'fluid_handling');
+    assert.equal(emptyRec.requiredTechId, 'fluid_handling');
+    assert.equal(fillRec.pocketCraftable, false);
+    assert.equal(emptyRec.pocketCraftable, false);
+    assert.equal(fillRec.craftingCategory, 'crafting-with-fluid');
+    assert.equal(emptyRec.craftingCategory, 'crafting-with-fluid');
+    assert.equal(fillRec.allowProductivity, false, `fill_${fluidId}_barrel must disallow productivity`);
+    assert.equal(emptyRec.allowProductivity, false, `empty_${fluidId}_barrel must disallow productivity`);
+  }
+
+  const forbiddenBarrels = [
+    'steam',
+    'lava',
+    'molten_iron',
+    'molten_copper',
+    'thruster_fuel',
+    'thruster_oxidizer',
+    'fusion_plasma',
+    'ammonia',
+    'ammoniacal_solution',
+    'electrolyte',
+    'fluorine',
+    'holmium_solution',
+    'lithium_brine',
+  ];
+  for (const fluidId of forbiddenBarrels) {
+    assert.equal(CAPYTORIO_ITEM_CATALOG[`${fluidId}_barrel`], undefined, `${fluidId} must not synthesize barrel item`);
+    assert.equal(RECIPE_BY_ID.has(`fill_${fluidId}_barrel`), false, `${fluidId} must not synthesize fill barrel recipe`);
+    assert.equal(RECIPE_BY_ID.has(`empty_${fluidId}_barrel`), false, `${fluidId} must not synthesize empty barrel recipe`);
+  }
+
+  // Canonical base intermediates/science allow productivity; barrels, reprocessing & finished entities do not
+  for (const id of ['iron_gear_wheel', 'electronic_circuit', 'copper_cable', 'automation_science_pack', 'iron_plate']) {
+    assert.equal(RECIPE_BY_ID.get(id)?.allowProductivity, true, `${id} must have allowProductivity=true`);
+  }
+  for (const id of ['assembling_machine_2', 'transport_belt', 'barrel', 'nuclear_fuel_reprocessing']) {
+    assert.notEqual(RECIPE_BY_ID.get(id)?.allowProductivity, true, `${id} must not allow productivity`);
+  }
+  for (const id of [
+    'metallic_asteroid_reprocessing',
+    'carbonic_asteroid_reprocessing',
+    'oxide_asteroid_reprocessing',
+  ]) {
+    assert.equal(RECIPE_BY_ID.get(id)?.allowQuality, false, `${id} must ban quality modules (FFF-442)`);
+    assert.equal(RECIPE_BY_ID.get(id)?.allowProductivity, false, `${id} must ban productivity modules`);
   }
 });
 

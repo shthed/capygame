@@ -31,7 +31,11 @@ import type {
   SelectorCombinatorConfig,
   SpeakerConfig,
 } from '../networks/CapytorioCircuitNetwork';
-import type { LogisticChestConfig } from '../networks/CapytorioBotNetwork';
+import type {
+  BotConstructionGhost,
+  LogisticChestConfig,
+  PendingGhostWire,
+} from '../networks/CapytorioBotNetwork';
 import type { PersonalEquipmentGridState } from '../networks/CapytorioEquipmentGrid';
 import type { CapytorioTileOverlayKind } from '../planets/CapytorioPlanetContracts';
 import type { CapytorioFallenTreeSerialized } from '../dogs/CapytorioFallenTreeSystem';
@@ -93,6 +97,9 @@ export interface CapytorioSerializedMachine {
   chestSlotLimit?: number | null;
   manualDepositHold?: boolean;
   modules?: CapytorioItemId[];
+  markedForDeconstruction?: boolean;
+  markedUpgradeVariant?: CapytorioItemId;
+  markedUpgradeQuality?: CapytorioQualityId;
   integrity?: number;
   integrity01?: number;
   accumulatorEnergyMj?: number;
@@ -180,6 +187,9 @@ export interface CapytorioSurfaceSnapshot {
   clearedCliffs?: Array<[number, number]>;
   depletions?: Array<[string, number]>;
   harvestedTrees?: string[];
+  foragedTiles?: string[];
+  constructionGhosts?: BotConstructionGhost[];
+  pendingGhostWires?: PendingGhostWire[];
   landingPadStorage?: Partial<Record<CapytorioItemId, number>>;
 }
 

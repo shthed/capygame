@@ -9231,6 +9231,8 @@ export class PlayStyleManager {
     kind: 'belt_pickup' | 'floor_pickup' | 'mine' | 'chop' | 'none';
     total: number;
     itemId: CapytorioItemId | null;
+    blockedReason?: string;
+    throttled?: boolean;
   } {
     if (this.isAnatomyExplorerActive()) return { kind: 'none', total: 0, itemId: null };
     return this.capytorioController ? this.capytorioController.mineOrPickupCapytorioAtCursorOrHero() : { kind: 'none', total: 0, itemId: null };
@@ -9248,8 +9250,15 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.feedScienceCapytorio() : 0;
   }
 
-  public installCapytorioModule(gx: number, gz: number, moduleItemId: CapytorioItemId): { ok: boolean; reason?: string } {
-    return this.capytorioController ? this.capytorioController.installCapytorioModule(gx, gz, moduleItemId) : { ok: false, reason: 'Capytorio loading' };
+  public installCapytorioModule(
+    gx: number,
+    gz: number,
+    moduleItemId: CapytorioItemId,
+    quality?: import('../capytorio/networks/CapytorioQualitySystem').CapytorioQualityId
+  ): { ok: boolean; reason?: string } {
+    return this.capytorioController
+      ? this.capytorioController.installCapytorioModule(gx, gz, moduleItemId, quality)
+      : { ok: false, reason: 'Capytorio loading' };
   }
 
   public removeCapytorioModule(gx: number, gz: number, slotIndex: number): CapytorioItemId | null {

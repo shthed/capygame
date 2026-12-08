@@ -763,16 +763,26 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
           >
             {info.resource.remaining.toLocaleString()}
           </span>
-          <button
-            type="button"
-            data-testid="capytorio-info-mine-btn"
-            onClick={() => onMineTileAt(info.gx, info.gz)}
-            title={`Mine +${info.resource.harvestAmount} [E]`}
-            className={`h-7 px-2 rounded-[2px] text-[9.5px] cursor-pointer flex items-center gap-1 shrink-0 ${FACTORIO_INFO_BTN_AMBER}`}
-          >
-            <Pickaxe className="w-3.5 h-3.5 shrink-0" />
-            <span>+{info.resource.harvestAmount}</span>
-          </button>
+          {info.resource.handMinable !== false ? (
+            <button
+              type="button"
+              data-testid="capytorio-info-mine-btn"
+              onClick={() => onMineTileAt(info.gx, info.gz)}
+              title={`Mine +${info.resource.harvestAmount} [E]`}
+              className={`h-7 px-2 rounded-[2px] text-[9.5px] cursor-pointer flex items-center gap-1 shrink-0 ${FACTORIO_INFO_BTN_AMBER}`}
+            >
+              <Pickaxe className="w-3.5 h-3.5 shrink-0" />
+              <span>+{info.resource.harvestAmount}</span>
+            </button>
+          ) : (
+            <span
+              data-testid="capytorio-info-mine-blocked"
+              className="text-[9px] text-[#9fb3c8] truncate max-w-[170px]"
+              title={info.resource.blockReason ?? 'Requires a Pumpjack or Mining drill'}
+            >
+              {info.resource.blockReason ?? 'Use drill / Pumpjack'}
+            </span>
+          )}
         </div>
       );
     }
@@ -2615,7 +2625,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                   </>
                 )}
 
-                {!m && info.resource && (
+                {!m && info.resource && info.resource.handMinable !== false && (
                   <button
                     type="button"
                     data-testid="capytorio-info-mine-btn"

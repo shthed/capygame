@@ -2126,6 +2126,8 @@ data:extend({
     enabled = false,
     energy_required = 2,
     pocket_craftable = false,
+    allow_productivity = false,
+    allow_quality = false,
     capytorio_status = "live",
     ingredients = { { type = "item", name = "metallic-asteroid-chunk", amount = 1 } },
     results = {
@@ -2143,6 +2145,8 @@ data:extend({
     enabled = false,
     energy_required = 2,
     pocket_craftable = false,
+    allow_productivity = false,
+    allow_quality = false,
     capytorio_status = "live",
     ingredients = { { type = "item", name = "carbonic-asteroid-chunk", amount = 1 } },
     results = {
@@ -2160,6 +2164,8 @@ data:extend({
     enabled = false,
     energy_required = 2,
     pocket_craftable = false,
+    allow_productivity = false,
+    allow_quality = false,
     capytorio_status = "live",
     ingredients = { { type = "item", name = "oxide-asteroid-chunk", amount = 1 } },
     results = {

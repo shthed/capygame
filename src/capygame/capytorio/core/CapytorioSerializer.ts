@@ -62,6 +62,7 @@ import {
 } from '../mapgen/CapytorioTerrainGen';
 import {
   isCapytorioQualityId,
+  normalizeCapytorioQuality,
   type CapytorioQualityId,
 } from '../networks/CapytorioQualitySystem';
 import type {
@@ -71,7 +72,10 @@ import {
   ARMOR_GRID_DIMENSIONS,
   EQUIPMENT_ITEM_SPECS,
   type ArmorVariantId,
+  type BotConstructionGhost,
+  type CapytorioBotNetwork,
   type EquipmentItemId,
+  type PendingGhostWire,
   type PersonalEquipmentGridState,
 } from '../networks/CapytorioBotNetwork';
 import type {
@@ -126,6 +130,8 @@ export interface CapytorioSerializerHost {
   fallenTrees: CapytorioFallenTree[];
   oreRemainingOverrides: Map<string, number>;
   harvestedTrees: Set<string>;
+  foragedTiles?: Set<string>;
+  botNetwork?: CapytorioBotNetwork;
   clearedCliffs?: Set<string>;
   surfaceTileOverlays?: import('../networks/CapytorioSurfaceTileLayer').CapytorioSurfaceTileOverlayMap;
   clearClearedCliffs?(): void;
@@ -286,6 +292,9 @@ export function serializeCapytorioSurfaceSnapshot(
       ...(typeof m.chestSlotLimit === 'number' ? { chestSlotLimit: m.chestSlotLimit } : {}),
       ...(m.manualDepositHold ? { manualDepositHold: true } : {}),
       ...(m.modules && m.modules.length > 0 ? { modules: [...m.modules] } : {}),
+      ...(m.markedForDeconstruction ? { markedForDeconstruction: true } : {}),
+      ...(m.markedUpgradeVariant ? { markedUpgradeVariant: m.markedUpgradeVariant } : {}),
+      ...(m.markedUpgradeQuality ? { markedUpgradeQuality: m.markedUpgradeQuality } : {}),
       ...(typeof m.integrity === 'number' && m.integrity < 100 ? { integrity: m.integrity } : {}),
       ...(typeof m.integrity01 === 'number' && Number.isFinite(m.integrity01) && m.integrity01 < 0.999
         ? { integrity01: +Math.max(0.25, Math.min(1, m.integrity01)).toFixed(3) }
@@ -452,6 +461,31 @@ export function serializeCapytorioSurfaceSnapshot(
     host.oreRemainingOverrides.size > 0
       ? Array.from(host.oreRemainingOverrides.entries())
       : undefined;
+  const ghostsOut: BotConstructionGhost[] | undefined =
+    host.botNetwork && host.botNetwork.pendingGhosts.length > 0
+      ? host.botNetwork.pendingGhosts.map((g) => ({
+          gx: g.gx,
+          gz: g.gz,
+          toolId: g.toolId,
+          dir: g.dir,
+          ...(g.recipeId ? { recipeId: g.recipeId } : {}),
+          ...(g.flipped ? { flipped: true } : {}),
+          ...(g.quality && g.quality !== 'normal' ? { quality: g.quality } : {}),
+          ...(g.configSnapshot ? { configSnapshot: structuredClone(g.configSnapshot) } : {}),
+        }))
+      : undefined;
+  const ghostWiresOut: PendingGhostWire[] | undefined =
+    host.botNetwork && host.botNetwork.pendingGhostWires.length > 0
+      ? host.botNetwork.pendingGhostWires.map((w) => ({
+          fromGx: w.fromGx,
+          fromGz: w.fromGz,
+          toGx: w.toGx,
+          toGz: w.toGz,
+          color: w.color,
+          ...(w.fromConnector !== undefined ? { fromConnector: w.fromConnector } : {}),
+          ...(w.toConnector !== undefined ? { toConnector: w.toConnector } : {}),
+        }))
+      : undefined;
   const isSpacePlatform = resolvedSurfaceId.startsWith('space_platform');
   return {
     surfaceId: resolvedSurfaceId,
@@ -468,6 +502,11 @@ export function serializeCapytorioSurfaceSnapshot(
     ...(clearedCliffsOut ? { clearedCliffs: clearedCliffsOut } : {}),
     ...(depletionsOut ? { depletions: depletionsOut } : {}),
     ...(host.harvestedTrees.size > 0 ? { harvestedTrees: Array.from(host.harvestedTrees.values()) } : {}),
+    ...(host.foragedTiles && host.foragedTiles.size > 0
+      ? { foragedTiles: Array.from(host.foragedTiles.values()) }
+      : {}),
+    ...(ghostsOut ? { constructionGhosts: ghostsOut } : {}),
+    ...(ghostWiresOut ? { pendingGhostWires: ghostWiresOut } : {}),
     ...(landingPadOut ? { landingPadStorage: landingPadOut } : {}),
   };
 }
@@ -1049,6 +1088,8 @@ export function hydrateCapytorioSurfaceSnapshot(
   host.fallenTrees.length = 0;
   host.oreRemainingOverrides.clear();
   host.harvestedTrees.clear();
+  host.foragedTiles?.clear();
+  host.botNetwork?.clearGhosts();
   host.clearClearedCliffs?.();
   host.surfaceTileOverlays?.clear();
   host.pasteAnchor = null;
@@ -1081,6 +1122,58 @@ export function hydrateCapytorioSurfaceSnapshot(
       if (typeof raw.harvestedTrees[i] === 'string') {
         host.harvestedTrees.add(raw.harvestedTrees[i]);
       }
+    }
+  }
+  if (host.foragedTiles && Array.isArray(raw.foragedTiles)) {
+    for (let i = 0; i < raw.foragedTiles.length; i++) {
+      if (typeof raw.foragedTiles[i] === 'string') {
+        host.foragedTiles.add(raw.foragedTiles[i]);
+      }
+    }
+  }
+  if (host.botNetwork && Array.isArray(raw.constructionGhosts)) {
+    for (let i = 0; i < raw.constructionGhosts.length && i < 2048; i++) {
+      const g = raw.constructionGhosts[i];
+      if (!g || typeof g.gx !== 'number' || typeof g.gz !== 'number' || typeof g.toolId !== 'string') {
+        continue;
+      }
+      const dir = (g.dir === 0 || g.dir === 1 || g.dir === 2 || g.dir === 3 ? g.dir : 0) as 0 | 1 | 2 | 3;
+      host.botNetwork.addConstructionGhost({
+        gx: Math.round(g.gx),
+        gz: Math.round(g.gz),
+        toolId: g.toolId,
+        dir,
+        ...(typeof g.recipeId === 'string' ? { recipeId: g.recipeId } : {}),
+        ...(g.flipped ? { flipped: true } : {}),
+        ...(g.quality && g.quality !== 'normal' ? { quality: normalizeCapytorioQuality(g.quality) } : {}),
+        ...(g.configSnapshot && typeof g.configSnapshot === 'object'
+          ? { configSnapshot: structuredClone(g.configSnapshot) }
+          : {}),
+      });
+    }
+  }
+  if (host.botNetwork && Array.isArray(raw.pendingGhostWires)) {
+    for (let i = 0; i < raw.pendingGhostWires.length && i < 2048; i++) {
+      const w = raw.pendingGhostWires[i];
+      if (
+        !w ||
+        typeof w.fromGx !== 'number' ||
+        typeof w.fromGz !== 'number' ||
+        typeof w.toGx !== 'number' ||
+        typeof w.toGz !== 'number' ||
+        (w.color !== 'red' && w.color !== 'green')
+      ) {
+        continue;
+      }
+      host.botNetwork.addPendingGhostWire({
+        fromGx: Math.round(w.fromGx),
+        fromGz: Math.round(w.fromGz),
+        toGx: Math.round(w.toGx),
+        toGz: Math.round(w.toGz),
+        color: w.color,
+        ...(w.fromConnector !== undefined ? { fromConnector: w.fromConnector } : {}),
+        ...(w.toConnector !== undefined ? { toConnector: w.toConnector } : {}),
+      });
     }
   }
   if (Array.isArray(raw.clearedCliffs)) {
@@ -1491,6 +1584,15 @@ export function hydrateCapytorioSurfaceSnapshot(
         }
         if (cleanMods.length > 0) {
           machine.modules = cleanMods;
+        }
+      }
+      if (sm.markedForDeconstruction) {
+        machine.markedForDeconstruction = true;
+      }
+      if (typeof sm.markedUpgradeVariant === 'string') {
+        machine.markedUpgradeVariant = sm.markedUpgradeVariant;
+        if (sm.markedUpgradeQuality) {
+          machine.markedUpgradeQuality = normalizeCapytorioQuality(sm.markedUpgradeQuality);
         }
       }
       if (typeof sm.id === 'number' && Number.isFinite(sm.id)) {
