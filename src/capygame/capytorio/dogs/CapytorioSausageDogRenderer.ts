@@ -1246,6 +1246,17 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
               )
             : 0;
         const walkDirSign = dog.walkDir === -1 ? -1 : 1;
+        const stunRemaining = dog.stunSec ?? 0;
+        const stunAmp = stunRemaining > 0 ? Math.min(1, stunRemaining / 0.35) : 0;
+        const stunPhase = stunAmp > 0 ? timeSec * 22 + dog.id * 1.7 : 0;
+        const stunYaw = stunAmp > 0 ? Math.sin(stunPhase) * 0.14 * stunAmp : 0;
+        const stunRoll = stunAmp > 0 ? Math.cos(stunPhase * 0.75) * 0.22 * stunAmp : 0;
+        const effHeadPitch = headPitch - 0.1 * stunAmp;
+        const effHeadYaw = hyaw + stunYaw;
+        const headSinY = stunAmp > 0 ? Math.sin(effHeadYaw) : sinY;
+        const headCosY = stunAmp > 0 ? Math.cos(effHeadYaw) : cosY;
+        const headRightX = headCosY;
+        const headRightZ = -headSinY;
 
         // Rounded organic dachshund head perched forward of the collar
         _dummy.position.set(
@@ -1253,7 +1264,7 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
           hy + 0.56 * dogScale + headBob,
           hz + cosY * 0.28 * dogScale
         );
-        _dummy.rotation.set(headPitch, hyaw, _limbPose.pelvicRoll * 0.5);
+        _dummy.rotation.set(effHeadPitch, effHeadYaw, _limbPose.pelvicRoll * 0.5 + stunRoll);
         _dummy.scale.set(dogScale, dogScale, dogScale);
         _dummy.updateMatrix();
         this.headMesh.setMatrixAt(headCount, _dummy.matrix);
@@ -1263,11 +1274,11 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
         // Tapered warm cylindrical snout
         if (snoutCount < MAX_SAUSAGE_DOGS) {
           _dummy.position.set(
-            hx + sinY * 0.52 * dogScale,
+            hx + sinY * 0.28 * dogScale + headSinY * 0.24 * dogScale,
             hy + 0.50 * dogScale + headBob,
-            hz + cosY * 0.52 * dogScale
+            hz + cosY * 0.28 * dogScale + headCosY * 0.24 * dogScale
           );
-          _dummy.rotation.set(headPitch, hyaw, 0);
+          _dummy.rotation.set(effHeadPitch, effHeadYaw, stunRoll);
           _dummy.scale.set(dogScale, dogScale, dogScale);
           _dummy.updateMatrix();
           this.snoutMesh.setMatrixAt(snoutCount, _dummy.matrix);
@@ -1278,11 +1289,11 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
         // Shiny dark button nose at tip of snout
         if (noseCount < MAX_SAUSAGE_DOGS) {
           _dummy.position.set(
-            hx + sinY * 0.70 * dogScale,
+            hx + sinY * 0.28 * dogScale + headSinY * 0.42 * dogScale,
             hy + 0.52 * dogScale + headBob,
-            hz + cosY * 0.70 * dogScale
+            hz + cosY * 0.28 * dogScale + headCosY * 0.42 * dogScale
           );
-          _dummy.rotation.set(headPitch, hyaw, 0);
+          _dummy.rotation.set(effHeadPitch, effHeadYaw, stunRoll);
           _dummy.scale.set(dogScale, dogScale, dogScale);
           _dummy.updateMatrix();
           this.noseMesh.setMatrixAt(noseCount, _dummy.matrix);
@@ -1293,11 +1304,11 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
         for (let side = -1; side <= 1; side += 2) {
           if (eyeCount >= MAX_EAR_INSTANCES) break;
           _dummy.position.set(
-            hx + rightX * side * 0.14 * dogScale + sinY * 0.45 * dogScale,
+            hx + sinY * 0.28 * dogScale + headRightX * side * 0.14 * dogScale + headSinY * 0.17 * dogScale,
             hy + 0.62 * dogScale + headBob,
-            hz + rightZ * side * 0.14 * dogScale + cosY * 0.45 * dogScale
+            hz + cosY * 0.28 * dogScale + headRightZ * side * 0.14 * dogScale + headCosY * 0.17 * dogScale
           );
-          _dummy.rotation.set(headPitch, hyaw, 0);
+          _dummy.rotation.set(effHeadPitch, effHeadYaw, stunRoll);
           _dummy.scale.set(dogScale, dogScale, dogScale);
           _dummy.updateMatrix();
           this.eyeMesh.setMatrixAt(eyeCount, _dummy.matrix);
@@ -1305,13 +1316,13 @@ export class CapytorioSausageDogRenderer implements CapytorioSausageDogRendererH
         }
 
         // Soft rounded floppy dachshund ears (left & right)
-        const earBounce = Math.sin(dog.gaitPhase * 2.0) * 0.18;
+        const earBounce = Math.sin(dog.gaitPhase * 2.0) * 0.18 + (stunAmp > 0 ? Math.sin(stunPhase * 1.4) * 0.24 * stunAmp : 0);
         for (let side = -1; side <= 1; side += 2) {
           if (earCount >= MAX_EAR_INSTANCES) break;
           _dummy.position.set(
-            hx + rightX * side * 0.26 * dogScale + sinY * 0.22 * dogScale,
+            hx + headRightX * side * 0.26 * dogScale + sinY * 0.22 * dogScale,
             hy + 0.50 * dogScale + headBob,
-            hz + rightZ * side * 0.26 * dogScale + cosY * 0.22 * dogScale
+            hz + headRightZ * side * 0.26 * dogScale + cosY * 0.22 * dogScale
           );
           _dummy.rotation.set(headPitch, hyaw, side * (0.28 + earBounce));
           _dummy.scale.set(dogScale, dogScale, dogScale);

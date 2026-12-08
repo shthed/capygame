@@ -1,6 +1,10 @@
 import { profGauge, profSubEnd, profSubStart } from '../../engine/gpu/ProfilerHooks';
 import { packNumericTileKey, SpatialHashGrid2D } from '../../engine/SpatialHashGrid2D';
 import {
+  CapytorioPollutionGrid,
+  type CapytorioPollutionTerrainSampler,
+} from './CapytorioPollutionGrid';
+import {
   CAPYTORIO_BELT_ITEMS_PER_LANE,
   CAPYTORIO_BELT_MAX_ITEMS_PER_TILE,
   CAPYTORIO_DRILL_OUTPUT_CAP,
@@ -2239,6 +2243,12 @@ export class CapytorioFactoryEngine {
   private lastAwakeMachineCount = 0;
   private lastSleepingMachineCount = 0;
   private lastAwakeBeltLineCount = 0;
+  /** Factorio-authentic 32x32-tile chunk pollution simulation (grass/tree absorption + 2%/s diffusion). */
+  public readonly pollutionGrid = new CapytorioPollutionGrid();
+  private readonly pollutionTerrainSampler: CapytorioPollutionTerrainSampler = {
+    isTileWater: (gx, gz) => this.isTileWater(gx, gz),
+    hasTreeAt: (gx, gz) => this.hasTreeAt(gx, gz),
+  };
   /** Active factory industrial pollution cloud (0 when only passive belts/chests/idle machines exist). */
   public pollutionUnits = 0;
   public pollutionRatePerMin = 0;
@@ -3124,8 +3134,12 @@ export class CapytorioFactoryEngine {
       heroRadius: HERO_COLLISION_RADIUS,
       heroInVehicle: false,
       factoryActivityScore: 0,
+      topologyRevision: 0,
       pollutionUnits: 0,
       pollutionRadiusTiles: 0,
+      consumeChunkPollutionForKennel: (gx, gz, maxAmount) =>
+        this.pollutionGrid.consumeAtTile(gx, gz, maxAmount),
+      sampleChunkPollutionAt: (gx, gz) => this.pollutionGrid.sampleAtTile(gx, gz),
       sampleFactorioBiterSpawnersInChunk: (cx, cy) =>
         getActiveCapytorioPlanet() === 'capys_world'
           ? sampleCapytorioBiterSpawnersInChunk(cx, cy)
@@ -3133,11 +3147,12 @@ export class CapytorioFactoryEngine {
       isTileWater: this.isTileWaterMemoFn,
       isTileSolidForDogs: (gx, gz) => this.isTileSolidForDogs(gx, gz),
       isTileHardWallForDogs: (gx, gz) => this.isTileHardWallForDogs(gx, gz),
+      hasTreeAt: (gx, gz) => this.hasTreeAt(gx, gz),
       resolveSolidMachinePush: this.resolveSolidMachinePushFn,
       resolveStandingTreePush: this.resolveStandingTreePushFn,
       resolveUfoPush: this.resolveUfoPushFn,
       resolveFallenTreePush: this.resolveFallenTreePushFn,
-      findNearestOrangeSource: (lx, lz, maxDistMeters, out) => {
+      findNearestOrangeSource: (lx, lz, maxDistMeters, out, isExcludedTile) => {
         const maxDistSq = maxDistMeters * maxDistMeters;
         let bestDistSq = maxDistSq;
         let found = false;
@@ -3145,6 +3160,15 @@ export class CapytorioFactoryEngine {
           const sp = this.spilledItems[i];
           if (sp.isProtectedRecovery) continue;
           if (sp.item !== 'orange' && (sp.item as string) !== 'fresh_orange') continue;
+          if (
+            isExcludedTile &&
+            isExcludedTile(
+              Math.round(sp.lx / CAPYTORIO_TILE_SIZE),
+              Math.round(sp.lz / CAPYTORIO_TILE_SIZE)
+            )
+          ) {
+            continue;
+          }
           const dx = sp.lx - lx;
           const dz = sp.lz - lz;
           const dSq = dx * dx + dz * dz;
@@ -3161,6 +3185,15 @@ export class CapytorioFactoryEngine {
           const tree = this.fallenTrees[i];
           if (tree.orangesRemaining <= 0) continue;
           computeFallenTreeMidpoint(tree, this.fallenTreeMidScratch);
+          if (
+            isExcludedTile &&
+            isExcludedTile(
+              Math.round(this.fallenTreeMidScratch.x / CAPYTORIO_TILE_SIZE),
+              Math.round(this.fallenTreeMidScratch.z / CAPYTORIO_TILE_SIZE)
+            )
+          ) {
+            continue;
+          }
           const dx = this.fallenTreeMidScratch.x - lx;
           const dz = this.fallenTreeMidScratch.z - lz;
           const dSq = dx * dx + dz * dz;
@@ -3174,8 +3207,8 @@ export class CapytorioFactoryEngine {
         }
         return found;
       },
-      findNearbyBeltOrItemTarget: (lx, lz, searchRadiusTiles) =>
-        this.findNearbyBeltOrItemTargetForDog(lx, lz, searchRadiusTiles),
+      findNearbyBeltOrItemTarget: (lx, lz, searchRadiusTiles, isExcludedTile) =>
+        this.findNearbyBeltOrItemTargetForDog(lx, lz, searchRadiusTiles, isExcludedTile),
       tryStealBeltOrSpilledItemAt: (gx, gz) => this.tryStealBeltOrSpilledItemForDog(gx, gz),
       getBeltTileInfo: (gx, gz) => this.getBeltTileInfoForDog(gx, gz),
       findPairedTunnelExit: (entryGx, entryGz, dir, variantItemId) =>
@@ -3597,6 +3630,7 @@ export class CapytorioFactoryEngine {
   private harvestTreeAtForVehicle(gx: number, gz: number): boolean {
     if (!this.hasTreeAt(gx, gz)) return false;
     this.harvestedTrees.add(tileKey(gx, gz));
+    this.pollutionGrid.invalidateAbsorptionAtTile(gx, gz);
     this.topologyRevision++;
     return true;
   }
@@ -3604,7 +3638,8 @@ export class CapytorioFactoryEngine {
   private findNearbyBeltOrItemTargetForDog(
     lx: number,
     lz: number,
-    searchRadiusTiles: number
+    searchRadiusTiles: number,
+    isExcludedTile?: (gx: number, gz: number) => boolean
   ): { lx: number; lz: number; gx: number; gz: number; kind: 'belt' | 'spilled' } | null {
     const maxDistM = searchRadiusTiles * CAPYTORIO_TILE_SIZE;
     const maxDistSq = maxDistM * maxDistM;
@@ -3615,6 +3650,7 @@ export class CapytorioFactoryEngine {
     for (let i = 0; i < belts.length; i++) {
       const m = belts[i];
       if (m.beltItems.length === 0) continue;
+      if (isExcludedTile && isExcludedTile(m.gx, m.gz)) continue;
       const mx = m.gx * CAPYTORIO_TILE_SIZE;
       const mz = m.gz * CAPYTORIO_TILE_SIZE;
       const dx = mx - lx;
@@ -3636,6 +3672,9 @@ export class CapytorioFactoryEngine {
     for (let i = 0; i < this.spilledItems.length; i++) {
       const sp = this.spilledItems[i];
       if (sp.isProtectedRecovery) continue;
+      const spGx = Math.round(sp.lx / CAPYTORIO_TILE_SIZE);
+      const spGz = Math.round(sp.lz / CAPYTORIO_TILE_SIZE);
+      if (isExcludedTile && isExcludedTile(spGx, spGz)) continue;
       const dx = sp.lx - lx;
       const dz = sp.lz - lz;
       const dSq = dx * dx + dz * dz;
@@ -3643,8 +3682,8 @@ export class CapytorioFactoryEngine {
         bestDistSq = dSq;
         this.dogNearbyTargetScratch.lx = sp.lx;
         this.dogNearbyTargetScratch.lz = sp.lz;
-        this.dogNearbyTargetScratch.gx = Math.round(sp.lx / CAPYTORIO_TILE_SIZE);
-        this.dogNearbyTargetScratch.gz = Math.round(sp.lz / CAPYTORIO_TILE_SIZE);
+        this.dogNearbyTargetScratch.gx = spGx;
+        this.dogNearbyTargetScratch.gz = spGz;
         this.dogNearbyTargetScratch.kind = 'spilled';
         found = true;
       }
@@ -4459,6 +4498,7 @@ export class CapytorioFactoryEngine {
     this.occupancyGridByNum.clear();
     this.beltTransportLines.length = 0;
     this.beltLinesTopoRev = -1;
+    this.pollutionGrid.reset();
     this.pollutionUnits = 0;
     this.pollutionRatePerMin = 0;
     this.pollutionRadiusTiles = 0;
@@ -4674,6 +4714,7 @@ export class CapytorioFactoryEngine {
     if (!this.hasTreeAt(gx, gz)) return false;
     const sample = sampleCapytorioTreeDetail(gx, gz, this.treeSampleScratch);
     this.harvestedTrees.add(tileKey(gx, gz));
+    this.pollutionGrid.invalidateAbsorptionAtTile(gx, gz);
     this.invalidateTileMemo();
     this.topologyRevision++;
     this.addPocketItem('wood', 3);
@@ -8994,7 +9035,7 @@ export class CapytorioFactoryEngine {
     >
   > = {
     pistol: {
-      cd: 0.25,
+      cd: 0.2,
       range: 15,
       dmg: 12,
       type: 'physical',
@@ -9005,7 +9046,7 @@ export class CapytorioFactoryEngine {
       color: 0xfef08a,
     },
     submachine_gun: {
-      cd: 0.1,
+      cd: 0.083,
       range: 18,
       dmg: 14,
       type: 'physical',
@@ -17450,10 +17491,14 @@ export class CapytorioFactoryEngine {
         if (load01 > 0) {
           m.fuelTimer = Math.max(0, m.fuelTimer - clampedDt * load01);
           // Active coal boiler emits authentic Factorio-proportional pollution (~30/min = 0.5/s at full load)
-          frameEmissionUnits += 0.5 * load01 * clampedDt;
+          const boilerEmit = 0.5 * load01 * clampedDt;
+          frameEmissionUnits += boilerEmit;
+          this.pollutionGrid.emitAtTile(m.gx, m.gz, boilerEmit);
         }
       } else if (m.type === 'generator' && isCapytorioFuelGenerator(m) && m.fuelTimer > 0) {
-        frameEmissionUnits += 0.35 * clampedDt;
+        const genEmit = 0.35 * clampedDt;
+        frameEmissionUnits += genEmit;
+        this.pollutionGrid.emitAtTile(m.gx, m.gz, genEmit);
       }
     }
     this.recomputePowerMetrics(clampedDt);
@@ -19214,12 +19259,17 @@ export class CapytorioFactoryEngine {
         m.fuelTimer !== prevFuel ||
         this.totalProduced !== prevTotalProduced;
       if (progressed) {
+        let machineEmit = 0;
         if (m.type === 'drill') {
-          frameEmissionUnits += (isCapytorioBurnerMachine(m) ? 0.2 : 0.16) * clampedDt;
+          machineEmit = (isCapytorioBurnerMachine(m) ? 0.2 : 0.167) * clampedDt;
         } else if (m.type === 'furnace') {
-          frameEmissionUnits += (isCapytorioBurnerMachine(m) ? 0.067 : 0.035) * clampedDt;
+          machineEmit = (isCapytorioBurnerMachine(m) ? 0.035 : 0.067) * clampedDt;
         } else if (m.type === 'assembler') {
-          frameEmissionUnits += 0.065 * clampedDt;
+          machineEmit = 0.067 * clampedDt;
+        }
+        if (machineEmit > 0) {
+          frameEmissionUnits += machineEmit;
+          this.pollutionGrid.emitAtTile(m.gx, m.gz, machineEmit);
         }
         if (this.totalProduced !== prevTotalProduced) {
           this.wakeMachineAndNeighbors(m);
@@ -19260,17 +19310,12 @@ export class CapytorioFactoryEngine {
       }
     }
 
-    // Update lightweight radial active-factory Pollution / Emission Cloud (with gentle land/tree absorption)
+    // Update Factorio-authentic 32x32-tile chunk Pollution Grid (grass/tree absorption + 2%/s diffusion)
     const instantRatePerMin = clampedDt > 1e-5 ? (frameEmissionUnits / clampedDt) * 60 : 0;
     this.pollutionRatePerMin = this.pollutionRatePerMin * 0.9 + instantRatePerMin * 0.1;
-    // Natural absorption gently dissipates sparse early emissions; sustained factories build an expanding cloud
-    const naturalAbsorption = (0.04 + this.pollutionUnits * 0.0012) * clampedDt;
-    this.pollutionUnits = Math.max(0, this.pollutionUnits + frameEmissionUnits - naturalAbsorption);
-    // Effective pollution reach in tiles: 0 until meaningful active production accumulates, then grows sqrt-like
-    this.pollutionRadiusTiles =
-      this.pollutionUnits >= 18
-        ? Math.min(360, 45 + Math.sqrt(this.pollutionUnits - 18) * 14.5)
-        : 0;
+    this.pollutionGrid.step(clampedDt, this.pollutionTerrainSampler);
+    this.pollutionUnits = this.pollutionGrid.getTotalPollutionUnits();
+    this.pollutionRadiusTiles = this.pollutionGrid.getEffectiveRadiusTiles();
 
     this.lastAwakeMachineCount = beltStats.awakeBeltTiles + awakeNonBeltCount;
     this.lastSleepingMachineCount = Math.max(
@@ -19332,6 +19377,7 @@ export class CapytorioFactoryEngine {
           this.dogStepCtx.heroLz = this.heroLz;
           this.dogStepCtx.heroRadius = HERO_COLLISION_RADIUS;
           this.dogStepCtx.heroInVehicle = heroInVehicle;
+          this.dogStepCtx.topologyRevision = this.topologyRevision;
           // Activity score now reflects genuine active industrial pollution + produced output
           // (passive belts/chests/poles contribute 0 so early-game layouts are never rushed).
           this.dogStepCtx.factoryActivityScore =
@@ -19699,10 +19745,10 @@ export class CapytorioFactoryEngine {
         );
       }
       if ((m.turretCooldownSec ?? 0) > 0) return;
-      m.turretCooldownSec = 0.1;
+      m.turretCooldownSec = 1 / 12;
       const dmgRes = this.sausageDogSystem.applyTurretDamage(
         target.dogId,
-        10,
+        12,
         'laser',
         this.dogStepCtx
       );
@@ -19752,7 +19798,7 @@ export class CapytorioFactoryEngine {
           m.turretMagShotsLeft = shots;
         }
       }
-      m.turretCooldownSec = 0.1;
+      m.turretCooldownSec = 1 / 12;
       m.turretFiringTimer = 0.14;
       const dmgRes = this.sausageDogSystem.applyTurretDamage(
         target.dogId,
@@ -21935,6 +21981,7 @@ export class CapytorioFactoryEngine {
     this.beltLinesTopoRev = -1;
     this.spilledSpatialGridDirty = true;
     this.lastBeltJamCount = 0;
+    this.pollutionGrid.reset();
     this.pollutionUnits = 0;
     this.pollutionRatePerMin = 0;
     this.pollutionRadiusTiles = 0;
@@ -21959,6 +22006,7 @@ export class CapytorioFactoryEngine {
     this.beltLinesTopoRev = -1;
     this.spilledSpatialGridDirty = true;
     this.lastBeltJamCount = 0;
+    this.pollutionGrid.reset();
     this.pollutionUnits = 0;
     this.pollutionRatePerMin = 0;
     this.pollutionRadiusTiles = 0;

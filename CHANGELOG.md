@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.98.0] - 2026-12-08 ([#134](https://github.com/shthed/capygame/pull/134))
+
+- Upgraded Meadow Sausage Dog intelligence with a zero-allocation cached 8-directional A* pathfinder (`CapytorioDogPathfinder.ts`) that routes cleanly around factory buildings, stone walls, gates, water, kennels, and trees while blacklisting walled-off targets and reserving tight building seams strictly as a fallback, and fixed the off-thread worker-physics `'snacking'` exclusion bug so a dog's head and first body segment never stretch away from the body while eating items. *(Est. ~2d by hand / ~25m AI)*
+- Added refreshed `0.65 s` hit-stun on every turret shot, handheld gun/laser hit, and on-foot player boop (freezing movement and eating without triggering caboose reverse, paired with a subtle dizzy head-wobble visual cue), calibrated moderate `12 shots/s` gun/laser turrets and calmer `0.75 s` dog eating so turrets reliably shrink eating dogs until they drop their final item and immediately retreat home, and introduced a Factorio-authentic `32x32`-tile chunk pollution grid (`CapytorioPollutionGrid.ts`) with grass/tree absorption, down-gradient diffusion, and per-kennel pollution absorption so starter burner setups stay safe and raids begin on a Factorio-like timeline. *(Est. ~2d by hand / ~25m AI)*
+
 ## [1.97.0] - 2026-12-08 ([#133](https://github.com/shthed/capygame/pull/133))
 
 - Added axis-locked footprint-spaced linear building drag placement and continuous freehand surface-tile painting (`Landfill`, `Concrete`, `Stone brick`, `Hazard concrete`, `Refined concrete`) on desktop left-drag and via a mobile `[Build Drag]` / `[Paint Drag]` toggle pill, with `WASD` movement support while dragging. *(Est. ~1.5d by hand / ~18m AI)*

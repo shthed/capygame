@@ -106,6 +106,8 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     if (
       file.startsWith('src/capygame/capytorio/dogs/') ||
       file.includes('CapytorioDogContracts') ||
+      file.includes('CapytorioDogPathfinder') ||
+      file.includes('CapytorioPollutionGrid') ||
       file.includes('CapytorioFallenTreeSystem') ||
       file.includes('CapytorioSausageDog') ||
       file.includes('CapytorioTurretCombatMath') ||
@@ -113,8 +115,10 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       file === 'public/data/capytorio/sausage-dogs.lua'
     ) {
       add(
+        'src/capygame/capytorio/dogs/CapytorioDogPathfinder.test.ts',
         'src/capygame/capytorio/dogs/CapytorioSausageDogs.test.ts',
         'src/capygame/capytorio/dogs/CapytorioFallenTreesAndDogs.test.ts',
+        'src/capygame/capytorio/sim/CapytorioPollutionGrid.test.ts',
         'src/capygame/capytorio/networks/CapytorioEquipmentAndArsenal.test.ts',
         'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts'
       );

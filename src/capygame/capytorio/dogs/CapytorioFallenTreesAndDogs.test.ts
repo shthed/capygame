@@ -2804,12 +2804,18 @@ test('Sausage Dogs squeeze cleanly sideways between adjacent 3x3 Assemblers and 
   });
   engineC.setHeroRuntimeState(wBaseGx * CAPYTORIO_TILE_SIZE, (wBaseGz + 2) * CAPYTORIO_TILE_SIZE, 0);
   const wallNorthFaceZ = (wBaseGz - 0.5) * CAPYTORIO_TILE_SIZE;
+  const wallSouthFaceZ = (wBaseGz + 0.5) * CAPYTORIO_TILE_SIZE;
+  const wallWestFaceX = (wBaseGx - 3.5) * CAPYTORIO_TILE_SIZE;
+  const wallEastFaceX = (wBaseGx + 3.5) * CAPYTORIO_TILE_SIZE;
   for (let tick = 0; tick < 50; tick++) {
     engineC.step(0.05);
     const dog = dogSystemC.getActiveDogs()[0];
-    assert.ok(
-      dog.lz < wallNorthFaceZ,
-      `Sausage Dog must NEVER squeeze through an intact stone_wall line (tick=${tick}, lz=${dog.lz.toFixed(2)}, wallFace=${wallNorthFaceZ.toFixed(2)})`
+    const inWallXSpan = dog.lx > wallWestFaceX + 0.1 && dog.lx < wallEastFaceX - 0.1;
+    const insideWallZBand = dog.lz >= wallNorthFaceZ && dog.lz <= wallSouthFaceZ;
+    assert.equal(
+      inWallXSpan && insideWallZBand,
+      false,
+      `Sausage Dog must NEVER squeeze through an intact stone_wall line (tick=${tick}, lx=${dog.lx.toFixed(2)}, lz=${dog.lz.toFixed(2)}, wallFace=${wallNorthFaceZ.toFixed(2)})`
     );
   }
 });

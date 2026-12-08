@@ -49,6 +49,8 @@ export interface CapytorioSausageDogKennelState {
   sleeping: boolean;
   /** Stored items deposited by returning Sausage Dogs (acts as a soft-limited chest with no hard overfill cap). */
   storage?: Partial<Record<CapytorioItemId, number>>;
+  /** Factorio-style pollution absorbed from this kennel's local 32x32 chunk toward the next raid wave. */
+  absorbedPollution?: number;
 }
 
 export interface CapytorioSausageDogState {
@@ -135,16 +137,24 @@ export interface CapytorioDogStepContext {
   heroRadius?: number;
   heroInVehicle: boolean;
   factoryActivityScore: number;
+  /** Monotonic factory obstacle revision (incremented when buildings, walls, or trees change). */
+  topologyRevision?: number;
   /** Net cumulative active factory pollution/emission units (0 when only passive belts/chests exist). */
   pollutionUnits?: number;
   /** Current radial pollution/scent reach in tiles from (0, 0). */
   pollutionRadiusTiles?: number;
+  /** Transfers up to `maxAmount` pollution from the 32x32 chunk containing `(gx, gz)` into a Wild Kennel. */
+  consumeChunkPollutionForKennel?: (gx: number, gz: number, maxAmount: number) => number;
+  /** Reads current pollution concentration in the 32x32 chunk containing `(gx, gz)`. */
+  sampleChunkPollutionAt?: (gx: number, gz: number) => number;
   /** Returns packed `[gx0, gz0, ...]` Factorio `enemy-base` spawner tile coordinates inside 32x32 chunk `(cx, cy)`. */
   sampleFactorioBiterSpawnersInChunk?: (cx: number, cy: number) => Int16Array;
   isTileWater: (gx: number, gz: number) => boolean;
   isTileSolidForDogs: (gx: number, gz: number) => boolean;
   /** Optional strict wall/gate tile barrier (stone_wall & gate) separating hard defensive walls from squeezable factory buildings. */
   isTileHardWallForDogs?: (gx: number, gz: number) => boolean;
+  /** Optional standing tree lookup so dog A* pathfinding routes smoothly around trees. */
+  hasTreeAt?: (gx: number, gz: number) => boolean;
   resolveSolidMachinePush?: (
     lx: number,
     lz: number,
@@ -174,12 +184,14 @@ export interface CapytorioDogStepContext {
     lx: number,
     lz: number,
     maxDistMeters: number,
-    out: CapytorioDogOrangeTargetOut
+    out: CapytorioDogOrangeTargetOut,
+    isExcludedTile?: (gx: number, gz: number) => boolean
   ) => boolean;
   findNearbyBeltOrItemTarget: (
     lx: number,
     lz: number,
-    searchRadiusTiles: number
+    searchRadiusTiles: number,
+    isExcludedTile?: (gx: number, gz: number) => boolean
   ) => { lx: number; lz: number; gx: number; gz: number; kind: 'belt' | 'spilled' } | null;
   tryStealBeltOrSpilledItemAt: (gx: number, gz: number) => CapytorioItemId | null;
   getBeltTileInfo: (gx: number, gz: number) => CapytorioDogBeltTarget | null;
