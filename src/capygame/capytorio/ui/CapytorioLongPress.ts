@@ -75,6 +75,7 @@ export function createLongPressController(
   let triggerTimer: LongPressTimerHandle | null = null;
   let suppressNextClick = false;
   let suppressResetTimer: LongPressTimerHandle | null = null;
+  let canceledByMove = false;
 
   const setFeedback = (next: boolean) => {
     if (feedbackActive === next) return;
@@ -110,8 +111,19 @@ export function createLongPressController(
     if (input.altKey) return;
     if (input.pointerType === 'mouse' && input.button !== 0) return;
 
-    if (input.isPrimary === true) {
+    // A non-primary pointer (2nd/3rd finger touching down) ALWAYS represents multi-touch
+    // (pinch-zoom / 2-finger pan) and must cancel immediately without ever starting a hold.
+    if (input.isPrimary === false) {
+      activePointers.add(input.pointerId);
+      cancel();
+      return;
+    }
+    if (
+      input.isPrimary === true ||
+      (canceledByMove && activePointerId === null && activePointers.size === 1)
+    ) {
       activePointers.clear();
+      canceledByMove = false;
     }
     activePointers.add(input.pointerId);
     // Any multi-touch gesture (pinch-zoom or two-finger pan) immediately cancels pending long-press
@@ -170,13 +182,16 @@ export function createLongPressController(
     const dx = input.clientX - startX;
     const dy = input.clientY - startY;
     if (dx * dx + dy * dy > moveToleranceSq) {
-      activePointers.delete(input.pointerId);
+      canceledByMove = true;
       cancel();
     }
   };
 
   const onPointerEnd = (input: LongPressPointerEndInput) => {
     activePointers.delete(input.pointerId);
+    if (activePointers.size === 0) {
+      canceledByMove = false;
+    }
     if (activePointerId === null || input.pointerId !== activePointerId) return;
     cancel();
   };

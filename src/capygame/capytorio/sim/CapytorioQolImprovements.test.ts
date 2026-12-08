@@ -1252,6 +1252,13 @@ test('13. PR 4B: Linear building drag, freehand tile paint, expanded copy/paste,
   const insInspectFlipped = engine.inspectTileSnapshot(9, 0);
   assert.equal(insInspectFlipped.machine?.inserterDropLaneLabel, 'Near Lane');
 
+  // Copying/pasting a flipped East inserter onto another East inserter must preserve dir=1 and copy flipped=true
+  const insB = engine.placeMachine('inserter', 9, 4, 1).machine!;
+  assert.equal(engine.copyEntitySettingsAt(9, 0).ok, true);
+  assert.equal(engine.pasteEntitySettingsAt(9, 4).ok, true);
+  assert.equal(insB.dir, 1, 'Pasting flipped onto East inserter must not rotate it 180 deg');
+  assert.equal(insB.flipped, true, 'Pasting flipped onto East inserter must copy flipped=true');
+
   // Pump settings must stay isolated from storage chests
   const pumpA = engine.placeMachine('pump', 14, 0, 1).machine!;
   const pumpB = engine.placeMachine('pump', 14, 4, 1).machine!;
@@ -1264,15 +1271,21 @@ test('13. PR 4B: Linear building drag, freehand tile paint, expanded copy/paste,
   assert.equal(pumpB.pumpFilterFluidId, 'water');
   assert.ok(chestA);
 
-  // Requester chest logistic requests copy/paste cleanly
+  // Requester chest logistic requests copy/paste cleanly and never paste onto non-storage chest-archetype buildings (pipe/wall)
   const reqA = engine.placeMachine('requester_chest', 22, 0, 0).machine!;
   const reqB = engine.placeMachine('requester_chest', 24, 0, 0).machine!;
+  engine.placeMachine('pipe', 26, 0, 0);
   reqA.logisticConfig = {
     requests: [{ item: 'iron_plate', count: 50 }],
   };
   assert.equal(engine.copyEntitySettingsAt(22, 0).ok, true);
   assert.equal(engine.pasteEntitySettingsAt(24, 0).ok, true);
   assert.deepEqual(reqB.logisticConfig?.requests, [{ item: 'iron_plate', count: 50 }]);
+  assert.equal(
+    engine.pasteEntitySettingsAt(26, 0).ok,
+    false,
+    'Chest settings must not paste onto non-storage pipe sharing chest archetype'
+  );
 
   // 6. Scroll & zoom isolation + touch action pill + header Flip H/V wiring across drawers & modals
   const root = process.cwd();

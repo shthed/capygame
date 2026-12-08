@@ -1480,16 +1480,19 @@ test('CapytorioLongPress cancels immediately on second pointer (pinch-zoom/pan),
   ctrl.onPointerEnd({ pointerId: 2 });
   assert.equal(ctrl.getActivePointerCount(), 0);
 
-  // 2. Travel > 6px cancels pending hold cleanly
-  ctrl.onPointerDown({ pointerId: 3, pointerType: 'touch', button: 0, clientX: 50, clientY: 50 });
+  // 2. Travel > 6px cancels pending hold cleanly, AND a 2nd finger touching down while Finger 1 is still down must NEVER start a new hold
+  ctrl.onPointerDown({ pointerId: 3, pointerType: 'touch', button: 0, clientX: 50, clientY: 50, isPrimary: true });
   ctrl.onPointerMove({ pointerId: 3, clientX: 57, clientY: 50 }); // 7px > 6px
   assert.equal(ctrl.isPressing(), false, 'Moving >6px must cancel pending hold timer');
+  ctrl.onPointerDown({ pointerId: 30, pointerType: 'touch', button: 0, clientX: 150, clientY: 50, isPrimary: false });
+  assert.equal(ctrl.isPressing(), false, 'Secondary finger touchdown after Finger 1 pan must not start a hold');
   advanceTo(1200);
-  assert.equal(triggered, 0, 'Canceled >6px drag must not trigger');
+  assert.equal(triggered, 0, 'Canceled >6px drag + secondary finger must not trigger');
   ctrl.onPointerEnd({ pointerId: 3 });
+  ctrl.onPointerEnd({ pointerId: 30 });
 
   // 3. Clean stationary single-finger hold triggers at 450ms
-  ctrl.onPointerDown({ pointerId: 4, pointerType: 'touch', button: 0, clientX: 80, clientY: 80 });
+  ctrl.onPointerDown({ pointerId: 4, pointerType: 'touch', button: 0, clientX: 80, clientY: 80, isPrimary: true });
   ctrl.onPointerMove({ pointerId: 4, clientX: 83, clientY: 82 }); // ~3.6px <= 6px
   advanceTo(1700);
   assert.equal(triggered, 1, 'Stationary single-finger hold must trigger once');

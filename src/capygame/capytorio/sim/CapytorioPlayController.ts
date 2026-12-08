@@ -4343,6 +4343,16 @@ export class CapytorioPlayController {
       tool === 'inspect' ||
       tool === 'demolish' ||
       tool === 'cliff_explosives' ||
+      tool === 'car' ||
+      tool === 'tank' ||
+      tool === 'capytron' ||
+      tool === 'locomotive' ||
+      tool === 'cargo_wagon' ||
+      tool === 'fluid_wagon' ||
+      tool === 'artillery_wagon' ||
+      tool === 'train_stop' ||
+      tool === 'rail_signal' ||
+      tool === 'rail_chain_signal' ||
       this.isCapytorioBeltToolSelected() ||
       this.isCapytorioUndergroundBeltToolSelected() ||
       this.isCapytorioPipeToolSelected() ||
@@ -4394,8 +4404,17 @@ export class CapytorioPlayController {
 
     this.host.capytorioWalkHomeActive = false;
     this.host.updateCapytorioHoverFromNdc(ndcX, ndcY);
-    const gx = eng.hoveredGx;
-    const gz = eng.hoveredGz;
+    const anchor =
+      mode === 'tile_paint_drag'
+        ? { gx: eng.hoveredGx, gz: eng.hoveredGz }
+        : this.host.capytorioRuntime.getCapytorioPlacementAnchor(
+            eng.hoveredGx,
+            eng.hoveredGz,
+            tool,
+            eng.selectedDir
+          );
+    const gx = anchor.gx;
+    const gz = anchor.gz;
     const resolvedTool =
       mode === 'tile_paint_drag'
         ? null
@@ -4436,7 +4455,10 @@ export class CapytorioPlayController {
       batchStarted,
     };
 
-    this.tryPlaceLinearOrTileStep(gx, gz);
+    if (this.tryPlaceLinearOrTileStep(gx, gz)) {
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
     return true;
   }
 
@@ -4473,17 +4495,18 @@ export class CapytorioPlayController {
   ): { changed: boolean; placedDelta: number } {
     const sess = this.linearOrTileDragSession;
     const eng = this.host.capytorioEngine;
-    if (!sess || !eng || this.host.isUfoAirFlightActive()) {
+    const rt = this.host.capytorioRuntime;
+    if (!sess || !eng || !rt || this.host.isUfoAirFlightActive()) {
       return { changed: false, placedDelta: 0 };
     }
     sess.pointerNdcX = ndcX;
     sess.pointerNdcY = ndcY;
     this.host.updateCapytorioHoverFromNdc(ndcX, ndcY);
-    const curGx = eng.hoveredGx;
-    const curGz = eng.hoveredGz;
 
     let placedDelta = 0;
     if (sess.mode === 'tile_paint_drag') {
+      const curGx = eng.hoveredGx;
+      const curGz = eng.hoveredGz;
       const steps = computeFreehandTilePaintSteps(sess.lastGx, sess.lastGz, curGx, curGz, 64);
       sess.lastGx = curGx;
       sess.lastGz = curGz;
@@ -4493,6 +4516,24 @@ export class CapytorioPlayController {
         }
       }
     } else {
+      const resolvedTool = rt.resolveCapytorioPlaceableSpec(sess.toolId);
+      if (resolvedTool) {
+        const curFp = eng.resolveMachineFootprint(
+          resolvedTool.baseType,
+          resolvedTool.id,
+          eng.selectedDir
+        );
+        sess.footprintW = Math.max(1, curFp.width);
+        sess.footprintH = Math.max(1, curFp.height);
+      }
+      const curAnchor = rt.getCapytorioPlacementAnchor(
+        eng.hoveredGx,
+        eng.hoveredGz,
+        sess.toolId,
+        eng.selectedDir
+      );
+      const curGx = curAnchor.gx;
+      const curGz = curAnchor.gz;
       const res = computeLinearBuildingDragSteps(
         sess.originGx,
         sess.originGz,

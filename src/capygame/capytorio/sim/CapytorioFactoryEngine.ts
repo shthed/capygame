@@ -9887,11 +9887,13 @@ export class CapytorioFactoryEngine {
             m.variantItemId === 'decider_combinator' ||
             m.variantItemId === 'selector_combinator'
           ? 'combinator'
-          : m.type === 'assembler' || m.type === 'splitter' || m.type === 'chest'
+          : m.type === 'assembler' || m.type === 'splitter'
             ? m.type
-            : isCapytorioFunctionalInserter(m)
-              ? 'inserter'
-              : null;
+            : isCapytorioStorageChest(m)
+              ? 'chest'
+              : isCapytorioFunctionalInserter(m)
+                ? 'inserter'
+                : null;
 
     if (targetKind !== clip.sourceType) {
       return {
@@ -9927,7 +9929,8 @@ export class CapytorioFactoryEngine {
         if (!applied) return { ok: false, reason: 'Recipe is not unlocked yet' };
       }
       if (clip.flipped !== undefined && Boolean(m.flipped) !== clip.flipped) {
-        this.flipMachineAt(m.gx, m.gz, 'horizontal');
+        const flipAxis = m.dir === 1 || m.dir === 3 ? 'vertical' : 'horizontal';
+        this.flipMachineAt(m.gx, m.gz, flipAxis);
       }
       if (clip.modules && clip.modules.length > 0) {
         const curMods = m.modules ?? [];
@@ -9958,7 +9961,8 @@ export class CapytorioFactoryEngine {
         spoilPriority: clip.inserterSpoilPriority ?? 'none',
       });
       if (clip.flipped !== undefined && Boolean(m.flipped) !== clip.flipped) {
-        this.flipMachineAt(m.gx, m.gz, 'horizontal');
+        const flipAxis = m.dir === 1 || m.dir === 3 ? 'vertical' : 'horizontal';
+        this.flipMachineAt(m.gx, m.gz, flipAxis);
       }
       applyCircuit();
       return { ok: true, label: clip.sourceLabel };
@@ -10005,10 +10009,8 @@ export class CapytorioFactoryEngine {
       return { ok: true, label: clip.sourceLabel };
     }
     if (targetKind === 'chest') {
-      if (isCapytorioStorageChest(m)) {
-        this.setChestSlotLimitAt(m.gx, m.gz, clip.chestSlotLimit ?? null);
-      }
-      if (clip.logisticConfig) {
+      this.setChestSlotLimitAt(m.gx, m.gz, clip.chestSlotLimit ?? null);
+      if (clip.logisticConfig && isLogisticChestVariant(m.variantItemId)) {
         this.setLogisticChestConfigAt(m.gx, m.gz, {
           ...clip.logisticConfig,
           requests: clip.logisticConfig.requests?.map((r) => ({ ...r })),

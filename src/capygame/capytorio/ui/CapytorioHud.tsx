@@ -5315,7 +5315,9 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             <div
               data-testid="capytorio-touch-action-pill"
               onWheel={(e) => e.stopPropagation()}
-              className="fixed bottom-[calc(58px+var(--sab))] left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[calc(100vw-1rem-var(--sal)-var(--sar))]"
+              className={`fixed bottom-[calc(58px+var(--sab))] left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[calc(100vw-1rem-var(--sal)-var(--sar))] ${
+                activeInfoTarget ? 'hidden sm:block' : ''
+              }`}
             >
               <div
                 className={`${CAPYTORIO_PANEL_FRAME} px-1.5 py-1 flex items-center gap-1 overflow-x-auto text-[10px] font-mono`}

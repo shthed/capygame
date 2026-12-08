@@ -4196,6 +4196,9 @@ export const CapyGameView: React.FC = () => {
         altTapCandidateRef.current = false;
         clearHeldInputs();
         stopMobileZoomHold();
+        capytorioTouchHoldCtrlRef.current?.cancel();
+        capytorioTouchHoldTargetRef.current = null;
+        setTouchHoldVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
         releaseCanvasPointerCapture();
         pointerGestureRef.current.pointerId = null;
         pointerGestureRef.current.pinchDist = null;
@@ -4220,6 +4223,9 @@ export const CapyGameView: React.FC = () => {
           altTapCandidateRef.current = false;
           clearHeldInputs();
           stopMobileZoomHold();
+          capytorioTouchHoldCtrlRef.current?.cancel();
+          capytorioTouchHoldTargetRef.current = null;
+          setTouchHoldVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
           releaseCanvasPointerCapture();
           if (isFreeMouselookRef.current) {
             setFreeMouselookActive(false);
@@ -4865,8 +4871,8 @@ export const CapyGameView: React.FC = () => {
             capytorioDragRef.current.mode = pointerMode;
             capytorioDragRef.current.originNdcX = ndcX;
             capytorioDragRef.current.originNdcY = ndcY;
-            capytorioDragRef.current.placedAny = true;
-            capytorioDragRef.current.placedCount = 1;
+            capytorioDragRef.current.placedAny = false;
+            capytorioDragRef.current.placedCount = 0;
             return;
           }
         }
@@ -5326,16 +5332,19 @@ export const CapyGameView: React.FC = () => {
       managerRef.current
     ) {
       const linearEnd = managerRef.current.endCapytorioLinearOrTileDrag();
-      g.pointerId = null;
-      if (linearEnd.placedCount > 1) {
-        showToast(
-          dragMode === 'tile_paint_drag'
-            ? `Painted ${linearEnd.placedCount} tiles`
-            : `Placed ${linearEnd.placedCount} buildings`
-        );
+      if (linearEnd.placedCount > 0 || g.maxDist >= 10) {
+        g.pointerId = null;
+        if (linearEnd.placedCount > 1) {
+          showToast(
+            dragMode === 'tile_paint_drag'
+              ? `Painted ${linearEnd.placedCount} tiles`
+              : `Placed ${linearEnd.placedCount} buildings`
+          );
+        }
+        setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
+        return;
       }
-      setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
-      return;
+      wasDragPaint = false;
     }
 
     let finalDragCount = dragCount;
