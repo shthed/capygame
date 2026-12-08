@@ -1311,6 +1311,11 @@ function decodeSingleBlueprintObject(
       const mappedRecipe = mapFactorioItemOrRecipeToCapytorio(ent.recipe) as CapytorioRecipeId | undefined;
       if (mappedRecipe && (RECIPE_BY_ID.has(mappedRecipe) || mappedRecipe.startsWith('parameter_'))) {
         entryCore.recipeId = mappedRecipe;
+      } else if (mappedRecipe && mappedRecipe.endsWith('_barrel')) {
+        const fillCandidate = `fill_${mappedRecipe}` as CapytorioRecipeId;
+        if (RECIPE_BY_ID.has(fillCandidate)) {
+          entryCore.recipeId = fillCandidate;
+        }
       }
       const recQuality = extractFactorioQuality(ent.recipe_quality);
       if (recQuality && recQuality !== 'normal') {

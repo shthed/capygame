@@ -105,6 +105,64 @@ export function getCapytorioPlacementAnchor(
   };
 }
 
+const VALID_QUALITY_SUFFIXES = new Set([
+  'normal',
+  'uncommon',
+  'rare',
+  'epic',
+  'legendary',
+]);
+
+export function isFluidResourcePatch(resourceId: CapytorioItemId): boolean {
+  return (
+    resourceId === 'crude_oil' ||
+    resourceId === 'sulfuric_acid' ||
+    resourceId === 'lithium_brine' ||
+    resourceId === 'fluorine'
+  );
+}
+
+export function canHeroHandMineResource(resourceId: CapytorioItemId): boolean {
+  if (isFluidResourcePatch(resourceId)) return false;
+  if (resourceId === 'uranium_ore' || resourceId === 'tungsten_ore') return false;
+  return true;
+}
+
+export function getHandMineBlockReason(resourceId: CapytorioItemId): string | null {
+  if (isFluidResourcePatch(resourceId)) {
+    const label = getCapytorioItemMeta(resourceId).name;
+    return `${label} requires a Pumpjack`;
+  }
+  if (resourceId === 'uranium_ore') {
+    return 'Uranium ore requires an Electric or Big mining drill with Sulfuric acid';
+  }
+  if (resourceId === 'tungsten_ore') {
+    return 'Tungsten ore requires a Big mining drill';
+  }
+  return null;
+}
+
+export function isAsteroidReprocessingRecipe(recipeId: string | undefined): boolean {
+  return (
+    recipeId === 'metallic_asteroid_reprocessing' ||
+    recipeId === 'carbonic_asteroid_reprocessing' ||
+    recipeId === 'oxide_asteroid_reprocessing'
+  );
+}
+
+export function isElevatedRailTool(toolId: string): boolean {
+  return toolId === 'elevated_rail' || toolId === 'rail_ramp';
+}
+
 export function isCapytorioModuleItem(itemId: string): boolean {
+  const atIdx = itemId.indexOf('@');
+  if (atIdx > 0) {
+    const baseId = itemId.slice(0, atIdx);
+    const qualityId = itemId.slice(atIdx + 1);
+    return (
+      VALID_QUALITY_SUFFIXES.has(qualityId) &&
+      Object.prototype.hasOwnProperty.call(CAPYTORIO_MODULE_EFFECTS, baseId)
+    );
+  }
   return Object.prototype.hasOwnProperty.call(CAPYTORIO_MODULE_EFFECTS, itemId);
 }

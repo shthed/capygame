@@ -72,6 +72,7 @@ import {
   CAPYTORIO_WORLD_ORIGIN_Z,
   RECIPE_BY_ID,
   TECH_BY_ID,
+  canMachineCraftRecipe,
   CAPYTORIO_LUA_PACK_FILES,
   applyCapytorioLuaPackBundle,
   applyCapytorioLuaSources,
@@ -100,7 +101,7 @@ import {
 } from '../ui/CapytorioInventoryLogic';
 
 test('Capytorio loads canonical recipe.lua and technology.lua directly with zero duplication', () => {
-  assert.equal(CAPYTORIO_RECIPES.length, 317, `expected 317 live Factorio 2.1.26 recipes, got ${CAPYTORIO_RECIPES.length}`);
+  assert.equal(CAPYTORIO_RECIPES.length, 335, `expected 335 live Factorio 2.1.26 recipes (317 explicit + 18 barrel), got ${CAPYTORIO_RECIPES.length}`);
   assert.equal(CAPYTORIO_TECHS.length, 275, `expected 275 Factorio 2.1.26 technologies, got ${CAPYTORIO_TECHS.length}`);
   assert.equal(Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE).length, 112);
   assert.equal(RECIPE_BY_ID.get('iron_plate')?.station, 'furnace');
@@ -6411,6 +6412,240 @@ test('Splitter smooth entrance/exit transit: items glide into splitter entrance 
     routedRight >= 2,
     `Backed-up same-side output must not block midpoint rerouting to open opposite output (got ${routedRight})`
   );
+});
+
+test('Task 1: handMineAt blocks fluids, uranium_ore & tungsten_ore, enforces pipette & finite Swamp World foraging', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = false;
+  const demoMap = (
+    engine as unknown as {
+      demoOreOverrides: Map<string, { resource: string; initialAmount: number }>;
+    }
+  ).demoOreOverrides;
+  demoMap.set('20,20', { resource: 'crude_oil', initialAmount: 5000 });
+  demoMap.set('22,20', { resource: 'sulfuric_acid', initialAmount: 5000 });
+  demoMap.set('24,20', { resource: 'lithium_brine', initialAmount: 5000 });
+  demoMap.set('26,20', { resource: 'fluorine', initialAmount: 5000 });
+  demoMap.set('28,20', { resource: 'uranium_ore', initialAmount: 1500 });
+  demoMap.set('30,20', { resource: 'tungsten_ore', initialAmount: 1500 });
+
+  const blockedSpots: Array<[number, number, string, string]> = [
+    [20, 20, 'crude_oil', 'pumpjack'],
+    [22, 20, 'sulfuric_acid', 'pumpjack'],
+    [24, 20, 'lithium_brine', 'pumpjack'],
+    [26, 20, 'fluorine', 'pumpjack'],
+    [28, 20, 'uranium_ore', 'electric_mining_drill'],
+    [30, 20, 'tungsten_ore', 'big_mining_drill'],
+  ];
+
+  for (const [gx, gz, resId, expectedPipette] of blockedSpots) {
+    const beforeRichness = engine.getResourceAt(gx, gz)?.richness;
+    assert.equal(engine.handMineAt(gx, gz), null, `handMineAt must reject ${resId}`);
+    assert.equal(engine.getPocketItemCount(resId), 0, `pocketItems must not receive ${resId}`);
+    assert.equal(engine.getResourceAt(gx, gz)?.richness, beforeRichness, `${resId} must not deplete on blocked handMineAt`);
+    assert.ok(engine.getHandMineBlockReasonAt(gx, gz), `${resId} must report a block reason`);
+
+    const insp = engine.inspectTileSnapshot(gx, gz);
+    assert.equal(insp.resource?.handMinable, false, `${resId} tile inspection must mark handMinable=false`);
+    assert.ok(insp.resource?.blockReason, `${resId} tile inspection must expose blockReason`);
+
+    const pip = engine.pipetteAt(gx, gz);
+    assert.equal(pip.picked, true, `pipetteAt must pick extractor over ${resId}`);
+    assert.equal(pip.tool, expectedPipette, `pipetteAt over ${resId} must pick ${expectedPipette}`);
+  }
+
+  // Uranium inspection hint must mention Electric/Big mining drill + Sulfuric acid (no Mine [E])
+  const uInsp = engine.inspectTileSnapshot(28, 20);
+  assert.ok(uInsp.actionHint.includes('Sulfuric acid'), `uranium hint must mention Sulfuric acid, got: ${uInsp.actionHint}`);
+  assert.equal(uInsp.actionHint.includes('Mine [E]'), false, 'uranium hint must not suggest Mine [E]');
+
+  // Finite Swamp World wild foraging + save/load persistence
+  const swampEngine = new CapytorioFactoryEngine();
+  swampEngine.surfaceId = 'swamp_world';
+  swampEngine.freeBuildMode = false;
+  assert.equal(swampEngine.hasSwampForageSpotAt(12, 12), true, 'Starter spot (12,12) must be forageable once');
+  assert.equal(swampEngine.handMineAt(12, 12), 'swamp_pup');
+  assert.equal(swampEngine.hasSwampForageSpotAt(12, 12), false, 'Foraged spot (12,12) must not be forageable again');
+  assert.equal(swampEngine.handMineAt(12, 12), null, 'Second handMineAt on cleared Swamp World tile must yield null');
+
+  const savedSwamp = swampEngine.serialize();
+  const restoredSwamp = new CapytorioFactoryEngine(savedSwamp);
+  restoredSwamp.surfaceId = 'swamp_world';
+  assert.equal(restoredSwamp.handMineAt(12, 12), null, 'Cleared Swamp World forage spot must persist across save/load');
+});
+
+test('Task 2: Live fill/empty crude_oil_barrel pipeline in AM2, AM1 & pocket rejection, backpressure hold, cryo temp & inventory visibility', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  engine.unlockedTechs.add('fluid_handling');
+
+  // AM1 rejects crafting-with-fluid barrel recipes; pocket crafting blocks them even in Free Build
+  assert.equal(canMachineCraftRecipe('assembling_machine_1', RECIPE_BY_ID.get('fill_crude_oil_barrel')!), false);
+  assert.equal(canMachineCraftRecipe('assembling_machine_1', RECIPE_BY_ID.get('empty_crude_oil_barrel')!), false);
+  assert.equal(canMachineCraftRecipe('assembling_machine_2', RECIPE_BY_ID.get('fill_crude_oil_barrel')!), true);
+  assert.equal(canMachineCraftRecipe('assembling_machine_2', RECIPE_BY_ID.get('empty_crude_oil_barrel')!), true);
+  assert.equal(engine.enqueuePocketCraft('fill_crude_oil_barrel', 1).ok, false, 'Must block pocket-crafting fill barrel');
+  assert.equal(engine.enqueuePocketCraft('empty_crude_oil_barrel', 1).ok, false, 'Must block pocket-crafting empty barrel');
+
+  // Live barrels appear in Inventory "All" even when unowned
+  const invAll = buildUnifiedInventory({ pocketItems: {} }, { searchQuery: 'crude oil barrel', showAllItems: true });
+  assert.ok(
+    invAll.entries.some((e) => e.id === 'crude_oil_barrel'),
+    'crude_oil_barrel must appear in Inventory All / filter picker'
+  );
+
+  // Place AM2 filler at (0, 0) dir=0 (input port at North center (1, 0) outDir=0 -> connects to (1, -1))
+  // and feed crude_oil via a storage_tank/pipe at (1, -1)
+  const filler = engine.placeMachine('assembling_machine_2', 0, 0, 0, 'fill_crude_oil_barrel').machine!;
+  const inPipe = engine.placeMachine('pipe', 1, -1, 0).machine!;
+  filler.inputBuffer.barrel = 2;
+
+  // Productivity modules must be rejected on fill_crude_oil_barrel
+  assert.equal(
+    engine.installModuleOnMachine(0, 0, 'productivity_module').ok,
+    false,
+    'Productivity module must be rejected on fill_crude_oil_barrel'
+  );
+
+  // Fill input pipe with 100 crude_oil, step filler -> produces crude_oil_barrel!
+  engine.step(0.05);
+  const inSeg = engine.fluidNetwork.getMachineBoxSegment(inPipe.id, 0)!;
+  assert.ok(inSeg, 'Input pipe must belong to a fluid segment');
+  engine.fluidNetwork.pushFluidToSegment(inSeg.segmentId, 'crude_oil', 100, 25);
+  for (let i = 0; i < 20; i++) engine.step(0.05);
+  assert.ok(
+    (filler.outputBuffer.crude_oil_barrel ?? 0) >= 1,
+    `AM2 filler must produce crude_oil_barrel (got ${filler.outputBuffer.crude_oil_barrel ?? 0})`
+  );
+
+  // Belt + inserter transfers filled barrel to AM2 emptier at (6, 0) dir=0 (output port at South center (7, 2) outDir=2 -> connects to (7, 3))
+  const insOut = engine.placeMachine('fast_inserter', 3, 1, 1).machine!;
+  const belt = engine.placeMachine('transport_belt', 4, 1, 1).machine!;
+  const insIn = engine.placeMachine('fast_inserter', 5, 1, 1).machine!;
+  const emptier = engine.placeMachine('assembling_machine_2', 6, 0, 0, 'empty_crude_oil_barrel').machine!;
+  const outPipe = engine.placeMachine('pipe', 7, 3, 0).machine!;
+  assert.ok(insOut && belt && insIn && emptier && outPipe);
+
+  // Productivity modules must also be rejected on empty_crude_oil_barrel
+  assert.equal(
+    engine.installModuleOnMachine(6, 0, 'productivity_module').ok,
+    false,
+    'Productivity module must be rejected on empty_crude_oil_barrel'
+  );
+
+  for (let i = 0; i < 60; i++) engine.step(0.05);
+  const outSeg = engine.fluidNetwork.getMachineBoxSegment(outPipe.id, 0);
+  assert.ok(outSeg && outSeg.fluidId === 'crude_oil', 'Output pipe segment must hold crude_oil');
+  assert.ok(outSeg.amount >= 49, `Emptier must output >= 50 crude_oil into connected fluid segment (got ${outSeg.amount})`);
+  const outSnap = engine.fluidNetwork.getMachineFluidSnapshots(outPipe.id);
+  assert.ok(outSnap.some((b) => b.fluidId === 'crude_oil' && b.amount > 0), 'Pipe snapshot must show crude_oil');
+  assert.ok((emptier.outputBuffer.barrel ?? 0) >= 1, 'Emptier must return empty barrel');
+
+  // Backpressure safety: fill output segment to near-capacity (< 50 free), supply 1 barrel -> holds at 100% without consuming barrel or voiding fluid
+  engine.placeMachine('substation', 12, -4, 0);
+  engine.placeMachine('substation', 22, -4, 0);
+  const bpEmptier = engine.placeMachine('assembling_machine_2', 14, 0, 0, 'empty_crude_oil_barrel').machine!;
+  const bpPipe = engine.placeMachine('pipe', 15, 3, 0).machine!;
+  engine.step(0.05);
+  const bpSeg = engine.fluidNetwork.getMachineBoxSegment(bpPipe.id, 0)!;
+  assert.ok(bpSeg, 'Backpressure pipe must belong to a fluid segment');
+  // Fill segment leaving only 20 free (< 50 required by empty_crude_oil_barrel)
+  engine.fluidNetwork.pushFluidToSegment(bpSeg.segmentId, 'crude_oil', Math.max(0, bpSeg.capacity - 20), 25);
+  bpEmptier.inputBuffer.crude_oil_barrel = 1;
+  for (let i = 0; i < 15; i++) engine.step(0.05);
+  assert.equal(bpEmptier.inputBuffer.crude_oil_barrel, 1, 'Full output pipe must NOT consume crude_oil_barrel');
+  assert.equal(bpEmptier.outputBuffer.barrel ?? 0, 0, 'Full output pipe must NOT emit/drop barrel');
+  assert.equal(bpEmptier.craftProgress, 1.0, 'Full output pipe must hold assembler craftProgress at 1.0 (Output full)');
+  assert.equal(engine.inspectTileSnapshot(14, 0).machine?.status, 'Full');
+
+  // Cryogenic temperature preservation (-150°C for fluoroketone_cold_barrel)
+  const cryoEmptier = engine.placeMachine('assembling_machine_2', 22, 0, 0, 'empty_fluoroketone_cold_barrel').machine!;
+  const cryoPipe = engine.placeMachine('pipe', 23, 3, 0).machine!;
+  cryoEmptier.inputBuffer.fluoroketone_cold_barrel = 1;
+  for (let i = 0; i < 15; i++) engine.step(0.05);
+  const cryoSnap = engine.fluidNetwork.getMachineFluidSnapshots(cryoPipe.id);
+  const cryoBox = cryoSnap.find((b) => b.fluidId === 'fluoroketone_cold' && b.amount > 0);
+  assert.ok(cryoBox, 'Fluoroketone cold must flow into connected pipe');
+  assert.equal(cryoBox!.temperature, -150, 'Fluoroketone cold must preserve -150°C temperature');
+});
+
+test('Task 3: FFF-442 Quality ban on asteroid reprocessing, Recycler/intermediate productivity rules, and Legendary module round-trip', () => {
+  // Space platform Crusher FFF-442 ban + hub ejection
+  const spaceEngine = new CapytorioFactoryEngine();
+  spaceEngine.surfaceId = 'space_platform_1';
+  spaceEngine.freeBuildMode = true;
+  spaceEngine.unlockedTechs.add('asteroid_reprocessing');
+  spaceEngine.unlockedTechs.add('space_platform');
+
+  // Place a Space Platform Hub + Crusher
+  const hub = spaceEngine.placeMachine('space_platform_hub', 0, 0, 0).machine!;
+  const crusher = spaceEngine.placeMachine('crusher', 10, 0, 0, 'metallic_asteroid_crushing').machine!;
+  assert.ok(hub && crusher);
+
+  // Install Legendary Quality Module 3 on crushing recipe (allowed)
+  const installOk = spaceEngine.installModuleOnMachine(10, 0, 'quality_module_3', 'legendary');
+  assert.equal(installOk.ok, true, 'Legendary quality_module_3 should install on metallic_asteroid_crushing');
+  assert.deepEqual(crusher.modules, ['quality_module_3@legendary']);
+
+  // Verify Legendary module uses its OWN quality tier (2.5x normal quality bonus, not machine normal quality)
+  const modsNormalMachine = spaceEngine.computeMachineModuleModifiers(crusher);
+  assert.ok(
+    modsNormalMachine.qualityBonus > 0.05,
+    `Legendary quality_module_3 must scale by its own Legendary quality (got ${modsNormalMachine.qualityBonus})`
+  );
+
+  // Switch Crusher to metallic_asteroid_reprocessing -> must eject Legendary Quality Module 3 to Space Platform Hub!
+  assert.equal(spaceEngine.setAssemblerRecipeAt(10, 0, 'metallic_asteroid_reprocessing'), true);
+  assert.equal(crusher.modules?.length ?? 0, 0, 'Quality module must be ejected when switching to asteroid reprocessing');
+  assert.equal(
+    hub.outputBuffer['quality_module_3@legendary'],
+    1,
+    'Ejected Legendary quality module must land in Space Platform Hub preserving exact quality'
+  );
+  assert.ok(spaceEngine.consumeLastModuleEjectionNotice()?.includes('Space platform hub'));
+
+  // Direct install of quality_module on asteroid reprocessing must be rejected
+  const blockedQual = spaceEngine.installModuleOnMachine(10, 0, 'quality_module_3', 'legendary');
+  assert.equal(blockedQual.ok, false, 'Quality modules must be rejected on metallic_asteroid_reprocessing');
+
+  // Planetary productivity rules + Recycler ban + Save/Load + Refund round-trip
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = false;
+  engine.addPocketItem('assembling_machine_2', 1);
+  engine.addPocketItem('recycler', 1);
+  engine.addPocketItem('productivity_module_3@legendary', 2);
+  engine.addPocketItem('speed_module_3@rare', 1);
+
+  const asm = engine.placeMachine('assembling_machine_2', 4, 4, 0, 'iron_gear_wheel').machine!;
+  const rec = engine.placeMachine('recycler', 10, 4, 0).machine!;
+  assert.ok(asm && rec);
+
+  // Recycler rejects productivity module
+  assert.equal(engine.installModuleOnMachine(10, 4, 'productivity_module_3@legendary').ok, false);
+
+  // Intermediate recipe iron_gear_wheel accepts Legendary productivity_module_3
+  assert.equal(engine.installModuleOnMachine(4, 4, 'productivity_module_3@legendary').ok, true);
+  assert.equal(engine.installModuleOnMachine(4, 4, 'speed_module_3', 'rare').ok, true);
+  assert.deepEqual(asm.modules, ['productivity_module_3@legendary', 'speed_module_3@rare']);
+
+  // Save/load preserves exact socketed module quality tiers
+  const saved = engine.serialize();
+  const restored = new CapytorioFactoryEngine(saved);
+  const restoredAsm = restored.getMachineAt(4, 4)!;
+  assert.deepEqual(restoredAsm.modules, ['productivity_module_3@legendary', 'speed_module_3@rare']);
+
+  // Switching to finished-entity recipe ejects productivity_module_3@legendary back to pocket, keeping speed_module_3@rare
+  assert.equal(restored.setAssemblerRecipeAt(4, 4, 'transport_belt'), true);
+  assert.deepEqual(restoredAsm.modules, ['speed_module_3@rare']);
+  assert.equal(
+    restored.getPocketItemCount('productivity_module_3@legendary'),
+    2,
+    'Ejected Legendary productivity module must refund exact @legendary key to pocket'
+  );
+
+  // Removing speed_module_3@rare refunds exact @rare key to pocket
+  assert.equal(restored.removeModuleFromMachine(4, 4, 0), 'speed_module_3@rare');
+  assert.equal(restored.getPocketItemCount('speed_module_3@rare'), 1);
 });
 
 

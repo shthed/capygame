@@ -15,6 +15,11 @@ import {
   type FactorioBlueprintImportResult,
 } from './CapytorioBlueprintCodec';
 import type {
+  BotConstructionGhost,
+  PendingGhostWire,
+} from '../networks/CapytorioBotNetwork';
+import type { CapytorioQualityId } from '../networks/CapytorioQualitySystem';
+import type {
   CircuitWireColor,
   CircuitWireLink,
   FactorioWireConnectorId,
@@ -84,8 +89,9 @@ export interface CapytorioBlueprintHost {
     gz: number,
     dir?: CapytorioDirection,
     recipeId?: CapytorioRecipeId,
-    flipped?: boolean
-  ): { ok: boolean; reason?: string; machine?: CapytorioMachine };
+    flipped?: boolean,
+    quality?: CapytorioQualityId
+  ): { ok: boolean; reason?: string; missingStock?: boolean; machine?: CapytorioMachine };
   setAssemblerRecipeAt(gx: number, gz: number, recipeId: CapytorioRecipeId): boolean;
   applyConfigSnapshotToMachine(
     m: CapytorioMachine,
@@ -116,8 +122,11 @@ export interface CapytorioBlueprintHost {
   ): void;
   reinstallModulesFromPocket?(
     m: CapytorioMachine,
-    modules?: ReadonlyArray<CapytorioItemId>
+    modules?: ReadonlyArray<CapytorioItemId>,
+    moduleQualities?: ReadonlyArray<CapytorioQualityId | undefined>
   ): number;
+  addConstructionGhost?(ghost: BotConstructionGhost): boolean;
+  addPendingGhostWire?(wire: PendingGhostWire): boolean;
   connectBlueprintWire?(
     machineIdA: number,
     machineIdB: number,
@@ -714,6 +723,7 @@ export function pasteBlueprintAt(
   }
 
   // 3. Place buildings, apply full configs & modules, and record placed machine references
+  const ghostCoordByEntryIndex = new Map<number, { gx: number; gz: number }>();
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     if (
@@ -765,7 +775,8 @@ export function pasteBlueprintAt(
       gz,
       entry.dir,
       entry.recipeId,
-      entry.flipped
+      entry.flipped,
+      entry.quality
     );
     if (placed.ok && placed.machine) {
       placedCount++;
@@ -775,12 +786,27 @@ export function pasteBlueprintAt(
       }
       host.applyConfigSnapshotToMachine(placed.machine, entry);
       if (entry.modules && entry.modules.length > 0) {
-        host.reinstallModulesFromPocket?.(placed.machine, entry.modules);
+        host.reinstallModulesFromPocket?.(placed.machine, entry.modules, entry.moduleQualities);
       }
       if (entry.toolId === 'train_stop' && (entry.stationName || entry.stationLimit !== undefined || entry.stationColor)) {
         host.configureTrainStopAt?.(gx, gz, entry.stationName, entry.stationLimit, entry.stationColor);
       }
     } else {
+      if (!wasCut && placed.missingStock && host.addConstructionGhost) {
+        const ghostQueued = host.addConstructionGhost({
+          gx,
+          gz,
+          toolId: entry.toolId,
+          dir: entry.dir,
+          ...(entry.recipeId ? { recipeId: entry.recipeId } : {}),
+          ...(entry.flipped ? { flipped: true } : {}),
+          ...(entry.quality && entry.quality !== 'normal' ? { quality: entry.quality } : {}),
+          configSnapshot: { ...entry },
+        });
+        if (ghostQueued) {
+          ghostCoordByEntryIndex.set(i, { gx, gz });
+        }
+      }
       skippedCount++;
       if (wasCut) {
         remainingEntries.push(entry);
@@ -791,15 +817,30 @@ export function pasteBlueprintAt(
     }
   }
 
-  // 4. Restore red, green, and copper wire topology (`blueprint.wires`)
-  if (clip.wires && clip.wires.length > 0 && host.connectBlueprintWire) {
+  // 4. Restore red, green, and copper wire topology (`blueprint.wires`), deferring wires on ghosts
+  if (clip.wires && clip.wires.length > 0 && (host.connectBlueprintWire || host.addPendingGhostWire)) {
     for (let wi = 0; wi < clip.wires.length; wi++) {
       const w = clip.wires[wi];
       const mA = placedMachineByEntryIndex.get(w.fromIndex);
       const mB = placedMachineByEntryIndex.get(w.toIndex);
-      if (!mA || !mB) continue;
       const color = wireColorForConnector(w.fromConnector);
-      host.connectBlueprintWire(mA.id, mB.id, color, w.fromConnector, w.toConnector);
+      if (mA && mB && host.connectBlueprintWire) {
+        host.connectBlueprintWire(mA.id, mB.id, color, w.fromConnector, w.toConnector);
+      } else if ((color === 'red' || color === 'green') && host.addPendingGhostWire) {
+        const gA = mA ? { gx: mA.gx, gz: mA.gz } : ghostCoordByEntryIndex.get(w.fromIndex);
+        const gB = mB ? { gx: mB.gx, gz: mB.gz } : ghostCoordByEntryIndex.get(w.toIndex);
+        if (gA && gB) {
+          host.addPendingGhostWire({
+            fromGx: gA.gx,
+            fromGz: gA.gz,
+            toGx: gB.gx,
+            toGz: gB.gz,
+            color,
+            fromConnector: w.fromConnector,
+            toConnector: w.toConnector,
+          });
+        }
+      }
     }
   }
 
@@ -1002,7 +1043,34 @@ export async function exportFactoryToFactorioStringFromHost(
       inserterFilters: m.inserterFilters ? [...m.inserterFilters] : undefined,
       inserterStackLimit: m.inserterStackLimit,
       chestSlotLimit: m.chestSlotLimit,
-      modules: m.modules && m.modules.length > 0 ? [...m.modules] : undefined,
+      ...(() => {
+        if (!m.modules || m.modules.length === 0) return {};
+        const baseMods: CapytorioItemId[] = [];
+        const modQuals: Array<CapytorioQualityId | undefined> = [];
+        let hasNonNormal = false;
+        for (let mi = 0; mi < m.modules.length; mi++) {
+          const raw = m.modules[mi];
+          const atIdx = raw.indexOf('@');
+          if (atIdx > 0) {
+            const baseId = raw.slice(0, atIdx) as CapytorioItemId;
+            const q = raw.slice(atIdx + 1) as CapytorioQualityId;
+            baseMods.push(baseId);
+            if (q && q !== 'normal') {
+              modQuals.push(q);
+              hasNonNormal = true;
+            } else {
+              modQuals.push(undefined);
+            }
+          } else {
+            baseMods.push(raw);
+            modQuals.push(undefined);
+          }
+        }
+        return {
+          modules: baseMods,
+          ...(hasNonNormal ? { moduleQualities: modQuals } : {}),
+        };
+      })(),
       constantConfig: m.constantConfig
         ? {
             enabled: m.constantConfig.enabled,

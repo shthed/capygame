@@ -15,6 +15,7 @@ data:extend({
     enabled = true,
     energy_required = 3.2,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = { { type = "item", name = "iron-ore", amount = 1 } },
     results = { { type = "item", name = "iron-plate", amount = 1 } },
   },
@@ -27,6 +28,7 @@ data:extend({
     enabled = true,
     energy_required = 3.2,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = { { type = "item", name = "copper-ore", amount = 1 } },
     results = { { type = "item", name = "copper-plate", amount = 1 } },
   },
@@ -39,6 +41,7 @@ data:extend({
     enabled = true,
     energy_required = 3.2,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = { { type = "item", name = "stone", amount = 2 } },
     results = { { type = "item", name = "stone-brick", amount = 1 } },
   },
@@ -51,6 +54,7 @@ data:extend({
     enabled = false,
     energy_required = 16,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = { { type = "item", name = "iron-plate", amount = 5 } },
     results = { { type = "item", name = "steel-plate", amount = 1 } },
   },
@@ -1010,6 +1014,7 @@ data:extend({
     enabled = true,
     energy_required = 0.5,
     pocket_craftable = true,
+    allow_productivity = true,
     ingredients = { { type = "item", name = "iron-plate", amount = 1 } },
     results = { { type = "item", name = "iron-stick", amount = 2 } },
   },
@@ -1022,6 +1027,7 @@ data:extend({
     enabled = true,
     energy_required = 0.5,
     pocket_craftable = true,
+    allow_productivity = true,
     ingredients = { { type = "item", name = "iron-plate", amount = 2 } },
     results = { { type = "item", name = "iron-gear-wheel", amount = 1 } },
   },
@@ -1034,6 +1040,7 @@ data:extend({
     enabled = true,
     energy_required = 0.5,
     pocket_craftable = true,
+    allow_productivity = true,
     ingredients = { { type = "item", name = "copper-plate", amount = 1 } },
     results = { { type = "item", name = "copper-cable", amount = 2 } },
   },
@@ -1046,6 +1053,7 @@ data:extend({
     enabled = true,
     energy_required = 0.5,
     pocket_craftable = true,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "iron-plate", amount = 1 },
       { type = "item", name = "copper-cable", amount = 3 },
@@ -1062,6 +1070,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = false,
+    allow_productivity = false,
     ingredients = {
       { type = "item", name = "stone-brick", amount = 5 },
       { type = "item", name = "iron-ore", amount = 1 },
@@ -1079,6 +1088,7 @@ data:extend({
     enabled = true,
     energy_required = 1,
     pocket_craftable = true,
+    allow_productivity = true,
     ingredients = { { type = "item", name = "orange", amount = 2 } },
     results = { { type = "item", name = "yuzu-sap", amount = 2 } },
   },
@@ -1092,6 +1102,7 @@ data:extend({
     enabled = false,
     energy_required = 5,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = {
       { type = "fluid", name = "crude-oil", amount = 100 },
     },
@@ -1108,6 +1119,7 @@ data:extend({
     enabled = false,
     energy_required = 5,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = {
       { type = "fluid", name = "water", amount = 50 },
       { type = "fluid", name = "crude-oil", amount = 100 },
@@ -1127,6 +1139,7 @@ data:extend({
     enabled = false,
     energy_required = 2,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = {
       { type = "fluid", name = "water", amount = 30 },
       { type = "fluid", name = "heavy-oil", amount = 40 },
@@ -1144,6 +1157,7 @@ data:extend({
     enabled = false,
     energy_required = 2,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = {
       { type = "fluid", name = "water", amount = 30 },
       { type = "fluid", name = "light-oil", amount = 30 },
@@ -1161,6 +1175,7 @@ data:extend({
     enabled = false,
     energy_required = 1,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = {
       { type = "fluid", name = "heavy-oil", amount = 10 },
     },
@@ -1177,6 +1192,7 @@ data:extend({
     enabled = false,
     energy_required = 1,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "sulfur", amount = 5 },
       { type = "item", name = "iron-plate", amount = 1 },
@@ -1195,6 +1211,7 @@ data:extend({
     enabled = false,
     energy_required = 1,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = {
       { type = "fluid", name = "heavy-oil", amount = 20 },
     },
@@ -1209,6 +1226,7 @@ data:extend({
     enabled = false,
     energy_required = 1,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = {
       { type = "fluid", name = "light-oil", amount = 10 },
     },
@@ -1223,6 +1241,7 @@ data:extend({
     enabled = false,
     energy_required = 1,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = {
       { type = "fluid", name = "petroleum-gas", amount = 20 },
     },
@@ -1237,6 +1256,7 @@ data:extend({
     enabled = false,
     energy_required = 1,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "coal", amount = 1 },
       { type = "fluid", name = "petroleum-gas", amount = 20 },
@@ -1252,6 +1272,7 @@ data:extend({
     enabled = false,
     energy_required = 1,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = {
       { type = "fluid", name = "water", amount = 30 },
       { type = "fluid", name = "petroleum-gas", amount = 30 },
@@ -1268,6 +1289,7 @@ data:extend({
     enabled = false,
     energy_required = 12,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "uranium-ore", amount = 10 },
     },
@@ -1286,6 +1308,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = true,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "uranium-235", amount = 1 },
       { type = "item", name = "uranium-ore", amount = 4 },
@@ -1302,6 +1325,7 @@ data:extend({
     enabled = false,
     energy_required = 4,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "iron-plate", amount = 1 },
       { type = "item", name = "copper-plate", amount = 1 },
@@ -1318,6 +1342,7 @@ data:extend({
     enabled = false,
     energy_required = 4,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "sulfur", amount = 1 },
       { type = "item", name = "coal", amount = 1 },
@@ -1334,6 +1359,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = true,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "steel-plate", amount = 1 },
       { type = "item", name = "iron-gear-wheel", amount = 1 },
@@ -1350,6 +1376,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "engine-unit", amount = 1 },
       { type = "item", name = "electronic-circuit", amount = 2 },
@@ -1366,6 +1393,7 @@ data:extend({
     enabled = false,
     energy_required = 20,
     pocket_craftable = true,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "electric-engine-unit", amount = 1 },
       { type = "item", name = "battery", amount = 2 },
@@ -1383,6 +1411,7 @@ data:extend({
     enabled = false,
     energy_required = 6,
     pocket_craftable = true,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "electronic-circuit", amount = 2 },
       { type = "item", name = "plastic-bar", amount = 2 },
@@ -1399,6 +1428,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "electronic-circuit", amount = 20 },
       { type = "item", name = "advanced-circuit", amount = 2 },
@@ -1415,6 +1445,7 @@ data:extend({
     enabled = false,
     energy_required = 15,
     pocket_craftable = true,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "steel-plate", amount = 2 },
       { type = "item", name = "copper-plate", amount = 20 },
@@ -1431,6 +1462,7 @@ data:extend({
     enabled = false,
     energy_required = 15,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "solid-fuel", amount = 10 },
       { type = "fluid", name = "light-oil", amount = 10 },
@@ -1615,6 +1647,7 @@ data:extend({
     enabled = true,
     energy_required = 5,
     pocket_craftable = true,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "copper-plate", amount = 1 },
       { type = "item", name = "iron-gear-wheel", amount = 1 },
@@ -1630,6 +1663,7 @@ data:extend({
     enabled = true,
     energy_required = 6,
     pocket_craftable = true,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "inserter", amount = 1 },
       { type = "item", name = "transport-belt", amount = 1 },
@@ -1645,6 +1679,7 @@ data:extend({
     enabled = false,
     energy_required = 10,
     pocket_craftable = true,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "piercing-rounds-magazine", amount = 1 },
       { type = "item", name = "grenade", amount = 1 },
@@ -1661,6 +1696,7 @@ data:extend({
     enabled = false,
     energy_required = 24,
     pocket_craftable = true,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "engine-unit", amount = 2 },
       { type = "item", name = "advanced-circuit", amount = 3 },
@@ -1677,6 +1713,7 @@ data:extend({
     enabled = false,
     energy_required = 21,
     pocket_craftable = true,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "electric-furnace", amount = 1 },
       { type = "item", name = "productivity-module", amount = 1 },
@@ -1693,6 +1730,7 @@ data:extend({
     enabled = false,
     energy_required = 21,
     pocket_craftable = true,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "low-density-structure", amount = 3 },
       { type = "item", name = "processing-unit", amount = 2 },
@@ -1710,6 +1748,7 @@ data:extend({
     enabled = false,
     energy_required = 3,
     pocket_craftable = false,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "processing-unit", amount = 10 },
       { type = "item", name = "low-density-structure", amount = 10 },
@@ -1727,6 +1766,7 @@ data:extend({
     enabled = false,
     energy_required = 15,
     pocket_craftable = true,
+    allow_productivity = true,
     ingredients = {
       { type = "item", name = "rocket-part", amount = 1 },
       { type = "item", name = "processing-unit", amount = 1 },
@@ -1746,6 +1786,7 @@ data:extend({
     enabled = false,
     energy_required = 1,
     pocket_craftable = false,
+    allow_productivity = false,
     capytorio_status = "live",
     ingredients = { { type = "item", name = "steel-plate", amount = 1 } },
     results = { { type = "item", name = "barrel", amount = 1 } },
@@ -1845,6 +1886,7 @@ data:extend({
     auto_recycle = false,
     energy_required = 60,
     pocket_craftable = false,
+    allow_productivity = false,
     capytorio_status = "live",
     ingredients = { { type = "item", name = "depleted-uranium-fuel-cell", amount = 5 } },
     results = { { type = "item", name = "uranium-238", amount = 3 } },
@@ -1859,6 +1901,7 @@ data:extend({
     auto_recycle = false,
     energy_required = 90,
     pocket_craftable = false,
+    allow_productivity = true,
     capytorio_status = "live",
     ingredients = {
       { type = "item", name = "uranium-235", amount = 1 },

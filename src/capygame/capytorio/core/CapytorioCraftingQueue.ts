@@ -162,6 +162,14 @@ export function getMaxAffordableCraftBatches(
 ): number {
   const rec = RECIPE_BY_ID.get(recipeId);
   if (!rec) return 0;
+  if (
+    rec.craftingCategory === 'crafting-with-fluid' ||
+    rec.synthesizedKind === 'barrel' ||
+    (rec.fluidIngredients && rec.fluidIngredients.length > 0) ||
+    (rec.fluidResults && rec.fluidResults.length > 0)
+  ) {
+    return 0;
+  }
   if (host.isFreeBuildMode?.()) {
     return Math.max(1, Math.min(50, Math.floor(cap)));
   }
@@ -254,6 +262,14 @@ export function enqueuePocketCraft(
 ): { ok: boolean; queuedBatches: number; queuedIntermediates: number } {
   const rec = RECIPE_BY_ID.get(recipeId);
   if (!rec || batches < 1) {
+    return { ok: false, queuedBatches: 0, queuedIntermediates: 0 };
+  }
+  if (
+    rec.craftingCategory === 'crafting-with-fluid' ||
+    rec.synthesizedKind === 'barrel' ||
+    (rec.fluidIngredients && rec.fluidIngredients.length > 0) ||
+    (rec.fluidResults && rec.fluidResults.length > 0)
+  ) {
     return { ok: false, queuedBatches: 0, queuedIntermediates: 0 };
   }
   if (host.isFreeBuildMode?.()) {

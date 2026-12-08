@@ -68,7 +68,7 @@ export function buildUnifiedInventory(
     const ownedQty = snap.pocketItems[meta.id] ?? 0;
     if (
       ownedQty <= 0 &&
-      (meta.status === 'upcoming' || meta.isFluid || meta.synthesizedBarrelFluid)
+      (meta.status === 'upcoming' || meta.isFluid)
     ) {
       continue;
     }

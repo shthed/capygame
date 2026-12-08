@@ -903,18 +903,31 @@ export function getMachineFluidBoxTemplates(
   if (v === 'assembling_machine_2' || v === 'assembling_machine_3') {
     const rec = recipeId ? RECIPE_BY_ID.get(recipeId) : undefined;
     const fIns = rec?.fluidIngredients ?? [];
-    if (fIns.length === 0) return [];
+    const fOuts = rec?.fluidResults ?? [];
+    if (fIns.length === 0 && fOuts.length === 0) return [];
     const base = getCapytorioBaseFootprint(type, v); // 3x3
-    const inP = rotateLocalPort(1, 0, 0, base.width, base.height, dir);
-    return [
-      {
-        boxIndex: 0,
+    const boxes: FluidBoxTemplate[] = [];
+    if (fIns.length > 0) {
+      const inP = rotateLocalPort(1, 0, 0, base.width, base.height, dir);
+      boxes.push({
+        boxIndex: boxes.length,
         volume: 1000,
         role: 'input',
         filterFluidId: fIns[0].fluid,
         ports: [{ gx: gx + inP.rx, gz: gz + inP.rz, outDir: inP.outDir, role: 'input' }],
-      },
-    ];
+      });
+    }
+    if (fOuts.length > 0) {
+      const outP = rotateLocalPort(1, 2, 2, base.width, base.height, dir);
+      boxes.push({
+        boxIndex: boxes.length,
+        volume: 1000,
+        role: 'output',
+        filterFluidId: fOuts[0].fluid,
+        ports: [{ gx: gx + outP.rx, gz: gz + outP.rz, outDir: outP.outDir, role: 'output' }],
+      });
+    }
+    return boxes;
   }
 
   if (v === 'flamethrower_turret') {

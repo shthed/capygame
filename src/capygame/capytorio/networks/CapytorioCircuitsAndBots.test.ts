@@ -661,6 +661,187 @@ test('Portable fusion reactor (4x4, 2.5 MW), Power switch (2x2 breaker), Program
   assert.equal(snap.machine?.displayPanelConfig?.iconItemId, 'copper_plate');
 });
 
+test('Task 4: Rich BotConstructionGhost metadata, deferred wires, layer-aware AABB dedup & same-variant quality UpgradePlanner', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = false;
+
+  // 1. Layer-aware footprint AABB deduplication
+  assert.equal(
+    engine.botNetwork.addConstructionGhost({ gx: 10, gz: 10, toolId: 'assembling_machine_2', dir: 0 }),
+    true,
+    '3x3 ground ghost at (10,10) should be accepted'
+  );
+  // 1x1 ground ghost inside the 3x3 footprint (10..12, 10..12) must be rejected!
+  assert.equal(
+    engine.botNetwork.addConstructionGhost({ gx: 11, gz: 11, toolId: 'transport_belt', dir: 0 }),
+    false,
+    'Overlapping 1x1 ground ghost inside 3x3 ground ghost must be rejected'
+  );
+  // Elevated rail over the same ground tile must be ALLOWED (different layer)
+  assert.equal(
+    engine.botNetwork.addConstructionGhost({ gx: 11, gz: 11, toolId: 'elevated_rail', dir: 0 }),
+    true,
+    'Elevated rail ghost over ground ghost must be permitted on elevated layer'
+  );
+  // Duplicate elevated rail on same tile must be rejected
+  assert.equal(
+    engine.botNetwork.addConstructionGhost({ gx: 11, gz: 11, toolId: 'elevated_rail', dir: 0 }),
+    false,
+    'Overlapping elevated rail ghost on same elevated layer must be rejected'
+  );
+  engine.botNetwork.clearGhosts();
+
+  // 2. Rich BotConstructionGhost preserving flipped, quality, splitter/combinator config, quality modules & pendingGhostWires (including save/load!)
+  engine.addPocketItem('beeport', 1);
+  engine.addPocketItem('worker_bee', 4);
+  const rp = engine.placeMachine('beeport', 0, 0, 0).machine!;
+  rp.inputBuffer.worker_bee = 4;
+
+  // Queue rich splitter ghost (filter + priority), flipped burner_mining_drill ghost, constant combinator ghost, rich assembler ghost (quality + modules) & deferred green wire
+  (
+    engine as unknown as {
+      demoOreOverrides: Map<string, { resource: string; initialAmount: number }>;
+    }
+  ).demoOreOverrides.set('8,6', { resource: 'iron_ore', initialAmount: 1000 });
+  assert.equal(
+    engine.botNetwork.addConstructionGhost({
+      gx: 8,
+      gz: 6,
+      toolId: 'burner_mining_drill',
+      dir: 0,
+      flipped: true,
+    }),
+    true
+  );
+  assert.equal(
+    engine.botNetwork.addConstructionGhost({
+      gx: 8,
+      gz: 0,
+      toolId: 'fast_splitter',
+      dir: 1,
+      configSnapshot: {
+        splitterOutputPriority: 'right',
+        splitterFilterItem: 'iron_plate',
+      },
+    }),
+    true
+  );
+  assert.equal(
+    engine.botNetwork.addConstructionGhost({
+      gx: 12,
+      gz: 0,
+      toolId: 'constant_combinator',
+      dir: 0,
+      configSnapshot: {
+        constantConfig: { enabled: true, signals: [{ signal: 'iron_plate', count: 42 }] },
+      },
+    }),
+    true
+  );
+  assert.equal(
+    engine.botNetwork.addConstructionGhost({
+      gx: 14,
+      gz: 0,
+      toolId: 'assembling_machine_2',
+      dir: 0,
+      recipeId: 'iron_gear_wheel',
+      quality: 'rare',
+      configSnapshot: {
+        modules: ['speed_module_2'],
+        moduleQualities: ['legendary'],
+      },
+    }),
+    true
+  );
+  assert.equal(
+    engine.botNetwork.addPendingGhostWire({
+      fromGx: 12,
+      fromGz: 0,
+      toGx: 14,
+      toGz: 0,
+      color: 'green',
+    }),
+    true
+  );
+
+  // Verify ghosts & pendingGhostWires survive save/load envelope round-trip!
+  const savedWithGhosts = engine.serialize();
+  const restored = new CapytorioFactoryEngine(savedWithGhosts);
+  restored.freeBuildMode = false;
+  (
+    restored as unknown as {
+      demoOreOverrides: Map<string, { resource: string; initialAmount: number }>;
+    }
+  ).demoOreOverrides.set('8,6', { resource: 'iron_ore', initialAmount: 1000 });
+  assert.equal(restored.botNetwork.pendingGhosts.length, 4);
+  assert.equal(restored.botNetwork.pendingGhostWires.length, 1);
+
+  // Supply exact pocket items (including rare assembler & legendary module) and step Beeport bots
+  restored.addPocketItem('burner_mining_drill', 1);
+  restored.addPocketItem('fast_splitter', 1);
+  restored.addPocketItem('constant_combinator', 1);
+  restored.addPocketItem('assembling_machine_2@rare', 1);
+  restored.addPocketItem('speed_module_2@legendary', 1);
+  for (let i = 0; i < 160; i++) restored.step(0.1);
+
+  const builtDrill = restored.getMachineAt(8, 6);
+  assert.ok(builtDrill, 'Worker bee must construct burner_mining_drill ghost');
+  assert.equal(builtDrill.flipped, true, 'Constructed burner_mining_drill must preserve flipped=true');
+
+  const builtSplitter = restored.getMachineAt(8, 0);
+  assert.ok(builtSplitter, 'Worker bee must construct fast_splitter ghost');
+  assert.equal(builtSplitter.splitterOutputPriority, 'right');
+  assert.equal(builtSplitter.splitterFilterItem, 'iron_plate');
+
+  const builtConst = restored.getMachineAt(12, 0);
+  assert.ok(builtConst, 'Worker bee must construct constant_combinator ghost');
+  assert.equal(builtConst.constantConfig?.signals[0]?.count, 42);
+
+  const builtAsm = restored.getMachineAt(14, 0);
+  assert.ok(builtAsm, 'Worker bee must construct assembling_machine_2@rare ghost');
+  assert.equal(builtAsm.quality, 'rare', 'Constructed assembler must preserve quality=rare');
+  assert.deepEqual(builtAsm.modules, ['speed_module_2@legendary'], 'Constructed assembler must preserve Legendary module');
+  assert.equal(restored.botNetwork.pendingGhostWires.length, 0, 'Pending ghost wire must resolve once both machines are built');
+  assert.ok(
+    restored.circuitNetwork.wires.some(
+      (w) =>
+        w.color === 'green' &&
+        ((w.machineIdA === builtConst.id && w.machineIdB === builtAsm.id) ||
+          (w.machineIdA === builtAsm.id && w.machineIdB === builtConst.id))
+    ),
+    'Deferred green circuit wire must connect constant_combinator and assembling_machine_2'
+  );
+
+  // 3. Same-variant Quality UpgradePlanner (assembling_machine_2 rare -> legendary) preserving modules, recipe & circuit wire!
+  restored.addPocketItem('assembling_machine_2@legendary', 1);
+  const marked = restored.applyUpgradePlanner(14, 0, 14, 0, [
+    {
+      fromVariant: 'assembling_machine_2',
+      toVariant: 'assembling_machine_2',
+      fromQuality: 'rare',
+      toQuality: 'legendary',
+    },
+  ]);
+  assert.equal(marked, 1, 'Same-variant quality upgrade planner must mark rare assembling_machine_2');
+  for (let i = 0; i < 160; i++) restored.step(0.1);
+
+  const upgradedAsm = restored.getMachineAt(14, 0);
+  assert.ok(upgradedAsm);
+  assert.equal(upgradedAsm.quality, 'legendary', 'Worker bee must upgrade assembling_machine_2 to legendary');
+  assert.equal(upgradedAsm.recipeId, 'iron_gear_wheel', 'Upgrade must preserve recipeId');
+  assert.deepEqual(upgradedAsm.modules, ['speed_module_2@legendary'], 'Upgrade must preserve socketed Legendary module');
+  assert.equal(restored.getPocketItemCount('assembling_machine_2@rare'), 1, 'Upgrade must refund old @rare building');
+  assert.ok(
+    restored.circuitNetwork.wires.some(
+      (w) =>
+        w.color === 'green' &&
+        ((w.machineIdA === builtConst.id && w.machineIdB === upgradedAsm.id) ||
+          (w.machineIdA === upgradedAsm.id && w.machineIdB === builtConst.id))
+    ),
+    'Upgrade must preserve connected circuit wire'
+  );
+});
+
 
 
 

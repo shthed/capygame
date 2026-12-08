@@ -3618,10 +3618,15 @@ export class CapytorioPlayController {
     return { total: 0, source: null, items: [] };
   }
 
+  private lastBlockedHandMineReason: string | null = null;
+  private lastBlockedHandMineAtMs = 0;
+
   public mineOrPickupCapytorioAtCursorOrHero(): {
     kind: 'belt_pickup' | 'floor_pickup' | 'mine' | 'chop' | 'none';
     total: number;
     itemId: CapytorioItemId | null;
+    blockedReason?: string;
+    throttled?: boolean;
   } {
     if (!this.host.capytorioEngine) return { kind: 'none', total: 0, itemId: null };
     // 1. Pick up items from hovered belt/splitter/tunnel or floor tile first
@@ -3637,6 +3642,7 @@ export class CapytorioPlayController {
     }
 
     // 2. Hand-mine ore or chop tree at hovered cursor
+    const cursorBlocked = this.host.capytorioEngine.getHandMineBlockReasonAt(curGx, curGz);
     const cursorOre = this.host.capytorioEngine.handMineAt(
       curGx,
       curGz,
@@ -3693,10 +3699,14 @@ export class CapytorioPlayController {
       };
     }
 
+    let nearbyBlocked: string | null = cursorBlocked;
     const hGx = worldToCapytorioGridX(CAPYTORIO_WORLD_ORIGIN_X + this.host.heroLocalPos.x);
     const hGz = worldToCapytorioGridZ(CAPYTORIO_WORLD_ORIGIN_Z + this.host.heroLocalPos.z);
     for (let dx = -1; dx <= 1; dx++) {
       for (let dz = -1; dz <= 1; dz++) {
+        if (!nearbyBlocked) {
+          nearbyBlocked = this.host.capytorioEngine.getHandMineBlockReasonAt(hGx + dx, hGz + dz);
+        }
         const ore = this.host.capytorioEngine.handMineAt(
           hGx + dx,
           hGz + dz,
@@ -3715,6 +3725,18 @@ export class CapytorioPlayController {
           };
         }
       }
+    }
+    if (nearbyBlocked) {
+      const nowMs = Date.now();
+      if (
+        this.lastBlockedHandMineReason === nearbyBlocked &&
+        nowMs - this.lastBlockedHandMineAtMs < 1500
+      ) {
+        return { kind: 'none', total: 0, itemId: null, throttled: true };
+      }
+      this.lastBlockedHandMineReason = nearbyBlocked;
+      this.lastBlockedHandMineAtMs = nowMs;
+      return { kind: 'none', total: 0, itemId: null, blockedReason: nearbyBlocked };
     }
     return { kind: 'none', total: 0, itemId: null };
   }
@@ -3784,10 +3806,11 @@ export class CapytorioPlayController {
   public installCapytorioModule(
     gx: number,
     gz: number,
-    moduleItemId: CapytorioItemId
+    moduleItemId: CapytorioItemId,
+    quality?: import('../networks/CapytorioQualitySystem').CapytorioQualityId
   ): { ok: boolean; reason?: string } {
     if (!this.host.capytorioEngine) return { ok: false, reason: 'Capytorio not ready' };
-    const res = this.host.capytorioEngine.installModuleOnMachine(gx, gz, moduleItemId);
+    const res = this.host.capytorioEngine.installModuleOnMachine(gx, gz, moduleItemId, quality);
     if (res.ok) {
       AudioService.playCapytorioUiClick('tool');
       this.host.markCapytorioDirty();
