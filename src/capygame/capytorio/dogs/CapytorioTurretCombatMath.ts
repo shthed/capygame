@@ -24,6 +24,30 @@ export const DOG_WORLD_ORIGIN_Z = 0;
 export const DOG_DIR_DX: readonly [number, number, number, number] = [0, 1, 0, -1];
 export const DOG_DIR_DZ: readonly [number, number, number, number] = [-1, 0, 1, 0];
 
+/** 8-way turret direction index: 0=N, 1=NE, 2=E, 3=SE, 4=S, 5=SW, 6=W, 7=NW. */
+export type CapytorioTurretDir8 = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+const INV_SQRT2 = Math.SQRT1_2;
+export const DOG_DIR8_DX: readonly [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+] = [0, INV_SQRT2, 1, INV_SQRT2, 0, -INV_SQRT2, -1, -INV_SQRT2];
+export const DOG_DIR8_DZ: readonly [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+] = [-1, -INV_SQRT2, 0, INV_SQRT2, 1, INV_SQRT2, 0, -INV_SQRT2];
+
 export type CapytorioDamageResistanceTable = Readonly<Record<CapytorioDamageType, number>>;
 
 export interface CapytorioSausageDogPrototype {
@@ -763,7 +787,8 @@ export function isTargetInTurretRangeAndArc(
   rangeTiles: number,
   arcDeg: number,
   minRangeTiles: number = 0,
-  tileSize: number = DOG_TILE_SIZE
+  tileSize: number = DOG_TILE_SIZE,
+  turretDir8?: CapytorioTurretDir8
 ): boolean {
   if (
     !Number.isFinite(turretLx) ||
@@ -800,9 +825,17 @@ export function isTargetInTurretRangeAndArc(
   if (arcDeg >= 359.999) return true;
   if (distSq < 1e-8) return safeMinTiles <= 0;
 
-  const dirIdx = (Math.floor(turretDir) & 3) as CapytorioDirection;
-  const fx = DOG_DIR_DX[dirIdx];
-  const fz = DOG_DIR_DZ[dirIdx];
+  let fx: number;
+  let fz: number;
+  if (turretDir8 !== undefined && Number.isFinite(turretDir8)) {
+    const dir8Idx = (Math.floor(turretDir8) & 7) as CapytorioTurretDir8;
+    fx = DOG_DIR8_DX[dir8Idx];
+    fz = DOG_DIR8_DZ[dir8Idx];
+  } else {
+    const dirIdx = (Math.floor(turretDir) & 3) as CapytorioDirection;
+    fx = DOG_DIR_DX[dirIdx];
+    fz = DOG_DIR_DZ[dirIdx];
+  }
   const dist = Math.sqrt(distSq);
   const cosAngle = (dx * fx + dz * fz) / dist;
   const halfArcRad = (arcDeg * Math.PI) / 360;
@@ -819,6 +852,7 @@ export interface FlamethrowerConeEvaluation {
 
 /**
  * Evaluates a Flamethrower Turret's 120-degree forward fire cone (`minRange = 6`, `range = 30`).
+ * Supports 8-way cardinal & 45-degree diagonal orientations via optional `turretDir8`.
  * Always enforces `buildingDamage = 0` (100% zero factory damage).
  * Pass a reusable `out` object in hot paths for zero heap allocations.
  */
@@ -831,7 +865,8 @@ export function evaluateFlamethrowerConeHit(
   fluidId: string | null | undefined,
   tier: CapytorioSausageDogEvolutionTier = 'small',
   tileSize: number = DOG_TILE_SIZE,
-  out?: FlamethrowerConeEvaluation
+  out?: FlamethrowerConeEvaluation,
+  turretDir8?: CapytorioTurretDir8
 ): FlamethrowerConeEvaluation {
   const res: FlamethrowerConeEvaluation = out ?? {
     hit: false,
@@ -861,7 +896,8 @@ export function evaluateFlamethrowerConeHit(
     profile.rangeTiles,
     profile.arcDeg,
     profile.minRangeTiles,
-    tileSize
+    tileSize,
+    turretDir8
   );
   if (!inCone) {
     res.hit = false;

@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import {
   CAPYTORIO_CHEST_ITEMS_PER_SLOT,
+  CAPYTORIO_FLUID_SPECS,
   CAPYTORIO_ITEM_CATALOG,
   CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_MODULE_IDS,
@@ -45,6 +46,7 @@ import {
   isCapytorioBurnerMachine,
   isCapytorioFluidId,
   resolveCapytorioItemShape,
+  type CapytorioFluidId,
   type CapytorioItemId,
   type CapytorioLuaCatalogInfo,
   type CapytorioRecipeGroup,
@@ -59,6 +61,7 @@ import {
   type CapytorioClipboardToolState,
   type CapytorioDeconstructFilters,
   type CapytorioInserterFilterMode,
+  type CapytorioInserterSpoilPriority,
   type CapytorioSelectionShape,
   type CapytorioSplitterPriority,
   type CapytorioTileInspection,
@@ -294,12 +297,14 @@ export interface CapytorioHudProps {
       filterMode?: CapytorioInserterFilterMode;
       filters?: CapytorioItemId[];
       stackLimit?: number | null;
+      spoilPriority?: CapytorioInserterSpoilPriority;
     }
   ) => void;
   onSetChestSlotLimit: (gx: number, gz: number, slotLimit: number | null) => void;
   onDepositChestItem?: (gx: number, gz: number, itemId: CapytorioItemId, count?: number) => void;
   onWithdrawChestItem?: (gx: number, gz: number, itemId: CapytorioItemId, count?: number) => void;
   onFlushFluidAt?: (gx: number, gz: number, boxIndex?: number) => void;
+  onSetPumpFilterAt?: (gx: number, gz: number, fluidId: CapytorioFluidId | null) => void;
   onInstallModule?: (gx: number, gz: number, moduleItemId: CapytorioItemId) => void;
   onRemoveModule?: (gx: number, gz: number, slotIndex: number) => void;
   onSetRecipeQuality?: (quality: string, gx?: number, gz?: number) => void;
@@ -616,6 +621,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onDepositChestItem,
   onWithdrawChestItem,
   onFlushFluidAt,
+  onSetPumpFilterAt,
   onInstallModule,
   onRemoveModule,
   onSetRecipeQuality,
@@ -2083,6 +2089,35 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                             </button>
                           </div>
                         </div>
+                        <div className="flex items-center justify-between gap-2 font-mono">
+                          <span className="text-[#9aa0ac]">Spoilage Priority</span>
+                          <div className="flex items-center gap-1">
+                            {(
+                              [
+                                ['none', 'None'],
+                                ['spoiled_first', 'Spoiled First'],
+                                ['freshest_first', 'Freshest First'],
+                              ] as const
+                            ).map(([mode, label]) => (
+                              <button
+                                key={mode}
+                                type="button"
+                                onClick={() =>
+                                  onSetInserterConfig(inspected.gx, inspected.gz, {
+                                    spoilPriority: mode,
+                                  })
+                                }
+                                className={`px-2 py-0.5 rounded-[2px] font-mono cursor-pointer ${
+                                  (inspectedTile.machine?.inserterSpoilPriority ?? 'none') === mode
+                                    ? CAPYTORIO_BTN_ACTIVE
+                                    : CAPYTORIO_BTN_IDLE
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                       </div>
                     )}
 
@@ -3178,7 +3213,28 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                       ? 'Passthrough'
                                       : 'Pipe';
                               return (
-                                <div key={fb.boxIndex} className="space-y-0.5">
+                                <div key={fb.boxIndex} className="space-y-1">
+                                  {fb.hasMixingWarning && (
+                                    <div className="px-2 py-1 rounded-[2px] bg-[#3a1a12]/90 border border-[#f97316] text-[9.5px] font-mono text-[#fed7aa] flex items-center justify-between gap-2">
+                                      <span className="font-bold text-[#fb923c] animate-pulse">
+                                        Fluid Mixing Lock
+                                        {fb.mixingConflictFluidName
+                                          ? ` (${fb.mixingConflictFluidName})`
+                                          : ''}
+                                      </span>
+                                      {onFlushFluidAt && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            onFlushFluidAt(inspected.gx, inspected.gz, fb.boxIndex)
+                                          }
+                                          className={`px-2 py-0.5 rounded-[2px] text-[9px] font-mono cursor-pointer ${CAPYTORIO_BTN_ACTIVE}`}
+                                        >
+                                          Flush Conflicting Fluid
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
                                   <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums">
                                     <div className="flex items-center gap-1.5 min-w-0">
                                       <span
@@ -3191,6 +3247,11 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                       <span className="text-[8.5px] text-[#8e95a2] shrink-0">
                                         ({roleLabel})
                                       </span>
+                                      {fb.filterFluidName && (
+                                        <span className="px-1 rounded-[2px] bg-[#1e293b] border border-[#38bdf8]/50 text-[8.5px] text-[#7dd3fc] shrink-0">
+                                          {fb.filterFluidName}
+                                        </span>
+                                      )}
                                     </div>
                                     <span className="text-[#c4c9d4] shrink-0">
                                       {Math.round(fb.amount)} / {Math.round(fb.capacity)}
@@ -3216,7 +3277,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                         ? 'Pipeline exceeds 320×320! Add an inline Pump'
                                         : `Segment total: ${Math.round(fb.segmentAmount)} / ${Math.round(fb.segmentCapacity)}`}
                                     </span>
-                                    {onFlushFluidAt && fb.segmentAmount > 0 && (
+                                    {onFlushFluidAt && (fb.segmentAmount > 0 || fb.hasMixingWarning) && (
                                       <button
                                         type="button"
                                         data-testid={`capytorio-modal-flush-fluid-btn-${fb.boxIndex}`}
@@ -3225,13 +3286,39 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                         }
                                         className={`px-2 py-0.5 rounded-[2px] text-[9px] font-mono cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
                                       >
-                                        Flush Fluid
+                                        Flush Pipeline
                                       </button>
                                     )}
                                   </div>
                                 </div>
                               );
                             })}
+                            {inspected.variantItemId === 'pump' && onSetPumpFilterAt && (
+                              <div className="pt-1.5 border-t border-[#242730] flex items-center justify-between gap-2 text-[10px] font-mono">
+                                <span className="text-[#9aa0ac]">Pump Fluid Filter</span>
+                                <select
+                                  value={inspectedTile?.machine?.pumpFilterFluidId ?? ''}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    onSetPumpFilterAt(
+                                      inspected.gx,
+                                      inspected.gz,
+                                      val ? (val as CapytorioFluidId) : null
+                                    );
+                                  }}
+                                  className="h-6 px-1.5 rounded-[2px] bg-[#0e1013] border border-[#4a4f5b] text-[10px] font-mono text-[#e6e8ec]"
+                                >
+                                  <option value="">Any Fluid (Unfiltered)</option>
+                                  {(Object.keys(CAPYTORIO_FLUID_SPECS) as CapytorioFluidId[]).map(
+                                    (fid) => (
+                                      <option key={fid} value={fid}>
+                                        {CAPYTORIO_FLUID_SPECS[fid].name}
+                                      </option>
+                                    )
+                                  )}
+                                </select>
+                              </div>
+                            )}
                           </div>
                         </div>
                       )}
@@ -4251,6 +4338,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             pocketItems={snap.pocketItems}
             freeBuildMode={snap.freeBuildMode}
             onFlushFluidAt={onFlushFluidAt}
+            onSetPumpFilterAt={onSetPumpFilterAt}
             buildingStockCount={activeInfoBuildState?.stockCount}
             buildingQueuedCount={activeInfoBuildState?.queuedCount}
             buildingCanCraft={activeInfoBuildState?.canCraft}

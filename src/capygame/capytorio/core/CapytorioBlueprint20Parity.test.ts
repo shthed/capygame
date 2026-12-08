@@ -729,3 +729,118 @@ test('CapytorioExternalIdCodec: Factorio 2.0 blueprint interop, Lua mod hydratio
 });
 // lore-guard:allow-interop-fixture:end
 
+test('PR 2 (FFF-442): Blueprint round-trip & H/V flip parity for pumpjack, refinery, chem plant, inserter spoil_priority, pump filter, 8-way flamethrower turret & pipe circuits', async () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+
+  // Place entities covering all PR 2 blueprint fields (pumpjack tested directly as a blueprint entry since (0,0) is grass)
+  const ref = engine.placeMachine('oil_refinery', 4, 0, 0, 'advanced_oil_processing').machine!;
+  const chem = engine.placeMachine('chemical_plant', 10, 0, 0, 'heavy_oil_cracking').machine!;
+  const ins = engine.placeMachine('fast_inserter', 14, 0, 1).machine!;
+  const pump = engine.placeMachine('pump', 16, 0, 0).machine!;
+  const ft = engine.placeMachine('flamethrower_turret', 18, 0, 0, undefined, undefined, undefined, 5).machine!;
+  const pipe = engine.placeMachine('pipe', 22, 0, 0).machine!;
+  const lamp = engine.placeMachine('small_lamp', 22, 1, 0).machine!;
+  assert.ok(ref && chem && ins && pump && ft && pipe && lamp);
+
+  // Flip oil_refinery, chemical_plant, and inserter
+  assert.equal(engine.flipMachineAt(4, 0, 'horizontal'), true);
+  assert.equal(engine.flipMachineAt(10, 0, 'horizontal'), true);
+  assert.equal(engine.flipMachineAt(14, 0, 'vertical'), true);
+  assert.equal(engine.setInserterConfigAt(14, 0, { spoilPriority: 'spoiled_first' }), true);
+  assert.equal(engine.setPumpFilterAt(16, 0, 'light_oil'), true);
+  assert.equal(engine.connectCircuitWireAt(22, 0, 22, 1, 'red'), true);
+
+  // Copy all into blueprint clipboard, add flipped pumpjack entry, and round-trip through Factorio 2.0 blueprint string codec
+  const captured = engine.captureBlueprint(engine.selectMachinesInBox(4, 0, 22, 5), 'copy');
+  assert.ok(captured.count >= 7);
+  const bp = engine.clipboard!;
+  bp.entries.push({
+    dx: -4,
+    dz: 0,
+    toolId: 'pumpjack',
+    baseType: 'drill',
+    dir: 0,
+    flipped: true,
+  });
+  assert.ok(bp && bp.entries.length >= 8);
+
+  const encoded = await encodeFactorioBlueprintString({
+    label: 'FFF-442 Parity Test',
+    entries: bp.entries,
+    wires: bp.wires,
+  });
+  const decoded = await decodeFactorioBlueprintString(encoded);
+  assert.equal(decoded.ok, true, `FFF-442 blueprint decode failed: ${decoded.error}`);
+  const rt = decoded.blueprints[0];
+
+  const rtPj = rt.entries.find((e) => e.toolId === 'pumpjack')!;
+  const rtRef = rt.entries.find((e) => e.toolId === 'oil_refinery')!;
+  const rtChem = rt.entries.find((e) => e.toolId === 'chemical_plant')!;
+  const rtIns = rt.entries.find((e) => e.toolId === 'fast_inserter')!;
+  const rtPump = rt.entries.find((e) => e.toolId === 'pump')!;
+  const rtFt = rt.entries.find((e) => e.toolId === 'flamethrower_turret')!;
+  const rtPipeIdx = rt.entries.findIndex((e) => e.toolId === 'pipe');
+  const rtLampIdx = rt.entries.findIndex((e) => e.toolId === 'small_lamp');
+
+  assert.equal(rtPj.flipped, true, 'pumpjack flipped flag must round-trip in blueprint string');
+  assert.equal(rtRef.flipped, true, 'oil_refinery flipped flag must round-trip in blueprint string');
+  assert.equal(rtChem.flipped, true, 'chemical_plant flipped flag must round-trip in blueprint string');
+  assert.equal(rtIns.flipped, true, 'inserter flipped flag must round-trip in blueprint string');
+  assert.equal(rtIns.inserterSpoilPriority, 'spoiled_first', 'inserter spoil_priority must round-trip');
+  assert.equal(rtPump.pumpFilterFluidId, 'light_oil', 'pump filter must round-trip');
+  assert.equal(rtFt.turretDir8, 5, '8-way diagonal flamethrower_turret direction (SW=5) must round-trip');
+  assert.ok(
+    rt.wires?.some(
+      (w) =>
+        w.fromConnector === 1 &&
+        ((w.fromIndex === rtPipeIdx && w.toIndex === rtLampIdx) ||
+          (w.fromIndex === rtLampIdx && w.toIndex === rtPipeIdx))
+    ),
+    'Direct pipe -> lamp red circuit wire must round-trip in blueprint string'
+  );
+
+  // Flip blueprint horizontally & vertically and verify flipped flags & 8-way turret mirror cleanly
+  engine.clipboard = {
+    mode: 'copy',
+    canUndoCut: false,
+    entries: rt.entries,
+    wires: rt.wires,
+  };
+  assert.equal(engine.flipBlueprintHorizontal(), true);
+  const clipH = engine.clipboard!;
+  const hPj = clipH.entries.find((e) => e.toolId === 'pumpjack')!;
+  const hRef = clipH.entries.find((e) => e.toolId === 'oil_refinery')!;
+  const hFt = clipH.entries.find((e) => e.toolId === 'flamethrower_turret')!;
+  assert.equal(Boolean(hPj.flipped), false, 'Horizontal blueprint flip must toggle North pumpjack flipped true -> false');
+  assert.equal(Boolean(hRef.flipped), false, 'Horizontal blueprint flip must toggle North oil_refinery flipped true -> false');
+  assert.equal(hFt.turretDir8, 3, 'Horizontal blueprint flip must mirror SW(5) flamethrower_turret -> SE(3)');
+
+  assert.equal(engine.flipBlueprintVertical(), true);
+  const clipV = engine.clipboard!;
+  const vFt = clipV.entries.find((e) => e.toolId === 'flamethrower_turret')!;
+  assert.equal(vFt.turretDir8, 1, 'Vertical blueprint flip must mirror SE(3) flamethrower_turret -> NE(1)');
+
+  // Verify centered-port assembling_machine_2 never double-inverts on blueprint H/V flip
+  engine.clipboard = {
+    mode: 'copy',
+    canUndoCut: false,
+    entries: [
+      {
+        dx: 0,
+        dz: 0,
+        toolId: 'assembling_machine_2',
+        baseType: 'assembler',
+        dir: 0,
+        recipeId: 'electric_engine_unit',
+      },
+    ],
+  };
+  assert.equal(engine.flipBlueprintHorizontal(), true);
+  assert.equal(engine.clipboard.entries[0].dir, 0, 'Horizontal flip of North AM2 keeps North fluid port');
+  assert.equal(Boolean(engine.clipboard.entries[0].flipped), false, 'Horizontal flip of North AM2 must not invert flipped flag');
+  assert.equal(engine.flipBlueprintVertical(), true);
+  assert.equal(engine.clipboard.entries[0].dir, 2, 'Vertical flip of North AM2 reverses dir 0 -> 2');
+  assert.equal(Boolean(engine.clipboard.entries[0].flipped), false, 'Vertical flip of North AM2 must not double-invert via flipped flag');
+});
+

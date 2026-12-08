@@ -2,12 +2,16 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   canCapytorioToolFlip,
+  computeEntityFlipTransform,
+  computeInserterBeltDropLane,
+  computeInserterDropOffsetInto,
   computeMachineFrontEjectTile,
   computeOrthogonalDir,
   computePowerGridSatisfaction,
   computeSmartBeltDragSteps,
   computeSplitterPorts,
   isCapytorioBeltToolId,
+  isCapytorioInserterToolId,
   oppositeCapytorioDir,
   resolveSmartBeltDragFlowMode,
   resolveSmartBeltStepTargetDir,
@@ -156,6 +160,95 @@ describe('CapytorioLogisticsMath (Pure Grid, Splitter & Power Math)', () => {
     assert.equal(resolveSmartBeltStepTargetDir('forward', 1), 1);
     assert.equal(resolveSmartBeltStepTargetDir('reverse_pull', 1), 3);
     assert.equal(resolveSmartBeltStepTargetDir('reverse_pull', 2), 0);
+  });
+
+  it('FFF-442: expands canCapytorioToolFlip to inserters, pumpjack, asymmetric fluid machines, and excludes rail stops/signals', () => {
+    const flippable = [
+      'burner_inserter',
+      'inserter',
+      'long_handed_inserter',
+      'fast_inserter',
+      'bulk_inserter',
+      'stack_inserter',
+      'pumpjack',
+      'burner_mining_drill',
+      'oil_refinery',
+      'chemical_plant',
+      'biochamber',
+      'electromagnetic_plant',
+      'cryogenic_plant',
+      'foundry',
+      'thruster',
+      'fusion_reactor',
+      'fusion_generator',
+      'assembling_machine_2',
+      'assembling_machine_3',
+    ];
+    for (const id of flippable) {
+      assert.equal(canCapytorioToolFlip(id), true, `Expected ${id} to be flippable`);
+    }
+    assert.equal(isCapytorioInserterToolId('stack_inserter'), true);
+    assert.equal(isCapytorioInserterToolId('pumpjack'), false);
+
+    // Train stops, rail signals, and symmetric buildings remain non-flippable
+    for (const id of ['train_stop', 'rail_signal', 'rail_chain_signal', 'assembling_machine_1', 'electric_mining_drill', 'stone_furnace']) {
+      assert.equal(canCapytorioToolFlip(id), false, `Expected ${id} to be non-flippable`);
+    }
+  });
+
+  it('FFF-442: computeEntityFlipTransform reverses facing along flip axis and toggles flipped perpendicular to facing', () => {
+    // Facing North (0): H toggles flipped, V reverses to South (2)
+    assert.deepEqual(computeEntityFlipTransform(0, false, 'horizontal'), { dir: 0, flipped: true });
+    assert.deepEqual(computeEntityFlipTransform(0, true, 'horizontal'), { dir: 0, flipped: false });
+    assert.deepEqual(computeEntityFlipTransform(0, false, 'vertical'), { dir: 2, flipped: false });
+    // Facing East (1): H reverses to West (3), V toggles flipped
+    assert.deepEqual(computeEntityFlipTransform(1, false, 'horizontal'), { dir: 3, flipped: false });
+    assert.deepEqual(computeEntityFlipTransform(1, false, 'vertical'), { dir: 1, flipped: true });
+    // Facing South (2): H toggles flipped, V reverses to North (0)
+    assert.deepEqual(computeEntityFlipTransform(2, false, 'horizontal'), { dir: 2, flipped: true });
+    assert.deepEqual(computeEntityFlipTransform(2, false, 'vertical'), { dir: 0, flipped: false });
+    // Facing West (3): H reverses to East (1), V toggles flipped
+    assert.deepEqual(computeEntityFlipTransform(3, false, 'horizontal'), { dir: 1, flipped: false });
+    assert.deepEqual(computeEntityFlipTransform(3, true, 'vertical'), { dir: 3, flipped: false });
+
+    // Chiral asymmetric buildings perform true 2D geometric reflection (toggling flipped on BOTH axes)
+    assert.deepEqual(computeEntityFlipTransform(0, false, 'vertical', 'oil_refinery'), { dir: 2, flipped: true });
+    assert.deepEqual(computeEntityFlipTransform(1, false, 'horizontal', 'pumpjack'), { dir: 3, flipped: true });
+
+    // Centered-port fluid assemblers only flip along their fluid axis and never set flipped (no double-inversion)
+    assert.deepEqual(computeEntityFlipTransform(0, false, 'vertical', 'assembling_machine_2'), { dir: 2, flipped: false });
+    assert.deepEqual(computeEntityFlipTransform(0, false, 'horizontal', 'assembling_machine_2'), { dir: 0, flipped: false });
+    assert.deepEqual(computeEntityFlipTransform(1, false, 'horizontal', 'assembling_machine_3'), { dir: 3, flipped: false });
+  });
+
+  it('FFF-442: computes canonical inserter drop-lane (perpendicular far/near & parallel right/left) and +/-0.22 tile arrow offsets', () => {
+    // Perpendicular: Inserter facing South (2) dropping onto East-going belt (1):
+    // Belt right vector is South (+Z) -> far lane is lane 1 (South/right of belt), near lane is lane 0 (North/left of belt)
+    assert.equal(computeInserterBeltDropLane(2, 1, false), 1, 'S->E belt unflipped drops far lane (1)');
+    assert.equal(computeInserterBeltDropLane(2, 1, true), 0, 'S->E belt flipped drops near lane (0)');
+
+    // Perpendicular: Inserter facing North (0) dropping onto East-going belt (1):
+    // Belt right vector is South (+Z), inserter moves North (-Z) -> far lane is lane 0 (North/left of belt), near lane is lane 1
+    assert.equal(computeInserterBeltDropLane(0, 1, false), 0, 'N->E belt unflipped drops far lane (0)');
+    assert.equal(computeInserterBeltDropLane(0, 1, true), 1, 'N->E belt flipped drops near lane (1)');
+
+    // Parallel along belt: Inserter facing East (1) onto East-going belt (1):
+    // Default drops onto right-hand lane from inserter facing = lane 1; flipped = lane 0
+    assert.equal(computeInserterBeltDropLane(1, 1, false), 1, 'E->E belt unflipped drops right-hand lane (1)');
+    assert.equal(computeInserterBeltDropLane(1, 1, true), 0, 'E->E belt flipped drops left-hand lane (0)');
+
+    // Parallel against belt: Inserter facing West (3) onto East-going belt (1):
+    // Inserter right-hand side is North (-Z) = belt left lane (0)! Flipped drops onto inserter left-hand side (South = belt lane 1)
+    assert.equal(computeInserterBeltDropLane(3, 1, false), 0, 'W->E belt unflipped drops inserter right-hand lane (belt lane 0)');
+    assert.equal(computeInserterBeltDropLane(3, 1, true), 1, 'W->E belt flipped drops inserter left-hand lane (belt lane 1)');
+
+    // Verify +/-0.22 tile visual drop offset flips cleanly
+    const offUnflipped = { dx: 0, dz: 0 };
+    const offFlipped = { dx: 0, dz: 0 };
+    computeInserterDropOffsetInto(2, 1, false, 1, offUnflipped);
+    computeInserterDropOffsetInto(2, 1, true, 1, offFlipped);
+    assert.ok(Math.abs(offUnflipped.dz - 0.22) < 1e-6, 'S->E unflipped shifts +0.22 Z (far)');
+    assert.ok(Math.abs(offFlipped.dz + 0.22) < 1e-6, 'S->E flipped shifts -0.22 Z (near)');
   });
 });
 

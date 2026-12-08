@@ -6648,5 +6648,183 @@ test('Task 3: FFF-442 Quality ban on asteroid reprocessing, Recycler/intermediat
   assert.equal(restored.getPocketItemCount('speed_module_3@rare'), 1);
 });
 
+test('PR 2 (FFF-442): Inserter flipped drop-lane targeting (no opposite-lane fallback) and 100% splitter input-half routing', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  engine.placeMachine('substation', 0, -4, 0);
+  engine.placeMachine('substation', 12, -4, 0);
+  engine.placeMachine('solar_panel', 4, -4, 0);
+
+  // 1. Perpendicular belt (East-going at gz=2) fed by South-facing inserters at gz=1
+  const srcA = engine.placeMachine('wooden_chest', 0, 0, 0).machine!;
+  const insDefault = engine.placeMachine('fast_inserter', 0, 1, 2).machine!;
+  const beltA = engine.placeMachine('transport_belt', 0, 2, 1).machine!;
+  srcA.outputBuffer.iron_plate = 10;
+
+  const srcB = engine.placeMachine('wooden_chest', 4, 0, 0).machine!;
+  const insFlipped = engine.placeMachine('fast_inserter', 4, 1, 2).machine!;
+  const beltB = engine.placeMachine('transport_belt', 4, 2, 1).machine!;
+  // Flip horizontally perpendicular to South facing -> toggles flipped = true (near lane)
+  assert.equal(engine.flipMachineAt(4, 1, 'horizontal'), true);
+  assert.equal(insFlipped.dir, 2);
+  assert.equal(insFlipped.flipped, true);
+  srcB.outputBuffer.copper_plate = 10;
+
+  // Back up the target lane (lane 1 on beltA) by pre-filling 4 items in lane 1 -> inserter must WAIT, never spill to lane 0!
+  const srcFull = engine.placeMachine('wooden_chest', 8, 0, 0).machine!;
+  const insWait = engine.placeMachine('fast_inserter', 8, 1, 2).machine!;
+  const beltFull = engine.placeMachine('transport_belt', 8, 2, 1).machine!;
+  srcFull.outputBuffer.coal = 5;
+  beltFull.beltItems.push(
+    { item: 'stone', progress: 0.1, lane: 1 },
+    { item: 'stone', progress: 0.35, lane: 1 },
+    { item: 'stone', progress: 0.6, lane: 1 },
+    { item: 'stone', progress: 0.85, lane: 1 }
+  );
+
+  // 2. Parallel belt (East-going at gx=14, gz=0) fed by East-facing inserter at (13, 0)
+  const srcParA = engine.placeMachine('wooden_chest', 12, 0, 0).machine!;
+  const insParDef = engine.placeMachine('fast_inserter', 13, 0, 1).machine!;
+  const beltParA = engine.placeMachine('transport_belt', 14, 0, 1).machine!;
+  srcParA.outputBuffer.iron_plate = 4;
+
+  const srcParB = engine.placeMachine('wooden_chest', 12, 4, 0).machine!;
+  const insParFlip = engine.placeMachine('fast_inserter', 13, 4, 1).machine!;
+  const beltParB = engine.placeMachine('transport_belt', 14, 4, 1).machine!;
+  // Facing East -> vertical flip toggles flipped = true (left-hand lane 0)
+  assert.equal(engine.flipMachineAt(13, 4, 'vertical'), true);
+  assert.equal(insParFlip.dir, 1);
+  assert.equal(insParFlip.flipped, true);
+  srcParB.outputBuffer.copper_plate = 4;
+
+  for (let i = 0; i < 40; i++) engine.step(0.05);
+
+  assert.ok(beltA.beltItems.length > 0 && beltA.beltItems.every((it) => it.lane === 1), 'Unflipped S->E inserter must drop strictly on far lane (1)');
+  assert.ok(beltB.beltItems.length > 0 && beltB.beltItems.every((it) => it.lane === 0), 'Flipped S->E inserter must drop strictly on near lane (0)');
+  assert.equal(
+    beltFull.beltItems.filter((it) => it.lane === 0).length,
+    0,
+    'Inserter must WAIT when its targeted lane is full and never spill onto the opposite lane'
+  );
+  assert.ok(insDefault.id > 0 && insWait.id > 0 && insParDef.id > 0);
+  assert.ok(beltParA.beltItems.length > 0 && beltParA.beltItems.every((it) => it.lane === 1), 'Unflipped parallel E->E inserter must drop strictly on right lane (1)');
+  assert.ok(beltParB.beltItems.length > 0 && beltParB.beltItems.every((it) => it.lane === 0), 'Flipped parallel E->E inserter must drop strictly on left lane (0)');
+
+  // 3. FFF-442 Splitter input-half rule: inserters dropping onto either tile of a 2x1 splitter ALWAYS enter pre-midpoint
+  //    and obey splitter filter / output-priority routing!
+  const spEngine = new CapytorioFactoryEngine();
+  spEngine.freeBuildMode = true;
+  spEngine.placeMachine('substation', 0, -4, 0);
+  spEngine.placeMachine('solar_panel', 4, -4, 0);
+  // Splitter facing North (dir=0) at (2, 2) occupies (2, 2) [left/side 0] and (3, 2) [right/side 1]
+  // Output belts North at (2, 1) [left] and (3, 1) [right]
+  const splitter = spEngine.placeMachine('splitter', 2, 2, 0).machine!;
+  const outLeft = spEngine.placeMachine('transport_belt', 2, 1, 0).machine!;
+  const outRight = spEngine.placeMachine('transport_belt', 3, 1, 0).machine!;
+  // Filter: copper_plate goes strictly to RIGHT output (side 1)
+  spEngine.setSplitterConfigAt(2, 2, { outputPriority: 'right', filterItem: 'copper_plate' });
+
+  // Place inserter feeding from the WEST side directly into splitter's LEFT tile (2, 2) with copper_plate!
+  const spChest = spEngine.placeMachine('wooden_chest', 0, 2, 0).machine!;
+  const spIns = spEngine.placeMachine('fast_inserter', 1, 2, 1).machine!;
+  spChest.outputBuffer.copper_plate = 6;
+  assert.ok(splitter && outLeft && outRight && spIns);
+
+  // Step until first item enters splitter -> verify pre-midpoint input-half entry (splitterRouted=false, progress<0.5)
+  let sawPreMidpoint = false;
+  for (let i = 0; i < 60; i++) {
+    spEngine.step(0.05);
+    for (const bi of splitter.beltItems) {
+      if (bi.item === 'copper_plate' && bi.splitterRouted === false && bi.progress < 0.5) {
+        sawPreMidpoint = true;
+      }
+    }
+  }
+  assert.equal(sawPreMidpoint, true, 'Inserter drop onto splitter must enter pre-midpoint (input half, splitterRouted=false)');
+  assert.equal(outLeft.beltItems.length, 0, 'Filtered copper_plate dropped on splitter left tile must NOT bypass filter onto left output');
+  assert.ok(outRight.beltItems.length > 0, 'Filtered copper_plate dropped on splitter left tile must route cleanly to right filtered output');
+});
+
+test('PR 2 (FFF-442): Inserter spoilage priority (spoiled_first vs freshest_first), 8-way diagonal Flamethrower Turret & H/V flip rules', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  engine.placeMachine('substation', 0, -4, 0);
+  engine.placeMachine('solar_panel', 4, -4, 0);
+
+  // 1. Inserter spoilage priority on a belt carrying two yuzu_melon items with different spoilage01
+  const beltSpoil = engine.placeMachine('transport_belt', 0, 0, 1).machine!;
+  beltSpoil.beltItems.push(
+    { item: 'yuzu_melon', progress: 0.4, lane: 0, spoilage01: 0.9 },
+    { item: 'yuzu_melon', progress: 0.6, lane: 1, spoilage01: 0.15 }
+  );
+  const insSpoiled = engine.placeMachine('fast_inserter', 0, 1, 2).machine!;
+  const dstSpoiled = engine.placeMachine('wooden_chest', 0, 2, 0).machine!;
+  assert.equal(engine.setInserterConfigAt(0, 1, { spoilPriority: 'spoiled_first', stackLimit: 1 }), true);
+  assert.equal(insSpoiled.inserterSpoilPriority, 'spoiled_first');
+
+  // Mirror setup for freshest_first
+  const beltFresh = engine.placeMachine('transport_belt', 4, 0, 1).machine!;
+  beltFresh.beltItems.push(
+    { item: 'yuzu_melon', progress: 0.4, lane: 0, spoilage01: 0.15 },
+    { item: 'yuzu_melon', progress: 0.6, lane: 1, spoilage01: 0.9 }
+  );
+  const insFresh = engine.placeMachine('fast_inserter', 4, 1, 2).machine!;
+  const dstFresh = engine.placeMachine('wooden_chest', 4, 2, 0).machine!;
+  assert.equal(engine.setInserterConfigAt(4, 1, { spoilPriority: 'freshest_first', stackLimit: 1 }), true);
+
+  let pickedSpoiledVal: number | undefined;
+  let pickedFreshVal: number | undefined;
+  for (let i = 0; i < 20; i++) {
+    engine.step(0.05);
+    if (pickedSpoiledVal === undefined && insSpoiled.holdingItem === 'yuzu_melon') {
+      pickedSpoiledVal = insSpoiled.holdingSpoilage01;
+    }
+    if (pickedFreshVal === undefined && insFresh.holdingItem === 'yuzu_melon') {
+      pickedFreshVal = insFresh.holdingSpoilage01;
+    }
+  }
+  assert.ok(dstSpoiled && dstFresh);
+  assert.equal(pickedSpoiledVal, 0.15, 'spoiled_first inserter must pick lowest freshness (0.15) first and preserve holdingSpoilage01');
+  assert.equal(pickedFreshVal, 0.9, 'freshest_first inserter must pick highest freshness (0.9) first and preserve holdingSpoilage01');
+
+  // 2. 8-way diagonal Flamethrower Turret rotation, footprint switching (2x3 <-> 3x3), firing cone & save/load
+  const ft = engine.placeMachine('flamethrower_turret', 10, 10, 0).machine!;
+  assert.equal(ft.turretDir8, 0);
+  assert.deepEqual(engine.getMachineFootprint(ft), { width: 2, height: 3 });
+  assert.notEqual(engine.rotateMachineAt(10, 10, false), null);
+  assert.equal(ft.turretDir8, 1, 'Single CW rotate must advance flamethrower_turret from N(0) to NE(1)');
+  assert.deepEqual(engine.getMachineFootprint(ft), { width: 3, height: 3 }, 'Diagonal flamethrower_turret uses 3x3 footprint');
+  // Rotate through all 8 orientations back to 0
+  for (let step = 2; step <= 8; step++) {
+    assert.notEqual(engine.rotateMachineAt(10, 10, false), null);
+    assert.equal(ft.turretDir8, step & 7);
+  }
+  // Leave at SE (3) and verify save/load persistence for both turretDir8 and inserterSpoilPriority
+  engine.rotateMachineAt(10, 10, false); // 1
+  engine.rotateMachineAt(10, 10, false); // 2
+  engine.rotateMachineAt(10, 10, false); // 3 (SE)
+  assert.equal(ft.turretDir8, 3);
+
+  // 3. H/V flip rules on non-flippable train_stop/rail_signal vs fluid-active assembling_machine_2
+  const stop = engine.placeMachine('train_stop', 18, 2, 0).machine!;
+  const sig = engine.placeMachine('rail_signal', 18, 6, 0).machine!;
+  const am2Dry = engine.placeMachine('assembling_machine_2', 18, 10, 0, 'iron_gear_wheel').machine!;
+  const am2Fluid = engine.placeMachine('assembling_machine_2', 18, 14, 0, 'electric_engine_unit').machine!;
+  assert.ok(stop && sig && am2Dry && am2Fluid);
+  assert.equal(engine.flipMachineAt(18, 2, 'horizontal'), null, 'train_stop must remain non-flippable');
+  assert.equal(engine.flipMachineAt(18, 6, 'vertical'), null, 'rail_signal must remain non-flippable');
+  assert.equal(engine.flipMachineAt(18, 10, 'vertical'), null, 'assembling_machine_2 without fluid recipe is non-flippable');
+  assert.equal(engine.flipMachineAt(18, 14, 'horizontal'), null, 'North-facing assembling_machine_2 does not flip perpendicular to its fluid axis');
+  assert.equal(engine.flipMachineAt(18, 14, 'vertical'), false, 'North-facing assembling_machine_2 with fluid recipe flips vertically (dir 0 -> 2, flipped=false)');
+  assert.equal(am2Fluid.dir, 2);
+
+  const saved = engine.serialize();
+  const restored = new CapytorioFactoryEngine(saved);
+  assert.equal(restored.getMachineAt(0, 1)?.inserterSpoilPriority, 'spoiled_first');
+  assert.equal(restored.getMachineAt(4, 1)?.inserterSpoilPriority, 'freshest_first');
+  assert.equal(restored.getMachineAt(10, 10)?.turretDir8, 3);
+  assert.deepEqual(restored.getMachineFootprint(restored.getMachineAt(10, 10)!), { width: 3, height: 3 });
+});
+
 
 

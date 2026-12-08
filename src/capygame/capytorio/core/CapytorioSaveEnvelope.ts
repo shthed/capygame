@@ -12,6 +12,7 @@
 
 import type {
   CapytorioDirection,
+  CapytorioFluidId,
   CapytorioItemId,
   CapytorioMachineType,
   CapytorioRecipeId,
@@ -84,6 +85,7 @@ export interface CapytorioSerializedMachine {
   gx: number;
   gz: number;
   dir: CapytorioDirection;
+  turretDir8?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
   flipped?: boolean;
   recipeId?: CapytorioRecipeId;
   recipeQuality?: CapytorioQualityId;
@@ -94,6 +96,9 @@ export interface CapytorioSerializedMachine {
   inserterFilterMode?: CapytorioInserterFilterMode;
   inserterFilters?: CapytorioItemId[];
   inserterStackLimit?: number | null;
+  inserterSpoilPriority?: 'none' | 'spoiled_first' | 'freshest_first';
+  holdingSpoilage01?: number;
+  pumpFilterFluidId?: CapytorioFluidId | null;
   chestSlotLimit?: number | null;
   manualDepositHold?: boolean;
   modules?: CapytorioItemId[];

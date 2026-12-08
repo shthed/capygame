@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.93.0] - 2026-12-08 ([#128](https://github.com/shthed/capygame/pull/128))
+
+- Added FFF-442 universal horizontal (`[H]`) and vertical (`[V]`) entity flipping across all inserters, `Pumpjack` corner nozzles, `Burner mining drill`, asymmetric multi-port fluid machines (`Oil refinery`, `Chemical plant`, `Biochamber`, `Electromagnetic plant`, `Cryogenic plant`, `Foundry`, `Thruster`, `Fusion reactor`, `Fusion generator`), fluid-active `Assembling machine 2`/`3`, and blueprints (while keeping train stops and rail signals non-flippable), moving Survey Beacon return to `Home` and Camera Mode toggle to `Shift+V`. *(Est. ~2d by hand / ~18m AI)*
+- Implemented canonical FFF-442 inserter drop-lane selection (far vs near on perpendicular belts, right vs left on parallel belts without opposite-lane spill), `±0.22`-tile yellow drop-lane chevron indicators in Alt-mode and cursor placement previews, 100% pre-midpoint splitter input-half routing for inserter drops, `Spoiled first`/`Freshest first` inserter priority with spoilage preservation, and 8-way diagonal `Flamethrower turret` orientation with rear-corner L-junction passthrough ports. *(Est. ~2d by hand / ~20m AI)*
+- Upgraded the Capytorio fluid and circuit networks with single-buffer filtered passthroughs, FFF-442 non-merging bidirectional mixing locks with pulsing Alt-mode warnings and one-click `Flush Conflicting Fluid` auto-merge, legal unidirectional smoothie pipes, buffer-volume-derived max flow and speed/productivity-scaled crafting output buffers (`> 12,000/s` on Legendary beaconed Foundries), `Pump` fluid filter pickers and leak-free circuit/unpowered check valves, direct Red/Green circuit wire fluid readouts on `Pipe` and `Pipe to ground`, and real-time animated pipe/tank segment gauges. *(Est. ~2.5d by hand / ~25m AI)*
+
 ## [1.92.0] - 2026-12-08 ([#127](https://github.com/shthed/capygame/pull/127))
 
 - Guarded Capytorio hand-mining against pressurized fluid patches (`Crude oil`, `Sulfuric acid`, `Lithium brine`, `Fluorine`), `Uranium ore`, and `Tungsten ore` with throttled tool hints, fluid-well minimum-yield decay floors, resource-aware `[Q]` pipette selection, and finite persisted Swamp World marsh foraging spots. *(Est. ~1d by hand / ~10m AI)*

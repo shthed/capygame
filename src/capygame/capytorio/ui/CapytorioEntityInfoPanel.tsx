@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   CAPYTORIO_CHEST_ITEMS_PER_SLOT,
+  CAPYTORIO_FLUID_SPECS,
   CAPYTORIO_ITEM_CATALOG,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   buildChestStorageSlots,
@@ -25,11 +26,13 @@ import {
   getCapytorioChestSlotCount,
   getCapytorioItemMeta,
   resolveCapytorioItemShape,
+  type CapytorioFluidId,
   type CapytorioItemId,
 } from '../core/CapytorioData';
 import type {
   CapytorioInspectedMachineDetail,
   CapytorioInserterFilterMode,
+  CapytorioInserterSpoilPriority,
   CapytorioSplitterPriority,
   CapytorioTileInspection,
 } from '../sim/CapytorioFactoryEngine';
@@ -159,6 +162,7 @@ export interface CapytorioEntityInfoPanelProps {
       filterMode?: CapytorioInserterFilterMode;
       filters?: CapytorioItemId[];
       stackLimit?: number | null;
+      spoilPriority?: CapytorioInserterSpoilPriority;
     }
   ) => void;
   onSetChestSlotLimit?: (gx: number, gz: number, slotLimit: number | null) => void;
@@ -168,6 +172,7 @@ export interface CapytorioEntityInfoPanelProps {
   pocketItems?: Partial<Record<CapytorioItemId, number>>;
   freeBuildMode?: boolean;
   onFlushFluidAt?: (gx: number, gz: number, boxIndex?: number) => void;
+  onSetPumpFilterAt?: (gx: number, gz: number, fluidId: CapytorioFluidId | null) => void;
   buildingStockCount?: number;
   buildingQueuedCount?: number;
   buildingCanCraft?: boolean;
@@ -235,6 +240,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
   pocketItems = {},
   freeBuildMode = false,
   onFlushFluidAt,
+  onSetPumpFilterAt,
   buildingStockCount,
   buildingQueuedCount = 0,
   buildingCanCraft = false,
@@ -1509,11 +1515,11 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                   </div>
                 )}
 
-                {/* Fluid System Gauges (Factorio 2.0/2.1 Segments) */}
+                {/* Fluid System Gauges (Factorio 2.0/2.1 FFF-442 Segments, Filters & Mixing Lock) */}
                 {m.fluidBoxes && m.fluidBoxes.length > 0 && (
                   <div
                     data-testid="capytorio-info-fluid-boxes"
-                    className="pt-1 border-t border-[#242730] space-y-1"
+                    className="pt-1 border-t border-[#242730] space-y-1.5"
                   >
                     {m.variantItemId === 'pipe_to_ground' && (
                       <div
@@ -1532,10 +1538,66 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                         )}
                       </div>
                     )}
+                    {m.variantItemId === 'pump' && (
+                      <div className="space-y-1 pb-1 border-b border-[#242730]">
+                        <div className="flex items-center justify-between gap-1 text-[8.5px] font-mono">
+                          <span className="text-[#9aa0ac]">Valve</span>
+                          <span
+                            className={
+                              m.circuitEnabled === false || m.status === 'No Power'
+                                ? 'text-[#f2857c] font-semibold'
+                                : 'text-[#7ce680] font-semibold'
+                            }
+                          >
+                            {m.status === 'No Power'
+                              ? 'Sealed (No Power)'
+                              : m.circuitEnabled === false
+                                ? 'Sealed (Circuit Off)'
+                                : 'Active Check Valve'}
+                          </span>
+                        </div>
+                        {onSetPumpFilterAt && (
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-[8.5px] font-mono text-[#9aa0ac] shrink-0">
+                              Fluid Filter
+                            </span>
+                            <select
+                              data-testid="capytorio-pump-filter-select"
+                              aria-label="Pump fluid filter"
+                              value={m.pumpFilterFluidId ?? ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                onSetPumpFilterAt(
+                                  m.gx,
+                                  m.gz,
+                                  val ? (val as CapytorioFluidId) : null
+                                );
+                              }}
+                              className="flex-1 min-w-0 h-7 px-1.5 rounded-[2px] bg-[#0f1115] border border-[#4a4f5b] text-[9px] text-[#e6e8ec] font-mono"
+                            >
+                              <option value="">Any Fluid (Unfiltered)</option>
+                              {(Object.keys(CAPYTORIO_FLUID_SPECS) as CapytorioFluidId[]).map(
+                                (fid) => (
+                                  <option key={fid} value={fid}>
+                                    {CAPYTORIO_FLUID_SPECS[fid].name}
+                                  </option>
+                                )
+                              )}
+                            </select>
+                          </div>
+                        )}
+                      </div>
+                    )}
                     {m.fluidBoxes.map((fb) => {
+                      const isPipeOrTank =
+                        m.variantItemId === 'pipe' ||
+                        m.variantItemId === 'pipe_to_ground' ||
+                        m.variantItemId === 'storage_tank';
+                      const dispAmt = isPipeOrTank ? fb.segmentAmount : fb.amount;
+                      const dispCap = isPipeOrTank ? fb.segmentCapacity : fb.capacity;
                       const pct =
-                        fb.capacity > 0
-                          ? Math.max(0, Math.min(100, Math.round((fb.amount / fb.capacity) * 100)))
+                        dispCap > 0
+                          ? Math.max(0, Math.min(100, Math.round((dispAmt / dispCap) * 100)))
                           : 0;
                       const roleTag =
                         fb.role === 'input'
@@ -1544,9 +1606,36 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                             ? 'OUT'
                             : fb.role === 'passthrough'
                               ? 'PASS'
-                              : 'PIPE';
+                              : isPipeOrTank
+                                ? 'SEG'
+                                : 'PIPE';
                       return (
-                        <div key={fb.boxIndex} className="space-y-0.5">
+                        <div key={fb.boxIndex} className="space-y-1">
+                          {fb.hasMixingWarning && (
+                            <div
+                              data-testid="capytorio-fluid-mixing-warning"
+                              className="px-1.5 py-1 rounded-[2px] bg-[#3a1a12]/90 border border-[#f97316] text-[8.5px] font-mono text-[#fed7aa] space-y-1"
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="font-bold text-[#fb923c] animate-pulse">
+                                  Mixing Lock
+                                  {fb.mixingConflictFluidName
+                                    ? ` (${fb.mixingConflictFluidName})`
+                                    : ''}
+                                </span>
+                              </div>
+                              {onFlushFluidAt && (
+                                <button
+                                  type="button"
+                                  data-testid={`capytorio-flush-conflict-btn-${fb.boxIndex}`}
+                                  onClick={() => onFlushFluidAt(m.gx, m.gz, fb.boxIndex)}
+                                  className={`w-full h-7 px-2 rounded-[2px] text-[9px] font-mono cursor-pointer ${FACTORIO_INFO_BTN_AMBER}`}
+                                >
+                                  Flush Conflicting Fluid
+                                </button>
+                              )}
+                            </div>
+                          )}
                           <div className="flex items-center justify-between gap-1 text-[8.5px] font-mono tabular-nums">
                             <div className="flex items-center gap-1 min-w-0">
                               <span
@@ -1557,13 +1646,21 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                               <span className="text-[7.5px] text-[#8e95a2] shrink-0">
                                 {roleTag}
                               </span>
+                              {fb.filterFluidName && (
+                                <span
+                                  data-testid="capytorio-fluid-filter-badge"
+                                  className="px-1 rounded-[2px] bg-[#1e293b] border border-[#38bdf8]/50 text-[7.5px] text-[#7dd3fc] shrink-0"
+                                >
+                                  {fb.filterFluidName}
+                                </span>
+                              )}
                             </div>
                             <span className="text-[#c4c9d4] shrink-0">
-                              {Math.round(fb.amount)}/{Math.round(fb.capacity)}
+                              {Math.round(dispAmt)}/{Math.round(dispCap)}
                               {fb.fluidId ? ` · ${fb.temperature}°C` : ''}
                             </span>
                           </div>
-                          <div className="h-1.5 w-full bg-[#0b0d10] border border-[#2c303a] overflow-hidden">
+                          <div className="h-2 w-full bg-[#0b0d10] border border-[#2c303a] overflow-hidden">
                             <div
                               className="h-full transition-[width] duration-150"
                               style={{
@@ -1576,17 +1673,19 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                             <span className={fb.overExtent ? 'text-[#f2857c] font-bold' : ''}>
                               {fb.overExtent
                                 ? 'Extent > 320×320! Add Pump'
-                                : `Seg ${Math.round(fb.segmentAmount)}/${Math.round(fb.segmentCapacity)}`}
+                                : isPipeOrTank
+                                  ? `${pct}% full · Box ${Math.round(fb.amount)}/${Math.round(fb.capacity)}`
+                                  : `Seg ${Math.round(fb.segmentAmount)}/${Math.round(fb.segmentCapacity)}`}
                             </span>
-                            {onFlushFluidAt && fb.segmentAmount > 0 && (
+                            {onFlushFluidAt && (fb.segmentAmount > 0 || fb.hasMixingWarning) && (
                               <button
                                 type="button"
                                 data-testid={`capytorio-flush-fluid-btn-${fb.boxIndex}`}
                                 onClick={() => onFlushFluidAt(m.gx, m.gz, fb.boxIndex)}
-                                title="Flush connected fluid segment"
+                                title="Flush connected fluid pipeline"
                                 className={`h-7 px-2 rounded-[2px] text-[9px] font-mono cursor-pointer shrink-0 ${FACTORIO_INFO_BTN}`}
                               >
-                                Flush
+                                Flush Pipeline
                               </button>
                             )}
                           </div>
@@ -1722,6 +1821,40 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                             >
                               +
                             </button>
+                          </div>
+                        </div>
+
+                        <div
+                          data-testid="capytorio-inserter-spoil-priority"
+                          className="flex items-center justify-between gap-1"
+                        >
+                          <span className="text-[9px] font-mono text-[#9aa0ac] shrink-0">
+                            Spoil
+                          </span>
+                          <div className="flex items-center gap-1">
+                            {(
+                              [
+                                ['none', 'None'],
+                                ['spoiled_first', 'Spoiled'],
+                                ['freshest_first', 'Fresh'],
+                              ] as const
+                            ).map(([mode, label]) => (
+                              <button
+                                key={mode}
+                                type="button"
+                                data-testid={`capytorio-inserter-spoil-${mode}`}
+                                onClick={() =>
+                                  onSetInserterConfig(m.gx, m.gz, { spoilPriority: mode })
+                                }
+                                className={`h-7 px-1.5 rounded-[2px] text-[8.5px] font-mono cursor-pointer ${
+                                  (m.inserterSpoilPriority ?? 'none') === mode
+                                    ? FACTORIO_INFO_BTN_AMBER
+                                    : FACTORIO_INFO_BTN
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
                           </div>
                         </div>
                       </div>

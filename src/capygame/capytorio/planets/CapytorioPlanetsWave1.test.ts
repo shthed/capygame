@@ -366,7 +366,7 @@ test('Lava World fluid extraction pumps 1500 C Lava from shorelines and Sulfuric
       id: 702,
       type: 'chest' as const,
       variantItemId: 'pipe',
-      gx: 5,
+      gx: 6,
       gz: 3,
       dir: 0 as const,
       fuelTimer: 0,

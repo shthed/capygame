@@ -9086,20 +9086,28 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.rotateCapytorioDirection(ccw) : 0;
   }
 
-  public rotateCapytorioMachineAt(gx: number, gz: number): CapytorioDirection | null {
-    return this.capytorioController ? this.capytorioController.rotateCapytorioMachineAt(gx, gz) : null;
+  public rotateCapytorioMachineAt(gx: number, gz: number, ccw: boolean = false): CapytorioDirection | null {
+    return this.capytorioController ? this.capytorioController.rotateCapytorioMachineAt(gx, gz, ccw) : null;
   }
 
-  public flipCapytorioBuilding(): {
+  public flipCapytorioBuilding(axis: 'horizontal' | 'vertical' = 'horizontal'): {
+    ok: boolean;
     flipped: boolean;
     target: 'blueprint' | 'machine' | 'cursor';
+    axis: 'horizontal' | 'vertical';
     label?: string;
+    reason?: string;
+    mixingWarning?: boolean;
   } | null {
-    return this.capytorioController ? this.capytorioController.flipCapytorioBuilding() : null;
+    return this.capytorioController ? this.capytorioController.flipCapytorioBuilding(axis) : null;
   }
 
-  public flipCapytorioMachineAt(gx: number, gz: number): boolean | null {
-    return this.capytorioController ? this.capytorioController.flipCapytorioMachineAt(gx, gz) : null;
+  public flipCapytorioMachineAt(
+    gx: number,
+    gz: number,
+    axis: 'horizontal' | 'vertical' = 'horizontal'
+  ): boolean | null {
+    return this.capytorioController ? this.capytorioController.flipCapytorioMachineAt(gx, gz, axis) : null;
   }
 
   public openCapytorioPediaAtNdc(ndcX: number, ndcY: number): { pediaId: string; info: CapytorioTileInspection } | null {
@@ -9704,8 +9712,17 @@ export class PlayStyleManager {
       filterMode?: CapytorioInserterFilterMode;
       filters?: CapytorioItemId[];
       stackLimit?: number | null;
+      spoilPriority?: 'none' | 'spoiled_first' | 'freshest_first';
     }): boolean {
     return this.capytorioController ? this.capytorioController.setCapytorioInserterConfig(gx, gz, config) : false;
+  }
+
+  public setCapytorioPumpFilter(
+    gx: number,
+    gz: number,
+    fluidId: import('../capytorio/core/CapytorioData').CapytorioFluidId | null
+  ): boolean {
+    return this.capytorioController ? this.capytorioController.setCapytorioPumpFilter(gx, gz, fluidId) : false;
   }
 
   public setCapytorioChestSlotLimit(gx: number, gz: number, slotLimit: number | null): boolean {

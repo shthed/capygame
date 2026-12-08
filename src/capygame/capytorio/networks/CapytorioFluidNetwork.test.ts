@@ -2030,6 +2030,322 @@ test('Pump docking with Fluid Wagon never voids disallowed water into an empty o
   );
 });
 
+test('PR 2 (FFF-442): Pumpjack & asymmetric fluid port mirroring, diagonal flamethrower L-ports, and single-buffer boiler passthrough filter', () => {
+  // 1. Pumpjack corner nozzle mirrors across 3x3 centerline: (2,0) <-> (0,0)
+  const pjDefault = getMachineFluidBoxTemplates('drill', 'pumpjack', 10, 10, 0, undefined, 'capys_world', true, false);
+  const pjFlipped = getMachineFluidBoxTemplates('drill', 'pumpjack', 10, 10, 0, undefined, 'capys_world', true, true);
+  assert.equal(pjDefault[0].ports[0].gx, 12, 'Default North pumpjack corner nozzle at x+2');
+  assert.equal(pjDefault[0].ports[0].gz, 10);
+  assert.equal(pjFlipped[0].ports[0].gx, 10, 'Flipped North pumpjack corner nozzle mirrored to x+0');
+  assert.equal(pjFlipped[0].ports[0].gz, 10);
+
+  // 2. Oil refinery (5x5) Advanced Oil Processing: Water (x=1) & Crude (x=3) inputs and Heavy/Light/Petgas outputs mirror cleanly
+  const refDef = getMachineFluidBoxTemplates('assembler', 'oil_refinery', 0, 0, 0, 'advanced_oil_processing', 'capys_world', true, false);
+  const refFlip = getMachineFluidBoxTemplates('assembler', 'oil_refinery', 0, 0, 0, 'advanced_oil_processing', 'capys_world', true, true);
+  assert.equal(refDef.find((b) => b.filterFluidId === 'water')!.ports[0].gx, 1);
+  assert.equal(refDef.find((b) => b.filterFluidId === 'crude_oil')!.ports[0].gx, 3);
+  assert.equal(refFlip.find((b) => b.filterFluidId === 'water')!.ports[0].gx, 3);
+  assert.equal(refFlip.find((b) => b.filterFluidId === 'crude_oil')!.ports[0].gx, 1);
+  assert.equal(refDef.find((b) => b.filterFluidId === 'heavy_oil')!.ports[0].gx, 0);
+  assert.equal(refDef.find((b) => b.filterFluidId === 'petroleum_gas')!.ports[0].gx, 4);
+  assert.equal(refFlip.find((b) => b.filterFluidId === 'heavy_oil')!.ports[0].gx, 4);
+  assert.equal(refFlip.find((b) => b.filterFluidId === 'petroleum_gas')!.ports[0].gx, 0);
+
+  // 3. Chemical plant (3x3) mirrors its 2 input and 2 output ports left <-> right
+  const chemDef = getMachineFluidBoxTemplates('assembler', 'chemical_plant', 0, 0, 0, 'heavy_oil_cracking', 'capys_world', true, false);
+  const chemFlip = getMachineFluidBoxTemplates('assembler', 'chemical_plant', 0, 0, 0, 'heavy_oil_cracking', 'capys_world', true, true);
+  assert.equal(chemDef[0].ports[0].gx, 0);
+  assert.equal(chemDef[1].ports[0].gx, 2);
+  assert.equal(chemFlip[0].ports[0].gx, 2);
+  assert.equal(chemFlip[1].ports[0].gx, 0);
+
+  // 4. Diagonal Flamethrower Turret (NE = 1) rear-corner L-junction passthrough ports at (0, 2) facing West & South
+  const ftNE = getMachineFluidBoxTemplates('chest', 'flamethrower_turret', 10, 10, 0, undefined, 'capys_world', true, false, 1);
+  assert.equal(ftNE.length, 1);
+  assert.equal(ftNE[0].role, 'passthrough');
+  assert.deepEqual(
+    ftNE[0].ports.map((p) => [p.gx, p.gz, p.outDir]),
+    [
+      [10, 12, 3],
+      [10, 12, 2],
+    ]
+  );
+
+  // 5. Single-buffer boiler water passthrough blocks lubricant & crude_oil (zero hidden double-buffer)
+  const net = new CapytorioFluidNetwork();
+  const pipeL: FluidMachineRef = { id: 1, type: 'chest', variantItemId: 'pipe', gx: 9, gz: 11, dir: 0, fuelTimer: 0 };
+  const boiler: FluidMachineRef = { id: 2, type: 'boiler', variantItemId: 'boiler', gx: 10, gz: 10, dir: 0, fuelTimer: 10 };
+  const pipeR: FluidMachineRef = { id: 3, type: 'chest', variantItemId: 'pipe', gx: 13, gz: 11, dir: 0, fuelTimer: 0 };
+  pipeL.fluidBoxes = [{ fluidId: 'lubricant', amount: 80, temperature: 25 }];
+  net.rebuild([pipeL, boiler, pipeR]);
+  net.step(0.5, [pipeL, boiler, pipeR]);
+  const segL = net.getMachineBoxSegment(1, 0)!;
+  const segBoilerW = net.getMachineBoxSegment(2, 0)!;
+  const segR = net.getMachineBoxSegment(3, 0)!;
+  assert.notEqual(segL.segmentId, segBoilerW.segmentId, 'Lubricant pipe must NEVER merge into boiler water passthrough');
+  assert.equal(segBoilerW.fluidId, null, 'Boiler water passthrough must remain free of lubricant');
+  assert.equal(segR.fluidId, null, 'Lubricant must never sneak through boiler water passthrough to opposite pipe');
+  assert.equal(segL.hasMixingWarning, true, 'Conflicting lubricant seam against boiler water passthrough must flag hasMixingWarning');
+});
+
+test('PR 2 (FFF-442): Bidirectional mixing lock + auto-merge after flush, unidirectional smoothie pipes, pump filter/check-valve, >12,000/s Legendary Foundry & direct pipe circuits', () => {
+  // 1. Bidirectional non-merging mixing lock on indirect flip + immediate auto-merge on flushSegment
+  const mixNet = new CapytorioFluidNetwork();
+  const ref: FluidMachineRef = {
+    id: 10,
+    type: 'assembler',
+    variantItemId: 'oil_refinery',
+    gx: 10,
+    gz: 10,
+    dir: 0,
+    recipeId: 'advanced_oil_processing',
+    fuelTimer: 0,
+    flipped: false,
+  };
+  // Inputs at North facing: default water at (11, 14) South -> pipe at (11, 15); crude_oil at (13, 14) South -> pipe at (13, 15)
+  const pipeWater: FluidMachineRef = {
+    id: 11,
+    type: 'chest',
+    variantItemId: 'pipe',
+    gx: 11,
+    gz: 15,
+    dir: 0,
+    fuelTimer: 0,
+    fluidBoxes: [{ fluidId: 'water', amount: 90, temperature: 15 }],
+  };
+  const pipeCrude: FluidMachineRef = {
+    id: 12,
+    type: 'chest',
+    variantItemId: 'pipe',
+    gx: 13,
+    gz: 15,
+    dir: 0,
+    fuelTimer: 0,
+    fluidBoxes: [{ fluidId: 'crude_oil', amount: 90, temperature: 25 }],
+  };
+  mixNet.rebuild([ref, pipeWater, pipeCrude]);
+  assert.equal(mixNet.hasMixingWarningForMachine(10), false);
+  assert.equal(mixNet.getMachineBoxSegment(11, 0)!.segmentId, mixNet.getMachineBoxSegment(10, 0)!.segmentId);
+
+  // Flip refinery in-place -> now crude_oil input faces water pipe (11) & water input faces crude_oil pipe (12)!
+  ref.flipped = true;
+  mixNet.rebuild([ref, pipeWater, pipeCrude]);
+  assert.equal(mixNet.hasMixingWarningForMachine(11), true, 'Water pipe must flag hasMixingWarning when flipped refinery crude port meets it');
+  assert.equal(mixNet.hasMixingWarningForMachine(12), true, 'Crude pipe must flag hasMixingWarning when flipped refinery water port meets it');
+  assert.notEqual(
+    mixNet.getMachineBoxSegment(11, 0)!.segmentId,
+    mixNet.getMachineBoxSegment(10, 1)!.segmentId,
+    'Conflicting bidirectional seam must stay unmerged'
+  );
+  const snapBeforeFlush = mixNet.getMachineFluidSnapshots(11)[0];
+  assert.equal(snapBeforeFlush.hasMixingWarning, true);
+  assert.equal(snapBeforeFlush.mixingConflictFluidId, 'crude_oil');
+
+  // Flush the conflicting water pipe -> immediately auto-merges with refinery's crude_oil input port (box 1)!
+  assert.equal(mixNet.flushSegment(mixNet.getMachineBoxSegment(11, 0)!.segmentId), true);
+  assert.equal(mixNet.hasMixingWarningForMachine(11), false, 'Flushing conflicting pipe must clear warning and auto-merge');
+  assert.equal(
+    mixNet.getMachineBoxSegment(11, 0)!.segmentId,
+    mixNet.getMachineBoxSegment(10, 1)!.segmentId,
+    'Cleared pipe must auto-merge into refinery crude_oil input segment immediately after flush'
+  );
+
+  // Clicking "Flush Conflicting Fluid" directly on the flipped Oil refinery's water input box (box 0)
+  // must clear the conflicting crude_oil pipe (12) across blockedMixingSeams and immediately auto-merge!
+  assert.equal(mixNet.hasMixingWarningForMachine(12), true);
+  assert.equal(mixNet.flushMachineFluid(10, 0), true);
+  assert.equal(mixNet.hasMixingWarningForMachine(10), false, 'Flushing from flipped refinery box must clear refinery mixing warning');
+  assert.equal(mixNet.hasMixingWarningForMachine(12), false, 'Flushing from flipped refinery box must clear conflicting pipe warning');
+  assert.equal(
+    mixNet.getMachineBoxSegment(12, 0)!.segmentId,
+    mixNet.getMachineBoxSegment(10, 0)!.segmentId,
+    'Conflicting pipe must auto-merge into refinery water input segment when flushed from the refinery'
+  );
+
+  // 2. Unidirectional smoothie pipe legality + pump filter & circuit-disabled check valve
+  const smNet = new CapytorioFluidNetwork();
+  const srcWater: FluidMachineRef = {
+    id: 20,
+    type: 'chest',
+    variantItemId: 'storage_tank',
+    gx: 0,
+    gz: 0,
+    dir: 0,
+    fuelTimer: 0,
+    fluidBoxes: [{ fluidId: 'water', amount: 1000, temperature: 15 }],
+  };
+  // Pump A at (3, 2) dir=1 (2x1 East) input at (3,2) West -> srcWater East flange (2,2), output at (4,2) East -> shared pipe (5,2)
+  const pumpA: FluidMachineRef = {
+    id: 21,
+    type: 'chest',
+    variantItemId: 'pump',
+    gx: 3,
+    gz: 2,
+    dir: 1,
+    fuelTimer: 0,
+    powerSatisfaction01: 1.0,
+    pumpFilterFluidId: 'water',
+    circuitEnabled: true,
+  };
+  const sharedPipe: FluidMachineRef = {
+    id: 22,
+    type: 'chest',
+    variantItemId: 'pipe',
+    gx: 5,
+    gz: 2,
+    dir: 0,
+    fuelTimer: 0,
+  };
+  const srcOil: FluidMachineRef = {
+    id: 23,
+    type: 'chest',
+    variantItemId: 'storage_tank',
+    gx: 8,
+    gz: 2,
+    dir: 0,
+    fuelTimer: 0,
+    fluidBoxes: [{ fluidId: 'crude_oil', amount: 1000, temperature: 25 }],
+  };
+  // Pump B at (6, 2) dir=3 (West): input at (7,2) East -> oil tank West flange (8,2), output at (6,2) West -> shared pipe (5,2)
+  const pumpB: FluidMachineRef = {
+    id: 24,
+    type: 'chest',
+    variantItemId: 'pump',
+    gx: 6,
+    gz: 2,
+    dir: 3,
+    fuelTimer: 0,
+    powerSatisfaction01: 1.0,
+    pumpFilterFluidId: 'crude_oil',
+    circuitEnabled: false,
+  };
+  smNet.rebuild([srcWater, pumpA, sharedPipe, srcOil, pumpB]);
+  // Check placement of a pump pushing crude_oil into an empty/unfiltered shared pipe is legal (smoothie pipe)
+  assert.equal(smNet.hasMixingWarningForMachine(22), false, 'Unidirectional pump smoothie pipe must NOT trigger mixing lock');
+
+  // Step with pumpA enabled & pumpB circuit-disabled -> water flows in, zero oil leaks from pumpB
+  smNet.step(0.5, [srcWater, pumpA, sharedPipe, srcOil, pumpB]);
+  const sharedSeg = smNet.getMachineBoxSegment(22, 0)!;
+  assert.equal(sharedSeg.fluidId, 'water');
+  assert.ok(sharedSeg.amount > 0, 'Enabled water-filtered pump must pump water into shared smoothie pipe');
+  assert.equal(smNet.getMachineBoxSegment(23, 0)!.amount, 1000, 'Circuit-disabled pump must act as 100% leak-free check valve');
+
+  // Switch pumpA off + drain/flush shared pipe + enable pumpB -> crude_oil flows cleanly into the exact same pipe!
+  pumpA.circuitEnabled = false;
+  smNet.flushSegment(sharedSeg.segmentId);
+  pumpB.circuitEnabled = true;
+  smNet.step(0.5, [srcWater, pumpA, sharedPipe, srcOil, pumpB]);
+  assert.equal(sharedSeg.fluidId, 'crude_oil', 'After draining, second pump must sequentially pump crude_oil through same smoothie pipe');
+  assert.ok(sharedSeg.amount > 0);
+
+  // Unpowered pump must also act as a 100% leak-free check valve
+  const beforeUnpowered = sharedSeg.amount;
+  pumpB.powerSatisfaction01 = 0;
+  smNet.step(0.5, [srcWater, pumpA, sharedPipe, srcOil, pumpB]);
+  assert.equal(sharedSeg.amount, beforeUnpowered, 'Unpowered pump must transfer zero fluid');
+
+  // 3. Buffer-volume-derived max flow & machine output scaling: Legendary beaconed Foundry > 12,000/s molten_iron!
+  const fEngine = new CapytorioFactoryEngine();
+  fEngine.freeBuildMode = true;
+  unlockAllTechs(fEngine);
+  fEngine.placeMachine('substation', -8, -8, 0);
+  fEngine.placeMachine('substation', 0, 10, 0);
+  fEngine.placeMachine('substation', 10, 6, 0);
+  // High-capacity Legendary steam turbines (standalone fuel fallback) for 100% power satisfaction
+  let turbinesPlaced = 0;
+  for (let gx = -12; gx <= 12 && turbinesPlaced < 10; gx += 4) {
+    const res = fEngine.placeMachine('steam_turbine', gx, 13, 0);
+    if (res.ok && res.machine) {
+      res.machine.quality = 'legendary';
+      res.machine.fuelTimer = 1000;
+      turbinesPlaced++;
+    }
+  }
+  assert.ok(turbinesPlaced >= 6, `Expected >= 6 steam turbines placed (got ${turbinesPlaced})`);
+  const foundry = fEngine.placeMachine('foundry', 0, 0, 0, 'iron_ore_melting').machine!;
+  assert.ok(foundry, 'Foundry must place cleanly');
+  foundry.quality = 'legendary';
+  foundry.modules = [
+    'productivity_module_3@legendary',
+    'productivity_module_3@legendary',
+    'productivity_module_3@legendary',
+    'productivity_module_3@legendary',
+  ];
+  // Surround West, East, and South sides with 8 strictly non-overlapping Legendary speed beacons
+  const beaconCoords: Array<[number, number]> = [
+    [-3, -5],
+    [-3, -2],
+    [-3, 1],
+    [-3, 4],
+    [0, 5],
+    [3, 5],
+    [5, 2],
+    [6, 5],
+  ];
+  for (const [bx, bz] of beaconCoords) {
+    const b = fEngine.placeMachine('beacon', bx, bz, 0).machine!;
+    assert.ok(b, `beacon at (${bx}, ${bz}) must place cleanly`);
+    b.quality = 'legendary';
+    b.modules = ['speed_module_3@legendary', 'speed_module_3@legendary'];
+  }
+  // Connect Foundry molten_iron output port (North-facing 5x5 -> out0 at (1, 0) North -> pipes (1..4, -1) -> storage_tank West flange at (5, -1))
+  assert.equal(fEngine.placeMachine('pipe', 1, -1, 0).ok, true);
+  assert.equal(fEngine.placeMachine('pipe', 2, -1, 0).ok, true);
+  assert.equal(fEngine.placeMachine('pipe', 3, -1, 0).ok, true);
+  assert.equal(fEngine.placeMachine('pipe', 4, -1, 0).ok, true);
+  const tank = fEngine.placeMachine('storage_tank', 5, -1, 0).machine!;
+  const tank2 = fEngine.placeMachine('storage_tank', 8, 1, 0).machine!;
+  assert.ok(tank && tank2, 'Storage tanks must place cleanly');
+  // Foundry molten_iron needs iron_ore + calcite; apply Space Age productivity research (+150% -> +300% cap)
+  fEngine.techModifiers.recipeProductivityBonus.set('iron_ore_melting', 1.5);
+  foundry.inputBuffer.iron_ore = 100000;
+  foundry.inputBuffer.calcite = 10000;
+  fEngine.ensureFluidNetworkSynced();
+  // Step exactly 1.0 second (20 ticks x 0.05s)
+  for (let t = 0; t < 20; t++) {
+    fEngine.step(0.05);
+  }
+  const tankSeg = fEngine.fluidNetwork.getMachineBoxSegment(tank.id, 0)!;
+  assert.ok(tankSeg, 'Downstream storage tanks must form a fluid segment');
+  assert.equal(tankSeg.fluidId, 'molten_iron');
+  assert.ok(
+    tankSeg.amount > 12000,
+    `Legendary beaconed Foundry must exceed 12,000/s molten_iron throughput without 6,000/s bottleneck (got ${tankSeg.amount.toFixed(1)}/s)`
+  );
+
+  // 4. Direct Red & Green circuit wire connections on pipe & pipe_to_ground broadcast live segment fluid total!
+  const cEngine = new CapytorioFactoryEngine();
+  cEngine.freeBuildMode = true;
+  cEngine.placeMachine('substation', 0, -4, 0);
+  cEngine.placeMachine('solar_panel', 4, -4, 0);
+  const cPipe = cEngine.placeMachine('pipe', 2, 2, 0).machine!;
+  const cUgA = cEngine.placeMachine('pipe_to_ground', 3, 2, 1).machine!;
+  const cLamp = cEngine.placeMachine('small_lamp', 2, 3, 0).machine!;
+  const cLamp2 = cEngine.placeMachine('small_lamp', 3, 3, 0).machine!;
+  cEngine.ensureFluidNetworkSynced();
+  const cSeg = cEngine.fluidNetwork.getMachineBoxSegment(cPipe.id, 0)!;
+  cEngine.fluidNetwork.pushFluidToSegment(cSeg.segmentId, 'water', 142, 15);
+  assert.equal(cEngine.connectCircuitWireAt(2, 2, 2, 3, 'red'), true, 'Red wire must connect directly to pipe');
+  assert.equal(cEngine.connectCircuitWireAt(3, 2, 3, 3, 'green'), true, 'Green wire must connect directly to pipe_to_ground');
+  cEngine.step(0.05);
+  assert.equal(
+    cEngine.circuitNetwork.getSignalValueForMachine(cLamp.id, 'water'),
+    142,
+    'Pipe red circuit wire must broadcast live segment fluid total (142 water)'
+  );
+  assert.equal(
+    cEngine.circuitNetwork.getSignalValueForMachine(cLamp2.id, 'water'),
+    142,
+    'Pipe-to-ground green circuit wire must broadcast live segment fluid total (142 water)'
+  );
+  // Save/load preserves direct pipe circuit wires
+  const cSaved = cEngine.serialize();
+  const cRestored = new CapytorioFactoryEngine(cSaved);
+  cRestored.step(0.05);
+  assert.equal(cRestored.circuitNetwork.getSignalValueForMachine(cRestored.getMachineAt(2, 3)!.id, 'water'), 142);
+  assert.equal(cRestored.circuitNetwork.getSignalValueForMachine(cRestored.getMachineAt(3, 3)!.id, 'water'), 142);
+});
+
 
 
 

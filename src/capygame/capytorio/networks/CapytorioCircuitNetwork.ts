@@ -240,6 +240,7 @@ export class CapytorioCircuitNetwork {
   // Scratch containers reused per machine evaluation (zero per-tick allocations)
   private readonly combinedSignalScratch = new Map<string, number>();
   private readonly decodeScratch = { itemId: '', quality: 'normal' as CapytorioQualityId };
+  private readonly fluidReadoutScratch = { fluidId: null as string | null, amount: 0 };
   private readonly selectorEntryPool: Array<{ key: string; value: number }> = [];
   private readonly selectorEntriesScratch: Array<{ key: string; value: number }> = [];
   private accumOutRecord: Record<string, number> | null = null;
@@ -689,7 +690,13 @@ export class CapytorioCircuitNetwork {
     }
   }
 
-  public stepTick(machines: ReadonlyArray<CircuitMachineRef>): void {
+  public stepTick(
+    machines: ReadonlyArray<CircuitMachineRef>,
+    readMachineFluidSegment?: (
+      machineId: number,
+      out: { fluidId: string | null; amount: number }
+    ) => boolean
+  ): void {
     this.tickCounter++;
     if (this.wires.length === 0 && !this.topologyDirty && !this.needsEmptyCircuitReset) {
       return;
@@ -738,6 +745,28 @@ export class CapytorioCircuitNetwork {
         if (lastOut) {
           for (const [sigId, val] of lastOut) {
             this.emitFromMachine(m.id, sigId, val, true);
+          }
+        }
+      }
+
+      // FFF-442 Direct Pipe / Pipe-to-Ground / Storage Tank fluid segment readout
+      const isDirectFluidSensor =
+        m.variantItemId === 'pipe' ||
+        m.variantItemId === 'pipe_to_ground' ||
+        m.variantItemId === 'storage_tank';
+      if (
+        readMachineFluidSegment &&
+        (isDirectFluidSensor
+          ? m.circuitBehavior?.readContents !== false
+          : Boolean(m.circuitBehavior?.readContents))
+      ) {
+        if (
+          readMachineFluidSegment(m.id, this.fluidReadoutScratch) &&
+          this.fluidReadoutScratch.fluidId
+        ) {
+          const fluidAmt = Math.floor(this.fluidReadoutScratch.amount);
+          if (fluidAmt > 0) {
+            this.emitFromMachine(m.id, this.fluidReadoutScratch.fluidId, fluidAmt);
           }
         }
       }

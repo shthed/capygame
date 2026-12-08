@@ -22,6 +22,7 @@ import {
   type CapytorioItemShape,
   type CapytorioMachineType,
 } from '../core/CapytorioData';
+import { computeInserterDropOffsetInto } from '../core/CapytorioLogisticsMath';
 import {
   BELT_LANE_OFFSET_M,
   CapytorioFactoryEngine,
@@ -36,6 +37,7 @@ import {
   getBeltCurveShape,
   getCapytorioPlacementAnchor,
   getCapytorioToolFootprint,
+  isCapytorioInserterToolId,
   resolveCapytorioPlaceableSpec,
   tileKey,
   type CapytorioBlueprintEntry,
@@ -138,6 +140,7 @@ const MAX_TREE_ORANGE_INSTANCES = CAPYTORIO_MAX_ORANGE_BUDGET;
 const MAX_CLIFF_INSTANCES = 1024;
 const MAX_BLUEPRINT_GHOST_TILES = 256;
 const MAX_ALT_MODE_SPRITES = 384;
+const MAX_INSERTER_DROP_ARROWS = 512;
 const MAX_VISIBLE_RADIUS_TILES = CAPYTORIO_MIN_VIEW_RADIUS_TILES;
 const BELT_SURFACE_Y = 0.145;
 const INSERTER_UPPER_ARM_LEN = 1.65;
@@ -159,6 +162,8 @@ const _curvedLeftTierCounts: [number, number, number] = [0, 0, 0];
 const _curvedRightTierCounts: [number, number, number] = [0, 0, 0];
 const _itemPoseScratch: [number, number, number] = [0, 0, 0];
 const _tunnelRampScratch: [number, number] = [0, 0];
+const _dropOffsetScratch = { dx: 0, dz: 0 };
+const DIAGONAL_TURRET_FOOTPRINT = { width: 3, height: 3 } as const;
 const _shapeCounts: Record<CapytorioItemShape, number> = {
   ore: 0,
   plate: 0,
@@ -231,6 +236,17 @@ export function populateCapytorioAltBadgeSpec(
   }
   out.machineType = '';
   out.variantItemId = '';
+
+  // High-priority FFF-442 fluid mixing conflict alert
+  if (engine.fluidNetwork.hasMixingWarningForMachine(m.id)) {
+    const activeFluid = engine.fluidNetwork.getPrimaryFluidIdForMachine(m.id);
+    out.key = `warn:fluidmix:${activeFluid ?? 'mix'}`;
+    out.iconKind = 'warn_fluid_mix';
+    out.variantItemId = activeFluid ?? 'crude_oil';
+    out.accentCss = activeFluid ? CAPYTORIO_FLUID_SPECS[activeFluid].cssColor : '#f97316';
+    out.warn = true;
+    return true;
+  }
 
   // High-priority operational alerts (variant-aware power demand)
   if (getCapytorioMachineBasePowerDemandMw(m) > 0 && engine.powerEfficiency <= 0.05) {
@@ -401,7 +417,7 @@ export function populateCapytorioAltBadgeSpec(
     }
     if (m.variantItemId === 'pump') {
       engine.ensureFluidNetworkSynced();
-      const fluidId = engine.fluidNetwork.getActiveFluidIdForMachine(m.id);
+      const fluidId = m.pumpFilterFluidId ?? engine.fluidNetwork.getActiveFluidIdForMachine(m.id);
       if (fluidId) {
         out.key = `fluid:${fluidId}`;
         out.iconKind = 'fluid';
@@ -588,6 +604,15 @@ export function resolveMachineVisualScale(
     out[1] = 1.0;
     out[2] = 1.0;
   }
+}
+
+function shouldMirrorFluidBuildingX(variantItemId?: string): boolean {
+  return Boolean(
+    variantItemId &&
+      variantItemId !== 'burner_mining_drill' &&
+      canCapytorioToolFlip(variantItemId) &&
+      !isCapytorioInserterToolId(variantItemId)
+  );
 }
 
 function syncAsymmetricBuildingFlip(group: THREE.Group, flipped: boolean): void {
@@ -2266,6 +2291,7 @@ export class Capytorio3DRenderer {
   public readonly fluidPipeRenderer: CapytorioFluidPipeRenderer;
   private readonly proxyMachineInstanced: THREE.InstancedMesh;
   private readonly proxyBeltInstanced: THREE.InstancedMesh;
+  private readonly inserterDropArrowInstanced: THREE.InstancedMesh;
   private readonly flyingBotInstanced: THREE.InstancedMesh;
   private readonly flyingBeeWingInstanced: THREE.InstancedMesh;
   private readonly wildlifeControllers = new Map<
@@ -3425,6 +3451,33 @@ export class Capytorio3DRenderer {
       depthWrite: false,
     });
     this.altModePlaceholderMat.userData.sharedAsset = true;
+
+    // FFF-442 Off-center yellow drop-lane chevron markers for placed inserters in Alt-mode
+    const dropChevronGeo = new THREE.ConeGeometry(0.26, 0.56, 3);
+    dropChevronGeo.rotateX(-Math.PI * 0.5);
+    const dropChevronMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.sharedGeometries.push(dropChevronGeo);
+    this.sharedMaterials.push(dropChevronMat);
+    this.inserterDropArrowInstanced = new THREE.InstancedMesh(
+      dropChevronGeo,
+      dropChevronMat,
+      MAX_INSERTER_DROP_ARROWS
+    );
+    this.inserterDropArrowInstanced.frustumCulled = false;
+    this.inserterDropArrowInstanced.count = 0;
+    this.inserterDropArrowInstanced.visible = false;
+    this.inserterDropArrowInstanced.renderOrder = 18;
+    this.inserterDropArrowInstanced.layers.set(CAPY_CRISP_OVERLAY_LAYER);
+    this.inserterDropArrowInstanced.userData.ignoreCameraFade = true;
+    this.root.add(this.inserterDropArrowInstanced);
+    this.autoCullInstancedMeshes.push(this.inserterDropArrowInstanced);
 
     // Translucent 3D holographic ghost materials for blueprint placement preview
     this.ghostValidPrimaryMat = new THREE.MeshStandardMaterial({
@@ -6446,6 +6499,7 @@ export class Capytorio3DRenderer {
     const showAltMode = engine.altModeEnabled && lod.showAltMode;
     this.altModeRoot.visible = showAltMode;
     let altSpriteCount = 0;
+    let dropArrowCount = 0;
 
     if (useDetailedMachines || useDetailedBelts || renderItemsAtScale) {
     for (const [k, m] of engine.machines) {
@@ -6461,7 +6515,10 @@ export class Capytorio3DRenderer {
       const fwdDz = DIR_DZ[m.dir];
       const rightDx = -fwdDz;
       const rightDz = fwdDx;
-      const rotY = dirToRotY(m.dir);
+      const rotY =
+        m.variantItemId === 'flamethrower_turret' && typeof m.turretDir8 === 'number'
+          ? -(m.turretDir8 * (Math.PI * 0.25))
+          : dirToRotY(m.dir);
       const curveShape =
         m.type === 'belt' &&
         ((useDetailedBelts && beltsDirty) || (renderItemsAtScale && m.beltItems.length > 0))
@@ -6602,10 +6659,11 @@ export class Capytorio3DRenderer {
         }
 
         resolveMachineVisualScale(m.type, m.variantItemId, fp.width, fp.height, _scaleScratch);
+        const mirrorSignX = m.flipped && shouldMirrorFluidBuildingX(m.variantItemId) ? -1 : 1;
         group.position.set(wx, 0, wz);
         group.rotation.y = rotY;
         group.scale.set(
-          _scaleScratch[0] * subPixelShrink,
+          mirrorSignX * _scaleScratch[0] * subPixelShrink,
           _scaleScratch[1] * subPixelShrink,
           _scaleScratch[2] * subPixelShrink
         );
@@ -7036,13 +7094,56 @@ export class Capytorio3DRenderer {
                 : m.type === 'splitter'
                   ? 1.85
                   : 1.75;
+          const pulseScale =
+            _altBadgeScratch.iconKind === 'warn_fluid_mix'
+              ? 1.0 + 0.16 * Math.sin(timeSec * 8.0)
+              : 1.0;
           const badgeSize =
-            (isPipeFluid ? 1.04 : span >= 3 ? 1.88 : span === 2 ? 1.54 : 1.18) * subPixelShrink;
+            (isPipeFluid ? 1.04 : span >= 3 ? 1.88 : span === 2 ? 1.54 : 1.18) *
+            subPixelShrink *
+            pulseScale;
           sprite.position.set(wx, badgeY, wz);
           sprite.scale.set(badgeSize, badgeSize, 1);
           sprite.visible = true;
           altSpriteCount++;
         }
+      }
+
+      // FFF-442 Off-center yellow drop-lane chevron for placed inserters in Alt-mode (zero allocations)
+      if (
+        showAltMode &&
+        m.type === 'inserter' &&
+        isCapytorioFunctionalInserter(m) &&
+        dropArrowCount < MAX_INSERTER_DROP_ARROWS
+      ) {
+        const reach = getCapytorioInserterReach(m.variantItemId);
+        const tgtGx = m.gx + fwdDx * reach;
+        const tgtGz = m.gz + fwdDz * reach;
+        const tgtMachine = engine.getMachineAt(tgtGx, tgtGz);
+        const tgtBeltDir =
+          tgtMachine &&
+          (tgtMachine.type === 'belt' ||
+            tgtMachine.type === 'tunnel' ||
+            tgtMachine.type === 'splitter')
+            ? tgtMachine.dir
+            : null;
+        computeInserterDropOffsetInto(
+          m.dir,
+          tgtBeltDir,
+          Boolean(m.flipped),
+          CAPYTORIO_TILE_SIZE,
+          _dropOffsetScratch
+        );
+        _dummy.position.set(
+          capytorioGridToWorldX(tgtGx) + _dropOffsetScratch.dx,
+          0.38,
+          capytorioGridToWorldZ(tgtGz) + _dropOffsetScratch.dz
+        );
+        _dummy.rotation.set(0, rotY, 0);
+        _dummy.scale.setScalar(subPixelShrink);
+        _dummy.updateMatrix();
+        this.inserterDropArrowInstanced.setMatrixAt(dropArrowCount, _dummy.matrix);
+        dropArrowCount++;
       }
 
       // Render rigid 1:1 items riding along straight, curved, or 2x1 splitter lanes (zero shape distortion)
@@ -7107,10 +7208,15 @@ export class Capytorio3DRenderer {
     }
     }
 
-    // Hide unused pooled Alt-Mode sprites
+    // Hide unused pooled Alt-Mode sprites & drop-lane chevrons
     this.activeAltSpriteCount = altSpriteCount;
     for (let i = altSpriteCount; i < this.altModeSpritePool.length; i++) {
       this.altModeSpritePool[i].visible = false;
+    }
+    this.inserterDropArrowInstanced.count = dropArrowCount;
+    this.inserterDropArrowInstanced.visible = showAltMode && dropArrowCount > 0;
+    if (dropArrowCount > 0) {
+      this.inserterDropArrowInstanced.instanceMatrix.needsUpdate = true;
     }
 
     // Render spilled belt-end items tumbling and resting on the Capytorio meadow (rigid uniform scale, 0 extra draw calls)
@@ -7370,7 +7476,11 @@ export class Capytorio3DRenderer {
       this.ghostArrowMesh.visible = false;
     } else {
       const resolvedGhost = resolveCapytorioPlaceableSpec(engine.selectedTool);
-      const fp = getCapytorioToolFootprint(engine.selectedTool, engine.selectedDir);
+      const is8WayGhostTurret = engine.selectedTool === 'flamethrower_turret';
+      const fp =
+        is8WayGhostTurret && (engine.selectedTurretDir8 & 1) === 1
+          ? DIAGONAL_TURRET_FOOTPRINT
+          : getCapytorioToolFootprint(engine.selectedTool, engine.selectedDir);
       const anchor = getCapytorioPlacementAnchor(
         engine.hoveredGx,
         engine.hoveredGz,
@@ -7382,21 +7492,57 @@ export class Capytorio3DRenderer {
       this.cursorGroup.position.set(hWx, 0.01, hWz);
       this.cursorGroup.rotation.y = 0;
       this.ghostBodyMesh.scale.set(fp.width, 1, fp.height);
-      const arrowOffset = Math.max(fp.width, fp.height) * CAPYTORIO_TILE_SIZE * 0.28;
-      let lateralArrowX = 0;
-      let lateralArrowZ = 0;
-      if (canCapytorioToolFlip(engine.selectedTool)) {
-        const sideSign = engine.selectedFlipped ? 1 : -1;
-        const sideDist = CAPYTORIO_TILE_SIZE * 0.5;
-        lateralArrowX = -DIR_DZ[engine.selectedDir] * sideSign * sideDist;
-        lateralArrowZ = DIR_DX[engine.selectedDir] * sideSign * sideDist;
+      if (isCapytorioInserterToolId(engine.selectedTool)) {
+        const reach = getCapytorioInserterReach(engine.selectedTool);
+        const tgtGx = anchor.gx + DIR_DX[engine.selectedDir] * reach;
+        const tgtGz = anchor.gz + DIR_DZ[engine.selectedDir] * reach;
+        const tgtMachine = engine.getMachineAt(tgtGx, tgtGz);
+        const tgtBeltDir =
+          tgtMachine &&
+          (tgtMachine.type === 'belt' ||
+            tgtMachine.type === 'tunnel' ||
+            tgtMachine.type === 'splitter')
+            ? tgtMachine.dir
+            : null;
+        computeInserterDropOffsetInto(
+          engine.selectedDir,
+          tgtBeltDir,
+          engine.selectedFlipped,
+          CAPYTORIO_TILE_SIZE,
+          _dropOffsetScratch
+        );
+        this.ghostArrowMesh.position.set(
+          DIR_DX[engine.selectedDir] * reach * CAPYTORIO_TILE_SIZE + _dropOffsetScratch.dx,
+          0.48,
+          DIR_DZ[engine.selectedDir] * reach * CAPYTORIO_TILE_SIZE + _dropOffsetScratch.dz
+        );
+        this.ghostArrowMesh.rotation.y = dirToRotY(engine.selectedDir);
+      } else if (is8WayGhostTurret) {
+        const yaw = -(engine.selectedTurretDir8 * (Math.PI * 0.25));
+        const arrowOffset = Math.max(fp.width, fp.height) * CAPYTORIO_TILE_SIZE * 0.28;
+        this.ghostArrowMesh.position.set(
+          -Math.sin(yaw) * arrowOffset,
+          0.48,
+          -Math.cos(yaw) * arrowOffset
+        );
+        this.ghostArrowMesh.rotation.y = yaw;
+      } else {
+        const arrowOffset = Math.max(fp.width, fp.height) * CAPYTORIO_TILE_SIZE * 0.28;
+        let lateralArrowX = 0;
+        let lateralArrowZ = 0;
+        if (engine.selectedTool === 'burner_mining_drill') {
+          const sideSign = engine.selectedFlipped ? 1 : -1;
+          const sideDist = CAPYTORIO_TILE_SIZE * 0.5;
+          lateralArrowX = -DIR_DZ[engine.selectedDir] * sideSign * sideDist;
+          lateralArrowZ = DIR_DX[engine.selectedDir] * sideSign * sideDist;
+        }
+        this.ghostArrowMesh.position.set(
+          DIR_DX[engine.selectedDir] * arrowOffset + lateralArrowX,
+          0.48,
+          DIR_DZ[engine.selectedDir] * arrowOffset + lateralArrowZ
+        );
+        this.ghostArrowMesh.rotation.y = dirToRotY(engine.selectedDir);
       }
-      this.ghostArrowMesh.position.set(
-        DIR_DX[engine.selectedDir] * arrowOffset + lateralArrowX,
-        0.48,
-        DIR_DZ[engine.selectedDir] * arrowOffset + lateralArrowZ
-      );
-      this.ghostArrowMesh.rotation.y = dirToRotY(engine.selectedDir);
       const allowWater = engine.selectedTool === 'offshore_pump';
       const allowReplaceBelts =
         resolvedGhost?.baseType === 'splitter' || resolvedGhost?.baseType === 'tunnel';
@@ -7483,7 +7629,9 @@ export class Capytorio3DRenderer {
                   anchorGz + entry.dz,
                   eVariant
                 )
-              : true
+              : true,
+            Boolean(entry.flipped),
+            eVariant === 'flamethrower_turret' ? entry.turretDir8 : undefined
           );
           for (let ti = 0; ti < fluidTpls.length; ti++) {
             const ports = fluidTpls[ti].ports;
@@ -7499,7 +7647,12 @@ export class Capytorio3DRenderer {
         const entry = entries[i];
         const gx = anchorGx + entry.dx;
         const gz = anchorGz + entry.dz;
-        const efp = getCapytorioToolFootprint(entry.toolId, entry.dir);
+        const efp =
+          entry.toolId === 'flamethrower_turret' &&
+          entry.turretDir8 !== undefined &&
+          (entry.turretDir8 & 1) === 1
+            ? DIAGONAL_TURRET_FOOTPRINT
+            : getCapytorioToolFootprint(entry.toolId, entry.dir);
         const existingAt = engine.machines.get(tileKey(gx, gz));
         let selfOverlaps = false;
         for (let ox = 0; ox < efp.width && !selfOverlaps; ox++) {
@@ -7603,10 +7756,15 @@ export class Capytorio3DRenderer {
             pipeGhostArms[d].visible = (mask & (1 << d)) !== 0;
           }
         } else {
-          ghostGroup.rotation.set(0, dirToRotY(entry.dir), 0);
+          const ghostRotY =
+            entry.toolId === 'flamethrower_turret' && typeof entry.turretDir8 === 'number'
+              ? -(entry.turretDir8 * (Math.PI * 0.25))
+              : dirToRotY(entry.dir);
+          ghostGroup.rotation.set(0, ghostRotY, 0);
         }
+        const ghostMirrorX = entry.flipped && shouldMirrorFluidBuildingX(entry.toolId) ? -1 : 1;
         ghostGroup.scale.set(
-          _scaleScratch[0] * subPixelShrink,
+          ghostMirrorX * _scaleScratch[0] * subPixelShrink,
           _scaleScratch[1] * subPixelShrink,
           _scaleScratch[2] * subPixelShrink
         );

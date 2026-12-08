@@ -7,6 +7,7 @@ export type CapytorioAltIconKind =
   | 'warn_fuel'
   | 'warn_steam'
   | 'warn_ore'
+  | 'warn_fluid_mix'
   | 'water'
   | 'fluid'
   | 'lab_science'
@@ -1001,6 +1002,10 @@ export function drawCapytorioAltBadgeToCanvas(
       break;
     case 'warn_ore':
       drawItemShapeIcon(ctx, 'ore', '#f59e0b');
+      drawRedSlashOverlay(ctx);
+      break;
+    case 'warn_fluid_mix':
+      drawFluidGlyph(spec.variantItemId || 'crude_oil', spec.accentCss || '#f97316');
       drawRedSlashOverlay(ctx);
       break;
     case 'water':

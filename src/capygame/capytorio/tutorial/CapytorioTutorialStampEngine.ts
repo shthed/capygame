@@ -11,6 +11,7 @@ import {
   type CapytorioMachineType,
   type CapytorioRecipeId,
 } from '../core/CapytorioData';
+import { canCapytorioToolFlip, isCapytorioInserterToolId } from '../core/CapytorioLogisticsMath';
 import type { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
 import {
   canPlaceDryRect,
@@ -226,10 +227,12 @@ export function instantiateTutorialStamp(
     };
     if (entry.recipeId) build.recipeId = entry.recipeId;
     if (entry.chestSlotLimit !== undefined) build.chestSlotLimit = entry.chestSlotLimit;
-    if (entry.flipped !== undefined) {
-      build.flipped = effectiveMirror ? !entry.flipped : entry.flipped;
-    } else if (effectiveMirror) {
-      build.flipped = true;
+    if (canCapytorioToolFlip(resolvedToolId)) {
+      if (entry.flipped !== undefined) {
+        build.flipped = effectiveMirror ? !entry.flipped : entry.flipped;
+      } else if (effectiveMirror && !isCapytorioInserterToolId(resolvedToolId)) {
+        build.flipped = true;
+      }
     }
     if (entry.thought) build.thought = entry.thought;
     machines.push(build);

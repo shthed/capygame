@@ -24,12 +24,202 @@ export interface SplitterPortCoords {
   rightOutGz: number;
 }
 
+export type CapytorioDir8 = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7; // 0=N, 1=NE, 2=E, 3=SE, 4=S, 5=SW, 6=W, 7=NW
+export type CapytorioFlipAxis = 'horizontal' | 'vertical';
+
+export interface EntityFlipTransformResult {
+  dir: CapytorioGridDir;
+  flipped: boolean;
+}
+
+export interface InserterDropOffsetCoords {
+  dx: number;
+  dz: number;
+}
+
 /**
- * Returns true if the given building tool/variant supports horizontal flipping to switch
- * its asymmetric side output (Factorio 2.1 Burner mining drill left/right output chute).
+ * FFF-442 canonical set of flippable entities:
+ * - All 6 inserter tiers (drop-lane flipping)
+ * - Pumpjack & Burner mining drill (corner nozzle / side chute)
+ * - Asymmetric multi-port fluid machines & fluid-active assembling machines (2/3)
+ * Train stops and rail signals remain strictly non-flippable.
+ */
+const CAPYTORIO_FLIPPABLE_TOOL_IDS: ReadonlySet<string> = new Set([
+  // All Inserters
+  'burner_inserter',
+  'inserter',
+  'long_handed_inserter',
+  'fast_inserter',
+  'bulk_inserter',
+  'stack_inserter',
+  // Pumpjack & Burner Miner
+  'pumpjack',
+  'burner_mining_drill',
+  // Asymmetric Multi-Port Fluid Machines & Fluid-Active Assemblers
+  'oil_refinery',
+  'chemical_plant',
+  'biochamber',
+  'electromagnetic_plant',
+  'cryogenic_plant',
+  'foundry',
+  'thruster',
+  'fusion_reactor',
+  'fusion_generator',
+  'assembling_machine_2',
+  'assembling_machine_3',
+]);
+
+export function isCapytorioInserterToolId(toolOrVariantId?: string): boolean {
+  return (
+    toolOrVariantId === 'inserter' ||
+    toolOrVariantId === 'burner_inserter' ||
+    toolOrVariantId === 'long_handed_inserter' ||
+    toolOrVariantId === 'fast_inserter' ||
+    toolOrVariantId === 'bulk_inserter' ||
+    toolOrVariantId === 'stack_inserter'
+  );
+}
+
+/**
+ * Returns true for centered-port fluid assemblers (`assembling_machine_2` / `assembling_machine_3`),
+ * which are left-right symmetric and only flip along their fluid axis (reversing `dir`, never toggling `flipped`).
+ */
+export function isCapytorioCenteredFluidAssembler(toolOrVariantId?: string): boolean {
+  return toolOrVariantId === 'assembling_machine_2' || toolOrVariantId === 'assembling_machine_3';
+}
+
+/**
+ * Returns true for chiral asymmetric buildings (e.g. `pumpjack`, `burner_mining_drill`, `oil_refinery`,
+ * `chemical_plant`, `foundry`, etc.) where any 2D reflection (`[H]` or `[V]`) toggles `flipped`
+ * in addition to reversing parallel `dir`, matching blueprint H/V reflection and Three.js `scale.x = -1`.
+ */
+export function isCapytorioChiralBuilding(toolOrVariantId?: string): boolean {
+  if (!toolOrVariantId) return false;
+  return (
+    CAPYTORIO_FLIPPABLE_TOOL_IDS.has(toolOrVariantId) &&
+    !isCapytorioInserterToolId(toolOrVariantId) &&
+    !isCapytorioCenteredFluidAssembler(toolOrVariantId)
+  );
+}
+
+/**
+ * Returns true if the given building tool/variant supports FFF-442 `[H]` / `[V]` flipping.
+ * Train stops and rail signals strictly return `false`.
  */
 export function canCapytorioToolFlip(toolOrVariantId?: string): boolean {
-  return toolOrVariantId === 'burner_mining_drill';
+  if (!toolOrVariantId) return false;
+  return CAPYTORIO_FLIPPABLE_TOOL_IDS.has(toolOrVariantId);
+}
+
+/**
+ * Zero-allocation FFF-442 entity flip transform:
+ * - Chiral asymmetric buildings (`pumpjack`, `oil_refinery`, `burner_mining_drill`, etc.): true 2D
+ *   reflection — reverses `dir` when parallel to the flip axis AND toggles `flipped` on both axes.
+ * - Centered-port fluid assemblers (`assembling_machine_2`/`3`): reverses `dir` when flipped along
+ *   their fluid axis and keeps `flipped = false` (no double-inversion).
+ * - Inserters / default: parallel reverses `dir`, perpendicular toggles `flipped` (drop-lane swap).
+ */
+export function computeEntityFlipTransformInto(
+  dir: CapytorioGridDir,
+  flipped: boolean,
+  axis: CapytorioFlipAxis,
+  out: EntityFlipTransformResult,
+  toolOrVariantId?: string
+): EntityFlipTransformResult {
+  const isParallel =
+    (axis === 'vertical' && (dir === 0 || dir === 2)) ||
+    (axis === 'horizontal' && (dir === 1 || dir === 3));
+  if (isCapytorioCenteredFluidAssembler(toolOrVariantId)) {
+    out.dir = isParallel ? (((dir + 2) & 3) as CapytorioGridDir) : dir;
+    out.flipped = false;
+    return out;
+  }
+  if (isCapytorioChiralBuilding(toolOrVariantId)) {
+    out.dir = isParallel ? (((dir + 2) & 3) as CapytorioGridDir) : dir;
+    out.flipped = !flipped;
+    return out;
+  }
+  if (isParallel) {
+    out.dir = ((dir + 2) & 3) as CapytorioGridDir;
+    out.flipped = flipped;
+  } else {
+    out.dir = dir;
+    out.flipped = !flipped;
+  }
+  return out;
+}
+
+export function computeEntityFlipTransform(
+  dir: CapytorioGridDir,
+  flipped: boolean,
+  axis: CapytorioFlipAxis,
+  toolOrVariantId?: string
+): EntityFlipTransformResult {
+  return computeEntityFlipTransformInto(dir, flipped, axis, { dir, flipped }, toolOrVariantId);
+}
+
+/**
+ * FFF-442 canonical inserter belt drop-lane rule (`0 = Left`, `1 = Right` relative to belt travel):
+ * - Perpendicular belt: default (`!flipped`) drops on the FAR lane; `flipped` drops on the NEAR lane.
+ * - Parallel belt (along or against): default (`!flipped`) drops on the RIGHT-HAND lane from
+ *   the inserter's facing perspective; `flipped` drops on the LEFT-HAND lane.
+ */
+export function computeInserterBeltDropLane(
+  inserterDir: CapytorioGridDir,
+  beltDir: CapytorioGridDir,
+  inserterFlipped: boolean = false
+): 0 | 1 {
+  const iDx = CAPYTORIO_DIR_DX[inserterDir];
+  const iDz = CAPYTORIO_DIR_DZ[inserterDir];
+  const bDx = CAPYTORIO_DIR_DX[beltDir];
+  const bDz = CAPYTORIO_DIR_DZ[beltDir];
+  const dot = iDx * bDx + iDz * bDz;
+  if (dot === 0) {
+    // Perpendicular: belt right vector = (-bDz, bDx)
+    const bRightDx = -bDz;
+    const bRightDz = bDx;
+    const approachesFromBeltLeft = iDx === bRightDx && iDz === bRightDz;
+    const farLane: 0 | 1 = approachesFromBeltLeft ? 1 : 0;
+    return inserterFlipped ? (farLane === 1 ? 0 : 1) : farLane;
+  }
+  // Parallel (along or opposing): inserter's right-hand side equals belt's right lane iff same direction
+  const sameDir = inserterDir === beltDir;
+  const defaultLane: 0 | 1 = sameDir ? 1 : 0;
+  return inserterFlipped ? (defaultLane === 1 ? 0 : 1) : defaultLane;
+}
+
+/**
+ * Zero-allocation world-space drop-lane arrow offset (`±0.22` tile units) from target tile center
+ * for inserter Alt-mode chevrons and cursor ghost previews.
+ */
+export function computeInserterDropOffsetInto(
+  inserterDir: CapytorioGridDir,
+  targetBeltDir: CapytorioGridDir | null,
+  inserterFlipped: boolean,
+  tileSize: number,
+  out: InserterDropOffsetCoords
+): InserterDropOffsetCoords {
+  const offsetMag = tileSize * 0.22;
+  if (targetBeltDir !== null) {
+    const lane = computeInserterBeltDropLane(inserterDir, targetBeltDir, inserterFlipped);
+    const bDx = CAPYTORIO_DIR_DX[targetBeltDir];
+    const bDz = CAPYTORIO_DIR_DZ[targetBeltDir];
+    const bRightDx = -bDz;
+    const bRightDz = bDx;
+    const sign = lane === 1 ? 1 : -1;
+    out.dx = bRightDx * sign * offsetMag;
+    out.dz = bRightDz * sign * offsetMag;
+    return out;
+  }
+  // Fallback when no belt is under the drop tile yet: offset laterally along inserter right/left
+  const iDx = CAPYTORIO_DIR_DX[inserterDir];
+  const iDz = CAPYTORIO_DIR_DZ[inserterDir];
+  const iRightDx = -iDz;
+  const iRightDz = iDx;
+  const sign = inserterFlipped ? -1 : 1;
+  out.dx = iRightDx * sign * offsetMag;
+  out.dz = iRightDz * sign * offsetMag;
+  return out;
 }
 
 /**
