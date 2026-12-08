@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.92.0] - 2026-12-08
+## [1.92.0] - 2026-12-08 ([#127](https://github.com/shthed/capygame/pull/127))
 
 - Guarded Capytorio hand-mining against pressurized fluid patches (`Crude oil`, `Sulfuric acid`, `Lithium brine`, `Fluorine`), `Uranium ore`, and `Tungsten ore` with throttled tool hints, fluid-well minimum-yield decay floors, resource-aware `[Q]` pipette selection, and finite persisted Swamp World marsh foraging spots. *(Est. ~1d by hand / ~10m AI)*
 - Activated the full live fluid-to-barrel pipeline across all 9 barrelable fluids (18 `Fill`/`Empty` barrel recipes unlocked by `Fluid handling`), adding dynamic `Assembling machine 2`/`3` fluid output ports, zero-loss output-full backpressure holds, Factorio 1.1 and 2.0 blueprint fill-barrel import support, and full Inventory/filter picker visibility. *(Est. ~1.5d by hand / ~12m AI)*
