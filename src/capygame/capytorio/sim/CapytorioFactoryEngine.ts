@@ -2286,6 +2286,9 @@ export class CapytorioFactoryEngine {
       },
       set clipboardToolState(v) {
         self.clipboardToolState = v;
+        if (v !== 'off') {
+          self.clearHeldToolForClipboard();
+        }
       },
       get clipboard() {
         return self.clipboard;
@@ -4429,6 +4432,13 @@ export class CapytorioFactoryEngine {
     this.recentTools = next;
   }
 
+  private clearHeldToolForClipboard(): void {
+    this.selectedTool = 'mine';
+    this.activeRailPlannerPreview = null;
+    this.railGhostLocked = false;
+    this.railGhostLockedTarget = null;
+  }
+
   public equipPlaceableTool(toolId: string, promoteToRecent: boolean = false): boolean {
     if (toolId === 'mine' || toolId === 'demolish') {
       this.selectedTool = toolId;
@@ -4445,6 +4455,9 @@ export class CapytorioFactoryEngine {
         : null;
     if (!canonical) return false;
     this.selectedTool = canonical;
+    if (resolved) {
+      this.clearInspection();
+    }
     if (canonical !== 'rail') {
       this.activeRailPlannerPreview = null;
       this.railGhostLocked = false;
@@ -6085,6 +6098,7 @@ export class CapytorioFactoryEngine {
         this.consumePocketItem('space_platform_foundation', 1);
       }
       this.topologyRevision++;
+      this.clearInspection();
       this.emitTriggerEvent(
         { type: 'build-entity', targetId: 'space_platform_foundation', count: 1 },
         this.activeStepCallbacks
@@ -6095,12 +6109,19 @@ export class CapytorioFactoryEngine {
     // Intercept all 12 paintable surface tiles (`landfill`, `stone_brick`, `concrete`, `hazard_concrete`,
     // `refined_concrete`, `refined_hazard_concrete`, `ice_platform`, `foundation`, Swamp World soils)
     if (isCapytorioTileOverlayItem(toolOrType)) {
-      return this.placeTileOverlay(toolOrType, gx, gz);
+      const tileRes = this.placeTileOverlay(toolOrType, gx, gz);
+      if (tileRes.ok) {
+        this.clearInspection();
+      }
+      return tileRes;
     }
 
     // Intercept thrown `cliff_explosives` terraforming charges directly on cliff tiles
     if (toolOrType === 'cliff_explosives' || toolOrType === 'cliff-explosives') {
       const blast = this.throwCliffExplosivesAt(gx, gz);
+      if (blast.ok) {
+        this.clearInspection();
+      }
       return blast.ok ? { ok: true } : { ok: false, reason: blast.reason };
     }
 
@@ -6143,7 +6164,11 @@ export class CapytorioFactoryEngine {
           isCapytorioRollingStockVariant(variantItemId))) ||
       (this.vehicleSystem !== null && isCapytorioVehicleVariant(variantItemId))
     ) {
-      return this.placeRailOrVehicleVariant(variantItemId, gx, gz, dir);
+      const rvRes = this.placeRailOrVehicleVariant(variantItemId, gx, gz, dir);
+      if (rvRes.ok) {
+        this.clearInspection();
+      }
+      return rvRes;
     }
     const resolvedFlipped =
       canCapytorioToolFlip(variantItemId)
@@ -6194,6 +6219,7 @@ export class CapytorioFactoryEngine {
       if (sameTool) {
         const rotated = this.rotateMachineAt(existingAnchor.gx, existingAnchor.gz);
         if (rotated !== null) {
+          this.clearInspection();
           return { ok: true, machine: existingAnchor };
         }
         return { ok: false, reason: 'Not enough room to rotate this building here' };
@@ -6295,10 +6321,7 @@ export class CapytorioFactoryEngine {
         this.machineListDirty = true;
         this.topologyRevision++;
         this.circuitNetwork.markDirty();
-        this.inspectedKey = key;
-        this.inspectedTile = { gx, gz };
-        this.inspectedTrainId = null;
-        this.inspectedVehicleId = null;
+        this.clearInspection();
         this.recordRecentTool(resolved.id);
         this.recordHistoryDelta(
           `Replace ${oldSpec?.shortName ?? existingVariant} -> ${resolved.shortName}`,
@@ -6641,8 +6664,7 @@ export class CapytorioFactoryEngine {
     this.topologyRevision++;
     this.heatNetwork.markDirty();
     this.circuitNetwork.markDirty();
-    this.inspectedKey = key;
-    this.inspectedTile = { gx, gz };
+    this.clearInspection();
     this.score += 10;
     this.recordRecentTool(resolved.id);
     this.ensureFluidNetworkSynced();
@@ -11817,6 +11839,9 @@ export class CapytorioFactoryEngine {
   ): void {
     if (shape) this.selectionShape = shape;
     this.pasteAnchor = null;
+    if (state !== 'off') {
+      this.clearHeldToolForClipboard();
+    }
     if (state === 'paste') {
       if (!this.clipboard || this.clipboard.entries.length === 0) {
         // Automatically remember the most recently copied/cut selection from the library
@@ -11868,6 +11893,7 @@ export class CapytorioFactoryEngine {
     this.pasteAnchor = null;
     if (this.clipboard && this.clipboard.entries.length > 0) {
       this.clipboardToolState = 'paste';
+      this.clearHeldToolForClipboard();
       this.previewSelectedKeys.clear();
       return true;
     }
@@ -12502,6 +12528,7 @@ export class CapytorioFactoryEngine {
       label: savedBp.label,
     };
     this.clipboardToolState = 'paste';
+    this.clearHeldToolForClipboard();
     this.pasteAnchor = null;
     return { count: entries.length, mode };
   }
@@ -12629,11 +12656,13 @@ export class CapytorioFactoryEngine {
     const existing = this.getMachineAt(gx, gz);
     if (existing) {
       const toolId = existing.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[existing.type];
+      this.clipboardToolState = 'off';
+      this.previewSelectedKeys.clear();
+      this.previewSelectedExtraTiles.clear();
       this.selectedTool = toolId;
       this.selectedDir = existing.dir;
       this.selectedFlipped = canCapytorioToolFlip(toolId) ? Boolean(existing.flipped) : false;
-      this.inspectedKey = tileKey(existing.gx, existing.gz);
-      this.inspectedTile = { gx: existing.gx, gz: existing.gz };
+      this.clearInspection();
       if (existing.type === 'assembler' && existing.recipeId) {
         this.selectedRecipeId = existing.recipeId;
       }
@@ -12650,9 +12679,16 @@ export class CapytorioFactoryEngine {
         this.railNetwork.getSegmentAt(gx, gz, true) !== null ||
         this.railNetwork.hasGhostRailAt(gx, gz))
     ) {
+      this.clipboardToolState = 'off';
+      this.previewSelectedKeys.clear();
+      this.previewSelectedExtraTiles.clear();
       this.selectedTool = 'rail';
+      this.clearInspection();
       this.recordRecentTool('rail');
       return { tool: 'rail', picked: true };
+    }
+    if (this.clipboardToolState !== 'off') {
+      this.clearClipboard();
     }
     this.selectedTool = 'mine';
     this.activeRailPlannerPreview = null;

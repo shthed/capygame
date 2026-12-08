@@ -495,7 +495,8 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
               >
                 {unifiedInventory.entries.map((entry) => {
                   const { meta, count: qty, placeable } = entry;
-                  const isEquipped = snap.selectedTool === meta.id;
+                  const isEquipped =
+                    snap.clipboard.toolState === 'off' && snap.selectedTool === meta.id;
                   const isSelectedInv = selectedInventoryEntryId
                     ? selectedInventoryEntryId === meta.id
                     : isEquipped;

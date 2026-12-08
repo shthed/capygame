@@ -6770,7 +6770,7 @@ export class Capytorio3DRenderer {
       );
     }
     if (this.railRenderer) {
-      const st = engine.selectedTool;
+      const st = engine.clipboardToolState === 'off' ? engine.selectedTool : 'mine';
       const showSignalBlocks =
         engine.showRailSignalBlocks ||
         st === 'rail' ||

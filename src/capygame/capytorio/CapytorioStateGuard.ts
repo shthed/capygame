@@ -545,4 +545,306 @@ export function resolveContextualHelpPediaTarget<TTile extends ContextualHelpTil
   };
 }
 
+export interface CapytorioGridPoint2D {
+  gx: number;
+  gz: number;
+}
 
+export interface CapytorioViewportPoint2D {
+  x: number;
+  y: number;
+}
+
+export interface CapytorioViewportRectLike {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Builds the 4 world-plane ground corners for an axis-aligned Capytorio drag selection box.
+ * Preserves the exact world starting anchor `(startFGx, startFGz)` so camera/WASD movement
+ * never drags the starting corner along with the screen.
+ */
+export function buildCapytorioSelectionBoxGridCorners(
+  startFGx: number,
+  startFGz: number,
+  endFGx: number,
+  endFGz: number,
+  minSpanTiles: number = 0.06
+): [CapytorioGridPoint2D, CapytorioGridPoint2D, CapytorioGridPoint2D, CapytorioGridPoint2D] {
+  let x0 = startFGx;
+  let x1 = endFGx;
+  let z0 = startFGz;
+  let z1 = endFGz;
+  if (Math.abs(x1 - x0) < minSpanTiles) {
+    const half = minSpanTiles * 0.5;
+    x0 -= half;
+    x1 += half;
+  }
+  if (Math.abs(z1 - z0) < minSpanTiles) {
+    const half = minSpanTiles * 0.5;
+    z0 -= half;
+    z1 += half;
+  }
+  return [
+    { gx: x0, gz: z0 },
+    { gx: x1, gz: z0 },
+    { gx: x1, gz: z1 },
+    { gx: x0, gz: z1 },
+  ];
+}
+
+let _clipInBuf = new Float32Array(256 * 4);
+let _clipOutBuf = new Float32Array(512 * 4);
+const _boxCornerFlatScratch = new Float32Array(8);
+
+function ensureClipScratchCapacity(vertexCount: number): void {
+  const neededIn = vertexCount * 4;
+  if (_clipInBuf.length < neededIn) {
+    _clipInBuf = new Float32Array(Math.max(neededIn, _clipInBuf.length * 2));
+  }
+  const neededOut = (vertexCount * 2 + 4) * 4;
+  if (_clipOutBuf.length < neededOut) {
+    _clipOutBuf = new Float32Array(Math.max(neededOut, _clipOutBuf.length * 2));
+  }
+}
+
+function projectFlatGridPolygonToViewportInto(
+  flatGridCoords: ArrayLike<number>,
+  vertexCount: number,
+  viewProjElements: ArrayLike<number>,
+  worldOriginX: number,
+  worldOriginZ: number,
+  tileSize: number,
+  worldY: number,
+  viewport: CapytorioViewportRectLike,
+  outXY: Float32Array
+): number {
+  if (vertexCount < 2 || viewport.width <= 0 || viewport.height <= 0 || outXY.length < 4) {
+    return 0;
+  }
+
+  ensureClipScratchCapacity(vertexCount);
+
+  const m0 = viewProjElements[0];
+  const m1 = viewProjElements[1];
+  const m2 = viewProjElements[2];
+  const m3 = viewProjElements[3];
+  const m4 = viewProjElements[4];
+  const m5 = viewProjElements[5];
+  const m6 = viewProjElements[6];
+  const m7 = viewProjElements[7];
+  const m8 = viewProjElements[8];
+  const m9 = viewProjElements[9];
+  const m10 = viewProjElements[10];
+  const m11 = viewProjElements[11];
+  const m12 = viewProjElements[12];
+  const m13 = viewProjElements[13];
+  const m14 = viewProjElements[14];
+  const m15 = viewProjElements[15];
+
+  for (let i = 0; i < vertexCount; i++) {
+    const wx = worldOriginX + flatGridCoords[i * 2] * tileSize;
+    const wz = worldOriginZ + flatGridCoords[i * 2 + 1] * tileSize;
+    const base = i * 4;
+    _clipInBuf[base] = m0 * wx + m4 * worldY + m8 * wz + m12;
+    _clipInBuf[base + 1] = m1 * wx + m5 * worldY + m9 * wz + m13;
+    _clipInBuf[base + 2] = m2 * wx + m6 * worldY + m10 * wz + m14;
+    _clipInBuf[base + 3] = m3 * wx + m7 * worldY + m11 * wz + m15;
+  }
+
+  // Sutherland-Hodgman clip against near plane: z + w >= NEAR_EPS
+  const NEAR_EPS = 0.001;
+  let outVerts = 0;
+  let prevBase = (vertexCount - 1) * 4;
+  let prevX = _clipInBuf[prevBase];
+  let prevY = _clipInBuf[prevBase + 1];
+  let prevZ = _clipInBuf[prevBase + 2];
+  let prevW = _clipInBuf[prevBase + 3];
+  let prevDist = prevZ + prevW - NEAR_EPS;
+
+  for (let i = 0; i < vertexCount; i++) {
+    const currBase = i * 4;
+    const currX = _clipInBuf[currBase];
+    const currY = _clipInBuf[currBase + 1];
+    const currZ = _clipInBuf[currBase + 2];
+    const currW = _clipInBuf[currBase + 3];
+    const currDist = currZ + currW - NEAR_EPS;
+
+    if (currDist >= 0) {
+      if (prevDist < 0) {
+        const t = prevDist / (prevDist - currDist);
+        const ob = outVerts * 4;
+        _clipOutBuf[ob] = prevX + (currX - prevX) * t;
+        _clipOutBuf[ob + 1] = prevY + (currY - prevY) * t;
+        _clipOutBuf[ob + 2] = prevZ + (currZ - prevZ) * t;
+        _clipOutBuf[ob + 3] = prevW + (currW - prevW) * t;
+        outVerts++;
+      }
+      const ob = outVerts * 4;
+      _clipOutBuf[ob] = currX;
+      _clipOutBuf[ob + 1] = currY;
+      _clipOutBuf[ob + 2] = currZ;
+      _clipOutBuf[ob + 3] = currW;
+      outVerts++;
+    } else if (prevDist >= 0) {
+      const t = prevDist / (prevDist - currDist);
+      const ob = outVerts * 4;
+      _clipOutBuf[ob] = prevX + (currX - prevX) * t;
+      _clipOutBuf[ob + 1] = prevY + (currY - prevY) * t;
+      _clipOutBuf[ob + 2] = prevZ + (currZ - prevZ) * t;
+      _clipOutBuf[ob + 3] = prevW + (currW - prevW) * t;
+      outVerts++;
+    }
+
+    prevBase = currBase;
+    prevX = currX;
+    prevY = currY;
+    prevZ = currZ;
+    prevW = currW;
+    prevDist = currDist;
+  }
+
+  const maxOutPoints = outXY.length >> 1;
+  let written = 0;
+  for (let i = 0; i < outVerts && written < maxOutPoints; i++) {
+    const ob = i * 4;
+    const invW = 1 / Math.max(1e-4, _clipOutBuf[ob + 3]);
+    const ndcX = _clipOutBuf[ob] * invW;
+    const ndcY = _clipOutBuf[ob + 1] * invW;
+    if (!Number.isFinite(ndcX) || !Number.isFinite(ndcY)) continue;
+    outXY[written * 2] = viewport.left + (ndcX + 1) * 0.5 * viewport.width;
+    outXY[written * 2 + 1] = viewport.top + (1 - ndcY) * 0.5 * viewport.height;
+    written++;
+  }
+  return written;
+}
+
+let _gridFlatScratch = new Float32Array(256 * 2);
+
+/**
+ * Zero-allocation projection of an axis-aligned world selection box into caller-provided `outXY`
+ * (`[x0, y0, x1, y1, ...]`). Returns the number of projected 2D points written.
+ */
+export function projectCapytorioSelectionBoxToViewportInto(
+  startFGx: number,
+  startFGz: number,
+  endFGx: number,
+  endFGz: number,
+  viewProjElements: ArrayLike<number>,
+  worldOriginX: number,
+  worldOriginZ: number,
+  tileSize: number,
+  worldY: number,
+  viewport: CapytorioViewportRectLike,
+  outXY: Float32Array,
+  minSpanTiles: number = 0.06
+): number {
+  let x0 = startFGx;
+  let x1 = endFGx;
+  let z0 = startFGz;
+  let z1 = endFGz;
+  if (Math.abs(x1 - x0) < minSpanTiles) {
+    const half = minSpanTiles * 0.5;
+    x0 -= half;
+    x1 += half;
+  }
+  if (Math.abs(z1 - z0) < minSpanTiles) {
+    const half = minSpanTiles * 0.5;
+    z0 -= half;
+    z1 += half;
+  }
+  _boxCornerFlatScratch[0] = x0;
+  _boxCornerFlatScratch[1] = z0;
+  _boxCornerFlatScratch[2] = x1;
+  _boxCornerFlatScratch[3] = z0;
+  _boxCornerFlatScratch[4] = x1;
+  _boxCornerFlatScratch[5] = z1;
+  _boxCornerFlatScratch[6] = x0;
+  _boxCornerFlatScratch[7] = z1;
+  return projectFlatGridPolygonToViewportInto(
+    _boxCornerFlatScratch,
+    4,
+    viewProjElements,
+    worldOriginX,
+    worldOriginZ,
+    tileSize,
+    worldY,
+    viewport,
+    outXY
+  );
+}
+
+/**
+ * Zero-allocation projection of a closed world-ground polygon into caller-provided `outXY`
+ * (`[x0, y0, x1, y1, ...]`). Returns the number of projected 2D points written.
+ */
+export function projectCapytorioGridPolygonToViewportInto(
+  gridPoints: ReadonlyArray<CapytorioGridPoint2D>,
+  viewProjElements: ArrayLike<number>,
+  worldOriginX: number,
+  worldOriginZ: number,
+  tileSize: number,
+  worldY: number,
+  viewport: CapytorioViewportRectLike,
+  outXY: Float32Array
+): number {
+  const count = gridPoints.length;
+  if (count < 2) return 0;
+  if (_gridFlatScratch.length < count * 2) {
+    _gridFlatScratch = new Float32Array(Math.max(count * 2, _gridFlatScratch.length * 2));
+  }
+  for (let i = 0; i < count; i++) {
+    _gridFlatScratch[i * 2] = gridPoints[i].gx;
+    _gridFlatScratch[i * 2 + 1] = gridPoints[i].gz;
+  }
+  return projectFlatGridPolygonToViewportInto(
+    _gridFlatScratch,
+    count,
+    viewProjElements,
+    worldOriginX,
+    worldOriginZ,
+    tileSize,
+    worldY,
+    viewport,
+    outXY
+  );
+}
+
+let _allocProjScratch = new Float32Array(128 * 2);
+
+/**
+ * Convenience allocating wrapper around `projectCapytorioGridPolygonToViewportInto` for tests
+ * and non-hot-loop callers.
+ */
+export function projectCapytorioGridPolygonToViewport(
+  gridPoints: ReadonlyArray<CapytorioGridPoint2D>,
+  viewProjElements: ArrayLike<number>,
+  worldOriginX: number,
+  worldOriginZ: number,
+  tileSize: number,
+  worldY: number,
+  viewport: CapytorioViewportRectLike
+): CapytorioViewportPoint2D[] {
+  const needed = (gridPoints.length * 2 + 4) * 2;
+  if (_allocProjScratch.length < needed) {
+    _allocProjScratch = new Float32Array(Math.max(needed, _allocProjScratch.length * 2));
+  }
+  const written = projectCapytorioGridPolygonToViewportInto(
+    gridPoints,
+    viewProjElements,
+    worldOriginX,
+    worldOriginZ,
+    tileSize,
+    worldY,
+    viewport,
+    _allocProjScratch
+  );
+  const out: CapytorioViewportPoint2D[] = new Array(written);
+  for (let i = 0; i < written; i++) {
+    out[i] = { x: _allocProjScratch[i * 2], y: _allocProjScratch[i * 2 + 1] };
+  }
+  return out;
+}

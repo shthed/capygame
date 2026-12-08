@@ -439,12 +439,15 @@ export const CapyGameView: React.FC = () => {
     active: boolean;
     mode: 'copy' | 'cut' | 'deconstruct';
     shape: 'box' | 'lasso';
-    startX: number;
-    startY: number;
-    currentX: number;
-    currentY: number;
     points: Array<{ x: number; y: number }>;
   } | null>(null);
+  const capytorioSelectionOverlayRef = useRef<{
+    active: boolean;
+    mode: 'copy' | 'cut' | 'deconstruct';
+    shape: 'box' | 'lasso';
+    points: Array<{ x: number; y: number }>;
+  } | null>(null);
+  capytorioSelectionOverlayRef.current = capytorioSelectionOverlay;
   const lastCapytorioMachineRef = useRef<string>('electric_mining_drill');
   const capytorioDrawerTabRef = useRef<CapytorioDrawerTab>('none');
   capytorioDrawerTabRef.current = capytorioDrawerTab;
@@ -1253,10 +1256,19 @@ export const CapyGameView: React.FC = () => {
     reorientedCount: number;
     originNdcX: number;
     originNdcY: number;
+    currentNdcX: number;
+    currentNdcY: number;
     startGx: number;
     startGz: number;
+    startFGx: number;
+    startFGz: number;
     lastGx: number;
     lastGz: number;
+    lastFGx: number;
+    lastFGz: number;
+    lastPreviewGx: number | null;
+    lastPreviewGz: number | null;
+    worldMoved: boolean;
     lassoGridPoints: Array<{ gx: number; gz: number }>;
     lassoScreenPoints: Array<{ x: number; y: number }>;
   }>({
@@ -1271,13 +1283,144 @@ export const CapyGameView: React.FC = () => {
     reorientedCount: 0,
     originNdcX: 0,
     originNdcY: 0,
+    currentNdcX: 0,
+    currentNdcY: 0,
     startGx: 0,
     startGz: 0,
+    startFGx: 0,
+    startFGz: 0,
     lastGx: 0,
     lastGz: 0,
+    lastFGx: 0,
+    lastFGz: 0,
+    lastPreviewGx: null,
+    lastPreviewGz: null,
+    worldMoved: false,
     lassoGridPoints: [],
     lassoScreenPoints: [],
   });
+
+  const selectionOverlayXYScratchRef = useRef<Float32Array>(new Float32Array(256 * 2));
+
+  const syncActiveCapytorioSelectionDrag = useCallback(
+    (manager: PlayStyleManager, distOverride?: number) => {
+      const cDrag = capytorioDragRef.current;
+      if (!cDrag.active || (cDrag.mode !== 'select_box' && cDrag.mode !== 'select_lasso')) {
+        return;
+      }
+      const hit = manager.raycastCapytorioGridFloat(cDrag.currentNdcX, cDrag.currentNdcY);
+      if (hit) {
+        cDrag.lastGx = hit.gx;
+        cDrag.lastGz = hit.gz;
+        cDrag.lastFGx = hit.fGx;
+        cDrag.lastFGz = hit.fGz;
+        if (
+          hit.gx !== cDrag.startGx ||
+          hit.gz !== cDrag.startGz ||
+          Math.hypot(hit.fGx - cDrag.startFGx, hit.fGz - cDrag.startFGz) >= 0.35
+        ) {
+          cDrag.worldMoved = true;
+        }
+      }
+      const dist = distOverride ?? pointerGestureRef.current.maxDist;
+      if (dist < 8 && !cDrag.worldMoved) {
+        return;
+      }
+      const mountEl = mountRef.current;
+      if (!mountEl) return;
+      const rect = mountEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const neededPoints =
+        cDrag.mode === 'select_box' ? 12 : cDrag.lassoGridPoints.length * 2 + 8;
+      if (selectionOverlayXYScratchRef.current.length < neededPoints * 2) {
+        selectionOverlayXYScratchRef.current = new Float32Array(
+          Math.max(neededPoints * 2, selectionOverlayXYScratchRef.current.length * 2)
+        );
+      }
+      const outXY = selectionOverlayXYScratchRef.current;
+
+      let projectedCount = 0;
+      if (cDrag.mode === 'select_box') {
+        if (cDrag.lastGx !== cDrag.lastPreviewGx || cDrag.lastGz !== cDrag.lastPreviewGz) {
+          cDrag.lastPreviewGx = cDrag.lastGx;
+          cDrag.lastPreviewGz = cDrag.lastGz;
+          manager.previewCapytorioSelectionBox(
+            cDrag.startGx,
+            cDrag.startGz,
+            cDrag.lastGx,
+            cDrag.lastGz
+          );
+        }
+        projectedCount = manager.projectCapytorioSelectionBoxToViewportInto(
+          cDrag.startFGx,
+          cDrag.startFGz,
+          cDrag.lastFGx,
+          cDrag.lastFGz,
+          rect,
+          outXY
+        );
+      } else {
+        if (hit) {
+          const prevGrid = cDrag.lassoGridPoints[cDrag.lassoGridPoints.length - 1];
+          if (!prevGrid || Math.hypot(hit.fGx - prevGrid.gx, hit.fGz - prevGrid.gz) >= 0.35) {
+            cDrag.lassoGridPoints.push({ gx: hit.fGx, gz: hit.fGz });
+            manager.previewCapytorioSelectionLasso(cDrag.lassoGridPoints);
+          }
+        }
+        projectedCount = manager.projectCapytorioSelectionLassoToViewportInto(
+          cDrag.lassoGridPoints,
+          rect,
+          outXY
+        );
+      }
+
+      const prevOverlay = capytorioSelectionOverlayRef.current;
+      if (projectedCount < 2) {
+        if (prevOverlay?.active) {
+          capytorioSelectionOverlayRef.current = null;
+          setCapytorioSelectionOverlay(null);
+        }
+        return;
+      }
+
+      const nextShape: 'box' | 'lasso' = cDrag.mode === 'select_box' ? 'box' : 'lasso';
+      let changed =
+        !prevOverlay ||
+        !prevOverlay.active ||
+        prevOverlay.mode !== cDrag.clipMode ||
+        prevOverlay.shape !== nextShape ||
+        prevOverlay.points.length !== projectedCount;
+      if (!changed && prevOverlay) {
+        for (let i = 0; i < projectedCount; i++) {
+          if (
+            Math.abs(prevOverlay.points[i].x - outXY[i * 2]) > 0.35 ||
+            Math.abs(prevOverlay.points[i].y - outXY[i * 2 + 1]) > 0.35
+          ) {
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (changed) {
+        const nextPoints: Array<{ x: number; y: number }> = new Array(projectedCount);
+        for (let i = 0; i < projectedCount; i++) {
+          nextPoints[i] = { x: outXY[i * 2], y: outXY[i * 2 + 1] };
+        }
+        const nextOverlay = {
+          active: true,
+          mode: cDrag.clipMode,
+          shape: nextShape,
+          points: nextPoints,
+        };
+        capytorioSelectionOverlayRef.current = nextOverlay;
+        setCapytorioSelectionOverlay(nextOverlay);
+      }
+    },
+    []
+  );
+  const syncActiveCapytorioSelectionDragRef = useRef(syncActiveCapytorioSelectionDrag);
+  syncActiveCapytorioSelectionDragRef.current = syncActiveCapytorioSelectionDrag;
 
   const [telemetryStore] = useState(() => createLiveTelemetryStore());
   const handleTriggerGroundPound = useCallback(() => {
@@ -3117,6 +3260,13 @@ export const CapyGameView: React.FC = () => {
         uiSyncAccum += dt;
 
         manager.tick(dt, rawDtSec);
+        if (
+          capytorioDragRef.current.active &&
+          (capytorioDragRef.current.mode === 'select_box' ||
+            capytorioDragRef.current.mode === 'select_lasso')
+        ) {
+          syncActiveCapytorioSelectionDragRef.current(manager);
+        }
 
         if (!firstFrameRendered) {
           firstFrameRendered = true;
@@ -3578,13 +3728,23 @@ export const CapyGameView: React.FC = () => {
               snapBefore?.selectedTool === 'rail_support' ||
               snapBefore?.selectedTool === 'rail_signal' ||
               snapBefore?.selectedTool === 'rail_chain_signal';
+            const holdingPlaceable = Boolean(
+              snapBefore &&
+                curClip?.toolState === 'off' &&
+                snapBefore.selectedTool !== 'mine' &&
+                snapBefore.selectedTool !== 'inspect' &&
+                snapBefore.selectedTool !== 'demolish' &&
+                capyRt?.resolveCapytorioPlaceableSpec(snapBefore.selectedTool)
+            );
             const nextDir = managerRef.current.rotateCapytorioDirection(e.shiftKey);
             const snapAfter = managerRef.current.getCapytorioSnapshot();
             if (curClip?.toolState === 'paste') {
               showToast(e.shiftKey ? 'Rotated blueprint 90° CCW' : 'Rotated blueprint 90° CW');
+            } else if (curClip && curClip.toolState !== 'off') {
+              // Selection tools do not rotate placed machines
             } else if (isRailTool && snapAfter) {
               showToast(`Rail Heading ${snapAfter.railDir16}/16`);
-            } else if (snapBefore?.inspectedMachine) {
+            } else if (!holdingPlaceable && snapBefore?.inspectedMachine) {
               const dirNames = ['North', 'East', 'South', 'West'];
               const mSpec = capyRt?.CAPYTORIO_MACHINE_SPECS[snapBefore.inspectedMachine.type];
               showToast(`Rotated ${mSpec?.shortName ?? snapBefore.inspectedMachine.type}: ${dirNames[nextDir]}`);
@@ -4393,10 +4553,19 @@ export const CapyGameView: React.FC = () => {
             capytorioDragRef.current.clipMode = clipMode;
             capytorioDragRef.current.originNdcX = ndcX;
             capytorioDragRef.current.originNdcY = ndcY;
+            capytorioDragRef.current.currentNdcX = ndcX;
+            capytorioDragRef.current.currentNdcY = ndcY;
             capytorioDragRef.current.startGx = hit.gx;
             capytorioDragRef.current.startGz = hit.gz;
+            capytorioDragRef.current.startFGx = hit.fGx;
+            capytorioDragRef.current.startFGz = hit.fGz;
             capytorioDragRef.current.lastGx = hit.gx;
             capytorioDragRef.current.lastGz = hit.gz;
+            capytorioDragRef.current.lastFGx = hit.fGx;
+            capytorioDragRef.current.lastFGz = hit.fGz;
+            capytorioDragRef.current.lastPreviewGx = null;
+            capytorioDragRef.current.lastPreviewGz = null;
+            capytorioDragRef.current.worldMoved = false;
             capytorioDragRef.current.lassoGridPoints = [{ gx: hit.fGx, gz: hit.fGz }];
             capytorioDragRef.current.lassoScreenPoints = [{ x: e.clientX, y: e.clientY }];
             return;
@@ -4623,54 +4792,9 @@ export const CapyGameView: React.FC = () => {
           }
 
           if (cDrag.mode === 'select_box' || cDrag.mode === 'select_lasso') {
-            if (dist >= 8) {
-              const hit = managerRef.current.raycastCapytorioGridFloat(ndcX, ndcY);
-              if (cDrag.mode === 'select_box') {
-                if (hit) {
-                  cDrag.lastGx = hit.gx;
-                  cDrag.lastGz = hit.gz;
-                  managerRef.current.previewCapytorioSelectionBox(
-                    cDrag.startGx,
-                    cDrag.startGz,
-                    hit.gx,
-                    hit.gz
-                  );
-                }
-                setCapytorioSelectionOverlay({
-                  active: true,
-                  mode: cDrag.clipMode,
-                  shape: 'box',
-                  startX: g.originX,
-                  startY: g.originY,
-                  currentX: e.clientX,
-                  currentY: e.clientY,
-                  points: [],
-                });
-              } else {
-                const prevScreen =
-                  cDrag.lassoScreenPoints[cDrag.lassoScreenPoints.length - 1];
-                if (
-                  !prevScreen ||
-                  Math.hypot(e.clientX - prevScreen.x, e.clientY - prevScreen.y) >= 8
-                ) {
-                  cDrag.lassoScreenPoints.push({ x: e.clientX, y: e.clientY });
-                  if (hit) {
-                    cDrag.lassoGridPoints.push({ gx: hit.fGx, gz: hit.fGz });
-                    managerRef.current.previewCapytorioSelectionLasso(cDrag.lassoGridPoints);
-                  }
-                  setCapytorioSelectionOverlay({
-                    active: true,
-                    mode: cDrag.clipMode,
-                    shape: 'lasso',
-                    startX: g.originX,
-                    startY: g.originY,
-                    currentX: e.clientX,
-                    currentY: e.clientY,
-                    points: cDrag.lassoScreenPoints.slice(),
-                  });
-                }
-              }
-            }
+            cDrag.currentNdcX = ndcX;
+            cDrag.currentNdcY = ndcY;
+            syncActiveCapytorioSelectionDrag(managerRef.current, dist);
             return;
           }
 
@@ -4868,10 +4992,54 @@ export const CapyGameView: React.FC = () => {
     const dragCount = capytorioDragRef.current.placedCount;
     const dragReorientedCount = capytorioDragRef.current.reorientedCount;
     const dragMode = capytorioDragRef.current.mode;
+    if (
+      wasCapytorioPress &&
+      (dragMode === 'select_box' || dragMode === 'select_lasso') &&
+      managerRef.current
+    ) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        const releaseHit = managerRef.current.raycastCapytorioGridFloat(ndcX, ndcY);
+        if (releaseHit) {
+          capytorioDragRef.current.lastGx = releaseHit.gx;
+          capytorioDragRef.current.lastGz = releaseHit.gz;
+          capytorioDragRef.current.lastFGx = releaseHit.fGx;
+          capytorioDragRef.current.lastFGz = releaseHit.fGz;
+          if (
+            releaseHit.gx !== capytorioDragRef.current.startGx ||
+            releaseHit.gz !== capytorioDragRef.current.startGz ||
+            Math.hypot(
+              releaseHit.fGx - capytorioDragRef.current.startFGx,
+              releaseHit.fGz - capytorioDragRef.current.startFGz
+            ) >= 0.35
+          ) {
+            capytorioDragRef.current.worldMoved = true;
+          }
+          if (dragMode === 'select_lasso') {
+            const prevGrid =
+              capytorioDragRef.current.lassoGridPoints[
+                capytorioDragRef.current.lassoGridPoints.length - 1
+              ];
+            if (
+              !prevGrid ||
+              Math.hypot(releaseHit.fGx - prevGrid.gx, releaseHit.fGz - prevGrid.gz) >= 0.25
+            ) {
+              capytorioDragRef.current.lassoGridPoints.push({
+                gx: releaseHit.fGx,
+                gz: releaseHit.fGz,
+              });
+            }
+          }
+        }
+      }
+    }
     const selStartGx = capytorioDragRef.current.startGx;
     const selStartGz = capytorioDragRef.current.startGz;
     const selLastGx = capytorioDragRef.current.lastGx;
     const selLastGz = capytorioDragRef.current.lastGz;
+    const selWorldMoved = capytorioDragRef.current.worldMoved;
     const selLassoPoints = capytorioDragRef.current.lassoGridPoints.slice();
 
     capytorioDragRef.current.active = false;
@@ -4882,8 +5050,12 @@ export const CapyGameView: React.FC = () => {
     capytorioDragRef.current.prevGz = null;
     capytorioDragRef.current.placedCount = 0;
     capytorioDragRef.current.reorientedCount = 0;
+    capytorioDragRef.current.lastPreviewGx = null;
+    capytorioDragRef.current.lastPreviewGz = null;
+    capytorioDragRef.current.worldMoved = false;
     capytorioDragRef.current.lassoGridPoints = [];
     capytorioDragRef.current.lassoScreenPoints = [];
+    capytorioSelectionOverlayRef.current = null;
     setCapytorioSelectionOverlay(null);
 
     if (wasCapytorioPress && dragMode === 'stamp_blueprint' && managerRef.current) {
@@ -5047,7 +5219,7 @@ export const CapyGameView: React.FC = () => {
     if (
       wasCapytorioPress &&
       (dragMode === 'select_box' || dragMode === 'select_lasso') &&
-      g.maxDist >= 10 &&
+      (g.maxDist >= 10 || selWorldMoved) &&
       managerRef.current
     ) {
       g.pointerId = null;
@@ -8375,25 +8547,29 @@ export const CapyGameView: React.FC = () => {
           );
         })()}
 
-      {/* Live Box / Freeform Lasso Cut-Copy Selection SVG Overlay */}
-      {capytorioSelectionOverlay && capytorioSelectionOverlay.active && (
-        <svg
-          data-testid="capytorio-selection-overlay"
-          className="fixed inset-0 w-full h-full pointer-events-none z-20"
-          aria-hidden="true"
-        >
-          {capytorioSelectionOverlay.shape === 'box' ? (
-            <rect
-              x={Math.min(capytorioSelectionOverlay.startX, capytorioSelectionOverlay.currentX)}
-              y={Math.min(capytorioSelectionOverlay.startY, capytorioSelectionOverlay.currentY)}
-              width={Math.abs(capytorioSelectionOverlay.currentX - capytorioSelectionOverlay.startX)}
-              height={Math.abs(capytorioSelectionOverlay.currentY - capytorioSelectionOverlay.startY)}
+      {/* Live World-Anchored Box / Freeform Lasso Cut-Copy-Deconstruct Selection SVG Overlay */}
+      {capytorioSelectionOverlay &&
+        capytorioSelectionOverlay.active &&
+        capytorioSelectionOverlay.points.length >= 2 && (
+          <svg
+            data-testid="capytorio-selection-overlay"
+            className="fixed inset-0 w-full h-full pointer-events-none z-20"
+            aria-hidden="true"
+          >
+            <polygon
+              points={capytorioSelectionOverlay.points.map((p) => `${p.x},${p.y}`).join(' ')}
               fill={
                 capytorioSelectionOverlay.mode === 'deconstruct'
-                  ? 'rgba(239, 68, 68, 0.18)'
+                  ? capytorioSelectionOverlay.shape === 'box'
+                    ? 'rgba(239, 68, 68, 0.18)'
+                    : 'rgba(239, 68, 68, 0.16)'
                   : capytorioSelectionOverlay.mode === 'cut'
-                    ? 'rgba(249, 115, 22, 0.16)'
-                    : 'rgba(56, 189, 248, 0.16)'
+                    ? capytorioSelectionOverlay.shape === 'box'
+                      ? 'rgba(249, 115, 22, 0.16)'
+                      : 'rgba(249, 115, 22, 0.14)'
+                    : capytorioSelectionOverlay.shape === 'box'
+                      ? 'rgba(56, 189, 248, 0.16)'
+                      : 'rgba(56, 189, 248, 0.14)'
               }
               stroke={
                 capytorioSelectionOverlay.mode === 'deconstruct'
@@ -8402,36 +8578,13 @@ export const CapyGameView: React.FC = () => {
                     ? '#fb923c'
                     : '#38bdf8'
               }
-              strokeWidth={2}
+              strokeWidth={capytorioSelectionOverlay.shape === 'box' ? 2 : 2.2}
+              strokeLinejoin="round"
+              strokeLinecap="round"
               strokeDasharray="6 4"
             />
-          ) : (
-            capytorioSelectionOverlay.points.length >= 2 && (
-              <polygon
-                points={capytorioSelectionOverlay.points.map((p) => `${p.x},${p.y}`).join(' ')}
-                fill={
-                  capytorioSelectionOverlay.mode === 'deconstruct'
-                    ? 'rgba(239, 68, 68, 0.16)'
-                    : capytorioSelectionOverlay.mode === 'cut'
-                      ? 'rgba(249, 115, 22, 0.14)'
-                      : 'rgba(56, 189, 248, 0.14)'
-                }
-                stroke={
-                  capytorioSelectionOverlay.mode === 'deconstruct'
-                    ? '#f87171'
-                    : capytorioSelectionOverlay.mode === 'cut'
-                      ? '#fb923c'
-                      : '#38bdf8'
-                }
-                strokeWidth={2.2}
-                strokeLinejoin="round"
-                strokeLinecap="round"
-                strokeDasharray="6 4"
-              />
-            )
-          )}
-        </svg>
-      )}
+          </svg>
+        )}
 
       {/* Capytorio 3D Factory HUD (Simplified Factorio Quickbar + Top-Right Info & Menu) */}
       {cosmicStage === 'playing' &&

@@ -2,22 +2,36 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import * as THREE from 'three';
 import {
   CAPYTORIO_TILE_SIZE,
+  CAPYTORIO_WORLD_ORIGIN_X,
+  CAPYTORIO_WORLD_ORIGIN_Z,
   applyCapytorioLuaPackBundle,
   readAllCanonicalLuaPacksFromNodeDisk,
   type CapytorioItemId,
 } from '../core/CapytorioData';
-import { CapytorioFactoryEngine } from './CapytorioFactoryEngine';
+import { canCapytorioToolFlip } from '../core/CapytorioLogisticsMath';
+import {
+  CapytorioFactoryEngine,
+  resolveCapytorioPlaceableSpec,
+} from './CapytorioFactoryEngine';
 import {
   HERO_PATH_MAX_WAYPOINTS,
   computeCapytorioHeroPath,
   createHeroPathStepScratch,
   stepHeroPathMovement,
 } from './CapytorioHeroPathfinder';
+import { CapytorioPlayController } from './CapytorioPlayController';
+import { CapytorioPowerWireRenderer } from '../render/CapytorioPowerWireRenderer';
 import { CapytorioSausageDogSystem } from '../dogs/CapytorioSausageDogSystem';
 import { CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE } from '../dogs/CapytorioTurretCombatMath';
-import { resolveCapytorioClipboardPointerAction } from '../CapytorioStateGuard';
+import {
+  buildCapytorioSelectionBoxGridCorners,
+  projectCapytorioGridPolygonToViewport,
+  projectCapytorioSelectionBoxToViewportInto,
+  resolveCapytorioClipboardPointerAction,
+} from '../CapytorioStateGuard';
 import {
   CAPYTORIO_UNDERGROUND_IDLE_DRAG_MIN_SEC,
   beginUndergroundBeltTransit,
@@ -610,6 +624,245 @@ test('8. scanCapytorioResourceTilesInRadius deduplicates cached chunks without d
     assert.equal(seen.has(key), false, `duplicate scanned resource tile at ${key}`);
     seen.add(key);
   }
+});
+
+test('13. Activating copy/cut/paste/deconstruct clears held item in hand and suppresses power-pole wire previews', () => {
+  const engine = new CapytorioFactoryEngine(null);
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+
+  // Place a power pole nearby so wire preview targets exist when holding another pole
+  assert.equal(engine.placeMachine('small_electric_pole', 6, 6, 0).ok, true);
+  engine.hoveredGx = 8;
+  engine.hoveredGz = 6;
+  engine.step(0.05);
+
+  const wireRenderer = new CapytorioPowerWireRenderer();
+  const internalWire = wireRenderer as unknown as {
+    supplyMesh: THREE.InstancedMesh;
+    ghostSupplyMesh: THREE.Mesh;
+    previewLines: THREE.LineSegments;
+  };
+
+  // Equip small_electric_pole -> power pole supply & wire preview must be active
+  assert.equal(engine.equipPlaceableTool('small_electric_pole'), true);
+  assert.equal(engine.selectedTool, 'small_electric_pole');
+  wireRenderer.sync(engine, 0.016);
+  assert.equal(internalWire.ghostSupplyMesh.visible, true, 'holding pole shows ghost supply area');
+  assert.equal(internalWire.previewLines.visible, true, 'holding pole shows preview wire connections');
+
+  // Switch to Deconstruct -> held item must clear to 'mine' AND pole preview overlays must hide
+  engine.setClipboardToolMode('select_deconstruct', 'box');
+  assert.equal(engine.clipboardToolState, 'select_deconstruct');
+  assert.equal(engine.selectedTool, 'mine', 'deconstruct tool must clear held item in hand');
+  wireRenderer.sync(engine, 0.016);
+  assert.equal(internalWire.ghostSupplyMesh.visible, false, 'deconstruct must hide pole ghost supply');
+  assert.equal(internalWire.previewLines.visible, false, 'deconstruct must hide pole preview wires');
+  assert.equal(internalWire.supplyMesh.visible, false, 'deconstruct must hide pole supply overlay when not hovering/inspecting a pole');
+
+  // Defense-in-depth: even if selectedTool were mutated directly while deconstruct is active, renderer must hide pole previews
+  engine.selectedTool = 'small_electric_pole';
+  wireRenderer.sync(engine, 0.016);
+  assert.equal(internalWire.ghostSupplyMesh.visible, false, 'renderer must suppress ghost supply during clipboard mode');
+  assert.equal(internalWire.previewLines.visible, false, 'renderer must suppress preview wires during clipboard mode');
+
+  // Copy, Cut, and Paste activation paths must also clear held item in hand
+  engine.equipPlaceableTool('medium_electric_pole');
+  engine.setClipboardToolMode('select_copy', 'box');
+  assert.equal(engine.selectedTool, 'mine', 'copy tool must clear held item in hand');
+
+  engine.equipPlaceableTool('big_electric_pole');
+  engine.setClipboardToolMode('select_cut', 'box');
+  assert.equal(engine.selectedTool, 'mine', 'cut tool must clear held item in hand');
+
+  // Copy the pole into blueprint library, equip another pole, then activate Paste -> hand clears
+  const copyRes = engine.captureBlueprint(engine.selectMachinesInBox(5, 5, 7, 7), 'copy');
+  assert.equal(copyRes.count, 1);
+  engine.clearClipboard();
+  engine.equipPlaceableTool('substation');
+  assert.equal(engine.selectedTool, 'substation');
+  assert.equal(engine.activateLastBlueprint(), true);
+  assert.equal(engine.clipboardToolState, 'paste');
+  assert.equal(engine.selectedTool, 'mine', 'paste tool must clear held item in hand');
+
+  // Selecting a saved blueprint from library also clears held item in hand
+  const bpId = engine.blueprintLibrary[0]?.id;
+  assert.ok(bpId);
+  engine.clearClipboard();
+  engine.equipPlaceableTool('small_electric_pole');
+  assert.ok(engine.selectBlueprintFromLibrary(bpId));
+  assert.equal(engine.clipboardToolState, 'paste');
+  assert.equal(engine.selectedTool, 'mine', 'selecting blueprint from library must clear held item');
+
+  wireRenderer.dispose();
+});
+
+test('14. World-anchored selection box projection keeps starting corner fixed when camera pans via WASD', () => {
+  const viewport = { left: 0, top: 0, width: 1280, height: 720 };
+  const cam = new THREE.PerspectiveCamera(48, viewport.width / viewport.height, 0.5, 500);
+  const vpMat = new THREE.Matrix4();
+
+  const projectBox = (
+    camTargetX: number,
+    camTargetZ: number,
+    startFGx: number,
+    startFGz: number,
+    endFGx: number,
+    endFGz: number
+  ) => {
+    cam.position.set(
+      CAPYTORIO_WORLD_ORIGIN_X + camTargetX,
+      26,
+      CAPYTORIO_WORLD_ORIGIN_Z + camTargetZ + 14
+    );
+    cam.lookAt(
+      CAPYTORIO_WORLD_ORIGIN_X + camTargetX,
+      0,
+      CAPYTORIO_WORLD_ORIGIN_Z + camTargetZ
+    );
+    cam.updateMatrixWorld();
+    vpMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    const corners = buildCapytorioSelectionBoxGridCorners(startFGx, startFGz, endFGx, endFGz);
+    return projectCapytorioGridPolygonToViewport(
+      corners,
+      vpMat.elements,
+      CAPYTORIO_WORLD_ORIGIN_X,
+      CAPYTORIO_WORLD_ORIGIN_Z,
+      CAPYTORIO_TILE_SIZE,
+      0.08,
+      viewport
+    );
+  };
+
+  // Start drag at world (0, 0), end at (2, 1) with camera centered on (0, 0)
+  const beforeWasd = projectBox(0, 0, 0, 0, 2, 1);
+  assert.equal(beforeWasd.length, 4);
+
+  // Move camera +12m East (+X) and -10m North (-Z) via WASD while keeping world start fixed at (0, 0)
+  // and moving cursor's world target to (6, -3)
+  const afterWasd = projectBox(12, -10, 0, 0, 6, -3);
+  assert.equal(afterWasd.length, 4);
+  assert.ok(
+    afterWasd[0].x < beforeWasd[0].x - 50,
+    'starting world corner must shift left on screen when camera moves East (anchored to ground, not screen)'
+  );
+  assert.ok(
+    afterWasd[0].y > beforeWasd[0].y + 50,
+    'starting world corner must shift down on screen when camera moves North (anchored to ground, not screen)'
+  );
+
+  // Walk far North (-120m) so the starting corner passes behind the camera near plane -> clean finite clipping
+  const farNorth = projectBox(0, -120, 0, 0, 2, -45);
+  assert.ok(farNorth.length >= 3, 'near-plane clipping must keep a valid polygon');
+  for (const pt of farNorth) {
+    assert.ok(Number.isFinite(pt.x) && Number.isFinite(pt.y), 'projected coordinates must remain finite');
+  }
+
+  // Zero-allocation Into buffer matches exact coordinates and returns 0 when entire box is behind camera
+  const outXY = new Float32Array(24);
+  const intoCount = projectCapytorioSelectionBoxToViewportInto(
+    0,
+    0,
+    2,
+    -45,
+    vpMat.elements,
+    CAPYTORIO_WORLD_ORIGIN_X,
+    CAPYTORIO_WORLD_ORIGIN_Z,
+    CAPYTORIO_TILE_SIZE,
+    0.08,
+    viewport,
+    outXY
+  );
+  assert.equal(intoCount, farNorth.length);
+  for (let i = 0; i < intoCount; i++) {
+    assert.ok(Math.abs(outXY[i * 2] - farNorth[i].x) < 1e-3);
+    assert.ok(Math.abs(outXY[i * 2 + 1] - farNorth[i].y) < 1e-3);
+  }
+  const fullyBehindCount = projectCapytorioSelectionBoxToViewportInto(
+    0,
+    20,
+    2,
+    24,
+    vpMat.elements,
+    CAPYTORIO_WORLD_ORIGIN_X,
+    CAPYTORIO_WORLD_ORIGIN_Z,
+    CAPYTORIO_TILE_SIZE,
+    0.08,
+    viewport,
+    outXY
+  );
+  assert.equal(fullyBehindCount, 0, 'selection entirely behind camera near plane must clip to 0 points');
+});
+
+test('15. Equipping/placing items clears current Inspect target and pressing Rotate only rotates the ghost in hand', () => {
+  const engine = new CapytorioFactoryEngine(null);
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+
+  // Place a belt facing East (dir = 1), then inspect it explicitly
+  const beltRes = engine.placeMachine('transport_belt', 10, 10, 1);
+  assert.equal(beltRes.ok, true);
+  assert.equal(engine.inspectedKey, null, 'placing a belt must clear/not set inspectedKey');
+  assert.equal(engine.inspectedTile, null, 'placing a belt must clear/not set inspectedTile');
+
+  engine.inspectTileAt(10, 10);
+  assert.equal(engine.inspectedKey, '10,10');
+  assert.deepEqual(engine.inspectedTile, { gx: 10, gz: 10 });
+
+  // Equipping a placeable item clears the active Inspect target
+  assert.equal(engine.equipPlaceableTool('inserter'), true);
+  assert.equal(engine.inspectedKey, null, 'equipping a placeable item must clear inspectedKey');
+  assert.equal(engine.inspectedTile, null, 'equipping a placeable item must clear inspectedTile');
+
+  // Re-inspect the belt at (10, 10), then place an inserter at (12, 10) -> placement clears inspection
+  engine.inspectTileAt(10, 10);
+  assert.equal(engine.inspectedKey, '10,10');
+  assert.equal(engine.placeMachine('inserter', 12, 10, 0).ok, true);
+  assert.equal(engine.inspectedKey, null, 'placing an item must clear the current Inspect target');
+  assert.equal(engine.inspectedTile, null);
+
+  // Pipette on the belt grabs transport_belt in hand and clears Inspect target (no stale inspect pin)
+  engine.inspectTileAt(12, 10);
+  const pip = engine.pipetteAt(10, 10);
+  assert.equal(pip.picked, true);
+  assert.equal(pip.tool, 'transport_belt');
+  assert.equal(engine.inspectedKey, null, 'pipette must clear Inspect target so R rotates the ghost');
+
+  // Controller rotateCapytorioDirection with a placeable item in hand must rotate ONLY the ghost,
+  // never an inspected or hovered placed belt/building
+  const mockHost = {
+    capytorioEngine: engine,
+    capytorioRuntime: {
+      resolveCapytorioPlaceableSpec,
+      canCapytorioToolFlip,
+    },
+    markCapytorioDirty: () => {},
+    emitCapytorioSnapshot: () => {},
+  };
+  const controller = new CapytorioPlayController(mockHost as unknown as never);
+
+  // Even if the belt is inspected AND hovered while holding transport_belt, pressing R rotates ONLY the ghost
+  engine.equipPlaceableTool('transport_belt');
+  engine.inspectTileAt(10, 10);
+  engine.hoveredGx = 10;
+  engine.hoveredGz = 10;
+  engine.selectedDir = 0;
+  const beltBefore = engine.getMachineAt(10, 10)!.dir;
+  const nextDir = controller.rotateCapytorioDirection(false);
+  assert.equal(nextDir, 1, 'ghost direction must advance CW');
+  assert.equal(engine.selectedDir, 1);
+  assert.equal(
+    engine.getMachineAt(10, 10)!.dir,
+    beltBefore,
+    'pressing R while holding a placeable item must NOT rotate previously inspected or hovered belt'
+  );
+
+  // When hand is empty ('mine'), pressing R still rotates the inspected belt as expected
+  engine.equipPlaceableTool('mine');
+  engine.inspectTileAt(10, 10);
+  const rotatedMachineDir = controller.rotateCapytorioDirection(false);
+  assert.equal(rotatedMachineDir, ((beltBefore + 1) & 3), 'empty hand R rotates inspected belt');
+  assert.equal(engine.getMachineAt(10, 10)!.dir, ((beltBefore + 1) & 3));
 });
 
 test('9. CapytorioHeroPathfinder A* routes cleanly around walls/water, snaps blocked goals, and steps with zero allocations', () => {

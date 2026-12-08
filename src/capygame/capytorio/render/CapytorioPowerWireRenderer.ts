@@ -296,7 +296,9 @@ export class CapytorioPowerWireRenderer {
     }
 
     // 2. Show blue supply-area overlay when holding a pole tool OR inspecting/hovering a pole or Landing Pad
-    const holdingPole = isCapytorioElectricPoleVariant(engine.selectedTool);
+    const holdingPole =
+      engine.clipboardToolState === 'off' &&
+      isCapytorioElectricPoleVariant(engine.selectedTool);
     const inspectedMachine = engine.inspectedKey
       ? engine.machines.get(engine.inspectedKey)
       : undefined;

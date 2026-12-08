@@ -500,7 +500,9 @@ export class CapytorioFluidPipeRenderer {
     let heatHubCount = 0;
     let heatArmCount = 0;
 
-    const holdingFluidTool = isCapytorioFluidEntityVariant(engine.selectedTool);
+    const holdingFluidTool =
+      engine.clipboardToolState === 'off' &&
+      isCapytorioFluidEntityVariant(engine.selectedTool);
     const showPortOverlays = engine.altModeEnabled || holdingFluidTool;
 
     for (const m of engine.machines.values()) {
@@ -924,7 +926,7 @@ export class CapytorioFluidPipeRenderer {
       : null;
     const hoveredMachine = engine.getMachineAt(engine.hoveredGx, engine.hoveredGz) ?? null;
     const focus = resolveUndergroundPipeFocus(
-      engine.selectedTool,
+      engine.clipboardToolState === 'off' ? engine.selectedTool : 'mine',
       engine.hoveredGx,
       engine.hoveredGz,
       engine.selectedDir,
