@@ -106,10 +106,15 @@ import {
   CAPYTORIO_TILE_SIZE_CONST as CAPYTORIO_TILE_SIZE,
   CAPYTORIO_WORLD_ORIGIN_X_CONST as CAPYTORIO_WORLD_ORIGIN_X,
   CAPYTORIO_WORLD_ORIGIN_Z_CONST as CAPYTORIO_WORLD_ORIGIN_Z,
+  buildCapytorioSelectionBoxGridCorners,
   capytorioGridToWorldXLite as capytorioGridToWorldX,
   capytorioGridToWorldZLite as capytorioGridToWorldZ,
+  projectCapytorioGridPolygonToViewport,
   worldToCapytorioGridXLite as worldToCapytorioGridX,
   worldToCapytorioGridZLite as worldToCapytorioGridZ,
+  type CapytorioGridPoint2D,
+  type CapytorioViewportPoint2D,
+  type CapytorioViewportRectLike,
 } from '../CapytorioStateGuard';
 import type { CapytorioRuntimeBundle } from '../CapytorioModuleLoader';
 import type { CapytorioHostBridge } from '../CapytorioHostBridge';
@@ -157,6 +162,7 @@ const _capyGroundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const _capyGroundHit = new THREE.Vector3();
 const _capyPointerNdc = new THREE.Vector2();
 const _pointerNdc = new THREE.Vector2();
+const _selectionViewProjMat = new THREE.Matrix4();
 const _beltVelScratch: [number, number] = [0, 0];
 const _charStepInputScratch = {
   wx: 0,
@@ -1579,11 +1585,70 @@ export class CapytorioPlayController {
     return { gx, gz, fGx, fGz };
   }
 
+  public projectCapytorioSelectionBoxToViewport(
+    startFGx: number,
+    startFGz: number,
+    endFGx: number,
+    endFGz: number,
+    viewport: CapytorioViewportRectLike
+  ): CapytorioViewportPoint2D[] {
+    if (
+      !this.host.capytorioEngine ||
+      this.host.currentMode !== 'capytorio' ||
+      this.host.cosmicStage !== 'playing'
+    ) {
+      return [];
+    }
+    const cam = this.host.camera;
+    cam.updateMatrixWorld();
+    _selectionViewProjMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    const corners = buildCapytorioSelectionBoxGridCorners(startFGx, startFGz, endFGx, endFGz);
+    return projectCapytorioGridPolygonToViewport(
+      corners,
+      _selectionViewProjMat.elements,
+      CAPYTORIO_WORLD_ORIGIN_X,
+      CAPYTORIO_WORLD_ORIGIN_Z,
+      CAPYTORIO_TILE_SIZE,
+      0.08,
+      viewport
+    );
+  }
+
+  public projectCapytorioSelectionLassoToViewport(
+    points: ReadonlyArray<CapytorioGridPoint2D>,
+    viewport: CapytorioViewportRectLike
+  ): CapytorioViewportPoint2D[] {
+    if (
+      !this.host.capytorioEngine ||
+      this.host.currentMode !== 'capytorio' ||
+      this.host.cosmicStage !== 'playing' ||
+      points.length < 2
+    ) {
+      return [];
+    }
+    const cam = this.host.camera;
+    cam.updateMatrixWorld();
+    _selectionViewProjMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    return projectCapytorioGridPolygonToViewport(
+      points,
+      _selectionViewProjMat.elements,
+      CAPYTORIO_WORLD_ORIGIN_X,
+      CAPYTORIO_WORLD_ORIGIN_Z,
+      CAPYTORIO_TILE_SIZE,
+      0.08,
+      viewport
+    );
+  }
+
   public setCapytorioClipboardMode(
     mode: CapytorioClipboardToolState,
     shape?: CapytorioSelectionShape
   ): void {
     if (!this.host.capytorioEngine) return;
+    if (mode !== 'off') {
+      this.setRailPlannerAnchor(null);
+      this.lockedRailGhostOrigin = null;
+    }
     this.host.capytorioEngine.setClipboardToolMode(mode, shape);
     AudioService.playCapytorioUiClick('tool');
     this.host.emitCapytorioSnapshot();
@@ -1648,6 +1713,8 @@ export class CapytorioPlayController {
     if (!this.host.capytorioEngine) return false;
     const ok = this.host.capytorioEngine.activateLastBlueprint();
     if (ok) {
+      this.setRailPlannerAnchor(null);
+      this.lockedRailGhostOrigin = null;
       AudioService.playCapytorioUiClick('tool');
       this.host.emitCapytorioSnapshot();
     }
@@ -1658,6 +1725,8 @@ export class CapytorioPlayController {
     if (!this.host.capytorioEngine) return null;
     const picked = this.host.capytorioEngine.selectBlueprintFromLibrary(id);
     if (picked) {
+      this.setRailPlannerAnchor(null);
+      this.lockedRailGhostOrigin = null;
       AudioService.playCapytorioUiClick('tool');
       this.host.emitCapytorioSnapshot();
     }
@@ -2865,6 +2934,7 @@ export class CapytorioPlayController {
     }
     this.host.capytorioEngine.clipboardToolState = 'off';
     this.host.capytorioEngine.previewSelectedKeys.clear();
+    this.host.capytorioEngine.previewSelectedExtraTiles.clear();
     this.host.capytorioEngine.equipPlaceableTool(tool, promoteToRecent);
     AudioService.playCapytorioUiClick('tool');
     this.host.emitCapytorioSnapshot();
@@ -2881,6 +2951,9 @@ export class CapytorioPlayController {
       engine.rotateBlueprint90(ccw);
       AudioService.playCapytorioRotate();
       this.host.emitCapytorioSnapshot();
+      return engine.selectedDir;
+    }
+    if (engine.clipboardToolState !== 'off') {
       return engine.selectedDir;
     }
     const tool = engine.selectedTool;
@@ -2904,6 +2977,20 @@ export class CapytorioPlayController {
       AudioService.playCapytorioRotate();
       this.host.emitCapytorioSnapshot();
       return engine.selectedDir;
+    }
+    const holdingPlaceable =
+      tool !== 'mine' &&
+      tool !== 'inspect' &&
+      tool !== 'demolish' &&
+      Boolean(this.host.capytorioRuntime?.resolveCapytorioPlaceableSpec(tool));
+    if (holdingPlaceable) {
+      const step = ccw ? 3 : 1;
+      const nextDir = ((engine.selectedDir + step) & 3) as CapytorioDirection;
+      engine.selectedDir = nextDir;
+      engine.railDir16 = (nextDir & 3) * 4;
+      AudioService.playCapytorioRotate();
+      this.host.markCapytorioDirty();
+      return nextDir;
     }
     const selectedMachine = engine.inspectedKey
       ? engine.machines.get(engine.inspectedKey) ?? null
@@ -2963,6 +3050,20 @@ export class CapytorioPlayController {
       }
       return null;
     }
+    if (engine.clipboardToolState !== 'off') {
+      return null;
+    }
+    if (this.host.capytorioRuntime?.canCapytorioToolFlip(engine.selectedTool)) {
+      engine.selectedFlipped = !engine.selectedFlipped;
+      AudioService.playCapytorioRotate();
+      this.host.markCapytorioDirty();
+      const resolved = this.host.capytorioRuntime.resolveCapytorioPlaceableSpec(engine.selectedTool);
+      return {
+        flipped: engine.selectedFlipped,
+        target: 'cursor',
+        label: resolved?.shortName ?? engine.selectedTool,
+      };
+    }
     const selectedMachine = engine.inspectedKey
       ? engine.machines.get(engine.inspectedKey) ?? null
       : null;
@@ -2981,17 +3082,6 @@ export class CapytorioPlayController {
           label: resolved?.shortName ?? selectedMachine.type,
         };
       }
-    }
-    if (this.host.capytorioRuntime?.canCapytorioToolFlip(engine.selectedTool)) {
-      engine.selectedFlipped = !engine.selectedFlipped;
-      AudioService.playCapytorioRotate();
-      this.host.markCapytorioDirty();
-      const resolved = this.host.capytorioRuntime.resolveCapytorioPlaceableSpec(engine.selectedTool);
-      return {
-        flipped: engine.selectedFlipped,
-        target: 'cursor',
-        label: resolved?.shortName ?? engine.selectedTool,
-      };
     }
     const hoveredFlipped = engine.flipMachineAt(engine.hoveredGx, engine.hoveredGz);
     if (hoveredFlipped !== null) {

@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.90.1] - 2026-12-07
+
+- Fixed Capytorio copy/cut/paste/deconstruct tool ergonomics so activating any clipboard or deconstruction tool clears the held item in hand (hiding stray power-pole wire/supply, fluid-port, and rail-signal previews), drag selection boxes and lassos stay anchored to their world-space starting corner while moving with WASD, and equipping/pipetting/placing items clears the current Inspect target so pressing Rotate (`R`) rotates only the ghost in hand rather than a previously selected building or belt. *(Est. ~4h by hand / ~12m AI)*
+
 ## [1.90.0] - 2026-12-07 ([#122](https://github.com/shthed/capygame/pull/122))
 
 - Added original Factorio name search aliases across every searchable Capytorio surface — Inventory, Crafting Workbench, Assembler recipe picker, Chest pocket filter, Technology List & 275-node DAG Tree, Capypedia catalog & Markdown documentation filter, Map Search (resources, placed buildings, active recipes, chest contents, and custom train stops), Blueprint Library search, and Blueprint Parameterization — so veteran Factorio players searching familiar terms (e.g. Roboport, Spidertron, Construction/Logistic robot, Kovarex, Vulcanus, Gleba, Fulgora, Aquilo, Nauvis, Yumako, Jellynut, Bioflux, Biter egg, Pentapod, Demolisher) immediately discover their renamed Capytorio replacements while keeping all UI copy, Lua data packs, and `catalog-manifest.json` 100% clean-room Capy-native via quarantined `CapytorioExternalIdCodec.ts`. *(Est. ~1d by hand / ~12m AI)*

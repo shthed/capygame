@@ -543,4 +543,160 @@ export function resolveContextualHelpPediaTarget<TTile extends ContextualHelpTil
   };
 }
 
+export interface CapytorioGridPoint2D {
+  gx: number;
+  gz: number;
+}
 
+export interface CapytorioViewportPoint2D {
+  x: number;
+  y: number;
+}
+
+export interface CapytorioViewportRectLike {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Builds the 4 world-plane ground corners for an axis-aligned Capytorio drag selection box.
+ * Preserves the exact world starting anchor `(startFGx, startFGz)` so camera/WASD movement
+ * never drags the starting corner along with the screen.
+ */
+export function buildCapytorioSelectionBoxGridCorners(
+  startFGx: number,
+  startFGz: number,
+  endFGx: number,
+  endFGz: number,
+  minSpanTiles: number = 0.06
+): [CapytorioGridPoint2D, CapytorioGridPoint2D, CapytorioGridPoint2D, CapytorioGridPoint2D] {
+  let x0 = startFGx;
+  let x1 = endFGx;
+  let z0 = startFGz;
+  let z1 = endFGz;
+  if (Math.abs(x1 - x0) < minSpanTiles) {
+    const half = minSpanTiles * 0.5;
+    x0 -= half;
+    x1 += half;
+  }
+  if (Math.abs(z1 - z0) < minSpanTiles) {
+    const half = minSpanTiles * 0.5;
+    z0 -= half;
+    z1 += half;
+  }
+  return [
+    { gx: x0, gz: z0 },
+    { gx: x1, gz: z0 },
+    { gx: x1, gz: z1 },
+    { gx: x0, gz: z1 },
+  ];
+}
+
+interface ClipVertex4 {
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+}
+
+const _clipInScratch: ClipVertex4[] = [];
+const _clipOutScratch: ClipVertex4[] = [];
+
+/**
+ * Projects a closed world-ground polygon (expressed in floating Capytorio grid coordinates)
+ * into viewport client coordinates using a column-major 4x4 ViewProjection matrix, clipping
+ * cleanly against the camera near plane (`cz + cw >= eps`) so edges remain stable even if
+ * the starting corner scrolls behind the camera during WASD movement.
+ */
+export function projectCapytorioGridPolygonToViewport(
+  gridPoints: ReadonlyArray<CapytorioGridPoint2D>,
+  viewProjElements: ArrayLike<number>,
+  worldOriginX: number,
+  worldOriginZ: number,
+  tileSize: number,
+  worldY: number,
+  viewport: CapytorioViewportRectLike
+): CapytorioViewportPoint2D[] {
+  const count = gridPoints.length;
+  if (count < 2 || viewport.width <= 0 || viewport.height <= 0) {
+    return [];
+  }
+
+  const m0 = viewProjElements[0];
+  const m1 = viewProjElements[1];
+  const m2 = viewProjElements[2];
+  const m3 = viewProjElements[3];
+  const m4 = viewProjElements[4];
+  const m5 = viewProjElements[5];
+  const m6 = viewProjElements[6];
+  const m7 = viewProjElements[7];
+  const m8 = viewProjElements[8];
+  const m9 = viewProjElements[9];
+  const m10 = viewProjElements[10];
+  const m11 = viewProjElements[11];
+  const m12 = viewProjElements[12];
+  const m13 = viewProjElements[13];
+  const m14 = viewProjElements[14];
+  const m15 = viewProjElements[15];
+
+  _clipInScratch.length = 0;
+  for (let i = 0; i < count; i++) {
+    const p = gridPoints[i];
+    const wx = worldOriginX + p.gx * tileSize;
+    const wz = worldOriginZ + p.gz * tileSize;
+    _clipInScratch.push({
+      x: m0 * wx + m4 * worldY + m8 * wz + m12,
+      y: m1 * wx + m5 * worldY + m9 * wz + m13,
+      z: m2 * wx + m6 * worldY + m10 * wz + m14,
+      w: m3 * wx + m7 * worldY + m11 * wz + m15,
+    });
+  }
+
+  // Sutherland-Hodgman clip against near plane: z + w >= NEAR_EPS
+  const NEAR_EPS = 0.001;
+  _clipOutScratch.length = 0;
+  let prev = _clipInScratch[count - 1];
+  let prevDist = prev.z + prev.w - NEAR_EPS;
+  for (let i = 0; i < count; i++) {
+    const curr = _clipInScratch[i];
+    const currDist = curr.z + curr.w - NEAR_EPS;
+    if (currDist >= 0) {
+      if (prevDist < 0) {
+        const t = prevDist / (prevDist - currDist);
+        _clipOutScratch.push({
+          x: prev.x + (curr.x - prev.x) * t,
+          y: prev.y + (curr.y - prev.y) * t,
+          z: prev.z + (curr.z - prev.z) * t,
+          w: prev.w + (curr.w - prev.w) * t,
+        });
+      }
+      _clipOutScratch.push(curr);
+    } else if (prevDist >= 0) {
+      const t = prevDist / (prevDist - currDist);
+      _clipOutScratch.push({
+        x: prev.x + (curr.x - prev.x) * t,
+        y: prev.y + (curr.y - prev.y) * t,
+        z: prev.z + (curr.z - prev.z) * t,
+        w: prev.w + (curr.w - prev.w) * t,
+      });
+    }
+    prev = curr;
+    prevDist = currDist;
+  }
+
+  const out: CapytorioViewportPoint2D[] = [];
+  for (let i = 0; i < _clipOutScratch.length; i++) {
+    const v = _clipOutScratch[i];
+    const invW = 1 / Math.max(1e-4, v.w);
+    const ndcX = v.x * invW;
+    const ndcY = v.y * invW;
+    if (!Number.isFinite(ndcX) || !Number.isFinite(ndcY)) continue;
+    out.push({
+      x: viewport.left + (ndcX + 1) * 0.5 * viewport.width,
+      y: viewport.top + (1 - ndcY) * 0.5 * viewport.height,
+    });
+  }
+  return out;
+}

@@ -8775,6 +8775,33 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.raycastCapytorioGridFloat(ndcX, ndcY) : null;
   }
 
+  public projectCapytorioSelectionBoxToViewport(
+    startFGx: number,
+    startFGz: number,
+    endFGx: number,
+    endFGz: number,
+    viewport: { left: number; top: number; width: number; height: number }
+  ): Array<{ x: number; y: number }> {
+    return this.capytorioController
+      ? this.capytorioController.projectCapytorioSelectionBoxToViewport(
+          startFGx,
+          startFGz,
+          endFGx,
+          endFGz,
+          viewport
+        )
+      : [];
+  }
+
+  public projectCapytorioSelectionLassoToViewport(
+    points: ReadonlyArray<{ gx: number; gz: number }>,
+    viewport: { left: number; top: number; width: number; height: number }
+  ): Array<{ x: number; y: number }> {
+    return this.capytorioController
+      ? this.capytorioController.projectCapytorioSelectionLassoToViewport(points, viewport)
+      : [];
+  }
+
   public setCapytorioClipboardMode(mode: CapytorioClipboardToolState, shape?: CapytorioSelectionShape): void {
     this.capytorioController?.setCapytorioClipboardMode(mode, shape);
   }
