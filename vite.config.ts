@@ -52,9 +52,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.96.0';
+      : '1.97.0';
   } catch {
-    return '1.96.0';
+    return '1.97.0';
   }
 })();
 
@@ -247,7 +247,8 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/engine/OrbitalFlightPhysics.ts') ||
             norm.includes('/src/capygame/engine/UrlHashRoute.ts') ||
             norm.includes('/src/capygame/engine/WindowUiState.ts') ||
-            norm.includes('/src/capygame/capytorio/CapytorioStateGuard.ts')
+            norm.includes('/src/capygame/capytorio/CapytorioStateGuard.ts') ||
+            norm.includes('/src/capygame/capytorio/ui/CapytorioLongPress.ts')
           ) {
             return 'capy-shared-core';
           }
@@ -345,10 +346,7 @@ export default defineConfig(({ command }) => {
             ) {
               return 'feature-capytorio-dag-graphs';
             }
-            if (
-              norm.includes('/src/capygame/capytorio/ui/CapytorioSlotIcon.tsx') ||
-              norm.includes('/src/capygame/capytorio/ui/CapytorioLongPress.ts')
-            ) {
+            if (norm.includes('/src/capygame/capytorio/ui/CapytorioSlotIcon.tsx')) {
               return 'feature-capytorio-icons';
             }
             if (norm.includes('/src/capygame/capytorio/dogs/')) {

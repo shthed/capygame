@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   ChevronDown,
@@ -7,6 +7,7 @@ import {
   Copy,
   Flame,
   FlipHorizontal2,
+  FlipVertical2,
   Hammer,
   Move,
   Package,
@@ -30,6 +31,7 @@ import {
   type CapytorioItemId,
 } from '../core/CapytorioData';
 import type {
+  CapytorioEntitySettingsClipboard,
   CapytorioInspectedMachineDetail,
   CapytorioInserterFilterMode,
   CapytorioInserterSpoilPriority,
@@ -132,14 +134,17 @@ export interface CapytorioEntityInfoPanelProps {
   telemetryStore?: LiveTelemetryStore;
   catalogVersion?: number;
   entitySettingsClipboard?: {
-    sourceType: 'assembler' | 'splitter' | 'inserter' | 'chest';
+    sourceType: CapytorioEntitySettingsClipboard['sourceType'];
     sourceLabel: string;
   } | null;
+  pasteConfigModeActive?: boolean;
+  onTogglePasteConfigMode?: () => void;
+  onSetInspectorCamOffsetZ?: (offsetMeters: number) => void;
   onClearPin: () => void;
   onOpenMachineModal: (gx: number, gz: number) => void;
   onMoveMachineAt?: (gx: number, gz: number) => void;
   onRotateMachineAt: (gx: number, gz: number) => void;
-  onFlipMachineAt?: (gx: number, gz: number) => void;
+  onFlipMachineAt?: (gx: number, gz: number, axis?: 'horizontal' | 'vertical') => void;
   onDemolishMachineAt: (gx: number, gz: number) => void;
   onMineTileAt: (gx: number, gz: number) => void;
   onTakeOutputs: (gx: number, gz: number) => void;
@@ -221,6 +226,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
   telemetryStore,
   catalogVersion = 0,
   entitySettingsClipboard,
+  pasteConfigModeActive = false,
+  onTogglePasteConfigMode,
+  onSetInspectorCamOffsetZ,
   onClearPin,
   onOpenMachineModal,
   onMoveMachineAt,
@@ -264,6 +272,52 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
   const [chestPocketOpen, setChestPocketOpen] = useState<boolean>(false);
   const [chestMoveMode, setChestMoveMode] = useState<'1' | '10' | 'stack' | 'all'>('stack');
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 639px)').matches
+      : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 639px)');
+    const sync = () => setIsCompactViewport(mq.matches);
+    sync();
+    mq.addEventListener?.('change', sync);
+    return () => mq.removeEventListener?.('change', sync);
+  }, []);
+
+  const m = info.machine;
+
+  // Smoothly pan the 3D camera target upward on <640px portrait screens while configuring a machine
+  // so 3D fluid arrows and FFF-442 inserter drop-lane chevrons stay visible above the bottom sheet.
+  useEffect(() => {
+    if (!onSetInspectorCamOffsetZ) return;
+    onSetInspectorCamOffsetZ(isCompactViewport && isExpanded && Boolean(m) ? 3.5 : 0);
+    return () => {
+      onSetInspectorCamOffsetZ(0);
+    };
+  }, [isCompactViewport, isExpanded, m, onSetInspectorCamOffsetZ]);
+
+  const machineClipboardSourceType: CapytorioEntitySettingsClipboard['sourceType'] | null =
+    !m
+      ? null
+      : m.type === 'assembler'
+        ? 'assembler'
+        : m.type === 'splitter'
+          ? 'splitter'
+          : m.type === 'inserter' && m.isFunctionalInserter !== false
+            ? 'inserter'
+            : m.variantItemId === 'pump'
+              ? 'pump'
+              : m.variantItemId === 'constant_combinator' ||
+                  m.variantItemId === 'arithmetic_combinator' ||
+                  m.variantItemId === 'decider_combinator' ||
+                  m.variantItemId === 'selector_combinator'
+                ? 'combinator'
+                : m.type === 'chest' && m.isStorageChest !== false
+                  ? 'chest'
+                  : null;
 
   const filterableItems = useMemo(() => {
     const order: Record<string, number> = {
@@ -284,7 +338,6 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
       );
   }, [catalogVersion]);
 
-  const m = info.machine;
   const isBeltLike =
     m !== null && (m.type === 'belt' || m.type === 'splitter' || m.type === 'tunnel');
   const inputEntries = m
@@ -916,9 +969,10 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
       data-testid="capytorio-entity-info-panel"
       data-expanded={isExpanded ? 'true' : 'false'}
       aria-label="Factorio Entity Info Window"
-      className={`fixed right-[calc(0.5rem+var(--sar))] z-30 pointer-events-auto text-[#e6e8ec] select-none transition-[width] duration-150 max-w-[calc(100vw-1rem-var(--sal)-var(--sar))] ${
-        isTopBarVisible ? 'top-[calc(88px+var(--sat))]' : 'top-[calc(44px+var(--sat))]'
-      } ${isExpanded ? 'w-64 sm:w-72' : 'w-54 sm:w-60'}`}
+      onWheel={(e) => e.stopPropagation()}
+      className={`fixed z-30 pointer-events-auto text-[#e6e8ec] select-none transition-[width] duration-150 bottom-[calc(64px+var(--sab))] left-[calc(0.5rem+var(--sal))] right-[calc(0.5rem+var(--sar))] sm:bottom-auto sm:left-auto sm:right-[calc(0.5rem+var(--sar))] max-w-[calc(100vw-1rem-var(--sal)-var(--sar))] ${
+        isTopBarVisible ? 'sm:top-[calc(88px+var(--sat))]' : 'sm:top-[calc(44px+var(--sat))]'
+      } ${isExpanded ? 'sm:w-72' : 'sm:w-60'}`}
     >
       <div className={`${FACTORIO_INFO_FRAME} overflow-hidden`}>
         {/* Header Bar (Click anywhere on title to expand/collapse) */}
@@ -981,6 +1035,106 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
           </div>
         </div>
 
+        {/* Contextual Header Quick Controls for Inspected Machines (Touch + Desktop parity) */}
+        {m && (
+          <div
+            data-testid="capytorio-info-header-controls"
+            className="px-1.5 py-1 bg-[#20232a] border-t border-[#121317] flex flex-wrap items-center gap-1 text-[9px] font-mono"
+          >
+            <button
+              type="button"
+              data-testid="capytorio-info-header-rotate-btn"
+              onClick={() => onRotateMachineAt(m.gx, m.gz)}
+              title="Rotate building [R]"
+              aria-label="Rotate building"
+              className={`h-6 px-1.5 rounded-[2px] cursor-pointer flex items-center gap-0.5 shrink-0 ${FACTORIO_INFO_BTN}`}
+            >
+              <RotateCcw className="w-3 h-3 shrink-0" />
+              <span>Rotate</span>
+            </button>
+            {m.canFlip && onFlipMachineAt && (
+              <>
+                <button
+                  type="button"
+                  data-testid="capytorio-info-header-flip-h-btn"
+                  onClick={() => onFlipMachineAt(m.gx, m.gz, 'horizontal')}
+                  title="Flip horizontal [H]"
+                  aria-label="Flip Horizontal"
+                  className={`h-6 px-1.5 rounded-[2px] cursor-pointer flex items-center gap-0.5 shrink-0 ${
+                    m.flipped ? FACTORIO_INFO_BTN_AMBER : FACTORIO_INFO_BTN
+                  }`}
+                >
+                  <FlipHorizontal2 className="w-3 h-3 shrink-0" />
+                  <span>Flip H</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="capytorio-info-header-flip-v-btn"
+                  onClick={() => onFlipMachineAt(m.gx, m.gz, 'vertical')}
+                  title="Flip vertical [V]"
+                  aria-label="Flip Vertical"
+                  className={`h-6 px-1.5 rounded-[2px] cursor-pointer flex items-center gap-0.5 shrink-0 ${FACTORIO_INFO_BTN}`}
+                >
+                  <FlipVertical2 className="w-3 h-3 shrink-0" />
+                  <span>Flip V</span>
+                </button>
+              </>
+            )}
+            {m.inserterDropLaneLabel && (
+              <span
+                data-testid="capytorio-info-inserter-lane-badge"
+                className="h-6 px-1.5 rounded-[2px] inline-flex items-center bg-[#15181e] border border-[#f4b054]/50 text-[#f4b054] font-semibold whitespace-nowrap shrink-0"
+              >
+                {m.inserterDropLaneLabel}
+              </span>
+            )}
+            {machineClipboardSourceType && onCopyEntitySettings && onPasteEntitySettings && (
+              <>
+                <button
+                  type="button"
+                  data-testid="capytorio-info-header-copy-config-btn"
+                  onClick={() => onCopyEntitySettings(m.gx, m.gz)}
+                  title="Copy machine settings [Shift + Right-Click]"
+                  className={`h-6 px-1.5 rounded-[2px] cursor-pointer flex items-center gap-0.5 shrink-0 ${FACTORIO_INFO_BTN}`}
+                >
+                  <Copy className="w-3 h-3 shrink-0" />
+                  <span>Copy Config</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="capytorio-info-header-paste-config-btn"
+                  disabled={!entitySettingsClipboard}
+                  onClick={() => {
+                    if (entitySettingsClipboard?.sourceType === machineClipboardSourceType) {
+                      onPasteEntitySettings(m.gx, m.gz);
+                    } else if (onTogglePasteConfigMode) {
+                      onTogglePasteConfigMode();
+                    }
+                  }}
+                  title={
+                    entitySettingsClipboard?.sourceType === machineClipboardSourceType
+                      ? `Paste ${entitySettingsClipboard.sourceLabel} onto this building [Shift + Left-Click]`
+                      : entitySettingsClipboard
+                        ? `Tap-paste ${entitySettingsClipboard.sourceLabel} onto matching buildings`
+                        : 'Copy settings from a building first'
+                  }
+                  className={`h-6 px-1.5 rounded-[2px] flex items-center gap-0.5 shrink-0 ${
+                    pasteConfigModeActive ||
+                    entitySettingsClipboard?.sourceType === machineClipboardSourceType
+                      ? `cursor-pointer ${FACTORIO_INFO_BTN_AMBER}`
+                      : entitySettingsClipboard
+                        ? `cursor-pointer ${FACTORIO_INFO_BTN}`
+                        : 'opacity-45 cursor-not-allowed bg-[#1f2228] border border-[#343842] text-[#7a818f]'
+                  }`}
+                >
+                  <ClipboardPaste className="w-3 h-3 shrink-0" />
+                  <span>Paste Config</span>
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
         {/* COLLAPSED: Live tile coordinates + compact summary */}
         {!isExpanded && hasNonTerrainCompactDetails && (
           <div className="px-2 py-0.5 bg-[#15171b] border-t border-[#282b33] flex items-center justify-between gap-1 font-mono tabular-nums text-[9px] text-[#9aa0ac] leading-tight">
@@ -1003,7 +1157,10 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
 
         {/* EXPANDED: Scrollable high-density Factorio details with standard tactile controls */}
         {isExpanded && (
-          <div className="border-t border-[#121317] divide-y divide-[#282b33] text-[9.5px] leading-tight max-h-[calc(100vh-140px-var(--sat)-var(--sab))] overflow-y-auto">
+          <div
+            onWheel={(e) => e.stopPropagation()}
+            className="border-t border-[#121317] divide-y divide-[#282b33] text-[9.5px] leading-tight max-h-[44dvh] sm:max-h-[calc(100dvh-140px-var(--sat)-var(--sab))] overflow-y-auto overscroll-contain touch-pan-y"
+          >
             {/* Coords & Category */}
             <div className="px-1.5 py-0.5 bg-[#15171b] flex items-center justify-between gap-1.5 font-mono tabular-nums text-[8.5px] text-[#9aa0ac]">
               <span className="flex items-center gap-1 shrink-0 whitespace-nowrap">
@@ -1915,7 +2072,10 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                             {totalStored}/{chestMax} ({activeLimit}/{totalChestSlots})
                           </span>
                         </div>
-                        <div className="grid grid-cols-8 gap-0.5 max-h-28 overflow-y-auto">
+                        <div
+                          onWheel={(e) => e.stopPropagation()}
+                          className="grid grid-cols-8 gap-0.5 max-h-28 overflow-y-auto overscroll-contain touch-pan-y"
+                        >
                           {slotCells.map((cell) => {
                             const meta = cell.itemId ? getCapytorioItemMeta(cell.itemId) : null;
                             const placeable = cell.itemId
@@ -2153,7 +2313,8 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                   {chestPocketOpen && (
                                     <div
                                       data-testid="capytorio-info-chest-pocket-panel"
-                                      className="grid grid-cols-[repeat(auto-fill,36px)] gap-1 max-h-32 overflow-y-auto p-1 rounded-[2px] bg-[#101216] border border-[#282b33]"
+                                      onWheel={(e) => e.stopPropagation()}
+                                      className="grid grid-cols-[repeat(auto-fill,36px)] gap-1 max-h-32 overflow-y-auto overscroll-contain touch-pan-y p-1 rounded-[2px] bg-[#101216] border border-[#282b33]"
                                     >
                                       {ownedPocketEntries.length > 0 ? (
                                         ownedPocketEntries.map(([id, qty]) => {
@@ -2542,10 +2703,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
 
             {/* Compact Entity Settings Copy/Paste Bar */}
             {m &&
-              (m.type === 'assembler' ||
-                m.type === 'splitter' ||
-                (m.type === 'inserter' && m.isFunctionalInserter !== false) ||
-                (m.type === 'chest' && m.isStorageChest !== false)) &&
+              machineClipboardSourceType &&
               onCopyEntitySettings &&
               onPasteEntitySettings && (
                 <div className="px-1.5 py-1 bg-[#14161a] flex items-center gap-1">
@@ -2562,15 +2720,15 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                   <button
                     type="button"
                     data-testid="capytorio-info-paste-settings-btn"
-                    disabled={entitySettingsClipboard?.sourceType !== m.type}
+                    disabled={entitySettingsClipboard?.sourceType !== machineClipboardSourceType}
                     onClick={() => onPasteEntitySettings(m.gx, m.gz)}
                     title={
-                      entitySettingsClipboard?.sourceType === m.type
+                      entitySettingsClipboard?.sourceType === machineClipboardSourceType
                         ? `Paste ${entitySettingsClipboard.sourceLabel} [Shift + Left-Click]`
                         : 'Copy settings from a matching building first [Shift + RMB]'
                     }
                     className={`flex-1 h-7 px-2 rounded-[2px] text-[9.5px] font-mono flex items-center justify-center gap-1 whitespace-nowrap ${
-                      entitySettingsClipboard?.sourceType === m.type
+                      entitySettingsClipboard?.sourceType === machineClipboardSourceType
                         ? `cursor-pointer ${FACTORIO_INFO_BTN_AMBER}`
                         : 'opacity-45 cursor-not-allowed bg-[#1f2228] border border-[#343842] text-[#7a818f]'
                     }`}

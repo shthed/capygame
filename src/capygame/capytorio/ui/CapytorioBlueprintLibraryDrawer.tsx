@@ -570,7 +570,10 @@ export const CapytorioBlueprintLibraryDrawer: React.FC<CapytorioBlueprintLibrary
         </div>
       )}
 
-      <div className="p-3 overflow-y-auto flex-1 min-h-0 space-y-4">
+      <div
+        onWheel={(e) => e.stopPropagation()}
+        className="p-3 overflow-y-auto overscroll-contain touch-pan-y flex-1 min-h-0 space-y-4"
+      >
         {/* Built-in Presets (Starter Mall) */}
         {filteredPresets.length > 0 && (
           <section aria-label="Built-in Presets" className="space-y-1.5">
