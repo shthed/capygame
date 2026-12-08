@@ -52,9 +52,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.91.2';
+      : '1.91.3';
   } catch {
-    return '1.91.2';
+    return '1.91.3';
   }
 })();
 
@@ -151,11 +151,21 @@ export default defineConfig(({ command }) => {
             return 'worker-capytorio-blueprints';
           }
           if (
+            norm.includes('/src/capygame/engine/SpatialHashGrid2D') ||
+            norm.includes('/src/capygame/engine/SurfaceCollisionMath') ||
+            norm.includes('/src/capygame/engine/physics/QuadrupedGaitSolver') ||
+            norm.includes('/src/capygame/engine/gpu/ProfilerHooks')
+          ) {
+            return 'worker-capytorio-shared';
+          }
+          if (
             norm.includes('/src/capygame/capytorio/core/CapytorioExternalIdCodec') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioData') ||
+            norm.includes('/src/capygame/capytorio/core/CapytorioSimConstants') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioLuaParser') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioTriggerTechs') ||
-            norm.includes('/src/capygame/capytorio/core/CapytorioTechModifiers')
+            norm.includes('/src/capygame/capytorio/core/CapytorioTechModifiers') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioSurfaceState')
           ) {
             return 'worker-capytorio-catalog';
           }
@@ -297,15 +307,18 @@ export default defineConfig(({ command }) => {
             !norm.includes('/src/capygame/capytorio/ui/CapytorioTutorialDirectorBar.tsx') &&
             !norm.includes('/src/capygame/capytorio/ui/CapytorioRemoteViewBar.tsx') &&
             !norm.includes('/src/capygame/capytorio/ui/CapytorioMapSearchPanel.tsx') &&
-            !norm.includes('/src/capygame/capytorio/ui/CapytorioVictoryBanner.tsx')
+            !norm.includes('/src/capygame/capytorio/ui/CapytorioVictoryBanner.tsx') &&
+            !norm.includes('/src/capygame/capytorio/ui/CapytorioBlueprintParamModal.tsx')
           ) {
             if (
               norm.includes('/src/capygame/capytorio/core/CapytorioExternalIdCodec.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioData.ts') ||
+              norm.includes('/src/capygame/capytorio/core/CapytorioSimConstants.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioLuaParser.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioPediaResolver.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioTriggerTechs.ts') ||
-              norm.includes('/src/capygame/capytorio/core/CapytorioTechModifiers.ts')
+              norm.includes('/src/capygame/capytorio/core/CapytorioTechModifiers.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioSurfaceState.ts')
             ) {
               return 'feature-capytorio-catalog';
             }
@@ -381,7 +394,6 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/capytorio/sim/CapytorioPlayController.ts') ||
               norm.includes('/src/capygame/capytorio/sim/CapytorioHeroPathfinder.ts') ||
               norm.includes('/src/capygame/capytorio/sim/CapytorioUniverseManager.ts') ||
-              norm.includes('/src/capygame/capytorio/sim/CapytorioSurfaceState.ts') ||
               norm.includes('/src/capygame/capytorio/sim/CapytorioUpsScheduler.ts') ||
               norm.includes('/src/capygame/capytorio/sim/CapytorioBackgroundSimBridge.ts')
             ) {
@@ -424,8 +436,7 @@ export default defineConfig(({ command }) => {
             }
             if (
               norm.includes('/src/capygame/capytorio/core/CapytorioBlueprintCodec.ts') ||
-              norm.includes('/src/capygame/capytorio/core/CapytorioBlueprintService.ts') ||
-              norm.includes('/src/capygame/capytorio/ui/CapytorioBlueprintParamModal.tsx')
+              norm.includes('/src/capygame/capytorio/core/CapytorioBlueprintService.ts')
             ) {
               return 'feature-capytorio-blueprints';
             }
