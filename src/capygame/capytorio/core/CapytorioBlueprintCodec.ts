@@ -670,6 +670,7 @@ interface FactorioRawControlBehavior {
   random_update_interval?: number;
   quality_filter?: string | { name?: string; comparator?: string };
   select_quality_from_signal?: FactorioRawSignal;
+  select_quality_copy_count?: boolean;
   use_colors?: boolean;
   color_mode?: number;
   circuit_enabled?: boolean;
@@ -1703,6 +1704,9 @@ function decodeSingleBlueprintObject(
           ...(cb.select_quality_from_signal
             ? { qualityTargetSignal: mapFactorioSignalToCapytorio(cb.select_quality_from_signal) }
             : {}),
+          ...(typeof cb.select_quality_copy_count === 'boolean'
+            ? { copyTargetCount: cb.select_quality_copy_count }
+            : {}),
         };
         entryCore.selectorConfig = selCfg;
       }
@@ -2596,6 +2600,9 @@ function buildFactorioBlueprintPayload(input: FactorioBlueprintEncodeInput): Fac
       }
       if (e.selectorConfig.qualityTargetSignal) {
         cb.select_quality_from_signal = mapCapytorioSignalToFactorio(e.selectorConfig.qualityTargetSignal);
+      }
+      if (e.selectorConfig.copyTargetCount !== undefined) {
+        cb.select_quality_copy_count = e.selectorConfig.copyTargetCount;
       }
     }
     if (e.speakerConfig) {

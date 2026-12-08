@@ -1333,6 +1333,172 @@ test('PR 4A-4: Decider 2.0 per-clause R/G wire source masks, AND-over-OR DNF, mu
   assert.ok(sel.id > 0);
 });
 
+test('PR 4A-5: Pumpjack fluid-only resource readout & circuitEnabled, Tunnel circuitEnabled, Decider DNF/SIGNAL_EACH, fluid Crafter Read contents & Selector copyTargetCount blueprint roundtrip', async () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  engine.placeMachine('solar_panel', -10, 0, 0);
+  engine.placeMachine('substation', -4, 0, 0);
+
+  // 1. Pumpjack Read resources ignores adjacent solid ore tiles & honors circuitEnabled === false
+  const oreOverrides = (
+    engine as unknown as {
+      demoOreOverrides: Map<string, { resource: string; initialAmount: number }>;
+    }
+  ).demoOreOverrides;
+  oreOverrides.set('20,20', { resource: 'crude_oil', initialAmount: 5000 });
+  oreOverrides.set('25,20', { resource: 'crude_oil', initialAmount: 3000 });
+  // Place solid iron_ore right next to the pumpjack (must NEVER contaminate pumpjack readout!)
+  oreOverrides.set('21,20', { resource: 'iron_ore', initialAmount: 99999 });
+
+  const pj = engine.placeMachine('pumpjack', 20, 20, 0).machine!;
+  const polePj = engine.placeMachine('small_electric_pole', 20, 24, 0).machine!;
+  assert.equal(engine.connectCircuitWireAt(20, 20, 20, 24, 'red'), true);
+  engine.setMachineCircuitConfigAt(20, 20, {
+    circuitBehavior: {
+      readResources: true,
+      resourceReadMode: 'entire_patch',
+      enableDisable: true,
+      condition: { leftSignal: 'signal_Z', comparator: '>', rightConstant: 10 },
+    },
+  });
+  engine.step(0.05);
+  assert.equal(pj.circuitEnabled, false, 'Pumpjack must honor circuitEnabled === false');
+  assert.equal(pj.craftProgress, 0, 'Circuit-disabled pumpjack must not advance extraction');
+  const pjOil = engine.circuitNetwork.getSignalValueForMachine(polePj.id, 'crude_oil');
+  assert.equal(
+    pjOil,
+    8000,
+    `Pumpjack entire_patch must sum only fluid tiles (5000+3000=8000), never adjacent solid ore (got ${pjOil})`
+  );
+
+  // 2. Underground belt tunnel honors circuitEnabled === false
+  const tIn = engine.placeMachine('underground_belt', 30, 0, 1).machine!;
+  engine.placeMachine('underground_belt', 33, 0, 1);
+  const poleTun = engine.placeMachine('small_electric_pole', 30, 2, 0).machine!;
+  assert.equal(engine.connectCircuitWireAt(30, 0, 30, 2, 'red'), true);
+  engine.setMachineCircuitConfigAt(30, 0, {
+    circuitBehavior: {
+      enableDisable: true,
+      condition: { leftSignal: 'signal_Z', comparator: '>', rightConstant: 5 },
+    },
+  });
+  tIn.beltItems.push({ uid: 901, item: 'iron_plate', lane: 0, progress: 0.2, stackCount: 1 });
+  engine.step(0.05);
+  const progAfterFirst = tIn.beltItems[0]?.progress ?? 0;
+  engine.step(0.1);
+  assert.equal(
+    tIn.beltItems[0]?.progress ?? 0,
+    progAfterFirst,
+    'Circuit-disabled underground belt tunnel must halt item progress'
+  );
+  assert.ok(poleTun.id > 0);
+
+  // 3. Decider 2.0 AND-over-OR DNF precedence: (false AND false) OR (true AND true) === true,
+  //    and (true) OR (true AND false) === true (whereas naive left-to-right would fail `(true OR true) AND false === false`)
+  engine.placeMachine('constant_combinator', 0, 0, 0);
+  engine.setMachineCircuitConfigAt(0, 0, {
+    constantConfig: {
+      enabled: true,
+      signals: [
+        { signal: 'signal_A', count: 5 },
+        { signal: 'signal_B', count: 10 },
+        { signal: 'signal_C', count: 0 },
+      ],
+    },
+  });
+  engine.placeMachine('decider_combinator', 4, 0, 0);
+  const obsDnf = engine.placeMachine('small_electric_pole', 8, 0, 0).machine!;
+  assert.equal(engine.connectCircuitWireAt(0, 0, 4, 0, 'red', 1, 1), true);
+  assert.equal(engine.connectCircuitWireAt(4, 0, 8, 0, 'red', 3, 1), true);
+  engine.setMachineCircuitConfigAt(4, 0, {
+    deciderConfig: {
+      conditions: [
+        { leftSignal: 'signal_A', comparator: '>', rightConstant: 0 }, // true
+        { leftSignal: 'signal_B', comparator: '>', rightConstant: 0, logicOp: 'OR' }, // true
+        { leftSignal: 'signal_C', comparator: '>', rightConstant: 0, logicOp: 'AND' }, // false
+      ],
+      outputs: [
+        { signal: 'signal_X', copyCountFromInput: false, constantValue: 1 },
+        { signal: 'signal_anything', copyCountFromInput: false, constantValue: 99 }, // invalid wildcard must be ignored
+      ],
+    },
+  });
+  for (let i = 0; i < 3; i++) engine.step(0.05);
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(obsDnf.id, 'signal_X'),
+    1,
+    'DNF precedence must evaluate A OR (B AND C) as true when A is true and C is false'
+  );
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(obsDnf.id, 'signal_anything'),
+    0,
+    'Invalid SIGNAL_ANYTHING decider output must never leak onto the wire'
+  );
+
+  // 4. Decider 2.0 SIGNAL_EACH iteration
+  engine.placeMachine('decider_combinator', 4, 4, 0);
+  const obsEach = engine.placeMachine('small_electric_pole', 8, 4, 0).machine!;
+  assert.equal(engine.connectCircuitWireAt(0, 0, 4, 4, 'red', 1, 1), true);
+  assert.equal(engine.connectCircuitWireAt(4, 4, 8, 4, 'red', 3, 1), true);
+  engine.setMachineCircuitConfigAt(4, 4, {
+    deciderConfig: {
+      conditions: [{ leftSignal: 'signal_each', comparator: '>=', rightConstant: 6 }],
+      outputs: [{ signal: 'signal_each', copyCountFromInput: true }],
+    },
+  });
+  for (let i = 0; i < 3; i++) engine.step(0.05);
+  assert.equal(engine.circuitNetwork.getSignalValueForMachine(obsEach.id, 'signal_A'), 0);
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(obsEach.id, 'signal_B'),
+    10,
+    'Decider SIGNAL_EACH must pass only signals >= 6 (signal_B=10)'
+  );
+
+  // 5. Crafting Machine Read contents includes fluid box contents + readContentsIncludeInCrafting
+  const chem = engine.placeMachine('chemical_plant', 10, 10, 0, 'sulfur').machine!;
+  const poleChem = engine.placeMachine('small_electric_pole', 14, 10, 0).machine!;
+  assert.equal(engine.connectCircuitWireAt(10, 10, 14, 10, 'green'), true);
+  engine.setMachineCircuitConfigAt(10, 10, {
+    circuitBehavior: { readContents: true, readContentsIncludeInCrafting: true },
+  });
+  engine.step(0.05);
+  // Inject water into the chemical plant's input fluidbox directly via fluidNetwork
+  const chemFluidBoxes = engine.fluidNetwork.getMachineFluidSnapshots(chem.id);
+  if (chemFluidBoxes.length > 0) {
+    engine.fluidNetwork.pushFluidToSegment(chemFluidBoxes[0].segmentId, 'water', 60, 15);
+  }
+  engine.step(0.05);
+  assert.ok(
+    engine.circuitNetwork.getSignalValueForMachine(poleChem.id, 'water') >= 50,
+    'Crafting Machine Read contents must emit connected fluid box contents (water)'
+  );
+
+  // 6. Selector copyTargetCount BlueprintCodec roundtrip
+  const { encodeFactorioBlueprintString, decodeFactorioBlueprintString } = await import(
+    '../core/CapytorioBlueprintCodec'
+  );
+  const bpStr = await encodeFactorioBlueprintString({
+    label: 'Selector CopyCount Test',
+    entries: [
+      {
+        dx: 0,
+        dz: 0,
+        toolId: 'selector_combinator',
+        baseType: engine.getMachineAt(4, 0)!.type,
+        dir: 0,
+        selectorConfig: {
+          mode: 'quality_transfer',
+          qualityTargetSignal: 'iron_plate',
+          copyTargetCount: true,
+        },
+      },
+    ],
+  });
+  const decBp = await decodeFactorioBlueprintString(bpStr);
+  assert.equal(decBp.ok, true);
+  assert.equal(decBp.blueprints[0]!.entries[0].selectorConfig?.copyTargetCount, true);
+});
+
 
 
 

@@ -103,13 +103,16 @@ export class CapytorioWholeBeltCache {
           const nz = m.gz + DIR_DZ[m.dir];
           const ft = getMachineAt(nx, nz);
           if (ft && ft.type === 'belt') {
-            // Only continuous if the belt accepts straight-ahead or curves seamlessly from this tunnel
+            // Only continuous if the belt accepts straight-ahead from this tunnel; perpendicular exit is a side-load split
             const ftDx = DIR_DX[ft.dir];
             const ftDz = DIR_DZ[ft.dir];
             const relX = m.gx - ft.gx;
             const relZ = m.gz - ft.gz;
             if (relX === -ftDx && relZ === -ftDz) {
               recordLink(m, ft);
+            } else {
+              inFeedCount.set(ft.id, (inFeedCount.get(ft.id) ?? 0) + 2);
+              prevById.delete(ft.id);
             }
           } else if (ft && ft.type === 'tunnel' && ft.dir === m.dir) {
             resolveTunnelTopology(ft, topoRev);
@@ -208,16 +211,26 @@ function packTileCoord(gx: number, gz: number): number {
   return ((gx + 32768) << 16) | ((gz + 32768) & 0xffff);
 }
 
+function isFluidResourceId(resource: CapytorioItemId): boolean {
+  return (
+    resource === 'crude_oil' ||
+    resource === 'sulfuric_acid' ||
+    resource === 'lithium_brine' ||
+    resource === 'fluorine'
+  );
+}
+
 /**
  * Cached Mining Drill & Pumpjack resource readout helper supporting Factorio 2.0's
  * `this_miner` (tiles beneath footprint) and `entire_patch` (contiguous flood-fill patch).
  *
- * Invalidated only on `topologyRevision` or `oreDepletionRevision`, keeping 60 UPS readouts O(1).
+ * Invalidated only on `topologyRevision` or `oreDepletionRevision`, keeping 60 UPS readouts O(1)
+ * with strictly zero per-tick allocations via integer cache keys.
  */
 export class CapytorioDrillResourceCache {
   private cachedTopoRev = -1;
   private cachedDepletionRev = -1;
-  private readonly cache = new Map<string, DrillResourceEntry[]>();
+  private readonly cache = new Map<number, DrillResourceEntry[]>();
   private readonly visitedScratch = new Set<number>();
   private readonly queueGx: number[] = [];
   private readonly queueGz: number[] = [];
@@ -248,7 +261,7 @@ export class CapytorioDrillResourceCache {
       this.cache.clear();
     }
 
-    const cacheKey = `${machineId}:${mode}`;
+    const cacheKey = machineId * 2 + (mode === 'entire_patch' ? 1 : 0);
     const existing = this.cache.get(cacheKey);
     if (existing) return existing;
 
@@ -256,14 +269,14 @@ export class CapytorioDrillResourceCache {
     sums.clear();
 
     if (isPumpjack) {
-      // Pumpjack sits over a fluid geyser tile (crude_oil, sulfuric_acid, lithium_brine, fluorine)
+      // Pumpjack sits strictly over a fluid geyser tile (crude_oil, sulfuric_acid, lithium_brine, fluorine)
       let foundFluid: CapytorioItemId | null = null;
       let totalYield = 0;
       for (let dz = 0; dz < height; dz++) {
         for (let dx = 0; dx < width; dx++) {
           const sample = getResourceAt(gx + dx, gz + dz);
-          if (!sample || sample.richness <= 0) continue;
-          const fluidId = samplePumpjackFluid(gx + dx, gz + dz);
+          if (!sample || sample.richness <= 0 || !isFluidResourceId(sample.resource)) continue;
+          const fluidId = samplePumpjackFluid(gx + dx, gz + dz) ?? sample.resource;
           if (fluidId) {
             foundFluid = fluidId;
             totalYield += Math.max(1, Math.floor(sample.richness));
@@ -272,7 +285,7 @@ export class CapytorioDrillResourceCache {
       }
       if (foundFluid && totalYield > 0) {
         if (mode === 'entire_patch') {
-          // Include nearby connected geyser tiles in a 16-tile radius of matching fluid
+          // Include nearby fluid geyser tiles of the same fluid in a 16-tile radius (never solid ores)
           const visited = this.visitedScratch;
           visited.clear();
           totalYield = 0;
@@ -281,8 +294,9 @@ export class CapytorioDrillResourceCache {
               const tx = gx + dx;
               const tz = gz + dz;
               const sample = getResourceAt(tx, tz);
-              if (!sample || sample.richness <= 0) continue;
-              if (samplePumpjackFluid(tx, tz) === foundFluid) {
+              if (!sample || sample.richness <= 0 || !isFluidResourceId(sample.resource)) continue;
+              const tileFluid = samplePumpjackFluid(tx, tz) ?? sample.resource;
+              if (tileFluid === foundFluid) {
                 const pk = packTileCoord(tx, tz);
                 if (!visited.has(pk)) {
                   visited.add(pk);
@@ -298,7 +312,7 @@ export class CapytorioDrillResourceCache {
       for (let dz = 0; dz < height; dz++) {
         for (let dx = 0; dx < width; dx++) {
           const sample = getResourceAt(gx + dx, gz + dz);
-          if (sample && sample.richness > 0 && sample.resource !== 'crude_oil') {
+          if (sample && sample.richness > 0 && !isFluidResourceId(sample.resource)) {
             sums.set(
               sample.resource,
               (sums.get(sample.resource) ?? 0) + Math.floor(sample.richness)
@@ -318,7 +332,7 @@ export class CapytorioDrillResourceCache {
           const sx = gx + dx;
           const sz = gz + dz;
           const seed = getResourceAt(sx, sz);
-          if (!seed || seed.richness <= 0 || seed.resource === 'crude_oil') continue;
+          if (!seed || seed.richness <= 0 || isFluidResourceId(seed.resource)) continue;
           const targetRes = seed.resource;
           const seedKey = packTileCoord(sx, sz);
           if (visited.has(seedKey)) continue;

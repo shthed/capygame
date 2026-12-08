@@ -16150,6 +16150,7 @@ export class CapytorioFactoryEngine {
     }
     m._simTunnelSteppedTick = this.simTickCounter;
 
+    if (m.circuitEnabled === false) return;
     if (m.beltItems.length === 0) return;
     if (hasActiveDogs && this.isMachineBeltTileJammed(m)) return;
 

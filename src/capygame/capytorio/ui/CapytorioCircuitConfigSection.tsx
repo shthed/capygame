@@ -171,6 +171,7 @@ interface SignalSelectProps {
   onChange: (val: string) => void;
   options: ReadonlyArray<{ id: string; label: string }>;
   includeWildcards?: boolean;
+  wildcardMode?: 'none' | 'all' | 'output' | 'output_with_each';
   allowEmpty?: boolean;
   emptyLabel?: string;
   ariaLabel: string;
@@ -182,11 +183,13 @@ const SignalSelect: React.FC<SignalSelectProps> = ({
   onChange,
   options,
   includeWildcards = false,
+  wildcardMode,
   allowEmpty = false,
   emptyLabel = 'Constant',
   ariaLabel,
   testId,
 }) => {
+  const effectiveWildcardMode = wildcardMode ?? (includeWildcards ? 'all' : 'none');
   const hasCurrent =
     !value ||
     value === SIGNAL_ANYTHING ||
@@ -203,10 +206,12 @@ const SignalSelect: React.FC<SignalSelectProps> = ({
       className="min-w-0 max-w-[92px] bg-[#14171d] border border-[#2f3542] rounded px-1 py-0.5 text-[8.5px] font-mono text-[#e2e8f0]"
     >
       {allowEmpty && <option value="">{emptyLabel}</option>}
-      {includeWildcards && (
+      {effectiveWildcardMode !== 'none' && (
         <optgroup label="Wildcards">
-          <option value={SIGNAL_EACH}>Each</option>
-          <option value={SIGNAL_ANYTHING}>Anything</option>
+          {(effectiveWildcardMode === 'all' || effectiveWildcardMode === 'output_with_each') && (
+            <option value={SIGNAL_EACH}>Each</option>
+          )}
+          {effectiveWildcardMode === 'all' && <option value={SIGNAL_ANYTHING}>Anything</option>}
           <option value={SIGNAL_EVERYTHING}>Everything</option>
         </optgroup>
       )}
@@ -458,77 +463,101 @@ export const CapytorioCircuitConfigSection: React.FC<CapytorioCircuitConfigSecti
         )}
 
         {/* 3. Beeport 2.0 Circuit Modes (Logistic Contents vs Bee Stats X/Y/Z/T) */}
-        {isBeeport && (
-          <div className="space-y-1" data-testid="circuit-beeport-controls">
-            <div className="grid grid-cols-2 gap-1">
-              {(
-                [
-                  { id: 'logistic_contents', label: 'Logistic contents' },
-                  { id: 'bee_stats', label: 'Bee stats' },
-                ] as ReadonlyArray<{ id: BeeportCircuitReadMode; label: string }>
-              ).map((opt) => {
-                const active = (beh.beeportReadMode ?? 'logistic_contents') === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    data-testid={`circuit-beeport-mode-${opt.id}`}
-                    onClick={() =>
-                      updateBehavior({ readContents: true, beeportReadMode: opt.id })
-                    }
-                    className={`px-1 py-0.5 rounded border text-[8px] font-semibold ${
-                      active
-                        ? 'bg-amber-900/70 border-amber-400/70 text-amber-100'
-                        : 'bg-[#14171d] border-[#2c313d] text-[#9aa0ac]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
+        {isBeeport && (() => {
+          const beeportActive = Boolean(beh.readContents || beh.beeportReadMode);
+          const beeportMode: BeeportCircuitReadMode = beh.beeportReadMode ?? 'logistic_contents';
+          return (
+            <div className="space-y-1" data-testid="circuit-beeport-controls">
+              <label className="flex items-center gap-1.5 text-[#dbe2ee] cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="circuit-beeport-enable"
+                  checked={beeportActive}
+                  onChange={(e) =>
+                    updateBehavior(
+                      e.target.checked
+                        ? { readContents: true, beeportReadMode: beeportMode }
+                        : { readContents: false, beeportReadMode: undefined }
+                    )
+                  }
+                  className="accent-amber-400"
+                />
+                <span>Read beeport network</span>
+              </label>
+              {beeportActive && (
+                <>
+                  <div className="grid grid-cols-2 gap-1">
+                    {(
+                      [
+                        { id: 'logistic_contents', label: 'Logistic contents' },
+                        { id: 'bee_stats', label: 'Bee stats' },
+                      ] as ReadonlyArray<{ id: BeeportCircuitReadMode; label: string }>
+                    ).map((opt) => {
+                      const active = beeportMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          data-testid={`circuit-beeport-mode-${opt.id}`}
+                          onClick={() =>
+                            updateBehavior({ readContents: true, beeportReadMode: opt.id })
+                          }
+                          className={`px-1 py-0.5 rounded border text-[8px] font-semibold ${
+                            active
+                              ? 'bg-amber-900/70 border-amber-400/70 text-amber-100'
+                              : 'bg-[#14171d] border-[#2c313d] text-[#9aa0ac]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {beeportMode === 'bee_stats' && (
+                    <div className="grid grid-cols-2 gap-1 pt-0.5">
+                      <label className="flex items-center justify-between gap-1 text-[8px] text-[#9aa0ac]">
+                        <span>Avail Forager</span>
+                        <SignalSelect
+                          ariaLabel="Available Forager bees signal"
+                          value={beh.availableLogisticSignal || 'signal_X'}
+                          onChange={(val) => updateBehavior({ availableLogisticSignal: val })}
+                          options={signalOptions}
+                        />
+                      </label>
+                      <label className="flex items-center justify-between gap-1 text-[8px] text-[#9aa0ac]">
+                        <span>Total Forager</span>
+                        <SignalSelect
+                          ariaLabel="Total Forager bees signal"
+                          value={beh.totalLogisticSignal || 'signal_Y'}
+                          onChange={(val) => updateBehavior({ totalLogisticSignal: val })}
+                          options={signalOptions}
+                        />
+                      </label>
+                      <label className="flex items-center justify-between gap-1 text-[8px] text-[#9aa0ac]">
+                        <span>Avail Worker</span>
+                        <SignalSelect
+                          ariaLabel="Available Worker bees signal"
+                          value={beh.availableConstructionSignal || 'signal_Z'}
+                          onChange={(val) => updateBehavior({ availableConstructionSignal: val })}
+                          options={signalOptions}
+                        />
+                      </label>
+                      <label className="flex items-center justify-between gap-1 text-[8px] text-[#9aa0ac]">
+                        <span>Total Worker</span>
+                        <SignalSelect
+                          ariaLabel="Total Worker bees signal"
+                          value={beh.totalConstructionSignal || 'signal_T'}
+                          onChange={(val) => updateBehavior({ totalConstructionSignal: val })}
+                          options={signalOptions}
+                        />
+                      </label>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
-            {(beh.beeportReadMode ?? 'logistic_contents') === 'bee_stats' && (
-              <div className="grid grid-cols-2 gap-1 pt-0.5">
-                <label className="flex items-center justify-between gap-1 text-[8px] text-[#9aa0ac]">
-                  <span>Avail Forager</span>
-                  <SignalSelect
-                    ariaLabel="Available Forager bees signal"
-                    value={beh.availableLogisticSignal || 'signal_X'}
-                    onChange={(val) => updateBehavior({ availableLogisticSignal: val })}
-                    options={signalOptions}
-                  />
-                </label>
-                <label className="flex items-center justify-between gap-1 text-[8px] text-[#9aa0ac]">
-                  <span>Total Forager</span>
-                  <SignalSelect
-                    ariaLabel="Total Forager bees signal"
-                    value={beh.totalLogisticSignal || 'signal_Y'}
-                    onChange={(val) => updateBehavior({ totalLogisticSignal: val })}
-                    options={signalOptions}
-                  />
-                </label>
-                <label className="flex items-center justify-between gap-1 text-[8px] text-[#9aa0ac]">
-                  <span>Avail Worker</span>
-                  <SignalSelect
-                    ariaLabel="Available Worker bees signal"
-                    value={beh.availableConstructionSignal || 'signal_Z'}
-                    onChange={(val) => updateBehavior({ availableConstructionSignal: val })}
-                    options={signalOptions}
-                  />
-                </label>
-                <label className="flex items-center justify-between gap-1 text-[8px] text-[#9aa0ac]">
-                  <span>Total Worker</span>
-                  <SignalSelect
-                    ariaLabel="Total Worker bees signal"
-                    value={beh.totalConstructionSignal || 'signal_T'}
-                    onChange={(val) => updateBehavior({ totalConstructionSignal: val })}
-                    options={signalOptions}
-                  />
-                </label>
-              </div>
-            )}
-          </div>
-        )}
+          );
+        })()}
 
         {/* 4. Nuclear Reactor & Heating Tower 2.0 (Read Temperature & Read Fuel) */}
         {isThermalSource && (
@@ -626,12 +655,15 @@ export const CapytorioCircuitConfigSection: React.FC<CapytorioCircuitConfigSecti
               m.type === 'inserter' ||
               m.type === 'furnace' ||
               m.variantItemId === 'pipe' ||
+              m.variantItemId === 'pipe_to_ground' ||
               m.variantItemId === 'storage_tank') && (
               <label className="flex items-center gap-1.5 text-[#dbe2ee] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={
-                    m.variantItemId === 'pipe' || m.variantItemId === 'storage_tank'
+                    m.variantItemId === 'pipe' ||
+                    m.variantItemId === 'pipe_to_ground' ||
+                    m.variantItemId === 'storage_tank'
                       ? beh.readContents !== false
                       : Boolean(beh.readContents)
                   }
@@ -909,70 +941,89 @@ export const CapytorioCircuitConfigSection: React.FC<CapytorioCircuitConfigSecti
                   </button>
                 )}
               </div>
-              {dec.outputs.map((outRow: DeciderCombinatorOutput, oIdx: number) => (
-                <div
-                  key={oIdx}
-                  data-testid={`decider-out-row-${oIdx}`}
-                  className="flex flex-wrap items-center gap-1 bg-[#12151b] p-1 rounded border border-[#262b36]"
-                >
-                  <SignalSelect
-                    ariaLabel={`Output ${oIdx + 1} signal`}
-                    value={outRow.signal}
-                    onChange={(signal) => {
-                      const nextOuts = dec.outputs.map((o, i) =>
-                        i === oIdx ? { ...o, signal } : o
-                      );
-                      patchDec({ ...dec, outputs: nextOuts });
-                    }}
-                    options={signalOptions}
-                    includeWildcards
-                  />
-                  <button
-                    type="button"
-                    data-testid={`decider-out-copy-${oIdx}`}
-                    onClick={() => {
-                      const nextOuts = dec.outputs.map((o, i) =>
-                        i === oIdx ? { ...o, copyCountFromInput: !o.copyCountFromInput } : o
-                      );
-                      patchDec({ ...dec, outputs: nextOuts });
-                    }}
-                    className={`px-1 py-0.5 rounded border text-[7.5px] ${
-                      outRow.copyCountFromInput
-                        ? 'bg-sky-900/70 border-sky-400/70 text-sky-100'
-                        : 'bg-[#14171d] border-[#2c313d] text-[#9aa0ac]'
-                    }`}
+              {dec.outputs.map((outRow: DeciderCombinatorOutput, oIdx: number) => {
+                const hasEachCond = dec.conditions.some((c) => c.leftSignal === SIGNAL_EACH);
+                return (
+                  <div
+                    key={oIdx}
+                    data-testid={`decider-out-row-${oIdx}`}
+                    className="flex flex-wrap items-center gap-1 bg-[#12151b] p-1 rounded border border-[#262b36]"
                   >
-                    {outRow.copyCountFromInput ? 'Input' : '1'}
-                  </button>
-                  {outRow.copyCountFromInput && (
-                    <WireMaskPills
-                      mask={outRow.networks}
-                      onChange={(networks) => {
+                    <SignalSelect
+                      ariaLabel={`Output ${oIdx + 1} signal`}
+                      value={outRow.signal}
+                      onChange={(signal) => {
                         const nextOuts = dec.outputs.map((o, i) =>
-                          i === oIdx ? { ...o, networks } : o
+                          i === oIdx ? { ...o, signal } : o
                         );
                         patchDec({ ...dec, outputs: nextOuts });
                       }}
-                      testIdPrefix={`decider-out-${oIdx}`}
+                      options={signalOptions}
+                      wildcardMode={hasEachCond ? 'output_with_each' : 'output'}
                     />
-                  )}
-                  {dec.outputs.length > 1 && (
                     <button
                       type="button"
-                      aria-label="Remove output"
-                      onClick={() =>
-                        patchDec({
-                          ...dec,
-                          outputs: dec.outputs.filter((_, i) => i !== oIdx),
-                        })
-                      }
-                      className="text-red-400 px-1 text-[8px] ml-auto"
+                      data-testid={`decider-out-copy-${oIdx}`}
+                      onClick={() => {
+                        const nextOuts = dec.outputs.map((o, i) =>
+                          i === oIdx ? { ...o, copyCountFromInput: !o.copyCountFromInput } : o
+                        );
+                        patchDec({ ...dec, outputs: nextOuts });
+                      }}
+                      className={`px-1 py-0.5 rounded border text-[7.5px] ${
+                        outRow.copyCountFromInput
+                          ? 'bg-sky-900/70 border-sky-400/70 text-sky-100'
+                          : 'bg-[#14171d] border-[#2c313d] text-[#9aa0ac]'
+                      }`}
                     >
-                      x
+                      {outRow.copyCountFromInput ? 'Input' : 'Const'}
                     </button>
-                  )}
-                </div>
-              ))}
+                    {outRow.copyCountFromInput ? (
+                      <WireMaskPills
+                        mask={outRow.networks}
+                        onChange={(networks) => {
+                          const nextOuts = dec.outputs.map((o, i) =>
+                            i === oIdx ? { ...o, networks } : o
+                          );
+                          patchDec({ ...dec, outputs: nextOuts });
+                        }}
+                        testIdPrefix={`decider-out-${oIdx}`}
+                      />
+                    ) : (
+                      <input
+                        type="number"
+                        aria-label={`Output ${oIdx + 1} constant value`}
+                        data-testid={`decider-out-const-${oIdx}`}
+                        value={outRow.constantValue ?? 1}
+                        onChange={(e) => {
+                          const nextOuts = dec.outputs.map((o, i) =>
+                            i === oIdx
+                              ? { ...o, constantValue: Math.trunc(Number(e.target.value) || 0) }
+                              : o
+                          );
+                          patchDec({ ...dec, outputs: nextOuts });
+                        }}
+                        className="w-12 bg-[#14171d] border border-[#2f3542] rounded px-1 py-0.5 text-[8.5px] text-[#e2e8f0]"
+                      />
+                    )}
+                    {dec.outputs.length > 1 && (
+                      <button
+                        type="button"
+                        aria-label="Remove output"
+                        onClick={() =>
+                          patchDec({
+                            ...dec,
+                            outputs: dec.outputs.filter((_, i) => i !== oIdx),
+                          })
+                        }
+                        className="text-red-400 px-1 text-[8px] ml-auto"
+                      >
+                        x
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           );
         })()}

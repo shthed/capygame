@@ -549,6 +549,8 @@ export class CapytorioCircuitNetwork {
     this.randomPickCache.delete(machineId);
     this.speakerPrevActive.delete(machineId);
     this.powerSwitchPrevClosed.delete(machineId);
+    this.beltPulsePrevUids.delete(machineId);
+    this.beltPulseCurUids.delete(machineId);
     if (removed) this.topologyDirty = true;
   }
 
@@ -567,6 +569,8 @@ export class CapytorioCircuitNetwork {
     this.randomPickCache.clear();
     this.speakerPrevActive.clear();
     this.powerSwitchPrevClosed.clear();
+    this.beltPulsePrevUids.clear();
+    this.beltPulseCurUids.clear();
     this.speakerEvents.length = 0;
     this.powerSwitchStateChanged = false;
     this.topologyDirty = true;
@@ -923,7 +927,7 @@ export class CapytorioCircuitNetwork {
         }
         for (let o = 0; o < cfg.outputs.length; o++) {
           const outSpec = cfg.outputs[o];
-          if (!outSpec.signal) continue;
+          if (!outSpec.signal || outSpec.signal === SIGNAL_ANYTHING) continue;
           const constVal = toInt32(outSpec.constantValue ?? 1);
           if (outSpec.signal === SIGNAL_EACH) {
             const val = outSpec.copyCountFromInput
@@ -966,7 +970,13 @@ export class CapytorioCircuitNetwork {
 
     for (let o = 0; o < cfg.outputs.length; o++) {
       const outSpec = cfg.outputs[o];
-      if (!outSpec.signal) continue;
+      if (
+        !outSpec.signal ||
+        outSpec.signal === SIGNAL_ANYTHING ||
+        outSpec.signal === SIGNAL_EACH
+      ) {
+        continue;
+      }
       const constVal = toInt32(outSpec.constantValue ?? 1);
       if (outSpec.signal === SIGNAL_EVERYTHING) {
         const src = this.getMaskedMap(outSpec.networks, redMap, greenMap, signals);
