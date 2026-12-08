@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.93.0] - 2026-12-08
+## [1.93.0] - 2026-12-08 ([#128](https://github.com/shthed/capygame/pull/128))
 
 - Added FFF-442 universal horizontal (`[H]`) and vertical (`[V]`) entity flipping across all inserters, `Pumpjack` corner nozzles, `Burner mining drill`, asymmetric multi-port fluid machines (`Oil refinery`, `Chemical plant`, `Biochamber`, `Electromagnetic plant`, `Cryogenic plant`, `Foundry`, `Thruster`, `Fusion reactor`, `Fusion generator`), fluid-active `Assembling machine 2`/`3`, and blueprints (while keeping train stops and rail signals non-flippable), moving Survey Beacon return to `Home` and Camera Mode toggle to `Shift+V`. *(Est. ~2d by hand / ~18m AI)*
 - Implemented canonical FFF-442 inserter drop-lane selection (far vs near on perpendicular belts, right vs left on parallel belts without opposite-lane spill), `±0.22`-tile yellow drop-lane chevron indicators in Alt-mode and cursor placement previews, 100% pre-midpoint splitter input-half routing for inserter drops, `Spoiled first`/`Freshest first` inserter priority with spoilage preservation, and 8-way diagonal `Flamethrower turret` orientation with rear-corner L-junction passthrough ports. *(Est. ~2d by hand / ~20m AI)*
