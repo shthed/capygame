@@ -1300,6 +1300,8 @@ export const CapyGameView: React.FC = () => {
     lassoScreenPoints: [],
   });
 
+  const selectionOverlayXYScratchRef = useRef<Float32Array>(new Float32Array(256 * 2));
+
   const syncActiveCapytorioSelectionDrag = useCallback(
     (manager: PlayStyleManager, distOverride?: number) => {
       const cDrag = capytorioDragRef.current;
@@ -1329,7 +1331,16 @@ export const CapyGameView: React.FC = () => {
       const rect = mountEl.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
 
-      let projected: Array<{ x: number; y: number }> = [];
+      const neededPoints =
+        cDrag.mode === 'select_box' ? 12 : cDrag.lassoGridPoints.length * 2 + 8;
+      if (selectionOverlayXYScratchRef.current.length < neededPoints * 2) {
+        selectionOverlayXYScratchRef.current = new Float32Array(
+          Math.max(neededPoints * 2, selectionOverlayXYScratchRef.current.length * 2)
+        );
+      }
+      const outXY = selectionOverlayXYScratchRef.current;
+
+      let projectedCount = 0;
       if (cDrag.mode === 'select_box') {
         if (cDrag.lastGx !== cDrag.lastPreviewGx || cDrag.lastGz !== cDrag.lastPreviewGz) {
           cDrag.lastPreviewGx = cDrag.lastGx;
@@ -1341,12 +1352,13 @@ export const CapyGameView: React.FC = () => {
             cDrag.lastGz
           );
         }
-        projected = manager.projectCapytorioSelectionBoxToViewport(
+        projectedCount = manager.projectCapytorioSelectionBoxToViewportInto(
           cDrag.startFGx,
           cDrag.startFGz,
           cDrag.lastFGx,
           cDrag.lastFGz,
-          rect
+          rect,
+          outXY
         );
       } else {
         if (hit) {
@@ -1356,25 +1368,34 @@ export const CapyGameView: React.FC = () => {
             manager.previewCapytorioSelectionLasso(cDrag.lassoGridPoints);
           }
         }
-        projected = manager.projectCapytorioSelectionLassoToViewport(cDrag.lassoGridPoints, rect);
+        projectedCount = manager.projectCapytorioSelectionLassoToViewportInto(
+          cDrag.lassoGridPoints,
+          rect,
+          outXY
+        );
       }
 
-      if (projected.length < 2) {
+      const prevOverlay = capytorioSelectionOverlayRef.current;
+      if (projectedCount < 2) {
+        if (prevOverlay?.active) {
+          capytorioSelectionOverlayRef.current = null;
+          setCapytorioSelectionOverlay(null);
+        }
         return;
       }
-      const prevOverlay = capytorioSelectionOverlayRef.current;
+
       const nextShape: 'box' | 'lasso' = cDrag.mode === 'select_box' ? 'box' : 'lasso';
       let changed =
         !prevOverlay ||
         !prevOverlay.active ||
         prevOverlay.mode !== cDrag.clipMode ||
         prevOverlay.shape !== nextShape ||
-        prevOverlay.points.length !== projected.length;
+        prevOverlay.points.length !== projectedCount;
       if (!changed && prevOverlay) {
-        for (let i = 0; i < projected.length; i++) {
+        for (let i = 0; i < projectedCount; i++) {
           if (
-            Math.abs(prevOverlay.points[i].x - projected[i].x) > 0.35 ||
-            Math.abs(prevOverlay.points[i].y - projected[i].y) > 0.35
+            Math.abs(prevOverlay.points[i].x - outXY[i * 2]) > 0.35 ||
+            Math.abs(prevOverlay.points[i].y - outXY[i * 2 + 1]) > 0.35
           ) {
             changed = true;
             break;
@@ -1382,11 +1403,15 @@ export const CapyGameView: React.FC = () => {
         }
       }
       if (changed) {
+        const nextPoints: Array<{ x: number; y: number }> = new Array(projectedCount);
+        for (let i = 0; i < projectedCount; i++) {
+          nextPoints[i] = { x: outXY[i * 2], y: outXY[i * 2 + 1] };
+        }
         const nextOverlay = {
           active: true,
           mode: cDrag.clipMode,
           shape: nextShape,
-          points: projected,
+          points: nextPoints,
         };
         capytorioSelectionOverlayRef.current = nextOverlay;
         setCapytorioSelectionOverlay(nextOverlay);
@@ -5030,6 +5055,7 @@ export const CapyGameView: React.FC = () => {
     capytorioDragRef.current.worldMoved = false;
     capytorioDragRef.current.lassoGridPoints = [];
     capytorioDragRef.current.lassoScreenPoints = [];
+    capytorioSelectionOverlayRef.current = null;
     setCapytorioSelectionOverlay(null);
 
     if (wasCapytorioPress && dragMode === 'stamp_blueprint' && managerRef.current) {

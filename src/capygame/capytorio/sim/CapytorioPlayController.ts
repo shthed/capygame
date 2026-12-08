@@ -112,14 +112,13 @@ import {
   CAPYTORIO_TILE_SIZE_CONST as CAPYTORIO_TILE_SIZE,
   CAPYTORIO_WORLD_ORIGIN_X_CONST as CAPYTORIO_WORLD_ORIGIN_X,
   CAPYTORIO_WORLD_ORIGIN_Z_CONST as CAPYTORIO_WORLD_ORIGIN_Z,
-  buildCapytorioSelectionBoxGridCorners,
   capytorioGridToWorldXLite as capytorioGridToWorldX,
   capytorioGridToWorldZLite as capytorioGridToWorldZ,
-  projectCapytorioGridPolygonToViewport,
+  projectCapytorioGridPolygonToViewportInto,
+  projectCapytorioSelectionBoxToViewportInto,
   worldToCapytorioGridXLite as worldToCapytorioGridX,
   worldToCapytorioGridZLite as worldToCapytorioGridZ,
   type CapytorioGridPoint2D,
-  type CapytorioViewportPoint2D,
   type CapytorioViewportRectLike,
 } from '../CapytorioStateGuard';
 import type { CapytorioRuntimeBundle } from '../CapytorioModuleLoader';
@@ -1722,58 +1721,64 @@ export class CapytorioPlayController {
     return { gx, gz, fGx, fGz };
   }
 
-  public projectCapytorioSelectionBoxToViewport(
+  public projectCapytorioSelectionBoxToViewportInto(
     startFGx: number,
     startFGz: number,
     endFGx: number,
     endFGz: number,
-    viewport: CapytorioViewportRectLike
-  ): CapytorioViewportPoint2D[] {
+    viewport: CapytorioViewportRectLike,
+    outXY: Float32Array
+  ): number {
     if (
       !this.host.capytorioEngine ||
       this.host.currentMode !== 'capytorio' ||
       this.host.cosmicStage !== 'playing'
     ) {
-      return [];
+      return 0;
     }
     const cam = this.host.camera;
     cam.updateMatrixWorld();
     _selectionViewProjMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
-    const corners = buildCapytorioSelectionBoxGridCorners(startFGx, startFGz, endFGx, endFGz);
-    return projectCapytorioGridPolygonToViewport(
-      corners,
+    return projectCapytorioSelectionBoxToViewportInto(
+      startFGx,
+      startFGz,
+      endFGx,
+      endFGz,
       _selectionViewProjMat.elements,
       CAPYTORIO_WORLD_ORIGIN_X,
       CAPYTORIO_WORLD_ORIGIN_Z,
       CAPYTORIO_TILE_SIZE,
       0.08,
-      viewport
+      viewport,
+      outXY
     );
   }
 
-  public projectCapytorioSelectionLassoToViewport(
+  public projectCapytorioSelectionLassoToViewportInto(
     points: ReadonlyArray<CapytorioGridPoint2D>,
-    viewport: CapytorioViewportRectLike
-  ): CapytorioViewportPoint2D[] {
+    viewport: CapytorioViewportRectLike,
+    outXY: Float32Array
+  ): number {
     if (
       !this.host.capytorioEngine ||
       this.host.currentMode !== 'capytorio' ||
       this.host.cosmicStage !== 'playing' ||
       points.length < 2
     ) {
-      return [];
+      return 0;
     }
     const cam = this.host.camera;
     cam.updateMatrixWorld();
     _selectionViewProjMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
-    return projectCapytorioGridPolygonToViewport(
+    return projectCapytorioGridPolygonToViewportInto(
       points,
       _selectionViewProjMat.elements,
       CAPYTORIO_WORLD_ORIGIN_X,
       CAPYTORIO_WORLD_ORIGIN_Z,
       CAPYTORIO_TILE_SIZE,
       0.08,
-      viewport
+      viewport,
+      outXY
     );
   }
 
@@ -1933,6 +1938,8 @@ export class CapytorioPlayController {
     }
     const res = await engine.importFactorioBlueprintString(rawInput);
     if (res.ok) {
+      this.setRailPlannerAnchor(null);
+      this.lockedRailGhostOrigin = null;
       AudioService.playCapytorioBlueprint('copy', res.importedEntityCount);
       this.host.markCapytorioDirty();
     } else {

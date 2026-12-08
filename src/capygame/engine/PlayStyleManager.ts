@@ -8780,31 +8780,34 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.raycastCapytorioGridFloat(ndcX, ndcY) : null;
   }
 
-  public projectCapytorioSelectionBoxToViewport(
+  public projectCapytorioSelectionBoxToViewportInto(
     startFGx: number,
     startFGz: number,
     endFGx: number,
     endFGz: number,
-    viewport: { left: number; top: number; width: number; height: number }
-  ): Array<{ x: number; y: number }> {
+    viewport: { left: number; top: number; width: number; height: number },
+    outXY: Float32Array
+  ): number {
     return this.capytorioController
-      ? this.capytorioController.projectCapytorioSelectionBoxToViewport(
+      ? this.capytorioController.projectCapytorioSelectionBoxToViewportInto(
           startFGx,
           startFGz,
           endFGx,
           endFGz,
-          viewport
+          viewport,
+          outXY
         )
-      : [];
+      : 0;
   }
 
-  public projectCapytorioSelectionLassoToViewport(
+  public projectCapytorioSelectionLassoToViewportInto(
     points: ReadonlyArray<{ gx: number; gz: number }>,
-    viewport: { left: number; top: number; width: number; height: number }
-  ): Array<{ x: number; y: number }> {
+    viewport: { left: number; top: number; width: number; height: number },
+    outXY: Float32Array
+  ): number {
     return this.capytorioController
-      ? this.capytorioController.projectCapytorioSelectionLassoToViewport(points, viewport)
-      : [];
+      ? this.capytorioController.projectCapytorioSelectionLassoToViewportInto(points, viewport, outXY)
+      : 0;
   }
 
   public setCapytorioClipboardMode(mode: CapytorioClipboardToolState, shape?: CapytorioSelectionShape): void {

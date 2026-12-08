@@ -29,6 +29,7 @@ import { CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE } from '../dogs/CapytorioTurre
 import {
   buildCapytorioSelectionBoxGridCorners,
   projectCapytorioGridPolygonToViewport,
+  projectCapytorioSelectionBoxToViewportInto,
   resolveCapytorioClipboardPointerAction,
 } from '../CapytorioStateGuard';
 import {
@@ -756,6 +757,41 @@ test('14. World-anchored selection box projection keeps starting corner fixed wh
   for (const pt of farNorth) {
     assert.ok(Number.isFinite(pt.x) && Number.isFinite(pt.y), 'projected coordinates must remain finite');
   }
+
+  // Zero-allocation Into buffer matches exact coordinates and returns 0 when entire box is behind camera
+  const outXY = new Float32Array(24);
+  const intoCount = projectCapytorioSelectionBoxToViewportInto(
+    0,
+    0,
+    2,
+    -45,
+    vpMat.elements,
+    CAPYTORIO_WORLD_ORIGIN_X,
+    CAPYTORIO_WORLD_ORIGIN_Z,
+    CAPYTORIO_TILE_SIZE,
+    0.08,
+    viewport,
+    outXY
+  );
+  assert.equal(intoCount, farNorth.length);
+  for (let i = 0; i < intoCount; i++) {
+    assert.ok(Math.abs(outXY[i * 2] - farNorth[i].x) < 1e-3);
+    assert.ok(Math.abs(outXY[i * 2 + 1] - farNorth[i].y) < 1e-3);
+  }
+  const fullyBehindCount = projectCapytorioSelectionBoxToViewportInto(
+    0,
+    20,
+    2,
+    24,
+    vpMat.elements,
+    CAPYTORIO_WORLD_ORIGIN_X,
+    CAPYTORIO_WORLD_ORIGIN_Z,
+    CAPYTORIO_TILE_SIZE,
+    0.08,
+    viewport,
+    outXY
+  );
+  assert.equal(fullyBehindCount, 0, 'selection entirely behind camera near plane must clip to 0 points');
 });
 
 test('15. Equipping/placing items clears current Inspect target and pressing Rotate only rotates the ghost in hand', () => {
