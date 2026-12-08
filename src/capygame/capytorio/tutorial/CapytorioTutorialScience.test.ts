@@ -128,6 +128,69 @@ function runStarterToCompletion(
   return { ticks, status: runner.getStatus(), hero };
 }
 
+interface SerializedTutorialCheckpoint {
+  saveJson: string;
+  hero: { x: number; z: number };
+}
+
+let cachedSeed424242FreeBuildStarter: SerializedTutorialCheckpoint | null = null;
+let cachedSeed424242FreeBuildStarterAndCoal: SerializedTutorialCheckpoint | null = null;
+
+function cloneSeed424242FreeBuildStarter(): {
+  engine: CapytorioFactoryEngine;
+  hero: { x: number; z: number };
+} {
+  if (!cachedSeed424242FreeBuildStarter) {
+    const engine = createEngineForSeed(424242);
+    engine.freeBuildMode = true;
+    const starter = runStarterToCompletion(engine, 6500);
+    assert.equal(starter.status, 'completed', 'Checkpoint Starter must complete cleanly');
+    cachedSeed424242FreeBuildStarter = {
+      saveJson: JSON.stringify(engine.serialize()),
+      hero: { x: starter.hero.x, z: starter.hero.z },
+    };
+  }
+  const cloned = createEngineForSeed(424242);
+  cloned.hydrate(JSON.parse(cachedSeed424242FreeBuildStarter.saveJson));
+  cloned.freeBuildMode = true;
+  return {
+    engine: cloned,
+    hero: { ...cachedSeed424242FreeBuildStarter.hero },
+  };
+}
+
+function cloneSeed424242FreeBuildStarterAndCoal(): {
+  engine: CapytorioFactoryEngine;
+  hero: { x: number; z: number };
+} {
+  if (!cachedSeed424242FreeBuildStarterAndCoal) {
+    const { engine, hero } = cloneSeed424242FreeBuildStarter();
+    const coalRunner = new CapytorioCoalPowerTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    coalRunner.setSpeed(4);
+    coalRunner.start();
+    for (let i = 0; i < 6500 && coalRunner.getStatus() !== 'completed'; i++) {
+      stepAutopilot(engine, coalRunner, hero, 0.05);
+    }
+    assert.equal(coalRunner.getStatus(), 'completed', 'Checkpoint Coal Power must complete after Starter');
+    cachedSeed424242FreeBuildStarterAndCoal = {
+      saveJson: JSON.stringify(engine.serialize()),
+      hero: { x: hero.x, z: hero.z },
+    };
+  }
+  const cloned = createEngineForSeed(424242);
+  cloned.hydrate(JSON.parse(cachedSeed424242FreeBuildStarterAndCoal.saveJson));
+  cloned.freeBuildMode = true;
+  return {
+    engine: cloned,
+    hero: { ...cachedSeed424242FreeBuildStarterAndCoal.hero },
+  };
+}
+
 function countLabScienceInventory(
   engine: CapytorioFactoryEngine
 ): Record<'red' | 'green' | 'military' | 'blue' | 'labs' | 'poweredLabs', number> {
@@ -340,10 +403,9 @@ test('All 15 Science & Labs declarative stamps (Stages 1-3 + repeatable extensio
   }
 });
 
-test('Science & Labs tutorial adopts completed Starter Factory, feeds Red & Green into 4 powered Labs without overriding activeTechId, gates on Military techs, then automates Military Science', () => {
-  const seeds = [424242, 13371337];
+function runScienceAdoptAndMilitaryForSeed(seed: number): void {
   try {
-    for (const seed of seeds) {
+    {
       const engine = createEngineForSeed(seed);
       const starterRes = runStarterToCompletion(engine);
       assert.equal(
@@ -513,6 +575,14 @@ test('Science & Labs tutorial adopts completed Starter Factory, feeds Red & Gree
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }
+}
+
+test('Science & Labs tutorial adopts completed Starter Factory, feeds Red & Green into 4 powered Labs without overriding activeTechId, gates on Military techs, then automates Military Science (seed 424242)', () => {
+  runScienceAdoptAndMilitaryForSeed(424242);
+});
+
+test('Science & Labs tutorial adopts completed Starter Factory, feeds Red & Green into 4 powered Labs without overriding activeTechId, gates on Military techs, then automates Military Science (seed 13371337)', () => {
+  runScienceAdoptAndMilitaryForSeed(13371337);
 });
 
 test('Science & Labs tutorial auto-bootstraps Starter Factory from a fresh empty map and transitions seamlessly into Labs + Red/Green/Military Science', () => {
@@ -717,10 +787,7 @@ test('Science & Labs tutorial completes in Free Build Mode with 0 UFO/pocket ite
 test('Science Stage 2 detects Lab Military input port across rotated Lab arrays when re-run without Stage 1 override', () => {
   try {
     for (const rot of [0, 1, 2, 3] as const) {
-      const engine = createEngineForSeed(424242);
-      engine.freeBuildMode = true;
-      const starter = runStarterToCompletion(engine, 6500);
-      assert.equal(starter.status, 'completed');
+      const { engine } = cloneSeed424242FreeBuildStarter();
 
       // Find open spot and place SCIENCE_LAB_ARRAY_STAMP at the explicit rotation `rot`
       let placedInst: ReturnType<typeof instantiateTutorialStamp> | null = null;
@@ -788,32 +855,8 @@ test('Science Stage 2 detects Lab Military input port across rotated Lab arrays 
 
 test('Starter + Coal Power + Science coexistence: Science respects >= 12-tile spacing & leaves Coal Power expansion runway 100% open for post-Science boiler scaling', () => {
   try {
-    const engine = createEngineForSeed(424242);
-    engine.freeBuildMode = true;
-    const hero = {
-      x: capytorioGridToWorldX(0) - CAPYTORIO_WORLD_ORIGIN_X,
-      z: capytorioGridToWorldZ(4) - CAPYTORIO_WORLD_ORIGIN_Z,
-    };
-
-    // 1. Run Starter Factory
-    const starter = runStarterToCompletion(engine, 6500);
-    assert.equal(starter.status, 'completed');
-    hero.x = starter.hero.x;
-    hero.z = starter.hero.z;
-
-    // 2. Run Coal Power Plant (2 Boilers + 4 Steam Engines)
-    const coalRunner = new CapytorioCoalPowerTutorialRunner(engine, {
-      getHeroLocalPos(out) {
-        out.x = hero.x;
-        out.z = hero.z;
-      },
-    });
-    coalRunner.setSpeed(4);
-    coalRunner.start();
-    for (let i = 0; i < 6500 && coalRunner.getStatus() !== 'completed'; i++) {
-      stepAutopilot(engine, coalRunner, hero, 0.05);
-    }
-    assert.equal(coalRunner.getStatus(), 'completed', 'Coal Power tutorial must complete after Starter');
+    // 1 & 2. Clone completed Starter Factory + Coal Power Plant (2 Boilers + 4 Steam Engines)
+    const { engine, hero } = cloneSeed424242FreeBuildStarterAndCoal();
 
     const zonesBeforeScience = detectLiveFactoryZones(engine);
     const coalZoneBefore = zonesBeforeScience.zones.find((z) => z.kind === 'coal_power_plant');
@@ -915,12 +958,7 @@ test('Starter + Coal Power + Science coexistence: Science respects >= 12-tile sp
 
 test('Science Stage 3A & 3B end-to-end: Oil Gathering pumpjack naturally triggers oil_processing, delivers Blue Science to 4 Labs, then re-run scales Labs & wings in-place along runways', () => {
   try {
-    const engine = createEngineForSeed(424242);
-    engine.freeBuildMode = true;
-
-    const starter = runStarterToCompletion(engine, 6500);
-    assert.equal(starter.status, 'completed', 'Starter must complete before full 4-color Science run');
-    const hero = { x: starter.hero.x, z: starter.hero.z };
+    const { engine, hero } = cloneSeed424242FreeBuildStarterAndCoal();
 
     // Pre-unlock Military + Oil Gathering prerequisites so the test exercises
     // Stage 1 -> Stage 2 -> Stage 3A (live pumpjack triggering oil_processing) -> Stage 3B (Blue Science)!
@@ -936,19 +974,6 @@ test('Science Stage 3A & 3B end-to-end: Oil Gathering pumpjack naturally trigger
       false,
       'oil_processing must start unresearched so Stage 3A proves natural pumpjack trigger'
     );
-
-    const coalRunner = new CapytorioCoalPowerTutorialRunner(engine, {
-      getHeroLocalPos(out) {
-        out.x = hero.x;
-        out.z = hero.z;
-      },
-    });
-    coalRunner.setSpeed(4);
-    coalRunner.start();
-    for (let i = 0; i < 6500 && coalRunner.getStatus() !== 'completed'; i++) {
-      stepAutopilot(engine, coalRunner, hero, 0.05);
-    }
-    assert.equal(coalRunner.getStatus(), 'completed', 'Coal Power must complete before Stage 3');
 
     const sciRunner = new CapytorioTutorialScienceRunner(
       engine,
@@ -1090,11 +1115,7 @@ test('Science Stage 3A & 3B end-to-end: Oil Gathering pumpjack naturally trigger
 
 test('Smart Coal Power headroom audit detects constrained grids and Science runner lazily invokes Coal Power expansion before building Red & Green Labs', () => {
   try {
-    const engine = createEngineForSeed(424242);
-    engine.freeBuildMode = true;
-    const starter = runStarterToCompletion(engine, 6500);
-    assert.equal(starter.status, 'completed');
-    const hero = { x: starter.hero.x, z: starter.hero.z };
+    const { engine, hero } = cloneSeed424242FreeBuildStarter();
 
     // Verify a lightly-loaded Starter factory (40 MW Landing Pad) passes the headroom audit cleanly
     const healthyAudit = evaluateSciencePowerHeadroom(engine, 1.4);

@@ -4033,6 +4033,8 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
     CI_SMOKE_SUITES,
     FAST_UNIT_SUITES,
     HEAVY_TUTORIAL_SUITES,
+    extractTopLevelTestPatterns,
+    parseCliArgs,
     partitionSuitesForWorkers,
     resolveSuiteGroup,
   } = (await import(`file://${runnerPath}`)) as {
@@ -4040,7 +4042,19 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
     CI_SMOKE_SUITES: string[];
     FAST_UNIT_SUITES: string[];
     HEAVY_TUTORIAL_SUITES: string[];
-    partitionSuitesForWorkers: (files: string[], workers: number) => string[][];
+    extractTopLevelTestPatterns: (filePath: string) => Array<{ pattern: string; label: string }> | null;
+    parseCliArgs: (args: string[]) => {
+      bail: boolean;
+      verbose: boolean;
+      workers?: number;
+      groups: string[];
+      explicitFiles: string[];
+    };
+    partitionSuitesForWorkers: (
+      files: string[],
+      workers: number,
+      weightOverrides?: Record<string, number> | null
+    ) => string[][];
     resolveSuiteGroup: (group: string) => string[];
   };
 
@@ -4071,7 +4085,7 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
     );
   }
 
-  // LPT bin-packing separates the two heaviest tutorial suites across distinct workers on 2-core runners
+  // LPT bin-packing stays pure/deterministic by default and separates the two heaviest tutorial suites across distinct workers
   const twoCoreBatches = partitionSuitesForWorkers(ALL_UNIT_SUITES, 2);
   assert.equal(twoCoreBatches.length, 2);
   assert.equal(
@@ -4080,12 +4094,48 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
   );
   assert.equal(
     twoCoreBatches[0][0],
-    'src/capygame/capytorio/tutorial/CapytorioStarterTutorial.test.ts'
+    'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts'
   );
   assert.equal(
     twoCoreBatches[1][0],
-    'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts'
+    'src/capygame/capytorio/tutorial/CapytorioStarterTutorial.test.ts'
   );
+
+  // Explicit weightOverrides reorder LPT placement deterministically
+  const overrideBatches = partitionSuitesForWorkers(
+    [
+      'src/capygame/services/AudioSynthesisMath.test.ts',
+      'src/capygame/engine/FocusGuard.test.ts',
+    ],
+    2,
+    {
+      'src/capygame/engine/FocusGuard.test.ts': 99,
+      'src/capygame/services/AudioSynthesisMath.test.ts': 1,
+    }
+  );
+  assert.equal(overrideBatches[0][0], 'src/capygame/engine/FocusGuard.test.ts');
+  assert.equal(overrideBatches[1][0], 'src/capygame/services/AudioSynthesisMath.test.ts');
+
+  // Heavy tutorial virtual shard pattern extractor parses every top-level test cleanly across all 3 heavy suites
+  for (const heavySuite of HEAVY_TUTORIAL_SUITES) {
+    const patterns = extractTopLevelTestPatterns(heavySuite);
+    assert.ok(
+      Array.isArray(patterns) && patterns.length >= 10,
+      `extractTopLevelTestPatterns must parse all top-level tests in ${heavySuite}`
+    );
+    const uniquePatterns = new Set(patterns.map((p) => p.pattern));
+    assert.equal(uniquePatterns.size, patterns.length, `Shard patterns must be unique in ${heavySuite}`);
+  }
+
+  // CLI argument parser supports --bail/-b and rejects unknown or malformed flags
+  const parsedBail = parseCliArgs(['--group=fast', '--bail', '--workers=4', '-v']);
+  assert.equal(parsedBail.bail, true);
+  assert.equal(parsedBail.verbose, true);
+  assert.equal(parsedBail.workers, 4);
+  assert.deepEqual(parsedBail.groups, ['fast']);
+  assert.equal(parseCliArgs(['-b']).bail, true);
+  assert.throws(() => parseCliArgs(['--unknown-flag']), /Unknown CLI option/);
+  assert.throws(() => parseCliArgs(['--workers=0']), /Invalid --workers/);
 
   // Audio-only change runs only AudioSynthesisMath.test.ts
   assert.deepEqual(selectTestSuitesForFiles(['src/capygame/services/AudioService.ts']).suites, [
