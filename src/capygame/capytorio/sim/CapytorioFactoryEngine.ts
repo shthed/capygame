@@ -563,6 +563,8 @@ export interface CapytorioBeltItem {
   edgeProgress?: number; // 0..1 overhang progress off an open belt end (when beltEndSpillEnabled)
   stackCount?: number; // 1..4 vertical belt stack height (omitted when 1 for compact v7 saves)
   spoilage01?: number; // 0..1 remaining freshness for spoilable Swamp World items (omitted for non-spoilables)
+  splitterSide?: 0 | 1; // 0 = left belt half, 1 = right belt half inside a 2x1 splitter
+  splitterRouted?: boolean; // true once item crossed splitter midpoint and was assigned its exit side
 }
 
 export interface CapytorioSpilledItem {
@@ -728,6 +730,7 @@ export interface CapytorioMachine {
   _cachedFrontTarget?: CapytorioMachine | null;
   _cachedFrontCurve?: CapytorioBeltCurveShape;
   _cachedIsContinuousBeltFront?: boolean;
+  _cachedFrontSplitterSide?: 0 | 1;
   _cachedEjectTarget?: CapytorioMachine | null;
   _cachedEjectEdgeGx?: number;
   _cachedEjectEdgeGz?: number;
@@ -740,8 +743,15 @@ export interface CapytorioMachine {
   _cachedSplitterLeftGz?: number;
   _cachedSplitterRightGx?: number;
   _cachedSplitterRightGz?: number;
+  _cachedSplitterLeftOutCont?: boolean;
+  _cachedSplitterRightOutCont?: boolean;
+  _cachedSplitterLeftOutSide?: 0 | 1;
+  _cachedSplitterRightOutSide?: 0 | 1;
+  _cachedTunnelRole?: 'input' | 'output';
+  _cachedTunnelPartner?: CapytorioMachine | null;
   _cachedTunnelExit?: CapytorioMachine | null;
   _cachedTunnelAfterExit?: CapytorioMachine | null;
+  _simTunnelSteppedTick?: number;
   _cachedInsSrc?: CapytorioMachine | null;
   _cachedInsDst?: CapytorioMachine | null;
   _cachedInsSrcLandingPad?: boolean;
@@ -2153,6 +2163,15 @@ export class CapytorioFactoryEngine {
   // Zero-allocation hero splitter-transit state (tracks which exit lane the capybara was dispatched to)
   private heroSplitterRideId = -1;
   private heroSplitterRideSide: 0 | 1 = 0;
+  // Zero-allocation per-(side, lane) scratch buffers for 2x1 splitter stepping
+  private readonly splitterTrackMaxScratch = new Float64Array(4);
+  private readonly splitterInTrackMaxScratch = new Float64Array(4);
+  private readonly splitterTrackCountScratch = new Int32Array(4);
+  private readonly continuousHandoffScratch: {
+    continuous: boolean;
+    curve: CapytorioBeltCurveShape;
+    splitterSide: 0 | 1;
+  } = { continuous: false, curve: 'straight', splitterSide: 0 };
   private lastActiveGeneratorCount = -1;
   private lastMilestoneTopoRev = -1;
   private lastMilestoneTotalProduced = -1;
@@ -14241,6 +14260,90 @@ export class CapytorioFactoryEngine {
   }
 
   /**
+   * Resolves and caches a tunnel's Factorio chain-parity role (`'input'` vs `'output'`) and paired
+   * partner within `CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN` for the current `topologyRevision`.
+   * Even upstream collinear count -> entrance (`'input'`), odd -> exit (`'output'`).
+   */
+  private resolveTunnelTopology(m: CapytorioMachine, topoRev: number): void {
+    if (m._simTopoRev === topoRev) return;
+    const tunnelVariant = m.variantItemId ?? 'underground_belt';
+    const maxSpan = CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[tunnelVariant] ?? 5;
+    const dx = DIR_DX[m.dir];
+    const dz = DIR_DZ[m.dir];
+
+    let upstreamCount = 0;
+    let nearestUpstream: CapytorioMachine | null = null;
+    let curGx = m.gx;
+    let curGz = m.gz;
+    for (let hop = 0; hop < 32; hop++) {
+      let foundPrev = false;
+      for (let dist = 1; dist <= maxSpan; dist++) {
+        const prevM = this.getMachineAt(curGx - dx * dist, curGz - dz * dist);
+        if (
+          prevM &&
+          prevM.type === 'tunnel' &&
+          prevM.dir === m.dir &&
+          (prevM.variantItemId ?? 'underground_belt') === tunnelVariant
+        ) {
+          if (upstreamCount === 0) nearestUpstream = prevM;
+          upstreamCount++;
+          curGx = prevM.gx;
+          curGz = prevM.gz;
+          foundPrev = true;
+          break;
+        }
+      }
+      if (!foundPrev) break;
+    }
+
+    if ((upstreamCount & 1) === 1) {
+      m._cachedTunnelRole = 'output';
+      m._cachedTunnelPartner = nearestUpstream;
+      m._cachedTunnelExit = null;
+      m._cachedTunnelAfterExit = null;
+      m._cachedFrontTarget = this.getMachineAt(m.gx + dx, m.gz + dz) ?? null;
+      m._simTopoRev = topoRev;
+      return;
+    }
+
+    let exitFound: CapytorioMachine | null = null;
+    let afterFound: CapytorioMachine | null = null;
+    for (let dist = 1; dist <= maxSpan; dist++) {
+      const exitM = this.getMachineAt(m.gx + dx * dist, m.gz + dz * dist);
+      if (
+        exitM &&
+        exitM.type === 'tunnel' &&
+        exitM.dir === m.dir &&
+        (exitM.variantItemId ?? 'underground_belt') === tunnelVariant
+      ) {
+        exitFound = exitM;
+        afterFound = this.getMachineAt(exitM.gx + dx, exitM.gz + dz) ?? null;
+        break;
+      }
+    }
+    m._cachedTunnelRole = 'input';
+    m._cachedTunnelPartner = exitFound;
+    m._cachedTunnelExit = exitFound;
+    m._cachedTunnelAfterExit = afterFound;
+    m._cachedFrontTarget = exitFound ? null : (this.getMachineAt(m.gx + dx, m.gz + dz) ?? null);
+    m._simTopoRev = topoRev;
+  }
+
+  /** Returns the cached Factorio underground belt role (`'input'` entrance or `'output'` exit) with O(1) memoization. */
+  public getTunnelRole(m: CapytorioMachine): 'input' | 'output' {
+    if (m.type !== 'tunnel') return 'input';
+    this.resolveTunnelTopology(m, this.topologyRevision);
+    return m._cachedTunnelRole ?? 'input';
+  }
+
+  /** Returns the cached paired underground belt partner (exit for entrance, entrance for exit), or null if unpaired. */
+  public getTunnelPartner(m: CapytorioMachine): CapytorioMachine | null {
+    if (m.type !== 'tunnel') return null;
+    this.resolveTunnelTopology(m, this.topologyRevision);
+    return m._cachedTunnelPartner ?? null;
+  }
+
+  /**
    * Compiles contiguous 1-to-1 transport belt chains into downstream-to-upstream Transport Lines
    * whenever `topologyRevision` changes. Downstream-first evaluation allows items to propagate
    * seamlessly across adjacent belts in a single tick, while empty or backed-up lines sleep in O(1).
@@ -14264,6 +14367,7 @@ export class CapytorioFactoryEngine {
       const ft = this.getMachineAt(m.gx + DIR_DX[m.dir], m.gz + DIR_DZ[m.dir]) ?? null;
       let ftCurve: CapytorioBeltCurveShape = 'straight';
       let continuous = false;
+      let frontSplitterSide: 0 | 1 | undefined = undefined;
       if (ft && ft.type === 'belt') {
         ftCurve = this.getCachedBeltCurveShape(ft, topoRev);
         const ftDx = DIR_DX[ft.dir];
@@ -14276,10 +14380,33 @@ export class CapytorioFactoryEngine {
           (relX === -ftDx && relZ === -ftDz) ||
           (ftCurve === 'curve_from_left' && relX === -ftRightDx && relZ === -ftRightDz) ||
           (ftCurve === 'curve_from_right' && relX === ftRightDx && relZ === ftRightDz);
+      } else if (ft && ft.type === 'tunnel' && ft.dir === m.dir) {
+        this.resolveTunnelTopology(ft, topoRev);
+        const ftDx = DIR_DX[ft.dir];
+        const ftDz = DIR_DZ[ft.dir];
+        if (
+          m.gx - ft.gx === -ftDx &&
+          m.gz - ft.gz === -ftDz &&
+          ft._cachedTunnelRole !== 'output'
+        ) {
+          continuous = true;
+        }
+      } else if (ft && ft.type === 'splitter' && ft.dir === m.dir) {
+        const ports = this.getSplitterPortsScratch(ft);
+        const ftDx = DIR_DX[ft.dir];
+        const ftDz = DIR_DZ[ft.dir];
+        if (m.gx === ports.leftGx - ftDx && m.gz === ports.leftGz - ftDz) {
+          continuous = true;
+          frontSplitterSide = 0;
+        } else if (m.gx === ports.rightGx - ftDx && m.gz === ports.rightGz - ftDz) {
+          continuous = true;
+          frontSplitterSide = 1;
+        }
       }
       m._cachedFrontTarget = ft;
       m._cachedFrontCurve = ftCurve;
       m._cachedIsContinuousBeltFront = continuous;
+      m._cachedFrontSplitterSide = frontSplitterSide;
       m._simTopoRev = topoRev;
 
       if (continuous && ft && ft.type === 'belt') {
@@ -14415,16 +14542,22 @@ export class CapytorioFactoryEngine {
         let lane0Max: number;
         let lane1Max: number;
         if (isContinuousBeltFront && frontTarget) {
-          const frontArc0 = getBeltLaneArcMeters(frontCurve, 0);
-          const frontArc1 = getBeltLaneArcMeters(frontCurve, 1);
-          const frontCap0 = getBeltLaneCapacity(frontCurve, 0);
-          const frontCap1 = getBeltLaneCapacity(frontCurve, 1);
+          const isSplitterFront = frontTarget.type === 'splitter';
+          const targetSplitSide: 0 | 1 = m._cachedFrontSplitterSide === 1 ? 1 : 0;
+          const frontArc0 = isSplitterFront ? CAPYTORIO_TILE_SIZE : getBeltLaneArcMeters(frontCurve, 0);
+          const frontArc1 = isSplitterFront ? CAPYTORIO_TILE_SIZE : getBeltLaneArcMeters(frontCurve, 1);
+          const frontCap0 = isSplitterFront ? CAPYTORIO_BELT_ITEMS_PER_LANE : getBeltLaneCapacity(frontCurve, 0);
+          const frontCap1 = isSplitterFront ? CAPYTORIO_BELT_ITEMS_PER_LANE : getBeltLaneCapacity(frontCurve, 1);
           let minFront0 = Infinity;
           let minFront1 = Infinity;
           let countFront0 = 0;
           let countFront1 = 0;
           for (let fi = 0; fi < frontTarget.beltItems.length; fi++) {
             const fb = frontTarget.beltItems[fi];
+            if (isSplitterFront) {
+              const fbSide: 0 | 1 = fb.splitterSide !== undefined ? fb.splitterSide : (fb.lane === 1 ? 1 : 0);
+              if (fbSide !== targetSplitSide) continue;
+            }
             if ((fb.lane ?? 0) === 0) {
               countFront0++;
               if (fb.progress < minFront0) minFront0 = fb.progress;
@@ -14584,6 +14717,559 @@ export class CapytorioFactoryEngine {
     return { awakeBeltTiles, awakeLines };
   }
 
+  private isContinuousFrontHandoff(
+    srcGx: number,
+    srcGz: number,
+    srcDir: CapytorioDirection,
+    target: CapytorioMachine | undefined,
+    topoRev: number
+  ): { continuous: boolean; curve: CapytorioBeltCurveShape; splitterSide: 0 | 1 } {
+    const out = this.continuousHandoffScratch;
+    out.continuous = false;
+    out.curve = 'straight';
+    out.splitterSide = 0;
+    if (!target) return out;
+    if (target.type === 'belt') {
+      const curve = this.getCachedBeltCurveShape(target, topoRev);
+      const tDx = DIR_DX[target.dir];
+      const tDz = DIR_DZ[target.dir];
+      const tRightDx = -tDz;
+      const tRightDz = tDx;
+      const relX = srcGx - target.gx;
+      const relZ = srcGz - target.gz;
+      out.continuous =
+        (relX === -tDx && relZ === -tDz) ||
+        (curve === 'curve_from_left' && relX === -tRightDx && relZ === -tRightDz) ||
+        (curve === 'curve_from_right' && relX === tRightDx && relZ === tRightDz);
+      out.curve = curve;
+      return out;
+    }
+    if (target.type === 'tunnel' && target.dir === srcDir) {
+      this.resolveTunnelTopology(target, topoRev);
+      const tDx = DIR_DX[target.dir];
+      const tDz = DIR_DZ[target.dir];
+      if (
+        srcGx - target.gx === -tDx &&
+        srcGz - target.gz === -tDz &&
+        target._cachedTunnelRole !== 'output'
+      ) {
+        out.continuous = true;
+        return out;
+      }
+    }
+    if (target.type === 'splitter' && target.dir === srcDir) {
+      const ports = this.getSplitterPortsScratch(target);
+      const tDx = DIR_DX[target.dir];
+      const tDz = DIR_DZ[target.dir];
+      if (srcGx === ports.leftGx - tDx && srcGz === ports.leftGz - tDz) {
+        out.continuous = true;
+        out.splitterSide = 0;
+        return out;
+      }
+      if (srcGx === ports.rightGx - tDx && srcGz === ports.rightGz - tDz) {
+        out.continuous = true;
+        out.splitterSide = 1;
+        return out;
+      }
+    }
+    return out;
+  }
+
+  private computeContinuousLaneMaxForTarget(
+    target: CapytorioMachine,
+    targetCurve: CapytorioBeltCurveShape,
+    targetSplitSide: 0 | 1,
+    lane: 0 | 1,
+    srcArcMeters: number
+  ): number {
+    const isSplitterTarget = target.type === 'splitter';
+    const frontArc = isSplitterTarget ? CAPYTORIO_TILE_SIZE : getBeltLaneArcMeters(targetCurve, lane);
+    const frontCap = isSplitterTarget
+      ? CAPYTORIO_BELT_ITEMS_PER_LANE
+      : getBeltLaneCapacity(targetCurve, lane);
+    let minFront = Infinity;
+    let countFront = 0;
+    for (let fi = 0; fi < target.beltItems.length; fi++) {
+      const fb = target.beltItems[fi];
+      if (isSplitterTarget) {
+        const fbSide: 0 | 1 =
+          fb.splitterSide !== undefined ? fb.splitterSide : fb.lane === 1 ? 1 : 0;
+        if (fbSide !== targetSplitSide) continue;
+      }
+      if ((fb.lane ?? 0) !== lane) continue;
+      countFront++;
+      if (fb.progress < minFront) minFront = fb.progress;
+    }
+    const tailM = minFront < Infinity ? minFront * frontArc : Infinity;
+    return tailM < CAPYTORIO_BELT_ITEM_SPACING_M - 1e-4 || countFront >= frontCap
+      ? Math.max(
+          0,
+          1.0 -
+            Math.max(0, CAPYTORIO_BELT_ITEM_SPACING_M - Math.min(tailM, CAPYTORIO_BELT_ITEM_SPACING_M)) /
+              srcArcMeters
+        )
+      : 1.0;
+  }
+
+  private stepSplitterMachine(
+    m: CapytorioMachine,
+    clampedDt: number,
+    beltRate: number,
+    hasActiveDogs: boolean,
+    topoRev: number
+  ): void {
+    if (m.beltItems.length === 0) return;
+    if (hasActiveDogs && this.isMachineBeltTileJammed(m)) return;
+
+    if (m._simTopoRev !== topoRev) {
+      const ports = this.getSplitterPortsScratch(m);
+      const leftOutM = this.getMachineAt(ports.leftOutGx, ports.leftOutGz) ?? null;
+      const rightOutM = this.getMachineAt(ports.rightOutGx, ports.rightOutGz) ?? null;
+      m._cachedSplitterLeftOut = leftOutM;
+      m._cachedSplitterRightOut = rightOutM;
+      m._cachedSplitterLeftGx = ports.leftGx;
+      m._cachedSplitterLeftGz = ports.leftGz;
+      m._cachedSplitterRightGx = ports.rightGx;
+      m._cachedSplitterRightGz = ports.rightGz;
+      const leftHandoff = this.isContinuousFrontHandoff(
+        ports.leftGx,
+        ports.leftGz,
+        m.dir,
+        leftOutM ?? undefined,
+        topoRev
+      );
+      m._cachedSplitterLeftOutCont = leftHandoff.continuous;
+      m._cachedSplitterLeftOutSide = leftHandoff.splitterSide;
+      const rightHandoff = this.isContinuousFrontHandoff(
+        ports.rightGx,
+        ports.rightGz,
+        m.dir,
+        rightOutM ?? undefined,
+        topoRev
+      );
+      m._cachedSplitterRightOutCont = rightHandoff.continuous;
+      m._cachedSplitterRightOutSide = rightHandoff.splitterSide;
+      m._simTopoRev = topoRev;
+    }
+
+    const leftOut = m._cachedSplitterLeftOut ?? undefined;
+    const rightOut = m._cachedSplitterRightOut ?? undefined;
+    const leftGx = m._cachedSplitterLeftGx!;
+    const leftGz = m._cachedSplitterLeftGz!;
+    const rightGx = m._cachedSplitterRightGx!;
+    const rightGz = m._cachedSplitterRightGz!;
+    const leftCont = Boolean(m._cachedSplitterLeftOutCont);
+    const rightCont = Boolean(m._cachedSplitterRightOutCont);
+    const leftOutSide: 0 | 1 = m._cachedSplitterLeftOutSide === 1 ? 1 : 0;
+    const rightOutSide: 0 | 1 = m._cachedSplitterRightOutSide === 1 ? 1 : 0;
+    const leftCurve: CapytorioBeltCurveShape =
+      leftCont && leftOut && leftOut.type === 'belt'
+        ? this.getCachedBeltCurveShape(leftOut, topoRev)
+        : 'straight';
+    const rightCurve: CapytorioBeltCurveShape =
+      rightCont && rightOut && rightOut.type === 'belt'
+        ? this.getCachedBeltCurveShape(rightOut, topoRev)
+        : 'straight';
+
+    const mTierMult = m.tierMult ?? 1.0;
+    const stepProg = clampedDt * beltRate * mTierMult;
+    const minGapProg = CAPYTORIO_BELT_ITEM_SPACING_M / CAPYTORIO_TILE_SIZE;
+    const endFlush = Math.max(0.5, 1.0 - CAPYTORIO_BELT_HALF_ITEM_M / CAPYTORIO_TILE_SIZE);
+    const filterItem = m.splitterFilterItem ?? null;
+    const outPrio = m.splitterOutputPriority ?? 'none';
+    const inPrio = m.splitterInputPriority ?? 'none';
+
+    const trackMax = this.splitterTrackMaxScratch;
+    const inTrackMax = this.splitterInTrackMaxScratch;
+    const trackCount = this.splitterTrackCountScratch;
+
+    for (let s = 0; s < 2; s++) {
+      const outTgt = s === 0 ? leftOut : rightOut;
+      const isCont = s === 0 ? leftCont : rightCont;
+      const outCurve = s === 0 ? leftCurve : rightCurve;
+      const outSplitSide: 0 | 1 = s === 0 ? leftOutSide : rightOutSide;
+      for (let l = 0; l < 2; l++) {
+        const idx = s * 2 + l;
+        trackCount[idx] = 0;
+        inTrackMax[idx] = 0.5;
+        if (isCont && outTgt) {
+          trackMax[idx] = this.computeContinuousLaneMaxForTarget(
+            outTgt,
+            outCurve,
+            outSplitSide,
+            l as 0 | 1,
+            CAPYTORIO_TILE_SIZE
+          );
+        } else {
+          trackMax[idx] = endFlush;
+        }
+      }
+    }
+
+    // Normalize legacy items (from pre-transit saves) and count current per-(side, lane) occupancy
+    for (let i = 0; i < m.beltItems.length; i++) {
+      const bi = m.beltItems[i];
+      if (bi.uid === undefined) bi.uid = this.nextBeltItemUid++;
+      const lane: 0 | 1 = bi.lane === 1 ? 1 : 0;
+      if (bi.splitterSide === undefined) {
+        bi.splitterSide = lane;
+      }
+      if (bi.splitterRouted === undefined) {
+        bi.splitterRouted = bi.progress >= 0.5;
+      }
+      trackCount[bi.splitterSide * 2 + lane]++;
+    }
+
+    // Sort highest progress first (<= 16 items, zero-allocation insertion sort)
+    for (let a = 1; a < m.beltItems.length; a++) {
+      const cur = m.beltItems[a];
+      let b = a - 1;
+      while (b >= 0 && m.beltItems[b].progress < cur.progress) {
+        m.beltItems[b + 1] = m.beltItems[b];
+        b--;
+      }
+      m.beltItems[b + 1] = cur;
+    }
+
+    let transferredOut = false;
+    let writeIdx = 0;
+
+    // Pass 1: Advance already-routed items (progress >= 0.50) toward their exit port
+    for (let i = 0; i < m.beltItems.length; i++) {
+      const bItem = m.beltItems[i];
+      if (!bItem.splitterRouted) {
+        m.beltItems[writeIdx++] = bItem;
+        continue;
+      }
+      const outSide: 0 | 1 = bItem.splitterSide === 1 ? 1 : 0;
+      const lane: 0 | 1 = bItem.lane === 1 ? 1 : 0;
+      const tIdx = outSide * 2 + lane;
+      const outTgt = outSide === 0 ? leftOut : rightOut;
+      const outFromGx = outSide === 0 ? leftGx : rightGx;
+      const outFromGz = outSide === 0 ? leftGz : rightGz;
+      const isCont = outSide === 0 ? leftCont : rightCont;
+      const outCurve = outSide === 0 ? leftCurve : rightCurve;
+
+      const maxAllow = trackMax[tIdx];
+      const rawNext = bItem.progress + stepProg;
+      bItem.progress = Math.min(maxAllow, rawNext);
+
+      let exited = false;
+      if (outTgt) {
+        if (isCont) {
+          if (maxAllow >= 0.999 && (rawNext >= 1.0 || bItem.progress >= 0.995)) {
+            const frontArcMeters =
+              outTgt.type === 'belt' ? getBeltLaneArcMeters(outCurve, lane) : CAPYTORIO_TILE_SIZE;
+            const carryoverProg = Math.max(0.002, (rawNext - 1.0) * (CAPYTORIO_TILE_SIZE / frontArcMeters));
+            if (
+              this.tryAcceptItemIntoTarget(
+                outTgt,
+                bItem.item,
+                outFromGx,
+                outFromGz,
+                lane,
+                carryoverProg,
+                false,
+                bItem.stackCount,
+                bItem.spoilage01
+              )
+            ) {
+              const placedItem = outTgt.beltItems[outTgt.beltItems.length - 1];
+              const placedTailMeters = (placedItem ? placedItem.progress : carryoverProg) * frontArcMeters;
+              const afterSeamMax = Math.max(
+                0,
+                1.0 - Math.max(0, CAPYTORIO_BELT_ITEM_SPACING_M - placedTailMeters) / CAPYTORIO_TILE_SIZE
+              );
+              if (afterSeamMax < trackMax[tIdx]) trackMax[tIdx] = afterSeamMax;
+              trackCount[tIdx] = Math.max(0, trackCount[tIdx] - 1);
+              transferredOut = true;
+              exited = true;
+            }
+          }
+        } else if (rawNext >= endFlush - 0.005 || bItem.progress >= endFlush - 0.005) {
+          if (
+            this.tryAcceptItemIntoTarget(
+              outTgt,
+              bItem.item,
+              outFromGx,
+              outFromGz,
+              lane,
+              undefined,
+              false,
+              bItem.stackCount,
+              bItem.spoilage01
+            )
+          ) {
+            trackCount[tIdx] = Math.max(0, trackCount[tIdx] - 1);
+            transferredOut = true;
+            exited = true;
+          }
+        }
+      }
+
+      if (!exited) {
+        const nextLimit = Math.max(0, bItem.progress - minGapProg);
+        if (nextLimit < trackMax[tIdx]) trackMax[tIdx] = nextLimit;
+        m.beltItems[writeIdx++] = bItem;
+      }
+    }
+    m.beltItems.length = writeIdx;
+
+    // Pass 2: Advance unrouted items inside the entrance half (progress 0.0 -> 0.50) and route at midpoint
+    const firstInputSide: 0 | 1 =
+      inPrio === 'right'
+        ? 1
+        : inPrio === 'left'
+          ? 0
+          : ((m.splitterInputToggle ?? 0) & 1) === 1
+            ? 1
+            : 0;
+    let routedAnyFromInput = false;
+    for (let sidePass = 0; sidePass < 2; sidePass++) {
+      const targetInSide: 0 | 1 = sidePass === 0 ? firstInputSide : firstInputSide === 0 ? 1 : 0;
+      for (let i = 0; i < m.beltItems.length; i++) {
+        const bItem = m.beltItems[i];
+        if (bItem.splitterRouted) continue;
+        const inSide: 0 | 1 = bItem.splitterSide === 1 ? 1 : 0;
+        if (inSide !== targetInSide) continue;
+        const lane: 0 | 1 = bItem.lane === 1 ? 1 : 0;
+        const inIdx = inSide * 2 + lane;
+        const rawNext = bItem.progress + stepProg;
+
+        if (rawNext >= 0.5 && inTrackMax[inIdx] >= 0.495) {
+          let routedSide: -1 | 0 | 1 = -1;
+          if (filterItem) {
+            const filterSideIsRight = outPrio === 'right';
+            const wantsRight = bItem.item === filterItem ? filterSideIsRight : !filterSideIsRight;
+            const candSide: 0 | 1 = wantsRight ? 1 : 0;
+            const candIdx = candSide * 2 + lane;
+            const candTgt = candSide === 0 ? leftOut : rightOut;
+            const roomOk =
+              candTgt !== undefined &&
+              trackMax[candIdx] >= 0.495 &&
+              (candSide === inSide || trackCount[candIdx] < CAPYTORIO_BELT_ITEMS_PER_LANE);
+            if (roomOk) {
+              routedSide = candSide;
+            }
+          } else {
+            const tryRightFirst =
+              outPrio === 'right'
+                ? true
+                : outPrio === 'left'
+                  ? false
+                  : (m.splitterToggle & 1) === 1;
+            for (let attempt = 0; attempt < 2; attempt++) {
+              const useRight = attempt === 0 ? tryRightFirst : !tryRightFirst;
+              const candSide: 0 | 1 = useRight ? 1 : 0;
+              const candIdx = candSide * 2 + lane;
+              const candTgt = candSide === 0 ? leftOut : rightOut;
+              if (!candTgt) continue;
+              const roomOk =
+                trackMax[candIdx] >= 0.495 &&
+                (candSide === inSide || trackCount[candIdx] < CAPYTORIO_BELT_ITEMS_PER_LANE);
+              if (roomOk) {
+                routedSide = candSide;
+                if (outPrio === 'none') {
+                  m.splitterToggle = useRight ? 0 : 1;
+                }
+                break;
+              }
+            }
+          }
+
+          if (routedSide !== -1) {
+            const outIdx = routedSide * 2 + lane;
+            if (routedSide !== inSide) {
+              trackCount[inIdx] = Math.max(0, trackCount[inIdx] - 1);
+              trackCount[outIdx]++;
+            }
+            bItem.splitterSide = routedSide;
+            bItem.splitterRouted = true;
+            bItem.progress = Math.min(trackMax[outIdx], rawNext);
+            const nextOutLimit = Math.max(0, bItem.progress - minGapProg);
+            if (nextOutLimit < trackMax[outIdx]) trackMax[outIdx] = nextOutLimit;
+            routedAnyFromInput = true;
+            continue;
+          }
+        }
+
+        const clampedIn = Math.min(0.495, inTrackMax[inIdx], rawNext);
+        bItem.progress = clampedIn;
+        const nextInLimit = Math.max(0, bItem.progress - minGapProg);
+        if (nextInLimit < inTrackMax[inIdx]) inTrackMax[inIdx] = nextInLimit;
+      }
+    }
+
+    if (routedAnyFromInput && inPrio === 'none') {
+      m.splitterInputToggle = firstInputSide === 1 ? 0 : 1;
+    }
+    if (transferredOut || routedAnyFromInput) {
+      this.wakeMachineAndNeighbors(m);
+    }
+  }
+
+  private stepTunnelMachine(
+    m: CapytorioMachine,
+    clampedDt: number,
+    beltRate: number,
+    hasActiveDogs: boolean,
+    topoRev: number
+  ): void {
+    if (m._simTunnelSteppedTick === this.simTickCounter) return;
+    this.resolveTunnelTopology(m, topoRev);
+
+    // Downstream-first guarantee: always step paired exit tunnel before its entrance tunnel
+    const exitTunnel = m._cachedTunnelExit ?? null;
+    if (exitTunnel && exitTunnel._simTunnelSteppedTick !== this.simTickCounter) {
+      this.stepTunnelMachine(exitTunnel, clampedDt, beltRate, hasActiveDogs, topoRev);
+    }
+    m._simTunnelSteppedTick = this.simTickCounter;
+
+    if (m.beltItems.length === 0) return;
+    if (hasActiveDogs && this.isMachineBeltTileJammed(m)) return;
+
+    const mTierMult = m.tierMult ?? 1.0;
+    const stepProg = clampedDt * beltRate * mTierMult;
+    const minGapProg = CAPYTORIO_BELT_ITEM_SPACING_M / CAPYTORIO_TILE_SIZE;
+    const endFlush = Math.max(0.5, 1.0 - CAPYTORIO_BELT_HALF_ITEM_M / CAPYTORIO_TILE_SIZE);
+
+    let transferTarget: CapytorioMachine | undefined;
+    let isContinuousTransfer = false;
+    let targetCurve: CapytorioBeltCurveShape = 'straight';
+    let targetSplitSide: 0 | 1 = 0;
+
+    if (exitTunnel) {
+      transferTarget = exitTunnel;
+      isContinuousTransfer = true;
+    } else {
+      transferTarget = m._cachedFrontTarget ?? undefined;
+      if (transferTarget) {
+        const handoff = this.isContinuousFrontHandoff(m.gx, m.gz, m.dir, transferTarget, topoRev);
+        isContinuousTransfer = handoff.continuous;
+        targetCurve = handoff.curve;
+        targetSplitSide = handoff.splitterSide;
+      }
+    }
+
+    // Compute per-lane ceilings independently so one blocked lane NEVER stalls the opposite lane
+    let lane0Max: number;
+    let lane1Max: number;
+    if (isContinuousTransfer && transferTarget) {
+      lane0Max = this.computeContinuousLaneMaxForTarget(
+        transferTarget,
+        targetCurve,
+        targetSplitSide,
+        0,
+        CAPYTORIO_TILE_SIZE
+      );
+      lane1Max = this.computeContinuousLaneMaxForTarget(
+        transferTarget,
+        targetCurve,
+        targetSplitSide,
+        1,
+        CAPYTORIO_TILE_SIZE
+      );
+    } else {
+      lane0Max = endFlush;
+      lane1Max = endFlush;
+    }
+
+    // Sort highest progress first (<= 8 items, zero-allocation insertion sort)
+    for (let a = 1; a < m.beltItems.length; a++) {
+      const cur = m.beltItems[a];
+      let b = a - 1;
+      while (b >= 0 && m.beltItems[b].progress < cur.progress) {
+        m.beltItems[b + 1] = m.beltItems[b];
+        b--;
+      }
+      m.beltItems[b + 1] = cur;
+    }
+
+    let writeIdx = 0;
+    let transferredOut = false;
+    for (let bi = 0; bi < m.beltItems.length; bi++) {
+      const bItem = m.beltItems[bi];
+      if (bItem.uid === undefined) bItem.uid = this.nextBeltItemUid++;
+      const lane: 0 | 1 = bItem.lane === 1 ? 1 : 0;
+      const maxAllow = lane === 0 ? lane0Max : lane1Max;
+      const rawNext = bItem.progress + stepProg;
+      bItem.progress = Math.min(maxAllow, rawNext);
+
+      if (transferTarget) {
+        if (isContinuousTransfer) {
+          if (maxAllow >= 0.999 && (rawNext >= 1.0 || bItem.progress >= 0.995)) {
+            const frontArcMeters =
+              transferTarget.type === 'belt'
+                ? getBeltLaneArcMeters(targetCurve, lane)
+                : CAPYTORIO_TILE_SIZE;
+            const carryoverProg = Math.max(0.002, (rawNext - 1.0) * (CAPYTORIO_TILE_SIZE / frontArcMeters));
+            if (
+              this.tryAcceptItemIntoTarget(
+                transferTarget,
+                bItem.item,
+                m.gx,
+                m.gz,
+                lane,
+                carryoverProg,
+                false,
+                bItem.stackCount,
+                bItem.spoilage01
+              )
+            ) {
+              const placedItem = transferTarget.beltItems[transferTarget.beltItems.length - 1];
+              const placedTailMeters = (placedItem ? placedItem.progress : carryoverProg) * frontArcMeters;
+              const afterSeamMax = Math.max(
+                0,
+                1.0 - Math.max(0, CAPYTORIO_BELT_ITEM_SPACING_M - placedTailMeters) / CAPYTORIO_TILE_SIZE
+              );
+              if (lane === 0) {
+                if (afterSeamMax < lane0Max) lane0Max = afterSeamMax;
+              } else {
+                if (afterSeamMax < lane1Max) lane1Max = afterSeamMax;
+              }
+              transferredOut = true;
+              continue;
+            }
+          }
+        } else if (rawNext >= endFlush - 0.005 || bItem.progress >= endFlush - 0.005) {
+          if (
+            this.tryAcceptItemIntoTarget(
+              transferTarget,
+              bItem.item,
+              m.gx,
+              m.gz,
+              lane,
+              undefined,
+              false,
+              bItem.stackCount,
+              bItem.spoilage01
+            )
+          ) {
+            transferredOut = true;
+            continue;
+          }
+        }
+      }
+
+      const nextLimit = Math.max(0, bItem.progress - minGapProg);
+      if (lane === 0) {
+        if (nextLimit < lane0Max) lane0Max = nextLimit;
+      } else {
+        if (nextLimit < lane1Max) lane1Max = nextLimit;
+      }
+      m.beltItems[writeIdx++] = bItem;
+    }
+    if (writeIdx !== m.beltItems.length) {
+      m.beltItems.length = writeIdx;
+    }
+    if (transferredOut) {
+      this.wakeNeighborsAroundTile(m.gx, m.gz, 1);
+      if (m._cachedTunnelRole === 'output' && m._cachedTunnelPartner) {
+        this.wakeMachine(m._cachedTunnelPartner);
+      }
+    }
+  }
+
   public getMachineListReadonly(): readonly CapytorioMachine[] {
     this.ensureMachineList();
     return this.machineStepList;
@@ -14733,37 +15419,131 @@ export class CapytorioFactoryEngine {
       if (this.isMachineBeltTileJammed(target)) return false;
       const maxSplitterItems = CAPYTORIO_BELT_MAX_ITEMS_PER_TILE * 2;
       if (target.beltItems.length >= maxSplitterItems) return false;
-      // Enforce splitter input priority (left/right) when prioritized feeder belt has ready items
-      const inPrio = target.splitterInputPriority;
-      if (inPrio === 'left' || inPrio === 'right') {
-        const ports = this.getSplitterPortsScratch(target);
-        const tDx = DIR_DX[target.dir];
-        const tDz = DIR_DZ[target.dir];
-        const prioInGx = (inPrio === 'left' ? ports.leftGx : ports.rightGx) - tDx;
-        const prioInGz = (inPrio === 'left' ? ports.leftGz : ports.rightGz) - tDz;
-        const isFromPrio = fromGx === prioInGx && fromGz === prioInGz;
-        if (!isFromPrio && target.beltItems.length >= 2) {
-          const prioBelt = this.getMachineAt(prioInGx, prioInGz);
-          if (prioBelt && (prioBelt.type === 'belt' || prioBelt.type === 'tunnel' || prioBelt.type === 'splitter')) {
-            for (let pi = 0; pi < prioBelt.beltItems.length; pi++) {
-              if (prioBelt.beltItems[pi].progress >= 0.65) {
-                return false;
+      const ports = this.getSplitterPortsScratch(target);
+      const tDx = DIR_DX[target.dir];
+      const tDz = DIR_DZ[target.dir];
+      const leftInGx = ports.leftGx - tDx;
+      const leftInGz = ports.leftGz - tDz;
+      const rightInGx = ports.rightGx - tDx;
+      const rightInGz = ports.rightGz - tDz;
+      const isLeftBehind = fromGx === leftInGx && fromGz === leftInGz;
+      const isRightBehind = fromGx === rightInGx && fromGz === rightInGz;
+      // Reject head-on belt feed into the front exit ports of a splitter
+      if (
+        !isInserterDrop &&
+        ((fromGx === ports.leftOutGx && fromGz === ports.leftOutGz) ||
+          (fromGx === ports.rightOutGx && fromGz === ports.rightOutGz))
+      ) {
+        return false;
+      }
+
+      let side: 0 | 1;
+      if (isRightBehind) {
+        side = 1;
+      } else if (isLeftBehind) {
+        side = 0;
+      } else {
+        const distLeftSq =
+          (fromGx - ports.leftGx) * (fromGx - ports.leftGx) +
+          (fromGz - ports.leftGz) * (fromGz - ports.leftGz);
+        const distRightSq =
+          (fromGx - ports.rightGx) * (fromGx - ports.rightGx) +
+          (fromGz - ports.rightGz) * (fromGz - ports.rightGz);
+        if (distRightSq < distLeftSq) {
+          side = 1;
+        } else if (distLeftSq < distRightSq) {
+          side = 0;
+        } else {
+          side = preferredLane === 1 ? 1 : 0;
+        }
+      }
+
+      const primaryLane: 0 | 1 =
+        preferredLane === 0 || preferredLane === 1
+          ? preferredLane
+          : ((target.splitterInputToggle ?? 0) & 1) === 1
+            ? 1
+            : 0;
+      const allowAltLane = !isInserterDrop && preferredLane === undefined;
+      const minGapProg = CAPYTORIO_BELT_ITEM_SPACING_M / CAPYTORIO_TILE_SIZE;
+      const minAcceptGapProg = (CAPYTORIO_BELT_ITEM_SPACING_M * 0.96) / CAPYTORIO_TILE_SIZE;
+      const isInlineBehind = isLeftBehind || isRightBehind;
+
+      for (let attempt = 0; attempt < (allowAltLane ? 2 : 1); attempt++) {
+        const lane: 0 | 1 = attempt === 0 ? primaryLane : primaryLane === 0 ? 1 : 0;
+        let trackCount = 0;
+        let minExistingProg = Infinity;
+        for (let i = 0; i < target.beltItems.length; i++) {
+          const existing = target.beltItems[i];
+          const exSide: 0 | 1 =
+            existing.splitterSide !== undefined
+              ? existing.splitterSide
+              : existing.lane === 1
+                ? 1
+                : 0;
+          if (exSide !== side || (existing.lane ?? 0) !== lane) continue;
+          trackCount++;
+          if (existing.progress < minExistingProg) {
+            minExistingProg = existing.progress;
+          }
+        }
+        if (trackCount >= CAPYTORIO_BELT_ITEMS_PER_LANE) continue;
+
+        let chosenProgress = -1;
+        if (isInlineBehind && initialProgress !== undefined && Number.isFinite(initialProgress)) {
+          if (minExistingProg < minAcceptGapProg) continue;
+          let prog = Math.max(0.002, Math.min(0.24, initialProgress));
+          if (minExistingProg < Infinity) {
+            prog = Math.max(0.002, Math.min(prog, minExistingProg - minGapProg));
+          }
+          chosenProgress = prog;
+        } else {
+          const cand0 = isInlineBehind ? 0.06 : 0.22;
+          const cand1 = isInlineBehind ? 0.002 : 0.08;
+          for (let ci = 0; ci < 2; ci++) {
+            const cand = ci === 0 ? cand0 : cand1;
+            let blocked = false;
+            for (let i = 0; i < target.beltItems.length; i++) {
+              const existing = target.beltItems[i];
+              const exSide: 0 | 1 =
+                existing.splitterSide !== undefined
+                  ? existing.splitterSide
+                  : existing.lane === 1
+                    ? 1
+                    : 0;
+              if (exSide !== side || (existing.lane ?? 0) !== lane) continue;
+              if (Math.abs(existing.progress - cand) < minAcceptGapProg) {
+                blocked = true;
+                break;
               }
+            }
+            if (!blocked) {
+              chosenProgress = cand;
+              break;
             }
           }
         }
+
+        if (chosenProgress >= 0) {
+          if (preferredLane === undefined) {
+            target.splitterInputToggle = ((target.splitterInputToggle ?? 0) + 1) & 1;
+          }
+          target.beltItems.push({
+            uid: this.nextBeltItemUid++,
+            item,
+            progress: chosenProgress,
+            lane,
+            splitterSide: side,
+            splitterRouted: false,
+            squish: 0,
+            edgeProgress: 0,
+            ...(clampedStack ? { stackCount: clampedStack } : {}),
+            ...(spoilage01 !== undefined ? { spoilage01 } : {}),
+          });
+          return true;
+        }
       }
-      target.beltItems.push({
-        uid: this.nextBeltItemUid++,
-        item,
-        progress: 0.35,
-        lane: preferredLane === 1 ? 1 : 0,
-        squish: 0,
-        edgeProgress: 0,
-        ...(clampedStack ? { stackCount: clampedStack } : {}),
-        ...(spoilage01 !== undefined ? { spoilage01 } : {}),
-      });
-      return true;
+      return false;
     }
 
     if (target.type === 'belt' || target.type === 'tunnel') {
@@ -14773,22 +15553,47 @@ export class CapytorioFactoryEngine {
       const tDz = DIR_DZ[target.dir];
       const relX = fromGx - target.gx;
       const relZ = fromGz - target.gz;
-      // Reject head-on belt-to-belt feed into the front exit of an opposing belt
-      if (!isInserterDrop && target.type === 'belt' && relX === tDx && relZ === tDz) {
+
+      let tunnelRole: 'input' | 'output' = 'input';
+      let isPairedTunnelHandoff = false;
+      if (target.type === 'tunnel') {
+        this.resolveTunnelTopology(target, this.topologyRevision);
+        tunnelRole = target._cachedTunnelRole ?? 'input';
+        const partner = target._cachedTunnelPartner;
+        isPairedTunnelHandoff = Boolean(
+          tunnelRole === 'output' && partner && partner.gx === fromGx && partner.gz === fromGz
+        );
+      }
+
+      // Reject head-on belt-to-belt feed into the front exit of an opposing belt or tunnel
+      if (!isInserterDrop && !isPairedTunnelHandoff && relX === tDx && relZ === tDz) {
         return false;
       }
       const rightDx = -tDz;
       const rightDz = tDx;
 
-      const isInlineBehind = relX === -tDx && relZ === -tDz;
-      const isLeftSide = relX === -rightDx && relZ === -rightDz;
-      const isRightSide = relX === rightDx && relZ === rightDz;
+      const isInlineBehind = isPairedTunnelHandoff || (relX === -tDx && relZ === -tDz);
+      const isLeftSide = !isPairedTunnelHandoff && relX === -rightDx && relZ === -rightDz;
+      const isRightSide = !isPairedTunnelHandoff && relX === rightDx && relZ === rightDz;
+
+      // Surface belts cannot push straight through the closed rear bulkhead of a paired exit underground belt
+      if (
+        !isInserterDrop &&
+        !isPairedTunnelHandoff &&
+        target.type === 'tunnel' &&
+        tunnelRole === 'output' &&
+        isInlineBehind
+      ) {
+        return false;
+      }
 
       const targetCurve = target.type === 'belt' ? getBeltCurveShape(this.occupancyGrid, target) : 'straight';
       const isCurveEntry =
         (targetCurve === 'curve_from_left' && isLeftSide) ||
         (targetCurve === 'curve_from_right' && isRightSide);
-      const isContinuousEntry = target.type === 'belt' && (isInlineBehind || isCurveEntry);
+      const isContinuousEntry =
+        (target.type === 'belt' && (isInlineBehind || isCurveEntry)) ||
+        (target.type === 'tunnel' && (isPairedTunnelHandoff || (isInlineBehind && tunnelRole !== 'output')));
 
       let primaryLane: 0 | 1;
       if (isInserterDrop && (isLeftSide || isRightSide)) {
@@ -14879,27 +15684,50 @@ export class CapytorioFactoryEngine {
         }
 
         let chosenProgress = -1;
-        for (let c = 0; c <= laneCap; c++) {
-          let cand: number;
-          if (c === 0) {
-            cand = 0.45;
-            if (cand > endFlushProg + 1e-4) continue;
-          } else {
-            cand = endFlushProg - (c - 1) * minGapProg;
-            if (cand > 0.55 || cand < 0.01) continue;
-          }
-          let blocked = false;
-          for (let i = 0; i < target.beltItems.length; i++) {
-            const existing = target.beltItems[i];
-            if ((existing.lane ?? 0) !== lane) continue;
-            if (Math.abs(existing.progress - cand) < minAcceptGapProg) {
-              blocked = true;
+        if (target.type === 'tunnel' && (isLeftSide || isRightSide)) {
+          // Side-loading onto the exposed open belt half of an underground belt (rear half on entrance, front half on exit)
+          const cand0 = tunnelRole === 'output' ? 0.68 : 0.24;
+          const cand1 = tunnelRole === 'output' ? 0.86 : 0.08;
+          const cand2 = tunnelRole === 'output' ? 0.54 : 0.40;
+          for (let ci = 0; ci < 3; ci++) {
+            const cand = ci === 0 ? cand0 : ci === 1 ? cand1 : cand2;
+            let blocked = false;
+            for (let i = 0; i < target.beltItems.length; i++) {
+              const existing = target.beltItems[i];
+              if ((existing.lane ?? 0) !== lane) continue;
+              if (Math.abs(existing.progress - cand) < minAcceptGapProg) {
+                blocked = true;
+                break;
+              }
+            }
+            if (!blocked) {
+              chosenProgress = cand;
               break;
             }
           }
-          if (!blocked) {
-            chosenProgress = cand;
-            break;
+        } else {
+          for (let c = 0; c <= laneCap; c++) {
+            let cand: number;
+            if (c === 0) {
+              cand = 0.45;
+              if (cand > endFlushProg + 1e-4) continue;
+            } else {
+              cand = endFlushProg - (c - 1) * minGapProg;
+              if (cand > 0.55 || cand < 0.01) continue;
+            }
+            let blocked = false;
+            for (let i = 0; i < target.beltItems.length; i++) {
+              const existing = target.beltItems[i];
+              if ((existing.lane ?? 0) !== lane) continue;
+              if (Math.abs(existing.progress - cand) < minAcceptGapProg) {
+                blocked = true;
+                break;
+              }
+            }
+            if (!blocked) {
+              chosenProgress = cand;
+              break;
+            }
           }
         }
 
@@ -15437,6 +16265,7 @@ export class CapytorioFactoryEngine {
         this.sleepWakeEnabled &&
         m._simAwake === false &&
         !neverSleeps &&
+        m.beltItems.length === 0 &&
         ((i + this.simTickCounter) & 31) !== 0 &&
         this.countMapValues(m.outputBuffer) === (m._simSleepOutCount ?? 0) &&
         this.countMapValues(m.inputBuffer) === (m._simSleepInCount ?? 0)
@@ -16011,184 +16840,9 @@ export class CapytorioFactoryEngine {
           }
         }
       } else if (m.type === 'splitter') {
-        if (m.beltItems.length === 0) continue;
-        if (hasActiveDogs && this.isMachineBeltTileJammed(m)) {
-          continue;
-        }
-        if (m._simTopoRev !== topoRev) {
-          const ports = this.getSplitterPortsScratch(m);
-          m._cachedSplitterLeftOut = this.getMachineAt(ports.leftOutGx, ports.leftOutGz) ?? null;
-          m._cachedSplitterRightOut = this.getMachineAt(ports.rightOutGx, ports.rightOutGz) ?? null;
-          m._cachedSplitterLeftGx = ports.leftGx;
-          m._cachedSplitterLeftGz = ports.leftGz;
-          m._cachedSplitterRightGx = ports.rightGx;
-          m._cachedSplitterRightGz = ports.rightGz;
-          m._simTopoRev = topoRev;
-        }
-        const leftOut = m._cachedSplitterLeftOut ?? undefined;
-        const rightOut = m._cachedSplitterRightOut ?? undefined;
-        const leftGx = m._cachedSplitterLeftGx!;
-        const leftGz = m._cachedSplitterLeftGz!;
-        const rightGx = m._cachedSplitterRightGx!;
-        const rightGz = m._cachedSplitterRightGz!;
-        const filterItem = m.splitterFilterItem ?? null;
-        const outPrio = m.splitterOutputPriority ?? 'none';
-
-        // Process up to 2 items per step to sustain full dual-belt throughput
-        let dispatches = 0;
-        for (let bi = 0; bi < m.beltItems.length && dispatches < 2; bi++) {
-          const candItem = m.beltItems[bi];
-          let transferred = false;
-
-          if (filterItem) {
-            // Strict Factorio filter routing: matching items go strictly to prioritized output side
-            const filterSideIsRight = outPrio === 'right';
-            const wantsRight =
-              candItem.item === filterItem ? filterSideIsRight : !filterSideIsRight;
-            const tgt = wantsRight ? rightOut : leftOut;
-            const fromGx = wantsRight ? rightGx : leftGx;
-            const fromGz = wantsRight ? rightGz : leftGz;
-            if (
-              tgt &&
-              this.tryAcceptItemIntoTarget(
-                tgt,
-                candItem.item,
-                fromGx,
-                fromGz,
-                candItem.lane,
-                undefined,
-                false,
-                candItem.stackCount,
-                candItem.spoilage01
-              )
-            ) {
-              m.beltItems.splice(bi, 1);
-              bi--;
-              dispatches++;
-              transferred = true;
-            }
-          } else {
-            // Priority or alternating 50/50 split across Left & Right exit ports
-            const tryRightFirst =
-              outPrio === 'right'
-                ? true
-                : outPrio === 'left'
-                  ? false
-                  : (m.splitterToggle & 1) === 1;
-            for (let attempt = 0; attempt < 2; attempt++) {
-              const useRight = attempt === 0 ? tryRightFirst : !tryRightFirst;
-              const tgt = useRight ? rightOut : leftOut;
-              const fromGx = useRight ? rightGx : leftGx;
-              const fromGz = useRight ? rightGz : leftGz;
-              if (
-                tgt &&
-                this.tryAcceptItemIntoTarget(
-                  tgt,
-                  candItem.item,
-                  fromGx,
-                  fromGz,
-                  candItem.lane,
-                  undefined,
-                  false,
-                  candItem.stackCount,
-                  candItem.spoilage01
-                )
-              ) {
-                m.beltItems.splice(bi, 1);
-                bi--;
-                dispatches++;
-                if (outPrio === 'none') {
-                  m.splitterToggle = useRight ? 0 : 1;
-                }
-                transferred = true;
-                break;
-              }
-            }
-          }
-
-          if (!transferred && candItem.progress < 0.7) {
-            candItem.progress = Math.min(0.7, candItem.progress + clampedDt * beltRate * mTierMult);
-          }
-        }
+        this.stepSplitterMachine(m, clampedDt, beltRate, hasActiveDogs, topoRev);
       } else if (m.type === 'tunnel') {
-        if (m.beltItems.length === 0) continue;
-        if (hasActiveDogs && this.isMachineBeltTileJammed(m)) {
-          continue;
-        }
-        if (m._simTopoRev !== topoRev) {
-          const tunnelVariant = m.variantItemId ?? 'underground_belt';
-          const maxSpan = CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[tunnelVariant] ?? 5;
-          let exitFound: CapytorioMachine | null = null;
-          let afterFound: CapytorioMachine | null = null;
-          for (let dist = 1; dist <= maxSpan; dist++) {
-            const exitM = this.getMachineAt(
-              m.gx + DIR_DX[m.dir] * dist,
-              m.gz + DIR_DZ[m.dir] * dist
-            );
-            if (
-              exitM &&
-              exitM.type === 'tunnel' &&
-              exitM.dir === m.dir &&
-              (exitM.variantItemId ?? 'underground_belt') === tunnelVariant
-            ) {
-              exitFound = exitM;
-              afterFound =
-                this.getMachineAt(
-                  exitM.gx + DIR_DX[m.dir],
-                  exitM.gz + DIR_DZ[m.dir]
-                ) ?? null;
-              break;
-            }
-          }
-          m._cachedTunnelExit = exitFound;
-          m._cachedTunnelAfterExit = afterFound;
-          m._cachedFrontTarget = exitFound
-            ? null
-            : (this.getMachineAt(m.gx + DIR_DX[m.dir], m.gz + DIR_DZ[m.dir]) ?? null);
-          m._simTopoRev = topoRev;
-        }
-        const bItem = m.beltItems[0];
-        const item = bItem.item;
-        const lane: 0 | 1 = bItem.lane === 1 ? 1 : 0;
-        const exitTunnel = m._cachedTunnelExit;
-        if (exitTunnel) {
-          const afterExit = m._cachedTunnelAfterExit;
-          if (
-            afterExit &&
-            this.tryAcceptItemIntoTarget(
-              afterExit,
-              item,
-              exitTunnel.gx,
-              exitTunnel.gz,
-              lane,
-              undefined,
-              false,
-              bItem.stackCount,
-              bItem.spoilage01
-            )
-          ) {
-            m.beltItems.shift();
-          }
-        } else {
-          // Only eject directly ahead if this tunnel is an unpaired exit hood
-          const tunnelFront = m._cachedFrontTarget;
-          if (
-            tunnelFront &&
-            this.tryAcceptItemIntoTarget(
-              tunnelFront,
-              item,
-              m.gx,
-              m.gz,
-              lane,
-              undefined,
-              false,
-              bItem.stackCount,
-              bItem.spoilage01
-            )
-          ) {
-            m.beltItems.shift();
-          }
-        }
+        this.stepTunnelMachine(m, clampedDt, beltRate, hasActiveDogs, topoRev);
       } else if (isCapytorioFunctionalInserter(m)) {
         if (mPower <= 0 || m.circuitEnabled === false) continue;
         if (

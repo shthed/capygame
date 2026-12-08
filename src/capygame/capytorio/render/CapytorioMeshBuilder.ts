@@ -23,6 +23,7 @@ import {
   type CapytorioMachineType,
 } from '../core/CapytorioData';
 import {
+  BELT_LANE_OFFSET_M,
   CapytorioFactoryEngine,
   DIR_DX,
   DIR_DZ,
@@ -157,6 +158,7 @@ const _beltTierCounts: [number, number, number] = [0, 0, 0];
 const _curvedLeftTierCounts: [number, number, number] = [0, 0, 0];
 const _curvedRightTierCounts: [number, number, number] = [0, 0, 0];
 const _itemPoseScratch: [number, number, number] = [0, 0, 0];
+const _tunnelRampScratch: [number, number] = [0, 0];
 const _shapeCounts: Record<CapytorioItemShape, number> = {
   ore: 0,
   plate: 0,
@@ -1476,6 +1478,139 @@ function createCurvedArcBandGeometry(
   return geo;
 }
 
+const UNDERGROUND_RAMP_DROP_M = 0.96;
+const UNDERGROUND_RAMP_SLOPE_RAD = Math.atan2(UNDERGROUND_RAMP_DROP_M, 1.6);
+
+/**
+ * Evaluates vertical offset and pitch angle `[yOffsetM, pitchRad]` for an item riding along an
+ * underground belt entrance (`'input'`) or exit (`'output'`) tile (zero allocations).
+ * - Entrance (`'input'`): flat open belt `p ∈ [0, 0.24]`, descending ramp `p ∈ [0.24, 0.88]`, deep shaft `p > 0.88`.
+ * - Exit (`'output'`): deep shaft `p < 0.12`, ascending ramp `p ∈ [0.12, 0.76]`, flat open belt `p ∈ [0.76, 1.0]`.
+ */
+export function evalUndergroundBeltItemRampPose(
+  role: 'input' | 'output',
+  progress: number,
+  outOffsetPitch: [number, number]
+): void {
+  const p = progress < 0 ? 0 : progress > 1 ? 1 : progress;
+  if (role === 'input') {
+    if (p <= 0.24) {
+      outOffsetPitch[0] = 0;
+      outOffsetPitch[1] = 0;
+      return;
+    }
+    if (p >= 0.88) {
+      outOffsetPitch[0] = -UNDERGROUND_RAMP_DROP_M;
+      outOffsetPitch[1] = -UNDERGROUND_RAMP_SLOPE_RAD * 0.5;
+      return;
+    }
+    const t = (p - 0.24) / (0.88 - 0.24);
+    outOffsetPitch[0] = -t * UNDERGROUND_RAMP_DROP_M;
+    // Smooth hinge blend near entry lip so items tip cleanly onto the descending ramp
+    const hinge = t < 0.12 ? t / 0.12 : 1.0;
+    outOffsetPitch[1] = -UNDERGROUND_RAMP_SLOPE_RAD * hinge;
+    return;
+  }
+
+  // Exit ('output')
+  if (p <= 0.12) {
+    outOffsetPitch[0] = -UNDERGROUND_RAMP_DROP_M;
+    outOffsetPitch[1] = UNDERGROUND_RAMP_SLOPE_RAD * 0.5;
+    return;
+  }
+  if (p >= 0.76) {
+    outOffsetPitch[0] = 0;
+    outOffsetPitch[1] = 0;
+    return;
+  }
+  const t = (p - 0.12) / (0.76 - 0.12);
+  outOffsetPitch[0] = (t - 1.0) * UNDERGROUND_RAMP_DROP_M;
+  const hinge = t > 0.88 ? (1.0 - t) / 0.12 : 1.0;
+  outOffsetPitch[1] = UNDERGROUND_RAMP_SLOPE_RAD * hinge;
+}
+
+/**
+ * Builds an upward-facing conveyor belt strip from `(zRear, yRear)` forward toward `(zFront, yFront)`
+ * (`zRear > zFront`, traveling toward `-Z`) with continuous scrolling UVs matching `beltDeckGeo`.
+ */
+function createConveyorDeckStripGeometry(
+  width: number,
+  zRear: number,
+  yRear: number,
+  zFront: number,
+  yFront: number,
+  vStart: number = 0
+): THREE.BufferGeometry {
+  const hw = width * 0.5;
+  const dz = zFront - zRear; // < 0
+  const dy = yFront - yRear;
+  const len = Math.hypot(dz, dy);
+  const invLen = len > 1e-6 ? 1 / len : 1;
+  const ny = -dz * invLen;
+  const nz = dy * invLen;
+  const vEnd = vStart + len / CAPYTORIO_TILE_SIZE;
+
+  const positions = new Float32Array([
+    -hw, yRear, zRear,
+    hw, yRear, zRear,
+    -hw, yFront, zFront,
+    hw, yFront, zFront,
+  ]);
+  const normals = new Float32Array([
+    0, ny, nz,
+    0, ny, nz,
+    0, ny, nz,
+    0, ny, nz,
+  ]);
+  const uvs = new Float32Array([
+    0, vStart,
+    1, vStart,
+    0, vEnd,
+    1, vEnd,
+  ]);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex([0, 1, 2, 2, 1, 3]);
+  return geo;
+}
+
+/**
+ * Builds a trapezoidal vertical cheek wall extruded along X (`thickness`), spanning `(z0..z1)`
+ * from `y = 0` up to `(y0, y1)` so the underground belt hood slopes cleanly into the ground.
+ */
+function createSlopedCheekWallGeometry(
+  xCenter: number,
+  thickness: number,
+  zA: number,
+  yA: number,
+  zB: number,
+  yB: number
+): THREE.BufferGeometry {
+  // Shape in 2D (xShape = z, yShape = y), then rotateY(-PI/2) so +xShape -> +Z and +zExtrude -> -X
+  const minZ = Math.min(zA, zB);
+  const maxZ = Math.max(zA, zB);
+  const yAtMinZ = zA < zB ? yA : yB;
+  const yAtMaxZ = zA < zB ? yB : yA;
+  const shape = new THREE.Shape();
+  shape.moveTo(minZ, 0);
+  shape.lineTo(maxZ, 0);
+  shape.lineTo(maxZ, yAtMaxZ);
+  shape.lineTo(minZ, yAtMinZ);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness,
+    bevelEnabled: false,
+    curveSegments: 1,
+  });
+  // Center extrusion depth around 0, rotate so shape-X maps to world +Z and extrude-Z maps to world X
+  geo.translate(0, 0, -thickness * 0.5);
+  geo.rotateY(-Math.PI * 0.5);
+  geo.translate(xCenter, 0, 0);
+  return geo;
+}
+
 function createItemShapeGeometry(shape: CapytorioItemShape): THREE.BufferGeometry {
   // All belt item silhouettes are calibrated to ~0.61–0.63 m along the belt travel axis (Z)
   // so 4 items per lane (0.625 m Factorio slot pitch) sit tightly packed and touching with zero gaps,
@@ -2084,6 +2219,10 @@ export class Capytorio3DRenderer {
   private matCopper: THREE.MeshStandardMaterial;
   private matLabGlass: THREE.MeshStandardMaterial;
   private matDarkVoid: THREE.MeshStandardMaterial;
+  private matTunnelPitWall: THREE.MeshStandardMaterial;
+  private matTunnelArrowYellow: THREE.MeshStandardMaterial;
+  private matTunnelPitPunch: THREE.ShaderMaterial;
+  private readonly beltDeckMats: THREE.MeshStandardMaterial[] = [];
   private matStatusLampIdle: THREE.MeshStandardMaterial;
   private matStatusLampOn: THREE.MeshStandardMaterial;
   private matFurnaceHearthIdle: THREE.MeshStandardMaterial;
@@ -2263,6 +2402,36 @@ export class Capytorio3DRenderer {
       metalness: 0.04,
       envMapIntensity: 0.2,
     });
+    this.matTunnelPitWall = new THREE.MeshStandardMaterial({
+      color: 0x1e2633,
+      bumpMap: plateBumpTex ?? null,
+      bumpScale: 0.03,
+      roughness: 0.88,
+      metalness: 0.28,
+      envMapIntensity: 0.25,
+    });
+    this.matTunnelArrowYellow = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0x854d0e,
+      emissiveIntensity: 0.28,
+      roughness: 0.48,
+      metalness: 0.14,
+      envMapIntensity: 0.35,
+    });
+    this.matTunnelPitPunch = new THREE.ShaderMaterial({
+      vertexShader:
+        'void main(){vec4 c=projectionMatrix*modelViewMatrix*vec4(position,1.0);c.z=c.w*0.9999;gl_Position=c;}',
+      fragmentShader: 'void main(){gl_FragColor=vec4(0.0);}',
+      colorWrite: false,
+      depthWrite: true,
+      depthTest: true,
+      depthFunc: THREE.AlwaysDepth,
+    });
+    this.sharedMaterials.push(
+      this.matTunnelPitWall,
+      this.matTunnelArrowYellow,
+      this.matTunnelPitPunch
+    );
     this.matStatusLampIdle = new THREE.MeshStandardMaterial({
       color: 0xf59e0b,
       emissive: 0xd97706,
@@ -2779,6 +2948,7 @@ export class Capytorio3DRenderer {
       this.root.add(cRightMesh);
       curvedRightDeckMeshes.push(cRightMesh);
 
+      this.beltDeckMats.push(mat);
       this.sharedMaterials.push(mat);
     }
     this.beltChassisGeo = beltChassisGeo;
@@ -3775,19 +3945,14 @@ export class Capytorio3DRenderer {
         }
       }
     }
-    if (!variantSkipsDefaultPlinth(variantItemId) && !planetSkipsPlinth) {
+    if (
+      type !== 'tunnel' &&
+      type !== 'splitter' &&
+      !variantSkipsDefaultPlinth(variantItemId) &&
+      !planetSkipsPlinth
+    ) {
       const plinth = new THREE.Mesh(
-        type === 'splitter'
-          ? this.getCachedMachineGeo('plinth_splitter_2x1', () => {
-              const w = CAPYTORIO_TILE_SIZE * 2 - 0.24;
-              const d = CAPYTORIO_TILE_SIZE - 0.14;
-              const lower = createChamferedBoxGeometry(w, 0.16, d, 0.14);
-              lower.translate(0, 0.08, 0);
-              const upper = createChamferedBoxGeometry(w - 0.14, 0.1, d - 0.14, 0.1);
-              upper.translate(0, 0.2, 0);
-              return mergeSimpleIndexedGeometries([lower, upper]);
-            })
-          : this.getCachedMachineGeo('plinth', () => {
+        this.getCachedMachineGeo('plinth', () => {
               const parts: THREE.BufferGeometry[] = [];
               const lower = createChamferedBoxGeometry(2.12, 0.15, 2.12, 0.16);
               lower.translate(0, 0.075, 0);
@@ -4628,25 +4793,38 @@ export class Capytorio3DRenderer {
       g.userData.labRingA = labRingA;
       g.userData.labRingB = labRingB;
     } else if (type === 'splitter') {
-      // Sculpted 2x1 dual-lane mechanical sorting bridge + hazard lintels + twin rotating brass sorting capstans
+      // Sculpted 2x1 Factorio-style mechanical splitter: full-length open intake/exit conveyor belts,
+      // raised sorting hood with clear tunnel mouths so items visibly roll inside, hazard lintels, and twin brass capstans
       const halfSpan = CAPYTORIO_TILE_SIZE * 0.5;
+      const beltWidth = CAPYTORIO_TILE_SIZE * 0.88;
+      const seamlessLen = CAPYTORIO_TILE_SIZE + 0.02;
+
       const decks = new THREE.Mesh(
-        this.getCachedMachineGeo('split_lane_deck_2x1', () => {
+        this.getCachedMachineGeo('split_lane_chassis_2x1', () => {
           const parts: THREE.BufferGeometry[] = [];
           for (const sx of [-halfSpan, halfSpan]) {
-            const lane = new THREE.BoxGeometry(CAPYTORIO_TILE_SIZE * 0.86, 0.14, CAPYTORIO_TILE_SIZE + 0.02);
-            lane.translate(sx, 0.07, 0);
+            // Flush steel belt chassis matching transport belts (top y = 0.125)
+            const lane = new THREE.BoxGeometry(beltWidth, 0.125, seamlessLen);
+            lane.translate(sx, 0.0625, 0);
             parts.push(lane);
           }
-          // Outer side guide walls + recessed dark gear wells atop bridge
+          // Low outer conveyor side rails running full tile length
+          const outerRailX = halfSpan + beltWidth * 0.5 - 0.055;
+          for (const rx of [-outerRailX, outerRailX]) {
+            const rail = new THREE.BoxGeometry(0.11, 0.055, seamlessLen);
+            rail.translate(rx, 0.145, 0);
+            parts.push(rail);
+          }
+          // Outer side housing walls ONLY along central sorting bridge (leaving intake/exit belts visibly open)
           for (const wx of [-CAPYTORIO_TILE_SIZE + 0.18, CAPYTORIO_TILE_SIZE - 0.18]) {
-            const wall = new THREE.BoxGeometry(0.14, 0.56, 1.54);
-            wall.translate(wx, 0.42, 0);
+            const wall = new THREE.BoxGeometry(0.16, 0.78, 1.24);
+            wall.translate(wx, 0.45, 0);
             parts.push(wall);
           }
+          // Recessed dark gear wells atop sorting bridge
           for (const sx of [-halfSpan, halfSpan]) {
             const well = new THREE.CylinderGeometry(0.46, 0.48, 0.08, 12);
-            well.translate(sx, 0.92, -0.08);
+            well.translate(sx, 0.96, -0.06);
             parts.push(well);
           }
           return mergeSimpleIndexedGeometries(parts);
@@ -4656,10 +4834,51 @@ export class Capytorio3DRenderer {
       decks.receiveShadow = true;
       g.add(decks);
 
+      // Twin animated scrolling conveyor belt decks flush with adjacent belts (y = 0.138)
+      const splitBeltDeckGeo = this.getCachedMachineGeo('split_anim_decks_2x1', () => {
+        const parts: THREE.BufferGeometry[] = [];
+        for (const sx of [-halfSpan, halfSpan]) {
+          const strip = createConveyorDeckStripGeometry(
+            beltWidth - 0.18,
+            seamlessLen * 0.5,
+            0.138,
+            -seamlessLen * 0.5,
+            0.138,
+            0
+          );
+          strip.translate(sx, 0, 0);
+          parts.push(strip);
+        }
+        return mergeSimpleIndexedGeometries(parts);
+      });
+      const splitBeltDeckMesh = new THREE.Mesh(
+        splitBeltDeckGeo,
+        this.beltDeckMats[0] ?? this.matSteelDark
+      );
+      splitBeltDeckMesh.receiveShadow = true;
+      g.add(splitBeltDeckMesh);
+      g.userData.beltDeckMeshes = [splitBeltDeckMesh];
+
+      // Dark interior sorting-throat shadow inside the central sorting hood (clear mouth opening y = 0.14..0.48)
+      const throatVoid = new THREE.Mesh(
+        this.getCachedMachineGeo('split_throat_void_2x1', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const sx of [-halfSpan, halfSpan]) {
+            const inner = new THREE.BoxGeometry(1.94, 0.34, 0.24);
+            inner.translate(sx, 0.31, 0);
+            parts.push(inner);
+          }
+          return mergeSimpleIndexedGeometries(parts);
+        }),
+        this.matDarkVoid
+      );
+      g.add(throatVoid);
+
+      // Raised sorting bridge hood (bottom clearance y = 0.48 so items glide cleanly under the entrance lip)
       const bridge = new THREE.Mesh(
         this.getCachedMachineGeo('split_bridge_2x1', () => {
-          const hull = createChamferedBoxGeometry(CAPYTORIO_TILE_SIZE * 2 - 0.24, 0.58, 1.32, 0.14);
-          hull.translate(0, 0.64, 0);
+          const hull = createChamferedBoxGeometry(CAPYTORIO_TILE_SIZE * 2 - 0.24, 0.48, 1.16, 0.12);
+          hull.translate(0, 0.72, 0);
           return hull;
         }),
         accentMat
@@ -4671,11 +4890,11 @@ export class Capytorio3DRenderer {
 
       const centerDivider = new THREE.Mesh(
         this.getCachedMachineGeo('split_divider', () => {
-          const wall = createChamferedBoxGeometry(0.32, 0.82, 1.66, 0.06);
-          wall.translate(0, 0.56, 0);
+          const wall = createChamferedBoxGeometry(0.32, 0.86, 1.32, 0.06);
+          wall.translate(0, 0.55, 0);
           const bar = new THREE.CylinderGeometry(0.08, 0.08, CAPYTORIO_TILE_SIZE * 1.6, 8);
           bar.rotateZ(Math.PI * 0.5);
-          bar.translate(0, 0.96, 0.22);
+          bar.translate(0, 0.99, 0.2);
           return mergeSimpleIndexedGeometries([wall, bar]);
         }),
         this.matSteelLight
@@ -4685,10 +4904,10 @@ export class Capytorio3DRenderer {
 
       const hazardLintels = new THREE.Mesh(
         this.getCachedMachineGeo('split_hazard', () => {
-          const front = new THREE.BoxGeometry(CAPYTORIO_TILE_SIZE * 2 - 0.34, 0.18, 0.14);
-          front.translate(0, 0.86, -0.66);
-          const back = new THREE.BoxGeometry(CAPYTORIO_TILE_SIZE * 2 - 0.34, 0.18, 0.14);
-          back.translate(0, 0.86, 0.66);
+          const front = new THREE.BoxGeometry(CAPYTORIO_TILE_SIZE * 2 - 0.34, 0.15, 0.12);
+          front.translate(0, 0.88, -0.58);
+          const back = new THREE.BoxGeometry(CAPYTORIO_TILE_SIZE * 2 - 0.34, 0.15, 0.12);
+          back.translate(0, 0.88, 0.58);
           return mergeSimpleIndexedGeometries([front, back]);
         }),
         this.matHazardYellow
@@ -4700,84 +4919,265 @@ export class Capytorio3DRenderer {
         createSpurGearGeometry(6, 0.4, 0.28, 0.09, 0.12)
       );
       const rotorL = new THREE.Mesh(rotorGeo, this.matBrass);
-      rotorL.position.set(-halfSpan, 1.0, -0.08);
+      rotorL.position.set(-halfSpan, 1.03, -0.06);
       g.add(rotorL);
 
       const rotorR = new THREE.Mesh(rotorGeo, this.matBrass);
-      rotorR.position.set(halfSpan, 1.0, -0.08);
+      rotorR.position.set(halfSpan, 1.03, -0.06);
       g.add(rotorR);
 
       g.userData.splitRotorL = rotorL;
       g.userData.splitRotorR = rotorR;
     } else if (type === 'tunnel') {
-      // Corrugated ribbed subway tunnel hood + pitch-black subterranean throat + hazard bumper
-      const passDeck = new THREE.Mesh(
-        this.getCachedMachineGeo(
-          'split_deck',
-          () => new THREE.BoxGeometry(2.16, 0.14, CAPYTORIO_TILE_SIZE + 0.02)
-        ),
-        this.matSteelDark
-      );
-      passDeck.position.y = 0.07;
-      passDeck.receiveShadow = true;
-      g.add(passDeck);
+      // Factorio-authentic Underground Belt with distinct Entrance ('input') & Exit ('output') silhouettes:
+      // - Compact sloped armored hood covering ONLY the underground ~40% of the tile (z ∈ [-1.22, -0.22] / [+0.22, +1.22])
+      // - Exposed open belt half + wide-open subterranean shaft (~60% of tile) with flush low framing for side-loading
+      // - Deep 0.96m depth-punched subterranean pit with ribbed concrete walls & sloped animated ramp so items visibly descend & emerge
+      const beltWidth = CAPYTORIO_TILE_SIZE * 0.88; // 2.20m
+      const deckWidth = beltWidth - 0.18; // 2.02m
+      const halfTile = CAPYTORIO_TILE_SIZE * 0.5; // 1.25m
+      const hoodRoofSlopeRad = Math.atan2(0.84 - 0.28, 1.0); // ~0.510 rad
+      const tunnelDeckMeshes: THREE.Mesh[] = [];
 
-      const arch = new THREE.Mesh(
-        this.getCachedMachineGeo('tun_arch', () => {
-          const parts: THREE.BufferGeometry[] = [];
-          const barrel = new THREE.CylinderGeometry(0.84, 0.9, 1.62, 12, 1, false, 0, Math.PI);
-          barrel.rotateZ(Math.PI * 0.5);
-          barrel.rotateY(Math.PI * 0.5);
-          barrel.translate(0, 0.26, 0.08);
-          parts.push(barrel);
-          // 3 corrugated reinforcement arch ribs
-          for (const rz of [-0.56, 0.08, 0.72]) {
-            const rib = new THREE.TorusGeometry(0.88, 0.065, 6, 14, Math.PI);
-            rib.translate(0, 0.26, rz);
-            parts.push(rib);
-          }
-          // Side foundation skirts
-          for (const sx of [-0.88, 0.88]) {
-            const skirt = new THREE.BoxGeometry(0.18, 0.36, 1.64);
-            skirt.translate(sx, 0.28, 0.08);
-            parts.push(skirt);
-          }
-          return mergeSimpleIndexedGeometries(parts);
-        }),
-        accentMat
-      );
-      arch.castShadow = true;
-      arch.receiveShadow = true;
-      g.add(arch);
-      accentMeshes.push(arch);
+      const buildTunnelRoleGroup = (isOutput: boolean): THREE.Group => {
+        const sub = new THREE.Group();
+        const roleTag = isOutput ? 'out' : 'in';
+        const zMouth = isOutput ? 0.22 : -0.22;
+        const zBack = isOutput ? 1.22 : -1.22;
+        const zHoodMid = (zMouth + zBack) * 0.5;
+        const roofPitch = isOutput ? hoodRoofSlopeRad : -hoodRoofSlopeRad;
+        const pitMinZ = isOutput ? -0.65 : -1.18;
+        const pitMaxZ = isOutput ? 1.18 : 0.65;
+        const pitCenterZ = (pitMinZ + pitMaxZ) * 0.5;
+        const pitLenZ = pitMaxZ - pitMinZ;
+        const rampBottomY = 0.138 - UNDERGROUND_RAMP_DROP_M; // -0.822m
 
-      const throatVoid = new THREE.Mesh(
-        this.getCachedMachineGeo('tun_void', () => {
-          const hole = new THREE.CylinderGeometry(0.7, 0.7, 0.14, 12, 1, false, 0, Math.PI);
-          hole.rotateZ(Math.PI * 0.5);
-          hole.rotateY(Math.PI * 0.5);
-          hole.translate(0, 0.24, -0.68);
-          // Dark-steel top directional badge plate so hazard chevron pops crisply
-          const badgePlate = createChamferedBoxGeometry(0.84, 0.09, 0.88, 0.08);
-          badgePlate.translate(0, 1.18, -0.06);
-          return mergeSimpleIndexedGeometries([hole, badgePlate]);
-        }),
-        this.matDarkVoid
-      );
-      g.add(throatVoid);
+        // 1. Depth-punch portal quad (renderOrder -4, resets terrain depth inside pit opening without stencil)
+        const pitPunch = new THREE.Mesh(
+          this.getCachedMachineGeo(`tun_pit_punch_${roleTag}`, () => {
+            const q = new THREE.PlaneGeometry(2.04, pitLenZ);
+            q.rotateX(-Math.PI * 0.5);
+            q.translate(0, 0.04, pitCenterZ);
+            return q;
+          }),
+          this.matTunnelPitPunch
+        );
+        pitPunch.renderOrder = -4;
+        pitPunch.castShadow = false;
+        pitPunch.receiveShadow = false;
+        pitPunch.userData.isGhostHidden = true;
+        sub.add(pitPunch);
 
-      const bumperAndSign = new THREE.Mesh(
-        this.getCachedMachineGeo('tun_arrow', () => {
-          const bumper = createChamferedBoxGeometry(1.94, 0.2, 0.26, 0.04);
-          bumper.translate(0, 0.3, -0.78);
-          const arrow = new THREE.ConeGeometry(0.32, 0.62, 4);
-          arrow.rotateX(-Math.PI * 0.5);
-          arrow.translate(0, 1.32, -0.06);
-          return mergeSimpleIndexedGeometries([bumper, arrow]);
-        }),
-        this.matHazardYellow
-      );
-      g.add(bumperAndSign);
+        // 2. Recessed subterranean pit walls + depth-cue horizontal shoring ribs (renderOrder -3)
+        const pitWalls = new THREE.Mesh(
+          this.getCachedMachineGeo(`tun_pit_walls_${roleTag}`, () => {
+            const parts: THREE.BufferGeometry[] = [];
+            for (const wx of [-1.05, 1.05]) {
+              const w = new THREE.BoxGeometry(0.08, 1.16, pitLenZ);
+              w.translate(wx, -0.48, pitCenterZ);
+              parts.push(w);
+              // Horizontal concrete/steel depth shoring ribs inside the shaft so downward depth reads clearly
+              for (const ribY of [-0.24, -0.58]) {
+                const rib = new THREE.BoxGeometry(0.12, 0.055, pitLenZ - 0.06);
+                rib.translate(wx > 0 ? 1.0 : -1.0, ribY, pitCenterZ);
+                parts.push(rib);
+              }
+            }
+            const hingeZ = isOutput ? -0.65 : 0.65;
+            const hingeWall = new THREE.BoxGeometry(2.14, 1.16, 0.08);
+            hingeWall.translate(0, -0.48, hingeZ);
+            parts.push(hingeWall);
+            return mergeSimpleIndexedGeometries(parts);
+          }),
+          this.matTunnelPitWall
+        );
+        pitWalls.renderOrder = -3;
+        pitWalls.receiveShadow = true;
+        pitWalls.userData.isGhostHidden = true;
+        sub.add(pitWalls);
+
+        // 3. Deep pitch-black subterranean floor & far tunnel throat cavern (renderOrder -3)
+        const pitVoid = new THREE.Mesh(
+          this.getCachedMachineGeo(`tun_pit_void_${roleTag}`, () => {
+            const floor = new THREE.BoxGeometry(2.14, 0.08, pitLenZ + 0.04);
+            floor.translate(0, -1.04, pitCenterZ);
+            const throatZ = isOutput ? 1.15 : -1.15;
+            const backThroat = new THREE.BoxGeometry(2.04, 1.38, 0.08);
+            backThroat.translate(0, -0.34, throatZ);
+            return mergeSimpleIndexedGeometries([floor, backThroat]);
+          }),
+          this.matDarkVoid
+        );
+        pitVoid.renderOrder = -3;
+        pitVoid.userData.isGhostHidden = true;
+        sub.add(pitVoid);
+
+        // 4. Steep sloped underground ramp + animated scrolling belt deck descending/ascending into pit (renderOrder -3)
+        const flatLen = halfTile + 0.01 - 0.65; // 0.61m
+        const rampLen = Math.hypot(1.6, UNDERGROUND_RAMP_DROP_M);
+        const rampDeck = new THREE.Mesh(
+          this.getCachedMachineGeo(`tun_ramp_deck_${roleTag}`, () =>
+            isOutput
+              ? createConveyorDeckStripGeometry(deckWidth, 0.95, rampBottomY, -0.65, 0.138, 0)
+              : createConveyorDeckStripGeometry(
+                  deckWidth,
+                  0.65,
+                  0.138,
+                  -0.95,
+                  rampBottomY,
+                  flatLen / CAPYTORIO_TILE_SIZE
+                )
+          ),
+          this.beltDeckMats[0] ?? this.matSteelDark
+        );
+        rampDeck.renderOrder = -3;
+        rampDeck.receiveShadow = true;
+        sub.add(rampDeck);
+        tunnelDeckMeshes.push(rampDeck);
+
+        const rampChassis = new THREE.Mesh(
+          this.getCachedMachineGeo(`tun_ramp_chassis_${roleTag}`, () => {
+            const slab = new THREE.BoxGeometry(beltWidth - 0.16, 0.1, rampLen);
+            slab.rotateX(isOutput ? UNDERGROUND_RAMP_SLOPE_RAD : -UNDERGROUND_RAMP_SLOPE_RAD);
+            slab.translate(0, (0.138 + rampBottomY) * 0.5 - 0.065, isOutput ? 0.15 : -0.15);
+            return slab;
+          }),
+          this.matSteelDark
+        );
+        rampChassis.renderOrder = -3;
+        rampChassis.receiveShadow = true;
+        sub.add(rampChassis);
+
+        // 5. Open surface belt half + flush low pit-rim trim (zero tall walls on open 60% so side-loading & pit view stay unobstructed)
+        const flatBeltChassis = new THREE.Mesh(
+          this.getCachedMachineGeo(`tun_open_chassis_${roleTag}`, () => {
+            const parts: THREE.BufferGeometry[] = [];
+            const flatCenterZ = isOutput ? -0.955 : 0.955;
+            const deckBase = new THREE.BoxGeometry(beltWidth, 0.125, flatLen);
+            deckBase.translate(0, 0.0625, flatCenterZ);
+            parts.push(deckBase);
+            // Very low flush pit-rim steel trim along the open pit sides (0.04m high so it never blocks looking down into the shaft!)
+            const curbCenterZ = isOutput ? -0.215 : 0.215;
+            for (const cx of [-1.06, 1.06]) {
+              const curb = new THREE.BoxGeometry(0.1, 0.045, 0.87);
+              curb.translate(cx, 0.0225, curbCenterZ);
+              parts.push(curb);
+            }
+            return mergeSimpleIndexedGeometries(parts);
+          }),
+          this.matSteelDark
+        );
+        flatBeltChassis.receiveShadow = true;
+        sub.add(flatBeltChassis);
+
+        const flatBeltDeck = new THREE.Mesh(
+          this.getCachedMachineGeo(`tun_flat_deck_${roleTag}`, () =>
+            isOutput
+              ? createConveyorDeckStripGeometry(
+                  deckWidth,
+                  -0.65,
+                  0.138,
+                  -(halfTile + 0.01),
+                  0.138,
+                  rampLen / CAPYTORIO_TILE_SIZE
+                )
+              : createConveyorDeckStripGeometry(deckWidth, halfTile + 0.01, 0.138, 0.65, 0.138, 0)
+          ),
+          this.beltDeckMats[0] ?? this.matSteelDark
+        );
+        flatBeltDeck.receiveShadow = true;
+        sub.add(flatBeltDeck);
+        tunnelDeckMeshes.push(flatBeltDeck);
+
+        // 6. Compact Factorio-shaped sloped armored hood covering ONLY the underground 40% of the tile
+        const hoodShell = new THREE.Mesh(
+          this.getCachedMachineGeo(`tun_hood_shell_${roleTag}`, () => {
+            const parts: THREE.BufferGeometry[] = [];
+            // Trapezoidal side cheek armor plates ONLY along hood half (open belt half has zero tall walls!)
+            parts.push(createSlopedCheekWallGeometry(-1.04, 0.16, zMouth, 0.84, zBack, 0.28));
+            parts.push(createSlopedCheekWallGeometry(1.04, 0.16, zMouth, 0.84, zBack, 0.28));
+            // Sloped armored canopy roof (hollow underneath so you look right under the lip into the deep pit)
+            const roofLen = Math.hypot(1.0, 0.56) + 0.06;
+            const roof = new THREE.BoxGeometry(2.26, 0.1, roofLen);
+            roof.rotateX(roofPitch);
+            roof.translate(0, 0.57, zHoodMid);
+            parts.push(roof);
+            // Closed rear underground anchor bulkhead
+            const backWall = new THREE.BoxGeometry(2.22, 0.32, 0.14);
+            backWall.translate(0, 0.16, isOutput ? 1.18 : -1.18);
+            parts.push(backWall);
+            return mergeSimpleIndexedGeometries(parts);
+          }),
+          accentMat
+        );
+        hoodShell.castShadow = true;
+        hoodShell.receiveShadow = true;
+        sub.add(hoodShell);
+        accentMeshes.push(hoodShell);
+
+        // Structural dark steel hood ribs + recessed dark directional badge plate
+        const hoodTrim = new THREE.Mesh(
+          this.getCachedMachineGeo(`tun_hood_trim_${roleTag}`, () => {
+            const parts: THREE.BufferGeometry[] = [];
+            for (const frac of [0.24, 0.76]) {
+              const rz = zMouth + (zBack - zMouth) * frac;
+              const ry = 0.84 + (0.28 - 0.84) * frac + 0.035;
+              const rib = new THREE.BoxGeometry(2.3, 0.055, 0.1);
+              rib.rotateX(roofPitch);
+              rib.translate(0, ry, rz);
+              parts.push(rib);
+            }
+            const badge = createChamferedBoxGeometry(0.84, 0.055, 0.72, 0.06);
+            badge.rotateX(roofPitch);
+            badge.translate(0, 0.635, zHoodMid);
+            parts.push(badge);
+            return mergeSimpleIndexedGeometries(parts);
+          }),
+          this.matSteelDark
+        );
+        hoodTrim.castShadow = true;
+        sub.add(hoodTrim);
+
+        // Hazard stripe mouth bumper lintel right across the open tunnel mouth lip
+        const mouthLintel = new THREE.Mesh(
+          this.getCachedMachineGeo(`tun_hood_lintel_${roleTag}`, () => {
+            const lintel = createChamferedBoxGeometry(2.18, 0.12, 0.12, 0.03);
+            lintel.translate(0, 0.84, isOutput ? 0.24 : -0.24);
+            return lintel;
+          }),
+          this.matHazardYellow
+        );
+        sub.add(mouthLintel);
+
+        // Crisp solid bright-yellow directional arrow on top of the sloped hood ALWAYS pointing -Z (flow direction!)
+        const dirArrow = new THREE.Mesh(
+          this.getCachedMachineGeo(`tun_hood_dir_arrow_${roleTag}`, () => {
+            const head = new THREE.ConeGeometry(0.28, 0.42, 3);
+            head.scale(1.0, 1.0, 0.22);
+            head.rotateX(-Math.PI * 0.5);
+            head.translate(0, 0, -0.1);
+            const shaft = new THREE.BoxGeometry(0.18, 0.05, 0.24);
+            shaft.translate(0, 0, 0.17);
+            const merged = mergeSimpleIndexedGeometries([head, shaft]);
+            merged.rotateX(roofPitch);
+            merged.translate(0, 0.69, zHoodMid);
+            return merged;
+          }),
+          this.matTunnelArrowYellow
+        );
+        sub.add(dirArrow);
+
+        return sub;
+      };
+
+      const inputRoot = buildTunnelRoleGroup(false);
+      const outputRoot = buildTunnelRoleGroup(true);
+      outputRoot.visible = false;
+      g.add(inputRoot);
+      g.add(outputRoot);
+      g.userData.tunnelInputRoot = inputRoot;
+      g.userData.tunnelOutputRoot = outputRoot;
+      g.userData.beltDeckMeshes = tunnelDeckMeshes;
     } else if (type === 'chest') {
       // Chamfered reinforced supply chest with corner steel brackets, X-braced lid & locking clasp
       const body = new THREE.Mesh(
@@ -5034,6 +5434,10 @@ export class Capytorio3DRenderer {
         mesh.receiveShadow = false;
         mesh.renderOrder = 6;
         if (mesh.userData.isGhostHiddenHeld) return;
+        if (mesh.userData.isGhostHidden) {
+          mesh.visible = false;
+          return;
+        }
         const origMat = mesh.material;
         const isAccent =
           accentSet.has(mesh) ||
@@ -6425,6 +6829,40 @@ export class Capytorio3DRenderer {
           if (group.userData.splitRotorR) {
             (group.userData.splitRotorR as THREE.Object3D).rotation.y = -splitSpin;
           }
+          const beltDeckMeshes = group.userData.beltDeckMeshes as THREE.Mesh[] | undefined;
+          if (beltDeckMeshes && this.beltDeckMats.length > 0) {
+            const tierMult = m.tierMult ?? 1.0;
+            const tierIdx = tierMult >= 2.8 ? 2 : tierMult >= 1.8 ? 1 : 0;
+            const targetMat = this.beltDeckMats[tierIdx] ?? this.beltDeckMats[0];
+            if (group.userData.appliedBeltDeckTier !== tierIdx) {
+              for (let di = 0; di < beltDeckMeshes.length; di++) {
+                beltDeckMeshes[di].material = targetMat;
+              }
+              group.userData.appliedBeltDeckTier = tierIdx;
+            }
+          }
+        } else if (m.type === 'tunnel') {
+          const isOutput = engine.getTunnelRole(m) === 'output';
+          const inputRoot = group.userData.tunnelInputRoot as THREE.Object3D | undefined;
+          const outputRoot = group.userData.tunnelOutputRoot as THREE.Object3D | undefined;
+          if (inputRoot && inputRoot.visible !== !isOutput) {
+            inputRoot.visible = !isOutput;
+          }
+          if (outputRoot && outputRoot.visible !== isOutput) {
+            outputRoot.visible = isOutput;
+          }
+          const beltDeckMeshes = group.userData.beltDeckMeshes as THREE.Mesh[] | undefined;
+          if (beltDeckMeshes && this.beltDeckMats.length > 0) {
+            const tierMult = m.tierMult ?? 1.0;
+            const tierIdx = tierMult >= 2.8 ? 2 : tierMult >= 1.8 ? 1 : 0;
+            const targetMat = this.beltDeckMats[tierIdx] ?? this.beltDeckMats[0];
+            if (group.userData.appliedBeltDeckTier !== tierIdx) {
+              for (let di = 0; di < beltDeckMeshes.length; di++) {
+                beltDeckMeshes[di].material = targetMat;
+              }
+              group.userData.appliedBeltDeckTier = tierIdx;
+            }
+          }
         } else if (m.type === 'inserter' && group.userData.turret) {
           const turret = group.userData.turret as THREE.Object3D;
           const shoulderPivot = group.userData.shoulderPivot as THREE.Object3D | undefined;
@@ -6621,8 +7059,13 @@ export class Capytorio3DRenderer {
           let localX: number;
           let localZ: number;
           let tangentYaw: number;
+          let rampYOffset = 0;
+          let rampPitch = 0;
           if (m.type === 'splitter') {
-            localX = (lane === 1 ? 1 : -1) * (CAPYTORIO_TILE_SIZE * 0.5);
+            const side: 0 | 1 = bItem.splitterSide !== undefined ? bItem.splitterSide : lane;
+            localX =
+              (side === 1 ? 1 : -1) * (CAPYTORIO_TILE_SIZE * 0.5) +
+              (lane === 1 ? BELT_LANE_OFFSET_M : -BELT_LANE_OFFSET_M);
             localZ = (0.5 - bItem.progress) * CAPYTORIO_TILE_SIZE - edge * 0.42;
             tangentYaw = 0;
           } else {
@@ -6630,11 +7073,20 @@ export class Capytorio3DRenderer {
             localX = _itemPoseScratch[0];
             localZ = _itemPoseScratch[1] - edge * 0.42;
             tangentYaw = _itemPoseScratch[2];
+            if (m.type === 'tunnel') {
+              evalUndergroundBeltItemRampPose(
+                engine.getTunnelRole(m),
+                bItem.progress,
+                _tunnelRampScratch
+              );
+              rampYOffset = _tunnelRampScratch[0];
+              rampPitch = _tunnelRampScratch[1];
+            }
           }
 
           const worldX = wx + rightDx * localX - fwdDx * localZ;
           const worldZ = wz + rightDz * localX - fwdDz * localZ;
-          const baseWorldY = BELT_SURFACE_Y - edge * edge * 0.065;
+          const baseWorldY = BELT_SURFACE_Y + rampYOffset - edge * edge * 0.065;
           const stackH = Math.max(1, Math.min(4, bItem.stackCount ?? 1));
           const instMesh = this.itemInstancedByShape[shape];
           _color.setHex(meta.colorHex);
@@ -6643,7 +7095,7 @@ export class Capytorio3DRenderer {
             if (sIdx >= MAX_SHAPE_ITEM_INSTANCES) break;
             _dummy.position.set(worldX, baseWorldY + sk * 0.14, worldZ);
             _dummy.rotation.order = 'YXZ';
-            _dummy.rotation.set(-edge * 0.85, rotY + tangentYaw, 0);
+            _dummy.rotation.set(rampPitch - edge * 0.85, rotY + tangentYaw, 0);
             _dummy.scale.setScalar(subPixelShrink);
             _dummy.updateMatrix();
             instMesh.setMatrixAt(sIdx, _dummy.matrix);

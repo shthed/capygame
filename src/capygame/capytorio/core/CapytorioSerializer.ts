@@ -243,6 +243,10 @@ export function serializeCapytorioSurfaceSnapshot(
             ...(typeof bi.spoilage01 === 'number' && bi.spoilage01 < 0.999
               ? { spoilage01: +Math.max(0, Math.min(1, bi.spoilage01)).toFixed(3) }
               : {}),
+            ...(m.type === 'splitter' && (bi.splitterSide === 0 || bi.splitterSide === 1)
+              ? { splitterSide: bi.splitterSide }
+              : {}),
+            ...(m.type === 'splitter' && bi.splitterRouted === true ? { splitterRouted: true } : {}),
           }))
         : undefined;
 
@@ -1205,6 +1209,12 @@ export function hydrateCapytorioSurfaceSnapshot(
               : {}),
             ...(typeof b.spoilage01 === 'number' && Number.isFinite(b.spoilage01) && b.spoilage01 < 1
               ? { spoilage01: Math.max(0, Math.min(1, b.spoilage01)) }
+              : {}),
+            ...(resolvedType === 'splitter' && (b.splitterSide === 0 || b.splitterSide === 1)
+              ? { splitterSide: b.splitterSide }
+              : {}),
+            ...(resolvedType === 'splitter' && b.splitterRouted === true
+              ? { splitterRouted: true }
               : {}),
           });
         }

@@ -279,7 +279,7 @@ test('Phase 0B: Factorio 2.1.26 Fidelity Pack (steam_turbine /485, underground s
   engine.placeMachine('underground_belt', 6, 10, 1); // Matching yellow at dx=4 (<= 5)
   const afterYellowBelt = engine.placeMachine('transport_belt', 7, 10, 1).machine!;
   yellowIn.beltItems.push({ item: 'iron_plate', progress: 0.99, lane: 0 });
-  for (let i = 0; i < 15; i++) engine.step(1 / 60);
+  for (let i = 0; i < 45; i++) engine.step(1 / 60);
   assert.equal(afterRedBelt.beltItems.length, 0, 'Mismatched fast_underground_belt must NOT intercept yellow underground_belt item');
   assert.equal(afterYellowBelt.beltItems.length, 1, 'Yellow underground_belt must weave past red exit to matching yellow exit');
 

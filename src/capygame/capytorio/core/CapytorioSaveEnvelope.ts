@@ -68,6 +68,8 @@ export interface CapytorioSerializedBeltItem {
   edgeProgress?: number;
   stackCount?: number;
   spoilage01?: number;
+  splitterSide?: 0 | 1;
+  splitterRouted?: boolean;
 }
 
 export interface CapytorioSerializedMachine {
