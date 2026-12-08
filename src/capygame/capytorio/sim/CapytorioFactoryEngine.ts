@@ -1904,6 +1904,7 @@ export class CapytorioFactoryEngine {
     },
   };
   private readonly stopEmissionsScratch: CapytorioTrainStopCircuitEmission[] = [];
+  private readonly circuitExtraEmissionPool: CircuitExternalEmission[] = [];
   private readonly circuitExtraEmissionsScratch: CircuitExternalEmission[] = [];
   private readonly botRollingStockTargetsScratch: BotRollingStockUpgradeTarget[] = [];
   public goHerePickTrainId: number | null = null;
@@ -9955,7 +9956,10 @@ export class CapytorioFactoryEngine {
             if (this.embarkedTrainId === train.id && !this.getEmbarkedTrain()) {
               this.embarkedTrainId = null;
             }
-            this.addPocketItem(bestCar.kind, 1);
+            this.addPocketItem(
+              encodeQualityItemKey(bestCar.kind, normalizeCapytorioQuality(bestCar.quality)),
+              1
+            );
             this.topologyRevision++;
             return 'chest';
           }
@@ -9972,7 +9976,11 @@ export class CapytorioFactoryEngine {
           this.topologyRevision++;
           return 'chest';
         }
+        const stopToRemove = this.railNetwork.getTrainStopAt(gx, gz);
         if (this.railNetwork.removeTrainStop(gx, gz)) {
+          if (stopToRemove) {
+            this.circuitNetwork.removeMachineWires(railStopCircuitId(stopToRemove.id));
+          }
           this.addPocketItem('train_stop', 1);
           this.topologyRevision++;
           return 'chest';
@@ -17047,23 +17055,24 @@ export class CapytorioFactoryEngine {
 
     // Step Circuit Network (1-tick double-buffered Int32 signals, combinators, radar bus, lamp RGB, Train Stops 2.0)
     profSubStart('capy_sim_circuit_bots');
-    this.circuitExtraEmissionsScratch.length = 0;
+    let extraEmCount = 0;
     if (this.railNetwork && this.railNetwork.getAllTrainStops().length > 0) {
       this.railNetwork.collectTrainStopCircuitEmissions(this.stopEmissionsScratch);
       for (let i = 0; i < this.stopEmissionsScratch.length; i++) {
         const stEm = this.stopEmissionsScratch[i];
         const vId = railStopCircuitId(stEm.stopId);
-        let slot = this.circuitExtraEmissionsScratch[i];
+        let slot = this.circuitExtraEmissionPool[i];
         if (!slot) {
           slot = { machineId: vId, signals: stEm.signals };
-          this.circuitExtraEmissionsScratch.push(slot);
+          this.circuitExtraEmissionPool.push(slot);
         } else {
           slot.machineId = vId;
           slot.signals = stEm.signals;
         }
+        this.circuitExtraEmissionsScratch[extraEmCount++] = slot;
       }
-      this.circuitExtraEmissionsScratch.length = this.stopEmissionsScratch.length;
     }
+    this.circuitExtraEmissionsScratch.length = extraEmCount;
     this.circuitNetwork.stepTick(
       this.machineStepList,
       this.readMachineFluidSegmentCb,

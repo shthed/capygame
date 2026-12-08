@@ -779,6 +779,36 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     train: null as unknown as CapytorioTrainState,
     car: null as unknown as CapytorioRollingStockCarState,
   };
+  private readonly tempStopScratch: CapytorioTrainStopState = {
+    id: -1,
+    gx: 0,
+    gz: 0,
+    dir16: 0,
+    name: '',
+    trainLimit: 0,
+  };
+  private readonly nodeMatchScratch: { node: TrackNodeRecord | null; travelDir: 1 | -1 } = {
+    node: null,
+    travelDir: 1,
+  };
+  private readonly signalSnapScratch: CapytorioRailSignalSnap = {
+    gx: 0,
+    gz: 0,
+    dir16: 0,
+    elevated: false,
+    yaw: 0,
+    segmentId: 0,
+    travelDir: 1,
+  };
+  private readonly wagonGuidePool: CapytorioRailWagonGuide[] = Array.from({ length: 5 }, () => ({
+    lx: 0,
+    ly: 0,
+    lz: 0,
+    yaw: 0,
+    valid: false,
+  }));
+  private readonly stopEmissionPool: CapytorioTrainStopCircuitEmission[] = [];
+  private readonly stopEmissionSignalPools: Array<Array<{ signal: string; value: number }>> = [];
 
   // =========================================================================
   // Graph Placement & Removal
@@ -1385,10 +1415,29 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     preferredDir16: number,
     elevated: boolean
   ): CapytorioRailSignalSnap | null {
-    if (!Number.isFinite(gx) || !Number.isFinite(gz)) return null;
+    const out: CapytorioRailSignalSnap = {
+      gx: 0,
+      gz: 0,
+      dir16: 0,
+      elevated: false,
+      yaw: 0,
+      segmentId: 0,
+      travelDir: 1,
+    };
+    return this.snapSignalPlacementInto(gx, gz, preferredDir16, elevated, out) ? out : null;
+  }
+
+  private snapSignalPlacementInto(
+    gx: number,
+    gz: number,
+    preferredDir16: number,
+    elevated: boolean,
+    out: CapytorioRailSignalSnap
+  ): boolean {
+    if (!Number.isFinite(gx) || !Number.isFinite(gz)) return false;
     const isElev = Boolean(elevated);
     const prefDir = normalizeDir16(preferredDir16);
-    let bestSnap: CapytorioRailSignalSnap | null = null;
+    let found = false;
     let bestScore = 10.5; // within ~3.2 tiles
 
     for (let i = 0; i < this.segments.length; i++) {
@@ -1414,19 +1463,18 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
         const score = dSq + headingPenalty;
         if (score < bestScore) {
           bestScore = score;
-          bestSnap = {
-            gx: slot.relGx,
-            gz: slot.relGz,
-            dir16: slot.dir16,
-            elevated: isElev,
-            yaw: slot.yaw,
-            segmentId: seg.id,
-            travelDir: slot.travelDir,
-          };
+          found = true;
+          out.gx = slot.relGx;
+          out.gz = slot.relGz;
+          out.dir16 = slot.dir16;
+          out.elevated = isElev;
+          out.yaw = slot.yaw;
+          out.segmentId = seg.id;
+          out.travelDir = slot.travelDir;
         }
       }
     }
-    return bestSnap;
+    return found;
   }
 
   public getRailItemCostForKind(kind: CapytorioRailSegmentKind): number {
@@ -1985,18 +2033,13 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     let cursorT = 0.5;
 
     if (toolKind === 'train_stop') {
-      const tempStop: CapytorioTrainStopState = {
-        id: -1,
-        gx: Math.round(gx),
-        gz: Math.round(gz),
-        dir16: normalizeDir16(dir16),
-        name: '',
-        trainLimit: 0,
-      };
-      const match = this.findNodeForTrainStop(tempStop);
-      if (match) {
-        anchorNode = match.node;
-        cursorDir = match.travelDir;
+      const tempStop = this.tempStopScratch;
+      tempStop.gx = Math.round(gx);
+      tempStop.gz = Math.round(gz);
+      tempStop.dir16 = normalizeDir16(dir16);
+      if (this.findNodeForTrainStopInto(tempStop, this.nodeMatchScratch) && this.nodeMatchScratch.node) {
+        anchorNode = this.nodeMatchScratch.node;
+        cursorDir = this.nodeMatchScratch.travelDir;
         cursorT = 0.5;
       } else {
         const seg = this.findSegmentNear(gx, gz, false, 4.5);
@@ -2009,10 +2052,9 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
         }
       }
     } else if (toolKind === 'rail_signal' || toolKind === 'rail_chain_signal') {
-      const snap = this.snapSignalPlacement(gx, gz, dir16, elevated);
-      if (snap) {
-        anchorNode = this.trackNodes.get(snap.segmentId) ?? null;
-        cursorDir = snap.travelDir;
+      if (this.snapSignalPlacementInto(gx, gz, dir16, elevated, this.signalSnapScratch)) {
+        anchorNode = this.trackNodes.get(this.signalSnapScratch.segmentId) ?? null;
+        cursorDir = this.signalSnapScratch.travelDir;
         cursorT = cursorDir === 1 ? 0.0 : 1.0;
       } else {
         const seg = this.findSegmentNear(gx, gz, elevated, 4.5);
@@ -2035,13 +2077,17 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       }
     }
 
-    if (!anchorNode) return 0;
+    if (!anchorNode) {
+      outGuides.length = 0;
+      return 0;
+    }
 
     const maxGuides = 5;
+    let written = 0;
     let cursorNode: TrackNodeRecord | undefined = anchorNode;
     // For signals, start the first 7-tile slot immediately behind the signal boundary;
     // for stops and rolling stock, slot 0 starts right at the hovered position.
-    let initialBackOffset =
+    const initialBackOffset =
       toolKind === 'rail_signal' || toolKind === 'rail_chain_signal'
         ? CAPYTORIO_CAR_SPACING_METERS * 0.5
         : 0;
@@ -2070,13 +2116,13 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
           this.evaluateNodePose(cursorNode, cursorDir === 1 ? 0 : 1, cursorDir, SCRATCH_POSE);
           const backFx = Math.sin(SCRATCH_POSE.yaw);
           const backFz = Math.cos(SCRATCH_POSE.yaw);
-          outGuides.push({
-            lx: SCRATCH_POSE.lx + backFx * backDist,
-            ly: SCRATCH_POSE.ly,
-            lz: SCRATCH_POSE.lz + backFz * backDist,
-            yaw: SCRATCH_POSE.yaw,
-            valid: false,
-          });
+          const slot = this.wagonGuidePool[written];
+          slot.lx = SCRATCH_POSE.lx + backFx * backDist;
+          slot.ly = SCRATCH_POSE.ly;
+          slot.lz = SCRATCH_POSE.lz + backFz * backDist;
+          slot.yaw = SCRATCH_POSE.yaw;
+          slot.valid = false;
+          outGuides[written++] = slot;
           extrapolated = true;
           break;
         }
@@ -2095,16 +2141,17 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
         !cursorNode.isRamp &&
         cursorNode.segment?.kind === 'straight' &&
         geomIsCardinalDir16(cursorNode.segment.dir16);
-      outGuides.push({
-        lx: SCRATCH_POSE.lx,
-        ly: SCRATCH_POSE.ly,
-        lz: SCRATCH_POSE.lz,
-        yaw: SCRATCH_POSE.yaw,
-        valid: isDockableStraight,
-      });
+      const slot = this.wagonGuidePool[written];
+      slot.lx = SCRATCH_POSE.lx;
+      slot.ly = SCRATCH_POSE.ly;
+      slot.lz = SCRATCH_POSE.lz;
+      slot.yaw = SCRATCH_POSE.yaw;
+      slot.valid = isDockableStraight;
+      outGuides[written++] = slot;
     }
 
-    return outGuides.length;
+    outGuides.length = written;
+    return written;
   }
 
   public markRollingStockUpgradeInBox(
@@ -3205,16 +3252,19 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       const wantCount = Boolean(cb.readTrainCount);
       if (!wantContents && !wantStopped && !wantCount) continue;
 
-      let entry = out[writeIdx];
+      let entry = this.stopEmissionPool[writeIdx];
+      let sigPool = this.stopEmissionSignalPools[writeIdx];
       if (!entry) {
         entry = { stopId: stop.id, gx: stop.gx, gz: stop.gz, signals: [] };
-        out.push(entry);
+        sigPool = [];
+        this.stopEmissionPool.push(entry);
+        this.stopEmissionSignalPools.push(sigPool);
       } else {
         entry.stopId = stop.id;
         entry.gx = stop.gx;
         entry.gz = stop.gz;
-        entry.signals.length = 0;
       }
+      let sigCount = 0;
 
       // Locate parked train at this stop (if any)
       let parkedTrain: CapytorioTrainState | null = null;
@@ -3229,19 +3279,37 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       }
 
       if (wantStopped && parkedTrain) {
-        const sigT = cb.stoppedTrainSignal && cb.stoppedTrainSignal.length > 0
-          ? cb.stoppedTrainSignal
-          : 'signal_T';
-        entry.signals.push({ signal: sigT, value: parkedTrain.id });
+        const sigT =
+          cb.stoppedTrainSignal && cb.stoppedTrainSignal.length > 0
+            ? cb.stoppedTrainSignal
+            : 'signal_T';
+        let slot = sigPool[sigCount];
+        if (!slot) {
+          slot = { signal: sigT, value: parkedTrain.id };
+          sigPool.push(slot);
+        } else {
+          slot.signal = sigT;
+          slot.value = parkedTrain.id;
+        }
+        entry.signals[sigCount++] = slot;
       }
 
       if (wantCount) {
         const assigned = this.countTrainsAssignedToStop(stop.id, -1);
         if (assigned > 0) {
-          const sigC = cb.trainCountSignal && cb.trainCountSignal.length > 0
-            ? cb.trainCountSignal
-            : 'signal_C';
-          entry.signals.push({ signal: sigC, value: assigned });
+          const sigC =
+            cb.trainCountSignal && cb.trainCountSignal.length > 0
+              ? cb.trainCountSignal
+              : 'signal_C';
+          let slot = sigPool[sigCount];
+          if (!slot) {
+            slot = { signal: sigC, value: assigned };
+            sigPool.push(slot);
+          } else {
+            slot.signal = sigC;
+            slot.value = assigned;
+          }
+          entry.signals[sigCount++] = slot;
         }
       }
 
@@ -3254,17 +3322,36 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
             for (const itemKey in inv) {
               const qty = inv[itemKey as CapytorioItemId] ?? 0;
               if (qty > 0) {
-                entry.signals.push({ signal: itemKey, value: Math.floor(qty) });
+                const val = Math.floor(qty);
+                let slot = sigPool[sigCount];
+                if (!slot) {
+                  slot = { signal: itemKey, value: val };
+                  sigPool.push(slot);
+                } else {
+                  slot.signal = itemKey;
+                  slot.value = val;
+                }
+                entry.signals[sigCount++] = slot;
               }
             }
           } else if (car.kind === 'fluid_wagon' && car.fluidId && (car.fluidAmount ?? 0) > 0) {
-            entry.signals.push({ signal: car.fluidId, value: Math.floor(car.fluidAmount ?? 0) });
+            const val = Math.floor(car.fluidAmount ?? 0);
+            let slot = sigPool[sigCount];
+            if (!slot) {
+              slot = { signal: car.fluidId, value: val };
+              sigPool.push(slot);
+            } else {
+              slot.signal = car.fluidId;
+              slot.value = val;
+            }
+            entry.signals[sigCount++] = slot;
           }
         }
       }
 
-      if (entry.signals.length > 0) {
-        writeIdx++;
+      entry.signals.length = sigCount;
+      if (sigCount > 0) {
+        out[writeIdx++] = entry;
       }
     }
     out.length = writeIdx;
@@ -4669,6 +4756,16 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
   private findNodeForTrainStop(
     stop: CapytorioTrainStopState
   ): { node: TrackNodeRecord; travelDir: 1 | -1 } | null {
+    if (!this.findNodeForTrainStopInto(stop, this.nodeMatchScratch) || !this.nodeMatchScratch.node) {
+      return null;
+    }
+    return { node: this.nodeMatchScratch.node, travelDir: this.nodeMatchScratch.travelDir };
+  }
+
+  private findNodeForTrainStopInto(
+    stop: CapytorioTrainStopState,
+    out: { node: TrackNodeRecord | null; travelDir: 1 | -1 }
+  ): boolean {
     let bestNode: TrackNodeRecord | null = null;
     let bestDir: 1 | -1 = 1;
     let bestScore = 20.0;
@@ -4733,7 +4830,9 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       }
     });
 
-    return bestNode ? { node: bestNode, travelDir: bestDir } : null;
+    out.node = bestNode;
+    out.travelDir = bestDir;
+    return bestNode !== null;
   }
 
   // =========================================================================
@@ -4829,7 +4928,9 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
         const edges = tDir === 1 ? node.fwdEdges : node.revEdges;
         for (let e = 0; e < edges.length; e++) {
           const edge = edges[e];
-          const edgeSig = this.signalByEdgeKey.get(edgeStateKey(edge.toNodeId, edge.toTravelDir));
+          const stateKey = edgeStateKey(edge.toNodeId, edge.toTravelDir);
+          if (this.blockedOneWayEdges.has(stateKey)) continue;
+          const edgeSig = this.signalByEdgeKey.get(stateKey);
           if (edgeSig) {
             if (!edgeSig.signal.isChain) {
               totalExits++;
@@ -4849,7 +4950,6 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
               continue;
             }
           }
-          const stateKey = edgeStateKey(edge.toNodeId, edge.toTravelDir);
           if (!this.visitedStateSet.has(stateKey)) {
             this.visitedStateSet.add(stateKey);
             SCRATCH_QUEUE_NODES.push(edge.toNodeId);

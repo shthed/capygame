@@ -1672,26 +1672,10 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
         const gCol = _color.g;
         const bCol = _color.b;
 
-        const writeSeg = (ax: number, az: number, bx: number, bz: number) => {
-          const base = outlineVerts * 3;
-          posArr[base] = ax;
-          posArr[base + 1] = yLine;
-          posArr[base + 2] = az;
-          posArr[base + 3] = bx;
-          posArr[base + 4] = yLine;
-          posArr[base + 5] = bz;
-          colArr[base] = rCol;
-          colArr[base + 1] = gCol;
-          colArr[base + 2] = bCol;
-          colArr[base + 3] = rCol;
-          colArr[base + 4] = gCol;
-          colArr[base + 5] = bCol;
-          outlineVerts += 2;
-        };
-        writeSeg(c0x, c0z, c1x, c1z);
-        writeSeg(c1x, c1z, c2x, c2z);
-        writeSeg(c2x, c2z, c3x, c3z);
-        writeSeg(c3x, c3z, c0x, c0z);
+        outlineVerts = this.writeWagonGuideEdge(posArr, colArr, outlineVerts, c0x, c0z, c1x, c1z, yLine, rCol, gCol, bCol);
+        outlineVerts = this.writeWagonGuideEdge(posArr, colArr, outlineVerts, c1x, c1z, c2x, c2z, yLine, rCol, gCol, bCol);
+        outlineVerts = this.writeWagonGuideEdge(posArr, colArr, outlineVerts, c2x, c2z, c3x, c3z, yLine, rCol, gCol, bCol);
+        outlineVerts = this.writeWagonGuideEdge(posArr, colArr, outlineVerts, c3x, c3z, c0x, c0z, yLine, rCol, gCol, bCol);
       }
     }
     this.commitInstancedCount(this.wagonGuideInstanced, guideCount, true);
@@ -1777,6 +1761,35 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.commitInstancedCount(this.previewRampInstanced, pRampCount, true);
     this.commitInstancedCount(this.previewSupportInstanced, pSupportCount, true);
     this.commitInstancedCount(this.buildArrowInstanced, arrowCount, true);
+  }
+
+  private writeWagonGuideEdge(
+    posArr: Float32Array,
+    colArr: Float32Array,
+    outlineVerts: number,
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number,
+    yLine: number,
+    rCol: number,
+    gCol: number,
+    bCol: number
+  ): number {
+    const base = outlineVerts * 3;
+    posArr[base] = ax;
+    posArr[base + 1] = yLine;
+    posArr[base + 2] = az;
+    posArr[base + 3] = bx;
+    posArr[base + 4] = yLine;
+    posArr[base + 5] = bz;
+    colArr[base] = rCol;
+    colArr[base + 1] = gCol;
+    colArr[base + 2] = bCol;
+    colArr[base + 3] = rCol;
+    colArr[base + 4] = gCol;
+    colArr[base + 5] = bCol;
+    return outlineVerts + 2;
   }
 
   private commitInstancedCount(
