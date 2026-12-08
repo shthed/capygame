@@ -729,7 +729,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     turretKind: 'gun_turret' | 'laser_turret' | 'flamethrower_turret',
     facingDir: CapytorioDirection,
     assignedTargetCounts?: ReadonlyMap<number, number>,
-    preferredDogId?: number | null
+    preferredDogId?: number | null,
+    facingDir8?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7
   ): { dogId: number; lx: number; lz: number; distMeters: number } | null {
     if (this.dogs.length === 0 || !Number.isFinite(turretLx) || !Number.isFinite(turretLz)) {
       return null;
@@ -772,7 +773,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           profile.rangeTiles,
           profile.arcDeg,
           profile.minRangeTiles,
-          DOG_TILE_SIZE
+          DOG_TILE_SIZE,
+          facingDir8
         )
       ) {
         continue;

@@ -273,8 +273,8 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                 data-testid="capytorio-flip-btn"
                 title={
                   inspected?.canFlip
-                    ? `Flip ${inspectedSpec?.shortName ?? 'Building'} Output Side (${inspected.flipped ? 'Right' : 'Left'}) [H]`
-                    : `Flip Placement Output Side (${snap.selectedFlipped ? 'Right' : 'Left'}) [H]`
+                    ? `Flip ${inspectedSpec?.shortName ?? 'Building'} (${inspected.flipped ? 'Flipped' : 'Default'}) [H] / [V]`
+                    : `Flip Placement (${snap.selectedFlipped ? 'Flipped' : 'Default'}) [H] / [V]`
                 }
                 aria-label="Flip output side"
                 onClick={onFlipDir}

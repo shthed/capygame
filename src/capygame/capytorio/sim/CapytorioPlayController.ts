@@ -3354,6 +3354,15 @@ export class CapytorioPlayController {
       this.host.emitCapytorioSnapshot();
       return engine.selectedDir;
     }
+    if (tool === 'flamethrower_turret') {
+      const delta8 = ccw ? 7 : 1;
+      engine.selectedTurretDir8 = ((engine.selectedTurretDir8 + delta8) & 7) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+      engine.selectedDir = (Math.floor(engine.selectedTurretDir8 / 2) & 3) as CapytorioDirection;
+      engine.railDir16 = (engine.selectedDir & 3) * 4;
+      AudioService.playCapytorioRotate();
+      this.host.markCapytorioDirty();
+      return engine.selectedDir;
+    }
     const holdingPlaceable =
       tool !== 'mine' &&
       tool !== 'inspect' &&
@@ -3374,10 +3383,17 @@ export class CapytorioPlayController {
     if (selectedMachine) {
       const rotatedDir = engine.rotateMachineAt(
         selectedMachine.gx,
-        selectedMachine.gz
+        selectedMachine.gz,
+        ccw
       );
       if (rotatedDir !== null) {
         engine.selectedDir = rotatedDir;
+        if (
+          selectedMachine.variantItemId === 'flamethrower_turret' &&
+          typeof selectedMachine.turretDir8 === 'number'
+        ) {
+          engine.selectedTurretDir8 = selectedMachine.turretDir8;
+        }
         AudioService.playCapytorioRotate();
         this.host.markCapytorioDirty();
         return rotatedDir;
@@ -3387,19 +3403,31 @@ export class CapytorioPlayController {
     const nextDir = ((engine.selectedDir + step) & 3) as CapytorioDirection;
     engine.selectedDir = nextDir;
     engine.railDir16 = (nextDir & 3) * 4;
-    engine.rotateMachineAt(engine.hoveredGx, engine.hoveredGz);
+    const hoveredRot = engine.rotateMachineAt(engine.hoveredGx, engine.hoveredGz, ccw);
+    if (hoveredRot !== null) {
+      const hm = engine.getMachineAt(engine.hoveredGx, engine.hoveredGz);
+      if (hm?.variantItemId === 'flamethrower_turret' && typeof hm.turretDir8 === 'number') {
+        engine.selectedTurretDir8 = hm.turretDir8;
+      }
+    }
     AudioService.playCapytorioRotate();
     this.host.markCapytorioDirty();
     return nextDir;
   }
 
-  public rotateCapytorioMachineAt(gx: number, gz: number): CapytorioDirection | null {
+  public rotateCapytorioMachineAt(
+    gx: number,
+    gz: number,
+    ccw: boolean = false
+  ): CapytorioDirection | null {
     if (!this.host.capytorioEngine) return null;
-    const nextDir = this.host.capytorioEngine.rotateMachineAt(gx, gz);
+    const nextDir = this.host.capytorioEngine.rotateMachineAt(gx, gz, ccw);
     if (nextDir !== null) {
       const m = this.host.capytorioEngine.getMachineAt(gx, gz);
       if (m && m.type === 'belt') {
         this.host.capytorioEngine.selectedDir = nextDir;
+      } else if (m?.variantItemId === 'flamethrower_turret' && typeof m.turretDir8 === 'number') {
+        this.host.capytorioEngine.selectedTurretDir8 = m.turretDir8;
       }
       AudioService.playCapytorioRotate();
       this.host.markCapytorioDirty();
@@ -3407,10 +3435,14 @@ export class CapytorioPlayController {
     return nextDir;
   }
 
-  public flipCapytorioBuilding(): {
+  public flipCapytorioBuilding(axis: 'horizontal' | 'vertical' = 'horizontal'): {
+    ok: boolean;
     flipped: boolean;
     target: 'blueprint' | 'machine' | 'cursor';
+    axis: 'horizontal' | 'vertical';
     label?: string;
+    reason?: string;
+    mixingWarning?: boolean;
   } | null {
     const engine = this.host.capytorioEngine;
     if (!engine) return null;
@@ -3419,74 +3451,132 @@ export class CapytorioPlayController {
       engine.clipboard &&
       engine.clipboard.entries.length > 0
     ) {
-      if (engine.flipBlueprintHorizontal()) {
+      const ok =
+        axis === 'vertical'
+          ? engine.flipBlueprintVertical()
+          : engine.flipBlueprintHorizontal();
+      if (ok) {
         AudioService.playCapytorioBlueprint('flip');
         this.host.emitCapytorioSnapshot();
-        return { flipped: true, target: 'blueprint', label: 'Blueprint' };
+        return { ok: true, flipped: true, target: 'blueprint', axis, label: 'Blueprint' };
       }
       return null;
     }
     if (engine.clipboardToolState !== 'off') {
       return null;
     }
-    if (this.host.capytorioRuntime?.canCapytorioToolFlip(engine.selectedTool)) {
-      engine.selectedFlipped = !engine.selectedFlipped;
-      AudioService.playCapytorioRotate();
-      this.host.markCapytorioDirty();
-      const resolved = this.host.capytorioRuntime.resolveCapytorioPlaceableSpec(engine.selectedTool);
+    const tool = engine.selectedTool;
+    const holdingPlaceable =
+      tool !== 'mine' &&
+      tool !== 'inspect' &&
+      tool !== 'demolish' &&
+      Boolean(this.host.capytorioRuntime?.resolveCapytorioPlaceableSpec(tool));
+    if (holdingPlaceable) {
+      const resolved = this.host.capytorioRuntime?.resolveCapytorioPlaceableSpec(tool);
+      const label = resolved?.shortName ?? tool;
+      const res = engine.flipSelectedCursor(axis);
+      if (res.ok) {
+        AudioService.playCapytorioRotate();
+        this.host.markCapytorioDirty();
+        return {
+          ok: true,
+          flipped: res.flipped,
+          target: 'cursor',
+          axis,
+          label,
+        };
+      }
+      AudioService.playCapytorioError();
       return {
+        ok: false,
         flipped: engine.selectedFlipped,
         target: 'cursor',
-        label: resolved?.shortName ?? engine.selectedTool,
+        axis,
+        label,
+        reason: res.reason ?? `Cannot flip ${label}`,
       };
     }
     const selectedMachine = engine.inspectedKey
       ? engine.machines.get(engine.inspectedKey) ?? null
       : null;
     if (selectedMachine) {
-      const flipped = engine.flipMachineAt(selectedMachine.gx, selectedMachine.gz);
+      const resolved = this.host.capytorioRuntime?.resolveCapytorioPlaceableSpec(
+        selectedMachine.variantItemId ?? selectedMachine.type
+      );
+      const label = resolved?.shortName ?? selectedMachine.type;
+      const flipped = engine.flipMachineAt(selectedMachine.gx, selectedMachine.gz, axis);
       if (flipped !== null) {
         engine.selectedFlipped = flipped;
         AudioService.playCapytorioRotate();
         this.host.markCapytorioDirty();
-        const resolved = this.host.capytorioRuntime?.resolveCapytorioPlaceableSpec(
-          selectedMachine.variantItemId ?? selectedMachine.type
-        );
         return {
+          ok: true,
           flipped,
           target: 'machine',
-          label: resolved?.shortName ?? selectedMachine.type,
+          axis,
+          label,
+          mixingWarning: engine.fluidNetwork.hasMixingWarningForMachine(selectedMachine.id),
         };
       }
-    }
-    const hoveredFlipped = engine.flipMachineAt(engine.hoveredGx, engine.hoveredGz);
-    if (hoveredFlipped !== null) {
-      engine.selectedFlipped = hoveredFlipped;
-      AudioService.playCapytorioRotate();
-      this.host.markCapytorioDirty();
-      const hm = engine.getMachineAt(engine.hoveredGx, engine.hoveredGz);
-      const resolved = hm
-        ? this.host.capytorioRuntime?.resolveCapytorioPlaceableSpec(hm.variantItemId ?? hm.type)
-        : null;
+      AudioService.playCapytorioError();
       return {
-        flipped: hoveredFlipped,
+        ok: false,
+        flipped: Boolean(selectedMachine.flipped),
         target: 'machine',
-        label: resolved?.shortName ?? hm?.type ?? 'Building',
+        axis,
+        label,
+        reason: `Cannot flip ${label}`,
+      };
+    }
+    const hoveredMachine = engine.getMachineAt(engine.hoveredGx, engine.hoveredGz);
+    if (hoveredMachine) {
+      const resolved = this.host.capytorioRuntime?.resolveCapytorioPlaceableSpec(
+        hoveredMachine.variantItemId ?? hoveredMachine.type
+      );
+      const label = resolved?.shortName ?? hoveredMachine.type;
+      const flipped = engine.flipMachineAt(engine.hoveredGx, engine.hoveredGz, axis);
+      if (flipped !== null) {
+        engine.selectedFlipped = flipped;
+        AudioService.playCapytorioRotate();
+        this.host.markCapytorioDirty();
+        return {
+          ok: true,
+          flipped,
+          target: 'machine',
+          axis,
+          label,
+          mixingWarning: engine.fluidNetwork.hasMixingWarningForMachine(hoveredMachine.id),
+        };
+      }
+      AudioService.playCapytorioError();
+      return {
+        ok: false,
+        flipped: Boolean(hoveredMachine.flipped),
+        target: 'machine',
+        axis,
+        label,
+        reason: `Cannot flip ${label}`,
       };
     }
     return null;
   }
 
-  public flipCapytorioMachineAt(gx: number, gz: number): boolean | null {
+  public flipCapytorioMachineAt(
+    gx: number,
+    gz: number,
+    axis: 'horizontal' | 'vertical' = 'horizontal'
+  ): boolean | null {
     const engine = this.host.capytorioEngine;
     if (!engine) return null;
-    const flipped = engine.flipMachineAt(gx, gz);
+    const flipped = engine.flipMachineAt(gx, gz, axis);
     if (flipped !== null) {
       engine.selectedFlipped = flipped;
       AudioService.playCapytorioRotate();
       this.host.markCapytorioDirty();
+      return flipped;
     }
-    return flipped;
+    AudioService.playCapytorioError();
+    return null;
   }
 
   public openCapytorioPediaAtNdc(
@@ -5132,10 +5222,25 @@ export class CapytorioPlayController {
       filterMode?: CapytorioInserterFilterMode;
       filters?: CapytorioItemId[];
       stackLimit?: number | null;
+      spoilPriority?: 'none' | 'spoiled_first' | 'freshest_first';
     }
   ): boolean {
     if (!this.host.capytorioEngine) return false;
     const ok = this.host.capytorioEngine.setInserterConfigAt(gx, gz, config);
+    if (ok) {
+      AudioService.playCapytorioUiClick('tool');
+      this.host.markCapytorioDirty();
+    }
+    return ok;
+  }
+
+  public setCapytorioPumpFilter(
+    gx: number,
+    gz: number,
+    fluidId: import('../core/CapytorioData').CapytorioFluidId | null
+  ): boolean {
+    if (!this.host.capytorioEngine) return false;
+    const ok = this.host.capytorioEngine.setPumpFilterAt(gx, gz, fluidId);
     if (ok) {
       AudioService.playCapytorioUiClick('tool');
       this.host.markCapytorioDirty();

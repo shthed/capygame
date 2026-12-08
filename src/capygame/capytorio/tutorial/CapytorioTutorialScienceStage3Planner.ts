@@ -446,9 +446,20 @@ export const BLUE_SCIENCE_PACK_EXTENSION_STAMP: TutorialStampSpec = {
 function computePumpjackPipeStartTile(
   gx: number,
   gz: number,
-  dir: CapytorioDirection
+  dir: CapytorioDirection,
+  flipped: boolean = false
 ): GridCoord | null {
-  const boxes = getMachineFluidBoxTemplates('drill', 'pumpjack', gx, gz, dir);
+  const boxes = getMachineFluidBoxTemplates(
+    'drill',
+    'pumpjack',
+    gx,
+    gz,
+    dir,
+    undefined,
+    undefined,
+    true,
+    flipped
+  );
   const outPort = boxes[0]?.ports[0];
   if (!outPort) return null;
   return {
@@ -774,7 +785,12 @@ export function planChemicalScienceWingForEngine(
   const inlinePumpjackActions: ScienceTutorialAction[] = [];
 
   if (existingPj) {
-    crudePipeStart = computePumpjackPipeStartTile(existingPj.gx, existingPj.gz, existingPj.dir);
+    crudePipeStart = computePumpjackPipeStartTile(
+      existingPj.gx,
+      existingPj.gz,
+      existingPj.dir,
+      Boolean(existingPj.flipped)
+    );
     pumpjackCenter = { gx: existingPj.gx + 1, gz: existingPj.gz + 1 };
     if (!crudePipeStart) {
       return {

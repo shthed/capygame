@@ -90,7 +90,8 @@ export interface CapytorioBlueprintHost {
     dir?: CapytorioDirection,
     recipeId?: CapytorioRecipeId,
     flipped?: boolean,
-    quality?: CapytorioQualityId
+    quality?: CapytorioQualityId,
+    turretDir8?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7
   ): { ok: boolean; reason?: string; missingStock?: boolean; machine?: CapytorioMachine };
   setAssemblerRecipeAt(gx: number, gz: number, recipeId: CapytorioRecipeId): boolean;
   applyConfigSnapshotToMachine(
@@ -107,6 +108,9 @@ export interface CapytorioBlueprintHost {
       | 'inserterFilterMode'
       | 'inserterFilters'
       | 'inserterStackLimit'
+      | 'inserterSpoilPriority'
+      | 'pumpFilterFluidId'
+      | 'turretDir8'
       | 'chestSlotLimit'
       | 'manualDepositHold'
       | 'constantConfig'
@@ -407,7 +411,9 @@ export function rotateBlueprintEntries90(
   if (entries.length === 0) return false;
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
-    const oldFp = getCapytorioToolFootprint(e.toolId, e.dir);
+    const oldIsDiagTurret =
+      e.toolId === 'flamethrower_turret' && e.turretDir8 !== undefined && (e.turretDir8 & 1) === 1;
+    const oldFp = oldIsDiagTurret ? { width: 3, height: 3 } : getCapytorioToolFootprint(e.toolId, e.dir);
     const cx = e.dx + (oldFp.width - 1) * 0.5;
     const cz = e.dz + (oldFp.height - 1) * 0.5;
     let ncx: number;
@@ -416,12 +422,22 @@ export function rotateBlueprintEntries90(
       ncx = cz;
       ncz = -cx;
       e.dir = ((e.dir + 3) & 3) as CapytorioDirection;
+      if (e.turretDir8 !== undefined) {
+        e.turretDir8 = ((e.turretDir8 + 6) & 7) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+        e.dir = Math.floor(e.turretDir8 / 2) as CapytorioDirection;
+      }
     } else {
       ncx = -cz;
       ncz = cx;
       e.dir = ((e.dir + 1) & 3) as CapytorioDirection;
+      if (e.turretDir8 !== undefined) {
+        e.turretDir8 = ((e.turretDir8 + 2) & 7) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+        e.dir = Math.floor(e.turretDir8 / 2) as CapytorioDirection;
+      }
     }
-    const newFp = getCapytorioToolFootprint(e.toolId, e.dir);
+    const newIsDiagTurret =
+      e.toolId === 'flamethrower_turret' && e.turretDir8 !== undefined && (e.turretDir8 & 1) === 1;
+    const newFp = newIsDiagTurret ? { width: 3, height: 3 } : getCapytorioToolFootprint(e.toolId, e.dir);
     e.dx = Math.round(ncx - (newFp.width - 1) * 0.5);
     e.dz = Math.round(ncz - (newFp.height - 1) * 0.5);
   }
@@ -432,11 +448,19 @@ export function flipBlueprintEntriesHorizontal(entries: CapytorioBlueprintEntry[
   if (entries.length === 0) return false;
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
-    const fp = getCapytorioToolFootprint(e.toolId, e.dir);
+    const isDiagTurret =
+      e.toolId === 'flamethrower_turret' && e.turretDir8 !== undefined && (e.turretDir8 & 1) === 1;
+    const fp = isDiagTurret ? { width: 3, height: 3 } : getCapytorioToolFootprint(e.toolId, e.dir);
     const cx = e.dx + (fp.width - 1) * 0.5;
     e.dx = Math.round(-cx - (fp.width - 1) * 0.5);
-    if (e.dir === 1) e.dir = 3;
-    else if (e.dir === 3) e.dir = 1;
+    if (e.turretDir8 !== undefined) {
+      e.turretDir8 = ((8 - e.turretDir8) & 7) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+      e.dir = Math.floor(e.turretDir8 / 2) as CapytorioDirection;
+    } else if (e.dir === 1) {
+      e.dir = 3;
+    } else if (e.dir === 3) {
+      e.dir = 1;
+    }
     if (e.baseType === 'splitter') {
       if (e.splitterInputPriority === 'left') e.splitterInputPriority = 'right';
       else if (e.splitterInputPriority === 'right') e.splitterInputPriority = 'left';
@@ -454,11 +478,19 @@ export function flipBlueprintEntriesVertical(entries: CapytorioBlueprintEntry[])
   if (entries.length === 0) return false;
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
-    const fp = getCapytorioToolFootprint(e.toolId, e.dir);
+    const isDiagTurret =
+      e.toolId === 'flamethrower_turret' && e.turretDir8 !== undefined && (e.turretDir8 & 1) === 1;
+    const fp = isDiagTurret ? { width: 3, height: 3 } : getCapytorioToolFootprint(e.toolId, e.dir);
     const cz = e.dz + (fp.height - 1) * 0.5;
     e.dz = Math.round(-cz - (fp.height - 1) * 0.5);
-    if (e.dir === 0) e.dir = 2;
-    else if (e.dir === 2) e.dir = 0;
+    if (e.turretDir8 !== undefined) {
+      e.turretDir8 = ((12 - e.turretDir8) & 7) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+      e.dir = Math.floor(e.turretDir8 / 2) as CapytorioDirection;
+    } else if (e.dir === 0) {
+      e.dir = 2;
+    } else if (e.dir === 2) {
+      e.dir = 0;
+    }
     if (e.baseType === 'splitter') {
       if (e.splitterInputPriority === 'left') e.splitterInputPriority = 'right';
       else if (e.splitterInputPriority === 'right') e.splitterInputPriority = 'left';
@@ -776,7 +808,8 @@ export function pasteBlueprintAt(
       entry.dir,
       entry.recipeId,
       entry.flipped,
-      entry.quality
+      entry.quality,
+      entry.turretDir8
     );
     if (placed.ok && placed.machine) {
       placedCount++;

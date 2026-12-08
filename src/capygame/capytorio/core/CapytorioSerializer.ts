@@ -266,6 +266,7 @@ export function serializeCapytorioSurfaceSnapshot(
       gx: m.gx,
       gz: m.gz,
       dir: m.dir,
+      ...(m.turretDir8 !== undefined ? { turretDir8: m.turretDir8 } : {}),
       ...(m.flipped ? { flipped: true } : {}),
       ...(m.recipeId ? { recipeId: m.recipeId } : {}),
       ...(m.recipeQuality && m.recipeQuality !== 'normal' ? { recipeQuality: m.recipeQuality } : {}),
@@ -289,6 +290,13 @@ export function serializeCapytorioSurfaceSnapshot(
       ...(typeof m.inserterStackLimit === 'number'
         ? { inserterStackLimit: m.inserterStackLimit }
         : {}),
+      ...(m.inserterSpoilPriority && m.inserterSpoilPriority !== 'none'
+        ? { inserterSpoilPriority: m.inserterSpoilPriority }
+        : {}),
+      ...(typeof m.holdingSpoilage01 === 'number' && Number.isFinite(m.holdingSpoilage01)
+        ? { holdingSpoilage01: +Math.max(0, Math.min(1, m.holdingSpoilage01)).toFixed(4) }
+        : {}),
+      ...(m.pumpFilterFluidId ? { pumpFilterFluidId: m.pumpFilterFluidId } : {}),
       ...(typeof m.chestSlotLimit === 'number' ? { chestSlotLimit: m.chestSlotLimit } : {}),
       ...(m.manualDepositHold ? { manualDepositHold: true } : {}),
       ...(m.modules && m.modules.length > 0 ? { modules: [...m.modules] } : {}),
@@ -529,6 +537,7 @@ export function serializeCapytorioSharedPlayerState(
             toolId: e.toolId,
             baseType: e.baseType,
             dir: e.dir,
+            ...(e.turretDir8 !== undefined ? { turretDir8: e.turretDir8 } : {}),
             ...(e.flipped ? { flipped: true } : {}),
             ...(e.quality && e.quality !== 'normal' ? { quality: e.quality } : {}),
             ...(e.tunnelType ? { tunnelType: e.tunnelType } : {}),
@@ -554,6 +563,10 @@ export function serializeCapytorioSharedPlayerState(
             ...(typeof e.inserterStackLimit === 'number'
               ? { inserterStackLimit: e.inserterStackLimit }
               : {}),
+            ...(e.inserterSpoilPriority && e.inserterSpoilPriority !== 'none'
+              ? { inserterSpoilPriority: e.inserterSpoilPriority }
+              : {}),
+            ...(e.pumpFilterFluidId ? { pumpFilterFluidId: e.pumpFilterFluidId } : {}),
             ...(typeof e.chestSlotLimit === 'number' ? { chestSlotLimit: e.chestSlotLimit } : {}),
             ...(e.modules && e.modules.length > 0 ? { modules: [...e.modules] } : {}),
             ...(e.moduleQualities && e.moduleQualities.length > 0
@@ -990,6 +1003,10 @@ export function hydrateCapytorioSharedPlayerState(
           toolId: e.toolId,
           baseType: resolvedBpType,
           dir: ((e.dir ?? 1) & 3) as CapytorioDirection,
+          turretDir8:
+            typeof e.turretDir8 === 'number' && Number.isFinite(e.turretDir8)
+              ? ((Math.floor(e.turretDir8) & 7) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7)
+              : undefined,
           flipped: e.flipped ? true : undefined,
           quality: isCapytorioQualityId(e.quality) ? e.quality : undefined,
           tunnelType: e.tunnelType === 'input' || e.tunnelType === 'output' ? e.tunnelType : undefined,
@@ -1011,6 +1028,14 @@ export function hydrateCapytorioSharedPlayerState(
             ? e.inserterFilterQualities.slice(0, 5)
             : undefined,
           inserterStackLimit: e.inserterStackLimit,
+          inserterSpoilPriority:
+            e.inserterSpoilPriority === 'spoiled_first' || e.inserterSpoilPriority === 'freshest_first'
+              ? e.inserterSpoilPriority
+              : undefined,
+          pumpFilterFluidId:
+            typeof e.pumpFilterFluidId === 'string' && isCapytorioFluidId(e.pumpFilterFluidId)
+              ? e.pumpFilterFluidId
+              : undefined,
           chestSlotLimit: e.chestSlotLimit,
           modules: Array.isArray(e.modules) ? e.modules.slice(0, 16) : undefined,
           moduleQualities: Array.isArray(e.moduleQualities) ? e.moduleQualities.slice(0, 16) : undefined,
@@ -1329,6 +1354,14 @@ export function hydrateCapytorioSurfaceSnapshot(
         gx: cleanGx,
         gz: cleanGz,
         dir: cleanDir,
+        turretDir8:
+          cleanVariant === 'flamethrower_turret' &&
+          typeof sm.turretDir8 === 'number' &&
+          Number.isFinite(sm.turretDir8)
+            ? ((Math.floor(sm.turretDir8) & 7) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7)
+            : cleanVariant === 'flamethrower_turret'
+              ? (((cleanDir * 2) & 7) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7)
+              : undefined,
         flipped: sm.flipped ? true : undefined,
         ...(typeof sm.scienceDrainRemainder === 'number' &&
         Number.isFinite(sm.scienceDrainRemainder) &&
@@ -1464,6 +1497,23 @@ export function hydrateCapytorioSurfaceSnapshot(
             : functionalInserter
               ? null
               : undefined,
+        inserterSpoilPriority:
+          functionalInserter
+            ? sm.inserterSpoilPriority === 'spoiled_first' ||
+              sm.inserterSpoilPriority === 'freshest_first'
+              ? sm.inserterSpoilPriority
+              : 'none'
+            : undefined,
+        holdingSpoilage01:
+          typeof sm.holdingSpoilage01 === 'number' && Number.isFinite(sm.holdingSpoilage01)
+            ? Math.max(0, Math.min(1, sm.holdingSpoilage01))
+            : undefined,
+        pumpFilterFluidId:
+          cleanVariant === 'pump'
+            ? typeof sm.pumpFilterFluidId === 'string' && isCapytorioFluidId(sm.pumpFilterFluidId)
+              ? sm.pumpFilterFluidId
+              : null
+            : undefined,
         chestSlotLimit:
           storageChest &&
           typeof sm.chestSlotLimit === 'number' &&

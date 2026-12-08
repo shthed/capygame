@@ -1619,6 +1619,7 @@ export const CapyGameView: React.FC = () => {
     | 'onDepositChestItem'
     | 'onWithdrawChestItem'
     | 'onFlushFluidAt'
+    | 'onSetPumpFilterAt'
     | 'onInstallModule'
     | 'onRemoveModule'
     | 'onRepairMachine'
@@ -1893,13 +1894,15 @@ export const CapyGameView: React.FC = () => {
         }
       },
       onFlipDir: () => {
-        const flippedRes = managerRef.current?.flipCapytorioBuilding();
+        const flippedRes = managerRef.current?.flipCapytorioBuilding('horizontal');
         if (flippedRes) {
-          if (flippedRes.target === 'blueprint') {
+          if (!flippedRes.ok) {
+            showToast(flippedRes.reason ?? `Cannot flip ${flippedRes.label ?? 'entity'}`);
+          } else if (flippedRes.target === 'blueprint') {
             showToast('Flipped blueprint horizontally');
           } else {
             showToast(
-              `Flipped ${flippedRes.label ?? 'building'}: ${flippedRes.flipped ? 'Right' : 'Left'} output`
+              `Flipped ${flippedRes.label ?? 'building'} horizontally${flippedRes.mixingWarning ? ' — fluid mixing warning' : ''}`
             );
           }
         }
@@ -2268,6 +2271,12 @@ export const CapyGameView: React.FC = () => {
         const flushed = managerRef.current?.flushCapytorioFluidAt(gx, gz, boxIndex);
         if (flushed) {
           showToast('Flushed fluid segment');
+        }
+      },
+      onSetPumpFilterAt: (gx, gz, fluidId) => {
+        const ok = managerRef.current?.setCapytorioPumpFilter(gx, gz, fluidId);
+        if (ok) {
+          showToast(fluidId ? `Pump filter: ${fluidId.replace(/_/g, ' ')}` : 'Pump filter cleared');
         }
       },
       onInstallModule: (gx, gz, moduleItemId) => {
@@ -3764,22 +3773,21 @@ export const CapyGameView: React.FC = () => {
             }
             showToast(picked.label);
           } else if (key === 'h' && !e.repeat) {
-            const curClip = curCapytorioSnap?.clipboard;
-            if (curClip?.toolState === 'paste') {
-              if (managerRef.current.flipCapytorioBlueprintHorizontal()) {
+            const flippedRes = managerRef.current.flipCapytorioBuilding('horizontal');
+            if (flippedRes) {
+              if (!flippedRes.ok) {
+                showToast(flippedRes.reason ?? `Cannot flip ${flippedRes.label ?? 'entity'}`);
+              } else if (flippedRes.target === 'blueprint') {
                 showToast('Flipped blueprint horizontally');
-              }
-            } else {
-              const flippedRes = managerRef.current.flipCapytorioBuilding();
-              if (flippedRes) {
-                showToast(
-                  `Flipped ${flippedRes.label ?? 'building'}: ${flippedRes.flipped ? 'Right' : 'Left'} output`
-                );
               } else {
-                managerRef.current.returnToCapytorioBeacon();
-                showToast('Returned to Survey Beacon (0, 0)');
+                showToast(
+                  `Flipped ${flippedRes.label ?? 'building'} horizontally${flippedRes.mixingWarning ? ' — fluid mixing warning! Flush to reconnect' : ''}`
+                );
               }
             }
+          } else if (key === 'home' && !e.repeat) {
+            managerRef.current.returnToCapytorioBeacon();
+            showToast('Returned to Survey Beacon (0, 0)');
           } else if (key === 'b' && !e.repeat) {
             setCapytorioDrawerTab((prev) => (prev === 'blueprints' ? 'none' : 'blueprints'));
           } else if (key === 'f' && !e.repeat) {
@@ -3842,18 +3850,7 @@ export const CapyGameView: React.FC = () => {
           } else if (key === 'i' && !e.repeat) {
             setCapytorioDrawerTab((prev) => (prev === 'inventory' ? 'none' : 'inventory'));
           } else if (key === 'v' && !e.repeat) {
-            if (curCapytorioSnap?.embarkedTrain) {
-              e.preventDefault();
-              const res = managerRef.current.decoupleCapytorioTrain();
-              if (res.message) showToast(res.message);
-              return;
-            }
-            const curClip = curCapytorioSnap?.clipboard;
-            if (curClip?.toolState === 'paste') {
-              if (managerRef.current.flipCapytorioBlueprintVertical()) {
-                showToast('Flipped blueprint vertically');
-              }
-            } else {
+            if (e.shiftKey) {
               const nextCam = managerRef.current.toggleCapytorioCameraMode();
               updateGameSettings({ capytorioCameraMode: nextCam });
               showToast(
@@ -3861,6 +3858,25 @@ export const CapyGameView: React.FC = () => {
                   ? 'Camera: Oblique Top-Down (Factorio View)'
                   : 'Camera: 3D Chase View'
               );
+              return;
+            }
+            if (curCapytorioSnap?.embarkedTrain) {
+              e.preventDefault();
+              const res = managerRef.current.decoupleCapytorioTrain();
+              if (res.message) showToast(res.message);
+              return;
+            }
+            const flippedRes = managerRef.current.flipCapytorioBuilding('vertical');
+            if (flippedRes) {
+              if (!flippedRes.ok) {
+                showToast(flippedRes.reason ?? `Cannot flip ${flippedRes.label ?? 'entity'}`);
+              } else if (flippedRes.target === 'blueprint') {
+                showToast('Flipped blueprint vertically');
+              } else {
+                showToast(
+                  `Flipped ${flippedRes.label ?? 'building'} vertically${flippedRes.mixingWarning ? ' — fluid mixing warning! Flush to reconnect' : ''}`
+                );
+              }
             }
           }
         } else if (

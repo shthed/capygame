@@ -276,7 +276,8 @@ export interface CapytorioSausageDogSystemHandle {
     turretKind: 'gun_turret' | 'laser_turret' | 'flamethrower_turret',
     facingDir: CapytorioDirection,
     assignedTargetCounts?: ReadonlyMap<number, number>,
-    preferredDogId?: number | null
+    preferredDogId?: number | null,
+    facingDir8?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7
   ): { dogId: number; lx: number; lz: number; distMeters: number } | null;
   applyTurretDamage(
     dogId: number,

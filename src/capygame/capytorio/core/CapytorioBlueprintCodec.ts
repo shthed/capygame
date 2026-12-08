@@ -5,6 +5,7 @@ import {
   RECIPE_BY_ID,
   getCapytorioChestSlotCount,
   getCapytorioFootprint,
+  isCapytorioFluidId,
   type CapytorioDirection,
   type CapytorioFluidId,
   type CapytorioItemId,
@@ -692,6 +693,7 @@ interface FactorioRawEntity {
   filters?: unknown[];
   filter_mode?: string;
   override_stack_size?: number;
+  spoil_priority?: string;
   bar?: number;
   items?: FactorioRawModuleInsertPlan[] | Record<string, number>;
   control_behavior?: FactorioRawControlBehavior;
@@ -1288,9 +1290,18 @@ function decodeSingleBlueprintObject(
       continue;
     }
 
-    const dir = decodeFactorioDirection(ent.direction, isV2);
     const variantItemId = mapped.toolId;
-    const fp = getCapytorioFootprint(mapped.baseType, variantItemId, dir);
+    const is8WayTurret = variantItemId === 'flamethrower_turret';
+    const turretDir8: (0 | 1 | 2 | 3 | 4 | 5 | 6 | 7) | undefined = is8WayTurret
+      ? ((Math.round(decodeFactorioDir16(ent.direction, isV2) / 2) & 7) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7)
+      : undefined;
+    const dir: CapytorioDirection = is8WayTurret
+      ? (Math.floor(turretDir8! / 2) as CapytorioDirection)
+      : decodeFactorioDirection(ent.direction, isV2);
+    const fp =
+      is8WayTurret && (turretDir8! & 1) === 1
+        ? { width: 3, height: 3 }
+        : getCapytorioFootprint(mapped.baseType, variantItemId, dir);
 
     const posX = typeof ent.position?.x === 'number' && Number.isFinite(ent.position.x) ? ent.position.x : 0;
     const posY = typeof ent.position?.y === 'number' && Number.isFinite(ent.position.y) ? ent.position.y : 0;
@@ -1302,6 +1313,7 @@ function decodeSingleBlueprintObject(
       toolId: mapped.toolId,
       baseType: mapped.baseType,
       dir,
+      ...(turretDir8 !== undefined ? { turretDir8 } : {}),
       flipped: ent.mirror === true && canCapytorioToolFlip(mapped.toolId) ? true : undefined,
       ...(entQuality && entQuality !== 'normal' ? { quality: entQuality } : {}),
     };
@@ -1374,6 +1386,18 @@ function decodeSingleBlueprintObject(
       if (typeof ent.override_stack_size === 'number' && Number.isFinite(ent.override_stack_size)) {
         const clampedStack = Math.max(1, Math.min(12, Math.round(ent.override_stack_size)));
         entryCore.inserterStackLimit = clampedStack;
+      }
+      if (ent.spoil_priority === 'spoiled-first') {
+        entryCore.inserterSpoilPriority = 'spoiled_first';
+      } else if (ent.spoil_priority === 'fresh-first') {
+        entryCore.inserterSpoilPriority = 'freshest_first';
+      }
+    }
+
+    if (mapped.toolId === 'pump' && ent.filter !== undefined) {
+      const pumpFluid = mapFactorioItemOrRecipeToCapytorio(ent.filter);
+      if (pumpFluid && isCapytorioFluidId(pumpFluid)) {
+        entryCore.pumpFilterFluidId = pumpFluid;
       }
     }
 
@@ -2246,7 +2270,11 @@ function buildFactorioBlueprintPayload(input: FactorioBlueprintEncodeInput): Fac
     const variantItemId = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[e.toolId]
       ? e.toolId
       : CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[e.baseType];
-    const fp = getCapytorioFootprint(e.baseType, variantItemId, e.dir);
+    const is8WayTurret = variantItemId === 'flamethrower_turret';
+    const fp =
+      is8WayTurret && e.turretDir8 !== undefined && (e.turretDir8 & 1) === 1
+        ? { width: 3, height: 3 }
+        : getCapytorioFootprint(e.baseType, variantItemId, e.dir);
 
     const entNum = nextEntityNumber++;
     entryIndexToEntityNumber.set(i, entNum);
@@ -2260,7 +2288,10 @@ function buildFactorioBlueprintPayload(input: FactorioBlueprintEncodeInput): Fac
       },
     };
 
-    const fDir = encodeFactorioDirectionV2(e.dir);
+    const fDir =
+      is8WayTurret && e.turretDir8 !== undefined
+        ? ((e.turretDir8 & 7) * 2) % 16
+        : encodeFactorioDirectionV2(e.dir);
     if (fDir !== 0) {
       ent.direction = fDir;
     }
@@ -2313,6 +2344,15 @@ function buildFactorioBlueprintPayload(input: FactorioBlueprintEncodeInput): Fac
       if (typeof e.inserterStackLimit === 'number' && e.inserterStackLimit >= 1) {
         ent.override_stack_size = e.inserterStackLimit;
       }
+      if (e.inserterSpoilPriority === 'spoiled_first') {
+        ent.spoil_priority = 'spoiled-first';
+      } else if (e.inserterSpoilPriority === 'freshest_first') {
+        ent.spoil_priority = 'fresh-first';
+      }
+    }
+
+    if (e.toolId === 'pump' && e.pumpFilterFluidId) {
+      ent.filter = mapCapytorioItemOrRecipeToFactorio(e.pumpFilterFluidId);
     }
 
     if (e.baseType === 'chest' && typeof e.chestSlotLimit === 'number' && e.chestSlotLimit >= 1) {
