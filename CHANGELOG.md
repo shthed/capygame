@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.97.0] - 2026-12-08
+## [1.97.0] - 2026-12-08 ([#133](https://github.com/shthed/capygame/pull/133))
 
 - Added axis-locked footprint-spaced linear building drag placement and continuous freehand surface-tile painting (`Landfill`, `Concrete`, `Stone brick`, `Hazard concrete`, `Refined concrete`) on desktop left-drag and via a mobile `[Build Drag]` / `[Paint Drag]` toggle pill, with `WASD` movement support while dragging. *(Est. ~1.5d by hand / ~18m AI)*
 - Added contextual mobile/tablet touch action pills (`[Rotate]`, `[Flip H]`, `[Flip V]`, live FFF-442 `"Far Lane"`/`"Near Lane"` and `"Left Lane"`/`"Right Lane"` inserter drop-lane badges, and `[Copy Config]`/`[Paste Config]` tap-to-paste mode covering assemblers with modules, splitters, inserters, requester/logistic chests, pumps, and combinators) in both `CapytorioHud.tsx` and `CapytorioEntityInfoPanel.tsx`'s header, plus a collapsible `< 640px` bottom-sheet entity inspector (`max-h-[44dvh]`) that smoothly pans the 3D camera upward while configuring buildings. *(Est. ~2d by hand / ~22m AI)*
