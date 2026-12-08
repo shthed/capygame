@@ -1166,8 +1166,14 @@ test('Task 4 & Task 5: Move-to-ghost wiring, standard-size EntityInfoPanel icon 
     'Entity info panel must clamp width cleanly for 390px mobile screens'
   );
   assert.ok(
-    infoPanelSrc.includes('max-h-[calc(100vh-140px-var(--sat)-var(--sab))] overflow-y-auto'),
-    'Expanded entity info panel body must scroll instead of overlapping the Quickbar'
+    infoPanelSrc.includes(
+      'max-h-[44dvh] sm:max-h-[calc(100dvh-140px-var(--sat)-var(--sab))] overflow-y-auto overscroll-contain touch-pan-y'
+    ),
+    'Expanded entity info panel body must constrain to 44dvh bottom sheet on mobile and scroll without overlapping the Quickbar'
+  );
+  assert.ok(
+    infoPanelSrc.includes('onSetInspectorCamOffsetZ('),
+    'Entity info panel must pan 3D camera upward when expanded on compact mobile viewports'
   );
 
   // Task 5b: Settings UI Size & Text Size sliders visible in both Basic and Advanced modes
@@ -1410,6 +1416,88 @@ test('Original Factorio name search aliases find renamed Capytorio entries acros
   );
 });
 // lore-guard:allow-interop-fixture:end
+
+test('CapytorioLongPress cancels immediately on second pointer (pinch-zoom/pan), >6px travel, and suppresses ring for first 140ms', async () => {
+  const {
+    CAPYTORIO_LONG_PRESS_FEEDBACK_DELAY_MS,
+    CAPYTORIO_LONG_PRESS_MOVE_TOLERANCE_PX,
+    createLongPressController,
+  } = await import('./CapytorioLongPress');
+
+  assert.equal(CAPYTORIO_LONG_PRESS_FEEDBACK_DELAY_MS, 140);
+  assert.equal(CAPYTORIO_LONG_PRESS_MOVE_TOLERANCE_PX, 6);
+
+  type FakeTask = { id: number; fn: () => void; due: number; cleared: boolean };
+  let now = 0;
+  let nextId = 1;
+  const tasks: FakeTask[] = [];
+  const advanceTo = (targetMs: number) => {
+    now = targetMs;
+    for (const t of tasks) {
+      if (!t.cleared && t.due <= now) {
+        t.cleared = true;
+        t.fn();
+      }
+    }
+  };
+  let triggered = 0;
+  const feedbackLog: boolean[] = [];
+  const ctrl = createLongPressController({
+    onTrigger: () => {
+      triggered++;
+    },
+    onFeedbackChange: (active) => {
+      feedbackLog.push(active);
+    },
+    setTimer: (fn, ms) => {
+      const task: FakeTask = { id: nextId++, fn, due: now + ms, cleared: false };
+      tasks.push(task);
+      return task.id as unknown as ReturnType<typeof setTimeout>;
+    },
+    clearTimer: (handle) => {
+      const id = handle as unknown as number;
+      const found = tasks.find((t) => t.id === id);
+      if (found) found.cleared = true;
+    },
+  });
+
+  // 1. Suppress visual hold ring for first 140ms, then activate at 140ms, then abort on 2nd finger touch (pinch-zoom)
+  ctrl.onPointerDown({ pointerId: 1, pointerType: 'touch', button: 0, clientX: 100, clientY: 100 });
+  assert.equal(ctrl.getActivePointerCount(), 1);
+  advanceTo(139);
+  assert.deepEqual(feedbackLog, [], 'Visual hold ring must stay hidden before 140ms');
+  advanceTo(140);
+  assert.deepEqual(feedbackLog, [true], 'Visual hold ring appears at 140ms');
+
+  // Second finger touches down -> immediate abort!
+  ctrl.onPointerDown({ pointerId: 2, pointerType: 'touch', button: 0, clientX: 200, clientY: 100 });
+  assert.equal(ctrl.getActivePointerCount(), 2);
+  assert.equal(ctrl.isPressing(), false);
+  assert.deepEqual(feedbackLog, [true, false], 'Second finger must immediately clear hold ring');
+  advanceTo(600);
+  assert.equal(triggered, 0, 'Pinch-zoom second finger must never trigger mine/demolish');
+  ctrl.onPointerEnd({ pointerId: 1 });
+  ctrl.onPointerEnd({ pointerId: 2 });
+  assert.equal(ctrl.getActivePointerCount(), 0);
+
+  // 2. Travel > 6px cancels pending hold cleanly, AND a 2nd finger touching down while Finger 1 is still down must NEVER start a new hold
+  ctrl.onPointerDown({ pointerId: 3, pointerType: 'touch', button: 0, clientX: 50, clientY: 50, isPrimary: true });
+  ctrl.onPointerMove({ pointerId: 3, clientX: 57, clientY: 50 }); // 7px > 6px
+  assert.equal(ctrl.isPressing(), false, 'Moving >6px must cancel pending hold timer');
+  ctrl.onPointerDown({ pointerId: 30, pointerType: 'touch', button: 0, clientX: 150, clientY: 50, isPrimary: false });
+  assert.equal(ctrl.isPressing(), false, 'Secondary finger touchdown after Finger 1 pan must not start a hold');
+  advanceTo(1200);
+  assert.equal(triggered, 0, 'Canceled >6px drag + secondary finger must not trigger');
+  ctrl.onPointerEnd({ pointerId: 3 });
+  ctrl.onPointerEnd({ pointerId: 30 });
+
+  // 3. Clean stationary single-finger hold triggers at 450ms
+  ctrl.onPointerDown({ pointerId: 4, pointerType: 'touch', button: 0, clientX: 80, clientY: 80, isPrimary: true });
+  ctrl.onPointerMove({ pointerId: 4, clientX: 83, clientY: 82 }); // ~3.6px <= 6px
+  advanceTo(1700);
+  assert.equal(triggered, 1, 'Stationary single-finger hold must trigger once');
+  ctrl.dispose();
+});
 
 
 

@@ -1,6 +1,6 @@
 export const CAPYTORIO_LONG_PRESS_DELAY_MS = 450;
-export const CAPYTORIO_LONG_PRESS_FEEDBACK_DELAY_MS = 110;
-export const CAPYTORIO_LONG_PRESS_MOVE_TOLERANCE_PX = 10;
+export const CAPYTORIO_LONG_PRESS_FEEDBACK_DELAY_MS = 140;
+export const CAPYTORIO_LONG_PRESS_MOVE_TOLERANCE_PX = 6;
 export const CAPYTORIO_LONG_PRESS_GHOST_CLICK_WINDOW_MS = 800;
 
 export type LongPressTimerHandle = ReturnType<typeof setTimeout>;
@@ -12,6 +12,7 @@ export interface LongPressPointerDownInput {
   clientX: number;
   clientY: number;
   altKey?: boolean;
+  isPrimary?: boolean;
 }
 
 export interface LongPressPointerMoveInput {
@@ -43,6 +44,7 @@ export interface LongPressController {
   shouldSuppressClick: () => boolean;
   shouldSuppressContextMenu: () => boolean;
   isPressing: () => boolean;
+  getActivePointerCount: () => number;
   cancel: () => void;
   dispose: () => void;
 }
@@ -63,6 +65,7 @@ export function createLongPressController(
   const setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle));
 
+  const activePointers = new Set<number>();
   let activePointerId: number | null = null;
   let activePointerType = 'touch';
   let startX = 0;
@@ -72,6 +75,7 @@ export function createLongPressController(
   let triggerTimer: LongPressTimerHandle | null = null;
   let suppressNextClick = false;
   let suppressResetTimer: LongPressTimerHandle | null = null;
+  let canceledByMove = false;
 
   const setFeedback = (next: boolean) => {
     if (feedbackActive === next) return;
@@ -106,6 +110,27 @@ export function createLongPressController(
   const onPointerDown = (input: LongPressPointerDownInput) => {
     if (input.altKey) return;
     if (input.pointerType === 'mouse' && input.button !== 0) return;
+
+    // A non-primary pointer (2nd/3rd finger touching down) ALWAYS represents multi-touch
+    // (pinch-zoom / 2-finger pan) and must cancel immediately without ever starting a hold.
+    if (input.isPrimary === false) {
+      activePointers.add(input.pointerId);
+      cancel();
+      return;
+    }
+    if (
+      input.isPrimary === true ||
+      (canceledByMove && activePointerId === null && activePointers.size === 1)
+    ) {
+      activePointers.clear();
+      canceledByMove = false;
+    }
+    activePointers.add(input.pointerId);
+    // Any multi-touch gesture (pinch-zoom or two-finger pan) immediately cancels pending long-press
+    if (activePointers.size > 1) {
+      cancel();
+      return;
+    }
     if (activePointerId !== null) return;
 
     activePointerId = input.pointerId;
@@ -118,7 +143,7 @@ export function createLongPressController(
     if (feedbackDelayMs > 0 && feedbackDelayMs < delayMs) {
       feedbackTimer = setTimer(() => {
         feedbackTimer = null;
-        if (activePointerId === input.pointerId) {
+        if (activePointerId === input.pointerId && activePointers.size === 1) {
           setFeedback(true);
         }
       }, feedbackDelayMs);
@@ -127,6 +152,10 @@ export function createLongPressController(
     }
 
     triggerTimer = setTimer(() => {
+      if (activePointers.size > 1) {
+        cancel();
+        return;
+      }
       const firedPointerType = activePointerType;
       clearPendingTimers();
       activePointerId = null;
@@ -145,15 +174,24 @@ export function createLongPressController(
   };
 
   const onPointerMove = (input: LongPressPointerMoveInput) => {
+    if (activePointers.size > 1) {
+      cancel();
+      return;
+    }
     if (activePointerId === null || input.pointerId !== activePointerId) return;
     const dx = input.clientX - startX;
     const dy = input.clientY - startY;
     if (dx * dx + dy * dy > moveToleranceSq) {
+      canceledByMove = true;
       cancel();
     }
   };
 
   const onPointerEnd = (input: LongPressPointerEndInput) => {
+    activePointers.delete(input.pointerId);
+    if (activePointers.size === 0) {
+      canceledByMove = false;
+    }
     if (activePointerId === null || input.pointerId !== activePointerId) return;
     cancel();
   };
@@ -170,8 +208,10 @@ export function createLongPressController(
   };
 
   const isPressing = (): boolean => activePointerId !== null;
+  const getActivePointerCount = (): number => activePointers.size;
 
   const dispose = () => {
+    activePointers.clear();
     cancel();
     suppressNextClick = false;
     clearSuppressTimer();
@@ -184,6 +224,7 @@ export function createLongPressController(
     shouldSuppressClick,
     shouldSuppressContextMenu,
     isPressing,
+    getActivePointerCount,
     cancel,
     dispose,
   };

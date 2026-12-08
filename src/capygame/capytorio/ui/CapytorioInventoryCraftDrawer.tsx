@@ -311,7 +311,10 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
       </div>
 
       {/* Dual-Pane Body */}
-      <div className="p-2.5 grid grid-cols-1 lg:grid-cols-12 gap-2.5 overflow-y-auto min-h-0">
+      <div
+        onWheel={(e) => e.stopPropagation()}
+        className="p-2.5 grid grid-cols-1 lg:grid-cols-12 gap-2.5 overflow-y-auto overscroll-contain touch-pan-y min-h-0"
+      >
         {/* LEFT PANE: Unified Inventory */}
         <div
           className={`${
@@ -491,7 +494,8 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
             ) : (
               <div
                 data-testid="capytorio-unified-inventory-grid"
-                className="grid grid-cols-[repeat(auto-fill,36px)] gap-1 max-h-[44vh] overflow-y-auto pr-0.5"
+                onWheel={(e) => e.stopPropagation()}
+                className="grid grid-cols-[repeat(auto-fill,36px)] gap-1 max-h-[44vh] overflow-y-auto overscroll-contain touch-pan-y pr-0.5"
               >
                 {unifiedInventory.entries.map((entry) => {
                   const { meta, count: qty, placeable } = entry;
@@ -935,7 +939,10 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-[repeat(auto-fill,36px)] gap-1 max-h-[36vh] overflow-y-auto pr-0.5">
+              <div
+                onWheel={(e) => e.stopPropagation()}
+                className="grid grid-cols-[repeat(auto-fill,36px)] gap-1 max-h-[36vh] overflow-y-auto overscroll-contain touch-pan-y pr-0.5"
+              >
                 {craftCatalog.recipes.map((rec) => {
                   const outMeta = getCapytorioItemMeta(rec.result);
                   const ingEntries = rec.ingredients.map((i) => ({

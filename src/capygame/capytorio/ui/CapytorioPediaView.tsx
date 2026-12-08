@@ -925,7 +925,10 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
             </div>
           )}
 
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-0.5 pr-0.5">
+          <div
+            onWheel={(e) => e.stopPropagation()}
+            className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y space-y-0.5 pr-0.5"
+          >
             {filteredCatalog.length === 0 ? (
               <div className="text-[11px] text-[#7c8391] py-6 text-center">
                 No entries match "{searchQuery}"
@@ -967,9 +970,10 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
         {/* RIGHT ARTICLE DETAIL */}
         <div
           data-testid="capytorio-pedia-detail"
+          onWheel={(e) => e.stopPropagation()}
           className={`${
             mobileShowIndex ? 'hidden md:flex' : 'flex'
-          } md:col-span-8 flex-col gap-2.5 overflow-y-auto flex-1 min-h-0 ${CAPYTORIO_WELL} p-3`}
+          } md:col-span-8 flex-col gap-2.5 overflow-y-auto flex-1 min-h-0 overscroll-contain touch-pan-y ${CAPYTORIO_WELL} p-3`}
         >
           {entry?.kind === 'about' ? (
             <div data-testid="capygame-about-modal" className="space-y-3.5">

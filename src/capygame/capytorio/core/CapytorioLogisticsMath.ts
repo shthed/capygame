@@ -222,6 +222,29 @@ export function computeInserterDropOffsetInto(
   return out;
 }
 
+export type InserterDropLaneBadge = 'Far Lane' | 'Near Lane' | 'Left Lane' | 'Right Lane';
+
+/**
+ * Human-readable FFF-442 inserter drop-lane badge for placement and entity-inspector UI.
+ * Perpendicular belts report Far/Near lane; parallel belts (or unplaced ghost fallback)
+ * report Right/Left lane matching `computeInserterBeltDropLane` and `computeInserterDropOffsetInto`.
+ */
+export function describeInserterDropLaneBadge(
+  inserterDir: CapytorioGridDir,
+  targetBeltDir: CapytorioGridDir | null,
+  inserterFlipped: boolean
+): InserterDropLaneBadge {
+  if (targetBeltDir !== null) {
+    const isPerpendicular = (inserterDir % 2) !== (targetBeltDir % 2);
+    if (isPerpendicular) {
+      return inserterFlipped ? 'Near Lane' : 'Far Lane';
+    }
+    const lane = computeInserterBeltDropLane(inserterDir, targetBeltDir, inserterFlipped);
+    return lane === 1 ? 'Right Lane' : 'Left Lane';
+  }
+  return inserterFlipped ? 'Left Lane' : 'Right Lane';
+}
+
 /**
  * Zero-allocation version of `computeMachineFrontEjectTile` that writes directly into `out`.
  *

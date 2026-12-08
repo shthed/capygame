@@ -658,7 +658,10 @@ export const CapytorioTrainInspectorModal: React.FC<CapytorioTrainInspectorModal
       )}
 
       {/* Scrollable Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2.5 space-y-2.5 text-[11px]">
+      <div
+        onWheel={(e) => e.stopPropagation()}
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y p-2.5 space-y-2.5 text-[11px]"
+      >
         {/* Schedule Tab: Train Group, Quick Presets & Schedule Stops */}
         <div role="tabpanel" hidden={activeTab !== 'schedule'} className="space-y-2.5">
         {/* Train Group & Quick Presets */}

@@ -7,6 +7,10 @@ import { ProgressionService } from '../../services/ProgressionService';
 import type { SpeakerAlertEvent } from '../networks/CapytorioCircuitNetwork';
 import { normalizeCapytorioTileOverlayKind } from '../networks/CapytorioSurfaceTileLayer';
 import {
+  computeFreehandTilePaintSteps,
+  computeLinearBuildingDragSteps,
+} from '../core/CapytorioSmartDragPlanner';
+import {
   HERO_PATH_MAX_WAYPOINTS,
   computeCapytorioHeroPath,
   createHeroPathStepScratch,
@@ -4326,6 +4330,256 @@ export class CapytorioPlayController {
     return this.host.capytorioEngine.isRailToolSelected();
   }
 
+  public isCapytorioSurfaceTileToolSelected(): boolean {
+    if (!this.host.capytorioEngine) return false;
+    return normalizeCapytorioTileOverlayKind(this.host.capytorioEngine.selectedTool) !== null;
+  }
+
+  public isCapytorioLinearBuildToolSelected(): boolean {
+    if (!this.host.capytorioEngine || !this.host.capytorioRuntime) return false;
+    const tool = this.host.capytorioEngine.selectedTool;
+    if (
+      tool === 'mine' ||
+      tool === 'inspect' ||
+      tool === 'demolish' ||
+      tool === 'cliff_explosives' ||
+      tool === 'car' ||
+      tool === 'tank' ||
+      tool === 'capytron' ||
+      tool === 'locomotive' ||
+      tool === 'cargo_wagon' ||
+      tool === 'fluid_wagon' ||
+      tool === 'artillery_wagon' ||
+      tool === 'train_stop' ||
+      tool === 'rail_signal' ||
+      tool === 'rail_chain_signal' ||
+      this.isCapytorioBeltToolSelected() ||
+      this.isCapytorioUndergroundBeltToolSelected() ||
+      this.isCapytorioPipeToolSelected() ||
+      this.isCapytorioUndergroundPipeToolSelected() ||
+      this.isCapytorioElectricPoleToolSelected() ||
+      this.isCapytorioRailToolSelected() ||
+      this.isCapytorioSurfaceTileToolSelected()
+    ) {
+      return false;
+    }
+    return this.host.capytorioRuntime.resolveCapytorioPlaceableSpec(tool) !== null;
+  }
+
+  private linearOrTileDragSession: {
+    mode: 'linear_build_drag' | 'tile_paint_drag';
+    toolId: string;
+    originGx: number;
+    originGz: number;
+    lastGx: number;
+    lastGz: number;
+    footprintW: number;
+    footprintH: number;
+    lockedAxis: 'x' | 'z' | null;
+    visited: Set<number>;
+    placedCount: number;
+    pointerNdcX: number;
+    pointerNdcY: number;
+    batchStarted: boolean;
+  } | null = null;
+
+  public beginCapytorioLinearOrTileDrag(
+    ndcX: number,
+    ndcY: number,
+    mode: 'linear_build_drag' | 'tile_paint_drag'
+  ): boolean {
+    if (
+      !this.host.capytorioEngine ||
+      !this.host.capytorioRuntime ||
+      this.host.currentMode !== 'capytorio' ||
+      this.host.cosmicStage !== 'playing' ||
+      this.host.isUfoAirFlightActive()
+    ) {
+      return false;
+    }
+    const eng = this.host.capytorioEngine;
+    const tool = eng.selectedTool;
+    if (mode === 'tile_paint_drag' && !this.isCapytorioSurfaceTileToolSelected()) return false;
+    if (mode === 'linear_build_drag' && !this.isCapytorioLinearBuildToolSelected()) return false;
+
+    this.host.capytorioWalkHomeActive = false;
+    this.host.updateCapytorioHoverFromNdc(ndcX, ndcY);
+    const anchor =
+      mode === 'tile_paint_drag'
+        ? { gx: eng.hoveredGx, gz: eng.hoveredGz }
+        : this.host.capytorioRuntime.getCapytorioPlacementAnchor(
+            eng.hoveredGx,
+            eng.hoveredGz,
+            tool,
+            eng.selectedDir
+          );
+    const gx = anchor.gx;
+    const gz = anchor.gz;
+    const resolvedTool =
+      mode === 'tile_paint_drag'
+        ? null
+        : this.host.capytorioRuntime.resolveCapytorioPlaceableSpec(tool);
+    const fp =
+      mode === 'tile_paint_drag' || !resolvedTool
+        ? { width: 1, height: 1 }
+        : eng.resolveMachineFootprint(
+            resolvedTool.baseType,
+            resolvedTool.id,
+            eng.selectedDir
+          );
+
+    const visited = new Set<number>();
+    const label =
+      mode === 'tile_paint_drag'
+        ? `Paint ${tool.replace(/_/g, ' ')}`
+        : `Line ${tool.replace(/_/g, ' ')}`;
+    const batchStarted = !eng.isInHistoryBatch();
+    if (batchStarted) {
+      eng.beginHistoryBatch(label);
+    }
+
+    this.linearOrTileDragSession = {
+      mode,
+      toolId: tool,
+      originGx: gx,
+      originGz: gz,
+      lastGx: gx,
+      lastGz: gz,
+      footprintW: Math.max(1, fp.width),
+      footprintH: Math.max(1, fp.height),
+      lockedAxis: null,
+      visited,
+      placedCount: 0,
+      pointerNdcX: ndcX,
+      pointerNdcY: ndcY,
+      batchStarted,
+    };
+
+    if (this.tryPlaceLinearOrTileStep(gx, gz)) {
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    return true;
+  }
+
+  private tryPlaceLinearOrTileStep(gx: number, gz: number): boolean {
+    const sess = this.linearOrTileDragSession;
+    const eng = this.host.capytorioEngine;
+    if (!sess || !eng) return false;
+    const packed = ((gx + 32768) << 16) | ((gz + 32768) & 0xffff);
+    if (sess.visited.has(packed)) return false;
+    sess.visited.add(packed);
+
+    const res = eng.placeMachine(sess.toolId, gx, gz, eng.selectedDir);
+    if (!res.ok) return false;
+
+    sess.placedCount++;
+    eng.inspectedKey = null;
+    eng.inspectedTile = null;
+    this.host.pauseCapytorioStarterTutorialByInput();
+    AudioService.playCapytorioPlace(sess.toolId, sess.placedCount > 1);
+    this.host.vfxEngine?.emitBurst(
+      capytorioGridToWorldX(gx),
+      0.5,
+      capytorioGridToWorldZ(gz),
+      'citrus_burst',
+      4,
+      sess.mode === 'tile_paint_drag' ? 0x94a3b8 : 0xfbbf24
+    );
+    return true;
+  }
+
+  public stepCapytorioLinearOrTileDrag(
+    ndcX: number,
+    ndcY: number
+  ): { changed: boolean; placedDelta: number } {
+    const sess = this.linearOrTileDragSession;
+    const eng = this.host.capytorioEngine;
+    const rt = this.host.capytorioRuntime;
+    if (!sess || !eng || !rt || this.host.isUfoAirFlightActive()) {
+      return { changed: false, placedDelta: 0 };
+    }
+    sess.pointerNdcX = ndcX;
+    sess.pointerNdcY = ndcY;
+    this.host.updateCapytorioHoverFromNdc(ndcX, ndcY);
+
+    let placedDelta = 0;
+    if (sess.mode === 'tile_paint_drag') {
+      const curGx = eng.hoveredGx;
+      const curGz = eng.hoveredGz;
+      const steps = computeFreehandTilePaintSteps(sess.lastGx, sess.lastGz, curGx, curGz, 64);
+      sess.lastGx = curGx;
+      sess.lastGz = curGz;
+      for (let i = 0; i < steps.length; i++) {
+        if (this.tryPlaceLinearOrTileStep(steps[i].gx, steps[i].gz)) {
+          placedDelta++;
+        }
+      }
+    } else {
+      const resolvedTool = rt.resolveCapytorioPlaceableSpec(sess.toolId);
+      if (resolvedTool) {
+        const curFp = eng.resolveMachineFootprint(
+          resolvedTool.baseType,
+          resolvedTool.id,
+          eng.selectedDir
+        );
+        sess.footprintW = Math.max(1, curFp.width);
+        sess.footprintH = Math.max(1, curFp.height);
+      }
+      const curAnchor = rt.getCapytorioPlacementAnchor(
+        eng.hoveredGx,
+        eng.hoveredGz,
+        sess.toolId,
+        eng.selectedDir
+      );
+      const curGx = curAnchor.gx;
+      const curGz = curAnchor.gz;
+      const res = computeLinearBuildingDragSteps(
+        sess.originGx,
+        sess.originGz,
+        curGx,
+        curGz,
+        sess.footprintW,
+        sess.footprintH,
+        sess.lockedAxis,
+        48
+      );
+      if (sess.lockedAxis === null && res.axis !== null) {
+        sess.lockedAxis = res.axis;
+      }
+      sess.lastGx = curGx;
+      sess.lastGz = curGz;
+      for (let i = 0; i < res.tiles.length; i++) {
+        if (this.tryPlaceLinearOrTileStep(res.tiles[i].gx, res.tiles[i].gz)) {
+          placedDelta++;
+        }
+      }
+    }
+
+    if (placedDelta > 0) {
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    return { changed: placedDelta > 0, placedDelta };
+  }
+
+  public endCapytorioLinearOrTileDrag(): { placedCount: number; label: string } {
+    const sess = this.linearOrTileDragSession;
+    this.linearOrTileDragSession = null;
+    if (!sess) return { placedCount: 0, label: '' };
+    if (sess.batchStarted && this.host.capytorioEngine?.isInHistoryBatch()) {
+      this.host.capytorioEngine.commitHistoryBatch();
+    }
+    if (sess.placedCount > 0) {
+      this.host.markCapytorioDirty();
+      this.host.emitCapytorioSnapshot();
+    }
+    return {
+      placedCount: sess.placedCount,
+      label: sess.toolId.replace(/_/g, ' '),
+    };
+  }
+
   public toggleCapytorioRailLayer(): 'ground' | 'elevated' {
     return this.toggleRailElevatedLayer() ? 'elevated' : 'ground';
   }
@@ -6548,6 +6802,13 @@ export class CapytorioPlayController {
       this.stepCapytorioBlueprintStampDrag(
         this.blueprintStampPointerNdcX,
         this.blueprintStampPointerNdcY
+      );
+    }
+
+    if (this.linearOrTileDragSession && heroMoved) {
+      this.stepCapytorioLinearOrTileDrag(
+        this.linearOrTileDragSession.pointerNdcX,
+        this.linearOrTileDragSession.pointerNdcY
       );
     }
 

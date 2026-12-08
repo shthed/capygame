@@ -1271,6 +1271,8 @@ export class PlayStyleManager {
   private smartDragStartOffsetZ: number = 0;
   private smartDragCamAnchorX: number = 0;
   private smartDragCamAnchorZ: number = 0;
+  private capytorioInspectorCamOffsetTargetZ: number = 0;
+  private capytorioInspectorCamOffsetCurZ: number = 0;
   private readonly smartDragFollowScratch: SmartDragHeroFollowScratch =
     createSmartDragHeroFollowScratch();
   private readonly isCapytorioSmartDragLocalBlocked = (
@@ -9509,6 +9511,45 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.endCapytorioSmartBeltDrag() : { placedCount: 0, reorientedCount: 0 };
   }
 
+  public isCapytorioSurfaceTileToolSelected(): boolean {
+    return this.capytorioController ? this.capytorioController.isCapytorioSurfaceTileToolSelected() : false;
+  }
+
+  public isCapytorioLinearBuildToolSelected(): boolean {
+    return this.capytorioController ? this.capytorioController.isCapytorioLinearBuildToolSelected() : false;
+  }
+
+  public beginCapytorioLinearOrTileDrag(
+    ndcX: number,
+    ndcY: number,
+    mode: 'linear_build_drag' | 'tile_paint_drag'
+  ): boolean {
+    return this.capytorioController
+      ? this.capytorioController.beginCapytorioLinearOrTileDrag(ndcX, ndcY, mode)
+      : false;
+  }
+
+  public stepCapytorioLinearOrTileDrag(
+    ndcX: number,
+    ndcY: number
+  ): { changed: boolean; placedDelta: number } {
+    return this.capytorioController
+      ? this.capytorioController.stepCapytorioLinearOrTileDrag(ndcX, ndcY)
+      : { changed: false, placedDelta: 0 };
+  }
+
+  public endCapytorioLinearOrTileDrag(): { placedCount: number; label: string } {
+    return this.capytorioController
+      ? this.capytorioController.endCapytorioLinearOrTileDrag()
+      : { placedCount: 0, label: '' };
+  }
+
+  public setCapytorioInspectorCamOffsetZ(offsetMeters: number): void {
+    this.capytorioInspectorCamOffsetTargetZ = Number.isFinite(offsetMeters)
+      ? Math.max(-18, Math.min(18, offsetMeters))
+      : 0;
+  }
+
   public handleCapytorioDragDemolish(ndcX: number, ndcY: number): boolean {
     return this.capytorioController ? this.capytorioController.handleCapytorioDragDemolish(ndcX, ndcY) : false;
   }
@@ -13266,19 +13307,28 @@ export class PlayStyleManager {
     if (this.currentMode === 'capytorio' && this.getCapytorioCameraMode() === 'oblique') {
       const targetPose = evaluateCapytorioAltitudePose(this.capytorioObliqueZoomDist);
       const remoteViewOn = Boolean(this.capytorioController?.isRemoteViewActive());
+      const lerpAlpha = 1 - Math.exp(-10.0 * dt);
+      this.capytorioInspectorCamOffsetCurZ = THREE.MathUtils.lerp(
+        this.capytorioInspectorCamOffsetCurZ,
+        this.capytorioInspectorCamOffsetTargetZ,
+        lerpAlpha
+      );
+      if (Math.abs(this.capytorioInspectorCamOffsetCurZ) < 0.002 && this.capytorioInspectorCamOffsetTargetZ === 0) {
+        this.capytorioInspectorCamOffsetCurZ = 0;
+      }
       const camWx = remoteViewOn
         ? zone.x + (this.capytorioController?.getRemoteCamLocalX() ?? 0)
         : this.smartDragFollowActive
           ? zone.x + this.smartDragCamAnchorX
           : wx;
-      const camWz = remoteViewOn
-        ? zone.z + (this.capytorioController?.getRemoteCamLocalZ() ?? 0)
-        : this.smartDragFollowActive
-          ? zone.z + this.smartDragCamAnchorZ
-          : wz;
+      const camWz =
+        (remoteViewOn
+          ? zone.z + (this.capytorioController?.getRemoteCamLocalZ() ?? 0)
+          : this.smartDragFollowActive
+            ? zone.z + this.smartDragCamAnchorZ
+            : wz) + this.capytorioInspectorCamOffsetCurZ;
       const anatomyFocusBlend = 1.0 - THREE.MathUtils.smoothstep(targetPose.altitudeRadius, 1.4, 6.0);
       const focusY = wy + THREE.MathUtils.lerp(0.15, 0.78, anatomyFocusBlend);
-      const lerpAlpha = 1 - Math.exp(-10.0 * dt);
       const pitchSin = Math.max(0.45, Math.sin(this.surfaceCamPitch || targetPose.pitchRad));
       const curCamAlt = Math.max(0.25, (this.camera.position.y - focusY) / pitchSin);
 

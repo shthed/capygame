@@ -208,3 +208,95 @@ export function computeSmartLineDragSteps(
 ) {
   return computeSmartBeltDragSteps(fromGx, fromGz, toGx, toGz, preferredAxisDir, maxSteps);
 }
+
+export interface LinearBuildingDragResult {
+  axis: 'x' | 'z' | null;
+  tiles: Array<{ gx: number; gz: number }>;
+}
+
+/**
+ * Pure Factorio-style axis-locked footprint-spaced line planner for dragging buildings
+ * (`Inserter`, `Assembler`, `Furnace`, `Solar panel`, `Accumulator`, `Wall`, etc.).
+ * Locks cleanly to horizontal (`x`) or vertical (`z`) once the cursor moves off the anchor
+ * and steps by `footprintW` or `footprintH` so placed machines align flush with zero overlap.
+ */
+export function computeLinearBuildingDragSteps(
+  originGx: number,
+  originGz: number,
+  cursorGx: number,
+  cursorGz: number,
+  footprintW: number,
+  footprintH: number,
+  lockedAxis: 'x' | 'z' | null = null,
+  maxSteps: number = 48
+): LinearBuildingDragResult {
+  const stepW = Math.max(1, Math.trunc(footprintW));
+  const stepH = Math.max(1, Math.trunc(footprintH));
+  const dx = Math.trunc(cursorGx) - Math.trunc(originGx);
+  const dz = Math.trunc(cursorGz) - Math.trunc(originGz);
+
+  if (dx === 0 && dz === 0) {
+    return { axis: lockedAxis, tiles: [{ gx: Math.trunc(originGx), gz: Math.trunc(originGz) }] };
+  }
+
+  const axis: 'x' | 'z' =
+    lockedAxis ?? (Math.abs(dx) >= Math.abs(dz) ? 'x' : 'z');
+  const tiles: Array<{ gx: number; gz: number }> = [];
+  const ox = Math.trunc(originGx);
+  const oz = Math.trunc(originGz);
+
+  if (axis === 'x') {
+    const dir = dx >= 0 ? 1 : -1;
+    const count = Math.min(maxSteps, Math.floor(Math.abs(dx) / stepW));
+    for (let i = 0; i <= count; i++) {
+      tiles.push({ gx: ox + dir * i * stepW, gz: oz });
+    }
+  } else {
+    const dir = dz >= 0 ? 1 : -1;
+    const count = Math.min(maxSteps, Math.floor(Math.abs(dz) / stepH));
+    for (let i = 0; i <= count; i++) {
+      tiles.push({ gx: ox, gz: oz + dir * i * stepH });
+    }
+  }
+
+  return { axis, tiles };
+}
+
+/**
+ * Pure Bresenham continuous path interpolator for freehand surface tile painting
+ * (`Landfill`, `Concrete`, `Stone brick`, `Hazard concrete`, `Refined concrete`) so fast
+ * mouse or touch drag strokes never leave gaps.
+ */
+export function computeFreehandTilePaintSteps(
+  fromGx: number,
+  fromGz: number,
+  toGx: number,
+  toGz: number,
+  maxSteps: number = 64
+): Array<{ gx: number; gz: number }> {
+  let x0 = Math.trunc(fromGx);
+  let z0 = Math.trunc(fromGz);
+  const x1 = Math.trunc(toGx);
+  const z1 = Math.trunc(toGz);
+  const tiles: Array<{ gx: number; gz: number }> = [{ gx: x0, gz: z0 }];
+  const dx = Math.abs(x1 - x0);
+  const dz = Math.abs(z1 - z0);
+  const sx = x0 < x1 ? 1 : -1;
+  const sz = z0 < z1 ? 1 : -1;
+  let err = dx - dz;
+  let steps = 0;
+  while ((x0 !== x1 || z0 !== z1) && steps < maxSteps) {
+    const e2 = err * 2;
+    if (e2 > -dz) {
+      err -= dz;
+      x0 += sx;
+    }
+    if (e2 < dx) {
+      err += dx;
+      z0 += sz;
+    }
+    tiles.push({ gx: x0, gz: z0 });
+    steps++;
+  }
+  return tiles;
+}

@@ -67,6 +67,12 @@ import {
   type CapytorioTileInspection,
   type CapytorioUiSnapshot,
 } from '../sim/CapytorioFactoryEngine';
+import {
+  canCapytorioToolFlip,
+  describeInserterDropLaneBadge,
+  isCapytorioInserterToolId,
+} from '../core/CapytorioLogisticsMath';
+import { normalizeCapytorioTileOverlayKind } from '../networks/CapytorioSurfaceTileLayer';
 import type { FactorioBlueprintImportResult } from '../core/CapytorioBlueprintCodec';
 import type {
   ApplyCapytorioMapGenOptions,
@@ -255,6 +261,11 @@ export interface CapytorioHudProps {
   onPlaceBlueprint: () => void;
   clipboardMoveMode?: boolean;
   onToggleClipboardMoveMode?: () => void;
+  touchBuildDragEnabled?: boolean;
+  onToggleTouchBuildDrag?: () => void;
+  pasteConfigModeActive?: boolean;
+  onTogglePasteConfigMode?: () => void;
+  onSetInspectorCamOffsetZ?: (offsetMeters: number) => void;
   onUndoCut: () => void;
   onUndoAction: () => void;
   onRedoAction: () => void;
@@ -275,8 +286,8 @@ export interface CapytorioHudProps {
   onTakeKennelItems?: (gx: number, gz: number, itemId?: CapytorioItemId) => void;
   onDepositKennelItems?: (gx: number, gz: number, itemId?: CapytorioItemId) => void;
   onRotateMachineAt: (gx: number, gz: number) => void;
-  onFlipDir?: () => void;
-  onFlipMachineAt?: (gx: number, gz: number) => void;
+  onFlipDir?: (axis?: 'horizontal' | 'vertical') => void;
+  onFlipMachineAt?: (gx: number, gz: number, axis?: 'horizontal' | 'vertical') => void;
   onSelectAssemblerRecipe: (recipeId: CapytorioRecipeId) => void;
   onToggleAltMode: () => void;
   onCopyEntitySettings: (gx: number, gz: number) => void;
@@ -604,6 +615,11 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onPlaceBlueprint,
   clipboardMoveMode = false,
   onToggleClipboardMoveMode,
+  touchBuildDragEnabled = false,
+  onToggleTouchBuildDrag,
+  pasteConfigModeActive = false,
+  onTogglePasteConfigMode,
+  onSetInspectorCamOffsetZ,
   onUndoCut,
   onUndoAction,
   onRedoAction,
@@ -1458,7 +1474,10 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                 </div>
               </div>
 
-              <div className="p-2.5 space-y-2.5 overflow-y-auto">
+              <div
+                onWheel={(e) => e.stopPropagation()}
+                className="p-2.5 space-y-2.5 overflow-y-auto overscroll-contain touch-pan-y"
+              >
                 {inspected ? (
                   <div className={`${CAPYTORIO_WELL} p-2.5 space-y-2.5`}>
                     {/* Progress / Burn / Belt Gauge */}
@@ -2676,7 +2695,10 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                               </div>
                                             )}
                                           </div>
-                                          <div className="grid grid-cols-[repeat(auto-fill,36px)] gap-1 max-h-44 overflow-y-auto pr-0.5">
+                                          <div
+                                            onWheel={(e) => e.stopPropagation()}
+                                            className="grid grid-cols-[repeat(auto-fill,36px)] gap-1 max-h-44 overflow-y-auto overscroll-contain touch-pan-y pr-0.5"
+                                          >
                                             {filteredPocket.length > 0 ? (
                                               filteredPocket.map((meta) => {
                                                 const qty = snap.pocketItems[meta.id] ?? 0;
@@ -4331,7 +4353,10 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       </div>
 
                       {/* Compact 36x36 Recipe Grid matching Crafting workbench */}
-                      <div className="grid grid-cols-[repeat(auto-fill,36px)] gap-1 max-h-[36vh] overflow-y-auto pr-0.5">
+                      <div
+                        onWheel={(e) => e.stopPropagation()}
+                        className="grid grid-cols-[repeat(auto-fill,36px)] gap-1 max-h-[36vh] overflow-y-auto overscroll-contain touch-pan-y pr-0.5"
+                      >
                         {filteredAssemblerRecipes.map((rec) => {
                           const outMeta = getCapytorioItemMeta(rec.result);
                           const isSel = activeAssemblerRecipeId === rec.id;
@@ -4546,6 +4571,9 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             telemetryStore={telemetryStore}
             catalogVersion={luaCatalogInfo.version}
             entitySettingsClipboard={snap.entitySettingsClipboard}
+            pasteConfigModeActive={pasteConfigModeActive}
+            onTogglePasteConfigMode={onTogglePasteConfigMode}
+            onSetInspectorCamOffsetZ={onSetInspectorCamOffsetZ}
             onClearPin={onClearInspection}
             onOpenMachineModal={(gx, gz) => {
               onInspectTileAt(gx, gz);
@@ -5243,6 +5271,149 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
           </div>
         </div>
       )}
+
+      {/* CONTEXTUAL PLACEMENT & TOUCH ACTION PILL (Build Drag · Rotate · Flip H/V · Copy/Paste Config) */}
+      {drawerTab === 'none' &&
+        snap.clipboard.toolState === 'off' &&
+        !isAnatomyExplorerActive &&
+        !isAnatomyCutawayActive &&
+        (() => {
+          const isSurfaceTileTool = normalizeCapytorioTileOverlayKind(snap.selectedTool) !== null;
+          const isPlaceableBuildTool =
+            snap.selectedTool !== 'mine' &&
+            snap.selectedTool !== 'inspect' &&
+            snap.selectedTool !== 'demolish' &&
+            snap.selectedTool !== 'red_wire' &&
+            snap.selectedTool !== 'green_wire' &&
+            snap.selectedTool !== 'rail';
+          const canFlipTool = canCapytorioToolFlip(snap.selectedTool);
+          const isInserterTool = isCapytorioInserterToolId(snap.selectedTool);
+          const hoveredDropTarget = activeInfoTarget?.machine ?? null;
+          const hoveredBeltDir =
+            hoveredDropTarget &&
+            (hoveredDropTarget.type === 'belt' ||
+              hoveredDropTarget.type === 'splitter' ||
+              hoveredDropTarget.type === 'tunnel')
+              ? hoveredDropTarget.dir
+              : null;
+          const placementLaneBadge = isInserterTool
+            ? describeInserterDropLaneBadge(
+                snap.selectedDir,
+                hoveredBeltDir,
+                Boolean(snap.selectedFlipped)
+              )
+            : null;
+          const hasSettingsClipboard = Boolean(snap.entitySettingsClipboard);
+          const showPill =
+            isPlaceableBuildTool ||
+            isSurfaceTileTool ||
+            canFlipTool ||
+            hasSettingsClipboard ||
+            pasteConfigModeActive;
+          if (!showPill) return null;
+          return (
+            <div
+              data-testid="capytorio-touch-action-pill"
+              onWheel={(e) => e.stopPropagation()}
+              className={`fixed bottom-[calc(58px+var(--sab))] left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[calc(100vw-1rem-var(--sal)-var(--sar))] ${
+                activeInfoTarget ? 'hidden sm:block' : ''
+              }`}
+            >
+              <div
+                className={`${CAPYTORIO_PANEL_FRAME} px-1.5 py-1 flex items-center gap-1 overflow-x-auto text-[10px] font-mono`}
+              >
+                {(isPlaceableBuildTool || isSurfaceTileTool) && onToggleTouchBuildDrag && (
+                  <button
+                    type="button"
+                    data-testid="capytorio-touch-build-drag-btn"
+                    aria-pressed={touchBuildDragEnabled}
+                    onClick={onToggleTouchBuildDrag}
+                    title={
+                      touchBuildDragEnabled
+                        ? 'Build Drag ON — drag finger to place building rows or paint tiles'
+                        : 'Enable touch Build Drag (desktop left-drag always places rows/tiles)'
+                    }
+                    className={`h-6 px-2 rounded-[2px] cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                      touchBuildDragEnabled ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
+                    }`}
+                  >
+                    <Hammer className="w-3 h-3 shrink-0" />
+                    <span>{isSurfaceTileTool ? 'Paint Drag' : 'Build Drag'}</span>
+                  </button>
+                )}
+
+                {isPlaceableBuildTool && !isSurfaceTileTool && (
+                  <button
+                    type="button"
+                    data-testid="capytorio-touch-rotate-btn"
+                    onClick={() => onRotateDir(false)}
+                    title="Rotate placement [R]"
+                    className={`h-6 px-2 rounded-[2px] cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${CAPYTORIO_BTN_IDLE}`}
+                  >
+                    <RotateCcw className="w-3 h-3 shrink-0" />
+                    <span>Rotate</span>
+                  </button>
+                )}
+
+                {canFlipTool && onFlipDir && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="capytorio-touch-flip-h-btn"
+                      onClick={() => onFlipDir('horizontal')}
+                      title="Flip horizontal [H]"
+                      className={`h-6 px-2 rounded-[2px] cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                        snap.selectedFlipped ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
+                      }`}
+                    >
+                      <FlipHorizontal2 className="w-3 h-3 shrink-0" />
+                      <span>Flip H</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="capytorio-touch-flip-v-btn"
+                      onClick={() => onFlipDir('vertical')}
+                      title="Flip vertical [V]"
+                      className={`h-6 px-2 rounded-[2px] cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${CAPYTORIO_BTN_IDLE}`}
+                    >
+                      <FlipVertical2 className="w-3 h-3 shrink-0" />
+                      <span>Flip V</span>
+                    </button>
+                  </>
+                )}
+
+                {placementLaneBadge && (
+                  <span
+                    data-testid="capytorio-placement-inserter-lane-badge"
+                    className="h-6 px-1.5 rounded-[2px] inline-flex items-center bg-[#15181e] border border-[#f4b054]/55 text-[#f4b054] font-semibold whitespace-nowrap shrink-0"
+                  >
+                    {placementLaneBadge}
+                  </span>
+                )}
+
+                {hasSettingsClipboard && onTogglePasteConfigMode && (
+                  <button
+                    type="button"
+                    data-testid="capytorio-touch-paste-config-btn"
+                    aria-pressed={pasteConfigModeActive}
+                    onClick={onTogglePasteConfigMode}
+                    title={`Tap matching machines to paste ${snap.entitySettingsClipboard?.sourceLabel ?? 'copied config'} [Shift + LMB]`}
+                    className={`h-6 px-2 rounded-[2px] cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                      pasteConfigModeActive ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
+                    }`}
+                  >
+                    <ClipboardPaste className="w-3 h-3 shrink-0" />
+                    <span>
+                      {pasteConfigModeActive
+                        ? `Paste: ${snap.entitySettingsClipboard?.sourceLabel ?? 'Config'}`
+                        : 'Paste Config'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
       {/* SLIM BOTTOM FACTORIO QUICKBAR */}
       <CapytorioQuickbar

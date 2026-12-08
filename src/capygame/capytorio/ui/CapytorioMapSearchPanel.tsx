@@ -335,7 +335,8 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
             {/* Results list */}
             <div
               data-testid="capytorio-map-search-results"
-              className="max-h-[42vh] overflow-y-auto space-y-1 pr-0.5"
+              onWheel={(e) => e.stopPropagation()}
+              className="max-h-[42vh] overflow-y-auto overscroll-contain touch-pan-y space-y-1 pr-0.5"
             >
               {response && response.results.length === 0 ? (
                 <div className="rounded-sm border border-dashed border-[#3f4552] bg-[#16191f] px-2.5 py-3 text-center text-[10.5px] text-slate-400">
@@ -431,7 +432,10 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
               Pinned ({pins.length})
             </span>
           </div>
-          <div className="max-h-[28vh] overflow-y-auto divide-y divide-[#2e333e]">
+          <div
+            onWheel={(e) => e.stopPropagation()}
+            className="max-h-[28vh] overflow-y-auto overscroll-contain touch-pan-y divide-y divide-[#2e333e]"
+          >
             {pins.map((pin) => (
               <div
                 key={pin.id}

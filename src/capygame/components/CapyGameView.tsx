@@ -133,6 +133,12 @@ import {
   resolveContextualHelpPediaTarget,
   shouldUseCanvasMouseDragMouselook,
 } from '@capytorio/CapytorioStateGuard';
+import {
+  CAPYTORIO_LONG_PRESS_FEEDBACK_DELAY_MS,
+  CAPYTORIO_LONG_PRESS_MOVE_TOLERANCE_PX,
+  createLongPressController,
+  type LongPressController,
+} from '@capytorio/ui/CapytorioLongPress';
 import { createLiveTelemetryStore, TelemetryReadout } from './TelemetryReadout';
 import { CapyWebGlContextBanner } from './hud/CapyWebGlContextBanner';
 import { CapySaveConflictBanner } from './hud/CapySaveConflictBanner';
@@ -418,6 +424,25 @@ export const CapyGameView: React.FC = () => {
   const [capytorioClipboardMoveMode, setCapytorioClipboardMoveMode] = useState<boolean>(false);
   const capytorioClipboardMoveModeRef = useRef<boolean>(false);
   capytorioClipboardMoveModeRef.current = capytorioClipboardMoveMode;
+  const [capytorioTouchBuildDrag, setCapytorioTouchBuildDrag] = useState<boolean>(false);
+  const capytorioTouchBuildDragRef = useRef<boolean>(false);
+  capytorioTouchBuildDragRef.current = capytorioTouchBuildDrag;
+  const [capytorioPasteConfigMode, setCapytorioPasteConfigMode] = useState<boolean>(false);
+  const capytorioPasteConfigModeRef = useRef<boolean>(false);
+  capytorioPasteConfigModeRef.current = capytorioPasteConfigMode;
+  const [touchHoldVisual, setTouchHoldVisual] = useState<{
+    active: boolean;
+    x: number;
+    y: number;
+  }>({ active: false, x: 0, y: 0 });
+  const capytorioTouchHoldCtrlRef = useRef<LongPressController | null>(null);
+  const capytorioTouchHoldTargetRef = useRef<{
+    ndcX: number;
+    ndcY: number;
+    clientX: number;
+    clientY: number;
+  } | null>(null);
+  const capytorioTouchHoldConsumedRef = useRef<boolean>(false);
   const isSpaceHeldRef = useRef<boolean>(false);
   const syncMoveInputRef = useRef<(() => void) | null>(null);
   const [isTopBarVisible, setIsTopBarVisible] = useState<boolean>(
@@ -1234,6 +1259,8 @@ export const CapyGameView: React.FC = () => {
     active: boolean;
     mode:
       | 'place'
+      | 'linear_build_drag'
+      | 'tile_paint_drag'
       | 'smart_belt'
       | 'reorient_belt'
       | 'demolish'
@@ -1675,6 +1702,32 @@ export const CapyGameView: React.FC = () => {
     }
   }, [showToast]);
 
+  const handleToggleCapytorioTouchBuildDrag = useCallback(() => {
+    const next = !capytorioTouchBuildDragRef.current;
+    capytorioTouchBuildDragRef.current = next;
+    setCapytorioTouchBuildDrag(next);
+    showToast(
+      next
+        ? 'Build Drag ON — drag finger to place building rows or paint tiles'
+        : 'Build Drag OFF — drag finger to walk Capybara'
+    );
+  }, [showToast]);
+
+  const handleToggleCapytorioPasteConfigMode = useCallback(() => {
+    const next = !capytorioPasteConfigModeRef.current;
+    capytorioPasteConfigModeRef.current = next;
+    setCapytorioPasteConfigMode(next);
+    showToast(
+      next
+        ? 'Paste Config ON — tap matching buildings to paste copied settings'
+        : 'Paste Config OFF'
+    );
+  }, [showToast]);
+
+  const handleSetCapytorioInspectorCamOffsetZ = useCallback((offsetMeters: number) => {
+    managerRef.current?.setCapytorioInspectorCamOffsetZ(offsetMeters);
+  }, []);
+
   const handleFlyToPlanet = useCallback(
     (planetId: CapytorioPlanetId, autoLand?: boolean) => {
       setCapytorioDrawerTab('none');
@@ -1897,16 +1950,17 @@ export const CapyGameView: React.FC = () => {
           showToast(`Rotated ${shortName}: ${dirNames[nextDir]}`);
         }
       },
-      onFlipDir: () => {
-        const flippedRes = managerRef.current?.flipCapytorioBuilding('horizontal');
+      onFlipDir: (axis: 'horizontal' | 'vertical' = 'horizontal') => {
+        const flippedRes = managerRef.current?.flipCapytorioBuilding(axis);
         if (flippedRes) {
+          const axisLabel = axis === 'vertical' ? 'vertically' : 'horizontally';
           if (!flippedRes.ok) {
             showToast(flippedRes.reason ?? `Cannot flip ${flippedRes.label ?? 'entity'}`);
           } else if (flippedRes.target === 'blueprint') {
-            showToast('Flipped blueprint horizontally');
+            showToast(`Flipped blueprint ${axisLabel}`);
           } else {
             showToast(
-              `Flipped ${flippedRes.label ?? 'building'} horizontally${flippedRes.mixingWarning ? ' — fluid mixing warning' : ''}`
+              `Flipped ${flippedRes.label ?? 'building'} ${axisLabel}${flippedRes.mixingWarning ? ' — fluid mixing warning' : ''}`
             );
           }
         }
@@ -2230,10 +2284,12 @@ export const CapyGameView: React.FC = () => {
       onRotateMachineAt: (gx, gz) => {
         managerRef.current?.rotateCapytorioMachineAt(gx, gz);
       },
-      onFlipMachineAt: (gx, gz) => {
-        const flipped = managerRef.current?.flipCapytorioMachineAt(gx, gz);
+      onFlipMachineAt: (gx, gz, axis: 'horizontal' | 'vertical' = 'horizontal') => {
+        const flipped = managerRef.current?.flipCapytorioMachineAt(gx, gz, axis);
         if (flipped !== null && flipped !== undefined) {
-          showToast(`Flipped output side: ${flipped ? 'Right' : 'Left'}`);
+          showToast(
+            `Flipped ${axis === 'vertical' ? 'vertically' : 'horizontally'}: ${flipped ? 'Right / Near' : 'Left / Far'}`
+          );
         }
       },
       onSelectAssemblerRecipe: (recipeId) => {
@@ -4140,6 +4196,9 @@ export const CapyGameView: React.FC = () => {
         altTapCandidateRef.current = false;
         clearHeldInputs();
         stopMobileZoomHold();
+        capytorioTouchHoldCtrlRef.current?.cancel();
+        capytorioTouchHoldTargetRef.current = null;
+        setTouchHoldVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
         releaseCanvasPointerCapture();
         pointerGestureRef.current.pointerId = null;
         pointerGestureRef.current.pinchDist = null;
@@ -4164,6 +4223,9 @@ export const CapyGameView: React.FC = () => {
           altTapCandidateRef.current = false;
           clearHeldInputs();
           stopMobileZoomHold();
+          capytorioTouchHoldCtrlRef.current?.cancel();
+          capytorioTouchHoldTargetRef.current = null;
+          setTouchHoldVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
           releaseCanvasPointerCapture();
           if (isFreeMouselookRef.current) {
             setFreeMouselookActive(false);
@@ -4175,6 +4237,11 @@ export const CapyGameView: React.FC = () => {
       };
 
       const handleTouchStart = (e: TouchEvent) => {
+        if (e.touches.length >= 2) {
+          capytorioTouchHoldCtrlRef.current?.cancel();
+          capytorioTouchHoldTargetRef.current = null;
+          setTouchHoldVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
+        }
         if (e.touches.length === 2) {
           const dx = e.touches[0].clientX - e.touches[1].clientX;
           const dy = e.touches[0].clientY - e.touches[1].clientY;
@@ -4196,6 +4263,8 @@ export const CapyGameView: React.FC = () => {
             if (managerRef.current) {
               if (prevMode === 'smart_belt' || prevMode === 'reorient_belt') {
                 managerRef.current.endCapytorioSmartBeltDrag();
+              } else if (prevMode === 'linear_build_drag' || prevMode === 'tile_paint_drag') {
+                managerRef.current.endCapytorioLinearOrTileDrag();
               }
               if (wasBatch) {
                 managerRef.current.commitCapytorioHistoryBatch();
@@ -4418,6 +4487,57 @@ export const CapyGameView: React.FC = () => {
     }
   }, [capytorioSnap?.clipboard.toolState, capytorioClipboardMoveMode]);
 
+  useEffect(() => {
+    if (!capytorioSnap?.entitySettingsClipboard && capytorioPasteConfigMode) {
+      setCapytorioPasteConfigMode(false);
+    }
+  }, [capytorioSnap?.entitySettingsClipboard, capytorioPasteConfigMode]);
+
+  useEffect(() => {
+    const ctrl = createLongPressController({
+      delayMs: 450,
+      feedbackDelayMs: CAPYTORIO_LONG_PRESS_FEEDBACK_DELAY_MS,
+      moveTolerancePx: CAPYTORIO_LONG_PRESS_MOVE_TOLERANCE_PX,
+      onFeedbackChange: (holding) => {
+        const target = capytorioTouchHoldTargetRef.current;
+        if (holding && target) {
+          setTouchHoldVisual({ active: true, x: target.clientX, y: target.clientY });
+        } else {
+          setTouchHoldVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
+        }
+      },
+      onTrigger: () => {
+        const target = capytorioTouchHoldTargetRef.current;
+        const mgr = managerRef.current;
+        capytorioTouchHoldTargetRef.current = null;
+        setTouchHoldVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
+        if (!target || !mgr || pointerGestureRef.current.pinchDist !== null) return;
+        capytorioTouchHoldConsumedRef.current = true;
+        if (mgr.hasCapytorioDemolishableAtNdc(target.ndcX, target.ndcY)) {
+          if (mgr.handleCapytorioDragDemolish(target.ndcX, target.ndcY)) {
+            showToast('Demolished building');
+          }
+        } else {
+          const hit = mgr.raycastCapytorioGridFloat(target.ndcX, target.ndcY);
+          if (hit) {
+            const mined = mgr.mineCapytorioTileAt(hit.gx, hit.gz);
+            if (mined) {
+              const rt = getLoadedCapytorioRuntime();
+              const itemName = rt ? rt.getCapytorioItemMeta(mined).name : mined;
+              showToast(`Mined ${itemName}`);
+            }
+          }
+        }
+      },
+    });
+    capytorioTouchHoldCtrlRef.current = ctrl;
+    return () => {
+      ctrl.dispose();
+      capytorioTouchHoldCtrlRef.current = null;
+      capytorioTouchHoldTargetRef.current = null;
+    };
+  }, [showToast]);
+
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!managerRef.current) return;
     if (shouldCapturePointerOnCanvasDown(isEmbeddedIframeRef.current, e.pointerType)) {
@@ -4495,6 +4615,21 @@ export const CapyGameView: React.FC = () => {
       }
 
       // Factorio Shift + Right-Click copies entity settings; Shift + Left-Click pastes entity settings
+      // Touch/mobile Paste Config mode also routes plain primary taps directly to paste_settings
+      if (
+        clipState === 'off' &&
+        capytorioPasteConfigModeRef.current &&
+        e.button === 0 &&
+        cSnap.entitySettingsClipboard
+      ) {
+        e.preventDefault();
+        capytorioDragRef.current.active = true;
+        capytorioDragRef.current.mode = 'paste_settings';
+        capytorioDragRef.current.originNdcX = ndcX;
+        capytorioDragRef.current.originNdcY = ndcY;
+        return;
+      }
+
       if (clipState === 'off' && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
         if (e.button === 2) {
           e.preventDefault();
@@ -4633,6 +4768,8 @@ export const CapyGameView: React.FC = () => {
           managerRef.current.isCapytorioElectricPoleToolSelected() ||
           managerRef.current.isCapytorioPipeToolSelected() ||
           managerRef.current.isCapytorioRailToolSelected();
+        const isSurfaceTileTool = managerRef.current.isCapytorioSurfaceTileToolSelected();
+        const isLinearBuildTool = managerRef.current.isCapytorioLinearBuildToolSelected();
         const hasActiveRailPreview = Boolean(
           cSnap.hasRailPlannerPreview || cSnap.railPreviewSegments > 0
         );
@@ -4649,12 +4786,47 @@ export const CapyGameView: React.FC = () => {
             ? managerRef.current.canStartCapytorioBeltReorientDragAtNdc(ndcX, ndcY, true).ok
             : false;
 
+        // Multi-pointer touch hold-to-mine/demolish in Hand/Demolish oblique mode:
+        // Feeding every touch pointerdown lets activePointers.size > 1 cancel immediately on pinch/2-finger pan.
+        if (
+          pointerType === 'touch' &&
+          cameraMode === 'oblique' &&
+          !isUfoAirFlight &&
+          !isDrivingVehicleOrTrain &&
+          (curTool === 'mine' || curTool === 'demolish')
+        ) {
+          const holdCtrl = capytorioTouchHoldCtrlRef.current;
+          if (holdCtrl) {
+            if (holdCtrl.getActivePointerCount() === 0) {
+              capytorioTouchHoldConsumedRef.current = false;
+              capytorioTouchHoldTargetRef.current = {
+                ndcX,
+                ndcY,
+                clientX: e.clientX,
+                clientY: e.clientY,
+              };
+            }
+            holdCtrl.onPointerDown({
+              pointerId: e.pointerId,
+              pointerType,
+              button: e.button,
+              clientX: e.clientX,
+              clientY: e.clientY,
+              altKey: e.altKey,
+              isPrimary: e.isPrimary,
+            });
+          }
+        }
+
         const pointerMode = resolveCapytorioCanvasPointerMode({
           pointerType,
           button: e.button,
           cameraMode,
           selectedTool: curTool,
           isSmartDragTool,
+          isLinearBuildTool,
+          isSurfaceTileTool,
+          touchBuildDragEnabled: capytorioTouchBuildDragRef.current,
           canStartBeltReorient,
           hasActiveRailPreview,
           hasDemolishableAtCursor,
@@ -4688,6 +4860,19 @@ export const CapyGameView: React.FC = () => {
             capytorioDragRef.current.mode = 'reorient_belt';
             capytorioDragRef.current.originNdcX = ndcX;
             capytorioDragRef.current.originNdcY = ndcY;
+            return;
+          }
+        } else if (
+          pointerMode === 'linear_build_drag' ||
+          pointerMode === 'tile_paint_drag'
+        ) {
+          if (managerRef.current.beginCapytorioLinearOrTileDrag(ndcX, ndcY, pointerMode)) {
+            capytorioDragRef.current.active = true;
+            capytorioDragRef.current.mode = pointerMode;
+            capytorioDragRef.current.originNdcX = ndcX;
+            capytorioDragRef.current.originNdcY = ndcY;
+            capytorioDragRef.current.placedAny = false;
+            capytorioDragRef.current.placedCount = 0;
             return;
           }
         }
@@ -4783,6 +4968,13 @@ export const CapyGameView: React.FC = () => {
         }
       }
       if (rect.width > 0 && rect.height > 0) {
+        if (e.pointerType === 'touch') {
+          capytorioTouchHoldCtrlRef.current?.onPointerMove({
+            pointerId: e.pointerId,
+            clientX: e.clientX,
+            clientY: e.clientY,
+          });
+        }
         const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
         if (e.pointerType === 'mouse') {
@@ -4844,6 +5036,15 @@ export const CapyGameView: React.FC = () => {
           }
 
           if (g.pinchDist !== null) {
+            return;
+          }
+
+          if (cDrag.mode === 'linear_build_drag' || cDrag.mode === 'tile_paint_drag') {
+            const stepRes = managerRef.current.stepCapytorioLinearOrTileDrag(ndcX, ndcY);
+            if (stepRes.placedDelta > 0) {
+              cDrag.placedAny = true;
+              cDrag.placedCount += stepRes.placedDelta;
+            }
             return;
           }
 
@@ -5010,8 +5211,20 @@ export const CapyGameView: React.FC = () => {
   };
 
   const handleCanvasPointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') {
+      capytorioTouchHoldCtrlRef.current?.onPointerEnd({ pointerId: e.pointerId });
+      if ((capytorioTouchHoldCtrlRef.current?.getActivePointerCount() ?? 0) === 0) {
+        capytorioTouchHoldTargetRef.current = null;
+      }
+    }
     const g = pointerGestureRef.current;
     if (g.pointerId !== e.pointerId) return;
+    if (e.pointerType === 'touch' && capytorioTouchHoldConsumedRef.current) {
+      capytorioTouchHoldConsumedRef.current = false;
+      g.pointerId = null;
+      setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
+      return;
+    }
     managerRef.current?.setCapytorioInspectDragActive(false);
     if (activePointerCaptureIdRef.current === e.pointerId) {
       activePointerCaptureIdRef.current = null;
@@ -5111,6 +5324,27 @@ export const CapyGameView: React.FC = () => {
       }
       setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
       return;
+    }
+
+    if (
+      wasCapytorioPress &&
+      (dragMode === 'linear_build_drag' || dragMode === 'tile_paint_drag') &&
+      managerRef.current
+    ) {
+      const linearEnd = managerRef.current.endCapytorioLinearOrTileDrag();
+      if (linearEnd.placedCount > 0 || g.maxDist >= 10) {
+        g.pointerId = null;
+        if (linearEnd.placedCount > 1) {
+          showToast(
+            dragMode === 'tile_paint_drag'
+              ? `Painted ${linearEnd.placedCount} tiles`
+              : `Placed ${linearEnd.placedCount} buildings`
+          );
+        }
+        setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
+        return;
+      }
+      wasDragPaint = false;
     }
 
     let finalDragCount = dragCount;
@@ -6972,6 +7206,20 @@ export const CapyGameView: React.FC = () => {
         </div>
       )}
 
+      {/* Touch Long-Press Radial Hold Ring (suppressed for first 140ms and aborted on pinch/pan > 6px) */}
+      {touchHoldVisual.active && (
+        <div
+          data-testid="capytorio-touch-hold-ring"
+          style={{
+            left: `${touchHoldVisual.x - 24}px`,
+            top: `${touchHoldVisual.y - 24}px`,
+          }}
+          className="fixed z-20 pointer-events-none w-12 h-12 rounded-full border-2 border-[#f4b054] bg-[#16181c]/60 shadow-[0_0_12px_rgba(244,176,84,0.45)] flex items-center justify-center animate-pulse"
+        >
+          <span className="w-2.5 h-2.5 rounded-full bg-[#f4b054]" />
+        </div>
+      )}
+
       {/* Subtle White Flash Overlay on Singularity Ignition */}
       {bigBangFlashOpacity > 0.01 && (
         <div
@@ -8656,6 +8904,11 @@ export const CapyGameView: React.FC = () => {
               pointerHoverActive={capytorioPointerHoverActive}
               clipboardMoveMode={capytorioClipboardMoveMode}
               onToggleClipboardMoveMode={handleToggleClipboardMoveMode}
+              touchBuildDragEnabled={capytorioTouchBuildDrag}
+              onToggleTouchBuildDrag={handleToggleCapytorioTouchBuildDrag}
+              pasteConfigModeActive={capytorioPasteConfigMode}
+              onTogglePasteConfigMode={handleToggleCapytorioPasteConfigMode}
+              onSetInspectorCamOffsetZ={handleSetCapytorioInspectorCamOffsetZ}
               drawerTab={capytorioDrawerTab}
               setDrawerTab={setCapytorioDrawerTab}
               craftGroup={capytorioCraftGroup}

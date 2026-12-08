@@ -509,7 +509,10 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
       </div>
 
       {/* Scrollable Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5">
+      <div
+        onWheel={(e) => e.stopPropagation()}
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-2.5 space-y-2.5"
+      >
         {subTab === 'planets' && (
           <>
             <div className={`${CAPYTORIO_WELL} p-2 space-y-2`}>

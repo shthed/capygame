@@ -293,6 +293,8 @@ export type CapytorioCanvasPointerMode =
   | 'cancel_rail_preview'
   | 'demolish'
   | 'smart_belt'
+  | 'linear_build_drag'
+  | 'tile_paint_drag'
   | 'reorient_belt'
   | 'joystick_move'
   | 'mouselook_orbit';
@@ -303,6 +305,9 @@ export interface CapytorioCanvasPointerInput {
   cameraMode: 'oblique' | 'chase';
   selectedTool: string;
   isSmartDragTool: boolean;
+  isLinearBuildTool?: boolean;
+  isSurfaceTileTool?: boolean;
+  touchBuildDragEnabled?: boolean;
   canStartBeltReorient: boolean;
   hasActiveRailPreview: boolean;
   hasDemolishableAtCursor: boolean;
@@ -315,9 +320,10 @@ export interface CapytorioCanvasPointerInput {
  * Pure canvas pointer router for non-clipboard Capytorio gestures across desktop mouse and touch:
  * - Middle-drag (button 1) ALWAYS moves via the floating virtual joystick regardless of active tool or camera.
  * - While flying the UFO or driving a vehicle/train, primary drag moves/drives/flies smoothly like touch.
- * - In Oblique view, left-drag in Hand/Inspect or regular placeable/item tools walks via floating joystick
- *   (quick click still inspects/mines/places), matching mobile touch; smart-drag tools (belts, pipes, poles,
- *   rails) still smart-drag on left-drag while right-drag on empty ground or middle-drag moves freely.
+ * - In Oblique view, desktop left-drag with smart-drag tools (belts, pipes, poles, rails) runs `smart_belt`;
+ *   desktop left-drag (or touch when `touchBuildDragEnabled`) with placeable buildings runs axis-locked
+ *   footprint-spaced `linear_build_drag`, and with surface tiles (`Landfill`/`Concrete`) runs continuous
+ *   `tile_paint_drag`. Empty-hand (`mine`/`inspect`) or touch without Build-Drag walks via floating joystick.
  * - Right-click/drag on a building (or with Demolish tool) demolishes; right-drag on empty ground walks
  *   (and a quick right-click on empty ground clears an active build tool back to Hand/Inspect).
  * - In 3D Chase view, left-drag/middle-drag walks like touch and right-drag orbits the 3D camera.
@@ -383,6 +389,13 @@ export function resolveCapytorioCanvasPointerMode(
     }
     if (input.isSmartDragTool) {
       return 'smart_belt';
+    }
+    const canDragBuild = input.pointerType === 'mouse' || Boolean(input.touchBuildDragEnabled);
+    if (canDragBuild && input.isSurfaceTileTool) {
+      return 'tile_paint_drag';
+    }
+    if (canDragBuild && input.isLinearBuildTool) {
+      return 'linear_build_drag';
     }
     if (
       (input.selectedTool === 'mine' || input.selectedTool === 'inspect') &&

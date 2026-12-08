@@ -250,7 +250,10 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
           />
         </Suspense>
       ) : (
-        <div className="p-2.5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+        <div
+          onWheel={(e) => e.stopPropagation()}
+          className="p-2.5 overflow-y-auto overscroll-contain touch-pan-y grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2"
+        >
           {CAPYTORIO_TECHS.filter((t) => {
             const q = techSearchQuery.trim().toLowerCase();
             if (!q) return true;

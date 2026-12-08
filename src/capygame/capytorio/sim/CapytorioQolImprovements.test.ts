@@ -11,7 +11,14 @@ import {
   readAllCanonicalLuaPacksFromNodeDisk,
   type CapytorioItemId,
 } from '../core/CapytorioData';
-import { canCapytorioToolFlip } from '../core/CapytorioLogisticsMath';
+import {
+  canCapytorioToolFlip,
+  describeInserterDropLaneBadge,
+} from '../core/CapytorioLogisticsMath';
+import {
+  computeFreehandTilePaintSteps,
+  computeLinearBuildingDragSteps,
+} from '../core/CapytorioSmartDragPlanner';
 import {
   CapytorioFactoryEngine,
   resolveCapytorioPlaceableSpec,
@@ -30,6 +37,7 @@ import {
   buildCapytorioSelectionBoxGridCorners,
   projectCapytorioGridPolygonToViewport,
   projectCapytorioSelectionBoxToViewportInto,
+  resolveCapytorioCanvasPointerMode,
   resolveCapytorioClipboardPointerAction,
 } from '../CapytorioStateGuard';
 import {
@@ -1126,6 +1134,188 @@ test('12. Desktop/mobile HUD polish, Inspect/Pipette mode, blueprint stride, Q/I
   assert.ok(ctrlSrc.includes("label: 'Cleared copy / paste mode'"));
   assert.ok(ctrlSrc.includes('if (hasSmartDragSession && (heroMoved || (this.host.smartDragFollowActive && smartDragCamMoved)))'));
   assert.ok(ctrlSrc.includes('if (this.blueprintStampDragActive && heroMoved)'));
+});
+
+test('13. PR 4B: Linear building drag, freehand tile paint, expanded copy/paste, touch pills, drop-lane badges & modal scroll isolation', () => {
+  // 1. Axis-locked footprint-spaced building drag planner
+  const asmRow = computeLinearBuildingDragSteps(0, 0, 10, 1, 3, 3, null);
+  assert.equal(asmRow.axis, 'x');
+  assert.deepEqual(asmRow.tiles, [
+    { gx: 0, gz: 0 },
+    { gx: 3, gz: 0 },
+    { gx: 6, gz: 0 },
+    { gx: 9, gz: 0 },
+  ]);
+  const lockedRow = computeLinearBuildingDragSteps(0, 0, 6, 9, 3, 3, 'x');
+  assert.equal(lockedRow.axis, 'x', 'Locked axis must hold X even when cursor drifts in Z');
+  assert.deepEqual(lockedRow.tiles, [
+    { gx: 0, gz: 0 },
+    { gx: 3, gz: 0 },
+    { gx: 6, gz: 0 },
+  ]);
+  const wallColNeg = computeLinearBuildingDragSteps(5, 5, 5, 2, 1, 1, null);
+  assert.equal(wallColNeg.axis, 'z');
+  assert.deepEqual(wallColNeg.tiles, [
+    { gx: 5, gz: 5 },
+    { gx: 5, gz: 4 },
+    { gx: 5, gz: 3 },
+    { gx: 5, gz: 2 },
+  ]);
+
+  // 2. Continuous freehand tile paint planner (no gaps on fast cursor sweeps)
+  const tileSweep = computeFreehandTilePaintSteps(0, 0, 4, 2);
+  assert.equal(tileSweep[0].gx, 0);
+  assert.equal(tileSweep[0].gz, 0);
+  assert.equal(tileSweep[tileSweep.length - 1].gx, 4);
+  assert.equal(tileSweep[tileSweep.length - 1].gz, 2);
+  for (let i = 1; i < tileSweep.length; i++) {
+    assert.ok(
+      Math.max(
+        Math.abs(tileSweep[i].gx - tileSweep[i - 1].gx),
+        Math.abs(tileSweep[i].gz - tileSweep[i - 1].gz)
+      ) <= 1,
+      'Freehand tile paint steps must be 8-connected without skipped tiles'
+    );
+  }
+
+  // 3. Desktop left-drag vs touch Build Drag pointer routing
+  const basePtr = {
+    button: 0,
+    cameraMode: 'oblique' as const,
+    selectedTool: 'assembling_machine_1',
+    isSmartDragTool: false,
+    isLinearBuildTool: true,
+    isSurfaceTileTool: false,
+    canStartBeltReorient: false,
+    hasActiveRailPreview: false,
+    hasDemolishableAtCursor: false,
+    isUfoAirFlightActive: false,
+    isDrivingVehicleOrTrain: false,
+    mouselookEnabled: true,
+  };
+  assert.equal(
+    resolveCapytorioCanvasPointerMode({ ...basePtr, pointerType: 'mouse' }),
+    'linear_build_drag',
+    'Desktop left-drag with building tool must use linear_build_drag'
+  );
+  assert.equal(
+    resolveCapytorioCanvasPointerMode({ ...basePtr, pointerType: 'touch', touchBuildDragEnabled: false }),
+    'joystick_move',
+    'Touch drag without Build Drag toggle preserves walk gesture'
+  );
+  assert.equal(
+    resolveCapytorioCanvasPointerMode({ ...basePtr, pointerType: 'touch', touchBuildDragEnabled: true }),
+    'linear_build_drag',
+    'Touch drag with Build Drag enabled must use linear_build_drag'
+  );
+  assert.equal(
+    resolveCapytorioCanvasPointerMode({
+      ...basePtr,
+      pointerType: 'mouse',
+      selectedTool: 'concrete',
+      isLinearBuildTool: false,
+      isSurfaceTileTool: true,
+    }),
+    'tile_paint_drag',
+    'Desktop left-drag with surface tile tool must use tile_paint_drag'
+  );
+
+  // 4. Live FFF-442 inserter drop-lane badge labels
+  assert.equal(describeInserterDropLaneBadge(1, 0, false), 'Far Lane');
+  assert.equal(describeInserterDropLaneBadge(1, 0, true), 'Near Lane');
+  assert.equal(describeInserterDropLaneBadge(1, 1, false), 'Right Lane');
+  assert.equal(describeInserterDropLaneBadge(1, 1, true), 'Left Lane');
+  assert.equal(describeInserterDropLaneBadge(1, null, false), 'Right Lane');
+  assert.equal(describeInserterDropLaneBadge(1, null, true), 'Left Lane');
+
+  // 5. Expanded entity copy/paste: assembler modules, requester chest logistic slots, pump isolation, combinator config
+  const engine = new CapytorioFactoryEngine(null);
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+
+  const asmA = engine.placeMachine('assembling_machine_2', 0, 0, 0).machine!;
+  const asmB = engine.placeMachine('assembling_machine_2', 4, 0, 0).machine!;
+  engine.setAssemblerRecipeAt(0, 0, 'iron_gear_wheel');
+  engine.installModuleOnMachine(0, 0, 'speed_module');
+  assert.equal(engine.copyEntitySettingsAt(0, 0).ok, true);
+  assert.equal(engine.pasteEntitySettingsAt(4, 0).ok, true);
+  assert.equal(asmB.recipeId, 'iron_gear_wheel');
+  assert.deepEqual(asmB.modules, ['speed_module']);
+  assert.ok(asmA);
+
+  // Inserter inspect exposes live inserterDropLaneLabel against perpendicular belt
+  engine.placeMachine('transport_belt', 10, 0, 0); // North belt
+  engine.placeMachine('inserter', 9, 0, 1); // East inserter dropping onto North belt -> perpendicular
+  const insInspectDefault = engine.inspectTileSnapshot(9, 0);
+  assert.equal(insInspectDefault.machine?.inserterDropLaneLabel, 'Far Lane');
+  engine.flipMachineAt(9, 0, 'vertical');
+  const insInspectFlipped = engine.inspectTileSnapshot(9, 0);
+  assert.equal(insInspectFlipped.machine?.inserterDropLaneLabel, 'Near Lane');
+
+  // Copying/pasting a flipped East inserter onto another East inserter must preserve dir=1 and copy flipped=true
+  const insB = engine.placeMachine('inserter', 9, 4, 1).machine!;
+  assert.equal(engine.copyEntitySettingsAt(9, 0).ok, true);
+  assert.equal(engine.pasteEntitySettingsAt(9, 4).ok, true);
+  assert.equal(insB.dir, 1, 'Pasting flipped onto East inserter must not rotate it 180 deg');
+  assert.equal(insB.flipped, true, 'Pasting flipped onto East inserter must copy flipped=true');
+
+  // Pump settings must stay isolated from storage chests
+  const pumpA = engine.placeMachine('pump', 14, 0, 1).machine!;
+  const pumpB = engine.placeMachine('pump', 14, 4, 1).machine!;
+  const chestA = engine.placeMachine('iron_chest', 18, 0, 0).machine!;
+  pumpA.pumpFilterFluidId = 'water';
+  assert.equal(engine.copyEntitySettingsAt(14, 0).ok, true);
+  assert.equal(engine.entitySettingsClipboard?.sourceType, 'pump');
+  assert.equal(engine.pasteEntitySettingsAt(18, 0).ok, false, 'Pump clipboard must not paste onto iron chest');
+  assert.equal(engine.pasteEntitySettingsAt(14, 4).ok, true, 'Pump clipboard must paste onto another pump');
+  assert.equal(pumpB.pumpFilterFluidId, 'water');
+  assert.ok(chestA);
+
+  // Requester chest logistic requests copy/paste cleanly and never paste onto non-storage chest-archetype buildings (pipe/wall)
+  const reqA = engine.placeMachine('requester_chest', 22, 0, 0).machine!;
+  const reqB = engine.placeMachine('requester_chest', 24, 0, 0).machine!;
+  engine.placeMachine('pipe', 26, 0, 0);
+  reqA.logisticConfig = {
+    requests: [{ item: 'iron_plate', count: 50 }],
+  };
+  assert.equal(engine.copyEntitySettingsAt(22, 0).ok, true);
+  assert.equal(engine.pasteEntitySettingsAt(24, 0).ok, true);
+  assert.deepEqual(reqB.logisticConfig?.requests, [{ item: 'iron_plate', count: 50 }]);
+  assert.equal(
+    engine.pasteEntitySettingsAt(26, 0).ok,
+    false,
+    'Chest settings must not paste onto non-storage pipe sharing chest archetype'
+  );
+
+  // 6. Scroll & zoom isolation + touch action pill + header Flip H/V wiring across drawers & modals
+  const root = process.cwd();
+  const scrollCheckedFiles = [
+    'src/capygame/capytorio/ui/CapytorioEntityInfoPanel.tsx',
+    'src/capygame/capytorio/ui/CapytorioInventoryCraftDrawer.tsx',
+    'src/capygame/capytorio/ui/CapytorioTrainInspectorModal.tsx',
+    'src/capygame/capytorio/ui/CapytorioBlueprintLibraryDrawer.tsx',
+    'src/capygame/capytorio/ui/CapytorioTechDrawer.tsx',
+    'src/capygame/capytorio/ui/CapytorioPediaView.tsx',
+    'src/capygame/capytorio/ui/CapytorioMapSearchPanel.tsx',
+    'src/capygame/capytorio/ui/CapytorioWorldGenDrawer.tsx',
+    'src/capygame/capytorio/ui/CapytorioHud.tsx',
+  ];
+  for (const rel of scrollCheckedFiles) {
+    const src = fs.readFileSync(path.resolve(root, rel), 'utf8');
+    assert.ok(src.includes('onWheel={(e) => e.stopPropagation()}'), `${rel} must isolate wheel zoom`);
+    assert.ok(src.includes('overscroll-contain touch-pan-y'), `${rel} must isolate touch overscroll/pan`);
+  }
+  const hudSrc = fs.readFileSync(path.resolve(root, 'src/capygame/capytorio/ui/CapytorioHud.tsx'), 'utf8');
+  const infoSrc = fs.readFileSync(path.resolve(root, 'src/capygame/capytorio/ui/CapytorioEntityInfoPanel.tsx'), 'utf8');
+  const viewSrc = fs.readFileSync(path.resolve(root, 'src/capygame/components/CapyGameView.tsx'), 'utf8');
+  assert.ok(hudSrc.includes('data-testid="capytorio-touch-action-pill"'));
+  assert.ok(hudSrc.includes('data-testid="capytorio-touch-flip-h-btn"'));
+  assert.ok(hudSrc.includes('data-testid="capytorio-touch-flip-v-btn"'));
+  assert.ok(hudSrc.includes('data-testid="capytorio-touch-paste-config-btn"'));
+  assert.ok(infoSrc.includes('data-testid="capytorio-info-header-flip-h-btn"'));
+  assert.ok(infoSrc.includes('data-testid="capytorio-info-header-flip-v-btn"'));
+  assert.ok(infoSrc.includes('data-testid="capytorio-info-inserter-lane-badge"'));
+  assert.ok(viewSrc.includes('data-testid="capytorio-touch-hold-ring"'));
 });
 
 

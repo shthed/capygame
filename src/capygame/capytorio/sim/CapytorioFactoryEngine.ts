@@ -389,6 +389,7 @@ import {
   computeSmartBeltDragSteps,
   computeSplitterPorts,
   computeSplitterPortsInto,
+  describeInserterDropLaneBadge,
   isCapytorioBeltToolId,
   isCapytorioInserterToolId,
   oppositeCapytorioDir,
@@ -396,6 +397,7 @@ import {
   resolveSmartBeltStepTargetDir,
   type CapytorioDir8,
   type CapytorioFlipAxis,
+  type InserterDropLaneBadge,
   type MachineFrontEjectCoords,
   type SmartBeltDragFlowMode,
   type SplitterPortCoords,
@@ -621,9 +623,11 @@ export type CapytorioInserterFilterMode = 'whitelist' | 'blacklist';
 export type CapytorioInserterSpoilPriority = 'none' | 'spoiled_first' | 'freshest_first';
 
 export interface CapytorioEntitySettingsClipboard {
-  sourceType: 'assembler' | 'splitter' | 'inserter' | 'chest';
+  sourceType: 'assembler' | 'splitter' | 'inserter' | 'chest' | 'pump' | 'combinator';
+  sourceVariantId?: CapytorioItemId;
   sourceLabel: string;
   recipeId?: CapytorioRecipeId;
+  modules?: CapytorioItemId[];
   splitterInputPriority?: CapytorioSplitterPriority;
   splitterOutputPriority?: CapytorioSplitterPriority;
   splitterFilterItem?: CapytorioItemId | null;
@@ -633,6 +637,13 @@ export interface CapytorioEntitySettingsClipboard {
   inserterSpoilPriority?: CapytorioInserterSpoilPriority;
   pumpFilterFluidId?: CapytorioFluidId | null;
   chestSlotLimit?: number | null;
+  logisticConfig?: LogisticChestConfig;
+  flipped?: boolean;
+  circuitBehavior?: EntityCircuitBehavior;
+  constantConfig?: ConstantCombinatorConfig;
+  arithmeticConfig?: ArithmeticCombinatorConfig;
+  deciderConfig?: DeciderCombinatorConfig;
+  selectorConfig?: SelectorCombinatorConfig;
 }
 
 export interface CapytorioCraftQueueItem {
@@ -884,6 +895,7 @@ export interface CapytorioInspectedMachineDetail {
   inserterSpoilPriority?: CapytorioInserterSpoilPriority;
   inserterMaxStack?: number;
   inserterReach?: 1 | 2;
+  inserterDropLaneLabel?: InserterDropLaneBadge;
   chestSlotLimit?: number | null;
   chestCapacityItems?: number;
   inputTotal: number;
@@ -1294,7 +1306,7 @@ export interface CapytorioUiSnapshot {
   presetBlueprints: CapytorioSavedBlueprint[];
   altModeEnabled: boolean;
   entitySettingsClipboard: {
-    sourceType: 'assembler' | 'splitter' | 'inserter' | 'chest';
+    sourceType: CapytorioEntitySettingsClipboard['sourceType'];
     sourceLabel: string;
   } | null;
   mapGen: CapytorioMapGenConfig;
@@ -9707,7 +9719,7 @@ export class CapytorioFactoryEngine {
   }
 
   /**
-   * Factorio `Shift + Right-Click` Entity Settings Copy.
+   * Factorio `Shift + Right-Click` / Mobile `[Copy Config]` Entity Settings Copy.
    */
   public copyEntitySettingsAt(gx: number, gz: number): {
     ok: boolean;
@@ -9718,13 +9730,32 @@ export class CapytorioFactoryEngine {
     if (!m) {
       return { ok: false, reason: 'No configurable building under cursor' };
     }
+    const cloneCircuitBehavior = (b: EntityCircuitBehavior | undefined): EntityCircuitBehavior | undefined =>
+      b
+        ? {
+            ...b,
+            condition: b.condition
+              ? {
+                  ...b.condition,
+                  leftNetworks: b.condition.leftNetworks ? { ...b.condition.leftNetworks } : undefined,
+                  rightNetworks: b.condition.rightNetworks ? { ...b.condition.rightNetworks } : undefined,
+                }
+              : undefined,
+          }
+        : undefined;
+
     if (m.type === 'assembler') {
       const rec = m.recipeId ? RECIPE_BY_ID.get(m.recipeId) : null;
-      const label = rec ? `Assembler · ${rec.name}` : 'Assembler Settings';
+      const modSuffix = m.modules && m.modules.length > 0 ? ` (${m.modules.length}m)` : '';
+      const label = rec ? `Assembler · ${rec.name}${modSuffix}` : `Assembler Settings${modSuffix}`;
       this.entitySettingsClipboard = {
         sourceType: 'assembler',
+        sourceVariantId: m.variantItemId,
         sourceLabel: label,
         recipeId: m.recipeId,
+        modules: m.modules ? [...m.modules] : [],
+        flipped: Boolean(m.flipped),
+        circuitBehavior: cloneCircuitBehavior(m.circuitBehavior),
       };
       return { ok: true, label };
     }
@@ -9735,10 +9766,12 @@ export class CapytorioFactoryEngine {
       const label = `Splitter · ${filterName}`;
       this.entitySettingsClipboard = {
         sourceType: 'splitter',
+        sourceVariantId: m.variantItemId,
         sourceLabel: label,
         splitterInputPriority: m.splitterInputPriority ?? 'none',
         splitterOutputPriority: m.splitterOutputPriority ?? 'none',
         splitterFilterItem: m.splitterFilterItem ?? null,
+        circuitBehavior: cloneCircuitBehavior(m.circuitBehavior),
       };
       return { ok: true, label };
     }
@@ -9750,30 +9783,80 @@ export class CapytorioFactoryEngine {
           : `Inserter · Stack ${m.inserterStackLimit ?? 'Max'}`;
       this.entitySettingsClipboard = {
         sourceType: 'inserter',
+        sourceVariantId: m.variantItemId,
         sourceLabel: label,
         inserterFilterMode: m.inserterFilterMode ?? 'whitelist',
         inserterFilters: m.inserterFilters ? [...m.inserterFilters] : [],
         inserterStackLimit: m.inserterStackLimit ?? null,
         inserterSpoilPriority: m.inserterSpoilPriority ?? 'none',
+        flipped: Boolean(m.flipped),
+        circuitBehavior: cloneCircuitBehavior(m.circuitBehavior),
       };
       return { ok: true, label };
     }
     if (m.variantItemId === 'pump') {
       const label = m.pumpFilterFluidId ? `Pump · ${m.pumpFilterFluidId}` : 'Pump · All Fluids';
       this.entitySettingsClipboard = {
-        sourceType: 'chest',
+        sourceType: 'pump',
+        sourceVariantId: 'pump',
         sourceLabel: label,
         pumpFilterFluidId: m.pumpFilterFluidId ?? null,
+        circuitBehavior: cloneCircuitBehavior(m.circuitBehavior),
       };
       return { ok: true, label };
     }
-    if (isCapytorioStorageChest(m)) {
+    if (
+      m.variantItemId === 'constant_combinator' ||
+      m.variantItemId === 'arithmetic_combinator' ||
+      m.variantItemId === 'decider_combinator' ||
+      m.variantItemId === 'selector_combinator'
+    ) {
+      const label = `${getCapytorioItemMeta(m.variantItemId).shortName} Config`;
+      this.entitySettingsClipboard = {
+        sourceType: 'combinator',
+        sourceVariantId: m.variantItemId,
+        sourceLabel: label,
+        constantConfig: m.constantConfig
+          ? {
+              enabled: m.constantConfig.enabled,
+              signals: m.constantConfig.signals.map((s) => ({ ...s })),
+            }
+          : undefined,
+        arithmeticConfig: m.arithmeticConfig ? { ...m.arithmeticConfig } : undefined,
+        deciderConfig: m.deciderConfig
+          ? {
+              conditions: m.deciderConfig.conditions.map((c) => ({
+                ...c,
+                leftNetworks: c.leftNetworks ? { ...c.leftNetworks } : undefined,
+                rightNetworks: c.rightNetworks ? { ...c.rightNetworks } : undefined,
+              })),
+              outputs: m.deciderConfig.outputs.map((o) => ({
+                ...o,
+                networks: o.networks ? { ...o.networks } : undefined,
+              })),
+            }
+          : undefined,
+        selectorConfig: m.selectorConfig ? { ...m.selectorConfig } : undefined,
+      };
+      return { ok: true, label };
+    }
+    if (isCapytorioStorageChest(m) || m.logisticConfig) {
+      const reqCount = m.logisticConfig?.requests?.length ?? 0;
       const slots = m.chestSlotLimit ?? getCapytorioChestSlotCount(m.variantItemId);
-      const label = `Chest · ${slots} slots`;
+      const label =
+        reqCount > 0 ? `Logistic Chest · ${reqCount} req` : `Chest · ${slots} slots`;
       this.entitySettingsClipboard = {
         sourceType: 'chest',
+        sourceVariantId: m.variantItemId,
         sourceLabel: label,
         chestSlotLimit: m.chestSlotLimit ?? null,
+        logisticConfig: m.logisticConfig
+          ? {
+              ...m.logisticConfig,
+              requests: m.logisticConfig.requests?.map((r) => ({ ...r })),
+            }
+          : undefined,
+        circuitBehavior: cloneCircuitBehavior(m.circuitBehavior),
       };
       return { ok: true, label };
     }
@@ -9781,7 +9864,7 @@ export class CapytorioFactoryEngine {
   }
 
   /**
-   * Factorio `Shift + Left-Click` Entity Settings Paste.
+   * Factorio `Shift + Left-Click` / Mobile `[Paste Config]` Entity Settings Paste.
    */
   public pasteEntitySettingsAt(gx: number, gz: number): {
     ok: boolean;
@@ -9796,41 +9879,144 @@ export class CapytorioFactoryEngine {
     if (!m) {
       return { ok: false, reason: 'No building under cursor to paste settings onto' };
     }
-    if (m.type !== clip.sourceType) {
+    const targetKind: CapytorioEntitySettingsClipboard['sourceType'] | null =
+      m.variantItemId === 'pump'
+        ? 'pump'
+        : m.variantItemId === 'constant_combinator' ||
+            m.variantItemId === 'arithmetic_combinator' ||
+            m.variantItemId === 'decider_combinator' ||
+            m.variantItemId === 'selector_combinator'
+          ? 'combinator'
+          : m.type === 'assembler' || m.type === 'splitter'
+            ? m.type
+            : isCapytorioStorageChest(m)
+              ? 'chest'
+              : isCapytorioFunctionalInserter(m)
+                ? 'inserter'
+                : null;
+
+    if (targetKind !== clip.sourceType) {
       return {
         ok: false,
-        reason: `Copied ${clip.sourceType} settings cannot paste onto ${m.type}`,
+        reason: `Copied ${clip.sourceType} settings cannot paste onto ${targetKind ?? m.type}`,
       };
     }
-    if (m.type === 'assembler' && clip.recipeId) {
-      const applied = this.setAssemblerRecipeAt(m.gx, m.gz, clip.recipeId);
-      return applied
-        ? { ok: true, label: clip.sourceLabel }
-        : { ok: false, reason: 'Recipe is not unlocked yet' };
+
+    const applyCircuit = () => {
+      if (clip.circuitBehavior) {
+        this.setMachineCircuitConfigAt(m.gx, m.gz, {
+          circuitBehavior: {
+            ...clip.circuitBehavior,
+            condition: clip.circuitBehavior.condition
+              ? {
+                  ...clip.circuitBehavior.condition,
+                  leftNetworks: clip.circuitBehavior.condition.leftNetworks
+                    ? { ...clip.circuitBehavior.condition.leftNetworks }
+                    : undefined,
+                  rightNetworks: clip.circuitBehavior.condition.rightNetworks
+                    ? { ...clip.circuitBehavior.condition.rightNetworks }
+                    : undefined,
+                }
+              : undefined,
+          },
+        });
+      }
+    };
+
+    if (targetKind === 'assembler') {
+      if (clip.recipeId) {
+        const applied = this.setAssemblerRecipeAt(m.gx, m.gz, clip.recipeId);
+        if (!applied) return { ok: false, reason: 'Recipe is not unlocked yet' };
+      }
+      if (clip.flipped !== undefined && Boolean(m.flipped) !== clip.flipped) {
+        const flipAxis = m.dir === 1 || m.dir === 3 ? 'vertical' : 'horizontal';
+        this.flipMachineAt(m.gx, m.gz, flipAxis);
+      }
+      if (clip.modules && clip.modules.length > 0) {
+        const curMods = m.modules ?? [];
+        for (let i = curMods.length; i < clip.modules.length; i++) {
+          const modKey = clip.modules[i];
+          if (this.freeBuildMode || this.getPocketItemCount(modKey) > 0) {
+            this.installModuleOnMachine(m.gx, m.gz, modKey);
+          }
+        }
+      }
+      applyCircuit();
+      return { ok: true, label: clip.sourceLabel };
     }
-    if (m.type === 'splitter') {
+    if (targetKind === 'splitter') {
       this.setSplitterConfigAt(m.gx, m.gz, {
         inputPriority: clip.splitterInputPriority ?? 'none',
         outputPriority: clip.splitterOutputPriority ?? 'none',
         filterItem: clip.splitterFilterItem ?? null,
       });
+      applyCircuit();
       return { ok: true, label: clip.sourceLabel };
     }
-    if (isCapytorioFunctionalInserter(m)) {
+    if (targetKind === 'inserter') {
       this.setInserterConfigAt(m.gx, m.gz, {
         filterMode: clip.inserterFilterMode ?? 'whitelist',
         filters: clip.inserterFilters ? [...clip.inserterFilters] : [],
         stackLimit: clip.inserterStackLimit ?? null,
         spoilPriority: clip.inserterSpoilPriority ?? 'none',
       });
+      if (clip.flipped !== undefined && Boolean(m.flipped) !== clip.flipped) {
+        const flipAxis = m.dir === 1 || m.dir === 3 ? 'vertical' : 'horizontal';
+        this.flipMachineAt(m.gx, m.gz, flipAxis);
+      }
+      applyCircuit();
       return { ok: true, label: clip.sourceLabel };
     }
-    if (m.variantItemId === 'pump' && clip.pumpFilterFluidId !== undefined) {
+    if (targetKind === 'pump') {
       this.setPumpFilterAt(m.gx, m.gz, clip.pumpFilterFluidId ?? null);
+      applyCircuit();
       return { ok: true, label: clip.sourceLabel };
     }
-    if (isCapytorioStorageChest(m)) {
+    if (targetKind === 'combinator') {
+      if (clip.sourceVariantId && m.variantItemId !== clip.sourceVariantId) {
+        return {
+          ok: false,
+          reason: `Copied ${clip.sourceLabel} cannot paste onto ${m.variantItemId ?? 'combinator'}`,
+        };
+      }
+      this.setMachineCircuitConfigAt(m.gx, m.gz, {
+        ...(clip.constantConfig
+          ? {
+              constantConfig: {
+                enabled: clip.constantConfig.enabled,
+                signals: clip.constantConfig.signals.map((s) => ({ ...s })),
+              },
+            }
+          : {}),
+        ...(clip.arithmeticConfig ? { arithmeticConfig: { ...clip.arithmeticConfig } } : {}),
+        ...(clip.deciderConfig
+          ? {
+              deciderConfig: {
+                conditions: clip.deciderConfig.conditions.map((c) => ({
+                  ...c,
+                  leftNetworks: c.leftNetworks ? { ...c.leftNetworks } : undefined,
+                  rightNetworks: c.rightNetworks ? { ...c.rightNetworks } : undefined,
+                })),
+                outputs: clip.deciderConfig.outputs.map((o) => ({
+                  ...o,
+                  networks: o.networks ? { ...o.networks } : undefined,
+                })),
+              },
+            }
+          : {}),
+        ...(clip.selectorConfig ? { selectorConfig: { ...clip.selectorConfig } } : {}),
+      });
+      return { ok: true, label: clip.sourceLabel };
+    }
+    if (targetKind === 'chest') {
       this.setChestSlotLimitAt(m.gx, m.gz, clip.chestSlotLimit ?? null);
+      if (clip.logisticConfig && isLogisticChestVariant(m.variantItemId)) {
+        this.setLogisticChestConfigAt(m.gx, m.gz, {
+          ...clip.logisticConfig,
+          requests: clip.logisticConfig.requests?.map((r) => ({ ...r })),
+        });
+      }
+      applyCircuit();
       return { ok: true, label: clip.sourceLabel };
     }
     return { ok: false, reason: 'This building variant does not accept pasted settings' };
@@ -20632,6 +20818,26 @@ export class CapytorioFactoryEngine {
           functionalInserter ? (machine.inserterSpoilPriority ?? 'none') : undefined,
         inserterMaxStack,
         inserterReach,
+        inserterDropLaneLabel: functionalInserter
+          ? (() => {
+              const reach = inserterReach ?? 1;
+              const dropGx = machine.gx + DIR_DX[machine.dir] * reach;
+              const dropGz = machine.gz + DIR_DZ[machine.dir] * reach;
+              const dropTarget = this.getMachineAt(dropGx, dropGz);
+              const targetBeltDir =
+                dropTarget &&
+                (dropTarget.type === 'belt' ||
+                  dropTarget.type === 'splitter' ||
+                  dropTarget.type === 'tunnel')
+                  ? dropTarget.dir
+                  : null;
+              return describeInserterDropLaneBadge(
+                machine.dir,
+                targetBeltDir,
+                Boolean(machine.flipped)
+              );
+            })()
+          : undefined,
         chestSlotLimit:
           storageChest ? (machine.chestSlotLimit ?? null) : undefined,
         chestCapacityItems: storageChest ? chestCap : undefined,
