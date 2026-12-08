@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.91.0] - 2026-12-07
+## [1.91.0] - 2026-12-07 ([#123](https://github.com/shthed/capygame/pull/123))
 
 - Improved desktop and mobile controls: hid the mobile touch joystick circle when dragging with a desktop mouse, added right-click A* path-and-run movement around obstacles when right-click is not otherwise occupied, enabled WASD smart belt dragging and automatic underground belt tunneling when dragging across perpendicular belts, made desktop blueprint clicks build immediately with Factorio-style smart-drag tiling while preserving touch ghost positioning on mobile, allowed `[Q]` or inspecting to immediately clear copy/paste mode without pressing Escape, and added a mobile-friendly Inspect / Pipette toggle on the Quickbar Inspect button. *(Est. ~2d by hand / ~25m AI)*
 - Streamlined the Capytorio and main HUD: reorganized the Menu with Settings first at top-left, uniform button sizing for World Generator and Alt-Mode, and removed the mode switcher and Organs & 3D Biology buttons; removed the top-left `Capys · Orbit` button, the Quickbar shortcut info bar, redundant Remote View header/Find controls (showing Return only while actively remotely viewing and Space Platforms only once built), and hid the weapons bar so Boop appears only when an attacking Sausage Dog is in range. *(Est. ~1d by hand / ~12m AI)*
