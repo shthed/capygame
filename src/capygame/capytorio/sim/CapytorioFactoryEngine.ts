@@ -83,6 +83,7 @@ import {
   getCapytorioItemMeta,
   getCapytorioItemStackSize,
   getCapytorioItemWeightGrams,
+  getCapytorioLabSciencePackDrain,
   getCapytorioLabSciencePackRemainingCapacity,
   getCapytorioLegacyGeneratorFuelDurationSec,
   getCapytorioMachineBasePowerDemandMw,
@@ -5026,7 +5027,10 @@ export class CapytorioFactoryEngine {
       for (let i = 0; i < machines.length; i++) {
         const m = machines[i];
         if (m.variantItemId !== 'beeport') continue;
-        if ((m.inputBuffer.worker_bee ?? 0) < 1 && !this.freeBuildMode) continue;
+        if (
+          Math.floor(m.inputBuffer.worker_bee ?? 0) + Math.floor(m.outputBuffer.worker_bee ?? 0) < 1 &&
+          !this.freeBuildMode
+        ) continue;
         const dx = m.gx - ix;
         const dz = m.gz - iz;
         if (dx * dx + dz * dz <= 55 * 55) {
@@ -14165,7 +14169,7 @@ export class CapytorioFactoryEngine {
     maxAmount?: number
   ): number {
     if (!itemId || isCapytorioFluidId(itemId)) return 0;
-    if (typeof maxAmount === 'number' && Number.isFinite(maxAmount) && maxAmount <= 0) return 0;
+    if (typeof maxAmount === 'number' && (Number.isNaN(maxAmount) || maxAmount <= 0)) return 0;
     const m = this.getMachineAt(gx, gz);
     if (!m) return 0;
 
@@ -18589,7 +18593,7 @@ export class CapytorioFactoryEngine {
             const mods = this.computeMachineModuleModifiers(m, _moduleModScratch);
             const isBiolab = m.variantItemId === 'biolab';
             const biolabSpeedMult = isBiolab ? 2.0 : 1.0;
-            const packDrainRate = isBiolab ? 0.5 : 1.0;
+            const packDrainRate = getCapytorioLabSciencePackDrain(m.variantItemId);
             const labCostMult = this.getEffectiveTechCostMultiplier(tech);
             for (const sciId in tech.cost) {
               if (!Object.prototype.hasOwnProperty.call(tech.cost, sciId)) continue;

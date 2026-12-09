@@ -10,6 +10,7 @@ import {
   applyCapytorioLuaPackBundle,
   canRecyclerAcceptOutputItem,
   getCapytorioAgTowerOutputRemainingCapacity,
+  getCapytorioBeeportRemainingCapacityForItem,
   getCapytorioRecyclerUsedOutputSlots,
   readAllCanonicalLuaPacksFromNodeDisk,
   type CapytorioItemId,
@@ -1617,6 +1618,74 @@ test('16. Factorio 2.1.26 nuances: Beeport 7+7 split slots, Agricultural tower 3
   assert.equal(flameInspect.turret?.minRangeTiles, 6);
   assert.equal(flameInspect.turret?.rangeTiles, 30);
   assert.equal(flameInspect.turret?.fluidBufferCapacity, 100);
+
+  // 6. Dual-buffer Beeport launch: UI-deposited worker_bees in outputBuffer are counted & checked out by CapytorioBotNetwork,
+  // and returning bees in inputBuffer remain withdrawable via withdrawChestItemToPocket
+  const botSnapBefore = engine.botNetwork.getSnapshot(engine.machines.values());
+  assert.equal(
+    botSnapBefore.availableConstructionBots,
+    250,
+    'CapytorioBotNetwork must count UI-deposited worker_bees stored in outputBuffer'
+  );
+  assert.equal(
+    botSnapBefore.availableLogisticBots,
+    100,
+    'CapytorioBotNetwork must count UI-deposited forager_bees stored in outputBuffer'
+  );
+  bpRes.machine.powerSatisfaction01 = 1;
+  engine.addPocketItem('storage_chest', 1);
+  engine.addPocketItem('transport_belt', 5);
+  const chestRes = engine.placeMachine('storage_chest', 4, 9, 0);
+  assert.ok(chestRes.ok && chestRes.machine);
+  chestRes.machine.outputBuffer.transport_belt = 5;
+  engine.botNetwork.addConstructionGhost({ gx: 8, gz: 9, toolId: 'transport_belt', dir: 0 });
+  engine.botNetwork.step(0.25, Array.from(engine.machines.values()), {
+    onBuildGhost: () => true,
+  });
+  const botSnapAfterLaunch = engine.botNetwork.getSnapshot(engine.machines.values());
+  assert.equal(
+    botSnapAfterLaunch.activeConstructionBots,
+    1,
+    'UI-deposited worker_bee in beeport outputBuffer must launch to build queued ghost'
+  );
+  // Simulate returning bee docking into inputBuffer and verify withdrawal draws cleanly from inputBuffer + outputBuffer
+  bpRes.machine.inputBuffer.worker_bee = 3;
+  bpRes.machine.outputBuffer.worker_bee = 2;
+  assert.equal(
+    engine.withdrawChestItemToPocket(4, 4, 'worker_bee', 5),
+    5,
+    'Withdrawing bees must pull across both outputBuffer and docked inputBuffer'
+  );
+  assert.equal(bpRes.machine.inputBuffer.worker_bee ?? 0, 0);
+  assert.equal(bpRes.machine.outputBuffer.worker_bee ?? 0, 0);
+
+  // 7. NaN / negative count bounds never corrupt capacities or deposit items
+  assert.equal(
+    engine.depositPocketItemToChest(4, 4, 'worker_bee', Number.NaN),
+    0,
+    'NaN deposit amount must return 0'
+  );
+  assert.equal(
+    engine.depositPocketItemToChest(4, 4, 'worker_bee', -5),
+    0,
+    'Negative deposit amount must return 0'
+  );
+  assert.equal(
+    canRecyclerAcceptOutputItem(recOut, 'iron_gear_wheel', Number.NaN),
+    false,
+    'canRecyclerAcceptOutputItem must reject NaN addCount'
+  );
+  assert.equal(
+    canRecyclerAcceptOutputItem(recOut, 'iron_gear_wheel', -2),
+    false,
+    'canRecyclerAcceptOutputItem must reject negative addCount'
+  );
+  assert.equal(
+    getCapytorioBeeportRemainingCapacityForItem({ worker_bee: Number.NaN }, { worker_bee: 50 }, 'worker_bee'),
+    300,
+    'NaN buffer values must be ignored instead of propagating NaN in Beeport capacity math'
+  );
 });
+
 
 

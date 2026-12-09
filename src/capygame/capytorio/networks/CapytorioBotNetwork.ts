@@ -370,8 +370,8 @@ export class CapytorioBotNetwork {
     for (const m of machines) {
       if (m.variantItemId === 'beeport') {
         beeportCount++;
-        availLog += Math.floor((m.inputBuffer.forager_bee ?? 0) + (m.outputBuffer.forager_bee ?? 0));
-        availCon += Math.floor((m.inputBuffer.worker_bee ?? 0) + (m.outputBuffer.worker_bee ?? 0));
+        availLog += Math.floor(m.inputBuffer.forager_bee ?? 0) + Math.floor(m.outputBuffer.forager_bee ?? 0);
+        availCon += Math.floor(m.inputBuffer.worker_bee ?? 0) + Math.floor(m.outputBuffer.worker_bee ?? 0);
       }
     }
     let activeLog = 0;
@@ -565,8 +565,8 @@ export class CapytorioBotNetwork {
     if (members) {
       for (let i = 0; i < members.length; i++) {
         const bp = members[i];
-        availLog += Math.floor((bp.inputBuffer.forager_bee ?? 0) + (bp.outputBuffer.forager_bee ?? 0));
-        availCon += Math.floor((bp.inputBuffer.worker_bee ?? 0) + (bp.outputBuffer.worker_bee ?? 0));
+        availLog += Math.floor(bp.inputBuffer.forager_bee ?? 0) + Math.floor(bp.outputBuffer.forager_bee ?? 0);
+        availCon += Math.floor(bp.inputBuffer.worker_bee ?? 0) + Math.floor(bp.outputBuffer.worker_bee ?? 0);
       }
     }
     let activeLog = 0;
@@ -777,7 +777,7 @@ export class CapytorioBotNetwork {
     rp: BotNetworkMachineRef,
     botKind: 'forager_bee' | 'worker_bee'
   ): number {
-    return Math.floor((rp.inputBuffer[botKind] ?? 0) + (rp.outputBuffer[botKind] ?? 0));
+    return Math.floor(rp.inputBuffer[botKind] ?? 0) + Math.floor(rp.outputBuffer[botKind] ?? 0);
   }
 
   private checkoutBotFromBeeport(

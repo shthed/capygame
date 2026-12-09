@@ -1434,32 +1434,41 @@ export function getCapytorioBeeportRemainingCapacityForItem(
   let otherSlotsUsed = 0;
   let currentItemQty = 0;
 
-  const accumulateBuffer = (
-    buf: Partial<Record<CapytorioItemId, number>>,
-    otherBuf: Partial<Record<CapytorioItemId, number>>,
-    skipKeysInOther: boolean
-  ): void => {
-    for (const rawId in buf) {
-      if (!Object.prototype.hasOwnProperty.call(buf, rawId)) continue;
-      if (skipKeysInOther && Object.prototype.hasOwnProperty.call(otherBuf, rawId)) continue;
-      const matchesCompartment = isRobot
-        ? isCapytorioBeeportRobotItem(rawId)
-        : isCapytorioBeeportMaterialItem(rawId);
-      if (!matchesCompartment) continue;
-      const qty =
-        Math.max(0, Math.floor(buf[rawId] ?? 0)) +
-        (skipKeysInOther ? 0 : Math.max(0, Math.floor(otherBuf[rawId] ?? 0)));
-      if (qty <= 0) continue;
-      if (rawId === itemId) {
-        currentItemQty = qty;
-      } else {
-        otherSlotsUsed += Math.ceil(qty / getCapytorioItemStackSize(rawId));
-      }
+  for (const rawId in outputBuffer) {
+    if (!Object.prototype.hasOwnProperty.call(outputBuffer, rawId)) continue;
+    const matchesCompartment = isRobot
+      ? isCapytorioBeeportRobotItem(rawId)
+      : isCapytorioBeeportMaterialItem(rawId);
+    if (!matchesCompartment) continue;
+    const rawOut = outputBuffer[rawId];
+    const outQty = typeof rawOut === 'number' && Number.isFinite(rawOut) && rawOut > 0 ? Math.floor(rawOut) : 0;
+    const rawIn = inputBuffer[rawId];
+    const inQty = typeof rawIn === 'number' && Number.isFinite(rawIn) && rawIn > 0 ? Math.floor(rawIn) : 0;
+    const qty = outQty + inQty;
+    if (qty <= 0) continue;
+    if (rawId === itemId) {
+      currentItemQty = qty;
+    } else {
+      otherSlotsUsed += Math.ceil(qty / getCapytorioItemStackSize(rawId));
     }
-  };
+  }
 
-  accumulateBuffer(outputBuffer, inputBuffer, false);
-  accumulateBuffer(inputBuffer, outputBuffer, true);
+  for (const rawId in inputBuffer) {
+    if (!Object.prototype.hasOwnProperty.call(inputBuffer, rawId)) continue;
+    if (Object.prototype.hasOwnProperty.call(outputBuffer, rawId)) continue;
+    const matchesCompartment = isRobot
+      ? isCapytorioBeeportRobotItem(rawId)
+      : isCapytorioBeeportMaterialItem(rawId);
+    if (!matchesCompartment) continue;
+    const rawIn = inputBuffer[rawId];
+    const qty = typeof rawIn === 'number' && Number.isFinite(rawIn) && rawIn > 0 ? Math.floor(rawIn) : 0;
+    if (qty <= 0) continue;
+    if (rawId === itemId) {
+      currentItemQty = qty;
+    } else {
+      otherSlotsUsed += Math.ceil(qty / getCapytorioItemStackSize(rawId));
+    }
+  }
 
   const availableSlots = Math.max(0, compartmentSlots - otherSlotsUsed);
   const stackSize = getCapytorioItemStackSize(itemId);
@@ -1472,6 +1481,7 @@ export function canBeeportAcceptItem(
   itemId: CapytorioItemId,
   addCount: number = 1
 ): boolean {
+  if (!Number.isFinite(addCount) || addCount <= 0) return false;
   const needed = Math.max(1, Math.floor(addCount));
   return getCapytorioBeeportRemainingCapacityForItem(inputBuffer, outputBuffer, itemId) >= needed;
 }
@@ -1556,7 +1566,8 @@ export function getCapytorioRecyclerUsedOutputSlots(
   let used = 0;
   for (const rawId in outputBuffer) {
     if (!Object.prototype.hasOwnProperty.call(outputBuffer, rawId)) continue;
-    const qty = Math.max(0, Math.floor(outputBuffer[rawId] ?? 0));
+    const rawVal = outputBuffer[rawId];
+    const qty = typeof rawVal === 'number' && Number.isFinite(rawVal) && rawVal > 0 ? Math.floor(rawVal) : 0;
     if (qty <= 0) continue;
     used += Math.ceil(qty / getCapytorioItemStackSize(rawId));
   }
@@ -1573,8 +1584,10 @@ export function canRecyclerAcceptOutputItem(
   addCount: number = 1
 ): boolean {
   if (!outKey || isCapytorioFluidId(outKey)) return false;
+  if (!Number.isFinite(addCount) || addCount <= 0) return false;
   const qtyToAdd = Math.max(1, Math.floor(addCount));
-  const curQty = Math.max(0, Math.floor(outputBuffer[outKey] ?? 0));
+  const rawCur = outputBuffer[outKey];
+  const curQty = typeof rawCur === 'number' && Number.isFinite(rawCur) && rawCur > 0 ? Math.floor(rawCur) : 0;
   const stackSize = getCapytorioItemStackSize(outKey);
   if (curQty + qtyToAdd > stackSize) return false;
   const maxSlots = getCapytorioRecyclerResultSlots();
@@ -1582,7 +1595,8 @@ export function canRecyclerAcceptOutputItem(
   let seen = false;
   for (const rawId in outputBuffer) {
     if (!Object.prototype.hasOwnProperty.call(outputBuffer, rawId)) continue;
-    const baseQty = Math.max(0, Math.floor(outputBuffer[rawId] ?? 0));
+    const rawVal = outputBuffer[rawId];
+    const baseQty = typeof rawVal === 'number' && Number.isFinite(rawVal) && rawVal > 0 ? Math.floor(rawVal) : 0;
     const finalQty = rawId === outKey ? baseQty + qtyToAdd : baseQty;
     if (rawId === outKey) seen = true;
     if (finalQty <= 0) continue;
@@ -1612,7 +1626,8 @@ export function getCapytorioLabSciencePackRemainingCapacity(
   let currentExactQty = 0;
   for (const rawId in inputBuffer) {
     if (!Object.prototype.hasOwnProperty.call(inputBuffer, rawId)) continue;
-    const qty = Math.max(0, Math.floor(inputBuffer[rawId] ?? 0));
+    const rawVal = inputBuffer[rawId];
+    const qty = typeof rawVal === 'number' && Number.isFinite(rawVal) && rawVal > 0 ? Math.floor(rawVal) : 0;
     if (qty <= 0) continue;
     if (rawId === itemId) {
       currentExactQty = qty;
