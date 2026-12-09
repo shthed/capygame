@@ -1096,6 +1096,59 @@ export interface CapytorioInspectedTurretSummary {
   minRangeTiles: number;
 }
 
+export interface CapytorioDrillResourceEntry {
+  id: CapytorioItemId;
+  name: string;
+  shortName: string;
+  cssColor: string;
+  remaining: number;
+  initialTotal: number;
+  tileCount: number;
+  isFluid: boolean;
+}
+
+export interface CapytorioDrillResourceTileCell {
+  dx: number;
+  dz: number;
+  gx: number;
+  gz: number;
+  inFootprint: boolean;
+  isInspectedTile: boolean;
+  resourceId: CapytorioItemId | null;
+  cssColor: string | null;
+  remaining: number;
+  initialAmount: number;
+  remFrac: number;
+  depleted: boolean;
+}
+
+export interface CapytorioDrillResourcesSummary {
+  areaWidth: number;
+  areaHeight: number;
+  footprintWidth: number;
+  footprintHeight: number;
+  totalRemaining: number;
+  totalInitial: number;
+  activeTileCount: number;
+  totalOreTileCount: number;
+  inspectedTile: {
+    gx: number;
+    gz: number;
+    resourceId: CapytorioItemId | null;
+    name: string | null;
+    shortName: string | null;
+    cssColor: string | null;
+    remaining: number;
+    initialAmount: number;
+    depleted: boolean;
+    isFluid: boolean;
+  };
+  expectedResources: CapytorioDrillResourceEntry[];
+  gridWidth: number;
+  gridHeight: number;
+  tiles: CapytorioDrillResourceTileCell[];
+}
+
 export interface CapytorioTileInspection {
   gx: number;
   gz: number;
@@ -1136,6 +1189,7 @@ export interface CapytorioTileInspection {
     handMinable: boolean;
     blockReason?: string | null;
   } | null;
+  drillResources?: CapytorioDrillResourcesSummary | null;
   tree: {
     name: string;
     yieldItem: CapytorioItemId;
@@ -1874,6 +1928,12 @@ export class CapytorioFactoryEngine {
     edgeGx: 0,
     edgeGz: 0,
   };
+  private readonly groundHeightEjectScratch: MachineFrontEjectCoords = {
+    targetGx: 0,
+    targetGz: 0,
+    edgeGx: 0,
+    edgeGz: 0,
+  };
   private readonly smartProbeSplitterScratch: SplitterPortCoords = {
     leftGx: 0,
     leftGz: 0,
@@ -2065,6 +2125,7 @@ export class CapytorioFactoryEngine {
   public hoveredGz = 0;
   public inspectedKey: string | null = null;
   public inspectedTile: { gx: number; gz: number } | null = null;
+  private inspectedRawTile: { gx: number; gz: number } | null = null;
   public inspectedTrainId: number | null = null;
   public inspectedVehicleId: number | null = null;
 
@@ -5544,7 +5605,9 @@ export class CapytorioFactoryEngine {
 
   /**
    * Ground elevation for seating a machine cleanly on 3D terrain.
-   * Drills weight slightly toward their deepest bore center so miners visibly sink into their own holes.
+   * Solid mining drills still sink smoothly as their footprint excavates into a quarry pit,
+   * while clamping against the footprint's supporting perimeter tiles and front discharge rim
+   * so uneven/center-first ore depletion never buries the cast-iron plinth or yellow-black chute.
    */
   public getMachineGroundHeight(m: CapytorioMachine): number {
     if (this.surfaceId.startsWith('space_platform')) return 0;
@@ -5554,13 +5617,13 @@ export class CapytorioFactoryEngine {
     }
     let sum = 0;
     let count = 0;
-    let minH = Infinity;
+    let maxH = -Infinity;
     for (let dx = 0; dx < fp.width; dx++) {
       for (let dz = 0; dz < fp.height; dz++) {
         const h = this.getTileGroundHeightAt(m.gx + dx, m.gz + dz);
         sum += h;
         count++;
-        if (h < minH) minH = h;
+        if (h > maxH) maxH = h;
       }
     }
     const avg = count > 0 ? sum / count : 0;
@@ -5568,7 +5631,23 @@ export class CapytorioFactoryEngine {
       const cx = m.gx + (fp.width - 1) * 0.5;
       const cz = m.gz + (fp.height - 1) * 0.5;
       const centerH = this.sampleGroundHeightContinuous(cx, cz);
-      return centerH * 0.55 + avg * 0.30 + minH * 0.15;
+      const ej = computeMachineFrontEjectTileInto(
+        m.gx,
+        m.gz,
+        fp.width,
+        fp.height,
+        m.dir,
+        this.groundHeightEjectScratch,
+        Boolean(m.flipped)
+      );
+      const frontTileH = this.getTileGroundHeightAt(ej.edgeGx, ej.edgeGz);
+      const ejectTileH = this.getTileGroundHeightAt(ej.targetGx, ej.targetGz);
+      const seamH = 0.5 * (frontTileH + ejectTileH);
+      const rawDrillY = avg * 0.7 + centerH * 0.3;
+      const plinthFloorY = maxH - 0.14;
+      const frontFloorY = frontTileH - 0.10;
+      const chuteSeamFloorY = seamH - 0.52;
+      return Math.max(rawDrillY, plinthFloorY, frontFloorY, chuteSeamFloorY);
     }
     return avg;
   }
@@ -5700,6 +5779,7 @@ export class CapytorioFactoryEngine {
     this.lastReportedScore = 0;
     this.inspectedKey = null;
     this.inspectedTile = null;
+    this.inspectedRawTile = null;
     this.inspectedTrainId = null;
     this.inspectedVehicleId = null;
     this.clipboardToolState = 'off';
@@ -8276,6 +8356,7 @@ export class CapytorioFactoryEngine {
       this.lastRotatedBeltKey = beltAnchorKey;
       this.inspectedKey = beltAnchorKey;
       this.inspectedTile = { gx: m.gx, gz: m.gz };
+      this.inspectedRawTile = { gx: m.gx, gz: m.gz };
     }
     const resolved = resolveCapytorioPlaceableSpec(m.variantItemId ?? m.type);
     this.recordHistoryDelta(
@@ -11861,10 +11942,14 @@ export class CapytorioFactoryEngine {
     this.machines.delete(anchorKey);
     this.circuitNetwork.removeMachineWires(m.id);
     this.heatNetwork.markDirty();
-    if (this.inspectedKey === anchorKey) this.inspectedKey = null;
+    if (this.inspectedKey === anchorKey) {
+      this.inspectedKey = null;
+      this.inspectedRawTile = null;
+    }
     if (this.lastRotatedBeltKey === anchorKey) this.lastRotatedBeltKey = null;
     if (this.inspectedTile && this.inspectedTile.gx === gx && this.inspectedTile.gz === gz) {
       this.inspectedTile = { gx, gz };
+      this.inspectedRawTile = null;
     }
     this.machineListDirty = true;
     this.topologyRevision++;
@@ -23278,6 +23363,7 @@ export class CapytorioFactoryEngine {
       const tx = lead ? Math.round(lead.lx / CAPYTORIO_TILE_SIZE) : gx;
       const tz = lead ? Math.round(lead.lz / CAPYTORIO_TILE_SIZE) : gz;
       this.inspectedTile = { gx: tx, gz: tz };
+      this.inspectedRawTile = null;
       this.inspectedKey = null;
       return this.inspectTileSnapshot(tx, tz, train, null);
     }
@@ -23288,6 +23374,7 @@ export class CapytorioFactoryEngine {
       const vx = Math.round(vehicle.lx / CAPYTORIO_TILE_SIZE);
       const vz = Math.round(vehicle.lz / CAPYTORIO_TILE_SIZE);
       this.inspectedTile = { gx: vx, gz: vz };
+      this.inspectedRawTile = null;
       this.inspectedKey = null;
       return this.inspectTileSnapshot(vx, vz, null, vehicle);
     }
@@ -23295,12 +23382,14 @@ export class CapytorioFactoryEngine {
     this.inspectedVehicleId = null;
     const machine = this.getMachineAt(gx, gz);
     this.inspectedTile = machine ? { gx: machine.gx, gz: machine.gz } : { gx, gz };
+    this.inspectedRawTile = { gx, gz };
     this.inspectedKey = machine ? tileKey(machine.gx, machine.gz) : null;
     return this.inspectTileSnapshot(gx, gz);
   }
 
   public clearInspection(): void {
     this.inspectedTile = null;
+    this.inspectedRawTile = null;
     this.inspectedKey = null;
     this.inspectedTrainId = null;
     this.inspectedVehicleId = null;
@@ -24204,6 +24293,11 @@ export class CapytorioFactoryEngine {
       }
     }
 
+    const drillResourcesDetail =
+      machine && machine.type === 'drill' && machine.variantItemId !== 'offshore_pump'
+        ? this.buildDrillResourcesSummary(machine, gx, gz)
+        : null;
+
     return {
       gx: machineDetail ? machineDetail.gx : gx,
       gz: machineDetail ? machineDetail.gz : gz,
@@ -24229,6 +24323,7 @@ export class CapytorioFactoryEngine {
       kennelChest: kennelChestDetail,
       turret: inspectedTurret,
       resource: resourceDetail,
+      drillResources: drillResourcesDetail,
       tree: treeDetail,
       spilledItems,
       spilledTotalCount,
@@ -24240,6 +24335,191 @@ export class CapytorioFactoryEngine {
       liquidKind: inspectedLiquidKind,
       factorioTileName: terrainDetail.factorioTileName,
       actionHint,
+    };
+  }
+
+  private buildDrillResourcesSummary(
+    machine: CapytorioMachine,
+    inspectedGx: number,
+    inspectedGz: number
+  ): CapytorioDrillResourcesSummary {
+    const fp = this.getMachineFootprint(machine);
+    const isPumpjack = machine.variantItemId === 'pumpjack';
+    const bounds = isPumpjack
+      ? {
+          minGx: machine.gx,
+          maxGx: machine.gx + fp.width - 1,
+          minGz: machine.gz,
+          maxGz: machine.gz + fp.height - 1,
+          padding: 0,
+        }
+      : getCapytorioMiningAreaBounds(
+          machine.gx,
+          machine.gz,
+          fp.width,
+          fp.height,
+          machine.variantItemId,
+          this.miningAreaScratch
+        );
+    const areaWidth = bounds.maxGx - bounds.minGx + 1;
+    const areaHeight = bounds.maxGz - bounds.minGz + 1;
+    const fpMaxX = machine.gx + fp.width;
+    const fpMaxZ = machine.gz + fp.height;
+
+    const byResource = new Map<
+      CapytorioItemId,
+      {
+        remaining: number;
+        initialTotal: number;
+        tileCount: number;
+        isFluid: boolean;
+      }
+    >();
+    let totalRemaining = 0;
+    let totalInitial = 0;
+    let activeTileCount = 0;
+    let totalOreTileCount = 0;
+
+    // For Big Mining Drill (13x13), keep the mini-map focused on its 5x5 physical footprint
+    // while still aggregating full 13x13 expectedResources totals.
+    const showFullAreaGrid = areaWidth <= 5 && areaHeight <= 5;
+    const gridMinGx = showFullAreaGrid ? bounds.minGx : machine.gx;
+    const gridMaxGx = showFullAreaGrid ? bounds.maxGx : fpMaxX - 1;
+    const gridMinGz = showFullAreaGrid ? bounds.minGz : machine.gz;
+    const gridMaxGz = showFullAreaGrid ? bounds.maxGz : fpMaxZ - 1;
+    const gridWidth = gridMaxGx - gridMinGx + 1;
+    const gridHeight = gridMaxGz - gridMinGz + 1;
+    const tiles: CapytorioDrillResourceTileCell[] = [];
+
+    let inspectedTileSummary: CapytorioDrillResourcesSummary['inspectedTile'] = {
+      gx: inspectedGx,
+      gz: inspectedGz,
+      resourceId: null,
+      name: null,
+      shortName: null,
+      cssColor: null,
+      remaining: 0,
+      initialAmount: 0,
+      depleted: false,
+      isFluid: false,
+    };
+
+    for (let tz = bounds.minGz; tz <= bounds.maxGz; tz++) {
+      for (let tx = bounds.minGx; tx <= bounds.maxGx; tx++) {
+        const base =
+          sampleCapytorioBaseResource(tx, tz) ??
+          (this.demoOreOverrides.size > 0 ? this.demoOreOverrides.get(tileKey(tx, tz)) : undefined) ??
+          null;
+        const isFluidPatch = base ? CapytorioFactoryEngine.isFluidResourcePatch(base.resource) : false;
+        const matchesDrill = Boolean(base && (isPumpjack ? isFluidPatch : !isFluidPatch));
+
+        let resId: CapytorioItemId | null = null;
+        let cssColor: string | null = null;
+        let remaining = 0;
+        let initialAmount = 0;
+        let remFrac = 0;
+        let depleted = false;
+
+        if (matchesDrill && base) {
+          resId = base.resource;
+          const meta = getCapytorioItemMeta(resId);
+          cssColor = meta.cssColor;
+          initialAmount = Math.max(1, Math.round(base.initialAmount * this.configOreRichnessMult));
+          if (this.oreRemainingOverrides.size > 0) {
+            const k = tileKey(tx, tz);
+            remaining = this.oreRemainingOverrides.has(k)
+              ? Math.max(0, Math.round(this.oreRemainingOverrides.get(k)!))
+              : initialAmount;
+          } else {
+            remaining = initialAmount;
+          }
+          remFrac = Math.max(0, Math.min(1, remaining / initialAmount));
+          depleted = !isFluidPatch && remaining <= 0;
+
+          totalRemaining += remaining;
+          totalInitial += initialAmount;
+          totalOreTileCount++;
+          if (remaining > 0) {
+            activeTileCount++;
+          }
+
+          let agg = byResource.get(resId);
+          if (!agg) {
+            agg = { remaining: 0, initialTotal: 0, tileCount: 0, isFluid: isFluidPatch };
+            byResource.set(resId, agg);
+          }
+          agg.remaining += remaining;
+          agg.initialTotal += initialAmount;
+          if (remaining > 0) {
+            agg.tileCount++;
+          }
+
+          if (tx === inspectedGx && tz === inspectedGz) {
+            inspectedTileSummary = {
+              gx: tx,
+              gz: tz,
+              resourceId: resId,
+              name: meta.name,
+              shortName: meta.shortName,
+              cssColor: meta.cssColor,
+              remaining,
+              initialAmount,
+              depleted,
+              isFluid: isFluidPatch,
+            };
+          }
+        }
+
+        if (tx >= gridMinGx && tx <= gridMaxGx && tz >= gridMinGz && tz <= gridMaxGz) {
+          tiles.push({
+            dx: tx - gridMinGx,
+            dz: tz - gridMinGz,
+            gx: tx,
+            gz: tz,
+            inFootprint: tx >= machine.gx && tx < fpMaxX && tz >= machine.gz && tz < fpMaxZ,
+            isInspectedTile: tx === inspectedGx && tz === inspectedGz,
+            resourceId: resId,
+            cssColor,
+            remaining,
+            initialAmount,
+            remFrac,
+            depleted,
+          });
+        }
+      }
+    }
+
+    const expectedResources: CapytorioDrillResourceEntry[] = [];
+    for (const [id, agg] of byResource.entries()) {
+      if (agg.remaining <= 0) continue;
+      const meta = getCapytorioItemMeta(id);
+      expectedResources.push({
+        id,
+        name: meta.name,
+        shortName: meta.shortName,
+        cssColor: meta.cssColor,
+        remaining: agg.remaining,
+        initialTotal: agg.initialTotal,
+        tileCount: agg.tileCount,
+        isFluid: agg.isFluid,
+      });
+    }
+    expectedResources.sort((a, b) => b.remaining - a.remaining || a.id.localeCompare(b.id));
+
+    return {
+      areaWidth,
+      areaHeight,
+      footprintWidth: fp.width,
+      footprintHeight: fp.height,
+      totalRemaining,
+      totalInitial,
+      activeTileCount,
+      totalOreTileCount,
+      inspectedTile: inspectedTileSummary,
+      expectedResources,
+      gridWidth,
+      gridHeight,
+      tiles,
     };
   }
 
@@ -24309,7 +24589,14 @@ export class CapytorioFactoryEngine {
         this.inspectedTile = null;
       }
     } else if (this.inspectedTile) {
-      inspectedTile = this.inspectTileSnapshot(this.inspectedTile.gx, this.inspectedTile.gz);
+      const raw = this.inspectedRawTile;
+      const rawStillMatches =
+        raw !== null &&
+        inspected !== null &&
+        this.getMachineAt(raw.gx, raw.gz)?.id === inspected.id;
+      const queryGx = rawStillMatches ? raw.gx : this.inspectedTile.gx;
+      const queryGz = rawStillMatches ? raw.gz : this.inspectedTile.gz;
+      inspectedTile = this.inspectTileSnapshot(queryGx, queryGz);
     } else if (inspected) {
       inspectedTile = this.inspectTileSnapshot(inspected.gx, inspected.gz);
     }

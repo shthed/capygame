@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.109.2] - 2026-12-09 ([#158](https://github.com/shthed/capygame/pull/158))
+
+- Fixed Capytorio mining drills appearing sunken or missing their dark cast-iron plinth and yellow-black discharge chute when sitting over uneven or center-first excavated ore patches: `getMachineGroundHeight` (`CapytorioFactoryEngine.ts`) now clamps solid drills cleanly against their supporting perimeter footprint tiles, exact front discharge tile (including asymmetric/flipped `2x2` Burner drills via `computeMachineFrontEjectTileInto`), and eject terrain seam while still sinking smoothly as the full footprint excavates, and tucked under-drill ore crystal clusters lower so they never clip through plinth corners (`CapytorioMeshBuilder.ts`). Added an **Ore Underneath** readout whenever inspecting a mining drill or pumpjack (`CapytorioFactoryEngine.ts`, `CapytorioHud.tsx`, `CapytorioEntityInfoPanel.tsx`), surfacing total expected resources across the full mining area (`2x2`, `5x5`, or `13x13`), per-ore remaining bars, the exact tapped sub-tile status, a compact visual under-drill ore footprint mini-map, and a compact ore total pill on mobile status cards. *(Est. ~6h by hand / ~12m AI)*
+
 ## [1.109.1] - 2026-12-09 ([#156](https://github.com/shthed/capygame/pull/156))
 
 - Reworked Capytorio cliff generation and 3D escarpment rendering to match Factorio's rotated-OBB cliff tiles, `cliff_settings` frequency handling, per-chunk `cliff_elevation` one-sided terraces, and 20 `CliffOrientation` outward normals with clean front-only rock walls, sloped `Cliff explosives` passes, and terrain-grounded `(0, 0)` landing pads. *(Est. ~1.5d by hand / ~30m AI)*

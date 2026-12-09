@@ -390,3 +390,266 @@ test('CAPYTORIO_CLIPMAP_RINGS sit strictly below deepest 3D terrain valleys, oce
   }
 });
 
+test('CapytorioFactoryEngine: uneven or center-first ore depletion never buries mining drill plinth or front hazard chute', () => {
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    setActiveCapytorioMapGen({ ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG, seed: 1337 });
+    const engine = new CapytorioFactoryEngine();
+    engine.resetToBlankStarterField();
+    engine.freeBuildMode = true;
+
+    const demoOres = (engine as unknown as {
+      demoOreOverrides: Map<string, { resource: string; initialAmount: number }>;
+    }).demoOreOverrides;
+    const oreOverrides = (engine as unknown as {
+      oreRemainingOverrides: Map<string, number>;
+    }).oreRemainingOverrides;
+
+    // Seed a rich 3x3 iron patch at (40..42, 20..22) plus an untouched iron tile on the East belt at (43, 21)
+    for (let dx = 0; dx < 3; dx++) {
+      for (let dz = 0; dz < 3; dz++) {
+        demoOres.set(`${40 + dx},${20 + dz}`, { resource: 'iron_ore', initialAmount: 6000 });
+      }
+    }
+    demoOres.set('43,21', { resource: 'iron_ore', initialAmount: 6000 });
+
+    const drillRes = engine.placeMachine('electric_mining_drill', 40, 20, 1); // Facing East
+    const beltRes = engine.placeMachine('transport_belt', 43, 21, 0);
+    assert.equal(drillRes.ok, true);
+    assert.equal(beltRes.ok, true);
+    const drill = drillRes.machine!;
+
+    // Simulate pre-PR-#151 center-first mining: center tile (41,21) mined to 0 while outer 8 tiles remain untouched mounds
+    oreOverrides.set('41,21', 0);
+    (engine as unknown as { oreDepletionRevision: number }).oreDepletionRevision++;
+
+    const drillY = engine.getMachineGroundHeight(drill);
+    let maxFootprintY = -Infinity;
+    for (let dx = 0; dx < 3; dx++) {
+      for (let dz = 0; dz < 3; dz++) {
+        const y = engine.getTileGroundHeightAt(40 + dx, 20 + dz);
+        if (y > maxFootprintY) maxFootprintY = y;
+      }
+    }
+    const frontTileY = engine.getTileGroundHeightAt(42, 21);
+    const beltTileY = engine.getTileGroundHeightAt(43, 21);
+    const seamY = 0.5 * (frontTileY + beltTileY);
+
+    // Electric mining drill scaled heights: plinth top = +0.421m, chute = +0.378m .. +0.998m
+    assert.ok(
+      drillY + 0.421 >= maxFootprintY + 0.20,
+      `Plinth top (${(drillY + 0.421).toFixed(2)}m) must clear highest unmined footprint tile (${maxFootprintY.toFixed(2)}m)`
+    );
+    assert.ok(
+      drillY + 0.378 >= frontTileY + 0.20,
+      `Front hazard chute bottom (${(drillY + 0.378).toFixed(2)}m) must sit above front footprint tile (${frontTileY.toFixed(2)}m)`
+    );
+    assert.ok(
+      drillY + 0.998 >= seamY + 0.40,
+      `Front hazard chute top (${(drillY + 0.998).toFixed(2)}m) must clear eject seam (${seamY.toFixed(2)}m)`
+    );
+
+    // Now deplete all 9 footprint tiles to 0 while the East belt tile remains an untouched ore mound
+    for (let dx = 0; dx < 3; dx++) {
+      for (let dz = 0; dz < 3; dz++) {
+        oreOverrides.set(`${40 + dx},${20 + dz}`, 0);
+      }
+    }
+    (engine as unknown as { oreDepletionRevision: number }).oreDepletionRevision++;
+
+    const fullPitDrillY = engine.getMachineGroundHeight(drill);
+    const fullPitFrontY = engine.getTileGroundHeightAt(42, 21);
+    const fullPitSeamY = 0.5 * (fullPitFrontY + beltTileY);
+    assert.ok(
+      fullPitDrillY < drillY - 0.8,
+      `Evenly depleted drill should still sink deeply into its quarry pit (uneven=${drillY.toFixed(2)}, fullPit=${fullPitDrillY.toFixed(2)})`
+    );
+    assert.ok(
+      fullPitDrillY + 0.998 >= fullPitSeamY + 0.40,
+      `Chute top (${(fullPitDrillY + 0.998).toFixed(2)}m) must stay above terrain seam (${fullPitSeamY.toFixed(2)}m) even beside an untouched ore rim`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioFactoryEngine: inspecting a mining drill tile exposes full under-drill ore summary, tapped sub-tile, and 5x5 grid', () => {
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    setActiveCapytorioMapGen({ ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG, seed: 1337 });
+    const engine = new CapytorioFactoryEngine();
+    engine.resetToBlankStarterField();
+    engine.freeBuildMode = true;
+
+    const demoOres = (engine as unknown as {
+      demoOreOverrides: Map<string, { resource: string; initialAmount: number }>;
+    }).demoOreOverrides;
+    const oreOverrides = (engine as unknown as {
+      oreRemainingOverrides: Map<string, number>;
+    }).oreRemainingOverrides;
+
+    // Seed mixed ore under a 3x3 electric drill at (50..52, 20..22) and its +1 extended ring (49..53, 19..23)
+    demoOres.set('51,21', { resource: 'iron_ore', initialAmount: 1000 }); // center: will be depleted
+    demoOres.set('50,20', { resource: 'iron_ore', initialAmount: 1500 }); // anchor corner
+    demoOres.set('52,21', { resource: 'iron_ore', initialAmount: 1200 }); // front tile
+    demoOres.set('53,21', { resource: 'copper_ore', initialAmount: 800 }); // +1 outer ring tile
+    oreOverrides.set('51,21', 0);
+
+    const drillRes = engine.placeMachine('electric_mining_drill', 50, 20, 1);
+    assert.equal(drillRes.ok, true, `Drill placement should succeed: ${drillRes.reason}`);
+
+    // 1. Inspect the depleted center sub-tile (51, 21)
+    const centerInsp = engine.inspectTileAt(51, 21);
+    assert.ok(centerInsp.drillResources, 'Inspecting a mining drill must include drillResources');
+    const dr = centerInsp.drillResources!;
+    assert.equal(dr.areaWidth, 5);
+    assert.equal(dr.areaHeight, 5);
+    assert.equal(dr.footprintWidth, 3);
+    assert.equal(dr.footprintHeight, 3);
+    assert.equal(dr.gridWidth, 5);
+    assert.equal(dr.gridHeight, 5);
+    assert.equal(dr.tiles.length, 25);
+    assert.equal(dr.totalRemaining, 3500);
+    assert.equal(dr.totalInitial, 4500);
+    assert.equal(dr.activeTileCount, 3);
+    assert.equal(dr.totalOreTileCount, 4);
+    assert.equal(dr.expectedResources.length, 2);
+    assert.equal(dr.expectedResources[0].id, 'iron_ore');
+    assert.equal(dr.expectedResources[0].remaining, 2700);
+    assert.equal(dr.expectedResources[0].tileCount, 2);
+    assert.equal(dr.expectedResources[1].id, 'copper_ore');
+    assert.equal(dr.expectedResources[1].remaining, 800);
+    assert.equal(dr.expectedResources[1].tileCount, 1);
+    assert.equal(dr.inspectedTile.gx, 51);
+    assert.equal(dr.inspectedTile.gz, 21);
+    assert.equal(dr.inspectedTile.resourceId, 'iron_ore');
+    assert.equal(dr.inspectedTile.depleted, true);
+    assert.equal(dr.inspectedTile.remaining, 0);
+    assert.equal(dr.tiles.filter((t) => t.isInspectedTile).length, 1);
+
+    // 2. Verify live UI snapshot preserves the tapped sub-tile (52, 21)
+    engine.inspectTileAt(52, 21);
+    const uiSnap = engine.getUiSnapshot();
+    assert.equal(uiSnap.inspectedTile?.drillResources?.inspectedTile.gx, 52);
+    assert.equal(uiSnap.inspectedTile?.drillResources?.inspectedTile.gz, 21);
+    assert.equal(uiSnap.inspectedTile?.drillResources?.inspectedTile.remaining, 1200);
+    assert.equal(uiSnap.inspectedTile?.drillResources?.inspectedTile.depleted, false);
+
+    // 3. Verify inspecting a bare-ground sub-tile inside the drill still shows full underlying area ore
+    const bareInsp = engine.inspectTileAt(50, 22);
+    assert.equal(bareInsp.drillResources?.inspectedTile.resourceId, null);
+    assert.equal(bareInsp.drillResources?.totalRemaining, 3500);
+
+    // 4. Verify demolishing an inspected drill clears stale inspectedRawTile so getUiSnapshot uses inspectedTile
+    engine.inspectTileAt(52, 21);
+    assert.equal(engine.getUiSnapshot().inspectedTile?.drillResources?.inspectedTile.gx, 52);
+    engine.demolishAt(50, 20);
+    const afterDemolish = engine.getUiSnapshot().inspectedTile;
+    assert.ok(afterDemolish, 'Inspected anchor tile should remain inspectable after demolish');
+    assert.equal(afterDemolish!.gx, 50, 'Post-demolish snapshot must resolve anchor tile (50,20), not stale raw sub-tile (52,21)');
+    assert.equal(afterDemolish!.gz, 20);
+    assert.equal(afterDemolish!.machine, null);
+    assert.equal(afterDemolish!.drillResources, null);
+
+    // 5. Verify 5x5 Big Mining Drill aggregates full 13x13 ore totals while keeping mini-map compact at 5x5
+    demoOres.set('74,24', { resource: 'iron_ore', initialAmount: 2000 }); // inside 5x5 footprint (70..74, 20..24)
+    demoOres.set('66,22', { resource: 'copper_ore', initialAmount: 900 }); // outer +4 ring (minGx = 66)
+    const bigRes = engine.placeMachine('big_mining_drill', 70, 20, 1);
+    assert.equal(bigRes.ok, true, `Big mining drill placement should succeed: ${bigRes.reason}`);
+    const bigInsp = engine.inspectTileAt(72, 22);
+    assert.ok(bigInsp.drillResources);
+    assert.equal(bigInsp.drillResources!.areaWidth, 13);
+    assert.equal(bigInsp.drillResources!.areaHeight, 13);
+    assert.equal(bigInsp.drillResources!.gridWidth, 5);
+    assert.equal(bigInsp.drillResources!.gridHeight, 5);
+    assert.equal(bigInsp.drillResources!.tiles.length, 25);
+    assert.equal(bigInsp.drillResources!.totalRemaining, 2900);
+    assert.equal(bigInsp.drillResources!.expectedResources.length, 2);
+
+    // 6. Verify 3x3 Pumpjack reports underlying fluid patch in drillResources
+    demoOres.set('81,21', { resource: 'crude_oil', initialAmount: 5000 });
+    const pjRes = engine.placeMachine('pumpjack', 80, 20, 0);
+    assert.equal(pjRes.ok, true, `Pumpjack placement should succeed: ${pjRes.reason}`);
+    const pjInsp = engine.inspectTileAt(81, 21);
+    assert.ok(pjInsp.drillResources);
+    assert.equal(pjInsp.drillResources!.areaWidth, 3);
+    assert.equal(pjInsp.drillResources!.totalRemaining, 5000);
+    assert.equal(pjInsp.drillResources!.expectedResources[0]?.id, 'crude_oil');
+    assert.equal(pjInsp.drillResources!.expectedResources[0]?.isFluid, true);
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioFactoryEngine: 2x2 burner mining drill clamps against exact asymmetric/flipped chute seam across all 4 directions', () => {
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    setActiveCapytorioMapGen({ ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG, seed: 1337 });
+    const engine = new CapytorioFactoryEngine();
+    engine.resetToBlankStarterField();
+    engine.freeBuildMode = true;
+
+    const demoOres = (engine as unknown as {
+      demoOreOverrides: Map<string, { resource: string; initialAmount: number }>;
+    }).demoOreOverrides;
+    const oreOverrides = (engine as unknown as {
+      oreRemainingOverrides: Map<string, number>;
+    }).oreRemainingOverrides;
+
+    // Expected chute edge & eject tiles for a 2x2 burner drill anchored at (gx, gz)
+    const cases: Array<{
+      dir: 0 | 1 | 2 | 3;
+      flipped: boolean;
+      gx: number;
+      gz: number;
+      edgeDx: number;
+      edgeDz: number;
+      ejectDx: number;
+      ejectDz: number;
+    }> = [
+      { dir: 0, flipped: false, gx: 40, gz: 40, edgeDx: 0, edgeDz: 0, ejectDx: 0, ejectDz: -1 },
+      { dir: 0, flipped: true, gx: 48, gz: 40, edgeDx: 1, edgeDz: 0, ejectDx: 1, ejectDz: -1 },
+      { dir: 1, flipped: false, gx: 56, gz: 40, edgeDx: 1, edgeDz: 0, ejectDx: 2, ejectDz: 0 },
+      { dir: 1, flipped: true, gx: 64, gz: 40, edgeDx: 1, edgeDz: 1, ejectDx: 2, ejectDz: 1 },
+      { dir: 2, flipped: false, gx: 72, gz: 40, edgeDx: 1, edgeDz: 1, ejectDx: 1, ejectDz: 2 },
+      { dir: 2, flipped: true, gx: 80, gz: 40, edgeDx: 0, edgeDz: 1, ejectDx: 0, ejectDz: 2 },
+      { dir: 3, flipped: false, gx: 88, gz: 40, edgeDx: 0, edgeDz: 1, ejectDx: -1, ejectDz: 1 },
+      { dir: 3, flipped: true, gx: 96, gz: 40, edgeDx: 0, edgeDz: 0, ejectDx: -1, ejectDz: 0 },
+    ];
+
+    for (const c of cases) {
+      // Deplete all 4 footprint tiles to 0 while placing a tall untouched ore mound ONLY at the exact chute eject tile!
+      for (let dx = 0; dx < 2; dx++) {
+        for (let dz = 0; dz < 2; dz++) {
+          demoOres.set(`${c.gx + dx},${c.gz + dz}`, { resource: 'coal', initialAmount: 6000 });
+        }
+      }
+      demoOres.set(`${c.gx + c.ejectDx},${c.gz + c.ejectDz}`, { resource: 'coal', initialAmount: 8000 });
+      const res = engine.placeMachine('burner_mining_drill', c.gx, c.gz, c.dir);
+      assert.equal(res.ok, true, `Burner drill dir=${c.dir} placement failed: ${res.reason}`);
+      const m = res.machine!;
+      m.flipped = c.flipped;
+      for (let dx = 0; dx < 2; dx++) {
+        for (let dz = 0; dz < 2; dz++) {
+          oreOverrides.set(`${c.gx + dx},${c.gz + dz}`, 0);
+        }
+      }
+      (engine as unknown as { oreDepletionRevision: number }).oreDepletionRevision++;
+
+      const drillY = engine.getMachineGroundHeight(m);
+      const frontY = engine.getTileGroundHeightAt(c.gx + c.edgeDx, c.gz + c.edgeDz);
+      const ejectY = engine.getTileGroundHeightAt(c.gx + c.ejectDx, c.gz + c.ejectDz);
+      const seamY = 0.5 * (frontY + ejectY);
+      // Burner drill chute sits at y = 0.62m above machineGroundY; clamping against seamH - 0.52 keeps it above seamY + 0.10m
+      assert.ok(
+        drillY >= seamY - 0.521,
+        `Burner drill dir=${c.dir} flipped=${c.flipped} drillY (${drillY.toFixed(3)}) must clamp against exact chute seam (${seamY.toFixed(3)})`
+      );
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+
+

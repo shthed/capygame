@@ -1707,7 +1707,15 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                     : inspected.fuelTimer > 0
                                       ? `Burning Fuel · ${formatCapytorioPowerMw(inspectedTile?.machine?.powerSupplyMw ?? 0.9)} (${inspected.fuelTimer.toFixed(1)}s)`
                                       : `Idle · ${formatCapytorioPowerMw(inspectedTile?.machine?.powerSupplyMw ?? 0.25)} (Feed Wood/Coal)`
-                              : `Craft Progress: ${Math.round(inspected.craftProgress * 100)}%`}
+                              : inspected.type === 'drill' && inspected.variantItemId !== 'offshore_pump'
+                                ? inspected.variantItemId === 'pumpjack'
+                                  ? inspectedTile?.resource
+                                    ? `Pumping ${inspectedTile.resource.shortName}: ${Math.round(inspected.craftProgress * 100)}%`
+                                    : `Pumping Progress: ${Math.round(inspected.craftProgress * 100)}%`
+                                  : inspectedTile?.resource
+                                    ? `Mining ${inspectedTile.resource.shortName}: ${Math.round(inspected.craftProgress * 100)}%`
+                                    : `Mining Progress: ${Math.round(inspected.craftProgress * 100)}%`
+                                : `Craft Progress: ${Math.round(inspected.craftProgress * 100)}%`}
                           </span>
                           <span>
                             In {inspected.inputCapacity ? `${inspected.inputTotal}/${inspected.inputCapacity}` : inspected.inputTotal} · Out{' '}
@@ -1743,6 +1751,147 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                             }}
                           />
                         </div>
+                        {inspected.type === 'drill' && inspectedTile?.drillResources && (() => {
+                          const dr = inspectedTile.drillResources;
+                          const isFluidExtractor =
+                            inspected.variantItemId === 'pumpjack' ||
+                            Boolean(dr.expectedResources[0]?.isFluid);
+                          const areaSuffix =
+                            dr.areaWidth > dr.footprintWidth
+                              ? `${dr.areaWidth}×${dr.areaHeight} area`
+                              : `${dr.footprintWidth}×${dr.footprintHeight} footprint`;
+                          const tileLabel = dr.inspectedTile.resourceId
+                            ? dr.inspectedTile.depleted
+                              ? `Tile (${dr.inspectedTile.gx}, ${dr.inspectedTile.gz}): ${dr.inspectedTile.shortName} depleted`
+                              : `Tile (${dr.inspectedTile.gx}, ${dr.inspectedTile.gz}): ${dr.inspectedTile.remaining.toLocaleString()} ${dr.inspectedTile.shortName}`
+                            : `Tile (${dr.inspectedTile.gx}, ${dr.inspectedTile.gz}): Bare ground`;
+                          return (
+                            <div
+                              data-testid="capytorio-drill-ore-underneath"
+                              className="mt-1.5 p-2 rounded-[2px] bg-[#121417] border border-[#2a2e38] space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between gap-2 text-[9px] font-mono tabular-nums">
+                                <span className="uppercase tracking-wider font-bold text-[#f4b054] truncate">
+                                  {isFluidExtractor ? 'Resource Underneath' : 'Ore Underneath'} · {areaSuffix}
+                                </span>
+                                <span
+                                  data-testid="capytorio-drill-ore-total"
+                                  className={`shrink-0 font-bold ${
+                                    dr.totalRemaining > 0 ? 'text-[#f4b054]' : 'text-[#fca5a5]'
+                                  }`}
+                                >
+                                  {dr.totalRemaining > 0
+                                    ? `${dr.totalRemaining.toLocaleString()} (${dr.activeTileCount}/${dr.totalOreTileCount} tiles)`
+                                    : 'Depleted'}
+                                </span>
+                              </div>
+                              <div className="flex items-start gap-2.5">
+                                <div className="flex-1 min-w-0 space-y-1">
+                                  {dr.expectedResources.length > 0 ? (
+                                    <ul role="list" className="space-y-1">
+                                      {dr.expectedResources.map((entry) => {
+                                        const meta = getCapytorioItemMeta(entry.id);
+                                        const shape =
+                                          meta.shape ?? resolveCapytorioItemShape(entry.id, meta.category);
+                                        const pct =
+                                          entry.initialTotal > 0
+                                            ? Math.max(
+                                                0,
+                                                Math.min(100, Math.round((entry.remaining / entry.initialTotal) * 100))
+                                              )
+                                            : 0;
+                                        return (
+                                          <li key={entry.id} className="space-y-0.5">
+                                            <div className="flex items-center justify-between gap-1.5 text-[10px] font-mono tabular-nums">
+                                              <span className="inline-flex items-center gap-1 min-w-0 text-[#e4e6eb]">
+                                                <CapytorioItemIcon
+                                                  itemId={entry.id}
+                                                  shape={shape}
+                                                  color={entry.cssColor}
+                                                  size={13}
+                                                />
+                                                <span className="truncate">{entry.name}</span>
+                                              </span>
+                                              <span className="shrink-0 text-[#f4b054] font-semibold">
+                                                {entry.remaining.toLocaleString()}{' '}
+                                                <span className="text-[#8e95a2] font-normal">({pct}%)</span>
+                                              </span>
+                                            </div>
+                                            <div className="h-1 w-full rounded-[1px] bg-[#0b0d10] overflow-hidden">
+                                              <div
+                                                className="h-full"
+                                                style={{
+                                                  width: `${pct}%`,
+                                                  backgroundColor: entry.cssColor,
+                                                }}
+                                              />
+                                            </div>
+                                          </li>
+                                        );
+                                      })}
+                                    </ul>
+                                  ) : (
+                                    <div className="text-[10px] font-mono text-[#fca5a5]">
+                                      No ore remaining inside mining area.
+                                    </div>
+                                  )}
+                                  <div
+                                    data-testid="capytorio-drill-inspected-tile-ore"
+                                    className="text-[9px] font-mono tabular-nums text-[#9aa0ac] truncate pt-0.5"
+                                    title={tileLabel}
+                                  >
+                                    {tileLabel}
+                                  </div>
+                                </div>
+                                {dr.tiles.length > 0 && (
+                                  <div
+                                    data-testid="capytorio-drill-ore-grid"
+                                    role="img"
+                                    aria-label={`Under-drill ore map: ${dr.activeTileCount} active ore tile${dr.activeTileCount === 1 ? '' : 's'} totaling ${dr.totalRemaining.toLocaleString()}`}
+                                    className="grid shrink-0 gap-[1.5px] p-[2px] rounded-[2px] bg-[#0b0d10] border border-[#2f343f] w-[62px] h-[62px]"
+                                    style={{
+                                      gridTemplateColumns: `repeat(${dr.gridWidth}, minmax(0, 1fr))`,
+                                    }}
+                                  >
+                                    {dr.tiles.map((cell) => {
+                                      const cellTitle = cell.resourceId
+                                        ? cell.depleted
+                                          ? `(${cell.gx}, ${cell.gz}) ${getCapytorioItemMeta(cell.resourceId).shortName}: Depleted`
+                                          : `(${cell.gx}, ${cell.gz}) ${getCapytorioItemMeta(cell.resourceId).shortName}: ${cell.remaining.toLocaleString()} / ${cell.initialAmount.toLocaleString()}`
+                                        : `(${cell.gx}, ${cell.gz}) Bare ground`;
+                                      return (
+                                        <span
+                                          key={`${cell.gx},${cell.gz}`}
+                                          title={cellTitle}
+                                          className={`block rounded-[1px] ${
+                                            cell.isInspectedTile
+                                              ? 'ring-1 ring-inset ring-white'
+                                              : cell.inFootprint
+                                                ? 'ring-1 ring-inset ring-[#f4b054]/45'
+                                                : ''
+                                          }`}
+                                          style={{
+                                            backgroundColor: cell.resourceId
+                                              ? cell.depleted
+                                                ? '#3a2d22'
+                                                : (cell.cssColor ?? '#60a5fa')
+                                              : cell.inFootprint
+                                                ? '#20242c'
+                                                : '#14171d',
+                                            opacity:
+                                              cell.resourceId && !cell.depleted
+                                                ? 0.28 + 0.72 * cell.remFrac
+                                                : 1,
+                                          }}
+                                        />
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
 
