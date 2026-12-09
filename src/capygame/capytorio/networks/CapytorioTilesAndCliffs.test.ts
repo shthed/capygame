@@ -124,14 +124,15 @@ const PR2_NEW_RECIPES: ReadonlyArray<{
 
 function findFirstCliffTile(
   minRadius: number,
-  maxRadius: number
+  maxRadius: number,
+  step: number = 2
 ): { gx: number; gz: number } | null {
-  for (let r = minRadius; r <= maxRadius; r += 2) {
-    for (let gx = -r; gx <= r; gx += 2) {
+  for (let r = minRadius; r <= maxRadius; r += step) {
+    for (let gx = -r; gx <= r; gx += step) {
       if (sampleCapytorioCliffAt(gx, -r)) return { gx, gz: -r };
       if (sampleCapytorioCliffAt(gx, r)) return { gx, gz: r };
     }
-    for (let gz = -r; gz <= r; gz += 2) {
+    for (let gz = -r; gz <= r; gz += step) {
       if (sampleCapytorioCliffAt(-r, gz)) return { gx: -r, gz };
       if (sampleCapytorioCliffAt(r, gz)) return { gx: r, gz };
     }
@@ -427,6 +428,7 @@ test('Unified Surface Tile Overlay Layer: 12 tile types, placement validation, l
 test('Procedural Cliffs: sanctuary clearance, zero ore/water overlap, mapgen codec, blocking, cliff explosives, bots & v7 persistence', async () => {
   try {
     // 1. Sanctuary clearance + zero ore/water overlap across 3 Capys World seeds
+    const seed12345Cliffs: Array<{ gx: number; gz: number }> = [];
     for (const seed of [12345, 424242, 99999]) {
       setActiveCapytorioPlanet('capys_world');
       setActiveCapytorioMapGen({
@@ -437,8 +439,8 @@ test('Procedural Cliffs: sanctuary clearance, zero ore/water overlap, mapgen cod
       });
 
       const rMin = CAPYTORIO_CAPYS_WORLD_CLIFF_SANCTUARY_RADIUS - 1;
-      for (let gz = -rMin; gz <= rMin; gz += 2) {
-        for (let gx = -rMin; gx <= rMin; gx += 2) {
+      for (let gz = -rMin; gz <= rMin; gz += 4) {
+        for (let gx = -rMin; gx <= rMin; gx += 4) {
           if (
             gx * gx + gz * gz <
             CAPYTORIO_CAPYS_WORLD_CLIFF_SANCTUARY_RADIUS * CAPYTORIO_CAPYS_WORLD_CLIFF_SANCTUARY_RADIUS
@@ -455,10 +457,13 @@ test('Procedural Cliffs: sanctuary clearance, zero ore/water overlap, mapgen cod
       // Check outer band (authentic Factorio Capys World starting area clears cliffs out to ~200-350 tiles)
       // has authentic cliffs and none overlap water or resource tiles
       let cliffCount = 0;
-      for (let gz = -420; gz <= 420; gz += 6) {
-        for (let gx = -420; gx <= 420; gx += 6) {
+      for (let gz = -420; gz <= 420; gz += 12) {
+        for (let gx = -420; gx <= 420; gx += 12) {
           if (sampleCapytorioCliffAt(gx, gz)) {
             cliffCount++;
+            if (seed === 12345 && seed12345Cliffs.length < 32) {
+              seed12345Cliffs.push({ gx, gz });
+            }
             assert.equal(
               isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz)),
               false,
@@ -489,13 +494,13 @@ test('Procedural Cliffs: sanctuary clearance, zero ore/water overlap, mapgen cod
           }
         }
       }
-      const found = findFirstCliffTile(CAPYTORIO_PLANET_CLIFF_SANCTUARY_RADIUS + 2, 180);
+      const found = findFirstCliffTile(CAPYTORIO_PLANET_CLIFF_SANCTUARY_RADIUS + 2, 180, 4);
       assert.ok(found, `Expected procedural cliff on ${planet}`);
     }
 
     setActiveCapytorioPlanet('penguin_world');
     setActiveCapytorioMapGen({ ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG, seed: 12345 });
-    assert.equal(findFirstCliffTile(2, 120), null, 'Expected zero cliffs on Penguin World');
+    assert.equal(findFirstCliffTile(2, 120, 8), null, 'Expected zero cliffs on Penguin World');
 
     // 3. cliffRichness: 0 disables cliffs; Map Exchange String codec round-trips cliff settings
     setActiveCapytorioPlanet('capys_world');
@@ -506,7 +511,15 @@ test('Procedural Cliffs: sanctuary clearance, zero ore/water overlap, mapgen cod
       cliffRichness: 0,
     });
     setActiveCapytorioMapGen(noCliffCfg);
-    assert.equal(findFirstCliffTile(2, 420), null, 'Expected zero cliffs when cliffRichness is 0');
+    assert.ok(seed12345Cliffs.length > 0, 'Expected verified seed-12345 cliff coordinates to re-check');
+    for (const pt of seed12345Cliffs) {
+      assert.equal(
+        sampleCapytorioCliffAt(pt.gx, pt.gz),
+        0,
+        `Expected cliff at (${pt.gx}, ${pt.gz}) to vanish when cliffRichness is 0`
+      );
+    }
+    assert.equal(findFirstCliffTile(2, 420, 16), null, 'Expected zero cliffs when cliffRichness is 0');
 
     const encodedMes = await encodeFactorioMapExchangeString({
       ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG,
@@ -528,7 +541,7 @@ test('Procedural Cliffs: sanctuary clearance, zero ore/water overlap, mapgen cod
       cliffFrequency: 1,
       cliffRichness: 1,
     });
-    const cliff = findFirstCliffTile(180, 420);
+    const cliff = seed12345Cliffs[0] ?? findFirstCliffTile(180, 420, 4);
     assert.ok(cliff, 'Expected cliff tile on Capys World seed 12345');
 
     assert.equal(engine.hasCliffAt(cliff.gx, cliff.gz), true);

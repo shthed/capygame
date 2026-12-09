@@ -15,6 +15,7 @@ import {
   TECH_BY_ID,
   applyCapytorioLuaPackBundle,
   getCapytorioBaseFootprint,
+  isCapytorioCatalogHydrated,
   isCapytorioFluidId,
   readAllCanonicalLuaPacksFromNodeDisk,
   type CapytorioDirection,
@@ -46,12 +47,14 @@ import {
   createSmartDragHeroFollowScratch,
 } from '../../engine/SurfaceCollisionMath.ts';
 
-// Load full Factorio 2.1.26 10-pack Lua catalog from disk so fluid recipes & techs match runtime
-const canonicalPacks = readAllCanonicalLuaPacksFromNodeDisk();
-if (canonicalPacks) {
-  applyCapytorioLuaPackBundle(canonicalPacks, 'bundled');
-} else if (typeof process !== 'undefined' && Boolean(process.versions?.node)) {
-  assert.ok(canonicalPacks, 'Canonical 10 .lua packs must exist on disk');
+// Load full Factorio 2.1.26 10-pack Lua catalog once if not already hydrated in this worker
+if (!isCapytorioCatalogHydrated()) {
+  const canonicalPacks = readAllCanonicalLuaPacksFromNodeDisk();
+  if (canonicalPacks) {
+    applyCapytorioLuaPackBundle(canonicalPacks, 'bundled');
+  } else if (typeof process !== 'undefined' && Boolean(process.versions?.node)) {
+    assert.ok(canonicalPacks, 'Canonical 10 .lua packs must exist on disk');
+  }
 }
 
 function givePocketItems(engine: CapytorioFactoryEngine, items: Record<string, number>): void {

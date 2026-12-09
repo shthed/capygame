@@ -24,6 +24,7 @@ export const HEAVY_TUTORIAL_SUITES = [
 
 export const SUITE_GROUPS = {
   core: [
+    'src/capygame/services/RepoContracts.test.ts',
     'src/capygame/services/ProgressionAndPhysics.test.ts',
     'src/capygame/services/SaveAndCloudSync.test.ts',
     'src/capygame/services/AudioSynthesisMath.test.ts',
@@ -91,6 +92,7 @@ export const FAST_UNIT_SUITES = ALL_UNIT_SUITES.filter((s) => !HEAVY_TUTORIAL_SE
  * (e.g. post-merge push to `main` or manual dispatch without `--files`).
  */
 export const CI_SMOKE_SUITES = [
+  'src/capygame/services/RepoContracts.test.ts',
   'src/capygame/services/ProgressionAndPhysics.test.ts',
   'src/capygame/services/SaveAndCloudSync.test.ts',
   'src/capygame/engine/TutorialCatalog.test.ts',
@@ -107,24 +109,23 @@ const SUITE_WEIGHT_HINT = {
   'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts': 230,
   'src/capygame/capytorio/tutorial/CapytorioStarterTutorial.test.ts': 55,
   'src/capygame/capytorio/tutorial/CapytorioCoalPowerTutorial.test.ts': 25,
-  'src/capygame/capytorio/mapgen/CapytorioMapGen.test.ts': 13.5,
-  'src/capygame/capytorio/mapgen/CapytorioTerrainRelief.test.ts': 3.0,
-  'src/capygame/capytorio/networks/CapytorioTilesAndCliffs.test.ts': 10.5,
-  'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts': 7.5,
-  'src/capygame/capytorio/tutorial/CapytorioTutorialPlannerCore.test.ts': 3.2,
-  'src/capygame/capytorio/sim/CapytorioUpsAndOptimization.test.ts': 2.4,
-  'src/capygame/capytorio/dogs/CapytorioFallenTreesAndDogs.test.ts': 2.2,
-  'src/capygame/capytorio/networks/CapytorioFluidNetwork.test.ts': 1.5,
+  'src/capygame/capytorio/mapgen/CapytorioMapGen.test.ts': 16.0,
+  'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts': 12.0,
+  'src/capygame/capytorio/dogs/CapytorioFallenTreesAndDogs.test.ts': 6.2,
+  'src/capygame/capytorio/render/CapytorioItemVisualAudit.test.ts': 4.4,
+  'src/capygame/capytorio/dogs/CapytorioSausageDogs.test.ts': 2.7,
+  'src/capygame/capytorio/tutorial/CapytorioTutorialPlannerCore.test.ts': 2.4,
+  'src/capygame/capytorio/sim/CapytorioUpsAndOptimization.test.ts': 2.2,
+  'src/capygame/capytorio/networks/CapytorioFluidNetwork.test.ts': 1.8,
+  'src/capygame/capytorio/networks/CapytorioTilesAndCliffs.test.ts': 7.8,
   'src/capygame/capytorio/planets/CapytorioPlanetsWave1.test.ts': 1.4,
   'src/capygame/capytorio/planets/CapytorioPlanetsWave2.test.ts': 1.2,
-  'src/capygame/capytorio/dogs/CapytorioSausageDogs.test.ts': 1.4,
-  'src/capygame/capytorio/dogs/CapytorioDogPathfinder.test.ts': 0.3,
-  'src/capygame/capytorio/sim/CapytorioPollutionGrid.test.ts': 0.3,
-  'src/capygame/services/ProgressionAndPhysics.test.ts': 1.1,
-  'src/capygame/capytorio/rail/CapytorioRailwaysAndVehicles.test.ts': 1.0,
-  'src/capygame/services/SaveAndCloudSync.test.ts': 1.0,
+  'src/capygame/capytorio/rail/CapytorioRailwaysAndVehicles.test.ts': 1.2,
+  'src/capygame/capytorio/mapgen/CapytorioTerrainRelief.test.ts': 0.8,
+  'src/capygame/services/ProgressionAndPhysics.test.ts': 0.8,
+  'src/capygame/services/SaveAndCloudSync.test.ts': 0.6,
   'src/capygame/capytorio/networks/CapytorioCircuitsAndBots.test.ts': 0.9,
-  'src/capygame/engine/UfoFlightSequence.test.ts': 0.9,
+  'src/capygame/engine/UfoFlightSequence.test.ts': 0.8,
   'src/capygame/capytorio/sim/CapytorioQolImprovements.test.ts': 0.8,
   'src/capygame/engine/UniverseAndGpuMath.test.ts': 0.6,
   'src/capygame/capytorio/sim/CapytorioSpaceAndRemoteView.test.ts': 0.6,
@@ -132,10 +133,15 @@ const SUITE_WEIGHT_HINT = {
   'src/capygame/capytorio/core/CapytorioBlueprint20Parity.test.ts': 0.5,
   'src/capygame/engine/TutorialCatalog.test.ts': 0.5,
   'src/capygame/capytorio/core/CapytorioCatalogSchema.test.ts': 0.4,
+  'src/capygame/capytorio/sim/CapytorioSpoilageSystem.test.ts': 0.4,
   'src/capygame/capytorio/networks/CapytorioHeatAndQuality.test.ts': 0.3,
   'src/capygame/capytorio/networks/CapytorioEquipmentAndArsenal.test.ts': 0.3,
   'src/capygame/capytorio/core/CapytorioTechTree275.test.ts': 0.3,
   'src/capygame/capytorio/networks/CapytorioStatsHistory.test.ts': 0.4,
+  'src/capygame/capytorio/dogs/CapytorioDogPathfinder.test.ts': 0.3,
+  'src/capygame/capytorio/sim/CapytorioPollutionGrid.test.ts': 0.3,
+  'src/capygame/services/RepoContracts.test.ts': 0.3,
+  'src/capygame/capytorio/simlab/SimLabRunner.test.ts': 0.1,
 };
 const DEFAULT_SUITE_WEIGHT = 0.25;
 const TIMING_CACHE_REL_PATH = path.join('node_modules', '.cache', 'capygame-unit-timings.json');
@@ -429,16 +435,19 @@ function buildWorkUnits(uniqueFiles, effectiveWorkers, timingCache) {
 
   for (const file of uniqueFiles) {
     const fileWeight = resolveSuiteWeight(file, weightOverrides);
+    const isHeavyTutorial = HEAVY_TUTORIAL_SET.has(file);
+    const minShardWeight = isHeavyTutorial ? 20 : 4;
     const shouldTryShard =
       allowSharding &&
-      HEAVY_TUTORIAL_SET.has(file) &&
-      fileWeight > Math.max(20, targetBucketLoad * 0.65);
+      fileWeight > Math.max(minShardWeight, targetBucketLoad * (isHeavyTutorial ? 0.65 : 0.75));
 
     if (shouldTryShard) {
       const entries = extractTopLevelTestPatterns(file);
       if (entries && entries.length >= 2) {
-        const desiredShards = Math.ceil(fileWeight / Math.max(20, targetBucketLoad * 0.55));
-        const maxShards = Math.min(entries.length, Math.max(effectiveWorkers, 4), 5);
+        const desiredShards = Math.ceil(
+          fileWeight / Math.max(isHeavyTutorial ? 20 : 4, targetBucketLoad * 0.55)
+        );
+        const maxShards = Math.min(entries.length, Math.max(effectiveWorkers, 4));
         const shardCount = Math.max(2, Math.min(maxShards, desiredShards));
         const cachedTests = heavyTestTimings[file] ?? {};
         const fallbackPerTest = fileWeight / entries.length;
@@ -477,7 +486,7 @@ function buildWorkUnits(uniqueFiles, effectiveWorkers, timingCache) {
 
         const nonEmptyShards = shards.filter((s) => s.patterns.length > 0);
         if (nonEmptyShards.length >= 2) {
-          hasShardedTutorial = true;
+          if (isHeavyTutorial) hasShardedTutorial = true;
           for (const s of nonEmptyShards) {
             shardedUnits.push({
               files: [file],
@@ -504,7 +513,7 @@ function buildWorkUnits(uniqueFiles, effectiveWorkers, timingCache) {
   }
 
   const units = [...shardedUnits, ...unshardedUnits].sort((a, b) => b.weight - a.weight);
-  return { units, hasShardedTutorial };
+  return { units, hasShardedTutorial, hasShardedUnits: shardedUnits.length > 0 };
 }
 
 async function runWorkerBatch(files, verbose, bail = false) {
@@ -628,7 +637,7 @@ export async function runUnitTestFiles(files, options = {}) {
   const verbose = Boolean(options.verbose);
   const bail = Boolean(options.bail);
 
-  const { units, hasShardedTutorial } = buildWorkUnits(
+  const { units, hasShardedTutorial, hasShardedUnits } = buildWorkUnits(
     uniqueFiles,
     requestedWorkers,
     timingCache
@@ -804,7 +813,7 @@ export async function runUnitTestFiles(files, options = {}) {
 
   const statusLabel = ok ? 'PASS' : bailed ? 'FAIL (bailed)' : 'FAIL';
   const skipNote = totalSkipped > 0 ? `, ${totalSkipped} skipped` : '';
-  const shardNote = hasShardedTutorial ? `, ${units.length} units sharded` : '';
+  const shardNote = hasShardedUnits ? `, ${units.length} units sharded` : '';
   console.log(
     `[unit-tests] ${statusLabel} ${totalPass}/${totalPass + totalFail} tests across ${uniqueFiles.length} suite(s) (${concurrency} worker${concurrency === 1 ? '' : 's'}${shardNote}, ${(totalMs / 1000).toFixed(2)}s${skipNote})`
   );

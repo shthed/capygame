@@ -12,6 +12,7 @@ import {
   getCapytorioAgTowerOutputRemainingCapacity,
   getCapytorioBeeportRemainingCapacityForItem,
   getCapytorioRecyclerUsedOutputSlots,
+  isCapytorioCatalogHydrated,
   readAllCanonicalLuaPacksFromNodeDisk,
   type CapytorioItemId,
 } from '../core/CapytorioData';
@@ -62,10 +63,12 @@ import { scanCapytorioResourceTilesInRadius } from '../mapgen/CapytorioTerrainGe
 import { CapytorioZappyWorldKernel } from '../planets/zappy/CapytorioZappyWorldKernel';
 import { CapytorioSwampWorldKernel } from '../planets/swamp/CapytorioSwampWorldKernel';
 
-// Hydrate canonical Lua catalog synchronously once for Node unit tests
-const diskPacks = readAllCanonicalLuaPacksFromNodeDisk();
-if (diskPacks) {
-  applyCapytorioLuaPackBundle(diskPacks, 'bundled');
+// Hydrate canonical Lua catalog synchronously once if not already hydrated in this worker
+if (!isCapytorioCatalogHydrated()) {
+  const diskPacks = readAllCanonicalLuaPacksFromNodeDisk();
+  if (diskPacks) {
+    applyCapytorioLuaPackBundle(diskPacks, 'bundled');
+  }
 }
 
 function makeTestDog(

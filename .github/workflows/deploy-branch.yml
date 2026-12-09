@@ -34,7 +34,7 @@ on:
         type: boolean
         default: false
       run_full_tests:
-        description: 'Run full 30-suite unit test suite on GitHub Actions (default runs fast CI subset)'
+        description: 'Run full unit test suite on GitHub Actions (default runs fast CI subset)'
         required: false
         type: boolean
         default: false
@@ -223,6 +223,7 @@ jobs:
           fi
           npm run build:vite
           npm run verify:playstore
+          npm run test:pwa
 
       - name: Stage build artifacts
         if: steps.target.outputs.skip != 'true'
