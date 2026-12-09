@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.101.3] - 2026-12-08 ([#141](https://github.com/shthed/capygame/pull/141))
+
+- Upgraded CapyGame's source code license in `LICENSE` to **CapyBoop Games Noncommercial Share-Alike License v1.0** (PolyForm Noncommercial License 1.0.0 plus Section 7 Mandatory Share-Alike & Network Disclosure and Commercial Licensing terms), updated `package.json` and `package-lock.json` to `"SEE LICENSE IN LICENSE"`, audited all `202` resolved dependencies (`0` GPL/AGPL/LGPL conflicts), and synchronized attribution to **CapyBoop Games** across `ASSETS_LICENSE.md`, `THIRD_PARTY_LICENSES.md`, `README.md`, `CONTRIBUTING.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `public/terms.html`, Capypedia's `ProjectDocsCatalog.ts`, and `TutorialCatalog.test.ts`. *(Est. ~0.5d by hand / ~10m AI)*
+
 ## [1.101.2] - 2026-12-08 ([#139](https://github.com/shthed/capygame/pull/139))
 
 - Implemented the remaining Factorio 2.1.26 entity inventory and combat nuances across Capytorio's Lua catalog, simulation engine, and UI: split `Beeport` `14`-slot storage into `7` dedicated bee slots (`worker_bee`/`forager_bee`) + `7` repair-pack material slots (with dual-buffer Beeport bot checkout and HUD display), enforced `Agricultural tower` `3`-slot seed input (`input_inventory_size = 3`) and `3`-slot harvest output (`output_inventory_size = 3`), enforced `Recycler` `12`-slot output bounds (`result_inventory_size = 12`), wired catalog-backed `ammo_stack_limit` (`100` shells in `1` slot for `Artillery wagon`, `15` for `Artillery turret`), enforced `Lab`/`Biolab` 1-slot-per-science-pack exclusivity alongside catalog-backed `Biolab` `50%` science pack drain, and exposed `Flamethrower turret` `min_range = 6` (`6–30` tiles) and `100`-unit internal oil buffer readouts. *(Est. ~1d by hand / ~12m AI)*

@@ -1,7 +1,7 @@
 # CapyGame
 
 [![Play Online](https://img.shields.io/badge/Play_Online-capyboop.com-2563eb?style=for-the-badge)](https://capyboop.com/)
-[![Code License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/Code-PolyForm_Noncommercial_1.0.0-0ea5e9?style=for-the-badge)](./LICENSE)
+[![Code License: CapyBoop Noncommercial Share-Alike v1.0](https://img.shields.io/badge/Code-CapyBoop_NC--SA_v1.0-0ea5e9?style=for-the-badge)](./LICENSE)
 [![Assets License: CC BY-NC-SA 4.0](https://img.shields.io/badge/Assets-CC_BY--NC--SA_4.0-d97706?style=for-the-badge)](./ASSETS_LICENSE.md)
 
 **CapyGame** is a free, source-available 3D web game where you pilot a capybara across three standalone worlds -- from the edge of the multiverse down to quantum foam, across a sunlit tropical island of mini-games, and into a 3D citrus-powered automation factory.
@@ -73,13 +73,13 @@ Switch freely between all three modes from the top bar at any time; inactive wor
 
 ## License
 
-CapyGame is free to play and source-available under a dual noncommercial code-and-assets license:
+CapyGame is free to play and source-available under a dual noncommercial share-alike code-and-assets license:
 
-- **Source Code**: Licensed under the **PolyForm Noncommercial License 1.0.0 (`PolyForm-Noncommercial-1.0.0`)** -- see [`LICENSE`](./LICENSE).
+- **Source Code**: Licensed under the **CapyBoop Games Noncommercial Share-Alike License v1.0** (based on PolyForm Noncommercial License 1.0.0 with Section 7 Mandatory Share-Alike & Network Disclosure) -- see [`LICENSE`](./LICENSE).
 - **Original Art, Audio & Creative Assets**: Licensed under **Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (`CC BY-NC-SA 4.0`)** -- see [`ASSETS_LICENSE.md`](./ASSETS_LICENSE.md).
 - **Third-Party Code & Libraries**: Preserved under their original licenses -- see [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md).
 
-Personal play, learning, educational use, noncommercial forks/mods, and gameplay videos or streams (including monetized YouTube/Twitch gameplay) are welcome. Commercial redistribution, repackaging, or ad-monetized hosting of CapyGame's code or assets requires separate written permission from the copyright holder.
+Personal play, learning, educational use, noncommercial forks/mods, and gameplay videos or streams (including monetized YouTube/Twitch gameplay) are welcome. Any public fork, redistributed modification, or hosted web/network deployment of modified code must remain under the exact same license with complete public source code disclosure. Commercial use, redistribution, repackaging, or ad-monetized hosting requires a separate written commercial license from **CapyBoop Games** ([capyboop.com](https://capyboop.com)).
 
 ---
 
@@ -115,7 +115,7 @@ npm run test:pwa             # Offline Service Worker and PWA check
 - **Contributing**: [`CONTRIBUTING.md`](./CONTRIBUTING.md)
 - **Support & Help**: [`SUPPORT.md`](./SUPPORT.md)
 - **Security Policy**: [`SECURITY.md`](./SECURITY.md)
-- **Code License (`PolyForm-Noncommercial-1.0.0`)**: [`LICENSE`](./LICENSE)
+- **Code License (`CapyBoop Games Noncommercial Share-Alike v1.0`)**: [`LICENSE`](./LICENSE)
 - **Assets License (`CC BY-NC-SA 4.0`)**: [`ASSETS_LICENSE.md`](./ASSETS_LICENSE.md)
 - **Third-Party Licenses**: [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md)
 <!-- capy-dev-only:start -->
