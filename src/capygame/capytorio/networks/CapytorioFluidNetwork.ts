@@ -24,8 +24,10 @@ import {
   RECIPE_BY_ID,
   getCapytorioBaseFootprint,
   getCapytorioFlamethrowerFluidBufferSize,
+  getCapytorioFluidHeatCapacityKj,
   getCapytorioFluidSpec,
   getCapytorioPumpSpeedPerSec,
+  getCapytorioQualityStatMultiplierFast,
   type CapytorioDirection,
   type CapytorioFluidId,
   type CapytorioMachineType,
@@ -1392,16 +1394,20 @@ export class CapytorioFluidNetwork {
         });
       } else if (v === 'steam_engine' || v === 'steam_turbine') {
         const isTurbine = v === 'steam_turbine';
+        const maxTempC = isTurbine ? 500 : 165;
+        const defaultTempC = CAPYTORIO_FLUID_SPECS.steam.defaultTemperature;
+        const steamCpKj = getCapytorioFluidHeatCapacityKj('steam');
+        const maxSteamPerSec = isTurbine
+          ? CAPYTORIO_STEAM_TURBINE_MAX_STEAM_PER_SEC
+          : CAPYTORIO_STEAM_ENGINE_MAX_STEAM_PER_SEC;
+        const maxPowerMw =
+          (maxSteamPerSec * Math.max(1, maxTempC - defaultTempC) * steamCpKj) / 1000;
         this.steamGens.push({
           machine: m,
           steamBoxIdx: indices[0],
-          maxSteamPerSec: isTurbine
-            ? CAPYTORIO_STEAM_TURBINE_MAX_STEAM_PER_SEC
-            : CAPYTORIO_STEAM_ENGINE_MAX_STEAM_PER_SEC,
-          maxPowerMw: isTurbine
-            ? CAPYTORIO_STEAM_TURBINE_MAX_POWER_MW
-            : CAPYTORIO_STEAM_ENGINE_MAX_POWER_MW,
-          maxTempC: isTurbine ? 500 : 165,
+          maxSteamPerSec,
+          maxPowerMw,
+          maxTempC,
           hasExternalConnection: false,
           availableSteamThisTick: 0,
           lastPotentialMw: 0,
@@ -2054,7 +2060,8 @@ export class CapytorioFluidNetwork {
     if (free <= 1e-6) return 0;
     const add = Math.min(amount, free);
     const spec = CAPYTORIO_FLUID_SPECS[fluidId];
-    const inTemp = temperature ?? spec.defaultTemperature;
+    const inTemp =
+      temperature !== undefined && Number.isFinite(temperature) ? temperature : spec.defaultTemperature;
     if (!seg.fluidId || seg.amount <= 1e-6) {
       seg.fluidId = fluidId;
       seg.amount = add;
@@ -2092,7 +2099,12 @@ export class CapytorioFluidNetwork {
    */
   public hasMachineFluidIngredients(
     machineId: number,
-    fluidIngredients: readonly { fluid: CapytorioFluidId; amount: number }[]
+    fluidIngredients: readonly {
+      fluid: CapytorioFluidId;
+      amount: number;
+      minimumTemperature?: number;
+      maximumTemperature?: number;
+    }[]
   ): boolean {
     const indices = this.boxIndicesByMachineId.get(machineId);
     if (!indices || indices.length === 0) return false;
@@ -2105,6 +2117,12 @@ export class CapytorioFluidNetwork {
         if (box.filterFluidId && box.filterFluidId !== req.fluid) continue;
         const seg = this.segmentById.get(box.segmentId);
         if (seg && seg.fluidId === req.fluid && seg.amount >= req.amount - 1e-5) {
+          if (req.minimumTemperature !== undefined && seg.temperature < req.minimumTemperature - 1e-3) {
+            continue;
+          }
+          if (req.maximumTemperature !== undefined && seg.temperature > req.maximumTemperature + 1e-3) {
+            continue;
+          }
           foundEnough = true;
           break;
         }
@@ -2168,7 +2186,12 @@ export class CapytorioFluidNetwork {
    */
   public consumeMachineFluidIngredients(
     machineId: number,
-    fluidIngredients: readonly { fluid: CapytorioFluidId; amount: number }[]
+    fluidIngredients: readonly {
+      fluid: CapytorioFluidId;
+      amount: number;
+      minimumTemperature?: number;
+      maximumTemperature?: number;
+    }[]
   ): void {
     const indices = this.boxIndicesByMachineId.get(machineId);
     if (!indices) return;
@@ -2180,6 +2203,12 @@ export class CapytorioFluidNetwork {
         if (box.filterFluidId && box.filterFluidId !== req.fluid) continue;
         const seg = this.segmentById.get(box.segmentId);
         if (seg && seg.fluidId === req.fluid && seg.amount >= req.amount - 1e-5) {
+          if (req.minimumTemperature !== undefined && seg.temperature < req.minimumTemperature - 1e-3) {
+            continue;
+          }
+          if (req.maximumTemperature !== undefined && seg.temperature > req.maximumTemperature + 1e-3) {
+            continue;
+          }
           const pulled = this.pullFluidFromSegment(seg.segmentId, req.fluid, req.amount);
           if (pulled > 1e-6 && this.onFluidConsumedHook) {
             this.onFluidConsumedHook(req.fluid, pulled);
@@ -2845,6 +2874,9 @@ export class CapytorioFluidNetwork {
     }
 
     // 4. Boilers (60/s 165 C Steam) & Heat Exchangers (103/s 500 C Steam from >= 500 C Heat pipes)
+    const steamSpec = CAPYTORIO_FLUID_SPECS.steam;
+    const defaultSteamTempC = steamSpec.defaultTemperature;
+    const steamCpKj = getCapytorioFluidHeatCapacityKj('steam');
     for (let i = 0; i < this.boilers.length; i++) {
       const b = this.boilers[i];
       b.machine.lastBoilerLoad01 = 0;
@@ -2855,14 +2887,22 @@ export class CapytorioFluidNetwork {
       if (sSeg.allowedFluidIds && !sSeg.allowedFluidIds.includes('steam')) continue;
       if (sSeg.fluidId && sSeg.fluidId !== 'steam' && sSeg.amount > 1e-4) continue;
 
+      const boilerQualityMult = getCapytorioQualityStatMultiplierFast(b.machine.quality);
+      const safeWaterTempC = Number.isFinite(wSeg.temperature) ? wSeg.temperature : defaultSteamTempC;
+
       if (b.isHeatExchanger) {
-        const maxBoil = CAPYTORIO_HEAT_EXCHANGER_STEAM_RATE_PER_SEC * safeDt; // Factorio 2.1.26 Heat Exchanger: 10 MW, 10.3/s Water -> 103/s 500 C Steam
+        // Factorio 2.1.26 Heat Exchanger: 10 MW * quality, waterInTemp -> 500 C steam using catalog heat_capacity
+        const targetSteamTempC = 500;
+        const waterInTempC = Math.max(defaultSteamTempC, Math.min(targetSteamTempC - 1, safeWaterTempC));
+        const energyPerUnitSteamMj = ((targetSteamTempC - waterInTempC) * steamCpKj) / 1000;
+        const thermalPowerMw = 10.0 * boilerQualityMult;
+        const maxBoil = energyPerUnitSteamMj > 1e-9 ? (thermalPowerMw / energyPerUnitSteamMj) * safeDt : 0;
         const freeSteam = Math.max(0, sSeg.capacity - sSeg.amount);
         const maxSteamFromWater = wSeg.amount * CAPYTORIO_WATER_TO_STEAM_RATIO;
         const targetBoil = Math.min(maxBoil, maxSteamFromWater, freeSteam);
         if (targetBoil > 1e-6) {
           const fracOfMax = maxBoil > 0 ? targetBoil / maxBoil : 0;
-          const reqMj = 10.0 * safeDt * fracOfMax;
+          const reqMj = thermalPowerMw * safeDt * fracOfMax;
           const thermalRatio = drawHeatForExchanger ? drawHeatForExchanger(b.machine.id, reqMj) : 0;
           const boiled = targetBoil * thermalRatio;
           if (boiled > 1e-6) {
@@ -2871,7 +2911,7 @@ export class CapytorioFluidNetwork {
               'water',
               boiled / CAPYTORIO_WATER_TO_STEAM_RATIO
             );
-            const steamPushed = this.pushFluidToSegment(sSeg.segmentId, 'steam', boiled, 500);
+            const steamPushed = this.pushFluidToSegment(sSeg.segmentId, 'steam', boiled, targetSteamTempC);
             if (waterPulled > 1e-6 && this.onFluidConsumedHook) {
               this.onFluidConsumedHook('water', waterPulled);
             }
@@ -2885,7 +2925,12 @@ export class CapytorioFluidNetwork {
       }
 
       if (b.machine.fuelTimer <= 0) continue;
-      const maxBoil = CAPYTORIO_BOILER_STEAM_RATE_PER_SEC * safeDt;
+      // Factorio 2.1.26 Boiler: 1.8 MW * quality, waterInTemp -> 165 C steam using catalog heat_capacity
+      const targetSteamTempC = 165;
+      const waterInTempC = Math.max(defaultSteamTempC, Math.min(targetSteamTempC - 1, safeWaterTempC));
+      const energyPerUnitSteamMj = ((targetSteamTempC - waterInTempC) * steamCpKj) / 1000;
+      const boilerPowerMw = 1.8 * boilerQualityMult;
+      const maxBoil = energyPerUnitSteamMj > 1e-9 ? (boilerPowerMw / energyPerUnitSteamMj) * safeDt : 0;
       const freeSteam = Math.max(0, sSeg.capacity - sSeg.amount);
       const maxSteamFromWater = wSeg.amount * CAPYTORIO_WATER_TO_STEAM_RATIO;
       const boiled = Math.min(maxBoil, maxSteamFromWater, freeSteam);
@@ -2895,7 +2940,7 @@ export class CapytorioFluidNetwork {
           'water',
           boiled / CAPYTORIO_WATER_TO_STEAM_RATIO
         );
-        const steamPushed = this.pushFluidToSegment(sSeg.segmentId, 'steam', boiled, 165);
+        const steamPushed = this.pushFluidToSegment(sSeg.segmentId, 'steam', boiled, targetSteamTempC);
         if (waterPulled > 1e-6 && this.onFluidConsumedHook) {
           this.onFluidConsumedHook('water', waterPulled);
         }
@@ -2914,8 +2959,9 @@ export class CapytorioFluidNetwork {
         sg.lastPotentialMw = 0;
         continue;
       }
+      const sgQualityMult = getCapytorioQualityStatMultiplierFast(sg.machine.quality);
       const sSeg = this.segmentById.get(this.boxes[sg.steamBoxIdx].segmentId);
-      const maxNeed = sg.maxSteamPerSec * safeDt;
+      const maxNeed = sg.maxSteamPerSec * sgQualityMult * safeDt;
       if (!sSeg || sSeg.fluidId !== 'steam' || sSeg.amount <= 1e-5 || maxNeed <= 0) {
         sg.availableSteamThisTick = 0;
         sg.lastPotentialMw = 0;
@@ -2923,13 +2969,15 @@ export class CapytorioFluidNetwork {
       } else {
         const avail = Math.min(maxNeed, sSeg.amount);
         const ratio = avail / maxNeed;
-        // Authentic Factorio 2.1.26 thermal scaling:
-        // Steam engine maxTempC = 165 -> /150 (0.9 MW at 165 C);
-        // Steam turbine maxTempC = 500 -> /485 (1.80 MW at 165 C, 5.82 MW at 500 C).
-        const tempDenom = Math.max(1, sg.maxTempC - 15);
-        const tempScale = Math.max(0.05, Math.min(1.0, (sSeg.temperature - 15) / tempDenom));
-        sg.availableSteamThisTick = avail;
-        sg.lastPotentialMw = sg.maxPowerMw * ratio * tempScale;
+        // Authentic Factorio 2.1.26 enthalpy scaling (zero artificial floor: 15 C steam = 0 MW):
+        // Steam engine maxTempC = 165 -> /150 (0.9 MW * quality at 165 C);
+        // Steam turbine maxTempC = 500 -> /485 (1.80 MW * quality at 165 C, 5.82 MW * quality at 500 C).
+        const safeSteamTempC = Number.isFinite(sSeg.temperature) ? sSeg.temperature : defaultSteamTempC;
+        const tempDenom = Math.max(1, sg.maxTempC - defaultSteamTempC);
+        const deltaT = Math.max(0, Math.min(sg.maxTempC, safeSteamTempC) - defaultSteamTempC);
+        const tempScale = deltaT / tempDenom;
+        sg.availableSteamThisTick = tempScale > 1e-6 ? avail : 0;
+        sg.lastPotentialMw = sg.maxPowerMw * sgQualityMult * ratio * tempScale;
         sg.machine.steamSupplyMw = sg.lastPotentialMw;
       }
     }

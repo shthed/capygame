@@ -968,11 +968,20 @@ test('Penguin World 12: 5x5 Cryogenic plant (8 slots, Fluoroketone loop) + 6x6 F
     insHeat.temperatureC = 400;
     engine.placeMachine('substation', dry.gx - 2, dry.gz + 4, 0);
 
-    // Feed Fluoroketone (cold) into reactor's input fluidbox
-    if (reactor.fluidBoxes && reactor.fluidBoxes.length > 0) {
-      reactor.fluidBoxes[0].fluidId = 'fluoroketone_cold';
-      reactor.fluidBoxes[0].amount = 100;
-    }
+    // Verify strict Wave 2 thermodynamics: without piped fluoroketone_cold, Fusion reactor must NOT produce power
+    engine.ensureFluidNetworkSynced();
+    reactor.inputBuffer.fusion_power_cell = 2;
+    engine.step(0.1);
+    assert.equal(
+      generator.steamSupplyMw ?? 0,
+      0,
+      'Fusion reactor without piped fluoroketone_cold must produce 0 MW (no silent unpiped fallback)'
+    );
+
+    // Feed real piped Fluoroketone (cold) into reactor's input segment
+    const coldSeg1 = engine.fluidNetwork.getMachineBoxSegment(reactor.id, 0);
+    assert.ok(coldSeg1, 'Fusion reactor must expose fluoroketone_cold input segment');
+    engine.fluidNetwork.pushFluidToSegment(coldSeg1.segmentId, 'fluoroketone_cold', 200, -150);
 
     // Step enough for inserter to load cell and Fusion reactor -> Fusion generator to produce 50 MW + hot exhaust
     for (let i = 0; i < 30; i++) {
@@ -989,23 +998,35 @@ test('Penguin World 12: 5x5 Cryogenic plant (8 slots, Fluoroketone loop) + 6x6 F
       (generator.steamSupplyMw ?? 0) >= FUSION_GENERATOR_MAX_MW - 0.1,
       `Direct-coupled Fusion generator must output ${FUSION_GENERATOR_MAX_MW} MW (got ${generator.steamSupplyMw ?? 0})`
     );
+    const plasmaSeg1 = engine.fluidNetwork.getMachineBoxSegment(generator.id, 0);
+    assert.ok(
+      plasmaSeg1 && plasmaSeg1.fluidId === 'fusion_plasma' && plasmaSeg1.temperature >= 1_000_000 - 1,
+      `Generator input must contain real 1M C fusion_plasma (got fluid=${plasmaSeg1?.fluidId}, temp=${plasmaSeg1?.temperature})`
+    );
     const hotExhaust = generator.fluidBoxes?.find((fb) => fb.fluidId === 'fluoroketone_hot')?.amount ?? 0;
     assert.ok(hotExhaust > 0, `Fusion generator must emit Fluoroketone (hot) exhaust for Cryogenic cooling (got ${hotExhaust})`);
     assert.ok((penguin_world.serialize().totalFusionPowerMwh ?? 0) > 0, 'Penguin World telemetry must track Fusion MWh generated');
 
-    // Add a second touching Fusion reactor (dir=2 so South-to-South fluoroketone_cold ports align) to verify +100% neighbor bonus!
+    // Add a second touching Fusion reactor (dir=2 so South-to-South fluoroketone_cold ports align) to verify +100% neighbor bonus & 2M C plasma!
     const reactor2Res = engine.placeMachine('fusion_reactor', dry.gx, dry.gz + 12, 2);
     assert.equal(reactor2Res.ok, true, `Second Fusion reactor must place cleanly: ${reactor2Res.reason}`);
     const reactor2 = reactor2Res.machine!;
     reactor2.inputBuffer.fusion_power_cell = 2;
-    if (reactor2.fluidBoxes && reactor2.fluidBoxes.length > 0) {
-      reactor2.fluidBoxes[0].fluidId = 'fluoroketone_cold';
-      reactor2.fluidBoxes[0].amount = 100;
+    engine.ensureFluidNetworkSynced();
+    const coldSeg2 = engine.fluidNetwork.getMachineBoxSegment(reactor2.id, 0);
+    assert.ok(coldSeg2);
+    engine.fluidNetwork.pushFluidToSegment(coldSeg2.segmentId, 'fluoroketone_cold', 200, -150);
+    for (let i = 0; i < 5; i++) {
+      engine.step(0.1);
     }
-    engine.step(0.1);
     assert.ok(
       (reactor.heatNeighborBonus ?? 0) >= 1.0,
       `Touching active Fusion reactors must gain +100% neighbor bonus (got ${reactor.heatNeighborBonus ?? 0})`
+    );
+    const plasmaSegAfterNeighbor = engine.fluidNetwork.getMachineBoxSegment(reactor.id, 1);
+    assert.ok(
+      plasmaSegAfterNeighbor && plasmaSegAfterNeighbor.temperature > 1_200_000,
+      `Neighbor-boosted Fusion reactor must raise fusion_plasma temperature toward 2M C (got ${plasmaSegAfterNeighbor?.temperature})`
     );
   } finally {
     setActiveCapytorioPlanet('capys_world');

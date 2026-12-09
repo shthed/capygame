@@ -2349,6 +2349,144 @@ test('PR 2 (FFF-442): Bidirectional mixing lock + auto-merge after flush, unidir
   assert.equal(cRestored.circuitNetwork.getSignalValueForMachine(cRestored.getMachineAt(3, 3)!.id, 'water'), 142);
 });
 
+test('Factorio parity wave 2: heat_capacity thermodynamics, 15C steam zero-output, quality generators, recipe temperature bounds & v7 fluid temp range', () => {
+  // 1. Canonical fluids.lua heat_capacity parsing
+  assert.ok(Math.abs((CAPYTORIO_FLUID_SPECS.water.heatCapacityKj ?? 0) - 2.0) < 1e-6, 'water heat_capacity must be 2.0 kJ');
+  assert.ok(Math.abs((CAPYTORIO_FLUID_SPECS.steam.heatCapacityKj ?? 0) - 0.2) < 1e-6, 'steam heat_capacity must be 0.2 kJ');
+  assert.ok(Math.abs((CAPYTORIO_FLUID_SPECS.fusion_plasma.heatCapacityKj ?? 0) - 0.025) < 1e-6, 'fusion_plasma heat_capacity must be 0.025 kJ (25 J)');
+
+  // 2. 15C steam produces exactly 0 MW and consumes 0 steam (no 0.05 floor)
+  const coldEngine = new CapytorioFactoryEngine();
+  coldEngine.freeBuildMode = true;
+  coldEngine.placeMachine('substation', 0, -4, 0);
+  const loadAsm = coldEngine.placeMachine('assembling_machine_1', 0, -1, 0).machine!;
+  loadAsm.recipeId = 'iron_gear_wheel';
+  loadAsm.inputBuffer.iron_plate = 100;
+  const se = coldEngine.placeMachine('steam_engine', 4, 0, 0).machine!;
+  // Steam engine (3x5, dir=0) has steam port on North (5, -1)
+  coldEngine.placeMachine('pipe', 5, -1, 0);
+  coldEngine.ensureFluidNetworkSynced();
+  const seSeg = coldEngine.fluidNetwork.getMachineBoxSegment(se.id, 0)!;
+  coldEngine.fluidNetwork.pushFluidToSegment(seSeg.segmentId, 'steam', 200, 15);
+  const beforeSteam = seSeg.amount;
+  coldEngine.step(0.5);
+  assert.equal(se.steamSupplyMw, 0, '15C steam must produce exactly 0 MW');
+  assert.equal(seSeg.amount, beforeSteam, '15C steam must not be wasted by an idle 0 MW Steam engine');
+
+  // 3. Quality scaling on Solar Panel (Legendary 2.5x -> 150 kW) and Steam Turbine (Legendary 2.5x -> 14.55 MW)
+  const qEngine = new CapytorioFactoryEngine();
+  qEngine.freeBuildMode = true;
+  qEngine.placeMachine('substation', 0, 0, 0);
+  const legSolar = qEngine.placeMachine('solar_panel', 4, 0, 0).machine!;
+  legSolar.quality = 'legendary';
+  const legTurbine = qEngine.placeMachine('steam_turbine', -5, 0, 0).machine!;
+  legTurbine.quality = 'legendary';
+  // Connect pipe to steam_turbine North port (-4, -1) so hasExternalConnection is true
+  qEngine.placeMachine('pipe', -4, -1, 0);
+  // High load so turbine runs at full rated capacity
+  for (let i = 0; i < 12; i++) {
+    const r = qEngine.placeMachine('radar', -8 + i * 3, 6, 0).machine;
+    if (r) r.quality = 'legendary';
+  }
+  qEngine.ensureFluidNetworkSynced();
+  const turbSeg = qEngine.fluidNetwork.getMachineBoxSegment(legTurbine.id, 0)!;
+  qEngine.fluidNetwork.pushFluidToSegment(turbSeg.segmentId, 'steam', 200, 500);
+  qEngine.step(0.05);
+  const netInfo = qEngine.getElectricNetworkSnapshot();
+  const solarRow = netInfo?.producers.find((p) => p.variantId === 'solar_panel');
+  assert.ok(solarRow, 'Electric network info must include solar_panel producer row');
+  assert.ok(
+    Math.abs(solarRow.maxMw - 0.15) < 0.002,
+    `Legendary solar panel maxMw must be 0.15 MW (150 kW), got ${solarRow.maxMw}`
+  );
+  assert.ok(
+    Math.abs((legTurbine.steamSupplyMw ?? 0) - 14.55) < 0.15,
+    `Legendary steam turbine at 500C under full load must output ~14.55 MW (2.5x 5.82 MW), got ${(legTurbine.steamSupplyMw ?? 0).toFixed(3)}`
+  );
+
+  // 4. Boiler enthalpy respects incoming water temperature (90C water -> double steam output vs 15C water) and quality (2.5x)
+  const bEngine = new CapytorioFactoryEngine();
+  bEngine.freeBuildMode = true;
+  const boilerCold = bEngine.placeMachine('boiler', 0, 0, 0).machine!;
+  boilerCold.inputBuffer.coal = 50;
+  const pipeCold = bEngine.placeMachine('pipe', 1, -1, 0).machine!;
+  const boilerHot = bEngine.placeMachine('boiler', 10, 0, 0).machine!;
+  boilerHot.inputBuffer.coal = 50;
+  const pipeHot = bEngine.placeMachine('pipe', 11, -1, 0).machine!;
+  const boilerLeg = bEngine.placeMachine('boiler', 20, 0, 0).machine!;
+  boilerLeg.quality = 'legendary';
+  boilerLeg.inputBuffer.coal = 50;
+  const pipeLeg = bEngine.placeMachine('pipe', 21, -1, 0).machine!;
+  bEngine.ensureFluidNetworkSynced();
+  const coldWaterSeg = bEngine.fluidNetwork.getMachineBoxSegment(boilerCold.id, 0)!;
+  const hotWaterSeg = bEngine.fluidNetwork.getMachineBoxSegment(boilerHot.id, 0)!;
+  const legWaterSeg = bEngine.fluidNetwork.getMachineBoxSegment(boilerLeg.id, 0)!;
+  bEngine.fluidNetwork.pushFluidToSegment(coldWaterSeg.segmentId, 'water', 200, 15);
+  bEngine.fluidNetwork.pushFluidToSegment(hotWaterSeg.segmentId, 'water', 200, 90);
+  bEngine.fluidNetwork.pushFluidToSegment(legWaterSeg.segmentId, 'water', 200, 15);
+  bEngine.step(0.5);
+  const coldSteamAmt = bEngine.fluidNetwork.getMachineBoxSegment(pipeCold.id, 0)!.amount;
+  const hotSteamAmt = bEngine.fluidNetwork.getMachineBoxSegment(pipeHot.id, 0)!.amount;
+  const legSteamAmt = bEngine.fluidNetwork.getMachineBoxSegment(pipeLeg.id, 0)!.amount;
+  assert.ok(
+    hotSteamAmt > coldSteamAmt * 1.9 && hotSteamAmt < coldSteamAmt * 2.1,
+    `90C water requires half the deltaT (75C vs 150C) so boiler must produce ~2x steam (cold=${coldSteamAmt.toFixed(2)}, hot=${hotSteamAmt.toFixed(2)})`
+  );
+  assert.ok(
+    legSteamAmt > coldSteamAmt * 2.4 && legSteamAmt < coldSteamAmt * 2.6,
+    `Legendary boiler (2.5x -> 4.5 MW) must produce 2.5x steam (cold=${coldSteamAmt.toFixed(2)}, leg=${legSteamAmt.toFixed(2)})`
+  );
+  // Strict energy conservation: Legendary boiler must consume fuel 2.5x faster (no free energy)
+  const normalCoalUsed = 50 - (boilerCold.inputBuffer.coal ?? 0) - boilerCold.fuelTimer / (4 / 1.8);
+  const legCoalUsed = 50 - (boilerLeg.inputBuffer.coal ?? 0) - boilerLeg.fuelTimer / (4 / 4.5);
+  assert.ok(
+    legCoalUsed > normalCoalUsed * 2.4 && legCoalUsed < normalCoalUsed * 2.6,
+    `Legendary boiler must burn 2.5x coal energy for 2.5x steam (normal=${normalCoalUsed.toFixed(4)}, leg=${legCoalUsed.toFixed(4)})`
+  );
+
+  // 5. Recipe fluid ingredient minimumTemperature / maximumTemperature enforcement
+  const tEngine = new CapytorioFactoryEngine();
+  tEngine.freeBuildMode = true;
+  const ref = tEngine.placeMachine('oil_refinery', 0, 0, 0).machine!;
+  tEngine.setAssemblerRecipeAt(0, 0, 'coal_liquefaction');
+  tEngine.ensureFluidNetworkSynced();
+  const steamBoxIdx = tEngine.fluidNetwork.getMachineBoxSegment(ref.id, 1)?.filterFluidId === 'steam' ? 1 : 0;
+  const refSteamSeg = tEngine.fluidNetwork.getMachineBoxSegment(ref.id, steamBoxIdx)!;
+  tEngine.fluidNetwork.pushFluidToSegment(refSteamSeg.segmentId, 'steam', 100, 165);
+  assert.equal(
+    tEngine.fluidNetwork.hasMachineFluidIngredients(ref.id, [{ fluid: 'steam', amount: 50, minimumTemperature: 200 }]),
+    false,
+    '165C steam must fail minimumTemperature=200 check'
+  );
+  assert.equal(
+    tEngine.fluidNetwork.hasMachineFluidIngredients(ref.id, [{ fluid: 'steam', amount: 50, maximumTemperature: 150 }]),
+    false,
+    '165C steam must fail maximumTemperature=150 check'
+  );
+  assert.equal(
+    tEngine.fluidNetwork.hasMachineFluidIngredients(ref.id, [{ fluid: 'steam', amount: 50, minimumTemperature: 165, maximumTemperature: 500 }]),
+    true,
+    '165C steam must pass [165, 500] temperature bounds'
+  );
+
+  // 6. v7 save/load preserves cryogenic (-150C) and fusion plasma (2,500,000C) fluid temperatures
+  const sEngine = new CapytorioFactoryEngine();
+  sEngine.freeBuildMode = true;
+  const coldPipe = sEngine.placeMachine('pipe', 0, 0, 0).machine!;
+  const plasmaPipe = sEngine.placeMachine('pipe', 4, 0, 0).machine!;
+  sEngine.ensureFluidNetworkSynced();
+  sEngine.fluidNetwork.pushFluidToSegment(sEngine.fluidNetwork.getMachineBoxSegment(coldPipe.id, 0)!.segmentId, 'fluoroketone_cold', 50, -150);
+  sEngine.fluidNetwork.pushFluidToSegment(sEngine.fluidNetwork.getMachineBoxSegment(plasmaPipe.id, 0)!.segmentId, 'fusion_plasma', 25, 2_500_000);
+  sEngine.step(0.05);
+  const saved = sEngine.serialize();
+  const restored = new CapytorioFactoryEngine(saved);
+  restored.ensureFluidNetworkSynced();
+  const restoredCold = restored.fluidNetwork.getMachineBoxSegment(restored.getMachineAt(0, 0)!.id, 0)!;
+  const restoredPlasma = restored.fluidNetwork.getMachineBoxSegment(restored.getMachineAt(4, 0)!.id, 0)!;
+  assert.ok(Math.abs(restoredCold.temperature - -150) < 0.5, `Cryogenic -150C must survive v7 save/load (got ${restoredCold.temperature})`);
+  assert.ok(Math.abs(restoredPlasma.temperature - 2_500_000) < 100, `Fusion plasma 2.5M C must survive v7 save/load (got ${restoredPlasma.temperature})`);
+});
+
 
 
 

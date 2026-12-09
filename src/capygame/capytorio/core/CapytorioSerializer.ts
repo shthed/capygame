@@ -398,8 +398,8 @@ export function serializeCapytorioSurfaceSnapshot(
         ? {
             fluidBoxes: m.fluidBoxes.map((fb) => ({
               fluidId: fb.fluidId,
-              amount: +Math.max(0, fb.amount).toFixed(2),
-              temperature: +Math.max(15, Math.min(1000, fb.temperature)).toFixed(1),
+              amount: +Math.max(0, Number.isFinite(fb.amount) ? fb.amount : 0).toFixed(2),
+              temperature: +Math.max(-273, Math.min(10_000_000, Number.isFinite(fb.temperature) ? fb.temperature : 15)).toFixed(1),
             })),
           }
         : {}),
@@ -1613,7 +1613,7 @@ export function hydrateCapytorioSurfaceSnapshot(
                   : 0;
               const temp =
                 fb && typeof fb.temperature === 'number' && Number.isFinite(fb.temperature)
-                  ? Math.max(15, Math.min(1000, fb.temperature))
+                  ? Math.max(-273, Math.min(10_000_000, fb.temperature))
                   : 15;
               return { fluidId: amt > 1e-4 ? validFluid : null, amount: amt, temperature: temp };
             })

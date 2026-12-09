@@ -127,6 +127,7 @@ export interface CapytorioFluidSpec {
   maxTemperature: number;
   gasTemperature?: number;
   heatCapacity?: string;
+  heatCapacityKj?: number;
   fuelValue?: string;
   colorHex: number;
   cssColor: string;
@@ -136,28 +137,28 @@ export interface CapytorioFluidSpec {
 }
 
 export const CAPYTORIO_FLUID_SPECS: Record<CapytorioFluidId, CapytorioFluidSpec> = {
-  water: { id: 'water', name: 'Water', shortName: 'Water', defaultTemperature: 15, maxTemperature: 100, heatCapacity: '2kJ', colorHex: 0x0088cc, cssColor: '#0088cc', autoBarrel: true, status: 'live' },
-  steam: { id: 'steam', name: 'Steam', shortName: 'Steam', defaultTemperature: 15, maxTemperature: 500, heatCapacity: '0.2kJ', colorHex: 0xe2e8f0, cssColor: '#e2e8f0', autoBarrel: false, status: 'live' },
-  crude_oil: { id: 'crude_oil', name: 'Crude oil', shortName: 'Crude oil', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x1e1b24, cssColor: '#4c1d95', autoBarrel: true, status: 'live' },
-  heavy_oil: { id: 'heavy_oil', name: 'Heavy oil', shortName: 'Heavy oil', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xb45309, cssColor: '#b45309', autoBarrel: true, status: 'live' },
-  light_oil: { id: 'light_oil', name: 'Light oil', shortName: 'Light oil', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xd97706, cssColor: '#d97706', autoBarrel: true, status: 'live' },
-  petroleum_gas: { id: 'petroleum_gas', name: 'Petroleum gas', shortName: 'Petrol gas', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x9333ea, cssColor: '#9333ea', autoBarrel: true, status: 'live' },
-  lubricant: { id: 'lubricant', name: 'Lubricant', shortName: 'Lubricant', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x16a34a, cssColor: '#16a34a', autoBarrel: true, status: 'live' },
-  sulfuric_acid: { id: 'sulfuric_acid', name: 'Sulfuric acid', shortName: 'Sulf acid', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xeab308, cssColor: '#eab308', autoBarrel: true, status: 'live' },
-  thruster_fuel: { id: 'thruster_fuel', name: 'Thruster fuel', shortName: 'Thr fuel', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', fuelValue: '50kJ', colorHex: 0xdc3d24, cssColor: '#dc3d24', autoBarrel: false, status: 'live' },
-  thruster_oxidizer: { id: 'thruster_oxidizer', name: 'Thruster oxidizer', shortName: 'Thr ox', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', fuelValue: '50kJ', colorHex: 0x1e8ff0, cssColor: '#1e8ff0', autoBarrel: false, status: 'live' },
-  lava: { id: 'lava', name: 'Lava', shortName: 'Lava', defaultTemperature: 1500, maxTemperature: 1500, heatCapacity: '0.2kJ', colorHex: 0xff661a, cssColor: '#ff661a', autoBarrel: false, status: 'live' },
-  molten_iron: { id: 'molten_iron', name: 'Molten iron', shortName: 'Molt iron', defaultTemperature: 1500, maxTemperature: 1500, heatCapacity: '0.2kJ', colorHex: 0x3b82f6, cssColor: '#3b82f6', autoBarrel: false, status: 'live' },
-  molten_copper: { id: 'molten_copper', name: 'Molten copper', shortName: 'Molt cop', defaultTemperature: 1100, maxTemperature: 1100, heatCapacity: '0.2kJ', colorHex: 0xea580c, cssColor: '#ea580c', autoBarrel: false, status: 'live' },
-  holmium_solution: { id: 'holmium_solution', name: 'Holmium solution', shortName: 'Holm sol', defaultTemperature: 15, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xc026d3, cssColor: '#c026d3', autoBarrel: false, status: 'live' },
-  electrolyte: { id: 'electrolyte', name: 'Electrolyte', shortName: 'Electrol', defaultTemperature: 15, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xe11d48, cssColor: '#e11d48', autoBarrel: false, status: 'live' },
-  ammoniacal_solution: { id: 'ammoniacal_solution', name: 'Ammoniacal solution', shortName: 'Ammon sol', defaultTemperature: -50, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x1d4ed8, cssColor: '#1d4ed8', autoBarrel: false, status: 'live' },
-  ammonia: { id: 'ammonia', name: 'Ammonia', shortName: 'Ammonia', defaultTemperature: -35, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x3b82f6, cssColor: '#3b82f6', autoBarrel: false, status: 'live' },
-  fluorine: { id: 'fluorine', name: 'Fluorine', shortName: 'Fluorine', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0x10b981, cssColor: '#10b981', autoBarrel: false, status: 'live' },
-  fluoroketone_cold: { id: 'fluoroketone_cold', name: 'Fluoroketone (cold)', shortName: 'FK cold', defaultTemperature: -150, maxTemperature: 180, heatCapacity: '1kJ', colorHex: 0x14b8a6, cssColor: '#14b8a6', autoBarrel: true, status: 'live' },
-  fluoroketone_hot: { id: 'fluoroketone_hot', name: 'Fluoroketone (hot)', shortName: 'FK hot', defaultTemperature: 180, maxTemperature: 180, heatCapacity: '1kJ', colorHex: 0x84cc16, cssColor: '#84cc16', autoBarrel: true, status: 'live' },
-  lithium_brine: { id: 'lithium_brine', name: 'Lithium brine', shortName: 'Li brine', defaultTemperature: 15, maxTemperature: 100, heatCapacity: '0.2kJ', colorHex: 0xcbd5e1, cssColor: '#cbd5e1', autoBarrel: false, status: 'live' },
-  fusion_plasma: { id: 'fusion_plasma', name: 'Fusion plasma', shortName: 'Plasma', defaultTemperature: 1000000, maxTemperature: 10000000, heatCapacity: '25J', colorHex: 0x38bdf8, cssColor: '#38bdf8', autoBarrel: false, status: 'live' },
+  water: { id: 'water', name: 'Water', shortName: 'Water', defaultTemperature: 15, maxTemperature: 100, heatCapacity: '2kJ', heatCapacityKj: 2.0, colorHex: 0x0088cc, cssColor: '#0088cc', autoBarrel: true, status: 'live' },
+  steam: { id: 'steam', name: 'Steam', shortName: 'Steam', defaultTemperature: 15, maxTemperature: 500, heatCapacity: '0.2kJ', heatCapacityKj: 0.2, colorHex: 0xe2e8f0, cssColor: '#e2e8f0', autoBarrel: false, status: 'live' },
+  crude_oil: { id: 'crude_oil', name: 'Crude oil', shortName: 'Crude oil', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', heatCapacityKj: 0.2, colorHex: 0x1e1b24, cssColor: '#4c1d95', autoBarrel: true, status: 'live' },
+  heavy_oil: { id: 'heavy_oil', name: 'Heavy oil', shortName: 'Heavy oil', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', heatCapacityKj: 0.2, colorHex: 0xb45309, cssColor: '#b45309', autoBarrel: true, status: 'live' },
+  light_oil: { id: 'light_oil', name: 'Light oil', shortName: 'Light oil', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', heatCapacityKj: 0.2, colorHex: 0xd97706, cssColor: '#d97706', autoBarrel: true, status: 'live' },
+  petroleum_gas: { id: 'petroleum_gas', name: 'Petroleum gas', shortName: 'Petrol gas', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', heatCapacityKj: 0.2, colorHex: 0x9333ea, cssColor: '#9333ea', autoBarrel: true, status: 'live' },
+  lubricant: { id: 'lubricant', name: 'Lubricant', shortName: 'Lubricant', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', heatCapacityKj: 0.2, colorHex: 0x16a34a, cssColor: '#16a34a', autoBarrel: true, status: 'live' },
+  sulfuric_acid: { id: 'sulfuric_acid', name: 'Sulfuric acid', shortName: 'Sulf acid', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', heatCapacityKj: 0.2, colorHex: 0xeab308, cssColor: '#eab308', autoBarrel: true, status: 'live' },
+  thruster_fuel: { id: 'thruster_fuel', name: 'Thruster fuel', shortName: 'Thr fuel', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', heatCapacityKj: 0.2, fuelValue: '50kJ', colorHex: 0xdc3d24, cssColor: '#dc3d24', autoBarrel: false, status: 'live' },
+  thruster_oxidizer: { id: 'thruster_oxidizer', name: 'Thruster oxidizer', shortName: 'Thr ox', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', heatCapacityKj: 0.2, fuelValue: '50kJ', colorHex: 0x1e8ff0, cssColor: '#1e8ff0', autoBarrel: false, status: 'live' },
+  lava: { id: 'lava', name: 'Lava', shortName: 'Lava', defaultTemperature: 1500, maxTemperature: 1500, heatCapacity: '0.2kJ', heatCapacityKj: 0.2, colorHex: 0xff661a, cssColor: '#ff661a', autoBarrel: false, status: 'live' },
+  molten_iron: { id: 'molten_iron', name: 'Molten iron', shortName: 'Molt iron', defaultTemperature: 1500, maxTemperature: 1500, heatCapacity: '0.2kJ', heatCapacityKj: 0.2, colorHex: 0x3b82f6, cssColor: '#3b82f6', autoBarrel: false, status: 'live' },
+  molten_copper: { id: 'molten_copper', name: 'Molten copper', shortName: 'Molt cop', defaultTemperature: 1100, maxTemperature: 1100, heatCapacity: '0.2kJ', heatCapacityKj: 0.2, colorHex: 0xea580c, cssColor: '#ea580c', autoBarrel: false, status: 'live' },
+  holmium_solution: { id: 'holmium_solution', name: 'Holmium solution', shortName: 'Holm sol', defaultTemperature: 15, maxTemperature: 100, heatCapacity: '0.2kJ', heatCapacityKj: 0.2, colorHex: 0xc026d3, cssColor: '#c026d3', autoBarrel: false, status: 'live' },
+  electrolyte: { id: 'electrolyte', name: 'Electrolyte', shortName: 'Electrol', defaultTemperature: 15, maxTemperature: 100, heatCapacity: '0.2kJ', heatCapacityKj: 0.2, colorHex: 0xe11d48, cssColor: '#e11d48', autoBarrel: false, status: 'live' },
+  ammoniacal_solution: { id: 'ammoniacal_solution', name: 'Ammoniacal solution', shortName: 'Ammon sol', defaultTemperature: -50, maxTemperature: 100, heatCapacity: '0.2kJ', heatCapacityKj: 0.2, colorHex: 0x1d4ed8, cssColor: '#1d4ed8', autoBarrel: false, status: 'live' },
+  ammonia: { id: 'ammonia', name: 'Ammonia', shortName: 'Ammonia', defaultTemperature: -35, maxTemperature: 100, heatCapacity: '0.2kJ', heatCapacityKj: 0.2, colorHex: 0x3b82f6, cssColor: '#3b82f6', autoBarrel: false, status: 'live' },
+  fluorine: { id: 'fluorine', name: 'Fluorine', shortName: 'Fluorine', defaultTemperature: 25, maxTemperature: 100, heatCapacity: '0.2kJ', heatCapacityKj: 0.2, colorHex: 0x10b981, cssColor: '#10b981', autoBarrel: false, status: 'live' },
+  fluoroketone_cold: { id: 'fluoroketone_cold', name: 'Fluoroketone (cold)', shortName: 'FK cold', defaultTemperature: -150, maxTemperature: 180, heatCapacity: '1kJ', heatCapacityKj: 1.0, colorHex: 0x14b8a6, cssColor: '#14b8a6', autoBarrel: true, status: 'live' },
+  fluoroketone_hot: { id: 'fluoroketone_hot', name: 'Fluoroketone (hot)', shortName: 'FK hot', defaultTemperature: 180, maxTemperature: 180, heatCapacity: '1kJ', heatCapacityKj: 1.0, colorHex: 0x84cc16, cssColor: '#84cc16', autoBarrel: true, status: 'live' },
+  lithium_brine: { id: 'lithium_brine', name: 'Lithium brine', shortName: 'Li brine', defaultTemperature: 15, maxTemperature: 100, heatCapacity: '0.2kJ', heatCapacityKj: 0.2, colorHex: 0xcbd5e1, cssColor: '#cbd5e1', autoBarrel: false, status: 'live' },
+  fusion_plasma: { id: 'fusion_plasma', name: 'Fusion plasma', shortName: 'Plasma', defaultTemperature: 1000000, maxTemperature: 10000000, heatCapacity: '25J', heatCapacityKj: 0.025, colorHex: 0x38bdf8, cssColor: '#38bdf8', autoBarrel: false, status: 'live' },
 };
 
 export function isCapytorioFluidId(id: string | null | undefined): id is CapytorioFluidId {
@@ -1038,13 +1039,19 @@ export function getCapytorioFuelEnergyMj(itemId: string | null | undefined): num
 export function getCapytorioBurnerPowerMw(m: {
   type: CapytorioMachineType;
   variantItemId?: string;
+  quality?: string;
 }): number {
   if (m.variantItemId === 'heat_exchanger') return 0;
+  let baseMw = 0;
   if (m.variantItemId && Object.prototype.hasOwnProperty.call(CAPYTORIO_BURNER_POWER_MW, m.variantItemId)) {
-    return CAPYTORIO_BURNER_POWER_MW[m.variantItemId];
+    baseMw = CAPYTORIO_BURNER_POWER_MW[m.variantItemId];
+  } else if (m.type === 'boiler') {
+    baseMw = 1.8;
   }
-  if (m.type === 'boiler') return 1.8;
-  return 0;
+  if (baseMw > 0 && (m.type === 'boiler' || m.variantItemId === 'boiler')) {
+    return baseMw * getCapytorioQualityStatMultiplierFast(m.quality);
+  }
+  return baseMw;
 }
 
 export function getCapytorioBurnerEfficiency(m: {
@@ -1056,13 +1063,13 @@ export function getCapytorioBurnerEfficiency(m: {
 
 /**
  * Returns how many active seconds 1 unit of `itemId` burns inside burner machine `m`.
- * Boilers use authentic Factorio MJ/MW scaling (`4 MJ / 1.8 MW = 2.222s` for coal at full steam load,
+ * Boilers use authentic Factorio MJ/MW scaling (`4 MJ / (1.8 MW * quality)` for coal at full steam load,
  * scaled gracefully when throttled); Heating towers apply 250% efficiency (`40 MW / 2.5 = 16 MW` fuel draw);
  * burner drills (150 kW), furnaces (90 kW), and burner inserters (144 kW) scale proportionally from exact MJ values.
  */
 export function getCapytorioBurnerFuelDurationSec(
   itemId: CapytorioItemId,
-  m: { type: CapytorioMachineType; variantItemId?: string }
+  m: { type: CapytorioMachineType; variantItemId?: string; quality?: string }
 ): number {
   if (m.variantItemId === 'heat_exchanger') return 0;
   const mj = getCapytorioFuelEnergyMj(itemId);
@@ -2088,11 +2095,36 @@ export function formatCapytorioPowerMw(mw: number): string {
   return '0 kW';
 }
 
+/** Zero-allocation catalog fluid heat capacity in kJ / (unit * degC) (e.g. water=2.0, steam=0.2, fusion_plasma=0.025). */
+export function getCapytorioFluidHeatCapacityKj(fluidId: CapytorioFluidId): number {
+  const spec = CAPYTORIO_FLUID_SPECS[fluidId];
+  if (spec) {
+    if (typeof spec.heatCapacityKj === 'number' && Number.isFinite(spec.heatCapacityKj) && spec.heatCapacityKj > 0) {
+      return spec.heatCapacityKj;
+    }
+    if (spec.heatCapacity) {
+      const raw = spec.heatCapacity.trim().toLowerCase();
+      const val = Number.parseFloat(raw);
+      if (Number.isFinite(val) && val > 0) {
+        if (raw.endsWith('gj')) return val * 1_000_000;
+        if (raw.endsWith('mj')) return val * 1_000;
+        if (raw.endsWith('kj')) return val;
+        if (raw.endsWith('j')) return val / 1_000;
+      }
+    }
+  }
+  if (fluidId === 'water') return 2.0;
+  if (fluidId === 'fusion_plasma') return 0.025;
+  if (fluidId === 'fluoroketone_cold' || fluidId === 'fluoroketone_hot') return 1.0;
+  return 0.2;
+}
+
 export function getCapytorioMachinePowerSupplyMw(
   m: {
     type: CapytorioMachineType;
     variantItemId?: string;
     tierMult?: number;
+    quality?: string;
     fuelTimer?: number;
     steamSupplyMw?: number;
     hasSteamConnection?: boolean;
@@ -2107,7 +2139,13 @@ export function getCapytorioMachinePowerSupplyMw(
     return 0;
   }
   if (v === 'solar_panel') {
-    return CAPYTORIO_SOLAR_PANEL_PEAK_MW * Math.max(0, Math.min(10, solarOutput01)) * genBonus;
+    const qualityMult = getCapytorioQualityStatMultiplierFast(m.quality);
+    return (
+      CAPYTORIO_SOLAR_PANEL_PEAK_MW *
+      qualityMult *
+      Math.max(0, Math.min(10, solarOutput01)) *
+      genBonus
+    );
   }
   if (v === 'accumulator') {
     // Accumulators buffer surplus and discharge dynamically via CapytorioElectricNetwork (300 kW max)
@@ -2559,6 +2597,8 @@ export type CapytorioRecipeGroup =
 export interface CapytorioFluidIngredient {
   fluid: CapytorioFluidId;
   amount: number;
+  minimumTemperature?: number;
+  maximumTemperature?: number;
 }
 
 export interface CapytorioFluidResult {

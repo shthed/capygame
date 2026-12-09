@@ -461,6 +461,8 @@ function parseItemAmountEntry(
   count: number;
   entryType: 'item' | 'fluid';
   temperature?: number;
+  minimumTemperature?: number;
+  maximumTemperature?: number;
   probability?: number;
   sharedProbabilityMin?: number;
   sharedProbabilityMax?: number;
@@ -473,6 +475,8 @@ function parseItemAmountEntry(
   const rawType = getString(entry, 'type')?.trim().toLowerCase();
   const entryType: 'item' | 'fluid' = rawType === 'fluid' ? 'fluid' : 'item';
   const temperature = getNumber(entry, 'temperature');
+  const minimumTemperature = getNumber(entry, 'minimum_temperature');
+  const maximumTemperature = getNumber(entry, 'maximum_temperature');
   const sharedProbTbl = getTable(entry, 'shared_probability');
   const sharedMin = sharedProbTbl ? getNumber(sharedProbTbl, 'min') : undefined;
   const sharedMax = sharedProbTbl ? getNumber(sharedProbTbl, 'max') : undefined;
@@ -498,6 +502,8 @@ function parseItemAmountEntry(
     count,
     entryType,
     ...(temperature !== undefined ? { temperature } : {}),
+    ...(minimumTemperature !== undefined ? { minimumTemperature } : {}),
+    ...(maximumTemperature !== undefined ? { maximumTemperature } : {}),
     ...(probability !== undefined ? { probability } : {}),
     ...(sharedMin !== undefined ? { sharedProbabilityMin: sharedMin } : {}),
     ...(sharedMax !== undefined ? { sharedProbabilityMax: sharedMax } : {}),
@@ -1646,6 +1652,8 @@ export function parseCapytorioLuaPackBundle(
     const status = normalizeCatalogStatus(getString(protoVal, 'capytorio_status'));
     const name = getString(protoVal, 'capytorio_label') ?? formatProceduralTitle(id);
     const shortName = getString(protoVal, 'short_name') ?? formatProceduralShortName(id);
+    const heatCapStr = getString(protoVal, 'heat_capacity') ?? '0.2kJ';
+    const heatCapMj = parseEnergyMjString(heatCapStr);
     const spec: CapytorioFluidSpec = {
       id,
       name,
@@ -1653,7 +1661,8 @@ export function parseCapytorioLuaPackBundle(
       defaultTemperature: getNumber(protoVal, 'default_temperature') ?? 15,
       maxTemperature: getNumber(protoVal, 'max_temperature') ?? 100,
       gasTemperature: getNumber(protoVal, 'gas_temperature'),
-      heatCapacity: getString(protoVal, 'heat_capacity') ?? '0.2kJ',
+      heatCapacity: heatCapStr,
+      heatCapacityKj: heatCapMj !== undefined ? +(heatCapMj * 1000).toFixed(6) : 0.2,
       fuelValue: getString(protoVal, 'fuel_value'),
       colorHex,
       cssColor,
@@ -2104,6 +2113,12 @@ export function parseCapytorioLuaPackBundle(
           fluidIngredients.push({
             fluid: parsed.item as CapytorioFluidId,
             amount: parsed.count,
+            ...(parsed.minimumTemperature !== undefined
+              ? { minimumTemperature: parsed.minimumTemperature }
+              : {}),
+            ...(parsed.maximumTemperature !== undefined
+              ? { maximumTemperature: parsed.maximumTemperature }
+              : {}),
           });
         } else {
           ingredients.push({ item: parsed.item, count: parsed.count });

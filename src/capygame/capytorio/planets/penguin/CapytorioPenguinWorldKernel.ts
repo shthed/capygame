@@ -18,7 +18,9 @@
 import {
   CAPYTORIO_ENTITY_CATALOG,
   CAPYTORIO_TILE_SIZE,
+  getCapytorioFluidHeatCapacityKj,
   getCapytorioFootprint,
+  getCapytorioQualityStatMultiplierFast,
   type CapytorioItemId,
 } from '../../core/CapytorioData';
 import type {
@@ -411,17 +413,16 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
     const fluidNet = engine.fluidNetwork;
     let activeReactors = 0;
 
-    // 1. Determine active Fusion reactors (require 10 MW startup power satisfaction >= 0.25 + Fusion power cell fuel)
+    // 1. Determine active Fusion reactors (require 10 MW startup power satisfaction >= 0.25,
+    //    real piped fluoroketone_cold coolant, and Fusion power cell fuel — zero silent unpiped fallback)
     for (let i = 0; i < rLimit; i++) {
       const r = this.cachedFusionReactors[i];
       const sat = engine.getMachinePowerSatisfaction(r);
       const hasElectric = sat >= 0.25 || engine.freeBuildMode;
       const coldSeg = fluidNet.getMachineBoxSegment(r.id, 0);
-      const hasCoolant =
-        !coldSeg ||
-        coldSeg.fluidId === null ||
-        (coldSeg.fluidId === 'fluoroketone_cold' && coldSeg.amount > 0.05) ||
-        engine.freeBuildMode;
+      const hasCoolant = Boolean(
+        coldSeg && coldSeg.fluidId === 'fluoroketone_cold' && coldSeg.amount > 1e-4
+      );
 
       let hasFuel = (r.fuelTimer ?? 0) > 0;
       if (!hasFuel && hasElectric && hasCoolant) {
@@ -429,7 +430,7 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
         if (cells >= 1) {
           if (cells <= 1) delete r.inputBuffer.fusion_power_cell;
           else r.inputBuffer.fusion_power_cell = cells - 1;
-          // 40 GJ at 75 MW base = 533.33 s (scales proportionally to actual load below)
+          // 40 GJ at 75 MW base = 533.33 s (scales proportionally to actual plasma produced below)
           r.fuelTimer = FUSION_CELL_ENERGY_MJ / FUSION_REACTOR_BASE_PLASMA_MW;
           hasFuel = true;
         }
@@ -445,6 +446,12 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
     }
 
     // 2. Compute authentic +100% neighbor bonus for orthogonally aligned 6x6 Fusion reactors
+    //    and generate real `fusion_plasma` (1M C * (1 + neighborBonus), up to 10M C) consuming piped `fluoroketone_cold`
+    const plasmaCpKj = getCapytorioFluidHeatCapacityKj('fusion_plasma'); // 0.025 kJ / (unit * degC) -> 25 MJ/unit at 1M C
+    const basePlasmaMjPerUnit = (1_000_000 * plasmaCpKj) / 1000; // 25 MJ/unit at 1M C
+    const basePlasmaUnitsPerSec =
+      basePlasmaMjPerUnit > 1e-6 ? FUSION_REACTOR_BASE_PLASMA_MW / basePlasmaMjPerUnit : 3.0; // 3 units/s
+
     for (let i = 0; i < rLimit; i++) {
       if (this.reactorActiveFlags[i] === 0) continue;
       const r = this.cachedFusionReactors[i];
@@ -457,65 +464,170 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
         if (alignedX || alignedZ) neighborBonus++;
       }
       r.heatNeighborBonus = neighborBonus;
-      const qMult = 1 + 0.3 * (r.qualityLevel ?? 0);
-      this.reactorPlasmaBudgetMw[i] = FUSION_REACTOR_BASE_PLASMA_MW * qMult * (1 + neighborBonus);
+      const rQMult = r.quality
+        ? getCapytorioQualityStatMultiplierFast(r.quality)
+        : 1 + 0.3 * (r.qualityLevel ?? 0);
+      const plasmaTempC = Math.min(10_000_000, 1_000_000 * (1 + neighborBonus));
+      const maxPlasmaUnitsThisTick = basePlasmaUnitsPerSec * rQMult * dt;
+      this.reactorPlasmaBudgetMw[i] = FUSION_REACTOR_BASE_PLASMA_MW * rQMult * (1 + neighborBonus);
+
+      const coldSeg = fluidNet.getMachineBoxSegment(r.id, 0);
+      const plasmaSegR = fluidNet.getMachineBoxSegment(r.id, 1);
+      if (!coldSeg || coldSeg.fluidId !== 'fluoroketone_cold' || coldSeg.amount <= 1e-4) continue;
+
+      let remainingUnits = Math.min(maxPlasmaUnitsThisTick, coldSeg.amount);
+      let totalProducedPlasma = 0;
+
+      // Push real fusion_plasma into the reactor's own plasma output segment (serving piped Fusion generators)
+      // and directly into touching Fusion generators whose plasma segment is distinct, checking segment
+      // compatibility BEFORE pulling coolant so fluoroketone_cold is never destroyed on rejected pushes.
+      if (
+        plasmaSegR &&
+        !plasmaSegR.overExtent &&
+        (!plasmaSegR.filterFluidId || plasmaSegR.filterFluidId === 'fusion_plasma') &&
+        (!plasmaSegR.allowedFluidIds || plasmaSegR.allowedFluidIds.includes('fusion_plasma')) &&
+        (!plasmaSegR.fluidId || plasmaSegR.fluidId === 'fusion_plasma' || plasmaSegR.amount <= 1e-4) &&
+        remainingUnits > 1e-6
+      ) {
+        const freeR = Math.max(0, plasmaSegR.capacity - plasmaSegR.amount);
+        if (freeR > 1e-6) {
+          const wantR = Math.min(remainingUnits, freeR);
+          const pulledCold = fluidNet.pullFluidFromSegment(coldSeg.segmentId, 'fluoroketone_cold', wantR);
+          if (pulledCold > 1e-6) {
+            const pushed = fluidNet.pushFluidToSegment(
+              plasmaSegR.segmentId,
+              'fusion_plasma',
+              pulledCold,
+              plasmaTempC
+            );
+            totalProducedPlasma += pushed;
+            remainingUnits -= pushed;
+          }
+        }
+      }
+
+      if (remainingUnits > 1e-6) {
+        for (let g = 0; g < genCount && remainingUnits > 1e-6; g++) {
+          const gen = this.cachedFusionGenerators[g];
+          const gFp = getCapytorioFootprint(gen.type, gen.variantItemId, gen.dir);
+          if (!this.areMachinesTouchingOrFluidCoupled(r, 6, 6, gen, gFp.width, gFp.height)) continue;
+          const plasmaSegG = fluidNet.getMachineBoxSegment(gen.id, 0);
+          if (
+            !plasmaSegG ||
+            plasmaSegG.overExtent ||
+            (plasmaSegR && plasmaSegG.segmentId === plasmaSegR.segmentId) ||
+            (plasmaSegG.filterFluidId && plasmaSegG.filterFluidId !== 'fusion_plasma') ||
+            (plasmaSegG.allowedFluidIds && !plasmaSegG.allowedFluidIds.includes('fusion_plasma')) ||
+            (plasmaSegG.fluidId && plasmaSegG.fluidId !== 'fusion_plasma' && plasmaSegG.amount > 1e-4)
+          ) {
+            continue;
+          }
+          const freeG = Math.max(0, plasmaSegG.capacity - plasmaSegG.amount);
+          if (freeG <= 1e-6) continue;
+          const wantG = Math.min(remainingUnits, freeG);
+          const pulledCold = fluidNet.pullFluidFromSegment(coldSeg.segmentId, 'fluoroketone_cold', wantG);
+          if (pulledCold > 1e-6) {
+            const pushed = fluidNet.pushFluidToSegment(
+              plasmaSegG.segmentId,
+              'fusion_plasma',
+              pulledCold,
+              plasmaTempC
+            );
+            totalProducedPlasma += pushed;
+            remainingUnits -= pushed;
+          }
+        }
+      }
+
+      // Also bridge plasma already buffered in `plasmaSegR` into any directly-touching Fusion generator's plasma box
+      if (plasmaSegR && plasmaSegR.fluidId === 'fusion_plasma' && plasmaSegR.amount > 1e-6) {
+        for (let g = 0; g < genCount && plasmaSegR.amount > 1e-6; g++) {
+          const gen = this.cachedFusionGenerators[g];
+          const gFp = getCapytorioFootprint(gen.type, gen.variantItemId, gen.dir);
+          if (!this.areMachinesTouchingOrFluidCoupled(r, 6, 6, gen, gFp.width, gFp.height)) continue;
+          const plasmaSegG = fluidNet.getMachineBoxSegment(gen.id, 0);
+          if (
+            !plasmaSegG ||
+            plasmaSegG.overExtent ||
+            plasmaSegG.segmentId === plasmaSegR.segmentId ||
+            (plasmaSegG.filterFluidId && plasmaSegG.filterFluidId !== 'fusion_plasma') ||
+            (plasmaSegG.allowedFluidIds && !plasmaSegG.allowedFluidIds.includes('fusion_plasma')) ||
+            (plasmaSegG.fluidId && plasmaSegG.fluidId !== 'fusion_plasma' && plasmaSegG.amount > 1e-4)
+          ) {
+            continue;
+          }
+          const freeG = Math.max(0, plasmaSegG.capacity - plasmaSegG.amount);
+          if (freeG <= 1e-6) continue;
+          const move = Math.min(plasmaSegR.amount, freeG, maxPlasmaUnitsThisTick);
+          const temp = plasmaSegR.temperature;
+          const pulled = fluidNet.pullFluidFromSegment(plasmaSegR.segmentId, 'fusion_plasma', move);
+          if (pulled > 1e-6) {
+            fluidNet.pushFluidToSegment(plasmaSegG.segmentId, 'fusion_plasma', pulled, temp);
+          }
+        }
+      }
+
+      // Proportional Fusion fuel burn: scales strictly with actual base plasma thermal energy generated
+      if (totalProducedPlasma > 1e-6) {
+        const baseFuelSecBurned = (totalProducedPlasma * basePlasmaMjPerUnit) / FUSION_REACTOR_BASE_PLASMA_MW;
+        r.fuelTimer = Math.max(0, (r.fuelTimer ?? 0) - baseFuelSecBurned);
+      }
     }
 
-    // 3. Direct-couple Fusion generators (50 MW each) to adjacent active Fusion reactors (or plasma fluid segment)
+    // 3. Step Fusion generators (50 MW * quality max) consuming real `fusion_plasma` from their input segment,
+    //    computing MW from real plasma enthalpy (`tempC * heat_capacity`), and exhausting 1:1 `fluoroketone_hot` (180 C)
     let totalFusionMw = 0;
     for (let g = 0; g < genCount; g++) {
       const gen = this.cachedFusionGenerators[g];
-      const gFp = getCapytorioFootprint(gen.type, gen.variantItemId, gen.dir);
-      const qMult = 1 + 0.3 * (gen.qualityLevel ?? 0);
-      const maxGenMw = FUSION_GENERATOR_MAX_MW * qMult;
+      const genQMult = gen.quality
+        ? getCapytorioQualityStatMultiplierFast(gen.quality)
+        : 1 + 0.3 * (gen.qualityLevel ?? 0);
+      const maxGenMw = FUSION_GENERATOR_MAX_MW * genQMult;
+      const maxGenFlowUnits = (FUSION_GENERATOR_MAX_MW / basePlasmaMjPerUnit) * genQMult * dt; // 2/s * quality * dt
       let suppliedMw = 0;
 
-      // Check directly adjacent active Fusion reactors first
-      for (let i = 0; i < rLimit; i++) {
-        if (this.reactorActiveFlags[i] === 0 || this.reactorPlasmaBudgetMw[i] <= 0.01) continue;
-        const r = this.cachedFusionReactors[i];
-        const plasmaSegR = fluidNet.getMachineBoxSegment(r.id, 1);
-        const plasmaSegG = fluidNet.getMachineBoxSegment(gen.id, 0);
-        const fluidCoupled =
-          Boolean(plasmaSegR && plasmaSegG && plasmaSegR.segmentId === plasmaSegG.segmentId);
-        const directTouching = this.areMachinesTouchingOrFluidCoupled(r, 6, 6, gen, gFp.width, gFp.height);
-        if (!directTouching && !fluidCoupled) continue;
+      const plasmaSegG = fluidNet.getMachineBoxSegment(gen.id, 0);
+      const hotSeg = fluidNet.getMachineBoxSegment(gen.id, 1);
+      const hotSegCanAccept =
+        Boolean(hotSeg) &&
+        !hotSeg!.overExtent &&
+        (!hotSeg!.filterFluidId || hotSeg!.filterFluidId === 'fluoroketone_hot') &&
+        (!hotSeg!.allowedFluidIds || hotSeg!.allowedFluidIds.includes('fluoroketone_hot')) &&
+        (!hotSeg!.fluidId || hotSeg!.fluidId === 'fluoroketone_hot' || hotSeg!.amount <= 1e-4);
 
-        const drawMw = Math.min(maxGenMw - suppliedMw, this.reactorPlasmaBudgetMw[i]);
-        if (drawMw > 0.01) {
-          this.reactorPlasmaBudgetMw[i] -= drawMw;
-          suppliedMw += drawMw;
-          // Proportional Fusion fuel burn: reactor burns fuel strictly proportional to generator draw!
-          const burnScale = drawMw / FUSION_REACTOR_BASE_PLASMA_MW;
-          r.fuelTimer = Math.max(0, (r.fuelTimer ?? 0) - dt * burnScale);
-
-          // Closed-loop Fluoroketone transfer: pull cold coolant at reactor, exhaust hot coolant at generator
-          const coldSeg = fluidNet.getMachineBoxSegment(r.id, 0);
-          const hotSeg = fluidNet.getMachineBoxSegment(gen.id, 1);
-          const coolantUnits = (drawMw / 10) * dt; // 5/s at 50 MW
-          let exhausted = 0;
-          if (coldSeg && coldSeg.fluidId === 'fluoroketone_cold' && coldSeg.amount > 0) {
-            const pulled = fluidNet.pullFluidFromSegment(coldSeg.segmentId, 'fluoroketone_cold', coolantUnits);
-            if (pulled > 0) {
-              exhausted = pulled;
-              if (hotSeg) {
-                fluidNet.pushFluidToSegment(hotSeg.segmentId, 'fluoroketone_hot', pulled, 180);
-              }
+      if (
+        plasmaSegG &&
+        plasmaSegG.fluidId === 'fusion_plasma' &&
+        plasmaSegG.amount > 1e-6 &&
+        Number.isFinite(plasmaSegG.temperature) &&
+        plasmaSegG.temperature > 0 &&
+        hotSegCanAccept &&
+        dt > 1e-6
+      ) {
+        const unitMj = (plasmaSegG.temperature * plasmaCpKj) / 1000;
+        if (unitMj > 1e-6) {
+          const maxUnitsForPower = (maxGenMw * dt) / unitMj;
+          const wantPlasma = Math.min(maxUnitsForPower, maxGenFlowUnits, plasmaSegG.amount);
+          const hotRoom = Math.max(0, hotSeg!.capacity - hotSeg!.amount);
+          const actualWant = Math.min(wantPlasma, hotRoom);
+          if (actualWant > 1e-6) {
+            const pulledPlasma = fluidNet.pullFluidFromSegment(
+              plasmaSegG.segmentId,
+              'fusion_plasma',
+              actualWant
+            );
+            if (pulledPlasma > 1e-6) {
+              suppliedMw = Math.min(maxGenMw, (pulledPlasma * unitMj) / dt);
+              fluidNet.pushFluidToSegment(hotSeg!.segmentId, 'fluoroketone_hot', pulledPlasma, 180);
             }
-          } else {
-            exhausted = coolantUnits;
-            if (hotSeg) {
-              fluidNet.pushFluidToSegment(hotSeg.segmentId, 'fluoroketone_hot', coolantUnits, 180);
-            }
-          }
-          if (exhausted > 0 && gen.fluidBoxes && gen.fluidBoxes.length > 1) {
-            const outBox = gen.fluidBoxes[1];
-            outBox.fluidId = 'fluoroketone_hot';
-            outBox.temperature = 180;
-            outBox.amount = Math.min(200, (outBox.amount ?? 0) + exhausted);
           }
         }
-        if (suppliedMw >= maxGenMw - 0.01) break;
+      }
+      if (hotSeg && gen.fluidBoxes && gen.fluidBoxes.length > 1) {
+        const outBox = gen.fluidBoxes[1];
+        outBox.amount = Math.min(200, Math.max(0, hotSeg.amount));
+        outBox.fluidId = outBox.amount > 1e-6 ? hotSeg.fluidId : null;
+        outBox.temperature = Number.isFinite(hotSeg.temperature) ? hotSeg.temperature : 180;
       }
 
       gen.steamSupplyMw = suppliedMw;
