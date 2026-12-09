@@ -1274,7 +1274,9 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
               return (
                 <div className="px-1.5 py-1.5 bg-[#14161a] space-y-1 font-mono tabular-nums text-[9px]">
                   <div className="flex items-center justify-between text-[#f4b054]">
-                    <span>Range {t.rangeTiles}t</span>
+                    <span>
+                      Range {t.minRangeTiles > 0 ? `${t.minRangeTiles}–${t.rangeTiles}t` : `${t.rangeTiles}t`}
+                    </span>
                     <span>Dogs Shooed: {t.shooCount}</span>
                   </div>
                   <div className="flex items-center justify-between gap-1 text-[#c4c9d4]">
@@ -1284,7 +1286,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                           ? 'Electric power connected'
                           : 'Needs electric pole power'
                         : t.kind === 'flamethrower_turret'
-                          ? `Oil: ${Math.round(t.fluidAmount)} (${t.fluidId ?? 'none'})`
+                          ? `Oil: ${Math.round(t.fluidAmount)}/${t.fluidBufferCapacity || 100} (${t.fluidId ?? 'none'})`
                           : `Ammo: ${t.ammoCount}/${slotMax} (${t.ammoItem ? getCapytorioItemMeta(t.ammoItem).shortName : 'empty'})`}
                     </span>
                     {isAmmoTurret && (
@@ -1315,12 +1317,17 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                             t.ammoItem && t.ammoCount > 0 && t.ammoItem !== ammoId
                           );
                           const stackMax = getCapytorioTurretAmmoSlotStackLimit(t.kind, ammoId);
-                          const isFull = t.ammoItem === ammoId && t.ammoCount >= stackMax;
+                          const slotRoom = Math.max(
+                            0,
+                            stackMax - (t.ammoItem === ammoId ? t.ammoCount : 0)
+                          );
+                          const isFull = slotRoom <= 0;
                           const canLoad =
                             !slotOccupiedByOther && !isFull && (freeBuildMode || have > 0);
                           if (!canLoad && have <= 0) return null;
                           const ammoMeta = getCapytorioItemMeta(ammoId);
-                          const loadQty = have > 0 ? have : Math.min(10, stackMax);
+                          const loadQty =
+                            have > 0 ? Math.min(have, slotRoom) : Math.min(10, slotRoom);
                           return (
                             <button
                               key={ammoId}

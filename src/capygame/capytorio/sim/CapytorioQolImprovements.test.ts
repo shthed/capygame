@@ -8,6 +8,10 @@ import {
   CAPYTORIO_WORLD_ORIGIN_X,
   CAPYTORIO_WORLD_ORIGIN_Z,
   applyCapytorioLuaPackBundle,
+  canRecyclerAcceptOutputItem,
+  getCapytorioAgTowerOutputRemainingCapacity,
+  getCapytorioBeeportRemainingCapacityForItem,
+  getCapytorioRecyclerUsedOutputSlots,
   readAllCanonicalLuaPacksFromNodeDisk,
   type CapytorioItemId,
 } from '../core/CapytorioData';
@@ -1481,4 +1485,207 @@ test('15. Ammo turrets enforce inventory_size = 1 (manual load/withdraw & insert
   );
   assert.equal(beeportRes.machine.outputBuffer.worker_bee, 150);
 });
+
+test('16. Factorio 2.1.26 nuances: Beeport 7+7 split slots, Agricultural tower 3+3 slots, Recycler 12 result slots, Lab/Biolab 1-slot-per-pack, and Flamethrower min_range 6 + 100 oil buffer', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = false;
+
+  // 1. Beeport enforces 7 robot slots (worker_bee/forager_bee -> max 350) + 7 repair_pack slots (max 700), rejecting other items
+  engine.addPocketItem('beeport', 1);
+  engine.addPocketItem('worker_bee', 400);
+  engine.addPocketItem('forager_bee', 100);
+  engine.addPocketItem('repair_pack', 800);
+  engine.addPocketItem('iron_plate', 50);
+  const bpRes = engine.placeMachine('beeport', 4, 4, 0);
+  assert.ok(bpRes.ok && bpRes.machine);
+
+  assert.equal(
+    engine.depositPocketItemToChest(4, 4, 'iron_plate', 50),
+    0,
+    'Beeport must reject non-bee, non-repair items like iron_plate'
+  );
+  assert.equal(
+    engine.depositPocketItemToChest(4, 4, 'worker_bee', 400),
+    350,
+    'Beeport 7 robot slots hold at most 7 * 50 = 350 worker_bees'
+  );
+  assert.equal(
+    engine.depositPocketItemToChest(4, 4, 'forager_bee', 10),
+    0,
+    'Beeport must reject extra forager_bees when all 7 robot slots are occupied by worker_bees'
+  );
+  assert.equal(
+    engine.depositPocketItemToChest(4, 4, 'repair_pack', 800),
+    700,
+    'Beeport 7 material slots hold at most 7 * 100 = 700 repair_packs independently of full robot slots'
+  );
+  assert.equal(engine.withdrawChestItemToPocket(4, 4, 'worker_bee', 100), 100);
+  assert.equal(
+    engine.depositPocketItemToChest(4, 4, 'forager_bee', 100),
+    100,
+    'Withdrawing 2 robot slots (100 worker_bees) frees 2 robot slots for 100 forager_bees'
+  );
+
+  // 2. Agricultural tower enforces input_inventory_size = 3 (seeds, stack 10 -> max 30) & output_inventory_size = 3 (fruit stack 50 -> max 150)
+  engine.addPocketItem('agricultural_tower', 1);
+  engine.addPocketItem('yuzu_melon_seed', 40);
+  engine.addPocketItem('lotus_nut_seed', 20);
+  const agRes = engine.placeMachine('agricultural_tower', 12, 4, 0);
+  assert.ok(agRes.ok && agRes.machine);
+  assert.equal(
+    engine.depositPocketItemToChest(12, 4, 'iron_plate', 10),
+    0,
+    'Agricultural tower must reject non-seed items'
+  );
+  assert.equal(
+    engine.depositPocketItemToChest(12, 4, 'yuzu_melon_seed', 20),
+    20,
+    'Agricultural tower accepts 2 slots (20 yuzu_melon_seeds)'
+  );
+  assert.equal(
+    engine.depositPocketItemToChest(12, 4, 'lotus_nut_seed', 20),
+    10,
+    'Agricultural tower 3rd seed slot accepts only 10 lotus_nut_seeds'
+  );
+  assert.equal(
+    getCapytorioAgTowerOutputRemainingCapacity(agRes.machine.outputBuffer, 'yuzu_melon'),
+    150,
+    'Empty Agricultural tower output_inventory_size=3 holds 3 * 50 = 150 fruits'
+  );
+  agRes.machine.outputBuffer.yuzu_melon = 100;
+  assert.equal(
+    getCapytorioAgTowerOutputRemainingCapacity(agRes.machine.outputBuffer, 'lotus_nut'),
+    50,
+    'With 2 output slots holding yuzu_melon (100), 1 output slot (50) remains for lotus_nut'
+  );
+  assert.equal(engine.withdrawChestItemToPocket(12, 4, 'yuzu_melon', 100), 100);
+
+  // 3. Recycler enforces result_inventory_size = 12 distinct output slots
+  const recOut: Partial<Record<CapytorioItemId, number>> = {
+    iron_gear_wheel: 1,
+    solid_fuel: 1,
+    concrete: 1,
+    ice: 1,
+    steel_plate: 1,
+    battery: 1,
+    stone: 1,
+    advanced_circuit: 1,
+    copper_cable: 1,
+    processing_unit: 1,
+    low_density_structure: 1,
+    hol_ore: 1,
+  };
+  assert.equal(getCapytorioRecyclerUsedOutputSlots(recOut), 12);
+  assert.equal(
+    canRecyclerAcceptOutputItem(recOut, 'iron_gear_wheel', 5),
+    true,
+    'Recycler can still stack into one of its 12 existing partial result slots'
+  );
+  assert.equal(
+    canRecyclerAcceptOutputItem(recOut, 'iron_plate', 1),
+    false,
+    'Recycler must reject a 13th distinct output item when all 12 result slots are occupied'
+  );
+
+  // 4. Lab / Biolab enforce 1 slot per science pack base type (max 200) and reject conflicting quality in the same slot
+  engine.addPocketItem('lab', 1);
+  engine.addPocketItem('automation_science_pack', 250);
+  engine.addPocketItem('automation_science_pack@rare', 10);
+  const labRes = engine.placeMachine('lab', 18, 4, 0);
+  assert.ok(labRes.ok && labRes.machine);
+  assert.equal(
+    engine.depositPocketItemToChest(18, 4, 'automation_science_pack', 250),
+    200,
+    'Lab holds at most 1 stack (200) of automation_science_pack'
+  );
+  assert.equal(
+    engine.depositPocketItemToChest(18, 4, 'automation_science_pack@rare', 10),
+    0,
+    'Lab 1-slot-per-pack-type must reject a second quality of automation_science_pack while slot is occupied'
+  );
+  assert.equal(engine.withdrawChestItemToPocket(18, 4, 'automation_science_pack', 200), 200);
+  assert.equal(
+    engine.depositPocketItemToChest(18, 4, 'automation_science_pack@rare', 10),
+    10,
+    'After clearing the slot, rare automation_science_pack can occupy the slot'
+  );
+
+  // 5. Flamethrower turret exposes min_range = 6 and fluid_buffer_size = 100 in inspection and rejects targets < 6 tiles
+  engine.addPocketItem('flamethrower_turret', 1);
+  const flameRes = engine.placeMachine('flamethrower_turret', 24, 4, 0);
+  assert.ok(flameRes.ok && flameRes.machine);
+  const flameInspect = engine.inspectTileAt(24, 4);
+  assert.equal(flameInspect.turret?.minRangeTiles, 6);
+  assert.equal(flameInspect.turret?.rangeTiles, 30);
+  assert.equal(flameInspect.turret?.fluidBufferCapacity, 100);
+
+  // 6. Dual-buffer Beeport launch: UI-deposited worker_bees in outputBuffer are counted & checked out by CapytorioBotNetwork,
+  // and returning bees in inputBuffer remain withdrawable via withdrawChestItemToPocket
+  const botSnapBefore = engine.botNetwork.getSnapshot(engine.machines.values());
+  assert.equal(
+    botSnapBefore.availableConstructionBots,
+    250,
+    'CapytorioBotNetwork must count UI-deposited worker_bees stored in outputBuffer'
+  );
+  assert.equal(
+    botSnapBefore.availableLogisticBots,
+    100,
+    'CapytorioBotNetwork must count UI-deposited forager_bees stored in outputBuffer'
+  );
+  bpRes.machine.powerSatisfaction01 = 1;
+  engine.addPocketItem('storage_chest', 1);
+  engine.addPocketItem('transport_belt', 5);
+  const chestRes = engine.placeMachine('storage_chest', 4, 9, 0);
+  assert.ok(chestRes.ok && chestRes.machine);
+  chestRes.machine.outputBuffer.transport_belt = 5;
+  engine.botNetwork.addConstructionGhost({ gx: 8, gz: 9, toolId: 'transport_belt', dir: 0 });
+  engine.botNetwork.step(0.25, Array.from(engine.machines.values()), {
+    onBuildGhost: () => true,
+  });
+  const botSnapAfterLaunch = engine.botNetwork.getSnapshot(engine.machines.values());
+  assert.equal(
+    botSnapAfterLaunch.activeConstructionBots,
+    1,
+    'UI-deposited worker_bee in beeport outputBuffer must launch to build queued ghost'
+  );
+  // Simulate returning bee docking into inputBuffer and verify withdrawal draws cleanly from inputBuffer + outputBuffer
+  bpRes.machine.inputBuffer.worker_bee = 3;
+  bpRes.machine.outputBuffer.worker_bee = 2;
+  assert.equal(
+    engine.withdrawChestItemToPocket(4, 4, 'worker_bee', 5),
+    5,
+    'Withdrawing bees must pull across both outputBuffer and docked inputBuffer'
+  );
+  assert.equal(bpRes.machine.inputBuffer.worker_bee ?? 0, 0);
+  assert.equal(bpRes.machine.outputBuffer.worker_bee ?? 0, 0);
+
+  // 7. NaN / negative count bounds never corrupt capacities or deposit items
+  assert.equal(
+    engine.depositPocketItemToChest(4, 4, 'worker_bee', Number.NaN),
+    0,
+    'NaN deposit amount must return 0'
+  );
+  assert.equal(
+    engine.depositPocketItemToChest(4, 4, 'worker_bee', -5),
+    0,
+    'Negative deposit amount must return 0'
+  );
+  assert.equal(
+    canRecyclerAcceptOutputItem(recOut, 'iron_gear_wheel', Number.NaN),
+    false,
+    'canRecyclerAcceptOutputItem must reject NaN addCount'
+  );
+  assert.equal(
+    canRecyclerAcceptOutputItem(recOut, 'iron_gear_wheel', -2),
+    false,
+    'canRecyclerAcceptOutputItem must reject negative addCount'
+  );
+  assert.equal(
+    getCapytorioBeeportRemainingCapacityForItem({ worker_bee: Number.NaN }, { worker_bee: 50 }, 'worker_bee'),
+    300,
+    'NaN buffer values must be ignored instead of propagating NaN in Beeport capacity math'
+  );
+});
+
+
 

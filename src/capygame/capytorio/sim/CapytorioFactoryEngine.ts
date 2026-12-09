@@ -30,9 +30,9 @@ import {
   CAPYTORIO_CHEST_ITEMS_PER_SLOT,
   CAPYTORIO_CHEST_MAX_ITEMS,
   CAPYTORIO_CHEST_SLOTS,
+  CAPYTORIO_AG_TOWER_SEED_IDS,
   CAPYTORIO_ENTITY_CATALOG,
   CAPYTORIO_FUEL_PRIORITY_ORDER,
-  CAPYTORIO_GUN_TURRET_AMMO_IDS,
   CAPYTORIO_HOTBAR_ORDER,
   CAPYTORIO_ITEM_CATALOG,
   CAPYTORIO_LANDING_PAD_ELECTRIC_HUB_SPEC,
@@ -58,38 +58,46 @@ import {
   RECIPE_BY_ID,
   TECH_BY_ID,
   resolveCapytorioEntityAlias,
+  canBeeportAcceptItem,
   canChestAcceptItem,
   canMachineCraftRecipe,
+  canRecyclerAcceptOutputItem,
   computeEffectiveChestItemCapacity,
   computeEffectiveFuelInventoryCapacity,
   doesBeaconCoverMachine,
   doesCapytorioMachineRequireElectricPower,
   doesRecipeMeetSurfaceConditions,
   formatCapytorioPowerMw,
+  getCapytorioAgTowerInputRemainingCapacity,
+  getCapytorioBeeportRemainingCapacityForItem,
   getCapytorioBurnerFuelDurationSec,
   getCapytorioBurntInventoryMaxCount,
   getCapytorioChestRemainingCapacityForItem,
   getCapytorioChestSlotCount,
   getCapytorioElectricPoleSpec,
+  getCapytorioFlamethrowerFluidBufferSize,
   getCapytorioFootprint,
   getCapytorioFuelInventoryRemainingCapacity,
-  getCapytorioGunTurretInserterAmmoRemainingCapacity,
-  getCapytorioGunTurretManualAmmoRemainingCapacity,
   getCapytorioInserterFuelRemainingCapacity,
   getCapytorioInserterReach,
   getCapytorioItemMeta,
   getCapytorioItemStackSize,
   getCapytorioItemWeightGrams,
+  getCapytorioLabSciencePackDrain,
+  getCapytorioLabSciencePackRemainingCapacity,
   getCapytorioLegacyGeneratorFuelDurationSec,
   getCapytorioMachineBasePowerDemandMw,
   getCapytorioMachineBaseProductivity,
   getCapytorioMachinePowerSupplyMw,
+  getCapytorioRecyclerResultSlots,
   getCapytorioSmeltSpec,
   getCapytorioTurretAllowedAmmoIds,
   getCapytorioTurretAmmoInventorySlots,
   getCapytorioTurretAmmoSlotStackLimit,
   getCapytorioTurretInserterAmmoRemainingCapacity,
   getCapytorioTurretManualAmmoRemainingCapacity,
+  getCapytorioTurretMinRangeTiles,
+  isCapytorioAgTowerSeedItem,
   isCapytorioAmmoItemForTurret,
   isCapytorioAmmoTurretVariant,
   isCapytorioBurnerMachine,
@@ -99,7 +107,6 @@ import {
   isCapytorioFuelGenerator,
   isCapytorioFunctionalInserter,
   isCapytorioGateVariant,
-  isCapytorioGunTurretAmmoItem,
   isCapytorioHeatPipeToolId,
   isCapytorioMachineFuelBufferItem,
   isCapytorioPipeToolId,
@@ -1000,9 +1007,11 @@ export interface CapytorioInspectedTurretSummary {
   ammoStackSize: number;
   fluidId: CapytorioFluidId | null;
   fluidAmount: number;
+  fluidBufferCapacity: number;
   powerOk: boolean;
   shooCount: number;
   rangeTiles: number;
+  minRangeTiles: number;
 }
 
 export interface CapytorioTileInspection {
@@ -5018,7 +5027,10 @@ export class CapytorioFactoryEngine {
       for (let i = 0; i < machines.length; i++) {
         const m = machines[i];
         if (m.variantItemId !== 'beeport') continue;
-        if ((m.inputBuffer.worker_bee ?? 0) < 1 && !this.freeBuildMode) continue;
+        if (
+          Math.floor(m.inputBuffer.worker_bee ?? 0) + Math.floor(m.outputBuffer.worker_bee ?? 0) < 1 &&
+          !this.freeBuildMode
+        ) continue;
         const dx = m.gx - ix;
         const dz = m.gz - iz;
         if (dx * dx + dz * dz <= 55 * 55) {
@@ -7648,10 +7660,37 @@ export class CapytorioFactoryEngine {
     return CAPYTORIO_CHEST_ITEMS_PER_SLOT;
   }
 
-  private hasRecyclerOutputRoom(m: CapytorioMachine): boolean {
+  private hasRecyclerOutputRoom(m: CapytorioMachine, recycleBaseItemId?: CapytorioItemId): boolean {
+    const maxSlots = getCapytorioRecyclerResultSlots();
+    let usedSlots = 0;
     for (const k in m.outputBuffer) {
       const qty = m.outputBuffer[k] ?? 0;
-      if (qty > 0 && qty >= getCapytorioItemStackSize(k)) {
+      if (qty <= 0) continue;
+      const stackSize = getCapytorioItemStackSize(k);
+      if (qty >= stackSize) {
+        return false;
+      }
+      usedSlots += Math.ceil(qty / stackSize);
+    }
+    if (usedSlots > maxSlots) {
+      return false;
+    }
+    if (usedSlots >= maxSlots) {
+      // When all 12 result slots are occupied, allow continuing only if every expected output
+      // already has a partial stack in outputBuffer (e.g. scrap recycling's 12 fixed products).
+      if (recycleBaseItemId && recycleBaseItemId !== 'scrap') {
+        const baseRec = RECIPE_BY_ID.get(recycleBaseItemId);
+        if (baseRec && baseRec.ingredients.length > 0) {
+          for (let i = 0; i < baseRec.ingredients.length; i++) {
+            const ingId = baseRec.ingredients[i].item;
+            if ((m.outputBuffer[ingId] ?? 0) <= 0) {
+              return false;
+            }
+          }
+        } else if ((m.outputBuffer[recycleBaseItemId] ?? 0) <= 0) {
+          return false;
+        }
+      } else if (!recycleBaseItemId) {
         return false;
       }
     }
@@ -9794,7 +9833,10 @@ export class CapytorioFactoryEngine {
   public getBeeportFleetCount(m: CapytorioMachine): number {
     if (m.variantItemId !== 'beeport') return 0;
     const stored =
-      (m.outputBuffer.forager_bee ?? 0) + (m.outputBuffer.worker_bee ?? 0);
+      (m.inputBuffer.forager_bee ?? 0) +
+      (m.inputBuffer.worker_bee ?? 0) +
+      (m.outputBuffer.forager_bee ?? 0) +
+      (m.outputBuffer.worker_bee ?? 0);
     const pocket =
       this.getPocketItemCount('forager_bee') + this.getPocketItemCount('worker_bee');
     // Always maintain 2 ambient station drones on a placed Beeport, scaling up to 6 with crafted bots
@@ -14127,7 +14169,7 @@ export class CapytorioFactoryEngine {
     maxAmount?: number
   ): number {
     if (!itemId || isCapytorioFluidId(itemId)) return 0;
-    if (typeof maxAmount === 'number' && Number.isFinite(maxAmount) && maxAmount <= 0) return 0;
+    if (typeof maxAmount === 'number' && (Number.isNaN(maxAmount) || maxAmount <= 0)) return 0;
     const m = this.getMachineAt(gx, gz);
     if (!m) return 0;
 
@@ -14140,6 +14182,107 @@ export class CapytorioFactoryEngine {
       );
       if (room <= 0) return 0;
       const stackSize = getCapytorioTurretAmmoSlotStackLimit(m.variantItemId, itemId);
+      const requested =
+        typeof maxAmount === 'number' && Number.isFinite(maxAmount)
+          ? Math.floor(maxAmount)
+          : stackSize;
+      if (requested <= 0) return 0;
+      const pocketHave = this.getPocketItemCount(itemId);
+      const move = this.freeBuildMode
+        ? Math.min(requested, room)
+        : Math.min(requested, pocketHave, room);
+      if (move <= 0) return 0;
+
+      if (pocketHave >= move) {
+        if (!this.consumePocketItem(itemId, move)) return 0;
+      } else if (this.freeBuildMode) {
+        if (pocketHave > 0) {
+          this.consumePocketItem(itemId, pocketHave);
+        }
+      } else {
+        return 0;
+      }
+
+      m.inputBuffer[itemId] = (m.inputBuffer[itemId] ?? 0) + move;
+      this.wakeMachineAndNeighbors(m);
+      if (this.inspectedTile?.gx === m.gx && this.inspectedTile?.gz === m.gz) {
+        this.inspectTileAt(m.gx, m.gz);
+      }
+      return move;
+    }
+
+    if (m.variantItemId === 'beeport') {
+      const room = getCapytorioBeeportRemainingCapacityForItem(m.inputBuffer, m.outputBuffer, itemId);
+      if (room <= 0) return 0;
+      const stackSize = getCapytorioItemStackSize(itemId);
+      const requested =
+        typeof maxAmount === 'number' && Number.isFinite(maxAmount)
+          ? Math.floor(maxAmount)
+          : stackSize;
+      if (requested <= 0) return 0;
+      const pocketHave = this.getPocketItemCount(itemId);
+      const move = this.freeBuildMode
+        ? Math.min(requested, room)
+        : Math.min(requested, pocketHave, room);
+      if (move <= 0) return 0;
+
+      if (pocketHave >= move) {
+        if (!this.consumePocketItem(itemId, move)) return 0;
+      } else if (this.freeBuildMode) {
+        if (pocketHave > 0) {
+          this.consumePocketItem(itemId, pocketHave);
+        }
+      } else {
+        return 0;
+      }
+
+      m.outputBuffer[itemId] = (m.outputBuffer[itemId] ?? 0) + move;
+      m.manualDepositHold = true;
+      this.wakeMachineAndNeighbors(m);
+      if (this.inspectedTile?.gx === m.gx && this.inspectedTile?.gz === m.gz) {
+        this.inspectTileAt(m.gx, m.gz);
+      }
+      return move;
+    }
+
+    if (m.variantItemId === 'agricultural_tower') {
+      if (!isCapytorioAgTowerSeedItem(itemId)) return 0;
+      const room = getCapytorioAgTowerInputRemainingCapacity(m.inputBuffer, itemId);
+      if (room <= 0) return 0;
+      const stackSize = getCapytorioItemStackSize(itemId);
+      const requested =
+        typeof maxAmount === 'number' && Number.isFinite(maxAmount)
+          ? Math.floor(maxAmount)
+          : stackSize;
+      if (requested <= 0) return 0;
+      const pocketHave = this.getPocketItemCount(itemId);
+      const move = this.freeBuildMode
+        ? Math.min(requested, room)
+        : Math.min(requested, pocketHave, room);
+      if (move <= 0) return 0;
+
+      if (pocketHave >= move) {
+        if (!this.consumePocketItem(itemId, move)) return 0;
+      } else if (this.freeBuildMode) {
+        if (pocketHave > 0) {
+          this.consumePocketItem(itemId, pocketHave);
+        }
+      } else {
+        return 0;
+      }
+
+      m.inputBuffer[itemId] = (m.inputBuffer[itemId] ?? 0) + move;
+      this.wakeMachineAndNeighbors(m);
+      if (this.inspectedTile?.gx === m.gx && this.inspectedTile?.gz === m.gz) {
+        this.inspectTileAt(m.gx, m.gz);
+      }
+      return move;
+    }
+
+    if (isCapytorioResearchLab(m)) {
+      const room = getCapytorioLabSciencePackRemainingCapacity(m.inputBuffer, itemId);
+      if (room <= 0) return 0;
+      const stackSize = getCapytorioItemStackSize(itemId);
       const requested =
         typeof maxAmount === 'number' && Number.isFinite(maxAmount)
           ? Math.floor(maxAmount)
@@ -14212,7 +14355,8 @@ export class CapytorioFactoryEngine {
   }
 
   /**
-   * Withdraws `itemId` from a storage chest (`outputBuffer`) or Ammo turret slot (`inputBuffer`)
+   * Withdraws `itemId` from a storage chest (`outputBuffer`), Beeport (`outputBuffer`/`inputBuffer`),
+   * Agricultural tower (`outputBuffer`/`inputBuffer`), Lab/Biolab (`inputBuffer`), or Ammo turret slot (`inputBuffer`)
    * back into player pocket inventory.
    */
   public withdrawChestItemToPocket(
@@ -14244,6 +14388,61 @@ export class CapytorioFactoryEngine {
       } else {
         m.inputBuffer[itemId] = remaining;
       }
+      this.addPocketItem(itemId, take);
+      this.wakeMachineAndNeighbors(m);
+      if (this.inspectedTile?.gx === m.gx && this.inspectedTile?.gz === m.gz) {
+        this.inspectTileAt(m.gx, m.gz);
+      }
+      return take;
+    }
+
+    if (m.variantItemId === 'beeport' || m.variantItemId === 'agricultural_tower') {
+      const storedOut = Math.max(0, Math.floor(m.outputBuffer[itemId] ?? 0));
+      const storedIn = Math.max(0, Math.floor(m.inputBuffer[itemId] ?? 0));
+      const storedTotal = storedOut + storedIn;
+      if (storedTotal <= 0) return 0;
+      const stackSize = getCapytorioItemStackSize(itemId);
+      const requested =
+        typeof maxAmount === 'number' && Number.isFinite(maxAmount)
+          ? Math.floor(maxAmount)
+          : stackSize;
+      if (requested <= 0) return 0;
+      const take = Math.min(storedTotal, requested);
+      if (take <= 0) return 0;
+      const takeFromOut = Math.min(storedOut, take);
+      const takeFromIn = take - takeFromOut;
+      if (takeFromOut > 0) {
+        const remOut = storedOut - takeFromOut;
+        if (remOut <= 0) delete m.outputBuffer[itemId];
+        else m.outputBuffer[itemId] = remOut;
+      }
+      if (takeFromIn > 0) {
+        const remIn = storedIn - takeFromIn;
+        if (remIn <= 0) delete m.inputBuffer[itemId];
+        else m.inputBuffer[itemId] = remIn;
+      }
+      this.addPocketItem(itemId, take);
+      this.wakeMachineAndNeighbors(m);
+      if (this.inspectedTile?.gx === m.gx && this.inspectedTile?.gz === m.gz) {
+        this.inspectTileAt(m.gx, m.gz);
+      }
+      return take;
+    }
+
+    if (isCapytorioResearchLab(m)) {
+      const stored = Math.max(0, Math.floor(m.inputBuffer[itemId] ?? 0));
+      if (stored <= 0) return 0;
+      const stackSize = getCapytorioItemStackSize(itemId);
+      const requested =
+        typeof maxAmount === 'number' && Number.isFinite(maxAmount)
+          ? Math.floor(maxAmount)
+          : stackSize;
+      if (requested <= 0) return 0;
+      const take = Math.min(stored, requested);
+      if (take <= 0) return 0;
+      const remaining = stored - take;
+      if (remaining <= 0) delete m.inputBuffer[itemId];
+      else m.inputBuffer[itemId] = remaining;
       this.addPocketItem(itemId, take);
       this.wakeMachineAndNeighbors(m);
       if (this.inspectedTile?.gx === m.gx && this.inspectedTile?.gz === m.gz) {
@@ -14286,7 +14485,7 @@ export class CapytorioFactoryEngine {
 
   /**
    * Zero-friction manual input loading (Ctrl-Click style): feeds matching ingredients,
-   * turret ammo, or fuel from pocket into Furnace, Assembler, Boiler, Generator, Burner Drill/Inserter, Turret, or Lab.
+   * turret ammo, seeds, or fuel from pocket into Furnace, Assembler, Boiler, Generator, Burner Drill/Inserter, Turret, Agricultural tower, or Lab.
    */
   public insertPocketInputsForMachine(
     gx: number,
@@ -14323,6 +14522,32 @@ export class CapytorioFactoryEngine {
       const allowedAmmo = getCapytorioTurretAllowedAmmoIds(m.variantItemId);
       for (let i = 0; i < allowedAmmo.length; i++) {
         const loaded = tryAmmo(allowedAmmo[i]);
+        if (loaded > 0) return loaded;
+      }
+      return 0;
+    }
+
+    if (m.variantItemId === 'agricultural_tower') {
+      const trySeed = (seedId: CapytorioItemId): number => {
+        const room = getCapytorioAgTowerInputRemainingCapacity(m.inputBuffer, seedId);
+        const have = this.getPocketItemCount(seedId);
+        const take = Math.min(have, Math.max(1, Math.floor(batches)), room);
+        if (take > 0 && this.consumePocketItem(seedId, take)) {
+          m.inputBuffer[seedId] = (m.inputBuffer[seedId] ?? 0) + take;
+          this.wakeMachineAndNeighbors(m);
+          if (this.inspectedTile?.gx === m.gx && this.inspectedTile?.gz === m.gz) {
+            this.inspectTileAt(m.gx, m.gz);
+          }
+          return take;
+        }
+        return 0;
+      };
+      if (preferredItemId && isCapytorioAgTowerSeedItem(preferredItemId)) {
+        const loaded = trySeed(preferredItemId);
+        if (loaded > 0) return loaded;
+      }
+      for (let i = 0; i < CAPYTORIO_AG_TOWER_SEED_IDS.length; i++) {
+        const loaded = trySeed(CAPYTORIO_AG_TOWER_SEED_IDS[i]);
         if (loaded > 0) return loaded;
       }
       return 0;
@@ -14416,15 +14641,10 @@ export class CapytorioFactoryEngine {
           ) as CapytorioItemId[]);
       for (let i = 0; i < targetScienceIds.length; i++) {
         const sciId = targetScienceIds[i];
-        const cur = m.inputBuffer[sciId] ?? 0;
-        const cap = this.getMachineManualInputSlotCap(m, sciId);
-        const take = Math.min(
-          this.getPocketItemCount(sciId),
-          batches,
-          Math.max(0, cap - cur)
-        );
+        const room = getCapytorioLabSciencePackRemainingCapacity(m.inputBuffer, sciId);
+        const take = Math.min(this.getPocketItemCount(sciId), batches, room);
         if (take > 0 && this.consumePocketItem(sciId, take)) {
-          m.inputBuffer[sciId] = cur + take;
+          m.inputBuffer[sciId] = (m.inputBuffer[sciId] ?? 0) + take;
           transferred += take;
         }
       }
@@ -17223,6 +17443,14 @@ export class CapytorioFactoryEngine {
       return false;
     }
 
+    if (target.variantItemId === 'beeport') {
+      if (!canBeeportAcceptItem(target.inputBuffer, target.outputBuffer, item, 1)) {
+        return false;
+      }
+      target.outputBuffer[item] = (target.outputBuffer[item] ?? 0) + 1;
+      return true;
+    }
+
     if (isCapytorioStorageChest(target)) {
       if (
         !canChestAcceptItem(
@@ -17331,8 +17559,7 @@ export class CapytorioFactoryEngine {
     }
 
     if (isCapytorioResearchLab(target)) {
-      const meta = getCapytorioItemMeta(item);
-      if (meta.category !== 'science') return false;
+      if (getCapytorioLabSciencePackRemainingCapacity(target.inputBuffer, item) <= 0) return false;
       const cur = target.inputBuffer[item] ?? 0;
       if (cur >= this.getMachineAutoInsertInputCap(target, item)) return false;
       target.inputBuffer[item] = cur + 1;
@@ -17354,10 +17581,8 @@ export class CapytorioFactoryEngine {
     }
 
     if (target.variantItemId === 'agricultural_tower') {
-      if (item !== 'yuzu_melon_seed' && item !== 'lotus_nut_seed' && item !== 'tree_seed') return false;
-      const curSeeds = target.inputBuffer[item] ?? 0;
-      if (curSeeds >= 20) return false;
-      target.inputBuffer[item] = curSeeds + 1;
+      if (getCapytorioAgTowerInputRemainingCapacity(target.inputBuffer, item) <= 0) return false;
+      target.inputBuffer[item] = (target.inputBuffer[item] ?? 0) + 1;
       return true;
     }
 
@@ -17956,7 +18181,10 @@ export class CapytorioFactoryEngine {
               break;
             }
           }
-          if (recycleKey && circuitOk && this.hasRecyclerOutputRoom(m) && mPower > 0) {
+          const recycleBaseId = recycleKey
+            ? decodeQualityItemKey(recycleKey, _decodeKeyScratch).itemId
+            : undefined;
+          if (recycleKey && circuitOk && this.hasRecyclerOutputRoom(m, recycleBaseId) && mPower > 0) {
             const mods = this.computeMachineModuleModifiers(m, _moduleModScratch);
             const decodedIn = decodeQualityItemKey(recycleKey, _decodeKeyScratch);
             const baseRec = RECIPE_BY_ID.get(decodedIn.itemId);
@@ -17976,14 +18204,16 @@ export class CapytorioFactoryEngine {
               for (let si = 0; si < salvage.length; si++) {
                 const sOut = salvage[si];
                 const outKey = encodeQualityItemKey(sOut.item, sOut.quality);
-                const outCap = getCapytorioItemStackSize(sOut.item);
-                if ((m.outputBuffer[outKey] ?? 0) + sOut.count <= outCap) {
+                if (canRecyclerAcceptOutputItem(m.outputBuffer, outKey, sOut.count)) {
                   m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + sOut.count;
                   this.totalProduced += sOut.count;
                   this.statsHistory.recordItemProduced(sOut.item, sOut.count);
                 }
               }
-              if ((m.inputBuffer[recycleKey] ?? 0) < 1 || !this.hasRecyclerOutputRoom(m)) {
+              if (
+                (m.inputBuffer[recycleKey] ?? 0) < 1 ||
+                !this.hasRecyclerOutputRoom(m, decodedIn.itemId)
+              ) {
                 m.craftProgress = 0;
               }
             }
@@ -18363,7 +18593,7 @@ export class CapytorioFactoryEngine {
             const mods = this.computeMachineModuleModifiers(m, _moduleModScratch);
             const isBiolab = m.variantItemId === 'biolab';
             const biolabSpeedMult = isBiolab ? 2.0 : 1.0;
-            const packDrainRate = isBiolab ? 0.5 : 1.0;
+            const packDrainRate = getCapytorioLabSciencePackDrain(m.variantItemId);
             const labCostMult = this.getEffectiveTechCostMultiplier(tech);
             for (const sciId in tech.cost) {
               if (!Object.prototype.hasOwnProperty.call(tech.cost, sciId)) continue;
@@ -20549,6 +20779,9 @@ export class CapytorioFactoryEngine {
       }
       return target.beltItems.length < CAPYTORIO_BELT_MAX_ITEMS_PER_TILE;
     }
+    if (target.variantItemId === 'beeport') {
+      return canBeeportAcceptItem(target.inputBuffer, target.outputBuffer, item, 1);
+    }
     if (isCapytorioStorageChest(target)) {
       return canChestAcceptItem(
         target.outputBuffer,
@@ -20613,8 +20846,10 @@ export class CapytorioFactoryEngine {
       return getCapytorioInserterFuelRemainingCapacity(target, target.inputBuffer, item) > 0;
     }
     if (isCapytorioResearchLab(target)) {
-      const meta = getCapytorioItemMeta(item);
-      return meta.category === 'science' && (target.inputBuffer[item] ?? 0) < this.getMachineAutoInsertInputCap(target, item);
+      return (
+        getCapytorioLabSciencePackRemainingCapacity(target.inputBuffer, item) > 0 &&
+        (target.inputBuffer[item] ?? 0) < this.getMachineAutoInsertInputCap(target, item)
+      );
     }
     if (isCapytorioAmmoTurretVariant(target.variantItemId)) {
       return (
@@ -20626,8 +20861,7 @@ export class CapytorioFactoryEngine {
       );
     }
     if (target.variantItemId === 'agricultural_tower') {
-      if (item !== 'yuzu_melon_seed' && item !== 'lotus_nut_seed' && item !== 'tree_seed') return false;
-      return (target.inputBuffer[item] ?? 0) < 20;
+      return getCapytorioAgTowerInputRemainingCapacity(target.inputBuffer, item) > 0;
     }
     if (target.variantItemId === 'captive_sausage_dog_kennel') {
       if (item !== 'bio_nectar') return false;
@@ -21271,6 +21505,8 @@ export class CapytorioFactoryEngine {
             : 0,
         fluidId: flameSeg?.fluidId ?? null,
         fluidAmount: flameSeg ? +flameSeg.amount.toFixed(1) : 0,
+        fluidBufferCapacity:
+          kind === 'flamethrower_turret' ? getCapytorioFlamethrowerFluidBufferSize() : 0,
         powerOk:
           kind === 'laser_turret' || kind === 'tesla_turret' || kind === 'railgun_turret'
             ? (machine.powerSatisfaction01 ?? 0) > 0.25
@@ -21289,6 +21525,7 @@ export class CapytorioFactoryEngine {
                   : kind === 'laser_turret'
                     ? 24
                     : 18),
+        minRangeTiles: getCapytorioTurretMinRangeTiles(kind),
       };
     }
 

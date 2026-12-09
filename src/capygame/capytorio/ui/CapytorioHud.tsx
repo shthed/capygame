@@ -37,6 +37,8 @@ import {
   canMachineCraftRecipe,
   computeEffectiveFuelInventoryCapacity,
   formatCapytorioPowerMw,
+  getCapytorioBeeportMaterialSlots,
+  getCapytorioBeeportRobotSlots,
   getCapytorioBurntInventoryMaxCount,
   getCapytorioChestSlotCount,
   getCapytorioFootprint,
@@ -46,6 +48,7 @@ import {
   getCapytorioTurretAllowedAmmoIds,
   getCapytorioTurretAmmoSlotStackLimit,
   isCapytorioAmmoTurretVariant,
+  isCapytorioBeeportAllowedItem,
   isCapytorioBurnerMachine,
   isCapytorioFluidId,
   resolveCapytorioItemShape,
@@ -2258,28 +2261,45 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     {inspectedTile?.machine?.type === 'chest' &&
                       inspectedTile.machine.isStorageChest !== false && (
                       (() => {
+                        const isBeeport = inspected.variantItemId === 'beeport';
+                        const effectiveLimitMode = !isBeeport && chestLimitMode;
                         const totalChestSlots = getCapytorioChestSlotCount(inspected.variantItemId);
-                        const activeLimit =
-                          inspectedTile.machine?.chestSlotLimit ?? totalChestSlots;
+                        const activeLimit = isBeeport
+                          ? totalChestSlots
+                          : inspectedTile.machine?.chestSlotLimit ?? totalChestSlots;
                         const chestMax =
                           inspectedTile.machine?.chestCapacityItems ??
                           activeLimit * CAPYTORIO_CHEST_ITEMS_PER_SLOT;
+                        const displayBuffer: Partial<Record<CapytorioItemId, number>> = isBeeport
+                          ? (() => {
+                              const merged: Partial<Record<CapytorioItemId, number>> = {};
+                              for (const [k, q] of Object.entries(inspected.outputBuffer)) {
+                                const n = Math.floor(q ?? 0);
+                                if (n > 0) merged[k as CapytorioItemId] = (merged[k as CapytorioItemId] ?? 0) + n;
+                              }
+                              for (const [k, q] of Object.entries(inspected.inputBuffer)) {
+                                const n = Math.floor(q ?? 0);
+                                if (n > 0) merged[k as CapytorioItemId] = (merged[k as CapytorioItemId] ?? 0) + n;
+                              }
+                              return merged;
+                            })()
+                          : inspected.outputBuffer;
                         const slotCells = buildChestStorageSlots(
-                          inspected.outputBuffer,
-                          inspectedTile.machine?.chestSlotLimit,
+                          displayBuffer,
+                          isBeeport ? null : inspectedTile.machine?.chestSlotLimit,
                           totalChestSlots
                         );
-                        const storedEntries = Object.entries(inspected.outputBuffer).filter(
+                        const storedEntries = Object.entries(displayBuffer).filter(
                           ([, q]) => (q ?? 0) > 0
                         ) as Array<[CapytorioItemId, number]>;
                         const activeSelectedChestId: CapytorioItemId | null =
-                          selectedChestItemId && (inspected.outputBuffer[selectedChestItemId] ?? 0) > 0
+                          selectedChestItemId && (displayBuffer[selectedChestItemId] ?? 0) > 0
                             ? selectedChestItemId
                             : storedEntries.length > 0
                               ? storedEntries[0][0]
                               : null;
                         const activeSelectedChestQty = activeSelectedChestId
-                          ? inspected.outputBuffer[activeSelectedChestId] ?? 0
+                          ? displayBuffer[activeSelectedChestId] ?? 0
                           : 0;
                         const activeSelectedChestMeta = activeSelectedChestId
                           ? getCapytorioItemMeta(activeSelectedChestId)
@@ -2299,33 +2319,37 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           <div
                             data-testid="capytorio-chest-storage-grid"
                             className={`p-2 rounded-[2px] bg-[#121417] border space-y-2 text-[10px] ${
-                              chestLimitMode ? 'border-[#dc2626]' : 'border-[#282b33]'
+                              effectiveLimitMode ? 'border-[#dc2626]' : 'border-[#282b33]'
                             }`}
                           >
                             <div className="flex flex-wrap items-center justify-between gap-1.5 font-mono tabular-nums">
                               <span className="text-[#9aa0ac] uppercase text-[9px] tracking-wide">
-                                Storage Slots
+                                {isBeeport
+                                  ? `Beeport Slots (${getCapytorioBeeportRobotSlots()} Bee · ${getCapytorioBeeportMaterialSlots()} Repair)`
+                                  : 'Storage Slots'}
                               </span>
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  data-testid="capytorio-chest-limit-toggle"
-                                  aria-pressed={chestLimitMode}
-                                  onClick={() => setChestLimitMode((v) => !v)}
-                                  title={
-                                    chestLimitMode
-                                      ? 'Exit red-bar slot limit mode'
-                                      : 'Mark slots red (do not fill) like Factorio red X'
-                                  }
-                                  className={`px-2 py-0.5 rounded-[2px] text-[9px] font-semibold border cursor-pointer transition-colors ${
-                                    chestLimitMode
-                                      ? 'bg-[#7f1d1d] border-[#f87171] text-[#fee2e2]'
-                                      : 'bg-[#2a1517] hover:bg-[#3f1a1d] border-[#991b1b] text-[#fca5a5]'
-                                  }`}
-                                >
-                                  {chestLimitMode ? '× Done Limiting' : '× Limit Slots'}
-                                </button>
-                                {activeLimit < totalChestSlots && (
+                                {!isBeeport && (
+                                  <button
+                                    type="button"
+                                    data-testid="capytorio-chest-limit-toggle"
+                                    aria-pressed={effectiveLimitMode}
+                                    onClick={() => setChestLimitMode((v) => !v)}
+                                    title={
+                                      effectiveLimitMode
+                                        ? 'Exit red-bar slot limit mode'
+                                        : 'Mark slots red (do not fill) like Factorio red X'
+                                    }
+                                    className={`px-2 py-0.5 rounded-[2px] text-[9px] font-semibold border cursor-pointer transition-colors ${
+                                      effectiveLimitMode
+                                        ? 'bg-[#7f1d1d] border-[#f87171] text-[#fee2e2]'
+                                        : 'bg-[#2a1517] hover:bg-[#3f1a1d] border-[#991b1b] text-[#fca5a5]'
+                                    }`}
+                                  >
+                                    {effectiveLimitMode ? '× Done Limiting' : '× Limit Slots'}
+                                  </button>
+                                )}
+                                {!isBeeport && activeLimit < totalChestSlots && (
                                   <button
                                     type="button"
                                     data-testid="capytorio-chest-unlock-all"
@@ -2339,7 +2363,9 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                   </button>
                                 )}
                                 <span className="text-[#f4b054] font-bold">
-                                  {activeLimit}/{totalChestSlots} slots · {chestMax} max
+                                  {isBeeport
+                                    ? `${totalChestSlots} slots`
+                                    : `${activeLimit}/${totalChestSlots} slots · ${chestMax} max`}
                                 </span>
                               </div>
                             </div>
@@ -2353,11 +2379,11 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                   ? meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category)
                                   : 'plate';
                                 const isSelectedSlot = Boolean(
-                                  !chestLimitMode &&
+                                  !effectiveLimitMode &&
                                     cell.itemId &&
                                     activeSelectedChestId === cell.itemId
                                 );
-                                const slotTitle = chestLimitMode
+                                const slotTitle = effectiveLimitMode
                                   ? cell.slotNum === 1
                                     ? `Limit chest to 1 active slot (block slots 2–${totalChestSlots})`
                                     : `Block slots ${cell.slotNum}–${totalChestSlots} with red X (allow ${cell.slotNum - 1} slots)`
@@ -2373,7 +2399,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                     data-testid={`capytorio-chest-modal-slot-${cell.slotNum}`}
                                     onClick={() => {
                                       hideSlotTooltip();
-                                      if (chestLimitMode) {
+                                      if (effectiveLimitMode) {
                                         const nextLimit =
                                           cell.slotNum === 1
                                             ? 1
@@ -2388,7 +2414,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                     }}
                                     title={slotTitle}
                                     className={`relative h-10 rounded-[2px] font-mono tabular-nums border flex items-center justify-center transition-colors ${
-                                      chestLimitMode
+                                      effectiveLimitMode
                                         ? cell.locked
                                           ? 'cursor-pointer bg-[#451414]/85 border-[#dc2626] text-[#fca5a5] hover:border-[#fca5a5]'
                                           : 'cursor-pointer bg-[#23191b] border-[#7f1d1d]/75 text-[#e2e8f0] hover:bg-[#451414]/70 hover:border-[#f87171]'
@@ -2443,12 +2469,14 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                             </div>
                             <div
                               className={`text-[9px] font-mono ${
-                                chestLimitMode ? 'text-[#fca5a5] font-semibold' : 'text-[#7c8392]'
+                                effectiveLimitMode ? 'text-[#fca5a5] font-semibold' : 'text-[#7c8392]'
                               }`}
                             >
-                              {chestLimitMode
+                              {effectiveLimitMode
                                 ? 'Limit Mode active: tap the first slot to block with red × (slots from that point onward will not fill).'
-                                : 'Tap an item above to select it, then use the Take buttons below. Use × Limit Slots to block slots.'}
+                                : isBeeport
+                                  ? 'Tap a bee or repair pack above to select it, then use the Take buttons below.'
+                                  : 'Tap an item above to select it, then use the Take buttons below. Use × Limit Slots to block slots.'}
                             </div>
 
                             {(onDepositChestItem || onWithdrawChestItem) && (() => {
@@ -2467,15 +2495,22 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                 ? snap.pocketItems[selectedQuickId] ?? 0
                                 : 0;
                               const canPutSelectedQuick = Boolean(
-                                selectedQuickId && (snap.freeBuildMode || selectedQuickHave > 0)
+                                selectedQuickId &&
+                                  (!isBeeport || isCapytorioBeeportAllowedItem(selectedQuickId)) &&
+                                  (snap.freeBuildMode || selectedQuickHave > 0)
                               );
                               const needle = chestPocketSearch.trim().toLowerCase();
                               const pocketSource =
                                 snap.freeBuildMode && (chestPocketShowAll || Boolean(needle))
-                                  ? filterableItems.filter((item) => !isCapytorioFluidId(item.id))
+                                  ? filterableItems.filter(
+                                      (item) =>
+                                        !isCapytorioFluidId(item.id) &&
+                                        (!isBeeport || isCapytorioBeeportAllowedItem(item.id))
+                                    )
                                   : filterableItems.filter(
                                       (item) =>
                                         !isCapytorioFluidId(item.id) &&
+                                        (!isBeeport || isCapytorioBeeportAllowedItem(item.id)) &&
                                         (snap.pocketItems[item.id] ?? 0) > 0
                                     );
                               const filteredPocket = needle
@@ -2496,11 +2531,13 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                               const ownedCount = filterableItems.filter(
                                 (item) =>
                                   !isCapytorioFluidId(item.id) &&
+                                  (!isBeeport || isCapytorioBeeportAllowedItem(item.id)) &&
                                   (snap.pocketItems[item.id] ?? 0) > 0
                               ).length;
 
                               const activeSelectedPocketId: CapytorioItemId | null =
                                 selectedPocketChestItemId &&
+                                (!isBeeport || isCapytorioBeeportAllowedItem(selectedPocketChestItemId)) &&
                                 (snap.freeBuildMode ||
                                   (snap.pocketItems[selectedPocketChestItemId] ?? 0) > 0)
                                   ? selectedPocketChestItemId
@@ -3004,7 +3041,9 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           <div className="space-y-1">
                             <div className="flex items-center justify-between gap-2 text-[#f4b054] font-semibold">
                               <span>Non-Lethal Deterrence Turret</span>
-                              <span>Range {t.rangeTiles} tiles</span>
+                              <span>
+                                Range {t.minRangeTiles > 0 ? `${t.minRangeTiles}–${t.rangeTiles}` : t.rangeTiles} tiles
+                              </span>
                             </div>
                             <div className="flex flex-wrap items-center justify-between gap-2 text-[#c4c9d4]">
                               <span>
@@ -3013,7 +3052,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                     ? 'Power: Connected'
                                     : 'Power: Unpowered'
                                   : t.kind === 'flamethrower_turret'
-                                    ? `Fuel: ${Math.round(t.fluidAmount)} ${t.fluidId ?? 'oil'}`
+                                    ? `Fuel: ${Math.round(t.fluidAmount)}/${t.fluidBufferCapacity || 100} ${t.fluidId ?? 'oil'}`
                                     : `Ammo: ${t.ammoCount}/${slotCap} ${loadedMeta?.name ?? 'empty'}`}
                               </span>
                               <span className="text-[#86ef92]">

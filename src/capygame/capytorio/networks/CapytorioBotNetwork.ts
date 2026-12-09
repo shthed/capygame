@@ -370,8 +370,8 @@ export class CapytorioBotNetwork {
     for (const m of machines) {
       if (m.variantItemId === 'beeport') {
         beeportCount++;
-        availLog += Math.floor(m.inputBuffer.forager_bee ?? 0);
-        availCon += Math.floor(m.inputBuffer.worker_bee ?? 0);
+        availLog += Math.floor(m.inputBuffer.forager_bee ?? 0) + Math.floor(m.outputBuffer.forager_bee ?? 0);
+        availCon += Math.floor(m.inputBuffer.worker_bee ?? 0) + Math.floor(m.outputBuffer.worker_bee ?? 0);
       }
     }
     let activeLog = 0;
@@ -565,8 +565,8 @@ export class CapytorioBotNetwork {
     if (members) {
       for (let i = 0; i < members.length; i++) {
         const bp = members[i];
-        availLog += Math.floor(bp.inputBuffer.forager_bee ?? 0);
-        availCon += Math.floor(bp.inputBuffer.worker_bee ?? 0);
+        availLog += Math.floor(bp.inputBuffer.forager_bee ?? 0) + Math.floor(bp.outputBuffer.forager_bee ?? 0);
+        availCon += Math.floor(bp.inputBuffer.worker_bee ?? 0) + Math.floor(bp.outputBuffer.worker_bee ?? 0);
       }
     }
     let activeLog = 0;
@@ -773,16 +773,29 @@ export class CapytorioBotNetwork {
     }
   }
 
+  private getAvailableBeeCount(
+    rp: BotNetworkMachineRef,
+    botKind: 'forager_bee' | 'worker_bee'
+  ): number {
+    return Math.floor(rp.inputBuffer[botKind] ?? 0) + Math.floor(rp.outputBuffer[botKind] ?? 0);
+  }
+
   private checkoutBotFromBeeport(
     rp: BotNetworkMachineRef,
     botKind: 'forager_bee' | 'worker_bee'
   ): number {
-    const avail = Math.floor(rp.inputBuffer[botKind] ?? 0);
-    if (avail < 1) return -1;
+    const availIn = Math.floor(rp.inputBuffer[botKind] ?? 0);
+    const availOut = Math.floor(rp.outputBuffer[botKind] ?? 0);
+    if (availIn + availOut < 1) return -1;
     const slot = this.findFreeSlot();
     if (slot < 0) return -1;
-    rp.inputBuffer[botKind] = avail - 1;
-    if ((rp.inputBuffer[botKind] ?? 0) <= 0) delete rp.inputBuffer[botKind];
+    if (availIn >= 1) {
+      rp.inputBuffer[botKind] = availIn - 1;
+      if ((rp.inputBuffer[botKind] ?? 0) <= 0) delete rp.inputBuffer[botKind];
+    } else {
+      rp.outputBuffer[botKind] = availOut - 1;
+      if ((rp.outputBuffer[botKind] ?? 0) <= 0) delete rp.outputBuffer[botKind];
+    }
     this.botType[slot] = botKind === 'worker_bee' ? BOT_TYPE_CONSTRUCTION : BOT_TYPE_LOGISTIC;
     this.posX[slot] = rp.gx;
     this.posZ[slot] = rp.gz;
@@ -821,7 +834,7 @@ export class CapytorioBotNetwork {
       if (!requests || requests.length === 0) continue;
 
       const rp = this.isInAnyBeeportRadius(dst.gx, dst.gz, CAPYTORIO_BEEPORT_LOGISTIC_RADIUS);
-      if (!rp || Math.floor(rp.inputBuffer.forager_bee ?? 0) < 1) continue;
+      if (!rp || this.getAvailableBeeCount(rp, 'forager_bee') < 1) continue;
 
       for (let r = 0; r < requests.length; r++) {
         const req = requests[r];
@@ -854,7 +867,7 @@ export class CapytorioBotNetwork {
       const src = this.chestsScratch[i];
       if (src.variantItemId !== 'active_provider_chest') continue;
       const rp = this.isInAnyBeeportRadius(src.gx, src.gz, CAPYTORIO_BEEPORT_LOGISTIC_RADIUS);
-      if (!rp || Math.floor(rp.inputBuffer.forager_bee ?? 0) < 1) continue;
+      if (!rp || this.getAvailableBeeCount(rp, 'forager_bee') < 1) continue;
 
       let firstItem: CapytorioItemId | null = null;
       let firstQty = 0;
@@ -900,7 +913,7 @@ export class CapytorioBotNetwork {
     for (let g = this.pendingGhosts.length - 1; g >= 0; g--) {
       const ghost = this.pendingGhosts[g];
       const rp = this.isInAnyBeeportRadius(ghost.gx, ghost.gz, CAPYTORIO_BEEPORT_CONSTRUCTION_RADIUS);
-      if (!rp || Math.floor(rp.inputBuffer.worker_bee ?? 0) < 1) continue;
+      if (!rp || this.getAvailableBeeCount(rp, 'worker_bee') < 1) continue;
       const slot = this.checkoutBotFromBeeport(rp, 'worker_bee');
       if (slot < 0) return;
       this.pendingGhosts.splice(g, 1);
@@ -920,7 +933,7 @@ export class CapytorioBotNetwork {
       if (!wantsDecon && !wantsUpgrade && !wantsRepair) continue;
 
       const rp = this.isInAnyBeeportRadius(m.gx, m.gz, CAPYTORIO_BEEPORT_CONSTRUCTION_RADIUS);
-      if (!rp || Math.floor(rp.inputBuffer.worker_bee ?? 0) < 1) continue;
+      if (!rp || this.getAvailableBeeCount(rp, 'worker_bee') < 1) continue;
       const slot = this.checkoutBotFromBeeport(rp, 'worker_bee');
       if (slot < 0) return;
 
@@ -966,7 +979,7 @@ export class CapytorioBotNetwork {
           target.gz,
           CAPYTORIO_BEEPORT_CONSTRUCTION_RADIUS
         );
-        if (!rp || Math.floor(rp.inputBuffer.worker_bee ?? 0) < 1) continue;
+        if (!rp || this.getAvailableBeeCount(rp, 'worker_bee') < 1) continue;
         const slot = this.checkoutBotFromBeeport(rp, 'worker_bee');
         if (slot < 0) return;
 

@@ -1266,6 +1266,10 @@ export function getCapytorioTurretAmmoInventorySlots(variantItemId?: string | nu
   return 1;
 }
 
+export const CAPYTORIO_ARTILLERY_WAGON_AMMO_STACK_LIMIT = 100;
+export const CAPYTORIO_FLAMETHROWER_TURRET_FLUID_BUFFER_SIZE = 100;
+export const CAPYTORIO_FLAMETHROWER_TURRET_MIN_RANGE = 6;
+
 /**
  * Returns the per-slot ammo stack limit for a turret (`15` for Artillery turret's `ammo_stack_limit`,
  * otherwise the ammo item's authentic stack size).
@@ -1274,10 +1278,39 @@ export function getCapytorioTurretAmmoSlotStackLimit(
   variantItemId: string | undefined | null,
   ammoItemId: CapytorioItemId
 ): number {
+  const fromCatalog = variantItemId ? CAPYTORIO_ENTITY_CATALOG[variantItemId]?.ammoStackLimit : undefined;
+  if (typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog >= 1) {
+    return Math.floor(fromCatalog);
+  }
   if (variantItemId === 'artillery_turret') {
     return CAPYTORIO_ARTILLERY_TURRET_AMMO_STACK_LIMIT;
   }
   return getCapytorioItemStackSize(ammoItemId);
+}
+
+export function getCapytorioArtilleryWagonAmmoStackLimit(): number {
+  const fromCatalog = CAPYTORIO_ENTITY_CATALOG.artillery_wagon?.ammoStackLimit;
+  if (typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog >= 1) {
+    return Math.floor(fromCatalog);
+  }
+  return CAPYTORIO_ARTILLERY_WAGON_AMMO_STACK_LIMIT;
+}
+
+export function getCapytorioTurretMinRangeTiles(variantItemId?: string | null): number {
+  if (!variantItemId) return 0;
+  const fromCatalog = CAPYTORIO_ENTITY_CATALOG[variantItemId]?.minRange;
+  if (typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog > 0) {
+    return fromCatalog;
+  }
+  return variantItemId === 'flamethrower_turret' ? CAPYTORIO_FLAMETHROWER_TURRET_MIN_RANGE : 0;
+}
+
+export function getCapytorioFlamethrowerFluidBufferSize(): number {
+  const fromCatalog = CAPYTORIO_ENTITY_CATALOG.flamethrower_turret?.fluidBufferSize;
+  if (typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog >= 1) {
+    return Math.floor(fromCatalog);
+  }
+  return CAPYTORIO_FLAMETHROWER_TURRET_FLUID_BUFFER_SIZE;
 }
 
 /**
@@ -1329,7 +1362,7 @@ export function getCapytorioTurretInserterAmmoRemainingCapacity(
   const currentQty = Math.max(0, Math.floor(inputBuffer[itemId] ?? 0));
   const autoLimit =
     variantItemId === 'artillery_turret'
-      ? CAPYTORIO_ARTILLERY_TURRET_AMMO_STACK_LIMIT
+      ? getCapytorioTurretAmmoSlotStackLimit('artillery_turret', itemId)
       : CAPYTORIO_GUN_TURRET_AUTO_INSERT_AMMO_LIMIT;
   const autoRoom = Math.max(0, autoLimit - currentQty);
   return Math.min(manualRoom, autoRoom);
@@ -1339,6 +1372,286 @@ export const getCapytorioGunTurretManualAmmoRemainingCapacity =
   getCapytorioTurretManualAmmoRemainingCapacity;
 export const getCapytorioGunTurretInserterAmmoRemainingCapacity =
   getCapytorioTurretInserterAmmoRemainingCapacity;
+
+/** Zero-allocation base item ID extraction for quality-suffixed keys (`item@rare` -> `item`). */
+function extractBaseItemIdFast(itemKey: string): string {
+  const atIdx = itemKey.indexOf('@');
+  return atIdx > 0 ? itemKey.slice(0, atIdx) : itemKey;
+}
+
+// =========================================================================
+// Factorio 2.1.26 Split / Specialized Inventory Helpers
+// (Beeport 7+7, Agricultural Tower 3+3, Recycler 12, Lab/Biolab 1/pack)
+// =========================================================================
+
+export const CAPYTORIO_BEEPORT_ROBOT_SLOTS = 7;
+export const CAPYTORIO_BEEPORT_MATERIAL_SLOTS = 7;
+
+export function getCapytorioBeeportRobotSlots(): number {
+  const fromCatalog = CAPYTORIO_ENTITY_CATALOG.beeport?.robotSlotsCount;
+  if (typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog >= 1) {
+    return Math.floor(fromCatalog);
+  }
+  return CAPYTORIO_BEEPORT_ROBOT_SLOTS;
+}
+
+export function getCapytorioBeeportMaterialSlots(): number {
+  const fromCatalog = CAPYTORIO_ENTITY_CATALOG.beeport?.materialSlotsCount;
+  if (typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog >= 1) {
+    return Math.floor(fromCatalog);
+  }
+  return CAPYTORIO_BEEPORT_MATERIAL_SLOTS;
+}
+
+export function isCapytorioBeeportRobotItem(itemId: string): boolean {
+  const base = extractBaseItemIdFast(itemId);
+  return base === 'worker_bee' || base === 'forager_bee';
+}
+
+export function isCapytorioBeeportMaterialItem(itemId: string): boolean {
+  return extractBaseItemIdFast(itemId) === 'repair_pack';
+}
+
+export function isCapytorioBeeportAllowedItem(itemId: string): boolean {
+  return isCapytorioBeeportRobotItem(itemId) || isCapytorioBeeportMaterialItem(itemId);
+}
+
+/**
+ * Computes remaining capacity for `itemId` inside a Beeport's Factorio-authentic split inventory:
+ * - 7 dedicated robot slots (`worker_bee`, `forager_bee`)
+ * - 7 dedicated material slots (`repair_pack`)
+ * All other items return `0`. Zero allocations.
+ */
+export function getCapytorioBeeportRemainingCapacityForItem(
+  inputBuffer: Partial<Record<CapytorioItemId, number>>,
+  outputBuffer: Partial<Record<CapytorioItemId, number>>,
+  itemId: CapytorioItemId
+): number {
+  if (!itemId || isCapytorioFluidId(itemId)) return 0;
+  const isRobot = isCapytorioBeeportRobotItem(itemId);
+  const isMaterial = !isRobot && isCapytorioBeeportMaterialItem(itemId);
+  if (!isRobot && !isMaterial) return 0;
+
+  const compartmentSlots = isRobot
+    ? getCapytorioBeeportRobotSlots()
+    : getCapytorioBeeportMaterialSlots();
+  let otherSlotsUsed = 0;
+  let currentItemQty = 0;
+
+  for (const rawId in outputBuffer) {
+    if (!Object.prototype.hasOwnProperty.call(outputBuffer, rawId)) continue;
+    const matchesCompartment = isRobot
+      ? isCapytorioBeeportRobotItem(rawId)
+      : isCapytorioBeeportMaterialItem(rawId);
+    if (!matchesCompartment) continue;
+    const rawOut = outputBuffer[rawId];
+    const outQty = typeof rawOut === 'number' && Number.isFinite(rawOut) && rawOut > 0 ? Math.floor(rawOut) : 0;
+    const rawIn = inputBuffer[rawId];
+    const inQty = typeof rawIn === 'number' && Number.isFinite(rawIn) && rawIn > 0 ? Math.floor(rawIn) : 0;
+    const qty = outQty + inQty;
+    if (qty <= 0) continue;
+    if (rawId === itemId) {
+      currentItemQty = qty;
+    } else {
+      otherSlotsUsed += Math.ceil(qty / getCapytorioItemStackSize(rawId));
+    }
+  }
+
+  for (const rawId in inputBuffer) {
+    if (!Object.prototype.hasOwnProperty.call(inputBuffer, rawId)) continue;
+    if (Object.prototype.hasOwnProperty.call(outputBuffer, rawId)) continue;
+    const matchesCompartment = isRobot
+      ? isCapytorioBeeportRobotItem(rawId)
+      : isCapytorioBeeportMaterialItem(rawId);
+    if (!matchesCompartment) continue;
+    const rawIn = inputBuffer[rawId];
+    const qty = typeof rawIn === 'number' && Number.isFinite(rawIn) && rawIn > 0 ? Math.floor(rawIn) : 0;
+    if (qty <= 0) continue;
+    if (rawId === itemId) {
+      currentItemQty = qty;
+    } else {
+      otherSlotsUsed += Math.ceil(qty / getCapytorioItemStackSize(rawId));
+    }
+  }
+
+  const availableSlots = Math.max(0, compartmentSlots - otherSlotsUsed);
+  const stackSize = getCapytorioItemStackSize(itemId);
+  return Math.max(0, availableSlots * stackSize - currentItemQty);
+}
+
+export function canBeeportAcceptItem(
+  inputBuffer: Partial<Record<CapytorioItemId, number>>,
+  outputBuffer: Partial<Record<CapytorioItemId, number>>,
+  itemId: CapytorioItemId,
+  addCount: number = 1
+): boolean {
+  if (!Number.isFinite(addCount) || addCount <= 0) return false;
+  const needed = Math.max(1, Math.floor(addCount));
+  return getCapytorioBeeportRemainingCapacityForItem(inputBuffer, outputBuffer, itemId) >= needed;
+}
+
+export const CAPYTORIO_AG_TOWER_INPUT_SLOTS = 3;
+export const CAPYTORIO_AG_TOWER_OUTPUT_SLOTS = 3;
+export const CAPYTORIO_AG_TOWER_SEED_IDS: readonly CapytorioItemId[] = [
+  'yuzu_melon_seed',
+  'lotus_nut_seed',
+  'tree_seed',
+];
+
+export function getCapytorioAgTowerInputSlots(): number {
+  const fromCatalog = CAPYTORIO_ENTITY_CATALOG.agricultural_tower?.inputInventorySize;
+  if (typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog >= 1) {
+    return Math.floor(fromCatalog);
+  }
+  return CAPYTORIO_AG_TOWER_INPUT_SLOTS;
+}
+
+export function getCapytorioAgTowerOutputSlots(): number {
+  const fromCatalog = CAPYTORIO_ENTITY_CATALOG.agricultural_tower?.outputInventorySize;
+  if (typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog >= 1) {
+    return Math.floor(fromCatalog);
+  }
+  return CAPYTORIO_AG_TOWER_OUTPUT_SLOTS;
+}
+
+export function isCapytorioAgTowerSeedItem(itemId: string): boolean {
+  const base = extractBaseItemIdFast(itemId);
+  return base === 'yuzu_melon_seed' || base === 'lotus_nut_seed' || base === 'tree_seed';
+}
+
+/**
+ * Remaining seed capacity in an Agricultural tower's 3-slot input inventory (zero allocations).
+ */
+export function getCapytorioAgTowerInputRemainingCapacity(
+  inputBuffer: Partial<Record<CapytorioItemId, number>>,
+  itemId: CapytorioItemId
+): number {
+  if (!isCapytorioAgTowerSeedItem(itemId)) return 0;
+  return getCapytorioChestRemainingCapacityForItem(
+    inputBuffer,
+    itemId,
+    null,
+    getCapytorioAgTowerInputSlots()
+  );
+}
+
+/**
+ * Remaining harvested fruit/timber capacity in an Agricultural tower's 3-slot output inventory (zero allocations).
+ */
+export function getCapytorioAgTowerOutputRemainingCapacity(
+  outputBuffer: Partial<Record<CapytorioItemId, number>>,
+  itemId: CapytorioItemId
+): number {
+  if (!itemId || isCapytorioFluidId(itemId)) return 0;
+  return getCapytorioChestRemainingCapacityForItem(
+    outputBuffer,
+    itemId,
+    null,
+    getCapytorioAgTowerOutputSlots()
+  );
+}
+
+export const CAPYTORIO_RECYCLER_RESULT_SLOTS = 12;
+
+export function getCapytorioRecyclerResultSlots(): number {
+  const fromCatalog = CAPYTORIO_ENTITY_CATALOG.recycler?.resultInventorySize;
+  if (typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog >= 1) {
+    return Math.floor(fromCatalog);
+  }
+  return CAPYTORIO_RECYCLER_RESULT_SLOTS;
+}
+
+/**
+ * Counts how many of the Recycler's 12 result slots are currently occupied (zero allocations).
+ */
+export function getCapytorioRecyclerUsedOutputSlots(
+  outputBuffer: Partial<Record<CapytorioItemId, number>>
+): number {
+  let used = 0;
+  for (const rawId in outputBuffer) {
+    if (!Object.prototype.hasOwnProperty.call(outputBuffer, rawId)) continue;
+    const rawVal = outputBuffer[rawId];
+    const qty = typeof rawVal === 'number' && Number.isFinite(rawVal) && rawVal > 0 ? Math.floor(rawVal) : 0;
+    if (qty <= 0) continue;
+    used += Math.ceil(qty / getCapytorioItemStackSize(rawId));
+  }
+  return used;
+}
+
+/**
+ * Returns true if adding `addCount` of `outKey` fits inside the Recycler's 12-slot `result_inventory_size`
+ * without exceeding 12 slots or per-item stack caps (zero allocations).
+ */
+export function canRecyclerAcceptOutputItem(
+  outputBuffer: Partial<Record<CapytorioItemId, number>>,
+  outKey: CapytorioItemId,
+  addCount: number = 1
+): boolean {
+  if (!outKey || isCapytorioFluidId(outKey)) return false;
+  if (!Number.isFinite(addCount) || addCount <= 0) return false;
+  const qtyToAdd = Math.max(1, Math.floor(addCount));
+  const rawCur = outputBuffer[outKey];
+  const curQty = typeof rawCur === 'number' && Number.isFinite(rawCur) && rawCur > 0 ? Math.floor(rawCur) : 0;
+  const stackSize = getCapytorioItemStackSize(outKey);
+  if (curQty + qtyToAdd > stackSize) return false;
+  const maxSlots = getCapytorioRecyclerResultSlots();
+  let slotsNeeded = 0;
+  let seen = false;
+  for (const rawId in outputBuffer) {
+    if (!Object.prototype.hasOwnProperty.call(outputBuffer, rawId)) continue;
+    const rawVal = outputBuffer[rawId];
+    const baseQty = typeof rawVal === 'number' && Number.isFinite(rawVal) && rawVal > 0 ? Math.floor(rawVal) : 0;
+    const finalQty = rawId === outKey ? baseQty + qtyToAdd : baseQty;
+    if (rawId === outKey) seen = true;
+    if (finalQty <= 0) continue;
+    slotsNeeded += Math.ceil(finalQty / getCapytorioItemStackSize(rawId));
+  }
+  if (!seen) {
+    slotsNeeded += Math.ceil(qtyToAdd / stackSize);
+  }
+  return slotsNeeded <= maxSlots;
+}
+
+/**
+ * Computes remaining capacity for a science pack inside a Lab or Biolab:
+ * enforces Factorio's 1 slot per science pack base type (`1 * stack_size = 200`),
+ * preventing mixed quality variants of the same science pack from sharing the same slot.
+ */
+export function getCapytorioLabSciencePackRemainingCapacity(
+  inputBuffer: Partial<Record<CapytorioItemId, number>>,
+  itemId: CapytorioItemId
+): number {
+  if (!itemId || isCapytorioFluidId(itemId)) return 0;
+  const baseId = extractBaseItemIdFast(itemId);
+  const meta = getCapytorioItemMeta(baseId);
+  if (meta.category !== 'science') return 0;
+  const stackSize = getCapytorioItemStackSize(itemId);
+
+  let currentExactQty = 0;
+  for (const rawId in inputBuffer) {
+    if (!Object.prototype.hasOwnProperty.call(inputBuffer, rawId)) continue;
+    const rawVal = inputBuffer[rawId];
+    const qty = typeof rawVal === 'number' && Number.isFinite(rawVal) && rawVal > 0 ? Math.floor(rawVal) : 0;
+    if (qty <= 0) continue;
+    if (rawId === itemId) {
+      currentExactQty = qty;
+    } else if (extractBaseItemIdFast(rawId) === baseId) {
+      // Another quality variant of this science pack already occupies its dedicated 1 slot
+      return 0;
+    }
+  }
+  return Math.max(0, stackSize - currentExactQty);
+}
+
+export function getCapytorioLabSciencePackDrain(variantItemId?: string | null): number {
+  if (variantItemId) {
+    const fromCatalog = CAPYTORIO_ENTITY_CATALOG[variantItemId]?.sciencePackDrain;
+    if (typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog > 0) {
+      return fromCatalog;
+    }
+  }
+  return variantItemId === 'biolab' ? 0.5 : 1.0;
+}
 
 const REPLACEABLE_CHEST_VARIANTS = new Set<string>([
   'wooden_chest',
@@ -2431,13 +2744,21 @@ export interface CapytorioEntityCatalogEntry {
   pumpingSpeed?: number;
   moduleSlots?: number;
   inventorySize?: number;
+  robotSlotsCount?: number;
+  materialSlotsCount?: number;
+  inputInventorySize?: number;
+  outputInventorySize?: number;
+  resultInventorySize?: number;
+  ammoStackLimit?: number;
   fuelInventorySize?: number;
   burntInventorySize?: number;
   fluidCapacity?: number;
+  fluidBufferSize?: number;
   maxDistance?: number;
   supplyArea?: number;
   wireReach?: number;
   range?: number;
+  minRange?: number;
   baseProductivity?: number;
   sciencePackDrain?: number;
   rocketPartsRequired?: number;

@@ -23,6 +23,7 @@ import {
   CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN,
   RECIPE_BY_ID,
   getCapytorioBaseFootprint,
+  getCapytorioFlamethrowerFluidBufferSize,
   getCapytorioFluidSpec,
   type CapytorioDirection,
   type CapytorioFluidId,
@@ -992,6 +993,7 @@ export function getMachineFluidBoxTemplates(
   }
 
   if (v === 'flamethrower_turret') {
+    const flameBufferVol = getCapytorioFlamethrowerFluidBufferSize();
     // FFF-442 8-way diagonal flamethrower turret:
     // Diagonal orientations (1=NE, 3=SE, 5=SW, 7=NW) use a 3x3 square footprint with 2 rear-corner
     // orthogonal passthrough ports forming a wall-corner L-junction.
@@ -1018,7 +1020,7 @@ export function getMachineFluidBoxTemplates(
       return [
         {
           boxIndex: 0,
-          volume: 100,
+          volume: flameBufferVol,
           role: 'passthrough',
           filterFluidId: null,
           allowedFluidIds: CAPYTORIO_FLAMETHROWER_TURRET_FLUIDS,
@@ -1033,7 +1035,7 @@ export function getMachineFluidBoxTemplates(
     return [
       {
         boxIndex: 0,
-        volume: 100,
+        volume: flameBufferVol,
         role: 'passthrough',
         filterFluidId: null,
         allowedFluidIds: CAPYTORIO_FLAMETHROWER_TURRET_FLUIDS,

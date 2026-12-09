@@ -31,13 +31,23 @@ import {
   CAPYTORIO_SYNTHESIZED_RECIPES,
   CAPYTORIO_TECHS,
   getActiveCapytorioLuaSources,
+  getCapytorioAgTowerInputSlots,
+  getCapytorioAgTowerOutputSlots,
+  getCapytorioArtilleryWagonAmmoStackLimit,
+  getCapytorioBeeportMaterialSlots,
+  getCapytorioBeeportRobotSlots,
   getCapytorioBurntInventoryMaxCount,
   getCapytorioBurntInventorySlots,
   getCapytorioChestSlotCount,
+  getCapytorioFlamethrowerFluidBufferSize,
   getCapytorioFuelInventoryMaxCount,
   getCapytorioInserterFuelInsertLimit,
   getCapytorioItemStackSize,
+  getCapytorioLabSciencePackDrain,
+  getCapytorioRecyclerResultSlots,
   getCapytorioTurretAmmoInventorySlots,
+  getCapytorioTurretAmmoSlotStackLimit,
+  getCapytorioTurretMinRangeTiles,
   isCapytorioCatalogHydrated,
   readAllCanonicalLuaPacksFromNodeDisk,
 } from './CapytorioData.ts';
@@ -372,6 +382,30 @@ test('Factorio 2.1.26 parity: stack sizes, fuel inventory slots, auto-insert lim
   assert.equal(getCapytorioItemStackSize('uranium_rounds_magazine'), 200);
   assert.equal(getCapytorioItemStackSize('shotgun_shell'), 200);
   assert.equal(getCapytorioItemStackSize('flamethrower_ammo'), 100);
+
+  // Remaining Factorio 2.1.26 nuances: Beeport 7+7, Agricultural tower 3+3, Recycler 12, Artillery wagon 100 / turret 15, Lab/Biolab drain, Flamethrower min_range 6 & 100 buffer
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.beeport.robotSlotsCount, 7);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.beeport.materialSlotsCount, 7);
+  assert.equal(getCapytorioBeeportRobotSlots(), 7);
+  assert.equal(getCapytorioBeeportMaterialSlots(), 7);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.agricultural_tower.inputInventorySize, 3);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.agricultural_tower.outputInventorySize, 3);
+  assert.equal(getCapytorioAgTowerInputSlots(), 3);
+  assert.equal(getCapytorioAgTowerOutputSlots(), 3);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.recycler.resultInventorySize, 12);
+  assert.equal(getCapytorioRecyclerResultSlots(), 12);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.artillery_wagon.ammoStackLimit, 100);
+  assert.equal(getCapytorioArtilleryWagonAmmoStackLimit(), 100);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.artillery_turret.ammoStackLimit, 15);
+  assert.equal(getCapytorioTurretAmmoSlotStackLimit('artillery_turret', 'artillery_shell'), 15);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.lab.sciencePackDrain, 1.0);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.biolab.sciencePackDrain, 0.5);
+  assert.equal(getCapytorioLabSciencePackDrain('lab'), 1.0);
+  assert.equal(getCapytorioLabSciencePackDrain('biolab'), 0.5);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.flamethrower_turret.minRange, 6);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.flamethrower_turret.fluidBufferSize, 100);
+  assert.equal(getCapytorioTurretMinRangeTiles('flamethrower_turret'), 6);
+  assert.equal(getCapytorioFlamethrowerFluidBufferSize(), 100);
 });
 
 test('Phase 0A: Capypedia 2.0 exposes all 22 fluids, planets, quality tiers, Sausage Dogs, Live/Upcoming badges & clean MJ/footprint prose', () => {
