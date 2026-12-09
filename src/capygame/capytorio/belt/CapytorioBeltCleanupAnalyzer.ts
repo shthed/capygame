@@ -353,7 +353,10 @@ export function analyzeBeltCleanupArea(
           Math.sign(partnerCand.gx - m.gx) === CAPYTORIO_DIR_DX[m.dir] &&
           Math.sign(partnerCand.gz - m.gz) === CAPYTORIO_DIR_DZ[m.dir];
 
-        if ((mHasRearFeed && !pHasRearFeed) || (!pHasRearFeed && mPointsTowardPartner && selectedBelts.has(partnerCand.id))) {
+        if (
+          selectedBelts.has(partnerCand.id) &&
+          ((mHasRearFeed && !pHasRearFeed) || (!pHasRearFeed && mPointsTowardPartner))
+        ) {
           findingsByMachine.set(partnerCand.id, {
             machineId: partnerCand.id,
             gx: partnerCand.gx,

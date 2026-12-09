@@ -3885,17 +3885,6 @@ export const CapyGameView: React.FC = () => {
               if (res.message) showToast(res.message);
               return;
             }
-            if (
-              curCapytorioSnap?.beltPlanner &&
-              curCapytorioSnap.beltPlanner.mode !== 'off' &&
-              (curCapytorioSnap.beltPlanner.hasRoutePreview ||
-                curCapytorioSnap.beltPlanner.hasCleanupPreview)
-            ) {
-              e.preventDefault();
-              const res = managerRef.current.confirmCapytorioBeltPlanner(e.shiftKey);
-              if (res.message) showToast(res.message);
-              return;
-            }
             const tag = (target as HTMLElement | null)?.tagName;
             if (
               tag === 'BUTTON' ||
@@ -3905,6 +3894,19 @@ export const CapyGameView: React.FC = () => {
               tag === 'INPUT' ||
               tag === 'TEXTAREA'
             ) {
+              return;
+            }
+            if (
+              curCapytorioSnap?.beltPlanner &&
+              curCapytorioSnap.beltPlanner.mode !== 'off' &&
+              (curCapytorioSnap.beltPlanner.hasRoutePreview ||
+                curCapytorioSnap.beltPlanner.hasCleanupPreview)
+            ) {
+              e.preventDefault();
+              const res = managerRef.current.confirmCapytorioBeltPlanner(
+                e.shiftKey ? true : undefined
+              );
+              if (res.message) showToast(res.message);
               return;
             }
             const wasEmbarked = Boolean(

@@ -42,7 +42,6 @@ const MAX_ANCHOR_RINGS = 16;
 
 const _mat4 = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
-const _quat = new THREE.Quaternion();
 const _scale = new THREE.Vector3(1, 1, 1);
 const _color = new THREE.Color();
 

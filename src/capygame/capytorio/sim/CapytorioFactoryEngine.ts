@@ -25766,7 +25766,7 @@ export class CapytorioFactoryEngine {
       };
     }
 
-    const forceGhost = Boolean(forceGhostOverride ?? preview.forceGhost ?? this.beltPlannerGhostMode);
+    const forceGhost = Boolean(forceGhostOverride || preview.forceGhost || this.beltPlannerGhostMode);
     let removedCount = 0;
     let rescuedItemCount = 0;
     let placedCount = 0;

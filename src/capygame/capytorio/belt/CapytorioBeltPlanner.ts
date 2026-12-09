@@ -1322,7 +1322,7 @@ export function suggestOptimalBeltNetworkGhosts(
 
     totalSavingsTiles += savedTiles;
     totalSavingsTurns += savedTurns;
-    totalFixedBroken += route.fixedBrokenCount + (hasBroken ? 1 : 0);
+    totalFixedBroken += route.fixedBrokenCount > 0 ? route.fixedBrokenCount : hasBroken ? 1 : 0;
   }
 
   if (mergedPieces.length === 0 || !primaryTierSpec) {

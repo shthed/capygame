@@ -343,19 +343,21 @@ test('Suggest Optimal Ghosts detects spaghetti/broken spans and Ghost Mode queue
   const have = engine.getPocketItemCount('transport_belt');
   if (have > 0) engine.consumePocketItem('transport_belt', have);
 
+  // Regression guard: pressing Enter without Shift (`forceGhostOverride = false`) must still respect enabled Ghost Mode
+  engine.addPocketItem('transport_belt', 10);
   engine.setBeltPlannerMode('route');
   engine.setBeltPlannerOptions({ tierMode: 'transport_belt', ghostMode: true });
   engine.setBeltPlannerStartAt(ox, oz + 5);
-  const ghostPrev = engine.lockBeltPlannerEndAt(ox + 3, oz + 5, true);
+  const ghostPrev = engine.lockBeltPlannerEndAt(ox + 3, oz + 5);
   assert.ok(ghostPrev && ghostPrev.valid && ghostPrev.isGhostPlan);
 
-  const gCommit = engine.commitBeltPlannerPreview(true);
+  const gCommit = engine.commitBeltPlannerPreview(false);
   assert.equal(gCommit.ok, true);
+  assert.equal(gCommit.placedCount, 0, 'Ghost Mode must not place solid belts on normal Enter');
   assert.equal(gCommit.ghostCount, 4);
   assert.equal(engine.botNetwork.pendingGhosts.length, 4);
 
-  // Give player 1 belt and click a pending ghost tile to materialize it
-  engine.addPocketItem('transport_belt', 1);
+  // Click a pending ghost tile to materialize it from pocket stock
   assert.equal(engine.materializeBeltGhostAt(ox, oz + 5), true);
   assert.ok(engine.getMachineAt(ox, oz + 5));
   assert.equal(engine.botNetwork.pendingGhosts.length, 3);
