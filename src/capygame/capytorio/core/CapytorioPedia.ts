@@ -45,6 +45,7 @@ import {
 } from '../../engine/TutorialCatalog';
 import {
   CAPYPEDIA_ABOUT_ENTRY_ID,
+  CAPYPEDIA_BELT_PLANNER_ENTRY_ID,
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_PERFORMANCE_ENTRY_ID,
   CAPYPEDIA_PR_PREVIEW_ENTRY_ID,
@@ -76,6 +77,7 @@ import {
 
 export {
   CAPYPEDIA_ABOUT_ENTRY_ID,
+  CAPYPEDIA_BELT_PLANNER_ENTRY_ID,
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID,
   CAPYPEDIA_DOC_README_ENTRY_ID,
@@ -280,6 +282,8 @@ const MACHINE_TIPS: Record<CapytorioMachineType, string[]> = {
   ],
   belt: [
     'Automatically bends smoothly into curved corners when belts feed sideways into another belt.',
+    'Inspect any belt to highlight its full item network (Green Producers -> Amber Intermediaries -> Cyan Consumers) and toggle All Map or Suggest Ghosts.',
+    'Press [Alt+B] (or open bottom-right Tools -> Belt Plan) to launch the Intelligent Belt Planner for Start -> End routing, optimal ghost replacements, and Box/Lasso auto-repair.',
     'Press [E] (or click Pick up in the top-right info box) to scoop carried items right off the belt.',
     'Your Capybara glides faster when walking along belt direction arrows!',
   ],
@@ -1293,6 +1297,181 @@ function buildPerformanceGuideEntry(): CapytorioPediaEntry {
   };
 }
 
+function buildBeltPlannerGuideEntry(): CapytorioPediaEntry {
+  const guideSections: CapytorioPediaGuideSection[] = [
+    {
+      title: 'How to Open & Quick Controls',
+      summary: 'Launch the Intelligent Belt Planner from the HUD, keyboard, or any belt inspector card.',
+      items: [
+        {
+          label: 'Tools Strip -> Belt Plan (Desktop & Mobile)',
+          detail:
+            'Click or tap Belt Plan in the bottom-right Tools strip. On narrow phone screens, tap the collapsed Tools toggle button in the bottom-right corner first to expand Blueprint, Copy, Cut, Pipe Plan, Rail Plan, Belt Plan, Undo, and Deconstruct.',
+        },
+        {
+          label: 'Inspect Any Belt -> Belt Net Quick-Actions',
+          detail:
+            'Click or tap any transport belt, underground belt, or splitter to automatically highlight its connected belt network in 3D. Expand the belt inspector card to toggle Connected vs All Map, switch item filters, launch Suggest Ghosts, or jump straight into Re-route.',
+        },
+        {
+          label: 'Keyboard Shortcuts',
+          detail:
+            'Press Alt+B to toggle the Belt Planner. Inside the planner, press Enter to Apply (Shift+Enter forces Ghost Blueprints), R to flip the L-turn elbow bias, Ctrl+Z to undo any committed route or cleanup in one step, and Escape to cancel.',
+        },
+      ],
+    },
+    {
+      title: 'Belt Network Inspector & 3D Highlight Colors',
+      summary: 'Inspecting any belt traces all belts carrying the same item from source to destination.',
+      items: [
+        {
+          label: 'Producers (Green)',
+          detail:
+            'Mining drills, pumpjacks, offshore pumps, and source machines feeding items onto the highlighted belt network (via direct drops or output inserters).',
+        },
+        {
+          label: 'Intermediaries (Amber)',
+          detail:
+            'Furnaces, assembling machines, chemical plants, refineries, and crushers that both consume from and output back onto belts in the production chain.',
+        },
+        {
+          label: 'Consumers (Cyan)',
+          detail:
+            'Labs, storage chests, silos, turrets, boilers, and downstream sinks pulling items off the belt network.',
+        },
+        {
+          label: 'Connected vs All Map & Dual-Lane Item Filter',
+          detail:
+            'Connected mode traces only belts linked to the inspected belt (including underground tunnels and splitters). Toggle All Map to light up every belt on the surface carrying the selected item. When a belt carries two items across left/right lanes, use the item filter pills to isolate either item or view All.',
+        },
+      ],
+    },
+    {
+      title: 'Route Mode (Start -> End Intelligent Pathing)',
+      summary: 'Select a start goal and an end goal to build a new line or cleanly replace an existing one.',
+      items: [
+        {
+          label: 'Smart Snapping & A* Routing',
+          detail:
+            'Click/tap a start tile, belt, or machine, then select the destination. The router automatically snaps to machine outputs/inputs, avoids foreign belts carrying different items, and inserts tier-matched underground belts (5, 7, 9, or 11 tile max span) to hop over machines, pipes, rails, and water.',
+        },
+        {
+          label: 'Replace Existing Belts Safely',
+          detail:
+            'Toggle Replace Existing ON to route cleanly over old, tangled, or lower-tier belts along the same item network. Replaced belts are refunded 100%, items riding on them are rescued to your pocket or placed on the new belt, and the entire change reverts cleanly with one Ctrl+Z.',
+        },
+        {
+          label: 'Auto-Tier, Fixed Tier & Ghost Blueprints',
+          detail:
+            'Leave Tier on Auto to match the starting belt or your highest stocked belt tier (Yellow, Red, Blue, or Turbo). Toggle Ghost Mode (or hold Shift+Enter) to place construction ghosts for bots; if you run short on pocket belts, remaining tiles automatically fall back to visible 3D ghosts that you can click to materialize.',
+        },
+      ],
+    },
+    {
+      title: 'Optimize Mode (Suggested Optimal Ghosts)',
+      summary: 'Spot winding detours or broken segments and preview cleaner straighter replacement paths.',
+      items: [
+        {
+          label: 'Generate Suggestions',
+          detail:
+            'Switch to Optimize mode (or click Suggest Ghosts inside any inspected belt card) to analyze the active belt network. When a shorter or cleaner path exists, translucent cyan/green suggested ghosts appear in 3D alongside tile and turn savings.',
+        },
+        {
+          label: 'Apply or Keep as Ghosts',
+          detail:
+            'Click Apply Suggestion to replace the old section atomically (with full belt refunds, item rescue, and single Undo), or toggle Ghost Mode ON to stamp the suggested layout as construction ghosts for bots to build.',
+        },
+      ],
+    },
+    {
+      title: 'Cleanup / Fix Mode (Area Auto-Repair & Pruning)',
+      summary: 'Drag a Box or Lasso over any factory area to preview broken belt fixes and unused belt removal.',
+      items: [
+        {
+          label: 'Four Auto-Repair Checks (Amber Preview)',
+          detail:
+            'With Fix Broken enabled, Cleanup detects and repairs in place without dropping belt items: (1) mid-line wrong-direction belts causing head-on stalls, (2) broken 90-degree corner turns pointing past the next tile, (3) reversed chains running backwards from a consumer into a producer, and (4) unpaired underground belt hoods facing the wrong way.',
+        },
+        {
+          label: 'Unused Disconnected Belt Removal (Red Preview)',
+          detail:
+            'With Remove Unused enabled, Cleanup highlights orphaned belts disconnected from every producer, intermediary, and consumer. Keep w/ Items stays ON by default so disconnected belts still holding items are safely skipped until you uncheck it.',
+        },
+        {
+          label: 'Box vs Lasso & One-Click Undo',
+          detail:
+            'Drag across any rectangle in Box mode (or tap a tile for a quick 5x5 local scan), or switch to Lasso to trace irregular factory zones. Inspect the amber/red preview counts, then click Apply Cleanup (fully reversible via Ctrl+Z).',
+        },
+      ],
+    },
+  ];
+
+  const sectionSearchText = guideSections
+    .map((sec) =>
+      [sec.title, sec.summary ?? '', ...sec.items.map((item) => `${item.label} ${item.detail}`)].join(' ')
+    )
+    .join(' ');
+
+  return {
+    id: CAPYPEDIA_BELT_PLANNER_ENTRY_ID,
+    kind: 'world',
+    title: 'Intelligent Belt Planner',
+    shortName: 'Belt Planner',
+    subtitle: 'Network Inspector, Start-to-End Routing, Optimal Ghosts & Cleanup Guide',
+    category: 'guide',
+    categoryLabel: 'Guide',
+    status: 'live',
+    description:
+      'Complete guide to the Capytorio Intelligent Belt Planner: automatic item-network highlighting from producers to consumers, A* start-to-end routing with underground bridging and replacement, optional optimal replacement ghosts, and area cleanup/auto-repair.',
+    sourceSummary: 'Capytorio logistics planner & belt diagnostics reference',
+    tips: [
+      'Inspect any belt to immediately highlight its connected item network in 3D: Producers in green, Intermediaries in amber, and Consumers in cyan.',
+      'On mobile, tap the bottom-right Tools toggle button to reveal Belt Plan, or inspect any belt and expand its card to access Belt Net quick-actions.',
+      'Press R while previewing a Route to flip the elbow direction, or Shift+Enter to place the planned belt as construction ghosts.',
+      'Keep "Keep w/ Items" enabled in Cleanup / Fix mode so orphaned belts that still hold buffered ore or plates are never accidentally deleted.',
+    ],
+    guideSections,
+    stats: [
+      { label: 'Shortcut', value: 'Alt+B (Enter / R / Esc)' },
+      { label: 'Modes', value: 'Route · Optimize · Cleanup / Fix' },
+      { label: 'Underground Span', value: '5 / 7 / 9 / 11 tiles by tier' },
+      { label: 'Safety', value: 'Item Rescue + Single Ctrl+Z Undo' },
+    ],
+    icon: { kind: 'machine', machineType: 'belt', variantItemId: 'fast_transport_belt', color: '#38bdf8' },
+    relatedEntryIds: [
+      {
+        id: 'transport_belt',
+        label: 'Transport belt',
+        description: 'Base belt logistics and lane flow details',
+      },
+      {
+        id: 'underground_belt',
+        label: 'Underground belt',
+        description: 'Obstacle-bridging underground belt hoods',
+      },
+      {
+        id: 'splitter',
+        label: 'Splitter',
+        description: 'Branching, priority & filtered belt splitting',
+      },
+      {
+        id: CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+        label: 'Capytorio Tutorials',
+        description: 'Factory automation basics & Autopilot walkthroughs',
+      },
+    ],
+    buildCost: [],
+    producedByRecipes: [],
+    usedInRecipes: [],
+    stationRecipes: [],
+    unlockedByTechs: [],
+    usedAsTechCostIn: [],
+    unlockedRecipesForTech: [],
+    techPrerequisites: [],
+    searchText: `${CAPYPEDIA_BELT_PLANNER_ENTRY_ID} intelligent belt planner belt plan network inspector highlight producers intermediaries consumers route replace underground optimal ghosts optimize cleanup fix broken orientation unused disconnected alt+b ${sectionSearchText}`.toLowerCase(),
+  };
+}
+
 export function buildCapytorioPediaCatalog(
   options?: BuildCapytorioPediaCatalogOptions
 ): CapytorioPediaEntry[] {
@@ -1319,6 +1498,11 @@ export function buildCapytorioPediaCatalog(
   const perfGuideEntry = buildPerformanceGuideEntry();
   entries.push(perfGuideEntry);
   seenIds.add(perfGuideEntry.id);
+
+  // 0.7. Intelligent Belt Planner Help Guide
+  const beltPlannerGuideEntry = buildBeltPlannerGuideEntry();
+  entries.push(beltPlannerGuideEntry);
+  seenIds.add(beltPlannerGuideEntry.id);
 
   // Pre-index all recipes (Base + Space Age + Barrel + Recycler) by result, ingredient, station, and tech
   const recipesByResult = new Map<string, CapytorioRecipeSpec[]>();
@@ -2025,6 +2209,7 @@ const CAPYPEDIA_ENTRY_PRIORITY: ReadonlyMap<string, number> = buildOrderIndexMap
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_PERFORMANCE_ENTRY_ID,
+  CAPYPEDIA_BELT_PLANNER_ENTRY_ID,
   CAPYPEDIA_SIMLAB_ENTRY_ID,
   // Project Documentation (pinned right after Guide)
   ...CAPYPEDIA_PROJECT_DOCS.map((doc) => doc.id),

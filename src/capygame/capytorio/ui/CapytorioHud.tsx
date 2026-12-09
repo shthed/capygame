@@ -5813,6 +5813,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               onSuggestOptimal={() => onSuggestOptimalBelts?.()}
               onConfirm={() => onConfirmBeltPlanner?.()}
               onCancel={() => onCancelBeltPlanner?.()}
+              onOpenHelp={() => onOpenPedia('capytorio_belt_planner')}
             />
           </Suspense>
         </div>

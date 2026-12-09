@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   Check,
   Ghost,
+  HelpCircle,
   Lasso,
   RotateCw,
   Route,
@@ -36,6 +37,7 @@ export interface CapytorioBeltPlannerBarProps {
   onSuggestOptimal: () => void;
   onConfirm: () => void;
   onCancel: () => void;
+  onOpenHelp?: () => void;
 }
 
 const TIER_OPTIONS: ReadonlyArray<{ id: BeltPlannerTierMode; label: string; title: string }> = [
@@ -57,6 +59,7 @@ export const CapytorioBeltPlannerBar: React.FC<CapytorioBeltPlannerBarProps> = (
   onSuggestOptimal,
   onConfirm,
   onCancel,
+  onOpenHelp,
 }) => {
   const toolbarRef = useRef<HTMLDivElement | null>(null);
 
@@ -477,6 +480,19 @@ export const CapytorioBeltPlannerBar: React.FC<CapytorioBeltPlannerBarProps> = (
           >
             <X className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           </button>
+
+          {onOpenHelp && (
+            <button
+              type="button"
+              data-testid="capytorio-belt-help-btn"
+              onClick={onOpenHelp}
+              title="Open Intelligent Belt Planner guide in Capypedia"
+              aria-label="Belt Planner Help"
+              className={`${baseBtn} bg-[#2b2e37] hover:bg-[#1e3a5f] border border-[#525866] hover:border-[#60a5fa] text-[#93c5fd]`}
+            >
+              <HelpCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            </button>
+          )}
         </div>
       </div>
 

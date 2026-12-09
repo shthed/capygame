@@ -483,3 +483,27 @@ test('Area Cleanup & Auto-Repair detects unused disconnected belts (with item gu
   );
   assert.equal(poly.summary.actionableRemovals, 2);
 });
+
+test('Capypedia includes searchable Intelligent Belt Planner help guide entry', async () => {
+  const {
+    buildCapytorioPediaCatalog,
+    getCapytorioPediaEntry,
+    CAPYPEDIA_BELT_PLANNER_ENTRY_ID,
+    CAPYPEDIA_PERFORMANCE_ENTRY_ID,
+  } = await import('../core/CapytorioPedia');
+
+  const catalog = buildCapytorioPediaCatalog();
+  const entry = getCapytorioPediaEntry(CAPYPEDIA_BELT_PLANNER_ENTRY_ID);
+  assert.ok(entry, 'Belt Planner help entry must be registered in Capypedia catalog');
+  assert.equal(entry.category, 'guide');
+  assert.ok((entry.guideSections?.length ?? 0) >= 4, 'Guide should document modes, colors, routing, optimization, and cleanup');
+  assert.ok(entry.searchText.includes('belt planner'));
+  assert.ok(entry.searchText.includes('cleanup'));
+  assert.ok(entry.searchText.includes('optimal'));
+
+  // Preserve pinned TutorialCatalog ordering invariant (Performance stays before Belt Planner)
+  const perfIdx = catalog.findIndex((e) => e.id === CAPYPEDIA_PERFORMANCE_ENTRY_ID);
+  const beltIdx = catalog.findIndex((e) => e.id === CAPYPEDIA_BELT_PLANNER_ENTRY_ID);
+  assert.ok(perfIdx >= 0 && beltIdx > perfIdx, 'Belt Planner guide should appear after Performance guide');
+});
+
