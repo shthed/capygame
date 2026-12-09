@@ -755,6 +755,7 @@ test('getCapytorioChunkCliffTileIndices exactly matches full per-tile cliff scan
     setActiveCapytorioPlanet('penguin_world');
     assert.equal(getCapytorioChunkCliffTileIndices(7, -7).length, 0);
   } finally {
+    setActiveCapytorioPlanet('capys_world');
     resetActiveCapytorioMapGenToDefault();
   }
 });
