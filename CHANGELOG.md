@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.109.10] - 2026-12-09 ([#166](https://github.com/shthed/capygame/pull/166))
+
+- Fixed phantom `+2.8 m` uneven hills and belt slowdowns on cliff-free Capytorio starting plains: gated 3D cliff plateau terraces to real Factorio cliff regions using a seamless, chunk-aligned 2-pass Euclidean distance envelope (`computeCliffTerraceSupportWeight`, `sampleCapytorioCliffTerraceWeightAt`) over Factorio's `cliffiness` noise lattice (`CapytorioTerrainGen.ts`, `CapytorioTerrainRelief.ts`, `CapytorioFactoryEngine.ts`, `capytorioTerrain.worker.ts`, `CapytorioTerrainWorkerBridge.ts`), keeping cliff-free meadows, starting sanctuaries, and `cliffRichness = 0` worlds level (and skipping unnecessary `cliff_elevation` evaluation on cliff-free chunks) while preserving full one-sided cliff escarpments and blasted-cliff ramps in real cliff regions. *(Est. ~4h by hand / ~10m AI)*
+
 ## [1.109.9] - 2026-12-09 ([#167](https://github.com/shthed/capygame/pull/167))
 
 - Prevented accidental recipe changes and phantom hover tooltips when tapping to inspect an assembling machine on touch or pointer devices by adding a capture-phase tap-through guard (`InspectOpenTapGuard` in `CapytorioInventoryLogic.ts` wired into `CapytorioHud.tsx`) that swallows trailing synthetic clicks until a fresh `pointerdown` or `keydown` occurs inside the dialog. Redesigned the assembling machine inspector in `CapytorioHud.tsx` to place a Factorio-style recipe header and `Ingredients -> Craft Progress -> Products` crafting flow right at the top of the window, hiding the full available recipes grid and Recipe Quality selector behind an explicit **Change recipe** button (`Select Recipe` view) to prevent accidental recipe changes. *(Est. ~4h by hand / ~10m AI)*

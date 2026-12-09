@@ -15,12 +15,15 @@ import {
 } from '../core/CapytorioData';
 import {
   BELT_SLOPE_MIN_SPEED_MULT,
+  CLIFF_TERRACE_SUPPORT_FADE_RADIUS_TILES,
+  CLIFF_TERRACE_SUPPORT_FULL_RADIUS_TILES,
   computeBeltBucketGrowth01,
   computeBeltSlopeGrade,
   computeBeltSlopeSpeedMultiplier,
   computeCapytorioBaseGroundReliefY,
   computeCapytorioOreHeightDeltaY,
   computeCapytorioTerraceElevationY,
+  computeCliffTerraceSupportWeight,
   computeCliffTerrainElevationBoostY,
   evaluateBeltSlopeInfo,
   getCapytorioMiningAreaBounds,
@@ -29,11 +32,13 @@ import {
 } from './CapytorioTerrainRelief';
 import {
   bakeCapytorioClipmapChunkForWorker,
+  bakeCapytorioGameplayChunkForWorker,
   getCapytorioChunkCliffTileIndices,
   getOrBakeCapytorioClipmapChunkRGBA,
   resetActiveCapytorioMapGenToDefault,
   sampleCapytorioCliffAt,
   sampleCapytorioCliffTerraceAt,
+  sampleCapytorioCliffTerraceWeightAt,
   sampleCapytorioFastUniformTerraceAt,
   setActiveCapytorioMapGen,
   setActiveCapytorioPlanet,
@@ -1029,4 +1034,125 @@ test('bakeCapytorioClipmapChunkForWorker produces bit-identical transferable RGB
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('computeCliffTerraceSupportWeight eases smoothly from 1.0 inside cliff radius to 0.0 on cliff-free plains', () => {
+  assert.equal(computeCliffTerraceSupportWeight(0), 1);
+  assert.equal(computeCliffTerraceSupportWeight(CLIFF_TERRACE_SUPPORT_FULL_RADIUS_TILES), 1);
+  const midDist =
+    (CLIFF_TERRACE_SUPPORT_FULL_RADIUS_TILES + CLIFF_TERRACE_SUPPORT_FADE_RADIUS_TILES) * 0.5;
+  assert.ok(
+    Math.abs(computeCliffTerraceSupportWeight(midDist) - 0.5) < 1e-6,
+    'Midpoint of cubic Hermite cliff fade must be 0.5'
+  );
+  assert.ok(
+    computeCliffTerraceSupportWeight(CLIFF_TERRACE_SUPPORT_FULL_RADIUS_TILES + 4) >
+      computeCliffTerraceSupportWeight(midDist) &&
+      computeCliffTerraceSupportWeight(midDist) >
+        computeCliffTerraceSupportWeight(CLIFF_TERRACE_SUPPORT_FADE_RADIUS_TILES - 4),
+    'Cliff support weight must decay monotonically across the fade band'
+  );
+  assert.equal(computeCliffTerraceSupportWeight(CLIFF_TERRACE_SUPPORT_FADE_RADIUS_TILES), 0);
+  assert.equal(computeCliffTerraceSupportWeight(CLIFF_TERRACE_SUPPORT_FADE_RADIUS_TILES + 20), 0);
+  assert.equal(computeCliffTerraceSupportWeight(Number.POSITIVE_INFINITY), 0);
+  assert.equal(computeCliffTerraceSupportWeight(Number.NaN), 0);
+});
+
+test('CapytorioFactoryEngine: cliff-free starting plains suppress phantom +2.8m terraces and belt slowdowns (seed 3087734513)', () => {
+  try {
+    const cfg = { ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG, seed: 3087734513 };
+    const engine = new CapytorioFactoryEngine();
+    engine.resetToBlankStarterField();
+    setActiveCapytorioPlanet('capys_world');
+    setActiveCapytorioMapGen(cfg);
+
+    // Repro region where raw cliff_elevation crosses cliff_elevation_0 = 10 despite zero cliffs within 160+ tiles
+    for (let gz = -44; gz <= -26; gz += 2) {
+      for (let gx = -26; gx <= -12; gx += 2) {
+        assert.equal(
+          sampleCapytorioCliffTerraceWeightAt(gx, gz),
+          0,
+          `Cliff-free starting meadow (${gx},${gz}) must have 0 terrace support weight`
+        );
+        assert.equal(
+          sampleCapytorioCliffTerraceAt(gx, gz),
+          0,
+          `Cliff-free starting meadow (${gx},${gz}) must skip phantom cliff terraces`
+        );
+        const h = engine.getTileGroundHeightAt(gx, gz);
+        const relief = computeCapytorioBaseGroundReliefY(gx, gz, cfg.seed, 'capys_world');
+        assert.ok(
+          Math.abs(h - relief) < 0.02,
+          `Expected gentle base relief only at (${gx},${gz}): got ${h.toFixed(3)}m vs relief ${relief.toFixed(3)}m`
+        );
+      }
+    }
+
+    // Horizontal conveyor belt row across z = -35 must run at full 1.0x speed with zero uphill bucket paddles
+    for (let gx = -24; gx <= -16; gx++) {
+      const entryY = engine.sampleGroundHeightContinuous(gx, -34.5);
+      const exitY = engine.sampleGroundHeightContinuous(gx + 1, -34.5);
+      const slope = evaluateBeltSlopeInfo(entryY, exitY);
+      assert.equal(
+        slope.speedMult,
+        1.0,
+        `Belt at (${gx},-35) on cliff-free meadow must keep 1.0x speed (grade=${slope.grade.toFixed(3)})`
+      );
+      assert.equal(
+        slope.bucketGrowth01,
+        0,
+        `Belt at (${gx},-35) on cliff-free meadow must not sprout uphill scoop buckets`
+      );
+    }
+
+    // Chunk-boundary continuity across the outer cliff-region fade zone (chunks cx=-9 and cx=-8)
+    for (let gz = -320; gz <= 320; gz += 4) {
+      const wLeft = sampleCapytorioCliffTerraceWeightAt(-257, gz);
+      const wRight = sampleCapytorioCliffTerraceWeightAt(-256, gz);
+      assert.ok(
+        Math.abs(wRight - wLeft) <= 0.06,
+        `Chunk boundary at x=-257/-256, z=${gz} must stay continuous (delta=${Math.abs(wRight - wLeft).toFixed(4)})`
+      );
+    }
+
+    // Worker gameplay chunk bake must match main-thread cliffTerrace & cliffTerraceWeight byte-for-byte
+    const workerChunk = bakeCapytorioGameplayChunkForWorker('capys_world', cfg, -9, -8);
+    assert.ok(workerChunk.cliffTerraceWeight && workerChunk.cliffTerraceWeight.length === 32 * 32);
+    for (let ly = 0; ly < 32; ly += 4) {
+      for (let lx = 0; lx < 32; lx += 4) {
+        const idx = ly * 32 + lx;
+        const gx = -9 * 32 + lx;
+        const gz = -8 * 32 + ly;
+        assert.equal(workerChunk.cliffTerrace?.[idx], sampleCapytorioCliffTerraceAt(gx, gz));
+        const expectedW8 = Math.round(sampleCapytorioCliffTerraceWeightAt(gx, gz) * 255);
+        assert.equal(workerChunk.cliffTerraceWeight[idx], expectedW8);
+      }
+    }
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioTerrainGen: cliffRichness=0 disables cliff terraces globally even far from spawn', () => {
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    setActiveCapytorioMapGen({
+      ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG,
+      seed: 12345,
+      cliffFrequency: 1,
+      cliffRichness: 0,
+    });
+    for (let gz = -320; gz <= 320; gz += 32) {
+      for (let gx = -320; gx <= 320; gx += 32) {
+        assert.equal(sampleCapytorioCliffTerraceAt(gx, gz), 0);
+        assert.equal(sampleCapytorioCliffTerraceWeightAt(gx, gz), 0);
+        assert.equal(sampleCapytorioCliffAt(gx, gz), 0);
+      }
+    }
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
