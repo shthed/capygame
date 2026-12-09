@@ -16,6 +16,7 @@ import {
   bakePlanetEquirectangularMap,
 } from './CapytorioMacroTerrainKernel';
 import {
+  getOrBakeCapytorioClipmapChunkRGBA,
   hasCachedCapytorioGameplayChunk,
   injectPrebakedCapytorioGameplayChunk,
   renderCapytorioPlanetPreviewRgba,
@@ -46,9 +47,9 @@ export interface WorldGenPreviewResult {
   readonly rgba: Uint8Array;
 }
 
-const MAX_WORKER_CACHED_CHUNKS = 384;
-const MAX_INFLIGHT_CHUNKS = 32;
-const MAX_INFLIGHT_CHUNKS_PER_SCALE = 8;
+const MAX_WORKER_CACHED_CHUNKS = 768;
+const MAX_INFLIGHT_CHUNKS = 36;
+const MAX_INFLIGHT_CHUNKS_PER_SCALE = 10;
 const MAX_INFLIGHT_GAMEPLAY_CHUNKS = 12;
 const GAMEPLAY_CHUNK_SIZE = 32;
 export const DEFAULT_CAPYS_WORLD_PLANET_MAP_WIDTH = 512;
@@ -590,7 +591,7 @@ export class CapytorioTerrainWorkerBridge {
     return null;
   }
 
-  /** Synchronously bakes a coarse chunk on the calling thread (used for `flushVisibleRings` or non-Worker environments). */
+  /** Synchronously bakes a clipmap chunk on the calling thread (used for `flushVisibleRings` or non-Worker environments). */
   public bakeMacroChunkSync(
     scale: number,
     cx: number,
@@ -601,13 +602,16 @@ export class CapytorioTerrainWorkerBridge {
     const key = `${this.syncedPlanetId}:${safeScale}:${cx},${cy}`;
     const existing = this.cachedChunks.get(key);
     if (existing) return existing;
-    const rgba = bakeCapytorioMacroClipmapChunkRGBA(
-      this.activeConfig,
-      safeScale,
-      cx,
-      cy,
-      this.syncedPlanetId
-    );
+    const rgba =
+      safeScale >= 64
+        ? bakeCapytorioMacroClipmapChunkRGBA(
+            this.activeConfig,
+            safeScale,
+            cx,
+            cy,
+            this.syncedPlanetId
+          )
+        : getOrBakeCapytorioClipmapChunkRGBA(safeScale, cx, cy);
     this.storeCachedChunk(key, rgba);
     return rgba;
   }

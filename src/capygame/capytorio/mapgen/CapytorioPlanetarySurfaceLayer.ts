@@ -45,7 +45,6 @@ import {
 import { CAPYTORIO_TILE_OVERLAY_SPECS } from '../networks/CapytorioSurfaceTileLayer';
 
 const CHUNK_SIZE = 32;
-const MACRO_WORKER_MIN_SCALE = 64;
 const MAX_TILE_OVERLAY_DECALS = 4096;
 const MAX_TILE_OVERLAY_HAZARDS = 1024;
 const _tileOverlayDummy = new THREE.Object3D();
@@ -104,6 +103,8 @@ interface ClipmapRingRuntime {
   initialized: boolean;
   dirtyChunkCount: number;
   factoryDirty: boolean;
+  pendingUploadCount: number;
+  lastUploadTimeSec: number;
   lastMapGenRev: number;
   lastTopoRev: number;
 }
@@ -350,6 +351,8 @@ uniform vec3 uHazeColor;`
         initialized: false,
         dirtyChunkCount: totalChunks,
         factoryDirty: true,
+        pendingUploadCount: 0,
+        lastUploadTimeSec: -1,
         lastMapGenRev: initialMapGenRev,
         lastTopoRev: -1,
       });
@@ -595,9 +598,16 @@ uniform vec3 uHazeColor;`
     this.hazeColorScratch.copy(this.hazeColorDay).lerp(this.hazeColorHigh, highAtmoMix);
 
     const frameStartMs = typeof performance !== 'undefined' ? performance.now() : 0;
-    const bakeBudgetMs = !this.hasCompletedInitialWarmup ? 4.0 : fpsHealthy ? 3.5 : 1.5;
+    const bakeBudgetMs = !this.hasCompletedInitialWarmup
+      ? fpsHealthy
+        ? 4.0
+        : 2.0
+      : fpsHealthy
+        ? 3.5
+        : 1.5;
     let totalChunksBakedThisFrame = 0;
     const workerAvailable = this.terrainWorker.isWorkerActive();
+    const groundDeckCoversCenter = lod.groundDeckAlpha >= 0.95;
     // Never dissolve outer clipmap rings into a transparent void before the baked planet globe map is ready!
     const activePlanetMapReady = this.terrainWorker.getBakedPlanetMap(curPlanetId) !== null;
     const effectiveClipmapOpacity = activePlanetMapReady ? lod.clipmapOpacity : 1.0;
@@ -631,6 +641,7 @@ uniform vec3 uHazeColor;`
         ring.chunkBaked.fill(0);
         ring.dirtyChunkCount = ring.totalChunks;
         ring.factoryDirty = true;
+        ring.pendingUploadCount = 0;
       }
 
       if (ring.lastTopoRev !== curTopoRev) {
@@ -657,20 +668,23 @@ uniform vec3 uHazeColor;`
         CAPYTORIO_WORLD_ORIGIN_Z + centerTileZ * CAPYTORIO_TILE_SIZE
       );
 
-      // Incrementally bake dirty 32x32 chunks outward from ring center within frame budget.
-      let bakedAnyInRing = false;
+      // Incrementally bake dirty 32x32 chunks outward from ring center off-thread (or within strict frame budget).
+      let bakedInnerChunk = false;
       if (ring.dirtyChunkCount > 0) {
-        const useWorkerForRing = workerAvailable && cfg.scale >= MACRO_WORKER_MIN_SCALE;
+        const useWorkerForRing = workerAvailable;
         const slots = ring.slots;
         for (let s = 0; s < slots.length; s++) {
           const slot = slots[s];
           if (ring.chunkBaked[slot.idx] === 1) continue;
 
           if (useWorkerForRing) {
+            // Only synchronously fall back on the 4 innermost chunks when groundDeck isn't already covering the center
+            // AND we still have main-thread budget left. Otherwise stream 100% asynchronously off-thread!
             const canSyncBakeInner =
+              !groundDeckCoversCenter &&
               s < 4 &&
-              (totalChunksBakedThisFrame < 1 ||
-                typeof performance === 'undefined' ||
+              totalChunksBakedThisFrame < 1 &&
+              (typeof performance === 'undefined' ||
                 performance.now() - frameStartMs < bakeBudgetMs);
             const readyRgba = canSyncBakeInner
               ? this.terrainWorker.getCachedMacroChunk(
@@ -687,7 +701,8 @@ uniform vec3 uHazeColor;`
               this.blitChunkToRing(ring, slot.sx, slot.sy, readyRgba);
               ring.chunkBaked[slot.idx] = 1;
               ring.dirtyChunkCount--;
-              bakedAnyInRing = true;
+              ring.pendingUploadCount++;
+              if (s < 16) bakedInnerChunk = true;
               continue;
             }
             if (canSyncBakeInner) {
@@ -700,7 +715,8 @@ uniform vec3 uHazeColor;`
                 this.blitChunkToRing(ring, slot.sx, slot.sy, syncRgba);
                 ring.chunkBaked[slot.idx] = 1;
                 ring.dirtyChunkCount--;
-                bakedAnyInRing = true;
+                ring.pendingUploadCount++;
+                bakedInnerChunk = true;
                 totalChunksBakedThisFrame++;
               }
             }
@@ -723,14 +739,26 @@ uniform vec3 uHazeColor;`
           this.blitChunkToRing(ring, slot.sx, slot.sy, chunkRgba);
           ring.chunkBaked[slot.idx] = 1;
           ring.dirtyChunkCount--;
-          bakedAnyInRing = true;
+          ring.pendingUploadCount++;
+          if (s < 16) bakedInnerChunk = true;
           totalChunksBakedThisFrame++;
         }
       }
 
-      if (bakedAnyInRing || ring.factoryDirty) {
+      const shouldUploadTexture =
+        ring.factoryDirty ||
+        (ring.pendingUploadCount > 0 &&
+          (ring.dirtyChunkCount === 0 ||
+            bakedInnerChunk ||
+            ring.pendingUploadCount >= 16 ||
+            ring.lastUploadTimeSec < 0 ||
+            timeSec - ring.lastUploadTimeSec >= 0.16));
+
+      if (shouldUploadTexture) {
         this.compositeFactoryIntoRing(ring, engine);
         ring.factoryDirty = false;
+        ring.pendingUploadCount = 0;
+        ring.lastUploadTimeSec = timeSec;
         ring.texture.needsUpdate = true;
       }
     }
@@ -751,7 +779,7 @@ uniform vec3 uHazeColor;`
     for (let i = 0; i < this.rings.length; i++) {
       const ring = this.rings[i];
       if (!ring.mesh.visible) continue;
-      let changed = false;
+      let changed = ring.pendingUploadCount > 0;
       const slots = ring.slots;
       for (let s = 0; s < slots.length; s++) {
         const slot = slots[s];
@@ -769,6 +797,7 @@ uniform vec3 uHazeColor;`
       if (changed || ring.factoryDirty) {
         this.compositeFactoryIntoRing(ring, engine);
         ring.factoryDirty = false;
+        ring.pendingUploadCount = 0;
         ring.texture.needsUpdate = true;
       }
     }

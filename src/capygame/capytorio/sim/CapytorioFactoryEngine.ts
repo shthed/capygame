@@ -371,6 +371,7 @@ import {
   sampleCapytorioBiterSpawnersInChunk,
   sampleCapytorioCliffAt,
   sampleCapytorioCliffTerraceAt,
+  sampleCapytorioFastUniformTerraceAt,
   sampleCapytorioTerrain,
   sampleCapytorioTerrainDetail,
   sampleCapytorioTreeAt,
@@ -5492,132 +5493,142 @@ export class CapytorioFactoryEngine {
     if (baseY !== undefined) {
       baseFlags = this.baseTerrainFlagsCache.get(key) ?? 0;
     } else {
-      const sample = sampleCapytorioTerrainDetail(ix, iz, this.groundSampleScratch);
-      if (sample.isWater) {
-        baseY = sample.elevationY;
-        baseFlags = 1;
+      const fastTerrace = sampleCapytorioFastUniformTerraceAt(ix, iz);
+      if (fastTerrace >= 0) {
+        const seed = getActiveCapytorioMapGen().seed;
+        const relief = computeCapytorioBaseGroundReliefY(ix, iz, seed, this.surfaceId);
+        const terraceY =
+          this.surfaceId === 'penguin_world' ? 0 : computeCapytorioTerraceElevationY(fastTerrace);
+        baseY = relief + terraceY;
         this.baseTerrainHeightCache.set(key, baseY);
-        this.baseTerrainFlagsCache.set(key, baseFlags);
-        this.tileHeightCache.set(key, baseY);
-        return baseY;
-      }
+      } else {
+        const sample = sampleCapytorioTerrainDetail(ix, iz, this.groundSampleScratch);
+        if (sample.isWater) {
+          baseY = sample.elevationY;
+          baseFlags = 1;
+          this.baseTerrainHeightCache.set(key, baseY);
+          this.baseTerrainFlagsCache.set(key, baseFlags);
+          this.tileHeightCache.set(key, baseY);
+          return baseY;
+        }
 
-      const seed = getActiveCapytorioMapGen().seed;
-      let relief = computeCapytorioBaseGroundReliefY(ix, iz, seed, this.surfaceId);
+        const seed = getActiveCapytorioMapGen().seed;
+        let relief = computeCapytorioBaseGroundReliefY(ix, iz, seed, this.surfaceId);
 
-      // Taper shoreline relief smoothly toward water edge so dry land meets beaches cleanly
-      let waterNeighbors = 0;
-      if (sampleCapytorioTerrainDetail(ix + 1, iz, this.neighborSampleScratch).isWater) waterNeighbors++;
-      if (sampleCapytorioTerrainDetail(ix - 1, iz, this.neighborSampleScratch).isWater) waterNeighbors++;
-      if (sampleCapytorioTerrainDetail(ix, iz + 1, this.neighborSampleScratch).isWater) waterNeighbors++;
-      if (sampleCapytorioTerrainDetail(ix, iz - 1, this.neighborSampleScratch).isWater) waterNeighbors++;
-      if (waterNeighbors > 0) {
-        relief *= Math.max(0.15, 1 - waterNeighbors * 0.28);
-        baseFlags = 2;
-      }
+        // Taper shoreline relief smoothly toward water edge so dry land meets beaches cleanly
+        let waterNeighbors = 0;
+        if (sampleCapytorioTerrainDetail(ix + 1, iz, this.neighborSampleScratch).isWater) waterNeighbors++;
+        if (sampleCapytorioTerrainDetail(ix - 1, iz, this.neighborSampleScratch).isWater) waterNeighbors++;
+        if (sampleCapytorioTerrainDetail(ix, iz + 1, this.neighborSampleScratch).isWater) waterNeighbors++;
+        if (sampleCapytorioTerrainDetail(ix, iz - 1, this.neighborSampleScratch).isWater) waterNeighbors++;
+        if (waterNeighbors > 0) {
+          relief *= Math.max(0.15, 1 - waterNeighbors * 0.28);
+          baseFlags = 2;
+        }
 
-      // Factorio one-sided contour terraces + cliff-barrier-aware 7x7 relaxation:
-      // - Active cliffs lock the high terrace vs low terrace step (+2.8m/+5.2m) sharply across the wall
-      // - Natural Factorio cliff gaps (cliffiness <= 0.5) & blasted cliffs relax into walkable ramps
-      let terraceY = 0;
-      if (this.surfaceId !== 'penguin_world') {
-        const targetBuf = this.terraceTargetBuf;
-        const rawIdxBuf = this.terraceRawIdxBuf;
-        const blockedBuf = this.terraceBlockedBuf;
-        const waterBuf = this.terraceWaterBuf;
-        let firstT = -1;
-        let allUniform = true;
-        for (let dz = -3; dz <= 3; dz++) {
-          const rowOff = (dz + 3) * 7;
-          for (let dx = -3; dx <= 3; dx++) {
-            const ci = rowOff + (dx + 3);
-            const tx = ix + dx;
-            const tz = iz + dz;
-            const s = sampleCapytorioTerrainDetail(tx, tz, this.neighborSampleScratch);
-            const isW = s.isWater ? 1 : 0;
-            const isC = this.hasCliffAt(tx, tz) ? 1 : 0;
-            const tIdx = isW ? 0 : sampleCapytorioCliffTerraceAt(tx, tz);
-            waterBuf[ci] = isW;
-            blockedBuf[ci] = isC;
-            rawIdxBuf[ci] = tIdx;
-            targetBuf[ci] = computeCapytorioTerraceElevationY(tIdx);
-            if (firstT < 0) firstT = tIdx;
-            if (isW || isC || tIdx !== firstT) {
-              allUniform = false;
+        // Factorio one-sided contour terraces + cliff-barrier-aware 7x7 relaxation:
+        // - Active cliffs lock the high terrace vs low terrace step (+2.8m/+5.2m) sharply across the wall
+        // - Natural Factorio cliff gaps (cliffiness <= 0.5) & blasted cliffs relax into walkable ramps
+        let terraceY = 0;
+        if (this.surfaceId !== 'penguin_world') {
+          const targetBuf = this.terraceTargetBuf;
+          const rawIdxBuf = this.terraceRawIdxBuf;
+          const blockedBuf = this.terraceBlockedBuf;
+          const waterBuf = this.terraceWaterBuf;
+          let firstT = -1;
+          let allUniform = true;
+          for (let dz = -3; dz <= 3; dz++) {
+            const rowOff = (dz + 3) * 7;
+            for (let dx = -3; dx <= 3; dx++) {
+              const ci = rowOff + (dx + 3);
+              const tx = ix + dx;
+              const tz = iz + dz;
+              const s = sampleCapytorioTerrainDetail(tx, tz, this.neighborSampleScratch);
+              const isW = s.isWater ? 1 : 0;
+              const isC = this.hasCliffAt(tx, tz) ? 1 : 0;
+              const tIdx = isW ? 0 : sampleCapytorioCliffTerraceAt(tx, tz);
+              waterBuf[ci] = isW;
+              blockedBuf[ci] = isC;
+              rawIdxBuf[ci] = tIdx;
+              targetBuf[ci] = computeCapytorioTerraceElevationY(tIdx);
+              if (firstT < 0) firstT = tIdx;
+              if (isW || isC || tIdx !== firstT) {
+                allUniform = false;
+              }
             }
+          }
+
+          if (allUniform) {
+            terraceY = targetBuf[24];
+          } else if (blockedBuf[24] === 1) {
+            // Active cliff tile anchors its upper rim to the highest local plateau terrace (+ rock crest)
+            let maxLocalT = 1;
+            for (let dz = -1; dz <= 1; dz++) {
+              const rOff = (dz + 3) * 7;
+              for (let dx = -1; dx <= 1; dx++) {
+                const lt = rawIdxBuf[rOff + (dx + 3)];
+                if (lt > maxLocalT) maxLocalT = lt;
+              }
+            }
+            const jag = Math.sin(ix * 0.71 + iz * 0.53) * 0.10 + Math.cos(ix * 0.37 - iz * 0.89) * 0.08;
+            terraceY = computeCapytorioTerraceElevationY(maxLocalT) + 0.30 + jag;
+          } else {
+            const distBuf = this.terraceDistBuf;
+            const queueBuf = this.terraceQueueBuf;
+            distBuf.fill(255);
+            distBuf[24] = 0;
+            queueBuf[0] = 24;
+            let qHead = 0;
+            let qTail = 1;
+            let sumW = 0;
+            let sumWY = 0;
+            while (qHead < qTail) {
+              const cur = queueBuf[qHead++];
+              const d = distBuf[cur];
+              const w = 4 - d;
+              sumW += w;
+              sumWY += w * targetBuf[cur];
+              if (d >= 3 || waterBuf[cur] === 1) continue;
+              const cx = cur % 7;
+              const cz = (cur / 7) | 0;
+              if (cx > 0) {
+                const ni = cur - 1;
+                if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
+                  distBuf[ni] = d + 1;
+                  queueBuf[qTail++] = ni;
+                }
+              }
+              if (cx < 6) {
+                const ni = cur + 1;
+                if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
+                  distBuf[ni] = d + 1;
+                  queueBuf[qTail++] = ni;
+                }
+              }
+              if (cz > 0) {
+                const ni = cur - 7;
+                if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
+                  distBuf[ni] = d + 1;
+                  queueBuf[qTail++] = ni;
+                }
+              }
+              if (cz < 6) {
+                const ni = cur + 7;
+                if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
+                  distBuf[ni] = d + 1;
+                  queueBuf[qTail++] = ni;
+                }
+              }
+            }
+            terraceY = sumW > 0 ? sumWY / sumW : targetBuf[24];
           }
         }
 
-        if (allUniform) {
-          terraceY = targetBuf[24];
-        } else if (blockedBuf[24] === 1) {
-          // Active cliff tile anchors its upper rim to the highest local plateau terrace (+ rock crest)
-          let maxLocalT = 1;
-          for (let dz = -1; dz <= 1; dz++) {
-            const rOff = (dz + 3) * 7;
-            for (let dx = -1; dx <= 1; dx++) {
-              const lt = rawIdxBuf[rOff + (dx + 3)];
-              if (lt > maxLocalT) maxLocalT = lt;
-            }
-          }
-          const jag = Math.sin(ix * 0.71 + iz * 0.53) * 0.10 + Math.cos(ix * 0.37 - iz * 0.89) * 0.08;
-          terraceY = computeCapytorioTerraceElevationY(maxLocalT) + 0.30 + jag;
-        } else {
-          const distBuf = this.terraceDistBuf;
-          const queueBuf = this.terraceQueueBuf;
-          distBuf.fill(255);
-          distBuf[24] = 0;
-          queueBuf[0] = 24;
-          let qHead = 0;
-          let qTail = 1;
-          let sumW = 0;
-          let sumWY = 0;
-          while (qHead < qTail) {
-            const cur = queueBuf[qHead++];
-            const d = distBuf[cur];
-            const w = 4 - d;
-            sumW += w;
-            sumWY += w * targetBuf[cur];
-            if (d >= 3 || waterBuf[cur] === 1) continue;
-            const cx = cur % 7;
-            const cz = (cur / 7) | 0;
-            if (cx > 0) {
-              const ni = cur - 1;
-              if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
-                distBuf[ni] = d + 1;
-                queueBuf[qTail++] = ni;
-              }
-            }
-            if (cx < 6) {
-              const ni = cur + 1;
-              if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
-                distBuf[ni] = d + 1;
-                queueBuf[qTail++] = ni;
-              }
-            }
-            if (cz > 0) {
-              const ni = cur - 7;
-              if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
-                distBuf[ni] = d + 1;
-                queueBuf[qTail++] = ni;
-              }
-            }
-            if (cz < 6) {
-              const ni = cur + 7;
-              if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
-                distBuf[ni] = d + 1;
-                queueBuf[qTail++] = ni;
-              }
-            }
-          }
-          terraceY = sumW > 0 ? sumWY / sumW : targetBuf[24];
+        baseY = relief + terraceY;
+        this.baseTerrainHeightCache.set(key, baseY);
+        if (baseFlags !== 0) {
+          this.baseTerrainFlagsCache.set(key, baseFlags);
         }
-      }
-
-      baseY = relief + terraceY;
-      this.baseTerrainHeightCache.set(key, baseY);
-      if (baseFlags !== 0) {
-        this.baseTerrainFlagsCache.set(key, baseFlags);
       }
     }
 

@@ -15,6 +15,7 @@ import {
   resetMacroTerrainKernelCache,
 } from '../mapgen/CapytorioMacroTerrainKernel';
 import {
+  bakeCapytorioClipmapChunkForWorker,
   bakeCapytorioGameplayChunkForWorker,
   renderCapytorioPlanetPreviewRgba,
 } from '../mapgen/CapytorioTerrainGen';
@@ -197,13 +198,22 @@ self.onmessage = (ev: MessageEvent<CapytorioTerrainWorkerInboundMessage>) => {
 
   if (msg.type === 'bake_chunk') {
     const planetId = msg.planetId ?? activePlanetId;
-    const rgba = bakeCapytorioMacroClipmapChunkRGBA(
-      activeConfig,
-      msg.scale,
-      msg.cx,
-      msg.cy,
-      planetId
-    );
+    const rgba =
+      msg.scale >= 64
+        ? bakeCapytorioMacroClipmapChunkRGBA(
+            activeConfig,
+            msg.scale,
+            msg.cx,
+            msg.cy,
+            planetId
+          )
+        : bakeCapytorioClipmapChunkForWorker(
+            planetId,
+            activeConfig,
+            msg.scale,
+            msg.cx,
+            msg.cy
+          );
     const response: CapytorioTerrainWorkerOutboundMessage = {
       type: 'chunk_ready',
       revision: msg.revision,
