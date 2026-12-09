@@ -7,6 +7,7 @@ import {
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   getCapytorioFootprint,
   getCapytorioItemMeta,
+  isCapytorioFluidId,
   type CapytorioItemMeta,
   type CapytorioMachineType,
   type CapytorioPlaceableMapping,
@@ -161,12 +162,173 @@ export function buildUnifiedInventory(
   };
 }
 
+export interface CraftRecipeStationInfo {
+  stationId: string;
+  stationLabel: string;
+  hint: string;
+}
+
+export function isRecipeHandCraftable(
+  recipe: CapytorioRecipeSpec | undefined,
+  freeBuildMode: boolean = false
+): boolean {
+  if (!recipe) return false;
+  if (freeBuildMode) return !isCapytorioFluidId(recipe.result);
+  return Boolean(recipe.pocketCraftable);
+}
+
+export function resolveCraftRecipeStation(recipe: CapytorioRecipeSpec): CraftRecipeStationInfo {
+  const cat = recipe.craftingCategory ?? '';
+  if (recipe.station === 'furnace' || cat === 'smelting') {
+    return {
+      stationId: 'stone_furnace',
+      stationLabel: 'Furnace',
+      hint: 'Smelt in a Stone, Steel, or Electric furnace',
+    };
+  }
+  if (cat === 'oil-processing') {
+    return {
+      stationId: 'oil_refinery',
+      stationLabel: 'Oil refinery',
+      hint: 'Process in an Oil refinery',
+    };
+  }
+  if (cat === 'chemistry') {
+    return {
+      stationId: 'chemical_plant',
+      stationLabel: 'Chemical plant',
+      hint: 'Craft in a Chemical plant',
+    };
+  }
+  if (cat === 'crafting-with-fluid') {
+    return {
+      stationId: 'assembling_machine_2',
+      stationLabel: 'Assembling machine 2+',
+      hint: 'Craft in Assembling machine 2 or 3 (with fluid)',
+    };
+  }
+  if (cat === 'electronics-with-fluid') {
+    return {
+      stationId: 'assembling_machine_2',
+      stationLabel: 'Assembling machine 2+ / EM plant',
+      hint: 'Craft in Assembling machine 2/3 or Electromagnetic plant',
+    };
+  }
+  if (cat === 'centrifuging') {
+    return {
+      stationId: 'centrifuge',
+      stationLabel: 'Centrifuge',
+      hint: 'Process in a Centrifuge',
+    };
+  }
+  if (cat === 'recycling') {
+    return {
+      stationId: 'recycler',
+      stationLabel: 'Recycler',
+      hint: 'Process in a Recycler',
+    };
+  }
+  if (
+    cat === 'metallurgy' ||
+    cat === 'metallurgy-or-assembling' ||
+    cat === 'crafting-with-fluid-or-metallurgy'
+  ) {
+    return {
+      stationId: 'foundry',
+      stationLabel: 'Foundry',
+      hint: 'Craft in a Foundry',
+    };
+  }
+  if (cat === 'electromagnetics') {
+    return {
+      stationId: 'electromagnetic_plant',
+      stationLabel: 'Electromagnetic plant',
+      hint: 'Craft in an Electromagnetic plant',
+    };
+  }
+  if (cat === 'electronics' || cat === 'electronics-or-assembling') {
+    return {
+      stationId: 'assembling_machine_1',
+      stationLabel: 'Assembling machine / EM plant',
+      hint: 'Craft in an Assembling machine or Electromagnetic plant',
+    };
+  }
+  if (cat === 'organic' || cat === 'organic-or-hand-crafting' || cat === 'organic-or-assembling') {
+    return {
+      stationId: 'biochamber',
+      stationLabel: 'Biochamber',
+      hint: 'Craft in a Biochamber',
+    };
+  }
+  if (
+    cat === 'cryogenics' ||
+    cat === 'chemistry-or-cryogenics' ||
+    cat === 'cryogenics-or-assembling'
+  ) {
+    return {
+      stationId: 'cryogenic_plant',
+      stationLabel: 'Cryogenic plant',
+      hint: 'Craft in a Cryogenic plant',
+    };
+  }
+  if (cat === 'crushing') {
+    return {
+      stationId: 'crusher',
+      stationLabel: 'Crusher',
+      hint: 'Process in a Crusher',
+    };
+  }
+  if (cat === 'rocket-building') {
+    return {
+      stationId: 'rocket_silo',
+      stationLabel: 'Rocket silo',
+      hint: 'Craft inside a Rocket silo',
+    };
+  }
+  if (cat === 'captive-spawner-process') {
+    return {
+      stationId: 'captive_sausage_dog_kennel',
+      stationLabel: 'Captive spawner',
+      hint: 'Produce in a Captive spawner',
+    };
+  }
+  return {
+    stationId: 'assembling_machine_1',
+    stationLabel: 'Assembling machine',
+    hint: 'Craft in an Assembling machine',
+  };
+}
+
+export function findBestCraftRecipeForItem(
+  recipes: CapytorioRecipeSpec[],
+  itemId: string,
+  freeBuildMode: boolean = false
+): CapytorioRecipeSpec | undefined {
+  let firstMatch: CapytorioRecipeSpec | undefined;
+  let firstHandCraftable: CapytorioRecipeSpec | undefined;
+  for (let i = 0; i < recipes.length; i++) {
+    const rec = recipes[i];
+    if (rec.result !== itemId) continue;
+    if (rec.id === itemId && isRecipeHandCraftable(rec, freeBuildMode)) {
+      return rec;
+    }
+    if (!firstMatch) firstMatch = rec;
+    if (!firstHandCraftable && isRecipeHandCraftable(rec, freeBuildMode)) {
+      firstHandCraftable = rec;
+    }
+  }
+  if (firstHandCraftable) return firstHandCraftable;
+  const direct = recipes.find((r) => r.id === itemId && r.result === itemId);
+  return direct ?? firstMatch;
+}
+
 export function computeMaxCraftableForRecipe(
   pocketItems: Partial<Record<string, number>>,
   recipe: CapytorioRecipeSpec,
   freeBuildMode: boolean = false
 ): number {
   if (!recipe) return 0;
+  if (!isRecipeHandCraftable(recipe, freeBuildMode)) return 0;
   if (freeBuildMode) return 50;
   if (recipe.ingredients.length === 0) return 0;
   let maxBatches = Number.POSITIVE_INFINITY;

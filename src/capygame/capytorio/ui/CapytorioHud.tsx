@@ -978,9 +978,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   const pocketCraftableRecipes = useMemo(
     () =>
       CAPYTORIO_RECIPES.filter((r) =>
-        snap.freeBuildMode
-          ? !isCapytorioFluidId(r.result)
-          : r.pocketCraftable && unlockedRecipeSet.has(r.id)
+        snap.freeBuildMode ? true : unlockedRecipeSet.has(r.id)
       ),
     [snap.freeBuildMode, unlockedRecipeSet, luaCatalogInfo]
   );

@@ -133,7 +133,7 @@ export interface CapytorioSlotTileProps {
   hotkey?: string;
   selected?: boolean;
   dimmed?: boolean;
-  accent?: 'none' | 'craftable' | 'missing' | 'amber';
+  accent?: 'none' | 'craftable' | 'missing' | 'amber' | 'machine';
   machineType?: CapytorioMachineType;
   variantItemId?: string;
   itemShape?: CapytorioItemShape;
@@ -241,7 +241,9 @@ export const CapytorioSlotTile: React.FC<CapytorioSlotTileProps> = React.memo(({
       ? 'bg-[#171a18] hover:bg-[#232924] border-[#2e4c30] border-t-[#111316] border-l-[#111316] border-b-[#45b649]'
       : accent === 'missing'
         ? 'bg-[#171517] hover:bg-[#221d1e] border-[#3c2525] border-t-[#111316] border-l-[#111316] border-b-[#9a352c]'
-        : 'bg-[#141619] hover:bg-[#23262d] border-[#0c0d10] border-b-[#3c4049] border-r-[#3c4049]';
+        : accent === 'machine'
+          ? 'bg-[#14171d] hover:bg-[#1e242e] border-[#2d3748] border-t-[#111316] border-l-[#111316] border-b-[#607b9d]'
+          : 'bg-[#141619] hover:bg-[#23262d] border-[#0c0d10] border-b-[#3c4049] border-r-[#3c4049]';
 
   const iconSize = mini ? 30 : compact ? 36 : 30;
 
