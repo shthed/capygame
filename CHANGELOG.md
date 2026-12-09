@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.100.1] - 2026-12-08
+## [1.100.1] - 2026-12-08 ([#137](https://github.com/shthed/capygame/pull/137))
 
 - Added interactive 1-slot ammo inventory (`inventory_size = 1`) support and inspect UI across all four ammo turrets (`Gun turret`, `Rocket turret`, `Artillery turret`, `Railgun turret`), audited Factorio 2.1.26 entity inventory/stack parity (`Beeport` `inventory_size = 14`, `Biochamber` `burnt_inventory_size = 1`, `Captive kennel` `fuel_inventory_size = 1`, magazine & shotgun shell stack size `200`, flamethrower ammo `100`), and fixed chest/turret `+All` deposits so they only transfer what you actually have in pocket storage even in Free Build Mode. *(Est. ~1.5d by hand / ~20m AI)*
 - Always show the on-foot `Boop` button whenever in range of nearby Sausage Dogs (including retreating and peaceful dogs), and moved the mobile selected tile/entity info window to a compact floating card in the top-right corner so it no longer blocks bottom controls. *(Est. ~0.5d by hand / ~8m AI)*
