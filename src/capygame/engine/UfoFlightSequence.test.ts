@@ -1238,7 +1238,7 @@ test('Earth (Forest Games) and Capys World (Capytorio) are cleanly split into se
   );
   assert.match(simSrc, /id: 'earth',\s*orbitalPlanetId: 'earth'/);
   assert.match(simSrc, /id: 'capys_world',\s*orbitalPlanetId: 'capys_world'/);
-  assert.match(simSrc, /if \(isPlanetarySystem && this\.focusedOrbitalPlanetId !== 'earth'\)/);
+  assert.match(simSrc, /evaluateUniverseLayerTransitionInto\([\s\S]*?this\.focusedOrbitalPlanetId/);
   assert.match(simSrc, /public setFocusedOrbitalPlanet\(planetId: OrbitalPlanetId\): void/);
   assert.doesNotMatch(simSrc, /planetId === 'capys_world' \? this\.capyEarthBodyMat/);
 

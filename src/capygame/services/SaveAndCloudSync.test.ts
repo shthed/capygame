@@ -1930,6 +1930,69 @@ test('Phase 2: Non-worker IDB overflow advances SAVE_META_KEY once matching poin
   }
 });
 
+test('CloudSyncService & ProgressionService: distinguish 403/429/503 Drive errors from 401 auth expiry and recover dangling IDB overflow pointers', async () => {
+  const env = installMockMultiTabBrowserEnv();
+  try {
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_cloud_err' });
+
+    // 1. Simulate a dangling capytorioFactoryOverflow pointer whose IDB record was evicted/missing
+    setFactoryIdbAdapterForTest({
+      writeRevision: async () => true,
+      readRevision: async () => null,
+      listAllRevisions: async () => [],
+      pruneExcept: async () => {},
+      clearAll: async () => {},
+    });
+    const danglingStats = {
+      ...structuredClone(INITIAL_PLAYER_STATS),
+      coins: 777,
+      capytorioFactory: undefined,
+      capytorioFactoryOverflow: {
+        rev: 42,
+        updatedAtMs: 5000,
+        bytes: 120_000,
+        machineCount: 88,
+      },
+    };
+    env.store.set('capy_game_save_v3', JSON.stringify(danglingStats));
+    const hydrated = await ProgressionService.hydrateOverflowFactoryAsync(danglingStats as any);
+    assert.equal(hydrated.coins, 777, 'Non-factory stats must remain intact when IDB record is missing');
+    assert.equal(
+      hydrated.capytorioFactory,
+      undefined,
+      'Dangling IDB overflow pointer must fail safely without throwing'
+    );
+
+    // 2. Drive REST helper distinguishes transient/quota 403/429/503 failures from 401 CloudAuthExpiredError
+    const { findDriveSaveFile, CloudAuthExpiredError } = await import('./CloudSyncService');
+    for (const statusCode of [403, 429, 503]) {
+      const mockFetch = (async () =>
+        new Response(JSON.stringify({ error: { message: `Simulated ${statusCode}` } }), {
+          status: statusCode,
+          headers: { 'Content-Type': 'application/json' },
+        })) as typeof fetch;
+      await assert.rejects(
+        () => findDriveSaveFile('mem-only-token-test', mockFetch),
+        (err: unknown) => {
+          assert.ok(err instanceof Error);
+          assert.equal(
+            err instanceof CloudAuthExpiredError,
+            false,
+            `HTTP ${statusCode} must NOT trigger CloudAuthExpiredError`
+          );
+          assert.ok(err.message.includes(String(statusCode)));
+          return true;
+        }
+      );
+    }
+  } finally {
+    setFactoryIdbAdapterForTest(null);
+    ProgressionService.resetMultiTabSyncStateForTest();
+    env.cleanup();
+  }
+});
+
+
 
 
 

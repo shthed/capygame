@@ -2007,10 +2007,36 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
   assert.throws(() => parseCliArgs(['--unknown-flag']), /Unknown CLI option/);
   assert.throws(() => parseCliArgs(['--workers=0']), /Invalid --workers/);
 
-  // Audio-only change runs only AudioSynthesisMath.test.ts
+  // Audio-only change runs both AudioSynthesisMath.test.ts and AudioAndNativeBridge.test.ts
   assert.deepEqual(selectTestSuitesForFiles(['src/capygame/services/AudioService.ts']).suites, [
     'src/capygame/services/AudioSynthesisMath.test.ts',
+    'src/capygame/services/AudioAndNativeBridge.test.ts',
   ]);
+  assert.ok(
+    selectTestSuitesForFiles(['public/sw.js']).suites.includes(
+      'src/services/ServiceWorkerAndPwa.test.ts'
+    )
+  );
+  assert.ok(
+    selectTestSuitesForFiles(['src/capygame/engine/physics/physics.worker.ts']).suites.includes(
+      'src/capygame/engine/physics/WorkerProtocols.test.ts'
+    )
+  );
+  assert.ok(
+    selectTestSuitesForFiles(['src/capygame/forest/ForestGamesLogic.ts']).suites.includes(
+      'src/capygame/forest/ForestGamesLogic.test.ts'
+    )
+  );
+  assert.ok(
+    selectTestSuitesForFiles([
+      'src/capygame/universe/UniverseTierTransitionMath.ts',
+    ]).suites.includes('src/capygame/universe/UniverseTierTransitionMath.test.ts')
+  );
+  assert.ok(
+    selectTestSuitesForFiles([
+      'src/capygame/capytorio/core/CapytorioCraftingQueue.ts',
+    ]).suites.includes('src/capygame/capytorio/core/CapytorioPersistenceAndCrafting.test.ts')
+  );
 
   // Starter tutorial change runs CapytorioStarterTutorial.test.ts locally, but defers to fast PlannerCore in --ci mode
   assert.deepEqual(

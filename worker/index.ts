@@ -394,12 +394,21 @@ async function handleAnalyticsRequest(request: Request, env: WorkerEnv): Promise
 
   if (env.ANALYTICS_RATE_LIMITER) {
     const clientIp = extractClientIp(request);
-    const rl = await env.ANALYTICS_RATE_LIMITER.limit({ key: `analytics:${clientIp}` });
-    if (!rl.success) {
-      return apiJsonResponse({ ok: false, error: 'Too many requests' }, 429, {
-        ...corsHeaders,
-        'Retry-After': '60',
-      });
+    try {
+      const rl = await env.ANALYTICS_RATE_LIMITER.limit({ key: `analytics:${clientIp}` });
+      if (!rl.success) {
+        return apiJsonResponse({ ok: false, error: 'Too many requests' }, 429, {
+          ...corsHeaders,
+          'Retry-After': '60',
+        });
+      }
+    } catch (rlErr) {
+      console.error(
+        JSON.stringify({
+          event: 'analytics_rate_limiter_error',
+          message: rlErr instanceof Error ? rlErr.name : 'unknown',
+        })
+      );
     }
   }
 

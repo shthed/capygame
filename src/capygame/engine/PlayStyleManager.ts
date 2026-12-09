@@ -170,6 +170,31 @@ import {
   sampleGhostRunAtTime,
   saveBestYuzuGhostRunIfFaster,
 } from './physics/YuzuGhostRecorder';
+import {
+  applyStampedeGateInto,
+  canEatSanctuaryFruit,
+  computeDistanceToHomePoolTap,
+  computeSanctuaryFruitMassGain,
+  computeScaledDnaAward,
+  computeYuzuCrownDnaReward,
+  createSporeCritterCollisionScratch,
+  createSporeOrbPickupScratch,
+  createStampedeGateResultScratch,
+  createStampedeGateRollScratch,
+  createTapWashDropScratch,
+  evaluateSporeCritterCollisionInto,
+  evaluateSporeOrbPickupInto,
+  isAtYuzuFinishLine,
+  isHeroInHomePoolBasin,
+  rollStampedeGateSpecInto,
+  stepTapWashFruitDropInto,
+} from '../forest/ForestGamesLogic';
+
+const _tapWashDropScratch = createTapWashDropScratch();
+const _sporeOrbPickupScratch = createSporeOrbPickupScratch();
+const _sporeCritterCollisionScratch = createSporeCritterCollisionScratch();
+const _stampedeGateResultScratch = createStampedeGateResultScratch();
+const _stampedeGateRollScratch = createStampedeGateRollScratch();
 import type {
   PhysicsEngineTelemetry,
   StaticBoxColliderSpec,
@@ -2662,12 +2687,13 @@ export class PlayStyleManager {
     const pagodaLevels = this.getBuildingLevelSum('zen_pagoda');
     const pagodaMult = 1 + pagodaLevels * 0.1;
     const cfgMult = this.proceduralConfig.economy.dnaRewardMultiplier;
-    const comboMult =
-      this.comboState.active && this.comboState.multiplier > 1
-        ? 1 + (this.comboState.multiplier - 1) * 0.5
-        : 1;
-    const scaledDna =
-      baseDna > 0 ? Math.max(1, Math.round(baseDna * pagodaMult * cfgMult * comboMult)) : 0;
+    const scaledDna = computeScaledDnaAward(
+      baseDna,
+      pagodaMult,
+      cfgMult,
+      this.comboState.active,
+      this.comboState.multiplier
+    );
     this.callbacks.onProgressEarned(scaledDna, mode, score);
   }
 
@@ -14973,15 +14999,19 @@ export class PlayStyleManager {
 
       if (dMouth < contactDist && Math.abs(this.heroLocalPos.y + 0.45 - f.y) < 1.35 + f.radius) {
         if (
-          f.pickupDelay <= 0 &&
-          f.varietyIndex === this.activeHeadOrangeIndex &&
-          f.radius <= mouthMaxR
+          canEatSanctuaryFruit(
+            f.pickupDelay,
+            f.varietyIndex,
+            this.activeHeadOrangeIndex,
+            f.radius,
+            mouthMaxR
+          )
         ) {
           // Fruit fits in mouth! Return slot to pool and grow logarithmically!
           f.active = false;
           f.mesh.visible = false;
 
-          const massGain = Math.pow(f.radius / 0.24, 1.5);
+          const massGain = computeSanctuaryFruitMassGain(f.radius);
           this.orangesCollectedCount++;
           this.fruitsCarried++;
           this.eatenFruitMass += massGain;
@@ -15044,26 +15074,26 @@ export class PlayStyleManager {
     // 1. Check if Hero Capybara is swimming inside the Home Pool under the running Tap Water stream
     // Only evaluate hero-local Home Pool / tap-wash logic while in Sanctuary so local coordinates in other districts never false-trigger!
     if (this.currentMode === 'sanctuary') {
-      const dPool = Math.hypot(
-        this.heroLocalPos.x - pool.centerX,
-        this.heroLocalPos.z - pool.centerZ
+      const inHomePool = isHeroInHomePoolBasin(
+        this.heroLocalPos.x,
+        this.heroLocalPos.y,
+        this.heroLocalPos.z,
+        pool.centerX,
+        pool.centerZ,
+        pool.basinRadius,
+        pool.waterMesh.position.y
       );
-      const inHomePool =
-        dPool < pool.basinRadius - 0.32 &&
-        this.heroLocalPos.y <= pool.waterMesh.position.y - 0.18;
       if (inHomePool) {
         this.isSwimmingInPool = true;
       }
 
       if (inHomePool) {
-        const headX = this.heroLocalPos.x + Math.sin(this.heroYaw) * 0.52;
-        const headZ = this.heroLocalPos.z + Math.cos(this.heroYaw) * 0.52;
-        const dTap = Math.min(
-          Math.hypot(headX - pool.tapStreamWorldX, headZ - pool.tapStreamWorldZ),
-          Math.hypot(
-            this.heroLocalPos.x - pool.tapStreamWorldX,
-            this.heroLocalPos.z - pool.tapStreamWorldZ
-          )
+        const dTap = computeDistanceToHomePoolTap(
+          this.heroLocalPos.x,
+          this.heroLocalPos.z,
+          this.heroYaw,
+          pool.tapStreamWorldX,
+          pool.tapStreamWorldZ
         );
 
         // Putting head under the running tap water washes extra fruits off your back into the pool until 1 Head Orange is left!
@@ -15071,16 +15101,13 @@ export class PlayStyleManager {
           this.tapWashAccum += dt;
           while (this.tapWashAccum >= 0.16 && this.fruitsCarried > 1) {
             this.tapWashAccum -= 0.16;
-            const prevCarried = this.fruitsCarried;
-            this.fruitsCarried = Math.max(1, this.fruitsCarried - 1);
-            if (this.fruitsCarried === 1) {
-              this.eatenFruitMass = 0;
-            } else {
-              this.eatenFruitMass = Math.max(
-                0,
-                this.eatenFruitMass * ((this.fruitsCarried - 1) / Math.max(1, prevCarried - 1))
-              );
-            }
+            const washRes = stepTapWashFruitDropInto(
+              _tapWashDropScratch,
+              this.fruitsCarried,
+              this.eatenFruitMass
+            );
+            this.fruitsCarried = washRes.nextCarried;
+            this.eatenFruitMass = washRes.nextEatenMass;
             this.syncLogarithmicBodyLength(true);
 
             // Drop the washed fruit into the pond water!
@@ -15943,20 +15970,27 @@ export class PlayStyleManager {
       const orb = this.sporeOrbs[i];
       if (!orb.active) continue;
       orb.mesh.rotation.y += dt * 2.5;
-      const d = Math.hypot(
-        this.heroLocalPos.x - orb.mesh.position.x,
-        this.heroLocalPos.z - orb.mesh.position.z
+      const orbEval = evaluateSporeOrbPickupInto(
+        _sporeOrbPickupScratch,
+        this.heroLocalPos.x,
+        this.heroLocalPos.z,
+        orb.mesh.position.x,
+        orb.mesh.position.z,
+        heroScale,
+        magnetRad,
+        orb.value,
+        orb.isDna,
+        growthMult
       );
-      if (d < magnetRad) {
+      if (orbEval.shouldMagnetPull) {
         _tempVec3.subVectors(this.heroLocalPos, orb.mesh.position).normalize();
         orb.mesh.position.addScaledVector(_tempVec3, 14 * dt);
       }
-      if (d < 1.15 * heroScale) {
-        this.sporeMass += orb.value * growthMult;
-        const dnaGain = orb.isDna ? 2 : 0;
-        this.sporeDnaEarned += dnaGain;
+      if (orbEval.collected) {
+        this.sporeMass += orbEval.massGain;
+        this.sporeDnaEarned += orbEval.dnaGain;
         AudioService.playCoin();
-        this.awardProgress(dnaGain, 'spore', Math.round(this.sporeMass));
+        this.awardProgress(orbEval.dnaGain, 'spore', Math.round(this.sporeMass));
         if (orb.isDna) {
           this.registerArcadeCombo('DNA Plankton');
           this.callbacks.onBountyEvent?.('spore_chomp', 1);
@@ -15985,36 +16019,39 @@ export class PlayStyleManager {
       critter.mesh.rotation.y = Math.atan2(critter.vel.x, critter.vel.z);
       this.animateCapyLegs(critter.mesh, dt, 10);
 
-      const dx = this.heroLocalPos.x - critter.mesh.position.x;
-      const dz = this.heroLocalPos.z - critter.mesh.position.z;
-      const dCritter = Math.hypot(dx, dz);
-      if (dCritter < 1.25 * heroScale) {
-        if (heroScale >= critter.scale * 0.9) {
-          AudioService.playChomp();
-          this.sporeMass += 18 * growthMult;
-          this.sporeDnaEarned += 5;
-          this.awardProgress(5, 'spore', Math.round(this.sporeMass));
-          this.registerArcadeCombo('Spore Chomp!');
-          this.callbacks.onBountyEvent?.('spore_chomp', 1);
-          this.callbacks.onModeNotification?.('Chomped Spore Critter! +18 Mass & +5 DNA!');
-          const ang = this.proceduralPrng() * Math.PI * 2;
-          critter.mesh.position.set(Math.cos(ang) * 26, 0, Math.sin(ang) * 26);
-        } else if (this.sporeLargeCritterKnockbackCd <= 0) {
-          this.sporeLargeCritterKnockbackCd = 0.9;
-          const distSafe = Math.max(0.01, dCritter);
-          const nx = dx / distSafe;
-          const nz = dz / distSafe;
-          const knockScale = (hasShell ? 0.6 : 1.0) * 11.5;
-          this.heroVelocity.x += nx * knockScale;
-          this.heroVelocity.z += nz * knockScale;
-          AudioService.playSplash();
-          this.addCameraTrauma(0.28);
-          this.callbacks.onModeNotification?.(
-            hasShell
-              ? 'Apex Predator deflected by Armored Shell!'
-              : 'Too small for that predator — eat plankton to grow bigger!'
-          );
-        }
+      const critterEval = evaluateSporeCritterCollisionInto(
+        _sporeCritterCollisionScratch,
+        this.heroLocalPos.x,
+        this.heroLocalPos.z,
+        critter.mesh.position.x,
+        critter.mesh.position.z,
+        heroScale,
+        critter.scale,
+        growthMult,
+        hasShell,
+        this.sporeLargeCritterKnockbackCd
+      );
+      if (critterEval.outcome === 'eat') {
+        AudioService.playChomp();
+        this.sporeMass += critterEval.massGain;
+        this.sporeDnaEarned += critterEval.dnaGain;
+        this.awardProgress(critterEval.dnaGain, 'spore', Math.round(this.sporeMass));
+        this.registerArcadeCombo('Spore Chomp!');
+        this.callbacks.onBountyEvent?.('spore_chomp', 1);
+        this.callbacks.onModeNotification?.('Chomped Spore Critter! +18 Mass & +5 DNA!');
+        const ang = this.proceduralPrng() * Math.PI * 2;
+        critter.mesh.position.set(Math.cos(ang) * 26, 0, Math.sin(ang) * 26);
+      } else if (critterEval.outcome === 'knockback') {
+        this.sporeLargeCritterKnockbackCd = 0.9;
+        this.heroVelocity.x += critterEval.knockbackVx;
+        this.heroVelocity.z += critterEval.knockbackVz;
+        AudioService.playSplash();
+        this.addCameraTrauma(0.28);
+        this.callbacks.onModeNotification?.(
+          hasShell
+            ? 'Apex Predator deflected by Armored Shell!'
+            : 'Too small for that predator — eat plankton to grow bigger!'
+        );
       }
     }
 
@@ -16284,29 +16321,27 @@ export class PlayStyleManager {
       ) {
         gate.triggered = true;
         gate.mesh.visible = false;
+        const gateRes = applyStampedeGateInto(
+          _stampedeGateResultScratch,
+          this.runnerCapyCount,
+          gate.type,
+          gate.value,
+          hasShell,
+          rCfg.negativeGatePenaltyScale,
+          this.runnerDistance
+        );
+        this.runnerCapyCount = gateRes.nextCapyCount;
         if (gate.type === 'multiply') {
-          this.runnerCapyCount = Math.min(999, this.runnerCapyCount * gate.value);
           AudioService.playPrestigeFanfare();
         } else if (gate.type === 'add') {
-          this.runnerCapyCount = Math.min(999, this.runnerCapyCount + gate.value);
           AudioService.playCoin();
         } else {
-          const rawPenalty =
-            gate.value *
-            (hasShell ? 0.5 : 1.0) *
-            rCfg.negativeGatePenaltyScale;
-          const penalty = Math.max(1, Math.round(rawPenalty));
-          this.runnerCapyCount = Math.max(1, this.runnerCapyCount - penalty);
           AudioService.playSplash();
         }
         this.syncRunnerHerdVisuals();
 
-        this.awardProgress(
-          gate.type === 'multiply' ? 1 : 0,
-          'runner',
-          this.runnerCapyCount * 10 + Math.round(this.runnerDistance)
-        );
-        if (gate.type === 'add' || gate.type === 'multiply') {
+        this.awardProgress(gateRes.dnaAward, 'runner', gateRes.score);
+        if (gateRes.triggersCombo) {
           this.registerArcadeCombo(gate.type === 'multiply' ? 'Herd Multiply!' : 'Gate Boost');
           this.callbacks.onBountyEvent?.('runner_gates', 1);
         }
@@ -16318,40 +16353,30 @@ export class PlayStyleManager {
   }
 
   private refreshRunnerCircuitGates() {
-    const maxMult = Math.max(2, Math.min(6, Math.round(this.proceduralConfig.districts.runner.maxGateMultiplier)));
+    const maxMult = this.proceduralConfig.districts.runner.maxGateMultiplier;
     for (let i = 0; i < this.runnerGates.length; i++) {
       const g = this.runnerGates[i];
       const pairIdx = Math.floor(i / 2);
       const isLeft = i % 2 === 0;
-      const roll = this.proceduralPrng();
-      let type: 'add' | 'multiply' | 'sub' = 'add';
-      let value = 2 + Math.floor(this.proceduralPrng() * 5);
-      let label = `+${value}`;
-      let sub = 'ADD CAPYS';
-      let bg = '#1e3a8a';
-      let accent = '#60a5fa';
+      const spec = rollStampedeGateSpecInto(
+        _stampedeGateRollScratch,
+        pairIdx,
+        isLeft,
+        maxMult,
+        this.proceduralPrng(),
+        this.proceduralPrng()
+      );
 
-      if (roll > 0.72) {
-        type = 'multiply';
-        value = 2 + (Math.floor(this.proceduralPrng() * Math.max(1, maxMult - 1)));
-        label = `×${value}`;
-        sub = 'MULTIPLY HERD';
-        bg = '#065f46';
-        accent = '#34d399';
-      } else if (!isLeft && roll < 0.34 && pairIdx > 0) {
-        type = 'sub';
-        value = 2 + Math.floor(this.proceduralPrng() * 4);
-        label = `-${value}`;
-        sub = 'AVOID LOSS';
-        bg = '#7f1d1d';
-        accent = '#f87171';
-      }
-
-      g.type = type;
-      g.value = value;
+      g.type = spec.type;
+      g.value = spec.value;
       g.triggered = false;
       g.mesh.visible = true;
-      g.panelMat.map = this.getCachedRunnerBannerTexture(label, sub, bg, accent);
+      g.panelMat.map = this.getCachedRunnerBannerTexture(
+        spec.label,
+        spec.sub,
+        spec.bg,
+        spec.accent
+      );
       g.panelMat.needsUpdate = true;
     }
   }
@@ -16521,7 +16546,7 @@ export class PlayStyleManager {
     }
 
     // Check Golden Crown Finish Line at Z <= -57 & |X| <= 4.5
-    if (this.heroLocalPos.z <= -57 && Math.abs(this.heroLocalPos.x) <= 4.5) {
+    if (isAtYuzuFinishLine(this.heroLocalPos.x, this.heroLocalPos.z)) {
       let ghostFinishNote = '';
       if (this.yuzuGhostRunActive) {
         const finishedRun = this.yuzuGhostRecorder.finalizeRun(
@@ -16545,9 +16570,8 @@ export class PlayStyleManager {
       this.fallGuysCrowns++;
       this.fallGuysRound++;
       AudioService.playPrestigeFanfare();
-      const crownDna = Math.max(
-        1,
-        Math.round(this.proceduralConfig.districts.fallguys.crownCoinReward / 4)
+      const crownDna = computeYuzuCrownDnaReward(
+        this.proceduralConfig.districts.fallguys.crownCoinReward
       );
       this.awardProgress(crownDna, 'fallguys', this.fallGuysCrowns);
       this.registerArcadeCombo('Golden Crown!', 0);

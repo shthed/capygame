@@ -149,7 +149,7 @@ class PwaServiceClass {
               return;
             }
             const scopePath = new URL('./', window.location.href).pathname;
-            const cacheName = `capygame-cache-v2:${scopePath}`;
+            const cacheName = `capygame-cache-v4:${scopePath}`;
             const cache = await caches.open(cacheName);
             const urlSet = new Set<string>();
 

@@ -59,8 +59,15 @@ import {
   computeSolarSystemMapBlend,
   evaluateCellNucleusOpacity,
   evaluateChromatinBridgeAlpha,
-  evaluateInfiniteZoomBandAlpha,
 } from '../engine/UniverseScaleMath';
+import {
+  computeUniverseBackdropOpacitiesInto,
+  computeUniverseSkyBracketInto,
+  createUniverseBackdropOpacitiesScratch,
+  createUniverseLayerTransitionScratch,
+  createUniverseSkyBracketScratch,
+  evaluateUniverseLayerTransitionInto,
+} from './UniverseTierTransitionMath';
 import {
   CAPYTORIO_SPACE_PLANET_SPECS,
   EARTH_ORBIT_SPEC,
@@ -71,6 +78,13 @@ import {
   type OrbitalPlanetId,
   type OrbitalPlanetOrbitSpec,
 } from '../engine/OrbitalFlightPhysics';
+
+const _universeBandLogMetersDescending: readonly number[] = UNIVERSE_SCALE_BANDS.map(
+  (b) => b.logMeters
+);
+const _backdropOpacitiesScratch = createUniverseBackdropOpacitiesScratch();
+const _skyBracketScratch = createUniverseSkyBracketScratch();
+const _layerTransitionScratch = createUniverseLayerTransitionScratch();
 
 interface TrackedMaterialEntry {
   mat: THREE.Material;
@@ -4999,11 +5013,13 @@ export class SeamlessUniverseSimulator {
     this.rootGroup.position.copy(focalWorldPos);
 
     // 1. Update Persistent 3D Celestial PSF Starfield (+3.8m .. +29.0m) & Deep Quantum Vacuum Field (-15.5m .. -35.0m)
-    const starSkyAlpha =
-      smoothstep01(3.8, 5.8, logScaleMeters) * (1 - smoothstep01(27.2, 29.0, logScaleMeters));
-    const quantumFieldAlpha =
-      0.46 * smoothstep01(-15.2, -18.2, logScaleMeters);
-    if (starSkyAlpha > 0.01 || quantumFieldAlpha > 0.01) {
+    const backdrop = computeUniverseBackdropOpacitiesInto(
+      _backdropOpacitiesScratch,
+      logScaleMeters
+    );
+    const starSkyAlpha = backdrop.starSkyAlpha;
+    const quantumFieldAlpha = backdrop.quantumFieldAlpha;
+    if (backdrop.backdropVisible) {
       this.celestialBackdropGroup.visible = true;
       this.celestialBackdropGroup.matrixWorldAutoUpdate = true;
       this.celestialBackdropGroup.position.copy(focalWorldPos);
@@ -5025,30 +5041,21 @@ export class SeamlessUniverseSimulator {
     }
 
     // 2. Interpolate background sky color smoothly between bracketing scale bands
-    let upperIdx = 0;
-    let lowerIdx = this.layers.length - 1;
-    for (let i = 0; i < this.layers.length - 1; i++) {
-      const hi = this.layers[i].spec.logMeters;
-      const lo = this.layers[i + 1].spec.logMeters;
-      if (logScaleMeters <= hi && logScaleMeters >= lo) {
-        upperIdx = i;
-        lowerIdx = i + 1;
-        break;
-      }
-    }
-    if (logScaleMeters > this.layers[0].spec.logMeters) {
+    const skyBracket = computeUniverseSkyBracketInto(
+      _skyBracketScratch,
+      logScaleMeters,
+      _universeBandLogMetersDescending
+    );
+    if (skyBracket.mode === 'above') {
       outSkyColor.setHex(this.layers[0].spec.skyHex);
-    } else if (logScaleMeters < this.layers[this.layers.length - 1].spec.logMeters) {
+    } else if (skyBracket.mode === 'below') {
       outSkyColor.setHex(this.layers[this.layers.length - 1].spec.skyHex);
     } else {
-      const hiSpec = this.layers[upperIdx].spec;
-      const loSpec = this.layers[lowerIdx].spec;
-      const span = Math.max(0.001, hiSpec.logMeters - loSpec.logMeters);
-      const frac = THREE.MathUtils.clamp((hiSpec.logMeters - logScaleMeters) / span, 0, 1);
-      const smoothFrac = frac * frac * (3 - 2 * frac);
+      const hiSpec = this.layers[skyBracket.upperIdx].spec;
+      const loSpec = this.layers[skyBracket.lowerIdx].spec;
       _scratchColorA.setHex(hiSpec.skyHex);
       _scratchColorB.setHex(loSpec.skyHex);
-      outSkyColor.copy(_scratchColorA).lerp(_scratchColorB, smoothFrac);
+      outSkyColor.copy(_scratchColorA).lerp(_scratchColorB, skyBracket.smoothFrac);
     }
 
     // 3. Evaluate True Physical 10^(gamma * deltaLog) Scale & Smooth Radiative Cross-Fade per Layer
@@ -5064,218 +5071,34 @@ export class SeamlessUniverseSimulator {
         primaryLayer = layer;
       }
 
-      // Physical order-of-magnitude offset from active viewport:
-      // deltaLog < 0 => child object smaller than viewport (shrinks by 10^(gamma*deltaLog) at center)
-      // deltaLog === 0 => exact 1.0x canonical viewport match
-      // deltaLog > 0 => parent structure larger than viewport (expands by 10^(gamma*deltaLog) past camera)
-      let deltaLog = centerLog - logScaleMeters;
-
-      // Optional Quantum Focus override below 10^-20 m for inspecting Electron vs Photon
-      let focusBoost = 1.0;
-      if (logScaleMeters <= -20.0 && quantumFocus !== 'auto') {
-        if (quantumFocus === 'electron' && layer.spec.id === 'single_electron') {
-          deltaLog = THREE.MathUtils.clamp(deltaLog, -0.35, 0.35);
-        } else if (quantumFocus === 'photon' && layer.spec.id === 'single_photon') {
-          deltaLog = THREE.MathUtils.clamp(deltaLog, -0.35, 0.35);
-        } else if (
-          (quantumFocus === 'electron' && layer.spec.id === 'single_photon') ||
-          (quantumFocus === 'photon' && layer.spec.id === 'single_electron')
-        ) {
-          focusBoost = 0.14;
-        }
-      }
-
-      // Neighbor-aware visibility bounds:
-      // At strict 1:1 (gamma = 1.0): parent layers overlap neighboring bands seamlessly so no transition ever goes blank,
-      // while giant cosmic/planet structures still fade cleanly before camera membrane intersections.
       const layerId = layer.spec.id;
       const isMultiverse = layerId === 'multiverse';
-      const isBigBang = layerId === 'big_bang';
-      const isUniverse = layerId === 'universe';
-      const isObservable = layerId === 'observable';
       const isGalaxy = layerId === 'galaxy';
-      const isStellarSystems = layerId === 'stellar_systems';
-      const isNebulas = layerId === 'nebulas';
-      const isPlanetarySystem = layerId === 'planetary_system';
       const isPlanet = layerId === 'planet';
-      const isAtmosphere = layerId === 'atmosphere';
-      const isLandMasses = layerId === 'land_masses';
-      const isEcosystems = layerId === 'ecosystems';
-      const isForestGlade = layerId === 'capybara_forest';
-      const isLeafGlade = layerId === 'leaf_fur_micro';
       const isBiologicalCells = layerId === 'biological_cells';
-      const isDna = layerId === 'dna_molecules';
-      const isAtomicOrbitals = layerId === 'atomic_orbitals';
-      const isAtomicNucleus = layerId === 'atomic_nucleus';
-      const isQuarksGluons = layerId === 'quarks_gluons';
-      const isSingleElectron = layerId === 'single_electron';
-      const isSinglePhoton = layerId === 'single_photon';
-      const isPlanckFoam = layerId === 'planck_quantum_foam';
 
-      // Earth's Moon & Minimoon system only belongs to Earth (never show Earth's Moon around Capys World/Lava World/Swamp World/Zappy World/Penguin World)
-      if (isPlanetarySystem && this.focusedOrbitalPlanetId !== 'earth') {
-        if (layer.group.visible) {
-          layer.group.visible = false;
-        }
-        layer.group.matrixWorldAutoUpdate = false;
-        continue;
-      }
-
-      // When zooming out from Capytorio (industrial meadow/aquatic world), never fade in
-      // Sanctuary's low-poly atmosphere cloud puffs / woodland glade / giant pine ecosystem / valley canopy meshes!
-      if (
-        suppressWoodlandSurfaceLayers &&
-        (isAtmosphere || isLandMasses || isEcosystems || isForestGlade || isLeafGlade)
-      ) {
-        if (layer.group.visible) {
-          layer.group.visible = false;
-        }
-        layer.group.matrixWorldAutoUpdate = false;
-        continue;
-      }
-
-      // Unified Forest Glade continuous zoom curve:
-      // Makes the ONE ForestMicroDiorama emerge smoothly inside Ecosystems (2.20), open into a wide
-      // establishing Forest Glade at 0.80 (0.66x), and glide seamlessly closer to 1.00x at Glade-Leaf (-2.00)
-      // with ZERO duplicate nested forests!
-      let scaledDelta = deltaLog * gamma;
-      if (isLeafGlade && logScaleMeters > -2.0) {
-        if (logScaleMeters <= 0.8) {
-          const tGlade = (0.8 - logScaleMeters) / 2.8;
-          scaledDelta = THREE.MathUtils.lerp(-0.18, 0.0, tGlade);
-        } else {
-          scaledDelta = -0.18 - (logScaleMeters - 0.8) * gamma;
-        }
-      }
-
-      let maxExpandDex = 1.65;
-      if (isMultiverse) {
-        maxExpandDex = 2.6;
-      } else if (isBigBang) {
-        maxExpandDex = 2.2;
-      } else if (isUniverse) {
-        maxExpandDex = 2.6;
-      } else if (isObservable) {
-        maxExpandDex = 2.8;
-      } else if (isGalaxy) {
-        maxExpandDex = 3.55;
-      } else if (isStellarSystems) {
-        maxExpandDex = 4.45;
-      } else if (isNebulas) {
-        maxExpandDex = 2.05;
-      } else if (isPlanetarySystem) {
-        maxExpandDex = 1.65;
-      } else if (isPlanet) {
-        maxExpandDex = suppressWoodlandSurfaceLayers ? 6.5 : 3.35;
-      } else if (isAtmosphere) {
-        maxExpandDex = suppressWoodlandSurfaceLayers ? 1.45 : 0.65;
-      } else if (isLandMasses) {
-        maxExpandDex = 1.15;
-      } else if (isEcosystems) {
-        maxExpandDex = 1.25;
-      } else if (isForestGlade) {
-        maxExpandDex = 2.0;
-      } else if (isLeafGlade) {
-        maxExpandDex = 2.0;
-      } else if (isBiologicalCells) {
-        maxExpandDex = 2.0;
-      } else if (isDna) {
-        // Bridge DNA double-helix smoothly into Carbon-12 electron orbitals (-9.47)
-        maxExpandDex = 1.6;
-      } else if (isAtomicOrbitals) {
-        maxExpandDex = 3.8;
-      } else if (isAtomicNucleus) {
-        maxExpandDex = 1.65;
-      } else if (isQuarksGluons) {
-        maxExpandDex = 1.45;
-      } else if (isSingleElectron) {
-        maxExpandDex = 1.45;
-      } else if (isSinglePhoton) {
-        maxExpandDex = 1.25;
-      }
-
-      let maxShrinkDex = -2.45;
-      if (isBigBang) {
-        maxShrinkDex = -3.0;
-      } else if (isUniverse || isObservable) {
-        maxShrinkDex = -2.6;
-      } else if (isStellarSystems) {
-        maxShrinkDex = -4.6;
-      } else if (isPlanetarySystem) {
-        maxShrinkDex = -2.6;
-      } else if (isPlanet) {
-        maxShrinkDex = -3.45;
-      } else if (isAtmosphere) {
-        maxShrinkDex = suppressWoodlandSurfaceLayers ? -1.25 : -0.75;
-      } else if (isLandMasses) {
-        maxShrinkDex = -0.95;
-      } else if (isEcosystems) {
-        maxShrinkDex = -1.05;
-      } else if (isForestGlade) {
-        maxShrinkDex = -1.0;
-      } else if (isLeafGlade) {
-        maxShrinkDex = -2.85;
-      } else if (isBiologicalCells) {
-        maxShrinkDex = -1.65;
-      } else if (isDna) {
-        maxShrinkDex = -1.75;
-      } else if (isAtomicOrbitals) {
-        maxShrinkDex = -2.8;
-      } else if (isAtomicNucleus) {
-        maxShrinkDex = -4.8;
-      } else if (isQuarksGluons) {
-        maxShrinkDex = -4.8;
-      } else if (isSingleElectron) {
-        maxShrinkDex = -5.8;
-      } else if (isSinglePhoton) {
-        maxShrinkDex = -5.8;
-      } else if (isPlanckFoam) {
-        maxShrinkDex = -5.8;
-      }
-
-      if (scaledDelta > maxExpandDex || scaledDelta < maxShrinkDex) {
-        if (layer.group.visible) {
-          layer.group.visible = false;
-        }
-        layer.group.matrixWorldAutoUpdate = false;
-        continue;
-      }
-
-      let alpha = 1.0;
-      const polishedAlpha = evaluateInfiniteZoomBandAlpha(
+      const transition = evaluateUniverseLayerTransitionInto(
+        _layerTransitionScratch,
         layerId,
+        centerLog,
         logScaleMeters,
         gamma,
+        quantumFocus,
+        this.focusedOrbitalPlanetId,
         suppressWoodlandSurfaceLayers,
         suppressGladeForSurfaceLanding
       );
-      if (polishedAlpha >= 0) {
-        alpha = polishedAlpha;
-      } else if (isGalaxy) {
-        if (scaledDelta < 0) {
-          alpha = smoothstep01(maxShrinkDex, -0.32, scaledDelta);
-        } else {
-          alpha = 1.0 - smoothstep01(3.15, maxExpandDex, scaledDelta);
-        }
-      } else if (scaledDelta < 0) {
-        alpha = smoothstep01(maxShrinkDex, -0.32, scaledDelta);
-      } else {
-        const isQuantumFadeLayer =
-          isAtomicNucleus || isQuarksGluons || isSingleElectron || isSinglePhoton;
-        const expandFadeStart = isQuantumFadeLayer
-          ? 0.22
-          : maxExpandDex > 2.2
-            ? maxExpandDex * 0.48
-            : 0.35;
-        alpha = 1.0 - smoothstep01(expandFadeStart, maxExpandDex, scaledDelta);
-      }
-      alpha *= focusBoost;
 
-      if (alpha <= 0.008) {
-        layer.group.visible = false;
+      if (!transition.visible) {
+        if (layer.group.visible) {
+          layer.group.visible = false;
+        }
         layer.group.matrixWorldAutoUpdate = false;
         continue;
       }
+
+      const scaledDelta = transition.scaledDelta;
+      const alpha = transition.alpha;
 
       // Lazy on-demand band population (Frame 1 at Multiverse only builds Multiverse + Big Bang!)
       if (!layer.populated) {
@@ -5283,10 +5106,9 @@ export class SeamlessUniverseSimulator {
       }
 
       // TRUE BASE-10 PHYSICAL SCALE RATIO (exact 10^deltaLog when gamma === 1.0!)
-      const visualScale = Math.pow(10, scaledDelta);
       layer.group.visible = true;
       layer.group.matrixWorldAutoUpdate = true;
-      layer.group.scale.setScalar(visualScale);
+      layer.group.scale.setScalar(transition.visualScale);
 
       const densityMod =
         this.pendingProceduralBiome?.cloudDensity !== undefined
