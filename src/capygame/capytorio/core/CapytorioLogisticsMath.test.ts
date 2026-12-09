@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   canCapytorioToolFlip,
+  computeBeltSideLoadZone,
   computeEntityFlipTransform,
   computeInserterBeltDropLane,
   computeInserterDropOffsetInto,
@@ -10,11 +11,16 @@ import {
   computePowerGridSatisfaction,
   computeSmartBeltDragSteps,
   computeSplitterPorts,
+  inferSmartBeltPlacementDir,
   isCapytorioBeltToolId,
   isCapytorioInserterToolId,
+  isCapytorioSplitterToolId,
+  isCapytorioUndergroundBeltToolId,
   oppositeCapytorioDir,
+  resolveIntelligentSplitterPlacement,
   resolveSmartBeltDragFlowMode,
   resolveSmartBeltStepTargetDir,
+  type CapytorioGridDir,
 } from './CapytorioLogisticsMath';
 
 describe('CapytorioLogisticsMath (Pure Grid, Splitter & Power Math)', () => {
@@ -250,5 +256,111 @@ describe('CapytorioLogisticsMath (Pure Grid, Splitter & Power Math)', () => {
     assert.ok(Math.abs(offUnflipped.dz - 0.22) < 1e-6, 'S->E unflipped shifts +0.22 Z (far)');
     assert.ok(Math.abs(offFlipped.dz + 0.22) < 1e-6, 'S->E flipped shifts -0.22 Z (near)');
   });
+
+  it('computes exact physical belt side-load zones (0.696 downstream / 0.304 upstream) for left and right feeders', () => {
+    assert.equal(isCapytorioSplitterToolId('fast_splitter'), true);
+    assert.equal(isCapytorioSplitterToolId('transport_belt'), false);
+    assert.equal(isCapytorioUndergroundBeltToolId('express_underground_belt'), true);
+    assert.equal(isCapytorioUndergroundBeltToolId('splitter'), false);
+
+    // Left-side feeder (e.g. North->South into East belt): feeder lane 0 is East (downstream ~0.696), lane 1 is West (upstream ~0.304)
+    const leftDown = computeBeltSideLoadZone(true, 0, 2.5, 0.49, 0.875);
+    assert.equal(leftDown.isDownstream, true);
+    assert.ok(Math.abs(leftDown.centerProg - 0.696) < 1e-4);
+    assert.ok(leftDown.minProg >= 0.5 && leftDown.maxProg <= 0.875);
+
+    const leftUp = computeBeltSideLoadZone(true, 1, 2.5, 0.49, 0.875);
+    assert.equal(leftUp.isDownstream, false);
+    assert.ok(Math.abs(leftUp.centerProg - 0.304) < 1e-4);
+    assert.ok(leftUp.minProg >= 0.2 && leftUp.maxProg <= 0.5);
+
+    // Right-side feeder (e.g. South->North into East belt): feeder lane 1 is East (downstream ~0.696), lane 0 is West (upstream ~0.304)
+    const rightDown = computeBeltSideLoadZone(false, 1, 2.5, 0.49, 0.875);
+    assert.equal(rightDown.isDownstream, true);
+    assert.ok(Math.abs(rightDown.centerProg - 0.696) < 1e-4);
+
+    const rightUp = computeBeltSideLoadZone(false, 0, 2.5, 0.49, 0.875);
+    assert.equal(rightUp.isDownstream, false);
+    assert.ok(Math.abs(rightUp.centerProg - 0.304) < 1e-4);
+  });
+
+  it('infers smart belt placement direction from inline feeders, receivers, and collinear gaps', () => {
+    // Belt behind (4, 0) feeding East (dir=1) into (5, 0) -> infers East even when cursor is North (0)
+    const dirFromBehind = inferSmartBeltPlacementDir(5, 0, 0, {
+      probeDir: (_gx, _gz, dir, out) => {
+        out.feedsInto = dir === 1;
+        out.acceptsFrom = false;
+      },
+    });
+    assert.equal(dirFromBehind, 1);
+
+    // Bridging a 1-tile gap beats a perpendicular side feeder
+    const dirBridge = inferSmartBeltPlacementDir(5, 0, 2, {
+      probeDir: (_gx, _gz, dir, out) => {
+        out.feedsInto = dir === 1 || dir === 2;
+        out.acceptsFrom = dir === 1;
+      },
+    });
+    assert.equal(dirBridge, 1);
+
+    // Open field preserves fallback cursor direction
+    const dirOpen = inferSmartBeltPlacementDir(5, 0, 3, {
+      probeDir: (_gx, _gz, _dir, out) => {
+        out.feedsInto = false;
+        out.acceptsFrom = false;
+      },
+    });
+    assert.equal(dirOpen, 3);
+  });
+
+  it('resolves intelligent splitter direction, parallel 2-belt straddling, and obstacle-avoiding anchor shift', () => {
+    // 1. Two parallel East belts at (4, 0) and (4, 1); hovering bottom belt (4, 1) with cursor facing North (0)
+    //    must auto-align East (1) AND shift anchor up to (4, 0) so splitter straddles BOTH belts!
+    const belts = new Map<string, CapytorioGridDir>([
+      ['4,0', 1],
+      ['4,1', 1],
+    ]);
+    const dual = resolveIntelligentSplitterPlacement(4, 1, 0, false, {
+      getBeltDirAt: (gx, gz) => belts.get(`${gx},${gz}`) ?? null,
+      canSplitterFitAt: () => true,
+      probeDir: (_gx, _gz, _dir, out) => {
+        out.feedsInto = false;
+        out.acceptsFrom = false;
+      },
+    });
+    assert.equal(dual.dir, 1);
+    assert.equal(dual.anchorGx, 4);
+    assert.equal(dual.anchorGz, 0);
+    assert.equal(dual.width, 1);
+    assert.equal(dual.height, 2);
+
+    // 2. Single East belt at (4, 0) with solid obstacle at (4, 1) -> auto-shifts anchor to (4, -1) so it still fits!
+    const singleBelt = new Map<string, CapytorioGridDir>([['4,0', 1]]);
+    const shifted = resolveIntelligentSplitterPlacement(4, 0, 0, false, {
+      getBeltDirAt: (gx, gz) => singleBelt.get(`${gx},${gz}`) ?? null,
+      canSplitterFitAt: (ax, az, w, h) => !(ax <= 4 && ax + w > 4 && az <= 1 && az + h > 1),
+      probeDir: (_gx, _gz, _dir, out) => {
+        out.feedsInto = false;
+        out.acceptsFrom = false;
+      },
+    });
+    assert.equal(shifted.dir, 1);
+    assert.equal(shifted.anchorGx, 4);
+    assert.equal(shifted.anchorGz, -1);
+
+    // 3. Manual rotation lock keeps user's rotated direction even over an East belt
+    const locked = resolveIntelligentSplitterPlacement(4, 0, 2, true, {
+      getBeltDirAt: (gx, gz) => singleBelt.get(`${gx},${gz}`) ?? null,
+      canSplitterFitAt: () => true,
+      probeDir: (_gx, _gz, _dir, out) => {
+        out.feedsInto = false;
+        out.acceptsFrom = false;
+      },
+    });
+    assert.equal(locked.dir, 2);
+    assert.equal(locked.width, 2);
+    assert.equal(locked.height, 1);
+  });
 });
+
 
