@@ -58,8 +58,9 @@ test('Phase 0A: all 10 canonical .lua packs exist, contain data:extend, zero roc
     'public/sw.js must precache ./data/capytorio/catalog-manifest.json for offline PWA support'
   );
   assert.ok(
-    swSrc.includes("url.pathname.endsWith('/catalog-manifest.json')"),
-    'public/sw.js must serve catalog-manifest.json network-first so updates never serve stale cached item shapes'
+    swSrc.includes("url.pathname.includes('/data/capytorio/')") &&
+      swSrc.includes("url.pathname.endsWith('/catalog-manifest.json')"),
+    'public/sw.js must serve /data/capytorio/ and catalog-manifest.json network-first so updates never serve stale cached item shapes'
   );
 
   for (const file of CAPYTORIO_LUA_PACK_FILES) {

@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.101.1] - 2026-12-08
+## [1.101.1] - 2026-12-08 ([#140](https://github.com/shthed/capygame/pull/140))
 
 - Fixed returning players seeing stale `'crate'` cubes for belts and inserters on belts because `public/sw.js` served unhashed `catalog-manifest.json` cache-first under `v3`: moved `catalog-manifest.json` to Network-first in `public/sw.js` (bumping `CACHE_GENERATION` to `v4`), bumped `catalog-manifest.json` `schemaVersion` to `2` with versioned `?v=<version>` cache-busting, added automatic stale-`'crate'` self-healing in `commitParsedCatalog()`, and boosted `belt_item` chevron/rail contrast and `inserter_item` hub/arm/claw proportions for crisp `1.0x` mobile walking readability. *(Est. ~0.5d by hand / ~10m AI)*
 

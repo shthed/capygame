@@ -213,6 +213,7 @@ self.addEventListener('fetch', (event) => {
     url.pathname.includes('/src/') ||
     url.pathname.includes('/node_modules/') ||
     url.pathname.endsWith('.lua') ||
+    url.pathname.includes('/data/capytorio/') ||
     url.pathname.endsWith('/catalog-manifest.json') ||
     url.search.includes('worker_file') ||
     url.search.includes('import');
