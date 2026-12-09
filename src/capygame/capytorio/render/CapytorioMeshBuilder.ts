@@ -34,6 +34,7 @@ import {
   capytorioGridToWorldZ,
   capytorioMachineCenterWorldX,
   capytorioMachineCenterWorldZ,
+  applyBeltItemSideGlideToPose,
   evalBeltItemLocalPose,
   getBeltCurveShape,
   getCapytorioPlacementAnchor,
@@ -4046,15 +4047,27 @@ export class Capytorio3DRenderer {
       let tangentYaw: number;
       let rampYOffset = 0;
       let rampPitch = 0;
+      let glideTurn = 0;
       if (m.type === 'splitter') {
         const side: 0 | 1 = bItem.splitterSide !== undefined ? bItem.splitterSide : lane;
-        localX =
-          (side === 1 ? 1 : -1) * (CAPYTORIO_TILE_SIZE * 0.5) +
-          (lane === 1 ? BELT_LANE_OFFSET_M : -BELT_LANE_OFFSET_M);
+        let sideOffsetX = (side === 1 ? 1 : -1) * (CAPYTORIO_TILE_SIZE * 0.5);
+        if (
+          bItem.splitterPrevSide !== undefined &&
+          bItem.splitterPrevSide !== side &&
+          bItem.progress < 0.64
+        ) {
+          const prevOffsetX = (bItem.splitterPrevSide === 1 ? 1 : -1) * (CAPYTORIO_TILE_SIZE * 0.5);
+          const rawT = (bItem.progress - 0.48) / 0.16;
+          const t = rawT < 0 ? 0 : rawT > 1 ? 1 : rawT;
+          const smoothT = t * t * (3 - 2 * t);
+          sideOffsetX = prevOffsetX + (sideOffsetX - prevOffsetX) * smoothT;
+        }
+        localX = sideOffsetX + (lane === 1 ? BELT_LANE_OFFSET_M : -BELT_LANE_OFFSET_M);
         localZ = (0.5 - bItem.progress) * CAPYTORIO_TILE_SIZE - edge * 0.42;
         tangentYaw = 0;
       } else {
         evalBeltItemLocalPose(curveShape, lane, bItem.progress, _itemPoseScratch);
+        glideTurn = applyBeltItemSideGlideToPose(bItem, _itemPoseScratch);
         localX = _itemPoseScratch[0];
         localZ = _itemPoseScratch[1] - edge * 0.42;
         tangentYaw = _itemPoseScratch[2];
@@ -4064,8 +4077,9 @@ export class Capytorio3DRenderer {
             bItem.progress,
             _tunnelRampScratch
           );
-          rampYOffset = _tunnelRampScratch[0];
-          rampPitch = _tunnelRampScratch[1];
+          const rampBlend = 1 - glideTurn;
+          rampYOffset = _tunnelRampScratch[0] * rampBlend;
+          rampPitch = _tunnelRampScratch[1] * rampBlend;
         }
       }
 
@@ -4074,7 +4088,7 @@ export class Capytorio3DRenderer {
       let groundY = 0;
       let slopePitch = 0;
       let bucketLift = 0;
-      if (m.type === 'belt' && curveShape === 'straight') {
+      if (m.type === 'belt' && curveShape === 'straight' && glideTurn <= 1e-4) {
         const sInfo = engine.getBeltTileSlopeInfo(m, _beltSlopeScratch);
         const t = Math.max(0, Math.min(1, bItem.progress));
         groundY = sInfo.entryY + sInfo.deltaY * t;
