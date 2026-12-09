@@ -117,9 +117,15 @@ test('CapytorioInstancedMachineBatcher collapses 100+ composite machines into bo
       }
     }
 
-    assert.ok(
-      internal.matTunnelPitPunch.vertexShader.includes('USE_INSTANCING'),
-      'matTunnelPitPunch must transform instanceMatrix under #ifdef USE_INSTANCING'
+    assert.match(
+      internal.matTunnelPitPunch.vertexShader,
+      /\n[ \t]*#ifdef USE_INSTANCING\n/,
+      'matTunnelPitPunch must place #ifdef USE_INSTANCING on its own line (GLSL ES 3.00 §3.3)'
+    );
+    assert.match(
+      internal.matTunnelPitPunch.vertexShader,
+      /\n[ \t]*#endif\n/,
+      'matTunnelPitPunch must place #endif on its own line (GLSL ES 3.00 §3.3)'
     );
     assert.ok(
       internal.itemInstancedByShape.plate.count >= 1,

@@ -674,9 +674,13 @@ export class CapytorioInstancedMachineBatcher {
       if (exclude.has(child)) continue;
       if ((child as THREE.Mesh).isMesh) {
         const m = child as THREE.Mesh;
-        if (Array.isArray(m.material)) return null;
         m.updateMatrix();
-        if (m.matrix.determinant() <= 0) return null;
+        if (Array.isArray(m.material) || m.matrix.determinant() <= 0) {
+          for (let j = 0; j < pools.length; j++) {
+            this.disposeSinglePool(pools[j]);
+          }
+          return null;
+        }
         pools.push(
           this.createPool(
             m.geometry,

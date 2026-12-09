@@ -2682,7 +2682,7 @@ export class Capytorio3DRenderer {
     });
     this.matTunnelPitPunch = new THREE.ShaderMaterial({
       vertexShader:
-        'void main(){vec4 p=vec4(position,1.0);#ifdef USE_INSTANCING\np=instanceMatrix*p;\n#endif\nvec4 c=projectionMatrix*modelViewMatrix*p;c.z=c.w*0.9999;gl_Position=c;}',
+        'void main(){vec4 p=vec4(position,1.0);\n#ifdef USE_INSTANCING\np=instanceMatrix*p;\n#endif\nvec4 c=projectionMatrix*modelViewMatrix*p;c.z=c.w*0.9999;gl_Position=c;}',
       fragmentShader: 'void main(){gl_FragColor=vec4(0.0);}',
       colorWrite: false,
       depthWrite: true,
