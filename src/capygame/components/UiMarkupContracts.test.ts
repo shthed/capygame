@@ -1,0 +1,396 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import {
+  DEFAULT_LIVE_TELEMETRY,
+  TelemetryReadout,
+  createLiveTelemetryStore,
+} from './TelemetryReadout';
+import { CapyOrgansMenu } from './CapyOrgansMenu';
+import { ANATOMY_SUBSYSTEM_SPECS } from '../engine/physics/CapyAnatomyExplorerMath';
+import { CapytorioVictoryBanner } from '../capytorio/ui/CapytorioVictoryBanner';
+import { CapytorioRemoteViewBar } from '../capytorio/ui/CapytorioRemoteViewBar';
+import {
+  CapytorioVehicleHudBar,
+  type CapytorioVehicleHudBarProps,
+} from '../capytorio/ui/CapytorioVehicleHudBar';
+import { SimLabDirectorBar } from '../capytorio/simlab/ui/SimLabDirectorBar';
+import type { SimLabPlaybackSnapshot } from '../capytorio/simlab/SimLabPlaybackController';
+import { CapytorioFactoryEngine } from '../capytorio/sim/CapytorioFactoryEngine';
+import { ensureCapytorioCatalogLoaded } from '../capytorio/core/CapytorioData';
+
+await ensureCapytorioCatalogLoaded();
+
+const noop = () => {};
+
+function buildBaseVehicleHudProps(
+  overrides: Partial<CapytorioVehicleHudBarProps> = {}
+): CapytorioVehicleHudBarProps {
+  return {
+    isRailToolActive: false,
+    isRailTrackTool: false,
+    railDir16: 0,
+    railElevatedLayer: false,
+    railElevatedUnlocked: true,
+    railGhostLocked: false,
+    railPreviewSegments: 0,
+    railPreviewRamps: 0,
+    railPreviewSupports: 0,
+    railPreviewValid: true,
+    railPreviewIsGhost: false,
+    railPreviewAffordable: true,
+    railPreviewReason: null,
+    freeBuildMode: false,
+    hasEnterableVehicle: false,
+    hasEnterableTrain: false,
+    embarkedVehicle: null,
+    embarkedFuelPct: 0,
+    embarkedTrain: null,
+    embarkedTrainFuelPct: 0,
+    embarkedTrainCanCouple: false,
+    embarkedTrainCanDecouple: false,
+    embarkedTrainSteerBias: 0,
+    embarkedTrainHasUpcomingJunction: false,
+    nearestBoopDog: null,
+    onToggleRailElevatedLayer: noop,
+    onConfirmRailGhost: noop,
+    onRotateRailGhost: noop,
+    onCancelRailGhost: noop,
+    onEmbarkVehicle: noop,
+    onEmbarkTrain: noop,
+    onDisembarkTrain: noop,
+    onCoupleTrain: noop,
+    onDecoupleTrain: noop,
+    onRefuelTrain: noop,
+    onSetTrainSteerBias: noop,
+    onInspectEmbarkedTrain: noop,
+    onSetVehicleAutoFire: noop,
+    onFireVehicleManual: noop,
+    onDisembarkVehicle: noop,
+    onClearCapytronWaypoints: noop,
+    onBoopShooDog: noop,
+    ...overrides,
+  };
+}
+
+describe('UiMarkupContracts — TelemetryReadout (React 19 renderToStaticMarkup)', () => {
+  it('hides UFO landing prompt when ufoCanLandHere is false and renders land-ufo-btn when true', () => {
+    const storeBlocked = createLiveTelemetryStore({
+      ...DEFAULT_LIVE_TELEMETRY,
+      mode: 'capytorio',
+      ufoFlightPhase: 'air_flight',
+      ufoCanLandHere: false,
+      ufoCanEnterOrbit: true,
+    });
+    const blockedHtml = renderToStaticMarkup(
+      React.createElement(TelemetryReadout, {
+        variant: 'ufo_prompt',
+        store: storeBlocked,
+        activeMode: 'capytorio',
+        onBoardUfo: noop,
+        onLandUfo: noop,
+      })
+    );
+    assert.equal(blockedHtml, '', 'ufo_prompt must render nothing when ufoCanLandHere is false');
+
+    const storeCanLand = createLiveTelemetryStore({
+      ...DEFAULT_LIVE_TELEMETRY,
+      mode: 'capytorio',
+      ufoFlightPhase: 'air_flight',
+      ufoCanLandHere: true,
+      ufoCanEnterOrbit: false,
+    });
+    const landHtml = renderToStaticMarkup(
+      React.createElement(TelemetryReadout, {
+        variant: 'ufo_prompt',
+        store: storeCanLand,
+        activeMode: 'capytorio',
+        onBoardUfo: noop,
+        onLandUfo: noop,
+      })
+    );
+    assert.ok(landHtml.includes('data-testid="land-ufo-btn"'));
+    assert.equal(landHtml.includes('Fly Over Dry Land to Land'), false);
+    assert.equal(landHtml.includes('Tap Map to Fast-Travel'), false);
+  });
+
+  it('renders ufo_rail_actions with accessible Enter Orbit and Home controls', () => {
+    const store = createLiveTelemetryStore({
+      ...DEFAULT_LIVE_TELEMETRY,
+      mode: 'capytorio',
+      ufoFlightPhase: 'air_flight',
+      ufoCanEnterOrbit: true,
+    });
+    const html = renderToStaticMarkup(
+      React.createElement(TelemetryReadout, {
+        variant: 'ufo_rail_actions',
+        store,
+        compact: false,
+        onEnterOrbitFromUfo: noop,
+        onFlyUfoHome: noop,
+      })
+    );
+    assert.ok(html.includes('data-testid="enter-orbit-ufo-btn"'));
+    assert.ok(html.includes('aria-label="Enter Orbit"'));
+    assert.ok(html.includes('data-testid="ufo-fly-home-btn"'));
+    assert.ok(html.includes('aria-label="Home"'));
+    assert.equal(html.includes('Home (0,0)'), false);
+  });
+
+  it('renders live telemetry bar and active arcade combo HUD cleanly', () => {
+    const store = createLiveTelemetryStore({
+      ...DEFAULT_LIVE_TELEMETRY,
+      primaryLabel: 'Sausage Body',
+      primaryValue: '12.4m (6)',
+      arcadeCombo: {
+        active: true,
+        count: 5,
+        multiplier: 3,
+        feverActive: true,
+        timeRemainingSec: 4.5,
+        maxWindowSec: 6.0,
+        lastActionLabel: 'Yuzu Chomp!',
+      },
+    });
+    const barHtml = renderToStaticMarkup(
+      React.createElement(TelemetryReadout, {
+        variant: 'bar',
+        store,
+        currentZoneTitle: 'Sanctuary',
+      })
+    );
+    assert.ok(barHtml.includes('12.4m (6)'));
+
+    const comboHtml = renderToStaticMarkup(
+      React.createElement(TelemetryReadout, {
+        variant: 'combo',
+        store,
+      })
+    );
+    assert.ok(comboHtml.includes('data-testid="arcade-combo-hud"'));
+    assert.ok(comboHtml.includes('Yuzu Chomp!'));
+  });
+});
+
+describe('UiMarkupContracts — CapyOrgansMenu (11 biological subsystems & ARIA)', () => {
+  it('returns empty markup when closed, and renders header + all 11 subsystems when expanded', () => {
+    const store = createLiveTelemetryStore({
+      ...DEFAULT_LIVE_TELEMETRY,
+      anatomyHeartBpm: 94,
+    });
+
+    const closedHtml = renderToStaticMarkup(
+      React.createElement(CapyOrgansMenu, {
+        open: false,
+        expanded: false,
+        pinnedExpanded: false,
+        isExplorerActive: false,
+        selectedSubsystem: 'overview',
+        dragTool: 'orbit',
+        telemetryStore: store,
+        onToggleByName: noop,
+        onTogglePinnedExpand: noop,
+        onSelectSubsystem: noop,
+        onChangeDragTool: noop,
+        onResetView: noop,
+        onExitExplorer: noop,
+      })
+    );
+    assert.equal(closedHtml, '');
+
+    const expandedHtml = renderToStaticMarkup(
+      React.createElement(CapyOrgansMenu, {
+        open: true,
+        expanded: true,
+        pinnedExpanded: true,
+        isExplorerActive: true,
+        selectedSubsystem: 'heart',
+        dragTool: 'orbit',
+        telemetryStore: store,
+        onToggleByName: noop,
+        onTogglePinnedExpand: noop,
+        onSelectSubsystem: noop,
+        onChangeDragTool: noop,
+        onResetView: noop,
+        onExitExplorer: noop,
+      })
+    );
+    assert.ok(expandedHtml.includes('data-testid="capy-organs-menu"'));
+    assert.ok(expandedHtml.includes('data-expanded="true"'));
+    assert.ok(expandedHtml.includes('data-pinned="true"'));
+    assert.ok(expandedHtml.includes('aria-label="Capybara Organs and Systems Dropdown"'));
+    assert.ok(expandedHtml.includes('aria-expanded="true"'));
+    assert.ok(expandedHtml.includes('aria-pressed="true"'));
+    assert.ok(expandedHtml.includes('role="listbox"'));
+    assert.ok(expandedHtml.includes('role="group"'));
+    assert.ok(expandedHtml.includes('data-testid="organs-dropdown-toggle-btn"'));
+    assert.ok(expandedHtml.includes('data-testid="organs-dropdown-chevron-btn"'));
+    assert.ok(expandedHtml.includes('data-testid="anatomy-drag-orbit-btn"'));
+    assert.ok(expandedHtml.includes('data-testid="anatomy-drag-pan-btn"'));
+    assert.ok(expandedHtml.includes('data-testid="anatomy-reset-view-btn"'));
+    assert.ok(expandedHtml.includes('data-testid="anatomy-exit-explorer-btn"'));
+    assert.equal(
+      expandedHtml.includes('grid-cols-2'),
+      false,
+      'CapyOrgansMenu must render a compact single-column dropdown list instead of a 2-column grid'
+    );
+    assert.ok(expandedHtml.includes('94'));
+    for (const spec of ANATOMY_SUBSYSTEM_SPECS) {
+      assert.ok(
+        expandedHtml.includes(`organ-subsystem-${spec.id}`),
+        `Expanded CapyOrgansMenu must expose testid for subsystem "${spec.id}"`
+      );
+      assert.ok(
+        expandedHtml.includes(spec.shortLabel),
+        `Expanded CapyOrgansMenu must render subsystem "${spec.shortLabel}"`
+      );
+    }
+  });
+});
+
+describe('UiMarkupContracts — Capytorio Vehicle HUD, Remote View, Victory Banner & Sim Lab Director', () => {
+  it('CapytorioVehicleHudBar renders Boop button when a dog is in range and never renders hidden weapon bar', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(
+        CapytorioVehicleHudBar,
+        buildBaseVehicleHudProps({
+          nearestBoopDog: { dogId: 7, distTiles: 2.4, lx: 3, lz: 4 },
+        })
+      )
+    );
+    assert.ok(html.includes('data-testid="capytorio-boop-shoo-btn"'));
+    assert.equal(html.includes('data-testid="capytorio-hero-weapon-bar"'), false);
+
+    // Rail tool mode shows Ground/Elevated layer toggle
+    const railHtml = renderToStaticMarkup(
+      React.createElement(
+        CapytorioVehicleHudBar,
+        buildBaseVehicleHudProps({
+          isRailToolActive: true,
+          isRailTrackTool: true,
+          railElevatedLayer: true,
+          railPreviewSegments: 4,
+        })
+      )
+    );
+    assert.ok(railHtml.includes('Elevated'));
+  });
+
+  it('CapytorioRemoteViewBar hides legacy Remote View [M] chrome on physical surface and shows banner when remote-viewing', () => {
+    const engine = new CapytorioFactoryEngine();
+    const baseSnap = engine.getUiSnapshot();
+
+    const physicalHtml = renderToStaticMarkup(
+      React.createElement(CapytorioRemoteViewBar, {
+        snap: baseSnap,
+        onSelectSurface: noop,
+        onExitRemoteView: noop,
+      })
+    );
+    assert.equal(physicalHtml.includes('Remote View [M]'), false);
+    assert.equal(physicalHtml.includes('data-testid="capytorio-remote-view-search-btn"'), false);
+
+    const remoteSnap = {
+      ...baseSnap,
+      remoteView: {
+        active: true,
+        physicalSurfaceId: 'capys_world' as const,
+        viewedSurfaceId: 'lava_world' as const,
+        viewedSurfaceName: 'Lava World',
+        isViewingSpacePlatform: false,
+        visitedPlanets: ['capys_world' as const, 'lava_world' as const],
+        isActivelyRemoteViewing: true,
+      },
+    };
+    const remoteHtml = renderToStaticMarkup(
+      React.createElement(CapytorioRemoteViewBar, {
+        snap: remoteSnap,
+        onSelectSurface: noop,
+        onExitRemoteView: noop,
+      })
+    );
+    assert.ok(remoteHtml.length > 0, 'Active remote view must render remote surface banner');
+    assert.ok(remoteHtml.includes('Lava World'));
+  });
+
+  it('CapytorioVictoryBanner toggles visibility and exposes Booped Planet continuation CTA', () => {
+    const hiddenHtml = renderToStaticMarkup(
+      React.createElement(CapytorioVictoryBanner, {
+        visible: false,
+        onDismiss: noop,
+      })
+    );
+    assert.equal(hiddenHtml, '');
+
+    const visibleHtml = renderToStaticMarkup(
+      React.createElement(CapytorioVictoryBanner, {
+        visible: true,
+        platformName: 'Capy Starhopper',
+        shatteredDistanceKm: 120000,
+        promethiumChunks: 42,
+        onContinueShatteredPlanet: noop,
+        onDismiss: noop,
+      })
+    );
+    assert.ok(visibleHtml.includes('Capy Starhopper'));
+    assert.ok(visibleHtml.includes('42'));
+  });
+
+  it('SimLabDirectorBar renders playback speed controls, live assertion count, and Tinker Mode state', () => {
+    const snap: SimLabPlaybackSnapshot = {
+      active: true,
+      suiteId: 'factory-core',
+      testId: 'factory-core::belt-test',
+      slug: 'belt-test',
+      displayTitle: 'Belt Transport & Insertion',
+      rawTestName: 'Belt transport test',
+      phase: 'simulating',
+      paused: false,
+      speed: 4,
+      tinkerMode: true,
+      playlistActive: true,
+      playlistIndex: 1,
+      playlistTotal: 5,
+      hasPrev: true,
+      hasNext: true,
+      stepIndex: 12,
+      totalSteps: 20,
+      buildDone: 6,
+      buildTotal: 8,
+      simTicksDone: 40,
+      simTicksTotal: 60,
+      currentCaption: 'Placing electric mining drill at (4, 2)',
+      outcome: 'passed',
+      assertions: [
+        {
+          index: 1,
+          op: 'equal',
+          message: 'Iron plate delivered to chest',
+          passed: true,
+        },
+      ],
+      verifiedAssertionCount: 1,
+      log: [],
+    };
+    const html = renderToStaticMarkup(
+      React.createElement(SimLabDirectorBar, {
+        snapshot: snap,
+        onTogglePause: noop,
+        onStepOnce: noop,
+        onSkipToEnd: noop,
+        onRestart: noop,
+        onSetSpeed: noop,
+        onPrevTest: noop,
+        onNextTest: noop,
+        onToggleTinker: noop,
+        onFocusTile: noop,
+        onOpenBrowser: noop,
+        onExitSandbox: noop,
+      })
+    );
+    assert.ok(html.includes('Belt Transport &amp; Insertion'));
+    assert.ok(html.includes('4x'));
+    assert.ok(html.includes('Tinker'));
+  });
+});

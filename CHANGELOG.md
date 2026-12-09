@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.109.6] - 2026-12-09 ([#163](https://github.com/shthed/capygame/pull/163))
+
+- Completed Phase 3 of the test suite rationalisation (`57` total / `54` fast suites): split the largest test monoliths into focused domain suites (`Capytorio3DRenderer.test.ts` extracted from `CapytorioFactoryEngine.test.ts`, and `HardwareGpuAndVfx.test.ts` extracted from `UniverseAndGpuMath.test.ts`), added a zero-dependency React 19 `renderToStaticMarkup` UI contract suite (`UiMarkupContracts.test.ts`) verifying live HTML, ARIA roles, `data-testid` hooks, and state branches across `TelemetryReadout`, `CapyOrgansMenu`, `CapytorioVehicleHudBar`, `CapytorioRemoteViewBar`, `CapytorioVictoryBanner`, and `SimLabDirectorBar`, replaced fragile comment/syntax `fs.readFileSync` greps in `CapytorioInventoryLogic.test.ts`, `UfoFlightSequence.test.ts`, and `CapyAnatomyExplorerMath.test.ts`, and eliminated all Node disk reads from Sim Lab 3D suites `CapytorioFactoryEngine.test.ts` and `CapytorioQolImprovements.test.ts` (relocating HUD layout and modal scroll-isolation source checks into `RepoContracts.test.ts`). *(Est. ~1.5d by hand / ~20m AI)*
+
 ## [1.109.5] - 2026-12-09 ([#161](https://github.com/shthed/capygame/pull/161))
 
 - Fixed Capytorio 3D cliffs disappearing near viewport edges when zoomed out, panning on wide displays, or when adaptive FPS throttling trims foliage radius: decoupled cliff rendering from tree/ore tile budgets into a zero-allocation perspective frustum pass (`computeCapytorioCliffFrustumBounds` in `CapytorioAdaptiveLod.ts`) backed by per-chunk cliff tile indices (`getCapytorioChunkCliffTileIndices` and `MAX_CACHED_FULL_CHUNKS = 1024` in `CapytorioTerrainGen.ts`), dynamic cliff pool growth up to `16,384` instances, and flush Ring 0 clipmap skirt grounding outside `groundDeck` (`CapytorioMeshBuilder.ts`). *(Est. ~4h by hand / ~15m AI)*
