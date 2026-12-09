@@ -844,3 +844,52 @@ test('PR 2 (FFF-442): Blueprint round-trip & H/V flip parity for pumpjack, refin
   assert.equal(Boolean(engine.clipboard.entries[0].flipped), false, 'Vertical flip of North AM2 must not double-invert via flipped flag');
 });
 
+test('Wave 5.5: Programmable speaker signal_value_is_pitch and instrument_id round-trip in Factorio 2.0 blueprints', async () => {
+  const bpStr = await encodeFactorioBlueprintString({
+    label: 'Wave 5 Speaker Pitch',
+    entries: [
+      {
+        dx: 0,
+        dz: 0,
+        toolId: 'programmable_speaker',
+        baseType: 'chest',
+        dir: 0,
+        speakerConfig: {
+          enabled: true,
+          noteMidi: 69,
+          signalValueIsPitch: true,
+          instrumentId: 'drumkit',
+          globalPlayback: true,
+          showAlert: true,
+          alertMessage: 'Beat drop',
+        },
+      },
+      {
+        dx: 2,
+        dz: 0,
+        toolId: 'programmable_speaker',
+        baseType: 'chest',
+        dir: 0,
+        speakerConfig: {
+          enabled: true,
+          noteMidi: 60,
+          signalValueIsPitch: false,
+          instrumentId: 'piano',
+          globalPlayback: false,
+          showAlert: false,
+        },
+      },
+    ],
+  });
+
+  const dec = await decodeFactorioBlueprintString(bpStr);
+  assert.equal(dec.ok, true);
+  const [e0, e1] = dec.blueprints[0].entries;
+  assert.equal(e0.speakerConfig?.signalValueIsPitch, true);
+  assert.equal(e0.speakerConfig?.instrumentId, 'drumkit');
+  assert.equal(e0.speakerConfig?.noteMidi, 69);
+  assert.equal(e0.speakerConfig?.alertMessage, 'Beat drop');
+  assert.equal(e1.speakerConfig?.signalValueIsPitch, false);
+  assert.equal(e1.speakerConfig?.instrumentId, 'piano');
+  assert.equal(e1.speakerConfig?.noteMidi, 60);
+});

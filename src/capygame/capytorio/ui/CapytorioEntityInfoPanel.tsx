@@ -1736,7 +1736,8 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                     {m.variantItemId === 'programmable_speaker' && (
                       <>
                         <span className="text-[#9aa0ac]">
-                          Speaker (MIDI {m.speakerConfig?.noteMidi ?? 69})
+                          Speaker ({m.speakerConfig?.signalValueIsPitch ? 'Sig=Pitch' : `MIDI ${m.speakerConfig?.noteMidi ?? 69}`} ·{' '}
+                          {m.speakerConfig?.instrumentId ?? 'chime'})
                         </span>
                         <span className={m.speakerActive ? 'text-[#fbbf24] font-bold' : 'text-[#9aa0ac]'}>
                           {m.speakerActive ? 'ACTIVE' : 'STANDBY'}

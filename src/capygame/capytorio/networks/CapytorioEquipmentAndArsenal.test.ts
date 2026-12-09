@@ -1013,3 +1013,102 @@ test('Wave 4 combat parity: turret rotation_speed, quality range, tech modifiers
   assert.equal(bystanderChest.integrity ?? 100, 100, 'Railgun piercing shot must deal zero building damage');
 });
 
+test('Wave 5.3 & 5.4: Quality equipment grids (+1/tier -> Capytron 14x10), quality Discharge & Beeport scaling, and Capytron logisticRequests', async () => {
+  const { getQualityEquipmentGridDimensions } = await import('./CapytorioEquipmentGrid');
+  assert.deepEqual(getQualityEquipmentGridDimensions('modular_armor', 'normal'), { width: 5, height: 5 });
+  assert.deepEqual(getQualityEquipmentGridDimensions('modular_armor', 'legendary'), { width: 9, height: 9 });
+  assert.deepEqual(getQualityEquipmentGridDimensions('capytron', 'normal'), { width: 10, height: 6 });
+  assert.deepEqual(getQualityEquipmentGridDimensions('capytron', 'rare'), { width: 12, height: 8 });
+  assert.deepEqual(getQualityEquipmentGridDimensions('capytron', 'legendary'), { width: 14, height: 10 });
+  assert.deepEqual(getQualityEquipmentGridDimensions('tank', 'legendary'), { width: 10, height: 12 });
+  assert.deepEqual(getQualityEquipmentGridDimensions('car', 'legendary'), { width: 0, height: 0 });
+
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  const vs = new CapytorioVehicleSystem();
+  engine.attachRailModules(null, null, vs);
+
+  // 1. Legendary modular_armor unlocks 9x9 personal grid & survives v7 save/load
+  assert.equal(engine.equipArmor('modular_armor', 'legendary'), true);
+  assert.equal(engine.equipmentEffects.gridWidth, 9);
+  assert.equal(engine.equipmentEffects.gridHeight, 9);
+  // Place Legendary discharge_defense + personal_beeport_mk2 in the expanded outer (7,7) & (5,7) cells
+  assert.equal(engine.installEquipmentModule('discharge_defense_equipment', 7, 7, 'legendary'), true);
+  assert.equal(engine.installEquipmentModule('personal_beeport_mk2_equipment', 5, 7, 'legendary'), true);
+  assert.equal(engine.installEquipmentModule('fission_reactor_equipment', 0, 0, 'legendary'), true);
+  engine.step(0.1);
+  assert.ok(
+    (engine.equipmentEffects.personalBeeportBots ?? 0) >= 60,
+    `Legendary personal_beeport_mk2 must scale bots by 2.5x (got ${engine.equipmentEffects.personalBeeportBots})`
+  );
+  assert.ok(
+    (engine.equipmentEffects.personalBeeportChargingKw ?? 0) >= 1200,
+    `Legendary personal_beeport_mk2 must scale charging kW by 2.5x (got ${engine.equipmentEffects.personalBeeportChargingKw})`
+  );
+  assert.ok(
+    (engine.equipmentEffects.dischargeDefenseRadiusMeters ?? 0) > 12,
+    `Legendary discharge_defense must scale radius (got ${engine.equipmentEffects.dischargeDefenseRadiusMeters})`
+  );
+  assert.ok(
+    (engine.equipmentEffects.dischargeDefenseDamage ?? 0) >= 70,
+    `Legendary discharge_defense must scale damage by 2.5x (got ${engine.equipmentEffects.dischargeDefenseDamage})`
+  );
+
+  // 2. Legendary Capytron gets 14x10 grid, quality beeport module, and personal logisticRequests serviced by Beeport network
+  const spider = vs.placeVehicle('capytron', 0, 0, 0, 'legendary')!;
+  assert.equal(spider.equipmentGridWidth, 14);
+  assert.equal(spider.equipmentGridHeight, 10);
+  assert.equal(vs.addEquipment(spider.id, 'fission_reactor_equipment', 0, 0, 'legendary'), true);
+  assert.equal(vs.addEquipment(spider.id, 'personal_beeport_mk2_equipment', 12, 8, 'legendary'), true);
+  const vStats = vs.getEquipmentStats(spider.id);
+  assert.ok((vStats.beeportBots ?? 0) >= 60, `Legendary vehicle beeport must scale bots (got ${vStats.beeportBots})`);
+
+  // Place powered Beeport + Passive Provider Chest with iron_plate & transport_belt
+  engine.placeMachine('substation', 0, -4, 0);
+  for (let s = 0; s < 4; s++) {
+    engine.placeMachine('solar_panel', -6 - (s % 2) * 3, -6 - Math.floor(s / 2) * 3, 0);
+  }
+  const beeport = engine.placeMachine('beeport', 4, 0, 0).machine!;
+  const provider = engine.placeMachine('passive_provider_chest', 8, 0, 0).machine!;
+  beeport.inputBuffer.forager_bee = 10;
+  provider.outputBuffer.transport_belt = 20;
+
+  assert.equal(
+    engine.setVehicleLogisticRequests(spider.id, [{ item: 'transport_belt', count: 10 }]),
+    true
+  );
+  engine.freeBuildMode = false;
+  for (let i = 0; i < 15; i++) engine.step(0.1);
+  assert.equal(
+    spider.trunkInventory.transport_belt,
+    10,
+    'Capytron logisticRequests must be resupplied from nearby Beeport provider chest into trunk'
+  );
+  assert.equal(provider.outputBuffer.transport_belt, 10);
+
+  // 3. Capytron personal beeport builds nearby construction ghost using items in Capytron trunk
+  engine.botNetwork.addConstructionGhost({
+    gx: 2,
+    gz: 2,
+    toolId: 'transport_belt',
+    dir: 1,
+  });
+  for (let i = 0; i < 12; i++) engine.step(0.1);
+  assert.ok(engine.getMachineAt(2, 2), 'Capytron personal beeport must construct nearby ghost from trunk');
+
+  // 4. v7 save/load preserves armorQuality, expanded armor modules, Capytron quality/grid, and logisticRequests
+  const serialized = engine.serialize();
+  const restored = new CapytorioFactoryEngine();
+  const restoredVs = new CapytorioVehicleSystem();
+  restored.attachRailModules(null, null, restoredVs);
+  restored.hydrate(serialized);
+  assert.equal(restored.equipmentGrid.armorQuality, 'legendary');
+  assert.equal(restored.equipmentGrid.modules.length, 3);
+  const restoredSpider = restoredVs.getAllVehicles().find((v) => v.kind === 'capytron')!;
+  assert.ok(restoredSpider);
+  assert.equal(restoredSpider.quality, 'legendary');
+  assert.equal(restoredSpider.equipmentGridWidth, 14);
+  assert.equal(restoredSpider.equipmentGridHeight, 10);
+  assert.equal(restoredSpider.logisticRequests?.[0]?.item, 'transport_belt');
+  assert.equal(restoredSpider.logisticRequests?.[0]?.count, 10);
+});

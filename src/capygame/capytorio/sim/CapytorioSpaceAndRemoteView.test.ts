@@ -1800,5 +1800,45 @@ test('Regression (Bug 2): heroWeaponLoadout, equipmentGrid.shieldHp, and deep-cl
   setActiveCapytorioPlanet('capys_world');
 });
 
+test('Wave 5.1: Orbital cargo_bay scales bonus slots with quality (20 / 26 / 32 / 38 / 50) on linked pads & hubs', async () => {
+  const { getCapytorioCargoBaySlotBonus, CapytorioOrbitalLogistics } = await import(
+    '../space/CapytorioOrbitalLogistics'
+  );
+  assert.equal(getCapytorioCargoBaySlotBonus('normal'), 20);
+  assert.equal(getCapytorioCargoBaySlotBonus('uncommon'), 26);
+  assert.equal(getCapytorioCargoBaySlotBonus('rare'), 32);
+  assert.equal(getCapytorioCargoBaySlotBonus('epic'), 38);
+  assert.equal(getCapytorioCargoBaySlotBonus('legendary'), 50);
+
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  const pad = engine.placeMachine('cargo_landing_pad', 0, 0, 0).machine!;
+  assert.ok(pad);
+  const orbital = new CapytorioOrbitalLogistics();
+  const baseCluster = orbital.resolveCargoClusterForMachine(engine, pad)!;
+  assert.ok(baseCluster);
+  assert.equal(baseCluster.totalSlots, baseCluster.baseSlots);
+
+  // Adjacent Legendary cargo_bay (4x4 right next to 8x8 landing pad at x=8, z=0) -> +50 slots
+  const legBay = engine.placeMachine('cargo_bay', 8, 0, 0, undefined, undefined, 'legendary').machine!;
+  assert.ok(legBay);
+  const legCluster = orbital.resolveCargoClusterForMachine(engine, pad)!;
+  assert.equal(
+    legCluster.totalSlots - legCluster.baseSlots,
+    50,
+    'Legendary cargo_bay linked to landing pad must add 50 slots'
+  );
+
+  // Chain an Uncommon cargo_bay adjacent to the Legendary bay (x=12, z=0) -> +26 more slots = 76
+  const uncBay = engine.placeMachine('cargo_bay', 12, 0, 0, undefined, undefined, 'uncommon').machine!;
+  assert.ok(uncBay);
+  const chainedCluster = orbital.resolveCargoClusterForMachine(engine, pad)!;
+  assert.equal(
+    chainedCluster.totalSlots - chainedCluster.baseSlots,
+    76,
+    'Chained Legendary + Uncommon cargo bays must sum to 76 bonus slots'
+  );
+});
+
 
 

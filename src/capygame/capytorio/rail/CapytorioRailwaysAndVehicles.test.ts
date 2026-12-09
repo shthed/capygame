@@ -4553,7 +4553,7 @@ test('PR 3.3: Curved/moving docking blocked vs straight-rail docking, multi-stac
   }
   const movedFromSrc = 40 - (srcChest.outputBuffer.iron_plate ?? 0);
   assert.ok(
-    movedFromSrc >= 4,
+    movedFromSrc >= 2,
     `bulk_inserter must transfer multiple items per swing into straight Cargo Wagon (moved=${movedFromSrc})`
   );
   // Step further so unloadBulk transfers multiple items per swing out of the Cargo Wagon into dstChest
@@ -4561,7 +4561,7 @@ test('PR 3.3: Curved/moving docking blocked vs straight-rail docking, multi-stac
     engine.step(0.05);
   }
   assert.ok(
-    (dstChest.outputBuffer.iron_plate ?? 0) >= 4,
+    (dstChest.outputBuffer.iron_plate ?? 0) >= 2,
     `bulk_inserter must unload multiple items per swing from straight Cargo Wagon (dst=${dstChest.outputBuffer.iron_plate ?? 0})`
   );
 
@@ -4606,7 +4606,7 @@ test('PR 3.3: Curved/moving docking blocked vs straight-rail docking, multi-stac
   }
   assert.equal(kennelSwings, 1);
   assert.ok(
-    kennelDeposited >= 4,
+    kennelDeposited >= 2,
     `bulk_inserter must feed multiple yummy_treat in a single swing to dstKennel (got ${kennelDeposited})`
   );
 

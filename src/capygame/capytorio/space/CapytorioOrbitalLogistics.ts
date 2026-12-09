@@ -22,7 +22,16 @@ import {
   getCapytorioRocketPayloadWeightGrams,
   type CapytorioItemId,
 } from '../core/CapytorioData';
+import {
+  getCapytorioQualityInfo,
+  type CapytorioQualityId,
+} from '../networks/CapytorioQualitySystem';
 import type { CapytorioPlanetId } from '../../engine/OrbitalFlightPhysics';
+
+/** Factorio 2.1.26 Cargo bay quality slot bonus: 20 / 26 / 32 / 38 / 50 slots (+30%/level). */
+export function getCapytorioCargoBaySlotBonus(quality?: CapytorioQualityId): number {
+  return Math.round(20 * getCapytorioQualityInfo(quality).statMultiplier);
+}
 import type {
   CapytorioFactoryEngine,
   CapytorioMachine,
@@ -527,6 +536,7 @@ export class CapytorioOrbitalLogistics implements CapytorioOrbitalLogisticsHandl
 
       let cargoBayCount = 0;
       let unloadingBayCount = 0;
+      let attachedBaySlotBonus = 0;
       const unloadingBayIds: number[] = [];
 
       let head = 0;
@@ -548,6 +558,7 @@ export class CapytorioOrbitalLogistics implements CapytorioOrbitalLogisticsHandl
             visited.add(cand.id);
             queue.push(cand);
             members.push(cand);
+            attachedBaySlotBonus += getCapytorioCargoBaySlotBonus(cand.quality);
             if (cv === 'cargo_bay') {
               cargoBayCount++;
             } else if (cv === 'landing_pad_unloading_bay') {
@@ -560,7 +571,7 @@ export class CapytorioOrbitalLogistics implements CapytorioOrbitalLogisticsHandl
 
       const baseSlots = getCapytorioChestSlotCount(anchorVariant);
       const attachedBayCount = cargoBayCount + unloadingBayCount;
-      const totalSlots = baseSlots + attachedBayCount * 20;
+      const totalSlots = baseSlots + attachedBaySlotBonus;
       const maxDropPods = 3 + attachedBayCount * 2;
 
       const info: CapytorioCargoPadClusterInfo = {

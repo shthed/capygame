@@ -204,9 +204,36 @@ export interface CircuitStepCallbacks {
   ) => void;
 }
 
+export type SpeakerInstrumentId = 'chime' | 'piano' | 'bass' | 'lead' | 'alarm' | 'drumkit';
+
+export const SPEAKER_INSTRUMENT_IDS: readonly SpeakerInstrumentId[] = Object.freeze([
+  'alarm',
+  'chime',
+  'drumkit',
+  'piano',
+  'bass',
+  'lead',
+]);
+
+export function normalizeSpeakerInstrumentId(value: unknown): SpeakerInstrumentId {
+  if (
+    value === 'chime' ||
+    value === 'piano' ||
+    value === 'bass' ||
+    value === 'lead' ||
+    value === 'alarm' ||
+    value === 'drumkit'
+  ) {
+    return value;
+  }
+  return 'chime';
+}
+
 export interface SpeakerConfig {
   enabled?: boolean;
   noteMidi?: number; // MIDI note (default 69 = A4 440 Hz)
+  signalValueIsPitch?: boolean;
+  instrumentId?: SpeakerInstrumentId;
   globalPlayback?: boolean;
   showAlert?: boolean;
   alertMessage?: string;
@@ -217,6 +244,7 @@ export interface SpeakerAlertEvent {
   gx: number;
   gz: number;
   noteMidi: number;
+  instrumentId: SpeakerInstrumentId;
   alertMessage: string;
   globalPlayback: boolean;
 }
@@ -401,6 +429,7 @@ export class CapytorioCircuitNetwork {
   private needsEmptyCircuitReset = true;
   private tickCounter = 0;
   private readonly speakerPrevActive = new Map<number, boolean>();
+  private readonly speakerPrevNote = new Map<number, number>();
   private readonly speakerEvents: SpeakerAlertEvent[] = [];
   private readonly powerSwitchPrevClosed = new Map<number, boolean>();
   private powerSwitchStateChanged = false;
@@ -432,13 +461,19 @@ export class CapytorioCircuitNetwork {
     machineId: number,
     gx: number,
     gz: number,
-    cfg?: SpeakerConfig
+    cfg?: SpeakerConfig,
+    noteMidiOverride?: number
   ): SpeakerAlertEvent {
+    const resolvedMidi =
+      typeof noteMidiOverride === 'number' && Number.isFinite(noteMidiOverride)
+        ? noteMidiOverride
+        : (cfg?.noteMidi ?? 69);
     return {
       machineId,
       gx,
       gz,
-      noteMidi: Math.max(24, Math.min(108, Math.round(cfg?.noteMidi ?? 69))),
+      noteMidi: Math.max(24, Math.min(108, Math.round(resolvedMidi))),
+      instrumentId: normalizeSpeakerInstrumentId(cfg?.instrumentId),
       alertMessage: (cfg?.alertMessage ?? '').trim() || 'Factory alert chime',
       globalPlayback: cfg?.globalPlayback !== false,
     };
@@ -548,6 +583,7 @@ export class CapytorioCircuitNetwork {
     this.combinatorNextOutput.delete(machineId);
     this.randomPickCache.delete(machineId);
     this.speakerPrevActive.delete(machineId);
+    this.speakerPrevNote.delete(machineId);
     this.powerSwitchPrevClosed.delete(machineId);
     this.beltPulsePrevUids.delete(machineId);
     this.beltPulseCurUids.delete(machineId);
@@ -568,6 +604,7 @@ export class CapytorioCircuitNetwork {
     this.combinatorNextOutput.clear();
     this.randomPickCache.clear();
     this.speakerPrevActive.clear();
+    this.speakerPrevNote.clear();
     this.powerSwitchPrevClosed.clear();
     this.beltPulsePrevUids.clear();
     this.beltPulseCurUids.clear();
@@ -1413,12 +1450,43 @@ export class CapytorioCircuitNetwork {
       if (m.variantItemId === 'programmable_speaker') {
         const powered = (m.powerSatisfaction01 ?? 1) > 0.05;
         const cfg = m.speakerConfig;
-        const hasCond = Boolean(m.circuitBehavior?.enableDisable && m.circuitBehavior.condition);
+        const cond = m.circuitBehavior?.condition;
+        const hasCond = Boolean(m.circuitBehavior?.enableDisable && cond);
         const active = powered && cfg?.enabled !== false && hasCond && m.circuitEnabled !== false;
         const prev = this.speakerPrevActive.get(m.id) ?? false;
         m.speakerActive = active;
-        if (active && !prev && this.speakerEvents.length < 32) {
-          this.speakerEvents.push(this.triggerSpeakerTest(m.id, m.gx, m.gz, cfg));
+        if (active) {
+          let resolvedMidi = cfg?.noteMidi ?? 69;
+          if (cfg?.signalValueIsPitch && cond) {
+            let pitchVal = 0;
+            const left = cond.leftSignal;
+            if (
+              left === 'signal_anything' ||
+              left === 'signal_everything' ||
+              left === 'signal_each'
+            ) {
+              for (const [, val] of signals) {
+                if (val > 0) {
+                  pitchVal = val;
+                  break;
+                }
+              }
+            } else if (left) {
+              pitchVal = signals.get(left) ?? 0;
+            }
+            if (pitchVal >= 1) {
+              // Factorio 1-indexed pitch mapping: signal 1 -> C3 (MIDI 48), 22 -> A4 (MIDI 69)
+              resolvedMidi = Math.max(24, Math.min(108, Math.round(48 + pitchVal - 1)));
+            }
+          }
+          const prevNote = this.speakerPrevNote.get(m.id);
+          const pitchChanged = Boolean(cfg?.signalValueIsPitch) && prev && prevNote !== resolvedMidi;
+          if ((!prev || pitchChanged) && this.speakerEvents.length < 32) {
+            this.speakerEvents.push(this.triggerSpeakerTest(m.id, m.gx, m.gz, cfg, resolvedMidi));
+          }
+          this.speakerPrevNote.set(m.id, resolvedMidi);
+        } else {
+          this.speakerPrevNote.delete(m.id);
         }
         this.speakerPrevActive.set(m.id, active);
       }

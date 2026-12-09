@@ -2200,7 +2200,7 @@ class CapyAudioService {
 
   // Programmable Speaker musical note / factory alarm synth (SFX bus routed, cooldown-gated)
   public playCapytorioSpeakerNote(
-    instrument: 'alarm' | 'piano' | 'bass' | 'lead' | 'chime' = 'chime',
+    instrument: 'alarm' | 'piano' | 'bass' | 'lead' | 'chime' | 'drumkit' = 'chime',
     pitchSemitone: number = 0,
     volume: number = 0.7
   ): void {
@@ -2221,15 +2221,30 @@ class CapyAudioService {
           ? 'triangle'
           : instrument === 'lead'
             ? 'square'
-            : 'sine';
-    osc.frequency.setValueAtTime(instrument === 'bass' ? freq * 0.5 : freq, t);
+            : instrument === 'drumkit'
+              ? 'triangle'
+              : 'sine';
+    if (instrument === 'drumkit') {
+      const startFreq = Math.max(90, Math.min(360, freq * 0.45));
+      osc.frequency.setValueAtTime(startFreq, t);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(42, startFreq * 0.28), t + 0.12);
+    } else {
+      osc.frequency.setValueAtTime(instrument === 'bass' ? freq * 0.5 : freq, t);
+    }
     if (instrument === 'alarm') {
       osc.frequency.exponentialRampToValueAtTime(freq * 1.25, t + 0.14);
       osc.frequency.exponentialRampToValueAtTime(freq, t + 0.28);
     }
-    const dur = instrument === 'alarm' ? 0.3 : instrument === 'chime' ? 0.34 : 0.22;
+    const dur =
+      instrument === 'alarm'
+        ? 0.3
+        : instrument === 'chime'
+          ? 0.34
+          : instrument === 'drumkit'
+            ? 0.14
+            : 0.22;
     gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.linearRampToValueAtTime(vol, t + 0.014);
+    gain.gain.linearRampToValueAtTime(vol, t + (instrument === 'drumkit' ? 0.006 : 0.014));
     gain.gain.exponentialRampToValueAtTime(0.0008, t + dur);
     osc.connect(gain);
     gain.connect(dry);
