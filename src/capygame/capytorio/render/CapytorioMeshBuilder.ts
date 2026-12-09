@@ -3390,6 +3390,7 @@ export class Capytorio3DRenderer {
     next.castShadow = current.castShadow;
     next.receiveShadow = current.receiveShadow;
     next.renderOrder = current.renderOrder;
+    next.layers.mask = current.layers.mask;
     next.userData.ignoreCameraFade = current.userData.ignoreCameraFade;
     if (hasInstanceColor || current.instanceColor) {
       next.setColorAt(0, _growWhiteColor);

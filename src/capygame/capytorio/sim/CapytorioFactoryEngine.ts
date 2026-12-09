@@ -46,7 +46,6 @@ import {
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_PLANET_CATALOG,
   CAPYTORIO_RECIPES,
-  CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS,
   CAPYTORIO_STARTER_POCKET_BUILDINGS,
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
   CAPYTORIO_TECHS,
@@ -68,6 +67,7 @@ import {
   doesCapytorioMachineRequireElectricPower,
   doesRecipeMeetSurfaceConditions,
   formatCapytorioPowerMw,
+  getCapytorioAccumulatorCapacityMj,
   getCapytorioAgTowerInputRemainingCapacity,
   getCapytorioBeeportRemainingCapacityForItem,
   getCapytorioBurnerFuelDurationSec,
@@ -90,6 +90,7 @@ import {
   getCapytorioMachineBaseProductivity,
   getCapytorioMachinePowerSupplyMw,
   getCapytorioRecyclerResultSlots,
+  getCapytorioRocketPayloadWeightGrams,
   getCapytorioSmeltSpec,
   getCapytorioTurretAllowedAmmoIds,
   getCapytorioTurretAmmoInventorySlots,
@@ -742,6 +743,7 @@ export interface CapytorioMachine {
   powerSatisfaction01?: number;
   accumulatorEnergyMj?: number;
   scienceDrainRemainder?: number;
+  scienceDrainByPack?: Partial<Record<CapytorioItemId, number>>;
   fluidBoxes?: CapytorioFluidBoxState[];
   fluidSegmentIds?: number[];
   steamSupplyMw?: number;
@@ -2075,6 +2077,9 @@ export class CapytorioFactoryEngine {
   private readonly getMachinePowerDemandMult = (m: ElectricMachineRef): number => {
     const cm = m as CapytorioMachine;
     const baseMult = this.computeMachineModuleModifiers(cm, _moduleModScratch).powerMult;
+    if (cm.variantItemId === 'beacon') {
+      return baseMult * getCapytorioQualityInfo(cm.quality).beaconPowerMultiplier;
+    }
     if (cm.variantItemId === 'laser_turret' && (cm.turretFiringTimer ?? 0) > 0) {
       // 24 kW idle + 800 kW firing burst = 824 kW (824 / 24 = 34.3333x)
       return baseMult * 34.3333;
@@ -18593,7 +18598,10 @@ export class CapytorioFactoryEngine {
             const mods = this.computeMachineModuleModifiers(m, _moduleModScratch);
             const isBiolab = m.variantItemId === 'biolab';
             const biolabSpeedMult = isBiolab ? 2.0 : 1.0;
-            const packDrainRate = getCapytorioLabSciencePackDrain(m.variantItemId);
+            const labQualityInfo = getCapytorioQualityInfo(m.quality);
+            const labDrainMult =
+              getCapytorioLabSciencePackDrain(m.variantItemId) *
+              labQualityInfo.scienceDrainMultiplier;
             const labCostMult = this.getEffectiveTechCostMultiplier(tech);
             for (const sciId in tech.cost) {
               if (!Object.prototype.hasOwnProperty.call(tech.cost, sciId)) continue;
@@ -18601,7 +18609,30 @@ export class CapytorioFactoryEngine {
               if (baseReq <= 0) continue;
               const reqCount = labCostMult > 1 ? Math.max(1, Math.round(baseReq * labCostMult)) : baseReq;
               const deliv = this.techDelivered[sciId] ?? 0;
-              if (deliv < reqCount && (m.inputBuffer[sciId] ?? 0) > 0) {
+              if (deliv >= reqCount) continue;
+
+              let storedSciKey: CapytorioItemId | null = null;
+              let storedPackQuality: CapytorioQualityId = 'normal';
+              if ((m.inputBuffer[sciId] ?? 0) > 0) {
+                storedSciKey = sciId;
+              } else {
+                const prefixLen = sciId.length;
+                for (const rawKey in m.inputBuffer) {
+                  if (!Object.prototype.hasOwnProperty.call(m.inputBuffer, rawKey)) continue;
+                  if ((m.inputBuffer[rawKey] ?? 0) <= 0) continue;
+                  if (
+                    rawKey.length > prefixLen + 1 &&
+                    rawKey.charCodeAt(prefixLen) === 64 &&
+                    rawKey.startsWith(sciId)
+                  ) {
+                    storedSciKey = rawKey;
+                    storedPackQuality = normalizeCapytorioQuality(rawKey.slice(prefixLen + 1));
+                    break;
+                  }
+                }
+              }
+
+              if (storedSciKey) {
                 const freshnessMult =
                   sciId === 'agricultural_science_pack' && this.swampWorldKernel
                     ? this.swampWorldKernel.getAgriculturalPackFreshness01(m.id)
@@ -18618,13 +18649,23 @@ export class CapytorioFactoryEngine {
                   1.4;
                 if (m.craftProgress >= 1.0) {
                   m.craftProgress -= 1.0;
-                  const nextDrain = (m.scienceDrainRemainder ?? 0) + packDrainRate;
-                  if (nextDrain >= 0.999) {
-                    m.scienceDrainRemainder = Math.max(0, nextDrain - 1.0);
-                    m.inputBuffer[sciId] = (m.inputBuffer[sciId] ?? 1) - 1;
-                    if (m.inputBuffer[sciId]! <= 0) delete m.inputBuffer[sciId];
+                  const packDurability =
+                    getCapytorioQualityInfo(storedPackQuality).sciencePackDurabilityMultiplier;
+                  const effectivePackDrain = labDrainMult / packDurability;
+                  const prevRem = m.scienceDrainByPack
+                    ? (m.scienceDrainByPack[sciId] ?? 0)
+                    : (m.scienceDrainRemainder ?? 0);
+                  const nextDrain = prevRem + effectivePackDrain;
+                  if (!m.scienceDrainByPack) m.scienceDrainByPack = {};
+                  if (nextDrain >= 0.9999) {
+                    const remAfter = Math.max(0, nextDrain - 1.0);
+                    m.scienceDrainByPack[sciId] = remAfter;
+                    m.scienceDrainRemainder = remAfter;
+                    m.inputBuffer[storedSciKey] = (m.inputBuffer[storedSciKey] ?? 1) - 1;
+                    if (m.inputBuffer[storedSciKey]! <= 0) delete m.inputBuffer[storedSciKey];
                     this.statsHistory.recordItemConsumed(sciId, 1);
                   } else {
+                    m.scienceDrainByPack[sciId] = nextDrain;
                     m.scienceDrainRemainder = nextDrain;
                   }
                   this.techDelivered[sciId] = deliv + 1;
@@ -20830,7 +20871,7 @@ export class CapytorioFactoryEngine {
         if (addWeight <= 0) return false;
         const silo = this.orbitalLogistics.ensureSiloState(target);
         const curWeight = this.orbitalLogistics.computePayloadWeightGrams(silo.cargoInventory);
-        return curWeight + addWeight <= CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS;
+        return curWeight + addWeight <= getCapytorioRocketPayloadWeightGrams();
       }
       return false;
     }
@@ -21024,7 +21065,8 @@ export class CapytorioFactoryEngine {
       const inserterMaxStack = functionalInserter ? this.getEffectiveInserterMaxStack(machine) : undefined;
       const mods = this.computeMachineModuleModifiers(machine, _moduleModScratch);
       const baseDemandMw = getCapytorioMachineBasePowerDemandMw(machine);
-      const effectiveDemandMw = baseDemandMw > 0 ? +(baseDemandMw * mods.powerMult).toFixed(3) : 0;
+      const effectiveDemandMw =
+        baseDemandMw > 0 ? +(baseDemandMw * this.getMachinePowerDemandMult(machine)).toFixed(3) : 0;
       const genBonus = this.getGeneratorPowerBonusMultiplier();
       const effectiveSupplyMw = +getCapytorioMachinePowerSupplyMw(machine, genBonus, this.solarOutput01).toFixed(3);
       const machineSat01 = doesCapytorioMachineRequireElectricPower(machine)
@@ -21218,7 +21260,9 @@ export class CapytorioFactoryEngine {
         accumulatorEnergyMj:
           machine.variantItemId === 'accumulator' ? +(machine.accumulatorEnergyMj ?? 0).toFixed(2) : undefined,
         accumulatorCapacityMj:
-          machine.variantItemId === 'accumulator' ? CAPYTORIO_ACCUMULATOR_CAPACITY_MJ : undefined,
+          machine.variantItemId === 'accumulator'
+            ? +getCapytorioAccumulatorCapacityMj(machine.quality).toFixed(2)
+            : undefined,
         fluidBoxes: fluidBoxSnaps.length > 0 ? fluidBoxSnaps : undefined,
         pumpFilterFluidId:
           machine.variantItemId === 'pump' ? (machine.pumpFilterFluidId ?? null) : undefined,

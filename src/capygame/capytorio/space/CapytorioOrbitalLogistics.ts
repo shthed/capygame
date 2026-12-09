@@ -13,12 +13,13 @@
  */
 
 import {
-  CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS,
   canChestAcceptItem,
   getCapytorioChestSlotCount,
   getCapytorioFootprint,
   getCapytorioItemStackSize,
   getCapytorioItemWeightGrams,
+  getCapytorioRocketPartsRequired,
+  getCapytorioRocketPayloadWeightGrams,
   type CapytorioItemId,
 } from '../core/CapytorioData';
 import type { CapytorioPlanetId } from '../../engine/OrbitalFlightPhysics';
@@ -125,15 +126,16 @@ export class CapytorioOrbitalLogistics implements CapytorioOrbitalLogisticsHandl
       };
     }
     const s = machine.siloState;
+    const partsReq = getCapytorioRocketPartsRequired();
     if (!Number.isFinite(s.rocketPartsBuilt) || s.rocketPartsBuilt < 0) {
       s.rocketPartsBuilt = 0;
-    } else if (s.rocketPartsBuilt > CAPYTORIO_ROCKET_PARTS_REQUIRED) {
-      s.rocketPartsBuilt = CAPYTORIO_ROCKET_PARTS_REQUIRED;
+    } else if (s.rocketPartsBuilt > partsReq) {
+      s.rocketPartsBuilt = partsReq;
     }
     if (!s.cargoInventory || typeof s.cargoInventory !== 'object') {
       s.cargoInventory = {};
     }
-    if (s.phase === 'building' && s.rocketPartsBuilt >= CAPYTORIO_ROCKET_PARTS_REQUIRED) {
+    if (s.phase === 'building' && s.rocketPartsBuilt >= partsReq) {
       s.phase = 'ready';
     }
     return s;
@@ -172,13 +174,15 @@ export class CapytorioOrbitalLogistics implements CapytorioOrbitalLogisticsHandl
         reason: `${itemId} cannot be loaded into rocket cargo`,
       };
     }
+    const maxWeightGrams = getCapytorioRocketPayloadWeightGrams();
     const addedWeight = unitWeight * qty;
-    if (currentWeight + addedWeight > CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS) {
+    if (currentWeight + addedWeight > maxWeightGrams) {
+      const maxKg = Math.round(maxWeightGrams / 1000);
       return {
         ok: false,
         loaded: 0,
         totalWeightGrams: currentWeight,
-        reason: `Exceeds 1,000 kg rocket payload capacity (${Math.round((currentWeight + addedWeight) / 1000)} kg / 1,000 kg)`,
+        reason: `Exceeds ${maxKg.toLocaleString()} kg rocket payload capacity (${Math.round((currentWeight + addedWeight) / 1000)} kg / ${maxKg.toLocaleString()} kg)`,
       };
     }
     silo.cargoInventory[itemId] = (silo.cargoInventory[itemId] ?? 0) + qty;
@@ -201,7 +205,7 @@ export class CapytorioOrbitalLogistics implements CapytorioOrbitalLogisticsHandl
     if (unitWeight <= 0) return false;
     const silo = this.ensureSiloState(machine);
     const currentWeight = this.computePayloadWeightGrams(silo.cargoInventory);
-    if (currentWeight + unitWeight * qty > CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS) {
+    if (currentWeight + unitWeight * qty > getCapytorioRocketPayloadWeightGrams()) {
       return false;
     }
     silo.cargoInventory[itemId] = (silo.cargoInventory[itemId] ?? 0) + qty;
@@ -229,9 +233,10 @@ export class CapytorioOrbitalLogistics implements CapytorioOrbitalLogisticsHandl
   public onSiloRocketPartCrafted(machine: CapytorioMachine, count: number): number {
     const silo = this.ensureSiloState(machine);
     if (silo.phase !== 'building') return silo.rocketPartsBuilt;
+    const partsReq = getCapytorioRocketPartsRequired();
     const add = Math.max(0, Math.floor(count));
-    silo.rocketPartsBuilt = Math.min(CAPYTORIO_ROCKET_PARTS_REQUIRED, silo.rocketPartsBuilt + add);
-    if (silo.rocketPartsBuilt >= CAPYTORIO_ROCKET_PARTS_REQUIRED) {
+    silo.rocketPartsBuilt = Math.min(partsReq, silo.rocketPartsBuilt + add);
+    if (silo.rocketPartsBuilt >= partsReq) {
       silo.phase = 'ready';
     }
     return silo.rocketPartsBuilt;
@@ -284,16 +289,21 @@ export class CapytorioOrbitalLogistics implements CapytorioOrbitalLogisticsHandl
     if (silo.phase === 'launching' || silo.phase === 'resetting') {
       return { ok: false, reason: 'Rocket silo is currently mid-launch or resetting' };
     }
-    if (silo.rocketPartsBuilt < CAPYTORIO_ROCKET_PARTS_REQUIRED) {
+    const partsReq = getCapytorioRocketPartsRequired();
+    if (silo.rocketPartsBuilt < partsReq) {
       return {
         ok: false,
-        reason: `Rocket assembly incomplete (${silo.rocketPartsBuilt}/${CAPYTORIO_ROCKET_PARTS_REQUIRED} Rocket parts)`,
+        reason: `Rocket assembly incomplete (${silo.rocketPartsBuilt}/${partsReq} Rocket parts)`,
       };
     }
 
     const totalWeight = this.computePayloadWeightGrams(silo.cargoInventory);
-    if (totalWeight > CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS) {
-      return { ok: false, reason: 'Rocket payload exceeds 1,000 kg capacity' };
+    const maxWeightGrams = getCapytorioRocketPayloadWeightGrams();
+    if (totalWeight > maxWeightGrams) {
+      return {
+        ok: false,
+        reason: `Rocket payload exceeds ${Math.round(maxWeightGrams / 1000).toLocaleString()} kg capacity`,
+      };
     }
 
     const originPlanet = asPlanetId(engine.surfaceId);
@@ -633,7 +643,7 @@ export class CapytorioOrbitalLogistics implements CapytorioOrbitalLogisticsHandl
       if (m.variantItemId !== 'rocket_silo' || !m.siloState) continue;
       const silo = this.ensureSiloState(m);
       if (!silo.autoFulfillRequests || silo.phase !== 'ready') continue;
-      if (silo.rocketPartsBuilt < CAPYTORIO_ROCKET_PARTS_REQUIRED) continue;
+      if (silo.rocketPartsBuilt < getCapytorioRocketPartsRequired()) continue;
 
       // Find a stationary orbiting platform with unfulfilled orbital requests matching silo cargo
       for (let pIdx = 0; pIdx < platformCount; pIdx++) {

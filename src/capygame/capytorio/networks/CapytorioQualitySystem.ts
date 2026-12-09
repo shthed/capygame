@@ -24,6 +24,14 @@ export interface CapytorioQualityTierInfo {
   readonly beaconPowerMultiplier: number;
   readonly miningDrillDrainMultiplier: number;
   readonly scienceDrainMultiplier: number;
+  /** Factorio 2.1.26 science pack durability multiplier (`1x / 2x / 3x / 4x / 6x` effective research cycles per pack). */
+  readonly sciencePackDurabilityMultiplier: number;
+  /** Factorio 2.1.26 cargo wagon inventory multiplier (`1.0 / 1.25 / 1.5 / 1.75 / 2.5`). */
+  readonly cargoWagonInventoryMultiplier: number;
+  /** Factorio 2.1.26 locomotive tractive power multiplier (`1.0 / 1.2 / 1.4 / 1.6 / 2.0`). */
+  readonly locomotivePowerMultiplier: number;
+  /** Factorio 2.1.26 rolling stock max speed multiplier (`1.0 / 1.03 / 1.06 / 1.09 / 1.15`). */
+  readonly rollingStockMaxSpeedMultiplier: number;
   readonly colorHex: string;
   readonly requiredTechId: string | null;
 }
@@ -40,6 +48,10 @@ export const CAPYTORIO_QUALITY_TIERS: Readonly<Record<CapytorioQualityId, Capyto
       beaconPowerMultiplier: 1.0,
       miningDrillDrainMultiplier: 1.0,
       scienceDrainMultiplier: 1.0,
+      sciencePackDurabilityMultiplier: 1.0,
+      cargoWagonInventoryMultiplier: 1.0,
+      locomotivePowerMultiplier: 1.0,
+      rollingStockMaxSpeedMultiplier: 1.0,
       colorHex: '#94a3b8',
       requiredTechId: null,
     }),
@@ -53,6 +65,10 @@ export const CAPYTORIO_QUALITY_TIERS: Readonly<Record<CapytorioQualityId, Capyto
       beaconPowerMultiplier: 0.8333,
       miningDrillDrainMultiplier: 0.8333,
       scienceDrainMultiplier: 0.99,
+      sciencePackDurabilityMultiplier: 2.0,
+      cargoWagonInventoryMultiplier: 1.25,
+      locomotivePowerMultiplier: 1.2,
+      rollingStockMaxSpeedMultiplier: 1.03,
       colorHex: '#22c55e',
       requiredTechId: 'quality_module',
     }),
@@ -66,6 +82,10 @@ export const CAPYTORIO_QUALITY_TIERS: Readonly<Record<CapytorioQualityId, Capyto
       beaconPowerMultiplier: 0.6667,
       miningDrillDrainMultiplier: 0.6667,
       scienceDrainMultiplier: 0.98,
+      sciencePackDurabilityMultiplier: 3.0,
+      cargoWagonInventoryMultiplier: 1.5,
+      locomotivePowerMultiplier: 1.4,
+      rollingStockMaxSpeedMultiplier: 1.06,
       colorHex: '#3b82f6',
       requiredTechId: 'quality_module',
     }),
@@ -79,6 +99,10 @@ export const CAPYTORIO_QUALITY_TIERS: Readonly<Record<CapytorioQualityId, Capyto
       beaconPowerMultiplier: 0.5,
       miningDrillDrainMultiplier: 0.5,
       scienceDrainMultiplier: 0.97,
+      sciencePackDurabilityMultiplier: 4.0,
+      cargoWagonInventoryMultiplier: 1.75,
+      locomotivePowerMultiplier: 1.6,
+      rollingStockMaxSpeedMultiplier: 1.09,
       colorHex: '#a855f7',
       requiredTechId: 'epic_quality',
     }),
@@ -92,6 +116,10 @@ export const CAPYTORIO_QUALITY_TIERS: Readonly<Record<CapytorioQualityId, Capyto
       beaconPowerMultiplier: 0.1667,
       miningDrillDrainMultiplier: 0.1667,
       scienceDrainMultiplier: 0.95,
+      sciencePackDurabilityMultiplier: 6.0,
+      cargoWagonInventoryMultiplier: 2.5,
+      locomotivePowerMultiplier: 2.0,
+      rollingStockMaxSpeedMultiplier: 1.15,
       colorHex: '#f59e0b',
       requiredTechId: 'legendary_quality',
     }),

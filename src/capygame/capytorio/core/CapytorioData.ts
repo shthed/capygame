@@ -125,6 +125,7 @@ export interface CapytorioFluidSpec {
   shortName: string;
   defaultTemperature: number;
   maxTemperature: number;
+  gasTemperature?: number;
   heatCapacity?: string;
   fuelValue?: string;
   colorHex: number;
@@ -1909,6 +1910,61 @@ export const CAPYTORIO_ACCUMULATOR_CAPACITY_MJ = 5.0;
 export const CAPYTORIO_ACCUMULATOR_MAX_FLOW_MW = 0.3; // 300 kW max charge/discharge
 export const CAPYTORIO_SOLAR_PANEL_PEAK_MW = 0.06; // 60 kW peak during daylight
 
+/** Zero-allocation Factorio 2.1.26 quality stat multiplier lookup (`1.0 / 1.3 / 1.6 / 1.9 / 2.5`). */
+export function getCapytorioQualityStatMultiplierFast(quality?: string | null): number {
+  if (quality === 'uncommon') return 1.3;
+  if (quality === 'rare') return 1.6;
+  if (quality === 'epic') return 1.9;
+  if (quality === 'legendary') return 2.5;
+  return 1.0;
+}
+
+/** Catalog-backed Accumulator storage capacity (`entities.lua` `energy_capacity`, scaled by quality). */
+export function getCapytorioAccumulatorCapacityMj(quality?: string | null): number {
+  const fromCatalog = CAPYTORIO_ENTITY_CATALOG.accumulator?.energyCapacityMj;
+  const base =
+    typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog > 0
+      ? fromCatalog
+      : CAPYTORIO_ACCUMULATOR_CAPACITY_MJ;
+  return base * getCapytorioQualityStatMultiplierFast(quality);
+}
+
+/** Catalog-backed Accumulator max charge/discharge rate (`300 kW`, scaled by quality). */
+export function getCapytorioAccumulatorMaxFlowMw(quality?: string | null): number {
+  return CAPYTORIO_ACCUMULATOR_MAX_FLOW_MW * getCapytorioQualityStatMultiplierFast(quality);
+}
+
+/** Catalog-backed Pump / Offshore pump throughput (`entities.lua` `pumping_speed`, scaled by quality). */
+export function getCapytorioPumpSpeedPerSec(
+  variantItemId: 'pump' | 'offshore_pump',
+  quality?: string | null
+): number {
+  const fromCatalog = CAPYTORIO_ENTITY_CATALOG[variantItemId]?.pumpingSpeed;
+  const base =
+    typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog > 0
+      ? fromCatalog
+      : 1200;
+  return base * getCapytorioQualityStatMultiplierFast(quality);
+}
+
+/** Catalog-backed Rocket parts required per launch (`entities.lua` `rocket_parts_required`, default `50`). */
+export function getCapytorioRocketPartsRequired(): number {
+  const fromCatalog = CAPYTORIO_ENTITY_CATALOG.rocket_silo?.rocketPartsRequired;
+  if (typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog >= 1) {
+    return Math.floor(fromCatalog);
+  }
+  return 50;
+}
+
+/** Catalog-backed Rocket lift payload weight in grams (`entities.lua` `payload_weight_kg * 1000`, default `1,000,000 g`). */
+export function getCapytorioRocketPayloadWeightGrams(): number {
+  const fromCatalogKg = CAPYTORIO_ENTITY_CATALOG.rocket_silo?.payloadWeightKg;
+  if (typeof fromCatalogKg === 'number' && Number.isFinite(fromCatalogKg) && fromCatalogKg > 0) {
+    return Math.round(fromCatalogKg * 1000);
+  }
+  return CAPYTORIO_ROCKET_LIFT_WEIGHT_GRAMS;
+}
+
 export function isCapytorioElectricPoleVariant(variantItemId?: string | null): boolean {
   return Boolean(variantItemId && ELECTRIC_POLE_VARIANTS.has(variantItemId));
 }
@@ -2736,6 +2792,7 @@ export interface CapytorioEntityCatalogEntry {
   energyUsage?: string;
   powerSupply?: string;
   energyCapacity?: string;
+  energyCapacityMj?: number;
   heatingEnergy?: string;
   heatingEnergyKw?: number;
   craftingSpeed?: number;
@@ -2801,6 +2858,9 @@ export interface CapytorioQualitySpec {
   beaconPowerUsageMultiplier: number;
   miningDrillResourceDrainMultiplier: number;
   sciencePackDrainMultiplier: number;
+  cargoWagonInventorySizeMultiplier?: number;
+  locomotivePowerMultiplier?: number;
+  rollingStockMaxSpeedMultiplier?: number;
   requiredTechId?: CapytorioTechId;
   description: string;
 }

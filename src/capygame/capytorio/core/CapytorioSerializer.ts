@@ -8,6 +8,7 @@ import {
   RECIPE_BY_ID,
   TECH_BY_ID,
   canMachineCraftRecipe,
+  getCapytorioAccumulatorCapacityMj,
   getCapytorioChestSlotCount,
   getCapytorioFootprint,
   isCapytorioFluidId,
@@ -274,6 +275,24 @@ export function serializeCapytorioSurfaceSnapshot(
       ...(m.scienceDrainRemainder && m.scienceDrainRemainder > 0.001
         ? { scienceDrainRemainder: +Math.max(0, Math.min(1, m.scienceDrainRemainder)).toFixed(3) }
         : {}),
+      ...(() => {
+        if (!m.scienceDrainByPack) return {};
+        const entries = Object.entries(m.scienceDrainByPack).filter(
+          ([k, v]) =>
+            k !== '__proto__' &&
+            k !== 'constructor' &&
+            k !== 'prototype' &&
+            typeof v === 'number' &&
+            Number.isFinite(v) &&
+            v > 0.0005
+        );
+        if (entries.length === 0) return {};
+        return {
+          scienceDrainByPack: Object.fromEntries(
+            entries.map(([k, v]) => [k, +Math.max(0, Math.min(1, v as number)).toFixed(4)])
+          ),
+        };
+      })(),
       ...(m.splitterInputPriority && m.splitterInputPriority !== 'none'
         ? { splitterInputPriority: m.splitterInputPriority }
         : {}),
@@ -1373,6 +1392,24 @@ export function hydrateCapytorioSurfaceSnapshot(
         sm.scienceDrainRemainder > 0
           ? { scienceDrainRemainder: Math.max(0, Math.min(1, sm.scienceDrainRemainder)) }
           : {}),
+        ...(() => {
+          if (!sm.scienceDrainByPack || typeof sm.scienceDrainByPack !== 'object') return {};
+          const entries = Object.entries(sm.scienceDrainByPack).filter(
+            ([k, v]) =>
+              k !== '__proto__' &&
+              k !== 'constructor' &&
+              k !== 'prototype' &&
+              typeof v === 'number' &&
+              Number.isFinite(v) &&
+              v > 0
+          );
+          if (entries.length === 0) return {};
+          return {
+            scienceDrainByPack: Object.fromEntries(
+              entries.map(([k, v]) => [k, Math.max(0, Math.min(1, v as number))])
+            ),
+          };
+        })(),
         recipeId: cleanRecipeId,
         quality: cleanQuality,
         recipeQuality: cleanRecipeQuality,
@@ -1560,7 +1597,7 @@ export function hydrateCapytorioSurfaceSnapshot(
           cleanVariant === 'accumulator' &&
           typeof sm.accumulatorEnergyMj === 'number' &&
           Number.isFinite(sm.accumulatorEnergyMj)
-            ? Math.max(0, Math.min(5.0, sm.accumulatorEnergyMj))
+            ? Math.max(0, Math.min(getCapytorioAccumulatorCapacityMj(cleanQuality), sm.accumulatorEnergyMj))
             : cleanVariant === 'accumulator'
               ? 0
               : undefined,

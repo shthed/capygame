@@ -14,7 +14,11 @@
  * 5. Zero-allocation steady-state `step()` using `topologyRevision`-cached entity lists and module-scoped scratch buffers.
  */
 
-import { CAPYTORIO_TILE_SIZE, type CapytorioItemId } from '../../core/CapytorioData';
+import {
+  CAPYTORIO_TILE_SIZE,
+  getCapytorioAccumulatorCapacityMj,
+  type CapytorioItemId,
+} from '../../core/CapytorioData';
 import type {
   CapytorioFactoryEngine,
   CapytorioMachine,
@@ -236,7 +240,8 @@ export class CapytorioZappyWorldKernel implements CapytorioZappyWorldKernelHandl
       for (let i = 0; i < this.cachedAccumulators.length && remainingMj > 1e-4; i++) {
         const acc = this.cachedAccumulators[i];
         const cur = Number.isFinite(acc.accumulatorEnergyMj) ? acc.accumulatorEnergyMj! : 0;
-        const room = Math.max(0, ACCUMULATOR_MAX_MJ - cur);
+        const capMj = getCapytorioAccumulatorCapacityMj(acc.quality);
+        const room = Math.max(0, capMj - cur);
         if (room <= 1e-4) continue;
         const add = Math.min(room, remainingMj);
         acc.accumulatorEnergyMj = cur + add;

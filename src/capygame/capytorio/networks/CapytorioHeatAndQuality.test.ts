@@ -656,6 +656,131 @@ test('Heating Tower 2.5x manual vs auto ignition parity, Heat Exchanger fuel rej
   assert.ok(reactor.fuelTimer > 199, 'Nuclear reactor resumes immediately once depleted cell slot has room');
 });
 
+test('Wave 1 parity: Quality Beacon power reduction, Quality Accumulator capacity/flow, and Quality Science Pack durability + lab drain round-trip', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+
+  // 1. Quality Beacon draws 0.48 MW * beaconPowerMultiplier (Legendary = 0.1667x = 0.08 MW vs Normal 0.48 MW)
+  assert.equal(engine.placeMachine('substation', 6, 6, 0).ok, true);
+  const normBeaconRes = engine.placeMachine('beacon', 8, 6, 0);
+  const legBeaconRes = engine.placeMachine('beacon', 12, 6, 0);
+  assert.ok(normBeaconRes.ok && normBeaconRes.machine && legBeaconRes.ok && legBeaconRes.machine);
+  legBeaconRes.machine.quality = 'legendary';
+  engine.step(0.1);
+  const normBeaconSnap = engine.inspectTileSnapshot(8, 6).machine!;
+  const legBeaconSnap = engine.inspectTileSnapshot(12, 6).machine!;
+  assert.ok(
+    Math.abs(normBeaconSnap.powerDemandMw - 0.48) < 1e-3,
+    `Normal beacon must draw 0.48 MW, got ${normBeaconSnap.powerDemandMw}`
+  );
+  assert.ok(
+    Math.abs(legBeaconSnap.powerDemandMw - 0.48 * 0.1667) < 1e-3,
+    `Legendary beacon must draw 0.48 * 0.1667 MW (~0.08 MW), got ${legBeaconSnap.powerDemandMw}`
+  );
+
+  // 2. Quality Accumulator scales storage capacity (5 MJ -> 12.5 MJ) and max charge/discharge flow (0.3 MW -> 0.75 MW)
+  const legAccRes = engine.placeMachine('accumulator', 6, 10, 0);
+  assert.ok(legAccRes.ok && legAccRes.machine);
+  legAccRes.machine.quality = 'legendary';
+  legAccRes.machine.accumulatorEnergyMj = 0;
+  // Add surplus power via landing pad / solar so accumulator charges for 1s at up to 0.75 MW
+  for (let i = 0; i < 10; i++) {
+    engine.step(0.1);
+  }
+  const legAccSnap = engine.inspectTileSnapshot(6, 10).machine!;
+  assert.equal(legAccSnap.accumulatorCapacityMj, 12.5, 'Legendary accumulator must have 12.5 MJ capacity');
+  assert.ok(
+    (legAccRes.machine.accumulatorEnergyMj ?? 0) > 0.5,
+    `Legendary accumulator must charge faster than Normal 0.3 MW cap (charged ${legAccRes.machine.accumulatorEnergyMj} MJ in 1s)`
+  );
+
+  // 3. Quality Science Packs in a Legendary Biolab:
+  //    Biolab base drain (0.5) * Legendary lab drain (0.95) / Legendary pack durability (6.0) = 0.0791667 per cycle
+  //    -> 1 Legendary pack delivers 13 cycles before consuming 1 pack (12 * 0.0791667 = 0.95 < 1, 13th crosses 1.0 -> 0.0292 rem)!
+  const bioRes = engine.placeMachine('biolab', 10, 12, 0);
+  assert.ok(bioRes.ok && bioRes.machine);
+  const biolab = bioRes.machine;
+  biolab.quality = 'legendary';
+  biolab.inputBuffer['automation_science_pack@legendary'] = 2;
+  engine.unlockedTechs.add('automation_science_pack');
+  assert.equal(engine.selectActiveTech('radar'), true);
+  assert.equal(engine.getActiveTechId(), 'radar');
+
+  // Step until 12 research units are delivered -> pack must NOT be consumed yet!
+  let safety = 0;
+  while ((engine.exportSharedPlayerStateSnapshot().techDelivered.automation_science_pack ?? 0) < 12 && safety < 500) {
+    engine.step(0.1);
+    safety++;
+  }
+  assert.equal(
+    engine.exportSharedPlayerStateSnapshot().techDelivered.automation_science_pack,
+    12,
+    'Legendary Biolab must consume automation_science_pack@legendary to deliver research units'
+  );
+  assert.equal(
+    biolab.inputBuffer['automation_science_pack@legendary'],
+    2,
+    '12 cycles in Legendary Biolab with Legendary pack (12 * 0.5 * 0.95 / 6 = 0.95) must not yet consume a full pack'
+  );
+  assert.ok(
+    Math.abs((biolab.scienceDrainByPack?.automation_science_pack ?? 0) - 0.95) < 1e-3,
+    `Expected scienceDrainByPack ~0.95, got ${biolab.scienceDrainByPack?.automation_science_pack}`
+  );
+
+  // Verify v7 save/hydrate round-trip preserves scienceDrainByPack AND Legendary Accumulator charge > 5.0 MJ
+  legAccRes.machine.accumulatorEnergyMj = 11.25;
+  const saved = engine.serialize();
+  const engine2 = new CapytorioFactoryEngine();
+  engine2.hydrate(saved);
+  const restoredBiolab = engine2.getMachineAt(10, 12)!;
+  const restoredAcc = engine2.getMachineAt(6, 10)!;
+  assert.ok(
+    Math.abs((restoredBiolab.scienceDrainByPack?.automation_science_pack ?? 0) - 0.95) < 1e-3,
+    'scienceDrainByPack must survive v7 save/hydrate round-trip'
+  );
+  assert.ok(
+    Math.abs((restoredAcc.accumulatorEnergyMj ?? 0) - 11.25) < 1e-3,
+    `Legendary Accumulator charge (>5 MJ) must not truncate on hydrate (got ${restoredAcc.accumulatorEnergyMj})`
+  );
+
+  // Step until 13th cycle finishes -> consumes 1 Legendary pack, leaving 1 in inputBuffer and ~0.0292 remainder
+  safety = 0;
+  while ((engine.exportSharedPlayerStateSnapshot().techDelivered.automation_science_pack ?? 0) < 13 && safety < 200) {
+    engine.step(0.1);
+    safety++;
+  }
+  assert.equal(
+    biolab.inputBuffer['automation_science_pack@legendary'],
+    1,
+    '13th cycle crosses 1.0 drain and consumes exactly 1 Legendary science pack'
+  );
+
+  // 4. Multi-pack non-contamination: Pack A leaving 0.95 remainder must NOT carry over to Pack B
+  engine.unlockedTechs.add('automation');
+  engine.unlockedTechs.add('steel_processing');
+  engine.unlockedTechs.add('logistic_science_pack');
+  assert.equal(engine.selectActiveTech('automation_2'), true);
+  biolab.inputBuffer = { 'logistic_science_pack@legendary': 2 };
+  biolab.scienceDrainByPack = { automation_science_pack: 0.95 };
+  biolab.scienceDrainRemainder = 0.95;
+  biolab.craftProgress = 0;
+  safety = 0;
+  while ((engine.exportSharedPlayerStateSnapshot().techDelivered.logistic_science_pack ?? 0) < 1 && safety < 200) {
+    engine.step(0.1);
+    safety++;
+  }
+  assert.equal(
+    biolab.inputBuffer['logistic_science_pack@legendary'],
+    2,
+    'Pack B first cycle must start at 0 drain (not inherit Pack A 0.95 remainder and consume a Legendary pack)'
+  );
+  assert.ok(
+    Math.abs((biolab.scienceDrainByPack?.logistic_science_pack ?? 0) - (0.5 * 0.95) / 6) < 1e-3,
+    `Expected Pack B drain ~0.0792, got ${biolab.scienceDrainByPack?.logistic_science_pack}`
+  );
+});
+
+
 
 
 
