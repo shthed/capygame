@@ -389,6 +389,203 @@ export function hasInspectModalDetails(
   );
 }
 
+/**
+ * Duration (ms) after opening the Entity Inspector modal during which a trailing synthetic
+ * `click` or hover tooltip (synthesized by mobile/touch browsers after the canvas `pointerup`
+ * that opened the modal) is suppressed unless a fresh `pointerdown` or `keydown` occurs inside
+ * the modal first.
+ */
+export const INSPECTOR_TAP_THROUGH_GUARD_MS = 450;
+
+export interface InspectOpenTapGuardState {
+  armed: boolean;
+  openedAtMs: number;
+  hoverSuppressed: boolean;
+}
+
+export function createInspectOpenTapGuard(nowMs: number): InspectOpenTapGuardState {
+  return {
+    armed: true,
+    openedAtMs: nowMs,
+    hoverSuppressed: true,
+  };
+}
+
+export function disarmInspectOpenTapGuard(
+  state: InspectOpenTapGuardState
+): InspectOpenTapGuardState {
+  if (!state.armed && !state.hoverSuppressed) return state;
+  return {
+    armed: false,
+    openedAtMs: state.openedAtMs,
+    hoverSuppressed: false,
+  };
+}
+
+/**
+ * Returns true when a capture-phase `click` inside the newly opened Entity Inspector modal
+ * should be swallowed because it came from the trailing synthetic click of the canvas tap
+ * that opened the modal (no `pointerdown` occurred inside the modal yet).
+ *
+ * Keyboard activations (`eventDetail === 0`) and programmatic `.click()` calls are never blocked.
+ */
+export function shouldSuppressInspectorGhostClick(
+  state: InspectOpenTapGuardState,
+  nowMs: number,
+  eventDetail: number
+): boolean {
+  if (!state.armed) return false;
+  if (eventDetail === 0) return false;
+  return nowMs - state.openedAtMs < INSPECTOR_TAP_THROUGH_GUARD_MS;
+}
+
+/**
+ * Returns true when hover tooltips should be suppressed immediately after opening the inspector
+ * modal so touch-compat `mouseenter` events under the user's finger do not pop phantom tooltips.
+ */
+export function shouldSuppressInspectorHoverTooltip(
+  state: InspectOpenTapGuardState,
+  nowMs: number
+): boolean {
+  if (!state.hoverSuppressed) return false;
+  return nowMs - state.openedAtMs < INSPECTOR_TAP_THROUGH_GUARD_MS;
+}
+
+export interface AssemblerIngredientSlot {
+  item: string;
+  inMachine: number;
+  need: number;
+  ready: boolean;
+  isExtra: boolean;
+}
+
+export interface AssemblerFluidIngredientSlot {
+  fluid: string;
+  have: number;
+  need: number;
+  ready: boolean;
+}
+
+export interface AssemblerOutputSlot {
+  item: string;
+  inOutput: number;
+  yieldCount: number;
+  isExtra: boolean;
+}
+
+export interface AssemblerFluidOutputSlot {
+  fluid: string;
+  amount: number;
+}
+
+export interface AssemblerCraftingFlowSlots {
+  ingredientSlots: AssemblerIngredientSlot[];
+  fluidIngredientSlots: AssemblerFluidIngredientSlot[];
+  outputSlots: AssemblerOutputSlot[];
+  fluidOutputSlots: AssemblerFluidOutputSlot[];
+}
+
+/**
+ * Resolves the Factorio-style Ingredients -> Progress -> Products slots for an assembling machine
+ * inspector card, pairing required recipe ingredients/results with live machine buffer counts and
+ * preserving any leftover items still sitting in the input or output buffers.
+ */
+export function buildAssemblerCraftingFlowSlots(
+  recipe: CapytorioRecipeSpec | undefined,
+  inputBuffer: Record<string, number | undefined> | undefined,
+  outputBuffer: Record<string, number | undefined> | undefined,
+  fluidBoxes?: ReadonlyArray<{ fluidId?: string | null; segmentAmount?: number }>
+): AssemblerCraftingFlowSlots {
+  const safeIn = inputBuffer ?? {};
+  const safeOut = outputBuffer ?? {};
+  const seenIngredients = new Set<string>();
+  const ingredientSlots: AssemblerIngredientSlot[] = [];
+
+  if (recipe) {
+    for (const ing of recipe.ingredients) {
+      seenIngredients.add(ing.item);
+      const inMachine = safeIn[ing.item] ?? 0;
+      ingredientSlots.push({
+        item: ing.item,
+        inMachine,
+        need: ing.count,
+        ready: inMachine >= ing.count,
+        isExtra: false,
+      });
+    }
+  }
+  for (const [id, qty] of Object.entries(safeIn)) {
+    if (!qty || qty <= 0 || seenIngredients.has(id)) continue;
+    ingredientSlots.push({
+      item: id,
+      inMachine: qty,
+      need: 0,
+      ready: false,
+      isExtra: true,
+    });
+  }
+
+  const fluidIngredientSlots: AssemblerFluidIngredientSlot[] = (
+    recipe?.fluidIngredients ?? []
+  ).map((fIng) => {
+    const fBox = fluidBoxes?.find((fb) => fb.fluidId === fIng.fluid);
+    const have = Math.round(fBox?.segmentAmount ?? 0);
+    return {
+      fluid: fIng.fluid,
+      have,
+      need: fIng.amount,
+      ready: have >= fIng.amount,
+    };
+  });
+
+  const seenOutputs = new Set<string>();
+  const outputSlots: AssemblerOutputSlot[] = [];
+  if (recipe) {
+    if (recipe.solidResults && recipe.solidResults.length > 0) {
+      for (const sr of recipe.solidResults) {
+        if (seenOutputs.has(sr.item)) continue;
+        seenOutputs.add(sr.item);
+        outputSlots.push({
+          item: sr.item,
+          inOutput: safeOut[sr.item] ?? 0,
+          yieldCount: sr.count,
+          isExtra: false,
+        });
+      }
+    } else if (recipe.result) {
+      seenOutputs.add(recipe.result);
+      outputSlots.push({
+        item: recipe.result,
+        inOutput: safeOut[recipe.result] ?? 0,
+        yieldCount: recipe.resultCount,
+        isExtra: false,
+      });
+    }
+  }
+  for (const [id, qty] of Object.entries(safeOut)) {
+    if (!qty || qty <= 0 || seenOutputs.has(id)) continue;
+    outputSlots.push({
+      item: id,
+      inOutput: qty,
+      yieldCount: 0,
+      isExtra: true,
+    });
+  }
+
+  const fluidOutputSlots: AssemblerFluidOutputSlot[] = (recipe?.fluidResults ?? []).map((fr) => ({
+    fluid: fr.fluid,
+    amount: fr.amount,
+  }));
+
+  return {
+    ingredientSlots,
+    fluidIngredientSlots,
+    outputSlots,
+    fluidOutputSlots,
+  };
+}
+
+
 
 
 

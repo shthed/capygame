@@ -15,12 +15,18 @@ import {
 } from '../core/CapytorioExternalIdCodec';
 import { searchCapytorioMap, type CapytorioMapSearchEngineLike } from '../mapgen/CapytorioMapSearch';
 import {
+  INSPECTOR_TAP_THROUGH_GUARD_MS,
+  buildAssemblerCraftingFlowSlots,
   buildUnifiedInventory,
   computeMaxCraftableForRecipe,
+  createInspectOpenTapGuard,
+  disarmInspectOpenTapGuard,
   filterCraftCatalog,
   hasInspectModalDetails,
   resolveActiveDrawerPediaEntryId,
   resolveInspectedBuildingBuildState,
+  shouldSuppressInspectorGhostClick,
+  shouldSuppressInspectorHoverTooltip,
 } from './CapytorioInventoryLogic';
 import {
   createLongPressController,
@@ -1510,6 +1516,131 @@ test('CapytorioLongPress cancels immediately on second pointer (pinch-zoom/pan),
   assert.equal(triggered, 1, 'Stationary single-finger hold must trigger once');
   ctrl.dispose();
 });
+
+test('InspectOpenTapGuard suppresses trailing synthetic clicks and phantom hover tooltips until a real interaction or timeout', () => {
+  const openedAt = 10_000;
+  const armed = createInspectOpenTapGuard(openedAt);
+  assert.equal(armed.armed, true);
+  assert.equal(armed.hoverSuppressed, true);
+
+  // Immediately after canvas pointerup opens the inspector, mobile compat click (detail >= 1) and hover must be suppressed
+  assert.equal(
+    shouldSuppressInspectorGhostClick(armed, openedAt + 20, 1),
+    true,
+    'Synthetic touch/mouse click right after inspector open must be swallowed'
+  );
+  assert.equal(
+    shouldSuppressInspectorGhostClick(armed, openedAt + 120, 2),
+    true,
+    'Double-tap trailing click inside guard window must be swallowed'
+  );
+  assert.equal(
+    shouldSuppressInspectorHoverTooltip(armed, openedAt + 60),
+    true,
+    'Phantom touch mouseenter tooltip inside guard window must be suppressed'
+  );
+
+  // Keyboard activations / programmatic clicks (detail === 0) must never be blocked
+  assert.equal(
+    shouldSuppressInspectorGhostClick(armed, openedAt + 10, 0),
+    false,
+    'Keyboard Enter/Space or programmatic click (detail === 0) must never be suppressed'
+  );
+
+  // Guard expires cleanly after INSPECTOR_TAP_THROUGH_GUARD_MS
+  assert.equal(
+    shouldSuppressInspectorGhostClick(armed, openedAt + INSPECTOR_TAP_THROUGH_GUARD_MS, 1),
+    false,
+    'Ghost-click guard must expire cleanly after window elapses'
+  );
+  assert.equal(
+    shouldSuppressInspectorHoverTooltip(armed, openedAt + INSPECTOR_TAP_THROUGH_GUARD_MS),
+    false,
+    'Hover-tooltip guard must expire cleanly after window elapses'
+  );
+
+  // Real pointerdown/keydown inside the modal immediately disarms both click and hover suppression
+  const disarmed = disarmInspectOpenTapGuard(armed);
+  assert.equal(disarmed.armed, false);
+  assert.equal(disarmed.hoverSuppressed, false);
+  assert.equal(
+    shouldSuppressInspectorGhostClick(disarmed, openedAt + 15, 1),
+    false,
+    'Disarmed guard must allow immediate real clicks inside modal'
+  );
+  assert.equal(
+    shouldSuppressInspectorHoverTooltip(disarmed, openedAt + 15),
+    false,
+    'Disarmed guard must allow hover tooltips'
+  );
+});
+
+test('buildAssemblerCraftingFlowSlots maps recipe ingredients, leftover buffers, fluids, and products accurately', () => {
+  const beltRecipe = CAPYTORIO_RECIPES.find((r) => r.id === 'transport_belt');
+  assert.ok(beltRecipe, 'transport_belt recipe must exist');
+
+  const flow = buildAssemblerCraftingFlowSlots(
+    beltRecipe,
+    { iron_plate: 5, iron_gear_wheel: 0, copper_plate: 3 },
+    { transport_belt: 4, wood: 1 }
+  );
+
+  // Required ingredients appear first with live machine counts & ready flags
+  const ironSlot = flow.ingredientSlots.find((s) => s.item === 'iron_plate');
+  const gearSlot = flow.ingredientSlots.find((s) => s.item === 'iron_gear_wheel');
+  const extraIn = flow.ingredientSlots.find((s) => s.item === 'copper_plate');
+  assert.ok(ironSlot && ironSlot.inMachine === 5 && ironSlot.ready === true && ironSlot.isExtra === false);
+  assert.ok(gearSlot && gearSlot.inMachine === 0 && gearSlot.ready === false && gearSlot.isExtra === false);
+  assert.ok(extraIn && extraIn.inMachine === 3 && extraIn.isExtra === true);
+
+  // Output product slot plus leftover output buffer item
+  const beltOut = flow.outputSlots.find((s) => s.item === 'transport_belt');
+  const extraOut = flow.outputSlots.find((s) => s.item === 'wood');
+  assert.ok(beltOut && beltOut.inOutput === 4 && beltOut.yieldCount === beltRecipe.resultCount && beltOut.isExtra === false);
+  assert.ok(extraOut && extraOut.inOutput === 1 && extraOut.isExtra === true);
+});
+
+test('CapytorioHud assembler inspector wires tap-through capture guard, top Factorio recipe overview, and Change recipe gate', () => {
+  const hudSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioHud.tsx'),
+    'utf8'
+  );
+
+  // 1. Capture-phase ghost-click guard on inspector dialog
+  assert.match(
+    hudSrc,
+    /onClickCapture=\{[\s\S]*?shouldSuppressInspectorGhostClick\(/,
+    'Inspector dialog must swallow trailing synthetic clicks via onClickCapture'
+  );
+  assert.match(
+    hudSrc,
+    /onPointerDownCapture=\{[\s\S]*?disarmInspectOpenTapGuard\(/,
+    'Inspector dialog must disarm tap-through guard immediately on a real pointerdown inside the dialog'
+  );
+
+  // 2. Top Factorio-style recipe overview appears BEFORE Integrity and action controls
+  const overviewIdx = hudSrc.indexOf('data-testid="capytorio-assembler-recipe-overview"');
+  const changeBtnIdx = hudSrc.indexOf('data-testid="capytorio-assembler-change-recipe-btn"');
+  const integrityIdx = hudSrc.indexOf('Integrity:{');
+  const pickerIdx = hudSrc.indexOf('data-testid="capytorio-assembler-recipe-picker"');
+  assert.ok(overviewIdx > 0, 'Assembler recipe overview testid must exist');
+  assert.ok(changeBtnIdx > overviewIdx, 'Change recipe button must live inside the top recipe overview');
+  assert.ok(integrityIdx > overviewIdx, 'Assembler recipe overview must appear above Integrity near the top of the info window');
+  assert.ok(pickerIdx > 0, 'Select Recipe picker testid must exist');
+
+  // 3. Full recipe list is strictly gated behind assemblerRecipePickerOpen and closes upon selection
+  assert.match(
+    hudSrc,
+    /assemblerRecipePickerOpen \? \([\s\S]*?data-testid="capytorio-assembler-recipe-picker"/,
+    'All-recipes picker must only render after Change recipe sets assemblerRecipePickerOpen'
+  );
+  assert.match(
+    hudSrc,
+    /onSelectAssemblerRecipe\(rec\.id as CapytorioRecipeId\);\s*setAssemblerRecipePickerOpen\(false\);/,
+    'Selecting a recipe from the picker must close the picker back to the assembler overview'
+  );
+});
+
 
 
 
