@@ -26132,6 +26132,13 @@ export class CapytorioFactoryEngine {
     }
 
     const forceGhost = Boolean(forceGhostOverride || this.beltPlannerGhostMode);
+    const prevInspectedKey = this.inspectedKey;
+    const prevTracedMachine =
+      this.tracedBeltMachineId !== null ? this.findMachineById(this.tracedBeltMachineId) : undefined;
+    const prevTracedCoord = prevTracedMachine
+      ? { gx: prevTracedMachine.gx, gz: prevTracedMachine.gz }
+      : null;
+
     let upgradedCount = 0;
     let ghostCount = 0;
     let rescuedItemCount = 0;
@@ -26195,10 +26202,23 @@ export class CapytorioFactoryEngine {
                 rescuedItemCount += qty;
               }
             }
-            if (nextM.type === 'splitter') {
+            if (
+              nextM.type === 'splitter' &&
+              (savedSplitterFilter !== undefined ||
+                savedSplitterIn !== undefined ||
+                savedSplitterOut !== undefined)
+            ) {
+              const beforeSplitterSnap = this.snapshotMachineForUndo(nextM);
               if (savedSplitterFilter !== undefined) nextM.splitterFilterItem = savedSplitterFilter;
               if (savedSplitterIn !== undefined) nextM.splitterInputPriority = savedSplitterIn;
               if (savedSplitterOut !== undefined) nextM.splitterOutputPriority = savedSplitterOut;
+              this.recordHistoryDelta(
+                'Preserve Splitter Config',
+                nextM.gx,
+                nextM.gz,
+                beforeSplitterSnap,
+                this.snapshotMachineForUndo(nextM)
+              );
             }
           }
           upgradedCount++;
@@ -26218,6 +26238,19 @@ export class CapytorioFactoryEngine {
     }
 
     this.commitHistoryBatch('Upgrade Belt Network Tier');
+
+    // Keep the player's inspector card and active 3D belt highlight anchored after upgrading
+    if (prevInspectedKey && this.machines.has(prevInspectedKey)) {
+      this.inspectedKey = prevInspectedKey;
+    }
+    if (prevTracedCoord) {
+      const upgradedTraced = this.getMachineAt(prevTracedCoord.gx, prevTracedCoord.gz);
+      if (upgradedTraced && isBeltNetworkTransportMachine(upgradedTraced)) {
+        this.tracedBeltMachineId = upgradedTraced.id;
+        this.tracedForInspectedKey = this.inspectedKey;
+      }
+    }
+
     this.invalidateBeltNetworkCache();
     this.activeBeltRoutePreview = null;
 

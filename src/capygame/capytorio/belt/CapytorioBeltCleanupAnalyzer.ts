@@ -659,9 +659,16 @@ export function analyzeBeltCleanupArea(
 
   // 6. Pass D (optional) — Prune dead-end belt spurs attached to live lines
   //    Iteratively peels selected plain belts that are NOT touched by any machine/inserter
-  //    and have zero remaining downstream belt feeds (or zero remaining upstream feeds) so
-  //    abandoned stubs off a live bus can be cleaned without touching the live trunk itself.
+  //    and have zero remaining downstream belt feeds (or zero remaining upstream feeds) using
+  //    post-repair directions so a broken belt inside a live trunk is repaired rather than peeled.
   if (pruneDeadEndSpurs) {
+    const isRemovedByFinding = (id: number): boolean => {
+      const f = findingsByMachine.get(id);
+      return Boolean(f && isUnusedCleanupFindingKind(f.kind));
+    };
+    const getEffectiveDir = (bm: BeltPlannerMachineView): CapytorioDirection =>
+      findingsByMachine.get(bm.id)?.suggestedDir ?? bm.dir;
+
     const prunedIds = new Set<number>();
     let changed = true;
     let safetyIter = 0;
@@ -673,37 +680,70 @@ export function analyzeBeltCleanupArea(
         if (findingsByMachine.has(m.id) || prunedIds.has(m.id)) continue;
         if (machineTouchedTiles.has(coordKey(m.gx, m.gz))) continue;
 
+        // Count active downstream neighbors (respecting repaired directions on neighbors)
+        const downIds = new Set<number>();
         collectDownstreamBeltNeighbors(engine, m, downScratch);
-        let activeDown = 0;
         for (let i = 0; i < downScratch.length; i++) {
           const nb = downScratch[i];
-          if (!prunedIds.has(nb.id) && !findingsByMachine.has(nb.id)) activeDown++;
+          if (!prunedIds.has(nb.id) && !isRemovedByFinding(nb.id)) downIds.add(nb.id);
+        }
+        const fwdNb = engine.getMachineAt(
+          m.gx + CAPYTORIO_DIR_DX[m.dir],
+          m.gz + CAPYTORIO_DIR_DZ[m.dir]
+        );
+        if (
+          fwdNb &&
+          isBeltNetworkTransportMachine(fwdNb) &&
+          !prunedIds.has(fwdNb.id) &&
+          !isRemovedByFinding(fwdNb.id) &&
+          (fwdNb.type !== 'belt' || getEffectiveDir(fwdNb) !== oppositeCapytorioDir(m.dir))
+        ) {
+          downIds.add(fwdNb.id);
         }
 
+        // Count active upstream neighbors (respecting repaired directions on neighbors)
+        const upIds = new Set<number>();
         collectUpstreamBeltNeighbors(engine, m, upScratch);
-        let activeUp = 0;
         for (let i = 0; i < upScratch.length; i++) {
           const nb = upScratch[i];
-          if (!prunedIds.has(nb.id) && !findingsByMachine.has(nb.id)) activeUp++;
+          if (!prunedIds.has(nb.id) && !isRemovedByFinding(nb.id)) upIds.add(nb.id);
+        }
+        for (let d = 0 as CapytorioDirection; d < 4; d = (d + 1) as CapytorioDirection) {
+          const nb = engine.getMachineAt(m.gx + CAPYTORIO_DIR_DX[d], m.gz + CAPYTORIO_DIR_DZ[d]);
+          if (
+            nb &&
+            nb.type === 'belt' &&
+            !prunedIds.has(nb.id) &&
+            !isRemovedByFinding(nb.id) &&
+            getEffectiveDir(nb) === oppositeCapytorioDir(d)
+          ) {
+            upIds.add(nb.id);
+          }
         }
 
+        const activeDown = downIds.size;
+        const activeUp = upIds.size;
         const isDeadEndTail = activeDown === 0 && activeUp <= 1;
         const isUnfedStub = activeUp === 0 && activeDown <= 1;
         if (isDeadEndTail || isUnfedStub) {
-          prunedIds.add(m.id);
+          const hasItems = m.beltItems.length > 0;
+          // Do not cascade-peel upstream belts feeding into a belt protected by Keep w/ Items
+          if (!(keepBeltsWithItems && hasItems)) {
+            prunedIds.add(m.id);
+            changed = true;
+          }
           findingsByMachine.set(m.id, {
             machineId: m.id,
             gx: m.gx,
             gz: m.gz,
             kind: 'unused_spur',
             currentDir: m.dir,
-            hasItems: m.beltItems.length > 0,
+            hasItems,
             itemCount: m.beltItems.length,
             reason: isDeadEndTail
               ? 'Dead-end belt spur with no downstream machine or belt'
               : 'Unfed belt spur with no upstream producer or belt',
           });
-          changed = true;
         }
       }
     }

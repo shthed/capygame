@@ -543,12 +543,17 @@ test('Belt Planner UX upgrades: Machine Trace Belts, Chain & Reset, Optimize cle
   assert.equal(optSnap.upgradeTargetTier, 'fast_transport_belt');
   assert.ok(optSnap.upgradeableNetworkCount >= 3);
 
-  // 3. One-click Network Tier Upgrade (Yellow -> Red) preserves belt items and reverts in single Ctrl+Z Undo
+  // 3. One-click Network Tier Upgrade (Yellow -> Red) preserves belt items & inspectedKey across Undo/Redo
   const upRes = engine.upgradeActiveBeltNetworkTier('fast_transport_belt');
   assert.equal(upRes.ok, true);
   assert.ok(upRes.upgradedCount >= 3);
   assert.equal(engine.getMachineAt(ox + 2, oz)?.variantItemId, 'fast_transport_belt');
   assert.equal(engine.getMachineAt(ox + 3, oz)?.variantItemId, 'fast_transport_belt');
+  assert.equal(
+    engine.getActiveBeltNetworkHighlight().active,
+    true,
+    'Tier upgrade must keep inspected belt highlight active'
+  );
   assert.equal(
     engine.getMachineAt(ox + 3, oz)?.beltItems.length,
     1,
@@ -557,8 +562,13 @@ test('Belt Planner UX upgrades: Machine Trace Belts, Chain & Reset, Optimize cle
   const undoUp = engine.undoLastAction();
   assert.equal(undoUp.ok, true);
   assert.equal(engine.getMachineAt(ox + 2, oz)?.variantItemId, 'transport_belt');
+  const redoUp = engine.redoLastAction();
+  assert.equal(redoUp.ok, true);
+  assert.equal(engine.getMachineAt(ox + 2, oz)?.variantItemId, 'fast_transport_belt');
+  engine.undoLastAction();
 
   // 4. Dead-end Spur pruning + Surface scan: peels the 2-tile spur without touching the live trunk
+  //    (even when the live trunk contains a wrong_direction belt scheduled for repair!)
   engine.setBeltPlannerMode('cleanup');
   engine.setBeltPlannerOptions({ pruneDeadEndSpurs: false });
   const surfNoSpurs = engine.analyzeBeltCleanupSurface();
@@ -584,6 +594,28 @@ test('Belt Planner UX upgrades: Machine Trace Belts, Chain & Reset, Optimize cle
   assert.equal(spurCommit.removedCount, 2);
   assert.equal(engine.getMachineAt(ox + 3, oz + 2), undefined);
   assert.ok(engine.getMachineAt(ox + 3, oz), 'Live trunk belt remains intact');
+
+  // Regression guard: a live trunk with a single wrong_direction belt + pruneDeadEndSpurs=true
+  // must repair the broken belt and NEVER delete adjacent live trunk belts as unused_spur!
+  assert.equal(engine.placeMachine('wooden_chest', ox, oz + 10, 0).ok, true);
+  assert.equal(engine.placeMachine('inserter', ox + 1, oz + 10, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 2, oz + 10, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 3, oz + 10, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 4, oz + 10, 3).ok, true); // wrong_direction!
+  assert.equal(engine.placeMachine('transport_belt', ox + 5, oz + 10, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 6, oz + 10, 1).ok, true);
+  assert.equal(engine.placeMachine('inserter', ox + 7, oz + 10, 1).ok, true);
+  assert.equal(engine.placeMachine('wooden_chest', ox + 8, oz + 10, 0).ok, true);
+
+  engine.setBeltPlannerOptions({ pruneDeadEndSpurs: true });
+  const brokenTrunkPreview = engine.analyzeBeltCleanupInBox(ox + 1, oz + 9, ox + 7, oz + 11);
+  const brokenTrunkByCoord = new Map(brokenTrunkPreview.findings.map((f) => [`${f.gx},${f.gz}`, f]));
+  assert.equal(brokenTrunkByCoord.get(`${ox + 4},${oz + 10}`)?.kind, 'wrong_direction');
+  assert.equal(
+    brokenTrunkPreview.findings.some((f) => f.kind === 'unused_spur' || f.kind === 'unused_disconnected'),
+    false,
+    'Live trunk belts surrounding a wrong_direction repair must NEVER be pruned as spurs'
+  );
 
   // 5. Route Chain mode & Reset Start
   engine.setBeltPlannerMode('route');

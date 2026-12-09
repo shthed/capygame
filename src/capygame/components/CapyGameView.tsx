@@ -5654,7 +5654,13 @@ export const CapyGameView: React.FC = () => {
     capytorioSelectionOverlayRef.current = null;
     setCapytorioSelectionOverlay(null);
 
-    if (wasCapytorioPress && dragMode === 'belt_route' && wasDragPaint && managerRef.current) {
+    if (
+      wasCapytorioPress &&
+      dragMode === 'belt_route' &&
+      wasDragPaint &&
+      shouldExecutePointerReleaseAction(e.type) &&
+      managerRef.current
+    ) {
       const rect = e.currentTarget.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
