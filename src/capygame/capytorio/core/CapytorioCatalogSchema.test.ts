@@ -47,12 +47,21 @@ import {
   getCapytorioPediaEntry,
 } from './CapytorioPedia.ts';
 
-test('Phase 0A: all 10 canonical .lua packs exist, contain data:extend, zero rocket_control_unit, and are precached in sw.js v3', () => {
+test('Phase 0A: all 10 canonical .lua packs exist, contain data:extend, zero rocket_control_unit, and are precached in sw.js v4', () => {
   assert.equal(CAPYTORIO_LUA_PACK_FILES.length, 10);
   assert.equal(isCapytorioCatalogHydrated(), true);
 
   const swSrc = fs.readFileSync(path.resolve(process.cwd(), 'public/sw.js'), 'utf8');
-  assert.match(swSrc, /const CACHE_GENERATION = 'v3';/, 'public/sw.js must bump CACHE_GENERATION to v3');
+  assert.match(swSrc, /const CACHE_GENERATION = 'v4';/, 'public/sw.js must bump CACHE_GENERATION to v4');
+  assert.ok(
+    swSrc.includes('./data/capytorio/catalog-manifest.json'),
+    'public/sw.js must precache ./data/capytorio/catalog-manifest.json for offline PWA support'
+  );
+  assert.ok(
+    swSrc.includes("url.pathname.includes('/data/capytorio/')") &&
+      swSrc.includes("url.pathname.endsWith('/catalog-manifest.json')"),
+    'public/sw.js must serve /data/capytorio/ and catalog-manifest.json network-first so updates never serve stale cached item shapes'
+  );
 
   for (const file of CAPYTORIO_LUA_PACK_FILES) {
     const fullPath = path.resolve(process.cwd(), 'public/data/capytorio', file);
@@ -762,7 +771,7 @@ test('Phase 2 perf invariants: precompiled catalog-manifest.json parity, tiered 
       items: Record<string, unknown>;
     };
   };
-  assert.equal(manifest.schemaVersion, 1);
+  assert.equal(manifest.schemaVersion, 2);
 
   const rawPacks = readAllCanonicalLuaPacksFromNodeDisk();
   assert.ok(rawPacks, 'readAllCanonicalLuaPacksFromNodeDisk() must load all 10 canonical .lua packs');

@@ -4,7 +4,7 @@
 const SCOPE_PATH = new URL('./', self.location).pathname;
 const IS_PREVIEW_OR_BETA_SCOPE = /\/(?:beta|pull|alpha|PR)(?:\/|$)/i.test(SCOPE_PATH);
 const CACHE_PREFIX = 'capygame-cache-';
-const CACHE_GENERATION = 'v3';
+const CACHE_GENERATION = 'v4';
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_GENERATION}:${SCOPE_PATH}`;
 
 const PRECACHE_RELATIVE_URLS = [
@@ -13,6 +13,7 @@ const PRECACHE_RELATIVE_URLS = [
   './manifest.webmanifest',
   './privacy.html',
   './terms.html',
+  './data/capytorio/catalog-manifest.json',
   './data/capytorio/items.lua',
   './data/capytorio/fluids.lua',
   './data/capytorio/entities.lua',
@@ -203,7 +204,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 2. Vite dev modules & hot-editable Capytorio .lua definitions: Network-first online, Cache-fallback offline
+  // 2. Vite dev modules, precompiled Capytorio catalog manifest & .lua definitions: Network-first online, Cache-fallback offline
   const isDevModule =
     url.pathname.includes('/@vite/') ||
     url.pathname.includes('/@react-refresh') ||
@@ -212,6 +213,8 @@ self.addEventListener('fetch', (event) => {
     url.pathname.includes('/src/') ||
     url.pathname.includes('/node_modules/') ||
     url.pathname.endsWith('.lua') ||
+    url.pathname.includes('/data/capytorio/') ||
+    url.pathname.endsWith('/catalog-manifest.json') ||
     url.search.includes('worker_file') ||
     url.search.includes('import');
 

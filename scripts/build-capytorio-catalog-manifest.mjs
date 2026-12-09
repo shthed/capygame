@@ -26,7 +26,7 @@ const catalog = parseCapytorioLuaPackBundle(packs, {
 });
 
 const payload = JSON.stringify({
-  schemaVersion: 1,
+  schemaVersion: 2,
   catalog,
 });
 
