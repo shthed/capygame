@@ -393,7 +393,7 @@ test('Wube Software / Factorio attribution and CapyGame bug-report links stay sy
 test('Source-available noncommercial dual license, third-party attribution, debug gallery cleanup, and public mirror exclusions', () => {
   const root = process.cwd();
 
-  // 1. Package metadata declares SEE LICENSE IN LICENSE (custom PolyForm 1.0.0 + Reciprocity terms)
+  // 1. Package metadata declares SEE LICENSE IN LICENSE (CapyBoop Games Noncommercial Share-Alike v1.0)
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as {
     license?: string;
   };
@@ -411,7 +411,7 @@ test('Source-available noncommercial dual license, third-party attribution, debu
     'package-lock.json packages[""].license must be SEE LICENSE IN LICENSE'
   );
 
-  // 2. Canonical CapyBoop Games Noncommercial Share-Alike License v1.0 (PolyForm 1.0.0 + Reciprocity) LICENSE exists and legacy LICENSE.md is removed
+  // 2. Canonical CapyBoop Games Noncommercial Share-Alike License v1.0 LICENSE exists and legacy LICENSE.md is removed
   const licensePath = path.join(root, 'LICENSE');
   assert.equal(fs.existsSync(licensePath), true, 'Root LICENSE file must exist');
   assert.equal(
@@ -421,22 +421,23 @@ test('Source-available noncommercial dual license, third-party attribution, debu
   );
   const licenseText = fs.readFileSync(licensePath, 'utf8');
   assert.ok(
-    licenseText.includes(
-      '# CapyBoop Games Noncommercial Share-Alike License v1.0 (Based on PolyForm Noncommercial License 1.0.0)'
-    ),
-    'LICENSE must contain canonical CapyBoop Games Noncommercial Share-Alike License v1.0 header'
+    licenseText.startsWith('# CapyBoop Games Noncommercial Share-Alike License v1.0\n'),
+    'LICENSE must start with canonical CapyBoop Games Noncommercial Share-Alike License v1.0 header'
+  );
+  assert.equal(
+    /polyform|polyformproject\.org/i.test(licenseText),
+    false,
+    'Modified LICENSE must contain zero mentions of PolyForm or polyformproject.org'
   );
   assert.ok(
-    licenseText.includes('https://polyformproject.org/licenses/noncommercial/1.0.0'),
-    'LICENSE must include canonical PolyForm Noncommercial 1.0.0 URL'
-  );
-  assert.ok(
-    licenseText.includes('## Noncommercial Purposes') &&
+    licenseText.includes('complete copy of these terms') &&
+      licenseText.includes('## Noncommercial Purposes') &&
       licenseText.includes('## Section 7 — Mandatory Share-Alike and Network Disclosure (Reciprocity)') &&
       licenseText.includes('Source Code Disclosure') &&
+      licenseText.includes('## Third-Party Components') &&
       licenseText.includes('## Commercial Licensing') &&
       licenseText.includes('Required Notice: Copyright © 2026 CapyBoop Games (https://capyboop.com)'),
-    'LICENSE must include PolyForm Noncommercial Purposes, Section 7 Reciprocity, Commercial Licensing, and CapyBoop Games Required Notice'
+    'LICENSE must require complete copy in Notices and include Noncommercial Purposes, Section 7 Reciprocity, Third-Party Components carve-out, Commercial Licensing, and CapyBoop Games Required Notice'
   );
 
   // 3. ASSETS_LICENSE.md declares CC BY-NC-SA 4.0 and references CapyBoop Games Noncommercial Share-Alike License v1.0
@@ -779,7 +780,7 @@ test('Capypedia clickable version/PR badges and bundled project documentation (R
   const parsed = parseProjectDocMarkdown(
     [
       '# CapyGame',
-      '[![Code License](https://img.shields.io/badge/Code-PolyForm-0ea5e9)](./LICENSE)',
+      '[![Code License](https://img.shields.io/badge/Code-CapyBoop_NC--SA_v1.0-0ea5e9)](./LICENSE)',
       '## Modes',
       '- **Capytorio**: See [`CAPYTORIO.md`](./CAPYTORIO.md)',
       '```bash',

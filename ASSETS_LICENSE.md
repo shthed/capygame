@@ -11,7 +11,7 @@ All original creative assets in **CapyGame** are licensed under the **Creative C
 
 CapyGame separates software source code, original creative media, and third-party components into three clear licenses:
 
-- **Source Code (`CapyBoop Games Noncommercial Share-Alike License v1.0`)**: All game, engine, shader, worker, build, and web shell source code (`src/`, `scripts/`, `public/*.html`, `public/*.js`, and configuration files) is licensed under the **CapyBoop Games Noncommercial Share-Alike License v1.0** (based on PolyForm Noncommercial License 1.0.0 with Section 7 Mandatory Share-Alike & Network Disclosure). See [`LICENSE`](./LICENSE).
+- **Source Code (`CapyBoop Games Noncommercial Share-Alike License v1.0`)**: All game, engine, shader, worker, build, and web shell source code (`src/`, `scripts/`, `public/*.html`, `public/*.js`, and configuration files) is licensed under the **CapyBoop Games Noncommercial Share-Alike License v1.0** (noncommercial source-available with Section 7 Mandatory Share-Alike & Network Disclosure). See [`LICENSE`](./LICENSE).
 - **Original Creative Assets (`CC BY-NC-SA 4.0`)**: All original art, 3D models, procedural and static textures, icons, screenshots, store graphics, music, sound effects, and creative media assets in this repository are licensed under **CC BY-NC-SA 4.0** (this file).
 - **Third-Party Components**: Vendored third-party code, prototype reference notices, and open-source libraries retain their respective licenses and copyright notices. See [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md).
 
