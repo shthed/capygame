@@ -84,8 +84,6 @@ const BLOCK_DEBUG_COLORS: readonly number[] = [
 
 const MAX_BLOCK_LINE_SEGMENTS = 4096;
 const ORBITAL_HIDE_ALTITUDE = 420;
-const CULL_DIST_METERS = 420;
-const CULL_DIST_SQ = CULL_DIST_METERS * CULL_DIST_METERS;
 
 const CAP_TIES = 8192;
 const CAP_RAILS = 12288;
@@ -791,12 +789,9 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     }
     this.root.visible = true;
 
-    const camLocalX = camX - CAPYTORIO_WORLD_ORIGIN_X;
-    const camLocalZ = camZ - CAPYTORIO_WORLD_ORIGIN_Z;
-
-    this.syncRailNetwork(railNetwork, camLocalX, camLocalZ, showSignalBlocks);
+    this.syncRailNetwork(railNetwork, showSignalBlocks);
     this.syncPersistentGhosts(railNetwork);
-    this.syncVehicles(vehicleSystem, camLocalX, camLocalZ);
+    this.syncVehicles(vehicleSystem);
     this.syncPlannerPreview(plannerPreview, hoverGhost, _timeSec, railNetwork, embarkedTrainId);
   }
 
@@ -868,8 +863,6 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
 
   private syncRailNetwork(
     railNetwork: CapytorioRailNetworkHandle | null,
-    camLocalX: number,
-    camLocalZ: number,
     showSignalBlocks: boolean
   ): void {
     const topoRev = railNetwork?.topologyRevision ?? -1;
@@ -1063,15 +1056,12 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     let couplerCount = 0;
 
     if (railNetwork) {
-      // 5. Rail Signals & Chain Signals (camera-local culled, emissive lamp color)
+      // 5. Rail Signals & Chain Signals (always draw across full factory, emissive lamp color)
       const signals = railNetwork.getAllSignals();
       for (let i = 0; i < signals.length && signalCount < CAP_SIGNALS; i++) {
         const sig = signals[i];
         const lx = sig.gx * CAPYTORIO_TILE_SIZE;
         const lz = sig.gz * CAPYTORIO_TILE_SIZE;
-        const cdx = lx - camLocalX;
-        const cdz = lz - camLocalZ;
-        if (cdx * cdx + cdz * cdz > CULL_DIST_SQ) continue;
 
         const baseY = sig.elevated ? CAPYTORIO_ELEVATED_RAIL_Y : CAPYTORIO_GROUND_RAIL_Y;
         const yaw = dir16ToYaw(sig.dir16);
@@ -1091,7 +1081,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
         signalCount++;
       }
 
-      // 6. Articulated Rolling Stock (camera-local culled, detailed multi-layer models)
+      // 6. Articulated Rolling Stock (always draw across full factory, detailed multi-layer models)
       const trains = railNetwork.getAllTrains();
       for (let t = 0; t < trains.length; t++) {
         const cars = trains[t].cars;
@@ -1099,9 +1089,6 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
           const car = cars[c];
           const lx = car.lx;
           const lz = car.lz;
-          const cdx = lx - camLocalX;
-          const cdz = lz - camLocalZ;
-          if (cdx * cdx + cdz * cdz > CULL_DIST_SQ) continue;
           const basePitch = car.pitch ?? 0;
           const renderYaw = car.reversed ? car.yaw + Math.PI : car.yaw;
           const renderPitch = car.reversed ? -basePitch : basePitch;
@@ -1306,9 +1293,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
   }
 
   private syncVehicles(
-    vehicleSystem: CapytorioVehicleSystemHandle | null,
-    camLocalX: number,
-    camLocalZ: number
+    vehicleSystem: CapytorioVehicleSystemHandle | null
   ): void {
     let carCount = 0;
     let tankCount = 0;
@@ -1322,9 +1307,6 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
         const v = vehicles[i];
         const lx = v.lx;
         const lz = v.lz;
-        const cdx = lx - camLocalX;
-        const cdz = lz - camLocalZ;
-        if (cdx * cdx + cdz * cdz > CULL_DIST_SQ) continue;
 
         if (v.kind === 'car' && carCount < CAP_VEHICLES) {
           _dummy.position.set(lx, v.ly, lz);

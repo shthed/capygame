@@ -481,3 +481,128 @@ test('Capytorio3DRenderer dynamically grows belt-item InstancedMesh pools past i
     renderer.dispose();
   }
 });
+
+test('Capytorio3DRenderer always draws the entire factory regardless of horizontal distance or adaptive LOD contraction and grows belt pools past 3,072', async () => {
+  await ensureCapytorioCatalogLoaded();
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+
+  // Place furnaces, belts with items, and pipes at extreme west (-120) and east (+120) coordinates
+  // (600 m apart, well beyond the legacy 100–130 m horizontal cutoff).
+  const placedFarKeys: string[] = [];
+  const farZones = [-120, 120];
+  let farBeltsPlaced = 0;
+  let farPipesPlaced = 0;
+  for (const baseGx of farZones) {
+    let placedFurnace = false;
+    for (let dx = 0; dx <= 16 && !placedFurnace; dx += 4) {
+      for (let dz = -12; dz <= 12 && !placedFurnace; dz += 4) {
+        const res = engine.placeMachine('electric_furnace', baseGx + dx, dz, 0);
+        if (res.ok) {
+          const m = engine.getMachineAt(baseGx + dx, dz)!;
+          placedFarKeys.push(`${m.gx},${m.gz}`);
+          placedFurnace = true;
+        }
+      }
+    }
+    assert.ok(placedFurnace, `Expected far electric_furnace placement near gx=${baseGx}`);
+
+    let placedBelt = false;
+    for (let dx = 0; dx <= 16 && !placedBelt; dx++) {
+      for (let dz = 16; dz <= 28 && !placedBelt; dz++) {
+        const res = engine.placeMachine('transport_belt', baseGx + dx, dz, 1);
+        if (res.ok) {
+          const m = engine.getMachineAt(baseGx + dx, dz)!;
+          m.beltItems.push({
+            uid: 800000 + farBeltsPlaced,
+            item: 'copper_plate',
+            progress: 0.5,
+            lane: 0,
+          });
+          farBeltsPlaced++;
+          placedBelt = true;
+        }
+      }
+    }
+    assert.ok(placedBelt, `Expected far transport_belt placement near gx=${baseGx}`);
+
+    let placedPipe = false;
+    for (let dx = 0; dx <= 16 && !placedPipe; dx++) {
+      for (let dz = -28; dz <= -16 && !placedPipe; dz++) {
+        const res = engine.placeMachine('pipe', baseGx + dx, dz, 0);
+        if (res.ok) {
+          farPipesPlaced++;
+          placedPipe = true;
+        }
+      }
+    }
+    assert.ok(placedPipe, `Expected far pipe placement near gx=${baseGx}`);
+  }
+
+  // Also test dynamic straight belt pool growth past initial 3,072 capacity
+  let totalStraightBelts = farBeltsPlaced;
+  for (let gx = -45; gx <= 45 && totalStraightBelts < 3200; gx++) {
+    for (let gz = -45; gz <= 45 && totalStraightBelts < 3200; gz++) {
+      const res = engine.placeMachine('transport_belt', gx, gz, 1);
+      if (res.ok) {
+        totalStraightBelts++;
+      }
+    }
+  }
+  assert.ok(
+    totalStraightBelts > 3072,
+    `Expected >3,072 straight belts placed for dynamic growth test, got ${totalStraightBelts}`
+  );
+
+  const renderer = new Capytorio3DRenderer();
+  try {
+    // Force adaptive LOD into Max Relief (viewDistanceScale = 0.42) and sync at 175 m altitude
+    (
+      renderer as unknown as { adaptiveLod: { viewDistanceScale: number } }
+    ).adaptiveLod.viewDistanceScale = 0.42;
+
+    const camX = capytorioGridToWorldX(0);
+    const camZ = capytorioGridToWorldZ(0);
+    renderer.sync(engine, camX, camZ, 0.016, 1.0, true, 175);
+
+    const internal = renderer as unknown as {
+      activeMachineGroups: Map<string, THREE.Group>;
+      beltChassisInstanced: THREE.InstancedMesh;
+      itemInstancedByShape: Record<CapytorioItemShape, THREE.InstancedMesh>;
+      fluidPipeRenderer: { hubMesh: THREE.InstancedMesh };
+    };
+
+    for (const k of placedFarKeys) {
+      assert.ok(
+        internal.activeMachineGroups.has(k),
+        `Far machine at (${k}) must always render even under Max Relief LOD`
+      );
+    }
+    assert.equal(
+      internal.beltChassisInstanced.count,
+      totalStraightBelts,
+      'All straight belts across the entire factory must render without horizontal culling or 3,072 cap clipping'
+    );
+    assert.ok(
+      internal.beltChassisInstanced.instanceMatrix.count >= totalStraightBelts,
+      `beltChassisInstanced pool should dynamically grow >= ${totalStraightBelts}, got ${internal.beltChassisInstanced.instanceMatrix.count}`
+    );
+    assert.equal(
+      internal.beltChassisInstanced.visible,
+      true,
+      'Grown beltChassisInstanced must stay tracked by autoCullInstancedMeshes and remain visible'
+    );
+    assert.equal(
+      internal.itemInstancedByShape.plate.count,
+      farBeltsPlaced,
+      'Belt items on far west/east belts must always render'
+    );
+    assert.equal(
+      internal.fluidPipeRenderer.hubMesh.count,
+      farPipesPlaced,
+      'Fluid pipes on far west/east wings must always render'
+    );
+  } finally {
+    renderer.dispose();
+  }
+});
