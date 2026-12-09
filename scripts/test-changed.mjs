@@ -29,7 +29,7 @@ const HEAVY_TUTORIAL_SET = new Set(HEAVY_TUTORIAL_SUITES);
  *   and `CapytorioCoalPowerTutorial.test.ts`) are deferred to local dev verification (`npm run test:unit` /
  *   `npm run test:unit:capytorio` / `npm run test:unit:tutorial:soak`) and replaced with the fast
  *   `CapytorioTutorialPlannerCore.test.ts` contract suite so CI finishes in seconds.
- * - An empty changed-file list falls back to `CI_SMOKE_SUITES` rather than running all 30 suites.
+ * - An empty changed-file list falls back to `CI_SMOKE_SUITES` rather than running the full suite.
  */
 export function selectTestSuitesForFiles(changedFiles, options = {}) {
   const ciMode = Boolean(options?.ci);
@@ -59,16 +59,30 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       continue;
     }
 
-    // Core shared types/config/build/workflow files can affect multiple subsystems
+    // Fast static repository, CI workflow, manifest, headers & build contract files
+    if (
+      file.startsWith('.github/workflows/') ||
+      file.startsWith('.github/scripts/') ||
+      file.startsWith('scripts/') ||
+      file === 'public/_headers' ||
+      file === 'public/manifest.webmanifest' ||
+      file === 'public/.well-known/assetlinks.json' ||
+      file === 'index.html' ||
+      file === 'src/index.css'
+    ) {
+      add('src/capygame/services/RepoContracts.test.ts');
+      continue;
+    }
+
+    // Core shared types/config/build files can affect multiple subsystems
     if (
       file === 'src/capygame/types.ts' ||
       file === 'vite.config.ts' ||
       file === 'package.json' ||
       file === 'twa-manifest.json' ||
-      file.startsWith('src/capygame/config/') ||
-      file.startsWith('.github/workflows/') ||
-      file.startsWith('scripts/')
+      file.startsWith('src/capygame/config/')
     ) {
+      add('src/capygame/services/RepoContracts.test.ts');
       add('src/capygame/services/ProgressionAndPhysics.test.ts');
       if (file === 'src/capygame/types.ts' || file === 'vite.config.ts') {
         add('src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts');
@@ -240,6 +254,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
         'src/capygame/capytorio/networks/CapytorioFluidNetwork.test.ts',
         'src/capygame/capytorio/networks/CapytorioStatsHistory.test.ts',
         'src/capygame/capytorio/sim/CapytorioSpaceAndRemoteView.test.ts',
+        'src/capygame/capytorio/sim/CapytorioQolImprovements.test.ts',
         'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts'
       );
       continue;
@@ -274,6 +289,49 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       file.includes('CapytorioSlotIcon')
     ) {
       add('src/capygame/capytorio/ui/CapytorioInventoryLogic.test.ts');
+      if (file.includes('CapytorioQuickbar')) {
+        add('src/capygame/services/RepoContracts.test.ts');
+      }
+      continue;
+    }
+    if (
+      file.startsWith('src/capygame/capytorio/icons/') ||
+      file.startsWith('src/capygame/capytorio/render/') ||
+      file.includes('CapytorioItemModelBuilder') ||
+      file.includes('CapytorioAltIconRenderer') ||
+      file.includes('CapytorioMeshBuilder') ||
+      file.includes('CapytorioVariantModels')
+    ) {
+      add(
+        'src/capygame/capytorio/render/CapytorioItemVisualAudit.test.ts',
+        'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts'
+      );
+      continue;
+    }
+    if (file.includes('CapytorioSpoilageSystem')) {
+      add(
+        'src/capygame/capytorio/sim/CapytorioSpoilageSystem.test.ts',
+        'src/capygame/capytorio/planets/CapytorioPlanetsWave2.test.ts'
+      );
+      continue;
+    }
+    if (
+      file.includes('CapytorioSmartDragPlanner') ||
+      file.includes('CapytorioHeroPathfinder') ||
+      file.includes('CapytorioPlayController')
+    ) {
+      add(
+        'src/capygame/capytorio/sim/CapytorioQolImprovements.test.ts',
+        'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts'
+      );
+      continue;
+    }
+    if (
+      file.includes('CapytorioUps') ||
+      file.includes('capytorioBackgroundSim.worker') ||
+      file.includes('SpatialHashGrid2D')
+    ) {
+      add('src/capygame/capytorio/sim/CapytorioUpsAndOptimization.test.ts');
       continue;
     }
     if (file.startsWith('src/capygame/capytorio/simlab/')) {
@@ -290,24 +348,11 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       file.includes('CapytorioBlueprint') ||
       file.startsWith('public/data/capytorio/')
     ) {
-      add(
-        'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts',
-        'src/capygame/capytorio/core/CapytorioCatalogSchema.test.ts',
-        'src/capygame/capytorio/core/CapytorioBlueprint20Parity.test.ts',
-        'src/capygame/capytorio/sim/CapytorioPhase0B.test.ts',
-        'src/capygame/capytorio/rail/CapytorioRailwaysAndVehicles.test.ts',
-        'src/capygame/capytorio/dogs/CapytorioFallenTreesAndDogs.test.ts',
-        'src/capygame/capytorio/dogs/CapytorioSausageDogs.test.ts',
-        'src/capygame/capytorio/sim/CapytorioSpaceAndRemoteView.test.ts',
-        'src/capygame/capytorio/planets/CapytorioPlanetsWave1.test.ts',
-        'src/capygame/capytorio/planets/CapytorioPlanetsWave2.test.ts',
-        'src/capygame/capytorio/core/CapytorioLogisticsMath.test.ts',
-        'src/capygame/capytorio/networks/CapytorioElectricNetwork.test.ts',
-        'src/capygame/capytorio/networks/CapytorioFluidNetwork.test.ts',
-        'src/capygame/capytorio/networks/CapytorioStatsHistory.test.ts',
-        'src/capygame/capytorio/ui/CapytorioInventoryLogic.test.ts',
-        'src/capygame/capytorio/simlab/SimLabRunner.test.ts'
-      );
+      for (const s of SUITE_GROUPS.capytorio) {
+        if (!HEAVY_TUTORIAL_SET.has(s)) {
+          add(s);
+        }
+      }
       continue;
     }
 
@@ -348,7 +393,13 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
         'src/capygame/engine/physics/CapyAnatomyExplorerMath.test.ts'
       );
       if (file.includes('NativeBridge')) {
-        add('src/capygame/engine/UrlHashRoute.test.ts');
+        add(
+          'src/capygame/engine/UrlHashRoute.test.ts',
+          'src/capygame/services/RepoContracts.test.ts'
+        );
+      }
+      if (file === 'public/sw.js' || file.includes('PwaService')) {
+        add('src/capygame/services/RepoContracts.test.ts');
       }
       if (file.includes('QuadrupedGait')) {
         add(
@@ -401,6 +452,9 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     }
     if (file.includes('TutorialCatalog') || file.includes('AboutModal') || file === 'public/terms.html') {
       add('src/capygame/engine/TutorialCatalog.test.ts');
+      if (file === 'public/terms.html') {
+        add('src/capygame/services/RepoContracts.test.ts');
+      }
       continue;
     }
     if (file.includes('FocusGuard')) {
@@ -416,6 +470,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     }
     if (file === 'src/capygame/engine/PlayStyleManager.ts' || file === 'src/capygame/components/CapyGameView.tsx') {
       add(
+        'src/capygame/services/RepoContracts.test.ts',
         'src/capygame/services/ProgressionAndPhysics.test.ts',
         'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts',
         'src/capygame/capytorio/sim/CapytorioSpaceAndRemoteView.test.ts',
@@ -427,12 +482,14 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     if (file.includes('CapyOrgansMenu') || file.includes('TelemetryReadout')) {
       add(
         'src/capygame/engine/physics/CapyAnatomyExplorerMath.test.ts',
-        'src/capygame/services/ProgressionAndPhysics.test.ts'
+        'src/capygame/services/ProgressionAndPhysics.test.ts',
+        'src/capygame/services/RepoContracts.test.ts'
       );
       continue;
     }
     if (file.startsWith('src/capygame/components/')) {
       add(
+        'src/capygame/services/RepoContracts.test.ts',
         'src/capygame/services/ProgressionAndPhysics.test.ts',
         'src/capygame/engine/TutorialCatalog.test.ts'
       );
@@ -451,7 +508,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     ) {
       add(
         'src/capygame/engine/TutorialCatalog.test.ts',
-        'src/capygame/services/ProgressionAndPhysics.test.ts'
+        'src/capygame/services/RepoContracts.test.ts'
       );
       continue;
     }
