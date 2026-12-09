@@ -2,9 +2,13 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.109.4] - 2026-12-09 ([#161](https://github.com/shthed/capygame/pull/161))
+## [1.109.5] - 2026-12-09 ([#161](https://github.com/shthed/capygame/pull/161))
 
 - Fixed Capytorio 3D cliffs disappearing near viewport edges when zoomed out, panning on wide displays, or when adaptive FPS throttling trims foliage radius: decoupled cliff rendering from tree/ore tile budgets into a zero-allocation perspective frustum pass (`computeCapytorioCliffFrustumBounds` in `CapytorioAdaptiveLod.ts`) backed by per-chunk cliff tile indices (`getCapytorioChunkCliffTileIndices` and `MAX_CACHED_FULL_CHUNKS = 1024` in `CapytorioTerrainGen.ts`), dynamic cliff pool growth up to `16,384` instances, and flush Ring 0 clipmap skirt grounding outside `groundDeck` (`CapytorioMeshBuilder.ts`). *(Est. ~4h by hand / ~15m AI)*
+
+## [1.109.4] - 2026-12-09 ([#162](https://github.com/shthed/capygame/pull/162))
+
+- Expanded high-leverage runtime unit coverage across previously untested subsystems (`54` total / `51` fast suites) and fixed two real production bugs uncovered during testing: extracted zero-allocation pure gameplay/transition kernels into `ForestGamesLogic.ts` (all 4 Forest Games modes) and `UniverseTierTransitionMath.ts` (all `10^+30 m` to `10^-35 m` Infinite Zoom bands) wired directly into `PlayStyleManager.ts` and `SeamlessUniverseSimulator.ts`, added direct runtime tests for `public/sw.js` + `PwaService.ts`, all 4 off-thread Web Workers (`physics.worker.ts`, `factorySave.worker.ts`, `capytorioTerrain.worker.ts`, `pbrTextureBaker.worker.ts`), `CapytorioSerializer` / `CapytorioBlueprintService` / `CapytorioCraftingQueue`, `AudioService` (mocked Web Audio) + `NativeBridge`, plus CloudSync 403/429/503, dangling IDB pointer, and multi-chunk UTF-8 worker edge cases. Fixed `PwaService.ts` warming stale `capygame-cache-v2` instead of `capygame-cache-v4` matching `public/sw.js`, and added fail-open `try/catch` handling around `ANALYTICS_RATE_LIMITER.limit()` in `worker/index.ts`. *(Est. ~2d by hand / ~22m AI)*
 
 ## [1.109.3] - 2026-12-09 ([#157](https://github.com/shthed/capygame/pull/157))
 

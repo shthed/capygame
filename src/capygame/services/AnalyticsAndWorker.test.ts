@@ -537,3 +537,70 @@ test('GameAnalyticsService batches building_action/menu_action counters and forw
     else (globalThis as Record<string, unknown>).document = prevDoc;
   }
 });
+
+test('worker/index.ts: handles rate-limiter exceptions (fail-open), missing GAME_ANALYTICS no-op, multi-chunk UTF-8 body splits, and X-Forwarded-For IP extraction', async () => {
+  const workerMod = await import('../../../worker/index');
+
+  const payload = JSON.stringify({
+    appVersion: '1.109.3',
+    platform: 'web',
+    sessionNonce: 'utf8nonce12345',
+    viewportBucket: 'desktop',
+    events: [
+      {
+        name: 'menu_action',
+        count: 1,
+        contextPrimary: 'capypedia',
+        contextSecondary: 'capy_yuzu_🍊',
+      },
+    ],
+  });
+
+  // Split the UTF-8 payload right across a 4-byte emoji byte boundary to verify TextDecoder merges chunks before decoding
+  const encoded = new TextEncoder().encode(payload);
+  const emojiByteIdx = encoded.indexOf(0xf0);
+  assert.ok(emojiByteIdx > 0, 'Payload must contain multi-byte UTF-8 sequence');
+  const chunkA = encoded.subarray(0, emojiByteIdx + 2);
+  const chunkB = encoded.subarray(emojiByteIdx + 2);
+  const streamedBody = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(chunkA);
+      controller.enqueue(chunkB);
+      controller.close();
+    },
+  });
+
+  let observedRateKey = '';
+  const throwingLimiter = {
+    async limit(opts: { key: string }) {
+      observedRateKey = opts.key;
+      throw new Error('rate limiter transient outage');
+    },
+  };
+
+  const req = new Request('https://capyboop.com/api/analytics', {
+    method: 'POST',
+    headers: {
+      Origin: 'https://capyboop.com',
+      'Content-Type': 'application/json',
+      'X-Forwarded-For': '203.0.113.42\u0007, 198.51.100.1',
+    },
+    body: streamedBody,
+    duplex: 'half',
+  } as RequestInit);
+
+  // Missing GAME_ANALYTICS dataset + throwing rate limiter must fail-open and return 204 no-op cleanly
+  const res = await workerMod.default.fetch(req, {
+    ASSETS: { fetch: async () => new Response('not found', { status: 404 }) },
+    ANALYTICS_RATE_LIMITER: throwingLimiter,
+    GAME_ANALYTICS: undefined,
+  });
+  assert.equal(res.status, 204);
+  assert.equal(
+    observedRateKey,
+    'analytics:203.0.113.42',
+    'extractClientIp must fall back to first X-Forwarded-For hop and strip control chars'
+  );
+  assert.equal(res.headers.get('X-Content-Type-Options'), 'nosniff');
+});
+

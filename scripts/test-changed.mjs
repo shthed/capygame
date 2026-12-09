@@ -273,6 +273,21 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
         'src/capygame/capytorio/networks/CapytorioTilesAndCliffs.test.ts',
         'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts'
       );
+      if (file.includes('capytorioTerrain.worker')) {
+        add('src/capygame/engine/physics/WorkerProtocols.test.ts');
+      }
+      continue;
+    }
+    if (
+      file.includes('CapytorioSerializer') ||
+      file.includes('CapytorioBlueprintService') ||
+      file.includes('CapytorioCraftingQueue')
+    ) {
+      add(
+        'src/capygame/capytorio/core/CapytorioPersistenceAndCrafting.test.ts',
+        'src/capygame/capytorio/core/CapytorioBlueprint20Parity.test.ts',
+        'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts'
+      );
       continue;
     }
     if (file.includes('CapytorioLogisticsMath')) {
@@ -365,7 +380,10 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       continue;
     }
     if (file.includes('Audio')) {
-      add('src/capygame/services/AudioSynthesisMath.test.ts');
+      add(
+        'src/capygame/services/AudioSynthesisMath.test.ts',
+        'src/capygame/services/AudioAndNativeBridge.test.ts'
+      );
       continue;
     }
     if (file.startsWith('worker/') || file.includes('Feedback') || file.includes('Analytics')) {
@@ -378,6 +396,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     if (
       file.includes('ProgressionService') ||
       file.includes('FactoryIndexedDbStore') ||
+      file.includes('factorySave.worker') ||
       file.includes('NativeBridge') ||
       file.includes('PwaService') ||
       file.startsWith('src/capygame/engine/physics/') ||
@@ -394,12 +413,19 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       );
       if (file.includes('NativeBridge')) {
         add(
+          'src/capygame/services/AudioAndNativeBridge.test.ts',
           'src/capygame/engine/UrlHashRoute.test.ts',
           'src/capygame/services/RepoContracts.test.ts'
         );
       }
       if (file === 'public/sw.js' || file.includes('PwaService')) {
-        add('src/capygame/services/RepoContracts.test.ts');
+        add(
+          'src/services/ServiceWorkerAndPwa.test.ts',
+          'src/capygame/services/RepoContracts.test.ts'
+        );
+      }
+      if (file.includes('physics.worker') || file.includes('factorySave.worker')) {
+        add('src/capygame/engine/physics/WorkerProtocols.test.ts');
       }
       if (file.includes('QuadrupedGait')) {
         add(
@@ -425,7 +451,13 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       file.includes('ChronoVessel') ||
       file.startsWith('src/capygame/engine/gpu/')
     ) {
-      add('src/capygame/engine/UniverseAndGpuMath.test.ts');
+      add(
+        'src/capygame/engine/UniverseAndGpuMath.test.ts',
+        'src/capygame/universe/UniverseTierTransitionMath.test.ts'
+      );
+      if (file.includes('pbrTextureBaker.worker') || file.includes('PbrTextureBakeKernel')) {
+        add('src/capygame/engine/physics/WorkerProtocols.test.ts');
+      }
       if (file.startsWith('src/capygame/universe/ui/')) {
         add('src/capygame/services/ProgressionAndPhysics.test.ts');
       }
@@ -440,6 +472,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     ) {
       add(
         'src/capygame/forest/ForestPlacementMath.test.ts',
+        'src/capygame/forest/ForestGamesLogic.test.ts',
         'src/capygame/services/ProgressionAndPhysics.test.ts',
         'src/capygame/engine/physics/CapyBiomechanicsAndHeatAvoidance.test.ts',
         'src/capygame/engine/physics/CapyAnatomyExplorerMath.test.ts'
@@ -472,9 +505,11 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       add(
         'src/capygame/services/RepoContracts.test.ts',
         'src/capygame/services/ProgressionAndPhysics.test.ts',
+        'src/capygame/forest/ForestGamesLogic.test.ts',
         'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts',
         'src/capygame/capytorio/sim/CapytorioSpaceAndRemoteView.test.ts',
         'src/capygame/engine/UniverseAndGpuMath.test.ts',
+        'src/capygame/universe/UniverseTierTransitionMath.test.ts',
         'src/capygame/engine/physics/CapyAnatomyExplorerMath.test.ts'
       );
       continue;
