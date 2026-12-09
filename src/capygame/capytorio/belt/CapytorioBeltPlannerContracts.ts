@@ -87,6 +87,7 @@ export interface BeltNetworkInspectorSummary extends BeltNetworkCounts {
   detectedItems: CapytorioItemId[];
   filterItemId: CapytorioItemId | null;
   hasSuggestedOptimization: boolean;
+  firstBrokenCoord: { gx: number; gz: number } | null;
 }
 
 export interface BeltEndpointSnap {
@@ -140,6 +141,7 @@ export interface BeltRoutePreview {
 
 export type BeltCleanupFindingKind =
   | 'unused_disconnected'
+  | 'unused_spur'
   | 'wrong_direction'
   | 'broken_turn'
   | 'reversed_flow'
@@ -186,14 +188,18 @@ export interface BeltCleanupPreview {
   fixBroken: boolean;
   removeUnused: boolean;
   keepBeltsWithItems: boolean;
+  pruneDeadEndSpurs: boolean;
   summary: BeltCleanupSummary;
 }
+
+export type BeltOptimizeStatus = 'idle' | 'suggested' | 'clean' | 'no_network';
 
 export interface BeltPlannerUiSnapshot {
   mode: BeltPlannerMode;
   tierMode: BeltPlannerTierMode;
   replaceExisting: boolean;
   ghostMode: boolean;
+  chainMode: boolean;
   elbowBias: BeltPlannerElbowBias;
   networkScope: BeltNetworkScope;
   networkFilterItemId: CapytorioItemId | null;
@@ -217,10 +223,15 @@ export interface BeltPlannerUiSnapshot {
   routeSavingsTiles: number;
   routeSavingsTurns: number;
   routeFixedBrokenCount: number;
+  optimizeStatus: BeltOptimizeStatus;
+  activeNetworkBeltCount: number;
+  upgradeableNetworkCount: number;
+  upgradeTargetTier: Exclude<BeltPlannerTierMode, 'auto'> | null;
   hasCleanupPreview: boolean;
   cleanupFixBroken: boolean;
   cleanupRemoveUnused: boolean;
   cleanupKeepBeltsWithItems: boolean;
+  cleanupPruneSpurs: boolean;
   cleanupSummary: BeltCleanupSummary | null;
 }
 

@@ -9870,10 +9870,12 @@ export class PlayStyleManager {
     tierMode?: import('../capytorio/belt/CapytorioBeltPlannerContracts').BeltPlannerTierMode;
     replaceExisting?: boolean;
     ghostMode?: boolean;
+    chainMode?: boolean;
     elbowBias?: import('../capytorio/belt/CapytorioBeltPlannerContracts').BeltPlannerElbowBias;
     fixBroken?: boolean;
     removeUnused?: boolean;
     keepBeltsWithItems?: boolean;
+    pruneDeadEndSpurs?: boolean;
   }): void {
     this.capytorioController?.setCapytorioBeltPlannerOptions(patch);
   }
@@ -9900,6 +9902,67 @@ export class PlayStyleManager {
     return this.capytorioController
       ? this.capytorioController.startCapytorioBeltRerouteFromInspected()
       : { ok: false, label: '' };
+  }
+
+  public resetCapytorioBeltPlannerStart(): boolean {
+    return this.capytorioController
+      ? this.capytorioController.resetCapytorioBeltPlannerStart()
+      : false;
+  }
+
+  public beginCapytorioBeltRouteDrag(gx: number, gz: number): boolean {
+    return this.capytorioController
+      ? this.capytorioController.beginCapytorioBeltRouteDrag(gx, gz)
+      : false;
+  }
+
+  public previewCapytorioBeltRouteEndFromNdc(ndcX: number, ndcY: number): boolean {
+    return this.capytorioController
+      ? this.capytorioController.previewCapytorioBeltRouteEndFromNdc(ndcX, ndcY)
+      : false;
+  }
+
+  public lockCapytorioBeltRouteEndFromNdc(ndcX: number, ndcY: number): {
+    ok: boolean;
+    message: string;
+  } {
+    return this.capytorioController
+      ? this.capytorioController.lockCapytorioBeltRouteEndFromNdc(ndcX, ndcY)
+      : { ok: false, message: '' };
+  }
+
+  public traceCapytorioBeltsForInspectedMachine(): { ok: boolean; message: string } {
+    return this.capytorioController
+      ? this.capytorioController.traceCapytorioBeltsForInspectedMachine()
+      : { ok: false, message: 'Belt planner unavailable' };
+  }
+
+  public upgradeCapytorioBeltNetworkTier(forceGhost?: boolean): { ok: boolean; message: string } {
+    return this.capytorioController
+      ? this.capytorioController.upgradeCapytorioBeltNetworkTier(forceGhost)
+      : { ok: false, message: 'Belt planner unavailable' };
+  }
+
+  public scanCapytorioBeltCleanupVisibleScreen(): {
+    ok: boolean;
+    broken: number;
+    unused: number;
+    message: string;
+  } {
+    return this.capytorioController
+      ? this.capytorioController.scanCapytorioBeltCleanupVisibleScreen()
+      : { ok: false, broken: 0, unused: 0, message: 'Belt planner unavailable' };
+  }
+
+  public scanCapytorioBeltCleanupSurface(): {
+    ok: boolean;
+    broken: number;
+    unused: number;
+    message: string;
+  } {
+    return this.capytorioController
+      ? this.capytorioController.scanCapytorioBeltCleanupSurface()
+      : { ok: false, broken: 0, unused: 0, message: 'Belt planner unavailable' };
   }
 
   public cycleCapytorioBeltPlannerElbow():

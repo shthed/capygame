@@ -107,6 +107,10 @@ function computeSelectionBounds(area: BeltCleanupSelectionArea): {
   return { minGx, maxGx, minGz, maxGz };
 }
 
+export function isUnusedCleanupFindingKind(kind: BeltCleanupFinding['kind']): boolean {
+  return kind === 'unused_disconnected' || kind === 'unused_spur';
+}
+
 export function recomputeBeltCleanupSummary(
   findings: readonly BeltCleanupFinding[],
   fixBroken: boolean,
@@ -121,7 +125,7 @@ export function recomputeBeltCleanupSummary(
 
   for (let i = 0; i < findings.length; i++) {
     const f = findings[i];
-    if (f.kind === 'unused_disconnected') {
+    if (isUnusedCleanupFindingKind(f.kind)) {
       totalUnused++;
       if (keepBeltsWithItems && f.hasItems) {
         protectedWithItems++;
@@ -149,7 +153,7 @@ export function isCleanupFindingActionable(
   finding: BeltCleanupFinding,
   preview: Pick<BeltCleanupPreview, 'fixBroken' | 'removeUnused' | 'keepBeltsWithItems'>
 ): boolean {
-  if (finding.kind === 'unused_disconnected') {
+  if (isUnusedCleanupFindingKind(finding.kind)) {
     if (!preview.removeUnused) return false;
     if (preview.keepBeltsWithItems && finding.hasItems) return false;
     return true;
@@ -159,7 +163,7 @@ export function isCleanupFindingActionable(
 
 /**
  * Analyzes all belts/tunnels/splitters inside `area` and returns an interactive preview
- * containing both unused/disconnected belts and broken-orientation repair suggestions.
+ * containing both unused/disconnected belts (and optional dead-end spurs) and broken-orientation repairs.
  */
 export function analyzeBeltCleanupArea(
   engine: BeltPlannerEngineView,
@@ -168,11 +172,13 @@ export function analyzeBeltCleanupArea(
     fixBroken?: boolean;
     removeUnused?: boolean;
     keepBeltsWithItems?: boolean;
+    pruneDeadEndSpurs?: boolean;
   } = {}
 ): BeltCleanupPreview {
   const fixBroken = options.fixBroken ?? true;
   const removeUnused = options.removeUnused ?? true;
   const keepBeltsWithItems = options.keepBeltsWithItems ?? true;
+  const pruneDeadEndSpurs = options.pruneDeadEndSpurs ?? false;
 
   const bounds = computeSelectionBounds(rawArea);
   const area: BeltCleanupSelectionArea =
@@ -213,6 +219,7 @@ export function analyzeBeltCleanupArea(
       fixBroken,
       removeUnused,
       keepBeltsWithItems,
+      pruneDeadEndSpurs,
       summary: recomputeBeltCleanupSummary([], fixBroken, removeUnused, keepBeltsWithItems),
     };
   }
@@ -650,6 +657,58 @@ export function analyzeBeltCleanupArea(
     }
   }
 
+  // 6. Pass D (optional) — Prune dead-end belt spurs attached to live lines
+  //    Iteratively peels selected plain belts that are NOT touched by any machine/inserter
+  //    and have zero remaining downstream belt feeds (or zero remaining upstream feeds) so
+  //    abandoned stubs off a live bus can be cleaned without touching the live trunk itself.
+  if (pruneDeadEndSpurs) {
+    const prunedIds = new Set<number>();
+    let changed = true;
+    let safetyIter = 0;
+    while (changed && safetyIter < 128) {
+      changed = false;
+      safetyIter++;
+      for (const m of selectedBelts.values()) {
+        if (m.type !== 'belt') continue;
+        if (findingsByMachine.has(m.id) || prunedIds.has(m.id)) continue;
+        if (machineTouchedTiles.has(coordKey(m.gx, m.gz))) continue;
+
+        collectDownstreamBeltNeighbors(engine, m, downScratch);
+        let activeDown = 0;
+        for (let i = 0; i < downScratch.length; i++) {
+          const nb = downScratch[i];
+          if (!prunedIds.has(nb.id) && !findingsByMachine.has(nb.id)) activeDown++;
+        }
+
+        collectUpstreamBeltNeighbors(engine, m, upScratch);
+        let activeUp = 0;
+        for (let i = 0; i < upScratch.length; i++) {
+          const nb = upScratch[i];
+          if (!prunedIds.has(nb.id) && !findingsByMachine.has(nb.id)) activeUp++;
+        }
+
+        const isDeadEndTail = activeDown === 0 && activeUp <= 1;
+        const isUnfedStub = activeUp === 0 && activeDown <= 1;
+        if (isDeadEndTail || isUnfedStub) {
+          prunedIds.add(m.id);
+          findingsByMachine.set(m.id, {
+            machineId: m.id,
+            gx: m.gx,
+            gz: m.gz,
+            kind: 'unused_spur',
+            currentDir: m.dir,
+            hasItems: m.beltItems.length > 0,
+            itemCount: m.beltItems.length,
+            reason: isDeadEndTail
+              ? 'Dead-end belt spur with no downstream machine or belt'
+              : 'Unfed belt spur with no upstream producer or belt',
+          });
+          changed = true;
+        }
+      }
+    }
+  }
+
   const findings = Array.from(findingsByMachine.values()).sort((a, b) =>
     a.gz !== b.gz ? a.gz - b.gz : a.gx - b.gx
   );
@@ -662,6 +721,7 @@ export function analyzeBeltCleanupArea(
     fixBroken,
     removeUnused,
     keepBeltsWithItems,
+    pruneDeadEndSpurs,
     summary: recomputeBeltCleanupSummary(findings, fixBroken, removeUnused, keepBeltsWithItems),
   };
 }

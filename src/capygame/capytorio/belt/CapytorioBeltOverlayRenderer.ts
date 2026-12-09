@@ -22,7 +22,10 @@ import {
 } from '../core/CapytorioData';
 import { resolveCapytorioPlaceableSpec } from '../core/CapytorioSimConstants';
 import type { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
-import { isCleanupFindingActionable } from './CapytorioBeltCleanupAnalyzer';
+import {
+  isCleanupFindingActionable,
+  isUnusedCleanupFindingKind,
+} from './CapytorioBeltCleanupAnalyzer';
 
 function capytorioGridToWorldX(gx: number): number {
   return CAPYTORIO_WORLD_ORIGIN_X + gx * CAPYTORIO_TILE_SIZE;
@@ -120,6 +123,30 @@ function createBeltChevronTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
+function createRoleOutlineTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.clearRect(0, 0, size, size);
+
+  // Outer soft halo + crisp perimeter border so 3x3/5x5 machine roles stay readable
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+  ctx.lineWidth = 12;
+  ctx.strokeRect(8, 8, size - 16, size - 16);
+
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 5.5;
+  ctx.strokeRect(8, 8, size - 16, size - 16);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export class CapytorioBeltOverlayRenderer {
   public readonly root = new THREE.Group();
 
@@ -131,11 +158,13 @@ export class CapytorioBeltOverlayRenderer {
   private readonly ringGeo: THREE.RingGeometry;
 
   private readonly chevronTex: THREE.CanvasTexture | null;
+  private readonly roleOutlineTex: THREE.CanvasTexture | null;
 
   private readonly padMat: THREE.MeshBasicMaterial;
   private readonly chevronMat: THREE.MeshBasicMaterial;
   private readonly dashMat: THREE.MeshBasicMaterial;
   private readonly rolePadMat: THREE.MeshBasicMaterial;
+  private readonly roleOutlineMat: THREE.MeshBasicMaterial;
   private readonly ghostBeltMat: THREE.MeshBasicMaterial;
   private readonly ghostHoodMat: THREE.MeshBasicMaterial;
   private readonly ringMat: THREE.MeshBasicMaterial;
@@ -144,6 +173,7 @@ export class CapytorioBeltOverlayRenderer {
   private readonly chevronMesh: THREE.InstancedMesh;
   private readonly tunnelDashMesh: THREE.InstancedMesh;
   private readonly rolePadMesh: THREE.InstancedMesh;
+  private readonly roleOutlineMesh: THREE.InstancedMesh;
   private readonly ghostBeltMesh: THREE.InstancedMesh;
   private readonly ghostHoodMesh: THREE.InstancedMesh;
   private readonly anchorRingMesh: THREE.InstancedMesh;
@@ -172,6 +202,7 @@ export class CapytorioBeltOverlayRenderer {
     );
 
     this.chevronTex = createBeltChevronTexture();
+    this.roleOutlineTex = createRoleOutlineTexture();
 
     this.padMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
@@ -201,6 +232,14 @@ export class CapytorioBeltOverlayRenderer {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
+    this.roleOutlineMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: this.roleOutlineTex ?? undefined,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
     this.ghostBeltMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
@@ -225,12 +264,14 @@ export class CapytorioBeltOverlayRenderer {
     this.chevronMesh = this.makePool(this.chevronGeo, this.chevronMat, MAX_CHEVRONS, 16);
     this.tunnelDashMesh = this.makePool(this.dashGeo, this.dashMat, MAX_TUNNEL_DASHES, 14);
     this.rolePadMesh = this.makePool(this.padGeo, this.rolePadMat, MAX_ROLE_PADS, 11);
+    this.roleOutlineMesh = this.makePool(this.padGeo, this.roleOutlineMat, MAX_ROLE_PADS, 15);
     this.ghostBeltMesh = this.makePool(this.ghostBeltGeo, this.ghostBeltMat, MAX_GHOST_PIECES, 13);
     this.ghostHoodMesh = this.makePool(this.ghostHoodGeo, this.ghostHoodMat, MAX_GHOST_HOODS, 14);
     this.anchorRingMesh = this.makePool(this.ringGeo, this.ringMat, MAX_ANCHOR_RINGS, 17);
 
     this.root.add(
       this.rolePadMesh,
+      this.roleOutlineMesh,
       this.padMesh,
       this.tunnelDashMesh,
       this.ghostBeltMesh,
@@ -262,7 +303,7 @@ export class CapytorioBeltOverlayRenderer {
     return mesh;
   }
 
-  public sync(engine: CapytorioFactoryEngine, timeSec: number): void {
+  public sync(engine: CapytorioFactoryEngine, timeSec: number, camAltitude = 18): void {
     const highlight = engine.getActiveBeltNetworkHighlight();
     const routePreview = engine.activeBeltRoutePreview;
     const cleanupPreview = engine.activeBeltCleanupPreview;
@@ -286,13 +327,18 @@ export class CapytorioBeltOverlayRenderer {
 
     const pulse01 = 0.5 + 0.5 * Math.sin(timeSec * 4.6);
     const flowPhase = (timeSec * 1.4) % 1;
+    // Scale chevrons smoothly at medium/high zoom so flow direction stays crisp from overview altitude
+    const safeAlt = Number.isFinite(camAltitude) ? camAltitude : 18;
+    const chevronZoomScale = Math.max(1, Math.min(2.05, 0.82 + safeAlt * 0.022));
     this.padMat.opacity = 0.26 + pulse01 * 0.14;
-    this.rolePadMat.opacity = 0.25 + pulse01 * 0.15;
+    this.rolePadMat.opacity = 0.24 + pulse01 * 0.14;
+    this.roleOutlineMat.opacity = 0.72 + pulse01 * 0.26;
 
     let padCount = 0;
     let chevronCount = 0;
     let dashCount = 0;
     let rolePadCount = 0;
+    let roleOutlineCount = 0;
     let ghostBeltCount = 0;
     let ghostHoodCount = 0;
     let ringCount = 0;
@@ -324,7 +370,7 @@ export class CapytorioBeltOverlayRenderer {
             gy + 0.34,
             wz + DIR_DZ[bt.dir] * slide
           );
-          _scale.set(1, 1, 1);
+          _scale.set(chevronZoomScale, chevronZoomScale, 1);
           _mat4.compose(_pos, FLAT_DIR_QUATS[bt.dir], _scale);
           this.chevronMesh.setMatrixAt(chevronCount, _mat4);
           _color.setHex(bt.isBroken ? 0xfef08a : 0xe0f2fe);
@@ -356,7 +402,7 @@ export class CapytorioBeltOverlayRenderer {
         }
       }
 
-      // Producers (Green), Intermediaries (Amber), Consumers (Cyan)
+      // Producers (Green), Intermediaries (Amber), Consumers (Cyan) — pad + glowing perimeter outline
       for (let i = 0; i < highlight.roleMachines.length && rolePadCount < MAX_ROLE_PADS; i++) {
         const rm = highlight.roleMachines[i];
         const cx = capytorioGridToWorldX(rm.gx + (rm.width - 1) * 0.5);
@@ -379,6 +425,20 @@ export class CapytorioBeltOverlayRenderer {
         _color.setHex(hex);
         this.rolePadMesh.setColorAt(rolePadCount, _color);
         rolePadCount++;
+
+        if (roleOutlineCount < MAX_ROLE_PADS) {
+          _pos.set(cx, gy + 0.2, cz);
+          _scale.set(
+            rm.width * CAPYTORIO_TILE_SIZE + 0.48,
+            rm.height * CAPYTORIO_TILE_SIZE + 0.48,
+            1
+          );
+          _mat4.compose(_pos, _flatQuat, _scale);
+          this.roleOutlineMesh.setMatrixAt(roleOutlineCount, _mat4);
+          _color.setHex(hex);
+          this.roleOutlineMesh.setColorAt(roleOutlineCount, _color);
+          roleOutlineCount++;
+        }
       }
     }
 
@@ -473,7 +533,8 @@ export class CapytorioBeltOverlayRenderer {
 
         if (chevronCount < MAX_CHEVRONS) {
           _pos.set(wx, gy + (p.isTunnel ? 0.78 : 0.42), wz);
-          _scale.set(0.95, 0.95, 1);
+          const s = 0.95 * chevronZoomScale;
+          _scale.set(s, s, 1);
           _mat4.compose(_pos, FLAT_DIR_QUATS[p.dir], _scale);
           this.chevronMesh.setMatrixAt(chevronCount, _mat4);
           _color.setHex(0xffffff);
@@ -494,7 +555,7 @@ export class CapytorioBeltOverlayRenderer {
         const wz = capytorioGridToWorldZ(f.gz);
         const gy = engine.getTileGroundHeightAt(f.gx, f.gz);
 
-        if (f.kind === 'unused_disconnected') {
+        if (isUnusedCleanupFindingKind(f.kind)) {
           if (padCount < MAX_PADS) {
             _pos.set(wx, gy + 0.22, wz);
             _scale.set(CAPYTORIO_TILE_SIZE * 0.92, CAPYTORIO_TILE_SIZE * 0.92, 1);
@@ -517,7 +578,8 @@ export class CapytorioBeltOverlayRenderer {
           if (chevronCount < MAX_CHEVRONS) {
             const lift = 0.46 + pulse01 * 0.08;
             _pos.set(wx, gy + lift, wz);
-            _scale.set(1.12, 1.12, 1);
+            const s = 1.12 * chevronZoomScale;
+            _scale.set(s, s, 1);
             _mat4.compose(_pos, FLAT_DIR_QUATS[f.suggestedDir], _scale);
             this.chevronMesh.setMatrixAt(chevronCount, _mat4);
             _color.setHex(COLOR_FIX_ARROW);
@@ -562,7 +624,8 @@ export class CapytorioBeltOverlayRenderer {
       }
       if (chevronCount < MAX_CHEVRONS) {
         _pos.set(wx, gy + 0.4, wz);
-        _scale.set(0.88, 0.88, 1);
+        const s = 0.88 * chevronZoomScale;
+        _scale.set(s, s, 1);
         _mat4.compose(_pos, FLAT_DIR_QUATS[dir], _scale);
         this.chevronMesh.setMatrixAt(chevronCount, _mat4);
         _color.setHex(0xbae6fd);
@@ -576,6 +639,7 @@ export class CapytorioBeltOverlayRenderer {
     this.flushPool(this.chevronMesh, chevronCount);
     this.flushPool(this.tunnelDashMesh, dashCount);
     this.flushPool(this.rolePadMesh, rolePadCount);
+    this.flushPool(this.roleOutlineMesh, roleOutlineCount);
     this.flushPool(this.ghostBeltMesh, ghostBeltCount);
     this.flushPool(this.ghostHoodMesh, ghostHoodCount);
     this.flushPool(this.anchorRingMesh, ringCount);
@@ -598,10 +662,12 @@ export class CapytorioBeltOverlayRenderer {
     this.ghostHoodGeo.dispose();
     this.ringGeo.dispose();
     this.chevronTex?.dispose();
+    this.roleOutlineTex?.dispose();
     this.padMat.dispose();
     this.chevronMat.dispose();
     this.dashMat.dispose();
     this.rolePadMat.dispose();
+    this.roleOutlineMat.dispose();
     this.ghostBeltMat.dispose();
     this.ghostHoodMat.dispose();
     this.ringMat.dispose();

@@ -2722,14 +2722,14 @@ export class CapytorioPlayController {
     if (this.host.capytorioEngine.beltPlannerMode !== 'off') {
       const eng = this.host.capytorioEngine;
       if (eng.beltPlannerMode === 'route') {
-        if (!eng.beltPlannerStartSnap || eng.activeBeltRoutePreview?.locked) {
+        if (!eng.beltPlannerStartSnap) {
           const snap = eng.setBeltPlannerStartAt(gx, gz);
           AudioService.playCapytorioUiClick('tool');
           this.host.emitCapytorioSnapshot();
           return {
             ok: true,
             inspected: true,
-            message: `Belt Start: ${snap.label} — hover & click End goal`,
+            message: `Belt Start: ${snap.label} — tap or drag to End goal`,
           };
         }
         const preview = eng.lockBeltPlannerEndAt(gx, gz, eng.beltPlannerGhostMode);
@@ -2742,7 +2742,7 @@ export class CapytorioPlayController {
           return {
             ok: true,
             inspected: true,
-            message: `Belt route locked (${preview.pieces.length} pcs${saveBits.length ? `, ${saveBits.join(', ')}` : ''}) — press Enter to apply`,
+            message: `Belt route locked (${preview.pieces.length} pcs${saveBits.length ? `, ${saveBits.join(', ')}` : ''}) — tap elsewhere to adjust End or Apply [Enter]`,
           };
         }
         return {
@@ -8282,16 +8282,244 @@ export class CapytorioPlayController {
     tierMode?: BeltPlannerTierMode;
     replaceExisting?: boolean;
     ghostMode?: boolean;
+    chainMode?: boolean;
     elbowBias?: BeltPlannerElbowBias;
     fixBroken?: boolean;
     removeUnused?: boolean;
     keepBeltsWithItems?: boolean;
+    pruneDeadEndSpurs?: boolean;
   }): void {
     const engine = this.host.capytorioEngine;
     if (!engine) return;
     engine.setBeltPlannerOptions(patch);
     AudioService.playCapytorioUiClick('tool');
     this.host.emitCapytorioSnapshot();
+  }
+
+  public resetCapytorioBeltPlannerStart(): boolean {
+    const engine = this.host.capytorioEngine;
+    if (!engine || engine.beltPlannerMode !== 'route') return false;
+    engine.resetBeltPlannerStart();
+    AudioService.playCapytorioUiClick('tool');
+    this.host.emitCapytorioSnapshot();
+    return true;
+  }
+
+  public beginCapytorioBeltRouteDrag(gx: number, gz: number): boolean {
+    const engine = this.host.capytorioEngine;
+    if (!engine || engine.beltPlannerMode !== 'route') return false;
+    if (!engine.beltPlannerStartSnap) {
+      engine.setBeltPlannerStartAt(gx, gz);
+    }
+    engine.previewBeltPlannerEndAt(gx, gz, engine.beltPlannerGhostMode, true);
+    this.host.emitCapytorioSnapshot();
+    return true;
+  }
+
+  public previewCapytorioBeltRouteEndFromNdc(ndcX: number, ndcY: number): boolean {
+    const engine = this.host.capytorioEngine;
+    if (!engine || engine.beltPlannerMode !== 'route' || !engine.beltPlannerStartSnap) return false;
+    const hit = this.raycastCapytorioGridFloat(ndcX, ndcY);
+    if (!hit) return false;
+    if (
+      engine.beltPlannerEndSnap &&
+      engine.beltPlannerEndSnap.gx === hit.gx &&
+      engine.beltPlannerEndSnap.gz === hit.gz &&
+      engine.activeBeltRoutePreview
+    ) {
+      return false;
+    }
+    engine.previewBeltPlannerEndAt(hit.gx, hit.gz, engine.beltPlannerGhostMode, true);
+    this.host.emitCapytorioSnapshot();
+    return true;
+  }
+
+  public lockCapytorioBeltRouteEndFromNdc(
+    ndcX: number,
+    ndcY: number
+  ): { ok: boolean; message: string } {
+    const engine = this.host.capytorioEngine;
+    if (!engine || engine.beltPlannerMode !== 'route' || !engine.beltPlannerStartSnap) {
+      return { ok: false, message: '' };
+    }
+    const hit = this.raycastCapytorioGridFloat(ndcX, ndcY);
+    const endGx = hit ? hit.gx : (engine.beltPlannerEndSnap?.gx ?? engine.beltPlannerStartSnap.gx);
+    const endGz = hit ? hit.gz : (engine.beltPlannerEndSnap?.gz ?? engine.beltPlannerStartSnap.gz);
+    const preview = engine.lockBeltPlannerEndAt(endGx, endGz, engine.beltPlannerGhostMode);
+    AudioService.playCapytorioUiClick('tool');
+    this.host.emitCapytorioSnapshot();
+    if (preview && preview.valid) {
+      const saveBits: string[] = [];
+      if (preview.savingsTiles > 0) saveBits.push(`-${preview.savingsTiles} tiles`);
+      if (preview.savingsTurns > 0) saveBits.push(`-${preview.savingsTurns} turns`);
+      return {
+        ok: true,
+        message: `Belt route locked (${preview.pieces.length} pcs${saveBits.length ? `, ${saveBits.join(', ')}` : ''}) — tap Apply`,
+      };
+    }
+    return {
+      ok: false,
+      message: preview?.reason ?? 'No valid belt path found between Start and End',
+    };
+  }
+
+  public traceCapytorioBeltsForInspectedMachine(): { ok: boolean; message: string } {
+    const engine = this.host.capytorioEngine;
+    if (!engine) return { ok: false, message: 'Belt planner unavailable' };
+    const hl = engine.traceBeltNetworkFromInspectedMachine();
+    AudioService.playCapytorioUiClick('tool');
+    this.host.emitCapytorioSnapshot();
+    if (!hl || !hl.active) {
+      return { ok: false, message: 'No connected belt found next to this machine' };
+    }
+    const total = hl.counts.belts + hl.counts.tunnels + hl.counts.splitters;
+    return {
+      ok: true,
+      message: `Traced ${total} belt${total === 1 ? '' : 's'} (Prod ${hl.counts.producers} · Mid ${hl.counts.intermediaries} · Cons ${hl.counts.consumers})`,
+    };
+  }
+
+  public upgradeCapytorioBeltNetworkTier(forceGhost?: boolean): { ok: boolean; message: string } {
+    const engine = this.host.capytorioEngine;
+    if (!engine || this.host.currentMode !== 'capytorio') {
+      return { ok: false, message: 'Belt planner unavailable' };
+    }
+    const res = engine.upgradeActiveBeltNetworkTier(undefined, forceGhost);
+    if (res.ok) {
+      this.host.pauseCapytorioStarterTutorialByInput();
+      AudioService.playCapytorioPlace('belt', true);
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+      const parts: string[] = [];
+      if (res.upgradedCount > 0) parts.push(`upgraded ${res.upgradedCount}`);
+      if (res.ghostCount > 0) parts.push(`${res.ghostCount} upgrade ghosts`);
+      const tierName =
+        res.targetTier === 'turbo_transport_belt'
+          ? 'Turbo'
+          : res.targetTier === 'express_transport_belt'
+            ? 'Express'
+            : res.targetTier === 'fast_transport_belt'
+              ? 'Fast'
+              : 'Yellow';
+      return { ok: true, message: `Belt network -> ${tierName}: ${parts.join(', ')}` };
+    }
+    this.host.emitCapytorioSnapshot();
+    return { ok: false, message: res.reason ?? 'No belts upgraded' };
+  }
+
+  public scanCapytorioBeltCleanupVisibleScreen(): {
+    ok: boolean;
+    broken: number;
+    unused: number;
+    message: string;
+  } {
+    const engine = this.host.capytorioEngine;
+    if (!engine) {
+      return { ok: false, broken: 0, unused: 0, message: 'Belt planner unavailable' };
+    }
+    this.cancelRailPlanner();
+    if (engine.clipboardToolState !== 'off') {
+      engine.clipboardToolState = 'off';
+    }
+    engine.beltPlannerMode = 'cleanup';
+    engine.activeBeltRoutePreview = null;
+
+    // Sample viewport corners + edges to compute visible ground tile bounds cleanly
+    const samples: ReadonlyArray<readonly [number, number]> = [
+      [-0.92, -0.82],
+      [0.92, -0.82],
+      [0.92, 0.82],
+      [-0.92, 0.82],
+      [0, 0],
+      [-0.92, 0],
+      [0.92, 0],
+      [0, -0.82],
+      [0, 0.82],
+    ];
+    let minGx = Infinity;
+    let maxGx = -Infinity;
+    let minGz = Infinity;
+    let maxGz = -Infinity;
+    let centerGx = 0;
+    let centerGz = 0;
+    let hasCenter = false;
+
+    for (let i = 0; i < samples.length; i++) {
+      const hit = this.raycastCapytorioGridFloat(samples[i][0], samples[i][1]);
+      if (!hit) continue;
+      if (i === 4) {
+        centerGx = hit.gx;
+        centerGz = hit.gz;
+        hasCenter = true;
+      }
+      if (hit.gx < minGx) minGx = hit.gx;
+      if (hit.gx > maxGx) maxGx = hit.gx;
+      if (hit.gz < minGz) minGz = hit.gz;
+      if (hit.gz > maxGz) maxGz = hit.gz;
+    }
+
+    if (!Number.isFinite(minGx)) {
+      minGx = centerGx - 22;
+      maxGx = centerGx + 22;
+      minGz = centerGz - 22;
+      maxGz = centerGz + 22;
+    } else {
+      if (!hasCenter) {
+        centerGx = Math.round((minGx + maxGx) * 0.5);
+        centerGz = Math.round((minGz + maxGz) * 0.5);
+      }
+      // Clamp extreme horizon raycasts so oblique angles don't scan 400+ distant tiles unintentionally
+      minGx = Math.max(minGx, centerGx - 60);
+      maxGx = Math.min(maxGx, centerGx + 60);
+      minGz = Math.max(minGz, centerGz - 60);
+      maxGz = Math.min(maxGz, centerGz + 60);
+    }
+
+    const preview = engine.analyzeBeltCleanupInBox(minGx, minGz, maxGx, maxGz);
+    AudioService.playCapytorioUiClick('tool');
+    this.host.emitCapytorioSnapshot();
+    const s = preview.summary;
+    return {
+      ok: true,
+      broken: s.totalBroken,
+      unused: s.totalUnused,
+      message:
+        preview.findings.length > 0
+          ? `Screen scan: ${s.totalBroken} broken · ${s.totalUnused} unused — tap Apply`
+          : 'Screen scan clean — 0 broken or unused belts in view',
+    };
+  }
+
+  public scanCapytorioBeltCleanupSurface(): {
+    ok: boolean;
+    broken: number;
+    unused: number;
+    message: string;
+  } {
+    const engine = this.host.capytorioEngine;
+    if (!engine) {
+      return { ok: false, broken: 0, unused: 0, message: 'Belt planner unavailable' };
+    }
+    this.cancelRailPlanner();
+    if (engine.clipboardToolState !== 'off') {
+      engine.clipboardToolState = 'off';
+    }
+    engine.beltPlannerMode = 'cleanup';
+    engine.activeBeltRoutePreview = null;
+
+    const preview = engine.analyzeBeltCleanupSurface();
+    AudioService.playCapytorioUiClick('tool');
+    this.host.emitCapytorioSnapshot();
+    const s = preview.summary;
+    return {
+      ok: true,
+      broken: s.totalBroken,
+      unused: s.totalUnused,
+      message:
+        preview.findings.length > 0
+          ? `Surface scan: ${s.totalBroken} broken · ${s.totalUnused} unused — tap Apply`
+          : 'Surface scan clean — 0 broken or unused belts on this surface',
+    };
   }
 
   public suggestCapytorioOptimalBelts(): {
@@ -8413,6 +8641,9 @@ export class CapytorioPlayController {
         if (res.ghostCount > 0) parts.push(`placed ${res.ghostCount} ghosts`);
         if (res.removedCount > 0) parts.push(`replaced ${res.removedCount} old`);
         if (res.rescuedItemCount > 0) parts.push(`rescued ${res.rescuedItemCount} items`);
+        if (engine.beltPlannerChainMode && engine.beltPlannerStartSnap) {
+          parts.push(`chained from ${engine.beltPlannerStartSnap.label}`);
+        }
         return { ok: true, message: `Belt planner: ${parts.join(', ')}` };
       }
       this.host.emitCapytorioSnapshot();

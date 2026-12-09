@@ -6623,7 +6623,7 @@ export class Capytorio3DRenderer {
     if (showFluidPipes) {
       this.fluidPipeRenderer.sync(engine, camX, camZ, Infinity, timeSec);
     }
-    this.beltOverlayRenderer.sync(engine, timeSec);
+    this.beltOverlayRenderer.sync(engine, timeSec, altitudeRadius);
     profSubEnd('capy_sync_wires_pipes');
 
     // 1e. Zero-allocation Instanced Flying Worker & Forager Bees

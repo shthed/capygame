@@ -1304,103 +1304,103 @@ function buildBeltPlannerGuideEntry(): CapytorioPediaEntry {
       summary: 'Launch the Intelligent Belt Planner from the HUD, keyboard, or any belt inspector card.',
       items: [
         {
-          label: 'Tools Strip -> Belt Plan (Desktop & Mobile)',
+          label: 'Hotbar Belt Tool Pill & Collapsed Belt Card (Desktop & Mobile)',
           detail:
-            'Click or tap Belt Plan in the bottom-right Tools strip. On narrow phone screens, tap the collapsed Tools toggle button in the bottom-right corner first to expand Blueprint, Copy, Cut, Pipe Plan, Rail Plan, Belt Plan, Undo, and Deconstruct.',
+            'Whenever you select any transport belt or underground belt in your hotbar, a contextual Belt Plan pill floats right above the hotbar. Inspecting any belt also shows a compact P/M/C role summary and a 1-tap Plan button even while the card is collapsed. You can also open Belt Plan from the bottom-right Tools strip.',
         },
         {
-          label: 'Inspect Any Belt -> Belt Net Quick-Actions',
+          label: 'Inspect Any Belt or Machine -> Trace Belts',
           detail:
-            'Click or tap any transport belt, underground belt, or splitter to automatically highlight its connected belt network in 3D. Expand the belt inspector card to toggle Connected vs All Map, switch item filters, launch Suggest Ghosts, or jump straight into Re-route.',
+            'Tap any belt, underground belt, or splitter to automatically highlight its connected belt network in 3D, or inspect any Producer, Intermediary, or Consumer machine (Drill, Furnace, Assembler, Lab, Chest) and tap Trace Belts to light up its connected belt lines.',
         },
         {
           label: 'Keyboard Shortcuts',
           detail:
-            'Press Alt+B to toggle the Belt Planner. Inside the planner, press Enter to Apply (Shift+Enter forces Ghost Blueprints), R to flip the L-turn elbow bias, Ctrl+Z to undo any committed route or cleanup in one step, and Escape to cancel.',
+            'Press Alt+B to toggle the Belt Planner. Inside the planner, press Enter to Apply (Shift+Enter forces Ghost Blueprints), R to flip the L-turn elbow bias, Ctrl+Z to undo any committed route, tier upgrade, or cleanup in one step, and Escape to cancel.',
         },
       ],
     },
     {
       title: 'Belt Network Inspector & 3D Highlight Colors',
-      summary: 'Inspecting any belt traces all belts carrying the same item from source to destination.',
+      summary: 'Inspecting any belt (or tapping Trace Belts on a machine) traces items from source to sink.',
       items: [
         {
           label: 'Producers (Green)',
           detail:
-            'Mining drills, pumpjacks, offshore pumps, and source machines feeding items onto the highlighted belt network (via direct drops or output inserters).',
+            'Mining drills, pumpjacks, offshore pumps, and source machines feeding items onto the highlighted belt network — highlighted with green pads and glowing perimeter outlines.',
         },
         {
           label: 'Intermediaries (Amber)',
           detail:
-            'Furnaces, assembling machines, chemical plants, refineries, and crushers that both consume from and output back onto belts in the production chain.',
+            'Furnaces, assembling machines, chemical plants, refineries, and crushers that both consume from and output back onto belts — highlighted with amber pads and glowing perimeter outlines.',
         },
         {
           label: 'Consumers (Cyan)',
           detail:
-            'Labs, storage chests, silos, turrets, boilers, and downstream sinks pulling items off the belt network.',
+            'Labs, storage chests, silos, turrets, boilers, and downstream sinks pulling items off the belt network — highlighted with cyan pads and glowing perimeter outlines.',
         },
         {
-          label: 'Connected vs All Map & Dual-Lane Item Filter',
+          label: 'Connected vs All Map, Broken Jump & Dual-Lane Filter',
           detail:
-            'Connected mode traces only belts linked to the inspected belt (including underground tunnels and splitters). Toggle All Map to light up every belt on the surface carrying the selected item. When a belt carries two items across left/right lanes, use the item filter pills to isolate either item or view All.',
+            'Connected mode traces linked belts (including undergrounds and splitters); toggle All Map to light up every belt on the surface carrying the same item. Tap any red Broken badge to pan the camera straight to the first broken belt, and use item filter pills to isolate either lane of a mixed belt.',
         },
       ],
     },
     {
       title: 'Route Mode (Start -> End Intelligent Pathing)',
-      summary: 'Select a start goal and an end goal to build a new line or cleanly replace an existing one.',
+      summary: 'Tap Start -> End, or press-and-drag straight from Start to End for live previews on touch and mouse.',
       items: [
         {
-          label: 'Smart Snapping & A* Routing',
+          label: 'Touch Drag, Tap-to-Adjust End, Reset & Chain',
           detail:
-            'Click/tap a start tile, belt, or machine, then select the destination. The router automatically snaps to machine outputs/inputs, avoids foreign belts carrying different items, and inserts tier-matched underground belts (5, 7, 9, or 11 tile max span) to hop over machines, pipes, rails, and water.',
+            'Press and drag from Start to End for a live-routed preview before lifting your finger, or tap Start then tap End. After locking a route, tapping elsewhere adjusts the End goal smoothly (tap Reset to pick a fresh Start). Toggle Chain ON to automatically continue your next belt segment from the previous End tile after Apply.',
         },
         {
-          label: 'Replace Existing Belts Safely',
+          label: 'Smart Snapping, Underground Jumps & Replace Existing',
           detail:
-            'Toggle Replace Existing ON to route cleanly over old, tangled, or lower-tier belts along the same item network. Replaced belts are refunded 100%, items riding on them are rescued to your pocket or placed on the new belt, and the entire change reverts cleanly with one Ctrl+Z.',
+            'The A* router snaps to machine outputs/inputs, avoids foreign belts carrying different items, and inserts tier-matched underground belts (5, 7, 9, or 11 tile max span). With Replace ON, old tangled belts along the same item network are refunded 100%, belt items are rescued, and Ctrl+Z undoes everything in one step.',
         },
         {
           label: 'Auto-Tier, Fixed Tier & Ghost Blueprints',
           detail:
-            'Leave Tier on Auto to match the starting belt or your highest stocked belt tier (Yellow, Red, Blue, or Turbo). Toggle Ghost Mode (or hold Shift+Enter) to place construction ghosts for bots; if you run short on pocket belts, remaining tiles automatically fall back to visible 3D ghosts that you can click to materialize.',
+            'Leave Tier on Auto to match the starting belt or your highest stocked tier (Yellow, Red, Blue, or Turbo). Toggle Ghost Mode (or Shift+Enter) to stamp construction ghosts for Worker Bees; running short on pocket belts automatically falls back to visible 3D ghosts you can tap to materialize.',
         },
       ],
     },
     {
-      title: 'Optimize Mode (Suggested Optimal Ghosts)',
-      summary: 'Spot winding detours or broken segments and preview cleaner straighter replacement paths.',
+      title: 'Optimize Mode (Suggested Optimal Ghosts & Tier Upgrade)',
+      summary: 'Straighten winding detours, verify clean lines, or upgrade an entire belt network in one click.',
       items: [
         {
-          label: 'Generate Suggestions',
+          label: 'Generate Suggestions or Confirm Optimal Status',
           detail:
-            'Switch to Optimize mode (or click Suggest Ghosts inside any inspected belt card) to analyze the active belt network. When a shorter or cleaner path exists, translucent cyan/green suggested ghosts appear in 3D alongside tile and turn savings.',
+            'Switch to Optimize mode (or tap Suggest Ghosts on an inspected belt card) to analyze the highlighted network. Cleaner replacement paths appear as translucent ghosts with tile/turn savings; already clean networks display an inline Optimal · 0 issues badge.',
         },
         {
-          label: 'Apply or Keep as Ghosts',
+          label: 'One-Click Network Tier Upgrade',
           detail:
-            'Click Apply Suggestion to replace the old section atomically (with full belt refunds, item rescue, and single Undo), or toggle Ghost Mode ON to stamp the suggested layout as construction ghosts for bots to build.',
+            'When an active belt network has belts, undergrounds, or splitters below your target tier (or the next tier in Auto mode), tap Upgrade N -> Red/Blue/Turbo to upgrade the entire network atomically while preserving belt items, splitter filters, 100% refunds, Ghost fallback, and single Ctrl+Z Undo.',
         },
       ],
     },
     {
-      title: 'Cleanup / Fix Mode (Area Auto-Repair & Pruning)',
-      summary: 'Drag a Box or Lasso over any factory area to preview broken belt fixes and unused belt removal.',
+      title: 'Cleanup / Fix Mode (Area, Screen & Surface Auto-Repair)',
+      summary: 'Drag Box/Lasso or tap Screen / Surface to preview broken belt repairs and unused belt pruning.',
       items: [
         {
           label: 'Four Auto-Repair Checks (Amber Preview)',
           detail:
-            'With Fix Broken enabled, Cleanup detects and repairs in place without dropping belt items: (1) mid-line wrong-direction belts causing head-on stalls, (2) broken 90-degree corner turns pointing past the next tile, (3) reversed chains running backwards from a consumer into a producer, and (4) unpaired underground belt hoods facing the wrong way.',
+            'With Fix Broken enabled, Cleanup repairs in place without dropping belt items: (1) mid-line wrong-direction belts, (2) broken 90-degree corner turns, (3) reversed producer-to-consumer chains, and (4) unpaired underground belt hoods facing the wrong way.',
         },
         {
-          label: 'Unused Disconnected Belt Removal (Red Preview)',
+          label: 'Remove Unused, Prune Spurs & Keep w/ Items Safety',
           detail:
-            'With Remove Unused enabled, Cleanup highlights orphaned belts disconnected from every producer, intermediary, and consumer. Keep w/ Items stays ON by default so disconnected belts still holding items are safely skipped until you uncheck it.',
+            'Remove Unused flags orphaned disconnected clusters (Red preview). Toggle Spurs ON to also prune empty dead-end stubs attached to live lines without touching the main trunk. Keep w/ Items stays ON by default so belts still holding items are never accidentally deleted.',
         },
         {
-          label: 'Box vs Lasso & One-Click Undo',
+          label: 'One-Tap Screen & Surface Scans + Box / Lasso',
           detail:
-            'Drag across any rectangle in Box mode (or tap a tile for a quick 5x5 local scan), or switch to Lasso to trace irregular factory zones. Inspect the amber/red preview counts, then click Apply Cleanup (fully reversible via Ctrl+Z).',
+            'Tap Screen to scan every belt currently in view or Surface to scan the entire planet/platform without fighting touch pan vs drag — or drag a Box / Lasso over a specific factory wing. Apply commits atomically and reverts cleanly via Ctrl+Z.',
         },
       ],
     },
@@ -1422,13 +1422,13 @@ function buildBeltPlannerGuideEntry(): CapytorioPediaEntry {
     categoryLabel: 'Guide',
     status: 'live',
     description:
-      'Complete guide to the Capytorio Intelligent Belt Planner: automatic item-network highlighting from producers to consumers, A* start-to-end routing with underground bridging and replacement, optional optimal replacement ghosts, and area cleanup/auto-repair.',
+      'Complete guide to the Capytorio Intelligent Belt Planner: automatic item-network highlighting from producers to consumers (plus Trace Belts on any machine), touch-friendly A* start-to-end routing with Chain mode and underground bridging, optimal replacement ghosts with 1-click network tier upgrades, and Box/Lasso/Screen/Surface cleanup & auto-repair.',
     sourceSummary: 'Capytorio logistics planner & belt diagnostics reference',
     tips: [
-      'Inspect any belt to immediately highlight its connected item network in 3D: Producers in green, Intermediaries in amber, and Consumers in cyan.',
-      'On mobile, tap the bottom-right Tools toggle button to reveal Belt Plan, or inspect any belt and expand its card to access Belt Net quick-actions.',
-      'Press R while previewing a Route to flip the elbow direction, or Shift+Enter to place the planned belt as construction ghosts.',
-      'Keep "Keep w/ Items" enabled in Cleanup / Fix mode so orphaned belts that still hold buffered ore or plates are never accidentally deleted.',
+      'Select any belt in your hotbar to surface the floating Belt Plan pill, or tap any belt to see its compact P/M/C network summary and 1-tap Plan shortcut.',
+      'Inspect a Drill, Furnace, Assembler, or Lab and tap Trace Belts to highlight its connected belt network in 3D (Green Producers, Amber Intermediaries, Cyan Consumers).',
+      'In Route mode, press-and-drag from Start to End for a live touch preview, toggle Chain to string multiple segments together, or press R to flip the elbow bias.',
+      'In Cleanup / Fix mode, tap Screen or Surface for a 1-tap factory audit, enable Spurs to prune empty dead-end stubs, and keep "Keep w/ Items" ON for safety.',
     ],
     guideSections,
     stats: [
@@ -1468,7 +1468,7 @@ function buildBeltPlannerGuideEntry(): CapytorioPediaEntry {
     usedAsTechCostIn: [],
     unlockedRecipesForTech: [],
     techPrerequisites: [],
-    searchText: `${CAPYPEDIA_BELT_PLANNER_ENTRY_ID} intelligent belt planner belt plan network inspector highlight producers intermediaries consumers route replace underground optimal ghosts optimize cleanup fix broken orientation unused disconnected alt+b ${sectionSearchText}`.toLowerCase(),
+    searchText: `${CAPYPEDIA_BELT_PLANNER_ENTRY_ID} intelligent belt planner belt plan network inspector highlight trace belts producers intermediaries consumers broken jump route chain reset drag replace underground optimal ghosts optimize upgrade tier cleanup screen surface spurs fix broken orientation unused disconnected alt+b ${sectionSearchText}`.toLowerCase(),
   };
 }
 

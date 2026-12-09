@@ -1,12 +1,18 @@
 import React, { useEffect, useRef } from 'react';
 import {
   ArrowLeftRight,
+  ArrowUpCircle,
   Check,
   Ghost,
+  Globe,
   HelpCircle,
   Lasso,
+  Link2,
+  RotateCcw,
   RotateCw,
   Route,
+  Scan,
+  Scissors,
   Sparkles,
   SquareDashed,
   Wrench,
@@ -28,13 +34,19 @@ export interface CapytorioBeltPlannerBarProps {
     tierMode?: BeltPlannerTierMode;
     replaceExisting?: boolean;
     ghostMode?: boolean;
+    chainMode?: boolean;
     fixBroken?: boolean;
     removeUnused?: boolean;
     keepBeltsWithItems?: boolean;
+    pruneDeadEndSpurs?: boolean;
   }) => void;
   onCycleElbow: () => void;
   onSwapEndpoints: () => void;
+  onResetStart?: () => void;
   onSuggestOptimal: () => void;
+  onUpgradeNetworkTier?: () => void;
+  onScanVisibleScreen?: () => void;
+  onScanSurface?: () => void;
   onConfirm: () => void;
   onCancel: () => void;
   onOpenHelp?: () => void;
@@ -48,6 +60,13 @@ const TIER_OPTIONS: ReadonlyArray<{ id: BeltPlannerTierMode; label: string; titl
   { id: 'turbo_transport_belt', label: 'G', title: 'Green Turbo transport belt (60/s, span 11)' },
 ];
 
+function formatTierShortLabel(tier: Exclude<BeltPlannerTierMode, 'auto'>): string {
+  if (tier === 'turbo_transport_belt') return 'Turbo';
+  if (tier === 'express_transport_belt') return 'Blue';
+  if (tier === 'fast_transport_belt') return 'Red';
+  return 'Yellow';
+}
+
 export const CapytorioBeltPlannerBar: React.FC<CapytorioBeltPlannerBarProps> = ({
   beltPlanner,
   selectionShape,
@@ -56,7 +75,11 @@ export const CapytorioBeltPlannerBar: React.FC<CapytorioBeltPlannerBarProps> = (
   onSetOptions,
   onCycleElbow,
   onSwapEndpoints,
+  onResetStart,
   onSuggestOptimal,
+  onUpgradeNetworkTier,
+  onScanVisibleScreen,
+  onScanSurface,
   onConfirm,
   onCancel,
   onOpenHelp,
@@ -115,7 +138,13 @@ export const CapytorioBeltPlannerBar: React.FC<CapytorioBeltPlannerBarProps> = (
       bar.removeEventListener('focusin', onFocusIn);
       bar.removeEventListener('keydown', onKeyDown);
     };
-  }, [beltPlanner.mode, beltPlanner.hasRoutePreview, beltPlanner.hasCleanupPreview]);
+  }, [
+    beltPlanner.mode,
+    beltPlanner.hasStartSnap,
+    beltPlanner.hasRoutePreview,
+    beltPlanner.hasCleanupPreview,
+    beltPlanner.upgradeableNetworkCount,
+  ]);
 
   if (beltPlanner.mode === 'off') return null;
 
@@ -142,9 +171,9 @@ export const CapytorioBeltPlannerBar: React.FC<CapytorioBeltPlannerBarProps> = (
 
   if (isRoute) {
     if (!beltPlanner.hasStartSnap) {
-      statusText = 'Click a tile, belt, or machine to set Start goal';
+      statusText = 'Tap Start or drag Start -> End on any tile, belt, or machine';
     } else if (!beltPlanner.hasRoutePreview) {
-      statusText = `Start: ${beltPlanner.startLabel ?? 'Selected'} — hover & click End goal`;
+      statusText = `Start: ${beltPlanner.startLabel ?? 'Selected'} — tap or drag to End goal`;
     } else if (!beltPlanner.routePreviewValid) {
       statusText = beltPlanner.routePreviewReason ?? 'No valid belt path found';
       statusTone = 'text-[#fca5a5]';
@@ -165,6 +194,7 @@ export const CapytorioBeltPlannerBar: React.FC<CapytorioBeltPlannerBarProps> = (
           statusTone = 'text-[#93c5fd]';
         }
       } else if (beltPlanner.routePreviewLocked) {
+        parts.push('tap elsewhere to move End');
         statusTone = 'text-[#86efac]';
       }
       statusText = parts.join(' · ');
@@ -179,8 +209,11 @@ export const CapytorioBeltPlannerBar: React.FC<CapytorioBeltPlannerBarProps> = (
       }
       statusText = parts.join(' · ');
       statusTone = 'text-[#86efac]';
+    } else if (beltPlanner.optimizeStatus === 'clean') {
+      statusText = `Optimal · 0 issues across ${beltPlanner.activeNetworkBeltCount} belt${beltPlanner.activeNetworkBeltCount === 1 ? '' : 's'}`;
+      statusTone = 'text-[#86efac]';
     } else {
-      statusText = 'Click any belt to inspect & suggest cleaner optimal ghosts';
+      statusText = 'Tap any belt to inspect & suggest cleaner optimal ghosts';
       statusTone = 'text-[#cbd5e1]';
     }
   } else if (isCleanup) {
@@ -194,9 +227,9 @@ export const CapytorioBeltPlannerBar: React.FC<CapytorioBeltPlannerBarProps> = (
         parts.push(`${s.protectedWithItems} w/ items kept`);
       }
       statusText = parts.join(' · ');
-      statusTone = cleanupActionable > 0 ? 'text-[#fde68a]' : 'text-[#94a3b8]';
+      statusTone = cleanupActionable > 0 ? 'text-[#fde68a]' : 'text-[#86efac]';
     } else {
-      statusText = `Drag ${selectionShape === 'lasso' ? 'Lasso' : 'Box'} over belts to preview fixes & unused removals`;
+      statusText = `Drag ${selectionShape === 'lasso' ? 'Lasso' : 'Box'}, or tap Screen / Surface to scan belts`;
       statusTone = 'text-[#cbd5e1]';
     }
   }
@@ -227,7 +260,7 @@ export const CapytorioBeltPlannerBar: React.FC<CapytorioBeltPlannerBarProps> = (
             data-testid="capytorio-belt-mode-route"
             aria-pressed={isRoute}
             onClick={() => onSetMode('route')}
-            title="Route Start to End (with smart snapping, undergrounds, and optional replace)"
+            title="Route Start to End (with smart snapping, drag preview, undergrounds, and optional replace)"
             className={`${baseBtn} ${isRoute ? modeActiveBtn : idleBtn}`}
           >
             <Route className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -241,7 +274,7 @@ export const CapytorioBeltPlannerBar: React.FC<CapytorioBeltPlannerBarProps> = (
               onSetMode('optimize');
               onSuggestOptimal();
             }}
-            title="Suggest optional optimal ghosts for the inspected belt network"
+            title="Suggest optional optimal ghosts or upgrade network belt tier"
             className={`${baseBtn} ${isOptimize ? modeActiveBtn : idleBtn}`}
           >
             <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -252,7 +285,7 @@ export const CapytorioBeltPlannerBar: React.FC<CapytorioBeltPlannerBarProps> = (
             data-testid="capytorio-belt-mode-cleanup"
             aria-pressed={isCleanup}
             onClick={() => onSetMode('cleanup')}
-            title="Select an area to fix misoriented belts and remove unused disconnected belts"
+            title="Scan an area, screen, or surface to fix misoriented belts and remove unused belts"
             className={`${baseBtn} ${isCleanup ? modeActiveBtn : idleBtn}`}
           >
             <Wrench className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -310,6 +343,21 @@ export const CapytorioBeltPlannerBar: React.FC<CapytorioBeltPlannerBarProps> = (
                 </button>
                 <button
                   type="button"
+                  data-testid="capytorio-belt-chain-toggle"
+                  aria-pressed={beltPlanner.chainMode}
+                  onClick={() => onSetOptions({ chainMode: !beltPlanner.chainMode })}
+                  title="Chain mode: after Apply, automatically continue the next belt segment from the End tile"
+                  className={`${baseBtn} ${
+                    beltPlanner.chainMode
+                      ? 'bg-[#0e7490] border border-[#38bdf8] text-[#e0f2fe]'
+                      : idleBtn
+                  }`}
+                >
+                  <Link2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>Chain</span>
+                </button>
+                <button
+                  type="button"
                   data-testid="capytorio-belt-elbow-btn"
                   onClick={onCycleElbow}
                   title="Cycle route elbow preference (Auto / X-first / Z-first) [R]"
@@ -330,6 +378,49 @@ export const CapytorioBeltPlannerBar: React.FC<CapytorioBeltPlannerBarProps> = (
                     <ArrowLeftRight className="w-3 h-3 shrink-0" aria-hidden="true" />
                   </button>
                 )}
+                {beltPlanner.hasStartSnap && onResetStart && (
+                  <button
+                    type="button"
+                    data-testid="capytorio-belt-reset-start-btn"
+                    onClick={onResetStart}
+                    title="Reset Start anchor so your next tap picks a fresh Start tile"
+                    className={`${baseBtn} ${idleBtn}`}
+                  >
+                    <RotateCcw className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    <span>Reset</span>
+                  </button>
+                )}
+              </>
+            )}
+
+            {isOptimize && (
+              <>
+                {beltPlanner.optimizeStatus === 'clean' && (
+                  <span
+                    data-testid="capytorio-belt-optimize-clean-badge"
+                    className="min-h-[26px] px-2 rounded-[2px] text-[10px] font-bold flex items-center gap-1 bg-[#064e3b] border border-[#34d399] text-[#a7f3d0] whitespace-nowrap shrink-0"
+                  >
+                    <Check className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    <span>Optimal · 0 issues</span>
+                  </span>
+                )}
+                {onUpgradeNetworkTier &&
+                  beltPlanner.upgradeableNetworkCount > 0 &&
+                  beltPlanner.upgradeTargetTier && (
+                    <button
+                      type="button"
+                      data-testid="capytorio-belt-upgrade-tier-btn"
+                      onClick={onUpgradeNetworkTier}
+                      title={`Upgrade ${beltPlanner.upgradeableNetworkCount} belt/tunnel/splitter piece${beltPlanner.upgradeableNetworkCount === 1 ? '' : 's'} in this network to ${formatTierShortLabel(beltPlanner.upgradeTargetTier)} (100% refunded, single Ctrl+Z Undo)`}
+                      className={`${baseBtn} bg-[#92400e] hover:bg-[#b45309] border border-[#fbbf24] text-[#fef3c7]`}
+                    >
+                      <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        Upgrade {beltPlanner.upgradeableNetworkCount} -&gt;{' '}
+                        {formatTierShortLabel(beltPlanner.upgradeTargetTier)}
+                      </span>
+                    </button>
+                  )}
               </>
             )}
 
@@ -376,6 +467,31 @@ export const CapytorioBeltPlannerBar: React.FC<CapytorioBeltPlannerBarProps> = (
               <span>Lasso</span>
             </button>
 
+            {onScanVisibleScreen && (
+              <button
+                type="button"
+                data-testid="capytorio-belt-cleanup-scan-screen-btn"
+                onClick={onScanVisibleScreen}
+                title="1-tap scan all belts currently visible on screen"
+                className={`${baseBtn} bg-[#1e3a5f] hover:bg-[#1d4ed8] border border-[#60a5fa] text-[#dbeafe]`}
+              >
+                <Scan className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>Screen</span>
+              </button>
+            )}
+            {onScanSurface && (
+              <button
+                type="button"
+                data-testid="capytorio-belt-cleanup-scan-surface-btn"
+                onClick={onScanSurface}
+                title="1-tap scan every belt on the entire surface"
+                className={`${baseBtn} bg-[#1e3a5f] hover:bg-[#1d4ed8] border border-[#60a5fa] text-[#dbeafe]`}
+              >
+                <Globe className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>Surface</span>
+              </button>
+            )}
+
             <span
               role="separator"
               aria-orientation="vertical"
@@ -416,6 +532,23 @@ export const CapytorioBeltPlannerBar: React.FC<CapytorioBeltPlannerBarProps> = (
             </button>
             <button
               type="button"
+              data-testid="capytorio-belt-cleanup-spurs-toggle"
+              aria-pressed={beltPlanner.cleanupPruneSpurs}
+              onClick={() =>
+                onSetOptions({ pruneDeadEndSpurs: !beltPlanner.cleanupPruneSpurs })
+              }
+              title="Also prune empty dead-end belt stubs attached to live lines (respects Keep w/ Items)"
+              className={`${baseBtn} ${
+                beltPlanner.cleanupPruneSpurs
+                  ? 'bg-[#991b1b] border border-[#fca5a5] text-[#fee2e2]'
+                  : idleBtn
+              }`}
+            >
+              <Scissors className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>Spurs</span>
+            </button>
+            <button
+              type="button"
               data-testid="capytorio-belt-cleanup-keep-items-toggle"
               aria-pressed={beltPlanner.cleanupKeepBeltsWithItems}
               onClick={() =>
@@ -423,7 +556,7 @@ export const CapytorioBeltPlannerBar: React.FC<CapytorioBeltPlannerBarProps> = (
                   keepBeltsWithItems: !beltPlanner.cleanupKeepBeltsWithItems,
                 })
               }
-              title="Safety guard: keep disconnected belts that still hold items"
+              title="Safety guard: keep disconnected belts & spurs that still hold items"
               className={`${baseBtn} ${
                 beltPlanner.cleanupKeepBeltsWithItems
                   ? 'bg-[#065f46] border border-[#34d399] text-[#d1fae5]'

@@ -507,3 +507,100 @@ test('Capypedia includes searchable Intelligent Belt Planner help guide entry', 
   assert.ok(perfIdx >= 0 && beltIdx > perfIdx, 'Belt Planner guide should appear after Performance guide');
 });
 
+test('Belt Planner UX upgrades: Machine Trace Belts, Chain & Reset, Optimize clean + Tier Upgrade, and Surface/Spur cleanup', () => {
+  const engine = createCleanEngine();
+  const { ox, oz } = findDryOrigin(engine);
+
+  // Build a clean straight Producer -> Belts -> Consumer line plus a dead-end spur hanging off the middle
+  assert.equal(engine.placeMachine('wooden_chest', ox, oz, 0).ok, true);
+  assert.equal(engine.placeMachine('inserter', ox + 1, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 2, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 3, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 4, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('inserter', ox + 5, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('wooden_chest', ox + 6, oz, 0).ok, true);
+  // Put an item on belt (ox+3, oz) to verify tier upgrade preserves belt items
+  engine.getMachineAt(ox + 3, oz)!.beltItems.push({ uid: 901, item: 'iron_plate', progress: 0.4, lane: 0 });
+
+  // Dead-end spur branching South off (ox+3, oz): empty 2-tile stub
+  assert.equal(engine.placeMachine('transport_belt', ox + 3, oz + 1, 2).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 3, oz + 2, 2).ok, true);
+
+  // 1. Machine-side Trace Belts from the Producer chest (without clicking a belt first)
+  const infoBefore = engine.inspectTileAt(ox, oz);
+  assert.equal(infoBefore?.machine?.canTraceBelts, true, 'Chest with inserter -> belt must offer Trace Belts');
+  const traced = engine.traceBeltNetworkFromInspectedMachine();
+  assert.ok(traced && traced.active, 'traceBeltNetworkFromInspectedMachine should activate 3D highlight');
+  assert.ok(traced.counts.belts >= 3);
+  const infoAfter = engine.inspectTileAt(ox, oz);
+  assert.ok(infoAfter?.machine?.beltNetwork, 'Inspected machine should display traced beltNetwork summary');
+
+  // 2. Optimize mode on an already clean straight line reports optimizeStatus === 'clean' & upgradeable belts
+  engine.inspectTileAt(ox + 2, oz);
+  engine.setBeltPlannerMode('optimize');
+  const optSnap = engine.getBeltPlannerUiSnapshot();
+  assert.equal(optSnap.optimizeStatus, 'clean', 'Clean belt network must show Optimal · 0 issues status');
+  assert.equal(optSnap.upgradeTargetTier, 'fast_transport_belt');
+  assert.ok(optSnap.upgradeableNetworkCount >= 3);
+
+  // 3. One-click Network Tier Upgrade (Yellow -> Red) preserves belt items and reverts in single Ctrl+Z Undo
+  const upRes = engine.upgradeActiveBeltNetworkTier('fast_transport_belt');
+  assert.equal(upRes.ok, true);
+  assert.ok(upRes.upgradedCount >= 3);
+  assert.equal(engine.getMachineAt(ox + 2, oz)?.variantItemId, 'fast_transport_belt');
+  assert.equal(engine.getMachineAt(ox + 3, oz)?.variantItemId, 'fast_transport_belt');
+  assert.equal(
+    engine.getMachineAt(ox + 3, oz)?.beltItems.length,
+    1,
+    'Tier upgrade must preserve items riding on the upgraded belt'
+  );
+  const undoUp = engine.undoLastAction();
+  assert.equal(undoUp.ok, true);
+  assert.equal(engine.getMachineAt(ox + 2, oz)?.variantItemId, 'transport_belt');
+
+  // 4. Dead-end Spur pruning + Surface scan: peels the 2-tile spur without touching the live trunk
+  engine.setBeltPlannerMode('cleanup');
+  engine.setBeltPlannerOptions({ pruneDeadEndSpurs: false });
+  const surfNoSpurs = engine.analyzeBeltCleanupSurface();
+  assert.equal(
+    surfNoSpurs.findings.some((f) => f.gx === ox + 3 && f.gz === oz + 2),
+    false,
+    'Dead-end spur attached to live line should be untouched when pruneDeadEndSpurs is false'
+  );
+  engine.setBeltPlannerOptions({ pruneDeadEndSpurs: true });
+  const surfWithSpurs = engine.activeBeltCleanupPreview!;
+  assert.ok(
+    surfWithSpurs.findings.some((f) => f.gx === ox + 3 && f.gz === oz + 1 && f.kind === 'unused_spur') &&
+      surfWithSpurs.findings.some((f) => f.gx === ox + 3 && f.gz === oz + 2 && f.kind === 'unused_spur'),
+    'Enabling pruneDeadEndSpurs should live-reanalyze and flag both dead-end spur tiles'
+  );
+  assert.equal(
+    surfWithSpurs.findings.some((f) => f.gz === oz),
+    false,
+    'Live trunk belts between producer and consumer must NEVER be flagged as spurs'
+  );
+  const spurCommit = engine.commitBeltCleanupPreview();
+  assert.equal(spurCommit.ok, true);
+  assert.equal(spurCommit.removedCount, 2);
+  assert.equal(engine.getMachineAt(ox + 3, oz + 2), undefined);
+  assert.ok(engine.getMachineAt(ox + 3, oz), 'Live trunk belt remains intact');
+
+  // 5. Route Chain mode & Reset Start
+  engine.setBeltPlannerMode('route');
+  engine.setBeltPlannerOptions({ chainMode: true, tierMode: 'transport_belt' });
+  engine.setBeltPlannerStartAt(ox, oz + 6);
+  const locked = engine.lockBeltPlannerEndAt(ox + 4, oz + 6);
+  assert.ok(locked && locked.valid);
+  const chainCommit = engine.commitBeltPlannerPreview();
+  assert.equal(chainCommit.ok, true);
+  assert.ok(
+    engine.beltPlannerStartSnap &&
+      engine.beltPlannerStartSnap.gx === ox + 4 &&
+      engine.beltPlannerStartSnap.gz === oz + 6,
+    'Chain mode must advance Start snap to the previous End tile after Apply'
+  );
+  engine.resetBeltPlannerStart();
+  assert.equal(engine.beltPlannerStartSnap, null, 'Reset Start must clear the anchored Start tile');
+});
+
+

@@ -815,3 +815,193 @@ export function analyzeBeltNetwork(
     },
   };
 }
+
+const BELT_TIER_ORDER = [
+  'transport_belt',
+  'fast_transport_belt',
+  'express_transport_belt',
+  'turbo_transport_belt',
+] as const;
+
+export type BeltBaseTierId = (typeof BELT_TIER_ORDER)[number];
+
+export function getBeltMachineTierRank(m: BeltPlannerMachineView): number {
+  const v = m.variantItemId ?? '';
+  if (v === 'turbo_transport_belt' || v === 'turbo_underground_belt' || v === 'turbo_splitter') {
+    return 3;
+  }
+  if (
+    v === 'express_transport_belt' ||
+    v === 'express_underground_belt' ||
+    v === 'express_splitter'
+  ) {
+    return 2;
+  }
+  if (v === 'fast_transport_belt' || v === 'fast_underground_belt' || v === 'fast_splitter') {
+    return 1;
+  }
+  return 0;
+}
+
+export function mapTransportMachineToTierTool(
+  machineType: 'belt' | 'tunnel' | 'splitter',
+  targetTier: BeltBaseTierId
+): CapytorioItemId {
+  if (machineType === 'tunnel') {
+    if (targetTier === 'fast_transport_belt') return 'fast_underground_belt';
+    if (targetTier === 'express_transport_belt') return 'express_underground_belt';
+    if (targetTier === 'turbo_transport_belt') return 'turbo_underground_belt';
+    return 'underground_belt';
+  }
+  if (machineType === 'splitter') {
+    if (targetTier === 'fast_transport_belt') return 'fast_splitter';
+    if (targetTier === 'express_transport_belt') return 'express_splitter';
+    if (targetTier === 'turbo_transport_belt') return 'turbo_splitter';
+    return 'splitter';
+  }
+  return targetTier;
+}
+
+/**
+ * Resolves the target upgrade tier for a highlighted belt network:
+ * - Explicit tier mode (`transport_belt`..`turbo_transport_belt`) targets that exact tier.
+ * - `auto` picks one tier above the lowest tier currently present in the network (clamped to Turbo).
+ */
+export function resolveNetworkUpgradeTargetTier(
+  engine: BeltPlannerEngineView,
+  highlight: BeltNetworkHighlightState,
+  tierMode: 'auto' | BeltBaseTierId
+): BeltBaseTierId | null {
+  if (!highlight.active || highlight.beltMachineIds.length === 0) return null;
+  if (tierMode !== 'auto') return tierMode;
+
+  const idSet = new Set<number>(highlight.beltMachineIds);
+  let minRank = 3;
+  let foundAny = false;
+  for (const m of engine.machines.values()) {
+    if (!idSet.has(m.id) || !isBeltNetworkTransportMachine(m)) continue;
+    foundAny = true;
+    const rank = getBeltMachineTierRank(m);
+    if (rank < minRank) minRank = rank;
+  }
+  if (!foundAny || minRank >= 3) return null;
+  return BELT_TIER_ORDER[minRank + 1];
+}
+
+/**
+ * Counts how many belts, underground belts, or splitters in the active network differ from `targetTier`.
+ */
+export function countUpgradeableBeltsInNetwork(
+  engine: BeltPlannerEngineView,
+  highlight: BeltNetworkHighlightState,
+  targetTier: BeltBaseTierId | null
+): number {
+  if (!highlight.active || !targetTier || highlight.beltMachineIds.length === 0) return 0;
+  const idSet = new Set<number>(highlight.beltMachineIds);
+  let count = 0;
+  for (const m of engine.machines.values()) {
+    if (!idSet.has(m.id) || !isBeltNetworkTransportMachine(m)) continue;
+    const desired = mapTransportMachineToTierTool(
+      m.type as 'belt' | 'tunnel' | 'splitter',
+      targetTier
+    );
+    const current = (m.variantItemId ??
+      (m.type === 'tunnel'
+        ? 'underground_belt'
+        : m.type === 'splitter'
+          ? 'splitter'
+          : 'transport_belt')) as CapytorioItemId;
+    if (current !== desired) count++;
+  }
+  return count;
+}
+
+/**
+ * Finds a connected belt, underground belt, or splitter feeding from or into any logistics machine
+ * (drill eject tile, connected inserter pickup/drop lane, or perimeter adjacency) so players can
+ * inspect a Furnace, Drill, Assembler, Lab, or Chest and immediately trace its belt network.
+ */
+export function findConnectedBeltForMachine(
+  engine: BeltPlannerEngineView,
+  machine: BeltPlannerMachineView
+): BeltPlannerMachineView | null {
+  if (isBeltNetworkTransportMachine(machine)) return machine;
+  if (!isLogisticsRoleMachine(machine) && machine.type !== 'inserter') return null;
+
+  // 1. Inserter: check both pickup and drop tiles directly
+  if (machine.type === 'inserter') {
+    const reach = getCapytorioInserterReach(machine.variantItemId);
+    const dropM = engine.getMachineAt(
+      machine.gx + CAPYTORIO_DIR_DX[machine.dir] * reach,
+      machine.gz + CAPYTORIO_DIR_DZ[machine.dir] * reach
+    );
+    if (dropM && isBeltNetworkTransportMachine(dropM)) return dropM;
+    const pickM = engine.getMachineAt(
+      machine.gx - CAPYTORIO_DIR_DX[machine.dir] * reach,
+      machine.gz - CAPYTORIO_DIR_DZ[machine.dir] * reach
+    );
+    if (pickM && isBeltNetworkTransportMachine(pickM)) return pickM;
+    return null;
+  }
+
+  const fp = engine.getMachineFootprint(machine);
+
+  // 2. Drill direct front-eject belt
+  if (machine.type === 'drill') {
+    computeMachineFrontEjectTileInto(
+      machine.gx,
+      machine.gz,
+      fp.width,
+      fp.height,
+      machine.dir,
+      _ejectScratch,
+      Boolean(machine.flipped)
+    );
+    const ejectTarget = engine.getMachineAt(_ejectScratch.targetGx, _ejectScratch.targetGz);
+    if (ejectTarget && isBeltNetworkTransportMachine(ejectTarget)) {
+      return ejectTarget;
+    }
+  }
+
+  // 3. Any inserter picking up from or dropping into this machine's footprint
+  const minX = machine.gx;
+  const maxX = machine.gx + fp.width - 1;
+  const minZ = machine.gz;
+  const maxZ = machine.gz + fp.height - 1;
+
+  for (const ins of engine.machines.values()) {
+    if (ins.type !== 'inserter') continue;
+    const reach = getCapytorioInserterReach(ins.variantItemId);
+    const pickGx = ins.gx - CAPYTORIO_DIR_DX[ins.dir] * reach;
+    const pickGz = ins.gz - CAPYTORIO_DIR_DZ[ins.dir] * reach;
+    const dropGx = ins.gx + CAPYTORIO_DIR_DX[ins.dir] * reach;
+    const dropGz = ins.gz + CAPYTORIO_DIR_DZ[ins.dir] * reach;
+
+    const picksFromMachine =
+      pickGx >= minX && pickGx <= maxX && pickGz >= minZ && pickGz <= maxZ;
+    if (picksFromMachine) {
+      const dropM = engine.getMachineAt(dropGx, dropGz);
+      if (dropM && isBeltNetworkTransportMachine(dropM)) return dropM;
+    }
+
+    const dropsIntoMachine =
+      dropGx >= minX && dropGx <= maxX && dropGz >= minZ && dropGz <= maxZ;
+    if (dropsIntoMachine) {
+      const pickM = engine.getMachineAt(pickGx, pickGz);
+      if (pickM && isBeltNetworkTransportMachine(pickM)) return pickM;
+    }
+  }
+
+  // 4. Perimeter fallback (e.g. loader or direct-adjacent belt)
+  for (let gx = minX - 1; gx <= maxX + 1; gx++) {
+    for (let gz = minZ - 1; gz <= maxZ + 1; gz++) {
+      if (gx >= minX && gx <= maxX && gz >= minZ && gz <= maxZ) continue;
+      if ((gx === minX - 1 || gx === maxX + 1) && (gz === minZ - 1 || gz === maxZ + 1)) continue;
+      const nb = engine.getMachineAt(gx, gz);
+      if (nb && isBeltNetworkTransportMachine(nb)) return nb;
+    }
+  }
+
+  return null;
+}
+

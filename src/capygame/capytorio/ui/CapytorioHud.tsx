@@ -376,12 +376,19 @@ export interface CapytorioHudProps {
     tierMode?: BeltPlannerTierMode;
     replaceExisting?: boolean;
     ghostMode?: boolean;
+    chainMode?: boolean;
     fixBroken?: boolean;
     removeUnused?: boolean;
     keepBeltsWithItems?: boolean;
+    pruneDeadEndSpurs?: boolean;
   }) => void;
   onSuggestOptimalBelts?: () => void;
   onStartBeltReroute?: () => void;
+  onResetBeltPlannerStart?: () => void;
+  onTraceMachineBelts?: () => void;
+  onUpgradeBeltNetworkTier?: () => void;
+  onScanBeltCleanupScreen?: () => void;
+  onScanBeltCleanupSurface?: () => void;
   onCycleBeltPlannerElbow?: () => void;
   onSwapBeltPlannerEndpoints?: () => void;
   onConfirmBeltPlanner?: () => void;
@@ -731,6 +738,11 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onSetBeltPlannerOptions,
   onSuggestOptimalBelts,
   onStartBeltReroute,
+  onResetBeltPlannerStart,
+  onTraceMachineBelts,
+  onUpgradeBeltNetworkTier,
+  onScanBeltCleanupScreen,
+  onScanBeltCleanupSurface,
   onCycleBeltPlannerElbow,
   onSwapBeltPlannerEndpoints,
   onConfirmBeltPlanner,
@@ -5761,6 +5773,16 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             onSetBeltNetworkFilterItem={onSetBeltNetworkFilterItem}
             onSuggestOptimalBelts={onSuggestOptimalBelts}
             onStartBeltReroute={onStartBeltReroute}
+            onOpenBeltPlanner={onSetBeltPlannerMode ? () => onSetBeltPlannerMode('route') : undefined}
+            onJumpToBrokenBelt={
+              onFocusMapTile
+                ? (gx, gz) => {
+                    onFocusMapTile(gx, gz);
+                    showToast(`Focused broken belt at (${gx}, ${gz})`);
+                  }
+                : undefined
+            }
+            onTraceMachineBelts={onTraceMachineBelts}
             buildingStockCount={activeInfoBuildState?.stockCount}
             buildingQueuedCount={activeInfoBuildState?.queuedCount}
             buildingCanCraft={activeInfoBuildState?.canCraft}
@@ -5794,6 +5816,36 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
         </Suspense>
       )}
 
+      {/* CONTEXTUAL FLOATING BELT PLAN PILL (When holding any belt / underground belt tool) */}
+      {drawerTab === 'none' &&
+        onSetBeltPlannerMode &&
+        (!snap.beltPlanner || snap.beltPlanner.mode === 'off') &&
+        clip.toolState === 'off' &&
+        !isAnatomyExplorerActive &&
+        !isAnatomyCutawayActive &&
+        (snap.selectedTool === 'transport_belt' ||
+          snap.selectedTool === 'fast_transport_belt' ||
+          snap.selectedTool === 'express_transport_belt' ||
+          snap.selectedTool === 'turbo_transport_belt' ||
+          snap.selectedTool === 'underground_belt' ||
+          snap.selectedTool === 'fast_underground_belt' ||
+          snap.selectedTool === 'express_underground_belt' ||
+          snap.selectedTool === 'turbo_underground_belt') && (
+        <div className="fixed bottom-[122px] sm:bottom-[128px] left-1/2 -translate-x-1/2 z-30 pointer-events-none">
+          <button
+            type="button"
+            data-testid="capytorio-belt-tool-planner-pill"
+            onClick={() => onSetBeltPlannerMode('route')}
+            title="Open Intelligent Belt Planner — Start -> End routing, optimal ghosts, and area cleanup/fix [Alt+B]"
+            className="pointer-events-auto h-7 px-2.5 rounded-[3px] bg-[#161920]/95 hover:bg-[#1e3a5f] border border-[#60a5fa]/85 text-[#dbeafe] text-[10.5px] font-semibold flex items-center gap-1.5 shadow-[0_4px_14px_rgba(0,0,0,0.6)] backdrop-blur-sm cursor-pointer transition-colors"
+          >
+            <Route className="w-3.5 h-3.5 text-[#60a5fa] shrink-0" aria-hidden="true" />
+            <span>Belt Plan</span>
+            <span className="hidden sm:inline font-mono text-[9px] text-[#93c5fd]">[Alt+B]</span>
+          </button>
+        </div>
+      )}
+
       {/* CONTEXTUAL LAZY INTELLIGENT BELT PLANNER BAR (Mounted ONLY when active) */}
       {drawerTab === 'none' &&
         snap.beltPlanner &&
@@ -5810,7 +5862,11 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               onSetOptions={(patch) => onSetBeltPlannerOptions?.(patch)}
               onCycleElbow={() => onCycleBeltPlannerElbow?.()}
               onSwapEndpoints={() => onSwapBeltPlannerEndpoints?.()}
+              onResetStart={onResetBeltPlannerStart}
               onSuggestOptimal={() => onSuggestOptimalBelts?.()}
+              onUpgradeNetworkTier={onUpgradeBeltNetworkTier}
+              onScanVisibleScreen={onScanBeltCleanupScreen}
+              onScanSurface={onScanBeltCleanupSurface}
               onConfirm={() => onConfirmBeltPlanner?.()}
               onCancel={() => onCancelBeltPlanner?.()}
               onOpenHelp={() => onOpenPedia('capytorio_belt_planner')}
