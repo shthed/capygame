@@ -22,8 +22,11 @@ import {
   createInspectOpenTapGuard,
   disarmInspectOpenTapGuard,
   filterCraftCatalog,
+  findBestCraftRecipeForItem,
   hasInspectModalDetails,
+  isRecipeHandCraftable,
   resolveActiveDrawerPediaEntryId,
+  resolveCraftRecipeStation,
   resolveInspectedBuildingBuildState,
   shouldSuppressInspectorGhostClick,
   shouldSuppressInspectorHoverTooltip,
@@ -1639,6 +1642,132 @@ test('CapytorioHud assembler inspector wires tap-through capture guard, top Fact
     /onSelectAssemblerRecipe\(rec\.id as CapytorioRecipeId\);\s*setAssemblerRecipePickerOpen\(false\);/,
     'Selecting a recipe from the picker must close the picker back to the assembler overview'
   );
+});
+
+test('Smelting and machine-only recipes (Steel plate, Iron plate, Plastic bar, fluids) appear in Crafting menu with station guidance while staying non-hand-craftable', () => {
+  const allRecipes = CAPYTORIO_ALL_RECIPES.length > 0 ? CAPYTORIO_ALL_RECIPES : CAPYTORIO_RECIPES;
+  const steelPlate = allRecipes.find((r) => r.id === 'steel_plate');
+  const steelChest = allRecipes.find((r) => r.id === 'steel_chest');
+  const ironPlate = allRecipes.find((r) => r.id === 'iron_plate');
+  const sulfuricAcid = allRecipes.find((r) => r.id === 'sulfuric_acid');
+  const plasticBar = allRecipes.find((r) => r.id === 'plastic_bar');
+  const expressBelt = allRecipes.find((r) => r.id === 'express_transport_belt');
+  const basicOil = allRecipes.find((r) => r.id === 'basic_oil_processing');
+  const uraniumProc = allRecipes.find((r) => r.id === 'uranium_processing');
+
+  assert.ok(steelPlate, 'steel_plate recipe must exist');
+  assert.ok(steelChest, 'steel_chest recipe must exist');
+  assert.ok(ironPlate, 'iron_plate recipe must exist');
+  assert.ok(sulfuricAcid, 'sulfuric_acid recipe must exist');
+  assert.ok(plasticBar, 'plastic_bar recipe must exist');
+  assert.ok(expressBelt, 'express_transport_belt recipe must exist');
+  assert.ok(basicOil, 'basic_oil_processing recipe must exist');
+  assert.ok(uraniumProc, 'uranium_processing recipe must exist');
+
+  // 1. Hand-craftability and max craftable counts
+  assert.equal(isRecipeHandCraftable(steelPlate, false), false);
+  assert.equal(isRecipeHandCraftable(steelPlate, true), true);
+  assert.equal(isRecipeHandCraftable(steelChest, false), true);
+  assert.equal(isRecipeHandCraftable(sulfuricAcid, false), false);
+  assert.equal(isRecipeHandCraftable(sulfuricAcid, true), false, 'Fluid recipes cannot be free-crafted into pocket');
+
+  assert.equal(
+    computeMaxCraftableForRecipe({ iron_plate: 500 }, steelPlate, false),
+    0,
+    'Smelting steel_plate must never be hand-craftable in normal mode even with abundant iron plates'
+  );
+  assert.equal(computeMaxCraftableForRecipe({}, steelPlate, true), 50);
+  assert.equal(computeMaxCraftableForRecipe({}, sulfuricAcid, true), 0);
+
+  // 2. Searching "Steel" and browsing Intermediates include steel_plate while Craftable filter excludes it
+  const unlockedWithSteel = allRecipes.filter(
+    (r) =>
+      r.unlockedByDefault ||
+      r.id === 'steel_plate' ||
+      r.id === 'steel_chest' ||
+      r.id === 'steel_furnace'
+  );
+  const steelSearch = filterCraftCatalog(
+    { iron_plate: 500, stone_brick: 50 },
+    unlockedWithSteel,
+    {
+      craftGroup: 'intermediate',
+      searchQuery: 'Steel',
+      showOnlyCraftable: false,
+    }
+  );
+  assert.ok(
+    steelSearch.recipes.some((r) => r.id === 'steel_plate'),
+    'Searching "Steel" in Crafting must include Steel plate'
+  );
+  assert.equal(
+    steelSearch.recipes[0]?.id,
+    'steel_plate',
+    'Steel plate must appear first in "Steel" crafting search results'
+  );
+
+  const intermediatesAll = filterCraftCatalog(
+    { iron_plate: 500, iron_ore: 100 },
+    unlockedWithSteel,
+    {
+      craftGroup: 'intermediate',
+      searchQuery: '',
+      showOnlyCraftable: false,
+    }
+  );
+  assert.ok(intermediatesAll.recipes.some((r) => r.id === 'steel_plate'));
+  assert.ok(intermediatesAll.recipes.some((r) => r.id === 'iron_plate'));
+
+  const intermediatesCraftable = filterCraftCatalog(
+    { iron_plate: 500, iron_ore: 100 },
+    unlockedWithSteel,
+    {
+      craftGroup: 'intermediate',
+      searchQuery: '',
+      showOnlyCraftable: true,
+    }
+  );
+  assert.equal(
+    intermediatesCraftable.recipes.some((r) => r.id === 'steel_plate'),
+    false,
+    'Craftable filter must exclude non-hand-craftable smelting recipes like Steel plate'
+  );
+  assert.equal(
+    intermediatesCraftable.recipes.some((r) => r.id === 'iron_plate'),
+    false,
+    'Craftable filter must exclude non-hand-craftable smelting recipes like Iron plate'
+  );
+
+  // 3. Station resolution for smelting & machine-only categories
+  assert.equal(resolveCraftRecipeStation(steelPlate).stationLabel, 'Furnace');
+  assert.match(resolveCraftRecipeStation(steelPlate).hint, /Stone, Steel, or Electric furnace/i);
+  assert.equal(resolveCraftRecipeStation(basicOil).stationLabel, 'Oil refinery');
+  assert.equal(resolveCraftRecipeStation(plasticBar).stationLabel, 'Chemical plant');
+  assert.equal(resolveCraftRecipeStation(expressBelt).stationLabel, 'Assembling machine 2+');
+  assert.equal(resolveCraftRecipeStation(uraniumProc).stationLabel, 'Centrifuge');
+
+  // 4. Canonical item recipe resolution prefers steel_plate over foundry casting_steel
+  const bestSteel = findBestCraftRecipeForItem(allRecipes, 'steel_plate', false);
+  assert.equal(bestSteel?.id, 'steel_plate');
+
+  // 5. UI markup contracts in CapytorioHud and CapytorioInventoryCraftDrawer
+  const hudSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioHud.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    !hudSrc.includes('r.pocketCraftable && unlockedRecipeSet.has(r.id)'),
+    'CapytorioHud must pass all unlocked recipes (including smelting/machine-only) to the Crafting drawer'
+  );
+
+  const drawerSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioInventoryCraftDrawer.tsx'),
+    'utf8'
+  );
+  assert.ok(drawerSrc.includes('data-testid="capytorio-craft-station-badge"'));
+  assert.ok(drawerSrc.includes('data-testid="capytorio-craft-machine-only-notice"'));
+  assert.ok(drawerSrc.includes('data-testid="capytorio-craft-machine-pedia-btn"'));
+  assert.ok(drawerSrc.includes("accent={handCraftable ? (canAfford ? 'craftable' : 'missing') : 'machine'}"));
 });
 
 
