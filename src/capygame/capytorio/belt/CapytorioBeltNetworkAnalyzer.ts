@@ -506,6 +506,16 @@ export function analyzeBeltNetworkFromSeeds(
   }
 
   // If the connected belt network(s) are empty (or multi-seed has empty branches), infer items from drills / output inserters
+  const inferredBeltIdsByItem = new Map<CapytorioItemId, Set<number>>();
+  const recordInferredBeltItem = (itemId: CapytorioItemId, beltId: number) => {
+    let set = inferredBeltIdsByItem.get(itemId);
+    if (!set) {
+      set = new Set<number>();
+      inferredBeltIdsByItem.set(itemId, set);
+    }
+    set.add(beltId);
+  };
+
   if (detectedSet.size === 0 || seeds.length > 1) {
     for (const m of engine.machines.values()) {
       if (m.type === 'drill') {
@@ -519,21 +529,31 @@ export function analyzeBeltNetworkFromSeeds(
           _ejectScratch,
           Boolean(m.flipped)
         );
-        if (connectedTileToBelt.has(coordKey(_ejectScratch.targetGx, _ejectScratch.targetGz))) {
+        const dropBelt = connectedTileToBelt.get(
+          coordKey(_ejectScratch.targetGx, _ejectScratch.targetGz)
+        );
+        if (dropBelt) {
           const outputs = inferMachineOutputItems(engine, m);
-          for (let i = 0; i < outputs.length; i++) detectedSet.add(outputs[i]);
+          for (let i = 0; i < outputs.length; i++) {
+            detectedSet.add(outputs[i]);
+            recordInferredBeltItem(outputs[i], dropBelt.id);
+          }
         }
       } else if (m.type === 'inserter') {
         const reach = getCapytorioInserterReach(m.variantItemId);
         const dropGx = m.gx + CAPYTORIO_DIR_DX[m.dir] * reach;
         const dropGz = m.gz + CAPYTORIO_DIR_DZ[m.dir] * reach;
-        if (connectedTileToBelt.has(coordKey(dropGx, dropGz))) {
+        const dropBelt = connectedTileToBelt.get(coordKey(dropGx, dropGz));
+        if (dropBelt) {
           const pickGx = m.gx - CAPYTORIO_DIR_DX[m.dir] * reach;
           const pickGz = m.gz - CAPYTORIO_DIR_DZ[m.dir] * reach;
           const src = engine.getMachineAt(pickGx, pickGz);
           if (src && isLogisticsRoleMachine(src)) {
             const outputs = inferMachineOutputItems(engine, src);
-            for (let i = 0; i < outputs.length; i++) detectedSet.add(outputs[i]);
+            for (let i = 0; i < outputs.length; i++) {
+              detectedSet.add(outputs[i]);
+              recordInferredBeltItem(outputs[i], dropBelt.id);
+            }
           }
         }
       }
@@ -569,15 +589,28 @@ export function analyzeBeltNetworkFromSeeds(
         }
       }
     }
-    // Always include seed belts matching the active filter (or all seeds when unfiltered)
+    const inferredForFilter = filterItemId ? inferredBeltIdsByItem.get(filterItemId) : undefined;
+    // Include inferred-output belts for the active filter (or all seeds when unfiltered)
+    // without force-seeding unrelated empty seeds from another branch when filterItemId is active
     for (let i = 0; i < seeds.length; i++) {
       const s = seeds[i];
-      if (
-        !activeBelts.has(s.id) &&
-        (!filterItemId || s.beltItems.length === 0 || machineCarriesAnyItem(s, targetItemSet))
-      ) {
+      if (activeBelts.has(s.id)) continue;
+      const matchesFilter =
+        !filterItemId ||
+        machineCarriesAnyItem(s, targetItemSet) ||
+        Boolean(inferredForFilter?.has(s.id));
+      if (matchesFilter) {
         activeBelts.set(s.id, s);
         mapQueue.push(s);
+      }
+    }
+    if (mapQueue.length === 0 && inferredForFilter) {
+      for (const bid of inferredForFilter) {
+        const bm = connectedMap.get(bid);
+        if (bm && !activeBelts.has(bm.id)) {
+          activeBelts.set(bm.id, bm);
+          mapQueue.push(bm);
+        }
       }
     }
     // Expand across connected empty/matching belts (stop at belts exclusively carrying foreign items)
@@ -603,12 +636,24 @@ export function analyzeBeltNetworkFromSeeds(
       }
     }
   } else if (filterItemId) {
-    // Filtered connected mode: start from seeds/connected belts carrying filterItemId and traverse matching or empty bridge tiles
+    // Filtered connected mode: seed from belts carrying filterItemId first, then inferred-output belts for filterItemId
     const filtQueue: BeltPlannerMachineView[] = [];
     for (const bm of connectedMap.values()) {
       if (machineCarriesAnyItem(bm, targetItemSet)) {
         activeBelts.set(bm.id, bm);
         filtQueue.push(bm);
+      }
+    }
+    if (filtQueue.length === 0) {
+      const inferredForFilter = inferredBeltIdsByItem.get(filterItemId);
+      if (inferredForFilter) {
+        for (const bid of inferredForFilter) {
+          const bm = connectedMap.get(bid);
+          if (bm && !activeBelts.has(bm.id)) {
+            activeBelts.set(bm.id, bm);
+            filtQueue.push(bm);
+          }
+        }
       }
     }
     if (filtQueue.length === 0) {

@@ -675,15 +675,43 @@ test('Inspecting a building and tracing Belts highlights BOTH input and output b
   assert.equal(hl.counts.belts, 6, 'Should include all 3 input + 3 output belts');
   assert.ok(hl.detectedItems.includes('iron_ore') && hl.detectedItems.includes('iron_plate'));
 
-  // Item filter pill isolates ONLY the selected input or output network
+  // Item filter pill isolates ONLY the selected input or output network (both connected and all_map)
   const onlyPlates = engine.setBeltNetworkFilterItem('iron_plate');
   const plateCoords = new Set(onlyPlates.beltTiles.map((t) => `${t.gx},${t.gz}`));
   assert.equal(plateCoords.has(`${ox + 10},${oz}`), true, 'Filtered output plate belt should stay highlighted');
   assert.equal(plateCoords.has(`${ox + 3},${oz}`), false, 'Unrelated input ore belt should be filtered out');
+  assert.equal(plateCoords.has(`${ox + 4},${oz}`), false, 'Empty input seed must not leak into iron_plate filter');
+
+  const allMapPlates = engine.setBeltNetworkScope('all_map');
+  const allMapPlateCoords = new Set(allMapPlates.beltTiles.map((t) => `${t.gx},${t.gz}`));
+  assert.equal(allMapPlateCoords.has(`${ox + 10},${oz}`), true);
+  assert.equal(
+    allMapPlateCoords.has(`${ox + 4},${oz}`),
+    false,
+    'Empty input seed must not leak into all_map iron_plate filter'
+  );
+  engine.setBeltNetworkScope('connected');
 
   // Clearing filter restores both input + output networks
   const allAgain = engine.setBeltNetworkFilterItem(null);
   assert.equal(allAgain.counts.belts, 6);
+
+  // Upgrading traced belts and then Undoing/Redoing must keep the machine trace active (re-bound to new IDs)
+  const upTraced = engine.upgradeActiveBeltNetworkTier('fast_transport_belt');
+  assert.equal(upTraced.ok, true);
+  assert.equal(engine.getActiveBeltNetworkHighlight().counts.belts, 6);
+  assert.equal(engine.undoLastAction().ok, true);
+  assert.equal(
+    engine.getActiveBeltNetworkHighlight().counts.belts,
+    6,
+    'Undo after tier upgrade must preserve active machine-traced input & output highlight'
+  );
+  assert.equal(engine.redoLastAction().ok, true);
+  assert.equal(
+    engine.getActiveBeltNetworkHighlight().counts.belts,
+    6,
+    'Redo after tier upgrade must preserve active machine-traced input & output highlight'
+  );
 
   // Tapping Belts a second time on the same machine toggles the trace off cleanly
   const toggledOff = engine.traceBeltNetworkFromInspectedMachine();

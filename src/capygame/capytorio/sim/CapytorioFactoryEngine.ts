@@ -2323,6 +2323,7 @@ export class CapytorioFactoryEngine {
   public beltOptimizeCheckedClean = false;
   public tracedBeltMachineIds: number[] = [];
   private tracedForInspectedKey: string | null = null;
+  private readonly tracedSourceBeltsScratch: CapytorioMachine[] = [];
   private cachedBeltNetworkHighlight: BeltNetworkHighlightState = createEmptyBeltNetworkHighlight();
   private cachedBeltNetworkSig = '';
   private beltPlannerEngineViewCache: import('../belt/CapytorioBeltPlannerContracts').BeltPlannerEngineView | null =
@@ -14810,6 +14811,9 @@ export class CapytorioFactoryEngine {
       return { ok: false, label: '', changedCount: 0 };
     }
     let changedCount = 0;
+    const prevInspectedKey = this.inspectedKey;
+    const prevInspectedTile = this.inspectedTile;
+    const prevInspectedRawTile = this.inspectedRawTile;
     this.isReplayingHistory = true;
     try {
       for (let i = entry.deltas.length - 1; i >= 0; i--) {
@@ -14895,6 +14899,12 @@ export class CapytorioFactoryEngine {
       }
     } finally {
       this.isReplayingHistory = false;
+      if (prevInspectedKey && this.machines.has(prevInspectedKey)) {
+        this.inspectedKey = prevInspectedKey;
+        this.inspectedTile = prevInspectedTile;
+        this.inspectedRawTile = prevInspectedRawTile;
+      }
+      this.invalidateBeltNetworkCache();
     }
     this.redoStack.push(entry);
     if (this.redoStack.length > MAX_CAPYTORIO_UNDO_HISTORY) {
@@ -14921,6 +14931,9 @@ export class CapytorioFactoryEngine {
       return { ok: false, label: '', changedCount: 0 };
     }
     let changedCount = 0;
+    const prevInspectedKey = this.inspectedKey;
+    const prevInspectedTile = this.inspectedTile;
+    const prevInspectedRawTile = this.inspectedRawTile;
     this.isReplayingHistory = true;
     try {
       for (let i = 0; i < entry.deltas.length; i++) {
@@ -15006,6 +15019,12 @@ export class CapytorioFactoryEngine {
       }
     } finally {
       this.isReplayingHistory = false;
+      if (prevInspectedKey && this.machines.has(prevInspectedKey)) {
+        this.inspectedKey = prevInspectedKey;
+        this.inspectedTile = prevInspectedTile;
+        this.inspectedRawTile = prevInspectedRawTile;
+      }
+      this.invalidateBeltNetworkCache();
     }
     this.undoStack.push(entry);
     if (this.undoStack.length > MAX_CAPYTORIO_UNDO_HISTORY) {
@@ -25381,12 +25400,13 @@ export class CapytorioFactoryEngine {
     const inspected = this.inspectedKey ? this.machines.get(this.inspectedKey) : undefined;
     // Clear machine-sourced belt trace whenever the player inspects a different tile/entity
     if (this.tracedBeltMachineIds.length > 0 && this.tracedForInspectedKey !== this.inspectedKey) {
-      this.tracedBeltMachineIds = [];
+      this.tracedBeltMachineIds.length = 0;
       this.tracedForInspectedKey = null;
       this.invalidateBeltNetworkCache();
     }
 
-    const sourceBelts: CapytorioMachine[] = [];
+    const sourceBelts = this.tracedSourceBeltsScratch;
+    sourceBelts.length = 0;
     if (inspected && isBeltNetworkTransportMachine(inspected)) {
       sourceBelts.push(inspected);
     } else if (this.tracedBeltMachineIds.length > 0) {
@@ -25396,9 +25416,26 @@ export class CapytorioFactoryEngine {
           sourceBelts.push(traced);
         }
       }
-      if (sourceBelts.length === 0) {
-        this.tracedBeltMachineIds = [];
-        this.tracedForInspectedKey = null;
+      // Auto-rebind if Undo/Redo or belt replacement reassigned numeric machine IDs
+      if (sourceBelts.length < this.tracedBeltMachineIds.length) {
+        if (inspected) {
+          const rebound = findAllConnectedBeltsForMachine(this.getBeltPlannerEngineView(), inspected);
+          sourceBelts.length = 0;
+          this.tracedBeltMachineIds.length = 0;
+          for (let i = 0; i < rebound.length; i++) {
+            const liveBelt = this.getMachineAt(rebound[i].gx, rebound[i].gz);
+            if (liveBelt && isBeltNetworkTransportMachine(liveBelt)) {
+              this.tracedBeltMachineIds.push(liveBelt.id);
+              sourceBelts.push(liveBelt);
+            }
+          }
+          if (sourceBelts.length === 0) {
+            this.tracedForInspectedKey = null;
+          }
+        } else if (sourceBelts.length === 0) {
+          this.tracedBeltMachineIds.length = 0;
+          this.tracedForInspectedKey = null;
+        }
       }
     }
 
@@ -25410,10 +25447,15 @@ export class CapytorioFactoryEngine {
       return this.cachedBeltNetworkHighlight;
     }
 
-    let sig = '';
-    for (let i = 0; i < sourceBelts.length; i++) {
-      if (i > 0) sig += ';';
-      sig += this.computeInspectedBeltHighlightSignature(sourceBelts[i]);
+    let sig: string;
+    if (sourceBelts.length === 1) {
+      sig = this.computeInspectedBeltHighlightSignature(sourceBelts[0]);
+    } else {
+      sig = '';
+      for (let i = 0; i < sourceBelts.length; i++) {
+        if (i > 0) sig += ';';
+        sig += this.computeInspectedBeltHighlightSignature(sourceBelts[i]);
+      }
     }
     if (sig === this.cachedBeltNetworkSig && this.cachedBeltNetworkHighlight.active) {
       return this.cachedBeltNetworkHighlight;
