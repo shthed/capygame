@@ -1,20 +1,17 @@
-# CapyBoop Games Noncommercial Share-Alike License v1.0 (Based on PolyForm Noncommercial License 1.0.0)
+# CapyBoop Games Noncommercial Share-Alike License v1.0
 
 Copyright © 2026 CapyBoop Games (<https://capyboop.com>)
 
-This License incorporates the verbatim text of the **PolyForm
-Noncommercial License 1.0.0**
-(<https://polyformproject.org/licenses/noncommercial/1.0.0>),
-modified and supplemented by **Section 7 — Mandatory
-Share-Alike and Network Disclosure (Reciprocity)** below.
-Compliance with Section 7 is a strict obligation and condition
-to all licenses granted under [Distribution
-License](#distribution-license) and [Changes and New Works
-License](#changes-and-new-works-license). In the event of any
-conflict between the base PolyForm Noncommercial License 1.0.0
-terms and Section 7, Section 7 controls to the extent required
-to enforce share-alike licensing, public source code
-disclosure, and notice preservation.
+These terms govern noncommercial use, modification, and
+redistribution of the Software. Compliance with **Section 7 —
+Mandatory Share-Alike and Network Disclosure (Reciprocity)**
+below is a strict obligation and condition to all licenses
+granted under [Distribution License](#distribution-license) and
+[Changes and New Works License](#changes-and-new-works-license).
+In the event of any conflict between earlier sections and
+Section 7, Section 7 controls to the extent required to enforce
+share-alike licensing, public source code disclosure, and notice
+preservation.
 
 ---
 
@@ -46,10 +43,10 @@ License](#changes-and-new-works-license).
 ## Notices
 
 You must ensure that anyone who gets a copy of any part of
-the software from you also gets a copy of these terms or the
-URL for them above, as well as copies of any plain-text lines
-beginning with `Required Notice:` that the licensor provided
-with the software.  For example:
+the software from you also gets a complete copy of these terms,
+as well as copies of any plain-text lines beginning with
+`Required Notice:` that the licensor provided with the software.
+For example:
 
 > Required Notice: Copyright © 2026 CapyBoop Games (https://capyboop.com)
 
@@ -94,9 +91,10 @@ law. These terms do not limit them.
 ## No Other Rights
 
 These terms do not allow you to sublicense or transfer any of
-your licenses to anyone else, or prevent the licensor from
-granting licenses to anyone else.  These terms do not imply
-any other licenses.
+your licenses to anyone else (except as required to license Your
+Changes under Section 7), or prevent the licensor from granting
+licenses to anyone else.  These terms do not imply any other
+licenses.
 
 ## Patent Defense
 
@@ -150,21 +148,22 @@ of your licenses.
 
 ## Section 7 — Mandatory Share-Alike and Network Disclosure (Reciprocity)
 
-**Triggering Events:** If You distribute, publish, sublicense,
-or make available to third parties—either as downloadable
-software or over a computer network (including web browser
-hosting, SaaS, or multiplayer servers)—any modified version of
-the Software or any derivative work based on the Software
-("Changes"), You must comply with all of the following
-conditions:
+**Triggering Events:** If You distribute, publish, or make
+available to third parties—either as downloadable software or
+over a computer network (including web browser hosting, SaaS,
+or multiplayer servers)—any modified version of the Software or
+any derivative work based on the Software ("Changes"), You must
+comply with all of the following conditions:
 
 ### 1. Same License
 
-You must license the entire modified work and all Changes to
-all third parties under the exact terms of this License
-(CapyBoop Games Noncommercial Share-Alike License v1.0), and
-include a prominent copy of this License with any distribution
-or hosted web interface.
+Each recipient receives a license to the original Software
+directly from the licensor under these terms, and You must
+license Your Changes (and the modified work as a whole) to all
+third parties under the exact terms of this License (CapyBoop
+Games Noncommercial Share-Alike License v1.0), including a
+prominent copy of this License with any distribution or hosted
+web interface.
 
 ### 2. Source Code Disclosure
 
@@ -189,12 +188,25 @@ rights under this License.
 
 ---
 
+## Third-Party Components
+
+This License applies solely to original software authored or
+owned by the licensor. Third-party open-source libraries,
+vendored third-party code, and third-party reference data listed
+in `THIRD_PARTY_LICENSES.md` remain governed exclusively by
+their respective licenses and copyright holders, and are
+excluded from the grants, reciprocity obligations, and
+commercial licensing terms of this License.
+
+---
+
 ## Commercial Licensing
 
 Commercial use, commercial redistribution, repackaging, or
-ad-monetized hosting of the Software is not permitted under
-this License and requires a separate written commercial license
-from **CapyBoop Games** (<https://capyboop.com>).
+ad-monetized hosting of the licensor's original Software is not
+permitted under this License and requires a separate written
+commercial license from **CapyBoop Games**
+(<https://capyboop.com>).
 
 ---
 

@@ -32,4 +32,4 @@ Run from the repository root:
 - [ ] My changes follow [`CONTRIBUTING.md`](../CONTRIBUTING.md) and are scoped to a single concern.
 - [ ] I verified zero per-frame heap allocations in hot render/physics loops.
 - [ ] I updated relevant documentation if user-facing behavior or setup changed.
-- [ ] I agree to license my code contributions under [LICENSE](../LICENSE) (CapyBoop Games Noncommercial Share-Alike License v1.0, based on PolyForm Noncommercial 1.0.0 + Reciprocity) and any original art/asset contributions under [ASSETS_LICENSE.md](../ASSETS_LICENSE.md) (CC BY-NC-SA 4.0), and grant CapyBoop Games permission to distribute and relicense my contribution as part of CapyGame.
+- [ ] I agree to license my code contributions under [LICENSE](../LICENSE) (CapyBoop Games Noncommercial Share-Alike License v1.0) and any original art/asset contributions under [ASSETS_LICENSE.md](../ASSETS_LICENSE.md) (CC BY-NC-SA 4.0), and grant CapyBoop Games permission to distribute and relicense my contribution as part of CapyGame.
