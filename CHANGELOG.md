@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.109.4] - 2026-12-09
+## [1.109.4] - 2026-12-09 ([#161](https://github.com/shthed/capygame/pull/161))
 
 - Fixed Capytorio 3D cliffs disappearing near viewport edges when zoomed out, panning on wide displays, or when adaptive FPS throttling trims foliage radius: decoupled cliff rendering from tree/ore tile budgets into a zero-allocation perspective frustum pass (`computeCapytorioCliffFrustumBounds` in `CapytorioAdaptiveLod.ts`) backed by per-chunk cliff tile indices (`getCapytorioChunkCliffTileIndices` and `MAX_CACHED_FULL_CHUNKS = 1024` in `CapytorioTerrainGen.ts`), dynamic cliff pool growth up to `16,384` instances, and flush Ring 0 clipmap skirt grounding outside `groundDeck` (`CapytorioMeshBuilder.ts`). *(Est. ~4h by hand / ~15m AI)*
 
