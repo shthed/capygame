@@ -285,7 +285,17 @@ export class CapytorioSpoilageSystem {
     const rec = this.slotStacks.get(slotKey);
     if (!rec || rec.count === 0) {
       out.qty = qty;
-      out.freshness01 = 1.0;
+      let fallbackFresh = this.otherFreshness.get(slotKey);
+      if (fallbackFresh === undefined && slotKey.startsWith('c:')) {
+        const c2 = slotKey.indexOf(':', 2);
+        if (c2 > 2) {
+          const mid = Number(slotKey.slice(2, c2));
+          if (Number.isFinite(mid)) {
+            fallbackFresh = this.machineOutFreshness.get(mid)?.get(slotKey.slice(c2 + 1));
+          }
+        }
+      }
+      out.freshness01 = fallbackFresh !== undefined ? clampFreshness01(fallbackFresh) : 1.0;
       return;
     }
 
@@ -788,6 +798,7 @@ export class CapytorioSpoilageSystem {
     if (this.slotStacks.size > 0) {
       _pruneKeysScratch.length = 0;
       for (const key of this.slotStacks.keys()) {
+        if (wagons === null && key.startsWith('w:')) continue;
         if (!_liveSlotKeysScratch.has(key)) {
           _pruneKeysScratch.push(key);
         }
@@ -799,6 +810,13 @@ export class CapytorioSpoilageSystem {
     }
     _liveMachineIdsScratch.clear();
     _liveSlotKeysScratch.clear();
+  }
+
+  public drainRecentSpoilageEvents(): CapytorioSwampWorldSpoilageEvent[] {
+    if (this.recentEvents.length === 0) return [];
+    const copy = this.recentEvents.slice();
+    this.recentEvents.length = 0;
+    return copy;
   }
 
   private stepBeltItems(
@@ -832,6 +850,7 @@ export class CapytorioSpoilageSystem {
           items.splice(bi, 1);
         } else {
           bItem.item = 'spoilage';
+          bItem.quality = undefined;
           bItem.spoilage01 = undefined;
         }
         this.recordEvent({

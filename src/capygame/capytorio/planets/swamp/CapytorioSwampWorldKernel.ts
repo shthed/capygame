@@ -116,6 +116,27 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
 
   // Cross-surface spoilage engine owned by CapytorioFactoryEngine (bound on attach so zero duplication occurs)
   private boundSpoilage: CapytorioSpoilageSystem | null = null;
+  private standaloneStepEngine: CapytorioFactoryEngine | null = null;
+  private readonly standaloneHatchCallback = (
+    eggItemId: 'sausage_pup' | 'swamp_pup',
+    gx: number,
+    gz: number
+  ): 'hatch_meadow_dog' | 'hatch_swamp_dog' | 'spoilage' => {
+    const eng = this.standaloneStepEngine;
+    if (!eng || eng.peacefulSausageDogs) return 'spoilage';
+    if (eggItemId === 'sausage_pup') {
+      const dogSys = eng.getSausageDogSystem();
+      if (dogSys) {
+        dogSys.spawnTestRaid(gx, gz, {
+          isTileWater: (tx, tz) => eng.isTileWater(tx, tz),
+          isTileSolidForDogs: (tx, tz) => eng.isTileSolidForDogs(tx, tz),
+        });
+      }
+      return 'hatch_meadow_dog';
+    }
+    this.spawnTestSwampDog(eng, gx, gz);
+    return 'hatch_swamp_dog';
+  };
 
   // Zero-alloc parallel arrays for Agricultural tower harvest timers
   private readonly farmMachineIds: number[] = [];
@@ -680,7 +701,11 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
       const yieldCount = crop === 'wood' ? 4 : AG_TOWER_FRUIT_YIELD;
       const actualAdded = Math.min(outRoom, yieldCount);
       tower.outputBuffer[outItem] = curOut + actualAdded;
-      this.getOrCreateMachineFreshnessMap(this.machineOutFreshness, tower.id).set(outItem, 1.0);
+      if (this.boundSpoilage) {
+        this.boundSpoilage.blendMachineOutputFreshness(tower.id, outItem, curOut, actualAdded, 1.0);
+      } else {
+        this.getOrCreateMachineFreshnessMap(this.machineOutFreshness, tower.id).set(outItem, 1.0);
+      }
       this.totalFruitHarvested += actualAdded;
       callbacks?.onMilestoneItem?.(outItem, actualAdded);
     }
@@ -711,7 +736,10 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
         if (this.kennelStarveSecs[idx] >= CAPTIVE_KENNEL_STARVE_SEC) {
           this.kennelStarveSecs[idx] = 0;
           if (!engine.peacefulSausageDogs) {
-            this.hatchEggAt(engine, 'sausage_pup', kennel.gx + 2, kennel.gz + 2);
+            const outcome = this.hatchEggAt(engine, 'sausage_pup', kennel.gx + 2, kennel.gz + 2);
+            if (outcome !== 'spoilage' && this.boundSpoilage) {
+              this.boundSpoilage.totalEggsHatched += 1;
+            }
           }
         }
         continue;
@@ -731,11 +759,20 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
         else kennel.inputBuffer.bio_nectar = nextBio;
       }
 
-      kennel.outputBuffer.sausage_pup = Math.min(
-        CAPTIVE_KENNEL_OUTPUT_CAP,
-        curEggs + CAPTIVE_KENNEL_EGG_YIELD
-      );
-      this.getOrCreateMachineFreshnessMap(this.machineOutFreshness, kennel.id).set('sausage_pup', 1.0);
+      const nextEggs = Math.min(CAPTIVE_KENNEL_OUTPUT_CAP, curEggs + CAPTIVE_KENNEL_EGG_YIELD);
+      const addedEggs = Math.max(0, nextEggs - curEggs);
+      kennel.outputBuffer.sausage_pup = nextEggs;
+      if (this.boundSpoilage) {
+        this.boundSpoilage.blendMachineOutputFreshness(
+          kennel.id,
+          'sausage_pup',
+          curEggs,
+          addedEggs,
+          1.0
+        );
+      } else {
+        this.getOrCreateMachineFreshnessMap(this.machineOutFreshness, kennel.id).set('sausage_pup', 1.0);
+      }
       this.totalSausagePupsProduced += CAPTIVE_KENNEL_EGG_YIELD;
     }
   }
@@ -1212,16 +1249,21 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
     }
     if (this.boundSpoilage) {
       if (!engine.isSteppingEngineTick) {
-        this.boundSpoilage.step(
-          safeDt,
-          engine.machines.values(),
-          engine.getPocketItemsRef(),
-          heroGx,
-          heroGz,
-          null,
-          engine.botNetwork,
-          (egg, gx, gz) => this.hatchEggAt(engine, egg, gx, gz)
-        );
+        this.standaloneStepEngine = engine;
+        try {
+          this.boundSpoilage.step(
+            safeDt,
+            engine.machines.values(),
+            engine.getPocketItemsRef(),
+            heroGx,
+            heroGz,
+            null,
+            engine.botNetwork,
+            this.standaloneHatchCallback
+          );
+        } finally {
+          this.standaloneStepEngine = null;
+        }
       }
     } else {
       this.stepBeltSpoilage(engine, safeDt);
@@ -1332,6 +1374,9 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
   }
 
   public drainRecentSpoilageEvents(): CapytorioSwampWorldSpoilageEvent[] {
+    if (this.boundSpoilage) {
+      return this.boundSpoilage.drainRecentSpoilageEvents();
+    }
     if (this.recentSpoilageEvents.length === 0) return [];
     const copy = this.recentSpoilageEvents.slice();
     this.recentSpoilageEvents.length = 0;
@@ -1367,21 +1412,24 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
       });
     }
     const freshnessBuckets: Array<[string, number]> = [];
-    for (const [mid, map] of this.machineInFreshness.entries()) {
-      for (const [itemKey, f] of map.entries()) {
-        freshnessBuckets.push([`m:${mid}:in:${itemKey}`, Math.round(f * 1000) / 1000]);
+    // When bound to engine.spoilageSystem, canonical spoilageState owns all freshness persistence
+    if (!this.boundSpoilage) {
+      for (const [mid, map] of this.machineInFreshness.entries()) {
+        for (const [itemKey, f] of map.entries()) {
+          freshnessBuckets.push([`m:${mid}:in:${itemKey}`, Math.round(f * 1000) / 1000]);
+        }
       }
-    }
-    for (const [mid, map] of this.machineOutFreshness.entries()) {
-      for (const [itemKey, f] of map.entries()) {
-        freshnessBuckets.push([`m:${mid}:out:${itemKey}`, Math.round(f * 1000) / 1000]);
+      for (const [mid, map] of this.machineOutFreshness.entries()) {
+        for (const [itemKey, f] of map.entries()) {
+          freshnessBuckets.push([`m:${mid}:out:${itemKey}`, Math.round(f * 1000) / 1000]);
+        }
       }
-    }
-    for (const [itemKey, f] of this.pocketFreshness.entries()) {
-      freshnessBuckets.push([`p:${itemKey}`, Math.round(f * 1000) / 1000]);
-    }
-    for (const [k, f] of this.otherFreshness.entries()) {
-      freshnessBuckets.push([k, Math.round(f * 1000) / 1000]);
+      for (const [itemKey, f] of this.pocketFreshness.entries()) {
+        freshnessBuckets.push([`p:${itemKey}`, Math.round(f * 1000) / 1000]);
+      }
+      for (const [k, f] of this.otherFreshness.entries()) {
+        freshnessBuckets.push([k, Math.round(f * 1000) / 1000]);
+      }
     }
     return {
       ...(activeSwampDogs.length > 0 ? { activeSwampDogs } : {}),
@@ -1399,7 +1447,9 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
   public hydrate(data: CapytorioSwampWorldSerializedData | null | undefined): void {
     this.reset();
     if (!data || typeof data !== 'object') return;
-    if (Array.isArray(data.freshnessBuckets)) {
+    // When bound to engine.spoilageSystem, CapytorioSerializer already migrated legacy freshnessBuckets
+    // with exact serializedMachineIdMap remapping; never overwrite remapped spoilageState here.
+    if (!this.boundSpoilage && Array.isArray(data.freshnessBuckets)) {
       for (let i = 0; i < data.freshnessBuckets.length; i++) {
         const entry = data.freshnessBuckets[i];
         if (Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[1] === 'number') {
@@ -1432,10 +1482,18 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
       this.totalFruitHarvested = Math.max(0, Math.floor(data.totalFruitHarvested));
     }
     if (typeof data.totalItemsSpoiled === 'number' && Number.isFinite(data.totalItemsSpoiled)) {
-      this.totalItemsSpoiled = Math.max(0, Math.floor(data.totalItemsSpoiled));
+      const legacySpoiled = Math.max(0, Math.floor(data.totalItemsSpoiled));
+      this.totalItemsSpoiled = legacySpoiled;
+      if (this.boundSpoilage && this.boundSpoilage.totalItemsSpoiled === 0 && legacySpoiled > 0) {
+        this.boundSpoilage.totalItemsSpoiled = legacySpoiled;
+      }
     }
     if (typeof data.totalEggsHatched === 'number' && Number.isFinite(data.totalEggsHatched)) {
-      this.totalEggsHatched = Math.max(0, Math.floor(data.totalEggsHatched));
+      const legacyHatched = Math.max(0, Math.floor(data.totalEggsHatched));
+      this.totalEggsHatched = legacyHatched;
+      if (this.boundSpoilage && this.boundSpoilage.totalEggsHatched === 0 && legacyHatched > 0) {
+        this.boundSpoilage.totalEggsHatched = legacyHatched;
+      }
     }
     if (
       typeof data.totalSausagePupsProduced === 'number' &&

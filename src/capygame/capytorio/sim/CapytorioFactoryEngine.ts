@@ -18389,6 +18389,9 @@ export class CapytorioFactoryEngine {
             m.craftProgress += (clampedDt * craftRate * 0.5 * mods.speedMult) / recycleSec;
             if (m.craftProgress >= 1.0) {
               m.craftProgress -= 1.0;
+              const recycleFreshness01 = this.spoilageSystem.isItemSpoilable(recycleKey)
+                ? this.spoilageSystem.getMachineInputFreshness01(m.id, recycleKey)
+                : 1.0;
               m.inputBuffer[recycleKey] = (m.inputBuffer[recycleKey] ?? 1) - 1;
               if (m.inputBuffer[recycleKey]! <= 0) delete m.inputBuffer[recycleKey];
               this.statsHistory.recordItemConsumed(decodedIn.itemId, 1);
@@ -18402,7 +18405,17 @@ export class CapytorioFactoryEngine {
                 const sOut = salvage[si];
                 const outKey = encodeQualityItemKey(sOut.item, sOut.quality);
                 if (canRecyclerAcceptOutputItem(m.outputBuffer, outKey, sOut.count)) {
-                  m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + sOut.count;
+                  const prevOut = m.outputBuffer[outKey] ?? 0;
+                  m.outputBuffer[outKey] = prevOut + sOut.count;
+                  if (this.spoilageSystem.isItemSpoilable(outKey)) {
+                    this.spoilageSystem.blendMachineOutputFreshness(
+                      m.id,
+                      outKey,
+                      prevOut,
+                      sOut.count,
+                      recycleFreshness01
+                    );
+                  }
                   this.totalProduced += sOut.count;
                   this.statsHistory.recordItemProduced(sOut.item, sOut.count);
                 }
@@ -19795,11 +19808,19 @@ export class CapytorioFactoryEngine {
                 }
                 if (isBeltStackDrop && beltStackDropCount > 1) {
                   let extraConsumed = beltStackDropCount - 1;
+                  const stackDropIsSpoilable = this.spoilageSystem.isItemSpoilable(m.holdingItem);
+                  let extraFreshWeight = 0;
+                  let extraFreshSum = 0;
                   if (beltStackFromBelt && srcM) {
                     for (let bi = srcM.beltItems.length - 1; bi >= 0 && extraConsumed > 0; bi--) {
                       const bItem = srcM.beltItems[bi];
                       if (encodeQualityItemKey(bItem.item, bItem.quality) !== m.holdingItem) continue;
                       const sc = bItem.stackCount ?? 1;
+                      const takeSc = Math.min(sc, extraConsumed);
+                      if (stackDropIsSpoilable) {
+                        extraFreshWeight += takeSc;
+                        extraFreshSum += takeSc * (bItem.spoilage01 ?? 1.0);
+                      }
                       if (sc > extraConsumed) {
                         bItem.stackCount = sc - extraConsumed;
                         extraConsumed = 0;
@@ -19809,6 +19830,18 @@ export class CapytorioFactoryEngine {
                       }
                     }
                   } else if (srcM) {
+                    const takeExtra = Math.min(extraConsumed, srcM.outputBuffer[m.holdingItem] ?? 0);
+                    if (takeExtra > 0 && stackDropIsSpoilable && isSlotTrackedOutputContainer(srcM)) {
+                      this.spoilageSystem.extractFromContainerSlots(
+                        CapytorioSpoilageSystem.chestSlotKey(srcM.id, m.holdingItem),
+                        m.holdingItem,
+                        takeExtra,
+                        spoilPrio,
+                        this.spoilageSlotExtractScratch
+                      );
+                      extraFreshWeight += takeExtra;
+                      extraFreshSum += takeExtra * this.spoilageSlotExtractScratch.freshness01;
+                    }
                     const nextAvail = (srcM.outputBuffer[m.holdingItem] ?? 0) - extraConsumed;
                     if (nextAvail <= 0) delete srcM.outputBuffer[m.holdingItem];
                     else srcM.outputBuffer[m.holdingItem] = nextAvail;
@@ -19817,13 +19850,28 @@ export class CapytorioFactoryEngine {
                     if (nextAvail <= 0) delete this.landingPadStorage[m.holdingItem];
                     else this.landingPadStorage[m.holdingItem] = nextAvail;
                   } else if (srcCargoWagon) {
-                    this.railNetwork!.extractFromCargoWagon(
+                    const ext = this.railNetwork!.extractFromCargoWagon(
                       srcCargoWagon.train.id,
                       srcCargoWagon.car.id,
                       m.holdingItem,
                       extraConsumed,
                       this.cargoExtractScratch
                     );
+                    if (ext && ext.count > 0 && stackDropIsSpoilable) {
+                      this.spoilageSystem.extractFromContainerSlots(
+                        CapytorioSpoilageSystem.wagonSlotKey(
+                          srcCargoWagon.train.id,
+                          srcCargoWagon.car.id,
+                          m.holdingItem
+                        ),
+                        m.holdingItem,
+                        ext.count,
+                        spoilPrio,
+                        this.spoilageSlotExtractScratch
+                      );
+                      extraFreshWeight += ext.count;
+                      extraFreshSum += ext.count * this.spoilageSlotExtractScratch.freshness01;
+                    }
                   } else if (srcKennel) {
                     this.sausageDogSystem?.takeSingleItemFromKennel?.(
                       srcKennel.id,
@@ -19831,6 +19879,16 @@ export class CapytorioFactoryEngine {
                       extraConsumed
                     );
                     this.wakeMachinesAroundKennel(srcKennel.gx, srcKennel.gz);
+                  }
+                  if (stackDropIsSpoilable && extraFreshWeight > 0 && dstTarget && dstTarget.beltItems.length > 0) {
+                    const dropped = dstTarget.beltItems[dstTarget.beltItems.length - 1];
+                    if (dropped && dropped.item === m.holdingItem) {
+                      const baseF = m.holdingSpoilage01 ?? 1.0;
+                      dropped.spoilage01 = Math.max(
+                        0,
+                        Math.min(1, (baseF + extraFreshSum) / (1 + extraFreshWeight))
+                      );
+                    }
                   }
                 } else if (effectiveStack > 1) {
                   const srcIsContainerM =
