@@ -18,6 +18,12 @@ import {
   type CapytorioFluidId,
   type CapytorioItemId,
 } from '../core/CapytorioData';
+import {
+  hasSimLabObserver,
+  notifySimLabAction,
+  notifySimLabStep,
+  notifySimLabWorldCreated,
+} from '../simlab/SimLabObserver';
 import type { CircuitComparator, EntityCircuitBehavior } from '../networks/CapytorioCircuitNetwork';
 import type { CapytorioQualityId } from '../networks/CapytorioQualitySystem';
 import type {
@@ -850,6 +856,12 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
   private readonly stopEmissionPool: CapytorioTrainStopCircuitEmission[] = [];
   private readonly stopEmissionSignalPools: Array<Array<{ signal: string; value: number }>> = [];
 
+  constructor() {
+    if (hasSimLabObserver()) {
+      notifySimLabWorldCreated('rail', this);
+    }
+  }
+
   // =========================================================================
   // Graph Placement & Removal
   // =========================================================================
@@ -930,6 +942,16 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       this.ghostRevision++;
     }
     this.bumpTopology();
+    if (hasSimLabObserver()) {
+      notifySimLabAction(
+        'place_rail',
+        this,
+        `Place ${isElev ? 'Elevated ' : ''}Rail at (${sgx}, ${sgz})`,
+        sgx,
+        sgz,
+        { dir16: normDir, elevated: isElev, kind: resolvedKind, curveEndDir16: normCurveEnd }
+      );
+    }
     return seg;
   }
 
@@ -1048,6 +1070,11 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       this.ghostRevision++;
     }
     this.bumpTopology();
+    if (hasSimLabObserver()) {
+      notifySimLabAction('place_ramp', this, `Place Rail Ramp at (${sgx}, ${sgz})`, sgx, sgz, {
+        dir16: normDir,
+      });
+    }
     return ramp;
   }
 
@@ -1089,6 +1116,9 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       this.ghostRevision++;
     }
     this.bumpTopology();
+    if (hasSimLabObserver()) {
+      notifySimLabAction('place_support', this, `Place Rail Support at (${sgx}, ${sgz})`, sgx, sgz);
+    }
     return support;
   }
 
@@ -1145,6 +1175,16 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     this.stopsByTile.set(key, stop);
     this.stopById.set(stop.id, stop);
     this.bumpTopology();
+    if (hasSimLabObserver()) {
+      notifySimLabAction(
+        'place_train_stop',
+        this,
+        `Place Train Stop "${stop.name}" at (${sgx}, ${sgz})`,
+        sgx,
+        sgz,
+        { dir16: stop.dir16, name: stop.name }
+      );
+    }
     return stop;
   }
 
@@ -1709,6 +1749,16 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     this.trainById.set(train.id, train);
     this.syncTrainCarPoses(train);
     this.recomputeBlockOccupancyAndSignals(null);
+    if (hasSimLabObserver()) {
+      notifySimLabAction(
+        'place_rolling_stock',
+        this,
+        `Place ${kind.replace(/_/g, ' ')} at (${Math.round(gx)}, ${Math.round(gz)})`,
+        Math.round(gx),
+        Math.round(gz),
+        { kind, elevated }
+      );
+    }
     return train;
   }
 
@@ -3404,6 +3454,9 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
   public step(dt: number, ctx: CapytorioRailStepContext): void {
     if (!Number.isFinite(dt) || dt <= 0) return;
     const clampedDt = dt > 0.25 ? 0.25 : dt;
+    if (hasSimLabObserver()) {
+      notifySimLabStep('rail', this, clampedDt);
+    }
     this.ensureTopologyBuilt();
 
     // Update signal circuit closure from live circuit context if provided

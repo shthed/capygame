@@ -95,6 +95,7 @@ import {
   isSurfaceUrlHashRoute,
   parseUrlHashRoute,
   persistLocationRoute,
+  readCurrentWindowHashRoute,
   readInitialLocationRoute,
   resolveUniverseBandForLogMeters,
 } from '../engine/UrlHashRoute';
@@ -119,6 +120,10 @@ import type {
   StarterTutorialSnapshot,
   StarterTutorialSpeed,
 } from '@capytorio/index';
+import type {
+  SimLabPlaybackSnapshot,
+  SimLabPlaybackSpeed,
+} from '@capytorio/simlab/SimLabPlaybackController';
 import {
   getLoadedCapytorioRuntime,
   loadCapytorioRuntime,
@@ -127,6 +132,7 @@ import {
   CAPYPEDIA_ABOUT_ENTRY_ID,
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_PERFORMANCE_ENTRY_ID,
+  CAPYPEDIA_SIMLAB_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
   resolveCapytorioCanvasPointerMode,
   resolveCapytorioClipboardPointerAction,
@@ -164,6 +170,11 @@ const LazyCapyTutorialBanner = React.lazy(() =>
 const LazyCapytorioTutorialDirectorBar = React.lazy(() =>
   import('@capytorio/ui/CapytorioTutorialDirectorBar').then((m) => ({
     default: m.CapytorioTutorialDirectorBar,
+  }))
+);
+const LazySimLabDirectorBar = React.lazy(() =>
+  import('@capytorio/simlab/ui/SimLabDirectorBar').then((m) => ({
+    default: m.SimLabDirectorBar,
   }))
 );
 const LazyCapyJsonConfigModal = React.lazy(() =>
@@ -527,6 +538,7 @@ export const CapyGameView: React.FC = () => {
   const syncUrlHash = useCallback((force: boolean = false) => {
     const mgr = managerRef.current;
     if (!mgr || typeof window === 'undefined') return;
+    if (mgr.isSimLabSandboxActive()) return;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (!force && now - lastUrlHashSyncAtRef.current < 250) {
       return;
@@ -555,6 +567,30 @@ export const CapyGameView: React.FC = () => {
   const [activeTutorial, setActiveTutorial] = useState<ActiveTutorialState | null>(null);
   const [starterTutorialSnap, setStarterTutorialSnap] =
     useState<StarterTutorialSnapshot | null>(null);
+  const [simLabSnap, setSimLabSnap] = useState<SimLabPlaybackSnapshot | null>(null);
+  const [simLabInitialSuiteId, setSimLabInitialSuiteId] = useState<string | null>(null);
+
+  const handleWatchSimLabTest = useCallback((suiteId: string, testIdOrSlug: string) => {
+    const mgr = managerRef.current;
+    if (!mgr) return;
+    setIsPediaOpen(false);
+    setAllFeaturesUnlocked(true);
+    setActiveMode('capytorio');
+    void mgr.launchCapytorioSimLabTest(suiteId, testIdOrSlug).catch((err) => {
+      console.error('[SimLab] Failed to launch test:', err);
+    });
+  }, []);
+
+  const handlePlaySimLabPlaylist = useCallback((suiteId: string) => {
+    const mgr = managerRef.current;
+    if (!mgr) return;
+    setIsPediaOpen(false);
+    setAllFeaturesUnlocked(true);
+    setActiveMode('capytorio');
+    void mgr.launchCapytorioSimLabPlaylist(suiteId).catch((err) => {
+      console.error('[SimLab] Failed to launch playlist:', err);
+    });
+  }, []);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(
     () => initialWindowState?.isSettingsOpen ?? false
   );
@@ -3121,6 +3157,9 @@ export const CapyGameView: React.FC = () => {
         onCapytorioStarterTutorialUpdate: (snap) => {
           setStarterTutorialSnap(snap.status === 'idle' ? null : snap);
         },
+        onSimLabSnapshot: (snap) => {
+          setSimLabSnap(snap && snap.active ? snap : null);
+        },
         onAnatomyExplorerStateChange: (active, subsystem) => {
           setIsAnatomyExplorerActive(active);
           setSelectedAnatomySubsystem(subsystem);
@@ -3214,6 +3253,22 @@ export const CapyGameView: React.FC = () => {
       setGpuTelemetry(manager.getGpuEngineTelemetry());
       setPerfLog(manager.getPerformanceLogSnapshot());
       setCapytorioSnap(manager.getCapytorioSnapshot());
+
+      const initialHash = readCurrentWindowHashRoute();
+      if (initialHash?.kind === 'simlab') {
+        setAllFeaturesUnlocked(true);
+        setActiveMode('capytorio');
+        if (initialHash.suiteId && initialHash.testSlug) {
+          setSimLabInitialSuiteId(initialHash.suiteId);
+          void manager
+            .launchCapytorioSimLabTest(initialHash.suiteId, initialHash.testSlug)
+            .catch((err) => console.error('[SimLab] Deep link launch failed:', err));
+        } else {
+          setSimLabInitialSuiteId(initialHash.suiteId ?? null);
+          setCapytorioPediaEntryId(CAPYPEDIA_SIMLAB_ENTRY_ID);
+          setIsPediaOpen(true);
+        }
+      }
 
       let animFrameId = 0;
       let lastTime = performance.now();
@@ -4424,6 +4479,25 @@ export const CapyGameView: React.FC = () => {
         setIsAnatomyCutawayVisible(false);
         setIsOrgansMenuPinned(false);
         setSelectedAnatomySubsystem('overview');
+        if (parsed.kind === 'simlab') {
+          setAllFeaturesUnlocked(true);
+          setActiveMode('capytorio');
+          if (parsed.suiteId && parsed.testSlug) {
+            setSimLabInitialSuiteId(parsed.suiteId);
+            setIsPediaOpen(false);
+            void mgr
+              .launchCapytorioSimLabTest(parsed.suiteId, parsed.testSlug)
+              .catch((err) => console.error('[SimLab] Hash launch failed:', err));
+          } else {
+            setSimLabInitialSuiteId(parsed.suiteId ?? null);
+            setCapytorioPediaEntryId(CAPYPEDIA_SIMLAB_ENTRY_ID);
+            setIsPediaOpen(true);
+          }
+          return;
+        }
+        if (mgr.isSimLabSandboxActive()) {
+          mgr.exitCapytorioSimLabSandbox({ restoreMode: false });
+        }
         if (parsed.kind === 'factory') {
           setAllFeaturesUnlocked(true);
           setActiveMode('capytorio');
@@ -9088,6 +9162,7 @@ export const CapyGameView: React.FC = () => {
               luaCatalogInfo={luaCatalogInfo}
               searchFocusNonce={pediaSearchFocusNonce}
               isCapytorioMode={isCapytorioGame}
+              initialSimLabSuiteId={simLabInitialSuiteId}
               onNavigateEntry={(nextId) => {
                 setCapytorioPediaEntryId(nextId);
               }}
@@ -9096,6 +9171,8 @@ export const CapyGameView: React.FC = () => {
               onCraftRecipe={isCapytorioGame ? capytorioHudActions.onCraftRecipe : undefined}
               onSelectTech={isCapytorioGame ? capytorioHudActions.onSelectTech : undefined}
               onStartTutorial={handleStartTutorial}
+              onWatchSimLabTest={handleWatchSimLabTest}
+              onPlaySimLabPlaylist={handlePlaySimLabPlaylist}
               onOpenSettings={() => {
                 closeCapytorioPedia();
                 openSettingsModal('gameplay');
@@ -9753,6 +9830,52 @@ export const CapyGameView: React.FC = () => {
             />
           </Suspense>
         )}
+
+      {/* CAPYTORIO SIM LAB — LIVE 3D UNIT TEST DIRECTOR HUD */}
+      {simLabSnap && simLabSnap.active && !isPediaOpen && !webglError && (
+        <Suspense fallback={null}>
+          <LazySimLabDirectorBar
+            snapshot={simLabSnap}
+            onTogglePause={() =>
+              managerRef.current?.getSimLabPlaybackController()?.togglePaused()
+            }
+            onStepOnce={() =>
+              managerRef.current?.getSimLabPlaybackController()?.stepOnce()
+            }
+            onSkipToEnd={() =>
+              managerRef.current?.getSimLabPlaybackController()?.skipToEnd()
+            }
+            onRestart={() =>
+              managerRef.current?.getSimLabPlaybackController()?.restart()
+            }
+            onSetSpeed={(speed: SimLabPlaybackSpeed) =>
+              managerRef.current?.getSimLabPlaybackController()?.setSpeed(speed)
+            }
+            onPrevTest={() => {
+              void managerRef.current?.getSimLabPlaybackController()?.playPrev();
+            }}
+            onNextTest={() => {
+              void managerRef.current?.getSimLabPlaybackController()?.playNext(false);
+            }}
+            onToggleTinker={() => {
+              const ctrl = managerRef.current?.getSimLabPlaybackController();
+              if (ctrl) ctrl.setTinkerMode(!ctrl.isTinkerMode());
+            }}
+            onFocusTile={(gx, gz) =>
+              managerRef.current?.getSimLabPlaybackController()?.focusTile(gx, gz)
+            }
+            onOpenBrowser={() => {
+              setSimLabInitialSuiteId(simLabSnap.suiteId || null);
+              setCapytorioPediaEntryId(CAPYPEDIA_SIMLAB_ENTRY_ID);
+              setIsPediaOpen(true);
+            }}
+            onExitSandbox={() => {
+              managerRef.current?.exitCapytorioSimLabSandbox();
+              setSimLabSnap(null);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

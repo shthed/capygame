@@ -101,6 +101,8 @@ import {
   CapytorioWorldIcon,
 } from './CapytorioSlotIcon';
 
+const LazySimLabPediaView = React.lazy(() => import('../simlab/ui/SimLabPediaView'));
+
 const CAPYTORIO_PANEL_FRAME =
   'rounded-[3px] bg-[#1f2126] border-2 border-[#3c4049] border-t-[#545966] border-l-[#4c515c] border-b-[#111216] border-r-[#111216] shadow-[0_18px_48px_rgba(0,0,0,0.72)]';
 
@@ -188,12 +190,15 @@ export interface CapytorioPediaViewProps {
   luaCatalogInfo?: CapytorioLuaCatalogInfo;
   searchFocusNonce?: number;
   isCapytorioMode?: boolean;
+  initialSimLabSuiteId?: string | null;
   onNavigateEntry: (nextEntryId: string) => void;
   onClose: () => void;
   onSelectTool?: (toolId: string, promoteToRecent?: boolean) => void;
   onCraftRecipe?: (recipeId: string, count: number, autoEquipResult?: boolean) => void;
   onSelectTech?: (techId: CapytorioTechId) => void;
   onStartTutorial?: (tutorial: CapyTutorial) => void;
+  onWatchSimLabTest?: (suiteId: string, testIdOrSlug: string) => void;
+  onPlaySimLabPlaylist?: (suiteId: string) => void;
   onOpenSettings?: () => void;
   onOpenFeedback?: () => void;
   onOpenPrivacy?: () => void;
@@ -211,6 +216,14 @@ const EntryIconView: React.FC<{
   if (icon.kind === 'pr_preview') {
     return (
       <GitPullRequest
+        style={{ width: size, height: size, color: icon.color }}
+        className={className}
+      />
+    );
+  }
+  if (icon.kind === 'simlab') {
+    return (
+      <FlaskConical
         style={{ width: size, height: size, color: icon.color }}
         className={className}
       />
@@ -294,12 +307,15 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
   luaCatalogInfo,
   searchFocusNonce = 0,
   isCapytorioMode = false,
+  initialSimLabSuiteId = null,
   onNavigateEntry,
   onClose,
   onSelectTool,
   onCraftRecipe,
   onSelectTech,
   onStartTutorial,
+  onWatchSimLabTest,
+  onPlaySimLabPlaylist,
   onOpenSettings,
   onOpenFeedback,
   onOpenPrivacy,
@@ -1581,6 +1597,22 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
               onRefresh={handleRefreshPrPreview}
               onNavigateEntry={jumpTo}
             />
+          ) : entry?.kind === 'simlab' ? (
+            <React.Suspense
+              fallback={
+                <div className="p-4 text-xs text-zinc-400">Loading Capytorio Sim Lab...</div>
+              }
+            >
+              <LazySimLabPediaView
+                initialSuiteId={initialSimLabSuiteId}
+                onWatchTest={(suiteId, slug) => {
+                  onWatchSimLabTest?.(suiteId, slug);
+                }}
+                onPlaySuitePlaylist={(suiteId) => {
+                  onPlaySimLabPlaylist?.(suiteId);
+                }}
+              />
+            </React.Suspense>
           ) : entry ? (
             <>
               {/* Live Tile Scan Context Bar (when Alt+Left-Clicked on the factory grid) */}

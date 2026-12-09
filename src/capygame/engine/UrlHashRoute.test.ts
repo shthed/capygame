@@ -577,6 +577,35 @@ describe('WindowUiState (Exact Game Window & Menu Persistence)', () => {
       }
     }
   });
+
+  it('parses, formats, treats as surface, and never persists transient #simlab deep-link routes', () => {
+    assert.deepEqual(parseUrlHashRoute('#simlab'), { kind: 'simlab' });
+    assert.deepEqual(parseUrlHashRoute('#simlab,fluid'), {
+      kind: 'simlab',
+      suiteId: 'fluid',
+    });
+    assert.deepEqual(parseUrlHashRoute('#simlab,railways-vehicles,elevated-rail-span'), {
+      kind: 'simlab',
+      suiteId: 'railways-vehicles',
+      testSlug: 'elevated-rail-span',
+    });
+    assert.equal(formatUrlHashRoute({ kind: 'simlab' }), '#simlab');
+    assert.equal(formatUrlHashRoute({ kind: 'simlab', suiteId: 'electric' }), '#simlab,electric');
+    assert.equal(
+      formatUrlHashRoute({ kind: 'simlab', suiteId: 'electric', testSlug: 'brownout' }),
+      '#simlab,electric,brownout'
+    );
+    assert.equal(isSurfaceUrlHashRoute({ kind: 'simlab' }), true);
+
+    const store = createMemoryStorage();
+    const persisted = persistLocationRoute(
+      { kind: 'simlab', suiteId: 'electric', testSlug: 'brownout' },
+      { local: store, session: store }
+    );
+    assert.equal(persisted, null);
+    assert.equal(store.getItem(LAST_ROUTE_STORAGE_KEY), null);
+  });
 });
+
 
 

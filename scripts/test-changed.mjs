@@ -275,6 +275,13 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       add('src/capygame/capytorio/ui/CapytorioInventoryLogic.test.ts');
       continue;
     }
+    if (file.startsWith('src/capygame/capytorio/simlab/')) {
+      add(
+        'src/capygame/capytorio/simlab/SimLabRunner.test.ts',
+        'src/capygame/engine/UrlHashRoute.test.ts'
+      );
+      continue;
+    }
     if (
       file.startsWith('src/capygame/capytorio/') ||
       file.includes('Capytorio') ||
@@ -297,7 +304,8 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
         'src/capygame/capytorio/networks/CapytorioElectricNetwork.test.ts',
         'src/capygame/capytorio/networks/CapytorioFluidNetwork.test.ts',
         'src/capygame/capytorio/networks/CapytorioStatsHistory.test.ts',
-        'src/capygame/capytorio/ui/CapytorioInventoryLogic.test.ts'
+        'src/capygame/capytorio/ui/CapytorioInventoryLogic.test.ts',
+        'src/capygame/capytorio/simlab/SimLabRunner.test.ts'
       );
       continue;
     }

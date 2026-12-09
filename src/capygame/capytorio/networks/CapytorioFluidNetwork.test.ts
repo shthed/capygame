@@ -48,8 +48,11 @@ import {
 
 // Load full Factorio 2.1.26 10-pack Lua catalog from disk so fluid recipes & techs match runtime
 const canonicalPacks = readAllCanonicalLuaPacksFromNodeDisk();
-assert.ok(canonicalPacks, 'Canonical 10 .lua packs must exist on disk');
-applyCapytorioLuaPackBundle(canonicalPacks, 'bundled');
+if (canonicalPacks) {
+  applyCapytorioLuaPackBundle(canonicalPacks, 'bundled');
+} else if (typeof process !== 'undefined' && Boolean(process.versions?.node)) {
+  assert.ok(canonicalPacks, 'Canonical 10 .lua packs must exist on disk');
+}
 
 function givePocketItems(engine: CapytorioFactoryEngine, items: Record<string, number>): void {
   const pocket = (engine as unknown as { pocketItems: Record<string, number> }).pocketItems;

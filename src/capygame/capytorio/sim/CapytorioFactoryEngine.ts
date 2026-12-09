@@ -1,6 +1,12 @@
 import { profGauge, profSubEnd, profSubStart } from '../../engine/gpu/ProfilerHooks';
 import { packNumericTileKey, SpatialHashGrid2D } from '../../engine/SpatialHashGrid2D';
 import {
+  hasSimLabObserver,
+  notifySimLabAction,
+  notifySimLabStep,
+  notifySimLabWorldCreated,
+} from '../simlab/SimLabObserver';
+import {
   CapytorioPollutionGrid,
   type CapytorioPollutionTerrainSampler,
 } from './CapytorioPollutionGrid';
@@ -3304,6 +3310,9 @@ export class CapytorioFactoryEngine {
       this.mapGenConfig = resetActiveCapytorioMapGenToDefault();
       this.resetToBlankStarterField();
     }
+    if (hasSimLabObserver()) {
+      notifySimLabWorldCreated('factory', this, { surfaceId: this.surfaceId });
+    }
   }
 
   private applySurfaceContextFromSerialized(
@@ -4121,6 +4130,13 @@ export class CapytorioFactoryEngine {
       this.topologyRevision++;
     }
     this.syncSausageDogMapGenConfig();
+    if (hasSimLabObserver()) {
+      notifySimLabAction('mapgen', this, `Apply map seed ${this.mapGenConfig.seed}`, 0, 0, {
+        seed: this.mapGenConfig.seed,
+        preset: this.mapGenConfig.preset,
+        resetFactory,
+      });
+    }
     return this.getMapGenConfig();
   }
 
@@ -7083,6 +7099,23 @@ export class CapytorioFactoryEngine {
     if (startedReplaceBatch) {
       this.commitHistoryBatch();
     }
+    if (hasSimLabObserver()) {
+      notifySimLabAction(
+        'place_machine',
+        this,
+        `Place ${resolved.shortName} at (${gx}, ${gz})`,
+        gx,
+        gz,
+        {
+          toolOrType: variantItemId,
+          dir: placeDir,
+          recipeId: resolvedRecipeId,
+          flipped: resolvedFlipped,
+          quality: resolvedQuality,
+          turretDir8: resolvedTurretDir8,
+        }
+      );
+    }
     return { ok: true, machine };
   }
 
@@ -7307,6 +7340,16 @@ export class CapytorioFactoryEngine {
           beforeSnap,
           this.snapshotMachineForUndo(m)
         );
+        if (hasSimLabObserver()) {
+          notifySimLabAction(
+            'set_recipe',
+            this,
+            `Set Recipe "${rec.name}" at (${m.gx}, ${m.gz})`,
+            m.gx,
+            m.gz,
+            { recipeId }
+          );
+        }
       }
       return true;
     }
@@ -8355,6 +8398,16 @@ export class CapytorioFactoryEngine {
       if (color === 'copper') {
         this.electricNetwork.markDirty();
       }
+      if (hasSimLabObserver()) {
+        notifySimLabAction(
+          'connect_wire',
+          this,
+          `Connect ${color} wire (${a.gx},${a.gz}) -> (${b.gx},${b.gz})`,
+          a.gx,
+          a.gz,
+          { gxA: a.gx, gzA: a.gz, gxB: b.gx, gzB: b.gz, color, connectorA, connectorB }
+        );
+      }
     }
     return ok;
   }
@@ -8414,6 +8467,15 @@ export class CapytorioFactoryEngine {
     }
     this.circuitNetwork.markDirty();
     this.topologyRevision++;
+    if (hasSimLabObserver()) {
+      notifySimLabAction(
+        'set_circuit',
+        this,
+        `Configure circuit on ${m.variantItemId ?? m.type} at (${m.gx}, ${m.gz})`,
+        m.gx,
+        m.gz
+      );
+    }
     return true;
   }
 
@@ -8442,6 +8504,15 @@ export class CapytorioFactoryEngine {
     if (!m) return false;
     m.logisticConfig = config;
     this.topologyRevision++;
+    if (hasSimLabObserver()) {
+      notifySimLabAction(
+        'set_logistics',
+        this,
+        `Configure logistic chest at (${m.gx}, ${m.gz})`,
+        m.gx,
+        m.gz
+      );
+    }
     return true;
   }
 
@@ -17799,6 +17870,9 @@ export class CapytorioFactoryEngine {
   public step(dt: number, callbacks?: CapytorioStepCallbacks): void {
     if (dt <= 0) return;
     const clampedDt = Math.min(0.1, dt);
+    if (hasSimLabObserver()) {
+      notifySimLabStep('factory', this, clampedDt);
+    }
     this.activeStepCallbacks = callbacks;
     this.ensureMachineList();
     this.stepCraftingQueue(clampedDt, callbacks);

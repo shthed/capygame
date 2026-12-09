@@ -70,8 +70,11 @@ export interface CapytorioRuntimeBundle {
   subscribeCapytorioLuaChanges: typeof import('./core/CapytorioData').subscribeCapytorioLuaChanges;
   bakeCapytorioOrbitalPlanetMaps: typeof import('./mapgen/CapytorioTerrainGen').bakeCapytorioOrbitalPlanetMaps;
   getCapytorioMapGenRevision: typeof import('./mapgen/CapytorioTerrainGen').getCapytorioMapGenRevision;
+  getActiveCapytorioMapGen: typeof import('./mapgen/CapytorioTerrainGen').getActiveCapytorioMapGen;
   setActiveCapytorioPlanet: typeof import('./mapgen/CapytorioTerrainGen').setActiveCapytorioPlanet;
   getActiveCapytorioPlanet: typeof import('./mapgen/CapytorioTerrainGen').getActiveCapytorioPlanet;
+  setActiveCapytorioMapGen: typeof import('./mapgen/CapytorioTerrainGen').setActiveCapytorioMapGen;
+  cloneCapytorioMapGenConfig: typeof import('./core/CapytorioMapExchangeCodec').cloneCapytorioMapGenConfig;
   renderCapytorioPlanetPreviewRgba: typeof import('./mapgen/CapytorioTerrainGen').renderCapytorioPlanetPreviewRgba;
   renderCapytorioPlanetPreviewRgbaAsync: typeof import('./mapgen/CapytorioTerrainWorkerBridge').renderCapytorioPlanetPreviewRgbaAsync;
   CapytorioUniverseManager: typeof import('./sim/CapytorioUniverseManager').CapytorioUniverseManager;
@@ -245,6 +248,7 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
       import('./dogs/CapytorioSausageDogRenderer'),
       import('./mapgen/CapytorioTerrainWorkerBridge'),
       import('./core/CapytorioTriggerTechs'),
+      import('./core/CapytorioMapExchangeCodec'),
     ])
       .then(
         async ([
@@ -259,6 +263,7 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
           dogRendererMod,
           terrainBridgeMod,
           triggerTechsMod,
+          mapExchangeMod,
         ]) => {
           registerModelRegistryFn = meshMod.registerCapytorioPlanetModelRegistry;
           for (const tier of loadedPlanetTiers.values()) {
@@ -291,6 +296,9 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
             getCapytorioMapGenRevision: terrainMod.getCapytorioMapGenRevision,
             setActiveCapytorioPlanet: terrainMod.setActiveCapytorioPlanet,
             getActiveCapytorioPlanet: terrainMod.getActiveCapytorioPlanet,
+            getActiveCapytorioMapGen: terrainMod.getActiveCapytorioMapGen,
+            setActiveCapytorioMapGen: terrainMod.setActiveCapytorioMapGen,
+            cloneCapytorioMapGenConfig: mapExchangeMod.cloneCapytorioMapGenConfig,
             renderCapytorioPlanetPreviewRgba: terrainMod.renderCapytorioPlanetPreviewRgba,
             renderCapytorioPlanetPreviewRgbaAsync: terrainBridgeMod.renderCapytorioPlanetPreviewRgbaAsync,
             CapytorioUniverseManager: universeMod.CapytorioUniverseManager,

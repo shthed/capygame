@@ -16,6 +16,12 @@ import {
   getCapytorioChestSlotCount,
   type CapytorioItemId,
 } from '../core/CapytorioData';
+import {
+  hasSimLabObserver,
+  notifySimLabAction,
+  notifySimLabStep,
+  notifySimLabWorldCreated,
+} from '../simlab/SimLabObserver';
 import type { CapytorioPlanetId } from '../../engine/OrbitalFlightPhysics';
 import type {
   CapytorioFactoryEngine,
@@ -309,6 +315,12 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
   private readonly platformList: SpacePlatformRuntime[] = [];
   private nextPlatformNumber = 1;
 
+  constructor() {
+    if (hasSimLabObserver()) {
+      notifySimLabWorldCreated('space', this);
+    }
+  }
+
   public isSpacePlatformSurface(surfaceId: string): boolean {
     return surfaceId.startsWith('space_platform');
   }
@@ -364,6 +376,11 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
 
     rt.foundationTiles.add(key);
     rebuildFoundationCoordsCache(rt);
+    if (hasSimLabObserver()) {
+      notifySimLabAction('space_action', this, `Place Space Platform Foundation at (${ix}, ${iz})`, ix, iz, {
+        surfaceId,
+      });
+    }
     return true;
   }
 
@@ -597,6 +614,9 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
     if (!rt) return;
     const safeDt = Number.isFinite(dt) ? Math.max(0, Math.min(0.5, dt)) : 0;
     if (safeDt <= 0) return;
+    if (hasSimLabObserver()) {
+      notifySimLabStep('space', this, safeDt);
+    }
 
     // 1. Sync Hub reference & compute dual-propellant thruster propulsion
     let totalThrustMn = 0;

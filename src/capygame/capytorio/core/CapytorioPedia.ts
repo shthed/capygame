@@ -48,6 +48,7 @@ import {
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_PERFORMANCE_ENTRY_ID,
   CAPYPEDIA_PR_PREVIEW_ENTRY_ID,
+  CAPYPEDIA_SIMLAB_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
 } from '../CapytorioStateGuard';
 import {
@@ -81,6 +82,7 @@ export {
   CAPYPEDIA_PERFORMANCE_ENTRY_ID,
   CAPYPEDIA_PR_PREVIEW_ENTRY_ID,
   CAPYPEDIA_PROJECT_DOCS,
+  CAPYPEDIA_SIMLAB_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
   WUBE_FACTORIO_DATA_REPO_URL,
   WUBE_FACTORIO_DATA_TAG,
@@ -119,6 +121,7 @@ export type CapytorioPediaCategory =
 export type CapytorioPediaIcon =
   | { kind: 'about'; color: string }
   | { kind: 'pr_preview'; color: string }
+  | { kind: 'simlab'; color: string }
   | { kind: 'tutorials'; color: string }
   | { kind: 'doc'; docKind: CapypediaProjectDocIconKind; color: string }
   | { kind: 'machine'; machineType: CapytorioMachineType; variantItemId?: string; color: string }
@@ -164,6 +167,7 @@ export interface CapytorioPediaEntry {
   kind:
     | 'about'
     | 'pr_preview'
+    | 'simlab'
     | 'tutorials'
     | 'doc'
     | 'machine'
@@ -444,7 +448,13 @@ export function resolveCapytorioExternalLinks(
     };
   }
 
-  if (entry.kind === 'faction' || entry.kind === 'doc' || CAPYTORIO_ORIGINAL_ENTRY_IDS.has(entry.id)) {
+  if (
+    entry.kind === 'faction' ||
+    entry.kind === 'doc' ||
+    entry.kind === 'simlab' ||
+    entry.kind === 'pr_preview' ||
+    CAPYTORIO_ORIGINAL_ENTRY_IDS.has(entry.id)
+  ) {
     return undefined;
   }
 
@@ -910,6 +920,50 @@ function buildGuideEntries(
   }
 
   entries.push(
+    {
+      id: CAPYPEDIA_SIMLAB_ENTRY_ID,
+      kind: 'simlab',
+      title: 'Sim Lab (Live 3D Unit Tests)',
+      shortName: 'Sim Lab',
+      subtitle: 'Watch 24 Capytorio unit test suites build & verify live in 3D',
+      category: 'guide',
+      categoryLabel: 'Sim Lab',
+      status: 'live',
+      description:
+        'Run Capytorio’s real automated simulation unit tests directly inside an isolated 3D sandbox. Watch entities build step by step, inspect machines, tinker freely, or verify entire suites.',
+      sourceSummary: '24 Capytorio 3D Simulation Suites',
+      tips: [
+        'Your active factory save is stashed and restored untouched when you exit Sim Lab.',
+        'Click Tinker in Sandbox to unlock live unsaved editing on any test layout.',
+        'Share a specific 3D test replay via #simlab,<suite>,<test> deep links.',
+      ],
+      stats: [
+        { label: 'Suites', value: '24 Capytorio 3D' },
+        { label: 'Isolation', value: '100% Unsaved Sandbox' },
+      ],
+      icon: { kind: 'simlab', color: '#34d399' },
+      relatedEntryIds: [
+        {
+          id: CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+          label: 'Capytorio Tutorials',
+          description: 'Interactive autopilot factory tutorials',
+        },
+        {
+          id: CAPYPEDIA_ABOUT_ENTRY_ID,
+          label: CAPYGAME_OVERVIEW_COPY.heading,
+          description: 'Overview, quick controls, credits & feedback',
+        },
+      ],
+      buildCost: [],
+      producedByRecipes: [],
+      usedInRecipes: [],
+      stationRecipes: [],
+      unlockedByTechs: [],
+      usedAsTechCostIn: [],
+      unlockedRecipesForTech: [],
+      techPrerequisites: [],
+      searchText: `${CAPYPEDIA_SIMLAB_ENTRY_ID} sim lab simlab unit tests live 3d simulation sandbox verify suite qa debug replay rails fluid nuclear circuit bots dogs planets autopilot`.toLowerCase(),
+    },
     {
       id: CAPYPEDIA_TUTORIALS_ENTRY_ID,
       kind: 'tutorials',
@@ -1965,11 +2019,13 @@ function buildOrderIndexMap(ids: readonly string[]): ReadonlyMap<string, number>
 }
 
 const CAPYPEDIA_ENTRY_PRIORITY: ReadonlyMap<string, number> = buildOrderIndexMap([
-  // Guide (pinned at top: About, optional PR Preview when on a PR build, Tutorials)
+  // Guide (pinned at top: About, optional PR Preview when on a PR build, Tutorials, Performance, Sim Lab)
   CAPYPEDIA_ABOUT_ENTRY_ID,
   CAPYPEDIA_PR_PREVIEW_ENTRY_ID,
   CAPYPEDIA_TUTORIALS_ENTRY_ID,
   CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+  CAPYPEDIA_PERFORMANCE_ENTRY_ID,
+  CAPYPEDIA_SIMLAB_ENTRY_ID,
   // Project Documentation (pinned right after Guide)
   ...CAPYPEDIA_PROJECT_DOCS.map((doc) => doc.id),
   // Buildings (Extraction -> Smelting -> Crafting -> Power & Nuclear -> Science/Utility -> Defense/Vehicles)
