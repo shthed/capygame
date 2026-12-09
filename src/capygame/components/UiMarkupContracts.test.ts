@@ -18,7 +18,11 @@ import {
 import { SimLabDirectorBar } from '../capytorio/simlab/ui/SimLabDirectorBar';
 import type { SimLabPlaybackSnapshot } from '../capytorio/simlab/SimLabPlaybackController';
 import { CapytorioFactoryEngine } from '../capytorio/sim/CapytorioFactoryEngine';
-import { ensureCapytorioCatalogLoaded } from '../capytorio/core/CapytorioData';
+import { CapytorioHud } from '../capytorio/ui/CapytorioHud';
+import {
+  ensureCapytorioCatalogLoaded,
+  getCapytorioLuaCatalogInfo,
+} from '../capytorio/core/CapytorioData';
 
 await ensureCapytorioCatalogLoaded();
 
@@ -394,3 +398,135 @@ describe('UiMarkupContracts — Capytorio Vehicle HUD, Remote View, Victory Bann
     assert.ok(html.includes('Tinker'));
   });
 });
+
+describe('UiMarkupContracts — CapytorioHud Assembling Machine Inspector', () => {
+  it('places Factorio-style recipe overview and crafting flow near the top and hides all available recipes behind Change recipe', () => {
+    const engine = new CapytorioFactoryEngine();
+    engine.freeBuildMode = true;
+    const placeRes = engine.placeMachine('assembling_machine_1', 6, 6, 0);
+    assert.equal(placeRes.ok, true, 'assembling_machine_1 must place cleanly in Free Build');
+    engine.setAssemblerRecipeAt(6, 6, 'transport_belt');
+    engine.inspectTileAt(6, 6);
+    const snap = engine.getUiSnapshot();
+    assert.equal(snap.inspectedMachine?.type, 'assembler');
+
+    const asyncImportNoop = async () => ({
+      ok: false,
+      kind: 'blueprint' as const,
+      label: '',
+      blueprints: [],
+      importedEntityCount: 0,
+      skippedEntities: [],
+      skippedTotalCount: 0,
+      addedIds: [],
+    });
+    const asyncExportNoop = async () => ({
+      ok: false,
+      label: '',
+      encoded: '',
+      entityCount: 0,
+    });
+    const asyncBookExportNoop = async () => ({
+      ok: false,
+      label: '',
+      encoded: '',
+      blueprintCount: 0,
+      entityCount: 0,
+    });
+
+    const html = renderToStaticMarkup(
+      React.createElement(CapytorioHud, {
+        snap,
+        isTopBarVisible: true,
+        onToggleTopBar: noop,
+        onOpenSettings: noop,
+        pointerHoverActive: false,
+        drawerTab: 'inspect',
+        setDrawerTab: noop,
+        craftGroup: 'logistics',
+        setCraftGroup: noop,
+        selectedCraftRecipeId: 'transport_belt',
+        setSelectedCraftRecipeId: noop,
+        luaCatalogInfo: getCapytorioLuaCatalogInfo(),
+        setLuaCatalogInfo: noop,
+        onOpenPedia: noop,
+        onSelectTool: noop,
+        onMineTileAt: noop,
+        onInspectTileAt: noop,
+        onClearInspection: noop,
+        onDemolishMachineAt: noop,
+        onMoveMachineAt: noop,
+        onRotateDir: noop,
+        onFlipBlueprintH: noop,
+        onFlipBlueprintV: noop,
+        onActivateLastBlueprint: noop,
+        onSelectBlueprint: noop,
+        onDeleteBlueprint: noop,
+        onClearBlueprintLibrary: noop,
+        onBuildSampleStarterMall: noop,
+        onImportFactorioString: asyncImportNoop,
+        onExportBlueprintString: asyncExportNoop,
+        onExportFactoryString: asyncExportNoop,
+        onExportBlueprintBookString: asyncBookExportNoop,
+        onSetClipboardMode: noop,
+        onClearClipboard: noop,
+        onPlaceBlueprint: noop,
+        onUndoCut: noop,
+        onUndoAction: noop,
+        onRedoAction: noop,
+        onCollectAllOutputs: noop,
+        onFeedScience: noop,
+        onLaunchRocket: noop,
+        onCraftRecipe: noop,
+        onCancelCraftQueueItem: noop,
+        onSelectTech: noop,
+        onFuelGenerator: noop,
+        onInsertInputs: noop,
+        onTakeOutputs: noop,
+        onRotateMachineAt: noop,
+        onSelectAssemblerRecipe: noop,
+        onToggleAltMode: noop,
+        onCopyEntitySettings: noop,
+        onPasteEntitySettings: noop,
+        onSetSplitterConfig: noop,
+        onSetInserterConfig: noop,
+        onSetChestSlotLimit: noop,
+        showToast: noop,
+      })
+    );
+
+    const overviewIdx = html.indexOf('data-testid="capytorio-assembler-recipe-overview"');
+    const changeBtnIdx = html.indexOf('data-testid="capytorio-assembler-change-recipe-btn"');
+    const flowIdx = html.indexOf('data-testid="capytorio-assembler-crafting-flow"');
+    const integrityIdx = html.indexOf('Integrity:');
+    const rotateBtnIdx = html.indexOf('data-testid="capytorio-inspect-rotate-btn"');
+
+    assert.ok(overviewIdx > 0, 'Rendered assembler inspector must include top recipe overview');
+    assert.ok(changeBtnIdx > overviewIdx, 'Change recipe button must render inside top overview');
+    assert.ok(flowIdx > overviewIdx, 'Factorio crafting flow must render inside top overview');
+    assert.ok(html.includes('Transport belt'), 'Active recipe name must appear in the top overview');
+    assert.ok(html.includes('Change recipe'), 'Change recipe button label must be visible');
+    assert.ok(html.includes('Ingredients'), 'Ingredients section must appear in crafting flow');
+    assert.ok(html.includes('Products'), 'Products section must appear in crafting flow');
+    assert.ok(
+      overviewIdx < integrityIdx && integrityIdx < rotateBtnIdx,
+      'Recipe overview must render near the top above Integrity and machine action buttons'
+    );
+    assert.equal(
+      html.includes('data-testid="capytorio-assembler-recipe-picker"'),
+      false,
+      'Full recipe picker must NOT be visible before pressing Change recipe'
+    );
+    assert.equal(
+      html.includes('data-testid="capytorio-assembler-recipe-transport_belt"'),
+      false,
+      'Available recipe grid tiles must NOT be visible on the initial assembler info page'
+    );
+    assert.equal(
+      html.includes('data-testid="capytorio-assembler-search"'),
+      false,
+      'Recipe search input must stay hidden until Change recipe is pressed'
+    );
+  });
+});
+

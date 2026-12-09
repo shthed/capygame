@@ -1,5 +1,7 @@
 import React, { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   BookOpen,
   Check,
   ChevronDown,
@@ -14,6 +16,7 @@ import {
   Move,
   Package,
   Redo2,
+  RefreshCw,
   RotateCcw,
   Scissors,
   Search,
@@ -170,8 +173,14 @@ import {
   type EquipmentItemId,
 } from '../networks/CapytorioEquipmentGrid';
 import {
+  buildAssemblerCraftingFlowSlots,
+  createInspectOpenTapGuard,
+  disarmInspectOpenTapGuard,
   hasInspectModalDetails,
   resolveInspectedBuildingBuildState,
+  shouldSuppressInspectorGhostClick,
+  shouldSuppressInspectorHoverTooltip,
+  type InspectOpenTapGuardState,
   type InspectedBuildingBuildState,
 } from './CapytorioInventoryLogic';
 import {
@@ -832,6 +841,13 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   const [assemblerSearchQuery, setAssemblerSearchQuery] = useState('');
   const [assemblerRecipeGroup, setAssemblerRecipeGroup] =
     useState<CapytorioRecipeGroup>('logistics');
+  const [assemblerRecipePickerOpen, setAssemblerRecipePickerOpen] = useState(false);
+  const inspectTapGuardRef = useRef<InspectOpenTapGuardState>({
+    armed: false,
+    openedAtMs: 0,
+    hoverSuppressed: false,
+  });
+  const prevInspectDrawerTabRef = useRef<CapytorioDrawerTab>(drawerTab);
   const [hoverTooltip, setHoverTooltip] = useState<CapytorioHoverTooltipState | null>(null);
   const [modulesExpanded, setModulesExpanded] = useState(false);
   const [victoryBannerDismissed, setVictoryBannerDismissed] = useState(false);
@@ -867,6 +883,12 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   }, [snap.inspectedMachine?.gx, snap.inspectedMachine?.gz]);
 
   const showSlotTooltip = (el: HTMLElement, data: CapytorioSlotTooltipData) => {
+    if (
+      drawerTab === 'inspect' &&
+      shouldSuppressInspectorHoverTooltip(inspectTapGuardRef.current, Date.now())
+    ) {
+      return;
+    }
     const r = el.getBoundingClientRect();
     setHoverTooltip({
       ...data,
@@ -893,6 +915,10 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
       return;
     }
     lastHandledSearchFocusNonceRef.current = searchFocusNonce;
+
+    if (drawerTab === 'inspect' && snap.inspectedMachine?.type === 'assembler') {
+      setAssemblerRecipePickerOpen(true);
+    }
 
     let rafId = 0;
     const focusSearch = () => {
@@ -936,7 +962,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
         cancelAnimationFrame(rafId);
       }
     };
-  }, [searchFocusNonce, drawerTab]);
+  }, [searchFocusNonce, drawerTab, snap.inspectedMachine?.type]);
 
   const effPct = Math.round(snap.powerEfficiency * 100);
   const totalSciInPocket = useMemo(
@@ -1079,7 +1105,17 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
     [assemblerRecipes]
   );
   const inspectedKey = inspected ? `${inspected.gx},${inspected.gz}` : null;
+  useLayoutEffect(() => {
+    const prevTab = prevInspectDrawerTabRef.current;
+    prevInspectDrawerTabRef.current = drawerTab;
+    if (drawerTab === 'inspect' && prevTab !== 'inspect') {
+      inspectTapGuardRef.current = createInspectOpenTapGuard(Date.now());
+    } else if (drawerTab !== 'inspect') {
+      inspectTapGuardRef.current = disarmInspectOpenTapGuard(inspectTapGuardRef.current);
+    }
+  }, [drawerTab]);
   useEffect(() => {
+    setAssemblerRecipePickerOpen(false);
     if (drawerTab !== 'inspect') return;
     setAssemblerSearchQuery('');
     const assigned = assemblerRecipes.find((r) => r.id === activeAssemblerRecipeId);
@@ -1089,6 +1125,31 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
     // Sync tab only when opening inspect or switching inspected machine
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drawerTab, inspectedKey]);
+  useEffect(() => {
+    if (
+      drawerTab !== 'inspect' ||
+      inspected?.type !== 'assembler' ||
+      !assemblerRecipePickerOpen ||
+      typeof window === 'undefined'
+    ) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (
+        document.activeElement === assemblerSearchInputRef.current &&
+        assemblerSearchQuery.length > 0
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      hideSlotTooltip();
+      setAssemblerRecipePickerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [drawerTab, inspected?.type, assemblerRecipePickerOpen, assemblerSearchQuery]);
   const effectiveAssemblerGroup: CapytorioRecipeGroup = assemblerGroupTabs.some(
     (t) => t.id === assemblerRecipeGroup
   )
@@ -1462,6 +1523,36 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
               data-testid="capytorio-drawer-inspect"
               role="dialog"
               aria-label="Factorio Entity Inspector"
+              onPointerDownCapture={() => {
+                inspectTapGuardRef.current = disarmInspectOpenTapGuard(inspectTapGuardRef.current);
+              }}
+              onKeyDownCapture={() => {
+                inspectTapGuardRef.current = disarmInspectOpenTapGuard(inspectTapGuardRef.current);
+              }}
+              onPointerMoveCapture={(e) => {
+                if (
+                  e.pointerType === 'mouse' &&
+                  inspectTapGuardRef.current.hoverSuppressed &&
+                  Date.now() - inspectTapGuardRef.current.openedAtMs >= 80
+                ) {
+                  inspectTapGuardRef.current = {
+                    ...inspectTapGuardRef.current,
+                    hoverSuppressed: false,
+                  };
+                }
+              }}
+              onClickCapture={(e) => {
+                if (
+                  shouldSuppressInspectorGhostClick(
+                    inspectTapGuardRef.current,
+                    Date.now(),
+                    e.detail
+                  )
+                ) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }
+              }}
               onClick={(e) => e.stopPropagation()}
               className={`${CAPYTORIO_PANEL_FRAME} w-full max-w-[680px] max-h-full flex flex-col overflow-hidden text-[#e6e8ec]`}
             >
@@ -1545,6 +1636,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                 className="p-2.5 space-y-2.5 overflow-y-auto overscroll-contain touch-pan-y"
               >
                 {inspected ? (
+                  !(inspected.type === 'assembler' && assemblerRecipePickerOpen) && (
                   <div className={`${CAPYTORIO_WELL} p-2.5 space-y-2.5`}>
                     {/* Progress / Burn / Belt Gauge */}
                     {inspectedTile?.machine &&
@@ -1666,6 +1758,445 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                             </div>
                             <div className="h-2 w-full rounded-[1px] bg-[#0e1013] border border-[#30343d] overflow-hidden">
                               <div className="h-full bg-[#38bdf8]" style={{ width: `${pct}%` }} />
+                            </div>
+                          </div>
+                        );
+                      })()
+                    ) : inspected.type === 'assembler' ? (
+                      (() => {
+                        const craftPct = Math.round(inspected.craftProgress * 100);
+                        const inputCap =
+                          inspected.inputCapacity ?? inspectedTile?.machine?.inputCapacity;
+                        const inputCapLabel = inputCap
+                          ? `${inspected.inputTotal}/${inputCap}`
+                          : `${inspected.inputTotal}`;
+                        const outputCap =
+                          inspected.outputCapacity ?? inspectedTile?.machine?.outputCapacity;
+                        const outputCapLabel = outputCap
+                          ? `${inspected.outputTotal}/${outputCap}`
+                          : `${inspected.outputTotal}`;
+                        const flowSlots = buildAssemblerCraftingFlowSlots(
+                          activeAssemblerRecipe,
+                          inspected.inputBuffer,
+                          inspected.outputBuffer,
+                          inspectedTile?.machine?.fluidBoxes
+                        );
+                        const recMeta = activeAssemblerRecipe
+                          ? getCapytorioItemMeta(activeAssemblerRecipe.result)
+                          : null;
+                        const recPlaceable = activeAssemblerRecipe
+                          ? CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[activeAssemblerRecipe.result]
+                          : undefined;
+                        const recShape = recMeta
+                          ? recMeta.shape ??
+                            resolveCapytorioItemShape(recMeta.id, recMeta.category)
+                          : 'gear';
+                        const recColor = recPlaceable?.tintHex
+                          ? hexToCss(recPlaceable.tintHex)
+                          : recMeta?.cssColor ?? '#f4b054';
+                        const recFootprint =
+                          activeAssemblerRecipe && recPlaceable
+                            ? getCapytorioFootprint(
+                                recPlaceable.baseType,
+                                activeAssemblerRecipe.result
+                              )
+                            : null;
+                        const activeQualityId = inspectedTile?.machine?.recipeQuality ?? 'normal';
+                        const activeQualityMeta = (
+                          [
+                            { id: 'normal', label: 'Normal', color: '#94a3b8' },
+                            { id: 'uncommon', label: 'Uncommon', color: '#22c55e' },
+                            { id: 'rare', label: 'Rare', color: '#38bdf8' },
+                            { id: 'epic', label: 'Epic', color: '#c084fc' },
+                            { id: 'legendary', label: 'Legendary', color: '#f59e0b' },
+                          ] as const
+                        ).find((q) => q.id === activeQualityId);
+                        const machineStatus = inspectedTile?.machine?.status;
+                        const statusLabel =
+                          machineStatus === 'No Power'
+                            ? 'No Power'
+                            : craftPct > 0 || machineStatus === 'Working'
+                              ? 'Working'
+                              : machineStatus || 'Idle';
+                        const openRecipeTip = (el: HTMLElement) => {
+                          if (!activeAssemblerRecipe || !recMeta) return;
+                          showSlotTooltip(el, {
+                            title: activeAssemblerRecipe.name,
+                            subtitle: recPlaceable ? 'Placeable Entity' : recMeta.category,
+                            description: recPlaceable
+                              ? CAPYTORIO_MACHINE_SPECS[recPlaceable.baseType]?.description
+                              : undefined,
+                            machineType: recPlaceable?.baseType,
+                            variantItemId: activeAssemblerRecipe.result,
+                            itemShape: recShape,
+                            color: recColor,
+                            footprint: recFootprint
+                              ? `${recFootprint.width}×${recFootprint.height}`
+                              : undefined,
+                            stockCount: snap.pocketItems[activeAssemblerRecipe.result] ?? 0,
+                            outputCount: activeAssemblerRecipe.resultCount,
+                            craftTimeSec: activeAssemblerRecipe.craftTimeSec,
+                            ingredients: [
+                              ...activeAssemblerRecipe.ingredients.map((i) => ({
+                                id: i.item,
+                                name: getCapytorioItemMeta(i.item).name,
+                                have:
+                                  (inspected.inputBuffer[i.item] ?? 0) +
+                                  (snap.pocketItems[i.item] ?? 0),
+                                need: i.count,
+                              })),
+                              ...(activeAssemblerRecipe.fluidIngredients?.map((f) => {
+                                const fBox = inspectedTile?.machine?.fluidBoxes?.find(
+                                  (fb) => fb.fluidId === f.fluid
+                                );
+                                return {
+                                  id: f.fluid,
+                                  name: `${getCapytorioItemMeta(f.fluid).name} (Fluid)`,
+                                  have: Math.round(fBox?.segmentAmount ?? 0),
+                                  need: f.amount,
+                                };
+                              }) ?? []),
+                            ],
+                            hint: 'Alt+Click Pedia · Press Change recipe to switch',
+                          });
+                        };
+
+                        return (
+                          <div
+                            data-testid="capytorio-assembler-recipe-overview"
+                            className="space-y-2"
+                          >
+                            {machineStatus === 'No Power' && (
+                              <div className="px-2 py-1 rounded-[2px] bg-[#3a1616] border border-[#ef4444]/75 text-[#fca5a5] font-mono text-[10px] flex items-center gap-1.5">
+                                <Zap className="w-3 h-3 text-[#facc15] shrink-0" aria-hidden="true" />
+                                <span>
+                                  No Power — place an Electric pole nearby wired to a power source.
+                                </span>
+                              </div>
+                            )}
+
+                            {/* Factorio-Style Recipe Header Row */}
+                            <div className="p-2 rounded-[2px] bg-[#121417] border border-[#2b2e35] flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0 flex-1">
+                                {activeAssemblerRecipe && recMeta ? (
+                                  <CapytorioSlotTile
+                                    mini
+                                    suppressNativeTitle
+                                    testId="capytorio-assembler-active-recipe-icon"
+                                    label={recMeta.shortName}
+                                    title={`Active Recipe: ${activeAssemblerRecipe.name} (×${activeAssemblerRecipe.resultCount})`}
+                                    count={`×${activeAssemblerRecipe.resultCount}`}
+                                    selected
+                                    machineType={recPlaceable?.baseType}
+                                    variantItemId={activeAssemblerRecipe.result}
+                                    itemShape={recShape}
+                                    color={recColor}
+                                    onMouseEnter={(e) => openRecipeTip(e.currentTarget)}
+                                    onFocus={(e) => openRecipeTip(e.currentTarget)}
+                                    onMouseLeave={hideSlotTooltip}
+                                    onBlur={hideSlotTooltip}
+                                    onLongPress={() => {
+                                      hideSlotTooltip();
+                                      onOpenPedia(activeAssemblerRecipe.result);
+                                    }}
+                                    onClick={(e) => {
+                                      if (e.altKey) {
+                                        e.preventDefault();
+                                        hideSlotTooltip();
+                                        onOpenPedia(activeAssemblerRecipe.result);
+                                      }
+                                    }}
+                                  />
+                                ) : (
+                                  <div className="w-9 h-9 rounded-[2px] bg-[#0e1013] border border-dashed border-[#3b404c] flex items-center justify-center text-[9px] font-mono text-[#6d7380] shrink-0">
+                                    None
+                                  </div>
+                                )}
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-[11px] font-bold text-[#f4b054] break-words leading-tight">
+                                      {activeAssemblerRecipe?.name ?? 'No recipe selected'}
+                                    </span>
+                                    {snap.maxUnlockedQuality &&
+                                      snap.maxUnlockedQuality !== 'normal' &&
+                                      activeQualityMeta && (
+                                        <span
+                                          data-testid="capytorio-assembler-quality-badge"
+                                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[2px] bg-[#181b21] border border-[#30343e] text-[9px] font-mono text-[#cbd5e1] shrink-0"
+                                        >
+                                          <span
+                                            className="inline-block w-1.5 h-1.5 rounded-full"
+                                            style={{ backgroundColor: activeQualityMeta.color }}
+                                          />
+                                          {activeQualityMeta.label}
+                                        </span>
+                                      )}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9.5px] font-mono tabular-nums text-[#9aa0ac]">
+                                    {activeAssemblerRecipe && (
+                                      <span>
+                                        ×{activeAssemblerRecipe.resultCount} ·{' '}
+                                        {activeAssemblerRecipe.craftTimeSec}s
+                                      </span>
+                                    )}
+                                    {typeof inspectedSpec?.tierMult === 'number' && (
+                                      <span>Speed {inspectedSpec.tierMult.toFixed(1)}×</span>
+                                    )}
+                                    <span
+                                      className={
+                                        machineStatus === 'No Power'
+                                          ? 'text-[#fca5a5] font-semibold'
+                                          : craftPct > 0 || machineStatus === 'Working'
+                                            ? 'text-[#86ef92] font-semibold'
+                                            : 'text-[#9aa0ac]'
+                                      }
+                                    >
+                                      {statusLabel}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                data-testid="capytorio-assembler-change-recipe-btn"
+                                onClick={() => {
+                                  hideSlotTooltip();
+                                  setAssemblerRecipePickerOpen(true);
+                                }}
+                                className={`min-h-[34px] sm:min-h-[28px] px-2.5 py-1 rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1.5 shrink-0 ${CAPYTORIO_BTN_ACTIVE}`}
+                              >
+                                <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span>Change recipe</span>
+                              </button>
+                            </div>
+
+                            {/* Factorio Crafting Flow: Ingredients -> Progress Bar -> Products */}
+                            <div
+                              data-testid="capytorio-inspect-buffers"
+                              className="grid grid-cols-2 sm:grid-cols-[minmax(0,1fr)_minmax(124px,0.8fr)_minmax(0,1fr)] gap-1.5 items-stretch"
+                            >
+                              {/* Ingredients / Input Buffer */}
+                              <div
+                                data-testid="capytorio-assembler-crafting-flow"
+                                className="order-1 p-1.5 rounded-[2px] bg-[#121417] border border-[#282b33] min-w-0 flex flex-col justify-between"
+                              >
+                                <div className="flex items-center justify-between gap-1 text-[8.5px] font-mono uppercase text-[#8e95a2] mb-1">
+                                  <span className="truncate">Ingredients</span>
+                                  <span className="tabular-nums text-[#c4c9d4] shrink-0">
+                                    {inputCapLabel}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1 min-h-[40px]">
+                                  {flowSlots.ingredientSlots.map((slot) => {
+                                    const meta = getCapytorioItemMeta(slot.item);
+                                    const shape =
+                                      meta.shape ??
+                                      resolveCapytorioItemShape(slot.item, meta.category);
+                                    const pocketQty = snap.pocketItems[slot.item] ?? 0;
+                                    const slotCount = slot.isExtra
+                                      ? slot.inMachine
+                                      : `${slot.inMachine}/${slot.need}`;
+                                    const openIngTip = (el: HTMLElement) =>
+                                      showSlotTooltip(el, {
+                                        title: meta.name,
+                                        subtitle: slot.isExtra
+                                          ? 'Input Buffer (Unused)'
+                                          : 'Recipe Ingredient',
+                                        variantItemId: meta.id,
+                                        itemShape: shape,
+                                        color: meta.cssColor,
+                                        stockCount: pocketQty,
+                                        ingredients: slot.isExtra
+                                          ? undefined
+                                          : [
+                                              {
+                                                id: slot.item,
+                                                name: 'In Machine',
+                                                have: slot.inMachine,
+                                                need: slot.need,
+                                              },
+                                            ],
+                                        hint: 'Alt+Click Pedia',
+                                      });
+                                    return (
+                                      <CapytorioSlotTile
+                                        key={`ing-${slot.item}`}
+                                        mini
+                                        suppressNativeTitle
+                                        label={meta.shortName}
+                                        title={
+                                          slot.isExtra
+                                            ? `${meta.name}: ${slot.inMachine} in input`
+                                            : `${meta.name}: ${slot.inMachine}/${slot.need} in machine (${pocketQty} in pocket)`
+                                        }
+                                        count={slotCount}
+                                        accent={slot.ready ? 'craftable' : 'none'}
+                                        variantItemId={meta.id}
+                                        itemShape={shape}
+                                        color={meta.cssColor}
+                                        onMouseEnter={(e) => openIngTip(e.currentTarget)}
+                                        onFocus={(e) => openIngTip(e.currentTarget)}
+                                        onMouseLeave={hideSlotTooltip}
+                                        onBlur={hideSlotTooltip}
+                                        onLongPress={() => {
+                                          hideSlotTooltip();
+                                          onOpenPedia(meta.id);
+                                        }}
+                                        onClick={(e) => {
+                                          if (e.altKey) {
+                                            e.preventDefault();
+                                            hideSlotTooltip();
+                                            onOpenPedia(meta.id);
+                                          }
+                                        }}
+                                      />
+                                    );
+                                  })}
+                                  {flowSlots.fluidIngredientSlots.map((fSlot) => {
+                                    const fMeta = getCapytorioItemMeta(fSlot.fluid);
+                                    return (
+                                      <span
+                                        key={`f-ing-${fSlot.fluid}`}
+                                        className={`px-1.5 py-0.5 rounded-[2px] font-mono text-[9px] tabular-nums border inline-flex items-center gap-1 ${
+                                          fSlot.ready
+                                            ? 'bg-[#122634] border-[#38bdf8]/75 text-[#7dd3fc]'
+                                            : 'bg-[#261616] border-[#d9483b]/65 text-[#f2857c]'
+                                        }`}
+                                      >
+                                        <span
+                                          className="w-2 h-2 rounded-full shrink-0"
+                                          style={{ backgroundColor: fMeta.cssColor }}
+                                        />
+                                        {fSlot.have}/{fSlot.need} {fMeta.shortName}
+                                      </span>
+                                    );
+                                  })}
+                                  {flowSlots.ingredientSlots.length === 0 &&
+                                    flowSlots.fluidIngredientSlots.length === 0 && (
+                                      <span className="text-[9.5px] text-[#6d7380]">Empty</span>
+                                    )}
+                                </div>
+                              </div>
+
+                              {/* Center: Crafting Progress Bridge */}
+                              <div className="order-3 col-span-2 sm:order-2 sm:col-span-1 p-1.5 rounded-[2px] bg-[#101216] border border-[#262a33] min-w-0 flex flex-col justify-center gap-1.5">
+                                <div className="flex items-center justify-between gap-1 text-[9.5px] font-mono tabular-nums text-[#c4c9d4]">
+                                  <span className="truncate">Craft Progress</span>
+                                  <span className="inline-flex items-center gap-1 text-[#86ef92] font-bold shrink-0">
+                                    <span>{craftPct}%</span>
+                                    <ArrowRight
+                                      className="w-3 h-3 text-[#45b649] shrink-0"
+                                      aria-hidden="true"
+                                    />
+                                  </span>
+                                </div>
+                                <div className="h-2.5 w-full rounded-[1px] bg-[#0a0c0f] border border-[#30343d] overflow-hidden">
+                                  <div
+                                    className="h-full bg-[#45b649] transition-[width] duration-100"
+                                    style={{ width: `${craftPct}%` }}
+                                  />
+                                </div>
+                                <div className="text-[8.5px] font-mono tabular-nums text-[#8e95a2] text-center">
+                                  In {inputCapLabel} · Out {outputCapLabel}
+                                </div>
+                              </div>
+
+                              {/* Right: Products / Output Buffer */}
+                              <div className="order-2 sm:order-3 p-1.5 rounded-[2px] bg-[#121417] border border-[#282b33] min-w-0 flex flex-col justify-between">
+                                <div className="flex items-center justify-between gap-1 text-[8.5px] font-mono uppercase text-[#8e95a2] mb-1">
+                                  <span className="truncate">Products</span>
+                                  <span className="tabular-nums text-[#7ce680] shrink-0">
+                                    {outputCapLabel}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1 min-h-[40px]">
+                                  {flowSlots.outputSlots.map((slot) => {
+                                    const meta = getCapytorioItemMeta(slot.item);
+                                    const shape =
+                                      meta.shape ??
+                                      resolveCapytorioItemShape(slot.item, meta.category);
+                                    const placeable =
+                                      CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[slot.item];
+                                    const slotColor = placeable?.tintHex
+                                      ? hexToCss(placeable.tintHex)
+                                      : meta.cssColor;
+                                    const badgeText =
+                                      slot.inOutput > 0
+                                        ? slot.inOutput
+                                        : slot.yieldCount > 0
+                                          ? `×${slot.yieldCount}`
+                                          : 0;
+                                    const openOutTip = (el: HTMLElement) =>
+                                      showSlotTooltip(el, {
+                                        title: meta.name,
+                                        subtitle: slot.isExtra
+                                          ? 'Output Buffer'
+                                          : `Recipe Product (×${slot.yieldCount})`,
+                                        machineType: placeable?.baseType,
+                                        variantItemId: meta.id,
+                                        itemShape: shape,
+                                        color: slotColor,
+                                        stockCount: slot.inOutput,
+                                        outputCount: slot.yieldCount || undefined,
+                                        hint: 'Alt+Click Pedia',
+                                      });
+                                    return (
+                                      <CapytorioSlotTile
+                                        key={`out-${slot.item}`}
+                                        mini
+                                        suppressNativeTitle
+                                        label={meta.shortName}
+                                        title={
+                                          slot.isExtra
+                                            ? `${meta.name}: ${slot.inOutput} in output`
+                                            : `${meta.name}: ${slot.inOutput} in output (yields ×${slot.yieldCount})`
+                                        }
+                                        count={badgeText}
+                                        selected={slot.inOutput > 0}
+                                        machineType={placeable?.baseType}
+                                        variantItemId={meta.id}
+                                        itemShape={shape}
+                                        color={slotColor}
+                                        onMouseEnter={(e) => openOutTip(e.currentTarget)}
+                                        onFocus={(e) => openOutTip(e.currentTarget)}
+                                        onMouseLeave={hideSlotTooltip}
+                                        onBlur={hideSlotTooltip}
+                                        onLongPress={() => {
+                                          hideSlotTooltip();
+                                          onOpenPedia(meta.id);
+                                        }}
+                                        onClick={(e) => {
+                                          if (e.altKey) {
+                                            e.preventDefault();
+                                            hideSlotTooltip();
+                                            onOpenPedia(meta.id);
+                                          }
+                                        }}
+                                      />
+                                    );
+                                  })}
+                                  {flowSlots.fluidOutputSlots.map((fOut) => {
+                                    const fMeta = getCapytorioItemMeta(fOut.fluid);
+                                    return (
+                                      <span
+                                        key={`f-out-${fOut.fluid}`}
+                                        className="px-1.5 py-0.5 rounded-[2px] font-mono text-[9px] tabular-nums bg-[#13222e] border border-[#38bdf8]/50 text-[#bae6fd] inline-flex items-center gap-1"
+                                      >
+                                        <span
+                                          className="w-2 h-2 rounded-full shrink-0"
+                                          style={{ backgroundColor: fMeta.cssColor }}
+                                        />
+                                        {fOut.amount} {fMeta.shortName}
+                                      </span>
+                                    );
+                                  })}
+                                  {flowSlots.outputSlots.length === 0 &&
+                                    flowSlots.fluidOutputSlots.length === 0 && (
+                                      <span className="text-[9.5px] text-[#6d7380]">Empty</span>
+                                    )}
+                                </div>
+                              </div>
                             </div>
                           </div>
                         );
@@ -1900,11 +2431,12 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       const isStorageChest =
                         inspected.type === 'chest' &&
                         inspectedTile?.machine?.isStorageChest !== false;
+                      const isAssemblerMachine = inspected.type === 'assembler';
                       const isNuclearReactor = inspected.variantItemId === 'nuclear_reactor';
                       const hasBuffers =
                         !isStorageChest &&
+                        !isAssemblerMachine &&
                         (isNuclearReactor ||
-                          inspected.type === 'assembler' ||
                           inspected.type === 'furnace' ||
                           inspected.type === 'drill' ||
                           inspected.type === 'lab' ||
@@ -1961,7 +2493,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       return (
                         <div className="space-y-1.5">
                           <div
-                            data-testid="capytorio-inspect-buffers"
+                            data-testid={isAssemblerMachine ? undefined : 'capytorio-inspect-buffers'}
                             className={`grid ${gridColsClass} gap-1.5`}
                           >
                             {hasBuffers && (
@@ -3501,60 +4033,6 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       </div>
                     )}
 
-                    {/* Factorio 2.0 Recipe Quality Picker (visible once Quality is unlocked) */}
-                    {inspected.type === 'assembler' &&
-                      onSetRecipeQuality &&
-                      snap.maxUnlockedQuality &&
-                      snap.maxUnlockedQuality !== 'normal' && (
-                        <div
-                          data-testid="capytorio-modal-quality-picker"
-                          className={`rounded-[2px] p-2 space-y-1.5 ${CAPYTORIO_WELL}`}
-                        >
-                          <div className="flex items-center justify-between text-[9.5px] font-bold uppercase tracking-wider text-[#9aa0ac]">
-                            <span>Recipe Quality</span>
-                            <span className="font-mono text-[9px] text-[#e2e8f0] capitalize">
-                              {inspectedTile?.machine?.recipeQuality ?? 'normal'}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap gap-1">
-                            {(
-                              [
-                                { id: 'normal', label: 'Normal', color: '#94a3b8' },
-                                { id: 'uncommon', label: 'Uncommon', color: '#22c55e' },
-                                { id: 'rare', label: 'Rare', color: '#38bdf8' },
-                                { id: 'epic', label: 'Epic', color: '#c084fc' },
-                                { id: 'legendary', label: 'Legendary', color: '#f59e0b' },
-                              ] as const
-                            ).map((q, qIdx) => {
-                              const maxIdx = ['normal', 'uncommon', 'rare', 'epic', 'legendary'].indexOf(
-                                snap.maxUnlockedQuality ?? 'normal'
-                              );
-                              if (qIdx > maxIdx) return null;
-                              const activeQ = (inspectedTile?.machine?.recipeQuality ?? 'normal') === q.id;
-                              return (
-                                <button
-                                  key={q.id}
-                                  type="button"
-                                  data-testid={`capytorio-quality-btn-${q.id}`}
-                                  onClick={() => onSetRecipeQuality(q.id, inspected.gx, inspected.gz)}
-                                  className={`px-2 py-0.5 rounded-[2px] border text-[9.5px] font-semibold transition-colors ${
-                                    activeQ
-                                      ? 'bg-[#3c2a14] border-[#e58926] text-[#ffe4b5]'
-                                      : 'bg-[#181b21] border-[#30343e] text-[#cbd5e1] hover:bg-[#232730]'
-                                  }`}
-                                >
-                                  <span
-                                    className="inline-block w-2 h-2 rounded-full mr-1 align-middle"
-                                    style={{ backgroundColor: q.color }}
-                                  />
-                                  {q.label}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
                     {/* Circuit Network Signals & Combinator Controls */}
                     {inspectedTile?.machine &&
                       (inspectedTile.machine.variantItemId === 'constant_combinator' ||
@@ -4114,6 +4592,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       )}
                     </div>
                   </div>
+                  )
                 ) : inspectedTile ? (
                   <div className={`${CAPYTORIO_WELL} p-2.5 space-y-2 text-[11px]`}>
                     <div className="text-[#c4c9d4]">{inspectedTile.subtitle}</div>
@@ -4848,14 +5327,32 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                 )}
 
                 {inspected?.type === 'assembler' && (
-                  <div className={`flex flex-col justify-between gap-2 ${CAPYTORIO_WELL} p-2.5`}>
+                  assemblerRecipePickerOpen ? (
+                  <div
+                    data-testid="capytorio-assembler-recipe-picker"
+                    className={`flex flex-col justify-between gap-2 ${CAPYTORIO_WELL} p-2.5`}
+                  >
                     <div className="space-y-2">
-                      {/* Header bar matching Crafting workbench */}
-                      <div className="flex items-center justify-between gap-2 border-b border-[#2b2e35] pb-1">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-[#f4b054] shrink-0">
-                          Assembler Recipe
-                        </span>
-                        <div className="relative flex-1 max-w-[200px]">
+                      {/* Header bar with Back button + Select Recipe + Search */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2b2e35] pb-1.5">
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            data-testid="capytorio-assembler-picker-cancel-btn"
+                            onClick={() => {
+                              hideSlotTooltip();
+                              setAssemblerRecipePickerOpen(false);
+                            }}
+                            className={`min-h-[30px] sm:min-h-[24px] px-2 py-0.5 rounded-[2px] text-[10px] font-semibold cursor-pointer inline-flex items-center gap-1 ${CAPYTORIO_BTN_IDLE}`}
+                          >
+                            <ArrowLeft className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span>Back</span>
+                          </button>
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-[#f4b054]">
+                            Select Recipe
+                          </span>
+                        </div>
+                        <div className="relative flex-1 min-w-[140px] max-w-[220px]">
                           <Search className="w-3 h-3 text-[#8e95a2] absolute left-1.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                           <input
                             ref={assemblerSearchInputRef}
@@ -4871,7 +5368,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                             data-testid="capytorio-assembler-search"
                             placeholder="Search recipes [Ctrl+F]..."
                             aria-label="Search Assembler Recipes"
-                            className="w-full h-5 pl-5 pr-4 rounded-[2px] bg-[#101216] border border-[#2f333d] focus:border-[#e58926] outline-none text-[10px] text-[#eef1f5] placeholder-[#6c7382]"
+                            className="w-full h-6 pl-5 pr-4 rounded-[2px] bg-[#101216] border border-[#2f333d] focus:border-[#e58926] outline-none text-[10px] text-[#eef1f5] placeholder-[#6c7382]"
                           />
                           {assemblerSearchQuery && (
                             <button
@@ -4890,6 +5387,63 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                             : `${assemblerRecipes.length} unlocked`}
                         </span>
                       </div>
+
+                      {/* Factorio 2.0 Recipe Quality Picker (inside Select Recipe view once Quality is unlocked) */}
+                      {onSetRecipeQuality &&
+                        snap.maxUnlockedQuality &&
+                        snap.maxUnlockedQuality !== 'normal' && (
+                          <div
+                            data-testid="capytorio-modal-quality-picker"
+                            className="rounded-[2px] p-1.5 bg-[#121417] border border-[#282b33] flex flex-wrap items-center justify-between gap-1.5"
+                          >
+                            <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#9aa0ac]">
+                              Quality
+                            </span>
+                            <div className="flex flex-wrap gap-1">
+                              {(
+                                [
+                                  { id: 'normal', label: 'Normal', color: '#94a3b8' },
+                                  { id: 'uncommon', label: 'Uncommon', color: '#22c55e' },
+                                  { id: 'rare', label: 'Rare', color: '#38bdf8' },
+                                  { id: 'epic', label: 'Epic', color: '#c084fc' },
+                                  { id: 'legendary', label: 'Legendary', color: '#f59e0b' },
+                                ] as const
+                              ).map((q, qIdx) => {
+                                const maxIdx = [
+                                  'normal',
+                                  'uncommon',
+                                  'rare',
+                                  'epic',
+                                  'legendary',
+                                ].indexOf(snap.maxUnlockedQuality ?? 'normal');
+                                if (qIdx > maxIdx) return null;
+                                const activeQ =
+                                  (inspectedTile?.machine?.recipeQuality ?? 'normal') === q.id;
+                                return (
+                                  <button
+                                    key={q.id}
+                                    type="button"
+                                    data-testid={`capytorio-quality-btn-${q.id}`}
+                                    onClick={() =>
+                                      onSetRecipeQuality(q.id, inspected.gx, inspected.gz)
+                                    }
+                                    className={`px-2 py-0.5 rounded-[2px] border text-[9.5px] font-semibold cursor-pointer transition-colors ${
+                                      activeQ
+                                        ? 'bg-[#3c2a14] border-[#e58926] text-[#ffe4b5]'
+                                        : 'bg-[#181b21] border-[#30343e] text-[#cbd5e1] hover:bg-[#232730]'
+                                    }`}
+                                  >
+                                    <span
+                                      className="inline-block w-2 h-2 rounded-full mr-1 align-middle"
+                                      style={{ backgroundColor: q.color }}
+                                    />
+                                    {q.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
 
                       {/* Category Tabs matching Crafting workbench */}
                       <div className="flex flex-wrap gap-1">
@@ -4917,7 +5471,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       {/* Compact 36x36 Recipe Grid matching Crafting workbench */}
                       <div
                         onWheel={(e) => e.stopPropagation()}
-                        className="grid grid-cols-[repeat(auto-fill,36px)] gap-1 max-h-[36vh] overflow-y-auto overscroll-contain touch-pan-y pr-0.5"
+                        className="grid grid-cols-[repeat(auto-fill,36px)] gap-1 max-h-[46vh] overflow-y-auto overscroll-contain touch-pan-y pr-0.5"
                       >
                         {filteredAssemblerRecipes.map((rec) => {
                           const outMeta = getCapytorioItemMeta(rec.result);
@@ -5003,7 +5557,9 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                   onOpenPedia(rec.result);
                                   return;
                                 }
+                                hideSlotTooltip();
                                 onSelectAssemblerRecipe(rec.id as CapytorioRecipeId);
+                                setAssemblerRecipePickerOpen(false);
                               }}
                             />
                           );
@@ -5095,6 +5651,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       </div>
                     )}
                   </div>
+                  ) : null
                 )}
               </div>
             </div>

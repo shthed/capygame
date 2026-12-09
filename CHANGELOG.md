@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.109.9] - 2026-12-09 ([#167](https://github.com/shthed/capygame/pull/167))
+
+- Prevented accidental recipe changes and phantom hover tooltips when tapping to inspect an assembling machine on touch or pointer devices by adding a capture-phase tap-through guard (`InspectOpenTapGuard` in `CapytorioInventoryLogic.ts` wired into `CapytorioHud.tsx`) that swallows trailing synthetic clicks until a fresh `pointerdown` or `keydown` occurs inside the dialog. Redesigned the assembling machine inspector in `CapytorioHud.tsx` to place a Factorio-style recipe header and `Ingredients -> Craft Progress -> Products` crafting flow right at the top of the window, hiding the full available recipes grid and Recipe Quality selector behind an explicit **Change recipe** button (`Select Recipe` view) to prevent accidental recipe changes. *(Est. ~4h by hand / ~10m AI)*
+
 ## [1.109.8] - 2026-12-09 ([#165](https://github.com/shthed/capygame/pull/165))
 
 - Offloaded fine Capytorio clipmap ring baking (`scale = 1..32`, Rings 0--3) into `capytorioTerrain.worker.ts` via transferable RGBA buffers (`bakeCapytorioClipmapChunkForWorker`), raised the worker chunk LRU cache to `768` so Ring 0 and Ring 1 stay resident without eviction, skipped synchronous inner-chunk main-thread fallback whenever the 3D `groundDeck` covers the camera center (`groundDeckAlpha >= 0.95`), and batched non-urgent `compositeFactoryIntoRing` + GPU texture uploads (`CapytorioPlanetarySurfaceLayer.ts`, `CapytorioTerrainWorkerBridge.ts`). Added chunk-level water and uniform-terrace summaries (`computeChunkUniformSummary`, `sampleCapytorioFastUniformTerraceAt`) in `CapytorioTerrainGen.ts` wired into `CapytorioFactoryEngine.getTileGroundHeightAt()` so cold dry, cliff-free terrain tiles skip the 7x7 (`49`-tile) cliff-terrace scan in O(1). *(Est. ~6h by hand / ~12m AI)*
