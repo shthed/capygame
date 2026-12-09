@@ -2,7 +2,19 @@
 
 Copyright © 2026 CapyBoop Games (<https://capyboop.com>)
 
-This License incorporates the verbatim text of the **PolyForm Noncommercial License 1.0.0** (<https://polyformproject.org/licenses/noncommercial/1.0.0>), modified and supplemented by **Section 7 — Mandatory Share-Alike and Network Disclosure (Reciprocity)** below. Compliance with Section 7 is a strict obligation and condition to all licenses granted under [Distribution License](#distribution-license) and [Changes and New Works License](#changes-and-new-works-license). In the event of any conflict between the base PolyForm Noncommercial License 1.0.0 terms and Section 7, Section 7 controls to the extent required to enforce share-alike licensing, public source code disclosure, and notice preservation.
+This License incorporates the verbatim text of the **PolyForm
+Noncommercial License 1.0.0**
+(<https://polyformproject.org/licenses/noncommercial/1.0.0>),
+modified and supplemented by **Section 7 — Mandatory
+Share-Alike and Network Disclosure (Reciprocity)** below.
+Compliance with Section 7 is a strict obligation and condition
+to all licenses granted under [Distribution
+License](#distribution-license) and [Changes and New Works
+License](#changes-and-new-works-license). In the event of any
+conflict between the base PolyForm Noncommercial License 1.0.0
+terms and Section 7, Section 7 controls to the extent required
+to enforce share-alike licensing, public source code
+disclosure, and notice preservation.
 
 ---
 
@@ -138,18 +150,51 @@ of your licenses.
 
 ## Section 7 — Mandatory Share-Alike and Network Disclosure (Reciprocity)
 
-**Triggering Events:** If You distribute, publish, sublicense, or make available to third parties—either as downloadable software or over a computer network (including web browser hosting, SaaS, or multiplayer servers)—any modified version of the Software or any derivative work based on the Software ("Changes"), You must comply with all of the following conditions:
+**Triggering Events:** If You distribute, publish, sublicense,
+or make available to third parties—either as downloadable
+software or over a computer network (including web browser
+hosting, SaaS, or multiplayer servers)—any modified version of
+the Software or any derivative work based on the Software
+("Changes"), You must comply with all of the following
+conditions:
 
-1. **Same License:** You must license the entire modified work and all Changes to all third parties under the exact terms of this License (CapyBoop Games Noncommercial Share-Alike License v1.0), and include a prominent copy of this License with any distribution or hosted web interface.
-2. **Source Code Disclosure:** You must make the complete, corresponding human-readable Source Code of Your Changes publicly available at no charge via a publicly accessible version-control repository or download link (such as GitHub or GitLab) concurrently with any distribution or network deployment, and keep that Source Code accessible for as long as You distribute or host the software.
-3. **Attribution & Notice Preservation:** You must retain all original copyright notices, attribution links to CapyBoop Games (`https://capyboop.com`), and commit/source headers intact.
-4. **No Circumvention:** You may not impose technical restrictions, DRM, or additional legal terms that restrict recipients from exercising their rights under this License.
+### 1. Same License
+
+You must license the entire modified work and all Changes to
+all third parties under the exact terms of this License
+(CapyBoop Games Noncommercial Share-Alike License v1.0), and
+include a prominent copy of this License with any distribution
+or hosted web interface.
+
+### 2. Source Code Disclosure
+
+You must make the complete, corresponding human-readable Source
+Code of Your Changes publicly available at no charge via a
+publicly accessible version-control repository or download link
+(such as GitHub or GitLab) concurrently with any distribution
+or network deployment, and keep that Source Code accessible for
+as long as You distribute or host the software.
+
+### 3. Attribution & Notice Preservation
+
+You must retain all original copyright notices, attribution
+links to CapyBoop Games (`https://capyboop.com`), and
+commit/source headers intact.
+
+### 4. No Circumvention
+
+You may not impose technical restrictions, DRM, or additional
+legal terms that restrict recipients from exercising their
+rights under this License.
 
 ---
 
 ## Commercial Licensing
 
-Commercial use, commercial redistribution, repackaging, or ad-monetized hosting of the Software is not permitted under this License and requires a separate written commercial license from **CapyBoop Games** (<https://capyboop.com>).
+Commercial use, commercial redistribution, repackaging, or
+ad-monetized hosting of the Software is not permitted under
+this License and requires a separate written commercial license
+from **CapyBoop Games** (<https://capyboop.com>).
 
 ---
 
