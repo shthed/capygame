@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.109.13] - 2026-12-09 ([#171](https://github.com/shthed/capygame/pull/171))
+
+- Fixed preview-scope URL fixtures in `ServiceWorkerAndPwa.test.ts` and `ProgressionAndPhysics.test.ts` to use neutral `example-owner.github.io` preview hosts (and added explicit `/beta/` scope bypass coverage), restoring green GitHub Pages CI builds on public release mirrors. *(Est. ~1h by hand / ~5m AI)*
+
 ## [1.109.12] - 2026-12-09 ([#170](https://github.com/shthed/capygame/pull/170))
 
 - Surfaced all unlocked smelting and machine-only recipes (such as Steel plate, Iron plate, Copper plate, Stone brick, Plastic bar, and fluid recipes) in the Capytorio Character Crafting menu and search results (`CapytorioHud.tsx`, `CapytorioInventoryCraftDrawer.tsx`, `CapytorioInventoryLogic.ts`, `CapytorioSlotIcon.tsx`, `CapytorioTooltip.tsx`) so players searching for Steel plate or browsing Intermediates immediately see its recipe, solid/fluid ingredients, and required crafting station (for example, `Made in: Furnace` with `Smelt in a Stone, Steel, or Electric furnace · Cannot hand-craft` and a direct Capypedia shortcut), while keeping non-hand-craftable recipes visually dimmed and excluded from the `Craftable` filter. *(Est. ~2h by hand / ~8m AI)*
