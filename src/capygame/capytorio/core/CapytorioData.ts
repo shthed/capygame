@@ -1039,7 +1039,7 @@ export function getCapytorioFuelEnergyMj(itemId: string | null | undefined): num
 export function getCapytorioBurnerPowerMw(m: {
   type: CapytorioMachineType;
   variantItemId?: string;
-  quality?: CapytorioQualityId;
+  quality?: string;
 }): number {
   if (m.variantItemId === 'heat_exchanger') return 0;
   let baseMw = 0;
@@ -1069,7 +1069,7 @@ export function getCapytorioBurnerEfficiency(m: {
  */
 export function getCapytorioBurnerFuelDurationSec(
   itemId: CapytorioItemId,
-  m: { type: CapytorioMachineType; variantItemId?: string; quality?: CapytorioQualityId }
+  m: { type: CapytorioMachineType; variantItemId?: string; quality?: string }
 ): number {
   if (m.variantItemId === 'heat_exchanger') return 0;
   const mj = getCapytorioFuelEnergyMj(itemId);
