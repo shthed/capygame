@@ -10,6 +10,7 @@ import {
   CAPYTORIO_FLUID_SPECS,
   CAPYTORIO_FUEL_PRIORITY_ORDER,
   CAPYTORIO_TILE_SIZE,
+  getCapytorioArtilleryWagonAmmoStackLimit,
   getCapytorioFuelEnergyMj,
   getCapytorioItemStackSize,
   isCapytorioChemicalFuelItem,
@@ -2781,7 +2782,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     if (car.kind === 'artillery_wagon') {
       if (itemId !== 'artillery_shell') return false;
       const curShells = car.cargoInventory?.artillery_shell ?? 0;
-      return curShells < 100;
+      return curShells < getCapytorioArtilleryWagonAmmoStackLimit();
     }
     const usableSlots = this.getUsableCargoSlots(car);
     if (usableSlots <= 0) return false;
@@ -2793,7 +2794,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
   /**
    * Inserts items into a Cargo Wagon respecting 40-slot limit, red-bar `cargoSlotLimit`,
    * per-slot `cargoSlotFilters`, and Factorio item stack sizes. Resets train inactivity timer.
-   * Also supports loading `artillery_shell` (up to 100) into parked Artillery Wagons.
+   * Also supports loading `artillery_shell` (up to `ammo_stack_limit = 100`) into parked Artillery Wagons.
    */
   public insertIntoCargoWagon(
     trainId: number,
@@ -2813,7 +2814,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     if (car.kind === 'artillery_wagon') {
       if (itemId !== 'artillery_shell') return 0;
       const curShells = car.cargoInventory.artillery_shell ?? 0;
-      const room = Math.max(0, 100 - curShells);
+      const room = Math.max(0, getCapytorioArtilleryWagonAmmoStackLimit() - curShells);
       const toInsert = Math.min(Math.floor(count), room);
       if (toInsert <= 0) return 0;
       car.cargoInventory.artillery_shell = curShells + toInsert;

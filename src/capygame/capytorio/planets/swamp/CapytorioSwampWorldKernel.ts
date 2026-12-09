@@ -16,6 +16,7 @@
 
 import {
   CAPYTORIO_TILE_SIZE,
+  getCapytorioAgTowerOutputRemainingCapacity,
   getCapytorioItemMeta,
   type CapytorioItemId,
 } from '../../core/CapytorioData';
@@ -45,7 +46,7 @@ import type {
 export const AG_TOWER_PLOT_RADIUS = 3; // 7x7 plot grid
 export const AG_TOWER_HARVEST_CYCLE_SEC = 30;
 export const AG_TOWER_FRUIT_YIELD = 50; // Authentic Factorio 2.0 yield (50 * 2% = 1.0 seed, 1.5 in Biochamber)
-export const AG_TOWER_OUTPUT_CAP = 100;
+export const AG_TOWER_OUTPUT_CAP = 150; // 3 output slots * 50 fruit stack size (Factorio 2.1.26 output_inventory_size = 3)
 
 export const CAPTIVE_KENNEL_CYCLE_SEC = 30;
 export const CAPTIVE_KENNEL_EGG_YIELD = 5;
@@ -624,7 +625,8 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
 
       const outItem: CapytorioItemId = crop;
       const curOut = tower.outputBuffer[outItem] ?? 0;
-      if (curOut >= AG_TOWER_OUTPUT_CAP) continue;
+      const outRoom = getCapytorioAgTowerOutputRemainingCapacity(tower.outputBuffer, outItem);
+      if (outRoom <= 0) continue;
 
       const idx = this.getOrCreateFarmTimerIndex(tower.id);
       this.farmTimersSec[idx] += dt;
@@ -641,10 +643,11 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
       }
 
       const yieldCount = crop === 'wood' ? 4 : AG_TOWER_FRUIT_YIELD;
-      tower.outputBuffer[outItem] = Math.min(AG_TOWER_OUTPUT_CAP, curOut + yieldCount);
+      const actualAdded = Math.min(outRoom, yieldCount);
+      tower.outputBuffer[outItem] = curOut + actualAdded;
       this.getOrCreateMachineFreshnessMap(this.machineOutFreshness, tower.id).set(outItem, 1.0);
-      this.totalFruitHarvested += yieldCount;
-      callbacks?.onMilestoneItem?.(outItem, yieldCount);
+      this.totalFruitHarvested += actualAdded;
+      callbacks?.onMilestoneItem?.(outItem, actualAdded);
     }
   }
 

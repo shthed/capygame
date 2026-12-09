@@ -15,7 +15,11 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import type { CapytorioFluidId, CapytorioItemId } from '../core/CapytorioData';
+import {
+  getCapytorioArtilleryWagonAmmoStackLimit,
+  type CapytorioFluidId,
+  type CapytorioItemId,
+} from '../core/CapytorioData';
 import type { CircuitComparator } from '../networks/CapytorioCircuitNetwork';
 import type { CapytorioQualityId } from '../networks/CapytorioQualitySystem';
 import type {
@@ -1255,8 +1259,12 @@ export const CapytorioTrainInspectorModal: React.FC<CapytorioTrainInspectorModal
                     0,
                     Math.floor(car.cargoInventory?.artillery_shell ?? 0)
                   );
+                  const shellLimit = getCapytorioArtilleryWagonAmmoStackLimit();
                   const rangeMult = getRailQualityArtilleryRangeMultiplier(quality);
-                  const shellPct = Math.max(0, Math.min(100, Math.round((shellCount / 100) * 100)));
+                  const shellPct = Math.max(
+                    0,
+                    Math.min(100, Math.round((shellCount / shellLimit) * 100))
+                  );
                   carCard = (
                     <div className="p-1.5 rounded-[2px] bg-[#121418] border border-[#2c303a] font-mono text-[10px] space-y-1">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1274,7 +1282,7 @@ export const CapytorioTrainInspectorModal: React.FC<CapytorioTrainInspectorModal
                           )}
                         </div>
                         <span className="text-[#9aa0ac] tabular-nums">
-                          Shells: {shellCount} / 100
+                          Shells: {shellCount} / {shellLimit} (1 slot)
                         </span>
                       </div>
                       <div className="h-1.5 w-full rounded-[1px] bg-[#0b0d10] overflow-hidden">

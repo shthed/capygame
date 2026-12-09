@@ -37,6 +37,8 @@ import {
   canMachineCraftRecipe,
   computeEffectiveFuelInventoryCapacity,
   formatCapytorioPowerMw,
+  getCapytorioBeeportMaterialSlots,
+  getCapytorioBeeportRobotSlots,
   getCapytorioBurntInventoryMaxCount,
   getCapytorioChestSlotCount,
   getCapytorioFootprint,
@@ -46,6 +48,7 @@ import {
   getCapytorioTurretAllowedAmmoIds,
   getCapytorioTurretAmmoSlotStackLimit,
   isCapytorioAmmoTurretVariant,
+  isCapytorioBeeportAllowedItem,
   isCapytorioBurnerMachine,
   isCapytorioFluidId,
   resolveCapytorioItemShape,
@@ -2304,7 +2307,9 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           >
                             <div className="flex flex-wrap items-center justify-between gap-1.5 font-mono tabular-nums">
                               <span className="text-[#9aa0ac] uppercase text-[9px] tracking-wide">
-                                Storage Slots
+                                {inspected.variantItemId === 'beeport'
+                                  ? `Beeport Slots (${getCapytorioBeeportRobotSlots()} Bee · ${getCapytorioBeeportMaterialSlots()} Repair)`
+                                  : 'Storage Slots'}
                               </span>
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <button
@@ -2469,13 +2474,19 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                               const canPutSelectedQuick = Boolean(
                                 selectedQuickId && (snap.freeBuildMode || selectedQuickHave > 0)
                               );
+                              const isBeeport = inspected.variantItemId === 'beeport';
                               const needle = chestPocketSearch.trim().toLowerCase();
                               const pocketSource =
                                 snap.freeBuildMode && (chestPocketShowAll || Boolean(needle))
-                                  ? filterableItems.filter((item) => !isCapytorioFluidId(item.id))
+                                  ? filterableItems.filter(
+                                      (item) =>
+                                        !isCapytorioFluidId(item.id) &&
+                                        (!isBeeport || isCapytorioBeeportAllowedItem(item.id))
+                                    )
                                   : filterableItems.filter(
                                       (item) =>
                                         !isCapytorioFluidId(item.id) &&
+                                        (!isBeeport || isCapytorioBeeportAllowedItem(item.id)) &&
                                         (snap.pocketItems[item.id] ?? 0) > 0
                                     );
                               const filteredPocket = needle
@@ -3004,7 +3015,9 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           <div className="space-y-1">
                             <div className="flex items-center justify-between gap-2 text-[#f4b054] font-semibold">
                               <span>Non-Lethal Deterrence Turret</span>
-                              <span>Range {t.rangeTiles} tiles</span>
+                              <span>
+                                Range {t.minRangeTiles > 0 ? `${t.minRangeTiles}–${t.rangeTiles}` : t.rangeTiles} tiles
+                              </span>
                             </div>
                             <div className="flex flex-wrap items-center justify-between gap-2 text-[#c4c9d4]">
                               <span>
@@ -3013,7 +3026,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                     ? 'Power: Connected'
                                     : 'Power: Unpowered'
                                   : t.kind === 'flamethrower_turret'
-                                    ? `Fuel: ${Math.round(t.fluidAmount)} ${t.fluidId ?? 'oil'}`
+                                    ? `Fuel: ${Math.round(t.fluidAmount)}/${t.fluidBufferCapacity || 100} ${t.fluidId ?? 'oil'}`
                                     : `Ammo: ${t.ammoCount}/${slotCap} ${loadedMeta?.name ?? 'empty'}`}
                               </span>
                               <span className="text-[#86ef92]">
