@@ -34,6 +34,10 @@ import {
   toWasmNoisePlanetName,
 } from '../core/CapytorioExternalIdCodec';
 import {
+  CLIFF_TERRACE_SUPPORT_FADE_RADIUS_TILES,
+  computeCliffTerraceSupportWeight,
+} from './CapytorioTerrainRelief';
+import {
   CAPYTORIO_ORE_CLIPMAP_RGB,
   CAPYTORIO_TREE_CLIPMAP_RGB,
 } from './CapytorioOrbitalLodMath';
@@ -873,8 +877,23 @@ export const CAPYTORIO_PLANET_CLIFF_SANCTUARY_RADIUS = 24;
 
 const EMPTY_CLIFF_MASK = new Uint8Array(CHUNK_TILES);
 const EMPTY_CLIFF_TERRACE = new Int16Array(CHUNK_TILES);
+const EMPTY_ZERO_TERRACE_WEIGHT = new Uint8Array(CHUNK_TILES);
+const FULL_TERRACE_WEIGHT = new Uint8Array(CHUNK_TILES).fill(255);
 const CLIFF_EVAL_XS = new Float32Array(CHUNK_TILES);
 const CLIFF_EVAL_YS = new Float32Array(CHUNK_TILES);
+
+/** Aligned 4-tile cliffiness lattice matching Factorio's 4x4 cliff cell grid (`32 + 2*44 = 120` -> `31x31`). */
+const CLIFF_REGION_STEP = 4;
+const CLIFF_REGION_PAD_CELLS = Math.ceil(CLIFF_TERRACE_SUPPORT_FADE_RADIUS_TILES / CLIFF_REGION_STEP);
+const CLIFF_REGION_CHUNK_CELLS = CHUNK_SIZE / CLIFF_REGION_STEP;
+const CLIFF_REGION_GRID_W = CLIFF_REGION_CHUNK_CELLS + CLIFF_REGION_PAD_CELLS * 2 + 1;
+const CLIFF_REGION_GRID_TOTAL = CLIFF_REGION_GRID_W * CLIFF_REGION_GRID_W;
+const CLIFF_REGION_CORNER_W = CLIFF_REGION_CHUNK_CELLS + 1;
+const CLIFF_REGION_INF_DIST = 10000;
+const CLIFF_REGION_LATTICE_XS = new Float32Array(CLIFF_REGION_GRID_TOTAL);
+const CLIFF_REGION_LATTICE_YS = new Float32Array(CLIFF_REGION_GRID_TOTAL);
+const CLIFF_REGION_COL_DY = new Int32Array(CLIFF_REGION_GRID_TOTAL);
+const CLIFF_REGION_CORNER_WEIGHTS = new Float32Array(CLIFF_REGION_CORNER_W * CLIFF_REGION_CORNER_W);
 
 function buildChunkCliffTileIndices(cliffMask: Uint8Array): Uint16Array {
   let count = 0;
@@ -895,24 +914,35 @@ function buildChunkCliffTileIndices(cliffMask: Uint8Array): Uint16Array {
 function computeChunkUniformSummary(
   tileMetaById: readonly FactorioTileMeta[],
   tileIds: Int16Array,
-  cliffTerrace: Int16Array
-): { hasWater: boolean; uniformTerrace: number } {
+  cliffTerrace: Int16Array,
+  cliffTerraceWeight: Uint8Array
+): { hasWater: boolean; uniformTerrace: number; uniformTerraceWeight: number } {
   let hasWater = false;
   const firstTerrace = cliffTerrace.length > 0 ? cliffTerrace[0] : 0;
-  let uniform = true;
+  const firstWeight = cliffTerraceWeight.length > 0 ? cliffTerraceWeight[0] : 255;
+  let uniformT = true;
+  let uniformW = firstWeight === 0 || firstWeight === 255;
   const n = tileIds.length;
   for (let i = 0; i < n; i++) {
     const meta = tileMetaById[tileIds[i] ?? 0];
     if (meta && meta.isWater) {
       hasWater = true;
-      uniform = false;
+      uniformT = false;
+      uniformW = false;
       break;
     }
-    if (uniform && cliffTerrace.length === n && cliffTerrace[i] !== firstTerrace) {
-      uniform = false;
+    if (uniformT && cliffTerrace.length === n && cliffTerrace[i] !== firstTerrace) {
+      uniformT = false;
+    }
+    if (uniformW && cliffTerraceWeight.length === n && cliffTerraceWeight[i] !== firstWeight) {
+      uniformW = false;
     }
   }
-  return { hasWater, uniformTerrace: uniform ? firstTerrace : -1 };
+  return {
+    hasWater,
+    uniformTerrace: uniformT ? firstTerrace : -1,
+    uniformTerraceWeight: uniformW ? firstWeight : -1,
+  };
 }
 
 interface CachedNauvisChunk {
@@ -932,10 +962,14 @@ interface CachedNauvisChunk {
   cliffTileIndices: Uint16Array;
   /** Quantized Factorio contour terrace level per tile (`0, 1, 2...` above cliff_elevation_0). */
   cliffTerrace: Int16Array;
+  /** Quantized `0..255` regional cliff-terrace support weight (`0` = flat cliff-free plain, `255` = full cliff terrace). */
+  cliffTerraceWeight: Uint8Array;
   /** True if any tile in this 32x32 chunk is water/liquid. */
   hasWater: boolean;
   /** Uniform contour terrace index across all 1024 tiles if dry and single-terrace, otherwise `-1`. */
   uniformTerrace: number;
+  /** Uniform cliff-terrace support weight (`0` or `255`) across all 1024 tiles if uniform, otherwise `-1`. */
+  uniformTerraceWeight: number;
 }
 
 interface CompiledWorldKernel {
@@ -944,6 +978,7 @@ interface CompiledWorldKernel {
   mgs: FactorioMapGenSettings;
   fullRenderer: FactorioPreviewRenderer;
   cliffElevProg: ReturnType<typeof FactorioNoise.compile> | null;
+  cliffinessProg: ReturnType<typeof FactorioNoise.compile> | null;
   cliffElev0: number;
   cliffElevInterval: number;
   overviewRenderers: Map<number, FactorioPreviewRenderer>;
@@ -1116,10 +1151,14 @@ function compileWorldKernel(
   const cliffElev0 = typeof cs.cliff_elevation_0 === 'number' ? cs.cliff_elevation_0 : 10;
   const cliffBaseIv = typeof cs.cliff_elevation_interval === 'number' ? cs.cliff_elevation_interval : 40;
   const cliffElevInterval = Math.max(0.5, cliffBaseIv / Math.max(0.1667, cliffCtlFreq));
-  const cliffElevProg =
-    planetId !== 'penguin_world'
-      ? FactorioNoise.compile(SPACE_AGE_NOISE_DATA, ps.mgs, [{ src: 'cliff_elevation' }])
-      : null;
+  const cliffRich = sanitizedConfig.cliffRichness ?? 1;
+  const enableCliffs = planetId !== 'penguin_world' && cliffRich > 0;
+  const cliffElevProg = enableCliffs
+    ? FactorioNoise.compile(SPACE_AGE_NOISE_DATA, ps.mgs, [{ src: 'cliff_elevation' }])
+    : null;
+  const cliffinessProg = enableCliffs
+    ? FactorioNoise.compile(SPACE_AGE_NOISE_DATA, ps.mgs, [{ src: 'cliffiness' }])
+    : null;
   const tileNames = fullRenderer.tileNames.map((n) => normalizeWasmTileName(n));
   const tileMetaById = tileNames.map((name, idx) =>
     buildTileMetaForFactorioTile(name, fullRenderer.tileColors[idx])
@@ -1133,6 +1172,7 @@ function compileWorldKernel(
     mgs,
     fullRenderer,
     cliffElevProg,
+    cliffinessProg,
     cliffElev0,
     cliffElevInterval,
     overviewRenderers: new Map(),
@@ -1372,35 +1412,136 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
     }
   }
 
-  const cliffTerrace = new Int16Array(CHUNK_TILES);
-  if (k.cliffElevProg && k.planetId !== 'penguin_world') {
-    for (let ly = 0; ly < CHUNK_SIZE; ly++) {
-      const tz = y0 + ly;
-      const rowOff = ly * CHUNK_SIZE;
-      for (let lx = 0; lx < CHUNK_SIZE; lx++) {
-        CLIFF_EVAL_XS[rowOff + lx] = x0 + lx;
-        CLIFF_EVAL_YS[rowOff + lx] = tz;
+  const cliffRich = k.config.cliffRichness ?? 1;
+  const sanctuaryRadius =
+    k.planetId === 'capys_world'
+      ? CAPYTORIO_CAPYS_WORLD_CLIFF_SANCTUARY_RADIUS
+      : CAPYTORIO_PLANET_CLIFF_SANCTUARY_RADIUS;
+  const sanctuaryRadiusSq = sanctuaryRadius * sanctuaryRadius;
+
+  let cliffTerrace: Int16Array = EMPTY_CLIFF_TERRACE;
+  let cliffTerraceWeight: Uint8Array = EMPTY_ZERO_TERRACE_WEIGHT;
+  if (k.cliffElevProg && k.cliffinessProg && k.planetId !== 'penguin_world' && cliffRich > 0) {
+    // Evaluate Factorio's cliffiness field on an aligned 4-tile lattice padded by +/-44 tiles
+    // so adjacent chunks compute bit-identical weights along every shared edge.
+    const latX0 = x0 - CLIFF_REGION_PAD_CELLS * CLIFF_REGION_STEP;
+    const latY0 = y0 - CLIFF_REGION_PAD_CELLS * CLIFF_REGION_STEP;
+    for (let j = 0; j < CLIFF_REGION_GRID_W; j++) {
+      const wy = latY0 + j * CLIFF_REGION_STEP;
+      const rowOff = j * CLIFF_REGION_GRID_W;
+      for (let i = 0; i < CLIFF_REGION_GRID_W; i++) {
+        CLIFF_REGION_LATTICE_XS[rowOff + i] = latX0 + i * CLIFF_REGION_STEP;
+        CLIFF_REGION_LATTICE_YS[rowOff + i] = wy;
       }
     }
-    const ceOut = k.cliffElevProg.run(CLIFF_EVAL_XS, CLIFF_EVAL_YS, { x0, y0, w: CHUNK_SIZE })[0];
-    if (ceOut) {
-      const ce0 = k.cliffElev0;
-      const iv = k.cliffElevInterval;
-      for (let i = 0; i < CHUNK_TILES; i++) {
-        const ceVal = ceOut[i];
-        cliffTerrace[i] = ceVal < ce0 ? 0 : 1 + Math.floor((ceVal - ce0) / iv);
+    const clOut = k.cliffinessProg.run(CLIFF_REGION_LATTICE_XS, CLIFF_REGION_LATTICE_YS, null)[0];
+    let activeCount = 0;
+    if (clOut) {
+      for (let idx = 0; idx < CLIFF_REGION_GRID_TOTAL; idx++) {
+        const wx = CLIFF_REGION_LATTICE_XS[idx];
+        const wy = CLIFF_REGION_LATTICE_YS[idx];
+        if (clOut[idx] > 0.5 && wx * wx + wy * wy >= sanctuaryRadiusSq) {
+          CLIFF_REGION_COL_DY[idx] = 0;
+          activeCount++;
+        } else {
+          CLIFF_REGION_COL_DY[idx] = CLIFF_REGION_INF_DIST;
+        }
+      }
+    }
+
+    if (activeCount > 0) {
+      // Pass 1: exact 1D vertical nearest-active-cell sweep per lattice column
+      for (let col = 0; col < CLIFF_REGION_GRID_W; col++) {
+        for (let row = 1; row < CLIFF_REGION_GRID_W; row++) {
+          const idx = row * CLIFF_REGION_GRID_W + col;
+          const up = CLIFF_REGION_COL_DY[idx - CLIFF_REGION_GRID_W] + 1;
+          if (up < CLIFF_REGION_COL_DY[idx]) {
+            CLIFF_REGION_COL_DY[idx] = up;
+          }
+        }
+        for (let row = CLIFF_REGION_GRID_W - 2; row >= 0; row--) {
+          const idx = row * CLIFF_REGION_GRID_W + col;
+          const dn = CLIFF_REGION_COL_DY[idx + CLIFF_REGION_GRID_W] + 1;
+          if (dn < CLIFF_REGION_COL_DY[idx]) {
+            CLIFF_REGION_COL_DY[idx] = dn;
+          }
+        }
+      }
+
+      // Pass 2: exact 2D squared Euclidean distance at the 9x9 chunk corners covering [x0..x0+32, y0..y0+32]
+      let minCornerW = 1;
+      let maxCornerW = 0;
+      for (let cj = 0; cj < CLIFF_REGION_CORNER_W; cj++) {
+        const row = CLIFF_REGION_PAD_CELLS + cj;
+        const rowOff = row * CLIFF_REGION_GRID_W;
+        const cornerRowOff = cj * CLIFF_REGION_CORNER_W;
+        for (let ci = 0; ci < CLIFF_REGION_CORNER_W; ci++) {
+          const col = CLIFF_REGION_PAD_CELLS + ci;
+          let bestD2 = CLIFF_REGION_INF_DIST * CLIFF_REGION_INF_DIST;
+          for (let c = 0; c < CLIFF_REGION_GRID_W; c++) {
+            const dy = CLIFF_REGION_COL_DY[rowOff + c];
+            if (dy >= CLIFF_REGION_INF_DIST) continue;
+            const dx = c - col;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < bestD2) bestD2 = d2;
+          }
+          const w = computeCliffTerraceSupportWeight(Math.sqrt(bestD2) * CLIFF_REGION_STEP);
+          CLIFF_REGION_CORNER_WEIGHTS[cornerRowOff + ci] = w;
+          if (w < minCornerW) minCornerW = w;
+          if (w > maxCornerW) maxCornerW = w;
+        }
+      }
+
+      if (maxCornerW > 0) {
+        cliffTerrace = new Int16Array(CHUNK_TILES);
+        for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+          const tz = y0 + ly;
+          const rowOff = ly * CHUNK_SIZE;
+          for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+            CLIFF_EVAL_XS[rowOff + lx] = x0 + lx;
+            CLIFF_EVAL_YS[rowOff + lx] = tz;
+          }
+        }
+        const ceOut = k.cliffElevProg.run(CLIFF_EVAL_XS, CLIFF_EVAL_YS, { x0, y0, w: CHUNK_SIZE })[0];
+        if (ceOut) {
+          const ce0 = k.cliffElev0;
+          const iv = k.cliffElevInterval;
+          for (let i = 0; i < CHUNK_TILES; i++) {
+            const ceVal = ceOut[i];
+            cliffTerrace[i] = ceVal < ce0 ? 0 : 1 + Math.floor((ceVal - ce0) / iv);
+          }
+        }
+
+        if (minCornerW >= 1) {
+          cliffTerraceWeight = FULL_TERRACE_WEIGHT;
+        } else {
+          cliffTerraceWeight = new Uint8Array(CHUNK_TILES);
+          for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+            const bj = ly >> 2;
+            const v = (ly & 3) * 0.25;
+            const row0 = bj * CLIFF_REGION_CORNER_W;
+            const row1 = row0 + CLIFF_REGION_CORNER_W;
+            const outRow = ly * CHUNK_SIZE;
+            for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+              const bi = lx >> 2;
+              const u = (lx & 3) * 0.25;
+              const w00 = CLIFF_REGION_CORNER_WEIGHTS[row0 + bi];
+              const w10 = CLIFF_REGION_CORNER_WEIGHTS[row0 + bi + 1];
+              const w01 = CLIFF_REGION_CORNER_WEIGHTS[row1 + bi];
+              const w11 = CLIFF_REGION_CORNER_WEIGHTS[row1 + bi + 1];
+              const wTop = w00 + (w10 - w00) * u;
+              const wBot = w01 + (w11 - w01) * u;
+              const wVal = wTop + (wBot - wTop) * v;
+              cliffTerraceWeight[outRow + lx] = Math.max(0, Math.min(255, Math.round(wVal * 255)));
+            }
+          }
+        }
       }
     }
   }
 
   const cliffMask = new Uint8Array(CHUNK_TILES);
-  const cliffRich = k.config.cliffRichness ?? 1;
   if (k.planetId !== 'penguin_world' && cliffRich > 0 && typeof k.fullRenderer._cliffs === 'function') {
-    const sanctuaryRadius =
-      k.planetId === 'capys_world'
-        ? CAPYTORIO_CAPYS_WORLD_CLIFF_SANCTUARY_RADIUS
-        : CAPYTORIO_PLANET_CLIFF_SANCTUARY_RADIUS;
-    const sanctuaryRadiusSq = sanctuaryRadius * sanctuaryRadius;
     const rawCliffs = k.fullRenderer._cliffs(cx, cy);
     for (let ci = 0; ci < rawCliffs.length; ci++) {
       const c = rawCliffs[ci];
@@ -1480,7 +1621,7 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
   }
 
   const cliffTileIndices = buildChunkCliffTileIndices(cliffMask);
-  const summary = computeChunkUniformSummary(k.tileMetaById, tiles, cliffTerrace);
+  const summary = computeChunkUniformSummary(k.tileMetaById, tiles, cliffTerrace, cliffTerraceWeight);
   const chunk: CachedNauvisChunk = {
     cx,
     cy,
@@ -1494,8 +1635,10 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
     cliffMask,
     cliffTileIndices,
     cliffTerrace,
+    cliffTerraceWeight,
     hasWater: summary.hasWater,
     uniformTerrace: summary.uniformTerrace,
+    uniformTerraceWeight: summary.uniformTerraceWeight,
   };
 
   k.fullChunks.set(key, chunk);
@@ -1522,6 +1665,7 @@ export interface CapytorioGameplayChunkPayload {
   readonly spawnerCoords?: Int16Array;
   readonly cliffMask?: Uint8Array;
   readonly cliffTerrace?: Int16Array;
+  readonly cliffTerraceWeight?: Uint8Array;
 }
 
 /**
@@ -1652,10 +1796,11 @@ export function sampleCapytorioCliffAt(gx: number, gz: number): number {
 /**
  * Zero-allocation Factorio contour terrace query (`0, 1, 2...` above `cliff_elevation_0`)
  * evaluated directly from `cliff_elevation` for integer tile `(gx, gz)` on the active planet.
+ * Returns `0` across cliff-free plains, starting sanctuaries, and when cliffs are disabled.
  */
 export function sampleCapytorioCliffTerraceAt(gx: number, gz: number): number {
   const k = ensureActiveKernel();
-  if (k.planetId === 'penguin_world') {
+  if (k.planetId === 'penguin_world' || (k.config.cliffRichness ?? 1) <= 0) {
     return 0;
   }
   const ix = Math.floor(gx);
@@ -1669,9 +1814,32 @@ export function sampleCapytorioCliffTerraceAt(gx: number, gz: number): number {
 }
 
 /**
+ * Zero-allocation regional cliff-terrace support weight (`0..1`) for integer tile `(gx, gz)`.
+ * - `0` across cliff-free plains, starting sanctuaries, Penguin World, and `cliffRichness <= 0`
+ * - Smooth `0 -> 1` cubic Hermite ease over `32` tiles (`80 m`) approaching real cliff regions
+ * - `1` across active cliff contours and their elevated plateaus
+ */
+export function sampleCapytorioCliffTerraceWeightAt(gx: number, gz: number): number {
+  const k = ensureActiveKernel();
+  if (k.planetId === 'penguin_world' || (k.config.cliffRichness ?? 1) <= 0) {
+    return 0;
+  }
+  const ix = Math.floor(gx);
+  const iz = Math.floor(gz);
+  const cx = Math.floor(ix / CHUNK_SIZE);
+  const cy = Math.floor(iz / CHUNK_SIZE);
+  const chunk = getOrGenerateFullChunk(k, cx, cy);
+  const lx = ix - cx * CHUNK_SIZE;
+  const ly = iz - cy * CHUNK_SIZE;
+  const w8 = chunk.cliffTerraceWeight[ly * CHUNK_SIZE + lx] ?? 0;
+  return w8 >= 255 ? 1 : w8 <= 0 ? 0 : w8 / 255;
+}
+
+/**
  * O(1) fast-path terrace query: if the entire 7x7 neighborhood around `(gx, gz)` lies inside a
- * single dry, cliff-free, single-terrace 32x32 chunk, returns that uniform terrace index (`>= 0`).
- * Returns `-1` whenever water, cliffs, chunk borders, or terrace transitions require full 7x7 BFS.
+ * single dry, cliff-free, single-terrace 32x32 chunk with uniform terrace support weight, returns
+ * that uniform terrace index (`>= 0`).
+ * Returns `-1` whenever water, cliffs, chunk borders, or weighted terrace transitions require full 7x7 BFS.
  */
 export function sampleCapytorioFastUniformTerraceAt(gx: number, gz: number): number {
   const k = ensureActiveKernel();
@@ -1688,7 +1856,13 @@ export function sampleCapytorioFastUniformTerraceAt(gx: number, gz: number): num
   if (chunk.hasWater || chunk.cliffTileIndices.length > 0 || chunk.uniformTerrace < 0) {
     return -1;
   }
-  return k.planetId === 'penguin_world' ? 0 : chunk.uniformTerrace;
+  if (k.planetId === 'penguin_world' || (k.config.cliffRichness ?? 1) <= 0) {
+    return 0;
+  }
+  if (chunk.uniformTerrace === 0 || chunk.uniformTerraceWeight === 0) {
+    return 0;
+  }
+  return chunk.uniformTerraceWeight === 255 ? chunk.uniformTerrace : -1;
 }
 
 /**
@@ -1741,7 +1915,16 @@ export function injectPrebakedCapytorioGameplayChunk(
     payload.cliffTerrace && payload.cliffTerrace.length === CHUNK_TILES
       ? payload.cliffTerrace
       : EMPTY_CLIFF_TERRACE;
-  const summary = computeChunkUniformSummary(k.tileMetaById, payload.tileIds, cliffTerrace);
+  const cliffTerraceWeight =
+    payload.cliffTerraceWeight && payload.cliffTerraceWeight.length === CHUNK_TILES
+      ? payload.cliffTerraceWeight
+      : FULL_TERRACE_WEIGHT;
+  const summary = computeChunkUniformSummary(
+    k.tileMetaById,
+    payload.tileIds,
+    cliffTerrace,
+    cliffTerraceWeight
+  );
   const chunk: CachedNauvisChunk = {
     cx,
     cy,
@@ -1755,8 +1938,10 @@ export function injectPrebakedCapytorioGameplayChunk(
     cliffMask,
     cliffTileIndices: buildChunkCliffTileIndices(cliffMask),
     cliffTerrace,
+    cliffTerraceWeight,
     hasWater: summary.hasWater,
     uniformTerrace: summary.uniformTerrace,
+    uniformTerraceWeight: summary.uniformTerraceWeight,
   };
   k.fullChunks.set(key, chunk);
   if (k.fullChunks.size > MAX_CACHED_FULL_CHUNKS) {
@@ -1791,6 +1976,7 @@ export function bakeCapytorioGameplayChunkForWorker(
     spawnerCoords: new Int16Array(chunk.spawnerCoords),
     cliffMask: new Uint8Array(chunk.cliffMask),
     cliffTerrace: new Int16Array(chunk.cliffTerrace),
+    cliffTerraceWeight: new Uint8Array(chunk.cliffTerraceWeight),
   };
 }
 
@@ -2536,6 +2722,7 @@ export function renderCapytorioPlanetPreviewRgba(
     mgs,
     fullRenderer: renderer,
     cliffElevProg: null,
+    cliffinessProg: null,
     cliffElev0: 10,
     cliffElevInterval: 40,
     overviewRenderers: new Map([[Math.max(1, scale), renderer]]),

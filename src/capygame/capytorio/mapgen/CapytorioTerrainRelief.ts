@@ -182,6 +182,31 @@ export function computeCapytorioTerraceElevationY(terraceIndex: number): number 
   return Math.min(8.8, 5.2 + (terraceIndex - 2) * 1.6);
 }
 
+/** Distance (in tiles) from an active Factorio cliffiness cell within which 3D cliff terraces keep full `1.0` height. */
+export const CLIFF_TERRACE_SUPPORT_FULL_RADIUS_TILES = 12;
+/** Distance (in tiles) from an active Factorio cliffiness cell beyond which 3D cliff terraces fade cleanly to `0.0` (flat plains). */
+export const CLIFF_TERRACE_SUPPORT_FADE_RADIUS_TILES = 44;
+
+/**
+ * Smooth cubic Hermite cliff-region terrace support envelope (`0..1`) as a function of Euclidean
+ * distance (in tiles) to the nearest active Factorio cliffiness lattice point (`cliffiness > 0.5`
+ * outside the landing sanctuary).
+ * - `distTiles <= 12`: strictly `1.0` (full one-sided cliff terrace & plateau interior)
+ * - `12 < distTiles < 44`: smooth 32-tile (80 m) gentle hillside transition (`~0.05` peak grade)
+ * - `distTiles >= 44`: strictly `0.0` (completely flat cliff-free plains and starting area)
+ */
+export function computeCliffTerraceSupportWeight(distTiles: number): number {
+  if (!Number.isFinite(distTiles) || distTiles >= CLIFF_TERRACE_SUPPORT_FADE_RADIUS_TILES) {
+    return 0;
+  }
+  if (distTiles <= CLIFF_TERRACE_SUPPORT_FULL_RADIUS_TILES) {
+    return 1;
+  }
+  const span = CLIFF_TERRACE_SUPPORT_FADE_RADIUS_TILES - CLIFF_TERRACE_SUPPORT_FULL_RADIUS_TILES;
+  const t = (CLIFF_TERRACE_SUPPORT_FADE_RADIUS_TILES - distTiles) / span;
+  return t * t * (3 - 2 * t);
+}
+
 /**
  * Computes additional vertical elevation (in meters) contributed by nearby/active procedural cliffs.
  * - Active cliff edge tiles rise sharply (`+1.75m .. +2.45m`)

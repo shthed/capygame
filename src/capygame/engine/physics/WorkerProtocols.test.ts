@@ -260,7 +260,9 @@ describe('WorkerProtocols — Off-thread Web Worker message handlers', () => {
       assert.equal(chunkMsg.tileIds.length, 32 * 32);
       assert.equal(chunkMsg.resKind.length, 32 * 32);
       assert.equal(chunkMsg.cliffMask.length, 32 * 32);
-      assert.ok((scope.posted[0].transfer?.length ?? 0) >= 6);
+      assert.equal(chunkMsg.cliffTerrace.length, 32 * 32);
+      assert.equal(chunkMsg.cliffTerraceWeight.length, 32 * 32);
+      assert.ok((scope.posted[0].transfer?.length ?? 0) >= 8);
 
       // 5. WorldGen preview runs independently of activeRevision
       scope.onmessage!({
