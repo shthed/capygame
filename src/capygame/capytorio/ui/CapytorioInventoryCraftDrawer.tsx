@@ -517,7 +517,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                         ? CAPYTORIO_MACHINE_SPECS[placeable.baseType]?.description
                         : undefined,
                       machineType: placeable?.baseType,
-                      variantItemId: placeable ? meta.id : undefined,
+                      variantItemId: meta.id,
                       itemShape: shape,
                       color: resolvedColor,
                       footprint: entry.footprint,
@@ -539,7 +539,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                       selected={isSelectedInv}
                       dimmed={!snap.freeBuildMode && qty === 0 && !isSelectedInv}
                       machineType={placeable?.baseType}
-                      variantItemId={placeable ? meta.id : undefined}
+                      variantItemId={meta.id}
                       itemShape={shape}
                       color={resolvedColor}
                       onMouseEnter={(e) => openTip(e.currentTarget)}
@@ -972,7 +972,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                         ? CAPYTORIO_MACHINE_SPECS[placeable.baseType]?.description
                         : undefined,
                       machineType: placeable?.baseType,
-                      variantItemId: placeable ? rec.result : undefined,
+                      variantItemId: rec.result,
                       itemShape: shape,
                       color: resolvedColor,
                       footprint: fp ? `${fp.width}×${fp.height}` : undefined,
@@ -996,7 +996,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                       selected={isSelected}
                       accent={canAfford ? 'craftable' : 'missing'}
                       machineType={placeable?.baseType}
-                      variantItemId={placeable ? rec.result : undefined}
+                      variantItemId={rec.result}
                       itemShape={shape}
                       color={resolvedColor}
                       onMouseEnter={(e) => {

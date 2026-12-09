@@ -90,6 +90,7 @@ export const CapytorioTooltip: React.FC<CapytorioTooltipProps> = ({ hoverTooltip
             />
           ) : (
             <CapytorioItemIcon
+              itemId={hoverTooltip.variantItemId}
               shape={hoverTooltip.itemShape ?? 'crate'}
               color={hoverTooltip.color}
               size={22}

@@ -122,8 +122,8 @@ export type CapytorioPediaIcon =
   | { kind: 'tutorials'; color: string }
   | { kind: 'doc'; docKind: CapypediaProjectDocIconKind; color: string }
   | { kind: 'machine'; machineType: CapytorioMachineType; variantItemId?: string; color: string }
-  | { kind: 'item'; shape: CapytorioItemShape; color: string }
-  | { kind: 'fluid'; color: string }
+  | { kind: 'item'; itemId?: string; shape: CapytorioItemShape; color: string }
+  | { kind: 'fluid'; fluidId?: string; color: string }
   | { kind: 'planet'; color: string }
   | { kind: 'quality'; color: string; level: number }
   | { kind: 'faction'; color: string }
@@ -1378,7 +1378,7 @@ export function buildCapytorioPediaCatalog(
           : 'Piped fluid only — cannot be barreled.',
       ],
       stats,
-      icon: { kind: 'fluid', color: fSpec.cssColor },
+      icon: { kind: 'fluid', fluidId: fid, color: fSpec.cssColor },
       itemId: fid,
       buildCost: [],
       producedByRecipes,
@@ -1647,6 +1647,7 @@ export function buildCapytorioPediaCatalog(
           }
         : {
             kind: 'item',
+            itemId: meta.id,
             shape,
             color: meta.cssColor,
           },
@@ -2422,7 +2423,7 @@ export function getCapytorioPediaEntry(
         sourceSummary: 'Recipe / Mod Catalog',
         tips: ['Alt + Left-Click any world entity or slot to inspect its Capypedia entry.'],
         stats: [{ label: 'Item ID', value: meta.id }],
-        icon: { kind: 'item', shape, color: meta.cssColor },
+        icon: { kind: 'item', itemId: meta.id, shape, color: meta.cssColor },
         itemId: meta.id,
         buildCost: [],
         producedByRecipes: activeAllRecipes.filter((r) => r.result === meta.id),

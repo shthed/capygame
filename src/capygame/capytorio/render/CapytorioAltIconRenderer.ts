@@ -1,4 +1,8 @@
 import type { CapytorioItemShape, CapytorioMachineType } from '../core/CapytorioData';
+import {
+  buildStandaloneCapytorioIconSvg,
+  type CanonicalIconLookupOptions,
+} from '../icons/CapytorioIconCatalog';
 
 export type CapytorioAltIconKind =
   | 'item'
@@ -535,6 +539,196 @@ function drawItemShapeIcon(
       ctx.fill();
       break;
     }
+    case 'belt_item': {
+      fillStrokeRoundedRect(ctx, 4.5, 4, 15, 16, 1.8, '#2b303a', ink, 1.4);
+      fillStrokeRoundedRect(ctx, 6.2, 5.2, 11.6, 13.6, 0.9, '#3d4554', null);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.0;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(8.5, 11.2);
+      ctx.lineTo(12, 7.6);
+      ctx.lineTo(15.5, 11.2);
+      ctx.moveTo(8.5, 16.0);
+      ctx.lineTo(12, 12.4);
+      ctx.lineTo(15.5, 16.0);
+      ctx.stroke();
+      break;
+    }
+    case 'underground_item': {
+      fillStrokeRoundedRect(ctx, 4.5, 4.5, 15, 15, 1.8, '#2b303a', ink, 1.4);
+      fillStrokeRoundedRect(ctx, 5.5, 11.5, 13, 7.5, 1.2, color, ink, 1.2);
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = 1.8;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(9.2, 9.6);
+      ctx.lineTo(12, 6.6);
+      ctx.lineTo(14.8, 9.6);
+      ctx.stroke();
+      break;
+    }
+    case 'splitter_item': {
+      fillStrokeRoundedRect(ctx, 3.5, 4.5, 17, 15, 1.8, '#2b303a', ink, 1.4);
+      fillStrokeRoundedRect(ctx, 4.5, 9.5, 15, 5, 1.0, color, ink, 1.2);
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(7.5, 7.8);
+      ctx.lineTo(9.2, 6.0);
+      ctx.lineTo(10.9, 7.8);
+      ctx.moveTo(13.1, 7.8);
+      ctx.lineTo(14.8, 6.0);
+      ctx.lineTo(16.5, 7.8);
+      ctx.stroke();
+      break;
+    }
+    case 'inserter_item': {
+      fillStrokeRoundedRect(ctx, 7.5, 14.5, 9, 5, 1.2, color, ink, 1.35);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(12, 15);
+      ctx.lineTo(8.5, 9.5);
+      ctx.lineTo(14.5, 5.5);
+      ctx.stroke();
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(14.5, 5.5);
+      ctx.lineTo(17.5, 4.5);
+      ctx.moveTo(14.5, 5.5);
+      ctx.lineTo(16.8, 7.8);
+      ctx.stroke();
+      break;
+    }
+    case 'flask': {
+      drawPolygon(
+        ctx,
+        [
+          [12, 4],
+          [17.5, 13.5],
+          [16, 18.8],
+          [8, 18.8],
+          [6.5, 13.5],
+        ],
+        color,
+        ink,
+        1.4
+      );
+      break;
+    }
+    case 'crystal':
+    case 'asteroid_chunk': {
+      drawPolygon(
+        ctx,
+        [
+          [12, 3.8],
+          [16.8, 9.2],
+          [15.4, 18.8],
+          [8.6, 18.8],
+          [7.2, 9.2],
+        ],
+        color,
+        ink,
+        1.4
+      );
+      break;
+    }
+    case 'steel_beam':
+    case 'rod':
+    case 'wood_log': {
+      drawPolygon(
+        ctx,
+        [
+          [4.2, 15.8],
+          [14.8, 5.2],
+          [19.2, 9.6],
+          [8.6, 20.2],
+        ],
+        color,
+        ink,
+        1.4
+      );
+      break;
+    }
+    case 'bee_bot': {
+      ctx.beginPath();
+      ctx.ellipse(12, 13, 5.8, 4.4, 0, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(8.8, 7.5, 3.4, 2.2, -0.4, 0, Math.PI * 2);
+      ctx.ellipse(15.2, 7.5, 3.4, 2.2, 0.4, 0, Math.PI * 2);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fill();
+      ctx.stroke();
+      break;
+    }
+    case 'fish':
+    case 'pup':
+    case 'seed':
+    case 'soil_tile': {
+      ctx.beginPath();
+      ctx.ellipse(12, 12.5, 7.2, 5.2, 0, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      break;
+    }
+    case 'gun':
+    case 'rocket_ammo':
+    case 'shell':
+    case 'capsule':
+    case 'fuel_cell':
+    case 'planner': {
+      fillStrokeRoundedRect(ctx, 4.8, 7.2, 14.4, 9.6, 2.2, color, ink, 1.4);
+      fillStrokeRoundedRect(ctx, 8, 9.8, 8, 4.4, 1.0, '#1e293b', '#e2e8f0', 1.0);
+      break;
+    }
+    case 'chest_item':
+    case 'electric_pole_item':
+    case 'pipe_item':
+    case 'pump_item':
+    case 'tank_item':
+    case 'rail_item':
+    case 'train_item':
+    case 'vehicle_item':
+    case 'drill_item':
+    case 'furnace_item':
+    case 'assembler_item':
+    case 'chemical_plant_item':
+    case 'refinery_item':
+    case 'boiler_item':
+    case 'turbine_item':
+    case 'solar_panel_item':
+    case 'accumulator_item':
+    case 'reactor_item':
+    case 'lab_item':
+    case 'beacon_item':
+    case 'combinator_item':
+    case 'space_structure_item':
+    case 'beeport_item':
+    case 'kennel_item':
+    case 'turret_item':
+    case 'wall_item':
+    case 'radar_item':
+    case 'land_mine_item': {
+      fillStrokeRoundedRect(ctx, 4.2, 5.0, 15.6, 14.0, 1.8, '#2b303a', ink, 1.4);
+      fillStrokeRoundedRect(ctx, 6.2, 7.0, 11.6, 5.2, 1.0, color, ink, 1.1);
+      fillStrokeRoundedRect(ctx, 6.6, 13.6, 10.8, 3.4, 0.8, '#475569', ink, 1.0);
+      break;
+    }
     case 'crate':
     default: {
       fillStrokeRoundedRect(ctx, 4.5, 4.5, 15, 15, 1.6, color, ink, 1.45);
@@ -814,14 +1008,12 @@ function drawRedSlashOverlay(ctx: CanvasRenderingContext2D): void {
   ctx.stroke();
 }
 
-/**
- * Renders a crisp, Factorio-style icon-only Alt-Mode overlay badge onto a 2D canvas.
- * Zero text labels are drawn — only recognizable item, machine, or alert icons.
- */
-export function drawCapytorioAltBadgeToCanvas(
+function drawMedallionBackground(
   ctx: CanvasRenderingContext2D,
   size: number,
-  spec: CapytorioAltBadgeSpec
+  warn: boolean,
+  iconKind: CapytorioAltIconKind,
+  accentCss: string
 ): void {
   ctx.clearRect(0, 0, size, size);
   ctx.imageSmoothingEnabled = true;
@@ -839,7 +1031,7 @@ export function drawCapytorioAltBadgeToCanvas(
     half,
     radius
   );
-  if (spec.warn) {
+  if (warn) {
     bgGrad.addColorStop(0, 'rgba(72, 16, 18, 0.90)');
     bgGrad.addColorStop(1, 'rgba(28, 7, 10, 0.88)');
   } else {
@@ -854,10 +1046,10 @@ export function drawCapytorioAltBadgeToCanvas(
 
   // Crisp subtle metallic bezel ring (tinted softly to the fluid color for pipe/tank fluid indicators)
   ctx.lineWidth = Math.max(3, size * 0.024);
-  ctx.strokeStyle = spec.warn
+  ctx.strokeStyle = warn
     ? 'rgba(248, 113, 113, 0.92)'
-    : spec.iconKind === 'fluid'
-      ? spec.accentCss
+    : iconKind === 'fluid'
+      ? accentCss
       : 'rgba(148, 163, 184, 0.52)';
   ctx.stroke();
 
@@ -866,7 +1058,123 @@ export function drawCapytorioAltBadgeToCanvas(
   ctx.lineWidth = Math.max(1.5, size * 0.01);
   ctx.strokeStyle = 'rgba(2, 6, 23, 0.72)';
   ctx.stroke();
+}
 
+const canonicalSvgImageCache = new Map<string, HTMLImageElement>();
+const MAX_CANONICAL_SVG_IMG_CACHE = 384;
+
+/**
+ * Resolves the unified canonical SVG icon lookup options for an Alt-Mode badge spec,
+ * or returns null for status-only alert glyphs that are rendered procedurally.
+ */
+export function resolveCanonicalAltBadgeIconOptions(
+  spec: CapytorioAltBadgeSpec
+): CanonicalIconLookupOptions | null {
+  switch (spec.iconKind) {
+    case 'item':
+      return {
+        itemId: spec.variantItemId || undefined,
+        itemShape: spec.itemShape,
+        color: spec.accentCss || '#f8fafc',
+      };
+    case 'machine':
+      return {
+        itemId: spec.variantItemId || undefined,
+        machineType: spec.machineType,
+        color: spec.accentCss || '#f8fafc',
+      };
+    case 'water':
+      return {
+        itemId: 'water',
+        color: '#38bdf8',
+      };
+    case 'fluid':
+    case 'warn_fluid_mix':
+      return {
+        itemId: spec.variantItemId || 'crude_oil',
+        color: spec.accentCss || '#38bdf8',
+      };
+    case 'lab_science':
+      return {
+        itemId: 'automation_science_pack',
+        itemShape: 'science',
+        color: '#a855f7',
+      };
+    default:
+      return null;
+  }
+}
+
+/**
+ * Upgrades an already-drawn Alt-Mode medallion canvas with the exact unified canonical SVG
+ * used in 2D UI slots, ensuring 100% visual parity between inventory/pedia UI and 3D world badges.
+ * Snapshots all fields from `spec` synchronously because callers reuse a scratch spec struct.
+ */
+export function scheduleCanonicalAltBadgeSvgUpgrade(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  spec: CapytorioAltBadgeSpec,
+  onReady: () => void
+): void {
+  if (typeof Image === 'undefined') return;
+  const opts = resolveCanonicalAltBadgeIconOptions(spec);
+  if (!opts) return;
+
+  const warn = spec.warn;
+  const iconKind = spec.iconKind;
+  const accentCss = spec.accentCss;
+  const drawSlash = spec.blacklist || spec.iconKind === 'warn_fluid_mix';
+  const svg = buildStandaloneCapytorioIconSvg(opts);
+
+  const paintImage = (img: HTMLImageElement): void => {
+    drawMedallionBackground(ctx, size, warn, iconKind, accentCss);
+    const pad = size * 0.16;
+    const span = size - pad * 2;
+    ctx.drawImage(img, pad, pad, span, span);
+    if (drawSlash) {
+      const half = size * 0.5;
+      const iconSpan = size * 0.68;
+      const scale = iconSpan / 20;
+      ctx.save();
+      ctx.translate(half - 12 * scale, half - 12 * scale);
+      ctx.scale(scale, scale);
+      drawRedSlashOverlay(ctx);
+      ctx.restore();
+    }
+    onReady();
+  };
+
+  const cached = canonicalSvgImageCache.get(svg);
+  if (cached && cached.complete && cached.naturalWidth > 0) {
+    paintImage(cached);
+    return;
+  }
+
+  const img = new Image();
+  img.decoding = 'async';
+  img.onload = () => {
+    if (canonicalSvgImageCache.size >= MAX_CANONICAL_SVG_IMG_CACHE) {
+      const oldest = canonicalSvgImageCache.keys().next().value;
+      if (oldest !== undefined) canonicalSvgImageCache.delete(oldest);
+    }
+    canonicalSvgImageCache.set(svg, img);
+    paintImage(img);
+  };
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+/**
+ * Renders a crisp, Factorio-style icon-only Alt-Mode overlay badge onto a 2D canvas.
+ * Zero text labels are drawn — only recognizable item, machine, or alert icons.
+ */
+export function drawCapytorioAltBadgeToCanvas(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  spec: CapytorioAltBadgeSpec
+): void {
+  drawMedallionBackground(ctx, size, spec.warn, spec.iconKind, spec.accentCss);
+
+  const half = size * 0.5;
   // Map 24x24 icon coordinate space cleanly centered inside the medallion
   ctx.save();
   const iconSpan = size * 0.68;

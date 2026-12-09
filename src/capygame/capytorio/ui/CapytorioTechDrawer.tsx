@@ -1,11 +1,14 @@
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useMemo, useState } from 'react';
 import { GitBranch, List, Plus, Search, X } from 'lucide-react';
 import {
+  CAPYTORIO_ALL_RECIPES,
   CAPYTORIO_TECHS,
   TECH_BY_ID,
   getCapytorioItemMeta,
+  resolveCapytorioItemShape,
   type CapytorioResearchTrigger,
   type CapytorioTechId,
+  type CapytorioTechSpec,
 } from '../core/CapytorioData';
 import type { CapytorioUiSnapshot } from '../sim/CapytorioFactoryEngine';
 import {
@@ -14,12 +17,37 @@ import {
   matchesExternalSearchAlias,
 } from '../core/CapytorioExternalIdCodec';
 import { MAX_RESEARCH_QUEUE_SLOTS, isTechMaxedOut } from '../core/CapytorioTechModifiers';
+import { hasDedicatedCapytorioIcon } from '../icons/CapytorioIconCatalog';
+import { CapytorioItemIcon } from './CapytorioSlotIcon';
 import {
   CAPYTORIO_BTN_ACTIVE,
   CAPYTORIO_BTN_IDLE,
   CAPYTORIO_HEADER_BAR,
   CAPYTORIO_PANEL_FRAME,
 } from './CapytorioTooltip';
+
+function resolveTechIconItemId(
+  tech: CapytorioTechSpec,
+  firstUnlockByTech: Map<string, string>
+): string {
+  const unlocked = firstUnlockByTech.get(tech.id);
+  if (unlocked && hasDedicatedCapytorioIcon(unlocked)) return unlocked;
+  if (tech.researchTrigger?.item && hasDedicatedCapytorioIcon(tech.researchTrigger.item)) {
+    return tech.researchTrigger.item;
+  }
+  if (tech.researchTrigger?.entity && hasDedicatedCapytorioIcon(tech.researchTrigger.entity)) {
+    return tech.researchTrigger.entity;
+  }
+  if (tech.researchTrigger?.fluid && hasDedicatedCapytorioIcon(tech.researchTrigger.fluid)) {
+    return tech.researchTrigger.fluid;
+  }
+  if (hasDedicatedCapytorioIcon(tech.id)) return tech.id;
+  const baseId = tech.id.replace(/_\d+$/, '');
+  if (baseId && hasDedicatedCapytorioIcon(baseId)) return baseId;
+  const costKeys = Object.keys(tech.cost);
+  if (costKeys.length > 0) return costKeys[costKeys.length - 1];
+  return 'automation_science_pack';
+}
 
 const LazyCapytorioTechTreeDag = React.lazy(() =>
   import('./CapytorioTechTreeDag').then((m) => ({ default: m.CapytorioTechTreeDag }))
@@ -79,6 +107,16 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
   const activeTech = snap.activeTechId ? TECH_BY_ID.get(snap.activeTechId) : null;
   const researchQueue = snap.researchQueue ?? [];
   const repeatableLevels = snap.repeatableTechLevels ?? {};
+  const firstUnlockByTech = useMemo(() => {
+    const map = new Map<string, string>();
+    for (let i = 0; i < CAPYTORIO_ALL_RECIPES.length; i++) {
+      const rec = CAPYTORIO_ALL_RECIPES[i];
+      if (rec.requiredTechId && !map.has(rec.requiredTechId)) {
+        map.set(rec.requiredTechId, rec.result);
+      }
+    }
+    return map;
+  }, []);
 
   return (
     <div
@@ -301,9 +339,11 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
                 ? triggerTarget
                 : Math.min(triggerTarget, snap.triggerProgress?.[tech.id] ?? 0)
               : 0;
-            const costStr = Object.entries(tech.cost)
-              .map(([id, amt]) => `${amt} ${getCapytorioItemMeta(id).shortName}`)
-              .join(' · ');
+            const costEntries = Object.entries(tech.cost);
+            const techIconId = resolveTechIconItemId(tech, firstUnlockByTech);
+            const techIconMeta = getCapytorioItemMeta(techIconId);
+            const techIconShape =
+              techIconMeta.shape ?? resolveCapytorioItemShape(techIconMeta.id, techIconMeta.category);
             return (
               <div
                 key={tech.id}
@@ -338,7 +378,17 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold truncate">{tech.name}</span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="w-5 h-5 rounded-[2px] bg-[#101216]/90 border border-[#2f333d] flex items-center justify-center shrink-0">
+                      <CapytorioItemIcon
+                        itemId={techIconId}
+                        shape={techIconShape}
+                        color={techIconMeta.cssColor}
+                        size={16}
+                      />
+                    </span>
+                    <span className="text-[11px] font-bold truncate">{tech.name}</span>
+                  </div>
                   <div className="flex items-center gap-1 shrink-0">
                     {tech.repeatable && (
                       <span className="text-[9px] font-mono px-1 py-0.5 rounded-[2px] bg-[#2a233b] text-[#d6bcfa]">
@@ -406,7 +456,28 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
                     )}
                   </div>
                 ) : (
-                  <div className="text-[9px] font-mono text-[#f4b054] mt-1 truncate">{costStr}</div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px] font-mono text-[#f4b054] mt-1">
+                    {costEntries.map(([id, amt]) => {
+                      const sciMeta = getCapytorioItemMeta(id);
+                      const sciShape =
+                        sciMeta.shape ?? resolveCapytorioItemShape(sciMeta.id, sciMeta.category);
+                      return (
+                        <span
+                          key={id}
+                          title={`${amt}× ${sciMeta.name}`}
+                          className="inline-flex items-center gap-0.5 tabular-nums"
+                        >
+                          <CapytorioItemIcon
+                            itemId={id}
+                            shape={sciShape}
+                            color={sciMeta.cssColor}
+                            size={12}
+                          />
+                          <span>{amt}</span>
+                        </span>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             );

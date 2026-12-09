@@ -2,6 +2,11 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.101.0] - 2026-12-08
+
+- Replaced plain-block belt and held item cubes across Capytorio with `65` sculpted multi-color 3D silhouettes (`CapytorioItemModelBuilder.ts`), including dedicated multi-tone miniatures for Transport belts, Underground belts, Splitters, Inserters, and all `318` catalog buildings and items using baked linear-RGB vertex colors with a custom per-vertex `aTintMask` shader (single draw call per shape, zero per-frame allocations) plus curated colors for all `112` placeable entities and tiered instanced pool capacities. *(Est. ~3d by hand / ~30m AI)*
+- Unified 2D UI icons and 3D Alt-Mode medallions onto a single canonical SVG icon registry (`src/capygame/capytorio/icons/`) giving every one of the `318` Capytorio catalog entries (`112` buildings, `22` fluids, `184` solid items) a unique, zero-`<text>`, theme-coherent icon, fixed all bypassed `itemId`/`variantItemId` call sites across Inventory, Crafting, Quickbar, Chests, Tooltips, Entity Inspector, and Capypedia, added unlock and science-pack icons to the Technology list and 275-node DAG tree, and added automated visual audit tests (`CapytorioItemVisualAudit.test.ts`). *(Est. ~3d by hand / ~35m AI)*
+
 ## [1.100.0] - 2026-12-08 ([#136](https://github.com/shthed/capygame/pull/136))
 
 - Added zero-allocation per-surface Power & Production Statistics ring buffers (`CapytorioStatsHistory.ts`, session-transient `Float32Array(60)` buffers across `5s`, `1m`, `10m`, and `1h` rolling windows) tracking Electric Network MW production/consumption, accumulator charge (`MJ`), per-building-type power breakdown (`Solar`, `Steam engines`, `Steam turbines`, `Fusion`, `UFO Landing Pad`, `Accumulators` vs `Drills`, `Crafting/Furnaces`, `Beacons`, `Beeports`, `Laser/Tesla turrets`, `Labs/Inserters/Other`), and Item/Fluid production and consumption rates (`items/min`, `fluids/min`). *(Est. ~2d by hand / ~18m AI)*
