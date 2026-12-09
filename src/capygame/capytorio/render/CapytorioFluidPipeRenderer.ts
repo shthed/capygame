@@ -491,7 +491,8 @@ export class CapytorioFluidPipeRenderer {
     engine.ensureHeatNetworkSynced();
     const fluidNet = engine.fluidNetwork;
     const heatNet = engine.heatNetwork;
-    const maxDistSq = maxVisibleDist * maxVisibleDist;
+    const checkDist = Number.isFinite(maxVisibleDist) && maxVisibleDist > 0;
+    const maxDistSq = checkDist ? maxVisibleDist * maxVisibleDist : Infinity;
 
     let hubCount = 0;
     let armCount = 0;
@@ -512,9 +513,11 @@ export class CapytorioFluidPipeRenderer {
       if (v === 'heat_pipe') {
         const wx = capytorioGridToWorldX(m.gx);
         const wz = capytorioGridToWorldZ(m.gz);
-        const dx = wx - camX;
-        const dz = wz - camZ;
-        if (dx * dx + dz * dz > maxDistSq) continue;
+        if (checkDist) {
+          const dx = wx - camX;
+          const dz = wz - camZ;
+          if (dx * dx + dz * dz > maxDistSq) continue;
+        }
 
         const tempC = heatNet.getMachineTemperatureC(m.id);
         const heat01 = Math.max(0, Math.min(1, (tempC - 15) / 985));
@@ -556,9 +559,11 @@ export class CapytorioFluidPipeRenderer {
 
       const wx = capytorioGridToWorldX(m.gx);
       const wz = capytorioGridToWorldZ(m.gz);
-      const dx = wx - camX;
-      const dz = wz - camZ;
-      if (dx * dx + dz * dz > maxDistSq) continue;
+      if (checkDist) {
+        const dx = wx - camX;
+        const dz = wz - camZ;
+        if (dx * dx + dz * dz > maxDistSq) continue;
+      }
 
       const primaryFluidId = fluidNet.getPrimaryFluidIdForMachine(m.id);
       if (primaryFluidId) {

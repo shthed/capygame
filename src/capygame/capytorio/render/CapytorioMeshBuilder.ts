@@ -55,7 +55,6 @@ import {
   CAPYTORIO_MAX_ORANGE_BUDGET,
   CAPYTORIO_MAX_ORE_BUDGET,
   CAPYTORIO_MAX_TREE_BUDGET,
-  CAPYTORIO_MIN_VIEW_RADIUS_TILES,
   computeCapytorioVisibleTileRadius,
   createCapytorioAdaptiveLodState,
   getDetectedDisplayRefreshHz,
@@ -147,17 +146,20 @@ const _treeSampleScratch: CapytorioTreeSample = {
 const MAX_ORE_INSTANCES = CAPYTORIO_MAX_ORE_BUDGET;
 const MAX_BELT_INSTANCES = 3072;
 const MAX_CURVED_BELT_INSTANCES = 1024;
-/** Hard upper bound for dynamically grown per-shape item InstancedMesh pools (32,768 instances ≈ 2.4 MB). */
+/** Hard upper bounds for dynamically grown factory InstancedMesh pools (compact startup, megabase-ready). */
 export const MAX_DYNAMIC_ITEM_SHAPE_CAPACITY = 32768;
+export const MAX_DYNAMIC_BELT_CAPACITY = 32768;
+export const MAX_DYNAMIC_CURVED_BELT_CAPACITY = 16384;
+export const MAX_DYNAMIC_PROXY_MACHINE_CAPACITY = 32768;
+const MAX_DYNAMIC_DROP_ARROW_CAPACITY = 8192;
 /** Tree/ore prop rescan hysteresis (tiles); the scan radius is padded by the same amount to avoid pop-in. */
 const PROP_RESCAN_HYSTERESIS_TILES = 4;
 const MAX_TREE_INSTANCES = CAPYTORIO_MAX_TREE_BUDGET;
 const MAX_TREE_ORANGE_INSTANCES = CAPYTORIO_MAX_ORANGE_BUDGET;
 const MAX_CLIFF_INSTANCES = 1024;
 const MAX_BLUEPRINT_GHOST_TILES = 256;
-const MAX_ALT_MODE_SPRITES = 384;
+const MAX_ALT_MODE_SPRITES = 2048;
 const MAX_INSERTER_DROP_ARROWS = 512;
-const MAX_VISIBLE_RADIUS_TILES = CAPYTORIO_MIN_VIEW_RADIUS_TILES;
 const BELT_SURFACE_Y = 0.145;
 const INSERTER_UPPER_ARM_LEN = 1.65;
 const INSERTER_FOREARM_LEN = 1.70;
@@ -167,6 +169,7 @@ const LONG_INSERTER_REACH_SCALE = 1.66;
 // Module-scoped zero-allocation math helpers
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
+const _growWhiteColor = new THREE.Color(0xffffff);
 const _activeKeysScratch = new Set<string>();
 const _blueprintStockScratch = new Map<string, number>();
 const _blueprintPlannedTilesScratch = new Set<string>();
@@ -2051,9 +2054,6 @@ export class Capytorio3DRenderer {
   private lastTerrainSubPixel = -1;
   // Static belt/rail InstancedMesh dirty-cache (skips redundant matrix rebuilds & GPU buffer uploads)
   private lastBeltTopoRev = -1;
-  private lastBeltCamX = Number.NaN;
-  private lastBeltCamZ = Number.NaN;
-  private lastBeltVisibleMeters = -1;
   private lastBeltSubPixel = -1;
   private lastUseDetailedBelts = true;
 
@@ -2062,9 +2062,9 @@ export class Capytorio3DRenderer {
   public readonly planetarySurfaceLayer: CapytorioPlanetarySurfaceLayer;
   public readonly powerWireRenderer: CapytorioPowerWireRenderer;
   public readonly fluidPipeRenderer: CapytorioFluidPipeRenderer;
-  private readonly proxyMachineInstanced: THREE.InstancedMesh;
-  private readonly proxyBeltInstanced: THREE.InstancedMesh;
-  private readonly inserterDropArrowInstanced: THREE.InstancedMesh;
+  private proxyMachineInstanced: THREE.InstancedMesh;
+  private proxyBeltInstanced: THREE.InstancedMesh;
+  private inserterDropArrowInstanced: THREE.InstancedMesh;
   private readonly flyingBotInstanced: THREE.InstancedMesh;
   private readonly flyingBeeWingInstanced: THREE.InstancedMesh;
   private readonly wildlifeControllers = new Map<
@@ -3360,37 +3360,42 @@ export class Capytorio3DRenderer {
   }
 
   /**
-   * Ensures the InstancedMesh pool for `shape` can hold at least `minRequired` instances,
-   * growing in power-of-2 steps up to `MAX_DYNAMIC_ITEM_SHAPE_CAPACITY` while preserving
-   * already-written matrices and colors for the current frame. Zero allocations in steady state.
+   * Ensures an `InstancedMesh` pool can hold at least `minRequired` instances, doubling capacity
+   * on demand up to `maxCap` while preserving populated prefix matrices/colors and updating
+   * `this.root` + `this.autoCullInstancedMeshes`. Zero allocations in steady state.
    */
-  private ensureItemShapePoolCapacity(
-    shape: CapytorioItemShape,
-    minRequired: number
+  private growInstancedPool(
+    current: THREE.InstancedMesh,
+    minRequired: number,
+    usedCount: number,
+    maxCap: number,
+    hasInstanceColor: boolean,
+    inAutoCull: boolean
   ): THREE.InstancedMesh {
-    const current = this.itemInstancedByShape[shape];
     const curCap = current.instanceMatrix.count;
-    if (minRequired <= curCap || curCap >= MAX_DYNAMIC_ITEM_SHAPE_CAPACITY) {
+    if (minRequired <= curCap || curCap >= maxCap) {
       return current;
     }
     let nextCap = curCap > 0 ? curCap : 256;
-    while (nextCap < minRequired && nextCap < MAX_DYNAMIC_ITEM_SHAPE_CAPACITY) {
+    while (nextCap < minRequired && nextCap < maxCap) {
       nextCap *= 2;
     }
-    if (nextCap > MAX_DYNAMIC_ITEM_SHAPE_CAPACITY) {
-      nextCap = MAX_DYNAMIC_ITEM_SHAPE_CAPACITY;
+    if (nextCap > maxCap) {
+      nextCap = maxCap;
     }
     const next = new THREE.InstancedMesh(current.geometry, current.material, nextCap);
-    next.frustumCulled = false;
+    next.frustumCulled = current.frustumCulled;
     next.count = 0;
-    next.visible = false;
+    next.visible = current.visible;
     next.castShadow = current.castShadow;
     next.receiveShadow = current.receiveShadow;
-    next.userData.ignoreCameraFade = true;
-    _color.setHex(0xffffff);
-    next.setColorAt(0, _color);
+    next.renderOrder = current.renderOrder;
+    next.layers.mask = current.layers.mask;
+    next.userData.ignoreCameraFade = current.userData.ignoreCameraFade;
+    if (hasInstanceColor || current.instanceColor) {
+      next.setColorAt(0, _growWhiteColor);
+    }
 
-    const usedCount = _shapeCounts[shape];
     if (usedCount > 0) {
       (next.instanceMatrix.array as Float32Array).set(
         (current.instanceMatrix.array as Float32Array).subarray(0, usedCount * 16)
@@ -3405,7 +3410,36 @@ export class Capytorio3DRenderer {
     this.root.remove(current);
     current.dispose();
     this.root.add(next);
-    this.itemInstancedByShape[shape] = next;
+    if (inAutoCull) {
+      const acIdx = this.autoCullInstancedMeshes.indexOf(current);
+      if (acIdx >= 0) {
+        this.autoCullInstancedMeshes[acIdx] = next;
+      }
+    }
+    return next;
+  }
+
+  /**
+   * Ensures the InstancedMesh pool for `shape` can hold at least `minRequired` instances,
+   * growing in power-of-2 steps up to `MAX_DYNAMIC_ITEM_SHAPE_CAPACITY` while preserving
+   * already-written matrices and colors for the current frame. Zero allocations in steady state.
+   */
+  private ensureItemShapePoolCapacity(
+    shape: CapytorioItemShape,
+    minRequired: number
+  ): THREE.InstancedMesh {
+    const current = this.itemInstancedByShape[shape];
+    const next = this.growInstancedPool(
+      current,
+      minRequired,
+      _shapeCounts[shape],
+      MAX_DYNAMIC_ITEM_SHAPE_CAPACITY,
+      true,
+      false
+    );
+    if (next !== current) {
+      this.itemInstancedByShape[shape] = next;
+    }
     return next;
   }
 
@@ -5627,15 +5661,11 @@ export class Capytorio3DRenderer {
       this.powerWireRenderer.sync(engine, dt, cameraQuat);
     }
 
-    // 1d. Auto-connecting 4-way instanced fluid pipes, sight-glass tints & port overlays
+    // 1d. Auto-connecting 4-way instanced fluid pipes, sight-glass tints & port overlays (always draw entire factory)
     const showFluidPipes = lod.showFluidPipes;
     this.fluidPipeRenderer.root.visible = showFluidPipes;
     if (showFluidPipes) {
-      const pipeViewMeters = Math.max(
-        340,
-        altitudeRadius * 1.65 * this.adaptiveLod.viewDistanceScale
-      );
-      this.fluidPipeRenderer.sync(engine, camX, camZ, pipeViewMeters, timeSec);
+      this.fluidPipeRenderer.sync(engine, camX, camZ, Infinity, timeSec);
     }
     profSubEnd('capy_sync_wires_pipes');
 
@@ -6263,29 +6293,19 @@ export class Capytorio3DRenderer {
     }
     _activeKeysScratch.clear();
 
-    const maxVisibleMeters = Math.max(
-      (MAX_VISIBLE_RADIUS_TILES + 4) * CAPYTORIO_TILE_SIZE,
-      altitudeRadius * 1.65 * this.adaptiveLod.viewDistanceScale
-    );
     const useDetailedMachines = lod.useDetailedMachines;
     const useDetailedBelts = lod.useDetailedBelts;
+    // Always draw the entire player-built factory (no horizontal distance clipping), so belt meshes only
+    // rebuild on topology/LOD/scale changes rather than on every camera pan!
     const beltsDirty =
       useDetailedBelts !== this.lastUseDetailedBelts ||
       (useDetailedBelts &&
         (engine.topologyRevision !== this.lastBeltTopoRev ||
-          !Number.isFinite(this.lastBeltCamX) ||
-          Math.abs(camX - this.lastBeltCamX) > CAPYTORIO_TILE_SIZE * 2 ||
-          Math.abs(camZ - this.lastBeltCamZ) > CAPYTORIO_TILE_SIZE * 2 ||
-          Math.abs(maxVisibleMeters - this.lastBeltVisibleMeters) > 4.0 ||
           Math.abs(subPixelShrink - this.lastBeltSubPixel) > 0.004));
-    const beltVisibleMeters = maxVisibleMeters + CAPYTORIO_TILE_SIZE * 4;
     if (beltsDirty) {
       profCount('belt_rebuilds');
       this.lastUseDetailedBelts = useDetailedBelts;
       this.lastBeltTopoRev = engine.topologyRevision;
-      this.lastBeltCamX = camX;
-      this.lastBeltCamZ = camZ;
-      this.lastBeltVisibleMeters = maxVisibleMeters;
       this.lastBeltSubPixel = subPixelShrink;
     }
 
@@ -6316,28 +6336,48 @@ export class Capytorio3DRenderer {
           const hex = getCapytorioMachineProxyColorHex(m.type, m.variantItemId);
           _color.setHex(hex);
           if (m.type === 'belt') {
-            if (useProxyBelts && pBeltCount < MAX_BELT_INSTANCES) {
+            if (useProxyBelts) {
+              this.proxyBeltInstanced = this.growInstancedPool(
+                this.proxyBeltInstanced,
+                pBeltCount + 1,
+                pBeltCount,
+                MAX_DYNAMIC_BELT_CAPACITY,
+                true,
+                false
+              );
+              if (pBeltCount < this.proxyBeltInstanced.instanceMatrix.count) {
+                _dummy.position.set(wx, 0, wz);
+                _dummy.rotation.set(0, dirToRotY(m.dir), 0);
+                _dummy.scale.setScalar(subPixelShrink);
+                _dummy.updateMatrix();
+                this.proxyBeltInstanced.setMatrixAt(pBeltCount, _dummy.matrix);
+                this.proxyBeltInstanced.setColorAt(pBeltCount, _color);
+                pBeltCount++;
+              }
+            }
+          } else if (useProxyMachines) {
+            this.proxyMachineInstanced = this.growInstancedPool(
+              this.proxyMachineInstanced,
+              pMachCount + 1,
+              pMachCount,
+              MAX_DYNAMIC_PROXY_MACHINE_CAPACITY,
+              true,
+              false
+            );
+            if (pMachCount < this.proxyMachineInstanced.instanceMatrix.count) {
+              const ph = getCapytorioMachineProxyHeight(m.type, m.variantItemId);
               _dummy.position.set(wx, 0, wz);
               _dummy.rotation.set(0, dirToRotY(m.dir), 0);
-              _dummy.scale.setScalar(subPixelShrink);
+              _dummy.scale.set(
+                fp.width * CAPYTORIO_TILE_SIZE * 0.92 * subPixelShrink,
+                ph * subPixelShrink,
+                fp.height * CAPYTORIO_TILE_SIZE * 0.92 * subPixelShrink
+              );
               _dummy.updateMatrix();
-              this.proxyBeltInstanced.setMatrixAt(pBeltCount, _dummy.matrix);
-              this.proxyBeltInstanced.setColorAt(pBeltCount, _color);
-              pBeltCount++;
+              this.proxyMachineInstanced.setMatrixAt(pMachCount, _dummy.matrix);
+              this.proxyMachineInstanced.setColorAt(pMachCount, _color);
+              pMachCount++;
             }
-          } else if (useProxyMachines && pMachCount < 4096) {
-            const ph = getCapytorioMachineProxyHeight(m.type, m.variantItemId);
-            _dummy.position.set(wx, 0, wz);
-            _dummy.rotation.set(0, dirToRotY(m.dir), 0);
-            _dummy.scale.set(
-              fp.width * CAPYTORIO_TILE_SIZE * 0.92 * subPixelShrink,
-              ph * subPixelShrink,
-              fp.height * CAPYTORIO_TILE_SIZE * 0.92 * subPixelShrink
-            );
-            _dummy.updateMatrix();
-            this.proxyMachineInstanced.setMatrixAt(pMachCount, _dummy.matrix);
-            this.proxyMachineInstanced.setColorAt(pMachCount, _color);
-            pMachCount++;
           }
         }
       }
@@ -6361,10 +6401,7 @@ export class Capytorio3DRenderer {
     this.altModeRoot.visible = showAltMode;
     let altSpriteCount = 0;
     let dropArrowCount = 0;
-    const nearItemMeters = Math.min(
-      beltVisibleMeters,
-      Math.max(24 * CAPYTORIO_TILE_SIZE, altitudeRadius * 1.15)
-    );
+    const nearItemMeters = Math.max(24 * CAPYTORIO_TILE_SIZE, altitudeRadius * 1.15);
     _outerBeltItemMachinesScratch.length = 0;
     _outerBeltItemWxScratch.length = 0;
     _outerBeltItemWzScratch.length = 0;
@@ -6375,10 +6412,6 @@ export class Capytorio3DRenderer {
       const fp = engine.getMachineFootprint(m);
       const wx = capytorioMachineCenterWorldX(m.gx, fp.width);
       const wz = capytorioMachineCenterWorldZ(m.gz, fp.height);
-      const visLimit = m.type === 'belt' ? beltVisibleMeters : maxVisibleMeters;
-      if (Math.abs(wx - camX) > visLimit || Math.abs(wz - camZ) > visLimit) {
-        continue;
-      }
 
       const fwdDx = DIR_DX[m.dir];
       const fwdDz = DIR_DZ[m.dir];
@@ -6414,89 +6447,195 @@ export class Capytorio3DRenderer {
         _dummy.updateMatrix();
 
         if (curveShape === 'curve_from_left') {
-          if (beltCurvedLeftCount < MAX_CURVED_BELT_INSTANCES) {
+          this.beltChassisCurveLeftInstanced = this.growInstancedPool(
+            this.beltChassisCurveLeftInstanced,
+            beltCurvedLeftCount + 1,
+            beltCurvedLeftCount,
+            MAX_DYNAMIC_CURVED_BELT_CAPACITY,
+            false,
+            true
+          );
+          this.beltRailCurveLeftInstanced = this.growInstancedPool(
+            this.beltRailCurveLeftInstanced,
+            beltCurvedLeftCount + 1,
+            beltCurvedLeftCount,
+            MAX_DYNAMIC_CURVED_BELT_CAPACITY,
+            true,
+            true
+          );
+          if (beltCurvedLeftCount < this.beltChassisCurveLeftInstanced.instanceMatrix.count) {
             this.beltChassisCurveLeftInstanced.setMatrixAt(beltCurvedLeftCount, _dummy.matrix);
             this.beltRailCurveLeftInstanced.setMatrixAt(beltCurvedLeftCount, _dummy.matrix);
             this.beltRailCurveLeftInstanced.setColorAt(beltCurvedLeftCount, _color);
             beltCurvedLeftCount++;
 
             const tCount = _curvedLeftTierCounts[tierIdx];
-            if (tCount < MAX_CURVED_BELT_INSTANCES) {
+            this.beltDeckCurveLeftByTier[tierIdx] = this.growInstancedPool(
+              this.beltDeckCurveLeftByTier[tierIdx],
+              tCount + 1,
+              tCount,
+              MAX_DYNAMIC_CURVED_BELT_CAPACITY,
+              false,
+              true
+            );
+            if (tCount < this.beltDeckCurveLeftByTier[tierIdx].instanceMatrix.count) {
               this.beltDeckCurveLeftByTier[tierIdx].setMatrixAt(tCount, _dummy.matrix);
               _curvedLeftTierCounts[tierIdx] = tCount + 1;
             }
           }
         } else if (curveShape === 'curve_from_right') {
-          if (beltCurvedRightCount < MAX_CURVED_BELT_INSTANCES) {
+          this.beltChassisCurveRightInstanced = this.growInstancedPool(
+            this.beltChassisCurveRightInstanced,
+            beltCurvedRightCount + 1,
+            beltCurvedRightCount,
+            MAX_DYNAMIC_CURVED_BELT_CAPACITY,
+            false,
+            true
+          );
+          this.beltRailCurveRightInstanced = this.growInstancedPool(
+            this.beltRailCurveRightInstanced,
+            beltCurvedRightCount + 1,
+            beltCurvedRightCount,
+            MAX_DYNAMIC_CURVED_BELT_CAPACITY,
+            true,
+            true
+          );
+          if (beltCurvedRightCount < this.beltChassisCurveRightInstanced.instanceMatrix.count) {
             this.beltChassisCurveRightInstanced.setMatrixAt(beltCurvedRightCount, _dummy.matrix);
             this.beltRailCurveRightInstanced.setMatrixAt(beltCurvedRightCount, _dummy.matrix);
             this.beltRailCurveRightInstanced.setColorAt(beltCurvedRightCount, _color);
             beltCurvedRightCount++;
 
             const tCount = _curvedRightTierCounts[tierIdx];
-            if (tCount < MAX_CURVED_BELT_INSTANCES) {
+            this.beltDeckCurveRightByTier[tierIdx] = this.growInstancedPool(
+              this.beltDeckCurveRightByTier[tierIdx],
+              tCount + 1,
+              tCount,
+              MAX_DYNAMIC_CURVED_BELT_CAPACITY,
+              false,
+              true
+            );
+            if (tCount < this.beltDeckCurveRightByTier[tierIdx].instanceMatrix.count) {
               this.beltDeckCurveRightByTier[tierIdx].setMatrixAt(tCount, _dummy.matrix);
               _curvedRightTierCounts[tierIdx] = tCount + 1;
             }
           }
-        } else if (beltChassisCount < MAX_BELT_INSTANCES) {
-          this.beltChassisInstanced.setMatrixAt(beltChassisCount, _dummy.matrix);
-          beltChassisCount++;
-
-          const tCount = _beltTierCounts[tierIdx];
-          if (tCount < MAX_BELT_INSTANCES) {
-            this.beltDeckInstancedByTier[tierIdx].setMatrixAt(tCount, _dummy.matrix);
-            _beltTierCounts[tierIdx] = tCount + 1;
-          }
-
-          // Check perpendicular neighbors feeding into left or right side of this straight/T-junction belt
-          const leftNb = engine.getMachineAt(m.gx - rightDx, m.gz - rightDz);
-          const leftFeed = Boolean(
-            leftNb &&
-              (leftNb.type === 'belt' || leftNb.type === 'splitter' || leftNb.type === 'tunnel' || leftNb.type === 'drill') &&
-              DIR_DX[leftNb.dir] === rightDx &&
-              DIR_DZ[leftNb.dir] === rightDz
+        } else {
+          this.beltChassisInstanced = this.growInstancedPool(
+            this.beltChassisInstanced,
+            beltChassisCount + 1,
+            beltChassisCount,
+            MAX_DYNAMIC_BELT_CAPACITY,
+            false,
+            true
           );
-          const rightNb = engine.getMachineAt(m.gx + rightDx, m.gz + rightDz);
-          const rightFeed = Boolean(
-            rightNb &&
-              (rightNb.type === 'belt' || rightNb.type === 'splitter' || rightNb.type === 'tunnel' || rightNb.type === 'drill') &&
-              DIR_DX[rightNb.dir] === -rightDx &&
-              DIR_DZ[rightNb.dir] === -rightDz
-          );
+          if (beltChassisCount < this.beltChassisInstanced.instanceMatrix.count) {
+            this.beltChassisInstanced.setMatrixAt(beltChassisCount, _dummy.matrix);
+            beltChassisCount++;
 
-          if (!leftFeed && beltRailSideCount < MAX_BELT_INSTANCES * 2) {
-            _dummy.position.set(wx - rightDx * beltHalfSpanX, 0, wz - rightDz * beltHalfSpanX);
-            _dummy.rotation.set(0, rotY, 0);
-            _dummy.scale.setScalar(subPixelShrink);
-            _dummy.updateMatrix();
-            this.beltRailSideInstanced.setMatrixAt(beltRailSideCount, _dummy.matrix);
-            this.beltRailSideInstanced.setColorAt(beltRailSideCount, _color);
-            beltRailSideCount++;
-          } else if (leftFeed && beltSideBridgeCount < MAX_BELT_INSTANCES * 2) {
-            _dummy.position.set(wx - rightDx * 1.15, 0, wz - rightDz * 1.15);
-            _dummy.rotation.set(0, rotY, 0);
-            _dummy.scale.setScalar(subPixelShrink);
-            _dummy.updateMatrix();
-            this.beltSideBridgeInstanced.setMatrixAt(beltSideBridgeCount, _dummy.matrix);
-            beltSideBridgeCount++;
-          }
+            const tCount = _beltTierCounts[tierIdx];
+            this.beltDeckInstancedByTier[tierIdx] = this.growInstancedPool(
+              this.beltDeckInstancedByTier[tierIdx],
+              tCount + 1,
+              tCount,
+              MAX_DYNAMIC_BELT_CAPACITY,
+              false,
+              true
+            );
+            if (tCount < this.beltDeckInstancedByTier[tierIdx].instanceMatrix.count) {
+              this.beltDeckInstancedByTier[tierIdx].setMatrixAt(tCount, _dummy.matrix);
+              _beltTierCounts[tierIdx] = tCount + 1;
+            }
 
-          if (!rightFeed && beltRailSideCount < MAX_BELT_INSTANCES * 2) {
-            _dummy.position.set(wx + rightDx * beltHalfSpanX, 0, wz + rightDz * beltHalfSpanX);
-            _dummy.rotation.set(0, rotY, 0);
-            _dummy.scale.setScalar(subPixelShrink);
-            _dummy.updateMatrix();
-            this.beltRailSideInstanced.setMatrixAt(beltRailSideCount, _dummy.matrix);
-            this.beltRailSideInstanced.setColorAt(beltRailSideCount, _color);
-            beltRailSideCount++;
-          } else if (rightFeed && beltSideBridgeCount < MAX_BELT_INSTANCES * 2) {
-            _dummy.position.set(wx + rightDx * 1.15, 0, wz + rightDz * 1.15);
-            _dummy.rotation.set(0, rotY, 0);
-            _dummy.scale.setScalar(subPixelShrink);
-            _dummy.updateMatrix();
-            this.beltSideBridgeInstanced.setMatrixAt(beltSideBridgeCount, _dummy.matrix);
-            beltSideBridgeCount++;
+            // Check perpendicular neighbors feeding into left or right side of this straight/T-junction belt
+            const leftNb = engine.getMachineAt(m.gx - rightDx, m.gz - rightDz);
+            const leftFeed = Boolean(
+              leftNb &&
+                (leftNb.type === 'belt' || leftNb.type === 'splitter' || leftNb.type === 'tunnel' || leftNb.type === 'drill') &&
+                DIR_DX[leftNb.dir] === rightDx &&
+                DIR_DZ[leftNb.dir] === rightDz
+            );
+            const rightNb = engine.getMachineAt(m.gx + rightDx, m.gz + rightDz);
+            const rightFeed = Boolean(
+              rightNb &&
+                (rightNb.type === 'belt' || rightNb.type === 'splitter' || rightNb.type === 'tunnel' || rightNb.type === 'drill') &&
+                DIR_DX[rightNb.dir] === -rightDx &&
+                DIR_DZ[rightNb.dir] === -rightDz
+            );
+
+            if (!leftFeed) {
+              this.beltRailSideInstanced = this.growInstancedPool(
+                this.beltRailSideInstanced,
+                beltRailSideCount + 1,
+                beltRailSideCount,
+                MAX_DYNAMIC_BELT_CAPACITY * 2,
+                true,
+                true
+              );
+              if (beltRailSideCount < this.beltRailSideInstanced.instanceMatrix.count) {
+                _dummy.position.set(wx - rightDx * beltHalfSpanX, 0, wz - rightDz * beltHalfSpanX);
+                _dummy.rotation.set(0, rotY, 0);
+                _dummy.scale.setScalar(subPixelShrink);
+                _dummy.updateMatrix();
+                this.beltRailSideInstanced.setMatrixAt(beltRailSideCount, _dummy.matrix);
+                this.beltRailSideInstanced.setColorAt(beltRailSideCount, _color);
+                beltRailSideCount++;
+              }
+            } else {
+              this.beltSideBridgeInstanced = this.growInstancedPool(
+                this.beltSideBridgeInstanced,
+                beltSideBridgeCount + 1,
+                beltSideBridgeCount,
+                MAX_DYNAMIC_BELT_CAPACITY * 2,
+                false,
+                true
+              );
+              if (beltSideBridgeCount < this.beltSideBridgeInstanced.instanceMatrix.count) {
+                _dummy.position.set(wx - rightDx * 1.15, 0, wz - rightDz * 1.15);
+                _dummy.rotation.set(0, rotY, 0);
+                _dummy.scale.setScalar(subPixelShrink);
+                _dummy.updateMatrix();
+                this.beltSideBridgeInstanced.setMatrixAt(beltSideBridgeCount, _dummy.matrix);
+                beltSideBridgeCount++;
+              }
+            }
+
+            if (!rightFeed) {
+              this.beltRailSideInstanced = this.growInstancedPool(
+                this.beltRailSideInstanced,
+                beltRailSideCount + 1,
+                beltRailSideCount,
+                MAX_DYNAMIC_BELT_CAPACITY * 2,
+                true,
+                true
+              );
+              if (beltRailSideCount < this.beltRailSideInstanced.instanceMatrix.count) {
+                _dummy.position.set(wx + rightDx * beltHalfSpanX, 0, wz + rightDz * beltHalfSpanX);
+                _dummy.rotation.set(0, rotY, 0);
+                _dummy.scale.setScalar(subPixelShrink);
+                _dummy.updateMatrix();
+                this.beltRailSideInstanced.setMatrixAt(beltRailSideCount, _dummy.matrix);
+                this.beltRailSideInstanced.setColorAt(beltRailSideCount, _color);
+                beltRailSideCount++;
+              }
+            } else {
+              this.beltSideBridgeInstanced = this.growInstancedPool(
+                this.beltSideBridgeInstanced,
+                beltSideBridgeCount + 1,
+                beltSideBridgeCount,
+                MAX_DYNAMIC_BELT_CAPACITY * 2,
+                false,
+                true
+              );
+              if (beltSideBridgeCount < this.beltSideBridgeInstanced.instanceMatrix.count) {
+                _dummy.position.set(wx + rightDx * 1.15, 0, wz + rightDz * 1.15);
+                _dummy.rotation.set(0, rotY, 0);
+                _dummy.scale.setScalar(subPixelShrink);
+                _dummy.updateMatrix();
+                this.beltSideBridgeInstanced.setMatrixAt(beltSideBridgeCount, _dummy.matrix);
+                beltSideBridgeCount++;
+              }
+            }
           }
         }
         }
@@ -6979,37 +7118,46 @@ export class Capytorio3DRenderer {
       if (
         showAltMode &&
         m.type === 'inserter' &&
-        isCapytorioFunctionalInserter(m) &&
-        dropArrowCount < MAX_INSERTER_DROP_ARROWS
+        isCapytorioFunctionalInserter(m)
       ) {
-        const reach = getCapytorioInserterReach(m.variantItemId);
-        const tgtGx = m.gx + fwdDx * reach;
-        const tgtGz = m.gz + fwdDz * reach;
-        const tgtMachine = engine.getMachineAt(tgtGx, tgtGz);
-        const tgtBeltDir =
-          tgtMachine &&
-          (tgtMachine.type === 'belt' ||
-            tgtMachine.type === 'tunnel' ||
-            tgtMachine.type === 'splitter')
-            ? tgtMachine.dir
-            : null;
-        computeInserterDropOffsetInto(
-          m.dir,
-          tgtBeltDir,
-          Boolean(m.flipped),
-          CAPYTORIO_TILE_SIZE,
-          _dropOffsetScratch
+        this.inserterDropArrowInstanced = this.growInstancedPool(
+          this.inserterDropArrowInstanced,
+          dropArrowCount + 1,
+          dropArrowCount,
+          MAX_DYNAMIC_DROP_ARROW_CAPACITY,
+          false,
+          true
         );
-        _dummy.position.set(
-          capytorioGridToWorldX(tgtGx) + _dropOffsetScratch.dx,
-          0.38,
-          capytorioGridToWorldZ(tgtGz) + _dropOffsetScratch.dz
-        );
-        _dummy.rotation.set(0, rotY, 0);
-        _dummy.scale.setScalar(subPixelShrink);
-        _dummy.updateMatrix();
-        this.inserterDropArrowInstanced.setMatrixAt(dropArrowCount, _dummy.matrix);
-        dropArrowCount++;
+        if (dropArrowCount < this.inserterDropArrowInstanced.instanceMatrix.count) {
+          const reach = getCapytorioInserterReach(m.variantItemId);
+          const tgtGx = m.gx + fwdDx * reach;
+          const tgtGz = m.gz + fwdDz * reach;
+          const tgtMachine = engine.getMachineAt(tgtGx, tgtGz);
+          const tgtBeltDir =
+            tgtMachine &&
+            (tgtMachine.type === 'belt' ||
+              tgtMachine.type === 'tunnel' ||
+              tgtMachine.type === 'splitter')
+              ? tgtMachine.dir
+              : null;
+          computeInserterDropOffsetInto(
+            m.dir,
+            tgtBeltDir,
+            Boolean(m.flipped),
+            CAPYTORIO_TILE_SIZE,
+            _dropOffsetScratch
+          );
+          _dummy.position.set(
+            capytorioGridToWorldX(tgtGx) + _dropOffsetScratch.dx,
+            0.38,
+            capytorioGridToWorldZ(tgtGz) + _dropOffsetScratch.dz
+          );
+          _dummy.rotation.set(0, rotY, 0);
+          _dummy.scale.setScalar(subPixelShrink);
+          _dummy.updateMatrix();
+          this.inserterDropArrowInstanced.setMatrixAt(dropArrowCount, _dummy.matrix);
+          dropArrowCount++;
+        }
       }
 
       // Render rigid 1:1 items riding along straight, curved, or 2x1 splitter lanes (zero shape distortion).
@@ -7054,17 +7202,8 @@ export class Capytorio3DRenderer {
 
     // Render spilled belt-end items tumbling and resting on the Capytorio meadow (rigid uniform scale, 0 extra draw calls)
     if (renderItemsAtScale && engine.spilledItems.length > 0) {
-      const maxSpillRadiusM = maxVisibleMeters;
-      const camLocalX = camX - CAPYTORIO_WORLD_ORIGIN_X;
-      const camLocalZ = camZ - CAPYTORIO_WORLD_ORIGIN_Z;
       for (let si = 0; si < engine.spilledItems.length; si++) {
         const sp = engine.spilledItems[si];
-        if (
-          Math.abs(sp.lx - camLocalX) > maxSpillRadiusM ||
-          Math.abs(sp.lz - camLocalZ) > maxSpillRadiusM
-        ) {
-          continue;
-        }
         const meta = getCapytorioItemMeta(sp.item);
         const shape = meta.shape ?? resolveCapytorioItemShape(sp.item, meta.category);
         const idx = _shapeCounts[shape];
