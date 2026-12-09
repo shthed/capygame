@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.101.4] - 2026-12-09
+## [1.101.4] - 2026-12-09 ([#143](https://github.com/shthed/capygame/pull/143))
 
 - Fixed invisible belt items on dense Capytorio factories (such as newly placed copper plate belts disappearing once combined iron and copper plate belts exceeded the fixed `2,048`-slot `'plate'` pool): `Capytorio3DRenderer` now dynamically grows per-shape `InstancedMesh` item pools on demand in power-of-2 steps up to `32,768` instances while preserving compact mobile startup allocations, and emits near-camera belts before outer-ring belts with zero per-frame heap allocations. *(Est. ~0.5d by hand / ~12m AI)*
 
