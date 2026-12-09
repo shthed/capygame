@@ -11,6 +11,9 @@ import {
   getQualityCargoWagonSlots,
   getQualityFluidWagonCapacity,
   getRailQualityArtilleryRangeMultiplier,
+  getRailQualityCargoSlotsMultiplier,
+  getRailQualityLocomotivePowerMultiplier,
+  getRailQualityMaxSpeedMultiplier,
   getRailQualityStatMultiplier,
 } from './CapytorioRailNetwork';
 import { railStopCircuitId } from '../networks/CapytorioCircuitNetwork';
@@ -4751,7 +4754,15 @@ test('PR 3.5: FFF-442 Legendary Cargo (100 slots) / Fluid (125k) / Loco / Artill
   assert.equal(getRailQualityStatMultiplier('epic'), 1.9);
   assert.equal(getRailQualityStatMultiplier('legendary'), 2.5);
   assert.equal(getQualityCargoWagonSlots('normal'), 40);
+  assert.equal(getQualityCargoWagonSlots('uncommon'), 50);
+  assert.equal(getQualityCargoWagonSlots('rare'), 60);
+  assert.equal(getQualityCargoWagonSlots('epic'), 70);
   assert.equal(getQualityCargoWagonSlots('legendary'), 100);
+  assert.equal(getRailQualityCargoSlotsMultiplier('epic'), 1.75);
+  assert.equal(getRailQualityLocomotivePowerMultiplier('uncommon'), 1.2);
+  assert.equal(getRailQualityLocomotivePowerMultiplier('legendary'), 2.0);
+  assert.equal(getRailQualityMaxSpeedMultiplier('uncommon'), 1.03);
+  assert.equal(getRailQualityMaxSpeedMultiplier('legendary'), 1.15);
   assert.equal(getQualityFluidWagonCapacity('normal'), 50_000);
   assert.equal(getQualityFluidWagonCapacity('legendary'), 125_000);
   assert.equal(getRailQualityArtilleryRangeMultiplier('legendary'), 1.5);

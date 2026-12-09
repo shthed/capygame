@@ -1,13 +1,13 @@
 import { profCount } from '../../engine/gpu/ProfilerHooks';
 import {
-  CAPYTORIO_ACCUMULATOR_CAPACITY_MJ,
-  CAPYTORIO_ACCUMULATOR_MAX_FLOW_MW,
   CAPYTORIO_LANDING_PAD_ELECTRIC_HUB_SPEC,
   CAPYTORIO_LANDING_PAD_GX,
   CAPYTORIO_LANDING_PAD_GZ,
   CAPYTORIO_LANDING_PAD_POWER_MW,
   CAPYTORIO_SOLAR_PANEL_PEAK_MW,
   doesCapytorioMachineRequireElectricPower,
+  getCapytorioAccumulatorCapacityMj,
+  getCapytorioAccumulatorMaxFlowMw,
   getCapytorioElectricPoleSpec,
   getCapytorioFootprint,
   getCapytorioMachineBasePowerDemandMw,
@@ -30,6 +30,7 @@ export interface ElectricMachineRef {
   type: CapytorioMachineType;
   variantItemId?: string;
   tierMult?: number;
+  quality?: string;
   gx: number;
   gz: number;
   dir: CapytorioDirection;
@@ -765,29 +766,30 @@ export class CapytorioElectricNetwork {
       rt.landingPadSupplyMw = padMaxMw;
       rt.generatorMaxMw = genMaxMw;
 
-      // 4. Sum Tier 3 (Accumulators) capacity, stored energy, and max discharge/charge rate
+      // 4. Sum Tier 3 (Accumulators) capacity, stored energy, and max discharge/charge rate (quality-scaled)
       const accCount = rt.accumulatorMachines.length;
       rt.accumulatorCount = accCount;
-      rt.accumulatorCapacityMj = accCount * CAPYTORIO_ACCUMULATOR_CAPACITY_MJ;
+      let totalAccCapMj = 0;
       let totalAccEnergyMj = 0;
       let accMaxDischargeMw = 0;
       let accMaxChargeMw = 0;
       for (let i = 0; i < accCount; i++) {
         const acc = rt.accumulatorMachines[i];
-        const e = Math.max(0, Math.min(CAPYTORIO_ACCUMULATOR_CAPACITY_MJ, acc.accumulatorEnergyMj ?? 0));
+        const accCapMj = getCapytorioAccumulatorCapacityMj(acc.quality);
+        const accMaxFlowMw = getCapytorioAccumulatorMaxFlowMw(acc.quality);
+        totalAccCapMj += accCapMj;
+        const e = Math.max(0, Math.min(accCapMj, acc.accumulatorEnergyMj ?? 0));
         acc.accumulatorEnergyMj = e;
         totalAccEnergyMj += e;
         if (safeDt > 0) {
-          accMaxDischargeMw += Math.min(CAPYTORIO_ACCUMULATOR_MAX_FLOW_MW, e / safeDt);
-          accMaxChargeMw += Math.min(
-            CAPYTORIO_ACCUMULATOR_MAX_FLOW_MW,
-            (CAPYTORIO_ACCUMULATOR_CAPACITY_MJ - e) / safeDt
-          );
+          accMaxDischargeMw += Math.min(accMaxFlowMw, e / safeDt);
+          accMaxChargeMw += Math.min(accMaxFlowMw, (accCapMj - e) / safeDt);
         } else {
-          if (e > 0) accMaxDischargeMw += CAPYTORIO_ACCUMULATOR_MAX_FLOW_MW;
-          if (e < CAPYTORIO_ACCUMULATOR_CAPACITY_MJ) accMaxChargeMw += CAPYTORIO_ACCUMULATOR_MAX_FLOW_MW;
+          if (e > 0) accMaxDischargeMw += accMaxFlowMw;
+          if (e < accCapMj) accMaxChargeMw += accMaxFlowMw;
         }
       }
+      rt.accumulatorCapacityMj = totalAccCapMj;
 
       const primaryAndSecondaryMaxMw = solarMaxMw + padMaxMw + genMaxMw;
       const totalAvailableMw = primaryAndSecondaryMaxMw + accMaxDischargeMw;
@@ -811,8 +813,9 @@ export class CapytorioElectricNetwork {
           totalAccEnergyMj = 0;
           for (let i = 0; i < accCount; i++) {
             const acc = rt.accumulatorMachines[i];
+            const accMaxFlowMw = getCapytorioAccumulatorMaxFlowMw(acc.quality);
             const e = acc.accumulatorEnergyMj ?? 0;
-            const maxOut = Math.min(CAPYTORIO_ACCUMULATOR_MAX_FLOW_MW, e / safeDt);
+            const maxOut = Math.min(accMaxFlowMw, e / safeDt);
             const nextE = Math.max(0, e - maxOut * ratio * safeDt);
             acc.accumulatorEnergyMj = nextE;
             totalAccEnergyMj += nextE;
@@ -828,12 +831,11 @@ export class CapytorioElectricNetwork {
             totalAccEnergyMj = 0;
             for (let i = 0; i < accCount; i++) {
               const acc = rt.accumulatorMachines[i];
+              const accCapMj = getCapytorioAccumulatorCapacityMj(acc.quality);
+              const accMaxFlowMw = getCapytorioAccumulatorMaxFlowMw(acc.quality);
               const e = acc.accumulatorEnergyMj ?? 0;
-              const maxIn = Math.min(
-                CAPYTORIO_ACCUMULATOR_MAX_FLOW_MW,
-                (CAPYTORIO_ACCUMULATOR_CAPACITY_MJ - e) / safeDt
-              );
-              const nextE = Math.min(CAPYTORIO_ACCUMULATOR_CAPACITY_MJ, e + maxIn * ratio * safeDt);
+              const maxIn = Math.min(accMaxFlowMw, (accCapMj - e) / safeDt);
+              const nextE = Math.min(accCapMj, e + maxIn * ratio * safeDt);
               acc.accumulatorEnergyMj = nextE;
               totalAccEnergyMj += nextE;
             }
@@ -987,11 +989,9 @@ export class CapytorioElectricNetwork {
     for (let i = 0; i < machines.length; i++) {
       const m = machines[i];
       if (m.variantItemId === 'accumulator') {
-        telem.accumulatorCapacityMj += CAPYTORIO_ACCUMULATOR_CAPACITY_MJ;
-        telem.accumulatorChargeMj += Math.max(
-          0,
-          Math.min(CAPYTORIO_ACCUMULATOR_CAPACITY_MJ, m.accumulatorEnergyMj ?? 0)
-        );
+        const accCapMj = getCapytorioAccumulatorCapacityMj(m.quality);
+        telem.accumulatorCapacityMj += accCapMj;
+        telem.accumulatorChargeMj += Math.max(0, Math.min(accCapMj, m.accumulatorEnergyMj ?? 0));
       }
       if (m.type === 'generator') {
         const capMw = getCapytorioMachinePowerSupplyMw(m, genBonus, safeSolar);
@@ -1136,12 +1136,16 @@ export class CapytorioElectricNetwork {
         addProducer(g.variantItemId ?? 'steam_engine', 1, maxMw * ratio, maxMw);
       }
     }
+    let totalAccMaxFlowMw = 0;
+    for (let i = 0; i < rt.accumulatorMachines.length; i++) {
+      totalAccMaxFlowMw += getCapytorioAccumulatorMaxFlowMw(rt.accumulatorMachines[i].quality);
+    }
     if (rt.accumulatorCount > 0 && rt.accumulatorFlowMw > 1e-5) {
       addProducer(
         'accumulator',
         rt.accumulatorCount,
         rt.accumulatorFlowMw,
-        rt.accumulatorCount * CAPYTORIO_ACCUMULATOR_MAX_FLOW_MW
+        totalAccMaxFlowMw
       );
     }
 
@@ -1167,7 +1171,7 @@ export class CapytorioElectricNetwork {
         variantId: 'accumulator',
         count: rt.accumulatorCount,
         mw: -rt.accumulatorFlowMw,
-        maxMw: rt.accumulatorCount * CAPYTORIO_ACCUMULATOR_MAX_FLOW_MW,
+        maxMw: totalAccMaxFlowMw,
       });
     }
 

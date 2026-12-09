@@ -125,6 +125,7 @@ export interface CapytorioSerializedMachine {
   inputBuffer?: Partial<Record<CapytorioItemId, number>>;
   outputBuffer?: Partial<Record<CapytorioItemId, number>>;
   scienceDrainRemainder?: number;
+  scienceDrainByPack?: Partial<Record<CapytorioItemId, number>>;
   beltItems?: CapytorioSerializedBeltItem[];
 }
 
