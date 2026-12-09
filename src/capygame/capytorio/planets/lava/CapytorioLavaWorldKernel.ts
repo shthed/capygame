@@ -144,6 +144,11 @@ interface LavaDogRuntime {
 const _dryRockScratch = { gx: 0, gz: 0 };
 const _wagonHitScratch = { trainId: 0, carId: 0, gx: 0, gz: 0 };
 const _hitDogIdsScratch: number[] = [];
+let _activeArtilleryEngine: CapytorioFactoryEngine | null = null;
+const _artilleryRecoveryCtx = {
+  spawnProtectedRecoveryItem: (itemId: CapytorioItemId, lx: number, lz: number): boolean =>
+    _activeArtilleryEngine ? _activeArtilleryEngine.spawnProtectedRecoveryItem(itemId, lx, lz) : false,
+};
 
 function packTerritoryCellKey(cx: number, cz: number): number {
   return (cx + 32768) * 65536 + (cz + 32768);
@@ -603,18 +608,22 @@ export class CapytorioLavaWorldKernel implements CapytorioLavaWorldKernelHandle 
     const dogSys = engine.getSausageDogSystem();
     if (dogSys) {
       const dogList = dogSys.getActiveDogs();
-      for (let i = 0; i < dogList.length; i++) {
-        const d = dogList[i];
-        const dx = d.lx - targetLx;
-        const dz = d.lz - targetLz;
-        if (dx * dx + dz * dz <= splashSq) {
-          dogSys.applyTurretDamage(d.id, physDmg, 'physical', {
-            spawnProtectedRecoveryItem: (itemId: CapytorioItemId, lx: number, lz: number) =>
-              engine.spawnProtectedRecoveryItem(itemId, lx, lz),
-          });
-          dogsAffected += 1;
-          totalDamage += physDmg;
+      _activeArtilleryEngine = engine;
+      try {
+        for (let i = 0; i < dogList.length; i++) {
+          const d = dogList[i];
+          if (d.state === 'sleeping' || d.state === 'underground') continue;
+          const dx = d.lx - targetLx;
+          const dz = d.lz - targetLz;
+          if (dx * dx + dz * dz <= splashSq) {
+            dogSys.applyTurretDamage(d.id, physDmg, 'physical', _artilleryRecoveryCtx);
+            dogSys.applyTurretDamage(d.id, expDmg, 'explosion', _artilleryRecoveryCtx);
+            dogsAffected += 1;
+            totalDamage += physDmg + expDmg;
+          }
         }
+      } finally {
+        _activeArtilleryEngine = null;
       }
       const kennels = dogSys.getKennels();
       for (let i = 0; i < kennels.length; i++) {

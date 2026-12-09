@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.106.0] - 2026-12-09
+## [1.106.0] - 2026-12-09 ([#150](https://github.com/shthed/capygame/pull/150))
 
 - Implemented Factorio 2.1.26 parity Wave 4 for Capytorio combat, turrets, weapon technologies, cross-surface artillery, land mines, and non-lethal Sausage Dog scaling: aligned Gun (`10/s`), Laser (`1.5/s` @ `20` base damage), Flamethrower (`120 deg` arc, `6-30` tiles), Tesla (`0.5/s`), Rocket (`1.0/s`, `15-36` tiles), Railgun (`0.5/s`, `40 deg` directional cone + piercing line with zero building damage), and Artillery (`224` auto / `560` manual remote) turret profiles with `rotation_speed` turn alignment (`entities.lua`, `CapytorioData.ts`, `CapytorioTurretCombatMath.ts`) and quality range scaling (`+0%` to `+50%`), wired `ammo-damage`/`gun-speed`/`turret-attack` tech multipliers across all turrets, hero guns, vehicles, escort bee capsules, discharge defense, and land mines, fixed the gun turret magazine durability off-by-1 with quality ammo recognition and additive v7 persistence (`turretMagShotsLeft`, `turretLoadedAmmoKey`), enabled cross-surface `artillery_targeting_remote` on any planet surface, added `2.0s` land mine arming and `2.0s` non-lethal dizzy stun, and scaled non-lethal Sausage Dog tier HP and resistances (`15 / 75 / 375 / 3000` HP/segment) to Factorio biter tiers while preserving zero Capybara/building damage and 100% stolen-item return. *(Est. ~2d by hand / ~20m AI)*
 

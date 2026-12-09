@@ -1390,6 +1390,16 @@ export function dirToTurretAimYaw(dir: CapytorioDirection): number {
   }
 }
 
+/**
+ * Converts an 8-way turret facing (`0=N, 1=NE, 2=E, 3=SE, 4=S, 5=SW, 6=W, 7=NW`)
+ * to the turret aim-yaw convention `atan2(-dx, -dz)` wrapped to `(-PI, PI]`.
+ */
+export function dir8ToTurretAimYaw(dir8: number): number {
+  let yaw = -((dir8 & 7) * (Math.PI * 0.25));
+  if (yaw <= -Math.PI) yaw += Math.PI * 2;
+  return yaw;
+}
+
 export interface TurretYawStepResult {
   nextYaw: number;
   aligned: boolean;

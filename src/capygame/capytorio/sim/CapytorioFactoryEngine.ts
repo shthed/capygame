@@ -76,6 +76,7 @@ import {
   computeEffectiveChestItemCapacity,
   computeEffectiveFuelInventoryCapacity,
   dirToTurretAimYaw,
+  dir8ToTurretAimYaw,
   doesBeaconCoverMachine,
   doesCapytorioMachineRequireElectricPower,
   doesRecipeMeetSurfaceConditions,
@@ -7406,6 +7407,9 @@ export class CapytorioFactoryEngine {
     m.dir = nextDir;
     if (is8WayTurret) {
       m.turretDir8 = nextDir8;
+    }
+    if (m.turretAimYaw !== undefined) {
+      m.turretAimYaw = undefined;
     }
     this.registerMachineOccupancy(m);
     for (let dx = 0; dx < nextFp.width; dx++) {
@@ -20850,7 +20854,11 @@ export class CapytorioFactoryEngine {
     }
     m.turretTargetDogId = target.dogId;
     const desiredYaw = Math.atan2(-(target.lx - turretLx), -(target.lz - turretLz));
-    const curYaw = m.turretAimYaw ?? dirToTurretAimYaw(m.dir);
+    const curYaw =
+      m.turretAimYaw ??
+      (kind === 'flamethrower_turret' && typeof m.turretDir8 === 'number'
+        ? dir8ToTurretAimYaw(m.turretDir8)
+        : dirToTurretAimYaw(m.dir));
     const rotSpeed = getCapytorioTurretRotationSpeedRadPerSec(kind);
     const yawStep = stepTurretYawTowardTarget(curYaw, desiredYaw, rotSpeed * clampedDt, this.turretYawScratch);
     m.turretAimYaw = yawStep.nextYaw;
@@ -22239,18 +22247,38 @@ export class CapytorioFactoryEngine {
       let ammoCount = 0;
       const allowedAmmo = getCapytorioTurretAllowedAmmoIds(kind);
       if (allowedAmmo.length > 0) {
-        for (let i = 0; i < allowedAmmo.length; i++) {
-          const aid = allowedAmmo[i];
-          const qty = Math.max(0, Math.floor(machine.inputBuffer[aid] ?? 0));
+        const bufKeys = Object.keys(machine.inputBuffer);
+        for (let i = 0; i < bufKeys.length; i++) {
+          const rawKey = bufKeys[i];
+          if (!isCapytorioAmmoItemForTurret(kind, rawKey)) continue;
+          const qty = Math.max(0, Math.floor(machine.inputBuffer[rawKey] ?? 0));
           if (qty > 0) {
             ammoCount += qty;
-            if (!ammoItem) ammoItem = aid;
+            if (!ammoItem) {
+              const atIdx = rawKey.indexOf('@');
+              ammoItem = (atIdx > 0 ? rawKey.slice(0, atIdx) : rawKey) as CapytorioItemId;
+            }
           }
         }
       }
       const flameSeg = kind === 'flamethrower_turret' ? this.fluidNetwork.getMachineBoxSegment(machine.id, 0) : null;
       const inventorySize = getCapytorioTurretAmmoInventorySlots(kind);
       const defaultAmmoId = allowedAmmo[allowedAmmo.length - 1] ?? 'firearm_magazine';
+      const baseRangeTiles =
+        CAPYTORIO_ENTITY_CATALOG[kind]?.range ??
+        (kind === 'artillery_turret'
+          ? 224
+          : kind === 'railgun_turret'
+            ? 32
+            : kind === 'rocket_turret'
+              ? 36
+              : kind === 'flamethrower_turret' || kind === 'tesla_turret'
+                ? 30
+                : kind === 'laser_turret'
+                  ? 24
+                  : 18);
+      const scaledRangeTiles =
+        Math.round(baseRangeTiles * getCapytorioTurretQualityRangeMultiplier(machine.quality) * 10) / 10;
       inspectedTurret = {
         kind,
         ammoItem,
@@ -22269,19 +22297,7 @@ export class CapytorioFactoryEngine {
             ? (machine.powerSatisfaction01 ?? 0) > 0.25
             : true,
         shooCount: machine.turretShooCount ?? 0,
-        rangeTiles:
-          CAPYTORIO_ENTITY_CATALOG[kind]?.range ??
-          (kind === 'artillery_turret'
-            ? 224
-            : kind === 'railgun_turret'
-              ? 40
-              : kind === 'rocket_turret'
-                ? 36
-                : kind === 'flamethrower_turret' || kind === 'tesla_turret'
-                  ? 30
-                  : kind === 'laser_turret'
-                    ? 24
-                    : 18),
+        rangeTiles: scaledRangeTiles,
         minRangeTiles: getCapytorioTurretMinRangeTiles(kind),
       };
     }

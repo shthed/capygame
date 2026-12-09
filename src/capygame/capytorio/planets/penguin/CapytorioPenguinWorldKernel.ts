@@ -816,7 +816,7 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
           const dog = lavaDogs[d];
           if (dog.state === 'retreating') continue;
           if (
-            dog.id === targetId ||
+            (targetKind === 'lava_dog' && dog.id === targetId) ||
             isPointOnRailgunPiercingRay(tLx, tLz, dirX, dirZ, dog.lx, dog.lz, rangeM)
           ) {
             _railgunPierceIdsScratch.push(dog.id);
