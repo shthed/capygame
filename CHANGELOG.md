@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.102.0] - 2026-12-09
+## [1.102.0] - 2026-12-09 ([#144](https://github.com/shthed/capygame/pull/144))
 
 - Implemented Factorio 2.1.26 parity Wave 1 across Capytorio's Quality, Lab, Rail, Electric, Fluid, and Space subsystems: wired `beacon_power_usage_multiplier` (`1.0x` down to `0.1667x`), quality `Accumulator` storage (`5 MJ` to `12.5 MJ`) and flow (`0.3 MW` to `0.75 MW`), quality `Pump`/`Offshore pump` catalog `pumping_speed` (`1,200/s` to `3,000/s`), exact rail quality multipliers (`cargo_wagon_inventory_size_multiplier` `40/50/60/70/100` slots, `locomotive_power_multiplier` `1.0x`–`2.0x` with matching fuel burn, `rolling_stock_max_speed_multiplier` `1.0x`–`1.15x`), catalog-backed Rocket silo `rocket_parts_required` / `payload_weight_kg` and `fluids.lua` `gas_temperature`, and full quality science pack consumption in Labs/Biolabs (`1x/2x/3x/4x/6x` durability * lab quality `science_pack_drain_multiplier` with additive v7 `scienceDrainByPack` persistence). *(Est. ~1.5d by hand / ~15m AI)*
 
