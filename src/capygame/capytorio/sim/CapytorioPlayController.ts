@@ -3209,6 +3209,8 @@ export class CapytorioPlayController {
     }
     const isSplitterReplacingBelt =
       resolvedTool?.baseType === 'splitter' && existing?.type === 'belt';
+    const isTunnelReplacingBelt =
+      resolvedTool?.baseType === 'tunnel' && existing?.type === 'belt';
     const isChestReplacingChest = Boolean(
       existing && this.host.capytorioEngine.canFastReplaceChestAt(existing.gx, existing.gz, tool)
     );
@@ -3217,6 +3219,7 @@ export class CapytorioPlayController {
     if (
       existing &&
       !isSplitterReplacingBelt &&
+      !isTunnelReplacingBelt &&
       !isChestReplacingChest &&
       !isUndergroundPipeReplacingPipe
     ) {
@@ -3234,30 +3237,33 @@ export class CapytorioPlayController {
       }
     }
 
-    const anchor = this.host.capytorioRuntime.getCapytorioPlacementAnchor(
-      gx,
-      gz,
-      tool,
-      this.host.capytorioEngine.selectedDir
-    );
+    const smartPreview = this.host.capytorioEngine.resolveSmartPlacementPreview(tool, gx, gz);
     const rotatingExisting = Boolean(
       existing &&
         !isSplitterReplacingBelt &&
+        !isTunnelReplacingBelt &&
         !isChestReplacingChest &&
         !isUndergroundPipeReplacingPipe
     );
+    const placeDir = rotatingExisting ? this.host.capytorioEngine.selectedDir : smartPreview.dir;
     const res = this.host.capytorioEngine.placeMachine(
       tool,
       rotatingExisting || isChestReplacingChest || isUndergroundPipeReplacingPipe
         ? existing!.gx
-        : anchor.gx,
+        : smartPreview.anchorGx,
       rotatingExisting || isChestReplacingChest || isUndergroundPipeReplacingPipe
         ? existing!.gz
-        : anchor.gz,
-      this.host.capytorioEngine.selectedDir
+        : smartPreview.anchorGz,
+      placeDir
     );
     if (res.ok) {
       this.host.pauseCapytorioStarterTutorialByInput();
+      if (!rotatingExisting && res.machine) {
+        this.host.capytorioEngine.selectedDir = res.machine.dir;
+        this.host.capytorioEngine.manualDirLockTileKey = null;
+      } else if (rotatingExisting && res.machine) {
+        this.host.capytorioEngine.selectedDir = res.machine.dir;
+      }
       // Factorio convenience: after clicking to place an unpaired underground pipe entry,
       // automatically flip the cursor direction 180 degrees so the exit is already oriented to pair.
       if (
@@ -3287,7 +3293,7 @@ export class CapytorioPlayController {
         ok: true,
         message: rotatingExisting
           ? `Rotated ${resolvedTool?.shortName ?? tool}`
-          : isChestReplacingChest || isUndergroundPipeReplacingPipe
+          : isChestReplacingChest || isUndergroundPipeReplacingPipe || isTunnelReplacingBelt
             ? `Replaced with ${resolvedTool?.name ?? tool}`
             : `Placed ${resolvedTool?.name ?? tool}`,
       };
@@ -3386,6 +3392,7 @@ export class CapytorioPlayController {
     this.host.capytorioEngine.clearBlueprintAnchor();
     this.host.capytorioEngine.previewSelectedKeys.clear();
     this.host.capytorioEngine.previewSelectedExtraTiles.clear();
+    this.host.capytorioEngine.manualDirLockTileKey = null;
     this.host.capytorioEngine.equipPlaceableTool(tool, promoteToRecent);
     AudioService.playCapytorioUiClick('tool');
     this.host.emitCapytorioSnapshot();
@@ -3444,10 +3451,16 @@ export class CapytorioPlayController {
       tool !== 'demolish' &&
       Boolean(this.host.capytorioRuntime?.resolveCapytorioPlaceableSpec(tool));
     if (holdingPlaceable) {
+      const displayedDir = engine.resolveSmartPlacementPreview(
+        tool,
+        engine.hoveredGx,
+        engine.hoveredGz
+      ).dir;
       const step = ccw ? 3 : 1;
-      const nextDir = ((engine.selectedDir + step) & 3) as CapytorioDirection;
+      const nextDir = ((displayedDir + step) & 3) as CapytorioDirection;
       engine.selectedDir = nextDir;
       engine.railDir16 = (nextDir & 3) * 4;
+      engine.manualDirLockTileKey = `${engine.hoveredGx},${engine.hoveredGz}`;
       AudioService.playCapytorioRotate();
       this.host.markCapytorioDirty();
       return nextDir;

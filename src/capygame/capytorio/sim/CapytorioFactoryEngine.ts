@@ -442,6 +442,8 @@ import {
 } from '../core/CapytorioCraftingQueue';
 import {
   canCapytorioToolFlip,
+  computeBeltSideLoadZone,
+  computeBeltSideLoadZoneInto,
   computeEntityFlipTransform,
   computeInserterBeltDropLane,
   computeMachineFrontEjectTile,
@@ -450,22 +452,37 @@ import {
   computeSplitterPorts,
   computeSplitterPortsInto,
   describeInserterDropLaneBadge,
+  inferSmartBeltPlacementDir,
   isCapytorioBeltToolId,
   isCapytorioInserterToolId,
+  isCapytorioSplitterToolId,
+  isCapytorioUndergroundBeltToolId,
   oppositeCapytorioDir,
+  resolveIntelligentSplitterPlacement,
+  resolveIntelligentSplitterPlacementInto,
   resolveSmartBeltDragFlowMode,
   resolveSmartBeltStepTargetDir,
+  type BeltSideLoadZone,
   type CapytorioDir8,
   type CapytorioFlipAxis,
   type InserterDropLaneBadge,
+  type IntelligentSplitterPlacementResult,
+  type IntelligentSplitterQuery,
   type MachineFrontEjectCoords,
   type SmartBeltDragFlowMode,
+  type SmartBeltNeighborQuery,
+  type SmartBeltTileSignal,
   type SplitterPortCoords,
 } from '../core/CapytorioLogisticsMath';
 export {
   canCapytorioToolFlip,
+  computeBeltSideLoadZone,
   computeEntityFlipTransform,
   computeInserterBeltDropLane,
+  inferSmartBeltPlacementDir,
+  isCapytorioSplitterToolId,
+  isCapytorioUndergroundBeltToolId,
+  resolveIntelligentSplitterPlacement,
   isCapytorioInserterToolId,
   type CapytorioDir8,
   type CapytorioFlipAxis,
@@ -566,6 +583,18 @@ export interface SmartBeltDragSession {
   lastTravelDir: CapytorioDirection | null;
   placedCount: number;
   reorientedCount: number;
+  touchedKeys?: Set<string>;
+  lastStepHadBelt?: boolean;
+}
+
+export interface CapytorioSmartPlacementPreview {
+  dir: CapytorioDirection;
+  anchorGx: number;
+  anchorGz: number;
+  width: number;
+  height: number;
+  tunnelRole: 'input' | 'output';
+  tunnelPartner: CapytorioMachine | null;
 }
 
 export interface SmartBeltDragStepResult {
@@ -1772,6 +1801,60 @@ export class CapytorioFactoryEngine {
   public selectedDir: CapytorioDirection = 1; // East (+X) by default
   public selectedTurretDir8: CapytorioDir8 = 2; // 8-way turret cursor orientation (0=N..7=NW)
   public selectedFlipped = false; // Default orientation; true = flipped drop lane / mirrored asymmetric ports
+  public manualDirLockTileKey: string | null = null;
+  public lastRotatedMachineId: number | null = null;
+  public lastRotatedMachineKey: string | null = null;
+  public lastRotatedAtMs = 0;
+  private readonly sideLoadZoneScratch: BeltSideLoadZone = {
+    isDownstream: false,
+    centerProg: 0.5,
+    minProg: 0.22,
+    maxProg: 0.46,
+  };
+  private readonly smartSplitterResultScratch: IntelligentSplitterPlacementResult = {
+    dir: 1,
+    anchorGx: 0,
+    anchorGz: 0,
+    width: 1,
+    height: 2,
+  };
+  private readonly smartPlacementPreviewScratch: CapytorioSmartPlacementPreview = {
+    dir: 1,
+    anchorGx: 0,
+    anchorGz: 0,
+    width: 1,
+    height: 1,
+    tunnelRole: 'input',
+    tunnelPartner: null,
+  };
+  private readonly smartProbeEjectScratch: MachineFrontEjectCoords = {
+    targetGx: 0,
+    targetGz: 0,
+    edgeGx: 0,
+    edgeGz: 0,
+  };
+  private readonly smartProbeSplitterScratch: SplitterPortCoords = {
+    leftGx: 0,
+    leftGz: 0,
+    rightGx: 0,
+    rightGz: 0,
+    leftOutGx: 0,
+    leftOutGz: 0,
+    rightOutGx: 0,
+    rightOutGz: 0,
+  };
+  private readonly smartBeltNeighborQuery: SmartBeltNeighborQuery = {
+    probeDir: (gx, gz, dir, out) => this.probeSmartBeltNeighborDir(gx, gz, dir, out),
+  };
+  private readonly smartSplitterQuery: IntelligentSplitterQuery = {
+    probeDir: (gx, gz, dir, out) => this.probeSmartBeltNeighborDir(gx, gz, dir, out),
+    getBeltDirAt: (gx, gz) => {
+      const m = this.getMachineAt(gx, gz);
+      return m && m.type === 'belt' ? m.dir : null;
+    },
+    canSplitterFitAt: (ax, az, w, h) =>
+      this.canFootprintFit(ax, az, w, h, undefined, false, true),
+  };
   private readonly readMachineFluidSegmentCb = (
     machineId: number,
     out: { fluidId: string | null; amount: number }
@@ -7740,7 +7823,7 @@ export class CapytorioFactoryEngine {
 
     // Intelligent Underground Belt span cleanup: when fast-replacing an existing regular belt
     // with a tunnel that pairs with an unpaired upstream or downstream matching same-direction
-    // tunnel (within maxSpan + 1), automatically clear & refund any straight same-direction
+    // tunnel (within maxSpan), automatically clear & refund any straight same-direction
     // regular belts between the two hoods while preserving perpendicular crossing belts and
     // Factorio belt-weaving (placing tunnels on empty tiles leaves existing middle belts alone).
     if (baseType === 'tunnel' && existingAnchor?.type === 'belt' && !this.isReplayingHistory) {
@@ -7750,7 +7833,7 @@ export class CapytorioFactoryEngine {
       const hasPartnerInDir = (origin: CapytorioMachine, sign: 1 | -1): boolean => {
         const oSpan =
           CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[origin.variantItemId ?? 'underground_belt'] ?? 5;
-        const limit = Math.min(maxSpan, oSpan) + 1;
+        const limit = Math.min(maxSpan, oSpan);
         for (let d = 1; d <= limit; d++) {
           const other = this.getMachineAt(
             origin.gx + fwdDx * sign * d,
@@ -7765,7 +7848,7 @@ export class CapytorioFactoryEngine {
       // Check upstream first (completing an exit hood), then downstream (completing an entry hood)
       for (const sign of [-1, 1] as const) {
         let partnerDist = -1;
-        for (let d = 1; d <= maxSpan + 1; d++) {
+        for (let d = 1; d <= maxSpan; d++) {
           const cand = this.getMachineAt(gx + fwdDx * sign * d, gz + fwdDz * sign * d);
           if (!cand || cand.type !== 'tunnel') continue;
           if (cand.dir === placeDir) {
@@ -7944,6 +8027,9 @@ export class CapytorioFactoryEngine {
     this.topologyRevision++;
     this.fluidNetwork.markDirty();
     this.heatNetwork.markDirty();
+    this.lastRotatedMachineId = m.id;
+    this.lastRotatedMachineKey = tileKey(m.gx, m.gz);
+    this.lastRotatedAtMs = Date.now();
     if (m.type === 'belt') {
       const beltAnchorKey = tileKey(m.gx, m.gz);
       this.lastRotatedBeltKey = beltAnchorKey;
@@ -11670,6 +11756,312 @@ export class CapytorioFactoryEngine {
     return tryInstantAutoCraftStockInHost(this.craftingQueueHost, itemId, minRequired);
   }
 
+  private probeSmartBeltNeighborDir(
+    gx: number,
+    gz: number,
+    dir: CapytorioDirection,
+    out: SmartBeltTileSignal
+  ): void {
+    const dx = DIR_DX[dir];
+    const dz = DIR_DZ[dir];
+    let feedsInto = false;
+    let acceptsFrom = false;
+
+    const backM = this.getMachineAt(gx - dx, gz - dz);
+    if (backM) {
+      if (backM.type === 'belt' && backM.dir === dir) {
+        feedsInto = true;
+      } else if (backM.type === 'splitter' && backM.dir === dir) {
+        const ports = computeSplitterPortsInto(
+          backM.gx,
+          backM.gz,
+          backM.dir,
+          this.smartProbeSplitterScratch
+        );
+        if (
+          (ports.leftOutGx === gx && ports.leftOutGz === gz) ||
+          (ports.rightOutGx === gx && ports.rightOutGz === gz)
+        ) {
+          feedsInto = true;
+        }
+      } else if (backM.type === 'tunnel' && backM.dir === dir) {
+        const role = this.getTunnelRole(backM);
+        const partner = this.getTunnelPartner(backM);
+        // Output hoods (and unpaired entrance hoods) feed forward into (gx, gz)
+        if (role === 'output' || !partner) {
+          feedsInto = true;
+        }
+      } else if (backM.type === 'drill') {
+        const dfp = this.getMachineFootprint(backM);
+        const eject = computeMachineFrontEjectTileInto(
+          backM.gx,
+          backM.gz,
+          dfp.width,
+          dfp.height,
+          backM.dir,
+          this.smartProbeEjectScratch,
+          Boolean(backM.flipped)
+        );
+        if (eject.targetGx === gx && eject.targetGz === gz && backM.dir === dir) {
+          feedsInto = true;
+        }
+      }
+    }
+
+    const frontM = this.getMachineAt(gx + dx, gz + dz);
+    if (frontM) {
+      if (frontM.type === 'belt' && frontM.dir === dir) {
+        acceptsFrom = true;
+      } else if (frontM.type === 'splitter' && frontM.dir === dir) {
+        const ports = computeSplitterPortsInto(
+          frontM.gx,
+          frontM.gz,
+          frontM.dir,
+          this.smartProbeSplitterScratch
+        );
+        if (
+          (ports.leftGx - dx === gx && ports.leftGz - dz === gz) ||
+          (ports.rightGx - dx === gx && ports.rightGz - dz === gz)
+        ) {
+          acceptsFrom = true;
+        }
+      } else if (frontM.type === 'tunnel' && frontM.dir === dir) {
+        // Entrance underground belts accept inline rear feed; paired exits have a closed rear bulkhead
+        if (this.getTunnelRole(frontM) !== 'output') {
+          acceptsFrom = true;
+        }
+      }
+    }
+
+    out.feedsInto = feedsInto;
+    out.acceptsFrom = acceptsFrom;
+  }
+
+  /**
+   * Zero-allocation evaluation of whether placing an underground belt of `variantId` facing `dir`
+   * at `(gx, gz)` would act as an `'output'` exit paired with an upstream tunnel or an `'input'`
+   * entrance (optionally pairing with a downstream tunnel), writing directly into `out`.
+   */
+  private evaluateHypotheticalTunnelLinkInto(
+    variantId: string,
+    gx: number,
+    gz: number,
+    dir: CapytorioDirection,
+    out: CapytorioSmartPlacementPreview
+  ): void {
+    const maxSpan = CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[variantId] ?? 5;
+    const dx = DIR_DX[dir];
+    const dz = DIR_DZ[dir];
+    let upstreamCount = 0;
+    let nearestUpstream: CapytorioMachine | null = null;
+    let curGx = gx;
+    let curGz = gz;
+    for (let hop = 0; hop < 32; hop++) {
+      let foundPrev = false;
+      for (let dist = 1; dist <= maxSpan; dist++) {
+        const prevM = this.getMachineAt(curGx - dx * dist, curGz - dz * dist);
+        if (
+          prevM &&
+          prevM.type === 'tunnel' &&
+          prevM.dir === dir &&
+          (prevM.variantItemId ?? 'underground_belt') === variantId
+        ) {
+          if (upstreamCount === 0) nearestUpstream = prevM;
+          upstreamCount++;
+          curGx = prevM.gx;
+          curGz = prevM.gz;
+          foundPrev = true;
+          break;
+        }
+      }
+      if (!foundPrev) break;
+    }
+    if ((upstreamCount & 1) === 1) {
+      out.tunnelRole = 'output';
+      out.tunnelPartner = nearestUpstream;
+      return;
+    }
+    for (let dist = 1; dist <= maxSpan; dist++) {
+      const nextM = this.getMachineAt(gx + dx * dist, gz + dz * dist);
+      if (
+        nextM &&
+        nextM.type === 'tunnel' &&
+        nextM.dir === dir &&
+        (nextM.variantItemId ?? 'underground_belt') === variantId
+      ) {
+        out.tunnelRole = 'input';
+        out.tunnelPartner = nextM;
+        return;
+      }
+    }
+    out.tunnelRole = 'input';
+    out.tunnelPartner = null;
+  }
+
+  /**
+   * Zero-allocation unified smart placement preview resolver shared by live 3D hover ghosts,
+   * single-click placement, and `[R]` rotation so what the player sees is 100% what gets placed:
+   * - Belts: auto-aligns to feeding/receiving inline neighbors unless manually rotated on this tile.
+   * - Underground belts: inherits hovered belt dir, auto-completes unpaired upstream tunnels within
+   *   `maxSpan`, or aligns to inline belt neighbors, and reports exact `'input'`/`'output'` role + partner.
+   * - Splitters: auto-aligns to hovered/adjacent belts and picks the optimal 2x1/1x2 anchor that
+   *   avoids obstacles and straddles parallel 2-lane buses regardless of which lane is hovered.
+   */
+  public resolveSmartPlacementPreviewInto(
+    toolId: string,
+    hoveredGx: number,
+    hoveredGz: number,
+    out: CapytorioSmartPlacementPreview
+  ): CapytorioSmartPlacementPreview {
+    const curKey = tileKey(hoveredGx, hoveredGz);
+    if (this.manualDirLockTileKey !== null && this.manualDirLockTileKey !== curKey) {
+      this.manualDirLockTileKey = null;
+    }
+    const manualLocked = this.manualDirLockTileKey === curKey;
+    const resolved = resolveCapytorioPlaceableSpec(toolId);
+
+    out.tunnelRole = 'input';
+    out.tunnelPartner = null;
+
+    if (!resolved) {
+      out.dir = this.selectedDir;
+      out.anchorGx = hoveredGx;
+      out.anchorGz = hoveredGz;
+      out.width = 1;
+      out.height = 1;
+      return out;
+    }
+
+    if (isCapytorioSplitterToolId(resolved.id)) {
+      const sp = resolveIntelligentSplitterPlacementInto(
+        hoveredGx,
+        hoveredGz,
+        this.selectedDir,
+        manualLocked,
+        this.smartSplitterQuery,
+        this.smartSplitterResultScratch
+      );
+      out.dir = sp.dir;
+      out.anchorGx = sp.anchorGx;
+      out.anchorGz = sp.anchorGz;
+      out.width = sp.width;
+      out.height = sp.height;
+      return out;
+    }
+
+    if (isCapytorioUndergroundBeltToolId(resolved.id)) {
+      let dir: CapytorioDirection = this.selectedDir;
+      if (!manualLocked) {
+        const hoveredM = this.getMachineAt(hoveredGx, hoveredGz);
+        if (hoveredM && hoveredM.type === 'belt') {
+          dir = hoveredM.dir;
+        } else {
+          // Check if an unpaired same-tier entrance tunnel is directly upstream within maxSpan
+          const maxSpan = CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[resolved.id] ?? 5;
+          let matchedUpstreamDir: CapytorioDirection | null = null;
+          let matchedDist = Infinity;
+          for (let d = 0; d < 4; d++) {
+            const candDir = d as CapytorioDirection;
+            const dx = DIR_DX[candDir];
+            const dz = DIR_DZ[candDir];
+            for (let dist = 1; dist <= maxSpan; dist++) {
+              const candM = this.getMachineAt(hoveredGx - dx * dist, hoveredGz - dz * dist);
+              if (
+                candM &&
+                candM.type === 'tunnel' &&
+                candM.dir === candDir &&
+                (candM.variantItemId ?? 'underground_belt') === resolved.id
+              ) {
+                const role = this.getTunnelRole(candM);
+                const partner = this.getTunnelPartner(candM);
+                if (role === 'input' && !partner) {
+                  if (
+                    candDir === this.selectedDir ||
+                    matchedUpstreamDir === null ||
+                    dist < matchedDist
+                  ) {
+                    matchedUpstreamDir = candDir;
+                    matchedDist = dist;
+                    if (candDir === this.selectedDir) break;
+                  }
+                }
+                break;
+              }
+            }
+          }
+          if (matchedUpstreamDir !== null) {
+            dir = matchedUpstreamDir;
+          } else {
+            dir = inferSmartBeltPlacementDir(
+              hoveredGx,
+              hoveredGz,
+              this.selectedDir,
+              this.smartBeltNeighborQuery
+            );
+          }
+        }
+      }
+      this.evaluateHypotheticalTunnelLinkInto(resolved.id, hoveredGx, hoveredGz, dir, out);
+      out.dir = dir;
+      out.anchorGx = hoveredGx;
+      out.anchorGz = hoveredGz;
+      out.width = 1;
+      out.height = 1;
+      return out;
+    }
+
+    if (isCapytorioBeltToolId(resolved.id)) {
+      let dir: CapytorioDirection = this.selectedDir;
+      if (!manualLocked) {
+        const hoveredM = this.getMachineAt(hoveredGx, hoveredGz);
+        if (!hoveredM) {
+          dir = inferSmartBeltPlacementDir(
+            hoveredGx,
+            hoveredGz,
+            this.selectedDir,
+            this.smartBeltNeighborQuery
+          );
+        }
+      }
+      out.dir = dir;
+      out.anchorGx = hoveredGx;
+      out.anchorGz = hoveredGz;
+      out.width = 1;
+      out.height = 1;
+      return out;
+    }
+
+    const anchor = getCapytorioPlacementAnchor(hoveredGx, hoveredGz, resolved.id, this.selectedDir);
+    out.dir = this.selectedDir;
+    out.anchorGx = anchor.gx;
+    out.anchorGz = anchor.gz;
+    out.width = anchor.width;
+    out.height = anchor.height;
+    return out;
+  }
+
+  public resolveSmartPlacementPreview(
+    toolId: string,
+    hoveredGx: number,
+    hoveredGz: number
+  ): CapytorioSmartPlacementPreview {
+    const res = this.resolveSmartPlacementPreviewInto(
+      toolId,
+      hoveredGx,
+      hoveredGz,
+      this.smartPlacementPreviewScratch
+    );
+    return {
+      dir: res.dir,
+      anchorGx: res.anchorGx,
+      anchorGz: res.anchorGz,
+      width: res.width,
+      height: res.height,
+      tunnelRole: res.tunnelRole,
+      tunnelPartner: res.tunnelPartner,
+    };
+  }
+
   public createSmartBeltDragSession(
     toolId: string,
     startGx: number,
@@ -11698,6 +12090,8 @@ export class CapytorioFactoryEngine {
       lastTravelDir: null,
       placedCount: 0,
       reorientedCount: 0,
+      touchedKeys: new Set<string>(),
+      lastStepHadBelt: startBeltDir !== null,
     };
   }
 
@@ -11720,6 +12114,10 @@ export class CapytorioFactoryEngine {
         appliedDir: this.selectedDir,
         changedTiles,
       };
+    }
+
+    if (!session.touchedKeys) {
+      session.touchedKeys = new Set<string>();
     }
 
     const steps = computeSmartBeltDragSteps(
@@ -11758,6 +12156,8 @@ export class CapytorioFactoryEngine {
 
       const originM = this.getMachineAt(session.startGx, session.startGz);
       if (originM && originM.type === 'belt') {
+        session.touchedKeys.add(tileKey(session.startGx, session.startGz));
+        session.lastStepHadBelt = true;
         if (resolvedMode === 'forward') {
           if (this.setBeltDirectionAt(session.startGx, session.startGz, originTargetDir)) {
             reorientedDelta++;
@@ -11778,6 +12178,8 @@ export class CapytorioFactoryEngine {
         if (res.ok) {
           placedDelta++;
           session.placedCount++;
+          session.touchedKeys.add(tileKey(session.startGx, session.startGz));
+          session.lastStepHadBelt = true;
           changedTiles.push({ gx: session.startGx, gz: session.startGz, kind: 'place' });
         }
       }
@@ -11793,14 +12195,22 @@ export class CapytorioFactoryEngine {
       const prevGx = session.cursorGx;
       const prevGz = session.cursorGz;
       const targetDir = resolveSmartBeltStepTargetDir(activeFlowMode, step.travelDir);
-      this.selectedDir = targetDir;
 
       const existingM = this.getMachineAt(step.gx, step.gz);
+      const stepKey = tileKey(step.gx, step.gz);
       let stepHasBelt = false;
       let jumpedUnderground = false;
+      let skippedBacktrack = false;
 
       if (existingM) {
         if (existingM.type === 'belt') {
+          // Protect belts just laid during this same forward build drag from accidental
+          // 1-tile pointer/touch jitter backtracking 180 degrees onto our own fresh belt line.
+          const isSelfBacktrack =
+            session.allowPlace &&
+            activeFlowMode === 'forward' &&
+            session.touchedKeys.has(stepKey) &&
+            existingM.dir === oppositeCapytorioDir(targetDir);
           const isPerpendicularCrossingBelt =
             session.allowPlace &&
             activeFlowMode === 'forward' &&
@@ -11808,8 +12218,12 @@ export class CapytorioFactoryEngine {
             beltJumpMap !== null &&
             existingM.dir !== targetDir &&
             existingM.dir !== oppositeCapytorioDir(targetDir);
-          if (!isPerpendicularCrossingBelt) {
+          if (isSelfBacktrack) {
+            skippedBacktrack = true;
+          } else if (!isPerpendicularCrossingBelt) {
             stepHasBelt = true;
+            session.touchedKeys.add(stepKey);
+            this.selectedDir = targetDir;
             if (this.setBeltDirectionAt(step.gx, step.gz, targetDir)) {
               reorientedDelta++;
               session.reorientedCount++;
@@ -11818,8 +12232,9 @@ export class CapytorioFactoryEngine {
           }
         }
       } else if (session.allowPlace) {
-        // Check if we crossed one or more obstacle tiles (including perpendicular belts/tunnels)
-        // along this axis and can auto-jump with Underground belts!
+        this.selectedDir = targetDir;
+        // Check if we crossed one or more obstacle tiles (buildings, water, cliffs, or
+        // perpendicular belts/tunnels) along this axis and can auto-jump with Underground belts!
         if (
           session.autoUnderground !== false &&
           activeFlowMode === 'forward' &&
@@ -11828,12 +12243,16 @@ export class CapytorioFactoryEngine {
         ) {
           const backDx = -DIR_DX[step.travelDir];
           const backDz = -DIR_DZ[step.travelDir];
-          const behindM = this.getMachineAt(step.gx + backDx, step.gz + backDz);
+          const behindGx = step.gx + backDx;
+          const behindGz = step.gz + backDz;
+          const behindM = this.getMachineAt(behindGx, behindGz);
           const behindIsWater = isCapytorioWaterTerrain(
-            sampleCapytorioTerrain(step.gx + backDx, step.gz + backDz)
+            sampleCapytorioTerrain(behindGx, behindGz)
           );
+          const behindIsCliff = this.hasCliffAt(behindGx, behindGz);
           const behindIsObstacle =
             behindIsWater ||
+            behindIsCliff ||
             Boolean(behindM && behindM.type !== 'belt' && behindM.type !== 'tunnel') ||
             Boolean(
               behindM &&
@@ -11866,11 +12285,14 @@ export class CapytorioFactoryEngine {
                   exitGz: step.gz,
                   travelDir: step.travelDir,
                   undergroundAvailableCount: ugAvailable,
-                  canPlaceEntry: () => true,
+                  canPlaceEntry: (ex, ez) =>
+                    this.canFootprintFit(ex, ez, 1, 1, undefined, false, true),
                   canPlaceExit: (ex, ez) => this.canFootprintFit(ex, ez, 1, 1),
                 });
                 if (jump) {
                   // Demolish the pre-obstacle straight belt (100% refund) and install matched entry+exit tunnels
+                  const savedEntryToolId = candM.variantItemId ?? session.toolId;
+                  const savedEntryDir = candM.dir;
                   this.demolishAt(jump.entryGx, jump.entryGz);
                   if (allowAutoCraft) {
                     this.ensureAutoCraftSmartDragStock(jump.undergroundToolId, 2);
@@ -11881,21 +12303,29 @@ export class CapytorioFactoryEngine {
                     jump.entryGz,
                     jump.entryDir
                   );
-                  const rExit = this.placeMachine(
-                    jump.undergroundToolId,
-                    jump.exitGx,
-                    jump.exitGz,
-                    jump.exitDir
-                  );
+                  const rExit = rEntry.ok
+                    ? this.placeMachine(
+                        jump.undergroundToolId,
+                        jump.exitGx,
+                        jump.exitGz,
+                        jump.exitDir
+                      )
+                    : { ok: false };
                   if (rEntry.ok && rExit.ok) {
                     stepHasBelt = true;
                     jumpedUnderground = true;
                     placedDelta += 2;
                     session.placedCount += 2;
+                    session.touchedKeys.add(tileKey(jump.entryGx, jump.entryGz));
+                    session.touchedKeys.add(stepKey);
                     changedTiles.push(
                       { gx: jump.entryGx, gz: jump.entryGz, kind: 'place' },
                       { gx: jump.exitGx, gz: jump.exitGz, kind: 'place' }
                     );
+                  } else {
+                    // Roll back partial failure so the original pre-obstacle belt stays intact
+                    if (rEntry.ok) this.demolishAt(jump.entryGx, jump.entryGz);
+                    this.placeMachine(savedEntryToolId, jump.entryGx, jump.entryGz, savedEntryDir);
                   }
                 }
                 break;
@@ -11913,6 +12343,7 @@ export class CapytorioFactoryEngine {
             stepHasBelt = true;
             placedDelta++;
             session.placedCount++;
+            session.touchedKeys.add(stepKey);
             changedTiles.push({ gx: step.gx, gz: step.gz, kind: 'place' });
           }
         }
@@ -11921,11 +12352,24 @@ export class CapytorioFactoryEngine {
       if (
         stepHasBelt &&
         !jumpedUnderground &&
+        !skippedBacktrack &&
         activeFlowMode === 'forward' &&
         session.lastTravelDir !== null &&
-        step.travelDir !== session.lastTravelDir
+        step.travelDir !== session.lastTravelDir &&
+        step.travelDir !== oppositeCapytorioDir(session.lastTravelDir)
       ) {
-        if (this.setBeltDirectionAt(prevGx, prevGz, targetDir)) {
+        // Only pivot the corner tile if we actually placed/touched it in this drag or it was
+        // aligned with our prior travel leg — never corrupt an untouched perpendicular belt we hopped!
+        const prevKey = tileKey(prevGx, prevGz);
+        const prevM = this.getMachineAt(prevGx, prevGz);
+        const prevOwnedOrAligned = Boolean(
+          prevM &&
+            prevM.type === 'belt' &&
+            (session.touchedKeys.has(prevKey) ||
+              prevM.dir === session.lastTravelDir ||
+              session.lastStepHadBelt)
+        );
+        if (prevOwnedOrAligned && this.setBeltDirectionAt(prevGx, prevGz, targetDir)) {
           reorientedDelta++;
           session.reorientedCount++;
           changedTiles.push({ gx: prevGx, gz: prevGz, kind: 'reorient' });
@@ -11934,7 +12378,10 @@ export class CapytorioFactoryEngine {
 
       session.cursorGx = step.gx;
       session.cursorGz = step.gz;
-      session.lastTravelDir = step.travelDir;
+      if (!skippedBacktrack) {
+        session.lastTravelDir = step.travelDir;
+      }
+      session.lastStepHadBelt = stepHasBelt;
     }
 
     return {
@@ -11960,7 +12407,25 @@ export class CapytorioFactoryEngine {
     const resolved = resolveCapytorioPlaceableSpec(toolId);
     if (!resolved || resolved.baseType !== 'tunnel') return null;
     const startM = this.getMachineAt(startGx, startGz);
-    const startBeltDir = startM && startM.type === 'belt' ? startM.dir : null;
+    let startBeltDir: CapytorioDirection | null =
+      startM && startM.type === 'belt' ? startM.dir : null;
+    if (startBeltDir === null && !startM) {
+      const inferred = inferSmartBeltPlacementDir(
+        startGx,
+        startGz,
+        this.selectedDir,
+        this.smartBeltNeighborQuery
+      );
+      // Only lock inferred direction as startBeltDir if an adjacent feeder/receiver actively suggested it
+      _smartDirProbe: {
+        const probe: SmartBeltTileSignal = { feedsInto: false, acceptsFrom: false };
+        this.probeSmartBeltNeighborDir(startGx, startGz, inferred, probe);
+        if (probe.feedsInto || probe.acceptsFrom) {
+          startBeltDir = inferred;
+        }
+        break _smartDirProbe;
+      }
+    }
     return {
       toolId: resolved.id,
       autoCraft,
@@ -11985,7 +12450,7 @@ export class CapytorioFactoryEngine {
    * - Clears & refunds straight same-direction regular belts strictly between the hoods while
    *   preserving perpendicular crossing belts, pipes, splitters, and machines untouched
    * - Restores belts cleanly if the player shortens the span before releasing
-   * - Chains automatically to a fresh underground pair when dragging straight past `maxSpan + 1`
+   * - Chains automatically to a fresh underground pair when dragging straight past `maxSpan`
    */
   public stepSmartUndergroundBeltDrag(
     session: SmartUndergroundBeltDragSession,
@@ -12075,11 +12540,11 @@ export class CapytorioFactoryEngine {
       this.selectedDir = flowDir;
     }
 
-    // 2. Chain to a fresh underground pair if dragging straight past maxSpan + 1
+    // 2. Chain to a fresh underground pair if dragging straight past maxSpan
     if (
       session.travelDir !== null &&
       travelDir === session.travelDir &&
-      spanDist > session.maxSpan + 1 &&
+      spanDist > session.maxSpan &&
       session.currentExitGx !== null &&
       session.currentExitGz !== null
     ) {
@@ -12120,8 +12585,8 @@ export class CapytorioFactoryEngine {
       }
     }
 
-    // 3. Slide exit hood to targetDist along straight axis (clamped to maxSpan + 1)
-    const targetDist = Math.min(spanDist, session.maxSpan + 1);
+    // 3. Slide exit hood to targetDist along straight axis (clamped strictly to maxSpan so resolveTunnelTopology pairs!)
+    const targetDist = Math.min(spanDist, session.maxSpan);
     const tDx = DIR_DX[travelDir];
     const tDz = DIR_DZ[travelDir];
     const targetExitGx = session.anchorEntryGx + tDx * targetDist;
@@ -17977,6 +18442,22 @@ export class CapytorioFactoryEngine {
     this.powerDirty = false;
   }
 
+  private isBeltLaneProgressClear(
+    target: CapytorioMachine,
+    lane: 0 | 1,
+    cand: number,
+    minAcceptGapProg: number
+  ): boolean {
+    for (let i = 0; i < target.beltItems.length; i++) {
+      const existing = target.beltItems[i];
+      if ((existing.lane ?? 0) !== lane) continue;
+      if (Math.abs(existing.progress - cand) < minAcceptGapProg) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private tryAcceptItemIntoTarget(
     target: CapytorioMachine,
     item: CapytorioItemId,
@@ -18297,23 +18778,82 @@ export class CapytorioFactoryEngine {
         }
 
         let chosenProgress = -1;
-        if (target.type === 'tunnel' && (isLeftSide || isRightSide)) {
-          // Side-loading onto the exposed open belt half of an underground belt (rear half on entrance, front half on exit)
+        if (
+          !isInserterDrop &&
+          (isLeftSide || isRightSide) &&
+          (preferredLane === 0 || preferredLane === 1)
+        ) {
+          // Physical lane-aligned perpendicular side-loading:
+          // - Feeder's downstream lane enters at 0.5 + BELT_LANE_OFFSET_M / TILE_SIZE (~0.696)
+          // - Feeder's upstream lane enters at 0.5 - BELT_LANE_OFFSET_M / TILE_SIZE (~0.304)
+          // Bounded strictly within the incoming lane's zone so items never jump sideways to 0.45
+          // or teleport backwards to 0.125 behind the perpendicular feeder belt.
+          const zone = computeBeltSideLoadZoneInto(
+            isLeftSide,
+            preferredLane,
+            CAPYTORIO_TILE_SIZE,
+            BELT_LANE_OFFSET_M,
+            endFlushProg,
+            this.sideLoadZoneScratch
+          );
+          if (target.type === 'tunnel') {
+            // Side-loading onto an underground belt always places onto its exposed open belt half
+            // (rear half ~0.304 on entrance, front half ~0.696 on exit) without teleporting under the hood.
+            const laneOffsetProg = BELT_LANE_OFFSET_M / CAPYTORIO_TILE_SIZE;
+            if (tunnelRole === 'input') {
+              zone.centerProg = 0.5 - laneOffsetProg;
+              zone.minProg = 0.22;
+              zone.maxProg = 0.46;
+            } else {
+              zone.centerProg = Math.min(endFlushProg, 0.5 + laneOffsetProg);
+              zone.minProg = 0.54;
+              zone.maxProg = endFlushProg;
+            }
+          }
+          if (this.isBeltLaneProgressClear(target, lane, zone.centerProg, minAcceptGapProg)) {
+            chosenProgress = zone.centerProg;
+          } else {
+            // Try flush-packing directly behind a blocking item ahead (or just ahead of one behind)
+            // strictly inside the incoming lane's physical footprint [zone.minProg, zone.maxProg]
+            let bestDist = Infinity;
+            for (let i = 0; i < target.beltItems.length; i++) {
+              const existing = target.beltItems[i];
+              if ((existing.lane ?? 0) !== lane) continue;
+              if (Math.abs(existing.progress - zone.centerProg) >= minAcceptGapProg) continue;
+              const behindCand = existing.progress - minGapProg;
+              if (
+                behindCand >= zone.minProg &&
+                behindCand <= zone.maxProg &&
+                this.isBeltLaneProgressClear(target, lane, behindCand, minAcceptGapProg)
+              ) {
+                const d = Math.abs(behindCand - zone.centerProg);
+                if (d < bestDist) {
+                  bestDist = d;
+                  chosenProgress = behindCand;
+                }
+              }
+              const aheadCand = existing.progress + minGapProg;
+              if (
+                aheadCand >= zone.minProg &&
+                aheadCand <= zone.maxProg &&
+                this.isBeltLaneProgressClear(target, lane, aheadCand, minAcceptGapProg)
+              ) {
+                const d = Math.abs(aheadCand - zone.centerProg);
+                if (d < bestDist) {
+                  bestDist = d;
+                  chosenProgress = aheadCand;
+                }
+              }
+            }
+          }
+        } else if (target.type === 'tunnel' && (isLeftSide || isRightSide)) {
+          // Non-belt side drop (inserter/drill) onto the exposed open belt half of an underground belt
           const cand0 = tunnelRole === 'output' ? 0.68 : 0.24;
           const cand1 = tunnelRole === 'output' ? 0.86 : 0.08;
           const cand2 = tunnelRole === 'output' ? 0.54 : 0.40;
           for (let ci = 0; ci < 3; ci++) {
             const cand = ci === 0 ? cand0 : ci === 1 ? cand1 : cand2;
-            let blocked = false;
-            for (let i = 0; i < target.beltItems.length; i++) {
-              const existing = target.beltItems[i];
-              if ((existing.lane ?? 0) !== lane) continue;
-              if (Math.abs(existing.progress - cand) < minAcceptGapProg) {
-                blocked = true;
-                break;
-              }
-            }
-            if (!blocked) {
+            if (this.isBeltLaneProgressClear(target, lane, cand, minAcceptGapProg)) {
               chosenProgress = cand;
               break;
             }
@@ -18328,16 +18868,7 @@ export class CapytorioFactoryEngine {
               cand = endFlushProg - (c - 1) * minGapProg;
               if (cand > 0.55 || cand < 0.01) continue;
             }
-            let blocked = false;
-            for (let i = 0; i < target.beltItems.length; i++) {
-              const existing = target.beltItems[i];
-              if ((existing.lane ?? 0) !== lane) continue;
-              if (Math.abs(existing.progress - cand) < minAcceptGapProg) {
-                blocked = true;
-                break;
-              }
-            }
-            if (!blocked) {
+            if (this.isBeltLaneProgressClear(target, lane, cand, minAcceptGapProg)) {
               chosenProgress = cand;
               break;
             }

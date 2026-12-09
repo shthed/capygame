@@ -544,3 +544,319 @@ export function resolveSmartBeltStepTargetDir(
   return flowMode === 'reverse_pull' ? oppositeCapytorioDir(travelDir) : travelDir;
 }
 
+/**
+ * Returns true if the given tool/item ID places a Splitter tier.
+ */
+export function isCapytorioSplitterToolId(toolOrType: string): boolean {
+  return (
+    toolOrType === 'splitter' ||
+    toolOrType === 'fast_splitter' ||
+    toolOrType === 'express_splitter' ||
+    toolOrType === 'turbo_splitter'
+  );
+}
+
+/**
+ * Returns true if the given tool/item ID places an Underground Belt tier.
+ */
+export function isCapytorioUndergroundBeltToolId(toolOrType: string): boolean {
+  return (
+    toolOrType === 'tunnel' ||
+    toolOrType === 'underground_belt' ||
+    toolOrType === 'fast_underground_belt' ||
+    toolOrType === 'express_underground_belt' ||
+    toolOrType === 'turbo_underground_belt'
+  );
+}
+
+export interface BeltSideLoadZone {
+  isDownstream: boolean;
+  centerProg: number;
+  minProg: number;
+  maxProg: number;
+}
+
+/**
+ * Zero-allocation computation of the exact physical progress zone (`0..1`) where a
+ * perpendicular feeder belt's `feederLane` (`0` = left, `1` = right relative to feeder travel)
+ * meets a straight receiving belt tile when side-loading from the target's left (`isLeftSide`)
+ * or right (`!isLeftSide`) edge.
+ *
+ * - Feeder's left lane approaching from target's left side (`isLeftSide && feederLane === 0`)
+ *   and feeder's right lane approaching from target's right side (`!isLeftSide && feederLane === 1`)
+ *   physically align with the target's downstream half (`0.5 + laneOffsetM / tileSize ≈ 0.696`).
+ * - The opposite feeder lane aligns with the target's upstream half (`0.5 - laneOffsetM / tileSize ≈ 0.304`).
+ * - Bounded `[minProg, maxProg]` prevents items from teleporting backwards to `0.125` behind the
+ *   feeder belt or jumping laterally across the tile center.
+ */
+export function computeBeltSideLoadZoneInto(
+  isLeftSide: boolean,
+  feederLane: 0 | 1,
+  tileSize: number,
+  laneOffsetM: number,
+  endFlushProg: number,
+  out: BeltSideLoadZone
+): BeltSideLoadZone {
+  const isDownstream = (isLeftSide && feederLane === 0) || (!isLeftSide && feederLane === 1);
+  const laneOffsetProg = tileSize > 1e-6 ? laneOffsetM / tileSize : 0.196;
+  out.isDownstream = isDownstream;
+  if (isDownstream) {
+    out.centerProg = Math.min(endFlushProg, 0.5 + laneOffsetProg);
+    out.minProg = 0.54;
+    out.maxProg = endFlushProg;
+  } else {
+    out.centerProg = Math.max(0.22, 0.5 - laneOffsetProg);
+    out.minProg = 0.22;
+    out.maxProg = 0.46;
+  }
+  return out;
+}
+
+export function computeBeltSideLoadZone(
+  isLeftSide: boolean,
+  feederLane: 0 | 1,
+  tileSize: number,
+  laneOffsetM: number,
+  endFlushProg: number = 0.875
+): BeltSideLoadZone {
+  return computeBeltSideLoadZoneInto(
+    isLeftSide,
+    feederLane,
+    tileSize,
+    laneOffsetM,
+    endFlushProg,
+    { isDownstream: false, centerProg: 0.5, minProg: 0.22, maxProg: 0.46 }
+  );
+}
+
+export interface SmartBeltTileSignal {
+  /** True if the neighbor tile actively feeds straight into `(gx, gz)` along `dir`. */
+  feedsInto: boolean;
+  /** True if the neighbor tile directly accepts straight output from `(gx, gz)` along `dir`. */
+  acceptsFrom: boolean;
+}
+
+export interface SmartBeltNeighborQuery {
+  /**
+   * Evaluates whether the adjacent tile at `(gx - dx[dir], gz - dz[dir])` feeds straight into
+   * `(gx, gz)` along `dir` (e.g. belt, splitter output port, tunnel output or unpaired tunnel,
+   * or mining drill front eject), and whether `(gx + dx[dir], gz + dz[dir])` accepts straight
+   * input from `(gx, gz)` along `dir` (e.g. belt/splitter/tunnel-input facing `dir`).
+   */
+  probeDir: (gx: number, gz: number, dir: CapytorioGridDir, out: SmartBeltTileSignal) => void;
+}
+
+const _smartDirSignalScratch: SmartBeltTileSignal = { feedsInto: false, acceptsFrom: false };
+
+function pickDirFromBitmask(
+  mask: number,
+  fallbackDir: CapytorioGridDir
+): CapytorioGridDir | null {
+  if (mask === 0) return null;
+  if ((mask & (1 << fallbackDir)) !== 0) return fallbackDir;
+  let first: CapytorioGridDir | null = null;
+  let count = 0;
+  for (let d = 0; d < 4; d++) {
+    if ((mask & (1 << d)) !== 0) {
+      if (first === null) first = d as CapytorioGridDir;
+      count++;
+    }
+  }
+  return count === 1 ? first : null;
+}
+
+/**
+ * Infers the most natural belt/underground flow direction at `(gx, gz)` from adjacent logistics:
+ * 1. Bridging a collinear gap (both feeding behind AND accepting ahead in direction `d`).
+ * 2. Continuing inline from an adjacent belt/splitter/tunnel/drill feeding into `(gx, gz)`.
+ * 3. Connecting inline into the rear of an adjacent belt/splitter/tunnel ahead of `(gx, gz)`.
+ * Falls back cleanly to `fallbackDir` when open or genuinely ambiguous (preferring `fallbackDir`
+ * if multiple candidates tie).
+ */
+export function inferSmartBeltPlacementDir(
+  gx: number,
+  gz: number,
+  fallbackDir: CapytorioGridDir,
+  query: SmartBeltNeighborQuery
+): CapytorioGridDir {
+  let bridgeMask = 0;
+  let feedMask = 0;
+  let acceptMask = 0;
+
+  for (let d = 0; d < 4; d++) {
+    const dir = d as CapytorioGridDir;
+    _smartDirSignalScratch.feedsInto = false;
+    _smartDirSignalScratch.acceptsFrom = false;
+    query.probeDir(gx, gz, dir, _smartDirSignalScratch);
+    const bit = 1 << d;
+    if (_smartDirSignalScratch.feedsInto && _smartDirSignalScratch.acceptsFrom) {
+      bridgeMask |= bit;
+    }
+    if (_smartDirSignalScratch.feedsInto) {
+      feedMask |= bit;
+    }
+    if (_smartDirSignalScratch.acceptsFrom) {
+      acceptMask |= bit;
+    }
+  }
+
+  const bridgePick = pickDirFromBitmask(bridgeMask, fallbackDir);
+  if (bridgePick !== null) return bridgePick;
+
+  const feedPick = pickDirFromBitmask(feedMask, fallbackDir);
+  if (feedPick !== null) return feedPick;
+
+  const acceptPick = pickDirFromBitmask(acceptMask, fallbackDir);
+  if (acceptPick !== null) return acceptPick;
+
+  return fallbackDir;
+}
+
+export interface IntelligentSplitterPlacementResult {
+  dir: CapytorioGridDir;
+  anchorGx: number;
+  anchorGz: number;
+  width: number;
+  height: number;
+}
+
+export interface IntelligentSplitterQuery extends SmartBeltNeighborQuery {
+  /** Returns the direction of an existing regular belt at `(gx, gz)`, or `null` if none. */
+  getBeltDirAt: (gx: number, gz: number) => CapytorioGridDir | null;
+  /** Returns true if a splitter footprint `(anchorGx, anchorGz, width, height)` can legally fit (fast-replacing belts). */
+  canSplitterFitAt: (anchorGx: number, anchorGz: number, width: number, height: number) => boolean;
+}
+
+function scoreSplitterAnchorCandidate(
+  ax: number,
+  az: number,
+  width: number,
+  height: number,
+  isVerticalFootprint: boolean,
+  dir: CapytorioGridDir,
+  isDefault: boolean,
+  query: IntelligentSplitterQuery
+): number {
+  let score = isDefault ? 5 : 0;
+  if (query.canSplitterFitAt(ax, az, width, height)) {
+    score += 1000;
+  }
+  const p0x = ax;
+  const p0z = az;
+  const p1x = isVerticalFootprint ? ax : ax + 1;
+  const p1z = isVerticalFootprint ? az + 1 : az;
+
+  // Score matching belts directly inside each port tile
+  const b0 = query.getBeltDirAt(p0x, p0z);
+  if (b0 === dir) score += 120;
+  else if (b0 !== null) score += 15;
+
+  const b1 = query.getBeltDirAt(p1x, p1z);
+  if (b1 === dir) score += 120;
+  else if (b1 !== null) score += 15;
+
+  // Score connected inputs behind & outputs ahead of both splitter ports
+  _smartDirSignalScratch.feedsInto = false;
+  _smartDirSignalScratch.acceptsFrom = false;
+  query.probeDir(p0x, p0z, dir, _smartDirSignalScratch);
+  if (_smartDirSignalScratch.feedsInto) score += 45;
+  if (_smartDirSignalScratch.acceptsFrom) score += 45;
+
+  _smartDirSignalScratch.feedsInto = false;
+  _smartDirSignalScratch.acceptsFrom = false;
+  query.probeDir(p1x, p1z, dir, _smartDirSignalScratch);
+  if (_smartDirSignalScratch.feedsInto) score += 45;
+  if (_smartDirSignalScratch.acceptsFrom) score += 45;
+
+  return score;
+}
+
+/**
+ * Zero-allocation intelligent 2x1 / 1x2 Splitter placement resolver:
+ * 1. Auto-aligns `dir` to a hovered belt or adjacent inline belt/splitter/tunnel/drill (unless `manualDirLocked`).
+ * 2. Evaluates BOTH 2-tile anchor positions covering `(hoveredGx, hoveredGz)` and selects the one that:
+ *    - Fits cleanly without overlapping solid machines/water/cliffs (auto-shifting away from obstacles!),
+ *    - Straddles BOTH lanes of a parallel 2-belt bus regardless of which belt is hovered,
+ *    - Aligns maximum input/output belt connections behind and ahead of both splitter ports.
+ */
+export function resolveIntelligentSplitterPlacementInto(
+  hoveredGx: number,
+  hoveredGz: number,
+  preferredDir: CapytorioGridDir,
+  manualDirLocked: boolean,
+  query: IntelligentSplitterQuery,
+  out: IntelligentSplitterPlacementResult
+): IntelligentSplitterPlacementResult {
+  let dir: CapytorioGridDir = preferredDir;
+  if (!manualDirLocked) {
+    const hoveredBeltDir = query.getBeltDirAt(hoveredGx, hoveredGz);
+    if (hoveredBeltDir !== null) {
+      dir = hoveredBeltDir;
+    } else {
+      dir = inferSmartBeltPlacementDir(hoveredGx, hoveredGz, preferredDir, query);
+    }
+  }
+
+  const isVerticalFootprint = dir === 1 || dir === 3;
+  const width = isVerticalFootprint ? 1 : 2;
+  const height = isVerticalFootprint ? 2 : 1;
+
+  // Two candidate top-left anchors that both include (hoveredGx, hoveredGz):
+  // Candidate 0 = default (hx, hz), Candidate 1 = shifted (hx - 1, hz) or (hx, hz - 1)
+  const cand0Gx = hoveredGx;
+  const cand0Gz = hoveredGz;
+  const cand1Gx = isVerticalFootprint ? hoveredGx : hoveredGx - 1;
+  const cand1Gz = isVerticalFootprint ? hoveredGz - 1 : hoveredGz;
+
+  const s0 = scoreSplitterAnchorCandidate(
+    cand0Gx,
+    cand0Gz,
+    width,
+    height,
+    isVerticalFootprint,
+    dir,
+    true,
+    query
+  );
+  const s1 = scoreSplitterAnchorCandidate(
+    cand1Gx,
+    cand1Gz,
+    width,
+    height,
+    isVerticalFootprint,
+    dir,
+    false,
+    query
+  );
+
+  out.dir = dir;
+  out.width = width;
+  out.height = height;
+  if (s1 > s0) {
+    out.anchorGx = cand1Gx;
+    out.anchorGz = cand1Gz;
+  } else {
+    out.anchorGx = cand0Gx;
+    out.anchorGz = cand0Gz;
+  }
+  return out;
+}
+
+export function resolveIntelligentSplitterPlacement(
+  hoveredGx: number,
+  hoveredGz: number,
+  preferredDir: CapytorioGridDir,
+  manualDirLocked: boolean,
+  query: IntelligentSplitterQuery
+): IntelligentSplitterPlacementResult {
+  return resolveIntelligentSplitterPlacementInto(
+    hoveredGx,
+    hoveredGz,
+    preferredDir,
+    manualDirLocked,
+    query,
+    { dir: preferredDir, anchorGx: hoveredGx, anchorGz: hoveredGz, width: 2, height: 1 }
+  );
+}
+
+

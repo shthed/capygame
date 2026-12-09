@@ -43,6 +43,7 @@ import {
   tileKey,
   type CapytorioBlueprintEntry,
   type CapytorioMachine,
+  type CapytorioSmartPlacementPreview,
   type CapytorioTerrainSample,
 } from '../sim/CapytorioFactoryEngine';
 import {
@@ -2229,9 +2230,28 @@ export class Capytorio3DRenderer {
   // Cursor, directional build ghost, clipboard blueprint ghost & inspector ring
   private cursorGroup = new THREE.Group();
   private cursorFrameMat: THREE.MeshStandardMaterial;
-  private ghostArrowMesh: THREE.Mesh;
+  private ghostArrowMat: THREE.MeshBasicMaterial;
+  private ghostArrowOutlineMat: THREE.MeshBasicMaterial;
+  private ghostArrowMesh: THREE.Group;
+  private ghostArrowSecondary: THREE.Group;
+  private ghostArrowSubChevron: THREE.Group;
   private ghostBodyMesh: THREE.Mesh;
   private inspectRingMesh: THREE.Mesh;
+  private inspectArrowGroup = new THREE.Group();
+  private inspectArrowMat: THREE.MeshBasicMaterial;
+  private inspectArrowPrimary: THREE.Group;
+  private inspectArrowSecondary: THREE.Group;
+  private tunnelLinkBarMat: THREE.MeshBasicMaterial;
+  private tunnelLinkBarMesh: THREE.Mesh;
+  private readonly smartPreviewScratch: CapytorioSmartPlacementPreview = {
+    dir: 1,
+    anchorGx: 0,
+    anchorGz: 0,
+    width: 1,
+    height: 1,
+    tunnelRole: 'input',
+    tunnelPartner: null,
+  };
   private tutorialBeaconGroup = new THREE.Group();
   private tutorialBeaconRing: THREE.Mesh;
   private tutorialBeaconPillar: THREE.Mesh;
@@ -3419,13 +3439,13 @@ export class Capytorio3DRenderer {
     this.sharedGeometries.push(trunkGeo, canopyGeo, orangeGeo);
     this.sharedMaterials.push(trunkMat, canopyMat, orangeMat);
 
-    // 5. Build Ghost & Ground Cursor Overlay
+    // 5. Build Ghost, High-Contrast Orientation Arrows & Ground Cursor Overlay
     this.cursorFrameMat = new THREE.MeshStandardMaterial({
       color: 0x22c55e,
       emissive: 0x16a34a,
       emissiveIntensity: 0.55,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.34,
       depthWrite: false,
     });
     const ghostPlateGeo = new THREE.BoxGeometry(
@@ -3439,13 +3459,116 @@ export class Capytorio3DRenderer {
     this.ghostBodyMesh.userData.ignoreCameraFade = true;
     this.cursorGroup.add(this.ghostBodyMesh);
 
-    const arrowGeo = new THREE.ConeGeometry(0.42, 0.95, 4);
-    arrowGeo.rotateX(-Math.PI * 0.5);
-    this.ghostArrowMesh = new THREE.Mesh(arrowGeo, this.cursorFrameMat);
-    this.ghostArrowMesh.position.set(0, 0.42, -0.35);
-    this.ghostArrowMesh.userData.ignoreCameraFade = true;
+    // High-contrast flat arrow pointing -Z: wide arrowhead + bold shaft over a dark backing outline
+    // so orientation pops unmistakably over grass, concrete, snow, sand, lava, and dark belt steel.
+    const buildFlatArrowGeo = (scaleW: number, scaleL: number, thickness: number): THREE.BufferGeometry => {
+      const shape = new THREE.Shape();
+      const hw = 0.54 * scaleW;
+      const sw = 0.22 * scaleW;
+      const tipY = 0.66 * scaleL;
+      const neckY = 0.02 * scaleL;
+      const tailY = -0.62 * scaleL;
+      shape.moveTo(0, tipY);
+      shape.lineTo(hw, neckY);
+      shape.lineTo(sw, neckY);
+      shape.lineTo(sw, tailY);
+      shape.lineTo(-sw, tailY);
+      shape.lineTo(-sw, neckY);
+      shape.lineTo(-hw, neckY);
+      shape.closePath();
+      const geo = new THREE.ExtrudeGeometry(shape, {
+        depth: thickness,
+        bevelEnabled: false,
+      });
+      // Shape +Y maps to local -Z (forward) after rotateX(-PI/2)
+      geo.rotateX(-Math.PI * 0.5);
+      return geo;
+    };
+
+    const arrowOutlineGeo = buildFlatArrowGeo(1.18, 1.14, 0.035);
+    const arrowFillGeo = buildFlatArrowGeo(0.98, 0.98, 0.055);
+    arrowFillGeo.translate(0, 0.02, 0);
+
+    this.ghostArrowOutlineMat = new THREE.MeshBasicMaterial({
+      color: 0x0b1220,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    this.ghostArrowMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.98,
+      depthWrite: false,
+    });
+    this.inspectArrowMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+    });
+
+    const createArrowRig = (fillMat: THREE.Material, scale: number = 1.0): THREE.Group => {
+      const rig = new THREE.Group();
+      rig.userData.ignoreCameraFade = true;
+      const outline = new THREE.Mesh(arrowOutlineGeo, this.ghostArrowOutlineMat);
+      outline.renderOrder = 11;
+      outline.userData.ignoreCameraFade = true;
+      const fill = new THREE.Mesh(arrowFillGeo, fillMat);
+      fill.renderOrder = 12;
+      fill.userData.ignoreCameraFade = true;
+      rig.add(outline);
+      rig.add(fill);
+      if (scale !== 1.0) rig.scale.setScalar(scale);
+      return rig;
+    };
+
+    this.ghostArrowMesh = createArrowRig(this.ghostArrowMat, 1.0);
+    this.ghostArrowMesh.position.set(0, 0.72, 0);
     this.cursorGroup.add(this.ghostArrowMesh);
+
+    this.ghostArrowSecondary = createArrowRig(this.ghostArrowMat, 1.0);
+    this.ghostArrowSecondary.visible = false;
+    this.cursorGroup.add(this.ghostArrowSecondary);
+
+    this.ghostArrowSubChevron = createArrowRig(this.ghostArrowMat, 0.72);
+    this.ghostArrowSubChevron.visible = false;
+    this.cursorGroup.add(this.ghostArrowSubChevron);
+
     this.root.add(this.cursorGroup);
+
+    // Inspected / recently-rotated existing machine high-contrast orientation arrow rig
+    this.inspectArrowGroup.visible = false;
+    this.inspectArrowGroup.userData.ignoreCameraFade = true;
+    this.inspectArrowPrimary = createArrowRig(this.inspectArrowMat, 0.96);
+    this.inspectArrowSecondary = createArrowRig(this.inspectArrowMat, 0.96);
+    this.inspectArrowSecondary.visible = false;
+    this.inspectArrowGroup.add(this.inspectArrowPrimary);
+    this.inspectArrowGroup.add(this.inspectArrowSecondary);
+    this.root.add(this.inspectArrowGroup);
+
+    // Glowing elevated connector bar showing underground belt pairing span & direction
+    const tunnelLinkBarGeo = new THREE.BoxGeometry(0.32, 0.08, 1.0);
+    this.tunnelLinkBarMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+    });
+    this.tunnelLinkBarMesh = new THREE.Mesh(tunnelLinkBarGeo, this.tunnelLinkBarMat);
+    this.tunnelLinkBarMesh.visible = false;
+    this.tunnelLinkBarMesh.renderOrder = 10;
+    this.tunnelLinkBarMesh.userData.ignoreCameraFade = true;
+    this.root.add(this.tunnelLinkBarMesh);
+
+    this.sharedGeometries.push(ghostPlateGeo, arrowOutlineGeo, arrowFillGeo, tunnelLinkBarGeo);
+    this.sharedMaterials.push(
+      this.cursorFrameMat,
+      this.ghostArrowOutlineMat,
+      this.ghostArrowMat,
+      this.inspectArrowMat,
+      this.tunnelLinkBarMat
+    );
 
     // Inspected machine selection halo
     const ringGeo = new THREE.RingGeometry(1.15, 1.38, 24);
@@ -3654,9 +3777,8 @@ export class Capytorio3DRenderer {
     this.altModeRoot.userData.ignoreCameraFade = true;
     this.root.add(this.altModeRoot);
 
-    this.sharedGeometries.push(ghostPlateGeo, arrowGeo, ringGeo, bpTileGeo);
+    this.sharedGeometries.push(ringGeo, bpTileGeo);
     this.sharedMaterials.push(
-      this.cursorFrameMat,
       ringMat,
       bpTileMat,
       this.altModePlaceholderMat,
@@ -5255,6 +5377,39 @@ export class Capytorio3DRenderer {
       rotorR.position.set(halfSpan, 1.03, -0.06);
       g.add(rotorR);
 
+      // Twin crisp bright-yellow directional flow arrows atop the splitter bridge pointing -Z (output side)
+      const splitArrowBacking = new THREE.Mesh(
+        this.getCachedMachineGeo('split_dir_arrow_backing', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const sx of [-halfSpan, halfSpan]) {
+            const plate = new THREE.BoxGeometry(0.76, 0.04, 0.86);
+            plate.translate(sx, 0.98, -0.02);
+            parts.push(plate);
+          }
+          return mergeSimpleIndexedGeometries(parts);
+        }),
+        this.matSteelDark
+      );
+      g.add(splitArrowBacking);
+
+      const splitDirArrows = new THREE.Mesh(
+        this.getCachedMachineGeo('split_dir_arrows', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const sx of [-halfSpan, halfSpan]) {
+            const head = new THREE.ConeGeometry(0.32, 0.44, 3);
+            head.scale(1.0, 1.0, 0.24);
+            head.rotateX(-Math.PI * 0.5);
+            head.translate(sx, 1.04, -0.18);
+            const shaft = new THREE.BoxGeometry(0.20, 0.06, 0.34);
+            shaft.translate(sx, 1.04, 0.16);
+            parts.push(head, shaft);
+          }
+          return mergeSimpleIndexedGeometries(parts);
+        }),
+        this.matTunnelArrowYellow
+      );
+      g.add(splitDirArrows);
+
       g.userData.splitRotorL = rotorL;
       g.userData.splitRotorR = rotorR;
     } else if (type === 'tunnel') {
@@ -5481,15 +5636,15 @@ export class Capytorio3DRenderer {
         // Crisp solid bright-yellow directional arrow on top of the sloped hood ALWAYS pointing -Z (flow direction!)
         const dirArrow = new THREE.Mesh(
           this.getCachedMachineGeo(`tun_hood_dir_arrow_${roleTag}`, () => {
-            const head = new THREE.ConeGeometry(0.28, 0.42, 3);
-            head.scale(1.0, 1.0, 0.22);
+            const head = new THREE.ConeGeometry(0.40, 0.56, 3);
+            head.scale(1.0, 1.0, 0.24);
             head.rotateX(-Math.PI * 0.5);
-            head.translate(0, 0, -0.1);
-            const shaft = new THREE.BoxGeometry(0.18, 0.05, 0.24);
-            shaft.translate(0, 0, 0.17);
+            head.translate(0, 0, -0.14);
+            const shaft = new THREE.BoxGeometry(0.24, 0.065, 0.34);
+            shaft.translate(0, 0, 0.20);
             const merged = mergeSimpleIndexedGeometries([head, shaft]);
             merged.rotateX(roofPitch);
-            merged.translate(0, 0.69, zHoodMid);
+            merged.translate(0, 0.72, zHoodMid);
             return merged;
           }),
           this.matTunnelArrowYellow
@@ -8041,7 +8196,25 @@ export class Capytorio3DRenderer {
     const isRailHoverGhost = !isSelectMode && !isPasteMode && engine.selectedTool === 'rail';
 
     this.cursorGroup.visible = showCursorAndRing && !isPasteMode && !hasRailPlannerPreview && !isRailHoverGhost;
-    if (isSelectMode || engine.selectedTool === 'demolish' || engine.selectedTool === 'mine') {
+    this.ghostArrowSecondary.visible = false;
+    this.ghostArrowSubChevron.visible = false;
+    this.tunnelLinkBarMesh.visible = false;
+    let tunnelLinkShownByGhost = false;
+    let singleHoverGhostBaseType: CapytorioMachineType | null = null;
+    let singleHoverGhostVariantId: string | undefined = undefined;
+    let singleHoverWx = 0;
+    let singleHoverWz = 0;
+    let singleHoverY = 0;
+    let singleHoverDir: CapytorioDirection = engine.selectedDir;
+    let singleHoverValid = false;
+    let singleHoverAnchorGx = engine.hoveredGx;
+    let singleHoverAnchorGz = engine.hoveredGz;
+    let singleHoverFpWidth = 1;
+    let singleHoverFpHeight = 1;
+    let singleHoverTunnelRole: 'input' | 'output' = 'input';
+    let singleHoverIs8WayTurret = false;
+
+    if (isSelectMode || engine.selectedTool === 'demolish' || engine.selectedTool === 'mine' || engine.selectedTool === 'inspect') {
       const hWx = capytorioGridToWorldX(engine.hoveredGx);
       const hWz = capytorioGridToWorldZ(engine.hoveredGz);
       const hoverY = engine.getTileGroundHeightAt(engine.hoveredGx, engine.hoveredGz);
@@ -8064,29 +8237,85 @@ export class Capytorio3DRenderer {
     } else {
       const resolvedGhost = resolveCapytorioPlaceableSpec(engine.selectedTool);
       const is8WayGhostTurret = engine.selectedTool === 'flamethrower_turret';
-      const fp =
-        is8WayGhostTurret && (engine.selectedTurretDir8 & 1) === 1
-          ? DIAGONAL_TURRET_FOOTPRINT
-          : getCapytorioToolFootprint(engine.selectedTool, engine.selectedDir);
-      const anchor = getCapytorioPlacementAnchor(
+      const preview = engine.resolveSmartPlacementPreviewInto(
+        engine.selectedTool,
         engine.hoveredGx,
         engine.hoveredGz,
-        engine.selectedTool,
-        engine.selectedDir
+        this.smartPreviewScratch
       );
-      const hWx = capytorioMachineCenterWorldX(anchor.gx, fp.width);
-      const hWz = capytorioMachineCenterWorldZ(anchor.gz, fp.height);
+      const effectiveDir = preview.dir;
+      const fpWidth =
+        is8WayGhostTurret && (engine.selectedTurretDir8 & 1) === 1
+          ? DIAGONAL_TURRET_FOOTPRINT.width
+          : preview.width;
+      const fpHeight =
+        is8WayGhostTurret && (engine.selectedTurretDir8 & 1) === 1
+          ? DIAGONAL_TURRET_FOOTPRINT.height
+          : preview.height;
+      const anchorGx = preview.anchorGx;
+      const anchorGz = preview.anchorGz;
+      const hWx = capytorioMachineCenterWorldX(anchorGx, fpWidth);
+      const hWz = capytorioMachineCenterWorldZ(anchorGz, fpHeight);
       const ghostY = engine.sampleGroundHeightContinuous(
-        anchor.gx + (fp.width - 1) * 0.5,
-        anchor.gz + (fp.height - 1) * 0.5
+        anchorGx + (fpWidth - 1) * 0.5,
+        anchorGz + (fpHeight - 1) * 0.5
       );
       this.cursorGroup.position.set(hWx, ghostY + 0.02, hWz);
       this.cursorGroup.rotation.y = 0;
-      this.ghostBodyMesh.scale.set(fp.width, 1, fp.height);
-      if (isCapytorioInserterToolId(engine.selectedTool)) {
+      this.ghostBodyMesh.scale.set(fpWidth, 1, fpHeight);
+
+      const allowWater = engine.selectedTool === 'offshore_pump';
+      const allowReplaceBelts =
+        resolvedGhost?.baseType === 'splitter' || resolvedGhost?.baseType === 'tunnel';
+      const canReplaceChest = engine.canFastReplaceChestAt(
+        anchorGx,
+        anchorGz,
+        engine.selectedTool
+      );
+      const existingAtHover = engine.getMachineAt(engine.hoveredGx, engine.hoveredGz);
+      const existingSameTool = Boolean(
+        resolvedGhost &&
+          existingAtHover &&
+          existingAtHover.type === resolvedGhost.baseType &&
+          (existingAtHover.variantItemId ?? existingAtHover.type) === resolvedGhost.id
+      );
+      const fits =
+        canReplaceChest ||
+        existingSameTool ||
+        engine.canFootprintFit(
+          anchorGx,
+          anchorGz,
+          fpWidth,
+          fpHeight,
+          undefined,
+          allowWater,
+          allowReplaceBelts
+        );
+      const validDrill =
+        allowWater ||
+        resolvedGhost?.baseType !== 'drill' ||
+        engine.findFirstOreInMiningArea(
+          anchorGx,
+          anchorGz,
+          fpWidth,
+          fpHeight,
+          engine.selectedTool,
+          engine.selectedTool === 'pumpjack' ? 'oil' : 'solid'
+        ) !== null;
+      const validPlace = fits && validDrill;
+      this.cursorFrameMat.color.setHex(validPlace ? 0x22c55e : 0xef4444);
+      this.cursorFrameMat.emissive.setHex(validPlace ? 0x16a34a : 0xb91c1c);
+      this.ghostArrowMat.color.setHex(validPlace ? 0xfde047 : 0xff4d4f);
+
+      const dirRotY = dirToRotY(effectiveDir);
+      if (existingSameTool) {
+        // When hovering an existing identical machine (tap to rotate), hide duplicate ghost arrow
+        // because Step 5 renders the crisp existing-machine rotation arrow cleanly above it.
+        this.ghostArrowMesh.visible = false;
+      } else if (isCapytorioInserterToolId(engine.selectedTool)) {
         const reach = getCapytorioInserterReach(engine.selectedTool);
-        const tgtGx = anchor.gx + DIR_DX[engine.selectedDir] * reach;
-        const tgtGz = anchor.gz + DIR_DZ[engine.selectedDir] * reach;
+        const tgtGx = anchorGx + DIR_DX[effectiveDir] * reach;
+        const tgtGz = anchorGz + DIR_DZ[effectiveDir] * reach;
         const tgtMachine = engine.getMachineAt(tgtGx, tgtGz);
         const tgtBeltDir =
           tgtMachine &&
@@ -8096,78 +8325,118 @@ export class Capytorio3DRenderer {
             ? tgtMachine.dir
             : null;
         computeInserterDropOffsetInto(
-          engine.selectedDir,
+          effectiveDir,
           tgtBeltDir,
           engine.selectedFlipped,
           CAPYTORIO_TILE_SIZE,
           _dropOffsetScratch
         );
         this.ghostArrowMesh.position.set(
-          DIR_DX[engine.selectedDir] * reach * CAPYTORIO_TILE_SIZE + _dropOffsetScratch.dx,
-          0.48,
-          DIR_DZ[engine.selectedDir] * reach * CAPYTORIO_TILE_SIZE + _dropOffsetScratch.dz
+          DIR_DX[effectiveDir] * reach * CAPYTORIO_TILE_SIZE + _dropOffsetScratch.dx,
+          0.74,
+          DIR_DZ[effectiveDir] * reach * CAPYTORIO_TILE_SIZE + _dropOffsetScratch.dz
         );
-        this.ghostArrowMesh.rotation.y = dirToRotY(engine.selectedDir);
+        this.ghostArrowMesh.rotation.y = dirRotY;
+        this.ghostArrowMesh.visible = true;
       } else if (is8WayGhostTurret) {
         const yaw = -(engine.selectedTurretDir8 * (Math.PI * 0.25));
-        const arrowOffset = Math.max(fp.width, fp.height) * CAPYTORIO_TILE_SIZE * 0.28;
+        const arrowOffset = Math.max(fpWidth, fpHeight) * CAPYTORIO_TILE_SIZE * 0.28;
         this.ghostArrowMesh.position.set(
           -Math.sin(yaw) * arrowOffset,
-          0.48,
+          0.92,
           -Math.cos(yaw) * arrowOffset
         );
         this.ghostArrowMesh.rotation.y = yaw;
+        this.ghostArrowMesh.visible = true;
+      } else if (resolvedGhost?.baseType === 'splitter') {
+        // Twin side-by-side high-contrast arrows centered over BOTH left and right splitter channels
+        const rightDx = -DIR_DZ[effectiveDir];
+        const rightDz = DIR_DX[effectiveDir];
+        const laneOff = CAPYTORIO_TILE_SIZE * 0.5;
+        const fwdOff = 0.22;
+        this.ghostArrowMesh.position.set(
+          -rightDx * laneOff + DIR_DX[effectiveDir] * fwdOff,
+          1.26,
+          -rightDz * laneOff + DIR_DZ[effectiveDir] * fwdOff
+        );
+        this.ghostArrowMesh.rotation.y = dirRotY;
+        this.ghostArrowMesh.visible = true;
+        this.ghostArrowSecondary.position.set(
+          rightDx * laneOff + DIR_DX[effectiveDir] * fwdOff,
+          1.26,
+          rightDz * laneOff + DIR_DZ[effectiveDir] * fwdOff
+        );
+        this.ghostArrowSecondary.rotation.y = dirRotY;
+        this.ghostArrowSecondary.visible = true;
+      } else if (resolvedGhost?.baseType === 'tunnel') {
+        // High-contrast arrow above hood + role-positioned chevron on the open belt half
+        const isOut = preview.tunnelRole === 'output';
+        const fwdDx = DIR_DX[effectiveDir];
+        const fwdDz = DIR_DZ[effectiveDir];
+        const hoodOff = isOut ? -0.35 : 0.35;
+        const openOff = isOut ? 0.72 : -0.72;
+        this.ghostArrowMesh.position.set(fwdDx * hoodOff, 1.18, fwdDz * hoodOff);
+        this.ghostArrowMesh.rotation.y = dirRotY;
+        this.ghostArrowMesh.visible = true;
+        this.ghostArrowSubChevron.position.set(fwdDx * openOff, 0.58, fwdDz * openOff);
+        this.ghostArrowSubChevron.rotation.y = dirRotY;
+        this.ghostArrowSubChevron.visible = true;
+        if (preview.tunnelPartner && showCursorAndRing && !isPasteMode && !hasRailPlannerPreview) {
+          const pWx = capytorioGridToWorldX(preview.tunnelPartner.gx);
+          const pWz = capytorioGridToWorldZ(preview.tunnelPartner.gz);
+          const pY = engine.getMachineGroundHeight(preview.tunnelPartner);
+          const spanLen = Math.hypot(pWx - hWx, pWz - hWz);
+          if (spanLen > 0.1) {
+            this.tunnelLinkBarMat.color.setHex(validPlace ? 0xfde047 : 0xff4d4f);
+            this.tunnelLinkBarMesh.position.set(
+              (hWx + pWx) * 0.5,
+              Math.max(ghostY, pY) + 0.78,
+              (hWz + pWz) * 0.5
+            );
+            this.tunnelLinkBarMesh.rotation.set(0, dirRotY, 0);
+            this.tunnelLinkBarMesh.scale.set(1, 1, spanLen);
+            this.tunnelLinkBarMesh.visible = true;
+            tunnelLinkShownByGhost = true;
+          }
+        }
+      } else if (resolvedGhost?.baseType === 'belt') {
+        this.ghostArrowMesh.position.set(0, 0.68, 0);
+        this.ghostArrowMesh.rotation.y = dirRotY;
+        this.ghostArrowMesh.visible = true;
       } else {
-        const arrowOffset = Math.max(fp.width, fp.height) * CAPYTORIO_TILE_SIZE * 0.28;
+        const arrowOffset = Math.max(fpWidth, fpHeight) * CAPYTORIO_TILE_SIZE * 0.24;
         let lateralArrowX = 0;
         let lateralArrowZ = 0;
         if (engine.selectedTool === 'burner_mining_drill') {
           const sideSign = engine.selectedFlipped ? 1 : -1;
           const sideDist = CAPYTORIO_TILE_SIZE * 0.5;
-          lateralArrowX = -DIR_DZ[engine.selectedDir] * sideSign * sideDist;
-          lateralArrowZ = DIR_DX[engine.selectedDir] * sideSign * sideDist;
+          lateralArrowX = -DIR_DZ[effectiveDir] * sideSign * sideDist;
+          lateralArrowZ = DIR_DX[effectiveDir] * sideSign * sideDist;
         }
         this.ghostArrowMesh.position.set(
-          DIR_DX[engine.selectedDir] * arrowOffset + lateralArrowX,
-          0.48,
-          DIR_DZ[engine.selectedDir] * arrowOffset + lateralArrowZ
+          DIR_DX[effectiveDir] * arrowOffset + lateralArrowX,
+          0.92,
+          DIR_DZ[effectiveDir] * arrowOffset + lateralArrowZ
         );
-        this.ghostArrowMesh.rotation.y = dirToRotY(engine.selectedDir);
+        this.ghostArrowMesh.rotation.y = dirRotY;
+        this.ghostArrowMesh.visible = true;
       }
-      const allowWater = engine.selectedTool === 'offshore_pump';
-      const allowReplaceBelts =
-        resolvedGhost?.baseType === 'splitter' || resolvedGhost?.baseType === 'tunnel';
-      const canReplaceChest = engine.canFastReplaceChestAt(
-        anchor.gx,
-        anchor.gz,
-        engine.selectedTool
-      );
-      const fits =
-        canReplaceChest ||
-        engine.canFootprintFit(
-          anchor.gx,
-          anchor.gz,
-          fp.width,
-          fp.height,
-          undefined,
-          allowWater,
-          allowReplaceBelts
-        );
-      const validDrill =
-        allowWater ||
-        resolvedGhost?.baseType !== 'drill' ||
-        engine.findFirstOreInMiningArea(
-          anchor.gx,
-          anchor.gz,
-          fp.width,
-          fp.height,
-          engine.selectedTool,
-          engine.selectedTool === 'pumpjack' ? 'oil' : 'solid'
-        ) !== null;
-      const validPlace = fits && validDrill;
-      this.cursorFrameMat.color.setHex(validPlace ? 0x22c55e : 0xef4444);
-      this.cursorFrameMat.emissive.setHex(validPlace ? 0x16a34a : 0xb91c1c);
-      this.ghostArrowMesh.visible = true;
+
+      if (resolvedGhost && !existingSameTool) {
+        singleHoverGhostBaseType = resolvedGhost.baseType;
+        singleHoverGhostVariantId = resolvedGhost.id;
+        singleHoverWx = hWx;
+        singleHoverWz = hWz;
+        singleHoverY = ghostY;
+        singleHoverDir = effectiveDir;
+        singleHoverValid = validPlace;
+        singleHoverAnchorGx = anchorGx;
+        singleHoverAnchorGz = anchorGz;
+        singleHoverFpWidth = fpWidth;
+        singleHoverFpHeight = fpHeight;
+        singleHoverTunnelRole = preview.tunnelRole;
+        singleHoverIs8WayTurret = is8WayGhostTurret;
+      }
     }
 
     // 4b. Pooled 3D Selection Footprint & Transparent 3D Blueprint Ghost Items (zero per-frame allocations)
@@ -8438,6 +8707,78 @@ export class Capytorio3DRenderer {
         this.blueprintTileInstanced.setColorAt(bpTileCount, _color);
         bpTileCount++;
       }
+    } else if (
+      showCursorAndRing &&
+      !isPasteMode &&
+      !isSelectMode &&
+      !hasRailPlannerPreview &&
+      !isRailHoverGhost &&
+      singleHoverGhostBaseType !== null
+    ) {
+      const ghostGroup = this.acquireGhostGroup(
+        singleHoverGhostBaseType,
+        singleHoverGhostVariantId
+      );
+      resolveMachineVisualScale(
+        singleHoverGhostBaseType,
+        singleHoverGhostVariantId,
+        singleHoverFpWidth,
+        singleHoverFpHeight,
+        _scaleScratch
+      );
+      ghostGroup.position.set(singleHoverWx, singleHoverY, singleHoverWz);
+      const pipeGhostArms = ghostGroup.userData.pipeGhostArms as THREE.Mesh[] | undefined;
+      if (pipeGhostArms) {
+        engine.ensureFluidNetworkSynced();
+        _ghostFluidPortLookup.clear();
+        ghostGroup.rotation.set(0, 0, 0);
+        const mask = engine.fluidNetwork.computePipePreviewNeighborMask(
+          singleHoverAnchorGx,
+          singleHoverAnchorGz,
+          _ghostFluidPortLookup
+        );
+        for (let d = 0; d < 4; d++) {
+          pipeGhostArms[d].visible = (mask & (1 << d)) !== 0;
+        }
+      } else {
+        const ghostRotY = singleHoverIs8WayTurret
+          ? -(engine.selectedTurretDir8 * (Math.PI * 0.25))
+          : dirToRotY(singleHoverDir);
+        ghostGroup.rotation.set(0, ghostRotY, 0);
+      }
+      const ghostMirrorX =
+        engine.selectedFlipped && shouldMirrorFluidBuildingX(singleHoverGhostVariantId) ? -1 : 1;
+      ghostGroup.scale.set(
+        ghostMirrorX * _scaleScratch[0],
+        _scaleScratch[1],
+        _scaleScratch[2]
+      );
+      syncAsymmetricBuildingFlip(ghostGroup, engine.selectedFlipped);
+      if (singleHoverGhostBaseType === 'belt') {
+        _ghostBeltLookup.clear();
+        const shape = this.getGhostBeltCurveShape(
+          singleHoverAnchorGx,
+          singleHoverAnchorGz,
+          singleHoverDir,
+          engine
+        );
+        const variants = ghostGroup.userData.beltVariants as
+          | { straight: THREE.Group; curveLeft: THREE.Group; curveRight: THREE.Group }
+          | undefined;
+        if (variants) {
+          variants.straight.visible = shape === 'straight';
+          variants.curveLeft.visible = shape === 'curveLeft';
+          variants.curveRight.visible = shape === 'curveRight';
+        }
+      } else if (singleHoverGhostBaseType === 'tunnel') {
+        const isOut = singleHoverTunnelRole === 'output';
+        const inputRoot = ghostGroup.userData.tunnelInputRoot as THREE.Object3D | undefined;
+        const outputRoot = ghostGroup.userData.tunnelOutputRoot as THREE.Object3D | undefined;
+        if (inputRoot) inputRoot.visible = !isOut;
+        if (outputRoot) outputRoot.visible = isOut;
+      }
+      this.applyGhostMaterialState(ghostGroup, singleHoverValid);
+      ghostGroup.visible = true;
     }
 
     // Hide any unused pooled transparent 3D ghost models
@@ -8550,6 +8891,128 @@ export class Capytorio3DRenderer {
         this.inspectRingMesh.visible = false;
       }
 
+      // High-contrast orientation arrow overlay for existing machines when inspected,
+      // just rotated (within 2.4s), or hovered directly with inspect/mine/same tool.
+      let arrowTargetMachine: CapytorioMachine | null = null;
+      let isRecentlyRotated = false;
+      const nowMs = Date.now();
+      if (
+        engine.lastRotatedMachineId !== null &&
+        engine.lastRotatedMachineKey !== null &&
+        nowMs - engine.lastRotatedAtMs <= 2400
+      ) {
+        const rotM = engine.machines.get(engine.lastRotatedMachineKey) ?? null;
+        if (rotM && rotM.id === engine.lastRotatedMachineId) {
+          arrowTargetMachine = rotM;
+          isRecentlyRotated = true;
+        }
+      }
+      if (!arrowTargetMachine && inspMachine) {
+        arrowTargetMachine = inspMachine;
+      }
+      if (!arrowTargetMachine && !isPasteMode && !isSelectMode) {
+        const hoverM = engine.getMachineAt(engine.hoveredGx, engine.hoveredGz) ?? null;
+        if (hoverM) {
+          const hoveredTool = resolveCapytorioPlaceableSpec(engine.selectedTool);
+          const sameHoverTool = Boolean(
+            hoveredTool &&
+              hoverM.type === hoveredTool.baseType &&
+              (hoverM.variantItemId ?? hoverM.type) === hoveredTool.id
+          );
+          if (
+            engine.selectedTool === 'mine' ||
+            engine.selectedTool === 'inspect' ||
+            sameHoverTool
+          ) {
+            arrowTargetMachine = hoverM;
+          }
+        }
+      }
+
+      const isDirectionalMachine = Boolean(
+        arrowTargetMachine &&
+          (arrowTargetMachine.type === 'belt' ||
+            arrowTargetMachine.type === 'splitter' ||
+            arrowTargetMachine.type === 'tunnel' ||
+            arrowTargetMachine.type === 'inserter' ||
+            arrowTargetMachine.type === 'drill' ||
+            arrowTargetMachine.variantItemId === 'pump' ||
+            arrowTargetMachine.variantItemId === 'offshore_pump')
+      );
+      if (arrowTargetMachine && isDirectionalMachine) {
+        const afp = engine.getMachineFootprint(arrowTargetMachine);
+        const aWx = capytorioMachineCenterWorldX(arrowTargetMachine.gx, afp.width);
+        const aWz = capytorioMachineCenterWorldZ(arrowTargetMachine.gz, afp.height);
+        const aY = engine.getMachineGroundHeight(arrowTargetMachine);
+        const aRotY = dirToRotY(arrowTargetMachine.dir);
+        this.inspectArrowGroup.position.set(aWx, aY, aWz);
+        this.inspectArrowGroup.visible = true;
+        this.inspectArrowMat.color.setHex(isRecentlyRotated ? 0xfde047 : 0x38bdf8);
+        this.inspectArrowSecondary.visible = false;
+
+        if (arrowTargetMachine.type === 'splitter') {
+          const rDx = -DIR_DZ[arrowTargetMachine.dir];
+          const rDz = DIR_DX[arrowTargetMachine.dir];
+          const laneOff = CAPYTORIO_TILE_SIZE * 0.5;
+          const fwdOff = 0.22;
+          this.inspectArrowPrimary.position.set(
+            -rDx * laneOff + DIR_DX[arrowTargetMachine.dir] * fwdOff,
+            1.3,
+            -rDz * laneOff + DIR_DZ[arrowTargetMachine.dir] * fwdOff
+          );
+          this.inspectArrowPrimary.rotation.y = aRotY;
+          this.inspectArrowSecondary.position.set(
+            rDx * laneOff + DIR_DX[arrowTargetMachine.dir] * fwdOff,
+            1.3,
+            rDz * laneOff + DIR_DZ[arrowTargetMachine.dir] * fwdOff
+          );
+          this.inspectArrowSecondary.rotation.y = aRotY;
+          this.inspectArrowSecondary.visible = true;
+        } else if (arrowTargetMachine.type === 'tunnel') {
+          const isOut = engine.getTunnelRole(arrowTargetMachine) === 'output';
+          const fwdOff = isOut ? -0.3 : 0.3;
+          this.inspectArrowPrimary.position.set(
+            DIR_DX[arrowTargetMachine.dir] * fwdOff,
+            1.24,
+            DIR_DZ[arrowTargetMachine.dir] * fwdOff
+          );
+          this.inspectArrowPrimary.rotation.y = aRotY;
+          if (!tunnelLinkShownByGhost) {
+            const partner = engine.getTunnelPartner(arrowTargetMachine);
+            if (partner) {
+              const pWx = capytorioGridToWorldX(partner.gx);
+              const pWz = capytorioGridToWorldZ(partner.gz);
+              const pY = engine.getMachineGroundHeight(partner);
+              const spanLen = Math.hypot(pWx - aWx, pWz - aWz);
+              if (spanLen > 0.1) {
+                this.tunnelLinkBarMat.color.setHex(isRecentlyRotated ? 0xfde047 : 0x38bdf8);
+                this.tunnelLinkBarMesh.position.set(
+                  (aWx + pWx) * 0.5,
+                  Math.max(aY, pY) + 0.78,
+                  (aWz + pWz) * 0.5
+                );
+                this.tunnelLinkBarMesh.rotation.set(0, aRotY, 0);
+                this.tunnelLinkBarMesh.scale.set(1, 1, spanLen);
+                this.tunnelLinkBarMesh.visible = true;
+              }
+            }
+          }
+        } else if (arrowTargetMachine.type === 'belt') {
+          this.inspectArrowPrimary.position.set(0, 0.72, 0);
+          this.inspectArrowPrimary.rotation.y = aRotY;
+        } else {
+          const off = Math.max(afp.width, afp.height) * CAPYTORIO_TILE_SIZE * 0.24;
+          this.inspectArrowPrimary.position.set(
+            DIR_DX[arrowTargetMachine.dir] * off,
+            1.02,
+            DIR_DZ[arrowTargetMachine.dir] * off
+          );
+          this.inspectArrowPrimary.rotation.y = aRotY;
+        }
+      } else {
+        this.inspectArrowGroup.visible = false;
+      }
+
       // Highlight extended + harvest tiles whenever placing, hovering, or inspecting a mining drill
       let drillGx = 0;
       let drillGz = 0;
@@ -8631,6 +9094,7 @@ export class Capytorio3DRenderer {
       }
     } else {
       this.inspectRingMesh.visible = false;
+      this.inspectArrowGroup.visible = false;
     }
 
     if (miningOverlayCount > 0 || this.lastMiningAreaOverlayCount > 0) {

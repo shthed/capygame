@@ -655,7 +655,7 @@ test('Capytorio dual-lane belts side-load left/right lanes independently and pre
   leftFeeder.beltItems.push({ item: 'iron_ore', progress: 0.99, lane: 0 });
   rightFeeder.beltItems.push({ item: 'coal', progress: 0.99, lane: 0 });
 
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 2; i++) {
     engine.step(0.05);
   }
 
@@ -666,7 +666,7 @@ test('Capytorio dual-lane belts side-load left/right lanes independently and pre
   assert.equal(rightLaneItem?.lane, 1, 'South side-feeder enters right lane (1)');
 
   // Verify 4-item capacity (2 per lane) and lane preservation flowing downstream to (2,0)
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 24; i++) {
     engine.step(0.05);
   }
   const endBelt = engine.machines.get(tileKey(2, 0))!;
@@ -6838,6 +6838,256 @@ test('PR 2 (FFF-442): Inserter spoilage priority (spoiled_first vs freshest_firs
   assert.equal(restored.getMachineAt(10, 10)?.turretDir8, 3);
   assert.deepEqual(restored.getMachineFootprint(restored.getMachineAt(10, 10)!), { width: 3, height: 3 });
 });
+
+test('Belt side-loading places items at exact physical incoming lane progress without backward teleport or sideways jump, and tunnels lane-filter by hood half', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+
+  // East-going junction belt at (5, 0) with backed-up belt ahead at (6, 0)
+  assert.equal(engine.placeMachine('transport_belt', 5, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 6, 0, 1).ok, true);
+  // Top feeder (North -> South, dir=2) into Left side (lane 0) of (5, 0)
+  assert.equal(engine.placeMachine('transport_belt', 5, -1, 2).ok, true);
+  // Bottom feeder (South -> North, dir=0) into Right side (lane 1) of (5, 0)
+  assert.equal(engine.placeMachine('transport_belt', 5, 1, 0).ok, true);
+
+  const junction = engine.getMachineAt(5, 0)!;
+  const topFeeder = engine.getMachineAt(5, -1)!;
+  const bottomFeeder = engine.getMachineAt(5, 1)!;
+
+  // 1. Downstream-only lane on bottom feeder (lane 1 = East/downstream half -> ~0.696):
+  //    must enter near ~0.696, NOT jump sideways to 0.45 or backwards to 0.125!
+  bottomFeeder.beltItems.push({ item: 'iron_gear_wheel', lane: 1, progress: 0.875 });
+  engine.step(0.02);
+  const enteredGear = junction.beltItems.find((b) => b.item === 'iron_gear_wheel');
+  assert.ok(enteredGear, 'Downstream-lane gear must side-load onto junction belt');
+  assert.equal(enteredGear.lane, 1, 'South side-feeder must feed right lane (1)');
+  assert.ok(
+    enteredGear.progress >= 0.65 && enteredGear.progress <= 0.78,
+    `Downstream-lane side-load must align near 0.696, got ${enteredGear.progress}`
+  );
+
+  // 2. Upstream-only lane on top feeder (lane 1 = West/upstream half -> ~0.304):
+  //    must enter near ~0.304, NOT jump forwards to 0.45!
+  topFeeder.beltItems.push({ item: 'copper_plate', lane: 1, progress: 0.875 });
+  engine.step(0.02);
+  const enteredCopper = junction.beltItems.find((b) => b.item === 'copper_plate');
+  assert.ok(enteredCopper, 'Upstream-lane copper plate must side-load onto junction belt');
+  assert.equal(enteredCopper.lane, 0, 'North side-feeder must feed left lane (0)');
+  assert.ok(
+    enteredCopper.progress >= 0.28 && enteredCopper.progress <= 0.36,
+    `Upstream-lane side-load must align near 0.304, got ${enteredCopper.progress}`
+  );
+
+  // 3. Backed-up junction belt: downstream-only feeder must NEVER teleport gears behind 0.54,
+  //    and both-lane copper feeder must NEVER teleport plates backwards to 0.125!
+  const aheadBelt = engine.getMachineAt(6, 0)!;
+  aheadBelt.beltItems.push(
+    { item: 'copper_plate', lane: 0, progress: 0.875 },
+    { item: 'copper_plate', lane: 0, progress: 0.625 },
+    { item: 'copper_plate', lane: 0, progress: 0.375 },
+    { item: 'copper_plate', lane: 0, progress: 0.125 },
+    { item: 'iron_gear_wheel', lane: 1, progress: 0.875 },
+    { item: 'iron_gear_wheel', lane: 1, progress: 0.625 },
+    { item: 'iron_gear_wheel', lane: 1, progress: 0.375 },
+    { item: 'iron_gear_wheel', lane: 1, progress: 0.125 }
+  );
+  for (let tick = 0; tick < 30; tick++) {
+    if (bottomFeeder.beltItems.filter((b) => b.lane === 1).length < 2) {
+      bottomFeeder.beltItems.push({ item: 'iron_gear_wheel', lane: 1, progress: 0.875 });
+    }
+    if (topFeeder.beltItems.filter((b) => b.lane === 0).length < 2) {
+      topFeeder.beltItems.push({ item: 'copper_plate', lane: 0, progress: 0.875 });
+    }
+    if (topFeeder.beltItems.filter((b) => b.lane === 1).length < 2) {
+      topFeeder.beltItems.push({ item: 'copper_plate', lane: 1, progress: 0.875 });
+    }
+    engine.step(0.05);
+  }
+  const lane1MinProg = Math.min(...junction.beltItems.filter((b) => b.lane === 1).map((b) => b.progress));
+  const lane0MinProg = Math.min(...junction.beltItems.filter((b) => b.lane === 0).map((b) => b.progress));
+  assert.ok(
+    lane1MinProg >= 0.54,
+    `Downstream-only gear side-load must stay on downstream half (>= 0.54), got min progress ${lane1MinProg}`
+  );
+  assert.ok(
+    lane0MinProg >= 0.22,
+    `Both-lane copper side-load must never teleport behind upstream lane to 0.125 (>= 0.22), got min progress ${lane0MinProg}`
+  );
+
+  // 4. Side-loading onto underground belts places items cleanly on the exposed open belt half:
+  //    Entrance lands on rear open half (~0.304 < 0.5); Exit lands on front open half (~0.696 > 0.5).
+  assert.equal(engine.placeMachine('underground_belt', 12, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('underground_belt', 15, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 12, 1, 0).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 15, 1, 0).ok, true);
+  const tunIn = engine.getMachineAt(12, 0)!;
+  const tunOut = engine.getMachineAt(15, 0)!;
+  const inFeeder = engine.getMachineAt(12, 1)!;
+  const outFeeder = engine.getMachineAt(15, 1)!;
+  inFeeder.beltItems.push({ item: 'iron_ore', lane: 0, progress: 0.875 });
+  outFeeder.beltItems.push({ item: 'copper_ore', lane: 1, progress: 0.875 });
+  engine.step(0.02);
+  assert.ok(
+    tunIn.beltItems.some((b) => b.item === 'iron_ore' && b.progress >= 0.22 && b.progress < 0.5),
+    'Entrance underground open half accepts side-load onto rear open belt half (~0.304)'
+  );
+  assert.ok(
+    tunOut.beltItems.some((b) => b.item === 'copper_ore' && b.progress > 0.54 && b.progress <= 0.875),
+    'Exit underground open half accepts side-load onto front open belt half (~0.696)'
+  );
+});
+
+test('Smart belt/underground/splitter placement previews, backtrack-safe drag, exact maxSpan pairing, and 3D ghost/rotate arrows', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+
+  // 1. Smart belt auto-direction continues inline from existing belt even when selectedDir is perpendicular
+  assert.equal(engine.placeMachine('transport_belt', 4, 4, 1).ok, true);
+  engine.selectedDir = 0;
+  const beltPreview = engine.resolveSmartPlacementPreview('transport_belt', 5, 4);
+  assert.equal(beltPreview.dir, 1, 'Belt preview directly ahead of East belt auto-aligns East');
+
+  // 2. Smart belt drag resists 1-tile accidental backtrack jitter without flipping freshly laid belts backwards
+  const dragSession = engine.createSmartBeltDragSession('transport_belt', 4, 8, true);
+  engine.stepSmartBeltDrag(dragSession, 8, 8);
+  assert.equal(engine.getMachineAt(7, 8)?.dir, 1);
+  assert.equal(engine.getMachineAt(8, 8)?.dir, 1);
+  // Accidental 1-tile backtrack onto (7, 8) during same forward drag must NOT reverse (7, 8) or (8, 8) to West!
+  engine.stepSmartBeltDrag(dragSession, 7, 8);
+  assert.equal(engine.getMachineAt(7, 8)?.dir, 1, '1-tile backtrack must not reverse freshly placed belt');
+  assert.equal(engine.getMachineAt(8, 8)?.dir, 1, '1-tile backtrack must not reverse tip belt');
+
+  // 3. Smart underground belt drag strictly respects maxSpan=5 so dragged & chained hoods ALWAYS pair!
+  const ugSess = engine.createSmartUndergroundBeltDragSession('underground_belt', 4, 12, false)!;
+  engine.stepSmartUndergroundBeltDrag(ugSess, 9, 12); // dist=5 (maxSpan)
+  const ugEntry = engine.getMachineAt(4, 12)!;
+  const ugExit = engine.getMachineAt(9, 12)!;
+  assert.equal(ugEntry?.type, 'tunnel');
+  assert.equal(ugExit?.type, 'tunnel');
+  assert.equal(engine.getTunnelRole(ugEntry), 'input');
+  assert.equal(engine.getTunnelRole(ugExit), 'output');
+  assert.equal(engine.getTunnelPartner(ugEntry)?.id, ugExit.id, 'Dragged max-span underground pair must connect cleanly');
+
+  // Dragging to dist=6 chains cleanly to a second pair starting at (10, 12) instead of creating an unpaired dist=6 gap!
+  engine.stepSmartUndergroundBeltDrag(ugSess, 12, 12);
+  assert.equal(engine.getTunnelPartner(ugEntry)?.id, ugExit.id, 'First pair remains connected after chaining');
+  assert.equal(engine.getMachineAt(10, 12)?.type, 'tunnel', 'Chained second entry starts at exit+1');
+  assert.equal(engine.getMachineAt(12, 12)?.type, 'tunnel', 'Chained second exit lands at cursor');
+  assert.equal(
+    engine.getTunnelPartner(engine.getMachineAt(10, 12)!)?.id,
+    engine.getMachineAt(12, 12)!.id,
+    'Chained second pair connects cleanly'
+  );
+
+  // 4. Underground belt preview auto-detects unpaired upstream entrance within maxSpan and previews as 'output' with partner
+  assert.equal(engine.placeMachine('underground_belt', 4, 16, 1).ok, true);
+  engine.selectedDir = 0; // Perpendicular cursor
+  const ugAutoExit = engine.resolveSmartPlacementPreview('underground_belt', 8, 16);
+  assert.equal(ugAutoExit.dir, 1, 'Underground preview aligns East to pair with unpaired upstream entrance');
+  assert.equal(ugAutoExit.tunnelRole, 'output', 'Underground preview switches to output hood role');
+  assert.equal(ugAutoExit.tunnelPartner?.gx, 4, 'Underground preview reports paired partner for link bar');
+
+  // 5. Intelligent splitter placement: straddles 2 parallel belts from bottom belt AND shifts around solid obstacle
+  assert.equal(engine.placeMachine('transport_belt', 4, 20, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 4, 21, 1).ok, true);
+  engine.selectedDir = 0;
+  const spDual = engine.resolveSmartPlacementPreview('splitter', 4, 21);
+  assert.equal(spDual.dir, 1, 'Splitter auto-aligns East over parallel East belts');
+  assert.equal(spDual.anchorGx, 4);
+  assert.equal(spDual.anchorGz, 20, 'Hovering bottom belt shifts anchor up to straddle BOTH belts');
+
+  assert.equal(engine.placeMachine('transport_belt', 10, 20, 1).ok, true);
+  assert.equal(engine.placeMachine('wooden_chest', 10, 21, 0).ok, true);
+  const spShift = engine.resolveSmartPlacementPreview('splitter', 10, 20);
+  assert.equal(spShift.dir, 1);
+  assert.equal(spShift.anchorGz, 19, 'Splitter auto-shifts North around adjacent chest obstacle');
+
+  // 6. 3D renderer displays transparent hover ghost, twin splitter arrows, tunnel link bar, and active rotation arrows
+  const renderer = new Capytorio3DRenderer();
+  try {
+    // Splitter hover shows twin high-contrast arrows
+    engine.selectedTool = 'splitter';
+    engine.hoveredGx = 4;
+    engine.hoveredGz = 21;
+    renderer.sync(engine, capytorioGridToWorldX(4), capytorioGridToWorldZ(21), 0.016, 1.0, true, 22);
+    const rAny = renderer as unknown as {
+      ghostArrowMesh: THREE.Group;
+      ghostArrowSecondary: THREE.Group;
+      inspectArrowGroup: THREE.Group;
+      tunnelLinkBarMesh: THREE.Mesh;
+      ghostPoolByType: Map<string, THREE.Group[]>;
+    };
+    assert.equal(rAny.ghostArrowMesh.visible, true, 'Splitter ghost shows primary arrow');
+    assert.equal(rAny.ghostArrowSecondary.visible, true, 'Splitter ghost shows secondary lane arrow');
+    assert.ok(
+      Array.from(rAny.ghostPoolByType.values()).some((pool) => pool.some((g) => g.visible)),
+      'Single-item hover must render transparent 3D ghost model'
+    );
+
+    // Underground hover paired with upstream entrance shows tunnel link bar
+    engine.selectedTool = 'underground_belt';
+    engine.hoveredGx = 8;
+    engine.hoveredGz = 16;
+    renderer.sync(engine, capytorioGridToWorldX(8), capytorioGridToWorldZ(16), 0.016, 1.1, true, 22);
+    assert.equal(rAny.tunnelLinkBarMesh.visible, true, 'Paired underground ghost displays tunnel link bar');
+
+    // Multi-tile 3x3 assembling_machine_1 hover ghost applies resolveMachineVisualScale (not miniature 1x1x1)
+    engine.selectedTool = 'assembling_machine_1';
+    engine.selectedFlipped = false;
+    engine.hoveredGx = 14;
+    engine.hoveredGz = 14;
+    renderer.sync(engine, capytorioGridToWorldX(14), capytorioGridToWorldZ(14), 0.016, 1.15, true, 22);
+    const visibleAssemblerGhost = Array.from(rAny.ghostPoolByType.values())
+      .flat()
+      .find((g) => g.visible);
+    assert.ok(visibleAssemblerGhost, 'Multi-tile hover must show 3D ghost');
+    assert.ok(
+      visibleAssemblerGhost.scale.x > 1.5 && visibleAssemblerGhost.scale.z > 1.5,
+      `3x3 assembling_machine_1 hover ghost must use visual scale > 1.5 (got ${visibleAssemblerGhost.scale.x}, ${visibleAssemblerGhost.scale.z})`
+    );
+
+    // Flipped burner_mining_drill hover ghost uses syncAsymmetricBuildingFlip without double-inverting scale.x
+    engine.selectedTool = 'burner_mining_drill';
+    engine.selectedFlipped = true;
+    engine.hoveredGx = 14;
+    engine.hoveredGz = 10;
+    renderer.sync(engine, capytorioGridToWorldX(14), capytorioGridToWorldZ(10), 0.016, 1.16, true, 22);
+    const visibleDrillGhost = Array.from(rAny.ghostPoolByType.values())
+      .flat()
+      .find((g) => g.visible);
+    assert.ok(visibleDrillGhost && visibleDrillGhost.scale.x > 0, 'Flipped burner_mining_drill hover ghost must not double-invert scale.x');
+    engine.selectedFlipped = false;
+
+    // Regular pipe hover ghost stays world-aligned (rotation.y=0) and enables neighbor pipeGhostArms
+    assert.equal(engine.placeMachine('pipe', 14, 6, 0).ok, true);
+    engine.selectedTool = 'pipe';
+    engine.selectedDir = 1;
+    engine.hoveredGx = 15;
+    engine.hoveredGz = 6;
+    renderer.sync(engine, capytorioGridToWorldX(15), capytorioGridToWorldZ(6), 0.016, 1.17, true, 22);
+    const visiblePipeGhost = Array.from(rAny.ghostPoolByType.values())
+      .flat()
+      .find((g) => g.visible);
+    assert.ok(visiblePipeGhost, 'Pipe hover must render 3D ghost');
+    assert.equal(visiblePipeGhost.rotation.y, 0, 'Pipe hover ghost must keep world-cardinal rotation.y = 0');
+    const pipeArms = visiblePipeGhost.userData.pipeGhostArms as THREE.Mesh[] | undefined;
+    assert.ok(pipeArms && pipeArms[3].visible === true, 'Pipe hover ghost must enable West arm connecting to pipe at (14, 6)');
+
+    // Rotating an existing belt activates high-contrast rotation arrow overlay immediately
+    engine.selectedTool = 'mine';
+    engine.hoveredGx = 0;
+    engine.hoveredGz = 0;
+    assert.notEqual(engine.rotateMachineAt(4, 4), null);
+    renderer.sync(engine, capytorioGridToWorldX(4), capytorioGridToWorldZ(4), 0.016, 1.2, true, 22);
+    assert.equal(rAny.inspectArrowGroup.visible, true, 'Rotating existing belt highlights high-contrast orientation arrow');
+  } finally {
+    renderer.dispose();
+  }
+});
+
 
 
 
