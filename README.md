@@ -52,14 +52,28 @@ Switch freely between all three modes from the top bar at any time; inactive wor
 
 | **Capytorio** | **Number Stampede** |
 | :---: | :---: |
-| <img src="./docs/gallery/capygame_capytorio.png" alt="Capytorio 3D Factory" width="100%" /> | <img src="./docs/gallery/capygame_runner.png" alt="Number Stampede" width="100%" /> |
-| *Build 3D belts, electric mining drills, inserters, electric furnaces, and labs* | *Guide your capybara herd through arithmetic gates* |
+| <img src="./docs/gallery/capygame_capytorio.png" alt="Capytorio 3D Factory on Capys World" width="100%" /> | <img src="./docs/gallery/capygame_runner.png" alt="Number Stampede" width="100%" /> |
+| *Automate 3D drills, belts, inserters, furnaces, labs, and power on Capys World* | *Guide your capybara herd through arithmetic gates* |
 
 <p align="center">
   <img src="./docs/gallery/capygame_fallguys.png" alt="Yuzu Mountain Parkour" width="90%" />
   <br>
   <em>Yuzu Mountain: race rotating hammers, balance see-saws, and bounce across soft pads to the summit crown.</em>
 </p>
+
+### Capytorio Highlights
+
+| **16-Direction Railways, Trains & Vehicles** | **Nuclear Power, Fluid/Heat Pipes & Beeport Bots** |
+| :---: | :---: |
+| <img src="./docs/gallery/capytorio_rails_vehicles.png" alt="Capytorio 16-Direction Ground and Elevated Railways, Trains, Capytron, Tank, and Car" width="100%" /> | <img src="./docs/gallery/capytorio_nuclear_bots.png" alt="Capytorio Nuclear Reactors, Heat Pipes, Oil Refining, Circuits, and Flying Bees" width="100%" /> |
+| *Lay curved ground and elevated viaducts, run articulated trains, and pilot Cars, Tanks, and 8-leg IK Capytrons* | *Link paired 5x5 Nuclear Reactors, glowing Heat Pipes, Steam Turbines, Refineries, Combinators, and flying Forager Bees* |
+
+| **Space Age Worlds: Volcanic Lava World** | **275-Node Interactive Visual Tech Tree** |
+| :---: | :---: |
+| <img src="./docs/gallery/capytorio_lava_world.png" alt="Capytorio Lava World Rocket Silo, Foundries, Big Mining Drills, and Artillery" width="100%" /> | <img src="./docs/gallery/capytorio_tech_tree.png" alt="Capytorio 275-Node Interactive Visual DAG Tech Tree" width="100%" /> |
+| *Launch Yuzu Rockets, cast molten metals in 5x5 Foundries, mine with Big Mining Drills, and defend with Artillery* | *Plan progression across 275 technologies and all CapySol worlds with the interactive DAG Tech Tree and Research Queue* |
+
+See [`CAPYTORIO.md`](./CAPYTORIO.md#visual-showcase) for the complete Capytorio gallery, including Meadow Sausage Dog defenses, frozen Penguin World Fusion outposts, and orbital Space Platforms.
 
 ---
 

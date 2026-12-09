@@ -6,6 +6,37 @@ For overall multi-mode engine architecture, rendering, physics, and settings, se
 
 ---
 
+## Visual Showcase
+
+<p align="center">
+  <img src="./docs/gallery/capygame_capytorio.png" alt="Capytorio 3D Starter Factory on Capys World" width="92%" />
+  <br>
+  <em>Capys World Automated Factory: electric mining drills, stone and electric furnaces, dual-lane transport belts, splitters, inserters, assembling machines with Alt-Mode medallions, steam and solar power, research labs, and live entity inspection.</em>
+</p>
+
+| **16-Direction Ground & Elevated Railways & Vehicles** | **Nuclear Power, Heat/Fluid Networks & Beeport Bots** |
+| :---: | :---: |
+| <img src="./docs/gallery/capytorio_rails_vehicles.png" alt="Capytorio Curved Railways, Elevated Viaduct, Articulated Trains, Capytron, Tank, and Car" width="100%" /> | <img src="./docs/gallery/capytorio_nuclear_bots.png" alt="Capytorio Nuclear Reactors, Glowing Heat Pipes, Oil Refinery, Combinators, and Flying Bees" width="100%" /> |
+| *Curved 16-direction ground rails, elevated overpass viaducts, multi-car Locomotive + Cargo/Fluid trains, concrete/hazard yards, and drivable Capytron, Tank, and Car* | *Paired 5x5 Nuclear Reactors with glowing ground-level Heat Pipes, Heat Exchangers, Steam Turbines, Oil Refinery, Chemical Plants, Combinators, and flying Forager Bees* |
+
+| **Meadow Sausage Dogs & Turret Defenses** | **275-Node Interactive Visual DAG Tech Tree** |
+| :---: | :---: |
+| <img src="./docs/gallery/capytorio_sausage_dogs.png" alt="Capytorio Meadow Sausage Dogs Approaching Stone Walls, Gates, and Turrets" width="100%" /> | <img src="./docs/gallery/capytorio_tech_tree.png" alt="Capytorio 275-Node Visual DAG Tech Tree with Planet Tabs and Nuclear Power Highlighted" width="100%" /> |
+| *Non-lethal tubular Meadow Sausage Dogs approaching Stone Walls, Gates, Gun/Laser/Flamethrower turrets, and item-laden Fast Transport Belts* | *Pan/zoom 275-node dependency graph with CapySol planet filters, canonical SVG icons, Trigger tech badges, 7-slot research queue, and Capypedia links* |
+
+| **Space Age: Volcanic Lava World Foundry** | **Space Age: Frozen Penguin World Fusion Outpost** |
+| :---: | :---: |
+| <img src="./docs/gallery/capytorio_lava_world.png" alt="Capytorio Lava World Rocket Silo, Foundries, Big Mining Drills, Turbo Belts, and Artillery" width="100%" /> | <img src="./docs/gallery/capytorio_penguin_world.png" alt="Capytorio Penguin World Fusion Reactor, Fusion Generators, Cryogenic Plants, Railgun, and Heat Pipe Thaw Grid" width="100%" /> |
+| *9x9 Yuzu Rocket Silo, 5x5 Foundries casting molten metals, 5x5 Big Mining Drills, Turbo Transport Belts, and Artillery Turret on volcanic terrain* | *Paved Ice Platform and Concrete over Ammonia Ocean with Torus Fusion Reactor, Fusion Generators, Cryogenic Plants, Railgun Turret, and Heating Tower thaw grid* |
+
+<p align="center">
+  <img src="./docs/gallery/capytorio_space_platform.png" alt="Capytorio Orbital Space Platform in Remote View" width="90%" />
+  <br>
+  <em>Orbital Space Platform (Capy Express I): zero-gravity Space Platform Hub, Crusher, Solar Panels, Cargo Bays, and twin 4x5 Thrusters managed via the CapySol Remote View switcher.</em>
+</p>
+
+---
+
 ## 1. World Isolation & Lazy-Loaded Chunk Architecture
 
 Capytorio is isolated both spatially (`wx >= 500`, anchored at `CAPYTORIO_WORLD_ORIGIN_X = 1200`, `CAPYTORIO_WORLD_ORIGIN_Z = 0`, tile size `2.5 m`, `16x16` chunks) and at the bundle level in [`vite.config.ts`](./vite.config.ts). Entering **Infinite Zoom** or **Forest Games** never downloads the Capytorio 3D renderer, simulation engine, WASM terrain generator, or starter tutorial planner.
