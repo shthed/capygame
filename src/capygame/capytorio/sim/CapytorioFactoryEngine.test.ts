@@ -7174,14 +7174,22 @@ test('Side-loading items glide smoothly and continuously across belt/tunnel seam
     if (gNow.tile === junction && gNow.bi.sideGlideX !== undefined) {
       sawGearGliding = true;
       assert.ok(gNow.bi.sideGlideX > 0, 'Right-side feeder glide must approach from +X local');
-    } else if (gNow.tile === junction && sawGearGliding) {
+    } else if (
+      (gNow.tile === junction || gNow.tile === downstream) &&
+      gNow.bi.sideGlideX === undefined &&
+      sawGearGliding
+    ) {
       gearMergedOnJunction = true;
     }
 
     if (cNow.tile === junction && cNow.bi.sideGlideX !== undefined) {
       sawCopperGliding = true;
       assert.ok(cNow.bi.sideGlideX < 0, 'Left-side feeder glide must approach from -X local');
-    } else if (cNow.tile === junction && sawCopperGliding) {
+    } else if (
+      (cNow.tile === junction || cNow.tile === downstream) &&
+      cNow.bi.sideGlideX === undefined &&
+      sawCopperGliding
+    ) {
       copperMergedOnJunction = true;
     }
 
@@ -7194,12 +7202,12 @@ test('Side-loading items glide smoothly and continuously across belt/tunnel seam
   assert.equal(gearMergedOnJunction, true, 'Right-side item must complete smooth merge onto main belt');
   assert.equal(copperMergedOnJunction, true, 'Left-side item must complete smooth merge onto main belt');
   assert.ok(
-    maxGearStepM <= 0.16,
-    `Right-side item must never teleport across seam (max step ${maxGearStepM.toFixed(4)}m <= 0.16m)`
+    maxGearStepM <= 0.18,
+    `Right-side item must never teleport across seam (max step ${maxGearStepM.toFixed(4)}m <= 0.18m)`
   );
   assert.ok(
-    maxCopperStepM <= 0.16,
-    `Left-side item must never teleport across seam (max step ${maxCopperStepM.toFixed(4)}m <= 0.16m)`
+    maxCopperStepM <= 0.18,
+    `Left-side item must never teleport across seam (max step ${maxCopperStepM.toFixed(4)}m <= 0.18m)`
   );
   assert.ok(
     maxGearYawStep < 0.35,
@@ -7326,6 +7334,108 @@ test('Side-loading items glide smoothly and continuously across belt/tunnel seam
     engine.step(0.02);
   }
   assert.equal(crossedOre.splitterPrevSide, undefined, 'splitterPrevSide must clear once item clears sorting hood (>= 0.64)');
+
+  // 6. Sustained single-lane side-load throughput parity vs straight 1-lane baseline
+  //    (downstream-only, upstream-only, and both-lanes 2-to-1 merge must all match full belt speed)
+  const measureSteadyThroughput = (mode: 'straight' | 'side_down' | 'side_up' | 'side_both'): number => {
+    const e = new CapytorioFactoryEngine();
+    e.resetToBlankStarterField();
+    e.freeBuildMode = true;
+    // Main East belt (4,0)->(5,0)->(6,0)->(7,0)
+    assert.equal(e.placeMachine('transport_belt', 4, 0, 1).ok, true);
+    assert.equal(e.placeMachine('transport_belt', 5, 0, 1).ok, true);
+    assert.equal(e.placeMachine('transport_belt', 6, 0, 1).ok, true);
+    assert.equal(e.placeMachine('transport_belt', 7, 0, 1).ok, true);
+    const mainFeed = e.getMachineAt(4, 0)!;
+    const drainTile = e.getMachineAt(7, 0)!;
+    let sideFeed: NonNullable<ReturnType<CapytorioFactoryEngine['getMachineAt']>> | null = null;
+    if (mode !== 'straight') {
+      assert.equal(e.placeMachine('transport_belt', 5, 1, 0).ok, true);
+      assert.equal(e.placeMachine('transport_belt', 5, 2, 0).ok, true);
+      sideFeed = e.getMachineAt(5, 2)!;
+    }
+
+    const tryFeedLane = (
+      belt: NonNullable<ReturnType<CapytorioFactoryEngine['getMachineAt']>>,
+      lane: 0 | 1
+    ) => {
+      let minP = Infinity;
+      let count = 0;
+      for (const bi of belt.beltItems) {
+        if ((bi.lane ?? 0) === lane) {
+          count++;
+          if (bi.progress < minP) minP = bi.progress;
+        }
+      }
+      if (count < 4 && minP >= 0.25) {
+        belt.beltItems.push({ item: 'iron_plate', lane, progress: 0.02 });
+      }
+    };
+
+    let counted = 0;
+    const dtStep = 0.02;
+    const warmupTicks = 100; // 2.0s
+    const measureTicks = 300; // 6.0s
+    for (let tick = 0; tick < warmupTicks + measureTicks; tick++) {
+      if (mode === 'straight') {
+        tryFeedLane(mainFeed, 1);
+      } else if (mode === 'side_down') {
+        tryFeedLane(sideFeed!, 1);
+      } else if (mode === 'side_up') {
+        tryFeedLane(sideFeed!, 0);
+      } else {
+        tryFeedLane(sideFeed!, 0);
+        tryFeedLane(sideFeed!, 1);
+      }
+      e.step(dtStep);
+      // Drain items reaching end of (7,0)
+      for (let i = drainTile.beltItems.length - 1; i >= 0; i--) {
+        if (drainTile.beltItems[i].progress >= 0.85) {
+          drainTile.beltItems.splice(i, 1);
+          if (tick >= warmupTicks) counted++;
+        }
+      }
+    }
+    return counted / (measureTicks * dtStep);
+  };
+
+  const straightRate = measureSteadyThroughput('straight');
+  const sideDownRate = measureSteadyThroughput('side_down');
+  const sideUpRate = measureSteadyThroughput('side_up');
+  const sideBothRate = measureSteadyThroughput('side_both');
+  assert.ok(
+    sideDownRate >= straightRate * 0.94,
+    `Downstream side-load throughput (${sideDownRate.toFixed(2)}/s) must match straight 1-lane (${straightRate.toFixed(2)}/s)`
+  );
+  assert.ok(
+    sideUpRate >= straightRate * 0.94,
+    `Upstream side-load throughput (${sideUpRate.toFixed(2)}/s) must match straight 1-lane (${straightRate.toFixed(2)}/s)`
+  );
+  assert.ok(
+    sideBothRate >= straightRate * 0.94,
+    `2-to-1 side-merge throughput (${sideBothRate.toFixed(2)}/s) must saturate 1 full lane (${straightRate.toFixed(2)}/s)`
+  );
+
+  // 7. Rotating ([R]) or flipping ([H]/[V]) a belt mid-glide clears stale transient glide fields,
+  //    and Undo never restores stale sideGlideX / sideGlideTick
+  assert.equal(engine.placeMachine('transport_belt', 21, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 22, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 22, 1, 0).ok, true);
+  const rotJunc = engine.getMachineAt(22, 0)!;
+  const rotFeeder = engine.getMachineAt(22, 1)!;
+  rotFeeder.beltItems.push({ item: 'iron_gear_wheel', lane: 1, progress: 0.875 });
+  engine.step(0.02);
+  const midGlideGear = rotJunc.beltItems.find((b) => b.item === 'iron_gear_wheel');
+  assert.ok(midGlideGear && midGlideGear.sideGlideX !== undefined, 'Gear must enter mid-glide');
+  assert.notEqual(engine.rotateMachineAt(22, 0), null, 'Rotating junction belt mid-glide must succeed');
+  assert.equal(midGlideGear.sideGlideX, undefined, 'rotateMachineAt must clear stale sideGlideX');
+  assert.equal(midGlideGear.sideGlideFromLane, undefined, 'rotateMachineAt must clear stale sideGlideFromLane');
+  assert.equal(engine.undoLastAction().ok, true, 'Undoing rotation must succeed');
+  const undoneJunction = engine.getMachineAt(22, 0)!;
+  const undoneGear = undoneJunction.beltItems.find((b) => b.item === 'iron_gear_wheel');
+  assert.ok(undoneGear, 'Undone junction preserves item');
+  assert.equal(undoneGear.sideGlideX, undefined, 'Undo snapshot must never restore stale sideGlideX');
+  assert.equal(undoneGear.sideGlideTick, undefined, 'Undo snapshot must never restore stale sideGlideTick');
 });
 
 

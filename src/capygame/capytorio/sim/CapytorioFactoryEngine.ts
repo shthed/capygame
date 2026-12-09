@@ -8046,8 +8046,12 @@ export class CapytorioFactoryEngine {
       }
     }
     const beforeSnap = this.snapshotMachineForUndo(m);
+    const dirChanged = nextDir !== m.dir;
     this.unregisterMachineOccupancy(m);
     m.dir = nextDir;
+    if (dirChanged && m.beltItems.length > 0) {
+      this.clearTransientBeltItemGlide(m);
+    }
     if (is8WayTurret) {
       m.turretDir8 = nextDir8;
     }
@@ -8081,6 +8085,18 @@ export class CapytorioFactoryEngine {
       this.snapshotMachineForUndo(m)
     );
     return m.dir;
+  }
+
+  private clearTransientBeltItemGlide(m: CapytorioMachine): void {
+    const items = m.beltItems;
+    for (let i = 0; i < items.length; i++) {
+      const bi = items[i];
+      bi.sideGlideX = undefined;
+      bi.sideGlideZ = undefined;
+      bi.sideGlideFromLane = undefined;
+      bi.sideGlideTick = undefined;
+      bi.splitterPrevSide = undefined;
+    }
   }
 
   /**
@@ -8131,6 +8147,9 @@ export class CapytorioFactoryEngine {
     if (next.dir !== m.dir) {
       this.unregisterMachineOccupancy(m);
       m.dir = next.dir;
+      if (m.beltItems.length > 0) {
+        this.clearTransientBeltItemGlide(m);
+      }
       this.registerMachineOccupancy(m);
     }
     m.flipped = next.flipped ? true : undefined;
@@ -11761,13 +11780,10 @@ export class CapytorioFactoryEngine {
     const isReverse180 = targetDir === oppositeCapytorioDir(m.dir);
     m.dir = targetDir;
     if (m.beltItems.length > 0) {
-      for (let i = 0; i < m.beltItems.length; i++) {
-        const bi = m.beltItems[i];
-        bi.sideGlideX = undefined;
-        bi.sideGlideZ = undefined;
-        bi.sideGlideFromLane = undefined;
-        bi.sideGlideTick = undefined;
-        if (isReverse180) {
+      this.clearTransientBeltItemGlide(m);
+      if (isReverse180) {
+        for (let i = 0; i < m.beltItems.length; i++) {
+          const bi = m.beltItems[i];
           bi.lane = bi.lane === 0 ? 1 : 0;
           const flipped = 1 - bi.progress;
           bi.progress = flipped < 0 ? 0 : flipped > 1 ? 1 : flipped;
@@ -13874,7 +13890,22 @@ export class CapytorioFactoryEngine {
       integrity: m.integrity,
       inputBuffer: { ...m.inputBuffer },
       outputBuffer: { ...m.outputBuffer },
-      beltItems: m.beltItems.map((bi) => ({ ...bi })),
+      beltItems: m.beltItems.map((bi) => {
+        const snap: CapytorioBeltItem = {
+          item: bi.item,
+          progress: bi.progress,
+        };
+        if (bi.uid !== undefined) snap.uid = bi.uid;
+        if (bi.quality !== undefined) snap.quality = bi.quality;
+        if (bi.lane !== undefined) snap.lane = bi.lane;
+        if (bi.squish !== undefined) snap.squish = bi.squish;
+        if (bi.edgeProgress !== undefined) snap.edgeProgress = bi.edgeProgress;
+        if (bi.stackCount !== undefined) snap.stackCount = bi.stackCount;
+        if (bi.spoilage01 !== undefined) snap.spoilage01 = bi.spoilage01;
+        if (bi.splitterSide !== undefined) snap.splitterSide = bi.splitterSide;
+        if (bi.splitterRouted !== undefined) snap.splitterRouted = bi.splitterRouted;
+        return snap;
+      }),
       holdingItem: m.holdingItem,
     };
   }
@@ -17664,31 +17695,33 @@ export class CapytorioFactoryEngine {
           const laneAdvance = worldStepMeters / arcMeters;
           const maxAllow = lane === 0 ? lane0Max : lane1Max;
 
-          if (this.stepBeltItemSideGlide(bItem, worldStepMeters, arcMeters, maxAllow)) {
+          const prevProgress = bItem.progress;
+          const sameTickTransfer = bItem.sideGlideTick === this.simTickCounter;
+          const rawNext = sameTickTransfer ? prevProgress : prevProgress + laneAdvance;
+          const wasSideGliding = this.stepBeltItemSideGlide(bItem, worldStepMeters, arcMeters, maxAllow);
+          if (wasSideGliding) {
             lineActive = true;
             hadSideGlide = true;
-            bItem.squish = 0;
-            const minGapProg = CAPYTORIO_BELT_ITEM_SPACING_M / arcMeters;
-            const nextLimit = Math.max(0, bItem.progress - minGapProg);
-            if (lane === 0) {
-              if (nextLimit < lane0Max) lane0Max = nextLimit;
-            } else {
-              if (nextLimit < lane1Max) lane1Max = nextLimit;
+          } else {
+            bItem.progress = Math.min(maxAllow, rawNext);
+            if (bItem.progress > prevProgress + 1e-5) {
+              lineActive = true;
             }
-            m.beltItems[writeIdx++] = bItem;
-            continue;
           }
 
-          const prevProgress = bItem.progress;
-          const rawNext = prevProgress + laneAdvance;
-          bItem.progress = Math.min(maxAllow, rawNext);
-          if (bItem.progress > prevProgress + 1e-5) {
-            lineActive = true;
-          }
-
+          const stillGliding = bItem.sideGlideX !== undefined;
           if (frontTarget) {
             if (isContinuousBeltFront) {
-              if (maxAllow >= 0.999 && (rawNext >= 1.0 || bItem.progress >= 0.995)) {
+              const canHandoffWhileGliding =
+                !stillGliding ||
+                (frontTarget.type === 'belt' &&
+                  frontCurve === 'straight' &&
+                  frontTarget.dir === m.dir);
+              if (
+                canHandoffWhileGliding &&
+                maxAllow >= 0.999 &&
+                (rawNext >= 1.0 || bItem.progress >= 0.995)
+              ) {
                 const frontArcMeters = getBeltLaneArcMeters(frontCurve, lane);
                 const carryoverProg = Math.max(0.002, (rawNext - 1.0) * (arcMeters / frontArcMeters));
                 if (
@@ -17705,6 +17738,13 @@ export class CapytorioFactoryEngine {
                   )
                 ) {
                   const placedItem = frontTarget.beltItems[frontTarget.beltItems.length - 1];
+                  if (placedItem && stillGliding) {
+                    placedItem.sideGlideX = bItem.sideGlideX;
+                    if (bItem.sideGlideZ !== undefined) {
+                      placedItem.sideGlideZ = bItem.sideGlideZ;
+                    }
+                    placedItem.sideGlideTick = this.simTickCounter;
+                  }
                   const placedTailMeters = (placedItem ? placedItem.progress : carryoverProg) * frontArcMeters;
                   const afterSeamMax = Math.max(
                     0,
@@ -17721,6 +17761,7 @@ export class CapytorioFactoryEngine {
                 }
               }
             } else if (
+              !stillGliding &&
               maxAllow >= endFlush - 0.005 &&
               (rawNext >= endFlush - 0.005 || bItem.progress >= endFlush - 0.005)
             ) {
@@ -17962,10 +18003,13 @@ export class CapytorioFactoryEngine {
   }
 
   /**
-   * Advances an item's perpendicular side-load glide smoothly at belt speed in two phases:
-   * - Phase 1 (`absX > 0.76m`): rides straight off the feeder lip toward the tile seam.
+   * Advances an item's perpendicular side-load glide smoothly at belt speed in two phases while
+   * advancing `progress` at full `1.0x` belt speed so side-loading matches full straight-belt
+   * single-lane throughput:
+   * - Phase 1 (`absX > 0.76m`): rides straight off the feeder lip toward the tile seam (`sideGlideZ`
+   *   absorbs the Phase 1 progress delta so visual Z stays locked to the feeder lane).
    * - Phase 2 (`absX <= 0.76m`): glides laterally onto the target belt lane while smoothly
-   *   blending forward velocity and decaying any flush-pack Z offset.
+   *   decaying `sideGlideZ` to `0`.
    * Returns `true` while the item had an active glide on this tick. Zero heap allocations.
    */
   private stepBeltItemSideGlide(
@@ -17982,27 +18026,28 @@ export class CapytorioFactoryEngine {
       const sign = glideX < 0 ? -1 : 1;
       let absX = glideX < 0 ? -glideX : glideX;
       let remStep = worldStepMeters;
+
+      const prevProg = bItem.progress;
+      const nextProg = Math.min(maxAllow, prevProg + worldStepMeters / arcMeters);
+      const actualForwardM = nextProg > prevProg ? (nextProg - prevProg) * arcMeters : 0;
+      if (nextProg > prevProg) {
+        bItem.progress = nextProg;
+      }
+
       if (absX > BELT_SIDE_GLIDE_SEAM_DIST_M) {
         const toSeam = absX - BELT_SIDE_GLIDE_SEAM_DIST_M;
-        if (remStep <= toSeam) {
-          absX -= remStep;
-          remStep = 0;
-        } else {
-          absX = BELT_SIDE_GLIDE_SEAM_DIST_M;
-          remStep -= toSeam;
+        const phase1Step = remStep <= toSeam ? remStep : toSeam;
+        absX -= phase1Step;
+        remStep -= phase1Step;
+        if (actualForwardM > 0 && worldStepMeters > 1e-9) {
+          const phase1ForwardM = actualForwardM * (phase1Step / worldStepMeters);
+          bItem.sideGlideZ = (bItem.sideGlideZ ?? 0) + phase1ForwardM;
         }
       }
       if (remStep > 0 && absX > 0) {
         const prevPhase2AbsX = absX;
         const lateralStep = remStep < absX ? remStep : absX;
         const nextAbsX = absX - lateralStep;
-        const midAbsX = absX - lateralStep * 0.5;
-        const forwardBlend = 1 - midAbsX / BELT_SIDE_GLIDE_SEAM_DIST_M;
-        const forwardMeters = lateralStep * forwardBlend + (remStep - lateralStep);
-        const nextProg = Math.min(maxAllow, bItem.progress + forwardMeters / arcMeters);
-        if (nextProg > bItem.progress) {
-          bItem.progress = nextProg;
-        }
         if (bItem.sideGlideZ !== undefined) {
           if (nextAbsX <= 1e-4) {
             bItem.sideGlideZ = undefined;
@@ -18457,24 +18502,28 @@ export class CapytorioFactoryEngine {
       const lane: 0 | 1 = bItem.lane === 1 ? 1 : 0;
       const maxAllow = lane === 0 ? lane0Max : lane1Max;
 
+      const prevProgress = bItem.progress;
+      const sameTickTransfer = bItem.sideGlideTick === this.simTickCounter;
+      const rawNext = sameTickTransfer ? prevProgress : prevProgress + stepProg;
       if (this.stepBeltItemSideGlide(bItem, worldStepMeters, CAPYTORIO_TILE_SIZE, maxAllow)) {
         hadSideGlide = true;
-        const nextLimit = Math.max(0, bItem.progress - minGapProg);
-        if (lane === 0) {
-          if (nextLimit < lane0Max) lane0Max = nextLimit;
-        } else {
-          if (nextLimit < lane1Max) lane1Max = nextLimit;
-        }
-        m.beltItems[writeIdx++] = bItem;
-        continue;
+      } else {
+        bItem.progress = Math.min(maxAllow, rawNext);
       }
 
-      const rawNext = bItem.progress + stepProg;
-      bItem.progress = Math.min(maxAllow, rawNext);
-
+      const stillGliding = bItem.sideGlideX !== undefined;
       if (transferTarget) {
         if (isContinuousTransfer) {
-          if (maxAllow >= 0.999 && (rawNext >= 1.0 || bItem.progress >= 0.995)) {
+          const canHandoffWhileGliding =
+            !stillGliding ||
+            (transferTarget.type === 'belt' &&
+              targetCurve === 'straight' &&
+              transferTarget.dir === m.dir);
+          if (
+            canHandoffWhileGliding &&
+            maxAllow >= 0.999 &&
+            (rawNext >= 1.0 || bItem.progress >= 0.995)
+          ) {
             const frontArcMeters =
               transferTarget.type === 'belt'
                 ? getBeltLaneArcMeters(targetCurve, lane)
@@ -18494,6 +18543,13 @@ export class CapytorioFactoryEngine {
               )
             ) {
               const placedItem = transferTarget.beltItems[transferTarget.beltItems.length - 1];
+              if (placedItem && stillGliding) {
+                placedItem.sideGlideX = bItem.sideGlideX;
+                if (bItem.sideGlideZ !== undefined) {
+                  placedItem.sideGlideZ = bItem.sideGlideZ;
+                }
+                placedItem.sideGlideTick = this.simTickCounter;
+              }
               const placedTailMeters = (placedItem ? placedItem.progress : carryoverProg) * frontArcMeters;
               const afterSeamMax = Math.max(
                 0,
@@ -18509,6 +18565,7 @@ export class CapytorioFactoryEngine {
             }
           }
         } else if (
+          !stillGliding &&
           maxAllow >= endFlush - 0.005 &&
           (rawNext >= endFlush - 0.005 || bItem.progress >= endFlush - 0.005)
         ) {
@@ -19149,6 +19206,7 @@ export class CapytorioFactoryEngine {
         }
 
         if (chosenProgress >= 0) {
+          let placedProgress = chosenProgress;
           const createdItem: CapytorioBeltItem = {
             uid: this.nextBeltItemUid++,
             item,
@@ -19164,13 +19222,31 @@ export class CapytorioFactoryEngine {
               sideLoadRemainMeters !== undefined && Number.isFinite(sideLoadRemainMeters)
                 ? sideLoadRemainMeters
                 : CAPYTORIO_BELT_HALF_ITEM_M;
+            const pastFlushM = CAPYTORIO_BELT_HALF_ITEM_M - remainM;
+            if (pastFlushM > 1e-5) {
+              let maxAdvanceProg = endFlushProg;
+              for (let i = 0; i < target.beltItems.length; i++) {
+                const existing = target.beltItems[i];
+                if ((existing.lane ?? 0) !== lane) continue;
+                if (existing.progress > chosenProgress) {
+                  const lim = existing.progress - minGapProg;
+                  if (lim < maxAdvanceProg) maxAdvanceProg = lim;
+                }
+              }
+              const candProg = chosenProgress + pastFlushM / arcMeters;
+              if (candProg > placedProgress) {
+                placedProgress =
+                  candProg < maxAdvanceProg ? candProg : Math.max(placedProgress, maxAdvanceProg);
+                createdItem.progress = placedProgress;
+              }
+            }
             const totalLateralM = BELT_SIDE_GLIDE_SEAM_DIST_M + remainM;
             if (totalLateralM > 1e-4) {
               createdItem.sideGlideX = isLeftSide ? -totalLateralM : totalLateralM;
               const isDownstream =
                 (isLeftSide && preferredLane === 0) || (!isLeftSide && preferredLane === 1);
               const departLocalZ = isDownstream ? -BELT_LANE_OFFSET_M : BELT_LANE_OFFSET_M;
-              const targetLocalZ = (0.5 - chosenProgress) * CAPYTORIO_TILE_SIZE;
+              const targetLocalZ = (0.5 - placedProgress) * CAPYTORIO_TILE_SIZE;
               let glideZ = departLocalZ - targetLocalZ;
               if (remainM < 0) {
                 glideZ *= totalLateralM / BELT_SIDE_GLIDE_SEAM_DIST_M;
