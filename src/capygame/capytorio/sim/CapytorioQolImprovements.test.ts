@@ -1870,6 +1870,30 @@ test('18. Wave 5 inserter parity: bulkInserterBonus (2..12 / 4..16), transport_b
     legMoved >= Math.floor(normMoved * 2.0) && legMoved > normMoved,
     `Legendary inserter must transfer >2x faster than Normal (normal=${normMoved}, legendary=${legMoved})`
   );
+
+  // 5. Undo-restore of demolished inserter holding items must resume and deliver without deadlocking
+  engine.freeBuildMode = true;
+  const undoSrc = engine.placeMachine('steel_chest', 6, 8, 0).machine!;
+  const undoIns = engine.placeMachine('stack_inserter', 7, 8, 1).machine!;
+  const undoDst = engine.placeMachine('steel_chest', 8, 8, 0).machine!;
+  engine.freeBuildMode = false;
+  undoIns.inserterStackLimit = 4;
+  undoSrc.outputBuffer.iron_plate = 2;
+  for (let i = 0; i < 20; i++) engine.step(0.05);
+  assert.equal(undoIns.holdingItem, 'iron_plate');
+  assert.equal(undoIns.inserterHeldCount, 2);
+  assert.equal(undoIns.inserterPhase, 'reaching');
+
+  assert.ok(engine.demolishAt(7, 8));
+  assert.equal(engine.undoLastAction().ok, true);
+  const undoneIns = engine.getMachineAt(7, 8)!;
+  assert.equal(undoneIns.holdingItem, 'iron_plate');
+  assert.equal(undoneIns.inserterHeldCount, 2);
+  assert.equal(undoneIns.inserterPhase, 'reaching', 'Undo restore must preserve reaching phase instead of deadlocking in idle_pickup');
+
+  undoSrc.outputBuffer.iron_plate = 2;
+  for (let i = 0; i < 30; i++) engine.step(0.05);
+  assert.equal(undoDst.outputBuffer.iron_plate, 4, 'Undone stack_inserter must gather remaining 2 items and deliver all 4');
 });
 
 

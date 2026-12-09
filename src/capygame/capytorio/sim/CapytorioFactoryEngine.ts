@@ -1283,6 +1283,7 @@ export interface CapytorioMachineUndoSnapshot {
   beltItems: CapytorioBeltItem[];
   holdingItem: CapytorioItemId | null;
   inserterHeldCount?: number;
+  inserterPhase?: CapytorioInserterPhase;
 }
 
 export interface CapytorioTileDelta {
@@ -3449,8 +3450,8 @@ export class CapytorioFactoryEngine {
       },
       getWeaponDamageMultiplier: (ammoCategory) => this.getWeaponDamageMultiplier(ammoCategory),
       getWeaponSpeedMultiplier: (ammoCategory) => this.getWeaponSpeedMultiplier(ammoCategory),
-      onVehicleBeeportPulse: (vehicleId, lx, lz, radiusTiles) => {
-        this.handleVehicleBeeportPulse(vehicleId, lx, lz, radiusTiles);
+      onVehicleBeeportPulse: (vehicleId, lx, lz, radiusTiles, beeportBots) => {
+        this.handleVehicleBeeportPulse(vehicleId, lx, lz, radiusTiles, beeportBots);
       },
     };
 
@@ -3760,13 +3761,16 @@ export class CapytorioFactoryEngine {
     vehicleId: number,
     lx: number,
     lz: number,
-    radiusTiles: number
+    radiusTiles: number,
+    beeportBotsArg?: number
   ): void {
     if (!Number.isFinite(radiusTiles) || radiusTiles <= 0) return;
     const veh = this.vehicleSystem?.getVehicleById(vehicleId);
     if (!veh) return;
-    const vehStats = this.vehicleSystem?.getEquipmentStats(vehicleId);
-    const beeportBots = vehStats?.beeportBots ?? 10;
+    const beeportBots =
+      typeof beeportBotsArg === 'number' && Number.isFinite(beeportBotsArg) && beeportBotsArg > 0
+        ? beeportBotsArg
+        : 10;
     const centerGx = lx / CAPYTORIO_TILE_SIZE;
     const centerGz = lz / CAPYTORIO_TILE_SIZE;
     const rSq = radiusTiles * radiusTiles;
@@ -13968,6 +13972,7 @@ export class CapytorioFactoryEngine {
       beltItems: m.beltItems.map((bi) => ({ ...bi })),
       holdingItem: m.holdingItem,
       inserterHeldCount: m.inserterHeldCount,
+      inserterPhase: m.inserterPhase,
     };
   }
 
@@ -14325,6 +14330,11 @@ export class CapytorioFactoryEngine {
         this.consumePocketItem(snap.holdingItem, takeCount);
         placed.machine.holdingItem = snap.holdingItem;
         placed.machine.inserterHeldCount = takeCount;
+        placed.machine.inserterPhase =
+          snap.inserterPhase === 'reaching' || snap.inserterPhase === 'carrying'
+            ? snap.inserterPhase
+            : 'carrying';
+        placed.machine.armExtend = 1.0;
       }
     }
     return true;
@@ -20496,6 +20506,13 @@ export class CapytorioFactoryEngine {
               ? 'returning'
               : 'idle_pickup';
           m.armExtend = m.holdingItem ? 1.0 : 0;
+        } else if (m.inserterPhase === 'idle_pickup' && m.holdingItem) {
+          const heldRecover = Math.max(1, m.inserterHeldCount ?? 1);
+          m.inserterPhase =
+            m.variantItemId === 'stack_inserter' && heldRecover < effectiveStack
+              ? 'reaching'
+              : 'carrying';
+          m.armExtend = 1.0;
         }
 
         m.dropLocalX = m._cachedInsDropLocalX!;
@@ -20747,7 +20764,6 @@ export class CapytorioFactoryEngine {
           let heldNow = m.holdingItem ? Math.max(1, m.inserterHeldCount ?? 1) : 0;
           let remaining = Math.max(0, targetHandCount - heldNow);
           let targetReady = heldNow > 0;
-          let grabbedAny = false;
 
           m.armExtend = Math.min(1.0, (m.armExtend ?? 0) + clampedDt * reachSpeed);
           const shouldGrabNow = (m.armExtend ?? 0) >= 1.0 && remaining > 0;
@@ -20871,7 +20887,6 @@ export class CapytorioFactoryEngine {
                           m.holdingSpoilage01 = bItem.spoilage01;
                         }
                         remaining -= takeFirst;
-                        grabbedAny = true;
                         if (firstSc > takeFirst) {
                           bItem.stackCount = firstSc - takeFirst;
                         } else {
@@ -21004,7 +21019,6 @@ export class CapytorioFactoryEngine {
                           m.holdingSpoilage01 = takeFresh;
                         }
                         remaining -= take;
-                        grabbedAny = true;
                         const nextAvail = avail - take;
                         if (nextAvail <= 0) {
                           delete storageSrc.outputBuffer[chosenCand];
@@ -21105,7 +21119,6 @@ export class CapytorioFactoryEngine {
                       m.holdingSpoilage01 = takeFresh;
                     }
                     remaining -= ext.count;
-                    grabbedAny = true;
                   }
                 }
               }
@@ -21145,7 +21158,6 @@ export class CapytorioFactoryEngine {
                         m.holdingSpoilage01 = undefined;
                       }
                       remaining -= take;
-                      grabbedAny = true;
                       const nextAvail = avail - take;
                       if (nextAvail <= 0) delete this.landingPadStorage[cand];
                       else this.landingPadStorage[cand] = nextAvail;
@@ -21190,7 +21202,6 @@ export class CapytorioFactoryEngine {
                         m.holdingSpoilage01 = undefined;
                       }
                       remaining -= takenCount;
-                      grabbedAny = true;
                       this.wakeMachinesAroundKennel(srcKennel.gx, srcKennel.gz);
                     }
                   }
@@ -21272,7 +21283,6 @@ export class CapytorioFactoryEngine {
                       m.holdingSpoilage01 = undefined;
                     }
                     remaining -= 1;
-                    grabbedAny = true;
                     this.spilledItems.splice(foundIdx, 1);
                     // Gather additional matching spilled items in pickup footprint up to targetHandCount
                     for (let si = this.spilledItems.length - 1; si >= 0 && remaining > 0; si--) {
@@ -21298,9 +21308,9 @@ export class CapytorioFactoryEngine {
 
           if (m.holdingItem && heldNow > 0) {
             // Factorio 2.1.26 Space Age: stack_inserter strictly enforces wait_for_full_hand
-            // before swinging to drop; all other inserters swing as soon as they grab available items.
+            // before swinging to drop; all other inserters swing immediately once holding items.
             const handFull = heldNow >= targetHandCount;
-            if (!isStackInserter ? grabbedAny || handFull : handFull) {
+            if (!isStackInserter || handFull) {
               m.targetBeltUid = undefined;
               m.inserterPhase = 'carrying';
               m.armExtend = 1.0;

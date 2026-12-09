@@ -414,7 +414,13 @@ export interface CapytorioVehicleStepContext {
     ammoItemId?: CapytorioItemId | null
   ) => void;
   onVehicleHorn?: (lx: number, lz: number, kind: CapytorioVehicleKind) => void;
-  onVehicleBeeportPulse?: (vehicleId: number, lx: number, lz: number, radiusTiles: number) => void;
+  onVehicleBeeportPulse?: (
+    vehicleId: number,
+    lx: number,
+    lz: number,
+    radiusTiles: number,
+    beeportBots?: number
+  ) => void;
   getWeaponDamageMultiplier?: (ammoCategory: string) => number;
   getWeaponSpeedMultiplier?: (ammoCategory: string) => number;
   freeBuildMode?: boolean;

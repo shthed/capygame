@@ -924,7 +924,13 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
         const nextCd = (this.beeportCooldownById.get(v.id) ?? 0) - clampedDt;
         if (nextCd <= 0) {
           this.beeportCooldownById.set(v.id, 0.5);
-          ctx.onVehicleBeeportPulse(v.id, v.lx, v.lz, SCRATCH_STATS.beeportRadiusTiles);
+          ctx.onVehicleBeeportPulse(
+            v.id,
+            v.lx,
+            v.lz,
+            SCRATCH_STATS.beeportRadiusTiles,
+            SCRATCH_STATS.beeportBots
+          );
         } else {
           this.beeportCooldownById.set(v.id, nextCd);
         }
