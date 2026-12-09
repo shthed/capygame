@@ -7034,6 +7034,48 @@ test('Smart belt/underground/splitter placement previews, backtrack-safe drag, e
     renderer.sync(engine, capytorioGridToWorldX(8), capytorioGridToWorldZ(16), 0.016, 1.1, true, 22);
     assert.equal(rAny.tunnelLinkBarMesh.visible, true, 'Paired underground ghost displays tunnel link bar');
 
+    // Multi-tile 3x3 assembling_machine_1 hover ghost applies resolveMachineVisualScale (not miniature 1x1x1)
+    engine.selectedTool = 'assembling_machine_1';
+    engine.selectedFlipped = false;
+    engine.hoveredGx = 14;
+    engine.hoveredGz = 14;
+    renderer.sync(engine, capytorioGridToWorldX(14), capytorioGridToWorldZ(14), 0.016, 1.15, true, 22);
+    const visibleAssemblerGhost = Array.from(rAny.ghostPoolByType.values())
+      .flat()
+      .find((g) => g.visible);
+    assert.ok(visibleAssemblerGhost, 'Multi-tile hover must show 3D ghost');
+    assert.ok(
+      visibleAssemblerGhost.scale.x > 1.5 && visibleAssemblerGhost.scale.z > 1.5,
+      `3x3 assembling_machine_1 hover ghost must use visual scale > 1.5 (got ${visibleAssemblerGhost.scale.x}, ${visibleAssemblerGhost.scale.z})`
+    );
+
+    // Flipped burner_mining_drill hover ghost uses syncAsymmetricBuildingFlip without double-inverting scale.x
+    engine.selectedTool = 'burner_mining_drill';
+    engine.selectedFlipped = true;
+    engine.hoveredGx = 14;
+    engine.hoveredGz = 10;
+    renderer.sync(engine, capytorioGridToWorldX(14), capytorioGridToWorldZ(10), 0.016, 1.16, true, 22);
+    const visibleDrillGhost = Array.from(rAny.ghostPoolByType.values())
+      .flat()
+      .find((g) => g.visible);
+    assert.ok(visibleDrillGhost && visibleDrillGhost.scale.x > 0, 'Flipped burner_mining_drill hover ghost must not double-invert scale.x');
+    engine.selectedFlipped = false;
+
+    // Regular pipe hover ghost stays world-aligned (rotation.y=0) and enables neighbor pipeGhostArms
+    assert.equal(engine.placeMachine('pipe', 14, 6, 0).ok, true);
+    engine.selectedTool = 'pipe';
+    engine.selectedDir = 1;
+    engine.hoveredGx = 15;
+    engine.hoveredGz = 6;
+    renderer.sync(engine, capytorioGridToWorldX(15), capytorioGridToWorldZ(6), 0.016, 1.17, true, 22);
+    const visiblePipeGhost = Array.from(rAny.ghostPoolByType.values())
+      .flat()
+      .find((g) => g.visible);
+    assert.ok(visiblePipeGhost, 'Pipe hover must render 3D ghost');
+    assert.equal(visiblePipeGhost.rotation.y, 0, 'Pipe hover ghost must keep world-cardinal rotation.y = 0');
+    const pipeArms = visiblePipeGhost.userData.pipeGhostArms as THREE.Mesh[] | undefined;
+    assert.ok(pipeArms && pipeArms[3].visible === true, 'Pipe hover ghost must enable West arm connecting to pipe at (14, 6)');
+
     // Rotating an existing belt activates high-contrast rotation arrow overlay immediately
     engine.selectedTool = 'mine';
     engine.hoveredGx = 0;

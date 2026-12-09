@@ -8209,6 +8209,8 @@ export class Capytorio3DRenderer {
     let singleHoverValid = false;
     let singleHoverAnchorGx = engine.hoveredGx;
     let singleHoverAnchorGz = engine.hoveredGz;
+    let singleHoverFpWidth = 1;
+    let singleHoverFpHeight = 1;
     let singleHoverTunnelRole: 'input' | 'output' = 'input';
     let singleHoverIs8WayTurret = false;
 
@@ -8430,6 +8432,8 @@ export class Capytorio3DRenderer {
         singleHoverValid = validPlace;
         singleHoverAnchorGx = anchorGx;
         singleHoverAnchorGz = anchorGz;
+        singleHoverFpWidth = fpWidth;
+        singleHoverFpHeight = fpHeight;
         singleHoverTunnelRole = preview.tunnelRole;
         singleHoverIs8WayTurret = is8WayGhostTurret;
       }
@@ -8715,15 +8719,39 @@ export class Capytorio3DRenderer {
         singleHoverGhostBaseType,
         singleHoverGhostVariantId
       );
+      resolveMachineVisualScale(
+        singleHoverGhostBaseType,
+        singleHoverGhostVariantId,
+        singleHoverFpWidth,
+        singleHoverFpHeight,
+        _scaleScratch
+      );
       ghostGroup.position.set(singleHoverWx, singleHoverY, singleHoverWz);
-      const ghostRotY = singleHoverIs8WayTurret
-        ? -(engine.selectedTurretDir8 * (Math.PI * 0.25))
-        : dirToRotY(singleHoverDir);
-      ghostGroup.rotation.set(0, ghostRotY, 0);
+      const pipeGhostArms = ghostGroup.userData.pipeGhostArms as THREE.Mesh[] | undefined;
+      if (pipeGhostArms) {
+        engine.ensureFluidNetworkSynced();
+        _ghostFluidPortLookup.clear();
+        ghostGroup.rotation.set(0, 0, 0);
+        const mask = engine.fluidNetwork.computePipePreviewNeighborMask(
+          singleHoverAnchorGx,
+          singleHoverAnchorGz,
+          _ghostFluidPortLookup
+        );
+        for (let d = 0; d < 4; d++) {
+          pipeGhostArms[d].visible = (mask & (1 << d)) !== 0;
+        }
+      } else {
+        const ghostRotY = singleHoverIs8WayTurret
+          ? -(engine.selectedTurretDir8 * (Math.PI * 0.25))
+          : dirToRotY(singleHoverDir);
+        ghostGroup.rotation.set(0, ghostRotY, 0);
+      }
+      const ghostMirrorX =
+        engine.selectedFlipped && shouldMirrorFluidBuildingX(singleHoverGhostVariantId) ? -1 : 1;
       ghostGroup.scale.set(
-        canCapytorioToolFlip(singleHoverGhostVariantId) && engine.selectedFlipped ? -1 : 1,
-        1,
-        1
+        ghostMirrorX * _scaleScratch[0],
+        _scaleScratch[1],
+        _scaleScratch[2]
       );
       syncAsymmetricBuildingFlip(ghostGroup, engine.selectedFlipped);
       if (singleHoverGhostBaseType === 'belt') {

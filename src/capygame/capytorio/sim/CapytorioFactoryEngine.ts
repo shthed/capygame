@@ -7823,7 +7823,7 @@ export class CapytorioFactoryEngine {
 
     // Intelligent Underground Belt span cleanup: when fast-replacing an existing regular belt
     // with a tunnel that pairs with an unpaired upstream or downstream matching same-direction
-    // tunnel (within maxSpan + 1), automatically clear & refund any straight same-direction
+    // tunnel (within maxSpan), automatically clear & refund any straight same-direction
     // regular belts between the two hoods while preserving perpendicular crossing belts and
     // Factorio belt-weaving (placing tunnels on empty tiles leaves existing middle belts alone).
     if (baseType === 'tunnel' && existingAnchor?.type === 'belt' && !this.isReplayingHistory) {
@@ -11838,16 +11838,17 @@ export class CapytorioFactoryEngine {
   }
 
   /**
-   * Evaluates whether placing an underground belt of `variantId` facing `dir` at `(gx, gz)`
-   * would act as an `'output'` exit paired with an upstream tunnel or an `'input'` entrance
-   * (optionally pairing with a downstream tunnel) using identical topology rules to `resolveTunnelTopology`.
+   * Zero-allocation evaluation of whether placing an underground belt of `variantId` facing `dir`
+   * at `(gx, gz)` would act as an `'output'` exit paired with an upstream tunnel or an `'input'`
+   * entrance (optionally pairing with a downstream tunnel), writing directly into `out`.
    */
-  private evaluateHypotheticalTunnelLink(
+  private evaluateHypotheticalTunnelLinkInto(
     variantId: string,
     gx: number,
     gz: number,
-    dir: CapytorioDirection
-  ): { role: 'input' | 'output'; partner: CapytorioMachine | null } {
+    dir: CapytorioDirection,
+    out: CapytorioSmartPlacementPreview
+  ): void {
     const maxSpan = CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[variantId] ?? 5;
     const dx = DIR_DX[dir];
     const dz = DIR_DZ[dir];
@@ -11876,7 +11877,9 @@ export class CapytorioFactoryEngine {
       if (!foundPrev) break;
     }
     if ((upstreamCount & 1) === 1) {
-      return { role: 'output', partner: nearestUpstream };
+      out.tunnelRole = 'output';
+      out.tunnelPartner = nearestUpstream;
+      return;
     }
     for (let dist = 1; dist <= maxSpan; dist++) {
       const nextM = this.getMachineAt(gx + dx * dist, gz + dz * dist);
@@ -11886,10 +11889,13 @@ export class CapytorioFactoryEngine {
         nextM.dir === dir &&
         (nextM.variantItemId ?? 'underground_belt') === variantId
       ) {
-        return { role: 'input', partner: nextM };
+        out.tunnelRole = 'input';
+        out.tunnelPartner = nextM;
+        return;
       }
     }
-    return { role: 'input', partner: null };
+    out.tunnelRole = 'input';
+    out.tunnelPartner = null;
   }
 
   /**
@@ -11995,14 +12001,12 @@ export class CapytorioFactoryEngine {
           }
         }
       }
-      const link = this.evaluateHypotheticalTunnelLink(resolved.id, hoveredGx, hoveredGz, dir);
+      this.evaluateHypotheticalTunnelLinkInto(resolved.id, hoveredGx, hoveredGz, dir, out);
       out.dir = dir;
       out.anchorGx = hoveredGx;
       out.anchorGz = hoveredGz;
       out.width = 1;
       out.height = 1;
-      out.tunnelRole = link.role;
-      out.tunnelPartner = link.partner;
       return out;
     }
 
@@ -18438,6 +18442,22 @@ export class CapytorioFactoryEngine {
     this.powerDirty = false;
   }
 
+  private isBeltLaneProgressClear(
+    target: CapytorioMachine,
+    lane: 0 | 1,
+    cand: number,
+    minAcceptGapProg: number
+  ): boolean {
+    for (let i = 0; i < target.beltItems.length; i++) {
+      const existing = target.beltItems[i];
+      if ((existing.lane ?? 0) !== lane) continue;
+      if (Math.abs(existing.progress - cand) < minAcceptGapProg) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private tryAcceptItemIntoTarget(
     target: CapytorioMachine,
     item: CapytorioItemId,
@@ -18758,17 +18778,6 @@ export class CapytorioFactoryEngine {
         }
 
         let chosenProgress = -1;
-        const isProgressClear = (cand: number): boolean => {
-          for (let i = 0; i < target.beltItems.length; i++) {
-            const existing = target.beltItems[i];
-            if ((existing.lane ?? 0) !== lane) continue;
-            if (Math.abs(existing.progress - cand) < minAcceptGapProg) {
-              return false;
-            }
-          }
-          return true;
-        };
-
         if (
           !isInserterDrop &&
           (isLeftSide || isRightSide) &&
@@ -18801,7 +18810,7 @@ export class CapytorioFactoryEngine {
               zone.maxProg = endFlushProg;
             }
           }
-          if (isProgressClear(zone.centerProg)) {
+          if (this.isBeltLaneProgressClear(target, lane, zone.centerProg, minAcceptGapProg)) {
             chosenProgress = zone.centerProg;
           } else {
             // Try flush-packing directly behind a blocking item ahead (or just ahead of one behind)
@@ -18815,7 +18824,7 @@ export class CapytorioFactoryEngine {
               if (
                 behindCand >= zone.minProg &&
                 behindCand <= zone.maxProg &&
-                isProgressClear(behindCand)
+                this.isBeltLaneProgressClear(target, lane, behindCand, minAcceptGapProg)
               ) {
                 const d = Math.abs(behindCand - zone.centerProg);
                 if (d < bestDist) {
@@ -18827,7 +18836,7 @@ export class CapytorioFactoryEngine {
               if (
                 aheadCand >= zone.minProg &&
                 aheadCand <= zone.maxProg &&
-                isProgressClear(aheadCand)
+                this.isBeltLaneProgressClear(target, lane, aheadCand, minAcceptGapProg)
               ) {
                 const d = Math.abs(aheadCand - zone.centerProg);
                 if (d < bestDist) {
@@ -18844,7 +18853,7 @@ export class CapytorioFactoryEngine {
           const cand2 = tunnelRole === 'output' ? 0.54 : 0.40;
           for (let ci = 0; ci < 3; ci++) {
             const cand = ci === 0 ? cand0 : ci === 1 ? cand1 : cand2;
-            if (isProgressClear(cand)) {
+            if (this.isBeltLaneProgressClear(target, lane, cand, minAcceptGapProg)) {
               chosenProgress = cand;
               break;
             }
@@ -18859,7 +18868,7 @@ export class CapytorioFactoryEngine {
               cand = endFlushProg - (c - 1) * minGapProg;
               if (cand > 0.55 || cand < 0.01) continue;
             }
-            if (isProgressClear(cand)) {
+            if (this.isBeltLaneProgressClear(target, lane, cand, minAcceptGapProg)) {
               chosenProgress = cand;
               break;
             }

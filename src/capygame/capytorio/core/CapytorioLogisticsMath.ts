@@ -648,6 +648,23 @@ export interface SmartBeltNeighborQuery {
 
 const _smartDirSignalScratch: SmartBeltTileSignal = { feedsInto: false, acceptsFrom: false };
 
+function pickDirFromBitmask(
+  mask: number,
+  fallbackDir: CapytorioGridDir
+): CapytorioGridDir | null {
+  if (mask === 0) return null;
+  if ((mask & (1 << fallbackDir)) !== 0) return fallbackDir;
+  let first: CapytorioGridDir | null = null;
+  let count = 0;
+  for (let d = 0; d < 4; d++) {
+    if ((mask & (1 << d)) !== 0) {
+      if (first === null) first = d as CapytorioGridDir;
+      count++;
+    }
+  }
+  return count === 1 ? first : null;
+}
+
 /**
  * Infers the most natural belt/underground flow direction at `(gx, gz)` from adjacent logistics:
  * 1. Bridging a collinear gap (both feeding behind AND accepting ahead in direction `d`).
@@ -683,27 +700,13 @@ export function inferSmartBeltPlacementDir(
     }
   }
 
-  const pickFromMask = (mask: number): CapytorioGridDir | null => {
-    if (mask === 0) return null;
-    if ((mask & (1 << fallbackDir)) !== 0) return fallbackDir;
-    let first: CapytorioGridDir | null = null;
-    let count = 0;
-    for (let d = 0; d < 4; d++) {
-      if ((mask & (1 << d)) !== 0) {
-        if (first === null) first = d as CapytorioGridDir;
-        count++;
-      }
-    }
-    return count === 1 ? first : null;
-  };
-
-  const bridgePick = pickFromMask(bridgeMask);
+  const bridgePick = pickDirFromBitmask(bridgeMask, fallbackDir);
   if (bridgePick !== null) return bridgePick;
 
-  const feedPick = pickFromMask(feedMask);
+  const feedPick = pickDirFromBitmask(feedMask, fallbackDir);
   if (feedPick !== null) return feedPick;
 
-  const acceptPick = pickFromMask(acceptMask);
+  const acceptPick = pickDirFromBitmask(acceptMask, fallbackDir);
   if (acceptPick !== null) return acceptPick;
 
   return fallbackDir;
@@ -722,6 +725,50 @@ export interface IntelligentSplitterQuery extends SmartBeltNeighborQuery {
   getBeltDirAt: (gx: number, gz: number) => CapytorioGridDir | null;
   /** Returns true if a splitter footprint `(anchorGx, anchorGz, width, height)` can legally fit (fast-replacing belts). */
   canSplitterFitAt: (anchorGx: number, anchorGz: number, width: number, height: number) => boolean;
+}
+
+function scoreSplitterAnchorCandidate(
+  ax: number,
+  az: number,
+  width: number,
+  height: number,
+  isVerticalFootprint: boolean,
+  dir: CapytorioGridDir,
+  isDefault: boolean,
+  query: IntelligentSplitterQuery
+): number {
+  let score = isDefault ? 5 : 0;
+  if (query.canSplitterFitAt(ax, az, width, height)) {
+    score += 1000;
+  }
+  const p0x = ax;
+  const p0z = az;
+  const p1x = isVerticalFootprint ? ax : ax + 1;
+  const p1z = isVerticalFootprint ? az + 1 : az;
+
+  // Score matching belts directly inside each port tile
+  const b0 = query.getBeltDirAt(p0x, p0z);
+  if (b0 === dir) score += 120;
+  else if (b0 !== null) score += 15;
+
+  const b1 = query.getBeltDirAt(p1x, p1z);
+  if (b1 === dir) score += 120;
+  else if (b1 !== null) score += 15;
+
+  // Score connected inputs behind & outputs ahead of both splitter ports
+  _smartDirSignalScratch.feedsInto = false;
+  _smartDirSignalScratch.acceptsFrom = false;
+  query.probeDir(p0x, p0z, dir, _smartDirSignalScratch);
+  if (_smartDirSignalScratch.feedsInto) score += 45;
+  if (_smartDirSignalScratch.acceptsFrom) score += 45;
+
+  _smartDirSignalScratch.feedsInto = false;
+  _smartDirSignalScratch.acceptsFrom = false;
+  query.probeDir(p1x, p1z, dir, _smartDirSignalScratch);
+  if (_smartDirSignalScratch.feedsInto) score += 45;
+  if (_smartDirSignalScratch.acceptsFrom) score += 45;
+
+  return score;
 }
 
 /**
@@ -761,43 +808,26 @@ export function resolveIntelligentSplitterPlacementInto(
   const cand1Gx = isVerticalFootprint ? hoveredGx : hoveredGx - 1;
   const cand1Gz = isVerticalFootprint ? hoveredGz - 1 : hoveredGz;
 
-  const scoreAnchor = (ax: number, az: number, isDefault: boolean): number => {
-    let score = isDefault ? 5 : 0;
-    if (query.canSplitterFitAt(ax, az, width, height)) {
-      score += 1000;
-    }
-    const p0x = ax;
-    const p0z = az;
-    const p1x = isVerticalFootprint ? ax : ax + 1;
-    const p1z = isVerticalFootprint ? az + 1 : az;
-
-    // Score matching belts directly inside each port tile
-    const b0 = query.getBeltDirAt(p0x, p0z);
-    if (b0 === dir) score += 120;
-    else if (b0 !== null) score += 15;
-
-    const b1 = query.getBeltDirAt(p1x, p1z);
-    if (b1 === dir) score += 120;
-    else if (b1 !== null) score += 15;
-
-    // Score connected inputs behind & outputs ahead of both splitter ports
-    _smartDirSignalScratch.feedsInto = false;
-    _smartDirSignalScratch.acceptsFrom = false;
-    query.probeDir(p0x, p0z, dir, _smartDirSignalScratch);
-    if (_smartDirSignalScratch.feedsInto) score += 45;
-    if (_smartDirSignalScratch.acceptsFrom) score += 45;
-
-    _smartDirSignalScratch.feedsInto = false;
-    _smartDirSignalScratch.acceptsFrom = false;
-    query.probeDir(p1x, p1z, dir, _smartDirSignalScratch);
-    if (_smartDirSignalScratch.feedsInto) score += 45;
-    if (_smartDirSignalScratch.acceptsFrom) score += 45;
-
-    return score;
-  };
-
-  const s0 = scoreAnchor(cand0Gx, cand0Gz, true);
-  const s1 = scoreAnchor(cand1Gx, cand1Gz, false);
+  const s0 = scoreSplitterAnchorCandidate(
+    cand0Gx,
+    cand0Gz,
+    width,
+    height,
+    isVerticalFootprint,
+    dir,
+    true,
+    query
+  );
+  const s1 = scoreSplitterAnchorCandidate(
+    cand1Gx,
+    cand1Gz,
+    width,
+    height,
+    isVerticalFootprint,
+    dir,
+    false,
+    query
+  );
 
   out.dir = dir;
   out.width = width;
