@@ -3490,31 +3490,91 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           {inspectedTile.machine.variantItemId === 'programmable_speaker' && (
                             <div className="flex flex-wrap items-center justify-between gap-1 text-[9.5px] text-[#cbd5e1]">
                               <span>
-                                Note: <strong className="text-[#fde68a]">MIDI {inspectedTile.machine.speakerConfig?.noteMidi ?? 69}</strong> ·{' '}
+                                {inspectedTile.machine.speakerConfig?.signalValueIsPitch ? (
+                                  <strong className="text-[#38bdf8]">Signal=Pitch</strong>
+                                ) : (
+                                  <>
+                                    Note: <strong className="text-[#fde68a]">MIDI {inspectedTile.machine.speakerConfig?.noteMidi ?? 69}</strong>
+                                  </>
+                                )}{' '}
+                                · <span className="capitalize">{inspectedTile.machine.speakerConfig?.instrumentId ?? 'chime'}</span> ·{' '}
                                 {inspectedTile.machine.speakerActive ? 'Active' : 'Standby'}
                               </span>
                               {onSetMachineCircuitConfig && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const notes = [60, 64, 67, 69, 72, 76] as const;
-                                    const cur = inspectedTile.machine?.speakerConfig;
-                                    const idx = notes.indexOf((cur?.noteMidi ?? 69) as (typeof notes)[number]);
-                                    const nextMidi = notes[(idx + 1) % notes.length];
-                                    onSetMachineCircuitConfig(inspected.gx, inspected.gz, {
-                                      speakerConfig: {
-                                        enabled: cur?.enabled ?? true,
-                                        noteMidi: nextMidi,
-                                        globalPlayback: cur?.globalPlayback ?? true,
-                                        showAlert: cur?.showAlert ?? true,
-                                        alertMessage: cur?.alertMessage ?? 'Factory alert',
-                                      },
-                                    });
-                                  }}
-                                  className="px-1.5 py-0.5 rounded-[2px] border border-[#3a404d] bg-[#1e232c] text-[9px] text-[#e2e8f0]"
-                                >
-                                  Cycle Pitch
-                                </button>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <button
+                                    type="button"
+                                    data-testid="capytorio-speaker-signal-pitch"
+                                    onClick={() => {
+                                      const cur = inspectedTile.machine?.speakerConfig;
+                                      onSetMachineCircuitConfig(inspected.gx, inspected.gz, {
+                                        speakerConfig: {
+                                          enabled: cur?.enabled ?? true,
+                                          noteMidi: cur?.noteMidi ?? 69,
+                                          signalValueIsPitch: !(cur?.signalValueIsPitch === true),
+                                          instrumentId: cur?.instrumentId ?? 'chime',
+                                          globalPlayback: cur?.globalPlayback ?? true,
+                                          showAlert: cur?.showAlert ?? true,
+                                          alertMessage: cur?.alertMessage ?? 'Factory alert',
+                                        },
+                                      });
+                                    }}
+                                    className={`px-1.5 py-0.5 rounded-[2px] border text-[9px] ${
+                                      inspectedTile.machine.speakerConfig?.signalValueIsPitch
+                                        ? 'border-[#38bdf8] bg-[#0c4a6e]/60 text-[#e0f2fe]'
+                                        : 'border-[#3a404d] bg-[#1e232c] text-[#e2e8f0]'
+                                    }`}
+                                  >
+                                    Sig=Pitch
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid="capytorio-speaker-instrument"
+                                    onClick={() => {
+                                      const instruments = ['chime', 'piano', 'bass', 'lead', 'alarm', 'drumkit'] as const;
+                                      const cur = inspectedTile.machine?.speakerConfig;
+                                      const idx = instruments.indexOf((cur?.instrumentId ?? 'chime') as (typeof instruments)[number]);
+                                      const nextInst = instruments[(idx + 1) % instruments.length];
+                                      onSetMachineCircuitConfig(inspected.gx, inspected.gz, {
+                                        speakerConfig: {
+                                          enabled: cur?.enabled ?? true,
+                                          noteMidi: cur?.noteMidi ?? 69,
+                                          signalValueIsPitch: cur?.signalValueIsPitch === true,
+                                          instrumentId: nextInst,
+                                          globalPlayback: cur?.globalPlayback ?? true,
+                                          showAlert: cur?.showAlert ?? true,
+                                          alertMessage: cur?.alertMessage ?? 'Factory alert',
+                                        },
+                                      });
+                                    }}
+                                    className="px-1.5 py-0.5 rounded-[2px] border border-[#3a404d] bg-[#1e232c] text-[9px] text-[#e2e8f0] capitalize"
+                                  >
+                                    {inspectedTile.machine.speakerConfig?.instrumentId ?? 'chime'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const notes = [60, 64, 67, 69, 72, 76] as const;
+                                      const cur = inspectedTile.machine?.speakerConfig;
+                                      const idx = notes.indexOf((cur?.noteMidi ?? 69) as (typeof notes)[number]);
+                                      const nextMidi = notes[(idx + 1) % notes.length];
+                                      onSetMachineCircuitConfig(inspected.gx, inspected.gz, {
+                                        speakerConfig: {
+                                          enabled: cur?.enabled ?? true,
+                                          noteMidi: nextMidi,
+                                          signalValueIsPitch: cur?.signalValueIsPitch === true,
+                                          instrumentId: cur?.instrumentId ?? 'chime',
+                                          globalPlayback: cur?.globalPlayback ?? true,
+                                          showAlert: cur?.showAlert ?? true,
+                                          alertMessage: cur?.alertMessage ?? 'Factory alert',
+                                        },
+                                      });
+                                    }}
+                                    className="px-1.5 py-0.5 rounded-[2px] border border-[#3a404d] bg-[#1e232c] text-[9px] text-[#e2e8f0]"
+                                  >
+                                    Cycle Pitch
+                                  </button>
+                                </div>
                               )}
                             </div>
                           )}

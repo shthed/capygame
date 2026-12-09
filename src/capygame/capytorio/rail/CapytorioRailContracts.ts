@@ -207,11 +207,19 @@ export interface CapytorioVehicleEquipmentModuleState {
   y: number;
   w: number;
   h: number;
+  quality?: CapytorioQualityId;
+}
+
+export interface CapytorioVehicleLogisticRequest {
+  item: CapytorioItemId;
+  count: number;
+  quality?: CapytorioQualityId;
 }
 
 export interface CapytorioVehicleState {
   id: number;
   kind: CapytorioVehicleKind;
+  quality?: CapytorioQualityId;
   lx: number;
   ly: number;
   lz: number;
@@ -228,11 +236,13 @@ export interface CapytorioVehicleState {
   autoFireEnabled: boolean;
   // Trunk (80 slots)
   trunkInventory: Partial<Record<CapytorioItemId, number>>;
-  // Equipment grid (Tank 6x8, Capytron 10x6)
+  // Equipment grid (Tank 6x8 -> 10x12, Capytron 10x6 -> 14x10 with quality)
   equipmentGridWidth: number;
   equipmentGridHeight: number;
   equipmentModules: CapytorioVehicleEquipmentModuleState[];
   batteryEnergyMj: number;
+  // Capytron personal logistic requests serviced by nearby Beeport logistic networks
+  logisticRequests?: CapytorioVehicleLogisticRequest[];
   // Capytron autopilot waypoint queue (world-local coordinates)
   waypoints: Array<{ lx: number; lz: number }>;
   // Optional zero-alloc leg IK buffer reference (runtime only, not serialized)
@@ -404,7 +414,13 @@ export interface CapytorioVehicleStepContext {
     ammoItemId?: CapytorioItemId | null
   ) => void;
   onVehicleHorn?: (lx: number, lz: number, kind: CapytorioVehicleKind) => void;
-  onVehicleBeeportPulse?: (vehicleId: number, lx: number, lz: number, radiusTiles: number) => void;
+  onVehicleBeeportPulse?: (
+    vehicleId: number,
+    lx: number,
+    lz: number,
+    radiusTiles: number,
+    beeportBots?: number
+  ) => void;
   getWeaponDamageMultiplier?: (ammoCategory: string) => number;
   getWeaponSpeedMultiplier?: (ammoCategory: string) => number;
   freeBuildMode?: boolean;
@@ -762,7 +778,8 @@ export interface CapytorioVehicleSystemHandle {
     kind: CapytorioVehicleKind,
     lx: number,
     lz: number,
-    yaw?: number
+    yaw?: number,
+    quality?: CapytorioQualityId
   ): CapytorioVehicleState | null;
   removeVehicle(id: number): boolean;
   getVehicleById(id: number): CapytorioVehicleState | null;
@@ -780,22 +797,35 @@ export interface CapytorioVehicleSystemHandle {
   cycleSelectedWeapon(vehicleId: number): number;
   insertFuel(vehicleId: number, itemId: CapytorioItemId, count: number): number;
   insertAmmo(vehicleId: number, itemId: CapytorioItemId, count: number): number;
-  addEquipment(vehicleId: number, itemId: CapytorioItemId, gridX?: number, gridY?: number): boolean;
+  addEquipment(
+    vehicleId: number,
+    itemId: CapytorioItemId,
+    gridX?: number,
+    gridY?: number,
+    quality?: CapytorioQualityId
+  ): boolean;
   removeEquipment(vehicleId: number, equipmentIndex: number): CapytorioItemId | null;
   getEquipmentStats(vehicleId: number): {
     speedBonusMult: number;
     beeportRadiusTiles: number;
     beeportCount: number;
+    beeportBots?: number;
     powerGenKw: number;
     batteryCapKj: number;
     shieldHp?: number;
     nightVisionActive?: boolean;
     personalLaserCount?: number;
     dischargeDefenseCount?: number;
+    dischargeDefenseRadiusMeters?: number;
+    dischargeDefenseDamage?: number;
   };
   isVehicleNightVisionActive(vehicleId: number): boolean;
   addCapytronWaypoint(vehicleId: number, lx: number, lz: number): boolean;
   clearCapytronWaypoints(vehicleId: number): boolean;
+  setVehicleLogisticRequests(
+    vehicleId: number,
+    requests: ReadonlyArray<CapytorioVehicleLogisticRequest>
+  ): boolean;
   step(dt: number, ctx: CapytorioVehicleStepContext): void;
   fireManual(ctx: CapytorioVehicleStepContext): boolean;
   serialize(): CapytorioVehiclesSerializedData;

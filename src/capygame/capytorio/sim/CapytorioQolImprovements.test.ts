@@ -1755,5 +1755,146 @@ test('17. Hierarchical two-level hero pathfinder routes around massive curved cl
   assert.ok(legs >= 2 && legs <= 15, `Expected clean multi-leg chaining, got ${legs} legs (${totalWaypoints} waypoints)`);
 });
 
+test('18. Wave 5 inserter parity: bulkInserterBonus (2..12 / 4..16), transport_belt_capacity_1/2, strict stack_inserter wait_for_full_hand, belt multi-pickup, quality speed & v7 hand persistence', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  engine.placeMachine('substation', 0, 0, 0);
+  for (let s = 0; s < 4; s++) {
+    engine.placeMachine('solar_panel', -6 - (s % 2) * 3, -6 - Math.floor(s / 2) * 3, 0);
+  }
+  const regIns = engine.placeMachine('fast_inserter', 2, 0, 1).machine!;
+  const bulkIns = engine.placeMachine('bulk_inserter', 2, 2, 1).machine!;
+  const stackIns = engine.placeMachine('stack_inserter', 2, 4, 1).machine!;
+  engine.freeBuildMode = false;
+
+  assert.equal(engine.getEffectiveInserterMaxStack(regIns), 1);
+  assert.equal(engine.getEffectiveInserterMaxStack(bulkIns), 2);
+  assert.equal(engine.getEffectiveInserterMaxStack(stackIns), 4);
+  assert.equal(engine.getBeltStackHeight(), 1, 'Survival belt stack height starts at 1 before belt-capacity techs');
+
+  engine.unlockedTechs.add('bulk_inserter');
+  engine.unlockedTechs.add('inserter_capacity_bonus_1');
+  engine.unlockedTechs.add('inserter_capacity_bonus_2');
+  engine.unlockedTechs.add('inserter_capacity_bonus_3');
+  engine.unlockedTechs.add('inserter_capacity_bonus_4');
+  engine.unlockedTechs.add('inserter_capacity_bonus_5');
+  engine.unlockedTechs.add('inserter_capacity_bonus_6');
+  engine.unlockedTechs.add('inserter_capacity_bonus_7');
+  engine.unlockedTechs.add('stack_inserter');
+  engine.refreshTechModifiers();
+
+  assert.equal(engine.getEffectiveInserterMaxStack(regIns), 3, 'Regular inserters reach stack 3 with capacity bonus 1..7');
+  assert.equal(engine.getEffectiveInserterMaxStack(bulkIns), 12, 'Bulk inserter reaches stack 12 with capacity bonus 1..7');
+  assert.equal(engine.getEffectiveInserterMaxStack(stackIns), 16, 'Stack inserter reaches stack 16 with capacity bonus 1..7');
+  assert.equal(engine.getBeltStackHeight(), 2, 'stack_inserter tech (+1 belt-stack-size-bonus) unlocks height 2');
+
+  engine.unlockedTechs.add('transport_belt_capacity_1');
+  engine.refreshTechModifiers();
+  assert.equal(engine.getBeltStackHeight(), 4, 'transport_belt_capacity_1 unlocks full 4-high belt stacking');
+
+  // 2. Strict stack_inserter wait_for_full_hand (override stack limit = 4): holds 2/4 in reaching until 2 more arrive
+  engine.freeBuildMode = true;
+  const srcChest = engine.placeMachine('steel_chest', 6, 0, 0).machine!;
+  const strictStack = engine.placeMachine('stack_inserter', 7, 0, 1).machine!;
+  const dstBelt = engine.placeMachine('turbo_transport_belt', 8, 0, 1).machine!;
+  engine.freeBuildMode = false;
+  strictStack.inserterStackLimit = 4;
+  srcChest.outputBuffer.iron_plate = 2;
+
+  for (let i = 0; i < 25; i++) engine.step(0.05);
+  assert.equal(strictStack.holdingItem, 'iron_plate', 'Stack inserter should hold gathered partial stack');
+  assert.equal(strictStack.inserterHeldCount, 2, 'Stack inserter should hold 2/4 waiting for full hand');
+  assert.equal(strictStack.inserterPhase, 'reaching', 'Stack inserter must wait in reaching until full hand');
+  assert.equal(dstBelt.beltItems.length, 0, 'Stack inserter must not drop partial stack onto belt');
+
+  // Verify v7 save/load round-trip preserves partial hand & stack limit 16
+  strictStack.inserterStackLimit = 16;
+  const saved = engine.serialize();
+  const restored = new CapytorioFactoryEngine();
+  restored.hydrate(saved);
+  const restoredStack = restored.getMachineAt(7, 0)!;
+  assert.equal(restoredStack.holdingItem, 'iron_plate');
+  assert.equal(restoredStack.inserterHeldCount, 2);
+  assert.equal(restoredStack.inserterPhase, 'reaching');
+  assert.equal(restoredStack.inserterStackLimit, 16);
+
+  // Restore stack limit 4 and supply remaining 2 plates -> completes hand and drops 4-stack onto belt
+  strictStack.inserterStackLimit = 4;
+  srcChest.outputBuffer.iron_plate = 2;
+  for (let i = 0; i < 30; i++) engine.step(0.05);
+  assert.ok(
+    dstBelt.beltItems.some((b) => b.item === 'iron_plate' && (b.stackCount ?? 1) === 4),
+    `Stack inserter must drop 4-high belt stack once full hand gathered (got ${JSON.stringify(dstBelt.beltItems)})`
+  );
+
+  // 3. Belt-to-container multi-item pickup for bulk_inserter (grabs multiple belt items in a single hand!)
+  engine.freeBuildMode = true;
+  const srcBelt = engine.placeMachine('transport_belt', 6, 4, 1).machine!;
+  const beltBulk = engine.placeMachine('bulk_inserter', 7, 4, 1).machine!;
+  const dstChest = engine.placeMachine('steel_chest', 8, 4, 0).machine!;
+  engine.freeBuildMode = false;
+  srcBelt.beltItems.push(
+    { item: 'copper_plate', lane: 0, progress: 0.25, stackCount: 1 },
+    { item: 'copper_plate', lane: 0, progress: 0.65, stackCount: 1 },
+    { item: 'copper_plate', lane: 1, progress: 0.45, stackCount: 1 }
+  );
+  let maxHeldObserved = 0;
+  for (let i = 0; i < 20; i++) {
+    engine.step(0.05);
+    if (beltBulk.inserterPhase === 'carrying') {
+      maxHeldObserved = Math.max(maxHeldObserved, beltBulk.inserterHeldCount ?? 1);
+      break;
+    }
+  }
+  assert.equal(maxHeldObserved, 3, 'Bulk inserter must gather multiple belt items in a single hand pickup');
+  for (let i = 0; i < 20; i++) engine.step(0.05);
+  assert.equal(dstChest.outputBuffer.copper_plate, 3, 'All 3 gathered belt items must land in destination chest');
+
+  // 4. Quality speed scaling (+30%/level -> Legendary 2.5x faster than Normal)
+  engine.freeBuildMode = true;
+  const normSrc = engine.placeMachine('steel_chest', -4, 4, 0).machine!;
+  const normIns = engine.placeMachine('inserter', -3, 4, 1, undefined, undefined, 'normal').machine!;
+  const normDst = engine.placeMachine('steel_chest', -2, 4, 0).machine!;
+  const legSrc = engine.placeMachine('steel_chest', -4, 6, 0).machine!;
+  const legIns = engine.placeMachine('inserter', -3, 6, 1, undefined, undefined, 'legendary').machine!;
+  const legDst = engine.placeMachine('steel_chest', -2, 6, 0).machine!;
+  engine.freeBuildMode = false;
+  normIns.inserterStackLimit = 1;
+  legIns.inserterStackLimit = 1;
+  normSrc.outputBuffer.iron_plate = 50;
+  legSrc.outputBuffer.iron_plate = 50;
+  for (let i = 0; i < 80; i++) engine.step(0.05);
+  const normMoved = normDst.outputBuffer.iron_plate ?? 0;
+  const legMoved = legDst.outputBuffer.iron_plate ?? 0;
+  assert.ok(
+    legMoved >= Math.floor(normMoved * 2.0) && legMoved > normMoved,
+    `Legendary inserter must transfer >2x faster than Normal (normal=${normMoved}, legendary=${legMoved})`
+  );
+
+  // 5. Undo-restore of demolished inserter holding items must resume and deliver without deadlocking
+  engine.freeBuildMode = true;
+  const undoSrc = engine.placeMachine('steel_chest', 6, 8, 0).machine!;
+  const undoIns = engine.placeMachine('stack_inserter', 7, 8, 1).machine!;
+  const undoDst = engine.placeMachine('steel_chest', 8, 8, 0).machine!;
+  engine.freeBuildMode = false;
+  undoIns.inserterStackLimit = 4;
+  undoSrc.outputBuffer.iron_plate = 2;
+  for (let i = 0; i < 20; i++) engine.step(0.05);
+  assert.equal(undoIns.holdingItem, 'iron_plate');
+  assert.equal(undoIns.inserterHeldCount, 2);
+  assert.equal(undoIns.inserterPhase, 'reaching');
+
+  assert.ok(engine.demolishAt(7, 8));
+  assert.equal(engine.undoLastAction().ok, true);
+  const undoneIns = engine.getMachineAt(7, 8)!;
+  assert.equal(undoneIns.holdingItem, 'iron_plate');
+  assert.equal(undoneIns.inserterHeldCount, 2);
+  assert.equal(undoneIns.inserterPhase, 'reaching', 'Undo restore must preserve reaching phase instead of deadlocking in idle_pickup');
+
+  undoSrc.outputBuffer.iron_plate = 2;
+  for (let i = 0; i < 30; i++) engine.step(0.05);
+  assert.equal(undoDst.outputBuffer.iron_plate, 4, 'Undone stack_inserter must gather remaining 2 items and deliver all 4');
+});
+
 
 

@@ -1499,6 +1499,55 @@ test('PR 4A-5: Pumpjack fluid-only resource readout & circuitEnabled, Tunnel cir
   assert.equal(decBp.blueprints[0]!.entries[0].selectorConfig?.copyTargetCount, true);
 });
 
+test('Wave 5.5: Programmable speaker signalValueIsPitch dynamic MIDI mapping & instrumentId selection', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  engine.placeMachine('substation', 0, 0, 0);
+  engine.placeMachine('solar_panel', -4, 0, 0);
 
+  const comb = engine.placeMachine('constant_combinator', 2, 0, 0).machine!;
+  const spk = engine.placeMachine('programmable_speaker', 4, 0, 0).machine!;
+  assert.ok(comb && spk);
+  assert.equal(engine.connectCircuitWireAt(2, 0, 4, 0, 'red'), true);
 
+  engine.setMachineCircuitConfigAt(4, 0, {
+    speakerConfig: {
+      enabled: true,
+      noteMidi: 60,
+      signalValueIsPitch: true,
+      instrumentId: 'piano',
+      globalPlayback: true,
+      showAlert: false,
+    },
+    circuitBehavior: {
+      enableDisable: true,
+      condition: { leftSignal: 'signal_A', comparator: '>', rightConstant: 0 },
+    },
+  });
 
+  // Signal A = 1 -> Factorio 1-indexed pitch -> MIDI 48 (C3) on piano
+  engine.setMachineCircuitConfigAt(2, 0, {
+    constantConfig: { enabled: true, signals: [{ signal: 'signal_A', count: 1 }] },
+  });
+  for (let i = 0; i < 3; i++) engine.step(0.05);
+  const events: ReturnType<typeof engine.drainSpeakerEvents> = [];
+  engine.drainSpeakerEvents(events);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].noteMidi, 48, 'Signal 1 must map to MIDI 48');
+  assert.equal(events[0].instrumentId, 'piano');
+
+  // Steady signal must not spam
+  engine.step(0.05);
+  engine.drainSpeakerEvents(events);
+  assert.equal(events.length, 0);
+
+  // Pitch step Signal A = 22 -> MIDI 69 (A4) re-triggers cleanly
+  engine.setMachineCircuitConfigAt(2, 0, {
+    constantConfig: { enabled: true, signals: [{ signal: 'signal_A', count: 22 }] },
+  });
+  for (let i = 0; i < 3; i++) engine.step(0.05);
+  engine.drainSpeakerEvents(events);
+  assert.equal(events.length, 1, 'Changing pitch signal must emit next note');
+  assert.equal(events[0].noteMidi, 69, 'Signal 22 must map to MIDI 69 (A4)');
+  assert.equal(events[0].instrumentId, 'piano');
+});

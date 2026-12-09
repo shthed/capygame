@@ -4154,7 +4154,7 @@ export class CapytorioPlayController {
     if (patch.triggerSpeakerTest === true) {
       const ev = this.host.capytorioEngine.triggerSpeakerTestAt(gx, gz);
       if (ev) {
-        AudioService.playCapytorioSpeakerNote('chime', ev.noteMidi - 69, 0.75);
+        AudioService.playCapytorioSpeakerNote(ev.instrumentId ?? 'chime', ev.noteMidi - 69, 0.75);
         this.host.emitTelemetry();
         return true;
       }
@@ -7252,7 +7252,7 @@ export class CapytorioPlayController {
       const maxNotes = Math.min(3, this.speakerEventsScratch.length);
       for (let si = 0; si < maxNotes; si++) {
         const sev = this.speakerEventsScratch[si];
-        AudioService.playCapytorioSpeakerNote('chime', sev.noteMidi - 69, 0.72);
+        AudioService.playCapytorioSpeakerNote(sev.instrumentId ?? 'chime', sev.noteMidi - 69, 0.72);
       }
       this.speakerEventsScratch.length = 0;
     }

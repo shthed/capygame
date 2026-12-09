@@ -72,6 +72,7 @@ import type {
 } from '../networks/CapytorioCircuitNetwork';
 import {
   ARMOR_GRID_DIMENSIONS,
+  getQualityEquipmentGridDimensions,
   EQUIPMENT_ITEM_SPECS,
   type ArmorVariantId,
   type BotConstructionGhost,
@@ -361,6 +362,15 @@ export function serializeCapytorioSurfaceSnapshot(
         : {}),
       ...(m.inserterSpoilPriority && m.inserterSpoilPriority !== 'none'
         ? { inserterSpoilPriority: m.inserterSpoilPriority }
+        : {}),
+      ...(m.holdingItem
+        ? {
+            holdingItem: m.holdingItem,
+            inserterHeldCount: Math.max(1, Math.min(16, Math.round(m.inserterHeldCount ?? 1))),
+            ...(m.inserterPhase === 'reaching' || m.inserterPhase === 'carrying'
+              ? { inserterPhase: m.inserterPhase }
+              : {}),
+          }
         : {}),
       ...(typeof m.holdingSpoilage01 === 'number' && Number.isFinite(m.holdingSpoilage01)
         ? { holdingSpoilage01: +Math.max(0, Math.min(1, m.holdingSpoilage01)).toFixed(4) }
@@ -675,6 +685,9 @@ export function serializeCapytorioSharedPlayerState(
     host.equipmentGrid && host.equipmentGrid.armorId
       ? {
           armorId: host.equipmentGrid.armorId,
+          ...(host.equipmentGrid.armorQuality && host.equipmentGrid.armorQuality !== 'normal'
+            ? { armorQuality: host.equipmentGrid.armorQuality }
+            : {}),
           modules: host.equipmentGrid.modules.map((mod) => ({ ...mod })),
           storedEnergyMj: +Math.max(0, host.equipmentGrid.storedEnergyMj).toFixed(2),
           ...(typeof host.equipmentGrid.shieldHp === 'number' && host.equipmentGrid.shieldHp > 0
@@ -949,6 +962,7 @@ export function hydrateCapytorioSharedPlayerState(
 
   if (host.equipmentGrid) {
     host.equipmentGrid.armorId = null;
+    host.equipmentGrid.armorQuality = undefined;
     host.equipmentGrid.modules.length = 0;
     host.equipmentGrid.storedEnergyMj = 0;
     host.equipmentGrid.shieldHp = 0;
@@ -959,8 +973,13 @@ export function hydrateCapytorioSharedPlayerState(
       rawGrid.armorId in ARMOR_GRID_DIMENSIONS
     ) {
       const armorId = rawGrid.armorId as ArmorVariantId;
-      const armorSpec = ARMOR_GRID_DIMENSIONS[armorId];
+      const armorQuality =
+        isCapytorioQualityId(rawGrid.armorQuality) && rawGrid.armorQuality !== 'normal'
+          ? rawGrid.armorQuality
+          : undefined;
+      const armorSpec = getQualityEquipmentGridDimensions(armorId, armorQuality);
       host.equipmentGrid.armorId = armorId;
+      host.equipmentGrid.armorQuality = armorQuality;
       host.equipmentGrid.storedEnergyMj =
         typeof rawGrid.storedEnergyMj === 'number' && Number.isFinite(rawGrid.storedEnergyMj)
           ? Math.max(0, Math.min(5000, rawGrid.storedEnergyMj))
@@ -1583,9 +1602,27 @@ export function hydrateCapytorioSurfaceSnapshot(
               }
             : undefined,
         armSwing: 0,
-        armExtend: 0,
-        inserterPhase: functionalInserter ? 'idle_pickup' : undefined,
-        holdingItem: null,
+        armExtend:
+          functionalInserter && typeof sm.holdingItem === 'string' && sm.holdingItem.length > 0
+            ? 1.0
+            : 0,
+        inserterPhase: functionalInserter
+          ? typeof sm.holdingItem === 'string' && sm.holdingItem.length > 0
+            ? sm.inserterPhase === 'reaching' || sm.inserterPhase === 'carrying'
+              ? sm.inserterPhase
+              : 'carrying'
+            : 'idle_pickup'
+          : undefined,
+        holdingItem:
+          functionalInserter && typeof sm.holdingItem === 'string' && sm.holdingItem.length > 0
+            ? (sm.holdingItem as CapytorioItemId)
+            : null,
+        inserterHeldCount:
+          functionalInserter && typeof sm.holdingItem === 'string' && sm.holdingItem.length > 0
+            ? typeof sm.inserterHeldCount === 'number' && Number.isFinite(sm.inserterHeldCount)
+              ? Math.max(1, Math.min(16, Math.round(sm.inserterHeldCount)))
+              : 1
+            : undefined,
         splitterToggle: 0,
         splitterInputToggle: 0,
         splitterInputPriority:
@@ -1617,7 +1654,7 @@ export function hydrateCapytorioSurfaceSnapshot(
           functionalInserter &&
           typeof sm.inserterStackLimit === 'number' &&
           Number.isFinite(sm.inserterStackLimit)
-            ? Math.max(1, Math.min(12, Math.round(sm.inserterStackLimit)))
+            ? Math.max(1, Math.min(16, Math.round(sm.inserterStackLimit)))
             : functionalInserter
               ? null
               : undefined,

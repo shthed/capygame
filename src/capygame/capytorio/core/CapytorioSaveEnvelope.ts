@@ -100,6 +100,9 @@ export interface CapytorioSerializedMachine {
   inserterFilters?: CapytorioItemId[];
   inserterStackLimit?: number | null;
   inserterSpoilPriority?: 'none' | 'spoiled_first' | 'freshest_first';
+  holdingItem?: CapytorioItemId | null;
+  inserterHeldCount?: number;
+  inserterPhase?: 'idle_pickup' | 'reaching' | 'carrying' | 'returning';
   holdingSpoilage01?: number;
   pumpFilterFluidId?: CapytorioFluidId | null;
   chestSlotLimit?: number | null;

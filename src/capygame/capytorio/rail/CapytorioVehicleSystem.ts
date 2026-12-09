@@ -17,10 +17,18 @@ import {
 import {
   EQUIPMENT_GRID_MODULE_IDS,
   EQUIPMENT_GRID_SPECS,
+  getQualityEquipmentGridDimensions,
 } from '../networks/CapytorioEquipmentGrid';
+import {
+  getCapytorioQualityInfo,
+  isCapytorioQualityId,
+  normalizeCapytorioQuality,
+  type CapytorioQualityId,
+} from '../networks/CapytorioQualitySystem';
 import type {
   CapytorioVehicleEquipmentModuleState,
   CapytorioVehicleKind,
+  CapytorioVehicleLogisticRequest,
   CapytorioVehicleState,
   CapytorioVehicleStepContext,
   CapytorioVehicleSystemHandle,
@@ -63,11 +71,13 @@ export interface VehicleEquipmentSpec {
   readonly powerDrawKw: number;
   readonly batteryMj: number;
   readonly speedBonusPct: number;
+  readonly beeportBots: number;
   readonly beeportRadiusTiles: number;
   readonly shieldHp: number;
   readonly nightVision: boolean;
   readonly personalLaserCount: number;
   readonly dischargeDefenseCount: number;
+  readonly dischargeDefenseRadiusMeters: number;
 }
 
 export const VEHICLE_EQUIPMENT_SPECS: Readonly<Record<string, VehicleEquipmentSpec>> = (() => {
@@ -83,11 +93,13 @@ export const VEHICLE_EQUIPMENT_SPECS: Readonly<Record<string, VehicleEquipmentSp
       powerDrawKw: g.powerDrawKw > 0 ? g.powerDrawKw : g.shieldRechargeKw,
       batteryMj: g.batteryCapacityMj,
       speedBonusPct: g.walkSpeedBonus,
+      beeportBots: g.beeportBots,
       beeportRadiusTiles: g.beeportRadius,
       shieldHp: g.shieldHp,
       nightVision: g.nightVision,
       personalLaserCount: g.laserRangeMeters > 0 ? 1 : 0,
       dischargeDefenseCount: g.dischargeRadiusMeters > 0 ? 1 : 0,
+      dischargeDefenseRadiusMeters: g.dischargeRadiusMeters,
     });
   }
   return Object.freeze(specs);
@@ -99,11 +111,14 @@ export interface VehicleEquipmentStats {
   batteryCapacityMj: number;
   exoskeletonCount: number;
   speedMultiplier: number;
+  beeportBots: number;
   beeportRadiusTiles: number;
   shieldHp: number;
   nightVisionActive: boolean;
   personalLaserCount: number;
   dischargeDefenseCount: number;
+  dischargeDefenseRadiusMeters: number;
+  dischargeDefenseDamage: number;
 }
 
 interface VehicleProfileSpec {
@@ -209,11 +224,14 @@ const SCRATCH_STATS: VehicleEquipmentStats = {
   batteryCapacityMj: 0,
   exoskeletonCount: 0,
   speedMultiplier: 1.0,
+  beeportBots: 0,
   beeportRadiusTiles: 0,
   shieldHp: 0,
   nightVisionActive: false,
   personalLaserCount: 0,
   dischargeDefenseCount: 0,
+  dischargeDefenseRadiusMeters: 0,
+  dischargeDefenseDamage: 0,
 };
 
 const SMG_AMMO_ORDER: readonly CapytorioItemId[] = [
@@ -300,7 +318,8 @@ export function addVehicleEquipmentModule(
   vehicle: CapytorioVehicleState,
   moduleId: CapytorioItemId,
   x?: number,
-  y?: number
+  y?: number,
+  quality?: CapytorioQualityId
 ): CapytorioVehicleEquipmentModuleState | null {
   const spec = VEHICLE_EQUIPMENT_SPECS[moduleId];
   if (!spec) return null;
@@ -324,6 +343,7 @@ export function addVehicleEquipmentModule(
     return null;
   }
 
+  const normQ = quality && quality !== 'normal' ? normalizeCapytorioQuality(quality) : undefined;
   const mod: CapytorioVehicleEquipmentModuleState = {
     id: nextUniqueVehicleEquipmentId(vehicle, moduleId),
     moduleId,
@@ -331,6 +351,7 @@ export function addVehicleEquipmentModule(
     y: targetY!,
     w: spec.w,
     h: spec.h,
+    ...(normQ ? { quality: normQ } : {}),
   };
   vehicle.equipmentModules.push(mod);
   return mod;
@@ -354,24 +375,42 @@ function computeVehicleEquipmentStatsInto(
   let drawKw = 0;
   let batMj = 0;
   let exoCount = 0;
+  let totalSpeedBonus = 0;
+  let totalBeeportBots = 0;
   let maxRoboRadius = 0;
   let shieldHp = 0;
   let wantsNightVision = false;
   let personalLaserCount = 0;
   let dischargeDefenseCount = 0;
+  let maxDischargeRadius = 0;
+  let sumDischargeDamage = 0;
 
   for (let i = 0; i < vehicle.equipmentModules.length; i++) {
-    const spec = VEHICLE_EQUIPMENT_SPECS[vehicle.equipmentModules[i].moduleId];
+    const placed = vehicle.equipmentModules[i];
+    const spec = VEHICLE_EQUIPMENT_SPECS[placed.moduleId];
     if (!spec) continue;
-    genKw += spec.powerGenKw;
+    const qMult = getCapytorioQualityInfo(placed.quality).statMultiplier;
+    genKw += spec.powerGenKw * qMult;
     drawKw += spec.powerDrawKw;
-    batMj += spec.batteryMj;
-    if (spec.speedBonusPct > 0) exoCount++;
-    if (spec.beeportRadiusTiles > maxRoboRadius) maxRoboRadius = spec.beeportRadiusTiles;
-    shieldHp += spec.shieldHp;
+    batMj += spec.batteryMj * qMult;
+    if (spec.speedBonusPct > 0) {
+      exoCount++;
+      totalSpeedBonus += spec.speedBonusPct * qMult;
+    }
+    if (spec.beeportBots > 0) {
+      totalBeeportBots += Math.round(spec.beeportBots * qMult);
+      const r = Math.round(spec.beeportRadiusTiles * Math.sqrt(qMult));
+      if (r > maxRoboRadius) maxRoboRadius = r;
+    }
+    shieldHp += Math.round(spec.shieldHp * qMult);
     if (spec.nightVision) wantsNightVision = true;
     personalLaserCount += spec.personalLaserCount;
-    dischargeDefenseCount += spec.dischargeDefenseCount;
+    if (spec.dischargeDefenseCount > 0) {
+      dischargeDefenseCount += spec.dischargeDefenseCount;
+      const dr = spec.dischargeDefenseRadiusMeters * Math.sqrt(qMult);
+      if (dr > maxDischargeRadius) maxDischargeRadius = dr;
+      sumDischargeDamage += 30 * qMult;
+    }
   }
 
   const hasPower = genKw > 0 || vehicle.batteryEnergyMj > 0.001;
@@ -379,12 +418,16 @@ function computeVehicleEquipmentStatsInto(
   out.powerDrawKw = drawKw;
   out.batteryCapacityMj = batMj;
   out.exoskeletonCount = exoCount;
-  out.speedMultiplier = hasPower ? 1.0 + exoCount * 0.3 : 1.0;
+  out.speedMultiplier = hasPower ? 1.0 + totalSpeedBonus : 1.0;
+  out.beeportBots = hasPower ? totalBeeportBots : 0;
   out.beeportRadiusTiles = hasPower ? maxRoboRadius : 0;
   out.shieldHp = shieldHp;
   out.nightVisionActive = hasPower && wantsNightVision;
   out.personalLaserCount = hasPower ? personalLaserCount : 0;
   out.dischargeDefenseCount = hasPower ? dischargeDefenseCount : 0;
+  out.dischargeDefenseRadiusMeters = hasPower ? maxDischargeRadius : 0;
+  out.dischargeDefenseDamage =
+    hasPower && dischargeDefenseCount > 0 ? sumDischargeDamage / dischargeDefenseCount : 0;
   return out;
 }
 
@@ -395,11 +438,14 @@ export function getVehicleEquipmentStats(vehicle: CapytorioVehicleState): Vehicl
     batteryCapacityMj: 0,
     exoskeletonCount: 0,
     speedMultiplier: 1.0,
+    beeportBots: 0,
     beeportRadiusTiles: 0,
     shieldHp: 0,
     nightVisionActive: false,
     personalLaserCount: 0,
     dischargeDefenseCount: 0,
+    dischargeDefenseRadiusMeters: 0,
+    dischargeDefenseDamage: 0,
   });
 }
 
@@ -421,11 +467,34 @@ function sanitizeVehicleInventory(raw: unknown): Partial<Record<CapytorioItemId,
   return out;
 }
 
+function sanitizeVehicleLogisticRequests(
+  raw: unknown
+): CapytorioVehicleLogisticRequest[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: CapytorioVehicleLogisticRequest[] = [];
+  for (let i = 0; i < raw.length && out.length < 40; i++) {
+    const entry = raw[i];
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as Record<string, unknown>;
+    if (typeof rec.item !== 'string' || rec.item.length === 0) continue;
+    if (typeof rec.count !== 'number' || !Number.isFinite(rec.count)) continue;
+    const count = Math.max(1, Math.min(10000, Math.round(rec.count)));
+    const q = isCapytorioQualityId(rec.quality) && rec.quality !== 'normal' ? rec.quality : undefined;
+    out.push({
+      item: rec.item as CapytorioItemId,
+      count,
+      ...(q ? { quality: q } : {}),
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 function cloneVehicleForSerialize(v: CapytorioVehicleState): CapytorioVehicleState {
   // Explicitly omit runtime-only `ikFootWorldCoords` Float32Array for JSON safety
   return {
     id: v.id,
     kind: v.kind,
+    ...(v.quality && v.quality !== 'normal' ? { quality: v.quality } : {}),
     lx: v.lx,
     ly: v.ly,
     lz: v.lz,
@@ -444,6 +513,9 @@ function cloneVehicleForSerialize(v: CapytorioVehicleState): CapytorioVehicleSta
     equipmentGridHeight: v.equipmentGridHeight,
     equipmentModules: v.equipmentModules.map((m) => ({ ...m })),
     batteryEnergyMj: v.batteryEnergyMj,
+    ...(v.logisticRequests && v.logisticRequests.length > 0
+      ? { logisticRequests: v.logisticRequests.map((r) => ({ ...r })) }
+      : {}),
     waypoints: v.waypoints.map((wp) => ({ lx: wp.lx, lz: wp.lz })),
   };
 }
@@ -470,16 +542,20 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
     kind: CapytorioVehicleKind,
     lx: number,
     lz: number,
-    yaw = 0
+    yaw = 0,
+    quality?: CapytorioQualityId
   ): CapytorioVehicleState | null {
     const profile = VEHICLE_PROFILES[kind];
     if (!profile || !isSafeVehicleCoord(lx, lz)) return null;
 
     const cleanYaw = Number.isFinite(yaw) ? wrapAngleRad(yaw) : 0;
+    const normQuality = normalizeCapytorioQuality(quality);
+    const dims = getQualityEquipmentGridDimensions(kind, normQuality);
     const id = this.nextVehicleId++;
     const vehicle: CapytorioVehicleState = {
       id,
       kind,
+      ...(normQuality !== 'normal' ? { quality: normQuality } : {}),
       lx,
       ly: profile.hoverHeightMeters,
       lz,
@@ -494,8 +570,8 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
       fireCooldownSec: 0,
       autoFireEnabled: true,
       trunkInventory: {},
-      equipmentGridWidth: profile.gridW,
-      equipmentGridHeight: profile.gridH,
+      equipmentGridWidth: dims.width,
+      equipmentGridHeight: dims.height,
       equipmentModules: [],
       batteryEnergyMj: 0,
       waypoints: [],
@@ -674,6 +750,17 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
     return true;
   }
 
+  public setVehicleLogisticRequests(
+    vehicleId: number,
+    requests: ReadonlyArray<CapytorioVehicleLogisticRequest>
+  ): boolean {
+    const v = this.vehicleById.get(vehicleId);
+    if (!v || v.kind !== 'capytron') return false;
+    const clean = sanitizeVehicleLogisticRequests(requests);
+    v.logisticRequests = clean;
+    return true;
+  }
+
   public insertFuel(vehicleId: number, itemId: CapytorioItemId, count: number): number {
     if (!Number.isFinite(count) || count <= 0 || !isCapytorioChemicalFuelItem(itemId)) return 0;
     const v = this.vehicleById.get(vehicleId);
@@ -724,11 +811,12 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
     vehicleId: number,
     itemId: CapytorioItemId,
     gridX?: number,
-    gridY?: number
+    gridY?: number,
+    quality?: CapytorioQualityId
   ): boolean {
     const v = this.vehicleById.get(vehicleId);
     if (!v) return false;
-    return addVehicleEquipmentModule(v, itemId, gridX, gridY) !== null;
+    return addVehicleEquipmentModule(v, itemId, gridX, gridY, quality) !== null;
   }
 
   public removeEquipment(vehicleId: number, equipmentIndex: number): CapytorioItemId | null {
@@ -749,12 +837,15 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
     speedBonusMult: number;
     beeportRadiusTiles: number;
     beeportCount: number;
+    beeportBots: number;
     powerGenKw: number;
     batteryCapKj: number;
     shieldHp: number;
     nightVisionActive: boolean;
     personalLaserCount: number;
     dischargeDefenseCount: number;
+    dischargeDefenseRadiusMeters: number;
+    dischargeDefenseDamage: number;
   } {
     const v = this.vehicleById.get(vehicleId);
     if (!v) {
@@ -762,12 +853,15 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
         speedBonusMult: 1.0,
         beeportRadiusTiles: 0,
         beeportCount: 0,
+        beeportBots: 0,
         powerGenKw: 0,
         batteryCapKj: 0,
         shieldHp: 0,
         nightVisionActive: false,
         personalLaserCount: 0,
         dischargeDefenseCount: 0,
+        dischargeDefenseRadiusMeters: 0,
+        dischargeDefenseDamage: 0,
       };
     }
     computeVehicleEquipmentStatsInto(v, SCRATCH_STATS);
@@ -782,12 +876,15 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
       speedBonusMult: SCRATCH_STATS.speedMultiplier,
       beeportRadiusTiles: SCRATCH_STATS.beeportRadiusTiles,
       beeportCount,
+      beeportBots: SCRATCH_STATS.beeportBots,
       powerGenKw: SCRATCH_STATS.powerGenKw,
       batteryCapKj: Math.round(SCRATCH_STATS.batteryCapacityMj * 1000),
       shieldHp: SCRATCH_STATS.shieldHp,
       nightVisionActive: SCRATCH_STATS.nightVisionActive,
       personalLaserCount: SCRATCH_STATS.personalLaserCount,
       dischargeDefenseCount: SCRATCH_STATS.dischargeDefenseCount,
+      dischargeDefenseRadiusMeters: SCRATCH_STATS.dischargeDefenseRadiusMeters,
+      dischargeDefenseDamage: SCRATCH_STATS.dischargeDefenseDamage,
     };
   }
 
@@ -827,7 +924,13 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
         const nextCd = (this.beeportCooldownById.get(v.id) ?? 0) - clampedDt;
         if (nextCd <= 0) {
           this.beeportCooldownById.set(v.id, 0.5);
-          ctx.onVehicleBeeportPulse(v.id, v.lx, v.lz, SCRATCH_STATS.beeportRadiusTiles);
+          ctx.onVehicleBeeportPulse(
+            v.id,
+            v.lx,
+            v.lz,
+            SCRATCH_STATS.beeportRadiusTiles,
+            SCRATCH_STATS.beeportBots
+          );
         } else {
           this.beeportCooldownById.set(v.id, nextCd);
         }
@@ -899,9 +1002,16 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
           id = nextAllocId++;
         }
 
+        const hydratedQuality =
+          isCapytorioQualityId(raw.quality) && raw.quality !== 'normal' ? raw.quality : undefined;
+        const dims = getQualityEquipmentGridDimensions(kind, hydratedQuality);
+        const hydratedRequests =
+          kind === 'capytron' ? sanitizeVehicleLogisticRequests(raw.logisticRequests) : undefined;
+
         const v: CapytorioVehicleState = {
           id,
           kind,
+          ...(hydratedQuality ? { quality: hydratedQuality } : {}),
           lx: raw.lx,
           ly: Number.isFinite(raw.ly)
             ? Math.max(0, Math.min(100, raw.ly))
@@ -929,13 +1039,14 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
               : 0,
           autoFireEnabled: raw.autoFireEnabled !== false,
           trunkInventory: sanitizeVehicleInventory(raw.trunkInventory),
-          equipmentGridWidth: profile.gridW,
-          equipmentGridHeight: profile.gridH,
+          equipmentGridWidth: dims.width,
+          equipmentGridHeight: dims.height,
           equipmentModules: [],
           batteryEnergyMj:
             Number.isFinite(raw.batteryEnergyMj) && raw.batteryEnergyMj >= 0
               ? raw.batteryEnergyMj
               : 0,
+          ...(hydratedRequests ? { logisticRequests: hydratedRequests } : {}),
           waypoints: Array.isArray(raw.waypoints)
             ? raw.waypoints
                 .filter(
@@ -948,7 +1059,7 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
             : [],
         };
 
-        if (Array.isArray(raw.equipmentModules) && profile.gridW > 0 && profile.gridH > 0) {
+        if (Array.isArray(raw.equipmentModules) && dims.width > 0 && dims.height > 0) {
           const seenModuleIds = new Set<string>();
           for (let j = 0; j < raw.equipmentModules.length; j++) {
             const m = raw.equipmentModules[j];
@@ -974,6 +1085,8 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
                 ? m.id
                 : nextUniqueVehicleEquipmentId(v, spec.moduleId);
             seenModuleIds.add(modId);
+            const modQ =
+              isCapytorioQualityId(m.quality) && m.quality !== 'normal' ? m.quality : undefined;
             v.equipmentModules.push({
               id: modId,
               moduleId: spec.moduleId,
@@ -981,6 +1094,7 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
               y: my,
               w: spec.w,
               h: spec.h,
+              ...(modQ ? { quality: modQ } : {}),
             });
           }
         }

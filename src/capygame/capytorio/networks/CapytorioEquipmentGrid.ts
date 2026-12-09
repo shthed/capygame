@@ -69,6 +69,57 @@ export const ARMOR_GRID_DIMENSIONS: Readonly<
   mech_armor: Object.freeze({ width: 10, height: 12 }),
 });
 
+export const VEHICLE_GRID_BASE_DIMENSIONS: Readonly<
+  Record<'car' | 'tank' | 'capytron', { readonly width: number; readonly height: number }>
+> = Object.freeze({
+  car: Object.freeze({ width: 0, height: 0 }),
+  tank: Object.freeze({ width: 6, height: 8 }),
+  capytron: Object.freeze({ width: 10, height: 6 }),
+});
+
+export type EquipmentGridHostId = ArmorVariantId | 'car' | 'tank' | 'capytron';
+
+/**
+ * Factorio 2.1.26 Space Age equipment grid quality expansion:
+ * +1 width & +1 height per quality tier above normal (+0/+1/+2/+3/+4 -> Capytron 10x6 -> 14x10).
+ */
+export function getEquipmentGridQualityBonus(quality?: CapytorioQualityId): number {
+  switch (quality) {
+    case 'uncommon':
+      return 1;
+    case 'rare':
+      return 2;
+    case 'epic':
+      return 3;
+    case 'legendary':
+      return 4;
+    default:
+      return 0;
+  }
+}
+
+export function getQualityEquipmentGridDimensions(
+  hostId: EquipmentGridHostId,
+  quality?: CapytorioQualityId,
+  out?: { width: number; height: number }
+): { width: number; height: number } {
+  const base =
+    hostId in ARMOR_GRID_DIMENSIONS
+      ? ARMOR_GRID_DIMENSIONS[hostId as ArmorVariantId]
+      : VEHICLE_GRID_BASE_DIMENSIONS[hostId as 'car' | 'tank' | 'capytron'];
+  const bonus = base && base.width > 0 && base.height > 0 ? getEquipmentGridQualityBonus(quality) : 0;
+  const width = base ? base.width + bonus : 0;
+  const height = base ? base.height + bonus : 0;
+  if (out) {
+    out.width = width;
+    out.height = height;
+    return out;
+  }
+  return { width, height };
+}
+
+const GRID_DIMS_SCRATCH = { width: 0, height: 0 };
+
 export const ARMOR_VARIANT_IDS: readonly ArmorVariantId[] = Object.freeze([
   'modular_armor',
   'power_armor',
@@ -481,6 +532,7 @@ export interface PlacedEquipmentModule {
 
 export interface PersonalEquipmentGridState {
   armorId: ArmorVariantId | null;
+  armorQuality?: CapytorioQualityId;
   modules: PlacedEquipmentModule[];
   storedEnergyMj: number;
   shieldHp?: number;
@@ -498,6 +550,7 @@ export interface PersonalEquipmentGridEffects {
   jetpackHoverActive?: boolean;
   personalBeeportBots: number;
   personalBeeportRadius: number;
+  personalBeeportChargingKw?: number;
   nightVisionActive?: boolean;
   maxShieldHp?: number;
   shieldHp?: number;
@@ -507,6 +560,7 @@ export interface PersonalEquipmentGridEffects {
   personalLaserDamage?: number;
   dischargeDefenseCount?: number;
   dischargeDefenseRadiusMeters?: number;
+  dischargeDefenseDamage?: number;
 }
 
 export function createEmptyPersonalEquipmentEffects(): PersonalEquipmentGridEffects {
@@ -522,6 +576,7 @@ export function createEmptyPersonalEquipmentEffects(): PersonalEquipmentGridEffe
     jetpackHoverActive: false,
     personalBeeportBots: 0,
     personalBeeportRadius: 0,
+    personalBeeportChargingKw: 0,
     nightVisionActive: false,
     maxShieldHp: 0,
     shieldHp: 0,
@@ -531,6 +586,7 @@ export function createEmptyPersonalEquipmentEffects(): PersonalEquipmentGridEffe
     personalLaserDamage: 0,
     dischargeDefenseCount: 0,
     dischargeDefenseRadiusMeters: 0,
+    dischargeDefenseDamage: 0,
   };
 }
 
@@ -607,8 +663,8 @@ export function canPlaceEquipmentInGrid(
   y: number
 ): boolean {
   if (!state.armorId) return false;
-  const dims = ARMOR_GRID_DIMENSIONS[state.armorId];
-  if (!dims) return false;
+  const dims = getQualityEquipmentGridDimensions(state.armorId, state.armorQuality, GRID_DIMS_SCRATCH);
+  if (!(dims.width > 0) || !(dims.height > 0)) return false;
   return canPlaceEquipmentInRectGrid(dims.width, dims.height, state.modules, moduleId, x, y);
 }
 
@@ -618,7 +674,9 @@ export function stepPersonalEquipmentGrid(
   solarOutput01: number,
   out: PersonalEquipmentGridEffects
 ): PersonalEquipmentGridEffects {
-  const dims = state.armorId ? ARMOR_GRID_DIMENSIONS[state.armorId] : null;
+  const dims = state.armorId
+    ? getQualityEquipmentGridDimensions(state.armorId, state.armorQuality, GRID_DIMS_SCRATCH)
+    : null;
   out.gridWidth = dims ? dims.width : 0;
   out.gridHeight = dims ? dims.height : 0;
   out.powerGenKw = 0;
@@ -629,6 +687,7 @@ export function stepPersonalEquipmentGrid(
   out.jetpackHoverActive = state.armorId === 'mech_armor';
   out.personalBeeportBots = 0;
   out.personalBeeportRadius = 0;
+  out.personalBeeportChargingKw = 0;
   out.nightVisionActive = false;
   out.maxShieldHp = 0;
   out.shieldHp = 0;
@@ -638,8 +697,9 @@ export function stepPersonalEquipmentGrid(
   out.personalLaserDamage = 0;
   out.dischargeDefenseCount = 0;
   out.dischargeDefenseRadiusMeters = 0;
+  out.dischargeDefenseDamage = 0;
 
-  if (!dims) {
+  if (!dims || !(dims.width > 0) || !(dims.height > 0)) {
     state.storedEnergyMj = 0;
     state.shieldHp = 0;
     out.storedEnergyMj = 0;
@@ -650,6 +710,7 @@ export function stepPersonalEquipmentGrid(
   let wantsBeltImmunity = state.armorId === 'mech_armor';
   let wantsNightVision = false;
   let maxRoboRadius = 0;
+  let totalRoboChargingKw = 0;
   let totalMaxShield = 0;
   let totalShieldRechargeKw = 0;
   let totalToolbeltSlots = 0;
@@ -658,6 +719,7 @@ export function stepPersonalEquipmentGrid(
   let sumLaserDamage = 0;
   let dischargeCount = 0;
   let maxDischargeRadius = 0;
+  let sumDischargeDamage = 0;
 
   for (let i = 0; i < state.modules.length; i++) {
     const mod = state.modules[i];
@@ -678,6 +740,7 @@ export function stepPersonalEquipmentGrid(
     if (spec.nightVision) wantsNightVision = true;
     if (spec.beeportBots > 0) {
       out.personalBeeportBots += Math.round(spec.beeportBots * qMult);
+      totalRoboChargingKw += Math.round(spec.powerDrawKw * qMult);
       const r = Math.round(spec.beeportRadius * Math.sqrt(qMult));
       if (r > maxRoboRadius) maxRoboRadius = r;
     }
@@ -698,16 +761,19 @@ export function stepPersonalEquipmentGrid(
       dischargeCount += 1;
       const r = spec.dischargeRadiusMeters * Math.sqrt(qMult);
       if (r > maxDischargeRadius) maxDischargeRadius = r;
+      sumDischargeDamage += 30 * qMult;
     }
   }
 
   out.maxShieldHp = totalMaxShield;
   out.toolbeltBonusSlots = totalToolbeltSlots;
+  out.personalBeeportChargingKw = totalRoboChargingKw;
   out.personalLaserCount = laserCount;
   out.personalLaserRangeMeters = maxLaserRange;
   out.personalLaserDamage = laserCount > 0 ? sumLaserDamage / laserCount : 0;
   out.dischargeDefenseCount = dischargeCount;
   out.dischargeDefenseRadiusMeters = maxDischargeRadius;
+  out.dischargeDefenseDamage = dischargeCount > 0 ? sumDischargeDamage / dischargeCount : 0;
 
   const safeDt = Math.max(0, dt);
 

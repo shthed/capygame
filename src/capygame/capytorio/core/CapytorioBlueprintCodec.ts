@@ -1435,7 +1435,7 @@ function decodeSingleBlueprintObject(
         }
       }
       if (typeof ent.override_stack_size === 'number' && Number.isFinite(ent.override_stack_size)) {
-        const clampedStack = Math.max(1, Math.min(12, Math.round(ent.override_stack_size)));
+        const clampedStack = Math.max(1, Math.min(16, Math.round(ent.override_stack_size)));
         entryCore.inserterStackLimit = clampedStack;
       }
       if (ent.spoil_priority === 'spoiled-first') {
@@ -1714,11 +1714,21 @@ function decodeSingleBlueprintObject(
       // Programmable speaker config
       if (mapped.toolId === 'programmable_speaker') {
         const noteId = cb.circuit_parameters?.note_id;
+        const instNum = cb.circuit_parameters?.instrument_id;
+        const instTable = ['alarm', 'chime', 'drumkit', 'piano', 'bass', 'lead'] as const;
+        const mappedInst =
+          typeof instNum === 'number' && Number.isFinite(instNum) && instNum >= 0 && instNum < instTable.length
+            ? instTable[Math.floor(instNum)]
+            : undefined;
         const spkCfg: SpeakerConfig = {
           enabled: true,
           ...(typeof noteId === 'number' && Number.isFinite(noteId)
             ? { noteMidi: Math.max(24, Math.min(108, Math.round(noteId + 48))) }
             : {}),
+          ...(typeof cb.circuit_parameters?.signal_value_is_pitch === 'boolean'
+            ? { signalValueIsPitch: cb.circuit_parameters.signal_value_is_pitch }
+            : {}),
+          ...(mappedInst ? { instrumentId: mappedInst } : {}),
           ...(typeof ent.parameters?.playback_globally === 'boolean'
             ? { globalPlayback: ent.parameters.playback_globally }
             : {}),
@@ -2606,9 +2616,13 @@ function buildFactorioBlueprintPayload(input: FactorioBlueprintEncodeInput): Fac
       }
     }
     if (e.speakerConfig) {
+      const instTable = ['alarm', 'chime', 'drumkit', 'piano', 'bass', 'lead'] as const;
+      const instIdx = e.speakerConfig.instrumentId
+        ? instTable.indexOf(e.speakerConfig.instrumentId)
+        : 1;
       cb.circuit_parameters = {
-        signal_value_is_pitch: false,
-        instrument_id: 0,
+        signal_value_is_pitch: e.speakerConfig.signalValueIsPitch === true,
+        instrument_id: instIdx >= 0 ? instIdx : 1,
         note_id: Math.max(0, Math.round((e.speakerConfig.noteMidi ?? 69) - 48)),
       };
       ent.parameters = {
@@ -2905,7 +2919,7 @@ export function applyBlueprintParameters<
     }
     if (typeof next.inserterStackLimit === 'number') {
       const rep = replaceNumber(next.inserterStackLimit);
-      if (rep !== undefined) next.inserterStackLimit = Math.max(1, Math.min(12, rep));
+      if (rep !== undefined) next.inserterStackLimit = Math.max(1, Math.min(16, rep));
     }
     if (typeof next.chestSlotLimit === 'number') {
       const rep = replaceNumber(next.chestSlotLimit);

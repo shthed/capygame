@@ -321,12 +321,13 @@ import type {
   CapytorioUniverseHostLike,
 } from '../space/CapytorioSpaceContracts';
 import {
-  ARMOR_GRID_DIMENSIONS,
+  CAPYTORIO_BEEPORT_LOGISTIC_RADIUS,
   CapytorioBotNetwork,
   EQUIPMENT_GRID_SPECS,
   canPlaceEquipmentInGrid,
   createEmptyPersonalEquipmentEffects,
   findFirstFitInRectGrid,
+  getQualityEquipmentGridDimensions,
   isEquipmentItemId,
   isLogisticChestVariant,
   stepPersonalEquipmentGrid,
@@ -790,6 +791,7 @@ export interface CapytorioMachine {
   dropLocalZ?: number;
   targetBeltUid?: number;
   holdingItem: CapytorioItemId | null;
+  inserterHeldCount?: number;
   holdingSpoilage01?: number;
   splitterToggle: number;
   splitterHeroToggle?: number;
@@ -1291,6 +1293,8 @@ export interface CapytorioMachineUndoSnapshot {
   outputBuffer: Partial<Record<CapytorioItemId, number>>;
   beltItems: CapytorioBeltItem[];
   holdingItem: CapytorioItemId | null;
+  inserterHeldCount?: number;
+  inserterPhase?: CapytorioInserterPhase;
 }
 
 export interface CapytorioTileDelta {
@@ -2653,6 +2657,7 @@ export class CapytorioFactoryEngine {
   private readonly serializerHost: CapytorioSerializerHost;
   private readonly railStepCtx: CapytorioRailStepContext;
   private readonly vehicleStepCtx: CapytorioVehicleStepContext;
+  private vehicleLogisticTimerSec = 0;
   private readonly dogStepCtx: CapytorioDogStepContext;
   private readonly srcCargoWagonScratch: CapytorioParkedWagonMatch = {
     train: null as unknown as CapytorioTrainState,
@@ -3481,8 +3486,8 @@ export class CapytorioFactoryEngine {
       },
       getWeaponDamageMultiplier: (ammoCategory) => this.getWeaponDamageMultiplier(ammoCategory),
       getWeaponSpeedMultiplier: (ammoCategory) => this.getWeaponSpeedMultiplier(ammoCategory),
-      onVehicleBeeportPulse: (vehicleId, lx, lz, radiusTiles) => {
-        this.handleVehicleBeeportPulse(vehicleId, lx, lz, radiusTiles);
+      onVehicleBeeportPulse: (vehicleId, lx, lz, radiusTiles, beeportBots) => {
+        this.handleVehicleBeeportPulse(vehicleId, lx, lz, radiusTiles, beeportBots);
       },
     };
 
@@ -3792,15 +3797,20 @@ export class CapytorioFactoryEngine {
     vehicleId: number,
     lx: number,
     lz: number,
-    radiusTiles: number
+    radiusTiles: number,
+    beeportBotsArg?: number
   ): void {
     if (!Number.isFinite(radiusTiles) || radiusTiles <= 0) return;
     const veh = this.vehicleSystem?.getVehicleById(vehicleId);
     if (!veh) return;
+    const beeportBots =
+      typeof beeportBotsArg === 'number' && Number.isFinite(beeportBotsArg) && beeportBotsArg > 0
+        ? beeportBotsArg
+        : 10;
     const centerGx = lx / CAPYTORIO_TILE_SIZE;
     const centerGz = lz / CAPYTORIO_TILE_SIZE;
     const rSq = radiusTiles * radiusTiles;
-    let opsRemaining = 4;
+    let opsRemaining = Math.max(4, Math.min(25, Math.ceil(beeportBots / 4)));
 
     // 1. Construct pending ghosts within beeport radius (borrowing from Capytron trunk first)
     const ghosts = this.botNetwork.pendingGhosts;
@@ -3919,6 +3929,98 @@ export class CapytorioFactoryEngine {
             this.consumePocketItem(itemKey, 1);
             veh.trunkInventory[itemKey] = (veh.trunkInventory[itemKey] ?? 0) + 1;
           }
+        }
+      }
+    }
+  }
+
+  public setVehicleLogisticRequests(
+    vehicleId: number,
+    requests: ReadonlyArray<{ item: CapytorioItemId; count: number; quality?: CapytorioQualityId }>
+  ): boolean {
+    if (!this.vehicleSystem) return false;
+    return this.vehicleSystem.setVehicleLogisticRequests(vehicleId, requests);
+  }
+
+  private stepCapytronLogisticRequests(dt: number): void {
+    if (!this.vehicleSystem) return;
+    const vehicles = this.vehicleSystem.getAllVehicles();
+    if (vehicles.length === 0) return;
+
+    let anyHasRequests = false;
+    for (let i = 0; i < vehicles.length; i++) {
+      const v = vehicles[i];
+      if (v.kind === 'capytron' && v.logisticRequests && v.logisticRequests.length > 0) {
+        anyHasRequests = true;
+        break;
+      }
+    }
+    if (!anyHasRequests) return;
+
+    this.vehicleLogisticTimerSec += dt;
+    if (this.vehicleLogisticTimerSec < 0.2) return;
+    this.vehicleLogisticTimerSec = 0;
+
+    const machines = this.machineStepList;
+    const maxLogRadius = CAPYTORIO_BEEPORT_LOGISTIC_RADIUS;
+
+    for (let vi = 0; vi < vehicles.length; vi++) {
+      const v = vehicles[vi];
+      if (v.kind !== 'capytron' || !v.logisticRequests || v.logisticRequests.length === 0) continue;
+      const vGx = v.lx / CAPYTORIO_TILE_SIZE;
+      const vGz = v.lz / CAPYTORIO_TILE_SIZE;
+
+      // Locate a powered Beeport whose 50x50 logistic zone covers this Capytron
+      let coveringBeeport: CapytorioMachine | null = null;
+      for (let mi = 0; mi < machines.length; mi++) {
+        const m = machines[mi];
+        if (m.variantItemId !== 'beeport') continue;
+        if ((m.powerSatisfaction01 ?? 1) < 0.2) continue;
+        if (Math.abs(m.gx - vGx) > maxLogRadius || Math.abs(m.gz - vGz) > maxLogRadius) continue;
+        const availForagers =
+          Math.floor(m.inputBuffer.forager_bee ?? 0) + Math.floor(m.outputBuffer.forager_bee ?? 0);
+        if (!this.freeBuildMode && availForagers < 1) continue;
+        coveringBeeport = m;
+        break;
+      }
+      if (!coveringBeeport) continue;
+
+      let deliveriesRemaining = 4;
+      for (let ri = 0; ri < v.logisticRequests.length && deliveriesRemaining > 0; ri++) {
+        const req = v.logisticRequests[ri];
+        const itemKey = encodeQualityItemKey(req.item, req.quality);
+        const curTrunk = v.trunkInventory[itemKey] ?? 0;
+        const deficit = req.count - curTrunk;
+        if (deficit <= 0) continue;
+
+        let remainingNeed = Math.min(deficit, deliveriesRemaining * 4);
+        for (let mi = 0; mi < machines.length && remainingNeed > 0; mi++) {
+          const chest = machines[mi];
+          const cv = chest.variantItemId;
+          if (
+            cv !== 'active_provider_chest' &&
+            cv !== 'passive_provider_chest' &&
+            cv !== 'storage_chest' &&
+            cv !== 'buffer_chest'
+          ) {
+            continue;
+          }
+          if (
+            Math.abs(chest.gx - coveringBeeport.gx) > maxLogRadius ||
+            Math.abs(chest.gz - coveringBeeport.gz) > maxLogRadius
+          ) {
+            continue;
+          }
+          const avail = Math.floor(chest.outputBuffer[itemKey] ?? 0);
+          if (avail <= 0) continue;
+          const take = Math.min(avail, remainingNeed);
+          const nextChest = avail - take;
+          if (nextChest <= 0) delete chest.outputBuffer[itemKey];
+          else chest.outputBuffer[itemKey] = nextChest;
+          v.trunkInventory[itemKey] = (v.trunkInventory[itemKey] ?? 0) + take;
+          remainingNeed -= take;
+          deliveriesRemaining--;
+          this.wakeMachineAndNeighbors(chest);
         }
       }
     }
@@ -7097,12 +7199,14 @@ export class CapytorioFactoryEngine {
   }
 
   public getInserterStackSize(isBulkOrStack = false): number {
-    const base = 1 + this.techModifiers.inserterStackBonus;
-    const bulkExtra = isBulkOrStack ? this.techModifiers.bulkInserterBonus : 0;
-    return Math.max(1, Math.round(base + bulkExtra));
+    if (isBulkOrStack) {
+      return Math.max(2, Math.min(12, Math.round(1 + this.techModifiers.bulkInserterBonus)));
+    }
+    return Math.max(1, Math.round(1 + this.techModifiers.inserterStackBonus));
   }
 
   public getBeltStackHeight(): 1 | 2 | 4 {
+    if (this.freeBuildMode) return 4;
     return getUnlockedBeltStackHeight(this.techModifiers);
   }
 
@@ -8505,14 +8609,14 @@ export class CapytorioFactoryEngine {
   }
 
   public getEffectiveInserterMaxStack(m: CapytorioMachine): number {
-    const base = this.getInserterStackSize();
     if (m.variantItemId === 'stack_inserter') {
-      return Math.max(4, base + 4);
+      const bulkBonus = this.techModifiers.bulkInserterBonus;
+      return bulkBonus > 0 ? Math.min(16, 5 + bulkBonus) : 4;
     }
     if (m.variantItemId === 'bulk_inserter') {
-      return Math.max(4, base + 2);
+      return this.getInserterStackSize(true);
     }
-    return base;
+    return this.getInserterStackSize(false);
   }
 
   public getEffectiveInserterStack(m: CapytorioMachine): number {
@@ -9540,36 +9644,47 @@ export class CapytorioFactoryEngine {
     return true;
   }
 
-  public equipArmor(armorId: ArmorVariantId | null): boolean {
+  public equipArmor(armorId: ArmorVariantId | null, quality?: CapytorioQualityId): boolean {
     if (armorId === null) {
       if (this.equipmentGrid.armorId) {
-        this.addPocketItem(this.equipmentGrid.armorId, 1);
+        this.addPocketItem(
+          encodeQualityItemKey(this.equipmentGrid.armorId, this.equipmentGrid.armorQuality),
+          1
+        );
       }
       for (let i = 0; i < this.equipmentGrid.modules.length; i++) {
-        this.addPocketItem(this.equipmentGrid.modules[i].id, 1);
+        const mod = this.equipmentGrid.modules[i];
+        this.addPocketItem(encodeQualityItemKey(mod.id, mod.quality), 1);
       }
       this.equipmentGrid.armorId = null;
+      this.equipmentGrid.armorQuality = undefined;
       this.equipmentGrid.modules.length = 0;
       this.equipmentGrid.storedEnergyMj = 0;
       stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
       return true;
     }
+    const normQuality = normalizeCapytorioQuality(quality);
+    const equipKey = encodeQualityItemKey(armorId, normQuality);
     if (!this.freeBuildMode) {
-      if (this.getPocketItemCount(armorId) < 1) return false;
-      this.consumePocketItem(armorId, 1);
+      if (this.getPocketItemCount(equipKey) < 1) return false;
+      this.consumePocketItem(equipKey, 1);
     }
     if (this.equipmentGrid.armorId) {
-      this.addPocketItem(this.equipmentGrid.armorId, 1);
+      this.addPocketItem(
+        encodeQualityItemKey(this.equipmentGrid.armorId, this.equipmentGrid.armorQuality),
+        1
+      );
     }
     // Refund any modules that no longer fit if swapping to a smaller grid
     const prevModules = this.equipmentGrid.modules.splice(0);
     this.equipmentGrid.armorId = armorId;
+    this.equipmentGrid.armorQuality = normQuality !== 'normal' ? normQuality : undefined;
     for (let i = 0; i < prevModules.length; i++) {
       const mod = prevModules[i];
       if (canPlaceEquipmentInGrid(this.equipmentGrid, mod.id, mod.x, mod.y)) {
         this.equipmentGrid.modules.push(mod);
       } else {
-        this.addPocketItem(mod.id, 1);
+        this.addPocketItem(encodeQualityItemKey(mod.id, mod.quality), 1);
       }
     }
     stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
@@ -9598,8 +9713,11 @@ export class CapytorioFactoryEngine {
     quality?: CapytorioQualityId
   ): boolean {
     if (!this.equipmentGrid.armorId || !isEquipmentItemId(moduleId)) return false;
-    const dims = ARMOR_GRID_DIMENSIONS[this.equipmentGrid.armorId];
-    if (!dims) return false;
+    const dims = getQualityEquipmentGridDimensions(
+      this.equipmentGrid.armorId,
+      this.equipmentGrid.armorQuality
+    );
+    if (!(dims.width > 0) || !(dims.height > 0)) return false;
     const fit = findFirstFitInRectGrid(
       dims.width,
       dims.height,
@@ -9994,11 +10112,21 @@ export class CapytorioFactoryEngine {
       centerLz !== undefined ? centerLz : targetVehicle ? targetVehicle.lz : this.heroLz;
 
     this.dischargeDefenseCooldownSec = 0.5;
-    const radiusMeters = Math.max(
-      8.0,
-      useSpecificVehicle ? 8.0 : (this.equipmentEffects.dischargeDefenseRadiusMeters ?? 8.0)
-    );
-    const damage = 65 * totalModules * this.getWeaponDamageMultiplier('electric');
+    const vehStats =
+      targetVehicle && vehicleCount > 0 ? this.vehicleSystem?.getEquipmentStats(targetVehicle.id) : null;
+    const personalRadius = useSpecificVehicle ? 0 : (this.equipmentEffects.dischargeDefenseRadiusMeters ?? 0);
+    const vehicleRadius = vehStats?.dischargeDefenseRadiusMeters ?? 0;
+    const radiusMeters = Math.max(8.0, personalRadius, vehicleRadius);
+    const personalDmgMult =
+      personalCount > 0 && (this.equipmentEffects.dischargeDefenseDamage ?? 0) > 0
+        ? (this.equipmentEffects.dischargeDefenseDamage ?? 30) / 30
+        : 1.0;
+    const vehicleDmgMult =
+      vehicleCount > 0 && (vehStats?.dischargeDefenseDamage ?? 0) > 0
+        ? (vehStats!.dischargeDefenseDamage ?? 30) / 30
+        : 1.0;
+    const weightedModules = personalCount * personalDmgMult + vehicleCount * vehicleDmgMult;
+    const damage = 65 * weightedModules * this.getWeaponDamageMultiplier('electric');
     const dogsAffected = this.applyRadialNonLethalBurst(
       pulseLx,
       pulseLz,
@@ -11236,18 +11364,27 @@ export class CapytorioFactoryEngine {
       if (variantItemId !== 'capytron' && this.hasCliffAt(gx, gz)) {
         return { ok: false, reason: 'Cannot place ground vehicles on a cliff — clear with Cliff explosives first' };
       }
-      if (!this.consumeOrAutoCraftPlacementItem(variantItemId)) {
-        return { ok: false, reason: `Craft ${getCapytorioItemMeta(variantItemId).name} first` };
+      const placeQuality = normalizeCapytorioQuality(quality);
+      const itemKey = encodeQualityItemKey(variantItemId, placeQuality);
+      if (placeQuality === 'normal') {
+        if (!this.consumeOrAutoCraftPlacementItem(variantItemId)) {
+          return { ok: false, reason: `Craft ${getCapytorioItemMeta(variantItemId).name} first` };
+        }
+      } else if (!this.freeBuildMode) {
+        if (!this.consumePocketItem(itemKey, 1)) {
+          return { ok: false, reason: `Craft ${getCapytorioItemMeta(variantItemId).name} (${placeQuality}) first` };
+        }
       }
       const yaw = -(dir & 3) * (Math.PI * 0.5);
       const v = this.vehicleSystem.placeVehicle(
         variantItemId as CapytorioVehicleKind,
         gx * CAPYTORIO_TILE_SIZE,
         gz * CAPYTORIO_TILE_SIZE,
-        yaw
+        yaw,
+        placeQuality
       );
       if (!v) {
-        if (!this.freeBuildMode) this.addPocketItem(variantItemId, 1);
+        if (!this.freeBuildMode) this.addPocketItem(itemKey, 1);
         return { ok: false, reason: 'Unable to place vehicle here' };
       }
       this.topologyRevision++;
@@ -11616,7 +11753,7 @@ export class CapytorioFactoryEngine {
       this.addPocketItem(m.beltItems[i].item, m.beltItems[i].stackCount ?? 1);
     }
     if (m.holdingItem) {
-      this.addPocketItem(m.holdingItem, 1);
+      this.addPocketItem(m.holdingItem, Math.max(1, m.inserterHeldCount ?? 1));
     }
     if (m.modules && m.modules.length > 0) {
       for (let i = 0; i < m.modules.length; i++) {
@@ -13907,6 +14044,8 @@ export class CapytorioFactoryEngine {
         return snap;
       }),
       holdingItem: m.holdingItem,
+      inserterHeldCount: m.inserterHeldCount,
+      inserterPhase: m.inserterPhase,
     };
   }
 
@@ -14258,8 +14397,18 @@ export class CapytorioFactoryEngine {
       }
     }
     if (snap.holdingItem && (this.pocketItems[snap.holdingItem] ?? 0) > 0) {
-      this.consumePocketItem(snap.holdingItem, 1);
-      placed.machine.holdingItem = snap.holdingItem;
+      const wantCount = Math.max(1, snap.inserterHeldCount ?? 1);
+      const takeCount = Math.min(wantCount, this.pocketItems[snap.holdingItem] ?? 0);
+      if (takeCount > 0) {
+        this.consumePocketItem(snap.holdingItem, takeCount);
+        placed.machine.holdingItem = snap.holdingItem;
+        placed.machine.inserterHeldCount = takeCount;
+        placed.machine.inserterPhase =
+          snap.inserterPhase === 'reaching' || snap.inserterPhase === 'carrying'
+            ? snap.inserterPhase
+            : 'carrying';
+        placed.machine.armExtend = 1.0;
+      }
     }
     return true;
   }
@@ -19890,6 +20039,7 @@ export class CapytorioFactoryEngine {
       const prevArmExtend = m.armExtend ?? 0;
       const prevPhase = m.inserterPhase;
       const prevHolding = m.holdingItem;
+      const prevHeldCount = m.inserterHeldCount ?? 0;
       const prevBeltLen = m.beltItems.length;
       const prevTotalProduced = this.totalProduced;
 
@@ -20717,9 +20867,10 @@ export class CapytorioFactoryEngine {
           dstTarget || dstIsLandingPad || dstCargoWagon || dstLoco || dstKennel
         );
         const effectiveStack = this.getEffectiveInserterStack(m);
-        const swingSpeed = 2.05 * mTierMult * mPower;
-        const reachSpeed = 4.6 * mTierMult * mPower;
-        const returnSpeed = 2.3 * mTierMult * mPower;
+        const insQualityMult = getCapytorioQualityInfo(m.quality).statMultiplier;
+        const swingSpeed = 2.05 * mTierMult * insQualityMult * mPower;
+        const reachSpeed = 4.6 * mTierMult * insQualityMult * mPower;
+        const returnSpeed = 2.3 * mTierMult * insQualityMult * mPower;
 
         if (!m.inserterPhase) {
           m.inserterPhase = m.holdingItem
@@ -20728,6 +20879,13 @@ export class CapytorioFactoryEngine {
               ? 'returning'
               : 'idle_pickup';
           m.armExtend = m.holdingItem ? 1.0 : 0;
+        } else if (m.inserterPhase === 'idle_pickup' && m.holdingItem) {
+          const heldRecover = Math.max(1, m.inserterHeldCount ?? 1);
+          m.inserterPhase =
+            m.variantItemId === 'stack_inserter' && heldRecover < effectiveStack
+              ? 'reaching'
+              : 'carrying';
+          m.armExtend = 1.0;
         }
 
         m.dropLocalX = m._cachedInsDropLocalX!;
@@ -20974,19 +21132,20 @@ export class CapytorioFactoryEngine {
 
         if (m.inserterPhase === 'reaching') {
           m.armSwing = 0;
-          let targetReady = false;
-          let grabbedItem: CapytorioItemId | null = null;
-          let grabbedSpoilage01: number | undefined = undefined;
-          let shouldGrabNow = false;
+          const isStackInserter = m.variantItemId === 'stack_inserter';
+          const targetHandCount = effectiveStack;
+          let heldNow = m.holdingItem ? Math.max(1, m.inserterHeldCount ?? 1) : 0;
+          let remaining = Math.max(0, targetHandCount - heldNow);
+          let targetReady = heldNow > 0;
 
           m.armExtend = Math.min(1.0, (m.armExtend ?? 0) + clampedDt * reachSpeed);
-          shouldGrabNow = (m.armExtend ?? 0) >= 1.0;
+          const shouldGrabNow = (m.armExtend ?? 0) >= 1.0 && remaining > 0;
 
-          if (hasValidDst) {
+          if (hasValidDst && remaining > 0) {
             if (srcM) {
               if (srcM.type === 'belt' || srcM.type === 'splitter' || srcM.type === 'tunnel') {
                 let foundIdx = -1;
-                if (spoilPrio === 'none') {
+                if (spoilPrio === 'none' && !m.holdingItem) {
                   for (let bi = 0; bi < srcM.beltItems.length; bi++) {
                     if (srcM.beltItems[bi].uid === m.targetBeltUid) {
                       foundIdx = bi;
@@ -20999,10 +21158,12 @@ export class CapytorioFactoryEngine {
                   let bestInputCount = Infinity;
                   const preferLeastBuffered =
                     spoilPrio === 'none' &&
+                    !m.holdingItem &&
                     dstTarget != null &&
                     (dstTarget.type === 'lab' || dstTarget.type === 'assembler');
                   for (let bi = 0; bi < srcM.beltItems.length; bi++) {
                     const candItem = srcM.beltItems[bi];
+                    if (m.holdingItem && candItem.item !== m.holdingItem) continue;
                     if (
                       this.doesInserterAllowItem(m, candItem.item) &&
                       this.canInserterAcceptTargetItem(
@@ -21048,6 +21209,7 @@ export class CapytorioFactoryEngine {
                 if (foundIdx !== -1) {
                   const bItem = srcM.beltItems[foundIdx];
                   if (
+                    (!m.holdingItem || bItem.item === m.holdingItem) &&
                     this.doesInserterAllowItem(m, bItem.item) &&
                     this.canInserterAcceptTargetItem(
                       dstTarget,
@@ -21076,12 +21238,58 @@ export class CapytorioFactoryEngine {
                     m.pickupLocalZ = -(iFwdDx * itemWorldDeltaX + iFwdDz * itemWorldDeltaZ);
 
                     if (shouldGrabNow) {
-                      grabbedItem = bItem.item;
-                      grabbedSpoilage01 = bItem.spoilage01;
-                      if ((bItem.stackCount ?? 1) > 1) {
-                        bItem.stackCount = (bItem.stackCount ?? 2) - 1;
-                      } else {
-                        srcM.beltItems.splice(foundIdx, 1);
+                      const pickedId = bItem.item;
+                      const pickedSpoilable = this.spoilageSystem.isItemSpoilable(pickedId);
+                      const firstSc = bItem.stackCount ?? 1;
+                      const takeFirst = Math.min(firstSc, remaining);
+                      if (takeFirst > 0) {
+                        if (heldNow > 0 && m.holdingItem === pickedId) {
+                          if (pickedSpoilable) {
+                            const prevF = m.holdingSpoilage01 ?? 1.0;
+                            const nextF = bItem.spoilage01 ?? 1.0;
+                            m.holdingSpoilage01 = Math.max(
+                              0,
+                              Math.min(1, (prevF * heldNow + nextF * takeFirst) / (heldNow + takeFirst))
+                            );
+                          }
+                          heldNow += takeFirst;
+                          m.inserterHeldCount = heldNow;
+                        } else {
+                          m.holdingItem = pickedId;
+                          heldNow = takeFirst;
+                          m.inserterHeldCount = heldNow;
+                          m.holdingSpoilage01 = bItem.spoilage01;
+                        }
+                        remaining -= takeFirst;
+                        if (firstSc > takeFirst) {
+                          bItem.stackCount = firstSc - takeFirst;
+                        } else {
+                          srcM.beltItems.splice(foundIdx, 1);
+                        }
+                      }
+                      // Gather additional matching items currently on the belt tile up to targetHandCount
+                      for (let bi = srcM.beltItems.length - 1; bi >= 0 && remaining > 0; bi--) {
+                        const extraB = srcM.beltItems[bi];
+                        if (extraB.item !== pickedId) continue;
+                        const sc = extraB.stackCount ?? 1;
+                        const takeExtra = Math.min(sc, remaining);
+                        if (takeExtra <= 0) continue;
+                        if (pickedSpoilable) {
+                          const prevF = m.holdingSpoilage01 ?? 1.0;
+                          const nextF = extraB.spoilage01 ?? 1.0;
+                          m.holdingSpoilage01 = Math.max(
+                            0,
+                            Math.min(1, (prevF * heldNow + nextF * takeExtra) / (heldNow + takeExtra))
+                          );
+                        }
+                        heldNow += takeExtra;
+                        m.inserterHeldCount = heldNow;
+                        remaining -= takeExtra;
+                        if (sc > takeExtra) {
+                          extraB.stackCount = sc - takeExtra;
+                        } else {
+                          srcM.beltItems.splice(bi, 1);
+                        }
                       }
                     }
                   }
@@ -21112,6 +21320,7 @@ export class CapytorioFactoryEngine {
                   let bestScore = spoilPrio === 'spoiled_first' ? Infinity : -Infinity;
                   for (const k in storageSrc.outputBuffer) {
                     const cand = k as CapytorioItemId;
+                    if (m.holdingItem && cand !== m.holdingItem) continue;
                     if (
                       (storageSrc.outputBuffer[cand] ?? 0) > 0 &&
                       this.doesInserterAllowItem(m, cand) &&
@@ -21151,23 +21360,45 @@ export class CapytorioFactoryEngine {
                   if (chosenCand) {
                     targetReady = true;
                     if (shouldGrabNow) {
-                      grabbedItem = chosenCand;
-                      if (isSlotContainer && this.spoilageSystem.isItemSpoilable(chosenCand)) {
-                        this.spoilageSystem.extractFromContainerSlots(
-                          CapytorioSpoilageSystem.chestSlotKey(storageSrc.id, chosenCand),
-                          chosenCand,
-                          1,
-                          spoilPrio,
-                          this.spoilageSlotExtractScratch
-                        );
-                        grabbedSpoilage01 = this.spoilageSlotExtractScratch.freshness01;
-                      } else {
-                        grabbedSpoilage01 = chosenFreshness;
-                      }
-                      storageSrc.outputBuffer[chosenCand] =
-                        (storageSrc.outputBuffer[chosenCand] ?? 1) - 1;
-                      if (storageSrc.outputBuffer[chosenCand]! <= 0) {
-                        delete storageSrc.outputBuffer[chosenCand];
+                      const avail = storageSrc.outputBuffer[chosenCand] ?? 0;
+                      const take = Math.min(avail, remaining);
+                      if (take > 0) {
+                        const isSpoil = this.spoilageSystem.isItemSpoilable(chosenCand);
+                        let takeFresh = chosenFreshness;
+                        if (isSlotContainer && isSpoil) {
+                          this.spoilageSystem.extractFromContainerSlots(
+                            CapytorioSpoilageSystem.chestSlotKey(storageSrc.id, chosenCand),
+                            chosenCand,
+                            take,
+                            spoilPrio,
+                            this.spoilageSlotExtractScratch
+                          );
+                          takeFresh = this.spoilageSlotExtractScratch.freshness01;
+                        }
+                        if (heldNow > 0 && m.holdingItem === chosenCand) {
+                          if (isSpoil) {
+                            const prevF = m.holdingSpoilage01 ?? 1.0;
+                            const nextF = takeFresh ?? 1.0;
+                            m.holdingSpoilage01 = Math.max(
+                              0,
+                              Math.min(1, (prevF * heldNow + nextF * take) / (heldNow + take))
+                            );
+                          }
+                          heldNow += take;
+                          m.inserterHeldCount = heldNow;
+                        } else {
+                          m.holdingItem = chosenCand;
+                          heldNow = take;
+                          m.inserterHeldCount = heldNow;
+                          m.holdingSpoilage01 = takeFresh;
+                        }
+                        remaining -= take;
+                        const nextAvail = avail - take;
+                        if (nextAvail <= 0) {
+                          delete storageSrc.outputBuffer[chosenCand];
+                        } else {
+                          storageSrc.outputBuffer[chosenCand] = nextAvail;
+                        }
                       }
                     }
                   }
@@ -21180,6 +21411,7 @@ export class CapytorioFactoryEngine {
               let bestWagonScore = spoilPrio === 'spoiled_first' ? Infinity : -Infinity;
               for (const k in srcCargoWagon.car.cargoInventory) {
                 const cand = k as CapytorioItemId;
+                if (m.holdingItem && cand !== m.holdingItem) continue;
                 if (
                   (srcCargoWagon.car.cargoInventory[cand] ?? 0) > 0 &&
                   this.doesInserterAllowItem(m, cand) &&
@@ -21223,12 +21455,13 @@ export class CapytorioFactoryEngine {
                     srcCargoWagon.train.id,
                     srcCargoWagon.car.id,
                     chosenWagonCand,
-                    1,
+                    remaining,
                     this.cargoExtractScratch
                   );
                   if (ext && ext.count > 0) {
-                    grabbedItem = ext.itemId;
-                    if (this.spoilageSystem.isItemSpoilable(ext.itemId)) {
+                    const isSpoil = this.spoilageSystem.isItemSpoilable(ext.itemId);
+                    let takeFresh: number | undefined = undefined;
+                    if (isSpoil) {
                       this.spoilageSystem.extractFromContainerSlots(
                         CapytorioSpoilageSystem.wagonSlotKey(
                           srcCargoWagon.train.id,
@@ -21240,8 +21473,26 @@ export class CapytorioFactoryEngine {
                         spoilPrio,
                         this.spoilageSlotExtractScratch
                       );
-                      grabbedSpoilage01 = this.spoilageSlotExtractScratch.freshness01;
+                      takeFresh = this.spoilageSlotExtractScratch.freshness01;
                     }
+                    if (heldNow > 0 && m.holdingItem === ext.itemId) {
+                      if (isSpoil) {
+                        const prevF = m.holdingSpoilage01 ?? 1.0;
+                        const nextF = takeFresh ?? 1.0;
+                        m.holdingSpoilage01 = Math.max(
+                          0,
+                          Math.min(1, (prevF * heldNow + nextF * ext.count) / (heldNow + ext.count))
+                        );
+                      }
+                      heldNow += ext.count;
+                      m.inserterHeldCount = heldNow;
+                    } else {
+                      m.holdingItem = ext.itemId;
+                      heldNow = ext.count;
+                      m.inserterHeldCount = heldNow;
+                      m.holdingSpoilage01 = takeFresh;
+                    }
+                    remaining -= ext.count;
                   }
                 }
               }
@@ -21250,8 +21501,10 @@ export class CapytorioFactoryEngine {
               m.pickupLocalZ = defaultReachDist;
               for (const k in this.landingPadStorage) {
                 const cand = k as CapytorioItemId;
+                if (m.holdingItem && cand !== m.holdingItem) continue;
+                const avail = this.landingPadStorage[cand] ?? 0;
                 if (
-                  (this.landingPadStorage[cand] ?? 0) > 0 &&
+                  avail > 0 &&
                   this.doesInserterAllowItem(m, cand) &&
                   this.canInserterAcceptTargetItem(
                     dstTarget,
@@ -21267,9 +21520,22 @@ export class CapytorioFactoryEngine {
                 ) {
                   targetReady = true;
                   if (shouldGrabNow) {
-                    grabbedItem = cand;
-                    this.landingPadStorage[cand] = (this.landingPadStorage[cand] ?? 1) - 1;
-                    if (this.landingPadStorage[cand]! <= 0) delete this.landingPadStorage[cand];
+                    const take = Math.min(avail, remaining);
+                    if (take > 0) {
+                      if (heldNow > 0 && m.holdingItem === cand) {
+                        heldNow += take;
+                        m.inserterHeldCount = heldNow;
+                      } else {
+                        m.holdingItem = cand;
+                        heldNow = take;
+                        m.inserterHeldCount = heldNow;
+                        m.holdingSpoilage01 = undefined;
+                      }
+                      remaining -= take;
+                      const nextAvail = avail - take;
+                      if (nextAvail <= 0) delete this.landingPadStorage[cand];
+                      else this.landingPadStorage[cand] = nextAvail;
+                    }
                   }
                   break;
                 }
@@ -21279,6 +21545,7 @@ export class CapytorioFactoryEngine {
               m.pickupLocalZ = defaultReachDist;
               for (const k in srcKennel.storage) {
                 const cand = k as CapytorioItemId;
+                if (m.holdingItem && cand !== m.holdingItem) continue;
                 if (
                   (srcKennel.storage[cand] ?? 0) > 0 &&
                   this.doesInserterAllowItem(m, cand) &&
@@ -21297,9 +21564,18 @@ export class CapytorioFactoryEngine {
                   targetReady = true;
                   if (shouldGrabNow) {
                     const takenCount =
-                      this.sausageDogSystem?.takeSingleItemFromKennel?.(srcKennel.id, cand, 1) ?? 0;
+                      this.sausageDogSystem?.takeSingleItemFromKennel?.(srcKennel.id, cand, remaining) ?? 0;
                     if (takenCount > 0) {
-                      grabbedItem = cand;
+                      if (heldNow > 0 && m.holdingItem === cand) {
+                        heldNow += takenCount;
+                        m.inserterHeldCount = heldNow;
+                      } else {
+                        m.holdingItem = cand;
+                        heldNow = takenCount;
+                        m.inserterHeldCount = heldNow;
+                        m.holdingSpoilage01 = undefined;
+                      }
+                      remaining -= takenCount;
                       this.wakeMachinesAroundKennel(srcKennel.gx, srcKennel.gz);
                     }
                   }
@@ -21312,7 +21588,7 @@ export class CapytorioFactoryEngine {
               const srcCenterZ = srcGz * CAPYTORIO_TILE_SIZE;
               const halfTile = CAPYTORIO_TILE_SIZE * 0.65;
               let foundIdx = -1;
-              if (targetSpillUid > 0) {
+              if (targetSpillUid > 0 && !m.holdingItem) {
                 for (let si = 0; si < this.spilledItems.length; si++) {
                   if (this.spilledItems[si].uid === targetSpillUid) {
                     foundIdx = si;
@@ -21323,6 +21599,7 @@ export class CapytorioFactoryEngine {
               if (foundIdx === -1) {
                 for (let si = 0; si < this.spilledItems.length; si++) {
                   const sp = this.spilledItems[si];
+                  if (m.holdingItem && sp.item !== m.holdingItem) continue;
                   if (
                     sp.y <= 0.35 &&
                     Math.abs(sp.lx - srcCenterX) <= halfTile &&
@@ -21349,6 +21626,7 @@ export class CapytorioFactoryEngine {
               if (foundIdx !== -1) {
                 const sp = this.spilledItems[foundIdx];
                 if (
+                  (!m.holdingItem || sp.item === m.holdingItem) &&
                   this.doesInserterAllowItem(m, sp.item) &&
                   this.canInserterAcceptTargetItem(
                     dstTarget,
@@ -21368,8 +21646,33 @@ export class CapytorioFactoryEngine {
                   m.pickupLocalX = iRightDx * deltaX + iRightDz * deltaZ;
                   m.pickupLocalZ = -(iFwdDx * deltaX + iFwdDz * deltaZ);
                   if (shouldGrabNow) {
-                    grabbedItem = sp.item;
+                    const pickedId = sp.item;
+                    if (heldNow > 0 && m.holdingItem === pickedId) {
+                      heldNow += 1;
+                      m.inserterHeldCount = heldNow;
+                    } else {
+                      m.holdingItem = pickedId;
+                      heldNow = 1;
+                      m.inserterHeldCount = heldNow;
+                      m.holdingSpoilage01 = undefined;
+                    }
+                    remaining -= 1;
                     this.spilledItems.splice(foundIdx, 1);
+                    // Gather additional matching spilled items in pickup footprint up to targetHandCount
+                    for (let si = this.spilledItems.length - 1; si >= 0 && remaining > 0; si--) {
+                      const extraSp = this.spilledItems[si];
+                      if (
+                        extraSp.item === pickedId &&
+                        extraSp.y <= 0.35 &&
+                        Math.abs(extraSp.lx - srcCenterX) <= halfTile &&
+                        Math.abs(extraSp.lz - srcCenterZ) <= halfTile
+                      ) {
+                        heldNow += 1;
+                        m.inserterHeldCount = heldNow;
+                        remaining -= 1;
+                        this.spilledItems.splice(si, 1);
+                      }
+                    }
                     this.spilledSpatialGridDirty = true;
                   }
                 }
@@ -21377,374 +21680,127 @@ export class CapytorioFactoryEngine {
             }
           }
 
-          if (!targetReady) {
+          if (m.holdingItem && heldNow > 0) {
+            // Factorio 2.1.26 Space Age: stack_inserter strictly enforces wait_for_full_hand
+            // before swinging to drop; all other inserters swing immediately once holding items.
+            const handFull = heldNow >= targetHandCount;
+            if (!isStackInserter || handFull) {
+              m.targetBeltUid = undefined;
+              m.inserterPhase = 'carrying';
+              m.armExtend = 1.0;
+              m.armSwing = 0;
+            } else {
+              m.armExtend = 1.0;
+              m.targetBeltUid = undefined;
+            }
+          } else if (!targetReady) {
             m.inserterPhase = 'idle_pickup';
             m.armExtend = 0;
             m.targetBeltUid = undefined;
-          } else if (grabbedItem) {
-            m.holdingItem = grabbedItem;
-            m.holdingSpoilage01 = grabbedSpoilage01;
-            m.targetBeltUid = undefined;
-            m.inserterPhase = 'carrying';
-            m.armExtend = 1.0;
-            m.armSwing = 0;
           }
         } else if (m.inserterPhase === 'carrying') {
           if (!m.holdingItem) {
+            m.inserterHeldCount = 0;
             m.inserterPhase = 'returning';
           } else {
             m.armSwing = Math.min(1.0, m.armSwing + clampedDt * swingSpeed);
             m.armExtend = 1.0;
             if (m.armSwing >= 1.0 && hasValidDst) {
-              const isBeltStackDrop =
-                m.variantItemId === 'stack_inserter' &&
+              let held = Math.max(1, m.inserterHeldCount ?? 1);
+              const dstIsBeltLike =
                 dstTarget !== undefined &&
                 (dstTarget.type === 'belt' || dstTarget.type === 'splitter' || dstTarget.type === 'tunnel');
-              let beltStackDropCount = 1;
-              let beltStackFromBelt = false;
-              if (isBeltStackDrop && effectiveStack > 1) {
-                const maxBeltStack = Math.min(4, effectiveStack);
-                if (
-                  srcM &&
-                  (isCapytorioStorageChest(srcM) ||
-                    srcM.type === 'furnace' ||
-                    srcM.type === 'assembler' ||
-                    srcM.type === 'drill' ||
-                    srcM.variantItemId === 'nuclear_reactor' ||
-                    srcM.variantItemId === 'agricultural_tower' ||
-                    srcM.variantItemId === 'captive_sausage_dog_kennel' ||
-                    srcM.variantItemId === 'cargo_landing_pad' ||
-                    srcM.variantItemId === 'space_platform_hub' ||
-                    srcM.variantItemId === 'landing_pad_unloading_bay' ||
-                    srcM.variantItemId === 'asteroid_collector')
-                ) {
-                  const avail = srcM.outputBuffer[m.holdingItem] ?? 0;
-                  const extraPull = Math.min(maxBeltStack - 1, avail);
-                  if (extraPull > 0) {
-                    beltStackDropCount = 1 + extraPull;
-                  }
-                } else if (
-                  srcM &&
-                  (srcM.type === 'belt' || srcM.type === 'splitter' || srcM.type === 'tunnel')
-                ) {
-                  let availBelt = 0;
-                  for (let bi = 0; bi < srcM.beltItems.length && availBelt < maxBeltStack - 1; bi++) {
-                    const bItem = srcM.beltItems[bi];
-                    if (encodeQualityItemKey(bItem.item, bItem.quality) === m.holdingItem) {
-                      availBelt += bItem.stackCount ?? 1;
-                    }
-                  }
-                  const extraPull = Math.min(maxBeltStack - 1, availBelt);
-                  if (extraPull > 0) {
-                    beltStackDropCount = 1 + extraPull;
-                    beltStackFromBelt = true;
-                  }
-                } else if (srcIsLandingPad) {
-                  const avail = this.landingPadStorage[m.holdingItem] ?? 0;
-                  const extraPull = Math.min(maxBeltStack - 1, avail);
-                  if (extraPull > 0) {
-                    beltStackDropCount = 1 + extraPull;
-                  }
-                } else if (srcCargoWagon && srcCargoWagon.car.cargoInventory) {
-                  const avail = srcCargoWagon.car.cargoInventory[m.holdingItem] ?? 0;
-                  const extraPull = Math.min(maxBeltStack - 1, avail);
-                  if (extraPull > 0) {
-                    beltStackDropCount = 1 + extraPull;
-                  }
-                } else if (srcKennel && srcKennel.storage) {
-                  const avail = srcKennel.storage[m.holdingItem] ?? 0;
-                  const extraPull = Math.min(maxBeltStack - 1, avail);
-                  if (extraPull > 0) {
-                    beltStackDropCount = 1 + extraPull;
-                  }
-                }
-              }
-              const delivered = dstTarget
-                ? this.tryAcceptItemIntoTarget(
-                    dstTarget,
-                    m.holdingItem,
-                    dropFromGx,
-                    dropFromGz,
-                    preferredDropLane,
-                    undefined,
-                    true,
-                    beltStackDropCount,
-                    m.holdingSpoilage01
-                  )
-                : dstIsLandingPad
-                  ? this.tryAcceptItemIntoLandingPad(m.holdingItem, 1)
-                  : dstCargoWagon
-                    ? this.railNetwork!.insertIntoCargoWagon(
-                        dstCargoWagon.train.id,
-                        dstCargoWagon.car.id,
-                        m.holdingItem,
-                        1
-                      ) > 0
-                    : dstLoco
-                      ? this.railNetwork!.insertFuelIntoLocomotive(
-                          dstLoco.trainId,
-                          dstLoco.carId,
-                          m.holdingItem,
-                          1
-                        ) > 0
-                      : dstKennel
-                        ? (this.sausageDogSystem?.depositItemIntoKennel?.(
-                            dstKennel.id,
-                            m.holdingItem,
-                            1,
-                            true
-                          ) ?? 0) > 0
-                        : false;
-              if (delivered) {
-                if (dstCargoWagon && this.spoilageSystem.isItemSpoilable(m.holdingItem)) {
-                  this.spoilageSystem.insertIntoContainerSlots(
-                    CapytorioSpoilageSystem.wagonSlotKey(
-                      dstCargoWagon.train.id,
-                      dstCargoWagon.car.id,
-                      m.holdingItem
-                    ),
-                    m.holdingItem,
-                    1,
-                    m.holdingSpoilage01 ?? 1.0
-                  );
-                }
-                if (!dstTarget && !dstIsLandingPad && !dstCargoWagon && !dstLoco && dstKennel) {
-                  this.wakeMachinesAroundKennel(dstKennel.gx, dstKennel.gz);
-                }
-                if (isBeltStackDrop && beltStackDropCount > 1) {
-                  let extraConsumed = beltStackDropCount - 1;
-                  const stackDropIsSpoilable = this.spoilageSystem.isItemSpoilable(m.holdingItem);
-                  let extraFreshWeight = 0;
-                  let extraFreshSum = 0;
-                  if (beltStackFromBelt && srcM) {
-                    for (let bi = srcM.beltItems.length - 1; bi >= 0 && extraConsumed > 0; bi--) {
-                      const bItem = srcM.beltItems[bi];
-                      if (encodeQualityItemKey(bItem.item, bItem.quality) !== m.holdingItem) continue;
-                      const sc = bItem.stackCount ?? 1;
-                      const takeSc = Math.min(sc, extraConsumed);
-                      if (stackDropIsSpoilable) {
-                        extraFreshWeight += takeSc;
-                        extraFreshSum += takeSc * (bItem.spoilage01 ?? 1.0);
-                      }
-                      if (sc > extraConsumed) {
-                        bItem.stackCount = sc - extraConsumed;
-                        extraConsumed = 0;
-                      } else {
-                        extraConsumed -= sc;
-                        srcM.beltItems.splice(bi, 1);
-                      }
-                    }
-                  } else if (srcM) {
-                    const takeExtra = Math.min(extraConsumed, srcM.outputBuffer[m.holdingItem] ?? 0);
-                    if (takeExtra > 0 && stackDropIsSpoilable && isSlotTrackedOutputContainer(srcM)) {
-                      this.spoilageSystem.extractFromContainerSlots(
-                        CapytorioSpoilageSystem.chestSlotKey(srcM.id, m.holdingItem),
-                        m.holdingItem,
-                        takeExtra,
-                        spoilPrio,
-                        this.spoilageSlotExtractScratch
-                      );
-                      extraFreshWeight += takeExtra;
-                      extraFreshSum += takeExtra * this.spoilageSlotExtractScratch.freshness01;
-                    }
-                    const nextAvail = (srcM.outputBuffer[m.holdingItem] ?? 0) - extraConsumed;
-                    if (nextAvail <= 0) delete srcM.outputBuffer[m.holdingItem];
-                    else srcM.outputBuffer[m.holdingItem] = nextAvail;
-                  } else if (srcIsLandingPad) {
-                    const nextAvail = (this.landingPadStorage[m.holdingItem] ?? 0) - extraConsumed;
-                    if (nextAvail <= 0) delete this.landingPadStorage[m.holdingItem];
-                    else this.landingPadStorage[m.holdingItem] = nextAvail;
-                  } else if (srcCargoWagon) {
-                    const ext = this.railNetwork!.extractFromCargoWagon(
-                      srcCargoWagon.train.id,
-                      srcCargoWagon.car.id,
-                      m.holdingItem,
-                      extraConsumed,
-                      this.cargoExtractScratch
-                    );
-                    if (ext && ext.count > 0 && stackDropIsSpoilable) {
-                      this.spoilageSystem.extractFromContainerSlots(
-                        CapytorioSpoilageSystem.wagonSlotKey(
-                          srcCargoWagon.train.id,
-                          srcCargoWagon.car.id,
-                          m.holdingItem
-                        ),
-                        m.holdingItem,
-                        ext.count,
-                        spoilPrio,
-                        this.spoilageSlotExtractScratch
-                      );
-                      extraFreshWeight += ext.count;
-                      extraFreshSum += ext.count * this.spoilageSlotExtractScratch.freshness01;
-                    }
-                  } else if (srcKennel) {
-                    this.sausageDogSystem?.takeSingleItemFromKennel?.(
-                      srcKennel.id,
-                      m.holdingItem,
-                      extraConsumed
-                    );
-                    this.wakeMachinesAroundKennel(srcKennel.gx, srcKennel.gz);
-                  }
-                  if (stackDropIsSpoilable && extraFreshWeight > 0 && dstTarget && dstTarget.beltItems.length > 0) {
-                    const dropped = dstTarget.beltItems[dstTarget.beltItems.length - 1];
-                    if (dropped && dropped.item === m.holdingItem) {
-                      const baseF = m.holdingSpoilage01 ?? 1.0;
-                      dropped.spoilage01 = Math.max(
-                        0,
-                        Math.min(1, (baseF + extraFreshSum) / (1 + extraFreshWeight))
-                      );
-                    }
-                  }
-                } else if (effectiveStack > 1) {
-                  const srcIsContainerM =
-                    Boolean(srcM) &&
-                    (isCapytorioStorageChest(srcM!) ||
-                      srcM!.type === 'furnace' ||
-                      srcM!.type === 'assembler' ||
-                      srcM!.type === 'drill' ||
-                      srcM!.variantItemId === 'nuclear_reactor' ||
-                      srcM!.variantItemId === 'agricultural_tower' ||
-                      srcM!.variantItemId === 'captive_sausage_dog_kennel' ||
-                      srcM!.variantItemId === 'cargo_landing_pad' ||
-                      srcM!.variantItemId === 'space_platform_hub' ||
-                      srcM!.variantItemId === 'landing_pad_unloading_bay' ||
-                      srcM!.variantItemId === 'asteroid_collector');
-                  if (srcIsContainerM || srcIsLandingPad || srcCargoWagon || srcKennel) {
-                    const extraIsSpoilable = this.spoilageSystem.isItemSpoilable(m.holdingItem);
-                    const srcIsSlotM = srcIsContainerM && isSlotTrackedOutputContainer(srcM!);
-                    for (let extra = 1; extra < effectiveStack; extra++) {
-                      const avail = srcIsContainerM
-                        ? (srcM!.outputBuffer[m.holdingItem] ?? 0)
-                        : srcIsLandingPad
-                          ? (this.landingPadStorage[m.holdingItem] ?? 0)
-                          : srcCargoWagon
-                            ? (srcCargoWagon.car.cargoInventory?.[m.holdingItem] ?? 0)
-                            : (srcKennel?.storage?.[m.holdingItem] ?? 0);
-                      if (avail <= 0) break;
 
-                      const extraFreshness01 = extraIsSpoilable
-                        ? srcIsSlotM
-                          ? this.spoilageSystem.peekContainerSlotFreshness01(
-                              CapytorioSpoilageSystem.chestSlotKey(srcM!.id, m.holdingItem),
-                              spoilPrio
-                            )
-                          : srcCargoWagon
-                            ? this.spoilageSystem.peekContainerSlotFreshness01(
-                                CapytorioSpoilageSystem.wagonSlotKey(
-                                  srcCargoWagon.train.id,
-                                  srcCargoWagon.car.id,
-                                  m.holdingItem
-                                ),
-                                spoilPrio
-                              )
-                            : (m.holdingSpoilage01 ?? 1.0)
-                        : m.holdingSpoilage01;
-
-                      const extraDelivered = dstTarget
-                        ? this.tryAcceptItemIntoTarget(
-                            dstTarget,
-                            m.holdingItem,
-                            dropFromGx,
-                            dropFromGz,
-                            preferredDropLane,
-                            undefined,
-                            true,
-                            undefined,
-                            extraFreshness01
-                          )
-                        : dstIsLandingPad
-                          ? this.tryAcceptItemIntoLandingPad(m.holdingItem, 1)
-                          : dstCargoWagon
-                            ? this.railNetwork!.insertIntoCargoWagon(
-                                dstCargoWagon.train.id,
-                                dstCargoWagon.car.id,
-                                m.holdingItem,
-                                1
-                              ) > 0
-                            : dstLoco
-                              ? this.railNetwork!.insertFuelIntoLocomotive(
-                                  dstLoco.trainId,
-                                  dstLoco.carId,
-                                  m.holdingItem,
-                                  1
-                                ) > 0
-                              : dstKennel
-                                ? (this.sausageDogSystem?.depositItemIntoKennel?.(
-                                    dstKennel.id,
-                                    m.holdingItem,
-                                    1,
-                                    true
-                                  ) ?? 0) > 0
-                                : false;
-                      if (!extraDelivered) break;
-
-                      if (dstCargoWagon && extraIsSpoilable) {
-                        this.spoilageSystem.insertIntoContainerSlots(
-                          CapytorioSpoilageSystem.wagonSlotKey(
+              if (dstIsBeltLike && dstTarget) {
+                const dropCount =
+                  m.variantItemId === 'stack_inserter'
+                    ? Math.min(held, this.getBeltStackHeight())
+                    : 1;
+                const delivered = this.tryAcceptItemIntoTarget(
+                  dstTarget,
+                  m.holdingItem,
+                  dropFromGx,
+                  dropFromGz,
+                  preferredDropLane,
+                  undefined,
+                  true,
+                  dropCount,
+                  m.holdingSpoilage01
+                );
+                if (delivered) {
+                  held -= dropCount;
+                }
+              } else {
+                const heldIsSpoilable = this.spoilageSystem.isItemSpoilable(m.holdingItem);
+                let kennelDeposited = false;
+                while (held > 0) {
+                  const delivered = dstTarget
+                    ? this.tryAcceptItemIntoTarget(
+                        dstTarget,
+                        m.holdingItem,
+                        dropFromGx,
+                        dropFromGz,
+                        preferredDropLane,
+                        undefined,
+                        true,
+                        1,
+                        m.holdingSpoilage01
+                      )
+                    : dstIsLandingPad
+                      ? this.tryAcceptItemIntoLandingPad(m.holdingItem, 1)
+                      : dstCargoWagon
+                        ? this.railNetwork!.insertIntoCargoWagon(
                             dstCargoWagon.train.id,
                             dstCargoWagon.car.id,
-                            m.holdingItem
-                          ),
-                          m.holdingItem,
-                          1,
-                          extraFreshness01 ?? 1.0
-                        );
-                      }
-
-                      if (srcIsContainerM) {
-                        if (srcIsSlotM && extraIsSpoilable) {
-                          this.spoilageSystem.extractFromContainerSlots(
-                            CapytorioSpoilageSystem.chestSlotKey(srcM!.id, m.holdingItem),
                             m.holdingItem,
-                            1,
-                            spoilPrio,
-                            this.spoilageSlotExtractScratch
-                          );
-                        }
-                        srcM!.outputBuffer[m.holdingItem] = avail - 1;
-                        if (avail - 1 <= 0) delete srcM!.outputBuffer[m.holdingItem];
-                      } else if (srcIsLandingPad) {
-                        this.landingPadStorage[m.holdingItem] = avail - 1;
-                        if (avail - 1 <= 0) delete this.landingPadStorage[m.holdingItem];
-                      } else if (srcCargoWagon) {
-                        if (extraIsSpoilable) {
-                          this.spoilageSystem.extractFromContainerSlots(
-                            CapytorioSpoilageSystem.wagonSlotKey(
-                              srcCargoWagon.train.id,
-                              srcCargoWagon.car.id,
-                              m.holdingItem
-                            ),
-                            m.holdingItem,
-                            1,
-                            spoilPrio,
-                            this.spoilageSlotExtractScratch
-                          );
-                        }
-                        this.railNetwork!.extractFromCargoWagon(
-                          srcCargoWagon.train.id,
-                          srcCargoWagon.car.id,
-                          m.holdingItem,
-                          1,
-                          this.cargoExtractScratch
-                        );
-                      } else if (srcKennel) {
-                        this.sausageDogSystem?.takeSingleItemFromKennel?.(
-                          srcKennel.id,
-                          m.holdingItem,
-                          1
-                        );
-                        this.wakeMachinesAroundKennel(srcKennel.gx, srcKennel.gz);
-                      }
-                      if (!dstTarget && !dstIsLandingPad && !dstCargoWagon && !dstLoco && dstKennel) {
-                        this.wakeMachinesAroundKennel(dstKennel.gx, dstKennel.gz);
-                      }
-                    }
+                            1
+                          ) > 0
+                        : dstLoco
+                          ? this.railNetwork!.insertFuelIntoLocomotive(
+                              dstLoco.trainId,
+                              dstLoco.carId,
+                              m.holdingItem,
+                              1
+                            ) > 0
+                          : dstKennel
+                            ? (this.sausageDogSystem?.depositItemIntoKennel?.(
+                                dstKennel.id,
+                                m.holdingItem,
+                                1,
+                                true
+                              ) ?? 0) > 0
+                            : false;
+                  if (!delivered) break;
+                  if (dstCargoWagon && heldIsSpoilable) {
+                    this.spoilageSystem.insertIntoContainerSlots(
+                      CapytorioSpoilageSystem.wagonSlotKey(
+                        dstCargoWagon.train.id,
+                        dstCargoWagon.car.id,
+                        m.holdingItem
+                      ),
+                      m.holdingItem,
+                      1,
+                      m.holdingSpoilage01 ?? 1.0
+                    );
                   }
+                  if (!dstTarget && !dstIsLandingPad && !dstCargoWagon && !dstLoco && dstKennel) {
+                    kennelDeposited = true;
+                  }
+                  held -= 1;
                 }
+                if (kennelDeposited && dstKennel) {
+                  this.wakeMachinesAroundKennel(dstKennel.gx, dstKennel.gz);
+                }
+              }
+
+              if (held <= 0) {
                 m.holdingItem = null;
+                m.inserterHeldCount = 0;
                 m.holdingSpoilage01 = undefined;
                 m.armSwing = 1.0;
                 m.inserterPhase = 'returning';
+              } else {
+                m.inserterHeldCount = held;
               }
             }
           }
@@ -21842,7 +21898,11 @@ export class CapytorioFactoryEngine {
         if (didWork) {
           m._simAwake = true;
           m._simIdleTicks = 0;
-          if (isCapytorioFunctionalInserter(m) && m.holdingItem !== prevHolding && m._cachedInsSrc) {
+          if (
+            isCapytorioFunctionalInserter(m) &&
+            (m.holdingItem !== prevHolding || (m.inserterHeldCount ?? 0) !== prevHeldCount) &&
+            m._cachedInsSrc
+          ) {
             this.wakeMachineAndNeighbors(m._cachedInsSrc);
             if (this.spilledItems.length > 0) this.spilledSpatialGridDirty = true;
           }
@@ -21909,6 +21969,7 @@ export class CapytorioFactoryEngine {
         this.vehicleStepCtx.fireHeld = this.vehicleFireHeld;
         this.vehicleStepCtx.freeBuildMode = this.freeBuildMode;
         this.vehicleSystem.step(clampedDt, this.vehicleStepCtx);
+        this.stepCapytronLogisticRequests(clampedDt);
         profSubEnd('capy_world_vehicles');
       }
       if (this.sausageDogSystem) {
@@ -24330,6 +24391,7 @@ export class CapytorioFactoryEngine {
       botNetwork: this.botNetwork.getSnapshot(this.machineStepList),
       equipmentGrid: {
         armorId: this.equipmentGrid.armorId,
+        ...(this.equipmentGrid.armorQuality ? { armorQuality: this.equipmentGrid.armorQuality } : {}),
         modules: this.equipmentGrid.modules.map((m) => ({ ...m })),
         storedEnergyMj: +this.equipmentGrid.storedEnergyMj.toFixed(2),
         shieldHp: +(this.equipmentGrid.shieldHp ?? 0).toFixed(1),
