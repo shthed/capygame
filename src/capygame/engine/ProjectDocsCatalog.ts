@@ -144,13 +144,13 @@ export const CAPYPEDIA_PROJECT_DOCS: readonly CapypediaProjectDocSpec[] = [
     repoRelPath: 'LICENSE',
     title: 'Code License (CapyBoop NC-SA v1.0)',
     shortName: 'LICENSE',
-    subtitle: 'CapyBoop Games Noncommercial Share-Alike License v1.0 (PolyForm 1.0.0 + Reciprocity)',
+    subtitle: 'CapyBoop Games Noncommercial Share-Alike License v1.0 (Reciprocity)',
     summary:
-      'Full text of the CapyBoop Games Noncommercial Share-Alike License v1.0 (PolyForm Noncommercial 1.0.0 + Mandatory Share-Alike & Network Disclosure) governing CapyGame source code.',
+      'Full text of the CapyBoop Games Noncommercial Share-Alike License v1.0 (Noncommercial + Section 7 Mandatory Share-Alike & Network Disclosure) governing CapyGame source code.',
     docKind: 'legal',
     accentColor: '#94a3b8',
     keywords:
-      'license code capyboop games polyform noncommercial share-alike reciprocity network disclosure 1.0.0 source-available legal',
+      'license code capyboop games noncommercial share-alike reciprocity network disclosure v1.0 source-available legal',
   },
   {
     id: CAPYPEDIA_DOC_ASSETS_LICENSE_ENTRY_ID,

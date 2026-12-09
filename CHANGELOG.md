@@ -2,9 +2,13 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.101.5] - 2026-12-09 ([#147](https://github.com/shthed/capygame/pull/147))
+## [1.101.6] - 2026-12-09 ([#147](https://github.com/shthed/capygame/pull/147))
 
 - Always draw the entire player-built Capytorio factory with zero horizontal distance clipping: removed the square `maxVisibleMeters` / `beltVisibleMeters` cutoff on detailed machines, belts, belt items, and spilled items in `CapytorioMeshBuilder.ts` (eliminating camera-pan belt rebuilds as well), removed horizontal distance culling on fluid/heat pipes (`CapytorioFluidPipeRenderer.ts`) and rail signals, trains, and vehicles (`CapytorioRailRenderer.ts`), and added on-demand power-of-2 dynamic pool growth across straight/curved belts (`32,768` / `16,384`), proxy machines/belts (`32,768`), and inserter drop-lane arrows (`8,192`) alongside an expanded `2,048` lazy Alt-Mode sprite ceiling. *(Est. ~1d by hand / ~15m AI)*
+
+## [1.101.5] - 2026-12-09 ([#145](https://github.com/shthed/capygame/pull/145))
+
+- Hardened root `LICENSE` (**CapyBoop Games Noncommercial Share-Alike License v1.0**) for full license-text compliance and clarity: removed all mentions of `"PolyForm"` and `polyformproject.org` from `LICENSE` and current-state docs/UI (`README.md`, `ASSETS_LICENSE.md`, `THIRD_PARTY_LICENSES.md`, `CONTRIBUTING.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `public/terms.html`, Capypedia's `ProjectDocsCatalog.ts`, and `AGENTS.md`), closed the `Notices` external-URL loophole by requiring a complete copy of the license text, clarified direct-grant and `Changes` licensing between `No Other Rights` and `Section 7`, added an explicit `Third-Party Components` carve-out preserving third-party library and reference-data boundaries, and added automated guard assertions in `TutorialCatalog.test.ts`. *(Est. ~0.5d by hand / ~8m AI)*
 
 ## [1.101.4] - 2026-12-09 ([#143](https://github.com/shthed/capygame/pull/143))
 

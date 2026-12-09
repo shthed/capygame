@@ -75,7 +75,7 @@ Switch freely between all three modes from the top bar at any time; inactive wor
 
 CapyGame is free to play and source-available under a dual noncommercial share-alike code-and-assets license:
 
-- **Source Code**: Licensed under the **CapyBoop Games Noncommercial Share-Alike License v1.0** (based on PolyForm Noncommercial License 1.0.0 with Section 7 Mandatory Share-Alike & Network Disclosure) -- see [`LICENSE`](./LICENSE).
+- **Source Code**: Licensed under the **CapyBoop Games Noncommercial Share-Alike License v1.0** (noncommercial source-available with Section 7 Mandatory Share-Alike & Network Disclosure) -- see [`LICENSE`](./LICENSE).
 - **Original Art, Audio & Creative Assets**: Licensed under **Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (`CC BY-NC-SA 4.0`)** -- see [`ASSETS_LICENSE.md`](./ASSETS_LICENSE.md).
 - **Third-Party Code & Libraries**: Preserved under their original licenses -- see [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md).
 
