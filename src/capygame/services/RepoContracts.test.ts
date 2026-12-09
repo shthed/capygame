@@ -2457,5 +2457,39 @@ test('pr-review-gate.yml enforces strict 100% AI readiness auto-merge, fork bloc
     'AGENTS.md must document Antigravity session links on PRs'
   );
 });
+
+test('exported unit tests never embed preview-scope URLs rewritten by rebrand-persona.mjs', async () => {
+  const root = process.cwd();
+  const rebrandUrl = new URL('../../../scripts/rebrand-persona.mjs', import.meta.url).href;
+  const rebrand = (await import(rebrandUrl)) as {
+    stripDevOnlyBlocks: (content: string) => string;
+  };
+  const rewrittenPreviewUrlRe =
+    /https:\/\/shthed\.github\.io\/capygame\/|https:\/\/capyboop\.github\.io\/capygame\/(?:PR|pull)\/\d+/i;
+  const testFiles: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && entry.name.endsWith('.test.ts')) testFiles.push(full);
+    }
+  };
+  walk(path.resolve(root, 'src'));
+  assert.ok(testFiles.length > 0, 'Expected unit test files under src/');
+
+  const offenders: string[] = [];
+  for (const filePath of testFiles) {
+    const exportedContent = rebrand.stripDevOnlyBlocks(fs.readFileSync(filePath, 'utf8'));
+    if (rewrittenPreviewUrlRe.test(exportedContent)) {
+      offenders.push(path.relative(root, filePath));
+    }
+  }
+  assert.deepEqual(
+    offenders,
+    [],
+    `Exported test files must use https://example-owner.github.io/capygame/pull/... instead of shthed/capyboop preview URLs that rebrand-persona.mjs rewrites to https://capyboop.com/: ${offenders.join(', ')}`
+  );
+});
 /* capy-dev-only:end */
+
 
