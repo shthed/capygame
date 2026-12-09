@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.105.0] - 2026-12-09
+## [1.105.0] - 2026-12-09 ([#149](https://github.com/shthed/capygame/pull/149))
 
 - Implemented Factorio 2.1.26 parity Wave 3 for cross-surface Spoilage and Freshness across all surfaces (`capys_world` including Biolabs, all 5 planets, and Space Platforms): introduced standalone zero-allocation `CapytorioSpoilageSystem.ts` with per-slot stack freshness sidecars (`Float32Array`) on chests, cargo wagons, rocket silos, and space platform hubs so `spoiled_first` / `freshest_first` inserters extract exact oldest/freshest stacks, plus weighted-average freshness buckets on machine buffers, player pockets, and in-flight logistic bots (`carryFreshness01` in `CapytorioBotNetwork.ts`), parsed `result_is_always_fresh` (`recipes-space-age.lua`, `CapytorioLuaParser.ts`) with crafting ingredient freshness propagation, preserved `spoilage01` across all container/wagon transfers, unified `CapytorioSwampWorldKernel.ts` delegation, and added machine-ID-remapped additive `spoilageState` v7 save/load persistence (`CapytorioSaveEnvelope.ts`, `CapytorioSerializer.ts`). *(Est. ~2d by hand / ~20m AI)*
 
