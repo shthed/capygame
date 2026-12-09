@@ -363,6 +363,7 @@ import {
 import {
   getActiveCapytorioMapGen,
   getActiveCapytorioPlanet,
+  getCapytorioMapGenRevision,
   isCapytorioWaterTerrain,
   resetActiveCapytorioMapGenToDefault,
   sampleCapytorioBaseResource,
@@ -378,6 +379,16 @@ import {
   type CapytorioTerrainType,
   type CapytorioTreeSample,
 } from '../mapgen/CapytorioTerrainGen';
+import {
+  computeCapytorioBaseGroundReliefY,
+  computeCapytorioOreHeightDeltaY,
+  computeCliffTerrainElevationBoostY,
+  evaluateBeltSlopeInfo,
+  getCapytorioMiningAreaBounds,
+  getCapytorioMiningDrillAreaPadding,
+  type CapytorioBeltSlopeInfo,
+  type CapytorioMiningAreaBounds,
+} from '../mapgen/CapytorioTerrainRelief';
 import {
   refreshCapytorioMapPin,
   searchCapytorioMap,
@@ -809,6 +820,9 @@ export interface CapytorioMachine {
   _simTopoRev?: number;
   _cachedBeltCurveRev?: number;
   _cachedBeltCurve?: CapytorioBeltCurveShape;
+  _cachedBeltSlopeRev?: number;
+  _cachedBeltSlopeSpeedMult?: number;
+  _cachedBeltBucketGrowth01?: number;
   _cachedFrontTarget?: CapytorioMachine | null;
   _cachedFrontCurve?: CapytorioBeltCurveShape;
   _cachedIsContinuousBeltFront?: boolean;
@@ -819,6 +833,7 @@ export interface CapytorioMachine {
   _cachedOreGx?: number;
   _cachedOreGz?: number;
   _cachedOreResource?: CapytorioItemId | null;
+  _cachedPrimaryOreResource?: CapytorioItemId | null;
   _cachedSplitterLeftOut?: CapytorioMachine | null;
   _cachedSplitterRightOut?: CapytorioMachine | null;
   _cachedSplitterLeftGx?: number;
@@ -1764,6 +1779,71 @@ export class CapytorioFactoryEngine {
   private readonly wholeBeltCache = new CapytorioWholeBeltCache();
   private readonly drillResourceCache = new CapytorioDrillResourceCache();
   private oreDepletionRevision = 0;
+  private clearedCliffsRevision = 0;
+  private readonly tileHeightCache = new Map<number, number>();
+  private tileHeightCacheSurfaceId = '';
+  private tileHeightCacheMapGenRev = -1;
+  private tileHeightCacheOreRev = -1;
+  private tileHeightCacheCliffRev = -1;
+  private tileHeightCacheTopoRev = -1;
+  private readonly groundSampleScratch: CapytorioTerrainSample = {
+    type: 'grass',
+    isWater: false,
+    liquidKind: undefined,
+    elevationY: -0.02,
+    waterDepth: 0,
+    sandBlend: 0,
+    moisture: 0.5,
+    aux: 0.5,
+    colorR: 0.27,
+    colorG: 0.44,
+    colorB: 0.16,
+    factorioTileName: 'grass-2',
+  };
+  private readonly neighborSampleScratch: CapytorioTerrainSample = {
+    type: 'grass',
+    isWater: false,
+    liquidKind: undefined,
+    elevationY: -0.02,
+    waterDepth: 0,
+    sandBlend: 0,
+    moisture: 0.5,
+    aux: 0.5,
+    colorR: 0.27,
+    colorG: 0.44,
+    colorB: 0.16,
+    factorioTileName: 'grass-2',
+  };
+  private readonly miningAreaScratch: CapytorioMiningAreaBounds = {
+    minGx: 0,
+    maxGx: 0,
+    minGz: 0,
+    maxGz: 0,
+    padding: 0,
+  };
+  private readonly beltSlopeScratch: CapytorioBeltSlopeInfo = {
+    entryY: 0,
+    exitY: 0,
+    midY: 0,
+    deltaY: 0,
+    grade: 0,
+    pitchRad: 0,
+    lenScale: 1,
+    speedMult: 1,
+    bucketGrowth01: 0,
+  };
+  private readonly oreDepletionStateScratch = {
+    hasSolidOre: false,
+    initialAmount: 0,
+    remainingAmount: 0,
+    remFrac: 1,
+    minedFrac: 0,
+  };
+  private readonly drillPickScratch: { gx: number; gz: number; resource: CapytorioItemId | null } = {
+    gx: 0,
+    gz: 0,
+    resource: null,
+  };
   private readonly recipeByResultCache = new Map<CapytorioItemId, CapytorioRecipeId>();
   private readonly keepIngredientKeysScratch = new Set<string>();
   private readonly getMachineAtCb = (gx: number, gz: number) => this.getMachineAt(gx, gz);
@@ -1820,12 +1900,20 @@ export class CapytorioFactoryEngine {
       const mach = m as CapytorioMachine;
       const fp = this.getMachineFootprint(mach);
       const isPumpjack = mach.variantItemId === 'pumpjack';
-      const entries = this.drillResourceCache.getResourcesForDrill(
-        mach.id,
+      const bounds = getCapytorioMiningAreaBounds(
         mach.gx,
         mach.gz,
         fp.width,
         fp.height,
+        isPumpjack ? undefined : mach.variantItemId,
+        this.miningAreaScratch
+      );
+      const entries = this.drillResourceCache.getResourcesForDrill(
+        mach.id,
+        bounds.minGx,
+        bounds.minGz,
+        bounds.maxGx - bounds.minGx + 1,
+        bounds.maxGz - bounds.minGz + 1,
         mode,
         isPumpjack,
         this.getResourceAtCb,
@@ -2612,6 +2700,8 @@ export class CapytorioFactoryEngine {
         this.canFastReplaceChestAt(gx, gz, toolOrType),
       findFirstOreInFootprint: (gx, gz, width, height) =>
         this.findFirstOreInFootprint(gx, gz, width, height),
+      findFirstOreInMiningArea: (gx, gz, width, height, variantItemId, mode) =>
+        this.findFirstOreInMiningArea(gx, gz, width, height, variantItemId, mode),
       selectBlueprintFromLibrary: (id) => this.selectBlueprintFromLibrary(id),
       beginHistoryBatch: (label) => this.beginHistoryBatch(label),
       commitHistoryBatch: (overrideLabel) => this.commitHistoryBatch(overrideLabel),
@@ -2827,6 +2917,7 @@ export class CapytorioFactoryEngine {
         this.clearedCliffs.clear();
         this.clearedCliffsByNum.clear();
         this.markedCliffDeconstructions.clear();
+        this.clearedCliffsRevision++;
       },
       markCliffCleared: (gx: number, gz: number) => {
         const ix = Math.round(gx);
@@ -2834,6 +2925,7 @@ export class CapytorioFactoryEngine {
         this.clearedCliffs.add(tileKey(ix, iz));
         this.clearedCliffsByNum.add(packNumericTileKey(ix, iz));
         this.markedCliffDeconstructions.delete(packSurfaceTileKey(ix, iz));
+        this.clearedCliffsRevision++;
       },
       pocketItems: this.pocketItems,
       landingPadStorage: this.landingPadStorage,
@@ -4751,8 +4843,176 @@ export class CapytorioFactoryEngine {
   }
 
   /**
-   * Returns true iff an electric/big mining drill at `(gx, gz)` covers `uranium_ore` and
-   * therefore exposes its authentic Factorio `sulfuric_acid` passthrough fluidbox.
+   * Finds the first matching ore tile within a mining drill's full harvest area
+   * (core footprint + extended `+` border tiles: `5×5` for Electric mining drill,
+   * `13×13` for Big mining drill, `2×2` for Burner mining drill), including tiles
+   * located underneath adjacent belts, poles, or buildings.
+   * Scans the core footprint first (preserving deterministic starter-patch resource priority),
+   * then the surrounding `+` border tiles.
+   */
+  public findFirstOreInMiningArea(
+    gx: number,
+    gz: number,
+    width: number,
+    height: number,
+    variantItemId?: string,
+    mode: 'any' | 'solid' | 'oil' = 'any'
+  ): CapytorioResourceTile | null {
+    const core = this.findFirstOreInFootprint(gx, gz, width, height, mode);
+    if (core) return core;
+    const pad = mode === 'oil' ? 0 : getCapytorioMiningDrillAreaPadding(variantItemId);
+    if (pad <= 0) return null;
+    const minGx = gx - pad;
+    const maxGx = gx + width - 1 + pad;
+    const minGz = gz - pad;
+    const maxGz = gz + height - 1 + pad;
+    for (let tx = minGx; tx <= maxGx; tx++) {
+      for (let tz = minGz; tz <= maxGz; tz++) {
+        if (tx >= gx && tx < gx + width && tz >= gz && tz < gz + height) continue;
+        const ore = this.getResourceAt(tx, tz);
+        if (
+          ore &&
+          (mode === 'any' ||
+            (mode === 'oil'
+              ? CapytorioFactoryEngine.isFluidResourcePatch(ore.resource)
+              : !CapytorioFactoryEngine.isFluidResourcePatch(ore.resource)))
+        ) {
+          return ore;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Selects the next solid ore tile to mine across a drill's full extended harvest area
+   * (including `+` border tiles beneath adjacent buildings), keeping the miner's primary
+   * resource pure while balancing depletion smoothly across the pit so the ground lowers
+   * evenly and the drill carves its own slightly deeper central bore hole.
+   */
+  private pickNextOreTileForDrill(
+    m: CapytorioMachine,
+    fpWidth: number,
+    fpHeight: number,
+    out: { gx: number; gz: number; resource: CapytorioItemId | null }
+  ): boolean {
+    const bounds = getCapytorioMiningAreaBounds(
+      m.gx,
+      m.gz,
+      fpWidth,
+      fpHeight,
+      m.variantItemId,
+      this.miningAreaScratch
+    );
+    const coreFirst = this.findFirstOreInFootprint(m.gx, m.gz, fpWidth, fpHeight, 'solid');
+    const primaryRes = coreFirst?.resource ?? m._cachedPrimaryOreResource ?? null;
+
+    let bestPreferredScore = -1e9;
+    let bestPreferredGx = 0;
+    let bestPreferredGz = 0;
+    let bestPreferredRes: CapytorioItemId | null = null;
+
+    let bestFallbackScore = -1e9;
+    let bestFallbackGx = 0;
+    let bestFallbackGz = 0;
+    let bestFallbackRes: CapytorioItemId | null = null;
+
+    const minGx = bounds.minGx;
+    const maxGx = bounds.maxGx;
+    const minGz = bounds.minGz;
+    const maxGz = bounds.maxGz;
+    const fpMaxX = m.gx + fpWidth;
+    const fpMaxZ = m.gz + fpHeight;
+
+    for (let tx = minGx; tx <= maxGx; tx++) {
+      for (let tz = minGz; tz <= maxGz; tz++) {
+        const ore = this.getResourceAt(tx, tz);
+        if (!ore || CapytorioFactoryEngine.isFluidResourcePatch(ore.resource)) continue;
+        const state = this.getOreTileDepletionStateInto(tx, tz, this.oreDepletionStateScratch);
+        const inFootprint = tx >= m.gx && tx < fpMaxX && tz >= m.gz && tz < fpMaxZ;
+        // Favor highest remaining fraction so all tiles lower evenly; core footprint gets a
+        // gentle +0.16 head-start so miners visibly dig their own central pit while still
+        // drawing down all surrounding + tiles (even under adjacent buildings) to 0.
+        const tieBreak = (((tx * 73 + tz * 37) & 15) - 7.5) * 0.0001;
+        const score = state.remFrac + (inFootprint ? 0.16 : 0) + tieBreak;
+
+        if (primaryRes && ore.resource === primaryRes) {
+          if (score > bestPreferredScore) {
+            bestPreferredScore = score;
+            bestPreferredGx = tx;
+            bestPreferredGz = tz;
+            bestPreferredRes = ore.resource;
+          }
+        } else if (score > bestFallbackScore) {
+          bestFallbackScore = score;
+          bestFallbackGx = tx;
+          bestFallbackGz = tz;
+          bestFallbackRes = ore.resource;
+        }
+      }
+    }
+
+    if (bestPreferredRes) {
+      m._cachedPrimaryOreResource = bestPreferredRes;
+      out.gx = bestPreferredGx;
+      out.gz = bestPreferredGz;
+      out.resource = bestPreferredRes;
+      return true;
+    }
+    if (bestFallbackRes) {
+      m._cachedPrimaryOreResource = bestFallbackRes;
+      out.gx = bestFallbackGx;
+      out.gz = bestFallbackGz;
+      out.resource = bestFallbackRes;
+      return true;
+    }
+    out.gx = 0;
+    out.gz = 0;
+    out.resource = null;
+    return false;
+  }
+
+  /**
+   * Returns total remaining solid ore units and covered ore-tile count across a drill's full
+   * mining area (footprint + extended `+` tiles, including tiles under adjacent buildings).
+   */
+  public summarizeDrillMiningAreaOre(
+    gx: number,
+    gz: number,
+    width: number,
+    height: number,
+    variantItemId?: string
+  ): { totalAmount: number; oreTileCount: number; areaWidth: number; areaHeight: number } {
+    const bounds = getCapytorioMiningAreaBounds(
+      gx,
+      gz,
+      width,
+      height,
+      variantItemId,
+      this.miningAreaScratch
+    );
+    let totalAmount = 0;
+    let oreTileCount = 0;
+    for (let tx = bounds.minGx; tx <= bounds.maxGx; tx++) {
+      for (let tz = bounds.minGz; tz <= bounds.maxGz; tz++) {
+        const ore = this.getResourceAt(tx, tz);
+        if (!ore || CapytorioFactoryEngine.isFluidResourcePatch(ore.resource)) continue;
+        totalAmount += ore.richness;
+        oreTileCount++;
+      }
+    }
+    return {
+      totalAmount,
+      oreTileCount,
+      areaWidth: bounds.maxGx - bounds.minGx + 1,
+      areaHeight: bounds.maxGz - bounds.minGz + 1,
+    };
+  }
+
+  /**
+   * Returns true iff an electric/big mining drill at `(gx, gz)` covers `uranium_ore` anywhere
+   * inside its full extended mining area (`5×5` / `13×13`) and therefore exposes its authentic
+   * Factorio `sulfuric_acid` passthrough fluidbox.
    */
   public doesMiningDrillRequireFluid(
     gx: number,
@@ -4763,15 +5023,267 @@ export class CapytorioFactoryEngine {
       return false;
     }
     const fp = getCapytorioFootprint('drill', variantItemId, 0);
-    for (let dx = 0; dx < fp.width; dx++) {
-      for (let dz = 0; dz < fp.height; dz++) {
-        const ore = this.getResourceAt(gx + dx, gz + dz);
+    const bounds = getCapytorioMiningAreaBounds(
+      gx,
+      gz,
+      fp.width,
+      fp.height,
+      variantItemId,
+      this.miningAreaScratch
+    );
+    for (let tx = bounds.minGx; tx <= bounds.maxGx; tx++) {
+      for (let tz = bounds.minGz; tz <= bounds.maxGz; tz++) {
+        const ore = this.getResourceAt(tx, tz);
         if (ore && ore.resource === 'uranium_ore') {
           return true;
         }
       }
     }
     return false;
+  }
+
+  public get oreDepletionRev(): number {
+    return this.oreDepletionRevision;
+  }
+
+  public get clearedCliffsRev(): number {
+    return this.clearedCliffsRevision;
+  }
+
+  /** Monotonic revision token advancing whenever terrain, cliff, or ore-pit elevations change. */
+  public get groundHeightRevision(): number {
+    return (
+      this.oreDepletionRevision * 131 +
+      this.clearedCliffsRevision * 17 +
+      getCapytorioMapGenRevision() * 997
+    );
+  }
+
+  /**
+   * Zero-allocation query returning a solid ore tile's initial amount, remaining amount,
+   * remaining fraction (`0..1`), and mined fraction (`0..1`). Works even after the tile reaches
+   * `0` remaining so excavated quarry dips persist cleanly in the terrain heightfield.
+   */
+  public getOreTileDepletionStateInto(
+    gx: number,
+    gz: number,
+    out: {
+      hasSolidOre: boolean;
+      initialAmount: number;
+      remainingAmount: number;
+      remFrac: number;
+      minedFrac: number;
+    } = this.oreDepletionStateScratch
+  ): {
+    hasSolidOre: boolean;
+    initialAmount: number;
+    remainingAmount: number;
+    remFrac: number;
+    minedFrac: number;
+  } {
+    const ix = Math.round(gx);
+    const iz = Math.round(gz);
+    const base =
+      sampleCapytorioBaseResource(ix, iz) ??
+      (this.demoOreOverrides.size > 0 ? this.demoOreOverrides.get(tileKey(ix, iz)) : undefined) ??
+      null;
+    if (!base || CapytorioFactoryEngine.isFluidResourcePatch(base.resource)) {
+      out.hasSolidOre = false;
+      out.initialAmount = 0;
+      out.remainingAmount = 0;
+      out.remFrac = 1;
+      out.minedFrac = 0;
+      return out;
+    }
+    const initialAmount = Math.max(1, Math.round(base.initialAmount * this.configOreRichnessMult));
+    let remainingAmount = initialAmount;
+    if (this.oreRemainingOverrides.size > 0) {
+      const k = tileKey(ix, iz);
+      if (this.oreRemainingOverrides.has(k)) {
+        remainingAmount = Math.max(0, this.oreRemainingOverrides.get(k)!);
+      }
+    }
+    const remFrac = Math.max(0, Math.min(1, remainingAmount / initialAmount));
+    out.hasSolidOre = true;
+    out.initialAmount = initialAmount;
+    out.remainingAmount = remainingAmount;
+    out.remFrac = remFrac;
+    out.minedFrac = 1 - remFrac;
+    return out;
+  }
+
+  /**
+   * Cached O(1) 3D ground elevation in meters at integer tile `(gx, gz)`:
+   * - Space platforms are strictly flat (`0.0m`)
+   * - Water tiles keep authentic underwater bathymetry (`-0.36m .. -1.0m`)
+   * - Dry land has smooth natural rolling hills & basins (`-0.08m .. +0.66m`)
+   * - Active procedural cliffs rise into stepped 3D plateaus (`+1.8m .. +3.3m` above terrain),
+   *   and smoothly drop into passable gaps when cleared with Cliff explosives
+   * - Solid ore tiles start in a small lump (`+0.27m .. +0.52m`) and lower proportionally to
+   *   remaining ore down into an excavated quarry dip (`-0.85m .. -1.63m`)
+   */
+  public getTileGroundHeightAt(gx: number, gz: number): number {
+    if (this.surfaceId.startsWith('space_platform')) {
+      return 0;
+    }
+    const ix = Math.round(gx);
+    const iz = Math.round(gz);
+    const mapGenRev = getCapytorioMapGenRevision();
+    if (
+      this.surfaceId !== this.tileHeightCacheSurfaceId ||
+      mapGenRev !== this.tileHeightCacheMapGenRev ||
+      this.oreDepletionRevision !== this.tileHeightCacheOreRev ||
+      this.clearedCliffsRevision !== this.tileHeightCacheCliffRev ||
+      this.topologyRevision !== this.tileHeightCacheTopoRev
+    ) {
+      this.tileHeightCache.clear();
+      this.tileHeightCacheSurfaceId = this.surfaceId;
+      this.tileHeightCacheMapGenRev = mapGenRev;
+      this.tileHeightCacheOreRev = this.oreDepletionRevision;
+      this.tileHeightCacheCliffRev = this.clearedCliffsRevision;
+      this.tileHeightCacheTopoRev = this.topologyRevision;
+    } else if (this.tileHeightCache.size > 65536) {
+      this.tileHeightCache.clear();
+    }
+    const key = packNumericTileKey(ix, iz);
+    const cached = this.tileHeightCache.get(key);
+    if (cached !== undefined) return cached;
+
+    const sample = sampleCapytorioTerrainDetail(ix, iz, this.groundSampleScratch);
+    if (sample.isWater) {
+      const wy = sample.elevationY;
+      this.tileHeightCache.set(key, wy);
+      return wy;
+    }
+
+    const seed = getActiveCapytorioMapGen().seed;
+    let relief = computeCapytorioBaseGroundReliefY(ix, iz, seed, this.surfaceId);
+
+    // Taper shoreline relief smoothly toward water edge so dry land meets beaches cleanly
+    let waterNeighbors = 0;
+    if (sampleCapytorioTerrainDetail(ix + 1, iz, this.neighborSampleScratch).isWater) waterNeighbors++;
+    if (sampleCapytorioTerrainDetail(ix - 1, iz, this.neighborSampleScratch).isWater) waterNeighbors++;
+    if (sampleCapytorioTerrainDetail(ix, iz + 1, this.neighborSampleScratch).isWater) waterNeighbors++;
+    if (sampleCapytorioTerrainDetail(ix, iz - 1, this.neighborSampleScratch).isWater) waterNeighbors++;
+    if (waterNeighbors > 0) {
+      relief *= Math.max(0.15, 1 - waterNeighbors * 0.28);
+    }
+
+    // Cliff elevation plateau & talus apron (respecting clearedCliffs!)
+    const isCliff = this.hasCliffAt(ix, iz);
+    let cardCliffs = 0;
+    let diagCliffs = 0;
+    if (this.surfaceId !== 'penguin_world') {
+      if (this.hasCliffAt(ix + 1, iz)) cardCliffs++;
+      if (this.hasCliffAt(ix - 1, iz)) cardCliffs++;
+      if (this.hasCliffAt(ix, iz + 1)) cardCliffs++;
+      if (this.hasCliffAt(ix, iz - 1)) cardCliffs++;
+      if (this.hasCliffAt(ix + 1, iz + 1)) diagCliffs++;
+      if (this.hasCliffAt(ix - 1, iz + 1)) diagCliffs++;
+      if (this.hasCliffAt(ix + 1, iz - 1)) diagCliffs++;
+      if (this.hasCliffAt(ix - 1, iz - 1)) diagCliffs++;
+    }
+    const cliffBoost = computeCliffTerrainElevationBoostY(isCliff, cardCliffs, diagCliffs, ix, iz);
+
+    // Ore lump -> proportional mined-out dip
+    let oreDelta = 0;
+    const oreState = this.getOreTileDepletionStateInto(ix, iz, this.oreDepletionStateScratch);
+    if (oreState.hasSolidOre) {
+      const occ = this.getMachineAt(ix, iz);
+      const underDrillCore = occ !== undefined && occ.type === 'drill';
+      oreDelta = computeCapytorioOreHeightDeltaY(
+        oreState.initialAmount,
+        oreState.remainingAmount,
+        underDrillCore
+      );
+      // Prevent shoreline-adjacent ore pits from punching below water surface
+      if (waterNeighbors > 0 && oreDelta < -0.08) {
+        oreDelta = -0.08;
+      }
+    }
+
+    const y = relief + cliffBoost + oreDelta;
+    this.tileHeightCache.set(key, y);
+    return y;
+  }
+
+  /**
+   * Bilinearly interpolated continuous ground height (in meters) at floating tile coordinates `(fx, fz)`.
+   * Guarantees exact seam continuity across tile edges (so connected sloped belts never stair-step).
+   */
+  public sampleGroundHeightContinuous(fx: number, fz: number): number {
+    if (this.surfaceId.startsWith('space_platform')) return 0;
+    const x0 = Math.floor(fx);
+    const z0 = Math.floor(fz);
+    const tx = fx - x0;
+    const tz = fz - z0;
+    const h00 = this.getTileGroundHeightAt(x0, z0);
+    const h10 = this.getTileGroundHeightAt(x0 + 1, z0);
+    const h01 = this.getTileGroundHeightAt(x0, z0 + 1);
+    const h11 = this.getTileGroundHeightAt(x0 + 1, z0 + 1);
+    const hx0 = h00 + (h10 - h00) * tx;
+    const hx1 = h01 + (h11 - h01) * tx;
+    return hx0 + (hx1 - hx0) * tz;
+  }
+
+  /** Continuous 3D ground height (meters) at Capytorio-local meter coordinates `(lx, lz)`. */
+  public sampleGroundHeightWorldLocal(lx: number, lz: number): number {
+    if (this.surfaceId.startsWith('space_platform')) return 0;
+    return this.sampleGroundHeightContinuous(lx / CAPYTORIO_TILE_SIZE, lz / CAPYTORIO_TILE_SIZE);
+  }
+
+  /**
+   * Ground elevation for seating a machine cleanly on 3D terrain.
+   * Drills weight slightly toward their deepest bore center so miners visibly sink into their own holes.
+   */
+  public getMachineGroundHeight(m: CapytorioMachine): number {
+    if (this.surfaceId.startsWith('space_platform')) return 0;
+    const fp = this.getMachineFootprint(m);
+    if (fp.width === 1 && fp.height === 1) {
+      return this.getTileGroundHeightAt(m.gx, m.gz);
+    }
+    let sum = 0;
+    let count = 0;
+    let minH = Infinity;
+    for (let dx = 0; dx < fp.width; dx++) {
+      for (let dz = 0; dz < fp.height; dz++) {
+        const h = this.getTileGroundHeightAt(m.gx + dx, m.gz + dz);
+        sum += h;
+        count++;
+        if (h < minH) minH = h;
+      }
+    }
+    const avg = count > 0 ? sum / count : 0;
+    if (m.type === 'drill' && m.variantItemId !== 'offshore_pump' && m.variantItemId !== 'pumpjack') {
+      const cx = m.gx + (fp.width - 1) * 0.5;
+      const cz = m.gz + (fp.height - 1) * 0.5;
+      const centerH = this.sampleGroundHeightContinuous(cx, cz);
+      return centerH * 0.55 + avg * 0.30 + minH * 0.15;
+    }
+    return avg;
+  }
+
+  /**
+   * Computes seamless entry/exit heights, slope grade, pitch angle, length stretch, uphill slowdown
+   * multiplier, and conveyor-bucket growth (`0..1`) for a straight belt tile `m`.
+   */
+  public getBeltTileSlopeInfo(
+    m: CapytorioMachine,
+    out: CapytorioBeltSlopeInfo = this.beltSlopeScratch
+  ): CapytorioBeltSlopeInfo {
+    if (this.surfaceId.startsWith('space_platform')) {
+      return evaluateBeltSlopeInfo(0, 0, CAPYTORIO_TILE_SIZE, out);
+    }
+    const fwdDx = DIR_DX[m.dir];
+    const fwdDz = DIR_DZ[m.dir];
+    const hCur = this.getTileGroundHeightAt(m.gx, m.gz);
+    const hPrev = this.getTileGroundHeightAt(m.gx - fwdDx, m.gz - fwdDz);
+    const hNext = this.getTileGroundHeightAt(m.gx + fwdDx, m.gz + fwdDz);
+    // Symmetric tile-seam elevation: identical on exit of tile N and entry of tile N+1 (zero seam gap),
+    // while keeping convex quarry-pit rim crests cleanly above the terrain mesh.
+    const entryY = Math.max(0.5 * (hPrev + hCur), Math.max(hPrev, hCur) - 0.08);
+    const exitY = Math.max(0.5 * (hCur + hNext), Math.max(hCur, hNext) - 0.08);
+    return evaluateBeltSlopeInfo(entryY, exitY, CAPYTORIO_TILE_SIZE, out);
   }
 
   public getMachineFrontEjectTile(m: CapytorioMachine): MachineFrontEjectCoords {
@@ -4830,6 +5342,8 @@ export class CapytorioFactoryEngine {
     this.clearedCliffs.clear();
     this.clearedCliffsByNum.clear();
     this.markedCliffDeconstructions.clear();
+    this.clearedCliffsRevision++;
+    this.tileHeightCache.clear();
     this.botCliffDeconstructTimerSec = 0;
     this.craftingQueue.length = 0;
     this.entitySettingsClipboard = null;
@@ -5184,6 +5698,7 @@ export class CapytorioFactoryEngine {
     this.clearedCliffs.add(tileKey(ix, iz));
     this.clearedCliffsByNum.add(packNumericTileKey(ix, iz));
     this.markedCliffDeconstructions.delete(packSurfaceTileKey(ix, iz));
+    this.clearedCliffsRevision++;
     this.invalidateTileMemo();
     this.topologyRevision++;
     return true;
@@ -7052,11 +7567,12 @@ export class CapytorioFactoryEngine {
 
     if (baseType === 'drill' && variantItemId !== 'offshore_pump') {
       const isPumpjack = variantItemId === 'pumpjack';
-      const ore = this.findFirstOreInFootprint(
+      const ore = this.findFirstOreInMiningArea(
         gx,
         gz,
         fp.width,
         fp.height,
+        variantItemId,
         isPumpjack ? 'oil' : 'solid'
       );
       if (!ore) {
@@ -7068,14 +7584,22 @@ export class CapytorioFactoryEngine {
           ok: false,
           reason: oilOnly
             ? 'Use a pumpjack to extract crude oil spots'
-            : 'Electric mining drills must cover at least one solid ore tile',
+            : 'Mining drills must cover at least one solid ore tile in their mining area',
         };
       }
       if (!isPumpjack && variantItemId !== 'big_mining_drill' && ore.resource === 'tungsten_ore') {
+        const bounds = getCapytorioMiningAreaBounds(
+          gx,
+          gz,
+          fp.width,
+          fp.height,
+          variantItemId,
+          this.miningAreaScratch
+        );
         let hasNonTungstenSolid = false;
-        for (let dz = 0; dz < fp.height && !hasNonTungstenSolid; dz++) {
-          for (let dx = 0; dx < fp.width; dx++) {
-            const tile = this.getResourceAt(gx + dx, gz + dz);
+        for (let tz = bounds.minGz; tz <= bounds.maxGz && !hasNonTungstenSolid; tz++) {
+          for (let tx = bounds.minGx; tx <= bounds.maxGx; tx++) {
+            const tile = this.getResourceAt(tx, tz);
             const res = tile?.resource;
             if (
               res &&
@@ -16540,7 +17064,18 @@ export class CapytorioFactoryEngine {
           lineActive = true;
         }
         const mTierMult = m.tierMult ?? 1.0;
-        const tileBeltRate = beltRate * mTierMult;
+        let slopeSpeedMult = 1.0;
+        if (m.type === 'belt') {
+          const slopeRev = this.groundHeightRevision + topoRev * 7;
+          if (m._cachedBeltSlopeRev !== slopeRev) {
+            const sInfo = this.getBeltTileSlopeInfo(m, this.beltSlopeScratch);
+            m._cachedBeltSlopeSpeedMult = sInfo.speedMult;
+            m._cachedBeltBucketGrowth01 = sInfo.bucketGrowth01;
+            m._cachedBeltSlopeRev = slopeRev;
+          }
+          slopeSpeedMult = m._cachedBeltSlopeSpeedMult ?? 1.0;
+        }
+        const tileBeltRate = beltRate * mTierMult * slopeSpeedMult;
         const curveShape = this.getCachedBeltCurveShape(m, topoRev);
 
         // Sort beltItems highest-progress first (<= 8 items, zero-allocation insertion sort)
@@ -18494,10 +19029,11 @@ export class CapytorioFactoryEngine {
         } else {
           if (m._simTopoRev !== topoRev) {
             const fp = this.getMachineFootprint(m);
-            const foundOre = this.findFirstOreInFootprint(m.gx, m.gz, fp.width, fp.height, 'solid');
-            m._cachedOreResource = foundOre ? foundOre.resource : null;
-            m._cachedOreGx = foundOre ? foundOre.gx : 0;
-            m._cachedOreGz = foundOre ? foundOre.gz : 0;
+            const pick = this.drillPickScratch;
+            const found = this.pickNextOreTileForDrill(m, fp.width, fp.height, pick);
+            m._cachedOreResource = found ? pick.resource : null;
+            m._cachedOreGx = found ? pick.gx : 0;
+            m._cachedOreGz = found ? pick.gz : 0;
             const eject = this.getMachineFrontEjectTileScratch(m);
             m._cachedEjectTarget = this.getMachineAt(eject.targetGx, eject.targetGz) ?? null;
             m._cachedEjectEdgeGx = eject.edgeGx;
@@ -18545,12 +19081,36 @@ export class CapytorioFactoryEngine {
                 const drainMult =
                   getCapytorioQualityInfo(m.quality).miningDrillDrainMultiplier * drillDrainFactor;
                 const shouldDeplete = drainMult >= 0.999 || Math.random() < drainMult;
-                const mined = shouldDeplete
+                let mined = shouldDeplete
                   ? this.depleteOreAt(m._cachedOreGx!, m._cachedOreGz!, 1)
                   : oreRes;
                 if (!mined) {
+                  // Neighboring miner may have finished that tile — immediately re-pick across extended + area
+                  const fp = this.getMachineFootprint(m);
+                  const repick = this.drillPickScratch;
+                  if (this.pickNextOreTileForDrill(m, fp.width, fp.height, repick) && repick.resource) {
+                    m._cachedOreResource = repick.resource;
+                    m._cachedOreGx = repick.gx;
+                    m._cachedOreGz = repick.gz;
+                    mined = shouldDeplete ? this.depleteOreAt(repick.gx, repick.gz, 1) : repick.resource;
+                  } else {
+                    m._cachedOreResource = null;
+                    m.depleted = true;
+                  }
+                }
+                if (!mined) {
                   m._simTopoRev = -1;
                 } else {
+                  if (shouldDeplete) {
+                    // Rotate target tile cleanly across footprint + outer + tiles so the ground lowers smoothly
+                    const fp = this.getMachineFootprint(m);
+                    const nextPick = this.drillPickScratch;
+                    const hasMore = this.pickNextOreTileForDrill(m, fp.width, fp.height, nextPick);
+                    m._cachedOreResource = hasMore ? nextPick.resource : null;
+                    m._cachedOreGx = hasMore ? nextPick.gx : 0;
+                    m._cachedOreGz = hasMore ? nextPick.gz : 0;
+                    m.depleted = !hasMore;
+                  }
                   const outQuality =
                     mods.qualityBonus > 0
                       ? rollCapytorioQualityUpgrade('normal', mods.qualityBonus, maxUnlockedQuality)
@@ -21722,7 +22282,14 @@ export class CapytorioFactoryEngine {
     let oreTile = this.getResourceAt(gx, gz);
     if (!oreTile && machine && machine.type === 'drill') {
       const fp = this.getMachineFootprint(machine);
-      oreTile = this.findFirstOreInFootprint(machine.gx, machine.gz, fp.width, fp.height);
+      oreTile = this.findFirstOreInMiningArea(
+        machine.gx,
+        machine.gz,
+        fp.width,
+        fp.height,
+        machine.variantItemId,
+        machine.variantItemId === 'pumpjack' ? 'oil' : 'solid'
+      );
     }
     const hasTree = this.hasTreeAt(gx, gz);
     const spilledItems = this.getSpilledItemsAtTile(gx, gz);
@@ -22343,7 +22910,14 @@ export class CapytorioFactoryEngine {
             : machineDetail.beltCurveShape === 'curve_from_left'
               ? 'Curved (Left)'
               : 'Curved (Right)';
-        subtitle = `Logistics · ${shapeLabel} · ${machineDetail.beltSpeedItemsPerSec}/s`;
+        const slopeInfo = machine ? this.getBeltTileSlopeInfo(machine, this.beltSlopeScratch) : null;
+        if (slopeInfo && slopeInfo.bucketGrowth01 > 0.02) {
+          const deg = Math.round((slopeInfo.pitchRad * 180) / Math.PI);
+          const effSpeed = Math.max(0.1, machineDetail.beltSpeedItemsPerSec * slopeInfo.speedMult);
+          subtitle = `Bucket Ramp · ${deg}° Uphill · ${effSpeed.toFixed(1)}/s (${Math.round(slopeInfo.speedMult * 100)}%)`;
+        } else {
+          subtitle = `Logistics · ${shapeLabel} · ${machineDetail.beltSpeedItemsPerSec}/s`;
+        }
         actionHint = 'Press [R] to rotate · Click Open to collect items';
       } else if (machineDetail.type === 'splitter') {
         const filterLabel = machineDetail.splitterFilterItem
@@ -22362,10 +22936,13 @@ export class CapytorioFactoryEngine {
             : `${fpLabel} Burner mining drill · ${sideLabel} · No Resource Below`;
           actionHint = 'Drops ore off one front side · [R] Rotate · [H] Flip side';
         } else {
+          const pad = getCapytorioMiningDrillAreaPadding(machineDetail.variantItemId);
+          const areaLabel =
+            pad > 0 ? ` · ${machineDetail.width + pad * 2}×${machineDetail.height + pad * 2} Area` : '';
           subtitle = resourceDetail
-            ? `${fpLabel} Mining ${resourceDetail.shortName} · ${machineDetail.tierMult.toFixed(1)}x`
-            : `${fpLabel} Electric mining drill · No Resource Below`;
-          actionHint = 'Outputs directly onto front-center belt, chest, or furnace';
+            ? `${fpLabel} Mining ${resourceDetail.shortName}${areaLabel} · ${machineDetail.tierMult.toFixed(1)}x`
+            : `${fpLabel} Electric mining drill${areaLabel} · No Resource in Range`;
+          actionHint = 'Mines all ore inside its highlighted + area, even under adjacent buildings';
         }
       } else if (machineDetail.type === 'inserter') {
         if (!machineDetail.isFunctionalInserter) {

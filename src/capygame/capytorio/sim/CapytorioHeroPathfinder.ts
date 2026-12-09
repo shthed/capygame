@@ -544,6 +544,19 @@ function findNearestUnblockedTile(
 }
 
 const _snapTileScratch = { gx: 0, gz: 0 };
+const _fineLegResultScratch: { count: number; reachedGoal: boolean } = {
+  count: 0,
+  reachedGoal: false,
+};
+
+function setFineLegResult(
+  count: number,
+  reachedGoal: boolean
+): { count: number; reachedGoal: boolean } {
+  _fineLegResultScratch.count = count;
+  _fineLegResultScratch.reachedGoal = reachedGoal;
+  return _fineLegResultScratch;
+}
 
 function runFineAStarLeg(
   startLocalX: number,
@@ -580,11 +593,11 @@ function runFineAStarLeg(
       Math.hypot(directTargetX - startLocalX, directTargetZ - startLocalZ) <=
       HERO_PATH_ARRIVAL_RADIUS_M
     ) {
-      return { count: 0, reachedGoal: true };
+      return setFineLegResult(0, true);
     }
     outX[0] = directTargetX;
     outZ[0] = directTargetZ;
-    return { count: 1, reachedGoal: true };
+    return setFineLegResult(1, true);
   }
 
   const originGx = startGx - GRID_HALF_SPAN;
@@ -678,7 +691,7 @@ function runFineAStarLeg(
   }
 
   if (bestCell === startCell) {
-    return { count: 0, reachedGoal: false };
+    return setFineLegResult(0, false);
   }
 
   // Reconstruct tile path from start -> bestCell
@@ -702,7 +715,7 @@ function runFineAStarLeg(
   }
 
   if (rawLen <= 1) {
-    return { count: 0, reachedGoal };
+    return setFineLegResult(0, reachedGoal);
   }
 
   // Line-of-sight greedy smoothing so open spans become crisp straight runs
@@ -762,7 +775,7 @@ function runFineAStarLeg(
     }
   }
 
-  return { count: outCount, reachedGoal };
+  return setFineLegResult(outCount, reachedGoal);
 }
 
 /**

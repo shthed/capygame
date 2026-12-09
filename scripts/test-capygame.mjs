@@ -1904,7 +1904,7 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000/';
     const initialSnap = mgr.getCapytorioSnapshot();
     mgr.heroLocalPos.set(1600, 0, -900); // 1.6 km away from (1200, 0) on infinite plain!
     mgr.tick(0.05);
-    const infinitePlainGrounded = mgr.heroLocalPos.y >= -0.05 && mgr.heroLocalPos.y <= 0.25;
+    const infinitePlainGrounded = mgr.heroLocalPos.y >= -1.2 && mgr.heroLocalPos.y <= 4.0;
     mgr.heroLocalPos.set(0, 0, 10);
     mgr.resetDachshundTrail();
 

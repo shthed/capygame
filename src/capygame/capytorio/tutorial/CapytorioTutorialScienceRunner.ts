@@ -262,6 +262,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   private copyPasteStampIndex: number = 0;
   private copyPasteBaseAnchorGx: number = 0;
   private copyPasteBaseAnchorGz: number = 0;
+  private copyPasteOwnsClipboard: boolean = false;
 
   constructor(
     engine: CapytorioFactoryEngine,
@@ -993,13 +994,16 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     if (this.copyPasteActionRef !== null || this.copyPasteStage !== 'idle') {
       this.engine.previewSelectedKeys.clear();
       this.engine.clearBlueprintAnchor();
-      this.engine.clearClipboard();
+      if (this.copyPasteOwnsClipboard) {
+        this.engine.clearClipboard();
+      }
     }
     this.copyPasteActionRef = null;
     this.copyPasteStage = 'idle';
     this.copyPasteStampIndex = 0;
     this.copyPasteBaseAnchorGx = 0;
     this.copyPasteBaseAnchorGz = 0;
+    this.copyPasteOwnsClipboard = false;
   }
 
   public getStatus(): StarterTutorialStatus {
@@ -1731,6 +1735,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         this.copyPasteBaseAnchorGx = Math.round((minGx + maxGx) * 0.5);
         this.copyPasteBaseAnchorGz = Math.round((minGz + maxGz) * 0.5);
         this.engine.captureBlueprint(selected, 'copy');
+        this.copyPasteOwnsClipboard = true;
         this.host.onBlueprintAction?.('copy', this.copyPasteBaseAnchorGx, this.copyPasteBaseAnchorGz);
       } else {
         this.copyPasteBaseAnchorGx = srcCenterGx;

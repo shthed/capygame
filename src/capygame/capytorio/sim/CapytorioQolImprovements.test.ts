@@ -125,11 +125,10 @@ test('1. Laser turret fires continuously, rapidly pops all stolen items, and sto
   assert.equal(dog.stolenItems.length, 4);
   assert.equal(dog.state, 'raiding');
 
-  // Step continuously in 0.05s increments — after brief turret rotation slew onto the target,
-  // the beam stays continuously active every tick until retreat
-  let slewTicks = 0;
-  let beamLocked = false;
+  // Step continuously in 0.05s increments — after initial rotation_speed slew alignment,
+  // beam stays continuously active every tick until retreat
   let activeBeamTicks = 0;
+  let slewTicks = 0;
   let retreatTick = -1;
   for (let tick = 0; tick < 160; tick++) {
     engine.step(0.05);
@@ -138,12 +137,10 @@ test('1. Laser turret fires continuously, rapidly pops all stolen items, and sto
       .filter((ev) => ev.active && ev.kind === 'laser' && ev.sourceId === turret.id);
     const curState: string = dog.state;
     if (curState !== 'retreating') {
-      if (!beamLocked) {
-        if (activeLasers.length === 0) {
-          slewTicks++;
-          continue;
-        }
-        beamLocked = true;
+      if (activeBeamTicks === 0 && activeLasers.length === 0) {
+        slewTicks++;
+        assert.ok(slewTicks <= 25, `laser turret failed to slew onto target within ${slewTicks} ticks`);
+        continue;
       }
       assert.equal(
         activeLasers.length,

@@ -259,6 +259,7 @@ export class CapytorioStarterTutorialRunner {
   private copyPasteStampIndex = 0;
   private copyPasteBaseAnchorGx = 0;
   private copyPasteBaseAnchorGz = 0;
+  private copyPasteOwnsClipboard = false;
 
   // Hand-mining explicit action counter
   private handMineRemaining = 0;
@@ -732,13 +733,16 @@ export class CapytorioStarterTutorialRunner {
     if (this.copyPasteActionRef !== null || this.copyPasteStage !== 'idle') {
       this.engine.previewSelectedKeys.clear();
       this.engine.clearBlueprintAnchor();
-      this.engine.clearClipboard();
+      if (this.copyPasteOwnsClipboard) {
+        this.engine.clearClipboard();
+      }
     }
     this.copyPasteActionRef = null;
     this.copyPasteStage = 'idle';
     this.copyPasteStampIndex = 0;
     this.copyPasteBaseAnchorGx = 0;
     this.copyPasteBaseAnchorGz = 0;
+    this.copyPasteOwnsClipboard = false;
   }
 
   private resetInternalState(): void {
@@ -3078,6 +3082,7 @@ export class CapytorioStarterTutorialRunner {
         this.copyPasteBaseAnchorGx = Math.round((minGx + maxGx) * 0.5);
         this.copyPasteBaseAnchorGz = Math.round((minGz + maxGz) * 0.5);
         this.engine.captureBlueprint(selected, 'copy');
+        this.copyPasteOwnsClipboard = true;
         this.host.onBlueprintAction?.('copy', this.copyPasteBaseAnchorGx, this.copyPasteBaseAnchorGz);
       } else {
         this.copyPasteBaseAnchorGx = srcCenterGx;

@@ -1,0 +1,368 @@
+/**
+ * Unit test suite for 3D ground height & depth, higher sculpted cliffs, ore mounds lowering
+ * proportionally into excavated quarry dips, extended `+` mining-drill areas (including under
+ * adjacent buildings), and sloped uphill belt slowdown + conveyor bucket ramp growth.
+ */
+
+import test, { before } from 'node:test';
+import assert from 'node:assert/strict';
+import { ensureCapytorioCatalogLoaded, CAPYTORIO_TILE_SIZE } from '../core/CapytorioData';
+import {
+  BELT_SLOPE_MIN_SPEED_MULT,
+  computeBeltBucketGrowth01,
+  computeBeltSlopeGrade,
+  computeBeltSlopeSpeedMultiplier,
+  computeCapytorioBaseGroundReliefY,
+  computeCapytorioOreHeightDeltaY,
+  computeCliffTerrainElevationBoostY,
+  evaluateBeltSlopeInfo,
+  getCapytorioMiningAreaBounds,
+  getCapytorioMiningDrillAreaPadding,
+} from './CapytorioTerrainRelief';
+import {
+  resetActiveCapytorioMapGenToDefault,
+  sampleCapytorioCliffAt,
+  setActiveCapytorioMapGen,
+  setActiveCapytorioPlanet,
+} from './CapytorioTerrainGen';
+import { DEFAULT_CAPYTORIO_MAP_GEN_CONFIG } from '../core/CapytorioMapExchangeCodec';
+import { CAPYTORIO_CLIPMAP_RINGS } from './CapytorioOrbitalLodMath';
+import { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
+
+before(async () => {
+  await ensureCapytorioCatalogLoaded();
+});
+
+test('CapytorioTerrainRelief pure math: cliff uplift, proportional ore lump-to-dip, extended + areas & bucket ramp curve', () => {
+  // 1. Cliff elevation boost: cliff ridges & interior mesas rise well above surrounding terrain
+  const flatBoost = computeCliffTerrainElevationBoostY(false, 0, 0, 10, 10);
+  const apronBoost = computeCliffTerrainElevationBoostY(false, 2, 1, 10, 10);
+  const edgeCliffBoost = computeCliffTerrainElevationBoostY(true, 1, 0, 10, 10);
+  const mesaCliffBoost = computeCliffTerrainElevationBoostY(true, 4, 4, 10, 10);
+  assert.equal(flatBoost, 0);
+  assert.ok(apronBoost > 0.1 && apronBoost < 0.5, `Expected gentle talus apron, got ${apronBoost}`);
+  assert.ok(edgeCliffBoost > 1.8, `Expected cliff edge >= 1.8m high, got ${edgeCliffBoost}`);
+  assert.ok(
+    mesaCliffBoost > edgeCliffBoost + 0.7,
+    `Expected interior cliff mesa (${mesaCliffBoost}) higher than cliff edge (${edgeCliffBoost})`
+  );
+
+  // 2. Ore mound -> proportional lowering -> mined-out dip
+  const yFull = computeCapytorioOreHeightDeltaY(2000, 2000, false);
+  const y75 = computeCapytorioOreHeightDeltaY(2000, 1500, false);
+  const y50 = computeCapytorioOreHeightDeltaY(2000, 1000, false);
+  const y25 = computeCapytorioOreHeightDeltaY(2000, 500, false);
+  const yEmpty = computeCapytorioOreHeightDeltaY(2000, 0, false);
+  const yEmptyDrillCore = computeCapytorioOreHeightDeltaY(2000, 0, true);
+  assert.ok(yFull > 0.25, `Untouched ore should form a small lump > 0.25m, got ${yFull}`);
+  assert.ok(yFull > y75 && y75 > y50 && y50 > y25 && y25 > yEmpty, 'Ground must lower monotonically with remaining ore');
+  assert.ok(yEmpty < -0.8, `Depleted ore should form a quarry dip < -0.8m, got ${yEmpty}`);
+  assert.ok(
+    yEmptyDrillCore < yEmpty - 0.2,
+    `Drill bore center (${yEmptyDrillCore}) should dig slightly deeper than outer dip (${yEmpty})`
+  );
+  // Check linearity / proportionality: equal 25% steps lower by identical height deltas
+  const step1 = yFull - y75;
+  const step2 = y75 - y50;
+  const step3 = y50 - y25;
+  const step4 = y25 - yEmpty;
+  assert.ok(Math.abs(step1 - step2) < 1e-6 && Math.abs(step2 - step3) < 1e-6 && Math.abs(step3 - step4) < 1e-6);
+
+  // 3. Extended + mining area padding
+  assert.equal(getCapytorioMiningDrillAreaPadding('burner_mining_drill'), 0);
+  assert.equal(getCapytorioMiningDrillAreaPadding('electric_mining_drill'), 1);
+  assert.equal(getCapytorioMiningDrillAreaPadding('big_mining_drill'), 4);
+  const elecBounds = getCapytorioMiningAreaBounds(10, 20, 3, 3, 'electric_mining_drill');
+  assert.deepEqual(elecBounds, { minGx: 9, maxGx: 13, minGz: 19, maxGz: 23, padding: 1 });
+  const bigBounds = getCapytorioMiningAreaBounds(10, 20, 5, 5, 'big_mining_drill');
+  assert.deepEqual(bigBounds, { minGx: 6, maxGx: 18, minGz: 16, maxGz: 28, padding: 4 });
+
+  // 4. Belt slope slowdown & bucket ramp growth
+  assert.equal(computeBeltSlopeSpeedMultiplier(0), 1.0);
+  assert.equal(computeBeltSlopeSpeedMultiplier(-0.2), 1.0);
+  assert.equal(computeBeltBucketGrowth01(0), 0);
+  assert.equal(computeBeltBucketGrowth01(-0.25), 0);
+  const gentleGrade = computeBeltSlopeGrade(-0.25, 0, CAPYTORIO_TILE_SIZE); // 0.10
+  const steepGrade = computeBeltSlopeGrade(-0.75, 0, CAPYTORIO_TILE_SIZE);  // 0.30
+  assert.ok(
+    computeBeltSlopeSpeedMultiplier(gentleGrade) < 1.0 &&
+      computeBeltSlopeSpeedMultiplier(steepGrade) < computeBeltSlopeSpeedMultiplier(gentleGrade) &&
+      computeBeltSlopeSpeedMultiplier(2.0) >= BELT_SLOPE_MIN_SPEED_MULT
+  );
+  const gentleBucket = computeBeltBucketGrowth01(gentleGrade);
+  const steepBucket = computeBeltBucketGrowth01(steepGrade);
+  assert.ok(gentleBucket > 0.1 && gentleBucket < 0.4, `Gentle ramp buckets should start small, got ${gentleBucket}`);
+  assert.ok(steepBucket > 0.95, `Steep ramp buckets should reach full size, got ${steepBucket}`);
+
+  const info = evaluateBeltSlopeInfo(-0.6, 0.0, CAPYTORIO_TILE_SIZE);
+  assert.ok(info.pitchRad > 0.2 && info.lenScale > 1.02 && info.speedMult < 0.8 && info.bucketGrowth01 > 0.7);
+
+  // 5. Rolling natural ground relief varies across dry land without extreme slopes on open plains
+  let minR = Infinity;
+  let maxR = -Infinity;
+  for (let gx = -40; gx <= 40; gx += 4) {
+    for (let gz = -40; gz <= 40; gz += 4) {
+      const y = computeCapytorioBaseGroundReliefY(gx, gz, 1337, 'capys_world');
+      if (y < minR) minR = y;
+      if (y > maxR) maxR = y;
+    }
+  }
+  assert.ok(maxR - minR > 0.35, `Expected noticeable 3D ground relief variation, got range ${maxR - minR}`);
+});
+
+test('CapytorioFactoryEngine: cliffs elevate 3D terrain and blasting with cliff explosives lowers terrain cleanly', () => {
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    setActiveCapytorioMapGen({
+      ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG,
+      seed: 12345,
+      cliffFrequency: 1,
+      cliffRichness: 1,
+    });
+    const engine = new CapytorioFactoryEngine();
+    engine.resetToBlankStarterField();
+
+    // Find a procedural cliff tile outside Factorio's Capys World starting area
+    let cliffCoord: { gx: number; gz: number } | null = null;
+    for (let r = 180; r <= 420 && !cliffCoord; r += 2) {
+      for (let gx = -r; gx <= r; gx += 2) {
+        if (sampleCapytorioCliffAt(gx, r) > 0) {
+          cliffCoord = { gx, gz: r };
+          break;
+        }
+        if (sampleCapytorioCliffAt(gx, -r) > 0) {
+          cliffCoord = { gx, gz: -r };
+          break;
+        }
+      }
+      if (cliffCoord) break;
+      for (let gz = -r; gz <= r; gz += 2) {
+        if (sampleCapytorioCliffAt(r, gz) > 0) {
+          cliffCoord = { gx: r, gz };
+          break;
+        }
+        if (sampleCapytorioCliffAt(-r, gz) > 0) {
+          cliffCoord = { gx: -r, gz };
+          break;
+        }
+      }
+    }
+    assert.ok(cliffCoord, 'Expected to locate a procedural cliff tile outside sanctuary');
+    const hBefore = engine.getTileGroundHeightAt(cliffCoord.gx, cliffCoord.gz);
+    assert.ok(hBefore > 1.7, `Cliff tile must stand elevated in 3D (> 1.7m), got ${hBefore}`);
+
+    const revBefore = engine.groundHeightRevision;
+    const blast = engine.throwCliffExplosivesAt(cliffCoord.gx, cliffCoord.gz, 2.5, { freeBuild: true });
+    assert.equal(blast.ok, true);
+    assert.ok(engine.groundHeightRevision !== revBefore, 'Clearing cliffs must advance groundHeightRevision');
+
+    const hAfter = engine.getTileGroundHeightAt(cliffCoord.gx, cliffCoord.gz);
+    assert.ok(
+      hAfter < hBefore - 1.4,
+      `Blasted cliff tile should drop into a passable pass (before=${hBefore}, after=${hAfter})`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioFactoryEngine: electric miner gathers + tiles even under adjacent buildings, lowers ground proportionally, and digs its own hole', () => {
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    setActiveCapytorioMapGen({ ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG, seed: 1337 });
+    const engine = new CapytorioFactoryEngine();
+    engine.resetToBlankStarterField();
+    engine.freeBuildMode = true;
+
+    // Pick a dry clear patch near the sanctuary and seed a synthetic ore pocket ONLY under the
+    // drill's outer +1 tile (under an adjacent chest!) plus one tile under the drill footprint.
+    const demoOres = (engine as unknown as {
+      demoOreOverrides: Map<string, { resource: string; initialAmount: number }>;
+    }).demoOreOverrides;
+
+    // Clear area around (10..18, 10..18)
+    const drillGx = 12;
+    const drillGz = 12;
+    // Place ore strictly in the outer +1 border tile at (11, 13) — OUTSIDE the 3x3 [12..14, 12..14] footprint!
+    demoOres.set('11,13', { resource: 'iron_ore', initialAmount: 6 });
+
+    // Place an adjacent Iron chest directly ON TOP of that +1 ore tile (11, 13)!
+    const chestRes = engine.placeMachine('iron_chest', 11, 13, 0);
+    assert.equal(chestRes.ok, true, `Should place adjacent chest on (11,13): ${chestRes.reason}`);
+
+    // Confirm untouched ore forms a small lump compared to bare neighboring ground
+    const bareHeightBefore = engine.getTileGroundHeightAt(11, 12);
+    const oreLumpHeight = engine.getTileGroundHeightAt(11, 13);
+    assert.ok(
+      oreLumpHeight > bareHeightBefore + 0.18,
+      `Untouched ore tile (${oreLumpHeight}) must form a raised lump above bare neighbor (${bareHeightBefore})`
+    );
+
+    // Place 3x3 Electric mining drill at (12, 12): NO ore directly under 3x3 footprint, ONLY in +1 tile under the adjacent chest!
+    const drillRes = engine.placeMachine('electric_mining_drill', drillGx, drillGz, 1);
+    assert.equal(
+      drillRes.ok,
+      true,
+      `Electric mining drill must be placeable when ore is in its +1 extended mining area: ${drillRes.reason}`
+    );
+
+    // Power it with a substation / solar panel right next to it
+    engine.placeMachine('substation', 16, 12, 0);
+    engine.placeMachine('solar_panel', 16, 15, 0);
+    engine.placeMachine('solar_panel', 19, 15, 0);
+    // Catch output in a chest right at front eject tile (15, 13)
+    const outChest = engine.placeMachine('iron_chest', 15, 13, 0);
+    assert.equal(outChest.ok, true);
+
+    // Step simulation until the drill mines ALL 6 units of ore from under the adjacent chest!
+    let prevY = oreLumpHeight;
+    let loweredCount = 0;
+    for (let i = 0; i < 600; i++) {
+      engine.step(0.1);
+      const curY = engine.getTileGroundHeightAt(11, 13);
+      if (curY < prevY - 0.05) {
+        loweredCount++;
+        prevY = curY;
+      }
+      if (!engine.getResourceAt(11, 13)) break;
+    }
+
+    assert.equal(
+      engine.getResourceAt(11, 13),
+      null,
+      'Electric mining drill must completely mine all ore from its +1 tile even underneath an adjacent Iron chest'
+    );
+    assert.ok(loweredCount >= 3, `Ground must lower progressively as ore is mined (observed ${loweredCount} drops)`);
+
+    const depletedDipHeight = engine.getTileGroundHeightAt(11, 13);
+    assert.ok(
+      depletedDipHeight < bareHeightBefore - 0.55,
+      `Fully mined ore tile (${depletedDipHeight}) must settle into a sunken dip below bare ground (${bareHeightBefore})`
+    );
+    const produced =
+      (outChest.machine?.inputBuffer.iron_ore ?? 0) +
+      (outChest.machine?.outputBuffer.iron_ore ?? 0) +
+      (drillRes.machine?.outputBuffer.iron_ore ?? 0);
+    assert.ok(produced >= 6, `Expected >= 6 iron_ore mined from +1 tile under chest, got ${produced}`);
+
+    // Now test miner digging its own hole directly beneath its 3x3 footprint!
+    const drill2Gx = 22;
+    const drill2Gz = 12;
+    for (let dx = 0; dx < 3; dx++) {
+      for (let dz = 0; dz < 3; dz++) {
+        demoOres.set(`${drill2Gx + dx},${drill2Gz + dz}`, { resource: 'copper_ore', initialAmount: 4 });
+      }
+    }
+    const drill2Res = engine.placeMachine('electric_mining_drill', drill2Gx, drill2Gz, 1);
+    assert.equal(drill2Res.ok, true);
+    engine.placeMachine('iron_chest', drill2Gx + 3, drill2Gz + 1, 0);
+    engine.placeMachine('substation', drill2Gx + 4, drill2Gz + 1, 0);
+    engine.placeMachine('solar_panel', drill2Gx + 4, drill2Gz + 4, 0);
+    engine.placeMachine('solar_panel', drill2Gx + 7, drill2Gz + 4, 0);
+
+    const drill2StartY = engine.getMachineGroundHeight(drill2Res.machine!);
+    for (let i = 0; i < 1200; i++) {
+      engine.step(0.1);
+      if (drill2Res.machine!.depleted) break;
+    }
+    const drill2EndY = engine.getMachineGroundHeight(drill2Res.machine!);
+    assert.ok(
+      drill2EndY < drill2StartY - 1.0,
+      `Miner must dig its own hole and sink substantially (startY=${drill2StartY.toFixed(2)}, endY=${drill2EndY.toFixed(2)})`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioFactoryEngine: uphill belt climbing out of a dug miner pit slows down and grows buckets', () => {
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    setActiveCapytorioMapGen({ ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG, seed: 1337 });
+    const engine = new CapytorioFactoryEngine();
+    engine.resetToBlankStarterField();
+    engine.freeBuildMode = true;
+
+    const demoOres = (engine as unknown as {
+      demoOreOverrides: Map<string, { resource: string; initialAmount: number }>;
+    }).demoOreOverrides;
+    const oreOverrides = (engine as unknown as {
+      oreRemainingOverrides: Map<string, number>;
+    }).oreRemainingOverrides;
+
+    // Create a deep excavated quarry pit on gx=28..30, gz=20..22 and place a belt climbing East out of the pit at (31, 21)
+    for (let gx = 28; gx <= 30; gx++) {
+      for (let gz = 20; gz <= 22; gz++) {
+        demoOres.set(`${gx},${gz}`, { resource: 'iron_ore', initialAmount: 5000 });
+        oreOverrides.set(`${gx},${gz}`, 0); // Fully mined pit!
+      }
+    }
+    // Force height cache invalidation by bumping oreDepletionRevision via clear/place
+    const rampBeltRes = engine.placeMachine('transport_belt', 30, 21, 1); // East (+X) from pit interior (29.5) to rim (30.5)
+    const rimBeltRes = engine.placeMachine('transport_belt', 31, 21, 1); // Next belt across pit rim seam
+    const flatBeltRes = engine.placeMachine('transport_belt', 36, 21, 1); // Flat open meadow far from pit
+    assert.equal(rampBeltRes.ok, true);
+    assert.equal(rimBeltRes.ok, true);
+    assert.equal(flatBeltRes.ok, true);
+
+    const rampSlope = { ...engine.getBeltTileSlopeInfo(rampBeltRes.machine!) };
+    const rimSlope = { ...engine.getBeltTileSlopeInfo(rimBeltRes.machine!) };
+    const flatSlope = { ...engine.getBeltTileSlopeInfo(flatBeltRes.machine!) };
+
+    assert.equal(
+      rampSlope.exitY,
+      rimSlope.entryY,
+      'Consecutive sloped belts across a quarry pit rim must share bit-identical seam elevation'
+    );
+
+    assert.ok(rampSlope.grade > 0.15, `Expected steep uphill grade leaving mined pit, got ${rampSlope.grade}`);
+    assert.ok(rampSlope.speedMult < 0.85, `Expected uphill belt slowdown (< 0.85), got ${rampSlope.speedMult}`);
+    assert.ok(
+      rampSlope.bucketGrowth01 > 0.4,
+      `Expected conveyor buckets to grow on uphill miner-pit ramp, got ${rampSlope.bucketGrowth01}`
+    );
+    assert.equal(flatSlope.speedMult, 1.0, 'Flat meadow belt must keep 100% nominal speed');
+    assert.equal(flatSlope.bucketGrowth01, 0, 'Flat meadow belt must have zero buckets');
+
+    // Verify inspector reports Bucket Ramp on the steep uphill belt
+    const inspect = engine.inspectTileSnapshot(30, 21);
+    assert.ok(
+      inspect.subtitle.includes('Bucket Ramp'),
+      `Expected inspector subtitle to describe Bucket Ramp, got "${inspect.subtitle}"`
+    );
+
+    // Compare actual simulated item advance on the steep ramp belt vs the flat belt over identical dt
+    rampBeltRes.machine!.beltItems.push({ item: 'iron_ore', progress: 0.05, lane: 0 });
+    flatBeltRes.machine!.beltItems.push({ item: 'iron_ore', progress: 0.05, lane: 0 });
+    engine.step(0.15);
+    const rampProg = rampBeltRes.machine!.beltItems[0]?.progress ?? 0;
+    const flatProg = flatBeltRes.machine!.beltItems[0]?.progress ?? 0;
+    assert.ok(
+      rampProg > 0.05 && rampProg < flatProg - 0.02,
+      `Uphill ramp item progress (${rampProg.toFixed(4)}) must move slower than flat belt (${flatProg.toFixed(4)})`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CAPYTORIO_CLIPMAP_RINGS sit strictly below deepest 3D terrain valleys, ocean basins & mined quarry pits', () => {
+  const deepestOrePit = computeCapytorioOreHeightDeltaY(1_000_000, 0, true);
+  const deepestValley = -0.08;
+  const deepestTerrainY = Math.min(-1.0, deepestValley + deepestOrePit);
+
+  for (let i = 0; i < CAPYTORIO_CLIPMAP_RINGS.length; i++) {
+    const ring = CAPYTORIO_CLIPMAP_RINGS[i];
+    assert.ok(
+      ring.yOffset < deepestTerrainY - 0.25,
+      `Clipmap ring ${ring.index} (yOffset=${ring.yOffset}) must sit cleanly below deepest mined pit (${deepestTerrainY.toFixed(2)})`
+    );
+    if (i > 0) {
+      assert.ok(
+        ring.yOffset < CAPYTORIO_CLIPMAP_RINGS[i - 1].yOffset,
+        `Outer clipmap ring ${ring.index} must layer strictly below inner ring ${i - 1}`
+      );
+    }
+  }
+});
+

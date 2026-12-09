@@ -18,7 +18,7 @@ export interface CapytorioClipmapRingConfig {
   readonly texSize: number;
   /** Total world width in meters (texSize * scale * 2.5 m) */
   readonly worldSpanMeters: number;
-  /** World Y offset slightly below y = 0 so 3D props & groundDeck cleanly layer above */
+  /** World Y offset below the deepest 3D terrain depression / quarry pit so groundDeck cleanly layers above */
   readonly yOffset: number;
   /** Render order (outermost drawn first so inner high-res rings feather seamlessly on top) */
   readonly renderOrder: number;
@@ -38,7 +38,7 @@ export const CAPYTORIO_CLIPMAP_RINGS: readonly CapytorioClipmapRingConfig[] = [
     scale: 1,
     texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
     worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 1 * CAPYTORIO_TILE_METERS, // 1.28 km (exact 1 tile/px)
-    yOffset: -0.07,
+    yOffset: -2.45,
     renderOrder: -11,
     minAltitudeM: 0,
     maxAltitudeM: 760,
@@ -48,7 +48,7 @@ export const CAPYTORIO_CLIPMAP_RINGS: readonly CapytorioClipmapRingConfig[] = [
     scale: 2,
     texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
     worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 2 * CAPYTORIO_TILE_METERS, // 2.56 km (exact 2 tiles/px)
-    yOffset: -0.12,
+    yOffset: -2.55,
     renderOrder: -12,
     minAltitudeM: 0,
     maxAltitudeM: 1_900,
@@ -58,7 +58,7 @@ export const CAPYTORIO_CLIPMAP_RINGS: readonly CapytorioClipmapRingConfig[] = [
     scale: 8,
     texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
     worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 8 * CAPYTORIO_TILE_METERS, // 10.24 km (exact 8 tiles/px)
-    yOffset: -0.18,
+    yOffset: -2.68,
     renderOrder: -13,
     minAltitudeM: 220,
     maxAltitudeM: 8_200,
@@ -68,7 +68,7 @@ export const CAPYTORIO_CLIPMAP_RINGS: readonly CapytorioClipmapRingConfig[] = [
     scale: 32,
     texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
     worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 32 * CAPYTORIO_TILE_METERS, // 40.96 km (exact 32 tiles/px)
-    yOffset: -0.26,
+    yOffset: -2.84,
     renderOrder: -14,
     minAltitudeM: 1_100,
     maxAltitudeM: 36_000,
@@ -78,7 +78,7 @@ export const CAPYTORIO_CLIPMAP_RINGS: readonly CapytorioClipmapRingConfig[] = [
     scale: 128,
     texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
     worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 128 * CAPYTORIO_TILE_METERS, // 163.84 km
-    yOffset: -0.36,
+    yOffset: -3.02,
     renderOrder: -15,
     minAltitudeM: 4_800,
     maxAltitudeM: 260_000,
@@ -88,7 +88,7 @@ export const CAPYTORIO_CLIPMAP_RINGS: readonly CapytorioClipmapRingConfig[] = [
     scale: 512,
     texSize: CAPYTORIO_CLIPMAP_ORBITAL_TEX_SIZE,
     worldSpanMeters: CAPYTORIO_CLIPMAP_ORBITAL_TEX_SIZE * 512 * CAPYTORIO_TILE_METERS, // 327.68 km
-    yOffset: -0.48,
+    yOffset: -3.24,
     renderOrder: -16,
     minAltitudeM: 8_000,
     maxAltitudeM: 760_000,

@@ -244,10 +244,11 @@ export class CapytorioPowerWireRenderer {
     this.elapsedSec += dt;
     const net = engine.electricNetwork;
 
-    // 1. Rebuild static sagging copper wires & supply-area quads when surface network or graph revision changes
-    if (net !== this.lastNetRef || net.revision !== this.lastNetRevision) {
+    // 1. Rebuild static sagging copper wires & supply-area quads when surface network, graph revision, or ground height changes
+    const wireSyncRev = net.revision * 1009 + engine.groundHeightRevision;
+    if (net !== this.lastNetRef || wireSyncRev !== this.lastNetRevision) {
       this.lastNetRef = net;
-      this.lastNetRevision = net.revision;
+      this.lastNetRevision = wireSyncRev;
       this.lastPreviewKey = '';
 
       let vertCount = 0;
@@ -255,14 +256,16 @@ export class CapytorioPowerWireRenderer {
       const wireLimit = Math.min(wires.length, MAX_WIRES);
       for (let i = 0; i < wireLimit; i++) {
         const w = wires[i];
+        const ayGround = engine.sampleGroundHeightContinuous(w.ax, w.az);
+        const byGround = engine.sampleGroundHeightContinuous(w.bx, w.bz);
         vertCount = writeCatenaryEdge(
           this.wirePositions,
           vertCount,
           CAPYTORIO_WORLD_ORIGIN_X + w.ax * CAPYTORIO_TILE_SIZE,
-          w.ay,
+          w.ay + ayGround,
           CAPYTORIO_WORLD_ORIGIN_Z + w.az * CAPYTORIO_TILE_SIZE,
           CAPYTORIO_WORLD_ORIGIN_X + w.bx * CAPYTORIO_TILE_SIZE,
-          w.by,
+          w.by + byGround,
           CAPYTORIO_WORLD_ORIGIN_Z + w.bz * CAPYTORIO_TILE_SIZE
         );
       }
@@ -278,9 +281,10 @@ export class CapytorioPowerWireRenderer {
         const tilesH = node.maxSupplyGz - node.minSupplyGz + 1;
         const centerGx = (node.minSupplyGx + node.maxSupplyGx) * 0.5;
         const centerGz = (node.minSupplyGz + node.maxSupplyGz) * 0.5;
+        const groundY = engine.sampleGroundHeightContinuous(centerGx, centerGz);
         _pos.set(
           CAPYTORIO_WORLD_ORIGIN_X + centerGx * CAPYTORIO_TILE_SIZE,
-          0.095,
+          groundY + 0.14,
           CAPYTORIO_WORLD_ORIGIN_Z + centerGz * CAPYTORIO_TILE_SIZE
         );
         _scale.set(
@@ -414,9 +418,10 @@ export class CapytorioPowerWireRenderer {
       const cx = m.gx + (fp.width - 1) * 0.5;
       const cz = m.gz + (fp.height - 1) * 0.5;
       const heightOffset = fp.width >= 3 ? 3.25 : fp.width === 2 ? 2.55 : 2.05;
+      const mGroundY = engine.getMachineGroundHeight(m);
       _pos.set(
         CAPYTORIO_WORLD_ORIGIN_X + cx * CAPYTORIO_TILE_SIZE,
-        heightOffset + bobY,
+        mGroundY + heightOffset + bobY,
         CAPYTORIO_WORLD_ORIGIN_Z + cz * CAPYTORIO_TILE_SIZE
       );
       _mat4.compose(_pos, _quat, _scale);
