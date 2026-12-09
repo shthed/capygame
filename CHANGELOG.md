@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.101.5] - 2026-12-09 ([#145](https://github.com/shthed/capygame/pull/145))
+
+- Hardened root `LICENSE` (**CapyBoop Games Noncommercial Share-Alike License v1.0**) for full license-text compliance and clarity: removed all mentions of `"PolyForm"` and `polyformproject.org` from `LICENSE` and current-state docs/UI (`README.md`, `ASSETS_LICENSE.md`, `THIRD_PARTY_LICENSES.md`, `CONTRIBUTING.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `public/terms.html`, Capypedia's `ProjectDocsCatalog.ts`, and `AGENTS.md`), closed the `Notices` external-URL loophole by requiring a complete copy of the license text, clarified direct-grant and `Changes` licensing between `No Other Rights` and `Section 7`, added an explicit `Third-Party Components` carve-out preserving third-party library and reference-data boundaries, and added automated guard assertions in `TutorialCatalog.test.ts`. *(Est. ~0.5d by hand / ~8m AI)*
+
 ## [1.101.4] - 2026-12-09 ([#143](https://github.com/shthed/capygame/pull/143))
 
 - Fixed invisible belt items on dense Capytorio factories (such as newly placed copper plate belts disappearing once combined iron and copper plate belts exceeded the fixed `2,048`-slot `'plate'` pool): `Capytorio3DRenderer` now dynamically grows per-shape `InstancedMesh` item pools on demand in power-of-2 steps up to `32,768` instances while preserving compact mobile startup allocations, and emits near-camera belts before outer-ring belts with zero per-frame heap allocations. *(Est. ~0.5d by hand / ~12m AI)*
