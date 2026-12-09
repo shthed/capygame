@@ -77,16 +77,16 @@ export const CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE: CapytorioSausageDogProtot
   label: 'Meadow Sausage Dog',
   naturalSegments: 1,
   maxSegments: 24,
-  segmentHp: 35,
+  segmentHp: 15,
   moveSpeed: 4.6,
   kennelCooldownSec: 45,
   colorHex: 0xd97706,
   resistances: Object.freeze({
-    physical: 10,
+    physical: 0,
     laser: 0,
-    fire: 10,
+    fire: 0,
     electric: 0,
-    explosion: 15,
+    explosion: 0,
   }),
   flatDecrease: Object.freeze({
     physical: 0,
@@ -216,7 +216,7 @@ const EVOLUTION_TIER_STATS_TABLE: Readonly<
     tier: 'small',
     naturalSegments: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.naturalSegments,
     maxSegments: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.maxSegments,
-    segmentHp: 35,
+    segmentHp: 15,
     moveSpeed: 4.6,
     maxDogsPerKennel: 1,
     flatDecrease: Object.freeze({
@@ -227,77 +227,77 @@ const EVOLUTION_TIER_STATS_TABLE: Readonly<
       explosion: 0,
     }),
     percentResistances: Object.freeze({
-      physical: 10,
+      physical: 0,
       laser: 0,
-      fire: 10,
+      fire: 0,
       electric: 0,
-      explosion: 15,
+      explosion: 0,
     }),
   }),
   medium: Object.freeze({
     tier: 'medium',
     naturalSegments: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.naturalSegments,
     maxSegments: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.maxSegments,
-    segmentHp: 49,
+    segmentHp: 75,
     moveSpeed: 4.88,
     maxDogsPerKennel: 2,
     flatDecrease: Object.freeze({
-      physical: 2,
+      physical: 4,
       laser: 0,
       fire: 0,
       electric: 0,
-      explosion: 1,
+      explosion: 0,
     }),
     percentResistances: Object.freeze({
-      physical: 15,
-      laser: 5,
-      fire: 15,
-      electric: 5,
-      explosion: 20,
+      physical: 10,
+      laser: 0,
+      fire: 0,
+      electric: 0,
+      explosion: 10,
     }),
   }),
   big: Object.freeze({
     tier: 'big',
     naturalSegments: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.naturalSegments,
     maxSegments: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.maxSegments,
-    segmentHp: 70,
+    segmentHp: 375,
     moveSpeed: 5.15,
     maxDogsPerKennel: 2,
     flatDecrease: Object.freeze({
-      physical: 4,
-      laser: 1,
-      fire: 2,
+      physical: 8,
+      laser: 0,
+      fire: 0,
       electric: 0,
-      explosion: 2,
+      explosion: 0,
     }),
     percentResistances: Object.freeze({
-      physical: 20,
-      laser: 10,
-      fire: 20,
-      electric: 10,
-      explosion: 25,
+      physical: 10,
+      laser: 0,
+      fire: 0,
+      electric: 0,
+      explosion: 10,
     }),
   }),
   behemoth: Object.freeze({
     tier: 'behemoth',
     naturalSegments: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.naturalSegments,
     maxSegments: CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.maxSegments,
-    segmentHp: 105,
+    segmentHp: 3000,
     moveSpeed: 5.43,
     maxDogsPerKennel: 3,
     flatDecrease: Object.freeze({
-      physical: 7,
-      laser: 2,
-      fire: 4,
-      electric: 1,
-      explosion: 4,
+      physical: 12,
+      laser: 0,
+      fire: 0,
+      electric: 0,
+      explosion: 12,
     }),
     percentResistances: Object.freeze({
-      physical: 25,
-      laser: 15,
-      fire: 25,
-      electric: 15,
-      explosion: 30,
+      physical: 10,
+      laser: 0,
+      fire: 0,
+      electric: 0,
+      explosion: 10,
     }),
   }),
 });
@@ -383,6 +383,7 @@ export interface CapytorioGunTurretProfile {
   readonly minRangeTiles: 0;
   readonly fireRatePerSec: 10;
   readonly arcDeg: 360;
+  readonly rotationSpeedRadPerSec: 5.5;
   readonly idlePowerKw: 0;
   readonly burstPowerKw: 0;
   readonly buildingDamageRatio: 0;
@@ -398,6 +399,7 @@ export interface CapytorioLaserTurretProfile {
   readonly minRangeTiles: 0;
   readonly fireRatePerSec: 1.5;
   readonly arcDeg: 360;
+  readonly rotationSpeedRadPerSec: 6.0;
   readonly idlePowerKw: 24;
   readonly burstPowerKw: 800;
   readonly baseDamage: 20;
@@ -413,6 +415,7 @@ export interface CapytorioFlamethrowerTurretProfile {
   readonly minRangeTiles: 6;
   readonly fireRatePerSec: 6;
   readonly arcDeg: 120;
+  readonly rotationSpeedRadPerSec: 3.0;
   readonly idlePowerKw: 0;
   readonly burstPowerKw: 0;
   readonly fluidConsumePerSec: 3;
@@ -420,6 +423,18 @@ export interface CapytorioFlamethrowerTurretProfile {
   readonly baseDamagePerShot: 12;
   readonly buildingDamageRatio: 0;
   readonly damageType: 'fire';
+}
+
+export interface CapytorioExtendedTurretProfile {
+  readonly variantId: 'tesla_turret' | 'rocket_turret' | 'railgun_turret' | 'artillery_turret';
+  readonly rangeTiles: number;
+  readonly manualRangeTiles?: number;
+  readonly minRangeTiles: number;
+  readonly fireRatePerSec: number;
+  readonly arcDeg: number;
+  readonly coneHalfAngleRad: number;
+  readonly rotationSpeedRadPerSec: number;
+  readonly buildingDamageRatio: 0;
 }
 
 export const CAPYTORIO_TURRET_PROFILES: {
@@ -435,6 +450,7 @@ export const CAPYTORIO_TURRET_PROFILES: {
     minRangeTiles: 0,
     fireRatePerSec: 10,
     arcDeg: 360,
+    rotationSpeedRadPerSec: 5.5,
     idlePowerKw: 0,
     burstPowerKw: 0,
     buildingDamageRatio: 0,
@@ -449,6 +465,7 @@ export const CAPYTORIO_TURRET_PROFILES: {
     minRangeTiles: 0,
     fireRatePerSec: 1.5,
     arcDeg: 360,
+    rotationSpeedRadPerSec: 6.0,
     idlePowerKw: 24,
     burstPowerKw: 800,
     baseDamage: 20,
@@ -463,6 +480,7 @@ export const CAPYTORIO_TURRET_PROFILES: {
     minRangeTiles: 6,
     fireRatePerSec: 6,
     arcDeg: 120,
+    rotationSpeedRadPerSec: 3.0,
     idlePowerKw: 0,
     burstPowerKw: 0,
     fluidConsumePerSec: 3,
@@ -472,6 +490,65 @@ export const CAPYTORIO_TURRET_PROFILES: {
     damageType: 'fire',
   }),
 });
+
+export const CAPYTORIO_EXTENDED_TURRET_PROFILES: Readonly<
+  Record<'tesla_turret' | 'rocket_turret' | 'railgun_turret' | 'artillery_turret', CapytorioExtendedTurretProfile>
+> = Object.freeze({
+  tesla_turret: Object.freeze({
+    variantId: 'tesla_turret',
+    rangeTiles: 30,
+    minRangeTiles: 0,
+    fireRatePerSec: 0.5,
+    arcDeg: 360,
+    coneHalfAngleRad: Math.PI,
+    rotationSpeedRadPerSec: 4.5,
+    buildingDamageRatio: 0,
+  }),
+  rocket_turret: Object.freeze({
+    variantId: 'rocket_turret',
+    rangeTiles: 36,
+    minRangeTiles: 15,
+    fireRatePerSec: 1.0,
+    arcDeg: 360,
+    coneHalfAngleRad: Math.PI,
+    rotationSpeedRadPerSec: 3.5,
+    buildingDamageRatio: 0,
+  }),
+  railgun_turret: Object.freeze({
+    variantId: 'railgun_turret',
+    rangeTiles: 32,
+    minRangeTiles: 0,
+    fireRatePerSec: 0.5,
+    arcDeg: 40,
+    coneHalfAngleRad: (20 * Math.PI) / 180,
+    rotationSpeedRadPerSec: 1.5,
+    buildingDamageRatio: 0,
+  }),
+  artillery_turret: Object.freeze({
+    variantId: 'artillery_turret',
+    rangeTiles: 224,
+    manualRangeTiles: 560,
+    minRangeTiles: 0,
+    fireRatePerSec: 1 / 3.5,
+    arcDeg: 360,
+    coneHalfAngleRad: Math.PI,
+    rotationSpeedRadPerSec: 1.8,
+    buildingDamageRatio: 0,
+  }),
+});
+
+export {
+  getCapytorioTurretQualityRangeMultiplier,
+  getCapytorioTurretRotationSpeedRadPerSec,
+  dirToTurretAimYaw,
+  stepTurretYawTowardTarget,
+  resolveBestGunTurretAmmo,
+  getGunAmmoRawDamageWithQuality,
+  isTargetInDirectionalCone,
+  isPointOnRailgunPiercingRay,
+  type TurretYawStepResult,
+  type ResolvedGunTurretAmmo,
+} from '../core/CapytorioData';
 
 export interface CapytorioGunAmmoProfile {
   readonly itemId: 'firearm_magazine' | 'piercing_rounds_magazine' | 'uranium_rounds_magazine';

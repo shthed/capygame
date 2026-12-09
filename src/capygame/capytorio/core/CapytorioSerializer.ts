@@ -304,6 +304,20 @@ export function serializeCapytorioSurfaceSnapshot(
       gz: m.gz,
       dir: m.dir,
       ...(m.turretDir8 !== undefined ? { turretDir8: m.turretDir8 } : {}),
+      ...(typeof m.turretMagShotsLeft === 'number' &&
+      Number.isFinite(m.turretMagShotsLeft) &&
+      m.turretMagShotsLeft > 0
+        ? { turretMagShotsLeft: Math.max(0, Math.min(100, Math.floor(m.turretMagShotsLeft))) }
+        : {}),
+      ...(typeof m.turretLoadedAmmoKey === 'string' && m.turretLoadedAmmoKey.length > 0
+        ? { turretLoadedAmmoKey: m.turretLoadedAmmoKey }
+        : {}),
+      ...(m.variantItemId === 'land_mine' &&
+      typeof m.landMineArmTimerSec === 'number' &&
+      Number.isFinite(m.landMineArmTimerSec) &&
+      m.landMineArmTimerSec > 0.001
+        ? { landMineArmTimerSec: +Math.max(0, Math.min(10, m.landMineArmTimerSec)).toFixed(3) }
+        : {}),
       ...(m.flipped ? { flipped: true } : {}),
       ...(m.recipeId ? { recipeId: m.recipeId } : {}),
       ...(m.recipeQuality && m.recipeQuality !== 'normal' ? { recipeQuality: m.recipeQuality } : {}),
@@ -1423,6 +1437,20 @@ export function hydrateCapytorioSurfaceSnapshot(
             : cleanVariant === 'flamethrower_turret'
               ? (((cleanDir * 2) & 7) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7)
               : undefined,
+        ...(typeof sm.turretMagShotsLeft === 'number' &&
+        Number.isFinite(sm.turretMagShotsLeft) &&
+        sm.turretMagShotsLeft > 0
+          ? { turretMagShotsLeft: Math.max(0, Math.min(100, Math.floor(sm.turretMagShotsLeft))) }
+          : {}),
+        ...(typeof sm.turretLoadedAmmoKey === 'string' && sm.turretLoadedAmmoKey.length > 0
+          ? { turretLoadedAmmoKey: sm.turretLoadedAmmoKey }
+          : {}),
+        ...(cleanVariant === 'land_mine' &&
+        typeof sm.landMineArmTimerSec === 'number' &&
+        Number.isFinite(sm.landMineArmTimerSec) &&
+        sm.landMineArmTimerSec > 0
+          ? { landMineArmTimerSec: Math.max(0, Math.min(10, sm.landMineArmTimerSec)) }
+          : {}),
         flipped: sm.flipped ? true : undefined,
         ...(typeof sm.scienceDrainRemainder === 'number' &&
         Number.isFinite(sm.scienceDrainRemainder) &&

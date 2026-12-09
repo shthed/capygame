@@ -458,19 +458,25 @@ test('Swamp World 3x3 Rocket turret, Tesla turret slow on Swamp Dogs, 6 dedicate
     assert.ok(tesla);
     const hound1 = swamp_world.spawnTestSwampDog(engine, 6, 2);
     const hound2 = swamp_world.spawnTestSwampDog(engine, 8, 2);
-    engine.step(0.1);
+    for (let i = 0; i < 6; i++) {
+      engine.step(0.1);
+    }
     const zaps = zappy_world.drainRecentTeslaZaps();
     assert.equal(zaps.length, 1, 'Tesla turret must zap Swamp World Swamp Dogs');
     assert.ok(zaps[0].chainedCount >= 2);
     assert.ok((hound1.electricSlowSec ?? 0) > 1.5, 'Swamp Dog must receive electric slow debuff');
     assert.ok((hound2.electricSlowSec ?? 0) > 1.5);
 
-    // 2. 3x3 Rocket turret fires explosive splash at Swamp Dogs within 36 tiles
-    const rkt = engine.placeMachine('rocket_turret', -8, 2, 0).machine!;
+    // 2. 3x3 Rocket turret fires explosive splash at Swamp Dogs within 15..36 tiles
+    const rkt = engine.placeMachine('rocket_turret', -8, 2, 1).machine!;
     rkt.inputBuffer.rocket = 10;
-    const hound3 = swamp_world.spawnTestSwampDog(engine, -2, 2);
+    const hound3 = swamp_world.spawnTestSwampDog(engine, 12, 2);
+    hound3.lx = 14 * CAPYTORIO_TILE_SIZE;
+    hound3.lz = 3 * CAPYTORIO_TILE_SIZE;
     const segsBefore = hound3.bodySegments;
-    engine.step(0.1);
+    for (let i = 0; i < 4; i++) {
+      engine.step(0.1);
+    }
     const shots = swamp_world.drainRecentRocketShots();
     assert.equal(shots.length, 1, 'Rocket turret must fire at in-range Swamp Dog');
     assert.ok(hound3.bodySegments < segsBefore, 'Rocket turret explosive damage must shrink Swamp Dog non-lethally');
@@ -1065,6 +1071,9 @@ test('Penguin World 13: Railgun turret, Solar System Edge -> Booped Planet (Prom
     );
 
     const dog = lava_world.spawnTestLavaMegaDog(engine, dry.gx, dry.gz);
+    // Align dog inside North-facing 40-degree cone (~16 tiles North)
+    dog.lx = (dry.gx + 1.5) * CAPYTORIO_TILE_SIZE;
+    dog.lz = (dry.gz - 16) * CAPYTORIO_TILE_SIZE;
     const segsBefore = dog.bodySegments;
     const dmgBefore = dog.damageAccum;
     engine.freeBuildMode = true;

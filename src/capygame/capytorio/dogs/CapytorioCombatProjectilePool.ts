@@ -674,8 +674,10 @@ export class CapytorioCombatProjectilePool implements CapytorioCombatProjectileP
         this.droneYaw[i] = Math.atan2(target.lx - this.droneX[i], target.lz - this.droneZ[i]);
 
         if (code === DRONE_CODE_DESTROYER) {
-          this.droneFireCooldown[i] = 0.55;
-          ctx.applyDamageToDog(target.dogId, target.lx, target.lz, 42, 'electric');
+          const dmgMult = ctx.getWeaponDamageMultiplier?.('beam') ?? 1;
+          const spdMult = Math.max(0.1, ctx.getWeaponSpeedMultiplier?.('beam') ?? 1);
+          this.droneFireCooldown[i] = 0.55 / spdMult;
+          ctx.applyDamageToDog(target.dogId, target.lx, target.lz, 42 * dmgMult, 'electric');
           ctx.recordVfx(
             'laser',
             this.droneX[i],
@@ -690,8 +692,10 @@ export class CapytorioCombatProjectilePool implements CapytorioCombatProjectileP
           );
           ctx.onSound?.('laser', this.droneX[i], this.droneZ[i]);
         } else if (code === DRONE_CODE_DISTRACTOR) {
-          this.droneFireCooldown[i] = 0.6;
-          ctx.applyDamageToDog(target.dogId, target.lx, target.lz, 26, 'laser');
+          const dmgMult = ctx.getWeaponDamageMultiplier?.('laser') ?? 1;
+          const spdMult = Math.max(0.1, ctx.getWeaponSpeedMultiplier?.('laser') ?? 1);
+          this.droneFireCooldown[i] = 0.6 / spdMult;
+          ctx.applyDamageToDog(target.dogId, target.lx, target.lz, 26 * dmgMult, 'laser');
           ctx.recordVfx(
             'laser',
             this.droneX[i],
@@ -707,8 +711,10 @@ export class CapytorioCombatProjectilePool implements CapytorioCombatProjectileP
           ctx.onSound?.('laser', this.droneX[i], this.droneZ[i]);
         } else {
           // Defender kinetic shot
-          this.droneFireCooldown[i] = 0.45;
-          ctx.applyDamageToDog(target.dogId, target.lx, target.lz, 18, 'physical');
+          const dmgMult = ctx.getWeaponDamageMultiplier?.('bullet') ?? 1;
+          const spdMult = Math.max(0.1, ctx.getWeaponSpeedMultiplier?.('bullet') ?? 1);
+          this.droneFireCooldown[i] = 0.45 / spdMult;
+          ctx.applyDamageToDog(target.dogId, target.lx, target.lz, 18 * dmgMult, 'physical');
           ctx.recordVfx(
             'muzzle',
             this.droneX[i],

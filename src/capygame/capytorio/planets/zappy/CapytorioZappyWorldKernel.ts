@@ -16,7 +16,11 @@
 
 import {
   CAPYTORIO_TILE_SIZE,
+  dirToTurretAimYaw,
   getCapytorioAccumulatorCapacityMj,
+  getCapytorioTurretQualityRangeMultiplier,
+  getCapytorioTurretRotationSpeedRadPerSec,
+  stepTurretYawTowardTarget,
   type CapytorioItemId,
 } from '../../core/CapytorioData';
 import type {
@@ -46,13 +50,14 @@ export const HERO_STATIC_HOP_SEC = 0.85;
 export const ACCUMULATOR_MAX_MJ = 5.0;
 
 export const TESLA_TURRET_RANGE_TILES = 30;
-export const TESLA_TURRET_COOLDOWN_SEC = 1.25;
+export const TESLA_TURRET_COOLDOWN_SEC = 2.0;
 export const TESLA_TURRET_CHAIN_RANGE_TILES = 10;
 export const TESLA_TURRET_MAX_CHAINS = 4;
 export const TESLA_TURRET_PRIMARY_DAMAGE = 36;
 export const TESLA_TURRET_CHAIN_DAMAGE = 20;
 
 const _chainIdsScratch: number[] = [];
+const _teslaYawScratch = { nextYaw: 0, aligned: false };
 
 function hashStrikeSeed(stepIndex: number): number {
   let h = (stepIndex * 0x27d4eb2d) ^ 0x165667b1;
@@ -293,7 +298,7 @@ export class CapytorioZappyWorldKernel implements CapytorioZappyWorldKernelHandl
     return evt;
   }
 
-  private stepTeslaTurrets(engine: CapytorioFactoryEngine): void {
+  private stepTeslaTurrets(engine: CapytorioFactoryEngine, safeDt: number): void {
     if (this.cachedTeslaTurrets.length === 0) return;
 
     const dogSys = engine.getSausageDogSystem();
@@ -307,20 +312,28 @@ export class CapytorioZappyWorldKernel implements CapytorioZappyWorldKernelHandl
     const hasMarshHounds = swampDogs !== null && swampDogs.length > 0;
     if (!hasNauvisDogs && !hasLavaDogs && !hasMarshHounds) return;
 
-    const rangeM = TESLA_TURRET_RANGE_TILES * CAPYTORIO_TILE_SIZE;
-    const rangeSq = rangeM * rangeM;
     const chainRangeM = TESLA_TURRET_CHAIN_RANGE_TILES * CAPYTORIO_TILE_SIZE;
     const chainRangeSq = chainRangeM * chainRangeM;
     const freeBuild = engine.freeBuildMode;
+    const rotSpeed = getCapytorioTurretRotationSpeedRadPerSec('tesla_turret');
+    const dmgMult = engine.getWeaponDamageMultiplier('tesla');
+    const spdMult = Math.max(0.1, engine.getWeaponSpeedMultiplier('tesla'));
+    const primaryDmg = TESLA_TURRET_PRIMARY_DAMAGE * dmgMult;
+    const chainDmg = TESLA_TURRET_CHAIN_DAMAGE * dmgMult;
+    const effectiveCooldown = TESLA_TURRET_COOLDOWN_SEC / spdMult;
 
     for (let i = 0; i < this.cachedTeslaTurrets.length; i++) {
       const turret = this.cachedTeslaTurrets[i];
       if (this.isMachineStunned(turret.id)) continue;
-      if (this.getTeslaCooldownSec(turret.id) > 0.001) continue;
       if (!freeBuild && (turret.powerSatisfaction01 ?? 0) < 0.4) continue;
 
       const tLx = (turret.gx + 1.5) * CAPYTORIO_TILE_SIZE;
       const tLz = (turret.gz + 1.5) * CAPYTORIO_TILE_SIZE;
+      const rangeM =
+        TESLA_TURRET_RANGE_TILES *
+        getCapytorioTurretQualityRangeMultiplier(turret.quality) *
+        CAPYTORIO_TILE_SIZE;
+      const rangeSq = rangeM * rangeM;
 
       // Prefer least-targeted, nearest active threat (skip retreating/sleeping/underground dogs)
       let primaryId = -1;
@@ -393,14 +406,20 @@ export class CapytorioZappyWorldKernel implements CapytorioZappyWorldKernelHandl
 
       if (primaryId < 0) continue;
 
+      const desiredYaw = Math.atan2(-(primaryLx - tLx), -(primaryLz - tLz));
+      const curYaw = turret.turretAimYaw ?? dirToTurretAimYaw(turret.dir);
+      const yawStep = stepTurretYawTowardTarget(curYaw, desiredYaw, rotSpeed * safeDt, _teslaYawScratch);
+      turret.turretAimYaw = yawStep.nextYaw;
+      if (!yawStep.aligned || this.getTeslaCooldownSec(turret.id) > 0.001) continue;
+
       if (primaryKind === 'capys_world') {
         engine.recordAssignedTurretTarget(primaryId);
       }
 
-      this.setTeslaCooldownSec(turret.id, TESLA_TURRET_COOLDOWN_SEC);
+      this.setTeslaCooldownSec(turret.id, effectiveCooldown);
       this.totalTeslaZaps += 1;
 
-      let totalDamage = TESLA_TURRET_PRIMARY_DAMAGE;
+      let totalDamage = primaryDmg;
       let chainedCount = 1;
       _chainIdsScratch.length = 0;
 
@@ -425,19 +444,19 @@ export class CapytorioZappyWorldKernel implements CapytorioZappyWorldKernelHandl
         this.activeRecoveryEngine = engine;
         dogSys.applyTurretDamage(
           primaryId,
-          TESLA_TURRET_PRIMARY_DAMAGE,
+          primaryDmg,
           'electric',
           this.hoistedDogRecoveryCtx
         );
         for (let c = 0; c < _chainIdsScratch.length; c++) {
           dogSys.applyTurretDamage(
             _chainIdsScratch[c],
-            TESLA_TURRET_CHAIN_DAMAGE,
+            chainDmg,
             'electric',
             this.hoistedDogRecoveryCtx
           );
           chainedCount += 1;
-          totalDamage += TESLA_TURRET_CHAIN_DAMAGE;
+          totalDamage += chainDmg;
         }
         this.activeRecoveryEngine = null;
       } else if (primaryKind === 'lava' && lava_world && lavaDogs) {
@@ -450,11 +469,11 @@ export class CapytorioZappyWorldKernel implements CapytorioZappyWorldKernelHandl
             _chainIdsScratch.push(other.id);
           }
         }
-        lava_world.damageLavaDog(engine, primaryId, TESLA_TURRET_PRIMARY_DAMAGE, 'electric');
+        lava_world.damageLavaDog(engine, primaryId, primaryDmg, 'electric');
         for (let c = 0; c < _chainIdsScratch.length; c++) {
-          lava_world.damageLavaDog(engine, _chainIdsScratch[c], TESLA_TURRET_CHAIN_DAMAGE, 'electric');
+          lava_world.damageLavaDog(engine, _chainIdsScratch[c], chainDmg, 'electric');
           chainedCount += 1;
-          totalDamage += TESLA_TURRET_CHAIN_DAMAGE;
+          totalDamage += chainDmg;
         }
       } else if (primaryKind === 'marsh' && swamp_world && swampDogs) {
         for (let d = 0; d < swampDogs.length && _chainIdsScratch.length < TESLA_TURRET_MAX_CHAINS - 1; d++) {
@@ -466,11 +485,11 @@ export class CapytorioZappyWorldKernel implements CapytorioZappyWorldKernelHandl
             _chainIdsScratch.push(other.id);
           }
         }
-        swamp_world.damageSwampDog(engine, primaryId, TESLA_TURRET_PRIMARY_DAMAGE, 'electric');
+        swamp_world.damageSwampDog(engine, primaryId, primaryDmg, 'electric');
         for (let c = 0; c < _chainIdsScratch.length; c++) {
-          swamp_world.damageSwampDog(engine, _chainIdsScratch[c], TESLA_TURRET_CHAIN_DAMAGE, 'electric');
+          swamp_world.damageSwampDog(engine, _chainIdsScratch[c], chainDmg, 'electric');
           chainedCount += 1;
-          totalDamage += TESLA_TURRET_CHAIN_DAMAGE;
+          totalDamage += chainDmg;
         }
       }
       _chainIdsScratch.length = 0;
@@ -572,7 +591,7 @@ export class CapytorioZappyWorldKernel implements CapytorioZappyWorldKernelHandl
 
     // 3. Step 4x4 Tesla turrets (active across any surface when enemies are present)
     if (!engine.peacefulSausageDogs) {
-      this.stepTeslaTurrets(engine);
+      this.stepTeslaTurrets(engine, safeDt);
     }
   }
 

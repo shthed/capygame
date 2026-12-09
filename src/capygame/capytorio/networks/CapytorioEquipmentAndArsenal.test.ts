@@ -24,7 +24,12 @@ import {
 } from '../rail/CapytorioVehicleSystem';
 import {
   CAPYTORIO_EXTENDED_AMMO_PROFILES,
+  CAPYTORIO_EXTENDED_TURRET_PROFILES,
+  CAPYTORIO_TURRET_PROFILES,
+  getCapytorioTurretQualityRangeMultiplier,
+  getCapytorioTurretRotationSpeedRadPerSec,
   getExtendedAmmoProfile,
+  stepTurretYawTowardTarget,
 } from '../dogs/CapytorioTurretCombatMath';
 import { CapytorioSausageDogSystem } from '../dogs/CapytorioSausageDogSystem';
 import { CapytorioSausageDogRenderer } from '../dogs/CapytorioSausageDogRenderer';
@@ -38,6 +43,8 @@ import { resolveWubeFactorioDataUrl } from '../core/CapytorioDataSourceIndex';
 import { CapytorioZappyWorldKernel } from '../planets/zappy/CapytorioZappyWorldKernel';
 import { CapytorioLavaWorldKernel } from '../planets/lava/CapytorioLavaWorldKernel';
 import { CapytorioSwampWorldKernel } from '../planets/swamp/CapytorioSwampWorldKernel';
+import { CapytorioPenguinWorldKernel } from '../planets/penguin/CapytorioPenguinWorldKernel';
+import { CapytorioRailNetwork } from '../rail/CapytorioRailNetwork';
 import {
   mapCapytorioEntryToFactorioEntityName,
   mapFactorioEntityToCapytorioTool,
@@ -275,7 +282,7 @@ test('Personal Laser Defense, Discharge Defense pulse, and Land Mine boop-pad + 
   assert.ok(size.x <= CAPYTORIO_TILE_SIZE + 0.05 && size.z <= CAPYTORIO_TILE_SIZE + 0.05,
     `Land mine mesh (${size.x.toFixed(2)} x ${size.z.toFixed(2)}) must fit inside 1x1 tile`);
 
-  // Place a Land Mine at (6, 0) -> world (15, 0), move dog onto it, step, and verify trigger + ghost rebuild!
+  // Place a Land Mine at (6, 0) -> world (15, 0): must arm for 2.0s before detonating
   const minePlace = engine.placeMachine('land_mine', 6, 0, 0);
   assert.equal(minePlace.ok, true);
   const mineDog = dogs.getActiveDogs()[0];
@@ -290,7 +297,18 @@ test('Personal Laser Defense, Discharge Defense pulse, and Land Mine boop-pad + 
   for (let i = 0; i < 3; i++) {
     engine.step(0.15);
   }
-  assert.equal(engine.getMachineAt(6, 0), undefined, 'Triggered land_mine should be consumed');
+  assert.ok(engine.getMachineAt(6, 0), 'Land mine must remain arming during its 2.0s arming window');
+  for (let i = 0; i < 24 && engine.getMachineAt(6, 0); i++) {
+    mineDog.state = 'raiding';
+    mineDog.lx = 6 * CAPYTORIO_TILE_SIZE;
+    mineDog.lz = 0;
+    engine.step(0.1);
+  }
+  assert.equal(engine.getMachineAt(6, 0), undefined, 'Triggered land_mine should be consumed after 2.0s arming');
+  assert.ok(
+    (mineDog.stunSec ?? 0) > 1.0 || (mineDog.state as string) === 'retreating',
+    'Detonated land_mine must apply dizzy stun or send dog retreating'
+  );
   assert.equal(
     engine.getPocketItemCount('land_mine'),
     pocketMinesBefore,
@@ -400,11 +418,11 @@ test('Tank 3-weapon selector (0=Cannon, 1=Flamer, 2=SMG), all 7 ammo variants, A
   assert.ok(engine.getMachineAt(5, 0), 'Atomic bomb must preserve 100% of factory buildings');
   assert.equal(engine.getMachineAt(5, 0)?.integrity ?? 100, 100);
 
-  // Verify Swamp World rocket_turret loads & fires explosive_rocket
+  // Verify Swamp World rocket_turret enforces 15-tile minRange and loads & fires explosive_rocket past minRange
   tank.autoFireEnabled = false;
   spider.autoFireEnabled = false;
   engine.freeBuildMode = true;
-  const rtRes = engine.placeMachine('rocket_turret', -2, 0, 0);
+  const rtRes = engine.placeMachine('rocket_turret', -2, 0, 1);
   assert.equal(rtRes.ok, true);
   engine.freeBuildMode = false;
   const rt = engine.getMachineAt(-2, 0)!;
@@ -414,7 +432,15 @@ test('Tank 3-weapon selector (0=Cannon, 1=Flamer, 2=SMG), all 7 ammo variants, A
   hound2.lz = 0;
   assert.ok(hound2);
   engine.step(0.1);
-  assert.equal(rt.inputBuffer.explosive_rocket, 2, 'Swamp World rocket_turret should fire explosive_rocket');
+  assert.equal(rt.inputBuffer.explosive_rocket, 3, 'Rocket turret must skip targets inside 15-tile minRange');
+  hound2.lx = 42.0;
+  hound2.lz = 2.5;
+  for (let i = 0; i < 4; i++) {
+    hound2.lx = 42.0;
+    hound2.lz = 2.5;
+    engine.step(0.1);
+  }
+  assert.equal(rt.inputBuffer.explosive_rocket, 2, 'Swamp World rocket_turret should fire explosive_rocket past minRange');
 
   // Verify zero-alloc vehicle Nightvision check
   assert.equal(vs.isVehicleNightVisionActive(tank.id), true);
@@ -696,5 +722,294 @@ test('PR 3B CapytorioSausageDogRenderer syncs pooled projectiles, clouds, and es
   // Verify clean disposal
   renderer.dispose();
   assert.equal(renderer.root.children.length, 0, 'dispose() must clear all children from renderer.root');
+});
+
+test('Wave 4 combat parity: turret rotation_speed, quality range, tech modifiers, exact 10-shot quality mag + v7 persistence, cross-surface artillery, Railgun 40-deg piercing cone & Land Mine stun', () => {
+  // 1. Canonical turret rotation speeds & quality range scaling (+0/10/20/30/50%)
+  assert.equal(CAPYTORIO_TURRET_PROFILES.gun_turret.fireRatePerSec, 10);
+  assert.equal(CAPYTORIO_TURRET_PROFILES.laser_turret.fireRatePerSec, 1.5);
+  assert.equal(CAPYTORIO_TURRET_PROFILES.laser_turret.baseDamage, 20);
+  assert.equal(CAPYTORIO_EXTENDED_TURRET_PROFILES.rocket_turret.minRangeTiles, 15);
+  assert.equal(CAPYTORIO_EXTENDED_TURRET_PROFILES.railgun_turret.arcDeg, 40);
+  assert.equal(CAPYTORIO_EXTENDED_TURRET_PROFILES.artillery_turret.manualRangeTiles, 560);
+  assert.equal(getCapytorioTurretRotationSpeedRadPerSec('gun_turret'), 5.5);
+  assert.equal(getCapytorioTurretRotationSpeedRadPerSec('laser_turret'), 6.0);
+  assert.equal(getCapytorioTurretRotationSpeedRadPerSec('railgun_turret'), 1.5);
+  assert.equal(getCapytorioTurretQualityRangeMultiplier('normal'), 1.0);
+  assert.equal(getCapytorioTurretQualityRangeMultiplier('uncommon'), 1.1);
+  assert.equal(getCapytorioTurretQualityRangeMultiplier('rare'), 1.2);
+  assert.equal(getCapytorioTurretQualityRangeMultiplier('epic'), 1.3);
+  assert.equal(getCapytorioTurretQualityRangeMultiplier('legendary'), 1.5);
+
+  // Zero-alloc yaw slew does not snap across 180 deg in one tick
+  const slew1 = stepTurretYawTowardTarget(0, Math.PI, 0.55);
+  assert.equal(slew1.aligned, false);
+  assert.ok(Math.abs(Math.abs(slew1.nextYaw) - 0.55) < 1e-5);
+
+  // 2. Exact 10-shot gun magazine durability (zero off-by-1), quality ammo (+150% at legendary), tech wiring & v7 persistence
+  const engine = new CapytorioFactoryEngine();
+  const dogs = new CapytorioSausageDogSystem();
+  engine.attachSausageDogModule(dogs);
+  engine.freeBuildMode = true;
+  const gt = engine.placeMachine('gun_turret', 0, 0, 0).machine!; // facing North (-Z)
+  engine.freeBuildMode = false;
+  gt.inputBuffer['firearm_magazine@legendary'] = 1; // base 5 * 2.5 = 12.5 dmg/shot, 10 shots exact
+
+  // Hydrate a sturdy big dog directly North (in front of barrel -> already aligned!)
+  dogs.hydrate({
+    kennels: [],
+    dogs: [
+      {
+        id: 501,
+        kennelId: 0,
+        prototypeId: 'capys_world-meadow-sausage-dog',
+        tier: 'small',
+        state: 'raiding',
+        lx: 1.25,
+        ly: 0,
+        lz: -10 * CAPYTORIO_TILE_SIZE,
+        yaw: 0,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 24,
+        segmentHp: 500,
+        damageAccum: 0,
+        stolenItems: Array(23).fill('iron_plate'),
+      },
+    ],
+    activityScore: 0,
+    evolutionFactor: 0,
+    peacefulMode: false,
+  });
+
+  // Fire 1 shot -> consumes the 1 magazine from inputBuffer and leaves EXACTLY 9 shots chambered
+  engine.step(0.05);
+  const dog501 = dogs.getActiveDogs()[0];
+  assert.equal(gt.inputBuffer['firearm_magazine@legendary'] ?? 0, 0, 'Shot 1 must consume magazine');
+  assert.equal(gt.turretMagShotsLeft, 9, 'Shot 1 must leave 9 shots remaining (exact 10 shots/mag)');
+  assert.equal(gt.turretLoadedAmmoKey, 'firearm_magazine@legendary');
+  assert.ok(
+    Math.abs(dog501.damageAccum - 12.5) < 1e-4,
+    `Legendary firearm_magazine must deal 12.5 raw dmg (got ${dog501.damageAccum})`
+  );
+
+  // Verify v7 serialize/hydrate preserves turretMagShotsLeft & turretLoadedAmmoKey
+  const saved = engine.serialize();
+  const restored = new CapytorioFactoryEngine(saved);
+  const restoredGt = restored.getMachineAt(0, 0)!;
+  assert.equal(restoredGt.turretMagShotsLeft, 9, 'v7 save/load must preserve turretMagShotsLeft');
+  assert.equal(
+    restoredGt.turretLoadedAmmoKey,
+    'firearm_magazine@legendary',
+    'v7 save/load must preserve turretLoadedAmmoKey'
+  );
+
+  // Fire the remaining 9 shots (cooldown = 0.1s at 10 shots/s) and verify shot 11 does NOT fire
+  for (let s = 0; s < 12; s++) {
+    dog501.lx = 1.25;
+    dog501.lz = -10 * CAPYTORIO_TILE_SIZE;
+    engine.step(0.11);
+  }
+  assert.equal(gt.turretMagShotsLeft, 0, 'After 10 total shots, magazine must be empty');
+  assert.ok(
+    Math.abs(dog501.damageAccum - 125.0) < 1e-3,
+    `10 legendary firearm shots must total exactly 125 dmg (got ${dog501.damageAccum})`
+  );
+
+  // 3. Tech modifier wiring: unlocking physical_projectile_damage_1 (+10% bullet, +10% gun_turret => 1.21x) increases gun damage!
+  gt.inputBuffer.firearm_magazine = 1;
+  engine.unlockedTechs.add('physical_projectile_damage_1');
+  engine.unlockedTechs.add('weapon_shooting_speed_1');
+  engine.refreshTechModifiers();
+  const dmgBeforeTech = dog501.damageAccum;
+  gt.turretCooldownSec = 0;
+  engine.step(0.05);
+  const techDelta = dog501.damageAccum - dmgBeforeTech;
+  assert.ok(
+    Math.abs(techDelta - 5 * 1.1 * 1.1) < 1e-3,
+    `Gun turret with physical_projectile_damage_1 must deal 6.05 dmg (got ${techDelta})`
+  );
+  assert.ok(
+    (gt.turretCooldownSec ?? 1) < 0.095,
+    `Gun turret with weapon_shooting_speed_1 (+10%) must have cooldown < 0.095s (got ${gt.turretCooldownSec})`
+  );
+
+  // 4. Quality turret range scaling: Normal gun turret (18t) cannot reach dog at 23t, Legendary gun turret (27t) can!
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+  const normalGt = engine.placeMachine('gun_turret', 0, 0, 0).machine!;
+  const legGt = engine.placeMachine('gun_turret', 4, 0, 0, undefined, false, 'legendary').machine!;
+  engine.freeBuildMode = false;
+  normalGt.inputBuffer.firearm_magazine = 2;
+  legGt.inputBuffer.firearm_magazine = 2;
+  dogs.hydrate({
+    kennels: [],
+    dogs: [
+      {
+        id: 502,
+        kennelId: 0,
+        prototypeId: 'capys_world-meadow-sausage-dog',
+        tier: 'small',
+        state: 'raiding',
+        lx: 5 * CAPYTORIO_TILE_SIZE,
+        ly: 0,
+        lz: -22 * CAPYTORIO_TILE_SIZE,
+        yaw: 0,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 10,
+        segmentHp: 500,
+        damageAccum: 0,
+        stolenItems: Array(9).fill('iron_plate'),
+      },
+    ],
+    activityScore: 0,
+    evolutionFactor: 0,
+    peacefulMode: false,
+  });
+  engine.step(0.1);
+  assert.equal(normalGt.turretTargetDogId ?? null, null, 'Normal gun turret (18t) must not reach target at 22t');
+  assert.equal(legGt.turretTargetDogId, 502, 'Legendary gun turret (27t) must engage target at 22t');
+
+  // 5. Cross-surface artillery_targeting_remote on Capys World (NO LavaWorldKernel attached!)
+  const capysDogs = new CapytorioSausageDogSystem();
+  const capysRails = new CapytorioRailNetwork();
+  const capysArtEngine = new CapytorioFactoryEngine(null, {
+    sausageDogSystem: capysDogs,
+    railNetwork: capysRails,
+  });
+  assert.equal(capysArtEngine.getLavaWorldKernel(), null, 'Test specifically verifies artillery without LavaWorldKernel');
+  capysArtEngine.freeBuildMode = true;
+  const capysArtTurret = capysArtEngine.placeMachine('artillery_turret', 0, 0, 0).machine!;
+  capysArtEngine.freeBuildMode = false;
+  capysArtTurret.inputBuffer.artillery_shell = 2;
+  capysDogs.hydrate({
+    kennels: [],
+    dogs: [
+      {
+        id: 601,
+        kennelId: 0,
+        prototypeId: 'capys_world-meadow-sausage-dog',
+        tier: 'behemoth',
+        state: 'raiding',
+        lx: 300 * CAPYTORIO_TILE_SIZE,
+        ly: 0,
+        lz: 0,
+        yaw: 0,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 4,
+        segmentHp: 3000,
+        damageAccum: 0,
+        stolenItems: ['iron_plate', 'iron_plate', 'iron_plate'],
+      },
+    ],
+    activityScore: 3000,
+    evolutionFactor: 0.9,
+    peacefulMode: false,
+  });
+  // Target at 300 tiles (beyond 224 auto range, inside 560 manual remote range)
+  const capysShot = capysArtEngine.fireArtilleryAtTile(300, 0);
+  assert.ok(capysShot !== null, 'Cross-surface artillery_targeting_remote must fire on Capys World up to 560 tiles');
+  assert.equal(capysArtTurret.inputBuffer.artillery_shell, 1, 'Capys World artillery turret must consume 1 shell');
+  assert.ok(capysShot.dogsAffected >= 1, 'Capys World artillery shot must hit Sausage Dog at target tile');
+  assert.ok(capysDogs.getActiveDogs()[0].damageAccum > 0, 'Behemoth Sausage Dog must absorb artillery damage non-lethally');
+
+  // 6. Railgun 40-deg directional firing cone rejection + piercing line hit (2 lined-up dogs hit in 1 shot, zero building damage)
+  const rgEngine = new CapytorioFactoryEngine();
+  const rgDogs = new CapytorioSausageDogSystem();
+  const rgPenguin = new CapytorioPenguinWorldKernel();
+  rgEngine.attachSausageDogModule(rgDogs);
+  rgEngine.attachAquiloModule(rgPenguin);
+  rgEngine.freeBuildMode = true;
+  const rg = rgEngine.placeMachine('railgun_turret', 0, 0, 0).machine!; // facing North (-Z)
+  const bystanderChest = rgEngine.placeMachine('wooden_chest', 1, -8, 0).machine!;
+  rg.inputBuffer.railgun_ammo = 5;
+  rgEngine.freeBuildMode = false;
+  rg.powerSatisfaction01 = 1;
+  // Place dog directly East (90 deg off North cone) -> must NOT fire
+  rgDogs.hydrate({
+    kennels: [],
+    dogs: [
+      {
+        id: 701,
+        kennelId: 0,
+        prototypeId: 'capys_world-meadow-sausage-dog',
+        tier: 'behemoth',
+        state: 'raiding',
+        lx: 12 * CAPYTORIO_TILE_SIZE,
+        ly: 0,
+        lz: 2.5 * CAPYTORIO_TILE_SIZE,
+        yaw: 0,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 4,
+        segmentHp: 3000,
+        damageAccum: 0,
+        stolenItems: ['iron_plate', 'iron_plate', 'iron_plate'],
+      },
+    ],
+    activityScore: 0,
+    evolutionFactor: 0,
+    peacefulMode: false,
+  });
+  rgEngine.step(0.1);
+  assert.equal(rgPenguin.getTelemetry().totalRailgunShots, 0, 'Railgun turret must not fire outside its 40-deg cone');
+
+  // Now line up 2 dogs directly North along the beam (10t and 18t North) -> 1 shot pierces BOTH with zero chest damage!
+  rgDogs.hydrate({
+    kennels: [],
+    dogs: [
+      {
+        id: 702,
+        kennelId: 0,
+        prototypeId: 'capys_world-meadow-sausage-dog',
+        tier: 'behemoth',
+        state: 'raiding',
+        lx: 1.5 * CAPYTORIO_TILE_SIZE,
+        ly: 0,
+        lz: -10 * CAPYTORIO_TILE_SIZE,
+        yaw: 0,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 4,
+        segmentHp: 3000,
+        damageAccum: 0,
+        stolenItems: ['iron_plate', 'iron_plate', 'iron_plate'],
+      },
+      {
+        id: 703,
+        kennelId: 0,
+        prototypeId: 'capys_world-meadow-sausage-dog',
+        tier: 'behemoth',
+        state: 'raiding',
+        lx: 1.5 * CAPYTORIO_TILE_SIZE,
+        ly: 0,
+        lz: -18 * CAPYTORIO_TILE_SIZE,
+        yaw: 0,
+        gaitPhase: 0,
+        naturalSegments: 1,
+        maxSegments: 24,
+        bodySegments: 4,
+        segmentHp: 3000,
+        damageAccum: 0,
+        stolenItems: ['iron_plate', 'iron_plate', 'iron_plate'],
+      },
+    ],
+    activityScore: 0,
+    evolutionFactor: 0,
+    peacefulMode: false,
+  });
+  rg.powerSatisfaction01 = 1;
+  rgEngine.step(0.1);
+  assert.equal(rgPenguin.getTelemetry().totalRailgunShots, 1, 'Railgun must fire 1 piercing shot inside 40-deg cone');
+  const piercedDogs = rgDogs.getActiveDogs();
+  assert.ok(piercedDogs[0].damageAccum > 0 && piercedDogs[1].damageAccum > 0, 'Single Railgun shot must pierce both lined-up dogs');
+  assert.equal(bystanderChest.integrity ?? 100, 100, 'Railgun piercing shot must deal zero building damage');
 });
 

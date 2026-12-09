@@ -1602,6 +1602,21 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
       targetLz = v.lz - Math.cos(v.turretYaw) * rangeMeters * 0.7;
     }
 
+    const ammoCategory =
+      v.kind === 'car'
+        ? 'bullet'
+        : v.kind === 'tank'
+          ? v.selectedWeaponIndex === 1
+            ? 'flamethrower'
+            : v.selectedWeaponIndex === 2
+              ? 'bullet'
+              : 'cannon_shell'
+          : 'rocket';
+    const techDmgMult = ctx.getWeaponDamageMultiplier?.(ammoCategory) ?? 1;
+    const techSpdMult = Math.max(0.1, ctx.getWeaponSpeedMultiplier?.(ammoCategory) ?? 1);
+    const scaledDamage = rawDamage * techDmgMult;
+    const scaledCooldown = cooldownSec / techSpdMult;
+
     // Consume 1 ammo unless Free Build Mode
     if (!ctx.freeBuildMode && requiredAmmo) {
       const cur = v.ammoInventory[requiredAmmo] ?? 0;
@@ -1609,14 +1624,14 @@ export class CapytorioVehicleSystem implements CapytorioVehicleSystemHandle {
       else v.ammoInventory[requiredAmmo] = cur - 1;
     }
 
-    v.fireCooldownSec = cooldownSec;
+    v.fireCooldownSec = scaledCooldown;
     ctx.onWeaponFire?.(
       v.id,
       v.kind,
       targetDogId,
       targetLx,
       targetLz,
-      rawDamage,
+      scaledDamage,
       damageType,
       splashRadiusMeters,
       requiredAmmo
