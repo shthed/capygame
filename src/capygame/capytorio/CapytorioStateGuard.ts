@@ -384,6 +384,9 @@ export function resolveCapytorioCanvasPointerMode(
   }
 
   if (input.button === 0) {
+    if (input.selectedTool === 'none') {
+      return 'joystick_move';
+    }
     if (input.selectedTool === 'demolish') {
       return 'demolish';
     }

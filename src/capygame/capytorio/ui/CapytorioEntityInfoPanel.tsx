@@ -10,6 +10,7 @@ import {
   FlipHorizontal2,
   FlipVertical2,
   Hammer,
+  Hand,
   Move,
   Package,
   Pickaxe,
@@ -192,6 +193,7 @@ export interface CapytorioEntityInfoPanelProps {
   onOpenBeltPlanner?: () => void;
   onJumpToBrokenBelt?: (gx: number, gz: number) => void;
   onTraceMachineBelts?: () => void;
+  onToggleMoveMode?: () => void;
   buildingStockCount?: number;
   buildingQueuedCount?: number;
   buildingCanCraft?: boolean;
@@ -271,6 +273,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
   onOpenBeltPlanner,
   onJumpToBrokenBelt,
   onTraceMachineBelts,
+  onToggleMoveMode,
   buildingStockCount,
   buildingQueuedCount = 0,
   buildingCanCraft = false,
@@ -682,6 +685,28 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                 <span>Plan</span>
               </button>
             )}
+            {m.beltNetwork && onToggleMoveMode && (
+              <button
+                type="button"
+                data-testid="capytorio-info-move-mode-btn"
+                aria-pressed={selectedTool === 'none'}
+                onClick={onToggleMoveMode}
+                title={
+                  selectedTool === 'none'
+                    ? 'Move mode active — drag or tap to roam without losing highlight. Tap to return to Inspect'
+                    : 'Switch to Move mode (no tool active) to roam without inspecting new tiles'
+                }
+                aria-label="Toggle Move mode without changing inspection"
+                className={`h-7 px-1.5 rounded-[2px] flex items-center justify-center gap-1 cursor-pointer shrink-0 text-[9px] font-semibold ${
+                  selectedTool === 'none'
+                    ? 'bg-[#047857] border border-[#6ee7b7] text-white'
+                    : FACTORIO_INFO_BTN
+                }`}
+              >
+                <Hand className="w-3.5 h-3.5 shrink-0" />
+                <span>Move</span>
+              </button>
+            )}
             <button
               type="button"
               data-testid={
@@ -860,7 +885,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                 data-testid="capytorio-info-trace-belts-btn"
                 aria-pressed={Boolean(m.beltNetwork)}
                 onClick={onTraceMachineBelts}
-                title="Highlight belt network connected to this machine (Producers Green, Intermediaries Amber, Consumers Cyan)"
+                title="Highlight input & output belt networks connected to this machine (Producers Green, Intermediaries Amber, Consumers Cyan)"
                 aria-label="Trace connected belts"
                 className={`h-7 px-1.5 rounded-[2px] flex items-center justify-center gap-1 cursor-pointer shrink-0 text-[9px] font-semibold ${
                   m.beltNetwork
@@ -870,6 +895,28 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
               >
                 <Route className="w-3.5 h-3.5 shrink-0" />
                 <span>Belts</span>
+              </button>
+            )}
+            {m.beltNetwork && onToggleMoveMode && (
+              <button
+                type="button"
+                data-testid="capytorio-info-move-mode-btn"
+                aria-pressed={selectedTool === 'none'}
+                onClick={onToggleMoveMode}
+                title={
+                  selectedTool === 'none'
+                    ? 'Move mode active — drag or tap to roam without losing highlight. Tap to return to Inspect'
+                    : 'Switch to Move mode (no tool active) to roam without inspecting new tiles'
+                }
+                aria-label="Toggle Move mode without changing inspection"
+                className={`h-7 px-1.5 rounded-[2px] flex items-center justify-center gap-1 cursor-pointer shrink-0 text-[9px] font-semibold ${
+                  selectedTool === 'none'
+                    ? 'bg-[#047857] border border-[#6ee7b7] text-white'
+                    : FACTORIO_INFO_BTN
+                }`}
+              >
+                <Hand className="w-3.5 h-3.5 shrink-0" />
+                <span>Move</span>
               </button>
             )}
             <button
@@ -1758,26 +1805,49 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                   <span className="text-[#93c5fd] font-semibold">
                     Belt Net ({m.beltNetwork.belts + m.beltNetwork.tunnels + m.beltNetwork.splitters})
                   </span>
-                  {onSetBeltNetworkScope && (
-                    <button
-                      type="button"
-                      data-testid="capytorio-belt-net-scope-btn"
-                      aria-pressed={m.beltNetwork.scope === 'all_map'}
-                      onClick={() =>
-                        onSetBeltNetworkScope(
-                          m.beltNetwork?.scope === 'all_map' ? 'connected' : 'all_map'
-                        )
-                      }
-                      title="Toggle between this connected belt network and all belts on the map carrying the same item(s)"
-                      className={`h-6 px-1.5 rounded-[2px] text-[8.5px] font-mono cursor-pointer ${
-                        m.beltNetwork.scope === 'all_map'
-                          ? 'bg-[#1d4ed8] border border-[#93c5fd] text-white font-bold'
-                          : FACTORIO_INFO_BTN
-                      }`}
-                    >
-                      {m.beltNetwork.scope === 'all_map' ? 'All Map' : 'This Net'}
-                    </button>
-                  )}
+                  <div className="flex items-center gap-1">
+                    {onToggleMoveMode && (
+                      <button
+                        type="button"
+                        data-testid="capytorio-info-move-mode-btn"
+                        aria-pressed={selectedTool === 'none'}
+                        onClick={onToggleMoveMode}
+                        title={
+                          selectedTool === 'none'
+                            ? 'Move mode active — drag or tap to roam without losing highlight. Tap to return to Inspect'
+                            : 'Switch to Move mode (no tool active) to roam & tap-to-walk without changing inspection'
+                        }
+                        className={`h-6 px-1.5 rounded-[2px] text-[8.5px] font-mono cursor-pointer inline-flex items-center gap-1 ${
+                          selectedTool === 'none'
+                            ? 'bg-[#047857] border border-[#6ee7b7] text-white font-bold'
+                            : FACTORIO_INFO_BTN
+                        }`}
+                      >
+                        <Hand className="w-3 h-3 shrink-0" />
+                        <span>Move</span>
+                      </button>
+                    )}
+                    {onSetBeltNetworkScope && (
+                      <button
+                        type="button"
+                        data-testid="capytorio-belt-net-scope-btn"
+                        aria-pressed={m.beltNetwork.scope === 'all_map'}
+                        onClick={() =>
+                          onSetBeltNetworkScope(
+                            m.beltNetwork?.scope === 'all_map' ? 'connected' : 'all_map'
+                          )
+                        }
+                        title="Toggle between this connected belt network and all belts on the map carrying the same item(s)"
+                        className={`h-6 px-1.5 rounded-[2px] text-[8.5px] font-mono cursor-pointer ${
+                          m.beltNetwork.scope === 'all_map'
+                            ? 'bg-[#1d4ed8] border border-[#93c5fd] text-white font-bold'
+                            : FACTORIO_INFO_BTN
+                        }`}
+                      >
+                        {m.beltNetwork.scope === 'all_map' ? 'All Map' : 'This Net'}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Inline 3D Color Legend + Producer / Intermediary / Consumer Role Counters */}
@@ -2574,6 +2644,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                           ) as Array<[CapytorioItemId, number]>;
                           const selectedQuickId =
                             selectedTool &&
+                            selectedTool !== 'none' &&
                             selectedTool !== 'mine' &&
                             selectedTool !== 'demolish' &&
                             Boolean(CAPYTORIO_ITEM_CATALOG[selectedTool as CapytorioItemId])

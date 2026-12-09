@@ -247,6 +247,7 @@ export interface CapytorioHudProps {
   onSelectedPediaEntryChange?: (entryId: string | null) => void;
   onSelectTool: (toolId: string, promoteToRecent?: boolean) => void;
   onToggleInspectPipetteMode?: () => void;
+  onCycleInspectMode?: () => void;
   onMineTileAt: (gx: number, gz: number) => void;
   onInspectTileAt: (gx: number, gz: number) => void;
   onClearInspection: () => void;
@@ -654,6 +655,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onSelectedPediaEntryChange,
   onSelectTool,
   onToggleInspectPipetteMode,
+  onCycleInspectMode,
   onMineTileAt,
   onInspectTileAt,
   onClearInspection,
@@ -3211,6 +3213,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                             {(onDepositChestItem || onWithdrawChestItem) && (() => {
                               const selectedQuickId =
                                 snap.selectedTool &&
+                                snap.selectedTool !== 'none' &&
                                 snap.selectedTool !== 'mine' &&
                                 snap.selectedTool !== 'demolish' &&
                                 !isCapytorioFluidId(snap.selectedTool) &&
@@ -5781,6 +5784,18 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                 : undefined
             }
             onTraceMachineBelts={onTraceMachineBelts}
+            onToggleMoveMode={() => {
+              if (snap.selectedTool === 'none') {
+                if (onCycleInspectMode) {
+                  onCycleInspectMode();
+                } else {
+                  onSelectTool('mine', false);
+                }
+              } else {
+                onSelectTool('none', false);
+                showToast('Move mode — drag or tap to walk without losing highlight');
+              }
+            }}
             buildingStockCount={activeInfoBuildState?.stockCount}
             buildingQueuedCount={activeInfoBuildState?.queuedCount}
             buildingCanCraft={activeInfoBuildState?.canCraft}
@@ -6547,6 +6562,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
         (() => {
           const isSurfaceTileTool = normalizeCapytorioTileOverlayKind(snap.selectedTool) !== null;
           const isPlaceableBuildTool =
+            snap.selectedTool !== 'none' &&
             snap.selectedTool !== 'mine' &&
             snap.selectedTool !== 'inspect' &&
             snap.selectedTool !== 'demolish' &&
@@ -6692,6 +6708,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
         dirLabel={dirLabel}
         onSelectTool={onSelectTool}
         onToggleInspectPipetteMode={onToggleInspectPipetteMode}
+        onCycleInspectMode={onCycleInspectMode}
         onRotateDir={onRotateDir}
         onFlipDir={onFlipDir}
         onSetClipboardMode={onSetClipboardMode}

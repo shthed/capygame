@@ -477,6 +477,55 @@ export class CapytorioPlayController {
     return next;
   }
 
+  /**
+   * Cycles the Quickbar Inspect button cleanly through 3 modes:
+   * Inspect ('mine', pipette=false) -> Inspect / Pipette ('mine', pipette=true)
+   * -> Unselected / Move ('none', no tool active) -> Inspect.
+   * Preserves any currently inspected building and active Belt Network highlight.
+   */
+  public cycleInspectMode(): 'inspect' | 'inspect_pipette' | 'unselected' {
+    if (!this.host.capytorioEngine) return 'inspect';
+    const eng = this.host.capytorioEngine;
+    const wasClipboardActive = eng.clipboardToolState !== 'off';
+    if (wasClipboardActive) {
+      eng.clipboardToolState = 'off';
+      eng.clearBlueprintAnchor();
+      eng.previewSelectedKeys.clear();
+      eng.previewSelectedExtraTiles.clear();
+    }
+    if (this.isTutorialInteractiveActive()) {
+      eng.inspectPipetteMode = false;
+      if (!wasClipboardActive && eng.selectedTool === 'inspect') {
+        eng.equipPlaceableTool('none', false);
+        AudioService.playCapytorioUiClick('tool');
+        this.emitCapytorioSnapshot();
+        return 'unselected';
+      }
+      eng.selectedTool = 'inspect';
+      AudioService.playCapytorioUiClick('tool');
+      this.emitCapytorioSnapshot();
+      return 'inspect';
+    }
+    if (!wasClipboardActive && eng.selectedTool === 'mine') {
+      if (!eng.inspectPipetteMode) {
+        eng.inspectPipetteMode = true;
+        AudioService.playCapytorioUiClick('pipette');
+        this.emitCapytorioSnapshot();
+        return 'inspect_pipette';
+      }
+      eng.inspectPipetteMode = false;
+      eng.equipPlaceableTool('none', false);
+      AudioService.playCapytorioUiClick('tool');
+      this.emitCapytorioSnapshot();
+      return 'unselected';
+    }
+    eng.inspectPipetteMode = false;
+    eng.equipPlaceableTool('mine', false);
+    AudioService.playCapytorioUiClick('tool');
+    this.emitCapytorioSnapshot();
+    return 'inspect';
+  }
+
   public setInspectPipetteMode(enabled: boolean): void {
     if (!this.host.capytorioEngine) return;
     if (this.host.capytorioEngine.inspectPipetteMode === enabled) return;
@@ -1562,7 +1611,7 @@ export class CapytorioPlayController {
     const engine = this.host.capytorioEngine;
     if (!engine) return;
     let changed = false;
-    if (engine.selectedTool !== 'inspect') {
+    if (engine.selectedTool !== 'inspect' && engine.selectedTool !== 'none') {
       engine.selectedTool = 'inspect';
       changed = true;
     }
@@ -1669,7 +1718,6 @@ export class CapytorioPlayController {
       }
     }
     const isInspectHover =
-      !this.host.capytorioEngine.selectedTool ||
       this.host.capytorioEngine.selectedTool === 'mine' ||
       this.host.capytorioEngine.selectedTool === 'inspect';
     if (hitUfoOnPad) {
@@ -2686,7 +2734,7 @@ export class CapytorioPlayController {
     // Click/tap directly on the parked UFO in Capytorio ALWAYS inspects (never auto-boards;
     // boarding happens strictly when pressing the explicit "Board UFO" button).
     const activeTool = this.host.capytorioEngine.selectedTool;
-    const isInspectHandMode = !activeTool || activeTool === 'mine' || activeTool === 'inspect';
+    const isInspectHandMode = activeTool === 'mine' || activeTool === 'inspect';
     if (
       isInspectHandMode &&
       this.host.capytorioEngine.clipboardToolState === 'off' &&
@@ -2908,6 +2956,11 @@ export class CapytorioPlayController {
         ok: false,
         message: 'Tap or Ctrl+Click directly on a reachable rail track',
       };
+    }
+
+    if (tool === 'none') {
+      this.commandHeroPathToNdc(ndcX, ndcY);
+      return { ok: true };
     }
 
     if (isInspectHandMode) {
@@ -3580,11 +3633,11 @@ export class CapytorioPlayController {
         void this.ensureSpaceTierAttachedAsync();
       }
     }
-    if (this.isTutorialInteractiveActive() && tool !== 'inspect') {
+    if (this.isTutorialInteractiveActive() && tool !== 'inspect' && tool !== 'none') {
       this.ensureTutorialInspectToolActive();
       AudioService.playCapytorioUiClick('tool');
       this.host.callbacks.onModeNotification?.(
-        'Inspect tool stays active during tutorial · Pause or Take Over to build'
+        'Inspect / Move mode stays active during tutorial · Pause or Take Over to build'
       );
       return;
     }
@@ -3653,6 +3706,7 @@ export class CapytorioPlayController {
       return engine.selectedDir;
     }
     const holdingPlaceable =
+      tool !== 'none' &&
       tool !== 'mine' &&
       tool !== 'inspect' &&
       tool !== 'demolish' &&
@@ -3762,6 +3816,7 @@ export class CapytorioPlayController {
     }
     const tool = engine.selectedTool;
     const holdingPlaceable =
+      tool !== 'none' &&
       tool !== 'mine' &&
       tool !== 'inspect' &&
       tool !== 'demolish' &&
@@ -4613,6 +4668,7 @@ export class CapytorioPlayController {
     if (!this.host.capytorioEngine || !this.host.capytorioRuntime) return false;
     const tool = this.host.capytorioEngine.selectedTool;
     if (
+      tool === 'none' ||
       tool === 'mine' ||
       tool === 'inspect' ||
       tool === 'demolish' ||

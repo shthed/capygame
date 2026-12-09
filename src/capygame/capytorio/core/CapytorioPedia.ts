@@ -1314,6 +1314,11 @@ function buildBeltPlannerGuideEntry(): CapytorioPediaEntry {
             'Tap any belt, underground belt, or splitter to automatically highlight its connected belt network in 3D, or inspect any Producer, Intermediary, or Consumer machine (Drill, Furnace, Assembler, Lab, Chest) and tap Belts / Trace Connected Belts to highlight both its input and output belt networks simultaneously (tap item pills to isolate a single ingredient or product, or tap Belts again to clear).',
         },
         {
+          label: 'Move Mode (No Tool Active) on Mobile & Desktop',
+          detail:
+            'Tap the Move chip on any highlighted Belt Network card, tap an already-selected Quickbar item to unequip it, or cycle the Quickbar Inspect button (Inspect -> Pipette -> Unselected / Move -> Inspect). While no tool is active, dragging anywhere (even starting on top of belts) moves smoothly and quick-tapping walks your Capybara without inspecting a new tile or losing your highlighted belt network.',
+        },
+        {
           label: 'Keyboard Shortcuts',
           detail:
             'Press Alt+B to toggle the Belt Planner. Inside the planner, press Enter to Apply (Shift+Enter forces Ghost Blueprints), R to flip the L-turn elbow bias, Ctrl+Z to undo any committed route, tier upgrade, or cleanup in one step, and Escape to cancel.',

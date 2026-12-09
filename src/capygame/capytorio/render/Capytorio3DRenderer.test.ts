@@ -1055,6 +1055,26 @@ test('Capytorio desktop mouse-only controls: floating joystick movement, right-d
     'Dragging from an inspected/rotated belt in Hand/Inspect still reorients belts'
   );
   assert.equal(
+    resolveCapytorioCanvasPointerMode({
+      ...baseInput,
+      pointerType: 'touch',
+      selectedTool: 'none',
+      canStartBeltReorient: true,
+    }),
+    'joystick_move',
+    'Dragging from a belt in Unselected / Move mode must walk/pan without reorienting belts'
+  );
+  assert.equal(
+    resolveCapytorioCanvasPointerMode({
+      ...baseInput,
+      pointerType: 'mouse',
+      selectedTool: 'none',
+      canStartBeltReorient: true,
+    }),
+    'joystick_move',
+    'Mouse left-drag in Unselected / Move mode must walk/pan without reorienting belts'
+  );
+  assert.equal(
     resolveCapytorioCanvasPointerMode({ ...baseInput, selectedTool: 'demolish' }),
     'demolish',
     'Demolish tool still drag-demolishes on left-drag'

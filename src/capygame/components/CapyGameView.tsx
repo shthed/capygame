@@ -1961,7 +1961,7 @@ export const CapyGameView: React.FC = () => {
         setIsSettingsOpen(true);
       },
       onSelectTool: (toolId, promoteToRecent = false) => {
-        if (toolId !== 'mine' && toolId !== 'demolish') {
+        if (toolId !== 'mine' && toolId !== 'demolish' && toolId !== 'none') {
           lastCapytorioMachineRef.current = toolId;
         }
         managerRef.current?.setCapytorioTool(toolId, promoteToRecent);
@@ -1972,6 +1972,16 @@ export const CapyGameView: React.FC = () => {
           enabled
             ? 'Inspect / Pipette mode — tap a building in inventory to pipette it'
             : 'Inspect mode — tap tiles or buildings to inspect'
+        );
+      },
+      onCycleInspectMode: () => {
+        const mode = managerRef.current?.cycleCapytorioInspectMode() ?? 'inspect';
+        showToast(
+          mode === 'unselected'
+            ? 'Move mode (no tool active) — drag or tap to walk without inspecting'
+            : mode === 'inspect_pipette'
+              ? 'Inspect / Pipette mode — tap a building in inventory to pipette it'
+              : 'Inspect mode — tap tiles or buildings to inspect'
         );
       },
       onMineTileAt: (gx, gz) => {
@@ -4069,6 +4079,7 @@ export const CapyGameView: React.FC = () => {
             const holdingPlaceable = Boolean(
               snapBefore &&
                 curClip?.toolState === 'off' &&
+                snapBefore.selectedTool !== 'none' &&
                 snapBefore.selectedTool !== 'mine' &&
                 snapBefore.selectedTool !== 'inspect' &&
                 snapBefore.selectedTool !== 'demolish' &&
@@ -5977,13 +5988,14 @@ export const CapyGameView: React.FC = () => {
               if (
                 cSnap &&
                 cSnap.clipboard.toolState === 'off' &&
+                cSnap.selectedTool !== 'none' &&
                 cSnap.selectedTool !== 'mine' &&
                 cSnap.selectedTool !== 'inspect'
               ) {
                 managerRef.current.setCapytorioTool('mine', false);
                 showToast('Hand / Inspect — drag to move');
               } else {
-                if (cSnap?.inspectedTile) {
+                if (cSnap?.inspectedTile && cSnap.selectedTool !== 'none') {
                   managerRef.current.clearCapytorioInspection();
                 }
                 managerRef.current.commandCapytorioHeroPathToNdc(ndcX, ndcY);

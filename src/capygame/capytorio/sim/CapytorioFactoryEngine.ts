@@ -6042,8 +6042,11 @@ export class CapytorioFactoryEngine {
   }
 
   public equipPlaceableTool(toolId: string, promoteToRecent: boolean = false): boolean {
-    if (toolId === 'mine' || toolId === 'demolish') {
+    if (toolId === 'mine' || toolId === 'demolish' || toolId === 'none') {
       this.selectedTool = toolId;
+      if (toolId === 'none' || toolId === 'demolish') {
+        this.inspectPipetteMode = false;
+      }
       this.activeRailPlannerPreview = null;
       this.railGhostLocked = false;
       this.railGhostLockedTarget = null;

@@ -9122,8 +9122,14 @@ export class Capytorio3DRenderer {
       engine.clipboardToolState === 'select_deconstruct';
     const hasRailPlannerPreview = engine.activeRailPlannerPreview !== null;
     const isRailHoverGhost = !isSelectMode && !isPasteMode && engine.selectedTool === 'rail';
+    const isUnselectedMoveMode = !isSelectMode && !isPasteMode && engine.selectedTool === 'none';
 
-    this.cursorGroup.visible = showCursorAndRing && !isPasteMode && !hasRailPlannerPreview && !isRailHoverGhost;
+    this.cursorGroup.visible =
+      showCursorAndRing &&
+      !isPasteMode &&
+      !hasRailPlannerPreview &&
+      !isRailHoverGhost &&
+      !isUnselectedMoveMode;
     this.ghostArrowSecondary.visible = false;
     this.ghostArrowSubChevron.visible = false;
     this.tunnelLinkBarMesh.visible = false;
@@ -9142,7 +9148,13 @@ export class Capytorio3DRenderer {
     let singleHoverTunnelRole: 'input' | 'output' = 'input';
     let singleHoverIs8WayTurret = false;
 
-    if (isSelectMode || engine.selectedTool === 'demolish' || engine.selectedTool === 'mine' || engine.selectedTool === 'inspect') {
+    if (
+      isSelectMode ||
+      engine.selectedTool === 'demolish' ||
+      engine.selectedTool === 'mine' ||
+      engine.selectedTool === 'inspect' ||
+      engine.selectedTool === 'none'
+    ) {
       const hWx = capytorioGridToWorldX(engine.hoveredGx);
       const hWz = capytorioGridToWorldZ(engine.hoveredGz);
       const hoverY = engine.getTileGroundHeightAt(engine.hoveredGx, engine.hoveredGz);

@@ -9485,6 +9485,10 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.toggleInspectPipetteMode() : false;
   }
 
+  public cycleCapytorioInspectMode(): 'inspect' | 'inspect_pipette' | 'unselected' {
+    return this.capytorioController ? this.capytorioController.cycleInspectMode() : 'inspect';
+  }
+
   public setCapytorioTool(tool: string, promoteToRecent: boolean = false): void {
     this.capytorioController?.setCapytorioTool(tool, promoteToRecent);
   }

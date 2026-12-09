@@ -718,5 +718,57 @@ test('Inspecting a building and tracing Belts highlights BOTH input and output b
   assert.equal(toggledOff?.active, false, 'Second tap on Belts should toggle highlight off');
 });
 
+test('Unselected / Move mode (selectedTool = none) preserves inspected building & traced belt highlight and prevents belt reorient drags', async () => {
+  const { resolveCapytorioCanvasPointerMode } = await import('../CapytorioStateGuard');
+  const engine = createCleanEngine();
+  const { ox, oz } = findDryOrigin(engine);
+
+  assert.equal(engine.placeMachine('transport_belt', ox + 2, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 3, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('inserter', ox + 4, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('stone_furnace', ox + 5, oz, 0).ok, true);
+  assert.equal(engine.placeMachine('inserter', ox + 7, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 8, oz, 1).ok, true);
+
+  engine.inspectTileAt(ox + 5, oz);
+  const traced = engine.traceBeltNetworkFromInspectedMachine();
+  assert.ok(traced && traced.active && traced.counts.belts === 3);
+
+  // Switching to Unselected / Move mode ('none') resets pipette and preserves inspectedKey + traced belt highlight
+  engine.inspectPipetteMode = true;
+  assert.equal(engine.equipPlaceableTool('none', false), true);
+  assert.equal(engine.selectedTool, 'none');
+  assert.equal(engine.inspectPipetteMode, false);
+  assert.equal(engine.inspectedKey, `${ox + 5},${oz}`, 'Entering Move mode must keep inspected building');
+  assert.equal(
+    engine.getActiveBeltNetworkHighlight().counts.belts,
+    3,
+    'Entering Move mode must preserve active input+output belt network highlight'
+  );
+
+  // Touch & mouse drags starting on a belt while Unselected / Move must always walk/pan (never reorient)
+  assert.equal(
+    resolveCapytorioCanvasPointerMode({
+      pointerType: 'touch',
+      button: 0,
+      cameraMode: 'oblique',
+      selectedTool: 'none',
+      isSmartDragTool: false,
+      isLinearBuildTool: false,
+      isSurfaceTileTool: false,
+      touchBuildDragEnabled: true,
+      canStartBeltReorient: true,
+      hasActiveRailPreview: false,
+      hasDemolishableAtCursor: false,
+      isUfoAirFlightActive: false,
+      isDrivingVehicleOrTrain: false,
+      mouselookEnabled: true,
+    }),
+    'joystick_move',
+    'Unselected / Move touch drag over a belt must always move via joystick'
+  );
+});
+
+
 
 
