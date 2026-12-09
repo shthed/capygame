@@ -83,6 +83,14 @@ export interface CapytorioBlueprintHost {
     width: number,
     height: number
   ): CapytorioResourceTile | null;
+  findFirstOreInMiningArea?(
+    gx: number,
+    gz: number,
+    width: number,
+    height: number,
+    variantItemId?: string,
+    mode?: 'any' | 'solid' | 'oil'
+  ): CapytorioResourceTile | null;
   selectBlueprintFromLibrary(id: string): CapytorioSavedBlueprint | null;
   beginHistoryBatch(label: string): void;
   commitHistoryBatch(overrideLabel?: string): void;
@@ -671,7 +679,16 @@ export function evaluateBlueprintPlacementAt(
     if (
       entry.baseType === 'drill' &&
       entry.toolId !== 'offshore_pump' &&
-      !host.findFirstOreInFootprint(gx, gz, fp.width, fp.height)
+      !(host.findFirstOreInMiningArea
+        ? host.findFirstOreInMiningArea(
+            gx,
+            gz,
+            fp.width,
+            fp.height,
+            entry.toolId,
+            entry.toolId === 'pumpjack' ? 'oil' : 'solid'
+          )
+        : host.findFirstOreInFootprint(gx, gz, fp.width, fp.height))
     ) {
       results.push({ entry, gx, gz, valid: false, reason: 'needs_ore' });
       continue;

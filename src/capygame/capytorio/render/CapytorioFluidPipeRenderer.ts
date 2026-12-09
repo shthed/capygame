@@ -572,9 +572,11 @@ export class CapytorioFluidPipeRenderer {
         _color.setHex(0x283545);
       }
 
+      const pipeGroundY = engine.getMachineGroundHeight(m);
+
       if (v === 'pipe') {
         if (hubCount < MAX_PIPES) {
-          _pos.set(wx, 0, wz);
+          _pos.set(wx, pipeGroundY, wz);
           _quat.identity();
           _scale.set(1, 1, 1);
           _mat4.compose(_pos, _quat, _scale);
@@ -583,7 +585,7 @@ export class CapytorioFluidPipeRenderer {
         }
 
         if (winCount < MAX_FLUID_WINDOWS) {
-          _pos.set(wx, 0.74, wz);
+          _pos.set(wx, pipeGroundY + 0.74, wz);
           _quat.identity();
           _scale.set(1, 1, 1);
           _mat4.compose(_pos, _quat, _scale);
@@ -596,7 +598,7 @@ export class CapytorioFluidPipeRenderer {
         for (let dir = 0; dir < 4; dir++) {
           if ((mask & (1 << dir)) === 0) continue;
           if (armCount >= MAX_PIPE_ARMS) break;
-          _pos.set(wx, 0, wz);
+          _pos.set(wx, pipeGroundY, wz);
           _scale.set(1, 1, 1);
           _mat4.compose(_pos, ARM_QUATS[dir], _scale);
           this.armMesh.setMatrixAt(armCount, _mat4);
@@ -608,16 +610,16 @@ export class CapytorioFluidPipeRenderer {
             // Centered atop the 3x3 tank dome
             const tcx = capytorioGridToWorldX(m.gx + 1);
             const tcz = capytorioGridToWorldZ(m.gz + 1);
-            _pos.set(tcx, 2.38, tcz);
+            _pos.set(tcx, pipeGroundY + 2.38, tcz);
             _scale.set(2.4, 1.3, 2.4);
           } else if (v === 'pump') {
             const fp = engine.getMachineFootprint(m);
             const pcx = capytorioGridToWorldX(m.gx + (fp.width - 1) * 0.5);
             const pcz = capytorioGridToWorldZ(m.gz + (fp.height - 1) * 0.5);
-            _pos.set(pcx, 1.02, pcz);
+            _pos.set(pcx, pipeGroundY + 1.02, pcz);
             _scale.set(0.95, 0.9, 0.95);
           } else {
-            _pos.set(wx, 0.88, wz);
+            _pos.set(wx, pipeGroundY + 0.88, wz);
             _scale.set(0.75, 0.75, 0.75);
           }
           _quat.identity();
