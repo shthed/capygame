@@ -25,6 +25,7 @@ import {
   getCapytorioBaseFootprint,
   getCapytorioFlamethrowerFluidBufferSize,
   getCapytorioFluidSpec,
+  getCapytorioPumpSpeedPerSec,
   type CapytorioDirection,
   type CapytorioFluidId,
   type CapytorioMachineType,
@@ -68,6 +69,7 @@ export interface FluidMachineRef {
   circuitEnabled?: boolean;
   fluidOutputScale?: number;
   tierMult?: number;
+  quality?: string;
   recipeId?: CapytorioRecipeId;
   fuelTimer: number;
   powerSatisfaction01?: number;
@@ -2773,7 +2775,7 @@ export class CapytorioFluidNetwork {
       const pushed = this.pushFluidToSegment(
         segId,
         fluidId,
-        CAPYTORIO_OFFSHORE_PUMP_RATE_PER_SEC * safeDt,
+        getCapytorioPumpSpeedPerSec('offshore_pump', m.quality) * safeDt,
         tempC
       );
       if (pushed > 1e-6 && this.onFluidProducedHook) {
@@ -2804,7 +2806,7 @@ export class CapytorioFluidNetwork {
       }
     }
 
-    // 3. Directional Pumps actively transfer up to 1200/s * satisfaction01 * tierMult from upstream to downstream,
+    // 3. Directional Pumps actively transfer up to catalog pumping_speed * quality * satisfaction01 from upstream to downstream,
     //    acting as a 100% leak-free unidirectional check valve when unpowered or circuit-disabled,
     //    and enforcing optional `pumpFilterFluidId` without locking downstream unfiltered pipes.
     for (let i = 0; i < this.pumps.length; i++) {
@@ -2822,8 +2824,9 @@ export class CapytorioFluidNetwork {
       if (outSeg.allowedFluidIds && !outSeg.allowedFluidIds.includes(inSeg.fluidId)) continue;
       if (outSeg.fluidId && outSeg.fluidId !== inSeg.fluidId && outSeg.amount > 1e-4) continue;
 
-      const qualityScale = Math.max(1, p.machine.tierMult ?? 1);
-      const maxMove = CAPYTORIO_PUMP_RATE_PER_SEC * qualityScale * sat * safeDt;
+      const qualityRate = getCapytorioPumpSpeedPerSec('pump', p.machine.quality);
+      const tierScale = p.machine.quality ? 1 : Math.max(1, p.machine.tierMult ?? 1);
+      const maxMove = qualityRate * tierScale * sat * safeDt;
       const freeOut = Math.max(0, outSeg.capacity - outSeg.amount);
       const moved = Math.min(maxMove, inSeg.amount, freeOut);
       if (moved > 1e-6) {

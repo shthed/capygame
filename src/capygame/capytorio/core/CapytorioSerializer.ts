@@ -274,6 +274,15 @@ export function serializeCapytorioSurfaceSnapshot(
       ...(m.scienceDrainRemainder && m.scienceDrainRemainder > 0.001
         ? { scienceDrainRemainder: +Math.max(0, Math.min(1, m.scienceDrainRemainder)).toFixed(3) }
         : {}),
+      ...(m.scienceDrainByPack && Object.keys(m.scienceDrainByPack).length > 0
+        ? {
+            scienceDrainByPack: Object.fromEntries(
+              Object.entries(m.scienceDrainByPack)
+                .filter(([, v]) => typeof v === 'number' && Number.isFinite(v) && v > 0.0005)
+                .map(([k, v]) => [k, +Math.max(0, Math.min(1, v as number)).toFixed(4)])
+            ),
+          }
+        : {}),
       ...(m.splitterInputPriority && m.splitterInputPriority !== 'none'
         ? { splitterInputPriority: m.splitterInputPriority }
         : {}),
@@ -1372,6 +1381,15 @@ export function hydrateCapytorioSurfaceSnapshot(
         Number.isFinite(sm.scienceDrainRemainder) &&
         sm.scienceDrainRemainder > 0
           ? { scienceDrainRemainder: Math.max(0, Math.min(1, sm.scienceDrainRemainder)) }
+          : {}),
+        ...(sm.scienceDrainByPack && typeof sm.scienceDrainByPack === 'object'
+          ? {
+              scienceDrainByPack: Object.fromEntries(
+                Object.entries(sm.scienceDrainByPack)
+                  .filter(([, v]) => typeof v === 'number' && Number.isFinite(v) && v > 0)
+                  .map(([k, v]) => [k, Math.max(0, Math.min(1, v as number))])
+              ),
+            }
           : {}),
         recipeId: cleanRecipeId,
         quality: cleanQuality,

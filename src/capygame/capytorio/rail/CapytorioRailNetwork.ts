@@ -112,6 +112,33 @@ const RAIL_QUALITY_STAT_MULT: Record<CapytorioQualityId, number> = {
   legendary: 2.5,
 };
 
+/** Factorio 2.1.26 `cargo_wagon_inventory_size_multiplier` (40 / 50 / 60 / 70 / 100 slots). */
+const RAIL_QUALITY_CARGO_SLOTS_MULT: Record<CapytorioQualityId, number> = {
+  normal: 1.0,
+  uncommon: 1.25,
+  rare: 1.5,
+  epic: 1.75,
+  legendary: 2.5,
+};
+
+/** Factorio 2.1.26 `locomotive_power_multiplier` (1.0x / 1.2x / 1.4x / 1.6x / 2.0x). */
+const RAIL_QUALITY_LOCO_POWER_MULT: Record<CapytorioQualityId, number> = {
+  normal: 1.0,
+  uncommon: 1.2,
+  rare: 1.4,
+  epic: 1.6,
+  legendary: 2.0,
+};
+
+/** Factorio 2.1.26 `rolling_stock_max_speed_multiplier` (1.0x / 1.03x / 1.06x / 1.09x / 1.15x). */
+const RAIL_QUALITY_MAX_SPEED_MULT: Record<CapytorioQualityId, number> = {
+  normal: 1.0,
+  uncommon: 1.03,
+  rare: 1.06,
+  epic: 1.09,
+  legendary: 1.15,
+};
+
 /** FFF-442 turret/artillery range multipliers (+0% / +10% / +20% / +30% / +50%). */
 const RAIL_QUALITY_ARTILLERY_RANGE_MULT: Record<CapytorioQualityId, number> = {
   normal: 1.0,
@@ -137,12 +164,24 @@ export function getRailQualityStatMultiplier(quality?: CapytorioQualityId): numb
   return RAIL_QUALITY_STAT_MULT[normalizeRailQuality(quality)];
 }
 
+export function getRailQualityCargoSlotsMultiplier(quality?: CapytorioQualityId): number {
+  return RAIL_QUALITY_CARGO_SLOTS_MULT[normalizeRailQuality(quality)];
+}
+
+export function getRailQualityLocomotivePowerMultiplier(quality?: CapytorioQualityId): number {
+  return RAIL_QUALITY_LOCO_POWER_MULT[normalizeRailQuality(quality)];
+}
+
+export function getRailQualityMaxSpeedMultiplier(quality?: CapytorioQualityId): number {
+  return RAIL_QUALITY_MAX_SPEED_MULT[normalizeRailQuality(quality)];
+}
+
 export function getRailQualityArtilleryRangeMultiplier(quality?: CapytorioQualityId): number {
   return RAIL_QUALITY_ARTILLERY_RANGE_MULT[normalizeRailQuality(quality)];
 }
 
 export function getQualityCargoWagonSlots(quality?: CapytorioQualityId): number {
-  return Math.round(CAPYTORIO_CARGO_WAGON_SLOTS * getRailQualityStatMultiplier(quality));
+  return Math.round(CAPYTORIO_CARGO_WAGON_SLOTS * getRailQualityCargoSlotsMultiplier(quality));
 }
 
 export function getQualityFluidWagonCapacity(quality?: CapytorioQualityId): number {
@@ -5201,19 +5240,19 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
 
   private computeBrakingDecel(train: CapytorioTrainState): number {
     let totalMass = 0;
-    let bestLocoQualityMult = 1.0;
+    let bestLocoSpeedMult = 1.0;
     for (let i = 0; i < train.cars.length; i++) {
       const car = train.cars[i];
       totalMass += car.kind === 'locomotive' ? 2000 : 1000;
       if (car.kind === 'locomotive') {
-        const qMult = getRailQualityStatMultiplier(car.quality);
-        if (qMult > bestLocoQualityMult) bestLocoQualityMult = qMult;
+        const sMult = getRailQualityMaxSpeedMultiplier(car.quality);
+        if (sMult > bestLocoSpeedMult) bestLocoSpeedMult = sMult;
       }
     }
     const safeMass = Math.max(1000, totalMass);
     const baseDecel = 10.0 + (train.cars.length * 4500) / safeMass;
-    // Scale braking proportionally with locomotive quality so high-speed quality trains stop cleanly before signals/stops
-    return baseDecel * bestLocoQualityMult;
+    // Scale braking proportionally with locomotive max-speed quality so high-speed quality trains stop cleanly before signals/stops
+    return baseDecel * bestLocoSpeedMult;
   }
 
   private stepTrainKinematics(
@@ -5240,10 +5279,11 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
         );
         if (fueled) {
           activeLocos++;
-          const qMult = getRailQualityStatMultiplier(car.quality);
+          const powerMult = getRailQualityLocomotivePowerMultiplier(car.quality);
+          const speedMult = getRailQualityMaxSpeedMultiplier(car.quality);
           const bonus = getFuelBonus(car.activeFuelId);
-          totalLocoPowerUnits += qMult * bonus.accelMult;
-          const combinedTopMult = qMult * bonus.topSpeedMult;
+          totalLocoPowerUnits += powerMult * bonus.accelMult;
+          const combinedTopMult = speedMult * bonus.topSpeedMult;
           if (combinedTopMult > bestTopSpeedMult) bestTopSpeedMult = combinedTopMult;
         }
       }
@@ -5363,7 +5403,8 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     freeBuildMode = false
   ): boolean {
     let remaining = car.fuelEnergyRemainingMj ?? 0;
-    const energyNeeded = CAPYTORIO_LOCOMOTIVE_POWER_MW * burnDt;
+    const powerMult = getRailQualityLocomotivePowerMultiplier(car.quality);
+    const energyNeeded = CAPYTORIO_LOCOMOTIVE_POWER_MW * powerMult * burnDt;
 
     if (remaining <= 0 && car.fuelInventory) {
       for (let i = 0; i < CAPYTORIO_FUEL_PRIORITY_ORDER.length; i++) {

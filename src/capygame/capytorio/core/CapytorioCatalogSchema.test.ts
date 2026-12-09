@@ -31,6 +31,8 @@ import {
   CAPYTORIO_SYNTHESIZED_RECIPES,
   CAPYTORIO_TECHS,
   getActiveCapytorioLuaSources,
+  getCapytorioAccumulatorCapacityMj,
+  getCapytorioAccumulatorMaxFlowMw,
   getCapytorioAgTowerInputSlots,
   getCapytorioAgTowerOutputSlots,
   getCapytorioArtilleryWagonAmmoStackLimit,
@@ -44,7 +46,10 @@ import {
   getCapytorioInserterFuelInsertLimit,
   getCapytorioItemStackSize,
   getCapytorioLabSciencePackDrain,
+  getCapytorioPumpSpeedPerSec,
   getCapytorioRecyclerResultSlots,
+  getCapytorioRocketPartsRequired,
+  getCapytorioRocketPayloadWeightGrams,
   getCapytorioTurretAmmoInventorySlots,
   getCapytorioTurretAmmoSlotStackLimit,
   getCapytorioTurretMinRangeTiles,
@@ -406,6 +411,29 @@ test('Factorio 2.1.26 parity: stack sizes, fuel inventory slots, auto-insert lim
   assert.equal(CAPYTORIO_ENTITY_CATALOG.flamethrower_turret.fluidBufferSize, 100);
   assert.equal(getCapytorioTurretMinRangeTiles('flamethrower_turret'), 6);
   assert.equal(getCapytorioFlamethrowerFluidBufferSize(), 100);
+
+  // Wave 1 parity: gas_temperature, energy_capacity -> energyCapacityMj, pump pumping_speed, rocket catalog getters, rail quality multipliers
+  assert.equal(CAPYTORIO_FLUID_SPECS.steam.gasTemperature, 15);
+  assert.equal(CAPYTORIO_FLUID_SPECS.petroleum_gas.gasTemperature, 25);
+  assert.equal(CAPYTORIO_FLUID_SPECS.fusion_plasma.gasTemperature, 1_000_000);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.accumulator.energyCapacityMj, 5);
+  assert.equal(getCapytorioAccumulatorCapacityMj('normal'), 5);
+  assert.equal(getCapytorioAccumulatorCapacityMj('legendary'), 12.5);
+  assert.equal(getCapytorioAccumulatorMaxFlowMw('legendary'), 0.75);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.pump.pumpingSpeed, 1200);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.offshore_pump.pumpingSpeed, 1200);
+  assert.equal(getCapytorioPumpSpeedPerSec('pump', 'legendary'), 3000);
+  assert.equal(getCapytorioPumpSpeedPerSec('offshore_pump', 'rare'), 1920);
+  assert.equal(getCapytorioRocketPartsRequired(), 50);
+  assert.equal(getCapytorioRocketPayloadWeightGrams(), 1_000_000);
+  const legQuality = CAPYTORIO_QUALITY_CATALOG.find((q) => q.id === 'legendary');
+  const rareQuality = CAPYTORIO_QUALITY_CATALOG.find((q) => q.id === 'rare');
+  assert.equal(rareQuality?.cargoWagonInventorySizeMultiplier, 1.5);
+  assert.equal(rareQuality?.locomotivePowerMultiplier, 1.4);
+  assert.equal(rareQuality?.rollingStockMaxSpeedMultiplier, 1.06);
+  assert.equal(legQuality?.cargoWagonInventorySizeMultiplier, 2.5);
+  assert.equal(legQuality?.locomotivePowerMultiplier, 2.0);
+  assert.equal(legQuality?.rollingStockMaxSpeedMultiplier, 1.15);
 });
 
 test('Phase 0A: Capypedia 2.0 exposes all 22 fluids, planets, quality tiers, Sausage Dogs, Live/Upcoming badges & clean MJ/footprint prose', () => {

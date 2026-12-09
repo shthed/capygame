@@ -1389,6 +1389,19 @@ function parsePowerKwString(raw: string | undefined): number | undefined {
   return val / 1_000;
 }
 
+function parseEnergyMjString(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const m = raw.trim().match(/^([\d.]+)\s*(gj|mj|kj|j)$/i);
+  if (!m) return undefined;
+  const val = Number.parseFloat(m[1]);
+  if (!Number.isFinite(val)) return undefined;
+  const unit = m[2].toLowerCase();
+  if (unit === 'gj') return val * 1_000;
+  if (unit === 'mj') return val;
+  if (unit === 'kj') return val / 1_000;
+  return val / 1_000_000;
+}
+
 function parseStringArray(tbl: LuaTableValue | undefined): string[] {
   if (!tbl) return [];
   const out: string[] = [];
@@ -1639,6 +1652,7 @@ export function parseCapytorioLuaPackBundle(
       shortName,
       defaultTemperature: getNumber(protoVal, 'default_temperature') ?? 15,
       maxTemperature: getNumber(protoVal, 'max_temperature') ?? 100,
+      gasTemperature: getNumber(protoVal, 'gas_temperature'),
       heatCapacity: getString(protoVal, 'heat_capacity') ?? '0.2kJ',
       fuelValue: getString(protoVal, 'fuel_value'),
       colorHex,
@@ -1728,6 +1742,7 @@ export function parseCapytorioLuaPackBundle(
     const category = rawCat ?? items[id]?.category ?? inferProceduralCategory(id);
     const name = getString(protoVal, 'capytorio_label') ?? items[id]?.name ?? formatProceduralTitle(id);
     const heatingStr = getString(protoVal, 'heating_energy');
+    const energyCapStr = getString(protoVal, 'energy_capacity');
     const entry: CapytorioEntityCatalogEntry = {
       id,
       entityType,
@@ -1738,7 +1753,8 @@ export function parseCapytorioLuaPackBundle(
       description: getString(protoVal, 'description') ?? `${name} (${width}×${height}).`,
       energyUsage: getString(protoVal, 'energy_usage'),
       powerSupply: getString(protoVal, 'power_supply'),
-      energyCapacity: getString(protoVal, 'energy_capacity'),
+      energyCapacity: energyCapStr,
+      energyCapacityMj: parseEnergyMjString(energyCapStr),
       heatingEnergy: heatingStr,
       heatingEnergyKw: parsePowerKwString(heatingStr),
       craftingSpeed: getNumber(protoVal, 'crafting_speed'),
@@ -1846,6 +1862,9 @@ export function parseCapytorioLuaPackBundle(
       beaconPowerUsageMultiplier: getNumber(protoVal, 'beacon_power_usage_multiplier') ?? 1.0,
       miningDrillResourceDrainMultiplier: getNumber(protoVal, 'mining_drill_resource_drain_multiplier') ?? 1.0,
       sciencePackDrainMultiplier: getNumber(protoVal, 'science_pack_drain_multiplier') ?? 1.0,
+      cargoWagonInventorySizeMultiplier: getNumber(protoVal, 'cargo_wagon_inventory_size_multiplier') ?? 1.0,
+      locomotivePowerMultiplier: getNumber(protoVal, 'locomotive_power_multiplier') ?? 1.0,
+      rollingStockMaxSpeedMultiplier: getNumber(protoVal, 'rolling_stock_max_speed_multiplier') ?? 1.0,
       requiredTechId: reqTechRaw ? normalizeCapytorioId(reqTechRaw) : undefined,
       description: getString(protoVal, 'description') ?? '',
     });
