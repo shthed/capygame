@@ -35,7 +35,7 @@ export interface CapytorioSlotTooltipData {
   stockCount?: number;
   outputCount?: number;
   craftTimeSec?: number;
-  ingredients?: Array<{ id: string; name: string; have: number; need: number }>;
+  ingredients?: Array<{ id: string; name: string; have: number; need: number; isFluid?: boolean }>;
   hint?: string;
 }
 
@@ -154,12 +154,14 @@ export const CapytorioTooltip: React.FC<CapytorioTooltipProps> = ({ hoverTooltip
                 <span className="text-[#d4d8e1] truncate">{ing.name}</span>
                 <span
                   className={
-                    ok
-                      ? 'text-[#86ef92] font-semibold shrink-0'
-                      : 'text-[#f2857c] font-semibold shrink-0'
+                    ing.isFluid
+                      ? 'text-sky-300 font-semibold shrink-0'
+                      : ok
+                        ? 'text-[#86ef92] font-semibold shrink-0'
+                        : 'text-[#f2857c] font-semibold shrink-0'
                   }
                 >
-                  {ing.have}/{ing.need}
+                  {ing.isFluid ? `×${ing.need}` : `${ing.have}/${ing.need}`}
                 </span>
               </div>
             );

@@ -29,7 +29,10 @@ import {
   buildUnifiedInventory,
   computeMaxCraftableForRecipe,
   filterCraftCatalog,
+  findBestCraftRecipeForItem,
+  isRecipeHandCraftable,
   resolveActiveDrawerPediaEntryId,
+  resolveCraftRecipeStation,
 } from './CapytorioInventoryLogic';
 import {
   CapytorioEquipmentGridPanel,
@@ -167,8 +170,8 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
 
   const detailRecipe: CapytorioRecipeSpec | undefined =
     craftCatalog.recipes.find((r) => r.id === selectedCraftRecipeId) ??
-    pocketCraftableRecipes.find((r) => r.id === selectedCraftRecipeId) ??
     craftCatalog.recipes[0] ??
+    pocketCraftableRecipes.find((r) => r.id === selectedCraftRecipeId) ??
     pocketCraftableRecipes[0];
 
   const highlightedRecipe: CapytorioRecipeSpec | undefined =
@@ -597,7 +600,13 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
             const activeQty = snap.pocketItems[activeInvId as CapytorioItemId] ?? 0;
             const activePlaceable =
               CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[activeInvId as CapytorioItemId];
-            const invRecipe = pocketCraftableRecipes.find((r) => r.result === activeInvId);
+            const invRecipe = findBestCraftRecipeForItem(
+              pocketCraftableRecipes,
+              activeInvId,
+              snap.freeBuildMode
+            );
+            const invHandCraftable = isRecipeHandCraftable(invRecipe, snap.freeBuildMode);
+            const invStation = invRecipe ? resolveCraftRecipeStation(invRecipe) : null;
             const maxInvCraft = invRecipe
               ? computeMaxCraftableForRecipe(snap.pocketItems, invRecipe, snap.freeBuildMode)
               : 0;
@@ -664,74 +673,101 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                 {invRecipe && (
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                      {snap.freeBuildMode ? (
+                      {snap.freeBuildMode && invHandCraftable ? (
                         <span className="px-1.5 py-0.5 rounded-[2px] font-mono bg-amber-500/15 border border-amber-400/50 text-amber-300">
                           Free Build · No ingredients needed
                         </span>
                       ) : (
-                        invRecipe.ingredients.map((ing) => {
-                          const have = snap.pocketItems[ing.item] ?? 0;
-                          const ok = have >= ing.count;
-                          return (
+                        <>
+                          {invRecipe.ingredients.map((ing) => {
+                            const have = snap.pocketItems[ing.item] ?? 0;
+                            const ok = have >= ing.count;
+                            return (
+                              <span
+                                key={ing.item}
+                                className={`px-1.5 py-0.5 rounded-[2px] font-mono tabular-nums border ${
+                                  ok
+                                    ? 'bg-[#162518] border-[#45b649]/65 text-[#86ef92]'
+                                    : 'bg-[#261616] border-[#d9483b]/65 text-[#f2857c]'
+                                }`}
+                              >
+                                {have}/{ing.count} {getCapytorioItemMeta(ing.item).shortName}
+                              </span>
+                            );
+                          })}
+                          {(invRecipe.fluidIngredients ?? []).map((fIng) => (
                             <span
-                              key={ing.item}
-                              className={`px-1.5 py-0.5 rounded-[2px] font-mono tabular-nums border ${
-                                ok
-                                  ? 'bg-[#162518] border-[#45b649]/65 text-[#86ef92]'
-                                  : 'bg-[#261616] border-[#d9483b]/65 text-[#f2857c]'
-                              }`}
+                              key={fIng.fluid}
+                              className="px-1.5 py-0.5 rounded-[2px] font-mono tabular-nums border bg-[#12202b] border-sky-400/50 text-sky-300"
                             >
-                              {have}/{ing.count} {getCapytorioItemMeta(ing.item).shortName}
+                              {fIng.amount} {getCapytorioItemMeta(fIng.fluid).shortName}
                             </span>
-                          );
-                        })
+                          ))}
+                        </>
                       )}
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        data-testid="capytorio-inv-craft-btn-1"
-                        disabled={!canInvCraft}
-                        onClick={() => onCraftRecipe(invRecipe.id, 1, true)}
-                        className={`px-2.5 py-1 rounded-[2px] font-mono font-semibold border ${
-                          canInvCraft
-                            ? 'bg-[#243426] hover:bg-[#2f4532] border-[#45b649]/75 text-[#86ef92] cursor-pointer'
-                            : 'bg-[#1a1d22] border-[#2f333d] text-[#666d7a] cursor-not-allowed'
-                        }`}
-                      >
-                        {snap.freeBuildMode ? 'Free' : 'Craft'}
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="capytorio-inv-craft-btn-5"
-                        disabled={!canInvCraft}
-                        onClick={() => onCraftRecipe(invRecipe.id, 5, false)}
-                        className={`px-2.5 py-1 rounded-[2px] font-mono ${
-                          canInvCraft
-                            ? `${CAPYTORIO_BTN_ACTIVE} cursor-pointer`
-                            : 'bg-[#1a1d22] border border-[#2f333d] text-[#666d7a] cursor-not-allowed'
-                        }`}
-                      >
-                        ×5
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="capytorio-inv-craft-btn-all"
-                        disabled={!canInvCraft}
-                        onClick={() =>
-                          onCraftRecipe(invRecipe.id, snap.freeBuildMode ? 50 : 9999, false)
-                        }
-                        className={`px-2 py-1 rounded-[2px] font-mono ${
-                          canInvCraft
-                            ? `${CAPYTORIO_BTN_IDLE} cursor-pointer`
-                            : 'bg-[#1a1d22] border border-[#2f333d] text-[#666d7a] cursor-not-allowed'
-                        }`}
-                      >
-                        {snap.freeBuildMode
-                          ? '×50'
-                          : `All${maxInvCraft > 0 ? ` (${maxInvCraft})` : ''}`}
-                      </button>
-                    </div>
+                    {invHandCraftable ? (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          data-testid="capytorio-inv-craft-btn-1"
+                          disabled={!canInvCraft}
+                          onClick={() => onCraftRecipe(invRecipe.id, 1, true)}
+                          className={`px-2.5 py-1 rounded-[2px] font-mono font-semibold border ${
+                            canInvCraft
+                              ? 'bg-[#243426] hover:bg-[#2f4532] border-[#45b649]/75 text-[#86ef92] cursor-pointer'
+                              : 'bg-[#1a1d22] border-[#2f333d] text-[#666d7a] cursor-not-allowed'
+                          }`}
+                        >
+                          {snap.freeBuildMode ? 'Free' : 'Craft'}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="capytorio-inv-craft-btn-5"
+                          disabled={!canInvCraft}
+                          onClick={() => onCraftRecipe(invRecipe.id, 5, false)}
+                          className={`px-2.5 py-1 rounded-[2px] font-mono ${
+                            canInvCraft
+                              ? `${CAPYTORIO_BTN_ACTIVE} cursor-pointer`
+                              : 'bg-[#1a1d22] border border-[#2f333d] text-[#666d7a] cursor-not-allowed'
+                          }`}
+                        >
+                          ×5
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="capytorio-inv-craft-btn-all"
+                          disabled={!canInvCraft}
+                          onClick={() =>
+                            onCraftRecipe(invRecipe.id, snap.freeBuildMode ? 50 : 9999, false)
+                          }
+                          className={`px-2 py-1 rounded-[2px] font-mono ${
+                            canInvCraft
+                              ? `${CAPYTORIO_BTN_IDLE} cursor-pointer`
+                              : 'bg-[#1a1d22] border border-[#2f333d] text-[#666d7a] cursor-not-allowed'
+                          }`}
+                        >
+                          {snap.freeBuildMode
+                            ? '×50'
+                            : `All${maxInvCraft > 0 ? ` (${maxInvCraft})` : ''}`}
+                        </button>
+                      </div>
+                    ) : (
+                      invStation && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="px-1.5 py-0.5 rounded-[2px] font-mono bg-[#192230] border border-[#4a6280]/75 text-[#a7c4e6]">
+                            Made in: {invStation.stationLabel}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onOpenPedia(activeInvId)}
+                            className={`px-2 py-0.5 rounded-[2px] font-mono text-[9.5px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
+                          >
+                            Capypedia
+                          </button>
+                        </div>
+                      )
+                    )}
                   </div>
                 )}
               </div>
@@ -945,12 +981,23 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
               >
                 {craftCatalog.recipes.map((rec) => {
                   const outMeta = getCapytorioItemMeta(rec.result);
-                  const ingEntries = rec.ingredients.map((i) => ({
-                    id: i.item,
-                    name: getCapytorioItemMeta(i.item).name,
-                    have: snap.pocketItems[i.item] ?? 0,
-                    need: i.count,
-                  }));
+                  const handCraftable = isRecipeHandCraftable(rec, snap.freeBuildMode);
+                  const station = resolveCraftRecipeStation(rec);
+                  const ingEntries = [
+                    ...rec.ingredients.map((i) => ({
+                      id: i.item,
+                      name: getCapytorioItemMeta(i.item).name,
+                      have: snap.pocketItems[i.item] ?? 0,
+                      need: i.count,
+                    })),
+                    ...(rec.fluidIngredients ?? []).map((f) => ({
+                      id: f.fluid,
+                      name: getCapytorioItemMeta(f.fluid).name,
+                      have: 0,
+                      need: f.amount,
+                      isFluid: true,
+                    })),
+                  ];
                   const canAfford =
                     computeMaxCraftableForRecipe(snap.pocketItems, rec, snap.freeBuildMode) > 0;
                   const isSelected = detailRecipe?.id === rec.id;
@@ -967,10 +1014,16 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                   const openTip = (el: HTMLElement) =>
                     showSlotTooltip(el, {
                       title: rec.name,
-                      subtitle: placeable ? 'Placeable Entity' : outMeta.category,
+                      subtitle: !handCraftable
+                        ? `Made in ${station.stationLabel}`
+                        : placeable
+                          ? 'Placeable Entity'
+                          : outMeta.category,
                       description: placeable
                         ? CAPYTORIO_MACHINE_SPECS[placeable.baseType]?.description
-                        : undefined,
+                        : !handCraftable
+                          ? `${station.hint}. Cannot be crafted by hand.`
+                          : undefined,
                       machineType: placeable?.baseType,
                       variantItemId: rec.result,
                       itemShape: shape,
@@ -980,9 +1033,12 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                       outputCount: rec.resultCount,
                       craftTimeSec: rec.craftTimeSec,
                       ingredients: ingEntries,
-                      hint: snap.freeBuildMode
-                        ? 'Free Build · Instant zero-cost craft · Hold / Alt+Click Capypedia'
-                        : 'Tap Select · Press Craft below · Hold / Alt+Click Capypedia',
+                      hint:
+                        snap.freeBuildMode && handCraftable
+                          ? 'Free Build · Instant zero-cost craft · Hold / Alt+Click Capypedia'
+                          : !handCraftable
+                            ? `${station.hint} · Hold / Alt+Click Capypedia`
+                            : 'Tap Select · Press Craft below · Hold / Alt+Click Capypedia',
                     });
                   return (
                     <CapytorioSlotTile
@@ -991,10 +1047,15 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                       suppressNativeTitle
                       testId={`capytorio-craft-recipe-${rec.id}`}
                       label={outMeta.shortName}
-                      title={`Select ${rec.name} (×${rec.resultCount})`}
+                      title={
+                        handCraftable
+                          ? `Select ${rec.name} (×${rec.resultCount})`
+                          : `Select ${rec.name} (×${rec.resultCount} · Made in ${station.stationLabel})`
+                      }
                       count={`×${rec.resultCount}`}
                       selected={isSelected}
-                      accent={canAfford ? 'craftable' : 'missing'}
+                      dimmed={!handCraftable && !isSelected}
+                      accent={handCraftable ? (canAfford ? 'craftable' : 'missing') : 'machine'}
                       machineType={placeable?.baseType}
                       variantItemId={rec.result}
                       itemShape={shape}
@@ -1063,12 +1124,15 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
             (craftGroup !== 'lua' || Boolean(craftNeedle)) &&
             (() => {
               const shownRecipe = highlightedRecipe;
+              const shownHandCraftable = isRecipeHandCraftable(shownRecipe, snap.freeBuildMode);
+              const detailHandCraftable = isRecipeHandCraftable(detailRecipe, snap.freeBuildMode);
+              const shownStation = resolveCraftRecipeStation(shownRecipe);
               const maxCraftable = computeMaxCraftableForRecipe(
                 snap.pocketItems,
                 detailRecipe,
                 snap.freeBuildMode
               );
-              const canCraft = maxCraftable > 0;
+              const canCraft = detailHandCraftable && maxCraftable > 0;
               const shownStock = snap.pocketItems[shownRecipe.result] ?? 0;
               const shownPlaceable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[shownRecipe.result];
               const shownFp = shownPlaceable
@@ -1081,12 +1145,22 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                 >
                   {/* Dedicated prominent highlighted recipe title line */}
                   <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
-                    <span
-                      data-testid="capytorio-craft-highlighted-name"
-                      className="text-xs font-bold text-[#f4b054] truncate"
-                    >
-                      {shownRecipe.name}
-                    </span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        data-testid="capytorio-craft-highlighted-name"
+                        className="text-xs font-bold text-[#f4b054] truncate"
+                      >
+                        {shownRecipe.name}
+                      </span>
+                      {!shownHandCraftable && (
+                        <span
+                          data-testid="capytorio-craft-station-badge"
+                          className="px-1.5 py-0.5 rounded-[2px] font-mono text-[9px] bg-[#192230] border border-[#4a6280]/75 text-[#a7c4e6] whitespace-nowrap shrink-0"
+                        >
+                          Made in: {shownStation.stationLabel}
+                        </span>
+                      )}
+                    </div>
                     <span className="text-[10px] font-mono tabular-nums text-[#9aa0ac] shrink-0">
                       ×{shownRecipe.resultCount} · {shownRecipe.craftTimeSec}s
                       {shownFp ? ` · ${shownFp.width}×${shownFp.height}` : ''}
@@ -1094,77 +1168,106 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
                     </span>
                   </div>
 
-                  {/* Ingredients & Craft buttons */}
+                  {/* Ingredients & Craft / Machine-Only Action Bar */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                      {snap.freeBuildMode ? (
+                      {snap.freeBuildMode && shownHandCraftable ? (
                         <span className="px-1.5 py-0.5 rounded-[2px] font-mono bg-amber-500/15 border border-amber-400/50 text-amber-300">
                           Free Build · No ingredients needed
                         </span>
                       ) : (
-                        shownRecipe.ingredients.map((ing) => {
-                          const have = snap.pocketItems[ing.item] ?? 0;
-                          const ok = have >= ing.count;
-                          return (
+                        <>
+                          {shownRecipe.ingredients.map((ing) => {
+                            const have = snap.pocketItems[ing.item] ?? 0;
+                            const ok = have >= ing.count;
+                            return (
+                              <span
+                                key={ing.item}
+                                className={`px-1.5 py-0.5 rounded-[2px] font-mono tabular-nums border ${
+                                  ok
+                                    ? 'bg-[#162518] border-[#45b649]/65 text-[#86ef92]'
+                                    : 'bg-[#261616] border-[#d9483b]/65 text-[#f2857c]'
+                                }`}
+                              >
+                                {have}/{ing.count} {getCapytorioItemMeta(ing.item).shortName}
+                              </span>
+                            );
+                          })}
+                          {(shownRecipe.fluidIngredients ?? []).map((fIng) => (
                             <span
-                              key={ing.item}
-                              className={`px-1.5 py-0.5 rounded-[2px] font-mono tabular-nums border ${
-                                ok
-                                  ? 'bg-[#162518] border-[#45b649]/65 text-[#86ef92]'
-                                  : 'bg-[#261616] border-[#d9483b]/65 text-[#f2857c]'
-                              }`}
+                              key={fIng.fluid}
+                              className="px-1.5 py-0.5 rounded-[2px] font-mono tabular-nums border bg-[#12202b] border-sky-400/50 text-sky-300"
                             >
-                              {have}/{ing.count} {getCapytorioItemMeta(ing.item).shortName}
+                              {fIng.amount} {getCapytorioItemMeta(fIng.fluid).shortName}
                             </span>
-                          );
-                        })
+                          ))}
+                        </>
                       )}
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        data-testid="capytorio-craft-btn-1"
-                        disabled={!canCraft}
-                        onClick={() => onCraftRecipe(detailRecipe.id, 1, true)}
-                        className={`px-2.5 py-1 rounded-[2px] font-mono font-semibold border ${
-                          canCraft
-                            ? 'bg-[#243426] hover:bg-[#2f4532] border-[#45b649]/75 text-[#86ef92] cursor-pointer'
-                            : 'bg-[#1a1d22] border-[#2f333d] text-[#666d7a] cursor-not-allowed'
-                        }`}
+                    {shownHandCraftable ? (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          data-testid="capytorio-craft-btn-1"
+                          disabled={!canCraft}
+                          onClick={() => onCraftRecipe(detailRecipe.id, 1, true)}
+                          className={`px-2.5 py-1 rounded-[2px] font-mono font-semibold border ${
+                            canCraft
+                              ? 'bg-[#243426] hover:bg-[#2f4532] border-[#45b649]/75 text-[#86ef92] cursor-pointer'
+                              : 'bg-[#1a1d22] border-[#2f333d] text-[#666d7a] cursor-not-allowed'
+                          }`}
+                        >
+                          {snap.freeBuildMode ? 'Free' : 'Craft'}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="capytorio-craft-btn-5"
+                          disabled={!canCraft}
+                          onClick={() => onCraftRecipe(detailRecipe.id, 5, false)}
+                          className={`px-2.5 py-1 rounded-[2px] font-mono ${
+                            canCraft
+                              ? `${CAPYTORIO_BTN_ACTIVE} cursor-pointer`
+                              : 'bg-[#1a1d22] border border-[#2f333d] text-[#666d7a] cursor-not-allowed'
+                          }`}
+                        >
+                          ×5
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="capytorio-craft-btn-all"
+                          disabled={!canCraft}
+                          onClick={() =>
+                            onCraftRecipe(detailRecipe.id, snap.freeBuildMode ? 50 : 9999, false)
+                          }
+                          className={`px-2 py-1 rounded-[2px] font-mono ${
+                            canCraft
+                              ? `${CAPYTORIO_BTN_IDLE} cursor-pointer`
+                              : 'bg-[#1a1d22] border border-[#2f333d] text-[#666d7a] cursor-not-allowed'
+                          }`}
+                        >
+                          {snap.freeBuildMode
+                            ? '×50'
+                            : `All${maxCraftable > 0 ? ` (${maxCraftable})` : ''}`}
+                        </button>
+                      </div>
+                    ) : (
+                      <div
+                        data-testid="capytorio-craft-machine-only-notice"
+                        className="flex flex-wrap items-center gap-1.5 shrink-0"
                       >
-                        {snap.freeBuildMode ? 'Free' : 'Craft'}
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="capytorio-craft-btn-5"
-                        disabled={!canCraft}
-                        onClick={() => onCraftRecipe(detailRecipe.id, 5, false)}
-                        className={`px-2.5 py-1 rounded-[2px] font-mono ${
-                          canCraft
-                            ? `${CAPYTORIO_BTN_ACTIVE} cursor-pointer`
-                            : 'bg-[#1a1d22] border border-[#2f333d] text-[#666d7a] cursor-not-allowed'
-                        }`}
-                      >
-                        ×5
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="capytorio-craft-btn-all"
-                        disabled={!canCraft}
-                        onClick={() =>
-                          onCraftRecipe(detailRecipe.id, snap.freeBuildMode ? 50 : 9999, false)
-                        }
-                        className={`px-2 py-1 rounded-[2px] font-mono ${
-                          canCraft
-                            ? `${CAPYTORIO_BTN_IDLE} cursor-pointer`
-                            : 'bg-[#1a1d22] border border-[#2f333d] text-[#666d7a] cursor-not-allowed'
-                        }`}
-                      >
-                        {snap.freeBuildMode
-                          ? '×50'
-                          : `All${maxCraftable > 0 ? ` (${maxCraftable})` : ''}`}
-                      </button>
-                    </div>
+                        <span className="text-[10px] font-mono text-[#a7c4e6]">
+                          {shownStation.hint} · Cannot hand-craft
+                        </span>
+                        <button
+                          type="button"
+                          data-testid="capytorio-craft-machine-pedia-btn"
+                          onClick={() => onOpenPedia(detailRecipe.result)}
+                          className={`px-2 py-0.5 rounded-[2px] font-mono text-[9.5px] cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
+                        >
+                          Capypedia
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               );
