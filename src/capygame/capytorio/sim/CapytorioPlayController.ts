@@ -7338,6 +7338,14 @@ export class CapytorioPlayController {
       typeof window !== 'undefined' && Number.isFinite(window.innerHeight) && window.innerHeight > 0
         ? window.innerHeight
         : 1080;
+    const viewportAspect =
+      Number.isFinite(this.host.camera.aspect) && this.host.camera.aspect > 0
+        ? this.host.camera.aspect
+        : typeof window !== 'undefined' &&
+            Number.isFinite(window.innerWidth) &&
+            window.innerWidth > 0
+          ? window.innerWidth / viewportH
+          : 16 / 9;
     capyRenderer?.sync(
       this.host.capytorioEngine,
       zone.x + renderCamLocalX,
@@ -7348,7 +7356,8 @@ export class CapytorioPlayController {
       activeAltitudeRadius,
       this.host.camera.quaternion,
       this.host.camera.fov,
-      viewportH
+      viewportH,
+      viewportAspect
     );
     // Zero-alloc sync of 3D Space Platform orbital craft markers in CapySol solar system
     const spaceEngine = this.host.capytorioUniverse?.spacePlatformEngine;

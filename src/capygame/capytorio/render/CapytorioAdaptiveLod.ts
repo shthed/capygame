@@ -367,3 +367,152 @@ export function computeCapytorioVisibleTileRadius(
   const quantized = Math.ceil(Math.max(24, scaled) / 8) * 8;
   return Math.max(24, Math.min(CAPYTORIO_MAX_VIEW_RADIUS_TILES, quantized));
 }
+
+export const CAPYTORIO_CLIFF_MAX_ALTITUDE_M = 2800;
+export const CAPYTORIO_MAX_CLIFF_HALF_EXTENT_TILES = 420;
+const CLIFF_FRUSTUM_PADDING_TILES = 16;
+
+export interface CapytorioTileWindowBounds {
+  minGx: number;
+  maxGx: number;
+  minGz: number;
+  maxGz: number;
+}
+
+export interface CapytorioCameraQuatLike {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly w: number;
+}
+
+/**
+ * Computes the tile-coordinate bounding rectangle `[minGx..maxGx, minGz..maxGz]` visible inside the
+ * current camera perspective frustum (testing both `y = -4m` valley floors and `y = +9m` upper
+ * cliff plateau rims). Independent of tree/FPS `viewDistanceScale` so visible cliffs never disappear
+ * near screen edges under panning, wide aspect ratios, oblique pitch, or adaptive FPS throttling.
+ * Zero heap allocations: mutates `out` in place.
+ */
+export function computeCapytorioCliffFrustumBounds(
+  camTargetX: number,
+  camTargetZ: number,
+  worldOriginX: number,
+  worldOriginZ: number,
+  tileSize: number,
+  altitudeRadius: number,
+  fovDeg: number,
+  aspect: number,
+  cameraQuat: CapytorioCameraQuatLike | undefined,
+  out: CapytorioTileWindowBounds
+): CapytorioTileWindowBounds {
+  const safeTile = tileSize > 0 ? tileSize : 2;
+  const centerGx = Math.round((camTargetX - worldOriginX) / safeTile);
+  const centerGz = Math.round((camTargetZ - worldOriginZ) / safeTile);
+  const safeAlt = Number.isFinite(altitudeRadius) ? Math.max(8, altitudeRadius) : 26;
+  const safeFov = Number.isFinite(fovDeg) ? Math.max(25, Math.min(110, fovDeg)) : 58;
+  const safeAspect = Number.isFinite(aspect) ? Math.max(0.4, Math.min(4.5, aspect)) : 16 / 9;
+
+  // Orthonormal camera basis (defaulting to 68-degree oblique view when cameraQuat is omitted)
+  let rx = 1;
+  let ry = 0;
+  let rz = 0;
+  let ux = 0;
+  let uy = 0.3746065934;
+  let uz = -0.9271838546;
+  let fx = 0;
+  let fy = -0.9271838546;
+  let fz = -0.3746065934;
+
+  if (cameraQuat) {
+    const qx = cameraQuat.x;
+    const qy = cameraQuat.y;
+    const qz = cameraQuat.z;
+    const qw = cameraQuat.w;
+    rx = 1 - 2 * (qy * qy + qz * qz);
+    ry = 2 * (qx * qy + qw * qz);
+    rz = 2 * (qx * qz - qw * qy);
+    ux = 2 * (qx * qy - qw * qz);
+    uy = 1 - 2 * (qx * qx + qz * qz);
+    uz = 2 * (qy * qz + qw * qx);
+    fx = -2 * (qx * qz + qw * qy);
+    fy = -2 * (qy * qz - qw * qx);
+    fz = -(1 - 2 * (qx * qx + qy * qy));
+  }
+
+  const eyeX = camTargetX - fx * safeAlt;
+  const eyeY = Math.max(2, -fy * safeAlt);
+  const eyeZ = camTargetZ - fz * safeAlt;
+
+  const tanHalfV = Math.tan((safeFov * 0.5 * Math.PI) / 180);
+  const tanHalfH = tanHalfV * safeAspect;
+  const maxSpanM = Math.max(260, Math.min(CAPYTORIO_MAX_CLIFF_HALF_EXTENT_TILES * safeTile, safeAlt * 2.5 + 240));
+  const maxRayDistM = maxSpanM * 1.45;
+
+  let minWorldX = camTargetX;
+  let maxWorldX = camTargetX;
+  let minWorldZ = camTargetZ;
+  let maxWorldZ = camTargetZ;
+
+  for (let ci = 0; ci < 4; ci++) {
+    const sx = (ci & 1) === 0 ? -1 : 1;
+    const sy = (ci & 2) === 0 ? -1 : 1;
+    const rawDx = fx + sx * tanHalfH * rx + sy * tanHalfV * ux;
+    const rawDy = fy + sx * tanHalfH * ry + sy * tanHalfV * uy;
+    const rawDz = fz + sx * tanHalfH * rz + sy * tanHalfV * uz;
+    const len = Math.hypot(rawDx, rawDy, rawDz) || 1;
+    const dx = rawDx / len;
+    const dy = rawDy / len;
+    const dz = rawDz / len;
+
+    for (let pi = 0; pi < 2; pi++) {
+      const planeY = pi === 0 ? -4.0 : 9.0;
+      let hitX: number;
+      let hitZ: number;
+      if (dy < -0.08) {
+        const tRaw = (planeY - eyeY) / dy;
+        const t = tRaw <= 0 ? maxRayDistM : Math.min(maxRayDistM, tRaw);
+        hitX = eyeX + dx * t;
+        hitZ = eyeZ + dz * t;
+      } else {
+        const horizLen = Math.hypot(dx, dz) || 1;
+        hitX = eyeX + (dx / horizLen) * maxSpanM;
+        hitZ = eyeZ + (dz / horizLen) * maxSpanM;
+      }
+      const offX = Math.max(-maxSpanM, Math.min(maxSpanM, hitX - camTargetX));
+      const offZ = Math.max(-maxSpanM, Math.min(maxSpanM, hitZ - camTargetZ));
+      const wx = camTargetX + offX;
+      const wz = camTargetZ + offZ;
+      if (wx < minWorldX) minWorldX = wx;
+      if (wx > maxWorldX) maxWorldX = wx;
+      if (wz < minWorldZ) minWorldZ = wz;
+      if (wz > maxWorldZ) maxWorldZ = wz;
+    }
+  }
+
+  const floorHalfTiles = Math.max(
+    48,
+    Math.min(160, Math.round(safeAlt * 0.35 + 24))
+  );
+  const rawMinGx = Math.floor((minWorldX - worldOriginX) / safeTile) - CLIFF_FRUSTUM_PADDING_TILES;
+  const rawMaxGx = Math.ceil((maxWorldX - worldOriginX) / safeTile) + CLIFF_FRUSTUM_PADDING_TILES;
+  const rawMinGz = Math.floor((minWorldZ - worldOriginZ) / safeTile) - CLIFF_FRUSTUM_PADDING_TILES;
+  const rawMaxGz = Math.ceil((maxWorldZ - worldOriginZ) / safeTile) + CLIFF_FRUSTUM_PADDING_TILES;
+
+  out.minGx = Math.max(
+    centerGx - CAPYTORIO_MAX_CLIFF_HALF_EXTENT_TILES,
+    Math.min(centerGx - floorHalfTiles, rawMinGx)
+  );
+  out.maxGx = Math.min(
+    centerGx + CAPYTORIO_MAX_CLIFF_HALF_EXTENT_TILES,
+    Math.max(centerGx + floorHalfTiles, rawMaxGx)
+  );
+  out.minGz = Math.max(
+    centerGz - CAPYTORIO_MAX_CLIFF_HALF_EXTENT_TILES,
+    Math.min(centerGz - floorHalfTiles, rawMinGz)
+  );
+  out.maxGz = Math.min(
+    centerGz + CAPYTORIO_MAX_CLIFF_HALF_EXTENT_TILES,
+    Math.max(centerGz + floorHalfTiles, rawMaxGz)
+  );
+  return out;
+}

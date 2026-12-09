@@ -860,10 +860,11 @@ function classifyCapytorioTreeStyle(name: string): CapytorioTreeStyleCode {
 
 const CHUNK_SIZE = 32;
 const CHUNK_TILES = CHUNK_SIZE * CHUNK_SIZE;
-const MAX_CACHED_FULL_CHUNKS = 384;
+const MAX_CACHED_FULL_CHUNKS = 1024;
 const MAX_CACHED_OVERVIEW_CHUNKS = 128;
 
 const EMPTY_SPAWNER_COORDS = new Int16Array(0);
+const EMPTY_CLIFF_TILE_INDICES = new Uint16Array(0);
 
 /** Guaranteed cliff-free starting sanctuary radius (tiles) around `(0, 0)` on Capys World so starter tutorials and ore patches are never blocked. */
 export const CAPYTORIO_CAPYS_WORLD_CLIFF_SANCTUARY_RADIUS = 42;
@@ -874,6 +875,22 @@ const EMPTY_CLIFF_MASK = new Uint8Array(CHUNK_TILES);
 const EMPTY_CLIFF_TERRACE = new Int16Array(CHUNK_TILES);
 const CLIFF_EVAL_XS = new Float32Array(CHUNK_TILES);
 const CLIFF_EVAL_YS = new Float32Array(CHUNK_TILES);
+
+function buildChunkCliffTileIndices(cliffMask: Uint8Array): Uint16Array {
+  let count = 0;
+  for (let i = 0; i < cliffMask.length; i++) {
+    if (cliffMask[i] > 0) count++;
+  }
+  if (count === 0) return EMPTY_CLIFF_TILE_INDICES;
+  const indices = new Uint16Array(count);
+  let w = 0;
+  for (let i = 0; i < cliffMask.length; i++) {
+    if (cliffMask[i] > 0) {
+      indices[w++] = i;
+    }
+  }
+  return indices;
+}
 
 interface CachedNauvisChunk {
   cx: number;
@@ -888,6 +905,8 @@ interface CachedNauvisChunk {
   spawnerCoords: Int16Array;
   /** Per-tile procedural cliff code (`0` = none, `1..20` = exact Factorio CliffOrientation index + 1). */
   cliffMask: Uint8Array;
+  /** Local tile indices (`0..1023`) where `cliffMask[idx] > 0` for fast chunk-level cliff rendering. */
+  cliffTileIndices: Uint16Array;
   /** Quantized Factorio contour terrace level per tile (`0, 1, 2...` above cliff_elevation_0). */
   cliffTerrace: Int16Array;
 }
@@ -1433,6 +1452,7 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
     }
   }
 
+  const cliffTileIndices = buildChunkCliffTileIndices(cliffMask);
   const chunk: CachedNauvisChunk = {
     cx,
     cy,
@@ -1444,6 +1464,7 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
     treeOffZ,
     spawnerCoords: spawnerCoordsTemp ? Int16Array.from(spawnerCoordsTemp) : EMPTY_SPAWNER_COORDS,
     cliffMask,
+    cliffTileIndices,
     cliffTerrace,
   };
 
@@ -1484,6 +1505,19 @@ export function sampleCapytorioBiterSpawnersInChunk(cx: number, cy: number): Int
     return EMPTY_SPAWNER_COORDS;
   }
   return getOrGenerateFullChunk(k, Math.trunc(cx), Math.trunc(cy)).spawnerCoords;
+}
+
+/**
+ * Returns cached local tile indices (`0..1023`, `idx = ly * 32 + lx`) that contain a cliff in
+ * chunk `(cx, cy)`. Zero-allocation on cached chunks; returns an empty shared `Uint16Array` when
+ * the chunk (or planet) contains no cliffs.
+ */
+export function getCapytorioChunkCliffTileIndices(cx: number, cy: number): Uint16Array {
+  const k = ensureActiveKernel();
+  if (k.planetId === 'penguin_world' || (k.config.cliffRichness ?? 1) <= 0) {
+    return EMPTY_CLIFF_TILE_INDICES;
+  }
+  return getOrGenerateFullChunk(k, Math.trunc(cx), Math.trunc(cy)).cliffTileIndices;
 }
 
 /**
@@ -1646,6 +1680,10 @@ export function injectPrebakedCapytorioGameplayChunk(
   if (k.fullChunks.has(key)) {
     return true;
   }
+  const cliffMask =
+    payload.cliffMask && payload.cliffMask.length === CHUNK_TILES
+      ? payload.cliffMask
+      : EMPTY_CLIFF_MASK;
   const chunk: CachedNauvisChunk = {
     cx,
     cy,
@@ -1656,10 +1694,8 @@ export function injectPrebakedCapytorioGameplayChunk(
     treeOffX: payload.treeOffX,
     treeOffZ: payload.treeOffZ,
     spawnerCoords: payload.spawnerCoords ?? EMPTY_SPAWNER_COORDS,
-    cliffMask:
-      payload.cliffMask && payload.cliffMask.length === CHUNK_TILES
-        ? payload.cliffMask
-        : EMPTY_CLIFF_MASK,
+    cliffMask,
+    cliffTileIndices: buildChunkCliffTileIndices(cliffMask),
     cliffTerrace:
       payload.cliffTerrace && payload.cliffTerrace.length === CHUNK_TILES
         ? payload.cliffTerrace
