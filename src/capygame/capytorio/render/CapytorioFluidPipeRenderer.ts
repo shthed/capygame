@@ -14,6 +14,7 @@ import {
   getCapytorioPlacementAnchor,
   resolveCapytorioPlaceableSpec,
   type CapytorioFactoryEngine,
+  type CapytorioMachine,
 } from '../sim/CapytorioFactoryEngine';
 import {
   createUndergroundPipeFocusScratch,
@@ -207,6 +208,11 @@ export class CapytorioFluidPipeRenderer {
   public highlightedConduitCount = 0;
   public highlightedTunnelDashCount = 0;
   public partnerHighlightVisible = false;
+
+  /** Cached subset of fluid & heat machines rebuilt only when topologyRevision changes. */
+  private cachedFluidHeatEngine: CapytorioFactoryEngine | null = null;
+  private cachedFluidHeatTopoRev = -1;
+  private readonly cachedFluidHeatMachines: CapytorioMachine[] = [];
 
   constructor() {
     this.root.name = 'CapytorioFluidPipeRoot';
@@ -506,9 +512,34 @@ export class CapytorioFluidPipeRenderer {
       isCapytorioFluidEntityVariant(engine.selectedTool);
     const showPortOverlays = engine.altModeEnabled || holdingFluidTool;
 
-    for (const m of engine.machines.values()) {
-      const v = m.variantItemId;
-      if (!v) continue;
+    if (
+      engine !== this.cachedFluidHeatEngine ||
+      engine.topologyRevision !== this.cachedFluidHeatTopoRev
+    ) {
+      this.cachedFluidHeatEngine = engine;
+      this.cachedFluidHeatTopoRev = engine.topologyRevision;
+      this.cachedFluidHeatMachines.length = 0;
+      for (const m of engine.machines.values()) {
+        const v = m.variantItemId;
+        if (!v) continue;
+        if (v === 'heat_pipe') {
+          this.cachedFluidHeatMachines.push(m);
+          continue;
+        }
+        if (!isCapytorioFluidEntityVariant(v)) continue;
+        if (
+          (v === 'electric_mining_drill' || v === 'big_mining_drill') &&
+          !engine.doesMiningDrillRequireFluid(m.gx, m.gz, v)
+        ) {
+          continue;
+        }
+        this.cachedFluidHeatMachines.push(m);
+      }
+    }
+
+    for (let mi = 0; mi < this.cachedFluidHeatMachines.length; mi++) {
+      const m = this.cachedFluidHeatMachines[mi];
+      const v = m.variantItemId!;
 
       if (v === 'heat_pipe') {
         const wx = capytorioGridToWorldX(m.gx);
@@ -1226,5 +1257,7 @@ export class CapytorioFluidPipeRenderer {
     this.partnerBeaconGeo.dispose();
     this.partnerBeaconMat.dispose();
     this.partnerPointerMat.dispose();
+    this.cachedFluidHeatEngine = null;
+    this.cachedFluidHeatMachines.length = 0;
   }
 }

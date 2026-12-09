@@ -209,3 +209,53 @@ test('Factorio parity wave 3: logistic bot flight spoilage & freshness delivery 
   const legSec = getEffectiveSpoilDurationSec('yuzu_mash', 'legendary');
   assert.ok(Math.abs(legSec - normSec * 2.5) < 1e-3, 'Legendary spoilables must last 2.5x longer');
 });
+
+test('CapytorioSpoilageSystem: cached non-spoilable belt/buffer items stay intact while spoilable & quality items still decay', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+
+  // Belt carrying both non-spoilable ore and spoilable normal + legendary yuzu_mash
+  const belt = engine.placeMachine('transport_belt', 0, 0, 1).machine!;
+  belt.beltItems.push(
+    { item: 'iron_ore', lane: 0, progress: 0.2 },
+    { item: 'copper_plate@rare', lane: 1, progress: 0.4 },
+    { item: 'yuzu_mash', lane: 0, progress: 0.6, spoilage01: 0.5 },
+    { item: 'yuzu_mash@legendary', lane: 1, progress: 0.8, spoilage01: 0.5 }
+  );
+
+  // Chest holding non-spoilable iron plates alongside spoilable yuzu_mash
+  const chest = engine.placeMachine('steel_chest', 4, 0, 0).machine!;
+  chest.outputBuffer.iron_plate = 20;
+  chest.outputBuffer.yuzu_mash = 5;
+  const cKey = CapytorioSpoilageSystem.chestSlotKey(chest.id, 'yuzu_mash');
+  engine.spoilageSystem.insertIntoContainerSlots(cKey, 'yuzu_mash', 5, 0.5);
+
+  // Step multiple ticks to exercise the cached raw-key lookup and empty/non-empty container paths
+  for (let i = 0; i < 20; i++) {
+    engine.step(0.5);
+  }
+
+  const ironBeltItem = belt.beltItems.find((it) => it.item === 'iron_ore');
+  const rareCopperBeltItem = belt.beltItems.find((it) => it.item === 'copper_plate@rare');
+  const normalMashItem = belt.beltItems.find((it) => it.item === 'yuzu_mash');
+  const legMashItem = belt.beltItems.find((it) => it.item === 'yuzu_mash@legendary');
+
+  assert.ok(ironBeltItem, 'Non-spoilable belt item must remain on belt');
+  assert.equal(ironBeltItem.spoilage01, undefined, 'Non-spoilable belt item must not acquire spoilage01');
+  assert.ok(rareCopperBeltItem, 'Non-spoilable quality belt item must remain on belt');
+  assert.equal(rareCopperBeltItem.spoilage01, undefined);
+  assert.ok(normalMashItem && legMashItem, 'Spoilable belt items must remain on belt before full decay');
+
+  const normalFresh = normalMashItem.spoilage01 ?? 1;
+  const legendaryFresh = legMashItem.spoilage01 ?? 1;
+  assert.ok(normalFresh < 0.5, `Normal yuzu_mash on belt must decay (got ${normalFresh.toFixed(4)})`);
+  assert.ok(legendaryFresh < 0.5, `Legendary yuzu_mash on belt must decay (got ${legendaryFresh.toFixed(4)})`);
+  assert.ok(
+    legendaryFresh > normalFresh,
+    `Legendary yuzu_mash (${legendaryFresh.toFixed(4)}) must decay slower than normal (${normalFresh.toFixed(4)})`
+  );
+
+  assert.equal(chest.outputBuffer.iron_plate, 20, 'Non-spoilable chest item must remain intact');
+  const chestFresh = engine.spoilageSystem.peekContainerSlotFreshness01(cKey, 'default');
+  assert.ok(chestFresh < 0.5, `Spoilable chest item must decay (got ${chestFresh.toFixed(4)})`);
+});

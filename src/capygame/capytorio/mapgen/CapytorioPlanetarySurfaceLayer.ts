@@ -595,7 +595,7 @@ uniform vec3 uHazeColor;`
     this.hazeColorScratch.copy(this.hazeColorDay).lerp(this.hazeColorHigh, highAtmoMix);
 
     const frameStartMs = typeof performance !== 'undefined' ? performance.now() : 0;
-    const bakeBudgetMs = !this.hasCompletedInitialWarmup ? 16.0 : fpsHealthy ? 9.5 : 3.0;
+    const bakeBudgetMs = !this.hasCompletedInitialWarmup ? 4.0 : fpsHealthy ? 3.5 : 1.5;
     let totalChunksBakedThisFrame = 0;
     const workerAvailable = this.terrainWorker.isWorkerActive();
     // Never dissolve outer clipmap rings into a transparent void before the baked planet globe map is ready!
@@ -669,7 +669,7 @@ uniform vec3 uHazeColor;`
           if (useWorkerForRing) {
             const canSyncBakeInner =
               s < 4 &&
-              (totalChunksBakedThisFrame < 2 ||
+              (totalChunksBakedThisFrame < 1 ||
                 typeof performance === 'undefined' ||
                 performance.now() - frameStartMs < bakeBudgetMs);
             const readyRgba = canSyncBakeInner
@@ -708,7 +708,7 @@ uniform vec3 uHazeColor;`
           }
 
           if (
-            totalChunksBakedThisFrame >= (cfg.scale >= 2 ? 4 : 2) &&
+            totalChunksBakedThisFrame >= 1 &&
             typeof performance !== 'undefined' &&
             performance.now() - frameStartMs >= bakeBudgetMs
           ) {

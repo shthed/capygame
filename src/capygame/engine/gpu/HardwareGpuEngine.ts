@@ -1394,20 +1394,33 @@ export class HardwareGpuEngine {
 
   public render(): void {
     if (this.contextLost) return;
-    if (this.isPostProcessingRunning() && this.composer) {
-      try {
-        this.composer.render();
-      } catch {
-        // Trip circuit-breaker and fall back cleanly to direct rendering until preset change or context restore
-        this.composerFaulted = true;
-        this.disposeComposerTargets();
-        this.renderer.setRenderTarget(null);
+    const info = this.renderer.info;
+    const canAccumulateRenderInfo = Boolean(info && typeof info.reset === 'function');
+    const prevAutoReset = canAccumulateRenderInfo ? info.autoReset : true;
+    if (canAccumulateRenderInfo) {
+      info.autoReset = false;
+      info.reset();
+    }
+    try {
+      if (this.isPostProcessingRunning() && this.composer) {
+        try {
+          this.composer.render();
+        } catch {
+          // Trip circuit-breaker and fall back cleanly to direct rendering until preset change or context restore
+          this.composerFaulted = true;
+          this.disposeComposerTargets();
+          this.renderer.setRenderTarget(null);
+          this.renderer.render(this.scene, this.camera);
+        }
+      } else {
         this.renderer.render(this.scene, this.camera);
       }
-    } else {
-      this.renderer.render(this.scene, this.camera);
+      this.renderCrispOverlayPass();
+    } finally {
+      if (canAccumulateRenderInfo) {
+        info.autoReset = prevAutoReset;
+      }
     }
-    this.renderCrispOverlayPass();
   }
 
   public handleResize(width: number, height: number): void {

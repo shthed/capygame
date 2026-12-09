@@ -217,6 +217,141 @@ const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
 const _growWhiteColor = new THREE.Color(0xffffff);
 const _cliffViewBoundsScratch: CapytorioTileWindowBounds = { minGx: 0, maxGx: 0, minGz: 0, maxGz: 0 };
+const _viewFrustumScratch = new THREE.Frustum();
+const _frustumProjMatrixScratch = new THREE.Matrix4();
+const _invCamMatrixScratch = new THREE.Matrix4();
+const _cullSphereScratch = new THREE.Sphere();
+const _animPartSetScratch = new Set<THREE.Object3D>();
+interface CachedItemRenderInfo {
+  shape: CapytorioItemShape;
+  r: number;
+  g: number;
+  b: number;
+}
+const _itemRenderInfoCache = new Map<string, CachedItemRenderInfo>();
+
+function getCachedItemRenderInfo(itemId: string): CachedItemRenderInfo {
+  const cached = _itemRenderInfoCache.get(itemId);
+  if (cached) return cached;
+  const meta = getCapytorioItemMeta(itemId);
+  const shape = meta.shape ?? resolveCapytorioItemShape(itemId, meta.category);
+  _color.setHex(meta.colorHex);
+  const info: CachedItemRenderInfo = { shape, r: _color.r, g: _color.g, b: _color.b };
+  if (_itemRenderInfoCache.size < 1024) {
+    _itemRenderInfoCache.set(itemId, info);
+  }
+  return info;
+}
+
+/**
+ * Writes a uniform-scale YXZ(rx, ry, 0) transform + linear RGB directly into an InstancedMesh's
+ * typed arrays (bit-identical to Object3D.updateMatrix() + setMatrixAt + setColorAt, zero trig for flat straight belts).
+ */
+function writeBeltItemMatrixAndColor(
+  instMesh: THREE.InstancedMesh,
+  idx: number,
+  x: number,
+  y: number,
+  z: number,
+  rx: number,
+  cosY: number,
+  sinY: number,
+  scale: number,
+  r: number,
+  g: number,
+  b: number
+): void {
+  const matArr = instMesh.instanceMatrix.array as Float32Array;
+  const o = idx * 16;
+  const cys = cosY * scale;
+  const sys = sinY * scale;
+  if (rx === 0) {
+    matArr[o] = cys;
+    matArr[o + 1] = 0;
+    matArr[o + 2] = -sys;
+    matArr[o + 3] = 0;
+    matArr[o + 4] = 0;
+    matArr[o + 5] = scale;
+    matArr[o + 6] = 0;
+    matArr[o + 7] = 0;
+    matArr[o + 8] = sys;
+    matArr[o + 9] = 0;
+    matArr[o + 10] = cys;
+    matArr[o + 11] = 0;
+  } else {
+    const cx = Math.cos(rx);
+    const sx = Math.sin(rx);
+    matArr[o] = cys;
+    matArr[o + 1] = 0;
+    matArr[o + 2] = -sys;
+    matArr[o + 3] = 0;
+    matArr[o + 4] = sys * sx;
+    matArr[o + 5] = cx * scale;
+    matArr[o + 6] = cys * sx;
+    matArr[o + 7] = 0;
+    matArr[o + 8] = sys * cx;
+    matArr[o + 9] = -sx * scale;
+    matArr[o + 10] = cys * cx;
+    matArr[o + 11] = 0;
+  }
+  matArr[o + 12] = x;
+  matArr[o + 13] = y;
+  matArr[o + 14] = z;
+  matArr[o + 15] = 1;
+
+  if (instMesh.instanceColor) {
+    const colArr = instMesh.instanceColor.array as Float32Array;
+    const co = idx * 3;
+    colArr[co] = r;
+    colArr[co + 1] = g;
+    colArr[co + 2] = b;
+  }
+}
+
+/**
+ * Bakes local matrices once and disables `matrixAutoUpdate` on all static chassis child meshes
+ * inside a pooled composite machine group so `scene.updateMatrixWorld()` skips ~90% of nodes.
+ * Animated joints (inserter arms, spinning gears/augers/flywheels/rotors/drones) keep explicit updates.
+ */
+function freezeStaticMachineGroupMatrices(group: THREE.Group): void {
+  _animPartSetScratch.clear();
+  const ud = group.userData;
+  const addPart = (p: unknown) => {
+    if (p && typeof p === 'object' && 'isObject3D' in (p as object)) {
+      _animPartSetScratch.add(p as THREE.Object3D);
+    }
+  };
+  addPart(ud.spinPart);
+  addPart(ud.gearA);
+  addPart(ud.gearB);
+  addPart(ud.pressHead);
+  addPart(ud.flywheel);
+  addPart(ud.gateLeaf);
+  addPart(ud.labRingA);
+  addPart(ud.labRingB);
+  addPart(ud.nuclearCore);
+  addPart(ud.splitRotorL);
+  addPart(ud.splitRotorR);
+  // Note: inserter joints (turret/shoulderPivot/elbowPivot/wristPivot/heldMount/jawL/jawR) are
+  // explicitly updated via updateMatrix() only when IK pose changes; keep sentry turret auto-updating.
+  if (ud.isSentryTurret) {
+    addPart(ud.turret);
+  }
+  const roboDrones = ud.roboDrones as THREE.Object3D[] | undefined;
+  if (roboDrones) {
+    for (let i = 0; i < roboDrones.length; i++) addPart(roboDrones[i]);
+  }
+  group.traverse((obj) => {
+    obj.updateMatrix();
+    if (!_animPartSetScratch.has(obj)) {
+      obj.matrixAutoUpdate = false;
+    }
+  });
+  _animPartSetScratch.clear();
+}
+
+const DIR_COS_Y: readonly number[] = [1, 0, -1, 0];
+const DIR_SIN_Y: readonly number[] = [0, -1, 0, 1];
 const _activeKeysScratch = new Set<string>();
 const _blueprintStockScratch = new Map<string, number>();
 const _blueprintPlannedTilesScratch = new Set<string>();
@@ -690,12 +825,16 @@ function shouldMirrorFluidBuildingX(variantItemId?: string): boolean {
 function syncAsymmetricBuildingFlip(group: THREE.Group, flipped: boolean): void {
   const chute = group.userData.asymmetricChute as THREE.Object3D | undefined;
   if (!chute) return;
+  if (group.userData.appliedFlipped === flipped) return;
+  group.userData.appliedFlipped = flipped;
   const sideSign = flipped ? 1 : -1;
   const halfTile = CAPYTORIO_TILE_SIZE * 0.5;
   chute.position.x = sideSign * halfTile;
+  chute.updateMatrix();
   const mirrorPart = group.userData.asymmetricMirrorPart as THREE.Object3D | undefined;
   if (mirrorPart) {
     mirrorPart.position.x = -sideSign * (halfTile * 0.96);
+    mirrorPart.updateMatrix();
   }
   const leftPart = group.userData.asymmetricLeftPart as THREE.Object3D | undefined;
   if (leftPart) {
@@ -2202,9 +2341,26 @@ export class Capytorio3DRenderer {
   private miningAreaOverlayInstanced: THREE.InstancedMesh;
   private lastMiningAreaOverlayCount = 0;
   private lastDeckGroundHeightRev = -1;
+  private lastDeckClearedCliffsRev = -1;
   private lastDeckGroundRebuildTimeSec = -999;
   private lastTerrainGroundHeightRev = -1;
+  private lastTerrainClearedCliffsRev = -1;
+  private lastTerrainGroundRebuildTimeSec = -999;
+  private readonly cachedOrePropGx = new Int32Array(MAX_ORE_INSTANCES);
+  private readonly cachedOrePropGz = new Int32Array(MAX_ORE_INSTANCES);
+  private cachedOrePropCount = 0;
   private lastBeltGroundHeightRev = -1;
+  private lastBeltGroundRebuildTimeSec = -999;
+  // Per-topology cached belt curve shapes & per-height-revision cached belt slopes (zero per-frame allocations)
+  private beltCurveCacheEngine: CapytorioFactoryEngine | null = null;
+  private beltCurveCacheTopoRev = -1;
+  private readonly beltCurveCache = new Map<number, CapytorioBeltCurveShape>();
+  private beltSlopeCacheEngine: CapytorioFactoryEngine | null = null;
+  private beltSlopeCacheTopoRev = -1;
+  private beltSlopeCacheHeightRev = -1;
+  private readonly beltSlopeCache = new Map<number, CapytorioBeltSlopeInfo>();
+  private readonly beltSlopePool: CapytorioBeltSlopeInfo[] = [];
+  private beltSlopePoolUsed = 0;
   private fallenTreeTrunkInstanced: THREE.InstancedMesh;
   private fallenTreeCanopyInstanced: THREE.InstancedMesh;
   private fallenTreeOrangeInstanced: THREE.InstancedMesh;
@@ -4041,24 +4197,70 @@ export class Capytorio3DRenderer {
     return next;
   }
 
+  private getCachedBeltCurveShape(
+    engine: CapytorioFactoryEngine,
+    m: CapytorioMachine
+  ): CapytorioBeltCurveShape {
+    const cached = this.beltCurveCache.get(m.id);
+    if (cached !== undefined) return cached;
+    const shape = getBeltCurveShape(engine.occupancyGrid, m);
+    this.beltCurveCache.set(m.id, shape);
+    return shape;
+  }
+
+  private getCachedBeltSlopeInfo(
+    engine: CapytorioFactoryEngine,
+    m: CapytorioMachine
+  ): CapytorioBeltSlopeInfo {
+    const cached = this.beltSlopeCache.get(m.id);
+    if (cached !== undefined) return cached;
+    let slot = this.beltSlopePool[this.beltSlopePoolUsed];
+    if (!slot) {
+      slot = {
+        entryY: 0,
+        exitY: 0,
+        midY: 0,
+        deltaY: 0,
+        grade: 0,
+        pitchRad: 0,
+        lenScale: 1,
+        speedMult: 1,
+        bucketGrowth01: 0,
+      };
+      this.beltSlopePool.push(slot);
+    }
+    this.beltSlopePoolUsed++;
+    engine.getBeltTileSlopeInfo(m, slot);
+    this.beltSlopeCache.set(m.id, slot);
+    return slot;
+  }
+
   private emitMachineBeltItems(
     engine: CapytorioFactoryEngine,
     m: CapytorioMachine,
     wx: number,
     wz: number,
     curveShape: CapytorioBeltCurveShape,
-    subPixelShrink: number
+    subPixelShrink: number,
+    precomputedStraightSlope: CapytorioBeltSlopeInfo | null = null
   ): void {
     const fwdDx = DIR_DX[m.dir];
     const fwdDz = DIR_DZ[m.dir];
     const rightDx = -fwdDz;
     const rightDz = fwdDx;
     const rotY = dirToRotY(m.dir);
-    for (let bi = 0; bi < m.beltItems.length; bi++) {
-      const bItem = m.beltItems[bi];
-      const meta = getCapytorioItemMeta(bItem.item);
-      const shape = meta.shape ?? resolveCapytorioItemShape(bItem.item, meta.category);
-      const stackH = Math.max(1, Math.min(4, bItem.stackCount ?? 1));
+    const baseCosY = DIR_COS_Y[m.dir];
+    const baseSinY = DIR_SIN_Y[m.dir];
+    const isStraightBelt = m.type === 'belt' && curveShape === 'straight';
+    const straightSlope = isStraightBelt
+      ? precomputedStraightSlope ?? this.getCachedBeltSlopeInfo(engine, m)
+      : null;
+    const items = m.beltItems;
+    for (let bi = 0; bi < items.length; bi++) {
+      const bItem = items[bi];
+      const info = getCachedItemRenderInfo(bItem.item);
+      const shape = info.shape;
+      const stackH = bItem.stackCount && bItem.stackCount > 1 ? Math.min(4, bItem.stackCount) : 1;
       const idx = _shapeCounts[shape];
       const instMesh = this.ensureItemShapePoolCapacity(shape, idx + stackH);
       const maxCap = instMesh.instanceMatrix.count;
@@ -4089,6 +4291,14 @@ export class Capytorio3DRenderer {
         localX = sideOffsetX + (lane === 1 ? BELT_LANE_OFFSET_M : -BELT_LANE_OFFSET_M);
         localZ = (0.5 - bItem.progress) * CAPYTORIO_TILE_SIZE - edge * 0.42;
         tangentYaw = 0;
+      } else if (
+        isStraightBelt &&
+        bItem.sideGlideX === undefined &&
+        bItem.sideGlideZ === undefined
+      ) {
+        localX = lane === 1 ? BELT_LANE_OFFSET_M : -BELT_LANE_OFFSET_M;
+        localZ = (0.5 - bItem.progress) * CAPYTORIO_TILE_SIZE - edge * 0.42;
+        tangentYaw = 0;
       } else {
         evalBeltItemLocalPose(curveShape, lane, bItem.progress, _itemPoseScratch);
         glideTurn = applyBeltItemSideGlideToPose(bItem, _itemPoseScratch);
@@ -4112,12 +4322,11 @@ export class Capytorio3DRenderer {
       let groundY = 0;
       let slopePitch = 0;
       let bucketLift = 0;
-      if (m.type === 'belt' && curveShape === 'straight' && glideTurn <= 1e-4) {
-        const sInfo = engine.getBeltTileSlopeInfo(m, _beltSlopeScratch);
-        const t = Math.max(0, Math.min(1, bItem.progress));
-        groundY = sInfo.entryY + sInfo.deltaY * t;
-        slopePitch = sInfo.pitchRad;
-        bucketLift = sInfo.bucketGrowth01 * 0.045;
+      if (straightSlope !== null && glideTurn <= 1e-4) {
+        const t = bItem.progress < 0 ? 0 : bItem.progress > 1 ? 1 : bItem.progress;
+        groundY = straightSlope.entryY + straightSlope.deltaY * t;
+        slopePitch = straightSlope.pitchRad;
+        bucketLift = straightSlope.bucketGrowth01 * 0.045;
       } else {
         groundY = engine.sampleGroundHeightWorldLocal(
           worldX - CAPYTORIO_WORLD_ORIGIN_X,
@@ -4125,17 +4334,26 @@ export class Capytorio3DRenderer {
         );
       }
       const baseWorldY = groundY + BELT_SURFACE_Y + rampYOffset + bucketLift - edge * edge * 0.065;
-      _color.setHex(meta.colorHex);
+      const rx = slopePitch + rampPitch - edge * 0.85;
+      const cosY = tangentYaw === 0 ? baseCosY : Math.cos(rotY + tangentYaw);
+      const sinY = tangentYaw === 0 ? baseSinY : Math.sin(rotY + tangentYaw);
       for (let sk = 0; sk < stackH; sk++) {
         const sIdx = _shapeCounts[shape];
         if (sIdx >= maxCap) break;
-        _dummy.position.set(worldX, baseWorldY + sk * 0.14, worldZ);
-        _dummy.rotation.order = 'YXZ';
-        _dummy.rotation.set(slopePitch + rampPitch - edge * 0.85, rotY + tangentYaw, 0);
-        _dummy.scale.setScalar(subPixelShrink);
-        _dummy.updateMatrix();
-        instMesh.setMatrixAt(sIdx, _dummy.matrix);
-        instMesh.setColorAt(sIdx, _color);
+        writeBeltItemMatrixAndColor(
+          instMesh,
+          sIdx,
+          worldX,
+          baseWorldY + sk * 0.14,
+          worldZ,
+          rx,
+          cosY,
+          sinY,
+          subPixelShrink,
+          info.r,
+          info.g,
+          info.b
+        );
         _shapeCounts[shape] = sIdx + 1;
       }
     }
@@ -4473,9 +4691,15 @@ export class Capytorio3DRenderer {
     if (pool && pool.length > 0) {
       const g = pool.pop()!;
       g.visible = true;
+      g.userData.lastTransformRev = -1;
+      g.userData.cachedGroundHeightRev = -1;
+      g.userData.cachedGroundEngine = null;
+      g.userData.lastIkPhase = Number.NaN;
       return g;
     }
-    return this.createCompositeMachineMesh(type, variantItemId);
+    const created = this.createCompositeMachineMesh(type, variantItemId);
+    freezeStaticMachineGroupMatrices(created);
+    return created;
   }
 
   private disposeMachineGroupPerInstanceMaterials(group: THREE.Group): void {
@@ -6248,7 +6472,8 @@ export class Capytorio3DRenderer {
     cameraQuat?: THREE.Quaternion,
     fovDeg: number = 58,
     viewportHeightPx: number = 1080,
-    viewportAspect?: number
+    viewportAspect?: number,
+    camera?: THREE.Camera
   ): void {
     const safeAspect =
       typeof viewportAspect === 'number' && Number.isFinite(viewportAspect) && viewportAspect > 0
@@ -6259,11 +6484,25 @@ export class Capytorio3DRenderer {
             viewportHeightPx > 0
           ? window.innerWidth / viewportHeightPx
           : 16 / 9;
+    const hasViewFrustum = camera !== undefined;
+    if (camera) {
+      camera.updateMatrixWorld();
+      _invCamMatrixScratch.copy(camera.matrixWorld).invert();
+      _frustumProjMatrixScratch.multiplyMatrices(camera.projectionMatrix, _invCamMatrixScratch);
+      _viewFrustumScratch.setFromProjectionMatrix(_frustumProjMatrixScratch);
+    }
     if (engine !== this.lastSyncedEngineRef) {
       this.lastSyncedEngineRef = engine;
+      this.lastDeckSnapGx = Number.NaN;
+      this.lastDeckClearedCliffsRev = -1;
+      this.lastDeckGroundHeightRev = -1;
       this.lastTerrainTopoRev = -1;
+      this.lastTerrainClearedCliffsRev = -1;
+      this.lastTerrainGroundHeightRev = -1;
       this.lastCliffTopoRev = -1;
+      this.lastCliffGroundHeightRev = -1;
       this.lastBeltTopoRev = -1;
+      this.lastBeltGroundHeightRev = -1;
       this.lastCircuitTopoRev = -1;
       this.lastCircuitWireCount = -1;
       this.lastProxyTopoRev = -1;
@@ -6532,21 +6771,23 @@ export class Capytorio3DRenderer {
 
       const curMapGenRev = getCapytorioMapGenRevision();
       const curGroundHeightRev = engine.groundHeightRevision;
-      const deckHeightDirty =
-        curGroundHeightRev !== this.lastDeckGroundHeightRev &&
-        (this.lastDeckGroundHeightRev < 0 ||
-          timeSec - this.lastDeckGroundRebuildTimeSec >= 0.12);
-      if (
+      const deckFullDirty =
         snapGx !== this.lastDeckSnapGx ||
         snapGz !== this.lastDeckSnapGz ||
         lodStep !== this.lastDeckLodStep ||
         curMapGenRev !== this.lastDeckMapGenRev ||
-        deckHeightDirty
-      ) {
+        engine.clearedCliffsRev !== this.lastDeckClearedCliffsRev;
+      const deckHeightDirty =
+        !deckFullDirty &&
+        curGroundHeightRev !== this.lastDeckGroundHeightRev &&
+        (this.lastDeckGroundHeightRev < 0 ||
+          timeSec - this.lastDeckGroundRebuildTimeSec >= 0.35);
+      if (deckFullDirty || deckHeightDirty) {
         profCount('deck_rebuilds');
         this.lastDeckGroundHeightRev = curGroundHeightRev;
+        this.lastDeckClearedCliffsRev = engine.clearedCliffsRev;
         this.lastDeckGroundRebuildTimeSec = timeSec;
-        this.rebuildTerrainDeckGeometry(engine, snapGx, snapGz, lodStep);
+        this.rebuildTerrainDeckGeometry(engine, snapGx, snapGz, lodStep, deckHeightDirty);
       }
 
       activeDeckSnapGx = snapGx;
@@ -6601,17 +6842,110 @@ export class Capytorio3DRenderer {
         !Number.isFinite(this.lastTerrainCenterGz) ||
         Math.abs(centerGx - this.lastTerrainCenterGx) >= PROP_RESCAN_HYSTERESIS_TILES ||
         Math.abs(centerGz - this.lastTerrainCenterGz) >= PROP_RESCAN_HYSTERESIS_TILES);
-    const terrainDirty =
+    const terrainFullDirty =
       propsCenterDrifted ||
       terrainTileRadius !== this.lastTerrainRadius ||
       engine.topologyRevision !== this.lastTerrainTopoRev ||
       curMapGenRevForProps !== this.lastTerrainMapGenRev ||
-      curPropGroundHeightRev !== this.lastTerrainGroundHeightRev ||
+      engine.clearedCliffsRev !== this.lastTerrainClearedCliffsRev ||
       this.adaptiveLod.qualityTier !== this.lastTerrainQualityTier ||
       showTreeFruits !== this.lastTerrainFruitsEnabled ||
       Math.abs(subPixelShrink - this.lastTerrainSubPixel) > 0.005;
+    const propHeightDirty =
+      !terrainFullDirty &&
+      curPropGroundHeightRev !== this.lastTerrainGroundHeightRev &&
+      (this.lastTerrainGroundHeightRev < 0 ||
+        timeSec - this.lastTerrainGroundRebuildTimeSec >= 0.85);
 
-    if (terrainDirty) {
+    if (propHeightDirty && this.cachedOrePropCount > 0) {
+      // Fast ore-only height refresh: only ore plates & crystals shift during quarry excavation;
+      // trees & cliffs stay untouched, avoiding a 25,000-tile full terrain rescan!
+      profCount('props_rebuilds');
+      this.lastTerrainGroundHeightRev = curPropGroundHeightRev;
+      this.lastTerrainGroundRebuildTimeSec = timeSec;
+      let oreCount = 0;
+      for (let oi = 0; oi < this.cachedOrePropCount; oi++) {
+        const gx = this.cachedOrePropGx[oi];
+        const gz = this.cachedOrePropGz[oi];
+        const res = engine.getResourceAt(gx, gz);
+        if (!res) continue;
+        const wx = capytorioGridToWorldX(gx);
+        const wz = capytorioGridToWorldZ(gz);
+        const h = hashTile(gx, gz);
+        const groundY = engine.getTileGroundHeightAt(gx, gz);
+        const meta = getCapytorioItemMeta(res.resource);
+        const isOil = res.resource === 'crude_oil';
+        const isUranium = res.resource === 'uranium_ore';
+        const depState = engine.getOreTileDepletionStateInto(gx, gz, _oreDepletionScratch);
+        const remVisual = isOil ? 1.0 : 0.42 + 0.58 * depState.remFrac;
+        const richnessFactor = isOil
+          ? 1.0
+          : Math.max(0.56, Math.min(1.18, 0.50 + Math.sqrt(Math.max(0, res.richness) / 1600) * 0.54));
+        const tileJitterX = isOil ? 0 : (h - 0.5) * 0.34;
+        const tileJitterZ = isOil ? 0 : (((h * 11) % 1) - 0.5) * 0.34;
+
+        _dummy.position.set(wx + tileJitterX, groundY + (isOil ? 0.032 : 0.025), wz + tileJitterZ);
+        _dummy.rotation.set(0, h * Math.PI * 2, 0);
+        if (isOil) {
+          _dummy.scale.set(1.22 * subPixelShrink, 0.75 * subPixelShrink, 1.22 * subPixelShrink);
+        } else {
+          const plateS = richnessFactor * (0.94 + h * 0.16) * subPixelShrink;
+          _dummy.scale.set(plateS, (0.7 + 0.6 * remVisual) * subPixelShrink, plateS);
+        }
+        _dummy.updateMatrix();
+        this.orePlateInstanced.setMatrixAt(oreCount, _dummy.matrix);
+        if (isOil) {
+          _color.setHex(0x140b1c);
+        } else if (isUranium) {
+          _color.setHex(0x15803d);
+        } else {
+          _color.setHex(meta.colorHex).multiplyScalar(0.55);
+        }
+        this.orePlateInstanced.setColorAt(oreCount, _color);
+
+        const miner = engine.getMachineAt(gx, gz);
+        const hasDrill = miner?.type === 'drill';
+        if (isOil) {
+          const oilScale = (hasDrill ? 0.42 : 0.76 + h * 0.28) * subPixelShrink;
+          _dummy.position.set(wx, groundY + (hasDrill ? 0.06 : 0.09), wz);
+          _dummy.rotation.set(0, h * 6.28, 0);
+          _dummy.scale.set(oilScale * 1.45, oilScale * 0.28, oilScale * 1.45);
+          _dummy.updateMatrix();
+          this.oreCrystalInstanced.setMatrixAt(oreCount, _dummy.matrix);
+          _color.setHex(0x4c1d95);
+          this.oreCrystalInstanced.setColorAt(oreCount, _color);
+        } else {
+          const crystalScale =
+            (hasDrill ? 0.34 : (0.62 + h * 0.38) * richnessFactor) * remVisual * subPixelShrink;
+          _dummy.position.set(
+            wx + tileJitterX + (h - 0.5) * 0.34,
+            groundY + (hasDrill ? 0.04 : 0.20 * crystalScale),
+            wz + tileJitterZ + (((h * 7) % 1) - 0.5) * 0.34
+          );
+          _dummy.rotation.set(h * 1.1, h * 5.2, h * 0.7);
+          _dummy.scale.setScalar(crystalScale);
+          _dummy.updateMatrix();
+          this.oreCrystalInstanced.setMatrixAt(oreCount, _dummy.matrix);
+          _color.setHex(isUranium ? 0x4ade80 : meta.colorHex);
+          this.oreCrystalInstanced.setColorAt(oreCount, _color);
+        }
+        this.cachedOrePropGx[oreCount] = gx;
+        this.cachedOrePropGz[oreCount] = gz;
+        oreCount++;
+      }
+      this.cachedOrePropCount = oreCount;
+      this.orePlateInstanced.count = oreCount;
+      this.orePlateInstanced.instanceMatrix.needsUpdate = true;
+      if (this.orePlateInstanced.instanceColor) this.orePlateInstanced.instanceColor.needsUpdate = true;
+      this.oreCrystalInstanced.count = oreCount;
+      this.oreCrystalInstanced.instanceMatrix.needsUpdate = true;
+      if (this.oreCrystalInstanced.instanceColor) this.oreCrystalInstanced.instanceColor.needsUpdate = true;
+    } else if (propHeightDirty) {
+      this.lastTerrainGroundHeightRev = curPropGroundHeightRev;
+      this.lastTerrainGroundRebuildTimeSec = timeSec;
+    }
+
+    if (terrainFullDirty) {
       profCount('props_rebuilds');
       this.lastTerrainCenterGx = centerGx;
       this.lastTerrainCenterGz = centerGz;
@@ -6619,7 +6953,9 @@ export class Capytorio3DRenderer {
       const scanTileRadius = terrainTileRadius > 0 ? terrainTileRadius + PROP_RESCAN_HYSTERESIS_TILES : 0;
       this.lastTerrainTopoRev = engine.topologyRevision;
       this.lastTerrainMapGenRev = curMapGenRevForProps;
+      this.lastTerrainClearedCliffsRev = engine.clearedCliffsRev;
       this.lastTerrainGroundHeightRev = curPropGroundHeightRev;
+      this.lastTerrainGroundRebuildTimeSec = timeSec;
       this.lastTerrainQualityTier = this.adaptiveLod.qualityTier;
       this.lastTerrainFruitsEnabled = showTreeFruits;
       this.lastTerrainSubPixel = subPixelShrink;
@@ -6635,11 +6971,11 @@ export class Capytorio3DRenderer {
         if (wx < 504) return; // Keep Forest Island ocean shelf clean
         const wz = capytorioGridToWorldZ(gz);
         const h = hashTile(gx, gz);
-        const groundY = engine.getTileGroundHeightAt(gx, gz);
 
         if (oreCount < maxOres) {
           const res = engine.getResourceAt(gx, gz);
           if (res) {
+            const groundY = engine.getTileGroundHeightAt(gx, gz);
             const meta = getCapytorioItemMeta(res.resource);
             const isOil = res.resource === 'crude_oil';
             const isUranium = res.resource === 'uranium_ore';
@@ -6697,6 +7033,8 @@ export class Capytorio3DRenderer {
               this.oreCrystalInstanced.setColorAt(oreCount, _color);
             }
 
+            this.cachedOrePropGx[oreCount] = gx;
+            this.cachedOrePropGz[oreCount] = gz;
             oreCount++;
             return;
           }
@@ -6788,6 +7126,7 @@ export class Capytorio3DRenderer {
           }
         }
       }
+      this.cachedOrePropCount = oreCount;
       this.orePlateInstanced.count = oreCount;
       this.orePlateInstanced.instanceMatrix.needsUpdate = true;
       if (this.orePlateInstanced.instanceColor) this.orePlateInstanced.instanceColor.needsUpdate = true;
@@ -7220,19 +7559,44 @@ export class Capytorio3DRenderer {
     const useDetailedMachines = lod.useDetailedMachines;
     const useDetailedBelts = lod.useDetailedBelts;
     const curBeltGroundHeightRev = engine.groundHeightRevision;
+    // Sync per-topology belt curve cache & per-height-revision belt slope cache (zero per-frame recomputation)
+    if (
+      engine !== this.beltCurveCacheEngine ||
+      engine.topologyRevision !== this.beltCurveCacheTopoRev
+    ) {
+      this.beltCurveCacheEngine = engine;
+      this.beltCurveCacheTopoRev = engine.topologyRevision;
+      this.beltCurveCache.clear();
+    }
+    if (
+      engine !== this.beltSlopeCacheEngine ||
+      engine.topologyRevision !== this.beltSlopeCacheTopoRev ||
+      curBeltGroundHeightRev !== this.beltSlopeCacheHeightRev
+    ) {
+      this.beltSlopeCacheEngine = engine;
+      this.beltSlopeCacheTopoRev = engine.topologyRevision;
+      this.beltSlopeCacheHeightRev = curBeltGroundHeightRev;
+      this.beltSlopeCache.clear();
+      this.beltSlopePoolUsed = 0;
+    }
+    const beltHeightDirty =
+      curBeltGroundHeightRev !== this.lastBeltGroundHeightRev &&
+      (this.lastBeltGroundHeightRev < 0 ||
+        timeSec - this.lastBeltGroundRebuildTimeSec >= 0.45);
     // Always draw the entire player-built factory (no horizontal distance clipping), so belt meshes only
     // rebuild on topology/LOD/scale/ground-height changes rather than on every camera pan!
     const beltsDirty =
       useDetailedBelts !== this.lastUseDetailedBelts ||
       (useDetailedBelts &&
         (engine.topologyRevision !== this.lastBeltTopoRev ||
-          curBeltGroundHeightRev !== this.lastBeltGroundHeightRev ||
+          beltHeightDirty ||
           Math.abs(subPixelShrink - this.lastBeltSubPixel) > 0.004));
     if (beltsDirty) {
       profCount('belt_rebuilds');
       this.lastUseDetailedBelts = useDetailedBelts;
       this.lastBeltTopoRev = engine.topologyRevision;
       this.lastBeltGroundHeightRev = curBeltGroundHeightRev;
+      this.lastBeltGroundRebuildTimeSec = timeSec;
       this.lastBeltSubPixel = subPixelShrink;
     }
 
@@ -7371,35 +7735,39 @@ export class Capytorio3DRenderer {
 
     if (useDetailedMachines || useDetailedBelts || renderItemsAtScale) {
     for (const [k, m] of engine.machines) {
-      const fp = engine.getMachineFootprint(m);
-      const wx = capytorioMachineCenterWorldX(m.gx, fp.width);
-      const wz = capytorioMachineCenterWorldZ(m.gz, fp.height);
-
-      const fwdDx = DIR_DX[m.dir];
-      const fwdDz = DIR_DZ[m.dir];
-      const rightDx = -fwdDz;
-      const rightDz = fwdDx;
-      const rotY =
-        m.variantItemId === 'flamethrower_turret' && typeof m.turretDir8 === 'number'
-          ? -(m.turretDir8 * (Math.PI * 0.25))
-          : dirToRotY(m.dir);
-      const machineGroundY = engine.getMachineGroundHeight(m);
-      const curveShape =
-        m.type === 'belt' &&
-        (useDetailedBelts || (renderItemsAtScale && m.beltItems.length > 0))
-          ? getBeltCurveShape(engine.occupancyGrid, m)
-          : 'straight';
-
       if (m.type === 'belt') {
+        const wx = capytorioGridToWorldX(m.gx);
+        const wz = capytorioGridToWorldZ(m.gz);
+        const hasBeltItems = renderItemsAtScale && m.beltItems.length > 0;
+        let beltInView = true;
+        if (hasViewFrustum && !beltsDirty) {
+          _cullSphereScratch.center.set(wx, 0.5, wz);
+          _cullSphereScratch.radius = 6.5;
+          beltInView = _viewFrustumScratch.intersectsSphere(_cullSphereScratch);
+          if (!beltInView) {
+            continue;
+          }
+        }
+        const fwdDx = DIR_DX[m.dir];
+        const fwdDz = DIR_DZ[m.dir];
+        const rightDx = -fwdDz;
+        const rightDz = fwdDx;
+        const rotY = dirToRotY(m.dir);
+        const curveShape =
+          beltsDirty || hasBeltItems || useDetailedBelts
+            ? this.getCachedBeltCurveShape(engine, m)
+            : 'straight';
         const tierMult = m.tierMult ?? 1.0;
         const slopeInfo =
-          useDetailedBelts && curveShape === 'straight'
-            ? engine.getBeltTileSlopeInfo(m, _beltSlopeScratch)
+          (useDetailedBelts || hasBeltItems) && curveShape === 'straight'
+            ? this.getCachedBeltSlopeInfo(engine, m)
             : null;
+        const machineGroundY = beltsDirty ? engine.getTileGroundHeightAt(m.gx, m.gz) : 0;
 
         // Animated industrial steel scoop buckets growing proportionally as uphill miner-pit ramps steepen
         if (
           useDetailedBelts &&
+          beltInView &&
           slopeInfo &&
           slopeInfo.bucketGrowth01 > 0.01 &&
           beltBucketCount < MAX_BELT_BUCKET_INSTANCES
@@ -7432,244 +7800,299 @@ export class Capytorio3DRenderer {
           }
         }
 
-        if (!useDetailedBelts || !beltsDirty) {
-          // Static belt geometry either already uploaded or handed off to simplified 3D proxy
-        } else {
-        const tierIdx: 0 | 1 | 2 =
-          m.variantItemId === 'express_transport_belt' || tierMult >= 2.8
-            ? 2
-            : m.variantItemId === 'fast_transport_belt' || tierMult >= 1.8
-              ? 1
-              : 0;
-        const railTint = tierIdx === 2 ? 0x38bdf8 : tierIdx === 1 ? 0xf87171 : 0x717d8e;
-        _color.setHex(railTint);
+        if (useDetailedBelts && beltsDirty) {
+          const tierIdx: 0 | 1 | 2 =
+            m.variantItemId === 'express_transport_belt' || tierMult >= 2.8
+              ? 2
+              : m.variantItemId === 'fast_transport_belt' || tierMult >= 1.8
+                ? 1
+                : 0;
+          const railTint = tierIdx === 2 ? 0x38bdf8 : tierIdx === 1 ? 0xf87171 : 0x717d8e;
+          _color.setHex(railTint);
 
-        if (curveShape === 'curve_from_left') {
-          _dummy.position.set(wx, machineGroundY, wz);
-          _dummy.rotation.order = 'YXZ';
-          _dummy.rotation.set(0, rotY, 0);
-          _dummy.scale.setScalar(subPixelShrink);
-          _dummy.updateMatrix();
-          this.beltChassisCurveLeftInstanced = this.growInstancedPool(
-            this.beltChassisCurveLeftInstanced,
-            beltCurvedLeftCount + 1,
-            beltCurvedLeftCount,
-            MAX_DYNAMIC_CURVED_BELT_CAPACITY,
-            false,
-            true
-          );
-          this.beltRailCurveLeftInstanced = this.growInstancedPool(
-            this.beltRailCurveLeftInstanced,
-            beltCurvedLeftCount + 1,
-            beltCurvedLeftCount,
-            MAX_DYNAMIC_CURVED_BELT_CAPACITY,
-            true,
-            true
-          );
-          if (beltCurvedLeftCount < this.beltChassisCurveLeftInstanced.instanceMatrix.count) {
-            this.beltChassisCurveLeftInstanced.setMatrixAt(beltCurvedLeftCount, _dummy.matrix);
-            this.beltRailCurveLeftInstanced.setMatrixAt(beltCurvedLeftCount, _dummy.matrix);
-            this.beltRailCurveLeftInstanced.setColorAt(beltCurvedLeftCount, _color);
-            beltCurvedLeftCount++;
-
-            const tCount = _curvedLeftTierCounts[tierIdx];
-            this.beltDeckCurveLeftByTier[tierIdx] = this.growInstancedPool(
-              this.beltDeckCurveLeftByTier[tierIdx],
-              tCount + 1,
-              tCount,
+          if (curveShape === 'curve_from_left') {
+            _dummy.position.set(wx, machineGroundY, wz);
+            _dummy.rotation.order = 'YXZ';
+            _dummy.rotation.set(0, rotY, 0);
+            _dummy.scale.setScalar(subPixelShrink);
+            _dummy.updateMatrix();
+            this.beltChassisCurveLeftInstanced = this.growInstancedPool(
+              this.beltChassisCurveLeftInstanced,
+              beltCurvedLeftCount + 1,
+              beltCurvedLeftCount,
               MAX_DYNAMIC_CURVED_BELT_CAPACITY,
               false,
               true
             );
-            if (tCount < this.beltDeckCurveLeftByTier[tierIdx].instanceMatrix.count) {
-              this.beltDeckCurveLeftByTier[tierIdx].setMatrixAt(tCount, _dummy.matrix);
-              _curvedLeftTierCounts[tierIdx] = tCount + 1;
-            }
-          }
-        } else if (curveShape === 'curve_from_right') {
-          _dummy.position.set(wx, machineGroundY, wz);
-          _dummy.rotation.order = 'YXZ';
-          _dummy.rotation.set(0, rotY, 0);
-          _dummy.scale.setScalar(subPixelShrink);
-          _dummy.updateMatrix();
-          this.beltChassisCurveRightInstanced = this.growInstancedPool(
-            this.beltChassisCurveRightInstanced,
-            beltCurvedRightCount + 1,
-            beltCurvedRightCount,
-            MAX_DYNAMIC_CURVED_BELT_CAPACITY,
-            false,
-            true
-          );
-          this.beltRailCurveRightInstanced = this.growInstancedPool(
-            this.beltRailCurveRightInstanced,
-            beltCurvedRightCount + 1,
-            beltCurvedRightCount,
-            MAX_DYNAMIC_CURVED_BELT_CAPACITY,
-            true,
-            true
-          );
-          if (beltCurvedRightCount < this.beltChassisCurveRightInstanced.instanceMatrix.count) {
-            this.beltChassisCurveRightInstanced.setMatrixAt(beltCurvedRightCount, _dummy.matrix);
-            this.beltRailCurveRightInstanced.setMatrixAt(beltCurvedRightCount, _dummy.matrix);
-            this.beltRailCurveRightInstanced.setColorAt(beltCurvedRightCount, _color);
-            beltCurvedRightCount++;
+            this.beltRailCurveLeftInstanced = this.growInstancedPool(
+              this.beltRailCurveLeftInstanced,
+              beltCurvedLeftCount + 1,
+              beltCurvedLeftCount,
+              MAX_DYNAMIC_CURVED_BELT_CAPACITY,
+              true,
+              true
+            );
+            if (beltCurvedLeftCount < this.beltChassisCurveLeftInstanced.instanceMatrix.count) {
+              this.beltChassisCurveLeftInstanced.setMatrixAt(beltCurvedLeftCount, _dummy.matrix);
+              this.beltRailCurveLeftInstanced.setMatrixAt(beltCurvedLeftCount, _dummy.matrix);
+              this.beltRailCurveLeftInstanced.setColorAt(beltCurvedLeftCount, _color);
+              beltCurvedLeftCount++;
 
-            const tCount = _curvedRightTierCounts[tierIdx];
-            this.beltDeckCurveRightByTier[tierIdx] = this.growInstancedPool(
-              this.beltDeckCurveRightByTier[tierIdx],
-              tCount + 1,
-              tCount,
+              const tCount = _curvedLeftTierCounts[tierIdx];
+              this.beltDeckCurveLeftByTier[tierIdx] = this.growInstancedPool(
+                this.beltDeckCurveLeftByTier[tierIdx],
+                tCount + 1,
+                tCount,
+                MAX_DYNAMIC_CURVED_BELT_CAPACITY,
+                false,
+                true
+              );
+              if (tCount < this.beltDeckCurveLeftByTier[tierIdx].instanceMatrix.count) {
+                this.beltDeckCurveLeftByTier[tierIdx].setMatrixAt(tCount, _dummy.matrix);
+                _curvedLeftTierCounts[tierIdx] = tCount + 1;
+              }
+            }
+          } else if (curveShape === 'curve_from_right') {
+            _dummy.position.set(wx, machineGroundY, wz);
+            _dummy.rotation.order = 'YXZ';
+            _dummy.rotation.set(0, rotY, 0);
+            _dummy.scale.setScalar(subPixelShrink);
+            _dummy.updateMatrix();
+            this.beltChassisCurveRightInstanced = this.growInstancedPool(
+              this.beltChassisCurveRightInstanced,
+              beltCurvedRightCount + 1,
+              beltCurvedRightCount,
               MAX_DYNAMIC_CURVED_BELT_CAPACITY,
               false,
               true
             );
-            if (tCount < this.beltDeckCurveRightByTier[tierIdx].instanceMatrix.count) {
-              this.beltDeckCurveRightByTier[tierIdx].setMatrixAt(tCount, _dummy.matrix);
-              _curvedRightTierCounts[tierIdx] = tCount + 1;
+            this.beltRailCurveRightInstanced = this.growInstancedPool(
+              this.beltRailCurveRightInstanced,
+              beltCurvedRightCount + 1,
+              beltCurvedRightCount,
+              MAX_DYNAMIC_CURVED_BELT_CAPACITY,
+              true,
+              true
+            );
+            if (beltCurvedRightCount < this.beltChassisCurveRightInstanced.instanceMatrix.count) {
+              this.beltChassisCurveRightInstanced.setMatrixAt(beltCurvedRightCount, _dummy.matrix);
+              this.beltRailCurveRightInstanced.setMatrixAt(beltCurvedRightCount, _dummy.matrix);
+              this.beltRailCurveRightInstanced.setColorAt(beltCurvedRightCount, _color);
+              beltCurvedRightCount++;
+
+              const tCount = _curvedRightTierCounts[tierIdx];
+              this.beltDeckCurveRightByTier[tierIdx] = this.growInstancedPool(
+                this.beltDeckCurveRightByTier[tierIdx],
+                tCount + 1,
+                tCount,
+                MAX_DYNAMIC_CURVED_BELT_CAPACITY,
+                false,
+                true
+              );
+              if (tCount < this.beltDeckCurveRightByTier[tierIdx].instanceMatrix.count) {
+                this.beltDeckCurveRightByTier[tierIdx].setMatrixAt(tCount, _dummy.matrix);
+                _curvedRightTierCounts[tierIdx] = tCount + 1;
+              }
             }
-          }
-        } else {
-          const beltMidY = slopeInfo ? slopeInfo.midY : machineGroundY;
-          const beltPitch = slopeInfo ? slopeInfo.pitchRad : 0;
-          const beltLenScale = slopeInfo ? slopeInfo.lenScale : 1;
-          _dummy.position.set(wx, beltMidY, wz);
-          _dummy.rotation.order = 'YXZ';
-          _dummy.rotation.set(beltPitch, rotY, 0);
-          _dummy.scale.set(subPixelShrink, subPixelShrink, subPixelShrink * beltLenScale);
-          _dummy.updateMatrix();
+          } else {
+            const beltMidY = slopeInfo ? slopeInfo.midY : machineGroundY;
+            const beltPitch = slopeInfo ? slopeInfo.pitchRad : 0;
+            const beltLenScale = slopeInfo ? slopeInfo.lenScale : 1;
+            _dummy.position.set(wx, beltMidY, wz);
+            _dummy.rotation.order = 'YXZ';
+            _dummy.rotation.set(beltPitch, rotY, 0);
+            _dummy.scale.set(subPixelShrink, subPixelShrink, subPixelShrink * beltLenScale);
+            _dummy.updateMatrix();
 
-          this.beltChassisInstanced = this.growInstancedPool(
-            this.beltChassisInstanced,
-            beltChassisCount + 1,
-            beltChassisCount,
-            MAX_DYNAMIC_BELT_CAPACITY,
-            false,
-            true
-          );
-          if (beltChassisCount < this.beltChassisInstanced.instanceMatrix.count) {
-            this.beltChassisInstanced.setMatrixAt(beltChassisCount, _dummy.matrix);
-            beltChassisCount++;
-
-            const tCount = _beltTierCounts[tierIdx];
-            this.beltDeckInstancedByTier[tierIdx] = this.growInstancedPool(
-              this.beltDeckInstancedByTier[tierIdx],
-              tCount + 1,
-              tCount,
+            this.beltChassisInstanced = this.growInstancedPool(
+              this.beltChassisInstanced,
+              beltChassisCount + 1,
+              beltChassisCount,
               MAX_DYNAMIC_BELT_CAPACITY,
               false,
               true
             );
-            if (tCount < this.beltDeckInstancedByTier[tierIdx].instanceMatrix.count) {
-              this.beltDeckInstancedByTier[tierIdx].setMatrixAt(tCount, _dummy.matrix);
-              _beltTierCounts[tierIdx] = tCount + 1;
-            }
+            if (beltChassisCount < this.beltChassisInstanced.instanceMatrix.count) {
+              this.beltChassisInstanced.setMatrixAt(beltChassisCount, _dummy.matrix);
+              beltChassisCount++;
 
-            if (
-              slopeInfo &&
-              Math.abs(slopeInfo.grade) > 0.05 &&
-              beltRampSkirtCount < MAX_BELT_RAMP_SKIRT_INSTANCES
-            ) {
-              this.beltRampSkirtInstanced.setMatrixAt(beltRampSkirtCount, _dummy.matrix);
-              beltRampSkirtCount++;
-            }
-
-            // Check perpendicular neighbors feeding into left or right side of this straight/T-junction belt
-            const leftNb = engine.getMachineAt(m.gx - rightDx, m.gz - rightDz);
-            const leftFeed = Boolean(
-              leftNb &&
-                (leftNb.type === 'belt' || leftNb.type === 'splitter' || leftNb.type === 'tunnel' || leftNb.type === 'drill') &&
-                DIR_DX[leftNb.dir] === rightDx &&
-                DIR_DZ[leftNb.dir] === rightDz
-            );
-            const rightNb = engine.getMachineAt(m.gx + rightDx, m.gz + rightDz);
-            const rightFeed = Boolean(
-              rightNb &&
-                (rightNb.type === 'belt' || rightNb.type === 'splitter' || rightNb.type === 'tunnel' || rightNb.type === 'drill') &&
-                DIR_DX[rightNb.dir] === -rightDx &&
-                DIR_DZ[rightNb.dir] === -rightDz
-            );
-
-            if (!leftFeed) {
-              this.beltRailSideInstanced = this.growInstancedPool(
-                this.beltRailSideInstanced,
-                beltRailSideCount + 1,
-                beltRailSideCount,
-                MAX_DYNAMIC_BELT_CAPACITY * 2,
-                true,
-                true
-              );
-              if (beltRailSideCount < this.beltRailSideInstanced.instanceMatrix.count) {
-                _dummy.position.set(wx - rightDx * beltHalfSpanX, beltMidY, wz - rightDz * beltHalfSpanX);
-                _dummy.rotation.order = 'YXZ';
-                _dummy.rotation.set(beltPitch, rotY, 0);
-                _dummy.scale.set(subPixelShrink, subPixelShrink, subPixelShrink * beltLenScale);
-                _dummy.updateMatrix();
-                this.beltRailSideInstanced.setMatrixAt(beltRailSideCount, _dummy.matrix);
-                this.beltRailSideInstanced.setColorAt(beltRailSideCount, _color);
-                beltRailSideCount++;
-              }
-            } else {
-              this.beltSideBridgeInstanced = this.growInstancedPool(
-                this.beltSideBridgeInstanced,
-                beltSideBridgeCount + 1,
-                beltSideBridgeCount,
-                MAX_DYNAMIC_BELT_CAPACITY * 2,
+              const tCount = _beltTierCounts[tierIdx];
+              this.beltDeckInstancedByTier[tierIdx] = this.growInstancedPool(
+                this.beltDeckInstancedByTier[tierIdx],
+                tCount + 1,
+                tCount,
+                MAX_DYNAMIC_BELT_CAPACITY,
                 false,
                 true
               );
-              if (beltSideBridgeCount < this.beltSideBridgeInstanced.instanceMatrix.count) {
-                _dummy.position.set(wx - rightDx * 1.15, beltMidY, wz - rightDz * 1.15);
-                _dummy.rotation.order = 'YXZ';
-                _dummy.rotation.set(beltPitch, rotY, 0);
-                _dummy.scale.set(subPixelShrink, subPixelShrink, subPixelShrink * beltLenScale);
-                _dummy.updateMatrix();
-                this.beltSideBridgeInstanced.setMatrixAt(beltSideBridgeCount, _dummy.matrix);
-                beltSideBridgeCount++;
+              if (tCount < this.beltDeckInstancedByTier[tierIdx].instanceMatrix.count) {
+                this.beltDeckInstancedByTier[tierIdx].setMatrixAt(tCount, _dummy.matrix);
+                _beltTierCounts[tierIdx] = tCount + 1;
               }
-            }
 
-            if (!rightFeed) {
-              this.beltRailSideInstanced = this.growInstancedPool(
-                this.beltRailSideInstanced,
-                beltRailSideCount + 1,
-                beltRailSideCount,
-                MAX_DYNAMIC_BELT_CAPACITY * 2,
-                true,
-                true
-              );
-              if (beltRailSideCount < this.beltRailSideInstanced.instanceMatrix.count) {
-                _dummy.position.set(wx + rightDx * beltHalfSpanX, beltMidY, wz + rightDz * beltHalfSpanX);
-                _dummy.rotation.order = 'YXZ';
-                _dummy.rotation.set(beltPitch, rotY, 0);
-                _dummy.scale.set(subPixelShrink, subPixelShrink, subPixelShrink * beltLenScale);
-                _dummy.updateMatrix();
-                this.beltRailSideInstanced.setMatrixAt(beltRailSideCount, _dummy.matrix);
-                this.beltRailSideInstanced.setColorAt(beltRailSideCount, _color);
-                beltRailSideCount++;
+              if (
+                slopeInfo &&
+                Math.abs(slopeInfo.grade) > 0.05 &&
+                beltRampSkirtCount < MAX_BELT_RAMP_SKIRT_INSTANCES
+              ) {
+                this.beltRampSkirtInstanced.setMatrixAt(beltRampSkirtCount, _dummy.matrix);
+                beltRampSkirtCount++;
               }
-            } else {
-              this.beltSideBridgeInstanced = this.growInstancedPool(
-                this.beltSideBridgeInstanced,
-                beltSideBridgeCount + 1,
-                beltSideBridgeCount,
-                MAX_DYNAMIC_BELT_CAPACITY * 2,
-                false,
-                true
+
+              // Check perpendicular neighbors feeding into left or right side of this straight/T-junction belt
+              const leftNb = engine.getMachineAt(m.gx - rightDx, m.gz - rightDz);
+              const leftFeed = Boolean(
+                leftNb &&
+                  (leftNb.type === 'belt' || leftNb.type === 'splitter' || leftNb.type === 'tunnel' || leftNb.type === 'drill') &&
+                  DIR_DX[leftNb.dir] === rightDx &&
+                  DIR_DZ[leftNb.dir] === rightDz
               );
-              if (beltSideBridgeCount < this.beltSideBridgeInstanced.instanceMatrix.count) {
-                _dummy.position.set(wx + rightDx * 1.15, beltMidY, wz + rightDz * 1.15);
-                _dummy.rotation.order = 'YXZ';
-                _dummy.rotation.set(beltPitch, rotY, 0);
-                _dummy.scale.set(subPixelShrink, subPixelShrink, subPixelShrink * beltLenScale);
-                _dummy.updateMatrix();
-                this.beltSideBridgeInstanced.setMatrixAt(beltSideBridgeCount, _dummy.matrix);
-                beltSideBridgeCount++;
+              const rightNb = engine.getMachineAt(m.gx + rightDx, m.gz + rightDz);
+              const rightFeed = Boolean(
+                rightNb &&
+                  (rightNb.type === 'belt' || rightNb.type === 'splitter' || rightNb.type === 'tunnel' || rightNb.type === 'drill') &&
+                  DIR_DX[rightNb.dir] === -rightDx &&
+                  DIR_DZ[rightNb.dir] === -rightDz
+              );
+
+              if (!leftFeed) {
+                this.beltRailSideInstanced = this.growInstancedPool(
+                  this.beltRailSideInstanced,
+                  beltRailSideCount + 1,
+                  beltRailSideCount,
+                  MAX_DYNAMIC_BELT_CAPACITY * 2,
+                  true,
+                  true
+                );
+                if (beltRailSideCount < this.beltRailSideInstanced.instanceMatrix.count) {
+                  _dummy.position.set(wx - rightDx * beltHalfSpanX, beltMidY, wz - rightDz * beltHalfSpanX);
+                  _dummy.rotation.order = 'YXZ';
+                  _dummy.rotation.set(beltPitch, rotY, 0);
+                  _dummy.scale.set(subPixelShrink, subPixelShrink, subPixelShrink * beltLenScale);
+                  _dummy.updateMatrix();
+                  this.beltRailSideInstanced.setMatrixAt(beltRailSideCount, _dummy.matrix);
+                  this.beltRailSideInstanced.setColorAt(beltRailSideCount, _color);
+                  beltRailSideCount++;
+                }
+              } else {
+                this.beltSideBridgeInstanced = this.growInstancedPool(
+                  this.beltSideBridgeInstanced,
+                  beltSideBridgeCount + 1,
+                  beltSideBridgeCount,
+                  MAX_DYNAMIC_BELT_CAPACITY * 2,
+                  false,
+                  true
+                );
+                if (beltSideBridgeCount < this.beltSideBridgeInstanced.instanceMatrix.count) {
+                  _dummy.position.set(wx - rightDx * 1.15, beltMidY, wz - rightDz * 1.15);
+                  _dummy.rotation.order = 'YXZ';
+                  _dummy.rotation.set(beltPitch, rotY, 0);
+                  _dummy.scale.set(subPixelShrink, subPixelShrink, subPixelShrink * beltLenScale);
+                  _dummy.updateMatrix();
+                  this.beltSideBridgeInstanced.setMatrixAt(beltSideBridgeCount, _dummy.matrix);
+                  beltSideBridgeCount++;
+                }
+              }
+
+              if (!rightFeed) {
+                this.beltRailSideInstanced = this.growInstancedPool(
+                  this.beltRailSideInstanced,
+                  beltRailSideCount + 1,
+                  beltRailSideCount,
+                  MAX_DYNAMIC_BELT_CAPACITY * 2,
+                  true,
+                  true
+                );
+                if (beltRailSideCount < this.beltRailSideInstanced.instanceMatrix.count) {
+                  _dummy.position.set(wx + rightDx * beltHalfSpanX, beltMidY, wz + rightDz * beltHalfSpanX);
+                  _dummy.rotation.order = 'YXZ';
+                  _dummy.rotation.set(beltPitch, rotY, 0);
+                  _dummy.scale.set(subPixelShrink, subPixelShrink, subPixelShrink * beltLenScale);
+                  _dummy.updateMatrix();
+                  this.beltRailSideInstanced.setMatrixAt(beltRailSideCount, _dummy.matrix);
+                  this.beltRailSideInstanced.setColorAt(beltRailSideCount, _color);
+                  beltRailSideCount++;
+                }
+              } else {
+                this.beltSideBridgeInstanced = this.growInstancedPool(
+                  this.beltSideBridgeInstanced,
+                  beltSideBridgeCount + 1,
+                  beltSideBridgeCount,
+                  MAX_DYNAMIC_BELT_CAPACITY * 2,
+                  false,
+                  true
+                );
+                if (beltSideBridgeCount < this.beltSideBridgeInstanced.instanceMatrix.count) {
+                  _dummy.position.set(wx + rightDx * 1.15, beltMidY, wz + rightDz * 1.15);
+                  _dummy.rotation.order = 'YXZ';
+                  _dummy.rotation.set(beltPitch, rotY, 0);
+                  _dummy.scale.set(subPixelShrink, subPixelShrink, subPixelShrink * beltLenScale);
+                  _dummy.updateMatrix();
+                  this.beltSideBridgeInstanced.setMatrixAt(beltSideBridgeCount, _dummy.matrix);
+                  beltSideBridgeCount++;
+                }
               }
             }
           }
         }
+
+        if (hasBeltItems) {
+          if (hasViewFrustum && beltsDirty) {
+            _cullSphereScratch.center.set(wx, 0.5, wz);
+            _cullSphereScratch.radius = 6.5;
+            beltInView = _viewFrustumScratch.intersectsSphere(_cullSphereScratch);
+          }
+          if (beltInView) {
+            const itemScale = subPixelShrink * lod.beltItemScale;
+            if (Math.abs(wx - camX) <= nearItemMeters && Math.abs(wz - camZ) <= nearItemMeters) {
+              this.emitMachineBeltItems(engine, m, wx, wz, curveShape, itemScale, slopeInfo);
+            } else {
+              _outerBeltItemMachinesScratch.push(m);
+              _outerBeltItemWxScratch.push(wx);
+              _outerBeltItemWzScratch.push(wz);
+              _outerBeltItemCurveScratch.push(curveShape);
+            }
+          }
         }
-      } else if (
+        continue;
+      }
+
+      const fp = engine.getMachineFootprint(m);
+      const wx = capytorioMachineCenterWorldX(m.gx, fp.width);
+      const wz = capytorioMachineCenterWorldZ(m.gz, fp.height);
+      const span = Math.max(fp.width, fp.height);
+
+      let machineInView = true;
+      if (hasViewFrustum) {
+        const cullRadius = Math.max(10.0, span * CAPYTORIO_TILE_SIZE + 8.0);
+        _cullSphereScratch.center.set(wx, 1.5, wz);
+        _cullSphereScratch.radius = cullRadius;
+        machineInView = _viewFrustumScratch.intersectsSphere(_cullSphereScratch);
+        if (!machineInView) {
+          const existingGroup = this.activeMachineGroups.get(k);
+          if (existingGroup) {
+            // Generous hysteresis band (+18m) keeps near-edge groups parked invisibly without pool churn
+            _cullSphereScratch.radius = cullRadius + 18.0;
+            if (_viewFrustumScratch.intersectsSphere(_cullSphereScratch)) {
+              _activeKeysScratch.add(k);
+              existingGroup.visible = false;
+            }
+          }
+          continue;
+        }
+      }
+
+      const fwdDx = DIR_DX[m.dir];
+      const fwdDz = DIR_DZ[m.dir];
+      const rotY =
+        m.variantItemId === 'flamethrower_turret' && typeof m.turretDir8 === 'number'
+          ? -(m.turretDir8 * (Math.PI * 0.25))
+          : dirToRotY(m.dir);
+      const curveShape: CapytorioBeltCurveShape = 'straight';
+      let machineGroundY = 0;
+      let hasMachineGroundY = false;
+
+      if (
         useDetailedMachines &&
         (!isInMachineBlendBand ||
           (wx - this.lastProxyCamX) * (wx - this.lastProxyCamX) +
@@ -7699,16 +8122,44 @@ export class Capytorio3DRenderer {
           this.activeMachineGroups.set(k, group);
           this.root.add(group);
         }
+        if (!group.visible) group.visible = true;
+
+        if (group.userData.cachedGroundEngine === engine &&
+            group.userData.cachedGroundHeightRev === curBeltGroundHeightRev &&
+            group.userData.cachedGroundGx === m.gx &&
+            group.userData.cachedGroundGz === m.gz) {
+          machineGroundY = group.userData.cachedGroundY as number;
+        } else {
+          machineGroundY = engine.getMachineGroundHeight(m);
+          group.userData.cachedGroundY = machineGroundY;
+          group.userData.cachedGroundEngine = engine;
+          group.userData.cachedGroundHeightRev = curBeltGroundHeightRev;
+          group.userData.cachedGroundGx = m.gx;
+          group.userData.cachedGroundGz = m.gz;
+        }
+        hasMachineGroundY = true;
 
         resolveMachineVisualScale(m.type, m.variantItemId, fp.width, fp.height, _scaleScratch);
         const mirrorSignX = m.flipped && shouldMirrorFluidBuildingX(m.variantItemId) ? -1 : 1;
-        group.position.set(wx, machineGroundY, wz);
-        group.rotation.y = rotY;
-        group.scale.set(
-          mirrorSignX * _scaleScratch[0] * subPixelShrink,
-          _scaleScratch[1] * subPixelShrink,
-          _scaleScratch[2] * subPixelShrink
-        );
+        const sx = mirrorSignX * _scaleScratch[0] * subPixelShrink;
+        const sy = _scaleScratch[1] * subPixelShrink;
+        const sz = _scaleScratch[2] * subPixelShrink;
+        if (
+          group.position.x !== wx ||
+          group.position.y !== machineGroundY ||
+          group.position.z !== wz ||
+          group.rotation.y !== rotY ||
+          group.scale.x !== sx ||
+          group.scale.y !== sy ||
+          group.scale.z !== sz ||
+          group.userData.lastTransformRev !== 1
+        ) {
+          group.position.set(wx, machineGroundY, wz);
+          group.rotation.y = rotY;
+          group.scale.set(sx, sy, sz);
+          group.updateMatrix();
+          group.userData.lastTransformRev = 1;
+        }
         syncAsymmetricBuildingFlip(group, Boolean(m.flipped));
         const accentMeshes = group.userData.accentMeshes as THREE.Mesh[] | undefined;
         if (accentMeshes && accentMeshes.length > 0) {
@@ -7971,10 +8422,6 @@ export class Capytorio3DRenderer {
           const heldMount = group.userData.heldMount as THREE.Object3D | undefined;
           const reachTiles = getCapytorioInserterReach(m.variantItemId);
           const reachScale = reachTiles === 2 ? LONG_INSERTER_REACH_SCALE : 1.0;
-          turret.scale.setScalar(reachScale);
-          if (heldMount) {
-            heldMount.scale.setScalar(1.0 / reachScale);
-          }
 
           const playfulHeroPose =
             engine.heroPlayfulInserterPose.active &&
@@ -7990,97 +8437,140 @@ export class Capytorio3DRenderer {
           const pz = m.pickupLocalZ ?? defaultDist;
           const dx = m.dropLocalX ?? 0;
           const dz = m.dropLocalZ ?? -defaultDist;
+          const curArmSwing = m.armSwing ?? 0;
+          const curArmExtend = m.armExtend ?? 0;
 
-          let tgtX = 0;
-          let tgtZ = idleDist;
-          let yWrist = 0.96 + (reachScale - 1.0) * 0.45;
+          const ud = group.userData;
+          const ikUnchanged =
+            !playfulHeroPose &&
+            ud.lastIkPlayful === false &&
+            ud.lastIkPhase === phase &&
+            ud.lastIkSwing === curArmSwing &&
+            ud.lastIkExtend === curArmExtend &&
+            ud.lastIkReach === reachScale &&
+            ud.lastIkPx === px &&
+            ud.lastIkPz === pz &&
+            ud.lastIkDx === dx &&
+            ud.lastIkDz === dz;
 
-          if (playfulHeroPose) {
-            tgtX = playfulHeroPose.armLocalX;
-            yWrist = playfulHeroPose.armLocalY;
-            tgtZ = playfulHeroPose.armLocalZ;
-          } else if (phase === 'idle_pickup') {
-            const relax = 1.0 - (m.armExtend ?? 0);
-            tgtX = px * (1 - relax);
-            tgtZ = idleDist + (pz - idleDist) * (1 - relax);
-            yWrist = (0.96 + (reachScale - 1.0) * 0.45) - (1 - relax) * 0.54;
-          } else if (phase === 'reaching') {
-            const eRaw = m.armExtend ?? 0;
-            const e = eRaw * eRaw * (3 - 2 * eRaw);
-            tgtX = px * e;
-            tgtZ = idleDist + (pz - idleDist) * e;
-            yWrist = (0.96 + (reachScale - 1.0) * 0.45) + (0.40 - (0.96 + (reachScale - 1.0) * 0.45)) * e;
-          } else if (phase === 'carrying') {
-            const s = m.armSwing < 0 ? 0 : m.armSwing > 1 ? 1 : m.armSwing;
-            const aStart = Math.atan2(-px, -pz);
-            const aEnd = Math.atan2(-dx, -dz);
-            let da = aEnd - aStart;
-            while (da > Math.PI) da -= Math.PI * 2;
-            while (da < -Math.PI) da += Math.PI * 2;
-            const rStart = Math.hypot(px, pz);
-            const rEnd = Math.hypot(dx, dz);
-            const curAng = aStart + da * s;
-            const curRad = rStart + (rEnd - rStart) * s;
-            tgtX = -Math.sin(curAng) * curRad;
-            tgtZ = -Math.cos(curAng) * curRad;
-            yWrist = 0.40 + Math.sin(s * Math.PI) * (0.72 * reachScale);
-          } else {
-            // 'returning': sweep smoothly from drop (1) back to idle hover (0) empty
-            const s = m.armSwing < 0 ? 0 : m.armSwing > 1 ? 1 : m.armSwing;
-            const aStart = Math.atan2(0, -idleDist);
-            const aEnd = Math.atan2(-dx, -dz);
-            let da = aEnd - aStart;
-            while (da > Math.PI) da -= Math.PI * 2;
-            while (da < -Math.PI) da += Math.PI * 2;
-            const rStart = idleDist;
-            const rEnd = Math.hypot(dx, dz);
-            const curAng = aStart + da * s;
-            const curRad = rStart + (rEnd - rStart) * s;
-            tgtX = -Math.sin(curAng) * curRad;
-            tgtZ = -Math.cos(curAng) * curRad;
-            yWrist = 0.40 + Math.sin(s * Math.PI) * (0.48 * reachScale) + (1 - s) * 0.56;
-          }
+          if (!ikUnchanged) {
+            ud.lastIkPlayful = Boolean(playfulHeroPose);
+            ud.lastIkPhase = phase;
+            ud.lastIkSwing = curArmSwing;
+            ud.lastIkExtend = curArmExtend;
+            ud.lastIkReach = reachScale;
+            ud.lastIkPx = px;
+            ud.lastIkPz = pz;
+            ud.lastIkDx = dx;
+            ud.lastIkDz = dz;
 
-          turret.rotation.y = Math.atan2(-tgtX, -tgtZ);
+            if (turret.scale.x !== reachScale) {
+              turret.scale.setScalar(reachScale);
+              if (heldMount) {
+                heldMount.scale.setScalar(1.0 / reachScale);
+                heldMount.updateMatrix();
+              }
+            }
 
-          if (shoulderPivot && elbowPivot && wristPivot) {
-            const shoulderWorldY = 0.38 + 0.22 * reachScale;
-            const rTarget = Math.max(0.45, Math.min(3.26, Math.hypot(tgtX, tgtZ) / reachScale));
-            const dy = (yWrist - shoulderWorldY) / reachScale;
-            const dist = Math.min(3.28, Math.max(0.35, Math.hypot(rTarget, dy)));
-            const l1 = INSERTER_UPPER_ARM_LEN;
-            const l2 = INSERTER_FOREARM_LEN;
-            const alpha = Math.atan2(dy, rTarget);
-            const cosBeta = Math.max(-0.98, Math.min(0.98, (l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist)));
-            const beta = Math.acos(cosBeta);
-            const phi1 = alpha + beta;
+            let tgtX = 0;
+            let tgtZ = idleDist;
+            let yWrist = 0.96 + (reachScale - 1.0) * 0.45;
 
-            const sRotX = phi1 - Math.PI * 0.5;
-            const endR = l1 * Math.cos(phi1);
-            const endY = l1 * Math.sin(phi1);
-            const phi2 = Math.atan2(dy - endY, rTarget - endR);
+            if (playfulHeroPose) {
+              tgtX = playfulHeroPose.armLocalX;
+              yWrist = playfulHeroPose.armLocalY;
+              tgtZ = playfulHeroPose.armLocalZ;
+            } else if (phase === 'idle_pickup') {
+              const relax = 1.0 - curArmExtend;
+              tgtX = px * (1 - relax);
+              tgtZ = idleDist + (pz - idleDist) * (1 - relax);
+              yWrist = (0.96 + (reachScale - 1.0) * 0.45) - (1 - relax) * 0.54;
+            } else if (phase === 'reaching') {
+              const eRaw = curArmExtend;
+              const e = eRaw * eRaw * (3 - 2 * eRaw);
+              tgtX = px * e;
+              tgtZ = idleDist + (pz - idleDist) * e;
+              yWrist = (0.96 + (reachScale - 1.0) * 0.45) + (0.40 - (0.96 + (reachScale - 1.0) * 0.45)) * e;
+            } else if (phase === 'carrying') {
+              const s = curArmSwing < 0 ? 0 : curArmSwing > 1 ? 1 : curArmSwing;
+              const aStart = Math.atan2(-px, -pz);
+              const aEnd = Math.atan2(-dx, -dz);
+              let da = aEnd - aStart;
+              while (da > Math.PI) da -= Math.PI * 2;
+              while (da < -Math.PI) da += Math.PI * 2;
+              const rStart = Math.hypot(px, pz);
+              const rEnd = Math.hypot(dx, dz);
+              const curAng = aStart + da * s;
+              const curRad = rStart + (rEnd - rStart) * s;
+              tgtX = -Math.sin(curAng) * curRad;
+              tgtZ = -Math.cos(curAng) * curRad;
+              yWrist = 0.40 + Math.sin(s * Math.PI) * (0.72 * reachScale);
+            } else {
+              // 'returning': sweep smoothly from drop (1) back to idle hover (0) empty
+              const s = curArmSwing < 0 ? 0 : curArmSwing > 1 ? 1 : curArmSwing;
+              const aStart = Math.atan2(0, -idleDist);
+              const aEnd = Math.atan2(-dx, -dz);
+              let da = aEnd - aStart;
+              while (da > Math.PI) da -= Math.PI * 2;
+              while (da < -Math.PI) da += Math.PI * 2;
+              const rStart = idleDist;
+              const rEnd = Math.hypot(dx, dz);
+              const curAng = aStart + da * s;
+              const curRad = rStart + (rEnd - rStart) * s;
+              tgtX = -Math.sin(curAng) * curRad;
+              tgtZ = -Math.cos(curAng) * curRad;
+              yWrist = 0.40 + Math.sin(s * Math.PI) * (0.48 * reachScale) + (1 - s) * 0.56;
+            }
 
-            shoulderPivot.rotation.x = sRotX;
-            elbowPivot.rotation.x = phi2 - sRotX;
-            wristPivot.rotation.x = -phi2;
+            turret.rotation.y = Math.atan2(-tgtX, -tgtZ);
+            turret.updateMatrix();
+
+            if (shoulderPivot && elbowPivot && wristPivot) {
+              const shoulderWorldY = 0.38 + 0.22 * reachScale;
+              const rTarget = Math.max(0.45, Math.min(3.26, Math.hypot(tgtX, tgtZ) / reachScale));
+              const dy = (yWrist - shoulderWorldY) / reachScale;
+              const dist = Math.min(3.28, Math.max(0.35, Math.hypot(rTarget, dy)));
+              const l1 = INSERTER_UPPER_ARM_LEN;
+              const l2 = INSERTER_FOREARM_LEN;
+              const alpha = Math.atan2(dy, rTarget);
+              const cosBeta = Math.max(-0.98, Math.min(0.98, (l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist)));
+              const beta = Math.acos(cosBeta);
+              const phi1 = alpha + beta;
+
+              const sRotX = phi1 - Math.PI * 0.5;
+              const endR = l1 * Math.cos(phi1);
+              const endY = l1 * Math.sin(phi1);
+              const phi2 = Math.atan2(dy - endY, rTarget - endR);
+
+              shoulderPivot.rotation.x = sRotX;
+              elbowPivot.rotation.x = phi2 - sRotX;
+              wristPivot.rotation.x = -phi2;
+              shoulderPivot.updateMatrix();
+              elbowPivot.updateMatrix();
+              wristPivot.updateMatrix();
+            }
           }
 
           const heldItemMesh = group.userData.heldItemMesh as THREE.Mesh | undefined;
           if (heldItemMesh) {
             if (m.holdingItem && !playfulHeroPose) {
-              const meta = getCapytorioItemMeta(m.holdingItem);
-              const activeShape = meta.shape ?? resolveCapytorioItemShape(m.holdingItem, meta.category);
-              const activeGeo = this.itemGeosByShape[activeShape];
-              const activeMat = this.getCachedHeldItemMat(meta.colorHex);
-              if (heldItemMesh.geometry !== activeGeo) {
-                heldItemMesh.geometry = activeGeo;
+              if (ud.lastHeldItemId !== m.holdingItem || !heldItemMesh.visible) {
+                ud.lastHeldItemId = m.holdingItem;
+                const meta = getCapytorioItemMeta(m.holdingItem);
+                const activeShape = meta.shape ?? resolveCapytorioItemShape(m.holdingItem, meta.category);
+                const activeGeo = this.itemGeosByShape[activeShape];
+                const activeMat = this.getCachedHeldItemMat(meta.colorHex);
+                if (heldItemMesh.geometry !== activeGeo) {
+                  heldItemMesh.geometry = activeGeo;
+                }
+                if (heldItemMesh.material !== activeMat) {
+                  heldItemMesh.material = activeMat;
+                }
+                heldItemMesh.visible = true;
               }
-              if (heldItemMesh.material !== activeMat) {
-                heldItemMesh.material = activeMat;
-              }
-              heldItemMesh.visible = true;
             } else if (heldItemMesh.visible) {
               heldItemMesh.visible = false;
+              ud.lastHeldItemId = null;
             }
           }
 
@@ -8089,11 +8579,17 @@ export class Capytorio3DRenderer {
           if (jawL && jawR) {
             const clampingHero = Boolean(playfulHeroPose?.jawClamped);
             const clamped = clampingHero || m.holdingItem !== null;
-            const jawOffset = clampingHero ? 0.145 : clamped ? 0.115 : 0.165;
-            jawL.position.x = -jawOffset;
-            jawR.position.x = jawOffset;
-            jawL.rotation.z = clamped ? 0.18 : -0.12;
-            jawR.rotation.z = clamped ? -0.18 : 0.12;
+            const jawState = clampingHero ? 2 : clamped ? 1 : 0;
+            if (ud.lastJawState !== jawState) {
+              ud.lastJawState = jawState;
+              const jawOffset = clampingHero ? 0.145 : clamped ? 0.115 : 0.165;
+              jawL.position.x = -jawOffset;
+              jawR.position.x = jawOffset;
+              jawL.rotation.z = clamped ? 0.18 : -0.12;
+              jawR.rotation.z = clamped ? -0.18 : 0.12;
+              jawL.updateMatrix();
+              jawR.updateMatrix();
+            }
           }
         } else if (m.type === 'furnace' && group.userData.hearthMesh) {
           const hearthMesh = group.userData.hearthMesh as THREE.Mesh;
@@ -8114,7 +8610,7 @@ export class Capytorio3DRenderer {
       }
 
       // 3D Alt-Mode pooled icon-only badge sprite (zero per-frame allocations)
-      if (showAltMode && m.type !== 'belt' && altSpriteCount < MAX_ALT_MODE_SPRITES) {
+      if (showAltMode && altSpriteCount < MAX_ALT_MODE_SPRITES) {
         if (this.fillAltModeBadge(engine, m)) {
           const sprite = this.getOrCreateAltModeSprite(altSpriteCount);
           const mat = this.getAltModeMaterial(_altBadgeScratch);
@@ -8141,6 +8637,10 @@ export class Capytorio3DRenderer {
             (isPipeFluid ? 1.04 : span >= 3 ? 1.88 : span === 2 ? 1.54 : 1.18) *
             subPixelShrink *
             pulseScale;
+          if (!hasMachineGroundY) {
+            machineGroundY = engine.getMachineGroundHeight(m);
+            hasMachineGroundY = true;
+          }
           sprite.position.set(wx, machineGroundY + badgeY, wz);
           sprite.scale.set(badgeSize, badgeSize, 1);
           sprite.visible = true;
@@ -9432,7 +9932,8 @@ export class Capytorio3DRenderer {
     engine: CapytorioFactoryEngine | null,
     snapGx: number,
     snapGz: number,
-    lodStep: number
+    lodStep: number,
+    heightOnly: boolean = false
   ): void {
     this.lastDeckSnapGx = snapGx;
     this.lastDeckSnapGz = snapGz;
@@ -9453,6 +9954,51 @@ export class Capytorio3DRenderer {
     const halfSegs = TERRAIN_DECK_SEGS * 0.5;
     const tileStep = lodStep * TERRAIN_DECK_TILES_PER_SEG;
     const useDetailedEngineHeight = engine !== null && lodStep <= 2;
+
+    // Fast height-only patch path: when only ore pit depths changed (same snap, lodStep, mapGen, cliffs),
+    // skip all 16,641 biome noise samples & water mask passes and patch only modified dry vertices in O(1)!
+    if (heightOnly && useDetailedEngineHeight) {
+      let anyVertChanged = false;
+      for (let iz = 0; iz <= TERRAIN_DECK_SEGS; iz++) {
+        const gz = snapGz + (iz - halfSegs) * tileStep;
+        const rowOffset = iz * cols;
+        for (let ix = 0; ix <= TERRAIN_DECK_SEGS; ix++) {
+          const vi = rowOffset + ix;
+          if (mask[vi] === 1) continue;
+          const gx = snapGx + (ix - halfSegs) * tileStep;
+          const nextY = engine.getTileGroundHeightAt(gx, gz);
+          const pIdx = vi * 3;
+          if (Math.abs(nextY - posArr[pIdx + 1]) > 1e-4) {
+            posArr[pIdx + 1] = nextY;
+            anyVertChanged = true;
+            const oreState = engine.getOreTileDepletionStateInto(gx, gz, _oreDepletionScratch);
+            if (oreState.hasSolidOre && oreState.minedFrac > 0.02) {
+              const sample = sampleCapytorioTerrainForDeck(gx, gz, lodStep, _terrainSampleScratch);
+              const mottling =
+                Math.sin(gx * 0.17 + 0.4) * Math.cos(gz * 0.15 - 0.7) * 0.45 +
+                Math.sin((gx + gz) * 0.07) * 0.35 +
+                Math.cos((gx * 0.29 - gz * 0.23) + 1.1) * 0.2;
+              const heightTint = Math.max(-0.07, Math.min(0.08, nextY * 0.045));
+              const mDelta = mottling * 0.028 + heightTint;
+              let r = Math.max(0.05, Math.min(0.95, (sample.colorR ?? 0.27) + mDelta));
+              let g = Math.max(0.05, Math.min(0.95, (sample.colorG ?? 0.44) + mDelta));
+              let b = Math.max(0.05, Math.min(0.95, (sample.colorB ?? 0.16) + mDelta * 0.65));
+              const pitMix = Math.min(0.82, oreState.minedFrac * 0.85);
+              const pitDepthShade = Math.max(0.58, 1.0 - oreState.minedFrac * 0.36);
+              colArr[pIdx] = (r * (1 - pitMix) + 0.34 * pitMix) * pitDepthShade;
+              colArr[pIdx + 1] = (g * (1 - pitMix) + 0.28 * pitMix) * pitDepthShade;
+              colArr[pIdx + 2] = (b * (1 - pitMix) + 0.22 * pitMix) * pitDepthShade;
+            }
+          }
+        }
+      }
+      if (anyVertChanged) {
+        posAttr.needsUpdate = true;
+        colAttr.needsUpdate = true;
+        this.groundDeckGeo.computeVertexNormals();
+      }
+      return;
+    }
     const surfaceId = engine?.surfaceId ?? 'capys_world';
     // Planet-specific rock strata colors for steep cliff slopes & exposed quarry walls
     const cliffRockR =
