@@ -37,6 +37,7 @@ import {
   tileKey,
   type GridCoord,
   type PlannedBeltDrag,
+  type PlannedCopyPasteModule,
   type PlannedMachineBuild,
   type PlannedTunnelPair,
   type StarterResourceType,
@@ -252,6 +253,14 @@ export class CapytorioStarterTutorialRunner {
   private streamingBeltCraftedExpected = 0;
   private streamingBeltCraftedCredited = 0;
 
+  // Active Copy (Ctrl+C) / Paste (Ctrl+V) factory expansion state
+  private copyPasteActionRef: PlannedCopyPasteModule | null = null;
+  private copyPasteStage: 'idle' | 'copy_preview' | 'paste_preview' = 'idle';
+  private copyPasteStampIndex = 0;
+  private copyPasteBaseAnchorGx = 0;
+  private copyPasteBaseAnchorGz = 0;
+  private copyPasteOwnsClipboard = false;
+
   // Hand-mining explicit action counter
   private handMineRemaining = 0;
 
@@ -459,6 +468,7 @@ export class CapytorioStarterTutorialRunner {
       this.activeBeltPath = [];
       this.activeBeltTunnels = [];
       this.activeTunnelByTile.clear();
+      this.resetCopyPasteState();
       this.handMineRemaining = 0;
       this.actionCooldownSec = 0;
       this.readHoldSec = 0;
@@ -708,6 +718,8 @@ export class CapytorioStarterTutorialRunner {
       this.stepPlaceMachineAction(action);
     } else if (action.kind === 'drag_belt_line') {
       this.stepBeltDragAction(action);
+    } else if (action.kind === 'copy_paste_module') {
+      this.stepCopyPasteModuleAction(action);
     } else if (action.kind === 'fuel_generator') {
       this.stepFuelGeneratorAction(action.gx, action.gz, action.amount, action.label);
     } else if (action.kind === 'verify_output') {
@@ -715,6 +727,22 @@ export class CapytorioStarterTutorialRunner {
     }
 
     this.maybeEmitThrottledSnapshot(dt);
+  }
+
+  private resetCopyPasteState(): void {
+    if (this.copyPasteActionRef !== null || this.copyPasteStage !== 'idle') {
+      this.engine.previewSelectedKeys.clear();
+      this.engine.clearBlueprintAnchor();
+      if (this.copyPasteOwnsClipboard) {
+        this.engine.clearClipboard();
+      }
+    }
+    this.copyPasteActionRef = null;
+    this.copyPasteStage = 'idle';
+    this.copyPasteStampIndex = 0;
+    this.copyPasteBaseAnchorGx = 0;
+    this.copyPasteBaseAnchorGz = 0;
+    this.copyPasteOwnsClipboard = false;
   }
 
   private resetInternalState(): void {
@@ -740,6 +768,7 @@ export class CapytorioStarterTutorialRunner {
     this.activeBeltPath = [];
     this.activeBeltTunnels = [];
     this.activeTunnelByTile.clear();
+    this.resetCopyPasteState();
     this.streamingBeltPocketBaseline = null;
     this.streamingBeltCraftedExpected = 0;
     this.streamingBeltCraftedCredited = 0;
@@ -811,6 +840,7 @@ export class CapytorioStarterTutorialRunner {
     this.activeBeltPath = [];
     this.activeBeltTunnels = [];
     this.activeTunnelByTile.clear();
+    this.resetCopyPasteState();
     this.handMineRemaining = 0;
     this.settledBuildGoalGx = Number.NaN;
     this.settledBuildGoalGz = Number.NaN;
@@ -840,6 +870,7 @@ export class CapytorioStarterTutorialRunner {
         this.actionThought;
       const isComplex =
         nextAction.kind === 'drag_belt_line' ||
+        nextAction.kind === 'copy_paste_module' ||
         nextAction.kind === 'fuel_generator' ||
         (nextAction.kind === 'place_machine' &&
           (isComplexTutorialMachineType(nextAction.machineType) ||
@@ -2998,6 +3029,176 @@ export class CapytorioStarterTutorialRunner {
       this.actionDetail = `Build tile blocked (${res.reason ?? 'obstructed'}) — clear tile and Resume, or Take Over.`;
       this.actionThought =
         'Something is sitting on our planned build tile. Clear that obstacle and hit Resume, or click Take Over to build your own layout!';
+      this.emitSnapshotNow();
+    }
+  }
+
+  private stepCopyPasteModuleAction(action: PlannedCopyPasteModule): void {
+    if (action.stamps.length === 0) {
+      this.advanceToNextAction();
+      return;
+    }
+
+    if (this.copyPasteActionRef !== action) {
+      this.copyPasteActionRef = action;
+      this.copyPasteStage = 'copy_preview';
+      this.copyPasteStampIndex = 0;
+      this.engine.beginHistoryBatch(`Tutorial: ${action.label}`);
+    }
+
+    const r = action.sourceRect;
+    if (this.copyPasteStage === 'copy_preview') {
+      const srcCenterGx = Math.round((r.minGx + r.maxGx) * 0.5);
+      const srcCenterGz = Math.round((r.minGz + r.maxGz) * 0.5);
+      const arrived = this.setWalkGoalToGrid(srcCenterGx, srcCenterGz, 18.0, 'build', false);
+      if (!arrived) {
+        this.setDetail(`Walking to starter block · ${action.label}`, action.thought);
+        return;
+      }
+
+      const selected = this.engine.selectMachinesInBox(r.minGx, r.minGz, r.maxGx, r.maxGz);
+      this.engine.previewSelectedKeys.clear();
+      let minGx = Infinity;
+      let maxGx = -Infinity;
+      let minGz = Infinity;
+      let maxGz = -Infinity;
+      for (let i = 0; i < selected.length; i++) {
+        const m = selected[i];
+        this.engine.previewSelectedKeys.add(tileKey(m.gx, m.gz));
+        const fp = this.engine.getMachineFootprint(m);
+        if (m.gx < minGx) minGx = m.gx;
+        if (m.gx + fp.width - 1 > maxGx) maxGx = m.gx + fp.width - 1;
+        if (m.gz < minGz) minGz = m.gz;
+        if (m.gz + fp.height - 1 > maxGz) maxGz = m.gz + fp.height - 1;
+      }
+
+      this.setDetail(
+        `Copy (Ctrl+C): Selecting starter block (${selected.length} entities)`,
+        action.thought
+      );
+      if (this.actionCooldownSec > 0) return;
+
+      if (selected.length > 0) {
+        this.copyPasteBaseAnchorGx = Math.round((minGx + maxGx) * 0.5);
+        this.copyPasteBaseAnchorGz = Math.round((minGz + maxGz) * 0.5);
+        this.engine.captureBlueprint(selected, 'copy');
+        this.copyPasteOwnsClipboard = true;
+        this.host.onBlueprintAction?.('copy', this.copyPasteBaseAnchorGx, this.copyPasteBaseAnchorGz);
+      } else {
+        this.copyPasteBaseAnchorGx = srcCenterGx;
+        this.copyPasteBaseAnchorGz = srcCenterGz;
+      }
+      this.copyPasteStage = 'paste_preview';
+      this.actionCooldownSec = 0.5;
+      this.emitSnapshotNow();
+      return;
+    }
+
+    if (this.copyPasteStampIndex >= action.stamps.length) {
+      this.advanceToNextAction();
+      return;
+    }
+
+    const stamp = action.stamps[this.copyPasteStampIndex];
+    const destAnchorGx = this.copyPasteBaseAnchorGx + stamp.offsetGx;
+    const destAnchorGz = this.copyPasteBaseAnchorGz + stamp.offsetGz;
+
+    let stampMinGx = destAnchorGx;
+    let stampMaxGx = destAnchorGx;
+    let stampMinGz = destAnchorGz;
+    let stampMaxGz = destAnchorGz;
+    if (stamp.machines.length > 0) {
+      stampMinGx = Infinity;
+      stampMaxGx = -Infinity;
+      stampMinGz = Infinity;
+      stampMaxGz = -Infinity;
+      for (let i = 0; i < stamp.machines.length; i++) {
+        const m = stamp.machines[i];
+        const fp = getCapytorioFootprint(m.machineType, m.toolId, m.dir);
+        if (m.gx < stampMinGx) stampMinGx = m.gx;
+        if (m.gx + fp.width - 1 > stampMaxGx) stampMaxGx = m.gx + fp.width - 1;
+        if (m.gz < stampMinGz) stampMinGz = m.gz;
+        if (m.gz + fp.height - 1 > stampMaxGz) stampMaxGz = m.gz + fp.height - 1;
+      }
+    }
+
+    // Show live blueprint ghost preview at the exact paste offset before stamping
+    if (this.engine.clipboard) {
+      this.engine.setBlueprintAnchor(destAnchorGx, destAnchorGz);
+    }
+
+    this.buildFootprintScratch.gx = stampMinGx;
+    this.buildFootprintScratch.gz = stampMinGz;
+    this.buildFootprintScratch.w = Math.max(1, stampMaxGx - stampMinGx + 1);
+    this.buildFootprintScratch.h = Math.max(1, stampMaxGz - stampMinGz + 1);
+    this.buildFootprintScratch.isSolid = true;
+    const arrived = this.setWalkGoalToGrid(
+      destAnchorGx,
+      destAnchorGz,
+      20.0,
+      'build',
+      false,
+      this.buildFootprintScratch
+    );
+    if (!arrived) {
+      this.setDetail(`Moving blueprint ghost · ${stamp.label}`, stamp.thought);
+      return;
+    }
+
+    this.setDetail(stamp.label, stamp.thought);
+    if (this.actionCooldownSec > 0) return;
+
+    let pastedCount = 0;
+    withTutorialFreeBuild(this.engine, () => {
+      if (this.engine.clipboard) {
+        const res = this.engine.pasteBlueprintAt(destAnchorGx, destAnchorGz);
+        pastedCount += res.placedCount;
+      }
+      // Guarantee every planned tile in the stamped block is present (e.g., if a tree/rock or manual edit skipped one)
+      for (let i = 0; i < stamp.machines.length; i++) {
+        const m = stamp.machines[i];
+        const toolId = resolveTutorialToolId(m.machineType, m.toolId);
+        const existing = this.engine.getMachineAt(m.gx, m.gz);
+        const existingToolId = existing
+          ? (existing.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[existing.type])
+          : null;
+        if (
+          existing &&
+          existing.type === m.machineType &&
+          existingToolId === toolId &&
+          existing.gx === m.gx &&
+          existing.gz === m.gz
+        ) {
+          if (m.recipeId && existing.type === 'assembler' && existing.recipeId !== m.recipeId) {
+            this.engine.setAssemblerRecipeAt(m.gx, m.gz, m.recipeId);
+          }
+          if (m.chestSlotLimit !== undefined && m.machineType === 'chest' && existing.chestSlotLimit !== m.chestSlotLimit) {
+            this.engine.setChestSlotLimitAt(m.gx, m.gz, m.chestSlotLimit);
+          }
+          continue;
+        }
+        const placed = this.engine.placeMachine(toolId, m.gx, m.gz, m.dir, m.recipeId);
+        if (placed.ok) {
+          pastedCount++;
+          if (m.chestSlotLimit !== undefined && m.machineType === 'chest') {
+            this.engine.setChestSlotLimitAt(m.gx, m.gz, m.chestSlotLimit);
+          }
+        }
+      }
+    });
+
+    this.machinesPlaced += pastedCount;
+    this.host.onBlueprintAction?.('paste', destAnchorGx, destAnchorGz);
+    this.host.onMachinePlaced?.(
+      destAnchorGx,
+      destAnchorGz,
+      stamp.machines[0]?.machineType ?? 'furnace'
+    );
+    this.copyPasteStampIndex++;
+    this.actionCooldownSec = 0.45;
+    if (this.copyPasteStampIndex >= action.stamps.length) {
+      this.advanceToNextAction();
+    } else {
       this.emitSnapshotNow();
     }
   }

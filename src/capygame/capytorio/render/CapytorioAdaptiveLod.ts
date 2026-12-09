@@ -90,9 +90,9 @@ const TIER_LABELS: readonly string[] = [
 ];
 const TIER_VIEW_SCALES: readonly number[] = [1.0, 1.0, 0.8, 0.68, 0.6, 0.52, 0.42];
 const TIER_TERRAIN_SCALES: readonly number[] = [1.0, 1.0, 0.55, 0.48, 0.42, 0.36, 0.28];
-const TIER_WIRES_SCALES: readonly number[] = [1.0, 1.0, 1.0, 0.45, 0.38, 0.32, 0.25];
-const TIER_BELTS_ITEMS_SCALES: readonly number[] = [1.0, 1.0, 1.0, 1.0, 0.38, 0.3, 0.22];
-const TIER_MACHINES_SCALES: readonly number[] = [1.0, 1.0, 1.0, 1.0, 1.0, 0.3, 0.2];
+const TIER_WIRES_SCALES: readonly number[] = [1.0, 1.0, 1.0, 0.55, 0.45, 0.36, 0.28];
+const TIER_BELTS_ITEMS_SCALES: readonly number[] = [1.0, 1.0, 1.0, 1.0, 0.72, 0.55, 0.38];
+const TIER_MACHINES_SCALES: readonly number[] = [1.0, 1.0, 1.0, 1.0, 0.85, 0.65, 0.45];
 const TIER_DOGS_RAILS_SCALES: readonly number[] = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.25];
 const TIER_TREE_BUDGETS: readonly number[] = [12288, 10240, 7680, 5600, 4400, 3200, 2200];
 const TIER_ORE_BUDGETS: readonly number[] = [12288, 10240, 8192, 6144, 4800, 3600, 2560];

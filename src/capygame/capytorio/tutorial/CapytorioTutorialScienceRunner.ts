@@ -21,8 +21,10 @@ import {
   computeMachineSizeForDir,
   isRectAvailable,
   tileKey,
+  withTutorialFreeBuild,
   type GridCoord,
   type PlannedBeltDrag,
+  type PlannedCopyPasteModule,
   type PlannedMachineBuild,
   type PlannedPipeDrag,
   type StarterResourceType,
@@ -253,6 +255,14 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   private readonly beltExecutorCallbacks: BeltDragStepCallbacks;
   private readonly beltOrangeCleanerCallbacks: BeltOrangeCleanerCallbacks;
   private bootstrapLoadSeq: number = 0;
+
+  // Active Copy (Ctrl+C) / Paste (Ctrl+V) factory expansion state
+  private copyPasteActionRef: PlannedCopyPasteModule | null = null;
+  private copyPasteStage: 'idle' | 'copy_preview' | 'paste_preview' = 'idle';
+  private copyPasteStampIndex: number = 0;
+  private copyPasteBaseAnchorGx: number = 0;
+  private copyPasteBaseAnchorGz: number = 0;
+  private copyPasteOwnsClipboard: boolean = false;
 
   constructor(
     engine: CapytorioFactoryEngine,
@@ -968,6 +978,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.engine.commitHistoryBatch();
     this.beltExecutor.reset();
     this.pipeExecutor.reset();
+    this.resetCopyPasteState();
     this.beltOrangeCleaner.reset();
     this.setStatus('idle');
     this.stage = 'idle';
@@ -977,6 +988,22 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.clearWalk();
     this.targetBeacon = null;
     this.emitSnapshot();
+  }
+
+  private resetCopyPasteState(): void {
+    if (this.copyPasteActionRef !== null || this.copyPasteStage !== 'idle') {
+      this.engine.previewSelectedKeys.clear();
+      this.engine.clearBlueprintAnchor();
+      if (this.copyPasteOwnsClipboard) {
+        this.engine.clearClipboard();
+      }
+    }
+    this.copyPasteActionRef = null;
+    this.copyPasteStage = 'idle';
+    this.copyPasteStampIndex = 0;
+    this.copyPasteBaseAnchorGx = 0;
+    this.copyPasteBaseAnchorGz = 0;
+    this.copyPasteOwnsClipboard = false;
   }
 
   public getStatus(): StarterTutorialStatus {
@@ -1019,6 +1046,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.engine.commitHistoryBatch();
     this.beltExecutor.reset();
     this.pipeExecutor.reset();
+    this.resetCopyPasteState();
     const res = this.undoJournal.undoLastStep(
       this.phaseIndex,
       this.actionIndex,
@@ -1108,6 +1136,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   private prepareCurrentAction(enteredNewPhase: boolean = false): void {
     this.beltExecutor.reset();
     this.pipeExecutor.reset();
+    this.resetCopyPasteState();
     this.verifyElapsed = 0;
     this.clearWalk();
     this.undoJournal.beginActionBatch();
@@ -1124,6 +1153,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     const isComplexStep =
       act.kind === 'drag_belt_line' ||
       act.kind === 'drag_pipe_line' ||
+      act.kind === 'copy_paste_module' ||
       (act.kind === 'place_machine' &&
         (isComplexTutorialMachineType(act.machineType) ||
           (act.toolId !== undefined && isComplexTutorialMachineType(act.toolId))));
@@ -1141,6 +1171,11 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       if (act.path.length > 0) {
         this.targetBeacon = { gx: act.path[0].gx, gz: act.path[0].gz, kind: 'build' };
       }
+    } else if (act.kind === 'copy_paste_module') {
+      this.engine.beginHistoryBatch(`Tutorial: ${act.label}`);
+      const cx = Math.round((act.sourceRect.minGx + act.sourceRect.maxGx) * 0.5);
+      const cz = Math.round((act.sourceRect.minGz + act.sourceRect.maxGz) * 0.5);
+      this.targetBeacon = { gx: cx, gz: cz, kind: 'build' };
     } else if (act.kind === 'place_machine') {
       this.targetBeacon = { gx: act.gx, gz: act.gz, kind: 'build' };
     } else if (act.kind === 'adopt_existing') {
@@ -1170,12 +1205,14 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.engine.commitHistoryBatch();
     this.beltExecutor.reset();
     this.pipeExecutor.reset();
+    this.resetCopyPasteState();
 
     const finished = this.currentAction();
     if (
       finished &&
       (finished.kind === 'place_machine' ||
         finished.kind === 'drag_belt_line' ||
+        finished.kind === 'copy_paste_module' ||
         finished.kind === 'drag_pipe_line')
     ) {
       this.undoJournal.commitCompletedStep(this.phaseIndex, this.actionIndex, finished.label);
@@ -1653,6 +1690,144 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.advanceAction();
   }
 
+  private tickCopyPasteModule(act: PlannedCopyPasteModule): void {
+    if (act.stamps.length === 0) {
+      this.advanceAction();
+      return;
+    }
+
+    if (this.copyPasteActionRef !== act) {
+      this.copyPasteActionRef = act;
+      this.copyPasteStage = 'copy_preview';
+      this.copyPasteStampIndex = 0;
+    }
+
+    const r = act.sourceRect;
+    if (this.copyPasteStage === 'copy_preview') {
+      const srcCenterGx = Math.round((r.minGx + r.maxGx) * 0.5);
+      const srcCenterGz = Math.round((r.minGz + r.maxGz) * 0.5);
+      this.targetBeacon = { gx: srcCenterGx, gz: srcCenterGz, kind: 'build' };
+      if (!this.ensureWalkNear(srcCenterGx, srcCenterGz, 18)) {
+        this.actionDetail = `Walking to starter wing · ${act.label}`;
+        return;
+      }
+
+      const selected = this.engine.selectMachinesInBox(r.minGx, r.minGz, r.maxGx, r.maxGz);
+      this.engine.previewSelectedKeys.clear();
+      let minGx = Infinity;
+      let maxGx = -Infinity;
+      let minGz = Infinity;
+      let maxGz = -Infinity;
+      for (let i = 0; i < selected.length; i++) {
+        const m = selected[i];
+        this.engine.previewSelectedKeys.add(tileKey(m.gx, m.gz));
+        const fp = this.engine.getMachineFootprint(m);
+        if (m.gx < minGx) minGx = m.gx;
+        if (m.gx + fp.width - 1 > maxGx) maxGx = m.gx + fp.width - 1;
+        if (m.gz < minGz) minGz = m.gz;
+        if (m.gz + fp.height - 1 > maxGz) maxGz = m.gz + fp.height - 1;
+      }
+
+      this.actionDetail = `Copy (Ctrl+C): Selecting starter 4-assembler module (${selected.length} entities)`;
+      if (this.actionCooldown > 0) return;
+
+      if (selected.length > 0) {
+        this.copyPasteBaseAnchorGx = Math.round((minGx + maxGx) * 0.5);
+        this.copyPasteBaseAnchorGz = Math.round((minGz + maxGz) * 0.5);
+        this.engine.captureBlueprint(selected, 'copy');
+        this.copyPasteOwnsClipboard = true;
+        this.host.onBlueprintAction?.('copy', this.copyPasteBaseAnchorGx, this.copyPasteBaseAnchorGz);
+      } else {
+        this.copyPasteBaseAnchorGx = srcCenterGx;
+        this.copyPasteBaseAnchorGz = srcCenterGz;
+      }
+      this.copyPasteStage = 'paste_preview';
+      this.actionCooldown = 0.45;
+      this.emitSnapshot();
+      return;
+    }
+
+    if (this.copyPasteStampIndex >= act.stamps.length) {
+      this.advanceAction();
+      return;
+    }
+
+    const stamp = act.stamps[this.copyPasteStampIndex];
+    const destAnchorGx = this.copyPasteBaseAnchorGx + stamp.offsetGx;
+    const destAnchorGz = this.copyPasteBaseAnchorGz + stamp.offsetGz;
+    this.targetBeacon = { gx: destAnchorGx, gz: destAnchorGz, kind: 'build' };
+
+    let stampMinGx = destAnchorGx;
+    let stampMaxGx = destAnchorGx;
+    let stampMinGz = destAnchorGz;
+    let stampMaxGz = destAnchorGz;
+    if (stamp.machines.length > 0) {
+      stampMinGx = Infinity;
+      stampMaxGx = -Infinity;
+      stampMinGz = Infinity;
+      stampMaxGz = -Infinity;
+      for (let i = 0; i < stamp.machines.length; i++) {
+        const m = stamp.machines[i];
+        const toolId = resolveScienceToolId(m.machineType, m.toolId);
+        const fp = computeMachineSizeForDir(m.machineType, m.dir, toolId);
+        if (m.gx < stampMinGx) stampMinGx = m.gx;
+        if (m.gx + fp.w - 1 > stampMaxGx) stampMaxGx = m.gx + fp.w - 1;
+        if (m.gz < stampMinGz) stampMinGz = m.gz;
+        if (m.gz + fp.h - 1 > stampMaxGz) stampMaxGz = m.gz + fp.h - 1;
+      }
+    }
+
+    if (this.engine.clipboard) {
+      this.engine.setBlueprintAnchor(destAnchorGx, destAnchorGz);
+    }
+
+    this.buildFootprintScratch.gx = stampMinGx;
+    this.buildFootprintScratch.gz = stampMinGz;
+    this.buildFootprintScratch.w = Math.max(1, stampMaxGx - stampMinGx + 1);
+    this.buildFootprintScratch.h = Math.max(1, stampMaxGz - stampMinGz + 1);
+    this.buildFootprintScratch.isSolid = true;
+    if (!this.ensureWalkNear(destAnchorGx, destAnchorGz, 20, this.buildFootprintScratch)) {
+      this.actionDetail = `Moving blueprint ghost · ${stamp.label}`;
+      this.actionThought = stamp.thought ?? this.actionThought;
+      return;
+    }
+
+    this.actionDetail = stamp.label;
+    this.actionThought = stamp.thought ?? this.actionThought;
+    if (this.actionCooldown > 0) return;
+
+    let pastedCount = 0;
+    withTutorialFreeBuild(this.engine, () => {
+      if (this.engine.clipboard) {
+        const res = this.engine.pasteBlueprintAt(destAnchorGx, destAnchorGz);
+        pastedCount += res.placedCount;
+      }
+      for (let i = 0; i < stamp.machines.length; i++) {
+        const m = stamp.machines[i];
+        const toolId = resolveScienceToolId(m.machineType, m.toolId);
+        const placed = placePlannedMachineOnEngine(this.engine, { ...m, toolId }, this.host);
+        if (placed.ok && !placed.alreadyMatched) {
+          pastedCount++;
+        }
+      }
+    });
+
+    this.machinesPlaced += pastedCount;
+    this.host.onBlueprintAction?.('paste', destAnchorGx, destAnchorGz);
+    this.host.onMachinePlaced?.(
+      destAnchorGx,
+      destAnchorGz,
+      stamp.machines[0]?.machineType ?? 'assembler'
+    );
+    this.copyPasteStampIndex++;
+    this.actionCooldown = 0.4;
+    if (this.copyPasteStampIndex >= act.stamps.length) {
+      this.advanceAction();
+    } else {
+      this.emitSnapshot();
+    }
+  }
+
   private tickDragBeltLine(act: PlannedBeltDrag): void {
     if (this.actionCooldown > 0) return;
     const res = this.beltExecutor.step(
@@ -1925,6 +2100,10 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       }
       case 'place_machine': {
         this.tickPlaceMachine(act);
+        break;
+      }
+      case 'copy_paste_module': {
+        this.tickCopyPasteModule(act);
         break;
       }
       case 'drag_belt_line': {

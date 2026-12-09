@@ -130,7 +130,7 @@ test('1. Laser turret fires continuously, rapidly pops all stolen items, and sto
   let activeBeamTicks = 0;
   let slewTicks = 0;
   let retreatTick = -1;
-  for (let tick = 0; tick < 120; tick++) {
+  for (let tick = 0; tick < 160; tick++) {
     engine.step(0.05);
     const activeLasers = dogSys
       .getVfxPool()
@@ -157,6 +157,7 @@ test('1. Laser turret fires continuously, rapidly pops all stolen items, and sto
     }
   }
 
+  assert.ok(slewTicks <= 15, `expected laser turret to slew onto target promptly, took ${slewTicks} ticks`);
   assert.ok(activeBeamTicks >= 10, `expected sustained rapid laser fire ticks, got ${activeBeamTicks}`);
   assert.ok(retreatTick > 0, 'dog must transition into retreating after dropping all items');
 
@@ -1692,6 +1693,66 @@ test('16. Factorio 2.1.26 nuances: Beeport 7+7 split slots, Agricultural tower 3
     300,
     'NaN buffer values must be ignored instead of propagating NaN in Beeport capacity math'
   );
+});
+
+test('17. Hierarchical two-level hero pathfinder routes around massive curved cliffs & lakes across 400+ tiles without getting stuck', () => {
+  // Simulate returning Home from (186, -364) -> (0, 0) blocked by a huge curved cliff ridge + lake wall
+  // with narrow natural passes at (110, -200) and (-20, -100)
+  const isBlocked = (gx: number, gz: number): boolean => {
+    // Massive curved cliff arc around z = -200 spanning x = -40..240 except a 6-tile gap at x = 108..113
+    const arcZ = -200 + Math.round(Math.sin(gx * 0.025) * 18);
+    if (gx >= -40 && gx <= 240 && Math.abs(gz - arcZ) <= 2) {
+      if (gx < 108 || gx > 113) return true;
+    }
+    // Second curved ridge + lake wall around z = -100 spanning x = -15..200 except a 6-tile pass at x = -22..-16
+    if (gx >= -15 && gx <= 200 && Math.abs(gz - -100) <= 3) {
+      return true;
+    }
+    return false;
+  };
+
+  const outX = new Float32Array(HERO_PATH_MAX_WAYPOINTS);
+  const outZ = new Float32Array(HERO_PATH_MAX_WAYPOINTS);
+  const meta = { reachedUltimateGoal: false, hasMoreLegs: false, legGoalGx: 0, legGoalGz: 0 };
+
+  let curGx = 186;
+  let curGz = -364;
+  let legs = 0;
+  let totalWaypoints = 0;
+  while (legs < 24) {
+    legs++;
+    const count = computeCapytorioHeroPath(
+      curGx * CAPYTORIO_TILE_SIZE,
+      curGz * CAPYTORIO_TILE_SIZE,
+      0,
+      0,
+      isBlocked,
+      outX,
+      outZ,
+      HERO_PATH_MAX_WAYPOINTS,
+      CAPYTORIO_TILE_SIZE,
+      meta
+    );
+    assert.ok(count > 0, `Leg ${legs} from (${curGx},${curGz}) must find a valid obstacle-free path`);
+    totalWaypoints += count;
+    // Every single waypoint tile must be walkable (never stepped into cliff/lake!)
+    for (let i = 0; i < count; i++) {
+      const wgx = Math.round(outX[i] / CAPYTORIO_TILE_SIZE);
+      const wgz = Math.round(outZ[i] / CAPYTORIO_TILE_SIZE);
+      assert.equal(isBlocked(wgx, wgz), false, `Waypoint (${wgx},${wgz}) must never enter a blocked cliff tile`);
+    }
+    curGx = Math.round(outX[count - 1] / CAPYTORIO_TILE_SIZE);
+    curGz = Math.round(outZ[count - 1] / CAPYTORIO_TILE_SIZE);
+    if (meta.reachedUltimateGoal || (curGx === 0 && curGz === 0)) {
+      break;
+    }
+    assert.equal(meta.hasMoreLegs, true, 'Intermediate long-distance leg must flag hasMoreLegs=true');
+  }
+
+  assert.equal(curGx, 0, 'Multi-leg hierarchical A* must reach Home X=0');
+  assert.equal(curGz, 0, 'Multi-leg hierarchical A* must reach Home Z=0');
+  assert.equal(meta.reachedUltimateGoal, true);
+  assert.ok(legs >= 2 && legs <= 15, `Expected clean multi-leg chaining, got ${legs} legs (${totalWaypoints} waypoints)`);
 });
 
 

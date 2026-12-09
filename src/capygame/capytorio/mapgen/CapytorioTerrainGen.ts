@@ -1873,7 +1873,7 @@ export function sampleCapytorioTreeAt(gx: number, gz: number): boolean {
 // Multi-Scale Clipmap Chunk Baker (32x32 sRGB RGBA chunks for scales 1..256)
 // ---------------------------------------------------------------------------
 
-const MAX_CACHED_CLIPMAP_CHUNKS = 384;
+const MAX_CACHED_CLIPMAP_CHUNKS = 1024;
 
 function linearToSrgbByte(v: number): number {
   const c = v <= 0 ? 0 : v >= 1 ? 1 : v;

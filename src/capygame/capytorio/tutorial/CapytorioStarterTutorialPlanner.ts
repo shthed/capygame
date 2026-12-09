@@ -60,6 +60,8 @@ import {
   type PlannedAdoptExisting,
   type PlannedBeltDrag,
   type PlannedCollectUfo,
+  type PlannedCopyPasteModule,
+  type PlannedCopyPasteStampTarget,
   type PlannedFuelGenerator,
   type PlannedHandMine,
   type PlannedMachineBuild,
@@ -103,6 +105,8 @@ export {
   type PlannedAdoptExisting,
   type PlannedBeltDrag,
   type PlannedCollectUfo,
+  type PlannedCopyPasteModule,
+  type PlannedCopyPasteStampTarget,
   type PlannedFuelGenerator,
   type PlannedHandMine,
   type PlannedMachineBuild,
@@ -136,6 +140,7 @@ export type StarterTutorialAction =
   | PlannedAdoptExisting
   | PlannedMachineBuild
   | PlannedBeltDrag
+  | PlannedCopyPasteModule
   | PlannedHandMine
   | PlannedFuelGenerator
   | PlannedVerifyOutput;
@@ -189,6 +194,16 @@ export interface OffPatchIronSmelterOreBeltPlan {
   finalDir: CapytorioDirection;
 }
 
+export interface OffPatchIronSmelterCopyPastePlan {
+  firstModuleOreBelts: OffPatchIronSmelterOreBeltPlan[];
+  firstModulePlateBelt: GridCoord[];
+  firstModulePoles: PlannedMachineBuild[];
+  copyPasteAction: PlannedCopyPasteModule;
+  trailingFurnaceIndices: number[];
+  trailingOreBelts: OffPatchIronSmelterOreBeltPlan[];
+  trailingPlateBelt: GridCoord[];
+}
+
 export interface OffPatchIronSmelterArrayPlan {
   resource: 'iron_ore' | 'copper_ore';
   layout: 'double_row' | 'single_row';
@@ -227,6 +242,8 @@ export interface OffPatchIronSmelterArrayPlan {
   alignedExitKey?: string;
   /** Normalized radial dot product of `expansionDir` vs `(headCenter - landingPad)` (> 0 = outward away from factory core) */
   outwardAlignment?: number;
+  /** Optional Copy (Ctrl+C) & Paste (Ctrl+V) expansion blueprint plan for double-row 8+ furnace arrays */
+  copyPasteBuild?: OffPatchIronSmelterCopyPastePlan;
 }
 
 export type OffPatchSmelterArrayPlan = OffPatchIronSmelterArrayPlan;
@@ -3432,7 +3449,7 @@ function buildOffPatchSmelterTemplate(
   const resName = isIron ? 'Iron' : 'Copper';
   const oreName = isIron ? 'Iron ore' : 'Copper ore';
   const plateName = isIron ? 'Iron plate' : 'Copper plate';
-  const chestSlotLimit = isIron ? 5 : 2;
+  const chestSlotLimit = 2;
   const flowDir = transformHubDir(2, sym.rot, sym.mirrorX);
   const counterDir = transformHubDir(0, sym.rot, sym.mirrorX);
   const exitSideDir = transformHubDir(1, sym.rot, sym.mirrorX);
@@ -3621,6 +3638,225 @@ function buildOffPatchSmelterTemplate(
     const front0 = transformHubPoint(sym, 0, bottomZ + 1);
     const front1 = transformHubPoint(sym, 1, bottomZ + 1);
 
+    let copyPasteBuild: OffPatchIronSmelterCopyPastePlan | undefined;
+    if (rows >= 4) {
+      const fullBlockCount = Math.floor(rows / 2); // Each tileable block = 2 rows = 4 Electric furnaces (6 tiles tall)
+      const firstModuleBottomZ = 11; // z = 6..11 covers rows 0..1 (4 furnaces)
+      const firstLeftOrePts: Array<[number, number]> = [];
+      for (let z = 2; z <= firstModuleBottomZ; z++) firstLeftOrePts.push([0, z]);
+      const firstRightOrePts: Array<[number, number]> = [];
+      for (let x = 1; x <= 12; x++) firstRightOrePts.push([x, 2]);
+      for (let z = 3; z <= firstModuleBottomZ; z++) firstRightOrePts.push([12, z]);
+
+      const firstModuleOreBelts: OffPatchIronSmelterOreBeltPlan[] = [
+        {
+          label: `Laying outer left ${oreName} belt for starter 4-furnace block`,
+          thought: `We only lay the first 4 furnaces by hand (2 pairs + power poles), then use Copy (Ctrl+C) and Paste (Ctrl+V) to rapidly expand to ${fullBlockCount * 4} furnaces!`,
+          path: buildStraightTransformedBelt(sym, firstLeftOrePts),
+          finalDir: flowDir,
+        },
+        {
+          label: `Laying outer right ${oreName} belt for starter 4-furnace block`,
+          thought: `Completing the first repeatable 4-furnace block with symmetric outer ${oreName} lanes so it copies and pastes cleanly down the column.`,
+          path: buildStraightTransformedBelt(sym, firstRightOrePts),
+          finalDir: flowDir,
+        },
+      ];
+
+      // Include z=11..4 on center plate belt so pasting another 6-tile slice at z=12..17 connects with zero gap!
+      const firstPlatePts: Array<[number, number]> = [];
+      for (let z = firstModuleBottomZ; z >= 4; z--) firstPlatePts.push([6, z]);
+      for (let x = 7; x <= 11; x++) firstPlatePts.push([x, 4]);
+      firstPlatePts.push([13, 4], [14, 4]);
+      const firstModulePlateBelt = buildStraightTransformedBelt(sym, firstPlatePts);
+
+      // 3 Small electric poles at (1,8), (5,8), (11,8) sit inside the 13x6 block, power all 4 furnaces & 8 inserters,
+      // and automatically wire-link (6 tiles <= 7.5 reach) every time the 4-furnace block is pasted!
+      const firstModulePoles: PlannedMachineBuild[] = [
+        transformHubMachine(
+          sym,
+          'chest',
+          1,
+          8,
+          0,
+          `Placing tileable ${resName} smelter power pole #1 (left flank)`,
+          undefined,
+          undefined,
+          `Placing Small electric poles right inside our 4-furnace block means Copy (Ctrl+C) and Paste (Ctrl+V) will auto-wire power every 6 tiles!`
+        ),
+        transformHubMachine(
+          sym,
+          'chest',
+          5,
+          8,
+          0,
+          `Placing tileable ${resName} smelter power pole #2 (center aisle)`,
+          undefined,
+          undefined,
+          `Covers the center output inserters and bridges power across to the opposite furnace column.`
+        ),
+        transformHubMachine(
+          sym,
+          'chest',
+          11,
+          8,
+          0,
+          `Placing tileable ${resName} smelter power pole #3 (right flank)`,
+          undefined,
+          undefined,
+          `Completes power for our first 4-furnace block—now it is 100% ready to Copy (Ctrl+C) and Paste (Ctrl+V)!`
+        ),
+      ];
+      for (let pi = 0; pi < firstModulePoles.length; pi++) {
+        firstModulePoles[pi].toolId = 'small_electric_pole';
+      }
+
+      const srcCornerA = transformHubPoint(sym, 0, 6);
+      const srcCornerB = transformHubPoint(sym, 12, 11);
+      const sourceRect = {
+        minGx: Math.min(srcCornerA.gx, srcCornerB.gx),
+        maxGx: Math.max(srcCornerA.gx, srcCornerB.gx),
+        minGz: Math.min(srcCornerA.gz, srcCornerB.gz),
+        maxGz: Math.max(srcCornerA.gz, srcCornerB.gz),
+      };
+
+      const baseOriginWorld = transformHubPoint(sym, 0, 6);
+      const stamps: PlannedCopyPasteStampTarget[] = [];
+      for (let b = 1; b < fullBlockCount; b++) {
+        const blockStartRow = b * 2;
+        const blockZ0 = 6 + blockStartRow * 3;
+        const shiftedWorld = transformHubPoint(sym, 0, blockZ0);
+        const offsetGx = shiftedWorld.gx - baseOriginWorld.gx;
+        const offsetGz = shiftedWorld.gz - baseOriginWorld.gz;
+        const totalFurnaces = (b + 1) * 4;
+        const sliceMachines: PlannedMachineBuild[] = [];
+
+        // Belts in this 6-tile slice (left ore, right ore, center plate)
+        for (let dz = 0; dz < 6; dz++) {
+          const lz = blockZ0 + dz;
+          const pLeft = transformHubPoint(sym, 0, lz);
+          const pRight = transformHubPoint(sym, 12, lz);
+          const pMid = transformHubPoint(sym, 6, lz);
+          sliceMachines.push(
+            {
+              kind: 'place_machine',
+              label: `${resName} pasted left ore belt`,
+              machineType: 'belt',
+              toolId: 'transport_belt',
+              gx: pLeft.gx,
+              gz: pLeft.gz,
+              dir: flowDir,
+            },
+            {
+              kind: 'place_machine',
+              label: `${resName} pasted right ore belt`,
+              machineType: 'belt',
+              toolId: 'transport_belt',
+              gx: pRight.gx,
+              gz: pRight.gz,
+              dir: flowDir,
+            },
+            {
+              kind: 'place_machine',
+              label: `${resName} pasted center plate belt`,
+              machineType: 'belt',
+              toolId: 'transport_belt',
+              gx: pMid.gx,
+              gz: pMid.gz,
+              dir: counterDir,
+            }
+          );
+        }
+        // 4 furnaces + 4 input inserters + 4 output inserters in this block
+        for (let fi = blockStartRow * 2; fi < blockStartRow * 2 + 4; fi++) {
+          sliceMachines.push(inputInserters[fi], furnaces[fi], outputInserters[fi]);
+        }
+        // 3 tileable Small electric poles in this block
+        for (const poleLx of [1, 5, 11]) {
+          const poleBuild = transformHubMachine(
+            sym,
+            'chest',
+            poleLx,
+            blockZ0 + 2,
+            0,
+            `${resName} pasted smelter power pole`
+          );
+          poleBuild.toolId = 'small_electric_pole';
+          sliceMachines.push(poleBuild);
+        }
+
+        const prevCount = b * 4;
+        stamps.push({
+          label: `Paste (Ctrl+V): Stamping ${resName} smelters ${prevCount} -> ${totalFurnaces}`,
+          thought:
+            b === 1
+              ? `One Paste (Ctrl+V) click doubles our ${resName} smelting line from 4 to 8 Electric furnaces—belts, inserters, and power poles all stamped together!`
+              : `Another quick Paste (Ctrl+V) scales ${resName} smelting from ${prevCount} to ${totalFurnaces} Electric furnaces in seconds!`,
+          offsetGx,
+          offsetGz,
+          totalBuildingCount: totalFurnaces,
+          machines: sliceMachines,
+        });
+      }
+
+      const coveredFurnaces = fullBlockCount * 4;
+      const trailingFurnaceIndices: number[] = [];
+      for (let fi = coveredFurnaces; fi < furnaces.length; fi++) {
+        trailingFurnaceIndices.push(fi);
+      }
+      const trailingOreBelts: OffPatchIronSmelterOreBeltPlan[] = [];
+      const trailingPlateBelt: GridCoord[] = [];
+      if (trailingFurnaceIndices.length > 0) {
+        const trailZ0 = 6 + fullBlockCount * 6;
+        const leftTrailPts: Array<[number, number]> = [];
+        const rightTrailPts: Array<[number, number]> = [];
+        const plateTrailPts: Array<[number, number]> = [];
+        for (let z = trailZ0; z <= bottomZ; z++) {
+          leftTrailPts.push([0, z]);
+          rightTrailPts.push([12, z]);
+        }
+        for (let z = lastInserterZ; z >= trailZ0; z--) {
+          plateTrailPts.push([6, z]);
+        }
+        if (leftTrailPts.length > 0) {
+          trailingOreBelts.push({
+            label: `Extending left ${oreName} belt for final furnace pair`,
+            thought: `Extending the outer ${oreName} belt for the final matched furnace pair.`,
+            path: buildStraightTransformedBelt(sym, leftTrailPts),
+            finalDir: flowDir,
+          });
+        }
+        if (rightTrailPts.length > 0) {
+          trailingOreBelts.push({
+            label: `Extending right ${oreName} belt for final furnace pair`,
+            thought: `Extending the opposite ${oreName} belt for the final matched furnace pair.`,
+            path: buildStraightTransformedBelt(sym, rightTrailPts),
+            finalDir: flowDir,
+          });
+        }
+        if (plateTrailPts.length > 0) {
+          trailingPlateBelt.push(...buildStraightTransformedBelt(sym, plateTrailPts));
+        }
+      }
+
+      const targetSeries = stamps.map((s) => s.totalBuildingCount).join(' -> ');
+      copyPasteBuild = {
+        firstModuleOreBelts,
+        firstModulePlateBelt,
+        firstModulePoles,
+        copyPasteAction: {
+          kind: 'copy_paste_module',
+          label: `Copy (Ctrl+C) & Paste (Ctrl+V): Extending ${resName} smelters (4 -> ${targetSeries})`,
+          thought: `Pro Tip: Build one power-tiled 4-furnace block first, press Ctrl+C (Copy) to select it, then press Ctrl+V (Paste) to rapidly expand 4 -> ${targetSeries} Electric furnaces!`,
+          sourceRect,
+          stamps,
+        },
+        trailingFurnaceIndices,
+        trailingOreBelts,
+        trailingPlateBelt,
+      };
+    }
+
     return {
       resource,
       layout: 'double_row',
@@ -3652,6 +3888,7 @@ function buildOffPatchSmelterTemplate(
       expansionFrontWidth: 13,
       alignedExitKey,
       outwardAlignment,
+      ...(copyPasteBuild ? { copyPasteBuild } : {}),
     };
   }
 
@@ -7884,25 +8121,109 @@ function planStarterFactoryForEngineWithCaps(
     if (chosenIronSmelterArr.splitter) {
       phase2Actions.push(chosenIronSmelterArr.splitter);
     }
-    for (let bi = 0; bi < chosenIronSmelterArr.oreBelts.length; bi++) {
-      const ob = chosenIronSmelterArr.oreBelts[bi];
-      phase2Actions.push({
-        kind: 'drag_belt_line',
-        label: ob.label,
-        thought: ob.thought,
-        path: ob.path,
-        finalDirOverride: ob.finalDir,
-      });
-    }
-    for (let fi = 0; fi < chosenIronSmelterArr.furnaces.length; fi++) {
+    const ironCp = chosenIronSmelterArr.copyPasteBuild;
+    if (ironCp && ironSmelterInsBuild && ironSmelterChestBuild && smelterSpineBelt.length > 0) {
+      for (let bi = 0; bi < ironCp.firstModuleOreBelts.length; bi++) {
+        const ob = ironCp.firstModuleOreBelts[bi];
+        phase2Actions.push({
+          kind: 'drag_belt_line',
+          label: ob.label,
+          thought: ob.thought,
+          path: ob.path,
+          finalDirOverride: ob.finalDir,
+        });
+      }
+      for (let fi = 0; fi < Math.min(4, chosenIronSmelterArr.furnaces.length); fi++) {
+        phase2Actions.push(
+          chosenIronSmelterArr.inputInserters[fi],
+          chosenIronSmelterArr.furnaces[fi],
+          chosenIronSmelterArr.outputInserters[fi]
+        );
+      }
+      for (let pi = 0; pi < ironCp.firstModulePoles.length; pi++) {
+        phase2Actions.push(ironCp.firstModulePoles[pi]);
+      }
       phase2Actions.push(
-        chosenIronSmelterArr.inputInserters[fi],
-        chosenIronSmelterArr.furnaces[fi],
-        chosenIronSmelterArr.outputInserters[fi]
+        {
+          kind: 'drag_belt_line',
+          label: 'Laying counter-flow Iron plate output belt (starter 4-furnace block)',
+          thought:
+            'Running the shared center Iron plate belt BACK toward the top and jumping under the outer ore belt with an Underground belt completes our repeatable 4-furnace module—leaving the bottom end 100% open to Copy & Paste!',
+          path: ironCp.firstModulePlateBelt,
+          tunnels: smelterSpineTunnels.length > 0 ? smelterSpineTunnels : undefined,
+          finalDirOverride: smelterSpineFinalDir,
+        },
+        ironSmelterInsBuild,
+        ironSmelterChestBuild,
+        ironCp.copyPasteAction
       );
+      for (let bi = 0; bi < ironCp.trailingOreBelts.length; bi++) {
+        const ob = ironCp.trailingOreBelts[bi];
+        phase2Actions.push({
+          kind: 'drag_belt_line',
+          label: ob.label,
+          thought: ob.thought,
+          path: ob.path,
+          finalDirOverride: ob.finalDir,
+        });
+      }
+      for (let ti = 0; ti < ironCp.trailingFurnaceIndices.length; ti++) {
+        const fi = ironCp.trailingFurnaceIndices[ti];
+        phase2Actions.push(
+          chosenIronSmelterArr.inputInserters[fi],
+          chosenIronSmelterArr.furnaces[fi],
+          chosenIronSmelterArr.outputInserters[fi]
+        );
+      }
+      if (ironCp.trailingPlateBelt.length > 0) {
+        phase2Actions.push({
+          kind: 'drag_belt_line',
+          label: 'Extending center Iron plate belt for final furnace pair',
+          thought: 'Connecting the final matched Iron furnace pair into the center counter-flow plate belt.',
+          path: ironCp.trailingPlateBelt,
+          finalDirOverride: ((chosenIronSmelterArr.flowDir + 2) & 3) as CapytorioDirection,
+        });
+      }
+    } else {
+      for (let bi = 0; bi < chosenIronSmelterArr.oreBelts.length; bi++) {
+        const ob = chosenIronSmelterArr.oreBelts[bi];
+        phase2Actions.push({
+          kind: 'drag_belt_line',
+          label: ob.label,
+          thought: ob.thought,
+          path: ob.path,
+          finalDirOverride: ob.finalDir,
+        });
+      }
+      for (let fi = 0; fi < chosenIronSmelterArr.furnaces.length; fi++) {
+        phase2Actions.push(
+          chosenIronSmelterArr.inputInserters[fi],
+          chosenIronSmelterArr.furnaces[fi],
+          chosenIronSmelterArr.outputInserters[fi]
+        );
+      }
     }
   }
-  if (ironSmelterInsBuild && ironSmelterChestBuild && smelterSpineBelt.length > 0) {
+  const ironUsedCopyPaste = Boolean(
+    chosenIronSmelterArr?.copyPasteBuild &&
+      ironSmelterInsBuild &&
+      ironSmelterChestBuild &&
+      smelterSpineBelt.length > 0
+  );
+  if (ironUsedCopyPaste) {
+    phase2Actions.push(
+      {
+        kind: 'drag_belt_line',
+        label: 'Dragging Iron plate output belt to Starter Hub',
+        thought:
+          'This main Iron plate bus carries smelted plates from our smelting array exit straight into the Starter Hub Splitter, using Underground belts if anything stands in the way.',
+        path: ironToHubBelt,
+        tunnels: ironToHubTunnels.length > 0 ? ironToHubTunnels : undefined,
+        finalDirOverride: ironIntakeFinalDir,
+      },
+      ironSplitterBuild
+    );
+  } else if (ironSmelterInsBuild && ironSmelterChestBuild && smelterSpineBelt.length > 0) {
     phase2Actions.push(
       {
         kind: 'drag_belt_line',
@@ -8029,39 +8350,106 @@ function planStarterFactoryForEngineWithCaps(
     if (chosenCopperSmelterArr.splitter) {
       phase3Actions.push(chosenCopperSmelterArr.splitter);
     }
-    for (let bi = 0; bi < chosenCopperSmelterArr.oreBelts.length; bi++) {
-      const ob = chosenCopperSmelterArr.oreBelts[bi];
+    const copperCp = chosenCopperSmelterArr.copyPasteBuild;
+    if (copperCp) {
+      for (let bi = 0; bi < copperCp.firstModuleOreBelts.length; bi++) {
+        const ob = copperCp.firstModuleOreBelts[bi];
+        phase3Actions.push({
+          kind: 'drag_belt_line',
+          label: ob.label,
+          thought: ob.thought,
+          path: ob.path,
+          finalDirOverride: ob.finalDir,
+        });
+      }
+      for (let fi = 0; fi < Math.min(4, chosenCopperSmelterArr.furnaces.length); fi++) {
+        phase3Actions.push(
+          chosenCopperSmelterArr.inputInserters[fi],
+          chosenCopperSmelterArr.furnaces[fi],
+          chosenCopperSmelterArr.outputInserters[fi]
+        );
+      }
+      for (let pi = 0; pi < copperCp.firstModulePoles.length; pi++) {
+        phase3Actions.push(copperCp.firstModulePoles[pi]);
+      }
       phase3Actions.push({
         kind: 'drag_belt_line',
-        label: ob.label,
-        thought: ob.thought,
-        path: ob.path,
-        finalDirOverride: ob.finalDir,
+        label: 'Laying counter-flow Copper plate output belt (starter 4-furnace block)',
+        thought:
+          'Completing the counter-flow Copper plate output belt on our first 4-furnace block so Copy (Ctrl+C) & Paste (Ctrl+V) can stamp the rest of the column in seconds!',
+        path: copperCp.firstModulePlateBelt,
+        tunnels: copperSmelterSpineTunnels.length > 0 ? copperSmelterSpineTunnels : undefined,
+        finalDirOverride: copperSmelterSpineFinalDir,
       });
-    }
-    for (let fi = 0; fi < chosenCopperSmelterArr.furnaces.length; fi++) {
-      phase3Actions.push(
-        chosenCopperSmelterArr.inputInserters[fi],
-        chosenCopperSmelterArr.furnaces[fi],
-        chosenCopperSmelterArr.outputInserters[fi]
-      );
-    }
-    phase3Actions.push({
-      kind: 'drag_belt_line',
-      label: 'Laying counter-flow Copper plate output belt',
-      thought:
-        chosenCopperSmelterArr.layout === 'double_row'
-          ? 'Using the same counter-flow layout on Copper sends plates back out the top via an Underground belt—so you can stamp extra Copper furnace rows downward anytime!'
-          : 'Sending Copper plates back out the top of our smelting row leaves the bottom end wide open for expansion.',
-      path: copperSmelterPlateSpine,
-      tunnels: copperSmelterSpineTunnels.length > 0 ? copperSmelterSpineTunnels : undefined,
-      finalDirOverride: copperSmelterSpineFinalDir,
-    });
-    if (chosenCopperSmelterArr.bufferInserter && chosenCopperSmelterArr.bufferChest) {
-      phase3Actions.push(
-        chosenCopperSmelterArr.bufferInserter,
-        chosenCopperSmelterArr.bufferChest
-      );
+      if (chosenCopperSmelterArr.bufferInserter && chosenCopperSmelterArr.bufferChest) {
+        phase3Actions.push(
+          chosenCopperSmelterArr.bufferInserter,
+          chosenCopperSmelterArr.bufferChest
+        );
+      }
+      phase3Actions.push(copperCp.copyPasteAction);
+      for (let bi = 0; bi < copperCp.trailingOreBelts.length; bi++) {
+        const ob = copperCp.trailingOreBelts[bi];
+        phase3Actions.push({
+          kind: 'drag_belt_line',
+          label: ob.label,
+          thought: ob.thought,
+          path: ob.path,
+          finalDirOverride: ob.finalDir,
+        });
+      }
+      for (let ti = 0; ti < copperCp.trailingFurnaceIndices.length; ti++) {
+        const fi = copperCp.trailingFurnaceIndices[ti];
+        phase3Actions.push(
+          chosenCopperSmelterArr.inputInserters[fi],
+          chosenCopperSmelterArr.furnaces[fi],
+          chosenCopperSmelterArr.outputInserters[fi]
+        );
+      }
+      if (copperCp.trailingPlateBelt.length > 0) {
+        phase3Actions.push({
+          kind: 'drag_belt_line',
+          label: 'Extending center Copper plate belt for final furnace pair',
+          thought: 'Connecting the final matched Copper furnace pair into the center counter-flow plate belt.',
+          path: copperCp.trailingPlateBelt,
+          finalDirOverride: ((chosenCopperSmelterArr.flowDir + 2) & 3) as CapytorioDirection,
+        });
+      }
+    } else {
+      for (let bi = 0; bi < chosenCopperSmelterArr.oreBelts.length; bi++) {
+        const ob = chosenCopperSmelterArr.oreBelts[bi];
+        phase3Actions.push({
+          kind: 'drag_belt_line',
+          label: ob.label,
+          thought: ob.thought,
+          path: ob.path,
+          finalDirOverride: ob.finalDir,
+        });
+      }
+      for (let fi = 0; fi < chosenCopperSmelterArr.furnaces.length; fi++) {
+        phase3Actions.push(
+          chosenCopperSmelterArr.inputInserters[fi],
+          chosenCopperSmelterArr.furnaces[fi],
+          chosenCopperSmelterArr.outputInserters[fi]
+        );
+      }
+      phase3Actions.push({
+        kind: 'drag_belt_line',
+        label: 'Laying counter-flow Copper plate output belt',
+        thought:
+          chosenCopperSmelterArr.layout === 'double_row'
+            ? 'Using the same counter-flow layout on Copper sends plates back out the top via an Underground belt—so you can stamp extra Copper furnace rows downward anytime!'
+            : 'Sending Copper plates back out the top of our smelting row leaves the bottom end wide open for expansion.',
+        path: copperSmelterPlateSpine,
+        tunnels: copperSmelterSpineTunnels.length > 0 ? copperSmelterSpineTunnels : undefined,
+        finalDirOverride: copperSmelterSpineFinalDir,
+      });
+      if (chosenCopperSmelterArr.bufferInserter && chosenCopperSmelterArr.bufferChest) {
+        phase3Actions.push(
+          chosenCopperSmelterArr.bufferInserter,
+          chosenCopperSmelterArr.bufferChest
+        );
+      }
     }
     phase3Actions.push({
       kind: 'drag_belt_line',
@@ -8210,6 +8598,15 @@ function planStarterFactoryForEngineWithCaps(
       if (a.kind === 'place_machine') {
         const fp = getCapytorioFootprint(a.machineType, a.toolId, a.dir);
         reserveRect(poleOccupiedKeys, a.gx, a.gz, fp.width, fp.height);
+      } else if (a.kind === 'copy_paste_module') {
+        for (let si = 0; si < a.stamps.length; si++) {
+          const ms = a.stamps[si].machines;
+          for (let mi = 0; mi < ms.length; mi++) {
+            const m = ms[mi];
+            const fp = getCapytorioFootprint(m.machineType, m.toolId, m.dir);
+            reserveRect(poleOccupiedKeys, m.gx, m.gz, fp.width, fp.height);
+          }
+        }
       } else if (a.kind === 'drag_belt_line') {
         for (let k = 0; k < a.path.length; k++) {
           poleOccupiedKeys.add(tileKey(a.path[k].gx, a.path[k].gz));
@@ -8326,17 +8723,120 @@ function planStarterFactoryForEngineWithCaps(
     return node;
   };
 
+  const canNodesWireLink = (a: PlannedPowerNode, b: PlannedPowerNode): boolean => {
+    const reach = Math.min(a.wireReach, b.wireReach);
+    const dx = a.cx - b.cx;
+    const dz = a.cz - b.cz;
+    return dx * dx + dz * dz <= reach * reach + 1e-6;
+  };
+
   for (let pIdx = 0; pIdx < allPhaseActionLists.length; pIdx++) {
     const { list, label: phaseLabel } = allPhaseActionLists[pIdx];
     const electricBuildings: Array<{ gx: number; gz: number; w: number; h: number }> = [];
+    const prePlannedPoles: PlannedPowerNode[] = [];
+    const registerMachineForPower = (m: PlannedMachineBuild): void => {
+      if (m.toolId && m.toolId in CAPYTORIO_ELECTRIC_POLE_SPECS) {
+        const poleTool = m.toolId as TutorialElectricPoleId;
+        if (Number.isFinite(poleBudget[poleTool])) {
+          poleBudget[poleTool] = Math.max(0, poleBudget[poleTool] - 1);
+        }
+        prePlannedPoles.push(createPlannedPowerNode(m.gx, m.gz, poleTool));
+        return;
+      }
+      if (!doesCapytorioMachineRequireElectricPower({ type: m.machineType, variantItemId: m.toolId })) {
+        return;
+      }
+      const fp = getCapytorioFootprint(m.machineType, m.toolId, m.dir);
+      electricBuildings.push({ gx: m.gx, gz: m.gz, w: fp.width, h: fp.height });
+    };
     for (let i = 0; i < list.length; i++) {
       const a = list[i];
-      if (a.kind !== 'place_machine') continue;
-      if (!doesCapytorioMachineRequireElectricPower({ type: a.machineType, variantItemId: a.toolId })) {
-        continue;
+      if (a.kind === 'place_machine') {
+        registerMachineForPower(a);
+      } else if (a.kind === 'copy_paste_module') {
+        for (let si = 0; si < a.stamps.length; si++) {
+          const ms = a.stamps[si].machines;
+          for (let mi = 0; mi < ms.length; mi++) {
+            registerMachineForPower(ms[mi]);
+          }
+        }
       }
-      const fp = getCapytorioFootprint(a.machineType, a.toolId, a.dir);
-      electricBuildings.push({ gx: a.gx, gz: a.gz, w: fp.width, h: fp.height });
+    }
+    if (prePlannedPoles.length > 0) {
+      const connected = new Uint8Array(prePlannedPoles.length);
+      const propagatePrePlanned = (): void => {
+        let progressed = true;
+        while (progressed) {
+          progressed = false;
+          for (let i = 0; i < prePlannedPoles.length; i++) {
+            if (connected[i]) continue;
+            const p = prePlannedPoles[i];
+            for (let j = 0; j < poweredNodes.length; j++) {
+              if (canNodesWireLink(p, poweredNodes[j])) {
+                connected[i] = 1;
+                poweredNodes.push(p);
+                progressed = true;
+                break;
+              }
+            }
+          }
+        }
+      };
+      propagatePrePlanned();
+      for (let bridgeGuard = 0; bridgeGuard < 8; bridgeGuard++) {
+        let bestIdx = -1;
+        let bestDistSq = Infinity;
+        for (let i = 0; i < prePlannedPoles.length; i++) {
+          if (connected[i]) continue;
+          const p = prePlannedPoles[i];
+          for (let j = 0; j < poweredNodes.length; j++) {
+            const dx = p.cx - poweredNodes[j].cx;
+            const dz = p.cz - poweredNodes[j].cz;
+            const dSq = dx * dx + dz * dz;
+            if (dSq < bestDistSq) {
+              bestDistSq = dSq;
+              bestIdx = i;
+            }
+          }
+        }
+        if (bestIdx < 0) break;
+        const targetPole = prePlannedPoles[bestIdx];
+        const bridge =
+          planMultiTierPoleBridge(
+            engine,
+            poweredNodes,
+            targetPole.cx,
+            targetPole.cz,
+            targetPole.wireReach,
+            poleOccupiedWithClearance,
+            poleBudget
+          ) ??
+          planMultiTierPoleBridge(
+            engine,
+            poweredNodes,
+            targetPole.cx,
+            targetPole.cz,
+            targetPole.wireReach,
+            poleOccupiedKeys,
+            poleBudget
+          );
+        if (bridge === null) break;
+        for (let bi = 0; bi < bridge.length; bi++) {
+          const bp = bridge[bi];
+          const poleName = formatTutorialPoleDisplayName(bp.toolId);
+          addPlannedPole(
+            list,
+            bp.gx,
+            bp.gz,
+            bp.toolId,
+            `Wiring ${poleName} to ${phaseLabel}`,
+            `Placing a ${poleName} links the UFO Landing Pad grid straight into our tileable ${phaseLabel} power poles.`
+          );
+        }
+        connected[bestIdx] = 1;
+        poweredNodes.push(targetPole);
+        propagatePrePlanned();
+      }
     }
     // Also ensure adopted Stone/Iron/Copper outposts have power coverage
     if (pIdx === 0 && stoneBootstrapOutpost.adopted) {

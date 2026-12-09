@@ -52,6 +52,7 @@ import {
   evaluateCapytorioAltitudeLod,
   evaluateClipmapRingAlpha,
   getCapytorioMachineProxyColorHex,
+  getCapytorioMachineProxyFootprintInset,
   getCapytorioMachineProxyHeight,
   computeProjectionPixelsPerMeterAt1m,
 } from './CapytorioOrbitalLodMath';
@@ -985,9 +986,12 @@ test('Multi-scale clipmap chunk baking (scales 1..256) and live factory pixel st
       assert.ok(ring0 && ring0.visible, 'Ring 0 should be active at 520 m');
       const px = placeX - ring0.originTileX;
       const py = placeZ - ring0.originTileZ;
-      assert.ok(px >= 0 && px < 256 && py >= 0 && py < 256, 'Placed machine inside Ring 0 bounds');
-      const pOff = (py * 256 + px) * 4;
-      // Assembler proxy color is bright blue (0x3b82f6 -> B > R)
+      assert.ok(
+        px >= 0 && px < ring0.texSize && py >= 0 && py < ring0.texSize,
+        'Placed machine inside Ring 0 bounds'
+      );
+      const pOff = (py * ring0.texSize + px) * 4;
+      // Assembler proxy color is realistic industrial steel-blue (0x3e6f9e -> B > R + 40)
       assert.ok(
         ring0.displayPixels[pOff + 2] > ring0.displayPixels[pOff] + 40,
         `Expected stamped blue assembler pixel at (${px},${py}), got rgb(${ring0.displayPixels[pOff]},${ring0.displayPixels[pOff + 1]},${ring0.displayPixels[pOff + 2]})`
@@ -1000,8 +1004,8 @@ test('Multi-scale clipmap chunk baking (scales 1..256) and live factory pixel st
       assert.ok(ring4 && ring4.visible, 'Ring 4 (163.84 km continent clipmap) should be active at 42 km');
       const px4 = Math.floor((placeX - ring4.originTileX) / ring4.scale);
       const py4 = Math.floor((placeZ - ring4.originTileZ) / ring4.scale);
-      assert.ok(px4 >= 0 && px4 < 256 && py4 >= 0 && py4 < 256);
-      const pOff4 = (py4 * 256 + px4) * 4;
+      assert.ok(px4 >= 0 && px4 < ring4.texSize && py4 >= 0 && py4 < ring4.texSize);
+      const pOff4 = (py4 * ring4.texSize + px4) * 4;
       assert.ok(
         ring4.displayPixels[pOff4 + 2] > ring4.displayPixels[pOff4] + 30,
         'Live factory pixel remains unmistakably stamped even on 163.84 km orbital Ring 4'
@@ -2079,6 +2083,59 @@ test('Off-thread gameplay chunk bake, cache injection parity, stale-revision rej
     setActiveCapytorioPlanet('capys_world');
     resetActiveCapytorioMapGenToDefault();
   }
+});
+
+test('Full-viewport 512x512 clipmap rings & progressive factory LOD transition math', () => {
+  // Rings 0..4 use 512x512 textures for full-viewport coverage; Ring 5 keeps 327.68 km planetary coverage
+  assert.equal(CAPYTORIO_CLIPMAP_RINGS.length, 6);
+  for (let i = 0; i <= 4; i++) {
+    assert.equal(CAPYTORIO_CLIPMAP_RINGS[i].texSize, 512, `Ring ${i} must be 512x512`);
+  }
+  assert.equal(CAPYTORIO_CLIPMAP_RINGS[0].worldSpanMeters, 1_280, 'Ring 0 spans 1.28 km');
+  assert.equal(CAPYTORIO_CLIPMAP_RINGS[1].worldSpanMeters, 2_560, 'Ring 1 spans 2.56 km');
+  assert.equal(CAPYTORIO_CLIPMAP_RINGS[5].worldSpanMeters, 327_680, 'Ring 5 preserves 327.68 km coverage');
+
+  // Progressive detail transition: close altitude has Infinity; inside [0.74..1.0]*cap it shrinks smoothly; above cap it reaches 0
+  const capSettings = {
+    ...DEFAULT_CAPYTORIO_LOD_SETTINGS,
+    preset: 'custom' as const,
+    maxFactoryAltitudeM: 1_000,
+  };
+  const lodClose = evaluateCapytorioAltitudeLod(600, createCapytorioAltitudeLodState(), {
+    fovDeg: 58,
+    viewportHeightPx: 1080,
+    lodSettings: capSettings,
+  });
+  const lodMid = evaluateCapytorioAltitudeLod(860, createCapytorioAltitudeLodState(), {
+    fovDeg: 58,
+    viewportHeightPx: 1080,
+    lodSettings: capSettings,
+  });
+  const lodHigh = evaluateCapytorioAltitudeLod(1_100, createCapytorioAltitudeLodState(), {
+    fovDeg: 58,
+    viewportHeightPx: 1080,
+    lodSettings: capSettings,
+  });
+  assert.equal(lodClose.detailTransitionRadiusM, Infinity, 'Below transition band all machines render detailed');
+  assert.ok(
+    Number.isFinite(lodMid.detailTransitionRadiusM) && lodMid.detailTransitionRadiusM > 0,
+    `Inside transition band detailTransitionRadiusM must be finite > 0 (got ${lodMid.detailTransitionRadiusM})`
+  );
+  assert.equal(lodHigh.detailTransitionRadiusM, 0, 'Above factory cap detailTransitionRadiusM completes handoff to stepped proxies');
+  assert.equal(lodClose.beltItemScale, 1, 'Belt items stay full scale well below item ceiling');
+  const lodItemTaper = evaluateCapytorioAltitudeLod(1_100, createCapytorioAltitudeLodState(), {
+    fovDeg: 58,
+    viewportHeightPx: 1080,
+  });
+  assert.ok(
+    lodItemTaper.beltItemScale > 0.5 && lodItemTaper.beltItemScale < 1,
+    `Belt item scale must taper smoothly approaching item ceiling (got ${lodItemTaper.beltItemScale})`
+  );
+
+  // Per-archetype proxy footprint insets preserve realistic inter-building gaps instead of merging into blocky walls
+  assert.ok(getCapytorioMachineProxyFootprintInset('assembler', 'assembling_machine_1') <= 0.8);
+  assert.ok(getCapytorioMachineProxyFootprintInset('chest', 'small_electric_pole') <= 0.35);
+  assert.ok(getCapytorioMachineProxyFootprintInset('inserter', 'inserter') <= 0.45);
 });
 
 

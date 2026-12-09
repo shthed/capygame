@@ -28,7 +28,8 @@ export interface CapytorioClipmapRingConfig {
   readonly maxAltitudeM: number;
 }
 
-export const CAPYTORIO_CLIPMAP_TEX_SIZE = 256;
+export const CAPYTORIO_CLIPMAP_TEX_SIZE = 512;
+export const CAPYTORIO_CLIPMAP_ORBITAL_TEX_SIZE = 256;
 export const CAPYTORIO_TILE_METERS = 2.5;
 
 export const CAPYTORIO_CLIPMAP_RINGS: readonly CapytorioClipmapRingConfig[] = [
@@ -36,57 +37,57 @@ export const CAPYTORIO_CLIPMAP_RINGS: readonly CapytorioClipmapRingConfig[] = [
     index: 0,
     scale: 1,
     texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
-    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 1 * CAPYTORIO_TILE_METERS, // 640 m
+    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 1 * CAPYTORIO_TILE_METERS, // 1.28 km (exact 1 tile/px)
     yOffset: -2.45,
     renderOrder: -11,
     minAltitudeM: 0,
-    maxAltitudeM: 2_800,
+    maxAltitudeM: 760,
   },
   {
     index: 1,
-    scale: 4,
+    scale: 2,
     texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
-    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 4 * CAPYTORIO_TILE_METERS, // 2.56 km
+    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 2 * CAPYTORIO_TILE_METERS, // 2.56 km (exact 2 tiles/px)
     yOffset: -2.55,
     renderOrder: -12,
     minAltitudeM: 0,
-    maxAltitudeM: 12_000,
+    maxAltitudeM: 1_900,
   },
   {
     index: 2,
-    scale: 16,
+    scale: 8,
     texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
-    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 16 * CAPYTORIO_TILE_METERS, // 10.24 km
+    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 8 * CAPYTORIO_TILE_METERS, // 10.24 km (exact 8 tiles/px)
     yOffset: -2.68,
     renderOrder: -13,
-    minAltitudeM: 260,
-    maxAltitudeM: 52_000,
+    minAltitudeM: 220,
+    maxAltitudeM: 8_200,
   },
   {
     index: 3,
-    scale: 64,
+    scale: 32,
     texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
-    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 64 * CAPYTORIO_TILE_METERS, // 40.96 km
+    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 32 * CAPYTORIO_TILE_METERS, // 40.96 km (exact 32 tiles/px)
     yOffset: -2.84,
     renderOrder: -14,
     minAltitudeM: 1_100,
-    maxAltitudeM: 195_000,
+    maxAltitudeM: 36_000,
   },
   {
     index: 4,
-    scale: 256,
+    scale: 128,
     texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
-    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 256 * CAPYTORIO_TILE_METERS, // 163.84 km
+    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 128 * CAPYTORIO_TILE_METERS, // 163.84 km
     yOffset: -3.02,
     renderOrder: -15,
-    minAltitudeM: 4_200,
-    maxAltitudeM: 340_000,
+    minAltitudeM: 4_800,
+    maxAltitudeM: 260_000,
   },
   {
     index: 5,
     scale: 512,
-    texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
-    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 512 * CAPYTORIO_TILE_METERS, // 327.68 km
+    texSize: CAPYTORIO_CLIPMAP_ORBITAL_TEX_SIZE,
+    worldSpanMeters: CAPYTORIO_CLIPMAP_ORBITAL_TEX_SIZE * 512 * CAPYTORIO_TILE_METERS, // 327.68 km
     yOffset: -3.24,
     renderOrder: -16,
     minAltitudeM: 8_000,
@@ -118,14 +119,22 @@ export interface CapytorioAltitudeLodState {
   groundDeckLodStep: 1 | 2;
   /** True while full multi-part 3D machine groups should render */
   useDetailedMachines: boolean;
-  /** True while single-draw-call simplified 3D machine box proxies should render */
+  /** True while single-draw-call simplified 3D machine silhouettes should render */
   useProxyMachines: boolean;
+  /**
+   * Smooth horizontal transition radius (m) around camera focus during the detailed -> proxy blend band.
+   * `Infinity` when all machines are detailed; contracts smoothly across `[0.76 * factoryMaxAlt, factoryMaxAlt]`
+   * so outer machines transition quietly before center machines, eliminating harsh whole-screen pops.
+   */
+  detailTransitionRadiusM: number;
   /** True while full multi-part curved/rail/animated belts should render */
   useDetailedBelts: boolean;
   /** True while single-draw-call simplified flat belt strips should render */
   useProxyBelts: boolean;
   /** True while 3D items on belts, spilled items, and carried dog items should render */
   renderBeltItems: boolean;
+  /** Smooth scale taper (`1.0 -> 0.55`) for belt items approaching `itemMaxAlt` so items never hard-pop */
+  beltItemScale: number;
   /** True while floating Alt-Mode recipe/filter sprites should render */
   showAltMode: boolean;
   /** True while 3D power wires should render */
@@ -180,9 +189,11 @@ export function createCapytorioAltitudeLodState(): CapytorioAltitudeLodState {
     groundDeckLodStep: 1,
     useDetailedMachines: true,
     useProxyMachines: false,
+    detailTransitionRadiusM: Infinity,
     useDetailedBelts: true,
     useProxyBelts: false,
     renderBeltItems: true,
+    beltItemScale: 1,
     showAltMode: true,
     showPowerWires: true,
     showFluidPipes: true,
@@ -305,12 +316,27 @@ export function evaluateCapytorioAltitudeLod(
   out.waterDeckAlpha = 1.0 - smoothstep(waterFadeStart, waterFadeEnd, alt);
   out.groundDeckLodStep = alt <= Math.max(115, groundFadeStart * 0.52) ? 1 : 2;
 
-  // Full 3D machines vs single-draw-call simplified 3D proxies (both also stamped into Ring 0..4 clipmaps!)
+  // Full 3D machines vs single-draw-call stepped industrial silhouettes (with outer-to-inner blend band
+  // so distant corner machines simplify before center machines — zero harsh whole-screen snap!)
+  const transitionBandStart = factoryMaxAlt * 0.74;
   out.useDetailedMachines = alt <= factoryMaxAlt;
   out.useProxyMachines = alt > factoryMaxAlt && alt <= 6_500;
+  if (alt <= transitionBandStart) {
+    out.detailTransitionRadiusM = Infinity;
+  } else if (alt <= factoryMaxAlt) {
+    const t = smoothstep(transitionBandStart, factoryMaxAlt, alt);
+    const maxVisSpanM = Math.max(120, alt * 1.45);
+    out.detailTransitionRadiusM = maxVisSpanM * (1 - t);
+  } else {
+    out.detailTransitionRadiusM = 0;
+  }
   out.useDetailedBelts = alt <= beltMaxAlt;
   out.useProxyBelts = alt > beltMaxAlt && alt <= 5_200;
   out.renderBeltItems = alt <= itemMaxAlt;
+  out.beltItemScale =
+    alt <= itemMaxAlt * 0.72
+      ? 1.0
+      : 1.0 - 0.45 * smoothstep(itemMaxAlt * 0.72, itemMaxAlt, alt);
   out.showAltMode = alt <= altModeMaxAlt;
 
   // Wires, pipes, sausage dogs, rails/vehicles, and flying bots
@@ -391,66 +417,102 @@ export function evaluateClipmapRingAlpha(
 }
 
 /**
- * Daylight-calibrated roof/chassis hex color for simplified 3D proxies & live clipmap stamping.
- * Matched closely to CapytorioMeshBuilder's 3D machine PBR materials so zooming out looks identical, just smaller.
+ * Daylight-calibrated top-down metallic roof/chassis hex color for simplified 3D industrial
+ * silhouettes & live clipmap stamping. Matched to the actual top-down visual average of
+ * CapytorioMeshBuilder's 3D PBR models so detailed -> proxy handoffs stay virtually invisible.
  */
 export function getCapytorioMachineProxyColorHex(
   type: CapytorioMachineType,
   variantItemId?: CapytorioItemId
 ): number {
-  if (variantItemId === 'fast_transport_belt') return 0xdc2626;
-  if (variantItemId === 'express_transport_belt') return 0x0284c7;
-  if (variantItemId === 'solar_panel') return 0x1d4ed8;
-  if (variantItemId === 'accumulator') return 0x38bdf8;
-  if (variantItemId === 'nuclear_reactor') return 0x22c55e;
-  if (variantItemId === 'steam_turbine' || variantItemId === 'steam_engine') return 0x94a3b8;
-  if (variantItemId === 'boiler') return 0x64748b;
-  if (variantItemId === 'electric_furnace') return 0x94a3b8;
-  if (variantItemId === 'steel_furnace') return 0x78716c;
-  if (variantItemId === 'assembling_machine_2') return 0x2563eb;
-  if (variantItemId === 'assembling_machine_3') return 0x16a34a;
-  if (variantItemId === 'oil_refinery' || variantItemId === 'chemical_plant') return 0x6d28d9;
-  if (variantItemId === 'pumpjack') return 0x7c3aed;
-  if (variantItemId === 'beacon') return 0x0891b2;
-  if (variantItemId === 'beeport') return 0x0ea5e9;
-  if (variantItemId === 'radar') return 0x475569;
-  if (variantItemId === 'rocket_silo') return 0xe2e8f0;
-  if (variantItemId === 'stone_wall' || variantItemId === 'gate') return 0x9ca3af;
+  if (variantItemId === 'fast_transport_belt') return 0x993d3d;
+  if (variantItemId === 'express_transport_belt') return 0x3b6e8c;
+  if (variantItemId === 'turbo_transport_belt') return 0x4b7d4e;
+  if (variantItemId === 'solar_panel') return 0x2a456b;
+  if (variantItemId === 'accumulator') return 0x4f7890;
+  if (variantItemId === 'nuclear_reactor') return 0x457358;
+  if (variantItemId === 'steam_turbine' || variantItemId === 'steam_engine') return 0x6f7a87;
+  if (variantItemId === 'boiler') return 0x5c6570;
+  if (variantItemId === 'electric_furnace') return 0x6a737f;
+  if (variantItemId === 'steel_furnace') return 0x6b645e;
+  if (variantItemId === 'assembling_machine_2') return 0x4e6c8e;
+  if (variantItemId === 'assembling_machine_3') return 0x4d745a;
+  if (variantItemId === 'oil_refinery' || variantItemId === 'chemical_plant') return 0x61507a;
+  if (variantItemId === 'pumpjack') return 0x6c5985;
+  if (variantItemId === 'beacon') return 0x447482;
+  if (variantItemId === 'beeport') return 0x4a7896;
+  if (variantItemId === 'radar') return 0x525d6b;
+  if (variantItemId === 'rocket_silo') return 0x9aa4b0;
+  if (variantItemId === 'stone_wall' || variantItemId === 'gate') return 0x828890;
   if (
     variantItemId === 'gun_turret' ||
     variantItemId === 'laser_turret' ||
     variantItemId === 'flamethrower_turret'
   ) {
-    return 0xe11d48;
+    return 0x8f4350;
   }
-  if (variantItemId === 'substation' || variantItemId === 'big_electric_pole') return 0x475569;
-  if (variantItemId === 'small_electric_pole' || variantItemId === 'medium_electric_pole') return 0x92400e;
-  if (variantItemId === 'pipe' || variantItemId === 'pipe_to_ground') return 0x64748b;
+  if (variantItemId === 'substation' || variantItemId === 'big_electric_pole') return 0x55606e;
+  if (variantItemId === 'small_electric_pole' || variantItemId === 'medium_electric_pole') return 0x6e543a;
+  if (variantItemId === 'pipe' || variantItemId === 'pipe_to_ground') return 0x616d7a;
 
   switch (type) {
     case 'belt':
-      return 0xeab308;
+      return 0x8a7d4c;
     case 'drill':
-      return 0xd97706;
+      return 0x7c6a54;
     case 'furnace':
-      return 0xb45309;
+      return 0x75695d;
     case 'assembler':
-      return 0x3b82f6;
+      return 0x5c728a;
     case 'inserter':
-      return 0xf59e0b;
+      return 0x8c723e;
     case 'splitter':
-      return 0xfbbf24;
+      return 0x8d7b46;
     case 'tunnel':
-      return 0xca8a04;
+      return 0x7b6b42;
     case 'chest':
-      return 0x854d0e;
+      return 0x6c5c49;
     case 'boiler':
     case 'generator':
-      return 0x475569;
+      return 0x5b6470;
     case 'lab':
-      return 0x8b5cf6;
+      return 0x645b7d;
     default:
-      return 0x94a3b8;
+      return 0x6d7682;
+  }
+}
+
+/**
+ * Per-archetype horizontal footprint inset multiplier for 3D proxy silhouettes so rows of
+ * furnaces, drills, and assemblers keep natural visual gaps (instead of fusing into solid slabs)
+ * and slender structures like poles, pipes, and inserters keep realistic proportions.
+ */
+export function getCapytorioMachineProxyFootprintInset(
+  type: CapytorioMachineType,
+  variantItemId?: CapytorioItemId
+): number {
+  if (
+    variantItemId === 'small_electric_pole' ||
+    variantItemId === 'medium_electric_pole' ||
+    variantItemId === 'big_electric_pole'
+  ) {
+    return 0.3;
+  }
+  if (variantItemId === 'substation') return 0.68;
+  if (variantItemId === 'pipe' || variantItemId === 'pipe_to_ground') return 0.46;
+  if (variantItemId === 'stone_wall' || variantItemId === 'gate') return 0.86;
+  if (variantItemId === 'solar_panel') return 0.84;
+  switch (type) {
+    case 'inserter':
+      return 0.42;
+    case 'chest':
+      return 0.62;
+    case 'tunnel':
+      return 0.72;
+    case 'splitter':
+      return 0.84;
+    default:
+      return 0.78;
   }
 }
 

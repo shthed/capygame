@@ -12,6 +12,8 @@ export interface FactoryUrlHashRoute {
   gx: number;
   gz: number;
   hasCoords: boolean;
+  /** Optional saved oblique camera zoom distance (e.g. `#factory,12,-8,2.45`). */
+  zoom?: number;
 }
 
 export interface ZoomUrlHashRoute {
@@ -28,6 +30,8 @@ export interface ForestUrlHashRoute {
   x: number;
   z: number;
   hasCoords: boolean;
+  /** Optional saved camera distance (e.g. `#forest,10,-12,1.65`). */
+  zoom?: number;
 }
 
 export interface SimLabUrlHashRoute {
@@ -44,7 +48,11 @@ export type UrlHashRoute =
 
 const MAX_FACTORY_GRID_COORD = 100_000;
 const MAX_FOREST_LOCAL_COORD = 240;
-const ZOOM_EXACT_BAND_TOLERANCE = 0.35;
+const MIN_FACTORY_URL_ZOOM = 0.01;
+const MAX_FACTORY_URL_ZOOM = 50_000;
+const MIN_FOREST_URL_ZOOM = 0.01;
+const MAX_FOREST_URL_ZOOM = 50;
+const ZOOM_EXACT_BAND_TOLERANCE = 0.06;
 
 const FOREST_SUBMODE_ALIASES: Record<string, ForestSubMode> = {
   sanctuary: 'sanctuary',
@@ -218,13 +226,24 @@ function resolveZoomLevelToken(token: string | undefined): {
   };
 }
 
+function clampZoom(value: number, min: number, max: number): number {
+  const clamped = Math.max(min, Math.min(max, value));
+  const prec = clamped < 1 ? 1000 : clamped < 100 ? 100 : clamped < 1000 ? 10 : 1;
+  return normalizeZero(Math.round(clamped * prec) / prec);
+}
+
+function formatZoomToken(value: number, min: number, max: number): string {
+  const rounded = clampZoom(value, min, max);
+  return `${rounded}`;
+}
+
 /**
  * Parses a URL hash fragment into a strongly-typed CapyGame route.
  *
  * Supported formats:
- * - `#factory` / `#factory,0,0` / `#factory,24,-15` / `#capytorio,24,-15`
+ * - `#factory` / `#factory,0,0` / `#factory,24,-15` / `#factory,24,-15,2.45` / `#capytorio,24,-15,2.45`
  * - `#zoom` / `#zoom,planet` / `#zoom,galaxy` / `#zoom,7.1` / `#zoom,-8.5`
- * - `#forest` / `#forest,10,-12` / `#forest,spore` / `#forest,runner,4,-18`
+ * - `#forest` / `#forest,10,-12` / `#forest,10,-12,1.6` / `#forest,spore` / `#forest,runner,4,-18,1.8`
  * - Direct forest aliases: `#sanctuary`, `#spore`, `#runner`, `#fallguys`
  */
 export function parseUrlHashRoute(rawHash: string | null | undefined): UrlHashRoute | null {
@@ -274,11 +293,17 @@ export function parseUrlHashRoute(rawHash: string | null | undefined): UrlHashRo
     const gxNum = parseFiniteNumber(tokens[1]);
     const gzNum = parseFiniteNumber(tokens[2]);
     const hasCoords = gxNum !== null && gzNum !== null;
+    const zoomNum = hasCoords ? parseFiniteNumber(tokens[3]) : null;
+    const zoom =
+      zoomNum !== null && zoomNum > 0
+        ? clampZoom(zoomNum, MIN_FACTORY_URL_ZOOM, MAX_FACTORY_URL_ZOOM)
+        : undefined;
     return {
       kind: 'factory',
       gx: hasCoords ? clampInt(gxNum, -MAX_FACTORY_GRID_COORD, MAX_FACTORY_GRID_COORD) : 0,
       gz: hasCoords ? clampInt(gzNum, -MAX_FACTORY_GRID_COORD, MAX_FACTORY_GRID_COORD) : 0,
       hasCoords,
+      ...(zoom !== undefined ? { zoom } : {}),
     };
   }
 
@@ -299,6 +324,11 @@ export function parseUrlHashRoute(rawHash: string | null | undefined): UrlHashRo
       const xNum = parseFiniteNumber(tokens[2]);
       const zNum = parseFiniteNumber(tokens[3]);
       const hasCoords = xNum !== null && zNum !== null;
+      const zoomNum = hasCoords ? parseFiniteNumber(tokens[4]) : null;
+      const zoom =
+        zoomNum !== null && zoomNum > 0
+          ? clampZoom(zoomNum, MIN_FOREST_URL_ZOOM, MAX_FOREST_URL_ZOOM)
+          : undefined;
       return {
         kind: 'forest',
         subMode: maybeSub,
@@ -309,17 +339,24 @@ export function parseUrlHashRoute(rawHash: string | null | undefined): UrlHashRo
             ? 4
             : 0,
         hasCoords,
+        ...(zoom !== undefined ? { zoom } : {}),
       };
     }
     const xNum = parseFiniteNumber(tokens[1]);
     const zNum = parseFiniteNumber(tokens[2]);
     const hasCoords = xNum !== null && zNum !== null;
+    const zoomNum = hasCoords ? parseFiniteNumber(tokens[3]) : null;
+    const zoom =
+      zoomNum !== null && zoomNum > 0
+        ? clampZoom(zoomNum, MIN_FOREST_URL_ZOOM, MAX_FOREST_URL_ZOOM)
+        : undefined;
     return {
       kind: 'forest',
       subMode: 'sanctuary',
       x: hasCoords ? clampInt(xNum, -MAX_FOREST_LOCAL_COORD, MAX_FOREST_LOCAL_COORD) : 0,
       z: hasCoords ? clampInt(zNum, -MAX_FOREST_LOCAL_COORD, MAX_FOREST_LOCAL_COORD) : 4,
       hasCoords,
+      ...(zoom !== undefined ? { zoom } : {}),
     };
   }
 
@@ -328,6 +365,11 @@ export function parseUrlHashRoute(rawHash: string | null | undefined): UrlHashRo
     const xNum = parseFiniteNumber(tokens[1]);
     const zNum = parseFiniteNumber(tokens[2]);
     const hasCoords = xNum !== null && zNum !== null;
+    const zoomNum = hasCoords ? parseFiniteNumber(tokens[3]) : null;
+    const zoom =
+      zoomNum !== null && zoomNum > 0
+        ? clampZoom(zoomNum, MIN_FOREST_URL_ZOOM, MAX_FOREST_URL_ZOOM)
+        : undefined;
     return {
       kind: 'forest',
       subMode: directForestSub,
@@ -338,6 +380,7 @@ export function parseUrlHashRoute(rawHash: string | null | undefined): UrlHashRo
           ? 4
           : 0,
       hasCoords,
+      ...(zoom !== undefined ? { zoom } : {}),
     };
   }
 
@@ -361,6 +404,9 @@ export function formatUrlHashRoute(route: UrlHashRoute): string {
   if (route.kind === 'factory') {
     const gx = clampInt(route.gx, -MAX_FACTORY_GRID_COORD, MAX_FACTORY_GRID_COORD);
     const gz = clampInt(route.gz, -MAX_FACTORY_GRID_COORD, MAX_FACTORY_GRID_COORD);
+    if (typeof route.zoom === 'number' && Number.isFinite(route.zoom) && route.zoom > 0) {
+      return `#factory,${gx},${gz},${formatZoomToken(route.zoom, MIN_FACTORY_URL_ZOOM, MAX_FACTORY_URL_ZOOM)}`;
+    }
     return `#factory,${gx},${gz}`;
   }
 
@@ -369,17 +415,20 @@ export function formatUrlHashRoute(route: UrlHashRoute): string {
     if (route.isExactBand || resolved.isExactBand) {
       return `#zoom,${resolved.bandId}`;
     }
-    const rounded = normalizeZero(Math.round(route.logMeters * 10) / 10);
-    const formatted = Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
-    return `#zoom,${formatted}`;
+    const rounded = normalizeZero(Math.round(route.logMeters * 100) / 100);
+    return `#zoom,${rounded}`;
   }
 
   const x = clampInt(route.x, -MAX_FOREST_LOCAL_COORD, MAX_FOREST_LOCAL_COORD);
   const z = clampInt(route.z, -MAX_FOREST_LOCAL_COORD, MAX_FOREST_LOCAL_COORD);
+  const zoomSuffix =
+    typeof route.zoom === 'number' && Number.isFinite(route.zoom) && route.zoom > 0
+      ? `,${formatZoomToken(route.zoom, MIN_FOREST_URL_ZOOM, MAX_FOREST_URL_ZOOM)}`
+      : '';
   if (route.subMode === 'sanctuary') {
-    return `#forest,${x},${z}`;
+    return `#forest,${x},${z}${zoomSuffix}`;
   }
-  return `#forest,${route.subMode},${x},${z}`;
+  return `#forest,${route.subMode},${x},${z}${zoomSuffix}`;
 }
 
 export const LAST_ROUTE_STORAGE_KEY = 'capy_game_last_route_v1';

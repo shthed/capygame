@@ -605,6 +605,67 @@ describe('WindowUiState (Exact Game Window & Menu Persistence)', () => {
     assert.equal(persisted, null);
     assert.equal(store.getItem(LAST_ROUTE_STORAGE_KEY), null);
   });
+
+  it('persists and round-trips view height (zoom) in #factory, #forest, and #zoom URLs while staying backward-compatible', () => {
+    const factoryZoom = parseUrlHashRoute('#factory,186,-364,29.9');
+    assert.deepEqual(factoryZoom, {
+      kind: 'factory',
+      gx: 186,
+      gz: -364,
+      hasCoords: true,
+      zoom: 29.9,
+    });
+    assert.equal(formatUrlHashRoute(factoryZoom!), '#factory,186,-364,29.9');
+
+    const factoryClose = parseUrlHashRoute('#factory,-12,8,0.85');
+    assert.deepEqual(factoryClose, {
+      kind: 'factory',
+      gx: -12,
+      gz: 8,
+      hasCoords: true,
+      zoom: 0.85,
+    });
+    assert.equal(formatUrlHashRoute(factoryClose!), '#factory,-12,8,0.85');
+
+    const forestZoom = parseUrlHashRoute('#forest,14,-6,1.85');
+    assert.deepEqual(forestZoom, {
+      kind: 'forest',
+      subMode: 'sanctuary',
+      x: 14,
+      z: -6,
+      hasCoords: true,
+      zoom: 1.85,
+    });
+    assert.equal(formatUrlHashRoute(forestZoom!), '#forest,14,-6,1.85');
+
+    const forestSubZoom = parseUrlHashRoute('#forest,spore,14,-6,2.1');
+    assert.deepEqual(forestSubZoom, {
+      kind: 'forest',
+      subMode: 'spore',
+      x: 14,
+      z: -6,
+      hasCoords: true,
+      zoom: 2.1,
+    });
+    assert.equal(formatUrlHashRoute(forestSubZoom!), '#forest,spore,14,-6,2.1');
+
+    // Out-of-range zoom values clamp safely rather than failing to parse
+    const clampedHigh = parseUrlHashRoute('#factory,0,0,9999999');
+    assert.ok(clampedHigh && clampedHigh.kind === 'factory' && typeof clampedHigh.zoom === 'number');
+    assert.ok(clampedHigh.zoom! <= 120000);
+
+    // Exact #zoom precision keeps numeric logMeters instead of snapping aggressively to a nearby band
+    const midZoom = parseUrlHashRoute('#zoom,1.25');
+    assert.ok(midZoom && midZoom.kind === 'zoom');
+    assert.equal(formatUrlHashRoute(midZoom!), '#zoom,1.25');
+
+    // Persisting and reloading via storage preserves exact factory zoom
+    const store = createMemoryStorage();
+    persistLocationRoute(factoryZoom!, { local: store, session: store });
+    const reloaded = resolveInitialLocationRoute('', { local: store, session: store });
+    assert.equal(reloaded.source, 'storage');
+    assert.deepEqual(reloaded.route, factoryZoom);
+  });
 });
 
 

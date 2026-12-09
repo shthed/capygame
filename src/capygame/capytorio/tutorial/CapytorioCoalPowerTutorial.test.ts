@@ -60,6 +60,10 @@ import {
   isValidStarterTutorialSpeed,
   stepTutorialTravelZoomAndWalkSpeed,
 } from './CapytorioStarterTutorialRunner';
+import {
+  TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST,
+  computeTutorialActionFramingZoomDist,
+} from '../../engine/UfoFlightSequence';
 
 function createEngineForSeed(
   seed: number,
@@ -1860,6 +1864,93 @@ test('CapytorioCoalPowerTutorialRunner: pauseByDistance keeps target beacon visi
     runner.pauseByDistance();
     runner.pauseByManualInput();
     assert.equal(runner.getStatus(), 'paused_by_input');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Tutorial camera respects manual user zoom override and frames current + recent actions comfortably', () => {
+  // 1. Once the user manually zooms out (or in), autopilot MUST NEVER fight or mutate camera zoom!
+  const out = { nextZoomDist: 0, walkSpeedMetersPerSec: 0, travelZoomActive: false };
+  const userZoomOut = 5.4;
+  stepTutorialTravelZoomAndWalkSpeed(userZoomOut, 1.8, 120, false, 0.25, 1.0, true, out, true);
+  assert.equal(out.nextZoomDist, userZoomOut, 'userZoomOverride=true must preserve user zoomed-out camera');
+  assert.equal(out.travelZoomActive, false);
+
+  const userZoomIn = 0.72;
+  stepTutorialTravelZoomAndWalkSpeed(userZoomIn, 2.4, 8, false, 0.25, 1.0, true, out, true);
+  assert.equal(out.nextZoomDist, userZoomIn, 'userZoomOverride=true must preserve user zoomed-in camera');
+
+  // 2. When autopilot IS controlling zoom (userZoomOverride=false), comfortable framing stays >= TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST
+  const rx = new Float32Array([0, 20, 35]);
+  const rz = new Float32Array([0, 12, 24]);
+  const rt = new Float32Array([10, 14, 18]);
+  let wideFrame = TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST;
+  for (let i = 0; i < 30; i++) {
+    wideFrame = computeTutorialActionFramingZoomDist(
+      wideFrame,
+      TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST,
+      10,
+      8,
+      36,
+      26,
+      true,
+      rx,
+      rz,
+      rt,
+      3,
+      20,
+      0.1,
+      1
+    );
+  }
+  assert.ok(
+    wideFrame >= TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST && wideFrame <= 4.2,
+    `Expected comfortable automatic zoom-out framing for wide recent actions, got ${wideFrame}`
+  );
+  const tightFrame = computeTutorialActionFramingZoomDist(
+    TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST,
+    TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST,
+    0,
+    0,
+    2,
+    2,
+    true,
+    rx,
+    rz,
+    rt,
+    0,
+    20,
+    0.1,
+    1
+  );
+  assert.equal(
+    tightFrame,
+    TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST,
+    'Even tight single-tile actions stay comfortably framed at >= TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST'
+  );
+  assert.ok(wideFrame > tightFrame, 'Wider recent action span must zoom out further than tight span');
+
+  // 3. Starter tutorial planner emits real Copy (Ctrl+C) & Paste (Ctrl+V) smelter expansion modules
+  try {
+    const engine = createEngineForSeed(13371337, 'default');
+    const planRes = planStarterFactoryForEngine(engine);
+    assert.ok(planRes.ok && planRes.plan, 'Starter plan should generate cleanly');
+    const copyPasteActions = planRes.plan.phases
+      .flatMap((p) => p.actions)
+      .filter((a) => a.kind === 'copy_paste_module');
+    assert.ok(
+      copyPasteActions.length >= 1,
+      'Starter tutorial must emit at least one copy_paste_module step for double-row smelter expansion (4 -> 8 -> 12 -> 16)'
+    );
+    for (const cp of copyPasteActions) {
+      assert.ok(cp.stamps.length >= 1, 'Each copy_paste_module must have at least one paste stamp');
+      assert.equal(
+        cp.stamps[0].totalBuildingCount,
+        8,
+        `First paste stamp should scale 4 -> 8, got ${cp.stamps[0].totalBuildingCount}`
+      );
+    }
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }

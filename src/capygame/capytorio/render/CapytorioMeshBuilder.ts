@@ -99,6 +99,7 @@ import {
   createCapytorioAltitudeLodState,
   evaluateCapytorioAltitudeLod,
   getCapytorioMachineProxyColorHex,
+  getCapytorioMachineProxyFootprintInset,
   getCapytorioMachineProxyHeight,
   type CapytorioAltitudeLodEvalContext,
 } from '../mapgen/CapytorioOrbitalLodMath';
@@ -2364,6 +2365,9 @@ export class Capytorio3DRenderer {
   private lastProxyMachinesOn = false;
   private lastProxyBeltsOn = false;
   private lastProxyScale = -1;
+  private lastProxyTransRadius = Infinity;
+  private lastProxyCamX = Number.NaN;
+  private lastProxyCamZ = Number.NaN;
   private readonly autoCullInstancedMeshes: THREE.InstancedMesh[] = [];
 
   constructor() {
@@ -3156,14 +3160,68 @@ export class Capytorio3DRenderer {
     this.sharedGeometries.push(greenWireGeo);
     this.sharedMaterials.push(greenWireMat);
 
-    // 3c. Simplified Single-Draw-Call 3D Proxies for Regional/High-Altitude Factory View (280 m - 6.5 km)
-    const proxyMachineGeo = new THREE.BoxGeometry(1, 1, 1);
-    proxyMachineGeo.translate(0, 0.5, 0);
+    // 3c. Simplified Single-Draw-Call Stepped Industrial Silhouettes for Regional/High-Altitude View
+    const proxyBaseBox = new THREE.BoxGeometry(1.0, 0.56, 1.0);
+    proxyBaseBox.translate(0, 0.28, 0);
+    const proxyMidBox = new THREE.BoxGeometry(0.84, 0.30, 0.84);
+    proxyMidBox.translate(0, 0.71, 0);
+    const proxyTopCap = new THREE.BoxGeometry(0.56, 0.14, 0.56);
+    proxyTopCap.translate(0, 0.93, 0);
+    const proxyMachineGeo = mergeSimpleIndexedGeometries([proxyBaseBox, proxyMidBox, proxyTopCap]);
+    proxyBaseBox.dispose();
+    proxyMidBox.dispose();
+    proxyTopCap.dispose();
+
+    const proxyRoofTex = (() => {
+      if (typeof document === 'undefined') return null;
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 128;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      // Metallic neutral-light base so instanceColor tints cleanly without muddy dark bands
+      ctx.fillStyle = '#d4dae2';
+      ctx.fillRect(0, 0, 128, 128);
+      // Dark steel outer chassis bezel (breaks up adjacent buildings into distinct industrial units)
+      ctx.strokeStyle = '#525b66';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(5, 5, 118, 118);
+      // Subtle recessed panel inset & mechanical vent ribs
+      ctx.fillStyle = '#bcc5d0';
+      ctx.fillRect(16, 16, 96, 96);
+      ctx.strokeStyle = '#7b8694';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(18, 18, 92, 92);
+      ctx.fillStyle = '#737d8a';
+      for (let y = 30; y <= 88; y += 14) {
+        ctx.fillRect(28, y, 36, 5);
+      }
+      // Subtle metallic hatch/gear hub on opposite half
+      ctx.beginPath();
+      ctx.arc(86, 64, 18, 0, Math.PI * 2);
+      ctx.fillStyle = '#8b95a3';
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#5f6875';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(86, 64, 7, 0, Math.PI * 2);
+      ctx.fillStyle = '#47505c';
+      ctx.fill();
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      tex.needsUpdate = true;
+      return tex;
+    })();
+    if (proxyRoofTex) this.sharedTextures.push(proxyRoofTex);
+
     const proxyMachineMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.64,
-      metalness: 0.24,
-      envMapIntensity: 0.42,
+      map: proxyRoofTex ?? null,
+      roughness: 0.62,
+      metalness: 0.28,
+      envMapIntensity: 0.45,
     });
     this.proxyMachineInstanced = new THREE.InstancedMesh(proxyMachineGeo, proxyMachineMat, 4096);
     this.proxyMachineInstanced.frustumCulled = false;
@@ -3172,17 +3230,51 @@ export class Capytorio3DRenderer {
     this.proxyMachineInstanced.userData.ignoreCameraFade = true;
     this.root.add(this.proxyMachineInstanced);
 
+    const proxyBeltTex = (() => {
+      if (typeof document === 'undefined') return null;
+      const canvas = document.createElement('canvas');
+      canvas.width = 64;
+      canvas.height = 64;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.fillStyle = '#c8c4b8';
+      ctx.fillRect(0, 0, 64, 64);
+      // Dark steel side rails
+      ctx.fillStyle = '#5a626e';
+      ctx.fillRect(0, 0, 8, 64);
+      ctx.fillRect(56, 0, 8, 64);
+      // Ribbed conveyor treads + subtle directional chevron
+      ctx.fillStyle = '#9aa0a8';
+      for (let y = 4; y < 64; y += 12) {
+        ctx.fillRect(10, y, 44, 4);
+      }
+      ctx.strokeStyle = '#ede4c8';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(20, 40);
+      ctx.lineTo(32, 24);
+      ctx.lineTo(44, 40);
+      ctx.stroke();
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      tex.needsUpdate = true;
+      return tex;
+    })();
+    if (proxyBeltTex) this.sharedTextures.push(proxyBeltTex);
+
     const proxyBeltGeo = new THREE.BoxGeometry(
-      CAPYTORIO_TILE_SIZE * 0.86,
+      CAPYTORIO_TILE_SIZE * 0.84,
       0.16,
       CAPYTORIO_TILE_SIZE + 0.04
     );
     proxyBeltGeo.translate(0, 0.08, 0);
     const proxyBeltMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.72,
-      metalness: 0.16,
-      envMapIntensity: 0.36,
+      map: proxyBeltTex ?? null,
+      roughness: 0.68,
+      metalness: 0.22,
+      envMapIntensity: 0.38,
     });
     this.proxyBeltInstanced = new THREE.InstancedMesh(
       proxyBeltGeo,
@@ -6963,12 +7055,25 @@ export class Capytorio3DRenderer {
       this.lastBeltSubPixel = subPixelShrink;
     }
 
-    // 3b. Simplified 3D Instanced Proxies — identical daylight colors, 1 draw call each!
-    const useProxyMachines = lod.useProxyMachines;
+    // 3b. Simplified 3D Stepped Industrial Silhouettes — 1 draw call each, with gradual outer-to-inner handoff!
+    const transRadiusBand = Number.isFinite(lod.detailTransitionRadiusM)
+      ? Math.max(0, Math.round(lod.detailTransitionRadiusM / 12) * 12)
+      : Infinity;
+    const isInMachineBlendBand = useDetailedMachines && Number.isFinite(transRadiusBand);
+    const transRadiusBandSq = isInMachineBlendBand ? transRadiusBand * transRadiusBand : Infinity;
+    const useProxyMachines = lod.useProxyMachines || isInMachineBlendBand;
     const useProxyBelts = lod.useProxyBelts;
+    const proxyBlendCamDrifted =
+      isInMachineBlendBand &&
+      (!Number.isFinite(this.lastProxyCamX) ||
+        !Number.isFinite(this.lastProxyCamZ) ||
+        Math.abs(camX - this.lastProxyCamX) >= 12 ||
+        Math.abs(camZ - this.lastProxyCamZ) >= 12);
     const proxyDirty =
       useProxyMachines !== this.lastProxyMachinesOn ||
       useProxyBelts !== this.lastProxyBeltsOn ||
+      transRadiusBand !== this.lastProxyTransRadius ||
+      proxyBlendCamDrifted ||
       ((useProxyMachines || useProxyBelts) &&
         (engine.topologyRevision !== this.lastProxyTopoRev ||
           Math.abs(subPixelShrink - this.lastProxyScale) > 0.015));
@@ -6977,6 +7082,9 @@ export class Capytorio3DRenderer {
       profCount('proxy_rebuilds');
       this.lastProxyMachinesOn = useProxyMachines;
       this.lastProxyBeltsOn = useProxyBelts;
+      this.lastProxyTransRadius = transRadiusBand;
+      this.lastProxyCamX = camX;
+      this.lastProxyCamZ = camZ;
       this.lastProxyTopoRev = engine.topologyRevision;
       this.lastProxyScale = subPixelShrink;
 
@@ -7010,6 +7118,24 @@ export class Capytorio3DRenderer {
               }
             }
           } else if (useProxyMachines) {
+            if (isInMachineBlendBand) {
+              if (
+                m.variantItemId === 'pipe' ||
+                m.variantItemId === 'heat_pipe' ||
+                m.variantItemId === 'rail' ||
+                m.variantItemId === 'rail_ramp' ||
+                m.variantItemId === 'rail_support' ||
+                m.variantItemId === 'rail_signal' ||
+                m.variantItemId === 'rail_chain_signal'
+              ) {
+                continue;
+              }
+              const cdx = wx - camX;
+              const cdz = wz - camZ;
+              if (cdx * cdx + cdz * cdz < transRadiusBandSq) {
+                continue;
+              }
+            }
             this.proxyMachineInstanced = this.growInstancedPool(
               this.proxyMachineInstanced,
               pMachCount + 1,
@@ -7020,12 +7146,13 @@ export class Capytorio3DRenderer {
             );
             if (pMachCount < this.proxyMachineInstanced.instanceMatrix.count) {
               const ph = getCapytorioMachineProxyHeight(m.type, m.variantItemId);
+              const inset = getCapytorioMachineProxyFootprintInset(m.type, m.variantItemId);
               _dummy.position.set(wx, 0, wz);
               _dummy.rotation.set(0, dirToRotY(m.dir), 0);
               _dummy.scale.set(
-                fp.width * CAPYTORIO_TILE_SIZE * 0.92 * subPixelShrink,
+                fp.width * CAPYTORIO_TILE_SIZE * inset * subPixelShrink,
                 ph * subPixelShrink,
-                fp.height * CAPYTORIO_TILE_SIZE * 0.92 * subPixelShrink
+                fp.height * CAPYTORIO_TILE_SIZE * inset * subPixelShrink
               );
               _dummy.updateMatrix();
               this.proxyMachineInstanced.setMatrixAt(pMachCount, _dummy.matrix);
@@ -7363,6 +7490,10 @@ export class Capytorio3DRenderer {
         }
       } else if (
         useDetailedMachines &&
+        (!isInMachineBlendBand ||
+          (wx - this.lastProxyCamX) * (wx - this.lastProxyCamX) +
+            (wz - this.lastProxyCamZ) * (wz - this.lastProxyCamZ) <
+            transRadiusBandSq) &&
         m.variantItemId !== 'pipe' &&
         m.variantItemId !== 'heat_pipe' &&
         m.variantItemId !== 'rail' &&
@@ -7886,8 +8017,9 @@ export class Capytorio3DRenderer {
       // Render rigid 1:1 items riding along straight, curved, or 2x1 splitter lanes (zero shape distortion).
       // Emit near-camera belts immediately and defer outer-ring belts so nearby items always fill the pool first.
       if (renderItemsAtScale && m.beltItems.length > 0) {
+        const itemScale = subPixelShrink * lod.beltItemScale;
         if (Math.abs(wx - camX) <= nearItemMeters && Math.abs(wz - camZ) <= nearItemMeters) {
-          this.emitMachineBeltItems(engine, m, wx, wz, curveShape, subPixelShrink);
+          this.emitMachineBeltItems(engine, m, wx, wz, curveShape, itemScale);
         } else {
           _outerBeltItemMachinesScratch.push(m);
           _outerBeltItemWxScratch.push(wx);
@@ -7896,6 +8028,7 @@ export class Capytorio3DRenderer {
         }
       }
     }
+    const outerItemScale = subPixelShrink * lod.beltItemScale;
     for (let oi = 0; oi < _outerBeltItemMachinesScratch.length; oi++) {
       this.emitMachineBeltItems(
         engine,
@@ -7903,7 +8036,7 @@ export class Capytorio3DRenderer {
         _outerBeltItemWxScratch[oi],
         _outerBeltItemWzScratch[oi],
         _outerBeltItemCurveScratch[oi],
-        subPixelShrink
+        outerItemScale
       );
     }
     _outerBeltItemMachinesScratch.length = 0;

@@ -11,16 +11,18 @@ import {
   computeLinearBuildingDragSteps,
 } from '../core/CapytorioSmartDragPlanner';
 import {
+  HERO_PATH_ARRIVAL_RADIUS_M,
   HERO_PATH_MAX_WAYPOINTS,
   computeCapytorioHeroPath,
   createHeroPathStepScratch,
   stepHeroPathMovement,
+  type HeroPathQueryMeta,
 } from './CapytorioHeroPathfinder';
 import {
   CAPYTORIO_WALK_HOME_STOP_RADIUS,
-  TUTORIAL_BUILD_ZOOM_MAX_DIST,
-  TUTORIAL_BUILD_ZOOM_MIN_DIST,
+  TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST,
   computeCapytorioWalkSpeedForAltitude,
+  computeTutorialActionFramingZoomDist,
   computeTutorialAutopilotWalkSpeed,
   createTutorialInteractiveProximityState,
   resetTutorialInteractiveProximityState,
@@ -31,6 +33,7 @@ import {
   type TutorialInteractiveProximityState,
   type TutorialTravelZoomResult,
 } from '../../engine/UfoFlightSequence';
+const CLIFF_SLIDE_ANGLE_OFFSETS = new Float32Array([0.52, -0.52, 0.96, -0.96, 1.38, -1.38]);
 import {
   CAPYTORIO_BUILDING_CORNER_RADIUS,
   CAPYTORIO_INSERTER_IDLE_GRAB_DELAY_SEC,
@@ -198,13 +201,21 @@ const _charStepInputScratch = {
 export class CapytorioPlayController {
   private readonly host: CapytorioHostBridge;
   private tutorialTravelZoomActive: boolean = false;
+  private tutorialUserZoomOverride: boolean = false;
+  private tutorialAutoBaseZoomDist: number = TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST;
+  private tutorialElapsedSec: number = 0;
+  private readonly tutorialRecentActionX = new Float32Array(12);
+  private readonly tutorialRecentActionZ = new Float32Array(12);
+  private readonly tutorialRecentActionTimeSec = new Float32Array(12);
+  private tutorialRecentActionCount: number = 0;
+  private tutorialRecentActionCursor: number = 0;
   private wasTutorialActive: boolean = false;
   /** Last engine topology revision seen by the profiler (counts rebuild-triggering bumps per frame). */
   private lastProfiledTopologyRevision = -1;
   private heroJetpackBobPhase = 0;
-  private tutorialBuildZoomDist: number = 1.15;
+  private tutorialBuildZoomDist: number = TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST;
   private readonly tutorialTravelZoomScratch: TutorialTravelZoomResult = {
-    nextZoomDist: 1.15,
+    nextZoomDist: TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST,
     walkSpeedMetersPerSec: 11.5,
     travelZoomActive: false,
   };
@@ -254,8 +265,11 @@ export class CapytorioPlayController {
   private readonly orbitVisualsScratch: CapytorioSpacePlatformOrbitVisual[] = [];
   private readonly speakerEventsScratch: SpeakerAlertEvent[] = [];
 
-  // Zero-allocation right-click A* path-and-run state
+  // Zero-allocation hierarchical A* path-and-run & Walk-Home navigation state
   private heroPathActive: boolean = false;
+  private walkHomePathActive: boolean = false;
+  private walkHomeReplanCooldownSec: number = 0;
+  private heroPathHasMoreLegs: boolean = false;
   private readonly heroPathX = new Float32Array(HERO_PATH_MAX_WAYPOINTS);
   private readonly heroPathZ = new Float32Array(HERO_PATH_MAX_WAYPOINTS);
   private heroPathLen: number = 0;
@@ -268,6 +282,12 @@ export class CapytorioPlayController {
   private heroPathLastZ: number = 0;
   private heroPathReplanCount: number = 0;
   private readonly heroPathStepScratch = createHeroPathStepScratch();
+  private readonly heroPathMetaScratch: HeroPathQueryMeta = {
+    reachedUltimateGoal: false,
+    hasMoreLegs: false,
+    legGoalGx: 0,
+    legGoalGz: 0,
+  };
 
   // WASD smart-drag undo batch flag & desktop tiled blueprint smart-drag state
   private autoSmartDragBatchActive: boolean = false;
@@ -294,9 +314,10 @@ export class CapytorioPlayController {
     if (m && isCapytorioMachineSolid(m.type, m.variantItemId) && !engine.isGateOpen(m)) {
       return true;
     }
+    if (engine.hasCliffAt(gx, gz)) return true;
     const lx = gx * CAPYTORIO_TILE_SIZE;
     const lz = gz * CAPYTORIO_TILE_SIZE;
-    if (engine.isCliffBlockedWorldLocal(lx, lz, 0.55)) return true;
+    if (engine.isCliffBlockedWorldLocal(lx, lz, 0.65)) return true;
     // Account for parked UFO hull on Capy's World so the Capybara immediately routes around the saucer
     if (
       this.host.ufoFlightState.phase === 'parked_on_ground' &&
@@ -316,6 +337,38 @@ export class CapytorioPlayController {
     this.host = host;
   }
 
+  /**
+   * Called whenever the user manually zooms (wheel, pinch, +/- keys, or HUD zoom buttons)
+   * in Capytorio. If an autopilot tutorial is running, yields full zoom control to the player
+   * so the tutorial never fights or overrides their chosen view height.
+   */
+  public notifyUserManualZoom(): void {
+    const runner = this.host.capytorioStarterTutorial;
+    if (!runner) return;
+    const status = runner.getStatus();
+    if (
+      status === 'running' ||
+      status === 'paused_by_distance' ||
+      status === 'paused_by_input' ||
+      status === 'paused'
+    ) {
+      this.tutorialUserZoomOverride = true;
+      this.tutorialTravelZoomActive = false;
+    }
+  }
+
+  private recordTutorialActionPoint(localX: number, localZ: number): void {
+    if (!Number.isFinite(localX) || !Number.isFinite(localZ)) return;
+    const idx = this.tutorialRecentActionCursor % this.tutorialRecentActionX.length;
+    this.tutorialRecentActionX[idx] = localX;
+    this.tutorialRecentActionZ[idx] = localZ;
+    this.tutorialRecentActionTimeSec[idx] = this.tutorialElapsedSec;
+    this.tutorialRecentActionCursor = idx + 1;
+    if (this.tutorialRecentActionCount < this.tutorialRecentActionX.length) {
+      this.tutorialRecentActionCount++;
+    }
+  }
+
   public isRemoteViewActive(): boolean {
     return this.remoteViewActive;
   }
@@ -330,6 +383,8 @@ export class CapytorioPlayController {
 
   public cancelHeroPath(): void {
     this.heroPathActive = false;
+    this.walkHomePathActive = false;
+    this.heroPathHasMoreLegs = false;
     this.heroPathLen = 0;
     this.heroPathIdx = 0;
     this.heroPathStuckSec = 0;
@@ -338,6 +393,35 @@ export class CapytorioPlayController {
 
   public isHeroPathActive(): boolean {
     return this.heroPathActive && this.heroPathIdx < this.heroPathLen;
+  }
+
+  private planNextHeroPathLeg(goalLocalX: number, goalLocalZ: number): boolean {
+    if (!this.host.capytorioEngine) return false;
+    const count = computeCapytorioHeroPath(
+      this.host.heroLocalPos.x,
+      this.host.heroLocalPos.z,
+      goalLocalX,
+      goalLocalZ,
+      this.isHeroPathTileBlocked,
+      this.heroPathX,
+      this.heroPathZ,
+      HERO_PATH_MAX_WAYPOINTS,
+      CAPYTORIO_TILE_SIZE,
+      this.heroPathMetaScratch
+    );
+    if (count <= 0) {
+      return false;
+    }
+    this.heroPathLen = count;
+    this.heroPathIdx = 0;
+    this.heroPathGoalX = goalLocalX;
+    this.heroPathGoalZ = goalLocalZ;
+    this.heroPathHasMoreLegs = this.heroPathMetaScratch.hasMoreLegs;
+    this.heroPathTopoRev = this.host.capytorioEngine.topologyRevision;
+    this.heroPathStuckSec = 0;
+    this.heroPathLastX = this.host.heroLocalPos.x;
+    this.heroPathLastZ = this.host.heroLocalPos.z;
+    return true;
   }
 
   public commandHeroPathToLocal(goalLocalX: number, goalLocalZ: number): boolean {
@@ -355,30 +439,12 @@ export class CapytorioPlayController {
     if (this.isTutorialInteractiveActive()) {
       return false;
     }
-    const count = computeCapytorioHeroPath(
-      this.host.heroLocalPos.x,
-      this.host.heroLocalPos.z,
-      goalLocalX,
-      goalLocalZ,
-      this.isHeroPathTileBlocked,
-      this.heroPathX,
-      this.heroPathZ,
-      HERO_PATH_MAX_WAYPOINTS,
-      CAPYTORIO_TILE_SIZE
-    );
-    if (count <= 0) {
+    if (!this.planNextHeroPathLeg(goalLocalX, goalLocalZ)) {
       this.cancelHeroPath();
       return false;
     }
     this.host.capytorioWalkHomeActive = false;
-    this.heroPathLen = count;
-    this.heroPathIdx = 0;
-    this.heroPathGoalX = goalLocalX;
-    this.heroPathGoalZ = goalLocalZ;
-    this.heroPathTopoRev = this.host.capytorioEngine.topologyRevision;
-    this.heroPathStuckSec = 0;
-    this.heroPathLastX = this.host.heroLocalPos.x;
-    this.heroPathLastZ = this.host.heroLocalPos.z;
+    this.walkHomePathActive = false;
     this.heroPathReplanCount = 0;
     this.heroPathActive = true;
     return true;
@@ -1373,6 +1439,18 @@ export class CapytorioPlayController {
       this.host.syncUfoDomDataset();
     }
     this.host.capytorioWalkHomeActive = false;
+    this.tutorialUserZoomOverride = false;
+    this.tutorialElapsedSec = 0;
+    this.tutorialRecentActionCount = 0;
+    this.tutorialRecentActionCursor = 0;
+    const initTutorialZoom = this.host.capytorioObliqueZoomDist;
+    this.tutorialAutoBaseZoomDist = Math.max(
+      TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST,
+      Number.isFinite(initTutorialZoom) && initTutorialZoom > 0
+        ? initTutorialZoom
+        : TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST
+    );
+    this.tutorialBuildZoomDist = this.tutorialAutoBaseZoomDist;
 
     const host = {
       getHeroLocalPos: (out: { x: number; z: number }) => {
@@ -1392,8 +1470,16 @@ export class CapytorioPlayController {
         this.host.capytorioAutoSaveDirty = true;
         ProgressionService.markLocalStateDirty();
       },
-      onMachinePlaced: (_gx: number, _gz: number, machineType: CapytorioMachineType) => {
+      onMachinePlaced: (gx: number, gz: number, machineType: CapytorioMachineType) => {
+        this.recordTutorialActionPoint(gx * CAPYTORIO_TILE_SIZE, gz * CAPYTORIO_TILE_SIZE);
         AudioService.playCapytorioPlace(machineType);
+        this.host.capytorioAutoSaveDirty = true;
+        ProgressionService.markLocalStateDirty();
+        this.host.emitCapytorioSnapshot();
+      },
+      onBlueprintAction: (mode: 'copy' | 'paste', gx: number, gz: number) => {
+        this.recordTutorialActionPoint(gx * CAPYTORIO_TILE_SIZE, gz * CAPYTORIO_TILE_SIZE);
+        AudioService.playCapytorioBlueprint(mode, 16);
         this.host.capytorioAutoSaveDirty = true;
         ProgressionService.markLocalStateDirty();
         this.host.emitCapytorioSnapshot();
@@ -5771,16 +5857,25 @@ export class CapytorioPlayController {
     const isDrivingAny = isDrivingVehicle || isDrivingTrain;
 
     if (tutorialActive && !this.wasTutorialActive) {
-      const curZoom = this.host.capytorioObliqueZoomDist;
-      this.tutorialBuildZoomDist = Math.max(
-        TUTORIAL_BUILD_ZOOM_MIN_DIST,
-        Math.min(TUTORIAL_BUILD_ZOOM_MAX_DIST, Number.isFinite(curZoom) && curZoom > 0 ? curZoom : 1.15)
-      );
+      if (!this.tutorialUserZoomOverride) {
+        const curZoom = this.host.capytorioObliqueZoomDist;
+        this.tutorialAutoBaseZoomDist = Math.max(
+          TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST,
+          Number.isFinite(curZoom) && curZoom > 0 ? curZoom : TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST
+        );
+        this.tutorialBuildZoomDist = Math.max(
+          this.tutorialBuildZoomDist,
+          this.tutorialAutoBaseZoomDist
+        );
+      }
       this.tutorialTravelZoomActive = false;
     } else if (!tutorialActive && this.wasTutorialActive) {
       this.tutorialTravelZoomActive = false;
     }
     this.wasTutorialActive = tutorialActive;
+    if (tutorialActive) {
+      this.tutorialElapsedSec += dt;
+    }
 
     const viewingRemoteSurface = this.isHeroHiddenByRemoteView();
     if (this.remoteViewActive) {
@@ -5941,6 +6036,24 @@ export class CapytorioPlayController {
               ? Math.max(dist, walkTarget.remainingMeters)
               : dist;
         }
+        if (!this.tutorialUserZoomOverride && isOblique) {
+          this.tutorialBuildZoomDist = computeTutorialActionFramingZoomDist(
+            this.tutorialBuildZoomDist,
+            this.tutorialAutoBaseZoomDist,
+            this.host.heroLocalPos.x,
+            this.host.heroLocalPos.z,
+            walkTarget ? walkTarget.localX : this.host.heroLocalPos.x,
+            walkTarget ? walkTarget.localZ : this.host.heroLocalPos.z,
+            walkTarget !== null,
+            this.tutorialRecentActionX,
+            this.tutorialRecentActionZ,
+            this.tutorialRecentActionTimeSec,
+            this.tutorialRecentActionCount,
+            this.tutorialElapsedSec,
+            dt,
+            tutorialSimSpeed
+          );
+        }
         const zoomStep = stepTutorialTravelZoomAndWalkSpeed(
           this.host.capytorioObliqueZoomDist,
           this.tutorialBuildZoomDist,
@@ -5949,12 +6062,23 @@ export class CapytorioPlayController {
           dt,
           tutorialSimSpeed,
           isOblique,
-          this.tutorialTravelZoomScratch
+          this.tutorialTravelZoomScratch,
+          this.tutorialUserZoomOverride
         );
         const wasZoomActive = this.tutorialTravelZoomActive;
         this.tutorialTravelZoomActive = zoomStep.travelZoomActive;
-        if (isOblique && (wasZoomActive || zoomStep.travelZoomActive)) {
-          this.host.capytorioObliqueZoomDist = zoomStep.nextZoomDist;
+        if (!this.tutorialUserZoomOverride && isOblique) {
+          if (wasZoomActive || zoomStep.travelZoomActive) {
+            this.host.capytorioObliqueZoomDist = zoomStep.nextZoomDist;
+          } else {
+            const curZ = this.host.capytorioObliqueZoomDist;
+            const targetZ = this.tutorialBuildZoomDist;
+            if (Math.abs(targetZ - curZ) > 0.008) {
+              const rate = targetZ > curZ ? 2.6 : 0.7;
+              const blend = 1 - Math.exp(-rate * Math.min(0.1, dt) * Math.max(0.65, Math.min(2.0, tutorialSimSpeed)));
+              this.host.capytorioObliqueZoomDist = curZ + (targetZ - curZ) * blend;
+            }
+          }
         }
 
         if (walkTarget && dist > 0.25) {
@@ -5977,10 +6101,16 @@ export class CapytorioPlayController {
         profSubEnd('capy_tutorial_tick');
       }
     } else if (this.host.capytorioWalkHomeActive) {
-      if (this.heroPathActive) this.cancelHeroPath();
+      if (this.heroPathActive) {
+        this.heroPathActive = false;
+        this.heroPathLen = 0;
+        this.heroPathIdx = 0;
+      }
       const hasManualMove = Math.hypot(this.host.moveInput.x, this.host.moveInput.z) > 0.04;
       if (hasManualMove || this.host.ufoFlightState.phase !== 'parked_on_ground') {
         this.host.capytorioWalkHomeActive = false;
+        this.walkHomePathActive = false;
+        this.heroPathHasMoreLegs = false;
         this.host.syncUfoDomDataset();
         this.host.emitTelemetry();
         this.host.applyPlayerMovementAndCamera(dt, moveSpeed, 11.5, 15.5);
@@ -5996,6 +6126,8 @@ export class CapytorioPlayController {
         const distToUfo = Math.hypot(dx, dz);
         if (distToUfo <= CAPYTORIO_WALK_HOME_STOP_RADIUS) {
           this.host.capytorioWalkHomeActive = false;
+          this.walkHomePathActive = false;
+          this.heroPathHasMoreLegs = false;
           this.host.resetCapyLegs(this.host.heroCapy, dt);
           this.host.syncUfoDomDataset();
           this.host.emitTelemetry();
@@ -6006,14 +6138,74 @@ export class CapytorioPlayController {
           );
         } else {
           const runHomeSpeed = Math.max(moveSpeed * 2.1, 28.0);
-          // Step flush up to the UFO hull (2.82 m — just outside 2.73 m solid contact and well inside 3.35 m Board range)
-          const remainingToRim = Math.max(0.05, distToUfo - 2.82);
-          const stepDist = Math.min(remainingToRim, runHomeSpeed * dt);
-          this.host.heroLocalPos.x += (dx / distToUfo) * stepDist;
-          this.host.heroLocalPos.z += (dz / distToUfo) * stepDist;
-          this.host.heroYaw = Math.atan2(dx, dz);
-          this.host.heroCapy.rotation.y = this.host.heroYaw;
-          this.host.animateCapyLegs(this.host.heroCapy, dt, 18, 1);
+          const invDist = 1 / Math.max(1e-4, distToUfo);
+          const rimGoalX = target.targetLocalX - dx * invDist * 3.05;
+          const rimGoalZ = target.targetLocalZ - dz * invDist * 3.05;
+          const curTopoRev = this.host.capytorioEngine?.topologyRevision ?? -1;
+          let needPlan =
+            !this.walkHomePathActive ||
+            this.heroPathIdx >= this.heroPathLen ||
+            curTopoRev !== this.heroPathTopoRev;
+          if (!needPlan) {
+            this.heroPathStuckSec += dt;
+            if (this.heroPathStuckSec >= 0.25) {
+              const movedDist = Math.hypot(
+                this.host.heroLocalPos.x - this.heroPathLastX,
+                this.host.heroLocalPos.z - this.heroPathLastZ
+              );
+              this.heroPathLastX = this.host.heroLocalPos.x;
+              this.heroPathLastZ = this.host.heroLocalPos.z;
+              this.heroPathStuckSec = 0;
+              if (movedDist < 0.18) {
+                needPlan = true;
+              }
+            }
+          }
+          if (this.walkHomeReplanCooldownSec > 0) {
+            this.walkHomeReplanCooldownSec = Math.max(0, this.walkHomeReplanCooldownSec - dt);
+          }
+          if (needPlan && this.host.capytorioEngine && this.walkHomeReplanCooldownSec <= 0) {
+            this.walkHomePathActive = this.planNextHeroPathLeg(rimGoalX, rimGoalZ);
+            if (!this.walkHomePathActive) {
+              this.walkHomeReplanCooldownSec = 0.35;
+            }
+          }
+
+          if (this.walkHomePathActive && this.heroPathIdx < this.heroPathLen) {
+            const step = stepHeroPathMovement(
+              this.host.heroLocalPos.x,
+              this.host.heroLocalPos.z,
+              this.host.heroYaw,
+              this.heroPathX,
+              this.heroPathZ,
+              this.heroPathLen,
+              this.heroPathIdx,
+              runHomeSpeed,
+              dt,
+              this.heroPathStepScratch
+            );
+            this.heroPathIdx = step.nextIndex;
+            if (step.moved) {
+              this.host.heroLocalPos.x = step.nextX;
+              this.host.heroLocalPos.z = step.nextZ;
+              this.host.heroYaw = step.yaw;
+              this.host.heroCapy.rotation.y = this.host.heroYaw;
+              this.host.animateCapyLegs(this.host.heroCapy, dt, 18, 1);
+            } else {
+              this.host.resetCapyLegs(this.host.heroCapy, dt);
+            }
+            if (step.arrived) {
+              this.walkHomePathActive = false;
+            }
+          } else {
+            const remainingToRim = Math.max(0.05, distToUfo - 2.82);
+            const stepDist = Math.min(remainingToRim, runHomeSpeed * dt);
+            this.host.heroLocalPos.x += dx * invDist * stepDist;
+            this.host.heroLocalPos.z += dz * invDist * stepDist;
+            this.host.heroYaw = Math.atan2(dx, dz);
+            this.host.heroCapy.rotation.y = this.host.heroYaw;
+            this.host.animateCapyLegs(this.host.heroCapy, dt, 18, 1);
+          }
         }
       }
     } else if (
@@ -6123,33 +6315,14 @@ export class CapytorioPlayController {
           }
         }
         if (topoChanged || stallTriggered) {
-          if (stallTriggered && this.heroPathReplanCount >= 3) {
+          if (stallTriggered && this.heroPathReplanCount >= 4) {
+            this.cancelHeroPath();
+            this.host.resetCapyLegs(this.host.heroCapy, dt);
+          } else if (!this.planNextHeroPathLeg(this.heroPathGoalX, this.heroPathGoalZ)) {
             this.cancelHeroPath();
             this.host.resetCapyLegs(this.host.heroCapy, dt);
           } else {
-            const count = computeCapytorioHeroPath(
-              this.host.heroLocalPos.x,
-              this.host.heroLocalPos.z,
-              this.heroPathGoalX,
-              this.heroPathGoalZ,
-              this.isHeroPathTileBlocked,
-              this.heroPathX,
-              this.heroPathZ,
-              HERO_PATH_MAX_WAYPOINTS,
-              CAPYTORIO_TILE_SIZE
-            );
-            if (count <= 0) {
-              this.cancelHeroPath();
-              this.host.resetCapyLegs(this.host.heroCapy, dt);
-            } else {
-              this.heroPathLen = count;
-              this.heroPathIdx = 0;
-              this.heroPathTopoRev = curTopoRev;
-              this.heroPathStuckSec = 0;
-              this.heroPathLastX = this.host.heroLocalPos.x;
-              this.heroPathLastZ = this.host.heroLocalPos.z;
-              this.heroPathReplanCount = stallTriggered ? this.heroPathReplanCount + 1 : 0;
-            }
+            this.heroPathReplanCount = stallTriggered ? this.heroPathReplanCount + 1 : 0;
           }
         }
         if (this.heroPathActive) {
@@ -6176,7 +6349,19 @@ export class CapytorioPlayController {
             this.host.resetCapyLegs(this.host.heroCapy, dt);
           }
           if (step.arrived) {
-            this.cancelHeroPath();
+            const remToGoal = Math.hypot(
+              this.heroPathGoalX - this.host.heroLocalPos.x,
+              this.heroPathGoalZ - this.host.heroLocalPos.z
+            );
+            if (
+              this.heroPathHasMoreLegs &&
+              remToGoal > HERO_PATH_ARRIVAL_RADIUS_M * 3 &&
+              this.planNextHeroPathLeg(this.heroPathGoalX, this.heroPathGoalZ)
+            ) {
+              this.heroPathReplanCount = 0;
+            } else {
+              this.cancelHeroPath();
+            }
           }
         }
       }
@@ -6198,15 +6383,71 @@ export class CapytorioPlayController {
     ) {
       const nextX = this.host.heroLocalPos.x;
       const nextZ = this.host.heroLocalPos.z;
-      const xOk = !this.host.capytorioEngine.isCliffBlockedWorldLocal(nextX, preMoveHeroLz);
-      const zOk = !this.host.capytorioEngine.isCliffBlockedWorldLocal(preMoveHeroLx, nextZ);
-      if (xOk) {
-        this.host.heroLocalPos.z = preMoveHeroLz;
-      } else if (zOk) {
-        this.host.heroLocalPos.x = preMoveHeroLx;
-      } else {
-        this.host.heroLocalPos.x = preMoveHeroLx;
-        this.host.heroLocalPos.z = preMoveHeroLz;
+      const moveDx = nextX - preMoveHeroLx;
+      const moveDz = nextZ - preMoveHeroLz;
+      const moveLen = Math.hypot(moveDx, moveDz);
+      let resolvedCliff = false;
+
+      if (moveLen > 1e-4) {
+        const baseAngle = Math.atan2(moveDz, moveDx);
+        for (let si = 0; si < CLIFF_SLIDE_ANGLE_OFFSETS.length; si++) {
+          const ang = baseAngle + CLIFF_SLIDE_ANGLE_OFFSETS[si];
+          const candX = preMoveHeroLx + Math.cos(ang) * moveLen * 0.85;
+          const candZ = preMoveHeroLz + Math.sin(ang) * moveLen * 0.85;
+          if (!this.host.capytorioEngine.isCliffBlockedWorldLocal(candX, candZ)) {
+            this.host.heroLocalPos.x = candX;
+            this.host.heroLocalPos.z = candZ;
+            resolvedCliff = true;
+            break;
+          }
+        }
+      }
+
+      if (!resolvedCliff) {
+        const xOk = !this.host.capytorioEngine.isCliffBlockedWorldLocal(nextX, preMoveHeroLz);
+        const zOk = !this.host.capytorioEngine.isCliffBlockedWorldLocal(preMoveHeroLx, nextZ);
+        if (xOk) {
+          this.host.heroLocalPos.z = preMoveHeroLz;
+        } else if (zOk) {
+          this.host.heroLocalPos.x = preMoveHeroLx;
+        } else if (this.host.capytorioEngine.isCliffBlockedWorldLocal(preMoveHeroLx, preMoveHeroLz)) {
+          const startGx = Math.round(preMoveHeroLx / CAPYTORIO_TILE_SIZE);
+          const startGz = Math.round(preMoveHeroLz / CAPYTORIO_TILE_SIZE);
+          let bestDistSq = Infinity;
+          let escX = preMoveHeroLx;
+          let escZ = preMoveHeroLz;
+          for (let r = 1; r <= 3 && !resolvedCliff; r++) {
+            for (let dz = -r; dz <= r; dz++) {
+              for (let dx = -r; dx <= r; dx++) {
+                if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+                const cx = (startGx + dx) * CAPYTORIO_TILE_SIZE;
+                const cz = (startGz + dz) * CAPYTORIO_TILE_SIZE;
+                if (this.host.capytorioEngine.isCliffBlockedWorldLocal(cx, cz)) continue;
+                const dSq = (cx - preMoveHeroLx) ** 2 + (cz - preMoveHeroLz) ** 2;
+                if (dSq < bestDistSq) {
+                  bestDistSq = dSq;
+                  escX = cx;
+                  escZ = cz;
+                  resolvedCliff = true;
+                }
+              }
+            }
+          }
+          if (resolvedCliff) {
+            const edx = escX - preMoveHeroLx;
+            const edz = escZ - preMoveHeroLz;
+            const eLen = Math.hypot(edx, edz);
+            const pushStep = Math.min(eLen, Math.max(0.25, moveSpeed * dt));
+            this.host.heroLocalPos.x = preMoveHeroLx + (edx / Math.max(1e-4, eLen)) * pushStep;
+            this.host.heroLocalPos.z = preMoveHeroLz + (edz / Math.max(1e-4, eLen)) * pushStep;
+          } else {
+            this.host.heroLocalPos.x = preMoveHeroLx;
+            this.host.heroLocalPos.z = preMoveHeroLz;
+          }
+        } else {
+          this.host.heroLocalPos.x = preMoveHeroLx;
+          this.host.heroLocalPos.z = preMoveHeroLz;
+        }
       }
     }
 

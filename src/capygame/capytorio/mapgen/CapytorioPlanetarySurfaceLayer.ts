@@ -18,7 +18,6 @@ import {
 } from '../core/CapytorioData';
 import {
   CAPYTORIO_CLIPMAP_RINGS,
-  CAPYTORIO_CLIPMAP_TEX_SIZE,
   CAPYTORIO_CLOUD_LOWER_Y,
   CAPYTORIO_CLOUD_UPPER_Y,
   evaluateClipmapRingAlpha,
@@ -46,28 +45,37 @@ import {
 import { CAPYTORIO_TILE_OVERLAY_SPECS } from '../networks/CapytorioSurfaceTileLayer';
 
 const CHUNK_SIZE = 32;
-const MACRO_WORKER_MIN_SCALE = 4;
-const CHUNKS_PER_AXIS = CAPYTORIO_CLIPMAP_TEX_SIZE / CHUNK_SIZE; // 8
-const TOTAL_CHUNKS_PER_RING = CHUNKS_PER_AXIS * CHUNKS_PER_AXIS; // 64
+const MACRO_WORKER_MIN_SCALE = 64;
 const MAX_TILE_OVERLAY_DECALS = 4096;
 const MAX_TILE_OVERLAY_HAZARDS = 1024;
 const _tileOverlayDummy = new THREE.Object3D();
 const _tileOverlayColor = new THREE.Color();
 
-// Precomputed center-outward chunk bake order (64 entries) so tiles right under the camera bake first
-const CENTER_OUTWARD_SLOTS: readonly { sx: number; sy: number; idx: number }[] = (() => {
+interface CenterOutwardSlot {
+  readonly sx: number;
+  readonly sy: number;
+  readonly idx: number;
+}
+
+const _centerOutwardSlotCache = new Map<number, readonly CenterOutwardSlot[]>();
+
+function getCenterOutwardSlots(chunksPerAxis: number): readonly CenterOutwardSlot[] {
+  const existing = _centerOutwardSlotCache.get(chunksPerAxis);
+  if (existing) return existing;
   const list: Array<{ sx: number; sy: number; idx: number; dist: number }> = [];
-  const half = (CHUNKS_PER_AXIS - 1) * 0.5;
-  for (let sy = 0; sy < CHUNKS_PER_AXIS; sy++) {
-    for (let sx = 0; sx < CHUNKS_PER_AXIS; sx++) {
+  const half = (chunksPerAxis - 1) * 0.5;
+  for (let sy = 0; sy < chunksPerAxis; sy++) {
+    for (let sx = 0; sx < chunksPerAxis; sx++) {
       const dx = sx - half;
       const dy = sy - half;
-      list.push({ sx, sy, idx: sy * CHUNKS_PER_AXIS + sx, dist: dx * dx + dy * dy });
+      list.push({ sx, sy, idx: sy * chunksPerAxis + sx, dist: dx * dx + dy * dy });
     }
   }
   list.sort((a, b) => a.dist - b.dist);
-  return list.map(({ sx, sy, idx }) => ({ sx, sy, idx }));
-})();
+  const built = list.map(({ sx, sy, idx }) => ({ sx, sy, idx }));
+  _centerOutwardSlotCache.set(chunksPerAxis, built);
+  return built;
+}
 
 interface ClipmapShaderUniforms {
   uRingAlpha: { value: number };
@@ -79,6 +87,9 @@ interface ClipmapShaderUniforms {
 
 interface ClipmapRingRuntime {
   readonly config: CapytorioClipmapRingConfig;
+  readonly chunksPerAxis: number;
+  readonly totalChunks: number;
+  readonly slots: readonly CenterOutwardSlot[];
   readonly mesh: THREE.Mesh;
   readonly material: THREE.MeshStandardMaterial;
   readonly texture: THREE.DataTexture;
@@ -260,7 +271,7 @@ export class CapytorioPlanetarySurfaceLayer {
 
       const uniforms: ClipmapShaderUniforms = {
         uRingAlpha: { value: 1.0 },
-        uFeatherInner: { value: i === CAPYTORIO_CLIPMAP_RINGS.length - 1 ? 0.68 : 0.72 },
+        uFeatherInner: { value: i === CAPYTORIO_CLIPMAP_RINGS.length - 1 ? 0.78 : 0.86 },
         uFeatherOuter: { value: 0.99 },
         uHazeStrength: { value: 0.0 },
         uHazeColor: { value: new THREE.Color(0x88c9f2) },
@@ -307,6 +318,10 @@ uniform vec3 uHazeColor;`
           );
       };
 
+      const chunksPerAxis = Math.max(1, Math.floor(cfg.texSize / CHUNK_SIZE));
+      const totalChunks = chunksPerAxis * chunksPerAxis;
+      const slots = getCenterOutwardSlots(chunksPerAxis);
+
       const mesh = new THREE.Mesh(this.sharedPlaneGeo, material);
       mesh.scale.set(cfg.worldSpanMeters, 1, cfg.worldSpanMeters);
       mesh.position.set(CAPYTORIO_WORLD_ORIGIN_X, cfg.yOffset, CAPYTORIO_WORLD_ORIGIN_Z);
@@ -318,19 +333,22 @@ uniform vec3 uHazeColor;`
 
       this.rings.push({
         config: cfg,
+        chunksPerAxis,
+        totalChunks,
+        slots,
         mesh,
         material,
         texture,
         terrainPixels,
         displayPixels,
         scratchShiftPixels,
-        chunkBaked: new Uint8Array(TOTAL_CHUNKS_PER_RING),
-        scratchShiftBaked: new Uint8Array(TOTAL_CHUNKS_PER_RING),
+        chunkBaked: new Uint8Array(totalChunks),
+        scratchShiftBaked: new Uint8Array(totalChunks),
         uniforms,
         originCx: 0,
         originCy: 0,
         initialized: false,
-        dirtyChunkCount: TOTAL_CHUNKS_PER_RING,
+        dirtyChunkCount: totalChunks,
         factoryDirty: true,
         lastMapGenRev: initialMapGenRev,
         lastTopoRev: -1,
@@ -577,7 +595,7 @@ uniform vec3 uHazeColor;`
     this.hazeColorScratch.copy(this.hazeColorDay).lerp(this.hazeColorHigh, highAtmoMix);
 
     const frameStartMs = typeof performance !== 'undefined' ? performance.now() : 0;
-    const bakeBudgetMs = !this.hasCompletedInitialWarmup ? 14.0 : fpsHealthy ? 7.5 : 2.5;
+    const bakeBudgetMs = !this.hasCompletedInitialWarmup ? 16.0 : fpsHealthy ? 9.5 : 3.0;
     let totalChunksBakedThisFrame = 0;
     const workerAvailable = this.terrainWorker.isWorkerActive();
     // Never dissolve outer clipmap rings into a transparent void before the baked planet globe map is ready!
@@ -592,11 +610,13 @@ uniform vec3 uHazeColor;`
       ring.mesh.visible = isVisible;
       if (!isVisible) continue;
 
-      // Always keep depthTest ON so the flying UFO (opaque pass, 20..36 m from camera) cleanly
-      // occludes all clipmap terrain rings at every altitude from 10 m through 234 km+.
-      // SeamlessUniverseSimulator composites planetGlobe/LOD patches at renderOrder -25..-22 with
-      // depthWrite OFF during Capytorio high-altitude blend so Capys World rings (-16..-11) dissolve
-      // smoothly onto the globe without ever painting over the UFO!
+      // Keep shadow reception on Ring 0 ONLY near ground level so zooming out never darkens
+      // Ring 0 into a contrasting circular disc over Ring 1.
+      const wantShadow = i === 0 && altitudeRadius <= 220;
+      if (ring.mesh.receiveShadow !== wantShadow) {
+        ring.mesh.receiveShadow = wantShadow;
+      }
+
       if (!ring.material.depthTest) {
         ring.material.depthTest = true;
       }
@@ -609,7 +629,7 @@ uniform vec3 uHazeColor;`
       if (ring.lastMapGenRev !== curMapGenRev) {
         ring.lastMapGenRev = curMapGenRev;
         ring.chunkBaked.fill(0);
-        ring.dirtyChunkCount = TOTAL_CHUNKS_PER_RING;
+        ring.dirtyChunkCount = ring.totalChunks;
         ring.factoryDirty = true;
       }
 
@@ -619,8 +639,8 @@ uniform vec3 uHazeColor;`
       }
 
       const chunkTileSpan = CHUNK_SIZE * cfg.scale;
-      const desiredOriginCx = Math.floor(camTileX / chunkTileSpan) - CHUNKS_PER_AXIS / 2;
-      const desiredOriginCy = Math.floor(camTileZ / chunkTileSpan) - CHUNKS_PER_AXIS / 2;
+      const desiredOriginCx = Math.floor(camTileX / chunkTileSpan) - ring.chunksPerAxis / 2;
+      const desiredOriginCy = Math.floor(camTileZ / chunkTileSpan) - ring.chunksPerAxis / 2;
 
       if (!ring.initialized || desiredOriginCx !== ring.originCx || desiredOriginCy !== ring.originCy) {
         this.recenterRing(ring, desiredOriginCx, desiredOriginCy);
@@ -638,14 +658,12 @@ uniform vec3 uHazeColor;`
       );
 
       // Incrementally bake dirty 32x32 chunks outward from ring center within frame budget.
-      // Coarse rings (scale >= 64) synchronously bake their inner 4 center chunks immediately
-      // (~2.5 ms each) if the worker hasn't delivered them yet so zooming out never reveals a blue void,
-      // while outer perimeter chunks stream asynchronously off-thread.
       let bakedAnyInRing = false;
       if (ring.dirtyChunkCount > 0) {
         const useWorkerForRing = workerAvailable && cfg.scale >= MACRO_WORKER_MIN_SCALE;
-        for (let s = 0; s < CENTER_OUTWARD_SLOTS.length; s++) {
-          const slot = CENTER_OUTWARD_SLOTS[s];
+        const slots = ring.slots;
+        for (let s = 0; s < slots.length; s++) {
+          const slot = slots[s];
           if (ring.chunkBaked[slot.idx] === 1) continue;
 
           if (useWorkerForRing) {
@@ -672,7 +690,6 @@ uniform vec3 uHazeColor;`
               bakedAnyInRing = true;
               continue;
             }
-            // Inner 4 center chunks directly beneath the camera bake synchronously if not yet cached
             if (canSyncBakeInner) {
               const syncRgba = this.terrainWorker.bakeMacroChunkSync(
                 cfg.scale,
@@ -691,7 +708,7 @@ uniform vec3 uHazeColor;`
           }
 
           if (
-            totalChunksBakedThisFrame >= (cfg.scale >= 16 ? 4 : 1) &&
+            totalChunksBakedThisFrame >= (cfg.scale >= 2 ? 4 : 2) &&
             typeof performance !== 'undefined' &&
             performance.now() - frameStartMs >= bakeBudgetMs
           ) {
@@ -735,8 +752,9 @@ uniform vec3 uHazeColor;`
       const ring = this.rings[i];
       if (!ring.mesh.visible) continue;
       let changed = false;
-      for (let s = 0; s < CENTER_OUTWARD_SLOTS.length; s++) {
-        const slot = CENTER_OUTWARD_SLOTS[s];
+      const slots = ring.slots;
+      for (let s = 0; s < slots.length; s++) {
+        const slot = slots[s];
         if (ring.chunkBaked[slot.idx] === 1) continue;
         const chunkRgba = getOrBakeCapytorioClipmapChunkRGBA(
           ring.config.scale,
@@ -758,13 +776,15 @@ uniform vec3 uHazeColor;`
 
   private recenterRing(ring: ClipmapRingRuntime, newOriginCx: number, newOriginCy: number): void {
     const texSize = ring.config.texSize;
+    const chunksPerAxis = ring.chunksPerAxis;
+    const totalChunks = ring.totalChunks;
     if (!ring.initialized) {
       ring.originCx = newOriginCx;
       ring.originCy = newOriginCy;
       ring.initialized = true;
       ring.chunkBaked.fill(0);
       for (let p = 3; p < ring.terrainPixels.length; p += 4) ring.terrainPixels[p] = 0;
-      ring.dirtyChunkCount = TOTAL_CHUNKS_PER_RING;
+      ring.dirtyChunkCount = totalChunks;
       ring.factoryDirty = true;
       return;
     }
@@ -774,10 +794,10 @@ uniform vec3 uHazeColor;`
     ring.originCx = newOriginCx;
     ring.originCy = newOriginCy;
 
-    if (Math.abs(dxChunks) >= CHUNKS_PER_AXIS || Math.abs(dyChunks) >= CHUNKS_PER_AXIS) {
+    if (Math.abs(dxChunks) >= chunksPerAxis || Math.abs(dyChunks) >= chunksPerAxis) {
       ring.chunkBaked.fill(0);
       for (let p = 3; p < ring.terrainPixels.length; p += 4) ring.terrainPixels[p] = 0;
-      ring.dirtyChunkCount = TOTAL_CHUNKS_PER_RING;
+      ring.dirtyChunkCount = totalChunks;
       ring.factoryDirty = true;
       return;
     }
@@ -789,17 +809,17 @@ uniform vec3 uHazeColor;`
     const src = ring.terrainPixels;
     let keptCount = 0;
 
-    for (let sy = 0; sy < CHUNKS_PER_AXIS; sy++) {
+    for (let sy = 0; sy < chunksPerAxis; sy++) {
       const oldSy = sy + dyChunks;
-      for (let sx = 0; sx < CHUNKS_PER_AXIS; sx++) {
+      for (let sx = 0; sx < chunksPerAxis; sx++) {
         const oldSx = sx + dxChunks;
-        const newSlot = sy * CHUNKS_PER_AXIS + sx;
+        const newSlot = sy * chunksPerAxis + sx;
         if (
           oldSx >= 0 &&
-          oldSx < CHUNKS_PER_AXIS &&
+          oldSx < chunksPerAxis &&
           oldSy >= 0 &&
-          oldSy < CHUNKS_PER_AXIS &&
-          ring.chunkBaked[oldSy * CHUNKS_PER_AXIS + oldSx] === 1
+          oldSy < chunksPerAxis &&
+          ring.chunkBaked[oldSy * chunksPerAxis + oldSx] === 1
         ) {
           ring.scratchShiftBaked[newSlot] = 1;
           keptCount++;
@@ -818,7 +838,7 @@ uniform vec3 uHazeColor;`
 
     ring.terrainPixels.set(dst);
     ring.chunkBaked.set(ring.scratchShiftBaked);
-    ring.dirtyChunkCount = TOTAL_CHUNKS_PER_RING - keptCount;
+    ring.dirtyChunkCount = totalChunks - keptCount;
     ring.factoryDirty = true;
   }
 
@@ -1010,7 +1030,7 @@ uniform vec3 uHazeColor;`
     this.outerRingProjectionScratch.centerTileZ = originTileZ + spanTiles * 0.5;
     this.outerRingProjectionScratch.spanTiles = spanTiles;
     this.outerRingProjectionScratch.readyFraction =
-      (TOTAL_CHUNKS_PER_RING - ring.dirtyChunkCount) / TOTAL_CHUNKS_PER_RING;
+      (ring.totalChunks - ring.dirtyChunkCount) / ring.totalChunks;
     return this.outerRingProjectionScratch;
   }
 
@@ -1018,6 +1038,7 @@ uniform vec3 uHazeColor;`
   public getRingDebugInfo(index: number): {
     visible: boolean;
     scale: number;
+    texSize: number;
     worldSpanMeters: number;
     displayPixels: Uint8Array;
     originTileX: number;
@@ -1028,6 +1049,7 @@ uniform vec3 uHazeColor;`
     return {
       visible: ring.mesh.visible,
       scale: ring.config.scale,
+      texSize: ring.config.texSize,
       worldSpanMeters: ring.config.worldSpanMeters,
       displayPixels: ring.displayPixels,
       originTileX: ring.originCx * CHUNK_SIZE * ring.config.scale,
