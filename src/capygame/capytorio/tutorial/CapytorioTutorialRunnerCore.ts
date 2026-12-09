@@ -57,6 +57,15 @@ export function collectUpcomingPlannedSolidKeys(
     machineType?: CapytorioMachineType;
     toolId?: CapytorioItemId;
     dir?: CapytorioDirection;
+    stamps?: ReadonlyArray<{
+      machines: ReadonlyArray<{
+        gx: number;
+        gz: number;
+        machineType: CapytorioMachineType;
+        toolId?: CapytorioItemId;
+        dir: CapytorioDirection;
+      }>;
+    }>;
   }[],
   fromIdx: number,
   outSet: Set<string>,
@@ -64,17 +73,33 @@ export function collectUpcomingPlannedSolidKeys(
 ): Set<string> {
   outSet.clear();
   const end = Math.min(actions.length, fromIdx + maxLookaheadActions);
-  for (let i = Math.max(0, fromIdx); i < end; i++) {
-    const a = actions[i];
-    if (a.kind !== 'place_machine' || a.gx === undefined || a.gz === undefined || !a.machineType) {
-      continue;
-    }
-    const toolId = a.toolId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[a.machineType];
-    if (!isCapytorioMachineSolid(a.machineType, toolId)) continue;
-    const fp = computeMachineSizeForDir(a.machineType, a.dir ?? 0, toolId);
+  const addSolid = (
+    gx: number,
+    gz: number,
+    machineType: CapytorioMachineType,
+    toolId: CapytorioItemId | undefined,
+    dir: CapytorioDirection
+  ): void => {
+    const resolvedTool = toolId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[machineType];
+    if (!isCapytorioMachineSolid(machineType, resolvedTool)) return;
+    const fp = computeMachineSizeForDir(machineType, dir, resolvedTool);
     for (let dz = 0; dz < fp.h; dz++) {
       for (let dx = 0; dx < fp.w; dx++) {
-        outSet.add(tileKey(a.gx + dx, a.gz + dz));
+        outSet.add(tileKey(gx + dx, gz + dz));
+      }
+    }
+  };
+  for (let i = Math.max(0, fromIdx); i < end; i++) {
+    const a = actions[i];
+    if (a.kind === 'place_machine' && a.gx !== undefined && a.gz !== undefined && a.machineType) {
+      addSolid(a.gx, a.gz, a.machineType, a.toolId, a.dir ?? 0);
+    } else if (a.kind === 'copy_paste_module' && a.stamps) {
+      for (let si = 0; si < a.stamps.length; si++) {
+        const ms = a.stamps[si].machines;
+        for (let mi = 0; mi < ms.length; mi++) {
+          const m = ms[mi];
+          addSolid(m.gx, m.gz, m.machineType, m.toolId, m.dir);
+        }
       }
     }
   }
@@ -362,6 +387,7 @@ export interface StarterTutorialHost {
   setSelectedTool?(toolId: string): void;
   onHandMineStrike?(gx: number, gz: number, resource: CapytorioItemId): void;
   onMachinePlaced?(gx: number, gz: number, machineType: CapytorioMachineType): void;
+  onBlueprintAction?(mode: 'copy' | 'paste', gx: number, gz: number): void;
   onPhaseAdvanced?(phaseIndex: number, phaseTitle: string): void;
   onSnapshotChanged?(snapshot: StarterTutorialSnapshot): void;
   onCompleted?(snapshot: StarterTutorialSnapshot): void;

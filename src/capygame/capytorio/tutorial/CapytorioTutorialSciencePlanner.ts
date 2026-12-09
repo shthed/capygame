@@ -41,9 +41,12 @@ import {
   manhattan,
   reserveRect,
   tileKey,
+  transformHubPoint,
   type GridCoord,
   type PlannedAdoptExisting,
   type PlannedBeltDrag,
+  type PlannedCopyPasteModule,
+  type PlannedCopyPasteStampTarget,
   type PlannedMachineBuild,
   type PlannedPipeDrag,
   type PlannedVerifyOutput,
@@ -133,6 +136,7 @@ export type ScienceTutorialAction =
   | PlannedAdoptExisting
   | PlannedMachineBuild
   | PlannedBeltDrag
+  | PlannedCopyPasteModule
   | PlannedPipeDrag
   | PlannedVerifyOutput
   | ScienceMilitaryTechGateAction
@@ -668,11 +672,12 @@ export const SCIENCE_LOGISTICS_FEEDER_STAMP: TutorialStampSpec = {
     ...buildBeltRowEntries(0, 5, 6, 1, 'Science Logistics Iron Belt'),
     ...buildBeltRowEntries(0, 5, 7, 1, 'Science Logistics Gear Belt'),
     // Row 8: South inserter strip feeding Inserter assemblers from Row 6 Iron (East) & Row 7 Gear (East)
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 8, dir: 2, label: 'Sci Inserter #1 Iron In' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 8, dir: 2, label: 'Sci Inserter #1 Gear In' },
+    // Place Inserter Gear In at lx=0,3 (1 tile upstream of Belt Gear In at lx=1,4) so both rows share trickle gears cleanly!
+    { machineType: 'inserter', toolId: 'inserter', lx: 0, lz: 8, dir: 2, label: 'Sci Inserter #1 Gear In' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 1, lz: 8, dir: 2, label: 'Sci Inserter #1 Iron In' },
     { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 8, dir: 0, label: 'Sci Feeder Mid S Pole W' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 3, lz: 8, dir: 2, label: 'Sci Inserter #2 Iron In' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 8, dir: 2, label: 'Sci Inserter #2 Gear In' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 3, lz: 8, dir: 2, label: 'Sci Inserter #2 Gear In' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 4, lz: 8, dir: 2, label: 'Sci Inserter #2 Iron In' },
     { machineType: 'chest', toolId: 'small_electric_pole', lx: 5, lz: 8, dir: 0, label: 'Sci Feeder Mid S Pole E' },
     // South Row: Pure extendable Inserter assemblers (tileable every 3 tiles East)
     { machineType: 'assembler', toolId: 'assembling_machine_1', lx: 0, lz: 9, dir: 0, label: 'Science Inserter Assembler #1', recipeId: 'inserter' },
@@ -2372,6 +2377,100 @@ export function stampBeltMachinesFirstThenBuildings(
   return [...buildings, ...belts, ...inserters, ...poles];
 }
 
+function orderWingSliceMachines(machines: readonly PlannedMachineBuild[]): PlannedMachineBuild[] {
+  const buildings: PlannedMachineBuild[] = [];
+  const poles: PlannedMachineBuild[] = [];
+  const inserters: PlannedMachineBuild[] = [];
+  const belts: PlannedMachineBuild[] = [];
+  for (let i = 0; i < machines.length; i++) {
+    const m = machines[i];
+    if (m.machineType === 'belt') belts.push(m);
+    else if (isCapytorioElectricPoleVariant(m.toolId)) poles.push(m);
+    else if (m.machineType === 'inserter') inserters.push(m);
+    else buildings.push(m);
+  }
+  return [...buildings, ...belts, ...inserters, ...poles];
+}
+
+/**
+ * Emits a 4-assembler power-tiled science wing using real Copy (Ctrl+C) & Paste (Ctrl+V) commands:
+ * builds the West head (`lx = 0..2`) + first 4-assembler module (`lx = 3..8`, including Small electric poles),
+ * then stamps subsequent 6-tile blocks (`4 -> 8 -> 12`) in rapid succession plus any final pair.
+ */
+function emitScienceWingWithCopyPaste(
+  inst: InstantiatedTutorialStamp,
+  spec: TutorialStampSpec,
+  wingLabel: string,
+  fullBlockCount: number
+): ScienceTutorialAction[] {
+  if (fullBlockCount < 2 || inst.machines.length !== spec.entries.length) {
+    return stampBeltMachinesFirstThenBuildings(inst);
+  }
+  const initialMachines: PlannedMachineBuild[] = [];
+  const stampBuckets: PlannedMachineBuild[][] = [];
+  for (let b = 1; b < fullBlockCount; b++) stampBuckets.push([]);
+  const trailingMachines: PlannedMachineBuild[] = [];
+
+  const copyEndLx = 3 + fullBlockCount * 6;
+  for (let i = 0; i < spec.entries.length; i++) {
+    const lx = spec.entries[i].lx;
+    const m = inst.machines[i];
+    if (lx <= 8) {
+      initialMachines.push(m);
+    } else if (lx < copyEndLx) {
+      const bucketIdx = Math.floor((lx - 3) / 6) - 1;
+      if (bucketIdx >= 0 && bucketIdx < stampBuckets.length) {
+        stampBuckets[bucketIdx].push(m);
+      } else {
+        trailingMachines.push(m);
+      }
+    } else {
+      trailingMachines.push(m);
+    }
+  }
+
+  const cornerA = transformHubPoint(inst.transform, 3, 0);
+  const cornerB = transformHubPoint(inst.transform, 8, spec.height - 1);
+  const sourceRect = {
+    minGx: Math.min(cornerA.gx, cornerB.gx),
+    maxGx: Math.max(cornerA.gx, cornerB.gx),
+    minGz: Math.min(cornerA.gz, cornerB.gz),
+    maxGz: Math.max(cornerA.gz, cornerB.gz),
+  };
+  const baseOrigin = transformHubPoint(inst.transform, 3, 0);
+  const stamps: PlannedCopyPasteStampTarget[] = [];
+  for (let b = 1; b < fullBlockCount; b++) {
+    const shifted = transformHubPoint(inst.transform, 3 + b * 6, 0);
+    const prevCount = b * 4;
+    const nextCount = (b + 1) * 4;
+    stamps.push({
+      label: `Paste (Ctrl+V): Stamping ${wingLabel} assemblers ${prevCount} -> ${nextCount}`,
+      thought:
+        b === 1
+          ? `One Paste (Ctrl+V) click doubles our ${wingLabel} wing from 4 to 8 assemblers—belts, inserters, recipes, and power poles all stamped together!`
+          : `Another quick Paste (Ctrl+V) scales ${wingLabel} from ${prevCount} to ${nextCount} assemblers in seconds!`,
+      offsetGx: shifted.gx - baseOrigin.gx,
+      offsetGz: shifted.gz - baseOrigin.gz,
+      totalBuildingCount: nextCount,
+      machines: stampBuckets[b - 1],
+    });
+  }
+  const targetSeries = stamps.map((s) => s.totalBuildingCount).join(' -> ');
+  const copyPasteAction: PlannedCopyPasteModule = {
+    kind: 'copy_paste_module',
+    label: `Copy (Ctrl+C) & Paste (Ctrl+V): Extending ${wingLabel} wing (4 -> ${targetSeries})`,
+    thought: `Pro Tip: Build one power-tiled 4-assembler ${wingLabel} module first, press Ctrl+C (Copy) to select it, then press Ctrl+V (Paste) to rapidly expand 4 -> ${targetSeries}!`,
+    sourceRect,
+    stamps,
+  };
+
+  return [
+    ...orderWingSliceMachines(initialMachines),
+    copyPasteAction,
+    ...orderWingSliceMachines(trailingMachines),
+  ];
+}
+
 export function computeScienceTargetRates(): {
   red: number;
   green: number;
@@ -2782,7 +2881,7 @@ export function planRedGreenScienceForEngine(
     redGearInstChosen = gearInstPick;
     redWingActions = [
       ...gearBuiltActions,
-      ...stampBeltMachinesFirstThenBuildings(redInst),
+      ...emitScienceWingWithCopyPaste(redInst, RED_SCIENCE_WING_STAMP, 'Red Science', 2),
       ...redPowerBridge,
       ...redCopperTap.actions,
       ...(redToLabs.action ? [redToLabs.action] : []),
@@ -3263,7 +3362,7 @@ export function planRedGreenScienceForEngine(
         ...greenGearActions,
         ...circuitActions,
         ...feederActions,
-        ...stampBeltMachinesFirstThenBuildings(greenInst),
+        ...emitScienceWingWithCopyPaste(greenInst, GREEN_SCIENCE_WING_STAMP, 'Green Science', 3),
         ...greenPowerBridge,
         ...(greenToLabs.action ? [greenToLabs.action] : []),
       ];

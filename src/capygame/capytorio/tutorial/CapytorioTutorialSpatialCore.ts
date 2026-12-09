@@ -126,6 +126,28 @@ export interface PlannedVerifyOutput {
   };
 }
 
+export interface PlannedCopyPasteStampTarget {
+  label: string;
+  thought?: string;
+  /** World-tile translation offset from the copied source module anchor to the paste destination anchor */
+  offsetGx: number;
+  offsetGz: number;
+  /** Running total count of main buildings after this stamp (e.g. 8, 12, 16) */
+  totalBuildingCount: number;
+  /** Exact planned buildings, belts, inserters, and poles placed by this paste stamp */
+  machines: PlannedMachineBuild[];
+}
+
+export interface PlannedCopyPasteModule {
+  kind: 'copy_paste_module';
+  label: string;
+  thought?: string;
+  /** Inclusive world-tile rectangle enclosing the already-built first 4-building module (with belts, inserters & power poles) */
+  sourceRect: { minGx: number; minGz: number; maxGx: number; maxGz: number };
+  /** Ordered rapid Paste (Ctrl+V) stamps expanding the factory line (4 -> 8 -> 12 -> 16) */
+  stamps: PlannedCopyPasteStampTarget[];
+}
+
 export interface PlannedPipeDrag {
   kind: 'drag_pipe_line';
   label: string;

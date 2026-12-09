@@ -1848,6 +1848,7 @@ export class PlayStyleManager {
           gx: initialHashRoute?.kind === 'factory' ? initialHashRoute.gx : 0,
           gz: initialHashRoute?.kind === 'factory' ? initialHashRoute.gz : 0,
           hasCoords: initialHashRoute?.kind === 'factory' ? initialHashRoute.hasCoords : false,
+          zoom: initialHashRoute?.kind === 'factory' ? initialHashRoute.zoom : undefined,
         });
       } else if (initialHashRoute?.kind === 'forest') {
         this.chronoVessel.root.visible = false;
@@ -1857,6 +1858,7 @@ export class PlayStyleManager {
           x: initialHashRoute.x,
           z: initialHashRoute.z,
           hasCoords: initialHashRoute.hasCoords,
+          zoom: initialHashRoute.zoom,
         });
       } else {
         const forestMode: ForestSubMode = isForestGameMode(this.stats.selectedPlayStyle)
@@ -3426,6 +3428,7 @@ export class PlayStyleManager {
         }
       }
       this.capytorioObliqueZoomDist = clampedCapDist;
+      this.capytorioController?.notifyUserManualZoom();
       if (this.capytorioObliqueZoomDist <= 2.2) {
         const prec = this.capytorioObliqueZoomDist < CAPYTORIO_ZOOM_MIN_DIST ? 1000 : 100;
         this.settings.cameraDistance = Math.round(this.capytorioObliqueZoomDist * prec) / prec;
@@ -4730,7 +4733,7 @@ export class PlayStyleManager {
   public enterForestGames(
     subMode: ForestSubMode = 'sanctuary',
     instant: boolean = true,
-    targetCoords?: { x: number; z: number; hasCoords?: boolean }
+    targetCoords?: { x: number; z: number; hasCoords?: boolean; zoom?: number }
   ): void {
     if (this.disposed) return;
     if (this.simLabSandboxActive) {
@@ -4761,11 +4764,20 @@ export class PlayStyleManager {
     this.seamlessZoomActive = false;
     this.seamlessUniverse?.hide();
     this.ensurePhysicsInitialized();
+    if (typeof targetCoords?.zoom === 'number' && Number.isFinite(targetCoords.zoom) && targetCoords.zoom > 0) {
+      this.settings.cameraDistance = THREE.MathUtils.clamp(
+        targetCoords.zoom,
+        SURFACE_ANATOMY_ZOOM_MIN_DIST,
+        SURFACE_ZOOM_ORBIT_THRESHOLD - 0.05
+      );
+    }
     this.currentMode = subMode;
     this.setCosmicStage('playing', { skipCameraSnap: true, skipRender: true });
     this.switchMode(subMode, instant);
     if (targetCoords?.hasCoords) {
       this.setForestLocation(targetCoords.x, targetCoords.z);
+    } else if (typeof targetCoords?.zoom === 'number' && Number.isFinite(targetCoords.zoom) && targetCoords.zoom > 0) {
+      this.snapCameraToCurrentZone();
     }
     this.syncUfoDomDataset();
     this.emitTelemetry();
@@ -4785,13 +4797,32 @@ export class PlayStyleManager {
     this.capytorioPlanetFadeActive = false;
   }
 
+  private applyRestoredCapytorioZoom(zoom: number | undefined): boolean {
+    if (typeof zoom !== 'number' || !Number.isFinite(zoom) || zoom <= 0) return false;
+    const maxCapytorioWalkZoom = Math.max(
+      CAPYTORIO_ORBIT_HANDOFF_DIST,
+      CAPYTORIO_WALK_MAX_ZOOM_DIST
+    );
+    this.capytorioObliqueZoomDist = THREE.MathUtils.clamp(
+      zoom,
+      CAPYTORIO_ANATOMY_ZOOM_MIN_DIST,
+      maxCapytorioWalkZoom
+    );
+    this.capytorioPlanetFadeActive = false;
+    if (this.capytorioObliqueZoomDist <= 2.2) {
+      const prec = this.capytorioObliqueZoomDist < CAPYTORIO_ZOOM_MIN_DIST ? 1000 : 100;
+      this.settings.cameraDistance = Math.round(this.capytorioObliqueZoomDist * prec) / prec;
+    }
+    return true;
+  }
+
   /**
    * Switches cleanly into standalone Capytorio factory mode on Capys World (or active Space Age planet)
    * with Earth's Forest Games and Infinite Zoom paused, hidden, and never loaded unless explicitly flown to.
    */
   public enterCapytorio(
     instant: boolean = true,
-    targetCoords?: { gx: number; gz: number; hasCoords?: boolean }
+    targetCoords?: { gx: number; gz: number; hasCoords?: boolean; zoom?: number }
   ): void {
     if (this.disposed) return;
     this.forestHydrationCancel?.();
@@ -4829,8 +4860,23 @@ export class PlayStyleManager {
     this.currentMode = 'capytorio';
     this.setCosmicStage('playing', { skipCameraSnap: true, skipRender: true });
     this.switchMode('capytorio', instant);
+    const restoredZoom = this.applyRestoredCapytorioZoom(targetCoords?.zoom);
     if (targetCoords?.hasCoords && (targetCoords.gx !== 0 || targetCoords.gz !== 0)) {
       this.setCapytorioLocation(targetCoords.gx, targetCoords.gz);
+    } else if (restoredZoom) {
+      this.snapCameraToCurrentZone();
+      if (this.capytorioEngine) {
+        const initPose = evaluateCapytorioAltitudePose(this.capytorioObliqueZoomDist);
+        this.ensureCapytorioRenderer()?.sync(
+          this.capytorioEngine,
+          CAPYTORIO_WORLD_ORIGIN_X + this.heroLocalPos.x,
+          CAPYTORIO_WORLD_ORIGIN_Z + this.heroLocalPos.z,
+          0.016,
+          this.worldEnv?.elapsedSeconds ?? 0,
+          true,
+          this.getCapytorioCameraMode() === 'oblique' ? initPose.altitudeRadius : 26
+        );
+      }
     }
     this.syncUfoDomDataset();
     this.emitTelemetry();
@@ -4922,7 +4968,7 @@ export class PlayStyleManager {
   }
 
   /**
-   * Navigates immediately to a parsed URL hash route (`#factory,gx,gz`, `#zoom,level`, `#forest,...`).
+   * Navigates immediately to a parsed URL hash route (`#factory,gx,gz,zoom`, `#zoom,level`, `#forest,...`).
    */
   public applyUrlHashRoute(route: UrlHashRoute): void {
     if (this.disposed) return;
@@ -4934,12 +4980,14 @@ export class PlayStyleManager {
     }
     if (route.kind === 'factory') {
       if (!this.seamlessZoomActive && this.currentMode === 'capytorio' && this.cosmicStage === 'playing') {
+        this.applyRestoredCapytorioZoom(route.zoom);
         this.setCapytorioLocation(route.gx, route.gz);
       } else {
         this.enterCapytorio(true, {
           gx: route.gx,
           gz: route.gz,
           hasCoords: route.hasCoords,
+          zoom: route.zoom,
         });
       }
       return;
@@ -4955,14 +5003,24 @@ export class PlayStyleManager {
       this.currentMode === route.subMode &&
       this.cosmicStage === 'playing'
     ) {
+      if (typeof route.zoom === 'number' && Number.isFinite(route.zoom) && route.zoom > 0) {
+        this.settings.cameraDistance = THREE.MathUtils.clamp(
+          route.zoom,
+          SURFACE_ANATOMY_ZOOM_MIN_DIST,
+          SURFACE_ZOOM_ORBIT_THRESHOLD - 0.05
+        );
+      }
       if (route.hasCoords) {
         this.setForestLocation(route.x, route.z);
+      } else if (typeof route.zoom === 'number' && Number.isFinite(route.zoom) && route.zoom > 0) {
+        this.snapCameraToCurrentZone();
       }
     } else {
       this.enterForestGames(route.subMode, true, {
         x: route.x,
         z: route.z,
         hasCoords: route.hasCoords,
+        zoom: route.zoom,
       });
     }
   }
@@ -4984,21 +5042,27 @@ export class PlayStyleManager {
     }
 
     if (this.currentMode === 'capytorio') {
+      const liveZoom =
+        Number.isFinite(this.capytorioObliqueZoomDist) && this.capytorioObliqueZoomDist > 0
+          ? this.capytorioObliqueZoomDist
+          : 1.0;
       if (this.ufoFlightState.phase === 'air_flight') {
         return {
           kind: 'factory',
           gx: worldToCapytorioGridX(this.ufoFlightState.airPosX),
           gz: worldToCapytorioGridZ(this.ufoFlightState.airPosZ),
           hasCoords: true,
+          zoom: liveZoom,
         };
       }
-      // Keep `#factory,0,0` stable when standing at the default Landing Pad spawn spot
+      // Keep `#factory,0,0,<zoom>` stable when standing at the default Landing Pad spawn spot
       if (Math.hypot(this.heroLocalPos.x, this.heroLocalPos.z - 4.35) < 0.85) {
         return {
           kind: 'factory',
           gx: 0,
           gz: 0,
           hasCoords: true,
+          zoom: liveZoom,
         };
       }
       return {
@@ -5006,18 +5070,24 @@ export class PlayStyleManager {
         gx: worldToCapytorioGridX(CAPYTORIO_WORLD_ORIGIN_X + this.heroLocalPos.x),
         gz: worldToCapytorioGridZ(CAPYTORIO_WORLD_ORIGIN_Z + this.heroLocalPos.z),
         hasCoords: true,
+        zoom: liveZoom,
       };
     }
 
     const subMode: ForestSubMode = isForestGameMode(this.currentMode)
       ? this.currentMode
       : 'sanctuary';
+    const forestZoom =
+      Number.isFinite(this.settings.cameraDistance) && (this.settings.cameraDistance ?? 0) > 0
+        ? this.settings.cameraDistance
+        : 1.0;
     return {
       kind: 'forest',
       subMode,
       x: Math.round(this.heroLocalPos.x),
       z: Math.round(this.heroLocalPos.z),
       hasCoords: true,
+      zoom: forestZoom,
     };
   }
 
@@ -18521,6 +18591,7 @@ export class PlayStyleManager {
         }
       }
       this.capytorioObliqueZoomDist = step.nextDistance;
+      this.capytorioController?.notifyUserManualZoom();
       if (step.nextDistance <= 2.2) {
         const prec = step.nextDistance < CAPYTORIO_ZOOM_MIN_DIST ? 1000 : 100;
         this.settings.cameraDistance = Math.round(step.nextDistance * prec) / prec;
