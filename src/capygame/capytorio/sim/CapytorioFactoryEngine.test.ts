@@ -26,9 +26,12 @@ import {
   CAPYTORIO_BELT_ITEM_SPACING_M,
   CAPYTORIO_BELT_MAX_ITEMS_PER_TILE,
   CapytorioFactoryEngine,
+  DIR_DX,
+  DIR_DZ,
   MAX_CAPYTORIO_BLUEPRINT_LIBRARY,
   MAX_CAPYTORIO_SPILLED_ITEMS,
   MAX_RECENT_CAPYTORIO_TOOLS,
+  applyBeltItemSideGlideToPose,
   capytorioGridToWorldX,
   capytorioGridToWorldZ,
   evalBeltItemLocalPose,
@@ -7087,6 +7090,244 @@ test('Smart belt/underground/splitter placement previews, backtrack-safe drag, e
     renderer.dispose();
   }
 });
+
+test('Side-loading items glide smoothly and continuously across belt/tunnel seams with exact feeder spacing and smooth splitter cross-over', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+
+  // Helper to evaluate rendered world-space (x, z, yaw) of a belt item using the exact renderer math
+  const evalWorldPose = (
+    m: NonNullable<ReturnType<CapytorioFactoryEngine['getMachineAt']>>,
+    bItem: NonNullable<ReturnType<CapytorioFactoryEngine['getMachineAt']>>['beltItems'][number]
+  ): { x: number; z: number; yaw: number } => {
+    const pose: [number, number, number] = [0, 0, 0];
+    const lane: 0 | 1 = bItem.lane === 1 ? 1 : 0;
+    const curve = m.type === 'belt' ? getBeltCurveShape(engine.occupancyGrid, m) : 'straight';
+    evalBeltItemLocalPose(curve, lane, bItem.progress, pose);
+    applyBeltItemSideGlideToPose(bItem, pose);
+    const fwdDx = DIR_DX[m.dir];
+    const fwdDz = DIR_DZ[m.dir];
+    const rightDx = -fwdDz;
+    const rightDz = fwdDx;
+    const wx = capytorioGridToWorldX(m.gx);
+    const wz = capytorioGridToWorldZ(m.gz);
+    return {
+      x: wx + rightDx * pose[0] - fwdDx * pose[1],
+      z: wz + rightDz * pose[0] - fwdDz * pose[1],
+      yaw: -m.dir * (Math.PI * 0.5) + pose[2],
+    };
+  };
+
+  // 1. East-going main belt (4,0)->(5,0)->(6,0) with left-side feeder (5,-1, dir=2) & right-side feeder (5,1, dir=0)
+  assert.equal(engine.placeMachine('transport_belt', 4, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 5, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 6, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 5, -1, 2).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 5, 1, 0).ok, true);
+
+  const junction = engine.getMachineAt(5, 0)!;
+  const downstream = engine.getMachineAt(6, 0)!;
+  const topFeeder = engine.getMachineAt(5, -1)!;
+  const bottomFeeder = engine.getMachineAt(5, 1)!;
+
+  // Place a gear on bottomFeeder downstream lane (1) and a copper plate on topFeeder upstream lane (1)
+  bottomFeeder.beltItems.push({ item: 'iron_gear_wheel', lane: 1, progress: 0.72 });
+  topFeeder.beltItems.push({ item: 'copper_plate', lane: 1, progress: 0.72 });
+
+  const findItem = (id: 'iron_gear_wheel' | 'copper_plate') => {
+    for (const tile of [topFeeder, bottomFeeder, junction, downstream]) {
+      const bi = tile.beltItems.find((b) => b.item === id);
+      if (bi) return { tile, bi };
+    }
+    return null;
+  };
+
+  let prevGear = evalWorldPose(bottomFeeder, bottomFeeder.beltItems[0]);
+  let prevCopper = evalWorldPose(topFeeder, topFeeder.beltItems[0]);
+  let maxGearStepM = 0;
+  let maxCopperStepM = 0;
+  let maxGearYawStep = 0;
+  let sawGearGliding = false;
+  let sawCopperGliding = false;
+  let gearMergedOnJunction = false;
+  let copperMergedOnJunction = false;
+
+  const dt = 0.02;
+  for (let tick = 0; tick < 80; tick++) {
+    engine.step(dt);
+    const gNow = findItem('iron_gear_wheel');
+    const cNow = findItem('copper_plate');
+    assert.ok(gNow && cNow, `Items must never disappear during glide (tick ${tick})`);
+
+    const gPose = evalWorldPose(gNow.tile, gNow.bi);
+    const cPose = evalWorldPose(cNow.tile, cNow.bi);
+    const gDist = Math.hypot(gPose.x - prevGear.x, gPose.z - prevGear.z);
+    const cDist = Math.hypot(cPose.x - prevCopper.x, cPose.z - prevCopper.z);
+    if (gDist > maxGearStepM) maxGearStepM = gDist;
+    if (cDist > maxCopperStepM) maxCopperStepM = cDist;
+
+    let yawDelta = Math.abs(gPose.yaw - prevGear.yaw);
+    if (yawDelta > Math.PI) yawDelta = Math.abs(yawDelta - Math.PI * 2);
+    if (yawDelta > maxGearYawStep) maxGearYawStep = yawDelta;
+
+    if (gNow.tile === junction && gNow.bi.sideGlideX !== undefined) {
+      sawGearGliding = true;
+      assert.ok(gNow.bi.sideGlideX > 0, 'Right-side feeder glide must approach from +X local');
+    } else if (gNow.tile === junction && sawGearGliding) {
+      gearMergedOnJunction = true;
+    }
+
+    if (cNow.tile === junction && cNow.bi.sideGlideX !== undefined) {
+      sawCopperGliding = true;
+      assert.ok(cNow.bi.sideGlideX < 0, 'Left-side feeder glide must approach from -X local');
+    } else if (cNow.tile === junction && sawCopperGliding) {
+      copperMergedOnJunction = true;
+    }
+
+    prevGear = gPose;
+    prevCopper = cPose;
+  }
+
+  assert.equal(sawGearGliding, true, 'Right-side item must actively glide across the seam');
+  assert.equal(sawCopperGliding, true, 'Left-side item must actively glide across the seam');
+  assert.equal(gearMergedOnJunction, true, 'Right-side item must complete smooth merge onto main belt');
+  assert.equal(copperMergedOnJunction, true, 'Left-side item must complete smooth merge onto main belt');
+  assert.ok(
+    maxGearStepM <= 0.16,
+    `Right-side item must never teleport across seam (max step ${maxGearStepM.toFixed(4)}m <= 0.16m)`
+  );
+  assert.ok(
+    maxCopperStepM <= 0.16,
+    `Left-side item must never teleport across seam (max step ${maxCopperStepM.toFixed(4)}m <= 0.16m)`
+  );
+  assert.ok(
+    maxGearYawStep < 0.35,
+    `Item orientation must rotate smoothly across merge without a 90° snap (max yaw step ${maxGearYawStep.toFixed(3)} rad)`
+  );
+
+  // 2. Bumper-to-bumper train on side feeder: trailing item stays >= 0.60m behind lead gliding item
+  junction.beltItems.length = 0;
+  downstream.beltItems.length = 0;
+  topFeeder.beltItems.length = 0;
+  bottomFeeder.beltItems.length = 0;
+  bottomFeeder.beltItems.push(
+    { item: 'iron_plate', lane: 1, progress: 0.875 },
+    { item: 'steel_plate', lane: 1, progress: 0.625 }
+  );
+  let minPairDistM = Infinity;
+  let sawLeadOnJunctionTrailOnFeeder = false;
+  for (let tick = 0; tick < 45; tick++) {
+    engine.step(0.02);
+    let leadPose: { x: number; z: number } | null = null;
+    let trailPose: { x: number; z: number } | null = null;
+    let leadOnJunc = false;
+    let trailOnFeed = false;
+    for (const tile of [bottomFeeder, junction, downstream]) {
+      for (const bi of tile.beltItems) {
+        if (bi.item === 'iron_plate') {
+          leadPose = evalWorldPose(tile, bi);
+          leadOnJunc = tile === junction;
+        } else if (bi.item === 'steel_plate') {
+          trailPose = evalWorldPose(tile, bi);
+          trailOnFeed = tile === bottomFeeder;
+        }
+      }
+    }
+    assert.ok(leadPose && trailPose, `Both train items must remain present (tick ${tick})`);
+    if (leadOnJunc && trailOnFeed) sawLeadOnJunctionTrailOnFeeder = true;
+    const dist = Math.hypot(leadPose.x - trailPose.x, leadPose.z - trailPose.z);
+    if (dist < minPairDistM) minPairDistM = dist;
+  }
+  assert.equal(sawLeadOnJunctionTrailOnFeeder, true, 'Lead item transfers onto junction while trailing item follows on feeder');
+  assert.ok(
+    minPairDistM >= CAPYTORIO_BELT_ITEM_SPACING_M - 0.03,
+    `Trailing feeder item must maintain bumper-to-bumper spacing without overlapping gliding lead (min dist ${minPairDistM.toFixed(3)}m)`
+  );
+
+  // 3. Backed-up main belt flush-pack: sideGlideZ prevents any longitudinal snap on transfer
+  junction.beltItems.length = 0;
+  downstream.beltItems.length = 0;
+  bottomFeeder.beltItems.length = 0;
+  downstream.beltItems.push(
+    { item: 'coal', lane: 1, progress: 0.875 },
+    { item: 'coal', lane: 1, progress: 0.625 },
+    { item: 'coal', lane: 1, progress: 0.375 },
+    { item: 'coal', lane: 1, progress: 0.125 }
+  );
+  junction.beltItems.push({ item: 'coal', lane: 1, progress: 0.875 });
+  bottomFeeder.beltItems.push({ item: 'stone', lane: 1, progress: 0.875 });
+  const beforeFlushPose = evalWorldPose(bottomFeeder, bottomFeeder.beltItems[0]);
+  engine.step(0.02);
+  const flushedStone = junction.beltItems.find((b) => b.item === 'stone');
+  assert.ok(flushedStone, 'Backed-up junction must accept flush-packed side-load item');
+  assert.ok(
+    flushedStone.sideGlideX !== undefined && flushedStone.sideGlideZ !== undefined,
+    'Flush-packed side-load must record both sideGlideX and sideGlideZ for zero-snap entry'
+  );
+  const afterFlushPose = evalWorldPose(junction, flushedStone);
+  const flushStepM = Math.hypot(afterFlushPose.x - beforeFlushPose.x, afterFlushPose.z - beforeFlushPose.z);
+  assert.ok(
+    flushStepM <= 0.16,
+    `Backed-up flush-pack side-load must stay position-continuous on transfer (got ${flushStepM.toFixed(4)}m)`
+  );
+
+  // Transient glide fields must not leak into serialized saves
+  const serialized = engine.serialize();
+  const serializedJson = JSON.stringify(serialized);
+  assert.equal(serializedJson.includes('sideGlideX'), false, 'Transient sideGlideX must not be serialized');
+  assert.equal(serializedJson.includes('sideGlideZ'), false, 'Transient sideGlideZ must not be serialized');
+  const restored = new CapytorioFactoryEngine(serialized);
+  const restoredStone = restored.getMachineAt(5, 0)?.beltItems.find((bi) => bi.item === 'stone');
+  assert.ok(restoredStone, 'Flushed stone must survive serialize/hydrate round-trip');
+  assert.equal(restoredStone.sideGlideX, undefined, 'Restored item must not carry stale sideGlideX');
+
+  // Step until backed-up stone finishes gliding cleanly into its flush-packed slot
+  for (let tick = 0; tick < 40; tick++) {
+    engine.step(0.02);
+  }
+  assert.equal(flushedStone.sideGlideX, undefined, 'Backed-up stone must complete lateral glide');
+  assert.equal(flushedStone.sideGlideZ, undefined, 'Backed-up stone must complete longitudinal settle');
+
+  // 4. Underground tunnel side-loading glides smoothly into open mouth
+  assert.equal(engine.placeMachine('underground_belt', 12, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('underground_belt', 15, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 12, 1, 0).ok, true);
+  const tunIn = engine.getMachineAt(12, 0)!;
+  const tunFeeder = engine.getMachineAt(12, 1)!;
+  tunFeeder.beltItems.push({ item: 'iron_ore', lane: 0, progress: 0.875 });
+  const preTunPose = evalWorldPose(tunFeeder, tunFeeder.beltItems[0]);
+  engine.step(0.02);
+  const tunOre = tunIn.beltItems.find((b) => b.item === 'iron_ore');
+  assert.ok(tunOre && tunOre.sideGlideX !== undefined && tunOre.sideGlideX > 0, 'Tunnel side-load must initialize smooth sideGlideX');
+  const postTunPose = evalWorldPose(tunIn, tunOre);
+  const tunStepM = Math.hypot(postTunPose.x - preTunPose.x, postTunPose.z - preTunPose.z);
+  assert.ok(tunStepM <= 0.16, `Tunnel side-load transfer must stay position-continuous (got ${tunStepM.toFixed(4)}m)`);
+
+  // 5. Splitter internal cross-over sets transient splitterPrevSide for smooth lateral glide inside sorting hood
+  assert.equal(engine.placeMachine('splitter', 18, 0, 0).ok, true); // North-facing splitter: left=(18,0), right=(19,0)
+  assert.equal(engine.placeMachine('transport_belt', 18, -1, 0).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 19, -1, 0).ok, true);
+  const splitter = engine.getMachineAt(18, 0)!;
+  splitter.splitterToggle = 1; // Force first routed item to right side (1)
+  splitter.beltItems.push({
+    item: 'copper_ore',
+    lane: 0,
+    progress: 0.48,
+    splitterSide: 0,
+    splitterRouted: false,
+  });
+  engine.step(0.02);
+  const crossedOre = splitter.beltItems.find((b) => b.item === 'copper_ore');
+  assert.ok(crossedOre, 'Item must remain inside splitter right after midpoint routing');
+  assert.equal(crossedOre.splitterSide, 1, 'Splitter routes item to right output half');
+  assert.equal(crossedOre.splitterPrevSide, 0, 'Cross-over must record transient splitterPrevSide=0 for smooth lateral interpolation');
+  for (let tick = 0; tick < 15; tick++) {
+    engine.step(0.02);
+  }
+  assert.equal(crossedOre.splitterPrevSide, undefined, 'splitterPrevSide must clear once item clears sorting hood (>= 0.64)');
+});
+
 
 
 
