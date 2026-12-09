@@ -28,6 +28,7 @@ import {
   computeDirectInsertionFoundryForDrill,
   computeMatchedSmelterFurnaceCount,
   forEachSmelterExpansionCorridorTile,
+  orientMiningArrayTowardTarget,
   planStarterFactoryForEngine,
   routeBeltWithTunnels,
   routeWalkableHeroPath,
@@ -2339,6 +2340,45 @@ test('CapytorioStarterTutorialPlanner: Starter Mall enforces inter-section buffe
         `Seed ${seed}: Unified Starter Mall must automate Electric Mining Drills for base expansion`
       );
     }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioStarterTutorialPlanner: orientMiningArrayTowardTarget flips miner ore belt toward a chosen smelting array to eliminate U-turn backtrack belts', () => {
+  try {
+    const engine = createEngineForSeed(421337, 'default');
+    // Build a synthetic West-exiting single-spine drill array along z=-24 (x=10..22)
+    // when the chosen smelting array intake is to the EAST at (32, -24).
+    const beltTiles = [];
+    for (let x = 22; x >= 9; x--) {
+      beltTiles.push({ gx: x, gz: -24 });
+    }
+    const westMine = {
+      drills: [
+        { gx: 20, gz: -27, dir: 2 as const, ejectTile: { gx: 21, gz: -24 }, side: 'left' as const },
+        { gx: 17, gz: -27, dir: 2 as const, ejectTile: { gx: 18, gz: -24 }, side: 'left' as const },
+        { gx: 14, gz: -27, dir: 2 as const, ejectTile: { gx: 15, gz: -24 }, side: 'left' as const },
+        { gx: 11, gz: -27, dir: 2 as const, ejectTile: { gx: 12, gz: -24 }, side: 'left' as const },
+        { gx: 20, gz: -23, dir: 0 as const, ejectTile: { gx: 21, gz: -24 }, side: 'right' as const },
+        { gx: 17, gz: -23, dir: 0 as const, ejectTile: { gx: 18, gz: -24 }, side: 'right' as const },
+        { gx: 14, gz: -23, dir: 0 as const, ejectTile: { gx: 15, gz: -24 }, side: 'right' as const },
+        { gx: 11, gz: -23, dir: 0 as const, ejectTile: { gx: 12, gz: -24 }, side: 'right' as const },
+      ],
+      oreBelt: beltTiles,
+      exitTile: { gx: 9, gz: -24 },
+      beltDir: 3 as const, // West
+      symmetric: true,
+      score: 1000,
+      expansionClearanceTiles: [],
+    };
+
+    const eastSmelterIntake = { gx: 32, gz: -24 };
+    const oriented = orientMiningArrayTowardTarget(engine, westMine, new Set<string>(), eastSmelterIntake);
+    assert.equal(oriented.beltDir, 1, 'Mining belt must flip East (dir=1) toward the East smelting array');
+    assert.equal(oriented.exitTile.gx, 23, 'Reversed exit stub must emerge on the East side (x=23)');
+    assert.equal(oriented.exitTile.gz, -24);
+    assert.equal(oriented.drills.length, westMine.drills.length, 'Reversing belt direction must preserve all drills');
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }

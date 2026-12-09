@@ -288,7 +288,8 @@ export const BLUE_ENGINE_UNIT_STAMP: TutorialStampSpec = {
     { machineType: 'belt', toolId: 'transport_belt', lx: 5, lz: 2, dir: 1, label: 'Engine Steel Iron Branch 1' },
     { machineType: 'belt', toolId: 'transport_belt', lx: 6, lz: 2, dir: 1, label: 'Engine Steel Iron Branch 2' },
     { machineType: 'belt', toolId: 'transport_belt', lx: 7, lz: 2, dir: 2, label: 'Engine Steel Iron Turn' },
-    { machineType: 'belt', toolId: 'transport_belt', lx: 7, lz: 3, dir: 2, label: 'Engine Steel Iron Feed' },
+    // Face West (dir: 3) toward empty internal tile (6,3) so Iron Plates never side-load into Coal Intake at (7,4)!
+    { machineType: 'belt', toolId: 'transport_belt', lx: 7, lz: 3, dir: 3, label: 'Engine Steel Iron Feed' },
     // Left 50% branch -> Splitter 2 (25% Pipe / 25% Gear)
     { machineType: 'belt', toolId: 'transport_belt', lx: 4, lz: 2, dir: 3, label: 'Engine Pipe/Gear Branch 1' },
     { machineType: 'belt', toolId: 'transport_belt', lx: 3, lz: 2, dir: 3, label: 'Engine Pipe/Gear Branch 2' },

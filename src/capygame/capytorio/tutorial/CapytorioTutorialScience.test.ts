@@ -48,10 +48,12 @@ import {
   RED_SCIENCE_WING_STAMP,
   SCIENCE_CIRCUIT_LINE_STAMP,
   SCIENCE_GEAR_LINE_STAMP,
+  SCIENCE_GREEN_GEAR_LINE_STAMP,
   SCIENCE_LAB_ARRAY_STAMP,
   SCIENCE_LAB_EXTENSION_STAMP,
   SCIENCE_LAB_TARGET_COUNT,
   SCIENCE_LOGISTICS_FEEDER_STAMP,
+  buildBeltDragAction,
   detectLabArrayPortsFromEngine,
   evaluateSciencePowerHeadroom,
   inspectScienceFactoryReadiness,
@@ -336,6 +338,7 @@ test('All 18 Science & Labs declarative stamps (Stages 1-3 + dedicated ingredien
     SCIENCE_LAB_ARRAY_STAMP,
     SCIENCE_LAB_EXTENSION_STAMP,
     SCIENCE_GEAR_LINE_STAMP,
+    SCIENCE_GREEN_GEAR_LINE_STAMP,
     RED_SCIENCE_WING_STAMP,
     RED_SCIENCE_WING_EXTENSION_STAMP,
     SCIENCE_CIRCUIT_LINE_STAMP,
@@ -354,6 +357,55 @@ test('All 18 Science & Labs declarative stamps (Stages 1-3 + dedicated ingredien
   ];
   for (const stamp of stamps) {
     assertStampGeometryAndPower(stamp);
+  }
+
+  // Verify redesigned SCIENCE_LOGISTICS_FEEDER_STAMP separates Transport Belt (North) & Inserter (South)
+  // onto dedicated single-recipe East-expandable rows with a dedicated gear_in bus (no mixed Gear+Belt row!).
+  const feederAssemblers = SCIENCE_LOGISTICS_FEEDER_STAMP.entries.filter(
+    (e) => e.machineType === 'assembler'
+  );
+  assert.equal(
+    feederAssemblers.some((e) => e.recipeId === 'iron_gear_wheel'),
+    false,
+    'Belt & Inserter production line must not mix Iron Gear assemblers into the Belt row'
+  );
+  assert.equal(
+    feederAssemblers.filter((e) => e.recipeId === 'transport_belt').length,
+    2,
+    'North row must hold 2 tileable Transport Belt assemblers'
+  );
+  assert.equal(
+    feederAssemblers.filter((e) => e.recipeId === 'inserter').length,
+    2,
+    'South row must hold 2 tileable Inserter assemblers'
+  );
+  assert.ok(
+    SCIENCE_LOGISTICS_FEEDER_STAMP.ports.some((p) => p.id === 'gear_in'),
+    'Belt & Inserter production line must expose dedicated gear_in port fed by extendable Gear line'
+  );
+
+  // Verify buildBeltDragAction uses plain surface belts across open terrain (zero gratuitous underground hops!)
+  try {
+    const openEng = createEngineForSeed(424242);
+    openEng.freeBuildMode = true;
+    const openDrag = buildBeltDragAction(
+      openEng,
+      { gx: 10, gz: -24 },
+      { gx: 36, gz: -24 },
+      1,
+      new Set<string>(),
+      'Test Straight Open Belt',
+      'Plain belt across open grass',
+      false
+    );
+    assert.ok(openDrag && openDrag.path.length >= 25, 'Straight open belt route must succeed');
+    assert.equal(
+      openDrag.tunnels?.length ?? 0,
+      0,
+      `Long straight open-terrain belt must use plain transport belts with 0 underground hops, got ${openDrag.tunnels?.length ?? 0}`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
   }
 
   // Real-engine placement test across all 4 rotations of BLUE_OIL_REFINERY_CHEM_STAMP

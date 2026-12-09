@@ -694,7 +694,7 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
             </div>
           )}
 
-          {/* On-Foot Holdable Boop (shown ONLY when in range of an attacking Sausage Dog) */}
+          {/* On-Foot Holdable Boop (always shown when in range of nearby Sausage Dogs) */}
           {showBoop && (
             <div
               data-testid="capytorio-boop-bar"
@@ -717,7 +717,7 @@ export const CapytorioVehicleHudBar: React.FC<CapytorioVehicleHudBarProps> = Rea
                     onBoopShooDog();
                   }
                 }}
-                title="Tap or hold to rapidly boop nearby attacking Sausage Dogs [Space]"
+                title="Tap or hold to rapidly boop nearby Sausage Dogs [Space]"
                 className={`h-7 px-2.5 rounded-[2px] flex items-center gap-1.5 cursor-pointer select-none touch-none whitespace-nowrap shrink-0 transition-transform focus-visible:outline-2 focus-visible:outline-[#fde047] ${
                   isHoldingBoop ? 'scale-95 ring-2 ring-[#fde68a]/80 ' : ''
                 }${BTN_ACTIVE}`}

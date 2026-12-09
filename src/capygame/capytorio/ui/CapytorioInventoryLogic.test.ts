@@ -1166,10 +1166,22 @@ test('Task 4 & Task 5: Move-to-ghost wiring, standard-size EntityInfoPanel icon 
     'Entity info panel must clamp width cleanly for 390px mobile screens'
   );
   assert.ok(
+    !infoPanelSrc.includes('bottom-[calc(64px+var(--sab))]') &&
+      infoPanelSrc.includes("top-[calc(44px+var(--sat))]") &&
+      infoPanelSrc.includes('w-[216px] sm:w-60'),
+    'Entity info panel must float compactly in the top-right on mobile instead of blocking bottom controls'
+  );
+  assert.ok(
+    hudSrc.includes('data-testid="capytorio-turret-ammo-inventory"') &&
+      hudSrc.includes('qty: activeSelectedPocketQty') &&
+      hudSrc.includes('qty: selectedQuickHave'),
+    'Inspect modal must expose turret 1-slot ammo inventory and bind +All chest deposits strictly to pocket count'
+  );
+  assert.ok(
     infoPanelSrc.includes(
       'max-h-[44dvh] sm:max-h-[calc(100dvh-140px-var(--sat)-var(--sab))] overflow-y-auto overscroll-contain touch-pan-y'
     ),
-    'Expanded entity info panel body must constrain to 44dvh bottom sheet on mobile and scroll without overlapping the Quickbar'
+    'Expanded entity info panel body must constrain to 44dvh on mobile and scroll without overlapping bottom controls'
   );
   assert.ok(
     infoPanelSrc.includes('onSetInspectorCamOffsetZ('),

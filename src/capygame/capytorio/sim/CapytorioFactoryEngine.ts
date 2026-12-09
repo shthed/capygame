@@ -32,6 +32,7 @@ import {
   CAPYTORIO_CHEST_SLOTS,
   CAPYTORIO_ENTITY_CATALOG,
   CAPYTORIO_FUEL_PRIORITY_ORDER,
+  CAPYTORIO_GUN_TURRET_AMMO_IDS,
   CAPYTORIO_HOTBAR_ORDER,
   CAPYTORIO_ITEM_CATALOG,
   CAPYTORIO_LANDING_PAD_ELECTRIC_HUB_SPEC,
@@ -72,6 +73,8 @@ import {
   getCapytorioElectricPoleSpec,
   getCapytorioFootprint,
   getCapytorioFuelInventoryRemainingCapacity,
+  getCapytorioGunTurretInserterAmmoRemainingCapacity,
+  getCapytorioGunTurretManualAmmoRemainingCapacity,
   getCapytorioInserterFuelRemainingCapacity,
   getCapytorioInserterReach,
   getCapytorioItemMeta,
@@ -82,6 +85,13 @@ import {
   getCapytorioMachineBaseProductivity,
   getCapytorioMachinePowerSupplyMw,
   getCapytorioSmeltSpec,
+  getCapytorioTurretAllowedAmmoIds,
+  getCapytorioTurretAmmoInventorySlots,
+  getCapytorioTurretAmmoSlotStackLimit,
+  getCapytorioTurretInserterAmmoRemainingCapacity,
+  getCapytorioTurretManualAmmoRemainingCapacity,
+  isCapytorioAmmoItemForTurret,
+  isCapytorioAmmoTurretVariant,
   isCapytorioBurnerMachine,
   isCapytorioChemicalFuelItem,
   isCapytorioElectricPoleVariant,
@@ -89,6 +99,7 @@ import {
   isCapytorioFuelGenerator,
   isCapytorioFunctionalInserter,
   isCapytorioGateVariant,
+  isCapytorioGunTurretAmmoItem,
   isCapytorioHeatPipeToolId,
   isCapytorioMachineFuelBufferItem,
   isCapytorioPipeToolId,
@@ -975,9 +986,18 @@ export type CapytorioTileInspectionKind =
   | 'kennel';
 
 export interface CapytorioInspectedTurretSummary {
-  kind: 'gun_turret' | 'laser_turret' | 'flamethrower_turret';
+  kind:
+    | 'gun_turret'
+    | 'laser_turret'
+    | 'flamethrower_turret'
+    | 'rocket_turret'
+    | 'tesla_turret'
+    | 'artillery_turret'
+    | 'railgun_turret';
   ammoItem: CapytorioItemId | null;
   ammoCount: number;
+  inventorySize: number;
+  ammoStackSize: number;
   fluidId: CapytorioFluidId | null;
   fluidAmount: number;
   powerOk: boolean;
@@ -14107,8 +14127,49 @@ export class CapytorioFactoryEngine {
     maxAmount?: number
   ): number {
     if (!itemId || isCapytorioFluidId(itemId)) return 0;
+    if (typeof maxAmount === 'number' && Number.isFinite(maxAmount) && maxAmount <= 0) return 0;
     const m = this.getMachineAt(gx, gz);
-    if (!m || !isCapytorioStorageChest(m)) return 0;
+    if (!m) return 0;
+
+    if (isCapytorioAmmoTurretVariant(m.variantItemId)) {
+      if (!isCapytorioAmmoItemForTurret(m.variantItemId, itemId)) return 0;
+      const room = getCapytorioTurretManualAmmoRemainingCapacity(
+        m.variantItemId,
+        m.inputBuffer,
+        itemId
+      );
+      if (room <= 0) return 0;
+      const stackSize = getCapytorioTurretAmmoSlotStackLimit(m.variantItemId, itemId);
+      const requested =
+        typeof maxAmount === 'number' && Number.isFinite(maxAmount)
+          ? Math.floor(maxAmount)
+          : stackSize;
+      if (requested <= 0) return 0;
+      const pocketHave = this.getPocketItemCount(itemId);
+      const move = this.freeBuildMode
+        ? Math.min(requested, room)
+        : Math.min(requested, pocketHave, room);
+      if (move <= 0) return 0;
+
+      if (pocketHave >= move) {
+        if (!this.consumePocketItem(itemId, move)) return 0;
+      } else if (this.freeBuildMode) {
+        if (pocketHave > 0) {
+          this.consumePocketItem(itemId, pocketHave);
+        }
+      } else {
+        return 0;
+      }
+
+      m.inputBuffer[itemId] = (m.inputBuffer[itemId] ?? 0) + move;
+      this.wakeMachineAndNeighbors(m);
+      if (this.inspectedTile?.gx === m.gx && this.inspectedTile?.gz === m.gz) {
+        this.inspectTileAt(m.gx, m.gz);
+      }
+      return move;
+    }
+
+    if (!isCapytorioStorageChest(m)) return 0;
 
     const totalSlots = getCapytorioChestSlotCount(m.variantItemId);
     const room = getCapytorioChestRemainingCapacityForItem(
@@ -14122,8 +14183,9 @@ export class CapytorioFactoryEngine {
     const stackSize = getCapytorioItemStackSize(itemId);
     const requested =
       typeof maxAmount === 'number' && Number.isFinite(maxAmount)
-        ? Math.max(1, Math.floor(maxAmount))
+        ? Math.floor(maxAmount)
         : stackSize;
+    if (requested <= 0) return 0;
     const pocketHave = this.getPocketItemCount(itemId);
     const move = this.freeBuildMode
       ? Math.min(requested, room)
@@ -14150,7 +14212,8 @@ export class CapytorioFactoryEngine {
   }
 
   /**
-   * Withdraws `itemId` from a storage chest (`outputBuffer`) back into player pocket inventory.
+   * Withdraws `itemId` from a storage chest (`outputBuffer`) or Ammo turret slot (`inputBuffer`)
+   * back into player pocket inventory.
    */
   public withdrawChestItemToPocket(
     gx: number,
@@ -14159,8 +14222,37 @@ export class CapytorioFactoryEngine {
     maxAmount?: number
   ): number {
     if (!itemId || isCapytorioFluidId(itemId)) return 0;
+    if (typeof maxAmount === 'number' && Number.isFinite(maxAmount) && maxAmount <= 0) return 0;
     const m = this.getMachineAt(gx, gz);
-    if (!m || !isCapytorioStorageChest(m)) return 0;
+    if (!m) return 0;
+
+    if (isCapytorioAmmoTurretVariant(m.variantItemId)) {
+      if (!isCapytorioAmmoItemForTurret(m.variantItemId, itemId)) return 0;
+      const stored = Math.max(0, Math.floor(m.inputBuffer[itemId] ?? 0));
+      if (stored <= 0) return 0;
+      const stackSize = getCapytorioTurretAmmoSlotStackLimit(m.variantItemId, itemId);
+      const requested =
+        typeof maxAmount === 'number' && Number.isFinite(maxAmount)
+          ? Math.floor(maxAmount)
+          : stackSize;
+      if (requested <= 0) return 0;
+      const take = Math.min(stored, requested);
+      if (take <= 0) return 0;
+      const remaining = stored - take;
+      if (remaining <= 0) {
+        delete m.inputBuffer[itemId];
+      } else {
+        m.inputBuffer[itemId] = remaining;
+      }
+      this.addPocketItem(itemId, take);
+      this.wakeMachineAndNeighbors(m);
+      if (this.inspectedTile?.gx === m.gx && this.inspectedTile?.gz === m.gz) {
+        this.inspectTileAt(m.gx, m.gz);
+      }
+      return take;
+    }
+
+    if (!isCapytorioStorageChest(m)) return 0;
 
     const stored = Math.max(0, Math.floor(m.outputBuffer[itemId] ?? 0));
     if (stored <= 0) return 0;
@@ -14168,8 +14260,9 @@ export class CapytorioFactoryEngine {
     const stackSize = getCapytorioItemStackSize(itemId);
     const requested =
       typeof maxAmount === 'number' && Number.isFinite(maxAmount)
-        ? Math.max(1, Math.floor(maxAmount))
+        ? Math.floor(maxAmount)
         : stackSize;
+    if (requested <= 0) return 0;
     const take = Math.min(stored, requested);
     if (take <= 0) return 0;
 
@@ -14192,8 +14285,8 @@ export class CapytorioFactoryEngine {
   }
 
   /**
-   * Zero-friction manual input loading (Ctrl-Click style): feeds matching ingredients
-   * or fuel from pocket into Furnace, Assembler, Boiler, Generator, Burner Drill/Inserter, or Lab.
+   * Zero-friction manual input loading (Ctrl-Click style): feeds matching ingredients,
+   * turret ammo, or fuel from pocket into Furnace, Assembler, Boiler, Generator, Burner Drill/Inserter, Turret, or Lab.
    */
   public insertPocketInputsForMachine(
     gx: number,
@@ -14203,6 +14296,37 @@ export class CapytorioFactoryEngine {
   ): number {
     const m = this.getMachineAt(gx, gz);
     if (!m) return 0;
+
+    if (isCapytorioAmmoTurretVariant(m.variantItemId)) {
+      const tryAmmo = (ammoId: CapytorioItemId): number => {
+        const room = getCapytorioTurretManualAmmoRemainingCapacity(
+          m.variantItemId,
+          m.inputBuffer,
+          ammoId
+        );
+        const have = this.getPocketItemCount(ammoId);
+        const take = Math.min(have, Math.max(1, Math.floor(batches)), room);
+        if (take > 0 && this.consumePocketItem(ammoId, take)) {
+          m.inputBuffer[ammoId] = (m.inputBuffer[ammoId] ?? 0) + take;
+          this.wakeMachineAndNeighbors(m);
+          if (this.inspectedTile?.gx === m.gx && this.inspectedTile?.gz === m.gz) {
+            this.inspectTileAt(m.gx, m.gz);
+          }
+          return take;
+        }
+        return 0;
+      };
+      if (preferredItemId && isCapytorioAmmoItemForTurret(m.variantItemId, preferredItemId)) {
+        const loaded = tryAmmo(preferredItemId);
+        if (loaded > 0) return loaded;
+      }
+      const allowedAmmo = getCapytorioTurretAllowedAmmoIds(m.variantItemId);
+      for (let i = 0; i < allowedAmmo.length; i++) {
+        const loaded = tryAmmo(allowedAmmo[i]);
+        if (loaded > 0) return loaded;
+      }
+      return 0;
+    }
 
     if (
       isCapytorioFuelGenerator(m) ||
@@ -17215,44 +17339,17 @@ export class CapytorioFactoryEngine {
       return true;
     }
 
-    if (target.variantItemId === 'gun_turret') {
+    if (isCapytorioAmmoTurretVariant(target.variantItemId)) {
       if (
-        item !== 'firearm_magazine' &&
-        item !== 'piercing_rounds_magazine' &&
-        item !== 'uranium_rounds_magazine'
+        getCapytorioTurretInserterAmmoRemainingCapacity(
+          target.variantItemId,
+          target.inputBuffer,
+          item
+        ) <= 0
       ) {
         return false;
       }
-      const totalMags =
-        (target.inputBuffer.firearm_magazine ?? 0) +
-        (target.inputBuffer.piercing_rounds_magazine ?? 0) +
-        (target.inputBuffer.uranium_rounds_magazine ?? 0);
-      if (totalMags >= 10) return false;
       target.inputBuffer[item] = (target.inputBuffer[item] ?? 0) + 1;
-      return true;
-    }
-
-    if (target.variantItemId === 'artillery_turret') {
-      if (item !== 'artillery_shell') return false;
-      const curShells = target.inputBuffer.artillery_shell ?? 0;
-      if (curShells >= 15) return false;
-      target.inputBuffer.artillery_shell = curShells + 1;
-      return true;
-    }
-
-    if (target.variantItemId === 'rocket_turret') {
-      if (item !== 'rocket') return false;
-      const curRockets = target.inputBuffer.rocket ?? 0;
-      if (curRockets >= 20) return false;
-      target.inputBuffer.rocket = curRockets + 1;
-      return true;
-    }
-
-    if (target.variantItemId === 'railgun_turret') {
-      if (item !== 'railgun_ammo') return false;
-      const curAmmo = target.inputBuffer.railgun_ammo ?? 0;
-      if (curAmmo >= 10) return false;
-      target.inputBuffer.railgun_ammo = curAmmo + 1;
       return true;
     }
 
@@ -20519,31 +20616,14 @@ export class CapytorioFactoryEngine {
       const meta = getCapytorioItemMeta(item);
       return meta.category === 'science' && (target.inputBuffer[item] ?? 0) < this.getMachineAutoInsertInputCap(target, item);
     }
-    if (target.variantItemId === 'gun_turret') {
-      if (
-        item !== 'firearm_magazine' &&
-        item !== 'piercing_rounds_magazine' &&
-        item !== 'uranium_rounds_magazine'
-      ) {
-        return false;
-      }
-      const totalMags =
-        (target.inputBuffer.firearm_magazine ?? 0) +
-        (target.inputBuffer.piercing_rounds_magazine ?? 0) +
-        (target.inputBuffer.uranium_rounds_magazine ?? 0);
-      return totalMags < 10;
-    }
-    if (target.variantItemId === 'artillery_turret') {
-      if (item !== 'artillery_shell') return false;
-      return (target.inputBuffer.artillery_shell ?? 0) < 15;
-    }
-    if (target.variantItemId === 'rocket_turret') {
-      if (item !== 'rocket') return false;
-      return (target.inputBuffer.rocket ?? 0) < 20;
-    }
-    if (target.variantItemId === 'railgun_turret') {
-      if (item !== 'railgun_ammo') return false;
-      return (target.inputBuffer.railgun_ammo ?? 0) < 10;
+    if (isCapytorioAmmoTurretVariant(target.variantItemId)) {
+      return (
+        getCapytorioTurretInserterAmmoRemainingCapacity(
+          target.variantItemId,
+          target.inputBuffer,
+          item
+        ) > 0
+      );
     }
     if (target.variantItemId === 'agricultural_tower') {
       if (item !== 'yuzu_melon_seed' && item !== 'lotus_nut_seed' && item !== 'tree_seed') return false;
@@ -21157,28 +21237,58 @@ export class CapytorioFactoryEngine {
       machine &&
       (machine.variantItemId === 'gun_turret' ||
         machine.variantItemId === 'laser_turret' ||
-        machine.variantItemId === 'flamethrower_turret')
+        machine.variantItemId === 'flamethrower_turret' ||
+        machine.variantItemId === 'rocket_turret' ||
+        machine.variantItemId === 'tesla_turret' ||
+        machine.variantItemId === 'artillery_turret' ||
+        machine.variantItemId === 'railgun_turret')
     ) {
       const kind = machine.variantItemId;
       let ammoItem: CapytorioItemId | null = null;
       let ammoCount = 0;
-      if (kind === 'gun_turret') {
-        const u = machine.inputBuffer.uranium_rounds_magazine ?? 0;
-        const p = machine.inputBuffer.piercing_rounds_magazine ?? 0;
-        const f = machine.inputBuffer.firearm_magazine ?? 0;
-        ammoCount = u + p + f;
-        ammoItem = u > 0 ? 'uranium_rounds_magazine' : p > 0 ? 'piercing_rounds_magazine' : f > 0 ? 'firearm_magazine' : null;
+      const allowedAmmo = getCapytorioTurretAllowedAmmoIds(kind);
+      if (allowedAmmo.length > 0) {
+        for (let i = 0; i < allowedAmmo.length; i++) {
+          const aid = allowedAmmo[i];
+          const qty = Math.max(0, Math.floor(machine.inputBuffer[aid] ?? 0));
+          if (qty > 0) {
+            ammoCount += qty;
+            if (!ammoItem) ammoItem = aid;
+          }
+        }
       }
       const flameSeg = kind === 'flamethrower_turret' ? this.fluidNetwork.getMachineBoxSegment(machine.id, 0) : null;
+      const inventorySize = getCapytorioTurretAmmoInventorySlots(kind);
+      const defaultAmmoId = allowedAmmo[allowedAmmo.length - 1] ?? 'firearm_magazine';
       inspectedTurret = {
         kind,
         ammoItem,
         ammoCount,
+        inventorySize,
+        ammoStackSize:
+          inventorySize > 0
+            ? getCapytorioTurretAmmoSlotStackLimit(kind, ammoItem ?? defaultAmmoId)
+            : 0,
         fluidId: flameSeg?.fluidId ?? null,
         fluidAmount: flameSeg ? +flameSeg.amount.toFixed(1) : 0,
-        powerOk: kind === 'laser_turret' ? (machine.powerSatisfaction01 ?? 0) > 0.25 : true,
+        powerOk:
+          kind === 'laser_turret' || kind === 'tesla_turret' || kind === 'railgun_turret'
+            ? (machine.powerSatisfaction01 ?? 0) > 0.25
+            : true,
         shooCount: machine.turretShooCount ?? 0,
-        rangeTiles: kind === 'flamethrower_turret' ? 30 : kind === 'laser_turret' ? 24 : 18,
+        rangeTiles:
+          CAPYTORIO_ENTITY_CATALOG[kind]?.range ??
+          (kind === 'artillery_turret'
+            ? 224
+            : kind === 'railgun_turret'
+              ? 40
+              : kind === 'rocket_turret'
+                ? 36
+                : kind === 'flamethrower_turret' || kind === 'tesla_turret'
+                  ? 30
+                  : kind === 'laser_turret'
+                    ? 24
+                    : 18),
       };
     }
 
@@ -21805,10 +21915,9 @@ export class CapytorioFactoryEngine {
       })(),
       nearestBoopDog:
         this.sausageDogSystem &&
-        !this.sausageDogSystem.isPeacefulMode() &&
         !this.vehicleSystem?.getEmbarkedVehicle() &&
         !this.getEmbarkedTrain()
-          ? this.sausageDogSystem.getNearestDogForBoop(this.heroLx, this.heroLz, 3.8, undefined, true)
+          ? this.sausageDogSystem.getNearestDogForBoop(this.heroLx, this.heroLz, 3.8, undefined, false)
           : null,
       heroWeaponLoadout: {
         activeSlotIndex: this.heroWeaponLoadout.activeSlotIndex,
