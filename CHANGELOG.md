@@ -2,6 +2,12 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.100.1] - 2026-12-08
+
+- Added interactive 1-slot ammo inventory (`inventory_size = 1`) support and inspect UI across all four ammo turrets (`Gun turret`, `Rocket turret`, `Artillery turret`, `Railgun turret`), audited Factorio 2.1.26 entity inventory/stack parity (`Beeport` `inventory_size = 14`, `Biochamber` `burnt_inventory_size = 1`, `Captive kennel` `fuel_inventory_size = 1`, magazine & shotgun shell stack size `200`, flamethrower ammo `100`), and fixed chest/turret `+All` deposits so they only transfer what you actually have in pocket storage even in Free Build Mode. *(Est. ~1.5d by hand / ~20m AI)*
+- Always show the on-foot `Boop` button whenever in range of nearby Sausage Dogs (including retreating and peaceful dogs), and moved the mobile selected tile/entity info window to a compact floating card in the top-right corner so it no longer blocks bottom controls. *(Est. ~0.5d by hand / ~8m AI)*
+- Removed gratuitous underground belt chains on open straight tutorial runs so tutorials lay plain surface belts unless crossing obstacles, redesigned Green Science's Transport Belt and Inserter feeder into dedicated single-recipe East-expandable rows fed by a separate extendable Iron Gear line, and updated the Starter tutorial planner to decide off-patch smelting array placement before choosing mining drill belt output direction. *(Est. ~1.5d by hand / ~20m AI)*
+
 ## [1.100.0] - 2026-12-08 ([#136](https://github.com/shthed/capygame/pull/136))
 
 - Added zero-allocation per-surface Power & Production Statistics ring buffers (`CapytorioStatsHistory.ts`, session-transient `Float32Array(60)` buffers across `5s`, `1m`, `10m`, and `1h` rolling windows) tracking Electric Network MW production/consumption, accumulator charge (`MJ`), per-building-type power breakdown (`Solar`, `Steam engines`, `Steam turbines`, `Fusion`, `UFO Landing Pad`, `Accumulators` vs `Drills`, `Crafting/Furnaces`, `Beacons`, `Beeports`, `Laser/Tesla turrets`, `Labs/Inserters/Other`), and Item/Fluid production and consumption rates (`items/min`, `fluids/min`). *(Est. ~2d by hand / ~18m AI)*

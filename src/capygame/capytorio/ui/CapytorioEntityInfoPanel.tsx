@@ -26,6 +26,9 @@ import {
   formatCapytorioPowerMw,
   getCapytorioChestSlotCount,
   getCapytorioItemMeta,
+  getCapytorioTurretAllowedAmmoIds,
+  getCapytorioTurretAmmoSlotStackLimit,
+  isCapytorioAmmoTurretVariant,
   resolveCapytorioItemShape,
   type CapytorioFluidId,
   type CapytorioItemId,
@@ -970,9 +973,13 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
       data-expanded={isExpanded ? 'true' : 'false'}
       aria-label="Factorio Entity Info Window"
       onWheel={(e) => e.stopPropagation()}
-      className={`fixed z-30 pointer-events-auto text-[#e6e8ec] select-none transition-[width] duration-150 bottom-[calc(64px+var(--sab))] left-[calc(0.5rem+var(--sal))] right-[calc(0.5rem+var(--sar))] sm:bottom-auto sm:left-auto sm:right-[calc(0.5rem+var(--sar))] max-w-[calc(100vw-1rem-var(--sal)-var(--sar))] ${
-        isTopBarVisible ? 'sm:top-[calc(88px+var(--sat))]' : 'sm:top-[calc(44px+var(--sat))]'
-      } ${isExpanded ? 'sm:w-72' : 'sm:w-60'}`}
+      className={`fixed z-30 pointer-events-auto text-[#e6e8ec] select-none transition-[width] duration-150 right-[calc(0.5rem+var(--sar))] max-w-[calc(100vw-1rem-var(--sal)-var(--sar))] ${
+        isTopBarVisible ? 'top-[calc(88px+var(--sat))]' : 'top-[calc(44px+var(--sat))]'
+      } ${
+        isExpanded
+          ? 'w-[min(calc(100vw-1rem-var(--sal)-var(--sar)),17.5rem)] sm:w-72'
+          : 'w-[216px] sm:w-60'
+      }`}
     >
       <div className={`${FACTORIO_INFO_FRAME} overflow-hidden`}>
         {/* Header Bar (Click anywhere on title to expand/collapse) */}
@@ -1254,23 +1261,91 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
               </div>
             )}
 
-            {info.turret && (
-              <div className="px-1.5 py-1.5 bg-[#14161a] space-y-0.5 font-mono tabular-nums text-[9px]">
-                <div className="flex items-center justify-between text-[#f4b054]">
-                  <span>Range {info.turret.rangeTiles}t</span>
-                  <span>Dogs Shooed: {info.turret.shooCount}</span>
+            {info.turret && (() => {
+              const t = info.turret;
+              const isAmmoTurret = isCapytorioAmmoTurretVariant(t.kind);
+              const allowedAmmoIds = isAmmoTurret ? getCapytorioTurretAllowedAmmoIds(t.kind) : [];
+              const defaultAmmoId = allowedAmmoIds[allowedAmmoIds.length - 1] ?? 'firearm_magazine';
+              const slotMax =
+                t.ammoStackSize ||
+                (isAmmoTurret ? getCapytorioTurretAmmoSlotStackLimit(t.kind, t.ammoItem ?? defaultAmmoId) : 0);
+              return (
+                <div className="px-1.5 py-1.5 bg-[#14161a] space-y-1 font-mono tabular-nums text-[9px]">
+                  <div className="flex items-center justify-between text-[#f4b054]">
+                    <span>Range {t.rangeTiles}t</span>
+                    <span>Dogs Shooed: {t.shooCount}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-1 text-[#c4c9d4]">
+                    <span className="truncate">
+                      {t.kind === 'laser_turret' || t.kind === 'tesla_turret'
+                        ? t.powerOk
+                          ? 'Electric power connected'
+                          : 'Needs electric pole power'
+                        : t.kind === 'flamethrower_turret'
+                          ? `Oil: ${Math.round(t.fluidAmount)} (${t.fluidId ?? 'none'})`
+                          : `Ammo: ${t.ammoCount}/${slotMax} (${t.ammoItem ? getCapytorioItemMeta(t.ammoItem).shortName : 'empty'})`}
+                    </span>
+                    {isAmmoTurret && (
+                      <span className="text-[#f4b054] shrink-0">
+                        {t.ammoCount > 0 ? '1' : '0'}/{t.inventorySize || 1} slot
+                      </span>
+                    )}
+                  </div>
+                  {isAmmoTurret && m && (onDepositChestItem || onWithdrawChestItem) && (
+                    <div
+                      data-testid="capytorio-info-turret-ammo-slot"
+                      className="pt-1 border-t border-[#282b33] flex flex-wrap items-center gap-1"
+                    >
+                      {t.ammoItem && t.ammoCount > 0 && onWithdrawChestItem && (
+                        <button
+                          type="button"
+                          data-testid="capytorio-info-turret-take-ammo"
+                          onClick={() => onWithdrawChestItem(m.gx, m.gz, t.ammoItem!, 99999)}
+                          className="h-6 px-1.5 rounded-[2px] text-[8.5px] font-semibold bg-[#1e2d20] hover:bg-[#273c2a] border border-[#45b649]/75 text-[#86ef92] cursor-pointer"
+                        >
+                          ← Take Ammo ({t.ammoCount})
+                        </button>
+                      )}
+                      {onDepositChestItem &&
+                        [...allowedAmmoIds].reverse().map((ammoId) => {
+                          const have = pocketItems[ammoId] ?? 0;
+                          const slotOccupiedByOther = Boolean(
+                            t.ammoItem && t.ammoCount > 0 && t.ammoItem !== ammoId
+                          );
+                          const stackMax = getCapytorioTurretAmmoSlotStackLimit(t.kind, ammoId);
+                          const isFull = t.ammoItem === ammoId && t.ammoCount >= stackMax;
+                          const canLoad =
+                            !slotOccupiedByOther && !isFull && (freeBuildMode || have > 0);
+                          if (!canLoad && have <= 0) return null;
+                          const ammoMeta = getCapytorioItemMeta(ammoId);
+                          const loadQty = have > 0 ? have : Math.min(10, stackMax);
+                          return (
+                            <button
+                              key={ammoId}
+                              type="button"
+                              data-testid={`capytorio-info-turret-load-${ammoId}`}
+                              disabled={!canLoad}
+                              onClick={() => onDepositChestItem(m.gx, m.gz, ammoId, loadQty)}
+                              title={
+                                slotOccupiedByOther
+                                  ? 'Slot 1 holds another ammo type — take existing ammo first'
+                                  : `Load ${ammoMeta.name} into turret ammo slot`
+                              }
+                              className={`h-6 px-1.5 rounded-[2px] text-[8.5px] font-semibold border ${
+                                canLoad
+                                  ? 'cursor-pointer bg-[#2a2318] hover:bg-[#3a2f1d] border-[#e58926]/75 text-[#ffd58a]'
+                                  : 'opacity-45 cursor-not-allowed bg-[#16181d] border-[#2b2e35] text-[#6d7380]'
+                              }`}
+                            >
+                              +{loadQty} {ammoMeta.shortName}
+                            </button>
+                          );
+                        })}
+                    </div>
+                  )}
                 </div>
-                <div className="text-[#c4c9d4]">
-                  {info.turret.kind === 'laser_turret'
-                    ? info.turret.powerOk
-                      ? 'Electric power connected'
-                      : 'Needs electric pole power'
-                    : info.turret.kind === 'flamethrower_turret'
-                      ? `Oil: ${Math.round(info.turret.fluidAmount)} (${info.turret.fluidId ?? 'none'})`
-                      : `Ammo: ${info.turret.ammoCount} (${info.turret.ammoItem ?? 'empty'})`}
-                </div>
-              </div>
-            )}
+              );
+            })()}
 
             {info.kennel && (
               <div className="px-1.5 py-1.5 bg-[#14161a] space-y-0.5 font-mono tabular-nums text-[9px]">
@@ -2160,7 +2235,15 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                           })}
                         </div>
                         {(onDepositChestItem || onWithdrawChestItem) && (() => {
-                          const resolveQty = (id: CapytorioItemId): number | undefined =>
+                          const resolveDepositQty = (id: CapytorioItemId): number | undefined =>
+                            chestMoveMode === '1'
+                              ? 1
+                              : chestMoveMode === '10'
+                                ? 10
+                                : chestMoveMode === 'all'
+                                  ? Math.max(0, Math.floor(pocketItems[id] ?? 0))
+                                  : undefined;
+                          const resolveWithdrawQty = (): number | undefined =>
                             chestMoveMode === '1'
                               ? 1
                               : chestMoveMode === '10'
@@ -2185,7 +2268,10 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                             ? pocketItems[selectedQuickId] ?? 0
                             : 0;
                           const canPutSelected = Boolean(
-                            selectedQuickId && (freeBuildMode || selectedQuickHave > 0)
+                            selectedQuickId &&
+                              (chestMoveMode === 'all'
+                                ? selectedQuickHave > 0
+                                : freeBuildMode || selectedQuickHave > 0)
                           );
                           const ownedPocketEntries = Object.entries(pocketItems)
                             .filter(
@@ -2236,7 +2322,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                       m.gx,
                                       m.gz,
                                       selectedQuickId,
-                                      resolveQty(selectedQuickId)
+                                      resolveDepositQty(selectedQuickId)
                                     );
                                   }}
                                   className={`w-full min-h-7 px-1.5 py-1 rounded-[2px] font-mono text-[8.5px] font-semibold border ${
@@ -2285,7 +2371,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                           itemShape={shape}
                                           color={resolvedColor}
                                           onClick={() =>
-                                            onWithdrawChestItem(m.gx, m.gz, id, resolveQty(id))
+                                            onWithdrawChestItem(m.gx, m.gz, id, resolveWithdrawQty())
                                           }
                                         />
                                       );
@@ -2339,7 +2425,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                               itemShape={shape}
                                               color={resolvedColor}
                                               onClick={() =>
-                                                onDepositChestItem(m.gx, m.gz, id, resolveQty(id))
+                                                onDepositChestItem(m.gx, m.gz, id, resolveDepositQty(id))
                                               }
                                             />
                                           );

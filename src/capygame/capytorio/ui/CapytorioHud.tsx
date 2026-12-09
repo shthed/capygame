@@ -43,6 +43,9 @@ import {
   getCapytorioFuelInventoryMaxCount,
   getCapytorioItemMeta,
   getCapytorioItemStackSize,
+  getCapytorioTurretAllowedAmmoIds,
+  getCapytorioTurretAmmoSlotStackLimit,
+  isCapytorioAmmoTurretVariant,
   isCapytorioBurnerMachine,
   isCapytorioFluidId,
   resolveCapytorioItemShape,
@@ -1662,7 +1665,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                           </div>
                         );
                       })()
-                    ) : (
+                    ) : inspectedTile?.turret ? null : (
                       <div className="space-y-1">
                         {inspectedTile?.machine?.status === 'No Power' && (
                           <div className="px-2 py-1 rounded-[2px] bg-[#3a1616] border border-[#ef4444]/75 text-[#fca5a5] font-mono text-[10px] flex items-center gap-1.5">
@@ -2645,36 +2648,41 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                               label: '1 Stack',
                                               qty: getCapytorioItemStackSize(selectedQuickId),
                                             },
-                                            { key: 'all', label: 'All', qty: 99999 },
+                                            { key: 'all', label: 'All', qty: selectedQuickHave },
                                           ] as const
-                                        ).map((opt) => (
-                                          <button
-                                            key={opt.key}
-                                            type="button"
-                                            data-testid={
-                                              opt.key === 'stack'
-                                                ? 'capytorio-chest-put-selected'
-                                                : `capytorio-chest-put-selected-${opt.key}`
-                                            }
-                                            disabled={!canPutSelectedQuick}
-                                            onClick={() => {
-                                              if (!canPutSelectedQuick) return;
-                                              onDepositChestItem(
-                                                inspected.gx,
-                                                inspected.gz,
-                                                selectedQuickId,
-                                                opt.qty
-                                              );
-                                            }}
-                                            className={`px-2 py-0.5 rounded-[2px] text-[9px] font-semibold border ${
-                                              canPutSelectedQuick
-                                                ? 'cursor-pointer bg-[#2a2318] hover:bg-[#3a2f1d] border-[#e58926]/75 text-[#ffd58a]'
-                                                : 'opacity-45 cursor-not-allowed bg-[#16181d] border-[#2b2e35] text-[#6d7380]'
-                                            }`}
-                                          >
-                                            {opt.label}
-                                          </button>
-                                        ))}
+                                        ).map((opt) => {
+                                          const optDisabled =
+                                            !canPutSelectedQuick ||
+                                            (opt.key === 'all' && selectedQuickHave <= 0);
+                                          return (
+                                            <button
+                                              key={opt.key}
+                                              type="button"
+                                              data-testid={
+                                                opt.key === 'stack'
+                                                  ? 'capytorio-chest-put-selected'
+                                                  : `capytorio-chest-put-selected-${opt.key}`
+                                              }
+                                              disabled={optDisabled}
+                                              onClick={() => {
+                                                if (optDisabled) return;
+                                                onDepositChestItem(
+                                                  inspected.gx,
+                                                  inspected.gz,
+                                                  selectedQuickId,
+                                                  opt.qty
+                                                );
+                                              }}
+                                              className={`px-2 py-0.5 rounded-[2px] text-[9px] font-semibold border ${
+                                                !optDisabled
+                                                  ? 'cursor-pointer bg-[#2a2318] hover:bg-[#3a2f1d] border-[#e58926]/75 text-[#ffd58a]'
+                                                  : 'opacity-45 cursor-not-allowed bg-[#16181d] border-[#2b2e35] text-[#6d7380]'
+                                              }`}
+                                            >
+                                              {opt.label}
+                                            </button>
+                                          );
+                                        })}
                                       </div>
                                     </div>
                                   )}
@@ -2912,26 +2920,48 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                                       label: `+1 Stack (${activeSelectedPocketStack})`,
                                                       qty: activeSelectedPocketStack,
                                                     },
-                                                    { key: 'all', label: '+All', qty: 99999 },
+                                                    {
+                                                      key: 'all',
+                                                      label: '+All',
+                                                      qty: activeSelectedPocketQty,
+                                                    },
                                                   ] as const
-                                                ).map((opt) => (
-                                                  <button
-                                                    key={opt.key}
-                                                    type="button"
-                                                    data-testid={`capytorio-chest-put-${opt.key}-${activeSelectedPocketId}`}
-                                                    onClick={() =>
-                                                      onDepositChestItem(
-                                                        inspected.gx,
-                                                        inspected.gz,
-                                                        activeSelectedPocketId,
-                                                        opt.qty
-                                                      )
-                                                    }
-                                                    className="px-2 py-0.5 rounded-[2px] text-[9px] font-semibold bg-[#2a2318] hover:bg-[#3a2f1d] border border-[#e58926]/75 text-[#ffd58a] cursor-pointer"
-                                                  >
-                                                    {opt.label}
-                                                  </button>
-                                                ))}
+                                                ).map((opt) => {
+                                                  const optDisabled =
+                                                    opt.key === 'all' &&
+                                                    activeSelectedPocketQty <= 0;
+                                                  return (
+                                                    <button
+                                                      key={opt.key}
+                                                      type="button"
+                                                      disabled={optDisabled}
+                                                      data-testid={`capytorio-chest-put-${opt.key}-${activeSelectedPocketId}`}
+                                                      title={
+                                                        opt.key === 'all'
+                                                          ? activeSelectedPocketQty > 0
+                                                            ? `Deposit all ${activeSelectedPocketQty} currently in pocket storage`
+                                                            : 'No items in pocket storage to deposit'
+                                                          : undefined
+                                                      }
+                                                      onClick={() => {
+                                                        if (optDisabled) return;
+                                                        onDepositChestItem(
+                                                          inspected.gx,
+                                                          inspected.gz,
+                                                          activeSelectedPocketId,
+                                                          opt.qty
+                                                        );
+                                                      }}
+                                                      className={`px-2 py-0.5 rounded-[2px] text-[9px] font-semibold border ${
+                                                        !optDisabled
+                                                          ? 'cursor-pointer bg-[#2a2318] hover:bg-[#3a2f1d] border-[#e58926]/75 text-[#ffd58a]'
+                                                          : 'opacity-45 cursor-not-allowed bg-[#16181d] border-[#2b2e35] text-[#6d7380]'
+                                                      }`}
+                                                    >
+                                                      {opt.label}
+                                                    </button>
+                                                  );
+                                                })}
                                               </div>
                                             </div>
                                           ) : (
@@ -2951,29 +2981,242 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       })()
                     )}
 
-                    {/* Non-Lethal Turret Status Card */}
-                    {inspectedTile?.turret && (
-                      <div className="px-2 py-1.5 rounded-[2px] bg-[#121417] border border-[#2f3644] space-y-1 text-[10px] font-mono tabular-nums">
-                        <div className="flex items-center justify-between gap-2 text-[#f4b054] font-semibold">
-                          <span>Non-Lethal Deterrence Turret</span>
-                          <span>Range {inspectedTile.turret.rangeTiles} tiles</span>
+                    {/* Non-Lethal Turret Status & 1-Slot Ammo Inventory Card */}
+                    {inspectedTile?.turret && (() => {
+                      const t = inspectedTile.turret;
+                      const isAmmoTurret = isCapytorioAmmoTurretVariant(t.kind);
+                      const allowedAmmoIds = isAmmoTurret ? getCapytorioTurretAllowedAmmoIds(t.kind) : [];
+                      const defaultAmmoId = allowedAmmoIds[allowedAmmoIds.length - 1] ?? 'firearm_magazine';
+                      const loadedMeta = t.ammoItem ? getCapytorioItemMeta(t.ammoItem) : null;
+                      const slotCap =
+                        t.ammoStackSize ||
+                        (isAmmoTurret ? getCapytorioTurretAmmoSlotStackLimit(t.kind, t.ammoItem ?? defaultAmmoId) : 0);
+                      const slotCount = t.inventorySize || (isAmmoTurret ? 1 : 0);
+                      return (
+                        <div className="px-2 py-1.5 rounded-[2px] bg-[#121417] border border-[#2f3644] space-y-2 text-[10px] font-mono tabular-nums">
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-2 text-[#f4b054] font-semibold">
+                              <span>Non-Lethal Deterrence Turret</span>
+                              <span>Range {t.rangeTiles} tiles</span>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[#c4c9d4]">
+                              <span>
+                                {t.kind === 'laser_turret' || t.kind === 'tesla_turret'
+                                  ? t.powerOk
+                                    ? 'Power: Connected'
+                                    : 'Power: Unpowered'
+                                  : t.kind === 'flamethrower_turret'
+                                    ? `Fuel: ${Math.round(t.fluidAmount)} ${t.fluidId ?? 'oil'}`
+                                    : `Ammo: ${t.ammoCount}/${slotCap} ${loadedMeta?.name ?? 'empty'}`}
+                              </span>
+                              <span className="text-[#86ef92]">
+                                Dogs Shooed: {t.shooCount}
+                              </span>
+                            </div>
+                          </div>
+
+                          {isAmmoTurret && (
+                            <div
+                              data-testid="capytorio-turret-ammo-inventory"
+                              className="pt-2 border-t border-[#282b33] space-y-2"
+                            >
+                              <div className="flex items-center justify-between gap-2 text-[9px]">
+                                <span className="text-[#9aa0ac] uppercase tracking-wide">
+                                  Ammo Slot (inventory_size: {slotCount})
+                                </span>
+                                <span className="text-[#f4b054] font-bold">
+                                  {t.ammoCount > 0 ? 1 : 0}/{slotCount} slot · {slotCap} max
+                                </span>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <div
+                                  data-testid="capytorio-turret-ammo-slot-1"
+                                  className={`relative w-11 h-11 rounded-[2px] border flex items-center justify-center shrink-0 ${
+                                    loadedMeta
+                                      ? 'bg-[#332718] border-[#f4b054] text-[#fff3d6]'
+                                      : 'bg-[#1a1d24] border-[#343946] text-[#6d7380]'
+                                  }`}
+                                  title={
+                                    loadedMeta
+                                      ? `${loadedMeta.name} (${t.ammoCount}/${slotCap})`
+                                      : `Empty ammo slot (0/${slotCap})`
+                                  }
+                                >
+                                  <span className="absolute top-0.5 left-1 text-[8px] leading-none opacity-60">
+                                    1
+                                  </span>
+                                  {loadedMeta ? (
+                                    <>
+                                      <CapytorioItemIcon
+                                        shape={
+                                          loadedMeta.shape ??
+                                          resolveCapytorioItemShape(loadedMeta.id, loadedMeta.category)
+                                        }
+                                        color={loadedMeta.cssColor}
+                                        size={22}
+                                      />
+                                      <span className="absolute bottom-0.5 right-1 text-[10px] font-bold leading-none text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.95)]">
+                                        {t.ammoCount}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <span className="text-[8px] uppercase text-[#6d7380]">Ammo</span>
+                                  )}
+                                </div>
+
+                                {loadedMeta && t.ammoItem && t.ammoCount > 0 && onWithdrawChestItem ? (
+                                  <div className="flex-1 min-w-[160px] space-y-1">
+                                    <div className="text-[10px] text-[#eef1f5] font-semibold">
+                                      {loadedMeta.name}{' '}
+                                      <span className="text-[#f4b054]">×{t.ammoCount}</span>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      <span className="text-[9px] text-[#9aa0ac]">← Take:</span>
+                                      {(
+                                        [
+                                          { key: '1', label: '×1', qty: 1 },
+                                          { key: '10', label: '×10', qty: 10 },
+                                          { key: 'all', label: 'All', qty: 99999 },
+                                        ] as const
+                                      ).map((opt) => (
+                                        <button
+                                          key={opt.key}
+                                          type="button"
+                                          data-testid={`capytorio-turret-take-${opt.key}-${t.ammoItem}`}
+                                          onClick={() =>
+                                            onWithdrawChestItem(
+                                              inspected.gx,
+                                              inspected.gz,
+                                              t.ammoItem!,
+                                              opt.qty
+                                            )
+                                          }
+                                          className="px-2 py-0.5 rounded-[2px] text-[9px] font-semibold bg-[#1e2d20] hover:bg-[#273c2a] border border-[#45b649]/75 text-[#86ef92] cursor-pointer"
+                                        >
+                                          {opt.label}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="text-[9.5px] text-[#7c8392]">
+                                    Empty 1-slot ammo magazine bay. Load compatible ammo below or feed with an inserter.
+                                  </div>
+                                )}
+                              </div>
+
+                              {onDepositChestItem && (
+                                <div className="space-y-1.5 pt-1 border-t border-[#242730]">
+                                  <div className="text-[9px] text-[#9aa0ac]">
+                                    Load Compatible Ammo into Slot 1:
+                                  </div>
+                                  <div className="space-y-1">
+                                    {[...allowedAmmoIds].reverse().map((ammoId) => {
+                                      const ammoMeta = getCapytorioItemMeta(ammoId);
+                                      const pocketQty = snap.pocketItems[ammoId] ?? 0;
+                                      const stackLimit = getCapytorioTurretAmmoSlotStackLimit(
+                                        t.kind,
+                                        ammoId
+                                      );
+                                      const occupiedByOther = Boolean(
+                                        t.ammoItem && t.ammoCount > 0 && t.ammoItem !== ammoId
+                                      );
+                                      const isFull =
+                                        t.ammoItem === ammoId && t.ammoCount >= stackLimit;
+                                      const canAddAny =
+                                        !occupiedByOther &&
+                                        !isFull &&
+                                        (snap.freeBuildMode || pocketQty > 0);
+                                      return (
+                                        <div
+                                          key={ammoId}
+                                          data-testid={`capytorio-turret-load-row-${ammoId}`}
+                                          className="p-1.5 rounded-[2px] bg-[#181b22] border border-[#2f333d] flex flex-wrap items-center justify-between gap-1.5"
+                                        >
+                                          <div className="flex items-center gap-1.5 min-w-0">
+                                            <CapytorioItemIcon
+                                              shape={
+                                                ammoMeta.shape ??
+                                                resolveCapytorioItemShape(
+                                                  ammoMeta.id,
+                                                  ammoMeta.category
+                                                )
+                                              }
+                                              color={ammoMeta.cssColor}
+                                              size={18}
+                                            />
+                                            <span className="text-[9.5px] text-[#eef1f5] font-semibold truncate">
+                                              {ammoMeta.name}
+                                            </span>
+                                            <span className="text-[9px] text-[#ffd58a] font-bold shrink-0">
+                                              ×
+                                              {pocketQty > 0
+                                                ? pocketQty
+                                                : snap.freeBuildMode
+                                                  ? '∞'
+                                                  : 0}
+                                            </span>
+                                          </div>
+                                          <div className="flex flex-wrap items-center gap-1">
+                                            {(
+                                              [
+                                                { key: '1', label: '+1', qty: 1 },
+                                                { key: '10', label: '+10', qty: 10 },
+                                                {
+                                                  key: 'stack',
+                                                  label: `+1 Stack (${stackLimit})`,
+                                                  qty: stackLimit,
+                                                },
+                                                { key: 'all', label: '+All', qty: pocketQty },
+                                              ] as const
+                                            ).map((opt) => {
+                                              const optDisabled =
+                                                !canAddAny || (opt.key === 'all' && pocketQty <= 0);
+                                              return (
+                                                <button
+                                                  key={opt.key}
+                                                  type="button"
+                                                  disabled={optDisabled}
+                                                  data-testid={`capytorio-turret-put-${opt.key}-${ammoId}`}
+                                                  title={
+                                                    occupiedByOther
+                                                      ? 'Unload current ammo from Slot 1 before switching ammo type'
+                                                      : opt.key === 'all' && pocketQty <= 0
+                                                        ? 'No ammo in pocket storage to deposit'
+                                                        : undefined
+                                                  }
+                                                  onClick={() => {
+                                                    if (optDisabled) return;
+                                                    onDepositChestItem(
+                                                      inspected.gx,
+                                                      inspected.gz,
+                                                      ammoId,
+                                                      opt.qty
+                                                    );
+                                                  }}
+                                                  className={`px-2 py-0.5 rounded-[2px] text-[9px] font-semibold border ${
+                                                    !optDisabled
+                                                      ? 'cursor-pointer bg-[#2a2318] hover:bg-[#3a2f1d] border-[#e58926]/75 text-[#ffd58a]'
+                                                      : 'opacity-45 cursor-not-allowed bg-[#16181d] border-[#2b2e35] text-[#6d7380]'
+                                                  }`}
+                                                >
+                                                  {opt.label}
+                                                </button>
+                                              );
+                                            })}
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[#c4c9d4]">
-                          <span>
-                            {inspectedTile.turret.kind === 'laser_turret'
-                              ? inspectedTile.turret.powerOk
-                                ? 'Power: Connected'
-                                : 'Power: Unpowered'
-                              : inspectedTile.turret.kind === 'flamethrower_turret'
-                                ? `Fuel: ${Math.round(inspectedTile.turret.fluidAmount)} ${inspectedTile.turret.fluidId ?? 'oil'}`
-                                : `Ammo: ${inspectedTile.turret.ammoCount} ${inspectedTile.turret.ammoItem ?? 'none'}`}
-                          </span>
-                          <span className="text-[#86ef92]">
-                            Dogs Shooed: {inspectedTile.turret.shooCount}
-                          </span>
-                        </div>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                     {/* Maintenance / Integrity / Overclock */}
                     {inspectedTile?.machine && (
