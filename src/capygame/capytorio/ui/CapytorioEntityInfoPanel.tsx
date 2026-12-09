@@ -729,16 +729,59 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
         compactStat = `${Math.round(m.craftProgress * 100)}%`;
       }
 
+      const compactDrillRes = m.type === 'drill' ? info.drillResources ?? null : null;
+      const compactPrimaryOre = compactDrillRes?.expectedResources[0] ?? null;
+      const compactOreShortCount = compactDrillRes
+        ? compactDrillRes.totalRemaining >= 1_000_000
+          ? `${(compactDrillRes.totalRemaining / 1_000_000).toFixed(1)}M`
+          : compactDrillRes.totalRemaining >= 10_000
+            ? `${(compactDrillRes.totalRemaining / 1_000).toFixed(1)}k`
+            : compactDrillRes.totalRemaining.toLocaleString()
+        : null;
+
       return (
         <div className="border-t border-[#2c303a] font-mono tabular-nums text-[9.5px] leading-tight">
-          <div className="flex items-center gap-1.5 px-2 py-1 min-w-0">
-            <span
-              className={`w-1.5 h-1.5 rounded-full shrink-0 ${getStatusDotClass(m.status)}`}
-              aria-hidden="true"
-            />
-            <span className={`font-semibold truncate ${getStatusTextClass(m.status)}`}>
-              {compactStat}
+          <div className="flex items-center justify-between gap-1.5 px-2 py-1 min-w-0">
+            <span className="inline-flex items-center gap-1.5 min-w-0">
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${getStatusDotClass(m.status)}`}
+                aria-hidden="true"
+              />
+              <span className={`font-semibold truncate ${getStatusTextClass(m.status)}`}>
+                {compactStat}
+              </span>
             </span>
+            {compactDrillRes && (
+              <span
+                data-testid="capytorio-info-drill-ore"
+                title={
+                  compactPrimaryOre
+                    ? `Ore underneath (${compactDrillRes.areaWidth}×${compactDrillRes.areaHeight}): ${compactDrillRes.expectedResources
+                        .map((e) => `${e.name} ${e.remaining.toLocaleString()}`)
+                        .join(', ')}`
+                    : `Ore underneath (${compactDrillRes.areaWidth}×${compactDrillRes.areaHeight}): Depleted`
+                }
+                className={`inline-flex items-center gap-1 shrink-0 font-bold ${
+                  compactDrillRes.totalRemaining > 0 ? 'text-[#f4b054]' : 'text-[#fca5a5]'
+                }`}
+              >
+                {compactPrimaryOre && (
+                  <CapytorioItemIcon
+                    itemId={compactPrimaryOre.id}
+                    shape={
+                      getCapytorioItemMeta(compactPrimaryOre.id).shape ??
+                      resolveCapytorioItemShape(
+                        compactPrimaryOre.id,
+                        getCapytorioItemMeta(compactPrimaryOre.id).category
+                      )
+                    }
+                    color={compactPrimaryOre.cssColor}
+                    size={11}
+                  />
+                )}
+                <span>{compactDrillRes.totalRemaining > 0 ? compactOreShortCount : 'Empty'}</span>
+              </span>
+            )}
           </div>
           <div className="flex items-center justify-end gap-1 px-1.5 py-1 border-t border-[#242730] bg-[#16181d]">
             <button
@@ -2704,7 +2747,115 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
             )}
 
             {/* Resource Seam (Standalone or Beneath Drill) */}
-            {info.resource && (
+            {m?.type === 'drill' && info.drillResources ? (
+              <div
+                data-testid="capytorio-info-drill-ore-expanded"
+                className="px-1.5 py-1.5 bg-[#14161a] space-y-1"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[#c4c9d4] truncate">
+                    {m.variantItemId === 'pumpjack' || info.drillResources.expectedResources[0]?.isFluid
+                      ? 'Resource underneath'
+                      : 'Ore underneath'}{' '}
+                    ({info.drillResources.areaWidth}×{info.drillResources.areaHeight})
+                  </span>
+                  <span
+                    data-testid="capytorio-info-resource-amount"
+                    className={`font-mono font-bold tabular-nums shrink-0 ${
+                      info.drillResources.totalRemaining > 0 ? 'text-[#f4b054]' : 'text-[#fca5a5]'
+                    }`}
+                  >
+                    {info.drillResources.totalRemaining > 0
+                      ? info.drillResources.totalRemaining.toLocaleString()
+                      : 'Depleted'}
+                  </span>
+                </div>
+                <div className="flex items-start gap-2">
+                  <div className="flex-1 min-w-0 space-y-0.5">
+                    {info.drillResources.expectedResources.length > 0 ? (
+                      info.drillResources.expectedResources.map((entry) => {
+                        const meta = getCapytorioItemMeta(entry.id);
+                        const shape =
+                          meta.shape ?? resolveCapytorioItemShape(entry.id, meta.category);
+                        return (
+                          <div
+                            key={entry.id}
+                            className="flex items-center justify-between gap-1 text-[8.5px] font-mono tabular-nums"
+                          >
+                            <span className="inline-flex items-center gap-1 min-w-0 text-[#d1d5db]">
+                              <CapytorioItemIcon
+                                itemId={entry.id}
+                                shape={shape}
+                                color={entry.cssColor}
+                                size={10}
+                              />
+                              <span className="truncate">{entry.shortName}</span>
+                            </span>
+                            <span className="text-[#f4b054] shrink-0">
+                              {entry.remaining.toLocaleString()} · {entry.tileCount}t
+                            </span>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <div className="text-[8.5px] font-mono text-[#fca5a5]">
+                        No ore left in range
+                      </div>
+                    )}
+                    <div className="text-[8px] font-mono tabular-nums text-[#8e95a2] truncate">
+                      {info.drillResources.inspectedTile.resourceId
+                        ? info.drillResources.inspectedTile.depleted
+                          ? `Tile (${info.drillResources.inspectedTile.gx}, ${info.drillResources.inspectedTile.gz}): Depleted`
+                          : `Tile (${info.drillResources.inspectedTile.gx}, ${info.drillResources.inspectedTile.gz}): ${info.drillResources.inspectedTile.remaining.toLocaleString()}`
+                        : `Tile (${info.drillResources.inspectedTile.gx}, ${info.drillResources.inspectedTile.gz}): Bare ground`}
+                    </div>
+                  </div>
+                  {info.drillResources.tiles.length > 0 && (
+                    <div
+                      role="img"
+                      aria-label={`Under-drill ore map: ${info.drillResources.activeTileCount} active tiles`}
+                      className="grid shrink-0 gap-[1px] p-[1.5px] rounded-[2px] bg-[#0b0d10] border border-[#2f343f] w-[42px] h-[42px]"
+                      style={{
+                        gridTemplateColumns: `repeat(${info.drillResources.gridWidth}, minmax(0, 1fr))`,
+                      }}
+                    >
+                      {info.drillResources.tiles.map((cell) => (
+                        <span
+                          key={`${cell.gx},${cell.gz}`}
+                          title={
+                            cell.resourceId
+                              ? cell.depleted
+                                ? `(${cell.gx}, ${cell.gz}) Depleted`
+                                : `(${cell.gx}, ${cell.gz}) ${cell.remaining.toLocaleString()}`
+                              : `(${cell.gx}, ${cell.gz}) Bare ground`
+                          }
+                          className={`block rounded-[0.5px] ${
+                            cell.isInspectedTile
+                              ? 'ring-1 ring-inset ring-white'
+                              : cell.inFootprint
+                                ? 'ring-1 ring-inset ring-[#f4b054]/45'
+                                : ''
+                          }`}
+                          style={{
+                            backgroundColor: cell.resourceId
+                              ? cell.depleted
+                                ? '#3a2d22'
+                                : (cell.cssColor ?? '#60a5fa')
+                              : cell.inFootprint
+                                ? '#20242c'
+                                : '#14171d',
+                            opacity:
+                              cell.resourceId && !cell.depleted
+                                ? 0.28 + 0.72 * cell.remFrac
+                                : 1,
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : info.resource ? (
               <div className="px-1.5 py-1 bg-[#14161a] space-y-0.5">
                 <div className="flex items-center justify-between gap-1">
                   <span className="text-[#c4c9d4] truncate">
@@ -2724,7 +2875,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                   </div>
                 )}
               </div>
-            )}
+            ) : null}
 
             {/* Wild Citrus Tree */}
             {info.tree && (

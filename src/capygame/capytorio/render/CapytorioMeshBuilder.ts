@@ -6672,10 +6672,10 @@ export class Capytorio3DRenderer {
               this.oreCrystalInstanced.setColorAt(oreCount, _color);
             } else {
               const crystalScale =
-                (hasDrill ? 0.46 : (0.62 + h * 0.38) * richnessFactor) * remVisual * subPixelShrink;
+                (hasDrill ? 0.34 : (0.62 + h * 0.38) * richnessFactor) * remVisual * subPixelShrink;
               _dummy.position.set(
                 wx + tileJitterX + (h - 0.5) * 0.34,
-                groundY + (hasDrill ? 0.10 : 0.20 * crystalScale),
+                groundY + (hasDrill ? 0.04 : 0.20 * crystalScale),
                 wz + tileJitterZ + (((h * 7) % 1) - 0.5) * 0.34
               );
               _dummy.rotation.set(h * 1.1, h * 5.2, h * 0.7);
