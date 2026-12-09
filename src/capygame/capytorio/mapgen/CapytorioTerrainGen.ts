@@ -892,6 +892,29 @@ function buildChunkCliffTileIndices(cliffMask: Uint8Array): Uint16Array {
   return indices;
 }
 
+function computeChunkUniformSummary(
+  tileMetaById: readonly FactorioTileMeta[],
+  tileIds: Int16Array,
+  cliffTerrace: Int16Array
+): { hasWater: boolean; uniformTerrace: number } {
+  let hasWater = false;
+  const firstTerrace = cliffTerrace.length > 0 ? cliffTerrace[0] : 0;
+  let uniform = true;
+  const n = tileIds.length;
+  for (let i = 0; i < n; i++) {
+    const meta = tileMetaById[tileIds[i] ?? 0];
+    if (meta && meta.isWater) {
+      hasWater = true;
+      uniform = false;
+      break;
+    }
+    if (uniform && cliffTerrace.length === n && cliffTerrace[i] !== firstTerrace) {
+      uniform = false;
+    }
+  }
+  return { hasWater, uniformTerrace: uniform ? firstTerrace : -1 };
+}
+
 interface CachedNauvisChunk {
   cx: number;
   cy: number;
@@ -909,6 +932,10 @@ interface CachedNauvisChunk {
   cliffTileIndices: Uint16Array;
   /** Quantized Factorio contour terrace level per tile (`0, 1, 2...` above cliff_elevation_0). */
   cliffTerrace: Int16Array;
+  /** True if any tile in this 32x32 chunk is water/liquid. */
+  hasWater: boolean;
+  /** Uniform contour terrace index across all 1024 tiles if dry and single-terrace, otherwise `-1`. */
+  uniformTerrace: number;
 }
 
 interface CompiledWorldKernel {
@@ -1453,6 +1480,7 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
   }
 
   const cliffTileIndices = buildChunkCliffTileIndices(cliffMask);
+  const summary = computeChunkUniformSummary(k.tileMetaById, tiles, cliffTerrace);
   const chunk: CachedNauvisChunk = {
     cx,
     cy,
@@ -1466,6 +1494,8 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
     cliffMask,
     cliffTileIndices,
     cliffTerrace,
+    hasWater: summary.hasWater,
+    uniformTerrace: summary.uniformTerrace,
   };
 
   k.fullChunks.set(key, chunk);
@@ -1639,6 +1669,29 @@ export function sampleCapytorioCliffTerraceAt(gx: number, gz: number): number {
 }
 
 /**
+ * O(1) fast-path terrace query: if the entire 7x7 neighborhood around `(gx, gz)` lies inside a
+ * single dry, cliff-free, single-terrace 32x32 chunk, returns that uniform terrace index (`>= 0`).
+ * Returns `-1` whenever water, cliffs, chunk borders, or terrace transitions require full 7x7 BFS.
+ */
+export function sampleCapytorioFastUniformTerraceAt(gx: number, gz: number): number {
+  const k = ensureActiveKernel();
+  const ix = Math.floor(gx);
+  const iz = Math.floor(gz);
+  const cx = Math.floor(ix / CHUNK_SIZE);
+  const cy = Math.floor(iz / CHUNK_SIZE);
+  const lx = ix - cx * CHUNK_SIZE;
+  const ly = iz - cy * CHUNK_SIZE;
+  if (lx < 3 || lx > CHUNK_SIZE - 4 || ly < 3 || ly > CHUNK_SIZE - 4) {
+    return -1;
+  }
+  const chunk = getOrGenerateFullChunk(k, cx, cy);
+  if (chunk.hasWater || chunk.cliffTileIndices.length > 0 || chunk.uniformTerrace < 0) {
+    return -1;
+  }
+  return k.planetId === 'penguin_world' ? 0 : chunk.uniformTerrace;
+}
+
+/**
  * Returns true when the active planet kernel already has gameplay chunk (cx, cy) cached in O(1).
  */
 export function hasCachedCapytorioGameplayChunk(cx: number, cy: number): boolean {
@@ -1684,6 +1737,11 @@ export function injectPrebakedCapytorioGameplayChunk(
     payload.cliffMask && payload.cliffMask.length === CHUNK_TILES
       ? payload.cliffMask
       : EMPTY_CLIFF_MASK;
+  const cliffTerrace =
+    payload.cliffTerrace && payload.cliffTerrace.length === CHUNK_TILES
+      ? payload.cliffTerrace
+      : EMPTY_CLIFF_TERRACE;
+  const summary = computeChunkUniformSummary(k.tileMetaById, payload.tileIds, cliffTerrace);
   const chunk: CachedNauvisChunk = {
     cx,
     cy,
@@ -1696,10 +1754,9 @@ export function injectPrebakedCapytorioGameplayChunk(
     spawnerCoords: payload.spawnerCoords ?? EMPTY_SPAWNER_COORDS,
     cliffMask,
     cliffTileIndices: buildChunkCliffTileIndices(cliffMask),
-    cliffTerrace:
-      payload.cliffTerrace && payload.cliffTerrace.length === CHUNK_TILES
-        ? payload.cliffTerrace
-        : EMPTY_CLIFF_TERRACE,
+    cliffTerrace,
+    hasWater: summary.hasWater,
+    uniformTerrace: summary.uniformTerrace,
   };
   k.fullChunks.set(key, chunk);
   if (k.fullChunks.size > MAX_CACHED_FULL_CHUNKS) {
@@ -1735,6 +1792,22 @@ export function bakeCapytorioGameplayChunkForWorker(
     cliffMask: new Uint8Array(chunk.cliffMask),
     cliffTerrace: new Int16Array(chunk.cliffTerrace),
   };
+}
+
+/**
+ * Bakes a 32x32 sRGB RGBA clipmap chunk (`scale < 64`) inside a Web Worker and returns
+ * a freshly owned `Uint8Array` safe for zero-copy `postMessage` transfer.
+ */
+export function bakeCapytorioClipmapChunkForWorker(
+  planetId: CapytorioPlanetId,
+  config: CapytorioMapGenConfig,
+  scale: number,
+  cx: number,
+  cy: number
+): Uint8Array {
+  activateKernelForConfigAndPlanet(config, planetId);
+  const rgba = getOrBakeCapytorioClipmapChunkRGBA(scale, Math.trunc(cx), Math.trunc(cy));
+  return new Uint8Array(rgba);
 }
 
 function getOrGenerateOverviewTileId(

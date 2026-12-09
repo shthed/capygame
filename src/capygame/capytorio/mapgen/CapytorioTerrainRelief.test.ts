@@ -28,9 +28,13 @@ import {
   getFactorioCliffOutwardNormal,
 } from './CapytorioTerrainRelief';
 import {
+  bakeCapytorioClipmapChunkForWorker,
   getCapytorioChunkCliffTileIndices,
+  getOrBakeCapytorioClipmapChunkRGBA,
   resetActiveCapytorioMapGenToDefault,
   sampleCapytorioCliffAt,
+  sampleCapytorioCliffTerraceAt,
+  sampleCapytorioFastUniformTerraceAt,
   setActiveCapytorioMapGen,
   setActiveCapytorioPlanet,
 } from './CapytorioTerrainGen';
@@ -964,3 +968,65 @@ test('Capytorio3DRenderer: view-frustum culling skips off-screen belt items & ma
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('sampleCapytorioFastUniformTerraceAt matches full 7x7 terrace scan on uniform dry cliff-free chunks', () => {
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    setActiveCapytorioMapGen({ ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG, seed: 1337 });
+    let fastHits = 0;
+    for (let gz = -64; gz <= 64; gz += 3) {
+      for (let gx = -64; gx <= 64; gx += 3) {
+        const fastT = sampleCapytorioFastUniformTerraceAt(gx, gz);
+        if (fastT >= 0) {
+          fastHits++;
+          for (let dz = -3; dz <= 3; dz++) {
+            for (let dx = -3; dx <= 3; dx++) {
+              assert.equal(
+                sampleCapytorioCliffTerraceAt(gx + dx, gz + dz),
+                fastT,
+                `Fast uniform terrace at (${gx},${gz}) must match 7x7 neighbor (${gx + dx},${gz + dz})`
+              );
+              assert.equal(
+                sampleCapytorioCliffAt(gx + dx, gz + dz),
+                0,
+                `Fast uniform terrace at (${gx},${gz}) must guarantee zero cliffs in 7x7 window`
+              );
+            }
+          }
+        }
+      }
+    }
+    assert.ok(fastHits > 10, `Expected uniform-terrace fast-path hits on Capys World, got ${fastHits}`);
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('bakeCapytorioClipmapChunkForWorker produces bit-identical transferable RGBA for fine Ring 0/1 scales', () => {
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    const cfg = { ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG, seed: 1337 };
+    setActiveCapytorioMapGen(cfg);
+
+    for (const scale of [1, 2]) {
+      const mainRgba = getOrBakeCapytorioClipmapChunkRGBA(scale, 0, 0);
+      const workerRgba = bakeCapytorioClipmapChunkForWorker('capys_world', cfg, scale, 0, 0);
+      assert.equal(workerRgba.length, 32 * 32 * 4, `scale=${scale} must produce 32x32 RGBA`);
+      assert.notEqual(
+        workerRgba.buffer,
+        mainRgba.buffer,
+        `scale=${scale} worker chunk must own a distinct ArrayBuffer safe for postMessage transfer`
+      );
+      assert.deepEqual(
+        workerRgba,
+        mainRgba,
+        `scale=${scale} worker clipmap chunk must match main-thread RGBA byte-for-byte`
+      );
+    }
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
