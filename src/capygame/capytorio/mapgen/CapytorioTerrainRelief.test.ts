@@ -299,12 +299,21 @@ test('CapytorioFactoryEngine: uphill belt climbing out of a dug miner pit slows 
     }
     // Force height cache invalidation by bumping oreDepletionRevision via clear/place
     const rampBeltRes = engine.placeMachine('transport_belt', 30, 21, 1); // East (+X) from pit interior (29.5) to rim (30.5)
+    const rimBeltRes = engine.placeMachine('transport_belt', 31, 21, 1); // Next belt across pit rim seam
     const flatBeltRes = engine.placeMachine('transport_belt', 36, 21, 1); // Flat open meadow far from pit
     assert.equal(rampBeltRes.ok, true);
+    assert.equal(rimBeltRes.ok, true);
     assert.equal(flatBeltRes.ok, true);
 
     const rampSlope = { ...engine.getBeltTileSlopeInfo(rampBeltRes.machine!) };
+    const rimSlope = { ...engine.getBeltTileSlopeInfo(rimBeltRes.machine!) };
     const flatSlope = { ...engine.getBeltTileSlopeInfo(flatBeltRes.machine!) };
+
+    assert.equal(
+      rampSlope.exitY,
+      rimSlope.entryY,
+      'Consecutive sloped belts across a quarry pit rim must share bit-identical seam elevation'
+    );
 
     assert.ok(rampSlope.grade > 0.15, `Expected steep uphill grade leaving mined pit, got ${rampSlope.grade}`);
     assert.ok(rampSlope.speedMult < 0.85, `Expected uphill belt slowdown (< 0.85), got ${rampSlope.speedMult}`);

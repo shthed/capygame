@@ -8330,7 +8330,11 @@ export class Capytorio3DRenderer {
         }
         const wx = capytorioMachineCenterWorldX(gx, efp.width);
         const wz = capytorioMachineCenterWorldZ(gz, efp.height);
-        _dummy.position.set(wx, 0.03, wz);
+        const bpGroundY = engine.sampleGroundHeightContinuous(
+          gx + (efp.width - 1) * 0.5,
+          gz + (efp.height - 1) * 0.5
+        );
+        _dummy.position.set(wx, bpGroundY + 0.04, wz);
         _dummy.rotation.set(0, 0, 0);
         _dummy.scale.set(efp.width, 1, efp.height);
         _dummy.updateMatrix();
@@ -8347,7 +8351,7 @@ export class Capytorio3DRenderer {
           efp.height,
           _scaleScratch
         );
-        ghostGroup.position.set(wx, 0, wz);
+        ghostGroup.position.set(wx, bpGroundY, wz);
         const pipeGhostArms = ghostGroup.userData.pipeGhostArms as THREE.Mesh[] | undefined;
         if (pipeGhostArms) {
           // Regular pipe arms are indexed in world cardinal directions (N=0, E=1, S=2, W=3)
@@ -8407,7 +8411,8 @@ export class Capytorio3DRenderer {
         const mfp = engine.getMachineFootprint(m);
         const wx = capytorioMachineCenterWorldX(m.gx, mfp.width);
         const wz = capytorioMachineCenterWorldZ(m.gz, mfp.height);
-        _dummy.position.set(wx, 0.08, wz);
+        const selGroundY = engine.getMachineGroundHeight(m);
+        _dummy.position.set(wx, selGroundY + 0.08, wz);
         _dummy.rotation.set(0, 0, 0);
         _dummy.scale.set(mfp.width, 1, mfp.height);
         _dummy.updateMatrix();
@@ -8423,7 +8428,8 @@ export class Capytorio3DRenderer {
         const gx = Number(key.slice(0, comma));
         const gz = Number(key.slice(comma + 1));
         if (!Number.isFinite(gx) || !Number.isFinite(gz)) continue;
-        _dummy.position.set(capytorioGridToWorldX(gx), 0.09, capytorioGridToWorldZ(gz));
+        const extraGroundY = engine.getTileGroundHeightAt(gx, gz);
+        _dummy.position.set(capytorioGridToWorldX(gx), extraGroundY + 0.09, capytorioGridToWorldZ(gz));
         _dummy.rotation.set(0, 0, 0);
         _dummy.scale.set(1, 1, 1);
         _dummy.updateMatrix();

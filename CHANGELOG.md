@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.107.0] - 2026-12-09
+## [1.107.0] - 2026-12-09 ([#151](https://github.com/shthed/capygame/pull/151))
 
 - Upgraded Capytorio terrain and cliffs to full 3D relief: added continuous rolling ground height and depth (`CapytorioTerrainRelief.ts`, lowering clipmap ring elevation offsets below deepest quarry pits and ocean basins), replaced tiled cliff boulders with elevated biome-textured plateaus bordered by sculpted stratified 3D rock escarpments, weathered rim crags, and base talus scree (`CapytorioMeshBuilder.ts`), started solid ore patches as raised lumps that lower proportionally with remaining ore into excavated quarry dips as miners dig their own holes, fixed extended `+` mining-drill areas (`5x5` for Electric and `13x13` for Big mining drills with live emerald `+` ground overlays) to gather all ores even underneath adjacent buildings, and pitched belts smoothly over symmetric tile seams so uphill ramps climbing out of miner pits slow down realistically and sprout animated industrial conveyor scoop buckets to lift ore up. *(Est. ~2d by hand / ~25m AI)*
 

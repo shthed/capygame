@@ -1781,7 +1781,11 @@ export class CapytorioFactoryEngine {
   private oreDepletionRevision = 0;
   private clearedCliffsRevision = 0;
   private readonly tileHeightCache = new Map<number, number>();
-  private tileHeightCacheStamp = '';
+  private tileHeightCacheSurfaceId = '';
+  private tileHeightCacheMapGenRev = -1;
+  private tileHeightCacheOreRev = -1;
+  private tileHeightCacheCliffRev = -1;
+  private tileHeightCacheTopoRev = -1;
   private readonly groundSampleScratch: CapytorioTerrainSample = {
     type: 'grass',
     isWater: false,
@@ -5125,10 +5129,19 @@ export class CapytorioFactoryEngine {
     const ix = Math.round(gx);
     const iz = Math.round(gz);
     const mapGenRev = getCapytorioMapGenRevision();
-    const stamp = `${this.surfaceId}|${mapGenRev}|${this.oreDepletionRevision}|${this.clearedCliffsRevision}|${this.topologyRevision}`;
-    if (stamp !== this.tileHeightCacheStamp) {
+    if (
+      this.surfaceId !== this.tileHeightCacheSurfaceId ||
+      mapGenRev !== this.tileHeightCacheMapGenRev ||
+      this.oreDepletionRevision !== this.tileHeightCacheOreRev ||
+      this.clearedCliffsRevision !== this.tileHeightCacheCliffRev ||
+      this.topologyRevision !== this.tileHeightCacheTopoRev
+    ) {
       this.tileHeightCache.clear();
-      this.tileHeightCacheStamp = stamp;
+      this.tileHeightCacheSurfaceId = this.surfaceId;
+      this.tileHeightCacheMapGenRev = mapGenRev;
+      this.tileHeightCacheOreRev = this.oreDepletionRevision;
+      this.tileHeightCacheCliffRev = this.clearedCliffsRevision;
+      this.tileHeightCacheTopoRev = this.topologyRevision;
     } else if (this.tileHeightCache.size > 65536) {
       this.tileHeightCache.clear();
     }
@@ -5165,18 +5178,10 @@ export class CapytorioFactoryEngine {
       if (this.hasCliffAt(ix - 1, iz)) cardCliffs++;
       if (this.hasCliffAt(ix, iz + 1)) cardCliffs++;
       if (this.hasCliffAt(ix, iz - 1)) cardCliffs++;
-      if (isCliff || cardCliffs > 0) {
-        if (this.hasCliffAt(ix + 1, iz + 1)) diagCliffs++;
-        if (this.hasCliffAt(ix - 1, iz + 1)) diagCliffs++;
-        if (this.hasCliffAt(ix + 1, iz - 1)) diagCliffs++;
-        if (this.hasCliffAt(ix - 1, iz - 1)) diagCliffs++;
-      } else {
-        // Check diagonal cliff skirts for non-cliff tiles
-        if (this.hasCliffAt(ix + 1, iz + 1)) diagCliffs++;
-        if (this.hasCliffAt(ix - 1, iz + 1)) diagCliffs++;
-        if (this.hasCliffAt(ix + 1, iz - 1)) diagCliffs++;
-        if (this.hasCliffAt(ix - 1, iz - 1)) diagCliffs++;
-      }
+      if (this.hasCliffAt(ix + 1, iz + 1)) diagCliffs++;
+      if (this.hasCliffAt(ix - 1, iz + 1)) diagCliffs++;
+      if (this.hasCliffAt(ix + 1, iz - 1)) diagCliffs++;
+      if (this.hasCliffAt(ix - 1, iz - 1)) diagCliffs++;
     }
     const cliffBoost = computeCliffTerrainElevationBoostY(isCliff, cardCliffs, diagCliffs, ix, iz);
 

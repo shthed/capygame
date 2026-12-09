@@ -6824,7 +6824,7 @@ export class CapytorioPlayController {
           heroWx,
           heroWz,
           -0.2,
-          -0.2 - this.host.heroLocalPos.y,
+          -0.2 - (this.host.heroLocalPos.y + heroTerrainY),
           1.0,
           1.0,
           1.0,
