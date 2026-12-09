@@ -306,7 +306,7 @@ describe('public/sw.js — Runtime lifecycle, cache purging, warmup defense, and
   it('bypasses install/fetch caching on /pull/ and /beta/ preview scopes and handles SKIP_WAITING', async () => {
     let fetchCalls = 0;
     const sw = loadServiceWorkerHarness(
-      'https://shthed.github.io/capygame/pull/157/sw.js',
+      'https://example-owner.github.io/capygame/pull/157/sw.js',
       async () => {
         fetchCalls++;
         return new Response('ok', { status: 200 });
@@ -318,7 +318,7 @@ describe('public/sw.js — Runtime lifecycle, cache purging, warmup defense, and
     assert.equal(fetchCalls, 0);
 
     const handled = await sw.dispatchFetch(
-      'https://shthed.github.io/capygame/pull/157/index.html',
+      'https://example-owner.github.io/capygame/pull/157/index.html',
       { mode: 'navigate' }
     );
     assert.equal(handled, null, 'Preview scope must not intercept fetch requests');
@@ -332,6 +332,24 @@ describe('public/sw.js — Runtime lifecycle, cache purging, warmup defense, and
 
     sw.dispatchMessage({ type: 'SKIP_WAITING' });
     assert.equal(sw.skippedWaiting, true);
+
+    let betaFetchCalls = 0;
+    const betaSw = loadServiceWorkerHarness(
+      'https://example-owner.github.io/capygame/beta/sw.js',
+      async () => {
+        betaFetchCalls++;
+        return new Response('ok', { status: 200 });
+      }
+    );
+    await betaSw.dispatchInstall();
+    assert.equal(betaFetchCalls, 0);
+    assert.equal(
+      await betaSw.dispatchFetch('https://example-owner.github.io/capygame/beta/index.html', {
+        mode: 'navigate',
+      }),
+      null,
+      'Beta scope must not intercept fetch requests'
+    );
   });
 
   it('never intercepts /api/ routes, cross-origin URLs, or POST requests', async () => {

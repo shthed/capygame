@@ -2507,9 +2507,9 @@ test('SystemSummary: telemetry reports carry build number, commit, URL, channel,
     buildCode: '290',
     buildSha: '0123456789abcdef0123456789abcdef01234567',
     buildTime: '2026-12-04T09:00:00.000Z',
-    url: 'https://shthed.github.io/capygame/pull/84/#capytorio',
+    url: 'https://example-owner.github.io/capygame/pull/84/#capytorio',
     pathname: '/capygame/pull/84/',
-    origin: 'https://shthed.github.io',
+    origin: 'https://example-owner.github.io',
     search: '',
     userAgent: 'TestAgent/1.0',
     platform: 'Android',
@@ -2527,7 +2527,7 @@ test('SystemSummary: telemetry reports carry build number, commit, URL, channel,
   const text = lines.join('\n');
   assert.ok(text.includes('Build: v1.60.5 | Build 290 | Commit 0123456789ab | Built 2026-12-04T09:00:00.000Z'));
   assert.ok(text.includes('Channel: PR #84 Preview (Installed PWA)'));
-  assert.ok(text.includes('URL: https://shthed.github.io/capygame/pull/84/#capytorio'));
+  assert.ok(text.includes('URL: https://example-owner.github.io/capygame/pull/84/#capytorio'));
   assert.ok(text.includes('Generated: 2026-12-04T09:05:00.000Z | Uptime 42s'));
   assert.ok(text.includes('User Agent: TestAgent/1.0'));
   assert.ok(text.includes('Device: Android | 8 cores | ~4 GB RAM | en-AU'));
