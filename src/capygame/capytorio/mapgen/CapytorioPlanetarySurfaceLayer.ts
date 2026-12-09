@@ -469,7 +469,7 @@ uniform vec3 uHazeColor;`
     this.tileOverlayHazardInstanced.visible = showDecals;
     if (!showDecals) return;
 
-    const rev = engine.surfaceTileOverlays.revision;
+    const rev = engine.surfaceTileOverlays.revision * 1009 + engine.groundHeightRevision;
     if (
       rev === this.lastSyncedTileOverlayRev &&
       engine.surfaceId === this.lastSyncedTileOverlaySurface
@@ -486,7 +486,8 @@ uniform vec3 uHazeColor;`
       const spec = CAPYTORIO_TILE_OVERLAY_SPECS[kind];
       const wx = CAPYTORIO_WORLD_ORIGIN_X + gx * CAPYTORIO_TILE_SIZE;
       const wz = CAPYTORIO_WORLD_ORIGIN_Z + gz * CAPYTORIO_TILE_SIZE;
-      _tileOverlayDummy.position.set(wx, 0.022, wz);
+      const groundY = engine.getTileGroundHeightAt(gx, gz);
+      _tileOverlayDummy.position.set(wx, groundY + 0.022, wz);
       _tileOverlayDummy.rotation.set(0, 0, 0);
       _tileOverlayDummy.scale.set(1, 1, 1);
       _tileOverlayDummy.updateMatrix();
@@ -499,13 +500,13 @@ uniform vec3 uHazeColor;`
         (kind === 'hazard_concrete' || kind === 'refined_hazard_concrete') &&
         hazardCount + 2 <= MAX_TILE_OVERLAY_HAZARDS
       ) {
-        _tileOverlayDummy.position.set(wx - 0.32, 0.028, wz - 0.32);
+        _tileOverlayDummy.position.set(wx - 0.32, groundY + 0.028, wz - 0.32);
         _tileOverlayDummy.rotation.set(0, Math.PI * 0.25, 0);
         _tileOverlayDummy.scale.set(1, 1, 1);
         _tileOverlayDummy.updateMatrix();
         this.tileOverlayHazardInstanced.setMatrixAt(hazardCount++, _tileOverlayDummy.matrix);
 
-        _tileOverlayDummy.position.set(wx + 0.32, 0.028, wz + 0.32);
+        _tileOverlayDummy.position.set(wx + 0.32, groundY + 0.028, wz + 0.32);
         _tileOverlayDummy.rotation.set(0, Math.PI * 0.25, 0);
         _tileOverlayDummy.updateMatrix();
         this.tileOverlayHazardInstanced.setMatrixAt(hazardCount++, _tileOverlayDummy.matrix);

@@ -254,6 +254,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     ) {
       add(
         'src/capygame/capytorio/mapgen/CapytorioMapGen.test.ts',
+        'src/capygame/capytorio/mapgen/CapytorioTerrainRelief.test.ts',
         'src/capygame/capytorio/networks/CapytorioTilesAndCliffs.test.ts',
         'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts'
       );

@@ -52,6 +52,12 @@ import {
   type CapytorioTreeSample,
 } from '../mapgen/CapytorioTerrainGen';
 import {
+  getCapytorioMiningAreaBounds,
+  getCapytorioMiningDrillAreaPadding,
+  type CapytorioBeltSlopeInfo,
+  type CapytorioMiningAreaBounds,
+} from '../mapgen/CapytorioTerrainRelief';
+import {
   CAPYTORIO_MAX_ORANGE_BUDGET,
   CAPYTORIO_MAX_ORE_BUDGET,
   CAPYTORIO_MAX_TREE_BUDGET,
@@ -142,10 +148,38 @@ const _treeSampleScratch: CapytorioTreeSample = {
   offsetX: 0,
   offsetZ: 0,
 };
+const _beltSlopeScratch: CapytorioBeltSlopeInfo = {
+  entryY: 0,
+  exitY: 0,
+  midY: 0,
+  deltaY: 0,
+  grade: 0,
+  pitchRad: 0,
+  lenScale: 1,
+  speedMult: 1,
+  bucketGrowth01: 0,
+};
+const _miningAreaOverlayScratch: CapytorioMiningAreaBounds = {
+  minGx: 0,
+  maxGx: 0,
+  minGz: 0,
+  maxGz: 0,
+  padding: 0,
+};
+const _oreDepletionScratch = {
+  hasSolidOre: false,
+  initialAmount: 0,
+  remainingAmount: 0,
+  remFrac: 1,
+  minedFrac: 0,
+};
 
 const MAX_ORE_INSTANCES = CAPYTORIO_MAX_ORE_BUDGET;
 const MAX_BELT_INSTANCES = 3072;
 const MAX_CURVED_BELT_INSTANCES = 1024;
+const MAX_BELT_BUCKET_INSTANCES = 2048;
+const MAX_BELT_RAMP_SKIRT_INSTANCES = 1024;
+const MAX_MINING_AREA_OVERLAY_TILES = 256;
 /** Hard upper bounds for dynamically grown factory InstancedMesh pools (compact startup, megabase-ready). */
 export const MAX_DYNAMIC_ITEM_SHAPE_CAPACITY = 32768;
 export const MAX_DYNAMIC_BELT_CAPACITY = 32768;
@@ -156,7 +190,8 @@ const MAX_DYNAMIC_DROP_ARROW_CAPACITY = 8192;
 const PROP_RESCAN_HYSTERESIS_TILES = 4;
 const MAX_TREE_INSTANCES = CAPYTORIO_MAX_TREE_BUDGET;
 const MAX_TREE_ORANGE_INSTANCES = CAPYTORIO_MAX_ORANGE_BUDGET;
-const MAX_CLIFF_INSTANCES = 1024;
+const MAX_CLIFF_INSTANCES = 1536;
+const MAX_CLIFF_SCREE_INSTANCES = 1536;
 const MAX_BLUEPRINT_GHOST_TILES = 256;
 const MAX_ALT_MODE_SPRITES = 2048;
 const MAX_INSERTER_DROP_ARROWS = 512;
@@ -333,7 +368,14 @@ export function populateCapytorioAltBadgeSpec(
       return true;
     }
     const fp = engine.getMachineFootprint(m);
-    const ore = engine.findFirstOreInFootprint(m.gx, m.gz, fp.width, fp.height);
+    const ore = engine.findFirstOreInMiningArea(
+      m.gx,
+      m.gz,
+      fp.width,
+      fp.height,
+      m.variantItemId,
+      m.variantItemId === 'pumpjack' ? 'oil' : 'solid'
+    );
     if (!ore) {
       out.key = 'warn:noore';
       out.iconKind = 'warn_ore';
@@ -721,6 +763,205 @@ function groundGeometryBottomAtZero(geo: THREE.BufferGeometry): THREE.BufferGeom
     geo.translate(0, -geo.boundingBox.min.y, 0);
   }
   return geo;
+}
+
+/**
+ * Sculpted 3-tier stratified 3D cliff escarpment block with angular geological rock faces,
+ * recessed bedding strata ledges, flared buttress base (extends to y = -0.35 for gap-free
+ * anchoring into slopes), overhanging cornice rim, and baked crevice/ledge vertex shading.
+ * Normalized vertical span: `[0 .. 1]` (anchored base down to `-0.35`, crest top at `+1.0`).
+ */
+function createSculptedCliffEscarpmentGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const halfW = CAPYTORIO_TILE_SIZE * 0.62;
+
+  // 1. Deeply anchored flared sedimentary base apron (buried below lower ground)
+  const lower = new THREE.CylinderGeometry(halfW * 1.06, halfW * 1.38, 0.72, 9, 2, false);
+  lower.rotateY(0.24);
+  lower.translate(0, 0.08, 0.14);
+  parts.push(lower);
+
+  // 2. Craggy middle rock stratum shifted slightly outward toward exposed face (+Z)
+  const mid = new THREE.CylinderGeometry(halfW * 0.96, halfW * 1.12, 0.42, 9, 2, false);
+  mid.rotateY(0.58);
+  mid.translate(0.08, 0.56, 0.06);
+  parts.push(mid);
+
+  // 3. Steeply beveled upper rocky cliff shoulder that tucks seamlessly beneath the elevated groundDeck rim
+  const upper = new THREE.CylinderGeometry(halfW * 0.44, halfW * 1.04, 0.34, 9, 1, false);
+  upper.rotateY(0.18);
+  upper.translate(-0.04, 0.84, -0.04);
+  parts.push(upper);
+
+  // 4. Sculpted protruding angular rock buttresses along the exposed +Z escarpment wall
+  const ribL = new THREE.DodecahedronGeometry(0.68, 1);
+  ribL.scale(0.95, 1.05, 0.78);
+  ribL.translate(-0.68, 0.36, 0.86);
+  parts.push(ribL);
+
+  const ribC = new THREE.DodecahedronGeometry(0.62, 1);
+  ribC.scale(1.12, 0.88, 0.76);
+  ribC.translate(0.06, 0.54, 0.92);
+  parts.push(ribC);
+
+  const ribR = new THREE.DodecahedronGeometry(0.64, 1);
+  ribR.scale(0.92, 0.98, 0.74);
+  ribR.translate(0.72, 0.30, 0.78);
+  parts.push(ribR);
+
+  const merged = mergeSimpleIndexedGeometries(parts);
+  const pos = merged.attributes.position as THREE.BufferAttribute;
+  const colArr = new Float32Array(pos.count * 3);
+
+  for (let i = 0; i < pos.count; i++) {
+    const vx = pos.getX(i);
+    const vy = pos.getY(i);
+    const vz = pos.getZ(i);
+    const angle = Math.atan2(vz, vx);
+    const radial = Math.hypot(vx, vz);
+    // Multi-frequency geological fracturing and horizontal sedimentary strata shelves
+    const fracture =
+      Math.sin(angle * 3.0 + vy * 6.4) * 0.13 +
+      Math.cos(angle * 5.0 - vy * 4.1) * 0.09 +
+      Math.sin(vx * 2.1 - vz * 1.9 + vy * 3.0) * 0.06;
+    if (radial > 0.2) {
+      const topTaper = vy > 0.88 ? 0.45 : 1.0;
+      const scaleR = 1.0 + fracture * topTaper;
+      pos.setX(i, vx * scaleR);
+      pos.setZ(i, vz * scaleR);
+    }
+
+    // Stratified sedimentary color bands: darker recessed crevices, sunlit ochre/limestone ridges
+    const h01 = Math.max(0, Math.min(1, (vy + 0.32) / 1.32));
+    const strataWave = Math.sin(vy * 18.0 + fracture * 3.0);
+    const strataBand = strataWave > 0.25 ? 1.08 : strataWave < -0.35 ? 0.76 : 0.94;
+    const creviceAO = 0.58 + 0.42 * h01;
+    const shade = Math.max(0.38, Math.min(1.12, creviceAO * strataBand));
+    colArr[i * 3] = shade;
+    colArr[i * 3 + 1] = shade * (0.95 + 0.04 * h01);
+    colArr[i * 3 + 2] = shade * (0.88 + 0.05 * h01);
+  }
+  pos.needsUpdate = true;
+  merged.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+  merged.computeVertexNormals();
+  return merged;
+}
+
+/**
+ * Weathered jagged rim-rock outcrop cluster placed sporadically along exposed cliff shoulders
+ * to break up silhouettes organically while letting the continuous biome-textured groundDeck
+ * form the seamless sunlit plateau top.
+ */
+function createSculptedCliffMesaCapGeometry(): THREE.BufferGeometry {
+  const c1 = new THREE.DodecahedronGeometry(0.58, 1);
+  c1.scale(1.32, 0.54, 0.92);
+  c1.translate(-0.24, 0.12, 0.12);
+
+  const c2 = new THREE.DodecahedronGeometry(0.46, 1);
+  c2.scale(1.15, 0.62, 0.88);
+  c2.translate(0.48, 0.15, -0.06);
+
+  const c3 = new THREE.DodecahedronGeometry(0.36, 0);
+  c3.scale(1.25, 0.46, 1.05);
+  c3.translate(0.08, 0.08, 0.44);
+
+  const merged = mergeSimpleIndexedGeometries([c1, c2, c3]);
+  const pos = merged.attributes.position as THREE.BufferAttribute;
+  const colArr = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const vx = pos.getX(i);
+    const vy = pos.getY(i);
+    const vz = pos.getZ(i);
+    const n =
+      1.0 +
+      Math.sin(vx * 3.7 + vz * 2.9) * 0.08 +
+      Math.cos(vy * 5.3 - vx * 2.1) * 0.06;
+    pos.setX(i, vx * n);
+    pos.setZ(i, vz * n);
+    const topBoost = Math.max(0, Math.min(1, (vy + 0.15) / 0.55));
+    const shade = 0.68 + 0.36 * topBoost;
+    colArr[i * 3] = shade;
+    colArr[i * 3 + 1] = shade * 0.97;
+    colArr[i * 3 + 2] = shade * 0.92;
+  }
+  pos.needsUpdate = true;
+  merged.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+  merged.computeVertexNormals();
+  return merged;
+}
+
+/**
+ * Clustered angular talus boulders and fallen rock scree nestled at the exposed lower foot
+ * of outward-facing cliff walls.
+ */
+function createSculptedCliffScreeGeometry(): THREE.BufferGeometry {
+  const b1 = new THREE.DodecahedronGeometry(0.42, 0);
+  b1.scale(1.25, 0.68, 1.05);
+  b1.translate(-0.55, 0.16, 0.08);
+  const b2 = new THREE.DodecahedronGeometry(0.32, 0);
+  b2.scale(1.12, 0.62, 1.18);
+  b2.translate(0.46, 0.12, 0.22);
+  const b3 = new THREE.DodecahedronGeometry(0.24, 0);
+  b3.scale(1.3, 0.54, 0.92);
+  b3.translate(0.05, 0.09, -0.18);
+  const merged = mergeSimpleIndexedGeometries([b1, b2, b3]);
+  merged.computeVertexNormals();
+  return merged;
+}
+
+/**
+ * Industrial steel conveyor scoop bucket (`U`-shaped elevator flight with back wall, bottom
+ * cradle lip, left/right side cheeks, and center lane divider) that sprouts and grows out of
+ * uphill belts as miner pits deepen and ramps get steeper.
+ * Oriented so `-Z` is forward uphill travel direction and `y = 0` sits flush on `BELT_SURFACE_Y`.
+ */
+function createBeltBucketScoopGeometry(): THREE.BufferGeometry {
+  const bucketW = CAPYTORIO_TILE_SIZE * 0.74;
+  const backWall = new THREE.BoxGeometry(bucketW, 0.42, 0.075);
+  backWall.rotateX(-0.22);
+  backWall.translate(0, 0.20, 0.12);
+
+  const bottomScoop = new THREE.BoxGeometry(bucketW, 0.045, 0.34);
+  bottomScoop.translate(0, 0.024, -0.02);
+
+  const cheekL = new THREE.BoxGeometry(0.065, 0.34, 0.34);
+  cheekL.translate(-bucketW * 0.5 + 0.032, 0.17, -0.01);
+
+  const cheekR = new THREE.BoxGeometry(0.065, 0.34, 0.34);
+  cheekR.translate(bucketW * 0.5 - 0.032, 0.17, -0.01);
+
+  const midRib = new THREE.BoxGeometry(0.05, 0.28, 0.30);
+  midRib.translate(0, 0.14, 0.0);
+
+  const frontLip = new THREE.BoxGeometry(bucketW, 0.09, 0.055);
+  frontLip.translate(0, 0.065, -0.17);
+
+  const merged = mergeSimpleIndexedGeometries([
+    backWall,
+    bottomScoop,
+    cheekL,
+    cheekR,
+    midRib,
+    frontLip,
+  ]);
+  const pos = merged.attributes.position as THREE.BufferAttribute;
+  const colArr = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const vy = pos.getY(i);
+    if (vy > 0.31) {
+      colArr[i * 3] = 0.98;
+      colArr[i * 3 + 1] = 0.78;
+      colArr[i * 3 + 2] = 0.18;
+    } else {
+      const shade = 0.42 + vy * 0.55;
+      colArr[i * 3] = shade * 0.92;
+      colArr[i * 3 + 1] = shade * 0.96;
+      colArr[i * 3 + 2] = shade * 1.04;
+    }
+  }
+  merged.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+  merged.computeVertexNormals();
+  return merged;
 }
 
 /**
@@ -1925,6 +2166,8 @@ export class Capytorio3DRenderer {
   private beltRailCurveRightInstanced: THREE.InstancedMesh;
   private beltDeckCurveLeftByTier: [THREE.InstancedMesh, THREE.InstancedMesh, THREE.InstancedMesh];
   private beltDeckCurveRightByTier: [THREE.InstancedMesh, THREE.InstancedMesh, THREE.InstancedMesh];
+  private beltBucketInstanced: THREE.InstancedMesh;
+  private beltRampSkirtInstanced: THREE.InstancedMesh;
   private beltTrackTextures: Array<THREE.CanvasTexture | null> = [];
   private deckMat: THREE.MeshStandardMaterial;
   private coastMat: THREE.MeshStandardMaterial;
@@ -1941,6 +2184,14 @@ export class Capytorio3DRenderer {
   private treeCanopyInstanced: THREE.InstancedMesh;
   private treeOrangeInstanced: THREE.InstancedMesh;
   private cliffInstanced: THREE.InstancedMesh;
+  private cliffCapInstanced: THREE.InstancedMesh;
+  private cliffScreeInstanced: THREE.InstancedMesh;
+  private miningAreaOverlayInstanced: THREE.InstancedMesh;
+  private lastMiningAreaOverlayCount = 0;
+  private lastDeckGroundHeightRev = -1;
+  private lastDeckGroundRebuildTimeSec = -999;
+  private lastTerrainGroundHeightRev = -1;
+  private lastBeltGroundHeightRev = -1;
   private fallenTreeTrunkInstanced: THREE.InstancedMesh;
   private fallenTreeCanopyInstanced: THREE.InstancedMesh;
   private fallenTreeOrangeInstanced: THREE.InstancedMesh;
@@ -2488,10 +2739,10 @@ export class Capytorio3DRenderer {
     // when Web Workers are available, start with a fast coarse overview deck (lodStep=4) and let
     // the first synced worker gameplay chunks upgrade cleanly to lodStep=1 in sync().
     if (typeof Worker !== 'undefined') {
-      this.rebuildTerrainDeckGeometry(0, 0, 4);
+      this.rebuildTerrainDeckGeometry(null, 0, 0, 4);
       this.lastDeckMapGenRev = -1;
     } else {
-      this.rebuildTerrainDeckGeometry(0, 0, 1);
+      this.rebuildTerrainDeckGeometry(null, 0, 0, 1);
     }
 
     // Legacy straight coast strip kept hidden now that organic procedural ocean shorelines replace it
@@ -2634,6 +2885,49 @@ export class Capytorio3DRenderer {
     this.beltSideBridgeInstanced.receiveShadow = true;
     this.beltSideBridgeInstanced.userData.ignoreCameraFade = true;
     this.root.add(this.beltSideBridgeInstanced);
+
+    // Animated industrial steel scoop buckets growing on uphill miner-pit belt ramps
+    const beltBucketGeo = createBeltBucketScoopGeometry();
+    const beltBucketMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.48,
+      metalness: 0.52,
+      envMapIntensity: 0.55,
+    });
+    this.beltBucketInstanced = new THREE.InstancedMesh(
+      beltBucketGeo,
+      beltBucketMat,
+      MAX_BELT_BUCKET_INSTANCES
+    );
+    this.beltBucketInstanced.frustumCulled = false;
+    this.beltBucketInstanced.count = 0;
+    this.beltBucketInstanced.castShadow = true;
+    this.beltBucketInstanced.receiveShadow = true;
+    this.beltBucketInstanced.userData.ignoreCameraFade = true;
+    this.root.add(this.beltBucketInstanced);
+
+    // Grounded steel ramp truss skirt under noticeably sloped belts so elevated edges never float
+    const beltRampSkirtGeo = new THREE.BoxGeometry(beltWidth * 0.94, 0.9, seamlessBeltLen * 0.98);
+    beltRampSkirtGeo.translate(0, -0.45, 0);
+    const beltRampSkirtMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.82,
+      metalness: 0.36,
+      envMapIntensity: 0.35,
+    });
+    this.beltRampSkirtInstanced = new THREE.InstancedMesh(
+      beltRampSkirtGeo,
+      beltRampSkirtMat,
+      MAX_BELT_RAMP_SKIRT_INSTANCES
+    );
+    this.beltRampSkirtInstanced.frustumCulled = false;
+    this.beltRampSkirtInstanced.count = 0;
+    this.beltRampSkirtInstanced.receiveShadow = true;
+    this.beltRampSkirtInstanced.userData.ignoreCameraFade = true;
+    this.root.add(this.beltRampSkirtInstanced);
+    this.sharedGeometries.push(beltBucketGeo, beltRampSkirtGeo);
+    this.sharedMaterials.push(beltBucketMat, beltRampSkirtMat);
 
     // Animated procedural belt deck surface per speed tier (T1 Yellow, T2 Red, T3 Cyan)
     const beltDeckGeo = new THREE.PlaneGeometry(beltWidth - 0.18, seamlessBeltLen);
@@ -3001,22 +3295,37 @@ export class Capytorio3DRenderer {
     this.treeOrangeInstanced.userData.ignoreCameraFade = true;
     this.root.add(this.treeOrangeInstanced);
 
-    // Pooled 3D procedural cliff rock ledges (Capys World limestone, Lava World basalt, Swamp World shale, Zappy World sandstone)
-    const cliffBase = new THREE.DodecahedronGeometry(1.18, 0);
-    cliffBase.scale(1.12, 0.88, 1.08);
-    cliffBase.translate(0, 0.82, 0);
-    const cliffCap = new THREE.DodecahedronGeometry(0.86, 0);
-    cliffCap.scale(1.18, 0.72, 0.96);
-    cliffCap.translate(0.18, 1.62, -0.14);
-    const cliffGeo = mergeSimpleIndexedGeometries([cliffBase, cliffCap]);
+    // Pooled 3-layer sculpted 3D geological cliff escarpments, sunlit mesa caps & talus scree
+    // (Capys World limestone, Lava World volcanic basalt, Swamp World mossy shale, Zappy World red sandstone)
+    const cliffGeo = createSculptedCliffEscarpmentGeometry();
     const cliffMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.94,
-      metalness: 0.05,
+      vertexColors: true,
+      roughness: 0.92,
+      metalness: 0.04,
       flatShading: true,
+      envMapIntensity: 0.32,
     });
-    this.sharedGeometries.push(cliffGeo);
-    this.sharedMaterials.push(cliffMat);
+    const cliffCapGeo = createSculptedCliffMesaCapGeometry();
+    const cliffCapMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.94,
+      metalness: 0.02,
+      flatShading: true,
+      envMapIntensity: 0.34,
+    });
+    const cliffScreeGeo = createSculptedCliffScreeGeometry();
+    const cliffScreeMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.95,
+      metalness: 0.04,
+      flatShading: true,
+      envMapIntensity: 0.28,
+    });
+    this.sharedGeometries.push(cliffGeo, cliffCapGeo, cliffScreeGeo);
+    this.sharedMaterials.push(cliffMat, cliffCapMat, cliffScreeMat);
+
     this.cliffInstanced = new THREE.InstancedMesh(cliffGeo, cliffMat, MAX_CLIFF_INSTANCES);
     this.cliffInstanced.frustumCulled = false;
     this.cliffInstanced.count = 0;
@@ -3024,6 +3333,51 @@ export class Capytorio3DRenderer {
     this.cliffInstanced.receiveShadow = true;
     this.cliffInstanced.userData.ignoreCameraFade = true;
     this.root.add(this.cliffInstanced);
+
+    this.cliffCapInstanced = new THREE.InstancedMesh(cliffCapGeo, cliffCapMat, MAX_CLIFF_INSTANCES);
+    this.cliffCapInstanced.frustumCulled = false;
+    this.cliffCapInstanced.count = 0;
+    this.cliffCapInstanced.castShadow = true;
+    this.cliffCapInstanced.receiveShadow = true;
+    this.cliffCapInstanced.userData.ignoreCameraFade = true;
+    this.root.add(this.cliffCapInstanced);
+
+    this.cliffScreeInstanced = new THREE.InstancedMesh(
+      cliffScreeGeo,
+      cliffScreeMat,
+      MAX_CLIFF_SCREE_INSTANCES
+    );
+    this.cliffScreeInstanced.frustumCulled = false;
+    this.cliffScreeInstanced.count = 0;
+    this.cliffScreeInstanced.castShadow = false;
+    this.cliffScreeInstanced.receiveShadow = true;
+    this.cliffScreeInstanced.userData.ignoreCameraFade = true;
+    this.root.add(this.cliffScreeInstanced);
+
+    // Extended mining-drill + tile harvest area ground overlay (5x5 electric, 13x13 big mining drill)
+    const miningAreaGeo = new THREE.BoxGeometry(
+      CAPYTORIO_TILE_SIZE * 0.92,
+      0.045,
+      CAPYTORIO_TILE_SIZE * 0.92
+    );
+    const miningAreaMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    });
+    this.miningAreaOverlayInstanced = new THREE.InstancedMesh(
+      miningAreaGeo,
+      miningAreaMat,
+      MAX_MINING_AREA_OVERLAY_TILES
+    );
+    this.miningAreaOverlayInstanced.frustumCulled = false;
+    this.miningAreaOverlayInstanced.count = 0;
+    this.miningAreaOverlayInstanced.renderOrder = 6;
+    this.miningAreaOverlayInstanced.userData.ignoreCameraFade = true;
+    this.root.add(this.miningAreaOverlayInstanced);
+    this.sharedGeometries.push(miningAreaGeo);
+    this.sharedMaterials.push(miningAreaMat);
 
     // Dynamic InstancedMeshes for felled rolling trees (reusing identical trunk/canopy/orange geometry)
     this.fallenTreeTrunkInstanced = new THREE.InstancedMesh(
@@ -3326,6 +3680,8 @@ export class Capytorio3DRenderer {
       this.beltChassisInstanced,
       this.beltRailSideInstanced,
       this.beltSideBridgeInstanced,
+      this.beltBucketInstanced,
+      this.beltRampSkirtInstanced,
       ...this.beltDeckInstancedByTier,
       this.beltChassisCurveLeftInstanced,
       this.beltChassisCurveRightInstanced,
@@ -3334,6 +3690,7 @@ export class Capytorio3DRenderer {
       ...this.beltDeckCurveLeftByTier,
       ...this.beltDeckCurveRightByTier,
       this.blueprintTileInstanced,
+      this.miningAreaOverlayInstanced,
       this.mapSearchRingInstanced,
       this.mapSearchBeaconInstanced
     );
@@ -3346,6 +3703,8 @@ export class Capytorio3DRenderer {
     this.orePlateInstanced.visible = false;
     this.oreCrystalInstanced.visible = false;
     this.cliffInstanced.visible = false;
+    this.cliffCapInstanced.visible = false;
+    this.cliffScreeInstanced.visible = false;
   }
 
   private syncAutoCulledInstancedVisibility(): void {
@@ -3498,14 +3857,29 @@ export class Capytorio3DRenderer {
 
       const worldX = wx + rightDx * localX - fwdDx * localZ;
       const worldZ = wz + rightDz * localX - fwdDz * localZ;
-      const baseWorldY = BELT_SURFACE_Y + rampYOffset - edge * edge * 0.065;
+      let groundY = 0;
+      let slopePitch = 0;
+      let bucketLift = 0;
+      if (m.type === 'belt' && curveShape === 'straight') {
+        const sInfo = engine.getBeltTileSlopeInfo(m, _beltSlopeScratch);
+        const t = Math.max(0, Math.min(1, bItem.progress));
+        groundY = sInfo.entryY + sInfo.deltaY * t;
+        slopePitch = sInfo.pitchRad;
+        bucketLift = sInfo.bucketGrowth01 * 0.045;
+      } else {
+        groundY = engine.sampleGroundHeightWorldLocal(
+          worldX - CAPYTORIO_WORLD_ORIGIN_X,
+          worldZ - CAPYTORIO_WORLD_ORIGIN_Z
+        );
+      }
+      const baseWorldY = groundY + BELT_SURFACE_Y + rampYOffset + bucketLift - edge * edge * 0.065;
       _color.setHex(meta.colorHex);
       for (let sk = 0; sk < stackH; sk++) {
         const sIdx = _shapeCounts[shape];
         if (sIdx >= maxCap) break;
         _dummy.position.set(worldX, baseWorldY + sk * 0.14, worldZ);
         _dummy.rotation.order = 'YXZ';
-        _dummy.rotation.set(rampPitch - edge * 0.85, rotY + tangentYaw, 0);
+        _dummy.rotation.set(slopePitch + rampPitch - edge * 0.85, rotY + tangentYaw, 0);
         _dummy.scale.setScalar(subPixelShrink);
         _dummy.updateMatrix();
         instMesh.setMatrixAt(sIdx, _dummy.matrix);
@@ -5849,14 +6223,22 @@ export class Capytorio3DRenderer {
       }
 
       const curMapGenRev = getCapytorioMapGenRevision();
+      const curGroundHeightRev = engine.groundHeightRevision;
+      const deckHeightDirty =
+        curGroundHeightRev !== this.lastDeckGroundHeightRev &&
+        (this.lastDeckGroundHeightRev < 0 ||
+          timeSec - this.lastDeckGroundRebuildTimeSec >= 0.12);
       if (
         snapGx !== this.lastDeckSnapGx ||
         snapGz !== this.lastDeckSnapGz ||
         lodStep !== this.lastDeckLodStep ||
-        curMapGenRev !== this.lastDeckMapGenRev
+        curMapGenRev !== this.lastDeckMapGenRev ||
+        deckHeightDirty
       ) {
         profCount('deck_rebuilds');
-        this.rebuildTerrainDeckGeometry(snapGx, snapGz, lodStep);
+        this.lastDeckGroundHeightRev = curGroundHeightRev;
+        this.lastDeckGroundRebuildTimeSec = timeSec;
+        this.rebuildTerrainDeckGeometry(engine, snapGx, snapGz, lodStep);
       }
 
       const deckX = capytorioGridToWorldX(snapGx);
@@ -5886,6 +6268,7 @@ export class Capytorio3DRenderer {
       this.treeTrunkInstanced.castShadow = wantTreeShadows;
       this.treeCanopyInstanced.castShadow = wantTreeShadows;
       this.cliffInstanced.castShadow = wantTreeShadows;
+      this.cliffCapInstanced.castShadow = wantTreeShadows;
     }
 
     // Determine visible tile window around camera target & dirty-cache static ore/tree instanced buffers
@@ -5897,8 +6280,9 @@ export class Capytorio3DRenderer {
     const showTreeFruits = !isSpacePlatform && lod.showTreeFruits;
 
     const curMapGenRevForProps = getCapytorioMapGenRevision();
+    const curPropGroundHeightRev = engine.groundHeightRevision;
     // Hysteresis: only rescan once the camera drifts >= N tiles (Chebyshev) from the last scan center;
-    // the scan radius below is padded by N so no pop-in occurs. Radius/topology/mapgen/tier still force a rescan.
+    // the scan radius below is padded by N so no pop-in occurs. Radius/topology/mapgen/tier/pit height still force a rescan.
     const propsCenterDrifted =
       terrainTileRadius > 0 &&
       (!Number.isFinite(this.lastTerrainCenterGx) ||
@@ -5910,6 +6294,7 @@ export class Capytorio3DRenderer {
       terrainTileRadius !== this.lastTerrainRadius ||
       engine.topologyRevision !== this.lastTerrainTopoRev ||
       curMapGenRevForProps !== this.lastTerrainMapGenRev ||
+      curPropGroundHeightRev !== this.lastTerrainGroundHeightRev ||
       this.adaptiveLod.qualityTier !== this.lastTerrainQualityTier ||
       showTreeFruits !== this.lastTerrainFruitsEnabled ||
       Math.abs(subPixelShrink - this.lastTerrainSubPixel) > 0.005;
@@ -5922,6 +6307,7 @@ export class Capytorio3DRenderer {
       const scanTileRadius = terrainTileRadius > 0 ? terrainTileRadius + PROP_RESCAN_HYSTERESIS_TILES : 0;
       this.lastTerrainTopoRev = engine.topologyRevision;
       this.lastTerrainMapGenRev = curMapGenRevForProps;
+      this.lastTerrainGroundHeightRev = curPropGroundHeightRev;
       this.lastTerrainQualityTier = this.adaptiveLod.qualityTier;
       this.lastTerrainFruitsEnabled = showTreeFruits;
       this.lastTerrainSubPixel = subPixelShrink;
@@ -5932,29 +6318,41 @@ export class Capytorio3DRenderer {
       let treeCount = 0;
       let orangeCount = 0;
       let cliffCount = 0;
+      let cliffCapCount = 0;
+      let cliffScreeCount = 0;
       const cliffSurface = engine.surfaceId;
+      // Rich geological cliff strata & sunlit plateau mesa cap palettes per planet
       const cliffTintBase =
         cliffSurface === 'lava_world'
-          ? 0x3b3536
+          ? 0x3f3738
           : cliffSurface === 'swamp_world'
-            ? 0x4f5c47
+            ? 0x54634b
             : cliffSurface === 'zappy_world'
-              ? 0x7c4a38
-              : 0x7c6f5d;
+              ? 0x9c593e
+              : 0x8a7964;
       const cliffTintAlt =
         cliffSurface === 'lava_world'
-          ? 0x4d3f3c
+          ? 0x52413d
           : cliffSurface === 'swamp_world'
-            ? 0x5c694f
+            ? 0x627354
             : cliffSurface === 'zappy_world'
-              ? 0x8f5944
-              : 0x8f7f68;
+              ? 0xb56b49
+              : 0x9e8a71;
+      const cliffScreeTint =
+        cliffSurface === 'lava_world'
+          ? 0x352e30
+          : cliffSurface === 'swamp_world'
+            ? 0x485440
+            : cliffSurface === 'zappy_world'
+              ? 0x874d36
+              : 0x756654;
 
       const emitTileProps = (gx: number, gz: number, ringDist: number): void => {
         const wx = capytorioGridToWorldX(gx);
         if (wx < 504) return; // Keep Forest Island ocean shelf clean
         const wz = capytorioGridToWorldZ(gz);
         const h = hashTile(gx, gz);
+        const groundY = engine.getTileGroundHeightAt(gx, gz);
 
         if (oreCount < maxOres) {
           const res = engine.getResourceAt(gx, gz);
@@ -5962,19 +6360,21 @@ export class Capytorio3DRenderer {
             const meta = getCapytorioItemMeta(res.resource);
             const isOil = res.resource === 'crude_oil';
             const isUranium = res.resource === 'uranium_ore';
+            const depState = engine.getOreTileDepletionStateInto(gx, gz, _oreDepletionScratch);
+            const remVisual = isOil ? 1.0 : 0.42 + 0.58 * depState.remFrac;
             const richnessFactor = isOil
               ? 1.0
               : Math.max(0.56, Math.min(1.18, 0.50 + Math.sqrt(Math.max(0, res.richness) / 1600) * 0.54));
             const tileJitterX = isOil ? 0 : (h - 0.5) * 0.34;
             const tileJitterZ = isOil ? 0 : (((h * 11) % 1) - 0.5) * 0.34;
 
-            _dummy.position.set(wx + tileJitterX, isOil ? 0.032 : 0.025, wz + tileJitterZ);
+            _dummy.position.set(wx + tileJitterX, groundY + (isOil ? 0.032 : 0.025), wz + tileJitterZ);
             _dummy.rotation.set(0, h * Math.PI * 2, 0);
             if (isOil) {
               _dummy.scale.set(1.22 * subPixelShrink, 0.75 * subPixelShrink, 1.22 * subPixelShrink);
             } else {
               const plateS = richnessFactor * (0.94 + h * 0.16) * subPixelShrink;
-              _dummy.scale.set(plateS, subPixelShrink, plateS);
+              _dummy.scale.set(plateS, (0.7 + 0.6 * remVisual) * subPixelShrink, plateS);
             }
             _dummy.updateMatrix();
             this.orePlateInstanced.setMatrixAt(oreCount, _dummy.matrix);
@@ -5991,7 +6391,7 @@ export class Capytorio3DRenderer {
             const hasDrill = miner?.type === 'drill';
             if (isOil) {
               const oilScale = (hasDrill ? 0.42 : 0.76 + h * 0.28) * subPixelShrink;
-              _dummy.position.set(wx, hasDrill ? 0.06 : 0.09, wz);
+              _dummy.position.set(wx, groundY + (hasDrill ? 0.06 : 0.09), wz);
               _dummy.rotation.set(0, h * 6.28, 0);
               _dummy.scale.set(oilScale * 1.45, oilScale * 0.28, oilScale * 1.45);
               _dummy.updateMatrix();
@@ -6000,10 +6400,10 @@ export class Capytorio3DRenderer {
               this.oreCrystalInstanced.setColorAt(oreCount, _color);
             } else {
               const crystalScale =
-                (hasDrill ? 0.5 : (0.62 + h * 0.38) * richnessFactor) * subPixelShrink;
+                (hasDrill ? 0.46 : (0.62 + h * 0.38) * richnessFactor) * remVisual * subPixelShrink;
               _dummy.position.set(
                 wx + tileJitterX + (h - 0.5) * 0.34,
-                hasDrill ? 0.13 : 0.22 * crystalScale,
+                groundY + (hasDrill ? 0.10 : 0.20 * crystalScale),
                 wz + tileJitterZ + (((h * 7) % 1) - 0.5) * 0.34
               );
               _dummy.rotation.set(h * 1.1, h * 5.2, h * 0.7);
@@ -6025,14 +6425,15 @@ export class Capytorio3DRenderer {
           const treeScale = (isDry ? 0.68 + h * 0.26 : 0.85 + h * 0.32) * subPixelShrink;
           const tx = wx + td.offsetX * CAPYTORIO_TILE_SIZE;
           const tz = wz + td.offsetZ * CAPYTORIO_TILE_SIZE;
+          const treeY = engine.sampleGroundHeightContinuous(gx + td.offsetX, gz + td.offsetZ);
 
-          _dummy.position.set(tx, 0, tz);
+          _dummy.position.set(tx, treeY, tz);
           _dummy.rotation.set(0, h * Math.PI * 2, 0);
           _dummy.scale.set(treeScale, treeScale, treeScale);
           _dummy.updateMatrix();
           this.treeTrunkInstanced.setMatrixAt(treeCount, _dummy.matrix);
 
-          _dummy.position.set(tx, (isDry ? 1.48 : 1.82) * treeScale, tz);
+          _dummy.position.set(tx, treeY + (isDry ? 1.48 : 1.82) * treeScale, tz);
           _dummy.rotation.set(h * 0.3, h * 6.28, 0);
           if (isDry) {
             _dummy.scale.set(treeScale * 0.52, treeScale * 0.38, treeScale * 0.52);
@@ -6070,7 +6471,7 @@ export class Capytorio3DRenderer {
               const oRad = 0.84 * treeScale;
               _dummy.position.set(
                 tx + Math.cos(oAngle) * oRad,
-                (2.08 + (oi % 2) * 0.22) * treeScale,
+                treeY + (2.08 + (oi % 2) * 0.22) * treeScale,
                 tz + Math.sin(oAngle) * oRad
               );
               _dummy.rotation.set(0, 0, 0);
@@ -6085,17 +6486,101 @@ export class Capytorio3DRenderer {
         }
 
         if (cliffCount < MAX_CLIFF_INSTANCES && engine.hasCliffAt(gx, gz)) {
-          const sx = (0.94 + h * 0.22) * subPixelShrink;
-          const sy = (0.86 + ((h * 5) % 1) * 0.34) * subPixelShrink;
-          const sz = (0.94 + ((h * 3) % 1) * 0.22) * subPixelShrink;
-          _dummy.position.set(wx, 0, wz);
-          _dummy.rotation.set(0, Math.floor(h * 8) * (Math.PI * 0.25), 0);
-          _dummy.scale.set(sx, sy, sz);
-          _dummy.updateMatrix();
-          this.cliffInstanced.setMatrixAt(cliffCount, _dummy.matrix);
-          _color.setHex(h < 0.5 ? cliffTintBase : cliffTintAlt);
-          this.cliffInstanced.setColorAt(cliffCount, _color);
-          cliffCount++;
+          // Inspect 4-neighbor cliff connectivity to orient the stratified escarpment along the exposed cliff perimeter
+          const nCliff = engine.hasCliffAt(gx, gz - 1);
+          const sCliff = engine.hasCliffAt(gx, gz + 1);
+          const eCliff = engine.hasCliffAt(gx + 1, gz);
+          const wCliff = engine.hasCliffAt(gx - 1, gz);
+          const cardCount = (nCliff ? 1 : 0) + (sCliff ? 1 : 0) + (eCliff ? 1 : 0) + (wCliff ? 1 : 0);
+
+          // Interior mesa tiles (surrounded on all 4 cardinal sides) let the continuous elevated biome-textured
+          // groundDeck form a seamless sunlit plateau top with occasional natural boulder outcrops instead of tiled caps
+          const outX = (wCliff ? 1 : 0) - (eCliff ? 1 : 0);
+          const outZ = (nCliff ? 1 : 0) - (sCliff ? 1 : 0);
+          const hasOutward = outX !== 0 || outZ !== 0;
+          const outLen = hasOutward ? Math.hypot(outX, outZ) : 1;
+          const nx = hasOutward ? outX / outLen : 0;
+          const nz = hasOutward ? outZ / outLen : 0;
+          const faceYaw = hasOutward
+            ? Math.atan2(outX, outZ) + (h - 0.5) * 0.34
+            : h * Math.PI * 2;
+
+          if (cardCount < 4) {
+            // Anchor cliff escarpment deep into the lowest adjacent terrain and tuck its beveled rock shoulder
+            // seamlessly into the elevated groundDeck rim
+            const minNbY = Math.min(
+              engine.getTileGroundHeightAt(gx + 1, gz),
+              engine.getTileGroundHeightAt(gx - 1, gz),
+              engine.getTileGroundHeightAt(gx, gz + 1),
+              engine.getTileGroundHeightAt(gx, gz - 1),
+              groundY - 1.6
+            );
+            const cliffBaseY = Math.min(groundY - 1.55, minNbY - 0.32);
+            const cliffTopY = groundY - 0.04 + ((h * 5) % 1) * 0.14;
+            const cliffSpanY = Math.max(1.75, cliffTopY - cliffBaseY);
+
+            // Offset wall slightly outward along the exposed cliff drop-off so chiseled strata ribs project visibly
+            const pushOut = hasOutward ? CAPYTORIO_TILE_SIZE * (0.24 + h * 0.08) : 0;
+            const sx = (1.06 + h * 0.22) * subPixelShrink;
+            const sz = (0.98 + ((h * 3) % 1) * 0.20) * subPixelShrink;
+
+            _dummy.position.set(wx + nx * pushOut, cliffBaseY, wz + nz * pushOut);
+            _dummy.rotation.set(0, faceYaw, 0);
+            _dummy.scale.set(sx, cliffSpanY * subPixelShrink, sz);
+            _dummy.updateMatrix();
+            this.cliffInstanced.setMatrixAt(cliffCount, _dummy.matrix);
+            _color.setHex(h < 0.5 ? cliffTintBase : cliffTintAlt);
+            this.cliffInstanced.setColorAt(cliffCount, _color);
+            cliffCount++;
+
+            // Weathered jagged stone crag outcrops breaking up the exposed cliff rim silhouette
+            if (cliffCapCount < MAX_CLIFF_INSTANCES && (cardCount <= 1 || h > 0.36)) {
+              const rimPush = hasOutward ? CAPYTORIO_TILE_SIZE * (0.34 + ((h * 7) % 1) * 0.12) : 0;
+              const cragS = (0.86 + h * 0.42) * subPixelShrink;
+              _dummy.position.set(wx + nx * rimPush, cliffTopY - 0.26, wz + nz * rimPush);
+              _dummy.rotation.set((h - 0.5) * 0.16, faceYaw + (h - 0.5) * 1.1, (((h * 13) % 1) - 0.5) * 0.14);
+              _dummy.scale.set(
+                cragS * (0.92 + ((h * 3) % 1) * 0.28),
+                cragS * (0.78 + ((h * 11) % 1) * 0.44),
+                cragS * (0.88 + h * 0.24)
+              );
+              _dummy.updateMatrix();
+              this.cliffCapInstanced.setMatrixAt(cliffCapCount, _dummy.matrix);
+              _color.setHex(h < 0.45 ? cliffTintAlt : cliffTintBase);
+              this.cliffCapInstanced.setColorAt(cliffCapCount, _color);
+              cliffCapCount++;
+            }
+
+            // Fallen angular talus scree & boulders hugging exposed lower cliff faces
+            if (hasOutward && cliffScreeCount < MAX_CLIFF_SCREE_INSTANCES && ringDist <= 56) {
+              const screeWorldX = wx + nx * (CAPYTORIO_TILE_SIZE * 0.78);
+              const screeWorldZ = wz + nz * (CAPYTORIO_TILE_SIZE * 0.78);
+              const screeY = engine.sampleGroundHeightContinuous(
+                gx + nx * 0.80,
+                gz + nz * 0.80
+              );
+              const screeS = (0.82 + h * 0.46) * subPixelShrink;
+              _dummy.position.set(screeWorldX, screeY - 0.05, screeWorldZ);
+              _dummy.rotation.set(0, faceYaw + (h - 0.5) * 1.2, 0);
+              _dummy.scale.set(screeS, screeS * (0.82 + ((h * 11) % 1) * 0.36), screeS);
+              _dummy.updateMatrix();
+              this.cliffScreeInstanced.setMatrixAt(cliffScreeCount, _dummy.matrix);
+              _color.setHex(cliffScreeTint);
+              this.cliffScreeInstanced.setColorAt(cliffScreeCount, _color);
+              cliffScreeCount++;
+            }
+          } else if (cliffCapCount < MAX_CLIFF_INSTANCES && h > 0.86) {
+            // Occasional sparse weathered rock outcrop on wide interior cliff plateaus
+            const boulderS = (0.58 + (h - 0.86) * 2.2) * subPixelShrink;
+            _dummy.position.set(wx + (h - 0.93) * 1.4, groundY - 0.06, wz + (((h * 17) % 1) - 0.5) * 1.2);
+            _dummy.rotation.set(0, h * Math.PI * 6, 0);
+            _dummy.scale.set(boulderS, boulderS * 0.72, boulderS * 0.92);
+            _dummy.updateMatrix();
+            this.cliffCapInstanced.setMatrixAt(cliffCapCount, _dummy.matrix);
+            _color.setHex(cliffTintBase);
+            this.cliffCapInstanced.setColorAt(cliffCapCount, _color);
+            cliffCapCount++;
+          }
         }
       };
 
@@ -6134,6 +6619,12 @@ export class Capytorio3DRenderer {
       this.cliffInstanced.count = cliffCount;
       this.cliffInstanced.instanceMatrix.needsUpdate = true;
       if (this.cliffInstanced.instanceColor) this.cliffInstanced.instanceColor.needsUpdate = true;
+      this.cliffCapInstanced.count = cliffCapCount;
+      this.cliffCapInstanced.instanceMatrix.needsUpdate = true;
+      if (this.cliffCapInstanced.instanceColor) this.cliffCapInstanced.instanceColor.needsUpdate = true;
+      this.cliffScreeInstanced.count = cliffScreeCount;
+      this.cliffScreeInstanced.instanceMatrix.needsUpdate = true;
+      if (this.cliffScreeInstanced.instanceColor) this.cliffScreeInstanced.instanceColor.needsUpdate = true;
     }
 
     // Apply LOD + non-zero instance-count gating after counts are updated so empty terrain pools
@@ -6145,8 +6636,10 @@ export class Capytorio3DRenderer {
     this.orePlateInstanced.visible = showAny3dProps && this.orePlateInstanced.count > 0;
     this.oreCrystalInstanced.visible =
       !isSpacePlatform && lod.showOreCrystals && this.oreCrystalInstanced.count > 0;
-    this.cliffInstanced.visible =
-      showAny3dProps && engine.surfaceId !== 'penguin_world' && this.cliffInstanced.count > 0;
+    const showCliffs = showAny3dProps && engine.surfaceId !== 'penguin_world';
+    this.cliffInstanced.visible = showCliffs && this.cliffInstanced.count > 0;
+    this.cliffCapInstanced.visible = showCliffs && this.cliffCapInstanced.count > 0;
+    this.cliffScreeInstanced.visible = showCliffs && lod.showDetailedTrees && this.cliffScreeInstanced.count > 0;
 
     // Dynamic felled rolling trees (never destroyed on chop; topple, bounce, roll & shed oranges!)
     const fallenTrees = engine.fallenTrees;
@@ -6170,11 +6663,12 @@ export class Capytorio3DRenderer {
           continue;
         }
         const s = ft.treeScale * subPixelShrink;
+        const ftGroundY = engine.sampleGroundHeightWorldLocal(ft.lx, ft.lz);
 
         // Parent frame: T(wx, y, wz) * Ry(fallYaw) * Rx(tipAngle)
         this.fallenTreeParentScratch.position.set(
           CAPYTORIO_WORLD_ORIGIN_X + ft.lx,
-          ft.y,
+          ftGroundY + ft.y,
           CAPYTORIO_WORLD_ORIGIN_Z + ft.lz
         );
         this.fallenTreeParentScratch.rotation.order = 'YXZ';
@@ -6279,6 +6773,8 @@ export class Capytorio3DRenderer {
     let beltSideBridgeCount = 0;
     let beltCurvedLeftCount = 0;
     let beltCurvedRightCount = 0;
+    let beltBucketCount = 0;
+    let beltRampSkirtCount = 0;
     _beltTierCounts[0] = 0;
     _beltTierCounts[1] = 0;
     _beltTierCounts[2] = 0;
@@ -6295,17 +6791,20 @@ export class Capytorio3DRenderer {
 
     const useDetailedMachines = lod.useDetailedMachines;
     const useDetailedBelts = lod.useDetailedBelts;
+    const curBeltGroundHeightRev = engine.groundHeightRevision;
     // Always draw the entire player-built factory (no horizontal distance clipping), so belt meshes only
-    // rebuild on topology/LOD/scale changes rather than on every camera pan!
+    // rebuild on topology/LOD/scale/ground-height changes rather than on every camera pan!
     const beltsDirty =
       useDetailedBelts !== this.lastUseDetailedBelts ||
       (useDetailedBelts &&
         (engine.topologyRevision !== this.lastBeltTopoRev ||
+          curBeltGroundHeightRev !== this.lastBeltGroundHeightRev ||
           Math.abs(subPixelShrink - this.lastBeltSubPixel) > 0.004));
     if (beltsDirty) {
       profCount('belt_rebuilds');
       this.lastUseDetailedBelts = useDetailedBelts;
       this.lastBeltTopoRev = engine.topologyRevision;
+      this.lastBeltGroundHeightRev = curBeltGroundHeightRev;
       this.lastBeltSubPixel = subPixelShrink;
     }
 
@@ -6421,17 +6920,58 @@ export class Capytorio3DRenderer {
         m.variantItemId === 'flamethrower_turret' && typeof m.turretDir8 === 'number'
           ? -(m.turretDir8 * (Math.PI * 0.25))
           : dirToRotY(m.dir);
+      const machineGroundY = engine.getMachineGroundHeight(m);
       const curveShape =
         m.type === 'belt' &&
-        ((useDetailedBelts && beltsDirty) || (renderItemsAtScale && m.beltItems.length > 0))
+        (useDetailedBelts || (renderItemsAtScale && m.beltItems.length > 0))
           ? getBeltCurveShape(engine.occupancyGrid, m)
           : 'straight';
 
       if (m.type === 'belt') {
+        const tierMult = m.tierMult ?? 1.0;
+        const slopeInfo =
+          useDetailedBelts && curveShape === 'straight'
+            ? engine.getBeltTileSlopeInfo(m, _beltSlopeScratch)
+            : null;
+
+        // Animated industrial steel scoop buckets growing proportionally as uphill miner-pit ramps steepen
+        if (
+          useDetailedBelts &&
+          slopeInfo &&
+          slopeInfo.bucketGrowth01 > 0.01 &&
+          beltBucketCount < MAX_BELT_BUCKET_INSTANCES
+        ) {
+          const bucketsPerTile = 3;
+          const bGrowth = slopeInfo.bucketGrowth01;
+          const phase = (this.lastBeltScrollPhase * tierMult * slopeInfo.speedMult) % 1.0;
+          const bucketPitch = slopeInfo.pitchRad * 0.36;
+          const bucketHeightScale = (0.24 + 0.76 * bGrowth) * subPixelShrink;
+          const bucketDepthScale = (0.35 + 0.65 * bGrowth) * subPixelShrink;
+          for (let bi = 0; bi < bucketsPerTile && beltBucketCount < MAX_BELT_BUCKET_INSTANCES; bi++) {
+            const t = (bi / bucketsPerTile + phase + 1.0) % 1.0;
+            const edgeFade =
+              t < 0.08 ? t / 0.08 : t > 0.92 ? (1.0 - t) / 0.08 : 1.0;
+            const localZ = (0.5 - t) * CAPYTORIO_TILE_SIZE;
+            const bx = wx - fwdDx * localZ;
+            const bz = wz - fwdDz * localZ;
+            const by = slopeInfo.entryY + slopeInfo.deltaY * t + BELT_SURFACE_Y;
+            _dummy.position.set(bx, by, bz);
+            _dummy.rotation.order = 'YXZ';
+            _dummy.rotation.set(bucketPitch, rotY, 0);
+            _dummy.scale.set(
+              subPixelShrink,
+              bucketHeightScale * edgeFade,
+              bucketDepthScale * edgeFade
+            );
+            _dummy.updateMatrix();
+            this.beltBucketInstanced.setMatrixAt(beltBucketCount, _dummy.matrix);
+            beltBucketCount++;
+          }
+        }
+
         if (!useDetailedBelts || !beltsDirty) {
           // Static belt geometry either already uploaded or handed off to simplified 3D proxy
         } else {
-        const tierMult = m.tierMult ?? 1.0;
         const tierIdx: 0 | 1 | 2 =
           m.variantItemId === 'express_transport_belt' || tierMult >= 2.8
             ? 2
@@ -6441,12 +6981,12 @@ export class Capytorio3DRenderer {
         const railTint = tierIdx === 2 ? 0x38bdf8 : tierIdx === 1 ? 0xf87171 : 0x717d8e;
         _color.setHex(railTint);
 
-        _dummy.position.set(wx, 0, wz);
-        _dummy.rotation.set(0, rotY, 0);
-        _dummy.scale.setScalar(subPixelShrink);
-        _dummy.updateMatrix();
-
         if (curveShape === 'curve_from_left') {
+          _dummy.position.set(wx, machineGroundY, wz);
+          _dummy.rotation.order = 'YXZ';
+          _dummy.rotation.set(0, rotY, 0);
+          _dummy.scale.setScalar(subPixelShrink);
+          _dummy.updateMatrix();
           this.beltChassisCurveLeftInstanced = this.growInstancedPool(
             this.beltChassisCurveLeftInstanced,
             beltCurvedLeftCount + 1,
@@ -6484,6 +7024,11 @@ export class Capytorio3DRenderer {
             }
           }
         } else if (curveShape === 'curve_from_right') {
+          _dummy.position.set(wx, machineGroundY, wz);
+          _dummy.rotation.order = 'YXZ';
+          _dummy.rotation.set(0, rotY, 0);
+          _dummy.scale.setScalar(subPixelShrink);
+          _dummy.updateMatrix();
           this.beltChassisCurveRightInstanced = this.growInstancedPool(
             this.beltChassisCurveRightInstanced,
             beltCurvedRightCount + 1,
@@ -6521,6 +7066,15 @@ export class Capytorio3DRenderer {
             }
           }
         } else {
+          const beltMidY = slopeInfo ? slopeInfo.midY : machineGroundY;
+          const beltPitch = slopeInfo ? slopeInfo.pitchRad : 0;
+          const beltLenScale = slopeInfo ? slopeInfo.lenScale : 1;
+          _dummy.position.set(wx, beltMidY, wz);
+          _dummy.rotation.order = 'YXZ';
+          _dummy.rotation.set(beltPitch, rotY, 0);
+          _dummy.scale.set(subPixelShrink, subPixelShrink, subPixelShrink * beltLenScale);
+          _dummy.updateMatrix();
+
           this.beltChassisInstanced = this.growInstancedPool(
             this.beltChassisInstanced,
             beltChassisCount + 1,
@@ -6545,6 +7099,15 @@ export class Capytorio3DRenderer {
             if (tCount < this.beltDeckInstancedByTier[tierIdx].instanceMatrix.count) {
               this.beltDeckInstancedByTier[tierIdx].setMatrixAt(tCount, _dummy.matrix);
               _beltTierCounts[tierIdx] = tCount + 1;
+            }
+
+            if (
+              slopeInfo &&
+              Math.abs(slopeInfo.grade) > 0.05 &&
+              beltRampSkirtCount < MAX_BELT_RAMP_SKIRT_INSTANCES
+            ) {
+              this.beltRampSkirtInstanced.setMatrixAt(beltRampSkirtCount, _dummy.matrix);
+              beltRampSkirtCount++;
             }
 
             // Check perpendicular neighbors feeding into left or right side of this straight/T-junction belt
@@ -6573,9 +7136,10 @@ export class Capytorio3DRenderer {
                 true
               );
               if (beltRailSideCount < this.beltRailSideInstanced.instanceMatrix.count) {
-                _dummy.position.set(wx - rightDx * beltHalfSpanX, 0, wz - rightDz * beltHalfSpanX);
-                _dummy.rotation.set(0, rotY, 0);
-                _dummy.scale.setScalar(subPixelShrink);
+                _dummy.position.set(wx - rightDx * beltHalfSpanX, beltMidY, wz - rightDz * beltHalfSpanX);
+                _dummy.rotation.order = 'YXZ';
+                _dummy.rotation.set(beltPitch, rotY, 0);
+                _dummy.scale.set(subPixelShrink, subPixelShrink, subPixelShrink * beltLenScale);
                 _dummy.updateMatrix();
                 this.beltRailSideInstanced.setMatrixAt(beltRailSideCount, _dummy.matrix);
                 this.beltRailSideInstanced.setColorAt(beltRailSideCount, _color);
@@ -6591,9 +7155,10 @@ export class Capytorio3DRenderer {
                 true
               );
               if (beltSideBridgeCount < this.beltSideBridgeInstanced.instanceMatrix.count) {
-                _dummy.position.set(wx - rightDx * 1.15, 0, wz - rightDz * 1.15);
-                _dummy.rotation.set(0, rotY, 0);
-                _dummy.scale.setScalar(subPixelShrink);
+                _dummy.position.set(wx - rightDx * 1.15, beltMidY, wz - rightDz * 1.15);
+                _dummy.rotation.order = 'YXZ';
+                _dummy.rotation.set(beltPitch, rotY, 0);
+                _dummy.scale.set(subPixelShrink, subPixelShrink, subPixelShrink * beltLenScale);
                 _dummy.updateMatrix();
                 this.beltSideBridgeInstanced.setMatrixAt(beltSideBridgeCount, _dummy.matrix);
                 beltSideBridgeCount++;
@@ -6610,9 +7175,10 @@ export class Capytorio3DRenderer {
                 true
               );
               if (beltRailSideCount < this.beltRailSideInstanced.instanceMatrix.count) {
-                _dummy.position.set(wx + rightDx * beltHalfSpanX, 0, wz + rightDz * beltHalfSpanX);
-                _dummy.rotation.set(0, rotY, 0);
-                _dummy.scale.setScalar(subPixelShrink);
+                _dummy.position.set(wx + rightDx * beltHalfSpanX, beltMidY, wz + rightDz * beltHalfSpanX);
+                _dummy.rotation.order = 'YXZ';
+                _dummy.rotation.set(beltPitch, rotY, 0);
+                _dummy.scale.set(subPixelShrink, subPixelShrink, subPixelShrink * beltLenScale);
                 _dummy.updateMatrix();
                 this.beltRailSideInstanced.setMatrixAt(beltRailSideCount, _dummy.matrix);
                 this.beltRailSideInstanced.setColorAt(beltRailSideCount, _color);
@@ -6628,9 +7194,10 @@ export class Capytorio3DRenderer {
                 true
               );
               if (beltSideBridgeCount < this.beltSideBridgeInstanced.instanceMatrix.count) {
-                _dummy.position.set(wx + rightDx * 1.15, 0, wz + rightDz * 1.15);
-                _dummy.rotation.set(0, rotY, 0);
-                _dummy.scale.setScalar(subPixelShrink);
+                _dummy.position.set(wx + rightDx * 1.15, beltMidY, wz + rightDz * 1.15);
+                _dummy.rotation.order = 'YXZ';
+                _dummy.rotation.set(beltPitch, rotY, 0);
+                _dummy.scale.set(subPixelShrink, subPixelShrink, subPixelShrink * beltLenScale);
                 _dummy.updateMatrix();
                 this.beltSideBridgeInstanced.setMatrixAt(beltSideBridgeCount, _dummy.matrix);
                 beltSideBridgeCount++;
@@ -6668,7 +7235,7 @@ export class Capytorio3DRenderer {
 
         resolveMachineVisualScale(m.type, m.variantItemId, fp.width, fp.height, _scaleScratch);
         const mirrorSignX = m.flipped && shouldMirrorFluidBuildingX(m.variantItemId) ? -1 : 1;
-        group.position.set(wx, 0, wz);
+        group.position.set(wx, machineGroundY, wz);
         group.rotation.y = rotY;
         group.scale.set(
           mirrorSignX * _scaleScratch[0] * subPixelShrink,
@@ -7107,7 +7674,7 @@ export class Capytorio3DRenderer {
             (isPipeFluid ? 1.04 : span >= 3 ? 1.88 : span === 2 ? 1.54 : 1.18) *
             subPixelShrink *
             pulseScale;
-          sprite.position.set(wx, badgeY, wz);
+          sprite.position.set(wx, machineGroundY + badgeY, wz);
           sprite.scale.set(badgeSize, badgeSize, 1);
           sprite.visible = true;
           altSpriteCount++;
@@ -7147,9 +7714,10 @@ export class Capytorio3DRenderer {
             CAPYTORIO_TILE_SIZE,
             _dropOffsetScratch
           );
+          const dropGroundY = engine.getTileGroundHeightAt(tgtGx, tgtGz);
           _dummy.position.set(
             capytorioGridToWorldX(tgtGx) + _dropOffsetScratch.dx,
-            0.38,
+            dropGroundY + 0.38,
             capytorioGridToWorldZ(tgtGz) + _dropOffsetScratch.dz
           );
           _dummy.rotation.set(0, rotY, 0);
@@ -7210,9 +7778,10 @@ export class Capytorio3DRenderer {
         const instMesh = this.ensureItemShapePoolCapacity(shape, idx + 1);
         if (idx >= instMesh.instanceMatrix.count) continue;
 
+        const spGroundY = engine.sampleGroundHeightWorldLocal(sp.lx, sp.lz);
         _dummy.position.set(
           CAPYTORIO_WORLD_ORIGIN_X + sp.lx,
-          sp.y + 0.015,
+          spGroundY + sp.y + 0.015,
           CAPYTORIO_WORLD_ORIGIN_Z + sp.lz
         );
         _dummy.rotation.order = 'YXZ';
@@ -7237,6 +7806,11 @@ export class Capytorio3DRenderer {
       }
     }
 
+    this.beltBucketInstanced.count = beltBucketCount;
+    if (beltBucketCount > 0) {
+      this.beltBucketInstanced.instanceMatrix.needsUpdate = true;
+    }
+
     if (beltsDirty) {
       this.beltChassisInstanced.count = beltChassisCount;
       this.beltChassisInstanced.instanceMatrix.needsUpdate = true;
@@ -7247,6 +7821,8 @@ export class Capytorio3DRenderer {
       }
       this.beltSideBridgeInstanced.count = beltSideBridgeCount;
       this.beltSideBridgeInstanced.instanceMatrix.needsUpdate = true;
+      this.beltRampSkirtInstanced.count = beltRampSkirtCount;
+      this.beltRampSkirtInstanced.instanceMatrix.needsUpdate = true;
 
       this.beltChassisCurveLeftInstanced.count = beltCurvedLeftCount;
       this.beltChassisCurveLeftInstanced.instanceMatrix.needsUpdate = true;
@@ -7468,7 +8044,8 @@ export class Capytorio3DRenderer {
     if (isSelectMode || engine.selectedTool === 'demolish' || engine.selectedTool === 'mine') {
       const hWx = capytorioGridToWorldX(engine.hoveredGx);
       const hWz = capytorioGridToWorldZ(engine.hoveredGz);
-      this.cursorGroup.position.set(hWx, 0.01, hWz);
+      const hoverY = engine.getTileGroundHeightAt(engine.hoveredGx, engine.hoveredGz);
+      this.cursorGroup.position.set(hWx, hoverY + 0.02, hWz);
       this.cursorGroup.rotation.y = 0;
       this.ghostBodyMesh.scale.set(1, 1, 1);
       if (isSelectMode) {
@@ -7499,7 +8076,11 @@ export class Capytorio3DRenderer {
       );
       const hWx = capytorioMachineCenterWorldX(anchor.gx, fp.width);
       const hWz = capytorioMachineCenterWorldZ(anchor.gz, fp.height);
-      this.cursorGroup.position.set(hWx, 0.01, hWz);
+      const ghostY = engine.sampleGroundHeightContinuous(
+        anchor.gx + (fp.width - 1) * 0.5,
+        anchor.gz + (fp.height - 1) * 0.5
+      );
+      this.cursorGroup.position.set(hWx, ghostY + 0.02, hWz);
       this.cursorGroup.rotation.y = 0;
       this.ghostBodyMesh.scale.set(fp.width, 1, fp.height);
       if (isCapytorioInserterToolId(engine.selectedTool)) {
@@ -7575,7 +8156,14 @@ export class Capytorio3DRenderer {
       const validDrill =
         allowWater ||
         resolvedGhost?.baseType !== 'drill' ||
-        engine.findFirstOreInFootprint(anchor.gx, anchor.gz, fp.width, fp.height) !== null;
+        engine.findFirstOreInMiningArea(
+          anchor.gx,
+          anchor.gz,
+          fp.width,
+          fp.height,
+          engine.selectedTool,
+          engine.selectedTool === 'pumpjack' ? 'oil' : 'solid'
+        ) !== null;
       const validPlace = fits && validDrill;
       this.cursorFrameMat.color.setHex(validPlace ? 0x22c55e : 0xef4444);
       this.cursorFrameMat.emissive.setHex(validPlace ? 0x16a34a : 0xb91c1c);
@@ -7707,7 +8295,14 @@ export class Capytorio3DRenderer {
           if (
             entry.baseType === 'drill' &&
             entry.toolId !== 'offshore_pump' &&
-            !engine.findFirstOreInFootprint(gx, gz, efp.width, efp.height)
+            !engine.findFirstOreInMiningArea(
+              gx,
+              gz,
+              efp.width,
+              efp.height,
+              entry.toolId,
+              entry.toolId === 'pumpjack' ? 'oil' : 'solid'
+            )
           ) {
             valid = false;
           } else {
@@ -7735,7 +8330,11 @@ export class Capytorio3DRenderer {
         }
         const wx = capytorioMachineCenterWorldX(gx, efp.width);
         const wz = capytorioMachineCenterWorldZ(gz, efp.height);
-        _dummy.position.set(wx, 0.03, wz);
+        const bpGroundY = engine.sampleGroundHeightContinuous(
+          gx + (efp.width - 1) * 0.5,
+          gz + (efp.height - 1) * 0.5
+        );
+        _dummy.position.set(wx, bpGroundY + 0.04, wz);
         _dummy.rotation.set(0, 0, 0);
         _dummy.scale.set(efp.width, 1, efp.height);
         _dummy.updateMatrix();
@@ -7752,7 +8351,7 @@ export class Capytorio3DRenderer {
           efp.height,
           _scaleScratch
         );
-        ghostGroup.position.set(wx, 0, wz);
+        ghostGroup.position.set(wx, bpGroundY, wz);
         const pipeGhostArms = ghostGroup.userData.pipeGhostArms as THREE.Mesh[] | undefined;
         if (pipeGhostArms) {
           // Regular pipe arms are indexed in world cardinal directions (N=0, E=1, S=2, W=3)
@@ -7812,7 +8411,8 @@ export class Capytorio3DRenderer {
         const mfp = engine.getMachineFootprint(m);
         const wx = capytorioMachineCenterWorldX(m.gx, mfp.width);
         const wz = capytorioMachineCenterWorldZ(m.gz, mfp.height);
-        _dummy.position.set(wx, 0.08, wz);
+        const selGroundY = engine.getMachineGroundHeight(m);
+        _dummy.position.set(wx, selGroundY + 0.08, wz);
         _dummy.rotation.set(0, 0, 0);
         _dummy.scale.set(mfp.width, 1, mfp.height);
         _dummy.updateMatrix();
@@ -7828,7 +8428,8 @@ export class Capytorio3DRenderer {
         const gx = Number(key.slice(0, comma));
         const gz = Number(key.slice(comma + 1));
         if (!Number.isFinite(gx) || !Number.isFinite(gz)) continue;
-        _dummy.position.set(capytorioGridToWorldX(gx), 0.09, capytorioGridToWorldZ(gz));
+        const extraGroundY = engine.getTileGroundHeightAt(gx, gz);
+        _dummy.position.set(capytorioGridToWorldX(gx), extraGroundY + 0.09, capytorioGridToWorldZ(gz));
         _dummy.rotation.set(0, 0, 0);
         _dummy.scale.set(1, 1, 1);
         _dummy.updateMatrix();
@@ -7903,7 +8504,8 @@ export class Capytorio3DRenderer {
       this.lastMapSearchHighlightCount = searchCount;
     }
 
-    // 5. Universal Inspected Tile / Entity Selection Halo (scaled to multi-tile footprint)
+    // 5. Universal Inspected Tile / Entity Selection Halo + Extended Mining-Drill + Tile Overlay
+    let miningOverlayCount = 0;
     if (showCursorAndRing) {
       let inspGx: number | null = null;
       let inspGz: number | null = null;
@@ -7917,14 +8519,16 @@ export class Capytorio3DRenderer {
           inspGz = insp.gz;
         }
       }
+      const inspMachine =
+        inspGx !== null && inspGz !== null ? engine.getMachineAt(inspGx, inspGz) ?? null : null;
       if (inspGx !== null && inspGz !== null) {
-        const inspMachine = engine.getMachineAt(inspGx, inspGz);
         if (inspMachine) {
           const ifp = engine.getMachineFootprint(inspMachine);
+          const inspY = engine.getMachineGroundHeight(inspMachine);
           this.inspectRingMesh.visible = true;
           this.inspectRingMesh.position.set(
             capytorioMachineCenterWorldX(inspMachine.gx, ifp.width),
-            0.05,
+            inspY + 0.06,
             capytorioMachineCenterWorldZ(inspMachine.gz, ifp.height)
           );
           this.inspectRingMesh.scale.set(
@@ -7933,10 +8537,11 @@ export class Capytorio3DRenderer {
             ifp.height >= 2 ? ifp.height * 0.94 : 1
           );
         } else {
+          const inspY = engine.getTileGroundHeightAt(inspGx, inspGz);
           this.inspectRingMesh.visible = true;
           this.inspectRingMesh.position.set(
             capytorioGridToWorldX(inspGx),
-            0.05,
+            inspY + 0.06,
             capytorioGridToWorldZ(inspGz)
           );
           this.inspectRingMesh.scale.set(1, 1, 1);
@@ -7944,8 +8549,97 @@ export class Capytorio3DRenderer {
       } else {
         this.inspectRingMesh.visible = false;
       }
+
+      // Highlight extended + harvest tiles whenever placing, hovering, or inspecting a mining drill
+      let drillGx = 0;
+      let drillGz = 0;
+      let drillW = 0;
+      let drillH = 0;
+      let drillVariant: string | undefined;
+      if (
+        !isSelectMode &&
+        !isPasteMode &&
+        getCapytorioMiningDrillAreaPadding(engine.selectedTool) > 0
+      ) {
+        const dfp = getCapytorioToolFootprint(engine.selectedTool, engine.selectedDir);
+        const anchor = getCapytorioPlacementAnchor(
+          engine.hoveredGx,
+          engine.hoveredGz,
+          engine.selectedTool,
+          engine.selectedDir
+        );
+        drillGx = anchor.gx;
+        drillGz = anchor.gz;
+        drillW = dfp.width;
+        drillH = dfp.height;
+        drillVariant = engine.selectedTool;
+      } else {
+        const hoverMachine = engine.getMachineAt(engine.hoveredGx, engine.hoveredGz) ?? null;
+        const focusDrill =
+          hoverMachine &&
+          hoverMachine.type === 'drill' &&
+          getCapytorioMiningDrillAreaPadding(hoverMachine.variantItemId) > 0
+            ? hoverMachine
+            : inspMachine &&
+                inspMachine.type === 'drill' &&
+                getCapytorioMiningDrillAreaPadding(inspMachine.variantItemId) > 0
+              ? inspMachine
+              : null;
+        if (focusDrill) {
+          const dfp = engine.getMachineFootprint(focusDrill);
+          drillGx = focusDrill.gx;
+          drillGz = focusDrill.gz;
+          drillW = dfp.width;
+          drillH = dfp.height;
+          drillVariant = focusDrill.variantItemId;
+        }
+      }
+
+      if (drillVariant && drillW > 0 && drillH > 0) {
+        const bounds = getCapytorioMiningAreaBounds(
+          drillGx,
+          drillGz,
+          drillW,
+          drillH,
+          drillVariant,
+          _miningAreaOverlayScratch
+        );
+        for (let tx = bounds.minGx; tx <= bounds.maxGx; tx++) {
+          for (let tz = bounds.minGz; tz <= bounds.maxGz; tz++) {
+            if (miningOverlayCount >= MAX_MINING_AREA_OVERLAY_TILES) break;
+            const inCore =
+              tx >= drillGx && tx < drillGx + drillW && tz >= drillGz && tz < drillGz + drillH;
+            if (inCore) continue; // Show the outer + harvest ring cleanly around the drill footprint
+            const ty = engine.getTileGroundHeightAt(tx, tz);
+            const ore = engine.getResourceAt(tx, tz);
+            const hasSolidOre = Boolean(ore && ore.resource !== 'crude_oil');
+            _dummy.position.set(
+              capytorioGridToWorldX(tx),
+              ty + 0.11,
+              capytorioGridToWorldZ(tz)
+            );
+            _dummy.rotation.set(0, 0, 0);
+            _dummy.scale.set(1, 1, 1);
+            _dummy.updateMatrix();
+            this.miningAreaOverlayInstanced.setMatrixAt(miningOverlayCount, _dummy.matrix);
+            // Bright emerald on gatherable ore tiles (including under adjacent buildings!), soft mint on empty + tiles
+            _color.setHex(hasSolidOre ? 0x10b981 : 0x38bdf8);
+            this.miningAreaOverlayInstanced.setColorAt(miningOverlayCount, _color);
+            miningOverlayCount++;
+          }
+        }
+      }
     } else {
       this.inspectRingMesh.visible = false;
+    }
+
+    if (miningOverlayCount > 0 || this.lastMiningAreaOverlayCount > 0) {
+      this.miningAreaOverlayInstanced.count = miningOverlayCount;
+      this.miningAreaOverlayInstanced.instanceMatrix.needsUpdate = true;
+      if (this.miningAreaOverlayInstanced.instanceColor) {
+        this.miningAreaOverlayInstanced.instanceColor.needsUpdate = true;
+      }
+      this.lastMiningAreaOverlayCount = miningOverlayCount;
     }
     profSubEnd('capy_sync_cursor');
     this.syncAutoCulledInstancedVisibility();
@@ -7953,9 +8647,15 @@ export class Capytorio3DRenderer {
 
   /**
    * Re-samples the 128x128 terrain vertex height & biome color buffers around (snapGx, snapGz)
-   * with zero heap allocations. Called ONLY when camera snaps to a new chunk or zoom LOD step.
+   * with zero heap allocations. Called when camera snaps to a new chunk, zoom LOD step, or when
+   * live mining excavation / cliff clearing modifies the 3D ground relief.
    */
-  private rebuildTerrainDeckGeometry(snapGx: number, snapGz: number, lodStep: number): void {
+  private rebuildTerrainDeckGeometry(
+    engine: CapytorioFactoryEngine | null,
+    snapGx: number,
+    snapGz: number,
+    lodStep: number
+  ): void {
     this.lastDeckSnapGx = snapGx;
     this.lastDeckSnapGz = snapGz;
     this.lastDeckLodStep = lodStep;
@@ -7974,6 +8674,15 @@ export class Capytorio3DRenderer {
     const cols = TERRAIN_DECK_SEGS + 1;
     const halfSegs = TERRAIN_DECK_SEGS * 0.5;
     const tileStep = lodStep * TERRAIN_DECK_TILES_PER_SEG;
+    const useDetailedEngineHeight = engine !== null && lodStep <= 2;
+    const surfaceId = engine?.surfaceId ?? 'capys_world';
+    // Planet-specific rock strata colors for steep cliff slopes & exposed quarry walls
+    const cliffRockR =
+      surfaceId === 'lava_world' ? 0.24 : surfaceId === 'swamp_world' ? 0.30 : surfaceId === 'zappy_world' ? 0.58 : 0.48;
+    const cliffRockG =
+      surfaceId === 'lava_world' ? 0.21 : surfaceId === 'swamp_world' ? 0.35 : surfaceId === 'zappy_world' ? 0.34 : 0.42;
+    const cliffRockB =
+      surfaceId === 'lava_world' ? 0.22 : surfaceId === 'swamp_world' ? 0.27 : surfaceId === 'zappy_world' ? 0.24 : 0.34;
 
     for (let iz = 0; iz <= TERRAIN_DECK_SEGS; iz++) {
       const gz = snapGz + (iz - halfSegs) * tileStep;
@@ -7984,7 +8693,11 @@ export class Capytorio3DRenderer {
         const vi = rowOffset + ix;
         const pIdx = vi * 3;
 
-        posArr[pIdx + 1] = sample.elevationY;
+        const vertY =
+          useDetailedEngineHeight && !sample.isWater
+            ? engine.getTileGroundHeightAt(gx, gz)
+            : sample.elevationY;
+        posArr[pIdx + 1] = vertY;
         mask[vi] = sample.isWater ? 1 : 0;
 
         let r: number;
@@ -8051,15 +8764,40 @@ export class Capytorio3DRenderer {
             wb = 0.84 * (1 - t) + 0.74 * t;
           }
         } else {
-          // Exact factorio-mapgen tile albedo with subtle natural surface mottling
+          // Exact factorio-mapgen tile albedo with subtle natural surface mottling & 3D relief shading
           const mottling =
             Math.sin(gx * 0.17 + 0.4) * Math.cos(gz * 0.15 - 0.7) * 0.45 +
             Math.sin((gx + gz) * 0.07) * 0.35 +
             Math.cos((gx * 0.29 - gz * 0.23) + 1.1) * 0.2;
-          const mDelta = mottling * 0.028;
+          const heightTint = Math.max(-0.07, Math.min(0.08, vertY * 0.045));
+          const mDelta = mottling * 0.028 + heightTint;
           r = Math.max(0.05, Math.min(0.95, (sample.colorR ?? 0.27) + mDelta));
           g = Math.max(0.05, Math.min(0.95, (sample.colorG ?? 0.44) + mDelta));
           b = Math.max(0.05, Math.min(0.95, (sample.colorB ?? 0.16) + mDelta * 0.65));
+
+          if (useDetailedEngineHeight) {
+            // Keep interior elevated cliff plateaus biome-textured while blending exposed cliff edges into rock strata
+            if (engine.hasCliffAt(gx, gz)) {
+              const allFourCliff =
+                engine.hasCliffAt(gx + 1, gz) &&
+                engine.hasCliffAt(gx - 1, gz) &&
+                engine.hasCliffAt(gx, gz + 1) &&
+                engine.hasCliffAt(gx, gz - 1);
+              const rockMix = allFourCliff ? 0.16 : 0.62;
+              r = r * (1 - rockMix) + cliffRockR * rockMix;
+              g = g * (1 - rockMix) + cliffRockG * rockMix;
+              b = b * (1 - rockMix) + cliffRockB * rockMix;
+            }
+            // Shift excavated ore pits progressively toward rich exposed quarry earth & bedrock
+            const oreState = engine.getOreTileDepletionStateInto(gx, gz, _oreDepletionScratch);
+            if (oreState.hasSolidOre && oreState.minedFrac > 0.02) {
+              const pitMix = Math.min(0.82, oreState.minedFrac * 0.85);
+              const pitDepthShade = Math.max(0.58, 1.0 - oreState.minedFrac * 0.36);
+              r = (r * (1 - pitMix) + 0.34 * pitMix) * pitDepthShade;
+              g = (g * (1 - pitMix) + 0.28 * pitMix) * pitDepthShade;
+              b = (b * (1 - pitMix) + 0.22 * pitMix) * pitDepthShade;
+            }
+          }
           // Subtle shoreline highlight on the tucked 1-ring shoreline vertices
           wr = 0.46;
           wg = 0.84;

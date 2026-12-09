@@ -168,6 +168,7 @@ function evaluateCapytorioAltitudePose(distScale: number) {
 
 const _raycaster = new THREE.Raycaster();
 const _capyGroundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const _capyHeightPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const _capyGroundHit = new THREE.Vector3();
 const _capyPointerNdc = new THREE.Vector2();
 const _pointerNdc = new THREE.Vector2();
@@ -1743,16 +1744,28 @@ export class CapytorioPlayController {
     _raycaster.setFromCamera(_capyPointerNdc, this.host.camera);
     const hit = _raycaster.ray.intersectPlane(_capyGroundPlane, _capyGroundHit);
     if (!hit) return null;
+    const engine = this.host.capytorioEngine;
+    if (!engine.surfaceId.startsWith('space_platform')) {
+      // 3-step zero-allocation heightfield projection eliminates cursor parallax over cliffs and deep miner pits
+      for (let iter = 0; iter < 3; iter++) {
+        const sampleY = engine.sampleGroundHeightWorldLocal(
+          _capyGroundHit.x - CAPYTORIO_WORLD_ORIGIN_X,
+          _capyGroundHit.z - CAPYTORIO_WORLD_ORIGIN_Z
+        );
+        _capyHeightPlane.constant = -sampleY;
+        if (!_raycaster.ray.intersectPlane(_capyHeightPlane, _capyGroundHit)) break;
+      }
+    }
     const fGx = (_capyGroundHit.x - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE;
     const fGz = (_capyGroundHit.z - CAPYTORIO_WORLD_ORIGIN_Z) / CAPYTORIO_TILE_SIZE;
     const gx = Math.round(fGx);
     const gz = Math.round(fGz);
     if (
-      gx !== this.host.capytorioEngine.hoveredGx ||
-      gz !== this.host.capytorioEngine.hoveredGz
+      gx !== engine.hoveredGx ||
+      gz !== engine.hoveredGz
     ) {
-      this.host.capytorioEngine.hoveredGx = gx;
-      this.host.capytorioEngine.hoveredGz = gz;
+      engine.hoveredGx = gx;
+      engine.hoveredGz = gz;
     }
     return { gx, gz, fGx, fGz };
   }
@@ -6756,8 +6769,12 @@ export class CapytorioPlayController {
       const staticHopSec = this.host.capytorioEngine.getZappyWorldKernel()?.getHeroStaticHopSec() ?? 0;
       const staticHopY = staticHopSec > 0 ? Math.sin((staticHopSec / 0.85) * Math.PI) * 0.55 : 0;
 
+      const heroTerrainY = this.host.capytorioEngine.sampleGroundHeightWorldLocal(
+        this.host.heroLocalPos.x + this.host.heroPoleWeaveOffsetX,
+        this.host.heroLocalPos.z + this.host.heroPoleWeaveOffsetZ
+      );
       this.host.heroCapy.position.x += this.host.heroPoleWeaveOffsetX;
-      this.host.heroCapy.position.y += hopY + jetpackHoverY + staticHopY;
+      this.host.heroCapy.position.y += heroTerrainY + hopY + jetpackHoverY + staticHopY;
       this.host.heroCapy.position.z += this.host.heroPoleWeaveOffsetZ;
       this.host.heroCapy.rotation.x = hopPitch;
       this.host.heroCapy.rotation.z = this.host.heroPoleWeaveRoll;
@@ -6807,7 +6824,7 @@ export class CapytorioPlayController {
           heroWx,
           heroWz,
           -0.2,
-          -0.2 - this.host.heroLocalPos.y,
+          -0.2 - (this.host.heroLocalPos.y + heroTerrainY),
           1.0,
           1.0,
           1.0,
