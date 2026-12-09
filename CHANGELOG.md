@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.101.5] - 2026-12-09
+## [1.101.5] - 2026-12-09 ([#147](https://github.com/shthed/capygame/pull/147))
 
 - Always draw the entire player-built Capytorio factory with zero horizontal distance clipping: removed the square `maxVisibleMeters` / `beltVisibleMeters` cutoff on detailed machines, belts, belt items, and spilled items in `CapytorioMeshBuilder.ts` (eliminating camera-pan belt rebuilds as well), removed horizontal distance culling on fluid/heat pipes (`CapytorioFluidPipeRenderer.ts`) and rail signals, trains, and vehicles (`CapytorioRailRenderer.ts`), and added on-demand power-of-2 dynamic pool growth across straight/curved belts (`32,768` / `16,384`), proxy machines/belts (`32,768`), and inserter drop-lane arrows (`8,192`) alongside an expanded `2,048` lazy Alt-Mode sprite ceiling. *(Est. ~1d by hand / ~15m AI)*
 
