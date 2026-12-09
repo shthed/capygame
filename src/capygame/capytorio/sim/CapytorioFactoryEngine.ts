@@ -371,6 +371,7 @@ import {
   sampleCapytorioBiterSpawnersInChunk,
   sampleCapytorioCliffAt,
   sampleCapytorioCliffTerraceAt,
+  sampleCapytorioCliffTerraceWeightAt,
   sampleCapytorioFastUniformTerraceAt,
   sampleCapytorioTerrain,
   sampleCapytorioTerrainDetail,
@@ -5535,7 +5536,7 @@ export class CapytorioFactoryEngine {
           const rawIdxBuf = this.terraceRawIdxBuf;
           const blockedBuf = this.terraceBlockedBuf;
           const waterBuf = this.terraceWaterBuf;
-          let firstT = -1;
+          let firstTargetY = -1;
           let allUniform = true;
           for (let dz = -3; dz <= 3; dz++) {
             const rowOff = (dz + 3) * 7;
@@ -5547,12 +5548,14 @@ export class CapytorioFactoryEngine {
               const isW = s.isWater ? 1 : 0;
               const isC = this.hasCliffAt(tx, tz) ? 1 : 0;
               const tIdx = isW ? 0 : sampleCapytorioCliffTerraceAt(tx, tz);
+              const tWeight = isW || tIdx <= 0 ? 0 : sampleCapytorioCliffTerraceWeightAt(tx, tz);
+              const tY = tWeight > 0 ? computeCapytorioTerraceElevationY(tIdx) * tWeight : 0;
               waterBuf[ci] = isW;
               blockedBuf[ci] = isC;
               rawIdxBuf[ci] = tIdx;
-              targetBuf[ci] = computeCapytorioTerraceElevationY(tIdx);
-              if (firstT < 0) firstT = tIdx;
-              if (isW || isC || tIdx !== firstT) {
+              targetBuf[ci] = tY;
+              if (firstTargetY < 0) firstTargetY = tY;
+              if (isW || isC || tY !== firstTargetY) {
                 allUniform = false;
               }
             }
