@@ -31,6 +31,10 @@ import type {
   CapytorioMachine,
   CapytorioStepCallbacks,
 } from '../../sim/CapytorioFactoryEngine';
+import {
+  CapytorioSpoilageSystem,
+  getEffectiveSpoilDurationSec,
+} from '../../sim/CapytorioSpoilageSystem';
 import type {
   CapytorioDamageType,
   CapytorioSausageDogState,
@@ -97,16 +101,7 @@ function applyMarshHoundResistance(rawDamage: number, damageType: CapytorioDamag
   return Math.max(1, rawDamage * (1 - resistPct / 100));
 }
 
-export function getEffectiveSpoilDurationSec(
-  itemId: CapytorioItemId,
-  quality: CapytorioQualityId = 'normal'
-): number {
-  const meta = getCapytorioItemMeta(itemId);
-  if (!meta.spoilTicks || meta.spoilTicks <= 0) return 0;
-  const baseSec = meta.spoilTicks / 60;
-  const mult = getCapytorioQualityInfo(quality).statMultiplier;
-  return baseSec * mult;
-}
+export { getEffectiveSpoilDurationSec };
 
 interface MarshHoundRuntime {
   state: CapytorioSausageDogState;
@@ -118,6 +113,9 @@ interface MarshHoundRuntime {
 
 export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandle {
   public readonly planetId = 'swamp_world' as const;
+
+  // Cross-surface spoilage engine owned by CapytorioFactoryEngine (bound on attach so zero duplication occurs)
+  private boundSpoilage: CapytorioSpoilageSystem | null = null;
 
   // Zero-alloc parallel arrays for Agricultural tower harvest timers
   private readonly farmMachineIds: number[] = [];
@@ -135,7 +133,7 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
   private readonly rocketCooldownSecs: number[] = [];
   private readonly rocketIdxByMachineId = new Map<number, number>();
 
-  // Zero-alloc per-container freshness maps (`freshness01 in [0..1]`), auto-pruned when emptied or demolished
+  // Local fallback freshness maps used only if methods are called before engine attach
   private readonly machineInFreshness = new Map<number, Map<string, number>>();
   private readonly machineOutFreshness = new Map<number, Map<string, number>>();
   private readonly pocketFreshness = new Map<string, number>();
@@ -285,7 +283,37 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
     return map;
   }
 
+  public bindSpoilageSystem(spoilageSystem: unknown): void {
+    const sys = spoilageSystem instanceof CapytorioSpoilageSystem ? spoilageSystem : null;
+    this.boundSpoilage = sys;
+    if (!sys) return;
+    // Migrate any pre-attach freshness buckets into the engine's unified spoilageSystem
+    for (const [mid, map] of this.machineInFreshness.entries()) {
+      for (const [itemKey, f] of map.entries()) {
+        sys.setContainerFreshness01(`m:${mid}:in:${itemKey}`, f);
+      }
+    }
+    for (const [mid, map] of this.machineOutFreshness.entries()) {
+      for (const [itemKey, f] of map.entries()) {
+        sys.setContainerFreshness01(`m:${mid}:out:${itemKey}`, f);
+      }
+    }
+    for (const [itemKey, f] of this.pocketFreshness.entries()) {
+      sys.setContainerFreshness01(`p:${itemKey}`, f);
+    }
+    for (const [k, f] of this.otherFreshness.entries()) {
+      sys.setContainerFreshness01(k, f);
+    }
+    this.machineInFreshness.clear();
+    this.machineOutFreshness.clear();
+    this.pocketFreshness.clear();
+    this.otherFreshness.clear();
+  }
+
   public getContainerFreshness01(bucketKey: string): number {
+    if (this.boundSpoilage) {
+      return this.boundSpoilage.getContainerFreshness01(bucketKey);
+    }
     if (bucketKey.startsWith('p:')) {
       return this.pocketFreshness.get(bucketKey.slice(2)) ?? 1.0;
     }
@@ -308,6 +336,10 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
   }
 
   public setContainerFreshness01(bucketKey: string, freshness01: number): void {
+    if (this.boundSpoilage) {
+      this.boundSpoilage.setContainerFreshness01(bucketKey, freshness01);
+      return;
+    }
     const clamped = Math.max(0, Math.min(1, Number.isFinite(freshness01) ? freshness01 : 1));
     if (bucketKey.startsWith('p:')) {
       this.pocketFreshness.set(bucketKey.slice(2), clamped);
@@ -338,6 +370,9 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
   }
 
   public getAgriculturalPackFreshness01(machineId: number): number {
+    if (this.boundSpoilage) {
+      return this.boundSpoilage.getAgriculturalPackFreshness01(machineId);
+    }
     const f = this.machineInFreshness.get(machineId)?.get('agricultural_science_pack') ?? 1.0;
     return Math.max(0.1, Math.min(1.0, f));
   }
@@ -1169,47 +1204,64 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
     this.stepAgriculturalTowers(engine, safeDt, callbacks);
     this.stepCaptiveKennels(engine, safeDt);
 
-    // 3. Step authentic Factorio 2.0 real-time Spoilage across ALL 4 locations:
-    //    (a) Belts, (b) Machine input/output buffers & Chests, (c) Player pockets
+    // 3. Step real-time Spoilage only if standalone (when attached to engine, engine.spoilageSystem owns all surfaces)
     const heroGx = Math.round(heroLx / CAPYTORIO_TILE_SIZE);
     const heroGz = Math.round(heroLz / CAPYTORIO_TILE_SIZE);
-    this.stepBeltSpoilage(engine, safeDt);
-    for (let i = 0; i < this.cachedContainerMachines.length; i++) {
-      const m = this.cachedContainerMachines[i];
+    if (!this.boundSpoilage && engine.spoilageSystem) {
+      this.bindSpoilageSystem(engine.spoilageSystem);
+    }
+    if (this.boundSpoilage) {
+      if (!engine.isSteppingEngineTick) {
+        this.boundSpoilage.step(
+          safeDt,
+          engine.machines.values(),
+          engine.getPocketItemsRef(),
+          heroGx,
+          heroGz,
+          null,
+          engine.botNetwork,
+          (egg, gx, gz) => this.hatchEggAt(engine, egg, gx, gz)
+        );
+      }
+    } else {
+      this.stepBeltSpoilage(engine, safeDt);
+      for (let i = 0; i < this.cachedContainerMachines.length; i++) {
+        const m = this.cachedContainerMachines[i];
+        this.stepBufferSpoilage(
+          engine,
+          m.inputBuffer,
+          this.machineInFreshness.get(m.id),
+          this.machineInFreshness,
+          'machine',
+          m.id,
+          m.gx,
+          m.gz,
+          safeDt
+        );
+        this.stepBufferSpoilage(
+          engine,
+          m.outputBuffer,
+          this.machineOutFreshness.get(m.id),
+          this.machineOutFreshness,
+          'machine',
+          m.id,
+          m.gx,
+          m.gz,
+          safeDt
+        );
+      }
       this.stepBufferSpoilage(
         engine,
-        m.inputBuffer,
-        this.machineInFreshness.get(m.id),
-        this.machineInFreshness,
-        'machine',
-        m.id,
-        m.gx,
-        m.gz,
-        safeDt
-      );
-      this.stepBufferSpoilage(
-        engine,
-        m.outputBuffer,
-        this.machineOutFreshness.get(m.id),
-        this.machineOutFreshness,
-        'machine',
-        m.id,
-        m.gx,
-        m.gz,
+        engine.getPocketItemsRef(),
+        this.pocketFreshness,
+        null,
+        'pocket',
+        null,
+        heroGx,
+        heroGz,
         safeDt
       );
     }
-    this.stepBufferSpoilage(
-      engine,
-      engine.getPocketItemsRef(),
-      this.pocketFreshness,
-      null,
-      'pocket',
-      null,
-      heroGx,
-      heroGz,
-      safeDt
-    );
 
     // 4. Step non-lethal Swamp World Swamp Dogs (patrolling / splashing through shallow marshes)
     for (let i = 0; i < this.swampDogs.length; i++) {
@@ -1297,8 +1349,8 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
     return {
       activeSwampDogs: this.swampDogs.length,
       totalFruitHarvested: this.totalFruitHarvested,
-      totalItemsSpoiled: this.totalItemsSpoiled,
-      totalEggsHatched: this.totalEggsHatched,
+      totalItemsSpoiled: this.boundSpoilage ? this.boundSpoilage.totalItemsSpoiled : this.totalItemsSpoiled,
+      totalEggsHatched: this.boundSpoilage ? this.boundSpoilage.totalEggsHatched : this.totalEggsHatched,
       totalSausagePupsProduced: this.totalSausagePupsProduced,
       totalRocketsFired: this.totalRocketsFired,
     };

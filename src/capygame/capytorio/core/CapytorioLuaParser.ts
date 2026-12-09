@@ -2265,6 +2265,7 @@ export function parseCapytorioLuaPackBundle(
       const allowProductivity = getBoolean(protoVal, 'allow_productivity');
       const allowQuality = getBoolean(protoVal, 'allow_quality');
       const autoRecycle = getBoolean(protoVal, 'auto_recycle');
+      const resultIsAlwaysFresh = getBoolean(protoVal, 'result_is_always_fresh');
 
       seenRecipeIds.add(id);
       explicitRecipes.push({
@@ -2290,6 +2291,7 @@ export function parseCapytorioLuaPackBundle(
         ...(allowProductivity !== undefined ? { allowProductivity } : {}),
         ...(allowQuality !== undefined ? { allowQuality } : {}),
         ...(autoRecycle !== undefined ? { autoRecycle } : {}),
+        ...(resultIsAlwaysFresh !== undefined ? { resultIsAlwaysFresh } : {}),
         ...(surfaceConditions.length > 0 ? { surfaceConditions } : {}),
       });
     }

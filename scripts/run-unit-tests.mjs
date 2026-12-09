@@ -55,6 +55,7 @@ export const SUITE_GROUPS = {
     'src/capygame/capytorio/sim/CapytorioSpaceAndRemoteView.test.ts',
     'src/capygame/capytorio/planets/CapytorioPlanetsWave1.test.ts',
     'src/capygame/capytorio/planets/CapytorioPlanetsWave2.test.ts',
+    'src/capygame/capytorio/sim/CapytorioSpoilageSystem.test.ts',
     'src/capygame/capytorio/core/CapytorioLogisticsMath.test.ts',
     'src/capygame/capytorio/networks/CapytorioElectricNetwork.test.ts',
     'src/capygame/capytorio/networks/CapytorioFluidNetwork.test.ts',

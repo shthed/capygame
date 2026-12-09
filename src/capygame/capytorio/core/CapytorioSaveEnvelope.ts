@@ -178,6 +178,15 @@ export interface CapytorioSharedPlayerState {
   score: number;
 }
 
+export interface CapytorioSavedSpoilageState {
+  /** Per-slot stack freshness records: [slotKey, qty0, freshness01_0, qty1, freshness01_1, ...] */
+  slotStacks?: Array<[string, ...number[]]>;
+  /** Weighted-average freshness buckets: [bucketKey, freshness01] */
+  buckets?: Array<[string, number]>;
+  totalItemsSpoiled?: number;
+  totalEggsHatched?: number;
+}
+
 export interface CapytorioSurfaceSnapshot {
   surfaceId: CapytorioSurfaceId;
   mapGen?: CapytorioMapGenConfig;
@@ -189,6 +198,7 @@ export interface CapytorioSurfaceSnapshot {
   vehicles?: CapytorioVehiclesSerializedData;
   sausageDogs?: CapytorioSausageDogsSerializedData;
   planetExtensions?: CapytorioPlanetSerializedExtensions;
+  spoilageState?: CapytorioSavedSpoilageState;
   tileOverlays?: Array<[number, number, CapytorioTileOverlayKind]>;
   clearedCliffs?: Array<[number, number]>;
   depletions?: Array<[string, number]>;

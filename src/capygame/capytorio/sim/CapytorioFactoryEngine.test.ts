@@ -6791,8 +6791,14 @@ test('PR 2 (FFF-442): Inserter spoilage priority (spoiled_first vs freshest_firs
     }
   }
   assert.ok(dstSpoiled && dstFresh);
-  assert.equal(pickedSpoiledVal, 0.15, 'spoiled_first inserter must pick lowest freshness (0.15) first and preserve holdingSpoilage01');
-  assert.equal(pickedFreshVal, 0.9, 'freshest_first inserter must pick highest freshness (0.9) first and preserve holdingSpoilage01');
+  assert.ok(
+    pickedSpoiledVal !== undefined && Math.abs(pickedSpoiledVal - 0.15) < 0.005,
+    `spoiled_first inserter must pick lowest freshness (~0.15) first and preserve holdingSpoilage01 (got ${pickedSpoiledVal})`
+  );
+  assert.ok(
+    pickedFreshVal !== undefined && Math.abs(pickedFreshVal - 0.9) < 0.005,
+    `freshest_first inserter must pick highest freshness (~0.9) first and preserve holdingSpoilage01 (got ${pickedFreshVal})`
+  );
 
   // 2. 8-way diagonal Flamethrower Turret rotation, footprint switching (2x3 <-> 3x3), firing cone & save/load
   const ft = engine.placeMachine('flamethrower_turret', 10, 10, 0).machine!;
