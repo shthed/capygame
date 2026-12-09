@@ -1,6 +1,6 @@
 # Third-Party Licenses & Notices
 
-CapyGame's own source code is licensed under **PolyForm Noncommercial License 1.0.0 (`PolyForm-Noncommercial-1.0.0`)** ([`LICENSE`](./LICENSE)) and its original creative assets under **CC BY-NC-SA 4.0** ([`ASSETS_LICENSE.md`](./ASSETS_LICENSE.md)). This file documents vendored third-party code, game-data reference notices, and open-source libraries used to build and run CapyGame.
+CapyGame's own source code is licensed under the **CapyBoop Games Noncommercial Share-Alike License v1.0** (based on PolyForm Noncommercial License 1.0.0 with Section 7 Mandatory Share-Alike & Network Disclosure; see [`LICENSE`](./LICENSE)) and its original creative assets under **CC BY-NC-SA 4.0** ([`ASSETS_LICENSE.md`](./ASSETS_LICENSE.md)). This file documents vendored third-party code, game-data reference notices, and open-source libraries used to build and run CapyGame.
 
 ---
 
