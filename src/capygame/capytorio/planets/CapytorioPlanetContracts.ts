@@ -293,6 +293,8 @@ export interface CapytorioSwampWorldKernelHandle {
   getContainerFreshness01(bucketKey: string): number;
   /** Sets a container freshness bucket directly (useful for seeding deterministic freshness states). */
   setContainerFreshness01(bucketKey: string, freshness01: number): void;
+  /** Binds the cross-surface CapytorioSpoilageSystem owned by the engine so spoilage is unified with zero duplication. */
+  bindSpoilageSystem?(spoilageSystem: unknown): void;
   /** Converts a wild Capys World Sausage Dog Kennel into a domesticated `5x5` Captive Kennel using a `capture_robot_rocket`. */
   captureWildKennel(
     engine: CapytorioFactoryEngine,

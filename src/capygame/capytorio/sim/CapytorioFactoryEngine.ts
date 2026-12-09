@@ -11,6 +11,12 @@ import {
   type CapytorioPollutionTerrainSampler,
 } from './CapytorioPollutionGrid';
 import {
+  CapytorioSpoilageSystem,
+  isSlotTrackedOutputContainer,
+  type CapytorioSpoilageSlotExtractResult,
+  type CapytorioSpoilageWagonRef,
+} from './CapytorioSpoilageSystem';
+import {
   CAPYTORIO_BELT_ITEMS_PER_LANE,
   CAPYTORIO_BELT_MAX_ITEMS_PER_TILE,
   CAPYTORIO_DRILL_OUTPUT_CAP,
@@ -1905,6 +1911,35 @@ export class CapytorioFactoryEngine {
   public zappyWorldKernel: CapytorioZappyWorldKernelHandle | null = null;
   public swampWorldKernel: CapytorioSwampWorldKernelHandle | null = null;
   public penguinWorldKernel: CapytorioPenguinWorldKernelHandle | null = null;
+  /** Cross-surface zero-allocation Factorio 2.1.26 Spoilage & Freshness engine (active on ALL surfaces). */
+  public readonly spoilageSystem = new CapytorioSpoilageSystem();
+  /** True while CapytorioFactoryEngine.step() is driving planet kernels so standalone kernel steps don't double-spoil. */
+  public isSteppingEngineTick = false;
+  private readonly spoilageSlotExtractScratch: CapytorioSpoilageSlotExtractResult = {
+    qty: 0,
+    freshness01: 1.0,
+  };
+  private readonly spoilageWagonsScratch: CapytorioSpoilageWagonRef[] = [];
+  private readonly spoilageHatchEggCallback = (
+    eggItemId: 'sausage_pup' | 'swamp_pup',
+    gx: number,
+    gz: number
+  ): 'hatch_meadow_dog' | 'hatch_swamp_dog' | 'spoilage' => {
+    if (this.peacefulSausageDogs) return 'spoilage';
+    if (eggItemId === 'swamp_pup' && this.swampWorldKernel) {
+      this.swampWorldKernel.spawnTestSwampDog(this, gx, gz);
+      return 'hatch_swamp_dog';
+    }
+    const dogSys = this.getSausageDogSystem();
+    if (dogSys) {
+      dogSys.spawnTestRaid(gx, gz, {
+        isTileWater: (tx, tz) => this.isTileWater(tx, tz),
+        isTileSolidForDogs: (tx, tz) => this.isTileSolidForDogs(tx, tz),
+      });
+      return 'hatch_meadow_dog';
+    }
+    return 'spoilage';
+  };
   public researchProductivityLevel = 0;
   public readonly repeatableTechLevels: Record<string, number> = {};
   public readonly researchQueue: CapytorioTechId[] = [];
@@ -2058,6 +2093,26 @@ export class CapytorioFactoryEngine {
         }
       }
       return false;
+    },
+    onLogisticPickup: (srcMachineId, item, qty, fromOutputBuffer) => {
+      if (!this.spoilageSystem.isItemSpoilable(item)) return 1.0;
+      if (fromOutputBuffer) {
+        const slotKey = CapytorioSpoilageSystem.chestSlotKey(srcMachineId, item);
+        this.spoilageSystem.extractFromContainerSlots(
+          slotKey,
+          item,
+          qty,
+          'default',
+          this.spoilageSlotExtractScratch
+        );
+        return this.spoilageSlotExtractScratch.freshness01;
+      }
+      return this.spoilageSystem.getMachineInputFreshness01(srcMachineId, item);
+    },
+    onLogisticDropoff: (dstMachineId, item, qty, freshness01) => {
+      if (!this.spoilageSystem.isItemSpoilable(item)) return;
+      const slotKey = CapytorioSpoilageSystem.chestSlotKey(dstMachineId, item);
+      this.spoilageSystem.insertIntoContainerSlots(slotKey, item, qty, freshness01);
     },
   };
   private readonly stopEmissionsScratch: CapytorioTrainStopCircuitEmission[] = [];
@@ -2447,6 +2502,7 @@ export class CapytorioFactoryEngine {
       this.lavaWorldKernel = extensions.lavaWorldKernel ?? null;
       this.zappyWorldKernel = extensions.zappyWorldKernel ?? null;
       this.swampWorldKernel = extensions.swampWorldKernel ?? null;
+      this.swampWorldKernel?.bindSpoilageSystem?.(this.spoilageSystem);
       this.penguinWorldKernel = extensions.penguinWorldKernel ?? null;
     }
     this.craftingQueueHost = {
@@ -3053,6 +3109,13 @@ export class CapytorioFactoryEngine {
           this.penguinWorldKernel.importTileOverlays(mergedOverlays);
         }
         this.stashedPlanetExtensions = data ? { ...data } : null;
+      },
+      serializeSpoilageState: () => this.spoilageSystem.serialize(),
+      hydrateSpoilageState: (data, legacyBuckets, machineIdMap) => {
+        this.spoilageSystem.hydrate(data, machineIdMap);
+        if (legacyBuckets && legacyBuckets.length > 0) {
+          this.spoilageSystem.mergeLegacyFreshnessBuckets(legacyBuckets, machineIdMap);
+        }
       },
       markHydratedAndRecomputePower: () => {
         this.machineListDirty = true;
@@ -3963,6 +4026,9 @@ export class CapytorioFactoryEngine {
 
   public attachGlebaModule(swampWorldKernel: CapytorioSwampWorldKernelHandle | null): void {
     this.swampWorldKernel = swampWorldKernel;
+    if (this.swampWorldKernel) {
+      this.swampWorldKernel.bindSpoilageSystem?.(this.spoilageSystem);
+    }
     if (this.swampWorldKernel && this.stashedPlanetExtensions?.swampWorld) {
       this.swampWorldKernel.hydrate(this.stashedPlanetExtensions.swampWorld);
     }
@@ -4673,6 +4739,7 @@ export class CapytorioFactoryEngine {
     this.zappyWorldKernel?.reset();
     this.swampWorldKernel?.reset();
     this.penguinWorldKernel?.reset();
+    this.spoilageSystem.reset();
     this.researchProductivityLevel = 0;
     for (const k of Object.keys(this.repeatableTechLevels)) {
       delete this.repeatableTechLevels[k];
@@ -17540,6 +17607,14 @@ export class CapytorioFactoryEngine {
         return false;
       }
       target.outputBuffer[item] = (target.outputBuffer[item] ?? 0) + 1;
+      if (this.spoilageSystem.isItemSpoilable(item)) {
+        this.spoilageSystem.insertIntoContainerSlots(
+          CapytorioSpoilageSystem.chestSlotKey(target.id, item),
+          item,
+          1,
+          spoilage01 ?? 1.0
+        );
+      }
       return true;
     }
 
@@ -17550,6 +17625,14 @@ export class CapytorioFactoryEngine {
         return false;
       }
       target.outputBuffer[item] = (target.outputBuffer[item] ?? 0) + 1;
+      if (this.spoilageSystem.isItemSpoilable(item)) {
+        this.spoilageSystem.insertIntoContainerSlots(
+          CapytorioSpoilageSystem.chestSlotKey(target.id, item),
+          item,
+          1,
+          spoilage01 ?? 1.0
+        );
+      }
       return true;
     }
 
@@ -17560,11 +17643,18 @@ export class CapytorioFactoryEngine {
         const cur = target.inputBuffer[item] ?? 0;
         if (cur >= this.getMachineAutoInsertInputCap(target, item)) return false;
         target.inputBuffer[item] = cur + 1;
+        if (this.spoilageSystem.isItemSpoilable(item)) {
+          this.spoilageSystem.blendMachineInputFreshness(target.id, item, cur, 1, spoilage01 ?? 1.0);
+        }
         return true;
       }
       if (isCapytorioBurnerMachine(target) && isCapytorioChemicalFuelItem(item)) {
         if (getCapytorioInserterFuelRemainingCapacity(target, target.inputBuffer, item) > 0) {
-          target.inputBuffer[item] = (target.inputBuffer[item] ?? 0) + 1;
+          const cur = target.inputBuffer[item] ?? 0;
+          target.inputBuffer[item] = cur + 1;
+          if (this.spoilageSystem.isItemSpoilable(item)) {
+            this.spoilageSystem.blendMachineInputFreshness(target.id, item, cur, 1, spoilage01 ?? 1.0);
+          }
           return true;
         }
       }
@@ -17574,6 +17664,9 @@ export class CapytorioFactoryEngine {
       const cur = target.inputBuffer[item] ?? 0;
       if (cur >= this.getMachineAutoInsertInputCap(target, item)) return false;
       target.inputBuffer[item] = cur + 1;
+      if (this.spoilageSystem.isItemSpoilable(item)) {
+        this.spoilageSystem.blendMachineInputFreshness(target.id, item, cur, 1, spoilage01 ?? 1.0);
+      }
       return true;
     }
 
@@ -17594,6 +17687,9 @@ export class CapytorioFactoryEngine {
         const cur = target.inputBuffer[item] ?? 0;
         if (cur >= this.getMachineAutoInsertInputCap(target, item)) return false;
         target.inputBuffer[item] = cur + 1;
+        if (this.spoilageSystem.isItemSpoilable(item)) {
+          this.spoilageSystem.blendMachineInputFreshness(target.id, item, cur, 1, spoilage01 ?? 1.0);
+        }
         return true;
       }
       // Biochambers burn Nutrients as biological fuel alongside recipe ingredients
@@ -17602,11 +17698,21 @@ export class CapytorioFactoryEngine {
         const cap = Math.max(20, this.getMachineAutoInsertInputCap(target, item));
         if (cur >= cap) return false;
         target.inputBuffer.nutrients = cur + 1;
+        this.spoilageSystem.blendMachineInputFreshness(target.id, item, cur, 1, spoilage01 ?? 1.0);
         return true;
       }
       // Allow inserters to load rocket cargo into a Rocket silo respecting 1,000 kg payload cap
       if (target.variantItemId === 'rocket_silo' && this.orbitalLogistics) {
-        return this.orbitalLogistics.tryInsertSiloCargoItem(target, item, 1);
+        const ok = this.orbitalLogistics.tryInsertSiloCargoItem(target, item, 1);
+        if (ok && this.spoilageSystem.isItemSpoilable(item)) {
+          this.spoilageSystem.insertIntoContainerSlots(
+            CapytorioSpoilageSystem.siloSlotKey(target.id, item),
+            item,
+            1,
+            spoilage01 ?? 1.0
+          );
+        }
+        return ok;
       }
       return false;
     }
@@ -17630,7 +17736,11 @@ export class CapytorioFactoryEngine {
       if (getCapytorioInserterFuelRemainingCapacity(target, target.inputBuffer, item) <= 0) {
         return false;
       }
-      target.inputBuffer[item] = (target.inputBuffer[item] ?? 0) + 1;
+      const cur = target.inputBuffer[item] ?? 0;
+      target.inputBuffer[item] = cur + 1;
+      if (this.spoilageSystem.isItemSpoilable(item)) {
+        this.spoilageSystem.blendMachineInputFreshness(target.id, item, cur, 1, spoilage01 ?? 1.0);
+      }
       return true;
     }
 
@@ -17639,6 +17749,9 @@ export class CapytorioFactoryEngine {
       const cur = target.inputBuffer[item] ?? 0;
       if (cur >= this.getMachineAutoInsertInputCap(target, item)) return false;
       target.inputBuffer[item] = cur + 1;
+      if (this.spoilageSystem.isItemSpoilable(item)) {
+        this.spoilageSystem.blendMachineInputFreshness(target.id, item, cur, 1, spoilage01 ?? 1.0);
+      }
       return true;
     }
 
@@ -17658,7 +17771,11 @@ export class CapytorioFactoryEngine {
 
     if (target.variantItemId === 'agricultural_tower') {
       if (getCapytorioAgTowerInputRemainingCapacity(target.inputBuffer, item) <= 0) return false;
-      target.inputBuffer[item] = (target.inputBuffer[item] ?? 0) + 1;
+      const cur = target.inputBuffer[item] ?? 0;
+      target.inputBuffer[item] = cur + 1;
+      if (this.spoilageSystem.isItemSpoilable(item)) {
+        this.spoilageSystem.blendMachineInputFreshness(target.id, item, cur, 1, spoilage01 ?? 1.0);
+      }
       return true;
     }
 
@@ -17667,6 +17784,7 @@ export class CapytorioFactoryEngine {
       const curBio = target.inputBuffer.bio_nectar ?? 0;
       if (curBio >= 20) return false;
       target.inputBuffer.bio_nectar = curBio + 1;
+      this.spoilageSystem.blendMachineInputFreshness(target.id, item, curBio, 1, spoilage01 ?? 1.0);
       return true;
     }
 
@@ -18271,6 +18389,9 @@ export class CapytorioFactoryEngine {
             m.craftProgress += (clampedDt * craftRate * 0.5 * mods.speedMult) / recycleSec;
             if (m.craftProgress >= 1.0) {
               m.craftProgress -= 1.0;
+              const recycleFreshness01 = this.spoilageSystem.isItemSpoilable(recycleKey)
+                ? this.spoilageSystem.getMachineInputFreshness01(m.id, recycleKey)
+                : 1.0;
               m.inputBuffer[recycleKey] = (m.inputBuffer[recycleKey] ?? 1) - 1;
               if (m.inputBuffer[recycleKey]! <= 0) delete m.inputBuffer[recycleKey];
               this.statsHistory.recordItemConsumed(decodedIn.itemId, 1);
@@ -18284,7 +18405,17 @@ export class CapytorioFactoryEngine {
                 const sOut = salvage[si];
                 const outKey = encodeQualityItemKey(sOut.item, sOut.quality);
                 if (canRecyclerAcceptOutputItem(m.outputBuffer, outKey, sOut.count)) {
-                  m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + sOut.count;
+                  const prevOut = m.outputBuffer[outKey] ?? 0;
+                  m.outputBuffer[outKey] = prevOut + sOut.count;
+                  if (this.spoilageSystem.isItemSpoilable(outKey)) {
+                    this.spoilageSystem.blendMachineOutputFreshness(
+                      m.id,
+                      outKey,
+                      prevOut,
+                      sOut.count,
+                      recycleFreshness01
+                    );
+                  }
                   this.totalProduced += sOut.count;
                   this.statsHistory.recordItemProduced(sOut.item, sOut.count);
                 }
@@ -18510,9 +18641,16 @@ export class CapytorioFactoryEngine {
                 m.circuitRecipeFinishedPulse = true;
                 m.craftProgress -= 1.0;
                 let stillHasAll = true;
+                let spoilIngWeight = 0;
+                let spoilIngFreshSum = 0;
                 for (let j = 0; j < rec.ingredients.length; j++) {
                   const ing = rec.ingredients[j];
                   const ingKey = encodeQualityItemKey(ing.item, reqQuality);
+                  if (!rec.resultIsAlwaysFresh && this.spoilageSystem.isItemSpoilable(ingKey)) {
+                    const ingFresh = this.spoilageSystem.getMachineInputFreshness01(m.id, ingKey);
+                    spoilIngWeight += ing.count;
+                    spoilIngFreshSum += ing.count * ingFresh;
+                  }
                   m.inputBuffer[ingKey] = (m.inputBuffer[ingKey] ?? ing.count) - ing.count;
                   if (m.inputBuffer[ingKey]! <= 0) delete m.inputBuffer[ingKey];
                   this.statsHistory.recordItemConsumed(ing.item, ing.count);
@@ -18520,6 +18658,10 @@ export class CapytorioFactoryEngine {
                     stillHasAll = false;
                   }
                 }
+                const craftedFreshness01 =
+                  !rec.resultIsAlwaysFresh && spoilIngWeight > 0
+                    ? spoilIngFreshSum / spoilIngWeight
+                    : 1.0;
                 if (rec.fluidIngredients && rec.fluidIngredients.length > 0) {
                   this.fluidNetwork.consumeMachineFluidIngredients(m.id, rec.fluidIngredients);
                   if (stillHasAll) {
@@ -18558,7 +18700,17 @@ export class CapytorioFactoryEngine {
                           ? rollCapytorioQualityUpgrade(reqQuality, effectiveQualityBonus, maxUnlockedQuality)
                           : reqQuality;
                       const outKey = encodeQualityItemKey(res.item, outQ);
-                      m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + res.count;
+                      const prevOut = m.outputBuffer[outKey] ?? 0;
+                      m.outputBuffer[outKey] = prevOut + res.count;
+                      if (this.spoilageSystem.isItemSpoilable(outKey)) {
+                        this.spoilageSystem.blendMachineOutputFreshness(
+                          m.id,
+                          outKey,
+                          prevOut,
+                          res.count,
+                          craftedFreshness01
+                        );
+                      }
                       this.statsHistory.recordItemProduced(res.item, res.count);
                       emitted += res.count;
                       if (!isBonus) {
@@ -18572,7 +18724,17 @@ export class CapytorioFactoryEngine {
                         ? rollCapytorioQualityUpgrade(reqQuality, effectiveQualityBonus, maxUnlockedQuality)
                         : reqQuality;
                     const outKey = encodeQualityItemKey(rec.result, outQ);
-                    m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + rec.resultCount;
+                    const prevOut = m.outputBuffer[outKey] ?? 0;
+                    m.outputBuffer[outKey] = prevOut + rec.resultCount;
+                    if (this.spoilageSystem.isItemSpoilable(outKey)) {
+                      this.spoilageSystem.blendMachineOutputFreshness(
+                        m.id,
+                        outKey,
+                        prevOut,
+                        rec.resultCount,
+                        craftedFreshness01
+                      );
+                    }
                     this.statsHistory.recordItemProduced(rec.result, rec.resultCount);
                     emitted += rec.resultCount;
                     if (!isBonus) {
@@ -18708,8 +18870,8 @@ export class CapytorioFactoryEngine {
 
               if (storedSciKey) {
                 const freshnessMult =
-                  sciId === 'agricultural_science_pack' && this.swampWorldKernel
-                    ? this.swampWorldKernel.getAgriculturalPackFreshness01(m.id)
+                  sciId === 'agricultural_science_pack'
+                    ? this.spoilageSystem.getAgriculturalPackFreshness01(m.id, storedSciKey)
                     : 1.0;
                 const researchProdMult = 1 + this.getLabProductivityBonusFraction() + mods.prodBonus;
                 m.craftProgress +=
@@ -19239,6 +19401,7 @@ export class CapytorioFactoryEngine {
                 m.pickupLocalX = 0;
                 m.pickupLocalZ = defaultReachDist;
                 if (storageSrc) {
+                  const isSlotContainer = isSlotTrackedOutputContainer(storageSrc);
                   let chosenCand: CapytorioItemId | null = null;
                   let chosenFreshness: number | undefined = undefined;
                   let bestScore = spoilPrio === 'spoiled_first' ? Infinity : -Infinity;
@@ -19259,9 +19422,12 @@ export class CapytorioFactoryEngine {
                         preferredDropLane
                       )
                     ) {
-                      const bucketFresh = this.swampWorldKernel
-                        ? this.swampWorldKernel.getContainerFreshness01(
-                            `m:${storageSrc.id}:out:${cand}`
+                      const bucketFresh = this.spoilageSystem.isItemSpoilable(cand)
+                        ? this.spoilageSystem.getMachineOutputFreshness01(
+                            storageSrc.id,
+                            cand,
+                            isSlotContainer,
+                            spoilPrio
                           )
                         : undefined;
                       if (spoilPrio === 'none') {
@@ -19281,7 +19447,18 @@ export class CapytorioFactoryEngine {
                     targetReady = true;
                     if (shouldGrabNow) {
                       grabbedItem = chosenCand;
-                      grabbedSpoilage01 = chosenFreshness;
+                      if (isSlotContainer && this.spoilageSystem.isItemSpoilable(chosenCand)) {
+                        this.spoilageSystem.extractFromContainerSlots(
+                          CapytorioSpoilageSystem.chestSlotKey(storageSrc.id, chosenCand),
+                          chosenCand,
+                          1,
+                          spoilPrio,
+                          this.spoilageSlotExtractScratch
+                        );
+                        grabbedSpoilage01 = this.spoilageSlotExtractScratch.freshness01;
+                      } else {
+                        grabbedSpoilage01 = chosenFreshness;
+                      }
                       storageSrc.outputBuffer[chosenCand] =
                         (storageSrc.outputBuffer[chosenCand] ?? 1) - 1;
                       if (storageSrc.outputBuffer[chosenCand]! <= 0) {
@@ -19294,6 +19471,8 @@ export class CapytorioFactoryEngine {
             } else if (srcCargoWagon && srcCargoWagon.car.cargoInventory) {
               m.pickupLocalX = 0;
               m.pickupLocalZ = defaultReachDist;
+              let chosenWagonCand: CapytorioItemId | null = null;
+              let bestWagonScore = spoilPrio === 'spoiled_first' ? Infinity : -Infinity;
               for (const k in srcCargoWagon.car.cargoInventory) {
                 const cand = k as CapytorioItemId;
                 if (
@@ -19311,20 +19490,54 @@ export class CapytorioFactoryEngine {
                     preferredDropLane
                   )
                 ) {
-                  targetReady = true;
-                  if (shouldGrabNow) {
-                    const ext = this.railNetwork!.extractFromCargoWagon(
-                      srcCargoWagon.train.id,
-                      srcCargoWagon.car.id,
-                      cand,
-                      1,
-                      this.cargoExtractScratch
-                    );
-                    if (ext && ext.count > 0) {
-                      grabbedItem = ext.itemId;
+                  if (spoilPrio === 'none') {
+                    chosenWagonCand = cand;
+                    break;
+                  }
+                  const wFresh = this.spoilageSystem.isItemSpoilable(cand)
+                    ? this.spoilageSystem.peekContainerSlotFreshness01(
+                        CapytorioSpoilageSystem.wagonSlotKey(
+                          srcCargoWagon.train.id,
+                          srcCargoWagon.car.id,
+                          cand
+                        ),
+                        spoilPrio
+                      )
+                    : undefined;
+                  const score = this.scoreInserterSpoilCandidate(cand, wFresh, spoilPrio);
+                  if (spoilPrio === 'spoiled_first' ? score < bestWagonScore : score > bestWagonScore) {
+                    bestWagonScore = score;
+                    chosenWagonCand = cand;
+                  }
+                }
+              }
+              if (chosenWagonCand) {
+                targetReady = true;
+                if (shouldGrabNow) {
+                  const ext = this.railNetwork!.extractFromCargoWagon(
+                    srcCargoWagon.train.id,
+                    srcCargoWagon.car.id,
+                    chosenWagonCand,
+                    1,
+                    this.cargoExtractScratch
+                  );
+                  if (ext && ext.count > 0) {
+                    grabbedItem = ext.itemId;
+                    if (this.spoilageSystem.isItemSpoilable(ext.itemId)) {
+                      this.spoilageSystem.extractFromContainerSlots(
+                        CapytorioSpoilageSystem.wagonSlotKey(
+                          srcCargoWagon.train.id,
+                          srcCargoWagon.car.id,
+                          ext.itemId
+                        ),
+                        ext.itemId,
+                        ext.count,
+                        spoilPrio,
+                        this.spoilageSlotExtractScratch
+                      );
+                      grabbedSpoilage01 = this.spoilageSlotExtractScratch.freshness01;
                     }
                   }
-                  break;
                 }
               }
             } else if (srcIsLandingPad) {
@@ -19578,16 +19791,36 @@ export class CapytorioFactoryEngine {
                           ) ?? 0) > 0
                         : false;
               if (delivered) {
+                if (dstCargoWagon && this.spoilageSystem.isItemSpoilable(m.holdingItem)) {
+                  this.spoilageSystem.insertIntoContainerSlots(
+                    CapytorioSpoilageSystem.wagonSlotKey(
+                      dstCargoWagon.train.id,
+                      dstCargoWagon.car.id,
+                      m.holdingItem
+                    ),
+                    m.holdingItem,
+                    1,
+                    m.holdingSpoilage01 ?? 1.0
+                  );
+                }
                 if (!dstTarget && !dstIsLandingPad && !dstCargoWagon && !dstLoco && dstKennel) {
                   this.wakeMachinesAroundKennel(dstKennel.gx, dstKennel.gz);
                 }
                 if (isBeltStackDrop && beltStackDropCount > 1) {
                   let extraConsumed = beltStackDropCount - 1;
+                  const stackDropIsSpoilable = this.spoilageSystem.isItemSpoilable(m.holdingItem);
+                  let extraFreshWeight = 0;
+                  let extraFreshSum = 0;
                   if (beltStackFromBelt && srcM) {
                     for (let bi = srcM.beltItems.length - 1; bi >= 0 && extraConsumed > 0; bi--) {
                       const bItem = srcM.beltItems[bi];
                       if (encodeQualityItemKey(bItem.item, bItem.quality) !== m.holdingItem) continue;
                       const sc = bItem.stackCount ?? 1;
+                      const takeSc = Math.min(sc, extraConsumed);
+                      if (stackDropIsSpoilable) {
+                        extraFreshWeight += takeSc;
+                        extraFreshSum += takeSc * (bItem.spoilage01 ?? 1.0);
+                      }
                       if (sc > extraConsumed) {
                         bItem.stackCount = sc - extraConsumed;
                         extraConsumed = 0;
@@ -19597,6 +19830,18 @@ export class CapytorioFactoryEngine {
                       }
                     }
                   } else if (srcM) {
+                    const takeExtra = Math.min(extraConsumed, srcM.outputBuffer[m.holdingItem] ?? 0);
+                    if (takeExtra > 0 && stackDropIsSpoilable && isSlotTrackedOutputContainer(srcM)) {
+                      this.spoilageSystem.extractFromContainerSlots(
+                        CapytorioSpoilageSystem.chestSlotKey(srcM.id, m.holdingItem),
+                        m.holdingItem,
+                        takeExtra,
+                        spoilPrio,
+                        this.spoilageSlotExtractScratch
+                      );
+                      extraFreshWeight += takeExtra;
+                      extraFreshSum += takeExtra * this.spoilageSlotExtractScratch.freshness01;
+                    }
                     const nextAvail = (srcM.outputBuffer[m.holdingItem] ?? 0) - extraConsumed;
                     if (nextAvail <= 0) delete srcM.outputBuffer[m.holdingItem];
                     else srcM.outputBuffer[m.holdingItem] = nextAvail;
@@ -19605,13 +19850,28 @@ export class CapytorioFactoryEngine {
                     if (nextAvail <= 0) delete this.landingPadStorage[m.holdingItem];
                     else this.landingPadStorage[m.holdingItem] = nextAvail;
                   } else if (srcCargoWagon) {
-                    this.railNetwork!.extractFromCargoWagon(
+                    const ext = this.railNetwork!.extractFromCargoWagon(
                       srcCargoWagon.train.id,
                       srcCargoWagon.car.id,
                       m.holdingItem,
                       extraConsumed,
                       this.cargoExtractScratch
                     );
+                    if (ext && ext.count > 0 && stackDropIsSpoilable) {
+                      this.spoilageSystem.extractFromContainerSlots(
+                        CapytorioSpoilageSystem.wagonSlotKey(
+                          srcCargoWagon.train.id,
+                          srcCargoWagon.car.id,
+                          m.holdingItem
+                        ),
+                        m.holdingItem,
+                        ext.count,
+                        spoilPrio,
+                        this.spoilageSlotExtractScratch
+                      );
+                      extraFreshWeight += ext.count;
+                      extraFreshSum += ext.count * this.spoilageSlotExtractScratch.freshness01;
+                    }
                   } else if (srcKennel) {
                     this.sausageDogSystem?.takeSingleItemFromKennel?.(
                       srcKennel.id,
@@ -19619,6 +19879,16 @@ export class CapytorioFactoryEngine {
                       extraConsumed
                     );
                     this.wakeMachinesAroundKennel(srcKennel.gx, srcKennel.gz);
+                  }
+                  if (stackDropIsSpoilable && extraFreshWeight > 0 && dstTarget && dstTarget.beltItems.length > 0) {
+                    const dropped = dstTarget.beltItems[dstTarget.beltItems.length - 1];
+                    if (dropped && dropped.item === m.holdingItem) {
+                      const baseF = m.holdingSpoilage01 ?? 1.0;
+                      dropped.spoilage01 = Math.max(
+                        0,
+                        Math.min(1, (baseF + extraFreshSum) / (1 + extraFreshWeight))
+                      );
+                    }
                   }
                 } else if (effectiveStack > 1) {
                   const srcIsContainerM =
@@ -19635,6 +19905,8 @@ export class CapytorioFactoryEngine {
                       srcM!.variantItemId === 'landing_pad_unloading_bay' ||
                       srcM!.variantItemId === 'asteroid_collector');
                   if (srcIsContainerM || srcIsLandingPad || srcCargoWagon || srcKennel) {
+                    const extraIsSpoilable = this.spoilageSystem.isItemSpoilable(m.holdingItem);
+                    const srcIsSlotM = srcIsContainerM && isSlotTrackedOutputContainer(srcM!);
                     for (let extra = 1; extra < effectiveStack; extra++) {
                       const avail = srcIsContainerM
                         ? (srcM!.outputBuffer[m.holdingItem] ?? 0)
@@ -19644,6 +19916,24 @@ export class CapytorioFactoryEngine {
                             ? (srcCargoWagon.car.cargoInventory?.[m.holdingItem] ?? 0)
                             : (srcKennel?.storage?.[m.holdingItem] ?? 0);
                       if (avail <= 0) break;
+
+                      const extraFreshness01 = extraIsSpoilable
+                        ? srcIsSlotM
+                          ? this.spoilageSystem.peekContainerSlotFreshness01(
+                              CapytorioSpoilageSystem.chestSlotKey(srcM!.id, m.holdingItem),
+                              spoilPrio
+                            )
+                          : srcCargoWagon
+                            ? this.spoilageSystem.peekContainerSlotFreshness01(
+                                CapytorioSpoilageSystem.wagonSlotKey(
+                                  srcCargoWagon.train.id,
+                                  srcCargoWagon.car.id,
+                                  m.holdingItem
+                                ),
+                                spoilPrio
+                              )
+                            : (m.holdingSpoilage01 ?? 1.0)
+                        : m.holdingSpoilage01;
 
                       const extraDelivered = dstTarget
                         ? this.tryAcceptItemIntoTarget(
@@ -19655,7 +19945,7 @@ export class CapytorioFactoryEngine {
                             undefined,
                             true,
                             undefined,
-                            m.holdingSpoilage01
+                            extraFreshness01
                           )
                         : dstIsLandingPad
                           ? this.tryAcceptItemIntoLandingPad(m.holdingItem, 1)
@@ -19683,13 +19973,48 @@ export class CapytorioFactoryEngine {
                                 : false;
                       if (!extraDelivered) break;
 
+                      if (dstCargoWagon && extraIsSpoilable) {
+                        this.spoilageSystem.insertIntoContainerSlots(
+                          CapytorioSpoilageSystem.wagonSlotKey(
+                            dstCargoWagon.train.id,
+                            dstCargoWagon.car.id,
+                            m.holdingItem
+                          ),
+                          m.holdingItem,
+                          1,
+                          extraFreshness01 ?? 1.0
+                        );
+                      }
+
                       if (srcIsContainerM) {
+                        if (srcIsSlotM && extraIsSpoilable) {
+                          this.spoilageSystem.extractFromContainerSlots(
+                            CapytorioSpoilageSystem.chestSlotKey(srcM!.id, m.holdingItem),
+                            m.holdingItem,
+                            1,
+                            spoilPrio,
+                            this.spoilageSlotExtractScratch
+                          );
+                        }
                         srcM!.outputBuffer[m.holdingItem] = avail - 1;
                         if (avail - 1 <= 0) delete srcM!.outputBuffer[m.holdingItem];
                       } else if (srcIsLandingPad) {
                         this.landingPadStorage[m.holdingItem] = avail - 1;
                         if (avail - 1 <= 0) delete this.landingPadStorage[m.holdingItem];
                       } else if (srcCargoWagon) {
+                        if (extraIsSpoilable) {
+                          this.spoilageSystem.extractFromContainerSlots(
+                            CapytorioSpoilageSystem.wagonSlotKey(
+                              srcCargoWagon.train.id,
+                              srcCargoWagon.car.id,
+                              m.holdingItem
+                            ),
+                            m.holdingItem,
+                            1,
+                            spoilPrio,
+                            this.spoilageSlotExtractScratch
+                          );
+                        }
                         this.railNetwork!.extractFromCargoWagon(
                           srcCargoWagon.train.id,
                           srcCargoWagon.car.id,
@@ -19916,8 +20241,55 @@ export class CapytorioFactoryEngine {
       }
       this.lavaWorldKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
       this.zappyWorldKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
-      this.swampWorldKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
+      this.isSteppingEngineTick = true;
+      try {
+        this.swampWorldKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
+      } finally {
+        this.isSteppingEngineTick = false;
+      }
       this.penguinWorldKernel?.step(this, clampedDt, this.heroLx, this.heroLz, callbacks);
+      // Cross-surface Factorio 2.1.26 Spoilage & Freshness step (active on ALL surfaces including Capys World Biolabs)
+      let wagonRefCount = 0;
+      if (this.railNetwork) {
+        const trains = this.railNetwork.getAllTrains();
+        for (let ti = 0; ti < trains.length; ti++) {
+          const tr = trains[ti];
+          for (let ci = 0; ci < tr.cars.length; ci++) {
+            const car = tr.cars[ci];
+            if (car.kind !== 'cargo_wagon' || !car.cargoInventory) continue;
+            const slot = this.spoilageWagonsScratch[wagonRefCount];
+            const gx = Math.round(car.lx / CAPYTORIO_TILE_SIZE);
+            const gz = Math.round(car.lz / CAPYTORIO_TILE_SIZE);
+            if (slot) {
+              slot.trainId = tr.id;
+              slot.carId = car.id;
+              slot.gx = gx;
+              slot.gz = gz;
+              slot.cargoInventory = car.cargoInventory;
+            } else {
+              this.spoilageWagonsScratch.push({
+                trainId: tr.id,
+                carId: car.id,
+                gx,
+                gz,
+                cargoInventory: car.cargoInventory,
+              });
+            }
+            wagonRefCount++;
+          }
+        }
+      }
+      this.spoilageWagonsScratch.length = wagonRefCount;
+      this.spoilageSystem.step(
+        clampedDt,
+        this.machineStepList,
+        this.pocketItems,
+        Math.round(this.heroLx / CAPYTORIO_TILE_SIZE),
+        Math.round(this.heroLz / CAPYTORIO_TILE_SIZE),
+        wagonRefCount > 0 ? this.spoilageWagonsScratch : null,
+        this.botNetwork,
+        this.spoilageHatchEggCallback
+      );
       this.orbitalLogistics?.stepSiloTimers(this, clampedDt);
       profSubStart('capy_world_spills');
       this.stepSpilledItems(clampedDt);

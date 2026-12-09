@@ -44,6 +44,7 @@ import {
   buildCapytorioSaveEnvelopeMeta,
   isCapytorioSaveEnvelope,
   type CapytorioSaveEnvelope,
+  type CapytorioSavedSpoilageState,
   type CapytorioSerializedMachine,
   type CapytorioSerializedSpilledItem,
   type CapytorioSharedPlayerState,
@@ -190,11 +191,17 @@ export interface CapytorioSerializerHost {
   serializeVehicles?(): CapytorioVehiclesSerializedData | undefined;
   serializeSausageDogs?(): CapytorioSausageDogsSerializedData | undefined;
   serializePlanetExtensions?(): import('../planets/CapytorioPlanetContracts').CapytorioPlanetSerializedExtensions | undefined;
+  serializeSpoilageState?(): CapytorioSavedSpoilageState | undefined;
   hydrateRails?(data: CapytorioRailsSerializedData | undefined): void;
   hydrateVehicles?(data: CapytorioVehiclesSerializedData | undefined): void;
   hydrateSausageDogs?(data: CapytorioSausageDogsSerializedData | undefined): void;
   hydratePlanetExtensions?(
     data: import('../planets/CapytorioPlanetContracts').CapytorioPlanetSerializedExtensions | undefined
+  ): void;
+  hydrateSpoilageState?(
+    data: CapytorioSavedSpoilageState | undefined,
+    legacyFreshnessBuckets: ReadonlyArray<[string, number]> | undefined,
+    machineIdMap: ReadonlyMap<number, number>
   ): void;
   markHydratedAndRecomputePower(): void;
 }
@@ -222,12 +229,41 @@ export function serializeCapytorioSurfaceSnapshot(
     host.circuitNetwork && host.circuitNetwork.wires.length > 0
       ? host.circuitNetwork.wires.map((w) => ({ ...w }))
       : undefined;
-  const circuitReferencedIds = circuitWiresOut ? new Set<number>() : null;
-  if (circuitWiresOut && circuitReferencedIds) {
+  const spoilageStateOut = host.serializeSpoilageState?.();
+  const referencedIds =
+    circuitWiresOut || spoilageStateOut ? new Set<number>() : null;
+  if (circuitWiresOut && referencedIds) {
     for (let i = 0; i < circuitWiresOut.length; i++) {
       const w = circuitWiresOut[i];
-      circuitReferencedIds.add(w.machineIdA);
-      circuitReferencedIds.add(w.machineIdB);
+      referencedIds.add(w.machineIdA);
+      referencedIds.add(w.machineIdB);
+    }
+  }
+  if (spoilageStateOut && referencedIds) {
+    const addKeyRef = (key: string) => {
+      if (key.startsWith('c:') || key.startsWith('m:')) {
+        const c2 = key.indexOf(':', 2);
+        if (c2 > 2) {
+          const mid = Number(key.slice(2, c2));
+          if (Number.isFinite(mid)) referencedIds.add(mid);
+        }
+      } else if (key.startsWith('silo:')) {
+        const c2 = key.indexOf(':', 5);
+        if (c2 > 5) {
+          const mid = Number(key.slice(5, c2));
+          if (Number.isFinite(mid)) referencedIds.add(mid);
+        }
+      }
+    };
+    if (spoilageStateOut.slotStacks) {
+      for (let i = 0; i < spoilageStateOut.slotStacks.length; i++) {
+        addKeyRef(spoilageStateOut.slotStacks[i][0]);
+      }
+    }
+    if (spoilageStateOut.buckets) {
+      for (let i = 0; i < spoilageStateOut.buckets.length; i++) {
+        addKeyRef(spoilageStateOut.buckets[i][0]);
+      }
     }
   }
 
@@ -260,7 +296,7 @@ export function serializeCapytorioSurfaceSnapshot(
         : undefined;
 
     machinesOut.push({
-      ...(circuitReferencedIds?.has(m.id) ? { id: m.id } : {}),
+      ...(referencedIds?.has(m.id) ? { id: m.id } : {}),
       type: m.type,
       ...(resolvedVariant !== starterVariant ? { variantItemId: resolvedVariant } : {}),
       ...(Math.abs(machineTierMult - defaultTierMult) > 1e-4 ? { tierMult: machineTierMult } : {}),
@@ -525,6 +561,7 @@ export function serializeCapytorioSurfaceSnapshot(
     ...(vehiclesOut ? { vehicles: vehiclesOut } : {}),
     ...(sausageDogsOut ? { sausageDogs: sausageDogsOut } : {}),
     ...(planetExtensionsOut ? { planetExtensions: planetExtensionsOut } : {}),
+    ...(spoilageStateOut ? { spoilageState: spoilageStateOut } : {}),
     ...(surfaceTileOverlaysOut ? { tileOverlays: surfaceTileOverlaysOut } : {}),
     ...(clearedCliffsOut ? { clearedCliffs: clearedCliffsOut } : {}),
     ...(depletionsOut ? { depletions: depletionsOut } : {}),
@@ -1711,6 +1748,12 @@ export function hydrateCapytorioSurfaceSnapshot(
       host.registerMachineOccupancy(machine);
     }
   }
+
+  host.hydrateSpoilageState?.(
+    raw.spoilageState,
+    raw.planetExtensions?.swampWorld?.freshnessBuckets,
+    serializedMachineIdMap
+  );
 
   if (host.circuitNetwork) {
     host.circuitNetwork.clearAllWires();

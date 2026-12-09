@@ -160,6 +160,18 @@ export interface BotNetworkCallbacks {
     toQuality: CapytorioQualityId
   ) => boolean;
   onRepairMachine?: (machineId: number) => boolean;
+  onLogisticPickup?: (
+    srcMachineId: number,
+    item: CapytorioItemId,
+    qty: number,
+    fromOutputBuffer: boolean
+  ) => number;
+  onLogisticDropoff?: (
+    dstMachineId: number,
+    item: CapytorioItemId,
+    qty: number,
+    freshness01: number
+  ) => void;
 }
 
 export interface BotNetworkSnapshot {
@@ -216,6 +228,7 @@ export class CapytorioBotNetwork {
   public readonly targetTrainId = new Int32Array(CAPYTORIO_MAX_FLYING_BOTS);
   public readonly targetCarId = new Int32Array(CAPYTORIO_MAX_FLYING_BOTS);
   public readonly carryCount = new Int32Array(CAPYTORIO_MAX_FLYING_BOTS);
+  public readonly carryFreshness01 = new Float32Array(CAPYTORIO_MAX_FLYING_BOTS).fill(1.0);
   public readonly carryItem: Array<CapytorioItemId | null> = new Array(CAPYTORIO_MAX_FLYING_BOTS).fill(null);
   public readonly taskKind: Array<
     'logistic' | 'build' | 'deconstruct' | 'upgrade' | 'upgrade_rolling_stock' | 'repair' | null
@@ -679,13 +692,20 @@ export class CapytorioBotNetwork {
           const avail = Math.floor(src.outputBuffer[item] ?? src.inputBuffer[item] ?? 0);
           const take = Math.min(this.carryCount[i], avail);
           if (take > 0) {
+            let fromOutput = false;
             if ((src.outputBuffer[item] ?? 0) >= take) {
               src.outputBuffer[item] = (src.outputBuffer[item] ?? 0) - take;
               if ((src.outputBuffer[item] ?? 0) <= 0) delete src.outputBuffer[item];
+              fromOutput = true;
             } else {
               src.inputBuffer[item] = (src.inputBuffer[item] ?? 0) - take;
               if ((src.inputBuffer[item] ?? 0) <= 0) delete src.inputBuffer[item];
             }
+            const pickedFresh = callbacks?.onLogisticPickup?.(src.id, item, take, fromOutput);
+            this.carryFreshness01[i] =
+              typeof pickedFresh === 'number' && Number.isFinite(pickedFresh)
+                ? Math.max(0, Math.min(1, pickedFresh))
+                : 1.0;
             this.carryCount[i] = take;
             this.targetX[i] = dst.gx;
             this.targetZ[i] = dst.gz;
@@ -701,6 +721,7 @@ export class CapytorioBotNetwork {
           const item = this.carryItem[i];
           if (dst && item && this.carryCount[i] > 0) {
             dst.outputBuffer[item] = (dst.outputBuffer[item] ?? 0) + this.carryCount[i];
+            callbacks?.onLogisticDropoff?.(dst.id, item, this.carryCount[i], this.carryFreshness01[i]);
           }
         } else if (kind === 'build' && this.taskGhost[i]) {
           const ghost = this.taskGhost[i]!;
@@ -748,6 +769,7 @@ export class CapytorioBotNetwork {
         this.botState[i] = BOT_STATE_IDLE;
         this.carryItem[i] = null;
         this.carryCount[i] = 0;
+        this.carryFreshness01[i] = 1.0;
         this.taskKind[i] = null;
         this.taskGhost[i] = null;
         this.taskUpgradeVariant[i] = null;

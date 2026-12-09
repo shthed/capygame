@@ -31,6 +31,10 @@ import type {
   CapytorioMachine,
   CapytorioStepCallbacks,
 } from '../../sim/CapytorioFactoryEngine';
+import {
+  CapytorioSpoilageSystem,
+  getEffectiveSpoilDurationSec,
+} from '../../sim/CapytorioSpoilageSystem';
 import type {
   CapytorioDamageType,
   CapytorioSausageDogState,
@@ -97,16 +101,7 @@ function applyMarshHoundResistance(rawDamage: number, damageType: CapytorioDamag
   return Math.max(1, rawDamage * (1 - resistPct / 100));
 }
 
-export function getEffectiveSpoilDurationSec(
-  itemId: CapytorioItemId,
-  quality: CapytorioQualityId = 'normal'
-): number {
-  const meta = getCapytorioItemMeta(itemId);
-  if (!meta.spoilTicks || meta.spoilTicks <= 0) return 0;
-  const baseSec = meta.spoilTicks / 60;
-  const mult = getCapytorioQualityInfo(quality).statMultiplier;
-  return baseSec * mult;
-}
+export { getEffectiveSpoilDurationSec };
 
 interface MarshHoundRuntime {
   state: CapytorioSausageDogState;
@@ -118,6 +113,30 @@ interface MarshHoundRuntime {
 
 export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandle {
   public readonly planetId = 'swamp_world' as const;
+
+  // Cross-surface spoilage engine owned by CapytorioFactoryEngine (bound on attach so zero duplication occurs)
+  private boundSpoilage: CapytorioSpoilageSystem | null = null;
+  private standaloneStepEngine: CapytorioFactoryEngine | null = null;
+  private readonly standaloneHatchCallback = (
+    eggItemId: 'sausage_pup' | 'swamp_pup',
+    gx: number,
+    gz: number
+  ): 'hatch_meadow_dog' | 'hatch_swamp_dog' | 'spoilage' => {
+    const eng = this.standaloneStepEngine;
+    if (!eng || eng.peacefulSausageDogs) return 'spoilage';
+    if (eggItemId === 'sausage_pup') {
+      const dogSys = eng.getSausageDogSystem();
+      if (dogSys) {
+        dogSys.spawnTestRaid(gx, gz, {
+          isTileWater: (tx, tz) => eng.isTileWater(tx, tz),
+          isTileSolidForDogs: (tx, tz) => eng.isTileSolidForDogs(tx, tz),
+        });
+      }
+      return 'hatch_meadow_dog';
+    }
+    this.spawnTestSwampDog(eng, gx, gz);
+    return 'hatch_swamp_dog';
+  };
 
   // Zero-alloc parallel arrays for Agricultural tower harvest timers
   private readonly farmMachineIds: number[] = [];
@@ -135,7 +154,7 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
   private readonly rocketCooldownSecs: number[] = [];
   private readonly rocketIdxByMachineId = new Map<number, number>();
 
-  // Zero-alloc per-container freshness maps (`freshness01 in [0..1]`), auto-pruned when emptied or demolished
+  // Local fallback freshness maps used only if methods are called before engine attach
   private readonly machineInFreshness = new Map<number, Map<string, number>>();
   private readonly machineOutFreshness = new Map<number, Map<string, number>>();
   private readonly pocketFreshness = new Map<string, number>();
@@ -285,7 +304,37 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
     return map;
   }
 
+  public bindSpoilageSystem(spoilageSystem: unknown): void {
+    const sys = spoilageSystem instanceof CapytorioSpoilageSystem ? spoilageSystem : null;
+    this.boundSpoilage = sys;
+    if (!sys) return;
+    // Migrate any pre-attach freshness buckets into the engine's unified spoilageSystem
+    for (const [mid, map] of this.machineInFreshness.entries()) {
+      for (const [itemKey, f] of map.entries()) {
+        sys.setContainerFreshness01(`m:${mid}:in:${itemKey}`, f);
+      }
+    }
+    for (const [mid, map] of this.machineOutFreshness.entries()) {
+      for (const [itemKey, f] of map.entries()) {
+        sys.setContainerFreshness01(`m:${mid}:out:${itemKey}`, f);
+      }
+    }
+    for (const [itemKey, f] of this.pocketFreshness.entries()) {
+      sys.setContainerFreshness01(`p:${itemKey}`, f);
+    }
+    for (const [k, f] of this.otherFreshness.entries()) {
+      sys.setContainerFreshness01(k, f);
+    }
+    this.machineInFreshness.clear();
+    this.machineOutFreshness.clear();
+    this.pocketFreshness.clear();
+    this.otherFreshness.clear();
+  }
+
   public getContainerFreshness01(bucketKey: string): number {
+    if (this.boundSpoilage) {
+      return this.boundSpoilage.getContainerFreshness01(bucketKey);
+    }
     if (bucketKey.startsWith('p:')) {
       return this.pocketFreshness.get(bucketKey.slice(2)) ?? 1.0;
     }
@@ -308,6 +357,10 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
   }
 
   public setContainerFreshness01(bucketKey: string, freshness01: number): void {
+    if (this.boundSpoilage) {
+      this.boundSpoilage.setContainerFreshness01(bucketKey, freshness01);
+      return;
+    }
     const clamped = Math.max(0, Math.min(1, Number.isFinite(freshness01) ? freshness01 : 1));
     if (bucketKey.startsWith('p:')) {
       this.pocketFreshness.set(bucketKey.slice(2), clamped);
@@ -338,6 +391,9 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
   }
 
   public getAgriculturalPackFreshness01(machineId: number): number {
+    if (this.boundSpoilage) {
+      return this.boundSpoilage.getAgriculturalPackFreshness01(machineId);
+    }
     const f = this.machineInFreshness.get(machineId)?.get('agricultural_science_pack') ?? 1.0;
     return Math.max(0.1, Math.min(1.0, f));
   }
@@ -645,7 +701,11 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
       const yieldCount = crop === 'wood' ? 4 : AG_TOWER_FRUIT_YIELD;
       const actualAdded = Math.min(outRoom, yieldCount);
       tower.outputBuffer[outItem] = curOut + actualAdded;
-      this.getOrCreateMachineFreshnessMap(this.machineOutFreshness, tower.id).set(outItem, 1.0);
+      if (this.boundSpoilage) {
+        this.boundSpoilage.blendMachineOutputFreshness(tower.id, outItem, curOut, actualAdded, 1.0);
+      } else {
+        this.getOrCreateMachineFreshnessMap(this.machineOutFreshness, tower.id).set(outItem, 1.0);
+      }
       this.totalFruitHarvested += actualAdded;
       callbacks?.onMilestoneItem?.(outItem, actualAdded);
     }
@@ -676,7 +736,10 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
         if (this.kennelStarveSecs[idx] >= CAPTIVE_KENNEL_STARVE_SEC) {
           this.kennelStarveSecs[idx] = 0;
           if (!engine.peacefulSausageDogs) {
-            this.hatchEggAt(engine, 'sausage_pup', kennel.gx + 2, kennel.gz + 2);
+            const outcome = this.hatchEggAt(engine, 'sausage_pup', kennel.gx + 2, kennel.gz + 2);
+            if (outcome !== 'spoilage' && this.boundSpoilage) {
+              this.boundSpoilage.totalEggsHatched += 1;
+            }
           }
         }
         continue;
@@ -696,11 +759,20 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
         else kennel.inputBuffer.bio_nectar = nextBio;
       }
 
-      kennel.outputBuffer.sausage_pup = Math.min(
-        CAPTIVE_KENNEL_OUTPUT_CAP,
-        curEggs + CAPTIVE_KENNEL_EGG_YIELD
-      );
-      this.getOrCreateMachineFreshnessMap(this.machineOutFreshness, kennel.id).set('sausage_pup', 1.0);
+      const nextEggs = Math.min(CAPTIVE_KENNEL_OUTPUT_CAP, curEggs + CAPTIVE_KENNEL_EGG_YIELD);
+      const addedEggs = Math.max(0, nextEggs - curEggs);
+      kennel.outputBuffer.sausage_pup = nextEggs;
+      if (this.boundSpoilage) {
+        this.boundSpoilage.blendMachineOutputFreshness(
+          kennel.id,
+          'sausage_pup',
+          curEggs,
+          addedEggs,
+          1.0
+        );
+      } else {
+        this.getOrCreateMachineFreshnessMap(this.machineOutFreshness, kennel.id).set('sausage_pup', 1.0);
+      }
       this.totalSausagePupsProduced += CAPTIVE_KENNEL_EGG_YIELD;
     }
   }
@@ -1169,47 +1241,69 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
     this.stepAgriculturalTowers(engine, safeDt, callbacks);
     this.stepCaptiveKennels(engine, safeDt);
 
-    // 3. Step authentic Factorio 2.0 real-time Spoilage across ALL 4 locations:
-    //    (a) Belts, (b) Machine input/output buffers & Chests, (c) Player pockets
+    // 3. Step real-time Spoilage only if standalone (when attached to engine, engine.spoilageSystem owns all surfaces)
     const heroGx = Math.round(heroLx / CAPYTORIO_TILE_SIZE);
     const heroGz = Math.round(heroLz / CAPYTORIO_TILE_SIZE);
-    this.stepBeltSpoilage(engine, safeDt);
-    for (let i = 0; i < this.cachedContainerMachines.length; i++) {
-      const m = this.cachedContainerMachines[i];
+    if (!this.boundSpoilage && engine.spoilageSystem) {
+      this.bindSpoilageSystem(engine.spoilageSystem);
+    }
+    if (this.boundSpoilage) {
+      if (!engine.isSteppingEngineTick) {
+        this.standaloneStepEngine = engine;
+        try {
+          this.boundSpoilage.step(
+            safeDt,
+            engine.machines.values(),
+            engine.getPocketItemsRef(),
+            heroGx,
+            heroGz,
+            null,
+            engine.botNetwork,
+            this.standaloneHatchCallback
+          );
+        } finally {
+          this.standaloneStepEngine = null;
+        }
+      }
+    } else {
+      this.stepBeltSpoilage(engine, safeDt);
+      for (let i = 0; i < this.cachedContainerMachines.length; i++) {
+        const m = this.cachedContainerMachines[i];
+        this.stepBufferSpoilage(
+          engine,
+          m.inputBuffer,
+          this.machineInFreshness.get(m.id),
+          this.machineInFreshness,
+          'machine',
+          m.id,
+          m.gx,
+          m.gz,
+          safeDt
+        );
+        this.stepBufferSpoilage(
+          engine,
+          m.outputBuffer,
+          this.machineOutFreshness.get(m.id),
+          this.machineOutFreshness,
+          'machine',
+          m.id,
+          m.gx,
+          m.gz,
+          safeDt
+        );
+      }
       this.stepBufferSpoilage(
         engine,
-        m.inputBuffer,
-        this.machineInFreshness.get(m.id),
-        this.machineInFreshness,
-        'machine',
-        m.id,
-        m.gx,
-        m.gz,
-        safeDt
-      );
-      this.stepBufferSpoilage(
-        engine,
-        m.outputBuffer,
-        this.machineOutFreshness.get(m.id),
-        this.machineOutFreshness,
-        'machine',
-        m.id,
-        m.gx,
-        m.gz,
+        engine.getPocketItemsRef(),
+        this.pocketFreshness,
+        null,
+        'pocket',
+        null,
+        heroGx,
+        heroGz,
         safeDt
       );
     }
-    this.stepBufferSpoilage(
-      engine,
-      engine.getPocketItemsRef(),
-      this.pocketFreshness,
-      null,
-      'pocket',
-      null,
-      heroGx,
-      heroGz,
-      safeDt
-    );
 
     // 4. Step non-lethal Swamp World Swamp Dogs (patrolling / splashing through shallow marshes)
     for (let i = 0; i < this.swampDogs.length; i++) {
@@ -1280,6 +1374,9 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
   }
 
   public drainRecentSpoilageEvents(): CapytorioSwampWorldSpoilageEvent[] {
+    if (this.boundSpoilage) {
+      return this.boundSpoilage.drainRecentSpoilageEvents();
+    }
     if (this.recentSpoilageEvents.length === 0) return [];
     const copy = this.recentSpoilageEvents.slice();
     this.recentSpoilageEvents.length = 0;
@@ -1297,8 +1394,8 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
     return {
       activeSwampDogs: this.swampDogs.length,
       totalFruitHarvested: this.totalFruitHarvested,
-      totalItemsSpoiled: this.totalItemsSpoiled,
-      totalEggsHatched: this.totalEggsHatched,
+      totalItemsSpoiled: this.boundSpoilage ? this.boundSpoilage.totalItemsSpoiled : this.totalItemsSpoiled,
+      totalEggsHatched: this.boundSpoilage ? this.boundSpoilage.totalEggsHatched : this.totalEggsHatched,
       totalSausagePupsProduced: this.totalSausagePupsProduced,
       totalRocketsFired: this.totalRocketsFired,
     };
@@ -1315,21 +1412,24 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
       });
     }
     const freshnessBuckets: Array<[string, number]> = [];
-    for (const [mid, map] of this.machineInFreshness.entries()) {
-      for (const [itemKey, f] of map.entries()) {
-        freshnessBuckets.push([`m:${mid}:in:${itemKey}`, Math.round(f * 1000) / 1000]);
+    // When bound to engine.spoilageSystem, canonical spoilageState owns all freshness persistence
+    if (!this.boundSpoilage) {
+      for (const [mid, map] of this.machineInFreshness.entries()) {
+        for (const [itemKey, f] of map.entries()) {
+          freshnessBuckets.push([`m:${mid}:in:${itemKey}`, Math.round(f * 1000) / 1000]);
+        }
       }
-    }
-    for (const [mid, map] of this.machineOutFreshness.entries()) {
-      for (const [itemKey, f] of map.entries()) {
-        freshnessBuckets.push([`m:${mid}:out:${itemKey}`, Math.round(f * 1000) / 1000]);
+      for (const [mid, map] of this.machineOutFreshness.entries()) {
+        for (const [itemKey, f] of map.entries()) {
+          freshnessBuckets.push([`m:${mid}:out:${itemKey}`, Math.round(f * 1000) / 1000]);
+        }
       }
-    }
-    for (const [itemKey, f] of this.pocketFreshness.entries()) {
-      freshnessBuckets.push([`p:${itemKey}`, Math.round(f * 1000) / 1000]);
-    }
-    for (const [k, f] of this.otherFreshness.entries()) {
-      freshnessBuckets.push([k, Math.round(f * 1000) / 1000]);
+      for (const [itemKey, f] of this.pocketFreshness.entries()) {
+        freshnessBuckets.push([`p:${itemKey}`, Math.round(f * 1000) / 1000]);
+      }
+      for (const [k, f] of this.otherFreshness.entries()) {
+        freshnessBuckets.push([k, Math.round(f * 1000) / 1000]);
+      }
     }
     return {
       ...(activeSwampDogs.length > 0 ? { activeSwampDogs } : {}),
@@ -1347,7 +1447,9 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
   public hydrate(data: CapytorioSwampWorldSerializedData | null | undefined): void {
     this.reset();
     if (!data || typeof data !== 'object') return;
-    if (Array.isArray(data.freshnessBuckets)) {
+    // When bound to engine.spoilageSystem, CapytorioSerializer already migrated legacy freshnessBuckets
+    // with exact serializedMachineIdMap remapping; never overwrite remapped spoilageState here.
+    if (!this.boundSpoilage && Array.isArray(data.freshnessBuckets)) {
       for (let i = 0; i < data.freshnessBuckets.length; i++) {
         const entry = data.freshnessBuckets[i];
         if (Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[1] === 'number') {
@@ -1380,10 +1482,18 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
       this.totalFruitHarvested = Math.max(0, Math.floor(data.totalFruitHarvested));
     }
     if (typeof data.totalItemsSpoiled === 'number' && Number.isFinite(data.totalItemsSpoiled)) {
-      this.totalItemsSpoiled = Math.max(0, Math.floor(data.totalItemsSpoiled));
+      const legacySpoiled = Math.max(0, Math.floor(data.totalItemsSpoiled));
+      this.totalItemsSpoiled = legacySpoiled;
+      if (this.boundSpoilage && this.boundSpoilage.totalItemsSpoiled === 0 && legacySpoiled > 0) {
+        this.boundSpoilage.totalItemsSpoiled = legacySpoiled;
+      }
     }
     if (typeof data.totalEggsHatched === 'number' && Number.isFinite(data.totalEggsHatched)) {
-      this.totalEggsHatched = Math.max(0, Math.floor(data.totalEggsHatched));
+      const legacyHatched = Math.max(0, Math.floor(data.totalEggsHatched));
+      this.totalEggsHatched = legacyHatched;
+      if (this.boundSpoilage && this.boundSpoilage.totalEggsHatched === 0 && legacyHatched > 0) {
+        this.boundSpoilage.totalEggsHatched = legacyHatched;
+      }
     }
     if (
       typeof data.totalSausagePupsProduced === 'number' &&

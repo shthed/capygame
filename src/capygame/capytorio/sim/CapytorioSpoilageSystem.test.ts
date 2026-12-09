@@ -1,0 +1,211 @@
+import test, { before } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  RECIPE_BY_ID,
+  ensureCapytorioCatalogLoaded,
+} from '../core/CapytorioData.ts';
+import { DEFAULT_CAPYTORIO_SURFACE_PROPERTIES } from './CapytorioSurfaceState.ts';
+import { CapytorioFactoryEngine } from './CapytorioFactoryEngine.ts';
+import {
+  CapytorioSpoilageSystem,
+  getEffectiveSpoilDurationSec,
+} from './CapytorioSpoilageSystem.ts';
+
+before(async () => {
+  await ensureCapytorioCatalogLoaded();
+});
+
+test('Factorio parity wave 3: cross-surface spoilage runs on Capys World (Biolab freshness scaling without SwampWorldKernel)', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  assert.equal(engine.surfaceId, 'capys_world');
+  assert.equal(engine.swampWorldKernel, null, 'SwampWorldKernel must NOT be attached on Capys World');
+
+  engine.placeMachine('substation', 0, -4, 0);
+  engine.placeMachine('solar_panel', 4, -4, 0);
+  const biolab = engine.placeMachine('biolab', 0, 0, 0).machine!;
+  biolab.inputBuffer.agricultural_science_pack = 10;
+  // Seed 25% freshness on Capys World Biolab
+  engine.spoilageSystem.setContainerFreshness01(`m:${biolab.id}:in:agricultural_science_pack`, 0.25);
+
+  // Research carbon_fiber (consumes agricultural_science_pack directly on Capys World Biolab)
+  engine.unlockedTechs.add('agricultural_science_pack');
+  engine.unlockedTechs.add('biochamber');
+  assert.equal(engine.selectActiveTech('carbon_fiber'), true, 'carbon_fiber must be selectable');
+
+  engine.step(0.1);
+  const staleProgress = biolab.craftProgress;
+  const freshAfterTick = engine.spoilageSystem.getAgriculturalPackFreshness01(biolab.id);
+  assert.ok(
+    freshAfterTick < 0.25,
+    `Agricultural science pack must actively spoil on Capys World without SwampWorldKernel (got ${freshAfterTick})`
+  );
+
+  // Compare against 100% fresh pack on Capys World Biolab
+  biolab.craftProgress = 0;
+  engine.spoilageSystem.setContainerFreshness01(`m:${biolab.id}:in:agricultural_science_pack`, 1.0);
+  engine.step(0.1);
+  const freshProgress = biolab.craftProgress;
+  assert.ok(
+    freshProgress > staleProgress * 3.5,
+    `100% fresh pack must advance Capys World Biolab ~4x faster than 25% pack (stale=${staleProgress.toFixed(4)}, fresh=${freshProgress.toFixed(4)})`
+  );
+});
+
+test('Factorio parity wave 3: per-slot chest stack freshness preserves exact stacks for spoiled_first & freshest_first inserters', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  engine.placeMachine('substation', 0, -4, 0);
+  engine.placeMachine('solar_panel', 4, -4, 0);
+
+  const chest = engine.placeMachine('steel_chest', 0, 0, 0).machine!;
+  // Insert two distinct freshness stacks of yuzu_mash: 5 at 20% freshness and 5 at 90% freshness
+  chest.outputBuffer.yuzu_mash = 10;
+  const cKey = CapytorioSpoilageSystem.chestSlotKey(chest.id, 'yuzu_mash');
+  engine.spoilageSystem.insertIntoContainerSlots(cKey, 'yuzu_mash', 5, 0.2);
+  engine.spoilageSystem.insertIntoContainerSlots(cKey, 'yuzu_mash', 5, 0.9);
+
+  assert.ok(
+    Math.abs(engine.spoilageSystem.peekContainerSlotFreshness01(cKey, 'spoiled_first') - 0.2) < 1e-3,
+    'spoiled_first peek must report oldest stack (0.20)'
+  );
+  assert.ok(
+    Math.abs(engine.spoilageSystem.peekContainerSlotFreshness01(cKey, 'freshest_first') - 0.9) < 1e-3,
+    'freshest_first peek must report freshest stack (0.90)'
+  );
+
+  // Place spoiled_first inserter East (1, 0) dropping onto belt at (2, 0)
+  const insSpoiled = engine.placeMachine('fast_inserter', 1, 0, 1).machine!;
+  insSpoiled.inserterSpoilPriority = 'spoiled_first';
+  const beltSpoiled = engine.placeMachine('transport_belt', 2, 0, 1).machine!;
+
+  // Place freshest_first inserter West (-1, 0) dropping onto belt at (-2, 0)
+  const insFresh = engine.placeMachine('fast_inserter', -1, 0, 3).machine!;
+  insFresh.inserterSpoilPriority = 'freshest_first';
+  const beltFresh = engine.placeMachine('transport_belt', -2, 0, 3).machine!;
+
+  for (let i = 0; i < 40; i++) {
+    engine.step(0.05);
+    if (beltSpoiled.beltItems.length > 0 && beltFresh.beltItems.length > 0) break;
+  }
+
+  assert.ok(beltSpoiled.beltItems.length > 0, 'spoiled_first inserter must drop yuzu_mash onto belt');
+  assert.ok(beltFresh.beltItems.length > 0, 'freshest_first inserter must drop yuzu_mash onto belt');
+  const spoiledDropF = beltSpoiled.beltItems[0].spoilage01 ?? 1;
+  const freshDropF = beltFresh.beltItems[0].spoilage01 ?? 1;
+  assert.ok(
+    spoiledDropF < 0.25,
+    `spoiled_first inserter must extract from the 20% stack (got ${spoiledDropF.toFixed(3)})`
+  );
+  assert.ok(
+    freshDropF > 0.85,
+    `freshest_first inserter must extract from the 90% stack (got ${freshDropF.toFixed(3)})`
+  );
+});
+
+test('Factorio parity wave 3: crafting freshness inheritance & result_is_always_fresh catalog flags', () => {
+  // Verify Factorio 2.1.26 result_is_always_fresh flags parsed from recipes-space-age.lua
+  assert.equal(RECIPE_BY_ID.get('swamp_pup')?.resultIsAlwaysFresh, true);
+  assert.equal(RECIPE_BY_ID.get('iron_bacteria_cultivation')?.resultIsAlwaysFresh, true);
+  assert.equal(RECIPE_BY_ID.get('copper_bacteria_cultivation')?.resultIsAlwaysFresh, true);
+  assert.equal(Boolean(RECIPE_BY_ID.get('yuzu_melon_processing')?.resultIsAlwaysFresh), false);
+  assert.equal(Boolean(RECIPE_BY_ID.get('agricultural_science_pack')?.resultIsAlwaysFresh), false);
+
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  engine.surfaceId = 'swamp_world';
+  engine.surfaceProperties = DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.swamp_world;
+  engine.placeMachine('substation', 0, -5, 0);
+  engine.placeMachine('solar_panel', 5, -5, 0);
+
+  // 1. yuzu_melon_processing inherits freshness (yuzu_melon at 40% -> yuzu_mash at ~40%)
+  const bioInherit = engine.placeMachine('biochamber', 0, 0, 0).machine!;
+  assert.equal(engine.setAssemblerRecipeAt(0, 0, 'yuzu_melon_processing'), true);
+  bioInherit.inputBuffer.yuzu_melon = 4;
+  engine.spoilageSystem.setContainerFreshness01(`m:${bioInherit.id}:in:yuzu_melon`, 0.4);
+
+  // 2. iron_bacteria_cultivation has result_is_always_fresh = true (stale inputs -> 100% fresh bacteria!)
+  const bioFresh = engine.placeMachine('biochamber', 6, 0, 0).machine!;
+  assert.equal(engine.setAssemblerRecipeAt(6, 0, 'iron_bacteria_cultivation'), true);
+  bioFresh.inputBuffer.iron_bacteria = 4;
+  bioFresh.inputBuffer.bio_nectar = 4;
+  engine.spoilageSystem.setContainerFreshness01(`m:${bioFresh.id}:in:iron_bacteria`, 0.25);
+  engine.spoilageSystem.setContainerFreshness01(`m:${bioFresh.id}:in:bio_nectar`, 0.25);
+
+  for (let i = 0; i < 60; i++) {
+    engine.step(0.05);
+    if ((bioInherit.outputBuffer.yuzu_mash ?? 0) > 0 && (bioFresh.outputBuffer.iron_bacteria ?? 0) > 0) {
+      break;
+    }
+  }
+
+  assert.ok((bioInherit.outputBuffer.yuzu_mash ?? 0) > 0, 'yuzu_melon_processing must craft yuzu_mash');
+  const mashFresh = engine.spoilageSystem.getMachineOutputFreshness01(bioInherit.id, 'yuzu_mash', false);
+  assert.ok(
+    mashFresh > 0.32 && mashFresh < 0.45,
+    `yuzu_mash must inherit ~40% freshness from yuzu_melon (got ${mashFresh.toFixed(3)})`
+  );
+
+  assert.ok((bioFresh.outputBuffer.iron_bacteria ?? 0) > 0, 'iron_bacteria_cultivation must craft iron_bacteria');
+  const bactFresh = engine.spoilageSystem.getMachineOutputFreshness01(bioFresh.id, 'iron_bacteria', false);
+  assert.ok(
+    bactFresh > 0.95,
+    `iron_bacteria_cultivation (result_is_always_fresh=true) must produce ~100% fresh output (got ${bactFresh.toFixed(3)})`
+  );
+});
+
+test('Factorio parity wave 3: logistic bot flight spoilage & freshness delivery + v7 save/load with machine ID remapping', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  engine.placeMachine('substation', 0, -4, 0);
+  engine.placeMachine('solar_panel', 4, -4, 0);
+
+  // Place and demolish a dummy machine first so IDs shift on reload (verifies serializedMachineIdMap remapping!)
+  const dummy = engine.placeMachine('stone_furnace', -10, -10, 0).machine!;
+  engine.demolishAt(dummy.gx, dummy.gz);
+
+  const beeport = engine.placeMachine('beeport', 0, 0, 0).machine!;
+  beeport.inputBuffer.forager_bee = 4;
+  const prov = engine.placeMachine('passive_provider_chest', 5, 0, 0).machine!;
+  prov.outputBuffer.yuzu_mash = 10;
+  engine.spoilageSystem.insertIntoContainerSlots(
+    CapytorioSpoilageSystem.chestSlotKey(prov.id, 'yuzu_mash'),
+    'yuzu_mash',
+    10,
+    0.55
+  );
+  const req = engine.placeMachine('requester_chest', -5, 0, 0).machine!;
+  req.logisticConfig = {
+    requests: [{ item: 'yuzu_mash', count: 4 }],
+  };
+
+  for (let i = 0; i < 160; i++) {
+    engine.step(0.05);
+    if ((req.outputBuffer.yuzu_mash ?? 0) >= 4) break;
+  }
+
+  assert.ok((req.outputBuffer.yuzu_mash ?? 0) >= 4, 'Logistic bot must deliver yuzu_mash to requester chest');
+  const reqKey = CapytorioSpoilageSystem.chestSlotKey(req.id, 'yuzu_mash');
+  const deliveredF = engine.spoilageSystem.peekContainerSlotFreshness01(reqKey, 'default');
+  assert.ok(
+    deliveredF > 0.4 && deliveredF < 0.56,
+    `Delivered yuzu_mash must preserve ~0.55 freshness minus flight time (got ${deliveredF.toFixed(3)})`
+  );
+
+  // v7 save/load round-trip preserves per-slot stack freshness even when machine IDs are remapped
+  const saved = engine.serialize();
+  const restored = new CapytorioFactoryEngine(saved);
+  const restoredReq = restored.getMachineAt(-5, 0)!;
+  assert.ok(restoredReq, 'Requester chest must exist after reload');
+  const restoredKey = CapytorioSpoilageSystem.chestSlotKey(restoredReq.id, 'yuzu_mash');
+  const restoredF = restored.spoilageSystem.peekContainerSlotFreshness01(restoredKey, 'default');
+  assert.ok(
+    Math.abs(restoredF - deliveredF) < 0.01,
+    `v7 save/load must preserve per-slot freshness across machine ID remapping (saved=${deliveredF.toFixed(3)}, restored=${restoredF.toFixed(3)})`
+  );
+
+  // Quality spoilage duration scaling sanity check
+  const normSec = getEffectiveSpoilDurationSec('yuzu_mash', 'normal');
+  const legSec = getEffectiveSpoilDurationSec('yuzu_mash', 'legendary');
+  assert.ok(Math.abs(legSec - normSec * 2.5) < 1e-3, 'Legendary spoilables must last 2.5x longer');
+});

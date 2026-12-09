@@ -2637,6 +2637,7 @@ export interface CapytorioRecipeSpec {
   allowProductivity?: boolean;
   allowQuality?: boolean;
   autoRecycle?: boolean;
+  resultIsAlwaysFresh?: boolean;
   surfaceConditions?: Array<{ property: string; min?: number; max?: number }>;
 }
 
