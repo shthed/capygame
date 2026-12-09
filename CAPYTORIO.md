@@ -17,7 +17,7 @@ For overall multi-mode engine architecture, rendering, physics, and settings, se
 | **16-Direction Ground & Elevated Railways & Vehicles** | **Nuclear Power, Heat/Fluid Networks & Beeport Bots** |
 | :---: | :---: |
 | <img src="./docs/gallery/capytorio_rails_vehicles.png" alt="Capytorio Curved Railways, Elevated Viaduct, Articulated Trains, Capytron, Tank, and Car" width="100%" /> | <img src="./docs/gallery/capytorio_nuclear_bots.png" alt="Capytorio Nuclear Reactors, Glowing Heat Pipes, Oil Refinery, Combinators, and Flying Bees" width="100%" /> |
-| *Curved 16-direction ground rails, elevated overpass viaducts, multi-car Locomotive + Cargo/Fluid trains, concrete/hazard yards, and drivable Capytron, Tank, and Car* | *2x2 Nuclear Reactors with glowing ground-level Heat Pipes, Heat Exchangers, Steam Turbines, Oil Refinery, Chemical Plants, Combinators, and flying Forager Bees* |
+| *Curved 16-direction ground rails, elevated overpass viaducts, multi-car Locomotive + Cargo/Fluid trains, concrete/hazard yards, and drivable Capytron, Tank, and Car* | *Paired 5x5 Nuclear Reactors with glowing ground-level Heat Pipes, Heat Exchangers, Steam Turbines, Oil Refinery, Chemical Plants, Combinators, and flying Forager Bees* |
 
 | **Meadow Sausage Dogs & Turret Defenses** | **275-Node Interactive Visual DAG Tech Tree** |
 | :---: | :---: |
@@ -32,7 +32,7 @@ For overall multi-mode engine architecture, rendering, physics, and settings, se
 <p align="center">
   <img src="./docs/gallery/capytorio_space_platform.png" alt="Capytorio Orbital Space Platform in Remote View" width="90%" />
   <br>
-  <em>Orbital Space Platform (Capy Express I): zero-gravity Space Platform Hub, Crushers, Solar Panels, Cargo Bays, and twin 4x5 Thrusters managed via the CapySol Remote View switcher.</em>
+  <em>Orbital Space Platform (Capy Express I): zero-gravity Space Platform Hub, Crusher, Solar Panels, Cargo Bays, and twin 4x5 Thrusters managed via the CapySol Remote View switcher.</em>
 </p>
 
 ---

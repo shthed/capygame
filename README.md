@@ -66,7 +66,7 @@ Switch freely between all three modes from the top bar at any time; inactive wor
 | **16-Direction Railways, Trains & Vehicles** | **Nuclear Power, Fluid/Heat Pipes & Beeport Bots** |
 | :---: | :---: |
 | <img src="./docs/gallery/capytorio_rails_vehicles.png" alt="Capytorio 16-Direction Ground and Elevated Railways, Trains, Capytron, Tank, and Car" width="100%" /> | <img src="./docs/gallery/capytorio_nuclear_bots.png" alt="Capytorio Nuclear Reactors, Heat Pipes, Oil Refining, Circuits, and Flying Bees" width="100%" /> |
-| *Lay curved ground and elevated viaducts, run articulated trains, and pilot Cars, Tanks, and 8-leg IK Capytrons* | *Link 2x2 Nuclear Reactors, glowing Heat Pipes, Steam Turbines, Refineries, Combinators, and flying Forager Bees* |
+| *Lay curved ground and elevated viaducts, run articulated trains, and pilot Cars, Tanks, and 8-leg IK Capytrons* | *Link paired 5x5 Nuclear Reactors, glowing Heat Pipes, Steam Turbines, Refineries, Combinators, and flying Forager Bees* |
 
 | **Space Age Worlds: Volcanic Lava World** | **275-Node Interactive Visual Tech Tree** |
 | :---: | :---: |
