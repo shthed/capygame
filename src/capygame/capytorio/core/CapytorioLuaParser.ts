@@ -1787,6 +1787,7 @@ export function parseCapytorioLuaPackBundle(
       wireReach: getNumber(protoVal, 'wire_reach'),
       range: getNumber(protoVal, 'range'),
       minRange: getNumber(protoVal, 'min_range'),
+      rotationSpeed: getNumber(protoVal, 'rotation_speed'),
       baseProductivity: getNumber(protoVal, 'base_productivity'),
       sciencePackDrain: getNumber(protoVal, 'science_pack_drain'),
       rocketPartsRequired: getNumber(protoVal, 'rocket_parts_required'),

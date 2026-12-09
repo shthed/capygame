@@ -15,6 +15,7 @@
 
 import {
   CAPYTORIO_TILE_SIZE,
+  getCapytorioTurretQualityRangeMultiplier,
   type CapytorioItemId,
 } from '../../core/CapytorioData';
 import type {
@@ -44,6 +45,7 @@ export const LAVA_WORLD_LAVA_DOG_SEGMENT_HP = 180;
 export const LAVA_WORLD_LAVA_DOG_MOVE_SPEED = 5.2;
 
 export const ARTILLERY_RANGE_TILES = 224;
+export const ARTILLERY_MANUAL_RANGE_TILES = 560;
 export const ARTILLERY_COOLDOWN_SEC = 3.5;
 export const ARTILLERY_PHYSICAL_DAMAGE = 500;
 export const ARTILLERY_EXPLOSION_DAMAGE = 500;
@@ -142,6 +144,11 @@ interface LavaDogRuntime {
 const _dryRockScratch = { gx: 0, gz: 0 };
 const _wagonHitScratch = { trainId: 0, carId: 0, gx: 0, gz: 0 };
 const _hitDogIdsScratch: number[] = [];
+let _activeArtilleryEngine: CapytorioFactoryEngine | null = null;
+const _artilleryRecoveryCtx = {
+  spawnProtectedRecoveryItem: (itemId: CapytorioItemId, lx: number, lz: number): boolean =>
+    _activeArtilleryEngine ? _activeArtilleryEngine.spawnProtectedRecoveryItem(itemId, lx, lz) : false,
+};
 
 function packTerritoryCellKey(cx: number, cz: number): number {
   return (cx + 32768) * 65536 + (cz + 32768);
@@ -471,13 +478,19 @@ export class CapytorioLavaWorldKernel implements CapytorioLavaWorldKernelHandle 
     options?: { freeBuild?: boolean; maxRangeTiles?: number }
   ): CapytorioArtilleryShotEvent | null {
     const freeBuild = options?.freeBuild ?? engine.freeBuildMode;
-    const maxRange = options?.maxRangeTiles ?? ARTILLERY_RANGE_TILES;
+    const rangeTechMult = Math.max(0.1, engine.getArtilleryRangeMultiplier());
+    const baseRange = (options?.maxRangeTiles ?? ARTILLERY_MANUAL_RANGE_TILES) * rangeTechMult;
+    const dmgMult = engine.getWeaponDamageMultiplier('artillery_shell');
+    const spdMult = Math.max(0.1, engine.getWeaponSpeedMultiplier('artillery_shell'));
+    const effectiveCooldown = ARTILLERY_COOLDOWN_SEC / spdMult;
+    const physDmg = ARTILLERY_PHYSICAL_DAMAGE * dmgMult;
+    const expDmg = ARTILLERY_EXPLOSION_DAMAGE * dmgMult;
 
     // 1. Find an available ready Artillery turret or stationary Artillery wagon within range
     let shooterMachine: CapytorioMachine | null = null;
     let shooterFromGx = 0;
     let shooterFromGz = 0;
-    let bestDistSq = maxRange * maxRange;
+    let bestDistSq = Number.POSITIVE_INFINITY;
 
     for (const m of engine.machines.values()) {
       if (m.variantItemId !== 'artillery_turret') continue;
@@ -485,10 +498,11 @@ export class CapytorioLavaWorldKernel implements CapytorioLavaWorldKernelHandle 
       if (cd > 0.001) continue;
       const shells = m.inputBuffer.artillery_shell ?? 0;
       if (!freeBuild && shells < 1) continue;
+      const turretMaxRange = baseRange * getCapytorioTurretQualityRangeMultiplier(m.quality);
       const dx = targetGx - (m.gx + 1);
       const dz = targetGz - (m.gz + 1);
       const dSq = dx * dx + dz * dz;
-      if (dSq <= bestDistSq) {
+      if (dSq <= turretMaxRange * turretMaxRange && dSq < bestDistSq) {
         bestDistSq = dSq;
         shooterMachine = m;
         shooterFromGx = m.gx + 1;
@@ -502,7 +516,7 @@ export class CapytorioLavaWorldKernel implements CapytorioLavaWorldKernelHandle 
       const wagonHit = railNet?.findReadyArtilleryWagonInRange?.(
         targetGx,
         targetGz,
-        maxRange,
+        baseRange,
         freeBuild,
         this.isWagonCarReadyBound,
         _wagonHitScratch
@@ -514,7 +528,7 @@ export class CapytorioLavaWorldKernel implements CapytorioLavaWorldKernelHandle 
         if (!freeBuild) {
           railNet?.consumeArtilleryWagonShell?.(wagonHit.trainId, wagonHit.carId);
         }
-        this.wagonCooldownByCarId.set(wagonHit.carId, ARTILLERY_COOLDOWN_SEC);
+        this.wagonCooldownByCarId.set(wagonHit.carId, effectiveCooldown);
       }
     } else {
       if (!freeBuild) {
@@ -525,7 +539,8 @@ export class CapytorioLavaWorldKernel implements CapytorioLavaWorldKernelHandle 
           shooterMachine.inputBuffer.artillery_shell = cur - 1;
         }
       }
-      this.turretCooldownByMachineId.set(shooterMachine.id, ARTILLERY_COOLDOWN_SEC);
+      shooterMachine.turretAimYaw = Math.atan2(-(targetGx - shooterFromGx), -(targetGz - shooterFromGz));
+      this.turretCooldownByMachineId.set(shooterMachine.id, effectiveCooldown);
     }
 
     if (!shooterMachine && usedWagonCarId === null) {
@@ -534,7 +549,7 @@ export class CapytorioLavaWorldKernel implements CapytorioLavaWorldKernelHandle 
 
     this.totalShellsFired += 1;
 
-    // 2. Apply non-lethal artillery impact across splash radius to Lava Mega-Sausage-Dogs & wild Kennels
+    // 2. Apply non-lethal artillery impact across splash radius to Lava Mega-Sausage-Dogs, Swamp Dogs & Meadow Dogs
     const targetLx = targetGx * CAPYTORIO_TILE_SIZE;
     const targetLz = targetGz * CAPYTORIO_TILE_SIZE;
     const splashM = ARTILLERY_SPLASH_RADIUS_TILES * CAPYTORIO_TILE_SIZE;
@@ -555,35 +570,60 @@ export class CapytorioLavaWorldKernel implements CapytorioLavaWorldKernelHandle 
     }
     for (let i = 0; i < _hitDogIdsScratch.length; i++) {
       const hitId = _hitDogIdsScratch[i];
-      const res1 = this.damageLavaDog(engine, hitId, ARTILLERY_PHYSICAL_DAMAGE, 'physical');
+      const res1 = this.damageLavaDog(engine, hitId, physDmg, 'physical');
       const res2 = res1.retiredAndClaimed
         ? { poppedCount: 0, retiredAndClaimed: false }
-        : this.damageLavaDog(engine, hitId, ARTILLERY_EXPLOSION_DAMAGE, 'explosion');
+        : this.damageLavaDog(engine, hitId, expDmg, 'explosion');
       dogsAffected += 1;
-      totalDamage += ARTILLERY_PHYSICAL_DAMAGE + ARTILLERY_EXPLOSION_DAMAGE;
+      totalDamage += physDmg + expDmg;
       if (res1.retiredAndClaimed || res2.retiredAndClaimed) {
         territoriesClaimed += 1;
       }
     }
     _hitDogIdsScratch.length = 0;
 
+    // Splash Swamp World Swamp Dogs if attached
+    const swampKernel = engine.getSwampWorldKernel();
+    if (swampKernel) {
+      const swampDogs = swampKernel.listActiveSwampDogs();
+      for (let i = 0; i < swampDogs.length; i++) {
+        const d = swampDogs[i];
+        if (d.state === 'retreating') continue;
+        const dx = d.lx - targetLx;
+        const dz = d.lz - targetLz;
+        if (dx * dx + dz * dz <= splashSq) {
+          _hitDogIdsScratch.push(d.id);
+        }
+      }
+      for (let i = 0; i < _hitDogIdsScratch.length; i++) {
+        swampKernel.damageSwampDog(engine, _hitDogIdsScratch[i], physDmg + expDmg, 'explosion');
+        dogsAffected += 1;
+        totalDamage += physDmg + expDmg;
+      }
+      _hitDogIdsScratch.length = 0;
+    }
+
     // Also calm nearby Capys World/surface Meadow Sausage Dogs via the shared dog system
     let kennelsCalmed = 0;
     const dogSys = engine.getSausageDogSystem();
     if (dogSys) {
       const dogList = dogSys.getActiveDogs();
-      for (let i = 0; i < dogList.length; i++) {
-        const d = dogList[i];
-        const dx = d.lx - targetLx;
-        const dz = d.lz - targetLz;
-        if (dx * dx + dz * dz <= splashSq) {
-          dogSys.applyTurretDamage(d.id, ARTILLERY_PHYSICAL_DAMAGE, 'physical', {
-            spawnProtectedRecoveryItem: (itemId: CapytorioItemId, lx: number, lz: number) =>
-              engine.spawnProtectedRecoveryItem(itemId, lx, lz),
-          });
-          dogsAffected += 1;
-          totalDamage += ARTILLERY_PHYSICAL_DAMAGE;
+      _activeArtilleryEngine = engine;
+      try {
+        for (let i = 0; i < dogList.length; i++) {
+          const d = dogList[i];
+          if (d.state === 'sleeping' || d.state === 'underground') continue;
+          const dx = d.lx - targetLx;
+          const dz = d.lz - targetLz;
+          if (dx * dx + dz * dz <= splashSq) {
+            dogSys.applyTurretDamage(d.id, physDmg, 'physical', _artilleryRecoveryCtx);
+            dogSys.applyTurretDamage(d.id, expDmg, 'explosion', _artilleryRecoveryCtx);
+            dogsAffected += 1;
+            totalDamage += physDmg + expDmg;
+          }
         }
+      } finally {
+        _activeArtilleryEngine = null;
       }
       const kennels = dogSys.getKennels();
       for (let i = 0; i < kennels.length; i++) {
@@ -801,7 +841,7 @@ export class CapytorioLavaWorldKernel implements CapytorioLavaWorldKernelHandle 
       for (const dog of this.lavaDogs.values()) {
         const tGx = Math.round(dog.state.lx / CAPYTORIO_TILE_SIZE);
         const tGz = Math.round(dog.state.lz / CAPYTORIO_TILE_SIZE);
-        if (this.fireArtilleryAtTile(engine, tGx, tGz)) {
+        if (this.fireArtilleryAtTile(engine, tGx, tGz, { maxRangeTiles: ARTILLERY_RANGE_TILES })) {
           break;
         }
       }

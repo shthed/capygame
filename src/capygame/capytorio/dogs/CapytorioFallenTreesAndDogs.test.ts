@@ -869,7 +869,7 @@ test('Flamethrower turret fires pressurized oil cone streams using Factorio comb
   assert.equal(getFlamethrowerFluidMultiplier('crude_oil'), 1.0);
   assert.equal(getFlamethrowerFluidMultiplier('heavy_oil'), 1.05);
   assert.equal(getFlamethrowerFluidMultiplier('light_oil'), 1.1);
-  assert.equal(computeFactorioAppliedDamage(20, 'fire', 'small'), 18);
+  assert.equal(computeFactorioAppliedDamage(20, 'fire', 'small'), 20);
   assert.ok(computeFactorioAppliedDamage(20, 'physical', 'behemoth') < 20);
   assert.equal(CAPYS_WORLD_MEADOW_SAUSAGE_DOG_PROTOTYPE.naturalSegments, 1);
   assert.equal(computeEvolutionTier(computeEvolutionFactor(0)), 'small');

@@ -405,6 +405,8 @@ export interface CapytorioVehicleStepContext {
   ) => void;
   onVehicleHorn?: (lx: number, lz: number, kind: CapytorioVehicleKind) => void;
   onVehicleBeeportPulse?: (vehicleId: number, lx: number, lz: number, radiusTiles: number) => void;
+  getWeaponDamageMultiplier?: (ammoCategory: string) => number;
+  getWeaponSpeedMultiplier?: (ammoCategory: string) => number;
   freeBuildMode?: boolean;
 }
 

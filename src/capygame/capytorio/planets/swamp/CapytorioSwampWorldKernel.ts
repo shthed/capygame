@@ -16,8 +16,12 @@
 
 import {
   CAPYTORIO_TILE_SIZE,
+  dirToTurretAimYaw,
   getCapytorioAgTowerOutputRemainingCapacity,
   getCapytorioItemMeta,
+  getCapytorioTurretQualityRangeMultiplier,
+  getCapytorioTurretRotationSpeedRadPerSec,
+  stepTurretYawTowardTarget,
   type CapytorioItemId,
 } from '../../core/CapytorioData';
 import {
@@ -58,10 +62,12 @@ export const CAPTIVE_KENNEL_STARVE_SEC = 120;
 export const CAPTIVE_KENNEL_OUTPUT_CAP = 50;
 
 export const ROCKET_TURRET_RANGE_TILES = 36;
-export const ROCKET_TURRET_COOLDOWN_SEC = 1.5;
+export const ROCKET_TURRET_MIN_RANGE_TILES = 15;
+export const ROCKET_TURRET_COOLDOWN_SEC = 1.0;
 export const ROCKET_TURRET_PRIMARY_DAMAGE = 120;
 export const ROCKET_TURRET_SPLASH_RADIUS_TILES = 3.5;
 export const ROCKET_TURRET_SPLASH_DAMAGE = 60;
+const _rocketYawScratch = { nextYaw: 0, aligned: false };
 
 export const MARSH_HOUND_NATURAL_SEGMENTS = 2;
 export const MARSH_HOUND_MAX_SEGMENTS = 32;
@@ -1002,7 +1008,7 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
     return idx !== undefined ? this.rocketCooldownSecs[idx] : 0;
   }
 
-  private stepRocketTurrets(engine: CapytorioFactoryEngine): void {
+  private stepRocketTurrets(engine: CapytorioFactoryEngine, safeDt: number): void {
     if (this.cachedRocketTurrets.length === 0) return;
 
     const dogSys = engine.getSausageDogSystem();
@@ -1014,15 +1020,18 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
     const hasLava = lavaDogs !== null && lavaDogs.length > 0;
     if (!hasMarsh && !hasNauvis && !hasLava) return;
 
-    const rangeM = ROCKET_TURRET_RANGE_TILES * CAPYTORIO_TILE_SIZE;
-    const rangeSq = rangeM * rangeM;
+    const minRangeM = ROCKET_TURRET_MIN_RANGE_TILES * CAPYTORIO_TILE_SIZE;
+    const minRangeSq = minRangeM * minRangeM;
     const splashM = ROCKET_TURRET_SPLASH_RADIUS_TILES * CAPYTORIO_TILE_SIZE;
     const splashSq = splashM * splashM;
     const freeBuild = engine.freeBuildMode;
+    const rotSpeed = getCapytorioTurretRotationSpeedRadPerSec('rocket_turret');
+    const dmgMult = engine.getWeaponDamageMultiplier('rocket');
+    const spdMult = Math.max(0.1, engine.getWeaponSpeedMultiplier('rocket'));
+    const effectiveCooldown = ROCKET_TURRET_COOLDOWN_SEC / spdMult;
 
     for (let i = 0; i < this.cachedRocketTurrets.length; i++) {
       const turret = this.cachedRocketTurrets[i];
-      if (this.getRocketCooldownSec(turret.id) > 0.001) continue;
       const explosiveRockets = turret.inputBuffer.explosive_rocket ?? 0;
       const rockets = turret.inputBuffer.rocket ?? 0;
       const useExplosiveRocket = explosiveRockets >= 1;
@@ -1030,6 +1039,11 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
 
       const tLx = (turret.gx + 1) * CAPYTORIO_TILE_SIZE;
       const tLz = (turret.gz + 1) * CAPYTORIO_TILE_SIZE;
+      const rangeM =
+        ROCKET_TURRET_RANGE_TILES *
+        getCapytorioTurretQualityRangeMultiplier(turret.quality) *
+        CAPYTORIO_TILE_SIZE;
+      const rangeSq = rangeM * rangeM;
 
       let targetId = -1;
       let targetKind: 'marsh' | 'capys_world' | 'lava' = 'marsh';
@@ -1045,7 +1059,7 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
           const dx = st.lx - tLx;
           const dz = st.lz - tLz;
           const dSq = dx * dx + dz * dz;
-          if (dSq <= rangeSq && (0 < bestAssigned || (0 === bestAssigned && dSq < bestDistSq))) {
+          if (dSq >= minRangeSq && dSq <= rangeSq && (0 < bestAssigned || (0 === bestAssigned && dSq < bestDistSq))) {
             bestAssigned = 0;
             bestDistSq = dSq;
             targetId = st.id;
@@ -1069,7 +1083,7 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
           const dx = dog.lx - tLx;
           const dz = dog.lz - tLz;
           const dSq = dx * dx + dz * dz;
-          if (dSq > rangeSq) continue;
+          if (dSq < minRangeSq || dSq > rangeSq) continue;
           const assigned = engine.getAssignedTurretTargetCount(dog.id);
           if (assigned < bestAssigned || (assigned === bestAssigned && dSq < bestDistSq)) {
             bestAssigned = assigned;
@@ -1088,7 +1102,7 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
           const dx = dog.lx - tLx;
           const dz = dog.lz - tLz;
           const dSq = dx * dx + dz * dz;
-          if (dSq <= rangeSq && (0 < bestAssigned || (0 === bestAssigned && dSq < bestDistSq))) {
+          if (dSq >= minRangeSq && dSq <= rangeSq && (0 < bestAssigned || (0 === bestAssigned && dSq < bestDistSq))) {
             bestAssigned = 0;
             bestDistSq = dSq;
             targetId = dog.id;
@@ -1100,6 +1114,13 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
       }
 
       if (targetId < 0) continue;
+
+      const desiredYaw = Math.atan2(-(targetLx - tLx), -(targetLz - tLz));
+      const curYaw = turret.turretAimYaw ?? dirToTurretAimYaw(turret.dir);
+      const yawStep = stepTurretYawTowardTarget(curYaw, desiredYaw, rotSpeed * safeDt, _rocketYawScratch);
+      turret.turretAimYaw = yawStep.nextYaw;
+      if (!yawStep.aligned || this.getRocketCooldownSec(turret.id) > 0.001) continue;
+
       if (targetKind === 'capys_world') {
         engine.recordAssignedTurretTarget(targetId);
       }
@@ -1113,11 +1134,11 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
           else turret.inputBuffer.rocket = rockets - 1;
         }
       }
-      this.setRocketCooldownSec(turret.id, ROCKET_TURRET_COOLDOWN_SEC);
+      this.setRocketCooldownSec(turret.id, effectiveCooldown);
       this.totalRocketsFired += 1;
 
-      const primaryDamage = useExplosiveRocket ? 180 : ROCKET_TURRET_PRIMARY_DAMAGE;
-      const splashDamage = useExplosiveRocket ? 100 : ROCKET_TURRET_SPLASH_DAMAGE;
+      const primaryDamage = (useExplosiveRocket ? 180 : ROCKET_TURRET_PRIMARY_DAMAGE) * dmgMult;
+      const splashDamage = (useExplosiveRocket ? 100 : ROCKET_TURRET_SPLASH_DAMAGE) * dmgMult;
       const effectiveSplashSq = useExplosiveRocket
         ? 6.5 * CAPYTORIO_TILE_SIZE * (6.5 * CAPYTORIO_TILE_SIZE)
         : splashSq;
@@ -1369,7 +1390,7 @@ export class CapytorioSwampWorldKernel implements CapytorioSwampWorldKernelHandl
 
     // 5. Step 3x3 Rocket turrets
     if (!engine.peacefulSausageDogs) {
-      this.stepRocketTurrets(engine);
+      this.stepRocketTurrets(engine, safeDt);
     }
   }
 

@@ -86,6 +86,9 @@ export interface CapytorioSerializedMachine {
   gz: number;
   dir: CapytorioDirection;
   turretDir8?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+  turretMagShotsLeft?: number;
+  turretLoadedAmmoKey?: CapytorioItemId;
+  landMineArmTimerSec?: number;
   flipped?: boolean;
   recipeId?: CapytorioRecipeId;
   recipeQuality?: CapytorioQualityId;

@@ -75,6 +75,8 @@ import {
   canRecyclerAcceptOutputItem,
   computeEffectiveChestItemCapacity,
   computeEffectiveFuelInventoryCapacity,
+  dirToTurretAimYaw,
+  dir8ToTurretAimYaw,
   doesBeaconCoverMachine,
   doesCapytorioMachineRequireElectricPower,
   doesRecipeMeetSurfaceConditions,
@@ -93,6 +95,12 @@ import {
   getCapytorioInserterFuelRemainingCapacity,
   getCapytorioInserterReach,
   getCapytorioItemMeta,
+  getCapytorioTurretQualityRangeMultiplier,
+  getCapytorioTurretRotationSpeedRadPerSec,
+  getGunAmmoRawDamageWithQuality,
+  resolveBestGunTurretAmmo,
+  stepTurretYawTowardTarget,
+  type ResolvedGunTurretAmmo,
   getCapytorioItemStackSize,
   getCapytorioItemWeightGrams,
   getCapytorioLabSciencePackDrain,
@@ -792,6 +800,8 @@ export interface CapytorioMachine {
   turretTargetDogId?: number | null;
   turretShooCount?: number;
   turretMagShotsLeft?: number;
+  turretLoadedAmmoKey?: CapytorioItemId;
+  landMineArmTimerSec?: number;
   siloState?: CapytorioRocketSiloState;
   orbitalRequests?: CapytorioOrbitalRequest[];
   tileKeyCached?: string;
@@ -2012,6 +2022,19 @@ export class CapytorioFactoryEngine {
   } = { planet: 'capys_world', dogId: -1, lx: 0, lz: 0, distMeters: 0 };
   private readonly radialSplashIdsScratch: number[] = [];
   private readonly triggeredLandMineTilesScratch: number[] = [];
+  private readonly turretYawScratch = { nextYaw: 0, aligned: false };
+  private readonly gunAmmoResolveScratch: ResolvedGunTurretAmmo = {
+    bufferKey: null,
+    baseItemId: null,
+    quality: 'normal',
+    rawDamage: 0,
+    shotsPerMagazine: 10,
+  };
+  private readonly localArtilleryTurretCooldowns = new Map<number, number>();
+  private readonly localArtilleryWagonCooldowns = new Map<number, number>();
+  private readonly localArtilleryWagonReadyBound = (carId: number): boolean =>
+    (this.localArtilleryWagonCooldowns.get(carId) ?? 0) <= 0.001;
+  private readonly localArtilleryWagonHitScratch = { trainId: 0, carId: 0, gx: 0, gz: 0 };
   private readonly combatPoolStepCtx: CapytorioCombatPoolStepContext = {
     heroLx: 0,
     heroLz: 0,
@@ -2068,6 +2091,8 @@ export class CapytorioFactoryEngine {
         lz
       );
     },
+    getWeaponDamageMultiplier: (ammoCategory) => this.getWeaponDamageMultiplier(ammoCategory),
+    getWeaponSpeedMultiplier: (ammoCategory) => this.getWeaponSpeedMultiplier(ammoCategory),
   };
   private readonly drawHeatForExchangerFn = (machineId: number, requestedMj: number): number =>
     this.heatNetwork.drawHeatForExchanger(machineId, requestedMj);
@@ -3243,6 +3268,8 @@ export class CapytorioFactoryEngine {
       onVehicleHorn: (lx, lz, kind) => {
         this.activeStepCallbacks?.onVehicleHorn?.(lx, lz, kind);
       },
+      getWeaponDamageMultiplier: (ammoCategory) => this.getWeaponDamageMultiplier(ammoCategory),
+      getWeaponSpeedMultiplier: (ammoCategory) => this.getWeaponSpeedMultiplier(ammoCategory),
       onVehicleBeeportPulse: (vehicleId, lx, lz, radiusTiles) => {
         this.handleVehicleBeeportPulse(vehicleId, lx, lz, radiusTiles);
       },
@@ -4098,9 +4125,160 @@ export class CapytorioFactoryEngine {
     targetGz: number,
     options?: { freeBuild?: boolean; maxRangeTiles?: number }
   ): CapytorioArtilleryShotEvent | null {
-    return this.lavaWorldKernel
-      ? this.lavaWorldKernel.fireArtilleryAtTile(this, targetGx, targetGz, options)
-      : null;
+    if (this.lavaWorldKernel) {
+      return this.lavaWorldKernel.fireArtilleryAtTile(this, targetGx, targetGz, options);
+    }
+    const freeBuild = options?.freeBuild ?? this.freeBuildMode;
+    const rangeTechMult = Math.max(0.1, this.getArtilleryRangeMultiplier());
+    const baseRange = (options?.maxRangeTiles ?? 560) * rangeTechMult;
+    const dmgMult = this.getWeaponDamageMultiplier('artillery_shell');
+    const spdMult = Math.max(0.1, this.getWeaponSpeedMultiplier('artillery_shell'));
+    const effectiveCooldown = 3.5 / spdMult;
+    const physDmg = 500 * dmgMult;
+    const expDmg = 500 * dmgMult;
+
+    let shooterMachine: CapytorioMachine | null = null;
+    let shooterFromGx = 0;
+    let shooterFromGz = 0;
+    let bestDistSq = Number.POSITIVE_INFINITY;
+
+    for (const m of this.machines.values()) {
+      if (m.variantItemId !== 'artillery_turret') continue;
+      if ((this.localArtilleryTurretCooldowns.get(m.id) ?? 0) > 0.001) continue;
+      const shells = m.inputBuffer.artillery_shell ?? 0;
+      if (!freeBuild && shells < 1) continue;
+      const turretMaxRange = baseRange * getCapytorioTurretQualityRangeMultiplier(m.quality);
+      const dx = targetGx - (m.gx + 1);
+      const dz = targetGz - (m.gz + 1);
+      const dSq = dx * dx + dz * dz;
+      if (dSq <= turretMaxRange * turretMaxRange && dSq < bestDistSq) {
+        bestDistSq = dSq;
+        shooterMachine = m;
+        shooterFromGx = m.gx + 1;
+        shooterFromGz = m.gz + 1;
+      }
+    }
+
+    let usedWagonCarId: number | null = null;
+    if (!shooterMachine) {
+      const wagonHit = this.railNetwork?.findReadyArtilleryWagonInRange?.(
+        targetGx,
+        targetGz,
+        baseRange,
+        freeBuild,
+        this.localArtilleryWagonReadyBound,
+        this.localArtilleryWagonHitScratch
+      );
+      if (wagonHit) {
+        usedWagonCarId = wagonHit.carId;
+        shooterFromGx = wagonHit.gx;
+        shooterFromGz = wagonHit.gz;
+        if (!freeBuild) {
+          this.railNetwork?.consumeArtilleryWagonShell?.(wagonHit.trainId, wagonHit.carId);
+        }
+        this.localArtilleryWagonCooldowns.set(wagonHit.carId, effectiveCooldown);
+      }
+    } else {
+      if (!freeBuild) {
+        const cur = shooterMachine.inputBuffer.artillery_shell ?? 0;
+        if (cur <= 1) delete shooterMachine.inputBuffer.artillery_shell;
+        else shooterMachine.inputBuffer.artillery_shell = cur - 1;
+      }
+      shooterMachine.turretAimYaw = Math.atan2(-(targetGx - shooterFromGx), -(targetGz - shooterFromGz));
+      this.localArtilleryTurretCooldowns.set(shooterMachine.id, effectiveCooldown);
+    }
+
+    if (!shooterMachine && usedWagonCarId === null) {
+      return null;
+    }
+
+    const targetLx = targetGx * CAPYTORIO_TILE_SIZE;
+    const targetLz = targetGz * CAPYTORIO_TILE_SIZE;
+    const splashTiles = 6;
+    const splashM = splashTiles * CAPYTORIO_TILE_SIZE;
+    const splashSq = splashM * splashM;
+    let dogsAffected = 0;
+    let kennelsCalmed = 0;
+    let totalDamage = 0;
+
+    if (this.sausageDogSystem) {
+      this.radialSplashIdsScratch.length = 0;
+      const dogList = this.sausageDogSystem.getActiveDogs();
+      for (let i = 0; i < dogList.length; i++) {
+        const d = dogList[i];
+        if (d.state === 'sleeping' || d.state === 'underground') continue;
+        const dx = d.lx - targetLx;
+        const dz = d.lz - targetLz;
+        if (dx * dx + dz * dz <= splashSq) {
+          this.radialSplashIdsScratch.push(d.id);
+        }
+      }
+      for (let i = 0; i < this.radialSplashIdsScratch.length; i++) {
+        const id = this.radialSplashIdsScratch[i];
+        this.sausageDogSystem.applyTurretDamage(id, physDmg, 'physical', this.dogStepCtx);
+        this.sausageDogSystem.applyTurretDamage(id, expDmg, 'explosion', this.dogStepCtx);
+        dogsAffected += 1;
+        totalDamage += physDmg + expDmg;
+      }
+      this.radialSplashIdsScratch.length = 0;
+
+      const kennels = this.sausageDogSystem.getKennels();
+      for (let i = 0; i < kennels.length; i++) {
+        const k = kennels[i];
+        const dx = k.gx - targetGx;
+        const dz = k.gz - targetGz;
+        if (dx * dx + dz * dz <= splashTiles * splashTiles) {
+          k.cooldownSec = Math.max(k.cooldownSec, 180);
+          k.sleeping = true;
+          kennelsCalmed += 1;
+        }
+      }
+      this.sausageDogSystem.recordTurretVfx(
+        'boop',
+        shooterFromGx * CAPYTORIO_TILE_SIZE,
+        2.2,
+        shooterFromGz * CAPYTORIO_TILE_SIZE,
+        targetLx,
+        0.9,
+        targetLz,
+        0.42,
+        0xf97316,
+        2.8
+      );
+    }
+
+    if (this.swampWorldKernel) {
+      this.radialSplashIdsScratch.length = 0;
+      const swampDogs = this.swampWorldKernel.listActiveSwampDogs();
+      for (let i = 0; i < swampDogs.length; i++) {
+        const d = swampDogs[i];
+        if (d.state === 'retreating') continue;
+        const dx = d.lx - targetLx;
+        const dz = d.lz - targetLz;
+        if (dx * dx + dz * dz <= splashSq) {
+          this.radialSplashIdsScratch.push(d.id);
+        }
+      }
+      for (let i = 0; i < this.radialSplashIdsScratch.length; i++) {
+        this.swampWorldKernel.damageSwampDog(this, this.radialSplashIdsScratch[i], physDmg + expDmg, 'explosion');
+        dogsAffected += 1;
+        totalDamage += physDmg + expDmg;
+      }
+      this.radialSplashIdsScratch.length = 0;
+    }
+
+    this.activeStepCallbacks?.onTurretFire?.('explosion', targetLx, targetLz);
+    return {
+      shooterMachineId: shooterMachine ? shooterMachine.id : null,
+      fromGx: shooterFromGx,
+      fromGz: shooterFromGz,
+      targetGx,
+      targetGz,
+      damageDealt: totalDamage,
+      dogsAffected,
+      kennelsCalmed,
+      territoriesClaimed: 0,
+    };
   }
 
   public getMachinePowerSatisfaction(m: CapytorioMachine): number {
@@ -4728,6 +4906,8 @@ export class CapytorioFactoryEngine {
     this.personalLaserTimerSec = 0;
     this.dischargeDefenseCooldownSec = 0;
     this.landMineScanTimerSec = 0;
+    this.localArtilleryTurretCooldowns.clear();
+    this.localArtilleryWagonCooldowns.clear();
     this.stashedRailsData = null;
     this.stashedVehiclesData = null;
     this.stashedSausageDogsData = null;
@@ -6344,13 +6524,19 @@ export class CapytorioFactoryEngine {
   }
 
   public getWeaponDamageMultiplier(ammoCategory: string, turretId?: string): number {
-    const ammoMult = this.techModifiers.ammoDamageMultByCategory.get(ammoCategory) ?? 1;
-    const turretMult = turretId ? (this.techModifiers.turretAttackMultById.get(turretId) ?? 1) : 1;
+    const catKey = ammoCategory.indexOf('-') >= 0 ? ammoCategory.replace(/-/g, '_') : ammoCategory;
+    const ammoMult = this.techModifiers.ammoDamageMultByCategory.get(catKey) ?? 1;
+    let turretMult = 1;
+    if (turretId) {
+      const tidKey = turretId.indexOf('-') >= 0 ? turretId.replace(/-/g, '_') : turretId;
+      turretMult = this.techModifiers.turretAttackMultById.get(tidKey) ?? 1;
+    }
     return ammoMult * turretMult;
   }
 
   public getWeaponSpeedMultiplier(ammoCategory: string): number {
-    return this.techModifiers.gunSpeedMultByCategory.get(ammoCategory) ?? 1;
+    const catKey = ammoCategory.indexOf('-') >= 0 ? ammoCategory.replace(/-/g, '_') : ammoCategory;
+    return this.techModifiers.gunSpeedMultByCategory.get(catKey) ?? 1;
   }
 
   public getGeneratorPowerBonusMultiplier(): number {
@@ -7105,6 +7291,7 @@ export class CapytorioFactoryEngine {
       gz,
       dir: placeDir,
       turretDir8: resolvedTurretDir8,
+      landMineArmTimerSec: variantItemId === 'land_mine' ? 2.0 : undefined,
       flipped: resolvedFlipped ? true : undefined,
       quality: resolvedQuality !== 'normal' ? resolvedQuality : undefined,
       recipeId: resolvedRecipeId,
@@ -7220,6 +7407,9 @@ export class CapytorioFactoryEngine {
     m.dir = nextDir;
     if (is8WayTurret) {
       m.turretDir8 = nextDir8;
+    }
+    if (m.turretAimYaw !== undefined) {
+      m.turretAimYaw = undefined;
     }
     this.registerMachineOccupancy(m);
     for (let dx = 0; dx < nextFp.width; dx++) {
@@ -9143,7 +9333,7 @@ export class CapytorioFactoryEngine {
       8.0,
       useSpecificVehicle ? 8.0 : (this.equipmentEffects.dischargeDefenseRadiusMeters ?? 8.0)
     );
-    const damage = 65 * totalModules;
+    const damage = 65 * totalModules * this.getWeaponDamageMultiplier('electric');
     const dogsAffected = this.applyRadialNonLethalBurst(
       pulseLx,
       pulseLz,
@@ -9443,10 +9633,21 @@ export class CapytorioFactoryEngine {
       this.consumePocketItem(capsuleId, 1);
     }
 
+    const grenadeMult =
+      capsuleId === 'grenade' || capsuleId === 'cluster_grenade'
+        ? this.getWeaponDamageMultiplier('grenade')
+        : 1;
     if (pool) {
-      pool.spawnProjectile(capsuleId, this.heroLx, this.heroLz, clampedLx, clampedLz, 35);
+      pool.spawnProjectile(capsuleId, this.heroLx, this.heroLz, clampedLx, clampedLz, 35 * grenadeMult);
     } else if (capsuleId === 'grenade' || capsuleId === 'cluster_grenade') {
-      this.applyRadialNonLethalBurst(clampedLx, clampedLz, 6.5, capsuleId === 'cluster_grenade' ? 120 : 35, 'explosion', null);
+      this.applyRadialNonLethalBurst(
+        clampedLx,
+        clampedLz,
+        6.5,
+        (capsuleId === 'cluster_grenade' ? 120 : 35) * grenadeMult,
+        'explosion',
+        null
+      );
       this.clearTreesInRadiusForCombat(clampedLx, clampedLz, 2);
     } else if (capsuleId === 'slowdown_capsule') {
       this.applyRadialStatusAcrossActivePlanets(clampedLx, clampedLz, 9.0, 30.0, 0, 0);
@@ -9539,7 +9740,21 @@ export class CapytorioFactoryEngine {
     if (!this.freeBuildMode) {
       this.consumePocketItem(ammoToUse, 1);
     }
-    this.heroWeaponCooldownSec = spec.cd;
+    const weaponAmmoCategory =
+      weaponId === 'shotgun' || weaponId === 'combat_shotgun'
+        ? 'shotgun_shell'
+        : weaponId === 'flamethrower'
+          ? 'flamethrower'
+          : weaponId === 'rocket_launcher'
+            ? 'rocket'
+            : weaponId === 'teslagun'
+              ? 'tesla'
+              : weaponId === 'railgun'
+                ? 'railgun'
+                : 'bullet';
+    const weaponTechDmgMult = this.getWeaponDamageMultiplier(weaponAmmoCategory);
+    const weaponTechSpdMult = Math.max(0.1, this.getWeaponSpeedMultiplier(weaponAmmoCategory));
+    this.heroWeaponCooldownSec = spec.cd / weaponTechSpdMult;
 
     const ammoMult =
       ammoToUse === 'uranium_rounds_magazine'
@@ -9553,7 +9768,7 @@ export class CapytorioFactoryEngine {
               : ammoToUse === 'atomic_bomb'
                 ? 6.0
                 : 1.0;
-    const rawDamage = spec.dmg * ammoMult;
+    const rawDamage = spec.dmg * ammoMult * weaponTechDmgMult;
 
     const autoTarget = this.findNearestAnyPlanetDog(
       targetLx ?? this.heroLx,
@@ -9796,20 +10011,22 @@ export class CapytorioFactoryEngine {
       }
     }
 
-    // 2. Personal & Vehicle Laser Defense (0.5s cadence, 15m auto-zap across Capys World, Lava World, Swamp World)
+    // 2. Personal & Vehicle Laser Defense (0.5s base cadence scaled by laser gun-speed tech, 15m auto-zap)
     const laserCount = this.equipmentEffects.personalLaserCount ?? 0;
     const laserRange = this.equipmentEffects.personalLaserRangeMeters ?? 0;
     const allVehicles = this.vehicleSystem ? this.vehicleSystem.getAllVehicles() : null;
     const hasVehicles = allVehicles !== null && allVehicles.length > 0;
     if ((laserCount > 0 && laserRange > 0) || hasVehicles) {
+      const laserSpeedMult = Math.max(0.1, this.getWeaponSpeedMultiplier('laser'));
+      const laserDmgMult = this.getWeaponDamageMultiplier('laser');
       this.personalLaserTimerSec += dt;
-      if (this.personalLaserTimerSec >= 0.5) {
+      if (this.personalLaserTimerSec >= 0.5 / laserSpeedMult) {
         this.personalLaserTimerSec = 0;
 
         // 2a. Hero personal armor laser defense
         if (laserCount > 0 && laserRange > 0) {
           const shots = Math.min(4, laserCount);
-          const dmg = this.equipmentEffects.personalLaserDamage || 75;
+          const dmg = (this.equipmentEffects.personalLaserDamage || 75) * laserDmgMult;
           for (let s = 0; s < shots; s++) {
             if (!this.freeBuildMode && this.equipmentGrid.storedEnergyMj < 0.05) break;
             const target = this.findNearestAnyPlanetDog(this.heroLx, this.heroLz, laserRange);
@@ -9843,6 +10060,7 @@ export class CapytorioFactoryEngine {
 
         // 2b. Vehicle equipment grid personal laser defense (Tank 6x8, Capytron 10x6)
         if (allVehicles) {
+          const vehLaserDmg = 75 * laserDmgMult;
           for (let vi = 0; vi < allVehicles.length; vi++) {
             const veh = allVehicles[vi];
             if (veh.equipmentModules.length === 0) continue;
@@ -9862,7 +10080,7 @@ export class CapytorioFactoryEngine {
                 veh.batteryEnergyMj = Math.max(0, veh.batteryEnergyMj - 0.05);
               }
               if (target.planet === 'capys_world' && this.sausageDogSystem) {
-                this.sausageDogSystem.applyTurretDamage(target.dogId, 75, 'laser', this.dogStepCtx);
+                this.sausageDogSystem.applyTurretDamage(target.dogId, vehLaserDmg, 'laser', this.dogStepCtx);
                 this.sausageDogSystem.recordTurretVfx(
                   'laser',
                   veh.lx,
@@ -9876,9 +10094,9 @@ export class CapytorioFactoryEngine {
                   1.0
                 );
               } else if (target.planet === 'lava_world' && this.lavaWorldKernel) {
-                this.lavaWorldKernel.damageLavaDog(this, target.dogId, 75, 'laser');
+                this.lavaWorldKernel.damageLavaDog(this, target.dogId, vehLaserDmg, 'laser');
               } else if (target.planet === 'swamp_world' && this.swampWorldKernel) {
-                this.swampWorldKernel.damageSwampDog(this, target.dogId, 75, 'laser');
+                this.swampWorldKernel.damageSwampDog(this, target.dogId, vehLaserDmg, 'laser');
               }
               this.activeStepCallbacks?.onTurretFire?.('laser', veh.lx, veh.lz);
             }
@@ -9889,15 +10107,30 @@ export class CapytorioFactoryEngine {
   }
 
   /**
-   * Non-lethal 1x1 Land Mine boop-pad runtime (0.25s zero-alloc scan):
-   * triggers when any raiding Sausage Dog steps within 2.2m, applying a 5m AoE
-   * non-lethal boop/stun + dry-land item pop and automatically enqueuing a
-   * construction ghost so Beeports / Personal Beeports rebuild it.
+   * Non-lethal 1x1 Land Mine boop-pad runtime:
+   * - Arms for 2.0s after placement (`landMineArmTimerSec`) matching Factorio 2.1.26.
+   * - Once armed, triggers when any raiding Sausage Dog steps within 2.2m, applying
+   *   quality/tech-scaled non-lethal explosive pop + 2.0s dizzy stun and enqueuing a
+   *   construction ghost so Beeports / Personal Beeports rebuild it.
    */
   private stepLandMineTriggers(dt: number): void {
+    const machines = this.machineStepList;
+    let hasArmedMine = false;
+    for (let i = 0; i < machines.length; i++) {
+      const m = machines[i];
+      if (m.variantItemId !== 'land_mine') continue;
+      if ((m.landMineArmTimerSec ?? 0) > 0) {
+        m.landMineArmTimerSec = Math.max(0, (m.landMineArmTimerSec ?? 0) - dt);
+      }
+      if ((m.landMineArmTimerSec ?? 0) <= 0.001) {
+        hasArmedMine = true;
+      }
+    }
+
     this.landMineScanTimerSec += dt;
     if (this.landMineScanTimerSec < 0.25) return;
     this.landMineScanTimerSec = 0;
+    if (!hasArmedMine) return;
 
     const hasNauvisDogs = (this.sausageDogSystem?.getActiveDogs().length ?? 0) > 0;
     const hasLavaDogs = (this.lavaWorldKernel?.listActiveLavaDogs().length ?? 0) > 0;
@@ -9905,10 +10138,10 @@ export class CapytorioFactoryEngine {
     if (!hasNauvisDogs && !hasLavaDogs && !hasMarshDogs) return;
 
     this.triggeredLandMineTilesScratch.length = 0;
-    const machines = this.machineStepList;
     for (let i = 0; i < machines.length; i++) {
       const m = machines[i];
       if (m.variantItemId !== 'land_mine') continue;
+      if ((m.landMineArmTimerSec ?? 0) > 0.001) continue;
       const mx = m.gx * CAPYTORIO_TILE_SIZE;
       const mz = m.gz * CAPYTORIO_TILE_SIZE;
       const nearDog = this.findNearestAnyPlanetDog(mx, mz, 2.2);
@@ -9917,12 +10150,18 @@ export class CapytorioFactoryEngine {
       }
     }
 
+    const landmineTechMult = this.getWeaponDamageMultiplier('landmine');
     for (let t = 0; t + 1 < this.triggeredLandMineTilesScratch.length; t += 2) {
       const gx = this.triggeredLandMineTilesScratch[t];
       const gz = this.triggeredLandMineTilesScratch[t + 1];
+      const mine = this.getMachineAt(gx, gz);
+      const qMult = mine?.quality ? getCapytorioQualityInfo(mine.quality).statMultiplier : 1.0;
+      const dmg = 250 * qMult * landmineTechMult;
+      const radius = 5.0 * (1 + (qMult - 1) * 0.25);
       const mx = gx * CAPYTORIO_TILE_SIZE;
       const mz = gz * CAPYTORIO_TILE_SIZE;
-      this.applyRadialNonLethalBurst(mx, mz, 5.0, 250, 'explosion', null);
+      this.applyRadialNonLethalBurst(mx, mz, radius, dmg, 'explosion', null);
+      this.applyRadialStatusAcrossActivePlanets(mx, mz, radius, 0, 2.0, 0);
       if (this.sausageDogSystem) {
         this.sausageDogSystem.recordTurretVfx('boop', mx, 0.35, mz, mx, 0.9, mz, 0.28, 0xfacc15, 1.8);
       }
@@ -9934,6 +10173,7 @@ export class CapytorioFactoryEngine {
         gz,
         toolId: 'land_mine',
         dir: 0,
+        ...(mine?.quality && mine.quality !== 'normal' ? { quality: mine.quality } : {}),
       });
     }
     this.triggeredLandMineTilesScratch.length = 0;
@@ -20233,6 +20473,20 @@ export class CapytorioFactoryEngine {
       if (this.heroWeaponCooldownSec > 0) {
         this.heroWeaponCooldownSec = Math.max(0, this.heroWeaponCooldownSec - clampedDt);
       }
+      if (this.localArtilleryTurretCooldowns.size > 0) {
+        for (const [id, cd] of this.localArtilleryTurretCooldowns) {
+          const next = cd - clampedDt;
+          if (next <= 0) this.localArtilleryTurretCooldowns.delete(id);
+          else this.localArtilleryTurretCooldowns.set(id, next);
+        }
+      }
+      if (this.localArtilleryWagonCooldowns.size > 0) {
+        for (const [id, cd] of this.localArtilleryWagonCooldowns) {
+          const next = cd - clampedDt;
+          if (next <= 0) this.localArtilleryWagonCooldowns.delete(id);
+          else this.localArtilleryWagonCooldowns.set(id, next);
+        }
+      }
       const combatPool = this.sausageDogSystem?.getCombatPool?.();
       if (combatPool) {
         this.combatPoolStepCtx.heroLx = this.heroLx;
@@ -20553,9 +20807,8 @@ export class CapytorioFactoryEngine {
     if (kind === 'gun_turret') {
       canEngage =
         this.freeBuildMode ||
-        (m.inputBuffer.uranium_rounds_magazine ?? 0) > 0 ||
-        (m.inputBuffer.piercing_rounds_magazine ?? 0) > 0 ||
-        (m.inputBuffer.firearm_magazine ?? 0) > 0;
+        (m.turretMagShotsLeft ?? 0) > 0 ||
+        resolveBestGunTurretAmmo(m.inputBuffer, this.gunAmmoResolveScratch).bufferKey !== null;
     } else if (kind === 'laser_turret') {
       canEngage = this.freeBuildMode || (m.powerSatisfaction01 ?? 0) > 0.25;
     } else {
@@ -20580,6 +20833,7 @@ export class CapytorioFactoryEngine {
     const fp = this.getMachineFootprint(m);
     const turretLx = capytorioMachineCenterLocalX(m.gx, fp.width);
     const turretLz = capytorioMachineCenterLocalZ(m.gz, fp.height);
+    const qualityRangeMult = getCapytorioTurretQualityRangeMultiplier(m.quality);
     const target = this.sausageDogSystem.findBestTurretTarget(
       turretLx,
       turretLz,
@@ -20587,7 +20841,8 @@ export class CapytorioFactoryEngine {
       m.dir,
       this.turretTargetCountsScratch,
       m.turretTargetDogId,
-      kind === 'flamethrower_turret' ? m.turretDir8 : undefined
+      kind === 'flamethrower_turret' ? m.turretDir8 : undefined,
+      qualityRangeMult
     );
     if (!target) {
       m.turretTargetDogId = null;
@@ -20598,16 +20853,31 @@ export class CapytorioFactoryEngine {
       return;
     }
     m.turretTargetDogId = target.dogId;
-    m.turretAimYaw = Math.atan2(-(target.lx - turretLx), -(target.lz - turretLz));
+    const desiredYaw = Math.atan2(-(target.lx - turretLx), -(target.lz - turretLz));
+    const curYaw =
+      m.turretAimYaw ??
+      (kind === 'flamethrower_turret' && typeof m.turretDir8 === 'number'
+        ? dir8ToTurretAimYaw(m.turretDir8)
+        : dirToTurretAimYaw(m.dir));
+    const rotSpeed = getCapytorioTurretRotationSpeedRadPerSec(kind);
+    const yawStep = stepTurretYawTowardTarget(curYaw, desiredYaw, rotSpeed * clampedDt, this.turretYawScratch);
+    m.turretAimYaw = yawStep.nextYaw;
     this.turretTargetCountsScratch.set(
       target.dogId,
       (this.turretTargetCountsScratch.get(target.dogId) ?? 0) + 1
     );
 
+    if (!yawStep.aligned) {
+      if (kind === 'laser_turret') {
+        m.turretFiringTimer = 0;
+        this.sausageDogSystem.clearLaserBeamVfx?.(m.id);
+      }
+      return;
+    }
+
     if (kind === 'laser_turret') {
-      // Laser turrets maintain a continuous sustained beam, tracking the target live every tick
-      // and dealing rapid hits (10 Hz) until the dog drops all stolen items and retreats.
-      m.turretFiringTimer = 0.18;
+      // Factorio 2.1.26 laser turret: 1.5 shots/s base, 20 base damage, scaled by laser weapon tech.
+      m.turretFiringTimer = 0.22;
       if (this.sausageDogSystem.upsertLaserBeamVfx) {
         this.sausageDogSystem.upsertLaserBeamVfx(
           m.id,
@@ -20636,10 +20906,12 @@ export class CapytorioFactoryEngine {
         );
       }
       if ((m.turretCooldownSec ?? 0) > 0) return;
-      m.turretCooldownSec = 1 / 12;
+      const laserSpeedMult = Math.max(0.1, this.getWeaponSpeedMultiplier('laser'));
+      const laserDmg = 20 * this.getWeaponDamageMultiplier('laser');
+      m.turretCooldownSec = 1 / (1.5 * laserSpeedMult);
       const dmgRes = this.sausageDogSystem.applyTurretDamage(
         target.dogId,
-        12,
+        laserDmg,
         'laser',
         this.dogStepCtx
       );
@@ -20663,37 +20935,38 @@ export class CapytorioFactoryEngine {
 
     if (kind === 'gun_turret') {
       let rawDmg = 0;
-      let ammoId: CapytorioItemId | null = null;
-      if ((m.inputBuffer.uranium_rounds_magazine ?? 0) > 0) {
-        ammoId = 'uranium_rounds_magazine';
-        rawDmg = 24;
-      } else if ((m.inputBuffer.piercing_rounds_magazine ?? 0) > 0) {
-        ammoId = 'piercing_rounds_magazine';
-        rawDmg = 8;
-      } else if ((m.inputBuffer.firearm_magazine ?? 0) > 0) {
-        ammoId = 'firearm_magazine';
-        rawDmg = 5;
-      } else if (this.freeBuildMode) {
-        rawDmg = 8;
-      } else {
-        return;
-      }
-      if (ammoId && !this.freeBuildMode) {
-        const shots = (m.turretMagShotsLeft ?? 0) - 1;
-        if (shots <= 0) {
-          const cur = m.inputBuffer[ammoId] ?? 0;
-          if (cur <= 1) delete m.inputBuffer[ammoId];
-          else m.inputBuffer[ammoId] = cur - 1;
-          m.turretMagShotsLeft = 10;
-        } else {
-          m.turretMagShotsLeft = shots;
+      if (this.freeBuildMode) {
+        const resolved = resolveBestGunTurretAmmo(m.inputBuffer, this.gunAmmoResolveScratch);
+        rawDmg = resolved.rawDamage > 0 ? resolved.rawDamage : 8;
+      } else if ((m.turretMagShotsLeft ?? 0) > 0) {
+        rawDmg = getGunAmmoRawDamageWithQuality(m.turretLoadedAmmoKey);
+        if (rawDmg <= 0) {
+          const fallback = resolveBestGunTurretAmmo(m.inputBuffer, this.gunAmmoResolveScratch);
+          rawDmg = fallback.rawDamage > 0 ? fallback.rawDamage : 5;
         }
+        const rem = (m.turretMagShotsLeft ?? 1) - 1;
+        m.turretMagShotsLeft = rem;
+        if (rem <= 0) {
+          m.turretLoadedAmmoKey = undefined;
+        }
+      } else {
+        const resolved = resolveBestGunTurretAmmo(m.inputBuffer, this.gunAmmoResolveScratch);
+        if (!resolved.bufferKey || resolved.rawDamage <= 0) return;
+        const cur = m.inputBuffer[resolved.bufferKey] ?? 0;
+        if (cur <= 1) delete m.inputBuffer[resolved.bufferKey];
+        else m.inputBuffer[resolved.bufferKey] = cur - 1;
+        rawDmg = resolved.rawDamage;
+        const remAfterFirstShot = Math.max(0, resolved.shotsPerMagazine - 1);
+        m.turretMagShotsLeft = remAfterFirstShot;
+        m.turretLoadedAmmoKey = remAfterFirstShot > 0 ? resolved.bufferKey : undefined;
       }
-      m.turretCooldownSec = 1 / 12;
+      const bulletSpeedMult = Math.max(0.1, this.getWeaponSpeedMultiplier('bullet'));
+      const bulletDmgMult = this.getWeaponDamageMultiplier('bullet', 'gun_turret');
+      m.turretCooldownSec = 1 / (10 * bulletSpeedMult);
       m.turretFiringTimer = 0.14;
       const dmgRes = this.sausageDogSystem.applyTurretDamage(
         target.dogId,
-        rawDmg,
+        rawDmg * bulletDmgMult,
         'physical',
         this.dogStepCtx
       );
@@ -20731,11 +21004,13 @@ export class CapytorioFactoryEngine {
         oilMult = 1.0;
       }
       if (oilMult <= 0) return;
-      m.turretCooldownSec = 1 / 6;
+      const flameSpeedMult = Math.max(0.1, this.getWeaponSpeedMultiplier('flamethrower'));
+      const flameDmgMult = this.getWeaponDamageMultiplier('flamethrower', 'flamethrower_turret');
+      m.turretCooldownSec = 1 / (6 * flameSpeedMult);
       m.turretFiringTimer = 0.22;
       const dmgRes = this.sausageDogSystem.applyTurretDamage(
         target.dogId,
-        12 * oilMult,
+        12 * oilMult * flameDmgMult,
         'fire',
         this.dogStepCtx
       );
@@ -21972,18 +22247,38 @@ export class CapytorioFactoryEngine {
       let ammoCount = 0;
       const allowedAmmo = getCapytorioTurretAllowedAmmoIds(kind);
       if (allowedAmmo.length > 0) {
-        for (let i = 0; i < allowedAmmo.length; i++) {
-          const aid = allowedAmmo[i];
-          const qty = Math.max(0, Math.floor(machine.inputBuffer[aid] ?? 0));
+        const bufKeys = Object.keys(machine.inputBuffer);
+        for (let i = 0; i < bufKeys.length; i++) {
+          const rawKey = bufKeys[i];
+          if (!isCapytorioAmmoItemForTurret(kind, rawKey)) continue;
+          const qty = Math.max(0, Math.floor(machine.inputBuffer[rawKey] ?? 0));
           if (qty > 0) {
             ammoCount += qty;
-            if (!ammoItem) ammoItem = aid;
+            if (!ammoItem) {
+              const atIdx = rawKey.indexOf('@');
+              ammoItem = (atIdx > 0 ? rawKey.slice(0, atIdx) : rawKey) as CapytorioItemId;
+            }
           }
         }
       }
       const flameSeg = kind === 'flamethrower_turret' ? this.fluidNetwork.getMachineBoxSegment(machine.id, 0) : null;
       const inventorySize = getCapytorioTurretAmmoInventorySlots(kind);
       const defaultAmmoId = allowedAmmo[allowedAmmo.length - 1] ?? 'firearm_magazine';
+      const baseRangeTiles =
+        CAPYTORIO_ENTITY_CATALOG[kind]?.range ??
+        (kind === 'artillery_turret'
+          ? 224
+          : kind === 'railgun_turret'
+            ? 32
+            : kind === 'rocket_turret'
+              ? 36
+              : kind === 'flamethrower_turret' || kind === 'tesla_turret'
+                ? 30
+                : kind === 'laser_turret'
+                  ? 24
+                  : 18);
+      const scaledRangeTiles =
+        Math.round(baseRangeTiles * getCapytorioTurretQualityRangeMultiplier(machine.quality) * 10) / 10;
       inspectedTurret = {
         kind,
         ammoItem,
@@ -22002,19 +22297,7 @@ export class CapytorioFactoryEngine {
             ? (machine.powerSatisfaction01 ?? 0) > 0.25
             : true,
         shooCount: machine.turretShooCount ?? 0,
-        rangeTiles:
-          CAPYTORIO_ENTITY_CATALOG[kind]?.range ??
-          (kind === 'artillery_turret'
-            ? 224
-            : kind === 'railgun_turret'
-              ? 40
-              : kind === 'rocket_turret'
-                ? 36
-                : kind === 'flamethrower_turret' || kind === 'tesla_turret'
-                  ? 30
-                  : kind === 'laser_turret'
-                    ? 24
-                    : 18),
+        rangeTiles: scaledRangeTiles,
         minRangeTiles: getCapytorioTurretMinRangeTiles(kind),
       };
     }

@@ -687,15 +687,20 @@ test('9. Factorio damage/resistance formula, turret profiles (Gun/Laser/Flamethr
   assert.equal(getGunAmmoRawDamage('piercing_rounds_magazine'), 8);
   assert.equal(getGunAmmoRawDamage('uranium_rounds_magazine'), 24);
 
-  // Small Meadow dog physical resistance = 10%, flat = 0
-  assert.ok(Math.abs(computeFactorioAppliedDamage(5, 'physical', 'small') - 4.5) < 1e-6);
-  assert.ok(Math.abs(computeFactorioAppliedDamage(8, 'physical', 'small') - 7.2) < 1e-6);
-  assert.ok(Math.abs(computeFactorioAppliedDamage(24, 'physical', 'small') - 21.6) < 1e-6);
+  // Small Meadow dog matches Factorio small-biter: 15 HP/seg, physical resistance = 0%, flat = 0
+  assert.equal(getEvolutionTierStats('small').segmentHp, 15);
+  assert.equal(getEvolutionTierStats('medium').segmentHp, 75);
+  assert.equal(getEvolutionTierStats('big').segmentHp, 375);
+  assert.equal(getEvolutionTierStats('behemoth').segmentHp, 3000);
+  assert.ok(Math.abs(computeFactorioAppliedDamage(5, 'physical', 'small') - 5) < 1e-6);
+  assert.ok(Math.abs(computeFactorioAppliedDamage(8, 'physical', 'small') - 8) < 1e-6);
+  assert.ok(Math.abs(computeFactorioAppliedDamage(24, 'physical', 'small') - 24) < 1e-6);
 
-  // Behemoth Meadow dog physical flat=7, pct=25% -> firearm (5) does 0, piercing (8) does (8-7)*0.75=0.75, uranium (24) does (24-7)*0.75=12.75
+  // Behemoth Meadow dog matches Factorio behemoth-biter: physical flat=12, pct=10%
+  // -> firearm (5) does 0, piercing (8) does 0, uranium (24) does (24-12)*0.9=10.8
   assert.equal(computeFactorioAppliedDamage(5, 'physical', 'behemoth'), 0);
-  assert.ok(Math.abs(computeFactorioAppliedDamage(8, 'physical', 'behemoth') - 0.75) < 1e-6);
-  assert.ok(Math.abs(computeFactorioAppliedDamage(24, 'physical', 'behemoth') - 12.75) < 1e-6);
+  assert.equal(computeFactorioAppliedDamage(8, 'physical', 'behemoth'), 0);
+  assert.ok(Math.abs(computeFactorioAppliedDamage(24, 'physical', 'behemoth') - 10.8) < 1e-6);
 
   // Laser turret: 20 laser damage, 0% small laser resist, 24 kW idle + 800 kW burst
   assert.equal(CAPYTORIO_TURRET_PROFILES.laser_turret.baseDamage, 20);

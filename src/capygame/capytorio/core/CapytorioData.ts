@@ -1255,9 +1255,11 @@ export function isCapytorioAmmoItemForTurret(
   variantItemId: string | undefined | null,
   itemId: string
 ): boolean {
+  const atIdx = itemId.indexOf('@');
+  const baseId = atIdx >= 0 ? itemId.slice(0, atIdx) : itemId;
   const allowed = getCapytorioTurretAllowedAmmoIds(variantItemId);
   for (let i = 0; i < allowed.length; i++) {
-    if (allowed[i] === itemId) return true;
+    if (allowed[i] === baseId) return true;
   }
   return false;
 }
@@ -1277,6 +1279,7 @@ export function getCapytorioTurretAmmoInventorySlots(variantItemId?: string | nu
 export const CAPYTORIO_ARTILLERY_WAGON_AMMO_STACK_LIMIT = 100;
 export const CAPYTORIO_FLAMETHROWER_TURRET_FLUID_BUFFER_SIZE = 100;
 export const CAPYTORIO_FLAMETHROWER_TURRET_MIN_RANGE = 6;
+export const CAPYTORIO_ROCKET_TURRET_MIN_RANGE = 15;
 
 /**
  * Returns the per-slot ammo stack limit for a turret (`15` for Artillery turret's `ammo_stack_limit`,
@@ -1293,7 +1296,9 @@ export function getCapytorioTurretAmmoSlotStackLimit(
   if (variantItemId === 'artillery_turret') {
     return CAPYTORIO_ARTILLERY_TURRET_AMMO_STACK_LIMIT;
   }
-  return getCapytorioItemStackSize(ammoItemId);
+  const atIdx = ammoItemId.indexOf('@');
+  const baseId = atIdx >= 0 ? ammoItemId.slice(0, atIdx) : ammoItemId;
+  return getCapytorioItemStackSize(baseId);
 }
 
 export function getCapytorioArtilleryWagonAmmoStackLimit(): number {
@@ -1310,7 +1315,255 @@ export function getCapytorioTurretMinRangeTiles(variantItemId?: string | null): 
   if (typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog > 0) {
     return fromCatalog;
   }
-  return variantItemId === 'flamethrower_turret' ? CAPYTORIO_FLAMETHROWER_TURRET_MIN_RANGE : 0;
+  if (variantItemId === 'flamethrower_turret') return CAPYTORIO_FLAMETHROWER_TURRET_MIN_RANGE;
+  if (variantItemId === 'rocket_turret') return CAPYTORIO_ROCKET_TURRET_MIN_RANGE;
+  return 0;
+}
+
+export function getCapytorioTurretRotationSpeedRadPerSec(variantItemId?: string | null): number {
+  if (!variantItemId) return 4.5;
+  const fromCatalog = CAPYTORIO_ENTITY_CATALOG[variantItemId]?.rotationSpeed;
+  if (typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog > 0) {
+    return fromCatalog;
+  }
+  switch (variantItemId) {
+    case 'gun_turret':
+      return 5.5;
+    case 'laser_turret':
+      return 6.0;
+    case 'flamethrower_turret':
+      return 3.0;
+    case 'tesla_turret':
+      return 4.5;
+    case 'rocket_turret':
+      return 3.5;
+    case 'railgun_turret':
+      return 1.5;
+    case 'artillery_turret':
+      return 1.8;
+    default:
+      return 4.5;
+  }
+}
+
+type CapytorioTurretQualityTier = 'normal' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+
+const CAPYTORIO_TURRET_QUALITY_RANGE_MULT: Readonly<Record<CapytorioTurretQualityTier, number>> = Object.freeze({
+  normal: 1.0,
+  uncommon: 1.1,
+  rare: 1.2,
+  epic: 1.3,
+  legendary: 1.5,
+});
+
+function normalizeTurretQualityTier(raw?: string | null): CapytorioTurretQualityTier {
+  if (raw === 'uncommon' || raw === 'rare' || raw === 'epic' || raw === 'legendary') {
+    return raw;
+  }
+  return 'normal';
+}
+
+/**
+ * Factorio 2.0/2.1 Space Age turret range quality scaling (`+0% / +10% / +20% / +30% / +50%`).
+ */
+export function getCapytorioTurretQualityRangeMultiplier(
+  quality?: string | null
+): number {
+  if (!quality) return 1.0;
+  return CAPYTORIO_TURRET_QUALITY_RANGE_MULT[normalizeTurretQualityTier(quality)];
+}
+
+/**
+ * Converts a cardinal `CapytorioDirection` (0=N/-Z, 1=E/+X, 2=S/+Z, 3=W/-X) to the
+ * turret aim-yaw convention `atan2(-dx, -dz)`.
+ */
+export function dirToTurretAimYaw(dir: CapytorioDirection): number {
+  switch (dir & 3) {
+    case 1:
+      return -Math.PI * 0.5;
+    case 2:
+      return Math.PI;
+    case 3:
+      return Math.PI * 0.5;
+    default:
+      return 0;
+  }
+}
+
+/**
+ * Converts an 8-way turret facing (`0=N, 1=NE, 2=E, 3=SE, 4=S, 5=SW, 6=W, 7=NW`)
+ * to the turret aim-yaw convention `atan2(-dx, -dz)` wrapped to `(-PI, PI]`.
+ */
+export function dir8ToTurretAimYaw(dir8: number): number {
+  let yaw = -((dir8 & 7) * (Math.PI * 0.25));
+  if (yaw <= -Math.PI) yaw += Math.PI * 2;
+  return yaw;
+}
+
+export interface TurretYawStepResult {
+  nextYaw: number;
+  aligned: boolean;
+}
+
+const _sharedTurretYawStepScratch: TurretYawStepResult = {
+  nextYaw: 0,
+  aligned: false,
+};
+
+function wrapSharedTurretAnglePi(angle: number): number {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+/**
+ * Zero-allocation angular turret slew solver. Advances `currentYaw` toward `targetYaw`
+ * by at most `maxTurnRad` and reports whether the barrel is aligned within firing tolerance.
+ */
+export function stepTurretYawTowardTarget(
+  currentYaw: number,
+  targetYaw: number,
+  maxTurnRad: number,
+  out: TurretYawStepResult = _sharedTurretYawStepScratch
+): TurretYawStepResult {
+  const safeCur = Number.isFinite(currentYaw) ? wrapSharedTurretAnglePi(currentYaw) : 0;
+  const safeTarget = Number.isFinite(targetYaw) ? wrapSharedTurretAnglePi(targetYaw) : 0;
+  const safeMaxTurn = Number.isFinite(maxTurnRad) && maxTurnRad > 0 ? maxTurnRad : 0;
+  const delta = wrapSharedTurretAnglePi(safeTarget - safeCur);
+  if (Math.abs(delta) <= safeMaxTurn) {
+    out.nextYaw = safeTarget;
+    out.aligned = true;
+    return out;
+  }
+  const nextYaw = wrapSharedTurretAnglePi(safeCur + (delta >= 0 ? safeMaxTurn : -safeMaxTurn));
+  const rem = Math.abs(wrapSharedTurretAnglePi(safeTarget - nextYaw));
+  out.nextYaw = nextYaw;
+  out.aligned = rem <= 0.14;
+  return out;
+}
+
+export interface ResolvedGunTurretAmmo {
+  bufferKey: CapytorioItemId | null;
+  baseItemId: 'firearm_magazine' | 'piercing_rounds_magazine' | 'uranium_rounds_magazine' | null;
+  quality: CapytorioTurretQualityTier;
+  rawDamage: number;
+  shotsPerMagazine: number;
+}
+
+const _sharedGunAmmoResolveScratch: ResolvedGunTurretAmmo = {
+  bufferKey: null,
+  baseItemId: null,
+  quality: 'normal',
+  rawDamage: 0,
+  shotsPerMagazine: 10,
+};
+
+function getBaseGunMagazineDamage(baseId: string): number {
+  if (baseId === 'uranium_rounds_magazine') return 24;
+  if (baseId === 'piercing_rounds_magazine') return 8;
+  if (baseId === 'firearm_magazine') return 5;
+  return 0;
+}
+
+export function getGunAmmoRawDamageWithQuality(ammoKey: string | null | undefined): number {
+  if (!ammoKey) return 0;
+  const atIdx = ammoKey.indexOf('@');
+  if (atIdx < 0) return getBaseGunMagazineDamage(ammoKey);
+  const base = getBaseGunMagazineDamage(ammoKey.slice(0, atIdx));
+  if (base <= 0) return 0;
+  return base * getCapytorioQualityStatMultiplierFast(normalizeTurretQualityTier(ammoKey.slice(atIdx + 1)));
+}
+
+/**
+ * Zero-allocation resolver selecting the highest effective damage gun magazine
+ * (including quality-encoded keys such as `piercing_rounds_magazine@legendary`)
+ * from a gun turret's `inputBuffer`.
+ */
+export function resolveBestGunTurretAmmo(
+  inputBuffer: Partial<Record<CapytorioItemId, number>>,
+  out: ResolvedGunTurretAmmo = _sharedGunAmmoResolveScratch
+): ResolvedGunTurretAmmo {
+  out.bufferKey = null;
+  out.baseItemId = null;
+  out.quality = 'normal';
+  out.rawDamage = 0;
+  out.shotsPerMagazine = 10;
+
+  let bestDamage = 0;
+  for (const rawKey in inputBuffer) {
+    const qty = inputBuffer[rawKey];
+    if (!qty || qty <= 0) continue;
+    const atIdx = rawKey.indexOf('@');
+    const baseId = atIdx >= 0 ? rawKey.slice(0, atIdx) : rawKey;
+    const quality: CapytorioTurretQualityTier =
+      atIdx >= 0 ? normalizeTurretQualityTier(rawKey.slice(atIdx + 1)) : 'normal';
+    const baseRaw = getBaseGunMagazineDamage(baseId);
+    if (baseRaw <= 0) continue;
+    const effectiveRaw = baseRaw * getCapytorioQualityStatMultiplierFast(quality);
+    if (effectiveRaw > bestDamage) {
+      bestDamage = effectiveRaw;
+      out.bufferKey = rawKey;
+      out.baseItemId = baseId as ResolvedGunTurretAmmo['baseItemId'];
+      out.quality = quality;
+      out.rawDamage = effectiveRaw;
+      out.shotsPerMagazine = 10;
+    }
+  }
+  return out;
+}
+
+const SHARED_CARDINAL_DX: readonly [number, number, number, number] = [0, 1, 0, -1];
+const SHARED_CARDINAL_DZ: readonly [number, number, number, number] = [-1, 0, 1, 0];
+
+/**
+ * Zero-allocation directional forward-cone check (used by Railgun 40-deg firing cone & directional turrets).
+ */
+export function isTargetInDirectionalCone(
+  originLx: number,
+  originLz: number,
+  facingDir: CapytorioDirection,
+  targetLx: number,
+  targetLz: number,
+  maxRangeMeters: number,
+  coneFullArcDeg: number,
+  minRangeMeters: number = 0
+): boolean {
+  const dx = targetLx - originLx;
+  const dz = targetLz - originLz;
+  const dSq = dx * dx + dz * dz;
+  if (!Number.isFinite(dSq) || dSq > maxRangeMeters * maxRangeMeters) return false;
+  if (minRangeMeters > 0 && dSq < minRangeMeters * minRangeMeters) return false;
+  if (coneFullArcDeg >= 359.999) return true;
+  if (dSq < 1e-8) return minRangeMeters <= 0;
+  const dirIdx = (Math.floor(facingDir) & 3) as CapytorioDirection;
+  const fx = SHARED_CARDINAL_DX[dirIdx];
+  const fz = SHARED_CARDINAL_DZ[dirIdx];
+  const cosAngle = (dx * fx + dz * fz) / Math.sqrt(dSq);
+  const halfRad = (coneFullArcDeg * Math.PI) / 360;
+  return cosAngle >= Math.cos(halfRad) - 1e-6;
+}
+
+/**
+ * Zero-allocation piercing ray test for Railgun turrets (matches Factorio Space Age
+ * piercing railgun slug hitting all targets along the firing beam with `buildingDamageRatio = 0`).
+ */
+export function isPointOnRailgunPiercingRay(
+  originLx: number,
+  originLz: number,
+  dirX: number,
+  dirZ: number,
+  targetLx: number,
+  targetLz: number,
+  maxRangeMeters: number,
+  halfWidthMeters: number = 1.85
+): boolean {
+  const dx = targetLx - originLx;
+  const dz = targetLz - originLz;
+  const proj = dx * dirX + dz * dirZ;
+  if (!Number.isFinite(proj) || proj < 0 || proj > maxRangeMeters) return false;
+  const perp = Math.abs(dx * -dirZ + dz * dirX);
+  return perp <= halfWidthMeters;
 }
 
 export function getCapytorioFlamethrowerFluidBufferSize(): number {
@@ -1334,15 +1587,13 @@ export function getCapytorioTurretManualAmmoRemainingCapacity(
   const totalSlots = getCapytorioTurretAmmoInventorySlots(variantItemId);
   if (totalSlots <= 0) return 0;
 
-  const allowed = getCapytorioTurretAllowedAmmoIds(variantItemId);
   let usedByOthers = 0;
-  for (let i = 0; i < allowed.length; i++) {
-    const ammoId = allowed[i];
-    if (ammoId === itemId) continue;
-    const qty = Math.max(0, Math.floor(inputBuffer[ammoId] ?? 0));
-    if (qty > 0) {
-      usedByOthers += Math.ceil(qty / getCapytorioTurretAmmoSlotStackLimit(variantItemId, ammoId));
-    }
+  for (const rawKey in inputBuffer) {
+    if (rawKey === itemId) continue;
+    const qty = Math.max(0, Math.floor(inputBuffer[rawKey] ?? 0));
+    if (qty <= 0) continue;
+    if (!isCapytorioAmmoItemForTurret(variantItemId, rawKey)) continue;
+    usedByOthers += Math.ceil(qty / getCapytorioTurretAmmoSlotStackLimit(variantItemId, rawKey));
   }
   const availableSlots = Math.max(0, totalSlots - usedByOthers);
   if (availableSlots <= 0) return 0;
@@ -2857,6 +3108,7 @@ export interface CapytorioEntityCatalogEntry {
   wireReach?: number;
   range?: number;
   minRange?: number;
+  rotationSpeed?: number;
   baseProductivity?: number;
   sciencePackDrain?: number;
   rocketPartsRequired?: number;

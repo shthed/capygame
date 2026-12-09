@@ -18,9 +18,15 @@
 import {
   CAPYTORIO_ENTITY_CATALOG,
   CAPYTORIO_TILE_SIZE,
+  dirToTurretAimYaw,
   getCapytorioFluidHeatCapacityKj,
   getCapytorioFootprint,
   getCapytorioQualityStatMultiplierFast,
+  getCapytorioTurretQualityRangeMultiplier,
+  getCapytorioTurretRotationSpeedRadPerSec,
+  isPointOnRailgunPiercingRay,
+  isTargetInDirectionalCone,
+  stepTurretYawTowardTarget,
   type CapytorioItemId,
 } from '../../core/CapytorioData';
 import type {
@@ -40,9 +46,12 @@ export const PENGUIN_WORLD_THAW_MIN_TEMP_C = 30;
 export const FUSION_REACTOR_BASE_PLASMA_MW = 75;
 export const FUSION_GENERATOR_MAX_MW = 50;
 export const FUSION_CELL_ENERGY_MJ = 40_000; // 40 GJ per Fusion power cell
-export const RAILGUN_TURRET_RANGE_TILES = 40;
+export const RAILGUN_TURRET_RANGE_TILES = 32;
+export const RAILGUN_TURRET_CONE_ARC_DEG = 40;
 export const RAILGUN_TURRET_COOLDOWN_SEC = 2.0;
 export const RAILGUN_TURRET_PIERCING_DAMAGE = 1000;
+const _railgunYawScratch = { nextYaw: 0, aligned: false };
+const _railgunPierceIdsScratch: number[] = [];
 
 /** Entities permitted directly on bare `ice_platform` without Concrete/Refined concrete on top. */
 const ICE_PLATFORM_ALLOWED_VARIANTS = new Set<string>([
@@ -656,11 +665,14 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
   private stepRailgunTurrets(engine: CapytorioFactoryEngine, dt: number): void {
     const count = this.cachedRailgunTurrets.length;
     if (count === 0) return;
-    const rangeM = RAILGUN_TURRET_RANGE_TILES * CAPYTORIO_TILE_SIZE;
-    const rangeSq = rangeM * rangeM;
     const vulcKernel = engine.getLavaWorldKernel();
     const swampWorldKernel = engine.getSwampWorldKernel();
     const dogSys = engine.getSausageDogSystem();
+    const rotSpeed = getCapytorioTurretRotationSpeedRadPerSec('railgun_turret');
+    const dmgMult = engine.getWeaponDamageMultiplier('railgun');
+    const spdMult = Math.max(0.1, engine.getWeaponSpeedMultiplier('railgun'));
+    const shotDamage = RAILGUN_TURRET_PIERCING_DAMAGE * dmgMult;
+    const effectiveCooldown = RAILGUN_TURRET_COOLDOWN_SEC / spdMult;
 
     for (let i = 0; i < count; i++) {
       const turret = this.cachedRailgunTurrets[i];
@@ -668,7 +680,6 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
       const idx = this.getOrCreateRailgunIndex(turret.id);
       if (this.railgunCooldowns[idx] > 0) {
         this.railgunCooldowns[idx] = Math.max(0, this.railgunCooldowns[idx] - dt);
-        continue;
       }
 
       const sat = engine.getMachinePowerSatisfaction(turret);
@@ -678,48 +689,70 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
 
       const tLx = (turret.gx + 1.5) * CAPYTORIO_TILE_SIZE;
       const tLz = (turret.gz + 2.5) * CAPYTORIO_TILE_SIZE;
+      const rangeM =
+        RAILGUN_TURRET_RANGE_TILES *
+        getCapytorioTurretQualityRangeMultiplier(turret.quality) *
+        CAPYTORIO_TILE_SIZE;
+      const rangeSq = rangeM * rangeM;
 
-      // Priority 1: Lava World 64-segment Lava Mega-Sausage-Dogs
-      let fired = false;
+      // Select highest-priority target inside the 40-deg forward firing cone
+      let targetKind: 'lava_dog' | 'swamp_dog' | 'meadow_dog' | null = null;
+      let targetId = -1;
+      let targetLx = 0;
+      let targetLz = 0;
+
       if (vulcKernel) {
         const lavaDogs = vulcKernel.listActiveLavaDogs();
         for (let d = 0; d < lavaDogs.length; d++) {
           const dog = lavaDogs[d];
           if (dog.state === 'retreating') continue;
-          const dx = dog.lx - tLx;
-          const dz = dog.lz - tLz;
-          if (dx * dx + dz * dz <= rangeSq) {
-            vulcKernel.damageLavaDog(engine, dog.id, RAILGUN_TURRET_PIERCING_DAMAGE, 'physical');
-            this.consumeRailgunShot(engine, turret, idx, 'lava_dog', dog.id);
-            fired = true;
+          if (
+            isTargetInDirectionalCone(
+              tLx,
+              tLz,
+              turret.dir,
+              dog.lx,
+              dog.lz,
+              rangeM,
+              RAILGUN_TURRET_CONE_ARC_DEG
+            )
+          ) {
+            targetKind = 'lava_dog';
+            targetId = dog.id;
+            targetLx = dog.lx;
+            targetLz = dog.lz;
             break;
           }
         }
       }
-      if (fired) continue;
 
-      // Priority 2: Swamp World Swamp Dogs
-      if (swampWorldKernel) {
+      if (targetKind === null && swampWorldKernel) {
         const hounds = swampWorldKernel.listActiveSwampDogs();
         for (let d = 0; d < hounds.length; d++) {
           const h = hounds[d];
           if (h.state === 'retreating') continue;
-          const dx = h.lx - tLx;
-          const dz = h.lz - tLz;
-          if (dx * dx + dz * dz <= rangeSq) {
-            swampWorldKernel.damageSwampDog(engine, h.id, RAILGUN_TURRET_PIERCING_DAMAGE, 'physical');
-            this.consumeRailgunShot(engine, turret, idx, 'swamp_dog', h.id);
-            fired = true;
+          if (
+            isTargetInDirectionalCone(
+              tLx,
+              tLz,
+              turret.dir,
+              h.lx,
+              h.lz,
+              rangeM,
+              RAILGUN_TURRET_CONE_ARC_DEG
+            )
+          ) {
+            targetKind = 'swamp_dog';
+            targetId = h.id;
+            targetLx = h.lx;
+            targetLz = h.lz;
             break;
           }
         }
       }
-      if (fired) continue;
 
-      // Priority 3: Capys World Meadow Sausage Dogs (skip non-threats, prefer least-targeted nearest dog)
-      if (dogSys) {
+      if (targetKind === null && dogSys) {
         const dogs = dogSys.getActiveDogs();
-        let bestDogId = -1;
         let bestAssigned = Infinity;
         let bestDistSq = rangeSq;
         for (let d = 0; d < dogs.length; d++) {
@@ -732,30 +765,122 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
           ) {
             continue;
           }
+          if (
+            !isTargetInDirectionalCone(
+              tLx,
+              tLz,
+              turret.dir,
+              dog.lx,
+              dog.lz,
+              rangeM,
+              RAILGUN_TURRET_CONE_ARC_DEG
+            )
+          ) {
+            continue;
+          }
           const dx = dog.lx - tLx;
           const dz = dog.lz - tLz;
           const dSq = dx * dx + dz * dz;
-          if (dSq > rangeSq) continue;
           const assigned = engine.getAssignedTurretTargetCount(dog.id);
           if (assigned < bestAssigned || (assigned === bestAssigned && dSq < bestDistSq)) {
             bestAssigned = assigned;
             bestDistSq = dSq;
-            bestDogId = dog.id;
+            targetKind = 'meadow_dog';
+            targetId = dog.id;
+            targetLx = dog.lx;
+            targetLz = dog.lz;
           }
         }
-        if (bestDogId >= 0) {
-          engine.recordAssignedTurretTarget(bestDogId);
-          this.activeRecoveryEngine = engine;
-          dogSys.applyTurretDamage(
-            bestDogId,
-            RAILGUN_TURRET_PIERCING_DAMAGE,
-            'physical',
-            this.hoistedDogRecoveryCtx
-          );
-          this.activeRecoveryEngine = null;
-          this.consumeRailgunShot(engine, turret, idx, 'meadow_dog', bestDogId);
+      }
+
+      if (targetKind === null || targetId < 0) continue;
+
+      const desiredYaw = Math.atan2(-(targetLx - tLx), -(targetLz - tLz));
+      const curYaw = turret.turretAimYaw ?? dirToTurretAimYaw(turret.dir);
+      const yawStep = stepTurretYawTowardTarget(curYaw, desiredYaw, rotSpeed * dt, _railgunYawScratch);
+      turret.turretAimYaw = yawStep.nextYaw;
+      if (!yawStep.aligned || this.railgunCooldowns[idx] > 0.001) continue;
+
+      // Piercing line firing ray (`buildingDamageRatio = 0`: damages ALL aligned dogs, zero factory damage)
+      const rayDx = targetLx - tLx;
+      const rayDz = targetLz - tLz;
+      const rayLen = Math.hypot(rayDx, rayDz);
+      const dirX = rayLen > 1e-4 ? rayDx / rayLen : 0;
+      const dirZ = rayLen > 1e-4 ? rayDz / rayLen : -1;
+
+      let totalDealt = 0;
+      if (vulcKernel) {
+        _railgunPierceIdsScratch.length = 0;
+        const lavaDogs = vulcKernel.listActiveLavaDogs();
+        for (let d = 0; d < lavaDogs.length; d++) {
+          const dog = lavaDogs[d];
+          if (dog.state === 'retreating') continue;
+          if (
+            (targetKind === 'lava_dog' && dog.id === targetId) ||
+            isPointOnRailgunPiercingRay(tLx, tLz, dirX, dirZ, dog.lx, dog.lz, rangeM)
+          ) {
+            _railgunPierceIdsScratch.push(dog.id);
+          }
+        }
+        for (let h = 0; h < _railgunPierceIdsScratch.length; h++) {
+          vulcKernel.damageLavaDog(engine, _railgunPierceIdsScratch[h], shotDamage, 'physical');
+          totalDealt += shotDamage;
         }
       }
+
+      if (swampWorldKernel) {
+        _railgunPierceIdsScratch.length = 0;
+        const hounds = swampWorldKernel.listActiveSwampDogs();
+        for (let d = 0; d < hounds.length; d++) {
+          const hound = hounds[d];
+          if (hound.state === 'retreating') continue;
+          if (
+            (targetKind === 'swamp_dog' && hound.id === targetId) ||
+            isPointOnRailgunPiercingRay(tLx, tLz, dirX, dirZ, hound.lx, hound.lz, rangeM)
+          ) {
+            _railgunPierceIdsScratch.push(hound.id);
+          }
+        }
+        for (let h = 0; h < _railgunPierceIdsScratch.length; h++) {
+          swampWorldKernel.damageSwampDog(engine, _railgunPierceIdsScratch[h], shotDamage, 'physical');
+          totalDealt += shotDamage;
+        }
+      }
+
+      if (dogSys) {
+        _railgunPierceIdsScratch.length = 0;
+        const dogs = dogSys.getActiveDogs();
+        for (let d = 0; d < dogs.length; d++) {
+          const dog = dogs[d];
+          if (
+            dog.state === 'retreating' ||
+            dog.state === 'sleeping' ||
+            dog.state === 'underground' ||
+            dog.state === 'entering_kennel'
+          ) {
+            continue;
+          }
+          if (
+            (targetKind === 'meadow_dog' && dog.id === targetId) ||
+            isPointOnRailgunPiercingRay(tLx, tLz, dirX, dirZ, dog.lx, dog.lz, rangeM)
+          ) {
+            _railgunPierceIdsScratch.push(dog.id);
+          }
+        }
+        if (_railgunPierceIdsScratch.length > 0) {
+          this.activeRecoveryEngine = engine;
+          for (let h = 0; h < _railgunPierceIdsScratch.length; h++) {
+            const hitDogId = _railgunPierceIdsScratch[h];
+            engine.recordAssignedTurretTarget(hitDogId);
+            dogSys.applyTurretDamage(hitDogId, shotDamage, 'physical', this.hoistedDogRecoveryCtx);
+            totalDealt += shotDamage;
+          }
+          this.activeRecoveryEngine = null;
+        }
+      }
+      _railgunPierceIdsScratch.length = 0;
+
+      this.consumeRailgunShot(engine, turret, idx, targetKind, targetId, totalDealt || shotDamage, effectiveCooldown);
     }
   }
 
@@ -764,14 +889,16 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
     turret: CapytorioMachine,
     cooldownIdx: number,
     targetKind: 'lava_dog' | 'swamp_dog' | 'meadow_dog',
-    targetId: number
+    targetId: number,
+    damageDealt: number = RAILGUN_TURRET_PIERCING_DAMAGE,
+    cooldownSec: number = RAILGUN_TURRET_COOLDOWN_SEC
   ): void {
     if (!engine.freeBuildMode) {
       const rem = (turret.inputBuffer.railgun_ammo ?? 1) - 1;
       if (rem <= 0) delete turret.inputBuffer.railgun_ammo;
       else turret.inputBuffer.railgun_ammo = rem;
     }
-    this.railgunCooldowns[cooldownIdx] = RAILGUN_TURRET_COOLDOWN_SEC;
+    this.railgunCooldowns[cooldownIdx] = cooldownSec;
     this.totalRailgunShots += 1;
     this.recentRailgunShots.push({
       turretMachineId: turret.id,
@@ -779,7 +906,7 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
       fromGz: turret.gz,
       targetKind,
       targetId,
-      damageDealt: RAILGUN_TURRET_PIERCING_DAMAGE,
+      damageDealt,
     });
     if (this.recentRailgunShots.length > 24) {
       this.recentRailgunShots.shift();

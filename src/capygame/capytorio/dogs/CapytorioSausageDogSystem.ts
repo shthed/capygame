@@ -780,7 +780,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     facingDir: CapytorioDirection,
     assignedTargetCounts?: ReadonlyMap<number, number>,
     preferredDogId?: number | null,
-    facingDir8?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7
+    facingDir8?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7,
+    rangeScale: number = 1
   ): { dogId: number; lx: number; lz: number; distMeters: number } | null {
     if (this.dogs.length === 0 || !Number.isFinite(turretLx) || !Number.isFinite(turretLz)) {
       return null;
@@ -788,8 +789,10 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     const profile = CAPYTORIO_TURRET_PROFILES[turretKind];
     if (!profile) return null;
 
+    const safeScale = Number.isFinite(rangeScale) && rangeScale > 0 ? rangeScale : 1;
+    const effectiveRangeTiles = profile.rangeTiles * safeScale;
     this.ensureDogSpatialGrid();
-    const rangeM = profile.rangeTiles * DOG_TILE_SIZE + 1.0;
+    const rangeM = effectiveRangeTiles * DOG_TILE_SIZE + 1.0;
     const hitCount = this.dogSpatialGrid.queryRectInto(
       turretLx - rangeM,
       turretLz - rangeM,
@@ -820,7 +823,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           facingDir,
           dog.lx,
           dog.lz,
-          profile.rangeTiles,
+          effectiveRangeTiles,
           profile.arcDeg,
           profile.minRangeTiles,
           DOG_TILE_SIZE,

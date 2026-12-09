@@ -289,7 +289,8 @@ export interface CapytorioSausageDogSystemHandle {
     facingDir: CapytorioDirection,
     assignedTargetCounts?: ReadonlyMap<number, number>,
     preferredDogId?: number | null,
-    facingDir8?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7
+    facingDir8?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7,
+    rangeScale?: number
   ): { dogId: number; lx: number; lz: number; distMeters: number } | null;
   applyTurretDamage(
     dogId: number,
@@ -476,6 +477,8 @@ export interface CapytorioCombatPoolStepContext {
     scale?: number
   ): void;
   onSound?: (kind: 'gun' | 'laser' | 'explosion' | 'capsule', lx: number, lz: number) => void;
+  getWeaponDamageMultiplier?: (ammoCategory: string) => number;
+  getWeaponSpeedMultiplier?: (ammoCategory: string) => number;
 }
 
 export interface CapytorioCombatPoolRenderView {

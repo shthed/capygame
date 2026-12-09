@@ -831,7 +831,9 @@ test('Zappy World 4x4 Tesla turret chain-lightning slow, Mech armor jetpack hove
     const dog2 = lava_world.spawnTestLavaMegaDog(engine, 18, 6);
     const seg1Before = dog1.bodySegments;
     const seg2Before = dog2.bodySegments;
-    engine.step(0.1);
+    for (let i = 0; i < 6; i++) {
+      engine.step(0.1);
+    }
     const zaps = zappy_world.drainRecentTeslaZaps();
     assert.equal(zaps.length, 1, 'Tesla turret must zap within 30-tile range');
     assert.equal(zaps[0].fromGx, 7.5, '4x4 Tesla turret center X must be gx + 1.5');
