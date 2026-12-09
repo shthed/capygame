@@ -987,11 +987,11 @@ test('10. Smart belt drag preserves perpendicular colliding belts and automatica
   assert.equal(engine.getMachineAt(9, 5)?.type, 'belt', 'Regular belt resumes after exit tunnel');
 });
 
-test('11. Peaceful mode & retreating dogs suppress Boop prompt; attacking raiding dogs show Boop; weapons bar stays hidden', () => {
+test('11. Boop prompt always appears on-foot when in range of any visible sausage dog (raiding, retreating, peaceful) and hides out of range; weapons bar stays hidden', () => {
   const { engine, dogSys } = attachPoweredTurretEngine();
   engine.setHeroRuntimeState(0, 0);
 
-  // Peaceful mode ON with nearby dog -> nearestBoopDog MUST be null
+  // Peaceful mode ON with nearby dog -> nearestBoopDog MUST still appear so Boop is always available in range
   dogSys.hydrate({
     kennels: [],
     dogs: [makeTestDog(901, 1, 0, [], 'raiding')],
@@ -999,13 +999,13 @@ test('11. Peaceful mode & retreating dogs suppress Boop prompt; attacking raidin
     evolutionFactor: 0.01,
     peacefulMode: true,
   });
-  assert.equal(
-    engine.getUiSnapshot().nearestBoopDog,
-    null,
-    'Peaceful mode must suppress nearestBoopDog so Boop button never appears'
+  const peacefulSnap = engine.getUiSnapshot().nearestBoopDog;
+  assert.ok(
+    peacefulSnap !== null && peacefulSnap.dogId === 901,
+    'Nearby sausage dog in peaceful mode must still expose nearestBoopDog so Boop button appears'
   );
 
-  // Retreating dog nearby (peaceful OFF) -> nearestBoopDog MUST be null
+  // Retreating dog nearby (peaceful OFF) -> nearestBoopDog MUST appear
   dogSys.hydrate({
     kennels: [],
     dogs: [makeTestDog(902, 1, 0, [], 'retreating')],
@@ -1013,13 +1013,13 @@ test('11. Peaceful mode & retreating dogs suppress Boop prompt; attacking raidin
     evolutionFactor: 0.01,
     peacefulMode: false,
   });
-  assert.equal(
-    engine.getUiSnapshot().nearestBoopDog,
-    null,
-    'Retreating sausage dog must not trigger attacking Boop prompt'
+  const retreatingSnap = engine.getUiSnapshot().nearestBoopDog;
+  assert.ok(
+    retreatingSnap !== null && retreatingSnap.dogId === 902,
+    'Retreating sausage dog in range must expose nearestBoopDog'
   );
 
-  // Actively raiding dog in range (peaceful OFF) -> nearestBoopDog MUST be populated
+  // Actively raiding dog in range -> nearestBoopDog MUST be populated
   dogSys.hydrate({
     kennels: [],
     dogs: [makeTestDog(903, 1, 0, [], 'raiding')],
@@ -1028,7 +1028,21 @@ test('11. Peaceful mode & retreating dogs suppress Boop prompt; attacking raidin
     peacefulMode: false,
   });
   const boopSnap = engine.getUiSnapshot().nearestBoopDog;
-  assert.ok(boopSnap !== null && boopSnap.dogId === 903, 'Attacking raiding dog in range must expose nearestBoopDog');
+  assert.ok(boopSnap !== null && boopSnap.dogId === 903, 'Raiding dog in range must expose nearestBoopDog');
+
+  // Out-of-range dog -> nearestBoopDog MUST be null
+  dogSys.hydrate({
+    kennels: [],
+    dogs: [makeTestDog(904, 25, 0, [], 'raiding')],
+    activityScore: 10,
+    evolutionFactor: 0.01,
+    peacefulMode: false,
+  });
+  assert.equal(
+    engine.getUiSnapshot().nearestBoopDog,
+    null,
+    'Out-of-range sausage dog must not expose nearestBoopDog'
+  );
 
   const vehicleHudSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioVehicleHudBar.tsx'),
@@ -1042,7 +1056,7 @@ test('11. Peaceful mode & retreating dogs suppress Boop prompt; attacking raidin
   assert.ok(
     vehicleHudSrc.includes('data-testid="capytorio-boop-shoo-btn"') &&
       vehicleHudSrc.includes('{showBoop && ('),
-    'Vehicle HUD bar must only show Boop when in range of an attacking sausage dog'
+    'Vehicle HUD bar must show Boop whenever on-foot and in range of a sausage dog'
   );
 });
 
@@ -1409,5 +1423,62 @@ test('14. Intelligent hero pathing immediately routes around buildings from sque
       `Chosen stand (${stand.gx},${stand.gz}) must lie cleanly outside both current footprint and upcoming planned solids`
     );
   }
+});
+
+test('15. Ammo turrets enforce inventory_size = 1 (manual load/withdraw & inserter cap) and chest +All only adds pocket stock even in Free Build Mode', () => {
+  const engine = new CapytorioFactoryEngine(null);
+  engine.resetToBlankStarterField();
+
+  // 1. Place Gun turret and verify inventory_size = 1 inspection metadata
+  engine.addPocketItem('gun_turret', 1);
+  engine.addPocketItem('firearm_magazine', 250);
+  engine.addPocketItem('piercing_rounds_magazine', 40);
+  const placed = engine.placeMachine('gun_turret', 6, 4, 0);
+  assert.ok(placed.ok && placed.machine, 'Gun turret must place cleanly');
+
+  const emptyInsp = engine.inspectTileAt(6, 4);
+  assert.equal(emptyInsp.turret?.kind, 'gun_turret');
+  assert.equal(emptyInsp.turret?.inventorySize, 1);
+  assert.equal(emptyInsp.turret?.ammoStackSize, 200);
+  assert.equal(emptyInsp.turret?.ammoCount, 0);
+
+  // Manual deposit fills at most 1 stack (200 magazines) into slot 1
+  const loaded1 = engine.depositPocketItemToChest(6, 4, 'firearm_magazine', 250);
+  assert.equal(loaded1, 200, 'Gun turret inventory_size=1 must cap manual firearm_magazine load at 1 stack (200)');
+  assert.equal(engine.getPocketItemCount('firearm_magazine'), 50);
+
+  // Non-ammo items and a second ammo type are rejected while slot 1 is occupied
+  engine.addPocketItem('iron_plate', 20);
+  assert.equal(engine.depositPocketItemToChest(6, 4, 'iron_plate', 10), 0, 'Gun turret must reject non-ammo items');
+  assert.equal(
+    engine.depositPocketItemToChest(6, 4, 'piercing_rounds_magazine', 10),
+    0,
+    'Gun turret inventory_size=1 must reject a second magazine type while slot 1 is occupied'
+  );
+
+  // Withdraw all firearm_magazine frees slot 1 so piercing_rounds_magazine can be loaded
+  const withdrawn = engine.withdrawChestItemToPocket(6, 4, 'firearm_magazine', 99999);
+  assert.equal(withdrawn, 200);
+  assert.equal(engine.getPocketItemCount('firearm_magazine'), 250);
+  assert.equal(engine.depositPocketItemToChest(6, 4, 'piercing_rounds_magazine', 40), 40);
+  assert.equal(engine.inspectTileAt(6, 4).turret?.ammoItem, 'piercing_rounds_magazine');
+  assert.equal(engine.inspectTileAt(6, 4).turret?.ammoCount, 40);
+
+  // 2. Beeport has 14 slots (7 robot + 7 repair), and passing pocket count (or 0) in Free Build Mode never mints extra items
+  engine.freeBuildMode = true;
+  const beeportRes = engine.placeMachine('beeport', 12, 4, 0);
+  assert.ok(beeportRes.ok && beeportRes.machine);
+  engine.addPocketItem('worker_bee', 150);
+  const pocketBees = engine.getPocketItemCount('worker_bee');
+  const addedAll = engine.depositPocketItemToChest(12, 4, 'worker_bee', pocketBees);
+  assert.equal(addedAll, 150, '+All with 150 worker bees in pocket must only deposit 150 (never fill all 14 slots)');
+  assert.equal(beeportRes.machine.outputBuffer.worker_bee, 150);
+  assert.equal(engine.getPocketItemCount('worker_bee'), 0);
+  assert.equal(
+    engine.depositPocketItemToChest(12, 4, 'worker_bee', 0),
+    0,
+    'Depositing 0 pocket stock must never clamp to 1 even in Free Build Mode'
+  );
+  assert.equal(beeportRes.machine.outputBuffer.worker_bee, 150);
 });
 

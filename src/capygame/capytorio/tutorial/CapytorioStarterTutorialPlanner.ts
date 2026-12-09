@@ -49,6 +49,7 @@ import {
   isLandingPadCenter,
   isRectAvailable,
   isTileAvailable,
+  manhattan,
   reserveRect,
   tileKey,
   transformHubDir,
@@ -2334,6 +2335,79 @@ function computeMiningTailClearance(
     }
   }
   return tiles;
+}
+
+/**
+ * Given a single-spine mining drill array and a chosen smelting array intake `target`,
+ * flips the center ore belt direction (`beltDir -> opposite`) whenever the opposite exit tile
+ * is clear and strictly closer to `target`—eliminating U-turn belts looping back across the drills.
+ */
+export function orientMiningArrayTowardTarget(
+  engine: CapytorioFactoryEngine,
+  mine: ScalableIronMiningArrayCandidate,
+  reserved: ReadonlySet<string>,
+  target: GridCoord
+): ScalableIronMiningArrayCandidate {
+  if ((mine.auxBelts && mine.auxBelts.length > 0) || mine.oreBelt.length < 2) {
+    return mine;
+  }
+  const revDir = ((mine.beltDir + 2) & 3) as CapytorioDirection;
+  const revDx = CAPYTORIO_DIR_DX[revDir];
+  const revDz = CAPYTORIO_DIR_DZ[revDir];
+  const backTile = mine.oreBelt[0];
+  const revExit: GridCoord = { gx: backTile.gx + revDx, gz: backTile.gz + revDz };
+
+  const curDist = manhattan(mine.exitTile, target);
+  const revDist = manhattan(revExit, target);
+  if (revDist >= curDist) {
+    return mine;
+  }
+
+  // Ensure the new opposite exit tile is clear and does not overlap any drill in this array
+  if (!isTileAvailable(engine, reserved, revExit.gx, revExit.gz)) {
+    return mine;
+  }
+  let minX = revExit.gx;
+  let maxX = revExit.gx;
+  let minZ = revExit.gz;
+  let maxZ = revExit.gz;
+  const oldExit = mine.oreBelt[mine.oreBelt.length - 1];
+  let oldExitIsEjectTile = false;
+  for (let i = 0; i < mine.drills.length; i++) {
+    const d = mine.drills[i];
+    if (revExit.gx >= d.gx && revExit.gx <= d.gx + 2 && revExit.gz >= d.gz && revExit.gz <= d.gz + 2) {
+      return mine;
+    }
+    if (d.ejectTile.gx === oldExit.gx && d.ejectTile.gz === oldExit.gz) {
+      oldExitIsEjectTile = true;
+    }
+    if (d.gx < minX) minX = d.gx;
+    if (d.gx + 2 > maxX) maxX = d.gx + 2;
+    if (d.gz < minZ) minZ = d.gz;
+    if (d.gz + 2 > maxZ) maxZ = d.gz + 2;
+  }
+
+  // Drop the old 1-tile exit stub (unless a drill directly ejects onto it) and append the new exit stub
+  const coreEnd = oldExitIsEjectTile ? mine.oreBelt.length : mine.oreBelt.length - 1;
+  const newBelt: GridCoord[] = [];
+  for (let i = coreEnd - 1; i >= 0; i--) {
+    const pt = mine.oreBelt[i];
+    newBelt.push(pt);
+    if (pt.gx < minX) minX = pt.gx;
+    if (pt.gx > maxX) maxX = pt.gx;
+    if (pt.gz < minZ) minZ = pt.gz;
+    if (pt.gz > maxZ) maxZ = pt.gz;
+  }
+  newBelt.push(revExit);
+
+  return {
+    ...mine,
+    drills: mine.drills.slice().reverse(),
+    oreBelt: newBelt,
+    exitTile: revExit,
+    beltDir: revDir,
+    expansionClearanceTiles: computeMiningTailClearance(minX, maxX, minZ, maxZ, revDir),
+  };
 }
 
 function findScalableMiningArrayCandidates(
@@ -5937,10 +6011,24 @@ function planStarterFactoryForEngineWithCaps(
     return base ? { ...base, corridorDepth: 0 } : null;
   };
 
-  const pickBestSmeltersForHub = (
+  const computePatchCenter = (tiles: readonly GridCoord[], fallback: GridCoord): GridCoord => {
+    if (tiles.length === 0) return fallback;
+    let sx = 0;
+    let sz = 0;
+    for (let i = 0; i < tiles.length; i++) {
+      sx += tiles[i].gx;
+      sz += tiles[i].gz;
+    }
+    return { gx: Math.round(sx / tiles.length), gz: Math.round(sz / tiles.length) };
+  };
+  const ironPatchCenter = computePatchCenter(oreTiles.iron_ore, rawIronAnchor);
+  const copperPatchCenter = computePatchCenter(oreTiles.copper_ore, rawCopperAnchor);
+
+  const pickBestSmeltersFirst = (
     resource: 'iron_ore' | 'copper_ore',
     reservedSoFar: ReadonlySet<string>,
-    mine: ScalableIronMiningArrayCandidate,
+    patchCenter: GridCoord,
+    miningPool: readonly ScalableIronMiningArrayCandidate[],
     hubGoal: GridCoord,
     limit: number
   ): OffPatchIronSmelterArrayPlan[] => {
@@ -5948,21 +6036,20 @@ function planStarterFactoryForEngineWithCaps(
     let pool = precomputed.filter((s) =>
       isOffPatchSmelterArrayAvailable(engine, reservedSoFar, s)
     );
-    if (pool.length === 0) {
+    if (pool.length === 0 && miningPool.length > 0) {
       pool = findOffPatchSmeltingArrayCandidates(
         engine,
         resource,
         reservedSoFar,
-        [{ exitTile: mine.exitTile, beltDir: mine.beltDir }],
+        miningPool.slice(0, 6).map((m) => ({ exitTile: m.exitTile, beltDir: m.beltDir })),
         hubGoal,
-        Math.min(maxFurnaceCap, computeMatchedSmelterFurnaceCount(mine.drills.length)),
+        Math.min(maxFurnaceCap, computeMatchedSmelterFurnaceCount(miningPool[0].drills.length)),
         8
       );
     }
-    const mineExitKey = tileKey(mine.exitTile.gx, mine.exitTile.gz);
     const scoreSmelter = (s: OffPatchIronSmelterArrayPlan): number => {
       const dist =
-        Math.hypot(s.intakeTile.gx - mine.exitTile.gx, s.intakeTile.gz - mine.exitTile.gz) +
+        Math.hypot(s.intakeTile.gx - patchCenter.gx, s.intakeTile.gz - patchCenter.gz) +
         Math.hypot(s.exitTile.gx - hubGoal.gx, s.exitTile.gz - hubGoal.gz);
       const outwardBonus = (s.outwardAlignment ?? 0) > 0.15 ? -22 : 0;
       const corridorBonus = doesSmelterExpansionCorridorOverlapReserved(reservedSoFar, s, 15)
@@ -5970,48 +6057,73 @@ function planStarterFactoryForEngineWithCaps(
         : -26;
       const doubleBonus = s.layout === 'double_row' ? -22 : 0;
       const furnBonus = -s.furnaces.length * 4;
-      const alignedBonus = s.alignedExitKey === mineExitKey && s.oreOverlap === 0 ? -24 : 0;
       const orePen = s.oreOverlap * 45;
-      return dist + outwardBonus + corridorBonus + doubleBonus + furnBonus + alignedBonus + orePen;
+      return dist + outwardBonus + corridorBonus + doubleBonus + furnBonus + orePen;
     };
     return pool.sort((a, b) => scoreSmelter(a) - scoreSmelter(b)).slice(0, limit);
   };
 
-  const ironAlignedKeys = new Set<string>();
-  for (let i = 0; i < offPatchIronSmelters.length; i++) {
-    const s = offPatchIronSmelters[i];
-    if (s.alignedExitKey && s.oreOverlap === 0) ironAlignedKeys.add(s.alignedExitKey);
-  }
-  const copperAlignedKeys = new Set<string>();
-  for (let i = 0; i < offPatchCopperSmelters.length; i++) {
-    const s = offPatchCopperSmelters[i];
-    if (s.alignedExitKey && s.oreOverlap === 0) copperAlignedKeys.add(s.alignedExitKey);
-  }
-
-  const pickBestMiningCandidates = (
+  const pickBestMiningForSmelter = (
     arrays: readonly ScalableIronMiningArrayCandidate[],
-    alignedSet: ReadonlySet<string>,
-    reservedSoFar: ReadonlySet<string>,
-    goal: GridCoord,
+    reservedWithSmelter: ReadonlySet<string>,
+    smelt: OffPatchIronSmelterArrayPlan,
     limit: number
-  ): ScalableIronMiningArrayCandidate[] =>
-    arrays
-      .filter((a) => isIronMiningArrayAvailable(engine, reservedSoFar, a))
-      .sort((a, b) => {
-        const drillDiff = b.drills.length - a.drills.length;
-        if (drillDiff !== 0) return drillDiff;
-        const symDiff = (b.symmetric ? 1 : 0) - (a.symmetric ? 1 : 0);
-        if (symDiff !== 0) return symDiff;
-        const alDiff =
-          (alignedSet.has(tileKey(b.exitTile.gx, b.exitTile.gz)) ? 1 : 0) -
-          (alignedSet.has(tileKey(a.exitTile.gx, a.exitTile.gz)) ? 1 : 0);
-        if (alDiff !== 0) return alDiff;
-        return (
-          Math.hypot(a.exitTile.gx - goal.gx, a.exitTile.gz - goal.gz) -
-          Math.hypot(b.exitTile.gx - goal.gx, b.exitTile.gz - goal.gz)
-        );
-      })
-      .slice(0, limit);
+  ): ScalableIronMiningArrayCandidate[] => {
+    const candidates: ScalableIronMiningArrayCandidate[] = [];
+    const seenSigs = new Set<string>();
+    for (let i = 0; i < arrays.length; i++) {
+      const raw = arrays[i];
+      if (!isIronMiningArrayAvailable(engine, reservedWithSmelter, raw)) continue;
+      // Orient single-spine belt output toward the ALREADY-CHOSEN smelter intake!
+      const oriented = orientMiningArrayTowardTarget(
+        engine,
+        raw,
+        reservedWithSmelter,
+        smelt.intakeTile
+      );
+      const sig = `${oriented.exitTile.gx},${oriented.exitTile.gz},${oriented.beltDir},${oriented.drills.length}`;
+      if (!seenSigs.has(sig)) {
+        seenSigs.add(sig);
+        candidates.push(oriented);
+      }
+    }
+
+    const scoreMineForSmelt = (m: ScalableIronMiningArrayCandidate): number => {
+      let cx = 0;
+      let cz = 0;
+      for (let i = 0; i < m.drills.length; i++) {
+        cx += m.drills[i].gx + 1;
+        cz += m.drills[i].gz + 1;
+      }
+      if (m.drills.length > 0) {
+        cx /= m.drills.length;
+        cz /= m.drills.length;
+      }
+      const matchedFurnaces = Math.min(
+        maxFurnaceCap,
+        computeMatchedSmelterFurnaceCount(m.drills.length)
+      );
+      const furnaceMismatchPenalty =
+        smelt.layout === 'double_row' && matchedFurnaces !== smelt.furnaces.length
+          ? 1200 + Math.abs(matchedFurnaces - smelt.furnaces.length) * 100
+          : 0;
+      const toSmeltX = smelt.intakeTile.gx - cx;
+      const toSmeltZ = smelt.intakeTile.gz - cz;
+      const dirDot =
+        toSmeltX * CAPYTORIO_DIR_DX[m.beltDir] + toSmeltZ * CAPYTORIO_DIR_DZ[m.beltDir];
+      // Heavily penalize belt directions pointing AWAY from the smelting array (prevents long U-turns!)
+      const wrongWayPenalty = dirDot < -2 ? 64 + Math.abs(dirDot) * 2.5 : 0;
+      const oreDist = manhattan(m.exitTile, smelt.intakeTile) * 2.2;
+      const alignedBonus =
+        smelt.alignedExitKey === tileKey(m.exitTile.gx, m.exitTile.gz) && smelt.oreOverlap === 0
+          ? -32
+          : 0;
+      const drillBonus = -m.drills.length * 4 - (m.symmetric ? 12 : 0);
+      return furnaceMismatchPenalty + oreDist + wrongWayPenalty + alignedBonus + drillBonus;
+    };
+
+    return candidates.sort((a, b) => scoreMineForSmelt(a) - scoreMineForSmelt(b)).slice(0, limit);
+  };
 
   const computePipelineBounds = (pipe: SelectedPipeline): WorldRect[] => {
     const rects: WorldRect[] = [];
@@ -6063,27 +6175,28 @@ function planStarterFactoryForEngineWithCaps(
     const ironGoal = transformHubPoint(sym, 16, 0);
     const copperGoal = transformHubPoint(sym, 0, 14);
 
-    // Gather up to 3 Iron pipeline candidates per mine (adopted or scalable mining+smelting)
+    // Decide Iron smelting array placement FIRST, then select & orient the mining drill belt toward it
     const fePipelines: SelectedPipeline[] = [];
     if (adoptedIronDirectArr) {
       if (isDirectSmelterArrayAvailable(engine, hubReserved, adoptedIronDirectArr)) {
         fePipelines.push({ adopted: adoptedIronDirectArr, mine: null, smelt: null });
       }
     } else {
-      const feMines = pickBestMiningCandidates(
-        ironMiningArrays,
-        ironAlignedKeys,
+      const feSmelts = pickBestSmeltersFirst(
+        'iron_ore',
         hubReserved,
+        ironPatchCenter,
+        ironMiningArrays,
         ironGoal,
-        2
+        3
       );
-      for (let fi = 0; fi < feMines.length; fi++) {
-        const feMine = feMines[fi];
-        const withMine = new Set(hubReserved);
-        reserveIronMiningArray(withMine, feMine);
-        const feSmelts = pickBestSmeltersForHub('iron_ore', withMine, feMine, ironGoal, 3);
-        for (let smi = 0; smi < feSmelts.length; smi++) {
-          fePipelines.push({ adopted: null, mine: feMine, smelt: feSmelts[smi] });
+      for (let smi = 0; smi < feSmelts.length; smi++) {
+        const feSmelt = feSmelts[smi];
+        const withSmelt = new Set(hubReserved);
+        reserveOffPatchSmelterArray(withSmelt, feSmelt);
+        const feMines = pickBestMiningForSmelter(ironMiningArrays, withSmelt, feSmelt, 2);
+        for (let fi = 0; fi < feMines.length; fi++) {
+          fePipelines.push({ adopted: null, mine: feMines[fi], smelt: feSmelt });
         }
       }
     }
@@ -6102,20 +6215,21 @@ function planStarterFactoryForEngineWithCaps(
           cuPipelines.push({ adopted: adoptedCopperDirectArr, mine: null, smelt: null });
         }
       } else {
-        const cuMines = pickBestMiningCandidates(
-          copperMiningArrays,
-          copperAlignedKeys,
+        const cuSmelts = pickBestSmeltersFirst(
+          'copper_ore',
           withFe,
+          copperPatchCenter,
+          copperMiningArrays,
           copperGoal,
-          2
+          3
         );
-        for (let ci = 0; ci < cuMines.length; ci++) {
-          const cuMine = cuMines[ci];
-          const withCuMine = new Set(withFe);
-          reserveIronMiningArray(withCuMine, cuMine);
-          const cuSmelts = pickBestSmeltersForHub('copper_ore', withCuMine, cuMine, copperGoal, 3);
-          for (let smi = 0; smi < cuSmelts.length; smi++) {
-            cuPipelines.push({ adopted: null, mine: cuMine, smelt: cuSmelts[smi] });
+        for (let smi = 0; smi < cuSmelts.length; smi++) {
+          const cuSmelt = cuSmelts[smi];
+          const withCuSmelt = new Set(withFe);
+          reserveOffPatchSmelterArray(withCuSmelt, cuSmelt);
+          const cuMines = pickBestMiningForSmelter(copperMiningArrays, withCuSmelt, cuSmelt, 2);
+          for (let ci = 0; ci < cuMines.length; ci++) {
+            cuPipelines.push({ adopted: null, mine: cuMines[ci], smelt: cuSmelt });
           }
         }
       }
@@ -6265,14 +6379,14 @@ function planStarterFactoryForEngineWithCaps(
         if (!isDirectSmelterArrayAvailable(engine, resA, adoptedIronDirectArr)) continue;
         fePipe = { adopted: adoptedIronDirectArr, mine: null, smelt: null };
       } else {
-        const feMine =
-          pickBestMiningCandidates(ironMiningArrays, ironAlignedKeys, resA, ironGoalA, 1)[0] ??
+        const feSmelt =
+          pickBestSmeltersFirst('iron_ore', resA, ironPatchCenter, ironMiningArrays, ironGoalA, 1)[0] ??
           null;
-        if (!feMine) continue;
-        const withMine = new Set(resA);
-        reserveIronMiningArray(withMine, feMine);
-        const feSmelt = pickBestSmeltersForHub('iron_ore', withMine, feMine, ironGoalA, 1)[0] ?? null;
         if (!feSmelt) continue;
+        const withSmelt = new Set(resA);
+        reserveOffPatchSmelterArray(withSmelt, feSmelt);
+        const feMine = pickBestMiningForSmelter(ironMiningArrays, withSmelt, feSmelt, 1)[0] ?? null;
+        if (!feMine) continue;
         fePipe = { adopted: null, mine: feMine, smelt: feSmelt };
       }
       reserveSelectedPipeline(resA, fePipe);
@@ -6307,15 +6421,21 @@ function planStarterFactoryForEngineWithCaps(
           if (!isDirectSmelterArrayAvailable(engine, resAB, adoptedCopperDirectArr)) continue;
           cuPipe = { adopted: adoptedCopperDirectArr, mine: null, smelt: null };
         } else {
-          const cuMine =
-            pickBestMiningCandidates(copperMiningArrays, copperAlignedKeys, resAB, copperGoalB, 1)[0] ??
-            null;
-          if (!cuMine) continue;
-          const withCuMine = new Set(resAB);
-          reserveIronMiningArray(withCuMine, cuMine);
           const cuSmelt =
-            pickBestSmeltersForHub('copper_ore', withCuMine, cuMine, copperGoalB, 1)[0] ?? null;
+            pickBestSmeltersFirst(
+              'copper_ore',
+              resAB,
+              copperPatchCenter,
+              copperMiningArrays,
+              copperGoalB,
+              1
+            )[0] ?? null;
           if (!cuSmelt) continue;
+          const withCuSmelt = new Set(resAB);
+          reserveOffPatchSmelterArray(withCuSmelt, cuSmelt);
+          const cuMine =
+            pickBestMiningForSmelter(copperMiningArrays, withCuSmelt, cuSmelt, 1)[0] ?? null;
+          if (!cuMine) continue;
           cuPipe = { adopted: null, mine: cuMine, smelt: cuSmelt };
         }
         reserveSelectedPipeline(resAB, cuPipe);

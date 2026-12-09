@@ -22,7 +22,7 @@ export const CAPYGAME_BUILD_TIME: string =
 
 export function formatAppVersionLabel(version: string = CAPYGAME_VERSION): string {
   const clean = version.trim().replace(/^v/i, '');
-  return `v${clean || '1.99.0'}`;
+  return `v${clean || '1.100.1'}`;
 }
 
 export const CAPYGAME_PUBLIC_REPO_URL = 'https://github.com/capyboop/capygame' as const;

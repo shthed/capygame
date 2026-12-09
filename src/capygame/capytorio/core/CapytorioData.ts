@@ -324,6 +324,7 @@ export const CAPYTORIO_CHEST_SLOTS_BY_VARIANT: Readonly<Record<string, number>> 
   storage_chest: 48,
   buffer_chest: 48,
   requester_chest: 48,
+  beeport: 14,
   cargo_wagon: 40,
   car: 80,
   tank: 80,
@@ -507,11 +508,11 @@ export const CAPYTORIO_ITEM_STACK_SIZES: Readonly<Partial<Record<CapytorioItemId
   laser_turret: 50,
   flamethrower_turret: 50,
   rocket_turret: 10,
-  firearm_magazine: 100,
-  piercing_rounds_magazine: 100,
-  uranium_rounds_magazine: 100,
-  shotgun_shell: 100,
-  piercing_shotgun_shell: 100,
+  firearm_magazine: 200,
+  piercing_rounds_magazine: 200,
+  uranium_rounds_magazine: 200,
+  shotgun_shell: 200,
+  piercing_shotgun_shell: 200,
   grenade: 100,
   cluster_grenade: 100,
   poison_capsule: 100,
@@ -526,7 +527,7 @@ export const CAPYTORIO_ITEM_STACK_SIZES: Readonly<Partial<Record<CapytorioItemId
   explosive_cannon_shell: 100,
   uranium_cannon_shell: 100,
   explosive_uranium_cannon_shell: 100,
-  flamethrower_ammo: 50,
+  flamethrower_ammo: 100,
   pistol: 5,
   submachine_gun: 5,
   shotgun: 5,
@@ -910,6 +911,7 @@ const FALLBACK_FUEL_INVENTORY_SLOTS: Readonly<Record<string, number>> = {
   steel_furnace: 1,
   burner_inserter: 1,
   biochamber: 1,
+  captive_sausage_dog_kennel: 1,
   car: 1,
   tank: 2,
   locomotive: 3,
@@ -918,6 +920,7 @@ const FALLBACK_FUEL_INVENTORY_SLOTS: Readonly<Record<string, number>> = {
 const FALLBACK_BURNT_INVENTORY_SLOTS: Readonly<Record<string, number>> = {
   nuclear_reactor: 1,
   heating_tower: 2,
+  biochamber: 1,
 };
 
 /**
@@ -1185,6 +1188,153 @@ export function computeEffectiveFuelInventoryCapacity(
   const remainingSlots = Math.max(0, totalSlots - usedSlots);
   return usedCapacity + remainingSlots * dominantStack;
 }
+
+/** Authentic Factorio 2.1.26 Gun turret ammo magazine IDs (highest damage first for quick-load). */
+export const CAPYTORIO_GUN_TURRET_AMMO_IDS: readonly CapytorioItemId[] = [
+  'uranium_rounds_magazine',
+  'piercing_rounds_magazine',
+  'firearm_magazine',
+];
+
+export const CAPYTORIO_ROCKET_TURRET_AMMO_IDS: readonly CapytorioItemId[] = [
+  'explosive_rocket',
+  'rocket',
+  'capture_robot_rocket',
+];
+
+export const CAPYTORIO_ARTILLERY_TURRET_AMMO_IDS: readonly CapytorioItemId[] = ['artillery_shell'];
+export const CAPYTORIO_RAILGUN_TURRET_AMMO_IDS: readonly CapytorioItemId[] = ['railgun_ammo'];
+
+/** Factorio inserter automatic ammo-load cap for Gun/Rocket/Railgun turrets (10; Artillery = 15). */
+export const CAPYTORIO_GUN_TURRET_AUTO_INSERT_AMMO_LIMIT = 10;
+export const CAPYTORIO_ARTILLERY_TURRET_AMMO_STACK_LIMIT = 15;
+
+export function isCapytorioGunTurretAmmoItem(itemId: string): boolean {
+  return (
+    itemId === 'firearm_magazine' ||
+    itemId === 'piercing_rounds_magazine' ||
+    itemId === 'uranium_rounds_magazine'
+  );
+}
+
+/**
+ * Returns the authentic Factorio 2.1.26 allowed ammo item IDs for an ammo turret (highest-tier first).
+ */
+export function getCapytorioTurretAllowedAmmoIds(
+  variantItemId?: string | null
+): readonly CapytorioItemId[] {
+  if (variantItemId === 'gun_turret') return CAPYTORIO_GUN_TURRET_AMMO_IDS;
+  if (variantItemId === 'rocket_turret') return CAPYTORIO_ROCKET_TURRET_AMMO_IDS;
+  if (variantItemId === 'artillery_turret') return CAPYTORIO_ARTILLERY_TURRET_AMMO_IDS;
+  if (variantItemId === 'railgun_turret') return CAPYTORIO_RAILGUN_TURRET_AMMO_IDS;
+  return [];
+}
+
+export function isCapytorioAmmoTurretVariant(variantItemId?: string | null): boolean {
+  return (
+    variantItemId === 'gun_turret' ||
+    variantItemId === 'rocket_turret' ||
+    variantItemId === 'artillery_turret' ||
+    variantItemId === 'railgun_turret'
+  );
+}
+
+export function isCapytorioAmmoItemForTurret(
+  variantItemId: string | undefined | null,
+  itemId: string
+): boolean {
+  const allowed = getCapytorioTurretAllowedAmmoIds(variantItemId);
+  for (let i = 0; i < allowed.length; i++) {
+    if (allowed[i] === itemId) return true;
+  }
+  return false;
+}
+
+/**
+ * Returns the authentic Factorio 2.1.26 ammo `inventory_size` (slot count) for an ammo turret (`1`).
+ */
+export function getCapytorioTurretAmmoInventorySlots(variantItemId?: string | null): number {
+  if (!isCapytorioAmmoTurretVariant(variantItemId)) return 0;
+  const fromCatalog = variantItemId ? CAPYTORIO_ENTITY_CATALOG[variantItemId]?.inventorySize : undefined;
+  if (typeof fromCatalog === 'number' && Number.isFinite(fromCatalog) && fromCatalog >= 1) {
+    return Math.floor(fromCatalog);
+  }
+  return 1;
+}
+
+/**
+ * Returns the per-slot ammo stack limit for a turret (`15` for Artillery turret's `ammo_stack_limit`,
+ * otherwise the ammo item's authentic stack size).
+ */
+export function getCapytorioTurretAmmoSlotStackLimit(
+  variantItemId: string | undefined | null,
+  ammoItemId: CapytorioItemId
+): number {
+  if (variantItemId === 'artillery_turret') {
+    return CAPYTORIO_ARTILLERY_TURRET_AMMO_STACK_LIMIT;
+  }
+  return getCapytorioItemStackSize(ammoItemId);
+}
+
+/**
+ * Returns how many additional `itemId` rounds can be manually loaded into an ammo turret's
+ * `inventory_size = 1` ammo inventory (enforces 1-slot exclusivity and slot stack limit; zero allocations).
+ */
+export function getCapytorioTurretManualAmmoRemainingCapacity(
+  variantItemId: string | undefined,
+  inputBuffer: Partial<Record<CapytorioItemId, number>>,
+  itemId: CapytorioItemId
+): number {
+  if (!isCapytorioAmmoItemForTurret(variantItemId, itemId)) return 0;
+  const totalSlots = getCapytorioTurretAmmoInventorySlots(variantItemId);
+  if (totalSlots <= 0) return 0;
+
+  const allowed = getCapytorioTurretAllowedAmmoIds(variantItemId);
+  let usedByOthers = 0;
+  for (let i = 0; i < allowed.length; i++) {
+    const ammoId = allowed[i];
+    if (ammoId === itemId) continue;
+    const qty = Math.max(0, Math.floor(inputBuffer[ammoId] ?? 0));
+    if (qty > 0) {
+      usedByOthers += Math.ceil(qty / getCapytorioTurretAmmoSlotStackLimit(variantItemId, ammoId));
+    }
+  }
+  const availableSlots = Math.max(0, totalSlots - usedByOthers);
+  if (availableSlots <= 0) return 0;
+
+  const stackLimit = getCapytorioTurretAmmoSlotStackLimit(variantItemId, itemId);
+  const currentQty = Math.max(0, Math.floor(inputBuffer[itemId] ?? 0));
+  return Math.max(0, availableSlots * stackLimit - currentQty);
+}
+
+/**
+ * Returns how many additional `itemId` rounds an inserter may auto-load into an ammo turret,
+ * honoring both `inventory_size = 1` slot exclusivity and Factorio's `automated_ammo_count` (10, or 15 for artillery).
+ */
+export function getCapytorioTurretInserterAmmoRemainingCapacity(
+  variantItemId: string | undefined,
+  inputBuffer: Partial<Record<CapytorioItemId, number>>,
+  itemId: CapytorioItemId
+): number {
+  const manualRoom = getCapytorioTurretManualAmmoRemainingCapacity(
+    variantItemId,
+    inputBuffer,
+    itemId
+  );
+  if (manualRoom <= 0) return 0;
+  const currentQty = Math.max(0, Math.floor(inputBuffer[itemId] ?? 0));
+  const autoLimit =
+    variantItemId === 'artillery_turret'
+      ? CAPYTORIO_ARTILLERY_TURRET_AMMO_STACK_LIMIT
+      : CAPYTORIO_GUN_TURRET_AUTO_INSERT_AMMO_LIMIT;
+  const autoRoom = Math.max(0, autoLimit - currentQty);
+  return Math.min(manualRoom, autoRoom);
+}
+
+export const getCapytorioGunTurretManualAmmoRemainingCapacity =
+  getCapytorioTurretManualAmmoRemainingCapacity;
+export const getCapytorioGunTurretInserterAmmoRemainingCapacity =
+  getCapytorioTurretInserterAmmoRemainingCapacity;
 
 const REPLACEABLE_CHEST_VARIANTS = new Set<string>([
   'wooden_chest',

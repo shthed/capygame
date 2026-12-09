@@ -33,9 +33,11 @@ import {
   getActiveCapytorioLuaSources,
   getCapytorioBurntInventoryMaxCount,
   getCapytorioBurntInventorySlots,
+  getCapytorioChestSlotCount,
   getCapytorioFuelInventoryMaxCount,
   getCapytorioInserterFuelInsertLimit,
   getCapytorioItemStackSize,
+  getCapytorioTurretAmmoInventorySlots,
   isCapytorioCatalogHydrated,
   readAllCanonicalLuaPacksFromNodeDisk,
 } from './CapytorioData.ts';
@@ -341,6 +343,26 @@ test('Factorio 2.1.26 parity: stack sizes, fuel inventory slots, auto-insert lim
     getCapytorioBurntInventoryMaxCount({ variantItemId: 'boiler' }, 'depleted_uranium_fuel_cell'),
     0
   );
+
+  // Factorio 2.1.26 entity inventory_size audit (Beeport=14, Ammo turrets=1, Biochamber burnt=1, Captive kennel fuel=1, Magazines=200)
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.beeport.inventorySize, 14);
+  assert.equal(getCapytorioChestSlotCount('beeport'), 14);
+  for (const turretId of ['gun_turret', 'rocket_turret', 'artillery_turret', 'railgun_turret'] as const) {
+    assert.equal(
+      CAPYTORIO_ENTITY_CATALOG[turretId].inventorySize,
+      1,
+      `${turretId} must have inventory_size = 1`
+    );
+    assert.equal(getCapytorioTurretAmmoInventorySlots(turretId), 1);
+  }
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.biochamber.burntInventorySize, 1);
+  assert.equal(getCapytorioBurntInventorySlots({ variantItemId: 'biochamber' }), 1);
+  assert.equal(CAPYTORIO_ENTITY_CATALOG.captive_sausage_dog_kennel.fuelInventorySize, 1);
+  assert.equal(getCapytorioItemStackSize('firearm_magazine'), 200);
+  assert.equal(getCapytorioItemStackSize('piercing_rounds_magazine'), 200);
+  assert.equal(getCapytorioItemStackSize('uranium_rounds_magazine'), 200);
+  assert.equal(getCapytorioItemStackSize('shotgun_shell'), 200);
+  assert.equal(getCapytorioItemStackSize('flamethrower_ammo'), 100);
 });
 
 test('Phase 0A: Capypedia 2.0 exposes all 22 fluids, planets, quality tiers, Sausage Dogs, Live/Upcoming badges & clean MJ/footprint prose', () => {

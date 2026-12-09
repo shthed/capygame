@@ -49,7 +49,6 @@ import {
   type PlannedVerifyOutput,
 } from './CapytorioTutorialSpatialCore';
 import {
-  compactStraightBeltRunWithUndergrounds,
   getMainGridNodes,
   reserveBeltTunnelSpans,
   routeBeltWithTunnels,
@@ -399,6 +398,64 @@ export const SCIENCE_GEAR_LINE_STAMP: TutorialStampSpec = {
 };
 
 /**
+ * 9x7 Dedicated Extendable Green Science Iron Gear Line with Built-In 50/50 Iron Pass-Through Splitter:
+ * - Single `iron_in` at (0,0) splits 50/50 at (1,0..1): top feeds 2 East-expandable Iron Gear AM1s (lx=3..8, lz=2..4),
+ *   bottom exits West at `iron_pass_out` (0,2) straight to the Belt & Inserter Feeder—keeping Main Bus Iron taps minimal.
+ * - Open 12x7 East expansion runway allows tiling additional Iron Gear assemblers effortlessly.
+ */
+export const SCIENCE_GREEN_GEAR_LINE_STAMP: TutorialStampSpec = {
+  id: 'science_green_gear_line',
+  name: 'Dedicated Green Science Iron Gear Line',
+  width: 9,
+  height: 7,
+  allowMirror: true,
+  entries: [
+    { machineType: 'belt', toolId: 'transport_belt', lx: 0, lz: 0, dir: 1, label: 'Green Gear Iron Intake' },
+    { machineType: 'splitter', toolId: 'splitter', lx: 1, lz: 0, dir: 1, label: 'Green Logistics 50/50 Iron Splitter' },
+    ...buildBeltRowEntries(2, 8, 0, 1, 'Green Gear Iron Feed Belt'),
+    // Bottom 50% Iron pass-through routed cleanly out the West head at (0,2)
+    { machineType: 'belt', toolId: 'transport_belt', lx: 2, lz: 1, dir: 2, label: 'Green Feeder Iron Turn' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 2, lz: 2, dir: 3, label: 'Green Feeder Iron Pass E' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 1, lz: 2, dir: 3, label: 'Green Feeder Iron Pass M' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 0, lz: 2, dir: 3, label: 'Green Feeder Iron Pass Out' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 1, dir: 2, label: 'Green Gear #1 Iron In' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 5, lz: 1, dir: 0, label: 'Green Gear North Pole' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 7, lz: 1, dir: 2, label: 'Green Gear #2 Iron In' },
+    {
+      machineType: 'assembler',
+      toolId: 'assembling_machine_1',
+      lx: 3,
+      lz: 2,
+      dir: 0,
+      label: 'Green Science Iron Gear Assembler #1',
+      recipeId: 'iron_gear_wheel',
+      thought:
+        'A dedicated East-expandable Iron Gear line with a built-in 50/50 Iron pass-through feeds both Gears and Iron Plates to our Belt & Inserter rows from a single main-bus tap.',
+    },
+    {
+      machineType: 'assembler',
+      toolId: 'assembling_machine_1',
+      lx: 6,
+      lz: 2,
+      dir: 0,
+      label: 'Green Science Iron Gear Assembler #2',
+      recipeId: 'iron_gear_wheel',
+    },
+    { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 5, dir: 2, label: 'Green Gear #1 Out' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 5, lz: 5, dir: 0, label: 'Green Gear South Pole' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 7, lz: 5, dir: 2, label: 'Green Gear #2 Out' },
+    ...buildBeltRowEntries(0, 8, 6, 3, 'Green Gear Output Belt'),
+  ],
+  ports: [
+    { id: 'iron_in', kind: 'belt', flow: 'input', lx: 0, lz: 0, dir: 1, resourceTag: 'iron_plate' },
+    { id: 'iron_pass_out', kind: 'belt', flow: 'output', lx: 0, lz: 2, dir: 3, resourceTag: 'iron_plate' },
+    { id: 'gear_out', kind: 'belt', flow: 'output', lx: 0, lz: 6, dir: 3, resourceTag: 'iron_gear_wheel' },
+    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 5, lz: 1, dir: 0 },
+  ],
+  expansionRunway: { lx: 9, lz: 0, width: 12, height: 7, required: false },
+};
+
+/**
  * 18x10 Extendable Double-Row 10-Assembler Red Science (Automation science pack) Production Line:
  * - Built-in West T-Junction Lane Merger with outer West stubs at (0,3) Copper & (0,5) Gear
  *   merges Copper (Lane 0) + Iron Gears (Lane 1) onto central mixed belt Row 4 East (lx=1..17).
@@ -568,68 +625,77 @@ export const SCIENCE_CIRCUIT_LINE_STAMP: TutorialStampSpec = {
 };
 
 /**
- * 9x15 Dedicated Extendable Green Science Logistics Feeder (2 Gears = 4.0/s -> 1 Belt = 4.0/s + 1 Inserter = 2.0/s):
- * Produces dedicated Transport Belts and Inserters strictly for Green Science mass production (12 AM1s = 2.0/s),
- * with Transport Belt fed ahead of Inserter so neither ingredient can ever starve the other.
+ * 6x15 Dedicated Extendable Green Science Transport Belt & Inserter Production Line:
+ * - North Row (lz=2..4): 2 Transport Belt assemblers (4.0/s) — pure single-recipe row, infinitely extendable East!
+ * - Central Bus (lz=6..7): Shared Iron Plate (East) + dedicated Iron Gear (East, fed by `SCIENCE_GEAR_LINE_STAMP`)
+ * - South Row (lz=9..11): 2 Inserter assemblers (2.0/s) — pure single-recipe row, infinitely extendable East!
+ * - Bottom (lz=13..14): Electronic Circuit input (East) + Inserter output (West)
+ * - Open 12x15 East expansion runway allows tiling additional 3-tile Belt/Inserter columns seamlessly.
  */
 export const SCIENCE_LOGISTICS_FEEDER_STAMP: TutorialStampSpec = {
   id: 'science_green_logistics_feeder',
   name: 'Dedicated Science Belt & Inserter Feeder',
-  width: 9,
+  width: 6,
   height: 15,
   allowMirror: true,
   entries: [
-    ...buildBeltRowEntries(0, 8, 0, 3, 'Science Transport Belt Out'),
-    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 1, dir: 0, label: 'Sci Belt Out Inserter' },
+    ...buildBeltRowEntries(0, 5, 0, 3, 'Science Transport Belt Out'),
+    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 1, dir: 0, label: 'Sci Belt #1 Out Inserter' },
     { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 1, dir: 0, label: 'Sci Feeder Top Pole W' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 6, lz: 1, dir: 0, label: 'Sci Feeder Top Pole E' },
-    // North Row: Transport Belt (0,2) FIRST on Iron -> Gear #1 (3,2) -> Gear #2 (6,2)
+    { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 1, dir: 0, label: 'Sci Belt #2 Out Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 5, lz: 1, dir: 0, label: 'Sci Feeder Top Pole E' },
+    // North Row: Pure extendable Transport Belt assemblers (tileable every 3 tiles East)
     {
       machineType: 'assembler',
       toolId: 'assembling_machine_1',
       lx: 0,
       lz: 2,
       dir: 0,
-      label: 'Science Transport Belt Assembler',
+      label: 'Science Transport Belt Assembler #1',
       recipeId: 'transport_belt',
       thought:
-        'Dedicated Science Gear, Transport Belt, and Inserter lines feed Green Science at mass-production rates while keeping your Starter Mall untouched.',
+        'Clean opposed Transport Belt and Inserter rows share a central Iron and Gear bus with an open East runway—so either line expands effortlessly by adding more assemblers to the right!',
     },
-    { machineType: 'assembler', toolId: 'assembling_machine_1', lx: 3, lz: 2, dir: 0, label: 'Science Green Gear #1', recipeId: 'iron_gear_wheel' },
-    { machineType: 'assembler', toolId: 'assembling_machine_1', lx: 6, lz: 2, dir: 0, label: 'Science Green Gear #2', recipeId: 'iron_gear_wheel' },
-    // Row 5: North inserter strip between North assemblers & Row 6 Iron (East) / Row 7 Gear (West)
-    { machineType: 'inserter', toolId: 'inserter', lx: 0, lz: 5, dir: 0, label: 'Sci Belt Iron In' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 1, lz: 5, dir: 0, label: 'Sci Belt Gear In' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 5, dir: 0, label: 'Sci Feeder Mid Pole W' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 3, lz: 5, dir: 0, label: 'Green Gear #1 Iron In' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 4, lz: 5, dir: 2, label: 'Green Gear #1 Out' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 6, lz: 5, dir: 0, label: 'Green Gear #2 Iron In' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 7, lz: 5, dir: 2, label: 'Green Gear #2 Out' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 8, lz: 5, dir: 0, label: 'Sci Feeder Mid Pole E' },
-    // Row 6: Iron Plate bus (East), Row 7: Internal Gear bus (West, feeding lx=0 Belt & Inserter)
-    ...buildBeltRowEntries(0, 8, 6, 1, 'Science Logistics Iron Belt'),
-    ...buildBeltRowEntries(0, 8, 7, 3, 'Science Logistics Gear Belt'),
-    // Row 8: South inserter strip feeding Science Inserter Assembler FIRST on Iron (lx=0) & Gears (lx=1)
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 8, dir: 2, label: 'Sci Inserter Iron In' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 8, dir: 2, label: 'Sci Inserter Gear In' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 8, dir: 0, label: 'Sci Feeder Ins Pole' },
-    // Rows 9..11: Dedicated Science Inserter Assembler (2.0 inserters/s = full 12-assembler Green Science feed)
-    { machineType: 'assembler', toolId: 'assembling_machine_1', lx: 0, lz: 9, dir: 0, label: 'Science Inserter Assembler', recipeId: 'inserter' },
-    // Row 12: Circuit input (Row 13) & Inserter output (Row 14)
-    { machineType: 'inserter', toolId: 'inserter', lx: 0, lz: 12, dir: 0, label: 'Sci Inserter Circuit In' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 1, lz: 12, dir: 2, label: 'Sci Inserter Out' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 12, dir: 0, label: 'Sci Feeder Bottom Pole' },
-    ...buildBeltRowEntries(0, 8, 13, 1, 'Science Logistics Circuit Belt'),
-    ...buildBeltRowEntries(0, 8, 14, 3, 'Science Inserter Output Belt'),
+    { machineType: 'assembler', toolId: 'assembling_machine_1', lx: 3, lz: 2, dir: 0, label: 'Science Transport Belt Assembler #2', recipeId: 'transport_belt' },
+    // Row 5: North inserter strip feeding Transport Belt assemblers from Row 6 Iron (East) & Row 7 Gear (East)
+    { machineType: 'inserter', toolId: 'inserter', lx: 0, lz: 5, dir: 0, label: 'Sci Belt #1 Iron In' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 1, lz: 5, dir: 0, label: 'Sci Belt #1 Gear In' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 5, dir: 0, label: 'Sci Feeder Mid N Pole W' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 3, lz: 5, dir: 0, label: 'Sci Belt #2 Iron In' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 4, lz: 5, dir: 0, label: 'Sci Belt #2 Gear In' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 5, lz: 5, dir: 0, label: 'Sci Feeder Mid N Pole E' },
+    // Row 6: Shared Iron Plate bus (East), Row 7: Dedicated Iron Gear bus (East)
+    ...buildBeltRowEntries(0, 5, 6, 1, 'Science Logistics Iron Belt'),
+    ...buildBeltRowEntries(0, 5, 7, 1, 'Science Logistics Gear Belt'),
+    // Row 8: South inserter strip feeding Inserter assemblers from Row 6 Iron (East) & Row 7 Gear (East)
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 8, dir: 2, label: 'Sci Inserter #1 Iron In' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 8, dir: 2, label: 'Sci Inserter #1 Gear In' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 8, dir: 0, label: 'Sci Feeder Mid S Pole W' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 3, lz: 8, dir: 2, label: 'Sci Inserter #2 Iron In' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 4, lz: 8, dir: 2, label: 'Sci Inserter #2 Gear In' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 5, lz: 8, dir: 0, label: 'Sci Feeder Mid S Pole E' },
+    // South Row: Pure extendable Inserter assemblers (tileable every 3 tiles East)
+    { machineType: 'assembler', toolId: 'assembling_machine_1', lx: 0, lz: 9, dir: 0, label: 'Science Inserter Assembler #1', recipeId: 'inserter' },
+    { machineType: 'assembler', toolId: 'assembling_machine_1', lx: 3, lz: 9, dir: 0, label: 'Science Inserter Assembler #2', recipeId: 'inserter' },
+    // Row 12: Circuit input (Row 13 East) & Inserter output (Row 14 West)
+    { machineType: 'inserter', toolId: 'inserter', lx: 0, lz: 12, dir: 0, label: 'Sci Inserter #1 Circuit In' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 1, lz: 12, dir: 2, label: 'Sci Inserter #1 Out' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 12, dir: 0, label: 'Sci Feeder Bottom Pole W' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 3, lz: 12, dir: 0, label: 'Sci Inserter #2 Circuit In' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 4, lz: 12, dir: 2, label: 'Sci Inserter #2 Out' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 5, lz: 12, dir: 0, label: 'Sci Feeder Bottom Pole E' },
+    ...buildBeltRowEntries(0, 5, 13, 1, 'Science Logistics Circuit Belt'),
+    ...buildBeltRowEntries(0, 5, 14, 3, 'Science Inserter Output Belt'),
   ],
   ports: [
     { id: 'belt_out', kind: 'belt', flow: 'output', lx: 0, lz: 0, dir: 3, resourceTag: 'transport_belt' },
     { id: 'iron_in', kind: 'belt', flow: 'input', lx: 0, lz: 6, dir: 1, resourceTag: 'iron_plate' },
+    { id: 'gear_in', kind: 'belt', flow: 'input', lx: 0, lz: 7, dir: 1, resourceTag: 'iron_gear_wheel' },
     { id: 'circuit_in', kind: 'belt', flow: 'input', lx: 0, lz: 13, dir: 1, resourceTag: 'electronic_circuit' },
     { id: 'inserter_out', kind: 'belt', flow: 'output', lx: 0, lz: 14, dir: 3, resourceTag: 'inserter' },
     { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 2, lz: 5, dir: 0 },
   ],
-  expansionRunway: { lx: 9, lz: 0, width: 12, height: 15, required: false },
+  expansionRunway: { lx: 6, lz: 0, width: 12, height: 15, required: false },
 };
 
 /**
@@ -1944,7 +2010,7 @@ export function buildBeltDragAction(
       softAvoidRunways
     );
     if (res) {
-      routed = compactStraightBeltRunWithUndergrounds(engine, res, blocked);
+      routed = res;
       break;
     }
   }
@@ -2856,6 +2922,8 @@ export function planRedGreenScienceForEngine(
 
     let feederActions: ScienceTutorialAction[] | null = null;
     let feederInstPick: InstantiatedTutorialStamp | null = null;
+    let greenGearActions: ScienceTutorialAction[] | null = null;
+    let greenGearInstPick: InstantiatedTutorialStamp | null = null;
     let circuitActions: ScienceTutorialAction[] | null = null;
     let circuitInstPick: InstantiatedTutorialStamp | null = null;
 
@@ -2881,9 +2949,11 @@ export function planRedGreenScienceForEngine(
       const fBeltOut = getPort(fInst, 'belt_out');
       const fInsOut = getPort(fInst, 'inserter_out');
       const fIronIn = getPort(fInst, 'iron_in');
+      const fGearIn = getPort(fInst, 'gear_in');
       const fCircIn = getPort(fInst, 'circuit_in');
       const fPowerPort = getPort(fInst, 'power_in');
       const fCircCorr = reservePortCorridor(fRes, fCircIn, 3);
+      const fGearCorr = reservePortCorridor(fRes, fGearIn, 3);
       const fIronCorr = reservePortCorridor(fRes, fIronIn, 3);
 
       const fPowBridge = planPowerLink(
@@ -2914,29 +2984,162 @@ export function planRedGreenScienceForEngine(
       );
       if (!insRoute.ok) continue;
 
-      releasePortCorridor(fRes, fIronCorr);
-      const fIronTap = buildPlateSplitterTapAndBeltActions(
+      // Dedicated extendable Iron Gear line with built-in 50/50 Iron pass-through splitter:
+      // takes ONE Main Bus Iron tap and feeds both Iron Plates (iron_pass_out -> fIronIn) and Gears (gear_out -> fGearIn)
+      let gearSearch = searchSpacedStampPlacements(
         engine,
-        'iron_plate',
-        'Iron Plate',
-        fIronIn,
+        SCIENCE_GREEN_GEAR_LINE_STAMP,
+        { gx: fGearIn.gx, gz: fGearIn.gz },
+        40,
         fRes,
-        fPow,
-        fTapped,
-        fZones.runwayLogisticsAvoid,
-        fBudget
+        fZones,
+        {
+          stride: 4,
+          anchors: [
+            { portId: 'gear_out', target: fGearIn, weight: 2.0 },
+            { portId: 'iron_pass_out', target: fIronIn, weight: 1.5 },
+            { target: readiness.factoryCenter, weight: 0.9 },
+          ],
+          maxResults: 3,
+          preferredClearance: INTRA_SCIENCE_WING_BUFFER_TILES,
+        }
       );
-      if (!fIronTap.ok) continue;
+      if (gearSearch.candidates.length === 0) {
+        gearSearch = searchSpacedStampPlacements(
+          engine,
+          SCIENCE_GREEN_GEAR_LINE_STAMP,
+          { gx: fGearIn.gx, gz: fGearIn.gz },
+          56,
+          fRes,
+          fZones,
+          {
+            stride: 4,
+            anchors: [
+              { portId: 'gear_out', target: fGearIn, weight: 2.0 },
+              { portId: 'iron_pass_out', target: fIronIn, weight: 1.5 },
+              { target: readiness.factoryCenter, weight: 0.9 },
+            ],
+            maxResults: 3,
+            preferredClearance: INTRA_SCIENCE_WING_BUFFER_TILES,
+          }
+        );
+      }
 
-      releasePortCorridor(fRes, fCircCorr);
+      let chosenGearState: {
+        res: Set<string>;
+        pow: PlannedPowerNode[];
+        budget: TutorialPoleBudget;
+        tapped: Set<string>;
+        zones: FactoryZoneMap;
+        inst: InstantiatedTutorialStamp;
+        actions: ScienceTutorialAction[];
+      } | null = null;
+
+      for (let gi = 0; gi < gearSearch.candidates.length; gi++) {
+        const gInst = gearSearch.candidates[gi].instance;
+        if (!areStampBeltPortApronsOpen(engine, gInst, fRes)) continue;
+        const gRes = new Set(fRes);
+        const gPow = [...fPow];
+        const gBudget = { ...fBudget };
+        const gTapped = new Set(fTapped);
+        const gZones: FactoryZoneMap = {
+          zones: [...fZones.zones],
+          hardReservedRunways: new Set(fZones.hardReservedRunways),
+          runwayLogisticsAvoid: new Set(fZones.runwayLogisticsAvoid),
+        };
+        registerStampZone(gZones, gInst, 'science_wing', gRes, {
+          id: 'science_green_gear_try',
+          preferredBufferTiles: INTRA_SCIENCE_WING_BUFFER_TILES,
+          reserveRunwayInHardSet: true,
+        });
+        reserveStampPortAprons(gRes, gInst);
+
+        const gIronIn = getPort(gInst, 'iron_in');
+        const gIronPassOut = getPort(gInst, 'iron_pass_out');
+        const gOut = getPort(gInst, 'gear_out');
+        const gPowerPort = getPort(gInst, 'power_in');
+        const gIronPassCorr = reservePortCorridor(gRes, gIronPassOut, 3);
+        const gOutCorr = reservePortCorridor(gRes, gOut, 3);
+
+        const gPowBridge = planPowerLink(
+          engine,
+          gPow,
+          { gx: gPowerPort.gx, gz: gPowerPort.gz },
+          gRes,
+          'Green Gear Pole',
+          gBudget
+        );
+        appendStampPowerNodes(gPow, gInst);
+
+        const gIronTap = buildPlateSplitterTapAndBeltActions(
+          engine,
+          'iron_plate',
+          'Iron Plate',
+          gIronIn,
+          gRes,
+          gPow,
+          gTapped,
+          gZones.runwayLogisticsAvoid,
+          gBudget
+        );
+        if (!gIronTap.ok) continue;
+
+        releasePortCorridor(gRes, gIronPassCorr);
+        releasePortCorridor(gRes, fIronCorr);
+        const gIronToFeeder = routePortToPort(
+          gIronPassOut,
+          fIronIn,
+          gRes,
+          'Belt Science Iron to Belt & Inserter Line',
+          'Passing 50% of our dedicated Green Logistics Iron straight into the Belt and Inserter central bus.'
+        );
+        if (!gIronToFeeder.ok) continue;
+
+        releasePortCorridor(gRes, gOutCorr);
+        releasePortCorridor(gRes, fGearCorr);
+        const gToFeeder = routePortToPort(
+          gOut,
+          fGearIn,
+          gRes,
+          'Belt Science Gears to Belt & Inserter Line',
+          'Feeding dedicated Iron Gear Wheels from our extendable Gear line straight into the Belt and Inserter bus.'
+        );
+        if (!gToFeeder.ok) continue;
+
+        chosenGearState = {
+          res: gRes,
+          pow: gPow,
+          budget: gBudget,
+          tapped: gTapped,
+          zones: gZones,
+          inst: gInst,
+          actions: [
+            ...stampBeltMachinesFirstThenBuildings(gInst),
+            ...gPowBridge,
+            ...gIronTap.actions,
+            ...(gIronToFeeder.action ? [gIronToFeeder.action] : []),
+            ...(gToFeeder.action ? [gToFeeder.action] : []),
+          ],
+        };
+        break;
+      }
+      if (!chosenGearState) continue;
+
+      const postGearRes = chosenGearState.res;
+      const postGearPow = chosenGearState.pow;
+      const postGearBudget = chosenGearState.budget;
+      const postGearTapped = chosenGearState.tapped;
+      const postGearZones = chosenGearState.zones;
+
+      releasePortCorridor(postGearRes, fCircCorr);
 
       const circSearch = searchSpacedStampPlacements(
         engine,
         SCIENCE_CIRCUIT_LINE_STAMP,
         { gx: fCircIn.gx, gz: fCircIn.gz },
         56,
-        fRes,
-        fZones,
+        postGearRes,
+        postGearZones,
         {
           stride: 3,
           anchors: [
@@ -2950,11 +3153,11 @@ export function planRedGreenScienceForEngine(
 
       for (let ki = 0; ki < circSearch.candidates.length; ki++) {
         const cInst = circSearch.candidates[ki].instance;
-        if (!areStampBeltPortApronsOpen(engine, cInst, fRes)) continue;
-        const cRes = new Set(fRes);
-        const cPow = [...fPow];
-        const cBudget = { ...fBudget };
-        const cTapped = new Set(fTapped);
+        if (!areStampBeltPortApronsOpen(engine, cInst, postGearRes)) continue;
+        const cRes = new Set(postGearRes);
+        const cPow = [...postGearPow];
+        const cBudget = { ...postGearBudget };
+        const cTapped = new Set(postGearTapped);
         reserveInstantiatedStamp(cRes, cInst, true);
         reserveStampPortAprons(cRes, cInst);
 
@@ -2983,7 +3186,7 @@ export function planRedGreenScienceForEngine(
           cRes,
           cPow,
           cTapped,
-          fZones.runwayLogisticsAvoid,
+          postGearZones.runwayLogisticsAvoid,
           cBudget
         );
         if (!cCopperTap.ok) continue;
@@ -2997,7 +3200,7 @@ export function planRedGreenScienceForEngine(
           cRes,
           cPow,
           cTapped,
-          fZones.runwayLogisticsAvoid,
+          postGearZones.runwayLogisticsAvoid,
           cBudget
         );
         if (!cIronTap.ok) continue;
@@ -3020,6 +3223,8 @@ export function planRedGreenScienceForEngine(
         tryTapped.clear();
         for (const k of cTapped) tryTapped.add(k);
         feederInstPick = fInst;
+        greenGearInstPick = chosenGearState.inst;
+        greenGearActions = chosenGearState.actions;
         circuitInstPick = cInst;
         circuitActions = [
           ...stampBeltMachinesFirstThenBuildings(cInst),
@@ -3031,16 +3236,15 @@ export function planRedGreenScienceForEngine(
         feederActions = [
           ...stampBeltMachinesFirstThenBuildings(fInst),
           ...fPowBridge,
-          ...fIronTap.actions,
           ...(beltRoute.action ? [beltRoute.action] : []),
           ...(insRoute.action ? [insRoute.action] : []),
         ];
         break;
       }
-      if (feederActions && circuitActions) break;
+      if (feederActions && greenGearActions && circuitActions) break;
     }
 
-    if (feederActions && circuitActions && feederInstPick && circuitInstPick) {
+    if (feederActions && greenGearActions && circuitActions && feederInstPick && greenGearInstPick && circuitInstPick) {
       reserved.clear();
       for (const k of tryRes) reserved.add(k);
       powerNodes.length = 0;
@@ -3051,7 +3255,12 @@ export function planRedGreenScienceForEngine(
       greenWingInstChosen = greenInst;
       greenFeederInstChosen = feederInstPick;
       greenCircuitInstChosen = circuitInstPick;
+      registerStampZone(zoneMap, greenGearInstPick, 'science_wing', undefined, {
+        id: 'science_green_gear_line_planned',
+        preferredBufferTiles: INTRA_SCIENCE_WING_BUFFER_TILES,
+      });
       greenWingActions = [
+        ...greenGearActions,
         ...circuitActions,
         ...feederActions,
         ...stampBeltMachinesFirstThenBuildings(greenInst),
@@ -3060,7 +3269,7 @@ export function planRedGreenScienceForEngine(
       ];
       break;
     }
-    greenFailDetail = `feeder=${Boolean(feederActions)}, circuit=${Boolean(circuitActions)}`;
+    greenFailDetail = `feeder=${Boolean(feederActions)}, gear=${Boolean(greenGearActions)}, circuit=${Boolean(circuitActions)}`;
   }
 
   if (!greenWingActions || !greenWingInstChosen || !greenFeederInstChosen || !greenCircuitInstChosen) {
