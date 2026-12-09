@@ -4,7 +4,6 @@ import {
   CAPYTORIO_LANDING_PAD_GX,
   CAPYTORIO_LANDING_PAD_GZ,
   CAPYTORIO_LANDING_PAD_POWER_MW,
-  CAPYTORIO_SOLAR_PANEL_PEAK_MW,
   doesCapytorioMachineRequireElectricPower,
   getCapytorioAccumulatorCapacityMj,
   getCapytorioAccumulatorMaxFlowMw,
@@ -1124,9 +1123,7 @@ export class CapytorioElectricNetwork {
       addProducer('landing_pad', 1, rt.landingPadSupplyMw * secRatio, rt.landingPadSupplyMw);
     }
     if (rt.solarMachines.length > 0) {
-      const ratio = rt.solarMaxMw > 1e-6 ? rt.solarActualMw / rt.solarMaxMw : 0;
-      const peakPer = CAPYTORIO_SOLAR_PANEL_PEAK_MW * rt.solarOutput01 * genBonus;
-      addProducer('solar_panel', rt.solarMachines.length, peakPer * rt.solarMachines.length * ratio, rt.solarMaxMw);
+      addProducer('solar_panel', rt.solarMachines.length, rt.solarActualMw, rt.solarMaxMw);
     }
     if (rt.generatorMachines.length > 0) {
       const ratio = rt.generatorMaxMw > 1e-6 ? rt.generatorActualMw / rt.generatorMaxMw : 0;

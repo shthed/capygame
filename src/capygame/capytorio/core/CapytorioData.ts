@@ -127,6 +127,7 @@ export interface CapytorioFluidSpec {
   maxTemperature: number;
   gasTemperature?: number;
   heatCapacity?: string;
+  heatCapacityKj?: number;
   fuelValue?: string;
   colorHex: number;
   cssColor: string;
@@ -2088,11 +2089,36 @@ export function formatCapytorioPowerMw(mw: number): string {
   return '0 kW';
 }
 
+/** Zero-allocation catalog fluid heat capacity in kJ / (unit * degC) (e.g. water=2.0, steam=0.2, fusion_plasma=0.025). */
+export function getCapytorioFluidHeatCapacityKj(fluidId: CapytorioFluidId): number {
+  const spec = CAPYTORIO_FLUID_SPECS[fluidId];
+  if (spec) {
+    if (typeof spec.heatCapacityKj === 'number' && Number.isFinite(spec.heatCapacityKj) && spec.heatCapacityKj > 0) {
+      return spec.heatCapacityKj;
+    }
+    if (spec.heatCapacity) {
+      const raw = spec.heatCapacity.trim().toLowerCase();
+      const val = Number.parseFloat(raw);
+      if (Number.isFinite(val) && val > 0) {
+        if (raw.endsWith('gj')) return val * 1_000_000;
+        if (raw.endsWith('mj')) return val * 1_000;
+        if (raw.endsWith('kj')) return val;
+        if (raw.endsWith('j')) return val / 1_000;
+      }
+    }
+  }
+  if (fluidId === 'water') return 2.0;
+  if (fluidId === 'fusion_plasma') return 0.025;
+  if (fluidId === 'fluoroketone_cold' || fluidId === 'fluoroketone_hot') return 1.0;
+  return 0.2;
+}
+
 export function getCapytorioMachinePowerSupplyMw(
   m: {
     type: CapytorioMachineType;
     variantItemId?: string;
     tierMult?: number;
+    quality?: string;
     fuelTimer?: number;
     steamSupplyMw?: number;
     hasSteamConnection?: boolean;
@@ -2107,7 +2133,13 @@ export function getCapytorioMachinePowerSupplyMw(
     return 0;
   }
   if (v === 'solar_panel') {
-    return CAPYTORIO_SOLAR_PANEL_PEAK_MW * Math.max(0, Math.min(10, solarOutput01)) * genBonus;
+    const qualityMult = getCapytorioQualityStatMultiplierFast(m.quality);
+    return (
+      CAPYTORIO_SOLAR_PANEL_PEAK_MW *
+      qualityMult *
+      Math.max(0, Math.min(10, solarOutput01)) *
+      genBonus
+    );
   }
   if (v === 'accumulator') {
     // Accumulators buffer surplus and discharge dynamically via CapytorioElectricNetwork (300 kW max)
@@ -2559,6 +2591,8 @@ export type CapytorioRecipeGroup =
 export interface CapytorioFluidIngredient {
   fluid: CapytorioFluidId;
   amount: number;
+  minimumTemperature?: number;
+  maximumTemperature?: number;
 }
 
 export interface CapytorioFluidResult {
