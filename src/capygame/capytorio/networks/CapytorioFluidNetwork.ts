@@ -1394,14 +1394,12 @@ export class CapytorioFluidNetwork {
         });
       } else if (v === 'steam_engine' || v === 'steam_turbine') {
         const isTurbine = v === 'steam_turbine';
-        const qMult = getCapytorioQualityStatMultiplierFast(m.quality);
         const maxTempC = isTurbine ? 500 : 165;
         const defaultTempC = CAPYTORIO_FLUID_SPECS.steam.defaultTemperature;
         const steamCpKj = getCapytorioFluidHeatCapacityKj('steam');
-        const maxSteamPerSec =
-          (isTurbine
-            ? CAPYTORIO_STEAM_TURBINE_MAX_STEAM_PER_SEC
-            : CAPYTORIO_STEAM_ENGINE_MAX_STEAM_PER_SEC) * qMult;
+        const maxSteamPerSec = isTurbine
+          ? CAPYTORIO_STEAM_TURBINE_MAX_STEAM_PER_SEC
+          : CAPYTORIO_STEAM_ENGINE_MAX_STEAM_PER_SEC;
         const maxPowerMw =
           (maxSteamPerSec * Math.max(1, maxTempC - defaultTempC) * steamCpKj) / 1000;
         this.steamGens.push({
@@ -2062,7 +2060,8 @@ export class CapytorioFluidNetwork {
     if (free <= 1e-6) return 0;
     const add = Math.min(amount, free);
     const spec = CAPYTORIO_FLUID_SPECS[fluidId];
-    const inTemp = temperature ?? spec.defaultTemperature;
+    const inTemp =
+      temperature !== undefined && Number.isFinite(temperature) ? temperature : spec.defaultTemperature;
     if (!seg.fluidId || seg.amount <= 1e-6) {
       seg.fluidId = fluidId;
       seg.amount = add;
@@ -2875,6 +2874,9 @@ export class CapytorioFluidNetwork {
     }
 
     // 4. Boilers (60/s 165 C Steam) & Heat Exchangers (103/s 500 C Steam from >= 500 C Heat pipes)
+    const steamSpec = CAPYTORIO_FLUID_SPECS.steam;
+    const defaultSteamTempC = steamSpec.defaultTemperature;
+    const steamCpKj = getCapytorioFluidHeatCapacityKj('steam');
     for (let i = 0; i < this.boilers.length; i++) {
       const b = this.boilers[i];
       b.machine.lastBoilerLoad01 = 0;
@@ -2885,15 +2887,13 @@ export class CapytorioFluidNetwork {
       if (sSeg.allowedFluidIds && !sSeg.allowedFluidIds.includes('steam')) continue;
       if (sSeg.fluidId && sSeg.fluidId !== 'steam' && sSeg.amount > 1e-4) continue;
 
-      const steamSpec = CAPYTORIO_FLUID_SPECS.steam;
-      const defaultSteamTempC = steamSpec.defaultTemperature;
-      const steamCpKj = getCapytorioFluidHeatCapacityKj('steam');
       const boilerQualityMult = getCapytorioQualityStatMultiplierFast(b.machine.quality);
+      const safeWaterTempC = Number.isFinite(wSeg.temperature) ? wSeg.temperature : defaultSteamTempC;
 
       if (b.isHeatExchanger) {
         // Factorio 2.1.26 Heat Exchanger: 10 MW * quality, waterInTemp -> 500 C steam using catalog heat_capacity
         const targetSteamTempC = 500;
-        const waterInTempC = Math.max(defaultSteamTempC, Math.min(targetSteamTempC - 1, wSeg.temperature));
+        const waterInTempC = Math.max(defaultSteamTempC, Math.min(targetSteamTempC - 1, safeWaterTempC));
         const energyPerUnitSteamMj = ((targetSteamTempC - waterInTempC) * steamCpKj) / 1000;
         const thermalPowerMw = 10.0 * boilerQualityMult;
         const maxBoil = energyPerUnitSteamMj > 1e-9 ? (thermalPowerMw / energyPerUnitSteamMj) * safeDt : 0;
@@ -2927,7 +2927,7 @@ export class CapytorioFluidNetwork {
       if (b.machine.fuelTimer <= 0) continue;
       // Factorio 2.1.26 Boiler: 1.8 MW * quality, waterInTemp -> 165 C steam using catalog heat_capacity
       const targetSteamTempC = 165;
-      const waterInTempC = Math.max(defaultSteamTempC, Math.min(targetSteamTempC - 1, wSeg.temperature));
+      const waterInTempC = Math.max(defaultSteamTempC, Math.min(targetSteamTempC - 1, safeWaterTempC));
       const energyPerUnitSteamMj = ((targetSteamTempC - waterInTempC) * steamCpKj) / 1000;
       const boilerPowerMw = 1.8 * boilerQualityMult;
       const maxBoil = energyPerUnitSteamMj > 1e-9 ? (boilerPowerMw / energyPerUnitSteamMj) * safeDt : 0;
@@ -2952,7 +2952,6 @@ export class CapytorioFluidNetwork {
     }
 
     // 5. Evaluate available steam power on every connected Steam engine / Steam turbine
-    const steamDefaultTempC = CAPYTORIO_FLUID_SPECS.steam.defaultTemperature;
     for (let i = 0; i < this.steamGens.length; i++) {
       const sg = this.steamGens[i];
       if (!sg.hasExternalConnection) {
@@ -2960,8 +2959,9 @@ export class CapytorioFluidNetwork {
         sg.lastPotentialMw = 0;
         continue;
       }
+      const sgQualityMult = getCapytorioQualityStatMultiplierFast(sg.machine.quality);
       const sSeg = this.segmentById.get(this.boxes[sg.steamBoxIdx].segmentId);
-      const maxNeed = sg.maxSteamPerSec * safeDt;
+      const maxNeed = sg.maxSteamPerSec * sgQualityMult * safeDt;
       if (!sSeg || sSeg.fluidId !== 'steam' || sSeg.amount <= 1e-5 || maxNeed <= 0) {
         sg.availableSteamThisTick = 0;
         sg.lastPotentialMw = 0;
@@ -2972,11 +2972,12 @@ export class CapytorioFluidNetwork {
         // Authentic Factorio 2.1.26 enthalpy scaling (zero artificial floor: 15 C steam = 0 MW):
         // Steam engine maxTempC = 165 -> /150 (0.9 MW * quality at 165 C);
         // Steam turbine maxTempC = 500 -> /485 (1.80 MW * quality at 165 C, 5.82 MW * quality at 500 C).
-        const tempDenom = Math.max(1, sg.maxTempC - steamDefaultTempC);
-        const deltaT = Math.max(0, Math.min(sg.maxTempC, sSeg.temperature) - steamDefaultTempC);
+        const safeSteamTempC = Number.isFinite(sSeg.temperature) ? sSeg.temperature : defaultSteamTempC;
+        const tempDenom = Math.max(1, sg.maxTempC - defaultSteamTempC);
+        const deltaT = Math.max(0, Math.min(sg.maxTempC, safeSteamTempC) - defaultSteamTempC);
         const tempScale = deltaT / tempDenom;
         sg.availableSteamThisTick = tempScale > 1e-6 ? avail : 0;
-        sg.lastPotentialMw = sg.maxPowerMw * ratio * tempScale;
+        sg.lastPotentialMw = sg.maxPowerMw * sgQualityMult * ratio * tempScale;
         sg.machine.steamSupplyMw = sg.lastPotentialMw;
       }
     }

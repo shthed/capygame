@@ -478,9 +478,17 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
       let remainingUnits = Math.min(maxPlasmaUnitsThisTick, coldSeg.amount);
       let totalProducedPlasma = 0;
 
-      // Push real fusion_plasma directly into directly touching Fusion generators whose plasma segment is distinct,
-      // and into the reactor's own plasma output segment (serving any piped Fusion generators).
-      if (plasmaSegR && remainingUnits > 1e-6) {
+      // Push real fusion_plasma into the reactor's own plasma output segment (serving piped Fusion generators)
+      // and directly into touching Fusion generators whose plasma segment is distinct, checking segment
+      // compatibility BEFORE pulling coolant so fluoroketone_cold is never destroyed on rejected pushes.
+      if (
+        plasmaSegR &&
+        !plasmaSegR.overExtent &&
+        (!plasmaSegR.filterFluidId || plasmaSegR.filterFluidId === 'fusion_plasma') &&
+        (!plasmaSegR.allowedFluidIds || plasmaSegR.allowedFluidIds.includes('fusion_plasma')) &&
+        (!plasmaSegR.fluidId || plasmaSegR.fluidId === 'fusion_plasma' || plasmaSegR.amount <= 1e-4) &&
+        remainingUnits > 1e-6
+      ) {
         const freeR = Math.max(0, plasmaSegR.capacity - plasmaSegR.amount);
         if (freeR > 1e-6) {
           const wantR = Math.min(remainingUnits, freeR);
@@ -504,7 +512,16 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
           const gFp = getCapytorioFootprint(gen.type, gen.variantItemId, gen.dir);
           if (!this.areMachinesTouchingOrFluidCoupled(r, 6, 6, gen, gFp.width, gFp.height)) continue;
           const plasmaSegG = fluidNet.getMachineBoxSegment(gen.id, 0);
-          if (!plasmaSegG || (plasmaSegR && plasmaSegG.segmentId === plasmaSegR.segmentId)) continue;
+          if (
+            !plasmaSegG ||
+            plasmaSegG.overExtent ||
+            (plasmaSegR && plasmaSegG.segmentId === plasmaSegR.segmentId) ||
+            (plasmaSegG.filterFluidId && plasmaSegG.filterFluidId !== 'fusion_plasma') ||
+            (plasmaSegG.allowedFluidIds && !plasmaSegG.allowedFluidIds.includes('fusion_plasma')) ||
+            (plasmaSegG.fluidId && plasmaSegG.fluidId !== 'fusion_plasma' && plasmaSegG.amount > 1e-4)
+          ) {
+            continue;
+          }
           const freeG = Math.max(0, plasmaSegG.capacity - plasmaSegG.amount);
           if (freeG <= 1e-6) continue;
           const wantG = Math.min(remainingUnits, freeG);
@@ -529,7 +546,16 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
           const gFp = getCapytorioFootprint(gen.type, gen.variantItemId, gen.dir);
           if (!this.areMachinesTouchingOrFluidCoupled(r, 6, 6, gen, gFp.width, gFp.height)) continue;
           const plasmaSegG = fluidNet.getMachineBoxSegment(gen.id, 0);
-          if (!plasmaSegG || plasmaSegG.segmentId === plasmaSegR.segmentId) continue;
+          if (
+            !plasmaSegG ||
+            plasmaSegG.overExtent ||
+            plasmaSegG.segmentId === plasmaSegR.segmentId ||
+            (plasmaSegG.filterFluidId && plasmaSegG.filterFluidId !== 'fusion_plasma') ||
+            (plasmaSegG.allowedFluidIds && !plasmaSegG.allowedFluidIds.includes('fusion_plasma')) ||
+            (plasmaSegG.fluidId && plasmaSegG.fluidId !== 'fusion_plasma' && plasmaSegG.amount > 1e-4)
+          ) {
+            continue;
+          }
           const freeG = Math.max(0, plasmaSegG.capacity - plasmaSegG.amount);
           if (freeG <= 1e-6) continue;
           const move = Math.min(plasmaSegR.amount, freeG, maxPlasmaUnitsThisTick);
@@ -561,19 +587,28 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
       let suppliedMw = 0;
 
       const plasmaSegG = fluidNet.getMachineBoxSegment(gen.id, 0);
+      const hotSeg = fluidNet.getMachineBoxSegment(gen.id, 1);
+      const hotSegCanAccept =
+        Boolean(hotSeg) &&
+        !hotSeg!.overExtent &&
+        (!hotSeg!.filterFluidId || hotSeg!.filterFluidId === 'fluoroketone_hot') &&
+        (!hotSeg!.allowedFluidIds || hotSeg!.allowedFluidIds.includes('fluoroketone_hot')) &&
+        (!hotSeg!.fluidId || hotSeg!.fluidId === 'fluoroketone_hot' || hotSeg!.amount <= 1e-4);
+
       if (
         plasmaSegG &&
         plasmaSegG.fluidId === 'fusion_plasma' &&
         plasmaSegG.amount > 1e-6 &&
+        Number.isFinite(plasmaSegG.temperature) &&
         plasmaSegG.temperature > 0 &&
+        hotSegCanAccept &&
         dt > 1e-6
       ) {
         const unitMj = (plasmaSegG.temperature * plasmaCpKj) / 1000;
         if (unitMj > 1e-6) {
           const maxUnitsForPower = (maxGenMw * dt) / unitMj;
           const wantPlasma = Math.min(maxUnitsForPower, maxGenFlowUnits, plasmaSegG.amount);
-          const hotSeg = fluidNet.getMachineBoxSegment(gen.id, 1);
-          const hotRoom = hotSeg ? Math.max(0, hotSeg.capacity - hotSeg.amount) : wantPlasma;
+          const hotRoom = Math.max(0, hotSeg!.capacity - hotSeg!.amount);
           const actualWant = Math.min(wantPlasma, hotRoom);
           if (actualWant > 1e-6) {
             const pulledPlasma = fluidNet.pullFluidFromSegment(
@@ -583,18 +618,16 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
             );
             if (pulledPlasma > 1e-6) {
               suppliedMw = Math.min(maxGenMw, (pulledPlasma * unitMj) / dt);
-              if (hotSeg) {
-                fluidNet.pushFluidToSegment(hotSeg.segmentId, 'fluoroketone_hot', pulledPlasma, 180);
-              }
-              if (gen.fluidBoxes && gen.fluidBoxes.length > 1) {
-                const outBox = gen.fluidBoxes[1];
-                outBox.fluidId = 'fluoroketone_hot';
-                outBox.temperature = 180;
-                outBox.amount = Math.min(200, (outBox.amount ?? 0) + pulledPlasma);
-              }
+              fluidNet.pushFluidToSegment(hotSeg!.segmentId, 'fluoroketone_hot', pulledPlasma, 180);
             }
           }
         }
+      }
+      if (hotSeg && gen.fluidBoxes && gen.fluidBoxes.length > 1) {
+        const outBox = gen.fluidBoxes[1];
+        outBox.amount = Math.min(200, Math.max(0, hotSeg.amount));
+        outBox.fluidId = outBox.amount > 1e-6 ? hotSeg.fluidId : null;
+        outBox.temperature = Number.isFinite(hotSeg.temperature) ? hotSeg.temperature : 180;
       }
 
       gen.steamSupplyMw = suppliedMw;

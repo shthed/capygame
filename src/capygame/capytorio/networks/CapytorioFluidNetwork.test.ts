@@ -2436,6 +2436,13 @@ test('Factorio parity wave 2: heat_capacity thermodynamics, 15C steam zero-outpu
     legSteamAmt > coldSteamAmt * 2.4 && legSteamAmt < coldSteamAmt * 2.6,
     `Legendary boiler (2.5x -> 4.5 MW) must produce 2.5x steam (cold=${coldSteamAmt.toFixed(2)}, leg=${legSteamAmt.toFixed(2)})`
   );
+  // Strict energy conservation: Legendary boiler must consume fuel 2.5x faster (no free energy)
+  const normalCoalUsed = 50 - (boilerCold.inputBuffer.coal ?? 0) - boilerCold.fuelTimer / (4 / 1.8);
+  const legCoalUsed = 50 - (boilerLeg.inputBuffer.coal ?? 0) - boilerLeg.fuelTimer / (4 / 4.5);
+  assert.ok(
+    legCoalUsed > normalCoalUsed * 2.4 && legCoalUsed < normalCoalUsed * 2.6,
+    `Legendary boiler must burn 2.5x coal energy for 2.5x steam (normal=${normalCoalUsed.toFixed(4)}, leg=${legCoalUsed.toFixed(4)})`
+  );
 
   // 5. Recipe fluid ingredient minimumTemperature / maximumTemperature enforcement
   const tEngine = new CapytorioFactoryEngine();
