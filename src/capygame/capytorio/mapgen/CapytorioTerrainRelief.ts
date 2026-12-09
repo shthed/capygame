@@ -126,6 +126,62 @@ export function computeCapytorioBaseGroundReliefY(
   return Math.max(-0.08, Math.min(0.66, relief));
 }
 
+const SQRT1_2 = Math.SQRT1_2;
+
+/**
+ * Exact outward low-side cliff-face unit normals `[lowNx, lowNz]` for all 20 Factorio `CliffOrientation`
+ * indices (`0..19` in `west_to_east .. none_to_north` order).
+ * In Factorio's `(East = +X, South = +Z)` coordinate frame, walking along the contour from `from -> to`
+ * always keeps the high terrace on the left and faces the exposed cliff drop-off strictly to the right.
+ */
+export const CAPYTORIO_FACTORIO_CLIFF_LOW_NORMALS: readonly (readonly [number, number])[] = [
+  [0, 1], // 0: west_to_east -> faces South (+Z)
+  [-1, 0], // 1: north_to_south -> faces West (-X)
+  [0, -1], // 2: east_to_west -> faces North (-Z)
+  [1, 0], // 3: south_to_north -> faces East (+X)
+  [SQRT1_2, SQRT1_2], // 4: west_to_north -> faces SE
+  [-SQRT1_2, SQRT1_2], // 5: north_to_east -> faces SW
+  [-SQRT1_2, -SQRT1_2], // 6: east_to_south -> faces NW
+  [SQRT1_2, -SQRT1_2], // 7: south_to_west -> faces NE
+  [-SQRT1_2, SQRT1_2], // 8: west_to_south -> faces SW
+  [-SQRT1_2, -SQRT1_2], // 9: north_to_west -> faces NW
+  [SQRT1_2, -SQRT1_2], // 10: east_to_north -> faces NE
+  [SQRT1_2, SQRT1_2], // 11: south_to_east -> faces SE
+  [0, 1], // 12: west_to_none -> faces South (+Z)
+  [0, 1], // 13: none_to_east -> faces South (+Z)
+  [0, -1], // 14: east_to_none -> faces North (-Z)
+  [0, -1], // 15: none_to_west -> faces North (-Z)
+  [-1, 0], // 16: north_to_none -> faces West (-X)
+  [-1, 0], // 17: none_to_south -> faces West (-X)
+  [1, 0], // 18: south_to_none -> faces East (+X)
+  [1, 0], // 19: none_to_north -> faces East (+X)
+];
+
+/**
+ * Returns the exact outward unit normal `[lowNx, lowNz]` pointing from the high Factorio plateau
+ * down toward the lower terrace for a 1-based `cliffMask` code (`1..20`, i.e., `orientationIndex + 1`).
+ */
+export function getFactorioCliffOutwardNormal(
+  cliffCode1Based: number
+): readonly [number, number] {
+  const idx = (cliffCode1Based | 0) - 1;
+  if (idx >= 0 && idx < CAPYTORIO_FACTORIO_CLIFF_LOW_NORMALS.length) {
+    return CAPYTORIO_FACTORIO_CLIFF_LOW_NORMALS[idx];
+  }
+  return CAPYTORIO_FACTORIO_CLIFF_LOW_NORMALS[0];
+}
+
+/**
+ * Converts Factorio's discrete cliff contour terrace index (`0, 1, 2, ...` above `cliff_elevation_0`)
+ * into a 3D plateau elevation step in meters (`0 -> 0m`, `1 -> +2.8m`, `2 -> +5.2m`, ... capped at `8.8m`).
+ */
+export function computeCapytorioTerraceElevationY(terraceIndex: number): number {
+  if (!(terraceIndex > 0)) return 0;
+  if (terraceIndex === 1) return 2.8;
+  if (terraceIndex === 2) return 5.2;
+  return Math.min(8.8, 5.2 + (terraceIndex - 2) * 1.6);
+}
+
 /**
  * Computes additional vertical elevation (in meters) contributed by nearby/active procedural cliffs.
  * - Active cliff edge tiles rise sharply (`+1.75m .. +2.45m`)

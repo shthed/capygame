@@ -43,6 +43,7 @@ export interface FactorioOverviewSurfaceChunk {
 }
 
 export interface FactorioPlacedCliff {
+  o?: number;
   x: number;
   y: number;
   box?: [[number, number], [number, number], number?];

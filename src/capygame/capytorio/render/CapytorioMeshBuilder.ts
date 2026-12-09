@@ -56,6 +56,7 @@ import {
 import {
   getCapytorioMiningAreaBounds,
   getCapytorioMiningDrillAreaPadding,
+  getFactorioCliffOutwardNormal,
   type CapytorioBeltSlopeInfo,
   type CapytorioMiningAreaBounds,
 } from '../mapgen/CapytorioTerrainRelief';
@@ -2155,6 +2156,7 @@ export class Capytorio3DRenderer {
   private landingPadRoot: THREE.Group | null = null;
   private landingPadPowerMat: THREE.MeshStandardMaterial | null = null;
   private landingPadDeploy01 = 1.0;
+  private landingPadGroundY = 0;
 
   // Instanced meshes for high-density ores, continuous dual-lane belts, distinct-shape items, and tropical citrus trees
   private orePlateInstanced: THREE.InstancedMesh;
@@ -4347,7 +4349,11 @@ export class Capytorio3DRenderer {
     if (!this.landingPadRoot) return;
     if (p >= 0.999) {
       this.landingPadRoot.scale.set(1, 1, 1);
-      this.landingPadRoot.position.set(CAPYTORIO_WORLD_ORIGIN_X, 0, CAPYTORIO_WORLD_ORIGIN_Z);
+      this.landingPadRoot.position.set(
+        CAPYTORIO_WORLD_ORIGIN_X,
+        this.landingPadGroundY,
+        CAPYTORIO_WORLD_ORIGIN_Z
+      );
       if (this.landingPadPowerMat) {
         this.landingPadPowerMat.emissiveIntensity = 1.35;
       }
@@ -4360,7 +4366,7 @@ export class Capytorio3DRenderer {
     const back = 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);
     const horizScale = Math.max(0.05, back);
     const vertScale = 0.1 + 0.9 * easeOut;
-    const dropY = 0.48 * (1 - easeOut);
+    const dropY = this.landingPadGroundY + 0.48 * (1 - easeOut);
     this.landingPadRoot.scale.set(horizScale, vertScale, horizScale);
     this.landingPadRoot.position.set(CAPYTORIO_WORLD_ORIGIN_X, dropY, CAPYTORIO_WORLD_ORIGIN_Z);
     if (this.landingPadPowerMat) {
@@ -6257,6 +6263,11 @@ export class Capytorio3DRenderer {
         lod.groundDeckAlpha > 0.004);
     this.root.visible = effectiveVisible;
     if (!effectiveVisible) return;
+    const nextPadY = isSpacePlatform ? 0 : engine.getTileGroundHeightAt(0, 0);
+    if (Math.abs(nextPadY - this.landingPadGroundY) > 0.002) {
+      this.landingPadGroundY = nextPadY;
+      this.applyLandingPadDeployTransform(this.landingPadRoot?.visible ?? true);
+    }
 
     // 1b. Nested 5-ring GPU clipmap (exact Capys World terrain, forests, ores, live factory)
     this.planetarySurfaceLayer.root.visible = !isSpacePlatform;
@@ -6746,46 +6757,42 @@ export class Capytorio3DRenderer {
           return;
         }
 
-        if (cliffCount < MAX_CLIFF_INSTANCES && engine.hasCliffAt(gx, gz)) {
-          // Inspect 4-neighbor cliff connectivity to orient the stratified escarpment along the exposed cliff perimeter
-          const nCliff = engine.hasCliffAt(gx, gz - 1);
-          const sCliff = engine.hasCliffAt(gx, gz + 1);
-          const eCliff = engine.hasCliffAt(gx + 1, gz);
-          const wCliff = engine.hasCliffAt(gx - 1, gz);
-          const cardCount = (nCliff ? 1 : 0) + (sCliff ? 1 : 0) + (eCliff ? 1 : 0) + (wCliff ? 1 : 0);
+        const cliffCode = cliffCount < MAX_CLIFF_INSTANCES ? engine.getCliffCodeAt(gx, gz) : 0;
+        if (cliffCode > 0) {
+          // Orient cliff wall directly from Factorio's exact CliffOrientation (1..20 -> high-to-low normal)
+          const [fnx, fnz] = getFactorioCliffOutwardNormal(cliffCode);
+          const downStepX = Math.round(fnx);
+          const downStepZ = Math.round(fnz);
+          const downNeighborIsCliff = engine.hasCliffAt(gx + downStepX, gz + downStepZ);
+          const cardinalDownBlocked =
+            downStepX !== 0 &&
+            downStepZ !== 0 &&
+            engine.hasCliffAt(gx + downStepX, gz) &&
+            engine.hasCliffAt(gx, gz + downStepZ);
+          const isFrontEscarpmentTile = !downNeighborIsCliff && !cardinalDownBlocked;
+          if (isFrontEscarpmentTile) {
+            const faceYaw = Math.atan2(fnx, fnz) + (h - 0.5) * 0.18;
 
-          // Interior mesa tiles (surrounded on all 4 cardinal sides) let the continuous elevated biome-textured
-          // groundDeck form a seamless sunlit plateau top with occasional natural boulder outcrops instead of tiled caps
-          const outX = (wCliff ? 1 : 0) - (eCliff ? 1 : 0);
-          const outZ = (nCliff ? 1 : 0) - (sCliff ? 1 : 0);
-          const hasOutward = outX !== 0 || outZ !== 0;
-          const outLen = hasOutward ? Math.hypot(outX, outZ) : 1;
-          const nx = hasOutward ? outX / outLen : 0;
-          const nz = hasOutward ? outZ / outLen : 0;
-          const faceYaw = hasOutward
-            ? Math.atan2(outX, outZ) + (h - 0.5) * 0.34
-            : h * Math.PI * 2;
-
-          if (cardCount < 4) {
-            // Anchor cliff escarpment deep into the lowest adjacent terrain and tuck its beveled rock shoulder
-            // seamlessly into the elevated groundDeck rim
+            // Measure lower valley height immediately downhill of the contour (or lowest adjacent tile)
+            const downTileY = engine.getTileGroundHeightAt(gx + downStepX, gz + downStepZ);
             const minNbY = Math.min(
+              downTileY,
               engine.getTileGroundHeightAt(gx + 1, gz),
               engine.getTileGroundHeightAt(gx - 1, gz),
               engine.getTileGroundHeightAt(gx, gz + 1),
               engine.getTileGroundHeightAt(gx, gz - 1),
-              groundY - 1.6
+              groundY - 2.6
             );
-            const cliffBaseY = Math.min(groundY - 1.55, minNbY - 0.32);
-            const cliffTopY = groundY - 0.04 + ((h * 5) % 1) * 0.14;
-            const cliffSpanY = Math.max(1.75, cliffTopY - cliffBaseY);
+            const cliffBaseY = Math.min(groundY - 2.2, minNbY - 0.34);
+            const cliffTopY = groundY - 0.04 + ((h * 5) % 1) * 0.12;
+            const cliffSpanY = Math.max(1.95, cliffTopY - cliffBaseY);
 
-            // Offset wall slightly outward along the exposed cliff drop-off so chiseled strata ribs project visibly
-            const pushOut = hasOutward ? CAPYTORIO_TILE_SIZE * (0.24 + h * 0.08) : 0;
-            const sx = (1.06 + h * 0.22) * subPixelShrink;
-            const sz = (0.98 + ((h * 3) % 1) * 0.20) * subPixelShrink;
+            // Project chiseled stratified rock wall along the exposed downhill contour face
+            const pushOut = CAPYTORIO_TILE_SIZE * (0.20 + h * 0.06);
+            const sx = (1.18 + h * 0.22) * subPixelShrink;
+            const sz = (1.08 + ((h * 3) % 1) * 0.18) * subPixelShrink;
 
-            _dummy.position.set(wx + nx * pushOut, cliffBaseY, wz + nz * pushOut);
+            _dummy.position.set(wx + fnx * pushOut, cliffBaseY, wz + fnz * pushOut);
             _dummy.rotation.set(0, faceYaw, 0);
             _dummy.scale.set(sx, cliffSpanY * subPixelShrink, sz);
             _dummy.updateMatrix();
@@ -6794,16 +6801,16 @@ export class Capytorio3DRenderer {
             this.cliffInstanced.setColorAt(cliffCount, _color);
             cliffCount++;
 
-            // Weathered jagged stone crag outcrops breaking up the exposed cliff rim silhouette
-            if (cliffCapCount < MAX_CLIFF_INSTANCES && (cardCount <= 1 || h > 0.36)) {
-              const rimPush = hasOutward ? CAPYTORIO_TILE_SIZE * (0.34 + ((h * 7) % 1) * 0.12) : 0;
-              const cragS = (0.86 + h * 0.42) * subPixelShrink;
-              _dummy.position.set(wx + nx * rimPush, cliffTopY - 0.26, wz + nz * rimPush);
-              _dummy.rotation.set((h - 0.5) * 0.16, faceYaw + (h - 0.5) * 1.1, (((h * 13) % 1) - 0.5) * 0.14);
+            // Tucked craggy rim stones strictly hugging the cliff drop-off shoulder (never behind on grass)
+            if (cliffCapCount < MAX_CLIFF_INSTANCES && h > 0.28) {
+              const rimPush = CAPYTORIO_TILE_SIZE * (0.28 + ((h * 7) % 1) * 0.08);
+              const cragS = (0.58 + h * 0.28) * subPixelShrink;
+              _dummy.position.set(wx + fnx * rimPush, cliffTopY - 0.34, wz + fnz * rimPush);
+              _dummy.rotation.set((h - 0.5) * 0.12, faceYaw + (h - 0.5) * 0.9, (((h * 13) % 1) - 0.5) * 0.12);
               _dummy.scale.set(
-                cragS * (0.92 + ((h * 3) % 1) * 0.28),
-                cragS * (0.78 + ((h * 11) % 1) * 0.44),
-                cragS * (0.88 + h * 0.24)
+                cragS * (0.95 + ((h * 3) % 1) * 0.22),
+                cragS * (0.68 + ((h * 11) % 1) * 0.32),
+                cragS * (0.86 + h * 0.20)
               );
               _dummy.updateMatrix();
               this.cliffCapInstanced.setMatrixAt(cliffCapCount, _dummy.matrix);
@@ -6812,35 +6819,24 @@ export class Capytorio3DRenderer {
               cliffCapCount++;
             }
 
-            // Fallen angular talus scree & boulders hugging exposed lower cliff faces
-            if (hasOutward && cliffScreeCount < MAX_CLIFF_SCREE_INSTANCES && ringDist <= 56) {
-              const screeWorldX = wx + nx * (CAPYTORIO_TILE_SIZE * 0.78);
-              const screeWorldZ = wz + nz * (CAPYTORIO_TILE_SIZE * 0.78);
+            // Fallen angular talus scree & boulders nestled at the foot of the cliff face
+            if (cliffScreeCount < MAX_CLIFF_SCREE_INSTANCES && ringDist <= 56) {
+              const screeWorldX = wx + fnx * (CAPYTORIO_TILE_SIZE * 0.84);
+              const screeWorldZ = wz + fnz * (CAPYTORIO_TILE_SIZE * 0.84);
               const screeY = engine.sampleGroundHeightContinuous(
-                gx + nx * 0.80,
-                gz + nz * 0.80
+                gx + fnx * 0.84,
+                gz + fnz * 0.84
               );
-              const screeS = (0.82 + h * 0.46) * subPixelShrink;
+              const screeS = (0.80 + h * 0.42) * subPixelShrink;
               _dummy.position.set(screeWorldX, screeY - 0.05, screeWorldZ);
               _dummy.rotation.set(0, faceYaw + (h - 0.5) * 1.2, 0);
-              _dummy.scale.set(screeS, screeS * (0.82 + ((h * 11) % 1) * 0.36), screeS);
+              _dummy.scale.set(screeS, screeS * (0.80 + ((h * 11) % 1) * 0.34), screeS);
               _dummy.updateMatrix();
               this.cliffScreeInstanced.setMatrixAt(cliffScreeCount, _dummy.matrix);
               _color.setHex(cliffScreeTint);
               this.cliffScreeInstanced.setColorAt(cliffScreeCount, _color);
               cliffScreeCount++;
             }
-          } else if (cliffCapCount < MAX_CLIFF_INSTANCES && h > 0.86) {
-            // Occasional sparse weathered rock outcrop on wide interior cliff plateaus
-            const boulderS = (0.58 + (h - 0.86) * 2.2) * subPixelShrink;
-            _dummy.position.set(wx + (h - 0.93) * 1.4, groundY - 0.06, wz + (((h * 17) % 1) - 0.5) * 1.2);
-            _dummy.rotation.set(0, h * Math.PI * 6, 0);
-            _dummy.scale.set(boulderS, boulderS * 0.72, boulderS * 0.92);
-            _dummy.updateMatrix();
-            this.cliffCapInstanced.setMatrixAt(cliffCapCount, _dummy.matrix);
-            _color.setHex(cliffTintBase);
-            this.cliffCapInstanced.setColorAt(cliffCapCount, _color);
-            cliffCapCount++;
           }
         }
       };
