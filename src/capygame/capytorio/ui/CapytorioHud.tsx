@@ -1480,6 +1480,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                       const shape = meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category);
                       return (
                         <CapytorioItemIcon
+                          itemId={meta.id}
                           shape={shape}
                           color={meta.cssColor}
                           size={18}
@@ -1595,6 +1596,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                   label={meta.shortName}
                                   title={`${meta.name}: ${entry.count}`}
                                   count={entry.count}
+                                  variantItemId={meta.id}
                                   itemShape={shape}
                                   color={meta.cssColor}
                                 />
@@ -1842,6 +1844,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                             label={meta.shortName}
                                             title={`${meta.name}: ${qty}/${slotCap}`}
                                             count={qty}
+                                            variantItemId={meta.id}
                                             itemShape={shape}
                                             color={meta.cssColor}
                                           />
@@ -1888,6 +1891,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                             label={meta.shortName}
                                             title={`${meta.name}: ${qty}`}
                                             count={qty}
+                                            variantItemId={meta.id}
                                             itemShape={shape}
                                             color={meta.cssColor}
                                           />
@@ -2412,6 +2416,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                             />
                                           ) : (
                                             <CapytorioItemIcon
+                                              itemId={meta.id}
                                               shape={shape}
                                               color={meta.cssColor}
                                               size={22}
@@ -2545,6 +2550,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                             />
                                           ) : (
                                             <CapytorioItemIcon
+                                              itemId={activeSelectedChestMeta.id}
                                               shape={activeSelectedShape}
                                               color={activeSelectedChestMeta.cssColor}
                                               size={20}
@@ -2789,7 +2795,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                                       ? 'Placeable Entity'
                                                       : meta.category,
                                                     machineType: placeable?.baseType,
-                                                    variantItemId: placeable ? meta.id : undefined,
+                                                    variantItemId: meta.id,
                                                     itemShape: shape,
                                                     color: resolvedColor,
                                                     stockCount: qty,
@@ -2813,7 +2819,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                                     }
                                                     dimmed={!snap.freeBuildMode && qty === 0}
                                                     machineType={placeable?.baseType}
-                                                    variantItemId={placeable ? meta.id : undefined}
+                                                    variantItemId={meta.id}
                                                     itemShape={shape}
                                                     color={resolvedColor}
                                                     onMouseEnter={(e) => openTip(e.currentTarget)}
@@ -2867,6 +2873,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                                     />
                                                   ) : (
                                                     <CapytorioItemIcon
+                                                      itemId={activeSelectedPocketMeta.id}
                                                       shape={activeSelectedPocketShape}
                                                       color={activeSelectedPocketMeta.cssColor}
                                                       size={20}
@@ -3049,6 +3056,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                   {loadedMeta ? (
                                     <>
                                       <CapytorioItemIcon
+                                        itemId={loadedMeta.id}
                                         shape={
                                           loadedMeta.shape ??
                                           resolveCapytorioItemShape(loadedMeta.id, loadedMeta.category)
@@ -3136,6 +3144,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                         >
                                           <div className="flex items-center gap-1.5 min-w-0">
                                             <CapytorioItemIcon
+                                              itemId={ammoMeta.id}
                                               shape={
                                                 ammoMeta.shape ??
                                                 resolveCapytorioItemShape(
@@ -4388,6 +4397,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                       label={meta.shortName}
                                       title={`Click to take ${entry.count} ${meta.name} from Kennel chest`}
                                       count={entry.count}
+                                      variantItemId={meta.id}
                                       itemShape={shape}
                                       color={meta.cssColor}
                                       onClick={() =>
@@ -4443,6 +4453,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                               label={meta.shortName}
                               title={`${meta.name}: ${entry.count}`}
                               count={entry.count}
+                              variantItemId={meta.id}
                               itemShape={shape}
                               color={meta.cssColor}
                             />
@@ -4478,6 +4489,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                   label={meta.shortName}
                                   title={`Click to take ${entry.count} ${meta.name} into pocket`}
                                   count={entry.count}
+                                  variantItemId={meta.id}
                                   itemShape={shape}
                                   color={meta.cssColor}
                                   onClick={() =>
@@ -4703,7 +4715,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                                 ? CAPYTORIO_MACHINE_SPECS[placeable.baseType]?.description
                                 : undefined,
                               machineType: placeable?.baseType,
-                              variantItemId: placeable ? rec.result : undefined,
+                              variantItemId: rec.result,
                               itemShape: shape,
                               color: resolvedColor,
                               footprint: fp ? `${fp.width}×${fp.height}` : undefined,
@@ -4725,7 +4737,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                               selected={isSel}
                               accent={hasInputs ? 'craftable' : 'none'}
                               machineType={placeable?.baseType}
-                              variantItemId={placeable ? rec.result : undefined}
+                              variantItemId={rec.result}
                               itemShape={shape}
                               color={resolvedColor}
                               onMouseEnter={(e) => openTip(e.currentTarget)}
@@ -5113,7 +5125,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                         size={28}
                       />
                     ) : (
-                      <CapytorioItemIcon shape={shape} color={color} size={28} />
+                      <CapytorioItemIcon itemId={q.resultId} shape={shape} color={color} size={28} />
                     )}
                   </div>
                   <span className="z-20 absolute bottom-0 right-0 px-[2px] bg-[#111317]/85 font-mono tabular-nums font-bold text-[8.5px] leading-[1.05] text-[#f4f6f9]">

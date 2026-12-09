@@ -174,6 +174,7 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                 showSlotTooltip(el, {
                   title: meta.name,
                   subtitle: `Quickbar Item [${hotkey}]`,
+                  variantItemId: meta.id,
                   itemShape: shape,
                   color: meta.cssColor,
                   stockCount: count,
@@ -192,6 +193,7 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                   count={snap.freeBuildMode && count === 0 ? '∞' : count}
                   selected={selected}
                   dimmed={!snap.freeBuildMode && count === 0 && !selected}
+                  variantItemId={meta.id}
                   itemShape={shape}
                   color={meta.cssColor}
                   onMouseEnter={(e) => openItemTip(e.currentTarget)}

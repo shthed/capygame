@@ -2775,6 +2775,12 @@ function commitParsedCatalog(
     delete CAPYTORIO_ITEM_CATALOG[key];
   }
   for (const [k, meta] of Object.entries(parsed.items)) {
+    const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[k];
+    if (placeable?.tintHex !== undefined && !meta.isFluid) {
+      const hex = placeable.tintHex;
+      meta.colorHex = hex;
+      meta.cssColor = `#${(hex & 0xffffff).toString(16).padStart(6, '0')}`;
+    }
     CAPYTORIO_ITEM_CATALOG[k] = meta;
   }
   _qualityMetaCache.clear();

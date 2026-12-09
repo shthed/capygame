@@ -7,10 +7,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Maximize2, Plus, X, ZoomIn, ZoomOut } from 'lucide-react';
 import {
+  CAPYTORIO_ALL_RECIPES,
   CAPYTORIO_TECHS,
   TECH_BY_ID,
   getCapytorioItemMeta,
+  resolveCapytorioItemShape,
   type CapytorioTechId,
+  type CapytorioTechSpec,
 } from '../core/CapytorioData';
 import {
   expandExternalSearchTerms,
@@ -29,6 +32,31 @@ import {
   TECH_DAG_NODE_W,
   computeTechDagLayout,
 } from '../core/CapytorioTechDagLayout';
+import { hasDedicatedCapytorioIcon } from '../icons/CapytorioIconCatalog';
+import { CapytorioItemIcon } from './CapytorioSlotIcon';
+
+function resolveDagTechIconItemId(
+  tech: CapytorioTechSpec,
+  firstUnlockByTech: Map<string, string>
+): string {
+  const unlocked = firstUnlockByTech.get(tech.id);
+  if (unlocked && hasDedicatedCapytorioIcon(unlocked)) return unlocked;
+  if (tech.researchTrigger?.item && hasDedicatedCapytorioIcon(tech.researchTrigger.item)) {
+    return tech.researchTrigger.item;
+  }
+  if (tech.researchTrigger?.entity && hasDedicatedCapytorioIcon(tech.researchTrigger.entity)) {
+    return tech.researchTrigger.entity;
+  }
+  if (tech.researchTrigger?.fluid && hasDedicatedCapytorioIcon(tech.researchTrigger.fluid)) {
+    return tech.researchTrigger.fluid;
+  }
+  if (hasDedicatedCapytorioIcon(tech.id)) return tech.id;
+  const baseId = tech.id.replace(/_\d+$/, '');
+  if (baseId && hasDedicatedCapytorioIcon(baseId)) return baseId;
+  const costKeys = Object.keys(tech.cost);
+  if (costKeys.length > 0) return costKeys[costKeys.length - 1];
+  return 'automation_science_pack';
+}
 
 export interface CapytorioTechTreeDagProps {
   snap: CapytorioUiSnapshot;
@@ -76,6 +104,16 @@ export const CapytorioTechTreeDag: React.FC<CapytorioTechTreeDagProps> = React.m
     const queuedList = snap.researchQueue ?? [];
     const queuedSet = useMemo(() => new Set(queuedList), [queuedList]);
     const repLevels = snap.repeatableTechLevels ?? {};
+    const firstUnlockByTech = useMemo(() => {
+      const map = new Map<string, string>();
+      for (let i = 0; i < CAPYTORIO_ALL_RECIPES.length; i++) {
+        const rec = CAPYTORIO_ALL_RECIPES[i];
+        if (rec.requiredTechId && !map.has(rec.requiredTechId)) {
+          map.set(rec.requiredTechId, rec.result);
+        }
+      }
+      return map;
+    }, []);
 
     const filteredTechs = useMemo(() => {
       if (planetFilter === 'all') return CAPYTORIO_TECHS;
@@ -381,6 +419,11 @@ export const CapytorioTechTreeDag: React.FC<CapytorioTechTreeDagProps> = React.m
                 borderCls = 'border-[#84cc16]/70 bg-[#1f2920] text-[#ecfccb]';
               }
 
+              const techIconId = resolveDagTechIconItemId(t, firstUnlockByTech);
+              const techIconMeta = getCapytorioItemMeta(techIconId);
+              const techIconShape =
+                techIconMeta.shape ?? resolveCapytorioItemShape(techIconMeta.id, techIconMeta.category);
+
               return (
                 <button
                   key={t.id}
@@ -398,9 +441,19 @@ export const CapytorioTechTreeDag: React.FC<CapytorioTechTreeDagProps> = React.m
                   } ${dimmed ? 'opacity-25' : 'opacity-100'}`}
                 >
                   <div className="flex items-center justify-between gap-1 w-full">
-                    <span className="text-[11px] font-bold truncate leading-tight">
-                      {t.name}
-                    </span>
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="w-4 h-4 rounded-[2px] bg-[#0f1116]/85 border border-[#323845] flex items-center justify-center shrink-0">
+                        <CapytorioItemIcon
+                          itemId={techIconId}
+                          shape={techIconShape}
+                          color={techIconMeta.cssColor}
+                          size={13}
+                        />
+                      </span>
+                      <span className="text-[11px] font-bold truncate leading-tight">
+                        {t.name}
+                      </span>
+                    </div>
                     {t.researchTrigger && (
                       <span className="text-[8px] font-mono uppercase px-1 py-0.2 rounded-[2px] bg-[#164e63] text-[#67e8f9] shrink-0">
                         Trig
@@ -440,6 +493,23 @@ export const CapytorioTechTreeDag: React.FC<CapytorioTechTreeDagProps> = React.m
           >
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
+                {(() => {
+                  const selIconId = resolveDagTechIconItemId(selectedSpec, firstUnlockByTech);
+                  const selIconMeta = getCapytorioItemMeta(selIconId);
+                  const selIconShape =
+                    selIconMeta.shape ??
+                    resolveCapytorioItemShape(selIconMeta.id, selIconMeta.category);
+                  return (
+                    <span className="w-5 h-5 rounded-[2px] bg-[#101216] border border-[#323845] flex items-center justify-center shrink-0">
+                      <CapytorioItemIcon
+                        itemId={selIconId}
+                        shape={selIconShape}
+                        color={selIconMeta.cssColor}
+                        size={16}
+                      />
+                    </span>
+                  );
+                })()}
                 <span className="text-xs font-bold text-[#f8fafc]">{selectedSpec.name}</span>
                 {selectedSpec.researchTrigger && (
                   <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-[2px] bg-[#164e63] text-[#a5f3fc]">
@@ -454,12 +524,25 @@ export const CapytorioTechTreeDag: React.FC<CapytorioTechTreeDagProps> = React.m
               </div>
               <p className="text-[11px] text-[#cbd5e1] truncate">{selectedSpec.effectSummary}</p>
               {Object.keys(selectedSpec.cost).length > 0 && (
-                <div className="flex items-center gap-1.5 mt-0.5 flex-wrap text-[10px] text-[#94a3b8]">
-                  {Object.entries(selectedSpec.cost).map(([sciId, qty]) => (
-                    <span key={sciId} className="font-mono">
-                      {getCapytorioItemMeta(sciId).name}: {qty}
-                    </span>
-                  ))}
+                <div className="flex items-center gap-2 mt-0.5 flex-wrap text-[10px] text-[#94a3b8]">
+                  {Object.entries(selectedSpec.cost).map(([sciId, qty]) => {
+                    const sciMeta = getCapytorioItemMeta(sciId);
+                    const sciShape =
+                      sciMeta.shape ?? resolveCapytorioItemShape(sciMeta.id, sciMeta.category);
+                    return (
+                      <span key={sciId} className="inline-flex items-center gap-1 font-mono">
+                        <CapytorioItemIcon
+                          itemId={sciId}
+                          shape={sciShape}
+                          color={sciMeta.cssColor}
+                          size={13}
+                        />
+                        <span>
+                          {sciMeta.shortName}: {qty}
+                        </span>
+                      </span>
+                    );
+                  })}
                 </div>
               )}
             </div>

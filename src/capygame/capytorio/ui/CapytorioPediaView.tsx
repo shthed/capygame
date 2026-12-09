@@ -235,6 +235,17 @@ const EntryIconView: React.FC<{
     );
   }
   if (icon.kind === 'fluid') {
+    if (icon.fluidId) {
+      return (
+        <CapytorioItemIcon
+          itemId={icon.fluidId}
+          shape="flask"
+          color={icon.color}
+          size={size}
+          className={className}
+        />
+      );
+    }
     return <Droplets style={{ width: size, height: size, color: icon.color }} className={className} />;
   }
   if (icon.kind === 'planet') {
@@ -260,6 +271,7 @@ const EntryIconView: React.FC<{
   if (icon.kind === 'item') {
     return (
       <CapytorioItemIcon
+        itemId={icon.itemId}
         shape={icon.shape}
         color={icon.color}
         size={size}
@@ -591,9 +603,9 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
             className="flex items-center gap-1.5 min-w-0 text-left cursor-pointer hover:text-[#f4b054]"
           >
             {outFluid ? (
-              <Droplets style={{ color: outFluid.cssColor }} className="w-4 h-4 shrink-0" />
+              <CapytorioItemIcon itemId={outFluid.id} shape="flask" color={outFluid.cssColor} size={18} className="shrink-0" />
             ) : (
-              <CapytorioItemIcon shape={outShape} color={outMeta.cssColor} size={18} className="shrink-0" />
+              <CapytorioItemIcon itemId={outMeta.id} shape={outShape} color={outMeta.cssColor} size={18} className="shrink-0" />
             )}
             <span className="font-bold text-[#eef1f5] truncate">
               {rec.name}
@@ -625,7 +637,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                 title={`Open ${ingMeta.name} in Capypedia`}
                 className="px-1.5 py-0.5 rounded-[2px] bg-[#1d2027] hover:bg-[#2a2f3a] border border-[#3a3f4b] flex items-center gap-1 text-[9.5px] font-mono cursor-pointer"
               >
-                <CapytorioItemIcon shape={ingShape} color={ingMeta.cssColor} size={14} />
+                <CapytorioItemIcon itemId={ingMeta.id} shape={ingShape} color={ingMeta.cssColor} size={14} />
                 <span className="text-[#dce0e8]">
                   {ing.count}× {ingMeta.shortName}
                 </span>
@@ -644,7 +656,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                 title={`Open ${fSpec?.name ?? fIng.fluid} in Capypedia`}
                 className="px-1.5 py-0.5 rounded-[2px] bg-[#14202c] hover:bg-[#1c2e40] border border-[#2a4a66] flex items-center gap-1 text-[9.5px] font-mono cursor-pointer"
               >
-                <Droplets style={{ color: fColor }} className="w-3 h-3 shrink-0" />
+                <CapytorioItemIcon itemId={fIng.fluid} shape="flask" color={fColor} size={14} />
                 <span className="text-[#bae6fd]">
                   {fIng.amount} {fName}
                 </span>
@@ -669,7 +681,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                     onClick={() => jumpTo(sr.item)}
                     className="px-1.5 py-0.5 rounded-[2px] bg-[#1a221d] hover:bg-[#243228] border border-[#35503d] flex items-center gap-1 text-[9px] font-mono cursor-pointer"
                   >
-                    <CapytorioItemIcon shape={srShape} color={srMeta.cssColor} size={13} />
+                    <CapytorioItemIcon itemId={srMeta.id} shape={srShape} color={srMeta.cssColor} size={13} />
                     <span className="text-[#dcfce7]">
                       {sr.count}× {srMeta.shortName}{pct}
                     </span>
@@ -687,7 +699,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                     onClick={() => jumpTo(fr.fluid)}
                     className="px-1.5 py-0.5 rounded-[2px] bg-[#132633] hover:bg-[#1a3447] border border-[#2d5b7a] flex items-center gap-1 text-[9px] font-mono cursor-pointer"
                   >
-                    <Droplets style={{ color: frColor }} className="w-3 h-3 shrink-0" />
+                    <CapytorioItemIcon itemId={fr.fluid} shape="flask" color={frColor} size={13} />
                     <span className="text-[#bae6fd]">
                       {fr.amount} {frName}{fr.temperature !== undefined ? ` @${fr.temperature}°C` : ''}
                     </span>
@@ -1839,7 +1851,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                           onClick={() => jumpTo(c.item)}
                           className="px-2 py-1 rounded-[2px] bg-[#121418] hover:bg-[#1d2129] border border-[#323642] flex items-center gap-1.5 text-[10px] font-mono cursor-pointer"
                         >
-                          <CapytorioItemIcon shape={cShape} color={cMeta.cssColor} size={16} />
+                          <CapytorioItemIcon itemId={cMeta.id} shape={cShape} color={cMeta.cssColor} size={16} />
                           <span className="text-[#eef1f5]">
                             {c.count}× {cMeta.name}
                           </span>
@@ -1982,7 +1994,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                           onClick={() => jumpTo(rec.result)}
                           className="px-1.5 py-1 rounded-[2px] bg-[#121418] hover:bg-[#1e2229] border border-[#2f333d] flex items-center gap-1 text-[10px] cursor-pointer"
                         >
-                          <CapytorioItemIcon shape={rShape} color={rMeta.cssColor} size={14} />
+                          <CapytorioItemIcon itemId={rMeta.id} shape={rShape} color={rMeta.cssColor} size={14} />
                           <span className="text-[#dce0e8]">{rec.name}</span>
                         </button>
                       );

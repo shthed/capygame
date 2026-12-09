@@ -701,6 +701,10 @@ test('Capytorio assigns distinct 3D shape archetypes and contrasting colors acro
     'logistic_science_pack',
     'orange',
     'assembling_machine_1',
+    'transport_belt',
+    'underground_belt',
+    'splitter',
+    'inserter',
   ];
 
   for (const id of sampleIds) {
@@ -710,14 +714,18 @@ test('Capytorio assigns distinct 3D shape archetypes and contrasting colors acro
   }
 
   assert.equal(shapes.get('iron_ore'), 'ore');
-  assert.equal(shapes.get('wood'), 'brick');
+  assert.equal(shapes.get('wood'), 'wood_log');
   assert.equal(shapes.get('iron_plate'), 'plate');
   assert.equal(shapes.get('iron_gear_wheel'), 'gear');
   assert.equal(shapes.get('copper_cable'), 'coil');
   assert.equal(shapes.get('electronic_circuit'), 'circuit');
   assert.equal(shapes.get('automation_science_pack'), 'science');
   assert.equal(shapes.get('orange'), 'fruit');
-  assert.equal(shapes.get('assembling_machine_1'), 'crate');
+  assert.equal(shapes.get('assembling_machine_1'), 'assembler_item');
+  assert.equal(shapes.get('transport_belt'), 'belt_item');
+  assert.equal(shapes.get('underground_belt'), 'underground_item');
+  assert.equal(shapes.get('splitter'), 'splitter_item');
+  assert.equal(shapes.get('inserter'), 'inserter_item');
 
   // Ensure visually distinct colors for commonly mixed items
   assert.notEqual(colors.get('iron_ore'), colors.get('coal'));
@@ -3189,8 +3197,8 @@ test('Capytorio3DRenderer constructs distinct procedural 3D meshes & ghosts for 
     );
     assert.equal(drones.filter((d) => d.visible).length, 6, 'All 6 beeport drones visible with 6 bots');
 
-    // 3. Verify all 16 CAPYTORIO_ITEM_SHAPES geometries exist, are grounded at Y = 0, and fit belt slot pitch
-    assert.equal(CAPYTORIO_ITEM_SHAPES.length, 16);
+    // 3. Verify all 65 CAPYTORIO_ITEM_SHAPES geometries exist, are grounded at Y = 0, and fit belt slot pitch
+    assert.equal(CAPYTORIO_ITEM_SHAPES.length, 65);
     for (const shape of CAPYTORIO_ITEM_SHAPES) {
       const geo = internal.itemGeosByShape[shape];
       assert.ok(geo instanceof THREE.BufferGeometry, `Geometry exists for item shape ${shape}`);
@@ -3206,21 +3214,17 @@ test('Capytorio3DRenderer constructs distinct procedural 3D meshes & ghosts for 
       );
     }
 
-    // 4. Verify non-building curated items never fall back to 'crate' (crate reserved only for packaged buildings)
-    const nonBuildingCrates: string[] = [];
+    // 4. Verify zero catalog items fall back to 'crate' (every item & building has a dedicated sculpted 3D silhouette)
+    const crateFallbacks: string[] = [];
     for (const meta of Object.values(CAPYTORIO_ITEM_CATALOG)) {
-      const isPackagedBuilding =
-        Boolean(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[meta.id]) ||
-        Boolean(CAPYTORIO_ENTITY_CATALOG[meta.id]) ||
-        meta.category === 'production';
-      if (!isPackagedBuilding && meta.shape === 'crate') {
-        nonBuildingCrates.push(meta.id);
+      if (meta.shape === 'crate') {
+        crateFallbacks.push(meta.id);
       }
     }
     assert.deepEqual(
-      nonBuildingCrates,
+      crateFallbacks,
       [],
-      `Non-building items should not use 'crate': ${nonBuildingCrates.join(', ')}`
+      `Catalog items should not fall back to 'crate': ${crateFallbacks.join(', ')}`
     );
   } finally {
     renderer.dispose();

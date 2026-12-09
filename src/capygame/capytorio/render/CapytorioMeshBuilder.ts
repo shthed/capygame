@@ -14,6 +14,7 @@ import {
   getCapytorioItemMeta,
   getCapytorioMachineBasePowerDemandMw,
   getCapytorioSmeltSpec,
+  isCapytorioFluidId,
   isCapytorioFunctionalInserter,
   isCapytorioStorageChest,
   resolveCapytorioItemShape,
@@ -99,8 +100,15 @@ import { CapytorioPlanetarySurfaceLayer } from '../mapgen/CapytorioPlanetarySurf
 import { CAPY_CRISP_OVERLAY_LAYER } from '../../engine/gpu/GpuEngineTypes';
 import {
   drawCapytorioAltBadgeToCanvas,
+  scheduleCanonicalAltBadgeSvgUpgrade,
   type CapytorioAltBadgeSpec,
 } from './CapytorioAltIconRenderer';
+import {
+  createItemShapeGeometry,
+  createMultiToneHeldItemMaterial,
+  createMultiToneInstancedItemMaterial,
+  getItemShapePoolCapacity,
+} from './CapytorioItemModelBuilder';
 
 const TERRAIN_DECK_SEGS = 128;
 const TERRAIN_DECK_BASE_TILES = 128;
@@ -139,7 +147,6 @@ const _treeSampleScratch: CapytorioTreeSample = {
 const MAX_ORE_INSTANCES = CAPYTORIO_MAX_ORE_BUDGET;
 const MAX_BELT_INSTANCES = 3072;
 const MAX_CURVED_BELT_INSTANCES = 1024;
-const MAX_SHAPE_ITEM_INSTANCES = 4096;
 /** Tree/ore prop rescan hysteresis (tiles); the scan radius is padded by the same amount to avoid pop-in. */
 const PROP_RESCAN_HYSTERESIS_TILES = 4;
 const MAX_TREE_INSTANCES = CAPYTORIO_MAX_TREE_BUDGET;
@@ -171,24 +178,9 @@ const _itemPoseScratch: [number, number, number] = [0, 0, 0];
 const _tunnelRampScratch: [number, number] = [0, 0];
 const _dropOffsetScratch = { dx: 0, dz: 0 };
 const DIAGONAL_TURRET_FOOTPRINT = { width: 3, height: 3 } as const;
-const _shapeCounts: Record<CapytorioItemShape, number> = {
-  ore: 0,
-  plate: 0,
-  gear: 0,
-  circuit: 0,
-  science: 0,
-  coil: 0,
-  fruit: 0,
-  crate: 0,
-  battery: 0,
-  ammo: 0,
-  grenade: 0,
-  armor: 0,
-  engine: 0,
-  barrel: 0,
-  brick: 0,
-  module: 0,
-};
+const _shapeCounts = Object.fromEntries(
+  CAPYTORIO_ITEM_SHAPES.map((s) => [s, 0])
+) as Record<CapytorioItemShape, number>;
 
 const _scaleScratch: [number, number, number] = [1, 1, 1];
 const _altBadgeScratch: CapytorioAltBadgeSpec = {
@@ -213,17 +205,26 @@ function populateAltBadgeForItem(
   out.accentCss = meta.cssColor;
   out.warn = false;
   out.blacklist = blacklist;
+  if (isCapytorioFluidId(itemId)) {
+    const fSpec = CAPYTORIO_FLUID_SPECS[itemId];
+    out.iconKind = 'fluid';
+    out.machineType = '';
+    out.variantItemId = itemId;
+    out.itemShape = 'flask';
+    out.accentCss = fSpec.cssColor;
+    return;
+  }
   const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[itemId];
   if (placeable) {
     out.iconKind = 'machine';
     out.machineType = placeable.baseType;
     out.variantItemId = itemId;
-    out.itemShape = meta.shape ?? 'crate';
+    out.itemShape = meta.shape ?? resolveCapytorioItemShape(itemId, meta.category);
   } else {
     out.iconKind = 'item';
     out.itemShape = meta.shape ?? resolveCapytorioItemShape(itemId, meta.category);
     out.machineType = '';
-    out.variantItemId = '';
+    out.variantItemId = itemId;
   }
 }
 
@@ -1643,248 +1644,6 @@ function createSlopedCheekWallGeometry(
   return geo;
 }
 
-function createItemShapeGeometry(shape: CapytorioItemShape): THREE.BufferGeometry {
-  // All belt item silhouettes are calibrated to ~0.61–0.63 m along the belt travel axis (Z)
-  // so 4 items per lane (0.625 m Factorio slot pitch) sit tightly packed and touching with zero gaps,
-  // while keeping width (X) <= 0.72 m inside each 0.98 m lane corridor.
-  if (shape === 'ore') {
-    const main = new THREE.DodecahedronGeometry(0.24, 0);
-    main.scale(1.08, 0.86, 1.0);
-    main.translate(-0.04, 0.18, 0.02);
-    const shardA = new THREE.DodecahedronGeometry(0.165, 0);
-    shardA.scale(0.95, 1.15, 0.9);
-    shardA.rotateZ(-0.35);
-    shardA.translate(0.15, 0.14, -0.09);
-    const shardB = new THREE.DodecahedronGeometry(0.145, 0);
-    shardB.scale(1.05, 0.78, 0.95);
-    shardB.rotateX(0.28);
-    shardB.translate(-0.08, 0.11, -0.15);
-    return groundGeometryBottomAtZero(mergeSimpleIndexedGeometries([main, shardA, shardB]));
-  }
-  if (shape === 'plate') {
-    const hw = 0.34;
-    const hd = 0.292;
-    const s = new THREE.Shape();
-    s.moveTo(-hw + 0.035, -hd);
-    s.lineTo(hw - 0.035, -hd);
-    s.lineTo(hw, -hd + 0.035);
-    s.lineTo(hw, hd - 0.035);
-    s.lineTo(hw - 0.035, hd);
-    s.lineTo(-hw + 0.035, hd);
-    s.lineTo(-hw, hd - 0.035);
-    s.lineTo(-hw, -hd + 0.035);
-    s.closePath();
-    const geo = new THREE.ExtrudeGeometry(s, {
-      depth: 0.085,
-      bevelEnabled: true,
-      bevelThickness: 0.02,
-      bevelSize: 0.02,
-      bevelSegments: 2,
-    });
-    geo.rotateX(Math.PI * 0.5);
-    return groundGeometryBottomAtZero(geo);
-  }
-  if (shape === 'gear') {
-    const teeth = 8;
-    const rOuter = 0.302;
-    const rRoot = 0.218;
-    const step = (Math.PI * 2) / teeth;
-    const s = new THREE.Shape();
-    for (let i = 0; i < teeth; i++) {
-      const a0 = i * step;
-      const a1 = a0 + step * 0.22;
-      const a2 = a0 + step * 0.34;
-      const a3 = a0 + step * 0.66;
-      const a4 = a0 + step * 0.78;
-      if (i === 0) s.moveTo(Math.cos(a0) * rRoot, Math.sin(a0) * rRoot);
-      else s.lineTo(Math.cos(a0) * rRoot, Math.sin(a0) * rRoot);
-      s.lineTo(Math.cos(a1) * rRoot, Math.sin(a1) * rRoot);
-      s.lineTo(Math.cos(a2) * rOuter, Math.sin(a2) * rOuter);
-      s.lineTo(Math.cos(a3) * rOuter, Math.sin(a3) * rOuter);
-      s.lineTo(Math.cos(a4) * rRoot, Math.sin(a4) * rRoot);
-    }
-    s.closePath();
-    const hole = new THREE.Path();
-    hole.absarc(0, 0, 0.084, 0, Math.PI * 2, true);
-    s.holes.push(hole);
-    const geo = new THREE.ExtrudeGeometry(s, {
-      depth: 0.09,
-      bevelEnabled: true,
-      bevelThickness: 0.015,
-      bevelSize: 0.012,
-      bevelSegments: 1,
-    });
-    geo.rotateX(Math.PI * 0.5);
-    return groundGeometryBottomAtZero(geo);
-  }
-  if (shape === 'circuit') {
-    const hw = 0.32;
-    const hd = 0.298;
-    const s = new THREE.Shape();
-    s.moveTo(-hw, -hd);
-    s.lineTo(hw - 0.075, -hd);
-    s.lineTo(hw, -hd + 0.075);
-    s.lineTo(hw, hd);
-    s.lineTo(-hw + 0.065, hd);
-    s.lineTo(-hw, hd - 0.065);
-    s.closePath();
-    const board = new THREE.ExtrudeGeometry(s, {
-      depth: 0.065,
-      bevelEnabled: true,
-      bevelThickness: 0.012,
-      bevelSize: 0.01,
-      bevelSegments: 1,
-    });
-    board.rotateX(Math.PI * 0.5);
-    board.translate(0, 0.065, 0);
-    const icChip = new THREE.BoxGeometry(0.24, 0.07, 0.22);
-    icChip.translate(-0.04, 0.095, 0.01);
-    const cap = new THREE.CylinderGeometry(0.055, 0.055, 0.08, 8);
-    cap.translate(0.17, 0.1, -0.09);
-    return groundGeometryBottomAtZero(mergeSimpleIndexedGeometries([board, icChip, cap]));
-  }
-  if (shape === 'science') {
-    // Classic Erlenmeyer conical science flask silhouette
-    const pts = [
-      new THREE.Vector2(0.001, 0.0),
-      new THREE.Vector2(0.28, 0.0),
-      new THREE.Vector2(0.308, 0.075),
-      new THREE.Vector2(0.258, 0.19),
-      new THREE.Vector2(0.11, 0.39),
-      new THREE.Vector2(0.102, 0.50),
-      new THREE.Vector2(0.145, 0.535),
-      new THREE.Vector2(0.075, 0.56),
-      new THREE.Vector2(0.001, 0.56),
-    ];
-    const geo = new THREE.LatheGeometry(pts, 12);
-    return groundGeometryBottomAtZero(geo);
-  }
-  if (shape === 'coil') {
-    const geo = new THREE.TorusGeometry(0.222, 0.088, 8, 16);
-    geo.rotateX(Math.PI * 0.5);
-    return groundGeometryBottomAtZero(geo);
-  }
-  if (shape === 'fruit') {
-    const geo = new THREE.SphereGeometry(0.306, 10, 8);
-    geo.scale(1.04, 0.90, 1.02);
-    return groundGeometryBottomAtZero(geo);
-  }
-  if (shape === 'battery') {
-    const cell = createChamferedBoxGeometry(0.42, 0.34, 0.61, 0.045);
-    cell.translate(0, 0.17, 0);
-    const collar = new THREE.BoxGeometry(0.38, 0.05, 0.54);
-    collar.translate(0, 0.35, 0);
-    const termA = new THREE.CylinderGeometry(0.065, 0.072, 0.1, 8);
-    termA.translate(0, 0.41, -0.15);
-    const termB = new THREE.CylinderGeometry(0.065, 0.072, 0.1, 8);
-    termB.translate(0, 0.41, 0.15);
-    return groundGeometryBottomAtZero(mergeSimpleIndexedGeometries([cell, collar, termA, termB]));
-  }
-  if (shape === 'ammo') {
-    const mag = createChamferedBoxGeometry(0.36, 0.17, 0.61, 0.035);
-    mag.translate(0, 0.09, 0);
-    const ribA = new THREE.BoxGeometry(0.39, 0.05, 0.09);
-    ribA.translate(0, 0.12, -0.16);
-    const ribB = new THREE.BoxGeometry(0.39, 0.05, 0.09);
-    ribB.translate(0, 0.12, 0.16);
-    const tipA = new THREE.ConeGeometry(0.052, 0.14, 6);
-    tipA.rotateX(-Math.PI * 0.5);
-    tipA.translate(-0.08, 0.16, -0.24);
-    const tipB = new THREE.ConeGeometry(0.052, 0.14, 6);
-    tipB.rotateX(-Math.PI * 0.5);
-    tipB.translate(0.08, 0.16, -0.24);
-    return groundGeometryBottomAtZero(mergeSimpleIndexedGeometries([mag, ribA, ribB, tipA, tipB]));
-  }
-  if (shape === 'grenade') {
-    const body = new THREE.IcosahedronGeometry(0.255, 0);
-    body.scale(0.98, 0.96, 1.06);
-    body.translate(0, 0.24, -0.02);
-    const neck = new THREE.CylinderGeometry(0.095, 0.115, 0.11, 8);
-    neck.translate(0, 0.49, -0.02);
-    const lever = new THREE.BoxGeometry(0.075, 0.24, 0.14);
-    lever.rotateX(0.32);
-    lever.translate(0, 0.44, 0.19);
-    const ring = new THREE.TorusGeometry(0.075, 0.022, 6, 10);
-    ring.translate(0.11, 0.51, -0.02);
-    return groundGeometryBottomAtZero(mergeSimpleIndexedGeometries([body, neck, lever, ring]));
-  }
-  if (shape === 'armor') {
-    const torso = createChamferedBoxGeometry(0.46, 0.20, 0.61, 0.05);
-    torso.translate(0, 0.11, 0);
-    const pauldronL = createChamferedBoxGeometry(0.18, 0.17, 0.26, 0.04);
-    pauldronL.translate(-0.26, 0.15, -0.13);
-    const pauldronR = createChamferedBoxGeometry(0.18, 0.17, 0.26, 0.04);
-    pauldronR.translate(0.26, 0.15, -0.13);
-    const chestPlate = createChamferedBoxGeometry(0.32, 0.08, 0.34, 0.025);
-    chestPlate.translate(0, 0.22, -0.04);
-    return groundGeometryBottomAtZero(
-      mergeSimpleIndexedGeometries([torso, pauldronL, pauldronR, chestPlate])
-    );
-  }
-  if (shape === 'engine') {
-    const block = createChamferedBoxGeometry(0.38, 0.22, 0.61, 0.04);
-    block.translate(0, 0.11, 0);
-    const bankL = new THREE.BoxGeometry(0.18, 0.16, 0.44);
-    bankL.rotateZ(0.42);
-    bankL.translate(-0.15, 0.25, -0.02);
-    const bankR = new THREE.BoxGeometry(0.18, 0.16, 0.44);
-    bankR.rotateZ(-0.42);
-    bankR.translate(0.15, 0.25, -0.02);
-    const flywheel = new THREE.CylinderGeometry(0.18, 0.18, 0.08, 12);
-    flywheel.rotateX(Math.PI * 0.5);
-    flywheel.translate(0, 0.18, 0.265);
-    return groundGeometryBottomAtZero(
-      mergeSimpleIndexedGeometries([block, bankL, bankR, flywheel])
-    );
-  }
-  if (shape === 'barrel') {
-    const drum = new THREE.CylinderGeometry(0.285, 0.285, 0.44, 12);
-    drum.translate(0, 0.22, 0);
-    const hoopLow = new THREE.TorusGeometry(0.288, 0.022, 6, 14);
-    hoopLow.rotateX(Math.PI * 0.5);
-    hoopLow.translate(0, 0.13, 0);
-    const hoopHigh = new THREE.TorusGeometry(0.288, 0.022, 6, 14);
-    hoopHigh.rotateX(Math.PI * 0.5);
-    hoopHigh.translate(0, 0.31, 0);
-    const bung = new THREE.CylinderGeometry(0.05, 0.05, 0.05, 8);
-    bung.translate(0.1, 0.45, -0.08);
-    return groundGeometryBottomAtZero(
-      mergeSimpleIndexedGeometries([drum, hoopLow, hoopHigh, bung])
-    );
-  }
-  if (shape === 'brick') {
-    const base = createChamferedBoxGeometry(0.42, 0.17, 0.61, 0.032);
-    base.translate(0, 0.085, 0);
-    const frogA = new THREE.BoxGeometry(0.26, 0.035, 0.16);
-    frogA.translate(0, 0.18, -0.14);
-    const frogB = new THREE.BoxGeometry(0.26, 0.035, 0.16);
-    frogB.translate(0, 0.18, 0.14);
-    return groundGeometryBottomAtZero(mergeSimpleIndexedGeometries([base, frogA, frogB]));
-  }
-  if (shape === 'module') {
-    const body = createChamferedBoxGeometry(0.44, 0.14, 0.61, 0.035);
-    body.translate(0, 0.07, 0);
-    const core = createChamferedBoxGeometry(0.24, 0.09, 0.30, 0.02);
-    core.translate(0, 0.16, 0.03);
-    const pinBar = new THREE.BoxGeometry(0.32, 0.06, 0.09);
-    pinBar.translate(0, 0.06, -0.26);
-    const finL = new THREE.BoxGeometry(0.06, 0.08, 0.42);
-    finL.translate(-0.18, 0.15, 0.02);
-    const finR = new THREE.BoxGeometry(0.06, 0.08, 0.42);
-    finR.translate(0.18, 0.15, 0.02);
-    return groundGeometryBottomAtZero(
-      mergeSimpleIndexedGeometries([body, core, pinBar, finL, finR])
-    );
-  }
-  // 'crate' (reserved for packaged placeable buildings/structures)
-  const c = 0.28;
-  const body = createChamferedBoxGeometry(c * 2, 0.28, c * 2, 0.045);
-  body.translate(0, 0.16, 0);
-  const lid = new THREE.BoxGeometry(c * 2.08, 0.06, c * 2.08);
-  lid.translate(0, 0.31, 0);
-  return groundGeometryBottomAtZero(mergeSimpleIndexedGeometries([body, lid]));
-}
-
 function createLushMeadowGrassTexture(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
@@ -3117,39 +2876,16 @@ export class Capytorio3DRenderer {
     this.sharedGeometries.push(proxyMachineGeo, proxyBeltGeo);
     this.sharedMaterials.push(proxyMachineMat, proxyBeltMat);
 
-    // 4. Instanced Moving Items (16 distinct 3D shape archetypes with Factorio contrast colors)
+    // 4. Instanced Moving Items (65 multi-color 3D shape archetypes via aTintMask vertex+instance shading)
     const shapeGeos = {} as Record<CapytorioItemShape, THREE.BufferGeometry>;
     const shapePools = {} as Record<CapytorioItemShape, THREE.InstancedMesh>;
-    const shapeMaterials: Record<CapytorioItemShape, { roughness: number; metalness: number }> = {
-      ore: { roughness: 0.72, metalness: 0.2 },
-      plate: { roughness: 0.44, metalness: 0.56 },
-      gear: { roughness: 0.46, metalness: 0.58 },
-      circuit: { roughness: 0.42, metalness: 0.22 },
-      science: { roughness: 0.24, metalness: 0.12 },
-      coil: { roughness: 0.44, metalness: 0.58 },
-      fruit: { roughness: 0.52, metalness: 0.04 },
-      crate: { roughness: 0.56, metalness: 0.24 },
-      battery: { roughness: 0.44, metalness: 0.46 },
-      ammo: { roughness: 0.46, metalness: 0.56 },
-      grenade: { roughness: 0.62, metalness: 0.36 },
-      armor: { roughness: 0.48, metalness: 0.5 },
-      engine: { roughness: 0.48, metalness: 0.54 },
-      barrel: { roughness: 0.52, metalness: 0.44 },
-      brick: { roughness: 0.9, metalness: 0.05 },
-      module: { roughness: 0.38, metalness: 0.32 },
-    };
 
     for (let i = 0; i < CAPYTORIO_ITEM_SHAPES.length; i++) {
       const shape = CAPYTORIO_ITEM_SHAPES[i];
       const geo = createItemShapeGeometry(shape);
-      const spec = shapeMaterials[shape];
-      const mat = new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        roughness: spec.roughness,
-        metalness: spec.metalness,
-        envMapIntensity: 0.5,
-      });
-      const inst = new THREE.InstancedMesh(geo, mat, MAX_SHAPE_ITEM_INSTANCES);
+      const mat = createMultiToneInstancedItemMaterial(shape);
+      const poolCapacity = getItemShapePoolCapacity(shape);
+      const inst = new THREE.InstancedMesh(geo, mat, poolCapacity);
       inst.frustumCulled = false;
       inst.count = 0;
       inst.visible = false;
@@ -3180,13 +2916,13 @@ export class Capytorio3DRenderer {
         const meta = getCapytorioItemMeta(itemId);
         const shape = meta.shape ?? resolveCapytorioItemShape(itemId, meta.category);
         const idx = _shapeCounts[shape];
-        if (idx >= MAX_SHAPE_ITEM_INSTANCES) return;
+        const instMesh = this.itemInstancedByShape[shape];
+        if (idx >= instMesh.instanceMatrix.count) return;
         _dummy.position.set(worldX, worldY, worldZ);
         _dummy.rotation.order = 'YXZ';
         _dummy.rotation.set(rx, ry, rz);
         _dummy.scale.setScalar(scale);
         _dummy.updateMatrix();
-        const instMesh = this.itemInstancedByShape[shape];
         instMesh.setMatrixAt(idx, _dummy.matrix);
         _color.setHex(meta.colorHex);
         instMesh.setColorAt(idx, _color);
@@ -3684,14 +3420,20 @@ export class Capytorio3DRenderer {
       const ctx = canvas.getContext('2d');
       if (ctx) {
         drawCapytorioAltBadgeToCanvas(ctx, S, spec);
-        tex = new THREE.CanvasTexture(canvas);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.generateMipmaps = true;
-        tex.minFilter = THREE.LinearMipmapNearestFilter;
-        tex.magFilter = THREE.LinearFilter;
-        tex.anisotropy = 4;
-        tex.needsUpdate = true;
-        this.altModeTexCache.set(key, tex);
+        const canvasTex = new THREE.CanvasTexture(canvas);
+        canvasTex.colorSpace = THREE.SRGBColorSpace;
+        canvasTex.generateMipmaps = true;
+        canvasTex.minFilter = THREE.LinearMipmapNearestFilter;
+        canvasTex.magFilter = THREE.LinearFilter;
+        canvasTex.anisotropy = 4;
+        canvasTex.needsUpdate = true;
+        tex = canvasTex;
+        this.altModeTexCache.set(key, canvasTex);
+        scheduleCanonicalAltBadgeSvgUpgrade(ctx, S, spec, () => {
+          if (this.altModeTexCache.get(key) === canvasTex) {
+            canvasTex.needsUpdate = true;
+          }
+        });
       }
     }
 
@@ -3895,12 +3637,7 @@ export class Capytorio3DRenderer {
   private getCachedHeldItemMat(colorHex: number): THREE.MeshStandardMaterial {
     let mat = this.heldItemMatCache.get(colorHex);
     if (!mat) {
-      mat = new THREE.MeshStandardMaterial({
-        color: colorHex,
-        roughness: 0.46,
-        metalness: 0.3,
-        envMapIntensity: 0.45,
-      });
+      mat = createMultiToneHeldItemMaterial(colorHex);
       this.heldItemMatCache.set(colorHex, mat);
       this.sharedMaterials.push(mat);
     }
@@ -4392,18 +4129,13 @@ export class Capytorio3DRenderer {
       jawR.position.set(0.15, -0.05, 0);
       wristPivot.add(jawR);
 
-      // Pre-built held item meshes sharing cached color materials (zero per-inserter material allocs)
+      // Single shared-geometry held item mesh swapping geometry + cached multi-tone material (16x fewer scene nodes!)
       const defaultHeldMat = this.getCachedHeldItemMat(0xffffff);
       const heldMount = new THREE.Group();
       heldMount.position.set(0, -0.28, 0);
-      const heldMeshesByShape = {} as Record<CapytorioItemShape, THREE.Mesh>;
-      for (let sIdx = 0; sIdx < CAPYTORIO_ITEM_SHAPES.length; sIdx++) {
-        const shape = CAPYTORIO_ITEM_SHAPES[sIdx];
-        const m = new THREE.Mesh(this.itemGeosByShape[shape], defaultHeldMat);
-        m.visible = false;
-        heldMount.add(m);
-        heldMeshesByShape[shape] = m;
-      }
+      const heldItemMesh = new THREE.Mesh(this.itemGeosByShape.ore, defaultHeldMat);
+      heldItemMesh.visible = false;
+      heldMount.add(heldItemMesh);
       wristPivot.add(heldMount);
 
       elbowPivot.add(wristPivot);
@@ -4418,7 +4150,7 @@ export class Capytorio3DRenderer {
       g.userData.jawL = jawL;
       g.userData.jawR = jawR;
       g.userData.heldMount = heldMount;
-      g.userData.heldMeshesByShape = heldMeshesByShape;
+      g.userData.heldItemMesh = heldItemMesh;
       g.userData.lastHeldColorHex = 0xffffff;
     } else if (type === 'furnace') {
       // Domed stoneware brick kiln + merged ironwork bands & twin flanged chimneys + copper coil
@@ -5464,17 +5196,10 @@ export class Capytorio3DRenderer {
       if (shoulder) shoulder.rotation.x = -0.45;
       if (elbow) elbow.rotation.x = 0.78;
       if (wrist) wrist.rotation.x = -0.33;
-      const heldMap = g.userData.heldMeshesByShape as
-        | Record<CapytorioItemShape, THREE.Mesh>
-        | undefined;
-      if (heldMap) {
-        for (let i = 0; i < CAPYTORIO_ITEM_SHAPES.length; i++) {
-          const hm = heldMap[CAPYTORIO_ITEM_SHAPES[i]];
-          if (hm) {
-            hm.visible = false;
-            hm.userData.isGhostHiddenHeld = true;
-          }
-        }
+      const heldItemMesh = g.userData.heldItemMesh as THREE.Mesh | undefined;
+      if (heldItemMesh) {
+        heldItemMesh.visible = false;
+        heldItemMesh.userData.isGhostHiddenHeld = true;
       }
     }
 
@@ -7030,25 +6755,22 @@ export class Capytorio3DRenderer {
             wristPivot.rotation.x = -phi2;
           }
 
-          const heldMeshesByShape = group.userData.heldMeshesByShape as
-            | Record<CapytorioItemShape, THREE.Mesh>
-            | undefined;
-          if (heldMeshesByShape) {
-            let activeShape: CapytorioItemShape | null = null;
-            let activeMat: THREE.MeshStandardMaterial | null = null;
+          const heldItemMesh = group.userData.heldItemMesh as THREE.Mesh | undefined;
+          if (heldItemMesh) {
             if (m.holdingItem && !playfulHeroPose) {
               const meta = getCapytorioItemMeta(m.holdingItem);
-              activeShape = meta.shape ?? resolveCapytorioItemShape(m.holdingItem, meta.category);
-              activeMat = this.getCachedHeldItemMat(meta.colorHex);
-            }
-            for (let sIdx = 0; sIdx < CAPYTORIO_ITEM_SHAPES.length; sIdx++) {
-              const sh = CAPYTORIO_ITEM_SHAPES[sIdx];
-              const hm = heldMeshesByShape[sh];
-              const vis = sh === activeShape;
-              hm.visible = vis;
-              if (vis && activeMat && hm.material !== activeMat) {
-                hm.material = activeMat;
+              const activeShape = meta.shape ?? resolveCapytorioItemShape(m.holdingItem, meta.category);
+              const activeGeo = this.itemGeosByShape[activeShape];
+              const activeMat = this.getCachedHeldItemMat(meta.colorHex);
+              if (heldItemMesh.geometry !== activeGeo) {
+                heldItemMesh.geometry = activeGeo;
               }
+              if (heldItemMesh.material !== activeMat) {
+                heldItemMesh.material = activeMat;
+              }
+              heldItemMesh.visible = true;
+            } else if (heldItemMesh.visible) {
+              heldItemMesh.visible = false;
             }
           }
 
@@ -7159,8 +6881,10 @@ export class Capytorio3DRenderer {
           const bItem = m.beltItems[bi];
           const meta = getCapytorioItemMeta(bItem.item);
           const shape = meta.shape ?? resolveCapytorioItemShape(bItem.item, meta.category);
+          const instMesh = this.itemInstancedByShape[shape];
+          const maxCap = instMesh.instanceMatrix.count;
           const idx = _shapeCounts[shape];
-          if (idx >= MAX_SHAPE_ITEM_INSTANCES) continue;
+          if (idx >= maxCap) continue;
 
           const lane: 0 | 1 = bItem.lane === 1 ? 1 : 0;
           const edge = bItem.edgeProgress ?? 0;
@@ -7196,11 +6920,10 @@ export class Capytorio3DRenderer {
           const worldZ = wz + rightDz * localX - fwdDz * localZ;
           const baseWorldY = BELT_SURFACE_Y + rampYOffset - edge * edge * 0.065;
           const stackH = Math.max(1, Math.min(4, bItem.stackCount ?? 1));
-          const instMesh = this.itemInstancedByShape[shape];
           _color.setHex(meta.colorHex);
           for (let sk = 0; sk < stackH; sk++) {
             const sIdx = _shapeCounts[shape];
-            if (sIdx >= MAX_SHAPE_ITEM_INSTANCES) break;
+            if (sIdx >= maxCap) break;
             _dummy.position.set(worldX, baseWorldY + sk * 0.14, worldZ);
             _dummy.rotation.order = 'YXZ';
             _dummy.rotation.set(rampPitch - edge * 0.85, rotY + tangentYaw, 0);
@@ -7241,8 +6964,9 @@ export class Capytorio3DRenderer {
         }
         const meta = getCapytorioItemMeta(sp.item);
         const shape = meta.shape ?? resolveCapytorioItemShape(sp.item, meta.category);
+        const instMesh = this.itemInstancedByShape[shape];
         const idx = _shapeCounts[shape];
-        if (idx >= MAX_SHAPE_ITEM_INSTANCES) continue;
+        if (idx >= instMesh.instanceMatrix.count) continue;
 
         _dummy.position.set(
           CAPYTORIO_WORLD_ORIGIN_X + sp.lx,
@@ -7253,7 +6977,6 @@ export class Capytorio3DRenderer {
         _dummy.rotation.set(sp.rx, sp.ry, sp.rz);
         _dummy.scale.setScalar(subPixelShrink);
         _dummy.updateMatrix();
-        const instMesh = this.itemInstancedByShape[shape];
         instMesh.setMatrixAt(idx, _dummy.matrix);
         _color.setHex(meta.colorHex);
         instMesh.setColorAt(idx, _color);

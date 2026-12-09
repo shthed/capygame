@@ -371,6 +371,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
       const shape = meta.shape ?? resolveCapytorioItemShape(meta.id, meta.category);
       return (
         <CapytorioItemIcon
+          itemId={meta.id}
           shape={shape}
           color={meta.cssColor}
           size={size}
@@ -384,6 +385,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
         firstMeta.shape ?? resolveCapytorioItemShape(firstMeta.id, firstMeta.category);
       return (
         <CapytorioItemIcon
+          itemId={firstMeta.id}
           shape={shape}
           color={firstMeta.cssColor}
           size={size}
@@ -1488,6 +1490,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                         >
                           <div className="flex items-center gap-1 min-w-0">
                             <CapytorioItemIcon
+                              itemId={meta.id}
                               shape={shape}
                               color={meta.cssColor}
                               size={12}
@@ -2210,6 +2213,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                         />
                                       ) : (
                                         <CapytorioItemIcon
+                                          itemId={meta.id}
                                           shape={shape}
                                           color={meta.cssColor}
                                           size={14}
@@ -2367,7 +2371,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                           count={qty}
                                           accent="craftable"
                                           machineType={placeable?.baseType}
-                                          variantItemId={placeable ? meta.id : undefined}
+                                          variantItemId={meta.id}
                                           itemShape={shape}
                                           color={resolvedColor}
                                           onClick={() =>
@@ -2421,7 +2425,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                                               title={`Move ${meta.name} (×${qty}) from pocket into chest`}
                                               count={qty}
                                               machineType={placeable?.baseType}
-                                              variantItemId={placeable ? meta.id : undefined}
+                                              variantItemId={meta.id}
                                               itemShape={shape}
                                               color={resolvedColor}
                                               onClick={() =>
@@ -2647,7 +2651,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                               key={id}
                               className="inline-flex items-center gap-0.5 font-mono tabular-nums text-[#dce0e8]"
                             >
-                              <CapytorioItemIcon shape={shape} color={meta.cssColor} size={11} />
+                              <CapytorioItemIcon itemId={meta.id} shape={shape} color={meta.cssColor} size={11} />
                               <span>{qty}</span>
                             </span>
                           );
@@ -2677,7 +2681,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                               key={id}
                               className="inline-flex items-center gap-0.5 font-mono tabular-nums text-[#7ce680]"
                             >
-                              <CapytorioItemIcon shape={shape} color={meta.cssColor} size={11} />
+                              <CapytorioItemIcon itemId={meta.id} shape={shape} color={meta.cssColor} size={11} />
                               <span>{qty}</span>
                             </span>
                           );
@@ -2751,7 +2755,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                       return (
                         <div key={entry.item} className="flex items-center justify-between text-[9px]">
                           <span className="inline-flex items-center gap-1 truncate text-[#dce0e8]">
-                            <CapytorioItemIcon shape={shape} color={meta.cssColor} size={11} />
+                            <CapytorioItemIcon itemId={meta.id} shape={shape} color={meta.cssColor} size={11} />
                             <span className="truncate">{meta.shortName}</span>
                           </span>
                           <span className="font-mono font-bold text-[#7ce680]">×{entry.count}</span>
@@ -2777,7 +2781,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                   return (
                     <div key={entry.item} className="flex items-center justify-between text-[9px]">
                       <span className="inline-flex items-center gap-1 truncate text-[#dce0e8]">
-                        <CapytorioItemIcon shape={shape} color={meta.cssColor} size={11} />
+                        <CapytorioItemIcon itemId={meta.id} shape={shape} color={meta.cssColor} size={11} />
                         <span className="truncate">{meta.shortName}</span>
                       </span>
                       <span className="font-mono font-bold text-[#f4b054]">×{entry.count}</span>

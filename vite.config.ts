@@ -52,9 +52,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.100.1';
+      : '1.101.0';
   } catch {
-    return '1.100.1';
+    return '1.101.0';
   }
 })();
 
@@ -348,7 +348,10 @@ export default defineConfig(({ command }) => {
             ) {
               return 'feature-capytorio-dag-graphs';
             }
-            if (norm.includes('/src/capygame/capytorio/ui/CapytorioSlotIcon.tsx')) {
+            if (
+              norm.includes('/src/capygame/capytorio/ui/CapytorioSlotIcon.tsx') ||
+              norm.includes('/src/capygame/capytorio/icons/')
+            ) {
               return 'feature-capytorio-icons';
             }
             if (norm.includes('/src/capygame/capytorio/dogs/')) {
