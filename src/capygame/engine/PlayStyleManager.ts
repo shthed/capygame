@@ -3652,11 +3652,16 @@ export class PlayStyleManager {
         targetPadZ,
         UFO_HULL_COLLISION_RADIUS + 0.15
       );
+      const terrainY =
+        this.capytorioEngine?.sampleGroundHeightWorldLocal(
+          targetPadX - CAPYTORIO_WORLD_ORIGIN_X,
+          targetPadZ - CAPYTORIO_WORLD_ORIGIN_Z
+        ) ?? 0;
       out.canLand = !blocked;
       out.padX = targetPadX;
-      out.padSurfaceY = onHomePad ? UFO_CAPYTORIO_PAD_SURFACE_Y : 0.0;
+      out.padSurfaceY = terrainY + (onHomePad ? UFO_CAPYTORIO_PAD_SURFACE_Y : 0.0);
       out.padZ = targetPadZ;
-      out.disembarkGroundY = 0.0;
+      out.disembarkGroundY = terrainY;
       // Pick first clear dry disembark spot around the saucer rim (prefer south/+Z first)
       out.disembarkX = targetPadX;
       out.disembarkZ = targetPadZ + disembarkDist;

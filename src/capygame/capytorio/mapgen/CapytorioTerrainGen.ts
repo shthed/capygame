@@ -871,6 +871,9 @@ export const CAPYTORIO_CAPYS_WORLD_CLIFF_SANCTUARY_RADIUS = 42;
 export const CAPYTORIO_PLANET_CLIFF_SANCTUARY_RADIUS = 24;
 
 const EMPTY_CLIFF_MASK = new Uint8Array(CHUNK_TILES);
+const EMPTY_CLIFF_TERRACE = new Int16Array(CHUNK_TILES);
+const CLIFF_EVAL_XS = new Float32Array(CHUNK_TILES);
+const CLIFF_EVAL_YS = new Float32Array(CHUNK_TILES);
 
 interface CachedNauvisChunk {
   cx: number;
@@ -883,8 +886,10 @@ interface CachedNauvisChunk {
   treeOffZ: Int8Array;
   /** Packed [gx0, gz0, gx1, gz1, ...] of authentic Factorio wild Sausage Dog kennels in this chunk. */
   spawnerCoords: Int16Array;
-  /** Per-tile procedural cliff code (`0` = none, `1..15` = cliff orientation/ledge style). */
+  /** Per-tile procedural cliff code (`0` = none, `1..20` = exact Factorio CliffOrientation index + 1). */
   cliffMask: Uint8Array;
+  /** Quantized Factorio contour terrace level per tile (`0, 1, 2...` above cliff_elevation_0). */
+  cliffTerrace: Int16Array;
 }
 
 interface CompiledWorldKernel {
@@ -892,6 +897,9 @@ interface CompiledWorldKernel {
   config: CapytorioMapGenConfig;
   mgs: FactorioMapGenSettings;
   fullRenderer: FactorioPreviewRenderer;
+  cliffElevProg: ReturnType<typeof FactorioNoise.compile> | null;
+  cliffElev0: number;
+  cliffElevInterval: number;
   overviewRenderers: Map<number, FactorioPreviewRenderer>;
   tileNames: string[];
   tileMetaById: FactorioTileMeta[];
@@ -918,20 +926,15 @@ function buildFactorioMgsFromConfig(
       };
     }
     const autoplace: Record<string, { frequency?: number; size?: number; richness?: number }> = {};
-    if (planetId === 'swamp_world') {
-      autoplace[toWasmCliffControlKey('swamp_world')] = { frequency: cliffFreq, size: cliffRich > 0 ? cliffRich : 0 };
-    } else if (planetId === 'zappy_world') {
-      autoplace[toWasmCliffControlKey('zappy_world')] = { frequency: cliffFreq, size: cliffRich > 0 ? cliffRich : 0 };
-    }
+    autoplace[toWasmCliffControlKey(planetId)] = {
+      frequency: cliffFreq,
+      size: cliffRich > 0 ? cliffRich : 0,
+    };
     return {
       seed: cfg.seed >>> 0,
       starting_area: cfg.startingArea,
-      ...(Object.keys(autoplace).length > 0 ? { autoplace_controls: autoplace } : {}),
-      ...(planetId === 'lava_world' && cliffRich <= 0
-        ? { cliff_settings: { richness: 0 } }
-        : planetId === 'lava_world'
-          ? { cliff_settings: { cliff_elevation_interval: 120 / Math.max(0.1667, cliffFreq), richness: cliffRich } }
-          : {}),
+      autoplace_controls: autoplace,
+      cliff_settings: { richness: cliffRich },
     };
   }
   const pen: Record<string, string | number> = {
@@ -992,6 +995,7 @@ function buildFactorioMgsFromConfig(
         size: cliffRich > 0 ? cliffRich : 0,
       },
     },
+    cliff_settings: { richness: cliffRich },
     property_expression_names: pen,
   };
 }
@@ -1051,7 +1055,25 @@ function compileWorldKernel(
   resetMacroTerrainKernelCache(false);
   heapResets++;
   const mgs = buildFactorioMgsFromConfig(sanitizedConfig, planetId);
-  const fullRenderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, toWasmNoisePlanetName(planetId), mgs, 1);
+  const noisePlanetName = toWasmNoisePlanetName(planetId);
+  const fullRenderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, noisePlanetName, mgs, 1);
+  const ps = FactorioPreview.planetSettings(SPACE_AGE_NOISE_DATA, noisePlanetName, mgs);
+  const cs = (ps.mgs.cliff_settings ?? {}) as {
+    cliff_elevation_0?: number;
+    cliff_elevation_interval?: number;
+    control?: string;
+  };
+  const cliffCtlFreq =
+    cs.control && ps.mgs.autoplace_controls?.[cs.control]?.frequency !== undefined
+      ? ps.mgs.autoplace_controls[cs.control].frequency!
+      : (sanitizedConfig.cliffFrequency ?? 1);
+  const cliffElev0 = typeof cs.cliff_elevation_0 === 'number' ? cs.cliff_elevation_0 : 10;
+  const cliffBaseIv = typeof cs.cliff_elevation_interval === 'number' ? cs.cliff_elevation_interval : 40;
+  const cliffElevInterval = Math.max(0.5, cliffBaseIv / Math.max(0.1667, cliffCtlFreq));
+  const cliffElevProg =
+    planetId !== 'penguin_world'
+      ? FactorioNoise.compile(SPACE_AGE_NOISE_DATA, ps.mgs, [{ src: 'cliff_elevation' }])
+      : null;
   const tileNames = fullRenderer.tileNames.map((n) => normalizeWasmTileName(n));
   const tileMetaById = tileNames.map((name, idx) =>
     buildTileMetaForFactorioTile(name, fullRenderer.tileColors[idx])
@@ -1064,6 +1086,9 @@ function compileWorldKernel(
     config: sanitizedConfig,
     mgs,
     fullRenderer,
+    cliffElevProg,
+    cliffElev0,
+    cliffElevInterval,
     overviewRenderers: new Map(),
     tileNames,
     tileMetaById,
@@ -1301,6 +1326,27 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
     }
   }
 
+  const cliffTerrace = new Int16Array(CHUNK_TILES);
+  if (k.cliffElevProg && k.planetId !== 'penguin_world') {
+    for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+      const tz = y0 + ly;
+      const rowOff = ly * CHUNK_SIZE;
+      for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+        CLIFF_EVAL_XS[rowOff + lx] = x0 + lx;
+        CLIFF_EVAL_YS[rowOff + lx] = tz;
+      }
+    }
+    const ceOut = k.cliffElevProg.run(CLIFF_EVAL_XS, CLIFF_EVAL_YS, { x0, y0, w: CHUNK_SIZE })[0];
+    if (ceOut) {
+      const ce0 = k.cliffElev0;
+      const iv = k.cliffElevInterval;
+      for (let i = 0; i < CHUNK_TILES; i++) {
+        const ceVal = ceOut[i];
+        cliffTerrace[i] = ceVal < ce0 ? 0 : 1 + Math.floor((ceVal - ce0) / iv);
+      }
+    }
+  }
+
   const cliffMask = new Uint8Array(CHUNK_TILES);
   const cliffRich = k.config.cliffRichness ?? 1;
   if (k.planetId !== 'penguin_world' && cliffRich > 0 && typeof k.fullRenderer._cliffs === 'function') {
@@ -1313,25 +1359,36 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
     for (let ci = 0; ci < rawCliffs.length; ci++) {
       const c = rawCliffs[ci];
       if (!c) continue;
-      // Compute compact 1..2 tile footprint from the cliff's bounding box (or center tile)
       let xMin = Math.floor(c.x);
       let xMax = xMin;
       let yMin = Math.floor(c.y);
       let yMax = yMin;
+      let obbCx = c.x;
+      let obbCz = c.y;
+      let hw = 0.5;
+      let hh = 0.5;
+      let cosNeg = 1;
+      let sinNeg = 0;
+      let hasRot = false;
       if (c.box && c.box.length >= 2) {
         let bx0 = c.box[0][0];
         let by0 = c.box[0][1];
         let bx1 = c.box[1][0];
         let by1 = c.box[1][1];
+        const cxBox = (bx0 + bx1) * 0.5;
+        const cyBox = (by0 + by1) * 0.5;
+        hw = Math.abs(bx1 - bx0) * 0.5;
+        hh = Math.abs(by1 - by0) * 0.5;
+        obbCx = c.x + cxBox;
+        obbCz = c.y + cyBox;
         const rot = typeof c.box[2] === 'number' ? c.box[2] : 0;
         if (rot) {
+          hasRot = true;
           const a = rot * Math.PI * 2;
           const cosA = Math.abs(Math.cos(a));
           const sinA = Math.abs(Math.sin(a));
-          const cxBox = (bx0 + bx1) * 0.5;
-          const cyBox = (by0 + by1) * 0.5;
-          const hw = Math.abs(bx1 - bx0) * 0.5;
-          const hh = Math.abs(by1 - by0) * 0.5;
+          cosNeg = Math.cos(-a);
+          sinNeg = Math.sin(-a);
           const ex = hw * cosA + hh * sinA;
           const ey = hw * sinA + hh * cosA;
           bx0 = cxBox - ex;
@@ -1344,13 +1401,23 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
         yMin = Math.floor(c.y + Math.min(by0, by1));
         yMax = Math.floor(c.y + Math.max(by0, by1) - 0.01);
       }
-      const styleCode = ((Math.abs(Math.floor(c.x) * 3 + Math.floor(c.y) * 5) % 12) + 1) & 0x0f;
+      // Exact Factorio CliffOrientation code (1..20 -> c.o = cliffCode - 1)
+      const orientCode = typeof c.o === 'number' ? ((c.o | 0) % 20) + 1 : 1;
       for (let tz = yMin; tz <= yMax; tz++) {
         const ly = tz - y0;
         if (ly < 0 || ly >= CHUNK_SIZE) continue;
         for (let tx = xMin; tx <= xMax; tx++) {
           const lx = tx - x0;
           if (lx < 0 || lx >= CHUNK_SIZE) continue;
+          if (hasRot) {
+            // Exact rotated OBB test against tile center (tx + 0.5, tz + 0.5) so diagonal cliffs
+            // stay razor-sharp 1..2 tiles wide matching Factorio instead of bloated AABB squares
+            const dx = tx + 0.5 - obbCx;
+            const dz = tz + 0.5 - obbCz;
+            const ux = dx * cosNeg - dz * sinNeg;
+            const uz = dx * sinNeg + dz * cosNeg;
+            if (Math.abs(ux) > hw + 0.36 || Math.abs(uz) > hh + 0.36) continue;
+          }
           // Guaranteed cliff-free starting sanctuary around (0, 0)
           if (tx * tx + tz * tz < sanctuaryRadiusSq) continue;
           const idx = ly * CHUNK_SIZE + lx;
@@ -1358,7 +1425,7 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
           if (resKind[idx] >= 0) continue;
           const tileMeta = k.tileMetaById[tiles[idx] ?? 0];
           if (tileMeta?.isWater) continue;
-          cliffMask[idx] = styleCode || 1;
+          cliffMask[idx] = orientCode;
           // Clear overlapping tree on a cliff tile
           treeStyle[idx] = 0;
         }
@@ -1377,6 +1444,7 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
     treeOffZ,
     spawnerCoords: spawnerCoordsTemp ? Int16Array.from(spawnerCoordsTemp) : EMPTY_SPAWNER_COORDS,
     cliffMask,
+    cliffTerrace,
   };
 
   k.fullChunks.set(key, chunk);
@@ -1402,6 +1470,7 @@ export interface CapytorioGameplayChunkPayload {
   readonly treeOffZ: Int8Array;
   readonly spawnerCoords?: Int16Array;
   readonly cliffMask?: Uint8Array;
+  readonly cliffTerrace?: Int16Array;
 }
 
 /**
@@ -1491,8 +1560,8 @@ export function findNearestCapytorioResourceTiles(
 
 /**
  * Zero-allocation procedural cliff query for integer tile `(gx, gz)` on the active planet.
- * Returns `0` when no cliff exists (including inside the guaranteed `r >= 42` Capys World sanctuary,
- * on Penguin World, over water, or over resource tiles), or `1..15` representing the cliff ledge style.
+ * Returns `0` when no cliff exists (including inside the guaranteed starting sanctuary,
+ * on Penguin World, over water, or over resource tiles), or `1..20` (`Factorio CliffOrientation + 1`).
  */
 export function sampleCapytorioCliffAt(gx: number, gz: number): number {
   const k = ensureActiveKernel();
@@ -1514,6 +1583,25 @@ export function sampleCapytorioCliffAt(gx: number, gz: number): number {
   const lx = ix - cx * CHUNK_SIZE;
   const ly = iz - cy * CHUNK_SIZE;
   return chunk.cliffMask[ly * CHUNK_SIZE + lx] ?? 0;
+}
+
+/**
+ * Zero-allocation Factorio contour terrace query (`0, 1, 2...` above `cliff_elevation_0`)
+ * evaluated directly from `cliff_elevation` for integer tile `(gx, gz)` on the active planet.
+ */
+export function sampleCapytorioCliffTerraceAt(gx: number, gz: number): number {
+  const k = ensureActiveKernel();
+  if (k.planetId === 'penguin_world') {
+    return 0;
+  }
+  const ix = Math.floor(gx);
+  const iz = Math.floor(gz);
+  const cx = Math.floor(ix / CHUNK_SIZE);
+  const cy = Math.floor(iz / CHUNK_SIZE);
+  const chunk = getOrGenerateFullChunk(k, cx, cy);
+  const lx = ix - cx * CHUNK_SIZE;
+  const ly = iz - cy * CHUNK_SIZE;
+  return chunk.cliffTerrace[ly * CHUNK_SIZE + lx] ?? 0;
 }
 
 /**
@@ -1572,6 +1660,10 @@ export function injectPrebakedCapytorioGameplayChunk(
       payload.cliffMask && payload.cliffMask.length === CHUNK_TILES
         ? payload.cliffMask
         : EMPTY_CLIFF_MASK,
+    cliffTerrace:
+      payload.cliffTerrace && payload.cliffTerrace.length === CHUNK_TILES
+        ? payload.cliffTerrace
+        : EMPTY_CLIFF_TERRACE,
   };
   k.fullChunks.set(key, chunk);
   if (k.fullChunks.size > MAX_CACHED_FULL_CHUNKS) {
@@ -1605,6 +1697,7 @@ export function bakeCapytorioGameplayChunkForWorker(
     treeOffZ: new Int8Array(chunk.treeOffZ),
     spawnerCoords: new Int16Array(chunk.spawnerCoords),
     cliffMask: new Uint8Array(chunk.cliffMask),
+    cliffTerrace: new Int16Array(chunk.cliffTerrace),
   };
 }
 
@@ -2333,6 +2426,9 @@ export function renderCapytorioPlanetPreviewRgba(
     config: sanitized,
     mgs,
     fullRenderer: renderer,
+    cliffElevProg: null,
+    cliffElev0: 10,
+    cliffElevInterval: 40,
     overviewRenderers: new Map([[Math.max(1, scale), renderer]]),
     tileNames,
     tileMetaById,

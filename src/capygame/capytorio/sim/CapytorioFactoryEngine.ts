@@ -370,6 +370,7 @@ import {
   sampleCapytorioBaseResource,
   sampleCapytorioBiterSpawnersInChunk,
   sampleCapytorioCliffAt,
+  sampleCapytorioCliffTerraceAt,
   sampleCapytorioTerrain,
   sampleCapytorioTerrainDetail,
   sampleCapytorioTreeAt,
@@ -383,7 +384,7 @@ import {
 import {
   computeCapytorioBaseGroundReliefY,
   computeCapytorioOreHeightDeltaY,
-  computeCliffTerrainElevationBoostY,
+  computeCapytorioTerraceElevationY,
   evaluateBeltSlopeInfo,
   getCapytorioMiningAreaBounds,
   getCapytorioMiningDrillAreaPadding,
@@ -1909,6 +1910,12 @@ export class CapytorioFactoryEngine {
   private tileHeightCacheOreRev = -1;
   private tileHeightCacheCliffRev = -1;
   private tileHeightCacheTopoRev = -1;
+  private readonly terraceTargetBuf = new Float32Array(49);
+  private readonly terraceRawIdxBuf = new Int16Array(49);
+  private readonly terraceBlockedBuf = new Uint8Array(49);
+  private readonly terraceWaterBuf = new Uint8Array(49);
+  private readonly terraceDistBuf = new Uint8Array(49);
+  private readonly terraceQueueBuf = new Uint8Array(49);
   private readonly groundSampleScratch: CapytorioTerrainSample = {
     type: 'grass',
     isWater: false,
@@ -5390,21 +5397,103 @@ export class CapytorioFactoryEngine {
       relief *= Math.max(0.15, 1 - waterNeighbors * 0.28);
     }
 
-    // Cliff elevation plateau & talus apron (respecting clearedCliffs!)
-    const isCliff = this.hasCliffAt(ix, iz);
-    let cardCliffs = 0;
-    let diagCliffs = 0;
+    // Factorio one-sided contour terraces + cliff-barrier-aware 7x7 relaxation:
+    // - Active cliffs lock the high terrace vs low terrace step (+2.8m/+5.2m) sharply across the wall
+    // - Natural Factorio cliff gaps (cliffiness <= 0.5) & blasted cliffs relax into walkable ramps
+    let terraceY = 0;
     if (this.surfaceId !== 'penguin_world') {
-      if (this.hasCliffAt(ix + 1, iz)) cardCliffs++;
-      if (this.hasCliffAt(ix - 1, iz)) cardCliffs++;
-      if (this.hasCliffAt(ix, iz + 1)) cardCliffs++;
-      if (this.hasCliffAt(ix, iz - 1)) cardCliffs++;
-      if (this.hasCliffAt(ix + 1, iz + 1)) diagCliffs++;
-      if (this.hasCliffAt(ix - 1, iz + 1)) diagCliffs++;
-      if (this.hasCliffAt(ix + 1, iz - 1)) diagCliffs++;
-      if (this.hasCliffAt(ix - 1, iz - 1)) diagCliffs++;
+      const targetBuf = this.terraceTargetBuf;
+      const rawIdxBuf = this.terraceRawIdxBuf;
+      const blockedBuf = this.terraceBlockedBuf;
+      const waterBuf = this.terraceWaterBuf;
+      let firstT = -1;
+      let allUniform = true;
+      for (let dz = -3; dz <= 3; dz++) {
+        const rowOff = (dz + 3) * 7;
+        for (let dx = -3; dx <= 3; dx++) {
+          const ci = rowOff + (dx + 3);
+          const tx = ix + dx;
+          const tz = iz + dz;
+          const s = sampleCapytorioTerrainDetail(tx, tz, this.neighborSampleScratch);
+          const isW = s.isWater ? 1 : 0;
+          const isC = this.hasCliffAt(tx, tz) ? 1 : 0;
+          const tIdx = isW ? 0 : sampleCapytorioCliffTerraceAt(tx, tz);
+          waterBuf[ci] = isW;
+          blockedBuf[ci] = isC;
+          rawIdxBuf[ci] = tIdx;
+          targetBuf[ci] = computeCapytorioTerraceElevationY(tIdx);
+          if (firstT < 0) firstT = tIdx;
+          if (isW || isC || tIdx !== firstT) {
+            allUniform = false;
+          }
+        }
+      }
+
+      if (allUniform) {
+        terraceY = targetBuf[24];
+      } else if (blockedBuf[24] === 1) {
+        // Active cliff tile anchors its upper rim to the highest local plateau terrace (+ rock crest)
+        let maxLocalT = 1;
+        for (let dz = -1; dz <= 1; dz++) {
+          const rOff = (dz + 3) * 7;
+          for (let dx = -1; dx <= 1; dx++) {
+            const lt = rawIdxBuf[rOff + (dx + 3)];
+            if (lt > maxLocalT) maxLocalT = lt;
+          }
+        }
+        const jag = Math.sin(ix * 0.71 + iz * 0.53) * 0.10 + Math.cos(ix * 0.37 - iz * 0.89) * 0.08;
+        terraceY = computeCapytorioTerraceElevationY(maxLocalT) + 0.30 + jag;
+      } else {
+        const distBuf = this.terraceDistBuf;
+        const queueBuf = this.terraceQueueBuf;
+        distBuf.fill(255);
+        distBuf[24] = 0;
+        queueBuf[0] = 24;
+        let qHead = 0;
+        let qTail = 1;
+        let sumW = 0;
+        let sumWY = 0;
+        while (qHead < qTail) {
+          const cur = queueBuf[qHead++];
+          const d = distBuf[cur];
+          const w = 4 - d;
+          sumW += w;
+          sumWY += w * targetBuf[cur];
+          if (d >= 3 || waterBuf[cur] === 1) continue;
+          const cx = cur % 7;
+          const cz = (cur / 7) | 0;
+          if (cx > 0) {
+            const ni = cur - 1;
+            if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
+              distBuf[ni] = d + 1;
+              queueBuf[qTail++] = ni;
+            }
+          }
+          if (cx < 6) {
+            const ni = cur + 1;
+            if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
+              distBuf[ni] = d + 1;
+              queueBuf[qTail++] = ni;
+            }
+          }
+          if (cz > 0) {
+            const ni = cur - 7;
+            if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
+              distBuf[ni] = d + 1;
+              queueBuf[qTail++] = ni;
+            }
+          }
+          if (cz < 6) {
+            const ni = cur + 7;
+            if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
+              distBuf[ni] = d + 1;
+              queueBuf[qTail++] = ni;
+            }
+          }
+        }
+        terraceY = sumW > 0 ? sumWY / sumW : targetBuf[24];
+      }
     }
-    const cliffBoost = computeCliffTerrainElevationBoostY(isCliff, cardCliffs, diagCliffs, ix, iz);
 
     // Ore lump -> proportional mined-out dip
     let oreDelta = 0;
@@ -5423,7 +5512,7 @@ export class CapytorioFactoryEngine {
       }
     }
 
-    const y = relief + cliffBoost + oreDelta;
+    const y = relief + terraceY + oreDelta;
     this.tileHeightCache.set(key, y);
     return y;
   }
@@ -5880,17 +5969,25 @@ export class CapytorioFactoryEngine {
     return getSurfaceTileVehicleSpeedMultiplier(ov);
   }
 
-  /** Zero-allocation active procedural cliff check at integer tile `(gx, gz)`. */
-  public hasCliffAt(gx: number, gz: number): boolean {
+  /**
+   * Zero-allocation active Factorio CliffOrientation code at integer tile `(gx, gz)`:
+   * returns `0` when absent or cleared, or `1..20` (`Factorio CliffOrientation + 1`).
+   */
+  public getCliffCodeAt(gx: number, gz: number): number {
     if (this.surfaceId === 'penguin_world' || this.surfaceId.startsWith('space_platform')) {
-      return false;
+      return 0;
     }
     const ix = Math.round(gx);
     const iz = Math.round(gz);
     if (this.clearedCliffsByNum.size > 0 && this.clearedCliffsByNum.has(packNumericTileKey(ix, iz))) {
-      return false;
+      return 0;
     }
-    return sampleCapytorioCliffAt(ix, iz) > 0;
+    return sampleCapytorioCliffAt(ix, iz);
+  }
+
+  /** Zero-allocation active procedural cliff check at integer tile `(gx, gz)`. */
+  public hasCliffAt(gx: number, gz: number): boolean {
+    return this.getCliffCodeAt(gx, gz) > 0;
   }
 
   /** Zero-allocation solid-body cliff collision check for on-foot hero or ground entity at local `(lx, lz)`. */

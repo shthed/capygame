@@ -285,6 +285,7 @@ export class CapytorioTerrainWorkerBridge {
           treeOffZ: msg.treeOffZ,
           spawnerCoords: msg.spawnerCoords,
           cliffMask: msg.cliffMask,
+          cliffTerrace: msg.cliffTerrace,
         })
       ) {
         this.gameplayChunksHydratedCount++;

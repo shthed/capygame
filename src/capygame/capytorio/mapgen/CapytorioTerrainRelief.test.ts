@@ -14,10 +14,12 @@ import {
   computeBeltSlopeSpeedMultiplier,
   computeCapytorioBaseGroundReliefY,
   computeCapytorioOreHeightDeltaY,
+  computeCapytorioTerraceElevationY,
   computeCliffTerrainElevationBoostY,
   evaluateBeltSlopeInfo,
   getCapytorioMiningAreaBounds,
   getCapytorioMiningDrillAreaPadding,
+  getFactorioCliffOutwardNormal,
 } from './CapytorioTerrainRelief';
 import {
   resetActiveCapytorioMapGenToDefault,
@@ -108,9 +110,17 @@ test('CapytorioTerrainRelief pure math: cliff uplift, proportional ore lump-to-d
     }
   }
   assert.ok(maxR - minR > 0.35, `Expected noticeable 3D ground relief variation, got range ${maxR - minR}`);
+  // 6. Factorio cliff terrace elevations & 20-orientation outward normals
+  assert.equal(computeCapytorioTerraceElevationY(0), 0);
+  assert.ok(computeCapytorioTerraceElevationY(1) >= 2.5);
+  assert.ok(computeCapytorioTerraceElevationY(2) > computeCapytorioTerraceElevationY(1) + 1.5);
+  assert.deepEqual(getFactorioCliffOutwardNormal(1), [0, 1]); // west_to_east -> South (+Z)
+  assert.deepEqual(getFactorioCliffOutwardNormal(2), [-1, 0]); // north_to_south -> West (-X)
+  assert.deepEqual(getFactorioCliffOutwardNormal(3), [0, -1]); // east_to_west -> North (-Z)
+  assert.deepEqual(getFactorioCliffOutwardNormal(4), [1, 0]); // south_to_north -> East (+X)
 });
 
-test('CapytorioFactoryEngine: cliffs elevate 3D terrain and blasting with cliff explosives lowers terrain cleanly', () => {
+test('CapytorioFactoryEngine: cliffs follow Factorio one-sided contour terraces and blasting opens a sloped ramp', () => {
   try {
     setActiveCapytorioPlanet('capys_world');
     setActiveCapytorioMapGen({
@@ -148,8 +158,22 @@ test('CapytorioFactoryEngine: cliffs elevate 3D terrain and blasting with cliff 
       }
     }
     assert.ok(cliffCoord, 'Expected to locate a procedural cliff tile outside sanctuary');
+    const cliffCode = engine.getCliffCodeAt(cliffCoord.gx, cliffCoord.gz);
+    assert.ok(cliffCode >= 1 && cliffCode <= 20, `Expected valid Factorio cliff orientation code 1..20, got ${cliffCode}`);
+    const [nx, nz] = getFactorioCliffOutwardNormal(cliffCode);
+    const sx = Math.round(nx);
+    const sz = Math.round(nz);
+
     const hBefore = engine.getTileGroundHeightAt(cliffCoord.gx, cliffCoord.gz);
-    assert.ok(hBefore > 1.7, `Cliff tile must stand elevated in 3D (> 1.7m), got ${hBefore}`);
+    assert.ok(hBefore > 2.2, `Cliff rim must stand elevated in 3D (> 2.2m), got ${hBefore}`);
+
+    // Verify true Factorio one-sided terrace step: plateau behind cliff is significantly higher than valley ahead
+    const valleyY = engine.getTileGroundHeightAt(cliffCoord.gx + sx * 3, cliffCoord.gz + sz * 3);
+    const plateauY = engine.getTileGroundHeightAt(cliffCoord.gx - sx * 3, cliffCoord.gz - sz * 3);
+    assert.ok(
+      plateauY > valleyY + 1.8,
+      `High Factorio plateau (${plateauY.toFixed(2)}m) must stand above lower valley (${valleyY.toFixed(2)}m)`
+    );
 
     const revBefore = engine.groundHeightRevision;
     const blast = engine.throwCliffExplosivesAt(cliffCoord.gx, cliffCoord.gz, 2.5, { freeBuild: true });
@@ -158,8 +182,8 @@ test('CapytorioFactoryEngine: cliffs elevate 3D terrain and blasting with cliff 
 
     const hAfter = engine.getTileGroundHeightAt(cliffCoord.gx, cliffCoord.gz);
     assert.ok(
-      hAfter < hBefore - 1.4,
-      `Blasted cliff tile should drop into a passable pass (before=${hBefore}, after=${hAfter})`
+      hAfter < hBefore - 0.8 && hAfter > valleyY + 0.15,
+      `Blasted cliff tile should relax into a sloped ramp connecting valley (${valleyY.toFixed(2)}m) and plateau (${plateauY.toFixed(2)}m) (before=${hBefore.toFixed(2)}, after=${hAfter.toFixed(2)})`
     );
   } finally {
     resetActiveCapytorioMapGenToDefault();
