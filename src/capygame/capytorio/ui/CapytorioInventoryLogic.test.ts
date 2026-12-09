@@ -338,7 +338,7 @@ test('CapytorioInventoryCraftDrawer UI guard: unified single inventory, no Machi
   );
 
   // Verify onCraftRecipe is only invoked from explicit Craft buttons, not crafting grid tile clicks
-  const craftPaneStart = src.indexOf('RIGHT PANE: Tabbed Crafting Workbench');
+  const craftPaneStart = src.indexOf("drawerTab === 'craft' ? 'flex' : 'hidden lg:flex'");
   const tileSectionEnd = src.indexOf('capytorio-craft-detail-bar');
   assert.ok(craftPaneStart > 0 && tileSectionEnd > craftPaneStart);
   const gridSection = src.slice(craftPaneStart, tileSectionEnd);

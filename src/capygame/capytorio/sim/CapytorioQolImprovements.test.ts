@@ -1,7 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import * as THREE from 'three';
 import {
   CAPYTORIO_TILE_SIZE,
@@ -1058,21 +1056,7 @@ test('11. Boop prompt always appears on-foot when in range of any visible sausag
     null,
     'Out-of-range sausage dog must not expose nearestBoopDog'
   );
-
-  const vehicleHudSrc = fs.readFileSync(
-    path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioVehicleHudBar.tsx'),
-    'utf8'
-  );
-  assert.equal(
-    vehicleHudSrc.includes('data-testid="capytorio-hero-weapon-bar"'),
-    false,
-    'Weapons menu must remain hidden until combat is finalized'
-  );
-  assert.ok(
-    vehicleHudSrc.includes('data-testid="capytorio-boop-shoo-btn"') &&
-      vehicleHudSrc.includes('{showBoop && ('),
-    'Vehicle HUD bar must show Boop whenever on-foot and in range of a sausage dog'
-  );
+  // Functional CapytorioVehicleHudBar Boop/weapon-bar visibility is verified via React renderToStaticMarkup in UiMarkupContracts.test.ts.
 });
 
 test('12. Desktop/mobile HUD polish, Inspect/Pipette mode, blueprint stride, Q/Inspect clipboard clear & WASD smart drag wiring', () => {
@@ -1129,46 +1113,7 @@ test('12. Desktop/mobile HUD polish, Inspect/Pipette mode, blueprint stride, Q/I
     }),
     'position_blueprint'
   );
-
-  // 3. UI layout & control wiring invariants across CapyGameView, CapytorioHud, RemoteViewBar, Quickbar, and Controller
-  const root = process.cwd();
-  const viewSrc = fs.readFileSync(path.resolve(root, 'src/capygame/components/CapyGameView.tsx'), 'utf8');
-  const hudSrc = fs.readFileSync(path.resolve(root, 'src/capygame/capytorio/ui/CapytorioHud.tsx'), 'utf8');
-  const remoteSrc = fs.readFileSync(path.resolve(root, 'src/capygame/capytorio/ui/CapytorioRemoteViewBar.tsx'), 'utf8');
-  const quickbarSrc = fs.readFileSync(path.resolve(root, 'src/capygame/capytorio/ui/CapytorioQuickbar.tsx'), 'utf8');
-  const ctrlSrc = fs.readFileSync(path.resolve(root, 'src/capygame/capytorio/sim/CapytorioPlayController.ts'), 'utf8');
-
-  // Menu reorganization: no mode switcher, no Organs button, Settings first top-left
-  assert.equal(viewSrc.includes('data-testid="game-mode-switcher"'), false);
-  assert.equal(viewSrc.includes('data-testid="menu-organs-explorer-btn"'), false);
-  assert.equal(viewSrc.includes('data-testid="toggle-organs-menu-btn"'), false);
-  const menuStart = viewSrc.indexOf('data-testid="top-menu-dropdown"');
-  const settingsIdx = viewSrc.indexOf('data-testid="open-settings-btn"', menuStart);
-  const pauseIdx = viewSrc.indexOf('data-testid="toggle-pause-btn"', menuStart);
-  assert.ok(menuStart > 0 && settingsIdx > menuStart && settingsIdx < pauseIdx, 'Settings button must be first (top-left) inside top-menu-dropdown');
-
-  // Desktop mouse never triggers touch joystick indicator; right-click paths & runs
-  assert.ok(viewSrc.includes("if (g.pointerType !== 'mouse') {"));
-  assert.ok(viewSrc.includes('commandCapytorioHeroPathToNdc('));
-  assert.ok(viewSrc.includes('commandForestHeroWalkToNdc('));
-  assert.ok(viewSrc.includes('beginCapytorioBlueprintStampDrag('));
-
-  // Top-left Capys Orbit button removed; Remote View bar cleaned up
-  assert.equal(hudSrc.includes('data-testid="capytorio-planet-orbit-btn"'), false);
-  assert.equal(remoteSrc.includes('Remote View [M]'), false);
-  assert.equal(remoteSrc.includes('data-testid="capytorio-remote-view-search-btn"'), false);
-  assert.ok(remoteSrc.includes('{isActivelyRemoteViewing && ('));
-  assert.ok(remoteSrc.includes('{platforms.length > 0 && ('));
-
-  // Quickbar status line removed; Inspect/Pipette toggle & FREE badge wired
-  assert.equal(quickbarSrc.includes('data-testid="capytorio-selected-status-bar"'), false);
-  assert.ok(quickbarSrc.includes('data-testid="capytorio-quickbar-free-badge"'));
-  assert.ok(quickbarSrc.includes('data-inspect-mode={inspectPipetteMode ? \'inspect_pipette\' : \'inspect\'}'));
-
-  // Controller clears copy/paste on Q & inspect, and steps WASD smart drag without pointermove
-  assert.ok(ctrlSrc.includes("label: 'Cleared copy / paste mode'"));
-  assert.ok(ctrlSrc.includes('if (hasSmartDragSession && (heroMoved || (this.host.smartDragFollowActive && smartDragCamMoved)))'));
-  assert.ok(ctrlSrc.includes('if (this.blueprintStampDragActive && heroMoved)'));
+  // UI layout & control wiring source contracts live in RepoContracts.test.ts so this suite runs with zero disk reads in Sim Lab 3D.
 });
 
 test('13. PR 4B: Linear building drag, freehand tile paint, expanded copy/paste, touch pills, drop-lane badges & modal scroll isolation', () => {
@@ -1321,36 +1266,7 @@ test('13. PR 4B: Linear building drag, freehand tile paint, expanded copy/paste,
     false,
     'Chest settings must not paste onto non-storage pipe sharing chest archetype'
   );
-
-  // 6. Scroll & zoom isolation + touch action pill + header Flip H/V wiring across drawers & modals
-  const root = process.cwd();
-  const scrollCheckedFiles = [
-    'src/capygame/capytorio/ui/CapytorioEntityInfoPanel.tsx',
-    'src/capygame/capytorio/ui/CapytorioInventoryCraftDrawer.tsx',
-    'src/capygame/capytorio/ui/CapytorioTrainInspectorModal.tsx',
-    'src/capygame/capytorio/ui/CapytorioBlueprintLibraryDrawer.tsx',
-    'src/capygame/capytorio/ui/CapytorioTechDrawer.tsx',
-    'src/capygame/capytorio/ui/CapytorioPediaView.tsx',
-    'src/capygame/capytorio/ui/CapytorioMapSearchPanel.tsx',
-    'src/capygame/capytorio/ui/CapytorioWorldGenDrawer.tsx',
-    'src/capygame/capytorio/ui/CapytorioHud.tsx',
-  ];
-  for (const rel of scrollCheckedFiles) {
-    const src = fs.readFileSync(path.resolve(root, rel), 'utf8');
-    assert.ok(src.includes('onWheel={(e) => e.stopPropagation()}'), `${rel} must isolate wheel zoom`);
-    assert.ok(src.includes('overscroll-contain touch-pan-y'), `${rel} must isolate touch overscroll/pan`);
-  }
-  const hudSrc = fs.readFileSync(path.resolve(root, 'src/capygame/capytorio/ui/CapytorioHud.tsx'), 'utf8');
-  const infoSrc = fs.readFileSync(path.resolve(root, 'src/capygame/capytorio/ui/CapytorioEntityInfoPanel.tsx'), 'utf8');
-  const viewSrc = fs.readFileSync(path.resolve(root, 'src/capygame/components/CapyGameView.tsx'), 'utf8');
-  assert.ok(hudSrc.includes('data-testid="capytorio-touch-action-pill"'));
-  assert.ok(hudSrc.includes('data-testid="capytorio-touch-flip-h-btn"'));
-  assert.ok(hudSrc.includes('data-testid="capytorio-touch-flip-v-btn"'));
-  assert.ok(hudSrc.includes('data-testid="capytorio-touch-paste-config-btn"'));
-  assert.ok(infoSrc.includes('data-testid="capytorio-info-header-flip-h-btn"'));
-  assert.ok(infoSrc.includes('data-testid="capytorio-info-header-flip-v-btn"'));
-  assert.ok(infoSrc.includes('data-testid="capytorio-info-inserter-lane-badge"'));
-  assert.ok(viewSrc.includes('data-testid="capytorio-touch-hold-ring"'));
+  // Modal scroll/zoom isolation and touch action pill source contracts live in RepoContracts.test.ts so this suite runs with zero disk reads in Sim Lab 3D.
 });
 
 test('14. Intelligent hero pathing immediately routes around buildings from squeezed starts and keeps tutorial stand tiles out of the way', () => {

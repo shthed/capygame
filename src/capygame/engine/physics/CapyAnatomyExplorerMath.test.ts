@@ -1119,29 +1119,11 @@ test('Test 13: Early 4.5m transparency, 3.5m full-body overview framing, scale-a
     'getForestAutoEngageBaseRadius must include Capytorio Chase base radius'
   );
 
-  // Ultra-compact top-right dropdown classes, split name (quick-pick auto-close) + down-chevron (pin open) controls
-  for (const token of [
-    'top-[calc(44px+var(--sat))]',
-    'right-[calc(0.5rem+var(--sar))]',
-    '[@media(max-height:500px)]:right-[calc(3.25rem+var(--sar))]',
-    'flex flex-col',
-    'w-[158px]',
-    'data-testid="organs-dropdown-toggle-btn"',
-    'data-testid="organs-dropdown-chevron-btn"',
-    'aria-expanded={expanded}',
-    'role="listbox"',
-    'overflow-y-auto',
-    'line-clamp-2',
-    'data-testid="anatomy-drag-orbit-btn"',
-    'data-testid="anatomy-drag-pan-btn"',
-    'data-testid="anatomy-reset-view-btn"',
-    'data-testid="anatomy-exit-explorer-btn"',
-  ]) {
-    assert.ok(organsMenuSrc.includes(token), `CapyOrgansMenu.tsx missing ${token}`);
-  }
+  // CapyOrgansMenu ARIA roles, single-column layout, and explorer buttons are verified functionally
+  // via React renderToStaticMarkup in UiMarkupContracts.test.ts; verify event isolation here.
   assert.ok(
-    !organsMenuSrc.includes('grid-cols-2'),
-    'CapyOrgansMenu.tsx must use a compact single-column dropdown list instead of a 2-column grid'
+    organsMenuSrc.includes('stopPropagation'),
+    'CapyOrgansMenu.tsx must isolate pointer/wheel events from the 3D canvas'
   );
 
   // Quick-pick auto-close on selection unless explicitly pinned open with the down expand button

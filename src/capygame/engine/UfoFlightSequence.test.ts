@@ -642,21 +642,15 @@ test('Capytorio UFO air flight gates Land UFO by low altitude + dry land, shows 
   assert.equal(isUfoCloseEnoughToLand(Number.NaN), false);
   assert.equal(isUfoHighEnoughForOrbit(Number.NaN), false);
 
-  // 2. HUD & engine wiring invariants
+  // 2. HUD & engine wiring invariants (functional render branches for ufo_prompt / ufo_rail_actions
+  //    are asserted via React renderToStaticMarkup in UiMarkupContracts.test.ts)
   const repoRoot = path.resolve(import.meta.dirname, '../../..');
   const telemetryReadoutSrc = fs.readFileSync(
     path.join(repoRoot, 'src/capygame/components/TelemetryReadout.tsx'),
     'utf8'
   );
-  assert.match(telemetryReadoutSrc, /if \(!canLand\) return null;/);
-  assert.match(telemetryReadoutSrc, /data-testid="land-ufo-btn"/);
   assert.doesNotMatch(telemetryReadoutSrc, /Fly Over Dry Land to Land/);
   assert.doesNotMatch(telemetryReadoutSrc, /Tap Map to Fast-Travel/);
-  assert.match(telemetryReadoutSrc, /variant === 'ufo_rail_actions'/);
-  assert.match(telemetryReadoutSrc, /data-testid="enter-orbit-ufo-btn"/);
-  assert.match(telemetryReadoutSrc, /aria-label="Enter Orbit"/);
-  assert.match(telemetryReadoutSrc, /data-testid="ufo-fly-home-btn"/);
-  assert.match(telemetryReadoutSrc, /aria-label="Home"/);
   assert.doesNotMatch(telemetryReadoutSrc, /Home \(0,0\)/);
 
   const managerSrc =
