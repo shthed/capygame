@@ -727,14 +727,20 @@ test('Wave 1 parity: Quality Beacon power reduction, Quality Accumulator capacit
     `Expected scienceDrainByPack ~0.95, got ${biolab.scienceDrainByPack?.automation_science_pack}`
   );
 
-  // Verify v7 save/hydrate round-trip preserves scienceDrainByPack
+  // Verify v7 save/hydrate round-trip preserves scienceDrainByPack AND Legendary Accumulator charge > 5.0 MJ
+  legAccRes.machine.accumulatorEnergyMj = 11.25;
   const saved = engine.serialize();
   const engine2 = new CapytorioFactoryEngine();
   engine2.hydrate(saved);
   const restoredBiolab = engine2.getMachineAt(10, 12)!;
+  const restoredAcc = engine2.getMachineAt(6, 10)!;
   assert.ok(
     Math.abs((restoredBiolab.scienceDrainByPack?.automation_science_pack ?? 0) - 0.95) < 1e-3,
     'scienceDrainByPack must survive v7 save/hydrate round-trip'
+  );
+  assert.ok(
+    Math.abs((restoredAcc.accumulatorEnergyMj ?? 0) - 11.25) < 1e-3,
+    `Legendary Accumulator charge (>5 MJ) must not truncate on hydrate (got ${restoredAcc.accumulatorEnergyMj})`
   );
 
   // Step until 13th cycle finishes -> consumes 1 Legendary pack, leaving 1 in inputBuffer and ~0.0292 remainder
@@ -747,6 +753,30 @@ test('Wave 1 parity: Quality Beacon power reduction, Quality Accumulator capacit
     biolab.inputBuffer['automation_science_pack@legendary'],
     1,
     '13th cycle crosses 1.0 drain and consumes exactly 1 Legendary science pack'
+  );
+
+  // 4. Multi-pack non-contamination: Pack A leaving 0.95 remainder must NOT carry over to Pack B
+  engine.unlockedTechs.add('automation');
+  engine.unlockedTechs.add('steel_processing');
+  engine.unlockedTechs.add('logistic_science_pack');
+  assert.equal(engine.selectActiveTech('automation_2'), true);
+  biolab.inputBuffer = { 'logistic_science_pack@legendary': 2 };
+  biolab.scienceDrainByPack = { automation_science_pack: 0.95 };
+  biolab.scienceDrainRemainder = 0.95;
+  biolab.craftProgress = 0;
+  safety = 0;
+  while ((engine.exportSharedPlayerStateSnapshot().techDelivered.logistic_science_pack ?? 0) < 1 && safety < 200) {
+    engine.step(0.1);
+    safety++;
+  }
+  assert.equal(
+    biolab.inputBuffer['logistic_science_pack@legendary'],
+    2,
+    'Pack B first cycle must start at 0 drain (not inherit Pack A 0.95 remainder and consume a Legendary pack)'
+  );
+  assert.ok(
+    Math.abs((biolab.scienceDrainByPack?.logistic_science_pack ?? 0) - (0.5 * 0.95) / 6) < 1e-3,
+    `Expected Pack B drain ~0.0792, got ${biolab.scienceDrainByPack?.logistic_science_pack}`
   );
 });
 

@@ -298,8 +298,12 @@ export class CapytorioOrbitalLogistics implements CapytorioOrbitalLogisticsHandl
     }
 
     const totalWeight = this.computePayloadWeightGrams(silo.cargoInventory);
-    if (totalWeight > getCapytorioRocketPayloadWeightGrams()) {
-      return { ok: false, reason: 'Rocket payload exceeds 1,000 kg capacity' };
+    const maxWeightGrams = getCapytorioRocketPayloadWeightGrams();
+    if (totalWeight > maxWeightGrams) {
+      return {
+        ok: false,
+        reason: `Rocket payload exceeds ${Math.round(maxWeightGrams / 1000).toLocaleString()} kg capacity`,
+      };
     }
 
     const originPlanet = asPlanetId(engine.surfaceId);

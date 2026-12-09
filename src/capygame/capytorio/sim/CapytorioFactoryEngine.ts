@@ -18652,8 +18652,9 @@ export class CapytorioFactoryEngine {
                   const packDurability =
                     getCapytorioQualityInfo(storedPackQuality).sciencePackDurabilityMultiplier;
                   const effectivePackDrain = labDrainMult / packDurability;
-                  const prevRem =
-                    m.scienceDrainByPack?.[sciId] ?? m.scienceDrainRemainder ?? 0;
+                  const prevRem = m.scienceDrainByPack
+                    ? (m.scienceDrainByPack[sciId] ?? 0)
+                    : (m.scienceDrainRemainder ?? 0);
                   const nextDrain = prevRem + effectivePackDrain;
                   if (!m.scienceDrainByPack) m.scienceDrainByPack = {};
                   if (nextDrain >= 0.9999) {
