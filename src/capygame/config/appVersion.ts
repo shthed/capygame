@@ -6,7 +6,7 @@ declare const __CAPYGAME_BUILD_TIME__: string | undefined;
 export const CAPYGAME_VERSION: string =
   typeof __CAPYGAME_VERSION__ !== 'undefined' && __CAPYGAME_VERSION__.trim().length > 0
     ? __CAPYGAME_VERSION__.trim()
-    : '1.101.0';
+    : '1.101.1';
 
 /** Android/TWA build number (twa-manifest.json appVersionCode); empty outside Vite builds. */
 export const CAPYGAME_BUILD_CODE: string =

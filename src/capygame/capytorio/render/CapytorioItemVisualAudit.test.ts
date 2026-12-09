@@ -302,3 +302,32 @@ test('Capytorio UI static guard: every <CapytorioItemIcon> passes itemId and zer
   assert.ok(!altRendererSrc.includes('fillText('), 'CapytorioAltIconRenderer must not call fillText');
   assert.ok(!altRendererSrc.includes('strokeText('), 'CapytorioAltIconRenderer must not call strokeText');
 });
+
+test('Capytorio catalog loader self-heals stale crate shapes from older manifests or custom mods', async () => {
+  await ensureCapytorioCatalogLoaded();
+  const { applyPrecompiledCapytorioCatalog, getCapytorioItemMeta } = await import(
+    '../core/CapytorioData'
+  );
+  const manifestPath = path.join(REPO_ROOT, 'public/data/capytorio/catalog-manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+    schemaVersion: number;
+    catalog: Parameters<typeof applyPrecompiledCapytorioCatalog>[0];
+  };
+  assert.equal(manifest.schemaVersion, 2, 'Precompiled catalog manifest must be schemaVersion 2');
+
+  const poisoned = structuredClone(manifest.catalog);
+  poisoned.items.transport_belt.shape = 'crate';
+  poisoned.items.inserter.shape = 'crate';
+  poisoned.items.fast_transport_belt.shape = 'crate';
+  poisoned.items.long_handed_inserter.shape = 'crate';
+
+  try {
+    applyPrecompiledCapytorioCatalog(poisoned, 'live_server');
+    assert.equal(getCapytorioItemMeta('transport_belt').shape, 'belt_item');
+    assert.equal(getCapytorioItemMeta('fast_transport_belt').shape, 'belt_item');
+    assert.equal(getCapytorioItemMeta('inserter').shape, 'inserter_item');
+    assert.equal(getCapytorioItemMeta('long_handed_inserter').shape, 'inserter_item');
+  } finally {
+    applyPrecompiledCapytorioCatalog(manifest.catalog, 'bundled');
+  }
+});

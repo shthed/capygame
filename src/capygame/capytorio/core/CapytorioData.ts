@@ -1,7 +1,7 @@
 /**
  * Factorio 2.1.26 Base + Space Age + Quality + Elevated Rails + Sausage Dogs catalog for Capytorio.
  * Prototypes are lazily loaded from 10 canonical `public/data/capytorio/*.lua` packs (`data:extend` format)
- * precached offline in `public/sw.js` v3, with zero Vite `.lua` bundle inlining.
+ * precached offline in `public/sw.js` v4, with zero Vite `.lua` bundle inlining.
  */
 
 import {
@@ -16,8 +16,12 @@ import {
   type ParsedCapytorioLuaCatalog,
 } from './CapytorioLuaParser';
 import { toNativeCapyId } from './CapytorioExternalIdCodec';
+import { CAPYGAME_VERSION } from '../../config/appVersion';
 
 export { CAPYTORIO_ITEM_SHAPES, resolveCapytorioItemShape, type CapytorioItemShape, type CapytorioRawLuaPacks };
+
+export const CAPYTORIO_CATALOG_MANIFEST_SCHEMA_VERSION = 2;
+const VALID_CAPYTORIO_ITEM_SHAPES = new Set<string>(CAPYTORIO_ITEM_SHAPES);
 
 export type CapytorioCatalogStatus = 'live' | 'upcoming';
 
@@ -2638,7 +2642,7 @@ export function readPrecompiledCatalogManifestFromNodeDisk(): ParsedCapytorioLua
     } | null;
     if (
       payload &&
-      payload.schemaVersion === 1 &&
+      payload.schemaVersion === CAPYTORIO_CATALOG_MANIFEST_SCHEMA_VERSION &&
       payload.catalog &&
       Array.isArray(payload.catalog.recipes) &&
       payload.catalog.recipes.length > 0 &&
@@ -2775,6 +2779,9 @@ function commitParsedCatalog(
     delete CAPYTORIO_ITEM_CATALOG[key];
   }
   for (const [k, meta] of Object.entries(parsed.items)) {
+    if (!meta.shape || meta.shape === 'crate' || !VALID_CAPYTORIO_ITEM_SHAPES.has(meta.shape)) {
+      meta.shape = resolveCapytorioItemShape(k, meta.category);
+    }
     const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[k];
     if (placeable?.tintHex !== undefined && !meta.isFluid) {
       const hex = placeable.tintHex;
@@ -3041,7 +3048,8 @@ async function fetchPrecompiledCatalogManifest(): Promise<ParsedCapytorioLuaCata
     return null;
   }
   try {
-    const res = await fetch('./data/capytorio/catalog-manifest.json', { cache: 'default' });
+    const manifestUrl = `./data/capytorio/catalog-manifest.json?v=${encodeURIComponent(CAPYGAME_VERSION)}`;
+    const res = await fetch(manifestUrl, { cache: 'no-cache' });
     if (!res.ok) return null;
     const payload = (await res.json()) as {
       schemaVersion?: number;
@@ -3049,7 +3057,7 @@ async function fetchPrecompiledCatalogManifest(): Promise<ParsedCapytorioLuaCata
     } | null;
     if (
       payload &&
-      payload.schemaVersion === 1 &&
+      payload.schemaVersion === CAPYTORIO_CATALOG_MANIFEST_SCHEMA_VERSION &&
       payload.catalog &&
       Array.isArray(payload.catalog.recipes) &&
       payload.catalog.recipes.length > 0 &&

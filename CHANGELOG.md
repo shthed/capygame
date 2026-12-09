@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.101.1] - 2026-12-08
+
+- Fixed returning players seeing stale `'crate'` cubes for belts and inserters on belts because `public/sw.js` served unhashed `catalog-manifest.json` cache-first under `v3`: moved `catalog-manifest.json` to Network-first in `public/sw.js` (bumping `CACHE_GENERATION` to `v4`), bumped `catalog-manifest.json` `schemaVersion` to `2` with versioned `?v=<version>` cache-busting, added automatic stale-`'crate'` self-healing in `commitParsedCatalog()`, and boosted `belt_item` chevron/rail contrast and `inserter_item` hub/arm/claw proportions for crisp `1.0x` mobile walking readability. *(Est. ~0.5d by hand / ~10m AI)*
+
 ## [1.101.0] - 2026-12-08 ([#138](https://github.com/shthed/capygame/pull/138))
 
 - Replaced plain-block belt and held item cubes across Capytorio with `65` sculpted multi-color 3D silhouettes (`CapytorioItemModelBuilder.ts`), including dedicated multi-tone miniatures for Transport belts, Underground belts, Splitters, Inserters, and all `318` catalog buildings and items using baked linear-RGB vertex colors with a custom per-vertex `aTintMask` shader (single draw call per shape, zero per-frame allocations) plus curated colors for all `112` placeable entities and tiered instanced pool capacities. *(Est. ~3d by hand / ~30m AI)*
