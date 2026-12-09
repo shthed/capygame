@@ -2,7 +2,7 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
-## [1.110.0] - 2026-12-09
+## [1.110.0] - 2026-12-09 ([#169](https://github.com/shthed/capygame/pull/169))
 
 - Added the Capytorio **Intelligent Belt Planner** (`Alt+B`), **Belt Network Inspector**, optional **Suggested Optimal Ghosts**, and **Area Cleanup & Auto-Repair** tool (`src/capygame/capytorio/belt/*`, `CapytorioBeltPlannerBar.tsx`, isolated in `feature-capytorio-belt-planner`): inspecting any belt, underground belt, or splitter now highlights its full item network from Producers (green: mines/suppliers) through Intermediaries (amber: smelters/assemblers) to Consumers (cyan: labs/boilers/storage) with animated flow chevrons, dual-lane item filter pills, and an **All Map** same-item toggle. Start-to-End routing snaps cleanly to tiles, belts, or machines, plans minimal-turn bus-aligned A* paths with tier-matched underground obstacle jumping (`5/7/9/11`) and foreign-belt contamination guards, and atomically replaces existing/spaghetti belt sections with 100% refunds, belt-item rescue, single `Ctrl+Z` Undo, and visible 3D construction-ghost fallback when short on stock or in Ghost Mode (`Shift`). The Box/Lasso Cleanup & Auto-Repair preview detects unused disconnected belt clusters (with a default `Keep w/ Items` safety guard) and repairs misoriented belts, broken corner turns, reversed producer-to-consumer lines, and unpaired underground hoods in place. *(Est. ~2d by hand / ~25m AI)*
 
