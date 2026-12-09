@@ -48,6 +48,7 @@ import {
   type CapytorioTerrainSample,
 } from '../sim/CapytorioFactoryEngine';
 import {
+  getCapytorioChunkCliffTileIndices,
   getCapytorioMapGenRevision,
   sampleCapytorioTerrainForDeck,
   sampleCapytorioTreeDetail,
@@ -61,9 +62,11 @@ import {
   type CapytorioMiningAreaBounds,
 } from '../mapgen/CapytorioTerrainRelief';
 import {
+  CAPYTORIO_CLIFF_MAX_ALTITUDE_M,
   CAPYTORIO_MAX_ORANGE_BUDGET,
   CAPYTORIO_MAX_ORE_BUDGET,
   CAPYTORIO_MAX_TREE_BUDGET,
+  computeCapytorioCliffFrustumBounds,
   computeCapytorioVisibleTileRadius,
   createCapytorioAdaptiveLodState,
   getDetectedDisplayRefreshHz,
@@ -71,6 +74,7 @@ import {
   stepCapytorioAdaptiveLod,
   type CapytorioAdaptiveLodState,
   type CapytorioAdaptiveLodStepOptions,
+  type CapytorioTileWindowBounds,
 } from './CapytorioAdaptiveLod';
 import {
   DEFAULT_CAPYTORIO_LOD_SETTINGS,
@@ -194,8 +198,11 @@ const MAX_DYNAMIC_DROP_ARROW_CAPACITY = 8192;
 const PROP_RESCAN_HYSTERESIS_TILES = 4;
 const MAX_TREE_INSTANCES = CAPYTORIO_MAX_TREE_BUDGET;
 const MAX_TREE_ORANGE_INSTANCES = CAPYTORIO_MAX_ORANGE_BUDGET;
-const MAX_CLIFF_INSTANCES = 1536;
-const MAX_CLIFF_SCREE_INSTANCES = 1536;
+const MAX_CLIFF_INSTANCES = 2048;
+const MAX_DYNAMIC_CLIFF_CAPACITY = 16384;
+const MAX_CLIFF_SCREE_INSTANCES = 2048;
+const MAX_DYNAMIC_CLIFF_SCREE_CAPACITY = 8192;
+const CLIFF_SCAN_HYSTERESIS_TILES = 12;
 const MAX_BLUEPRINT_GHOST_TILES = 256;
 const MAX_ALT_MODE_SPRITES = 2048;
 const MAX_INSERTER_DROP_ARROWS = 512;
@@ -209,6 +216,7 @@ const LONG_INSERTER_REACH_SCALE = 1.66;
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
 const _growWhiteColor = new THREE.Color(0xffffff);
+const _cliffViewBoundsScratch: CapytorioTileWindowBounds = { minGx: 0, maxGx: 0, minGz: 0, maxGz: 0 };
 const _activeKeysScratch = new Set<string>();
 const _blueprintStockScratch = new Map<string, number>();
 const _blueprintPlannedTilesScratch = new Set<string>();
@@ -2327,6 +2335,20 @@ export class Capytorio3DRenderer {
   private lastTerrainRadius = -1;
   private lastTerrainTopoRev = -1;
   private lastTerrainSubPixel = -1;
+  // Decoupled viewport-wide chunk-indexed cliff dirty-cache
+  private lastCliffMinGx = 1;
+  private lastCliffMaxGx = 0;
+  private lastCliffMinGz = 1;
+  private lastCliffMaxGz = 0;
+  private lastCliffTopoRev = -1;
+  private lastCliffMapGenRev = -1;
+  private lastCliffGroundHeightRev = -1;
+  private lastCliffSubPixel = -1;
+  private lastCliffSurfaceId = '';
+  private lastCliffDeckSnapGx = Number.NaN;
+  private lastCliffDeckSnapGz = Number.NaN;
+  private lastCliffDeckHalfTiles = -1;
+  private lastCliffShowDeck = false;
   // Static belt/rail InstancedMesh dirty-cache (skips redundant matrix rebuilds & GPU buffer uploads)
   private lastBeltTopoRev = -1;
   private lastBeltSubPixel = -1;
@@ -6225,11 +6247,22 @@ export class Capytorio3DRenderer {
     altitudeRadius: number = 26,
     cameraQuat?: THREE.Quaternion,
     fovDeg: number = 58,
-    viewportHeightPx: number = 1080
+    viewportHeightPx: number = 1080,
+    viewportAspect?: number
   ): void {
+    const safeAspect =
+      typeof viewportAspect === 'number' && Number.isFinite(viewportAspect) && viewportAspect > 0
+        ? viewportAspect
+        : typeof window !== 'undefined' &&
+            Number.isFinite(window.innerWidth) &&
+            window.innerWidth > 0 &&
+            viewportHeightPx > 0
+          ? window.innerWidth / viewportHeightPx
+          : 16 / 9;
     if (engine !== this.lastSyncedEngineRef) {
       this.lastSyncedEngineRef = engine;
       this.lastTerrainTopoRev = -1;
+      this.lastCliffTopoRev = -1;
       this.lastBeltTopoRev = -1;
       this.lastCircuitTopoRev = -1;
       this.lastCircuitWireCount = -1;
@@ -6461,6 +6494,9 @@ export class Capytorio3DRenderer {
     this.waterDeck.visible = showWaterDeck;
     this.groundEdgeStrip.visible = false;
     this.applyLandingPadDeployTransform(!isSpacePlatform && altitudeRadius <= 1_800);
+    let activeDeckSnapGx = 0;
+    let activeDeckSnapGz = 0;
+    let activeDeckHalfTiles = 0;
     if (showGroundDeck) {
       const wantTransparent = deckAlpha < 0.995;
       if (this.deckMat.transparent !== wantTransparent) {
@@ -6512,6 +6548,10 @@ export class Capytorio3DRenderer {
         this.lastDeckGroundRebuildTimeSec = timeSec;
         this.rebuildTerrainDeckGeometry(engine, snapGx, snapGz, lodStep);
       }
+
+      activeDeckSnapGx = snapGx;
+      activeDeckSnapGz = snapGz;
+      activeDeckHalfTiles = 64 * lodStep;
 
       const deckX = capytorioGridToWorldX(snapGx);
       const deckZ = capytorioGridToWorldZ(snapGz);
@@ -6589,35 +6629,6 @@ export class Capytorio3DRenderer {
       let oreCount = 0;
       let treeCount = 0;
       let orangeCount = 0;
-      let cliffCount = 0;
-      let cliffCapCount = 0;
-      let cliffScreeCount = 0;
-      const cliffSurface = engine.surfaceId;
-      // Rich geological cliff strata & sunlit plateau mesa cap palettes per planet
-      const cliffTintBase =
-        cliffSurface === 'lava_world'
-          ? 0x3f3738
-          : cliffSurface === 'swamp_world'
-            ? 0x54634b
-            : cliffSurface === 'zappy_world'
-              ? 0x9c593e
-              : 0x8a7964;
-      const cliffTintAlt =
-        cliffSurface === 'lava_world'
-          ? 0x52413d
-          : cliffSurface === 'swamp_world'
-            ? 0x627354
-            : cliffSurface === 'zappy_world'
-              ? 0xb56b49
-              : 0x9e8a71;
-      const cliffScreeTint =
-        cliffSurface === 'lava_world'
-          ? 0x352e30
-          : cliffSurface === 'swamp_world'
-            ? 0x485440
-            : cliffSurface === 'zappy_world'
-              ? 0x874d36
-              : 0x756654;
 
       const emitTileProps = (gx: number, gz: number, ringDist: number): void => {
         const wx = capytorioGridToWorldX(gx);
@@ -6756,96 +6767,13 @@ export class Capytorio3DRenderer {
           treeCount++;
           return;
         }
-
-        const cliffCode = cliffCount < MAX_CLIFF_INSTANCES ? engine.getCliffCodeAt(gx, gz) : 0;
-        if (cliffCode > 0) {
-          // Orient cliff wall directly from Factorio's exact CliffOrientation (1..20 -> high-to-low normal)
-          const [fnx, fnz] = getFactorioCliffOutwardNormal(cliffCode);
-          const downStepX = Math.round(fnx);
-          const downStepZ = Math.round(fnz);
-          const downNeighborIsCliff = engine.hasCliffAt(gx + downStepX, gz + downStepZ);
-          const cardinalDownBlocked =
-            downStepX !== 0 &&
-            downStepZ !== 0 &&
-            engine.hasCliffAt(gx + downStepX, gz) &&
-            engine.hasCliffAt(gx, gz + downStepZ);
-          const isFrontEscarpmentTile = !downNeighborIsCliff && !cardinalDownBlocked;
-          if (isFrontEscarpmentTile) {
-            const faceYaw = Math.atan2(fnx, fnz) + (h - 0.5) * 0.18;
-
-            // Measure lower valley height immediately downhill of the contour (or lowest adjacent tile)
-            const downTileY = engine.getTileGroundHeightAt(gx + downStepX, gz + downStepZ);
-            const minNbY = Math.min(
-              downTileY,
-              engine.getTileGroundHeightAt(gx + 1, gz),
-              engine.getTileGroundHeightAt(gx - 1, gz),
-              engine.getTileGroundHeightAt(gx, gz + 1),
-              engine.getTileGroundHeightAt(gx, gz - 1),
-              groundY - 2.6
-            );
-            const cliffBaseY = Math.min(groundY - 2.2, minNbY - 0.34);
-            const cliffTopY = groundY - 0.04 + ((h * 5) % 1) * 0.12;
-            const cliffSpanY = Math.max(1.95, cliffTopY - cliffBaseY);
-
-            // Project chiseled stratified rock wall along the exposed downhill contour face
-            const pushOut = CAPYTORIO_TILE_SIZE * (0.20 + h * 0.06);
-            const sx = (1.18 + h * 0.22) * subPixelShrink;
-            const sz = (1.08 + ((h * 3) % 1) * 0.18) * subPixelShrink;
-
-            _dummy.position.set(wx + fnx * pushOut, cliffBaseY, wz + fnz * pushOut);
-            _dummy.rotation.set(0, faceYaw, 0);
-            _dummy.scale.set(sx, cliffSpanY * subPixelShrink, sz);
-            _dummy.updateMatrix();
-            this.cliffInstanced.setMatrixAt(cliffCount, _dummy.matrix);
-            _color.setHex(h < 0.5 ? cliffTintBase : cliffTintAlt);
-            this.cliffInstanced.setColorAt(cliffCount, _color);
-            cliffCount++;
-
-            // Tucked craggy rim stones strictly hugging the cliff drop-off shoulder (never behind on grass)
-            if (cliffCapCount < MAX_CLIFF_INSTANCES && h > 0.28) {
-              const rimPush = CAPYTORIO_TILE_SIZE * (0.28 + ((h * 7) % 1) * 0.08);
-              const cragS = (0.58 + h * 0.28) * subPixelShrink;
-              _dummy.position.set(wx + fnx * rimPush, cliffTopY - 0.34, wz + fnz * rimPush);
-              _dummy.rotation.set((h - 0.5) * 0.12, faceYaw + (h - 0.5) * 0.9, (((h * 13) % 1) - 0.5) * 0.12);
-              _dummy.scale.set(
-                cragS * (0.95 + ((h * 3) % 1) * 0.22),
-                cragS * (0.68 + ((h * 11) % 1) * 0.32),
-                cragS * (0.86 + h * 0.20)
-              );
-              _dummy.updateMatrix();
-              this.cliffCapInstanced.setMatrixAt(cliffCapCount, _dummy.matrix);
-              _color.setHex(h < 0.45 ? cliffTintAlt : cliffTintBase);
-              this.cliffCapInstanced.setColorAt(cliffCapCount, _color);
-              cliffCapCount++;
-            }
-
-            // Fallen angular talus scree & boulders nestled at the foot of the cliff face
-            if (cliffScreeCount < MAX_CLIFF_SCREE_INSTANCES && ringDist <= 56) {
-              const screeWorldX = wx + fnx * (CAPYTORIO_TILE_SIZE * 0.84);
-              const screeWorldZ = wz + fnz * (CAPYTORIO_TILE_SIZE * 0.84);
-              const screeY = engine.sampleGroundHeightContinuous(
-                gx + fnx * 0.84,
-                gz + fnz * 0.84
-              );
-              const screeS = (0.80 + h * 0.42) * subPixelShrink;
-              _dummy.position.set(screeWorldX, screeY - 0.05, screeWorldZ);
-              _dummy.rotation.set(0, faceYaw + (h - 0.5) * 1.2, 0);
-              _dummy.scale.set(screeS, screeS * (0.80 + ((h * 11) % 1) * 0.34), screeS);
-              _dummy.updateMatrix();
-              this.cliffScreeInstanced.setMatrixAt(cliffScreeCount, _dummy.matrix);
-              _color.setHex(cliffScreeTint);
-              this.cliffScreeInstanced.setColorAt(cliffScreeCount, _color);
-              cliffScreeCount++;
-            }
-          }
-        }
       };
 
       // Concentric square-ring outward scan so nearest tiles always fill symmetrically to the horizon
       if (scanTileRadius > 0) {
         emitTileProps(centerGx, centerGz, 0);
         for (let ring = 1; ring <= scanTileRadius; ring++) {
-          if (oreCount >= maxOres && treeCount >= maxTrees && cliffCount >= MAX_CLIFF_INSTANCES) break;
+          if (oreCount >= maxOres && treeCount >= maxTrees) break;
           const minX = centerGx - ring;
           const maxX = centerGx + ring;
           const minZ = centerGz - ring;
@@ -6873,15 +6801,259 @@ export class Capytorio3DRenderer {
       if (this.treeCanopyInstanced.instanceColor) this.treeCanopyInstanced.instanceColor.needsUpdate = true;
       this.treeOrangeInstanced.count = orangeCount;
       this.treeOrangeInstanced.instanceMatrix.needsUpdate = true;
-      this.cliffInstanced.count = cliffCount;
-      this.cliffInstanced.instanceMatrix.needsUpdate = true;
-      if (this.cliffInstanced.instanceColor) this.cliffInstanced.instanceColor.needsUpdate = true;
-      this.cliffCapInstanced.count = cliffCapCount;
-      this.cliffCapInstanced.instanceMatrix.needsUpdate = true;
-      if (this.cliffCapInstanced.instanceColor) this.cliffCapInstanced.instanceColor.needsUpdate = true;
-      this.cliffScreeInstanced.count = cliffScreeCount;
-      this.cliffScreeInstanced.instanceMatrix.needsUpdate = true;
-      if (this.cliffScreeInstanced.instanceColor) this.cliffScreeInstanced.instanceColor.needsUpdate = true;
+    }
+
+    // 2b. Decoupled viewport-wide cliff pass: spans the entire projected camera frustum regardless
+    // of tree/ore budgets, FPS quality-tier shrinking, aspect ratio, or tilted oblique pitch.
+    const maxCliffAltM = Math.max(CAPYTORIO_CLIFF_MAX_ALTITUDE_M, lod.maxTerrainPropAltitudeM);
+    const showCliffs =
+      !isSpacePlatform && engine.surfaceId !== 'penguin_world' && altitudeRadius <= maxCliffAltM;
+    if (showCliffs) {
+      computeCapytorioCliffFrustumBounds(
+        camX,
+        camZ,
+        CAPYTORIO_WORLD_ORIGIN_X,
+        CAPYTORIO_WORLD_ORIGIN_Z,
+        CAPYTORIO_TILE_SIZE,
+        altitudeRadius,
+        fovDeg,
+        safeAspect,
+        cameraQuat,
+        _cliffViewBoundsScratch
+      );
+      const cliffWindowMissed =
+        _cliffViewBoundsScratch.minGx < this.lastCliffMinGx ||
+        _cliffViewBoundsScratch.maxGx > this.lastCliffMaxGx ||
+        _cliffViewBoundsScratch.minGz < this.lastCliffMinGz ||
+        _cliffViewBoundsScratch.maxGz > this.lastCliffMaxGz;
+      const cliffSurface = engine.surfaceId;
+      const cliffDirty =
+        cliffWindowMissed ||
+        engine.topologyRevision !== this.lastCliffTopoRev ||
+        curMapGenRevForProps !== this.lastCliffMapGenRev ||
+        curPropGroundHeightRev !== this.lastCliffGroundHeightRev ||
+        cliffSurface !== this.lastCliffSurfaceId ||
+        Math.abs(subPixelShrink - this.lastCliffSubPixel) > 0.005 ||
+        showGroundDeck !== this.lastCliffShowDeck ||
+        (showGroundDeck &&
+          (activeDeckSnapGx !== this.lastCliffDeckSnapGx ||
+            activeDeckSnapGz !== this.lastCliffDeckSnapGz ||
+            activeDeckHalfTiles !== this.lastCliffDeckHalfTiles));
+
+      if (cliffDirty) {
+        const buildMinGx = _cliffViewBoundsScratch.minGx - CLIFF_SCAN_HYSTERESIS_TILES;
+        const buildMaxGx = _cliffViewBoundsScratch.maxGx + CLIFF_SCAN_HYSTERESIS_TILES;
+        const buildMinGz = _cliffViewBoundsScratch.minGz - CLIFF_SCAN_HYSTERESIS_TILES;
+        const buildMaxGz = _cliffViewBoundsScratch.maxGz + CLIFF_SCAN_HYSTERESIS_TILES;
+        this.lastCliffMinGx = buildMinGx;
+        this.lastCliffMaxGx = buildMaxGx;
+        this.lastCliffMinGz = buildMinGz;
+        this.lastCliffMaxGz = buildMaxGz;
+        this.lastCliffTopoRev = engine.topologyRevision;
+        this.lastCliffMapGenRev = curMapGenRevForProps;
+        this.lastCliffGroundHeightRev = curPropGroundHeightRev;
+        this.lastCliffSurfaceId = cliffSurface;
+        this.lastCliffSubPixel = subPixelShrink;
+        this.lastCliffShowDeck = showGroundDeck;
+        this.lastCliffDeckSnapGx = activeDeckSnapGx;
+        this.lastCliffDeckSnapGz = activeDeckSnapGz;
+        this.lastCliffDeckHalfTiles = activeDeckHalfTiles;
+
+        const cliffTintBase =
+          cliffSurface === 'lava_world'
+            ? 0x3f3738
+            : cliffSurface === 'swamp_world'
+              ? 0x54634b
+              : cliffSurface === 'zappy_world'
+                ? 0x9c593e
+                : 0x8a7964;
+        const cliffTintAlt =
+          cliffSurface === 'lava_world'
+            ? 0x52413d
+            : cliffSurface === 'swamp_world'
+              ? 0x627354
+              : cliffSurface === 'zappy_world'
+                ? 0xb56b49
+                : 0x9e8a71;
+        const cliffScreeTint =
+          cliffSurface === 'lava_world'
+            ? 0x352e30
+            : cliffSurface === 'swamp_world'
+              ? 0x485440
+              : cliffSurface === 'zappy_world'
+                ? 0x874d36
+                : 0x756654;
+
+        let cliffCount = 0;
+        let cliffCapCount = 0;
+        let cliffScreeCount = 0;
+
+        const minChunkX = Math.floor(buildMinGx / 32);
+        const maxChunkX = Math.floor(buildMaxGx / 32);
+        const minChunkZ = Math.floor(buildMinGz / 32);
+        const maxChunkZ = Math.floor(buildMaxGz / 32);
+
+        for (let cz = minChunkZ; cz <= maxChunkZ; cz++) {
+          const baseGz = cz * 32;
+          for (let cx = minChunkX; cx <= maxChunkX; cx++) {
+            const cliffIndices = getCapytorioChunkCliffTileIndices(cx, cz);
+            if (cliffIndices.length === 0) continue;
+            const baseGx = cx * 32;
+            for (let ci = 0; ci < cliffIndices.length; ci++) {
+              const localIdx = cliffIndices[ci];
+              const gx = baseGx + (localIdx & 31);
+              const gz = baseGz + (localIdx >> 5);
+              if (gx < buildMinGx || gx > buildMaxGx || gz < buildMinGz || gz > buildMaxGz) continue;
+              const wx = capytorioGridToWorldX(gx);
+              if (wx < 504) continue; // Keep Forest Island ocean shelf clean
+              const cliffCode = engine.getCliffCodeAt(gx, gz);
+              if (cliffCode <= 0) continue;
+
+              // Orient cliff wall directly from Factorio's exact CliffOrientation (1..20 -> high-to-low normal)
+              const [fnx, fnz] = getFactorioCliffOutwardNormal(cliffCode);
+              const downStepX = Math.round(fnx);
+              const downStepZ = Math.round(fnz);
+              const downNeighborIsCliff = engine.hasCliffAt(gx + downStepX, gz + downStepZ);
+              const cardinalDownBlocked =
+                downStepX !== 0 &&
+                downStepZ !== 0 &&
+                engine.hasCliffAt(gx + downStepX, gz) &&
+                engine.hasCliffAt(gx, gz + downStepZ);
+              const isFrontEscarpmentTile = !downNeighborIsCliff && !cardinalDownBlocked;
+              if (!isFrontEscarpmentTile) continue;
+
+              if (cliffCount >= this.cliffInstanced.instanceMatrix.count) {
+                if (cliffCount >= MAX_DYNAMIC_CLIFF_CAPACITY) break;
+                this.cliffInstanced = this.growInstancedPool(
+                  this.cliffInstanced,
+                  cliffCount + 1,
+                  cliffCount,
+                  MAX_DYNAMIC_CLIFF_CAPACITY,
+                  true,
+                  false
+                );
+              }
+
+              const wz = capytorioGridToWorldZ(gz);
+              const h = hashTile(gx, gz);
+              const groundY = engine.getTileGroundHeightAt(gx, gz);
+              const faceYaw = Math.atan2(fnx, fnz) + (h - 0.5) * 0.18;
+
+              // Measure lower valley height immediately downhill of the contour (or lowest adjacent tile)
+              const downTileY = engine.getTileGroundHeightAt(gx + downStepX, gz + downStepZ);
+              const minNbY = Math.min(
+                downTileY,
+                engine.getTileGroundHeightAt(gx + 1, gz),
+                engine.getTileGroundHeightAt(gx - 1, gz),
+                engine.getTileGroundHeightAt(gx, gz + 1),
+                engine.getTileGroundHeightAt(gx, gz - 1),
+                groundY - 2.6
+              );
+              let cliffBaseY = Math.min(groundY - 2.2, minNbY - 0.34);
+              // Outside 3D groundDeck, Ring 0 clipmap sits flat at y = 0, so extend cliff skirt down cleanly
+              if (
+                !showGroundDeck ||
+                Math.abs(gx - activeDeckSnapGx) >= activeDeckHalfTiles ||
+                Math.abs(gz - activeDeckSnapGz) >= activeDeckHalfTiles
+              ) {
+                cliffBaseY = Math.min(cliffBaseY, -0.35);
+              }
+              const cliffTopY = groundY - 0.04 + ((h * 5) % 1) * 0.12;
+              const cliffSpanY = Math.max(1.95, cliffTopY - cliffBaseY);
+
+              // Project chiseled stratified rock wall along the exposed downhill contour face
+              const pushOut = CAPYTORIO_TILE_SIZE * (0.20 + h * 0.06);
+              const sx = (1.18 + h * 0.22) * subPixelShrink;
+              const sz = (1.08 + ((h * 3) % 1) * 0.18) * subPixelShrink;
+
+              _dummy.position.set(wx + fnx * pushOut, cliffBaseY, wz + fnz * pushOut);
+              _dummy.rotation.set(0, faceYaw, 0);
+              _dummy.scale.set(sx, cliffSpanY * subPixelShrink, sz);
+              _dummy.updateMatrix();
+              this.cliffInstanced.setMatrixAt(cliffCount, _dummy.matrix);
+              _color.setHex(h < 0.5 ? cliffTintBase : cliffTintAlt);
+              this.cliffInstanced.setColorAt(cliffCount, _color);
+              cliffCount++;
+
+              // Tucked craggy rim stones strictly hugging the cliff drop-off shoulder (never behind on grass)
+              if (h > 0.28 && cliffCapCount < MAX_DYNAMIC_CLIFF_CAPACITY) {
+                if (cliffCapCount >= this.cliffCapInstanced.instanceMatrix.count) {
+                  this.cliffCapInstanced = this.growInstancedPool(
+                    this.cliffCapInstanced,
+                    cliffCapCount + 1,
+                    cliffCapCount,
+                    MAX_DYNAMIC_CLIFF_CAPACITY,
+                    true,
+                    false
+                  );
+                }
+                const rimPush = CAPYTORIO_TILE_SIZE * (0.28 + ((h * 7) % 1) * 0.08);
+                const cragS = (0.58 + h * 0.28) * subPixelShrink;
+                _dummy.position.set(wx + fnx * rimPush, cliffTopY - 0.34, wz + fnz * rimPush);
+                _dummy.rotation.set(
+                  (h - 0.5) * 0.12,
+                  faceYaw + (h - 0.5) * 0.9,
+                  (((h * 13) % 1) - 0.5) * 0.12
+                );
+                _dummy.scale.set(
+                  cragS * (0.95 + ((h * 3) % 1) * 0.22),
+                  cragS * (0.68 + ((h * 11) % 1) * 0.32),
+                  cragS * (0.86 + h * 0.20)
+                );
+                _dummy.updateMatrix();
+                this.cliffCapInstanced.setMatrixAt(cliffCapCount, _dummy.matrix);
+                _color.setHex(h < 0.45 ? cliffTintAlt : cliffTintBase);
+                this.cliffCapInstanced.setColorAt(cliffCapCount, _color);
+                cliffCapCount++;
+              }
+
+              // Fallen angular talus scree & boulders nestled at the foot of nearby cliff faces
+              const distFromCamTiles = Math.max(Math.abs(gx - centerGx), Math.abs(gz - centerGz));
+              if (distFromCamTiles <= 96 && cliffScreeCount < MAX_DYNAMIC_CLIFF_SCREE_CAPACITY) {
+                if (cliffScreeCount >= this.cliffScreeInstanced.instanceMatrix.count) {
+                  this.cliffScreeInstanced = this.growInstancedPool(
+                    this.cliffScreeInstanced,
+                    cliffScreeCount + 1,
+                    cliffScreeCount,
+                    MAX_DYNAMIC_CLIFF_SCREE_CAPACITY,
+                    true,
+                    false
+                  );
+                }
+                const screeWorldX = wx + fnx * (CAPYTORIO_TILE_SIZE * 0.84);
+                const screeWorldZ = wz + fnz * (CAPYTORIO_TILE_SIZE * 0.84);
+                const screeY = engine.sampleGroundHeightContinuous(
+                  gx + fnx * 0.84,
+                  gz + fnz * 0.84
+                );
+                const screeS = (0.80 + h * 0.42) * subPixelShrink;
+                _dummy.position.set(screeWorldX, screeY - 0.05, screeWorldZ);
+                _dummy.rotation.set(0, faceYaw + (h - 0.5) * 1.2, 0);
+                _dummy.scale.set(screeS, screeS * (0.80 + ((h * 11) % 1) * 0.34), screeS);
+                _dummy.updateMatrix();
+                this.cliffScreeInstanced.setMatrixAt(cliffScreeCount, _dummy.matrix);
+                _color.setHex(cliffScreeTint);
+                this.cliffScreeInstanced.setColorAt(cliffScreeCount, _color);
+                cliffScreeCount++;
+              }
+            }
+            if (cliffCount >= MAX_DYNAMIC_CLIFF_CAPACITY) break;
+          }
+          if (cliffCount >= MAX_DYNAMIC_CLIFF_CAPACITY) break;
+        }
+
+        this.cliffInstanced.count = cliffCount;
+        this.cliffInstanced.instanceMatrix.needsUpdate = true;
+        if (this.cliffInstanced.instanceColor) this.cliffInstanced.instanceColor.needsUpdate = true;
+        this.cliffCapInstanced.count = cliffCapCount;
+        this.cliffCapInstanced.instanceMatrix.needsUpdate = true;
+        if (this.cliffCapInstanced.instanceColor) this.cliffCapInstanced.instanceColor.needsUpdate = true;
+        this.cliffScreeInstanced.count = cliffScreeCount;
+        this.cliffScreeInstanced.instanceMatrix.needsUpdate = true;
+        if (this.cliffScreeInstanced.instanceColor) {
+          this.cliffScreeInstanced.instanceColor.needsUpdate = true;
+        }
+      }
     }
 
     // Apply LOD + non-zero instance-count gating after counts are updated so empty terrain pools
@@ -6893,7 +7065,6 @@ export class Capytorio3DRenderer {
     this.orePlateInstanced.visible = showAny3dProps && this.orePlateInstanced.count > 0;
     this.oreCrystalInstanced.visible =
       !isSpacePlatform && lod.showOreCrystals && this.oreCrystalInstanced.count > 0;
-    const showCliffs = showAny3dProps && engine.surfaceId !== 'penguin_world';
     this.cliffInstanced.visible = showCliffs && this.cliffInstanced.count > 0;
     this.cliffCapInstanced.visible = showCliffs && this.cliffCapInstanced.count > 0;
     this.cliffScreeInstanced.visible = showCliffs && lod.showDetailedTrees && this.cliffScreeInstanced.count > 0;

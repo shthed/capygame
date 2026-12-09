@@ -22,6 +22,7 @@ import {
   getFactorioCliffOutwardNormal,
 } from './CapytorioTerrainRelief';
 import {
+  getCapytorioChunkCliffTileIndices,
   resetActiveCapytorioMapGenToDefault,
   sampleCapytorioCliffAt,
   setActiveCapytorioMapGen,
@@ -29,6 +30,12 @@ import {
 } from './CapytorioTerrainGen';
 import { DEFAULT_CAPYTORIO_MAP_GEN_CONFIG } from '../core/CapytorioMapExchangeCodec';
 import { CAPYTORIO_CLIPMAP_RINGS } from './CapytorioOrbitalLodMath';
+import {
+  CAPYTORIO_MAX_CLIFF_HALF_EXTENT_TILES,
+  CAPYTORIO_MAX_VIEW_RADIUS_TILES,
+  computeCapytorioCliffFrustumBounds,
+  type CapytorioTileWindowBounds,
+} from '../render/CapytorioAdaptiveLod';
 import { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
 
 before(async () => {
@@ -651,5 +658,104 @@ test('CapytorioFactoryEngine: 2x2 burner mining drill clamps against exact asymm
   }
 });
 
+test('computeCapytorioCliffFrustumBounds covers wide viewport corners beyond tree view radius without heap allocations', () => {
+  const bounds: CapytorioTileWindowBounds = { minGx: 0, maxGx: 0, minGz: 0, maxGz: 0 };
+  const centerGx = 232;
+  const centerGz = -209;
+  const ret = computeCapytorioCliffFrustumBounds(
+    centerGx * CAPYTORIO_TILE_SIZE,
+    centerGz * CAPYTORIO_TILE_SIZE,
+    0,
+    0,
+    CAPYTORIO_TILE_SIZE,
+    26 * 15.29,
+    58,
+    16 / 9,
+    undefined,
+    bounds
+  );
+  assert.equal(ret, bounds, 'Must mutate and return caller-provided bounds struct in place');
+  const halfSpanX = Math.max(centerGx - bounds.minGx, bounds.maxGx - centerGx);
+  assert.ok(
+    halfSpanX > CAPYTORIO_MAX_VIEW_RADIUS_TILES,
+    `Horizontal cliff frustum half-span (${halfSpanX}) at 15.29x zoom must exceed tree cap (${CAPYTORIO_MAX_VIEW_RADIUS_TILES})`
+  );
 
+  // Ultrawide 21:9 must cover even further horizontally
+  const wideBounds: CapytorioTileWindowBounds = { minGx: 0, maxGx: 0, minGz: 0, maxGz: 0 };
+  computeCapytorioCliffFrustumBounds(
+    centerGx * CAPYTORIO_TILE_SIZE,
+    centerGz * CAPYTORIO_TILE_SIZE,
+    0,
+    0,
+    CAPYTORIO_TILE_SIZE,
+    26 * 15.29,
+    58,
+    21 / 9,
+    undefined,
+    wideBounds
+  );
+  assert.ok(
+    wideBounds.maxGx - wideBounds.minGx > bounds.maxGx - bounds.minGx,
+    'Wider 21:9 aspect ratio must expand horizontal cliff frustum window cleanly'
+  );
 
+  // Shallow grazing pitch / orbital altitude stays cleanly bounded
+  computeCapytorioCliffFrustumBounds(
+    0,
+    0,
+    0,
+    0,
+    CAPYTORIO_TILE_SIZE,
+    1800,
+    72,
+    2.4,
+    { x: -0.25, y: 0, z: 0, w: Math.sqrt(1 - 0.25 * 0.25) },
+    bounds
+  );
+  assert.ok(bounds.minGx >= -CAPYTORIO_MAX_CLIFF_HALF_EXTENT_TILES);
+  assert.ok(bounds.maxGx <= CAPYTORIO_MAX_CLIFF_HALF_EXTENT_TILES);
+  assert.ok(bounds.minGz >= -CAPYTORIO_MAX_CLIFF_HALF_EXTENT_TILES);
+  assert.ok(bounds.maxGz <= CAPYTORIO_MAX_CLIFF_HALF_EXTENT_TILES);
+});
+
+test('getCapytorioChunkCliffTileIndices exactly matches full per-tile cliff scan and returns empty on Penguin World', () => {
+  try {
+    setActiveCapytorioMapGen({
+      ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG,
+      seed: 1337,
+      cliffFrequency: 1.5,
+      cliffRichness: 1.2,
+    });
+    setActiveCapytorioPlanet('capys_world');
+    let checkedCliffTiles = 0;
+    for (let cz = -9; cz <= -5; cz++) {
+      for (let cx = 5; cx <= 9; cx++) {
+        const indices = getCapytorioChunkCliffTileIndices(cx, cz);
+        const set = new Set<number>(indices);
+        assert.equal(set.size, indices.length, 'Chunk cliff indices must be unique');
+        const x0 = cx * 32;
+        const z0 = cz * 32;
+        for (let ly = 0; ly < 32; ly++) {
+          for (let lx = 0; lx < 32; lx++) {
+            const localIdx = ly * 32 + lx;
+            const code = sampleCapytorioCliffAt(x0 + lx, z0 + ly);
+            if (code > 0) {
+              checkedCliffTiles++;
+              assert.ok(set.has(localIdx), `Missing cliff tile (${x0 + lx}, ${z0 + ly}) in chunk index`);
+            } else {
+              assert.ok(!set.has(localIdx), `Unexpected non-cliff tile (${x0 + lx}, ${z0 + ly}) in chunk index`);
+            }
+          }
+        }
+      }
+    }
+    assert.ok(checkedCliffTiles > 20, `Expected sample chunks to contain cliff tiles, saw ${checkedCliffTiles}`);
+
+    setActiveCapytorioPlanet('penguin_world');
+    assert.equal(getCapytorioChunkCliffTileIndices(7, -7).length, 0);
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
