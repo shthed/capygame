@@ -9,6 +9,11 @@
  */
 
 import type { CapytorioDirection, CapytorioItemId } from '../core/CapytorioData';
+import {
+  hasSimLabObserver,
+  notifySimLabStep,
+  notifySimLabWorldCreated,
+} from '../simlab/SimLabObserver';
 import type {
   CapytorioCombatProjectilePoolHandle,
   CapytorioDamageType,
@@ -555,6 +560,9 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
   private nextKennelId = 1;
 
   constructor() {
+    if (hasSimLabObserver()) {
+      notifySimLabWorldCreated('dogs', this);
+    }
     for (let s = 0; s < MAX_SAUSAGE_DOGS; s++) {
       const start = s * MAX_SPINE_NODES;
       const end = start + MAX_SPINE_NODES;
@@ -1463,6 +1471,9 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
 
   public step(dt: number, ctx: CapytorioDogStepContext): void {
     const safeDt = Number.isFinite(dt) ? Math.max(0, Math.min(0.25, dt)) : 0;
+    if (hasSimLabObserver() && safeDt > 0) {
+      notifySimLabStep('dogs', this, safeDt);
+    }
     const safeHeroLx = clampWorldCoord(ctx.heroLx, 0);
     const safeHeroLz = clampWorldCoord(ctx.heroLz, 0);
     this.activityScore = Math.max(0, clampFinite(ctx.factoryActivityScore, this.activityScore));

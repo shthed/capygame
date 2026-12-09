@@ -12,7 +12,7 @@
  *     infinite research_productivity, 4 dedicated Penguin World THREE.Box3 footprints, and v7 save round-trip + reset.
  */
 
-import test from 'node:test';
+import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
@@ -56,7 +56,9 @@ import {
 import { createPenguinWorldModelRegistry } from './penguin/CapytorioPenguinWorldModels';
 import type { CapytorioVariantBuildContext, CapytorioVariantMaterials } from '../render/CapytorioVariantModels';
 
-await ensureCapytorioCatalogLoaded();
+before(async () => {
+  await ensureCapytorioCatalogLoaded();
+});
 
 function makeDummyVariantMaterials(): CapytorioVariantMaterials {
   const mat = new THREE.MeshStandardMaterial({ color: 0x888888 });

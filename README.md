@@ -27,6 +27,7 @@ Switch freely between all three modes from the top bar at any time; inactive wor
 - **Local by Default**: All saves, settings, factory layouts, blueprints, and parkour replays stay on your device, with one-click JSON export and import in Settings.
 - **Optional Google Drive Backup**: If you opt in, CapyGame syncs directly from your browser to a single file (`CapyGame-Cloud-Save.json`) in your personal Google Drive using the minimal `drive.file` permission, with zero developer-hosted game servers.
 - **Optional Anonymous Feedback**: Use **Send Feedback** in Capypedia (About) or Settings to share bug reports or feature ideas on [capyboop/capygame](https://github.com/capyboop/capygame/issues/new/choose) without needing a GitHub account.
+- **Capytorio Sim Lab (In-Game 3D Unit Tests)**: Open **Capypedia -> Sim Lab** (or `#simlab`) to watch all 24 Capytorio simulation test suites build machines step by step, run live ticks, verify assertions in 3D, or tinker freely in an isolated unsaved sandbox with one-click restore to your factory.
 
 ---
 

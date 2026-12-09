@@ -30,10 +30,17 @@ export interface ForestUrlHashRoute {
   hasCoords: boolean;
 }
 
+export interface SimLabUrlHashRoute {
+  kind: 'simlab';
+  suiteId?: string;
+  testSlug?: string;
+}
+
 export type UrlHashRoute =
   | FactoryUrlHashRoute
   | ZoomUrlHashRoute
-  | ForestUrlHashRoute;
+  | ForestUrlHashRoute
+  | SimLabUrlHashRoute;
 
 const MAX_FACTORY_GRID_COORD = 100_000;
 const MAX_FOREST_LOCAL_COORD = 240;
@@ -248,6 +255,21 @@ export function parseUrlHashRoute(rawHash: string | null | undefined): UrlHashRo
 
   const head = normalizeTokenKey(tokens[0]);
 
+  if (head === 'simlab' || head === 'tests' || head === 'sim_lab') {
+    const cleanToken = (raw: string | undefined): string | undefined => {
+      if (typeof raw !== 'string') return undefined;
+      const trimmed = raw.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+      return trimmed.length > 0 ? trimmed.slice(0, 80) : undefined;
+    };
+    const suiteId = cleanToken(tokens[1]);
+    const testSlug = cleanToken(tokens[2]);
+    return {
+      kind: 'simlab',
+      ...(suiteId ? { suiteId } : {}),
+      ...(testSlug ? { testSlug } : {}),
+    };
+  }
+
   if (head === 'factory' || head === 'capytorio') {
     const gxNum = parseFiniteNumber(tokens[1]);
     const gzNum = parseFiniteNumber(tokens[2]);
@@ -326,6 +348,16 @@ export function parseUrlHashRoute(rawHash: string | null | undefined): UrlHashRo
  * Formats a CapyGame route into a compact, human-readable URL hash fragment.
  */
 export function formatUrlHashRoute(route: UrlHashRoute): string {
+  if (route.kind === 'simlab') {
+    if (route.suiteId && route.testSlug) {
+      return `#simlab,${route.suiteId},${route.testSlug}`;
+    }
+    if (route.suiteId) {
+      return `#simlab,${route.suiteId}`;
+    }
+    return '#simlab';
+  }
+
   if (route.kind === 'factory') {
     const gx = clampInt(route.gx, -MAX_FACTORY_GRID_COORD, MAX_FACTORY_GRID_COORD);
     const gz = clampInt(route.gz, -MAX_FACTORY_GRID_COORD, MAX_FACTORY_GRID_COORD);
@@ -436,7 +468,10 @@ function buildCookieAttributes(isHttps: boolean | undefined, maxAgeSec: number):
 }
 
 export function isSurfaceUrlHashRoute(route: UrlHashRoute | null): boolean {
-  return route !== null && (route.kind === 'factory' || route.kind === 'forest');
+  return (
+    route !== null &&
+    (route.kind === 'factory' || route.kind === 'forest' || route.kind === 'simlab')
+  );
 }
 
 export function readCurrentWindowHashRoute(): UrlHashRoute | null {
@@ -459,7 +494,7 @@ export function persistLocationRoute(
 ): string | null {
   const parsed =
     typeof routeOrHash === 'string' ? parseUrlHashRoute(routeOrHash) : routeOrHash;
-  if (!parsed) return null;
+  if (!parsed || parsed.kind === 'simlab') return null;
   const canonical = formatUrlHashRoute(parsed);
   const store = backend ?? getDefaultStorageBackend();
 

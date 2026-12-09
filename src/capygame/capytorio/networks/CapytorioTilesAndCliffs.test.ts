@@ -2,7 +2,7 @@
  * Capytorio PR 2 Unit Test Suite — Industrial Catalog, Unified Surface Tile Overlays & Procedural Cliffs.
  */
 
-import test from 'node:test';
+import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CAPYTORIO_ITEM_CATALOG,
@@ -48,7 +48,9 @@ import { CapytorioVehicleSystem } from '../rail/CapytorioVehicleSystem';
 import { CapytorioRailNetwork } from '../rail/CapytorioRailNetwork';
 import type { CapytorioVehicleStepContext } from '../rail/CapytorioRailContracts';
 
-await ensureCapytorioCatalogLoaded();
+before(async () => {
+  await ensureCapytorioCatalogLoaded();
+});
 
 const PR2_NEW_ITEMS: ReadonlyArray<CapytorioItemId> = [
   'refined_hazard_concrete',

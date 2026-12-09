@@ -69,6 +69,7 @@ export const SUITE_GROUPS = {
     'src/capygame/capytorio/networks/CapytorioEquipmentAndArsenal.test.ts',
     'src/capygame/capytorio/core/CapytorioTechTree275.test.ts',
     'src/capygame/capytorio/render/CapytorioItemVisualAudit.test.ts',
+    'src/capygame/capytorio/simlab/SimLabRunner.test.ts',
     ...HEAVY_TUTORIAL_SUITES,
   ],
 };

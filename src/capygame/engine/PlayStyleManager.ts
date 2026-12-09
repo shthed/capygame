@@ -642,6 +642,9 @@ export interface GameEventCallbacks {
   onCapytorioChange?: (snap: CapytorioUiSnapshot) => void;
   onCapytorioFactorySaved?: (serialized: CapytorioSerializedState, immediate?: boolean) => void;
   onCapytorioStarterTutorialUpdate?: (snapshot: StarterTutorialSnapshot) => void;
+  onSimLabSnapshot?: (
+    snapshot: import('../capytorio/simlab/SimLabPlaybackController').SimLabPlaybackSnapshot | null
+  ) => void;
   onAnatomyExplorerStateChange?: (active: boolean, selectedSubsystem: AnatomySubsystemId) => void;
 }
 
@@ -780,6 +783,30 @@ export class PlayStyleManager {
   private ufoFlyingHomeActive: boolean = false;
   private capytorioWalkHomeActive: boolean = false;
   private capytorioWalkHomeFastDiveHeld: boolean = false;
+  private simLabSandboxActive: boolean = false;
+  private simLabTinkerEnabled: boolean = false;
+  private simLabController:
+    | import('../capytorio/simlab/SimLabPlaybackController').SimLabPlaybackController
+    | null = null;
+  private simLabMountPromise: Promise<
+    import('../capytorio/simlab/SimLabPlaybackController').SimLabPlaybackController | null
+  > | null = null;
+  private simLabStash: {
+    capytorioUniverse: CapytorioUniverseManager | null;
+    capytorioEngine: CapytorioFactoryEngine | null;
+    savedPlayerFactory: PlayerStats['capytorioFactory'] | undefined;
+    activeCapytorioPlanetId: CapytorioPlanetId;
+    mapGenPlanetId: CapytorioPlanetId;
+    mapGenConfig: unknown;
+    heroLocalX: number;
+    heroLocalY: number;
+    heroLocalZ: number;
+    heroYaw: number;
+    capytorioObliqueZoomDist: number;
+    currentMode: PlayStyle;
+    seamlessZoomActive: boolean;
+    currentLogScaleMeters: number;
+  } | null = null;
   private forestAutoWalkActive: boolean = false;
   private forestAutoWalkTargetX: number = 0;
   private forestAutoWalkTargetZ: number = 0;
@@ -4446,6 +4473,7 @@ export class PlayStyleManager {
   private scheduleIdleCapytorioAutosave(): void {
     if (
       this.disposed ||
+      this.simLabSandboxActive ||
       !this.capytorioEngine ||
       (!this.capytorioAutoSaveDirty && !this.capytorioSimDirty) ||
       ProgressionService.isAutosavePaused()
@@ -4459,6 +4487,7 @@ export class PlayStyleManager {
       this.capytorioIdleSaveCancel = null;
       if (
         this.disposed ||
+        this.simLabSandboxActive ||
         !this.capytorioEngine ||
         (!this.capytorioAutoSaveDirty && !this.capytorioSimDirty) ||
         ProgressionService.isAutosavePaused()
@@ -4501,6 +4530,7 @@ export class PlayStyleManager {
   public flushCapytorioAutosave(): boolean {
     this.cancelIdleCapytorioAutosave();
     if (
+      this.simLabSandboxActive ||
       !this.capytorioEngine ||
       (!this.capytorioAutoSaveDirty && !this.capytorioSimDirty) ||
       ProgressionService.isAutosavePaused()
@@ -4517,6 +4547,9 @@ export class PlayStyleManager {
   }
 
   public serializeCapytorioStateIfLoaded(): PlayerStats['capytorioFactory'] {
+    if (this.simLabSandboxActive) {
+      return this.simLabStash?.savedPlayerFactory;
+    }
     if (!this.capytorioEngine) return undefined;
     return this.serializeCapytorioUniverse();
   }
@@ -4627,6 +4660,9 @@ export class PlayStyleManager {
    */
   public enterInfiniteZoom(targetLogMeters?: number, immediate: boolean = true): void {
     if (this.disposed) return;
+    if (this.simLabSandboxActive) {
+      this.exitCapytorioSimLabSandbox({ restoreMode: false });
+    }
     this.exitAnatomyExplorer(true);
     if (this.placementGhost.active) {
       this.cancelBuildingPlacementGhost(true);
@@ -4697,6 +4733,9 @@ export class PlayStyleManager {
     targetCoords?: { x: number; z: number; hasCoords?: boolean }
   ): void {
     if (this.disposed) return;
+    if (this.simLabSandboxActive) {
+      this.exitCapytorioSimLabSandbox({ restoreMode: false });
+    }
     this.exitAnatomyExplorer(true);
     this.stopCapytorioStarterTutorial(false);
     this.flushCapytorioAutosave();
@@ -4887,6 +4926,12 @@ export class PlayStyleManager {
    */
   public applyUrlHashRoute(route: UrlHashRoute): void {
     if (this.disposed) return;
+    if (route.kind === 'simlab') {
+      if (this.seamlessZoomActive || this.currentMode !== 'capytorio' || this.cosmicStage !== 'playing') {
+        this.enterCapytorio(true);
+      }
+      return;
+    }
     if (route.kind === 'factory') {
       if (!this.seamlessZoomActive && this.currentMode === 'capytorio' && this.cosmicStage === 'playing') {
         this.setCapytorioLocation(route.gx, route.gz);
@@ -6126,6 +6171,9 @@ export class PlayStyleManager {
 
   public switchMode(mode: PlayStyle, instant: boolean = false) {
     if (this.disposed) return;
+    if (mode !== 'capytorio' && this.simLabSandboxActive) {
+      this.exitCapytorioSimLabSandbox({ restoreMode: false });
+    }
     this.performanceLog.notifyTransitionWarmup(8);
     this.adaptiveLowPerfStreak = 0;
     if (mode === 'capytorio') {
@@ -8620,13 +8668,248 @@ export class PlayStyleManager {
   }
 
   private markCapytorioDirty(): void {
+    if (this.simLabSandboxActive) {
+      this.emitCapytorioSnapshot();
+      return;
+    }
     this.capytorioController?.markCapytorioDirty();
+  }
+
+  public isSimLabSandboxActive(): boolean {
+    return this.simLabSandboxActive;
+  }
+
+  public isSimLabTinkerEnabled(): boolean {
+    return this.simLabTinkerEnabled;
+  }
+
+  public getSimLabPlaybackController() {
+    return this.simLabController;
+  }
+
+  public tickSimLabSandbox(dt: number): void {
+    if (!this.simLabSandboxActive || !this.simLabController) return;
+    this.simLabController.tick(dt);
+  }
+
+  private async ensureSimLabSandboxMounted(): Promise<
+    import('../capytorio/simlab/SimLabPlaybackController').SimLabPlaybackController | null
+  > {
+    if (this.disposed) return null;
+    if (this.simLabSandboxActive && this.simLabController) {
+      return this.simLabController;
+    }
+    if (this.simLabMountPromise) {
+      return this.simLabMountPromise;
+    }
+
+    const mountTask = (async () => {
+      await this.ensureCapytorioLoaded();
+      if (this.disposed || !this.capytorioRuntime) return null;
+      const rt = this.capytorioRuntime;
+
+      // Ensure rails & space 3D tiers are ready so railway & orbital tests render natively
+      await Promise.all([
+        rt.ensureRailsTierLoaded().catch(() => null),
+        rt.ensureSpaceTierLoaded().catch(() => null),
+      ]);
+      if (this.disposed) return null;
+
+      if (!this.simLabSandboxActive) {
+        // Flush and stash the player's real factory & global mapgen before touching any runtime handle
+        this.flushCapytorioAutosave();
+        this.stopCapytorioStarterTutorial(false);
+        const savedPlayerFactory = this.capytorioEngine
+          ? this.serializeCapytorioUniverse()
+          : undefined;
+        const savedMapPlanet = rt.getActiveCapytorioPlanet();
+        const savedMapGen = rt.cloneCapytorioMapGenConfig(rt.getActiveCapytorioMapGen());
+
+        this.simLabStash = {
+          capytorioUniverse: this.capytorioUniverse,
+          capytorioEngine: this.capytorioEngine,
+          savedPlayerFactory,
+          activeCapytorioPlanetId: this.activeCapytorioPlanetId,
+          mapGenPlanetId: savedMapPlanet,
+          mapGenConfig: savedMapGen,
+          heroLocalX: this.heroLocalPos.x,
+          heroLocalY: this.heroLocalPos.y,
+          heroLocalZ: this.heroLocalPos.z,
+          heroYaw: this.heroYaw,
+          capytorioObliqueZoomDist: this.capytorioObliqueZoomDist,
+          currentMode: this.currentMode,
+          seamlessZoomActive: this.seamlessZoomActive,
+          currentLogScaleMeters: this.currentLogScaleMeters,
+        };
+
+        // Switch viewport into Capytorio 3D mode (instant) before swapping the sandbox engine
+        if (this.currentMode !== 'capytorio' || this.seamlessZoomActive || this.cosmicStage !== 'playing') {
+          this.enterCapytorio(true);
+        }
+
+        const sandboxSpaceEngine = rt.createSpacePlatformEngine();
+        const sandboxEngine = new rt.CapytorioFactoryEngine(
+          null,
+          rt.createFactoryExtensions(sandboxSpaceEngine)
+        );
+        sandboxEngine.freeBuildMode = true;
+        sandboxEngine.altModeEnabled = true;
+        const sandboxUniverse = new rt.CapytorioUniverseManager(
+          sandboxEngine,
+          'capys_world',
+          sandboxSpaceEngine
+        );
+
+        this.simLabSandboxActive = true;
+        this.simLabTinkerEnabled = false;
+        this.capytorioUniverse = sandboxUniverse;
+        this.capytorioEngine = sandboxEngine;
+        this.clearCapytorioDirtyFlag();
+        this.ensureCapytorioRenderer();
+        this.emitCapytorioSnapshot();
+      }
+
+      if (!this.simLabController) {
+        const mod = await import('../capytorio/simlab/SimLabPlaybackController');
+        if (this.disposed || !this.simLabSandboxActive) return null;
+        this.simLabController = new mod.SimLabPlaybackController(
+          {
+            getSandboxEngine: () =>
+              this.simLabSandboxActive && !this.disposed ? this.capytorioEngine : null,
+            getRenderer: () =>
+              this.simLabSandboxActive && !this.disposed ? this.ensureCapytorioRenderer() : null,
+            focusCameraOnTile: (gx: number, gz: number, zoomDist?: number) => {
+              if (!this.simLabSandboxActive || this.disposed) return;
+              const lx = gx * CAPYTORIO_TILE_SIZE;
+              const lz = gz * CAPYTORIO_TILE_SIZE;
+              this.heroLocalPos.set(lx, 0, lz);
+              this.heroCapy.position.set(
+                CAPYTORIO_WORLD_ORIGIN_X + lx,
+                0,
+                CAPYTORIO_WORLD_ORIGIN_Z + lz
+              );
+              if (typeof zoomDist === 'number' && Number.isFinite(zoomDist)) {
+                this.capytorioObliqueZoomDist = Math.max(0.65, Math.min(2.2, zoomDist));
+              } else {
+                this.capytorioObliqueZoomDist = 1.15;
+              }
+              this.snapCameraToCurrentZone();
+            },
+            setTinkerModeEnabled: (enabled: boolean) => {
+              if (!this.simLabSandboxActive || this.disposed) return;
+              this.simLabTinkerEnabled = enabled;
+            },
+            emitHudSnapshot: () => {
+              if (!this.simLabSandboxActive || this.disposed) return;
+              this.emitCapytorioSnapshot();
+            },
+          },
+          (snap) => {
+            if (!this.simLabSandboxActive || this.disposed) return;
+            this.callbacks.onSimLabSnapshot?.(snap);
+          }
+        );
+      }
+
+      return this.simLabController;
+    })().finally(() => {
+      if (this.simLabMountPromise === mountTask) {
+        this.simLabMountPromise = null;
+      }
+    });
+
+    this.simLabMountPromise = mountTask;
+    return mountTask;
+  }
+
+  public async launchCapytorioSimLabTest(
+    suiteId: string,
+    testIdOrSlug: string,
+    options?: { playlist?: boolean; tutorialSeed?: number }
+  ): Promise<void> {
+    const ctrl = await this.ensureSimLabSandboxMounted();
+    if (!ctrl || this.disposed || !this.simLabSandboxActive || ctrl !== this.simLabController) return;
+    await ctrl.startTest(suiteId, testIdOrSlug, options);
+  }
+
+  public async launchCapytorioSimLabPlaylist(suiteId: string): Promise<void> {
+    const ctrl = await this.ensureSimLabSandboxMounted();
+    if (!ctrl || this.disposed || !this.simLabSandboxActive || ctrl !== this.simLabController) return;
+    await ctrl.startPlaylist(suiteId);
+  }
+
+  public exitCapytorioSimLabSandbox(options?: { restoreMode?: boolean }): void {
+    if (!this.simLabSandboxActive) return;
+    const restoreMode = options?.restoreMode !== false;
+
+    this.simLabController?.dispose();
+    this.simLabController = null;
+    this.simLabTinkerEnabled = false;
+
+    const sandboxUniverse = this.capytorioUniverse;
+    const stash = this.simLabStash;
+    this.simLabStash = null;
+    this.simLabSandboxActive = false;
+
+    if (sandboxUniverse && sandboxUniverse !== stash?.capytorioUniverse) {
+      sandboxUniverse.dispose();
+    }
+
+    const rt = this.capytorioRuntime;
+    if (stash) {
+      if (rt) {
+        rt.setActiveCapytorioPlanet(stash.mapGenPlanetId);
+        rt.setActiveCapytorioMapGen(
+          stash.mapGenConfig as Parameters<typeof rt.setActiveCapytorioMapGen>[0],
+          stash.mapGenPlanetId
+        );
+      }
+      this.activeCapytorioPlanetId = stash.activeCapytorioPlanetId;
+      this.capytorioUniverse = stash.capytorioUniverse;
+      this.capytorioEngine = stash.capytorioEngine;
+      this.heroLocalPos.set(stash.heroLocalX, stash.heroLocalY, stash.heroLocalZ);
+      this.heroYaw = stash.heroYaw;
+      this.capytorioObliqueZoomDist = stash.capytorioObliqueZoomDist;
+
+      const renderer = this.capytorioRenderer;
+      if (renderer) {
+        renderer.setAutopilotTargetBeacon(null, null, 'build', 0);
+        if (this.capytorioEngine) {
+          this.capytorioEngine.setMapSearchHighlights([]);
+          renderer.sync(
+            this.capytorioEngine,
+            CAPYTORIO_WORLD_ORIGIN_X + this.heroLocalPos.x,
+            CAPYTORIO_WORLD_ORIGIN_Z + this.heroLocalPos.z,
+            0.016,
+            this.worldEnv?.elapsedSeconds ?? 0,
+            this.capytorioGroup.visible
+          );
+        }
+      }
+
+      if (restoreMode) {
+        if (stash.seamlessZoomActive) {
+          this.enterInfiniteZoom(stash.currentLogScaleMeters, true);
+        } else if (stash.currentMode !== 'capytorio') {
+          this.switchMode(stash.currentMode, true);
+        } else {
+          this.snapCameraToCurrentZone();
+        }
+      }
+    }
+
+    this.clearCapytorioDirtyFlag();
+    this.callbacks.onSimLabSnapshot?.(null);
+    this.emitCapytorioSnapshot();
   }
 
   public hydrateCapytorioFromStats(
     nextStats: PlayerStats,
     options?: { markDirty?: boolean }
   ): void {
+    if (this.simLabSandboxActive) {
+      this.exitCapytorioSimLabSandbox({ restoreMode: false });
+    }
     this.stats = nextStats;
     if (!this.capytorioEngine) return;
     this.stopCapytorioStarterTutorial(false);
@@ -8711,6 +8994,9 @@ export class PlayStyleManager {
 
   // --- Interactive Capytorio Autopilot Tutorials (Lazily Loaded) ---
   public async startCapytorioStarterTutorial(tutorialKind: CapytorioAutopilotTutorialKind = 'starter_factory'): Promise<StarterTutorialSnapshot | null> {
+    if (this.simLabSandboxActive) {
+      this.exitCapytorioSimLabSandbox({ restoreMode: false });
+    }
     await this.ensureCapytorioLoaded();
     return this.capytorioController ? this.capytorioController.startCapytorioStarterTutorial(tutorialKind) : null;
   }
@@ -18405,6 +18691,7 @@ export class PlayStyleManager {
     this.cancelBuildingPlacementGhost(true);
     this.yuzuGhostRunActive = false;
     this.yuzuGhostRecorder.stopRun();
+    this.exitCapytorioSimLabSandbox();
     this.stopCapytorioStarterTutorial(false);
     this.flushCapytorioAutosave();
     ProgressionService.flushPendingSave();

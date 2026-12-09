@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.103.0] - 2026-12-09 ([#146](https://github.com/shthed/capygame/pull/146))
+
+- Added **Capytorio Sim Lab** inside Capypedia (`#simlab`, `#simlab,<suite>,<test>`), letting anyone run all `24` Capytorio 3D simulation unit-test suites (`~312+` live tests across factories, electric grids, fluids, nuclear heat, circuits, bots, 16-dir & elevated railways, Meadow Sausage Dogs, Space Age planets, Space Platforms, blueprints/mapgen, and autopilot tutorials) directly in an isolated unsaved 3D sandbox with zero cold-boot overhead (`0 KB` preloaded). Watch real `*.test.ts` suites build entities step by step with 3D target beacons, run live simulation ticks (`0.25x`–`16x`, play/pause/step), verify assertions with live 3D highlight rings, toggle **Tinker in Sandbox** for unsaved live editing, run fast **Verify Suite** pass/fail checks or **Play All 3D** playlists, and restore your personal factory save untouched in one click. *(Est. ~4d by hand / ~35m AI)*
+
 ## [1.102.1] - 2026-12-09 ([#147](https://github.com/shthed/capygame/pull/147))
 
 - Always draw the entire player-built Capytorio factory with zero horizontal distance clipping: removed the square `maxVisibleMeters` / `beltVisibleMeters` cutoff on detailed machines, belts, belt items, and spilled items in `CapytorioMeshBuilder.ts` (eliminating camera-pan belt rebuilds as well), removed horizontal distance culling on fluid/heat pipes (`CapytorioFluidPipeRenderer.ts`) and rail signals, trains, and vehicles (`CapytorioRailRenderer.ts`), and added on-demand power-of-2 dynamic pool growth across straight/curved belts (`32,768` / `16,384`), proxy machines/belts (`32,768`), and inserter drop-lane arrows (`8,192`) alongside an expanded `2,048` lazy Alt-Mode sprite ceiling. *(Est. ~1d by hand / ~15m AI)*

@@ -248,6 +248,8 @@ if (fs.existsSync(distIndexPath)) {
       'feature-capytorio-circuits-bots-',
       'feature-capytorio-dag-graphs-',
       'feature-capytorio-pedia-',
+      'feature-capytorio-simlab-',
+      'feature-capytorio-simlab-ui-',
       'feature-capytorio-tutorial-core-',
       'feature-capytorio-tutorial-starter-',
       'feature-capytorio-tutorial-coal-',

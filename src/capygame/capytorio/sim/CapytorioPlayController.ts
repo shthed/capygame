@@ -1272,6 +1272,10 @@ export class CapytorioPlayController {
 
   public markCapytorioDirty(): void {
     if (!this.host.capytorioEngine) return;
+    if (this.host.isSimLabSandboxActive?.()) {
+      this.host.emitCapytorioSnapshot();
+      return;
+    }
     this.host.capytorioAutoSaveDirty = true;
     ProgressionService.markLocalStateDirty();
     this.host.emitCapytorioSnapshot();
@@ -2520,6 +2524,12 @@ export class CapytorioPlayController {
     const gx = this.host.capytorioEngine.hoveredGx;
     const gz = this.host.capytorioEngine.hoveredGz;
 
+    if (this.host.isSimLabSandboxActive?.() && !this.host.isSimLabTinkerEnabled?.()) {
+      const inspected = this.host.capytorioEngine.inspectTileAt(gx, gz);
+      this.host.emitCapytorioSnapshot();
+      return { ok: true, inspected: Boolean(inspected?.machine), openInspectorModal: Boolean(inspected?.machine) };
+    }
+
     // While flying the UFO in Capytorio, click/tap anywhere on the map to fast-travel fly there!
     if (this.host.ufoFlightState.phase === 'air_flight') {
       _pointerNdc.set(ndcX, ndcY);
@@ -3292,6 +3302,9 @@ export class CapytorioPlayController {
 
   public handleCapytorioSecondaryClick(ndcX: number, ndcY: number): boolean {
     if (!this.host.capytorioEngine || this.host.currentMode !== 'capytorio' || this.host.cosmicStage !== 'playing') {
+      return false;
+    }
+    if (this.host.isSimLabSandboxActive?.() && !this.host.isSimLabTinkerEnabled?.()) {
       return false;
     }
     this.host.updateCapytorioHoverFromNdc(ndcX, ndcY);
@@ -6943,7 +6956,10 @@ export class CapytorioPlayController {
         this.host.ufoFlightState.site.padZ - CAPYTORIO_WORLD_ORIGIN_Z
       ) <= 4.5;
     profSubEnd('capy_hero_camera');
-    if (!simPaused) {
+    const simLabActive = Boolean(this.host.isSimLabSandboxActive?.());
+    if (simLabActive) {
+      this.host.tickSimLabSandbox?.(dt);
+    } else if (!simPaused) {
       if (this.host.capytorioUniverse) {
         // Decoupled fixed-60-UPS time-budgeted simulation (smoothly lowers UPS under heavy load to protect 60 FPS)
         this.host.capytorioUniverse.upsScheduler.setDisplayFpsTarget(
@@ -7028,7 +7044,9 @@ export class CapytorioPlayController {
       this.host.heroCapy.position.z = zone.z + this.host.heroLocalPos.z;
     }
     if (!simPaused) {
-      this.host.noteCapytorioSimulationStepped(dt);
+      if (!simLabActive) {
+        this.host.noteCapytorioSimulationStepped(dt);
+      }
       this.host.advanceCapytorioSimRenderTime?.(dt);
     }
     profSubEnd('capy_hero_camera');
@@ -7071,13 +7089,15 @@ export class CapytorioPlayController {
         capyElapsedSec
       );
     }
-    const tutorialBeacon = this.host.capytorioStarterTutorial?.getTargetBeacon() ?? null;
-    capyRenderer?.setAutopilotTargetBeacon(
-      tutorialBeacon ? tutorialBeacon.gx : null,
-      tutorialBeacon ? tutorialBeacon.gz : null,
-      tutorialBeacon ? tutorialBeacon.kind : 'build',
-      capyElapsedSec
-    );
+    if (!simLabActive) {
+      const tutorialBeacon = this.host.capytorioStarterTutorial?.getTargetBeacon() ?? null;
+      capyRenderer?.setAutopilotTargetBeacon(
+        tutorialBeacon ? tutorialBeacon.gx : null,
+        tutorialBeacon ? tutorialBeacon.gz : null,
+        tutorialBeacon ? tutorialBeacon.kind : 'build',
+        capyElapsedSec
+      );
+    }
     profSubEnd('capy_render_sync');
 
     this.host.capytorioUiAccum += dt;
@@ -7096,15 +7116,17 @@ export class CapytorioPlayController {
       );
     }
 
-    if (this.host.capytorioAutoSaveDirty) {
-      this.host.capytorioAutoSaveTimer += dt;
-      if (this.host.capytorioAutoSaveTimer >= 1.5) {
-        this.host.capytorioAutoSaveTimer = 0;
+    if (!simLabActive) {
+      if (this.host.capytorioAutoSaveDirty) {
+        this.host.capytorioAutoSaveTimer += dt;
+        if (this.host.capytorioAutoSaveTimer >= 1.5) {
+          this.host.capytorioAutoSaveTimer = 0;
+          this.host.scheduleIdleCapytorioAutosave();
+        }
+      } else if (this.host.capytorioSimDirty && this.host.capytorioSimSaveTimer >= 10.0) {
+        this.host.capytorioSimSaveTimer = 0;
         this.host.scheduleIdleCapytorioAutosave();
       }
-    } else if (this.host.capytorioSimDirty && this.host.capytorioSimSaveTimer >= 10.0) {
-      this.host.capytorioSimSaveTimer = 0;
-      this.host.scheduleIdleCapytorioAutosave();
     }
   }
 

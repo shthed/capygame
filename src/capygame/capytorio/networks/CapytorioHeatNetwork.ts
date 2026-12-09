@@ -8,6 +8,12 @@ import {
   type CapytorioItemId,
   type CapytorioMachineType,
 } from '../core/CapytorioData';
+import {
+  hasSimLabObserver,
+  notifySimLabAction,
+  notifySimLabStep,
+  notifySimLabWorldCreated,
+} from '../simlab/SimLabObserver';
 
 export { CAPYTORIO_HEATING_TOWER_EFFICIENCY };
 
@@ -142,6 +148,12 @@ export class CapytorioHeatNetwork {
   private readonly tempScratch: Float32Array = new Float32Array(2048);
   private dirty = true;
   private ambientTempC = CAPYTORIO_AMBIENT_TEMP_C;
+
+  constructor() {
+    if (hasSimLabObserver()) {
+      notifySimLabWorldCreated('heat', this);
+    }
+  }
 
   public markDirty(): void {
     this.dirty = true;
@@ -470,6 +482,17 @@ export class CapytorioHeatNetwork {
     }
 
     this.dirty = false;
+    if (hasSimLabObserver() && this.nodes.length > 0) {
+      const first = this.nodes[0];
+      notifySimLabAction(
+        'heat_sync',
+        this,
+        `Sync ${this.nodes.length} thermal node${this.nodes.length === 1 ? '' : 's'}`,
+        first?.gx,
+        first?.gz,
+        { nodeCount: this.nodes.length }
+      );
+    }
   }
 
   /**
@@ -479,6 +502,9 @@ export class CapytorioHeatNetwork {
     if (this.nodes.length === 0) return;
     const safeDt = Math.max(0, Math.min(0.25, Number.isFinite(dt) ? dt : 0));
     if (safeDt <= 0) return;
+    if (hasSimLabObserver()) {
+      notifySimLabStep('heat', this, safeDt);
+    }
 
     // 1. Burn fuel on Nuclear Reactors & Heating Towers to determine active flags
     for (let i = 0; i < this.nodes.length; i++) {

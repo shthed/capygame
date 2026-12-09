@@ -173,6 +173,9 @@ test('Capytorio Lua parser supports Factorio 1.1 & 2.0 data:extend mods and proc
 
   // Live apply + test engine smelting with custom recipe.lua + restore canonical 10-pack catalog
   const origPacks = readAllCanonicalLuaPacksFromNodeDisk();
+  if (!origPacks && !(typeof process !== 'undefined' && Boolean(process.versions?.node))) {
+    return;
+  }
   assert.ok(origPacks, 'Canonical 10 .lua packs must exist on disk');
 
   try {

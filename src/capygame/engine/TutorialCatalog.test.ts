@@ -690,8 +690,9 @@ test('Capypedia clickable version/PR badges and bundled project documentation (R
   assert.equal(catalog[1]?.id, CAPYPEDIA_TUTORIALS_ENTRY_ID);
   assert.equal(catalog[2]?.id, CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID);
   assert.equal(catalog[3]?.id, CAPYPEDIA_PERFORMANCE_ENTRY_ID);
-  assert.equal(catalog[4]?.id, CAPYPEDIA_DOC_README_ENTRY_ID);
-  assert.equal(catalog[5]?.id, CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID);
+  assert.equal(catalog[4]?.id, 'simlab');
+  assert.equal(catalog[5]?.id, CAPYPEDIA_DOC_README_ENTRY_ID);
+  assert.equal(catalog[6]?.id, CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID);
 
   const docsOnly = filterCapytorioPediaCatalog(catalog, {
     searchQuery: '',

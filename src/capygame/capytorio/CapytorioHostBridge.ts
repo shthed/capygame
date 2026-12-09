@@ -259,9 +259,12 @@ export interface CapytorioHostBridge {
   handleCapytorioSecondaryClick(ndcX: number, ndcY: number): boolean;
   handleGroundPoundImpact(wx: number, wy: number, wz: number, inWater: boolean): void;
   isCapytorioSimulationPaused(): boolean;
+  isSimLabSandboxActive?(): boolean;
+  isSimLabTinkerEnabled?(): boolean;
   isUfoAirFlightActive(): boolean;
   markCapytorioDirty(): void;
   noteCapytorioSimulationStepped(dt: number): void;
+  tickSimLabSandbox?(dt: number): void;
   pasteCapytorioEntitySettingsAtTile(
     gx: number,
     gz: number

@@ -441,6 +441,7 @@ export function shouldUseCanvasMouseDragMouselook(
 
 export const CAPYPEDIA_ABOUT_ENTRY_ID = 'about' as const;
 export const CAPYPEDIA_PR_PREVIEW_ENTRY_ID = 'pr_preview' as const;
+export const CAPYPEDIA_SIMLAB_ENTRY_ID = 'simlab' as const;
 export const CAPYPEDIA_TUTORIALS_ENTRY_ID = 'tutorials' as const;
 export const CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID = 'capytorio_tutorials' as const;
 export const CAPYPEDIA_PERFORMANCE_ENTRY_ID = 'capytorio_performance' as const;
@@ -548,6 +549,7 @@ export function resolveContextualHelpPediaTarget<TTile extends ContextualHelpTil
   const isGuideFallback =
     fallbackId === CAPYPEDIA_ABOUT_ENTRY_ID ||
     fallbackId === CAPYPEDIA_PR_PREVIEW_ENTRY_ID ||
+    fallbackId === CAPYPEDIA_SIMLAB_ENTRY_ID ||
     fallbackId === CAPYPEDIA_TUTORIALS_ENTRY_ID ||
     fallbackId === CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID;
 

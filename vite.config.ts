@@ -46,15 +46,53 @@ function disableViteHmrWebSocketPlugin(): Plugin {
   };
 }
 
+function simLabNodeShimsPlugin(): Plugin {
+  const shims: Record<string, string> = {
+    'node:test': path.resolve(process.cwd(), 'src/capygame/capytorio/simlab/shims/nodeTestShim.ts'),
+    'node:assert': path.resolve(
+      process.cwd(),
+      'src/capygame/capytorio/simlab/shims/nodeAssertShim.ts'
+    ),
+    'node:assert/strict': path.resolve(
+      process.cwd(),
+      'src/capygame/capytorio/simlab/shims/nodeAssertShim.ts'
+    ),
+    'node:fs': path.resolve(
+      process.cwd(),
+      'src/capygame/capytorio/simlab/shims/nodeUnavailableShim.ts'
+    ),
+    'node:path': path.resolve(
+      process.cwd(),
+      'src/capygame/capytorio/simlab/shims/nodeUnavailableShim.ts'
+    ),
+    'node:zlib': path.resolve(
+      process.cwd(),
+      'src/capygame/capytorio/simlab/shims/nodeUnavailableShim.ts'
+    ),
+  };
+  return {
+    name: 'capy:simlab-node-shims',
+    enforce: 'pre',
+    resolveId(source, importer) {
+      if (!Object.prototype.hasOwnProperty.call(shims, source)) return null;
+      const normImporter = (importer ?? '').replace(/\\/g, '/');
+      if (normImporter.endsWith('.test.ts') || normImporter.includes('/capytorio/simlab/')) {
+        return shims[source];
+      }
+      return null;
+    },
+  };
+}
+
 const PACKAGE_VERSION = (() => {
   try {
     const pkgPath = path.resolve(process.cwd(), 'package.json');
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.102.1';
+      : '1.103.0';
   } catch {
-    return '1.102.1';
+    return '1.103.0';
   }
 })();
 
@@ -123,7 +161,13 @@ export default defineConfig(({ command }) => {
       __CAPYGAME_BUILD_SHA__: JSON.stringify(BUILD_COMMIT_SHA),
       __CAPYGAME_BUILD_TIME__: JSON.stringify(command === 'build' ? new Date().toISOString() : ''),
     },
-  plugins: [react(), tailwindcss(), disableViteHmrWebSocketPlugin(), capytorioCatalogManifestPlugin()],
+  plugins: [
+    simLabNodeShimsPlugin(),
+    react(),
+    tailwindcss(),
+    disableViteHmrWebSocketPlugin(),
+    capytorioCatalogManifestPlugin(),
+  ],
   worker: {
     format: 'es',
     rollupOptions: {
@@ -154,7 +198,8 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/engine/SpatialHashGrid2D') ||
             norm.includes('/src/capygame/engine/SurfaceCollisionMath') ||
             norm.includes('/src/capygame/engine/physics/QuadrupedGaitSolver') ||
-            norm.includes('/src/capygame/engine/gpu/ProfilerHooks')
+            norm.includes('/src/capygame/engine/gpu/ProfilerHooks') ||
+            norm.includes('/src/capygame/capytorio/simlab/SimLabObserver')
           ) {
             return 'worker-capytorio-shared';
           }
@@ -248,7 +293,8 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/engine/UrlHashRoute.ts') ||
             norm.includes('/src/capygame/engine/WindowUiState.ts') ||
             norm.includes('/src/capygame/capytorio/CapytorioStateGuard.ts') ||
-            norm.includes('/src/capygame/capytorio/ui/CapytorioLongPress.ts')
+            norm.includes('/src/capygame/capytorio/ui/CapytorioLongPress.ts') ||
+            norm.includes('/src/capygame/capytorio/simlab/SimLabObserver.ts')
           ) {
             return 'capy-shared-core';
           }
@@ -285,6 +331,23 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/universe/UniverseShaders.ts')
           ) {
             return 'feature-universe';
+          }
+          if (norm.includes('/src/capygame/capytorio/CapytorioModuleLoader.ts')) {
+            return 'CapytorioModuleLoader';
+          }
+          if (norm.includes('/src/capygame/capytorio/') && norm.endsWith('.test.ts')) {
+            const base = path
+              .basename(norm, '.test.ts')
+              .replace(/^Capytorio/, '')
+              .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+              .toLowerCase();
+            return `simlab-suite-${base}`;
+          }
+          if (norm.includes('/src/capygame/capytorio/simlab/ui/')) {
+            return 'feature-capytorio-simlab-ui';
+          }
+          if (norm.includes('/src/capygame/capytorio/simlab/')) {
+            return 'feature-capytorio-simlab';
           }
           if (
             norm.includes('/src/capygame/capytorio/core/CapytorioPedia.ts') ||
