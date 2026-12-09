@@ -885,6 +885,9 @@ test('Capytorio3DRenderer: view-frustum culling skips off-screen belt items & ma
       { item: 'stone', lane: 1, progress: 0.7 }
     );
 
+    assert.equal(engine.placeMachine('lab', -3, 0, 0).ok, true);
+    assert.equal(engine.placeMachine('lab', -3, -24, 0).ok, true);
+
     // Place camera near factory world origin looking toward +Z:
     // near (0, 0) is right in front of the camera, far (0, -24) is behind the camera frustum.
     const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.5, 400);
@@ -923,18 +926,34 @@ test('Capytorio3DRenderer: view-frustum culling skips off-screen belt items & ma
       `Frustum culling should draw only the 2 on-screen belt items (got ${drawnItemsWithFrustum})`
     );
 
-    const nearGroup = rPriv.activeMachineGroups.get('2,0');
-    const farGroup = rPriv.activeMachineGroups.get('2,-24');
-    assert.ok(nearGroup && nearGroup.visible, 'On-screen furnace group must be visible');
+    assert.equal(
+      renderer.instancedMachineBatcher.hasMachine('2,0'),
+      true,
+      'On-screen instanced furnace must be rendered'
+    );
+    assert.equal(
+      renderer.instancedMachineBatcher.hasMachine('2,-24'),
+      false,
+      'Far behind-camera instanced furnace must be frustum-culled'
+    );
+
+    const nearLabGroup = rPriv.activeMachineGroups.get('-3,0');
+    const farLabGroup = rPriv.activeMachineGroups.get('-3,-24');
+    assert.ok(nearLabGroup && nearLabGroup.visible, 'On-screen lab group must be visible');
     assert.ok(
-      !farGroup || !farGroup.visible,
-      'Far behind-camera furnace group must be frustum-culled'
+      !farLabGroup || !farLabGroup.visible,
+      'Far behind-camera lab group must be frustum-culled'
     );
 
     // Verify static child meshes inside the composite machine group have frozen matrices
+    const animParts = new Set<unknown>([
+      nearLabGroup!.userData.spinPart,
+      nearLabGroup!.userData.labRingA,
+      nearLabGroup!.userData.labRingB,
+    ]);
     let checkedStaticChild = false;
-    nearGroup!.traverse((child) => {
-      if (child !== nearGroup && !child.userData?.animRole) {
+    nearLabGroup!.traverse((child) => {
+      if (child !== nearLabGroup && !child.userData?.animRole && !animParts.has(child)) {
         assert.equal(
           child.matrixAutoUpdate,
           false,

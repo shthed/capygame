@@ -52,6 +52,7 @@ export const SUITE_GROUPS = {
   capytorio: [
     'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts',
     'src/capygame/capytorio/render/Capytorio3DRenderer.test.ts',
+    'src/capygame/capytorio/render/CapytorioInstancedMachineBatcher.test.ts',
     'src/capygame/capytorio/core/CapytorioCatalogSchema.test.ts',
     'src/capygame/capytorio/core/CapytorioPersistenceAndCrafting.test.ts',
     'src/capygame/capytorio/sim/CapytorioPhase0B.test.ts',
@@ -123,6 +124,7 @@ const SUITE_WEIGHT_HINT = {
   'src/capygame/capytorio/mapgen/CapytorioMapGen.test.ts': 16.0,
   'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts': 10.5,
   'src/capygame/capytorio/render/Capytorio3DRenderer.test.ts': 1.8,
+  'src/capygame/capytorio/render/CapytorioInstancedMachineBatcher.test.ts': 2.5,
   'src/capygame/capytorio/dogs/CapytorioFallenTreesAndDogs.test.ts': 6.2,
   'src/capygame/capytorio/render/CapytorioItemVisualAudit.test.ts': 4.4,
   'src/capygame/capytorio/dogs/CapytorioSausageDogs.test.ts': 2.7,

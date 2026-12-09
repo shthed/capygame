@@ -1,0 +1,1728 @@
+/**
+ * Template-driven zero-allocation `THREE.InstancedMesh` batcher for Capytorio composite machines.
+ *
+ * Extracts geometries, materials, shadow flags, render orders, and local transforms directly from
+ * `createCompositeMachineMesh` templates once per `meshKey`, collapsing thousands of individual
+ * `THREE.Group` / `THREE.Mesh` draw calls and scene-graph transform nodes into a small fixed set
+ * of GPU-instanced draw calls while preserving 100% identical silhouettes, PBR materials, accent
+ * tinting, 2-bone analytical inserter IK, pneumatic jaws, animated gears/presses/augers/rotors,
+ * and depth-punched underground belt shafts.
+ */
+
+import * as THREE from 'three';
+import {
+  CAPYTORIO_MACHINE_SPECS,
+  CAPYTORIO_TILE_SIZE,
+  getCapytorioInserterReach,
+  getCapytorioItemMeta,
+  resolveCapytorioItemShape,
+  type CapytorioItemShape,
+  type CapytorioMachineType,
+} from '../core/CapytorioData';
+import {
+  resolveCapytorioPlaceableSpec,
+  type CapytorioFactoryEngine,
+  type CapytorioMachine,
+} from '../sim/CapytorioFactoryEngine';
+
+const INSERTER_UPPER_ARM_LEN = 1.62;
+const INSERTER_FOREARM_LEN = 1.68;
+const LONG_INSERTER_REACH_SCALE = 1.72;
+
+const INITIAL_POOL_CAPACITY = 32;
+const MAX_BATCH_CAPACITY = 32768;
+
+// Reusable module-scoped scratch math objects (strictly zero per-frame heap allocations)
+const _mBase = new THREE.Matrix4();
+const _mWorld = new THREE.Matrix4();
+const _mTurret = new THREE.Matrix4();
+const _mShoulder = new THREE.Matrix4();
+const _mElbow = new THREE.Matrix4();
+const _mWrist = new THREE.Matrix4();
+const _mPart = new THREE.Matrix4();
+const _mLocal = new THREE.Matrix4();
+const _colorScratch = new THREE.Color();
+
+export interface CapytorioInstancedBatchMaterials {
+  readonly instancedAccent: THREE.MeshStandardMaterial;
+  readonly statusLampOn: THREE.Material;
+  readonly statusLampIdle: THREE.Material;
+  readonly furnaceHearthActive: THREE.Material;
+  readonly furnaceHearthIdle: THREE.Material;
+  readonly beltDeckMats: readonly THREE.Material[];
+}
+
+export interface CapytorioInstancedBatchHost {
+  readonly root: THREE.Group;
+  readonly materials: CapytorioInstancedBatchMaterials;
+  createTemplate: (type: CapytorioMachineType, variantItemId?: string) => THREE.Group;
+  disposeTemplate?: (template: THREE.Group) => void;
+  emitHeldItem: (
+    shape: CapytorioItemShape,
+    worldMatrix: THREE.Matrix4,
+    colorHex: number
+  ) => void;
+}
+
+export interface CapytorioInstancedMachineDebugState {
+  readonly mode: BatchMode;
+  readonly meshKey: string;
+  readonly gearARotY?: number;
+  readonly pressY?: number;
+  readonly statusActive?: boolean;
+  readonly hearthActive?: boolean;
+  readonly augerRotY?: number;
+  readonly jawOffset?: number;
+  readonly jawClamped?: boolean;
+  readonly tunnelRole?: 'input' | 'output';
+  readonly splitSpin?: number;
+}
+
+type BatchMode =
+  | 'fallback'
+  | 'static'
+  | 'inserter'
+  | 'assembler'
+  | 'drill'
+  | 'furnace'
+  | 'splitter'
+  | 'tunnel';
+
+interface InstancedPartPool {
+  readonly geometry: THREE.BufferGeometry;
+  readonly material: THREE.Material;
+  readonly localMatrix: THREE.Matrix4;
+  readonly isIdentity: boolean;
+  readonly isAccent: boolean;
+  readonly castShadow: boolean;
+  readonly receiveShadow: boolean;
+  readonly renderOrder: number;
+  mesh: THREE.InstancedMesh;
+  capacity: number;
+  matArr: Float32Array;
+  colArr: Float32Array | null;
+  count: number;
+  readonly matRange: { start: number; count: number };
+  readonly colorRange: { start: number; count: number };
+}
+
+interface StaticTemplateEntry {
+  readonly mode: 'static';
+  readonly parts: InstancedPartPool[];
+}
+
+interface InserterTemplateEntry {
+  readonly mode: 'inserter';
+  readonly baseParts: InstancedPartPool[];
+  readonly turretParts: InstancedPartPool[];
+  readonly shoulderParts: InstancedPartPool[];
+  readonly elbowParts: InstancedPartPool[];
+  readonly wristParts: InstancedPartPool[];
+  readonly jawLPart: InstancedPartPool;
+  readonly jawRPart: InstancedPartPool;
+  readonly turretOffsetY: number;
+  readonly shoulderOffsetY: number;
+  readonly elbowOffsetY: number;
+  readonly wristOffsetZ: number;
+  readonly jawOffsetY: number;
+  readonly heldOffsetY: number;
+}
+
+interface AssemblerTemplateEntry {
+  readonly mode: 'assembler';
+  readonly staticParts: InstancedPartPool[];
+  readonly gearAPool: InstancedPartPool;
+  readonly gearALocalPos: THREE.Vector3;
+  readonly gearBPool: InstancedPartPool;
+  readonly gearBLocalPos: THREE.Vector3;
+  readonly pressPool: InstancedPartPool;
+  readonly pressLocalPos: THREE.Vector3;
+  readonly lampOnPool: InstancedPartPool;
+  readonly lampIdlePool: InstancedPartPool;
+  readonly lampLocalPos: THREE.Vector3;
+}
+
+interface DrillTemplateEntry {
+  readonly mode: 'drill';
+  readonly staticParts: InstancedPartPool[];
+  readonly augerPool: InstancedPartPool;
+  readonly augerBaseY: number;
+  readonly lampOnPool: InstancedPartPool;
+  readonly lampIdlePool: InstancedPartPool;
+  readonly lampLocalPos: THREE.Vector3;
+}
+
+interface FurnaceTemplateEntry {
+  readonly mode: 'furnace';
+  readonly staticParts: InstancedPartPool[];
+  readonly hearthActivePool: InstancedPartPool;
+  readonly hearthIdlePool: InstancedPartPool;
+}
+
+interface SplitterTemplateEntry {
+  readonly mode: 'splitter';
+  readonly staticParts: InstancedPartPool[];
+  readonly beltDeckPools: InstancedPartPool[];
+  readonly rotorPool: InstancedPartPool;
+  readonly rotorLLocalPos: THREE.Vector3;
+  readonly rotorRLocalPos: THREE.Vector3;
+}
+
+interface TunnelRoleParts {
+  readonly staticParts: InstancedPartPool[];
+  readonly deckPartsByTier: InstancedPartPool[][];
+}
+
+interface TunnelTemplateEntry {
+  readonly mode: 'tunnel';
+  readonly input: TunnelRoleParts;
+  readonly output: TunnelRoleParts;
+}
+
+interface FallbackTemplateEntry {
+  readonly mode: 'fallback';
+}
+
+type BatchTemplateEntry =
+  | FallbackTemplateEntry
+  | StaticTemplateEntry
+  | InserterTemplateEntry
+  | AssemblerTemplateEntry
+  | DrillTemplateEntry
+  | FurnaceTemplateEntry
+  | SplitterTemplateEntry
+  | TunnelTemplateEntry;
+
+interface InserterAnimState {
+  lastPlayful: boolean;
+  lastPhase: string;
+  lastSwing: number;
+  lastExtend: number;
+  lastReach: number;
+  lastPx: number;
+  lastPz: number;
+  lastDx: number;
+  lastDz: number;
+  turretYaw: number;
+  sRotX: number;
+  eRotX: number;
+  wRotX: number;
+  jawOffset: number;
+  jawRotZ: number;
+  jawClamped: boolean;
+  seenFrame: number;
+}
+
+interface AssemblerAnimState {
+  gearAngle: number;
+  pressPhase: number;
+  pressY: number;
+  isWorking: boolean;
+  seenFrame: number;
+}
+
+interface DrillAnimState {
+  augerAngle: number;
+  isWorking: boolean;
+  seenFrame: number;
+}
+
+interface MachineAnimDebugRecord {
+  mode: BatchMode;
+  meshKey: string;
+  seenFrame: number;
+  gearARotY?: number;
+  pressY?: number;
+  statusActive?: boolean;
+  hearthActive?: boolean;
+  augerRotY?: number;
+  jawOffset?: number;
+  jawClamped?: boolean;
+  tunnelRole?: 'input' | 'output';
+  splitSpin?: number;
+}
+
+const DYNAMIC_USERDATA_KEYS: readonly string[] = [
+  'spinPart',
+  'turret',
+  'gateLeaf',
+  'roboDrones',
+  'labRingA',
+  'labRingB',
+  'gearA',
+  'gearB',
+  'pressHead',
+  'flywheel',
+  'nuclearCore',
+  'fireboxMesh',
+  'hearthMesh',
+  'statusLamp',
+  'labCoreMesh',
+  'splitRotorL',
+  'splitRotorR',
+  'tunnelInputRoot',
+  'tunnelOutputRoot',
+  'beltDeckMeshes',
+  'asymmetricChute',
+  'asymmetricMirrorPart',
+  'asymmetricLeftPart',
+  'asymmetricRightPart',
+  'isPumpImpeller',
+  'isSentryTurret',
+  'isRadarDish',
+  'isBeaconAntennas',
+  'isRocketSilo',
+  'siloRocketGroup',
+  'isRefinery',
+  'isChemPlant',
+  'heatGlowMat',
+  'lampBulbMat',
+  'powerSwitchLedMat',
+  'speakerBeaconMat',
+];
+
+function createMirroredXGeometry(src: THREE.BufferGeometry): THREE.BufferGeometry {
+  const dst = src.clone();
+  const pos = dst.attributes.position as THREE.BufferAttribute | undefined;
+  if (pos) {
+    for (let i = 0; i < pos.count; i++) {
+      pos.setX(i, -pos.getX(i));
+    }
+    pos.needsUpdate = true;
+  }
+  const norm = dst.attributes.normal as THREE.BufferAttribute | undefined;
+  if (norm) {
+    for (let i = 0; i < norm.count; i++) {
+      norm.setX(i, -norm.getX(i));
+    }
+    norm.needsUpdate = true;
+  }
+  const index = dst.index;
+  if (index) {
+    for (let i = 0; i + 2 < index.count; i += 3) {
+      const b = index.getX(i + 1);
+      const c = index.getX(i + 2);
+      index.setX(i + 1, c);
+      index.setX(i + 2, b);
+    }
+    index.needsUpdate = true;
+  } else if (pos) {
+    // Flip non-indexed triangles by swapping vertices (i+1, i+2) across all attributes
+    for (const attrName of Object.keys(dst.attributes)) {
+      const attr = dst.attributes[attrName] as THREE.BufferAttribute;
+      const itemSize = attr.itemSize;
+      for (let i = 0; i + 2 < attr.count; i += 3) {
+        const i1 = (i + 1) * itemSize;
+        const i2 = (i + 2) * itemSize;
+        for (let c = 0; c < itemSize; c++) {
+          const tmp = attr.array[i1 + c];
+          attr.array[i1 + c] = attr.array[i2 + c];
+          attr.array[i2 + c] = tmp;
+        }
+      }
+      attr.needsUpdate = true;
+    }
+  }
+  dst.computeBoundingSphere();
+  return dst;
+}
+
+function isMatrixIdentity(m: THREE.Matrix4): boolean {
+  const e = m.elements;
+  return (
+    Math.abs(e[0] - 1) < 1e-6 &&
+    Math.abs(e[1]) < 1e-6 &&
+    Math.abs(e[2]) < 1e-6 &&
+    Math.abs(e[3]) < 1e-6 &&
+    Math.abs(e[4]) < 1e-6 &&
+    Math.abs(e[5] - 1) < 1e-6 &&
+    Math.abs(e[6]) < 1e-6 &&
+    Math.abs(e[7]) < 1e-6 &&
+    Math.abs(e[8]) < 1e-6 &&
+    Math.abs(e[9]) < 1e-6 &&
+    Math.abs(e[10] - 1) < 1e-6 &&
+    Math.abs(e[11]) < 1e-6 &&
+    Math.abs(e[12]) < 1e-6 &&
+    Math.abs(e[13]) < 1e-6 &&
+    Math.abs(e[14]) < 1e-6 &&
+    Math.abs(e[15] - 1) < 1e-6
+  );
+}
+
+/** Column-major T(wx, wy, wz) * Ry(rotY) * S(sx, sy, sz) without Quaternion overhead. */
+function setBaseTRS_Y(
+  wx: number,
+  wy: number,
+  wz: number,
+  rotY: number,
+  sx: number,
+  sy: number,
+  sz: number,
+  out: THREE.Matrix4
+): void {
+  const c = Math.cos(rotY);
+  const s = Math.sin(rotY);
+  const e = out.elements;
+  e[0] = c * sx;
+  e[1] = 0;
+  e[2] = -s * sx;
+  e[3] = 0;
+  e[4] = 0;
+  e[5] = sy;
+  e[6] = 0;
+  e[7] = 0;
+  e[8] = s * sz;
+  e[9] = 0;
+  e[10] = c * sz;
+  e[11] = 0;
+  e[12] = wx;
+  e[13] = wy;
+  e[14] = wz;
+  e[15] = 1;
+}
+
+/** Column-major T(tx, ty, tz) * Rx(rotX). */
+function setLocalTR_X(
+  tx: number,
+  ty: number,
+  tz: number,
+  rotX: number,
+  out: THREE.Matrix4
+): void {
+  const c = Math.cos(rotX);
+  const s = Math.sin(rotX);
+  const e = out.elements;
+  e[0] = 1;
+  e[1] = 0;
+  e[2] = 0;
+  e[3] = 0;
+  e[4] = 0;
+  e[5] = c;
+  e[6] = s;
+  e[7] = 0;
+  e[8] = 0;
+  e[9] = -s;
+  e[10] = c;
+  e[11] = 0;
+  e[12] = tx;
+  e[13] = ty;
+  e[14] = tz;
+  e[15] = 1;
+}
+
+/** Column-major T(tx, ty, tz) * Rz(rotZ). */
+function setLocalTR_Z(
+  tx: number,
+  ty: number,
+  tz: number,
+  rotZ: number,
+  out: THREE.Matrix4
+): void {
+  const c = Math.cos(rotZ);
+  const s = Math.sin(rotZ);
+  const e = out.elements;
+  e[0] = c;
+  e[1] = s;
+  e[2] = 0;
+  e[3] = 0;
+  e[4] = -s;
+  e[5] = c;
+  e[6] = 0;
+  e[7] = 0;
+  e[8] = 0;
+  e[9] = 0;
+  e[10] = 1;
+  e[11] = 0;
+  e[12] = tx;
+  e[13] = ty;
+  e[14] = tz;
+  e[15] = 1;
+}
+
+/** Column-major T(tx, ty, tz) * S(s, s, s). */
+function setLocalTS(
+  tx: number,
+  ty: number,
+  tz: number,
+  s: number,
+  out: THREE.Matrix4
+): void {
+  const e = out.elements;
+  e[0] = s;
+  e[1] = 0;
+  e[2] = 0;
+  e[3] = 0;
+  e[4] = 0;
+  e[5] = s;
+  e[6] = 0;
+  e[7] = 0;
+  e[8] = 0;
+  e[9] = 0;
+  e[10] = s;
+  e[11] = 0;
+  e[12] = tx;
+  e[13] = ty;
+  e[14] = tz;
+  e[15] = 1;
+}
+
+export class CapytorioInstancedMachineBatcher {
+  private readonly host: CapytorioInstancedBatchHost;
+  private readonly templates = new Map<string, BatchTemplateEntry>();
+  private readonly allPools: InstancedPartPool[] = [];
+  private readonly ownedGeometries: THREE.BufferGeometry[] = [];
+  private readonly activeKeys = new Set<string>();
+  private readonly debugStateByKey = new Map<string, MachineAnimDebugRecord>();
+  private readonly tintRgbCache = new Map<string, readonly [number, number, number]>();
+
+  private readonly inserterAnimById = new Map<number, InserterAnimState>();
+  private readonly assemblerAnimById = new Map<number, AssemblerAnimState>();
+  private readonly drillAnimById = new Map<number, DrillAnimState>();
+
+  private frameCounter = 0;
+  private activeMachineCount = 0;
+
+  constructor(host: CapytorioInstancedBatchHost) {
+    this.host = host;
+  }
+
+  private resolveTintRgb(
+    type: CapytorioMachineType,
+    variantItemId?: string
+  ): readonly [number, number, number] {
+    const cacheKey = variantItemId ?? type;
+    let rgb = this.tintRgbCache.get(cacheKey);
+    if (!rgb) {
+      const hex = variantItemId
+        ? resolveCapytorioPlaceableSpec(variantItemId)?.tintHex ??
+          CAPYTORIO_MACHINE_SPECS[type].colorHex
+        : CAPYTORIO_MACHINE_SPECS[type].colorHex;
+      _colorScratch.setHex(hex);
+      rgb = [_colorScratch.r, _colorScratch.g, _colorScratch.b];
+      this.tintRgbCache.set(cacheKey, rgb);
+    }
+    return rgb;
+  }
+
+  private createPool(
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    localMatrix: THREE.Matrix4,
+    isAccent: boolean,
+    castShadow: boolean,
+    receiveShadow: boolean,
+    renderOrder: number
+  ): InstancedPartPool {
+    const matToUse = isAccent ? this.host.materials.instancedAccent : material;
+    const mesh = new THREE.InstancedMesh(geometry, matToUse, INITIAL_POOL_CAPACITY);
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+    mesh.visible = false;
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = receiveShadow;
+    mesh.renderOrder = renderOrder;
+    mesh.userData.ignoreCameraFade = true;
+    let colArr: Float32Array | null = null;
+    if (isAccent) {
+      colArr = new Float32Array(INITIAL_POOL_CAPACITY * 3);
+      mesh.instanceColor = new THREE.InstancedBufferAttribute(colArr, 3);
+    }
+    this.host.root.add(mesh);
+
+    const cloned = localMatrix.clone();
+    const pool: InstancedPartPool = {
+      geometry,
+      material: matToUse,
+      localMatrix: cloned,
+      isIdentity: isMatrixIdentity(cloned),
+      isAccent,
+      castShadow,
+      receiveShadow,
+      renderOrder,
+      mesh,
+      capacity: INITIAL_POOL_CAPACITY,
+      matArr: mesh.instanceMatrix.array as Float32Array,
+      colArr,
+      count: 0,
+      matRange: { start: 0, count: 0 },
+      colorRange: { start: 0, count: 0 },
+    };
+    this.allPools.push(pool);
+    return pool;
+  }
+
+  private growPool(pool: InstancedPartPool, needed: number): void {
+    const curCap = pool.capacity;
+    if (needed <= curCap || curCap >= MAX_BATCH_CAPACITY) return;
+    let nextCap = Math.max(INITIAL_POOL_CAPACITY, curCap);
+    while (nextCap < needed && nextCap < MAX_BATCH_CAPACITY) {
+      nextCap = Math.min(MAX_BATCH_CAPACITY, nextCap * 2);
+    }
+    const oldMesh = pool.mesh;
+    const nextMesh = new THREE.InstancedMesh(pool.geometry, pool.material, nextCap);
+    nextMesh.frustumCulled = false;
+    nextMesh.castShadow = pool.castShadow;
+    nextMesh.receiveShadow = pool.receiveShadow;
+    nextMesh.renderOrder = pool.renderOrder;
+    nextMesh.userData.ignoreCameraFade = true;
+    nextMesh.visible = oldMesh.visible;
+    nextMesh.count = pool.count;
+
+    const nextMatArr = nextMesh.instanceMatrix.array as Float32Array;
+    if (pool.count > 0) {
+      nextMatArr.set(pool.matArr.subarray(0, pool.count * 16));
+    }
+    let nextColArr: Float32Array | null = null;
+    if (pool.isAccent) {
+      nextColArr = new Float32Array(nextCap * 3);
+      if (pool.count > 0 && pool.colArr) {
+        nextColArr.set(pool.colArr.subarray(0, pool.count * 3));
+      }
+      nextMesh.instanceColor = new THREE.InstancedBufferAttribute(nextColArr, 3);
+    }
+    this.host.root.remove(oldMesh);
+    this.host.root.add(nextMesh);
+    oldMesh.dispose();
+    pool.mesh = nextMesh;
+    pool.capacity = nextCap;
+    pool.matArr = nextMatArr;
+    pool.colArr = nextColArr;
+  }
+
+  private emitPart(
+    pool: InstancedPartPool,
+    matrix: THREE.Matrix4,
+    rgb: readonly [number, number, number]
+  ): void {
+    const idx = pool.count;
+    if (idx >= MAX_BATCH_CAPACITY) return;
+    if (idx >= pool.capacity) {
+      this.growPool(pool, idx + 1);
+    }
+    const e = matrix.elements;
+    const arr = pool.matArr;
+    const off = idx << 4;
+    arr[off] = e[0];
+    arr[off + 1] = e[1];
+    arr[off + 2] = e[2];
+    arr[off + 3] = e[3];
+    arr[off + 4] = e[4];
+    arr[off + 5] = e[5];
+    arr[off + 6] = e[6];
+    arr[off + 7] = e[7];
+    arr[off + 8] = e[8];
+    arr[off + 9] = e[9];
+    arr[off + 10] = e[10];
+    arr[off + 11] = e[11];
+    arr[off + 12] = e[12];
+    arr[off + 13] = e[13];
+    arr[off + 14] = e[14];
+    arr[off + 15] = e[15];
+    if (pool.colArr !== null) {
+      const coff = idx * 3;
+      pool.colArr[coff] = rgb[0];
+      pool.colArr[coff + 1] = rgb[1];
+      pool.colArr[coff + 2] = rgb[2];
+    }
+    pool.count = idx + 1;
+  }
+
+  private emitStaticParts(
+    parts: readonly InstancedPartPool[],
+    baseMatrix: THREE.Matrix4,
+    rgb: readonly [number, number, number]
+  ): void {
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (part.isIdentity) {
+        this.emitPart(part, baseMatrix, rgb);
+      } else {
+        _mPart.multiplyMatrices(baseMatrix, part.localMatrix);
+        this.emitPart(part, _mPart, rgb);
+      }
+    }
+  }
+
+  private getOrBuildTemplate(
+    meshKey: string,
+    type: CapytorioMachineType,
+    variantItemId?: string
+  ): BatchTemplateEntry {
+    const cached = this.templates.get(meshKey);
+    if (cached) return cached;
+
+    const template = this.host.createTemplate(type, variantItemId);
+    template.updateMatrixWorld(true);
+    const accentSet = new Set<THREE.Mesh>(
+      (template.userData.accentMeshes as THREE.Mesh[] | undefined) ?? []
+    );
+
+    const entry = this.buildTemplateEntry(meshKey, type, template, accentSet);
+    this.host.disposeTemplate?.(template);
+    this.templates.set(meshKey, entry);
+    return entry;
+  }
+
+  private collectDirectMeshPools(
+    node: THREE.Object3D,
+    accentSet: Set<THREE.Mesh>,
+    exclude: Set<THREE.Object3D>
+  ): InstancedPartPool[] | null {
+    const pools: InstancedPartPool[] = [];
+    for (let i = 0; i < node.children.length; i++) {
+      const child = node.children[i];
+      if (exclude.has(child)) continue;
+      if ((child as THREE.Mesh).isMesh) {
+        const m = child as THREE.Mesh;
+        m.updateMatrix();
+        if (Array.isArray(m.material) || m.matrix.determinant() <= 0) {
+          for (let j = 0; j < pools.length; j++) {
+            this.disposeSinglePool(pools[j]);
+          }
+          return null;
+        }
+        pools.push(
+          this.createPool(
+            m.geometry,
+            m.material,
+            m.matrix,
+            accentSet.has(m),
+            m.castShadow,
+            m.receiveShadow,
+            m.renderOrder
+          )
+        );
+      }
+    }
+    return pools;
+  }
+
+  private collectSubtreeMeshPools(
+    root: THREE.Object3D,
+    accentSet: Set<THREE.Mesh>,
+    exclude: Set<THREE.Object3D>
+  ): InstancedPartPool[] | null {
+    root.updateMatrixWorld(true);
+    const invRoot = _mLocal.copy(root.matrixWorld).invert();
+    const pools: InstancedPartPool[] = [];
+    let valid = true;
+
+    const walk = (node: THREE.Object3D): void => {
+      if (!valid || exclude.has(node)) return;
+      if ((node as THREE.Mesh).isMesh) {
+        const m = node as THREE.Mesh;
+        if (Array.isArray(m.material)) {
+          valid = false;
+          return;
+        }
+        _mPart.multiplyMatrices(invRoot, m.matrixWorld);
+        if (_mPart.determinant() <= 0) {
+          valid = false;
+          return;
+        }
+        pools.push(
+          this.createPool(
+            m.geometry,
+            m.material,
+            _mPart,
+            accentSet.has(m),
+            m.castShadow,
+            m.receiveShadow,
+            m.renderOrder
+          )
+        );
+      }
+      for (let i = 0; i < node.children.length; i++) {
+        walk(node.children[i]);
+      }
+    };
+
+    for (let i = 0; i < root.children.length; i++) {
+      walk(root.children[i]);
+    }
+    if (!valid) {
+      // Clean up any pools created before aborting
+      for (let i = 0; i < pools.length; i++) {
+        this.disposeSinglePool(pools[i]);
+      }
+      return null;
+    }
+    return pools;
+  }
+
+  private disposeSinglePool(pool: InstancedPartPool): void {
+    this.host.root.remove(pool.mesh);
+    pool.mesh.dispose();
+    const idx = this.allPools.indexOf(pool);
+    if (idx >= 0) this.allPools.splice(idx, 1);
+  }
+
+  private buildTemplateEntry(
+    meshKey: string,
+    type: CapytorioMachineType,
+    template: THREE.Group,
+    accentSet: Set<THREE.Mesh>
+  ): BatchTemplateEntry {
+    const ud = template.userData;
+
+    // 1. Inserters (all tiers share the articulated 2-bone IK rig)
+    if (
+      type === 'inserter' &&
+      ud.turret &&
+      ud.shoulderPivot &&
+      ud.elbowPivot &&
+      ud.wristPivot &&
+      ud.jawL &&
+      ud.jawR
+    ) {
+      const turret = ud.turret as THREE.Object3D;
+      const shoulderPivot = ud.shoulderPivot as THREE.Object3D;
+      const elbowPivot = ud.elbowPivot as THREE.Object3D;
+      const wristPivot = ud.wristPivot as THREE.Object3D;
+      const jawL = ud.jawL as THREE.Mesh;
+      const jawR = ud.jawR as THREE.Mesh;
+      const heldMount = ud.heldMount as THREE.Object3D | undefined;
+
+      const baseExcl = new Set<THREE.Object3D>([turret]);
+      const turretExcl = new Set<THREE.Object3D>([shoulderPivot]);
+      const shoulderExcl = new Set<THREE.Object3D>([elbowPivot]);
+      const elbowExcl = new Set<THREE.Object3D>([wristPivot]);
+      const wristExcl = new Set<THREE.Object3D>([jawL, jawR]);
+      if (heldMount) wristExcl.add(heldMount);
+
+      const baseParts = this.collectDirectMeshPools(template, accentSet, baseExcl);
+      const turretParts = this.collectDirectMeshPools(turret, accentSet, turretExcl);
+      const shoulderParts = this.collectDirectMeshPools(shoulderPivot, accentSet, shoulderExcl);
+      const elbowParts = this.collectDirectMeshPools(elbowPivot, accentSet, elbowExcl);
+      const wristParts = this.collectDirectMeshPools(wristPivot, accentSet, wristExcl);
+
+      if (
+        baseParts &&
+        turretParts &&
+        shoulderParts &&
+        elbowParts &&
+        wristParts &&
+        !Array.isArray(jawL.material)
+      ) {
+        const jawRGeo = createMirroredXGeometry(jawL.geometry);
+        this.ownedGeometries.push(jawRGeo);
+        const identity = new THREE.Matrix4();
+        const jawLPart = this.createPool(
+          jawL.geometry,
+          jawL.material,
+          identity,
+          false,
+          jawL.castShadow,
+          jawL.receiveShadow,
+          jawL.renderOrder
+        );
+        const jawRPart = this.createPool(
+          jawRGeo,
+          jawL.material,
+          identity,
+          false,
+          jawR.castShadow,
+          jawR.receiveShadow,
+          jawR.renderOrder
+        );
+
+        return {
+          mode: 'inserter',
+          baseParts,
+          turretParts,
+          shoulderParts,
+          elbowParts,
+          wristParts,
+          jawLPart,
+          jawRPart,
+          turretOffsetY: turret.position.y,
+          shoulderOffsetY: shoulderPivot.position.y,
+          elbowOffsetY: elbowPivot.position.y,
+          wristOffsetZ: wristPivot.position.z,
+          jawOffsetY: jawL.position.y,
+          heldOffsetY: heldMount ? heldMount.position.y : -0.28,
+        };
+      }
+      return { mode: 'fallback' };
+    }
+
+    // 2. Core Assemblers (assembling_machine_1/2/3 sharing meshKey === 'assembler')
+    if (
+      type === 'assembler' &&
+      meshKey === 'assembler' &&
+      ud.gearA &&
+      ud.gearB &&
+      ud.pressHead &&
+      ud.statusLamp
+    ) {
+      const gearA = ud.gearA as THREE.Mesh;
+      const gearB = ud.gearB as THREE.Mesh;
+      const pressHead = ud.pressHead as THREE.Mesh;
+      const statusLamp = ud.statusLamp as THREE.Mesh;
+      const excl = new Set<THREE.Object3D>([gearA, gearB, pressHead, statusLamp]);
+      const staticParts = this.collectSubtreeMeshPools(template, accentSet, excl);
+      if (
+        staticParts &&
+        !Array.isArray(gearA.material) &&
+        !Array.isArray(gearB.material) &&
+        !Array.isArray(pressHead.material)
+      ) {
+        const identity = new THREE.Matrix4();
+        return {
+          mode: 'assembler',
+          staticParts,
+          gearAPool: this.createPool(
+            gearA.geometry,
+            gearA.material,
+            identity,
+            false,
+            gearA.castShadow,
+            gearA.receiveShadow,
+            gearA.renderOrder
+          ),
+          gearALocalPos: gearA.position.clone(),
+          gearBPool: this.createPool(
+            gearB.geometry,
+            gearB.material,
+            identity,
+            false,
+            gearB.castShadow,
+            gearB.receiveShadow,
+            gearB.renderOrder
+          ),
+          gearBLocalPos: gearB.position.clone(),
+          pressPool: this.createPool(
+            pressHead.geometry,
+            pressHead.material,
+            identity,
+            false,
+            pressHead.castShadow,
+            pressHead.receiveShadow,
+            pressHead.renderOrder
+          ),
+          pressLocalPos: pressHead.position.clone(),
+          lampOnPool: this.createPool(
+            statusLamp.geometry,
+            this.host.materials.statusLampOn,
+            identity,
+            false,
+            false,
+            false,
+            statusLamp.renderOrder
+          ),
+          lampIdlePool: this.createPool(
+            statusLamp.geometry,
+            this.host.materials.statusLampIdle,
+            identity,
+            false,
+            false,
+            false,
+            statusLamp.renderOrder
+          ),
+          lampLocalPos: statusLamp.position.clone(),
+        };
+      }
+      return { mode: 'fallback' };
+    }
+
+    // 3. Electric Mining Drills (meshKey === 'drill')
+    if (type === 'drill' && meshKey === 'drill' && ud.spinPart && ud.statusLamp) {
+      const augerGroup = ud.spinPart as THREE.Object3D;
+      const statusLamp = ud.statusLamp as THREE.Mesh;
+      const augerMesh = augerGroup.children.find((c) => (c as THREE.Mesh).isMesh) as
+        | THREE.Mesh
+        | undefined;
+      if (augerMesh && !Array.isArray(augerMesh.material)) {
+        const excl = new Set<THREE.Object3D>([augerGroup, statusLamp]);
+        const staticParts = this.collectSubtreeMeshPools(template, accentSet, excl);
+        if (staticParts) {
+          const identity = new THREE.Matrix4();
+          return {
+            mode: 'drill',
+            staticParts,
+            augerPool: this.createPool(
+              augerMesh.geometry,
+              augerMesh.material,
+              identity,
+              false,
+              augerMesh.castShadow,
+              augerMesh.receiveShadow,
+              augerMesh.renderOrder
+            ),
+            augerBaseY: (ud.spinBaseY as number | undefined) ?? augerGroup.position.y,
+            lampOnPool: this.createPool(
+              statusLamp.geometry,
+              this.host.materials.statusLampOn,
+              identity,
+              false,
+              false,
+              false,
+              statusLamp.renderOrder
+            ),
+            lampIdlePool: this.createPool(
+              statusLamp.geometry,
+              this.host.materials.statusLampIdle,
+              identity,
+              false,
+              false,
+              false,
+              statusLamp.renderOrder
+            ),
+            lampLocalPos: statusLamp.position.clone(),
+          };
+        }
+      }
+      return { mode: 'fallback' };
+    }
+
+    // 4. Furnaces (stone_furnace, steel_furnace, electric_furnace, default furnace)
+    if (type === 'furnace' && ud.hearthMesh) {
+      const hearth = ud.hearthMesh as THREE.Mesh;
+      const excl = new Set<THREE.Object3D>([hearth]);
+      const staticParts = this.collectSubtreeMeshPools(template, accentSet, excl);
+      if (staticParts) {
+        hearth.updateMatrixWorld(true);
+        const hearthLocal = new THREE.Matrix4()
+          .copy(template.matrixWorld)
+          .invert()
+          .multiply(hearth.matrixWorld);
+        return {
+          mode: 'furnace',
+          staticParts,
+          hearthActivePool: this.createPool(
+            hearth.geometry,
+            this.host.materials.furnaceHearthActive,
+            hearthLocal,
+            false,
+            hearth.castShadow,
+            hearth.receiveShadow,
+            hearth.renderOrder
+          ),
+          hearthIdlePool: this.createPool(
+            hearth.geometry,
+            this.host.materials.furnaceHearthIdle,
+            hearthLocal,
+            false,
+            hearth.castShadow,
+            hearth.receiveShadow,
+            hearth.renderOrder
+          ),
+        };
+      }
+      return { mode: 'fallback' };
+    }
+
+    // 5. Splitters (splitter, fast_splitter, express_splitter)
+    if (
+      type === 'splitter' &&
+      meshKey === 'splitter' &&
+      ud.splitRotorL &&
+      ud.splitRotorR &&
+      Array.isArray(ud.beltDeckMeshes) &&
+      (ud.beltDeckMeshes as THREE.Mesh[]).length === 1
+    ) {
+      const rotorL = ud.splitRotorL as THREE.Mesh;
+      const rotorR = ud.splitRotorR as THREE.Mesh;
+      const deckMesh = (ud.beltDeckMeshes as THREE.Mesh[])[0];
+      const excl = new Set<THREE.Object3D>([rotorL, rotorR, deckMesh]);
+      const staticParts = this.collectSubtreeMeshPools(template, accentSet, excl);
+      if (staticParts && !Array.isArray(rotorL.material)) {
+        const identity = new THREE.Matrix4();
+        deckMesh.updateMatrix();
+        const beltDeckPools: InstancedPartPool[] = [];
+        const deckMats = this.host.materials.beltDeckMats;
+        for (let ti = 0; ti < Math.max(1, deckMats.length); ti++) {
+          const mat = deckMats[ti] ?? (deckMesh.material as THREE.Material);
+          beltDeckPools.push(
+            this.createPool(
+              deckMesh.geometry,
+              mat,
+              deckMesh.matrix,
+              false,
+              deckMesh.castShadow,
+              deckMesh.receiveShadow,
+              deckMesh.renderOrder
+            )
+          );
+        }
+        return {
+          mode: 'splitter',
+          staticParts,
+          beltDeckPools,
+          rotorPool: this.createPool(
+            rotorL.geometry,
+            rotorL.material,
+            identity,
+            false,
+            rotorL.castShadow,
+            rotorL.receiveShadow,
+            rotorL.renderOrder
+          ),
+          rotorLLocalPos: rotorL.position.clone(),
+          rotorRLocalPos: rotorR.position.clone(),
+        };
+      }
+      return { mode: 'fallback' };
+    }
+
+    // 6. Underground Belts / Tunnels (input & output roles, preserving depth-punch renderOrder -4/-3)
+    if (
+      type === 'tunnel' &&
+      meshKey === 'tunnel' &&
+      ud.tunnelInputRoot &&
+      ud.tunnelOutputRoot &&
+      Array.isArray(ud.beltDeckMeshes)
+    ) {
+      const inputRoot = ud.tunnelInputRoot as THREE.Group;
+      const outputRoot = ud.tunnelOutputRoot as THREE.Group;
+      const deckSet = new Set<THREE.Mesh>(ud.beltDeckMeshes as THREE.Mesh[]);
+
+      const extractRole = (roleRoot: THREE.Group): TunnelRoleParts | null => {
+        const staticParts = this.collectSubtreeMeshPools(roleRoot, accentSet, deckSet);
+        if (!staticParts) return null;
+        const deckMeshesInRole: THREE.Mesh[] = [];
+        roleRoot.traverse((n) => {
+          if ((n as THREE.Mesh).isMesh && deckSet.has(n as THREE.Mesh)) {
+            deckMeshesInRole.push(n as THREE.Mesh);
+          }
+        });
+        const deckMats = this.host.materials.beltDeckMats;
+        const tierCount = Math.max(1, deckMats.length);
+        const deckPartsByTier: InstancedPartPool[][] = [];
+        for (let ti = 0; ti < tierCount; ti++) {
+          const tierPools: InstancedPartPool[] = [];
+          for (let di = 0; di < deckMeshesInRole.length; di++) {
+            const dm = deckMeshesInRole[di];
+            dm.updateMatrix();
+            const mat = deckMats[ti] ?? (dm.material as THREE.Material);
+            tierPools.push(
+              this.createPool(
+                dm.geometry,
+                mat,
+                dm.matrix,
+                false,
+                dm.castShadow,
+                dm.receiveShadow,
+                dm.renderOrder
+              )
+            );
+          }
+          deckPartsByTier.push(tierPools);
+        }
+        return { staticParts, deckPartsByTier };
+      };
+
+      // Temporarily ensure both role roots have valid world matrices for extraction
+      inputRoot.visible = true;
+      outputRoot.visible = true;
+      template.updateMatrixWorld(true);
+      const input = extractRole(inputRoot);
+      const output = extractRole(outputRoot);
+      if (input && output) {
+        return { mode: 'tunnel', input, output };
+      }
+      return { mode: 'fallback' };
+    }
+
+    // 7. Auto-detected 100% Static Buildings (poles, substations, chests, walls, solar, accumulators, etc.)
+    for (let i = 0; i < DYNAMIC_USERDATA_KEYS.length; i++) {
+      if (ud[DYNAMIC_USERDATA_KEYS[i]] !== undefined) {
+        return { mode: 'fallback' };
+      }
+    }
+    const staticParts = this.collectSubtreeMeshPools(template, accentSet, new Set());
+    if (!staticParts || staticParts.length === 0) {
+      return { mode: 'fallback' };
+    }
+    return { mode: 'static', parts: staticParts };
+  }
+
+  private getDebugRecord(
+    key: string,
+    mode: BatchMode,
+    meshKey: string
+  ): MachineAnimDebugRecord {
+    let rec = this.debugStateByKey.get(key);
+    if (!rec) {
+      rec = { mode, meshKey, seenFrame: this.frameCounter };
+      this.debugStateByKey.set(key, rec);
+    } else {
+      rec.mode = mode;
+      rec.meshKey = meshKey;
+      rec.seenFrame = this.frameCounter;
+    }
+    return rec;
+  }
+
+  public beginFrame(): void {
+    this.frameCounter++;
+    this.activeMachineCount = 0;
+    this.activeKeys.clear();
+    for (let i = 0; i < this.allPools.length; i++) {
+      this.allPools[i].count = 0;
+    }
+  }
+
+  /**
+   * Attempts to render `m` via GPU instancing. Returns `true` if handled (caller skips
+   * `activeMachineGroups`), or `false` if this machine should fall back to `activeMachineGroups`.
+   */
+  public pushMachine(
+    key: string,
+    meshKey: string,
+    m: CapytorioMachine,
+    engine: CapytorioFactoryEngine,
+    wx: number,
+    groundY: number,
+    wz: number,
+    rotY: number,
+    sx: number,
+    sy: number,
+    sz: number,
+    dt: number,
+    timeSec: number,
+    lastBeltScrollPhase: number
+  ): boolean {
+    // Negative-scale flipped buildings (e.g. mirrored fluid refineries) stay on THREE.Group so
+    // WebGL flips frontFace cleanly per mesh instead of inverting winding in an InstancedMesh.
+    if (sx <= 0 || sy <= 0 || sz <= 0) {
+      return false;
+    }
+
+    const entry = this.getOrBuildTemplate(meshKey, m.type, m.variantItemId);
+    if (entry.mode === 'fallback') {
+      return false;
+    }
+
+    const rgb = this.resolveTintRgb(m.type, m.variantItemId);
+    setBaseTRS_Y(wx, groundY, wz, rotY, sx, sy, sz, _mBase);
+
+    this.activeKeys.add(key);
+    this.activeMachineCount++;
+
+    if (entry.mode === 'static') {
+      this.emitStaticParts(entry.parts, _mBase, rgb);
+      this.getDebugRecord(key, 'static', meshKey);
+      return true;
+    }
+
+    if (entry.mode === 'inserter') {
+      this.pushInserter(key, meshKey, entry, m, engine, _mBase, rgb);
+      return true;
+    }
+
+    if (entry.mode === 'assembler') {
+      this.pushAssembler(key, meshKey, entry, m, engine, _mBase, rgb, dt);
+      return true;
+    }
+
+    if (entry.mode === 'drill') {
+      this.pushDrill(key, meshKey, entry, m, engine, _mBase, rgb, dt, timeSec);
+      return true;
+    }
+
+    if (entry.mode === 'furnace') {
+      this.emitStaticParts(entry.staticParts, _mBase, rgb);
+      const active = m.craftProgress > 0.01;
+      const hearthPool = active ? entry.hearthActivePool : entry.hearthIdlePool;
+      if (hearthPool.isIdentity) {
+        this.emitPart(hearthPool, _mBase, rgb);
+      } else {
+        _mPart.multiplyMatrices(_mBase, hearthPool.localMatrix);
+        this.emitPart(hearthPool, _mPart, rgb);
+      }
+      const rec = this.getDebugRecord(key, 'furnace', meshKey);
+      rec.hearthActive = active;
+      return true;
+    }
+
+    if (entry.mode === 'splitter') {
+      this.emitStaticParts(entry.staticParts, _mBase, rgb);
+      const tierMult = m.tierMult ?? 1.0;
+      const tierIdx = tierMult >= 2.8 ? 2 : tierMult >= 1.8 ? 1 : 0;
+      const deckPool =
+        entry.beltDeckPools[tierIdx] ?? entry.beltDeckPools[0];
+      if (deckPool) {
+        if (deckPool.isIdentity) {
+          this.emitPart(deckPool, _mBase, rgb);
+        } else {
+          _mPart.multiplyMatrices(_mBase, deckPool.localMatrix);
+          this.emitPart(deckPool, _mPart, rgb);
+        }
+      }
+      const splitSpin = lastBeltScrollPhase * Math.PI * 2;
+      setBaseTRS_Y(
+        entry.rotorLLocalPos.x,
+        entry.rotorLLocalPos.y,
+        entry.rotorLLocalPos.z,
+        splitSpin,
+        1,
+        1,
+        1,
+        _mLocal
+      );
+      _mPart.multiplyMatrices(_mBase, _mLocal);
+      this.emitPart(entry.rotorPool, _mPart, rgb);
+
+      setBaseTRS_Y(
+        entry.rotorRLocalPos.x,
+        entry.rotorRLocalPos.y,
+        entry.rotorRLocalPos.z,
+        -splitSpin,
+        1,
+        1,
+        1,
+        _mLocal
+      );
+      _mPart.multiplyMatrices(_mBase, _mLocal);
+      this.emitPart(entry.rotorPool, _mPart, rgb);
+
+      const rec = this.getDebugRecord(key, 'splitter', meshKey);
+      rec.splitSpin = splitSpin;
+      return true;
+    }
+
+    // entry.mode === 'tunnel'
+    const role = engine.getTunnelRole(m);
+    const roleParts = role === 'output' ? entry.output : entry.input;
+    this.emitStaticParts(roleParts.staticParts, _mBase, rgb);
+    const tierMult = m.tierMult ?? 1.0;
+    const tierIdx = tierMult >= 2.8 ? 2 : tierMult >= 1.8 ? 1 : 0;
+    const deckTierPools =
+      roleParts.deckPartsByTier[tierIdx] ?? roleParts.deckPartsByTier[0];
+    if (deckTierPools) {
+      this.emitStaticParts(deckTierPools, _mBase, rgb);
+    }
+    const rec = this.getDebugRecord(key, 'tunnel', meshKey);
+    rec.tunnelRole = role;
+    return true;
+  }
+
+  private pushInserter(
+    key: string,
+    meshKey: string,
+    entry: InserterTemplateEntry,
+    m: CapytorioMachine,
+    engine: CapytorioFactoryEngine,
+    baseMatrix: THREE.Matrix4,
+    rgb: readonly [number, number, number]
+  ): void {
+    this.emitStaticParts(entry.baseParts, baseMatrix, rgb);
+
+    const reachTiles = getCapytorioInserterReach(m.variantItemId);
+    const reachScale = reachTiles === 2 ? LONG_INSERTER_REACH_SCALE : 1.0;
+    const playfulHeroPose =
+      engine.heroPlayfulInserterPose.active &&
+      engine.heroPlayfulInserterPose.inserterId === m.id
+        ? engine.heroPlayfulInserterPose
+        : null;
+
+    const phase =
+      m.inserterPhase ??
+      (m.holdingItem ? 'carrying' : m.armSwing > 0.01 ? 'returning' : 'idle_pickup');
+    const defaultDist = reachTiles * CAPYTORIO_TILE_SIZE - 0.15;
+    const idleDist = 1.45 * reachScale;
+    const px = m.pickupLocalX ?? 0;
+    const pz = m.pickupLocalZ ?? defaultDist;
+    const dx = m.dropLocalX ?? 0;
+    const dz = m.dropLocalZ ?? -defaultDist;
+    const curArmSwing = m.armSwing ?? 0;
+    const curArmExtend = m.armExtend ?? 0;
+
+    let st = this.inserterAnimById.get(m.id);
+    if (!st) {
+      st = {
+        lastPlayful: false,
+        lastPhase: '',
+        lastSwing: Number.NaN,
+        lastExtend: Number.NaN,
+        lastReach: Number.NaN,
+        lastPx: Number.NaN,
+        lastPz: Number.NaN,
+        lastDx: Number.NaN,
+        lastDz: Number.NaN,
+        turretYaw: 0,
+        sRotX: 0,
+        eRotX: 0,
+        wRotX: 0,
+        jawOffset: 0.165,
+        jawRotZ: -0.12,
+        jawClamped: false,
+        seenFrame: this.frameCounter,
+      };
+      this.inserterAnimById.set(m.id, st);
+    }
+    st.seenFrame = this.frameCounter;
+
+    const ikUnchanged =
+      !playfulHeroPose &&
+      !st.lastPlayful &&
+      st.lastPhase === phase &&
+      st.lastSwing === curArmSwing &&
+      st.lastExtend === curArmExtend &&
+      st.lastReach === reachScale &&
+      st.lastPx === px &&
+      st.lastPz === pz &&
+      st.lastDx === dx &&
+      st.lastDz === dz;
+
+    if (!ikUnchanged) {
+      st.lastPlayful = Boolean(playfulHeroPose);
+      st.lastPhase = phase;
+      st.lastSwing = curArmSwing;
+      st.lastExtend = curArmExtend;
+      st.lastReach = reachScale;
+      st.lastPx = px;
+      st.lastPz = pz;
+      st.lastDx = dx;
+      st.lastDz = dz;
+
+      let tgtX = 0;
+      let tgtZ = idleDist;
+      let yWrist = 0.96 + (reachScale - 1.0) * 0.45;
+
+      if (playfulHeroPose) {
+        tgtX = playfulHeroPose.armLocalX;
+        yWrist = playfulHeroPose.armLocalY;
+        tgtZ = playfulHeroPose.armLocalZ;
+      } else if (phase === 'idle_pickup') {
+        const relax = 1.0 - curArmExtend;
+        tgtX = px * (1 - relax);
+        tgtZ = idleDist + (pz - idleDist) * (1 - relax);
+        yWrist = 0.96 + (reachScale - 1.0) * 0.45 - (1 - relax) * 0.54;
+      } else if (phase === 'reaching') {
+        const eRaw = curArmExtend;
+        const e = eRaw * eRaw * (3 - 2 * eRaw);
+        tgtX = px * e;
+        tgtZ = idleDist + (pz - idleDist) * e;
+        yWrist =
+          0.96 +
+          (reachScale - 1.0) * 0.45 +
+          (0.4 - (0.96 + (reachScale - 1.0) * 0.45)) * e;
+      } else if (phase === 'carrying') {
+        const s = curArmSwing < 0 ? 0 : curArmSwing > 1 ? 1 : curArmSwing;
+        const aStart = Math.atan2(-px, -pz);
+        const aEnd = Math.atan2(-dx, -dz);
+        let da = aEnd - aStart;
+        while (da > Math.PI) da -= Math.PI * 2;
+        while (da < -Math.PI) da += Math.PI * 2;
+        const rStart = Math.hypot(px, pz);
+        const rEnd = Math.hypot(dx, dz);
+        const curAng = aStart + da * s;
+        const curRad = rStart + (rEnd - rStart) * s;
+        tgtX = -Math.sin(curAng) * curRad;
+        tgtZ = -Math.cos(curAng) * curRad;
+        yWrist = 0.4 + Math.sin(s * Math.PI) * (0.72 * reachScale);
+      } else {
+        const s = curArmSwing < 0 ? 0 : curArmSwing > 1 ? 1 : curArmSwing;
+        const aStart = Math.atan2(0, -idleDist);
+        const aEnd = Math.atan2(-dx, -dz);
+        let da = aEnd - aStart;
+        while (da > Math.PI) da -= Math.PI * 2;
+        while (da < -Math.PI) da += Math.PI * 2;
+        const rStart = idleDist;
+        const rEnd = Math.hypot(dx, dz);
+        const curAng = aStart + da * s;
+        const curRad = rStart + (rEnd - rStart) * s;
+        tgtX = -Math.sin(curAng) * curRad;
+        tgtZ = -Math.cos(curAng) * curRad;
+        yWrist = 0.4 + Math.sin(s * Math.PI) * (0.48 * reachScale) + (1 - s) * 0.56;
+      }
+
+      st.turretYaw = Math.atan2(-tgtX, -tgtZ);
+
+      const shoulderWorldY = 0.38 + 0.22 * reachScale;
+      const rTarget = Math.max(0.45, Math.min(3.26, Math.hypot(tgtX, tgtZ) / reachScale));
+      const dy = (yWrist - shoulderWorldY) / reachScale;
+      const dist = Math.min(3.28, Math.max(0.35, Math.hypot(rTarget, dy)));
+      const l1 = INSERTER_UPPER_ARM_LEN;
+      const l2 = INSERTER_FOREARM_LEN;
+      const alpha = Math.atan2(dy, rTarget);
+      const cosBeta = Math.max(
+        -0.98,
+        Math.min(0.98, (l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist))
+      );
+      const beta = Math.acos(cosBeta);
+      const phi1 = alpha + beta;
+
+      const sRotX = phi1 - Math.PI * 0.5;
+      const endR = l1 * Math.cos(phi1);
+      const endY = l1 * Math.sin(phi1);
+      const phi2 = Math.atan2(dy - endY, rTarget - endR);
+
+      st.sRotX = sRotX;
+      st.eRotX = phi2 - sRotX;
+      st.wRotX = -phi2;
+    }
+
+    const clampingHero = Boolean(playfulHeroPose?.jawClamped);
+    const clamped = clampingHero || m.holdingItem !== null;
+    st.jawOffset = clampingHero ? 0.145 : clamped ? 0.115 : 0.165;
+    st.jawRotZ = clamped ? 0.18 : -0.12;
+    st.jawClamped = clamped;
+
+    // Turret matrix: base * T(0, turretOffsetY, 0) * Ry(turretYaw) * S(reachScale)
+    setBaseTRS_Y(0, entry.turretOffsetY, 0, st.turretYaw, reachScale, reachScale, reachScale, _mLocal);
+    _mTurret.multiplyMatrices(baseMatrix, _mLocal);
+    this.emitStaticParts(entry.turretParts, _mTurret, rgb);
+
+    // Shoulder matrix: turret * T(0, shoulderOffsetY, 0) * Rx(sRotX)
+    setLocalTR_X(0, entry.shoulderOffsetY, 0, st.sRotX, _mLocal);
+    _mShoulder.multiplyMatrices(_mTurret, _mLocal);
+    this.emitStaticParts(entry.shoulderParts, _mShoulder, rgb);
+
+    // Elbow matrix: shoulder * T(0, elbowOffsetY, 0) * Rx(eRotX)
+    setLocalTR_X(0, entry.elbowOffsetY, 0, st.eRotX, _mLocal);
+    _mElbow.multiplyMatrices(_mShoulder, _mLocal);
+    this.emitStaticParts(entry.elbowParts, _mElbow, rgb);
+
+    // Wrist matrix: elbow * T(0, 0, wristOffsetZ) * Rx(wRotX)
+    setLocalTR_X(0, 0, entry.wristOffsetZ, st.wRotX, _mLocal);
+    _mWrist.multiplyMatrices(_mElbow, _mLocal);
+    this.emitStaticParts(entry.wristParts, _mWrist, rgb);
+
+    // Pneumatic pincer jaws (left + winding-safe mirrored right)
+    setLocalTR_Z(-st.jawOffset, entry.jawOffsetY, 0, st.jawRotZ, _mLocal);
+    _mPart.multiplyMatrices(_mWrist, _mLocal);
+    this.emitPart(entry.jawLPart, _mPart, rgb);
+
+    setLocalTR_Z(st.jawOffset, entry.jawOffsetY, 0, -st.jawRotZ, _mLocal);
+    _mPart.multiplyMatrices(_mWrist, _mLocal);
+    this.emitPart(entry.jawRPart, _mPart, rgb);
+
+    // Held item routed directly into the shared instanced item pools (zero extra draw calls!)
+    if (m.holdingItem && !playfulHeroPose) {
+      const meta = getCapytorioItemMeta(m.holdingItem);
+      const shape = meta.shape ?? resolveCapytorioItemShape(m.holdingItem, meta.category);
+      setLocalTS(0, entry.heldOffsetY, 0, 1.0 / reachScale, _mLocal);
+      _mWorld.multiplyMatrices(_mWrist, _mLocal);
+      this.host.emitHeldItem(shape, _mWorld, meta.colorHex);
+    }
+
+    const rec = this.getDebugRecord(key, 'inserter', meshKey);
+    rec.jawOffset = st.jawOffset;
+    rec.jawClamped = st.jawClamped;
+  }
+
+  private pushAssembler(
+    key: string,
+    meshKey: string,
+    entry: AssemblerTemplateEntry,
+    m: CapytorioMachine,
+    engine: CapytorioFactoryEngine,
+    baseMatrix: THREE.Matrix4,
+    rgb: readonly [number, number, number],
+    dt: number
+  ): void {
+    this.emitStaticParts(entry.staticParts, baseMatrix, rgb);
+
+    const animDt = Math.min(0.1, Math.max(0, dt));
+    const speedMult = engine.getCraftSpeedMultiplier() * engine.powerEfficiency;
+    const isWorking = m.craftProgress > 0.005 && speedMult > 0.05;
+
+    let st = this.assemblerAnimById.get(m.id);
+    if (!st) {
+      st = { gearAngle: 0, pressPhase: 0, pressY: 1.66, isWorking: false, seenFrame: this.frameCounter };
+      this.assemblerAnimById.set(m.id, st);
+    }
+    st.seenFrame = this.frameCounter;
+    st.isWorking = isWorking;
+
+    if (isWorking) {
+      st.gearAngle += animDt * 3.2 * speedMult;
+      st.pressPhase += animDt * 5.2 * speedMult;
+      const s = Math.max(0, Math.sin(st.pressPhase));
+      st.pressY = 1.66 - s * s * 0.16;
+    } else {
+      st.pressY = 1.66;
+    }
+
+    // Gear A
+    setBaseTRS_Y(
+      entry.gearALocalPos.x,
+      entry.gearALocalPos.y,
+      entry.gearALocalPos.z,
+      st.gearAngle,
+      1,
+      1,
+      1,
+      _mLocal
+    );
+    _mPart.multiplyMatrices(baseMatrix, _mLocal);
+    this.emitPart(entry.gearAPool, _mPart, rgb);
+
+    // Gear B (exact 10:8 tooth meshing ratio)
+    setBaseTRS_Y(
+      entry.gearBLocalPos.x,
+      entry.gearBLocalPos.y,
+      entry.gearBLocalPos.z,
+      -st.gearAngle * 1.25 + 0.24,
+      1,
+      1,
+      1,
+      _mLocal
+    );
+    _mPart.multiplyMatrices(baseMatrix, _mLocal);
+    this.emitPart(entry.gearBPool, _mPart, rgb);
+
+    // Reciprocating stamping press head
+    setLocalTS(entry.pressLocalPos.x, st.pressY, entry.pressLocalPos.z, 1, _mLocal);
+    _mPart.multiplyMatrices(baseMatrix, _mLocal);
+    this.emitPart(entry.pressPool, _mPart, rgb);
+
+    // Status lamp (On vs Idle pool)
+    setLocalTS(entry.lampLocalPos.x, entry.lampLocalPos.y, entry.lampLocalPos.z, 1, _mLocal);
+    _mPart.multiplyMatrices(baseMatrix, _mLocal);
+    this.emitPart(isWorking ? entry.lampOnPool : entry.lampIdlePool, _mPart, rgb);
+
+    const rec = this.getDebugRecord(key, 'assembler', meshKey);
+    rec.gearARotY = st.gearAngle;
+    rec.pressY = st.pressY;
+    rec.statusActive = isWorking;
+  }
+
+  private pushDrill(
+    key: string,
+    meshKey: string,
+    entry: DrillTemplateEntry,
+    m: CapytorioMachine,
+    engine: CapytorioFactoryEngine,
+    baseMatrix: THREE.Matrix4,
+    rgb: readonly [number, number, number],
+    dt: number,
+    timeSec: number
+  ): void {
+    this.emitStaticParts(entry.staticParts, baseMatrix, rgb);
+
+    const animDt = Math.min(0.1, Math.max(0, dt));
+    const isBurnerDrill = m.variantItemId === 'burner_mining_drill';
+    const drillEnergy = isBurnerDrill
+      ? m.fuelTimer > 0
+        ? 1.0
+        : 0.0
+      : (m.powerSatisfaction01 ?? engine.powerEfficiency);
+    const drillWorking = m.craftProgress > 0.005 && drillEnergy > 0.05;
+
+    let st = this.drillAnimById.get(m.id);
+    if (!st) {
+      st = { augerAngle: 0, isWorking: false, seenFrame: this.frameCounter };
+      this.drillAnimById.set(m.id, st);
+    }
+    st.seenFrame = this.frameCounter;
+    st.isWorking = drillWorking;
+
+    let augerY = entry.augerBaseY;
+    if (drillWorking) {
+      st.augerAngle += animDt * 5.8 * drillEnergy;
+      augerY = entry.augerBaseY + Math.sin(timeSec * 14.0) * 0.045 * drillEnergy;
+    }
+
+    setBaseTRS_Y(0, augerY, 0, st.augerAngle, 1, 1, 1, _mLocal);
+    _mPart.multiplyMatrices(baseMatrix, _mLocal);
+    this.emitPart(entry.augerPool, _mPart, rgb);
+
+    setLocalTS(entry.lampLocalPos.x, entry.lampLocalPos.y, entry.lampLocalPos.z, 1, _mLocal);
+    _mPart.multiplyMatrices(baseMatrix, _mLocal);
+    this.emitPart(drillWorking ? entry.lampOnPool : entry.lampIdlePool, _mPart, rgb);
+
+    const rec = this.getDebugRecord(key, 'drill', meshKey);
+    rec.augerRotY = st.augerAngle;
+    rec.statusActive = drillWorking;
+  }
+
+  public endFrame(): void {
+    for (let i = 0; i < this.allPools.length; i++) {
+      const pool = this.allPools[i];
+      const count = pool.count;
+      const mesh = pool.mesh;
+      if (count === 0) {
+        if (mesh.count !== 0 || mesh.visible) {
+          mesh.count = 0;
+          mesh.visible = false;
+        }
+        continue;
+      }
+      mesh.count = count;
+      mesh.visible = true;
+      pool.matRange.count = count * 16;
+      mesh.instanceMatrix.updateRanges.length = 0;
+      mesh.instanceMatrix.updateRanges.push(pool.matRange);
+      mesh.instanceMatrix.needsUpdate = true;
+
+      if (pool.isAccent && mesh.instanceColor) {
+        pool.colorRange.count = count * 3;
+        mesh.instanceColor.updateRanges.length = 0;
+        mesh.instanceColor.updateRanges.push(pool.colorRange);
+        mesh.instanceColor.needsUpdate = true;
+      }
+    }
+
+    // Periodically prune animation & debug caches for demolished / culled machines
+    if ((this.frameCounter & 127) === 0) {
+      const cutoff = this.frameCounter - 120;
+      for (const [id, st] of this.inserterAnimById) {
+        if (st.seenFrame < cutoff) this.inserterAnimById.delete(id);
+      }
+      for (const [id, st] of this.assemblerAnimById) {
+        if (st.seenFrame < cutoff) this.assemblerAnimById.delete(id);
+      }
+      for (const [id, st] of this.drillAnimById) {
+        if (st.seenFrame < cutoff) this.drillAnimById.delete(id);
+      }
+      for (const [k, rec] of this.debugStateByKey) {
+        if (rec.seenFrame < cutoff) this.debugStateByKey.delete(k);
+      }
+    }
+  }
+
+  public hasMachine(key: string): boolean {
+    return this.activeKeys.has(key);
+  }
+
+  public getActiveCount(): number {
+    return this.activeMachineCount;
+  }
+
+  public getMachineDebugState(key: string): CapytorioInstancedMachineDebugState | undefined {
+    const rec = this.debugStateByKey.get(key);
+    return rec && rec.seenFrame === this.frameCounter ? rec : undefined;
+  }
+
+  public getInstancedMeshes(): THREE.InstancedMesh[] {
+    const out: THREE.InstancedMesh[] = [];
+    for (let i = 0; i < this.allPools.length; i++) {
+      out.push(this.allPools[i].mesh);
+    }
+    return out;
+  }
+
+  public getActiveDrawCallCount(): number {
+    let draws = 0;
+    for (let i = 0; i < this.allPools.length; i++) {
+      if (this.allPools[i].mesh.visible && this.allPools[i].mesh.count > 0) {
+        draws++;
+      }
+    }
+    return draws;
+  }
+
+  public dispose(): void {
+    for (let i = 0; i < this.allPools.length; i++) {
+      const pool = this.allPools[i];
+      this.host.root.remove(pool.mesh);
+      pool.mesh.dispose();
+    }
+    this.allPools.length = 0;
+    for (let i = 0; i < this.ownedGeometries.length; i++) {
+      this.ownedGeometries[i].dispose();
+    }
+    this.ownedGeometries.length = 0;
+    this.templates.clear();
+    this.activeKeys.clear();
+    this.debugStateByKey.clear();
+    this.tintRgbCache.clear();
+    this.inserterAnimById.clear();
+    this.assemblerAnimById.clear();
+    this.drillAnimById.clear();
+  }
+}

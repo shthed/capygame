@@ -1695,6 +1695,29 @@ export function getCapytorioChunkCliffTileIndices(cx: number, cy: number): Uint1
 }
 
 /**
+ * Non-generating cache probe for chunk cliff tile indices. Returns the cached `Uint16Array`
+ * immediately when the chunk is already materialized (or empty when cliffs are disabled),
+ * or `null` when generating the chunk would require running Factorio mapgen on the main thread.
+ */
+export function tryGetCachedCapytorioChunkCliffTileIndices(
+  cx: number,
+  cy: number
+): Uint16Array | null {
+  const k = ensureActiveKernel();
+  if (k.planetId === 'penguin_world' || (k.config.cliffRichness ?? 1) <= 0) {
+    return EMPTY_CLIFF_TILE_INDICES;
+  }
+  const tcx = Math.trunc(cx);
+  const tcy = Math.trunc(cy);
+  if (k.lastFullChunk && k.lastFullCx === tcx && k.lastFullCy === tcy) {
+    return k.lastFullChunk.cliffTileIndices;
+  }
+  const key = (tcx + 32768) * 65536 + (tcy + 32768);
+  const existing = k.fullChunks.get(key);
+  return existing ? existing.cliffTileIndices : null;
+}
+
+/**
  * Fast chunk-level scanner returning up to `maxResults` tiles of `resourceId` (e.g. `crude_oil`)
  * nearest to `(centerGx, centerGz)` within `maxRadius` tiles by inspecting each 32x32 chunk's
  * typed `resKind` array directly in expanding chunk rings.
