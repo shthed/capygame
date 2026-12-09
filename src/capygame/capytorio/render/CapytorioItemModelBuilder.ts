@@ -231,20 +231,20 @@ export function createItemShapeGeometry(shape: CapytorioItemShape): THREE.Buffer
     // 1. LOGISTICS & TRANSPORT BUILDINGS (Belts, Undergrounds, Splitters, Inserters...)
     // =========================================================================
     case 'belt_item': {
-      // Unmistakable miniature conveyor belt: dark steel frame + ribbed charcoal belt + tier-colored rails & twin chevrons
-      const chevA = makeChevron(0.32, 0.16, 0.065, 0.036);
-      chevA.translate(0, 0.142, -0.11);
-      const chevB = makeChevron(0.32, 0.16, 0.065, 0.036);
-      chevB.translate(0, 0.142, 0.13);
+      // Unmistakable miniature conveyor belt: steel frame + mid-slate track bed + bold tier-colored rails & twin chevrons
+      const chevA = makeChevron(0.38, 0.19, 0.082, 0.045);
+      chevA.translate(0, 0.148, -0.12);
+      const chevB = makeChevron(0.38, 0.19, 0.082, 0.045);
+      chevB.translate(0, 0.148, 0.13);
       return mergeColoredItemParts([
-        { geo: cbox(0.62, 0.11, 0.60, 0.02, 0, 0.055, 0), colorHex: DARK_CHASSIS, tintMask: 0 },
-        { geo: box(0.44, 0.045, 0.56, 0, 0.125, 0), colorHex: RUBBER_BELT, tintMask: 0 },
-        // End rollers
-        { geo: cyl(0.05, 0.05, 0.46, 8, 0, 0.095, -0.275, 0, 0, Math.PI * 0.5), colorHex: MID_STEEL, tintMask: 0 },
-        { geo: cyl(0.05, 0.05, 0.46, 8, 0, 0.095, 0.275, 0, 0, Math.PI * 0.5), colorHex: MID_STEEL, tintMask: 0 },
-        // Tier-colored side guide rails
-        { geo: cbox(0.095, 0.105, 0.61, 0.015, -0.268, 0.128, 0), colorHex: TINT_FULL, tintMask: 1 },
-        { geo: cbox(0.095, 0.105, 0.61, 0.015, 0.268, 0.128, 0), colorHex: TINT_FULL, tintMask: 1 },
+        { geo: cbox(0.64, 0.11, 0.62, 0.02, 0, 0.055, 0), colorHex: DARK_CHASSIS, tintMask: 0 },
+        { geo: box(0.42, 0.05, 0.56, 0, 0.128, 0), colorHex: 0x3b4454, tintMask: 0 },
+        // Bright steel end rollers
+        { geo: cyl(0.055, 0.055, 0.46, 8, 0, 0.10, -0.285, 0, 0, Math.PI * 0.5), colorHex: LIGHT_STEEL, tintMask: 0 },
+        { geo: cyl(0.055, 0.055, 0.46, 8, 0, 0.10, 0.285, 0, 0, Math.PI * 0.5), colorHex: LIGHT_STEEL, tintMask: 0 },
+        // Bold tier-colored side guide rails
+        { geo: cbox(0.115, 0.12, 0.62, 0.016, -0.265, 0.135, 0), colorHex: TINT_FULL, tintMask: 1 },
+        { geo: cbox(0.115, 0.12, 0.62, 0.016, 0.265, 0.135, 0), colorHex: TINT_FULL, tintMask: 1 },
         // Twin raised directional chevrons in bright tier color
         { geo: chevA, colorHex: TINT_FULL, tintMask: 1 },
         { geo: chevB, colorHex: TINT_FULL, tintMask: 1 },
@@ -292,23 +292,23 @@ export function createItemShapeGeometry(shape: CapytorioItemShape): THREE.Buffer
     }
 
     case 'inserter_item': {
-      // Unmistakable miniature robotic inserter: dark bolted base + tier-colored turret & 2-segment angled boom + metallic claw
+      // Unmistakable miniature robotic inserter: compact octagonal steel hub + bold tier-colored turret & articulated boom + bright silver claw
       return mergeColoredItemParts([
-        // Bolted base plinth
-        { geo: cbox(0.46, 0.09, 0.48, 0.018, 0, 0.045, 0.04), colorHex: DARK_CHASSIS, tintMask: 0 },
-        // Rotating shoulder turret
-        { geo: cyl(0.14, 0.16, 0.12, 10, 0, 0.14, 0.05), colorHex: TINT_FULL, tintMask: 1 },
-        { geo: cyl(0.08, 0.08, 0.05, 8, 0, 0.21, 0.05), colorHex: MID_STEEL, tintMask: 0 },
-        // Lower boom leaning backward-upward
-        { geo: box(0.09, 0.30, 0.09, 0, 0.29, 0.14, 0.42, 0, 0), colorHex: TINT_FULL, tintMask: 1 },
-        // Metallic elbow servo pin
-        { geo: cyl(0.07, 0.07, 0.15, 8, 0, 0.42, 0.21, 0, 0, Math.PI * 0.5), colorHex: BRIGHT_SILVER, tintMask: 0 },
-        // Upper forearm reaching forward over the plinth
-        { geo: box(0.075, 0.075, 0.38, 0, 0.41, 0.02, 0.16, 0, 0), colorHex: TINT_FULL, tintMask: 1 },
-        // Wrist collar + open dual-jaw pincer claws
-        { geo: cyl(0.055, 0.055, 0.08, 8, 0, 0.37, -0.17, Math.PI * 0.5, 0, 0), colorHex: BRASS, tintMask: 0 },
-        { geo: box(0.04, 0.05, 0.15, -0.075, 0.34, -0.24, 0, -0.28, 0), colorHex: BRIGHT_SILVER, tintMask: 0 },
-        { geo: box(0.04, 0.05, 0.15, 0.075, 0.34, -0.24, 0, 0.28, 0), colorHex: BRIGHT_SILVER, tintMask: 0 },
+        // Compact octagonal steel mounting plinth (never reads as a solid dark block)
+        { geo: cyl(0.20, 0.22, 0.08, 8, 0, 0.04, 0.08), colorHex: MID_STEEL, tintMask: 0 },
+        // Rotating tier-colored shoulder turret
+        { geo: cyl(0.16, 0.18, 0.13, 10, 0, 0.135, 0.08), colorHex: TINT_FULL, tintMask: 1 },
+        { geo: cyl(0.085, 0.085, 0.05, 8, 0, 0.21, 0.08), colorHex: DARK_CHASSIS, tintMask: 0 },
+        // Bold lower boom leaning backward-upward
+        { geo: box(0.115, 0.32, 0.115, 0, 0.30, 0.17, 0.42, 0, 0), colorHex: TINT_FULL, tintMask: 1 },
+        // Bright silver elbow servo joint
+        { geo: cyl(0.08, 0.08, 0.18, 8, 0, 0.44, 0.24, 0, 0, Math.PI * 0.5), colorHex: BRIGHT_SILVER, tintMask: 0 },
+        // Bold upper forearm reaching forward
+        { geo: box(0.095, 0.095, 0.42, 0, 0.42, 0.03, 0.16, 0, 0), colorHex: TINT_FULL, tintMask: 1 },
+        // Brass wrist collar + prominent open silver dual-jaw pincer claws
+        { geo: cyl(0.065, 0.065, 0.09, 8, 0, 0.37, -0.18, Math.PI * 0.5, 0, 0), colorHex: BRASS, tintMask: 0 },
+        { geo: box(0.052, 0.062, 0.18, -0.095, 0.34, -0.26, 0, -0.32, 0), colorHex: BRIGHT_SILVER, tintMask: 0 },
+        { geo: box(0.052, 0.062, 0.18, 0.095, 0.34, -0.26, 0, 0.32, 0), colorHex: BRIGHT_SILVER, tintMask: 0 },
       ]);
     }
 
