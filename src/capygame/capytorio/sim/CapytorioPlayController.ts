@@ -8366,16 +8366,20 @@ export class CapytorioPlayController {
   public traceCapytorioBeltsForInspectedMachine(): { ok: boolean; message: string } {
     const engine = this.host.capytorioEngine;
     if (!engine) return { ok: false, message: 'Belt planner unavailable' };
+    const wasTracing = engine.tracedBeltMachineIds.length > 0;
     const hl = engine.traceBeltNetworkFromInspectedMachine();
     AudioService.playCapytorioUiClick('tool');
     this.host.emitCapytorioSnapshot();
-    if (!hl || !hl.active) {
+    if (!hl) {
       return { ok: false, message: 'No connected belt found next to this machine' };
+    }
+    if (!hl.active) {
+      return { ok: true, message: wasTracing ? 'Belt trace cleared' : 'No connected belt found next to this machine' };
     }
     const total = hl.counts.belts + hl.counts.tunnels + hl.counts.splitters;
     return {
       ok: true,
-      message: `Traced ${total} belt${total === 1 ? '' : 's'} (Prod ${hl.counts.producers} · Mid ${hl.counts.intermediaries} · Cons ${hl.counts.consumers})`,
+      message: `Traced ${total} input/output belt${total === 1 ? '' : 's'} (Prod ${hl.counts.producers} · Mid ${hl.counts.intermediaries} · Cons ${hl.counts.consumers})`,
     };
   }
 

@@ -424,11 +424,41 @@ export function analyzeBeltNetwork(
   if (!sourceMachine || !isBeltNetworkTransportMachine(sourceMachine)) {
     return createEmptyBeltNetworkHighlight();
   }
+  return analyzeBeltNetworkFromSeeds(engine, [sourceMachine], scope, requestedFilterItemId);
+}
 
-  // 1. Trace the full physically connected component around `sourceMachine` first
+/**
+ * Traces and merges all belt networks connected to one or more seed belts/tunnels/splitters
+ * (e.g., every input and output belt connected to an inspected Furnace, Assembler, Lab, or Chest).
+ */
+export function analyzeBeltNetworkFromSeeds(
+  engine: BeltPlannerEngineView,
+  rawSeeds: ReadonlyArray<BeltPlannerMachineView>,
+  scope: BeltNetworkScope = 'connected',
+  requestedFilterItemId: CapytorioItemId | null = null
+): BeltNetworkHighlightState {
+  const seeds: BeltPlannerMachineView[] = [];
+  const seenSeedIds = new Set<number>();
+  for (let i = 0; i < rawSeeds.length; i++) {
+    const s = rawSeeds[i];
+    if (s && isBeltNetworkTransportMachine(s) && !seenSeedIds.has(s.id)) {
+      seenSeedIds.add(s.id);
+      seeds.push(s);
+    }
+  }
+  if (seeds.length === 0) {
+    return createEmptyBeltNetworkHighlight();
+  }
+
+  const sourceMachine = seeds[0];
+
+  // 1. Trace the full physically connected component(s) around all seed belts first
   const connectedMap = new Map<number, BeltPlannerMachineView>();
-  const queue: BeltPlannerMachineView[] = [sourceMachine];
-  connectedMap.set(sourceMachine.id, sourceMachine);
+  const queue: BeltPlannerMachineView[] = [];
+  for (let i = 0; i < seeds.length; i++) {
+    connectedMap.set(seeds[i].id, seeds[i]);
+    queue.push(seeds[i]);
+  }
   const downScratch: BeltPlannerMachineView[] = [];
   const upScratch: BeltPlannerMachineView[] = [];
 
@@ -452,11 +482,13 @@ export function analyzeBeltNetwork(
     }
   }
 
-  // 2. Discover carried items (source machine first, then connected component, then upstream producers)
+  // 2. Discover carried items (seeds first; for multi-seed machine traces or empty seeds, scan connected components)
   const detectedSet = new Set<CapytorioItemId>();
-  const sourceItems = collectMachineBeltItems(sourceMachine);
-  for (let i = 0; i < sourceItems.length; i++) detectedSet.add(sourceItems[i]);
-  if (detectedSet.size === 0) {
+  for (let s = 0; s < seeds.length; s++) {
+    const seedItems = collectMachineBeltItems(seeds[s]);
+    for (let i = 0; i < seedItems.length; i++) detectedSet.add(seedItems[i]);
+  }
+  if (detectedSet.size === 0 || seeds.length > 1) {
     for (const bm of connectedMap.values()) {
       const items = collectMachineBeltItems(bm);
       for (let i = 0; i < items.length; i++) detectedSet.add(items[i]);
@@ -473,8 +505,8 @@ export function analyzeBeltNetwork(
     }
   }
 
-  // If the entire connected belt network is currently empty, infer items from drills / output inserters feeding it
-  if (detectedSet.size === 0) {
+  // If the connected belt network(s) are empty (or multi-seed has empty branches), infer items from drills / output inserters
+  if (detectedSet.size === 0 || seeds.length > 1) {
     for (const m of engine.machines.values()) {
       if (m.type === 'drill') {
         const fp = engine.getMachineFootprint(m);
@@ -537,10 +569,16 @@ export function analyzeBeltNetwork(
         }
       }
     }
-    // Always include the inspected source belt itself
-    if (!activeBelts.has(sourceMachine.id)) {
-      activeBelts.set(sourceMachine.id, sourceMachine);
-      mapQueue.push(sourceMachine);
+    // Always include seed belts matching the active filter (or all seeds when unfiltered)
+    for (let i = 0; i < seeds.length; i++) {
+      const s = seeds[i];
+      if (
+        !activeBelts.has(s.id) &&
+        (!filterItemId || s.beltItems.length === 0 || machineCarriesAnyItem(s, targetItemSet))
+      ) {
+        activeBelts.set(s.id, s);
+        mapQueue.push(s);
+      }
     }
     // Expand across connected empty/matching belts (stop at belts exclusively carrying foreign items)
     for (let head = 0; head < mapQueue.length; head++) {
@@ -565,9 +603,23 @@ export function analyzeBeltNetwork(
       }
     }
   } else if (filterItemId) {
-    // Filtered connected mode: start from source and traverse belts carrying filterItemId or empty bridge tiles
-    const filtQueue: BeltPlannerMachineView[] = [sourceMachine];
-    activeBelts.set(sourceMachine.id, sourceMachine);
+    // Filtered connected mode: start from seeds/connected belts carrying filterItemId and traverse matching or empty bridge tiles
+    const filtQueue: BeltPlannerMachineView[] = [];
+    for (const bm of connectedMap.values()) {
+      if (machineCarriesAnyItem(bm, targetItemSet)) {
+        activeBelts.set(bm.id, bm);
+        filtQueue.push(bm);
+      }
+    }
+    if (filtQueue.length === 0) {
+      for (let i = 0; i < seeds.length; i++) {
+        const s = seeds[i];
+        if (s.beltItems.length === 0 || machineCarriesAnyItem(s, targetItemSet)) {
+          activeBelts.set(s.id, s);
+          filtQueue.push(s);
+        }
+      }
+    }
     for (let head = 0; head < filtQueue.length; head++) {
       const cur = filtQueue[head];
       collectDownstreamBeltNeighbors(engine, cur, downScratch);
@@ -917,36 +969,48 @@ export function countUpgradeableBeltsInNetwork(
 }
 
 /**
- * Finds a connected belt, underground belt, or splitter feeding from or into any logistics machine
- * (drill eject tile, connected inserter pickup/drop lane, or perimeter adjacency) so players can
- * inspect a Furnace, Drill, Assembler, Lab, or Chest and immediately trace its belt network.
+ * Finds EVERY connected input and output belt, underground belt, or splitter linked to a
+ * logistics machine (drill eject tile, all inserters picking from or dropping into the machine,
+ * or perimeter fallback when no inserter/eject belt exists) so inspecting a Furnace, Assembler,
+ * Drill, Lab, Chest, or Inserter and tapping Belts highlights both input and output networks.
  */
-export function findConnectedBeltForMachine(
+export function findAllConnectedBeltsForMachine(
   engine: BeltPlannerEngineView,
   machine: BeltPlannerMachineView
-): BeltPlannerMachineView | null {
-  if (isBeltNetworkTransportMachine(machine)) return machine;
-  if (!isLogisticsRoleMachine(machine) && machine.type !== 'inserter') return null;
+): BeltPlannerMachineView[] {
+  if (isBeltNetworkTransportMachine(machine)) return [machine];
+  if (!isLogisticsRoleMachine(machine) && machine.type !== 'inserter') return [];
 
-  // 1. Inserter: check both pickup and drop tiles directly
+  const results: BeltPlannerMachineView[] = [];
+  const seenIds = new Set<number>();
+  const addBelt = (cand: BeltPlannerMachineView | undefined) => {
+    if (cand && isBeltNetworkTransportMachine(cand) && !seenIds.has(cand.id)) {
+      seenIds.add(cand.id);
+      results.push(cand);
+    }
+  };
+
+  // 1. Inserter: include BOTH pickup (input) and drop (output) belts
   if (machine.type === 'inserter') {
     const reach = getCapytorioInserterReach(machine.variantItemId);
-    const dropM = engine.getMachineAt(
-      machine.gx + CAPYTORIO_DIR_DX[machine.dir] * reach,
-      machine.gz + CAPYTORIO_DIR_DZ[machine.dir] * reach
+    addBelt(
+      engine.getMachineAt(
+        machine.gx + CAPYTORIO_DIR_DX[machine.dir] * reach,
+        machine.gz + CAPYTORIO_DIR_DZ[machine.dir] * reach
+      )
     );
-    if (dropM && isBeltNetworkTransportMachine(dropM)) return dropM;
-    const pickM = engine.getMachineAt(
-      machine.gx - CAPYTORIO_DIR_DX[machine.dir] * reach,
-      machine.gz - CAPYTORIO_DIR_DZ[machine.dir] * reach
+    addBelt(
+      engine.getMachineAt(
+        machine.gx - CAPYTORIO_DIR_DX[machine.dir] * reach,
+        machine.gz - CAPYTORIO_DIR_DZ[machine.dir] * reach
+      )
     );
-    if (pickM && isBeltNetworkTransportMachine(pickM)) return pickM;
-    return null;
+    return results;
   }
 
   const fp = engine.getMachineFootprint(machine);
 
-  // 2. Drill direct front-eject belt
+  // 2. Drill direct front-eject output belt
   if (machine.type === 'drill') {
     computeMachineFrontEjectTileInto(
       machine.gx,
@@ -957,13 +1021,10 @@ export function findConnectedBeltForMachine(
       _ejectScratch,
       Boolean(machine.flipped)
     );
-    const ejectTarget = engine.getMachineAt(_ejectScratch.targetGx, _ejectScratch.targetGz);
-    if (ejectTarget && isBeltNetworkTransportMachine(ejectTarget)) {
-      return ejectTarget;
-    }
+    addBelt(engine.getMachineAt(_ejectScratch.targetGx, _ejectScratch.targetGz));
   }
 
-  // 3. Any inserter picking up from or dropping into this machine's footprint
+  // 3. ALL inserters picking up from (output belts) OR dropping into (input belts) this machine
   const minX = machine.gx;
   const maxX = machine.gx + fp.width - 1;
   const minZ = machine.gz;
@@ -980,28 +1041,34 @@ export function findConnectedBeltForMachine(
     const picksFromMachine =
       pickGx >= minX && pickGx <= maxX && pickGz >= minZ && pickGz <= maxZ;
     if (picksFromMachine) {
-      const dropM = engine.getMachineAt(dropGx, dropGz);
-      if (dropM && isBeltNetworkTransportMachine(dropM)) return dropM;
+      addBelt(engine.getMachineAt(dropGx, dropGz));
     }
 
     const dropsIntoMachine =
       dropGx >= minX && dropGx <= maxX && dropGz >= minZ && dropGz <= maxZ;
     if (dropsIntoMachine) {
-      const pickM = engine.getMachineAt(pickGx, pickGz);
-      if (pickM && isBeltNetworkTransportMachine(pickM)) return pickM;
+      addBelt(engine.getMachineAt(pickGx, pickGz));
     }
   }
 
-  // 4. Perimeter fallback (e.g. loader or direct-adjacent belt)
-  for (let gx = minX - 1; gx <= maxX + 1; gx++) {
-    for (let gz = minZ - 1; gz <= maxZ + 1; gz++) {
-      if (gx >= minX && gx <= maxX && gz >= minZ && gz <= maxZ) continue;
-      if ((gx === minX - 1 || gx === maxX + 1) && (gz === minZ - 1 || gz === maxZ + 1)) continue;
-      const nb = engine.getMachineAt(gx, gz);
-      if (nb && isBeltNetworkTransportMachine(nb)) return nb;
+  // 4. Perimeter fallback (only if no direct eject or inserter-linked belts were found)
+  if (results.length === 0) {
+    for (let gx = minX - 1; gx <= maxX + 1; gx++) {
+      for (let gz = minZ - 1; gz <= maxZ + 1; gz++) {
+        if (gx >= minX && gx <= maxX && gz >= minZ && gz <= maxZ) continue;
+        if ((gx === minX - 1 || gx === maxX + 1) && (gz === minZ - 1 || gz === maxZ + 1)) continue;
+        addBelt(engine.getMachineAt(gx, gz));
+      }
     }
   }
 
-  return null;
+  return results;
+}
+
+export function findConnectedBeltForMachine(
+  engine: BeltPlannerEngineView,
+  machine: BeltPlannerMachineView
+): BeltPlannerMachineView | null {
+  return findAllConnectedBeltsForMachine(engine, machine)[0] ?? null;
 }
 

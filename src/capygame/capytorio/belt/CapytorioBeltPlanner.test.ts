@@ -635,4 +635,60 @@ test('Belt Planner UX upgrades: Machine Trace Belts, Chain & Reset, Optimize cle
   assert.equal(engine.beltPlannerStartSnap, null, 'Reset Start must clear the anchored Start tile');
 });
 
+test('Inspecting a building and tracing Belts highlights BOTH input and output belt networks together', () => {
+  const engine = createCleanEngine();
+  const { ox, oz } = findDryOrigin(engine);
+
+  // Input network (West): Producer chest -> inserter -> 3 ore belts -> input inserter -> Furnace (2x2 at ox+6, oz)
+  assert.equal(engine.placeMachine('wooden_chest', ox, oz, 0).ok, true);
+  assert.equal(engine.placeMachine('inserter', ox + 1, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 2, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 3, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 4, oz, 1).ok, true);
+  engine.getMachineAt(ox + 3, oz)!.beltItems.push({ uid: 1201, item: 'iron_ore', progress: 0.5, lane: 0 });
+  assert.equal(engine.placeMachine('inserter', ox + 5, oz, 1).ok, true);
+
+  // Stone Furnace (2x2 occupying ox+6..ox+7, oz..oz+1)
+  assert.equal(engine.placeMachine('stone_furnace', ox + 6, oz, 0).ok, true);
+
+  // Separate Output network (East): Furnace -> output inserter -> 3 plate belts -> consumer inserter -> chest
+  assert.equal(engine.placeMachine('inserter', ox + 8, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 9, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 10, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 11, oz, 1).ok, true);
+  engine.getMachineAt(ox + 10, oz)!.beltItems.push({ uid: 1202, item: 'iron_plate', progress: 0.5, lane: 0 });
+  assert.equal(engine.placeMachine('inserter', ox + 12, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('wooden_chest', ox + 13, oz, 0).ok, true);
+
+  // Inspect the Furnace and tap Belts
+  const info = engine.inspectTileAt(ox + 6, oz);
+  assert.equal(info.machine?.canTraceBelts, true);
+  const hl = engine.traceBeltNetworkFromInspectedMachine();
+  assert.ok(hl && hl.active);
+
+  const coords = new Set(hl.beltTiles.map((t) => `${t.gx},${t.gz}`));
+  // Both INPUT belts (ox+2..ox+4) AND OUTPUT belts (ox+9..ox+11) must be highlighted simultaneously!
+  assert.equal(coords.has(`${ox + 2},${oz}`), true, 'Input belt network must be highlighted');
+  assert.equal(coords.has(`${ox + 4},${oz}`), true, 'Input belt adjacent to inserter must be highlighted');
+  assert.equal(coords.has(`${ox + 9},${oz}`), true, 'Output belt adjacent to inserter must be highlighted');
+  assert.equal(coords.has(`${ox + 11},${oz}`), true, 'Output belt network must be highlighted');
+  assert.equal(hl.counts.belts, 6, 'Should include all 3 input + 3 output belts');
+  assert.ok(hl.detectedItems.includes('iron_ore') && hl.detectedItems.includes('iron_plate'));
+
+  // Item filter pill isolates ONLY the selected input or output network
+  const onlyPlates = engine.setBeltNetworkFilterItem('iron_plate');
+  const plateCoords = new Set(onlyPlates.beltTiles.map((t) => `${t.gx},${t.gz}`));
+  assert.equal(plateCoords.has(`${ox + 10},${oz}`), true, 'Filtered output plate belt should stay highlighted');
+  assert.equal(plateCoords.has(`${ox + 3},${oz}`), false, 'Unrelated input ore belt should be filtered out');
+
+  // Clearing filter restores both input + output networks
+  const allAgain = engine.setBeltNetworkFilterItem(null);
+  assert.equal(allAgain.counts.belts, 6);
+
+  // Tapping Belts a second time on the same machine toggles the trace off cleanly
+  const toggledOff = engine.traceBeltNetworkFromInspectedMachine();
+  assert.equal(toggledOff?.active, false, 'Second tap on Belts should toggle highlight off');
+});
+
+
 

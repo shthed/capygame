@@ -1311,7 +1311,7 @@ function buildBeltPlannerGuideEntry(): CapytorioPediaEntry {
         {
           label: 'Inspect Any Belt or Machine -> Trace Belts',
           detail:
-            'Tap any belt, underground belt, or splitter to automatically highlight its connected belt network in 3D, or inspect any Producer, Intermediary, or Consumer machine (Drill, Furnace, Assembler, Lab, Chest) and tap Trace Belts to light up its connected belt lines.',
+            'Tap any belt, underground belt, or splitter to automatically highlight its connected belt network in 3D, or inspect any Producer, Intermediary, or Consumer machine (Drill, Furnace, Assembler, Lab, Chest) and tap Belts / Trace Connected Belts to highlight both its input and output belt networks simultaneously (tap item pills to isolate a single ingredient or product, or tap Belts again to clear).',
         },
         {
           label: 'Keyboard Shortcuts',

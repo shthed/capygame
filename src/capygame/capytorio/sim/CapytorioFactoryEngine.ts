@@ -18,8 +18,10 @@ import {
 } from './CapytorioSpoilageSystem';
 import {
   analyzeBeltNetwork,
+  analyzeBeltNetworkFromSeeds,
   countUpgradeableBeltsInNetwork,
   createEmptyBeltNetworkHighlight,
+  findAllConnectedBeltsForMachine,
   findConnectedBeltForMachine,
   isBeltNetworkTransportMachine,
   mapTransportMachineToTierTool,
@@ -2319,7 +2321,7 @@ export class CapytorioFactoryEngine {
   public beltCleanupKeepBeltsWithItems = true;
   public beltCleanupPruneSpurs = false;
   public beltOptimizeCheckedClean = false;
-  public tracedBeltMachineId: number | null = null;
+  public tracedBeltMachineIds: number[] = [];
   private tracedForInspectedKey: string | null = null;
   private cachedBeltNetworkHighlight: BeltNetworkHighlightState = createEmptyBeltNetworkHighlight();
   private cachedBeltNetworkSig = '';
@@ -23982,7 +23984,7 @@ export class CapytorioFactoryEngine {
         beltNetwork:
           machine.type === 'belt' || machine.type === 'tunnel' || machine.type === 'splitter'
             ? this.buildBeltNetworkInspectorSummaryForMachine(machine)
-            : this.tracedBeltMachineId !== null &&
+            : this.tracedBeltMachineIds.length > 0 &&
                 this.inspectedKey !== null &&
                 this.tracedForInspectedKey === this.inspectedKey &&
                 this.machines.get(this.inspectedKey)?.id === machine.id
@@ -25372,32 +25374,35 @@ export class CapytorioFactoryEngine {
 
   /**
    * Returns the active Belt Network highlight state for the currently inspected belt,
-   * underground belt, or splitter — or for a belt explicitly traced from an inspected
+   * underground belt, or splitter — or for ALL input & output belts traced from an inspected
    * Producer / Intermediary / Consumer machine (cached per topology/item signature).
    */
   public getActiveBeltNetworkHighlight(): BeltNetworkHighlightState {
     const inspected = this.inspectedKey ? this.machines.get(this.inspectedKey) : undefined;
     // Clear machine-sourced belt trace whenever the player inspects a different tile/entity
-    if (this.tracedBeltMachineId !== null && this.tracedForInspectedKey !== this.inspectedKey) {
-      this.tracedBeltMachineId = null;
+    if (this.tracedBeltMachineIds.length > 0 && this.tracedForInspectedKey !== this.inspectedKey) {
+      this.tracedBeltMachineIds = [];
       this.tracedForInspectedKey = null;
       this.invalidateBeltNetworkCache();
     }
 
-    let sourceBelt: CapytorioMachine | undefined;
+    const sourceBelts: CapytorioMachine[] = [];
     if (inspected && isBeltNetworkTransportMachine(inspected)) {
-      sourceBelt = inspected;
-    } else if (this.tracedBeltMachineId !== null) {
-      const traced = this.findMachineById(this.tracedBeltMachineId);
-      if (traced && isBeltNetworkTransportMachine(traced)) {
-        sourceBelt = traced;
-      } else {
-        this.tracedBeltMachineId = null;
+      sourceBelts.push(inspected);
+    } else if (this.tracedBeltMachineIds.length > 0) {
+      for (let i = 0; i < this.tracedBeltMachineIds.length; i++) {
+        const traced = this.findMachineById(this.tracedBeltMachineIds[i]);
+        if (traced && isBeltNetworkTransportMachine(traced)) {
+          sourceBelts.push(traced);
+        }
+      }
+      if (sourceBelts.length === 0) {
+        this.tracedBeltMachineIds = [];
         this.tracedForInspectedKey = null;
       }
     }
 
-    if (!sourceBelt) {
+    if (sourceBelts.length === 0) {
       if (this.cachedBeltNetworkHighlight.active) {
         this.cachedBeltNetworkHighlight = createEmptyBeltNetworkHighlight();
         this.cachedBeltNetworkSig = '';
@@ -25405,19 +25410,31 @@ export class CapytorioFactoryEngine {
       return this.cachedBeltNetworkHighlight;
     }
 
-    const sig = this.computeInspectedBeltHighlightSignature(sourceBelt);
+    let sig = '';
+    for (let i = 0; i < sourceBelts.length; i++) {
+      if (i > 0) sig += ';';
+      sig += this.computeInspectedBeltHighlightSignature(sourceBelts[i]);
+    }
     if (sig === this.cachedBeltNetworkSig && this.cachedBeltNetworkHighlight.active) {
       return this.cachedBeltNetworkHighlight;
     }
 
     const view = this.getBeltPlannerEngineView();
-    const next = analyzeBeltNetwork(
-      view,
-      sourceBelt,
-      this.beltNetworkScope,
-      this.beltNetworkFilterItemId
-    );
-    // Keep filter synced if selected filter item is no longer present on the inspected belt
+    const next =
+      sourceBelts.length === 1
+        ? analyzeBeltNetwork(
+            view,
+            sourceBelts[0],
+            this.beltNetworkScope,
+            this.beltNetworkFilterItemId
+          )
+        : analyzeBeltNetworkFromSeeds(
+            view,
+            sourceBelts,
+            this.beltNetworkScope,
+            this.beltNetworkFilterItemId
+          );
+    // Keep filter synced if selected filter item is no longer present on the inspected belt(s)
     if (this.beltNetworkFilterItemId && next.filterItemId !== this.beltNetworkFilterItemId) {
       this.beltNetworkFilterItemId = next.filterItemId;
     }
@@ -25476,15 +25493,21 @@ export class CapytorioFactoryEngine {
   }
 
   /**
-   * Highlights the belt network connected to the currently inspected Producer, Intermediary,
-   * Consumer, or Inserter without requiring the player to click an individual belt first.
+   * Highlights ALL input and output belt networks connected to the currently inspected Producer,
+   * Intermediary, Consumer, or Inserter (toggles off cleanly if already tracing this machine).
    */
   public traceBeltNetworkFromInspectedMachine(): BeltNetworkHighlightState | null {
     const inspected = this.inspectedKey ? this.machines.get(this.inspectedKey) : undefined;
     if (!inspected) return null;
-    const belt = findConnectedBeltForMachine(this.getBeltPlannerEngineView(), inspected);
-    if (!belt) return null;
-    this.tracedBeltMachineId = belt.id;
+    if (this.tracedBeltMachineIds.length > 0 && this.tracedForInspectedKey === this.inspectedKey) {
+      this.tracedBeltMachineIds = [];
+      this.tracedForInspectedKey = null;
+      this.invalidateBeltNetworkCache();
+      return this.getActiveBeltNetworkHighlight();
+    }
+    const belts = findAllConnectedBeltsForMachine(this.getBeltPlannerEngineView(), inspected);
+    if (belts.length === 0) return null;
+    this.tracedBeltMachineIds = belts.map((b) => b.id);
     this.tracedForInspectedKey = this.inspectedKey;
     this.invalidateBeltNetworkCache();
     return this.getActiveBeltNetworkHighlight();
@@ -25803,8 +25826,8 @@ export class CapytorioFactoryEngine {
     let source: CapytorioMachine | undefined;
     if (inspected && isBeltNetworkTransportMachine(inspected)) {
       source = inspected;
-    } else if (this.tracedBeltMachineId !== null) {
-      source = this.findMachineById(this.tracedBeltMachineId);
+    } else if (this.tracedBeltMachineIds.length > 0) {
+      source = this.findMachineById(this.tracedBeltMachineIds[0]);
     }
     if (!source || !isBeltNetworkTransportMachine(source)) return null;
     this.beltPlannerMode = 'route';
@@ -26133,11 +26156,11 @@ export class CapytorioFactoryEngine {
 
     const forceGhost = Boolean(forceGhostOverride || this.beltPlannerGhostMode);
     const prevInspectedKey = this.inspectedKey;
-    const prevTracedMachine =
-      this.tracedBeltMachineId !== null ? this.findMachineById(this.tracedBeltMachineId) : undefined;
-    const prevTracedCoord = prevTracedMachine
-      ? { gx: prevTracedMachine.gx, gz: prevTracedMachine.gz }
-      : null;
+    const prevTracedCoords: Array<{ gx: number; gz: number }> = [];
+    for (let i = 0; i < this.tracedBeltMachineIds.length; i++) {
+      const tm = this.findMachineById(this.tracedBeltMachineIds[i]);
+      if (tm) prevTracedCoords.push({ gx: tm.gx, gz: tm.gz });
+    }
 
     let upgradedCount = 0;
     let ghostCount = 0;
@@ -26243,12 +26266,16 @@ export class CapytorioFactoryEngine {
     if (prevInspectedKey && this.machines.has(prevInspectedKey)) {
       this.inspectedKey = prevInspectedKey;
     }
-    if (prevTracedCoord) {
-      const upgradedTraced = this.getMachineAt(prevTracedCoord.gx, prevTracedCoord.gz);
-      if (upgradedTraced && isBeltNetworkTransportMachine(upgradedTraced)) {
-        this.tracedBeltMachineId = upgradedTraced.id;
-        this.tracedForInspectedKey = this.inspectedKey;
+    if (prevTracedCoords.length > 0) {
+      const nextTracedIds: number[] = [];
+      for (let i = 0; i < prevTracedCoords.length; i++) {
+        const upgradedTraced = this.getMachineAt(prevTracedCoords[i].gx, prevTracedCoords[i].gz);
+        if (upgradedTraced && isBeltNetworkTransportMachine(upgradedTraced)) {
+          nextTracedIds.push(upgradedTraced.id);
+        }
       }
+      this.tracedBeltMachineIds = nextTracedIds;
+      this.tracedForInspectedKey = nextTracedIds.length > 0 ? this.inspectedKey : null;
     }
 
     this.invalidateBeltNetworkCache();
