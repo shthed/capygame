@@ -92,6 +92,21 @@ const _decodeScratch: { itemId: CapytorioItemId; quality: CapytorioQualityId } =
   itemId: 'iron_ore',
   quality: 'normal',
 };
+/** Fast O(1) null-prototype cache mapping raw item keys (e.g. 'iron_plate', 'yuzu_melon@rare') to spoil duration in seconds (0 = non-spoilable). */
+const _rawKeySpoilDurationCache: Record<string, number> = Object.create(null);
+let _rawKeySpoilDurationCacheSize = 0;
+
+function getCachedRawKeySpoilDurationSec(rawKey: string): number {
+  const cached = _rawKeySpoilDurationCache[rawKey];
+  if (cached !== undefined) return cached;
+  decodeQualityItemKey(rawKey, _decodeScratch);
+  const dur = getEffectiveSpoilDurationSec(_decodeScratch.itemId, _decodeScratch.quality);
+  if (_rawKeySpoilDurationCacheSize < 512) {
+    _rawKeySpoilDurationCache[rawKey] = dur;
+    _rawKeySpoilDurationCacheSize++;
+  }
+  return dur;
+}
 const _pruneKeysScratch: string[] = [];
 const _pruneIdsScratch: number[] = [];
 const _removeKeysScratch: string[] = [];
@@ -201,8 +216,7 @@ export class CapytorioSpoilageSystem {
    * Checks whether `rawItemKey` (which may carry `@quality`) is spoilable.
    */
   public isItemSpoilable(rawItemKey: string): boolean {
-    decodeQualityItemKey(rawItemKey, _decodeScratch);
-    return getEffectiveSpoilDurationSec(_decodeScratch.itemId, _decodeScratch.quality) > 0;
+    return getCachedRawKeySpoilDurationSec(rawItemKey) > 0;
   }
 
   /**
@@ -665,21 +679,32 @@ export class CapytorioSpoilageSystem {
   ): void {
     if (!Number.isFinite(dtSec) || dtSec <= 0) return;
 
-    _liveMachineIdsScratch.clear();
-    _liveSlotKeysScratch.clear();
+    const trackLiveMachines =
+      this.machineInFreshness.size > 0 || this.machineOutFreshness.size > 0;
+    const trackLiveSlots = this.slotStacks.size > 0;
+    if (trackLiveMachines) _liveMachineIdsScratch.clear();
+    if (trackLiveSlots) _liveSlotKeysScratch.clear();
 
     for (const m of machines) {
-      _liveMachineIdsScratch.add(m.id);
+      if (trackLiveMachines) {
+        _liveMachineIdsScratch.add(m.id);
+      }
 
       // 1. Belts (direct per-item spoilage01)
       if (m.beltItems && m.beltItems.length > 0) {
         this.stepBeltItems(m, dtSec, onHatchEgg);
       }
 
+      // Belts/tunnels/splitters never store items in inputBuffer/outputBuffer
+      if (m.type === 'belt' || m.type === 'tunnel' || m.type === 'splitter') {
+        continue;
+      }
+
       // 2. Machine input buffer (weighted average)
+      const inMap = this.machineInFreshness.size > 0 ? this.machineInFreshness.get(m.id) : undefined;
       this.stepWeightedBuffer(
         m.inputBuffer,
-        this.machineInFreshness.get(m.id),
+        inMap,
         this.machineInFreshness,
         'machine',
         m.id,
@@ -690,7 +715,12 @@ export class CapytorioSpoilageSystem {
       );
 
       // 3. Machine output buffer: per-slot sidecars for chests/hubs/landing pads, weighted average for others
-      if (isSlotTrackedOutputContainer(m)) {
+      const outMap = this.machineOutFreshness.size > 0 ? this.machineOutFreshness.get(m.id) : undefined;
+      const maybeSlotContainer =
+        m.type === 'chest' ||
+        m.variantItemId === 'cargo_landing_pad' ||
+        m.variantItemId === 'space_platform_hub';
+      if (maybeSlotContainer && isSlotTrackedOutputContainer(m)) {
         this.stepSlotTrackedBuffer(
           m.outputBuffer,
           'c',
@@ -700,18 +730,17 @@ export class CapytorioSpoilageSystem {
           m.gz,
           dtSec,
           onHatchEgg,
-          this.machineOutFreshness.get(m.id)
+          outMap
         );
         // Clear any migrated legacy bucket after syncing into slotStacks
-        const legacyOut = this.machineOutFreshness.get(m.id);
-        if (legacyOut && legacyOut.size > 0) {
-          legacyOut.clear();
+        if (outMap && outMap.size > 0) {
+          outMap.clear();
           this.machineOutFreshness.delete(m.id);
         }
       } else {
         this.stepWeightedBuffer(
           m.outputBuffer,
-          this.machineOutFreshness.get(m.id),
+          outMap,
           this.machineOutFreshness,
           'machine',
           m.id,
@@ -775,7 +804,7 @@ export class CapytorioSpoilageSystem {
     }
 
     // 8. Prune stale machine maps & slot keys for demolished entities
-    if (this.machineInFreshness.size > 0) {
+    if (trackLiveMachines && this.machineInFreshness.size > 0) {
       _pruneIdsScratch.length = 0;
       for (const mid of this.machineInFreshness.keys()) {
         if (!_liveMachineIdsScratch.has(mid)) _pruneIdsScratch.push(mid);
@@ -785,7 +814,7 @@ export class CapytorioSpoilageSystem {
       }
       _pruneIdsScratch.length = 0;
     }
-    if (this.machineOutFreshness.size > 0) {
+    if (trackLiveMachines && this.machineOutFreshness.size > 0) {
       _pruneIdsScratch.length = 0;
       for (const mid of this.machineOutFreshness.keys()) {
         if (!_liveMachineIdsScratch.has(mid)) _pruneIdsScratch.push(mid);
@@ -795,7 +824,7 @@ export class CapytorioSpoilageSystem {
       }
       _pruneIdsScratch.length = 0;
     }
-    if (this.slotStacks.size > 0) {
+    if (trackLiveSlots && this.slotStacks.size > 0) {
       _pruneKeysScratch.length = 0;
       for (const key of this.slotStacks.keys()) {
         if (wagons === null && key.startsWith('w:')) continue;
@@ -808,8 +837,8 @@ export class CapytorioSpoilageSystem {
       }
       _pruneKeysScratch.length = 0;
     }
-    _liveMachineIdsScratch.clear();
-    _liveSlotKeysScratch.clear();
+    if (trackLiveMachines) _liveMachineIdsScratch.clear();
+    if (trackLiveSlots) _liveSlotKeysScratch.clear();
   }
 
   public drainRecentSpoilageEvents(): CapytorioSwampWorldSpoilageEvent[] {
@@ -827,10 +856,15 @@ export class CapytorioSpoilageSystem {
     const items = belt.beltItems!;
     for (let bi = items.length - 1; bi >= 0; bi--) {
       const bItem = items[bi];
+      const baseSpoilSec = getCachedRawKeySpoilDurationSec(bItem.item);
+      if (baseSpoilSec <= 0) continue;
       decodeQualityItemKey(bItem.item, _decodeScratch);
       const baseId = _decodeScratch.itemId;
       const quality = bItem.quality ?? _decodeScratch.quality;
-      const spoilSec = getEffectiveSpoilDurationSec(baseId, quality);
+      const spoilSec =
+        quality === _decodeScratch.quality
+          ? baseSpoilSec
+          : getEffectiveSpoilDurationSec(baseId, quality);
       if (spoilSec <= 0) continue;
 
       const cur = typeof bItem.spoilage01 === 'number' && Number.isFinite(bItem.spoilage01) ? bItem.spoilage01 : 1.0;
@@ -891,14 +925,13 @@ export class CapytorioSpoilageSystem {
     _addItemCountsScratch.length = 0;
 
     for (const rawKey in buffer) {
-      if (!Object.prototype.hasOwnProperty.call(buffer, rawKey)) continue;
       const count = buffer[rawKey as CapytorioItemId] ?? 0;
       if (count <= 0) continue;
+      const spoilSec = getCachedRawKeySpoilDurationSec(rawKey);
+      if (spoilSec <= 0) continue;
       decodeQualityItemKey(rawKey, _decodeScratch);
       const baseId = _decodeScratch.itemId;
       const quality = _decodeScratch.quality;
-      const spoilSec = getEffectiveSpoilDurationSec(baseId, quality);
-      if (spoilSec <= 0) continue;
 
       const slotKey =
         prefix === 'c'
@@ -1026,14 +1059,13 @@ export class CapytorioSpoilageSystem {
     _addItemCountsScratch.length = 0;
 
     for (const rawKey in buffer) {
-      if (!Object.prototype.hasOwnProperty.call(buffer, rawKey)) continue;
       const count = buffer[rawKey as CapytorioItemId] ?? 0;
       if (count <= 0) continue;
+      const spoilSec = getCachedRawKeySpoilDurationSec(rawKey);
+      if (spoilSec <= 0) continue;
       decodeQualityItemKey(rawKey, _decodeScratch);
       const baseId = _decodeScratch.itemId;
       const quality = _decodeScratch.quality;
-      const spoilSec = getEffectiveSpoilDurationSec(baseId, quality);
-      if (spoilSec <= 0) continue;
 
       if (!freshnessMap) {
         freshnessMap =

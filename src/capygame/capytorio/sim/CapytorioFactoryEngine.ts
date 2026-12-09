@@ -1963,13 +1963,24 @@ export class CapytorioFactoryEngine {
   private readonly wholeBeltCache = new CapytorioWholeBeltCache();
   private readonly drillResourceCache = new CapytorioDrillResourceCache();
   private oreDepletionRevision = 0;
+  private trackedOreDepletionRev = 0;
+  private terrainHeightRevision = 0;
   private clearedCliffsRevision = 0;
+  /** Base terrain elevation (relief + shoreline + 7x7 cliff terrace relaxation), never wiped by ore depletion or non-cliff topology changes. */
+  private readonly baseTerrainHeightCache = new Map<number, number>();
+  /** Non-zero tile flags for baseTerrainHeightCache: bit 0 = isWater, bit 1 = shoreline (waterNeighbors > 0). */
+  private readonly baseTerrainFlagsCache = new Map<number, number>();
+  private baseTerrainCacheSurfaceId = '';
+  private baseTerrainCacheMapGenRev = -1;
+  private baseTerrainCacheCliffRev = -1;
+  /** Final tile ground height (baseY + dynamic oreDelta), invalidated per-tile on ore depletion / drill placement. */
   private readonly tileHeightCache = new Map<number, number>();
   private tileHeightCacheSurfaceId = '';
   private tileHeightCacheMapGenRev = -1;
-  private tileHeightCacheOreRev = -1;
+  private tileHeightCacheOreRev = 0;
   private tileHeightCacheCliffRev = -1;
-  private tileHeightCacheTopoRev = -1;
+  private tileHeightCacheDemoOreSize = 0;
+  private tileHeightCacheOreOverrideSize = 0;
   private readonly terraceTargetBuf = new Float32Array(49);
   private readonly terraceRawIdxBuf = new Int16Array(49);
   private readonly terraceBlockedBuf = new Uint8Array(49);
@@ -4887,13 +4898,21 @@ export class CapytorioFactoryEngine {
   private registerMachineOccupancy(m: CapytorioMachine): void {
     this.invalidateTileMemo();
     const fp = this.getMachineFootprint(m);
+    const isDrill = m.type === 'drill';
     for (let dx = 0; dx < fp.width; dx++) {
       for (let dz = 0; dz < fp.height; dz++) {
         const tx = m.gx + dx;
         const tz = m.gz + dz;
+        const nk = packNumericTileKey(tx, tz);
         this.occupancyGrid.set(tileKey(tx, tz), m);
-        this.occupancyGridByNum.set(packNumericTileKey(tx, tz), m);
+        this.occupancyGridByNum.set(nk, m);
+        if (isDrill) {
+          this.tileHeightCache.delete(nk);
+        }
       }
+    }
+    if (isDrill) {
+      this.terrainHeightRevision++;
     }
     this.wakeMachineAndNeighbors(m);
     this.machineListDirty = true;
@@ -4902,6 +4921,7 @@ export class CapytorioFactoryEngine {
   private unregisterMachineOccupancy(m: CapytorioMachine): void {
     this.invalidateTileMemo();
     const fp = this.getMachineFootprint(m);
+    const isDrill = m.type === 'drill';
     for (let dx = 0; dx < fp.width; dx++) {
       for (let dz = 0; dz < fp.height; dz++) {
         const tx = m.gx + dx;
@@ -4914,7 +4934,13 @@ export class CapytorioFactoryEngine {
         if (this.occupancyGridByNum.get(nk) === m) {
           this.occupancyGridByNum.delete(nk);
         }
+        if (isDrill) {
+          this.tileHeightCache.delete(nk);
+        }
       }
+    }
+    if (isDrill) {
+      this.terrainHeightRevision++;
     }
     this.wakeNeighborsAroundTile(m.gx, m.gz, 2);
     this.machineListDirty = true;
@@ -5339,10 +5365,11 @@ export class CapytorioFactoryEngine {
     return this.clearedCliffsRevision;
   }
 
-  /** Monotonic revision token advancing whenever terrain, cliff, or ore-pit elevations change. */
+  /** Monotonic revision token advancing whenever visual terrain, cliff, or quantized ore-pit elevations change. */
   public get groundHeightRevision(): number {
+    const externalOreDelta = this.oreDepletionRevision - this.trackedOreDepletionRev;
     return (
-      this.oreDepletionRevision * 131 +
+      (this.terrainHeightRevision + externalOreDelta) * 131 +
       this.clearedCliffsRevision * 17 +
       getCapytorioMapGenRevision() * 997
     );
@@ -5419,141 +5446,184 @@ export class CapytorioFactoryEngine {
     const iz = Math.round(gz);
     const mapGenRev = getCapytorioMapGenRevision();
     if (
-      this.surfaceId !== this.tileHeightCacheSurfaceId ||
-      mapGenRev !== this.tileHeightCacheMapGenRev ||
-      this.oreDepletionRevision !== this.tileHeightCacheOreRev ||
-      this.clearedCliffsRevision !== this.tileHeightCacheCliffRev ||
-      this.topologyRevision !== this.tileHeightCacheTopoRev
+      this.surfaceId !== this.baseTerrainCacheSurfaceId ||
+      mapGenRev !== this.baseTerrainCacheMapGenRev ||
+      this.clearedCliffsRevision !== this.baseTerrainCacheCliffRev
     ) {
+      this.baseTerrainHeightCache.clear();
+      this.baseTerrainFlagsCache.clear();
+      this.baseTerrainCacheSurfaceId = this.surfaceId;
+      this.baseTerrainCacheMapGenRev = mapGenRev;
+      this.baseTerrainCacheCliffRev = this.clearedCliffsRevision;
       this.tileHeightCache.clear();
       this.tileHeightCacheSurfaceId = this.surfaceId;
       this.tileHeightCacheMapGenRev = mapGenRev;
-      this.tileHeightCacheOreRev = this.oreDepletionRevision;
       this.tileHeightCacheCliffRev = this.clearedCliffsRevision;
-      this.tileHeightCacheTopoRev = this.topologyRevision;
-    } else if (this.tileHeightCache.size > 65536) {
-      this.tileHeightCache.clear();
+      this.tileHeightCacheOreRev = this.oreDepletionRevision;
+      this.tileHeightCacheDemoOreSize = this.demoOreOverrides.size;
+      this.tileHeightCacheOreOverrideSize = this.oreRemainingOverrides.size;
+    } else {
+      if (this.baseTerrainHeightCache.size > 65536) {
+        this.baseTerrainHeightCache.clear();
+        this.baseTerrainFlagsCache.clear();
+      }
+      const externalOreMutated =
+        this.oreDepletionRevision !== this.trackedOreDepletionRev &&
+        this.oreDepletionRevision !== this.tileHeightCacheOreRev;
+      if (
+        externalOreMutated ||
+        this.demoOreOverrides.size !== this.tileHeightCacheDemoOreSize ||
+        this.oreRemainingOverrides.size !== this.tileHeightCacheOreOverrideSize
+      ) {
+        this.tileHeightCache.clear();
+        this.tileHeightCacheOreRev = this.oreDepletionRevision;
+        this.tileHeightCacheDemoOreSize = this.demoOreOverrides.size;
+        this.tileHeightCacheOreOverrideSize = this.oreRemainingOverrides.size;
+      } else if (this.tileHeightCache.size > 65536) {
+        this.tileHeightCache.clear();
+      }
     }
     const key = packNumericTileKey(ix, iz);
     const cached = this.tileHeightCache.get(key);
     if (cached !== undefined) return cached;
 
-    const sample = sampleCapytorioTerrainDetail(ix, iz, this.groundSampleScratch);
-    if (sample.isWater) {
-      const wy = sample.elevationY;
-      this.tileHeightCache.set(key, wy);
-      return wy;
-    }
+    let baseY = this.baseTerrainHeightCache.get(key);
+    let baseFlags = 0;
+    if (baseY !== undefined) {
+      baseFlags = this.baseTerrainFlagsCache.get(key) ?? 0;
+    } else {
+      const sample = sampleCapytorioTerrainDetail(ix, iz, this.groundSampleScratch);
+      if (sample.isWater) {
+        baseY = sample.elevationY;
+        baseFlags = 1;
+        this.baseTerrainHeightCache.set(key, baseY);
+        this.baseTerrainFlagsCache.set(key, baseFlags);
+        this.tileHeightCache.set(key, baseY);
+        return baseY;
+      }
 
-    const seed = getActiveCapytorioMapGen().seed;
-    let relief = computeCapytorioBaseGroundReliefY(ix, iz, seed, this.surfaceId);
+      const seed = getActiveCapytorioMapGen().seed;
+      let relief = computeCapytorioBaseGroundReliefY(ix, iz, seed, this.surfaceId);
 
-    // Taper shoreline relief smoothly toward water edge so dry land meets beaches cleanly
-    let waterNeighbors = 0;
-    if (sampleCapytorioTerrainDetail(ix + 1, iz, this.neighborSampleScratch).isWater) waterNeighbors++;
-    if (sampleCapytorioTerrainDetail(ix - 1, iz, this.neighborSampleScratch).isWater) waterNeighbors++;
-    if (sampleCapytorioTerrainDetail(ix, iz + 1, this.neighborSampleScratch).isWater) waterNeighbors++;
-    if (sampleCapytorioTerrainDetail(ix, iz - 1, this.neighborSampleScratch).isWater) waterNeighbors++;
-    if (waterNeighbors > 0) {
-      relief *= Math.max(0.15, 1 - waterNeighbors * 0.28);
-    }
+      // Taper shoreline relief smoothly toward water edge so dry land meets beaches cleanly
+      let waterNeighbors = 0;
+      if (sampleCapytorioTerrainDetail(ix + 1, iz, this.neighborSampleScratch).isWater) waterNeighbors++;
+      if (sampleCapytorioTerrainDetail(ix - 1, iz, this.neighborSampleScratch).isWater) waterNeighbors++;
+      if (sampleCapytorioTerrainDetail(ix, iz + 1, this.neighborSampleScratch).isWater) waterNeighbors++;
+      if (sampleCapytorioTerrainDetail(ix, iz - 1, this.neighborSampleScratch).isWater) waterNeighbors++;
+      if (waterNeighbors > 0) {
+        relief *= Math.max(0.15, 1 - waterNeighbors * 0.28);
+        baseFlags = 2;
+      }
 
-    // Factorio one-sided contour terraces + cliff-barrier-aware 7x7 relaxation:
-    // - Active cliffs lock the high terrace vs low terrace step (+2.8m/+5.2m) sharply across the wall
-    // - Natural Factorio cliff gaps (cliffiness <= 0.5) & blasted cliffs relax into walkable ramps
-    let terraceY = 0;
-    if (this.surfaceId !== 'penguin_world') {
-      const targetBuf = this.terraceTargetBuf;
-      const rawIdxBuf = this.terraceRawIdxBuf;
-      const blockedBuf = this.terraceBlockedBuf;
-      const waterBuf = this.terraceWaterBuf;
-      let firstT = -1;
-      let allUniform = true;
-      for (let dz = -3; dz <= 3; dz++) {
-        const rowOff = (dz + 3) * 7;
-        for (let dx = -3; dx <= 3; dx++) {
-          const ci = rowOff + (dx + 3);
-          const tx = ix + dx;
-          const tz = iz + dz;
-          const s = sampleCapytorioTerrainDetail(tx, tz, this.neighborSampleScratch);
-          const isW = s.isWater ? 1 : 0;
-          const isC = this.hasCliffAt(tx, tz) ? 1 : 0;
-          const tIdx = isW ? 0 : sampleCapytorioCliffTerraceAt(tx, tz);
-          waterBuf[ci] = isW;
-          blockedBuf[ci] = isC;
-          rawIdxBuf[ci] = tIdx;
-          targetBuf[ci] = computeCapytorioTerraceElevationY(tIdx);
-          if (firstT < 0) firstT = tIdx;
-          if (isW || isC || tIdx !== firstT) {
-            allUniform = false;
+      // Factorio one-sided contour terraces + cliff-barrier-aware 7x7 relaxation:
+      // - Active cliffs lock the high terrace vs low terrace step (+2.8m/+5.2m) sharply across the wall
+      // - Natural Factorio cliff gaps (cliffiness <= 0.5) & blasted cliffs relax into walkable ramps
+      let terraceY = 0;
+      if (this.surfaceId !== 'penguin_world') {
+        const targetBuf = this.terraceTargetBuf;
+        const rawIdxBuf = this.terraceRawIdxBuf;
+        const blockedBuf = this.terraceBlockedBuf;
+        const waterBuf = this.terraceWaterBuf;
+        let firstT = -1;
+        let allUniform = true;
+        for (let dz = -3; dz <= 3; dz++) {
+          const rowOff = (dz + 3) * 7;
+          for (let dx = -3; dx <= 3; dx++) {
+            const ci = rowOff + (dx + 3);
+            const tx = ix + dx;
+            const tz = iz + dz;
+            const s = sampleCapytorioTerrainDetail(tx, tz, this.neighborSampleScratch);
+            const isW = s.isWater ? 1 : 0;
+            const isC = this.hasCliffAt(tx, tz) ? 1 : 0;
+            const tIdx = isW ? 0 : sampleCapytorioCliffTerraceAt(tx, tz);
+            waterBuf[ci] = isW;
+            blockedBuf[ci] = isC;
+            rawIdxBuf[ci] = tIdx;
+            targetBuf[ci] = computeCapytorioTerraceElevationY(tIdx);
+            if (firstT < 0) firstT = tIdx;
+            if (isW || isC || tIdx !== firstT) {
+              allUniform = false;
+            }
           }
+        }
+
+        if (allUniform) {
+          terraceY = targetBuf[24];
+        } else if (blockedBuf[24] === 1) {
+          // Active cliff tile anchors its upper rim to the highest local plateau terrace (+ rock crest)
+          let maxLocalT = 1;
+          for (let dz = -1; dz <= 1; dz++) {
+            const rOff = (dz + 3) * 7;
+            for (let dx = -1; dx <= 1; dx++) {
+              const lt = rawIdxBuf[rOff + (dx + 3)];
+              if (lt > maxLocalT) maxLocalT = lt;
+            }
+          }
+          const jag = Math.sin(ix * 0.71 + iz * 0.53) * 0.10 + Math.cos(ix * 0.37 - iz * 0.89) * 0.08;
+          terraceY = computeCapytorioTerraceElevationY(maxLocalT) + 0.30 + jag;
+        } else {
+          const distBuf = this.terraceDistBuf;
+          const queueBuf = this.terraceQueueBuf;
+          distBuf.fill(255);
+          distBuf[24] = 0;
+          queueBuf[0] = 24;
+          let qHead = 0;
+          let qTail = 1;
+          let sumW = 0;
+          let sumWY = 0;
+          while (qHead < qTail) {
+            const cur = queueBuf[qHead++];
+            const d = distBuf[cur];
+            const w = 4 - d;
+            sumW += w;
+            sumWY += w * targetBuf[cur];
+            if (d >= 3 || waterBuf[cur] === 1) continue;
+            const cx = cur % 7;
+            const cz = (cur / 7) | 0;
+            if (cx > 0) {
+              const ni = cur - 1;
+              if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
+                distBuf[ni] = d + 1;
+                queueBuf[qTail++] = ni;
+              }
+            }
+            if (cx < 6) {
+              const ni = cur + 1;
+              if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
+                distBuf[ni] = d + 1;
+                queueBuf[qTail++] = ni;
+              }
+            }
+            if (cz > 0) {
+              const ni = cur - 7;
+              if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
+                distBuf[ni] = d + 1;
+                queueBuf[qTail++] = ni;
+              }
+            }
+            if (cz < 6) {
+              const ni = cur + 7;
+              if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
+                distBuf[ni] = d + 1;
+                queueBuf[qTail++] = ni;
+              }
+            }
+          }
+          terraceY = sumW > 0 ? sumWY / sumW : targetBuf[24];
         }
       }
 
-      if (allUniform) {
-        terraceY = targetBuf[24];
-      } else if (blockedBuf[24] === 1) {
-        // Active cliff tile anchors its upper rim to the highest local plateau terrace (+ rock crest)
-        let maxLocalT = 1;
-        for (let dz = -1; dz <= 1; dz++) {
-          const rOff = (dz + 3) * 7;
-          for (let dx = -1; dx <= 1; dx++) {
-            const lt = rawIdxBuf[rOff + (dx + 3)];
-            if (lt > maxLocalT) maxLocalT = lt;
-          }
-        }
-        const jag = Math.sin(ix * 0.71 + iz * 0.53) * 0.10 + Math.cos(ix * 0.37 - iz * 0.89) * 0.08;
-        terraceY = computeCapytorioTerraceElevationY(maxLocalT) + 0.30 + jag;
-      } else {
-        const distBuf = this.terraceDistBuf;
-        const queueBuf = this.terraceQueueBuf;
-        distBuf.fill(255);
-        distBuf[24] = 0;
-        queueBuf[0] = 24;
-        let qHead = 0;
-        let qTail = 1;
-        let sumW = 0;
-        let sumWY = 0;
-        while (qHead < qTail) {
-          const cur = queueBuf[qHead++];
-          const d = distBuf[cur];
-          const w = 4 - d;
-          sumW += w;
-          sumWY += w * targetBuf[cur];
-          if (d >= 3 || waterBuf[cur] === 1) continue;
-          const cx = cur % 7;
-          const cz = (cur / 7) | 0;
-          if (cx > 0) {
-            const ni = cur - 1;
-            if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
-              distBuf[ni] = d + 1;
-              queueBuf[qTail++] = ni;
-            }
-          }
-          if (cx < 6) {
-            const ni = cur + 1;
-            if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
-              distBuf[ni] = d + 1;
-              queueBuf[qTail++] = ni;
-            }
-          }
-          if (cz > 0) {
-            const ni = cur - 7;
-            if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
-              distBuf[ni] = d + 1;
-              queueBuf[qTail++] = ni;
-            }
-          }
-          if (cz < 6) {
-            const ni = cur + 7;
-            if (distBuf[ni] === 255 && blockedBuf[ni] === 0) {
-              distBuf[ni] = d + 1;
-              queueBuf[qTail++] = ni;
-            }
-          }
-        }
-        terraceY = sumW > 0 ? sumWY / sumW : targetBuf[24];
+      baseY = relief + terraceY;
+      this.baseTerrainHeightCache.set(key, baseY);
+      if (baseFlags !== 0) {
+        this.baseTerrainFlagsCache.set(key, baseFlags);
       }
+    }
+
+    if ((baseFlags & 1) !== 0) {
+      this.tileHeightCache.set(key, baseY);
+      return baseY;
     }
 
     // Ore lump -> proportional mined-out dip
@@ -5568,12 +5638,12 @@ export class CapytorioFactoryEngine {
         underDrillCore
       );
       // Prevent shoreline-adjacent ore pits from punching below water surface
-      if (waterNeighbors > 0 && oreDelta < -0.08) {
+      if ((baseFlags & 2) !== 0 && oreDelta < -0.08) {
         oreDelta = -0.08;
       }
     }
 
-    const y = relief + terraceY + oreDelta;
+    const y = baseY + oreDelta;
     this.tileHeightCache.set(key, y);
     return y;
   }
@@ -5732,7 +5802,13 @@ export class CapytorioFactoryEngine {
     this.clearedCliffsByNum.clear();
     this.markedCliffDeconstructions.clear();
     this.clearedCliffsRevision++;
+    this.baseTerrainHeightCache.clear();
+    this.baseTerrainFlagsCache.clear();
     this.tileHeightCache.clear();
+    this.trackedOreDepletionRev = this.oreDepletionRevision;
+    this.tileHeightCacheOreRev = this.oreDepletionRevision;
+    this.tileHeightCacheDemoOreSize = this.demoOreOverrides.size;
+    this.tileHeightCacheOreOverrideSize = this.oreRemainingOverrides.size;
     this.botCliffDeconstructTimerSec = 0;
     this.craftingQueue.length = 0;
     this.entitySettingsClipboard = null;
@@ -6837,13 +6913,52 @@ export class CapytorioFactoryEngine {
       );
       const floorRichness = Math.max(200, Math.round(initialRichness * 0.2));
       const next = Math.max(floorRichness, tile.richness - amount);
+      const prevOreRev = this.oreDepletionRevision;
+      const prevOverrideSize = this.oreRemainingOverrides.size;
       this.oreRemainingOverrides.set(tileKey(gx, gz), next);
       this.oreDepletionRevision++;
+      this.trackedOreDepletionRev++;
+      if (this.tileHeightCacheOreRev === prevOreRev) {
+        this.tileHeightCacheOreRev = this.oreDepletionRevision;
+      }
+      if (this.tileHeightCacheOreOverrideSize === prevOverrideSize) {
+        this.tileHeightCacheOreOverrideSize = this.oreRemainingOverrides.size;
+      }
       return tile.resource;
     }
+    const prevState = this.getOreTileDepletionStateInto(gx, gz, this.oreDepletionStateScratch);
+    const occ = this.getMachineAt(gx, gz);
+    const underDrillCore = occ !== undefined && occ.type === 'drill';
+    const prevHeightBucket = prevState.hasSolidOre
+      ? Math.round(
+          computeCapytorioOreHeightDeltaY(
+            prevState.initialAmount,
+            prevState.remainingAmount,
+            underDrillCore
+          ) * 25
+        )
+      : 0;
     const next = Math.max(0, tile.richness - amount);
+    const prevOreRev = this.oreDepletionRevision;
+    const prevOverrideSize = this.oreRemainingOverrides.size;
     this.oreRemainingOverrides.set(tileKey(gx, gz), next);
     this.oreDepletionRevision++;
+    this.trackedOreDepletionRev++;
+    if (this.tileHeightCacheOreRev === prevOreRev) {
+      this.tileHeightCacheOreRev = this.oreDepletionRevision;
+    }
+    if (this.tileHeightCacheOreOverrideSize === prevOverrideSize) {
+      this.tileHeightCacheOreOverrideSize = this.oreRemainingOverrides.size;
+    }
+    this.tileHeightCache.delete(packNumericTileKey(gx, gz));
+    const nextHeightBucket = prevState.hasSolidOre
+      ? Math.round(
+          computeCapytorioOreHeightDeltaY(prevState.initialAmount, next, underDrillCore) * 25
+        )
+      : 0;
+    if (nextHeightBucket !== prevHeightBucket || next <= 0) {
+      this.terrainHeightRevision++;
+    }
     if (next <= 0) {
       this.topologyRevision++;
     }
@@ -6877,8 +6992,17 @@ export class CapytorioFactoryEngine {
     const depleteDelta = baseExtractedOil * yieldMult * 0.2;
     if (depleteDelta > 0 && currentRichness > floorRichness) {
       const nextRichness = Math.max(floorRichness, currentRichness - depleteDelta);
+      const prevOreRev = this.oreDepletionRevision;
+      const prevOverrideSize = this.oreRemainingOverrides.size;
       this.oreRemainingOverrides.set(tileKey(oilTile.gx, oilTile.gz), nextRichness);
       this.oreDepletionRevision++;
+      this.trackedOreDepletionRev++;
+      if (this.tileHeightCacheOreRev === prevOreRev) {
+        this.tileHeightCacheOreRev = this.oreDepletionRevision;
+      }
+      if (this.tileHeightCacheOreOverrideSize === prevOverrideSize) {
+        this.tileHeightCacheOreOverrideSize = this.oreRemainingOverrides.size;
+      }
     }
     return yieldMult;
   }
@@ -22242,6 +22366,7 @@ export class CapytorioFactoryEngine {
         }
       }
       this.spoilageWagonsScratch.length = wagonRefCount;
+      profSubStart('capy_world_spoilage');
       this.spoilageSystem.step(
         clampedDt,
         this.machineStepList,
@@ -22252,6 +22377,7 @@ export class CapytorioFactoryEngine {
         this.botNetwork,
         this.spoilageHatchEggCallback
       );
+      profSubEnd('capy_world_spoilage');
       this.orbitalLogistics?.stepSiloTimers(this, clampedDt);
       profSubStart('capy_world_spills');
       this.stepSpilledItems(clampedDt);

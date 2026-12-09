@@ -7357,7 +7357,8 @@ export class CapytorioPlayController {
       this.host.camera.quaternion,
       this.host.camera.fov,
       viewportH,
-      viewportAspect
+      viewportAspect,
+      this.host.camera
     );
     // Zero-alloc sync of 3D Space Platform orbital craft markers in CapySol solar system
     const spaceEngine = this.host.capytorioUniverse?.spacePlatformEngine;

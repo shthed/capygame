@@ -6,7 +6,13 @@
 
 import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
-import { ensureCapytorioCatalogLoaded, CAPYTORIO_TILE_SIZE } from '../core/CapytorioData';
+import * as THREE from 'three';
+import {
+  ensureCapytorioCatalogLoaded,
+  CAPYTORIO_TILE_SIZE,
+  CAPYTORIO_WORLD_ORIGIN_X,
+  CAPYTORIO_WORLD_ORIGIN_Z,
+} from '../core/CapytorioData';
 import {
   BELT_SLOPE_MIN_SPEED_MULT,
   computeBeltBucketGrowth01,
@@ -37,6 +43,7 @@ import {
   type CapytorioTileWindowBounds,
 } from '../render/CapytorioAdaptiveLod';
 import { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
+import { Capytorio3DRenderer } from '../render/CapytorioMeshBuilder';
 
 before(async () => {
   await ensureCapytorioCatalogLoaded();
@@ -756,6 +763,204 @@ test('getCapytorioChunkCliffTileIndices exactly matches full per-tile cliff scan
     assert.equal(getCapytorioChunkCliffTileIndices(7, -7).length, 0);
   } finally {
     setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioFactoryEngine: 1-unit ore depletion preserves baseTerrainHeightCache, quantizes groundHeightRevision, and ignores fluid oil depletion', () => {
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    setActiveCapytorioMapGen({ ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG, seed: 1337 });
+    const engine = new CapytorioFactoryEngine();
+    engine.resetToBlankStarterField();
+    engine.freeBuildMode = true;
+
+    const priv = engine as unknown as {
+      demoOreOverrides: Map<string, { resource: string; initialAmount: number }>;
+      baseTerrainHeightCache: Map<number, number>;
+      depleteOreAt: (gx: number, gz: number, amount: number) => void;
+    };
+
+    // Seed a rich solid iron patch and a fluid crude oil patch
+    priv.demoOreOverrides.set('20,20', { resource: 'iron_ore', initialAmount: 6000 });
+    priv.demoOreOverrides.set('24,20', { resource: 'crude_oil', initialAmount: 6000 });
+
+    // Warm baseTerrainHeightCache across a small neighborhood
+    for (let dx = -2; dx <= 2; dx++) {
+      for (let dz = -2; dz <= 2; dz++) {
+        engine.getTileGroundHeightAt(20 + dx, 20 + dz);
+      }
+    }
+    const baseCacheSizeBefore = priv.baseTerrainHeightCache.size;
+    assert.ok(baseCacheSizeBefore >= 25, 'baseTerrainHeightCache should hold sampled neighborhood tiles');
+
+    const oreRevBefore = engine.oreDepletionRev;
+    const groundRevBefore = engine.groundHeightRevision;
+    const heightBefore = engine.getTileGroundHeightAt(20, 20);
+
+    // A single 1-unit mining tick on a 6000-ore tile changes visual pit height by < 1mm:
+    // oreDepletionRev must increment, the tile's exact height cache entry must refresh,
+    // baseTerrainHeightCache must NOT be cleared, and groundHeightRevision must NOT bump yet.
+    priv.depleteOreAt(20, 20, 1);
+    assert.equal(engine.oreDepletionRev, oreRevBefore + 1, '1-unit ore tick must increment oreDepletionRev');
+    assert.equal(
+      engine.groundHeightRevision,
+      groundRevBefore,
+      'Sub-4cm 1-unit ore tick must NOT bump quantized groundHeightRevision'
+    );
+    assert.equal(
+      priv.baseTerrainHeightCache.size,
+      baseCacheSizeBefore,
+      'Ore depletion must NOT wipe baseTerrainHeightCache'
+    );
+    const heightAfterOne = engine.getTileGroundHeightAt(20, 20);
+    assert.ok(heightAfterOne <= heightBefore, 'Tile height must refresh monotonically after depletion');
+
+    // A large ore depletion crossing >= 4cm visual pit depth must bump groundHeightRevision
+    priv.depleteOreAt(20, 20, 1500);
+    assert.ok(
+      engine.groundHeightRevision > groundRevBefore,
+      'Crossing a 4cm pit-depth quantization step must bump groundHeightRevision'
+    );
+    assert.equal(
+      priv.baseTerrainHeightCache.size,
+      baseCacheSizeBefore,
+      'Large solid ore depletion must still preserve baseTerrainHeightCache'
+    );
+    assert.ok(
+      engine.getTileGroundHeightAt(20, 20) < heightBefore - 0.1,
+      'Large solid ore depletion must visibly lower tile ground height'
+    );
+
+    // Fluid oil depletion must bump oreDepletionRev without bumping groundHeightRevision
+    const groundRevBeforeOil = engine.groundHeightRevision;
+    const oreRevBeforeOil = engine.oreDepletionRev;
+    priv.depleteOreAt(24, 20, 500);
+    assert.equal(engine.oreDepletionRev, oreRevBeforeOil + 1, 'Oil depletion must increment oreDepletionRev');
+    assert.equal(
+      engine.groundHeightRevision,
+      groundRevBeforeOil,
+      'Fluid oil depletion must NOT bump groundHeightRevision'
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Capytorio3DRenderer: view-frustum culling skips off-screen belt items & machines and freezes static child matrices', () => {
+  const renderer = new Capytorio3DRenderer();
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    setActiveCapytorioMapGen({ ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG, seed: 1337 });
+    const engine = new CapytorioFactoryEngine();
+    engine.resetToBlankStarterField();
+    engine.freeBuildMode = true;
+
+    // On-screen cluster near (0, 0)
+    const nearBeltRes = engine.placeMachine('transport_belt', 0, 0, 1);
+    const nearFurnaceRes = engine.placeMachine('stone_furnace', 2, 0, 0);
+    assert.equal(nearBeltRes.ok, true);
+    assert.equal(nearFurnaceRes.ok, true);
+    nearBeltRes.machine!.beltItems.push(
+      { item: 'iron_ore', lane: 0, progress: 0.25 },
+      { item: 'copper_ore', lane: 1, progress: 0.75 }
+    );
+
+    // Far behind the camera (still inside 70m radial distance so frustum culling is what excludes it)
+    const farBeltRes = engine.placeMachine('transport_belt', 0, -24, 1);
+    const farFurnaceRes = engine.placeMachine('stone_furnace', 2, -24, 0);
+    assert.equal(farBeltRes.ok, true);
+    assert.equal(farFurnaceRes.ok, true);
+    farBeltRes.machine!.beltItems.push(
+      { item: 'coal', lane: 0, progress: 0.3 },
+      { item: 'stone', lane: 1, progress: 0.7 }
+    );
+
+    // Place camera near factory world origin looking toward +Z:
+    // near (0, 0) is right in front of the camera, far (0, -24) is behind the camera frustum.
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.5, 400);
+    camera.position.set(CAPYTORIO_WORLD_ORIGIN_X, 22, CAPYTORIO_WORLD_ORIGIN_Z - 22);
+    camera.lookAt(CAPYTORIO_WORLD_ORIGIN_X, 0, CAPYTORIO_WORLD_ORIGIN_Z + 4);
+    camera.updateMatrixWorld();
+
+    renderer.sync(
+      engine,
+      CAPYTORIO_WORLD_ORIGIN_X,
+      CAPYTORIO_WORLD_ORIGIN_Z,
+      1 / 60,
+      1.0,
+      true,
+      30,
+      camera.quaternion,
+      50,
+      600,
+      16 / 9,
+      camera
+    );
+
+    const rPriv = renderer as unknown as {
+      activeMachineGroups: Map<string, THREE.Group>;
+      itemInstancedByShape: Record<string, THREE.InstancedMesh>;
+    };
+
+    // Count total drawn belt items across all instanced item shapes
+    let drawnItemsWithFrustum = 0;
+    for (const mesh of Object.values(rPriv.itemInstancedByShape)) {
+      drawnItemsWithFrustum += mesh.count;
+    }
+    assert.equal(
+      drawnItemsWithFrustum,
+      2,
+      `Frustum culling should draw only the 2 on-screen belt items (got ${drawnItemsWithFrustum})`
+    );
+
+    const nearGroup = rPriv.activeMachineGroups.get('2,0');
+    const farGroup = rPriv.activeMachineGroups.get('2,-24');
+    assert.ok(nearGroup && nearGroup.visible, 'On-screen furnace group must be visible');
+    assert.ok(
+      !farGroup || !farGroup.visible,
+      'Far behind-camera furnace group must be frustum-culled'
+    );
+
+    // Verify static child meshes inside the composite machine group have frozen matrices
+    let checkedStaticChild = false;
+    nearGroup!.traverse((child) => {
+      if (child !== nearGroup && !child.userData?.animRole) {
+        assert.equal(
+          child.matrixAutoUpdate,
+          false,
+          `Static machine child '${child.name || child.type}' must have matrixAutoUpdate=false`
+        );
+        checkedStaticChild = true;
+      }
+    });
+    assert.ok(checkedStaticChild, 'On-screen machine group must contain frozen static children');
+
+    // Without camera (headless compatibility mode), all 4 belt items draw without frustum culling
+    renderer.sync(
+      engine,
+      CAPYTORIO_WORLD_ORIGIN_X,
+      CAPYTORIO_WORLD_ORIGIN_Z,
+      1 / 60,
+      1.02,
+      true,
+      30,
+      undefined,
+      50,
+      600,
+      16 / 9
+    );
+    let drawnItemsNoCamera = 0;
+    for (const mesh of Object.values(rPriv.itemInstancedByShape)) {
+      drawnItemsNoCamera += mesh.count;
+    }
+    assert.equal(
+      drawnItemsNoCamera,
+      4,
+      `Headless sync without camera must keep drawing all 4 belt items (got ${drawnItemsNoCamera})`
+    );
+  } finally {
+    renderer.dispose();
     resetActiveCapytorioMapGenToDefault();
   }
 });

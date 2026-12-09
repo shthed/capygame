@@ -739,6 +739,16 @@ test('Phase 3: PerformanceProfiler O(1) phase lookup and WebGLQuery dispose()', 
 });
 
 test('Phase 3: HardwareGpuEngine updates uTexelSize without FXAA, resizes bloom via setSize, preserves camera layers, and cleans up scene on dispose', () => {
+  const mockInfo = {
+    autoReset: true,
+    render: { calls: 0, triangles: 0, frame: 0, lines: 0, points: 0 },
+    memory: { textures: 0, geometries: 0 },
+    reset: () => {
+      mockInfo.render.calls = 0;
+      mockInfo.render.triangles = 0;
+    },
+  };
+  let mockRenderPassIndex = 0;
   const mockRenderer = {
     domElement: {
       addEventListener: () => {},
@@ -754,14 +764,27 @@ test('Phase 3: HardwareGpuEngine updates uTexelSize without FXAA, resizes bloom 
     setPixelRatio: () => {},
     setSize: () => {},
     setRenderTarget: () => {},
-    render: () => {},
+    render: () => {
+      if (mockInfo.autoReset) {
+        mockInfo.reset();
+      }
+      mockRenderPassIndex++;
+      // Simulate main pass (40 calls, 5000 tris) followed by crisp overlay pass (10 calls, 200 tris)
+      if (mockRenderPassIndex % 2 === 1) {
+        mockInfo.render.calls += 40;
+        mockInfo.render.triangles += 5000;
+      } else {
+        mockInfo.render.calls += 10;
+        mockInfo.render.triangles += 200;
+      }
+    },
     shadowMap: { enabled: false, autoUpdate: false, type: THREE.PCFSoftShadowMap, needsUpdate: false },
     toneMapping: THREE.ACESFilmicToneMapping,
     toneMappingExposure: 1.0,
     autoClear: true,
     autoClearColor: true,
     autoClearDepth: true,
-    info: { render: { calls: 0, triangles: 0 }, memory: { textures: 0, geometries: 0 } },
+    info: mockInfo,
   } as unknown as THREE.WebGLRenderer;
 
   const scene = new THREE.Scene();
@@ -815,10 +838,22 @@ test('Phase 3: HardwareGpuEngine updates uTexelSize without FXAA, resizes bloom 
   assert.ok(Math.abs(texelVec.x - 1 / 1600) < 1e-6, 'uTexelSize updated even when fxaaPass is null');
   assert.ok(Math.abs(texelVec.y - 1 / 800) < 1e-6);
 
-  // Crisp overlay pass preserves arbitrary camera layer masks
+  // Crisp overlay pass preserves arbitrary camera layer masks AND accumulates multi-pass draw-call/triangle telemetry
+  mockRenderPassIndex = 0;
   engine.setCrispOverlayActive(true);
   engine.render();
   assert.equal(camera.layers.mask, expectedMask, 'renderCrispOverlayPass restores prior camera.layers.mask');
+  assert.equal(mockInfo.autoReset, true, 'render() restores renderer.info.autoReset after frame');
+  assert.equal(
+    mockInfo.render.calls,
+    50,
+    'render() accumulates draw calls across main pass + crisp overlay pass instead of overwriting with overlay count'
+  );
+  assert.equal(
+    mockInfo.render.triangles,
+    5200,
+    'render() accumulates triangles across main pass + crisp overlay pass'
+  );
 
   // Clear mock passes before dispose so dispose() doesn't call .dispose() on mock objects
   priv.masterFilterPass = null;

@@ -37,6 +37,7 @@ export const PROFILER_SUB_PHASE_DEFS = [
   { id: 'capy_dogs_step', label: 'Dogs: AI, Move & Spine', depth: 3 },
   { id: 'capy_dogs_collisions', label: 'Dogs: Solid Collisions', depth: 3 },
   { id: 'capy_world_spills', label: 'Spilled Items', depth: 3 },
+  { id: 'capy_world_spoilage', label: 'Spoilage & Freshness', depth: 3 },
   { id: 'capy_sim_background', label: 'Background Planet Surfaces', depth: 1 },
   { id: 'capy_render_sync', label: 'Scene Sync (3D Renderer)', depth: 1 },
   { id: 'capy_sync_surface', label: 'Clipmap Surface Layer', depth: 2 },
