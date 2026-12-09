@@ -3775,20 +3775,17 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
     const camX = CAPYTORIO_WORLD_ORIGIN_X + 11 * CAPYTORIO_TILE_SIZE;
     const camZ = CAPYTORIO_WORLD_ORIGIN_Z + 11 * CAPYTORIO_TILE_SIZE;
     renderer3d.sync(engine, camX, camZ, 0.05, 1.0, true, 26);
-    const activeGroups = (renderer3d as unknown as { activeMachineGroups: Map<string, THREE.Group> }).activeMachineGroups;
-    const asmGroup = activeGroups.get(tileKey(10, 10));
-    assert.ok(asmGroup, 'Assembler 3D group should be active');
-    const gearA = asmGroup.userData.gearA as THREE.Object3D;
-    const pressHead = asmGroup.userData.pressHead as THREE.Object3D;
-    const statusLamp = asmGroup.userData.statusLamp as THREE.Mesh;
-    const matIdle = (renderer3d as unknown as { matStatusLampIdle: THREE.Material }).matStatusLampIdle;
-    const matOn = (renderer3d as unknown as { matStatusLampOn: THREE.Material }).matStatusLampOn;
-    const rotBefore = gearA.rotation.y;
+    const asmKey = tileKey(10, 10);
+    const asmState0 = renderer3d.instancedMachineBatcher.getMachineDebugState(asmKey);
+    assert.ok(asmState0, 'Assembler 3D instance should be active');
+    const rotBefore = asmState0.gearARotY ?? 0;
 
     renderer3d.sync(engine, camX, camZ, 0.05, 2.5, true, 26);
-    assert.equal(gearA.rotation.y, rotBefore, 'Assembler gears must stop spinning completely when output is full');
-    assert.equal(pressHead.position.y, 1.66, 'Assembler press head must park at rest when output is full');
-    assert.equal(statusLamp.material, matIdle, 'Assembler status lamp must switch to idle when output is full');
+    const asmStateIdle = renderer3d.instancedMachineBatcher.getMachineDebugState(asmKey);
+    assert.ok(asmStateIdle, 'Assembler 3D instance remains active while full');
+    assert.equal(asmStateIdle.gearARotY, rotBefore, 'Assembler gears must stop spinning completely when output is full');
+    assert.equal(asmStateIdle.pressY, 1.66, 'Assembler press head must park at rest when output is full');
+    assert.equal(asmStateIdle.statusActive, false, 'Assembler status lamp must switch to idle when output is full');
 
     // Clear space in output buffer -> assembler immediately resumes crafting and animating
     asm.outputBuffer.copper_cable = 198;
@@ -3797,8 +3794,10 @@ test('Assembling Machine stops crafting and freezes 3D working animation when ou
     assert.equal(engine.inspectTileSnapshot(10, 10).machine?.status, 'Working');
 
     renderer3d.sync(engine, camX, camZ, 0.05, 2.6, true, 26);
-    assert.notEqual(gearA.rotation.y, rotBefore, 'Assembler gears resume spinning once crafting resumes');
-    assert.equal(statusLamp.material, matOn, 'Assembler status lamp lights up once crafting resumes');
+    const asmStateWorking = renderer3d.instancedMachineBatcher.getMachineDebugState(asmKey);
+    assert.ok(asmStateWorking, 'Assembler 3D instance remains active when working');
+    assert.notEqual(asmStateWorking.gearARotY, rotBefore, 'Assembler gears resume spinning once crafting resumes');
+    assert.equal(asmStateWorking.statusActive, true, 'Assembler status lamp lights up once crafting resumes');
   } finally {
     renderer3d.dispose();
   }
@@ -5120,32 +5119,23 @@ test('Underground belt chain parity, open-half side-loading, ramp descent/ascent
       true,
       32
     );
-    const activeGroups = (renderer as unknown as { activeMachineGroups: Map<string, THREE.Group> })
-      .activeMachineGroups;
-    const entryGroup = activeGroups.get(tileKey(e1.gx, e1.gz));
-    const exitGroup = activeGroups.get(tileKey(x1.gx, x1.gz));
-    const splitterGroup = activeGroups.get(tileKey(sp.gx, sp.gz));
-    assert.ok(entryGroup && exitGroup && splitterGroup, '3D renderer built groups for tunnels and splitter');
-    assert.equal((entryGroup.userData.tunnelInputRoot as THREE.Object3D).visible, true);
-    assert.equal((entryGroup.userData.tunnelOutputRoot as THREE.Object3D).visible, false);
-    assert.equal((exitGroup.userData.tunnelInputRoot as THREE.Object3D).visible, false);
-    assert.equal((exitGroup.userData.tunnelOutputRoot as THREE.Object3D).visible, true);
+    const entryState = renderer.instancedMachineBatcher.getMachineDebugState(tileKey(e1.gx, e1.gz));
+    const exitState = renderer.instancedMachineBatcher.getMachineDebugState(tileKey(x1.gx, x1.gz));
+    const splitterState = renderer.instancedMachineBatcher.getMachineDebugState(tileKey(sp.gx, sp.gz));
+    assert.ok(entryState && exitState && splitterState, '3D renderer batched tunnels and splitter');
+    assert.equal(entryState.tunnelRole, 'input');
+    assert.equal(exitState.tunnelRole, 'output');
+    assert.equal(splitterState.mode, 'splitter');
 
     let hasDepthPunch = false;
     let hasRecessedPit = false;
-    entryGroup.traverse((n) => {
-      if ((n as THREE.Mesh).isMesh) {
-        if (n.renderOrder === -4) hasDepthPunch = true;
-        if (n.renderOrder === -3) hasRecessedPit = true;
-      }
-    });
+    for (const im of renderer.instancedMachineBatcher.getInstancedMeshes()) {
+      if (!im.visible || im.count === 0) continue;
+      if (im.renderOrder === -4) hasDepthPunch = true;
+      if (im.renderOrder === -3) hasRecessedPit = true;
+    }
     assert.equal(hasDepthPunch, true, 'Underground belt includes renderOrder=-4 depth-punch portal quad');
     assert.equal(hasRecessedPit, true, 'Underground belt includes renderOrder=-3 recessed pit and ramp meshes');
-    assert.ok(
-      Array.isArray(splitterGroup.userData.beltDeckMeshes) &&
-        (splitterGroup.userData.beltDeckMeshes as THREE.Mesh[]).length > 0,
-      'Splitter includes animated conveyor belt decks running smoothly into its entrance/exit mouths'
-    );
   } finally {
     renderer.dispose();
   }

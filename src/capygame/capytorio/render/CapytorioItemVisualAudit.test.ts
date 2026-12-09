@@ -574,7 +574,7 @@ test('Capytorio3DRenderer always draws the entire factory regardless of horizont
 
     for (const k of placedFarKeys) {
       assert.ok(
-        internal.activeMachineGroups.has(k),
+        internal.activeMachineGroups.has(k) || renderer.instancedMachineBatcher.hasMachine(k),
         `Far machine at (${k}) must always render even under Max Relief LOD`
       );
     }

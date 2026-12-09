@@ -101,33 +101,25 @@ test('Capytorio3DRenderer: low-profile machines are immune to camera-fade, share
       'Beacon landmark carries self __occluderRoot so sub-parts never vanish independently'
     );
 
-    // 2. Every placed furnace & inserter sub-mesh carries ignoreCameraFade=true and shares pooled geometries
-    const machineGroups: THREE.Group[] = [];
-    for (const child of renderer3d.root.children) {
-      if (child instanceof THREE.Group && child.userData.machineType) {
-        machineGroups.push(child);
-      }
+    // 2. Every placed furnace & inserter is GPU-instanced, carries ignoreCameraFade=true, and shares pooled geometries
+    assert.equal(
+      renderer3d.instancedMachineBatcher.getActiveCount(),
+      6,
+      'All 6 placed machines synced into instanced batcher'
+    );
+    const batchedMeshes = renderer3d.instancedMachineBatcher
+      .getInstancedMeshes()
+      .filter((m) => m.visible && m.count > 0);
+    assert.ok(batchedMeshes.length >= 4, 'Batched instanced meshes are active for furnaces and inserters');
+    const sharedGeos = new Set<THREE.BufferGeometry>();
+    for (const im of batchedMeshes) {
+      assert.equal(im.userData.ignoreCameraFade, true, 'Every instanced machine mesh resists partial fade');
+      sharedGeos.add(im.geometry);
     }
-    assert.equal(machineGroups.length, 6, 'All 6 placed machines synced into 3D scene');
-
-    const furnaceGeos = new Set<THREE.BufferGeometry>();
-    const inserterGeos = new Set<THREE.BufferGeometry>();
-    for (const grp of machineGroups) {
-      assert.equal(grp.userData.ignoreCameraFade, true);
-      assert.equal(grp.userData.__occluderRoot, grp);
-      grp.traverse((node) => {
-        assert.equal(node.userData.ignoreCameraFade, true, 'Every machine sub-mesh resists partial fade');
-        assert.equal(node.userData.__occluderRoot, grp, 'Every machine sub-mesh points to its parent group');
-        if (node instanceof THREE.Mesh) {
-          if (grp.userData.machineType === 'furnace') furnaceGeos.add(node.geometry);
-          if (grp.userData.machineType === 'inserter') inserterGeos.add(node.geometry);
-        }
-      });
-    }
-    // 3 furnaces share exact same 6 cached geometries (plinth, kiln, chimney, hearth, capRing, outPort)
-    assert.ok(furnaceGeos.size <= 6, `Expected <=6 shared furnace geometries across 3 furnaces, got ${furnaceGeos.size}`);
-    // 3 inserters share plinth + inserter parts + 16 held-item shapes (never multiplied by 3!)
-    assert.ok(inserterGeos.size <= 32, `Expected pooled inserter geometries, got ${inserterGeos.size}`);
+    assert.ok(
+      sharedGeos.size <= 22,
+      `Expected <=22 shared pooled geometries across 3 furnaces + 3 inserters, got ${sharedGeos.size}`
+    );
 
     // 3. Ground deck stays opaque at normal factory altitude for clean early-Z and SSAO depth
     const deckMesh = renderer3d.root.children.find(
@@ -325,29 +317,33 @@ test('Capytorio3DRenderer builds all 9 upgraded composite archetypes with live m
     renderer.sync(engine, cx, cz, 0.016, 1.0, true, 32);
 
     const activeGroups = (renderer as unknown as { activeMachineGroups: Map<string, THREE.Group> }).activeMachineGroups;
-    const asmGroup = activeGroups.get(tileKey(5, -2))!;
+    const asmKey = tileKey(5, -2);
+    const insKey = tileKey(7, 3);
+    const asmState0 = renderer.instancedMachineBatcher.getMachineDebugState(asmKey);
+    const insState0 = renderer.instancedMachineBatcher.getMachineDebugState(insKey);
     const labGroup = activeGroups.get(tileKey(-8, -2))!;
-    const insGroup = activeGroups.get(tileKey(7, 3))!;
     const genGroup = activeGroups.get(tileKey(-4, -2))!;
-    assert.ok(asmGroup.userData.gearA && asmGroup.userData.gearB && asmGroup.userData.pressHead, 'Assembler has meshing gears and stamping press');
+    assert.ok(asmState0 && asmState0.mode === 'assembler', 'Assembler rendered via instanced batcher');
+    assert.ok(insState0 && insState0.mode === 'inserter', 'Inserter rendered via instanced batcher');
     assert.ok(labGroup.userData.labRingA && labGroup.userData.labRingB, 'Lab has dual orbital gyro rings');
-    assert.ok(insGroup.userData.jawL && insGroup.userData.jawR, 'Inserter has articulated pneumatic jaws');
     assert.ok(genGroup.userData.flywheel, 'Generator has spoked brass flywheel');
 
-    const gearA0 = (asmGroup.userData.gearA as THREE.Object3D).rotation.y;
+    const gearA0 = asmState0.gearARotY ?? 0;
     const ringA0 = (labGroup.userData.labRingA as THREE.Object3D).rotation.x;
     const fw0 = (genGroup.userData.flywheel as THREE.Object3D).rotation.x;
-    const jawClampedX = (insGroup.userData.jawL as THREE.Object3D).position.x;
+    const jawClampedOffset = insState0.jawOffset ?? 0;
 
     // Release inserter item and advance time -> animations update cleanly
     ins.holdingItem = null;
     renderer.sync(engine, cx, cz, 0.016, 2.25, true, 32);
 
-    assert.notEqual((asmGroup.userData.gearA as THREE.Object3D).rotation.y, gearA0, 'Assembler toothed gear rotates');
+    const asmState1 = renderer.instancedMachineBatcher.getMachineDebugState(asmKey)!;
+    const insState1 = renderer.instancedMachineBatcher.getMachineDebugState(insKey)!;
+    assert.notEqual(asmState1.gearARotY, gearA0, 'Assembler toothed gear rotates');
     assert.notEqual((labGroup.userData.labRingA as THREE.Object3D).rotation.x, ringA0, 'Lab gyro ring rotates');
     assert.notEqual((genGroup.userData.flywheel as THREE.Object3D).rotation.x, fw0, 'Generator spoked flywheel spins');
     assert.ok(
-      Math.abs((insGroup.userData.jawL as THREE.Object3D).position.x) > Math.abs(jawClampedX),
+      (insState1.jawOffset ?? 0) > jawClampedOffset,
       'Inserter pincer jaws open wider when empty vs clamped on held item'
     );
   } finally {

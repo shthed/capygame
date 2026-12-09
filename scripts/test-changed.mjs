@@ -326,6 +326,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     ) {
       add(
         'src/capygame/capytorio/render/Capytorio3DRenderer.test.ts',
+        'src/capygame/capytorio/render/CapytorioInstancedMachineBatcher.test.ts',
         'src/capygame/capytorio/render/CapytorioItemVisualAudit.test.ts',
         'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts'
       );
