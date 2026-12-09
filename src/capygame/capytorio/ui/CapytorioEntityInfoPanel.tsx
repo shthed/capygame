@@ -183,6 +183,10 @@ export interface CapytorioEntityInfoPanelProps {
   freeBuildMode?: boolean;
   onFlushFluidAt?: (gx: number, gz: number, boxIndex?: number) => void;
   onSetPumpFilterAt?: (gx: number, gz: number, fluidId: CapytorioFluidId | null) => void;
+  onSetBeltNetworkScope?: (scope: 'connected' | 'all_map') => void;
+  onSetBeltNetworkFilterItem?: (itemId: CapytorioItemId | null) => void;
+  onSuggestOptimalBelts?: () => void;
+  onStartBeltReroute?: () => void;
   buildingStockCount?: number;
   buildingQueuedCount?: number;
   buildingCanCraft?: boolean;
@@ -255,6 +259,10 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
   freeBuildMode = false,
   onFlushFluidAt,
   onSetPumpFilterAt,
+  onSetBeltNetworkScope,
+  onSetBeltNetworkFilterItem,
+  onSuggestOptimalBelts,
+  onStartBeltReroute,
   buildingStockCount,
   buildingQueuedCount = 0,
   buildingCanCraft = false,
@@ -1637,6 +1645,143 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                         </button>
                       )}
                     </div>
+                  </div>
+                )}
+
+                {/* Intelligent Belt Network Inspector & Planner Quick-Actions */}
+                {m.beltNetwork && (
+                  <div
+                    data-testid="capytorio-info-belt-network"
+                    className="pt-1.5 border-t border-[#242730] space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[9px] font-mono">
+                      <span className="text-[#93c5fd] font-semibold">
+                        Belt Net ({m.beltNetwork.belts + m.beltNetwork.tunnels + m.beltNetwork.splitters})
+                      </span>
+                      {onSetBeltNetworkScope && (
+                        <button
+                          type="button"
+                          data-testid="capytorio-belt-net-scope-btn"
+                          aria-pressed={m.beltNetwork.scope === 'all_map'}
+                          onClick={() =>
+                            onSetBeltNetworkScope(
+                              m.beltNetwork?.scope === 'all_map' ? 'connected' : 'all_map'
+                            )
+                          }
+                          title="Toggle between this connected belt network and all belts on the map carrying the same item(s)"
+                          className={`h-6 px-1.5 rounded-[2px] text-[8.5px] font-mono cursor-pointer ${
+                            m.beltNetwork.scope === 'all_map'
+                              ? 'bg-[#1d4ed8] border border-[#93c5fd] text-white font-bold'
+                              : FACTORIO_INFO_BTN
+                          }`}
+                        >
+                          {m.beltNetwork.scope === 'all_map' ? 'All Map' : 'This Net'}
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Producer / Intermediary / Consumer Role Counters */}
+                    <div className="flex flex-wrap items-center gap-1 text-[8.5px] font-mono tabular-nums">
+                      <span
+                        title="Producers feeding this belt network (mines / suppliers)"
+                        className="px-1.5 py-0.5 rounded-[2px] bg-[#132a1b] border border-[#22c55e]/60 text-[#86efac]"
+                      >
+                        Prod {m.beltNetwork.producers}
+                      </span>
+                      <span
+                        title="Intermediaries processing items along this chain (smelters / assemblers)"
+                        className="px-1.5 py-0.5 rounded-[2px] bg-[#2c200e] border border-[#f59e0b]/60 text-[#fde68a]"
+                      >
+                        Mid {m.beltNetwork.intermediaries}
+                      </span>
+                      <span
+                        title="Consumers receiving from this belt network (labs / storage / boilers)"
+                        className="px-1.5 py-0.5 rounded-[2px] bg-[#0f2536] border border-[#38bdf8]/60 text-[#7dd3fc]"
+                      >
+                        Cons {m.beltNetwork.consumers}
+                      </span>
+                      {m.beltNetwork.brokenCount > 0 && (
+                        <span
+                          title="Misoriented or broken belt segments detected in this network"
+                          className="px-1.5 py-0.5 rounded-[2px] bg-[#361316] border border-[#ef4444]/70 text-[#fca5a5] font-bold"
+                        >
+                          {m.beltNetwork.brokenCount} Broken
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Dual-lane / multi-item filter pills */}
+                    {m.beltNetwork.detectedItems.length > 1 && onSetBeltNetworkFilterItem && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          data-testid="capytorio-belt-net-item-all"
+                          aria-pressed={m.beltNetwork.filterItemId === null}
+                          onClick={() => onSetBeltNetworkFilterItem(null)}
+                          className={`h-6 px-1.5 rounded-[2px] text-[8.5px] font-mono cursor-pointer ${
+                            m.beltNetwork.filterItemId === null
+                              ? FACTORIO_INFO_BTN_AMBER
+                              : FACTORIO_INFO_BTN
+                          }`}
+                        >
+                          All
+                        </button>
+                        {m.beltNetwork.detectedItems.slice(0, 4).map((itemId) => {
+                          const iMeta = getCapytorioItemMeta(itemId);
+                          const active = m.beltNetwork?.filterItemId === itemId;
+                          return (
+                            <button
+                              key={itemId}
+                              type="button"
+                              data-testid={`capytorio-belt-net-item-${itemId}`}
+                              aria-pressed={active}
+                              onClick={() =>
+                                onSetBeltNetworkFilterItem(active ? null : itemId)
+                              }
+                              className={`h-6 px-1.5 rounded-[2px] text-[8.5px] font-mono cursor-pointer truncate max-w-[96px] ${
+                                active ? FACTORIO_INFO_BTN_AMBER : FACTORIO_INFO_BTN
+                              }`}
+                            >
+                              {iMeta.shortName}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Quick Planner Actions */}
+                    {(onSuggestOptimalBelts || onStartBeltReroute) && (
+                      <div className="flex items-center gap-1 pt-0.5">
+                        {onSuggestOptimalBelts && (
+                          <button
+                            type="button"
+                            data-testid="capytorio-belt-net-suggest-btn"
+                            onClick={onSuggestOptimalBelts}
+                            title="Show optional suggested ghosts for cleaner / repaired belt paths"
+                            className={`flex-1 h-7 px-2 rounded-[2px] text-[9px] font-semibold cursor-pointer flex items-center justify-center gap-1 ${
+                              m.beltNetwork.brokenCount > 0
+                                ? FACTORIO_INFO_BTN_AMBER
+                                : FACTORIO_INFO_BTN
+                            }`}
+                          >
+                            <span>
+                              {m.beltNetwork.brokenCount > 0 ? 'Fix / Optimize' : 'Suggest Ghosts'}
+                            </span>
+                          </button>
+                        )}
+                        {onStartBeltReroute && (
+                          <button
+                            type="button"
+                            data-testid="capytorio-belt-net-reroute-btn"
+                            onClick={onStartBeltReroute}
+                            title="Open Belt Planner Route mode starting from this belt"
+                            className={`flex-1 h-7 px-2 rounded-[2px] text-[9px] font-semibold cursor-pointer flex items-center justify-center gap-1 ${FACTORIO_INFO_BTN}`}
+                          >
+                            <span>Re-route</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

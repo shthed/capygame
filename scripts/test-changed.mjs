@@ -162,6 +162,16 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       }
       continue;
     }
+    if (
+      file.startsWith('src/capygame/capytorio/belt/') ||
+      file.includes('CapytorioBeltPlannerBar')
+    ) {
+      add(
+        'src/capygame/capytorio/belt/CapytorioBeltPlanner.test.ts',
+        'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts'
+      );
+      continue;
+    }
     if (file.includes('CapytorioTutorialScience')) {
       add('src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts');
       continue;

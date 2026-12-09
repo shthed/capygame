@@ -100,6 +100,7 @@ import {
 } from './CapytorioVariantModels';
 import { CapytorioPowerWireRenderer } from './CapytorioPowerWireRenderer';
 import { CapytorioFluidPipeRenderer } from './CapytorioFluidPipeRenderer';
+import { CapytorioBeltOverlayRenderer } from '../belt/CapytorioBeltOverlayRenderer';
 import { getMachineFluidBoxTemplates, portEdgeKey } from '../networks/CapytorioFluidNetwork';
 import {
   createCapytorioAltitudeLodState,
@@ -2515,6 +2516,7 @@ export class Capytorio3DRenderer {
   public readonly planetarySurfaceLayer: CapytorioPlanetarySurfaceLayer;
   public readonly powerWireRenderer: CapytorioPowerWireRenderer;
   public readonly fluidPipeRenderer: CapytorioFluidPipeRenderer;
+  public readonly beltOverlayRenderer: CapytorioBeltOverlayRenderer;
   private proxyMachineInstanced: THREE.InstancedMesh;
   private proxyBeltInstanced: THREE.InstancedMesh;
   private inserterDropArrowInstanced: THREE.InstancedMesh;
@@ -3282,6 +3284,8 @@ export class Capytorio3DRenderer {
     this.root.add(this.powerWireRenderer.root);
     this.fluidPipeRenderer = new CapytorioFluidPipeRenderer();
     this.root.add(this.fluidPipeRenderer.root);
+    this.beltOverlayRenderer = new CapytorioBeltOverlayRenderer();
+    this.root.add(this.beltOverlayRenderer.root);
 
     // 3b2. Zero-allocation Instanced Flying Worker & Forager Bees (up to 512 simultaneous)
     const flyingBotGeo = new THREE.SphereGeometry(0.32, 10, 8);
@@ -6585,6 +6589,7 @@ export class Capytorio3DRenderer {
     if (showFluidPipes) {
       this.fluidPipeRenderer.sync(engine, camX, camZ, Infinity, timeSec);
     }
+    this.beltOverlayRenderer.sync(engine, timeSec);
     profSubEnd('capy_sync_wires_pipes');
 
     // 1e. Zero-allocation Instanced Flying Worker & Forager Bees
@@ -10268,6 +10273,7 @@ export class Capytorio3DRenderer {
     this.heldItemMatCache.clear();
     this.powerWireRenderer.dispose();
     this.fluidPipeRenderer.dispose();
+    this.beltOverlayRenderer.dispose();
     this.railRenderer?.dispose();
     this.railRenderer = null;
     this.sausageDogRenderer?.dispose();

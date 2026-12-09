@@ -1,0 +1,483 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
+import {
+  analyzeBeltNetwork,
+} from './CapytorioBeltNetworkAnalyzer';
+import {
+  planBeltRoute,
+  resolveBeltEndpointSnap,
+  suggestOptimalBeltNetworkGhosts,
+} from './CapytorioBeltPlanner';
+import {
+  analyzeBeltCleanupArea,
+  isCleanupFindingActionable,
+} from './CapytorioBeltCleanupAnalyzer';
+
+function createCleanEngine(): CapytorioFactoryEngine {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  // Clear starter machines if any exist on a fresh world so tests are 100% deterministic
+  for (const m of Array.from(engine.machines.values())) {
+    engine.demolishAt(m.gx, m.gz, true);
+  }
+  return engine;
+}
+
+function forceClearArea(engine: CapytorioFactoryEngine, minGx: number, maxGx: number, minGz: number, maxGz: number): void {
+  // Ensure test tiles are flat/dry & tree-free by using safe coords near origin (12..40, 12..40)
+  for (let gx = minGx; gx <= maxGx; gx++) {
+    for (let gz = minGz; gz <= maxGz; gz++) {
+      const m = engine.getMachineAt(gx, gz);
+      if (m) engine.demolishAt(m.gx, m.gz, true);
+    }
+  }
+}
+
+/**
+ * Finds a clean dry 18x14 rectangle on the map with zero water/cliffs/beacon overlap
+ * so tests never fail on procedural mapgen water placement.
+ */
+function findDryOrigin(engine: CapytorioFactoryEngine, w = 22, h = 14): { ox: number; oz: number } {
+  for (let oz = -40; oz <= 60; oz += 4) {
+    for (let ox = -40; ox <= 60; ox += 4) {
+      let ok = true;
+      for (let dx = 0; dx < w && ok; dx++) {
+        for (let dz = 0; dz < h && ok; dz++) {
+          if (!engine.canFootprintFit(ox + dx, oz + dz, 1, 1)) {
+            ok = false;
+          }
+        }
+      }
+      if (ok) return { ox, oz };
+    }
+  }
+  return { ox: 10, oz: 10 };
+}
+
+function findIronOreWithClearance(
+  engine: CapytorioFactoryEngine,
+  minDx: number,
+  maxDx: number,
+  minDz: number,
+  maxDz: number
+): { ox: number; oz: number } {
+  for (let oz = -48; oz <= 48; oz++) {
+    for (let ox = -48; ox <= 48; ox++) {
+      if (engine.getResourceAt(ox + 1, oz)?.resource !== 'iron_ore') continue;
+      let ok = true;
+      for (let dx = minDx; dx <= maxDx && ok; dx++) {
+        for (let dz = minDz; dz <= maxDz && ok; dz++) {
+          if (!engine.canFootprintFit(ox + dx, oz + dz, 1, 1)) {
+            ok = false;
+          }
+        }
+      }
+      if (ok) return { ox, oz };
+    }
+  }
+  throw new Error('Could not find iron_ore patch with required clearance');
+}
+
+test('Belt Network Analyzer traces Producers -> Intermediaries -> Consumers across belts, tunnels, and splitters', () => {
+  const engine = createCleanEngine();
+  const { ox, oz } = findIronOreWithClearance(engine, 0, 14, -2, 6);
+
+  // Build chain:
+  // Electric Mining Drill (3x3 at ox, oz-1 facing East => covers ox+1,oz iron_ore; drop at ox+3, oz)
+  // -> Belt (ox+3, oz) -> Underground In (ox+4, oz) -> Underground Out (ox+7, oz) -> Belt (ox+8, oz)
+  // -> Inserter (ox+9, oz facing East) -> Stone Furnace (2x2 at ox+10, oz)
+  // -> Output Inserter (ox+12, oz facing East) -> Output Belt (ox+13, oz)
+  // Plus a Lab consumer fed off Belt (ox+8, oz) via Inserter (ox+8, oz+1 facing South) -> Lab (3x3 at ox+7, oz+2)
+  assert.equal(engine.placeMachine('electric_mining_drill', ox, oz - 1, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 3, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('underground_belt', ox + 4, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('underground_belt', ox + 7, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 8, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('inserter', ox + 9, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('stone_furnace', ox + 10, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('inserter', ox + 12, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 13, oz, 1).ok, true);
+  // Consumer branch: Lab + Storage Chest
+  assert.equal(engine.placeMachine('inserter', ox + 8, oz + 1, 2).ok, true);
+  assert.equal(engine.placeMachine('lab', ox + 7, oz + 2, 0).ok, true);
+  assert.equal(engine.placeMachine('inserter', ox + 3, oz + 1, 2).ok, true);
+  assert.equal(engine.placeMachine('wooden_chest', ox + 3, oz + 2, 0).ok, true);
+
+  // Seed iron_ore on the belts
+  const bStart = engine.getMachineAt(ox + 3, oz)!;
+  const bEnd = engine.getMachineAt(ox + 8, oz)!;
+  bStart.beltItems.push({ uid: 1, item: 'iron_ore', progress: 0.4, lane: 0 });
+  bEnd.beltItems.push({ uid: 2, item: 'iron_ore', progress: 0.6, lane: 0 });
+
+  engine.inspectTileAt(ox + 3, oz);
+  const hl = engine.getActiveBeltNetworkHighlight();
+
+  assert.equal(hl.active, true);
+  assert.equal(hl.counts.belts, 2);
+  assert.equal(hl.counts.tunnels, 2);
+  assert.equal(hl.tunnelLinks.length, 1);
+  assert.equal(hl.counts.producers, 1, 'Mining drill should be classified as Producer');
+  assert.equal(hl.counts.intermediaries, 1, 'Furnace with output inserter should be classified as Intermediary');
+  assert.equal(hl.counts.consumers, 2, 'Lab and Wooden Chest should be classified as Consumers');
+  assert.deepEqual(hl.detectedItems, ['iron_ore']);
+
+  const rolesByType = new Map(hl.roleMachines.map((r) => [r.type, r.role]));
+  assert.equal(rolesByType.get('drill'), 'producer');
+  assert.equal(rolesByType.get('furnace'), 'intermediary');
+  assert.equal(rolesByType.get('lab'), 'consumer');
+  assert.equal(rolesByType.get('chest'), 'consumer');
+});
+
+test('Belt Network Analyzer supports dual-lane item filter pills and All-Map same-item scope', () => {
+  const engine = createCleanEngine();
+  const { ox, oz } = findDryOrigin(engine);
+
+  // Network A: dual-lane belt carrying iron_ore (left) + coal (right)
+  assert.equal(engine.placeMachine('transport_belt', ox, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 1, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 2, oz, 1).ok, true);
+  const a0 = engine.getMachineAt(ox, oz)!;
+  const a1 = engine.getMachineAt(ox + 1, oz)!;
+  const a2 = engine.getMachineAt(ox + 2, oz)!;
+  a0.beltItems.push({ uid: 10, item: 'iron_ore', progress: 0.5, lane: 0 });
+  a0.beltItems.push({ uid: 11, item: 'coal', progress: 0.5, lane: 1 });
+  a1.beltItems.push({ uid: 12, item: 'iron_ore', progress: 0.5, lane: 0 });
+  a2.beltItems.push({ uid: 13, item: 'coal', progress: 0.5, lane: 1 });
+
+  // Network B (disconnected, 5 tiles south): carries iron_ore only
+  assert.equal(engine.placeMachine('transport_belt', ox, oz + 5, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 1, oz + 5, 1).ok, true);
+  engine.getMachineAt(ox, oz + 5)!.beltItems.push({ uid: 14, item: 'iron_ore', progress: 0.5, lane: 0 });
+  engine.getMachineAt(ox + 1, oz + 5)!.beltItems.push({ uid: 15, item: 'iron_ore', progress: 0.5, lane: 0 });
+
+  // Network C (disconnected, 8 tiles south): carries copper_ore only (should NOT match iron_ore)
+  assert.equal(engine.placeMachine('transport_belt', ox, oz + 8, 1).ok, true);
+  engine.getMachineAt(ox, oz + 8)!.beltItems.push({ uid: 16, item: 'copper_ore', progress: 0.5, lane: 0 });
+
+  engine.inspectTileAt(ox, oz);
+  const connected = engine.getActiveBeltNetworkHighlight();
+  assert.equal(connected.beltMachineIds.length, 3, 'Connected scope should include only Network A');
+  assert.equal(connected.detectedItems.includes('iron_ore'), true);
+  assert.equal(connected.detectedItems.includes('coal'), true);
+
+  // Switch to All-Map scope filtered specifically to iron_ore
+  engine.setBeltNetworkFilterItem('iron_ore');
+  const allMapIron = engine.setBeltNetworkScope('all_map');
+  assert.equal(allMapIron.scope, 'all_map');
+  assert.equal(allMapIron.filterItemId, 'iron_ore');
+  // Network A belts carrying iron_ore (a0, a1) + Network B belts (2) => 4 belts, excluding copper_ore Network C
+  assert.equal(allMapIron.beltMachineIds.includes(a0.id), true);
+  assert.equal(allMapIron.beltMachineIds.includes(a1.id), true);
+  assert.equal(allMapIron.beltMachineIds.includes(engine.getMachineAt(ox, oz + 5)!.id), true);
+  assert.equal(allMapIron.beltMachineIds.includes(engine.getMachineAt(ox + 1, oz + 5)!.id), true);
+  assert.equal(allMapIron.beltMachineIds.includes(engine.getMachineAt(ox, oz + 8)!.id), false);
+
+  // Reset scope back to connected
+  const backConnected = analyzeBeltNetwork(
+    engine as unknown as Parameters<typeof analyzeBeltNetwork>[0],
+    a0,
+    'connected',
+    null
+  );
+  assert.equal(backConnected.beltMachineIds.length, 3);
+});
+
+test('Intelligent Belt Planner snaps to machines, jumps obstacles with tier-matched undergrounds, and replaces spaghetti belts with atomic Undo + item rescue', () => {
+  const engine = createCleanEngine();
+  const { ox, oz } = findDryOrigin(engine);
+
+  // Place a 2x2 obstacle (stone_furnace) right across the straight line between (ox, oz+4) and (ox+8, oz+4)
+  assert.equal(engine.placeMachine('stone_furnace', ox + 4, oz + 4, 0).ok, true);
+
+  // Also test machine snapping: place a mining drill on an iron_ore patch facing East -> drop tile is (dx+3, dz+1)
+  const oreLoc = findIronOreWithClearance(engine, 0, 5, -2, 3);
+  assert.equal(engine.placeMachine('electric_mining_drill', oreLoc.ox, oreLoc.oz - 1, 1).ok, true);
+  const drillSnap = resolveBeltEndpointSnap(
+    engine as unknown as Parameters<typeof resolveBeltEndpointSnap>[0],
+    oreLoc.ox + 1,
+    oreLoc.oz,
+    'start'
+  );
+  assert.equal(drillSnap.sourceKind, 'machine');
+  assert.equal(drillSnap.gx, oreLoc.ox + 3);
+  assert.equal(drillSnap.gz, oreLoc.oz);
+
+  // Route from (ox+1, oz+4) to (ox+8, oz+4) across the 2x2 furnace obstacle -> should use underground belt jump!
+  const startSnap = resolveBeltEndpointSnap(
+    engine as unknown as Parameters<typeof resolveBeltEndpointSnap>[0],
+    ox + 1,
+    oz + 4,
+    'start'
+  );
+  const endSnap = resolveBeltEndpointSnap(
+    engine as unknown as Parameters<typeof resolveBeltEndpointSnap>[0],
+    ox + 8,
+    oz + 4,
+    'end',
+    startSnap
+  );
+  const jumpPreview = planBeltRoute(
+    engine as unknown as Parameters<typeof planBeltRoute>[0],
+    startSnap,
+    endSnap,
+    { tierMode: 'fast_transport_belt', allowTunnels: true }
+  );
+  assert.equal(jumpPreview.valid, true);
+  assert.equal(jumpPreview.tierToolId, 'fast_transport_belt');
+  assert.equal(jumpPreview.undergroundToolId, 'fast_underground_belt');
+  assert.equal(
+    jumpPreview.pieces.some((p) => p.isTunnel && p.toolId === 'fast_underground_belt'),
+    true,
+    'Planner should insert tier-matched fast_underground_belt pair over obstacle'
+  );
+
+  // Build a winding 14-tile spaghetti U-detour belt between (ox, oz) and (ox+5, oz) with items on it!
+  forceClearArea(engine, ox, ox + 7, oz, oz + 3);
+  const spaghettiCoords: Array<[number, number, 0 | 1 | 2 | 3]> = [
+    [ox, oz, 2],
+    [ox, oz + 1, 2],
+    [ox, oz + 2, 2],
+    [ox, oz + 3, 1],
+    [ox + 1, oz + 3, 1],
+    [ox + 2, oz + 3, 1],
+    [ox + 3, oz + 3, 1],
+    [ox + 4, oz + 3, 1],
+    [ox + 5, oz + 3, 0],
+    [ox + 5, oz + 2, 0],
+    [ox + 5, oz + 1, 0],
+    [ox + 5, oz, 1],
+  ];
+  for (const [gx, gz, dir] of spaghettiCoords) {
+    assert.equal(engine.placeMachine('transport_belt', gx, gz, dir).ok, true);
+  }
+  // Place 3 iron_plate items on tiles that will be demolished during replacement
+  engine.getMachineAt(ox, oz + 3)!.beltItems.push(
+    { uid: 101, item: 'iron_plate', progress: 0.3, lane: 0 },
+    { uid: 102, item: 'iron_plate', progress: 0.7, lane: 1 }
+  );
+  engine.getMachineAt(ox + 2, oz + 3)!.beltItems.push({
+    uid: 103,
+    item: 'iron_plate',
+    progress: 0.5,
+    lane: 0,
+  });
+
+  // Switch off freeBuildMode to verify exact refunds, net stock, and item rescue!
+  engine.freeBuildMode = false;
+  const platesBefore = engine.getPocketItemCount('iron_plate');
+  const beltsBefore = engine.getPocketItemCount('transport_belt');
+
+  // Use Start -> End Replace Existing from (ox, oz) to (ox+5, oz)
+  engine.setBeltPlannerMode('route');
+  engine.setBeltPlannerOptions({ tierMode: 'transport_belt', replaceExisting: true });
+  engine.setBeltPlannerStartAt(ox, oz);
+  const replacePreview = engine.lockBeltPlannerEndAt(ox + 5, oz);
+  assert.ok(replacePreview && replacePreview.valid);
+  assert.equal(replacePreview.pieces.length, 6, 'Optimal straight line should be 6 tiles');
+  assert.ok(replacePreview.savingsTiles >= 6, 'Should save at least 6 belt tiles');
+  assert.ok(replacePreview.savingsTurns >= 2, 'Should eliminate unnecessary turns');
+  assert.ok(replacePreview.removeMachineIds.length >= 10);
+
+  const commit = engine.commitBeltPlannerPreview();
+  assert.equal(commit.ok, true);
+  assert.equal(commit.rescuedItemCount, 3, 'All 3 iron_plate items on removed belts must be rescued');
+  assert.equal(engine.getPocketItemCount('iron_plate'), platesBefore + 3);
+  assert.ok(
+    engine.getPocketItemCount('transport_belt') > beltsBefore,
+    'Replacing 12 belts with 6 straight belts should yield a net positive pocket refund'
+  );
+  // Straight path should exist now and old detour tiles should be gone
+  assert.ok(engine.getMachineAt(ox + 2, oz));
+  assert.equal(engine.getMachineAt(ox + 2, oz + 3), undefined);
+
+  // Single Undo should restore the entire original 12-tile spaghetti belt atomically
+  const undone = engine.undoLastAction();
+  assert.equal(undone.ok, true);
+  assert.ok(engine.getMachineAt(ox + 2, oz + 3), 'Undo must restore removed spaghetti belt');
+  assert.equal(engine.getMachineAt(ox + 2, oz), undefined, 'Undo must remove newly built straight belt');
+});
+
+test('Suggest Optimal Ghosts detects spaghetti/broken spans and Ghost Mode queues visible construction ghosts', () => {
+  const engine = createCleanEngine();
+  const { ox, oz } = findDryOrigin(engine);
+
+  // Build a winding detoured belt between two pinned drill/inserter anchors
+  // Anchor 1: Belt at (ox, oz) fed by inserter from chest
+  // Anchor 2: Belt at (ox+5, oz) feeding inserter into chest
+  const detour: Array<[number, number, 0 | 1 | 2 | 3]> = [
+    [ox, oz, 2],
+    [ox, oz + 1, 2],
+    [ox, oz + 2, 1],
+    [ox + 1, oz + 2, 1],
+    [ox + 2, oz + 2, 1],
+    [ox + 3, oz + 2, 1],
+    [ox + 4, oz + 2, 1],
+    [ox + 5, oz + 2, 0],
+    [ox + 5, oz + 1, 0],
+    [ox + 5, oz, 1],
+  ];
+  for (const [gx, gz, dir] of detour) {
+    assert.equal(engine.placeMachine('transport_belt', gx, gz, dir).ok, true);
+  }
+  assert.equal(engine.placeMachine('wooden_chest', ox, oz - 2, 0).ok, true);
+  assert.equal(engine.placeMachine('inserter', ox, oz - 1, 2).ok, true);
+  assert.equal(engine.placeMachine('inserter', ox + 5, oz - 1, 0).ok, true);
+  assert.equal(engine.placeMachine('wooden_chest', ox + 5, oz - 2, 0).ok, true);
+
+  engine.inspectTileAt(ox + 2, oz + 2);
+  const hl = engine.getActiveBeltNetworkHighlight();
+  const sug = suggestOptimalBeltNetworkGhosts(
+    engine as unknown as Parameters<typeof suggestOptimalBeltNetworkGhosts>[0],
+    hl,
+    { tierMode: 'transport_belt' }
+  );
+  assert.ok(sug && sug.valid, 'Optimizer should suggest cleaner straight replacement ghosts');
+  assert.ok(sug.savingsTiles >= 4, 'Straightening 10-tile detour to 6 tiles saves 4 tiles');
+  assert.ok(sug.savingsTurns >= 2);
+
+  // Test Ghost Mode commit & direct click-to-materialize
+  engine.freeBuildMode = false;
+  // Clear pocket transport belts so even non-ghost mode would fall back to ghosts
+  const have = engine.getPocketItemCount('transport_belt');
+  if (have > 0) engine.consumePocketItem('transport_belt', have);
+
+  engine.setBeltPlannerMode('route');
+  engine.setBeltPlannerOptions({ tierMode: 'transport_belt', ghostMode: true });
+  engine.setBeltPlannerStartAt(ox, oz + 5);
+  const ghostPrev = engine.lockBeltPlannerEndAt(ox + 3, oz + 5, true);
+  assert.ok(ghostPrev && ghostPrev.valid && ghostPrev.isGhostPlan);
+
+  const gCommit = engine.commitBeltPlannerPreview(true);
+  assert.equal(gCommit.ok, true);
+  assert.equal(gCommit.ghostCount, 4);
+  assert.equal(engine.botNetwork.pendingGhosts.length, 4);
+
+  // Give player 1 belt and click a pending ghost tile to materialize it
+  engine.addPocketItem('transport_belt', 1);
+  assert.equal(engine.materializeBeltGhostAt(ox, oz + 5), true);
+  assert.ok(engine.getMachineAt(ox, oz + 5));
+  assert.equal(engine.botNetwork.pendingGhosts.length, 3);
+});
+
+test('Area Cleanup & Auto-Repair detects unused disconnected belts (with item guard) and fixes all 4 broken belt orientations atomically', () => {
+  const engine = createCleanEngine();
+  const { ox, oz } = findDryOrigin(engine);
+
+  // 1. Unused disconnected cluster (empty) -> should be removed
+  assert.equal(engine.placeMachine('transport_belt', ox, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 1, oz, 1).ok, true);
+
+  // 2. Unused disconnected belt carrying items -> protected when keepBeltsWithItems=true, removed when false
+  assert.equal(engine.placeMachine('transport_belt', ox + 4, oz, 1).ok, true);
+  engine.getMachineAt(ox + 4, oz)!.beltItems.push({ uid: 500, item: 'coal', progress: 0.5, lane: 0 });
+
+  // 3. Working line with mid-line WRONG DIRECTION (head-on collision) + BROKEN CORNER TURN
+  //    (ox, oz+3) E -> (ox+1, oz+3) W [BROKEN: should be E] -> (ox+2, oz+3) E -> (ox+3, oz+3) E [BROKEN TURN: should be S]
+  //                                                                            -> (ox+3, oz+4) S -> inserter -> chest
+  assert.equal(engine.placeMachine('wooden_chest', ox - 2, oz + 3, 0).ok, true);
+  assert.equal(engine.placeMachine('inserter', ox - 1, oz + 3, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox, oz + 3, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 1, oz + 3, 3).ok, true); // wrong_direction (W instead of E)
+  engine.getMachineAt(ox + 1, oz + 3)!.beltItems.push({ uid: 501, item: 'iron_ore', progress: 0.5, lane: 0 });
+  assert.equal(engine.placeMachine('transport_belt', ox + 2, oz + 3, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 3, oz + 3, 1).ok, true); // broken_turn (E instead of S)
+  assert.equal(engine.placeMachine('transport_belt', ox + 3, oz + 4, 2).ok, true);
+  assert.equal(engine.placeMachine('inserter', ox + 3, oz + 5, 2).ok, true);
+  assert.equal(engine.placeMachine('wooden_chest', ox + 3, oz + 6, 0).ok, true);
+
+  // 4. Unpaired backwards underground tunnel hood
+  //    (ox+7, oz+3) facing E, paired candidate at (ox+10, oz+3) facing W [should be E]
+  assert.equal(engine.placeMachine('underground_belt', ox + 7, oz + 3, 1).ok, true);
+  assert.equal(engine.placeMachine('underground_belt', ox + 10, oz + 3, 3).ok, true);
+
+  // 5. Reversed flow chain running FROM consumer INTO producer output
+  //    Producer chest at (ox+13, oz+8) + output inserter at (ox+12, oz+8) facing West -> drops onto (ox+11, oz+8)
+  //    Chain (ox+9, oz+8) E -> (ox+10, oz+8) E -> (ox+11, oz+8) E (running backwards into producer!)
+  assert.equal(engine.placeMachine('wooden_chest', ox + 13, oz + 8, 0).ok, true);
+  assert.equal(engine.placeMachine('inserter', ox + 12, oz + 8, 3).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 9, oz + 8, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 10, oz + 8, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 11, oz + 8, 1).ok, true);
+  assert.equal(engine.placeMachine('inserter', ox + 8, oz + 8, 3).ok, true);
+  assert.equal(engine.placeMachine('wooden_chest', ox + 7, oz + 8, 0).ok, true);
+
+  // Analyze area with default safety (`keepBeltsWithItems: true`)
+  const preview = engine.analyzeBeltCleanupInBox(ox - 1, oz - 1, ox + 13, oz + 9);
+  const byCoord = new Map(preview.findings.map((f) => [`${f.gx},${f.gz}`, f]));
+
+  assert.equal(byCoord.get(`${ox},${oz}`)?.kind, 'unused_disconnected');
+  assert.equal(byCoord.get(`${ox + 1},${oz}`)?.kind, 'unused_disconnected');
+  assert.equal(byCoord.get(`${ox + 4},${oz}`)?.kind, 'unused_disconnected');
+  assert.equal(byCoord.get(`${ox + 4},${oz}`)?.hasItems, true);
+  assert.equal(
+    isCleanupFindingActionable(byCoord.get(`${ox + 4},${oz}`)!, preview),
+    false,
+    'Disconnected belt carrying items must be protected when keepBeltsWithItems is true'
+  );
+  assert.equal(preview.summary.protectedWithItems, 1);
+
+  assert.equal(byCoord.get(`${ox + 1},${oz + 3}`)?.kind, 'wrong_direction');
+  assert.equal(byCoord.get(`${ox + 1},${oz + 3}`)?.suggestedDir, 1);
+
+  assert.equal(byCoord.get(`${ox + 3},${oz + 3}`)?.kind, 'broken_turn');
+  assert.equal(byCoord.get(`${ox + 3},${oz + 3}`)?.suggestedDir, 2);
+
+  const ugFix = byCoord.get(`${ox + 10},${oz + 3}`);
+  assert.equal(ugFix?.kind, 'unpaired_tunnel');
+  assert.equal(ugFix?.suggestedDir, 1);
+
+  assert.equal(byCoord.get(`${ox + 11},${oz + 8}`)?.kind, 'reversed_flow');
+  assert.equal(byCoord.get(`${ox + 11},${oz + 8}`)?.suggestedDir, 3);
+
+  // Commit cleanup & verify:
+  // - Unused empty belts removed, item-carrying unused belt preserved
+  // - Broken belts rotated in place WITHOUT losing items on them
+  // - Unpaired tunnel now pairs properly!
+  const res = engine.commitBeltCleanupPreview();
+  assert.equal(res.ok, true);
+  assert.equal(res.removedCount, 2);
+  assert.ok(res.fixedCount >= 5);
+
+  assert.equal(engine.getMachineAt(ox, oz), undefined);
+  assert.equal(engine.getMachineAt(ox + 1, oz), undefined);
+  assert.ok(engine.getMachineAt(ox + 4, oz), 'Item-bearing belt kept by safety guard');
+  assert.equal(engine.getMachineAt(ox + 1, oz + 3)?.dir, 1);
+  assert.equal(
+    engine.getMachineAt(ox + 1, oz + 3)?.beltItems.length,
+    1,
+    'In-place belt repair must preserve items on the belt'
+  );
+  assert.equal(engine.getMachineAt(ox + 3, oz + 3)?.dir, 2);
+  assert.equal(engine.getMachineAt(ox + 10, oz + 3)?.dir, 1);
+  assert.equal(
+    engine.getTunnelPartner(engine.getMachineAt(ox + 7, oz + 3)!)?.id,
+    engine.getMachineAt(ox + 10, oz + 3)!.id,
+    'Repaired underground tunnel hood should now pair with its entrance'
+  );
+  assert.equal(engine.getMachineAt(ox + 11, oz + 8)?.dir, 3);
+
+  // Single Undo restores everything cleanly
+  const undone = engine.undoLastAction();
+  assert.equal(undone.ok, true);
+  assert.ok(engine.getMachineAt(ox, oz), 'Undo restores removed disconnected belt');
+  assert.equal(engine.getMachineAt(ox + 1, oz + 3)?.dir, 3, 'Undo restores original broken direction');
+  assert.equal(engine.getMachineAt(ox + 10, oz + 3)?.dir, 3, 'Undo restores original tunnel direction');
+
+  // Verify polygon/lasso selection works identically
+  const poly = analyzeBeltCleanupArea(
+    engine as unknown as Parameters<typeof analyzeBeltCleanupArea>[0],
+    {
+      kind: 'polygon',
+      points: [
+        { gx: ox - 1, gz: oz - 1 },
+        { gx: ox + 3, gz: oz - 1 },
+        { gx: ox + 3, gz: oz + 2 },
+        { gx: ox - 1, gz: oz + 2 },
+      ],
+    },
+    { keepBeltsWithItems: false }
+  );
+  assert.equal(poly.summary.actionableRemovals, 2);
+});

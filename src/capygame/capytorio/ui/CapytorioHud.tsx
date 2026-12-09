@@ -21,9 +21,15 @@ import {
   Trees,
   Undo2,
   Wrench,
+  Route,
   X,
   Zap,
 } from 'lucide-react';
+import type {
+  BeltNetworkScope,
+  BeltPlannerMode,
+  BeltPlannerTierMode,
+} from '../belt/CapytorioBeltPlannerContracts';
 import {
   CAPYTORIO_CHEST_ITEMS_PER_SLOT,
   CAPYTORIO_FLUID_SPECS,
@@ -113,6 +119,11 @@ const LazyCapytorioTrainInspectorModal = React.lazy(() =>
 const LazyCapytorioVehicleHudBar = React.lazy(() =>
   import('./CapytorioVehicleHudBar').then((m) => ({
     default: m.CapytorioVehicleHudBar,
+  }))
+);
+const LazyCapytorioBeltPlannerBar = React.lazy(() =>
+  import('./CapytorioBeltPlannerBar').then((m) => ({
+    default: m.CapytorioBeltPlannerBar,
   }))
 );
 const LazyCapytorioRemoteViewBar = React.lazy(() =>
@@ -349,6 +360,23 @@ export interface CapytorioHudProps {
   onConfirmRailGhost?: () => void;
   onRotateRailGhost?: () => void;
   onCancelRailPlanner?: () => void;
+  onSetBeltPlannerMode?: (mode: BeltPlannerMode) => void;
+  onSetBeltNetworkScope?: (scope: BeltNetworkScope) => void;
+  onSetBeltNetworkFilterItem?: (itemId: CapytorioItemId | null) => void;
+  onSetBeltPlannerOptions?: (patch: {
+    tierMode?: BeltPlannerTierMode;
+    replaceExisting?: boolean;
+    ghostMode?: boolean;
+    fixBroken?: boolean;
+    removeUnused?: boolean;
+    keepBeltsWithItems?: boolean;
+  }) => void;
+  onSuggestOptimalBelts?: () => void;
+  onStartBeltReroute?: () => void;
+  onCycleBeltPlannerElbow?: () => void;
+  onSwapBeltPlannerEndpoints?: () => void;
+  onConfirmBeltPlanner?: () => void;
+  onCancelBeltPlanner?: () => void;
   onSetTrainMode?: (trainId: number, mode: CapytorioTrainMode) => void;
   onSetTrainGroup?: (trainId: number, groupName: string | null) => void;
   onApplyTrainQuickPreset?: (
@@ -688,6 +716,16 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onConfirmRailGhost,
   onRotateRailGhost,
   onCancelRailPlanner,
+  onSetBeltPlannerMode,
+  onSetBeltNetworkScope,
+  onSetBeltNetworkFilterItem,
+  onSetBeltPlannerOptions,
+  onSuggestOptimalBelts,
+  onStartBeltReroute,
+  onCycleBeltPlannerElbow,
+  onSwapBeltPlannerEndpoints,
+  onConfirmBeltPlanner,
+  onCancelBeltPlanner,
   onSetTrainMode,
   onSetTrainGroup,
   onApplyTrainQuickPreset,
@@ -5162,6 +5200,10 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             freeBuildMode={snap.freeBuildMode}
             onFlushFluidAt={onFlushFluidAt}
             onSetPumpFilterAt={onSetPumpFilterAt}
+            onSetBeltNetworkScope={onSetBeltNetworkScope}
+            onSetBeltNetworkFilterItem={onSetBeltNetworkFilterItem}
+            onSuggestOptimalBelts={onSuggestOptimalBelts}
+            onStartBeltReroute={onStartBeltReroute}
             buildingStockCount={activeInfoBuildState?.stockCount}
             buildingQueuedCount={activeInfoBuildState?.queuedCount}
             buildingCanCraft={activeInfoBuildState?.canCraft}
@@ -5193,6 +5235,30 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             onSetSpacePlatformDestination={onSetSpacePlatformDestination}
           />
         </Suspense>
+      )}
+
+      {/* CONTEXTUAL LAZY INTELLIGENT BELT PLANNER BAR (Mounted ONLY when active) */}
+      {drawerTab === 'none' &&
+        snap.beltPlanner &&
+        snap.beltPlanner.mode !== 'off' &&
+        !isAnatomyExplorerActive &&
+        !isAnatomyCutawayActive && (
+        <div className="fixed bottom-[122px] sm:bottom-[128px] left-1/2 -translate-x-1/2 z-30 pointer-events-none">
+          <Suspense fallback={null}>
+            <LazyCapytorioBeltPlannerBar
+              beltPlanner={snap.beltPlanner}
+              selectionShape={clip.selectionShape}
+              onSetMode={(mode) => onSetBeltPlannerMode?.(mode)}
+              onSetSelectionShape={(shape) => onSetClipboardMode(clip.toolState, shape)}
+              onSetOptions={(patch) => onSetBeltPlannerOptions?.(patch)}
+              onCycleElbow={() => onCycleBeltPlannerElbow?.()}
+              onSwapEndpoints={() => onSwapBeltPlannerEndpoints?.()}
+              onSuggestOptimal={() => onSuggestOptimalBelts?.()}
+              onConfirm={() => onConfirmBeltPlanner?.()}
+              onCancel={() => onCancelBeltPlanner?.()}
+            />
+          </Suspense>
+        </div>
       )}
 
       {/* CONTEXTUAL LAZY RAIL / VEHICLE / BOOP HUD BAR (Mounted ONLY when active) */}
@@ -5557,6 +5623,33 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     <Trash2 className="w-3.5 h-3.5 shrink-0 text-[#f87171]" />
                     {!clipboardIconOnly && <span>Deconstruct</span>}
                   </button>
+
+                  {onSetBeltPlannerMode && (
+                    <button
+                      type="button"
+                      data-testid="capytorio-belt-planner-btn"
+                      aria-pressed={snap.beltPlanner?.mode !== 'off'}
+                      onClick={() =>
+                        onSetBeltPlannerMode(
+                          snap.beltPlanner?.mode && snap.beltPlanner.mode !== 'off'
+                            ? 'off'
+                            : 'route'
+                        )
+                      }
+                      title="Intelligent Belt Planner — Route Start->End, Optimize Ghosts, Cleanup/Fix [Alt+B]"
+                      aria-label="Belt Planner"
+                      className={`h-6 ${
+                        clipboardIconOnly ? 'px-1.5' : 'px-2'
+                      } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                        snap.beltPlanner?.mode && snap.beltPlanner.mode !== 'off'
+                          ? 'bg-[#2563eb] hover:bg-[#3b82f6] border border-[#93c5fd] text-white font-bold'
+                          : CAPYTORIO_BTN_IDLE
+                      }`}
+                    >
+                      <Route className="w-3.5 h-3.5 shrink-0 text-[#60a5fa]" />
+                      {!clipboardIconOnly && <span>Belt Plan</span>}
+                    </button>
+                  )}
 
                   {clip.canUndoCut && (
                     <button
