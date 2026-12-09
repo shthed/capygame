@@ -2,6 +2,10 @@
 
 All notable changes to CapyGame are documented in this file using Semantic Versioning. Each entry ends with an estimated effort comparison showing what an average solo full-stack developer would take by hand (`h` = hours, `d` = 8h workdays, `w` = 5-day workweeks) versus AI-assisted delivery time.
 
+## [1.101.4] - 2026-12-09
+
+- Fixed invisible belt items on dense Capytorio factories (such as newly placed copper plate belts disappearing once combined iron and copper plate belts exceeded the fixed `2,048`-slot `'plate'` pool): `Capytorio3DRenderer` now dynamically grows per-shape `InstancedMesh` item pools on demand in power-of-2 steps up to `32,768` instances while preserving compact mobile startup allocations, and emits near-camera belts before outer-ring belts with zero per-frame heap allocations. *(Est. ~0.5d by hand / ~12m AI)*
+
 ## [1.101.3] - 2026-12-08 ([#141](https://github.com/shthed/capygame/pull/141))
 
 - Upgraded CapyGame's source code license in `LICENSE` to **CapyBoop Games Noncommercial Share-Alike License v1.0** (PolyForm Noncommercial License 1.0.0 plus Section 7 Mandatory Share-Alike & Network Disclosure and Commercial Licensing terms), updated `package.json` and `package-lock.json` to `"SEE LICENSE IN LICENSE"`, audited all `202` resolved dependencies (`0` GPL/AGPL/LGPL conflicts), and synchronized attribution to **CapyBoop Games** across `ASSETS_LICENSE.md`, `THIRD_PARTY_LICENSES.md`, `README.md`, `CONTRIBUTING.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `public/terms.html`, Capypedia's `ProjectDocsCatalog.ts`, and `TutorialCatalog.test.ts`. *(Est. ~0.5d by hand / ~10m AI)*

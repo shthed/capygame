@@ -1262,9 +1262,10 @@ const MID_TRAFFIC_SHAPES = new Set<CapytorioItemShape>([
 ]);
 
 /**
- * Tiered per-shape InstancedMesh pool capacities keeping total GPU buffer memory
- * compact on mobile devices while supporting full 2048-item megabus throughput
- * on high-volume ores, plates, circuits, science packs, belts, and inserters.
+ * Tiered initial per-shape InstancedMesh pool capacities keeping startup GPU buffer memory
+ * compact on mobile devices; `Capytorio3DRenderer` dynamically grows any pool on demand
+ * (power-of-2 doubling up to `MAX_DYNAMIC_ITEM_SHAPE_CAPACITY`) when dense megabases exceed
+ * the initial capacity.
  */
 export function getItemShapePoolCapacity(shape: CapytorioItemShape): number {
   if (HIGH_TRAFFIC_SHAPES.has(shape)) return 2048;

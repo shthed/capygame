@@ -10,6 +10,7 @@ import {
   CAPYTORIO_ITEM_SHAPES,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_TECHS,
+  CAPYTORIO_TILE_SIZE,
   ensureCapytorioCatalogLoaded,
   isCapytorioFluidId,
   resolveCapytorioItemShape,
@@ -30,8 +31,16 @@ import {
   resolveCanonicalAltBadgeIconOptions,
   type CapytorioAltBadgeSpec,
 } from './CapytorioAltIconRenderer';
-import { populateCapytorioAltBadgeSpec } from './CapytorioMeshBuilder';
-import { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
+import {
+  Capytorio3DRenderer,
+  MAX_DYNAMIC_ITEM_SHAPE_CAPACITY,
+  populateCapytorioAltBadgeSpec,
+} from './CapytorioMeshBuilder';
+import {
+  CapytorioFactoryEngine,
+  capytorioGridToWorldX,
+  capytorioGridToWorldZ,
+} from '../sim/CapytorioFactoryEngine';
 
 const REPO_ROOT = path.resolve(process.cwd());
 
@@ -329,5 +338,146 @@ test('Capytorio catalog loader self-heals stale crate shapes from older manifest
     assert.equal(getCapytorioItemMeta('long_handed_inserter').shape, 'inserter_item');
   } finally {
     applyPrecompiledCapytorioCatalog(manifest.catalog, 'bundled');
+  }
+});
+
+test('Capytorio3DRenderer dynamically grows belt-item InstancedMesh pools past initial capacity and prioritizes near-camera belts', async () => {
+  await ensureCapytorioCatalogLoaded();
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+
+  // 1. Place 280+ early belts packed with 8 iron_plate items each (> initial 2,048 pool)
+  //    in the outer visibility ring (gx in [26..39], gz in [-15..14]) so they precede newer belts in engine.machines.
+  let earlyPlates = 0;
+  for (let gx = 26; gx < 40 && earlyPlates < 2240; gx++) {
+    for (let gz = -15; gz < 15 && earlyPlates < 2240; gz++) {
+      const placed = engine.placeMachine('transport_belt', gx, gz, 1);
+      if (!placed.ok) continue;
+      const m = engine.getMachineAt(gx, gz);
+      if (!m) continue;
+      for (let slot = 0; slot < 8; slot++) {
+        m.beltItems.push({
+          uid: 10000 + earlyPlates,
+          item: 'iron_plate',
+          progress: 0.1 + (slot % 4) * 0.22,
+          lane: slot < 4 ? 0 : 1,
+        });
+        earlyPlates++;
+      }
+    }
+  }
+  assert.ok(earlyPlates > 2048, `Expected >2048 early plates, got ${earlyPlates}`);
+
+  // 2. Place a newly built copper_plate belt right next to the camera (last in engine.machines)
+  let nearGx = 2;
+  let nearGz = 0;
+  let nearCopperBelt = null;
+  for (let gx = 2; gx <= 8 && !nearCopperBelt; gx++) {
+    for (let gz = -4; gz <= 4 && !nearCopperBelt; gz++) {
+      const placed = engine.placeMachine('transport_belt', gx, gz, 1);
+      if (placed.ok) {
+        nearGx = gx;
+        nearGz = gz;
+        nearCopperBelt = engine.getMachineAt(gx, gz);
+      }
+    }
+  }
+  assert.ok(nearCopperBelt, 'Near copper belt should place cleanly');
+  for (let slot = 0; slot < 8; slot++) {
+    nearCopperBelt!.beltItems.push({
+      uid: 90000 + slot,
+      item: 'copper_plate',
+      progress: 0.12 + (slot % 4) * 0.22,
+      lane: slot < 4 ? 0 : 1,
+    });
+  }
+
+  // 3. Also place 40 belts packed with 8 radar items (320 > 256 low-traffic initial pool)
+  //    to verify low-traffic pools grow cleanly as well.
+  let lowTrafficItems = 0;
+  for (let gx = -12; gx < -2 && lowTrafficItems < 320; gx++) {
+    for (let gz = -10; gz < 10 && lowTrafficItems < 320; gz++) {
+      const placed = engine.placeMachine('transport_belt', gx, gz, 1);
+      if (!placed.ok) continue;
+      const m = engine.getMachineAt(gx, gz);
+      if (!m) continue;
+      for (let slot = 0; slot < 8; slot++) {
+        m.beltItems.push({
+          uid: 50000 + lowTrafficItems,
+          item: 'radar',
+          progress: 0.12 + (slot % 4) * 0.22,
+          lane: slot < 4 ? 0 : 1,
+        });
+        lowTrafficItems++;
+      }
+    }
+  }
+  assert.equal(lowTrafficItems, 320);
+
+  const renderer = new Capytorio3DRenderer();
+  try {
+    const camX = capytorioGridToWorldX(0);
+    const camZ = capytorioGridToWorldZ(0);
+    renderer.sync(engine, camX, camZ, 0.016, 1.0, true, 26);
+
+    const pools = (
+      renderer as unknown as {
+        itemInstancedByShape: Record<CapytorioItemShape, THREE.InstancedMesh>;
+      }
+    ).itemInstancedByShape;
+
+    const plateMesh = pools.plate;
+    const expectedPlates = earlyPlates + 8;
+    assert.equal(
+      plateMesh.count,
+      expectedPlates,
+      'All iron + newly placed copper plates must render once pool grows past 2,048'
+    );
+    assert.ok(
+      plateMesh.instanceMatrix.count >= expectedPlates &&
+        plateMesh.instanceMatrix.count <= MAX_DYNAMIC_ITEM_SHAPE_CAPACITY,
+      `Plate pool should grow to power-of-2 capacity >= ${expectedPlates}, got ${plateMesh.instanceMatrix.count}`
+    );
+    assert.equal(plateMesh.visible, true);
+
+    // Verify near-camera copper_plate belt occupies the FIRST 8 slots (prioritized before outer-ring iron belts!)
+    const nearWx = capytorioGridToWorldX(nearGx);
+    const nearWz = capytorioGridToWorldZ(nearGz);
+    const halfTile = CAPYTORIO_TILE_SIZE * 0.55;
+    const mat4 = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    for (let i = 0; i < 8; i++) {
+      plateMesh.getMatrixAt(i, mat4);
+      pos.setFromMatrixPosition(mat4);
+      assert.ok(
+        Math.abs(pos.x - nearWx) <= halfTile && Math.abs(pos.z - nearWz) <= halfTile,
+        `Near-camera copper plate slot ${i} should be emitted before outer-ring belts (got x=${pos.x.toFixed(2)}, z=${pos.z.toFixed(2)})`
+      );
+    }
+
+    // Verify earlier outer-ring iron plates were preserved across the dynamic pool reallocation
+    let outerRendered = 0;
+    const minOuterWx = capytorioGridToWorldX(26) - halfTile;
+    for (let i = 8; i < plateMesh.count; i++) {
+      plateMesh.getMatrixAt(i, mat4);
+      pos.setFromMatrixPosition(mat4);
+      if (pos.x >= minOuterWx) outerRendered++;
+    }
+    assert.equal(
+      outerRendered,
+      earlyPlates,
+      'All outer-ring plates must remain intact after dynamic pool growth'
+    );
+
+    // Verify low-traffic radar shape pool grew past 256 to render all 320 items
+    const radarShape = resolveCapytorioItemShape('radar');
+    const radarMesh = pools[radarShape];
+    assert.equal(radarMesh.count, lowTrafficItems);
+    assert.ok(
+      radarMesh.instanceMatrix.count >= lowTrafficItems,
+      `Low-traffic pool (${radarShape}) should grow past 256 to >= 320, got ${radarMesh.instanceMatrix.count}`
+    );
+  } finally {
+    renderer.dispose();
   }
 });

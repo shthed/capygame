@@ -147,6 +147,8 @@ const _treeSampleScratch: CapytorioTreeSample = {
 const MAX_ORE_INSTANCES = CAPYTORIO_MAX_ORE_BUDGET;
 const MAX_BELT_INSTANCES = 3072;
 const MAX_CURVED_BELT_INSTANCES = 1024;
+/** Hard upper bound for dynamically grown per-shape item InstancedMesh pools (32,768 instances ≈ 2.4 MB). */
+export const MAX_DYNAMIC_ITEM_SHAPE_CAPACITY = 32768;
 /** Tree/ore prop rescan hysteresis (tiles); the scan radius is padded by the same amount to avoid pop-in. */
 const PROP_RESCAN_HYSTERESIS_TILES = 4;
 const MAX_TREE_INSTANCES = CAPYTORIO_MAX_TREE_BUDGET;
@@ -176,6 +178,11 @@ const _curvedLeftTierCounts: [number, number, number] = [0, 0, 0];
 const _curvedRightTierCounts: [number, number, number] = [0, 0, 0];
 const _itemPoseScratch: [number, number, number] = [0, 0, 0];
 const _tunnelRampScratch: [number, number] = [0, 0];
+type CapytorioBeltCurveShape = 'straight' | 'curve_from_left' | 'curve_from_right';
+const _outerBeltItemMachinesScratch: CapytorioMachine[] = [];
+const _outerBeltItemWxScratch: number[] = [];
+const _outerBeltItemWzScratch: number[] = [];
+const _outerBeltItemCurveScratch: CapytorioBeltCurveShape[] = [];
 const _dropOffsetScratch = { dx: 0, dz: 0 };
 const DIAGONAL_TURRET_FOOTPRINT = { width: 3, height: 3 } as const;
 const _shapeCounts = Object.fromEntries(
@@ -2916,7 +2923,7 @@ export class Capytorio3DRenderer {
         const meta = getCapytorioItemMeta(itemId);
         const shape = meta.shape ?? resolveCapytorioItemShape(itemId, meta.category);
         const idx = _shapeCounts[shape];
-        const instMesh = this.itemInstancedByShape[shape];
+        const instMesh = this.ensureItemShapePoolCapacity(shape, idx + 1);
         if (idx >= instMesh.instanceMatrix.count) return;
         _dummy.position.set(worldX, worldY, worldZ);
         _dummy.rotation.order = 'YXZ';
@@ -3348,6 +3355,128 @@ export class Capytorio3DRenderer {
       const shouldShow = m.count > 0;
       if (m.visible !== shouldShow) {
         m.visible = shouldShow;
+      }
+    }
+  }
+
+  /**
+   * Ensures the InstancedMesh pool for `shape` can hold at least `minRequired` instances,
+   * growing in power-of-2 steps up to `MAX_DYNAMIC_ITEM_SHAPE_CAPACITY` while preserving
+   * already-written matrices and colors for the current frame. Zero allocations in steady state.
+   */
+  private ensureItemShapePoolCapacity(
+    shape: CapytorioItemShape,
+    minRequired: number
+  ): THREE.InstancedMesh {
+    const current = this.itemInstancedByShape[shape];
+    const curCap = current.instanceMatrix.count;
+    if (minRequired <= curCap || curCap >= MAX_DYNAMIC_ITEM_SHAPE_CAPACITY) {
+      return current;
+    }
+    let nextCap = curCap > 0 ? curCap : 256;
+    while (nextCap < minRequired && nextCap < MAX_DYNAMIC_ITEM_SHAPE_CAPACITY) {
+      nextCap *= 2;
+    }
+    if (nextCap > MAX_DYNAMIC_ITEM_SHAPE_CAPACITY) {
+      nextCap = MAX_DYNAMIC_ITEM_SHAPE_CAPACITY;
+    }
+    const next = new THREE.InstancedMesh(current.geometry, current.material, nextCap);
+    next.frustumCulled = false;
+    next.count = 0;
+    next.visible = false;
+    next.castShadow = current.castShadow;
+    next.receiveShadow = current.receiveShadow;
+    next.userData.ignoreCameraFade = true;
+    _color.setHex(0xffffff);
+    next.setColorAt(0, _color);
+
+    const usedCount = _shapeCounts[shape];
+    if (usedCount > 0) {
+      (next.instanceMatrix.array as Float32Array).set(
+        (current.instanceMatrix.array as Float32Array).subarray(0, usedCount * 16)
+      );
+      if (current.instanceColor && next.instanceColor) {
+        (next.instanceColor.array as Float32Array).set(
+          (current.instanceColor.array as Float32Array).subarray(0, usedCount * 3)
+        );
+      }
+    }
+
+    this.root.remove(current);
+    current.dispose();
+    this.root.add(next);
+    this.itemInstancedByShape[shape] = next;
+    return next;
+  }
+
+  private emitMachineBeltItems(
+    engine: CapytorioFactoryEngine,
+    m: CapytorioMachine,
+    wx: number,
+    wz: number,
+    curveShape: CapytorioBeltCurveShape,
+    subPixelShrink: number
+  ): void {
+    const fwdDx = DIR_DX[m.dir];
+    const fwdDz = DIR_DZ[m.dir];
+    const rightDx = -fwdDz;
+    const rightDz = fwdDx;
+    const rotY = dirToRotY(m.dir);
+    for (let bi = 0; bi < m.beltItems.length; bi++) {
+      const bItem = m.beltItems[bi];
+      const meta = getCapytorioItemMeta(bItem.item);
+      const shape = meta.shape ?? resolveCapytorioItemShape(bItem.item, meta.category);
+      const stackH = Math.max(1, Math.min(4, bItem.stackCount ?? 1));
+      const idx = _shapeCounts[shape];
+      const instMesh = this.ensureItemShapePoolCapacity(shape, idx + stackH);
+      const maxCap = instMesh.instanceMatrix.count;
+      if (idx >= maxCap) continue;
+
+      const lane: 0 | 1 = bItem.lane === 1 ? 1 : 0;
+      const edge = bItem.edgeProgress ?? 0;
+      let localX: number;
+      let localZ: number;
+      let tangentYaw: number;
+      let rampYOffset = 0;
+      let rampPitch = 0;
+      if (m.type === 'splitter') {
+        const side: 0 | 1 = bItem.splitterSide !== undefined ? bItem.splitterSide : lane;
+        localX =
+          (side === 1 ? 1 : -1) * (CAPYTORIO_TILE_SIZE * 0.5) +
+          (lane === 1 ? BELT_LANE_OFFSET_M : -BELT_LANE_OFFSET_M);
+        localZ = (0.5 - bItem.progress) * CAPYTORIO_TILE_SIZE - edge * 0.42;
+        tangentYaw = 0;
+      } else {
+        evalBeltItemLocalPose(curveShape, lane, bItem.progress, _itemPoseScratch);
+        localX = _itemPoseScratch[0];
+        localZ = _itemPoseScratch[1] - edge * 0.42;
+        tangentYaw = _itemPoseScratch[2];
+        if (m.type === 'tunnel') {
+          evalUndergroundBeltItemRampPose(
+            engine.getTunnelRole(m),
+            bItem.progress,
+            _tunnelRampScratch
+          );
+          rampYOffset = _tunnelRampScratch[0];
+          rampPitch = _tunnelRampScratch[1];
+        }
+      }
+
+      const worldX = wx + rightDx * localX - fwdDx * localZ;
+      const worldZ = wz + rightDz * localX - fwdDz * localZ;
+      const baseWorldY = BELT_SURFACE_Y + rampYOffset - edge * edge * 0.065;
+      _color.setHex(meta.colorHex);
+      for (let sk = 0; sk < stackH; sk++) {
+        const sIdx = _shapeCounts[shape];
+        if (sIdx >= maxCap) break;
+        _dummy.position.set(worldX, baseWorldY + sk * 0.14, worldZ);
+        _dummy.rotation.order = 'YXZ';
+        _dummy.rotation.set(rampPitch - edge * 0.85, rotY + tangentYaw, 0);
+        _dummy.scale.setScalar(subPixelShrink);
+        _dummy.updateMatrix();
+        instMesh.setMatrixAt(sIdx, _dummy.matrix);
+        instMesh.setColorAt(sIdx, _color);
+        _shapeCounts[shape] = sIdx + 1;
       }
     }
   }
@@ -6232,6 +6361,14 @@ export class Capytorio3DRenderer {
     this.altModeRoot.visible = showAltMode;
     let altSpriteCount = 0;
     let dropArrowCount = 0;
+    const nearItemMeters = Math.min(
+      beltVisibleMeters,
+      Math.max(24 * CAPYTORIO_TILE_SIZE, altitudeRadius * 1.15)
+    );
+    _outerBeltItemMachinesScratch.length = 0;
+    _outerBeltItemWxScratch.length = 0;
+    _outerBeltItemWzScratch.length = 0;
+    _outerBeltItemCurveScratch.length = 0;
 
     if (useDetailedMachines || useDetailedBelts || renderItemsAtScale) {
     for (const [k, m] of engine.machines) {
@@ -6875,67 +7012,33 @@ export class Capytorio3DRenderer {
         dropArrowCount++;
       }
 
-      // Render rigid 1:1 items riding along straight, curved, or 2x1 splitter lanes (zero shape distortion)
+      // Render rigid 1:1 items riding along straight, curved, or 2x1 splitter lanes (zero shape distortion).
+      // Emit near-camera belts immediately and defer outer-ring belts so nearby items always fill the pool first.
       if (renderItemsAtScale && m.beltItems.length > 0) {
-        for (let bi = 0; bi < m.beltItems.length; bi++) {
-          const bItem = m.beltItems[bi];
-          const meta = getCapytorioItemMeta(bItem.item);
-          const shape = meta.shape ?? resolveCapytorioItemShape(bItem.item, meta.category);
-          const instMesh = this.itemInstancedByShape[shape];
-          const maxCap = instMesh.instanceMatrix.count;
-          const idx = _shapeCounts[shape];
-          if (idx >= maxCap) continue;
-
-          const lane: 0 | 1 = bItem.lane === 1 ? 1 : 0;
-          const edge = bItem.edgeProgress ?? 0;
-          let localX: number;
-          let localZ: number;
-          let tangentYaw: number;
-          let rampYOffset = 0;
-          let rampPitch = 0;
-          if (m.type === 'splitter') {
-            const side: 0 | 1 = bItem.splitterSide !== undefined ? bItem.splitterSide : lane;
-            localX =
-              (side === 1 ? 1 : -1) * (CAPYTORIO_TILE_SIZE * 0.5) +
-              (lane === 1 ? BELT_LANE_OFFSET_M : -BELT_LANE_OFFSET_M);
-            localZ = (0.5 - bItem.progress) * CAPYTORIO_TILE_SIZE - edge * 0.42;
-            tangentYaw = 0;
-          } else {
-            evalBeltItemLocalPose(curveShape, lane, bItem.progress, _itemPoseScratch);
-            localX = _itemPoseScratch[0];
-            localZ = _itemPoseScratch[1] - edge * 0.42;
-            tangentYaw = _itemPoseScratch[2];
-            if (m.type === 'tunnel') {
-              evalUndergroundBeltItemRampPose(
-                engine.getTunnelRole(m),
-                bItem.progress,
-                _tunnelRampScratch
-              );
-              rampYOffset = _tunnelRampScratch[0];
-              rampPitch = _tunnelRampScratch[1];
-            }
-          }
-
-          const worldX = wx + rightDx * localX - fwdDx * localZ;
-          const worldZ = wz + rightDz * localX - fwdDz * localZ;
-          const baseWorldY = BELT_SURFACE_Y + rampYOffset - edge * edge * 0.065;
-          const stackH = Math.max(1, Math.min(4, bItem.stackCount ?? 1));
-          _color.setHex(meta.colorHex);
-          for (let sk = 0; sk < stackH; sk++) {
-            const sIdx = _shapeCounts[shape];
-            if (sIdx >= maxCap) break;
-            _dummy.position.set(worldX, baseWorldY + sk * 0.14, worldZ);
-            _dummy.rotation.order = 'YXZ';
-            _dummy.rotation.set(rampPitch - edge * 0.85, rotY + tangentYaw, 0);
-            _dummy.scale.setScalar(subPixelShrink);
-            _dummy.updateMatrix();
-            instMesh.setMatrixAt(sIdx, _dummy.matrix);
-            instMesh.setColorAt(sIdx, _color);
-            _shapeCounts[shape] = sIdx + 1;
-          }
+        if (Math.abs(wx - camX) <= nearItemMeters && Math.abs(wz - camZ) <= nearItemMeters) {
+          this.emitMachineBeltItems(engine, m, wx, wz, curveShape, subPixelShrink);
+        } else {
+          _outerBeltItemMachinesScratch.push(m);
+          _outerBeltItemWxScratch.push(wx);
+          _outerBeltItemWzScratch.push(wz);
+          _outerBeltItemCurveScratch.push(curveShape);
         }
       }
     }
+    for (let oi = 0; oi < _outerBeltItemMachinesScratch.length; oi++) {
+      this.emitMachineBeltItems(
+        engine,
+        _outerBeltItemMachinesScratch[oi],
+        _outerBeltItemWxScratch[oi],
+        _outerBeltItemWzScratch[oi],
+        _outerBeltItemCurveScratch[oi],
+        subPixelShrink
+      );
+    }
+    _outerBeltItemMachinesScratch.length = 0;
+    _outerBeltItemWxScratch.length = 0;
+    _outerBeltItemWzScratch.length = 0;
+    _outerBeltItemCurveScratch.length = 0;
     }
 
     // Hide unused pooled Alt-Mode sprites & drop-lane chevrons
@@ -6964,8 +7067,8 @@ export class Capytorio3DRenderer {
         }
         const meta = getCapytorioItemMeta(sp.item);
         const shape = meta.shape ?? resolveCapytorioItemShape(sp.item, meta.category);
-        const instMesh = this.itemInstancedByShape[shape];
         const idx = _shapeCounts[shape];
+        const instMesh = this.ensureItemShapePoolCapacity(shape, idx + 1);
         if (idx >= instMesh.instanceMatrix.count) continue;
 
         _dummy.position.set(
@@ -7195,7 +7298,7 @@ export class Capytorio3DRenderer {
       inst.count = nextCount;
       inst.visible = true;
       itemsDrawn += nextCount;
-      // Upload only the used prefix of the 2048-slot buffers via preallocated ranges (no per-frame allocation).
+      // Upload only the used prefix of each shape's dynamic pool via preallocated ranges (no per-frame allocation).
       const matRange = this.itemMatUpdateRanges[sIdx];
       matRange.count = nextCount * 16;
       inst.instanceMatrix.updateRanges.length = 0;
