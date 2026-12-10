@@ -358,7 +358,8 @@ export type CapytorioAutopilotTutorialKind =
   | 'rail_network'
   | 'nuclear_power'
   | CapytorioPlanetAutopilotTutorialKind
-  | CapytorioSpaceShipAutopilotTutorialKind;
+  | CapytorioSpaceShipAutopilotTutorialKind
+  | 'bio_world';
 
 export type CapytorioSystemsAutopilotTutorialKind =
   | 'logistics_network'
@@ -384,6 +385,7 @@ const VALID_AUTOPILOT_TUTORIAL_KINDS: ReadonlySet<string> = new Set<CapytorioAut
   'swamp_world',
   'penguin_world',
   'space_ship',
+  'bio_world',
 ]);
 
 /** Returns true when `value` is a recognized Capytorio Autopilot tutorial kind. */
@@ -437,6 +439,13 @@ export function isSpaceShipAutopilotTutorialId(
   tutorialId: CapytorioAutopilotTutorialKind | undefined
 ): tutorialId is CapytorioSpaceShipAutopilotTutorialKind {
   return tutorialId === 'space_ship';
+}
+
+/** Returns true for the 4-phase Living Bio-World autopilot tutorial. */
+export function isBioWorldAutopilotTutorialId(
+  tutorialId: CapytorioAutopilotTutorialKind | undefined
+): tutorialId is 'bio_world' {
+  return tutorialId === 'bio_world';
 }
 
 /**
@@ -652,6 +661,16 @@ export interface StarterTutorialSpaceShipTelemetry {
   scheduleStops: number;
 }
 
+export interface StarterTutorialBioWorldTelemetry {
+  beeJobsCompleted: number;
+  staffedWorkshops: number;
+  workshopProducedGears: number;
+  hiveHoneyLevel: number;
+  pollinatedFruitCount: number;
+  tetheredMiners: number;
+  beltOreDelivered: number;
+}
+
 export interface StarterTutorialSnapshot {
   tutorialId?: CapytorioAutopilotTutorialKind;
   status: StarterTutorialStatus;
@@ -676,6 +695,7 @@ export interface StarterTutorialSnapshot {
   systems?: StarterTutorialSystemsTelemetry | null;
   planet?: StarterTutorialPlanetTelemetry | null;
   spaceShip?: StarterTutorialSpaceShipTelemetry | null;
+  bioWorld?: StarterTutorialBioWorldTelemetry | null;
   blockedReason: string | null;
   canUndoStep?: boolean;
   nextUndoStepLabel?: string | null;

@@ -738,12 +738,16 @@ export class CapytorioPlayController {
         targetEngine.applyMapGenConfig(prevEngine.getMapGenConfig(), true);
         targetEngine.freeBuildMode = prevEngine.freeBuildMode;
         targetEngine.beltEndSpillEnabled = prevEngine.beltEndSpillEnabled;
+        targetEngine.applyBioWorldSettings(prevEngine.bioSettings);
       }
       targetEngine.sausageDogsEnabled = surfaceId === 'capys_world';
       targetEngine.setPeacefulSausageDogs(Boolean(this.host.settings.capytorioPeacefulSausageDogs));
       targetEngine.setMaxSausageDogLength(this.host.settings.capytorioMaxSausageDogLength ?? 24);
       universe.registerSurface(surfaceId, targetEngine, true);
     } else if (targetEngine) {
+      if (prevEngine && prevEngine !== targetEngine) {
+        targetEngine.applyBioWorldSettings(prevEngine.bioSettings);
+      }
       universe.switchActiveSurface(surfaceId);
     } else {
       return { ok: false, reason: `Surface ${surfaceId} is not available` };
@@ -1352,6 +1356,8 @@ export class CapytorioPlayController {
       universe.setPhysicalSurfaceId(planetId);
       let targetEngine = universe.getSurfaceEngine(planetId);
       const peacefulSetting = Boolean(this.host.settings.capytorioPeacefulSausageDogs);
+      if (prevViewedEngine) prevViewedEngine.bioTutorialActive = false;
+      if (prevPhysicalEngine) prevPhysicalEngine.bioTutorialActive = false;
       prevViewedEngine?.sausageDogSystem?.setAutopilotTutorialActive(false);
       prevPhysicalEngine?.sausageDogSystem?.setAutopilotTutorialActive(false);
 
@@ -1375,9 +1381,11 @@ export class CapytorioPlayController {
           targetEngine.copySharedPlayerStateFrom(prevPhysicalEngine);
           targetEngine.freeBuildMode = prevPhysicalEngine.freeBuildMode;
           targetEngine.beltEndSpillEnabled = prevPhysicalEngine.beltEndSpillEnabled;
+          targetEngine.applyBioWorldSettings(prevPhysicalEngine.bioSettings);
         }
         targetEngine.setPeacefulSausageDogs(peacefulSetting);
         targetEngine.setMaxSausageDogLength(this.host.settings.capytorioMaxSausageDogLength ?? 24);
+        targetEngine.bioTutorialActive = false;
         targetEngine.sausageDogSystem?.setAutopilotTutorialActive(false);
         universe.registerSurface(planetId, targetEngine, true);
       } else {
@@ -1390,10 +1398,12 @@ export class CapytorioPlayController {
           targetEngine.copySharedPlayerStateFrom(prevPhysicalEngine);
           targetEngine.freeBuildMode = prevPhysicalEngine.freeBuildMode;
           targetEngine.beltEndSpillEnabled = prevPhysicalEngine.beltEndSpillEnabled;
+          targetEngine.applyBioWorldSettings(prevPhysicalEngine.bioSettings);
         }
         targetEngine.sausageDogsEnabled = planetId === 'capys_world';
         targetEngine.setPeacefulSausageDogs(peacefulSetting);
         targetEngine.setMaxSausageDogLength(this.host.settings.capytorioMaxSausageDogLength ?? 24);
+        targetEngine.bioTutorialActive = false;
         targetEngine.sausageDogSystem?.setAutopilotTutorialActive(false);
         universe.switchActiveSurface(planetId);
       }
@@ -1878,6 +1888,7 @@ export class CapytorioPlayController {
         ? tutorialKind
         : null;
     const isSpaceShip = tutorialKind === 'space_ship';
+    const isBioWorld = tutorialKind === 'bio_world';
 
     if (this.host.capytorioStarterTutorial) {
       this.host.capytorioStarterTutorial.stop();
@@ -1988,7 +1999,10 @@ export class CapytorioPlayController {
                             ? snap.actionDetail || 'Penguin World Online — Heated Cryogenic Plants crafting Science!'
                             : isSpaceShip
                               ? snap.actionDetail || 'Transport Ship Online — Interplanetary schedule running live!'
-                              : 'Starter Factory Online — Gears, Belts & Inserters are running live!'
+                              : isBioWorld
+                                ? snap.actionDetail ||
+                                  'Living Bio-World Online — Bees, Honey Hive, Bandana Workshop & Sausage-Dog Miner active!'
+                                : 'Starter Factory Online — Gears, Belts & Inserters are running live!'
         );
       },
     };
@@ -2137,13 +2151,21 @@ export class CapytorioPlayController {
                       : null,
                   ] as const
               )
-            : await Promise.all([
-                this.host.ensureCapytorioLoaded(),
-                import('../tutorial/CapytorioStarterTutorialRunner'),
-              ]).then(
-                ([eng, mod]) =>
-                  [eng, eng ? new mod.CapytorioStarterTutorialRunner(eng, host) : null] as const
-              );
+            : isBioWorld
+              ? await Promise.all([
+                  this.host.ensureCapytorioLoaded(),
+                  import('../tutorial/bio/CapytorioBioWorldTutorialRunner'),
+                ]).then(([eng, mod]) => [
+                  eng,
+                  eng ? new mod.CapytorioBioWorldTutorialRunner(eng, host) : null,
+                ] as const)
+              : await Promise.all([
+                  this.host.ensureCapytorioLoaded(),
+                  import('../tutorial/CapytorioStarterTutorialRunner'),
+                ]).then(
+                  ([eng, mod]) =>
+                    [eng, eng ? new mod.CapytorioStarterTutorialRunner(eng, host) : null] as const
+                );
       engine = pair[0];
       runner = pair[1];
     }
@@ -2161,6 +2183,9 @@ export class CapytorioPlayController {
     this.activeTutorialKind = tutorialKind;
     this.host.capytorioStarterTutorial = runner;
     const snap = runner.start();
+    if (isBioWorld && snap.status !== 'blocked') {
+      this.host.capytorioRenderer?.setVisualTheme('bio');
+    }
     if (isCoalPower && snap.status === 'blocked') {
       // End Coal Power Tutorial cleanly on maps missing Water or Coal
       this.host.capytorioStarterTutorial = null;
@@ -2222,7 +2247,8 @@ export class CapytorioPlayController {
     this.ensureTutorialInspectToolActive();
     this.host.capytorioStarterTutorial.resume();
     this.host.capytorioEngine?.sausageDogSystem?.setAutopilotTutorialActive(
-      this.host.capytorioStarterTutorial.isRunning()
+      this.host.capytorioStarterTutorial.isRunning() &&
+        !this.host.capytorioEngine.bioTutorialActive
     );
   }
 
@@ -2251,6 +2277,9 @@ export class CapytorioPlayController {
       this.host.capytorioStarterTutorial = null;
     }
     this.activeTutorialKind = null;
+    if (this.host.capytorioEngine) {
+      this.host.capytorioEngine.bioTutorialActive = false;
+    }
     this.host.capytorioEngine?.sausageDogSystem?.setAutopilotTutorialActive(false);
     this.host.capytorioRenderer?.setAutopilotTargetBeacon(null, null, 'build', 0);
     if (hadActive) {
@@ -6599,7 +6628,9 @@ export class CapytorioPlayController {
         this.host.heroLocalPos.x,
         this.host.heroLocalPos.z
       );
-      this.host.capytorioEngine.sausageDogSystem?.setAutopilotTutorialActive(tutorialActive);
+      this.host.capytorioEngine.sausageDogSystem?.setAutopilotTutorialActive(
+        tutorialActive && !this.host.capytorioEngine.bioTutorialActive
+      );
       if (tutorialInteractive) {
         this.ensureTutorialInspectToolActive();
       }
@@ -7950,9 +7981,9 @@ export class CapytorioPlayController {
     // (paused while autopilot is running; chest auto-collection can be turned OFF in Capytorio Settings for Factorio manual pickup)
     const tutorialRunning = Boolean(this.host.capytorioStarterTutorial?.isRunning());
     const safeDt = Math.max(dt, 0.016);
-    this.host.capytorioEngine.peacefulSausageDogs = Boolean(
-      this.host.settings.capytorioPeacefulSausageDogs
-    );
+    this.host.capytorioEngine.peacefulSausageDogs =
+      Boolean(this.host.settings.capytorioPeacefulSausageDogs) &&
+      !this.host.capytorioEngine.bioTutorialActive;
     this.host.capytorioEngine.maxSausageDogLength =
       this.host.settings.capytorioMaxSausageDogLength ?? 24;
     this.host.capytorioEngine.tutorialSausageDogPause = tutorialRunning;

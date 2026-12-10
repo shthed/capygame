@@ -187,6 +187,17 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       add('src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorials.test.ts');
       continue;
     }
+    if (file.startsWith('src/capygame/capytorio/tutorial/bio/')) {
+      add('src/capygame/capytorio/tutorial/bio/CapytorioBioWorldTutorial.test.ts');
+      continue;
+    }
+    if (file.startsWith('src/capygame/capytorio/bio/')) {
+      add(
+        'src/capygame/capytorio/bio/CapytorioBioWorld.test.ts',
+        'src/capygame/capytorio/tutorial/bio/CapytorioBioWorldTutorial.test.ts'
+      );
+      continue;
+    }
     if (
       file.startsWith('src/capygame/capytorio/tutorial/planets/lava/') ||
       file.startsWith('src/capygame/capytorio/tutorial/planets/zappy/') ||
@@ -305,7 +316,8 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
         'src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorials.test.ts',
         'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts',
         'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts',
-        'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts'
+        'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts',
+        'src/capygame/capytorio/tutorial/bio/CapytorioBioWorldTutorial.test.ts'
       );
       continue;
     }

@@ -6318,6 +6318,7 @@ export const CapyGameView: React.FC = () => {
       swamp_world: 'Swamp World Bio-Factory Autopilot starting...',
       penguin_world: 'Penguin World Cryo-Thermal Outpost Autopilot starting...',
       space_ship: 'Space Platform Transport Ship Autopilot starting...',
+      bio_world: 'Living Bio-World Autopilot starting...',
     };
     showToast(toastByKind[tutorialKind] ?? 'Capytorio Autopilot starting...');
     void mgr
@@ -6471,8 +6472,8 @@ export const CapyGameView: React.FC = () => {
       handleStartCapytorioStarterAutopilot('penguin_world');
       return;
     }
-    if (tutorial.launchTarget === 'capytorio_space_ship_autopilot') {
-      handleStartCapytorioStarterAutopilot('space_ship');
+    if (tutorial.launchTarget === 'capytorio_bio_world_autopilot') {
+      handleStartCapytorioStarterAutopilot('bio_world');
       return;
     }
 

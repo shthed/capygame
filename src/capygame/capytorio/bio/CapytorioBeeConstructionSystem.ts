@@ -137,6 +137,31 @@ export class CapytorioBeeConstructionSystem {
     return null;
   }
 
+  /**
+   * Cancels and removes any active construction job covering tile `(gx, gz)`,
+   * returning assigned Starter Companion Bees cleanly to idle state with zero allocations.
+   */
+  public cancelJobAtTile(gx: number, gz: number): CapytorioBeeConstructionJob | null {
+    for (let i = 0; i < this.jobs.length; i++) {
+      const j = this.jobs[i];
+      if (gx >= j.gx && gx < j.gx + j.width && gz >= j.gz && gz < j.gz + j.height) {
+        for (let k = i; k < this.jobs.length - 1; k++) {
+          this.jobs[k] = this.jobs[k + 1];
+        }
+        this.jobs.pop();
+        for (let b = 0; b < STARTER_COMPANION_BEE_COUNT; b++) {
+          if (this.starterBeeJobId[b] === j.id) {
+            this.starterBeeJobId[b] = -1;
+            this.starterBeeState[b] = STARTER_BEE_IDLE;
+            this.starterBeeWeldActive[b] = 0;
+          }
+        }
+        return j;
+      }
+    }
+    return null;
+  }
+
   public enqueueJob(params: {
     gx: number;
     gz: number;

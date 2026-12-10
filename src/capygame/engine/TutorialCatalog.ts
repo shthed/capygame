@@ -19,7 +19,7 @@ export type TutorialLaunchTarget =
   | 'capytorio_zappy_world_autopilot'
   | 'capytorio_swamp_world_autopilot'
   | 'capytorio_penguin_world_autopilot'
-  | 'capytorio_space_ship_autopilot'
+  | 'capytorio_bio_world_autopilot'
   | 'genesis_setup';
 
 export interface TutorialStep {
@@ -540,34 +540,27 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     ],
   },
   {
-    id: 'capytorio_space_ship_autopilot',
-    title: 'Space Platform Transport Ship (Autopilot)',
-    badge: 'Space Ship',
+    id: 'capytorio_bio_world_autopilot',
+    title: 'Living Bio-World (Autopilot)',
+    badge: 'Autopilot',
     summary:
-      'Watch your Capybara assemble a self-sustaining interplanetary Space Platform transport ship with zero-pole conductive hull power, bow Gun Turrets + onboard ammo line, Asteroid Collectors & Crushers, twin stern Thrusters, orbital requests, and an automated round-trip schedule.',
-    durationLabel: '5 phases · Interactive',
-    launchTarget: 'capytorio_space_ship_autopilot',
+      'Watch your Capybara construct a Living Bio-World meadow: 4 Starter Companion Bees physically build a Bio Workshop, tame and assign a Friendly Kennel bandana dog to staff it, pollinate blooming citrus trees into Honey & fallen oranges at a Beehive Beeport, and tether an Uncommon Sausage-Dog Miner onto ore feeding a Sausage-Dog Belt.',
+    durationLabel: '4 phases · Interactive',
+    launchTarget: 'capytorio_bio_world_autopilot',
     steps: [
       {
-        id: 'ship_hull_and_power',
-        title: 'Expand Conductive Hull, Solar Wings & Attached Cargo Bay',
+        id: 'bio_world_bees_and_workshop',
+        title: 'Starter Bees Build Bio Workshop & Assign Bandana Dog',
         instruction:
-          'Creates or adopts a dedicated transport Space Platform in Capys World orbit, expands a contiguous Space Platform Foundation hull (zero electric poles needed), mounts Solar Panel wings, and attaches a 4x4 Cargo Bay to expand hub storage.',
-        controlHint: 'Remote View · Pause / 0.1x–4x / Take Over Anytime',
+          'Queues a real Bio Workshop for your 4 Starter Companion Bees to construct physically, then walks to the Friendly Meadow Kennel to tame, leash, and assign a bandana Sausage Dog to staff the workshop and craft Iron Gears.',
+        controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
       },
       {
-        id: 'ship_defense_and_propellants',
-        title: 'Arm Bow Gun Turrets & Build Asteroid Crusher + Propellant Deck',
+        id: 'bio_world_pollination_and_miner',
+        title: 'Citrus Grove Honey Hive & Tethered Sausage-Dog Miner',
         instruction:
-          'Installs bow Gun Turrets fed by an onboard Metallic Asteroid -> Iron Plate -> Firearm Magazine line, plus Oxide and Carbonic Crushers feeding Chemical Plants for Thruster Fuel and Thruster Oxidizer into twin daisy-chained 4x5 stern Thrusters.',
-        controlHint: 'Zero-Pole Conductive Power · Bow Turret Defense',
-      },
-      {
-        id: 'ship_orbital_schedule',
-        title: 'Configure Orbital Cargo Requests & Run Round-Trip Schedule',
-        instruction:
-          'Links Rocket Silo launches and Cargo Landing Pad drop-pods with orbital requests, then configures a 2-stop automated schedule between Capys World and Lava World and completes a live interplanetary round-trip.',
-        controlHint: 'Live Scheduled Transit · Capys World <-> Lava World',
+          'Places a powered Beehive Beeport beside blooming citrus trees so Forager Bees pollinate fallen oranges and brew Honey, then leashes and tethers a second bandana dog onto an Uncommon Electric Mining Drill to ripple-deliver ore onto a Sausage-Dog Belt.',
+        controlHint: 'Live Bees · Honey Fuel · Tethered Ripple-Ore Miner',
       },
     ],
   },
@@ -721,7 +714,7 @@ export function isCapytorioTutorial(tutorial: Pick<CapyTutorial, 'launchTarget'>
     tutorial.launchTarget === 'capytorio_zappy_world_autopilot' ||
     tutorial.launchTarget === 'capytorio_swamp_world_autopilot' ||
     tutorial.launchTarget === 'capytorio_penguin_world_autopilot' ||
-    tutorial.launchTarget === 'capytorio_space_ship_autopilot'
+    tutorial.launchTarget === 'capytorio_bio_world_autopilot'
   );
 }
 

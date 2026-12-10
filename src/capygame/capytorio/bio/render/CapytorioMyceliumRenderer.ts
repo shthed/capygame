@@ -62,6 +62,7 @@ export class CapytorioMyceliumRenderer {
   private readonly pulseMesh: THREE.InstancedMesh;
 
   public activeVeinEdgeCount = 0;
+  private disposed = false;
 
   constructor() {
     this.root.name = 'CapytorioMyceliumNetwork';
@@ -96,9 +97,37 @@ export class CapytorioMyceliumRenderer {
     brightHighlight: boolean;
     previewOriginWorld?: { x: number; z: number } | null;
     previewTargets?: readonly ElectricPoleNode[];
+    surfaceId?: string;
   }): void {
+    if (this.disposed) return;
     const { edges, getNetworkSatisfaction01, getTerrainYAtWorld, timeSec, brightHighlight } =
       params;
+    const safeTimeSec = Number.isFinite(timeSec) ? timeSec : 0;
+    const sid = params.surfaceId ?? 'capys_world';
+    let healthyR = 0.2;
+    let healthyG = 0.92;
+    let healthyB = 0.84;
+    if (sid === 'lava_world') {
+      healthyR = 0.96;
+      healthyG = 0.48;
+      healthyB = 0.16;
+    } else if (sid === 'swamp_world') {
+      healthyR = 0.42;
+      healthyG = 0.94;
+      healthyB = 0.34;
+    } else if (sid === 'zappy_world') {
+      healthyR = 0.22;
+      healthyG = 0.78;
+      healthyB = 0.98;
+    } else if (sid === 'penguin_world') {
+      healthyR = 0.56;
+      healthyG = 0.88;
+      healthyB = 0.98;
+    } else if (sid.startsWith('space_platform')) {
+      healthyR = 0.36;
+      healthyG = 0.86;
+      healthyB = 0.98;
+    }
 
     // Brighten subterranean mycelium web cleanly whenever holding or hovering a mushroom!
     this.veinMat.opacity = brightHighlight ? 0.96 : 0.72;
@@ -123,11 +152,11 @@ export class CapytorioMyceliumRenderer {
       const wanderAmp = Math.min(0.85, len * 0.08);
       const phaseSeed = (e.nodeAId * 13 + e.nodeBId * 7) * 0.37;
 
-      // Color reacts smoothly: cyan-teal healthy -> pulsing amber brownout -> dim red unpowered
-      const pulse = 0.72 + 0.28 * Math.sin(timeSec * (1.8 + sat * 2.4) + phaseSeed);
-      let r = 0.2;
-      let g = 0.92;
-      let b = 0.84;
+      // Color reacts smoothly: surface bioluminescent healthy -> pulsing amber brownout -> dim red unpowered
+      const pulse = 0.72 + 0.28 * Math.sin(safeTimeSec * (1.8 + sat * 2.4) + phaseSeed);
+      let r = healthyR;
+      let g = healthyG;
+      let b = healthyB;
       if (sat < 0.05) {
         r = 0.95;
         g = 0.24;
@@ -175,7 +204,7 @@ export class CapytorioMyceliumRenderer {
 
       // Traveling bioluminescent nutrient pulse bead gliding along the underground hypha!
       if (pulseIdx < MAX_PULSE_NODES && sat > 0.05) {
-        const pt = (timeSec * (0.28 + sat * 0.35) + (ei * 0.173) % 1) % 1;
+        const pt = (safeTimeSec * (0.28 + sat * 0.35) + (ei * 0.173) % 1) % 1;
         const pw = Math.sin(pt * Math.PI * 2 + phaseSeed) * Math.sin(pt * Math.PI) * wanderAmp;
         const px = ax + dx * pt + perpX * pw;
         const pz = az + dz * pt + perpZ * pw;
@@ -246,6 +275,8 @@ export class CapytorioMyceliumRenderer {
   }
 
   public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.veinGeo.dispose();
     this.veinMat.dispose();
     this.previewGeo.dispose();

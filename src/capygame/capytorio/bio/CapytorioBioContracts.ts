@@ -314,3 +314,177 @@ export function isCapytorioSausageDogMinerVariant(
     quality !== 'normal'
   );
 }
+
+export type CapytorioBioCrewSpecies =
+  | 'meadow_dog'
+  | 'lava_dog'
+  | 'swamp_dog'
+  | 'zappy_dog'
+  | 'penguin_crew'
+  | 'orbital_helmet_crew';
+
+export interface CapytorioBioCrewProfile {
+  readonly surfaceId: string;
+  readonly species: CapytorioBioCrewSpecies;
+  readonly displayName: string;
+  readonly hasNativeShiftKennels: boolean;
+  readonly preferredFruitItem: CapytorioItemId;
+  readonly wearsSpaceHelmet: boolean;
+  readonly isPenguinBody: boolean;
+  readonly coatHex: number;
+  readonly accentCoatHex: number;
+  readonly snoutHex: number;
+  readonly pawHex: number;
+  readonly bellyHex: number;
+  readonly collarHex: number;
+  readonly stripeEmissiveHex: number;
+  readonly emissiveIntensity: number;
+  readonly beeBodyHex: number;
+  readonly beeEmissiveHex: number;
+}
+
+export const CAPYTORIO_BIO_CREW_PROFILES: Readonly<
+  Record<
+    'capys_world' | 'lava_world' | 'swamp_world' | 'zappy_world' | 'penguin_world' | 'space_platform',
+    CapytorioBioCrewProfile
+  >
+> = Object.freeze({
+  capys_world: Object.freeze({
+    surfaceId: 'capys_world',
+    species: 'meadow_dog',
+    displayName: 'Meadow Sausage-Dog Crew',
+    hasNativeShiftKennels: true,
+    preferredFruitItem: 'orange' as CapytorioItemId,
+    wearsSpaceHelmet: false,
+    isPenguinBody: false,
+    coatHex: 0xd97706,
+    accentCoatHex: 0x451a03,
+    snoutHex: 0xd97706,
+    pawHex: 0x3b1a07,
+    bellyHex: 0xfde68a,
+    collarHex: 0xdc2626,
+    stripeEmissiveHex: 0x000000,
+    emissiveIntensity: 0,
+    beeBodyHex: 0xfacc15,
+    beeEmissiveHex: 0xca8a04,
+  }),
+  lava_world: Object.freeze({
+    surfaceId: 'lava_world',
+    species: 'lava_dog',
+    displayName: 'Lava Mega-Dog Crew',
+    hasNativeShiftKennels: false,
+    preferredFruitItem: 'orange' as CapytorioItemId,
+    wearsSpaceHelmet: false,
+    isPenguinBody: false,
+    coatHex: 0x2c2524,
+    accentCoatHex: 0x1c1917,
+    snoutHex: 0x3f3430,
+    pawHex: 0x18181b,
+    bellyHex: 0xff6b1a,
+    collarHex: 0xff5a1f,
+    stripeEmissiveHex: 0xea580c,
+    emissiveIntensity: 0.42,
+    beeBodyHex: 0xfb923c,
+    beeEmissiveHex: 0xea580c,
+  }),
+  swamp_world: Object.freeze({
+    surfaceId: 'swamp_world',
+    species: 'swamp_dog',
+    displayName: 'Swamp Marsh-Hound Crew',
+    hasNativeShiftKennels: false,
+    preferredFruitItem: 'yuzu_melon' as CapytorioItemId,
+    wearsSpaceHelmet: false,
+    isPenguinBody: false,
+    coatHex: 0x4d7c3f,
+    accentCoatHex: 0x264628,
+    snoutHex: 0x5c8c4a,
+    pawHex: 0x1e3a24,
+    bellyHex: 0xa3e635,
+    collarHex: 0x34d399,
+    stripeEmissiveHex: 0x22c55e,
+    emissiveIntensity: 0.3,
+    beeBodyHex: 0xa3e635,
+    beeEmissiveHex: 0x65a30d,
+  }),
+  zappy_world: Object.freeze({
+    surfaceId: 'zappy_world',
+    species: 'zappy_dog',
+    displayName: 'Static-Fur Zappy Crew',
+    hasNativeShiftKennels: false,
+    preferredFruitItem: 'orange' as CapytorioItemId,
+    wearsSpaceHelmet: false,
+    isPenguinBody: false,
+    coatHex: 0xb45309,
+    accentCoatHex: 0x312e81,
+    snoutHex: 0xd97706,
+    pawHex: 0x1e1b4b,
+    bellyHex: 0x38bdf8,
+    collarHex: 0x22d3ee,
+    stripeEmissiveHex: 0x06b6d4,
+    emissiveIntensity: 0.36,
+    beeBodyHex: 0x38bdf8,
+    beeEmissiveHex: 0x0284c7,
+  }),
+  penguin_world: Object.freeze({
+    surfaceId: 'penguin_world',
+    species: 'penguin_crew',
+    displayName: 'Tuxedo Penguin Crew',
+    hasNativeShiftKennels: false,
+    preferredFruitItem: 'orange' as CapytorioItemId,
+    wearsSpaceHelmet: false,
+    isPenguinBody: true,
+    coatHex: 0x181c24,
+    accentCoatHex: 0x0f172a,
+    snoutHex: 0xf97316,
+    pawHex: 0xf97316,
+    bellyHex: 0xf8fafc,
+    collarHex: 0xe11d48,
+    stripeEmissiveHex: 0x000000,
+    emissiveIntensity: 0,
+    beeBodyHex: 0x93c5fd,
+    beeEmissiveHex: 0x38bdf8,
+  }),
+  space_platform: Object.freeze({
+    surfaceId: 'space_platform',
+    species: 'orbital_helmet_crew',
+    displayName: 'Orbital Helmet Crew',
+    hasNativeShiftKennels: false,
+    preferredFruitItem: 'orange' as CapytorioItemId,
+    wearsSpaceHelmet: true,
+    isPenguinBody: false,
+    coatHex: 0xc26a08,
+    accentCoatHex: 0x451a03,
+    snoutHex: 0xc26a08,
+    pawHex: 0x334155,
+    bellyHex: 0xfef3c7,
+    collarHex: 0x38bdf8,
+    stripeEmissiveHex: 0x000000,
+    emissiveIntensity: 0,
+    beeBodyHex: 0xfde047,
+    beeEmissiveHex: 0x38bdf8,
+  }),
+});
+
+export const FALLBACK_OFFWORLD_BIO_CREW_PROFILE: CapytorioBioCrewProfile = Object.freeze({
+  ...CAPYTORIO_BIO_CREW_PROFILES.capys_world,
+  surfaceId: 'fallback',
+  hasNativeShiftKennels: false,
+});
+
+/**
+ * Resolves the canonical Multi-Planet Bio Crew profile for any surface ID with zero heap allocations.
+ * Empty/nullish surfaceId resolves safely to Capys World; unrecognized non-empty surface IDs
+ * resolve safely to Meadow Dog visuals with `hasNativeShiftKennels: false` so off-world surfaces never deadlock.
+ */
+export function getBioCrewProfileForSurface(
+  surfaceId?: string | null
+): CapytorioBioCrewProfile {
+  if (!surfaceId || surfaceId === 'capys_world') return CAPYTORIO_BIO_CREW_PROFILES.capys_world;
+  if (surfaceId === 'lava_world') return CAPYTORIO_BIO_CREW_PROFILES.lava_world;
+  if (surfaceId === 'swamp_world') return CAPYTORIO_BIO_CREW_PROFILES.swamp_world;
+  if (surfaceId === 'zappy_world') return CAPYTORIO_BIO_CREW_PROFILES.zappy_world;
+  if (surfaceId === 'penguin_world') return CAPYTORIO_BIO_CREW_PROFILES.penguin_world;
+  if (surfaceId.startsWith('space_platform')) return CAPYTORIO_BIO_CREW_PROFILES.space_platform;
+  return FALLBACK_OFFWORLD_BIO_CREW_PROFILE;
+}
+

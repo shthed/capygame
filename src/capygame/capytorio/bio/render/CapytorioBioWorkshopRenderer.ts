@@ -30,6 +30,7 @@ import {
   type CapytorioRecipeId,
 } from '../../core/CapytorioData';
 import type { CapytorioSharedItemPoolWriter } from '../../dogs/CapytorioDogContracts';
+import { getBioCrewProfileForSurface } from '../CapytorioBioContracts';
 import type { CapytorioDogMinerSystem } from '../CapytorioDogMinerSystem';
 
 /** Matches `SAUSAGE_DOG_VISUAL_SCALE` in `CapytorioSausageDogSystem.ts` so workshop dogs are 1:1 identical to wild dogs. */
@@ -42,7 +43,6 @@ const MAX_POUR_STREAMS = 256;
 const MAX_MOULD_INGOTS = 512;
 const MAX_STACK_ITEMS_PER_SIDE = 8;
 
-const DEFAULT_WILD_COAT_HEX = 0xd97706;
 const MOLTEN_BRIGHT_HEX = 0xff9e2c;
 const MOLTEN_CHERRY_HEX = 0xd9381e;
 
@@ -83,6 +83,7 @@ export interface BioWorkshopSyncParams {
   getMachineFootprint: (m: BioWorkshopMachineLike) => { width: number; height: number };
   getTerrainYAtLocal: (lx: number, lz: number) => number;
   maxViewDistMeters?: number;
+  surfaceId?: string;
 }
 
 function isBioWorkshopAssembler(variantId: string | undefined): boolean {
@@ -191,13 +192,23 @@ export class CapytorioBioWorkshopRenderer {
   private readonly pawMesh: THREE.InstancedMesh;
   private readonly tailMesh: THREE.InstancedMesh;
 
+  // Multi-planet bio crew pools: orbital EVA glass space helmets & Penguin World snowy bellies
+  private readonly helmetMesh: THREE.InstancedMesh;
+  private readonly bellyMesh: THREE.InstancedMesh;
+
   // Smelter molten ore pour streams & cooling square plate ingots inside the cast-iron moulds
   private readonly pourStreamMesh: THREE.InstancedMesh;
   private readonly mouldIngotMesh: THREE.InstancedMesh;
 
+  private readonly coatMat: THREE.MeshStandardMaterial;
+  private readonly darkFurMat: THREE.MeshStandardMaterial;
+  private readonly pawMat: THREE.MeshStandardMaterial;
+  private readonly collarMat: THREE.MeshStandardMaterial;
+
   private readonly allInstanced: THREE.InstancedMesh[];
   private readonly allGeos: THREE.BufferGeometry[];
   private readonly allMats: THREE.Material[];
+  private lastAppliedSurfaceId = '';
   private disposed = false;
 
   public lastActiveDogCount = 0;
@@ -205,6 +216,8 @@ export class CapytorioBioWorkshopRenderer {
   public lastActiveMinerOreChunkCount = 0;
   public lastActivePourCount = 0;
   public lastActiveMouldIngotCount = 0;
+  public lastActiveHelmetCount = 0;
+  public lastActivePenguinBellyCount = 0;
 
   constructor() {
     this.root.name = 'CapytorioBioWorkshopRenderer';
@@ -227,6 +240,11 @@ export class CapytorioBioWorkshopRenderer {
     pawGeo.translate(0, 0, 0.028);
     const tailGeo = new THREE.CapsuleGeometry(0.044, 0.24, 4, 8);
     tailGeo.rotateX(Math.PI * 0.5);
+
+    // Multi-planet crew geometries: translucent orbital EVA bubble helmet & Penguin World snowy white belly
+    const helmetGeo = new THREE.SphereGeometry(0.46, 12, 10);
+    const bellyGeo = new THREE.SphereGeometry(0.24, 10, 8);
+    bellyGeo.scale(0.84, 1.15, 0.68);
 
     // Molten liquid ore pour stream (thick luminous arc from spout lip into square mould!) + square plate ingot
     const pourGeo = new THREE.CylinderGeometry(0.11, 0.16, 1.0, 10);
@@ -258,6 +276,26 @@ export class CapytorioBioWorkshopRenderer {
       roughness: 0.45,
       metalness: 0.1,
     });
+    const helmetMat = new THREE.MeshStandardMaterial({
+      color: 0xbae6fd,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.28,
+      roughness: 0.12,
+      metalness: 0.15,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    const bellyMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      roughness: 0.65,
+      metalness: 0.02,
+    });
+
+    this.coatMat = coatMat;
+    this.darkFurMat = darkFurMat;
+    this.pawMat = pawMat;
+    this.collarMat = collarMat;
 
     // Bright molten ore pour material (self-lit fiery orange-gold!)
     const pourMat = new THREE.MeshBasicMaterial({
@@ -285,6 +323,13 @@ export class CapytorioBioWorkshopRenderer {
     this.pawMesh = this.makeInstanced(pawGeo, pawMat, MAX_WORKSHOP_LEGS, 'BioWorkshopDogPaws');
     this.tailMesh = this.makeInstanced(tailGeo, coatMat, MAX_WORKSHOP_DOGS, 'BioWorkshopDogTails', true);
 
+    this.helmetMesh = this.makeInstanced(helmetGeo, helmetMat, MAX_WORKSHOP_DOGS, 'BioWorkshopSpaceHelmets', false);
+    this.helmetMesh.castShadow = false;
+    this.helmetMesh.receiveShadow = false;
+    this.helmetMesh.renderOrder = 3;
+
+    this.bellyMesh = this.makeInstanced(bellyGeo, bellyMat, MAX_WORKSHOP_DOGS, 'BioWorkshopPenguinBellies', false);
+
     this.pourStreamMesh = this.makeInstanced(pourGeo, pourMat, MAX_POUR_STREAMS, 'BioSmelterPourStreams', true);
     this.mouldIngotMesh = this.makeInstanced(mouldIngotGeo, mouldIngotMat, MAX_MOULD_INGOTS, 'BioSmelterMouldIngots', true);
 
@@ -299,6 +344,8 @@ export class CapytorioBioWorkshopRenderer {
       this.legMesh,
       this.pawMesh,
       this.tailMesh,
+      this.helmetMesh,
+      this.bellyMesh,
       this.pourStreamMesh,
       this.mouldIngotMesh,
     ];
@@ -313,10 +360,22 @@ export class CapytorioBioWorkshopRenderer {
       legGeo,
       pawGeo,
       tailGeo,
+      helmetGeo,
+      bellyGeo,
       pourGeo,
       mouldIngotGeo,
     ];
-    this.allMats = [coatMat, darkFurMat, pawMat, noseEyeMat, collarMat, pourMat, mouldIngotMat];
+    this.allMats = [
+      coatMat,
+      darkFurMat,
+      pawMat,
+      noseEyeMat,
+      collarMat,
+      helmetMat,
+      bellyMat,
+      pourMat,
+      mouldIngotMat,
+    ];
   }
 
   private makeInstanced(
@@ -410,6 +469,18 @@ export class CapytorioBioWorkshopRenderer {
       maxViewDistMeters = 185,
     } = params;
 
+    const safeTimeSec = Number.isFinite(timeSec) ? timeSec : 0;
+    const resolvedSurfaceId = params.surfaceId ?? 'capys_world';
+    const profile = getBioCrewProfileForSurface(resolvedSurfaceId);
+    if (resolvedSurfaceId !== this.lastAppliedSurfaceId) {
+      this.lastAppliedSurfaceId = resolvedSurfaceId;
+      this.darkFurMat.color.setHex(profile.accentCoatHex);
+      this.pawMat.color.setHex(profile.pawHex);
+      this.collarMat.color.setHex(profile.collarHex);
+      this.coatMat.emissive.setHex(profile.stripeEmissiveHex);
+      this.coatMat.emissiveIntensity = profile.emissiveIntensity;
+    }
+
     const maxDistSq = maxViewDistMeters * maxViewDistMeters;
     const dogScale = WORK_DOG_VISUAL_SCALE;
 
@@ -422,6 +493,8 @@ export class CapytorioBioWorkshopRenderer {
     let legCount = 0;
     let pourCount = 0;
     let mouldIngotCount = 0;
+    let helmetCount = 0;
+    let bellyCount = 0;
 
     for (const m of machines) {
       const isAssembler = m.type === 'assembler' && isBioWorkshopAssembler(m.variantItemId);
@@ -470,14 +543,14 @@ export class CapytorioBioWorkshopRenderer {
         const cosB = Math.cos(bodyYaw);
         const rightBX = cosB;
         const rightBZ = -sinB;
-        _color.setHex(DEFAULT_WILD_COAT_HEX);
+        _color.setHex(profile.coatHex);
 
         // 1. Stretched undulating dachshund spine capsules from digging shoulders (+Z) to hitched rump (-Z)
         const baseTorsoY = 0.30 * mScale;
         for (let si = 0; si < segCount && torsoCount < MAX_WORKSHOP_TORSOS; si++) {
           const u = segCount <= 1 ? 0.5 : si / (segCount - 1);
           const segLz = headLz - 0.35 + (buttLz - (headLz - 0.35)) * u;
-          const wave = Math.sin(u * 9.5 - timeSec * waveSpeed + m.id * 1.7);
+          const wave = Math.sin(u * 9.5 - safeTimeSec * waveSpeed + m.id * 1.7);
           const lift = Math.max(0, wave) * waveAmp;
           const bulge = 1.0 + Math.max(0, wave) * 0.16;
           toMachineWorld(wx, groundY, wz, cosR, sinR, xOff, baseTorsoY + lift, segLz, _localOut);
@@ -492,9 +565,9 @@ export class CapytorioBioWorkshopRenderer {
         }
 
         // 2. Wild-identical head, collar, snout, shiny nose, eyes & floppy ears bobbing into the ore pit!
-        const digCycle = Math.sin(timeSec * (isWorking ? 13.5 : 3.2) + m.id * 2.1);
+        const digCycle = Math.sin(safeTimeSec * (isWorking ? 13.5 : 3.2) + m.id * 2.1);
         const headNod = isWorking ? 0.34 + Math.abs(digCycle) * 0.22 : 0.14 + digCycle * 0.06;
-        const headYaw = bodyYaw + Math.sin(timeSec * (isWorking ? 5.2 : 1.4) + m.id) * 0.14;
+        const headYaw = bodyYaw + Math.sin(safeTimeSec * (isWorking ? 5.2 : 1.4) + m.id) * 0.14;
         const sinH = Math.sin(headYaw);
         const cosH = Math.cos(headYaw);
         const rightHX = cosH;
@@ -530,7 +603,9 @@ export class CapytorioBioWorkshopRenderer {
         _scale.set(mScale, mScale, mScale);
         _mat4.compose(_pos, _quat, _scale);
         this.snoutMesh.setMatrixAt(dogCount, _mat4);
+        _color.setHex(profile.snoutHex);
         this.snoutMesh.setColorAt(dogCount, _color);
+        _color.setHex(profile.coatHex);
 
         _pos.set(
           hx + sinH * 0.42 * mScale,
@@ -543,7 +618,20 @@ export class CapytorioBioWorkshopRenderer {
         _mat4.compose(_pos, _quat, _scale);
         this.noseMesh.setMatrixAt(dogCount, _mat4);
 
-        const earBob = isWorking ? Math.sin(timeSec * 14 + m.id) * 0.18 : 0;
+        if (profile.wearsSpaceHelmet && helmetCount < MAX_WORKSHOP_DOGS) {
+          _pos.set(
+            hx + sinH * 0.12 * mScale,
+            hy + 0.02 * mScale,
+            hz + cosH * 0.12 * mScale
+          );
+          _euler.set(headNod, headYaw, 0);
+          _quat.setFromEuler(_euler);
+          _scale.set(mScale * 1.08, mScale * 1.08, mScale * 1.08);
+          _mat4.compose(_pos, _quat, _scale);
+          this.helmetMesh.setMatrixAt(helmetCount++, _mat4);
+        }
+
+        const earBob = isWorking ? Math.sin(safeTimeSec * 14 + m.id) * 0.18 : 0;
         for (let side = -1; side <= 1; side += 2) {
           if (eyeCount < MAX_WORKSHOP_EARS) {
             _pos.set(
@@ -606,7 +694,7 @@ export class CapytorioBioWorkshopRenderer {
         }
 
         // 4. Happily wagging tail right at the hitching post (-Z output end)
-        const tailWag = Math.sin(timeSec * (isWorking ? 12.0 : 4.5) + m.id * 2.3) * (isWorking ? 0.46 : 0.24);
+        const tailWag = Math.sin(safeTimeSec * (isWorking ? 12.0 : 4.5) + m.id * 2.3) * (isWorking ? 0.46 : 0.24);
         toMachineWorld(wx, groundY, wz, cosR, sinR, xOff, 0.42 * mScale, buttLz - 0.42, _localOut);
         _pos.set(_localOut.x, _localOut.y, _localOut.z);
         _euler.set(-0.46, bodyYaw + tailWag, 0);
@@ -624,7 +712,7 @@ export class CapytorioBioWorkshopRenderer {
         const beltBackY = 0.645; // Matches BELT_SURFACE_Y + BIO_DOG_BELT_ITEM_LIFT_Y
         const startLz = headLz - 0.45;
         const dropLz = -halfSpan - 0.72; // Extends cleanly over the adjacent Sausage-Dog Belt's back!
-        const flowPhase = (timeSec * (isWorking ? 0.68 : 0.18) + (m.id % 17) * 0.13) % 1;
+        const flowPhase = (safeTimeSec * (isWorking ? 0.68 : 0.18) + (m.id % 17) * 0.13) % 1;
 
         for (let ci = 0; ci < chunkCount; ci++) {
           const u = (flowPhase + ci / chunkCount) % 1;
@@ -632,7 +720,7 @@ export class CapytorioBioWorkshopRenderer {
           let chunkLy: number;
           if (u < 0.82) {
             const spineU = u / 0.82;
-            const wave = Math.sin(spineU * 9.5 - timeSec * waveSpeed + m.id * 1.7);
+            const wave = Math.sin(spineU * 9.5 - safeTimeSec * waveSpeed + m.id * 1.7);
             chunkLy = oreBackTopY + Math.max(0, wave) * (waveAmp + 0.08);
           } else {
             // Smooth arc off the hitched rump right onto the Sausage-Dog Belt's back!
@@ -646,7 +734,7 @@ export class CapytorioBioWorkshopRenderer {
             _localOut.x,
             _localOut.y,
             _localOut.z,
-            0.12 * Math.sin(timeSec * 5 + ci),
+            0.12 * Math.sin(safeTimeSec * 5 + ci),
             rotY + u * 2.4 + ci,
             0,
             isBig ? 1.15 : 0.96
@@ -739,7 +827,7 @@ export class CapytorioBioWorkshopRenderer {
         // Active pour phase: p in [0.26, 0.58] — glowing molten ore pours from spout into Square Mould 1!
         if (isWorking && p >= 0.26 && p <= 0.58 && pourCount < MAX_POUR_STREAMS) {
           const pourU = (p - 0.26) / 0.32;
-          const pourPulse = 0.88 + 0.16 * Math.sin(timeSec * 24 + m.id * 1.7);
+          const pourPulse = 0.88 + 0.16 * Math.sin(safeTimeSec * 24 + m.id * 1.7);
           const streamH = 0.86;
           toMachineWorld(wx, groundY, wz, cosR, sinR, mouldX - 0.06, 0.12 + streamH * 0.5, mouldZ1, _localOut);
           _pos.set(_localOut.x, _localOut.y, _localOut.z);
@@ -805,7 +893,7 @@ export class CapytorioBioWorkshopRenderer {
         }
       }
 
-      // 3. Wild-Identical Working Sausage Dog sitting on the meadow grass & doing the physical work!
+      // 3. Multi-Planet Workshop Crew (Sausage Dogs, Tuxedo Penguins on Penguin World, or EVA-Helmeted Orbital Dogs!)
       const assignment = dogMinerSystem.getAssignment(m.id);
       const isVacant = dogWorkShiftsEnabled && hasNativeKennels && !assignment;
       if (isVacant || dogCount >= MAX_WORKSHOP_DOGS) continue;
@@ -815,7 +903,7 @@ export class CapytorioBioWorkshopRenderer {
       let frontPawLiftL = 0;
       let frontPawLiftR = 0;
       let bodyLeanPitch = 0;
-      const tailWag = Math.sin(timeSec * (isWorking ? 11.5 : 4.2) + m.id * 1.9) * (isWorking ? 0.42 : 0.24);
+      const tailWag = Math.sin(safeTimeSec * (isWorking ? 11.5 : 4.2) + m.id * 1.9) * (isWorking ? 0.42 : 0.24);
 
       if (isWorking) {
         if (isAssembler) {
@@ -835,7 +923,7 @@ export class CapytorioBioWorkshopRenderer {
             itemPoolWriter.pushItemInstance(activeInputId, _localOut.x, _localOut.y, _localOut.z, 0, rotY + u * 1.5, 0, 0.96);
           } else if (p < 0.78) {
             const u = (p - 0.22) / 0.56;
-            const tap = Math.sin(timeSec * 16 + m.id * 2.3);
+            const tap = Math.sin(safeTimeSec * 16 + m.id * 2.3);
             headTurnYaw = Math.sin(u * Math.PI * 4) * 0.14;
             headNodPitch = 0.18 + Math.abs(tap) * 0.16;
             bodyLeanPitch = 0.12;
@@ -881,7 +969,7 @@ export class CapytorioBioWorkshopRenderer {
             itemPoolWriter.pushItemInstance(activeInputId, _localOut.x, _localOut.y, _localOut.z, 0, rotY + u * 2.0, 0, 0.95);
           } else if (p < 0.85) {
             // Dog eagerly watches the glowing molten pour & cooling square moulds (+X => negative d)
-            const watchWave = Math.sin(timeSec * 8.5 + m.id * 1.3);
+            const watchWave = Math.sin(safeTimeSec * 8.5 + m.id * 1.3);
             headTurnYaw = -0.45 + watchWave * 0.14;
             headNodPitch = 0.14 + Math.abs(watchWave) * 0.1;
             frontPawLiftR = 0.18 * Math.max(0, watchWave);
@@ -900,11 +988,11 @@ export class CapytorioBioWorkshopRenderer {
         }
       } else {
         // Gentle idle breathing & curious head glance
-        headTurnYaw = Math.sin(timeSec * 1.1 + m.id * 2.1) * 0.22;
-        headNodPitch = Math.sin(timeSec * 2.4 + m.id) * 0.04;
+        headTurnYaw = Math.sin(safeTimeSec * 1.1 + m.id * 2.1) * 0.22;
+        headNodPitch = Math.sin(safeTimeSec * 2.4 + m.id) * 0.04;
       }
 
-      // Compute exact world pose of the wild-identical Sausage Dog sitting on the grass
+      // Compute exact world pose of the workshop worker sitting/standing beside the bench
       toMachineWorld(wx, groundY, wz, cosR, sinR, dogLx, 0, dogLz, _localOut);
       const dogWx = _localOut.x;
       const dogWy = groundY;
@@ -922,10 +1010,158 @@ export class CapytorioBioWorkshopRenderer {
       const rightHX = cosH;
       const rightHZ = -sinH;
 
-      const breathBob = Math.sin(timeSec * 3.6 + m.id) * 0.015 * dogScale;
-      _color.setHex(DEFAULT_WILD_COAT_HEX);
+      const breathBob = Math.sin(safeTimeSec * 3.6 + m.id) * 0.015 * dogScale;
+      _color.setHex(profile.coatHex);
 
-      // 3a. Horizontal dachshund torso sitting comfortably on the meadow grass
+      if (profile.isPenguinBody) {
+        // Penguin World upright tuxedo penguin crew (matching CapytorioPenguinWorldModels palette:
+        // tuxedo black body & flippers, snowy-white front belly, crimson knit scarf, bright orange beak & webbed feet!)
+        if (torsoCount < MAX_WORKSHOP_TORSOS) {
+          _pos.set(dogWx, dogWy + 0.50 * dogScale + breathBob, dogWz);
+          _euler.set(Math.PI * 0.5 - bodyLeanPitch * 0.55, bodyYaw, 0);
+          _quat.setFromEuler(_euler);
+          _scale.set(dogScale * 1.14, dogScale * 0.96, dogScale * 1.02);
+          _mat4.compose(_pos, _quat, _scale);
+          this.torsoMesh.setMatrixAt(torsoCount, _mat4);
+          this.torsoMesh.setColorAt(torsoCount, _color);
+          torsoCount++;
+        }
+
+        if (bellyCount < MAX_WORKSHOP_DOGS) {
+          _pos.set(
+            dogWx + sinB * 0.14 * dogScale,
+            dogWy + 0.47 * dogScale + breathBob,
+            dogWz + cosB * 0.14 * dogScale
+          );
+          _euler.set(-bodyLeanPitch * 0.55, bodyYaw, 0);
+          _quat.setFromEuler(_euler);
+          _scale.set(dogScale * 1.12, dogScale * 1.24, dogScale * 0.96);
+          _mat4.compose(_pos, _quat, _scale);
+          this.bellyMesh.setMatrixAt(bellyCount++, _mat4);
+        }
+
+        // Cozy crimson knit scarf wrapped around upper tuxedo chest/neck
+        _pos.set(
+          dogWx + sinB * 0.03 * dogScale,
+          dogWy + 0.72 * dogScale + breathBob,
+          dogWz + cosB * 0.03 * dogScale
+        );
+        _euler.set(Math.PI * 0.5 - bodyLeanPitch * 0.3, bodyYaw, 0);
+        _quat.setFromEuler(_euler);
+        _scale.set(dogScale * 1.12, dogScale * 1.12, dogScale * 1.12);
+        _mat4.compose(_pos, _quat, _scale);
+        this.collarMesh.setMatrixAt(dogCount, _mat4);
+
+        // Upright tuxedo head perched above scarf
+        const headBaseX = dogWx + sinB * 0.05 * dogScale;
+        const headBaseY = dogWy + 0.91 * dogScale + breathBob * 1.3;
+        const headBaseZ = dogWz + cosB * 0.05 * dogScale;
+        _pos.set(headBaseX, headBaseY, headBaseZ);
+        _euler.set(headNodPitch * 0.8, headYaw, 0);
+        _quat.setFromEuler(_euler);
+        _scale.set(dogScale * 0.96, dogScale * 0.96, dogScale * 0.92);
+        _mat4.compose(_pos, _quat, _scale);
+        this.headMesh.setMatrixAt(dogCount, _mat4);
+        this.headMesh.setColorAt(dogCount, _color);
+
+        // Bright orange tapered penguin beak (`profile.snoutHex = 0xf97316`)
+        _pos.set(
+          headBaseX + sinH * 0.25 * dogScale,
+          headBaseY - 0.04 * dogScale - headNodPitch * 0.12 * dogScale,
+          headBaseZ + cosH * 0.25 * dogScale
+        );
+        _euler.set(headNodPitch * 0.8 + 0.08, headYaw, 0);
+        _quat.setFromEuler(_euler);
+        _scale.set(dogScale * 0.76, dogScale * 0.62, dogScale * 0.92);
+        _mat4.compose(_pos, _quat, _scale);
+        this.snoutMesh.setMatrixAt(dogCount, _mat4);
+        _color.setHex(profile.snoutHex);
+        this.snoutMesh.setColorAt(dogCount, _color);
+        _color.setHex(profile.coatHex);
+
+        // Tuck dog nose cleanly inside beak
+        _pos.set(headBaseX, headBaseY, headBaseZ);
+        _quat.identity();
+        _scale.set(0.001, 0.001, 0.001);
+        _mat4.compose(_pos, _quat, _scale);
+        this.noseMesh.setMatrixAt(dogCount, _mat4);
+
+        // Bright glossy penguin eyes
+        for (let side = -1; side <= 1; side += 2) {
+          if (eyeCount >= MAX_WORKSHOP_EARS) break;
+          _pos.set(
+            headBaseX + rightHX * side * 0.14 * dogScale + sinH * 0.18 * dogScale,
+            headBaseY + 0.06 * dogScale,
+            headBaseZ + rightHZ * side * 0.14 * dogScale + cosH * 0.18 * dogScale
+          );
+          _euler.set(headNodPitch, headYaw, 0);
+          _quat.setFromEuler(_euler);
+          _scale.set(dogScale * 1.05, dogScale * 1.05, dogScale * 1.05);
+          _mat4.compose(_pos, _quat, _scale);
+          this.eyeMesh.setMatrixAt(eyeCount++, _mat4);
+        }
+
+        // Angled side tuxedo flippers animated while working (`earMesh`)
+        const flapCycle = isWorking ? Math.sin(safeTimeSec * 12 + m.id) * 0.26 : Math.sin(safeTimeSec * 2.4 + m.id) * 0.06;
+        for (let side = -1; side <= 1; side += 2) {
+          if (earCount >= MAX_WORKSHOP_EARS) break;
+          const lift = side < 0 ? frontPawLiftL : frontPawLiftR;
+          _pos.set(
+            dogWx + rightBX * side * 0.30 * dogScale + sinB * 0.04 * dogScale,
+            dogWy + (0.56 + lift * 0.18) * dogScale + breathBob,
+            dogWz + rightBZ * side * 0.30 * dogScale + cosB * 0.04 * dogScale
+          );
+          _euler.set(-lift * 0.9, bodyYaw, side * (0.42 + flapCycle + lift * 0.35));
+          _quat.setFromEuler(_euler);
+          _scale.set(dogScale * 1.15, dogScale * 1.72, dogScale * 0.92);
+          _mat4.compose(_pos, _quat, _scale);
+          this.earMesh.setMatrixAt(earCount++, _mat4);
+        }
+
+        // Two bright-orange webbed penguin feet planted cleanly on snow/ice
+        for (let side = -1; side <= 1; side += 2) {
+          if (legCount >= MAX_WORKSHOP_LEGS) break;
+          const waddleLift = isWorking ? Math.max(0, side * Math.sin(safeTimeSec * 8 + m.id)) * 0.08 : 0;
+          const lxW = dogWx + rightBX * side * 0.15 * dogScale + sinB * 0.06 * dogScale;
+          const lzW = dogWz + rightBZ * side * 0.15 * dogScale + cosB * 0.06 * dogScale;
+          _pos.set(lxW, dogWy + (0.11 + waddleLift) * dogScale, lzW);
+          _euler.set(0, bodyYaw, 0);
+          _quat.setFromEuler(_euler);
+          _scale.set(dogScale * 0.72, dogScale * 0.62, dogScale * 0.72);
+          _mat4.compose(_pos, _quat, _scale);
+          this.legMesh.setMatrixAt(legCount, _mat4);
+
+          _pos.set(
+            lxW + sinB * 0.08 * dogScale,
+            dogWy + (0.045 + waddleLift) * dogScale,
+            lzW + cosB * 0.08 * dogScale
+          );
+          _euler.set(0, bodyYaw + side * 0.18, 0);
+          _quat.setFromEuler(_euler);
+          _scale.set(dogScale * 1.45, dogScale * 0.72, dogScale * 1.55);
+          _mat4.compose(_pos, _quat, _scale);
+          this.pawMesh.setMatrixAt(legCount, _mat4);
+          legCount++;
+        }
+
+        // Stubby tuxedo tail feather at rear base
+        _pos.set(
+          dogWx - sinB * 0.25 * dogScale,
+          dogWy + 0.22 * dogScale,
+          dogWz - cosB * 0.25 * dogScale
+        );
+        _euler.set(-0.35, bodyYaw + tailWag * 0.4, 0);
+        _quat.setFromEuler(_euler);
+        _scale.set(dogScale * 0.82, dogScale * 0.72, dogScale * 0.65);
+        _mat4.compose(_pos, _quat, _scale);
+        this.tailMesh.setMatrixAt(dogCount, _mat4);
+        this.tailMesh.setColorAt(dogCount, _color);
+
+        dogCount++;
+        continue;
+      }
+
+      // 3a. Horizontal dachshund torso sitting comfortably on the ground
       if (torsoCount < MAX_WORKSHOP_TORSOS) {
         const torsoCenterY = 0.36 * dogScale + breathBob;
         _pos.set(dogWx - sinB * 0.16 * dogScale, dogWy + torsoCenterY, dogWz - cosB * 0.16 * dogScale);
@@ -938,7 +1174,7 @@ export class CapytorioBioWorkshopRenderer {
         torsoCount++;
       }
 
-      // 3b. Red dog collar snugly joining chest and neck (identical to wild dogs)
+      // 3b. Surface-themed dog collar snugly joining chest and neck
       const chestX = dogWx + sinB * 0.14 * dogScale;
       const chestZ = dogWz + cosB * 0.14 * dogScale;
       _pos.set(chestX, dogWy + 0.43 * dogScale + breathBob, chestZ);
@@ -960,7 +1196,7 @@ export class CapytorioBioWorkshopRenderer {
       this.headMesh.setMatrixAt(dogCount, _mat4);
       this.headMesh.setColorAt(dogCount, _color);
 
-      // 3d. Tapered warm cylindrical snout
+      // 3d. Tapered snout (tinted per surface profile)
       _pos.set(
         headBaseX + sinH * 0.24 * dogScale,
         headBaseY - 0.06 * dogScale - headNodPitch * 0.16 * dogScale,
@@ -971,7 +1207,9 @@ export class CapytorioBioWorkshopRenderer {
       _scale.set(dogScale, dogScale, dogScale);
       _mat4.compose(_pos, _quat, _scale);
       this.snoutMesh.setMatrixAt(dogCount, _mat4);
+      _color.setHex(profile.snoutHex);
       this.snoutMesh.setColorAt(dogCount, _color);
+      _color.setHex(profile.coatHex);
 
       // 3e. Shiny dark button nose at tip of snout
       _pos.set(
@@ -984,6 +1222,20 @@ export class CapytorioBioWorkshopRenderer {
       _scale.set(dogScale, dogScale, dogScale);
       _mat4.compose(_pos, _quat, _scale);
       this.noseMesh.setMatrixAt(dogCount, _mat4);
+
+      // 3e2. Translucent cyan-glass EVA space bubble helmet on orbital space_platform* surfaces!
+      if (profile.wearsSpaceHelmet && helmetCount < MAX_WORKSHOP_DOGS) {
+        _pos.set(
+          headBaseX + sinH * 0.12 * dogScale,
+          headBaseY + 0.02 * dogScale,
+          headBaseZ + cosH * 0.12 * dogScale
+        );
+        _euler.set(headNodPitch, headYaw, 0);
+        _quat.setFromEuler(_euler);
+        _scale.set(dogScale * 1.1, dogScale * 1.1, dogScale * 1.1);
+        _mat4.compose(_pos, _quat, _scale);
+        this.helmetMesh.setMatrixAt(helmetCount++, _mat4);
+      }
 
       // 3f. Expressive glossy dark eyes (left & right)
       for (let side = -1; side <= 1; side += 2) {
@@ -1002,7 +1254,7 @@ export class CapytorioBioWorkshopRenderer {
       }
 
       // 3g. Soft rounded floppy dark dachshund ears (left & right)
-      const earBob = isWorking ? Math.sin(timeSec * 12 + m.id) * 0.14 : 0;
+      const earBob = isWorking ? Math.sin(safeTimeSec * 12 + m.id) * 0.14 : 0;
       for (let side = -1; side <= 1; side += 2) {
         if (earCount >= MAX_WORKSHOP_EARS) break;
         _pos.set(
@@ -1070,6 +1322,8 @@ export class CapytorioBioWorkshopRenderer {
     this.lastActiveMinerOreChunkCount = minerOreChunkCount;
     this.lastActivePourCount = pourCount;
     this.lastActiveMouldIngotCount = mouldIngotCount;
+    this.lastActiveHelmetCount = helmetCount;
+    this.lastActivePenguinBellyCount = bellyCount;
 
     this.commitInstanced(this.headMesh, dogCount, true);
     this.commitInstanced(this.snoutMesh, dogCount, true);
@@ -1081,6 +1335,8 @@ export class CapytorioBioWorkshopRenderer {
     this.commitInstanced(this.legMesh, legCount, false);
     this.commitInstanced(this.pawMesh, legCount, false);
     this.commitInstanced(this.tailMesh, dogCount, true);
+    this.commitInstanced(this.helmetMesh, helmetCount, false);
+    this.commitInstanced(this.bellyMesh, bellyCount, false);
     this.commitInstanced(this.pourStreamMesh, pourCount, true);
     this.commitInstanced(this.mouldIngotMesh, mouldIngotCount, true);
   }

@@ -22,6 +22,10 @@ import {
   CAPYTORIO_WORLD_ORIGIN_Z,
 } from '../../core/CapytorioData';
 import type { CapytorioQualityId } from '../../networks/CapytorioQualitySystem';
+import {
+  getBioCrewProfileForSurface,
+  type CapytorioBioCrewProfile,
+} from '../CapytorioBioContracts';
 
 /** Matches `BELT_LANE_OFFSET_M` in `CapytorioFactoryEngine.ts` so belt items sit centered on each dog's back. */
 export const BIO_DOG_BELT_LANE_OFFSET_M = 0.49;
@@ -149,6 +153,39 @@ export function classifyBioSausageDogBelt(
   };
 }
 
+const _beltColorA = new THREE.Color();
+const _beltColorB = new THREE.Color();
+const _beltPaletteScratch = { coatHex: 0xd97706, collarHex: 0xdc2626 };
+
+function resolveBioBeltSurfacePalette(
+  baseCls: BioBeltDogClassification,
+  variantItemId: string | undefined,
+  profile: CapytorioBioCrewProfile,
+  out: { coatHex: number; collarHex: number }
+): void {
+  if (profile.surfaceId === 'capys_world') {
+    out.coatHex = baseCls.coatColorHex;
+    out.collarHex = baseCls.collarColorHex;
+    return;
+  }
+  const isStandard =
+    !baseCls.isMegaDualLane &&
+    variantItemId !== 'fast_transport_belt' &&
+    variantItemId !== 'express_transport_belt' &&
+    variantItemId !== 'fast_splitter' &&
+    variantItemId !== 'express_splitter';
+  if (isStandard) {
+    out.coatHex = profile.coatHex;
+    out.collarHex = profile.collarHex;
+    return;
+  }
+  _beltColorA.setHex(profile.coatHex);
+  _beltColorB.setHex(baseCls.coatColorHex);
+  _beltColorA.lerp(_beltColorB, 0.4);
+  out.coatHex = _beltColorA.getHex();
+  out.collarHex = baseCls.collarColorHex;
+}
+
 interface CachedBeltTileEntry {
   gx: number;
   gz: number;
@@ -190,6 +227,7 @@ export class CapytorioSausageDogBeltRenderer {
   private readonly legGeo = new THREE.CapsuleGeometry(0.058, 0.19, 4, 6);
   private readonly pawGeo = new THREE.SphereGeometry(0.068, 6, 5);
   private readonly tailGeo = new THREE.CapsuleGeometry(0.044, 0.24, 4, 6);
+  private readonly helmetGeo = new THREE.SphereGeometry(0.45, 10, 8);
 
   private readonly darkFurMat = new THREE.MeshStandardMaterial({
     color: 0x451a03,
@@ -211,6 +249,16 @@ export class CapytorioSausageDogBeltRenderer {
     roughness: 0.45,
     metalness: 0.1,
   });
+  private readonly helmetMat = new THREE.MeshStandardMaterial({
+    color: 0xbae6fd,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.28,
+    roughness: 0.12,
+    metalness: 0.15,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+  });
 
   private readonly headMesh: THREE.InstancedMesh;
   private readonly snoutMesh: THREE.InstancedMesh;
@@ -221,6 +269,7 @@ export class CapytorioSausageDogBeltRenderer {
   private readonly legMesh: THREE.InstancedMesh;
   private readonly pawMesh: THREE.InstancedMesh;
   private readonly tailMesh: THREE.InstancedMesh;
+  private readonly helmetMesh: THREE.InstancedMesh;
 
   private readonly allInstanced: THREE.InstancedMesh[];
   private readonly allGeos: THREE.BufferGeometry[];
@@ -228,6 +277,8 @@ export class CapytorioSausageDogBeltRenderer {
 
   private readonly cachedEntries: CachedBeltTileEntry[] = [];
   private lastTopologyRevision = -1;
+  private lastSurfaceId: string | null = null;
+  private disposed = false;
 
   public cachedTwinLaneCount = 0;
   public cachedMegaDogCount = 0;
@@ -237,6 +288,7 @@ export class CapytorioSausageDogBeltRenderer {
   public lastRenderedHeadCount = 0;
   public lastRenderedLegCount = 0;
   public lastRenderedTailCount = 0;
+  public lastRenderedHelmetCount = 0;
 
   constructor() {
     this.root.name = 'CapytorioSausageDogBeltRenderer';
@@ -283,6 +335,8 @@ export class CapytorioSausageDogBeltRenderer {
     this.legMesh = makeInst(this.legGeo, this.darkFurMat, MAX_DOG_BELT_LEGS, true, false);
     this.pawMesh = makeInst(this.pawGeo, this.pawMat, MAX_DOG_BELT_LEGS, false, false);
     this.tailMesh = makeInst(this.tailGeo, this.bodyMat, MAX_DOG_BELT_TAILS, false, false);
+    this.helmetMesh = makeInst(this.helmetGeo, this.helmetMat, MAX_DOG_BELT_HEADS, false, false);
+    this.helmetMesh.renderOrder = 3;
 
     this.allInstanced = [
       this.bodyMesh,
@@ -296,6 +350,7 @@ export class CapytorioSausageDogBeltRenderer {
       this.legMesh,
       this.pawMesh,
       this.tailMesh,
+      this.helmetMesh,
     ];
     this.allGeos = [
       this.bodyGeo,
@@ -309,12 +364,31 @@ export class CapytorioSausageDogBeltRenderer {
       this.legGeo,
       this.pawGeo,
       this.tailGeo,
+      this.helmetGeo,
     ];
-    this.allMats = [this.bodyMat, this.darkFurMat, this.pawMat, this.noseEyeMat, this.collarMat];
+    this.allMats = [
+      this.bodyMat,
+      this.darkFurMat,
+      this.pawMat,
+      this.noseEyeMat,
+      this.collarMat,
+      this.helmetMat,
+    ];
   }
 
-  public rebuildTopology(machines: Iterable<BioBeltMachineLike>, topologyRevision: number): void {
+  public rebuildTopology(
+    machines: Iterable<BioBeltMachineLike>,
+    topologyRevision: number,
+    surfaceId: string = 'capys_world'
+  ): void {
     this.lastTopologyRevision = topologyRevision;
+    this.lastSurfaceId = surfaceId;
+    const profile = getBioCrewProfileForSurface(surfaceId);
+    this.darkFurMat.color.setHex(profile.accentCoatHex);
+    this.pawMat.color.setHex(profile.pawHex);
+    this.bodyMat.emissive.setHex(profile.stripeEmissiveHex);
+    this.bodyMat.emissiveIntensity = profile.emissiveIntensity;
+
     this.cachedEntries.length = 0;
     this.cachedTwinLaneCount = 0;
     this.cachedMegaDogCount = 0;
@@ -364,6 +438,7 @@ export class CapytorioSausageDogBeltRenderer {
               : m.variantItemId,
         m.quality
       );
+      resolveBioBeltSurfacePalette(cls, m.variantItemId, profile, _beltPaletteScratch);
       const fwdDx = DIR_DX[m.dir];
       const fwdDz = DIR_DZ[m.dir];
       const rightDx = -fwdDz;
@@ -406,8 +481,8 @@ export class CapytorioSausageDogBeltRenderer {
         isIntakeHead,
         isOutputTail,
         curveShape,
-        coatHex: cls.coatColorHex,
-        collarHex: cls.collarColorHex,
+        coatHex: _beltPaletteScratch.coatHex,
+        collarHex: _beltPaletteScratch.collarHex,
         rippleSpeed: cls.rippleSpeed,
       });
     }
@@ -418,10 +493,18 @@ export class CapytorioSausageDogBeltRenderer {
     topologyRevision: number;
     timeSec: number;
     getTerrainYAtTile: (gx: number, gz: number) => number;
+    surfaceId?: string;
   }): void {
-    if (params.topologyRevision !== this.lastTopologyRevision) {
-      this.rebuildTopology(params.machines, params.topologyRevision);
+    if (this.disposed) return;
+
+    const resolvedSurfaceId = params.surfaceId ?? 'capys_world';
+    if (
+      params.topologyRevision !== this.lastTopologyRevision ||
+      resolvedSurfaceId !== this.lastSurfaceId
+    ) {
+      this.rebuildTopology(params.machines, params.topologyRevision, resolvedSurfaceId);
     }
+    const profile = getBioCrewProfileForSurface(resolvedSurfaceId);
 
     let bodyIdx = 0;
     let curvedBodyIdx = 0;
@@ -430,7 +513,8 @@ export class CapytorioSausageDogBeltRenderer {
     let earIdx = 0;
     let legIdx = 0;
     let tailIdx = 0;
-    const t = params.timeSec;
+    let helmetIdx = 0;
+    const t = Number.isFinite(params.timeSec) ? params.timeSec : 0;
 
     for (let i = 0; i < this.cachedEntries.length; i++) {
       const e = this.cachedEntries[i];
@@ -611,6 +695,7 @@ export class CapytorioSausageDogBeltRenderer {
             _scale.set(hScale * 1.15, hScale, hScale);
             _mat4.compose(_pos, _quat, _scale);
             this.snoutMesh.setMatrixAt(headIdx, _mat4);
+            _color.setHex(profile.surfaceId === 'capys_world' ? e.coatHex : profile.snoutHex);
             this.snoutMesh.setColorAt(headIdx, _color);
 
             // Shiny black nose
@@ -620,6 +705,16 @@ export class CapytorioSausageDogBeltRenderer {
             _scale.set(hScale, hScale, hScale);
             _mat4.compose(_pos, _quat, _scale);
             this.noseMesh.setMatrixAt(headIdx, _mat4);
+
+            // Translucent cyan-glass EVA space helmet on orbital space_platform* surfaces
+            if (profile.wearsSpaceHelmet && helmetIdx < MAX_DOG_BELT_HEADS) {
+              _pos.set(hx + sinH * 0.12 * hScale, hy + 0.02 * hScale, hz + cosH * 0.12 * hScale);
+              _euler.set(chompPitch, headYaw, 0);
+              _quat.setFromEuler(_euler);
+              _scale.set(hScale * 1.25, hScale * 1.15, hScale * 1.18);
+              _mat4.compose(_pos, _quat, _scale);
+              this.helmetMesh.setMatrixAt(helmetIdx++, _mat4);
+            }
 
             // Eyes & floppy dark ears
             for (let side = -1; side <= 1; side += 2) {
@@ -863,6 +958,7 @@ export class CapytorioSausageDogBeltRenderer {
             _scale.set(hScale, hScale, hScale);
             _mat4.compose(_pos, _quat, _scale);
             this.snoutMesh.setMatrixAt(headIdx, _mat4);
+            _color.setHex(profile.surfaceId === 'capys_world' ? e.coatHex : profile.snoutHex);
             this.snoutMesh.setColorAt(headIdx, _color);
 
             // Glossy black nose
@@ -872,6 +968,16 @@ export class CapytorioSausageDogBeltRenderer {
             _scale.set(hScale, hScale, hScale);
             _mat4.compose(_pos, _quat, _scale);
             this.noseMesh.setMatrixAt(headIdx, _mat4);
+
+            // Translucent cyan-glass EVA space helmet on orbital space_platform* surfaces
+            if (profile.wearsSpaceHelmet && helmetIdx < MAX_DOG_BELT_HEADS) {
+              _pos.set(hx + sinH * 0.12 * hScale, hy + 0.02 * hScale, hz + cosH * 0.12 * hScale);
+              _euler.set(chompPitch, headYaw, 0);
+              _quat.setFromEuler(_euler);
+              _scale.set(hScale * 1.12, hScale * 1.12, hScale * 1.12);
+              _mat4.compose(_pos, _quat, _scale);
+              this.helmetMesh.setMatrixAt(helmetIdx++, _mat4);
+            }
 
             // Expressive eyes & floppy dark ears
             for (let side = -1; side <= 1; side += 2) {
@@ -925,6 +1031,7 @@ export class CapytorioSausageDogBeltRenderer {
     this.lastRenderedHeadCount = headIdx;
     this.lastRenderedLegCount = legIdx;
     this.lastRenderedTailCount = tailIdx;
+    this.lastRenderedHelmetCount = helmetIdx;
 
     this.commitInstanced(this.bodyMesh, bodyIdx, true);
     this.commitInstanced(this.curvedBodyMesh, curvedBodyIdx, true);
@@ -937,6 +1044,7 @@ export class CapytorioSausageDogBeltRenderer {
     this.commitInstanced(this.legMesh, legIdx, false);
     this.commitInstanced(this.pawMesh, legIdx, false);
     this.commitInstanced(this.tailMesh, tailIdx, true);
+    this.commitInstanced(this.helmetMesh, helmetIdx, false);
   }
 
   private commitInstanced(mesh: THREE.InstancedMesh, count: number, hasColor: boolean): void {
@@ -951,6 +1059,8 @@ export class CapytorioSausageDogBeltRenderer {
   }
 
   public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     for (let i = 0; i < this.allInstanced.length; i++) {
       this.allInstanced[i].dispose();
     }
