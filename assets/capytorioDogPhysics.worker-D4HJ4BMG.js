@@ -1,0 +1,1 @@
+import{t as e}from"./worker-capytorio-dogs-UPlHIHTc.js";const t=self;t.onmessage=n=>{let r=n.data;if(!r||r.type!==`step`||!(r.buffer instanceof ArrayBuffer))return;let i=new Float32Array(r.buffer);e(i),t.postMessage({type:`step_done`,buffer:i.buffer},[i.buffer])};
