@@ -13,6 +13,7 @@ import {
 import { CapytorioMyceliumRenderer } from '../bio/render/CapytorioMyceliumRenderer';
 import { CapytorioBeeConstructionAnimator } from '../bio/render/CapytorioBeeConstructionAnimator';
 import { CapytorioDogMinerRenderer } from '../bio/render/CapytorioDogMinerRenderer';
+import { CapytorioBioWorkshopRenderer } from '../bio/render/CapytorioBioWorkshopRenderer';
 import { CapytorioSausageDogBeltRenderer } from '../bio/render/CapytorioSausageDogBeltRenderer';
 
 const BIO_BOT_QUALITY_IDS = ['normal', 'uncommon', 'rare', 'epic', 'legendary'] as const;
@@ -2442,8 +2443,8 @@ export class Capytorio3DRenderer {
       const eng = this.activeSyncEngine;
       if (!eng) return;
       const fp = eng.getMachineFootprint(m as CapytorioMachine);
-      const cx = (m.gx + fp.width * 0.5) * CAPYTORIO_TILE_SIZE;
-      const cz = (m.gz + fp.height * 0.5) * CAPYTORIO_TILE_SIZE;
+      const cx = (m.gx + (fp.width - 1) * 0.5) * CAPYTORIO_TILE_SIZE;
+      const cz = (m.gz + (fp.height - 1) * 0.5) * CAPYTORIO_TILE_SIZE;
       out.x = cx;
       out.y = eng.sampleGroundHeightContinuous(cx / CAPYTORIO_TILE_SIZE, cz / CAPYTORIO_TILE_SIZE);
       out.z = cz;
@@ -2457,12 +2458,34 @@ export class Capytorio3DRenderer {
         : 0,
     itemPoolWriter: null as unknown as CapytorioSharedItemPoolWriter,
   };
+  private readonly bioWorkshopSyncCtx: Parameters<CapytorioBioWorkshopRenderer['sync']>[0] = {
+    machines: [],
+    dogMinerSystem: null as unknown as CapytorioFactoryEngine['bioDogMinerSystem'],
+    itemPoolWriter: null as unknown as CapytorioSharedItemPoolWriter,
+    camX: 0,
+    camZ: 0,
+    timeSec: 0,
+    dogWorkShiftsEnabled: false,
+    hasNativeKennels: true,
+    getMachineFootprint: (m) =>
+      this.activeSyncEngine
+        ? this.activeSyncEngine.getMachineFootprint(m as CapytorioMachine)
+        : { width: 1, height: 1 },
+    getTerrainYAtLocal: (lx, lz) =>
+      this.activeSyncEngine
+        ? this.activeSyncEngine.sampleGroundHeightContinuous(
+            lx / CAPYTORIO_TILE_SIZE,
+            lz / CAPYTORIO_TILE_SIZE
+          )
+        : 0,
+    maxViewDistMeters: 185,
+  };
   private readonly sausageDogBeltSyncCtx: Parameters<CapytorioSausageDogBeltRenderer['sync']>[0] = {
     machines: [],
     topologyRevision: -1,
     timeSec: 0,
     getTerrainYAtTile: (gx, gz) =>
-      this.activeSyncEngine ? this.activeSyncEngine.sampleGroundHeightContinuous(gx + 0.5, gz + 0.5) : 0,
+      this.activeSyncEngine ? this.activeSyncEngine.sampleGroundHeightContinuous(gx, gz) : 0,
   };
 
   public fillLodTelemetry(out: CapytorioLodTelemetrySnapshot): CapytorioLodTelemetrySnapshot {
@@ -2727,6 +2750,7 @@ export class Capytorio3DRenderer {
   public readonly myceliumRenderer: CapytorioMyceliumRenderer;
   public readonly beeConstructionAnimator: CapytorioBeeConstructionAnimator;
   public readonly dogMinerRenderer: CapytorioDogMinerRenderer;
+  public readonly bioWorkshopRenderer: CapytorioBioWorkshopRenderer;
   public readonly sausageDogBeltRenderer: CapytorioSausageDogBeltRenderer;
   public readonly fluidPipeRenderer: CapytorioFluidPipeRenderer;
   public readonly beltOverlayRenderer: CapytorioBeltOverlayRenderer;
@@ -3502,6 +3526,8 @@ export class Capytorio3DRenderer {
     this.root.add(this.beeConstructionAnimator.root);
     this.dogMinerRenderer = new CapytorioDogMinerRenderer();
     this.root.add(this.dogMinerRenderer.root);
+    this.bioWorkshopRenderer = new CapytorioBioWorkshopRenderer();
+    this.root.add(this.bioWorkshopRenderer.root);
     this.sausageDogBeltRenderer = new CapytorioSausageDogBeltRenderer();
     this.root.add(this.sausageDogBeltRenderer.root);
     this.fluidPipeRenderer = new CapytorioFluidPipeRenderer();
@@ -7028,28 +7054,7 @@ export class Capytorio3DRenderer {
       this.beeConstructionAnimator.sync(this.beeConstructionSyncCtx);
     }
 
-    // 1c3. Tethered Sausage-Dog Miners, Catenary Rope & Bee Silk Leashes, Coiled Tails & Vacant Badges
-    const hasNativeBioKennels =
-      engine.surfaceId === 'capys_world' ||
-      engine.surfaceId === 'lava_world' ||
-      engine.surfaceId === 'swamp_world';
-    this.dogMinerRenderer.root.visible = visible && isBioTheme;
-    if (visible && isBioTheme) {
-      this.dogMinerSyncCtx.system = engine.bioDogMinerSystem;
-      this.dogMinerSyncCtx.machines = engine.machines.values();
-      this.dogMinerSyncCtx.heroLx = engine.heroLocalX;
-      this.dogMinerSyncCtx.heroLy = engine.sampleGroundHeightContinuous(
-        engine.heroLocalX / CAPYTORIO_TILE_SIZE,
-        engine.heroLocalZ / CAPYTORIO_TILE_SIZE
-      );
-      this.dogMinerSyncCtx.heroLz = engine.heroLocalZ;
-      this.dogMinerSyncCtx.timeSec = timeSec;
-      this.dogMinerSyncCtx.dogWorkShiftsEnabled =
-        engine.bioSettings.dogWorkShifts && !engine.bioDogShiftBypass;
-      this.dogMinerSyncCtx.hasNativeKennels = hasNativeBioKennels;
-      this.dogMinerSyncCtx.itemPoolWriter = this.sharedItemPoolWriter;
-      this.dogMinerRenderer.sync(this.dogMinerSyncCtx);
-    }
+    // 1c3. dogMinerRenderer + bioWorkshopRenderer sync right after sausageDogRenderer (before shared itemInstancedByShape flush)
 
     // 1c4. Living Bio-World Twin-Lane & Turbo/Legendary Mega-Sausage-Dog Belts!
     const useBioSausageDogBelts = visible && isBioTheme && lod.useDetailedBelts;
@@ -9585,6 +9590,41 @@ export class Capytorio3DRenderer {
         lod.showDogIntermediatePaws
       );
     }
+    const hasNativeBioKennels =
+      engine.surfaceId === 'capys_world' ||
+      engine.surfaceId === 'lava_world' ||
+      engine.surfaceId === 'swamp_world';
+    const bioVisibleNow = visible && isBioTheme && !isSpacePlatform;
+    this.dogMinerRenderer.root.visible = bioVisibleNow;
+    this.bioWorkshopRenderer.root.visible = bioVisibleNow;
+    if (bioVisibleNow) {
+      this.dogMinerSyncCtx.system = engine.bioDogMinerSystem;
+      this.dogMinerSyncCtx.machines = engine.machines.values();
+      this.dogMinerSyncCtx.heroLx = engine.heroLocalX;
+      this.dogMinerSyncCtx.heroLy = engine.sampleGroundHeightContinuous(
+        engine.heroLocalX / CAPYTORIO_TILE_SIZE,
+        engine.heroLocalZ / CAPYTORIO_TILE_SIZE
+      );
+      this.dogMinerSyncCtx.heroLz = engine.heroLocalZ;
+      this.dogMinerSyncCtx.timeSec = timeSec;
+      this.dogMinerSyncCtx.dogWorkShiftsEnabled =
+        engine.bioSettings.dogWorkShifts && !engine.bioDogShiftBypass;
+      this.dogMinerSyncCtx.hasNativeKennels = hasNativeBioKennels;
+      this.dogMinerSyncCtx.itemPoolWriter = this.sharedItemPoolWriter;
+      this.dogMinerRenderer.sync(this.dogMinerSyncCtx);
+
+      this.bioWorkshopSyncCtx.machines = engine.machines.values();
+      this.bioWorkshopSyncCtx.dogMinerSystem = engine.bioDogMinerSystem;
+      this.bioWorkshopSyncCtx.itemPoolWriter = this.sharedItemPoolWriter;
+      this.bioWorkshopSyncCtx.camX = camX;
+      this.bioWorkshopSyncCtx.camZ = camZ;
+      this.bioWorkshopSyncCtx.timeSec = timeSec;
+      this.bioWorkshopSyncCtx.dogWorkShiftsEnabled =
+        engine.bioSettings.dogWorkShifts && !engine.bioDogShiftBypass;
+      this.bioWorkshopSyncCtx.hasNativeKennels = hasNativeBioKennels;
+      this.bioWorkshopSyncCtx.maxViewDistMeters = Math.min(220, Math.max(95, lod.maxDogCullDistM));
+      this.bioWorkshopRenderer.sync(this.bioWorkshopSyncCtx);
+    }
     if (this.railRenderer) {
       const st = engine.clipboardToolState === 'off' ? engine.selectedTool : 'mine';
       const showSignalBlocks =
@@ -10992,6 +11032,8 @@ export class Capytorio3DRenderer {
     this.beeConstructionAnimator.dispose();
     this.root.remove(this.dogMinerRenderer.root);
     this.dogMinerRenderer.dispose();
+    this.root.remove(this.bioWorkshopRenderer.root);
+    this.bioWorkshopRenderer.dispose();
     this.root.remove(this.sausageDogBeltRenderer.root);
     this.sausageDogBeltRenderer.dispose();
     this.renderSpatialChunks.length = 0;

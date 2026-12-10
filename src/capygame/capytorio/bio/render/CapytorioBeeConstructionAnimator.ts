@@ -199,8 +199,8 @@ export class CapytorioBeeConstructionAnimator {
       const job = system.jobs[i];
       this.seenJobIdsScratch.add(job.id);
 
-      const lx = (job.gx + job.width * 0.5) * CAPYTORIO_TILE_SIZE;
-      const lz = (job.gz + job.height * 0.5) * CAPYTORIO_TILE_SIZE;
+      const lx = (job.gx + (job.width - 1) * 0.5) * CAPYTORIO_TILE_SIZE;
+      const lz = (job.gz + (job.height - 1) * 0.5) * CAPYTORIO_TILE_SIZE;
       const wx = CAPYTORIO_WORLD_ORIGIN_X + lx;
       const wz = CAPYTORIO_WORLD_ORIGIN_Z + lz;
       const groundY = getTerrainYAtLocal(lx, lz);

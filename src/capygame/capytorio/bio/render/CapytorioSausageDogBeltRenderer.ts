@@ -201,8 +201,9 @@ export class CapytorioSausageDogBeltRenderer {
 
     for (let i = 0; i < this.cachedEntries.length; i++) {
       const e = this.cachedEntries[i];
-      const baseX = CAPYTORIO_WORLD_ORIGIN_X + (e.gx + 0.5) * CAPYTORIO_TILE_SIZE;
-      const baseZ = CAPYTORIO_WORLD_ORIGIN_Z + (e.gz + 0.5) * CAPYTORIO_TILE_SIZE;
+      // Tile (gx, gz) is centered at gx * CAPYTORIO_TILE_SIZE (matching capytorioMachineCenterWorldX)
+      const baseX = CAPYTORIO_WORLD_ORIGIN_X + e.gx * CAPYTORIO_TILE_SIZE;
+      const baseZ = CAPYTORIO_WORLD_ORIGIN_Z + e.gz * CAPYTORIO_TILE_SIZE;
       const groundY = params.getTerrainYAtTile(e.gx, e.gz);
       // dir: 0=North(-Z), 1=East(+X), 2=South(+Z), 3=West(-X)
       const yaw =
@@ -214,7 +215,7 @@ export class CapytorioSausageDogBeltRenderer {
 
       // Traveling swallow-ripple wave along each dog's spine!
       const wave = Math.sin(t * e.rippleSpeed - (e.gx * fwdX + e.gz * fwdZ) * 1.65);
-      const bulge = 1.0 + Math.max(0, wave) * 0.18;
+      const bulge = 1.0 + Math.max(0, wave) * 0.16;
 
       if (e.isMega) {
         // 1 huge chonky dual-lane Mega-Sausage-Dog eating & pooping both lanes at once!
@@ -222,7 +223,7 @@ export class CapytorioSausageDogBeltRenderer {
           _pos.set(baseX, groundY + 0.28 + Math.max(0, wave) * 0.04, baseZ);
           _euler.set(0, yaw, 0);
           _quat.setFromEuler(_euler);
-          _scale.set(2.15 * bulge, 1.35 * bulge, CAPYTORIO_TILE_SIZE * 0.72);
+          _scale.set(2.15 * bulge, 1.35 * bulge, 1.0);
           _mat4.compose(_pos, _quat, _scale);
           this.bodyMesh.setMatrixAt(bodyIdx, _mat4);
           _color.setHex(e.coatHex);
@@ -252,12 +253,12 @@ export class CapytorioSausageDogBeltRenderer {
           const lx = baseX + rightX * off;
           const lz = baseZ + rightZ * off;
           const laneWave = Math.sin(t * e.rippleSpeed - (e.gx * fwdX + e.gz * fwdZ) * 1.65 + lane * 0.9);
-          const laneBulge = 1.0 + Math.max(0, laneWave) * 0.18;
+          const laneBulge = 1.0 + Math.max(0, laneWave) * 0.16;
           if (bodyIdx < MAX_DOG_BELT_SEGMENTS) {
             _pos.set(lx, groundY + 0.21 + Math.max(0, laneWave) * 0.03, lz);
             _euler.set(0, yaw, 0);
             _quat.setFromEuler(_euler);
-            _scale.set(0.95 * laneBulge, 0.85 * laneBulge, CAPYTORIO_TILE_SIZE * 0.72);
+            _scale.set(0.95 * laneBulge, 0.85 * laneBulge, 1.0);
             _mat4.compose(_pos, _quat, _scale);
             this.bodyMesh.setMatrixAt(bodyIdx, _mat4);
             _color.setHex(e.coatHex);

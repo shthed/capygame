@@ -30,6 +30,7 @@ import {
   CapytorioSausageDogBeltRenderer,
   classifyBioSausageDogBelt,
 } from './render/CapytorioSausageDogBeltRenderer';
+import { CapytorioBioWorkshopRenderer } from './render/CapytorioBioWorkshopRenderer';
 import { CapytorioElectricNetwork } from '../networks/CapytorioElectricNetwork';
 import { CapytorioBotNetwork } from '../networks/CapytorioBotNetwork';
 import { CapytorioSausageDogSystem } from '../dogs/CapytorioSausageDogSystem';
@@ -566,3 +567,90 @@ test('7. Build refund safety, tired dog kennel nap-recharge, herding abort safet
     renderer.dispose();
   }
 });
+
+test('8. CapytorioBioWorkshopRenderer renders wild-identical working dogs, Input/Output stacks, and smelter molten pours into square moulds', () => {
+  const workshopRenderer = new CapytorioBioWorkshopRenderer();
+  const minerSys = new CapytorioDogMinerSystem();
+  const pushedItems: Array<{ itemId: string; x: number; y: number; z: number }> = [];
+  const itemPoolWriter = {
+    pushItemInstance: (
+      itemId: string,
+      worldX: number,
+      worldY: number,
+      worldZ: number
+    ): void => {
+      pushedItems.push({ itemId, x: worldX, y: worldY, z: worldZ });
+    },
+  };
+
+  const assembler = {
+    id: 801,
+    type: 'assembler',
+    variantItemId: 'assembling_machine_2',
+    gx: 2,
+    gz: 2,
+    dir: 0 as const,
+    recipeId: 'iron_gear_wheel' as const,
+    craftProgress: 0.45,
+    inputBuffer: { iron_plate: 4 },
+    outputBuffer: { iron_gear_wheel: 3 },
+  };
+  const smelter = {
+    id: 802,
+    type: 'furnace',
+    variantItemId: 'stone_furnace',
+    gx: 6,
+    gz: 2,
+    dir: 0 as const,
+    craftProgress: 0.42, // Inside active molten pour phase [0.26..0.58]
+    inputBuffer: { copper_ore: 5 },
+    outputBuffer: { copper_plate: 2 },
+  };
+
+  // Sync with dogWorkShiftsEnabled=false -> both wild-identical working dogs render, smelter pours molten copper into square moulds!
+  workshopRenderer.sync({
+    machines: [assembler, smelter],
+    dogMinerSystem: minerSys,
+    itemPoolWriter,
+    camX: 1200 + 10,
+    camZ: 5,
+    timeSec: 1.5,
+    dogWorkShiftsEnabled: false,
+    hasNativeKennels: true,
+    getMachineFootprint: (m) => (m.type === 'assembler' ? { width: 3, height: 3 } : { width: 2, height: 2 }),
+    getTerrainYAtLocal: () => 0,
+  });
+
+  assert.equal(workshopRenderer.lastActiveDogCount, 2, 'Both Assembler and Smelter should render wild-identical working dogs');
+  assert.equal(workshopRenderer.lastActivePourCount, 1, 'Smelter at craftProgress=0.42 should pour a live molten ore stream');
+  assert.equal(workshopRenderer.lastActiveMouldIngotCount, 2, 'Both square plate moulds should hold molten/cooling plates');
+  assert.ok(
+    pushedItems.some((p) => p.itemId === 'iron_plate') &&
+      pushedItems.some((p) => p.itemId === 'iron_gear_wheel') &&
+      pushedItems.some((p) => p.itemId === 'copper_ore') &&
+      pushedItems.some((p) => p.itemId === 'copper_plate'),
+    'Input buffer stacks, active workpieces, and output buffer stacks must push real 3D items to the shared item pool'
+  );
+
+  // Cooling phase (0.72) shuts off pour stream while keeping both cooling/cooled square plates in the moulds
+  smelter.craftProgress = 0.72;
+  pushedItems.length = 0;
+  workshopRenderer.sync({
+    machines: [assembler, smelter],
+    dogMinerSystem: minerSys,
+    itemPoolWriter,
+    camX: 1200 + 10,
+    camZ: 5,
+    timeSec: 2.0,
+    dogWorkShiftsEnabled: true,
+    hasNativeKennels: true,
+    getMachineFootprint: (m) => (m.type === 'assembler' ? { width: 3, height: 3 } : { width: 2, height: 2 }),
+    getTerrainYAtLocal: () => 0,
+  });
+  assert.equal(workshopRenderer.lastActivePourCount, 0, 'Pour stream stops cleanly during cooling phase');
+  assert.equal(workshopRenderer.lastActiveMouldIngotCount, 2, 'Square moulds keep cooling plates visible');
+  assert.equal(workshopRenderer.lastActiveDogCount, 0, 'Vacant machines hide dogs when dogWorkShiftsEnabled=true without assignment');
+
+  workshopRenderer.dispose();
+});
+

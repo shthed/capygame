@@ -229,8 +229,8 @@ export class CapytorioBeeConstructionSystem {
           const j = this.jobs[ji];
           const maxSwarm = Math.max(1, Math.min(8, j.width * j.height));
           if (j.assignedBeeCount >= maxSwarm) continue;
-          const jx = (j.gx + j.width * 0.5) * CAPYTORIO_TILE_SIZE;
-          const jz = (j.gz + j.height * 0.5) * CAPYTORIO_TILE_SIZE;
+          const jx = (j.gx + (j.width - 1) * 0.5) * CAPYTORIO_TILE_SIZE;
+          const jz = (j.gz + (j.height - 1) * 0.5) * CAPYTORIO_TILE_SIZE;
           const dist = Math.hypot(jx - this.starterBeeX[b], jz - this.starterBeeZ[b]);
           const score = dist + j.assignedBeeCount * 4.0;
           if (score < bestScore) {
@@ -247,8 +247,8 @@ export class CapytorioBeeConstructionSystem {
 
       if (targetJob) {
         targetJob.assignedBeeCount += 1;
-        const cx = (targetJob.gx + targetJob.width * 0.5) * CAPYTORIO_TILE_SIZE;
-        const cz = (targetJob.gz + targetJob.height * 0.5) * CAPYTORIO_TILE_SIZE;
+        const cx = (targetJob.gx + (targetJob.width - 1) * 0.5) * CAPYTORIO_TILE_SIZE;
+        const cz = (targetJob.gz + (targetJob.height - 1) * 0.5) * CAPYTORIO_TILE_SIZE;
         const orbitR = Math.max(0.7, Math.max(targetJob.width, targetJob.height) * 0.38 * CAPYTORIO_TILE_SIZE);
         this.starterBeeOrbitAngle[b] += dt * (2.6 + b * 0.35);
         const goalX = cx + Math.cos(this.starterBeeOrbitAngle[b]) * orbitR;
