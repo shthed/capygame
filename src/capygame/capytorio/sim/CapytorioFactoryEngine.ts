@@ -2862,6 +2862,8 @@ export class CapytorioFactoryEngine {
   };
   private readonly isTileWaterFn = (gx: number, gz: number): boolean =>
     isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz));
+  private readonly isTileOpenWaterFn = (gx: number, gz: number): boolean =>
+    this.isTileOpenWater(gx, gz);
   private readonly isTileWaterMemoFn = (gx: number, gz: number): boolean => {
     if (!this.tileMemoActive || (gx | 0) !== gx || (gz | 0) !== gz) return this.isTileWaterFn(gx, gz);
     const s = this.tileMemoSlot(gx, gz);
@@ -7102,7 +7104,9 @@ export class CapytorioFactoryEngine {
         kind === 'refined_concrete' ||
         kind === 'refined_hazard_concrete')
     ) {
-      return this.penguinWorldKernel.placeOverlayTile(this, kind, ix, iz, options);
+      const res = this.penguinWorldKernel.placeOverlayTile(this, kind, ix, iz, options);
+      if (res.ok) this.invalidateTileMemo();
+      return res;
     }
 
     const existing = this.getTileOverlayAt(ix, iz);
@@ -8931,7 +8935,7 @@ export class CapytorioFactoryEngine {
       }
     }
     if (variantItemId === 'offshore_pump') {
-      const autoDir = resolveOffshorePumpAutoDir(gx, gz, dir, this.isTileWaterFn);
+      const autoDir = resolveOffshorePumpAutoDir(gx, gz, dir, this.isTileOpenWaterFn);
       if (autoDir === null) {
         const shorelineLiquid =
           this.surfaceId === 'lava_world'
@@ -10106,6 +10110,10 @@ export class CapytorioFactoryEngine {
           const effSpeed = this.getCraftSpeedMultiplier() * (m.tierMult ?? 1) * mods.speedMult;
           const craftsPerSec = effSpeed / Math.max(0.05, rec.craftTimeSec);
           const manualCap = Math.max(getCapytorioItemStackSize(ing.item), ing.count);
+          if (m.variantItemId === 'biochamber' && baseId === 'nutrients') {
+            const desired = Math.max(ing.count * 2 + 20, Math.ceil(ing.count * craftsPerSec) + 20);
+            return Math.min(Math.max(manualCap, ing.count + 20), desired);
+          }
           const desired = Math.max(ing.count * 2, Math.ceil(ing.count * craftsPerSec));
           return Math.min(manualCap, desired);
         }
@@ -13875,7 +13883,7 @@ export class CapytorioFactoryEngine {
    */
   public autoOrientOffshorePumpForTile(gx: number, gz: number): void {
     if (this.selectedTool !== 'offshore_pump') return;
-    const autoDir = resolveOffshorePumpAutoDir(gx, gz, this.selectedDir, this.isTileWaterFn);
+    const autoDir = resolveOffshorePumpAutoDir(gx, gz, this.selectedDir, this.isTileOpenWaterFn);
     if (autoDir !== null) {
       this.selectedDir = autoDir;
     }
@@ -20505,7 +20513,7 @@ export class CapytorioFactoryEngine {
     this.fluidNetwork.step(
       clampedDt,
       this.machineStepList,
-      this.isTileWaterFn,
+      this.isTileOpenWaterFn,
       this.sampleAndDepleteOilFn,
       this.drawHeatForExchangerFn,
       this.sampleShorelineFluidFn,
@@ -21190,8 +21198,16 @@ export class CapytorioFactoryEngine {
             let biochamberFuelOk = true;
             if (m.variantItemId === 'biochamber' && !this.freeBuildMode) {
               if (m.fuelTimer <= 0) {
+                let reqNutrIng = 0;
+                if (reqQuality === 'normal') {
+                  for (let j = 0; j < rec.ingredients.length; j++) {
+                    if (rec.ingredients[j].item === 'nutrients') {
+                      reqNutrIng += rec.ingredients[j].count;
+                    }
+                  }
+                }
                 const availNutr = m.inputBuffer.nutrients ?? 0;
-                if (availNutr >= 1) {
+                if (availNutr >= reqNutrIng + 1) {
                   if (availNutr <= 1) delete m.inputBuffer.nutrients;
                   else m.inputBuffer.nutrients = availNutr - 1;
                   m.fuelTimer = 4.0; // 2 MJ nutrient / 500 kW Biochamber draw = 4.0s
@@ -21720,13 +21736,15 @@ export class CapytorioFactoryEngine {
                 srcM.variantItemId === 'cargo_landing_pad' ||
                 srcM.variantItemId === 'space_platform_hub' ||
                 srcM.variantItemId === 'landing_pad_unloading_bay' ||
-                isCapytorioStorageChest(srcM)
+                isCapytorioStorageChest(srcM) ||
+                isCapytorioResearchLab(srcM)
               ) {
                 const storageSrc =
                   srcM.variantItemId === 'landing_pad_unloading_bay'
                     ? (this.orbitalLogistics?.resolveLinkedStorageAnchor(this, srcM) ?? null)
                     : srcM;
                 if (storageSrc) {
+                  let foundStorageCand = false;
                   for (const k in storageSrc.outputBuffer) {
                     const cand = k as CapytorioItemId;
                     if (
@@ -21750,8 +21768,32 @@ export class CapytorioFactoryEngine {
                       m.pickupLocalZ = defaultReachDist;
                       m.inserterPhase = 'reaching';
                       m.armExtend = 0.05;
+                      foundStorageCand = true;
                       break;
                     }
+                  }
+                  if (
+                    !foundStorageCand &&
+                    this.canExtractInputTrashSpoilage(storageSrc) &&
+                    this.doesInserterAllowItem(m, 'spoilage') &&
+                    this.canInserterAcceptTargetItem(
+                      dstTarget,
+                      dstIsLandingPad,
+                      dstCargoWagon,
+                      dstLoco,
+                      'spoilage',
+                      dropFromGx,
+                      dropFromGz,
+                      undefined,
+                      preferredDropLane
+                    )
+                  ) {
+                    m.targetBeltUid = undefined;
+                    m.pickupLane = 0;
+                    m.pickupLocalX = 0;
+                    m.pickupLocalZ = defaultReachDist;
+                    m.inserterPhase = 'reaching';
+                    m.armExtend = 0.05;
                   }
                 }
               }
@@ -22058,7 +22100,8 @@ export class CapytorioFactoryEngine {
                 srcM.variantItemId === 'cargo_landing_pad' ||
                 srcM.variantItemId === 'space_platform_hub' ||
                 srcM.variantItemId === 'landing_pad_unloading_bay' ||
-                isCapytorioStorageChest(srcM)
+                isCapytorioStorageChest(srcM) ||
+                isCapytorioResearchLab(srcM)
               ) {
                 const storageSrc =
                   srcM.variantItemId === 'landing_pad_unloading_bay'
@@ -22070,6 +22113,7 @@ export class CapytorioFactoryEngine {
                   const isSlotContainer = isSlotTrackedOutputContainer(storageSrc);
                   let chosenCand: CapytorioItemId | null = null;
                   let chosenFreshness: number | undefined = undefined;
+                  let chosenFromInput = false;
                   let bestScore = spoilPrio === 'spoiled_first' ? Infinity : -Infinity;
                   for (const k in storageSrc.outputBuffer) {
                     const cand = k as CapytorioItemId;
@@ -22110,15 +22154,48 @@ export class CapytorioFactoryEngine {
                       }
                     }
                   }
+                  if (
+                    this.canExtractInputTrashSpoilage(storageSrc) &&
+                    (!m.holdingItem || m.holdingItem === 'spoilage') &&
+                    this.doesInserterAllowItem(m, 'spoilage') &&
+                    this.canInserterAcceptTargetItem(
+                      dstTarget,
+                      dstIsLandingPad,
+                      dstCargoWagon,
+                      dstLoco,
+                      'spoilage',
+                      dropFromGx,
+                      dropFromGz,
+                      undefined,
+                      preferredDropLane
+                    )
+                  ) {
+                    if (!chosenCand) {
+                      chosenCand = 'spoilage';
+                      chosenFreshness = undefined;
+                      chosenFromInput = true;
+                    } else if (spoilPrio !== 'none') {
+                      const score = this.scoreInserterSpoilCandidate('spoilage', undefined, spoilPrio);
+                      if (spoilPrio === 'spoiled_first' ? score < bestScore : score > bestScore) {
+                        bestScore = score;
+                        chosenCand = 'spoilage';
+                        chosenFreshness = undefined;
+                        chosenFromInput = true;
+                      }
+                    }
+                  }
                   if (chosenCand) {
                     targetReady = true;
                     if (shouldGrabNow) {
-                      const avail = storageSrc.outputBuffer[chosenCand] ?? 0;
+                      const srcBuf = chosenFromInput
+                        ? storageSrc.inputBuffer
+                        : storageSrc.outputBuffer;
+                      const avail = srcBuf[chosenCand] ?? 0;
                       const take = Math.min(avail, remaining);
                       if (take > 0) {
                         const isSpoil = this.spoilageSystem.isItemSpoilable(chosenCand);
                         let takeFresh = chosenFreshness;
-                        if (isSlotContainer && isSpoil) {
+                        if (!chosenFromInput && isSlotContainer && isSpoil) {
                           this.spoilageSystem.extractFromContainerSlots(
                             CapytorioSpoilageSystem.chestSlotKey(storageSrc.id, chosenCand),
                             chosenCand,
@@ -22148,9 +22225,9 @@ export class CapytorioFactoryEngine {
                         remaining -= take;
                         const nextAvail = avail - take;
                         if (nextAvail <= 0) {
-                          delete storageSrc.outputBuffer[chosenCand];
+                          delete srcBuf[chosenCand];
                         } else {
-                          storageSrc.outputBuffer[chosenCand] = nextAvail;
+                          srcBuf[chosenCand] = nextAvail;
                         }
                       }
                     }
@@ -23031,6 +23108,27 @@ export class CapytorioFactoryEngine {
         : 1.0;
     }
     return mode === 'spoiled_first' ? 2.0 : -0.5;
+  }
+
+  /**
+   * Zero-allocation check for whether an inserter may purge trash `spoilage` created inside
+   * a machine's `inputBuffer` (expired spoilable ingredients or Biochamber `nutrients` fuel),
+   * while never stealing `spoilage` from fuel burners (`heating_tower`, boilers, generators) or
+   * recipes that consume `spoilage` as an active ingredient (`nutrients_from_spoilage`, `burnt_spoilage`, etc.).
+   */
+  private canExtractInputTrashSpoilage(src: CapytorioMachine): boolean {
+    if ((src.inputBuffer.spoilage ?? 0) <= 0) return false;
+    if (isCapytorioMachineFuelBufferItem(src, 'spoilage')) return false;
+    if (src.type === 'assembler') {
+      const rec = RECIPE_BY_ID.get(src.recipeId ?? getDefaultAssemblerRecipeId());
+      if (rec) {
+        for (let i = 0; i < rec.ingredients.length; i++) {
+          if (rec.ingredients[i].item === 'spoilage') return false;
+        }
+      }
+      return true;
+    }
+    return src.variantItemId === 'captive_sausage_dog_kennel' || isCapytorioResearchLab(src);
   }
 
   private canInserterAcceptTargetItem(

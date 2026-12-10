@@ -634,9 +634,10 @@ export class CapytorioHeatNetwork {
     const nodeCount = this.nodes.length;
     const scratch =
       nodeCount <= this.tempScratch.length ? this.tempScratch : new Float32Array(nodeCount);
-    const substeps = 4;
-    const subDt = safeDt / substeps;
     const conductance = 28.0; // MJ/(s*C) fast thermal equalization across pipe chains
+    // Explicit Euler CFL stability for 4-neighbor heat pipes (specificHeat >= 1 MJ/C): subDt * conductance * 4 < 2.0
+    const substeps = Math.min(32, Math.max(4, Math.ceil((safeDt * conductance * 4) / 1.6)));
+    const subDt = safeDt / substeps;
 
     for (let s = 0; s < substeps; s++) {
       for (let i = 0; i < nodeCount; i++) {

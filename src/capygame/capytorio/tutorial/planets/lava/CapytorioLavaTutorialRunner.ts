@@ -2,7 +2,10 @@
 // Pure DAG leaf in `feature-capytorio-tutorial-planet-lava` (ZERO runtime imports from
 // `planets/`, `space/`, `rail/`, or `three`).
 
-import type { CapytorioFactoryEngine } from '../../../sim/CapytorioFactoryEngine';
+import type {
+  CapytorioFactoryEngine,
+  CapytorioMachine,
+} from '../../../sim/CapytorioFactoryEngine';
 import {
   placePlannedMachineOnEngine,
   type CapytorioPlanetAutopilotTutorialKind,
@@ -42,6 +45,10 @@ export class CapytorioLavaTutorialRunner extends CapytorioPlanetTutorialBase {
   private metallurgicFoundryPos: GridCoord | null = null;
   private steamTurbinePositions: GridCoord[] = [];
   private foundryPositions: GridCoord[] = [];
+  private cachedScienceChest: CapytorioMachine | null = null;
+  private cachedMetallurgicFoundry: CapytorioMachine | null = null;
+  private cachedFoundryCount = 0;
+  private readonly cachedSteamTurbines: CapytorioMachine[] = [];
 
   constructor(
     engine: CapytorioFactoryEngine,
@@ -113,19 +120,55 @@ export class CapytorioLavaTutorialRunner extends CapytorioPlanetTutorialBase {
     return { ok: true };
   }
 
-  private countMetallurgicSciencePacks(): number {
-    if (this.scienceChestPos && this.metallurgicFoundryPos) {
-      const f = this.engine.getMachineAt(
-        this.metallurgicFoundryPos.gx,
-        this.metallurgicFoundryPos.gz
-      );
-      if (f) {
-        const chest = this.engine.getMachineAt(this.scienceChestPos.gx, this.scienceChestPos.gz);
-        return (
-          (chest?.outputBuffer['metallurgic_science_pack'] ?? 0) +
-          (f.outputBuffer['metallurgic_science_pack'] ?? 0)
-        );
+  protected override onTopologyChanged(_topoRev: number): void {
+    this.cachedScienceChest = this.scienceChestPos
+      ? (this.engine.getMachineAt(this.scienceChestPos.gx, this.scienceChestPos.gz) ?? null)
+      : null;
+    this.cachedMetallurgicFoundry = this.metallurgicFoundryPos
+      ? (this.engine.getMachineAt(this.metallurgicFoundryPos.gx, this.metallurgicFoundryPos.gz) ??
+        null)
+      : null;
+
+    let foundries = 0;
+    if (this.foundryPositions.length > 0) {
+      for (let i = 0; i < this.foundryPositions.length; i++) {
+        const pos = this.foundryPositions[i];
+        if (this.engine.getMachineAt(pos.gx, pos.gz)?.variantItemId === 'foundry') foundries++;
       }
+    } else {
+      const machines = this.engine.getMachineListReadonly();
+      for (let i = 0; i < machines.length; i++) {
+        if (machines[i].variantItemId === 'foundry') foundries++;
+      }
+    }
+    this.cachedFoundryCount = foundries;
+
+    this.cachedSteamTurbines.length = 0;
+    if (this.steamTurbinePositions.length > 0) {
+      for (let i = 0; i < this.steamTurbinePositions.length; i++) {
+        const pos = this.steamTurbinePositions[i];
+        const m = this.engine.getMachineAt(pos.gx, pos.gz);
+        if (m && m.variantItemId === 'steam_turbine') {
+          this.cachedSteamTurbines.push(m);
+        }
+      }
+    } else {
+      const machines = this.engine.getMachineListReadonly();
+      for (let i = 0; i < machines.length; i++) {
+        if (machines[i].variantItemId === 'steam_turbine') {
+          this.cachedSteamTurbines.push(machines[i]);
+        }
+      }
+    }
+  }
+
+  private countMetallurgicSciencePacks(): number {
+    this.ensureStructuralCacheSynced();
+    if (this.scienceChestPos && this.metallurgicFoundryPos) {
+      return (
+        (this.cachedScienceChest?.outputBuffer['metallurgic_science_pack'] ?? 0) +
+        (this.cachedMetallurgicFoundry?.outputBuffer['metallurgic_science_pack'] ?? 0)
+      );
     }
     let total = 0;
     const machines = this.engine.getMachineListReadonly();
@@ -141,41 +184,14 @@ export class CapytorioLavaTutorialRunner extends CapytorioPlanetTutorialBase {
   }
 
   private countFoundries(): number {
-    if (this.foundryPositions.length > 0) {
-      let count = 0;
-      for (let i = 0; i < this.foundryPositions.length; i++) {
-        const pos = this.foundryPositions[i];
-        if (this.engine.getMachineAt(pos.gx, pos.gz)?.variantItemId === 'foundry') count++;
-      }
-      if (count > 0) return count;
-    }
-    let count = 0;
-    const machines = this.engine.getMachineListReadonly();
-    for (let i = 0; i < machines.length; i++) {
-      if (machines[i].variantItemId === 'foundry') count++;
-    }
-    return count;
+    this.ensureStructuralCacheSynced();
+    return this.cachedFoundryCount;
   }
 
   private hasActiveSteamTurbine(): boolean {
-    if (this.steamTurbinePositions.length > 0) {
-      for (let i = 0; i < this.steamTurbinePositions.length; i++) {
-        const pos = this.steamTurbinePositions[i];
-        const m = this.engine.getMachineAt(pos.gx, pos.gz);
-        if (!m || m.variantItemId !== 'steam_turbine') continue;
-        const snaps = this.engine.fluidNetwork.getMachineFluidSnapshots(m.id);
-        for (let s = 0; s < snaps.length; s++) {
-          if (snaps[s].fluidId === 'steam' && snaps[s].amount > 0) {
-            return true;
-          }
-        }
-      }
-      return this.engine.powerSupplyMw >= 5.0;
-    }
-    const machines = this.engine.getMachineListReadonly();
-    for (let i = 0; i < machines.length; i++) {
-      const m = machines[i];
-      if (m.variantItemId !== 'steam_turbine') continue;
+    this.ensureStructuralCacheSynced();
+    for (let i = 0; i < this.cachedSteamTurbines.length; i++) {
+      const m = this.cachedSteamTurbines[i];
       const snaps = this.engine.fluidNetwork.getMachineFluidSnapshots(m.id);
       for (let s = 0; s < snaps.length; s++) {
         if (snaps[s].fluidId === 'steam' && snaps[s].amount > 0) {
@@ -183,7 +199,7 @@ export class CapytorioLavaTutorialRunner extends CapytorioPlanetTutorialBase {
         }
       }
     }
-    return false;
+    return this.steamTurbinePositions.length > 0 && this.engine.powerSupplyMw >= 5.0;
   }
 
   protected checkVerificationComplete(): {

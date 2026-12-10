@@ -2381,8 +2381,10 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
     preflightSrc.includes("'worker-capytorio-networks-'") &&
       preflightSrc.includes("'worker-capytorio-sim-'") &&
       preflightSrc.includes("'feature-capytorio-tutorial-planet-lava-'") &&
-      preflightSrc.includes("'feature-capytorio-tutorial-planet-zappy-'"),
-    'verify-playstore-readiness.mjs esmSmokePrefixes must register worker-capytorio-networks/sim and Wave 1 planet tutorial chunks'
+      preflightSrc.includes("'feature-capytorio-tutorial-planet-zappy-'") &&
+      preflightSrc.includes("'feature-capytorio-tutorial-planet-swamp-'") &&
+      preflightSrc.includes("'feature-capytorio-tutorial-planet-penguin-'"),
+    'verify-playstore-readiness.mjs esmSmokePrefixes must register worker-capytorio-networks/sim and Wave 1+2 planet tutorial chunks'
   );
   assert.deepEqual(
     selectTestSuitesForFiles([
@@ -2391,6 +2393,7 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
     [
       'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts',
       'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts',
+      'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts',
     ]
   );
   assert.deepEqual(
@@ -2424,6 +2427,32 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
       { ci: true }
     ).suites,
     ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles([
+      'src/capygame/capytorio/tutorial/planets/swamp/CapytorioSwampTutorialPlanner.ts',
+    ]).suites,
+    ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles(
+      ['src/capygame/capytorio/tutorial/planets/swamp/CapytorioSwampTutorialRunner.ts'],
+      { ci: true }
+    ).suites,
+    ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles([
+      'src/capygame/capytorio/tutorial/planets/penguin/CapytorioPenguinTutorialPlanner.ts',
+    ]).suites,
+    ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles(
+      ['src/capygame/capytorio/tutorial/planets/penguin/CapytorioPenguinTutorialRunner.ts'],
+      { ci: true }
+    ).suites,
+    ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts']
   );
 
   // F12-T2-05: Recursively scan src/capygame/capytorio/tutorial/**/*.ts (non-test) using path resolution

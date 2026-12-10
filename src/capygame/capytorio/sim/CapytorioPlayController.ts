@@ -1815,6 +1815,14 @@ export class CapytorioPlayController {
       const mod = await import('../tutorial/planets/zappy/CapytorioZappyTutorialRunner');
       return new mod.CapytorioZappyTutorialRunner(ctx.engine, ctx.host, ctx.planetHost);
     }
+    if (ctx.tutorialKind === 'swamp_world' && ctx.planetHost) {
+      const mod = await import('../tutorial/planets/swamp/CapytorioSwampTutorialRunner');
+      return new mod.CapytorioSwampTutorialRunner(ctx.engine, ctx.host, ctx.planetHost);
+    }
+    if (ctx.tutorialKind === 'penguin_world' && ctx.planetHost) {
+      const mod = await import('../tutorial/planets/penguin/CapytorioPenguinTutorialRunner');
+      return new mod.CapytorioPenguinTutorialRunner(ctx.engine, ctx.host, ctx.planetHost);
+    }
     return null;
   }
 

@@ -3,6 +3,7 @@
 // `planets/`, `space/`, `rail/`, or `three`).
 
 import {
+  CAPYTORIO_ENTITY_CATALOG,
   TECH_BY_ID,
   type CapytorioDirection,
   type CapytorioItemId,
@@ -543,6 +544,57 @@ export interface PlanetTutorialStepAction {
   customTag?: string;
 }
 
+/**
+ * Pure DAG-safe helper parsing pinned entity `heatingEnergy` strings (`"100kW"`, `"50kW"`, `"0kW"`)
+ * into numeric kW without importing `planets/penguin/CapytorioPenguinWorldKernel.ts`.
+ */
+export function parseTutorialEntityHeatingEnergyKw(variantItemId: string | undefined): number {
+  if (!variantItemId) return 0;
+  const spec = CAPYTORIO_ENTITY_CATALOG[variantItemId];
+  const raw = spec?.heatingEnergy;
+  if (!raw || typeof raw !== 'string') return 0;
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed === '0' || trimmed === '0w' || trimmed === '0kw' || trimmed === '0mw') return 0;
+  const num = Number.parseFloat(trimmed);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  if (trimmed.endsWith('mw')) return num * 1000;
+  if (trimmed.endsWith('kw')) return num;
+  if (trimmed.endsWith('w')) return num / 1000;
+  return num;
+}
+
+/**
+ * Pure idempotency predicate for `place_overlay` tutorial actions: returns `true` when the tile
+ * already carries `requestedOv` or a strictly higher paving tier (`concrete`/`refined_concrete`/`foundation`).
+ */
+export function isPlanetaryOverlaySatisfied(
+  existingOv: string | null | undefined,
+  requestedOv: string
+): boolean {
+  if (!existingOv) return false;
+  if (existingOv === requestedOv) return true;
+  if (
+    requestedOv === 'ice_platform' &&
+    (existingOv === 'concrete' ||
+      existingOv === 'hazard_concrete' ||
+      existingOv === 'refined_concrete' ||
+      existingOv === 'refined_hazard_concrete' ||
+      existingOv === 'foundation')
+  ) {
+    return true;
+  }
+  if (
+    requestedOv === 'concrete' &&
+    (existingOv === 'hazard_concrete' ||
+      existingOv === 'refined_concrete' ||
+      existingOv === 'refined_hazard_concrete' ||
+      existingOv === 'foundation')
+  ) {
+    return true;
+  }
+  return false;
+}
+
 const PLANET_DISPLAY_NAMES: Readonly<Record<CapytorioPlanetAutopilotTutorialKind, string>> = {
   lava_world: 'Lava World',
   zappy_world: 'Zappy World',
@@ -550,7 +602,7 @@ const PLANET_DISPLAY_NAMES: Readonly<Record<CapytorioPlanetAutopilotTutorialKind
   penguin_world: 'Penguin World',
 };
 
-const DEFAULT_VERIFY_SNAPSHOT_INTERVAL_SEC = 0.25;
+const DEFAULT_VERIFY_POLL_INTERVAL_SEC = 0.25;
 
 export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotRunner {
   protected readonly engine: CapytorioFactoryEngine;
@@ -565,7 +617,6 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
   protected actionIndex = 0;
   protected actionCooldownSec = 0;
   protected verifyElapsedSec = 0;
-  protected verifySnapshotAccumSec = 0;
   protected actionDetail = '';
   protected actionThought = '';
   protected blockedReason: string | null = null;
@@ -578,6 +629,10 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
 
   private lastEmitKey = '';
   private stepUndoEntries: number[] = [];
+  private lastStructuralTopoRev = -1;
+  private structuralCacheDirty = true;
+  private verifyCheckAccumSec = 0;
+  private verifyCheckPending = true;
 
   constructor(
     engine: CapytorioFactoryEngine,
@@ -631,12 +686,35 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
     return buildTutorialPrereqItems(this.engine, this.getRequiredTechIds());
   }
 
-  protected emitSnapshot(force: boolean = false): void {
+  protected getVerifyPollIntervalSec(): number {
+    return DEFAULT_VERIFY_POLL_INTERVAL_SEC;
+  }
+
+  protected invalidateStatusCache(): void {
+    this.structuralCacheDirty = true;
+    this.lastStructuralTopoRev = -1;
+    this.verifyCheckPending = true;
+    this.verifyCheckAccumSec = 0;
+  }
+
+  protected ensureStructuralCacheSynced(): void {
+    const topoRev = this.engine.topologyRevision;
+    if (!this.structuralCacheDirty && this.lastStructuralTopoRev === topoRev) return;
+    this.lastStructuralTopoRev = topoRev;
+    this.structuralCacheDirty = false;
+    this.onTopologyChanged(topoRev);
+  }
+
+  protected onTopologyChanged(_topoRev: number): void {}
+
+  protected emitSnapshot(force: boolean = false): StarterTutorialSnapshot {
     const snap = this.getSnapshot();
     const key = `${snap.status}|${snap.phaseIndex}|${snap.actionDetail}|${snap.actionThought}|${snap.planet?.awaitingTech ?? false}|${Math.round(snap.progress01 * 100)}`;
-    if (!force && key === this.lastEmitKey) return;
-    this.lastEmitKey = key;
-    this.host.onSnapshotChanged?.(snap);
+    if (force || key !== this.lastEmitKey) {
+      this.lastEmitKey = key;
+      this.host.onSnapshotChanged?.(snap);
+    }
+    return snap;
   }
 
   public start(): StarterTutorialSnapshot {
@@ -649,7 +727,6 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
     this.actionIndex = 0;
     this.actionCooldownSec = 0;
     this.verifyElapsedSec = 0;
-    this.verifySnapshotAccumSec = 0;
     this.machinesPlaced = 0;
     this.blockedReason = null;
     this.targetBeacon = null;
@@ -658,6 +735,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
     this.actions = [];
     this.lastEmitKey = '';
     this.stepUndoEntries = [];
+    this.invalidateStatusCache();
 
     // Wrong-surface guard BEFORE any planning or engine mutation
     if (this.engine.surfaceId !== expectedPlanet) {
@@ -666,8 +744,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
       this.actionDetail = this.blockedReason;
       this.actionThought = `Travel or switch surface to ${planetName} before launching its autopilot tutorial.`;
       syncTutorialAutopilotEngineState(this.engine, false);
-      this.emitSnapshot(true);
-      return this.getSnapshot();
+      return this.emitSnapshot(true);
     }
 
     // Tech-gate check before placing any locked machines
@@ -678,8 +755,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
       this.actionDetail = `Research ${this.getTechGateTitle()} prerequisites to begin building on ${planetName}.`;
       this.actionThought = `Unlock the required technologies in the Tech Tree (T) or click Queue Prereqs.`;
       syncTutorialAutopilotEngineState(this.engine, true);
-      this.emitSnapshot(true);
-      return this.getSnapshot();
+      return this.emitSnapshot(true);
     }
 
     return this.planAndBeginRunning();
@@ -689,6 +765,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
     const expectedPlanet = this.getExpectedPlanetId();
     const planetName = PLANET_DISPLAY_NAMES[expectedPlanet];
     const plan = this.buildPlanAndActions();
+    this.invalidateStatusCache();
     if (!plan.ok) {
       this.status = 'blocked';
       this.blockedReason =
@@ -696,8 +773,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
       this.actionDetail = this.blockedReason;
       this.actionThought = `Try clearing space or adjusting map generation for ${planetName}.`;
       syncTutorialAutopilotEngineState(this.engine, false);
-      this.emitSnapshot(true);
-      return this.getSnapshot();
+      return this.emitSnapshot(true);
     }
 
     this.actions = plan.actions;
@@ -714,8 +790,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
         ? this.actions[0].thought
         : `All planned ${planetName} structures are already in place — checking live output.`;
     syncTutorialAutopilotEngineState(this.engine, true);
-    this.emitSnapshot(true);
-    return this.getSnapshot();
+    return this.emitSnapshot(true);
   }
 
   public tick(dtSeconds: number): StarterTutorialSnapshot | void {
@@ -729,8 +804,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
       if (missing.length === 0) {
         this.awaitingTech = false;
         this.autoQueuePrereqsActive = false;
-        this.planAndBeginRunning();
-        return this.getSnapshot();
+        return this.planAndBeginRunning();
       }
       if (this.autoQueuePrereqsActive) {
         this.queueSciencePrereqs();
@@ -789,7 +863,10 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
           typeof act.gz === 'number' &&
           act.overlayTileId
         ) {
-          if (this.planetHost.placeOverlayTile) {
+          const existingOv = this.engine.getTileOverlayAt(act.gx, act.gz);
+          if (isPlanetaryOverlaySatisfied(existingOv, act.overlayTileId)) {
+            stepOk = true;
+          } else if (this.planetHost.placeOverlayTile) {
             stepOk = this.planetHost.placeOverlayTile(act.gx, act.gz, act.overlayTileId);
           } else {
             const res = this.engine.placeTileOverlay(act.overlayTileId, act.gx, act.gz, {
@@ -829,6 +906,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
           this.machinesPlaced = machinesPlacedBefore;
           this.undoJournal.clearActiveActionBatch();
         }
+        this.invalidateStatusCache();
       }
 
       if (!stepOk) {
@@ -836,8 +914,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
         this.blockedReason = stepReason ?? `Step failed: ${act.label}`;
         this.actionDetail = this.blockedReason;
         syncTutorialAutopilotEngineState(this.engine, false);
-        this.emitSnapshot(true);
-        return this.getSnapshot();
+        return this.emitSnapshot(true);
       }
 
       const pushedEntries = Math.max(0, this.engine.getUndoHistorySeq() - undoSeqBefore);
@@ -849,22 +926,36 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
         : this.speed >= 4
           ? 0
           : 0.25;
-      this.emitSnapshot(false);
-      return this.getSnapshot();
+      return this.emitSnapshot(false);
     }
 
-    // 3. Live verification phase (throttled snapshot emission at 4 Hz unless changed)
+    // 3. Live verification phase (throttled polling at 4 Hz, immediate on first tick or topology change)
     this.verifyElapsedSec += safeDt;
-    this.verifySnapshotAccumSec += safeDt;
+    this.verifyCheckAccumSec += safeDt;
     const titles = this.getPhaseTitles();
     const lastPhaseIdx = Math.max(0, titles.length - 1);
     if (this.phaseIndex < lastPhaseIdx) {
       this.phaseIndex = lastPhaseIdx;
+      this.verifyCheckPending = true;
       this.host.onPhaseAdvanced?.(
         this.phaseIndex,
         titles[this.phaseIndex] ?? `Phase ${this.phaseIndex + 1}`
       );
     }
+
+    const topoChanged =
+      this.structuralCacheDirty || this.lastStructuralTopoRev !== this.engine.topologyRevision;
+    if (
+      !this.verifyCheckPending &&
+      !topoChanged &&
+      this.verifyCheckAccumSec < this.getVerifyPollIntervalSec()
+    ) {
+      return;
+    }
+
+    this.verifyCheckPending = false;
+    this.verifyCheckAccumSec = 0;
+    this.ensureStructuralCacheSynced();
 
     const check = this.checkVerificationComplete();
     if (check.detail) this.actionDetail = check.detail;
@@ -875,22 +966,19 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
       this.targetBeacon = null;
       this.navigator.reset();
       syncTutorialAutopilotEngineState(this.engine, false);
-      const snap = this.getSnapshot();
-      this.emitSnapshot(true);
+      const snap = this.emitSnapshot(true);
       this.host.onCompleted?.(snap);
       return snap;
     }
 
-    if (this.verifySnapshotAccumSec >= DEFAULT_VERIFY_SNAPSHOT_INTERVAL_SEC) {
-      this.verifySnapshotAccumSec = 0;
-      this.emitSnapshot(false);
-    }
+    this.emitSnapshot(false);
   }
 
   public pause(): void {
     if (this.status !== 'running') return;
     this.status = 'paused';
     this.navigator.reset();
+    this.invalidateStatusCache();
     syncTutorialAutopilotEngineState(this.engine, false);
     this.emitSnapshot(true);
   }
@@ -899,6 +987,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
     if (this.status !== 'running') return;
     this.status = 'paused_by_input';
     this.navigator.reset();
+    this.invalidateStatusCache();
     syncTutorialAutopilotEngineState(this.engine, false);
     this.emitSnapshot(true);
   }
@@ -907,6 +996,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
     if (this.status !== 'running') return;
     this.status = 'paused_by_distance';
     this.navigator.reset();
+    this.invalidateStatusCache();
     syncTutorialAutopilotEngineState(this.engine, false);
     this.emitSnapshot(true);
   }
@@ -920,6 +1010,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
       return;
     }
     this.status = 'running';
+    this.invalidateStatusCache();
     syncTutorialAutopilotEngineState(this.engine, true);
     this.emitSnapshot(true);
   }
@@ -927,6 +1018,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
   public setSpeed(speed: StarterTutorialSpeed): void {
     if (!isValidStarterTutorialSpeed(speed)) return;
     this.speed = speed;
+    this.invalidateStatusCache();
     this.emitSnapshot(true);
   }
 
@@ -937,6 +1029,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
     this.awaitingTech = false;
     this.autoQueuePrereqsActive = false;
     this.navigator.reset();
+    this.invalidateStatusCache();
     syncTutorialAutopilotEngineState(this.engine, false);
     this.emitSnapshot(true);
   }
@@ -1002,6 +1095,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
     if (this.status === 'completed' || this.status === 'blocked') {
       this.status = 'paused';
     }
+    this.invalidateStatusCache();
     this.emitSnapshot(true);
     return { ok: true, label: res.label, changedCount };
   }
@@ -1032,6 +1126,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
   }
 
   public getSnapshot(): StarterTutorialSnapshot {
+    this.ensureStructuralCacheSynced();
     const titles = this.getPhaseTitles();
     const summaries = this.getPhaseSummaries();
     const clampedPhase = Math.max(0, Math.min(Math.max(0, titles.length - 1), this.phaseIndex));

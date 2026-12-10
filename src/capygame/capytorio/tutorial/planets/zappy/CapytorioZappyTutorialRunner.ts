@@ -2,7 +2,10 @@
 // Pure DAG leaf in `feature-capytorio-tutorial-planet-zappy` (ZERO runtime imports from
 // `planets/`, `space/`, `rail/`, or `three`).
 
-import type { CapytorioFactoryEngine } from '../../../sim/CapytorioFactoryEngine';
+import type {
+  CapytorioFactoryEngine,
+  CapytorioMachine,
+} from '../../../sim/CapytorioFactoryEngine';
 import {
   placePlannedMachineOnEngine,
   type CapytorioPlanetAutopilotTutorialKind,
@@ -50,8 +53,10 @@ export class CapytorioZappyTutorialRunner extends CapytorioPlanetTutorialBase {
   private circuitReserves: ZappyCircuitReserveSpec[] = [];
   private scienceChestPos: GridCoord | null = null;
   private sciencePlantPos: GridCoord | null = null;
-  private cachedShieldTopoRev = -1;
+  private cachedScienceChest: CapytorioMachine | null = null;
+  private cachedSciencePlant: CapytorioMachine | null = null;
   private cachedShieldPct = 100;
+  private readonly attractorScratch: CapytorioMachine[] = [];
 
   constructor(
     engine: CapytorioFactoryEngine,
@@ -93,7 +98,6 @@ export class CapytorioZappyTutorialRunner extends CapytorioPlanetTutorialBase {
     this.circuitReserves = plan.circuitReserves ?? [];
     this.scienceChestPos = plan.scienceChestPos ?? null;
     this.sciencePlantPos = plan.sciencePlantPos ?? null;
-    this.cachedShieldTopoRev = -1;
     return {
       ok: plan.ok,
       actions: plan.actions,
@@ -175,16 +179,62 @@ export class CapytorioZappyTutorialRunner extends CapytorioPlanetTutorialBase {
     return { ok: true };
   }
 
-  private countElectromagneticSciencePacks(): number {
-    if (this.scienceChestPos && this.sciencePlantPos) {
-      const plant = this.engine.getMachineAt(this.sciencePlantPos.gx, this.sciencePlantPos.gz);
-      if (plant) {
-        const chest = this.engine.getMachineAt(this.scienceChestPos.gx, this.scienceChestPos.gz);
-        return (
-          (chest?.outputBuffer['electromagnetic_science_pack'] ?? 0) +
-          (plant.outputBuffer['electromagnetic_science_pack'] ?? 0)
-        );
+  protected override onTopologyChanged(_topoRev: number): void {
+    this.cachedScienceChest = this.scienceChestPos
+      ? (this.engine.getMachineAt(this.scienceChestPos.gx, this.scienceChestPos.gz) ?? null)
+      : null;
+    this.cachedSciencePlant = this.sciencePlantPos
+      ? (this.engine.getMachineAt(this.sciencePlantPos.gx, this.sciencePlantPos.gz) ?? null)
+      : null;
+
+    const machines = this.engine.getMachineListReadonly();
+    const useHostShield = Boolean(this.planetHost.isTileLightningProtected);
+    this.attractorScratch.length = 0;
+    if (!useHostShield) {
+      for (let i = 0; i < machines.length; i++) {
+        const pv = machines[i].variantItemId ?? '';
+        if (pv === 'lightning_rod' || pv === 'lightning_collector') {
+          this.attractorScratch.push(machines[i]);
+        }
       }
+    }
+
+    let total = 0;
+    let protectedCount = 0;
+    for (let i = 0; i < machines.length; i++) {
+      const m = machines[i];
+      const v = m.variantItemId ?? '';
+      if (v === 'lightning_rod' || v === 'lightning_collector') continue;
+      total++;
+      let isProt = false;
+      if (this.planetHost.isTileLightningProtected) {
+        isProt = this.planetHost.isTileLightningProtected(m.gx, m.gz);
+      } else {
+        for (let j = 0; j < this.attractorScratch.length; j++) {
+          const p = this.attractorScratch[j];
+          const isCol = p.variantItemId === 'lightning_collector';
+          const off = isCol ? 0.5 : 0;
+          const rSq = isCol ? 625 : 225;
+          const dx = m.gx - (p.gx + off);
+          const dz = m.gz - (p.gz + off);
+          if (dx * dx + dz * dz <= rSq) {
+            isProt = true;
+            break;
+          }
+        }
+      }
+      if (isProt) protectedCount++;
+    }
+    this.cachedShieldPct = total === 0 ? 100 : Math.round((protectedCount / total) * 100);
+  }
+
+  private countElectromagneticSciencePacks(): number {
+    this.ensureStructuralCacheSynced();
+    if (this.scienceChestPos && this.sciencePlantPos) {
+      return (
+        (this.cachedScienceChest?.outputBuffer['electromagnetic_science_pack'] ?? 0) +
+        (this.cachedSciencePlant?.outputBuffer['electromagnetic_science_pack'] ?? 0)
+      );
     }
     let total = 0;
     const machines = this.engine.getMachineListReadonly();
@@ -200,44 +250,8 @@ export class CapytorioZappyTutorialRunner extends CapytorioPlanetTutorialBase {
   }
 
   private computeLightningProtectionPct(): number {
-    const topoRev = this.engine.topologyRevision;
-    if (this.cachedShieldTopoRev === topoRev) {
-      return this.cachedShieldPct;
-    }
-    const machines = this.engine.getMachineListReadonly();
-    let total = 0;
-    let protectedCount = 0;
-    for (let i = 0; i < machines.length; i++) {
-      const m = machines[i];
-      const v = m.variantItemId ?? '';
-      if (v === 'lightning_rod' || v === 'lightning_collector') continue;
-      total++;
-      let isProt = false;
-      if (this.planetHost.isTileLightningProtected) {
-        isProt = this.planetHost.isTileLightningProtected(m.gx, m.gz);
-      } else {
-        // Fallback Euclidean radius check if optional host callback is omitted
-        for (let j = 0; j < machines.length; j++) {
-          const p = machines[j];
-          const pv = p.variantItemId ?? '';
-          if (pv !== 'lightning_rod' && pv !== 'lightning_collector') continue;
-          const isCol = pv === 'lightning_collector';
-          const off = isCol ? 0.5 : 0;
-          const rSq = isCol ? 625 : 225;
-          const dx = m.gx - (p.gx + off);
-          const dz = m.gz - (p.gz + off);
-          if (dx * dx + dz * dz <= rSq) {
-            isProt = true;
-            break;
-          }
-        }
-      }
-      if (isProt) protectedCount++;
-    }
-    const pct = total === 0 ? 100 : Math.round((protectedCount / total) * 100);
-    this.cachedShieldTopoRev = topoRev;
-    this.cachedShieldPct = pct;
-    return pct;
+    this.ensureStructuralCacheSynced();
+    return this.cachedShieldPct;
   }
 
   protected checkVerificationComplete(): {

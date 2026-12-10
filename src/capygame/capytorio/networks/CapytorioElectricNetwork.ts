@@ -694,7 +694,13 @@ export class CapytorioElectricNetwork {
             m.accumulatorEnergyMj = 0;
           }
           rt.accumulatorMachines.push(m);
-        } else {
+        } else if (
+          m.variantItemId !== 'fusion_reactor' &&
+          m.variantItemId !== 'nuclear_reactor' &&
+          m.variantItemId !== 'heating_tower' &&
+          m.variantItemId !== 'heat_exchanger' &&
+          m.variantItemId !== 'boiler'
+        ) {
           rt.generatorMachines.push(m);
         }
       }

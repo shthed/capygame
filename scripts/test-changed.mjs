@@ -195,10 +195,19 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       add('src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts');
       continue;
     }
+    if (
+      file.startsWith('src/capygame/capytorio/tutorial/planets/swamp/') ||
+      file.startsWith('src/capygame/capytorio/tutorial/planets/penguin/') ||
+      file.startsWith('src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials')
+    ) {
+      add('src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts');
+      continue;
+    }
     if (file.startsWith('src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialBase')) {
       add(
         'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts',
-        'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts'
+        'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts',
+        'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts'
       );
       continue;
     }
@@ -295,7 +304,8 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
         'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts',
         'src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorials.test.ts',
         'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts',
-        'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts'
+        'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts',
+        'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts'
       );
       continue;
     }

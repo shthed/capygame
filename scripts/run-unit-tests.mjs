@@ -21,6 +21,7 @@ export const HEAVY_TUTORIAL_SUITES = [
   'src/capygame/capytorio/tutorial/CapytorioCoalPowerTutorial.test.ts',
   'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts',
   'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1MultiSeed.test.ts',
+  'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2MultiSeed.test.ts',
 ];
 
 export const SUITE_GROUPS = {
@@ -83,6 +84,7 @@ export const SUITE_GROUPS = {
     'src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorials.test.ts',
     'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts',
     'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts',
+    'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts',
     'src/capygame/capytorio/sim/CapytorioUpsAndOptimization.test.ts',
     'src/capygame/capytorio/sim/CapytorioQolImprovements.test.ts',
     'src/capygame/capytorio/core/CapytorioBlueprint20Parity.test.ts',
@@ -145,6 +147,8 @@ const SUITE_WEIGHT_HINT = {
   'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts': 17.3,
   'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts': 13.3,
   'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1MultiSeed.test.ts': 50.0,
+  'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts': 14.0,
+  'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2MultiSeed.test.ts': 48.0,
   'src/capygame/capytorio/sim/CapytorioUpsAndOptimization.test.ts': 2.2,
   'src/capygame/capytorio/networks/CapytorioFluidNetwork.test.ts': 1.8,
   'src/capygame/capytorio/networks/CapytorioTilesAndCliffs.test.ts': 4.8,
@@ -249,6 +253,31 @@ export const HEAVY_TEST_WEIGHT_HINTS = {
     'F14-T2-01: Zappy World seed 1337 prolonged 500-scrap surge anti-deadlock soak': 6.0,
     'F13-T1-03a: Lava World multi-seed adaptation on seed 42': 5.4,
   },
+  'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts': {
+    'F16-T1-02/05 & F16-T2-02: Penguin World seed 1337 placement, 2-step ocean paving, orthogonal thaw lattice, DirectorBar & idempotent adoption': 8.0,
+    'F15-T1-02/05: Swamp World seed 1337 placement, Biochambers, Heating Tower thermal grid, DirectorBar, undo/resume & idempotent adoption': 5.5,
+    'Regression: CapytorioPlanetTutorialBase throttles verify polling & topologyRevision structural scans with immediate invalidation on placement, undo, pause and resume': 0.4,
+    'Regression: Wave 2 engine & network fixes (ElectricNetwork thermal exclusion, HeatNetwork CFL stability, Biochamber nutrient reservation & inserter input-spoilage purge)': 0.4,
+    'F16-T2-02b: Penguin World negative paving guard rejects bare ice_platform for pipes and chemical plants while allowing heat_pipe and offshore_pump': 0.3,
+    'F16-T2-03: Penguin World crafting category guard (ice_melting in chemical_plant), holmium_plate consumption & off-planet pressure rejection': 0.3,
+    'F15-T2-04: Swamp World off-planet surface rejection, wrong-surface guard & survival tech gate': 0.3,
+    'F15-T1-01: Swamp World tutorial catalog entry & clean-room metadata': 0.1,
+    'F16-T1-01: Penguin World tutorial catalog entry & clean-room metadata': 0.1,
+  },
+  'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2MultiSeed.test.ts': {
+    'F16-T1-04 & F16-T1-05: Penguin World seed 1337 180s closed fluoroketone cooling loop & thermal plus fusion survival soak': 14.0,
+    'F16-T1-03a & F16-T2-01b: Penguin World multi-seed ocean bridging & strict orthogonal thaw audit on seed 42': 11.0,
+    'F16-T1-03b: Penguin World multi-seed ocean bridging & thaw lattice on seed 2026': 11.0,
+    'F15-T1-04 & F15-T1-05: Swamp World seed 1337 180s self-sustaining seed, nutrient, swamp_pup & thermal survival soak': 10.0,
+    'F16-T2-04: Penguin World seed 1337 cold-start thermal recovery from -50 C to frozenMachineCount === 0': 6.0,
+    'F15-T1-03a: Swamp World multi-seed determinism & marsh shoreline routing on seed 42': 5.5,
+    'F15-T1-03b: Swamp World multi-seed determinism & marsh shoreline routing on seed 2026': 5.5,
+    'F15-T2-02: Swamp World seed 1337 peaceful spoilage conversion vs non-peaceful 180s swamp_pup consumption without hatching': 5.0,
+    'F15-T2-01 & F15-T2-03: Swamp World seed 1337 forced spoilage storm incineration & zero-nutrient bootstrap recovery': 4.0,
+    'F16-T2-05: Penguin World seed 1337 7+ fluid segregation & CapytorioSaveEnvelope v1 serialize/hydrate 60s continuity': 3.0,
+    'F15-T2-05: Swamp World seed 1337 CapytorioSaveEnvelope v1 serialize/hydrate 60s freshness, soil overlay & bio-loop continuity': 2.5,
+    'F16-T2-01a: Penguin World seed 1337 strict orthogonal 1-tile >= 30 C thaw invariant & negative diagonal/heat_exchanger control': 1.5,
+  },
 };
 
 /**
@@ -269,6 +298,20 @@ export const HEAVY_TEST_AFFINITY_GROUPS = {
     [
       'F14-T1-04: Zappy World seed 1337 full 180s storm harvest & calm-phase accumulator survival',
       'F14-T2-01: Zappy World seed 1337 prolonged 500-scrap surge anti-deadlock soak',
+    ],
+  ],
+  'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2MultiSeed.test.ts': [
+    [
+      'F15-T1-04 & F15-T1-05: Swamp World seed 1337 180s self-sustaining seed, nutrient, swamp_pup & thermal survival soak',
+      'F15-T2-01 & F15-T2-03: Swamp World seed 1337 forced spoilage storm incineration & zero-nutrient bootstrap recovery',
+      'F15-T2-02: Swamp World seed 1337 peaceful spoilage conversion vs non-peaceful 180s swamp_pup consumption without hatching',
+      'F15-T2-05: Swamp World seed 1337 CapytorioSaveEnvelope v1 serialize/hydrate 60s freshness, soil overlay & bio-loop continuity',
+    ],
+    [
+      'F16-T1-04 & F16-T1-05: Penguin World seed 1337 180s closed fluoroketone cooling loop & thermal plus fusion survival soak',
+      'F16-T2-01a: Penguin World seed 1337 strict orthogonal 1-tile >= 30 C thaw invariant & negative diagonal/heat_exchanger control',
+      'F16-T2-04: Penguin World seed 1337 cold-start thermal recovery from -50 C to frozenMachineCount === 0',
+      'F16-T2-05: Penguin World seed 1337 7+ fluid segregation & CapytorioSaveEnvelope v1 serialize/hydrate 60s continuity',
     ],
   ],
 };
