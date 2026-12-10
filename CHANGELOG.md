@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.113.0] - 2026-12-10 ([#176](https://github.com/shthed/capygame/pull/176))
+## [1.113.0] - 2026-12-10 ([#177](https://github.com/shthed/capygame/pull/177))
 
 - **Production (Purple) & Utility (Yellow) Science autopilot tutorials:** Launch **Production (Purple) Science** and **Utility (Yellow) Science** directly from the Capypedia Tutorials menu. The autopilot extends your dual-sided corridor spine with 1:1 direct-insertion Rails, Electric Furnaces, and Productivity Modules for Purple Science, plus a strictly separated, non-mixing Lubricant and Sulfuric Acid chemical complex feeding Batteries, Electric Engines, Processing Units, Low Density Structures, and Bee Frames for Yellow Science—adopting existing factory lines and keeping every ore patch clear for miners. See [Capytorio Reference](./CAPYTORIO.md) for details. *(Est. ~2d by hand / ~20m AI)*
 - **Space (White) Science, Rocket Silo & Orbital Space Platform autopilot:** Launch **Space (White) Science & Rocket Silo** to watch your Capybara automate Rocket Fuel, construct a powered 9x9 Rocket Silo and 8x8 Cargo Landing Pad with an Unloading Bay, launch your first Space Platform Starter Pack into orbit, expand conductive orbital foundation with 300% Solar Panels, three Asteroid Collectors feeding a shared closed chunk belt loop across all three Crushers, and an Electric Furnace, and drop-pod zero-gravity Space Science straight onto your surface Lab belt (watch orbit live anytime via **Remote View (`M`)**). *(Est. ~2d by hand / ~25m AI)*
