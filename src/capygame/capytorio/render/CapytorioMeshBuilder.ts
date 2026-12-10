@@ -14,7 +14,10 @@ import { CapytorioMyceliumRenderer } from '../bio/render/CapytorioMyceliumRender
 import { CapytorioBeeConstructionAnimator } from '../bio/render/CapytorioBeeConstructionAnimator';
 import { CapytorioDogMinerRenderer } from '../bio/render/CapytorioDogMinerRenderer';
 import { CapytorioBioWorkshopRenderer } from '../bio/render/CapytorioBioWorkshopRenderer';
-import { CapytorioSausageDogBeltRenderer } from '../bio/render/CapytorioSausageDogBeltRenderer';
+import {
+  BIO_DOG_BELT_ITEM_LIFT_Y,
+  CapytorioSausageDogBeltRenderer,
+} from '../bio/render/CapytorioSausageDogBeltRenderer';
 
 const BIO_BOT_QUALITY_IDS = ['normal', 'uncommon', 'rare', 'epic', 'legendary'] as const;
 const BIO_QUALITY_SCALED_VARIANTS = new Set<string>([
@@ -842,7 +845,7 @@ function hasRegisteredPlanetModel(variantItemId?: string): boolean {
   return false;
 }
 
-function resolveMachineMeshKey(
+export function resolveMachineMeshKey(
   type: CapytorioMachineType,
   variantItemId?: string,
   visualTheme: CapytorioVisualTheme = 'bio'
@@ -858,7 +861,8 @@ function resolveMachineMeshKey(
           variantItemId === 'storage_chest' ||
           variantItemId === 'buffer_chest' ||
           variantItemId === 'hitch_post' ||
-          variantItemId === 'dog_shift_kennel')))
+          variantItemId === 'dog_shift_kennel' ||
+          variantItemId === 'big_mining_drill')))
   ) {
     return variantItemId;
   }
@@ -2448,7 +2452,7 @@ export class Capytorio3DRenderer {
     const clean: CapytorioVisualTheme = theme === 'classic' ? 'classic' : 'bio';
     if (clean === this.visualTheme) return;
     this.visualTheme = clean;
-    this.instancedMachineBatcher?.dispose();
+    this.instancedMachineBatcher?.resetTemplatesForThemeSwap();
     this.activeMachineGroups.forEach((group) => {
       this.root.remove(group);
       this.disposeMachineGroupPerInstanceMaterials(group);
@@ -2458,10 +2462,19 @@ export class Capytorio3DRenderer {
         this.disposeMachineGroupPerInstanceMaterials(pool[i]);
       }
     });
+    this.ghostPoolByType.forEach((pool) => {
+      for (let i = 0; i < pool.length; i++) {
+        this.ghostRoot.remove(pool[i]);
+        this.disposeMachineGroupPerInstanceMaterials(pool[i]);
+      }
+    });
     this.activeMachineGroups.clear();
     this.inactivePoolByType.clear();
+    this.ghostPoolByType.clear();
+    _ghostUsedCountsByKey.clear();
     this.lastStaticBatchEngine = null;
     this.renderSpatialEngine = null;
+    this.lastBeltTopoRev = -1;
   }
 
   private activeSyncEngine: CapytorioFactoryEngine | null = null;
@@ -4742,7 +4755,23 @@ export class Capytorio3DRenderer {
           worldZ - CAPYTORIO_WORLD_ORIGIN_Z
         );
       }
-      const baseWorldY = groundY + BELT_SURFACE_Y + rampYOffset + bucketLift - edge * edge * 0.065;
+      let bioDogBackLift = 0;
+      if (this.visualTheme === 'bio') {
+        if (m.type === 'belt' || m.type === 'splitter') {
+          bioDogBackLift = BIO_DOG_BELT_ITEM_LIFT_Y;
+        } else if (m.type === 'tunnel') {
+          // Sit flush at dog-back height (+0.50 m) across the surface entrance/exit lips
+          // (p <= 0.24 input / p >= 0.76 output) and smoothly decay to 0 along the burrow ramp
+          // so midpoint (p = 0.5) and deep-shaft items descend cleanly underground without a step pop.
+          const rawDropT = -rampYOffset / UNDERGROUND_RAMP_DROP_M;
+          const dropT = rawDropT < 0 ? 0 : rawDropT > 1 ? 1 : rawDropT;
+          const surfaceFactor = 1 - dropT;
+          bioDogBackLift =
+            BIO_DOG_BELT_ITEM_LIFT_Y * surfaceFactor * surfaceFactor * surfaceFactor;
+        }
+      }
+      const baseWorldY =
+        groundY + BELT_SURFACE_Y + bioDogBackLift + rampYOffset + bucketLift - edge * edge * 0.065;
       const rx = slopePitch + rampPitch - edge * 0.85;
       const cosY = tangentYaw === 0 ? baseCosY : Math.cos(rotY + tangentYaw);
       const sinY = tangentYaw === 0 ? baseSinY : Math.sin(rotY + tangentYaw);
@@ -5159,8 +5188,23 @@ export class Capytorio3DRenderer {
     g.userData.ignoreCameraFade = true;
 
     // Living Bio-World default theme pack models (Classic Mechanical theme pack bypasses cleanly!)
-    if (this.visualTheme === 'bio' && variantItemId && isCapytorioBioModelVariant(variantItemId)) {
-      const bioGroup = createBioMachineModel(variantItemId);
+    const effectiveBioVariantId =
+      variantItemId ??
+      (type === 'drill'
+        ? 'electric_mining_drill'
+        : type === 'lab'
+          ? 'lab'
+          : type === 'splitter'
+            ? 'splitter'
+            : type === 'tunnel'
+              ? 'underground_belt'
+              : undefined);
+    if (
+      this.visualTheme === 'bio' &&
+      effectiveBioVariantId &&
+      isCapytorioBioModelVariant(effectiveBioVariantId)
+    ) {
+      const bioGroup = createBioMachineModel(effectiveBioVariantId);
       if (bioGroup) {
         while (bioGroup.children.length > 0) {
           g.add(bioGroup.children[0]);
@@ -5169,9 +5213,20 @@ export class Capytorio3DRenderer {
         if (ud.gearA) g.userData.gearA = ud.gearA;
         if (ud.gearB) g.userData.gearB = ud.gearB;
         if (ud.pressHead) g.userData.pressHead = ud.pressHead;
+        if (ud.spinPart) g.userData.spinPart = ud.spinPart;
+        if (ud.spinBaseY !== undefined) g.userData.spinBaseY = ud.spinBaseY;
+        if (ud.labRingA) g.userData.labRingA = ud.labRingA;
+        if (ud.labRingB) g.userData.labRingB = ud.labRingB;
+        if (ud.tunnelInputRoot) g.userData.tunnelInputRoot = ud.tunnelInputRoot;
+        if (ud.tunnelOutputRoot) g.userData.tunnelOutputRoot = ud.tunnelOutputRoot;
+        if (ud.beltDeckMeshes) g.userData.beltDeckMeshes = ud.beltDeckMeshes;
         if (ud.statusLamp) g.userData.statusLamp = ud.statusLamp;
         if (ud.roboDrones) g.userData.roboDrones = ud.roboDrones;
         if (ud.isRadarDish) g.userData.isRadarDish = ud.isRadarDish;
+        if (ud.asymmetricChute) g.userData.asymmetricChute = ud.asymmetricChute;
+        if (ud.asymmetricMirrorPart) g.userData.asymmetricMirrorPart = ud.asymmetricMirrorPart;
+        if (ud.asymmetricLeftPart) g.userData.asymmetricLeftPart = ud.asymmetricLeftPart;
+        if (ud.asymmetricRightPart) g.userData.asymmetricRightPart = ud.asymmetricRightPart;
         if (Array.isArray(ud.accentMeshes)) {
           for (let ai = 0; ai < ud.accentMeshes.length; ai++) {
             accentMeshes.push(ud.accentMeshes[ai] as THREE.Mesh);
@@ -7038,7 +7093,8 @@ export class Capytorio3DRenderer {
     itemId: string,
     subPixelShrink: number,
     ribbonCount: number,
-    maxRibbons: number
+    maxRibbons: number,
+    itemLiftY: number = 0
   ): number {
     if (ribbonCount >= maxRibbons) return ribbonCount;
     const runLen = endIdx - startIdx + 1;
@@ -7059,7 +7115,8 @@ export class Capytorio3DRenderer {
       (engine.getTileGroundHeightAt(firstTile.gx, firstTile.gz) +
         engine.getTileGroundHeightAt(lastTile.gx, lastTile.gz)) *
         0.5 +
-      BELT_SURFACE_Y;
+      BELT_SURFACE_Y +
+      itemLiftY;
     this.beltLaneRibbonInstanced = this.growInstancedPool(
       this.beltLaneRibbonInstanced,
       ribbonCount + 1,
@@ -7084,7 +7141,8 @@ export class Capytorio3DRenderer {
   private syncBeltLaneRibbons(
     engine: CapytorioFactoryEngine,
     subPixelShrink: number,
-    hasViewFrustum: boolean
+    hasViewFrustum: boolean,
+    itemLiftY: number = 0
   ): void {
     const lines = engine.getBeltTransportLines();
     let ribbonCount = 0;
@@ -7101,7 +7159,7 @@ export class Capytorio3DRenderer {
         const tail = tiles[n - 1];
         const midX = (capytorioGridToWorldX(head.gx) + capytorioGridToWorldX(tail.gx)) * 0.5;
         const midZ = (capytorioGridToWorldZ(head.gz) + capytorioGridToWorldZ(tail.gz)) * 0.5;
-        const midY = engine.getTileGroundHeightAt(head.gx, head.gz) + 0.5;
+        const midY = engine.getTileGroundHeightAt(head.gx, head.gz) + 0.5 + itemLiftY;
         _cullSphereScratch.center.set(midX, midY, midZ);
         _cullSphereScratch.radius = n * CAPYTORIO_TILE_SIZE * 0.5 + 5.0;
         if (!_viewFrustumScratch.intersectsSphere(_cullSphereScratch)) continue;
@@ -7137,7 +7195,8 @@ export class Capytorio3DRenderer {
                 runItemId,
                 subPixelShrink,
                 ribbonCount,
-                maxRibbons
+                maxRibbons,
+                itemLiftY
               );
               runStart = ti;
               runItemId = foundItem;
@@ -7152,7 +7211,8 @@ export class Capytorio3DRenderer {
               runItemId,
               subPixelShrink,
               ribbonCount,
-              maxRibbons
+              maxRibbons,
+              itemLiftY
             );
             runStart = -1;
             runItemId = '';
@@ -7168,7 +7228,8 @@ export class Capytorio3DRenderer {
             runItemId,
             subPixelShrink,
             ribbonCount,
-            maxRibbons
+            maxRibbons,
+            itemLiftY
           );
         }
       }
@@ -7481,6 +7542,7 @@ export class Capytorio3DRenderer {
     this.beltChassisInstanced.visible = showClassicBeltMeshes;
     this.beltRailSideInstanced.visible = showClassicBeltMeshes;
     this.beltSideBridgeInstanced.visible = showClassicBeltMeshes;
+    this.beltBucketInstanced.visible = showClassicBeltMeshes;
     this.beltRampSkirtInstanced.visible = showClassicBeltMeshes;
     this.beltChassisCurveLeftInstanced.visible = showClassicBeltMeshes;
     this.beltChassisCurveRightInstanced.visible = showClassicBeltMeshes;
@@ -8843,14 +8905,16 @@ export class Capytorio3DRenderer {
     const itemScreenPx =
       (0.55 * viewportHeightPx) / (2 * Math.max(1, altitudeRadius) * halfFovTan);
     const useBeltLaneRibbons = renderItemsAtScale && useDetailedBelts && itemScreenPx < 4.0;
+    const bioBeltItemLiftY = useBioSausageDogBelts ? BIO_DOG_BELT_ITEM_LIFT_Y : 0;
     const gpuHandledBeltLines = this.gpuBeltItemRenderer.sync(
       engine,
       renderItemsAtScale && !useBeltLaneRibbons,
       subPixelShrink * lod.beltItemScale,
-      hasViewFrustum ? _viewFrustumScratch : null
+      hasViewFrustum ? _viewFrustumScratch : null,
+      bioBeltItemLiftY
     );
     if (useBeltLaneRibbons) {
-      this.syncBeltLaneRibbons(engine, subPixelShrink, hasViewFrustum);
+      this.syncBeltLaneRibbons(engine, subPixelShrink, hasViewFrustum, bioBeltItemLiftY);
     } else if (this.beltLaneRibbonInstanced.count !== 0 || this.beltLaneRibbonInstanced.visible) {
       this.beltLaneRibbonInstanced.count = 0;
       this.beltLaneRibbonInstanced.visible = false;
@@ -10116,6 +10180,23 @@ export class Capytorio3DRenderer {
       }
     }
 
+    // Re-apply classic mechanical belt visibility AFTER any `growInstancedPool()` reallocations above
+    // so Living Bio-World Sausage-Dog Belts stand cleanly on bare grass with zero dark-grey belt tracks!
+    this.beltChassisInstanced.visible = showClassicBeltMeshes;
+    this.beltRailSideInstanced.visible = showClassicBeltMeshes;
+    this.beltSideBridgeInstanced.visible = showClassicBeltMeshes;
+    this.beltBucketInstanced.visible = showClassicBeltMeshes;
+    this.beltRampSkirtInstanced.visible = showClassicBeltMeshes;
+    this.beltChassisCurveLeftInstanced.visible = showClassicBeltMeshes;
+    this.beltChassisCurveRightInstanced.visible = showClassicBeltMeshes;
+    this.beltRailCurveLeftInstanced.visible = showClassicBeltMeshes;
+    this.beltRailCurveRightInstanced.visible = showClassicBeltMeshes;
+    for (let t = 0; t < 3; t++) {
+      this.beltDeckInstancedByTier[t].visible = showClassicBeltMeshes;
+      this.beltDeckCurveLeftByTier[t].visible = showClassicBeltMeshes;
+      this.beltDeckCurveRightByTier[t].visible = showClassicBeltMeshes;
+    }
+
     profSubEnd('capy_sync_machines');
 
     // Sync attached Milestone 2 sub-renderers BEFORE flushing shared itemInstancedByShape GPU buffers
@@ -11261,6 +11342,22 @@ export class Capytorio3DRenderer {
     }
     profSubEnd('capy_sync_cursor');
     this.syncAutoCulledInstancedVisibility();
+    if (!showClassicBeltMeshes) {
+      this.beltChassisInstanced.visible = false;
+      this.beltRailSideInstanced.visible = false;
+      this.beltSideBridgeInstanced.visible = false;
+      this.beltBucketInstanced.visible = false;
+      this.beltRampSkirtInstanced.visible = false;
+      this.beltChassisCurveLeftInstanced.visible = false;
+      this.beltChassisCurveRightInstanced.visible = false;
+      this.beltRailCurveLeftInstanced.visible = false;
+      this.beltRailCurveRightInstanced.visible = false;
+      for (let t = 0; t < 3; t++) {
+        this.beltDeckInstancedByTier[t].visible = false;
+        this.beltDeckCurveLeftByTier[t].visible = false;
+        this.beltDeckCurveRightByTier[t].visible = false;
+      }
+    }
   }
 
   /**

@@ -150,7 +150,7 @@ export class CapytorioDogMinerRenderer {
 
   public sync(params: {
     system: CapytorioDogMinerSystem;
-    machines: Iterable<BioDogWorkMachineLike>;
+    machines: Iterable<BioDogWorkMachineLike & { type?: string }>;
     heroLx: number;
     heroLy: number;
     heroLz: number;
@@ -265,7 +265,13 @@ export class CapytorioDogMinerRenderer {
       const buttLx = this.centerScratch.x;
       const buttLz = this.centerScratch.z;
 
-      if (a.isMiner) {
+      const isDrillMachine =
+        m.type === 'drill' ||
+        m.variantItemId === 'burner_mining_drill' ||
+        m.variantItemId === 'electric_mining_drill' ||
+        m.variantItemId === 'big_mining_drill';
+
+      if (a.isMiner && !isDrillMachine) {
         // Draw articulated stretching Sausage-Dog Miner from head to butt hitch post with dorsal ripples!
         const nodeCount = Math.min(28, Math.max(10, a.bodySegments + 6));
         const perpX = -(buttLz - a.minerHeadLz);
@@ -309,7 +315,7 @@ export class CapytorioDogMinerRenderer {
           this.segMesh.setColorAt(segIdx, _color);
           segIdx++;
         }
-      } else if (a.bodySegments >= 6) {
+      } else if (!a.isMiner && !isDrillMachine && a.bodySegments >= 6) {
         // Cozy coiled wagging tail spiral behind Assemblers/Furnaces for long marathon-shift dogs!
         const extraSegs = Math.min(20, Math.floor((a.bodySegments - 4) * 0.5));
         for (let c = 0; c < extraSegs && coilIdx < MAX_COIL_SEGMENTS; c++) {
