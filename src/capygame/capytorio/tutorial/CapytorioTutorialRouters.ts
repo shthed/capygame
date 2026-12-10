@@ -148,18 +148,6 @@ function hasSameDirAncestorTunnelHood(
   return false;
 }
 
-function isSurfaceTileClearForBelt(
-  engine: CapytorioFactoryEngine,
-  blocked: ReadonlySet<string>,
-  gx: number,
-  gz: number
-): boolean {
-  const k = tileKey(gx, gz);
-  if (blocked.has(k)) return false;
-  if (isLandingPadApron(gx, gz)) return false;
-  return engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false);
-}
-
 // Reusable generation-stamped scratch buffers for `routeBeltWithTunnels` so repeated
 // planner candidate evaluations incur zero ~1 MB Float64Array allocations or `.fill(Infinity)` sweeps.
 let _beltPoolCells = 0;

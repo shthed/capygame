@@ -18060,14 +18060,26 @@ export class CapytorioFactoryEngine {
       if (visited.has(head.id)) return;
       const lineIdx = this.beltTransportLines.length;
       const prev = prevByHead.get(head.id);
-      if (prev && prev.gap.initialized) {
-        // Fast check: verify exact tile sequence & curve shapes match the warm line
+      if (
+        prev &&
+        prev.gap.initialized &&
+        (prev.gap.uniformDir < 0 || prev.gap.uniformDir === head.dir) &&
+        Math.abs(prev.gap.uniformTierMult - (head.tierMult ?? 1.0)) <= 1e-4
+      ) {
+        // Fast check: verify exact tile sequence, dir, tier, & curve shapes match the warm line
         const prevTiles = prev.tiles;
+        const prevUniformDir = prev.gap.uniformDir;
+        const prevUniformTier = prev.gap.uniformTierMult;
         let cur: CapytorioMachine | undefined = head;
         let k = 0;
         let exactMatch = true;
         while (cur && !visited.has(cur.id)) {
-          if (k >= prevTiles.length || prevTiles[k] !== cur) {
+          if (
+            k >= prevTiles.length ||
+            prevTiles[k] !== cur ||
+            (prevUniformDir >= 0 && cur.dir !== prevUniformDir) ||
+            Math.abs((cur.tierMult ?? 1.0) - prevUniformTier) > 1e-4
+          ) {
             exactMatch = false;
             break;
           }

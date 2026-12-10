@@ -380,9 +380,6 @@ export default defineConfig(({ command }) => {
           if (norm.includes('/src/capygame/capytorio/bio/')) {
             return 'worker-capytorio-bio-sim';
           }
-          if (norm.includes('/src/capygame/capytorio/belt/')) {
-            return 'worker-capytorio-belt-planner';
-          }
           if (norm.includes('/src/capygame/capytorio/space/')) {
             return 'worker-capytorio-space';
           }
