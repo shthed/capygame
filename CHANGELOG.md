@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.116.0] - 2026-12-10 ([#TBD](https://github.com/shthed/capygame/pull/TBD))
+## [1.116.0] - 2026-12-10 ([#180](https://github.com/shthed/capygame/pull/180))
 
 - **Silky-smooth panning across huge factories & forests:** Trees, ore patches, and ground props now stream cleanly in cached map sectors across a few frames as you pan and zoom instead of freezing the camera during large view jumps, while fluid pipes, heat pipes, and copper power wires only rebuild when your layout or fill levels actually change. See [Capytorio Reference](./CAPYTORIO.md) for details. *(Est. ~2d by hand / ~20m AI)*
 - **Mega-scale belt engine & wide-zoom lane ribbons:** Upgraded straight transport belts to a Factorio-style gap-encoded simulation that handles thousands of backed-up or streaming items effortlessly while keeping existing saves, inserters, splitters, freshness, quality, and circuit stops 100% compatible. Straight belt items now glide smoothly directly on your graphics card, and zooming far out swaps tiny individual items for clean color-coded lane ribbons so massive factories stay silky at wide overview altitudes. *(Est. ~4d by hand / ~35m AI)*
