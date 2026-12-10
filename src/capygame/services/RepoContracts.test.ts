@@ -2659,4 +2659,85 @@ test('exported unit tests never embed preview-scope URLs rewritten by rebrand-pe
 });
 /* capy-dev-only:end */
 
+test('Vite 8 Rolldown build optimizations: direct lucide-react icon exports, DogPhysicsBridge worker stub parity, and fresh manifest guard', async () => {
+  const root = process.cwd();
+  const viteSrc = fs.readFileSync(path.resolve(root, 'vite.config.ts'), 'utf8');
+  assert.ok(viteSrc.includes('lucideDirectImportsPlugin'), 'vite.config.ts must wire lucideDirectImportsPlugin');
+  assert.ok(viteSrc.includes('skipNestedDogWorkerPlugin'), 'vite.config.ts must wire skipNestedDogWorkerPlugin');
+  assert.ok(viteSrc.includes('isCatalogManifestFresh'), 'vite.config.ts must guard catalog-manifest rebuilds by mtime');
+  assert.ok(viteSrc.includes('reportCompressedSize: false'), 'vite.config.ts must disable redundant gzip size reporting');
+  assert.ok(
+    viteSrc.includes('includeDependenciesRecursively: false'),
+    'vite.config.ts Rolldown codeSplitting must preserve non-recursive Rollup chunk boundaries'
+  );
+
+  // Worker stub must match every public method on CapytorioDogPhysicsBridge and disable nested workers cleanly
+  const { CapytorioDogPhysicsBridge } = await import('../capytorio/dogs/CapytorioDogPhysicsBridge');
+  const { CapytorioDogPhysicsBridge: WorkerStub } = await import(
+    '../capytorio/dogs/CapytorioDogPhysicsBridgeWorkerStub'
+  );
+  const realMethods = Object.getOwnPropertyNames(CapytorioDogPhysicsBridge.prototype)
+    .filter((name) => name !== 'constructor' && !name.startsWith('ensure') && !name.startsWith('clear') && !name.startsWith('schedule') && !name.startsWith('terminate'))
+    .sort();
+  const stubMethods = Object.getOwnPropertyNames(WorkerStub.prototype)
+    .filter((name) => name !== 'constructor')
+    .sort();
+  assert.deepEqual(
+    stubMethods,
+    realMethods,
+    'CapytorioDogPhysicsBridgeWorkerStub must expose the exact same public method set as CapytorioDogPhysicsBridge'
+  );
+  const stub = new WorkerStub();
+  assert.equal(stub.isAvailable(), false);
+  assert.equal(stub.isActive(), false);
+  assert.equal(stub.getCompletedStepCount(), 0);
+  assert.equal(stub.takeCompletedBuffer(), null);
+  assert.equal(stub.acquireWriteBuffer(), null);
+  assert.equal(stub.dispatchBuffer(new Float32Array(0)), false);
+
+  // Every named import from 'lucide-react' in src/ must resolve in lucide-react's ESM barrel
+  const lucideEntry = path.resolve(root, 'node_modules/lucide-react/dist/esm/lucide-react.mjs');
+  if (fs.existsSync(lucideEntry)) {
+    const barrelSrc = fs.readFileSync(lucideEntry, 'utf8');
+    const knownExports = new Set<string>();
+    const exportLineRe = /^export\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"];?$/gm;
+    let m: RegExpExecArray | null;
+    while ((m = exportLineRe.exec(barrelSrc))) {
+      for (const rawSpec of m[1].split(',')) {
+        const spec = rawSpec.trim();
+        if (!spec) continue;
+        const asMatch = /^(\w+)\s+as\s+(\w+)$/.exec(spec);
+        knownExports.add(asMatch ? asMatch[2] : spec);
+      }
+    }
+    const missing: string[] = [];
+    const importRe = /import\s*\{([^}]+)\}\s*from\s*['"]lucide-react['"]/g;
+    const walkSrc = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walkSrc(full);
+        else if (entry.isFile() && /\.(?:ts|tsx)$/.test(entry.name)) {
+          const code = fs.readFileSync(full, 'utf8');
+          if (!code.includes('lucide-react')) continue;
+          let im: RegExpExecArray | null;
+          importRe.lastIndex = 0;
+          while ((im = importRe.exec(code))) {
+            for (const rawSpec of im[1].split(',')) {
+              const spec = rawSpec.trim();
+              if (!spec || spec.startsWith('type ')) continue;
+              const asMatch = /^(\w+)\s+as\s+(\w+)$/.exec(spec);
+              const orig = asMatch ? asMatch[1] : spec;
+              if (!knownExports.has(orig)) {
+                missing.push(`${path.relative(root, full)}:${orig}`);
+              }
+            }
+          }
+        }
+      }
+    };
+    walkSrc(path.resolve(root, 'src'));
+    assert.deepEqual(missing, [], `Unresolved lucide-react icon exports found: ${missing.join(', ')}`);
+  }
+});
+
 
