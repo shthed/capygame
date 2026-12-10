@@ -34,9 +34,10 @@ import type { CapytorioDogMinerSystem } from '../CapytorioDogMinerSystem';
 
 /** Matches `SAUSAGE_DOG_VISUAL_SCALE` in `CapytorioSausageDogSystem.ts` so workshop dogs are 1:1 identical to wild dogs. */
 const WORK_DOG_VISUAL_SCALE = 1.85;
-const MAX_WORKSHOP_DOGS = 512;
+const MAX_WORKSHOP_DOGS = 768;
+const MAX_WORKSHOP_TORSOS = 3072;
 const MAX_WORKSHOP_EARS = MAX_WORKSHOP_DOGS * 2;
-const MAX_WORKSHOP_LEGS = MAX_WORKSHOP_DOGS * 4;
+const MAX_WORKSHOP_LEGS = 3584;
 const MAX_POUR_STREAMS = 256;
 const MAX_MOULD_INGOTS = 512;
 const MAX_STACK_ITEMS_PER_SIDE = 8;
@@ -62,10 +63,12 @@ export interface BioWorkshopMachineLike {
   gx: number;
   gz: number;
   dir: 0 | 1 | 2 | 3;
+  flipped?: boolean;
   recipeId?: CapytorioRecipeId;
   craftProgress: number;
   inputBuffer: Partial<Record<CapytorioItemId, number>>;
   outputBuffer: Partial<Record<CapytorioItemId, number>>;
+  _cachedPrimaryOreResource?: CapytorioItemId | null;
 }
 
 export interface BioWorkshopSyncParams {
@@ -95,6 +98,15 @@ function isBioWorkshopFurnace(variantId: string | undefined): boolean {
     variantId === 'stone_furnace' ||
     variantId === 'steel_furnace' ||
     variantId === 'electric_furnace'
+  );
+}
+
+function isBioMinerDrill(type: string, variantId: string | undefined): boolean {
+  if (type === 'drill') return true;
+  return (
+    variantId === 'burner_mining_drill' ||
+    variantId === 'electric_mining_drill' ||
+    variantId === 'big_mining_drill'
   );
 }
 
@@ -188,6 +200,8 @@ export class CapytorioBioWorkshopRenderer {
   private disposed = false;
 
   public lastActiveDogCount = 0;
+  public lastActiveMinerDogCount = 0;
+  public lastActiveMinerOreChunkCount = 0;
   public lastActivePourCount = 0;
   public lastActiveMouldIngotCount = 0;
 
@@ -265,7 +279,7 @@ export class CapytorioBioWorkshopRenderer {
     this.eyeMesh = this.makeInstanced(eyeGeo, noseEyeMat, MAX_WORKSHOP_EARS, 'BioWorkshopDogEyes');
     this.collarMesh = this.makeInstanced(collarGeo, collarMat, MAX_WORKSHOP_DOGS, 'BioWorkshopDogCollars');
     this.earMesh = this.makeInstanced(earGeo, darkFurMat, MAX_WORKSHOP_EARS, 'BioWorkshopDogEars');
-    this.torsoMesh = this.makeInstanced(torsoGeo, coatMat, MAX_WORKSHOP_DOGS, 'BioWorkshopDogTorsos', true);
+    this.torsoMesh = this.makeInstanced(torsoGeo, coatMat, MAX_WORKSHOP_TORSOS, 'BioWorkshopDogTorsos', true);
     this.legMesh = this.makeInstanced(legGeo, darkFurMat, MAX_WORKSHOP_LEGS, 'BioWorkshopDogLegs');
     this.pawMesh = this.makeInstanced(pawGeo, pawMat, MAX_WORKSHOP_LEGS, 'BioWorkshopDogPaws');
     this.tailMesh = this.makeInstanced(tailGeo, coatMat, MAX_WORKSHOP_DOGS, 'BioWorkshopDogTails', true);
@@ -399,6 +413,9 @@ export class CapytorioBioWorkshopRenderer {
     const dogScale = WORK_DOG_VISUAL_SCALE;
 
     let dogCount = 0;
+    let torsoCount = 0;
+    let minerDogCount = 0;
+    let minerOreChunkCount = 0;
     let eyeCount = 0;
     let earCount = 0;
     let legCount = 0;
@@ -408,7 +425,8 @@ export class CapytorioBioWorkshopRenderer {
     for (const m of machines) {
       const isAssembler = m.type === 'assembler' && isBioWorkshopAssembler(m.variantItemId);
       const isFurnace = m.type === 'furnace' && isBioWorkshopFurnace(m.variantItemId);
-      if (!isAssembler && !isFurnace) continue;
+      const isMiner = isBioMinerDrill(m.type, m.variantItemId);
+      if (!isAssembler && !isFurnace && !isMiner) continue;
 
       const fp = getMachineFootprint(m);
       const localCx = (m.gx + (fp.width - 1) * 0.5) * CAPYTORIO_TILE_SIZE;
@@ -426,6 +444,219 @@ export class CapytorioBioWorkshopRenderer {
 
       const p = m.craftProgress;
       const isWorking = p > 0.004;
+
+      if (isMiner) {
+        const assignment = dogMinerSystem.getAssignment(m.id);
+        if (dogWorkShiftsEnabled && hasNativeKennels && !assignment) {
+          continue;
+        }
+        if (dogCount >= MAX_WORKSHOP_DOGS) continue;
+
+        const isBurner = m.variantItemId === 'burner_mining_drill';
+        const isBig = m.variantItemId === 'big_mining_drill';
+        const xOff = isBurner ? (m.flipped ? 1.25 : -1.25) : 0;
+        const headLz = isBurner ? 0.95 : isBig ? 2.85 : 1.65;
+        const buttLz = isBurner ? -1.82 : isBig ? -5.2 : -3.05;
+        const halfSpan = isBurner ? 2.5 : isBig ? 6.25 : 3.75;
+        const mScale = isBurner ? 1.38 : isBig ? 2.18 : 1.68;
+        const segCount = isBurner ? 4 : isBig ? 8 : 6;
+        const waveSpeed = isWorking ? 7.4 : 2.6;
+        const waveAmp = isWorking ? 0.14 : 0.04;
+
+        // Dog faces +Z (into the ore pit); its hitched butt sits at -Z pointing straight onto the output dog belt!
+        const bodyYaw = rotY;
+        const sinB = Math.sin(bodyYaw);
+        const cosB = Math.cos(bodyYaw);
+        const rightBX = cosB;
+        const rightBZ = -sinB;
+        _color.setHex(DEFAULT_WILD_COAT_HEX);
+
+        // 1. Stretched undulating dachshund spine capsules from digging shoulders (+Z) to hitched rump (-Z)
+        const baseTorsoY = 0.30 * mScale;
+        for (let si = 0; si < segCount && torsoCount < MAX_WORKSHOP_TORSOS; si++) {
+          const u = segCount <= 1 ? 0.5 : si / (segCount - 1);
+          const segLz = headLz - 0.35 + (buttLz - (headLz - 0.35)) * u;
+          const wave = Math.sin(u * 9.5 - timeSec * waveSpeed + m.id * 1.7);
+          const lift = Math.max(0, wave) * waveAmp;
+          const bulge = 1.0 + Math.max(0, wave) * 0.16;
+          toMachineWorld(wx, groundY, wz, cosR, sinR, xOff, baseTorsoY + lift, segLz, _localOut);
+          _pos.set(_localOut.x, _localOut.y, _localOut.z);
+          _euler.set(0, bodyYaw, 0);
+          _quat.setFromEuler(_euler);
+          _scale.set(mScale * 0.92 * bulge, mScale * 0.86 * bulge, mScale * 1.08);
+          _mat4.compose(_pos, _quat, _scale);
+          this.torsoMesh.setMatrixAt(torsoCount, _mat4);
+          this.torsoMesh.setColorAt(torsoCount, _color);
+          torsoCount++;
+        }
+
+        // 2. Wild-identical head, collar, snout, shiny nose, eyes & floppy ears bobbing into the ore pit!
+        const digCycle = Math.sin(timeSec * (isWorking ? 13.5 : 3.2) + m.id * 2.1);
+        const headNod = isWorking ? 0.34 + Math.abs(digCycle) * 0.22 : 0.14 + digCycle * 0.06;
+        const headYaw = bodyYaw + Math.sin(timeSec * (isWorking ? 5.2 : 1.4) + m.id) * 0.14;
+        const sinH = Math.sin(headYaw);
+        const cosH = Math.cos(headYaw);
+        const rightHX = cosH;
+        const rightHZ = -sinH;
+
+        toMachineWorld(wx, groundY, wz, cosR, sinR, xOff, 0.36 * mScale, headLz - 0.12, _localOut);
+        _pos.set(_localOut.x, _localOut.y, _localOut.z);
+        _euler.set(0.38, bodyYaw, 0);
+        _quat.setFromEuler(_euler);
+        _scale.set(mScale, mScale, mScale);
+        _mat4.compose(_pos, _quat, _scale);
+        this.collarMesh.setMatrixAt(dogCount, _mat4);
+
+        toMachineWorld(wx, groundY, wz, cosR, sinR, xOff, 0.48 * mScale - (isWorking ? 0.08 : 0), headLz + 0.14, _localOut);
+        const hx = _localOut.x;
+        const hy = _localOut.y;
+        const hz = _localOut.z;
+        _pos.set(hx, hy, hz);
+        _euler.set(headNod, headYaw, 0);
+        _quat.setFromEuler(_euler);
+        _scale.set(mScale, mScale, mScale);
+        _mat4.compose(_pos, _quat, _scale);
+        this.headMesh.setMatrixAt(dogCount, _mat4);
+        this.headMesh.setColorAt(dogCount, _color);
+
+        _pos.set(
+          hx + sinH * 0.24 * mScale,
+          hy - 0.06 * mScale - headNod * 0.16 * mScale,
+          hz + cosH * 0.24 * mScale
+        );
+        _euler.set(headNod, headYaw, 0);
+        _quat.setFromEuler(_euler);
+        _scale.set(mScale, mScale, mScale);
+        _mat4.compose(_pos, _quat, _scale);
+        this.snoutMesh.setMatrixAt(dogCount, _mat4);
+        this.snoutMesh.setColorAt(dogCount, _color);
+
+        _pos.set(
+          hx + sinH * 0.42 * mScale,
+          hy - 0.04 * mScale - headNod * 0.25 * mScale,
+          hz + cosH * 0.42 * mScale
+        );
+        _euler.set(headNod, headYaw, 0);
+        _quat.setFromEuler(_euler);
+        _scale.set(mScale, mScale, mScale);
+        _mat4.compose(_pos, _quat, _scale);
+        this.noseMesh.setMatrixAt(dogCount, _mat4);
+
+        const earBob = isWorking ? Math.sin(timeSec * 14 + m.id) * 0.18 : 0;
+        for (let side = -1; side <= 1; side += 2) {
+          if (eyeCount < MAX_WORKSHOP_EARS) {
+            _pos.set(
+              hx + rightHX * side * 0.14 * mScale + sinH * 0.17 * mScale,
+              hy + 0.06 * mScale - headNod * 0.08 * mScale,
+              hz + rightHZ * side * 0.14 * mScale + cosH * 0.17 * mScale
+            );
+            _euler.set(headNod, headYaw, 0);
+            _quat.setFromEuler(_euler);
+            _scale.set(mScale, mScale, mScale);
+            _mat4.compose(_pos, _quat, _scale);
+            this.eyeMesh.setMatrixAt(eyeCount++, _mat4);
+          }
+          if (earCount < MAX_WORKSHOP_EARS) {
+            _pos.set(
+              hx + rightHX * side * 0.26 * mScale - sinH * 0.04 * mScale,
+              hy - 0.06 * mScale,
+              hz + rightHZ * side * 0.26 * mScale - cosH * 0.04 * mScale
+            );
+            _euler.set(headNod, headYaw, side * (0.3 + earBob));
+            _quat.setFromEuler(_euler);
+            _scale.set(mScale, mScale, mScale);
+            _mat4.compose(_pos, _quat, _scale);
+            this.earMesh.setMatrixAt(earCount++, _mat4);
+          }
+        }
+
+        // 3. Standing dachshund paws along the stretched body + digging front paws!
+        const legPairs = isBig ? 4 : isBurner ? 2 : 3;
+        for (let lp = 0; lp < legPairs; lp++) {
+          const frac = legPairs <= 1 ? 0 : lp / (legPairs - 1);
+          const pairLz = headLz - 0.22 + (buttLz + 0.25 - (headLz - 0.22)) * frac;
+          const isFrontPair = lp === 0;
+          for (let side = -1; side <= 1; side += 2) {
+            if (legCount >= MAX_WORKSHOP_LEGS) break;
+            const digLift = isFrontPair && isWorking ? Math.max(0, side * digCycle) * 0.28 : 0;
+            const legY = (0.15 + digLift * 0.32) * mScale;
+            toMachineWorld(wx, groundY, wz, cosR, sinR, xOff, legY, pairLz, _localOut);
+            const lxW = _localOut.x + rightBX * side * 0.21 * mScale;
+            const lzW = _localOut.z + rightBZ * side * 0.21 * mScale;
+            _pos.set(lxW, _localOut.y, lzW);
+            _euler.set(isFrontPair ? -digLift * 1.2 : 0.08, bodyYaw, 0);
+            _quat.setFromEuler(_euler);
+            _scale.set(mScale * 0.92, mScale * 0.92, mScale * 0.92);
+            _mat4.compose(_pos, _quat, _scale);
+            this.legMesh.setMatrixAt(legCount, _mat4);
+
+            _pos.set(
+              lxW + sinB * digLift * 0.14 * mScale,
+              groundY + Math.max(0.038 * mScale, legY - 0.12 * mScale),
+              lzW + cosB * digLift * 0.14 * mScale
+            );
+            _euler.set(0, bodyYaw, 0);
+            _quat.setFromEuler(_euler);
+            _scale.set(mScale * 0.95, mScale * 0.95, mScale * 0.95);
+            _mat4.compose(_pos, _quat, _scale);
+            this.pawMesh.setMatrixAt(legCount, _mat4);
+            legCount++;
+          }
+        }
+
+        // 4. Happily wagging tail right at the hitching post (-Z output end)
+        const tailWag = Math.sin(timeSec * (isWorking ? 12.0 : 4.5) + m.id * 2.3) * (isWorking ? 0.46 : 0.24);
+        toMachineWorld(wx, groundY, wz, cosR, sinR, xOff, 0.42 * mScale, buttLz - 0.42, _localOut);
+        _pos.set(_localOut.x, _localOut.y, _localOut.z);
+        _euler.set(-0.46, bodyYaw + tailWag, 0);
+        _quat.setFromEuler(_euler);
+        _scale.set(mScale, mScale, mScale);
+        _mat4.compose(_pos, _quat, _scale);
+        this.tailMesh.setMatrixAt(dogCount, _mat4);
+        this.tailMesh.setColorAt(dogCount, _color);
+
+        // 5. Real 3D ore chunks riding in traveling waves along the miner dog's back -> directly onto the Dog Belt's back!
+        const oreId: CapytorioItemId =
+          m._cachedPrimaryOreResource ?? firstItemInBuffer(m.outputBuffer, true) ?? 'iron_ore';
+        const chunkCount = isBig ? 4 : 3;
+        const oreBackTopY = baseTorsoY + 0.245 * mScale * 0.88 + 0.10;
+        const beltBackY = 0.645; // Matches BELT_SURFACE_Y + BIO_DOG_BELT_ITEM_LIFT_Y
+        const startLz = headLz - 0.45;
+        const dropLz = -halfSpan - 0.72; // Extends cleanly over the adjacent Sausage-Dog Belt's back!
+        const flowPhase = (timeSec * (isWorking ? 0.68 : 0.18) + (m.id % 17) * 0.13) % 1;
+
+        for (let ci = 0; ci < chunkCount; ci++) {
+          const u = (flowPhase + ci / chunkCount) % 1;
+          const chunkLz = startLz + (dropLz - startLz) * u;
+          let chunkLy: number;
+          if (u < 0.82) {
+            const spineU = u / 0.82;
+            const wave = Math.sin(spineU * 9.5 - timeSec * waveSpeed + m.id * 1.7);
+            chunkLy = oreBackTopY + Math.max(0, wave) * (waveAmp + 0.08);
+          } else {
+            // Smooth arc off the hitched rump right onto the Sausage-Dog Belt's back!
+            const exitU = smoothstep01((u - 0.82) / 0.18);
+            chunkLy = oreBackTopY + (beltBackY - oreBackTopY) * exitU + Math.sin(exitU * Math.PI) * 0.16;
+          }
+          const swayX = Math.sin(u * 6.0 + m.id + ci) * 0.06;
+          toMachineWorld(wx, groundY, wz, cosR, sinR, xOff + swayX, chunkLy, chunkLz, _localOut);
+          itemPoolWriter.pushItemInstance(
+            oreId,
+            _localOut.x,
+            _localOut.y,
+            _localOut.z,
+            0.12 * Math.sin(timeSec * 5 + ci),
+            rotY + u * 2.4 + ci,
+            0,
+            isBig ? 1.15 : 0.96
+          );
+          minerOreChunkCount++;
+        }
+
+        dogCount++;
+        minerDogCount++;
+        continue;
+      }
 
       // Resolve real input/output item IDs for carried & worked items
       const recipe = m.recipeId ? ALL_RECIPE_BY_ID.get(m.recipeId) : undefined;
@@ -694,14 +925,17 @@ export class CapytorioBioWorkshopRenderer {
       _color.setHex(DEFAULT_WILD_COAT_HEX);
 
       // 3a. Horizontal dachshund torso sitting comfortably on the meadow grass
-      const torsoCenterY = 0.36 * dogScale + breathBob;
-      _pos.set(dogWx - sinB * 0.16 * dogScale, dogWy + torsoCenterY, dogWz - cosB * 0.16 * dogScale);
-      _euler.set(-bodyLeanPitch, bodyYaw, 0);
-      _quat.setFromEuler(_euler);
-      _scale.set(dogScale, dogScale, dogScale);
-      _mat4.compose(_pos, _quat, _scale);
-      this.torsoMesh.setMatrixAt(dogCount, _mat4);
-      this.torsoMesh.setColorAt(dogCount, _color);
+      if (torsoCount < MAX_WORKSHOP_TORSOS) {
+        const torsoCenterY = 0.36 * dogScale + breathBob;
+        _pos.set(dogWx - sinB * 0.16 * dogScale, dogWy + torsoCenterY, dogWz - cosB * 0.16 * dogScale);
+        _euler.set(-bodyLeanPitch, bodyYaw, 0);
+        _quat.setFromEuler(_euler);
+        _scale.set(dogScale, dogScale, dogScale);
+        _mat4.compose(_pos, _quat, _scale);
+        this.torsoMesh.setMatrixAt(torsoCount, _mat4);
+        this.torsoMesh.setColorAt(torsoCount, _color);
+        torsoCount++;
+      }
 
       // 3b. Red dog collar snugly joining chest and neck (identical to wild dogs)
       const chestX = dogWx + sinB * 0.14 * dogScale;
@@ -831,6 +1065,8 @@ export class CapytorioBioWorkshopRenderer {
     }
 
     this.lastActiveDogCount = dogCount;
+    this.lastActiveMinerDogCount = minerDogCount;
+    this.lastActiveMinerOreChunkCount = minerOreChunkCount;
     this.lastActivePourCount = pourCount;
     this.lastActiveMouldIngotCount = mouldIngotCount;
 
@@ -840,7 +1076,7 @@ export class CapytorioBioWorkshopRenderer {
     this.commitInstanced(this.eyeMesh, eyeCount, false);
     this.commitInstanced(this.collarMesh, dogCount, false);
     this.commitInstanced(this.earMesh, earCount, false);
-    this.commitInstanced(this.torsoMesh, dogCount, true);
+    this.commitInstanced(this.torsoMesh, torsoCount, true);
     this.commitInstanced(this.legMesh, legCount, false);
     this.commitInstanced(this.pawMesh, legCount, false);
     this.commitInstanced(this.tailMesh, dogCount, true);

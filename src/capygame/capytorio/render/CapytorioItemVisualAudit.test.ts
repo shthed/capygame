@@ -554,8 +554,12 @@ test('Capytorio3DRenderer always draws the entire factory regardless of horizont
     `Expected >3,072 straight belts placed for dynamic growth test, got ${totalStraightBelts}`
   );
 
+  // Use Classic Mechanical theme to verify classic beltChassisInstanced pool growth and visibility
+  // (Living Bio-World intentionally hides classic mechanical belt tracks to show bare-grass Sausage-Dog Belts).
+  engine.applyBioWorldSettings({ visualTheme: 'classic' });
   const renderer = new Capytorio3DRenderer();
   try {
+    renderer.setVisualTheme('classic');
     // Force adaptive LOD into Max Relief (viewDistanceScale = 0.42) and sync at 175 m altitude
     (
       renderer as unknown as { adaptiveLod: { viewDistanceScale: number } }

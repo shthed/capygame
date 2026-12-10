@@ -5122,8 +5122,12 @@ test('Underground belt chain parity, open-half side-loading, ramp descent/ascent
   assert.equal(pose[1], 0, 'Exit open belt half stays level');
 
   // Verify 3D renderer builds distinct entrance/exit hoods, depth-punched recessed pit, and splitter decks
+  // under the Classic Mechanical theme (Living Bio-World's Mole-Burrow Tunnels and Rustic Timber
+  // Dog-Gate Splitters are intentionally non-mechanical and verified in CapytorioBioWorld.test.ts).
+  engine.applyBioWorldSettings({ visualTheme: 'classic' });
   const renderer = new Capytorio3DRenderer();
   try {
+    renderer.setVisualTheme('classic');
     engine.addPocketItem('splitter', 1);
     assert.equal(engine.placeMachine('splitter', 10, 2, 1).ok, true);
     const sp = engine.getMachineAt(10, 2)!;

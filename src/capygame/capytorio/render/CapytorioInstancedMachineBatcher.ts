@@ -2222,6 +2222,64 @@ export class CapytorioInstancedMachineBatcher {
     return this.contactShadowPool.mesh;
   }
 
+  /**
+   * Clears and disposes all theme-specific machine templates and pools for a live
+   * `'bio' <-> 'classic'` visual theme swap while keeping `contactShadowPool` and its
+   * shared AO geometry/material/texture intact and registered in `allPools`/`staticPools`.
+   */
+  public resetTemplatesForThemeSwap(): void {
+    const shadowPool = this.contactShadowPool;
+    for (let i = 0; i < this.allPools.length; i++) {
+      const pool = this.allPools[i];
+      if (pool === shadowPool) {
+        pool.count = 0;
+        pool.mesh.count = 0;
+        pool.mesh.visible = false;
+        continue;
+      }
+      this.host.root.remove(pool.mesh);
+      pool.mesh.dispose();
+    }
+    this.allPools.length = 0;
+    this.staticPools.length = 0;
+    this.dynamicPools.length = 0;
+    this.allPools.push(shadowPool);
+    this.staticPools.push(shadowPool);
+    this.lastFullStaticFrame = -1;
+    this.skipStaticEmit = false;
+    this.activeMachineCount = 0;
+
+    const shadowGeo = shadowPool.geometry;
+    for (let i = 0; i < this.ownedGeometries.length; i++) {
+      const geo = this.ownedGeometries[i];
+      if (geo !== shadowGeo) {
+        geo.dispose();
+      }
+    }
+    this.ownedGeometries.length = 0;
+    this.ownedGeometries.push(shadowGeo);
+
+    const shadowMat = shadowPool.material;
+    for (let i = 0; i < this.ownedMaterials.length; i++) {
+      const mat = this.ownedMaterials[i];
+      if (mat !== shadowMat) {
+        mat.dispose();
+      }
+    }
+    this.ownedMaterials.length = 0;
+    this.ownedMaterials.push(shadowMat);
+
+    // Note: ownedTextures holds only contactShadowPool's AO texture, so preserve it for dispose().
+    this.mergedVcMatCache.clear();
+    this.templates.clear();
+    this.activeKeys.clear();
+    this.debugStateByKey.clear();
+    this.tintRgbCache.clear();
+    this.inserterAnimById.clear();
+    this.assemblerAnimById.clear();
+    this.drillAnimById.clear();
+  }
+
   public dispose(): void {
     for (let i = 0; i < this.allPools.length; i++) {
       const pool = this.allPools[i];

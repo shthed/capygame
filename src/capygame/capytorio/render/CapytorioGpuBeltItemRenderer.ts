@@ -203,6 +203,7 @@ export class CapytorioGpuBeltItemRenderer {
   private lastTopoRev = -1;
   private lastGroundRev = -1;
   private lastScaleQ = -1;
+  private lastItemLiftQ = 0;
   private lastSigCount = -1;
   private lastSigHashA = 0;
   private lastSigHashB = 0;
@@ -415,7 +416,8 @@ export class CapytorioGpuBeltItemRenderer {
     engine: CapytorioFactoryEngine,
     enabled: boolean,
     itemScale: number,
-    frustum: THREE.Frustum | null
+    frustum: THREE.Frustum | null,
+    itemLiftY: number = 0
   ): Set<number> {
     this.uBeltTimeSec.value = engine.simElapsedSec;
     this.handledLineIndices.clear();
@@ -428,7 +430,9 @@ export class CapytorioGpuBeltItemRenderer {
     }
 
     const lines = engine.getBeltTransportLines();
+    const safeLiftY = Number.isFinite(itemLiftY) ? itemLiftY : 0;
     const scaleQ = Math.round(itemScale * 200);
+    const liftQ = Math.round(safeLiftY * 1000);
     let sigCount = 0;
     let sigHashA = 2166136261 >>> 0;
     let sigHashB = 0x9e3779b9 >>> 0;
@@ -444,7 +448,7 @@ export class CapytorioGpuBeltItemRenderer {
         const tail = tiles[tiles.length - 1];
         const midX = (capytorioGridToWorldX(head.gx) + capytorioGridToWorldX(tail.gx)) * 0.5;
         const midZ = (capytorioGridToWorldZ(head.gz) + capytorioGridToWorldZ(tail.gz)) * 0.5;
-        const midY = engine.getTileGroundHeightAt(head.gx, head.gz) + 0.5;
+        const midY = engine.getTileGroundHeightAt(head.gx, head.gz) + 0.5 + safeLiftY;
         const halfLen = tiles.length * CAPYTORIO_TILE_SIZE * 0.5 + 4.5;
         _cullSphere.center.set(midX, midY, midZ);
         _cullSphere.radius = halfLen;
@@ -464,6 +468,7 @@ export class CapytorioGpuBeltItemRenderer {
       engine.topologyRevision === this.lastTopoRev &&
       engine.groundHeightRevision === this.lastGroundRev &&
       scaleQ === this.lastScaleQ &&
+      liftQ === this.lastItemLiftQ &&
       sigCount === this.lastSigCount &&
       sigHashA === this.lastSigHashA &&
       sigHashB === this.lastSigHashB
@@ -476,6 +481,7 @@ export class CapytorioGpuBeltItemRenderer {
     this.lastTopoRev = engine.topologyRevision;
     this.lastGroundRev = engine.groundHeightRevision;
     this.lastScaleQ = scaleQ;
+    this.lastItemLiftQ = liftQ;
     this.lastSigCount = sigCount;
     this.lastSigHashA = sigHashA;
     this.lastSigHashB = sigHashB;
@@ -524,7 +530,7 @@ export class CapytorioGpuBeltItemRenderer {
           const worldX = wx + rightDx * laneOffX - fwdDx * localZ;
           const worldZ = wz + rightDz * laneOffX - fwdDz * localZ;
           const groundY = engine.getTileGroundHeightAt(m.gx, m.gz);
-          const baseWorldY = groundY + BELT_SURFACE_Y;
+          const baseWorldY = groundY + BELT_SURFACE_Y + safeLiftY;
           const isMoving = q.movingFlag[i] === 1 && rateTilesPerSec > 1e-4;
           const speed = isMoving ? rateTilesPerSec : 0.0;
           const maxAdvanceSec =
