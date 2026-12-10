@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.114.0] - 2026-12-10
+## [1.114.0] - 2026-12-10 ([#179](https://github.com/shthed/capygame/pull/179))
 
 - **Beeport Logistics Network autopilot tutorial:** Launch **Beeport Logistics Network (Autopilot)** from the Capypedia Tutorials menu to watch your Capybara find open ground clear of ore patches and existing factories, power a 4x4 Beeport hub, place Passive Provider, Active Provider, Storage, Buffer, and Requester chests inside its 50x50 logistic zone, deploy Forager and Worker Bees, and automate live item deliveries without belts—safely adopting your existing Beeport if re-run. See [Capytorio Reference](./CAPYTORIO.md) for details. *(Est. ~1d by hand / ~15m AI)*
 - **Trains & 16-Direction Rail autopilot tutorial:** Launch **Trains & 16-Direction Rail (Autopilot)** to build a smooth one-way closed loop across dry, cliff-free ground with named **Ore Load** and **Ore Unload** stops, multi-block Rail Signals, powered loading, unloading, and refueling stations aligned to the parked Cargo Wagon, and a coupled Locomotive + Cargo Wagon running a live 2-stop automatic ore shuttle. *(Est. ~2d by hand / ~20m AI)*
