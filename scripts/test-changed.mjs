@@ -178,6 +178,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     }
     if (
       file.includes('CapytorioTechModifiers') ||
+      file.includes('CapytorioTechListModel') ||
       file.includes('CapytorioTechDagLayout') ||
       file.includes('CapytorioTechTreeDag') ||
       file.includes('CapytorioTechDrawer') ||
@@ -186,6 +187,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     ) {
       add(
         'src/capygame/capytorio/core/CapytorioTechTree275.test.ts',
+        'src/capygame/capytorio/core/CapytorioTechListModel.test.ts',
         'src/capygame/capytorio/core/CapytorioCatalogSchema.test.ts',
         'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts'
       );

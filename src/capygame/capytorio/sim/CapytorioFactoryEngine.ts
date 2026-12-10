@@ -170,6 +170,7 @@ import {
   isCapytorioPipeToolId,
   isCapytorioRailStructureVariant,
   isCapytorioReplaceableChestVariant,
+  extractBaseItemIdFast,
   isCapytorioResearchLab,
   isCapytorioRollingStockVariant,
   isCapytorioStorageChest,
@@ -333,6 +334,10 @@ import {
   recomputeTechModifiers,
   type CapytorioTechModifierSummary,
 } from '../core/CapytorioTechModifiers';
+import {
+  isCapytorioSciencePackId,
+  sortSciencePackIdsCanonical,
+} from '../core/CapytorioTechListModel';
 import { isCapytorioPlanetId, type CapytorioPlanetId } from '../../engine/OrbitalFlightPhysics';
 import {
   DEFAULT_CAPYTORIO_SURFACE_PROPERTIES,
@@ -1478,6 +1483,7 @@ export interface CapytorioUiSnapshot {
   activeTechTriggerLabel?: string;
   triggerProgress?: Record<string, number>;
   unlockedTechs: CapytorioTechId[];
+  labAvailableSciencePacks?: CapytorioItemId[];
   unlockedRecipes: CapytorioRecipeId[];
   rocketLaunches: number;
   researchProductivityLevel?: number;
@@ -1917,6 +1923,7 @@ export class CapytorioFactoryEngine {
   private readonly pocketItems: Partial<Record<CapytorioItemId, number>> = {};
   public readonly landingPadStorage: Partial<Record<CapytorioItemId, number>> = {};
   public readonly unlockedTechs = new Set<CapytorioTechId>();
+  public readonly labProvidedSciencePacks = new Set<CapytorioItemId>();
   private readonly completedMilestones = new Set<string>();
   private activeTechId: CapytorioTechId | null = getDefaultTechId();
   private techDelivered: Partial<Record<CapytorioItemId, number>> = {};
@@ -3200,6 +3207,7 @@ export class CapytorioFactoryEngine {
       pocketItems: this.pocketItems,
       landingPadStorage: this.landingPadStorage,
       unlockedTechs: this.unlockedTechs,
+      labProvidedSciencePacks: this.labProvidedSciencePacks,
       completedMilestones: this.completedMilestones,
       craftingQueue: this.craftingQueue,
       circuitNetwork: this.circuitNetwork,
@@ -5922,6 +5930,7 @@ export class CapytorioFactoryEngine {
     }
 
     this.unlockedTechs.clear();
+    this.labProvidedSciencePacks.clear();
     this.completedMilestones.clear();
     this.activeTechId = getDefaultTechId();
     this.techDelivered = {};
@@ -7179,9 +7188,40 @@ export class CapytorioFactoryEngine {
     return totalReq > 0 ? totalDeliv / totalReq : 0;
   }
 
+  public recordLabSciencePackProvided(itemId: CapytorioItemId): void {
+    const baseId = extractBaseItemIdFast(itemId);
+    if (!isCapytorioSciencePackId(baseId)) return;
+    this.labProvidedSciencePacks.add(baseId);
+  }
+
+  public getLabAvailableSciencePacks(): CapytorioItemId[] {
+    const available = new Set<CapytorioItemId>();
+    for (const packId of this.labProvidedSciencePacks) {
+      if (isCapytorioSciencePackId(packId)) {
+        available.add(packId);
+      }
+    }
+    this.ensureMachineList();
+    for (let i = 0; i < this.machineStepList.length; i++) {
+      const m = this.machineStepList[i];
+      if (!isCapytorioResearchLab(m)) continue;
+      for (const rawKey in m.inputBuffer) {
+        if (!Object.prototype.hasOwnProperty.call(m.inputBuffer, rawKey)) continue;
+        const qty = m.inputBuffer[rawKey];
+        if (typeof qty === 'number' && qty > 0 && isCapytorioSciencePackId(rawKey)) {
+          const baseId = extractBaseItemIdFast(rawKey);
+          available.add(baseId);
+          this.labProvidedSciencePacks.add(baseId);
+        }
+      }
+    }
+    return sortSciencePackIdsCanonical(available);
+  }
+
   public exportSharedPlayerStateSnapshot(): {
     activeTechId: CapytorioTechId | null;
     techDelivered: Partial<Record<CapytorioItemId, number>>;
+    labProvidedSciencePacks: CapytorioItemId[];
     researchProductivityLevel?: number;
     repeatableTechLevels?: Record<string, number>;
     researchQueue?: CapytorioTechId[];
@@ -7200,6 +7240,7 @@ export class CapytorioFactoryEngine {
     return {
       activeTechId: this.activeTechId,
       techDelivered,
+      labProvidedSciencePacks: this.getLabAvailableSciencePacks(),
       researchProductivityLevel: this.researchProductivityLevel,
       repeatableTechLevels: { ...this.repeatableTechLevels },
       researchQueue: [...this.researchQueue],
@@ -7222,6 +7263,7 @@ export class CapytorioFactoryEngine {
   public applySharedPlayerStateSnapshot(snapshot: {
     activeTechId: CapytorioTechId | null;
     techDelivered: Partial<Record<CapytorioItemId, number>>;
+    labProvidedSciencePacks?: Iterable<CapytorioItemId>;
     researchProductivityLevel?: number;
     repeatableTechLevels?: Record<string, number>;
     researchQueue?: CapytorioTechId[];
@@ -7232,6 +7274,11 @@ export class CapytorioFactoryEngine {
     heroWeaponLoadout?: CapytorioHeroWeaponLoadoutState;
   }): void {
     this.addCompletedMilestones(snapshot.completedMilestones);
+    if (snapshot.labProvidedSciencePacks) {
+      for (const packId of snapshot.labProvidedSciencePacks) {
+        this.recordLabSciencePackProvided(packId);
+      }
+    }
     if (snapshot.repeatableTechLevels) {
       for (const [techId, level] of Object.entries(snapshot.repeatableTechLevels)) {
         if (typeof level === 'number' && Number.isFinite(level) && level > 0 && TECH_BY_ID.has(techId)) {
@@ -16305,6 +16352,7 @@ export class CapytorioFactoryEngine {
       }
 
       m.inputBuffer[itemId] = (m.inputBuffer[itemId] ?? 0) + move;
+      this.recordLabSciencePackProvided(itemId);
       this.wakeMachineAndNeighbors(m);
       if (this.inspectedTile?.gx === m.gx && this.inspectedTile?.gz === m.gz) {
         this.inspectTileAt(m.gx, m.gz);
@@ -16645,6 +16693,7 @@ export class CapytorioFactoryEngine {
         const take = Math.min(this.getPocketItemCount(sciId), batches, room);
         if (take > 0 && this.consumePocketItem(sciId, take)) {
           m.inputBuffer[sciId] = (m.inputBuffer[sciId] ?? 0) + take;
+          this.recordLabSciencePackProvided(sciId);
           transferred += take;
         }
       }
@@ -17274,6 +17323,7 @@ export class CapytorioFactoryEngine {
       if (take > 0) {
         this.consumePocketItem(itemId, take);
         this.techDelivered[itemId] = delivered + take;
+        this.recordLabSciencePackProvided(itemId);
         fed += take;
       }
     }
@@ -19983,6 +20033,7 @@ export class CapytorioFactoryEngine {
       const cur = target.inputBuffer[item] ?? 0;
       if (cur >= this.getMachineAutoInsertInputCap(target, item)) return false;
       target.inputBuffer[item] = cur + 1;
+      this.recordLabSciencePackProvided(item);
       if (this.spoilageSystem.isItemSpoilable(item)) {
         this.spoilageSystem.blendMachineInputFreshness(target.id, item, cur, 1, spoilage01 ?? 1.0);
       }
@@ -21165,6 +21216,7 @@ export class CapytorioFactoryEngine {
                     m.scienceDrainRemainder = nextDrain;
                   }
                   this.techDelivered[sciId] = deliv + 1;
+                  this.recordLabSciencePackProvided(sciId);
                   this.score += 25;
                   callbacks?.onMilestoneItem?.(sciId, 1);
                   consumedPack = true;
@@ -24954,6 +25006,7 @@ export class CapytorioFactoryEngine {
       activeTechTriggerLabel,
       triggerProgress: { ...this.triggerProgress },
       unlockedTechs: Array.from(this.unlockedTechs),
+      labAvailableSciencePacks: this.getLabAvailableSciencePacks(),
       unlockedRecipes,
       rocketLaunches: this.rocketLaunches,
       researchProductivityLevel: this.researchProductivityLevel,

@@ -1633,7 +1633,7 @@ export const getCapytorioGunTurretInserterAmmoRemainingCapacity =
   getCapytorioTurretInserterAmmoRemainingCapacity;
 
 /** Zero-allocation base item ID extraction for quality-suffixed keys (`item@rare` -> `item`). */
-function extractBaseItemIdFast(itemKey: string): string {
+export function extractBaseItemIdFast(itemKey: string): string {
   const atIdx = itemKey.indexOf('@');
   return atIdx > 0 ? itemKey.slice(0, atIdx) : itemKey;
 }

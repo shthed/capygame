@@ -354,15 +354,93 @@ describe('Factorio 2.1.26 275-Node Tech Tree, Modifiers, Triggers, Queue & DAG',
       'Zero-alloc cost multiplier helper must return valid >=1 multiplier'
     );
 
-    // resetToBlankStarterField clears repeatableTechLevels, researchQueue, and recomputes clean baseline modifiers
+    // resetToBlankStarterField clears repeatableTechLevels, researchQueue, labProvidedSciencePacks, and baseline modifiers
     engine.resetToBlankStarterField();
     const blankSnap = engine.getUiSnapshot();
     assert.deepEqual(blankSnap.repeatableTechLevels, {});
     assert.deepEqual(blankSnap.researchQueue, []);
+    assert.deepEqual(blankSnap.labAvailableSciencePacks, []);
     assert.equal(engine.getRecipeProductivityBonus('steel_plate'), 0);
     assert.equal(engine.getLabProductivityBonusFraction(), 0);
     assert.equal(engine.getManualMiningSpeedMultiplier(), 1);
 
     engine.dispose();
   });
+
+  it('Lab science availability tracks provided packs, ignores Free Build bypass, backfills legacy saves, and syncs across surfaces', () => {
+    const engine = new CapytorioFactoryEngine();
+    engine.resetToBlankStarterField();
+
+    // Fresh game has zero lab-available science packs, even in Free Build mode
+    assert.deepEqual(engine.getUiSnapshot().labAvailableSciencePacks, []);
+    engine.freeBuildMode = true;
+    assert.deepEqual(
+      engine.getUiSnapshot().labAvailableSciencePacks,
+      [],
+      'Free Build mode must not bypass lab science availability'
+    );
+    engine.freeBuildMode = false;
+
+    // Place a lab and manually deposit a quality-variant science pack -> base pack recorded
+    engine.addPocketItem('lab', 1);
+    const placed = engine.placeMachine('lab', 4, 4, 0);
+    assert.equal(placed.ok, true, `Expected to place research lab: ${placed.reason ?? ''}`);
+    const lab = placed.machine!;
+    engine.addPocketItem('automation_science_pack', 5);
+    engine.addPocketItem('military_science_pack@rare', 2);
+    assert.ok(engine.depositPocketItemToChest(4, 4, 'automation_science_pack', 5) > 0);
+    assert.ok(engine.depositPocketItemToChest(4, 4, 'military_science_pack@rare', 2) > 0);
+
+    assert.deepEqual(engine.getUiSnapshot().labAvailableSciencePacks, [
+      'automation_science_pack',
+      'military_science_pack',
+    ]);
+
+    // Round-trip save/load preserves labProvidedSciencePacks even after lab is emptied
+    delete lab.inputBuffer.automation_science_pack;
+    delete lab.inputBuffer['military_science_pack@rare'];
+    const saved = engine.serialize();
+    assert.deepEqual(saved.player.labProvidedSciencePacks, [
+      'automation_science_pack',
+      'military_science_pack',
+    ]);
+
+    const restored = new CapytorioFactoryEngine();
+    restored.hydrate(saved);
+    assert.deepEqual(restored.getUiSnapshot().labAvailableSciencePacks, [
+      'automation_science_pack',
+      'military_science_pack',
+    ]);
+
+    // Legacy save backfill: unlocked red+green techs infer automation & logistic packs, not military
+    const legacyNoField = {
+      ...saved,
+      player: {
+        ...saved.player,
+        unlockedTechs: ['steam_power', 'electronics', 'automation_science_pack', 'logistic_science_pack', 'logistics_2'],
+        techDelivered: {},
+        labProvidedSciencePacks: undefined,
+      },
+    };
+    restored.hydrate(legacyNoField);
+    assert.deepEqual(restored.getUiSnapshot().labAvailableSciencePacks, [
+      'automation_science_pack',
+      'logistic_science_pack',
+    ]);
+
+    // Shared player state snapshot sync propagates lab science availability to another surface engine
+    const otherSurface = new CapytorioFactoryEngine();
+    otherSurface.resetToBlankStarterField();
+    assert.deepEqual(otherSurface.getUiSnapshot().labAvailableSciencePacks, []);
+    otherSurface.copySharedPlayerStateFrom(engine);
+    assert.deepEqual(otherSurface.getUiSnapshot().labAvailableSciencePacks, [
+      'automation_science_pack',
+      'military_science_pack',
+    ]);
+
+    engine.dispose();
+    restored.dispose();
+    otherSurface.dispose();
+  });
 });
+

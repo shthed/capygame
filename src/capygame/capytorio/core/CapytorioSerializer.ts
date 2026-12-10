@@ -8,11 +8,13 @@ import {
   RECIPE_BY_ID,
   TECH_BY_ID,
   canMachineCraftRecipe,
+  extractBaseItemIdFast,
   getCapytorioAccumulatorCapacityMj,
   getCapytorioChestSlotCount,
   getCapytorioFootprint,
   isCapytorioFluidId,
   isCapytorioFunctionalInserter,
+  isCapytorioResearchLab,
   isCapytorioStorageChest,
   type CapytorioDirection,
   type CapytorioFluidId,
@@ -20,6 +22,10 @@ import {
   type CapytorioMachineType,
   type CapytorioTechId,
 } from './CapytorioData';
+import {
+  isCapytorioSciencePackId,
+  sortSciencePackIdsCanonical,
+} from './CapytorioTechListModel';
 import {
   CAPYTORIO_BELT_MAX_ITEMS_PER_TILE,
   MAX_CAPYTORIO_BLUEPRINT_LIBRARY,
@@ -143,6 +149,7 @@ export interface CapytorioSerializerHost {
   pocketItems: Partial<Record<CapytorioItemId, number>>;
   landingPadStorage: Partial<Record<CapytorioItemId, number>>;
   unlockedTechs: Set<CapytorioTechId>;
+  labProvidedSciencePacks?: Set<CapytorioItemId>;
   activeTechId: CapytorioTechId | null;
   techDelivered: Partial<Record<CapytorioItemId, number>>;
   completedMilestones: Set<string>;
@@ -747,6 +754,23 @@ export function serializeCapytorioSharedPlayerState(
     );
   }
   const hasRepeatableLevels = Object.keys(repeatableLevels).length > 0;
+  const labScienceSet = new Set<CapytorioItemId>();
+  if (host.labProvidedSciencePacks) {
+    for (const packId of host.labProvidedSciencePacks) {
+      if (isCapytorioSciencePackId(packId)) {
+        labScienceSet.add(extractBaseItemIdFast(packId));
+      }
+    }
+  }
+  for (const m of host.machines.values()) {
+    if (!isCapytorioResearchLab(m)) continue;
+    for (const [rawKey, qty] of Object.entries(m.inputBuffer)) {
+      if (typeof qty === 'number' && qty > 0 && isCapytorioSciencePackId(rawKey)) {
+        labScienceSet.add(extractBaseItemIdFast(rawKey));
+      }
+    }
+  }
+  const labProvidedOut = sortSciencePackIdsCanonical(labScienceSet);
 
   return {
     pocketItems: pocketOut,
@@ -758,6 +782,7 @@ export function serializeCapytorioSharedPlayerState(
       : {}),
     ...(hasRepeatableLevels ? { repeatableTechLevels: repeatableLevels } : {}),
     ...(triggerProgressOut ? { triggerProgress: triggerProgressOut } : {}),
+    ...(labProvidedOut.length > 0 ? { labProvidedSciencePacks: labProvidedOut } : {}),
     ...(host.completedMilestones.size > 0
       ? { completedMilestones: Array.from(host.completedMilestones) }
       : {}),
@@ -883,6 +908,33 @@ export function hydrateCapytorioSharedPlayerState(
     for (const [k, v] of Object.entries(player.techDelivered) as Array<[CapytorioItemId, number]>) {
       if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
         host.techDelivered[k] = Math.round(v);
+      }
+    }
+  }
+  if (host.labProvidedSciencePacks) {
+    host.labProvidedSciencePacks.clear();
+    if (Array.isArray(player.labProvidedSciencePacks)) {
+      for (let i = 0; i < player.labProvidedSciencePacks.length; i++) {
+        const rawPack = player.labProvidedSciencePacks[i];
+        if (typeof rawPack === 'string' && isCapytorioSciencePackId(rawPack)) {
+          host.labProvidedSciencePacks.add(extractBaseItemIdFast(rawPack));
+        }
+      }
+    }
+    // Backfill for existing saves: any science pack required by an already-researched tech
+    // or already delivered toward active research has clearly been supplied to labs.
+    for (const techId of host.unlockedTechs) {
+      const spec = TECH_BY_ID.get(techId);
+      if (!spec || spec.researchTrigger) continue;
+      for (const [packId, amt] of Object.entries(spec.cost)) {
+        if (typeof amt === 'number' && amt > 0 && isCapytorioSciencePackId(packId)) {
+          host.labProvidedSciencePacks.add(extractBaseItemIdFast(packId));
+        }
+      }
+    }
+    for (const [packId, delivered] of Object.entries(host.techDelivered)) {
+      if (typeof delivered === 'number' && delivered > 0 && isCapytorioSciencePackId(packId)) {
+        host.labProvidedSciencePacks.add(extractBaseItemIdFast(packId));
       }
     }
   }
@@ -1811,6 +1863,13 @@ export function hydrateCapytorioSurfaceSnapshot(
       }
       host.machines.set(tileKey(machine.gx, machine.gz), machine);
       host.registerMachineOccupancy(machine);
+      if (host.labProvidedSciencePacks && isCapytorioResearchLab(machine)) {
+        for (const [rawKey, qty] of Object.entries(machine.inputBuffer)) {
+          if (typeof qty === 'number' && qty > 0 && isCapytorioSciencePackId(rawKey)) {
+            host.labProvidedSciencePacks.add(extractBaseItemIdFast(rawKey));
+          }
+        }
+      }
     }
   }
 
