@@ -8678,7 +8678,8 @@ export class PlayStyleManager {
               this.capytorioUniverse.hydrateUniverse(initialFactory, (sid, props, init) => {
                 const eng = new runtime.CapytorioFactoryEngine(
                   init ?? null,
-                  runtime.createFactoryExtensions(sharedSpaceEngine)
+                  runtime.createFactoryExtensions(sharedSpaceEngine),
+                  { surfaceId: sid, surfaceProperties: props, preserveActiveMapGen: true }
                 );
                 eng.surfaceId = sid;
                 eng.surfaceProperties = props;
@@ -9021,7 +9022,8 @@ export class PlayStyleManager {
         this.capytorioUniverse.hydrateUniverse(saved, (sid, props, init) => {
           const eng = new rt.CapytorioFactoryEngine(
             init ?? null,
-            rt.createFactoryExtensions(sharedSpace)
+            rt.createFactoryExtensions(sharedSpace),
+            { surfaceId: sid, surfaceProperties: props, preserveActiveMapGen: true }
           );
           eng.surfaceId = sid;
           eng.surfaceProperties = props;

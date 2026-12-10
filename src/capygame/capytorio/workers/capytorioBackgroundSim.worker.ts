@@ -191,7 +191,10 @@ export function createBackgroundSimWorkerRuntime(
         surfaces.delete(msg.surfaceId);
       }
       const extensions = await loadExtensionsForBackgroundSurface(msg.surfaceId, msg.state);
-      const engine = new CapytorioFactoryEngine(undefined, extensions);
+      const engine = new CapytorioFactoryEngine(undefined, extensions, {
+        surfaceId: msg.surfaceId,
+        preserveActiveMapGen: true,
+      });
       engine.surfaceId = msg.surfaceId;
       engine.sausageDogsEnabled = msg.surfaceId === 'capys_world';
       if (msg.techContext) {

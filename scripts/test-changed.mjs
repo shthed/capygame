@@ -172,9 +172,21 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       );
       continue;
     }
+    if (file.includes('CapytorioTutorialDirectorBar')) {
+      add('src/capygame/components/UiMarkupContracts.test.ts');
+      continue;
+    }
+    if (
+      file.includes('CapytorioTutorialSpaceScience') ||
+      file.includes('CapytorioTutorialScienceStage45')
+    ) {
+      add('src/capygame/capytorio/tutorial/CapytorioTutorialSpaceScience.test.ts');
+      continue;
+    }
     if (file.includes('CapytorioTutorialScience')) {
       add(
         'src/capygame/capytorio/tutorial/CapytorioTutorialSpineLayout.test.ts',
+        'src/capygame/capytorio/tutorial/CapytorioTutorialSpaceScience.test.ts',
         'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts'
       );
       continue;
@@ -242,6 +254,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       add(
         'src/capygame/capytorio/tutorial/CapytorioTutorialPlannerCore.test.ts',
         'src/capygame/capytorio/tutorial/CapytorioTutorialSpineLayout.test.ts',
+        'src/capygame/capytorio/tutorial/CapytorioTutorialSpaceScience.test.ts',
         'src/capygame/capytorio/tutorial/CapytorioStarterTutorial.test.ts',
         'src/capygame/capytorio/tutorial/CapytorioCoalPowerTutorial.test.ts',
         'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts'

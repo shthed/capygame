@@ -764,6 +764,12 @@ export interface CapytorioFactoryExtensions {
   penguinWorldKernel?: CapytorioPenguinWorldKernelHandle;
 }
 
+export interface CapytorioEngineCreateOptions {
+  surfaceId?: CapytorioSurfaceId;
+  surfaceProperties?: CapytorioSurfaceProperties;
+  preserveActiveMapGen?: boolean;
+}
+
 export type CapytorioSplitterPriority = 'left' | 'none' | 'right';
 export type CapytorioInserterFilterMode = 'whitelist' | 'blacklist';
 export type CapytorioInserterSpoilPriority = 'none' | 'spoiled_first' | 'freshest_first';
@@ -2881,7 +2887,8 @@ export class CapytorioFactoryEngine {
 
   constructor(
     initialState?: CapytorioSaveEnvelope | CapytorioSurfaceSnapshot | null,
-    extensions?: CapytorioFactoryExtensions
+    extensions?: CapytorioFactoryExtensions,
+    options?: CapytorioEngineCreateOptions
   ) {
     const self = this;
     this.fluidNetwork.setDrillFluidPredicate((gx, gz, variantItemId) =>
@@ -3766,6 +3773,21 @@ export class CapytorioFactoryEngine {
       },
     };
 
+    if (options?.surfaceId) {
+      this.surfaceId = options.surfaceId;
+      this.surfaceProperties =
+        options.surfaceProperties ??
+        resolveCapytorioSurfaceProperties(options.surfaceId, CAPYTORIO_PLANET_CATALOG);
+      if (options.surfaceId.startsWith('space_platform')) {
+        this.sausageDogsEnabled = false;
+        this.solarOutput01 = this.surfaceProperties.solarPowerInSpacePct / 100;
+      } else {
+        this.sausageDogsEnabled = options.surfaceId === 'capys_world';
+      }
+    } else if (options?.surfaceProperties) {
+      this.surfaceProperties = options.surfaceProperties;
+    }
+
     const isSurfaceSnap =
       initialState &&
       typeof initialState === 'object' &&
@@ -3777,7 +3799,11 @@ export class CapytorioFactoryEngine {
       this.applySurfaceContextFromSerialized(initialState);
       this.hydrate(initialState);
     } else {
-      this.mapGenConfig = resetActiveCapytorioMapGenToDefault();
+      const preserveActiveMapGen =
+        Boolean(options?.preserveActiveMapGen) || this.surfaceId.startsWith('space_platform');
+      this.mapGenConfig = preserveActiveMapGen
+        ? getActiveCapytorioMapGen()
+        : resetActiveCapytorioMapGenToDefault();
       this.resetToBlankStarterField();
     }
     if (hasSimLabObserver()) {
@@ -3830,7 +3856,17 @@ export class CapytorioFactoryEngine {
 
   public setPeacefulSausageDogs(peaceful: boolean): void {
     const next = Boolean(peaceful);
-    this.mapGenConfig = setActiveCapytorioMapGen({ ...this.mapGenConfig, peacefulSausageDogs: next });
+    if (this.surfaceId.startsWith('space_platform') || this.surfaceId !== getActiveCapytorioPlanet()) {
+      this.mapGenConfig = sanitizeCapytorioMapGenConfig({
+        ...this.mapGenConfig,
+        peacefulSausageDogs: next,
+      });
+    } else {
+      this.mapGenConfig = setActiveCapytorioMapGen({
+        ...this.mapGenConfig,
+        peacefulSausageDogs: next,
+      });
+    }
     this.sausageDogSystem?.setPeacefulMode(next);
   }
 
@@ -26669,7 +26705,10 @@ export class CapytorioFactoryEngine {
 
 export function sanitizeCapytorioState(raw: unknown): CapytorioSaveEnvelope | undefined {
   return sanitizeCapytorioSerializedState(raw, (surfaceId, spacePlatforms) => {
-    const eng = new CapytorioFactoryEngine();
+    const eng = new CapytorioFactoryEngine(null, undefined, {
+      surfaceId,
+      preserveActiveMapGen: true,
+    });
     eng.surfaceId = surfaceId;
     eng.surfaceProperties = resolveCapytorioSurfaceProperties(surfaceId, CAPYTORIO_PLANET_CATALOG);
     eng.sausageDogsEnabled = surfaceId === 'capys_world';
