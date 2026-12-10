@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.113.0] - 2026-12-10
+## [1.113.0] - 2026-12-10 ([#178](https://github.com/shthed/capygame/pull/178))
 
 - **Living Bio-World default theme & Classic Mechanical Theme Pack:** Capytorio now welcomes you into a sunlit, living biological factory by default while keeping every classic mechanical machine and copper wire intact as a live-switchable **Classic Mechanical** theme pack in **Settings -> Capytorio**. Mix and match freely with six independent gameplay toggles—Honey Fuel, Dog Work Shifts, Dog Leash Mining, Ripple Ore Physics, Deep-Dig Quality Ore, and Bee Construction—or pick one-click **Full Living Bio** and **Classic Rules** presets anytime. See [Capytorio Reference](./CAPYTORIO.md) for the complete guide. *(Est. ~2d by hand / ~20m AI)*
 - **Mushroom Mycelium power & Spore Beacons:** Overhead power poles and copper wires give way in Living Bio-World to four tiers of glowing **Mycelium Mushrooms** and **Spore-Broadcast Mushroom Beacons** linked by pulsing subterranean mycelium hyphae veins (lighting up into a bright root web while placing power). Higher-Quality mushrooms physically grow larger and expand both supply area and underground reach. *(Est. ~2d by hand / ~20m AI)*
