@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.109.14] - 2026-12-09
+## [1.109.14] - 2026-12-09 ([#172](https://github.com/shthed/capygame/pull/172))
 
 - **Cleaner, player-friendly release notes:** Removed the introductory boilerplate from the top of the Changelog and rewrote recent updates into clear, scannable sections that explain what changed, why it matters, and what players should know—without internal filenames or code jargon. *(Est. ~3h by hand / ~15m AI)*
 - **Cleaner public & in-game Changelog views:** Automatically strip internal effort estimates when publishing to the public repository and when viewing the Changelog inside **Capypedia**, and updated Capypedia's Changelog description to focus purely on player release notes. *(Est. ~2h by hand / ~8m AI)*
