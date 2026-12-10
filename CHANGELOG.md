@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.116.2] - 2026-12-10 ([#TBD](https://github.com/shthed/capygame/pull/TBD))
+## [1.116.2] - 2026-12-10 ([#182](https://github.com/shthed/capygame/pull/182))
 
 - **Smoother Autopilot Tutorial positioning around large buildings:** Fixed an edge case where your Capybara could pace back and forth beside even-sized buildings like Substations during the Smart Starter Factory tutorial instead of placing them right away. Autopilot now measures arrival from each building's exact center and never resets stuck recovery during short detours. See [Capytorio Reference](./CAPYTORIO.md) for details. *(Est. ~3h by hand / ~10m AI)*
 - **More reliable offline play & leaner factory bundles:** Guarded optional micro-scale forest dioramas so launching offline never triggers background load errors when a scenic layer hasn't been cached yet, and split smart belt and pipe drag controls into a separate module to keep Capytorio's core simulation bundles fast and well within mobile loading budgets. *(Est. ~4h by hand / ~12m AI)*
