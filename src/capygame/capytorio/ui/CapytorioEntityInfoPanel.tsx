@@ -1575,6 +1575,64 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
               </div>
             )}
 
+            {/* Living Bio-World Beehive Honey, Meadow Harmony & Quality Queen Bees */}
+            {m?.bioHiveInfo && (
+              <div className="px-1.5 py-1 bg-[#1b1812] border-y border-amber-500/25 space-y-1 font-mono tabular-nums text-[9px]">
+                <div className="flex items-center justify-between text-amber-200">
+                  <span>Honey Tank</span>
+                  <span className="font-bold">
+                    {m.bioHiveInfo.honeyLevel} / {m.bioHiveInfo.honeyCapacity}
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                  <div
+                    className="h-full bg-amber-400"
+                    style={{
+                      width: `${Math.min(100, Math.round((m.bioHiveInfo.honeyLevel / Math.max(1, m.bioHiveInfo.honeyCapacity)) * 100))}%`,
+                    }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[8.5px] text-emerald-300">
+                  <span>Harmony +{m.bioHiveInfo.harmonyBonusPct}% ({m.bioHiveInfo.nearbyBloomingTrees} trees)</span>
+                  <span className="text-yellow-300">Queens: {m.bioHiveInfo.queenCount}</span>
+                </div>
+              </div>
+            )}
+
+            {/* Living Bio-World Dog Worker Stamina, Length, Treat Buff & Quarry Depth */}
+            {m?.bioDogWorkerInfo && (
+              <div className="px-1.5 py-1 bg-[#141a16] border-y border-emerald-500/25 space-y-1 font-mono tabular-nums text-[9px]">
+                <div className="flex items-center justify-between text-emerald-200">
+                  <span>
+                    Dog Worker ({m.bioDogWorkerInfo.bodySegments} seg · {m.bioDogWorkerInfo.dogQuality})
+                  </span>
+                  <span className="font-bold">
+                    {Math.round(m.bioDogWorkerInfo.stamina01 * 100)}% stamina
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-400"
+                    style={{
+                      width: `${Math.min(100, Math.round(m.bioDogWorkerInfo.stamina01 * 100))}%`,
+                    }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[8.5px] text-amber-200">
+                  <span>
+                    {m.bioDogWorkerInfo.honeyGlazeSec > 0
+                      ? `Honey Glaze +40% (${m.bioDogWorkerInfo.honeyGlazeSec}s)`
+                      : 'Tip: Feed Honey or [Space] Belly Rub'}
+                  </span>
+                  {m.bioDogWorkerInfo.isMiner && (
+                    <span className="text-sky-300">
+                      Depth {Math.round(m.bioDogWorkerInfo.excavationDepth01 * 100)}%
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Electric Pole Network Compact Summary */}
             {m && m.isElectricPole && info.electricNetwork && (
               <div className="px-1.5 py-1 bg-[#14161a] space-y-1 font-mono tabular-nums text-[9px]">

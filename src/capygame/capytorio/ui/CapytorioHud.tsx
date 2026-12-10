@@ -443,6 +443,7 @@ export interface CapytorioHudProps {
   ) => void;
   onRemoveVehicleEquipment?: (vehicleId: number, idx: number) => void;
   onBoopShooNearestDog?: (targetDogId?: number) => void;
+  onExecuteBioAction?: () => void;
   onSelectHeroWeaponSlot?: (index: 0 | 1 | 2) => void;
   onFireHeroWeaponOrBoop?: () => void;
   onToggleRemoteView?: () => void;
@@ -778,6 +779,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onAddVehicleEquipment,
   onRemoveVehicleEquipment,
   onBoopShooNearestDog,
+  onExecuteBioAction,
   onSelectHeroWeaponSlot,
   onFireHeroWeaponOrBoop,
   onToggleRemoteView,
@@ -5960,6 +5962,25 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
           />
         </Suspense>
       )}
+
+      {/* CONTEXTUAL LIVING BIO-WORLD ACTION PILL (Leash Dog / Tether to Miner / Belly Rub / Feed Treat) */}
+      {snap.bioActionPrompt &&
+        !isAnatomyExplorerActive &&
+        !isAnatomyCutawayActive && (
+          <div className="fixed bottom-[calc(94px+var(--sab))] left-1/2 -translate-x-1/2 z-30 pointer-events-auto">
+            <button
+              type="button"
+              data-testid="capytorio-bio-action-pill"
+              onClick={() => onExecuteBioAction?.()}
+              className="flex items-center gap-2 px-3.5 py-2 rounded-full bg-emerald-950/92 hover:bg-emerald-900/95 border border-emerald-400/75 text-emerald-100 shadow-lg text-xs font-mono font-semibold cursor-pointer transition-colors"
+            >
+              <span className="px-1.5 py-0.5 rounded bg-emerald-500/25 border border-emerald-300/50 text-[10px] font-bold text-emerald-200">
+                {snap.bioActionPrompt.keyHint}
+              </span>
+              <span>{snap.bioActionPrompt.label}</span>
+            </button>
+          </div>
+        )}
 
       {/* FULL KENNEL CHEST ALERT PILL (Visual indicator to go collect stashed items) */}
       {(snap.sausageDogs?.fullKennelCount ?? 0) > 0 &&

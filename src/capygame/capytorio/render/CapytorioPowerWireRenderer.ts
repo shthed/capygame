@@ -239,10 +239,15 @@ export class CapytorioPowerWireRenderer {
   public sync(
     engine: CapytorioFactoryEngine,
     dt: number,
-    cameraQuat?: THREE.Quaternion
+    cameraQuat?: THREE.Quaternion,
+    hideOverheadWires: boolean = false
   ): void {
     this.elapsedSec += dt;
     const net = engine.electricNetwork;
+    this.wireLines.visible = !hideOverheadWires;
+    if (hideOverheadWires) {
+      this.previewLines.visible = false;
+    }
 
     // 1. Rebuild static sagging copper wires & supply-area quads when surface network, graph revision, or ground height changes
     const wireSyncRev = net.revision * 1009 + engine.groundHeightRevision;

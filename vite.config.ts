@@ -247,6 +247,19 @@ export default defineConfig(({ command }) => {
           if (norm.includes('/src/capygame/capytorio/planets/penguin/')) {
             return 'worker-capytorio-planet-penguin';
           }
+          if (norm.includes('/src/capygame/capytorio/bio/')) {
+            return 'worker-capytorio-bio-sim';
+          }
+          if (
+            norm.includes('/src/capygame/capytorio/sim/CapytorioSpoilageSystem') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioPollutionGrid') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioSpacePlatform') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioPlanetSurfaceManager') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioThermal') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioQuality')
+          ) {
+            return 'worker-capytorio-sim-subsystems';
+          }
           if (norm.includes('/src/capygame/capytorio/sim/CapytorioFactoryEngine')) {
             return 'worker-capytorio-sim';
           }
@@ -421,6 +434,15 @@ export default defineConfig(({ command }) => {
             }
             if (norm.includes('/src/capygame/capytorio/dogs/')) {
               return 'feature-capytorio-dogs';
+            }
+            if (norm.includes('/src/capygame/capytorio/bio/render/CapytorioBioModels')) {
+              return 'feature-capytorio-bio-models';
+            }
+            if (norm.includes('/src/capygame/capytorio/bio/render/')) {
+              return 'feature-capytorio-bio-3d';
+            }
+            if (norm.includes('/src/capygame/capytorio/bio/')) {
+              return 'feature-capytorio-bio-sim';
             }
             if (
               (norm.includes('/src/capygame/capytorio/render/') &&

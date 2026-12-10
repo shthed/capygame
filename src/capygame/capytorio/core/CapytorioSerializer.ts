@@ -198,11 +198,16 @@ export interface CapytorioSerializerHost {
   serializeRails?(): CapytorioRailsSerializedData | undefined;
   serializeVehicles?(): CapytorioVehiclesSerializedData | undefined;
   serializeSausageDogs?(): CapytorioSausageDogsSerializedData | undefined;
+  serializeBioWorld?(): import('../bio/CapytorioBioContracts').CapytorioBioSerializedState | undefined;
   serializePlanetExtensions?(): import('../planets/CapytorioPlanetContracts').CapytorioPlanetSerializedExtensions | undefined;
   serializeSpoilageState?(): CapytorioSavedSpoilageState | undefined;
   hydrateRails?(data: CapytorioRailsSerializedData | undefined): void;
   hydrateVehicles?(data: CapytorioVehiclesSerializedData | undefined): void;
   hydrateSausageDogs?(data: CapytorioSausageDogsSerializedData | undefined): void;
+  hydrateBioWorld?(
+    data: import('../bio/CapytorioBioContracts').CapytorioBioSerializedState | undefined,
+    machineIdMap?: ReadonlyMap<number, number>
+  ): void;
   hydratePlanetExtensions?(
     data: import('../planets/CapytorioPlanetContracts').CapytorioPlanetSerializedExtensions | undefined
   ): void;
@@ -530,6 +535,7 @@ export function serializeCapytorioSurfaceSnapshot(
   const railsOut = host.serializeRails?.();
   const vehiclesOut = host.serializeVehicles?.();
   const sausageDogsOut = host.serializeSausageDogs?.();
+  const bioWorldOut = host.serializeBioWorld?.();
   const planetExtensionsOut = host.serializePlanetExtensions?.();
   const surfaceTileOverlaysOut =
     host.surfaceTileOverlays && host.surfaceTileOverlays.size > 0
@@ -591,6 +597,7 @@ export function serializeCapytorioSurfaceSnapshot(
     ...(railsOut ? { rails: railsOut } : {}),
     ...(vehiclesOut ? { vehicles: vehiclesOut } : {}),
     ...(sausageDogsOut ? { sausageDogs: sausageDogsOut } : {}),
+    ...(bioWorldOut ? { bioWorld: bioWorldOut } : {}),
     ...(planetExtensionsOut ? { planetExtensions: planetExtensionsOut } : {}),
     ...(spoilageStateOut ? { spoilageState: spoilageStateOut } : {}),
     ...(surfaceTileOverlaysOut ? { tileOverlays: surfaceTileOverlaysOut } : {}),
@@ -1956,6 +1963,7 @@ export function hydrateCapytorioSurfaceSnapshot(
 
   host.hydrateRails?.(raw.rails);
   host.hydrateVehicles?.(raw.vehicles);
+  host.hydrateBioWorld?.(raw.bioWorld, serializedMachineIdMap);
 
   host.markHydratedAndRecomputePower();
 }

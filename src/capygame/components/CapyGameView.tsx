@@ -1741,6 +1741,7 @@ export const CapyGameView: React.FC = () => {
     | 'onAddVehicleEquipment'
     | 'onRemoveVehicleEquipment'
     | 'onBoopShooNearestDog'
+    | 'onExecuteBioAction'
     | 'onSelectHeroWeaponSlot'
     | 'onFireHeroWeaponOrBoop'
   >;
@@ -2832,6 +2833,12 @@ export const CapyGameView: React.FC = () => {
         const ok = managerRef.current?.getCapytorioController()?.boopShooNearestDog(targetDogId);
         if (ok) {
           showToast('Boop! Shooed Sausage Dog');
+        }
+      },
+      onExecuteBioAction: () => {
+        const res = managerRef.current?.getCapytorioController()?.executeBioAction();
+        if (res?.ok && res.message) {
+          showToast(res.message);
         }
       },
       onSelectHeroWeaponSlot: (index) => {
