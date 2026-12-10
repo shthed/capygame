@@ -346,6 +346,7 @@ export interface CapytorioSausageDogSystemHandle {
     exitLx: number;
     exitLz: number;
   }): CapytorioSausageDogState;
+  restoreDogFromAbortedHerding?(dogId: number): void;
   setPeacefulMode(peaceful: boolean): void;
   isPeacefulMode(): boolean;
   setMaxDogLength?(maxLength: number): void;

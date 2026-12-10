@@ -467,3 +467,102 @@ test('6. CapytorioBotNetwork idle flower foraging & dog herding + Engine Save/Lo
   assert.equal(eng2.bioHoneySystem.getHiveState(999)?.honeyLevel, 321);
   assert.equal(eng2.bioHoneySystem.getHiveState(999)?.qualityBees.legendary, 4);
 });
+
+test('7. Build refund safety, tired dog kennel nap-recharge, herding abort safety & live 3D Bio meshKey/Quality scaling', async () => {
+  // 1. enqueuePlayerBioBuild validates placement and refunds pocket item if tile becomes blocked mid-build
+  const eng = new CapytorioFactoryEngine();
+  eng.freeBuildMode = false;
+  eng.bioInstantBuildBypass = false;
+  eng.addPocketItem('wooden_chest', 2);
+  const startStock = eng.getPocketItemCount('wooden_chest');
+  const q1 = eng.enqueuePlayerBioBuild('wooden_chest', 7, 7, 0);
+  assert.equal(q1.ok, true);
+  assert.equal(q1.queuedByBees, true);
+  assert.equal(eng.getPocketItemCount('wooden_chest'), startStock - 1);
+
+  // Occupy (7, 7) with a non-replaceable Stone furnace before bees finish -> completion must fail safely and refund!
+  eng.freeBuildMode = true;
+  eng.placeMachine('stone_furnace', 7, 7, 0);
+  eng.freeBuildMode = false;
+  for (let i = 0; i < 80 && eng.bioBeeConstructionSystem.jobs.length > 0; i++) {
+    eng.step(0.1);
+  }
+  assert.equal(eng.bioBeeConstructionSystem.jobs.length, 0);
+  assert.equal(
+    eng.getPocketItemCount('wooden_chest'),
+    startStock,
+    'Paid pocket item must be refunded cleanly if tile became blocked before bees finished'
+  );
+
+  // 2. Tired dog (`returning_to_nap`) returns to its Kennel, recharges stamina to 1.0, and resumes shift_seeking
+  const dogSys = new CapytorioSausageDogSystem();
+  const kennel = dogSys.spawnStarterFriendlyKennel(10, 10, 1);
+  const tired = dogSys.releaseTiredWorkerDog({
+    dogId: 888,
+    kennelId: kennel.id,
+    tier: 'small',
+    bodySegments: 6,
+    exitLx: 10 * 2.5 + 1.25,
+    exitLz: 10 * 2.5 + 4.0,
+  });
+  assert.equal(tired.state, 'returning_to_nap');
+  assert.equal(tired.stamina01, 0);
+  dogSys.step(0.1, {
+    heroLx: 0,
+    heroLz: 0,
+    heroLy: 0,
+    heroInVehicle: false,
+    factoryActivityScore: 0,
+    isTileWater: () => false,
+    isTileSolidForDogs: () => false,
+    findNearbyBeltOrItemTarget: () => null,
+    tryStealBeltOrSpilledItemAt: () => null,
+    getBeltTileInfo: () => null,
+    findPairedTunnelExit: () => null,
+    isTunnelMachineAlive: () => false,
+    resolveSplitterOutputTile: () => null,
+    spawnProtectedRecoveryItem: () => true,
+    topologyRevision: 0,
+  });
+  assert.equal(tired.stamina01, 1.0, 'Tired dog must recharge stamina to 100% upon reaching Kennel');
+  assert.equal(tired.state, 'shift_seeking', 'Rested dog must resume shift_seeking ready for work');
+
+  // Aborted herding restores dog state without deleting the dog
+  tired.state = 'bee_herded';
+  dogSys.restoreDogFromAbortedHerding(tired.id);
+  assert.equal(tired.state, 'shift_seeking');
+
+  // 3. Capytorio3DRenderer gives distinct logistic snail meshKeys, GPU accentMeshes, and scales Legendary Beehive live
+  const { Capytorio3DRenderer } = await import('../render/CapytorioMeshBuilder');
+  const renderer = new Capytorio3DRenderer();
+  try {
+    const internal = renderer as unknown as {
+      createCompositeMachineMesh(type: string, variant?: string): THREE.Group;
+      activeMachineGroups: Map<string, THREE.Group>;
+    };
+    const woodSnail = internal.createCompositeMachineMesh('chest', 'wooden_chest');
+    const passiveSnail = internal.createCompositeMachineMesh('chest', 'passive_provider_chest');
+    const reqSnail = internal.createCompositeMachineMesh('chest', 'requester_chest');
+    assert.equal(woodSnail.userData.meshKey, 'chest');
+    assert.ok(Array.isArray(woodSnail.userData.accentMeshes) && woodSnail.userData.accentMeshes.length >= 1);
+    assert.equal(passiveSnail.userData.meshKey, 'passive_provider_chest');
+    assert.equal(reqSnail.userData.meshKey, 'requester_chest');
+
+    const renderEng = new CapytorioFactoryEngine();
+    renderEng.freeBuildMode = true;
+    const nRes = renderEng.placeMachine('beeport', 10, 10, 0, undefined, false, 'normal');
+    const lRes = renderEng.placeMachine('beeport', 20, 10, 0, undefined, false, 'legendary');
+    assert.equal(nRes.ok, true);
+    assert.equal(lRes.ok, true);
+    renderer.sync(renderEng, 1200 + 15 * 2.5, 10 * 2.5, 1 / 60, 1.0, true, 50);
+    const nGroup = internal.activeMachineGroups.get('10,10');
+    const lGroup = internal.activeMachineGroups.get('20,10');
+    assert.ok(nGroup && lGroup, 'Both beehives should sync into activeMachineGroups');
+    assert.ok(
+      lGroup!.scale.x > nGroup!.scale.x * 1.5,
+      `Legendary beehive must scale >1.5x larger than Normal beehive (normal=${nGroup!.scale.x}, legendary=${lGroup!.scale.x})`
+    );
+  } finally {
+    renderer.dispose();
+  }
+});

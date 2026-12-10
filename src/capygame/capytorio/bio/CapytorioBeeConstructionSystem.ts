@@ -147,6 +147,7 @@ export class CapytorioBeeConstructionSystem {
     quality?: CapytorioQualityId;
     machineId?: number;
     initialProgress01?: number;
+    paidPocketItem?: boolean;
   }): CapytorioBeeConstructionJob | null {
     const fp = getCapytorioToolFootprint(params.toolId, params.dir);
     if (this.hasJobOverlapping(params.gx, params.gz, fp.width, fp.height)) {
@@ -171,6 +172,7 @@ export class CapytorioBeeConstructionSystem {
       assignedBeeCount: 0,
       assignedQueenSpeedSum: 0,
       machineId: params.machineId,
+      paidPocketItem: params.paidPocketItem,
     };
     this.jobs.push(job);
     return job;

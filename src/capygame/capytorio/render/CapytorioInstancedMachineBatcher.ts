@@ -921,10 +921,13 @@ export class CapytorioInstancedMachineBatcher {
       return { mode: 'fallback' };
     }
 
-    // 2. Core Assemblers (assembling_machine_1/2/3 sharing meshKey === 'assembler')
+    // 2. Core Assemblers (assembling_machine_1/2/3 in Classic or Bio theme)
     if (
       type === 'assembler' &&
-      meshKey === 'assembler' &&
+      (meshKey === 'assembler' ||
+        meshKey === 'assembling_machine_1' ||
+        meshKey === 'assembling_machine_2' ||
+        meshKey === 'assembling_machine_3') &&
       ud.gearA &&
       ud.gearB &&
       ud.pressHead &&

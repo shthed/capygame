@@ -317,7 +317,7 @@ export function createBioMachineModel(
     addPart(root, cachedGeo('bio_workbench_leg', () => new THREE.BoxGeometry(0.26, 1.25, 0.26)), frameMat, -1.65, 0.68, -0.15);
     addPart(root, cachedGeo('bio_workbench_leg', () => new THREE.BoxGeometry(0.26, 1.25, 0.26)), frameMat, 1.65, 0.68, -0.15);
     // Back pegboard tool rack + hanging wrench/saw + tabletop vise + blueprint scroll
-    addPart(root, cachedGeo('bio_pegboard', () => new THREE.BoxGeometry(3.6, 1.45, 0.14)), frameMat, 0, 2.15, 1.42);
+    const pegboard = addPart(root, cachedGeo('bio_pegboard', () => new THREE.BoxGeometry(3.6, 1.45, 0.14)), frameMat, 0, 2.15, 1.42);
     addPart(root, cachedGeo('bio_vise', () => new THREE.BoxGeometry(0.55, 0.34, 0.48)), ironMat, -1.15, 1.62, 0.52);
     addPart(root, cachedGeo('bio_bp_scroll', () => new THREE.BoxGeometry(0.95, 0.04, 0.7)), blueprintMat, 0.95, 1.5, 0.48, 0, 0.12, 0);
     // Sitting stool + Artisan Sausage Dog sitting right behind the workbench!
@@ -337,6 +337,7 @@ export function createBioMachineModel(
     root.userData.gearB = gearB;
     root.userData.pressHead = pressHead;
     root.userData.statusLamp = statusLamp;
+    root.userData.accentMeshes = [pegboard];
     return root;
   }
 
@@ -437,7 +438,7 @@ export function createBioMachineModel(
     turret.position.set(0, 0.24, 0);
     root.add(turret);
     const bodyScale = isStack ? 1.22 : isLong ? 0.92 : 1.0;
-    addPart(turret, cachedGeo('bio_frog_body', () => new THREE.SphereGeometry(0.46, 10, 8)), frogMat, 0, 0.34, 0, 0, 0, 0, bodyScale, bodyScale * 0.82, bodyScale * 1.12);
+    const frogBody = addPart(turret, cachedGeo('bio_frog_body', () => new THREE.SphereGeometry(0.46, 10, 8)), frogMat, 0, 0.34, 0, 0, 0, 0, bodyScale, bodyScale * 0.82, bodyScale * 1.12);
     // Bulging frog eyes
     addPart(turret, cachedGeo('bio_frog_eye', () => new THREE.SphereGeometry(0.14, 8, 6)), eyeWhiteMat, -0.22 * bodyScale, 0.68 * bodyScale, 0.24 * bodyScale);
     addPart(turret, cachedGeo('bio_frog_eye', () => new THREE.SphereGeometry(0.14, 8, 6)), eyeWhiteMat, 0.22 * bodyScale, 0.68 * bodyScale, 0.24 * bodyScale);
@@ -472,6 +473,7 @@ export function createBioMachineModel(
     root.userData.jawL = jawL;
     root.userData.jawR = jawR;
     root.userData.heldMount = heldMount;
+    root.userData.accentMeshes = [frogBody];
     return root;
   }
 
@@ -528,7 +530,7 @@ export function createBioMachineModel(
     addPart(root, cachedGeo('bio_snail_eye_b', () => new THREE.SphereGeometry(0.06, 6, 6)), eyeMat, -0.18, 0.7, 0.74);
     addPart(root, cachedGeo('bio_snail_eye_b', () => new THREE.SphereGeometry(0.06, 6, 6)), eyeMat, 0.18, 0.7, 0.74);
     // Giant coiled spiral shell (main cargo vault!)
-    addPart(root, cachedGeo('bio_snail_shell_main', () => new THREE.CylinderGeometry(0.62, 0.62, 0.68, 14)), shellMat, 0, 0.82, -0.14, 0, 0, Math.PI * 0.5);
+    const shellMain = addPart(root, cachedGeo('bio_snail_shell_main', () => new THREE.CylinderGeometry(0.62, 0.62, 0.68, 14)), shellMat, 0, 0.82, -0.14, 0, 0, Math.PI * 0.5);
     addPart(root, cachedGeo('bio_snail_spiral_ring', () => new THREE.TorusGeometry(0.38, 0.09, 8, 16)), swirlMat, -0.35, 0.82, -0.14, 0, Math.PI * 0.5, 0);
     addPart(root, cachedGeo('bio_snail_spiral_ring', () => new THREE.TorusGeometry(0.38, 0.09, 8, 16)), swirlMat, 0.35, 0.82, -0.14, 0, Math.PI * 0.5, 0);
     // Distinct pheromone blossom crowns per Logistic Snail role so players & bees tell them apart at a glance!
@@ -542,6 +544,8 @@ export function createBioMachineModel(
       addPart(root, cachedGeo('bio_snail_blossom_buffer', () => new THREE.TorusKnotGeometry(0.16, 0.055, 24, 6)), shellMat, 0, 1.56, -0.14);
     } else if (variantItemId === 'requester_chest') {
       addPart(root, cachedGeo('bio_snail_blossom_requester', () => new THREE.IcosahedronGeometry(0.25, 0)), shellMat, 0, 1.54, -0.14);
+    } else {
+      root.userData.accentMeshes = [shellMain];
     }
     return root;
   }

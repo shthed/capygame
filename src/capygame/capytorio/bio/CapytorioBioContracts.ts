@@ -180,6 +180,7 @@ export interface CapytorioBeeConstructionJob {
   assignedBeeCount: number;
   assignedQueenSpeedSum: number;
   machineId?: number;
+  paidPocketItem?: boolean;
 }
 
 export interface CapytorioDogWorkerAssignment {

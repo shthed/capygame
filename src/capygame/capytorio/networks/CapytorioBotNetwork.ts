@@ -224,7 +224,19 @@ export interface BotNetworkCallbacks {
   ) => void;
   /** Living Bio-World: Called when a Herding Bee delivers a dog straight into a vacant machine. */
   onBeeHerdingDelivered?: (dogId: number, targetMachineId: number) => void;
+  /** Living Bio-World: Called when a Herding Bee aborts mid-flight so the dog returns to active roaming. */
+  onBeeHerdingAborted?: (dogId: number) => void;
 }
+
+const BOT_QUALITY_SPEED_MULTS: readonly number[] = [1.0, 1.2, 1.4, 1.65, 2.0];
+const BOT_QUALITY_ID_BY_IDX: readonly CapytorioQualityId[] = [
+  'normal',
+  'uncommon',
+  'rare',
+  'epic',
+  'legendary',
+];
+const BOT_QUEEN_CARRY_MULTS: readonly number[] = [1, 2, 3, 4, 6];
 
 export interface BotNetworkSnapshot {
   beeportCount: number;
@@ -738,14 +750,6 @@ export class CapytorioBotNetwork {
     // 2. Step all flying bots in zero-alloc SoA loop
     const botSpeedTilesPerSec = 10.5;
     let activeCount = 0;
-    const QUALITY_SPEED_MULTS = [1.0, 1.2, 1.4, 1.65, 2.0];
-    const QUALITY_ID_BY_IDX: readonly CapytorioQualityId[] = [
-      'normal',
-      'uncommon',
-      'rare',
-      'epic',
-      'legendary',
-    ];
 
     for (let i = 0; i < this.maxBots; i++) {
       const state = this.botState[i];
@@ -756,7 +760,7 @@ export class CapytorioBotNetwork {
       const dz = this.targetZ[i] - this.posZ[i];
       const dist = Math.hypot(dx, dz);
       const qIdx = Math.min(4, this.botQuality[i]);
-      const queenSpeed = QUALITY_SPEED_MULTS[qIdx] ?? 1.0;
+      const queenSpeed = BOT_QUALITY_SPEED_MULTS[qIdx] ?? 1.0;
       const honeySpeed =
         callbacks?.getBeeportFlightSpeedMult?.(this.homeBeeportId[i]) ?? 1.0;
       const stepDist = botSpeedTilesPerSec * queenSpeed * honeySpeed * safeDt;
@@ -772,7 +776,7 @@ export class CapytorioBotNetwork {
             this.posX[i],
             this.posZ[i],
             this.targetMachineId[i],
-            QUALITY_ID_BY_IDX[qIdx] ?? 'normal',
+            BOT_QUALITY_ID_BY_IDX[qIdx] ?? 'normal',
             this.botHerdingTeamSize[i]
           );
         }
@@ -802,6 +806,10 @@ export class CapytorioBotNetwork {
             this.targetZ[i] = dst.gz;
             this.botState[i] = BOT_STATE_TO_DROPOFF;
             continue;
+          }
+          if (this.botHerdedDogId[i] >= 0) {
+            callbacks?.onBeeHerdingAborted?.(this.botHerdedDogId[i]);
+            this.botHerdedDogId[i] = -1;
           }
           this.sendBotHome(i);
           continue;
@@ -1034,7 +1042,6 @@ export class CapytorioBotNetwork {
   }
 
   private dispatchLogisticTasks(callbacks?: BotNetworkCallbacks): void {
-    const QUEEN_CARRY_MULTS = [1, 2, 3, 4, 6];
     // 1. Fulfill Requester & Buffer chest requests
     for (let i = 0; i < this.chestsScratch.length; i++) {
       const dst = this.chestsScratch[i];
@@ -1059,7 +1066,7 @@ export class CapytorioBotNetwork {
 
         const slot = this.checkoutBotFromBeeport(rp, 'forager_bee', callbacks);
         if (slot < 0) return;
-        const maxCarry = 4 * (QUEEN_CARRY_MULTS[Math.min(4, this.botQuality[slot])] ?? 1);
+        const maxCarry = 4 * (BOT_QUEEN_CARRY_MULTS[Math.min(4, this.botQuality[slot])] ?? 1);
         this.botState[slot] = BOT_STATE_TO_PICKUP;
         this.taskKind[slot] = 'logistic';
         this.sourceMachineId[slot] = src.id;
@@ -1104,7 +1111,7 @@ export class CapytorioBotNetwork {
 
       const slot = this.checkoutBotFromBeeport(rp, 'forager_bee', callbacks);
       if (slot < 0) return;
-      const maxCarry = 4 * (QUEEN_CARRY_MULTS[Math.min(4, this.botQuality[slot])] ?? 1);
+      const maxCarry = 4 * (BOT_QUEEN_CARRY_MULTS[Math.min(4, this.botQuality[slot])] ?? 1);
       this.botState[slot] = BOT_STATE_TO_PICKUP;
       this.taskKind[slot] = 'logistic';
       this.sourceMachineId[slot] = src.id;

@@ -3407,7 +3407,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         this.slotPathLen[slot] = 0;
       }
     }
-    const isRetreating = dog.state === 'retreating';
+    const isReturningToNap = dog.state === 'returning_to_nap';
+    const isRetreating = dog.state === 'retreating' || isReturningToNap;
     const isStunned = (dog.stunSec ?? 0) > 0;
     const statusSpeedMult =
       isStunned
@@ -3436,7 +3437,9 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
 
     if (isRetreating) {
       dog.retreatTimerSec = (dog.retreatTimerSec ?? 0) + dt;
-      const homeKennel = this.findKennelById(dog.kennelId);
+      const homeKennel =
+        this.findKennelById(dog.kennelId) ??
+        (isReturningToNap ? this.findNearestKennel(dog.lx, dog.lz) : null);
       if (homeKennel) {
         const klx = kennelCenterLocal(homeKennel.gx);
         const klz = kennelCenterLocal(homeKennel.gz);
@@ -3454,6 +3457,18 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           Number.isFinite(distCenter) &&
           distCenter <= perimeterArrivalDist &&
           (dog.lz >= doorLz - 1.2 || distCenter <= halfW + 1.0 || (dog.retreatTimerSec ?? 0) >= 6);
+
+        if (isReturningToNap && (arrivedAtDoor || arrivedAtPerimeter || (dog.retreatTimerSec ?? 0) >= 45)) {
+          // Rested nap complete! Recharge stamina to 100% and step outside ready for the next shift or Bee Herding.
+          dog.kennelId = homeKennel.id;
+          dog.stamina01 = 1.0;
+          dog.state = 'shift_seeking';
+          dog.retreatTimerSec = 0;
+          this.slotPathLen[slot] = 0;
+          dog.lx = klx;
+          dog.lz = doorLz + 2.2;
+          return false;
+        }
 
         if ((dog.retreatTimerSec ?? 0) >= 90) {
           // 90s stuck-retreat failsafe: flush items safely to dry ground so zero items are ever lost
@@ -3485,6 +3500,17 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         targetLx = clampWorldCoord(this.slotHomeLx[slot], dog.lx);
         targetLz = clampWorldCoord(this.slotHomeLz[slot], dog.lz);
         const distHome = Math.hypot(targetLx - dog.lx, targetLz - dog.lz);
+        if (
+          isReturningToNap &&
+          ((Number.isFinite(distHome) && distHome <= KENNEL_ARRIVAL_DIST_METERS) ||
+            (dog.retreatTimerSec ?? 0) >= 20)
+        ) {
+          dog.stamina01 = 1.0;
+          dog.state = 'shift_seeking';
+          dog.retreatTimerSec = 0;
+          this.slotPathLen[slot] = 0;
+          return false;
+        }
         if (
           (Number.isFinite(distHome) && distHome <= KENNEL_ARRIVAL_DIST_METERS) ||
           (dog.retreatTimerSec ?? 0) >= 90
@@ -6330,5 +6356,17 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       nearestK.activeDogIds.push(dog.id);
     }
     return dog;
+  }
+
+  /**
+   * Living Bio-World: Restores a dog back to normal roaming if a Herding Bee aborts
+   * or if the target workshop was demolished/filled mid-flight.
+   */
+  public restoreDogFromAbortedHerding(dogId: number): void {
+    const dog = this.findDogById(dogId);
+    if (!dog) return;
+    if (dog.state === 'bee_herded') {
+      dog.state = dog.isTamed ? 'shift_seeking' : 'raiding';
+    }
   }
 }
