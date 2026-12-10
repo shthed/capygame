@@ -15,6 +15,7 @@ export type TutorialLaunchTarget =
   | 'capytorio_logistics_autopilot'
   | 'capytorio_rail_autopilot'
   | 'capytorio_nuclear_autopilot'
+  | 'capytorio_bio_world_autopilot'
   | 'genesis_setup';
 
 export interface TutorialStep {
@@ -407,6 +408,31 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     ],
   },
   {
+    id: 'capytorio_bio_world_autopilot',
+    title: 'Living Bio-World (Autopilot)',
+    badge: 'Autopilot',
+    summary:
+      'Watch your Capybara construct a Living Bio-World meadow: 4 Starter Companion Bees physically build a Bio Workshop, tame and assign a Friendly Kennel bandana dog to staff it, pollinate blooming citrus trees into Honey & fallen oranges at a Beehive Beeport, and tether an Uncommon Sausage-Dog Miner onto ore feeding a Sausage-Dog Belt.',
+    durationLabel: '4 phases · Interactive',
+    launchTarget: 'capytorio_bio_world_autopilot',
+    steps: [
+      {
+        id: 'bio_world_bees_and_workshop',
+        title: 'Starter Bees Build Bio Workshop & Assign Bandana Dog',
+        instruction:
+          'Queues a real Bio Workshop for your 4 Starter Companion Bees to construct physically, then walks to the Friendly Meadow Kennel to tame, leash, and assign a bandana Sausage Dog to staff the workshop and craft Iron Gears.',
+        controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
+      },
+      {
+        id: 'bio_world_pollination_and_miner',
+        title: 'Citrus Grove Honey Hive & Tethered Sausage-Dog Miner',
+        instruction:
+          'Places a powered Beehive Beeport beside blooming citrus trees so Forager Bees pollinate fallen oranges and brew Honey, then leashes and tethers a second bandana dog onto an Uncommon Electric Mining Drill to ripple-deliver ore onto a Sausage-Dog Belt.',
+        controlHint: 'Live Bees · Honey Fuel · Tethered Ripple-Ore Miner',
+      },
+    ],
+  },
+  {
     id: 'cosmic_tour',
     title: 'Cosmic Scale & Flight Tutorial',
     badge: 'Space',
@@ -551,7 +577,8 @@ export function isCapytorioTutorial(tutorial: Pick<CapyTutorial, 'launchTarget'>
     tutorial.launchTarget === 'capytorio_coal_power_autopilot' ||
     tutorial.launchTarget === 'capytorio_logistics_autopilot' ||
     tutorial.launchTarget === 'capytorio_rail_autopilot' ||
-    tutorial.launchTarget === 'capytorio_nuclear_autopilot'
+    tutorial.launchTarget === 'capytorio_nuclear_autopilot' ||
+    tutorial.launchTarget === 'capytorio_bio_world_autopilot'
   );
 }
 

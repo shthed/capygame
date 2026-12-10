@@ -3214,9 +3214,9 @@ export class CapytorioFactoryEngine {
     quality?: CapytorioQualityId
   ): { ok: boolean; reason?: string; queuedByBees?: boolean; machine?: CapytorioMachine } {
     if (
-      this.bioInstantBuildBypass ||
+      (!this.bioTutorialActiveFlag &&
+        (this.bioInstantBuildBypass || this.tutorialAutopilotActiveFlag)) ||
       !this.bioSettings.beeConstruction ||
-      this.tutorialAutopilotActiveFlag ||
       this.surfaceId.startsWith('space_platform') ||
       isCapytorioTileOverlayItem(toolId) ||
       toolId === 'space_platform_foundation' ||
@@ -3291,14 +3291,26 @@ export class CapytorioFactoryEngine {
     this.setMaxSausageDogLength(value);
   }
   private tutorialAutopilotActiveFlag = false;
+  private bioTutorialActiveFlag = false;
+  public get bioTutorialActive(): boolean {
+    return this.bioTutorialActiveFlag;
+  }
+  public set bioTutorialActive(value: boolean) {
+    this.bioTutorialActiveFlag = Boolean(value);
+    this.sausageDogSystem?.setAutopilotTutorialActive(
+      this.tutorialAutopilotActiveFlag && !this.bioTutorialActiveFlag
+    );
+  }
   public get tutorialSausageDogPause(): boolean {
     return this.sausageDogSystem
       ? this.sausageDogSystem.isAutopilotTutorialActive()
-      : this.tutorialAutopilotActiveFlag;
+      : this.tutorialAutopilotActiveFlag && !this.bioTutorialActiveFlag;
   }
   public set tutorialSausageDogPause(value: boolean) {
     this.tutorialAutopilotActiveFlag = Boolean(value);
-    this.sausageDogSystem?.setAutopilotTutorialActive(this.tutorialAutopilotActiveFlag);
+    this.sausageDogSystem?.setAutopilotTutorialActive(
+      this.tutorialAutopilotActiveFlag && !this.bioTutorialActiveFlag
+    );
   }
   public sausageDogsEnabled = true;
   public get heroLocalX(): number {
@@ -5404,7 +5416,9 @@ export class CapytorioFactoryEngine {
     } else if (this.sausageDogSystem) {
       this.sausageDogSystem.setMaxDogLength?.(this.maxSausageDogLengthValue);
     }
-    this.sausageDogSystem?.setAutopilotTutorialActive(this.tutorialAutopilotActiveFlag);
+    this.sausageDogSystem?.setAutopilotTutorialActive(
+      this.tutorialAutopilotActiveFlag && !this.bioTutorialActiveFlag
+    );
   }
 
   public attachSpaceModules(
@@ -20526,8 +20540,8 @@ export class CapytorioFactoryEngine {
       hasNativeBioKennels &&
       this.sausageDogSystem &&
       !this.bioDogMinerSystem.starterKennelSpawned &&
-      !this.bioDogShiftBypass &&
-      !this.tutorialAutopilotActiveFlag &&
+      (!this.bioDogShiftBypass || this.bioTutorialActiveFlag) &&
+      (!this.tutorialAutopilotActiveFlag || this.bioTutorialActiveFlag) &&
       (this.mapGenConfig.sausageDogKennelFrequency ?? 1) > 0 &&
       (this.bioSettings.dogWorkShifts || this.bioSettings.dogLeashMining)
     ) {
@@ -20552,7 +20566,7 @@ export class CapytorioFactoryEngine {
     this.bioDogStepCtx.timeSec = this.bioElapsedTimeSec;
     this.bioDogStepCtx.surfaceId = this.surfaceId;
     this.bioDogStepCtx.dogWorkShiftsEnabled =
-      this.bioSettings.dogWorkShifts && !this.bioDogShiftBypass;
+      this.bioSettings.dogWorkShifts && (!this.bioDogShiftBypass || this.bioTutorialActiveFlag);
     this.bioDogStepCtx.dogLeashMiningEnabled = this.bioSettings.dogLeashMining;
     this.bioDogStepCtx.rippleOrePhysicsEnabled = this.bioSettings.rippleOrePhysics;
     this.bioDogStepCtx.deepDigQualityEnabled = this.bioSettings.deepDigQuality;
@@ -20680,7 +20694,9 @@ export class CapytorioFactoryEngine {
           m.id,
           this.bioSettings.dogWorkShifts,
           hasNativeBioKennels,
-          this.bioDogShiftBypass || this.tutorialAutopilotActiveFlag
+          this.bioTutorialActiveFlag
+            ? false
+            : this.bioDogShiftBypass || this.tutorialAutopilotActiveFlag
         )
       ) {
         continue;

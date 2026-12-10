@@ -323,7 +323,8 @@ export type CapytorioAutopilotTutorialKind =
   | 'space_science'
   | 'logistics_network'
   | 'rail_network'
-  | 'nuclear_power';
+  | 'nuclear_power'
+  | 'bio_world';
 
 export type CapytorioSystemsAutopilotTutorialKind =
   | 'logistics_network'
@@ -355,6 +356,13 @@ export function isSystemsAutopilotTutorialId(
     tutorialId === 'rail_network' ||
     tutorialId === 'nuclear_power'
   );
+}
+
+/** Returns true for the 4-phase Living Bio-World autopilot tutorial. */
+export function isBioWorldAutopilotTutorialId(
+  tutorialId: CapytorioAutopilotTutorialKind | undefined
+): tutorialId is 'bio_world' {
+  return tutorialId === 'bio_world';
 }
 
 /**
@@ -470,6 +478,16 @@ export interface StarterTutorialSystemsTelemetry {
   turbinePowerMw?: number;
 }
 
+export interface StarterTutorialBioWorldTelemetry {
+  beeJobsCompleted: number;
+  staffedWorkshops: number;
+  workshopProducedGears: number;
+  hiveHoneyLevel: number;
+  pollinatedFruitCount: number;
+  tetheredMiners: number;
+  beltOreDelivered: number;
+}
+
 export interface StarterTutorialSnapshot {
   tutorialId?: CapytorioAutopilotTutorialKind;
   status: StarterTutorialStatus;
@@ -492,6 +510,7 @@ export interface StarterTutorialSnapshot {
   coalPower?: StarterTutorialCoalPowerTelemetry | null;
   science?: StarterTutorialScienceTelemetry | null;
   systems?: StarterTutorialSystemsTelemetry | null;
+  bioWorld?: StarterTutorialBioWorldTelemetry | null;
   blockedReason: string | null;
   canUndoStep?: boolean;
   nextUndoStepLabel?: string | null;

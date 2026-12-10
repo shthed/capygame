@@ -1303,6 +1303,8 @@ export class CapytorioPlayController {
       universe.setPhysicalSurfaceId(planetId);
       let targetEngine = universe.getSurfaceEngine(planetId);
       const peacefulSetting = Boolean(this.host.settings.capytorioPeacefulSausageDogs);
+      if (prevViewedEngine) prevViewedEngine.bioTutorialActive = false;
+      if (prevPhysicalEngine) prevPhysicalEngine.bioTutorialActive = false;
       prevViewedEngine?.sausageDogSystem?.setAutopilotTutorialActive(false);
       prevPhysicalEngine?.sausageDogSystem?.setAutopilotTutorialActive(false);
 
@@ -1330,6 +1332,7 @@ export class CapytorioPlayController {
         }
         targetEngine.setPeacefulSausageDogs(peacefulSetting);
         targetEngine.setMaxSausageDogLength(this.host.settings.capytorioMaxSausageDogLength ?? 24);
+        targetEngine.bioTutorialActive = false;
         targetEngine.sausageDogSystem?.setAutopilotTutorialActive(false);
         universe.registerSurface(planetId, targetEngine, true);
       } else {
@@ -1347,6 +1350,7 @@ export class CapytorioPlayController {
         targetEngine.sausageDogsEnabled = planetId === 'capys_world';
         targetEngine.setPeacefulSausageDogs(peacefulSetting);
         targetEngine.setMaxSausageDogLength(this.host.settings.capytorioMaxSausageDogLength ?? 24);
+        targetEngine.bioTutorialActive = false;
         targetEngine.sausageDogSystem?.setAutopilotTutorialActive(false);
         universe.switchActiveSurface(planetId);
       }
@@ -1560,6 +1564,7 @@ export class CapytorioPlayController {
       tutorialKind === 'nuclear_power'
         ? tutorialKind
         : null;
+    const isBioWorld = tutorialKind === 'bio_world';
 
     if (this.host.capytorioStarterTutorial) {
       this.host.capytorioStarterTutorial.stop();
@@ -1659,7 +1664,10 @@ export class CapytorioPlayController {
                   ? snap.actionDetail || 'Trains & Rail Online — Automatic ore shuttle is running!'
                   : systemsKind === 'nuclear_power'
                     ? snap.actionDetail || 'Nuclear Power Online — Twin 5x5 reactors generating 500°C steam!'
-                    : 'Starter Factory Online — Gears, Belts & Inserters are running live!'
+                    : isBioWorld
+                      ? snap.actionDetail ||
+                        'Living Bio-World Online — Bees, Honey Hive, Bandana Workshop & Sausage-Dog Miner active!'
+                      : 'Starter Factory Online — Gears, Belts & Inserters are running live!'
         );
       },
     };
@@ -1746,10 +1754,18 @@ export class CapytorioPlayController {
                   })
                 : null,
             ] as const)
-          : await Promise.all([
-              this.host.ensureCapytorioLoaded(),
-              import('../tutorial/CapytorioStarterTutorialRunner'),
-            ]).then(([eng, mod]) => [eng, eng ? new mod.CapytorioStarterTutorialRunner(eng, host) : null] as const);
+          : isBioWorld
+            ? await Promise.all([
+                this.host.ensureCapytorioLoaded(),
+                import('../tutorial/bio/CapytorioBioWorldTutorialRunner'),
+              ]).then(([eng, mod]) => [
+                eng,
+                eng ? new mod.CapytorioBioWorldTutorialRunner(eng, host) : null,
+              ] as const)
+            : await Promise.all([
+                this.host.ensureCapytorioLoaded(),
+                import('../tutorial/CapytorioStarterTutorialRunner'),
+              ]).then(([eng, mod]) => [eng, eng ? new mod.CapytorioStarterTutorialRunner(eng, host) : null] as const);
 
     if (this.host.disposed || !engine || !runner || seq !== this.host.capytorioStarterTutorialStartSeq) {
       return null;
@@ -1823,7 +1839,8 @@ export class CapytorioPlayController {
     this.ensureTutorialInspectToolActive();
     this.host.capytorioStarterTutorial.resume();
     this.host.capytorioEngine?.sausageDogSystem?.setAutopilotTutorialActive(
-      this.host.capytorioStarterTutorial.isRunning()
+      this.host.capytorioStarterTutorial.isRunning() &&
+        !this.host.capytorioEngine.bioTutorialActive
     );
   }
 
@@ -1850,6 +1867,9 @@ export class CapytorioPlayController {
     if (this.host.capytorioStarterTutorial) {
       this.host.capytorioStarterTutorial.stop();
       this.host.capytorioStarterTutorial = null;
+    }
+    if (this.host.capytorioEngine) {
+      this.host.capytorioEngine.bioTutorialActive = false;
     }
     this.host.capytorioEngine?.sausageDogSystem?.setAutopilotTutorialActive(false);
     this.host.capytorioRenderer?.setAutopilotTargetBeacon(null, null, 'build', 0);
@@ -6199,7 +6219,9 @@ export class CapytorioPlayController {
         this.host.heroLocalPos.x,
         this.host.heroLocalPos.z
       );
-      this.host.capytorioEngine.sausageDogSystem?.setAutopilotTutorialActive(tutorialActive);
+      this.host.capytorioEngine.sausageDogSystem?.setAutopilotTutorialActive(
+        tutorialActive && !this.host.capytorioEngine.bioTutorialActive
+      );
       if (tutorialInteractive) {
         this.ensureTutorialInspectToolActive();
       }
