@@ -435,6 +435,10 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       for (const techId of sourceEngine.unlockedTechs) {
         target.unlockedTechs.add(techId);
       }
+      const sourceLabPacks = sourceEngine.getLabAvailableSciencePacks();
+      for (let i = 0; i < sourceLabPacks.length; i++) {
+        target.recordLabSciencePackProvided(sourceLabPacks[i]);
+      }
       for (const [k, v] of Object.entries(sourceEngine.triggerProgress)) {
         target.triggerProgress[k] = Math.max(target.triggerProgress[k] ?? 0, v);
       }

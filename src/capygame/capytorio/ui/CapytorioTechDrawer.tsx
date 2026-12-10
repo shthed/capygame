@@ -1,22 +1,26 @@
 import React, { Suspense, useMemo, useState } from 'react';
-import { GitBranch, List, Plus, Search, X } from 'lucide-react';
+import { GitBranch, List, Plus, RotateCcw, Search, X, Zap } from 'lucide-react';
 import {
   CAPYTORIO_ALL_RECIPES,
   CAPYTORIO_TECHS,
   TECH_BY_ID,
+  extractBaseItemIdFast,
   getCapytorioItemMeta,
   resolveCapytorioItemShape,
-  type CapytorioResearchTrigger,
+  type CapytorioItemId,
   type CapytorioTechId,
   type CapytorioTechSpec,
 } from '../core/CapytorioData';
 import type { CapytorioUiSnapshot } from '../sim/CapytorioFactoryEngine';
+import { MAX_RESEARCH_QUEUE_SLOTS } from '../core/CapytorioTechModifiers';
 import {
-  expandExternalSearchTerms,
-  matchesExpandedSearchTerms,
-  matchesExternalSearchAlias,
-} from '../core/CapytorioExternalIdCodec';
-import { MAX_RESEARCH_QUEUE_SLOTS, isTechMaxedOut } from '../core/CapytorioTechModifiers';
+  classifyCapytorioTechs,
+  describeResearchTrigger,
+  filterAndSortCapytorioTechs,
+  getVisibleScienceFilterPacks,
+  type CapytorioTechSortMode,
+  type CapytorioTechStatusFilter,
+} from '../core/CapytorioTechListModel';
 import { hasDedicatedCapytorioIcon } from '../icons/CapytorioIconCatalog';
 import { CapytorioItemIcon } from './CapytorioSlotIcon';
 import {
@@ -53,30 +57,6 @@ const LazyCapytorioTechTreeDag = React.lazy(() =>
   import('./CapytorioTechTreeDag').then((m) => ({ default: m.CapytorioTechTreeDag }))
 );
 
-function describeResearchTrigger(trigger: CapytorioResearchTrigger): string {
-  const count = Math.max(1, Math.floor(trigger.count ?? 1));
-  const label = (raw?: string) =>
-    raw ? raw.replace(/[_-]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) : 'target';
-  switch (trigger.type) {
-    case 'craft-item':
-      return `Craft ${count} ${label(trigger.item)}`;
-    case 'build-entity':
-      return count > 1 ? `Build ${count} ${label(trigger.entity)}` : `Build ${label(trigger.entity)}`;
-    case 'mine-entity':
-      return `Mine ${count} ${label(trigger.entity)}`;
-    case 'craft-fluid':
-      return `Craft ${count} ${label(trigger.fluid)}`;
-    case 'capture-spawner':
-      return `Capture ${label(trigger.entity || 'spawner')}`;
-    case 'send-item-to-orbit':
-      return `Send ${count} ${label(trigger.item)} to orbit`;
-    case 'create-space-platform':
-      return 'Launch Space platform starter pack';
-    default:
-      return `${label(trigger.type)} (${count})`;
-  }
-}
-
 export interface CapytorioTechDrawerProps {
   snap: CapytorioUiSnapshot;
   effPct: number;
@@ -104,9 +84,24 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
 }) => {
   const [techSearchQuery, setTechSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'list' | 'dag'>('list');
+  const [statusFilter, setStatusFilter] = useState<CapytorioTechStatusFilter>('all');
+  const [sortMode, setSortMode] = useState<CapytorioTechSortMode>('smart');
+  const [selectedSciencePacks, setSelectedSciencePacks] = useState<CapytorioItemId[]>([]);
+  const [triggerOnly, setTriggerOnly] = useState(false);
+
   const activeTech = snap.activeTechId ? TECH_BY_ID.get(snap.activeTechId) : null;
   const researchQueue = snap.researchQueue ?? [];
   const repeatableLevels = snap.repeatableTechLevels ?? {};
+  const labAvailableSciencePacks = snap.labAvailableSciencePacks ?? [];
+
+  const labAvailableSet = useMemo(() => {
+    const set = new Set<string>();
+    for (let i = 0; i < labAvailableSciencePacks.length; i++) {
+      set.add(extractBaseItemIdFast(labAvailableSciencePacks[i]));
+    }
+    return set;
+  }, [labAvailableSciencePacks]);
+
   const firstUnlockByTech = useMemo(() => {
     const map = new Map<string, string>();
     for (let i = 0; i < CAPYTORIO_ALL_RECIPES.length; i++) {
@@ -117,6 +112,76 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
     }
     return map;
   }, []);
+
+  const { items: classifiedTechs, counts: statusCounts } = useMemo(
+    () =>
+      classifyCapytorioTechs({
+        unlockedTechs: snap.unlockedTechs,
+        activeTechId: snap.activeTechId,
+        researchQueue,
+        repeatableTechLevels: repeatableLevels,
+        labAvailableSciencePacks,
+      }),
+    [
+      snap.unlockedTechs,
+      snap.activeTechId,
+      researchQueue,
+      repeatableLevels,
+      labAvailableSciencePacks,
+    ]
+  );
+
+  const visibleScienceFilterPacks = useMemo(
+    () =>
+      getVisibleScienceFilterPacks({
+        unlockedTechs: snap.unlockedTechs,
+        labAvailableSciencePacks,
+        selectedSciencePacks,
+      }),
+    [snap.unlockedTechs, labAvailableSciencePacks, selectedSciencePacks]
+  );
+
+  const displayedTechs = useMemo(
+    () =>
+      filterAndSortCapytorioTechs(classifiedTechs, {
+        searchQuery: techSearchQuery,
+        statusFilter,
+        sortMode,
+        selectedSciencePacks,
+        triggerOnly,
+      }),
+    [classifiedTechs, techSearchQuery, statusFilter, sortMode, selectedSciencePacks, triggerOnly]
+  );
+
+  const hasActiveFilters =
+    statusFilter !== 'all' ||
+    sortMode !== 'smart' ||
+    selectedSciencePacks.length > 0 ||
+    triggerOnly ||
+    techSearchQuery.trim().length > 0;
+
+  const toggleSciencePackFilter = (packId: CapytorioItemId) => {
+    setTriggerOnly(false);
+    setSelectedSciencePacks((prev) =>
+      prev.includes(packId) ? prev.filter((id) => id !== packId) : [...prev, packId]
+    );
+  };
+
+  const toggleTriggerFilter = () => {
+    setTriggerOnly((prev) => {
+      const next = !prev;
+      if (next) setSelectedSciencePacks([]);
+      return next;
+    });
+  };
+
+  const resetFilters = () => {
+    setTechSearchQuery('');
+    setStatusFilter('all');
+    setSortMode('smart');
+    setSelectedSciencePacks([]);
+    setTriggerOnly(false);
+  };
 
   return (
     <div
@@ -270,6 +335,133 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
         </div>
       )}
 
+      {viewMode === 'list' && (
+        <div
+          data-testid="capytorio-tech-filter-bar"
+          className="px-2.5 py-1.5 border-b border-[#2b2e35] bg-[#14161b] flex flex-col gap-1.5 shrink-0"
+        >
+          <div className="flex items-center justify-between gap-1.5 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+              <select
+                data-testid="capytorio-tech-status-filter"
+                aria-label="Filter by research status"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as CapytorioTechStatusFilter)}
+                className="h-6 px-1.5 rounded-[2px] bg-[#101216] border border-[#2f333d] focus:border-[#e58926] outline-none text-[10px] font-mono text-[#e4e6eb] cursor-pointer [color-scheme:dark]"
+              >
+                <option value="all">All ({statusCounts.all})</option>
+                <option value="ready">Ready ({statusCounts.ready})</option>
+                <option value="need_science">Need Sci ({statusCounts.need_science})</option>
+                <option value="locked">Locked ({statusCounts.locked})</option>
+                <option value="done">Done ({statusCounts.done})</option>
+              </select>
+              <select
+                data-testid="capytorio-tech-sort-select"
+                aria-label="Sort technologies"
+                value={sortMode}
+                onChange={(e) => setSortMode(e.target.value as CapytorioTechSortMode)}
+                className="h-6 px-1.5 rounded-[2px] bg-[#101216] border border-[#2f333d] focus:border-[#e58926] outline-none text-[10px] font-mono text-[#e4e6eb] cursor-pointer [color-scheme:dark]"
+              >
+                <option value="smart">Sort: Smart</option>
+                <option value="cost_asc">Sort: Cost ↑</option>
+                <option value="cost_desc">Sort: Cost ↓</option>
+                <option value="name_asc">Sort: Name A–Z</option>
+                <option value="catalog">Sort: Catalog</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span
+                data-testid="capytorio-tech-match-count"
+                className="text-[10px] font-mono tabular-nums text-[#9da4b2]"
+              >
+                {displayedTechs.length}/{CAPYTORIO_TECHS.length}
+              </span>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  data-testid="capytorio-tech-filter-reset"
+                  onClick={resetFilters}
+                  title="Reset research filters and sorting"
+                  className="h-6 px-1.5 rounded-[2px] bg-[#252830] hover:bg-[#3a3e48] border border-[#3a3e48] text-[10px] font-mono text-[#f4b054] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw className="w-2.5 h-2.5" aria-hidden="true" />
+                  <span>Reset</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div
+            role="group"
+            aria-label="Filter by science pack"
+            onWheel={(e) => e.stopPropagation()}
+            className="flex items-center gap-1 overflow-x-auto touch-pan-x pb-0.5"
+          >
+            <button
+              type="button"
+              data-testid="capytorio-tech-sci-filter-trigger"
+              aria-pressed={triggerOnly}
+              onClick={toggleTriggerFilter}
+              title="Filter to trigger technologies (craft/build/mine)"
+              className={`min-h-[26px] px-2 rounded-[2px] border text-[10px] font-mono inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
+                triggerOnly
+                  ? 'bg-[#193045] border-sky-400 text-sky-200'
+                  : 'bg-[#101216] hover:bg-[#1e2128] border-[#2f333d] text-[#9da4b2]'
+              }`}
+            >
+              <Zap className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>Trigger</span>
+            </button>
+            {visibleScienceFilterPacks.map((packId) => {
+              const sciMeta = getCapytorioItemMeta(packId);
+              const sciShape =
+                sciMeta.shape ?? resolveCapytorioItemShape(sciMeta.id, sciMeta.category);
+              const isSelected = selectedSciencePacks.includes(packId);
+              const isSupplied = labAvailableSet.has(packId);
+              return (
+                <button
+                  key={packId}
+                  type="button"
+                  data-testid={`capytorio-tech-sci-filter-${packId}`}
+                  aria-pressed={isSelected}
+                  aria-label={
+                    isSupplied
+                      ? `${sciMeta.name} (supplied to labs)`
+                      : `${sciMeta.name} (not yet supplied to labs)`
+                  }
+                  title={
+                    isSupplied
+                      ? `${sciMeta.name} — Supplied to labs`
+                      : `${sciMeta.name} — Not yet supplied to labs`
+                  }
+                  onClick={() => toggleSciencePackFilter(packId)}
+                  className={`relative min-w-[28px] min-h-[26px] px-1.5 rounded-[2px] border inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                    isSelected
+                      ? 'bg-[#3b2913] border-[#e58926] ring-1 ring-[#e58926]/50'
+                      : isSupplied
+                        ? 'bg-[#101216] hover:bg-[#1e2128] border-[#3a404c]'
+                        : 'bg-[#101216]/70 hover:bg-[#1a1c22] border-[#262930] opacity-65'
+                  }`}
+                >
+                  <CapytorioItemIcon
+                    itemId={packId}
+                    shape={sciShape}
+                    color={sciMeta.cssColor}
+                    size={16}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className={`absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full ${
+                      isSupplied ? 'bg-[#5cd660]' : 'bg-[#6b7280]/70'
+                    }`}
+                  />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {viewMode === 'dag' ? (
         <Suspense
           fallback={
@@ -287,51 +479,43 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
             onOpenPedia={onOpenPedia}
           />
         </Suspense>
+      ) : displayedTechs.length === 0 ? (
+        <div
+          onWheel={(e) => e.stopPropagation()}
+          className="p-6 overflow-y-auto overscroll-contain touch-pan-y flex flex-col items-center justify-center gap-2 text-center text-[#9da4b2]"
+        >
+          <p className="text-xs font-medium text-[#d4d7de]">
+            No technologies match the current filters.
+          </p>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className={`h-7 px-3 rounded-[2px] text-[11px] font-semibold cursor-pointer ${CAPYTORIO_BTN_ACTIVE}`}
+            >
+              Reset filters
+            </button>
+          )}
+        </div>
       ) : (
         <div
           onWheel={(e) => e.stopPropagation()}
           className="p-2.5 overflow-y-auto overscroll-contain touch-pan-y grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2"
         >
-          {CAPYTORIO_TECHS.filter((t) => {
-            const q = techSearchQuery.trim().toLowerCase();
-            if (!q) return true;
-            const trigStr = t.researchTrigger ? describeResearchTrigger(t.researchTrigger).toLowerCase() : '';
-            if (
-              t.name.toLowerCase().includes(q) ||
-              t.id.toLowerCase().includes(q) ||
-              t.effectSummary.toLowerCase().includes(q) ||
-              trigStr.includes(q) ||
-              matchesExternalSearchAlias(t.id, q)
-            ) {
-              return true;
-            }
-            if (t.unlocksSpaceLocations) {
-              for (let i = 0; i < t.unlocksSpaceLocations.length; i++) {
-                if (matchesExternalSearchAlias(t.unlocksSpaceLocations[i], q)) return true;
-              }
-            }
-            if (
-              (t.researchTrigger?.item && matchesExternalSearchAlias(t.researchTrigger.item, q)) ||
-              (t.researchTrigger?.entity && matchesExternalSearchAlias(t.researchTrigger.entity, q))
-            ) {
-              return true;
-            }
-            const expandedTerms = expandExternalSearchTerms(q);
-            return (
-              expandedTerms.length > 1 &&
-              (matchesExpandedSearchTerms(t.name, expandedTerms) ||
-                matchesExpandedSearchTerms(t.subtitle, expandedTerms) ||
-                matchesExpandedSearchTerms(t.effectSummary, expandedTerms) ||
-                matchesExpandedSearchTerms(trigStr, expandedTerms))
-            );
-          }).map((tech) => {
-            const completed = snap.unlockedTechs.includes(tech.id);
-            const isMaxed = isTechMaxedOut(tech, snap.unlockedTechs, repeatableLevels);
-            const isActive = snap.activeTechId === tech.id;
-            const queueIdx = researchQueue.indexOf(tech.id);
+          {displayedTechs.map((item) => {
+            const {
+              tech,
+              status,
+              completed,
+              isMaxed,
+              isActive,
+              queueIndex: queueIdx,
+              prereqsMet,
+              missingSciencePacks,
+            } = item;
             const isQueued = queueIdx >= 0;
+            const isNeedSci = status === 'need_science';
             const repLevel = repeatableLevels[tech.id] ?? (completed && tech.repeatable ? 1 : 0);
-            const prereqsMet = tech.prerequisites.every((p) => snap.unlockedTechs.includes(p));
             const trigger = tech.researchTrigger;
             const triggerTarget = trigger ? Math.max(1, Math.floor(trigger.count ?? 1)) : 0;
             const triggerCurrent = trigger
@@ -348,7 +532,14 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
               <div
                 key={tech.id}
                 data-testid={`capytorio-tech-${tech.id}`}
-                title={`${tech.name} — Click research · Alt+Click Pedia`}
+                data-tech-status={status}
+                title={
+                  isNeedSci
+                    ? `${tech.name} — Missing lab science (${missingSciencePacks
+                        .map((id) => getCapytorioItemMeta(id).name)
+                        .join(', ')}) · Click to select anyway · Alt+Click Pedia`
+                    : `${tech.name} — Click research · Alt+Click Pedia`
+                }
                 onClick={(e) => {
                   if (e.altKey) {
                     e.preventDefault();
@@ -372,9 +563,11 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
                       ? 'bg-[#2a2216] border-[#d69e2e]/80 text-[#fde0a6]'
                       : isMaxed
                         ? 'bg-[#17281a] border-[#45b649]/70 text-[#9df2a5]'
-                        : prereqsMet
-                          ? 'bg-[#16181c] hover:bg-[#23262d] border-[#3d414b] text-[#e4e6eb]'
-                          : 'bg-[#121417] border-[#262930] text-[#7c8391]'
+                        : isNeedSci
+                          ? 'bg-[#171519] hover:bg-[#221d21] border-[#6b3c27] text-[#b4b9c6]'
+                          : prereqsMet
+                            ? 'bg-[#16181c] hover:bg-[#23262d] border-[#3d414b] text-[#e4e6eb]'
+                            : 'bg-[#121417] border-[#262930] text-[#7c8391]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -417,11 +610,13 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
                             ? 'bg-[#d69e2e] text-[#151618]'
                             : isMaxed
                               ? 'bg-[#214226] text-[#86ef92]'
-                              : prereqsMet && trigger
-                                ? 'bg-sky-500/25 text-sky-300'
-                                : prereqsMet
-                                  ? 'bg-[#2b2e35] text-[#d4d7de]'
-                                  : 'bg-[#1a1c21] text-[#6d7380]'
+                              : isNeedSci
+                                ? 'bg-[#4a2318] text-[#fca5a5]'
+                                : prereqsMet && trigger
+                                  ? 'bg-sky-500/25 text-sky-300'
+                                  : prereqsMet
+                                    ? 'bg-[#2b2e35] text-[#d4d7de]'
+                                    : 'bg-[#1a1c21] text-[#6d7380]'
                       }`}
                     >
                       {isActive
@@ -432,11 +627,13 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
                           ? `Q#${queueIdx + 1}`
                           : isMaxed
                             ? 'Done'
-                            : prereqsMet
-                              ? trigger
-                                ? 'Trigger'
-                                : 'Start'
-                              : 'Locked'}
+                            : isNeedSci
+                              ? 'Need Sci'
+                              : prereqsMet
+                                ? trigger
+                                  ? 'Trigger'
+                                  : 'Start'
+                                : 'Locked'}
                     </span>
                   </div>
                 </div>
@@ -461,11 +658,20 @@ export const CapytorioTechDrawer: React.FC<CapytorioTechDrawerProps> = React.mem
                       const sciMeta = getCapytorioItemMeta(id);
                       const sciShape =
                         sciMeta.shape ?? resolveCapytorioItemShape(sciMeta.id, sciMeta.category);
+                      const isMissingInLabs = !isMaxed && !labAvailableSet.has(extractBaseItemIdFast(id));
                       return (
                         <span
                           key={id}
-                          title={`${amt}× ${sciMeta.name}`}
-                          className="inline-flex items-center gap-0.5 tabular-nums"
+                          title={
+                            isMissingInLabs
+                              ? `${amt}× ${sciMeta.name} — Not yet supplied to labs`
+                              : `${amt}× ${sciMeta.name}`
+                          }
+                          className={`inline-flex items-center gap-0.5 tabular-nums ${
+                            isMissingInLabs
+                              ? 'text-[#f87171] bg-[#3a1717]/60 ring-1 ring-[#ef4444]/40 px-1 rounded-[2px]'
+                              : ''
+                          }`}
                         >
                           <CapytorioItemIcon
                             itemId={id}

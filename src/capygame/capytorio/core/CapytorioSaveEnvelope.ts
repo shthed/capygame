@@ -173,6 +173,7 @@ export interface CapytorioSharedPlayerState {
   researchQueue?: CapytorioTechId[];
   repeatableTechLevels?: Record<string, number>;
   triggerProgress?: Record<string, number>;
+  labProvidedSciencePacks?: CapytorioItemId[];
   completedMilestones?: string[];
   blueprintLibrary?: CapytorioSavedBlueprint[];
   recentTools?: string[];

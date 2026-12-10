@@ -90,9 +90,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.110.1';
+      : '1.111.0';
   } catch {
-    return '1.110.1';
+    return '1.111.0';
   }
 })();
 
@@ -210,6 +210,7 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/capytorio/core/CapytorioLuaParser') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioTriggerTechs') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioTechModifiers') ||
+            norm.includes('/src/capygame/capytorio/core/CapytorioTechListModel') ||
             norm.includes('/src/capygame/capytorio/sim/CapytorioSurfaceState')
           ) {
             return 'worker-capytorio-catalog';
@@ -383,6 +384,7 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/capytorio/core/CapytorioPediaResolver.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioTriggerTechs.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioTechModifiers.ts') ||
+              norm.includes('/src/capygame/capytorio/core/CapytorioTechListModel.ts') ||
               norm.includes('/src/capygame/capytorio/sim/CapytorioSurfaceState.ts')
             ) {
               return 'feature-capytorio-catalog';
