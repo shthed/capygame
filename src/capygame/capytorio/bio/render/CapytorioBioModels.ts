@@ -9,6 +9,10 @@
 import * as THREE from 'three';
 import type { CapytorioQualityId } from '../../networks/CapytorioQualitySystem';
 import { getCapytorioBioQualityScale } from '../CapytorioBioContracts';
+import {
+  createBioExtendedMachineModel,
+  isCapytorioBioExtendedModelVariant,
+} from './CapytorioBioExtendedModels';
 
 const bioGeoCache = new Map<string, THREE.BufferGeometry>();
 const bioMatCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -79,8 +83,35 @@ const BIO_MODEL_VARIANTS = new Set<string>([
   'turbo_splitter',
 ]);
 
+const BIO_DEDICATED_MESH_KEY_VARIANTS = new Set<string>([
+  'passive_provider_chest',
+  'requester_chest',
+  'active_provider_chest',
+  'storage_chest',
+  'buffer_chest',
+  'hitch_post',
+  'dog_shift_kennel',
+  'big_mining_drill',
+]);
+
 export function isCapytorioBioModelVariant(variantItemId: string | undefined): boolean {
-  return typeof variantItemId === 'string' && BIO_MODEL_VARIANTS.has(variantItemId);
+  return (
+    typeof variantItemId === 'string' &&
+    (BIO_MODEL_VARIANTS.has(variantItemId) || isCapytorioBioExtendedModelVariant(variantItemId))
+  );
+}
+
+/**
+ * Returns true for Bio-World variants whose geometry differs structurally from their
+ * base machine type (and therefore must receive their own `meshKey` instead of sharing
+ * the base `type` batcher template with other tiers).
+ */
+export function isCapytorioBioDedicatedMeshKey(variantItemId: string | undefined): boolean {
+  return (
+    typeof variantItemId === 'string' &&
+    (BIO_DEDICATED_MESH_KEY_VARIANTS.has(variantItemId) ||
+      isCapytorioBioExtendedModelVariant(variantItemId))
+  );
 }
 
 export function isCapytorioBioQualityScaledVariant(variantItemId: string | undefined): boolean {
@@ -163,6 +194,9 @@ export function createBioMachineModel(
   quality?: CapytorioQualityId | null
 ): THREE.Group | null {
   if (!isCapytorioBioModelVariant(variantItemId)) return null;
+  if (isCapytorioBioExtendedModelVariant(variantItemId)) {
+    return createBioExtendedMachineModel(variantItemId);
+  }
   const root = new THREE.Group();
   const qScale = isCapytorioBioQualityScaledVariant(variantItemId)
     ? getCapytorioBioQualityScale(quality)
@@ -850,6 +884,7 @@ export function createBioMachineModel(
       [-1.35, -1.3, 1.72, 0.72],
       [1.42, 1.28, 1.82, 0.76],
     ];
+    const solarTiltHeads: THREE.Group[] = [];
     for (let bi = 0; bi < blooms.length; bi++) {
       const [bx, bz, h, s] = blooms[bi];
       addPart(root, cachedGeo('bio_sun_mound', () => new THREE.CylinderGeometry(0.42, 0.62, 0.16, 8)), soilMat, bx, 0.08, bz, 0, 0, 0, s, 1, s);
@@ -857,10 +892,16 @@ export function createBioMachineModel(
       // Paired broad green leaves halfway up each stalk
       addPart(root, cachedGeo('bio_sun_leaf_g', () => new THREE.SphereGeometry(0.42, 7, 5)), leafMat, bx - 0.36 * s, h * 0.48, bz, 0.2, 0, 0.55, 1.2 * s, 0.22 * s, 0.68 * s);
       addPart(root, cachedGeo('bio_sun_leaf_g', () => new THREE.SphereGeometry(0.42, 7, 5)), leafMat, bx + 0.36 * s, h * 0.62, bz, -0.2, 0, -0.55, 1.2 * s, 0.22 * s, 0.68 * s);
-      // Tilted golden petal sunburst halo + dark seed disk facing the sun!
-      addPart(root, cachedGeo('bio_sun_crown', () => new THREE.CylinderGeometry(1.18, 1.05, 0.14, 12)), petalMat, bx, h + 0.08, bz, 0.36, bi * 0.4, 0, s, 1, s);
-      addPart(root, cachedGeo('bio_sun_disk', () => new THREE.CylinderGeometry(0.68, 0.72, 0.18, 10)), seedMat, bx, h + 0.13, bz + 0.03, 0.36, bi * 0.4, 0, s, 1, s);
+      // Sun-tracking blossom pivot group (tracks engine.solarOutput01 dynamically!)
+      const headPivot = new THREE.Group();
+      headPivot.position.set(bx, h + 0.04, bz);
+      headPivot.rotation.set(0.32, bi * 0.4, 0);
+      addPart(headPivot, cachedGeo('bio_sun_crown', () => new THREE.CylinderGeometry(1.18, 1.05, 0.14, 12)), petalMat, 0, 0.04, 0, 0, 0, 0, s, 1, s);
+      addPart(headPivot, cachedGeo('bio_sun_disk', () => new THREE.CylinderGeometry(0.68, 0.72, 0.18, 10)), seedMat, 0, 0.09, 0.03, 0, 0, 0, s, 1, s);
+      root.add(headPivot);
+      solarTiltHeads.push(headPivot);
     }
+    root.userData.solarTiltHeads = solarTiltHeads;
     return normalizeBioModel(root, 2.86, 1.72, 2.86);
   }
 
@@ -877,7 +918,8 @@ export function createBioMachineModel(
       roughness: 0.14,
       metalness: 0.12,
     });
-    const glowMat = cachedMat('bio_firefly_core', {
+    // Per-instance material driven live by `m.accumulatorEnergyMj` (disposed by disposeMachineGroupPerInstanceMaterials)
+    const accumulatorGlowMat = new THREE.MeshStandardMaterial({
       color: 0xfef08a,
       emissive: 0x38bdf8,
       emissiveIntensity: 1.35,
@@ -891,10 +933,11 @@ export function createBioMachineModel(
     });
 
     // Mossy stone ring nest on bare grass (no flat slab)
-    addPart(root, cachedGeo('bio_jar_stones', () => new THREE.TorusGeometry(1.42, 0.24, 6, 10)), stoneMat, 0, 0.18, 0, Math.PI * 0.5, 0, 0);
+    addPart(root, cachedGeo('bio_jar_stones', () => new THREE.TorusGeometry(1.42, 0.24, 6, 10)), stoneMat, 0, 0.24, 0, Math.PI * 0.5, 0, 0);
     // Warm glowing firefly swarm core + floating firefly motes inside clear glass mason jar
-    const core = addPart(root, cachedGeo('bio_jar_core', () => new THREE.SphereGeometry(0.74, 10, 8)), glowMat, 0, 1.32, 0);
-    root.userData.accentMeshes = [core];
+    const core = addPart(root, cachedGeo('bio_jar_core', () => new THREE.SphereGeometry(0.74, 10, 8)), accumulatorGlowMat, 0, 1.32, 0);
+    core.castShadow = false;
+    root.userData.accumulatorGlowMat = accumulatorGlowMat;
     const motes: Array<[number, number, number]> = [
       [-0.52, 0.85, 0.42],
       [0.58, 1.65, -0.35],

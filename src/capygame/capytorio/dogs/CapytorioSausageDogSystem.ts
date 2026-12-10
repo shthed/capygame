@@ -4185,6 +4185,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
             // Unbounded length growth when eating fallen ripe fruit!
             dog.bodySegments += 1;
             dog.maxSegments = Math.max(dog.maxSegments, dog.bodySegments);
+            ctx.onDogFruitCrunch?.(dog.lx, dog.lz);
           } else {
             dog.bodySegments = Math.max(
               dog.bodySegments,

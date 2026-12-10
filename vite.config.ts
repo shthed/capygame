@@ -207,9 +207,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.117.3';
+      : '1.118.0';
   } catch {
-    return '1.117.3';
+    return '1.118.0';
   }
 })();
 
@@ -583,6 +583,9 @@ export default defineConfig(({ command }) => {
             }
             if (norm.includes('/src/capygame/capytorio/dogs/')) {
               return 'feature-capytorio-dogs';
+            }
+            if (norm.includes('/src/capygame/capytorio/bio/render/CapytorioBioExtendedModels')) {
+              return 'feature-capytorio-bio-extended-models';
             }
             if (norm.includes('/src/capygame/capytorio/bio/render/CapytorioBioModels')) {
               return 'feature-capytorio-bio-models';

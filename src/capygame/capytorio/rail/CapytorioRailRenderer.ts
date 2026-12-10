@@ -32,6 +32,7 @@ import {
   CAPYTORIO_RAIL_RAMP_LENGTH_TILES,
   normalizeDir16,
 } from './CapytorioRailNetwork';
+import type { CapytorioVisualTheme } from '../bio/CapytorioBioContracts';
 import { dir16ToYaw, getRailPieceTemplate } from './CapytorioRailGeometry';
 import {
   buildCarGeometries,
@@ -41,7 +42,15 @@ import {
   buildCapytronGeometries,
   buildTankGeometries,
   buildTrainStopGeometries,
+  type CargoWagonGeometrySet,
+  type FluidWagonGeometrySet,
+  type LocomotiveGeometrySet,
 } from './CapytorioRailVehicleModels';
+import {
+  buildBioCargoWagonGeometries,
+  buildBioFluidWagonGeometries,
+  buildBioLocomotiveGeometries,
+} from './CapytorioRailBioModels';
 
 // ---------------------------------------------------------------------------
 // Module-Scoped Scratch Math Objects (ZERO allocations in sync())
@@ -217,7 +226,29 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
   private readonly signalPostInstanced: THREE.InstancedMesh;
   private readonly signalLampInstanced: THREE.InstancedMesh;
 
-  // Rolling stock multi-layer pools
+  // Rolling stock multi-layer pools + theme-swappable classic/bio geometry & material sets
+  private visualTheme: CapytorioVisualTheme = 'classic';
+  private readonly classicLocoGeos: LocomotiveGeometrySet;
+  private readonly bioLocoGeos: LocomotiveGeometrySet;
+  private readonly classicCargoGeos: CargoWagonGeometrySet;
+  private readonly bioCargoGeos: CargoWagonGeometrySet;
+  private readonly classicFluidGeos: FluidWagonGeometrySet;
+  private readonly bioFluidGeos: FluidWagonGeometrySet;
+  private readonly classicLocoMat: THREE.MeshStandardMaterial;
+  private readonly classicCargoMat: THREE.MeshStandardMaterial;
+  private readonly classicDarkSteelMat: THREE.MeshStandardMaterial;
+  private readonly classicTrimMat: THREE.MeshStandardMaterial;
+  private readonly classicGlassMat: THREE.MeshStandardMaterial;
+  private readonly classicGlowMat: THREE.MeshStandardMaterial;
+  private readonly classicFluidTankMat: THREE.MeshStandardMaterial;
+  private readonly bioLocoMat: THREE.MeshStandardMaterial;
+  private readonly bioCargoMat: THREE.MeshStandardMaterial;
+  private readonly bioTimberMat: THREE.MeshStandardMaterial;
+  private readonly bioGoldTrimMat: THREE.MeshStandardMaterial;
+  private readonly bioGlassMat: THREE.MeshStandardMaterial;
+  private readonly bioGlowMat: THREE.MeshStandardMaterial;
+  private readonly bioAntFrameMat: THREE.MeshStandardMaterial;
+  private readonly bioFluidTankMat: THREE.MeshStandardMaterial;
   private readonly locoInstanced: THREE.InstancedMesh;
   private readonly locoDarkInstanced: THREE.InstancedMesh;
   private readonly locoTrimInstanced: THREE.InstancedMesh;
@@ -539,23 +570,118 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
       false
     );
 
-    // --- Rolling Stock Multi-Part Factorio-Style InstancedMeshes ---
-    const locoGeos = buildLocomotiveGeometries();
-    this.locoInstanced = this.createPool(locoGeos.body, locoMat, CAP_LOCOS, true, true);
-    this.locoDarkInstanced = this.createPool(locoGeos.dark, darkSteelMat, CAP_LOCOS, true, true);
-    this.locoTrimInstanced = this.createPool(locoGeos.trim, chromeTrimMat, CAP_LOCOS, false, true);
-    this.locoGlassInstanced = this.createPool(locoGeos.glass, glassMat, CAP_LOCOS, false, false);
-    this.locoGlowInstanced = this.createPool(locoGeos.glow, headlightMat, CAP_LOCOS, false, false);
+    // --- Rolling Stock Multi-Part Classic & Living Bio-World InstancedMeshes ---
+    this.classicLocoMat = locoMat;
+    this.classicCargoMat = cargoMat;
+    this.classicDarkSteelMat = darkSteelMat;
+    this.classicTrimMat = chromeTrimMat;
+    this.classicGlassMat = glassMat;
+    this.classicGlowMat = headlightMat;
+    this.classicFluidTankMat = fluidTankMat;
 
-    const cargoGeos = buildCargoWagonGeometries();
-    this.cargoWagonInstanced = this.createPool(cargoGeos.body, cargoMat, CAP_WAGONS, true, true);
-    this.cargoDarkInstanced = this.createPool(cargoGeos.dark, darkSteelMat, CAP_WAGONS, true, true);
-    this.cargoTrimInstanced = this.createPool(cargoGeos.trim, chromeTrimMat, CAP_WAGONS, false, true);
+    this.bioLocoMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xd97706,
+        roughness: 0.62,
+        metalness: 0.06,
+        envMapIntensity: 0.42,
+      })
+    );
+    this.bioCargoMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xc2853e,
+        roughness: 0.72,
+        metalness: 0.05,
+        envMapIntensity: 0.36,
+      })
+    );
+    this.bioTimberMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x5c3a21,
+        roughness: 0.8,
+        metalness: 0.06,
+        envMapIntensity: 0.32,
+      })
+    );
+    this.bioGoldTrimMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        roughness: 0.42,
+        metalness: 0.28,
+        envMapIntensity: 0.5,
+      })
+    );
+    this.bioGlassMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xbae6fd,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 0.24,
+        transparent: true,
+        opacity: 0.62,
+        roughness: 0.16,
+        metalness: 0.12,
+      })
+    );
+    this.bioGlowMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xfef08a,
+        emissive: 0xfacc15,
+        emissiveIntensity: 1.25,
+        roughness: 0.18,
+        metalness: 0.05,
+      })
+    );
+    this.bioAntFrameMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x45261a,
+        roughness: 0.56,
+        metalness: 0.14,
+        envMapIntensity: 0.4,
+      })
+    );
+    this.bioFluidTankMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.84,
+        roughness: 0.16,
+        metalness: 0.08,
+        emissive: 0x111827,
+        emissiveIntensity: 0.22,
+        envMapIntensity: 0.55,
+      })
+    );
 
-    const fluidGeos = buildFluidWagonGeometries();
-    this.fluidWagonInstanced = this.createPool(fluidGeos.frame, darkSteelMat, CAP_WAGONS, true, true);
-    this.fluidTankInstanced = this.createPool(fluidGeos.tanks, fluidTankMat, CAP_WAGONS, true, true);
-    this.fluidTrimInstanced = this.createPool(fluidGeos.trim, chromeTrimMat, CAP_WAGONS, false, true);
+    this.classicLocoGeos = buildLocomotiveGeometries();
+    this.bioLocoGeos = buildBioLocomotiveGeometries();
+    this.trackGeo(this.bioLocoGeos.body);
+    this.trackGeo(this.bioLocoGeos.dark);
+    this.trackGeo(this.bioLocoGeos.trim);
+    this.trackGeo(this.bioLocoGeos.glass);
+    this.trackGeo(this.bioLocoGeos.glow);
+    this.locoInstanced = this.createPool(this.classicLocoGeos.body, locoMat, CAP_LOCOS, true, true);
+    this.locoDarkInstanced = this.createPool(this.classicLocoGeos.dark, darkSteelMat, CAP_LOCOS, true, true);
+    this.locoTrimInstanced = this.createPool(this.classicLocoGeos.trim, chromeTrimMat, CAP_LOCOS, false, true);
+    this.locoGlassInstanced = this.createPool(this.classicLocoGeos.glass, glassMat, CAP_LOCOS, false, false);
+    this.locoGlowInstanced = this.createPool(this.classicLocoGeos.glow, headlightMat, CAP_LOCOS, false, false);
+
+    this.classicCargoGeos = buildCargoWagonGeometries();
+    this.bioCargoGeos = buildBioCargoWagonGeometries();
+    this.trackGeo(this.bioCargoGeos.body);
+    this.trackGeo(this.bioCargoGeos.dark);
+    this.trackGeo(this.bioCargoGeos.trim);
+    this.cargoWagonInstanced = this.createPool(this.classicCargoGeos.body, cargoMat, CAP_WAGONS, true, true);
+    this.cargoDarkInstanced = this.createPool(this.classicCargoGeos.dark, darkSteelMat, CAP_WAGONS, true, true);
+    this.cargoTrimInstanced = this.createPool(this.classicCargoGeos.trim, chromeTrimMat, CAP_WAGONS, false, true);
+
+    this.classicFluidGeos = buildFluidWagonGeometries();
+    this.bioFluidGeos = buildBioFluidWagonGeometries();
+    this.trackGeo(this.bioFluidGeos.frame);
+    this.trackGeo(this.bioFluidGeos.tanks);
+    this.trackGeo(this.bioFluidGeos.trim);
+    this.fluidWagonInstanced = this.createPool(this.classicFluidGeos.frame, darkSteelMat, CAP_WAGONS, true, true);
+    this.fluidTankInstanced = this.createPool(this.classicFluidGeos.tanks, fluidTankMat, CAP_WAGONS, true, true);
+    this.fluidTrimInstanced = this.createPool(this.classicFluidGeos.trim, chromeTrimMat, CAP_WAGONS, false, true);
     this.couplerInstanced = this.createPool(
       new THREE.BoxGeometry(0.46, 0.28, 1.0),
       darkSteelMat,
@@ -765,6 +891,49 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.root.add(this.wagonGuideOutlines);
   }
 
+  public getVisualTheme(): CapytorioVisualTheme {
+    return this.visualTheme;
+  }
+
+  /**
+   * Swaps pre-allocated Classic Diesel/Boxcar/Tanker vs Bio Giant Caterpillar / Sled-Dog Express
+   * and Translucent Honeypot-Ant Fluid Wagon pools in O(1) with zero per-frame allocations.
+   */
+  public setVisualTheme(theme: CapytorioVisualTheme): void {
+    const clean: CapytorioVisualTheme = theme === 'bio' ? 'bio' : 'classic';
+    if (clean === this.visualTheme) return;
+    this.visualTheme = clean;
+    const isBio = clean === 'bio';
+
+    const locoGeos = isBio ? this.bioLocoGeos : this.classicLocoGeos;
+    this.locoInstanced.geometry = locoGeos.body;
+    this.locoInstanced.material = isBio ? this.bioLocoMat : this.classicLocoMat;
+    this.locoDarkInstanced.geometry = locoGeos.dark;
+    this.locoDarkInstanced.material = isBio ? this.bioTimberMat : this.classicDarkSteelMat;
+    this.locoTrimInstanced.geometry = locoGeos.trim;
+    this.locoTrimInstanced.material = isBio ? this.bioGoldTrimMat : this.classicTrimMat;
+    this.locoGlassInstanced.geometry = locoGeos.glass;
+    this.locoGlassInstanced.material = isBio ? this.bioGlassMat : this.classicGlassMat;
+    this.locoGlowInstanced.geometry = locoGeos.glow;
+    this.locoGlowInstanced.material = isBio ? this.bioGlowMat : this.classicGlowMat;
+
+    const cargoGeos = isBio ? this.bioCargoGeos : this.classicCargoGeos;
+    this.cargoWagonInstanced.geometry = cargoGeos.body;
+    this.cargoWagonInstanced.material = isBio ? this.bioCargoMat : this.classicCargoMat;
+    this.cargoDarkInstanced.geometry = cargoGeos.dark;
+    this.cargoDarkInstanced.material = isBio ? this.bioTimberMat : this.classicDarkSteelMat;
+    this.cargoTrimInstanced.geometry = cargoGeos.trim;
+    this.cargoTrimInstanced.material = isBio ? this.bioGoldTrimMat : this.classicTrimMat;
+
+    const fluidGeos = isBio ? this.bioFluidGeos : this.classicFluidGeos;
+    this.fluidWagonInstanced.geometry = fluidGeos.frame;
+    this.fluidWagonInstanced.material = isBio ? this.bioAntFrameMat : this.classicDarkSteelMat;
+    this.fluidTankInstanced.geometry = fluidGeos.tanks;
+    this.fluidTankInstanced.material = isBio ? this.bioFluidTankMat : this.classicFluidTankMat;
+    this.fluidTrimInstanced.geometry = fluidGeos.trim;
+    this.fluidTrimInstanced.material = isBio ? this.bioGoldTrimMat : this.classicTrimMat;
+  }
+
   public sync(
     railNetwork: CapytorioRailNetworkHandle | null,
     vehicleSystem: CapytorioVehicleSystemHandle | null,
@@ -781,6 +950,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     showRailsAtAltitude?: boolean
   ): void {
     if (this.disposed) return;
+    _dt = Number.isFinite(_dt) && _dt > 0 ? _dt : 0;
+    _timeSec = Number.isFinite(_timeSec) ? _timeSec : 0;
 
     const allowRails = showRailsAtAltitude ?? altitudeRadius <= ORBITAL_HIDE_ALTITUDE;
     if (!visible || !allowRails) {
@@ -1672,8 +1843,9 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     }
 
     // Factorio-style pulsing emerald green build arrows on open rail ends & active planner anchor
-    const pulse = 1.0 + 0.08 * Math.sin(timeSec * 5.2);
-    const bob = 0.08 * Math.sin(timeSec * 5.2);
+    const safeTimeSec = Number.isFinite(timeSec) ? timeSec : 0;
+    const pulse = 1.0 + 0.08 * Math.sin(safeTimeSec * 5.2);
+    const bob = 0.08 * Math.sin(safeTimeSec * 5.2);
     if (hoverGhost && !hoverGhost.locked) {
       const arrows = hoverGhost.buildArrows;
       const hoveredIdx = hoverGhost.hoveredArrowIndex ?? -1;

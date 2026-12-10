@@ -222,6 +222,7 @@ export interface CapytorioDogStepContext {
   onDogYip?: (lx: number, lz: number) => void;
   onDogTunnelWhoosh?: (lx: number, lz: number) => void;
   onDogBoopPop?: (lx: number, lz: number, poppedCount: number) => void;
+  onDogFruitCrunch?: (lx: number, lz: number) => void;
   onKennelItemsChanged?: (kennelId: number, gx: number, gz: number) => void;
 }
 

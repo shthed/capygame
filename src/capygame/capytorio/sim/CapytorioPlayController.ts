@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { profCount, profGauge, profSubEnd, profSubStart } from '../../engine/gpu/ProfilerHooks';
 import { CHRONO_VESSEL_ONE_TO_ONE_SCALE } from '../../engine/gpu/FramePerformanceGovernor';
 import { ZONE_LOCATIONS } from '../../types';
-import { AudioService } from '../../services/AudioService';
+import { AudioService, computeSpatialAudioGain } from '../../services/AudioService';
 import { ProgressionService } from '../../services/ProgressionService';
 import type { SpeakerAlertEvent } from '../networks/CapytorioCircuitNetwork';
 import { normalizeCapytorioTileOverlayKind } from '../networks/CapytorioSurfaceTileLayer';
@@ -80,6 +80,7 @@ import type {
   CapytorioTechId,
 } from '../core/CapytorioData';
 import type {
+  CapytorioBioActionKind,
   CapytorioClipboardToolState,
   CapytorioInserterFilterMode,
   CapytorioSavedBlueprint,
@@ -1030,6 +1031,40 @@ export class CapytorioPlayController {
     return ok;
   }
 
+  private static readonly BIO_MYCELIUM_PLACE_IDS: ReadonlySet<string> = new Set([
+    'small_electric_pole',
+    'medium_electric_pole',
+    'big_electric_pole',
+    'substation',
+    'beacon',
+  ]);
+
+  private computeBioSpatialGain(lx: number, lz: number): number {
+    const activeAltitudeRadius =
+      this.host.getCapytorioCameraMode() === 'oblique'
+        ? evaluateCapytorioAltitudePose(this.host.capytorioObliqueZoomDist).altitudeRadius
+        : 26;
+    if (activeAltitudeRadius > 85) return 0;
+    const listenerX = this.remoteViewActive ? this.remoteCamLocalX : this.host.heroLocalPos.x;
+    const listenerZ = this.remoteViewActive ? this.remoteCamLocalZ : this.host.heroLocalPos.z;
+    return computeSpatialAudioGain(lx, lz, listenerX, listenerZ);
+  }
+
+  private playCapytorioPlaceOrBioChime(
+    toolId: string,
+    fallbackProfileKey: string,
+    isDrag: boolean = false
+  ): void {
+    if (
+      this.host.capytorioEngine?.bioSettings.visualTheme === 'bio' &&
+      CapytorioPlayController.BIO_MYCELIUM_PLACE_IDS.has(toolId)
+    ) {
+      AudioService.playBioMyceliumChime();
+      return;
+    }
+    AudioService.playCapytorioPlace(fallbackProfileKey, isDrag);
+  }
+
   public wireM2StepCallbacks(callbacks: CapytorioStepCallbacks): void {
     callbacks.onTrainBoopHero = (pushX, pushZ) => {
       if (Number.isFinite(pushX) && Number.isFinite(pushZ)) {
@@ -1059,6 +1094,22 @@ export class CapytorioPlayController {
     };
     callbacks.onDogBoopPop = (_lx, _lz, poppedCount) => {
       AudioService.playDogBoopShoo(poppedCount);
+    };
+    callbacks.onBioConstructionComplete = (lx, lz) => {
+      const gain = this.computeBioSpatialGain(lx, lz);
+      if (gain > 0.02) AudioService.playBioBeeCompleteChime(gain);
+    };
+    callbacks.onBioInserterSlurp = (lx, lz) => {
+      const gain = this.computeBioSpatialGain(lx, lz);
+      if (gain > 0.02) AudioService.playBioFrogSlurp(gain);
+    };
+    callbacks.onBioDogCrunch = (lx, lz) => {
+      const gain = this.computeBioSpatialGain(lx, lz);
+      if (gain > 0.02) AudioService.playBioDogOrangeCrunch(gain);
+    };
+    callbacks.onBioDogYawn = (lx, lz) => {
+      const gain = this.computeBioSpatialGain(lx, lz);
+      if (gain > 0.02) AudioService.playBioDogSleepyYawn(gain);
     };
   }
 
@@ -3660,7 +3711,7 @@ export class CapytorioPlayController {
       if (rotatingExisting) {
         AudioService.playCapytorioRotate();
       } else {
-        AudioService.playCapytorioPlace(resolvedTool?.baseType ?? tool, false);
+        this.playCapytorioPlaceOrBioChime(tool, resolvedTool?.baseType ?? tool, false);
       }
       this.host.vfxEngine?.emitBurst(
         capytorioGridToWorldX(gx),
@@ -4736,7 +4787,7 @@ export class CapytorioPlayController {
     if (res.ok) {
       this.host.pauseCapytorioStarterTutorialByInput();
       const resolvedTool = this.host.capytorioRuntime.resolveCapytorioPlaceableSpec(tool);
-      AudioService.playCapytorioPlace(resolvedTool?.baseType ?? tool, true);
+      this.playCapytorioPlaceOrBioChime(tool, resolvedTool?.baseType ?? tool, true);
       this.host.vfxEngine?.emitBurst(
         capytorioGridToWorldX(gx),
         0.45,
@@ -4930,7 +4981,7 @@ export class CapytorioPlayController {
     eng.inspectedKey = null;
     eng.inspectedTile = null;
     this.host.pauseCapytorioStarterTutorialByInput();
-    AudioService.playCapytorioPlace(sess.toolId, sess.placedCount > 1);
+    this.playCapytorioPlaceOrBioChime(sess.toolId, sess.toolId, sess.placedCount > 1);
     this.host.vfxEngine?.emitBurst(
       capytorioGridToWorldX(gx),
       0.5,
@@ -5213,7 +5264,7 @@ export class CapytorioPlayController {
       );
       if (this.host.activeSmartPoleDragSession && this.host.activeSmartPoleDragSession.placedCount > 0) {
         this.host.pauseCapytorioStarterTutorialByInput();
-        AudioService.playCapytorioPlace('chest', true);
+        this.playCapytorioPlaceOrBioChime(this.host.capytorioEngine.selectedTool, 'chest', true);
         this.host.vfxEngine?.emitBurst(
           capytorioGridToWorldX(hit.gx),
           0.65,
@@ -5340,7 +5391,7 @@ export class CapytorioPlayController {
       );
       if (poleRes.changed) {
         this.host.pauseCapytorioStarterTutorialByInput();
-        AudioService.playCapytorioPlace('chest', true);
+        this.playCapytorioPlaceOrBioChime(this.host.capytorioEngine.selectedTool, 'chest', true);
         const maxBursts = Math.min(4, poleRes.placedTiles.length);
         for (let i = 0; i < maxBursts; i++) {
           const tile = poleRes.placedTiles[i];
@@ -7687,13 +7738,26 @@ export class CapytorioPlayController {
       profSubStart('capy_ui_snapshot');
       this.host.emitCapytorioSnapshot();
       profSubEnd('capy_ui_snapshot');
-      AudioService.updateCapytorioAmbient(
-        this.host.capytorioEngine.machines.size,
-        this.host.capytorioEngine.powerEfficiency,
+      const isInCapytorioActive =
         !simPaused &&
-          this.host.currentMode === 'capytorio' &&
-          !this.host.seamlessZoomActive &&
-          activeAltitudeRadius <= 120
+        this.host.currentMode === 'capytorio' &&
+        !this.host.seamlessZoomActive &&
+        activeAltitudeRadius <= 120;
+      const capyEng = this.host.capytorioEngine;
+      AudioService.updateCapytorioAmbient(
+        capyEng.machines.size,
+        capyEng.powerEfficiency,
+        isInCapytorioActive
+      );
+      let activeBeeCount = capyEng.botNetwork.activeBotCount;
+      const starterBeeStates = capyEng.bioBeeConstructionSystem.starterBeeState;
+      for (let i = 0; i < starterBeeStates.length; i++) {
+        if (starterBeeStates[i] !== 0) activeBeeCount++;
+      }
+      AudioService.updateCapytorioBioBeeHum(
+        activeBeeCount,
+        capyEng.bioSettings.visualTheme === 'bio',
+        isInCapytorioActive
       );
     }
 
@@ -9506,12 +9570,26 @@ export class CapytorioPlayController {
     return ok;
   }
 
-  public executeBioAction(): { ok: boolean; message?: string } {
+  public executeBioAction(): {
+    ok: boolean;
+    message?: string;
+    actionKind?: CapytorioBioActionKind;
+  } {
     const engine = this.host.capytorioEngine;
     if (!engine) return { ok: false };
     const res = engine.executeActiveBioAction();
     if (res.ok) {
-      AudioService.playCapytorioUiClick('pipette');
+      if (engine.bioSettings.visualTheme === 'bio' && res.actionKind) {
+        if (res.actionKind === 'leash_dog' || res.actionKind === 'release_leash') {
+          AudioService.playBioLeashClick();
+        } else if (res.actionKind === 'feed_treat') {
+          AudioService.playBioDogOrangeCrunch();
+        } else {
+          AudioService.playBioDogHappyBark();
+        }
+      } else {
+        AudioService.playCapytorioUiClick('pipette');
+      }
       this.host.markCapytorioDirty();
       this.host.emitTelemetry();
     }

@@ -8,6 +8,7 @@ import {
 import { computeTreeBloomPhase } from '../bio/CapytorioBioHoneySystem';
 import {
   createBioMachineModel,
+  isCapytorioBioDedicatedMeshKey,
   isCapytorioBioModelVariant,
 } from '../bio/render/CapytorioBioModels';
 import { CapytorioMyceliumRenderer } from '../bio/render/CapytorioMyceliumRenderer';
@@ -37,6 +38,7 @@ import {
   CAPYTORIO_WORLD_ORIGIN_X,
   CAPYTORIO_WORLD_ORIGIN_Z,
   RECIPE_BY_ID,
+  getCapytorioAccumulatorCapacityMj,
   getCapytorioBaseFootprint,
   getCapytorioInserterReach,
   getCapytorioItemMeta,
@@ -474,8 +476,13 @@ function freezeStaticMachineGroupMatrices(group: THREE.Group): void {
   addPart(ud.labRingA);
   addPart(ud.labRingB);
   addPart(ud.nuclearCore);
+  addPart(ud.siloRocketGroup);
   addPart(ud.splitRotorL);
   addPart(ud.splitRotorR);
+  const solarTiltHeads = ud.solarTiltHeads as THREE.Object3D[] | undefined;
+  if (solarTiltHeads) {
+    for (let i = 0; i < solarTiltHeads.length; i++) addPart(solarTiltHeads[i]);
+  }
   // Note: inserter joints (turret/shoulderPivot/elbowPivot/wristPivot/heldMount/jawL/jawR) are
   // explicitly updated via updateMatrix() only when IK pose changes; keep sentry turret auto-updating.
   if (ud.isSentryTurret) {
@@ -854,15 +861,7 @@ export function resolveMachineMeshKey(
     variantItemId &&
     (DEDICATED_CAPYTORIO_VARIANT_MODELS.has(variantItemId) ||
       hasRegisteredPlanetModel(variantItemId) ||
-      (visualTheme === 'bio' &&
-        (variantItemId === 'passive_provider_chest' ||
-          variantItemId === 'requester_chest' ||
-          variantItemId === 'active_provider_chest' ||
-          variantItemId === 'storage_chest' ||
-          variantItemId === 'buffer_chest' ||
-          variantItemId === 'hitch_post' ||
-          variantItemId === 'dog_shift_kennel' ||
-          variantItemId === 'big_mining_drill')))
+      (visualTheme === 'bio' && isCapytorioBioDedicatedMeshKey(variantItemId)))
   ) {
     return variantItemId;
   }
@@ -2450,6 +2449,8 @@ export class Capytorio3DRenderer {
 
   public setVisualTheme(theme: CapytorioVisualTheme): void {
     const clean: CapytorioVisualTheme = theme === 'classic' ? 'classic' : 'bio';
+    this.fluidPipeRenderer.setVisualTheme(clean);
+    this.railRenderer?.setVisualTheme?.(clean);
     if (clean === this.visualTheme) return;
     this.visualTheme = clean;
     this.instancedMachineBatcher?.resetTemplatesForThemeSwap();
@@ -3619,6 +3620,7 @@ export class Capytorio3DRenderer {
     this.sausageDogBeltRenderer = new CapytorioSausageDogBeltRenderer();
     this.root.add(this.sausageDogBeltRenderer.root);
     this.fluidPipeRenderer = new CapytorioFluidPipeRenderer();
+    this.fluidPipeRenderer.setVisualTheme(this.visualTheme);
     this.root.add(this.fluidPipeRenderer.root);
     this.beltOverlayRenderer = new CapytorioBeltOverlayRenderer();
     this.root.add(this.beltOverlayRenderer.root);
@@ -5151,6 +5153,11 @@ export class Capytorio3DRenderer {
       lampBulbMat.dispose();
       delete group.userData.lampBulbMat;
     }
+    const accumulatorGlowMat = group.userData.accumulatorGlowMat as THREE.Material | undefined;
+    if (accumulatorGlowMat && !accumulatorGlowMat.userData?.sharedAsset) {
+      accumulatorGlowMat.dispose();
+      delete group.userData.accumulatorGlowMat;
+    }
   }
 
   private releaseMachineGroup(meshKey: string, group: THREE.Group): void {
@@ -5198,7 +5205,11 @@ export class Capytorio3DRenderer {
             ? 'splitter'
             : type === 'tunnel'
               ? 'underground_belt'
-              : undefined);
+              : type === 'boiler'
+                ? 'boiler'
+                : type === 'generator'
+                  ? 'steam_engine'
+                  : undefined);
     if (
       this.visualTheme === 'bio' &&
       effectiveBioVariantId &&
@@ -5233,6 +5244,15 @@ export class Capytorio3DRenderer {
           }
         }
         if (ud.hearthMesh) g.userData.hearthMesh = ud.hearthMesh;
+        if (ud.fireboxMesh) g.userData.fireboxMesh = ud.fireboxMesh;
+        if (ud.flywheel) g.userData.flywheel = ud.flywheel;
+        if (ud.flywheelAxisZ) g.userData.flywheelAxisZ = ud.flywheelAxisZ;
+        if (ud.isPumpImpeller) g.userData.isPumpImpeller = ud.isPumpImpeller;
+        if (ud.isSentryTurret) g.userData.isSentryTurret = ud.isSentryTurret;
+        if (ud.isRocketSilo) g.userData.isRocketSilo = ud.isRocketSilo;
+        if (ud.siloRocketGroup) g.userData.siloRocketGroup = ud.siloRocketGroup;
+        if (ud.solarTiltHeads) g.userData.solarTiltHeads = ud.solarTiltHeads;
+        if (ud.accumulatorGlowMat) g.userData.accumulatorGlowMat = ud.accumulatorGlowMat;
         if (ud.turret) g.userData.turret = ud.turret;
         if (ud.shoulderPivot) g.userData.shoulderPivot = ud.shoulderPivot;
         if (ud.elbowPivot) g.userData.elbowPivot = ud.elbowPivot;
@@ -7396,6 +7416,8 @@ export class Capytorio3DRenderer {
     viewportAspect?: number,
     camera?: THREE.Camera
   ): void {
+    timeSec = Number.isFinite(timeSec) ? timeSec : 0;
+    dt = Number.isFinite(dt) && dt > 0 ? dt : 0;
     const safeAspect =
       typeof viewportAspect === 'number' && Number.isFinite(viewportAspect) && viewportAspect > 0
         ? viewportAspect
@@ -7562,6 +7584,8 @@ export class Capytorio3DRenderer {
 
     // 1d. Auto-connecting 4-way instanced fluid pipes, sight-glass tints & port overlays (always draw entire factory)
     const showFluidPipes = lod.showFluidPipes;
+    this.fluidPipeRenderer.setVisualTheme(this.visualTheme);
+    this.railRenderer?.setVisualTheme?.(this.visualTheme);
     this.fluidPipeRenderer.root.visible = showFluidPipes;
     if (showFluidPipes) {
       this.fluidPipeRenderer.sync(engine, camX, camZ, Infinity, timeSec);
@@ -9536,6 +9560,67 @@ export class Capytorio3DRenderer {
           speakerBeaconMat.emissive.setHex(active ? 0xf59e0b : 0x78350f);
           speakerBeaconMat.emissiveIntensity = pulse;
         }
+        const accumulatorGlowMat = group.userData.accumulatorGlowMat as
+          | THREE.MeshStandardMaterial
+          | undefined;
+        if (accumulatorGlowMat) {
+          const capMj = Math.max(0.01, getCapytorioAccumulatorCapacityMj(m.quality));
+          const rawAccMj = m.accumulatorEnergyMj;
+          const fill01 =
+            typeof rawAccMj === 'number' && Number.isFinite(rawAccMj)
+              ? Math.max(0, Math.min(1, rawAccMj / capMj))
+              : 0;
+          const shimmer = Math.sin(timeSec * 3.6 + m.id * 1.17) * (0.06 + fill01 * 0.14);
+          accumulatorGlowMat.emissive.setRGB(
+            0.22 + fill01 * 0.18,
+            0.48 + fill01 * 0.34,
+            0.18 + fill01 * 0.8
+          );
+          accumulatorGlowMat.emissiveIntensity = Math.max(0.18, 0.24 + fill01 * 2.15 + shimmer);
+        }
+        const solarTiltHeads = group.userData.solarTiltHeads as THREE.Object3D[] | undefined;
+        if (solarTiltHeads && solarTiltHeads.length > 0) {
+          const rawSun = engine.solarOutput01;
+          const sun01 =
+            typeof rawSun === 'number' && Number.isFinite(rawSun)
+              ? Math.max(0, Math.min(1, rawSun))
+              : 1;
+          const baseTiltX = 0.68 - sun01 * 0.53;
+          for (let hi = 0; hi < solarTiltHeads.length; hi++) {
+            const head = solarTiltHeads[hi];
+            head.rotation.x = baseTiltX + Math.sin(timeSec * 1.35 + m.id + hi * 0.9) * 0.045;
+            head.rotation.y = hi * 0.4 + Math.sin(timeSec * 0.75 + m.id * 0.5 + hi) * 0.08;
+          }
+        }
+        if (group.userData.isRocketSilo && group.userData.siloRocketGroup) {
+          const rocketGroup = group.userData.siloRocketGroup as THREE.Object3D;
+          const siloState = m.siloState;
+          const phase = siloState?.phase ?? 'building';
+          const rawParts = siloState?.rocketPartsBuilt;
+          const parts01 =
+            typeof rawParts === 'number' && Number.isFinite(rawParts)
+              ? Math.max(0, Math.min(1, rawParts / 50))
+              : 0;
+          if (phase === 'launching') {
+            const rawLaunch = siloState?.launchAnimTimer;
+            const launchT =
+              typeof rawLaunch === 'number' && Number.isFinite(rawLaunch)
+                ? Math.max(0, Math.min(1, 1 - rawLaunch / 4.5))
+                : 0;
+            rocketGroup.position.y = launchT * launchT * 42.0;
+            rocketGroup.rotation.z = Math.sin(timeSec * 9.0 + m.id) * 0.025;
+            rocketGroup.rotation.x = Math.cos(timeSec * 8.2 + m.id) * 0.025;
+          } else if (phase === 'ready') {
+            rocketGroup.position.y = Math.sin(timeSec * 1.8 + m.id) * 0.18;
+            rocketGroup.rotation.z = Math.sin(timeSec * 1.2 + m.id) * 0.045;
+            rocketGroup.rotation.x = Math.cos(timeSec * 1.0 + m.id) * 0.032;
+          } else {
+            // Nestled inside the petal cradle at 0 parts and rising grandly as parts build to 50/50
+            rocketGroup.position.y = -2.2 * (1 - parts01);
+            rocketGroup.rotation.z = Math.sin(timeSec * 0.9 + m.id) * 0.03;
+            rocketGroup.rotation.x = Math.cos(timeSec * 0.8 + m.id) * 0.02;
+          }
+        }
 
         // Zero-allocation mechanical animations & 2-bone analytical inserter IK
         if (group.userData.isPumpImpeller && group.userData.spinPart) {
@@ -9594,8 +9679,7 @@ export class Capytorio3DRenderer {
           if (emitter) {
             emitter.rotation.y = timeSec * 2.0 * beaconRate;
           }
-        } else if (m.type === 'drill' && group.userData.spinPart) {
-          const auger = group.userData.spinPart as THREE.Object3D;
+        } else if (m.type === 'drill' && (group.userData.spinPart || group.userData.hearthMesh)) {
           const animDt = Math.min(0.1, Math.max(0, dt));
           const isBurnerDrill = m.variantItemId === 'burner_mining_drill';
           const drillEnergy = isBurnerDrill
@@ -9604,15 +9688,18 @@ export class Capytorio3DRenderer {
               : 0.0
             : (m.powerSatisfaction01 ?? engine.powerEfficiency);
           const drillWorking = m.craftProgress > 0.005 && drillEnergy > 0.05;
-          const baseY = (group.userData.spinBaseY as number | undefined) ?? 0.88;
-          if (drillWorking) {
-            const augerAngle =
-              ((group.userData.augerAngle as number) || 0) + animDt * 5.8 * drillEnergy;
-            group.userData.augerAngle = augerAngle;
-            auger.rotation.y = augerAngle;
-            auger.position.y = baseY + Math.sin(timeSec * 14.0) * 0.045 * drillEnergy;
-          } else {
-            auger.position.y = baseY;
+          if (group.userData.spinPart) {
+            const auger = group.userData.spinPart as THREE.Object3D;
+            const baseY = (group.userData.spinBaseY as number | undefined) ?? 0.88;
+            if (drillWorking) {
+              const augerAngle =
+                ((group.userData.augerAngle as number) || 0) + animDt * 5.8 * drillEnergy;
+              group.userData.augerAngle = augerAngle;
+              auger.rotation.y = augerAngle;
+              auger.position.y = baseY + Math.sin(timeSec * 14.0) * 0.045 * drillEnergy;
+            } else {
+              auger.position.y = baseY;
+            }
           }
           const lamp = group.userData.statusLamp as THREE.Mesh | undefined;
           if (lamp) {
@@ -9671,8 +9758,9 @@ export class Capytorio3DRenderer {
             | THREE.Mesh
             | undefined;
           if (fireboxMesh) {
-            const desiredMat =
-              m.fuelTimer > 0 ? this.matGeneratorFireboxActive : this.matGeneratorFireboxIdle;
+            const desiredMat = genActive
+              ? this.matGeneratorFireboxActive
+              : this.matGeneratorFireboxIdle;
             if (fireboxMesh.material !== desiredMat) {
               fireboxMesh.material = desiredMat;
             }
@@ -11623,8 +11711,11 @@ export class Capytorio3DRenderer {
       this.root.remove(this.railRenderer.root);
     }
     this.railRenderer = renderer;
-    if (renderer && renderer.root.parent !== this.root) {
-      this.root.add(renderer.root);
+    if (renderer) {
+      renderer.setVisualTheme?.(this.visualTheme);
+      if (renderer.root.parent !== this.root) {
+        this.root.add(renderer.root);
+      }
     }
   }
 

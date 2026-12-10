@@ -1702,6 +1702,10 @@ export interface CapytorioStepCallbacks {
   onDogYip?: (lx: number, lz: number) => void;
   onDogTunnelWhoosh?: (lx: number, lz: number) => void;
   onDogBoopPop?: (lx: number, lz: number, poppedCount: number) => void;
+  onBioConstructionComplete?: (lx: number, lz: number) => void;
+  onBioInserterSlurp?: (lx: number, lz: number) => void;
+  onBioDogCrunch?: (lx: number, lz: number) => void;
+  onBioDogYawn?: (lx: number, lz: number) => void;
   onTreeGroundImpact?: (tree: CapytorioFallenTree) => void;
   onSpacePlatformCreated?: (
     surfaceId: string,
@@ -1711,6 +1715,14 @@ export interface CapytorioStepCallbacks {
   onSpacePlatformArrived?: (surfaceId: string, planetId: CapytorioSpaceLocationId) => void;
   onSpaceAgeVictoryReached?: (surfaceId: string, locationId: CapytorioSpaceLocationId) => void;
 }
+
+export type CapytorioBioActionKind =
+  | 'leash_dog'
+  | 'tether_miner'
+  | 'assign_dog'
+  | 'belly_rub'
+  | 'feed_treat'
+  | 'release_leash';
 
 export const DIR_DX: readonly [number, number, number, number] = [0, 1, 0, -1];
 export const DIR_DZ: readonly [number, number, number, number] = [-1, 0, 1, 0];
@@ -2467,6 +2479,7 @@ export class CapytorioFactoryEngine {
   private vehicleMoveZ = 0;
   private vehicleFireHeld = false;
   private activeStepCallbacks?: CapytorioStepCallbacks;
+  private emittedBioSlurpThisTick = false;
   private stashedRailsData: CapytorioRailsSerializedData | null = null;
   private stashedVehiclesData: CapytorioVehiclesSerializedData | null = null;
   private stashedSausageDogsData: CapytorioSausageDogsSerializedData | null = null;
@@ -2899,7 +2912,7 @@ export class CapytorioFactoryEngine {
       if (job.paidPocketItem && !this.freeBuildMode) {
         this.addPocketItem(job.toolId, 1);
       }
-      this.placeMachine(
+      const placed = this.placeMachine(
         job.toolId,
         job.gx,
         job.gz,
@@ -2908,6 +2921,12 @@ export class CapytorioFactoryEngine {
         job.flipped,
         job.quality
       );
+      if (placed.ok && this.bioSettings.visualTheme === 'bio') {
+        this.activeStepCallbacks?.onBioConstructionComplete?.(
+          job.gx * CAPYTORIO_TILE_SIZE,
+          job.gz * CAPYTORIO_TILE_SIZE
+        );
+      }
     },
   };
   private readonly bioDogStepCtx: DogMinerStepContext = {
@@ -2980,6 +2999,14 @@ export class CapytorioFactoryEngine {
         exitLx,
         exitLz,
       });
+      if (this.bioSettings.visualTheme === 'bio') {
+        this.activeStepCallbacks?.onBioDogYawn?.(exitLx, exitLz);
+      }
+    },
+    onDogEatTreat: (_machineId, _treatItem, lx, lz) => {
+      if (this.bioSettings.visualTheme === 'bio') {
+        this.activeStepCallbacks?.onBioDogCrunch?.(lx, lz);
+      }
     },
   };
 
@@ -3066,7 +3093,11 @@ export class CapytorioFactoryEngine {
     });
   }
 
-  public executeActiveBioAction(): { ok: boolean; message?: string } {
+  public executeActiveBioAction(): {
+    ok: boolean;
+    message?: string;
+    actionKind?: CapytorioBioActionKind;
+  } {
     const prompt = this.getActiveBioActionPrompt();
     if (!prompt) return { ok: false };
     if (prompt.kind === 'leash_dog' && prompt.dogId !== undefined && this.sausageDogSystem) {
@@ -3087,7 +3118,11 @@ export class CapytorioFactoryEngine {
         honeyGlazeSec: detached.honeyGlazeSec ?? 0,
         state: detached.state,
       });
-      return { ok: true, message: 'Leashed Sausage Dog — walk to a mine or machine!' };
+      return {
+        ok: true,
+        actionKind: 'leash_dog',
+        message: 'Leashed Sausage Dog — walk to a mine or machine!',
+      };
     }
     if (
       (prompt.kind === 'tether_miner' || prompt.kind === 'assign_dog') &&
@@ -3101,6 +3136,7 @@ export class CapytorioFactoryEngine {
           if (assigned) {
             return {
               ok: true,
+              actionKind: assigned.isMiner ? 'tether_miner' : 'assign_dog',
               message: assigned.isMiner
                 ? 'Tethered Sausage Dog to Mine Rim!'
                 : 'Assigned Rested Sausage Dog to Workshop!',
@@ -3122,12 +3158,16 @@ export class CapytorioFactoryEngine {
           exitLx: released.lx,
           exitLz: released.lz,
         });
-        return { ok: true, message: 'Released Sausage Dog!' };
+        return { ok: true, actionKind: 'release_leash', message: 'Released Sausage Dog!' };
       }
     }
     if (prompt.kind === 'belly_rub' && prompt.machineId !== undefined) {
       if (this.bioDogMinerSystem.applyBellyRubToMachine(prompt.machineId)) {
-        return { ok: true, message: 'Belly Rubs! +25% Worker Dog Stamina!' };
+        return {
+          ok: true,
+          actionKind: 'belly_rub',
+          message: 'Belly Rubs! +25% Worker Dog Stamina!',
+        };
       }
     }
     if (prompt.kind === 'feed_treat' && prompt.machineId !== undefined && prompt.treatItem) {
@@ -3137,6 +3177,7 @@ export class CapytorioFactoryEngine {
       ) {
         return {
           ok: true,
+          actionKind: 'feed_treat',
           message:
             prompt.treatItem === 'royal_jelly_biscuit'
               ? 'Fed Royal Jelly Biscuit — Promoted Quality Dog!'
@@ -4580,6 +4621,11 @@ export class CapytorioFactoryEngine {
       },
       onDogBoopPop: (lx, lz, poppedCount) => {
         this.activeStepCallbacks?.onDogBoopPop?.(lx, lz, poppedCount);
+      },
+      onDogFruitCrunch: (lx, lz) => {
+        if (this.bioSettings.visualTheme === 'bio') {
+          this.activeStepCallbacks?.onBioDogCrunch?.(lx, lz);
+        }
       },
       onKennelItemsChanged: (_kennelId, gx, gz) => {
         this.wakeMachinesAroundKennel(gx, gz);
@@ -20326,6 +20372,7 @@ export class CapytorioFactoryEngine {
       notifySimLabStep('factory', this, clampedDt);
     }
     this.activeStepCallbacks = callbacks;
+    this.emittedBioSlurpThisTick = false;
     this.ensureMachineList();
     this.stepCraftingQueue(clampedDt, callbacks);
     if (this.activeTechId && this.hasAnyTechDelivered()) {
@@ -22290,6 +22337,20 @@ export class CapytorioFactoryEngine {
               m.inserterPhase = 'carrying';
               m.armExtend = 1.0;
               m.armSwing = 0;
+              if (
+                !this.emittedBioSlurpThisTick &&
+                this.bioSettings.visualTheme === 'bio' &&
+                this.activeStepCallbacks?.onBioInserterSlurp
+              ) {
+                const lx = m.gx * CAPYTORIO_TILE_SIZE;
+                const lz = m.gz * CAPYTORIO_TILE_SIZE;
+                const dx = lx - this.heroLx;
+                const dz = lz - this.heroLz;
+                if (dx * dx + dz * dz < 42 * 42) {
+                  this.emittedBioSlurpThisTick = true;
+                  this.activeStepCallbacks.onBioInserterSlurp(lx, lz);
+                }
+              }
             } else {
               m.armExtend = 1.0;
               m.targetBeltUid = undefined;

@@ -12,11 +12,20 @@ import {
   VehicleHornKind,
   canTriggerVoice,
   computeAmbientPhrasePlan,
+  computeBioBeeAmbientMix,
+  computeBioBeeCompleteChimeParams,
+  computeBioDogHappyBarkParams,
+  computeBioDogOrangeCrunchParams,
+  computeBioDogSleepyYawnParams,
+  computeBioFrogSlurpParams,
+  computeBioLeashClickParams,
+  computeBioMyceliumChimeParams,
   computeCapytorioAmbientMix,
   computeCosmicDroneMix,
   computeDogBoopShooParams,
   computeDogTunnelWhooshParams,
   computeDogYipParams,
+  computeSpatialAudioGain,
   computeTrainWhistleParams,
   computeTurretPopParams,
   computeVehicleHornParams,
@@ -28,7 +37,9 @@ import {
 
 export {
   DEFAULT_AUDIO_MIXER_SETTINGS,
+  computeBioBeeAmbientMix,
   computeCapytorioAmbientMix,
+  computeSpatialAudioGain,
   selectCapytorioPlacementProfile,
 };
 export type {
@@ -71,6 +82,13 @@ class CapyAudioService {
   private lastDogYipMs: number = 0;
   private lastDogBoopMs: number = 0;
   private lastDogTunnelMs: number = 0;
+  private lastBioBeeCompleteMs: number = 0;
+  private lastBioFrogSlurpMs: number = 0;
+  private lastBioDogHappyBarkMs: number = 0;
+  private lastBioLeashClickMs: number = 0;
+  private lastBioDogOrangeCrunchMs: number = 0;
+  private lastBioDogSleepyYawnMs: number = 0;
+  private lastBioMyceliumChimeMs: number = 0;
   private voiceStepCounter: number = 0;
 
   // Continuous mode drones (smoothly crossfaded, lazily created on gesture)
@@ -78,6 +96,10 @@ class CapyAudioService {
   private factoryHumOscB: OscillatorNode | null = null;
   private factoryHumFilter: BiquadFilterNode | null = null;
   private factoryHumGain: GainNode | null = null;
+  private bioBeeHumOscA: OscillatorNode | null = null;
+  private bioBeeHumOscB: OscillatorNode | null = null;
+  private bioBeeHumFilter: BiquadFilterNode | null = null;
+  private bioBeeHumGain: GainNode | null = null;
 
   private cosmicDroneOscA: OscillatorNode | null = null;
   private cosmicDroneOscB: OscillatorNode | null = null;
@@ -204,6 +226,17 @@ class CapyAudioService {
     this.factoryHumOscB = null;
     this.factoryHumFilter = null;
     this.factoryHumGain = null;
+    this.bioBeeHumOscA = null;
+    this.bioBeeHumOscB = null;
+    this.bioBeeHumFilter = null;
+    this.bioBeeHumGain = null;
+    this.lastBioBeeCompleteMs = 0;
+    this.lastBioFrogSlurpMs = 0;
+    this.lastBioDogHappyBarkMs = 0;
+    this.lastBioLeashClickMs = 0;
+    this.lastBioDogOrangeCrunchMs = 0;
+    this.lastBioDogSleepyYawnMs = 0;
+    this.lastBioMyceliumChimeMs = 0;
     this.cosmicDroneOscA = null;
     this.cosmicDroneOscB = null;
     this.cosmicDroneFilter = null;
@@ -349,6 +382,7 @@ class CapyAudioService {
     this.syncBusGainsSmooth();
     if (this.mixer.musicVolume <= 0.005) {
       this.fadeOutCosmicDrone();
+      this.fadeOutBioBeeHum(0.1);
     }
     if (this.mixer.sfxVolume <= 0.005) {
       this.fadeOutReentryAudio();
@@ -362,12 +396,15 @@ class CapyAudioService {
     if (mode !== 'cosmic') {
       this.fadeOutCosmicDrone();
     }
-    if (mode !== 'capytorio' && this.factoryHumGain && this.ctx && this.ctx.state !== 'closed') {
-      try {
-        this.factoryHumGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.14);
-      } catch {
-        // Ignore AudioParam timing errors
+    if (mode !== 'capytorio') {
+      if (this.factoryHumGain && this.ctx && this.ctx.state !== 'closed') {
+        try {
+          this.factoryHumGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.14);
+        } catch {
+          // Ignore AudioParam timing errors
+        }
       }
+      this.fadeOutBioBeeHum(0.14);
     }
   }
 
@@ -388,6 +425,7 @@ class CapyAudioService {
           // Ignore AudioParam timing errors
         }
       }
+      this.fadeOutBioBeeHum(0.08);
       this.stopAmbientMusic();
       this.wasMusicPlayingBeforePause = false;
     } else if (!this.isMusicPlaying && !this.isGamePaused) {
@@ -1149,19 +1187,25 @@ class CapyAudioService {
 
       if (typeof window !== 'undefined') {
         this.musicTimer = window.setTimeout(scheduleNextPhrase, plan.nextDelayMs);
+        (this.musicTimer as unknown as { unref?: () => void })?.unref?.();
       }
     };
 
     // Wait a calm initial breath before the first Forest ambient chord
     if (typeof window !== 'undefined') {
       this.musicTimer = window.setTimeout(scheduleNextPhrase, 2400);
+      (this.musicTimer as unknown as { unref?: () => void })?.unref?.();
     }
   }
 
   public stopAmbientMusic(): void {
     this.isMusicPlaying = false;
-    if (this.musicTimer !== null && typeof window !== 'undefined') {
-      window.clearTimeout(this.musicTimer);
+    if (this.musicTimer !== null) {
+      if (typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+        window.clearTimeout(this.musicTimer);
+      } else {
+        clearTimeout(this.musicTimer as unknown as ReturnType<typeof setTimeout>);
+      }
       this.musicTimer = null;
     }
   }
@@ -2573,6 +2617,383 @@ class CapyAudioService {
     }
   }
 
+  // ============================================================================
+  // LIVING BIO-WORLD PROCEDURAL SOUNDSCAPE (Distance-Attenuated, Cooldown-Gated)
+  // ============================================================================
+
+  // Warm marimba/pollen 2-note chime when construction bees finish a Living Bio-World building
+  public playBioBeeCompleteChime(gainScale: number = 1.0): void {
+    if (!Number.isFinite(gainScale) || gainScale <= 0.02) return;
+    if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;
+    const now = this.nowMs();
+    if (!canTriggerVoice(this.lastBioBeeCompleteMs, now, 140)) return;
+    this.lastBioBeeCompleteMs = now;
+
+    this.initContext();
+    const dry = this.getSfxNode();
+    if (!this.ctx || !dry) return;
+
+    const p = computeBioBeeCompleteChimeParams(this.nextStep());
+    const scale = Math.min(1.25, gainScale);
+    const t = this.ctx.currentTime;
+
+    for (let i = 0; i < 2; i++) {
+      const st = t + i * p.noteDelaySec;
+      const noteHz = i === 0 ? p.noteAHz : p.noteBHz;
+      const osc = this.ctx.createOscillator();
+      const lp = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc.type = i === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(noteHz, st);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2400, st);
+      gain.gain.setValueAtTime(0.001, st);
+      gain.gain.linearRampToValueAtTime(Math.max(0.002, p.peakGain * scale), st + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.001, st + p.durationSec);
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(dry);
+      if (this.reverbInput) gain.connect(this.reverbInput);
+      osc.start(st);
+      osc.stop(st + p.durationSec + 0.02);
+    }
+  }
+
+  // Gentle bandpass pitch-sweep tongue slurp when a Frog/Chameleon Bio Inserter grabs an item
+  public playBioFrogSlurp(gainScale: number = 1.0): void {
+    if (!Number.isFinite(gainScale) || gainScale <= 0.02) return;
+    if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;
+    const now = this.nowMs();
+    if (!canTriggerVoice(this.lastBioFrogSlurpMs, now, 260)) return;
+    this.lastBioFrogSlurpMs = now;
+
+    this.initContext();
+    const dry = this.getSfxNode();
+    if (!this.ctx || !dry) return;
+
+    const p = computeBioFrogSlurpParams(this.nextStep());
+    const scale = Math.min(1.25, gainScale);
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const bp = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(p.startHz, t);
+    osc.frequency.exponentialRampToValueAtTime(p.peakHz, t + p.durationSec * 0.55);
+    osc.frequency.exponentialRampToValueAtTime(p.endHz, t + p.durationSec);
+
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(p.filterStartHz, t);
+    bp.frequency.exponentialRampToValueAtTime(p.filterEndHz, t + p.durationSec);
+    bp.Q.value = 1.8;
+
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(Math.max(0.002, p.peakGain * scale), t + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + p.durationSec);
+
+    osc.connect(bp);
+    bp.connect(gain);
+    gain.connect(dry);
+    osc.start(t);
+    osc.stop(t + p.durationSec + 0.015);
+  }
+
+  // Cheerful double upward yip/bark for belly rubs, workshop assignment, and miner tethering
+  public playBioDogHappyBark(gainScale: number = 1.0): void {
+    if (!Number.isFinite(gainScale) || gainScale <= 0.02) return;
+    if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;
+    const now = this.nowMs();
+    if (!canTriggerVoice(this.lastBioDogHappyBarkMs, now, 220)) return;
+    this.lastBioDogHappyBarkMs = now;
+
+    this.initContext();
+    const dry = this.getSfxNode();
+    if (!this.ctx || !dry) return;
+
+    const p = computeBioDogHappyBarkParams(this.nextStep());
+    const scale = Math.min(1.25, gainScale);
+    const t = this.ctx.currentTime;
+
+    for (let i = 0; i < 2; i++) {
+      const st = t + i * p.gapSec;
+      const barkDur = 0.095;
+      const startHz = i === 0 ? p.bark1StartHz : p.bark2StartHz;
+      const peakHz = i === 0 ? p.bark1PeakHz : p.bark2PeakHz;
+      const osc = this.ctx.createOscillator();
+      const lp = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(startHz, st);
+      osc.frequency.exponentialRampToValueAtTime(peakHz, st + barkDur * 0.52);
+      osc.frequency.exponentialRampToValueAtTime(startHz * 1.08, st + barkDur);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2500, st);
+      gain.gain.setValueAtTime(0.001, st);
+      gain.gain.linearRampToValueAtTime(
+        Math.max(0.002, p.peakGain * scale * (i === 0 ? 0.92 : 1.0)),
+        st + 0.012
+      );
+      gain.gain.exponentialRampToValueAtTime(0.001, st + barkDur);
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(dry);
+      osc.start(st);
+      osc.stop(st + barkDur + 0.015);
+    }
+  }
+
+  // Crisp wooden/brass leash clip when leashing or releasing a friendly Sausage Dog
+  public playBioLeashClick(gainScale: number = 1.0): void {
+    if (!Number.isFinite(gainScale) || gainScale <= 0.02) return;
+    if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;
+    const now = this.nowMs();
+    if (!canTriggerVoice(this.lastBioLeashClickMs, now, 90)) return;
+    this.lastBioLeashClickMs = now;
+
+    this.initContext();
+    const dry = this.getSfxNode();
+    if (!this.ctx || !dry) return;
+
+    const p = computeBioLeashClickParams(this.nextStep());
+    const scale = Math.min(1.25, gainScale);
+    const t = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(p.clickHz, t);
+    osc.frequency.exponentialRampToValueAtTime(p.ringHz, t + p.durationSec * 0.4);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(Math.max(0.002, p.peakGain * scale), t + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + p.durationSec);
+    osc.connect(gain);
+    gain.connect(dry);
+    osc.start(t);
+    osc.stop(t + p.durationSec + 0.015);
+
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2400, t);
+      bp.Q.value = 3.2;
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(Math.max(0.002, p.noiseGain * scale), t);
+      nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.032);
+      src.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(dry);
+      src.start(t, 0, 0.04);
+    }
+  }
+
+  // Juicy citrus crunch + bouncy pop when a Sausage Dog eats an orange, honey, or biscuit treat
+  public playBioDogOrangeCrunch(gainScale: number = 1.0): void {
+    if (!Number.isFinite(gainScale) || gainScale <= 0.02) return;
+    if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;
+    const now = this.nowMs();
+    if (!canTriggerVoice(this.lastBioDogOrangeCrunchMs, now, 180)) return;
+    this.lastBioDogOrangeCrunchMs = now;
+
+    this.initContext();
+    const dry = this.getSfxNode();
+    if (!this.ctx || !dry) return;
+
+    const p = computeBioDogOrangeCrunchParams(this.nextStep());
+    const scale = Math.min(1.25, gainScale);
+    const t = this.ctx.currentTime;
+
+    const pop = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    pop.type = 'sine';
+    pop.frequency.setValueAtTime(p.popStartHz, t);
+    pop.frequency.exponentialRampToValueAtTime(p.popEndHz, t + p.durationSec * 0.75);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(Math.max(0.002, p.peakGain * scale), t + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + p.durationSec);
+    pop.connect(gain);
+    gain.connect(dry);
+    pop.start(t);
+    pop.stop(t + p.durationSec + 0.015);
+
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(p.filterHz, t);
+      bp.Q.value = 1.6;
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, t);
+      nGain.gain.linearRampToValueAtTime(Math.max(0.002, p.noiseGain * scale), t + 0.012);
+      nGain.gain.exponentialRampToValueAtTime(0.001, t + p.durationSec);
+      src.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(dry);
+      src.start(t, (this.voiceStepCounter * 0.05) % 0.25, p.durationSec + 0.02);
+    }
+  }
+
+  // Soft warm descending sine sigh when a tired Sausage Dog finishes its shift and trots to the Kennel
+  public playBioDogSleepyYawn(gainScale: number = 1.0): void {
+    if (!Number.isFinite(gainScale) || gainScale <= 0.02) return;
+    if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;
+    const now = this.nowMs();
+    if (!canTriggerVoice(this.lastBioDogSleepyYawnMs, now, 650)) return;
+    this.lastBioDogSleepyYawnMs = now;
+
+    this.initContext();
+    const dry = this.getSfxNode();
+    if (!this.ctx || !dry) return;
+
+    const p = computeBioDogSleepyYawnParams(this.nextStep());
+    const scale = Math.min(1.25, gainScale);
+    const t = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const lp = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(p.startHz, t);
+    osc.frequency.exponentialRampToValueAtTime(p.endHz, t + p.durationSec);
+
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(p.filterHz, t);
+
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(Math.max(0.002, p.peakGain * scale), t + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + p.durationSec);
+
+    osc.connect(lp);
+    lp.connect(gain);
+    gain.connect(dry);
+    osc.start(t);
+    osc.stop(t + p.durationSec + 0.02);
+  }
+
+  // Ethereal pentatonic harmonic shimmer when mushroom power poles, substations, or beacons link
+  public playBioMyceliumChime(gainScale: number = 1.0): void {
+    if (!Number.isFinite(gainScale) || gainScale <= 0.02) return;
+    if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;
+    const now = this.nowMs();
+    if (!canTriggerVoice(this.lastBioMyceliumChimeMs, now, 140)) return;
+    this.lastBioMyceliumChimeMs = now;
+
+    this.initContext();
+    const dry = this.getSfxNode();
+    if (!this.ctx || !dry) return;
+
+    const p = computeBioMyceliumChimeParams(this.nextStep());
+    const scale = Math.min(1.25, gainScale);
+    const t = this.ctx.currentTime;
+
+    for (let i = 0; i < 3; i++) {
+      const st = t + i * 0.024;
+      const noteHz = i === 0 ? p.rootHz : i === 1 ? p.fifthHz : p.octaveHz;
+      const gainWeight = i === 0 ? 1.0 : i === 1 ? 0.55 : 0.3;
+      const osc = this.ctx.createOscillator();
+      const lp = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(noteHz, st);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2800, st);
+      gain.gain.setValueAtTime(0.001, st);
+      gain.gain.linearRampToValueAtTime(
+        Math.max(0.002, p.peakGain * scale * gainWeight),
+        st + 0.018
+      );
+      gain.gain.exponentialRampToValueAtTime(0.001, st + p.durationSec);
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(dry);
+      if (this.reverbInput) gain.connect(this.reverbInput);
+      osc.start(st);
+      osc.stop(st + p.durationSec + 0.02);
+    }
+  }
+
+  private fadeOutBioBeeHum(timeConstant: number = 0.14): void {
+    if (!this.bioBeeHumGain || !this.ctx || this.ctx.state === 'closed') return;
+    try {
+      this.bioBeeHumGain.gain.setTargetAtTime(0, this.ctx.currentTime, timeConstant);
+    } catch {
+      // Ignore AudioParam timing errors during suspend/close transitions
+    }
+  }
+
+  /**
+   * Gentle warm bandpass bee-buzz drone when bees are actively flying in Living Bio-World mode.
+   * Zero allocations in steady-state updates; ramps cleanly to 0 when paused, muted, Classic mode, or idle.
+   */
+  public updateCapytorioBioBeeHum(
+    activeBeeCount: number,
+    isBioTheme: boolean,
+    isInCapytorio: boolean
+  ): void {
+    if (!this.ctx || !this.musicBus) return;
+    const mix = computeBioBeeAmbientMix(
+      activeBeeCount,
+      isBioTheme,
+      isInCapytorio && !this.isGamePaused,
+      this.isMuted || this.mixer.musicVolume <= 0.005
+    );
+
+    if (mix.targetGain <= 0) {
+      this.fadeOutBioBeeHum(0.14);
+      return;
+    }
+
+    if (!this.bioBeeHumGain) {
+      try {
+        const oscA = this.ctx.createOscillator();
+        const oscB = this.ctx.createOscillator();
+        const filter = this.ctx.createBiquadFilter();
+        const gain = this.ctx.createGain();
+
+        oscA.type = 'triangle';
+        oscA.frequency.value = mix.baseHz;
+        oscB.type = 'sine';
+        oscB.frequency.value = mix.harmonicHz;
+
+        filter.type = 'bandpass';
+        filter.frequency.value = mix.filterHz;
+        filter.Q.value = mix.filterQ;
+
+        gain.gain.value = 0;
+
+        oscA.connect(filter);
+        oscB.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.musicBus);
+
+        oscA.start();
+        oscB.start();
+
+        this.bioBeeHumOscA = oscA;
+        this.bioBeeHumOscB = oscB;
+        this.bioBeeHumFilter = filter;
+        this.bioBeeHumGain = gain;
+      } catch {
+        return;
+      }
+    }
+
+    try {
+      const t = this.ctx.currentTime;
+      this.bioBeeHumOscA?.frequency.setTargetAtTime(mix.baseHz, t, 0.22);
+      this.bioBeeHumOscB?.frequency.setTargetAtTime(mix.harmonicHz, t, 0.22);
+      this.bioBeeHumFilter?.frequency.setTargetAtTime(mix.filterHz, t, 0.22);
+      this.bioBeeHumFilter?.Q.setTargetAtTime(mix.filterQ, t, 0.22);
+      this.bioBeeHumGain?.gain.setTargetAtTime(mix.targetGain, t, 0.24);
+    } catch {
+      // Ignore AudioParam state errors during suspend/close transitions
+    }
+  }
+
   public playUfoTouchdown(): void {
     if (this.isMuted || this.isGamePaused || this.mixer.sfxVolume <= 0.005) return;
     this.initContext();
@@ -2700,6 +3121,17 @@ class CapyAudioService {
     this.factoryHumGain = null;
 
     try {
+      this.bioBeeHumOscA?.stop();
+      this.bioBeeHumOscB?.stop();
+    } catch {
+      // Ignore already-stopped oscillators
+    }
+    this.bioBeeHumOscA = null;
+    this.bioBeeHumOscB = null;
+    this.bioBeeHumFilter = null;
+    this.bioBeeHumGain = null;
+
+    try {
       this.cosmicDroneOscA?.stop();
       this.cosmicDroneOscB?.stop();
     } catch {
@@ -2757,9 +3189,11 @@ class CapyAudioService {
       clearTimeout(this.pendingContextInitTimer);
       this.pendingContextInitTimer = null;
     }
-    if (this.pendingContextIdleId !== null && typeof window !== 'undefined') {
-      const win = window as Window & { cancelIdleCallback?: (id: number) => void };
-      win.cancelIdleCallback?.(this.pendingContextIdleId);
+    if (this.pendingContextIdleId !== null) {
+      if (typeof window !== 'undefined') {
+        const win = window as Window & { cancelIdleCallback?: (id: number) => void };
+        win.cancelIdleCallback?.(this.pendingContextIdleId);
+      }
       this.pendingContextIdleId = null;
     }
     if (this.visibilityChangeHandler && typeof document !== 'undefined') {
