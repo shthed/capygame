@@ -1879,6 +1879,9 @@ export class CapytorioFluidNetwork {
       link.fluidId = seg?.fluidId ?? null;
     }
 
+    if (this.boxes.length > 0 && this.segments.length > 0) {
+      this.syncFluidBoxesToMachines();
+    }
     this.dirty = false;
     this.revision++;
   }

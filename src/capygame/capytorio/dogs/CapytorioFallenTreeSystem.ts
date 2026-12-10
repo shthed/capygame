@@ -46,6 +46,10 @@ export interface CapytorioFallenTree {
   settled: boolean; // True when resting (wakes immediately on nudge)
   ageSec: number;
   nudgeCooldownSec: number;
+  // Runtime-only settled belt-check cache (never serialized)
+  _settledBeltTopoRev?: number;
+  _settledLx?: number;
+  _settledLz?: number;
 }
 
 export interface CapytorioFallenTreeSerialized {
@@ -160,6 +164,8 @@ const _canopyScratch = { x: 0, y: 0, z: 0 };
 const _canopyColScratch = { x: 0, y: 0, z: 0 };
 const _midAScratch = { x: 0, z: 0 };
 const _midBScratch = { x: 0, z: 0 };
+let _pairMidXScratch = new Float64Array(MAX_CAPYTORIO_FALLEN_TREES);
+let _pairMidZScratch = new Float64Array(MAX_CAPYTORIO_FALLEN_TREES);
 const _treePushScratch = createCirclePushScratch();
 
 /**
@@ -346,7 +352,8 @@ export function spawnFallenTreeFromHarvest(
 export function stepFallenTrees(
   fallenTrees: CapytorioFallenTree[],
   dt: number,
-  callbacks: CapytorioFallenTreeStepCallbacks
+  callbacks: CapytorioFallenTreeStepCallbacks,
+  beltTopoRev?: number
 ): void {
   const count = fallenTrees.length;
   if (count === 0) return;
@@ -365,6 +372,18 @@ export function stepFallenTrees(
       t.nudgeCooldownSec = Math.max(0, t.nudgeCooldownSec - dt);
     }
 
+    // Fast path for settled trees: skip trig + belt grid lookup when neither belt topology nor
+    // the tree's resting position has changed since the last clean belt-free check.
+    if (
+      t.settled &&
+      beltTopoRev !== undefined &&
+      t._settledBeltTopoRev === beltTopoRev &&
+      t._settledLx === t.lx &&
+      t._settledLz === t.lz
+    ) {
+      continue;
+    }
+
     // Check if resting on a live transport belt — belts continuously roll logs along!
     if (callbacks.sampleBeltPushAt && t.hasLanded) {
       computeFallenTreeMidpoint(t, _midAScratch);
@@ -375,10 +394,16 @@ export function stepFallenTrees(
         t.vx += (bvx * 0.72 - t.vx) * Math.min(1, dt * 3.2);
         t.vz += (bvz * 0.72 - t.vz) * Math.min(1, dt * 3.2);
         t.settled = false;
+        t._settledBeltTopoRev = undefined;
+      } else if (t.settled && beltTopoRev !== undefined) {
+        t._settledBeltTopoRev = beltTopoRev;
+        t._settledLx = t.lx;
+        t._settledLz = t.lz;
       }
     }
 
     if (t.settled) continue;
+    t._settledBeltTopoRev = undefined;
     anyActive = true;
 
     const restGroundY = 0.42 * t.treeScale;
@@ -426,14 +451,19 @@ export function stepFallenTrees(
 
     // Vertical bounce above ground resting radius
     if (t.y > restGroundY || t.vy !== 0) {
+      const prevY = t.y;
+      const prevVy = t.vy;
       t.vy -= gravity * dt;
       t.y += t.vy * dt;
       if (t.y <= restGroundY) {
         t.y = restGroundY;
-        if (t.vy < -0.75) {
-          t.vy = -t.vy * 0.36;
+        const impactSpeed = Math.sqrt(
+          prevVy * prevVy + 2 * gravity * Math.max(0, prevY - restGroundY)
+        );
+        if (impactSpeed > 0.75) {
+          t.vy = impactSpeed * 0.36;
           // Secondary ground bounce can jar loose an orange too
-          if (t.orangesRemaining > 0 && Math.abs(t.vy) > 0.65) {
+          if (t.orangesRemaining > 0 && t.vy > 0.65) {
             popOrangeFromFallenTree(t, callbacks.spawnFallenOrange, 0.9, 0.65);
           }
         } else {
@@ -521,7 +551,8 @@ export function stepFallenTrees(
           if (vn < 0) {
             t.vx -= 1.55 * vn * sepX;
             t.vz -= 1.55 * vn * sepZ;
-            t.yawVel += (sepX * axisZ - sepZ * axisX) * 1.4;
+            const impactScale = -vn < 1 ? -vn : 1;
+            t.yawVel += (sepX * axisZ - sepZ * axisX) * 1.4 * impactScale;
           }
         }
       }
@@ -559,7 +590,8 @@ export function stepFallenTrees(
           if (vn < 0) {
             t.vx -= 1.45 * vn * _treePushScratch.nx;
             t.vz -= 1.45 * vn * _treePushScratch.nz;
-            t.yawVel += (_treePushScratch.nx * axisZ - _treePushScratch.nz * axisX) * 1.25;
+            const impactScale = -vn < 1 ? -vn : 1;
+            t.yawVel += (_treePushScratch.nx * axisZ - _treePushScratch.nz * axisX) * 1.25 * impactScale;
           }
         }
 
@@ -575,7 +607,8 @@ export function stepFallenTrees(
           if (vn < 0) {
             t.vx -= 1.5 * vn * _treePushScratch.nx;
             t.vz -= 1.5 * vn * _treePushScratch.nz;
-            t.yawVel += (_treePushScratch.nx * axisZ - _treePushScratch.nz * axisX) * 1.3;
+            const impactScale = -vn < 1 ? -vn : 1;
+            t.yawVel += (_treePushScratch.nx * axisZ - _treePushScratch.nz * axisX) * 1.3 * impactScale;
           }
         }
       }
@@ -600,48 +633,69 @@ export function stepFallenTrees(
 
   // Pairwise rolling tree collisions so felled trees knock into each other like bowling logs
   if (anyActive && count > 1) {
+    if (_pairMidXScratch.length < count) {
+      _pairMidXScratch = new Float64Array(Math.max(count, MAX_CAPYTORIO_FALLEN_TREES));
+      _pairMidZScratch = new Float64Array(Math.max(count, MAX_CAPYTORIO_FALLEN_TREES));
+    }
+    let landedUnsettled = 0;
     for (let i = 0; i < count; i++) {
-      const a = fallenTrees[i];
-      if (!a.hasLanded) continue;
-      computeFallenTreeMidpoint(a, _midAScratch);
-      const radA = 0.78 * a.treeScale;
-      for (let j = i + 1; j < count; j++) {
-        const b = fallenTrees[j];
-        if (!b.hasLanded) continue;
-        if (a.settled && b.settled) continue;
-        computeFallenTreeMidpoint(b, _midBScratch);
-        const minSep = radA + 0.78 * b.treeScale;
-        let dx = _midBScratch.x - _midAScratch.x;
-        let dz = _midBScratch.z - _midAScratch.z;
-        const distSq = dx * dx + dz * dz;
-        if (distSq < minSep * minSep) {
-          const dist = Math.sqrt(distSq);
-          if (dist < 1e-4) {
-            const ang = ((a.uid + b.uid) * 2.399963) % TWO_PI;
-            dx = Math.cos(ang);
-            dz = Math.sin(ang);
-          } else {
-            dx /= dist;
-            dz /= dist;
-          }
-          const overlap = (minSep - dist) * 0.45;
-          a.lx -= dx * overlap;
-          a.lz -= dz * overlap;
-          b.lx += dx * overlap;
-          b.lz += dz * overlap;
+      const t = fallenTrees[i];
+      if (!t.hasLanded) continue;
+      computeFallenTreeMidpoint(t, _midAScratch);
+      _pairMidXScratch[i] = _midAScratch.x;
+      _pairMidZScratch[i] = _midAScratch.z;
+      if (!t.settled) landedUnsettled++;
+    }
+    if (landedUnsettled > 0) {
+      for (let i = 0; i < count; i++) {
+        const a = fallenTrees[i];
+        if (!a.hasLanded) continue;
+        const radA = 0.78 * a.treeScale;
+        const ax = _pairMidXScratch[i];
+        const az = _pairMidZScratch[i];
+        for (let j = i + 1; j < count; j++) {
+          const b = fallenTrees[j];
+          if (!b.hasLanded) continue;
+          if (a.settled && b.settled) continue;
+          const minSep = radA + 0.78 * b.treeScale;
+          let dx = _pairMidXScratch[j] - ax;
+          let dz = _pairMidZScratch[j] - az;
+          const distSq = dx * dx + dz * dz;
+          if (distSq < minSep * minSep) {
+            const dist = Math.sqrt(distSq);
+            if (dist < 1e-4) {
+              const ang = ((a.uid + b.uid) * 2.399963) % TWO_PI;
+              dx = Math.cos(ang);
+              dz = Math.sin(ang);
+            } else {
+              dx /= dist;
+              dz /= dist;
+            }
+            const overlap = (minSep - dist) * 0.45;
+            a.lx -= dx * overlap;
+            a.lz -= dz * overlap;
+            b.lx += dx * overlap;
+            b.lz += dz * overlap;
+            _pairMidXScratch[i] -= dx * overlap;
+            _pairMidZScratch[i] -= dz * overlap;
+            _pairMidXScratch[j] += dx * overlap;
+            _pairMidZScratch[j] += dz * overlap;
 
-          // Transfer momentum along contact normal
-          const rvx = b.vx - a.vx;
-          const rvz = b.vz - a.vz;
-          const relN = rvx * dx + rvz * dz;
-          if (relN < 0) {
-            const impulse = -0.68 * relN;
-            a.vx -= dx * impulse;
-            a.vz -= dz * impulse;
-            b.vx += dx * impulse;
-            b.vz += dz * impulse;
-            a.settled = false;
-            b.settled = false;
+            // Transfer momentum along contact normal
+            const rvx = b.vx - a.vx;
+            const rvz = b.vz - a.vz;
+            const relN = rvx * dx + rvz * dz;
+            if (relN < 0) {
+              const impulse = -0.68 * relN;
+              a.vx -= dx * impulse;
+              a.vz -= dz * impulse;
+              b.vx += dx * impulse;
+              b.vz += dz * impulse;
+              a.settled = false;
+              b.settled = false;
+              a._settledBeltTopoRev = undefined;
+              b._settledBeltTopoRev = undefined;
+            }
           }
         }
       }

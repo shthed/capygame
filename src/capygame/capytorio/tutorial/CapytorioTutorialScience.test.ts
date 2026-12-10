@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   CapytorioFactoryEngine,
   capytorioGridToWorldX,
@@ -141,10 +143,48 @@ interface SerializedTutorialCheckpoint {
 let cachedSeed424242FreeBuildStarter: SerializedTutorialCheckpoint | null = null;
 let cachedSeed424242FreeBuildStarterAndCoal: SerializedTutorialCheckpoint | null = null;
 
+function loadDiskTutorialCheckpoint(name: string): SerializedTutorialCheckpoint | null {
+  const dir = process.env.CAPY_TUTORIAL_CHECKPOINT_DIR?.trim();
+  if (!dir) return null;
+  try {
+    const raw = fs.readFileSync(path.join(dir, `${name}.json`), 'utf8');
+    const parsed = JSON.parse(raw) as SerializedTutorialCheckpoint;
+    if (
+      parsed &&
+      typeof parsed.saveJson === 'string' &&
+      parsed.hero &&
+      typeof parsed.hero.x === 'number' &&
+      typeof parsed.hero.z === 'number'
+    ) {
+      return parsed;
+    }
+  } catch {
+    // Cache miss or concurrent shard hasn't finished writing yet
+  }
+  return null;
+}
+
+function saveDiskTutorialCheckpoint(name: string, cp: SerializedTutorialCheckpoint): void {
+  const dir = process.env.CAPY_TUTORIAL_CHECKPOINT_DIR?.trim();
+  if (!dir) return;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const tmpPath = path.join(dir, `${name}.${process.pid}.${Date.now()}.tmp`);
+    const finalPath = path.join(dir, `${name}.json`);
+    fs.writeFileSync(tmpPath, JSON.stringify(cp), 'utf8');
+    fs.renameSync(tmpPath, finalPath);
+  } catch {
+    // Non-fatal: concurrent shard race or read-only tmpdir
+  }
+}
+
 function cloneSeed424242FreeBuildStarter(): {
   engine: CapytorioFactoryEngine;
   hero: { x: number; z: number };
 } {
+  if (!cachedSeed424242FreeBuildStarter) {
+    cachedSeed424242FreeBuildStarter = loadDiskTutorialCheckpoint('seed424242-freebuild-starter');
+  }
   if (!cachedSeed424242FreeBuildStarter) {
     const engine = createEngineForSeed(424242);
     engine.freeBuildMode = true;
@@ -154,6 +194,7 @@ function cloneSeed424242FreeBuildStarter(): {
       saveJson: JSON.stringify(engine.serialize()),
       hero: { x: starter.hero.x, z: starter.hero.z },
     };
+    saveDiskTutorialCheckpoint('seed424242-freebuild-starter', cachedSeed424242FreeBuildStarter);
   }
   const cloned = createEngineForSeed(424242);
   cloned.hydrate(JSON.parse(cachedSeed424242FreeBuildStarter.saveJson));
@@ -168,6 +209,11 @@ function cloneSeed424242FreeBuildStarterAndCoal(): {
   engine: CapytorioFactoryEngine;
   hero: { x: number; z: number };
 } {
+  if (!cachedSeed424242FreeBuildStarterAndCoal) {
+    cachedSeed424242FreeBuildStarterAndCoal = loadDiskTutorialCheckpoint(
+      'seed424242-freebuild-starter-coal'
+    );
+  }
   if (!cachedSeed424242FreeBuildStarterAndCoal) {
     const { engine, hero } = cloneSeed424242FreeBuildStarter();
     const coalRunner = new CapytorioCoalPowerTutorialRunner(engine, {
@@ -186,6 +232,10 @@ function cloneSeed424242FreeBuildStarterAndCoal(): {
       saveJson: JSON.stringify(engine.serialize()),
       hero: { x: hero.x, z: hero.z },
     };
+    saveDiskTutorialCheckpoint(
+      'seed424242-freebuild-starter-coal',
+      cachedSeed424242FreeBuildStarterAndCoal
+    );
   }
   const cloned = createEngineForSeed(424242);
   cloned.hydrate(JSON.parse(cachedSeed424242FreeBuildStarterAndCoal.saveJson));
@@ -798,22 +848,13 @@ test('Science runner queueMilitaryPrereqs adopts active prereq and disarms when 
 
 test('Science & Labs tutorial completes in Free Build Mode with 0 UFO/pocket items and supports pause, tutorialSausageDogPause sync, and Undo + Resume', () => {
   try {
-    const engine = createEngineForSeed(424242);
+    const { engine, hero } = cloneSeed424242FreeBuildStarter();
     engine.freeBuildMode = true;
     engine.takeLandingPadItemsToPocket();
     const pocket = (engine as unknown as { pocketItems: Record<string, number> }).pocketItems;
     for (const k of Object.keys(pocket)) {
       delete pocket[k];
     }
-
-    const hero = {
-      x: capytorioGridToWorldX(0) - CAPYTORIO_WORLD_ORIGIN_X,
-      z: capytorioGridToWorldZ(4) - CAPYTORIO_WORLD_ORIGIN_Z,
-    };
-    const starter = runStarterToCompletion(engine, 6500);
-    assert.equal(starter.status, 'completed');
-    hero.x = starter.hero.x;
-    hero.z = starter.hero.z;
 
     const runner = new CapytorioTutorialScienceRunner(
       engine,

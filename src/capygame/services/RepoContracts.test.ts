@@ -1901,22 +1901,34 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
   const {
     ALL_UNIT_SUITES,
     CI_SMOKE_SUITES,
+    DEFAULT_FAST_SLOW_REVIEW_MS,
+    DEFAULT_FAST_TEST_TIMEOUT_MS,
+    DEFAULT_HEAVY_SLOW_REVIEW_MS,
+    DEFAULT_HEAVY_TEST_TIMEOUT_MS,
     FAST_UNIT_SUITES,
     HEAVY_TUTORIAL_SUITES,
     extractTopLevelTestPatterns,
     parseCliArgs,
     partitionSuitesForWorkers,
     resolveSuiteGroup,
+    resolveTestTimeBudgetMs,
   } = (await import(`file://${runnerPath}`)) as {
     ALL_UNIT_SUITES: string[];
     CI_SMOKE_SUITES: string[];
+    DEFAULT_FAST_SLOW_REVIEW_MS: number;
+    DEFAULT_FAST_TEST_TIMEOUT_MS: number;
+    DEFAULT_HEAVY_SLOW_REVIEW_MS: number;
+    DEFAULT_HEAVY_TEST_TIMEOUT_MS: number;
     FAST_UNIT_SUITES: string[];
     HEAVY_TUTORIAL_SUITES: string[];
     extractTopLevelTestPatterns: (filePath: string) => Array<{ pattern: string; label: string }> | null;
     parseCliArgs: (args: string[]) => {
       bail: boolean;
+      failOnSlow: boolean;
       verbose: boolean;
       workers?: number;
+      testTimeoutMs?: number;
+      slowTestMs?: number;
       groups: string[];
       explicitFiles: string[];
     };
@@ -1926,6 +1938,10 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
       weightOverrides?: Record<string, number> | null
     ) => string[][];
     resolveSuiteGroup: (group: string) => string[];
+    resolveTestTimeBudgetMs: (
+      relFile: string,
+      options?: { testTimeoutMs?: number; slowTestMs?: number }
+    ) => { timeoutMs: number; slowReviewMs: number };
   };
 
   const modPath = path.resolve(root, 'scripts/test-changed.mjs');
@@ -1997,15 +2013,42 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
     assert.equal(uniquePatterns.size, patterns.length, `Shard patterns must be unique in ${heavySuite}`);
   }
 
-  // CLI argument parser supports --bail/-b and rejects unknown or malformed flags
-  const parsedBail = parseCliArgs(['--group=fast', '--bail', '--workers=4', '-v']);
+  // CLI argument parser supports --bail/-b, per-test timeouts, slow-review budgets, and rejects malformed flags
+  const parsedBail = parseCliArgs([
+    '--group=fast',
+    '--bail',
+    '--workers=4',
+    '-v',
+    '--test-timeout-ms=30000',
+    '--slow-test-ms=8000',
+    '--fail-on-slow',
+  ]);
   assert.equal(parsedBail.bail, true);
+  assert.equal(parsedBail.failOnSlow, true);
   assert.equal(parsedBail.verbose, true);
   assert.equal(parsedBail.workers, 4);
+  assert.equal(parsedBail.testTimeoutMs, 30000);
+  assert.equal(parsedBail.slowTestMs, 8000);
   assert.deepEqual(parsedBail.groups, ['fast']);
   assert.equal(parseCliArgs(['-b']).bail, true);
+  assert.equal(parseCliArgs(['--test-timeout-ms=0']).testTimeoutMs, 0);
   assert.throws(() => parseCliArgs(['--unknown-flag']), /Unknown CLI option/);
   assert.throws(() => parseCliArgs(['--workers=0']), /Invalid --workers/);
+  assert.throws(() => parseCliArgs(['--test-timeout-ms=-1']), /Invalid --test-timeout-ms/);
+  assert.throws(() => parseCliArgs(['--slow-test-ms=-5']), /Invalid --slow-test-ms/);
+
+  // Per-test time budgets apply distinct fast vs heavy tutorial defaults and honor explicit overrides
+  const fastBudget = resolveTestTimeBudgetMs('src/capygame/services/RepoContracts.test.ts');
+  assert.equal(fastBudget.timeoutMs, DEFAULT_FAST_TEST_TIMEOUT_MS);
+  assert.equal(fastBudget.slowReviewMs, DEFAULT_FAST_SLOW_REVIEW_MS);
+  const heavyBudget = resolveTestTimeBudgetMs(HEAVY_TUTORIAL_SUITES[0]);
+  assert.equal(heavyBudget.timeoutMs, DEFAULT_HEAVY_TEST_TIMEOUT_MS);
+  assert.equal(heavyBudget.slowReviewMs, DEFAULT_HEAVY_SLOW_REVIEW_MS);
+  const overrideBudget = resolveTestTimeBudgetMs(HEAVY_TUTORIAL_SUITES[0], {
+    testTimeoutMs: 15000,
+    slowTestMs: 5000,
+  });
+  assert.deepEqual(overrideBudget, { timeoutMs: 15000, slowReviewMs: 5000 });
 
   // Audio-only change runs both AudioSynthesisMath.test.ts and AudioAndNativeBridge.test.ts
   assert.deepEqual(selectTestSuitesForFiles(['src/capygame/services/AudioService.ts']).suites, [

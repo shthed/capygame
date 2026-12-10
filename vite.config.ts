@@ -204,9 +204,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.116.3';
+      : '1.116.4';
   } catch {
-    return '1.116.3';
+    return '1.116.4';
   }
 })();
 
@@ -380,6 +380,9 @@ export default defineConfig(({ command }) => {
           if (norm.includes('/src/capygame/capytorio/bio/')) {
             return 'worker-capytorio-bio-sim';
           }
+          if (norm.includes('/src/capygame/capytorio/belt/')) {
+            return 'worker-capytorio-belt-planner';
+          }
           if (norm.includes('/src/capygame/capytorio/space/')) {
             return 'worker-capytorio-space';
           }
@@ -550,6 +553,8 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/capytorio/networks/CapytorioSurfaceTileLayer.ts') ||
               norm.includes('/src/capygame/capytorio/networks/CapytorioStatsHistory.ts') ||
               norm.includes('/src/capygame/capytorio/sim/CapytorioBeltTransportLine.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioPollutionGrid.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioSpoilageSystem.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioSmartDragPlanner.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioSmartDragController.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioLogisticsMath.ts') ||

@@ -113,96 +113,91 @@ function buildStage1BaysForScope(
     bays.push(synthesizeLabArrayBay(SCIENCE_LAB_TARGET_COUNT, policy));
   }
 
-  // Synthesize stage bays with exact factorio-balanced ratios (and skip any recipe already met by live adopted rows!)
-  const hasGearsAdopted = (adoptedMachineCounts.get('iron_gear_wheel') ?? 0) >= 4;
-  const needGears =
-    !hasGearsAdopted && (scope === 'red_only' || scope === 'green_only' || scope === 'red_and_green');
+  // Synthesize stage bays with exact factorio-balanced ratios (and skip science bays already built!)
+  const needRed =
+    (scope === 'red_only' || scope === 'red_and_green') &&
+    (adoptedMachineCounts.get('automation_science_pack') ?? 0) < 4;
+  const needGreen =
+    (scope === 'green_only' || scope === 'red_and_green') &&
+    (adoptedMachineCounts.get('logistic_science_pack') ?? 0) < 4;
+  // Starter Mall gear/belt/inserter/circuit assemblers dump into mall chests rather than belting onto the
+  // Science spine, so any newly built Red or Green Science bay must synthesize its dedicated spine feeders.
+  const needGears = needRed || needGreen;
 
-  if (scope === 'red_only' || scope === 'red_and_green') {
-    if ((adoptedMachineCounts.get('automation_science_pack') ?? 0) < 4) {
-      bays.push(
-        synthesizeDualRowMirroredBay({
-          recipeId: 'automation_science_pack',
-          outputItemId: 'automation_science_pack',
-          solidInputs: [
-            { itemId: 'copper_plate', ratePerSec: 1.0 },
-            { itemId: 'iron_gear_wheel', ratePerSec: 1.0 },
-          ],
-          outputRatePerSec: 1.0,
-          machineCount: 10,
-          policy,
-          labelPrefix: 'Red Science',
-          thought:
-            'Ten mirrored Red Science assemblers sit flush against the slim corridor, sharing a half-belt of Copper + Gears and returning Red Science straight up to the Labs!',
-        })
-      );
-    }
+  if (needRed) {
+    bays.push(
+      synthesizeDualRowMirroredBay({
+        recipeId: 'automation_science_pack',
+        outputItemId: 'automation_science_pack',
+        solidInputs: [
+          { itemId: 'copper_plate', ratePerSec: 1.0 },
+          { itemId: 'iron_gear_wheel', ratePerSec: 1.0 },
+        ],
+        outputRatePerSec: 1.0,
+        machineCount: 10,
+        policy,
+        labelPrefix: 'Red Science',
+        thought:
+          'Ten mirrored Red Science assemblers sit flush against the slim corridor, sharing a half-belt of Copper + Gears and returning Red Science straight up to the Labs!',
+      })
+    );
   }
 
-  if (scope === 'green_only' || scope === 'red_and_green') {
-    if ((adoptedMachineCounts.get('logistic_science_pack') ?? 0) < 4) {
-      bays.push(
-        synthesizeDualRowMirroredBay({
-          recipeId: 'logistic_science_pack',
-          outputItemId: 'logistic_science_pack',
-          solidInputs: [
-            { itemId: 'transport_belt', ratePerSec: 1.0 },
-            { itemId: 'inserter', ratePerSec: 1.0 },
-          ],
-          outputRatePerSec: 1.0,
-          machineCount: 12,
-          policy,
-          labelPrefix: 'Green Science',
-          thought:
-            'Twelve mirrored Green Science assemblers sit directly above their Belt & Inserter feeders, keeping return belts short, straight, and infinitely extendable outward!',
-        })
-      );
-    }
+  if (needGreen) {
+    bays.push(
+      synthesizeDualRowMirroredBay({
+        recipeId: 'logistic_science_pack',
+        outputItemId: 'logistic_science_pack',
+        solidInputs: [
+          { itemId: 'transport_belt', ratePerSec: 1.0 },
+          { itemId: 'inserter', ratePerSec: 1.0 },
+        ],
+        outputRatePerSec: 1.0,
+        machineCount: 12,
+        policy,
+        labelPrefix: 'Green Science',
+        thought:
+          'Twelve mirrored Green Science assemblers sit directly above their Belt & Inserter feeders, keeping return belts short, straight, and infinitely extendable outward!',
+      })
+    );
 
-    const hasBeltAndInserter =
-      (adoptedMachineCounts.get('transport_belt') ?? 0) >= 2 &&
-      (adoptedMachineCounts.get('inserter') ?? 0) >= 2;
-    if (!hasBeltAndInserter) {
-      bays.push(
-        synthesizePairedSharedInputBay({
-          recipeA: 'transport_belt',
-          outputItemA: 'transport_belt',
-          outputRateA: 2.0,
-          countA: 2,
-          recipeB: 'inserter',
-          outputItemB: 'inserter',
-          outputRateB: 2.0,
-          countB: 2,
-          sharedInputs: [
-            { itemId: 'iron_plate', ratePerSec: 4.0 },
-            { itemId: 'iron_gear_wheel', ratePerSec: 4.0 },
-          ],
-          uniqueInputB: { itemId: 'electronic_circuit', ratePerSec: 2.0 },
-          policy,
-          thought:
-            'Transport Belt and Inserter rows pair back-to-back around shared Iron Plate and Iron Gear belts, keeping both rows flush on the corridor and expandable outward.',
-        })
-      );
-    }
+    bays.push(
+      synthesizePairedSharedInputBay({
+        recipeA: 'transport_belt',
+        outputItemA: 'transport_belt',
+        outputRateA: 2.0,
+        countA: 2,
+        recipeB: 'inserter',
+        outputItemB: 'inserter',
+        outputRateB: 2.0,
+        countB: 2,
+        sharedInputs: [
+          { itemId: 'iron_plate', ratePerSec: 4.0 },
+          { itemId: 'iron_gear_wheel', ratePerSec: 4.0 },
+        ],
+        uniqueInputB: { itemId: 'electronic_circuit', ratePerSec: 2.0 },
+        policy,
+        thought:
+          'Transport Belt and Inserter rows pair back-to-back around shared Iron Plate and Iron Gear belts, keeping both rows flush on the corridor and expandable outward.',
+      })
+    );
 
-    if ((adoptedMachineCounts.get('electronic_circuit') ?? 0) < 2) {
-      bays.push(
-        synthesizeDirectInsertionRatioBay({
-          producerRecipeId: 'copper_cable',
-          producerInputItem: 'copper_plate',
-          producerInputRatePerSec: 3.0,
-          consumerRecipeId: 'electronic_circuit',
-          consumerOutputItem: 'electronic_circuit',
-          consumerOutputRatePerSec: 2.0,
-          consumerExternalInputs: [{ itemId: 'iron_plate', ratePerSec: 2.0 }],
-          ratio: '3:2',
-          tileCount: 1,
-          policy,
-          thought:
-            'Classic 3:2 Copper Cable to Electronic Circuit direct insertion sits right below the Inserter row—zero cable belts and infinitely tileable outward!',
-        })
-      );
-    }
+    bays.push(
+      synthesizeDirectInsertionRatioBay({
+        producerRecipeId: 'copper_cable',
+        producerInputItem: 'copper_plate',
+        producerInputRatePerSec: 3.0,
+        consumerRecipeId: 'electronic_circuit',
+        consumerOutputItem: 'electronic_circuit',
+        consumerOutputRatePerSec: 2.0,
+        consumerExternalInputs: [{ itemId: 'iron_plate', ratePerSec: 2.0 }],
+        ratio: '3:2',
+        tileCount: 1,
+        policy,
+        thought:
+          'Classic 3:2 Copper Cable to Electronic Circuit direct insertion sits right below the Inserter row—zero cable belts and infinitely tileable outward!',
+      })
+    );
   }
 
   if (needGears) {
