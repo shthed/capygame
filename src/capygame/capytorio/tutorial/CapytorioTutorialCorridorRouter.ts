@@ -106,11 +106,15 @@ export function planCorridorHalfBeltMerge(
   portWorld: GridCoord,
   itemA: CapytorioItemId,
   itemB: CapytorioItemId,
-  beltTool: 'transport_belt' | 'fast_transport_belt' | 'express_transport_belt' | 'turbo_transport_belt' = 'transport_belt'
+  beltTool: 'transport_belt' | 'fast_transport_belt' | 'express_transport_belt' | 'turbo_transport_belt' = 'transport_belt',
+  insetFromEdge: number = 0
 ): CorridorHalfBeltMergePlan {
   const local = worldToSpineLocal(segment, portWorld.gx, portWorld.gz);
   const mergeS = local.s;
-  const mergeT = side === 'A' ? segment.corridorWidth - 1 : 0;
+  const edgeT = side === 'A' ? segment.corridorWidth - 1 : 0;
+  const safeInset =
+    insetFromEdge > 0 && segment.corridorWidth >= insetFromEdge + 2 ? insetFromEdge : 0;
+  const mergeT = side === 'A' ? edgeT - safeInset : edgeT + safeInset;
   const mergeDir: CapytorioDirection = side === 'A' ? segment.sideADir : segment.sideBDir;
 
   const mergeWorld = spineLocalToWorld(segment, mergeS, mergeT);
@@ -149,6 +153,19 @@ export function planCorridorHalfBeltMerge(
       dir: mergeDir,
     },
   ];
+  for (let step = 1; step <= safeInset; step++) {
+    const bridgeT = side === 'A' ? mergeT + step : mergeT - step;
+    const bridgeWorld = spineLocalToWorld(segment, mergeS, bridgeT);
+    machines.push({
+      kind: 'place_machine',
+      label: `${itemA}+${itemB} Half-Belt Feed`,
+      machineType: 'belt',
+      toolId: beltTool,
+      gx: bridgeWorld.gx,
+      gz: bridgeWorld.gz,
+      dir: mergeDir,
+    });
+  }
 
   return {
     mergeS,

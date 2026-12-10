@@ -2330,10 +2330,8 @@ test('Stage 6 regression: seed 777 with 16 solar panels @ 4x speed (dt=0.25, amb
   }
 });
 
-test('9-seed real-progression regression (live oil_refinery + shoreline offshore_pump -> Stage 4 -> Stage 5): zero fluid mixing, both water & heavy_oil taps live-connected, acid->PU emitted, Lab belts routed', () => {
+function runStage4To5RealProgressionRegression(seeds: readonly number[]): void {
   try {
-    const seeds = [421337, 42, 101, 777, 2026, 1337, 8888, 31415, 271828] as const;
-
     for (const seed of seeds) {
       const engine = createSurfaceEngine(seed);
       const { labAnchors, labStamp } = stagePowered8PackLabsAndStarterAnchor(engine);
@@ -2526,4 +2524,12 @@ test('9-seed real-progression regression (live oil_refinery + shoreline offshore
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }
+}
+
+test('Real-progression regression (core 5 seeds: live oil_refinery + offshore_pump -> Stage 4 -> Stage 5): zero fluid mixing, water & heavy_oil taps live-connected, acid->PU emitted, Lab belts routed', () => {
+  runStage4To5RealProgressionRegression([421337, 42, 101, 777, 2026]);
+});
+
+test('Real-progression regression (extended 4 seeds: live oil_refinery + offshore_pump -> Stage 4 -> Stage 5): zero fluid mixing, water & heavy_oil taps live-connected, acid->PU emitted, Lab belts routed', () => {
+  runStage4To5RealProgressionRegression([1337, 8888, 31415, 271828]);
 });

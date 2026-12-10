@@ -2556,32 +2556,56 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     const yellowOk = tel.yellowInLabs > 0 || this.observedYellowDelivered;
     const spaceOk = tel.spaceInLabs > 0 || this.observedSpaceDelivered;
 
+    const reqPacks = act.requiredPacks;
+    const isRedOnly =
+      act.stage === 'red_green' &&
+      reqPacks.length === 1 &&
+      reqPacks[0] === 'automation_science_pack';
+    const isGreenOnly =
+      act.stage === 'red_green' &&
+      reqPacks.length === 1 &&
+      reqPacks[0] === 'logistic_science_pack';
+
     const allReady =
-      act.stage === 'red_green'
-        ? redOk && greenOk
-        : act.stage === 'all_three'
-          ? redOk && greenOk && milOk
-          : act.stage === 'purple'
-            ? purpleOk
-            : act.stage === 'yellow'
-              ? yellowOk
-              : act.stage === 'space'
-                ? spaceOk
-                : redOk && greenOk && milOk && blueOk;
+      reqPacks.length > 0
+        ? reqPacks.every((pack) => {
+            if (pack === 'automation_science_pack') return redOk;
+            if (pack === 'logistic_science_pack') return greenOk;
+            if (pack === 'military_science_pack') return milOk;
+            if (pack === 'chemical_science_pack') return blueOk;
+            if (pack === 'production_science_pack') return purpleOk;
+            if (pack === 'utility_science_pack') return yellowOk;
+            if (pack === 'space_science_pack') return spaceOk;
+            return true;
+          })
+        : act.stage === 'red_green'
+          ? redOk && greenOk
+          : act.stage === 'all_three'
+            ? redOk && greenOk && milOk
+            : act.stage === 'purple'
+              ? purpleOk
+              : act.stage === 'yellow'
+                ? yellowOk
+                : act.stage === 'space'
+                  ? spaceOk
+                  : redOk && greenOk && milOk && blueOk;
 
     if (allReady) {
-      this.actionDetail =
-        act.stage === 'red_green'
-          ? `Red & Green Science flowing into ${tel.poweredLabs} powered Labs!`
-          : act.stage === 'all_three'
-            ? `Red, Green & Military Science online in ${tel.poweredLabs} powered Labs!`
-            : act.stage === 'purple'
-              ? `Production (Purple) Science flowing into ${tel.poweredLabs} powered Labs!`
-              : act.stage === 'yellow'
-                ? `Utility (Yellow) Science flowing into ${tel.poweredLabs} powered Labs!`
-                : act.stage === 'space'
-                  ? `Space (White) Science drop-poding cleanly into ${tel.poweredLabs} powered Labs!`
-                  : `All 4 Science Packs online in ${tel.poweredLabs} powered Labs (Red · Green · Mil · Blue)!`;
+      this.actionDetail = isRedOnly
+        ? `Red Science flowing into ${tel.poweredLabs} powered Labs!`
+        : isGreenOnly
+          ? `Green Science flowing into ${tel.poweredLabs} powered Labs!`
+          : act.stage === 'red_green'
+            ? `Red & Green Science flowing into ${tel.poweredLabs} powered Labs!`
+            : act.stage === 'all_three'
+              ? `Red, Green & Military Science online in ${tel.poweredLabs} powered Labs!`
+              : act.stage === 'purple'
+                ? `Production (Purple) Science flowing into ${tel.poweredLabs} powered Labs!`
+                : act.stage === 'yellow'
+                  ? `Utility (Yellow) Science flowing into ${tel.poweredLabs} powered Labs!`
+                  : act.stage === 'space'
+                    ? `Space (White) Science drop-poding cleanly into ${tel.poweredLabs} powered Labs!`
+                    : `All 4 Science Packs online in ${tel.poweredLabs} powered Labs (Red · Green · Mil · Blue)!`;
       this.advanceAction();
       return;
     }
@@ -2601,18 +2625,21 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       return;
     }
 
-    this.actionDetail =
-      act.stage === 'red_green'
-        ? `Watching Red (${tel.redInLabs}) & Green (${tel.greenInLabs}) packs reach Labs...`
-        : act.stage === 'all_three'
-          ? `Watching Red (${tel.redInLabs}), Green (${tel.greenInLabs}) & Military (${tel.militaryInLabs}) packs reach Labs...`
-          : act.stage === 'purple'
-            ? `Watching Production (Purple: ${tel.purpleInLabs}) packs reach Labs...`
-            : act.stage === 'yellow'
-              ? `Watching Utility (Yellow: ${tel.yellowInLabs}) packs reach Labs...`
-              : act.stage === 'space'
-                ? `Watching Space (White: ${tel.spaceInLabs}) drop-pod packs reach Labs...`
-                : `Watching Red (${tel.redInLabs}), Green (${tel.greenInLabs}), Mil (${tel.militaryInLabs}) & Blue (${tel.blueInLabs}) packs reach Labs...`;
+    this.actionDetail = isRedOnly
+      ? `Watching Red (${tel.redInLabs}) packs reach Labs...`
+      : isGreenOnly
+        ? `Watching Green (${tel.greenInLabs}) packs reach Labs...`
+        : act.stage === 'red_green'
+          ? `Watching Red (${tel.redInLabs}) & Green (${tel.greenInLabs}) packs reach Labs...`
+          : act.stage === 'all_three'
+            ? `Watching Red (${tel.redInLabs}), Green (${tel.greenInLabs}) & Military (${tel.militaryInLabs}) packs reach Labs...`
+            : act.stage === 'purple'
+              ? `Watching Production (Purple: ${tel.purpleInLabs}) packs reach Labs...`
+              : act.stage === 'yellow'
+                ? `Watching Utility (Yellow: ${tel.yellowInLabs}) packs reach Labs...`
+                : act.stage === 'space'
+                  ? `Watching Space (White: ${tel.spaceInLabs}) drop-pod packs reach Labs...`
+                  : `Watching Red (${tel.redInLabs}), Green (${tel.greenInLabs}), Mil (${tel.militaryInLabs}) & Blue (${tel.blueInLabs}) packs reach Labs...`;
   }
 
   private tickConfigureLandingPad(act: ScienceConfigureLandingPadAction): void {
@@ -2911,6 +2938,13 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       this.beltOrangeCleaner.isDetourActive() ||
       (act.kind !== 'drag_belt_line' && act.kind !== 'drag_pipe_line') ||
       (act.kind === 'drag_belt_line' && !this.beltExecutor.isActiveFor(act));
+    const orangeDetourRangeTiles =
+      act.kind === 'verify_science_labs' ||
+      act.kind === 'await_military_tech' ||
+      act.kind === 'await_oil_gathering_tech' ||
+      act.kind === 'await_blue_science_tech'
+        ? 140
+        : 36;
     if (
       this.beltOrangeCleaner.step(
         heroGrid.floatGx,
@@ -2918,7 +2952,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         PLACE_REACH_TILES,
         effDt,
         allowOrangeDetour,
-        this.beltOrangeCleanerCallbacks
+        this.beltOrangeCleanerCallbacks,
+        orangeDetourRangeTiles
       )
     ) {
       return this.getSnapshot();
