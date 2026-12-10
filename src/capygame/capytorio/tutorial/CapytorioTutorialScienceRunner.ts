@@ -137,6 +137,11 @@ function findRecipeProducingItem(itemId: CapytorioItemId): CapytorioRecipeId | n
   return findPocketCraftRecipe(itemId);
 }
 
+import {
+  planSpineStage1ScienceForEngine,
+  type Stage1ScienceScope,
+} from './CapytorioTutorialScienceSpineBridge';
+
 type RunnerStage =
   | 'idle'
   | 'bootstrap_starter'
@@ -153,6 +158,8 @@ type RunnerStage =
 
 type PowerAuditNextTarget = 'red_green_labs' | 'blue_science_wing' | 'expand_in_place';
 
+export type ScienceTutorialFocus = 'all' | 'red' | 'green' | 'military' | 'blue';
+
 export interface ScienceTutorialRunnerOptions {
   /** Optional synchronous Starter runner factory (used by tests & preloaded controllers without pulling Starter into the Science chunk). */
   createStarterRunner?: (
@@ -166,6 +173,8 @@ export interface ScienceTutorialRunnerOptions {
   ) => CapytorioAutopilotRunner;
   /** Optional stage cap: `'chemical'` (default full Red+Green+Mil+Blue pipeline) or `'military'` (stop after Military). */
   maxStage?: 'military' | 'chemical';
+  /** Optional focused single-science tutorial mode (`'red' | 'green' | 'military' | 'blue' | 'all'`). */
+  focusScience?: ScienceTutorialFocus;
 }
 
 export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner {
@@ -421,7 +430,95 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     // Existing Starter Factory detected -> adopt directly!
     this.adoptedStarter = true;
 
+    const focus = this.options.focusScience ?? 'all';
     const maxStage = this.options.maxStage ?? 'chemical';
+
+    if (focus === 'red') {
+      if (readiness.existingLabCount >= 4 && readiness.existingRedAssemblerCount >= 2) {
+        this.finishCompleted(
+          'Automation (Red) Science & Labs already online — Red Science is feeding your Labs!',
+          'Your Research Labs and Red Science bay are already running. Launch Green Science next or re-run Full Science to expand in-place!'
+        );
+        return this.getSnapshot();
+      }
+      if (this.maybeRunPowerAuditBefore('red_green_labs', 1.0)) {
+        return this.emitSnapshot();
+      }
+      this.beginRedGreenStage();
+      return this.emitSnapshot();
+    }
+
+    if (focus === 'green') {
+      if (readiness.existingLabCount >= 4 && readiness.existingGreenAssemblerCount >= 2) {
+        this.finishCompleted(
+          'Logistic (Green) Science already online — Green Science is feeding your Labs!',
+          'Your Green Science bay is already running. Launch Military or Chemical (Blue) Science next!'
+        );
+        return this.getSnapshot();
+      }
+      if (this.maybeRunPowerAuditBefore('red_green_labs', 1.4)) {
+        return this.emitSnapshot();
+      }
+      this.beginRedGreenStage();
+      return this.emitSnapshot();
+    }
+
+    if (focus === 'military') {
+      if (readiness.existingMilitaryAssemblerCount >= 2) {
+        this.finishCompleted(
+          'Military Science already online — Military packs are feeding your Labs!',
+          'Your Military Science wing is already automated. Launch Chemical (Blue) Science next!'
+        );
+        return this.getSnapshot();
+      }
+      if (readiness.existingLabCount < 4) {
+        if (this.maybeRunPowerAuditBefore('red_green_labs', 1.4)) {
+          return this.emitSnapshot();
+        }
+        this.beginRedGreenStage();
+        return this.emitSnapshot();
+      }
+      if (readiness.militaryTechReady) {
+        this.beginMilitaryStage();
+        return this.emitSnapshot();
+      }
+      this.enterMilitaryTechGateOnly();
+      return this.emitSnapshot();
+    }
+
+    if (focus === 'blue') {
+      if (readiness.existingBlueAssemblerCount >= 2) {
+        this.finishCompleted(
+          'Chemical (Blue) Science already online — Blue packs are feeding your Labs!',
+          'Your Oil Refinery and Chemical Science wing are already automated!'
+        );
+        return this.getSnapshot();
+      }
+      if (readiness.existingLabCount < 4) {
+        if (this.maybeRunPowerAuditBefore('red_green_labs', 1.4)) {
+          return this.emitSnapshot();
+        }
+        this.beginRedGreenStage();
+        return this.emitSnapshot();
+      }
+      if (readiness.blueScienceTechReady) {
+        if (this.maybeRunPowerAuditBefore('blue_science_wing', 2.2)) {
+          return this.emitSnapshot();
+        }
+        this.beginBlueScienceStage();
+        return this.emitSnapshot();
+      }
+      if (readiness.oilProcessingUnlocked) {
+        this.enterBlueScienceTechGate();
+        return this.emitSnapshot();
+      }
+      if (readiness.oilGatheringTechReady) {
+        this.beginOilGatheringStage();
+        return this.emitSnapshot();
+      }
+      this.enterOilGatheringTechGate();
+      return this.emitSnapshot();
+    }
 
     // If Red + Green + 4 Labs are already built on a re-run, advance directly to the next incomplete stage
     // or perform in-place Lab + Wing scaling once all 4 science colors are already online!
@@ -575,7 +672,12 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   }
 
   private beginRedGreenStage(): void {
-    const res = planRedGreenScienceForEngine(this.engine);
+    const focus = this.options.focusScience ?? 'all';
+    const scope: Stage1ScienceScope =
+      focus === 'red' ? 'red_only' : focus === 'green' ? 'green_only' : 'red_and_green';
+    const spineRes = planSpineStage1ScienceForEngine(this.engine, scope);
+    const res =
+      spineRes.ok && spineRes.plan ? spineRes : planRedGreenScienceForEngine(this.engine);
     if (!res.ok || !res.plan) {
       this.setStatus('blocked');
       this.blockedReason =
@@ -583,7 +685,13 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       return;
     }
     this.stage = 'red_green_labs';
-    this.plan = res.plan;
+    this.plan =
+      focus === 'red' || focus === 'green' || focus === 'blue'
+        ? {
+            ...res.plan,
+            phases: res.plan.phases.filter((p) => p.id !== 'science_military_gate'),
+          }
+        : res.plan;
     this.labAnchors = res.plan.labAnchors;
     this.labMilitaryPort = res.plan.labMilitaryPort;
     this.labBluePort = res.plan.labBluePort;
@@ -1247,17 +1355,50 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   }
 
   private handleStageCompleted(): void {
+    const focus = this.options.focusScience ?? 'all';
     if (this.stage === 'red_green_labs' || this.stage === 'await_military_tech') {
+      if (focus === 'red') {
+        this.finishCompleted(
+          'Automation (Red) Science & Labs Online — Red packs are feeding your Labs!',
+          'Your 8-pack-ready Lab array, shared Iron Gear bay, and Red Science line are running on a clean dual-sided spine. Launch Green Science next!'
+        );
+        return;
+      }
+      if (focus === 'green') {
+        this.finishCompleted(
+          'Logistic (Green) Science Online — Green packs are feeding your Labs!',
+          'Your 3:2 Circuits, paired Belt/Inserter bay, and Green Science line are running neatly along your factory spine. Launch Military or Blue Science next!'
+        );
+        return;
+      }
+      if (focus === 'blue') {
+        const readiness = inspectScienceFactoryReadiness(this.engine);
+        if (readiness.blueScienceTechReady) {
+          if (!this.maybeRunPowerAuditBefore('blue_science_wing', 2.2)) {
+            this.beginBlueScienceStage();
+          }
+        } else if (readiness.oilProcessingUnlocked) {
+          this.enterBlueScienceTechGate();
+        } else if (readiness.oilGatheringTechReady) {
+          this.beginOilGatheringStage();
+        } else {
+          this.enterOilGatheringTechGate();
+        }
+        this.emitSnapshot();
+        return;
+      }
       this.beginMilitaryStage();
       this.emitSnapshot();
       return;
     }
 
     if (this.stage === 'military_wing') {
-      if ((this.options.maxStage ?? 'chemical') === 'military') {
+      if (focus === 'military' || (this.options.maxStage ?? 'chemical') === 'military') {
         this.finishCompleted(
-          'Science & Labs Online — Red, Green & Military packs are feeding your 4 Labs!',
-          'All three science packs are now flowing into powered Labs on separate belts. Open Tech (T) anytime to choose what your factory researches next!'
+          focus === 'military'
+            ? 'Military Science Online — Military packs are feeding your Labs!'
+            : 'Science & Labs Online — Red, Green & Military packs are feeding your 4 Labs!',
+          'Military Science is now flowing into powered Labs cleanly. Open Tech (T) anytime or launch Chemical (Blue) Science next!'
         );
         return;
       }

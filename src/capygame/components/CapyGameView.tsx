@@ -117,6 +117,7 @@ import type {
   CapytorioRecipeId,
   CapytorioTileInspection,
   CapytorioUiSnapshot,
+  CapytorioAutopilotTutorialKind,
   StarterTutorialSnapshot,
   StarterTutorialSpeed,
 } from '@capytorio/index';
@@ -6265,7 +6266,7 @@ export const CapyGameView: React.FC = () => {
   };
 
   const handleStartCapytorioStarterAutopilot = (
-    tutorialKind: 'starter_factory' | 'coal_power' | 'science_factory' = 'starter_factory'
+    tutorialKind: CapytorioAutopilotTutorialKind = 'starter_factory'
   ) => {
     closeAllTopBarDrawers();
     setCapytorioDrawerTab('none');
@@ -6291,14 +6292,16 @@ export const CapyGameView: React.FC = () => {
     }
 
     const isCoalPower = tutorialKind === 'coal_power';
-    const isScience = tutorialKind === 'science_factory';
-    showToast(
-      isCoalPower
-        ? 'Coal Power Plant Autopilot starting...'
-        : isScience
-          ? 'Science & Labs Autopilot starting...'
-          : 'Starter Factory Autopilot starting...'
-    );
+    const toastByKind: Record<CapytorioAutopilotTutorialKind, string> = {
+      starter_factory: 'Starter Factory Autopilot starting...',
+      coal_power: 'Coal Power Plant Autopilot starting...',
+      science_factory: 'Science & Labs Autopilot starting...',
+      red_science: 'Automation (Red) Science & Labs Autopilot starting...',
+      green_science: 'Logistic (Green) Science Autopilot starting...',
+      military_science: 'Military Science Autopilot starting...',
+      blue_science: 'Chemical (Blue) Science & Oil Autopilot starting...',
+    };
+    showToast(toastByKind[tutorialKind] ?? 'Capytorio Autopilot starting...');
     void mgr
       .startCapytorioStarterTutorial(tutorialKind)
       .then((snap) => {
@@ -6383,6 +6386,22 @@ export const CapyGameView: React.FC = () => {
     }
     if (tutorial.launchTarget === 'capytorio_science_autopilot') {
       handleStartCapytorioStarterAutopilot('science_factory');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_red_science_autopilot') {
+      handleStartCapytorioStarterAutopilot('red_science');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_green_science_autopilot') {
+      handleStartCapytorioStarterAutopilot('green_science');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_military_science_autopilot') {
+      handleStartCapytorioStarterAutopilot('military_science');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_blue_science_autopilot') {
+      handleStartCapytorioStarterAutopilot('blue_science');
       return;
     }
     if (tutorial.launchTarget === 'capytorio_coal_power_autopilot') {

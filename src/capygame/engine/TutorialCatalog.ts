@@ -4,6 +4,10 @@ export type TutorialLaunchTarget =
   | 'capytorio'
   | 'capytorio_autopilot'
   | 'capytorio_science_autopilot'
+  | 'capytorio_red_science_autopilot'
+  | 'capytorio_green_science_autopilot'
+  | 'capytorio_military_science_autopilot'
+  | 'capytorio_blue_science_autopilot'
   | 'capytorio_coal_power_autopilot'
   | 'genesis_setup';
 
@@ -66,10 +70,10 @@ export const CAPYTORIO_ATTRIBUTION_COPY = {
 export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
   {
     id: 'capytorio_starter_autopilot',
-    title: 'Smart Starter Factory (Autopilot)',
+    title: 'Starter Factory: Mining, Smelting & Mall (Autopilot)',
     badge: 'Autopilot',
     summary:
-      'Watch your Capybara locate starter Iron, Copper, Coal, and Stone patches, hand-mine and pocket-craft every machine, and automate Gears, Belts, and Inserters live.',
+      'Watch your Capybara locate starter Iron, Copper, Coal, and Stone patches, build scalable mining & Electric furnace smelting arrays, and automate a dedicated Starter Mall (Gears, Belts, Inserters, Drills & Assemblers).',
     durationLabel: '9 phases · Interactive',
     launchTarget: 'capytorio_autopilot',
     steps: [
@@ -82,34 +86,134 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
       },
       {
         id: 'autopilot_mall',
-        title: 'Automate Gears, Belts & Inserters',
+        title: 'Automate Starter Mall Buildings',
         instruction:
-          'Watch automated drills, Electric furnaces, UFO power, and assembling machines come online — then take over and keep expanding the live factory.',
+          'Watch automated drills, Electric furnaces, UFO power, and a dedicated Starter Mall come online — then take over or launch any Science tutorial next.',
         controlHint: 'WASD Pauses · Free Zoom · Keep Live Factory',
       },
     ],
   },
   {
+    id: 'capytorio_red_science_autopilot',
+    title: 'Automation (Red) Science & Labs (Autopilot)',
+    badge: 'Red Science',
+    summary:
+      'Orient a slim dual-sided logistics corridor into open ground clear of ore patches, place an 8-pack-ready expandable Lab array, build a shared Iron Gear bay across the corridor, and automate 10 mirrored Red Science assemblers.',
+    durationLabel: '3 phases · Interactive',
+    launchTarget: 'capytorio_red_science_autopilot',
+    steps: [
+      {
+        id: 'red_labs_spine',
+        title: 'Build 8-Pack-Ready Expandable Lab Array',
+        instruction:
+          'Adopts your Starter smelters (or bootstraps Starter first) and lays an 8-pack-ready Lab row flush against a seed-adaptive logistics corridor.',
+        controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
+      },
+      {
+        id: 'red_science_bay',
+        title: 'Shared Gears & Mirrored Red Science Bay',
+        instruction:
+          'Places a shared extendable Iron Gear bay across the corridor and 10 mirrored Red Science assemblers merging Copper + Gears cleanly onto a single half-belt.',
+        controlHint: 'Outward-Expandable Rows · Ore-Safe Clearance',
+      },
+    ],
+  },
+  {
+    id: 'capytorio_green_science_autopilot',
+    title: 'Logistic (Green) Science (Autopilot)',
+    badge: 'Green Science',
+    summary:
+      'Adopt your live Lab spine and add a flush-aligned 3:2 direct-insertion Copper Cable -> Electronic Circuit bay, a paired Belt & Inserter bay sharing central Iron & Gear belts, and 12 mirrored Green Science assemblers.',
+    durationLabel: '3 phases · Interactive',
+    launchTarget: 'capytorio_green_science_autopilot',
+    steps: [
+      {
+        id: 'green_circuits_feeder',
+        title: '3:2 Direct-Insertion Circuits & Paired Belt/Inserter',
+        instruction:
+          'Builds a tileable 3:2 Cable -> Circuit bay right below a back-to-back Transport Belt + Inserter bay sharing central Iron and Gear belts.',
+        controlHint: 'Short Neat Corridor Belts · Expandable Outward',
+      },
+      {
+        id: 'green_science_bay',
+        title: 'Mirrored Green Science Bay -> Labs',
+        instruction:
+          'Merges Belts and Inserters onto opposite half-lanes feeding 12 mirrored Green Science assemblers and routes Green packs straight up into your Labs.',
+        controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
+      },
+    ],
+  },
+  {
+    id: 'capytorio_military_science_autopilot',
+    title: 'Military (Black) Science (Autopilot)',
+    badge: 'Military Science',
+    summary:
+      'Research Military 2 prerequisites at your own pace, then automate Steel & Piercing Rounds, Grenades & Stone Walls, and Military Science packs routed straight onto the Labs south belt.',
+    durationLabel: '4 phases · Interactive',
+    launchTarget: 'capytorio_military_science_autopilot',
+    steps: [
+      {
+        id: 'mil_tech_gate',
+        title: 'Unlock Military Science Techs',
+        instruction:
+          'Choose techs at your own pace in Tech (T) or click Queue Prereqs to research Stone Wall, Military, Steel Processing, and Military 2.',
+        controlHint: 'Never Overrides Your Active Research',
+      },
+      {
+        id: 'mil_production',
+        title: 'Automate Ammo, Grenades, Walls & Military Science',
+        instruction:
+          'Builds direct-insertion Steel & Piercing Rounds, Grenades & Walls, and Military Science assemblers feeding your existing Labs.',
+        controlHint: 'Adopts Live Spine & Labs Automatically',
+      },
+    ],
+  },
+  {
+    id: 'capytorio_blue_science_autopilot',
+    title: 'Chemical (Blue) Science & Oil (Autopilot)',
+    badge: 'Blue Science',
+    summary:
+      'Pump Crude Oil to trigger Oil Processing naturally, audit electric power headroom, refine Sulfur & Plastic, build Advanced (Red) Circuits & Engine Units, and deliver Chemical (Blue) Science to your Labs.',
+    durationLabel: '5 phases · Interactive',
+    launchTarget: 'capytorio_blue_science_autopilot',
+    steps: [
+      {
+        id: 'blue_oil_pumpjack',
+        title: 'Crude Oil Pumpjack & Oil Refining',
+        instruction:
+          'Places and powers a Crude Oil Pumpjack to trigger Oil Processing naturally, then pipes an Oil Refinery, Sulfur, and Plastic chemical complex.',
+        controlHint: 'Auto-Audits Coal Power Headroom',
+      },
+      {
+        id: 'blue_science_pack',
+        title: 'Red Circuits, Engines & Chemical Science',
+        instruction:
+          'Automates direct-insertion Red Circuits, splitter-balanced Engine Units, and head-fed Chemical Science packs feeding your Labs.',
+        controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
+      },
+    ],
+  },
+  {
     id: 'capytorio_science_autopilot',
-    title: 'Science & Labs (Autopilot)',
+    title: 'Full Science & Labs Spine: Red → Blue (Autopilot)',
     badge: 'Autopilot',
     summary:
-      'Expand your Starter Factory (or bootstrap one automatically) to automate Red, Green, Military, and Chemical (Blue) science packs across spaced 12-tile districts feeding an expandable 4-color Lab array—with Crude Oil Pumpjacks, Basic Oil Refining, smart Coal Power headroom auditing, and in-place Lab/Wing scaling on re-run.',
+      'Run the complete Red, Green, Military, and Chemical (Blue) science progression in one continuous dual-sided corridor spine feeding an 8-pack-ready Lab array—and scale Labs & bottlenecked wings in-place on re-run.',
     durationLabel: '15 phases · Interactive',
     launchTarget: 'capytorio_science_autopilot',
     steps: [
       {
         id: 'science_red_green_labs',
-        title: 'Adopt Starter, Build 4-Color Labs & Red/Green Wings',
+        title: 'Adopt Starter, Build 8-Pack Labs & Red/Green Bays',
         instruction:
-          'Adopts your Starter smelting and mall outputs (or bootstraps them on a fresh map), places a 4-color dual-corridor Lab array with a 24-tile expansion runway, and routes dedicated Red and Green science belts into every Lab.',
+          'Adopts your Starter smelting and mall outputs (or bootstraps them on a fresh map), aligns an 8-pack-ready Lab array along a dual-sided corridor, and builds shared Gears, 3:2 Circuits, Belt/Inserter, and Red + Green bays.',
         controlHint: 'Pick Any Tech (T) · Inspect Active · Free Walk & Zoom',
       },
       {
         id: 'science_military_wing',
         title: 'Unlock Military Science & Automate Ammo/Grenades/Walls',
         instruction:
-          'Pauses respectfully until Military Science unlocks (or tap Queue Prereqs), then builds direct-insertion Steel & Piercing Rounds, Grenade & Stone Wall cells, and head-fed Military Science feeding all 4 Labs.',
+          'Pauses respectfully until Military Science unlocks (or tap Queue Prereqs), then builds direct-insertion Steel & Piercing Rounds, Grenade & Stone Wall cells, and head-fed Military Science feeding all Labs.',
         controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
       },
       {
@@ -281,6 +385,10 @@ export function isCapytorioTutorial(tutorial: Pick<CapyTutorial, 'launchTarget'>
     tutorial.launchTarget === 'capytorio' ||
     tutorial.launchTarget === 'capytorio_autopilot' ||
     tutorial.launchTarget === 'capytorio_science_autopilot' ||
+    tutorial.launchTarget === 'capytorio_red_science_autopilot' ||
+    tutorial.launchTarget === 'capytorio_green_science_autopilot' ||
+    tutorial.launchTarget === 'capytorio_military_science_autopilot' ||
+    tutorial.launchTarget === 'capytorio_blue_science_autopilot' ||
     tutorial.launchTarget === 'capytorio_coal_power_autopilot'
   );
 }

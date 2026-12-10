@@ -15,6 +15,10 @@ import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from '../core/CapytorioLogisticsMa
 import { findNearestCapytorioResourceTiles } from '../mapgen/CapytorioTerrainGen';
 import { auditFactoryBottlenecks } from './CapytorioRecipeDagSolver';
 import {
+  resolveBayGenerationPolicy,
+  synthesizeLabArrayBay,
+} from './CapytorioTutorialBayGenerator';
+import {
   createPlannedPowerNode,
   createTutorialPoleBudget,
   reservePoleFootprint,
@@ -1978,18 +1982,36 @@ export function planScienceInPlaceExpansionForEngine(
     const nextMil = { gx: milTail.gx + CAPYTORIO_DIR_DX[flowDir], gz: milTail.gz + CAPYTORIO_DIR_DZ[flowDir] };
     const nextBlue = { gx: blueTail.gx + CAPYTORIO_DIR_DX[flowDir], gz: blueTail.gz + CAPYTORIO_DIR_DZ[flowDir] };
 
-    const labExtInst = findExactSpliceTransform(
-      engine,
-      SCIENCE_LAB_EXTENSION_STAMP,
-      'green_in',
-      nextGreen,
-      flowDir,
-      [
-        { portId: 'military_in', expectedTile: nextMil, expectedDir: flowDir },
-        { portId: 'blue_in', expectedTile: nextBlue, expectedDir: flowDir },
-      ],
-      reserved
-    );
+    const eightPackExt = labPorts.purpleYellowPort
+      ? synthesizeLabArrayBay(4, resolveBayGenerationPolicy(engine)).extensionStamp
+      : null;
+    const labExtInst =
+      (eightPackExt
+        ? findExactSpliceTransform(
+            engine,
+            eightPackExt,
+            'red_green_in',
+            nextGreen,
+            flowDir,
+            [
+              { portId: 'military_in', expectedTile: nextMil, expectedDir: flowDir },
+              { portId: 'blue_in', expectedTile: nextBlue, expectedDir: flowDir },
+            ],
+            reserved
+          )
+        : null) ??
+      findExactSpliceTransform(
+        engine,
+        SCIENCE_LAB_EXTENSION_STAMP,
+        'green_in',
+        nextGreen,
+        flowDir,
+        [
+          { portId: 'military_in', expectedTile: nextMil, expectedDir: flowDir },
+          { portId: 'blue_in', expectedTile: nextBlue, expectedDir: flowDir },
+        ],
+        reserved
+      );
 
     if (labExtInst) {
       reserveInstantiatedStamp(reserved, labExtInst, false);

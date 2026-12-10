@@ -299,7 +299,14 @@ export interface StarterTutorialProductionCounts {
   stoneBrick: number;
 }
 
-export type CapytorioAutopilotTutorialKind = 'starter_factory' | 'coal_power' | 'science_factory';
+export type CapytorioAutopilotTutorialKind =
+  | 'starter_factory'
+  | 'coal_power'
+  | 'science_factory'
+  | 'red_science'
+  | 'green_science'
+  | 'military_science'
+  | 'blue_science';
 
 export interface StarterTutorialCoalPowerTelemetry {
   mode: 'build_new' | 'expand_existing' | 'repair_existing' | 'already_healthy';
