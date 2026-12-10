@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.111.0] - 2026-12-09
+## [1.111.0] - 2026-12-09 ([#173](https://github.com/shthed/capygame/pull/173))
 
 - **Smart Capytorio Research List & lab science tracking:** Researchable technologies now appear automatically at the top of the Technology window (**Active** and **Queued** first, followed by **Ready**, **Need Sci**, **Locked**, and **Done** at the bottom). Capytorio now remembers which science packs have actually been supplied to your labs across saves and planets—even in Free Build mode—marking technologies that require unsupplied packs as **Need Sci** with highlighted missing packs while still letting you select or queue them ahead of time. See [Capytorio Reference](./CAPYTORIO.md) for details. *(Est. ~1d by hand / ~12m AI)*
 - **Status, Sort & Science Pack filters:** Filter the Research list by status (**All**, **Ready**, **Need Sci**, **Locked**, **Done**), sort by **Smart**, **Cost**, **Name**, or **Catalog**, and toggle compact science pack chips (plus a **Trigger** filter) using multi-select AND matching, automatically revealing only unlocked or lab-supplied science packs to keep mobile screens uncluttered. *(Est. ~6h by hand / ~8m AI)*
