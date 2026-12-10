@@ -20892,7 +20892,7 @@ export class CapytorioFactoryEngine {
       !this.bioDogMinerSystem.starterKennelSpawned &&
       !this.bioDogShiftBypass &&
       !this.tutorialAutopilotActiveFlag &&
-      this.mapGenSettings.kennelFrequency > 0 &&
+      (this.mapGenConfig.sausageDogKennelFrequency ?? 1) > 0 &&
       (this.bioSettings.dogWorkShifts || this.bioSettings.dogLeashMining)
     ) {
       this.bioDogMinerSystem.starterKennelSpawned = true;
