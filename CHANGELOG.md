@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.112.0] - 2026-12-09
+## [1.112.0] - 2026-12-09 ([#174](https://github.com/shthed/capygame/pull/174))
 
 - **Smarter, cleaner Capytorio tutorial factory layouts:** Autopilot science tutorials now arrange your factory cleanly along both sides of a slim central corridor rather than scattering disconnected islands across the map. Production lines stay flush-aligned at the corridor edge and expand cleanly outward on both sides, placing each supplier close to what it feeds (such as shared Iron Gears across the corridor from Red Science and Belt/Inserter lines, and direct-insertion 3:2 Copper Cable to Electronic Circuit rows right below Inserters) with automatic half-belt merging, reused corridor tracks, and straight underground crossings. See [Capytorio Reference](./CAPYTORIO.md) for details. *(Est. ~2d by hand / ~25m AI)*
 - **Seed-adaptive orientation, ore protection & existing-factory adoption:** The layout planner chooses whichever open direction best fits your map seed with zero compass bias, skews or bends around lakes and cliffs, never builds over ore patches (leaving full room around every patch for future miners), and adopts existing player-built or earlier-stage rows automatically without duplicating what you already built. Research Lab arrays now carry all 8 science pack lanes (Red+Green, Purple+Yellow, Military, and Blue+Space) inside the same compact 9-tile expandable row. *(Est. ~1d by hand / ~15m AI)*
