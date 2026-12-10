@@ -1312,13 +1312,35 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
         height: maxZ - minZ + 1,
       };
 
-      // Infer dominant expansion axis: wider in X => horizontal row (East/West), taller in Z => vertical row (South/North)
-      const isHorizontal = bounds.width >= bounds.height;
+      // Infer dominant expansion axis from belts within/bordering the bay (accurate even for 2x2 bays where width < height),
+      // falling back to bounding-box aspect ratio when no belts exist yet.
+      let horizBelts = 0;
+      let vertBelts = 0;
+      const beltDirCounts = [0, 0, 0, 0];
+      for (let gz = bounds.gz - 2; gz <= bounds.gz + bounds.height + 1; gz++) {
+        for (let gx = bounds.gx - 2; gx <= bounds.gx + bounds.width + 1; gx++) {
+          const bm = engine.getMachineAt(gx, gz);
+          if (bm && (bm.type === 'belt' || bm.type === 'tunnel')) {
+            beltDirCounts[bm.dir]++;
+            if (bm.dir === 1 || bm.dir === 3) horizBelts++;
+            else vertBelts++;
+          }
+        }
+      }
+      const isHorizontal =
+        horizBelts !== vertBelts ? horizBelts > vertBelts : bounds.width >= bounds.height;
       const candDirs: [CapytorioDirection, CapytorioDirection] = isHorizontal ? [1, 3] : [2, 0];
       const open0 = computeOpenTailTiles(engine, bounds, candDirs[0], oreZones);
       const open1 = computeOpenTailTiles(engine, bounds, candDirs[1], oreZones);
-      const expandDir = open0 >= open1 ? candDirs[0] : candDirs[1];
-      const openTailTiles = Math.max(open0, open1);
+
+      // For Lab arrays, input belts ALWAYS flow outward along expandDir!
+      let expandDir: CapytorioDirection;
+      if (key === 'lab' && beltDirCounts[candDirs[0]] !== beltDirCounts[candDirs[1]]) {
+        expandDir = beltDirCounts[candDirs[0]] > beltDirCounts[candDirs[1]] ? candDirs[0] : candDirs[1];
+      } else {
+        expandDir = open0 >= open1 ? candDirs[0] : candDirs[1];
+      }
+      const openTailTiles = expandDir === candDirs[0] ? open0 : open1;
 
       const headCoord: GridCoord =
         expandDir === 1
@@ -1342,78 +1364,87 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
     }
   }
 
-  // Infer shared spine alignment when >= 2 bays (or Labs + >= 1 science/prod bay) share a flush head line!
+  // Infer shared spine alignment when >= 2 bays share a flush corridor-facing head edge!
+  // Evaluate all 4 candidate expansion sides (East minX, West maxX, South minZ, North maxZ) symmetrically.
   let rootSegment: SpineSegment | null = null;
   if (bays.length >= 2) {
-    // Histogram of flush head coordinates along X (vertical spine) and Z (horizontal spine)
-    const xBuckets = new Map<number, InferredLiveBay[]>();
-    const zBuckets = new Map<number, InferredLiveBay[]>();
+    type FlushCandidate = {
+      expandDir: CapytorioDirection;
+      headVal: number;
+      members: InferredLiveBay[];
+      score: number;
+    };
+    const bucketsByDir: Array<Map<number, InferredLiveBay[]>> = [
+      new Map(),
+      new Map(),
+      new Map(),
+      new Map(),
+    ];
+
+    const addToBucket = (dir: CapytorioDirection, val: number, bay: InferredLiveBay): void => {
+      const map = bucketsByDir[dir];
+      let matchedKey = val;
+      for (const k of map.keys()) {
+        if (Math.abs(k - val) <= 2) {
+          matchedKey = k;
+          break;
+        }
+      }
+      const arr = map.get(matchedKey) ?? [];
+      arr.push(bay);
+      map.set(matchedKey, arr);
+    };
 
     for (let i = 0; i < bays.length; i++) {
       const b = bays[i];
       if (b.expandDir === 1 || b.expandDir === 3) {
-        const keyX = b.headCoord.gx;
-        // Group within +-2 tiles
-        let matchedKey = keyX;
-        for (const k of xBuckets.keys()) {
-          if (Math.abs(k - keyX) <= 2) {
-            matchedKey = k;
-            break;
-          }
-        }
-        const arr = xBuckets.get(matchedKey) ?? [];
-        arr.push(b);
-        xBuckets.set(matchedKey, arr);
+        addToBucket(1, b.bounds.gx, b);
+        addToBucket(3, b.bounds.gx + b.bounds.width - 1, b);
       } else {
-        const keyZ = b.headCoord.gz;
-        let matchedKey = keyZ;
-        for (const k of zBuckets.keys()) {
-          if (Math.abs(k - keyZ) <= 2) {
-            matchedKey = k;
-            break;
-          }
+        addToBucket(2, b.bounds.gz, b);
+        addToBucket(0, b.bounds.gz + b.bounds.height - 1, b);
+      }
+    }
+
+    let bestCand: FlushCandidate | null = null;
+    for (let dir = 0 as CapytorioDirection; dir < 4; dir = (dir + 1) as CapytorioDirection) {
+      for (const [headVal, members] of bucketsByDir[dir].entries()) {
+        if (members.length < 2) continue;
+        let dirMatchBonus = 0;
+        let openSum = 0;
+        for (let i = 0; i < members.length; i++) {
+          const m = members[i];
+          if (m.expandDir === dir) dirMatchBonus += m.recipeId === 'lab' ? 60 : 20;
+          openSum += computeOpenTailTiles(engine, m.bounds, dir, oreZones);
         }
-        const arr = zBuckets.get(matchedKey) ?? [];
-        arr.push(b);
-        zBuckets.set(matchedKey, arr);
+        const score = members.length * 100 + dirMatchBonus + openSum;
+        if (!bestCand || score > bestCand.score) {
+          bestCand = { expandDir: dir, headVal, members, score };
+        }
       }
     }
 
-    let bestBucket: { axis: 'x' | 'z'; headVal: number; members: InferredLiveBay[] } | null = null;
-    for (const [k, members] of xBuckets.entries()) {
-      if (members.length >= 2 && (!bestBucket || members.length > bestBucket.members.length)) {
-        bestBucket = { axis: 'x', headVal: k, members };
-      }
-    }
-    for (const [k, members] of zBuckets.entries()) {
-      if (members.length >= 2 && (!bestBucket || members.length > bestBucket.members.length)) {
-        bestBucket = { axis: 'z', headVal: k, members };
-      }
-    }
-
-    if (bestBucket) {
-      const members = bestBucket.members;
+    if (bestCand) {
+      const { expandDir, headVal, members } = bestCand;
       const cw = DEFAULT_SPINE_CORRIDOR_WIDTH;
-      if (bestBucket.axis === 'x') {
-        // Vertical spine (South or North)
-        const eastCount = members.filter((m) => m.expandDir === 1).length;
-        const expandsEast = eastCount >= members.length / 2;
+      if (expandDir === 1 || expandDir === 3) {
+        // Vertical spine: Side A expands East (spineDir=2) or West (spineDir=0)
+        const expandsEast = expandDir === 1;
         const minZ = Math.min(...members.map((m) => m.bounds.gz));
         const maxZ = Math.max(...members.map((m) => m.bounds.gz + m.bounds.height));
-        const spineDir: CapytorioDirection = expandsEast ? 2 : 0; // South (Side A = East) or North (Side A = West)
-        const originGx = expandsEast ? bestBucket.headVal - cw : bestBucket.headVal + 1;
+        const spineDir: CapytorioDirection = expandsEast ? 2 : 0;
+        const originGx = expandsEast ? headVal - cw : headVal + cw;
         const originGz = expandsEast ? minZ : maxZ - 1;
         rootSegment = createSpineSegment('inferred_live_spine', originGx, originGz, spineDir, cw, 'root');
         rootSegment.nextSA = maxZ - minZ + DEFAULT_INTRA_SPINE_BAY_GAP;
       } else {
-        // Horizontal spine (East or West)
-        const southCount = members.filter((m) => m.expandDir === 2).length;
-        const expandsSouth = southCount >= members.length / 2;
+        // Horizontal spine: Side A expands South (spineDir=3) or North (spineDir=1)
+        const expandsSouth = expandDir === 2;
         const minX = Math.min(...members.map((m) => m.bounds.gx));
         const maxX = Math.max(...members.map((m) => m.bounds.gx + m.bounds.width));
-        const spineDir: CapytorioDirection = expandsSouth ? 3 : 1; // West (Side A = South) or East (Side A = North)
+        const spineDir: CapytorioDirection = expandsSouth ? 3 : 1;
         const originGx = expandsSouth ? maxX - 1 : minX;
-        const originGz = expandsSouth ? bestBucket.headVal - cw : bestBucket.headVal + 1;
+        const originGz = expandsSouth ? headVal - cw : headVal + cw;
         rootSegment = createSpineSegment('inferred_live_spine', originGx, originGz, spineDir, cw, 'root');
         rootSegment.nextSA = maxX - minX + DEFAULT_INTRA_SPINE_BAY_GAP;
       }

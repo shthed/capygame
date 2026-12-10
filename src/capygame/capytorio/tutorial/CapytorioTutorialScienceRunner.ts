@@ -686,7 +686,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     }
     this.stage = 'red_green_labs';
     this.plan =
-      focus === 'red' || focus === 'green'
+      focus === 'red' || focus === 'green' || focus === 'blue'
         ? {
             ...res.plan,
             phases: res.plan.phases.filter((p) => p.id !== 'science_military_gate'),

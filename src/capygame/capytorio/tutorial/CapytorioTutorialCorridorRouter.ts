@@ -309,15 +309,29 @@ function buildOrthogonalTapLeg(
   s: number,
   fromT: number,
   toT: number,
+  flowTowardPositiveT: boolean,
   label: string,
   reserved: Set<string>,
-  corridorOccupied: Set<string>,
-  beltTool: 'transport_belt' | 'fast_transport_belt' | 'express_transport_belt' | 'turbo_transport_belt'
+  corridorOccupied: Set<string>
 ): PlannedBeltDrag | null {
-  if (fromT === toT) return null;
   const startWorld = spineLocalToWorld(segment, s, fromT);
+  const dir: CapytorioDirection = flowTowardPositiveT ? segment.sideADir : segment.sideBDir;
+
+  if (fromT === toT) {
+    const k = tileKey(startWorld.gx, startWorld.gz);
+    if (reserved.has(k) || !engine.canFootprintFit(startWorld.gx, startWorld.gz, 1, 1, undefined, false, false)) {
+      return null;
+    }
+    reserved.add(k);
+    return {
+      kind: 'drag_belt_line',
+      label,
+      path: [startWorld],
+      finalDirOverride: dir,
+    };
+  }
+
   const goalWorld = spineLocalToWorld(segment, s, toT);
-  const dir: CapytorioDirection = toT > fromT ? segment.sideADir : segment.sideBDir;
 
   // Use the battle-tested directional A* tunnel router strictly constrained to a tight 3-tile band
   // around row `s` so the tap stays crisp, straight, and weaves single straight underground tunnels!
@@ -363,8 +377,7 @@ export function routeSlimCorridorStreams(
   segment: SpineSegment,
   streams: readonly CorridorStreamRequest[],
   halfBeltMerges: readonly CorridorHalfBeltMergePlan[],
-  reserved: Set<string>,
-  beltTool: 'transport_belt' | 'fast_transport_belt' | 'express_transport_belt' | 'turbo_transport_belt' = 'transport_belt'
+  reserved: Set<string>
 ): CorridorRoutingResult {
   const machines: PlannedMachineBuild[] = [];
   const beltDrags: PlannedBeltDrag[] = [];
@@ -428,20 +441,18 @@ export function routeSlimCorridorStreams(
       const dirToTrack = tr.trackT > src.t ? 1 : -1;
       const startT = src.t;
       const goalT = tr.trackT - dirToTrack;
-      if (startT !== goalT) {
-        const leg = buildOrthogonalTapLeg(
-          engine,
-          segment,
-          src.s,
-          startT,
-          goalT,
-          `${tr.stream.itemId} Corridor Entry`,
-          reserved,
-          corridorOccupied,
-          beltTool
-        );
-        if (leg) beltDrags.push(leg);
-      }
+      const leg = buildOrthogonalTapLeg(
+        engine,
+        segment,
+        src.s,
+        startT,
+        goalT,
+        dirToTrack > 0,
+        `${tr.stream.itemId} Corridor Entry`,
+        reserved,
+        corridorOccupied
+      );
+      if (leg) beltDrags.push(leg);
     }
 
     // Track -> Target leg(s)
@@ -457,10 +468,10 @@ export function routeSlimCorridorStreams(
         tg.s,
         startT,
         goalT,
+        dirToTarget > 0,
         `${tr.stream.itemId} Corridor Tap`,
         reserved,
-        corridorOccupied,
-        beltTool
+        corridorOccupied
       );
       if (leg) beltDrags.push(leg);
     }

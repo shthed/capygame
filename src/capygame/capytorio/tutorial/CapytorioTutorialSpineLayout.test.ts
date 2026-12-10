@@ -408,6 +408,19 @@ test('CapytorioTutorialBayGenerator: all parametric archetypes (Labs, Dual-Row, 
   });
   assertParametricStampValid(chemPlastic.baseStamp);
 
+  const chemLube = synthesizeFluidChemBay({
+    recipeId: 'lubricant',
+    outputItemId: 'lubricant',
+    machineVariant: 'chemical_plant',
+    solidInputs: [],
+    fluidInputs: [{ itemId: 'heavy_oil', ratePerSec: 20.0 }],
+    outputRatePerSec: 20.0,
+    isFluidOutput: true,
+    machineCount: 2,
+    policy: defaultPolicy,
+  });
+  assertParametricStampValid(chemLube.baseStamp);
+
   // Verify tech-aware policy keeps bay dimensions 100% invariant when upgrading to medium poles / AM2!
   const eng = createEngineForSeed(424242);
   try {
@@ -693,6 +706,50 @@ test('CapytorioTutorialSpinePlanner: infers live spine & adopts player-built ref
       true,
       'Must adopt existing player Red Science + Labs + Gears without placing duplicate machines'
     );
+
+    // Regression guard: inferLiveSpineFromEngine must reconstruct non-overlapping corridor origins across all 4 cardinal spine directions!
+    for (let d = 0 as CapytorioDirection; d < 4; d = (d + 1) as CapytorioDirection) {
+      const dirEngine = createEngineForSeed(424242);
+      dirEngine.freeBuildMode = true;
+      const testSeg = createSpineSegment(`dir_${d}`, 40, 40, d, 8, 'root');
+      const labBay = synthesizeLabArrayBay(4, policy);
+      const redBay = synthesizeDualRowMirroredBay({
+        recipeId: 'automation_science_pack',
+        outputItemId: 'automation_science_pack',
+        solidInputs: [
+          { itemId: 'copper_plate', ratePerSec: 1 },
+          { itemId: 'iron_gear_wheel', ratePerSec: 1 },
+        ],
+        outputRatePerSec: 1,
+        machineCount: 4,
+        policy,
+      });
+      for (const item of [
+        { bay: labBay, s: 0 },
+        { bay: redBay, s: 12 },
+      ]) {
+        const inst = instantiateStampOnSpine(item.bay.baseStamp, testSeg, 'A', item.s, 0);
+        for (const m of inst.machines) {
+          const tool = m.toolId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.machineType];
+          dirEngine.placeMachine(tool, m.gx, m.gz, m.dir, m.recipeId);
+        }
+      }
+      const infDir = inferLiveSpineFromEngine(dirEngine);
+      assert.ok(infDir.rootSegment, `Direction ${d}: must infer rootSegment`);
+      assert.equal(infDir.rootSegment!.spineDir, d, `Direction ${d}: inferred spineDir must match`);
+      // Corridor tiles [t = 0..cw-1] at s=0..15 must never overlap any placed Lab/Assembler machine!
+      for (let s = 0; s < 16; s += 2) {
+        for (let t = 0; t < infDir.rootSegment!.corridorWidth; t++) {
+          const w = spineLocalToWorld(infDir.rootSegment!, s, t);
+          const occ = dirEngine.getMachineAt(w.gx, w.gz);
+          assert.equal(
+            occ,
+            undefined,
+            `Direction ${d}: inferred corridor tile (s=${s}, t=${t}) -> (${w.gx},${w.gz}) collided with ${occ?.type}`
+          );
+        }
+      }
+    }
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }
