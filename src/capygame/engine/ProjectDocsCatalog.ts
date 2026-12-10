@@ -56,9 +56,9 @@ export const CAPYPEDIA_PROJECT_DOCS: readonly CapypediaProjectDocSpec[] = [
     repoRelPath: 'CHANGELOG.md',
     title: 'Changelog (Release History)',
     shortName: 'Changelog',
-    subtitle: 'Version History, Release Notes & Effort Estimates',
+    subtitle: 'Version History & Player Release Notes',
     summary:
-      'Chronological Semantic Versioning release notes for every CapyGame update, with clickable pull request or commit links and solo hand-vs-AI effort estimates.',
+      'Chronological release notes for every CapyGame update, explaining new features, gameplay improvements, fixes, and clickable links to related guides.',
     docKind: 'changelog',
     accentColor: '#f59e0b',
     keywords:
@@ -212,13 +212,27 @@ export function parseGitHubOwnerRepo(repoUrl: string): { owner: string; repo: st
   return { owner: match[1].toLowerCase(), repo: match[2].toLowerCase() };
 }
 
+const CHANGELOG_EFFORT_ESTIMATE_REGEX = /[ \t]*\*?\(Est\.[^)\r\n]*\)\*?[ \t]*(?=$|\r?\n)/gi;
+
 /**
- * Strips dev-only comment blocks and prevents cross-owner GitHub PR/commit links from leaking
- * when a build is served under a different repository owner (e.g. `capyboop.com`).
+ * Strips internal hand-vs-AI effort-estimate suffixes such as `*(Est. ~2h by hand / ~8m AI)*`
+ * from changelog bullet lines so player-facing views stay clean.
+ */
+export function stripChangelogEffortEstimates(markdown: string): string {
+  return String(markdown || '').replace(CHANGELOG_EFFORT_ESTIMATE_REGEX, '');
+}
+
+/**
+ * Strips dev-only comment blocks, strips internal changelog effort estimates for player views,
+ * and prevents cross-owner GitHub PR/commit links from leaking when served under another repo owner.
  */
 export function sanitizeProjectDocMarkdown(
   rawMarkdown: string,
-  options: { repoUrl: string }
+  options: {
+    repoUrl: string;
+    docKind?: CapypediaProjectDocIconKind;
+    stripEffortEstimates?: boolean;
+  }
 ): string {
   let out = String(rawMarkdown || '').replace(/\r\n/g, '\n');
 
@@ -227,6 +241,10 @@ export function sanitizeProjectDocMarkdown(
     /\n?<!--\s*[a-z0-9_-]*dev-only:start\s*-->[\s\S]*?<!--\s*[a-z0-9_-]*dev-only:end\s*-->\n?/gi,
     '\n'
   );
+
+  if (options.stripEffortEstimates ?? options.docKind === 'changelog') {
+    out = stripChangelogEffortEstimates(out);
+  }
 
   const activeRepo = parseGitHubOwnerRepo(options.repoUrl);
   if (activeRepo) {

@@ -188,9 +188,12 @@ export const CapypediaDocView: React.FC<CapypediaDocViewProps> = ({ docId, onNav
 
   const parsedDoc = useMemo(() => {
     if (rawMarkdown === null) return null;
-    const sanitized = sanitizeProjectDocMarkdown(rawMarkdown, { repoUrl });
+    const sanitized = sanitizeProjectDocMarkdown(rawMarkdown, {
+      repoUrl,
+      docKind: spec?.docKind,
+    });
     return parseProjectDocMarkdown(sanitized);
-  }, [rawMarkdown, repoUrl]);
+  }, [rawMarkdown, repoUrl, spec?.docKind]);
 
   const sectionHeadings = useMemo(() => {
     if (!parsedDoc) return [];

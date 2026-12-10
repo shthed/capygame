@@ -30,7 +30,7 @@ Place `### PR Readiness Score: <N>%` at the **end** of every PR description, wra
 - **100%** — **Functionality & Edge Cases**: Behavior, saves, and edge-case fallbacks verified.
 - **100%** — **Automated Tests**: `npm run lint`, `npm run test:changed` (or `npm run test:unit`), `npm run build:vite`, `npm run verify:playstore`, and `node scripts/rebrand-persona.mjs --dry-run` passed locally.
 - **100%** — **Performance & Golden Invariants**: Relative `./assets/`, off-thread Wasm physics, zero per-frame allocations, and lazy cold-boot chunk budgets preserved.
-- **100%** — **SemVer, Changelog & Docs Sync**: Version files, `CHANGELOG.md`, and affected subsystem docs updated cleanly (or confirmed doc-only).
+- **100%** — **SemVer, Changelog & Docs Sync**: Version files, player-friendly `CHANGELOG.md` (covering all important points without source filenames or code jargon), and affected subsystem docs updated cleanly (or confirmed doc-only).
 - **100%** — **CI, Mergeability & Preview Verification**: `MERGEABLE` atop base, green `Build & Test`, clickable Live Preview, Session, Test Results, and SHA-pinned Modified Files links present.
 
 </details>
@@ -53,3 +53,21 @@ All scoped requirements, local tests, CI checks, and docs updates are complete w
    - Apply `review:owner-required` ONLY when a change explicitly requires human Project Owner intervention (Major UI redesigns/overhauls, destructive/breaking migrations, secrets/Play Store/Cloudflare console actions, or an explicit Owner hold). When present, `capygame/review-gate` holds at `pending` until the Owner approves (`APPROVED` on HEAD or `review:owner-approved`).
    - All other `100%`-ready PRs targeting `main` (or `beta`) **auto-merge automatically (`--squash`) as `github-actions[bot]`** as soon as `Build & Test` is green, and immediately dispatch post-merge workflows (`deploy-branch.yml`, `deploy-cloudflare.yml`, `publish-capyboop.yml`, and `cleanup-closed-pr.yml`).
    - Never apply `review:owner-approved` or post human `APPROVED`/`LGTM` reviews on the Owner's behalf.
+
+---
+
+## 4. Changelog Writing Standard ([`CHANGELOG.md`](../../CHANGELOG.md))
+
+`CHANGELOG.md` is read directly by players on GitHub (`capyboop/capygame`) and inside in-game **Capypedia**.
+
+- **No intro explainer**: Start the file directly with `# Changelog` followed immediately by the latest `## [X.Y.Z] - YYYY-MM-DD ([#<num>](...))` release heading.
+- **Write for players, not engineers**: Explain **what changed, why it was done, and what players should know or try** in clear, everyday English.
+- **Scale depth to the size of the release**: Use scannable bullets with `**Bold topic lead-ins:**`. Small fixes may need 1 focused bullet; large feature releases should expand into as many topic bullets as needed to cover every important feature, gameplay change, control/shortcut, and related public doc link—never leave out important points just to save space.
+- **Link public docs where helpful**: Use relative Markdown links to public guides when relevant (for example `[Capytorio Reference](./CAPYTORIO.md)`, `[Game Architecture](./GAME.md)`, `[Testing & QA](./TESTING.md)`, `[Code License](./LICENSE)`, `[Third-Party Licenses](./THIRD_PARTY_LICENSES.md)`). Never link dev-only files (`AGENTS.md`, `TODO.md`, `docs/ai/*`, `docs/ANDROID_PLAY_STORE.md`).
+- **Zero code jargon**: Never include internal source filenames (`.ts`, `.tsx`, `.mjs`, `.lua`, `.yml`, `.json`), internal class/function/variable names, shader preprocessor flags, or low-level draw-call/buffer internals.
+- **Internal, CI & test-only releases**: Keep the version heading contiguous and write a brief plain-English bullet explaining the player-facing reliability, performance, or release-quality benefit (plus any real user-facing bug fix included in the release).
+- **Effort estimates (`shthed/capygame` only)**: End each bullet in `shthed/capygame` with `*(Est. ~<N>h|d|w by hand / ~<M>m|h AI)*`. Both [`scripts/rebrand-persona.mjs`](../../scripts/rebrand-persona.mjs) (for `capyboop/capygame`) and `sanitizeProjectDocMarkdown` (for in-game Capypedia) strip effort estimates automatically.
+- **Good vs. Avoid**:
+  - **Good**: `- **Machine-only recipes in the crafting menu:** Unlocked furnace, chemical, and fluid recipes (such as Steel plate and Plastic bar) now appear when browsing or searching your crafting menu so you can check ingredients and see which machine builds them right away. Non-hand-craftable items stay dimmed and excluded from the **Craftable** filter. *(Est. ~2h by hand / ~8m AI)*`
+  - **Avoid**: `- Surfaced smelting recipes in CapytorioHud.tsx and CapytorioInventoryCraftDrawer.tsx via CapytorioInventoryLogic.ts.`
+

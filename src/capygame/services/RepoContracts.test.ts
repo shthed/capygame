@@ -2243,6 +2243,8 @@ test('Clean-room mirror remaps CHANGELOG.md PR and commit links to capyboop/capy
         headVersionTag?: string | null;
       }
     ) => { content: string; rewrittenPrLinks: number; rewrittenCommitLinks: number };
+    stripChangelogEffortEstimates: (content: string) => string;
+    assertZeroSourcePersonaLeak: (stageDir: string) => number;
     transformPersonaContent: (content: string) => string;
   };
 
@@ -2254,20 +2256,20 @@ test('Clean-room mirror remaps CHANGELOG.md PR and commit links to capyboop/capy
   );
   assert.equal(rebrand.extractPrNumberFromSubject('chore: release version 1.5.2'), null);
 
-  // 2. Link rewriting + persona sanitization
+  // 2. Link rewriting, effort-estimate stripping & persona sanitization
   const sampleChangelog = [
     '# Changelog',
     '',
     '## [1.49.1] - 2026-12-02 ([#51](https://github.com/shthed/capygame/pull/51))',
-    '- Current PR release.',
+    '- **Current PR release:** Clear player-facing note. *(Est. ~2h by hand / ~8m AI)*',
     '',
     '## [1.49.0] - 2026-12-02 ([#49](https://github.com/shthed/capygame/pull/49))',
-    '- Prior merged PR release.',
+    '- Prior merged PR release. *(Est. ~1.5d by hand / ~25m AI)*',
     '',
     '## [1.1.0] - 2026-11-25 ([`4536578`](https://github.com/shthed/capygame/commit/4536578))',
-    '- Pre-PR commit release.',
+    '- Pre-PR commit release. (Est. ~4h by hand / ~10m AI)',
     '',
-    '- Enabled Pages auto-deploy ([#7](https://github.com/shthed/capygame/pull/7)) ([`086df33`](https://github.com/shthed/capygame/commit/086df33)).',
+    '- Enabled Pages auto-deploy ([#7](https://github.com/shthed/capygame/pull/7)) ([`086df33`](https://github.com/shthed/capygame/commit/086df33)). *(Est. ~3h by hand / ~10m AI)*',
     '- Unmapped offline PR ([#999](https://github.com/shthed/capygame/pull/999)) and commit ([`deadbee`](https://github.com/shthed/capygame/commit/deadbee)).',
   ].join('\n');
 
@@ -2287,6 +2289,19 @@ test('Clean-room mirror remaps CHANGELOG.md PR and commit links to capyboop/capy
   const finalOut = rebrand.transformPersonaContent(rewritten.content);
 
   assert.equal(rebrand.FORBIDDEN_PERSONA_REGEX.test(finalOut), false, 'Zero persona leaks allowed');
+  assert.equal(
+    /\(Est\./i.test(finalOut),
+    false,
+    'Mirror CHANGELOG.md must strip all (Est. ...) work estimates'
+  );
+  assert.ok(
+    finalOut.includes('- **Current PR release:** Clear player-facing note.\n'),
+    'Effort-estimate stripping must leave clean line endings with zero trailing whitespace'
+  );
+  assert.ok(
+    finalOut.includes('- Pre-PR commit release.\n'),
+    'Plain non-italic (Est. ...) work estimates must also be stripped cleanly'
+  );
   assert.ok(
     finalOut.includes(
       '## [1.49.1] - 2026-12-02 ([`v1.49.1`](https://github.com/capyboop/capygame/compare/253b3ba...v1.49.1))'
@@ -2307,7 +2322,7 @@ test('Clean-room mirror remaps CHANGELOG.md PR and commit links to capyboop/capy
   );
   assert.ok(
     finalOut.includes(
-      '([#7](https://github.com/capyboop/capygame/commit/aa11bb2)) ([`aa11bb2`](https://github.com/capyboop/capygame/commit/aa11bb2))'
+      '([#7](https://github.com/capyboop/capygame/commit/aa11bb2)) ([`aa11bb2`](https://github.com/capyboop/capygame/commit/aa11bb2)).'
     ),
     'Lines with both PR and commit link must point both to the mirror commit without duplicating the hash label'
   );
@@ -2315,6 +2330,23 @@ test('Clean-room mirror remaps CHANGELOG.md PR and commit links to capyboop/capy
     finalOut.includes('Unmapped offline PR (#999) and commit (`deadbee`).'),
     'Unmapped PR/commit URLs must still strip cleanly without leaking shthed URLs'
   );
+
+  // Verify assertZeroSourcePersonaLeak catches leaked effort estimates in staged CHANGELOG.md
+  const leakTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'capy-est-leak-test-'));
+  try {
+    fs.writeFileSync(
+      path.join(leakTmp, 'CHANGELOG.md'),
+      '# Changelog\n\n## [1.0.0] - 2026-12-09\n\n- Leaked estimate. *(Est. ~2h by hand / ~8m AI)*\n',
+      'utf8'
+    );
+    assert.throws(
+      () => rebrand.assertZeroSourcePersonaLeak(leakTmp),
+      /Effort estimate .* leaked in clean public CHANGELOG\.md/,
+      'assertZeroSourcePersonaLeak must reject staged CHANGELOG.md containing effort estimates'
+    );
+  } finally {
+    fs.rmSync(leakTmp, { recursive: true, force: true });
+  }
 
   // 3. Real git repo alignment test (source vs mirror repos)
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'capy-mirror-map-test-'));

@@ -89,6 +89,13 @@ const TEXT_FILENAMES = new Set([
 export const FORBIDDEN_PERSONA_REGEX =
   /shthed|hairy[\s_-]*dog[\s_-]*trumpet|381055\+|CAPYBOOP_SYNC_TOKEN|capyboop@gmail\.com|rebrand-persona|publish-capyboop|comment-capyboop-issue|persona:capyboop|capy-dev-only|\/\.aistudio\/artifacts|open-pr\.yml|pr-review-gate\.yml/i;
 
+export const CHANGELOG_EFFORT_ESTIMATE_REGEX =
+  /[ \t]*\*?\(Est\.[^)\r\n]*\)\*?[ \t]*(?=$|\r?\n)/gi;
+
+export function stripChangelogEffortEstimates(content) {
+  return String(content || '').replace(CHANGELOG_EFFORT_ESTIMATE_REGEX, '');
+}
+
 export function stripDevOnlyBlocks(content) {
   return content
     .replace(/\n?<!-- capy-dev-only:start -->[\s\S]*?<!-- capy-dev-only:end -->\n?/g, '\n')
@@ -349,7 +356,8 @@ export function rewriteChangelogLinksForMirror(content, options = {}) {
     })
     .join('\n');
 
-  return { content: rewritten, rewrittenPrLinks, rewrittenCommitLinks };
+  const cleaned = stripChangelogEffortEstimates(rewritten);
+  return { content: cleaned, rewrittenPrLinks, rewrittenCommitLinks };
 }
 
 function isTextFile(filePath) {
@@ -392,10 +400,16 @@ export function assertZeroSourcePersonaLeak(stageDir) {
       scannedFiles++;
       const rawBytes = fs.readFileSync(fullPath);
       const latin1 = rawBytes.toString('latin1');
+      const rel = path.relative(resolvedStage, fullPath).replace(/\\/g, '/');
       const match = latin1.match(FORBIDDEN_PERSONA_REGEX);
       if (match) {
-        const rel = path.relative(resolvedStage, fullPath).replace(/\\/g, '/');
         throw new Error(`Forbidden persona token "${match[0]}" leaked in ${rel}`);
+      }
+      if (rel === 'CHANGELOG.md') {
+        const estLeak = rawBytes.toString('utf8').match(CHANGELOG_EFFORT_ESTIMATE_REGEX);
+        if (estLeak) {
+          throw new Error(`Effort estimate "${estLeak[0].trim()}" leaked in clean public CHANGELOG.md`);
+        }
       }
     }
   }
@@ -463,10 +477,12 @@ export function exportCleanPersonaStage({
 
       if (isTextFile(srcPath)) {
         const before = fs.readFileSync(srcPath, 'utf8');
-        const preTransformed =
-          relPath === 'CHANGELOG.md' && mirrorCommitMaps
+        let preTransformed = before;
+        if (relPath === 'CHANGELOG.md') {
+          preTransformed = mirrorCommitMaps
             ? rewriteChangelogLinksForMirror(before, mirrorCommitMaps).content
-            : before;
+            : stripChangelogEffortEstimates(before);
+        }
         const after = transformPersonaContent(preTransformed);
         fs.writeFileSync(dstPath, after, { encoding: 'utf8', mode: fs.statSync(srcPath).mode });
         if (after !== before) filesTransformed++;
