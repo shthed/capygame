@@ -214,6 +214,45 @@ export class CapytorioFluidPipeRenderer {
   private cachedFluidHeatTopoRev = -1;
   private readonly cachedFluidHeatMachines: CapytorioMachine[] = [];
 
+  /** Static geometry dirty-cache keys (skip per-frame matrix composition & GPU uploads when clean). */
+  private staticEngine: CapytorioFactoryEngine | null = null;
+  private staticTopoRev = -1;
+  private staticGroundRev = -1;
+  private staticShowPortOverlays = false;
+  private staticHoldingFluidTool = false;
+  private staticHoverTool = '';
+  private staticHoverGx = Number.NaN;
+  private staticHoverGz = Number.NaN;
+  private staticHoverDir = -1;
+  private staticHoverFlipped = false;
+  private staticHoverTurretDir8 = -1;
+  private staticCamCellX = Number.NaN;
+  private staticCamCellZ = Number.NaN;
+  private staticMaxDistQ = Number.NaN;
+  private staticArrowCount = 0;
+  private lastArrowCountWritten = 0;
+  private lastFocusActive = false;
+  private tintCheckFrameCounter = 0;
+
+  /** Parallel typed arrays tracking dynamic fluid-window & heat-pipe tints for delta-only updates. */
+  private cachedWinCount = 0;
+  private readonly winSourceKind = new Uint8Array(MAX_FLUID_WINDOWS); // 0 = machineId, 1 = seam segmentId
+  private readonly winSourceId = new Int32Array(MAX_FLUID_WINDOWS);
+  private readonly winLastHex = new Int32Array(MAX_FLUID_WINDOWS);
+
+  private cachedHeatHubCount = 0;
+  private readonly heatHubMachineIds = new Int32Array(MAX_PIPES);
+  private readonly heatHubLastQ = new Int16Array(MAX_PIPES);
+
+  private cachedHeatArmCount = 0;
+  private readonly heatArmKind = new Uint8Array(MAX_PIPE_ARMS); // 0 = machineId, 1 = linked reactor seam
+  private readonly heatArmIdA = new Int32Array(MAX_PIPE_ARMS);
+  private readonly heatArmIdB = new Int32Array(MAX_PIPE_ARMS);
+  private readonly heatArmLastQ = new Int16Array(MAX_PIPE_ARMS);
+
+  private cachedLinkCount = 0;
+  private readonly linkLastHex = new Int32Array(MAX_UNDERGROUND_LINKS);
+
   constructor() {
     this.root.name = 'CapytorioFluidPipeRoot';
     this.root.userData.ignoreCameraFade = true;
@@ -500,465 +539,652 @@ export class CapytorioFluidPipeRenderer {
     const checkDist = Number.isFinite(maxVisibleDist) && maxVisibleDist > 0;
     const maxDistSq = checkDist ? maxVisibleDist * maxVisibleDist : Infinity;
 
-    let hubCount = 0;
-    let armCount = 0;
-    let winCount = 0;
-    let arrowCount = 0;
-    let heatHubCount = 0;
-    let heatArmCount = 0;
-
     const holdingFluidTool =
       engine.clipboardToolState === 'off' &&
       isCapytorioFluidEntityVariant(engine.selectedTool);
     const showPortOverlays = engine.altModeEnabled || holdingFluidTool;
 
-    if (
-      engine !== this.cachedFluidHeatEngine ||
-      engine.topologyRevision !== this.cachedFluidHeatTopoRev
-    ) {
-      this.cachedFluidHeatEngine = engine;
-      this.cachedFluidHeatTopoRev = engine.topologyRevision;
-      this.cachedFluidHeatMachines.length = 0;
-      for (const m of engine.machines.values()) {
-        const v = m.variantItemId;
-        if (!v) continue;
-        if (v === 'heat_pipe') {
+    const camCellX = checkDist ? Math.round(camX / 16) : 0;
+    const camCellZ = checkDist ? Math.round(camZ / 16) : 0;
+    const maxDistQ = checkDist ? Math.round(maxVisibleDist / 8) : -1;
+    const paddedMaxDist = checkDist ? maxVisibleDist + 24 : Infinity;
+    const paddedMaxDistSq = checkDist ? paddedMaxDist * paddedMaxDist : Infinity;
+
+    const hoverChanged =
+      holdingFluidTool &&
+      (engine.selectedTool !== this.staticHoverTool ||
+        engine.hoveredGx !== this.staticHoverGx ||
+        engine.hoveredGz !== this.staticHoverGz ||
+        engine.selectedDir !== this.staticHoverDir ||
+        Boolean(engine.selectedFlipped) !== this.staticHoverFlipped ||
+        (engine.selectedTurretDir8 ?? -1) !== this.staticHoverTurretDir8);
+
+    const staticDirty =
+      engine !== this.staticEngine ||
+      engine.topologyRevision !== this.staticTopoRev ||
+      engine.groundHeightRevision !== this.staticGroundRev ||
+      showPortOverlays !== this.staticShowPortOverlays ||
+      holdingFluidTool !== this.staticHoldingFluidTool ||
+      hoverChanged ||
+      camCellX !== this.staticCamCellX ||
+      camCellZ !== this.staticCamCellZ ||
+      maxDistQ !== this.staticMaxDistQ;
+
+    let arrowCount = this.staticArrowCount;
+
+    if (staticDirty) {
+      this.staticEngine = engine;
+      this.staticTopoRev = engine.topologyRevision;
+      this.staticGroundRev = engine.groundHeightRevision;
+      this.staticShowPortOverlays = showPortOverlays;
+      this.staticHoldingFluidTool = holdingFluidTool;
+      this.staticHoverTool = holdingFluidTool ? engine.selectedTool : '';
+      this.staticHoverGx = holdingFluidTool ? engine.hoveredGx : Number.NaN;
+      this.staticHoverGz = holdingFluidTool ? engine.hoveredGz : Number.NaN;
+      this.staticHoverDir = holdingFluidTool ? engine.selectedDir : -1;
+      this.staticHoverFlipped = holdingFluidTool ? Boolean(engine.selectedFlipped) : false;
+      this.staticHoverTurretDir8 = holdingFluidTool ? (engine.selectedTurretDir8 ?? -1) : -1;
+      this.staticCamCellX = camCellX;
+      this.staticCamCellZ = camCellZ;
+      this.staticMaxDistQ = maxDistQ;
+
+      let hubCount = 0;
+      let armCount = 0;
+      let winCount = 0;
+      arrowCount = 0;
+      let heatHubCount = 0;
+      let heatArmCount = 0;
+
+      if (
+        engine !== this.cachedFluidHeatEngine ||
+        engine.topologyRevision !== this.cachedFluidHeatTopoRev
+      ) {
+        this.cachedFluidHeatEngine = engine;
+        this.cachedFluidHeatTopoRev = engine.topologyRevision;
+        this.cachedFluidHeatMachines.length = 0;
+        for (const m of engine.machines.values()) {
+          const v = m.variantItemId;
+          if (!v) continue;
+          if (v === 'heat_pipe') {
+            this.cachedFluidHeatMachines.push(m);
+            continue;
+          }
+          if (!isCapytorioFluidEntityVariant(v)) continue;
+          if (
+            (v === 'electric_mining_drill' || v === 'big_mining_drill') &&
+            !engine.doesMiningDrillRequireFluid(m.gx, m.gz, v)
+          ) {
+            continue;
+          }
           this.cachedFluidHeatMachines.push(m);
-          continue;
         }
-        if (!isCapytorioFluidEntityVariant(v)) continue;
-        if (
-          (v === 'electric_mining_drill' || v === 'big_mining_drill') &&
-          !engine.doesMiningDrillRequireFluid(m.gx, m.gz, v)
-        ) {
-          continue;
-        }
-        this.cachedFluidHeatMachines.push(m);
       }
-    }
 
-    for (let mi = 0; mi < this.cachedFluidHeatMachines.length; mi++) {
-      const m = this.cachedFluidHeatMachines[mi];
-      const v = m.variantItemId!;
+      for (let mi = 0; mi < this.cachedFluidHeatMachines.length; mi++) {
+        const m = this.cachedFluidHeatMachines[mi];
+        const v = m.variantItemId!;
 
-      if (v === 'heat_pipe') {
+        if (v === 'heat_pipe') {
+          const wx = capytorioGridToWorldX(m.gx);
+          const wz = capytorioGridToWorldZ(m.gz);
+          if (checkDist) {
+            const dx = wx - camX;
+            const dz = wz - camZ;
+            if (dx * dx + dz * dz > paddedMaxDistSq) continue;
+          }
+
+          const tempC = heatNet.getMachineTemperatureC(m.id);
+          const heat01 = Math.max(0, Math.min(1, (tempC - 15) / 985));
+          const heatQ = Math.round(heat01 * 100);
+          _color.setRGB(
+            0.34 + heat01 * 0.66,
+            0.21 + heat01 * heat01 * 0.65,
+            0.14 + heat01 * heat01 * heat01 * 0.42
+          );
+
+          if (heatHubCount < MAX_PIPES) {
+            _pos.set(wx, 0, wz);
+            _quat.identity();
+            _scale.set(1, 1, 1);
+            _mat4.compose(_pos, _quat, _scale);
+            this.heatHubMesh.setMatrixAt(heatHubCount, _mat4);
+            this.heatCoreMesh.setMatrixAt(heatHubCount, _mat4);
+            this.heatCoreMesh.setColorAt(heatHubCount, _color);
+            this.heatHubMachineIds[heatHubCount] = m.id;
+            this.heatHubLastQ[heatHubCount] = heatQ;
+            heatHubCount++;
+          }
+
+          const heatMask = heatNet.getHeatPipeNeighborMask(m.id);
+          const buildingMask = heatNet.getHeatPipeBuildingNeighborMask(m.id);
+          for (let dir = 0; dir < 4; dir++) {
+            if ((heatMask & (1 << dir)) === 0) continue;
+            if (heatArmCount >= MAX_PIPE_ARMS) break;
+            _pos.set(wx, 0, wz);
+            const armScaleZ = (buildingMask & (1 << dir)) !== 0 ? 1.18 : 1.0;
+            _scale.set(1, 1, armScaleZ);
+            _mat4.compose(_pos, ARM_QUATS[dir], _scale);
+            this.heatArmMesh.setMatrixAt(heatArmCount, _mat4);
+            this.heatArmGlowMesh.setMatrixAt(heatArmCount, _mat4);
+            this.heatArmGlowMesh.setColorAt(heatArmCount, _color);
+            this.heatArmKind[heatArmCount] = 0;
+            this.heatArmIdA[heatArmCount] = m.id;
+            this.heatArmIdB[heatArmCount] = -1;
+            this.heatArmLastQ[heatArmCount] = heatQ;
+            heatArmCount++;
+          }
+          continue;
+        }
+
+        if (!isCapytorioFluidEntityVariant(v)) continue;
+
         const wx = capytorioGridToWorldX(m.gx);
         const wz = capytorioGridToWorldZ(m.gz);
         if (checkDist) {
           const dx = wx - camX;
           const dz = wz - camZ;
-          if (dx * dx + dz * dz > maxDistSq) continue;
+          if (dx * dx + dz * dz > paddedMaxDistSq) continue;
         }
 
-        const tempC = heatNet.getMachineTemperatureC(m.id);
-        const heat01 = Math.max(0, Math.min(1, (tempC - 15) / 985));
-        _color.setRGB(
-          0.34 + heat01 * 0.66,
-          0.21 + heat01 * heat01 * 0.65,
-          0.14 + heat01 * heat01 * heat01 * 0.42
-        );
+        const primaryFluidId = fluidNet.getPrimaryFluidIdForMachine(m.id);
+        const winHex = primaryFluidId ? CAPYTORIO_FLUID_SPECS[primaryFluidId].colorHex : 0x283545;
+        _color.setHex(winHex);
 
-        if (heatHubCount < MAX_PIPES) {
-          _pos.set(wx, 0, wz);
-          _quat.identity();
-          _scale.set(1, 1, 1);
-          _mat4.compose(_pos, _quat, _scale);
-          this.heatHubMesh.setMatrixAt(heatHubCount, _mat4);
-          this.heatCoreMesh.setMatrixAt(heatHubCount, _mat4);
-          this.heatCoreMesh.setColorAt(heatHubCount, _color);
-          heatHubCount++;
+        const pipeGroundY = engine.getMachineGroundHeight(m);
+
+        if (v === 'pipe') {
+          if (hubCount < MAX_PIPES) {
+            _pos.set(wx, pipeGroundY, wz);
+            _quat.identity();
+            _scale.set(1, 1, 1);
+            _mat4.compose(_pos, _quat, _scale);
+            this.hubMesh.setMatrixAt(hubCount, _mat4);
+            hubCount++;
+          }
+
+          if (winCount < MAX_FLUID_WINDOWS) {
+            _pos.set(wx, pipeGroundY + 0.74, wz);
+            _quat.identity();
+            _scale.set(1, 1, 1);
+            _mat4.compose(_pos, _quat, _scale);
+            this.windowMesh.setMatrixAt(winCount, _mat4);
+            this.windowMesh.setColorAt(winCount, _color);
+            this.winSourceKind[winCount] = 0;
+            this.winSourceId[winCount] = m.id;
+            this.winLastHex[winCount] = winHex;
+            winCount++;
+          }
+
+          const mask = fluidNet.getPipeNeighborMask(m.id);
+          for (let dir = 0; dir < 4; dir++) {
+            if ((mask & (1 << dir)) === 0) continue;
+            if (armCount >= MAX_PIPE_ARMS) break;
+            _pos.set(wx, pipeGroundY, wz);
+            _scale.set(1, 1, 1);
+            _mat4.compose(_pos, ARM_QUATS[dir], _scale);
+            this.armMesh.setMatrixAt(armCount, _mat4);
+            armCount++;
+          }
+        } else if (v === 'pipe_to_ground' || v === 'storage_tank' || v === 'pump') {
+          if (winCount < MAX_FLUID_WINDOWS) {
+            if (v === 'storage_tank') {
+              // Centered atop the 3x3 tank dome
+              const tcx = capytorioGridToWorldX(m.gx + 1);
+              const tcz = capytorioGridToWorldZ(m.gz + 1);
+              _pos.set(tcx, pipeGroundY + 2.38, tcz);
+              _scale.set(2.4, 1.3, 2.4);
+            } else if (v === 'pump') {
+              const fp = engine.getMachineFootprint(m);
+              const pcx = capytorioGridToWorldX(m.gx + (fp.width - 1) * 0.5);
+              const pcz = capytorioGridToWorldZ(m.gz + (fp.height - 1) * 0.5);
+              _pos.set(pcx, pipeGroundY + 1.02, pcz);
+              _scale.set(0.95, 0.9, 0.95);
+            } else {
+              _pos.set(wx, pipeGroundY + 0.88, wz);
+              _scale.set(0.75, 0.75, 0.75);
+            }
+            _quat.identity();
+            _mat4.compose(_pos, _quat, _scale);
+            this.windowMesh.setMatrixAt(winCount, _mat4);
+            this.windowMesh.setColorAt(winCount, _color);
+            this.winSourceKind[winCount] = 0;
+            this.winSourceId[winCount] = m.id;
+            this.winLastHex[winCount] = winHex;
+            winCount++;
+          }
         }
 
-        const heatMask = heatNet.getHeatPipeNeighborMask(m.id);
-        const buildingMask = heatNet.getHeatPipeBuildingNeighborMask(m.id);
-        for (let dir = 0; dir < 4; dir++) {
-          if ((heatMask & (1 << dir)) === 0) continue;
-          if (heatArmCount >= MAX_PIPE_ARMS) break;
-          _pos.set(wx, 0, wz);
-          const armScaleZ = (buildingMask & (1 << dir)) !== 0 ? 1.18 : 1.0;
-          _scale.set(1, 1, armScaleZ);
-          _mat4.compose(_pos, ARM_QUATS[dir], _scale);
-          this.heatArmMesh.setMatrixAt(heatArmCount, _mat4);
-          this.heatArmGlowMesh.setMatrixAt(heatArmCount, _mat4);
-          this.heatArmGlowMesh.setColorAt(heatArmCount, _color);
-          heatArmCount++;
+        // Fluid port arrows on non-pipe fluid entities when Alt-mode or holding fluid tool
+        // (skip already-connected ports since physical iron pipe couplings visibly bridge them)
+        if (showPortOverlays && v !== 'pipe' && arrowCount < MAX_PORT_ARROWS) {
+          const templates = getMachineFluidBoxTemplates(
+            m.type,
+            v,
+            m.gx,
+            m.gz,
+            m.dir,
+            m.recipeId,
+            engine.surfaceId,
+            v === 'electric_mining_drill' || v === 'big_mining_drill'
+              ? engine.doesMiningDrillRequireFluid(m.gx, m.gz, v)
+              : true,
+            Boolean(m.flipped),
+            v === 'flamethrower_turret' ? m.turretDir8 : undefined
+          );
+          for (let ti = 0; ti < templates.length; ti++) {
+            const tpl = templates[ti];
+            const arrowColorHex =
+              tpl.filterFluidId
+                ? CAPYTORIO_FLUID_SPECS[tpl.filterFluidId].colorHex
+                : tpl.role === 'output'
+                  ? 0xf59e0b
+                  : tpl.role === 'input'
+                    ? 0x38bdf8
+                    : 0x94a3b8;
+            _color.setHex(arrowColorHex);
+            for (let pi = 0; pi < tpl.ports.length; pi++) {
+              if (arrowCount >= MAX_PORT_ARROWS) break;
+              const p = tpl.ports[pi];
+              if (fluidNet.isPortConnected(p.gx, p.gz, p.outDir)) continue;
+              const px = capytorioGridToWorldX(p.gx) + DIR_DX[p.outDir] * (HALF_TILE * 0.86);
+              const pz = capytorioGridToWorldZ(p.gz) + DIR_DZ[p.outDir] * (HALF_TILE * 0.86);
+              // Input arrows point INTO the machine (opposite outDir); outputs point OUT along outDir
+              const arrowDir: CapytorioDirection =
+                tpl.role === 'input' ? (((p.outDir + 2) & 3) as CapytorioDirection) : p.outDir;
+              _pos.set(px, 0.14, pz);
+              _euler.set(-Math.PI * 0.5, -arrowDir * (Math.PI * 0.5), 0, 'YXZ');
+              _quat.setFromEuler(_euler);
+              _scale.set(1, 1, 1);
+              _mat4.compose(_pos, _quat, _scale);
+              this.arrowMesh.setMatrixAt(arrowCount, _mat4);
+              this.arrowMesh.setColorAt(arrowCount, _color);
+              arrowCount++;
+            }
+          }
         }
-        continue;
       }
 
-      if (!isCapytorioFluidEntityVariant(v)) continue;
-
-      const wx = capytorioGridToWorldX(m.gx);
-      const wz = capytorioGridToWorldZ(m.gz);
-      if (checkDist) {
-        const dx = wx - camX;
-        const dz = wz - camZ;
-        if (dx * dx + dz * dz > maxDistSq) continue;
-      }
-
-      const primaryFluidId = fluidNet.getPrimaryFluidIdForMachine(m.id);
-      if (primaryFluidId) {
-        _color.setHex(CAPYTORIO_FLUID_SPECS[primaryFluidId].colorHex);
-      } else {
-        _color.setHex(0x283545);
-      }
-
-      const pipeGroundY = engine.getMachineGroundHeight(m);
-
-      if (v === 'pipe') {
-        if (hubCount < MAX_PIPES) {
-          _pos.set(wx, pipeGroundY, wz);
-          _quat.identity();
-          _scale.set(1, 1, 1);
-          _mat4.compose(_pos, _quat, _scale);
-          this.hubMesh.setMatrixAt(hubCount, _mat4);
-          hubCount++;
+      // 3a. Render automatic physical iron pipe couplings across connected fluid building seams
+      const connectedFluidSeams = fluidNet.getConnectedBuildingSeams();
+      for (let si = 0; si < connectedFluidSeams.length; si++) {
+        const seam = connectedFluidSeams[si];
+        const wxA = capytorioGridToWorldX(seam.ax);
+        const wzA = capytorioGridToWorldZ(seam.az);
+        if (checkDist) {
+          const dxC = wxA - camX;
+          const dzC = wzA - camZ;
+          if (dxC * dxC + dzC * dzC > paddedMaxDistSq) continue;
         }
 
-        if (winCount < MAX_FLUID_WINDOWS) {
-          _pos.set(wx, pipeGroundY + 0.74, wz);
-          _quat.identity();
-          _scale.set(1, 1, 1);
-          _mat4.compose(_pos, _quat, _scale);
-          this.windowMesh.setMatrixAt(winCount, _mat4);
-          this.windowMesh.setColorAt(winCount, _color);
-          winCount++;
-        }
+        const wxB = capytorioGridToWorldX(seam.bx);
+        const wzB = capytorioGridToWorldZ(seam.bz);
+        const seg = fluidNet.getSegmentById(seam.segmentId);
+        const seamFluidId = seg && seg.amount > 1e-4 ? seg.fluidId : null;
+        const seamHex = seamFluidId ? CAPYTORIO_FLUID_SPECS[seamFluidId].colorHex : 0x283545;
+        _color.setHex(seamHex);
 
-        const mask = fluidNet.getPipeNeighborMask(m.id);
-        for (let dir = 0; dir < 4; dir++) {
-          if ((mask & (1 << dir)) === 0) continue;
-          if (armCount >= MAX_PIPE_ARMS) break;
-          _pos.set(wx, pipeGroundY, wz);
-          _scale.set(1, 1, 1);
-          _mat4.compose(_pos, ARM_QUATS[dir], _scale);
+        // Tuck building-side pipe arm 0.24m inward so it seats flush into scaled building plinths/manifolds
+        if (!seam.isPipeA && armCount < MAX_PIPE_ARMS) {
+          _pos.set(wxA - DIR_DX[seam.dirA] * 0.24, 0, wzA - DIR_DZ[seam.dirA] * 0.24);
+          _scale.set(1, 1, 1.2);
+          _mat4.compose(_pos, ARM_QUATS[seam.dirA], _scale);
           this.armMesh.setMatrixAt(armCount, _mat4);
           armCount++;
         }
-      } else if (v === 'pipe_to_ground' || v === 'storage_tank' || v === 'pump') {
-        if (winCount < MAX_FLUID_WINDOWS) {
-          if (v === 'storage_tank') {
-            // Centered atop the 3x3 tank dome
-            const tcx = capytorioGridToWorldX(m.gx + 1);
-            const tcz = capytorioGridToWorldZ(m.gz + 1);
-            _pos.set(tcx, pipeGroundY + 2.38, tcz);
-            _scale.set(2.4, 1.3, 2.4);
-          } else if (v === 'pump') {
-            const fp = engine.getMachineFootprint(m);
-            const pcx = capytorioGridToWorldX(m.gx + (fp.width - 1) * 0.5);
-            const pcz = capytorioGridToWorldZ(m.gz + (fp.height - 1) * 0.5);
-            _pos.set(pcx, pipeGroundY + 1.02, pcz);
-            _scale.set(0.95, 0.9, 0.95);
-          } else {
-            _pos.set(wx, pipeGroundY + 0.88, wz);
-            _scale.set(0.75, 0.75, 0.75);
-          }
-          _quat.identity();
-          _mat4.compose(_pos, _quat, _scale);
-          this.windowMesh.setMatrixAt(winCount, _mat4);
-          this.windowMesh.setColorAt(winCount, _color);
-          winCount++;
+        if (!seam.isPipeB && armCount < MAX_PIPE_ARMS) {
+          _pos.set(wxB - DIR_DX[seam.dirB] * 0.24, 0, wzB - DIR_DZ[seam.dirB] * 0.24);
+          _scale.set(1, 1, 1.2);
+          _mat4.compose(_pos, ARM_QUATS[seam.dirB], _scale);
+          this.armMesh.setMatrixAt(armCount, _mat4);
+          armCount++;
         }
-      }
 
-      // Fluid port arrows on non-pipe fluid entities when Alt-mode or holding fluid tool
-      // (skip already-connected ports since physical iron pipe couplings visibly bridge them)
-      if (showPortOverlays && v !== 'pipe' && arrowCount < MAX_PORT_ARROWS) {
-        const templates = getMachineFluidBoxTemplates(
-          m.type,
-          v,
-          m.gx,
-          m.gz,
-          m.dir,
-          m.recipeId,
-          engine.surfaceId,
-          v === 'electric_mining_drill' || v === 'big_mining_drill'
-            ? engine.doesMiningDrillRequireFluid(m.gx, m.gz, v)
-            : true,
-          Boolean(m.flipped),
-          v === 'flamethrower_turret' ? m.turretDir8 : undefined
-        );
-        for (let ti = 0; ti < templates.length; ti++) {
-          const tpl = templates[ti];
-          const arrowColorHex =
-            tpl.filterFluidId
-              ? CAPYTORIO_FLUID_SPECS[tpl.filterFluidId].colorHex
-              : tpl.role === 'output'
-                ? 0xf59e0b
-                : tpl.role === 'input'
-                  ? 0x38bdf8
-                  : 0x94a3b8;
-          _color.setHex(arrowColorHex);
-          for (let pi = 0; pi < tpl.ports.length; pi++) {
-            if (arrowCount >= MAX_PORT_ARROWS) break;
-            const p = tpl.ports[pi];
-            if (fluidNet.isPortConnected(p.gx, p.gz, p.outDir)) continue;
-            const px = capytorioGridToWorldX(p.gx) + DIR_DX[p.outDir] * (HALF_TILE * 0.86);
-            const pz = capytorioGridToWorldZ(p.gz) + DIR_DZ[p.outDir] * (HALF_TILE * 0.86);
-            // Input arrows point INTO the machine (opposite outDir); outputs point OUT along outDir
-            const arrowDir: CapytorioDirection =
-              tpl.role === 'input' ? (((p.outDir + 2) & 3) as CapytorioDirection) : p.outDir;
-            _pos.set(px, 0.14, pz);
-            _euler.set(-Math.PI * 0.5, -arrowDir * (Math.PI * 0.5), 0, 'YXZ');
-            _quat.setFromEuler(_euler);
-            _scale.set(1, 1, 1);
+        // On direct building-to-building connections, place a central flanged manifold collar + fluid sight-glass
+        if (!seam.isPipeA && !seam.isPipeB) {
+          const midX = (wxA + wxB) * 0.5;
+          const midZ = (wzA + wzB) * 0.5;
+          if (hubCount < MAX_PIPES) {
+            _pos.set(midX, 0, midZ);
+            _quat.identity();
+            _scale.set(0.84, 0.92, 0.84);
             _mat4.compose(_pos, _quat, _scale);
-            this.arrowMesh.setMatrixAt(arrowCount, _mat4);
-            this.arrowMesh.setColorAt(arrowCount, _color);
-            arrowCount++;
+            this.hubMesh.setMatrixAt(hubCount, _mat4);
+            hubCount++;
           }
-        }
-      }
-    }
-
-    // 3a. Render automatic physical iron pipe couplings across connected fluid building seams
-    //     (e.g. Steam turbine <-> Steam turbine, Boiler <-> Steam engine, Heat exchanger <-> Steam turbine,
-    //      Boiler <-> Boiler, Storage tank <-> Pump, Pipe <-> Steam turbine, etc.)
-    const connectedFluidSeams = fluidNet.getConnectedBuildingSeams();
-    for (let si = 0; si < connectedFluidSeams.length; si++) {
-      const seam = connectedFluidSeams[si];
-      const wxA = capytorioGridToWorldX(seam.ax);
-      const wzA = capytorioGridToWorldZ(seam.az);
-      const dxC = wxA - camX;
-      const dzC = wzA - camZ;
-      if (dxC * dxC + dzC * dzC > maxDistSq) continue;
-
-      const wxB = capytorioGridToWorldX(seam.bx);
-      const wzB = capytorioGridToWorldZ(seam.bz);
-      const seg = fluidNet.getSegmentById(seam.segmentId);
-      const seamFluidId = seg && seg.amount > 1e-4 ? seg.fluidId : null;
-      if (seamFluidId) {
-        _color.setHex(CAPYTORIO_FLUID_SPECS[seamFluidId].colorHex);
-      } else {
-        _color.setHex(0x283545);
-      }
-
-      // Tuck building-side pipe arm 0.24m inward so it seats flush into scaled building plinths/manifolds
-      if (!seam.isPipeA && armCount < MAX_PIPE_ARMS) {
-        _pos.set(wxA - DIR_DX[seam.dirA] * 0.24, 0, wzA - DIR_DZ[seam.dirA] * 0.24);
-        _scale.set(1, 1, 1.2);
-        _mat4.compose(_pos, ARM_QUATS[seam.dirA], _scale);
-        this.armMesh.setMatrixAt(armCount, _mat4);
-        armCount++;
-      }
-      if (!seam.isPipeB && armCount < MAX_PIPE_ARMS) {
-        _pos.set(wxB - DIR_DX[seam.dirB] * 0.24, 0, wzB - DIR_DZ[seam.dirB] * 0.24);
-        _scale.set(1, 1, 1.2);
-        _mat4.compose(_pos, ARM_QUATS[seam.dirB], _scale);
-        this.armMesh.setMatrixAt(armCount, _mat4);
-        armCount++;
-      }
-
-      // On direct building-to-building connections, place a central flanged manifold collar + fluid sight-glass
-      if (!seam.isPipeA && !seam.isPipeB) {
-        const midX = (wxA + wxB) * 0.5;
-        const midZ = (wzA + wzB) * 0.5;
-        if (hubCount < MAX_PIPES) {
-          _pos.set(midX, 0, midZ);
-          _quat.identity();
-          _scale.set(0.84, 0.92, 0.84);
-          _mat4.compose(_pos, _quat, _scale);
-          this.hubMesh.setMatrixAt(hubCount, _mat4);
-          hubCount++;
-        }
-        if (winCount < MAX_FLUID_WINDOWS) {
-          _pos.set(midX, 0.68, midZ);
-          _quat.identity();
-          _scale.set(0.84, 0.92, 0.84);
-          _mat4.compose(_pos, _quat, _scale);
-          this.windowMesh.setMatrixAt(winCount, _mat4);
-          this.windowMesh.setColorAt(winCount, _color);
-          winCount++;
-        }
-      }
-    }
-
-    // Also render fluid port arrows for the live hover placement ghost!
-    if (holdingFluidTool && arrowCount < MAX_PORT_ARROWS) {
-      const spec = resolveCapytorioPlaceableSpec(engine.selectedTool);
-      if (spec && engine.selectedTool !== 'pipe') {
-        const anchor = getCapytorioPlacementAnchor(
-          engine.hoveredGx,
-          engine.hoveredGz,
-          engine.selectedTool,
-          engine.selectedDir
-        );
-        const templates = getMachineFluidBoxTemplates(
-          spec.baseType,
-          engine.selectedTool,
-          anchor.gx,
-          anchor.gz,
-          engine.selectedDir,
-          undefined,
-          engine.surfaceId,
-          engine.selectedTool === 'electric_mining_drill' ||
-            engine.selectedTool === 'big_mining_drill'
-            ? engine.doesMiningDrillRequireFluid(anchor.gx, anchor.gz, engine.selectedTool)
-            : true,
-          engine.selectedFlipped,
-          engine.selectedTool === 'flamethrower_turret' ? engine.selectedTurretDir8 : undefined
-        );
-        for (let ti = 0; ti < templates.length; ti++) {
-          const tpl = templates[ti];
-          const arrowColorHex =
-            tpl.filterFluidId
-              ? CAPYTORIO_FLUID_SPECS[tpl.filterFluidId].colorHex
-              : tpl.role === 'output'
-                ? 0xfbbf24
-                : 0x7dd3fc;
-          _color.setHex(arrowColorHex);
-          for (let pi = 0; pi < tpl.ports.length; pi++) {
-            if (arrowCount >= MAX_PORT_ARROWS) break;
-            const p = tpl.ports[pi];
-            const px = capytorioGridToWorldX(p.gx) + DIR_DX[p.outDir] * (HALF_TILE * 0.92);
-            const pz = capytorioGridToWorldZ(p.gz) + DIR_DZ[p.outDir] * (HALF_TILE * 0.92);
-            const arrowDir: CapytorioDirection =
-              tpl.role === 'input' ? (((p.outDir + 2) & 3) as CapytorioDirection) : p.outDir;
-            _pos.set(px, 0.22, pz);
-            _euler.set(-Math.PI * 0.5, -arrowDir * (Math.PI * 0.5), 0, 'YXZ');
-            _quat.setFromEuler(_euler);
-            _scale.set(1.15, 1.15, 1.15);
+          if (winCount < MAX_FLUID_WINDOWS) {
+            _pos.set(midX, 0.68, midZ);
+            _quat.identity();
+            _scale.set(0.84, 0.92, 0.84);
             _mat4.compose(_pos, _quat, _scale);
-            this.arrowMesh.setMatrixAt(arrowCount, _mat4);
-            this.arrowMesh.setColorAt(arrowCount, _color);
-            arrowCount++;
+            this.windowMesh.setMatrixAt(winCount, _mat4);
+            this.windowMesh.setColorAt(winCount, _color);
+            this.winSourceKind[winCount] = 1;
+            this.winSourceId[winCount] = seam.segmentId;
+            this.winLastHex[winCount] = seamHex;
+            winCount++;
           }
         }
       }
-    }
 
-    // 3b. Render 3 glowing ground-level copper heat-pipe bridges across every seam between adjacent aligned Nuclear Reactors
-    const linkedSeams = heatNet.getLinkedReactorSeams();
-    for (let si = 0; si < linkedSeams.length; si++) {
-      const seam = linkedSeams[si];
-      const avgTemp =
-        0.5 *
-        (heatNet.getNodeTemperatureByIndex(seam.nodeIdxA) +
-          heatNet.getNodeTemperatureByIndex(seam.nodeIdxB));
-      const heat01 = Math.max(0, Math.min(1, (avgTemp - 15) / 985));
-      _color.setRGB(
-        0.38 + heat01 * 0.62,
-        0.23 + heat01 * heat01 * 0.63,
-        0.15 + heat01 * heat01 * heat01 * 0.42
-      );
-      for (let oi = 0; oi < 3; oi++) {
-        const off = oi * 2; // Factorio 5x5 heat port offsets: 0 (corner), 2 (center), 4 (corner)
-        if (heatArmCount + 2 > MAX_PIPE_ARMS) break;
-        const ax = seam.axis === 'x' ? seam.gxA + 4 : seam.gxA + off;
-        const az = seam.axis === 'x' ? seam.gzA + off : seam.gzA + 4;
-        const bx = seam.axis === 'x' ? seam.gxA + 5 : seam.gxA + off;
-        const bz = seam.axis === 'x' ? seam.gzA + off : seam.gzA + 5;
-        const wxA = capytorioGridToWorldX(ax);
-        const wzA = capytorioGridToWorldZ(az);
-        const dxC = wxA - camX;
-        const dzC = wzA - camZ;
-        if (dxC * dxC + dzC * dzC > maxDistSq) continue;
-
-        const dirA = seam.axis === 'x' ? 1 : 2; // East or South into seam
-        const dirB = seam.axis === 'x' ? 3 : 0; // West or North into seam
-        _scale.set(1, 1, 1.06);
-
-        _pos.set(wxA, 0, wzA);
-        _mat4.compose(_pos, ARM_QUATS[dirA], _scale);
-        this.heatArmMesh.setMatrixAt(heatArmCount, _mat4);
-        this.heatArmGlowMesh.setMatrixAt(heatArmCount, _mat4);
-        this.heatArmGlowMesh.setColorAt(heatArmCount, _color);
-        heatArmCount++;
-
-        _pos.set(capytorioGridToWorldX(bx), 0, capytorioGridToWorldZ(bz));
-        _mat4.compose(_pos, ARM_QUATS[dirB], _scale);
-        this.heatArmMesh.setMatrixAt(heatArmCount, _mat4);
-        this.heatArmGlowMesh.setMatrixAt(heatArmCount, _mat4);
-        this.heatArmGlowMesh.setColorAt(heatArmCount, _color);
-        heatArmCount++;
+      // Also render fluid port arrows for the live hover placement ghost!
+      if (holdingFluidTool && arrowCount < MAX_PORT_ARROWS) {
+        const spec = resolveCapytorioPlaceableSpec(engine.selectedTool);
+        if (spec && engine.selectedTool !== 'pipe') {
+          const anchor = getCapytorioPlacementAnchor(
+            engine.hoveredGx,
+            engine.hoveredGz,
+            engine.selectedTool,
+            engine.selectedDir
+          );
+          const templates = getMachineFluidBoxTemplates(
+            spec.baseType,
+            engine.selectedTool,
+            anchor.gx,
+            anchor.gz,
+            engine.selectedDir,
+            undefined,
+            engine.surfaceId,
+            engine.selectedTool === 'electric_mining_drill' ||
+              engine.selectedTool === 'big_mining_drill'
+              ? engine.doesMiningDrillRequireFluid(anchor.gx, anchor.gz, engine.selectedTool)
+              : true,
+            engine.selectedFlipped,
+            engine.selectedTool === 'flamethrower_turret' ? engine.selectedTurretDir8 : undefined
+          );
+          for (let ti = 0; ti < templates.length; ti++) {
+            const tpl = templates[ti];
+            const arrowColorHex =
+              tpl.filterFluidId
+                ? CAPYTORIO_FLUID_SPECS[tpl.filterFluidId].colorHex
+                : tpl.role === 'output'
+                  ? 0xfbbf24
+                  : 0x7dd3fc;
+            _color.setHex(arrowColorHex);
+            for (let pi = 0; pi < tpl.ports.length; pi++) {
+              if (arrowCount >= MAX_PORT_ARROWS) break;
+              const p = tpl.ports[pi];
+              const px = capytorioGridToWorldX(p.gx) + DIR_DX[p.outDir] * (HALF_TILE * 0.92);
+              const pz = capytorioGridToWorldZ(p.gz) + DIR_DZ[p.outDir] * (HALF_TILE * 0.92);
+              const arrowDir: CapytorioDirection =
+                tpl.role === 'input' ? (((p.outDir + 2) & 3) as CapytorioDirection) : p.outDir;
+              _pos.set(px, 0.22, pz);
+              _euler.set(-Math.PI * 0.5, -arrowDir * (Math.PI * 0.5), 0, 'YXZ');
+              _quat.setFromEuler(_euler);
+              _scale.set(1.15, 1.15, 1.15);
+              _mat4.compose(_pos, _quat, _scale);
+              this.arrowMesh.setMatrixAt(arrowCount, _mat4);
+              this.arrowMesh.setColorAt(arrowCount, _color);
+              arrowCount++;
+            }
+          }
+        }
       }
-    }
 
-    this.hubMesh.count = hubCount;
-    this.hubMesh.visible = hubCount > 0;
-    if (hubCount > 0) {
-      this.hubMesh.instanceMatrix.needsUpdate = true;
-    }
+      // 3b. Render 3 glowing ground-level copper heat-pipe bridges across every seam between adjacent aligned Nuclear Reactors
+      const linkedSeams = heatNet.getLinkedReactorSeams();
+      for (let si = 0; si < linkedSeams.length; si++) {
+        const seam = linkedSeams[si];
+        const avgTemp =
+          0.5 *
+          (heatNet.getNodeTemperatureByIndex(seam.nodeIdxA) +
+            heatNet.getNodeTemperatureByIndex(seam.nodeIdxB));
+        const heat01 = Math.max(0, Math.min(1, (avgTemp - 15) / 985));
+        const heatQ = Math.round(heat01 * 100);
+        _color.setRGB(
+          0.38 + heat01 * 0.62,
+          0.23 + heat01 * heat01 * 0.63,
+          0.15 + heat01 * heat01 * heat01 * 0.42
+        );
+        for (let oi = 0; oi < 3; oi++) {
+          const off = oi * 2;
+          if (heatArmCount + 2 > MAX_PIPE_ARMS) break;
+          const ax = seam.axis === 'x' ? seam.gxA + 4 : seam.gxA + off;
+          const az = seam.axis === 'x' ? seam.gzA + off : seam.gzA + 4;
+          const bx = seam.axis === 'x' ? seam.gxA + 5 : seam.gxA + off;
+          const bz = seam.axis === 'x' ? seam.gzA + off : seam.gzA + 5;
+          const wxA = capytorioGridToWorldX(ax);
+          const wzA = capytorioGridToWorldZ(az);
+          if (checkDist) {
+            const dxC = wxA - camX;
+            const dzC = wzA - camZ;
+            if (dxC * dxC + dzC * dzC > paddedMaxDistSq) continue;
+          }
 
-    this.armMesh.count = armCount;
-    this.armMesh.visible = armCount > 0;
-    if (armCount > 0) {
-      this.armMesh.instanceMatrix.needsUpdate = true;
-    }
+          const dirA = seam.axis === 'x' ? 1 : 2;
+          const dirB = seam.axis === 'x' ? 3 : 0;
+          _scale.set(1, 1, 1.06);
 
-    this.windowMesh.count = winCount;
-    this.windowMesh.visible = winCount > 0;
-    if (winCount > 0) {
-      this.windowMesh.instanceMatrix.needsUpdate = true;
-      if (this.windowMesh.instanceColor) {
+          _pos.set(wxA, 0, wzA);
+          _mat4.compose(_pos, ARM_QUATS[dirA], _scale);
+          this.heatArmMesh.setMatrixAt(heatArmCount, _mat4);
+          this.heatArmGlowMesh.setMatrixAt(heatArmCount, _mat4);
+          this.heatArmGlowMesh.setColorAt(heatArmCount, _color);
+          this.heatArmKind[heatArmCount] = 1;
+          this.heatArmIdA[heatArmCount] = seam.nodeIdxA;
+          this.heatArmIdB[heatArmCount] = seam.nodeIdxB;
+          this.heatArmLastQ[heatArmCount] = heatQ;
+          heatArmCount++;
+
+          _pos.set(capytorioGridToWorldX(bx), 0, capytorioGridToWorldZ(bz));
+          _mat4.compose(_pos, ARM_QUATS[dirB], _scale);
+          this.heatArmMesh.setMatrixAt(heatArmCount, _mat4);
+          this.heatArmGlowMesh.setMatrixAt(heatArmCount, _mat4);
+          this.heatArmGlowMesh.setColorAt(heatArmCount, _color);
+          this.heatArmKind[heatArmCount] = 1;
+          this.heatArmIdA[heatArmCount] = seam.nodeIdxA;
+          this.heatArmIdB[heatArmCount] = seam.nodeIdxB;
+          this.heatArmLastQ[heatArmCount] = heatQ;
+          heatArmCount++;
+        }
+      }
+
+      this.cachedWinCount = winCount;
+      this.cachedHeatHubCount = heatHubCount;
+      this.cachedHeatArmCount = heatArmCount;
+      this.staticArrowCount = arrowCount;
+
+      this.hubMesh.count = hubCount;
+      this.hubMesh.visible = hubCount > 0;
+      if (hubCount > 0) {
+        this.hubMesh.instanceMatrix.needsUpdate = true;
+      }
+
+      this.armMesh.count = armCount;
+      this.armMesh.visible = armCount > 0;
+      if (armCount > 0) {
+        this.armMesh.instanceMatrix.needsUpdate = true;
+      }
+
+      this.windowMesh.count = winCount;
+      this.windowMesh.visible = winCount > 0;
+      if (winCount > 0) {
+        this.windowMesh.instanceMatrix.needsUpdate = true;
+        if (this.windowMesh.instanceColor) {
+          this.windowMesh.instanceColor.needsUpdate = true;
+        }
+      }
+
+      this.heatHubMesh.count = heatHubCount;
+      this.heatHubMesh.visible = heatHubCount > 0;
+      if (heatHubCount > 0) {
+        this.heatHubMesh.instanceMatrix.needsUpdate = true;
+      }
+
+      this.heatArmMesh.count = heatArmCount;
+      this.heatArmMesh.visible = heatArmCount > 0;
+      if (heatArmCount > 0) {
+        this.heatArmMesh.instanceMatrix.needsUpdate = true;
+      }
+
+      this.heatCoreMesh.count = heatHubCount;
+      this.heatCoreMesh.visible = heatHubCount > 0;
+      if (heatHubCount > 0) {
+        this.heatCoreMesh.instanceMatrix.needsUpdate = true;
+        if (this.heatCoreMesh.instanceColor) {
+          this.heatCoreMesh.instanceColor.needsUpdate = true;
+        }
+      }
+
+      this.heatArmGlowMesh.count = heatArmCount;
+      this.heatArmGlowMesh.visible = heatArmCount > 0;
+      if (heatArmCount > 0) {
+        this.heatArmGlowMesh.instanceMatrix.needsUpdate = true;
+        if (this.heatArmGlowMesh.instanceColor) {
+          this.heatArmGlowMesh.instanceColor.needsUpdate = true;
+        }
+      }
+
+      // 4. Existing underground pipe connector dashed lines (Alt-mode / holding fluid tool)
+      let linkVerts = 0;
+      let linkCount = 0;
+      if (showPortOverlays) {
+        const links = fluidNet.undergroundLinks;
+        for (let i = 0; i < links.length && i < MAX_UNDERGROUND_LINKS; i++) {
+          const link = links[i];
+          const ax = capytorioGridToWorldX(link.ax);
+          const az = capytorioGridToWorldZ(link.az);
+          const bx = capytorioGridToWorldX(link.bx);
+          const bz = capytorioGridToWorldZ(link.bz);
+          const nextVerts = writeDashedSegment(
+            this.linkPositions,
+            linkVerts,
+            ax,
+            0.32,
+            az,
+            bx,
+            0.32,
+            bz
+          );
+          const linkHex = resolveFluidHighlightColorHex(link.fluidId);
+          this.linkLastHex[linkCount++] = linkHex;
+          _color.setHex(linkHex);
+          for (let vIdx = linkVerts; vIdx < nextVerts; vIdx++) {
+            const ci = vIdx * 3;
+            this.linkColors[ci] = _color.r;
+            this.linkColors[ci + 1] = _color.g;
+            this.linkColors[ci + 2] = _color.b;
+          }
+          linkVerts = nextVerts;
+        }
+      }
+      this.cachedLinkCount = linkCount;
+      this.linkGeo.setDrawRange(0, linkVerts);
+      if (linkVerts > 0) {
+        (this.linkGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+        (this.linkGeo.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+      }
+    } else {
+      // Stationary / clean static geometry path: zero matrix composition & zero static GPU uploads.
+      // Only refresh fluid sight-glass & heat-pipe emissive colors when a fluid or >1% temperature delta occurs.
+      this.tintCheckFrameCounter++;
+      let winColorDirty = false;
+      for (let wi = 0; wi < this.cachedWinCount; wi++) {
+        let nextHex: number;
+        if (this.winSourceKind[wi] === 0) {
+          const fid = fluidNet.getPrimaryFluidIdForMachine(this.winSourceId[wi]);
+          nextHex = fid ? CAPYTORIO_FLUID_SPECS[fid].colorHex : 0x283545;
+        } else {
+          const seg = fluidNet.getSegmentById(this.winSourceId[wi]);
+          const fid = seg && seg.amount > 1e-4 ? seg.fluidId : null;
+          nextHex = fid ? CAPYTORIO_FLUID_SPECS[fid].colorHex : 0x283545;
+        }
+        if (nextHex !== this.winLastHex[wi]) {
+          this.winLastHex[wi] = nextHex;
+          _color.setHex(nextHex);
+          this.windowMesh.setColorAt(wi, _color);
+          winColorDirty = true;
+        }
+      }
+      if (winColorDirty && this.windowMesh.instanceColor) {
         this.windowMesh.instanceColor.needsUpdate = true;
       }
-    }
 
-    this.heatHubMesh.count = heatHubCount;
-    this.heatHubMesh.visible = heatHubCount > 0;
-    if (heatHubCount > 0) {
-      this.heatHubMesh.instanceMatrix.needsUpdate = true;
-    }
-
-    this.heatArmMesh.count = heatArmCount;
-    this.heatArmMesh.visible = heatArmCount > 0;
-    if (heatArmCount > 0) {
-      this.heatArmMesh.instanceMatrix.needsUpdate = true;
-    }
-
-    this.heatCoreMesh.count = heatHubCount;
-    this.heatCoreMesh.visible = heatHubCount > 0;
-    if (heatHubCount > 0) {
-      this.heatCoreMesh.instanceMatrix.needsUpdate = true;
-      if (this.heatCoreMesh.instanceColor) {
-        this.heatCoreMesh.instanceColor.needsUpdate = true;
-      }
-    }
-
-    this.heatArmGlowMesh.count = heatArmCount;
-    this.heatArmGlowMesh.visible = heatArmCount > 0;
-    if (heatArmCount > 0) {
-      this.heatArmGlowMesh.instanceMatrix.needsUpdate = true;
-      if (this.heatArmGlowMesh.instanceColor) {
-        this.heatArmGlowMesh.instanceColor.needsUpdate = true;
-      }
-    }
-
-    // 4. Existing underground pipe connector dashed lines (Alt-mode / holding fluid tool)
-    let linkVerts = 0;
-    if (showPortOverlays) {
-      const links = fluidNet.undergroundLinks;
-      for (let i = 0; i < links.length && i < MAX_UNDERGROUND_LINKS; i++) {
-        const link = links[i];
-        const ax = capytorioGridToWorldX(link.ax);
-        const az = capytorioGridToWorldZ(link.az);
-        const bx = capytorioGridToWorldX(link.bx);
-        const bz = capytorioGridToWorldZ(link.bz);
-        const nextVerts = writeDashedSegment(
-          this.linkPositions,
-          linkVerts,
-          ax,
-          0.32,
-          az,
-          bx,
-          0.32,
-          bz
-        );
-        _color.setHex(resolveFluidHighlightColorHex(link.fluidId));
-        for (let vIdx = linkVerts; vIdx < nextVerts; vIdx++) {
-          const ci = vIdx * 3;
-          this.linkColors[ci] = _color.r;
-          this.linkColors[ci + 1] = _color.g;
-          this.linkColors[ci + 2] = _color.b;
+      if (
+        (this.tintCheckFrameCounter & 3) === 0 &&
+        (this.cachedHeatHubCount > 0 || this.cachedHeatArmCount > 0)
+      ) {
+        let heatHubColorDirty = false;
+        for (let hi = 0; hi < this.cachedHeatHubCount; hi++) {
+          const tempC = heatNet.getMachineTemperatureC(this.heatHubMachineIds[hi]);
+          const heat01 = Math.max(0, Math.min(1, (tempC - 15) / 985));
+          const heatQ = Math.round(heat01 * 100);
+          if (Math.abs(heatQ - this.heatHubLastQ[hi]) >= 1) {
+            this.heatHubLastQ[hi] = heatQ;
+            _color.setRGB(
+              0.34 + heat01 * 0.66,
+              0.21 + heat01 * heat01 * 0.65,
+              0.14 + heat01 * heat01 * heat01 * 0.42
+            );
+            this.heatCoreMesh.setColorAt(hi, _color);
+            heatHubColorDirty = true;
+          }
         }
-        linkVerts = nextVerts;
+        if (heatHubColorDirty && this.heatCoreMesh.instanceColor) {
+          this.heatCoreMesh.instanceColor.needsUpdate = true;
+        }
+
+        let heatArmColorDirty = false;
+        for (let ai = 0; ai < this.cachedHeatArmCount; ai++) {
+          let tempC: number;
+          const isReactorSeam = this.heatArmKind[ai] === 1;
+          if (isReactorSeam) {
+            tempC =
+              0.5 *
+              (heatNet.getNodeTemperatureByIndex(this.heatArmIdA[ai]) +
+                heatNet.getNodeTemperatureByIndex(this.heatArmIdB[ai]));
+          } else {
+            tempC = heatNet.getMachineTemperatureC(this.heatArmIdA[ai]);
+          }
+          const heat01 = Math.max(0, Math.min(1, (tempC - 15) / 985));
+          const heatQ = Math.round(heat01 * 100);
+          if (Math.abs(heatQ - this.heatArmLastQ[ai]) >= 1) {
+            this.heatArmLastQ[ai] = heatQ;
+            if (isReactorSeam) {
+              _color.setRGB(
+                0.38 + heat01 * 0.62,
+                0.23 + heat01 * heat01 * 0.63,
+                0.15 + heat01 * heat01 * heat01 * 0.42
+              );
+            } else {
+              _color.setRGB(
+                0.34 + heat01 * 0.66,
+                0.21 + heat01 * heat01 * 0.65,
+                0.14 + heat01 * heat01 * heat01 * 0.42
+              );
+            }
+            this.heatArmGlowMesh.setColorAt(ai, _color);
+            heatArmColorDirty = true;
+          }
+        }
+        if (heatArmColorDirty && this.heatArmGlowMesh.instanceColor) {
+          this.heatArmGlowMesh.instanceColor.needsUpdate = true;
+        }
       }
-    }
-    this.linkGeo.setDrawRange(0, linkVerts);
-    if (linkVerts > 0) {
-      (this.linkGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
-      (this.linkGeo.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+
+      if (showPortOverlays && this.cachedLinkCount > 0) {
+        const links = fluidNet.undergroundLinks;
+        const limit = Math.min(links.length, this.cachedLinkCount);
+        let linkColorDirty = false;
+        for (let i = 0; i < limit; i++) {
+          const nextHex = resolveFluidHighlightColorHex(links[i].fluidId);
+          if (nextHex !== this.linkLastHex[i]) {
+            this.linkLastHex[i] = nextHex;
+            _color.setHex(nextHex);
+            const vStart = i * DASHES_PER_LINK * 2;
+            const vEnd = vStart + DASHES_PER_LINK * 2;
+            for (let vIdx = vStart; vIdx < vEnd; vIdx++) {
+              const ci = vIdx * 3;
+              this.linkColors[ci] = _color.r;
+              this.linkColors[ci + 1] = _color.g;
+              this.linkColors[ci + 2] = _color.b;
+            }
+            linkColorDirty = true;
+          }
+        }
+        if (linkColorDirty) {
+          (this.linkGeo.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+        }
+      }
     }
 
     // 5. Underground pipe selection / hover / placement preview:
@@ -1168,12 +1394,21 @@ export class CapytorioFluidPipeRenderer {
       this.partnerPointerMesh.visible = false;
     }
 
-    this.arrowMesh.count = arrowCount;
-    this.arrowMesh.visible = arrowCount > 0;
-    if (arrowCount > 0) {
-      this.arrowMesh.instanceMatrix.needsUpdate = true;
-      if (this.arrowMesh.instanceColor) {
-        this.arrowMesh.instanceColor.needsUpdate = true;
+    const arrowDirty =
+      staticDirty ||
+      focus.active ||
+      this.lastFocusActive ||
+      arrowCount !== this.lastArrowCountWritten;
+    this.lastFocusActive = focus.active;
+    if (arrowDirty) {
+      this.lastArrowCountWritten = arrowCount;
+      this.arrowMesh.count = arrowCount;
+      this.arrowMesh.visible = arrowCount > 0;
+      if (arrowCount > 0) {
+        this.arrowMesh.instanceMatrix.needsUpdate = true;
+        if (this.arrowMesh.instanceColor) {
+          this.arrowMesh.instanceColor.needsUpdate = true;
+        }
       }
     }
 
@@ -1257,6 +1492,7 @@ export class CapytorioFluidPipeRenderer {
     this.partnerBeaconGeo.dispose();
     this.partnerBeaconMat.dispose();
     this.partnerPointerMat.dispose();
+    this.staticEngine = null;
     this.cachedFluidHeatEngine = null;
     this.cachedFluidHeatMachines.length = 0;
   }

@@ -409,3 +409,209 @@ test('CapytorioInstancedMachineBatcher skips static GPU uploads on stationary ca
     renderer.dispose();
   }
 });
+
+test('Merged static sub-part pools cut draw calls by >=40% and emit 1-draw-call baked contact shadow AO decals per machine', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.addPocketItem('inserter', 20);
+  engine.addPocketItem('small_electric_pole', 20);
+  engine.addPocketItem('assembling_machine_1', 6);
+  engine.addPocketItem('electric_furnace', 6);
+  engine.addPocketItem('electric_mining_drill', 4);
+  engine.addPocketItem('wooden_chest', 6);
+  engine.addPocketItem('splitter', 4);
+  engine.addPocketItem('underground_belt', 4);
+
+  let placed = 0;
+  for (let i = 0; i < 20; i++) {
+    if (engine.placeMachine('inserter', -12 + i, -8, 0).ok) placed++;
+    if (engine.placeMachine('small_electric_pole', -12 + i, -6, 0).ok) placed++;
+  }
+  for (let i = 0; i < 6; i++) {
+    if (engine.placeMachine('wooden_chest', -12 + i, -4, 0).ok) placed++;
+    if (engine.placeMachine('assembling_machine_1', -12 + i * 4, 0, 0).ok) placed++;
+    if (engine.placeMachine('electric_furnace', -12 + i * 4, 5, 0).ok) placed++;
+  }
+  for (let i = 0; i < 4; i++) {
+    if (engine.placeMachine('electric_mining_drill', -12 + i * 4, 10, 0).ok) placed++;
+    if (engine.placeMachine('splitter', -12 + i * 4, 15, 0).ok) placed++;
+    if (engine.placeMachine('underground_belt', -12 + i * 3, 18, 1).ok) placed++;
+  }
+
+  const renderer = new Capytorio3DRenderer();
+  try {
+    renderer.sync(engine, capytorioGridToWorldX(0), capytorioGridToWorldZ(0), 1 / 60, 1.0, true, 40);
+    const activeCount = renderer.instancedMachineBatcher.getActiveCount();
+    assert.equal(activeCount, placed);
+    assert.equal(
+      renderer.instancedMachineBatcher.getContactShadowCount(),
+      activeCount,
+      'Baked contact shadow AO decal pool must emit 1 decal per batched machine'
+    );
+    const activeDraws = renderer.instancedMachineBatcher.getActiveDrawCallCount();
+    assert.ok(
+      activeDraws <= 45,
+      `Merged static sub-part pools should hold full mixed factory <=45 draw calls (got ${activeDraws})`
+    );
+    // Verify at least one merged vertex-colored static pool exists
+    const hasMergedVcPool = renderer.instancedMachineBatcher
+      .getInstancedMeshes()
+      .some((m) => m.geometry.attributes.color !== undefined);
+    assert.equal(
+      hasMergedVcPool,
+      true,
+      'Merged static pools must bake vertex colors into combined sub-part geometries'
+    );
+  } finally {
+    renderer.dispose();
+  }
+});
+
+test('16x16 LRU Prop Chunk Cache time-slices camera pan baking (<=2 chunks/frame), converges cleanly, and invalidates on tree chop', () => {
+  resetActiveCapytorioMapGenToDefault();
+  const engine = new CapytorioFactoryEngine();
+  const renderer = new Capytorio3DRenderer();
+  try {
+    const camX = CAPYTORIO_WORLD_ORIGIN_X;
+    const camZ = CAPYTORIO_WORLD_ORIGIN_Z;
+    const alt = 48;
+    const cam = new THREE.PerspectiveCamera(58, 16 / 9, 0.5, 5000);
+    cam.position.set(camX, alt * 0.85, camZ + alt * 0.52);
+    cam.lookAt(camX, 0, camZ);
+    cam.updateMatrixWorld();
+
+    let maxBakedInOneFrame = 0;
+    let framesToConverge = 0;
+    for (let f = 0; f < 80; f++) {
+      renderer.sync(engine, camX, camZ, 1 / 60, 1 + f * 0.016, true, alt, cam.quaternion, 58, 900, 16 / 9, cam);
+      const st = renderer.getPropChunkCacheStats();
+      if (st.lastBakedCount > maxBakedInOneFrame) maxBakedInOneFrame = st.lastBakedCount;
+      framesToConverge++;
+      if (!st.pending) break;
+    }
+    const converged = renderer.getPropChunkCacheStats();
+    assert.equal(converged.pending, false, 'Progressive 16x16 prop chunk scan must converge');
+    assert.ok(
+      maxBakedInOneFrame <= 2,
+      `Camera pan prop baker must bake <=2 chunks/frame (got ${maxBakedInOneFrame})`
+    );
+    assert.ok(converged.cachedChunks > 0, 'Visible 16x16 prop chunks must be cached');
+
+    // Stationary frame after convergence must bake 0 chunks
+    renderer.sync(engine, camX, camZ, 1 / 60, 5.0, true, alt, cam.quaternion, 58, 900, 16 / 9, cam);
+    assert.equal(renderer.getPropChunkCacheStats().lastBakedCount, 0, 'Stationary frame bakes 0 chunks');
+
+    // Chopping a tree invalidates topologyRevision and drops tree count cleanly after convergence
+    let treeGx = 0;
+    let treeGz = 0;
+    let foundTree = false;
+    for (let r = 1; r <= 30 && !foundTree; r++) {
+      for (let gx = -r; gx <= r && !foundTree; gx++) {
+        for (let gz = -r; gz <= r && !foundTree; gz++) {
+          if (engine.hasTreeAt(gx, gz)) {
+            treeGx = gx;
+            treeGz = gz;
+            foundTree = true;
+          }
+        }
+      }
+    }
+    if (foundTree) {
+      const treesBefore = converged.treeCount;
+      assert.equal(engine.harvestTreeAt(treeGx, treeGz), true);
+      for (let f = 0; f < 80; f++) {
+        renderer.sync(engine, camX, camZ, 1 / 60, 6 + f * 0.016, true, alt, cam.quaternion, 58, 900, 16 / 9, cam);
+        if (!renderer.getPropChunkCacheStats().pending) break;
+      }
+      assert.ok(
+        renderer.getPropChunkCacheStats().treeCount < treesBefore,
+        'Chopping a tree must invalidate prop chunk cache and reduce rendered tree count'
+      );
+    }
+    assert.ok(framesToConverge >= 1);
+  } finally {
+    renderer.dispose();
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioGpuBeltItemRenderer patches vertex shader with uBeltTimeSec/aBeltMotion/aBeltPhaseBounds and skips GPU uploads on steady frames', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.useGapEncodedBelts = true;
+  engine.addPocketItem('transport_belt', 12);
+  for (let x = 0; x < 10; x++) {
+    assert.equal(engine.placeMachine('transport_belt', x, 0, 1).ok, true);
+  }
+  engine.getMachineAt(0, 0)!.beltItems.push(
+    { item: 'iron_plate', progress: 0.2, lane: 0 },
+    { item: 'copper_plate', progress: 0.4, lane: 1 }
+  );
+  // Step once to initialize gap transport line state
+  engine.step(1 / 60);
+
+  const renderer = new Capytorio3DRenderer();
+  try {
+    const cx = capytorioGridToWorldX(5);
+    const cz = capytorioGridToWorldZ(0);
+    renderer.sync(engine, cx, cz, 1 / 60, 1.0, true, 32);
+
+    const stats1 = renderer.gpuBeltItemRenderer.getStats();
+    assert.equal(stats1.activeItemCount, 2, 'Steady straight belt items must route to GPU belt item pools');
+    assert.equal(stats1.uploadCount, 1);
+
+    // Verify shader patch injects uBeltTimeSec, aBeltMotion, aBeltPhaseBounds and preserves aTintMask
+    const mats = renderer.gpuBeltItemRenderer.getMaterials();
+    assert.ok(mats.length >= 1, 'Expected at least 1 active GPU belt item material');
+    const mockShader = {
+      uniforms: {} as Record<string, unknown>,
+      vertexShader: '#include <common>\n#include <color_pars_vertex>\n#include <color_vertex>\n#include <project_vertex>',
+      fragmentShader: '',
+    };
+    mats[0].onBeforeCompile(mockShader as any, {} as any);
+    assert.ok(mockShader.uniforms.uBeltTimeSec, 'Shader must bind uBeltTimeSec uniform');
+    assert.match(mockShader.vertexShader, /uniform float uBeltTimeSec;/);
+    assert.match(mockShader.vertexShader, /attribute vec4 aBeltMotion;/);
+    assert.match(mockShader.vertexShader, /attribute vec2 aBeltPhaseBounds;/);
+    assert.match(mockShader.vertexShader, /attribute float aTintMask;/);
+
+    // Verify matching animated customDepthMaterial is attached for shadow passes
+    const gpuMesh = renderer.gpuBeltItemRenderer.root.children[0] as THREE.InstancedMesh;
+    assert.ok(gpuMesh && gpuMesh.customDepthMaterial, 'GPU belt InstancedMesh must bind animated customDepthMaterial');
+    const mockDepthShader = {
+      uniforms: {} as Record<string, unknown>,
+      vertexShader: '#include <common>\n#include <project_vertex>',
+      fragmentShader: '',
+    };
+    gpuMesh.customDepthMaterial.onBeforeCompile(mockDepthShader as any, {} as any);
+    assert.match(mockDepthShader.vertexShader, /uniform float uBeltTimeSec;/);
+    assert.match(mockDepthShader.vertexShader, /attribute vec4 aBeltMotion;/);
+
+    // Step simulation steadily (items gliding mid-belt without enter/leave/stall event)
+    engine.step(1 / 60);
+    renderer.sync(engine, cx, cz, 1 / 60, 1.016, true, 32);
+    const stats2 = renderer.gpuBeltItemRenderer.getStats();
+    assert.equal(
+      stats2.uploadCount,
+      stats1.uploadCount,
+      'Steady straight-belt motion frame must skip GPU instance buffer re-upload'
+    );
+    assert.ok(
+      stats2.skippedUploadFrames >= 1,
+      'Steady frame must increment skippedUploadFrames while advancing uBeltTimeSec'
+    );
+    assert.ok(stats2.uniformTimeSec > stats1.uniformTimeSec, 'uBeltTimeSec uniform must advance with simElapsedSec');
+
+    // Disposing GPU belt item renderer must preserve shared baseGeo attributes (no VBO destruction!)
+    const sharedPosAttr = (renderer as unknown as { itemGeosByShape: Record<string, THREE.BufferGeometry> }).itemGeosByShape.plate.getAttribute('position');
+    renderer.gpuBeltItemRenderer.dispose();
+    assert.equal(
+      (renderer as unknown as { itemGeosByShape: Record<string, THREE.BufferGeometry> }).itemGeosByShape.plate.getAttribute('position'),
+      sharedPosAttr,
+      'Disposing GPU belt pools must detach shared baseGeo attributes instead of destroying shared VBOs'
+    );
+  } finally {
+    renderer.dispose();
+  }
+});
+

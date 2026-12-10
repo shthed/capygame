@@ -1,8 +1,15 @@
 # Changelog
 
-## [1.115.1] - 2026-12-10 ([#181](https://github.com/shthed/capygame/pull/181))
+## [1.116.1] - 2026-12-10 ([#181](https://github.com/shthed/capygame/pull/181))
 
 - **Cleaner collapsible sections in Capypedia PR previews:** Pull request preview guides inside Capypedia now render expandable disclosure sections (such as Modified Files and readiness checklists) as neat click-to-expand panels instead of raw markup, keeping the Human Testing checklist focused and easier to scan. *(Est. ~2h by hand / ~8m AI)*
+
+## [1.116.0] - 2026-12-10 ([#180](https://github.com/shthed/capygame/pull/180))
+
+- **Silky-smooth panning across huge factories & forests:** Trees, ore patches, and ground props now stream cleanly in cached map sectors across a few frames as you pan and zoom instead of freezing the camera during large view jumps, while fluid pipes, heat pipes, and copper power wires only rebuild when your layout or fill levels actually change. See [Capytorio Reference](./CAPYTORIO.md) for details. *(Est. ~2d by hand / ~20m AI)*
+- **Mega-scale belt engine & wide-zoom lane ribbons:** Upgraded straight transport belts to a Factorio-style gap-encoded simulation that handles thousands of backed-up or streaming items effortlessly while keeping existing saves, inserters, splitters, freshness, quality, and circuit stops 100% compatible. Straight belt items now glide smoothly directly on your graphics card, and zooming far out swaps tiny individual items for clean color-coded lane ribbons so massive factories stay silky at wide overview altitudes. *(Est. ~4d by hand / ~35m AI)*
+- **Grounded machine contact shadows & selective active glow:** Every Capytorio machine now casts a soft, always-on contact shadow under its base—dramatically grounding assemblers, furnaces, chests, poles, and inserters even on Performance presets with full shadows turned off. Active furnace hearths, science lab cores, status lamps, and beacons now emit tuned luminous highlights that glow crisply without washing out daylight terrain. *(Est. ~1d by hand / ~15m AI)*
+- **Smart Auto-Opt visual upgrades when your GPU has headroom:** When **Auto GPU Optimizer** is enabled and your frame rate is cruising smoothly with extra headroom, CapyGame now automatically steps visual clarity up for you—sharpening render resolution toward full 1.0x, unlocking crisp edge smoothing and subtle machine glow, and on capable desktop GPUs unlocking soft directional shadows—while stepping back smoothly if factory load climbs. Turning Auto-Opt off keeps your chosen graphics preset strictly locked. *(Est. ~2d by hand / ~20m AI)*
 
 ## [1.115.0] - 2026-12-10 ([#178](https://github.com/shthed/capygame/pull/178))
 

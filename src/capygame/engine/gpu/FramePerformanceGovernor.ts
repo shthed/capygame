@@ -25,6 +25,7 @@ const _snappedRigResult: SnappedShadowRigPose = {
 
 export type AnyGpuPreset = GpuQualityPreset | 'performance' | 'low';
 
+export const MIN_GPU_PROMOTION_LEVEL = -3;
 export const MAX_GPU_MITIGATION_LEVEL = 6;
 
 export interface AdaptiveGpuMitigationResult {
@@ -32,37 +33,75 @@ export interface AdaptiveGpuMitigationResult {
   postProcessingEnabled: boolean;
   ssaoEnabled: boolean;
   bloomEnabled: boolean;
+  bloomStrength?: number;
   shadowQuality: GpuPipelineConfig['shadowQuality'];
   shadowThrottleMode?: GpuShadowThrottleMode;
   antiAliasing: GpuPipelineConfig['antiAliasing'];
   resolutionScale: number;
   maxCapyLodTier: CapyLodTier;
   disabledFeatures: string[];
+  promotedFeatures?: string[];
 }
 
 /**
- * Computes progressive GPU feature reductions for a given mitigation tier `level` (0..6)
- * relative to the user's base `GpuPipelineConfig` without mutating user preferences.
+ * Computes progressive GPU feature reductions (`level > 0`, `1..6`) or Smart Auto-Opt headroom
+ * visual promotions (`level < 0`, `-1..-3` when `allowHeadroomPromotion === true`) relative to
+ * the user's base `GpuPipelineConfig` without mutating saved user preferences.
  */
 export function computeAdaptiveGpuMitigation(
   baseConfig: GpuPipelineConfig,
   baseAutoLod: boolean,
   baseLodTier: CapyLodTier,
   level: number,
-  out?: AdaptiveGpuMitigationResult
+  out?: AdaptiveGpuMitigationResult,
+  allowHeadroomPromotion: boolean = false,
+  allowShadowPromotion: boolean = false
 ): AdaptiveGpuMitigationResult {
-  const clampedLevel = Math.max(0, Math.min(MAX_GPU_MITIGATION_LEVEL, Math.round(level)));
+  const minLevel = allowHeadroomPromotion
+    ? allowShadowPromotion
+      ? MIN_GPU_PROMOTION_LEVEL
+      : -2
+    : 0;
+  const clampedLevel = Math.max(minLevel, Math.min(MAX_GPU_MITIGATION_LEVEL, Math.round(level)));
   const baseScale = Math.max(0.5, Math.min(1.5, baseConfig.resolutionScale ?? 1.0));
+  const baseBloomStrength = Math.max(0, Math.min(2.0, baseConfig.bloomStrength ?? 0.15));
 
   let postProcessingEnabled = baseConfig.postProcessingEnabled;
   let ssaoEnabled = baseConfig.ssaoEnabled;
   let bloomEnabled = baseConfig.bloomEnabled;
-  const shadowQuality = baseConfig.shadowQuality;
+  let bloomStrength = baseBloomStrength;
+  let shadowQuality = baseConfig.shadowQuality;
   let shadowThrottleMode: GpuShadowThrottleMode = 'full';
   let antiAliasing = baseConfig.antiAliasing;
   let resolutionScale = baseScale;
   let maxCapyLodTier: CapyLodTier = baseAutoLod ? 3 : baseLodTier;
 
+  // Smart Auto-Opt Headroom Promotion (-1..-3): zero shader recompile on -1 & -2, once-per-session
+  // desktop hardware shadow promotion on -3; strictly gated on allowHeadroomPromotion.
+  if (clampedLevel <= -1) {
+    const scaleCap = Math.max(baseScale, 1.0);
+    if (baseScale < 0.84) {
+      resolutionScale = Math.min(scaleCap, clampedLevel <= -2 ? 1.0 : 0.85);
+    } else if (baseScale < 0.99) {
+      resolutionScale = scaleCap;
+    }
+  }
+  if (clampedLevel <= -2) {
+    resolutionScale = Math.max(resolutionScale, Math.min(Math.max(baseScale, 1.0), 1.0));
+    if (antiAliasing === 'none') {
+      antiAliasing = 'fxaa';
+    }
+    postProcessingEnabled = true;
+    bloomEnabled = true;
+    bloomStrength = Math.max(baseBloomStrength, 0.22);
+  }
+  if (clampedLevel <= -3 && allowShadowPromotion) {
+    if (shadowQuality === 'off') {
+      shadowQuality = 'pcf';
+    }
+  }
+
+  // Adaptive Degradation Tiers (1..6)
   if (clampedLevel >= 1 && baseAutoLod) {
     maxCapyLodTier = clampedLevel >= 5 ? 0 : clampedLevel >= 3 ? 1 : 2;
   }
@@ -101,24 +140,42 @@ export function computeAdaptiveGpuMitigation(
 
   const features: string[] = out ? out.disabledFeatures : [];
   features.length = 0;
-  if (baseAutoLod && maxCapyLodTier < 3) {
-    features.push(`LOD<=T${maxCapyLodTier}`);
-  }
-  if (baseConfig.ssaoEnabled && !ssaoEnabled) features.push('SSAO OFF');
-  if (baseConfig.bloomEnabled && !bloomEnabled) features.push('Bloom OFF');
-  if (resolutionScale < baseScale - 0.01) {
-    features.push(`Scale ${resolutionScale.toFixed(2)}x`);
-  }
-  if (shadowThrottleMode === 'half_res') {
-    features.push('Shadows Half-Res');
-  } else if (shadowThrottleMode === 'paused') {
-    features.push('Shadows Paused');
-  }
-  if (antiAliasing !== baseConfig.antiAliasing) {
-    features.push(antiAliasing === 'none' ? 'AA OFF' : `AA ${antiAliasing.toUpperCase()}`);
-  }
-  if (baseConfig.postProcessingEnabled && !postProcessingEnabled) {
-    features.push('Direct Pass');
+  const promoted: string[] = out && out.promotedFeatures ? out.promotedFeatures : [];
+  promoted.length = 0;
+
+  if (clampedLevel > 0) {
+    if (baseAutoLod && maxCapyLodTier < 3) {
+      features.push(`LOD<=T${maxCapyLodTier}`);
+    }
+    if (baseConfig.ssaoEnabled && !ssaoEnabled) features.push('SSAO OFF');
+    if (baseConfig.bloomEnabled && !bloomEnabled) features.push('Bloom OFF');
+    if (resolutionScale < baseScale - 0.01) {
+      features.push(`Scale ${resolutionScale.toFixed(2)}x`);
+    }
+    if (shadowThrottleMode === 'half_res') {
+      features.push('Shadows Half-Res');
+    } else if (shadowThrottleMode === 'paused') {
+      features.push('Shadows Paused');
+    }
+    if (antiAliasing !== baseConfig.antiAliasing) {
+      features.push(antiAliasing === 'none' ? 'AA OFF' : `AA ${antiAliasing.toUpperCase()}`);
+    }
+    if (baseConfig.postProcessingEnabled && !postProcessingEnabled) {
+      features.push('Direct Pass');
+    }
+  } else if (clampedLevel < 0) {
+    if (resolutionScale > baseScale + 0.01) {
+      promoted.push(`${resolutionScale.toFixed(2)}x`);
+    }
+    if (antiAliasing !== baseConfig.antiAliasing) {
+      promoted.push(antiAliasing.toUpperCase());
+    }
+    if (!baseConfig.bloomEnabled && bloomEnabled) {
+      promoted.push('Bloom');
+    }
+    if (baseConfig.shadowQuality === 'off' && shadowQuality !== 'off') {
+      promoted.push('Soft Shadows');
+    }
   }
 
   if (out) {
@@ -126,12 +183,14 @@ export function computeAdaptiveGpuMitigation(
     out.postProcessingEnabled = postProcessingEnabled;
     out.ssaoEnabled = ssaoEnabled;
     out.bloomEnabled = bloomEnabled;
+    out.bloomStrength = bloomStrength;
     out.shadowQuality = shadowQuality;
     out.shadowThrottleMode = shadowThrottleMode;
     out.antiAliasing = antiAliasing;
     out.resolutionScale = resolutionScale;
     out.maxCapyLodTier = maxCapyLodTier;
     out.disabledFeatures = features;
+    out.promotedFeatures = promoted;
     return out;
   }
 
@@ -140,12 +199,14 @@ export function computeAdaptiveGpuMitigation(
     postProcessingEnabled,
     ssaoEnabled,
     bloomEnabled,
+    bloomStrength,
     shadowQuality,
     shadowThrottleMode,
     antiAliasing,
     resolutionScale,
     maxCapyLodTier,
     disabledFeatures: features,
+    promotedFeatures: promoted,
   };
 }
 
@@ -154,21 +215,50 @@ function mitigationSignature(m: AdaptiveGpuMitigationResult): string {
 }
 
 /**
- * Advances to the next effective mitigation level that actually disables or reduces an active feature,
- * skipping no-op steps if the user already turned those features off manually.
+ * Advances toward lighter GPU workload (increasing level, e.g. -3 -> -2 -> -1 -> 0 -> 1..6),
+ * skipping no-op steps if the user already configured those features identically.
  */
 export function findNextEffectiveMitigationLevel(
   currentLevel: number,
   baseConfig: GpuPipelineConfig,
   baseAutoLod: boolean,
-  baseLodTier: CapyLodTier
+  baseLodTier: CapyLodTier,
+  allowHeadroomPromotion: boolean = false,
+  allowShadowPromotion: boolean = false
 ): number {
   const curSig = mitigationSignature(
-    computeAdaptiveGpuMitigation(baseConfig, baseAutoLod, baseLodTier, currentLevel)
+    computeAdaptiveGpuMitigation(
+      baseConfig,
+      baseAutoLod,
+      baseLodTier,
+      currentLevel,
+      undefined,
+      allowHeadroomPromotion,
+      allowShadowPromotion
+    )
   );
+  const zeroSig =
+    currentLevel < 0
+      ? mitigationSignature(
+          computeAdaptiveGpuMitigation(baseConfig, baseAutoLod, baseLodTier, 0)
+        )
+      : '';
   for (let lvl = currentLevel + 1; lvl <= MAX_GPU_MITIGATION_LEVEL; lvl++) {
-    const next = computeAdaptiveGpuMitigation(baseConfig, baseAutoLod, baseLodTier, lvl);
-    if (mitigationSignature(next) !== curSig) {
+    const next = computeAdaptiveGpuMitigation(
+      baseConfig,
+      baseAutoLod,
+      baseLodTier,
+      lvl,
+      undefined,
+      allowHeadroomPromotion,
+      allowShadowPromotion
+    );
+    const nextSig = mitigationSignature(next);
+    if (nextSig !== curSig) {
+      // Never land on a negative promotion tier that is visually identical to base level 0
+      if (lvl < 0 && nextSig === zeroSig) {
+        return 0;
+      }
       return lvl;
     }
   }
@@ -176,7 +266,7 @@ export function findNextEffectiveMitigationLevel(
 }
 
 /**
- * Steps back to the previous effective mitigation level when sustained FPS headroom returns.
+ * Steps back to the previous effective mitigation level (towards 0) when sustained FPS headroom returns.
  */
 export function findPrevEffectiveMitigationLevel(
   currentLevel: number,
@@ -205,6 +295,47 @@ export function findPrevEffectiveMitigationLevel(
     }
   }
   return 0;
+}
+
+/**
+ * Steps deeper into negative Smart Auto-Opt headroom promotion (`0 -> -1 -> -2 -> -3`)
+ * when sustained frame time stays well below budget, skipping no-op tiers.
+ */
+export function findNextEffectivePromotionLevel(
+  currentLevel: number,
+  baseConfig: GpuPipelineConfig,
+  baseAutoLod: boolean,
+  baseLodTier: CapyLodTier,
+  allowShadowPromotion: boolean = false
+): number {
+  if (currentLevel > 0) return currentLevel;
+  const minLevel = allowShadowPromotion ? MIN_GPU_PROMOTION_LEVEL : -2;
+  const curSig = mitigationSignature(
+    computeAdaptiveGpuMitigation(
+      baseConfig,
+      baseAutoLod,
+      baseLodTier,
+      currentLevel,
+      undefined,
+      true,
+      allowShadowPromotion
+    )
+  );
+  for (let lvl = currentLevel - 1; lvl >= minLevel; lvl--) {
+    const next = computeAdaptiveGpuMitigation(
+      baseConfig,
+      baseAutoLod,
+      baseLodTier,
+      lvl,
+      undefined,
+      true,
+      allowShadowPromotion
+    );
+    if (mitigationSignature(next) !== curSig) {
+      return lvl;
+    }
+  }
+  return currentLevel;
 }
 
 /**
@@ -989,6 +1120,7 @@ export class PerformanceLogTracker {
   public maxFpsLimit = 60;
   public activeGovernorTier = 0;
   public disabledFeatures: string[] = [];
+  public promotedFeatures: string[] = [];
   private simUpsActive = false;
   private liveUps = 60;
   private avgUps = 60;
@@ -1349,6 +1481,7 @@ export class PerformanceLogTracker {
       autoOptimizerEnabled: this.lock60FpsEnabled,
       activeGovernorTier: this.activeGovernorTier,
       disabledFeatures: this.disabledFeatures.slice(),
+      promotedFeatures: this.promotedFeatures.slice(),
       entries: this.entries.slice(),
       simUpsActive: this.simUpsActive,
       liveUps: this.liveUps,
@@ -1360,6 +1493,44 @@ export class PerformanceLogTracker {
       activeBeltLines: this.activeBeltLines,
       backgroundPlanetsOffThread: this.backgroundPlanetsOffThread,
     };
+  }
+
+  /** Returns the current rolling P95 frame time in milliseconds (zero heap allocations). */
+  public getP95FrameMs(): number {
+    const n = Math.max(1, this.sampleCount);
+    for (let i = 0; i < n; i++) {
+      this.sortedScratch[i] = this.msHistory[i];
+    }
+    for (let i = 1; i < n; i++) {
+      const key = this.sortedScratch[i];
+      let j = i - 1;
+      while (j >= 0 && this.sortedScratch[j] > key) {
+        this.sortedScratch[j + 1] = this.sortedScratch[j];
+        j--;
+      }
+      this.sortedScratch[j + 1] = key;
+    }
+    const p95Idx = Math.min(n - 1, Math.floor(n * 0.95));
+    return this.sortedScratch[p95Idx];
+  }
+
+  /** Returns the current rolling P95 CPU+GL work time in milliseconds (zero heap allocations). */
+  public getP95WorkMs(): number {
+    const n = Math.max(1, this.sampleCount);
+    for (let i = 0; i < n; i++) {
+      this.sortedScratch[i] = this.workMsHistory[i];
+    }
+    for (let i = 1; i < n; i++) {
+      const key = this.sortedScratch[i];
+      let j = i - 1;
+      while (j >= 0 && this.sortedScratch[j] > key) {
+        this.sortedScratch[j + 1] = this.sortedScratch[j];
+        j--;
+      }
+      this.sortedScratch[j + 1] = key;
+    }
+    const p95Idx = Math.min(n - 1, Math.floor(n * 0.95));
+    return this.sortedScratch[p95Idx];
   }
 }
 

@@ -975,6 +975,71 @@ test('PR Preview Capypedia entry: resolves GitHub repo/URL, parses Human Testing
   assert.equal(testingList.items.length, 2);
   assert.equal(testingList.items[0].subItems.length, 2);
 
+  // 2b. Edge-case disclosures: inline-code `<details>`/`</details>`, ## headings inside details,
+  // nested <details>, fenced code containing </details>, and unclosed <details> must never loop or corrupt sections
+  const edgeBody = [
+    '## Summary',
+    '',
+    'Rejects bare headings outside `<details>` and parses `<details><summary>Modified Files</summary>...</details>` cleanly.',
+    '',
+    '<details>',
+    '<summary>Modified Files</summary>',
+    '',
+    '## Nested H2 Heading',
+    '',
+    '- Mentions inline `</details>` and `<details>` safely.',
+    '',
+    '```html',
+    '</details>',
+    '```',
+    '',
+    '<details>',
+    '<summary>Inner Details</summary>',
+    '',
+    '- Nested item inside inner disclosure',
+    '',
+    '</details>',
+    '',
+    '</details>',
+    '',
+    '## Human Testing',
+    '',
+    '1. Verify inline `<details>` in Summary does not swallow Human Testing.',
+    '',
+    '<details>',
+    '<summary>Unclosed Section</summary>',
+    '',
+    '- Still parses without looping.',
+  ].join('\n');
+
+  const edgeParsed = parsePrPreviewMarkdown(edgeBody);
+  assert.ok(edgeParsed.summarySection, 'Edge body must parse ## Summary');
+  assert.ok(
+    edgeParsed.humanTestingSection,
+    'Inline-code `<details>` in Summary must not swallow ## Human Testing'
+  );
+  const edgeOuterDetails = edgeParsed.summarySection.blocks.find((b) => b.kind === 'details');
+  assert.ok(edgeOuterDetails && edgeOuterDetails.kind === 'details');
+  assert.equal(edgeOuterDetails.summary, 'Modified Files');
+  assert.ok(
+    edgeOuterDetails.blocks.some((b) => b.kind === 'heading' && b.text === 'Nested H2 Heading'),
+    '## headings inside <details> must parse cleanly without looping'
+  );
+  assert.ok(
+    edgeOuterDetails.blocks.some((b) => b.kind === 'code' && b.code.includes('</details>')),
+    'Fenced code containing </details> must not prematurely close outer <details>'
+  );
+  const edgeInnerDetails = edgeOuterDetails.blocks.find((b) => b.kind === 'details');
+  assert.ok(
+    edgeInnerDetails && edgeInnerDetails.kind === 'details' && edgeInnerDetails.summary === 'Inner Details',
+    'Nested <details> must parse inside outer <details>'
+  );
+  const unclosedDetails = edgeParsed.humanTestingSection.blocks.find((b) => b.kind === 'details');
+  assert.ok(
+    unclosedDetails && unclosedDetails.kind === 'details' && unclosedDetails.summary === 'Unclosed Section',
+    'Unclosed <details> must terminate cleanly and preserve inner blocks'
+  );
+
   // Safe inline markdown drops javascript: URLs back to plain text
   const inlineTokens = parsePrInlineMarkdown(testingList.items[0].subItems[1].text);
   assert.ok(

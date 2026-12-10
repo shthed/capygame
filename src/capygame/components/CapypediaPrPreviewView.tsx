@@ -239,11 +239,11 @@ const MarkdownBlocks: React.FC<MarkdownBlocksProps> = ({
             <details
               key={bIdx}
               data-testid="pr-preview-details-block"
-              className="rounded-[2px] bg-[#0f1217] border border-[#2c303a] group"
+              className="rounded-[2px] bg-[#0f1217] border border-[#2c303a] [&[open]>summary>svg]:rotate-90"
             >
               <summary className="px-2.5 py-1.5 text-xs font-semibold text-[#c5ccd9] hover:text-white cursor-pointer flex items-center gap-1.5 list-none">
                 <ChevronRight
-                  className="w-3.5 h-3.5 text-amber-300 transition-transform group-open:rotate-90 shrink-0"
+                  className="w-3.5 h-3.5 text-amber-300 transition-transform shrink-0"
                   aria-hidden="true"
                 />
                 <span>{block.summary}</span>

@@ -5,8 +5,10 @@ import {
   CAPYTORIO_ELECTRIC_POLE_SPECS,
   CAPYTORIO_LANDING_PAD_STARTER_ITEMS,
   TECH_BY_ID,
+  doesCapytorioMachineRequireElectricPower,
   formatCapytorioPowerMw,
   getCapytorioBaseFootprint,
+  getCapytorioMachineBasePowerDemandMw,
   isCapytorioElectricPoleVariant,
 } from '../core/CapytorioData.ts';
 import { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine.ts';
@@ -359,5 +361,40 @@ test('Single-pass electric consumer category cache and cached neighbor wake list
   engine.wakeMachineAndNeighbors(chest);
   assert.equal(ins2._simAwake, true, 'Topology-invalidated cached neighbor wake must wake replacement inserter');
 });
+
+test('Per-machine _cachedBasePowerMw and _cachedRequiresElectric stay exact across placement, variant upgrades, and Space Platform hull', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.addPocketItem('assembling_machine_1', 2);
+  engine.addPocketItem('stone_furnace', 1);
+  engine.addPocketItem('solar_panel', 4);
+  engine.addPocketItem('small_electric_pole', 2);
+
+  const asm = engine.placeMachine('assembling_machine_1', 4, 4, 0).machine!;
+  const stone = engine.placeMachine('stone_furnace', 8, 4, 0).machine!;
+  assert.equal(engine.placeMachine('small_electric_pole', 7, 4, 0).ok, true);
+  assert.equal(engine.placeMachine('solar_panel', 7, 7, 0).ok, true);
+  engine.step(1 / 60);
+
+  assert.equal(asm._cachedBasePowerMw, 0.075, 'Assembling machine 1 base demand cached at 75 kW');
+  assert.equal(asm._cachedRequiresElectric, true);
+  assert.equal(stone._cachedBasePowerMw, 0, 'Burner stone furnace base electric demand cached at 0 MW');
+  assert.equal(stone._cachedRequiresElectric, false);
+
+  // In-place variant upgrade must self-invalidate cached power demand immediately even before next ensureMachineList
+  asm.variantItemId = 'assembling_machine_3';
+  assert.equal(
+    getCapytorioMachineBasePowerDemandMw(asm),
+    0.375,
+    'Upgraded assembling_machine_3 must immediately report 0.375 MW without stale cache hit'
+  );
+  assert.equal(doesCapytorioMachineRequireElectricPower(asm), true);
+
+  // Switching to burner variant self-invalidates requiresElectric immediately
+  asm.variantItemId = 'burner_inserter';
+  assert.equal(getCapytorioMachineBasePowerDemandMw(asm), 0);
+  assert.equal(doesCapytorioMachineRequireElectricPower(asm), false);
+});
+
 
 

@@ -164,12 +164,35 @@ function parseListLine(line: string): {
 }
 
 const DETAILS_OPEN_RE = /^<details(?:\s+[^>]*)?>(.*)$/i;
-const DETAILS_CLOSE_RE = /<\/details>/i;
 const SUMMARY_BLOCK_RE = /<summary(?:\s+[^>]*)?>([\s\S]*?)<\/summary>/i;
 
+function stripInlineCode(text: string): string {
+  return text.replace(/`[^`\n]*`/g, '');
+}
+
 function countTagMatches(line: string, pattern: RegExp): number {
-  const matches = line.match(pattern);
+  const matches = stripInlineCode(line).match(pattern);
   return matches ? matches.length : 0;
+}
+
+/**
+ * Finds the start index of the first `</details>` tag outside inline backtick code spans,
+ * returning -1 if none exists.
+ */
+function findClosingDetailsIndex(text: string): number {
+  let inCode = false;
+  const lower = text.toLowerCase();
+  const needle = '</details>';
+  for (let idx = 0; idx < text.length; idx++) {
+    if (text[idx] === '`') {
+      inCode = !inCode;
+      continue;
+    }
+    if (!inCode && lower.startsWith(needle, idx)) {
+      return idx;
+    }
+  }
+  return -1;
 }
 
 function parseSectionBlocks(
@@ -206,8 +229,11 @@ function parseSectionBlocks(
       let innerFence = false;
 
       if (remainder) {
-        const closeIdx = remainder.search(DETAILS_CLOSE_RE);
-        if (closeIdx !== -1 && countTagMatches(remainder.slice(0, closeIdx), /<details(?:\s+[^>]*)?>/gi) === 0) {
+        const closeIdx = findClosingDetailsIndex(remainder);
+        if (
+          closeIdx !== -1 &&
+          countTagMatches(remainder.slice(0, closeIdx), /<details(?:\s+[^>]*)?>/gi) === 0
+        ) {
           collectedLines.push(remainder.slice(0, closeIdx));
           nestedDepth = 0;
         } else {
@@ -231,7 +257,8 @@ function parseSectionBlocks(
           const opens = countTagMatches(dLine, /<details(?:\s+[^>]*)?>/gi);
           const closes = countTagMatches(dLine, /<\/details>/gi);
           if (closes > 0 && nestedDepth + opens - closes <= 0) {
-            const beforeClose = dLine.replace(/<\/details>[\s\S]*$/i, '');
+            const closeIdx = findClosingDetailsIndex(dLine);
+            const beforeClose = closeIdx !== -1 ? dLine.slice(0, closeIdx) : '';
             if (beforeClose.trim()) {
               collectedLines.push(beforeClose);
             }
@@ -292,8 +319,8 @@ function parseSectionBlocks(
       continue;
     }
 
-    // Subheading (### or ####)
-    const headingMatch = /^(#{3,6})\s+(.*)$/.exec(trimmed);
+    // Heading (# through ######)
+    const headingMatch = /^(#{1,6})\s+(.*)$/.exec(trimmed);
     if (headingMatch) {
       blocks.push({
         kind: 'heading',
@@ -403,7 +430,7 @@ function parseSectionBlocks(
       if (
         !pTrim ||
         /^```/.test(pTrim) ||
-        /^#{2,6}\s+/.test(pTrim) ||
+        /^#{1,6}\s+/.test(pTrim) ||
         pTrim.startsWith('>') ||
         DETAILS_OPEN_RE.test(pTrim) ||
         /^<\/details>\s*$/i.test(pTrim) ||
@@ -417,6 +444,8 @@ function parseSectionBlocks(
     }
     if (paraLines.length > 0) {
       blocks.push({ kind: 'paragraph', text: paraLines.join(' ') });
+    } else {
+      i++;
     }
   }
 

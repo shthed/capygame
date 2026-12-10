@@ -33,6 +33,8 @@ import {
 import {
   bakeCapytorioClipmapChunkForWorker,
   bakeCapytorioGameplayChunkForWorker,
+  linearToSrgbByte,
+  sampleCapytorioChunkBaseHeightAt,
   getCapytorioChunkCliffTileIndices,
   getOrBakeCapytorioClipmapChunkRGBA,
   resetActiveCapytorioMapGenToDefault,
@@ -1173,5 +1175,50 @@ test('CapytorioTerrainGen: cliffRichness=0 disables cliff terraces globally even
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('CapytorioTerrainGen: linearToSrgbByte 4096-entry LUT stays within <=1 LSB across [0, 1] and clamps boundaries', () => {
+  assert.equal(linearToSrgbByte(-0.5), 0);
+  assert.equal(linearToSrgbByte(0), 0);
+  assert.equal(linearToSrgbByte(1), 255);
+  assert.equal(linearToSrgbByte(1.8), 255);
+
+  let maxErr = 0;
+  for (let i = 0; i <= 10000; i++) {
+    const v = i / 10000;
+    const s = v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+    const exact = Math.max(0, Math.min(255, Math.round(s * 255)));
+    const lut = linearToSrgbByte(v);
+    const err = Math.abs(lut - exact);
+    if (err > maxErr) maxErr = err;
+  }
+  assert.ok(maxErr <= 1, `4096-entry sRGB LUT max error must be <=1 byte (got ${maxErr})`);
+});
+
+test('CapytorioTerrainGen: chunk-batched sampleCapytorioChunkBaseHeightAt matches computeCapytorioBaseGroundReliefY on uniform dry chunks', () => {
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    const cfg = { ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG, seed: 3087734513 };
+    setActiveCapytorioMapGen(cfg);
+    let hits = 0;
+    for (let gz = -44; gz <= -26; gz += 2) {
+      for (let gx = -26; gx <= -12; gx += 2) {
+        const cached = sampleCapytorioChunkBaseHeightAt(gx, gz, 'capys_world');
+        if (!Number.isNaN(cached)) {
+          hits++;
+          const expected = computeCapytorioBaseGroundReliefY(gx, gz, cfg.seed, 'capys_world');
+          assert.ok(
+            Math.abs(cached - expected) < 1e-5,
+            `Chunk base height mismatch at (${gx},${gz}): ${cached} vs ${expected}`
+          );
+        }
+      }
+    }
+    assert.ok(hits > 0, 'Expected uniform dry interior tiles to hit chunk-batched Float32Array height cache');
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 

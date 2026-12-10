@@ -174,6 +174,9 @@ export class CapytorioPowerWireRenderer {
   private lastSupplyOverlayVisible = false;
   private lastPreviewKey = '';
   private elapsedSec = 0;
+  private cachedElectricEngine: CapytorioFactoryEngine | null = null;
+  private cachedElectricTopoRev = -1;
+  private readonly cachedElectricMachines: import('../sim/CapytorioFactoryEngine').CapytorioMachine[] = [];
 
   constructor() {
     this.root.name = 'CapytorioPowerWireRoot';
@@ -414,10 +417,25 @@ export class CapytorioPowerWireRenderer {
     }
     _scale.set(pulse, pulse, 1);
 
+    if (
+      engine !== this.cachedElectricEngine ||
+      engine.topologyRevision !== this.cachedElectricTopoRev
+    ) {
+      this.cachedElectricEngine = engine;
+      this.cachedElectricTopoRev = engine.topologyRevision;
+      this.cachedElectricMachines.length = 0;
+      for (const m of engine.machines.values()) {
+        if (doesCapytorioMachineRequireElectricPower(m)) {
+          this.cachedElectricMachines.push(m);
+        }
+      }
+    }
+
     let iconIdx = 0;
-    for (const m of engine.machines.values()) {
+    const electricList = this.cachedElectricMachines;
+    for (let i = 0; i < electricList.length; i++) {
       if (iconIdx >= MAX_NO_POWER_ICONS) break;
-      if (!doesCapytorioMachineRequireElectricPower(m)) continue;
+      const m = electricList[i];
       if ((m.powerSatisfaction01 ?? 0) > 0.001) continue;
       const fp = engine.getMachineFootprint(m);
       const cx = m.gx + (fp.width - 1) * 0.5;
@@ -450,5 +468,7 @@ export class CapytorioPowerWireRenderer {
     this.noPowerGeo.dispose();
     this.noPowerTex?.dispose();
     this.noPowerMat.dispose();
+    this.cachedElectricEngine = null;
+    this.cachedElectricMachines.length = 0;
   }
 }

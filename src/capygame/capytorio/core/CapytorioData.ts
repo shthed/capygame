@@ -2287,11 +2287,24 @@ export function isCapytorioFuelGenerator(m: {
 
 const _powerDemandByKeyCache: Record<string, number> = Object.create(null);
 
-export function getCapytorioMachineBasePowerDemandMw(m: {
+export interface CapytorioPowerCacheHost {
   type: CapytorioMachineType;
   variantItemId?: string;
-}): number {
+  _cachedBasePowerMw?: number;
+  _cachedRequiresElectric?: boolean;
+  _cachedPowerType?: CapytorioMachineType;
+  _cachedPowerVariantId?: string;
+}
+
+export function getCapytorioMachineBasePowerDemandMw(m: CapytorioPowerCacheHost): number {
   const v = m.variantItemId;
+  if (
+    m._cachedBasePowerMw !== undefined &&
+    m._cachedPowerType === m.type &&
+    m._cachedPowerVariantId === v
+  ) {
+    return m._cachedBasePowerMw;
+  }
   if (m.type === 'boiler') return 0;
   const cacheKey = v ? `${m.type}:${v}` : m.type;
   const cached = _powerDemandByKeyCache[cacheKey];
@@ -2338,11 +2351,37 @@ export function getCapytorioMachineBasePowerDemandMw(m: {
   return mw;
 }
 
-export function doesCapytorioMachineRequireElectricPower(m: {
-  type: CapytorioMachineType;
-  variantItemId?: string;
-}): boolean {
+export function doesCapytorioMachineRequireElectricPower(m: CapytorioPowerCacheHost): boolean {
+  if (
+    m._cachedRequiresElectric !== undefined &&
+    m._cachedPowerType === m.type &&
+    m._cachedPowerVariantId === m.variantItemId
+  ) {
+    return m._cachedRequiresElectric;
+  }
   return getCapytorioMachineBasePowerDemandMw(m) > 0;
+}
+
+/**
+ * Populates runtime-only power demand & electric requirement fields on a live machine instance
+ * once per topology change so hot simulation loops avoid per-tick `${type}:${variant}` string GC.
+ */
+export function primeCapytorioMachinePowerCache(m: CapytorioPowerCacheHost): void {
+  if (
+    m._cachedBasePowerMw !== undefined &&
+    m._cachedRequiresElectric !== undefined &&
+    m._cachedPowerType === m.type &&
+    m._cachedPowerVariantId === m.variantItemId
+  ) {
+    return;
+  }
+  m._cachedBasePowerMw = undefined;
+  m._cachedRequiresElectric = undefined;
+  const mw = getCapytorioMachineBasePowerDemandMw(m);
+  m._cachedPowerType = m.type;
+  m._cachedPowerVariantId = m.variantItemId;
+  m._cachedBasePowerMw = mw;
+  m._cachedRequiresElectric = mw > 0;
 }
 
 export function formatCapytorioPowerMw(mw: number): string {

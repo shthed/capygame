@@ -138,6 +138,12 @@ export const CapyPerfLogPopover: React.FC<CapyPerfLogPopoverProps> = ({
       </div>
     )}
 
+    {perfLog.activeGovernorTier < 0 && (perfLog.promotedFeatures?.length ?? 0) > 0 && (
+      <div className="px-2 py-1 rounded-lg bg-emerald-950/50 border border-emerald-400/35 text-emerald-200 text-[10px] font-mono">
+        Auto-Opt: +{Math.abs(perfLog.activeGovernorTier)} ({perfLog.promotedFeatures!.join(', ')})
+      </div>
+    )}
+
     {perfLog.disabledFeatures.length > 0 && (
       <div className="px-2 py-1 rounded-lg bg-amber-950/50 border border-amber-400/35 text-amber-200 text-[10px] font-mono">
         Auto-Opt Tier {perfLog.activeGovernorTier} ({perfLog.fpsTarget} FPS target):{' '}

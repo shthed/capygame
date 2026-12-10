@@ -2550,8 +2550,31 @@ test('pr-review-gate.yml enforces strict 100% AI readiness auto-merge, fork bloc
   assert.ok(gateWf.includes("labelNames.has('review:owner-required')"), 'must support explicit human intervention hold via review:owner-required');
   assert.ok(gateWf.includes('PR Readiness Score:'), 'must require 100% PR Readiness Score');
   assert.ok(
-    gateWf.includes('hasUnwrappedModifiedFiles'),
-    'must require Modified Files to be hidden inside <details>'
+    gateWf.includes('hasUnwrappedModifiedFiles') && gateWf.includes(".replace(/`[^`\\n]*`/g, '')"),
+    'must require Modified Files to be hidden inside <details> after stripping inline code spans'
+  );
+  // Behavioral check: inline-code `<details>` before a bare `### Modified Files` must not bypass detection
+  const sampleBypassBody = [
+    '## Summary',
+    '- Mention `<details>` inline.',
+    '### Modified Files',
+    '- foo.ts',
+    '## Human Testing',
+    '1. Test.',
+    '### PR Readiness Score: 100%',
+    '<details>',
+    '<summary>PR Readiness Checklist</summary>',
+    '- **100%** — ok',
+    '</details>',
+  ].join('\n');
+  const strippedBypass = sampleBypassBody
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/`[^`\n]*`/g, '')
+    .replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, '');
+  assert.equal(
+    /^#{1,4}\s+Modified Files\b/mi.test(strippedBypass),
+    true,
+    'Inline-code `<details>` must not hide a bare ### Modified Files heading from review-gate'
   );
   assert.ok(gateWf.includes('github.rest.pulls.merge'), 'must auto-merge 100% ready PRs as github-actions[bot]');
   assert.ok(

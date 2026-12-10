@@ -407,7 +407,9 @@ jobs:
             const title = String(pr.title || '');
             const rawBody = String(pr.body || '');
             const strippedBody = rawBody.replace(/```[\s\S]*?```/g, '');
-            const strippedWithoutDetails = strippedBody.replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, '');
+            const strippedWithoutDetails = strippedBody
+              .replace(/`[^`\n]*`/g, '')
+              .replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, '');
             const hasSummary = /^##\s+Summary\b/m.test(strippedBody);
             const hasHumanTesting = /^##\s+Human Testing\b/m.test(strippedBody);
             const hasUnwrappedModifiedFiles = /^#{1,4}\s+Modified Files\b/mi.test(strippedWithoutDetails);
