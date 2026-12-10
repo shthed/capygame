@@ -111,6 +111,8 @@ export interface ElectricNetworkRuntime {
   secondaryLoadRatio: number;
   /** Internal scratch lists (reused across ticks for zero allocations). */
   readonly machines: ElectricMachineRef[];
+  readonly machineBaseDemandMw: number[];
+  readonly machineConsCat: number[];
   readonly solarMachines: ElectricMachineRef[];
   readonly generatorMachines: ElectricMachineRef[];
   readonly accumulatorMachines: ElectricMachineRef[];
@@ -298,6 +300,8 @@ export class CapytorioElectricNetwork {
         solarOutput01: 1,
         secondaryLoadRatio: 0,
         machines: [],
+        machineBaseDemandMw: [],
+        machineConsCat: [],
         solarMachines: [],
         generatorMachines: [],
         accumulatorMachines: [],
@@ -323,6 +327,8 @@ export class CapytorioElectricNetwork {
       rt.secondaryLoadRatio = 0;
       rt.solarOutput01 = 1;
       rt.machines.length = 0;
+      rt.machineBaseDemandMw.length = 0;
+      rt.machineConsCat.length = 0;
       rt.solarMachines.length = 0;
       rt.generatorMachines.length = 0;
       rt.accumulatorMachines.length = 0;
@@ -682,6 +688,20 @@ export class CapytorioElectricNetwork {
       }
       if (needsPower) {
         rt.machines.push(m);
+        rt.machineBaseDemandMw.push(getCapytorioMachineBasePowerDemandMw(m));
+        const cat =
+          m.type === 'drill' || m.variantItemId === 'pumpjack'
+            ? 0
+            : m.type === 'assembler' || m.type === 'furnace'
+              ? 1
+              : m.variantItemId === 'beacon'
+                ? 2
+                : m.variantItemId === 'beeport'
+                  ? 3
+                  : m.variantItemId === 'laser_turret' || m.variantItemId === 'tesla_turret'
+                    ? 4
+                    : 5;
+        rt.machineConsCat.push(cat);
       }
       rt.connectedMachineCount++;
     }
@@ -727,13 +747,31 @@ export class CapytorioElectricNetwork {
       const rt = this.networks[nIdx];
       rt.solarOutput01 = safeSolar;
 
-      // 1. Sum consumer demand on this network
+      // 1. Sum consumer demand & category breakdown on this network in a single pass
       let demandMw = 0;
-      for (let i = 0; i < rt.machines.length; i++) {
-        const m = rt.machines[i];
-        const baseMw = getCapytorioMachineBasePowerDemandMw(m);
+      let netCat0 = 0;
+      let netCat1 = 0;
+      let netCat2 = 0;
+      let netCat3 = 0;
+      let netCat4 = 0;
+      let netCat5 = 0;
+      const rtMachines = rt.machines;
+      const rtBaseDemand = rt.machineBaseDemandMw;
+      const rtConsCat = rt.machineConsCat;
+      for (let i = 0; i < rtMachines.length; i++) {
+        const m = rtMachines[i];
+        const baseMw = rtBaseDemand[i];
+        if (baseMw <= 0) continue;
         const mult = machineDemandMultFn ? machineDemandMultFn(m) : 1.0;
-        demandMw += baseMw * mult;
+        const mDemand = baseMw * mult;
+        demandMw += mDemand;
+        const cat = rtConsCat[i];
+        if (cat === 0) netCat0 += mDemand;
+        else if (cat === 1) netCat1 += mDemand;
+        else if (cat === 2) netCat2 += mDemand;
+        else if (cat === 3) netCat3 += mDemand;
+        else if (cat === 4) netCat4 += mDemand;
+        else netCat5 += mDemand;
       }
       rt.totalDemandMw = demandMw;
 
@@ -875,30 +913,15 @@ export class CapytorioElectricNetwork {
         consCats[6] += -accFlowMw;
       }
 
-      for (let i = 0; i < rt.machines.length; i++) {
-        const m = rt.machines[i];
-        m.powerSatisfaction01 = rt.satisfaction01;
-        const baseMw = getCapytorioMachineBasePowerDemandMw(m);
-        if (baseMw > 0) {
-          const mult = machineDemandMultFn ? machineDemandMultFn(m) : 1.0;
-          const activeMw = baseMw * mult * rt.satisfaction01;
-          if (m.type === 'drill' || m.variantItemId === 'pumpjack') {
-            consCats[0] += activeMw;
-          } else if (m.type === 'assembler' || m.type === 'furnace') {
-            consCats[1] += activeMw;
-          } else if (m.variantItemId === 'beacon') {
-            consCats[2] += activeMw;
-          } else if (m.variantItemId === 'beeport') {
-            consCats[3] += activeMw;
-          } else if (
-            m.variantItemId === 'laser_turret' ||
-            m.variantItemId === 'tesla_turret'
-          ) {
-            consCats[4] += activeMw;
-          } else {
-            consCats[5] += activeMw;
-          }
-        }
+      const sat01 = rt.satisfaction01;
+      consCats[0] += netCat0 * sat01;
+      consCats[1] += netCat1 * sat01;
+      consCats[2] += netCat2 * sat01;
+      consCats[3] += netCat3 * sat01;
+      consCats[4] += netCat4 * sat01;
+      consCats[5] += netCat5 * sat01;
+      for (let i = 0; i < rtMachines.length; i++) {
+        rtMachines[i].powerSatisfaction01 = sat01;
       }
       for (let i = 0; i < rt.solarMachines.length; i++) {
         rt.solarMachines[i].powerSatisfaction01 = safeSolar > 0 ? 1 : 0;

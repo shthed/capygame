@@ -905,6 +905,9 @@ export interface CapytorioMachine {
   tileKeyCached?: string;
   // Runtime-only topology caches (never serialized; invalidated when topologyRevision changes)
   _simTopoRev?: number;
+  _lastWokeNeighborsTick?: number;
+  _lastWokeNeighborsTopoRev?: number;
+  _cachedWakeNeighbors?: CapytorioMachine[];
   _cachedBeltCurveRev?: number;
   _cachedBeltCurve?: CapytorioBeltCurveShape;
   _cachedBeltSlopeRev?: number;
@@ -2526,7 +2529,11 @@ export class CapytorioFactoryEngine {
   };
   private readonly getMachinePowerDemandMult = (m: ElectricMachineRef): number => {
     const cm = m as CapytorioMachine;
-    const baseMult = this.computeMachineModuleModifiers(cm, _moduleModScratch).powerMult;
+    const hasMods = cm.modules !== undefined && cm.modules.length > 0;
+    const baseMult =
+      hasMods || this.beaconStepList.length > 0
+        ? this.computeMachineModuleModifiers(cm, _moduleModScratch).powerMult
+        : 1.0;
     if (cm.variantItemId === 'beacon') {
       return baseMult * getCapytorioQualityInfo(cm.quality).beaconPowerMultiplier;
     }
@@ -2732,6 +2739,9 @@ export class CapytorioFactoryEngine {
   /** Belt/splitter/tunnel subset of machineStepList (same order) for dog belt-target scans. */
   private beltLikeStepList: CapytorioMachine[] = [];
   private beaconStepList: CapytorioMachine[] = [];
+  /** Pre-filtered boiler & generator subsets so capy_sim_networks skips scanning 1,900+ belts/inserters/chests every tick. */
+  private boilerAndFuelGenStepList: CapytorioMachine[] = [];
+  private generatorStepList: CapytorioMachine[] = [];
   private hasAnyOverclockedMachine = false;
   private machineListDirty = true;
   /** Enables Factorio-style entity & belt-line sleep/wake optimization (toggleable for parity tests). */
@@ -9543,8 +9553,12 @@ export class CapytorioFactoryEngine {
     }
 
     // Apply aura from nearby placed Beacons using Factorio 2.0 1.5/sqrt(n) profile (9x9 square supply area, zero alloc)
-    if (m.variantItemId !== 'beacon' && this.getMachineModuleSlotLimit(m) > 0) {
-      this.ensureMachineList();
+    this.ensureMachineList();
+    if (
+      this.beaconStepList.length > 0 &&
+      m.variantItemId !== 'beacon' &&
+      this.getMachineModuleSlotLimit(m) > 0
+    ) {
       const mFp = this.getMachineFootprint(m);
       let affectingBeacons = 0;
       for (let i = 0; i < this.beaconStepList.length; i++) {
@@ -17828,6 +17842,8 @@ export class CapytorioFactoryEngine {
     this.nonBeltActiveStepList.length = 0;
     this.beltLikeStepList.length = 0;
     this.beaconStepList.length = 0;
+    this.boilerAndFuelGenStepList.length = 0;
+    this.generatorStepList.length = 0;
     this.machineByIdMap.clear();
     for (const m of this.machines.values()) {
       m._simAwake = true;
@@ -17860,6 +17876,18 @@ export class CapytorioFactoryEngine {
       if (m.variantItemId === 'beacon') {
         this.beaconStepList.push(m);
       }
+      if (m.type === 'generator') {
+        this.generatorStepList.push(m);
+        if (isCapytorioFuelGenerator(m)) {
+          this.boilerAndFuelGenStepList.push(m);
+        }
+      } else if (
+        m.type === 'boiler' &&
+        m.variantItemId !== 'nuclear_reactor' &&
+        m.variantItemId !== 'heating_tower'
+      ) {
+        this.boilerAndFuelGenStepList.push(m);
+      }
     }
     this.beltLinesTopoRev = -1;
     this.machineListDirty = false;
@@ -17891,18 +17919,40 @@ export class CapytorioFactoryEngine {
 
   public wakeMachineAndNeighbors(m: CapytorioMachine): void {
     this.wakeMachine(m);
-    const fp = this.getMachineFootprint(m);
-    const minGx = m.gx - 2;
-    const maxGx = m.gx + fp.width + 1;
-    const minGz = m.gz - 2;
-    const maxGz = m.gz + fp.height + 1;
-    for (let tx = minGx; tx <= maxGx; tx++) {
-      for (let tz = minGz; tz <= maxGz; tz++) {
-        const nb = this.occupancyGridByNum.get(packNumericTileKey(tx, tz));
-        if (nb) {
-          this.wakeMachine(nb);
+    const topoRev = this.topologyRevision;
+    if (
+      m._lastWokeNeighborsTick === this.simTickCounter &&
+      m._lastWokeNeighborsTopoRev === topoRev &&
+      this.simTickCounter > 0
+    ) {
+      return;
+    }
+    m._lastWokeNeighborsTick = this.simTickCounter;
+    let neighbors = m._cachedWakeNeighbors;
+    if (m._lastWokeNeighborsTopoRev !== topoRev || !neighbors) {
+      if (!neighbors) {
+        neighbors = [];
+        m._cachedWakeNeighbors = neighbors;
+      } else {
+        neighbors.length = 0;
+      }
+      const fp = this.getMachineFootprint(m);
+      const minGx = m.gx - 2;
+      const maxGx = m.gx + fp.width + 1;
+      const minGz = m.gz - 2;
+      const maxGz = m.gz + fp.height + 1;
+      for (let tx = minGx; tx <= maxGx; tx++) {
+        for (let tz = minGz; tz <= maxGz; tz++) {
+          const nb = this.occupancyGridByNum.get(packNumericTileKey(tx, tz));
+          if (nb && nb !== m && !neighbors.includes(nb)) {
+            neighbors.push(nb);
+          }
         }
       }
+      m._lastWokeNeighborsTopoRev = topoRev;
+    }
+    for (let i = 0; i < neighbors.length; i++) {
+      this.wakeMachine(neighbors[i]);
     }
   }
 
@@ -19301,9 +19351,9 @@ export class CapytorioFactoryEngine {
     }
 
     let activeGenerators = 0;
-    for (let i = 0; i < this.machineStepList.length; i++) {
-      const m = this.machineStepList[i];
-      if (m.type === 'generator' && (!isCapytorioFuelGenerator(m) || m.fuelTimer > 0)) {
+    for (let i = 0; i < this.generatorStepList.length; i++) {
+      const m = this.generatorStepList[i];
+      if (!isCapytorioFuelGenerator(m) || m.fuelTimer > 0) {
         activeGenerators++;
       }
     }
@@ -20286,13 +20336,11 @@ export class CapytorioFactoryEngine {
     // Ignite Boilers and legacy non-steam fuel generators before heat & fluid steps
     // (Nuclear Reactor and Heating Tower fuel burning is handled directly inside heatNetwork.step()).
     profSubStart('capy_sim_networks');
-    for (let i = 0; i < this.machineStepList.length; i++) {
-      const m = this.machineStepList[i];
-      if (m.variantItemId === 'nuclear_reactor' || m.variantItemId === 'heating_tower') {
-        continue;
-      } else if (m.type === 'boiler' && m.variantItemId !== 'heat_exchanger') {
+    for (let i = 0; i < this.boilerAndFuelGenStepList.length; i++) {
+      const m = this.boilerAndFuelGenStepList[i];
+      if (m.type === 'boiler' && m.variantItemId !== 'heat_exchanger') {
         this.ensureBurnerIgnited(m);
-      } else if (m.type === 'generator' && isCapytorioFuelGenerator(m)) {
+      } else if (m.type === 'generator') {
         if (m.fuelTimer > 0) {
           m.fuelTimer = Math.max(0, m.fuelTimer - clampedDt);
         }
@@ -20320,9 +20368,9 @@ export class CapytorioFactoryEngine {
     );
     // Decrement Boiler fuel strictly proportional to actual steam boiled (idle boilers conserve fuel)
     let frameEmissionUnits = 0;
-    for (let i = 0; i < this.machineStepList.length; i++) {
-      const m = this.machineStepList[i];
-      if (m.type === 'boiler' && m.variantItemId !== 'heating_tower' && m.fuelTimer > 0) {
+    for (let i = 0; i < this.boilerAndFuelGenStepList.length; i++) {
+      const m = this.boilerAndFuelGenStepList[i];
+      if (m.type === 'boiler' && m.fuelTimer > 0) {
         const load01 = m.lastBoilerLoad01 ?? 0;
         if (load01 > 0) {
           m.fuelTimer = Math.max(0, m.fuelTimer - clampedDt * load01);
@@ -20331,7 +20379,7 @@ export class CapytorioFactoryEngine {
           frameEmissionUnits += boilerEmit;
           this.pollutionGrid.emitAtTile(m.gx, m.gz, boilerEmit);
         }
-      } else if (m.type === 'generator' && isCapytorioFuelGenerator(m) && m.fuelTimer > 0) {
+      } else if (m.type === 'generator' && m.fuelTimer > 0) {
         const genEmit = 0.35 * clampedDt;
         frameEmissionUnits += genEmit;
         this.pollutionGrid.emitAtTile(m.gx, m.gz, genEmit);
