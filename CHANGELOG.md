@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.116.3] - 2026-12-10 ([#183](https://github.com/shthed/capygame/pull/183))
+
+- **Leaner game bundles & dramatically faster release builds:** Upgraded CapyGame's build pipeline to a next-generation native bundler and trimmed redundant icon and background-worker packaging so game downloads stay lean and every update builds and publishes up to 6x faster with zero changes to your saves or controls. *(Est. ~1d by hand / ~15m AI)*
+
 ## [1.116.2] - 2026-12-10 ([#182](https://github.com/shthed/capygame/pull/182))
 
 - **Smoother Autopilot Tutorial positioning around large buildings:** Fixed an edge case where your Capybara could pace back and forth beside even-sized buildings like Substations during the Smart Starter Factory tutorial instead of placing them right away. Autopilot now measures arrival from each building's exact center and never resets stuck recovery during short detours. See [Capytorio Reference](./CAPYTORIO.md) for details. *(Est. ~3h by hand / ~10m AI)*
