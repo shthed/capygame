@@ -454,41 +454,59 @@ test('Procedural Cliffs: sanctuary clearance, zero ore/water overlap, mapgen cod
         }
       }
 
-      // Check outer band (authentic Factorio Capys World starting area clears cliffs out to ~200-350 tiles)
-      // has authentic cliffs and none overlap water or resource tiles (verify >= 24 real cliffs per seed).
-      // Stride across 32x32 chunks by 64 tiles and inspect a 4x4 subgrid inside each cached chunk so
-      // every generated WASM chunk checks 16 tiles in O(1) without rebuilding redundant chunks.
+      // Check outer band across ALL 4 quadrants (authentic Factorio Capys World starting area clears
+      // cliffs out to ~200-350 tiles) — verify >= 6 real cliffs per quadrant (>= 24 total per seed)
+      // with zero water or resource overlap. Stride across 32x32 chunks and scan a dense 2-tile inner
+      // grid inside each already-cached WASM chunk (O(1) memory reads) so thin 1-2 tile cliff ridges
+      // are caught immediately with minimal chunk builds.
+      const quadrantRanges = [
+        { name: 'NW', xs: [-384, -320, -256, -192, -448], zs: [-384, -320, -256, -192, -448] },
+        { name: 'NE', xs: [320, 256, 384, 192, 448], zs: [-384, -320, -256, -192, -448] },
+        { name: 'SW', xs: [-384, -320, -256, -192, -448], zs: [320, 256, 384, 192, 448] },
+        { name: 'SE', xs: [320, 256, 384, 192, 448], zs: [320, 256, 384, 192, 448] },
+      ] as const;
       let cliffCount = 0;
-      outerCliffScan: for (let chunkZ = -384; chunkZ <= 384; chunkZ += 64) {
-        for (let chunkX = -384; chunkX <= 384; chunkX += 64) {
-          for (let dz = 0; dz < 32; dz += 8) {
-            for (let dx = 0; dx < 32; dx += 8) {
-              const gx = chunkX + dx;
-              const gz = chunkZ + dz;
-              if (sampleCapytorioCliffAt(gx, gz)) {
-                cliffCount++;
-                if (seed === 12345 && seed12345Cliffs.length < 24) {
-                  seed12345Cliffs.push({ gx, gz });
-                }
-                assert.equal(
-                  isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz)),
-                  false,
-                  `Cliff overlapped water at (${gx}, ${gz}) for seed ${seed}`
-                );
-                assert.equal(
-                  sampleCapytorioBaseResource(gx, gz),
-                  null,
-                  `Cliff overlapped resource ore at (${gx}, ${gz}) for seed ${seed}`
-                );
-                if (cliffCount >= 24) {
-                  break outerCliffScan;
+      for (const quad of quadrantRanges) {
+        let quadCliffs = 0;
+        quadScan: for (const chunkZ of quad.zs) {
+          for (const chunkX of quad.xs) {
+            for (let dz = 0; dz < 32; dz += 2) {
+              for (let dx = 0; dx < 32; dx += 2) {
+                const gx = chunkX + dx;
+                const gz = chunkZ + dz;
+                if (sampleCapytorioCliffAt(gx, gz)) {
+                  cliffCount++;
+                  quadCliffs++;
+                  if (seed === 12345 && seed12345Cliffs.length < 24) {
+                    seed12345Cliffs.push({ gx, gz });
+                  }
+                  assert.equal(
+                    isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz)),
+                    false,
+                    `Cliff overlapped water at (${gx}, ${gz}) for seed ${seed}`
+                  );
+                  assert.equal(
+                    sampleCapytorioBaseResource(gx, gz),
+                    null,
+                    `Cliff overlapped resource ore at (${gx}, ${gz}) for seed ${seed}`
+                  );
+                  if (quadCliffs >= 6) {
+                    break quadScan;
+                  }
                 }
               }
             }
           }
         }
+        assert.ok(
+          quadCliffs >= 6,
+          `Expected >= 6 procedural cliffs in ${quad.name} quadrant outside sanctuary on Capys World seed ${seed}, found ${quadCliffs}`
+        );
       }
-      assert.ok(cliffCount > 0, `Expected procedural cliffs outside sanctuary on Capys World seed ${seed}`);
+      assert.ok(
+        cliffCount >= 24,
+        `Expected >= 24 procedural cliffs across all 4 quadrants on Capys World seed ${seed}, found ${cliffCount}`
+      );
     }
 
     // 2. Multi-planet cliff presence (Lava World/Swamp World/Zappy World have cliffs; Penguin World has zero)
@@ -530,7 +548,24 @@ test('Procedural Cliffs: sanctuary clearance, zero ore/water overlap, mapgen cod
         `Expected cliff at (${pt.gx}, ${pt.gz}) to vanish when cliffRichness is 0`
       );
     }
-    assert.equal(findFirstCliffTile(2, 256, 64), null, 'Expected zero cliffs when cliffRichness is 0');
+    // Verify zero cliffs across 16 outer-band chunks (max(|chunkX|, |chunkZ|) >= 320, 4x4 subgrid per chunk)
+    const outerNoCliffChunks: ReadonlyArray<readonly [number, number]> = [
+      [-384, -384], [-384, -128], [-384, 128], [-384, 320],
+      [320, -384], [320, -128], [320, 128], [320, 320],
+      [-128, -384], [128, -384], [-128, 320], [128, 320],
+      [-320, -320], [384, -320], [-320, 384], [384, 384],
+    ];
+    for (const [chunkX, chunkZ] of outerNoCliffChunks) {
+      for (let dz = 0; dz < 32; dz += 8) {
+        for (let dx = 0; dx < 32; dx += 8) {
+          assert.equal(
+            sampleCapytorioCliffAt(chunkX + dx, chunkZ + dz),
+            0,
+            `Expected zero outer-band cliff at (${chunkX + dx}, ${chunkZ + dz}) when cliffRichness is 0`
+          );
+        }
+      }
+    }
 
     const encodedMes = await encodeFactorioMapExchangeString({
       ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG,

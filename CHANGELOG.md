@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.117.3] - 2026-12-10 ([#189](https://github.com/shthed/capygame/pull/189))
+
+- **Stronger world-gen, autopilot & release-pipeline verification:** Expanded automated checks across all four map quadrants and outer cliff bands, tightened Science autopilot assertions to verify powered Labs and continuous Red Science delivery after Green Science expansion, added versioned checkpoint validation and sharding contract guards so test titles never drift silently, and upgraded the CI build cache action to the latest Node 24 runtime. See [Testing & QA](./TESTING.md) for details. *(Est. ~4h by hand / ~15m AI)*
+
 ## [1.117.2] - 2026-12-10 ([#188](https://github.com/shthed/capygame/pull/188))
 
 - **Faster automated releases & zero slow fast-suite checks:** Upgraded CapyGame's continuous integration pipeline with shared build and type-checking caches plus parallel bundle, Play Store preflight, and offline PWA verification, and split multi-seed Space Science regression checks for parallel execution so every update builds, verifies, and publishes faster with full test coverage. See [Testing & QA](./TESTING.md) for details. *(Est. ~4h by hand / ~15m AI)*

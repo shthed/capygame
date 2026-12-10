@@ -1923,8 +1923,12 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
     DEFAULT_HEAVY_SLOW_REVIEW_MS,
     DEFAULT_HEAVY_TEST_TIMEOUT_MS,
     FAST_UNIT_SUITES,
+    HEAVY_TEST_AFFINITY_GROUPS,
+    HEAVY_TEST_WEIGHT_HINTS,
     HEAVY_TUTORIAL_SUITES,
+    buildWorkUnits,
     extractTopLevelTestPatterns,
+    groupHeavyPoolEntriesByAffinity,
     parseCliArgs,
     partitionSuitesForWorkers,
     resolveSuiteGroup,
@@ -1937,8 +1941,24 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
     DEFAULT_HEAVY_SLOW_REVIEW_MS: number;
     DEFAULT_HEAVY_TEST_TIMEOUT_MS: number;
     FAST_UNIT_SUITES: string[];
+    HEAVY_TEST_AFFINITY_GROUPS: Record<string, string[][]>;
+    HEAVY_TEST_WEIGHT_HINTS: Record<string, Record<string, number>>;
     HEAVY_TUTORIAL_SUITES: string[];
-    extractTopLevelTestPatterns: (filePath: string) => Array<{ pattern: string; label: string }> | null;
+    buildWorkUnits: (
+      uniqueFiles: string[],
+      effectiveWorkers: number,
+      timingCache?: { suites?: Record<string, number>; heavyTests?: Record<string, Record<string, number>> }
+    ) => {
+      units: Array<{ files: string[]; patterns: string[] | null; weight: number }>;
+      hasShardedTutorial: boolean;
+      hasShardedUnits: boolean;
+    };
+    extractTopLevelTestPatterns: (
+      filePath: string
+    ) => Array<{ pattern: string; label: string; altLabel?: string }> | null;
+    groupHeavyPoolEntriesByAffinity: (
+      entries: Array<{ file: string; label: string; pattern: string; weight: number }>
+    ) => Array<{ files: string[]; patterns: string[]; weight: number }>;
     parseCliArgs: (args: string[]) => {
       bail: boolean;
       failOnSlow: boolean;
@@ -2020,6 +2040,7 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
   assert.equal(overrideBatches[1][0], 'src/capygame/services/AudioSynthesisMath.test.ts');
 
   // Heavy tutorial virtual shard pattern extractor parses every top-level test cleanly across all 3 heavy suites
+  const extractedByFile = new Map<string, Array<{ pattern: string; label: string; altLabel?: string }>>();
   for (const heavySuite of HEAVY_TUTORIAL_SUITES) {
     const patterns = extractTopLevelTestPatterns(heavySuite);
     assert.ok(
@@ -2028,6 +2049,123 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
     );
     const uniquePatterns = new Set(patterns.map((p) => p.pattern));
     assert.equal(uniquePatterns.size, patterns.length, `Shard patterns must be unique in ${heavySuite}`);
+    extractedByFile.set(heavySuite, patterns);
+  }
+
+  // Title-drift contract: every test title in HEAVY_TEST_AFFINITY_GROUPS and HEAVY_TEST_WEIGHT_HINTS must exist verbatim
+  for (const [file, groups] of Object.entries(HEAVY_TEST_AFFINITY_GROUPS)) {
+    const entries = extractedByFile.get(file) ?? extractTopLevelTestPatterns(file);
+    assert.ok(Array.isArray(entries) && entries.length >= 2, `Affinity target file must be shardable: ${file}`);
+    const validLabels = new Set<string>();
+    for (const entry of entries) {
+      validLabels.add(entry.label);
+      if (entry.altLabel) validLabels.add(entry.altLabel);
+    }
+    for (const group of groups) {
+      assert.ok(group.length >= 2, `Affinity group in ${file} must contain at least 2 tests`);
+      for (const title of group) {
+        assert.equal(
+          validLabels.has(title),
+          true,
+          `HEAVY_TEST_AFFINITY_GROUPS title drift in ${file}: "${title}" was not found by extractTopLevelTestPatterns()`
+        );
+      }
+    }
+  }
+  for (const [file, hintMap] of Object.entries(HEAVY_TEST_WEIGHT_HINTS)) {
+    const entries = extractedByFile.get(file) ?? extractTopLevelTestPatterns(file);
+    assert.ok(Array.isArray(entries) && entries.length >= 2, `Weight-hint target file must be shardable: ${file}`);
+    const validLabels = new Set<string>();
+    for (const entry of entries) {
+      validLabels.add(entry.label);
+      if (entry.altLabel) validLabels.add(entry.altLabel);
+    }
+    for (const [title, weight] of Object.entries(hintMap)) {
+      assert.ok(typeof weight === 'number' && weight > 0, `Invalid weight hint for "${title}" in ${file}`);
+      assert.equal(
+        validLabels.has(title),
+        true,
+        `HEAVY_TEST_WEIGHT_HINTS title drift in ${file}: "${title}" was not found by extractTopLevelTestPatterns()`
+      );
+    }
+  }
+
+  // Sharding & affinity co-location contracts (including packableItems.length < effectiveWorkers)
+  const scienceFile = 'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts';
+  const scienceEntries = extractedByFile.get(scienceFile)!;
+  const scienceAffinityLabels = HEAVY_TEST_AFFINITY_GROUPS[scienceFile][0];
+  const scienceAffinityPatterns = scienceAffinityLabels.map((label) => {
+    const found = scienceEntries.find((e) => e.label === label || e.altLabel === label);
+    assert.ok(found, `Expected pattern for affinity label "${label}"`);
+    return found.pattern;
+  });
+
+  const groupedScience = groupHeavyPoolEntriesByAffinity(
+    scienceEntries.map((e) => ({ file: scienceFile, label: e.label, pattern: e.pattern, weight: 10 }))
+  );
+  const groupedAffinityBucket = groupedScience.find((item) =>
+    scienceAffinityPatterns.every((p) => item.patterns.includes(p))
+  );
+  assert.ok(groupedAffinityBucket, 'groupHeavyPoolEntriesByAffinity must bundle all Science affinity tests together');
+  assert.equal(
+    groupedAffinityBucket.patterns.length,
+    scienceAffinityPatterns.length,
+    'Affinity bundle should contain only its configured affinity tests'
+  );
+
+  if (process.env.CAPY_NO_SHARD !== '1') {
+    for (const [files, workers] of [
+      [HEAVY_TUTORIAL_SUITES, 4],
+      [[scienceFile], 16], // packableItems.length < effectiveWorkers
+    ] as const) {
+      const built = buildWorkUnits([...files], workers, { suites: {}, heavyTests: {} });
+      assert.equal(built.hasShardedTutorial, true, `Expected sharded tutorial units for workers=${workers}`);
+      const allUnitPatterns = built.units.flatMap((u) => u.patterns ?? []);
+      const expectedCount = files.reduce((sum, f) => sum + (extractedByFile.get(f)?.length ?? 0), 0);
+      assert.equal(
+        allUnitPatterns.length,
+        expectedCount,
+        `buildWorkUnits(workers=${workers}) must include every top-level test without drops or duplicates`
+      );
+      const matchingUnits = built.units.filter((u) =>
+        scienceAffinityPatterns.every((p) => u.patterns?.includes(p))
+      );
+      assert.equal(
+        matchingUnits.length,
+        1,
+        `All Science affinity tests must stay co-located in exactly 1 work unit (workers=${workers})`
+      );
+    }
+  }
+
+  // Unshardable files (describe(...) or dynamic title expressions) cleanly bail out to null without crashing
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'capy-shard-contract-'));
+  try {
+    const describeFile = path.join(tmpDir, 'describe.test.ts');
+    fs.writeFileSync(
+      describeFile,
+      `import { describe, test } from 'node:test';\ndescribe('suite', () => {\n  test('a', () => {});\n  test('b', () => {});\n});\n`,
+      'utf8'
+    );
+    assert.equal(
+      extractTopLevelTestPatterns(describeFile),
+      null,
+      'extractTopLevelTestPatterns must bail out cleanly to null on describe(...)'
+    );
+
+    const dynamicFile = path.join(tmpDir, 'dynamic.test.ts');
+    fs.writeFileSync(
+      dynamicFile,
+      `import test from 'node:test';\nconst name = 'dyn';\ntest(name, () => {});\ntest('static', () => {});\n`,
+      'utf8'
+    );
+    assert.equal(
+      extractTopLevelTestPatterns(dynamicFile),
+      null,
+      'extractTopLevelTestPatterns must bail out cleanly to null on dynamic test titles'
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
   // CLI argument parser supports --bail/-b, per-test timeouts, slow-review budgets, and rejects malformed flags

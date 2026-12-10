@@ -181,7 +181,7 @@ const SUITE_WEIGHT_HINT = {
  * Built-in per-test weight hints (seconds) for cold runs before EMA timings are cached,
  * preventing heavy tutorial tests from clustering into the same shard on first run.
  */
-const HEAVY_TEST_WEIGHT_HINTS = {
+export const HEAVY_TEST_WEIGHT_HINTS = {
   'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts': {
     'Science & Labs tutorial adopts completed Starter Factory, feeds Red & Green into 4 powered Labs without overriding activeTechId, gates on Military techs, then automates Military Science (seed 424242)': 56,
     'Science & Labs tutorial adopts completed Starter Factory, feeds Red & Green into 4 powered Labs without overriding activeTechId, gates on Military techs, then automates Military Science (seed 13371337)': 48,
@@ -230,7 +230,7 @@ const HEAVY_TEST_WEIGHT_HINTS = {
  * tests in file declaration order, so downstream tests reuse upstream checkpoints
  * without rebuilding prerequisite stages). Each test still self-bootstraps when run solo.
  */
-const HEAVY_TEST_AFFINITY_GROUPS = {
+export const HEAVY_TEST_AFFINITY_GROUPS = {
   'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts': [
     [
       'Starter + Coal Power + Science coexistence: Science respects >= 12-tile spacing & leaves Coal Power expansion runway 100% open for post-Science boiler scaling',
@@ -240,7 +240,7 @@ const HEAVY_TEST_AFFINITY_GROUPS = {
   ],
 };
 
-function groupHeavyPoolEntriesByAffinity(entries) {
+export function groupHeavyPoolEntriesByAffinity(entries) {
   const affinityIndex = new Map();
   for (const [file, groups] of Object.entries(HEAVY_TEST_AFFINITY_GROUPS)) {
     for (let g = 0; g < groups.length; g++) {

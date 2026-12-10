@@ -720,33 +720,38 @@ test('CapytorioTutorialRunnerCore: syncTutorialAutopilotEngineState, TutorialUnd
   });
   assert.equal(farBusy, false, 'Mid-build cleaner must ignore oranges beyond local 36-tile detour range');
 
-  // Within range: when the orange rides from b0 -> b1 -> b2 mid-detour, cleaner keeps tracking instead of aborting
+  // Within range: when the orange rides from b0 -> b1 mid-detour, cleaner keeps tracking and scoops it into pocket
   let trackGx = baseGx + 20;
   let trackGz = baseGz;
-  const trackBusy1 = scopedCleaner.step(trackGx, trackGz, 4.0, 1.0, true, {
-    ensureHeroNear(gx, gz, reachTiles) {
+  const pocketBeforeTrack = engine.getPocketItemCount('orange');
+  const walkTowardTarget = {
+    ensureHeroNear(gx: number, gz: number, reachTiles: number) {
       const d = Math.hypot(trackGx - gx, trackGz - gz);
       if (d <= reachTiles) return true;
       trackGx += ((gx - trackGx) / d) * Math.min(d, 4);
       trackGz += ((gz - trackGz) / d) * Math.min(d, 4);
       return false;
     },
-  });
+  };
+  const trackBusy1 = scopedCleaner.step(trackGx, trackGz, 4.0, 1.0, true, walkTowardTarget);
   assert.equal(trackBusy1, true, 'Cleaner should engage detour for orange within 36-tile range');
   // Simulate belt carrying orange onto b1 while hero is walking
   b0.beltItems = [];
   b1.beltItems = [{ item: 'orange', lane: 0, progress: 0.5 }];
-  const trackBusy2 = scopedCleaner.step(trackGx, trackGz, 4.0, 0.25, true, {
-    ensureHeroNear(gx, gz, reachTiles) {
-      const d = Math.hypot(trackGx - gx, trackGz - gz);
-      if (d <= reachTiles) return true;
-      trackGx += ((gx - trackGx) / d) * Math.min(d, 4);
-      trackGz += ((gz - trackGz) / d) * Math.min(d, 4);
-      return false;
-    },
-  });
+  const trackBusy2 = scopedCleaner.step(trackGx, trackGz, 4.0, 0.25, true, walkTowardTarget);
   assert.equal(trackBusy2, true, 'Cleaner must keep tracking a moving orange onto adjacent belt tiles without aborting');
   assert.equal(scopedCleaner.isDetourActive(), true);
+  // Continue walking until within reach of b1 and verify the tracked orange is actually scooped into pocket
+  for (let tick = 0; tick < 15 && scopedCleaner.isDetourActive(); tick++) {
+    scopedCleaner.step(trackGx, trackGz, 4.0, 0.25, true, walkTowardTarget);
+  }
+  assert.equal(scopedCleaner.isDetourActive(), false, 'Cleaner must finish detour after scooping tracked orange');
+  assert.equal(b1.beltItems.length, 0, 'Tracked orange must be cleared off b1 upon arrival');
+  assert.equal(
+    engine.getPocketItemCount('orange'),
+    pocketBeforeTrack + 1,
+    'Tracked orange must be scooped into player pocket'
+  );
 
   // Reserve rect helper sanity check
   const rSet = new Set<string>();

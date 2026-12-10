@@ -135,7 +135,10 @@ function runStarterToCompletion(
   return { ticks, status: runner.getStatus(), hero };
 }
 
+const TUTORIAL_CHECKPOINT_SCHEMA_VERSION = 'capytorio-science-cp-v2';
+
 interface SerializedTutorialCheckpoint {
+  schemaVersion: string;
   saveJson: string;
   hero: { x: number; z: number };
 }
@@ -150,18 +153,19 @@ function loadDiskTutorialCheckpoint(name: string): SerializedTutorialCheckpoint 
   if (!dir) return null;
   try {
     const raw = fs.readFileSync(path.join(dir, `${name}.json`), 'utf8');
-    const parsed = JSON.parse(raw) as SerializedTutorialCheckpoint;
+    const parsed = JSON.parse(raw) as Partial<SerializedTutorialCheckpoint>;
     if (
       parsed &&
+      parsed.schemaVersion === TUTORIAL_CHECKPOINT_SCHEMA_VERSION &&
       typeof parsed.saveJson === 'string' &&
       parsed.hero &&
       typeof parsed.hero.x === 'number' &&
       typeof parsed.hero.z === 'number'
     ) {
-      return parsed;
+      return parsed as SerializedTutorialCheckpoint;
     }
   } catch {
-    // Cache miss or concurrent shard hasn't finished writing yet
+    // Cache miss, stale schemaVersion, or concurrent shard hasn't finished writing yet
   }
   return null;
 }
@@ -193,6 +197,7 @@ function cloneSeed424242FreeBuildStarter(): {
     const starter = runStarterToCompletion(engine, 6500);
     assert.equal(starter.status, 'completed', 'Checkpoint Starter must complete cleanly');
     cachedSeed424242FreeBuildStarter = {
+      schemaVersion: TUTORIAL_CHECKPOINT_SCHEMA_VERSION,
       saveJson: JSON.stringify(engine.serialize()),
       hero: { x: starter.hero.x, z: starter.hero.z },
     };
@@ -231,6 +236,7 @@ function cloneSeed424242FreeBuildStarterAndCoal(): {
     }
     assert.equal(coalRunner.getStatus(), 'completed', 'Checkpoint Coal Power must complete after Starter');
     cachedSeed424242FreeBuildStarterAndCoal = {
+      schemaVersion: TUTORIAL_CHECKPOINT_SCHEMA_VERSION,
       saveJson: JSON.stringify(engine.serialize()),
       hero: { x: hero.x, z: hero.z },
     };
@@ -253,6 +259,7 @@ function saveSeed424242StarterCoalAndScienceStage2Checkpoint(
   hero: { x: number; z: number }
 ): void {
   const cp: SerializedTutorialCheckpoint = {
+    schemaVersion: TUTORIAL_CHECKPOINT_SCHEMA_VERSION,
     saveJson: JSON.stringify(engine.serialize()),
     hero: { x: hero.x, z: hero.z },
   };
@@ -289,8 +296,17 @@ function cloneSeed424242StarterCoalAndScienceStage2(): {
     );
     sciRunner.setSpeed(4);
     sciRunner.start();
+    let sawRed = false;
+    let sawGreen = false;
+    let sawMil = false;
     for (let i = 0; i < 16000; i++) {
       stepAutopilot(engine, sciRunner, hero, 0.05);
+      if (i % 10 === 0) {
+        const cur = countLabScienceInventory(engine);
+        if (cur.red > 0) sawRed = true;
+        if (cur.green > 0) sawGreen = true;
+        if (cur.military > 0) sawMil = true;
+      }
       const st = sciRunner.getStatus();
       if (st === 'completed' || st === 'blocked') break;
     }
@@ -298,6 +314,23 @@ function cloneSeed424242StarterCoalAndScienceStage2(): {
       sciRunner.getStatus(),
       'completed',
       `Checkpoint Science Stage 2 must complete cleanly: ${sciRunner.getSnapshot().blockedReason}`
+    );
+    const stage2Labs = countLabScienceInventory(engine);
+    assert.ok(
+      stage2Labs.poweredLabs >= SCIENCE_LAB_TARGET_COUNT,
+      `Checkpoint Science Stage 2 must have >= ${SCIENCE_LAB_TARGET_COUNT} powered Labs, got ${JSON.stringify(stage2Labs)}`
+    );
+    assert.ok(
+      stage2Labs.red > 0 || sawRed,
+      `Checkpoint Science Stage 2 must deliver Red packs to Labs, got ${JSON.stringify(stage2Labs)}`
+    );
+    assert.ok(
+      stage2Labs.green > 0 || sawGreen,
+      `Checkpoint Science Stage 2 must deliver Green packs to Labs, got ${JSON.stringify(stage2Labs)}`
+    );
+    assert.ok(
+      stage2Labs.military > 0 || sawMil,
+      `Checkpoint Science Stage 2 must deliver Military packs to Labs, got ${JSON.stringify(stage2Labs)}`
     );
     saveSeed424242StarterCoalAndScienceStage2Checkpoint(engine, hero);
   }
@@ -315,6 +348,7 @@ function saveSeed424242StarterCoalAndScienceStage3BCheckpoint(
   hero: { x: number; z: number }
 ): void {
   const cp: SerializedTutorialCheckpoint = {
+    schemaVersion: TUTORIAL_CHECKPOINT_SCHEMA_VERSION,
     saveJson: JSON.stringify(engine.serialize()),
     hero: { x: hero.x, z: hero.z },
   };
@@ -354,8 +388,19 @@ function cloneSeed424242StarterCoalAndScienceStage3B(): {
     sciRunner.setSpeed(4);
     sciRunner.start();
     let unlockedBlue = false;
+    let sawRed = false;
+    let sawGreen = false;
+    let sawMil = false;
+    let sawBlue = false;
     for (let i = 0; i < 24000; i++) {
       stepAutopilot(engine, sciRunner, hero, 0.05);
+      if (i % 10 === 0) {
+        const cur = countLabScienceInventory(engine);
+        if (cur.red > 0) sawRed = true;
+        if (cur.green > 0) sawGreen = true;
+        if (cur.military > 0) sawMil = true;
+        if (cur.blue > 0) sawBlue = true;
+      }
       const snap = sciRunner.getSnapshot();
       if (snap.science?.stage === 'await_blue_science_tech' && !unlockedBlue) {
         for (const tech of BLUE_SCIENCE_PREREQ_TECHS) {
@@ -369,6 +414,27 @@ function cloneSeed424242StarterCoalAndScienceStage3B(): {
       sciRunner.getStatus(),
       'completed',
       `Checkpoint Science Stage 3B must complete cleanly: ${sciRunner.getSnapshot().blockedReason}`
+    );
+    const stage3Labs = countLabScienceInventory(engine);
+    assert.ok(
+      stage3Labs.poweredLabs >= SCIENCE_LAB_TARGET_COUNT,
+      `Checkpoint Science Stage 3B must have >= ${SCIENCE_LAB_TARGET_COUNT} powered Labs, got ${JSON.stringify(stage3Labs)}`
+    );
+    assert.ok(
+      stage3Labs.red > 0 || sawRed,
+      `Checkpoint Science Stage 3B must deliver Red packs to Labs, got ${JSON.stringify(stage3Labs)}`
+    );
+    assert.ok(
+      stage3Labs.green > 0 || sawGreen,
+      `Checkpoint Science Stage 3B must deliver Green packs to Labs, got ${JSON.stringify(stage3Labs)}`
+    );
+    assert.ok(
+      stage3Labs.military > 0 || sawMil,
+      `Checkpoint Science Stage 3B must deliver Military packs to Labs, got ${JSON.stringify(stage3Labs)}`
+    );
+    assert.ok(
+      stage3Labs.blue > 0 || sawBlue,
+      `Checkpoint Science Stage 3B must deliver Blue packs to Labs, got ${JSON.stringify(stage3Labs)}`
     );
     saveSeed424242StarterCoalAndScienceStage3BCheckpoint(engine, hero);
   }
@@ -1168,8 +1234,17 @@ test('Starter + Coal Power + Science coexistence: Science respects >= 12-tile sp
     );
     sciRunner.setSpeed(4);
     sciRunner.start();
+    let sawRed = false;
+    let sawGreen = false;
+    let sawMil = false;
     for (let i = 0; i < 20000; i++) {
       stepAutopilot(engine, sciRunner, hero, 0.05);
+      if (i % 10 === 0) {
+        const cur = countLabScienceInventory(engine);
+        if (cur.red > 0) sawRed = true;
+        if (cur.green > 0) sawGreen = true;
+        if (cur.military > 0) sawMil = true;
+      }
       const snap = sciRunner.getSnapshot();
       if (snap.status === 'blocked') {
         assert.fail(`Coexistence Science blocked: ${snap.blockedReason}`);
@@ -1177,6 +1252,23 @@ test('Starter + Coal Power + Science coexistence: Science respects >= 12-tile sp
       if (snap.status === 'completed') break;
     }
     assert.equal(sciRunner.getStatus(), 'completed', 'Science tutorial must complete cleanly alongside Coal Power');
+    const coexistLabs = countLabScienceInventory(engine);
+    assert.ok(
+      coexistLabs.poweredLabs >= SCIENCE_LAB_TARGET_COUNT,
+      `Coexistence Science must power >= ${SCIENCE_LAB_TARGET_COUNT} Labs, got ${JSON.stringify(coexistLabs)}`
+    );
+    assert.ok(
+      coexistLabs.red > 0 || sawRed,
+      `Coexistence Science must deliver Red packs to Labs, got ${JSON.stringify(coexistLabs)}`
+    );
+    assert.ok(
+      coexistLabs.green > 0 || sawGreen,
+      `Coexistence Science must deliver Green packs to Labs, got ${JSON.stringify(coexistLabs)}`
+    );
+    assert.ok(
+      coexistLabs.military > 0 || sawMil,
+      `Coexistence Science must deliver Military packs to Labs, got ${JSON.stringify(coexistLabs)}`
+    );
     saveSeed424242StarterCoalAndScienceStage2Checkpoint(engine, hero);
 
     // Verify zero Science machines invaded Coal Power's reserved expansion runway
@@ -1513,6 +1605,10 @@ test('Focused Red -> Green Science autopilot tutorials complete end-to-end along
     );
     const redLabs = countLabScienceInventory(engine);
     assert.ok(redLabs.labs >= SCIENCE_LAB_TARGET_COUNT, 'Focused Red Science tutorial must place >= 4 Labs');
+    assert.ok(
+      redLabs.poweredLabs >= SCIENCE_LAB_TARGET_COUNT,
+      `Focused Red Science tutorial must power >= ${SCIENCE_LAB_TARGET_COUNT} Labs, got ${JSON.stringify(redLabs)}`
+    );
     assert.ok(redLabs.red > 0, `Focused Red Science tutorial must deliver Red Science to Labs, got ${JSON.stringify(redLabs)}`);
     assert.ok(
       Array.from(engine.machines.values()).some(
@@ -1546,6 +1642,14 @@ test('Focused Red -> Green Science autopilot tutorials complete end-to-end along
       `Focused Green Science tutorial must complete cleanly (blockedReason=${greenRunner.getSnapshot().blockedReason})`
     );
     const greenLabs = countLabScienceInventory(engine);
+    assert.ok(
+      greenLabs.poweredLabs >= SCIENCE_LAB_TARGET_COUNT,
+      `Focused Green Science tutorial must keep >= ${SCIENCE_LAB_TARGET_COUNT} Labs powered, got ${JSON.stringify(greenLabs)}`
+    );
+    assert.ok(
+      greenLabs.red > 0,
+      `Focused Green Science tutorial must preserve live Red Science delivery to Labs, got ${JSON.stringify(greenLabs)}`
+    );
     assert.ok(greenLabs.green > 0, `Focused Green Science tutorial must deliver Green Science to Labs, got ${JSON.stringify(greenLabs)}`);
     assert.ok(
       Array.from(engine.machines.values()).some(
