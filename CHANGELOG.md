@@ -1,9 +1,17 @@
 # Changelog
 
-## [1.109.14] - 2026-12-09 ([#172](https://github.com/shthed/capygame/pull/172))
+## [1.110.1] - 2026-12-09 ([#172](https://github.com/shthed/capygame/pull/172))
 
 - **Cleaner, player-friendly release notes:** Removed the introductory boilerplate from the top of the Changelog and rewrote recent updates into clear, scannable sections that explain what changed, why it matters, and what players should know—without internal filenames or code jargon. *(Est. ~3h by hand / ~15m AI)*
 - **Cleaner public & in-game Changelog views:** Automatically strip internal effort estimates when publishing to the public repository and when viewing the Changelog inside **Capypedia**, and updated Capypedia's Changelog description to focus purely on player release notes. *(Est. ~2h by hand / ~8m AI)*
+
+## [1.110.0] - 2026-12-09 ([#169](https://github.com/shthed/capygame/pull/169))
+
+- **Belt Network Inspector & live 3D tracing:** Inspect any belt, underground belt, or splitter—or tap **Belts** / **Trace Connected Belts** on any machine—to light up both its input and output belt networks in 3D from **Producers** (green) through **Intermediaries** (amber) to **Consumers** (cyan). Includes glowing outlines, altitude-scaled flow chevrons, clickable **Broken** badges that jump straight to problem tiles, dual-lane item filter pills, and an **All Map** same-item toggle. *(Est. ~1d by hand / ~12m AI)*
+- **Intelligent Belt Planner (`Alt+B`):** Open via **`Alt+B`**, the floating belt-tool pill, or the belt card's **Plan** shortcut to draw Start-to-End routes with live touch/mouse drag previews, tap-to-adjust endpoints with **Reset** and **Chain** mode, smart machine snapping, minimal-turn pathing with tier-matched underground obstacle jumps (`5`/`7`/`9`/`11` tiles), and foreign-belt contamination guards. Committing replaces belts atomically with 100% refunds, belt-item rescue, single **`Ctrl+Z`** Undo, and 3D construction-ghost fallback when you are short on items. *(Est. ~1d by hand / ~15m AI)*
+- **Optimize mode & 1-click tier upgrades:** Check any traced belt network with optional **Suggested Optimal Ghosts**, instant `Optimal · 0 issues` feedback, and a 1-click **Upgrade Network Tier** button (`Yellow -> Red / Blue / Turbo`). *(Est. ~4h by hand / ~6m AI)*
+- **Area Cleanup & Auto-Repair:** Scan via Box/Lasso drag or 1-tap **Screen** and **Surface** scans to repair misoriented belts, broken corner turns, reversed chains, and unpaired underground hoods in place—plus optional dead-end **Spurs** pruning (with **Keep w/ Items** on by default so loaded belts stay safe). *(Est. ~4h by hand / ~7m AI)*
+- **Tool-free Move mode & Capypedia guide:** Cycle the Quickbar Inspect button (`Inspect -> Pipette -> Unselected / Move`), re-tap an active Quickbar slot, or tap **Move** on Belt Network cards to pan and tap-walk freely without inspecting new tiles or clearing your active belt highlight. Click the **`?`** help button on the planner bar to open **Capypedia -> Guide -> Intelligent Belt Planner** (also documented in [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~4h by hand / ~5m AI)*
 
 ## [1.109.13] - 2026-12-09 ([#171](https://github.com/shthed/capygame/pull/171))
 

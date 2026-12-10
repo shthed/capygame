@@ -589,6 +589,7 @@ export const CapytorioInventoryCraftDrawer: React.FC<CapytorioInventoryCraftDraw
             const activeInvId =
               selectedInventoryEntryId ??
               (snap.selectedTool &&
+              snap.selectedTool !== 'none' &&
               snap.selectedTool !== 'mine' &&
               snap.selectedTool !== 'demolish'
                 ? snap.selectedTool

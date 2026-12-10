@@ -1038,8 +1038,18 @@ test('hasInspectModalDetails blocks bare terrain modals and Assembler Recipe pic
     'CapytorioQuickbar must not open the centered inspect modal for bare terrain tiles (Inspect button toggles Inspect / Pipette instead)'
   );
   assert.ok(
-    quickbarSrc.includes('onToggleInspectPipetteMode'),
-    'CapytorioQuickbar Inspect button must wire onToggleInspectPipetteMode'
+    quickbarSrc.includes('onToggleInspectPipetteMode') &&
+      quickbarSrc.includes('onCycleInspectMode'),
+    'CapytorioQuickbar Inspect button must wire onCycleInspectMode (Inspect -> Pipette -> Unselected)'
+  );
+  assert.ok(
+    quickbarSrc.includes("onSelectTool(selected ? 'none' : toolId, false)"),
+    'Re-tapping an already-selected Quickbar item must unselect into Unselected / Move mode'
+  );
+  assert.equal(
+    quickbarSrc.includes("onSelectTool(selected ? 'mine' : toolId, false)"),
+    false,
+    'Neither placeable nor pocket Quickbar slots may revert to Inspect (mine) on re-tap'
   );
 });
 

@@ -59,6 +59,7 @@ export const SUITE_GROUPS = {
     'src/capygame/capytorio/networks/CapytorioHeatAndQuality.test.ts',
     'src/capygame/capytorio/networks/CapytorioCircuitsAndBots.test.ts',
     'src/capygame/capytorio/rail/CapytorioRailwaysAndVehicles.test.ts',
+    'src/capygame/capytorio/belt/CapytorioBeltPlanner.test.ts',
     'src/capygame/capytorio/dogs/CapytorioDogPathfinder.test.ts',
     'src/capygame/capytorio/dogs/CapytorioFallenTreesAndDogs.test.ts',
     'src/capygame/capytorio/dogs/CapytorioSausageDogs.test.ts',

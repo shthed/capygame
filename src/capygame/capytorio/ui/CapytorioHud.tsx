@@ -24,9 +24,15 @@ import {
   Trees,
   Undo2,
   Wrench,
+  Route,
   X,
   Zap,
 } from 'lucide-react';
+import type {
+  BeltNetworkScope,
+  BeltPlannerMode,
+  BeltPlannerTierMode,
+} from '../belt/CapytorioBeltPlannerContracts';
 import {
   CAPYTORIO_CHEST_ITEMS_PER_SLOT,
   CAPYTORIO_FLUID_SPECS,
@@ -116,6 +122,11 @@ const LazyCapytorioTrainInspectorModal = React.lazy(() =>
 const LazyCapytorioVehicleHudBar = React.lazy(() =>
   import('./CapytorioVehicleHudBar').then((m) => ({
     default: m.CapytorioVehicleHudBar,
+  }))
+);
+const LazyCapytorioBeltPlannerBar = React.lazy(() =>
+  import('./CapytorioBeltPlannerBar').then((m) => ({
+    default: m.CapytorioBeltPlannerBar,
   }))
 );
 const LazyCapytorioRemoteViewBar = React.lazy(() =>
@@ -236,6 +247,7 @@ export interface CapytorioHudProps {
   onSelectedPediaEntryChange?: (entryId: string | null) => void;
   onSelectTool: (toolId: string, promoteToRecent?: boolean) => void;
   onToggleInspectPipetteMode?: () => void;
+  onCycleInspectMode?: () => void;
   onMineTileAt: (gx: number, gz: number) => void;
   onInspectTileAt: (gx: number, gz: number) => void;
   onClearInspection: () => void;
@@ -358,6 +370,30 @@ export interface CapytorioHudProps {
   onConfirmRailGhost?: () => void;
   onRotateRailGhost?: () => void;
   onCancelRailPlanner?: () => void;
+  onSetBeltPlannerMode?: (mode: BeltPlannerMode) => void;
+  onSetBeltNetworkScope?: (scope: BeltNetworkScope) => void;
+  onSetBeltNetworkFilterItem?: (itemId: CapytorioItemId | null) => void;
+  onSetBeltPlannerOptions?: (patch: {
+    tierMode?: BeltPlannerTierMode;
+    replaceExisting?: boolean;
+    ghostMode?: boolean;
+    chainMode?: boolean;
+    fixBroken?: boolean;
+    removeUnused?: boolean;
+    keepBeltsWithItems?: boolean;
+    pruneDeadEndSpurs?: boolean;
+  }) => void;
+  onSuggestOptimalBelts?: () => void;
+  onStartBeltReroute?: () => void;
+  onResetBeltPlannerStart?: () => void;
+  onTraceMachineBelts?: () => void;
+  onUpgradeBeltNetworkTier?: () => void;
+  onScanBeltCleanupScreen?: () => void;
+  onScanBeltCleanupSurface?: () => void;
+  onCycleBeltPlannerElbow?: () => void;
+  onSwapBeltPlannerEndpoints?: () => void;
+  onConfirmBeltPlanner?: () => void;
+  onCancelBeltPlanner?: () => void;
   onSetTrainMode?: (trainId: number, mode: CapytorioTrainMode) => void;
   onSetTrainGroup?: (trainId: number, groupName: string | null) => void;
   onApplyTrainQuickPreset?: (
@@ -619,6 +655,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onSelectedPediaEntryChange,
   onSelectTool,
   onToggleInspectPipetteMode,
+  onCycleInspectMode,
   onMineTileAt,
   onInspectTileAt,
   onClearInspection,
@@ -697,6 +734,21 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
   onConfirmRailGhost,
   onRotateRailGhost,
   onCancelRailPlanner,
+  onSetBeltPlannerMode,
+  onSetBeltNetworkScope,
+  onSetBeltNetworkFilterItem,
+  onSetBeltPlannerOptions,
+  onSuggestOptimalBelts,
+  onStartBeltReroute,
+  onResetBeltPlannerStart,
+  onTraceMachineBelts,
+  onUpgradeBeltNetworkTier,
+  onScanBeltCleanupScreen,
+  onScanBeltCleanupSurface,
+  onCycleBeltPlannerElbow,
+  onSwapBeltPlannerEndpoints,
+  onConfirmBeltPlanner,
+  onCancelBeltPlanner,
   onSetTrainMode,
   onSetTrainGroup,
   onApplyTrainQuickPreset,
@@ -3161,6 +3213,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                             {(onDepositChestItem || onWithdrawChestItem) && (() => {
                               const selectedQuickId =
                                 snap.selectedTool &&
+                                snap.selectedTool !== 'none' &&
                                 snap.selectedTool !== 'mine' &&
                                 snap.selectedTool !== 'demolish' &&
                                 !isCapytorioFluidId(snap.selectedTool) &&
@@ -5717,6 +5770,32 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             freeBuildMode={snap.freeBuildMode}
             onFlushFluidAt={onFlushFluidAt}
             onSetPumpFilterAt={onSetPumpFilterAt}
+            onSetBeltNetworkScope={onSetBeltNetworkScope}
+            onSetBeltNetworkFilterItem={onSetBeltNetworkFilterItem}
+            onSuggestOptimalBelts={onSuggestOptimalBelts}
+            onStartBeltReroute={onStartBeltReroute}
+            onOpenBeltPlanner={onSetBeltPlannerMode ? () => onSetBeltPlannerMode('route') : undefined}
+            onJumpToBrokenBelt={
+              onFocusMapTile
+                ? (gx, gz) => {
+                    onFocusMapTile(gx, gz);
+                    showToast(`Focused broken belt at (${gx}, ${gz})`);
+                  }
+                : undefined
+            }
+            onTraceMachineBelts={onTraceMachineBelts}
+            onToggleMoveMode={() => {
+              if (snap.selectedTool === 'none') {
+                if (onCycleInspectMode) {
+                  onCycleInspectMode();
+                } else {
+                  onSelectTool('mine', false);
+                }
+              } else {
+                onSelectTool('none', false);
+                showToast('Move mode — drag or tap to walk without losing highlight');
+              }
+            }}
             buildingStockCount={activeInfoBuildState?.stockCount}
             buildingQueuedCount={activeInfoBuildState?.queuedCount}
             buildingCanCraft={activeInfoBuildState?.canCraft}
@@ -5748,6 +5827,65 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
             onSetSpacePlatformDestination={onSetSpacePlatformDestination}
           />
         </Suspense>
+      )}
+
+      {/* CONTEXTUAL FLOATING BELT PLAN PILL (When holding any belt / underground belt tool) */}
+      {drawerTab === 'none' &&
+        onSetBeltPlannerMode &&
+        (!snap.beltPlanner || snap.beltPlanner.mode === 'off') &&
+        clip.toolState === 'off' &&
+        !isAnatomyExplorerActive &&
+        !isAnatomyCutawayActive &&
+        (snap.selectedTool === 'transport_belt' ||
+          snap.selectedTool === 'fast_transport_belt' ||
+          snap.selectedTool === 'express_transport_belt' ||
+          snap.selectedTool === 'turbo_transport_belt' ||
+          snap.selectedTool === 'underground_belt' ||
+          snap.selectedTool === 'fast_underground_belt' ||
+          snap.selectedTool === 'express_underground_belt' ||
+          snap.selectedTool === 'turbo_underground_belt') && (
+        <div className="fixed bottom-[122px] sm:bottom-[128px] left-1/2 -translate-x-1/2 z-30 pointer-events-none">
+          <button
+            type="button"
+            data-testid="capytorio-belt-tool-planner-pill"
+            onClick={() => onSetBeltPlannerMode('route')}
+            title="Open Intelligent Belt Planner — Start -> End routing, optimal ghosts, and area cleanup/fix [Alt+B]"
+            className="pointer-events-auto h-7 px-2.5 rounded-[3px] bg-[#161920]/95 hover:bg-[#1e3a5f] border border-[#60a5fa]/85 text-[#dbeafe] text-[10.5px] font-semibold flex items-center gap-1.5 shadow-[0_4px_14px_rgba(0,0,0,0.6)] backdrop-blur-sm cursor-pointer transition-colors"
+          >
+            <Route className="w-3.5 h-3.5 text-[#60a5fa] shrink-0" aria-hidden="true" />
+            <span>Belt Plan</span>
+            <span className="hidden sm:inline font-mono text-[9px] text-[#93c5fd]">[Alt+B]</span>
+          </button>
+        </div>
+      )}
+
+      {/* CONTEXTUAL LAZY INTELLIGENT BELT PLANNER BAR (Mounted ONLY when active) */}
+      {drawerTab === 'none' &&
+        snap.beltPlanner &&
+        snap.beltPlanner.mode !== 'off' &&
+        !isAnatomyExplorerActive &&
+        !isAnatomyCutawayActive && (
+        <div className="fixed bottom-[122px] sm:bottom-[128px] left-1/2 -translate-x-1/2 z-30 pointer-events-none">
+          <Suspense fallback={null}>
+            <LazyCapytorioBeltPlannerBar
+              beltPlanner={snap.beltPlanner}
+              selectionShape={clip.selectionShape}
+              onSetMode={(mode) => onSetBeltPlannerMode?.(mode)}
+              onSetSelectionShape={(shape) => onSetClipboardMode(clip.toolState, shape)}
+              onSetOptions={(patch) => onSetBeltPlannerOptions?.(patch)}
+              onCycleElbow={() => onCycleBeltPlannerElbow?.()}
+              onSwapEndpoints={() => onSwapBeltPlannerEndpoints?.()}
+              onResetStart={onResetBeltPlannerStart}
+              onSuggestOptimal={() => onSuggestOptimalBelts?.()}
+              onUpgradeNetworkTier={onUpgradeBeltNetworkTier}
+              onScanVisibleScreen={onScanBeltCleanupScreen}
+              onScanSurface={onScanBeltCleanupSurface}
+              onConfirm={() => onConfirmBeltPlanner?.()}
+              onCancel={() => onCancelBeltPlanner?.()}
+              onOpenHelp={() => onOpenPedia('capytorio_belt_planner')}
+            />
+          </Suspense>
+        </div>
       )}
 
       {/* CONTEXTUAL LAZY RAIL / VEHICLE / BOOP HUD BAR (Mounted ONLY when active) */}
@@ -6113,6 +6251,33 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
                     {!clipboardIconOnly && <span>Deconstruct</span>}
                   </button>
 
+                  {onSetBeltPlannerMode && (
+                    <button
+                      type="button"
+                      data-testid="capytorio-belt-planner-btn"
+                      aria-pressed={snap.beltPlanner?.mode !== 'off'}
+                      onClick={() =>
+                        onSetBeltPlannerMode(
+                          snap.beltPlanner?.mode && snap.beltPlanner.mode !== 'off'
+                            ? 'off'
+                            : 'route'
+                        )
+                      }
+                      title="Intelligent Belt Planner — Route Start->End, Optimize Ghosts, Cleanup/Fix [Alt+B]"
+                      aria-label="Belt Planner"
+                      className={`h-6 ${
+                        clipboardIconOnly ? 'px-1.5' : 'px-2'
+                      } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                        snap.beltPlanner?.mode && snap.beltPlanner.mode !== 'off'
+                          ? 'bg-[#2563eb] hover:bg-[#3b82f6] border border-[#93c5fd] text-white font-bold'
+                          : CAPYTORIO_BTN_IDLE
+                      }`}
+                    >
+                      <Route className="w-3.5 h-3.5 shrink-0 text-[#60a5fa]" />
+                      {!clipboardIconOnly && <span>Belt Plan</span>}
+                    </button>
+                  )}
+
                   {clip.canUndoCut && (
                     <button
                       type="button"
@@ -6397,6 +6562,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
         (() => {
           const isSurfaceTileTool = normalizeCapytorioTileOverlayKind(snap.selectedTool) !== null;
           const isPlaceableBuildTool =
+            snap.selectedTool !== 'none' &&
             snap.selectedTool !== 'mine' &&
             snap.selectedTool !== 'inspect' &&
             snap.selectedTool !== 'demolish' &&
@@ -6542,6 +6708,7 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
         dirLabel={dirLabel}
         onSelectTool={onSelectTool}
         onToggleInspectPipetteMode={onToggleInspectPipetteMode}
+        onCycleInspectMode={onCycleInspectMode}
         onRotateDir={onRotateDir}
         onFlipDir={onFlipDir}
         onSetClipboardMode={onSetClipboardMode}

@@ -384,6 +384,9 @@ export function resolveCapytorioCanvasPointerMode(
   }
 
   if (input.button === 0) {
+    if (input.selectedTool === 'none') {
+      return 'joystick_move';
+    }
     if (input.selectedTool === 'demolish') {
       return 'demolish';
     }
@@ -445,6 +448,7 @@ export const CAPYPEDIA_SIMLAB_ENTRY_ID = 'simlab' as const;
 export const CAPYPEDIA_TUTORIALS_ENTRY_ID = 'tutorials' as const;
 export const CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID = 'capytorio_tutorials' as const;
 export const CAPYPEDIA_PERFORMANCE_ENTRY_ID = 'capytorio_performance' as const;
+export const CAPYPEDIA_BELT_PLANNER_ENTRY_ID = 'capytorio_belt_planner' as const;
 
 export interface ContextualHelpTileLike {
   machine?: { type: string; variantItemId?: string } | null;
