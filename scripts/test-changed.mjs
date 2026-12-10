@@ -188,6 +188,13 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       continue;
     }
     if (
+      file.startsWith('src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialBase') ||
+      file.startsWith('src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts')
+    ) {
+      add('src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts');
+      continue;
+    }
+    if (
       file.includes('CapytorioTutorialBayGenerator') ||
       file.includes('CapytorioTutorialSpinePlanner') ||
       file.includes('CapytorioTutorialCorridorRouter')
@@ -274,7 +281,8 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
         'src/capygame/capytorio/tutorial/CapytorioStarterTutorial.test.ts',
         'src/capygame/capytorio/tutorial/CapytorioCoalPowerTutorial.test.ts',
         'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts',
-        'src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorials.test.ts'
+        'src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorials.test.ts',
+        'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts'
       );
       continue;
     }

@@ -6306,6 +6306,11 @@ export const CapyGameView: React.FC = () => {
       logistics_network: 'Beeport Logistics Autopilot starting...',
       rail_network: 'Trains & 16-Direction Rail Autopilot starting...',
       nuclear_power: 'Nuclear Power Plant Autopilot starting...',
+      lava_world: 'Lava World Foundry Outpost Autopilot starting...',
+      zappy_world: 'Zappy World Lightning Outpost Autopilot starting...',
+      swamp_world: 'Swamp World Bio-Factory Autopilot starting...',
+      penguin_world: 'Penguin World Cryo-Thermal Outpost Autopilot starting...',
+      space_ship: 'Space Platform Transport Ship Autopilot starting...',
     };
     showToast(toastByKind[tutorialKind] ?? 'Capytorio Autopilot starting...');
     void mgr
@@ -6359,7 +6364,9 @@ export const CapyGameView: React.FC = () => {
     }
     const allowTechDrawerDuringScienceGate =
       (starterTutorialSnap?.science?.awaitingMilitaryTech === true ||
-        starterTutorialSnap?.systems?.awaitingTech === true) &&
+        starterTutorialSnap?.systems?.awaitingTech === true ||
+        starterTutorialSnap?.planet?.awaitingTech === true ||
+        starterTutorialSnap?.spaceShip?.awaitingTech === true) &&
       capytorioDrawerTab === 'tech';
     if (
       (capytorioDrawerTab !== 'none' && !allowTechDrawerDuringScienceGate) ||
@@ -6375,6 +6382,8 @@ export const CapyGameView: React.FC = () => {
     starterTutorialSnap?.tutorialId,
     starterTutorialSnap?.science?.awaitingMilitaryTech,
     starterTutorialSnap?.systems?.awaitingTech,
+    starterTutorialSnap?.planet?.awaitingTech,
+    starterTutorialSnap?.spaceShip?.awaitingTech,
     capytorioDrawerTab,
     isPediaOpen,
     isSettingsOpen,
@@ -6437,6 +6446,26 @@ export const CapyGameView: React.FC = () => {
     }
     if (tutorial.launchTarget === 'capytorio_nuclear_autopilot') {
       handleStartCapytorioStarterAutopilot('nuclear_power');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_lava_world_autopilot') {
+      handleStartCapytorioStarterAutopilot('lava_world');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_zappy_world_autopilot') {
+      handleStartCapytorioStarterAutopilot('zappy_world');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_swamp_world_autopilot') {
+      handleStartCapytorioStarterAutopilot('swamp_world');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_penguin_world_autopilot') {
+      handleStartCapytorioStarterAutopilot('penguin_world');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_space_ship_autopilot') {
+      handleStartCapytorioStarterAutopilot('space_ship');
       return;
     }
 
@@ -10097,14 +10126,17 @@ export const CapyGameView: React.FC = () => {
                 const queued = managerRef.current?.queueCapytorioSciencePrereqs() ?? false;
                 if (queued) {
                   const nextReq = (
+                    starterTutorialSnap.planet?.pendingPrereqs ??
+                    starterTutorialSnap.spaceShip?.pendingPrereqs ??
+                    starterTutorialSnap.systems?.pendingPrereqs ??
                     starterTutorialSnap.science?.pendingPrereqs ??
                     starterTutorialSnap.science?.militaryPrereqs ??
                     []
                   ).find((r) => !r.unlocked);
                   showToast(
                     nextReq
-                      ? `Queued Science prereqs: ${nextReq.label}`
-                      : 'Queued Science prerequisites'
+                      ? `Queued prereqs: ${nextReq.label}`
+                      : 'Queued tutorial prerequisites'
                   );
                 } else {
                   setCapytorioDrawerTab('tech');

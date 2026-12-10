@@ -880,6 +880,10 @@ export const CAPYTORIO_FUEL_ENERGY_MJ: Readonly<Record<string, number>> = {
   nuclear_fuel: 1210.0,
   yuzu_sap: 3.0,
   orange: 2.0,
+  carbon: 2.0,
+  lotus_jelly: 1.0,
+  yuzu_mash: 1.0,
+  spoilage: 0.25,
 };
 
 /** Authentic Factorio 2.1.26 burner machine thermal power draw in Megawatts (MW) while active. */
@@ -1013,7 +1017,11 @@ export const CAPYTORIO_FUEL_PRIORITY_ORDER: readonly CapytorioItemId[] = [
   'coal',
   'yuzu_sap',
   'wood',
+  'carbon',
   'orange',
+  'lotus_jelly',
+  'yuzu_mash',
+  'spoilage',
 ];
 
 export function isCapytorioChemicalFuelItem(itemId: string | null | undefined): boolean {

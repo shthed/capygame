@@ -272,6 +272,8 @@ if (fs.existsSync(distIndexPath)) {
       'worker-capytorio-save-',
       'worker-capytorio-mapgen-',
       'worker-capytorio-blueprints-',
+      'worker-capytorio-belt-',
+      'worker-capytorio-env-',
       'worker-capytorio-dogs-',
       'capytorioBackgroundSim.worker-',
       'capytorioTerrain.worker-',

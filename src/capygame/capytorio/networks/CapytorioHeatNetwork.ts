@@ -85,6 +85,7 @@ interface HeatNodeRuntime {
   neighborBonus: number;
   linkedReactors: number;
   active: boolean;
+  activeBurnSec: number;
   outputMw: number;
 }
 
@@ -95,7 +96,11 @@ const HEAT_FUEL_PRIORITY: readonly CapytorioItemId[] = [
   'coal',
   'yuzu_sap',
   'wood',
+  'carbon',
   'orange',
+  'lotus_jelly',
+  'yuzu_mash',
+  'spoilage',
 ];
 
 function tileKeyNum(gx: number, gz: number): number {
@@ -395,6 +400,7 @@ export class CapytorioHeatNetwork {
         neighborBonus: 0,
         linkedReactors: 0,
         active: m.fuelTimer > 0,
+        activeBurnSec: 0,
         outputMw: 0,
       };
       this.nodes.push(node);
@@ -540,33 +546,44 @@ export class CapytorioHeatNetwork {
           m.activeFuelItemId = null;
         }
       } else if (n.kind === 'tower') {
-        if (m.fuelTimer <= 0) {
-          m.activeFuelItemId = null;
-          for (let f = 0; f < HEAT_FUEL_PRIORITY.length; f++) {
-            const fId = HEAT_FUEL_PRIORITY[f];
-            const avail = m.inputBuffer[fId] ?? 0;
-            if (avail >= 1 && isCapytorioChemicalFuelItem(fId)) {
-              m.inputBuffer[fId] = avail - 1;
-              if ((m.inputBuffer[fId] ?? 0) <= 0) delete m.inputBuffer[fId];
-              // Heating tower draws fuel at 40 MW / 2.5 = 16 MW fuel energy rate via shared helper
-              m.fuelTimer = getCapytorioBurnerFuelDurationSec(fId, m);
-              m.activeFuelItemId = fId;
-              break;
+        let remainingDt = safeDt;
+        let activeSec = 0;
+        let guard = 0;
+        while (remainingDt > 1e-9 && guard < 64) {
+          guard++;
+          if (m.fuelTimer <= 1e-9) {
+            m.fuelTimer = 0;
+            m.activeFuelItemId = null;
+            let ignited = false;
+            for (let f = 0; f < HEAT_FUEL_PRIORITY.length; f++) {
+              const fId = HEAT_FUEL_PRIORITY[f];
+              const avail = m.inputBuffer[fId] ?? 0;
+              if (avail >= 1 && isCapytorioChemicalFuelItem(fId)) {
+                m.inputBuffer[fId] = avail - 1;
+                if ((m.inputBuffer[fId] ?? 0) <= 0) delete m.inputBuffer[fId];
+                // Heating tower draws fuel at 40 MW / 2.5 = 16 MW fuel energy rate via shared helper
+                m.fuelTimer = getCapytorioBurnerFuelDurationSec(fId, m);
+                m.activeFuelItemId = fId;
+                ignited = m.fuelTimer > 1e-9;
+                break;
+              }
             }
+            if (!ignited) break;
           }
-        }
-        if (m.fuelTimer > 0) {
-          n.active = true;
-          m.fuelTimer = Math.max(0, m.fuelTimer - safeDt);
-          if (m.fuelTimer <= 0) {
+          const burnDt = Math.min(remainingDt, m.fuelTimer);
+          activeSec += burnDt;
+          m.fuelTimer -= burnDt;
+          remainingDt -= burnDt;
+          if (m.fuelTimer <= 1e-9) {
+            m.fuelTimer = 0;
             m.activeFuelItemId = null;
           }
-        } else {
-          n.active = false;
-          m.activeFuelItemId = null;
         }
+        n.active = activeSec > 0;
+        n.activeBurnSec = activeSec;
       } else {
         n.active = n.tempC >= CAPYTORIO_HEAT_EXCHANGER_MIN_TEMP_C;
+        n.activeBurnSec = 0;
       }
     }
 
@@ -606,7 +623,7 @@ export class CapytorioHeatNetwork {
       } else if (n.kind === 'tower' && n.active) {
         const mw = CAPYTORIO_HEATING_TOWER_POWER_MW * qMult;
         n.outputMw = mw;
-        const deltaC = (mw * safeDt) / n.specificHeatMjPerC;
+        const deltaC = (mw * n.activeBurnSec) / n.specificHeatMjPerC;
         n.tempC = Math.min(CAPYTORIO_MAX_HEAT_TEMP_C, n.tempC + deltaC);
       } else {
         n.outputMw = 0;

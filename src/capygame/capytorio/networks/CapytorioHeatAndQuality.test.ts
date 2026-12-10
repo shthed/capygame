@@ -9,12 +9,24 @@ import {
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_TILE_SIZE,
   RECIPE_BY_ID,
+  ensureCapytorioCatalogLoaded,
   getCapytorioBaseFootprint,
+  getCapytorioBurnerFuelDurationSec,
+  getCapytorioFuelEnergyMj,
+  getCapytorioFuelInventoryMaxCount,
+  getCapytorioInserterFuelInsertLimit,
   getCapytorioItemMeta,
   getCapytorioItemStackSize,
   isCapytorioBurnerMachine,
+  isCapytorioChemicalFuelItem,
+  isCapytorioMachineFuelBufferItem,
 } from '../core/CapytorioData';
 import { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
+import { DEFAULT_CAPYTORIO_SURFACE_PROPERTIES } from '../sim/CapytorioSurfaceState';
+import {
+  resetActiveCapytorioMapGenToDefault,
+  setActiveCapytorioPlanet,
+} from '../mapgen/CapytorioTerrainGen';
 import { resolveMachineVisualScale } from '../render/CapytorioMeshBuilder';
 import {
   DEDICATED_CAPYTORIO_VARIANT_MODELS,
@@ -779,6 +791,402 @@ test('Wave 1 parity: Quality Beacon power reduction, Quality Accumulator capacit
     `Expected Pack B drain ~0.0792, got ${biolab.scienceDrainByPack?.logistic_science_pack}`
   );
 });
+
+// ============================================================================
+// Feature #10 — Heating Tower Organic & Carbon Chemical Fuels (F10-T1..T2)
+// ============================================================================
+
+test('F10-T1-01: Exact items.lua energy & burn duration for spoilage, lotus_jelly, and carbon in Heating Towers', async () => {
+  await ensureCapytorioCatalogLoaded();
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    const engine = new CapytorioFactoryEngine();
+    engine.freeBuildMode = true;
+    engine.resetToBlankStarterField();
+
+    const t1 = engine.placeMachine('heating_tower', 0, 0, 0).machine!;
+    const t2 = engine.placeMachine('heating_tower', 6, 0, 0).machine!;
+    const t3 = engine.placeMachine('heating_tower', 12, 0, 0).machine!;
+    assert.ok(t1 && t2 && t3);
+
+    assert.equal(isCapytorioChemicalFuelItem('spoilage'), true);
+    assert.equal(isCapytorioChemicalFuelItem('lotus_jelly'), true);
+    assert.equal(isCapytorioChemicalFuelItem('yuzu_mash'), true);
+    assert.equal(isCapytorioChemicalFuelItem('carbon'), true);
+    assert.equal(getCapytorioFuelEnergyMj('spoilage'), 0.25);
+    assert.equal(getCapytorioFuelEnergyMj('lotus_jelly'), 1.0);
+    assert.equal(getCapytorioFuelEnergyMj('yuzu_mash'), 1.0);
+    assert.equal(getCapytorioFuelEnergyMj('carbon'), 2.0);
+    assert.ok(Math.abs(getCapytorioBurnerFuelDurationSec('spoilage', t1) - 0.015625) < 1e-6);
+    assert.ok(Math.abs(getCapytorioBurnerFuelDurationSec('lotus_jelly', t2) - 0.0625) < 1e-6);
+    assert.ok(Math.abs(getCapytorioBurnerFuelDurationSec('carbon', t3) - 0.125) < 1e-6);
+
+    engine.freeBuildMode = false;
+    t1.inputBuffer.spoilage = 100;
+    t2.inputBuffer.lotus_jelly = 25;
+    t3.inputBuffer.carbon = 15;
+
+    let saw40Mw = false;
+    for (let i = 0; i < 40; i++) {
+      engine.step(0.05); // 2.0 s total
+      if (
+        engine.heatNetwork.getMachineThermalOutputMw(t1.id) === 40 ||
+        engine.heatNetwork.getMachineThermalOutputMw(t2.id) === 40 ||
+        engine.heatNetwork.getMachineThermalOutputMw(t3.id) === 40
+      ) {
+        saw40Mw = true;
+      }
+    }
+
+    assert.equal(saw40Mw, true, 'Heating tower must output 40 MW thermal while burning organic/carbon fuels');
+    assert.equal(t1.inputBuffer.spoilage ?? 0, 0, '100 spoilage (1.5625s total) must burn completely in 2.0s');
+    assert.equal(t2.inputBuffer.lotus_jelly ?? 0, 0, '25 lotus_jelly (1.5625s total) must burn completely in 2.0s');
+    assert.equal(t3.inputBuffer.carbon ?? 0, 0, '15 carbon (1.875s total) must burn completely in 2.0s');
+    assert.ok((t1.temperatureC ?? 15) > 15, `t1 temp=${t1.temperatureC}`);
+    assert.ok((t2.temperatureC ?? 15) > 15, `t2 temp=${t2.temperatureC}`);
+    assert.ok((t3.temperatureC ?? 15) > 15, `t3 temp=${t3.temperatureC}`);
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F10-T1-02: Inserter auto-loading of spoilage, carbon, and lotus_jelly into Heating Tower on Swamp World', async () => {
+  await ensureCapytorioCatalogLoaded();
+  try {
+    setActiveCapytorioPlanet('swamp_world');
+    const engine = new CapytorioFactoryEngine(null, undefined, { surfaceId: 'swamp_world' });
+    engine.surfaceId = 'swamp_world';
+    engine.surfaceProperties = { ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.swamp_world };
+    engine.freeBuildMode = true;
+    engine.resetToBlankStarterField();
+
+    const chest = engine.placeMachine('iron_chest', 0, 0, 0).machine!;
+    const ins = engine.placeMachine('fast_inserter', 1, 0, 1).machine!;
+    const tower = engine.placeMachine('heating_tower', 2, 0, 0).machine!;
+    assert.ok(chest && ins && tower);
+    assert.equal(engine.placeMachine('substation', 0, 3, 0).ok, true);
+
+    assert.equal(isCapytorioMachineFuelBufferItem(tower, 'spoilage'), true);
+    assert.equal(isCapytorioMachineFuelBufferItem(tower, 'carbon'), true);
+    assert.equal(isCapytorioMachineFuelBufferItem(tower, 'lotus_jelly'), true);
+
+    chest.outputBuffer.carbon = 60;
+    chest.outputBuffer.lotus_jelly = 40;
+    chest.outputBuffer.spoilage = 20;
+    engine.freeBuildMode = false;
+
+    // Step 45s so fast_inserter transfers enough authentic MJ fuel (>112 MJ) to raise 5 MJ/C tower > 80 C
+    for (let i = 0; i < 900; i++) {
+      engine.step(0.05);
+    }
+
+    const remainingChest =
+      (chest.outputBuffer.spoilage ?? 0) +
+      (chest.outputBuffer.carbon ?? 0) +
+      (chest.outputBuffer.lotus_jelly ?? 0);
+    assert.ok(remainingChest < 120, `Expected inserter to move organic/carbon fuels, remaining=${remainingChest}`);
+    assert.ok(
+      (tower.temperatureC ?? 0) > 80,
+      `Heating tower must heat above 80 C from inserter-loaded organic/carbon fuels (got ${tower.temperatureC} C)`
+    );
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F10-T1-03: Spoilage-fueled Heating Tower powers Heat Exchanger + Steam Turbine grid on Swamp World', async () => {
+  await ensureCapytorioCatalogLoaded();
+  try {
+    setActiveCapytorioPlanet('swamp_world');
+    const engine = new CapytorioFactoryEngine(null, undefined, { surfaceId: 'swamp_world' });
+    engine.surfaceId = 'swamp_world';
+    engine.surfaceProperties = { ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.swamp_world };
+    engine.freeBuildMode = true;
+    engine.ufoDockedOnLandingPad = false;
+    engine.resetToBlankStarterField();
+
+    // Heating tower (0..2, 0..2) -> heat_pipe (3,1) -> heat_exchanger (4..6, 0..1, dir=0, steam out north at (5,-1))
+    // -> steam pipe (5,-1) & (5,-2) -> steam_turbine (4..6, -7..-3, dir=0, steam in at (5,-2))
+    const tower = engine.placeMachine('heating_tower', 0, 0, 0).machine!;
+    const pipe = engine.placeMachine('heat_pipe', 3, 1, 0).machine!;
+    const hx = engine.placeMachine('heat_exchanger', 4, 0, 0).machine!;
+    assert.equal(engine.placeMachine('pipe', 5, -1, 0).ok, true);
+    assert.equal(engine.placeMachine('pipe', 5, -2, 0).ok, true);
+    const turbine = engine.placeMachine('steam_turbine', 4, -7, 0).machine!;
+    const sub = engine.placeMachine('substation', 8, -4, 0).machine!;
+    assert.ok(tower && pipe && hx && turbine && sub);
+    // ~1 MW electric load (2 beacons @ 0.48 MW + 1 radar @ 0.3 MW)
+    assert.equal(engine.placeMachine('beacon', 8, 0, 0).ok, true);
+    assert.equal(engine.placeMachine('beacon', 11, 0, 0).ok, true);
+    assert.equal(engine.placeMachine('radar', 11, -4, 0).ok, true);
+
+    engine.freeBuildMode = false;
+    // Heating 7 MJ/C thermal mass from 24 C -> 500 C at authentic 40 MW takes 83.3s -> step 100s (1000 * 0.1s)
+    for (let i = 0; i < 1000; i++) {
+      tower.inputBuffer.spoilage = 200;
+      const waterSeg = engine.fluidNetwork.getMachineBoxSegment(hx.id, 0);
+      if (waterSeg) {
+        engine.fluidNetwork.pushFluidToSegment(waterSeg.segmentId, 'water', 50, 15);
+      }
+      engine.step(0.1);
+    }
+
+    assert.ok((hx.temperatureC ?? 0) >= 500, `Heat exchanger expected >= 500 C, got ${hx.temperatureC}`);
+    assert.equal(turbine.hasSteamConnection, true, 'Steam turbine must be piped directly to Heat Exchanger');
+    assert.equal(
+      engine.powerEfficiency,
+      1.0,
+      `Steam turbine powered by spoilage Heating Tower expected 1.0 satisfaction, got ${engine.powerEfficiency}`
+    );
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F10-T1-04: Heating Tower fuel priority ordering burns higher-energy fuels before organic fuels without stranding', async () => {
+  await ensureCapytorioCatalogLoaded();
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    const engine = new CapytorioFactoryEngine();
+    engine.freeBuildMode = true;
+    engine.resetToBlankStarterField();
+
+    const tower = engine.placeMachine('heating_tower', 0, 0, 0).machine!;
+    engine.freeBuildMode = false;
+    tower.inputBuffer.rocket_fuel = 1;
+    tower.inputBuffer.coal = 1;
+    tower.inputBuffer.carbon = 1;
+    tower.inputBuffer.lotus_jelly = 1;
+    tower.inputBuffer.spoilage = 5;
+
+    const burnOrder: string[] = [];
+    for (let i = 0; i < 200; i++) {
+      engine.step(0.05);
+      if (tower.activeFuelItemId && burnOrder[burnOrder.length - 1] !== tower.activeFuelItemId) {
+        burnOrder.push(tower.activeFuelItemId);
+      }
+    }
+
+    assert.equal(burnOrder[0], 'rocket_fuel', `Expected rocket_fuel first, got ${burnOrder.join(' -> ')}`);
+    const coalIdx = burnOrder.indexOf('coal');
+    const carbonIdx = burnOrder.indexOf('carbon');
+    const jellyIdx = burnOrder.indexOf('lotus_jelly');
+    assert.ok(coalIdx > 0, `Expected coal after rocket_fuel: ${burnOrder.join(' -> ')}`);
+    assert.ok(carbonIdx > coalIdx, `Expected carbon after coal: ${burnOrder.join(' -> ')}`);
+    assert.ok(jellyIdx > carbonIdx, `Expected lotus_jelly after carbon: ${burnOrder.join(' -> ')}`);
+
+    assert.equal(tower.inputBuffer.rocket_fuel ?? 0, 0);
+    assert.equal(tower.inputBuffer.coal ?? 0, 0);
+    assert.equal(tower.inputBuffer.carbon ?? 0, 0);
+    assert.equal(tower.inputBuffer.lotus_jelly ?? 0, 0);
+    assert.equal(tower.inputBuffer.spoilage ?? 0, 0);
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F10-T1-05: Chemical burner parity in stone_furnace (carbon) and boiler (lotus_jelly)', async () => {
+  await ensureCapytorioCatalogLoaded();
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    const engine = new CapytorioFactoryEngine();
+    engine.freeBuildMode = true;
+    engine.resetToBlankStarterField();
+
+    const furnace = engine.placeMachine('stone_furnace', 0, 0, 0).machine!;
+    const boiler = engine.placeMachine('boiler', 6, 0, 0).machine!;
+    assert.ok(furnace && boiler);
+
+    engine.freeBuildMode = false;
+    furnace.inputBuffer.iron_ore = 5;
+    furnace.inputBuffer.carbon = 2;
+    boiler.inputBuffer.lotus_jelly = 10;
+
+    for (let i = 0; i < 100; i++) {
+      const waterSeg = engine.fluidNetwork.getMachineBoxSegment(boiler.id, 0);
+      if (waterSeg) {
+        engine.fluidNetwork.pushFluidToSegment(waterSeg.segmentId, 'water', 20, 15);
+      }
+      engine.step(0.05); // 5.0 s
+    }
+
+    assert.ok(
+      (furnace.outputBuffer.iron_plate ?? 0) >= 1,
+      `stone_furnace fueled by carbon must smelt iron_plate (got ${furnace.outputBuffer.iron_plate ?? 0})`
+    );
+    const steamSeg = engine.fluidNetwork.getMachineBoxSegment(boiler.id, 1);
+    assert.ok(
+      steamSeg && steamSeg.fluidId === 'steam' && steamSeg.amount > 10,
+      `boiler fueled by lotus_jelly must boil steam (got ${steamSeg?.amount ?? 0})`
+    );
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F10-T2-01: Strict rejection of non-chemical fuels (nutrients, bio_nectar, uranium_fuel_cell, fusion_power_cell, iron_plate)', async () => {
+  await ensureCapytorioCatalogLoaded();
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    const engine = new CapytorioFactoryEngine();
+    engine.freeBuildMode = true;
+    engine.resetToBlankStarterField();
+
+    const chest = engine.placeMachine('iron_chest', 0, 0, 0).machine!;
+    const ins = engine.placeMachine('fast_inserter', 1, 0, 1).machine!;
+    const tower = engine.placeMachine('heating_tower', 2, 0, 0).machine!;
+    assert.ok(chest && ins && tower);
+    assert.equal(engine.placeMachine('substation', 0, 3, 0).ok, true);
+
+    const rejected = [
+      'nutrients',
+      'bio_nectar',
+      'uranium_fuel_cell',
+      'fusion_power_cell',
+      'iron_plate',
+    ] as const;
+
+    for (const id of rejected) {
+      assert.equal(isCapytorioChemicalFuelItem(id), false, `${id} must NOT be chemical fuel`);
+      assert.equal(isCapytorioMachineFuelBufferItem(tower, id), false, `tower must reject ${id}`);
+      chest.outputBuffer[id] = 5;
+      tower.inputBuffer[id] = 2;
+    }
+
+    engine.freeBuildMode = false;
+    for (let i = 0; i < 100; i++) {
+      engine.step(0.05);
+    }
+
+    for (const id of rejected) {
+      assert.equal(chest.outputBuffer[id], 5, `Inserter must not move ${id} into heating_tower`);
+      assert.equal(tower.inputBuffer[id], 2, `Heating tower must not burn ${id}`);
+    }
+    assert.equal(tower.fuelTimer, 0);
+    assert.equal(tower.temperatureC ?? 15, 15);
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F10-T2-02: Continuous spoilage incineration at 1000 C thermal cap with zero heat draw', async () => {
+  await ensureCapytorioCatalogLoaded();
+  try {
+    setActiveCapytorioPlanet('swamp_world');
+    const engine = new CapytorioFactoryEngine(null, undefined, { surfaceId: 'swamp_world' });
+    engine.surfaceId = 'swamp_world';
+    engine.surfaceProperties = { ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.swamp_world };
+    engine.freeBuildMode = true;
+    engine.resetToBlankStarterField();
+
+    const tower = engine.placeMachine('heating_tower', 0, 0, 0).machine!;
+    tower.temperatureC = 1000;
+    engine.heatNetwork.markDirty();
+    tower.inputBuffer.spoilage = 50;
+    engine.freeBuildMode = false;
+
+    for (let i = 0; i < 40; i++) {
+      engine.step(0.05); // 2.0 s
+    }
+
+    assert.ok(
+      (tower.inputBuffer.spoilage ?? 0) < 50,
+      `Heating tower at 1000 C must incinerate spoilage continuously (remaining=${tower.inputBuffer.spoilage ?? 0})`
+    );
+    assert.ok(
+      (tower.temperatureC ?? 0) <= 1000,
+      `Heating tower temperature must remain clamped <= 1000 C (got ${tower.temperatureC})`
+    );
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F10-T2-03: Sub-tick spoilage burn duration under large dt = 0.25 s conserves energy and avoids negative counts', async () => {
+  await ensureCapytorioCatalogLoaded();
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    const engine = new CapytorioFactoryEngine();
+    engine.freeBuildMode = true;
+    engine.resetToBlankStarterField();
+
+    const tower = engine.placeMachine('heating_tower', 0, 0, 0).machine!;
+    engine.freeBuildMode = false;
+    tower.inputBuffer.spoilage = 1;
+
+    engine.step(0.25);
+    engine.step(0.25);
+
+    assert.equal(tower.inputBuffer.spoilage ?? 0, 0, 'Exactly 1 spoilage consumed, never negative');
+    assert.equal(tower.fuelTimer, 0);
+    assert.equal(tower.activeFuelItemId, null);
+    assert.equal(Number.isFinite(tower.temperatureC ?? 15), true);
+    assert.ok((tower.temperatureC ?? 15) <= 1000);
+    // Energy conservation check: 1 spoilage = 0.25 MJ fuel * 250% efficiency = 0.625 MJ thermal -> +0.125 C on 5 MJ/C tower
+    assert.ok(
+      Math.abs((tower.temperatureC ?? 15) - 15.125) < 0.05,
+      `Expected ~15.125 C after burning 1 spoilage under dt=0.25s, got ${tower.temperatureC}`
+    );
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F10-T2-04: Heating Tower 2-slot fuel cap (400 spoilage) and inserter auto-insert limit (5)', async () => {
+  await ensureCapytorioCatalogLoaded();
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    const engine = new CapytorioFactoryEngine();
+    engine.freeBuildMode = true;
+    engine.resetToBlankStarterField();
+    const tower = engine.placeMachine('heating_tower', 0, 0, 0).machine!;
+    assert.equal(getCapytorioFuelInventoryMaxCount(tower, 'spoilage'), 400);
+    assert.equal(getCapytorioInserterFuelInsertLimit(tower, 'spoilage'), 5);
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F10-T2-05: In-buffer lotus_jelly spoilage transition burns seamlessly on Swamp World above 24 C ambient', async () => {
+  await ensureCapytorioCatalogLoaded();
+  try {
+    setActiveCapytorioPlanet('swamp_world');
+    const engine = new CapytorioFactoryEngine(null, undefined, { surfaceId: 'swamp_world' });
+    engine.surfaceId = 'swamp_world';
+    engine.surfaceProperties = { ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.swamp_world };
+    engine.freeBuildMode = true;
+    engine.resetToBlankStarterField();
+
+    const tower = engine.placeMachine('heating_tower', 0, 0, 0).machine!;
+    engine.freeBuildMode = false;
+    tower.inputBuffer.lotus_jelly = 10;
+    engine.spoilageSystem.blendMachineInputFreshness(tower.id, 'lotus_jelly', 0, 10, 0.0005);
+
+    for (let i = 0; i < 40; i++) {
+      engine.step(0.05); // 2.0 s total
+    }
+
+    assert.equal(tower.inputBuffer.lotus_jelly ?? 0, 0, 'Expired lotus_jelly must convert/burn cleanly');
+    assert.equal(tower.inputBuffer.spoilage ?? 0, 0, 'Converted spoilage must burn immediately with zero stall');
+    assert.ok(
+      (tower.temperatureC ?? 0) > 24,
+      `Swamp World heating tower must warm above 24 C ambient (got ${tower.temperatureC} C)`
+    );
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 
 

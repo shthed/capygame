@@ -376,6 +376,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
     if (surfaceId.startsWith('space_platform')) {
       entry.engine.solarOutput01 = entry.properties.solarPowerInSpacePct / 100;
     }
+    entry.engine.markPowerDirty();
   }
 
   public setSurfaceSolarPowerPct(
@@ -384,31 +385,46 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
   ): void {
     const entry = this.surfaces.get(surfaceId);
     if (!entry) return;
+    const isSpacePlatform = surfaceId.startsWith('space_platform');
     const clamped = Number.isFinite(solarPowerPct)
-      ? Math.max(10, Math.min(1000, solarPowerPct))
-      : 300;
-    if (
-      Math.abs(entry.properties.solarPowerInSpacePct - clamped) <= 1e-4 &&
-      Math.abs(entry.properties.solarPowerOnSurfacePct - clamped) <= 1e-4
-    ) {
-      if (surfaceId.startsWith('space_platform')) {
+      ? Math.max(1, Math.min(1000, solarPowerPct))
+      : isSpacePlatform
+        ? 300
+        : 100;
+    if (isSpacePlatform) {
+      if (
+        Math.abs(entry.properties.solarPowerInSpacePct - clamped) <= 1e-4 &&
+        Math.abs(entry.properties.solarPowerOnSurfacePct - clamped) <= 1e-4
+      ) {
         entry.engine.solarOutput01 = clamped / 100;
+        return;
       }
+      if (Object.isFrozen(entry.properties)) {
+        entry.properties = { ...entry.properties };
+      }
+      const mutableProps = entry.properties as {
+        solarPowerInSpacePct: number;
+        solarPowerOnSurfacePct: number;
+      };
+      mutableProps.solarPowerInSpacePct = clamped;
+      mutableProps.solarPowerOnSurfacePct = clamped;
+      entry.engine.surfaceProperties = entry.properties;
+      entry.engine.solarOutput01 = clamped / 100;
+      entry.engine.markPowerDirty();
+      return;
+    }
+    if (Math.abs(entry.properties.solarPowerOnSurfacePct - clamped) <= 1e-4) {
       return;
     }
     if (Object.isFrozen(entry.properties)) {
       entry.properties = { ...entry.properties };
     }
     const mutableProps = entry.properties as {
-      solarPowerInSpacePct: number;
       solarPowerOnSurfacePct: number;
     };
-    mutableProps.solarPowerInSpacePct = clamped;
     mutableProps.solarPowerOnSurfacePct = clamped;
     entry.engine.surfaceProperties = entry.properties;
-    if (surfaceId.startsWith('space_platform')) {
-      entry.engine.solarOutput01 = clamped / 100;
-    }
+    entry.engine.markPowerDirty();
   }
 
   public markPlanetVisited(planetId: CapytorioPlanetId): void {
@@ -592,7 +608,11 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       ? ticksExecuted * this.upsScheduler.getFixedStepSec()
       : safeWallDt * Math.max(0, Math.min(8, simSpeedMultiplier));
     if (bgStepDt > 0) {
-      this.stepInactiveSurfaces(bgStepDt, activeEntry?.engine.solarOutput01 ?? 1.0, callbacks);
+      const bgDaylight01 =
+        activeEntry && !activeEntry.surfaceId.startsWith('space_platform')
+          ? Math.max(0, Math.min(1, Number.isFinite(activeEntry.engine.solarOutput01) ? activeEntry.engine.solarOutput01 : 1.0))
+          : 1.0;
+      this.stepInactiveSurfaces(bgStepDt, bgDaylight01, callbacks);
     }
 
     const upsTele = this.upsScheduler.getTelemetry();
@@ -620,7 +640,11 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       profSubEnd('capy_sim_active');
     }
 
-    this.stepInactiveSurfaces(safeDt, activeEntry?.engine.solarOutput01 ?? 1.0, callbacks);
+    const bgDaylight01 =
+      activeEntry && !activeEntry.surfaceId.startsWith('space_platform')
+        ? Math.max(0, Math.min(1, Number.isFinite(activeEntry.engine.solarOutput01) ? activeEntry.engine.solarOutput01 : 1.0))
+        : 1.0;
+    this.stepInactiveSurfaces(safeDt, bgDaylight01, callbacks);
   }
 
   private stepInactiveSurfaces(

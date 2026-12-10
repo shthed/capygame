@@ -68,12 +68,21 @@ export type {
   CapytorioMapSearchResponse,
 } from './mapgen/CapytorioMapSearch';
 
-export type { CapytorioSpaceLocationId } from './space/CapytorioSpaceContracts';
+export type {
+  CapytorioSpaceLocationId,
+  CapytorioSpaceRouteStop,
+} from './space/CapytorioSpaceContracts';
 
 export type {
   CapytorioAutopilotRunner,
   CapytorioAutopilotTutorialKind,
+  CapytorioPlanetAutopilotTutorialKind,
+  CapytorioSpaceShipAutopilotTutorialKind,
+  PlanetTutorialHost,
+  SpaceShipTutorialHost,
+  StarterTutorialPlanetTelemetry,
   StarterTutorialSnapshot,
+  StarterTutorialSpaceShipTelemetry,
   StarterTutorialSpeed,
 } from './tutorial/CapytorioTutorialRunnerCore';
 

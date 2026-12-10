@@ -180,6 +180,8 @@ export default defineConfig(({ command }) => {
           if (
             norm.includes('/src/capygame/capytorio/mapgen/noiseWasm/') ||
             norm.includes('/src/capygame/capytorio/mapgen/CapytorioTerrainGen') ||
+            norm.includes('/src/capygame/capytorio/mapgen/CapytorioTerrainRelief') ||
+            norm.includes('/src/capygame/capytorio/mapgen/CapytorioMapSearch') ||
             norm.includes('/src/capygame/capytorio/mapgen/CapytorioMacroTerrainKernel') ||
             norm.includes('/src/capygame/capytorio/mapgen/CapytorioOrbitalLodMath') ||
             norm.includes('/src/capygame/capytorio/render/CapytorioAdaptiveLod') ||
@@ -197,6 +199,7 @@ export default defineConfig(({ command }) => {
           if (
             norm.includes('/src/capygame/engine/SpatialHashGrid2D') ||
             norm.includes('/src/capygame/engine/SurfaceCollisionMath') ||
+            norm.includes('/src/capygame/engine/OrbitalFlightPhysics') ||
             norm.includes('/src/capygame/engine/physics/QuadrupedGaitSolver') ||
             norm.includes('/src/capygame/engine/gpu/ProfilerHooks') ||
             norm.includes('/src/capygame/capytorio/simlab/SimLabObserver')
@@ -228,6 +231,15 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/capytorio/core/CapytorioSaveEnvelope')
           ) {
             return 'worker-capytorio-save';
+          }
+          if (norm.includes('/src/capygame/capytorio/belt/')) {
+            return 'worker-capytorio-belt';
+          }
+          if (
+            norm.includes('/src/capygame/capytorio/sim/CapytorioSpoilageSystem') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioPollutionGrid')
+          ) {
+            return 'worker-capytorio-env';
           }
           if (norm.includes('/src/capygame/capytorio/dogs/')) {
             return 'worker-capytorio-dogs';
@@ -446,7 +458,8 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialPowerRouter') ||
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialStampEngine') ||
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialRunnerCore') ||
-              norm.includes('/src/capygame/capytorio/tutorial/CapytorioRecipeDagSolver')
+              norm.includes('/src/capygame/capytorio/tutorial/CapytorioRecipeDagSolver') ||
+              norm.includes('/src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialBase')
             ) {
               return 'feature-capytorio-tutorial-core';
             }
@@ -466,6 +479,21 @@ export default defineConfig(({ command }) => {
             if (norm.includes('/src/capygame/capytorio/tutorial/systems/')) {
               return 'feature-capytorio-tutorial-systems';
             }
+            if (norm.includes('/src/capygame/capytorio/tutorial/planets/lava/')) {
+              return 'feature-capytorio-tutorial-planet-lava';
+            }
+            if (norm.includes('/src/capygame/capytorio/tutorial/planets/zappy/')) {
+              return 'feature-capytorio-tutorial-planet-zappy';
+            }
+            if (norm.includes('/src/capygame/capytorio/tutorial/planets/swamp/')) {
+              return 'feature-capytorio-tutorial-planet-swamp';
+            }
+            if (norm.includes('/src/capygame/capytorio/tutorial/planets/penguin/')) {
+              return 'feature-capytorio-tutorial-planet-penguin';
+            }
+            if (norm.includes('/src/capygame/capytorio/tutorial/space/')) {
+              return 'feature-capytorio-tutorial-spaceship';
+            }
             if (
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialScience') ||
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialSpaceScience')
@@ -483,7 +511,9 @@ export default defineConfig(({ command }) => {
             }
             if (
               norm.includes('/src/capygame/capytorio/networks/CapytorioHeatNetwork.ts') ||
-              norm.includes('/src/capygame/capytorio/networks/CapytorioQualitySystem.ts')
+              norm.includes('/src/capygame/capytorio/networks/CapytorioQualitySystem.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioSpoilageSystem.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioPollutionGrid.ts')
             ) {
               return 'feature-capytorio-thermal-quality';
             }

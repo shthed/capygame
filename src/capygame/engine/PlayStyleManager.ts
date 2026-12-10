@@ -394,6 +394,7 @@ import type {
   CapytorioSelectionShape,
   CapytorioSerializedState,
   CapytorioSpaceLocationId,
+  CapytorioSpaceRouteStop,
   CapytorioSplitterPriority,
   CapytorioStepCallbacks,
   CapytorioTechId,
@@ -10267,6 +10268,16 @@ export class PlayStyleManager {
     return this.capytorioController
       ? this.capytorioController.setSpacePlatformDestination(surfaceId, destinationPlanetId)
       : { ok: false, reason: 'Capytorio loading' };
+  }
+
+  public setCapytorioSpacePlatformSchedule(
+    surfaceId: string,
+    stops: readonly CapytorioSpaceRouteStop[],
+    paused?: boolean
+  ): boolean {
+    return this.capytorioController
+      ? this.capytorioController.setSpacePlatformSchedule(surfaceId, stops, paused)
+      : false;
   }
 
   public renameCapytorioSpacePlatform(surfaceId: string, name: string): boolean {

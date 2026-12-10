@@ -721,6 +721,8 @@ export function stepPersonalEquipmentGrid(
   let maxDischargeRadius = 0;
   let sumDischargeDamage = 0;
 
+  const safeSolar = Number.isFinite(solarOutput01) ? Math.max(0, Math.min(10, solarOutput01)) : 0;
+
   for (let i = 0; i < state.modules.length; i++) {
     const mod = state.modules[i];
     const spec = EQUIPMENT_GRID_SPECS[mod.id];
@@ -728,7 +730,7 @@ export function stepPersonalEquipmentGrid(
     const qMult = getCapytorioQualityInfo(mod.quality).statMultiplier;
     const gen =
       mod.id === 'solar_panel_equipment'
-        ? spec.powerGenKw * Math.max(0, Math.min(1, solarOutput01)) * qMult
+        ? spec.powerGenKw * safeSolar * qMult
         : spec.powerGenKw * qMult;
     out.powerGenKw += gen;
     if (spec.beeportBots === 0) {

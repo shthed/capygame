@@ -14,6 +14,7 @@
 import {
   canChestAcceptItem,
   getCapytorioChestSlotCount,
+  getCapytorioItemStackSize,
   type CapytorioItemId,
 } from '../core/CapytorioData';
 import {
@@ -52,8 +53,12 @@ import type {
 } from './CapytorioSpaceContracts';
 
 export const MAX_ASTEROID_CHUNKS = 64;
+export const MAX_SPACE_SCHEDULE_STOPS = 16;
 export const SOLAR_SYSTEM_EDGE_ROUTE_KM = 100_000;
 export const BOOPED_PLANET_ROUTE_KM = 4_000_000;
+
+const DEFAULT_SCHEDULE_WAIT_SEC = 5;
+const MAX_SCHEDULE_WAIT_SEC = 3600;
 
 const VALID_SPACE_PLANET_IDS: ReadonlySet<string> = new Set<CapytorioPlanetId>([
   'capys_world',
@@ -177,6 +182,7 @@ interface SpacePlatformRuntime {
   schedule: CapytorioSpaceRouteStop[];
   scheduleIndex: number;
   schedulePaused: boolean;
+  scheduleWaitElapsedSec: number;
   hubMachineId: number | null;
   hubSlotCount: number;
   solarSystemEdgeReached: boolean;
@@ -278,6 +284,7 @@ function createRuntimeRecord(
     schedule: [],
     scheduleIndex: 0,
     schedulePaused: false,
+    scheduleWaitElapsedSec: 0,
     hubMachineId: null,
     hubSlotCount: 59,
     solarSystemEdgeReached: false,
@@ -313,6 +320,89 @@ function createRuntimeRecord(
     },
   };
   return rt;
+}
+
+function sanitizeScheduleStops(
+  rawStops: readonly CapytorioSpaceRouteStop[]
+): CapytorioSpaceRouteStop[] {
+  const out: CapytorioSpaceRouteStop[] = [];
+  for (let i = 0; i < rawStops.length && out.length < MAX_SPACE_SCHEDULE_STOPS; i++) {
+    const s = rawStops[i];
+    if (!s || typeof s !== 'object' || typeof s.planetId !== 'string') continue;
+    if (!VALID_SPACE_LOCATION_IDS.has(s.planetId)) continue;
+    const cond: CapytorioSpaceRouteStop['waitCondition'] =
+      s.waitCondition === 'cargo_full' ||
+      s.waitCondition === 'cargo_empty' ||
+      s.waitCondition === 'time_elapsed'
+        ? s.waitCondition
+        : 'time_elapsed';
+    let waitSec: number | undefined;
+    if (cond === 'time_elapsed' || s.waitSec !== undefined) {
+      if (typeof s.waitSec === 'number') {
+        if (Number.isFinite(s.waitSec)) {
+          waitSec = Math.max(0, Math.min(MAX_SCHEDULE_WAIT_SEC, s.waitSec));
+        } else if (s.waitSec === Number.POSITIVE_INFINITY) {
+          waitSec = MAX_SCHEDULE_WAIT_SEC;
+        } else if (s.waitSec === Number.NEGATIVE_INFINITY) {
+          waitSec = 0;
+        } else {
+          waitSec = DEFAULT_SCHEDULE_WAIT_SEC;
+        }
+      } else if (cond === 'time_elapsed') {
+        waitSec = DEFAULT_SCHEDULE_WAIT_SEC;
+      }
+    }
+    out.push(
+      waitSec !== undefined
+        ? { planetId: s.planetId, waitCondition: cond, waitSec }
+        : { planetId: s.planetId, waitCondition: cond }
+    );
+  }
+  return out;
+}
+
+function isSpaceDestinationUnlocked(
+  dest: CapytorioSpaceLocationId,
+  engine: CapytorioFactoryEngine,
+  universeHost?: CapytorioUniverseHostLike | null
+): boolean {
+  if (dest === 'capys_world' || engine.freeBuildMode) return true;
+  const techId =
+    dest === 'solar_system_edge' || dest === 'booped_planet'
+      ? 'promethium_science_pack'
+      : `planet_discovery_${dest}`;
+  if (engine.unlockedTechs.has(techId)) return true;
+  const activeEng = universeHost?.getSurfaceEngine(universeHost.getActiveSurfaceId());
+  return Boolean(activeEng && activeEng.unlockedTechs.has(techId));
+}
+
+function isHubCargoEmpty(hub: CapytorioMachine | null): boolean {
+  if (!hub) return false;
+  const buf = hub.outputBuffer;
+  for (const itemId in buf) {
+    if (!Object.prototype.hasOwnProperty.call(buf, itemId)) continue;
+    if ((buf[itemId as CapytorioItemId] ?? 0) >= 1) return false;
+  }
+  return true;
+}
+
+function isHubCargoFull(hub: CapytorioMachine | null, effectiveSlots: number): boolean {
+  if (!hub) return false;
+  const maxSlots = Math.max(1, Math.floor(effectiveSlots));
+  const buf = hub.outputBuffer;
+  let usedSlots = 0;
+  let hasPartialStack = false;
+  for (const itemId in buf) {
+    if (!Object.prototype.hasOwnProperty.call(buf, itemId)) continue;
+    const qty = Math.floor(buf[itemId as CapytorioItemId] ?? 0);
+    if (qty <= 0) continue;
+    const stackSize = Math.max(1, getCapytorioItemStackSize(itemId as CapytorioItemId));
+    usedSlots += Math.ceil(qty / stackSize);
+    if (qty % stackSize !== 0) {
+      hasPartialStack = true;
+    }
+  }
+  return usedSlots > maxSlots || (usedSlots === maxSlots && !hasPartialStack);
 }
 
 export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngineHandle {
@@ -534,6 +624,7 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
       rt.transitProgress01 = 0;
       rt.velocityKmPerSec = 0;
       rt.thrustMn = 0;
+      rt.scheduleWaitElapsedSec = 0;
       syncRenderViewRef(rt);
       return { ok: true };
     }
@@ -562,6 +653,7 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
       }
     }
 
+    const wasInTransit = rt.inTransit;
     rt.destinationPlanetId = destinationPlanetId;
     rt.routeDistanceKm = Math.max(
       1_000,
@@ -569,8 +661,49 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
     );
     rt.inTransit = true;
     rt.transitProgress01 = 0;
+    rt.scheduleWaitElapsedSec = 0;
+    if (!wasInTransit) {
+      rt.velocityKmPerSec = 0;
+      rt.thrustMn = 0;
+    }
     syncRenderViewRef(rt);
     return { ok: true };
+  }
+
+  public setPlatformSchedule(
+    surfaceId: string,
+    stops: readonly CapytorioSpaceRouteStop[],
+    paused?: boolean
+  ): boolean {
+    const rt = this.platforms.get(surfaceId);
+    if (!rt) return false;
+    if (!Array.isArray(stops)) return false;
+
+    const cleanStops = sanitizeScheduleStops(stops);
+    if (stops.length > 0 && cleanStops.length === 0) {
+      return false;
+    }
+
+    rt.schedule = cleanStops;
+    if (typeof paused === 'boolean') {
+      rt.schedulePaused = paused;
+    }
+    rt.scheduleWaitElapsedSec = 0;
+
+    if (cleanStops.length === 0) {
+      rt.scheduleIndex = 0;
+    } else if (rt.inTransit) {
+      // Preserve active transit state; align scheduleIndex to active destination if present
+      const destIdx = rt.destinationPlanetId
+        ? cleanStops.findIndex((s) => s.planetId === rt.destinationPlanetId)
+        : -1;
+      rt.scheduleIndex =
+        destIdx >= 0 ? destIdx : Math.max(0, Math.min(cleanStops.length - 1, rt.scheduleIndex));
+    } else {
+      const matchIdx = cleanStops.findIndex((s) => s.planetId === rt.locationPlanetId);
+      rt.scheduleIndex = matchIdx >= 0 ? matchIdx : 0;
+    }
+    return true;
   }
 
   public setPlatformOrbitalRequests(
@@ -715,6 +848,7 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
         rt.velocityKmPerSec = 0;
         rt.thrustMn = 0;
         rt.solarPowerPct = destSolar;
+        rt.scheduleWaitElapsedSec = 0;
         if (VALID_SPACE_PLANET_IDS.has(arrived)) {
           universeHost?.markPlanetVisited(arrived as CapytorioPlanetId);
         }
@@ -735,6 +869,78 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
     } else {
       rt.velocityKmPerSec = 0;
       rt.solarPowerPct = resolveSpacePlatformOrbitSolarPct(rt.locationPlanetId);
+
+      // Multi-stop schedule auto-advance (strictly gated by >= 2 stops & !paused so single-hop routes stay parked)
+      if (rt.schedule.length >= 2 && !rt.schedulePaused) {
+        if (rt.scheduleIndex < 0 || rt.scheduleIndex >= rt.schedule.length) {
+          rt.scheduleIndex = 0;
+        }
+        const curStop = rt.schedule[rt.scheduleIndex];
+        if (curStop) {
+          if (curStop.planetId !== rt.locationPlanetId) {
+            if (isSpaceDestinationUnlocked(curStop.planetId, engine, universeHost)) {
+              rt.destinationPlanetId = curStop.planetId;
+              rt.routeDistanceKm = Math.max(
+                1_000,
+                getInterplanetaryRouteDistanceKm(rt.locationPlanetId, curStop.planetId)
+              );
+              rt.inTransit = true;
+              rt.transitProgress01 = 0;
+              rt.velocityKmPerSec = 0;
+              rt.thrustMn = 0;
+              rt.scheduleWaitElapsedSec = 0;
+            }
+          } else {
+            const cond = curStop.waitCondition ?? 'time_elapsed';
+            let readyToDepart = false;
+            if (cond === 'cargo_full') {
+              const effectiveHubSlots =
+                hubMachine &&
+                typeof hubMachine.chestSlotLimit === 'number' &&
+                Number.isFinite(hubMachine.chestSlotLimit)
+                  ? Math.max(1, Math.min(rt.hubSlotCount, Math.round(hubMachine.chestSlotLimit)))
+                  : Math.max(1, rt.hubSlotCount);
+              readyToDepart = isHubCargoFull(hubMachine, effectiveHubSlots);
+            } else if (cond === 'cargo_empty') {
+              readyToDepart = isHubCargoEmpty(hubMachine);
+            } else {
+              const requiredWaitSec =
+                typeof curStop.waitSec === 'number' && Number.isFinite(curStop.waitSec)
+                  ? Math.max(0, Math.min(MAX_SCHEDULE_WAIT_SEC, curStop.waitSec))
+                  : DEFAULT_SCHEDULE_WAIT_SEC;
+              rt.scheduleWaitElapsedSec = Math.min(
+                MAX_SCHEDULE_WAIT_SEC,
+                rt.scheduleWaitElapsedSec + safeDt
+              );
+              readyToDepart = rt.scheduleWaitElapsedSec >= requiredWaitSec;
+            }
+
+            if (readyToDepart) {
+              const nextIdx = (rt.scheduleIndex + 1) % rt.schedule.length;
+              const nextStop = rt.schedule[nextIdx];
+              if (nextStop) {
+                if (nextStop.planetId === rt.locationPlanetId) {
+                  // Duplicate consecutive stop: advance index once per tick with zero transit or spurious arrivals
+                  rt.scheduleIndex = nextIdx;
+                  rt.scheduleWaitElapsedSec = 0;
+                } else if (isSpaceDestinationUnlocked(nextStop.planetId, engine, universeHost)) {
+                  rt.scheduleIndex = nextIdx;
+                  rt.destinationPlanetId = nextStop.planetId;
+                  rt.routeDistanceKm = Math.max(
+                    1_000,
+                    getInterplanetaryRouteDistanceKm(rt.locationPlanetId, nextStop.planetId)
+                  );
+                  rt.inTransit = true;
+                  rt.transitProgress01 = 0;
+                  rt.velocityKmPerSec = 0;
+                  rt.thrustMn = 0;
+                  rt.scheduleWaitElapsedSec = 0;
+                }
+              }
+            }
+          }
+        }
+      }
     }
 
     // Push continuous orbital solar output to engine (1%..1000%, zero per-frame alloc)
@@ -1070,6 +1276,9 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
               schedule: rt.schedule.map((s) => ({ ...s })),
               scheduleIndex: rt.scheduleIndex,
               schedulePaused: rt.schedulePaused,
+              ...(rt.scheduleWaitElapsedSec > 0
+                ? { scheduleWaitElapsedSec: Number(rt.scheduleWaitElapsedSec.toFixed(3)) }
+                : {}),
             }
           : {}),
       });
@@ -1167,9 +1376,7 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
         this.setPlatformOrbitalRequests(raw.surfaceId, raw.orbitalRequests);
       }
       if (Array.isArray(raw.schedule)) {
-        rt.schedule = raw.schedule
-          .filter((s) => s && VALID_SPACE_LOCATION_IDS.has(s.planetId))
-          .map((s) => ({ ...s }));
+        rt.schedule = sanitizeScheduleStops(raw.schedule);
         const rawIdx =
           typeof raw.scheduleIndex === 'number' && Number.isFinite(raw.scheduleIndex)
             ? Math.floor(raw.scheduleIndex)
@@ -1177,6 +1384,10 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
         rt.scheduleIndex =
           rt.schedule.length > 0 ? Math.max(0, Math.min(rt.schedule.length - 1, rawIdx)) : 0;
         rt.schedulePaused = Boolean(raw.schedulePaused);
+        rt.scheduleWaitElapsedSec =
+          typeof raw.scheduleWaitElapsedSec === 'number' && Number.isFinite(raw.scheduleWaitElapsedSec)
+            ? Math.max(0, Math.min(MAX_SCHEDULE_WAIT_SEC, raw.scheduleWaitElapsedSec))
+            : 0;
       }
 
       const match = /^space_platform_(\d+)$/.exec(raw.surfaceId);
@@ -1211,6 +1422,10 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
       hubMachineId: rt.hubMachineId,
       hubSlotCount: rt.hubSlotCount,
       orbitalRequests: rt.orbitalRequests.map((r) => ({ ...r })),
+      schedule: rt.schedule.map((s) => ({ ...s })),
+      scheduleIndex: rt.scheduleIndex,
+      schedulePaused: rt.schedulePaused,
+      scheduleWaitElapsedSec: rt.scheduleWaitElapsedSec,
       activeAsteroidCount: rt.activeChunkCount,
       ...(rt.solarSystemEdgeReached ? { solarSystemEdgeReached: true } : {}),
       ...(rt.maxShatteredDistanceKm > 0
