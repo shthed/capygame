@@ -5,6 +5,26 @@ import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
+function isCatalogManifestFresh(manifestPath: string, dataDir: string, scriptPath: string): boolean {
+  if (process.env.CAPY_FORCE_CATALOG_MANIFEST === '1') return false;
+  if (!fs.existsSync(manifestPath)) return false;
+  try {
+    const outMtime = fs.statSync(manifestPath).mtimeMs;
+    const parserPath = path.resolve(process.cwd(), 'src/capygame/capytorio/core/CapytorioLuaParser.ts');
+    const fixedInputs = [scriptPath, parserPath];
+    for (const p of fixedInputs) {
+      if (fs.existsSync(p) && fs.statSync(p).mtimeMs > outMtime) return false;
+    }
+    for (const entry of fs.readdirSync(dataDir)) {
+      if (!entry.endsWith('.lua')) continue;
+      if (fs.statSync(path.join(dataDir, entry)).mtimeMs > outMtime) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function capytorioCatalogManifestPlugin(): Plugin {
   let built = false;
   return {
@@ -13,11 +33,108 @@ function capytorioCatalogManifestPlugin(): Plugin {
     buildStart() {
       if (built) return;
       built = true;
+      const dataDir = path.resolve(process.cwd(), 'public/data/capytorio');
+      const manifestPath = path.join(dataDir, 'catalog-manifest.json');
+      if (process.env.CAPY_SKIP_CATALOG_MANIFEST === '1' && fs.existsSync(manifestPath)) {
+        return;
+      }
       const tsxCli = path.resolve(process.cwd(), 'node_modules/tsx/dist/cli.mjs');
       const scriptPath = path.resolve(process.cwd(), 'scripts/build-capytorio-catalog-manifest.mjs');
+      if (isCatalogManifestFresh(manifestPath, dataDir, scriptPath)) {
+        return;
+      }
       if (fs.existsSync(tsxCli) && fs.existsSync(scriptPath)) {
         execFileSync(process.execPath, [tsxCli, scriptPath], { stdio: 'inherit' });
       }
+    },
+  };
+}
+
+function buildLucideExportMap(): Map<string, { target: string; imported: string }> {
+  const map = new Map<string, { target: string; imported: string }>();
+  const entry = path.resolve(process.cwd(), 'node_modules/lucide-react/dist/esm/lucide-react.mjs');
+  if (!fs.existsSync(entry)) return map;
+  const src = fs.readFileSync(entry, 'utf8');
+  const lineRe = /^export\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"];?$/gm;
+  let m: RegExpExecArray | null;
+  while ((m = lineRe.exec(src))) {
+    const specList = m[1];
+    const absTarget = path.resolve(path.dirname(entry), m[2]);
+    for (const rawSpec of specList.split(',')) {
+      const spec = rawSpec.trim();
+      if (!spec) continue;
+      const asMatch = /^(\w+)\s+as\s+(\w+)$/.exec(spec);
+      if (asMatch) {
+        map.set(asMatch[2], { target: absTarget, imported: asMatch[1] });
+      } else {
+        map.set(spec, { target: absTarget, imported: spec });
+      }
+    }
+  }
+  return map;
+}
+
+function lucideDirectImportsPlugin(): Plugin {
+  const exportMap = buildLucideExportMap();
+  const importRe = /import\s*\{([^}]+)\}\s*from\s*['"]lucide-react['"]\s*;?/g;
+  return {
+    name: 'capy:lucide-direct-imports',
+    enforce: 'pre',
+    apply: 'build',
+    transform(code, id) {
+      if (exportMap.size === 0 || !code.includes('lucide-react') || id.includes('/node_modules/')) {
+        return null;
+      }
+      let changed = false;
+      const next = code.replace(importRe, (full, specBlock: string) => {
+        const specs = specBlock
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const lines: string[] = [];
+        for (const spec of specs) {
+          if (spec.startsWith('type ')) return full;
+          const asMatch = /^(\w+)\s+as\s+(\w+)$/.exec(spec);
+          const origName = asMatch ? asMatch[1] : spec;
+          const localName = asMatch ? asMatch[2] : spec;
+          const entry = exportMap.get(origName);
+          if (!entry) return full;
+          if (entry.imported === 'default') {
+            lines.push(`import ${localName} from ${JSON.stringify(entry.target)};`);
+          } else if (entry.imported === localName) {
+            lines.push(`import { ${entry.imported} } from ${JSON.stringify(entry.target)};`);
+          } else {
+            lines.push(
+              `import { ${entry.imported} as ${localName} } from ${JSON.stringify(entry.target)};`
+            );
+          }
+        }
+        changed = true;
+        return lines.join('\n');
+      });
+      return changed ? { code: next, map: null } : null;
+    },
+  };
+}
+
+function skipNestedDogWorkerPlugin(): Plugin {
+  const stubPath = path.resolve(
+    process.cwd(),
+    'src/capygame/capytorio/dogs/CapytorioDogPhysicsBridgeWorkerStub.ts'
+  );
+  return {
+    name: 'capy:skip-nested-dog-worker',
+    enforce: 'pre',
+    resolveId(source) {
+      if (
+        source.endsWith('/CapytorioDogPhysicsBridge') ||
+        source.endsWith('/CapytorioDogPhysicsBridge.ts') ||
+        source === './CapytorioDogPhysicsBridge' ||
+        source === './CapytorioDogPhysicsBridge.ts'
+      ) {
+        return stubPath;
+      }
+      return null;
     },
   };
 }
@@ -90,9 +207,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.114.0';
+      : '1.118.0';
   } catch {
-    return '1.114.0';
+    return '1.118.0';
   }
 })();
 
@@ -162,6 +279,7 @@ export default defineConfig(({ command }) => {
       __CAPYGAME_BUILD_TIME__: JSON.stringify(command === 'build' ? new Date().toISOString() : ''),
     },
   plugins: [
+    lucideDirectImportsPlugin(),
     simLabNodeShimsPlugin(),
     react(),
     tailwindcss(),
@@ -170,20 +288,21 @@ export default defineConfig(({ command }) => {
   ],
   worker: {
     format: 'es',
-    rollupOptions: {
+    plugins: () => [skipNestedDogWorkerPlugin()],
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          const norm = id.replace(/\\/g, '/');
+        codeSplitting: {
+          includeDependenciesRecursively: false,
+          groups: [
+            {
+              debugName: 'worker-chunks',
+              name(id) {
+                const norm = id.replace(/\\/g, '/');
           if (norm.includes('/src/capygame/capytorio/mapgen/noiseWasm/spaceAgeNoiseData')) {
             return 'worker-capytorio-mapgen-data';
           }
           if (
-            norm.includes('/src/capygame/capytorio/mapgen/noiseWasm/') ||
-            norm.includes('/src/capygame/capytorio/mapgen/CapytorioTerrainGen') ||
-            norm.includes('/src/capygame/capytorio/mapgen/CapytorioTerrainRelief') ||
-            norm.includes('/src/capygame/capytorio/mapgen/CapytorioMapSearch') ||
-            norm.includes('/src/capygame/capytorio/mapgen/CapytorioMacroTerrainKernel') ||
-            norm.includes('/src/capygame/capytorio/mapgen/CapytorioOrbitalLodMath') ||
+            norm.includes('/src/capygame/capytorio/mapgen/') ||
             norm.includes('/src/capygame/capytorio/render/CapytorioAdaptiveLod') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioMapExchangeCodec')
           ) {
@@ -200,8 +319,13 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/engine/SpatialHashGrid2D') ||
             norm.includes('/src/capygame/engine/SurfaceCollisionMath') ||
             norm.includes('/src/capygame/engine/OrbitalFlightPhysics') ||
+            norm.includes('/src/capygame/engine/UniverseScaleMath') ||
+            norm.includes('/src/capygame/engine/GameplayFunMath') ||
             norm.includes('/src/capygame/engine/physics/QuadrupedGaitSolver') ||
             norm.includes('/src/capygame/engine/gpu/ProfilerHooks') ||
+            norm.includes('/src/capygame/universe/forestMicroSpecimens') ||
+            norm.includes('/src/capygame/config/appVersion') ||
+            norm.includes('/src/capygame/types.ts') ||
             norm.includes('/src/capygame/capytorio/simlab/SimLabObserver')
           ) {
             return 'worker-capytorio-shared';
@@ -220,9 +344,15 @@ export default defineConfig(({ command }) => {
           }
           if (
             norm.includes('/src/capygame/capytorio/networks/') ||
+            norm.includes('/src/capygame/capytorio/belt/') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioBeltTransportLine') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioPollutionGrid') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioSpoilageSystem') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioHeroPathfinder') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioCraftingQueue') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioLogisticsMath') ||
-            norm.includes('/src/capygame/capytorio/core/CapytorioSmartDragPlanner')
+            norm.includes('/src/capygame/capytorio/core/CapytorioSmartDragPlanner') ||
+            norm.includes('/src/capygame/capytorio/core/CapytorioSmartDragController')
           ) {
             return 'worker-capytorio-networks';
           }
@@ -231,15 +361,6 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/capytorio/core/CapytorioSaveEnvelope')
           ) {
             return 'worker-capytorio-save';
-          }
-          if (norm.includes('/src/capygame/capytorio/belt/')) {
-            return 'worker-capytorio-belt';
-          }
-          if (
-            norm.includes('/src/capygame/capytorio/sim/CapytorioSpoilageSystem') ||
-            norm.includes('/src/capygame/capytorio/sim/CapytorioPollutionGrid')
-          ) {
-            return 'worker-capytorio-env';
           }
           if (norm.includes('/src/capygame/capytorio/dogs/')) {
             return 'worker-capytorio-dogs';
@@ -259,19 +380,44 @@ export default defineConfig(({ command }) => {
           if (norm.includes('/src/capygame/capytorio/planets/penguin/')) {
             return 'worker-capytorio-planet-penguin';
           }
+          if (norm.includes('/src/capygame/capytorio/bio/')) {
+            return 'worker-capytorio-bio-sim';
+          }
+          if (norm.includes('/src/capygame/capytorio/space/')) {
+            return 'worker-capytorio-space';
+          }
+          if (
+            norm.includes('/src/capygame/capytorio/sim/CapytorioSpoilageSystem') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioPollutionGrid') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioSpacePlatform') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioPlanetSurfaceManager') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioThermal') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioQuality')
+          ) {
+            return 'worker-capytorio-sim-subsystems';
+          }
           if (norm.includes('/src/capygame/capytorio/sim/CapytorioFactoryEngine')) {
             return 'worker-capytorio-sim';
           }
           return undefined;
+              },
+            },
+          ],
         },
       },
     },
   },
   build: {
-    rollupOptions: {
+    reportCompressedSize: false,
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          const norm = id.replace(/\\/g, '/');
+        codeSplitting: {
+          includeDependenciesRecursively: false,
+          groups: [
+            {
+              debugName: 'main-chunks',
+              name(id) {
+                const norm = id.replace(/\\/g, '/');
           if (
             norm.includes('/node_modules/react/') ||
             norm.includes('/node_modules/react-dom/') ||
@@ -406,7 +552,11 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/capytorio/networks/CapytorioFluidNetwork.ts') ||
               norm.includes('/src/capygame/capytorio/networks/CapytorioSurfaceTileLayer.ts') ||
               norm.includes('/src/capygame/capytorio/networks/CapytorioStatsHistory.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioBeltTransportLine.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioPollutionGrid.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioSpoilageSystem.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioSmartDragPlanner.ts') ||
+              norm.includes('/src/capygame/capytorio/core/CapytorioSmartDragController.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioLogisticsMath.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioCraftingQueue.ts')
             ) {
@@ -433,6 +583,18 @@ export default defineConfig(({ command }) => {
             }
             if (norm.includes('/src/capygame/capytorio/dogs/')) {
               return 'feature-capytorio-dogs';
+            }
+            if (norm.includes('/src/capygame/capytorio/bio/render/CapytorioBioExtendedModels')) {
+              return 'feature-capytorio-bio-extended-models';
+            }
+            if (norm.includes('/src/capygame/capytorio/bio/render/CapytorioBioModels')) {
+              return 'feature-capytorio-bio-models';
+            }
+            if (norm.includes('/src/capygame/capytorio/bio/render/')) {
+              return 'feature-capytorio-bio-3d';
+            }
+            if (norm.includes('/src/capygame/capytorio/bio/')) {
+              return 'feature-capytorio-bio-sim';
             }
             if (
               (norm.includes('/src/capygame/capytorio/render/') &&
@@ -511,9 +673,7 @@ export default defineConfig(({ command }) => {
             }
             if (
               norm.includes('/src/capygame/capytorio/networks/CapytorioHeatNetwork.ts') ||
-              norm.includes('/src/capygame/capytorio/networks/CapytorioQualitySystem.ts') ||
-              norm.includes('/src/capygame/capytorio/sim/CapytorioSpoilageSystem.ts') ||
-              norm.includes('/src/capygame/capytorio/sim/CapytorioPollutionGrid.ts')
+              norm.includes('/src/capygame/capytorio/networks/CapytorioQualitySystem.ts')
             ) {
               return 'feature-capytorio-thermal-quality';
             }
@@ -567,6 +727,9 @@ export default defineConfig(({ command }) => {
             }
           }
           return undefined;
+              },
+            },
+          ],
         },
       },
     },
@@ -575,9 +738,6 @@ export default defineConfig(({ command }) => {
     entries: ['index.html'],
     noDiscovery: true,
     holdUntilCrawlEnd: false,
-    esbuildOptions: {
-      sourcemap: false,
-    },
     exclude: ['@dimforge/rapier3d-compat'],
     include: [
       'react',

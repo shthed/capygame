@@ -708,6 +708,51 @@ test('CapytorioTutorialRunnerCore: syncTutorialAutopilotEngineState, TutorialUnd
   );
   // Direct reach helper returns 0 when already clean
   assert.equal(clearFallenOrangesOnBeltsInReach(engine, baseGx, baseGz, 5), 0);
+
+  // Moving orange beyond default 36-tile mid-build detour range must NOT trigger cross-map ping-pong,
+  // while a moving orange within range is smoothly tracked across belt tiles and scooped into pocket.
+  const b2 = engine.placeMachine('transport_belt', baseGx + 2, baseGz, 1).machine!;
+  assert.ok(b2);
+  b0.beltItems = [{ item: 'orange', lane: 0, progress: 0.5 }];
+  const scopedCleaner = new TutorialBeltOrangeCleaner(engine);
+  const farBusy = scopedCleaner.step(baseGx + 80, baseGz, 4.0, 1.0, true, {
+    ensureHeroNear: () => false,
+  });
+  assert.equal(farBusy, false, 'Mid-build cleaner must ignore oranges beyond local 36-tile detour range');
+
+  // Within range: when the orange rides from b0 -> b1 mid-detour, cleaner keeps tracking and scoops it into pocket
+  let trackGx = baseGx + 20;
+  let trackGz = baseGz;
+  const pocketBeforeTrack = engine.getPocketItemCount('orange');
+  const walkTowardTarget = {
+    ensureHeroNear(gx: number, gz: number, reachTiles: number) {
+      const d = Math.hypot(trackGx - gx, trackGz - gz);
+      if (d <= reachTiles) return true;
+      trackGx += ((gx - trackGx) / d) * Math.min(d, 4);
+      trackGz += ((gz - trackGz) / d) * Math.min(d, 4);
+      return false;
+    },
+  };
+  const trackBusy1 = scopedCleaner.step(trackGx, trackGz, 4.0, 1.0, true, walkTowardTarget);
+  assert.equal(trackBusy1, true, 'Cleaner should engage detour for orange within 36-tile range');
+  // Simulate belt carrying orange onto b1 while hero is walking
+  b0.beltItems = [];
+  b1.beltItems = [{ item: 'orange', lane: 0, progress: 0.5 }];
+  const trackBusy2 = scopedCleaner.step(trackGx, trackGz, 4.0, 0.25, true, walkTowardTarget);
+  assert.equal(trackBusy2, true, 'Cleaner must keep tracking a moving orange onto adjacent belt tiles without aborting');
+  assert.equal(scopedCleaner.isDetourActive(), true);
+  // Continue walking until within reach of b1 and verify the tracked orange is actually scooped into pocket
+  for (let tick = 0; tick < 15 && scopedCleaner.isDetourActive(); tick++) {
+    scopedCleaner.step(trackGx, trackGz, 4.0, 0.25, true, walkTowardTarget);
+  }
+  assert.equal(scopedCleaner.isDetourActive(), false, 'Cleaner must finish detour after scooping tracked orange');
+  assert.equal(b1.beltItems.length, 0, 'Tracked orange must be cleared off b1 upon arrival');
+  assert.equal(
+    engine.getPocketItemCount('orange'),
+    pocketBeforeTrack + 1,
+    'Tracked orange must be scooped into player pocket'
+  );
+
   // Reserve rect helper sanity check
   const rSet = new Set<string>();
   reserveRect(rSet, 0, 0, 2, 2);
@@ -1104,6 +1149,72 @@ test('F4-T1-05, F4-T2-02 & F4-T2-03: ore zone memoization returns defensive copi
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('CapytorioStarterTutorialRunner: even-sized 2x2 footprint arrival matches findSafeTutorialStandTile floating center without oscillating', async () => {
+  const { findSafeTutorialStandTile } = await import('./CapytorioTutorialRouters');
+  const { CapytorioStarterTutorialRunner } = await import('./CapytorioStarterTutorialRunner');
+  const { CAPYTORIO_TILE_SIZE } = await import('../core/CapytorioData');
+  const engine = new CapytorioFactoryEngine();
+  const fpGx = 10;
+  const fpGz = 10;
+  const fpW = 2;
+  const fpH = 2;
+  const arriveRadius = 15.0;
+  const reachTiles = arriveRadius / CAPYTORIO_TILE_SIZE;
+  // Position hero on the +X/+Z side so findSafeTutorialStandTile chooses a tile whose distance to
+  // the floating center (10.5, 10.5) is <= reachTiles - 0.4, while its distance to floored (10, 10)
+  // exceeds arriveRadius (15.207m > 15.0m).
+  const stand = findSafeTutorialStandTile(
+    engine,
+    fpGx,
+    fpGz,
+    fpW,
+    fpH,
+    fpGx + 6,
+    fpGz + 1,
+    reachTiles,
+    undefined,
+    false
+  );
+  assert.ok(stand, 'Expected a safe stand tile on open ground');
+  const hero = {
+    x: stand.gx * CAPYTORIO_TILE_SIZE,
+    z: stand.gz * CAPYTORIO_TILE_SIZE,
+  };
+  const runner = new CapytorioStarterTutorialRunner(engine, {
+    getHeroLocalPos(out) {
+      out.x = hero.x;
+      out.z = hero.z;
+    },
+  });
+  const runnerAny = runner as unknown as {
+    heroPosScratch: { x: number; z: number };
+    setWalkGoalToGrid: (
+      gx: number,
+      gz: number,
+      arriveRadius: number,
+      beaconKind: string,
+      skipSettleBeat: boolean,
+      buildFootprint: { gx: number; gz: number; w: number; h: number; isSolid: boolean }
+    ) => boolean;
+  };
+  runnerAny.heroPosScratch.x = hero.x;
+  runnerAny.heroPosScratch.z = hero.z;
+  const arrived = runnerAny.setWalkGoalToGrid(
+    fpGx + Math.floor((fpW - 1) * 0.5),
+    fpGz + Math.floor((fpH - 1) * 0.5),
+    arriveRadius,
+    'build',
+    false,
+    { gx: fpGx, gz: fpGz, w: fpW, h: fpH, isSolid: false }
+  );
+  assert.equal(
+    arrived,
+    true,
+    'Hero already standing on a findSafeTutorialStandTile perimeter tile for a 2x2 footprint must arrive immediately'
+  );
+});
+
 
 
 

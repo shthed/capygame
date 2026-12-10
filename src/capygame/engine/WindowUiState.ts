@@ -3,6 +3,7 @@ export const WINDOW_STATE_STORAGE_KEY = 'capy_game_window_state_v1';
 export type PersistedSettingsTabId =
   | 'gameplay'
   | 'capytorio'
+  | 'theme'
   | 'graphics'
   | 'world'
   | 'audio'
@@ -80,6 +81,7 @@ export interface WindowUiStorageBackend {
 const VALID_SETTINGS_TABS: ReadonlySet<PersistedSettingsTabId> = new Set([
   'gameplay',
   'capytorio',
+  'theme',
   'graphics',
   'world',
   'audio',

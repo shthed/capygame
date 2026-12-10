@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it, test } from 'node:test';
 import { AudioService, DEFAULT_AUDIO_MIXER_SETTINGS } from './AudioService';
 import { NativeBridge } from '../../services/NativeBridge';
 
@@ -255,9 +255,9 @@ describe('AudioService — 3-bus Web Audio mixer, gesture unlock, voice synthesi
       assert.equal(ctx.closeCalls, 1, 'dispose() must close AudioContext cleanly');
       assert.equal((docListeners.get('visibilitychange') ?? []).length, 0);
     } finally {
-      AudioService.dispose();
       AudioService.setMuted(false);
       AudioService.applyMixerSettings({ ...DEFAULT_AUDIO_MIXER_SETTINGS });
+      AudioService.dispose();
       if (origWindow === undefined) delete (globalThis as any).window;
       else (globalThis as any).window = origWindow;
       if (origDocument === undefined) delete (globalThis as any).document;
@@ -356,3 +356,251 @@ describe('NativeBridge — Hardware Back sentinel, modal dismissal, and haptics'
     }
   });
 });
+
+test('AudioService Bio Soundscape: cooldown anti-spam, gainScale suppression, muted/paused guards, bee hum ramp-down, and dispose cleanup', () => {
+  const origWindow = (globalThis as any).window;
+  const origDocument = (globalThis as any).document;
+  const createdContexts: MockAudioContext[] = [];
+
+  try {
+    AudioService.dispose();
+    AudioService.setMuted(false);
+    AudioService.applyMixerSettings({ ...DEFAULT_AUDIO_MIXER_SETTINGS });
+
+    (globalThis as any).document = {
+      visibilityState: 'visible',
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    (globalThis as any).window = {
+      AudioContext: class extends MockAudioContext {
+        constructor() {
+          super();
+          createdContexts.push(this);
+        }
+      },
+      requestIdleCallback: (cb: () => void) => {
+        cb();
+        return 1;
+      },
+      cancelIdleCallback: () => {},
+      setTimeout: (cb: () => void, ms: number) => {
+        const id = setTimeout(cb, ms);
+        id.unref?.();
+        return id;
+      },
+      clearTimeout: (id: ReturnType<typeof setTimeout>) => {
+        clearTimeout(id);
+      },
+      speechSynthesis: { cancel: () => {} },
+    };
+
+    // 1) gainScale <= 0.02 and non-finite inputs suppress playback before even creating AudioContext
+    AudioService.playBioBeeCompleteChime(0.02);
+    AudioService.playBioFrogSlurp(0.0);
+    AudioService.playBioDogHappyBark(Number.NaN);
+    AudioService.playBioLeashClick(-0.5);
+    AudioService.playBioDogOrangeCrunch(0.01);
+    AudioService.playBioDogSleepyYawn(Number.POSITIVE_INFINITY);
+    AudioService.playBioMyceliumChime(0.015);
+    assert.equal(createdContexts.length, 0, 'Suppressed gainScale <= 0.02 Bio SFX must not initialize AudioContext');
+
+    // 2) First valid Bio SFX initializes AudioContext and schedules voices for all 7 Bio SFX methods
+    AudioService.playBioBeeCompleteChime(1.0);
+    assert.equal(createdContexts.length, 1);
+    const ctx = createdContexts[0];
+    const oscAfterBee = ctx.oscillators.length;
+    assert.equal(oscAfterBee, 2, 'playBioBeeCompleteChime schedules 2 warm chime oscillators');
+
+    // Immediate repeat within 140 ms cooldown must be gated (zero new oscillators)
+    AudioService.playBioBeeCompleteChime(1.0);
+    assert.equal(ctx.oscillators.length, oscAfterBee, 'Cooldown gate suppresses back-to-back bee chimes');
+
+    // Verify the remaining 6 Bio SFX each schedule genuine Web Audio nodes + honor immediate cooldowns
+    const beforeFrog = ctx.oscillators.length;
+    AudioService.playBioFrogSlurp(0.8);
+    assert.equal(ctx.oscillators.length, beforeFrog + 1, 'playBioFrogSlurp schedules pitch-sweep oscillator');
+    AudioService.playBioFrogSlurp(0.8);
+    assert.equal(ctx.oscillators.length, beforeFrog + 1, 'playBioFrogSlurp enforces 260 ms cooldown');
+
+    const beforeBark = ctx.oscillators.length;
+    AudioService.playBioDogHappyBark(0.9);
+    assert.equal(ctx.oscillators.length, beforeBark + 2, 'playBioDogHappyBark schedules double bark oscillators');
+    AudioService.playBioDogHappyBark(0.9);
+    assert.equal(ctx.oscillators.length, beforeBark + 2, 'playBioDogHappyBark enforces 220 ms cooldown');
+
+    const beforeLeashOsc = ctx.oscillators.length;
+    const beforeLeashNoise = ctx.bufferSources.length;
+    AudioService.playBioLeashClick(1.0);
+    assert.equal(ctx.oscillators.length, beforeLeashOsc + 1, 'playBioLeashClick schedules brass ring oscillator');
+    assert.equal(ctx.bufferSources.length, beforeLeashNoise + 1, 'playBioLeashClick schedules crisp noise click');
+    AudioService.playBioLeashClick(1.0);
+    assert.equal(ctx.oscillators.length, beforeLeashOsc + 1, 'playBioLeashClick enforces 90 ms cooldown');
+
+    const beforeCrunchOsc = ctx.oscillators.length;
+    const beforeCrunchNoise = ctx.bufferSources.length;
+    AudioService.playBioDogOrangeCrunch(0.75);
+    assert.equal(ctx.oscillators.length, beforeCrunchOsc + 1, 'playBioDogOrangeCrunch schedules juicy pop');
+    assert.equal(ctx.bufferSources.length, beforeCrunchNoise + 1, 'playBioDogOrangeCrunch schedules crunch noise');
+    AudioService.playBioDogOrangeCrunch(0.75);
+    assert.equal(ctx.oscillators.length, beforeCrunchOsc + 1, 'playBioDogOrangeCrunch enforces 180 ms cooldown');
+
+    const beforeYawn = ctx.oscillators.length;
+    AudioService.playBioDogSleepyYawn(0.7);
+    assert.equal(ctx.oscillators.length, beforeYawn + 1, 'playBioDogSleepyYawn schedules descending sine sigh');
+    AudioService.playBioDogSleepyYawn(0.7);
+    assert.equal(ctx.oscillators.length, beforeYawn + 1, 'playBioDogSleepyYawn enforces 650 ms cooldown');
+
+    const beforeMyc = ctx.oscillators.length;
+    AudioService.playBioMyceliumChime(0.85);
+    assert.equal(ctx.oscillators.length, beforeMyc + 3, 'playBioMyceliumChime schedules 3-partial pentatonic shimmer');
+    AudioService.playBioMyceliumChime(0.85);
+    assert.equal(ctx.oscillators.length, beforeMyc + 3, 'playBioMyceliumChime enforces 140 ms cooldown');
+
+    // 3) updateCapytorioBioBeeHum lazily creates 2 oscillators, allocates 0 nodes in steady state, ramps to 0 when idle/Classic, and stops cleanly on pause & dispose
+    const oscBeforeHum = ctx.oscillators.length;
+    AudioService.updateCapytorioBioBeeHum(4, true, true);
+    assert.equal(ctx.oscillators.length, oscBeforeHum + 2, 'updateCapytorioBioBeeHum lazily creates 2 drone oscillators');
+    const humOscA = ctx.oscillators[oscBeforeHum];
+    const humOscB = ctx.oscillators[oscBeforeHum + 1];
+    assert.equal(humOscA.started, true);
+    assert.equal(humOscB.started, true);
+
+    // Steady-state updates must not create any new oscillators or gain nodes
+    const gainsAfterCreate = ctx.gains.length;
+    const oscAfterCreate = ctx.oscillators.length;
+    AudioService.updateCapytorioBioBeeHum(8, true, true);
+    AudioService.updateCapytorioBioBeeHum(12, true, true);
+    assert.equal(ctx.oscillators.length, oscAfterCreate, 'Steady-state bee hum updates allocate zero oscillators');
+    assert.equal(ctx.gains.length, gainsAfterCreate, 'Steady-state bee hum updates allocate zero gain nodes');
+
+    const humGainNode = ctx.gains[gainsAfterCreate - 1];
+    assert.ok(humGainNode.gain.value > 0, 'Active Bio bee hum sets positive target gain');
+
+    // Switching to Classic mode ramps bee hum gain smoothly to 0
+    AudioService.updateCapytorioBioBeeHum(8, false, true);
+    assert.equal(humGainNode.gain.value, 0, 'Classic theme ramps Bio bee hum target gain to 0');
+
+    // Reactivating ramps back up, then leaving capytorio ambient mode ramps back to 0
+    AudioService.setAmbientMode('capytorio');
+    AudioService.updateCapytorioBioBeeHum(5, true, true);
+    assert.ok(humGainNode.gain.value > 0);
+    AudioService.setAmbientMode('forest');
+    assert.equal(humGainNode.gain.value, 0, 'Leaving capytorio ambient mode fades out Bio bee hum');
+
+    // Paused state stops drone oscillators and suppresses Bio SFX
+    AudioService.suspendForPause();
+    assert.equal(humOscA.stopped, true, 'suspendForPause stops Bio bee hum oscillator A');
+    assert.equal(humOscB.stopped, true, 'suspendForPause stops Bio bee hum oscillator B');
+
+    const oscWhilePaused = ctx.oscillators.length;
+    AudioService.playBioLeashClick(1.0);
+    assert.equal(ctx.oscillators.length, oscWhilePaused, 'Paused AudioService suppresses Bio SFX');
+
+    // Resume, recreate hum, then verify mute suppression and dispose() cleanup
+    AudioService.resumeFromPause();
+    AudioService.updateCapytorioBioBeeHum(3, true, true);
+    const oscA2 = ctx.oscillators[ctx.oscillators.length - 2];
+    const oscB2 = ctx.oscillators[ctx.oscillators.length - 1];
+    assert.equal(oscA2.started, true);
+
+    AudioService.setMuted(true);
+    const oscWhileMuted = ctx.oscillators.length;
+    AudioService.playBioDogHappyBark(1.0);
+    assert.equal(ctx.oscillators.length, oscWhileMuted, 'Muted AudioService suppresses Bio SFX');
+
+    AudioService.dispose();
+    assert.equal(oscA2.stopped, true, 'dispose() stops Bio bee hum oscillator A');
+    assert.equal(oscB2.stopped, true, 'dispose() stops Bio bee hum oscillator B');
+    assert.equal(ctx.closeCalls, 1);
+  } finally {
+    AudioService.setMuted(false);
+    AudioService.applyMixerSettings({ ...DEFAULT_AUDIO_MIXER_SETTINGS });
+    AudioService.dispose();
+    if (origWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = origWindow;
+    if (origDocument === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = origDocument;
+  }
+
+  // Post-finally singleton cleanliness check: dispose() last leaves zero leaked ctx or musicTimer
+  const svcPriv = AudioService as unknown as {
+    ctx: unknown;
+    isMusicPlaying: boolean;
+    musicTimer: unknown;
+  };
+  assert.equal(svcPriv.ctx, null, 'AudioService singleton ctx must be null after finally cleanup');
+  assert.equal(svcPriv.isMusicPlaying, false, 'AudioService singleton isMusicPlaying must be false after finally cleanup');
+  assert.equal(svcPriv.musicTimer, null, 'AudioService singleton musicTimer must be null after finally cleanup');
+});
+
+test('AudioService startAmbientMusic() unrefs timer and dispose() clears musicTimer even after window is deleted', () => {
+  const origWindow = (globalThis as any).window;
+  const origDocument = (globalThis as any).document;
+  let unrefCalls = 0;
+  let clearedCount = 0;
+
+  try {
+    (globalThis as any).window = {
+      AudioContext: MockAudioContext,
+      setTimeout: (fn: () => void, ms?: number) => {
+        const handle = setTimeout(fn, ms);
+        const origUnref = handle.unref?.bind(handle);
+        (handle as unknown as { unref: () => unknown }).unref = () => {
+          unrefCalls++;
+          return origUnref?.();
+        };
+        return handle;
+      },
+      clearTimeout: (id: unknown) => {
+        clearedCount++;
+        clearTimeout(id as ReturnType<typeof setTimeout>);
+      },
+    };
+    (globalThis as any).document = {
+      visibilityState: 'visible',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+
+    const svcPriv = AudioService as unknown as {
+      ctx: unknown;
+      isMusicPlaying: boolean;
+      musicTimer: unknown;
+    };
+
+    AudioService.dispose();
+    AudioService.setMuted(false);
+    AudioService.startAmbientMusic();
+    assert.equal(svcPriv.isMusicPlaying, true, 'startAmbientMusic() marks ambient music active');
+    assert.notEqual(svcPriv.musicTimer, null, 'startAmbientMusic() schedules musicTimer');
+    assert.ok(unrefCalls >= 1, 'startAmbientMusic() calls .unref?.() on scheduled musicTimer');
+
+    // Simulate test teardown deleting globalThis.window BEFORE AudioService.dispose()
+    delete (globalThis as any).window;
+    AudioService.dispose();
+    assert.equal(svcPriv.musicTimer, null, 'dispose() clears and nulls musicTimer even when window is undefined');
+    assert.equal(svcPriv.isMusicPlaying, false, 'dispose() resets isMusicPlaying even when window is undefined');
+    assert.equal(svcPriv.ctx, null, 'dispose() closes and nulls ctx even when window is undefined');
+    assert.equal(clearedCount, 0, 'dispose() fell back to global clearTimeout when window was deleted');
+  } finally {
+    AudioService.setMuted(false);
+    AudioService.applyMixerSettings({ ...DEFAULT_AUDIO_MIXER_SETTINGS });
+    AudioService.dispose();
+    if (origWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = origWindow;
+    if (origDocument === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = origDocument;
+  }
+
+  const svcAfter = AudioService as unknown as {
+    ctx: unknown;
+    isMusicPlaying: boolean;
+    musicTimer: unknown;
+  };
+  assert.equal(svcAfter.ctx, null, 'Post-finally ctx must remain null');
+  assert.equal(svcAfter.isMusicPlaying, false, 'Post-finally isMusicPlaying must remain false');
+  assert.equal(svcAfter.musicTimer, null, 'Post-finally musicTimer must remain null');
+});
+
+

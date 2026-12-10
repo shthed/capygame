@@ -1438,7 +1438,7 @@ export function buildZappyWorldTutorialPlan(
     buildMachine('inserter', 'inserter', r1x + 11, r1z + 9, 1), // S2 waste -> Void C
     buildMachine('inserter', 'inserter', r1x + 11, r1z + 10, 1), // S2 sub-waste -> Void C
 
-    // Void A, B, C overflow feeders & ping-pong voiding loop
+    // Void A, B, C overflow feeders & ping-pong voiding loop (bulk_inserter at Void C dead-end catcher prevents belt backup)
     buildMachine('inserter', 'fast_inserter', r1x + 7, r1z + 6, 0), // belt -> Void A (blacklists S2 items + holmium_ore)
     buildMachine('inserter', 'fast_inserter', r1x + 8, r1z + 6, 0), // belt -> Void A (blacklists S2 items + holmium_ore)
     buildMachine('inserter', 'fast_inserter', r1x + 10, r1z + 6, 0), // belt -> Void B (unfiltered)
@@ -1447,7 +1447,7 @@ export function buildZappyWorldTutorialPlan(
     buildMachine('inserter', 'inserter', r1x + 9, r1z + 3, 1), // Void A -> Void B
     buildMachine('inserter', 'fast_inserter', r1x + 9, r1z + 4, 3), // Void B -> Void A
     buildMachine('inserter', 'inserter', r1x + 9, r1z + 5, 3), // Void B -> Void A
-    buildMachine('inserter', 'fast_inserter', r1x + 12, r1z + 8, 2), // belt -> Void C (unfiltered)
+    buildMachine('inserter', 'bulk_inserter', r1x + 12, r1z + 8, 2), // belt -> Void C (unfiltered end-catcher)
     buildMachine('inserter', 'fast_inserter', r1x + 13, r1z + 8, 0), // Void C -> (13,7) W -> (12,7) S -> Void C
 
     // Clean non-crowding lead-out belts strictly INSIDE Pad 1 (terminal tiles placed by routers so dir matches!):
@@ -2284,8 +2284,8 @@ export function buildZappyWorldTutorialPlan(
     );
   }
 
-  // Greedily place 120 normal Accumulators (2x2 each, 600 MJ total -> 97s+ full calm-phase survival!)
-  const targetAccumulators = 120;
+  // Greedily place 144 normal Accumulators (2x2 each, 720 MJ total -> 100s+ full calm-phase survival even at endgame productivity!)
+  const targetAccumulators = 144;
   const accumulatorBuilds: PlannedMachineBuild[] = [];
   const sortedIslandByNearPad = [...island.islandTileList].sort(
     (a, b) =>
@@ -2419,6 +2419,10 @@ export function buildZappyWorldTutorialPlan(
       // Primary Scrap Recyclers R1 & R2: 3x speed_module_2 (+90% -> 3.8 scrap/s each = 7.6/s -> ~4.7 items/s) + 1x efficiency_module_2!
       moduleInstalls.push({ gx: r.gx, gz: r.gz, moduleId: 'speed_module_2', count: 3 });
       moduleInstalls.push({ gx: r.gx, gz: r.gz, moduleId: 'efficiency_module_2', count: 1 });
+    } else if (i < 5) {
+      // Void A, Void B, Void C overflow shredders: 2x speed_module_2 (+60% void throughput for endgame scrap_recycling_productivity) + 2x efficiency_module_2!
+      moduleInstalls.push({ gx: r.gx, gz: r.gz, moduleId: 'speed_module_2', count: 2 });
+      moduleInstalls.push({ gx: r.gx, gz: r.gz, moduleId: 'efficiency_module_2', count: 2 });
     } else {
       moduleInstalls.push({ gx: r.gx, gz: r.gz, moduleId: 'efficiency_module', count: 3 });
     }

@@ -71,6 +71,7 @@ interface AStarNode {
   g: number;
   f: number;
   parent: AStarNode | null;
+  prevTunnel?: AStarNode | null;
   tunnelFrom?: PlannedTunnelPair;
 }
 
@@ -131,7 +132,7 @@ function hasSameDirAncestorTunnelHood(
   gz: number,
   dir: number
 ): boolean {
-  let cur: AStarNode | null = node;
+  let cur: AStarNode | null = node ? (node.tunnelFrom ? node : (node.prevTunnel ?? null)) : null;
   while (cur) {
     const tf = cur.tunnelFrom;
     if (
@@ -142,21 +143,58 @@ function hasSameDirAncestorTunnelHood(
     ) {
       return true;
     }
-    cur = cur.parent;
+    cur = cur.prevTunnel ?? null;
   }
   return false;
 }
 
-function isSurfaceTileClearForBelt(
-  engine: CapytorioFactoryEngine,
-  blocked: ReadonlySet<string>,
-  gx: number,
-  gz: number
-): boolean {
-  const k = tileKey(gx, gz);
-  if (blocked.has(k)) return false;
-  if (isLandingPadApron(gx, gz)) return false;
-  return engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false);
+// Reusable generation-stamped scratch buffers for `routeBeltWithTunnels` so repeated
+// planner candidate evaluations incur zero ~1 MB Float64Array allocations or `.fill(Infinity)` sweeps.
+let _beltPoolCells = 0;
+let _beltBestG = new Float64Array(0);
+let _beltBestGStamp = new Uint32Array(0);
+let _beltClearVal = new Int8Array(0);
+let _beltClearStamp = new Uint32Array(0);
+let _beltVisitedStamp = new Uint32Array(0);
+let _beltAvoidStamp = new Uint32Array(0);
+let _beltTdMask = new Uint8Array(0);
+let _beltTdStamp = new Uint32Array(0);
+let _beltLiveTileMask = new Uint8Array(0);
+let _beltLiveTileStamp = new Uint32Array(0);
+let _beltLiveInterleaveMask = new Uint8Array(0);
+let _beltLiveInterleaveStamp = new Uint32Array(0);
+let _beltPoolStamp = 0;
+
+function acquireBeltAStarPool(totalCells: number): number {
+  if (totalCells > _beltPoolCells) {
+    const cap = Math.max(totalCells, 32768);
+    _beltPoolCells = cap;
+    _beltBestG = new Float64Array(cap * 5);
+    _beltBestGStamp = new Uint32Array(cap * 5);
+    _beltClearVal = new Int8Array(cap);
+    _beltClearStamp = new Uint32Array(cap);
+    _beltVisitedStamp = new Uint32Array(cap);
+    _beltAvoidStamp = new Uint32Array(cap);
+    _beltTdMask = new Uint8Array(cap);
+    _beltTdStamp = new Uint32Array(cap);
+    _beltLiveTileMask = new Uint8Array(cap);
+    _beltLiveTileStamp = new Uint32Array(cap);
+    _beltLiveInterleaveMask = new Uint8Array(cap);
+    _beltLiveInterleaveStamp = new Uint32Array(cap);
+    _beltPoolStamp = 0;
+  }
+  _beltPoolStamp = (_beltPoolStamp + 1) >>> 0;
+  if (_beltPoolStamp === 0) {
+    _beltBestGStamp.fill(0);
+    _beltClearStamp.fill(0);
+    _beltVisitedStamp.fill(0);
+    _beltAvoidStamp.fill(0);
+    _beltTdStamp.fill(0);
+    _beltLiveTileStamp.fill(0);
+    _beltLiveInterleaveStamp.fill(0);
+    _beltPoolStamp = 1;
+  }
+  return _beltPoolStamp;
 }
 
 /**
@@ -187,125 +225,242 @@ export function routeBeltWithTunnels(
   const spanZ = maxGz - minGz + 1;
   const totalCells = spanX * spanZ;
 
-  // Flat typed arrays eliminate per-step string tileKey allocations & Map hashing inside A*,
-  // while indexing 5 directional states per cell (dir in -1..3 -> offset dir + 1) so
-  // directional (gx, gz, dir) turn/tunnel entries never prune better-aligned arrivals.
-  const bestG = new Float64Array(totalCells * 5);
-  bestG.fill(Infinity);
-  // 0 = uncomputed, 1 = clear, 2 = blocked
-  const clearCache = new Int8Array(totalCells);
-  const hasSoftAvoid = Boolean(softAvoidSet && softAvoidSet.size > 0 && softAvoidPenalty > 0);
-  // 0 = uncomputed, 1 = normal, 2 = soft-avoid (e.g., another module's expansion runway)
-  const avoidCache = hasSoftAvoid ? new Int8Array(totalCells) : null;
+  const stamp = acquireBeltAStarPool(totalCells);
+  const bestG = _beltBestG;
+  const bestGStamp = _beltBestGStamp;
+  const clearVal = _beltClearVal;
+  const clearStamp = _beltClearStamp;
+  const visitedStamp = _beltVisitedStamp;
+  const avoidStamp = _beltAvoidStamp;
+  const tdMask = _beltTdMask;
+  const tdStamp = _beltTdStamp;
+  const liveTileMask = _beltLiveTileMask;
+  const liveTileStamp = _beltLiveTileStamp;
+  const liveInterleaveMask = _beltLiveInterleaveMask;
+  const liveInterleaveStamp = _beltLiveInterleaveStamp;
 
-  const cellIdx = (gx: number, gz: number): number => (gz - minGz) * spanX + (gx - minGx);
-  const stateIdx = (idx: number, dir: number): number => idx * 5 + (dir + 1);
-  const startIdx = cellIdx(start.gx, start.gz);
-  const goalIdx = cellIdx(goal.gx, goal.gz);
+  const hasSoftAvoid = Boolean(softAvoidSet && softAvoidSet.size > 0 && softAvoidPenalty > 0);
+  let hasAnyTdBlocked = false;
+  let hasLiveTunnels = false;
+  let hasLiveInterleave = false;
+
+  const startIdx = (start.gz - minGz) * spanX + (start.gx - minGx);
+  const goalIdx = (goal.gz - minGz) * spanX + (goal.gx - minGx);
+
+  // Pre-index `blocked` (`gx,gz` and `gx,gz|td<d>`) into stamped flat arrays once so the
+  // A* inner loop performs zero template-string allocations and zero Set lookups.
+  if (blocked.size > 0) {
+    for (const key of blocked) {
+      const comma = key.indexOf(',');
+      if (comma <= 0) continue;
+      const pipe = key.indexOf('|', comma + 1);
+      const gx = Number(key.slice(0, comma));
+      const gz = Number(pipe === -1 ? key.slice(comma + 1) : key.slice(comma + 1, pipe));
+      if (gx < minGx || gx > maxGx || gz < minGz || gz > maxGz) continue;
+      const idx = (gz - minGz) * spanX + (gx - minGx);
+      if (pipe === -1) {
+        clearStamp[idx] = stamp;
+        clearVal[idx] = 2;
+      } else if (
+        pipe + 3 < key.length &&
+        key.charCodeAt(pipe + 1) === 116 && // 't'
+        key.charCodeAt(pipe + 2) === 100 // 'd'
+      ) {
+        const d = key.charCodeAt(pipe + 3) - 48;
+        if (d >= 0 && d < 4) {
+          if (tdStamp[idx] !== stamp) {
+            tdStamp[idx] = stamp;
+            tdMask[idx] = 1 << d;
+          } else {
+            tdMask[idx] |= 1 << d;
+          }
+          hasAnyTdBlocked = true;
+        }
+      }
+    }
+  }
+
+  if (hasSoftAvoid && softAvoidSet) {
+    for (const key of softAvoidSet) {
+      const comma = key.indexOf(',');
+      if (comma <= 0) continue;
+      const gx = Number(key.slice(0, comma));
+      const gz = Number(key.slice(comma + 1));
+      if (gx < minGx || gx > maxGx || gz < minGz || gz > maxGz) continue;
+      avoidStamp[(gz - minGz) * spanX + (gx - minGx)] = stamp;
+    }
+  }
 
   // Prevent newly routed surface belts from stepping onto an empty tile that an existing live
   // dead-end belt, tunnel exit, splitter output, or inserter drop points directly into (which
   // would side-load foreign items and permanently contaminate the routed line). Tunnels can
-  // still jump cleanly over such tiles because underground spans bypass `clearCache`.
+  // still jump cleanly over such tiles because underground spans bypass `clearVal`.
   const markForeignEjectorTile = (fx: number, fz: number): void => {
     if (fx < minGx || fx > maxGx || fz < minGz || fz > maxGz) return;
-    const fIdx = cellIdx(fx, fz);
+    const fIdx = (fz - minGz) * spanX + (fx - minGx);
     if (fIdx === startIdx || fIdx === goalIdx) return;
     if (!engine.getMachineAt(fx, fz)) {
-      clearCache[fIdx] = 2;
+      clearStamp[fIdx] = stamp;
+      clearVal[fIdx] = 2;
     }
   };
-  for (const m of engine.machines.values()) {
-    if (m.type === 'belt') {
-      markForeignEjectorTile(
-        m.gx + CAPYTORIO_DIR_DX[m.dir],
-        m.gz + CAPYTORIO_DIR_DZ[m.dir]
-      );
-    } else if (m.type === 'tunnel') {
-      // Only underground tunnel EXIT hoods discharge onto the surface tile ahead; paired ENTRY
-      // hoods dive underground and leave the surface tile ahead completely safe to cross!
-      const dx = CAPYTORIO_DIR_DX[m.dir];
-      const dz = CAPYTORIO_DIR_DZ[m.dir];
-      const variant = m.variantItemId ?? 'underground_belt';
-      const maxSpan =
-        variant === 'express_underground_belt' || variant === 'turbo_underground_belt'
-          ? 9
-          : variant === 'fast_underground_belt'
-            ? 7
-            : 5;
-      let upstreamCount = 0;
-      let curGx = m.gx;
-      let curGz = m.gz;
-      for (let hop = 0; hop < 16; hop++) {
-        let foundPrev = false;
-        for (let dist = 1; dist <= maxSpan; dist++) {
-          const prevM = engine.getMachineAt(curGx - dx * dist, curGz - dz * dist);
-          if (
-            prevM &&
-            prevM.type === 'tunnel' &&
-            prevM.dir === m.dir &&
-            (prevM.variantItemId ?? 'underground_belt') === variant
-          ) {
-            upstreamCount++;
-            curGx = prevM.gx;
-            curGz = prevM.gz;
-            foundPrev = true;
-            break;
+
+  const maxCheckSpan = maxTunnelGap + 1;
+  if (engine.machines.size > 0) {
+    for (const m of engine.machines.values()) {
+      if (m.type === 'belt') {
+        markForeignEjectorTile(
+          m.gx + CAPYTORIO_DIR_DX[m.dir],
+          m.gz + CAPYTORIO_DIR_DZ[m.dir]
+        );
+      } else if (m.type === 'tunnel') {
+        const dx = CAPYTORIO_DIR_DX[m.dir];
+        const dz = CAPYTORIO_DIR_DZ[m.dir];
+        const dBit = 1 << m.dir;
+        if (m.gx >= minGx && m.gx <= maxGx && m.gz >= minGz && m.gz <= maxGz) {
+          const tIdx = (m.gz - minGz) * spanX + (m.gx - minGx);
+          if (liveTileStamp[tIdx] !== stamp) {
+            liveTileStamp[tIdx] = stamp;
+            liveTileMask[tIdx] = dBit;
+          } else {
+            liveTileMask[tIdx] |= dBit;
+          }
+          hasLiveTunnels = true;
+        }
+        // Pre-mark all intermediate tiles between this tunnel and any downstream same-dir live tunnel
+        // within `maxCheckSpan` so the A* inner loop checks live interleaving in O(1).
+        if (allowTunnels) {
+          for (let dist = 2; dist <= maxCheckSpan; dist++) {
+            const tx = m.gx + dx * dist;
+            const tz = m.gz + dz * dist;
+            const tm = engine.getMachineAt(tx, tz);
+            if (tm && tm.type === 'tunnel' && tm.dir === m.dir) {
+              for (let s = 1; s < dist; s++) {
+                const ix = m.gx + dx * s;
+                const iz = m.gz + dz * s;
+                if (ix >= minGx && ix <= maxGx && iz >= minGz && iz <= maxGz) {
+                  const iIdx = (iz - minGz) * spanX + (ix - minGx);
+                  if (liveInterleaveStamp[iIdx] !== stamp) {
+                    liveInterleaveStamp[iIdx] = stamp;
+                    liveInterleaveMask[iIdx] = dBit;
+                  } else {
+                    liveInterleaveMask[iIdx] |= dBit;
+                  }
+                  hasLiveInterleave = true;
+                }
+              }
+            }
           }
         }
-        if (!foundPrev) break;
-      }
-      let isPairedEntry = false;
-      if ((upstreamCount & 1) === 0) {
-        for (let dist = 1; dist <= maxSpan; dist++) {
-          const nextM = engine.getMachineAt(m.gx + dx * dist, m.gz + dz * dist);
-          if (
-            nextM &&
-            nextM.type === 'tunnel' &&
-            nextM.dir === m.dir &&
-            (nextM.variantItemId ?? 'underground_belt') === variant
-          ) {
-            isPairedEntry = true;
-            break;
+        // Only underground tunnel EXIT hoods discharge onto the surface tile ahead; paired ENTRY
+        // hoods dive underground and leave the surface tile ahead completely safe to cross!
+        const variant = m.variantItemId ?? 'underground_belt';
+        const maxSpan =
+          variant === 'express_underground_belt' || variant === 'turbo_underground_belt'
+            ? 9
+            : variant === 'fast_underground_belt'
+              ? 7
+              : 5;
+        let upstreamCount = 0;
+        let curGx = m.gx;
+        let curGz = m.gz;
+        for (let hop = 0; hop < 16; hop++) {
+          let foundPrev = false;
+          for (let dist = 1; dist <= maxSpan; dist++) {
+            const prevM = engine.getMachineAt(curGx - dx * dist, curGz - dz * dist);
+            if (
+              prevM &&
+              prevM.type === 'tunnel' &&
+              prevM.dir === m.dir &&
+              (prevM.variantItemId ?? 'underground_belt') === variant
+            ) {
+              upstreamCount++;
+              curGx = prevM.gx;
+              curGz = prevM.gz;
+              foundPrev = true;
+              break;
+            }
+          }
+          if (!foundPrev) break;
+        }
+        let isPairedEntry = false;
+        if ((upstreamCount & 1) === 0) {
+          for (let dist = 1; dist <= maxSpan; dist++) {
+            const nextM = engine.getMachineAt(m.gx + dx * dist, m.gz + dz * dist);
+            if (
+              nextM &&
+              nextM.type === 'tunnel' &&
+              nextM.dir === m.dir &&
+              (nextM.variantItemId ?? 'underground_belt') === variant
+            ) {
+              isPairedEntry = true;
+              break;
+            }
           }
         }
-      }
-      if (!isPairedEntry) {
+        if (!isPairedEntry) {
+          markForeignEjectorTile(m.gx + dx, m.gz + dz);
+        }
+      } else if (m.type === 'splitter') {
+        const dx = CAPYTORIO_DIR_DX[m.dir];
+        const dz = CAPYTORIO_DIR_DZ[m.dir];
         markForeignEjectorTile(m.gx + dx, m.gz + dz);
+        if (m.dir === 0 || m.dir === 2) {
+          markForeignEjectorTile(m.gx + 1 + dx, m.gz + dz);
+        } else {
+          markForeignEjectorTile(m.gx + dx, m.gz + 1 + dz);
+        }
+      } else if (m.type === 'inserter') {
+        const reach = getCapytorioInserterReach(m.variantItemId);
+        markForeignEjectorTile(
+          m.gx + CAPYTORIO_DIR_DX[m.dir] * reach,
+          m.gz + CAPYTORIO_DIR_DZ[m.dir] * reach
+        );
       }
-    } else if (m.type === 'splitter') {
-      const dx = CAPYTORIO_DIR_DX[m.dir];
-      const dz = CAPYTORIO_DIR_DZ[m.dir];
-      markForeignEjectorTile(m.gx + dx, m.gz + dz);
-      if (m.dir === 0 || m.dir === 2) {
-        markForeignEjectorTile(m.gx + 1 + dx, m.gz + dz);
-      } else {
-        markForeignEjectorTile(m.gx + dx, m.gz + 1 + dz);
-      }
-    } else if (m.type === 'inserter') {
-      const reach = getCapytorioInserterReach(m.variantItemId);
-      markForeignEjectorTile(
-        m.gx + CAPYTORIO_DIR_DX[m.dir] * reach,
-        m.gz + CAPYTORIO_DIR_DZ[m.dir] * reach
-      );
     }
   }
 
+  // `blocked` in-bounds coordinates are already pre-marked in `clearVal` as 2,
+  // so cache misses only need the cheap apron + footprint check (zero string keys).
   const isClearCached = (gx: number, gz: number, idx: number): boolean => {
-    const cached = clearCache[idx];
-    if (cached !== 0) return cached === 1;
-    const ok = isSurfaceTileClearForBelt(engine, blocked, gx, gz);
-    clearCache[idx] = ok ? 1 : 2;
+    if (clearStamp[idx] === stamp) return clearVal[idx] === 1;
+    const ok =
+      !isLandingPadApron(gx, gz) && engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false);
+    clearStamp[idx] = stamp;
+    clearVal[idx] = ok ? 1 : 2;
     return ok;
   };
-  const getSoftAvoidCost = (gx: number, gz: number, idx: number): number => {
-    if (!avoidCache || !softAvoidSet) return 0;
-    const cached = avoidCache[idx];
-    if (cached !== 0) return cached === 2 ? softAvoidPenalty : 0;
-    const hit = softAvoidSet.has(tileKey(gx, gz));
-    avoidCache[idx] = hit ? 2 : 1;
-    return hit ? softAvoidPenalty : 0;
-  };
+
+  // Exact O(1) reachability guard: every valid path must step orthogonally out of `start`
+  // (tunnels require cur.parent !== null) AND enter `goal` from an orthogonal clear/start tile
+  // (tunnels forbid exit === goal, so even a tunnel landing on goal requires a clear exit adjacent to goal).
+  let startHasExit = false;
+  let goalHasEntry = false;
+  for (let d = 0; d < 4; d++) {
+    const sx = start.gx + CAPYTORIO_DIR_DX[d];
+    const sz = start.gz + CAPYTORIO_DIR_DZ[d];
+    if (sx >= minGx && sx <= maxGx && sz >= minGz && sz <= maxGz) {
+      const sIdx = (sz - minGz) * spanX + (sx - minGx);
+      if (sIdx === goalIdx || isClearCached(sx, sz, sIdx)) {
+        startHasExit = true;
+        break;
+      }
+    }
+  }
+  if (!startHasExit) return null;
+
+  for (let d = 0; d < 4; d++) {
+    const gx = goal.gx + CAPYTORIO_DIR_DX[d];
+    const gz = goal.gz + CAPYTORIO_DIR_DZ[d];
+    if (gx >= minGx && gx <= maxGx && gz >= minGz && gz <= maxGz) {
+      const gIdx = (gz - minGz) * spanX + (gx - minGx);
+      if (gIdx === startIdx || isClearCached(gx, gz, gIdx)) {
+        goalHasEntry = true;
+        break;
+      }
+    }
+  }
+  if (!goalHasEntry) return null;
 
   const open: AStarNode[] = [];
   heapPush(open, {
@@ -315,14 +470,19 @@ export function routeBeltWithTunnels(
     g: 0,
     f: Math.abs(goal.gx - start.gx) + Math.abs(goal.gz - start.gz),
     parent: null,
+    prevTunnel: null,
   });
-  bestG[stateIdx(startIdx, -1)] = 0;
+  const startState = startIdx * 5;
+  bestGStamp[startState] = stamp;
+  bestG[startState] = 0;
+  visitedStamp[startIdx] = stamp;
 
   let expansions = 0;
   while (open.length > 0 && expansions < maxExpansions) {
     const cur = heapPop(open);
-    const curIdx = cellIdx(cur.gx, cur.gz);
-    if (cur.g > bestG[stateIdx(curIdx, cur.dir)] + 1e-6) continue;
+    const curIdx = (cur.gz - minGz) * spanX + (cur.gx - minGx);
+    const curState = curIdx * 5 + (cur.dir + 1);
+    if (bestGStamp[curState] === stamp && cur.g > bestG[curState] + 1e-6) continue;
     expansions++;
 
     if (curIdx === goalIdx) {
@@ -347,6 +507,9 @@ export function routeBeltWithTunnels(
       return { path, tunnels };
     }
 
+    const curPrevTunnel = cur.tunnelFrom ? cur : (cur.prevTunnel ?? null);
+    const canTryTunnelFromCur = allowTunnels && cur.parent !== null && !cur.tunnelFrom;
+
     for (let d = 0; d < 4; d++) {
       // Never allow a 180-degree U-turn back onto the predecessor tile
       if (cur.dir !== -1 && d === ((cur.dir + 2) & 3)) continue;
@@ -356,105 +519,53 @@ export function routeBeltWithTunnels(
       const nx = cur.gx + dx;
       const nz = cur.gz + dz;
       if (nx < minGx || nx > maxGx || nz < minGz || nz > maxGz) continue;
-      const nIdx = cellIdx(nx, nz);
+      const nIdx = (nz - minGz) * spanX + (nx - minGx);
 
       // 1. Standard surface step
       const canSurface = nIdx === goalIdx || isClearCached(nx, nz, nIdx);
       if (canSurface) {
-        if (!isTileOnAncestorChain(cur, nx, nz)) {
-          const turnCost = cur.dir !== -1 && cur.dir !== d ? 0.35 : 0;
-          const avoidCost = nIdx === goalIdx ? 0 : getSoftAvoidCost(nx, nz, nIdx);
-          const ng = cur.g + 1 + turnCost + avoidCost;
-          const nState = stateIdx(nIdx, d);
-          if (ng < bestG[nState] - 1e-6) {
+        const turnCost = cur.dir !== -1 && cur.dir !== d ? 0.35 : 0;
+        const avoidCost =
+          hasSoftAvoid && nIdx !== goalIdx && avoidStamp[nIdx] === stamp ? softAvoidPenalty : 0;
+        const ng = cur.g + 1 + turnCost + avoidCost;
+        const nState = nIdx * 5 + (d + 1);
+        if (bestGStamp[nState] !== stamp || ng < bestG[nState] - 1e-6) {
+          if (visitedStamp[nIdx] !== stamp || !isTileOnAncestorChain(cur, nx, nz)) {
+            bestGStamp[nState] = stamp;
             bestG[nState] = ng;
+            visitedStamp[nIdx] = stamp;
             const h = Math.abs(goal.gx - nx) + Math.abs(goal.gz - nz);
-            heapPush(open, { gx: nx, gz: nz, dir: d, g: ng, f: ng + h, parent: cur });
+            heapPush(open, {
+              gx: nx,
+              gz: nz,
+              dir: d,
+              g: ng,
+              f: ng + h,
+              parent: cur,
+              prevTunnel: curPrevTunnel,
+            });
           }
         }
       }
 
       // 2. Underground belt jump over 1..maxTunnelGap blocked/water tiles
-      if (allowTunnels && cur.parent !== null && !cur.tunnelFrom && !canSurface) {
+      if (canTryTunnelFromCur && !canSurface) {
+        const dBit = 1 << d;
+        // Entry checks independent of gap: reject collinear interleaving at cur
+        if (
+          (hasAnyTdBlocked && tdStamp[curIdx] === stamp && (tdMask[curIdx] & dBit) !== 0) ||
+          (hasLiveInterleave &&
+            liveInterleaveStamp[curIdx] === stamp &&
+            (liveInterleaveMask[curIdx] & dBit) !== 0)
+        ) {
+          continue;
+        }
+        const turnCost = cur.dir !== -1 && cur.dir !== d ? 0.5 : 0;
         for (let gap = 1; gap <= maxTunnelGap; gap++) {
-          let spanValid = true;
-          let hasObstacle = false;
-          for (let step = 1; step <= gap; step++) {
-            const sx = cur.gx + dx * step;
-            const sz = cur.gz + dz * step;
-            if ((sx === goal.gx && sz === goal.gz) || isLandingPadCenter(sx, sz)) {
-              spanValid = false;
-              break;
-            }
-            const existing = engine.getMachineAt(sx, sz);
-            if (
-              (existing && existing.type === 'tunnel' && existing.dir === d) ||
-              hasSameDirAncestorTunnelHood(cur, sx, sz, d) ||
-              blocked.has(`${sx},${sz}|td${d}`)
-            ) {
-              spanValid = false;
-              break;
-            }
-            const inBounds = sx >= minGx && sx <= maxGx && sz >= minGz && sz <= maxGz;
-            const clear = inBounds
-              ? isClearCached(sx, sz, cellIdx(sx, sz))
-              : isSurfaceTileClearForBelt(engine, blocked, sx, sz);
-            if (!clear) {
-              hasObstacle = true;
-            }
-          }
-          if (!spanValid || !hasObstacle) continue;
-
           const exitGx = cur.gx + dx * (gap + 1);
           const exitGz = cur.gz + dz * (gap + 1);
-          // Reject collinear same-direction interleaving with any previously planned tunnel span
-          if (
-            blocked.has(`${cur.gx},${cur.gz}|td${d}`) ||
-            blocked.has(`${exitGx},${exitGz}|td${d}`)
-          ) {
-            continue;
-          }
-          // Also reject placing entry or exit inside an existing live engine same-dir tunnel span
-          const maxCheckSpan = maxTunnelGap + 1;
-          let liveInterleave = false;
-          for (let back = 1; back <= maxCheckSpan && !liveInterleave; back++) {
-            const bx = cur.gx - dx * back;
-            const bz = cur.gz - dz * back;
-            const bm = engine.getMachineAt(bx, bz);
-            if (bm && bm.type === 'tunnel' && bm.dir === d) {
-              // Check if this upstream live tunnel reaches across our entry to a downstream hood
-              for (let fwd = 1; fwd <= maxCheckSpan - back; fwd++) {
-                const fx = cur.gx + dx * fwd;
-                const fz = cur.gz + dz * fwd;
-                const fm = engine.getMachineAt(fx, fz);
-                if (fm && fm.type === 'tunnel' && fm.dir === d) {
-                  liveInterleave = true;
-                  break;
-                }
-              }
-              break;
-            }
-          }
-          for (let back = 1; back <= maxCheckSpan && !liveInterleave; back++) {
-            const bx = exitGx - dx * back;
-            const bz = exitGz - dz * back;
-            const bm = engine.getMachineAt(bx, bz);
-            if (bm && bm.type === 'tunnel' && bm.dir === d) {
-              for (let fwd = 1; fwd <= maxCheckSpan - back; fwd++) {
-                const fx = exitGx + dx * fwd;
-                const fz = exitGz + dz * fwd;
-                const fm = engine.getMachineAt(fx, fz);
-                if (fm && fm.type === 'tunnel' && fm.dir === d) {
-                  liveInterleave = true;
-                  break;
-                }
-              }
-              break;
-            }
-          }
-          if (liveInterleave) continue;
-          const afterGx = cur.gx + dx * (gap + 2);
-          const afterGz = cur.gz + dz * (gap + 2);
+          const afterGx = exitGx + dx;
+          const afterGz = exitGz + dz;
           if (
             exitGx < minGx ||
             exitGx > maxGx ||
@@ -465,27 +576,62 @@ export function routeBeltWithTunnels(
             afterGz < minGz ||
             afterGz > maxGz
           ) {
-            continue;
+            break;
           }
 
-          const exitIdx = cellIdx(exitGx, exitGz);
+          const afterIdx = (afterGz - minGz) * spanX + (afterGx - minGx);
+          const ng = cur.g + gap + 2 + 4.5 + turnCost;
+          const afterState = afterIdx * 5 + (d + 1);
+          if (bestGStamp[afterState] === stamp && ng >= bestG[afterState] - 1e-6) continue;
+
+          const exitIdx = (exitGz - minGz) * spanX + (exitGx - minGx);
           if (exitIdx === goalIdx || !isClearCached(exitGx, exitGz, exitIdx)) continue;
-          const afterIdx = cellIdx(afterGx, afterGz);
-          if (afterIdx !== goalIdx && !isClearCached(afterGx, afterGz, afterIdx)) {
-            continue;
-          }
+          if (afterIdx !== goalIdx && !isClearCached(afterGx, afterGz, afterIdx)) continue;
+
           if (
-            isTileOnAncestorChain(cur, exitGx, exitGz) ||
-            isTileOnAncestorChain(cur, afterGx, afterGz)
+            (hasAnyTdBlocked && tdStamp[exitIdx] === stamp && (tdMask[exitIdx] & dBit) !== 0) ||
+            (hasLiveInterleave &&
+              liveInterleaveStamp[exitIdx] === stamp &&
+              (liveInterleaveMask[exitIdx] & dBit) !== 0)
           ) {
             continue;
           }
 
-          const turnCost = cur.dir !== -1 && cur.dir !== d ? 0.5 : 0;
-          const ng = cur.g + gap + 2 + 4.5 + turnCost;
-          const afterState = stateIdx(afterIdx, d);
-          if (ng >= bestG[afterState] - 1e-6) continue;
+          let spanValid = true;
+          let hasObstacle = false;
+          for (let step = 1; step <= gap; step++) {
+            const sx = cur.gx + dx * step;
+            const sz = cur.gz + dz * step;
+            if ((sx === goal.gx && sz === goal.gz) || isLandingPadCenter(sx, sz)) {
+              spanValid = false;
+              break;
+            }
+            const sIdx = (sz - minGz) * spanX + (sx - minGx);
+            if (
+              (hasLiveTunnels && liveTileStamp[sIdx] === stamp && (liveTileMask[sIdx] & dBit) !== 0) ||
+              (hasAnyTdBlocked && tdStamp[sIdx] === stamp && (tdMask[sIdx] & dBit) !== 0) ||
+              (curPrevTunnel !== null && hasSameDirAncestorTunnelHood(curPrevTunnel, sx, sz, d))
+            ) {
+              spanValid = false;
+              break;
+            }
+            if (!isClearCached(sx, sz, sIdx)) {
+              hasObstacle = true;
+            }
+          }
+          if (!spanValid || !hasObstacle) continue;
+
+          if (
+            (visitedStamp[exitIdx] === stamp && isTileOnAncestorChain(cur, exitGx, exitGz)) ||
+            (visitedStamp[afterIdx] === stamp && isTileOnAncestorChain(cur, afterGx, afterGz))
+          ) {
+            continue;
+          }
+
+          bestGStamp[afterState] = stamp;
           bestG[afterState] = ng;
+          visitedStamp[exitIdx] = stamp;
+          visitedStamp[afterIdx] = stamp;
 
           const h = Math.abs(goal.gx - afterGx) + Math.abs(goal.gz - afterGz);
           heapPush(open, {
@@ -495,6 +641,7 @@ export function routeBeltWithTunnels(
             g: ng,
             f: ng + h,
             parent: cur,
+            prevTunnel: curPrevTunnel,
             tunnelFrom: {
               entry: { gx: cur.gx, gz: cur.gz },
               exit: { gx: exitGx, gz: exitGz },

@@ -150,6 +150,10 @@ export interface BotRollingStockUpgradeTarget {
   toQuality: CapytorioQualityId;
 }
 
+export const BOT_TASK_SUBSTATE_STANDARD = 0;
+export const BOT_TASK_SUBSTATE_FORAGE_NECTAR = 1;
+export const BOT_TASK_SUBSTATE_HERD_DOG = 2;
+
 export interface BotNetworkCallbacks {
   onBuildGhost?: (ghost: BotConstructionGhost) => boolean;
   onDeconstructMachine?: (machineId: number) => boolean;
@@ -176,7 +180,63 @@ export interface BotNetworkCallbacks {
     qty: number,
     freshness01: number
   ) => void;
+  /** Living Bio-World: Honey fuel + Meadow Harmony flight speed multiplier for a beeport. */
+  getBeeportFlightSpeedMult?: (beeportId: number) => number;
+  /** Living Bio-World: Picks highest Quality Queen Bee stocked in a beeport. */
+  pickBeeportQuality?: (beeportId: number) => CapytorioQualityId;
+  /** Living Bio-World: Deducts a small honey sip when launching a bee sortie. */
+  onBeeSortieLaunched?: (beeportId: number) => void;
+  /** Living Bio-World: Finds a blooming fruit tree for an idle Forager Bee. */
+  findForageFlowerTarget?: (
+    beeportId: number,
+    beeportGx: number,
+    beeportGz: number,
+    out: { gx: number; gz: number }
+  ) => boolean;
+  /** Living Bio-World: Called when a Forager Bee sips nectar & pollinates a blooming tree. */
+  onForageFlowerArrived?: (beeportId: number, gx: number, gz: number) => number;
+  /** Living Bio-World: Deposits foraged nectar back into the home Beehive. */
+  onForageNectarDelivered?: (beeportId: number, nectarUnits: number) => void;
+  /** Living Bio-World: Finds a wild/rested dog + vacant dog-powered machine for a Herding Bee. */
+  findDogHerdingTarget?: (
+    beeportId: number,
+    beeportGx: number,
+    beeportGz: number,
+    out: {
+      dogId: number;
+      dogGx: number;
+      dogGz: number;
+      machineId: number;
+      machineGx: number;
+      machineGz: number;
+      teamSize: number;
+    }
+  ) => boolean;
+  /** Living Bio-World: Syncs a herding bee's live golden silk leash position each tick. */
+  onBeeHerdingUpdate?: (
+    slot: number,
+    dogId: number,
+    beeGx: number,
+    beeGz: number,
+    targetMachineId: number,
+    quality: CapytorioQualityId,
+    teamSize: number
+  ) => void;
+  /** Living Bio-World: Called when a Herding Bee delivers a dog straight into a vacant machine. */
+  onBeeHerdingDelivered?: (dogId: number, targetMachineId: number) => void;
+  /** Living Bio-World: Called when a Herding Bee aborts mid-flight so the dog returns to active roaming. */
+  onBeeHerdingAborted?: (dogId: number) => void;
 }
+
+const BOT_QUALITY_SPEED_MULTS: readonly number[] = [1.0, 1.2, 1.4, 1.65, 2.0];
+const BOT_QUALITY_ID_BY_IDX: readonly CapytorioQualityId[] = [
+  'normal',
+  'uncommon',
+  'rare',
+  'epic',
+  'legendary',
+];
+const BOT_QUEEN_CARRY_MULTS: readonly number[] = [1, 2, 3, 4, 6];
 
 export interface BotNetworkSnapshot {
   beeportCount: number;
@@ -221,6 +281,11 @@ export class CapytorioBotNetwork {
   public readonly maxBots = CAPYTORIO_MAX_FLYING_BOTS;
   public readonly botType = new Uint8Array(CAPYTORIO_MAX_FLYING_BOTS);
   public readonly botState = new Uint8Array(CAPYTORIO_MAX_FLYING_BOTS);
+  /** Quality tier index: 0=normal, 1=uncommon Queen, 2=rare Queen, 3=epic Queen, 4=legendary Queen. */
+  public readonly botQuality = new Uint8Array(CAPYTORIO_MAX_FLYING_BOTS);
+  public readonly botTaskSubstate = new Uint8Array(CAPYTORIO_MAX_FLYING_BOTS);
+  public readonly botHerdedDogId = new Int32Array(CAPYTORIO_MAX_FLYING_BOTS).fill(-1);
+  public readonly botHerdingTeamSize = new Uint8Array(CAPYTORIO_MAX_FLYING_BOTS).fill(1);
   public readonly posX = new Float32Array(CAPYTORIO_MAX_FLYING_BOTS);
   public readonly posZ = new Float32Array(CAPYTORIO_MAX_FLYING_BOTS);
   public readonly targetX = new Float32Array(CAPYTORIO_MAX_FLYING_BOTS);
@@ -235,7 +300,15 @@ export class CapytorioBotNetwork {
   public readonly carryFreshness01 = new Float32Array(CAPYTORIO_MAX_FLYING_BOTS).fill(1.0);
   public readonly carryItem: Array<CapytorioItemId | null> = new Array(CAPYTORIO_MAX_FLYING_BOTS).fill(null);
   public readonly taskKind: Array<
-    'logistic' | 'build' | 'deconstruct' | 'upgrade' | 'upgrade_rolling_stock' | 'repair' | null
+    | 'logistic'
+    | 'build'
+    | 'deconstruct'
+    | 'upgrade'
+    | 'upgrade_rolling_stock'
+    | 'repair'
+    | 'forage_nectar'
+    | 'herd_dog'
+    | null
   > = new Array(CAPYTORIO_MAX_FLYING_BOTS).fill(null);
   public readonly taskGhost: Array<BotConstructionGhost | null> = new Array(CAPYTORIO_MAX_FLYING_BOTS).fill(null);
   public readonly taskUpgradeVariant: Array<CapytorioItemId | null> = new Array(CAPYTORIO_MAX_FLYING_BOTS).fill(null);
@@ -249,6 +322,16 @@ export class CapytorioBotNetwork {
   private readonly beeportsScratch: BotNetworkMachineRef[] = [];
   private readonly chestsScratch: BotNetworkMachineRef[] = [];
   private readonly machineByIdScratch = new Map<number, BotNetworkMachineRef>();
+  private readonly forageTargetScratch = { gx: 0, gz: 0 };
+  private readonly herdTargetScratch = {
+    dogId: -1,
+    dogGx: 0,
+    dogGz: 0,
+    machineId: -1,
+    machineGx: 0,
+    machineGz: 0,
+    teamSize: 1,
+  };
 
   // Cached 50-tile Chebyshev Union-Find logistic network partition (invalidated on topologyRevision)
   private partitionTopoRev = -1;
@@ -325,6 +408,10 @@ export class CapytorioBotNetwork {
     this.taskGhost[idx] = null;
     this.taskUpgradeVariant[idx] = null;
     this.taskUpgradeQuality[idx] = null;
+    this.botQuality[idx] = 0;
+    this.botTaskSubstate[idx] = BOT_TASK_SUBSTATE_STANDARD;
+    this.botHerdedDogId[idx] = -1;
+    this.botHerdingTeamSize[idx] = 1;
   }
 
   /**
@@ -757,11 +844,12 @@ export class CapytorioBotNetwork {
       }
     }
 
-    // 1. Dispatch new logistic & construction tasks at 5 Hz (every 0.2s)
+    // 1. Dispatch new logistic, construction, and Living Bio-World (forage & dog-herding) tasks at 5 Hz
     if (shouldDispatch && this.beeportsScratch.length > 0) {
       this.dispatchAccum = 0;
-      this.dispatchLogisticTasks();
-      this.dispatchConstructionTasks(machines, rollingStockTargets);
+      this.dispatchLogisticTasks(callbacks);
+      this.dispatchConstructionTasks(machines, rollingStockTargets, callbacks);
+      this.dispatchBioForageAndHerdingTasks(callbacks);
     }
 
     // 2. Step all flying bots in zero-alloc SoA loop
@@ -776,12 +864,27 @@ export class CapytorioBotNetwork {
       const dx = this.targetX[i] - this.posX[i];
       const dz = this.targetZ[i] - this.posZ[i];
       const dist = Math.hypot(dx, dz);
-      const stepDist = botSpeedTilesPerSec * safeDt;
+      const qIdx = Math.min(4, this.botQuality[i]);
+      const queenSpeed = BOT_QUALITY_SPEED_MULTS[qIdx] ?? 1.0;
+      const honeySpeed =
+        callbacks?.getBeeportFlightSpeedMult?.(this.homeBeeportId[i]) ?? 1.0;
+      const stepDist = botSpeedTilesPerSec * queenSpeed * honeySpeed * safeDt;
       this.energyMj[i] = Math.max(0.05, this.energyMj[i] - 0.005 * safeDt);
 
       if (dist > stepDist && dist > 0.15) {
         this.posX[i] += (dx / dist) * stepDist;
         this.posZ[i] += (dz / dist) * stepDist;
+        if (this.taskKind[i] === 'herd_dog' && state === BOT_STATE_TO_DROPOFF && this.botHerdedDogId[i] >= 0) {
+          callbacks?.onBeeHerdingUpdate?.(
+            i,
+            this.botHerdedDogId[i],
+            this.posX[i],
+            this.posZ[i],
+            this.targetMachineId[i],
+            BOT_QUALITY_ID_BY_IDX[qIdx] ?? 'normal',
+            this.botHerdingTeamSize[i]
+          );
+        }
         continue;
       }
 
@@ -790,6 +893,32 @@ export class CapytorioBotNetwork {
       this.posZ[i] = this.targetZ[i];
 
       if (state === BOT_STATE_TO_PICKUP) {
+        if (this.taskKind[i] === 'forage_nectar') {
+          const nectar =
+            callbacks?.onForageFlowerArrived?.(
+              this.homeBeeportId[i],
+              Math.round(this.posX[i]),
+              Math.round(this.posZ[i])
+            ) ?? 2;
+          this.carryCount[i] = Math.max(1, Math.round(nectar));
+          this.sendBotHome(i);
+          continue;
+        }
+        if (this.taskKind[i] === 'herd_dog') {
+          const dst = this.machineByIdScratch.get(this.targetMachineId[i]);
+          if (dst && this.botHerdedDogId[i] >= 0) {
+            this.targetX[i] = dst.gx;
+            this.targetZ[i] = dst.gz;
+            this.botState[i] = BOT_STATE_TO_DROPOFF;
+            continue;
+          }
+          if (this.botHerdedDogId[i] >= 0) {
+            callbacks?.onBeeHerdingAborted?.(this.botHerdedDogId[i]);
+            this.botHerdedDogId[i] = -1;
+          }
+          this.sendBotHome(i);
+          continue;
+        }
         const src = this.machineByIdScratch.get(this.sourceMachineId[i]);
         const dst = this.machineByIdScratch.get(this.targetMachineId[i]);
         const item = this.carryItem[i];
@@ -828,6 +957,11 @@ export class CapytorioBotNetwork {
             dst.outputBuffer[item] = (dst.outputBuffer[item] ?? 0) + this.carryCount[i];
             callbacks?.onLogisticDropoff?.(dst.id, item, this.carryCount[i], this.carryFreshness01[i]);
           }
+        } else if (kind === 'herd_dog') {
+          if (this.botHerdedDogId[i] >= 0) {
+            callbacks?.onBeeHerdingDelivered?.(this.botHerdedDogId[i], this.targetMachineId[i]);
+            this.botHerdedDogId[i] = -1;
+          }
         } else if (kind === 'build' && this.taskGhost[i]) {
           const ghost = this.taskGhost[i]!;
           this.taskGhost[i] = null;
@@ -863,6 +997,9 @@ export class CapytorioBotNetwork {
         }
         if (!this.sendBotHome(i)) activeCount--;
       } else if (state === BOT_STATE_RETURNING) {
+        if (this.taskKind[i] === 'forage_nectar' && this.carryCount[i] > 0) {
+          callbacks?.onForageNectarDelivered?.(this.homeBeeportId[i], this.carryCount[i]);
+        }
         // Dock back into home beeport (or nearest available beeport)
         const home =
           this.machineByIdScratch.get(this.homeBeeportId[i]) ?? this.beeportsScratch[0];
@@ -905,7 +1042,8 @@ export class CapytorioBotNetwork {
 
   private checkoutBotFromBeeport(
     rp: BotNetworkMachineRef,
-    botKind: 'forager_bee' | 'worker_bee'
+    botKind: 'forager_bee' | 'worker_bee',
+    callbacks?: BotNetworkCallbacks
   ): number {
     const availIn = Math.floor(rp.inputBuffer[botKind] ?? 0);
     const availOut = Math.floor(rp.outputBuffer[botKind] ?? 0);
@@ -920,11 +1058,63 @@ export class CapytorioBotNetwork {
       if ((rp.outputBuffer[botKind] ?? 0) <= 0) delete rp.outputBuffer[botKind];
     }
     this.botType[slot] = botKind === 'worker_bee' ? BOT_TYPE_CONSTRUCTION : BOT_TYPE_LOGISTIC;
+    const q = callbacks?.pickBeeportQuality?.(rp.id) ?? 'normal';
+    this.botQuality[slot] =
+      q === 'legendary' ? 4 : q === 'epic' ? 3 : q === 'rare' ? 2 : q === 'uncommon' ? 1 : 0;
+    this.botTaskSubstate[slot] = BOT_TASK_SUBSTATE_STANDARD;
+    this.botHerdedDogId[slot] = -1;
+    this.botHerdingTeamSize[slot] = 1;
     this.posX[slot] = rp.gx;
     this.posZ[slot] = rp.gz;
     this.energyMj[slot] = 1.5;
     this.homeBeeportId[slot] = rp.id;
+    callbacks?.onBeeSortieLaunched?.(rp.id);
     return slot;
+  }
+
+  private dispatchBioForageAndHerdingTasks(callbacks?: BotNetworkCallbacks): void {
+    if (!callbacks?.findForageFlowerTarget && !callbacks?.findDogHerdingTarget) return;
+    for (let i = 0; i < this.beeportsScratch.length; i++) {
+      const rp = this.beeportsScratch[i];
+      if ((rp.powerSatisfaction01 ?? 1) <= 0) continue;
+
+      // 1. Idle Forager Bees -> Blooming fruit trees for Nectar -> Honey + Tree Pollination Drops!
+      if (callbacks.findForageFlowerTarget && this.getAvailableBeeCount(rp, 'forager_bee') >= 1) {
+        if (callbacks.findForageFlowerTarget(rp.id, rp.gx, rp.gz, this.forageTargetScratch)) {
+          const slot = this.checkoutBotFromBeeport(rp, 'forager_bee', callbacks);
+          if (slot >= 0) {
+            this.botState[slot] = BOT_STATE_TO_PICKUP;
+            this.botTaskSubstate[slot] = BOT_TASK_SUBSTATE_FORAGE_NECTAR;
+            this.taskKind[slot] = 'forage_nectar';
+            this.targetX[slot] = this.forageTargetScratch.gx;
+            this.targetZ[slot] = this.forageTargetScratch.gz;
+          }
+        }
+      }
+
+      // 2. Idle Worker/Forager Bees -> Find, leash & lead wild/rested Sausage Dogs back to vacant machines!
+      if (callbacks.findDogHerdingTarget) {
+        const kind: 'worker_bee' | 'forager_bee' | null =
+          this.getAvailableBeeCount(rp, 'worker_bee') >= 1
+            ? 'worker_bee'
+            : this.getAvailableBeeCount(rp, 'forager_bee') >= 1
+              ? 'forager_bee'
+              : null;
+        if (kind && callbacks.findDogHerdingTarget(rp.id, rp.gx, rp.gz, this.herdTargetScratch)) {
+          const slot = this.checkoutBotFromBeeport(rp, kind, callbacks);
+          if (slot >= 0) {
+            this.botState[slot] = BOT_STATE_TO_PICKUP;
+            this.botTaskSubstate[slot] = BOT_TASK_SUBSTATE_HERD_DOG;
+            this.taskKind[slot] = 'herd_dog';
+            this.botHerdedDogId[slot] = this.herdTargetScratch.dogId;
+            this.botHerdingTeamSize[slot] = Math.max(1, Math.min(3, this.herdTargetScratch.teamSize));
+            this.targetMachineId[slot] = this.herdTargetScratch.machineId;
+            this.targetX[slot] = this.herdTargetScratch.dogGx;
+            this.targetZ[slot] = this.herdTargetScratch.dogGz;
+          }
+        }
+      }
+    }
   }
 
   private findProviderChestForItem(
@@ -948,7 +1138,7 @@ export class CapytorioBotNetwork {
     return null;
   }
 
-  private dispatchLogisticTasks(): void {
+  private dispatchLogisticTasks(callbacks?: BotNetworkCallbacks): void {
     // 1. Fulfill Requester & Buffer chest requests
     for (let i = 0; i < this.chestsScratch.length; i++) {
       const dst = this.chestsScratch[i];
@@ -971,14 +1161,15 @@ export class CapytorioBotNetwork {
         const src = this.findProviderChestForItem(req.item, dst.id, allowBuffer);
         if (!src) continue;
 
-        const slot = this.checkoutBotFromBeeport(rp, 'forager_bee');
+        const slot = this.checkoutBotFromBeeport(rp, 'forager_bee', callbacks);
         if (slot < 0) return;
+        const maxCarry = 4 * (BOT_QUEEN_CARRY_MULTS[Math.min(4, this.botQuality[slot])] ?? 1);
         this.botState[slot] = BOT_STATE_TO_PICKUP;
         this.taskKind[slot] = 'logistic';
         this.sourceMachineId[slot] = src.id;
         this.targetMachineId[slot] = dst.id;
         this.carryItem[slot] = req.item;
-        this.carryCount[slot] = Math.min(4, need);
+        this.carryCount[slot] = Math.min(maxCarry, need);
         this.targetX[slot] = src.gx;
         this.targetZ[slot] = src.gz;
         break;
@@ -1015,14 +1206,15 @@ export class CapytorioBotNetwork {
       }
       if (!storageDst) continue;
 
-      const slot = this.checkoutBotFromBeeport(rp, 'forager_bee');
+      const slot = this.checkoutBotFromBeeport(rp, 'forager_bee', callbacks);
       if (slot < 0) return;
+      const maxCarry = 4 * (BOT_QUEEN_CARRY_MULTS[Math.min(4, this.botQuality[slot])] ?? 1);
       this.botState[slot] = BOT_STATE_TO_PICKUP;
       this.taskKind[slot] = 'logistic';
       this.sourceMachineId[slot] = src.id;
       this.targetMachineId[slot] = storageDst.id;
       this.carryItem[slot] = firstItem;
-      this.carryCount[slot] = Math.min(4, firstQty);
+      this.carryCount[slot] = Math.min(maxCarry, firstQty);
       this.targetX[slot] = src.gx;
       this.targetZ[slot] = src.gz;
     }
@@ -1030,14 +1222,15 @@ export class CapytorioBotNetwork {
 
   private dispatchConstructionTasks(
     machines: ReadonlyArray<BotNetworkMachineRef>,
-    rollingStockTargets?: ReadonlyArray<BotRollingStockUpgradeTarget>
+    rollingStockTargets?: ReadonlyArray<BotRollingStockUpgradeTarget>,
+    callbacks?: BotNetworkCallbacks
   ): void {
     // 1. Build pending ghosts
     for (let g = this.pendingGhosts.length - 1; g >= 0; g--) {
       const ghost = this.pendingGhosts[g];
       const rp = this.isInAnyBeeportRadius(ghost.gx, ghost.gz, CAPYTORIO_BEEPORT_CONSTRUCTION_RADIUS, 'worker_bee');
       if (!rp || this.getAvailableBeeCount(rp, 'worker_bee') < 1) continue;
-      const slot = this.checkoutBotFromBeeport(rp, 'worker_bee');
+      const slot = this.checkoutBotFromBeeport(rp, 'worker_bee', callbacks);
       if (slot < 0) return;
       this.pendingGhosts.splice(g, 1);
       this.botState[slot] = BOT_STATE_TO_DROPOFF;
@@ -1057,7 +1250,7 @@ export class CapytorioBotNetwork {
 
       const rp = this.isInAnyBeeportRadius(m.gx, m.gz, CAPYTORIO_BEEPORT_CONSTRUCTION_RADIUS, 'worker_bee');
       if (!rp || this.getAvailableBeeCount(rp, 'worker_bee') < 1) continue;
-      const slot = this.checkoutBotFromBeeport(rp, 'worker_bee');
+      const slot = this.checkoutBotFromBeeport(rp, 'worker_bee', callbacks);
       if (slot < 0) return;
 
       this.botState[slot] = BOT_STATE_TO_DROPOFF;
@@ -1103,7 +1296,7 @@ export class CapytorioBotNetwork {
           CAPYTORIO_BEEPORT_CONSTRUCTION_RADIUS
         );
         if (!rp || this.getAvailableBeeCount(rp, 'worker_bee') < 1) continue;
-        const slot = this.checkoutBotFromBeeport(rp, 'worker_bee');
+        const slot = this.checkoutBotFromBeeport(rp, 'worker_bee', callbacks);
         if (slot < 0) return;
 
         this.botState[slot] = BOT_STATE_TO_DROPOFF;

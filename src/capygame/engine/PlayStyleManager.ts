@@ -37,6 +37,7 @@ import {
   dampShortestAngle,
   doesSphereBlockPlayerSightline,
   findNextEffectiveMitigationLevel,
+  findNextEffectivePromotionLevel,
   findPrevEffectiveMitigationLevel,
   classifyGovernorBottleneck,
   installFastMatrixCull,
@@ -710,6 +711,8 @@ export class PlayStyleManager {
   private adaptiveMitigationLevel: number = 0;
   private adaptiveLastStepMs: number = 0;
   private adaptiveRecoveryAccumSec: number = 0;
+  private adaptivePromotionAccumSec: number = 0;
+  private adaptiveShadowPromotionLockedOut: boolean = false;
   private adaptiveLowPerfStreak: number = 0;
   private lastKnownProgramCount: number = 0;
   private pendingAdaptiveGpuConfig: GpuPipelineConfig | null = null;
@@ -718,11 +721,13 @@ export class PlayStyleManager {
     postProcessingEnabled: true,
     ssaoEnabled: true,
     bloomEnabled: true,
+    bloomStrength: 0.15,
     shadowQuality: 'pcf_soft',
     antiAliasing: 'msaa_fxaa',
     resolutionScale: 1.0,
     maxCapyLodTier: 3,
     disabledFeatures: [],
+    promotedFeatures: [],
   };
   private readonly effectiveGpuConfigScratch: GpuPipelineConfig = {
     qualityPreset: 'high',
@@ -5818,6 +5823,14 @@ export class PlayStyleManager {
     };
   }
 
+  private canPromoteShadowsOnHardware(): boolean {
+    if (this.isSoftwareGl || this.adaptiveShadowPromotionLockedOut) return false;
+    if (typeof navigator !== 'undefined' && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)) {
+      return false;
+    }
+    return true;
+  }
+
   private buildEffectiveGpuConfig(s: CapyGameSettings, mitigationLevel: number): GpuPipelineConfig {
     const out = this.effectiveGpuConfigScratch;
     out.qualityPreset = s.gpuQualityPreset ?? 'high';
@@ -5837,17 +5850,24 @@ export class PlayStyleManager {
     out.sharpenAmount = s.gpuSharpenAmount ?? 0.26;
     out.drawDistance = s.drawDistance ?? 650;
 
-    if (mitigationLevel > 0 && s.lock60FpsGovernor !== false) {
+    if (mitigationLevel !== 0 && s.lock60FpsGovernor !== false) {
+      const allowPromotion = !this.isSoftwareGl;
+      const allowShadowPromotion = this.canPromoteShadowsOnHardware();
       const m = computeAdaptiveGpuMitigation(
         out,
         s.autoCapyLod !== false,
         s.manualCapyLodTier ?? 3,
         mitigationLevel,
-        this.adaptiveMitigationResult
+        this.adaptiveMitigationResult,
+        allowPromotion,
+        allowShadowPromotion
       );
       out.postProcessingEnabled = m.postProcessingEnabled;
       out.ssaoEnabled = m.ssaoEnabled;
       out.bloomEnabled = m.bloomEnabled;
+      if (m.bloomStrength !== undefined) {
+        out.bloomStrength = m.bloomStrength;
+      }
       out.shadowQuality = m.shadowQuality;
       out.shadowThrottleMode = m.shadowThrottleMode ?? 'full';
       out.antiAliasing = m.antiAliasing;
@@ -5855,7 +5875,10 @@ export class PlayStyleManager {
     } else {
       this.adaptiveMitigationResult.level = 0;
       this.adaptiveMitigationResult.maxCapyLodTier = s.autoCapyLod !== false ? 3 : (s.manualCapyLodTier ?? 3);
-      this.adaptiveMitigationResult.disabledFeatures = [];
+      this.adaptiveMitigationResult.disabledFeatures.length = 0;
+      if (this.adaptiveMitigationResult.promotedFeatures) {
+        this.adaptiveMitigationResult.promotedFeatures.length = 0;
+      }
     }
     return out;
   }
@@ -5905,25 +5928,55 @@ export class PlayStyleManager {
         this.capytorioEngine.setMaxSausageDogLength(nextMaxDogLength);
         capytorioSettingChanged = true;
       }
+      const nextVisualTheme = newSettings.capytorioVisualTheme === 'classic' ? 'classic' : 'bio';
+      const nextBioSettings = {
+        visualTheme: nextVisualTheme,
+        honeyFuel: newSettings.capytorioBioHoneyFuel !== false,
+        dogWorkShifts: Boolean(newSettings.capytorioBioDogWorkShifts),
+        dogLeashMining: newSettings.capytorioBioDogLeashMining !== false,
+        rippleOrePhysics: newSettings.capytorioBioRippleOrePhysics !== false,
+        deepDigQuality: newSettings.capytorioBioDeepDigQuality !== false,
+        beeConstruction: newSettings.capytorioBioBeeConstruction !== false,
+      } as const;
+      const curBio = this.capytorioEngine.bioSettings;
+      if (
+        curBio.visualTheme !== nextBioSettings.visualTheme ||
+        curBio.honeyFuel !== nextBioSettings.honeyFuel ||
+        curBio.dogWorkShifts !== nextBioSettings.dogWorkShifts ||
+        curBio.dogLeashMining !== nextBioSettings.dogLeashMining ||
+        curBio.rippleOrePhysics !== nextBioSettings.rippleOrePhysics ||
+        curBio.deepDigQuality !== nextBioSettings.deepDigQuality ||
+        curBio.beeConstruction !== nextBioSettings.beeConstruction
+      ) {
+        this.capytorioEngine.applyBioWorldSettings(nextBioSettings);
+        capytorioSettingChanged = true;
+      }
       if (capytorioSettingChanged) {
         this.emitCapytorioSnapshot();
       }
     }
-    if (this.capytorioRenderer && newSettings.capytorioLod) {
-      this.capytorioRenderer.setLodSettings(newSettings.capytorioLod);
+    if (this.capytorioRenderer) {
+      this.capytorioRenderer.setVisualTheme(
+        newSettings.capytorioVisualTheme === 'classic' ? 'classic' : 'bio'
+      );
+      if (newSettings.capytorioLod) {
+        this.capytorioRenderer.setLodSettings(newSettings.capytorioLod);
+      }
     }
     this.performanceLog.lock60FpsEnabled = newSettings.lock60FpsGovernor !== false;
     this.performanceLog.fpsTarget = newSettings.fpsTarget ?? 60;
     this.performanceLog.maxFpsLimit = newSettings.maxFpsLimit ?? 60;
     this.flightTrajectory = newSettings.flightTrajectory === 'straight' ? 'straight' : 'spiral';
 
-    // Reset adaptive degradation whenever user explicitly changes graphics/FPS settings
+    // Reset adaptive degradation & headroom promotion whenever user explicitly changes graphics/FPS settings
     this.adaptiveMitigationLevel = 0;
     this.adaptiveLowPerfStreak = 0;
     this.adaptiveRecoveryAccumSec = 0;
+    this.adaptivePromotionAccumSec = 0;
     this.pendingAdaptiveGpuConfig = null;
     this.performanceLog.activeGovernorTier = 0;
     this.performanceLog.disabledFeatures = [];
+    this.performanceLog.promotedFeatures = [];
     this.performanceLog.notifyTransitionWarmup(2);
 
     this.camera.fov = newSettings.fov || 58;
@@ -8199,6 +8252,7 @@ export class PlayStyleManager {
     this.pendingAdaptiveGpuConfig = effCfg;
     this.performanceLog.activeGovernorTier = prevLevel;
     this.performanceLog.disabledFeatures = this.adaptiveMitigationResult.disabledFeatures.slice();
+    this.performanceLog.promotedFeatures = (this.adaptiveMitigationResult.promotedFeatures ?? []).slice();
     this.performanceLog.notifyTransitionWarmup(2);
   }
 
@@ -8491,13 +8545,15 @@ export class PlayStyleManager {
   public setLock60Fps(enabled: boolean): void {
     this.performanceLog.lock60FpsEnabled = enabled;
     this.settings = { ...this.settings, lock60FpsGovernor: enabled };
-    if (!enabled && this.adaptiveMitigationLevel > 0) {
+    if (!enabled && this.adaptiveMitigationLevel !== 0) {
       this.adaptiveMitigationLevel = 0;
       this.adaptiveLowPerfStreak = 0;
       this.adaptiveRecoveryAccumSec = 0;
+      this.adaptivePromotionAccumSec = 0;
       this.pendingAdaptiveGpuConfig = null;
       this.performanceLog.activeGovernorTier = 0;
       this.performanceLog.disabledFeatures = [];
+      this.performanceLog.promotedFeatures = [];
       this.gpuEngine?.applyConfig(this.buildEffectiveGpuConfig(this.settings, 0));
       this.gpuEngine?.render();
       if (this.settings.autoCapyLod !== false) {
@@ -8669,6 +8725,20 @@ export class PlayStyleManager {
             );
             this.capytorioEngine.setMaxSausageDogLength(
               this.settings.capytorioMaxSausageDogLength ?? 24
+            );
+            this.capytorioEngine.bioInstantBuildBypass = false;
+            this.capytorioEngine.bioDogShiftBypass = false;
+            this.capytorioEngine.applyBioWorldSettings({
+              visualTheme: this.settings.capytorioVisualTheme === 'classic' ? 'classic' : 'bio',
+              honeyFuel: this.settings.capytorioBioHoneyFuel !== false,
+              dogWorkShifts: Boolean(this.settings.capytorioBioDogWorkShifts),
+              dogLeashMining: this.settings.capytorioBioDogLeashMining !== false,
+              rippleOrePhysics: this.settings.capytorioBioRippleOrePhysics !== false,
+              deepDigQuality: this.settings.capytorioBioDeepDigQuality !== false,
+              beeConstruction: this.settings.capytorioBioBeeConstruction !== false,
+            });
+            this.capytorioRenderer?.setVisualTheme(
+              this.settings.capytorioVisualTheme === 'classic' ? 'classic' : 'bio'
             );
             this.capytorioUniverse = new runtime.CapytorioUniverseManager(
               this.capytorioEngine,
@@ -12880,7 +12950,12 @@ export class PlayStyleManager {
         avgGpuSubmitMs
       );
       const gpuBound = governorBottleneck === 'gpu';
-      if (res.shouldReduceLoad) {
+      const promotedUnderLoad =
+        this.adaptiveMitigationLevel < 0 &&
+        (res.shouldReduceLoad || avgWorkMs > 14.5 || avgFrameMs > budgetMs * 1.06);
+
+      if (res.shouldReduceLoad || promotedUnderLoad) {
+        this.adaptivePromotionAccumSec = 0;
         if (
           governorBottleneck === 'cpu_gpu_headroom' &&
           this.adaptiveMitigationLevel > 1 &&
@@ -12896,30 +12971,44 @@ export class PlayStyleManager {
         }
         if (
           !this.isSoftwareGl &&
+          this.adaptiveMitigationLevel >= 0 &&
           this.settings.autoCapyLod !== false &&
           this.currentCapyLodTier > 0
         ) {
           this.applyGlobalCapyLodTier((this.currentCapyLodTier - 1) as CapyLodTier);
         }
-        if (!this.isSoftwareGl && nowMs - this.adaptiveLastStepMs >= 2600) {
+        const cooldownMs = this.adaptiveMitigationLevel < 0 ? 1500 : 2600;
+        if (!this.isSoftwareGl && nowMs - this.adaptiveLastStepMs >= cooldownMs) {
           // Only accumulate escalation streak when the next tier can actually help:
-          // CPU-bound frames may reach Tier 1 (LOD cap), but must not poison the streak for GPU tiers (>=2).
-          if (gpuBound || this.adaptiveMitigationLevel < 1) {
+          // CPU-bound frames may reach Tier 1 (LOD cap), and promoted tiers (< 0) always step back cleanly.
+          if (this.adaptiveMitigationLevel < 0 || gpuBound || this.adaptiveMitigationLevel < 1) {
             this.adaptiveLowPerfStreak++;
           } else {
             this.adaptiveLowPerfStreak = 0;
           }
-          if (this.adaptiveLowPerfStreak >= 3) {
+          const requiredStreak = this.adaptiveMitigationLevel < 0 ? 2 : 3;
+          if (this.adaptiveLowPerfStreak >= requiredStreak) {
             this.adaptiveLowPerfStreak = 0;
+            const prevTier = this.adaptiveMitigationLevel;
             const baseCfg = this.buildGpuConfigFromSettings(this.settings);
+            const allowShadowPromotion = this.canPromoteShadowsOnHardware();
             const nextLevel = findNextEffectiveMitigationLevel(
               this.adaptiveMitigationLevel,
               baseCfg,
               this.settings.autoCapyLod !== false,
-              this.settings.manualCapyLodTier ?? 3
+              this.settings.manualCapyLodTier ?? 3,
+              true,
+              allowShadowPromotion
             );
-            // CPU-bound frames: allow only the LOD-cap tier (1); GPU feature tiers (>=2) need a GPU bottleneck.
-            if (nextLevel > this.adaptiveMitigationLevel && (gpuBound || nextLevel <= 1)) {
+            // Stepping back from promoted tiers (< 0 -> <= 0) always allowed; positive GPU degradation (>=2) needs GPU bottleneck.
+            if (
+              nextLevel > this.adaptiveMitigationLevel &&
+              (nextLevel <= 0 || gpuBound || nextLevel <= 1)
+            ) {
+              // Once-per-session hysteresis lock so Level -3 soft shadows never oscillate
+              if (prevTier <= -3 && nextLevel > -3) {
+                this.adaptiveShadowPromotionLockedOut = true;
+              }
               this.adaptiveMitigationLevel = nextLevel;
               this.adaptiveLastStepMs = nowMs;
               const effCfg = this.buildEffectiveGpuConfig(this.settings, nextLevel);
@@ -12933,11 +13022,16 @@ export class PlayStyleManager {
               }
               this.performanceLog.activeGovernorTier = nextLevel;
               this.performanceLog.disabledFeatures = this.adaptiveMitigationResult.disabledFeatures.slice();
+              this.performanceLog.promotedFeatures = (this.adaptiveMitigationResult.promotedFeatures ?? []).slice();
               this.performanceLog.notifyTransitionWarmup(2);
               this.profiler.recordAction(
-                `Auto GPU Opt Tier ${nextLevel}`,
+                nextLevel < 0
+                  ? `Auto GPU Opt +${Math.abs(nextLevel)}`
+                  : `Auto GPU Opt Tier ${nextLevel}`,
                 0,
-                this.performanceLog.disabledFeatures.join(', ')
+                nextLevel < 0
+                  ? this.performanceLog.promotedFeatures.join(', ')
+                  : this.performanceLog.disabledFeatures.join(', ')
               );
             }
           }
@@ -12945,6 +13039,7 @@ export class PlayStyleManager {
       } else {
         this.adaptiveLowPerfStreak = 0;
         if (this.adaptiveMitigationLevel > 0 && !this.isSoftwareGl) {
+          this.adaptivePromotionAccumSec = 0;
           this.adaptiveRecoveryAccumSec += intervalMs / 1000;
           if (
             this.adaptiveRecoveryAccumSec >= 10.0 &&
@@ -12952,6 +13047,59 @@ export class PlayStyleManager {
             this.performanceLog.getAvgFrameMs() <= budgetMs * 0.85
           ) {
             this.stepAdaptiveMitigationDown(nowMs);
+          }
+        } else if (this.adaptiveMitigationLevel <= 0 && !this.isSoftwareGl) {
+          // Smart Auto-Opt Headroom Promotion (0 -> -1 -> -2 -> -3) when vsync frame delivery is
+          // steady and actual JS+GL work time (and GPU timer when available) has clear headroom.
+          const p95FrameMs = this.performanceLog.getP95FrameMs();
+          const p95WorkMs = this.performanceLog.getP95WorkMs();
+          const curLevel = this.adaptiveMitigationLevel;
+          const allowShadowPromotion = this.canPromoteShadowsOnHardware();
+          const minTargetLevel = allowShadowPromotion ? -3 : -2;
+          if (curLevel > minTargetLevel) {
+            const avgThresh = curLevel === 0 ? 11.0 : curLevel === -1 ? 10.5 : 9.5;
+            const p95Thresh = curLevel === -2 ? 12.0 : 13.0;
+            const holdSec = curLevel === -2 ? 6.0 : 4.0;
+            const steadyFrameDelivery =
+              avgFrameMs <= budgetMs * 1.05 && p95FrameMs <= budgetMs * 1.15;
+            const hasWorkAndGpuHeadroom =
+              avgWorkMs < avgThresh &&
+              p95WorkMs < p95Thresh &&
+              (gpuTimerMs <= 0 || gpuTimerMs < avgThresh);
+            if (steadyFrameDelivery && hasWorkAndGpuHeadroom) {
+              this.adaptivePromotionAccumSec += intervalMs / 1000;
+              if (
+                this.adaptivePromotionAccumSec >= holdSec &&
+                nowMs - this.adaptiveLastStepMs >= holdSec * 1000
+              ) {
+                this.adaptivePromotionAccumSec = 0;
+                const baseCfg = this.buildGpuConfigFromSettings(this.settings);
+                const nextPromo = findNextEffectivePromotionLevel(
+                  curLevel,
+                  baseCfg,
+                  this.settings.autoCapyLod !== false,
+                  this.settings.manualCapyLodTier ?? 3,
+                  allowShadowPromotion
+                );
+                if (nextPromo < curLevel) {
+                  this.adaptiveMitigationLevel = nextPromo;
+                  this.adaptiveLastStepMs = nowMs;
+                  const effCfg = this.buildEffectiveGpuConfig(this.settings, nextPromo);
+                  this.pendingAdaptiveGpuConfig = effCfg;
+                  this.performanceLog.activeGovernorTier = nextPromo;
+                  this.performanceLog.disabledFeatures = this.adaptiveMitigationResult.disabledFeatures.slice();
+                  this.performanceLog.promotedFeatures = (this.adaptiveMitigationResult.promotedFeatures ?? []).slice();
+                  this.performanceLog.notifyTransitionWarmup(2);
+                  this.profiler.recordAction(
+                    `Auto GPU Opt +${Math.abs(nextPromo)}`,
+                    0,
+                    this.performanceLog.promotedFeatures.join(', ')
+                  );
+                }
+              }
+            } else {
+              this.adaptivePromotionAccumSec = 0;
+            }
           }
         }
       }

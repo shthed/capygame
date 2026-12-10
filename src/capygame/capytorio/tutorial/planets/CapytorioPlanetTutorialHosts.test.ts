@@ -765,7 +765,7 @@ test('CapytorioPlanetTutorialBase planetary search helpers locate clusters, shor
   }
 });
 
-test('findNearestPlanetaryResourceCluster respects outer-ring minRadius on Lava World tungsten_ore, Zappy World scrap across unseen seeds, and minRadius > maxRadius boundary', () => {
+test('findNearestPlanetaryResourceCluster respects outer-ring minRadius on Lava World tungsten_ore and minRadius > maxRadius boundary', () => {
   try {
     // 1. Lava World seed 314159: outer-ring tungsten_ore at R >= 260 must NOT be starved by inner patches
     setActiveCapytorioMapGen({ ...getActiveCapytorioMapGen(), seed: 314159 }, 'lava_world');
@@ -780,7 +780,18 @@ test('findNearestPlanetaryResourceCluster respects outer-ring minRadius on Lava 
       assert.ok(dist >= 260, `Expected every tungsten_ore tile at R >= 260, got ${dist}`);
     }
 
-    // 2. Zappy World seeds 314159, 271828, 161803: outer-ring scrap at R >= 120 must NOT be starved by inner patches
+    // 2. Boundary test: minRadius > maxRadius returns null / [] cleanly
+    assert.equal(findNearestPlanetaryResourceCluster('scrap', 0, 0, 300, 200, 1), null);
+    assert.deepEqual(findNearestCapytorioResourceTiles('scrap', 0, 0, 200, 12, 300), []);
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('findNearestPlanetaryResourceCluster respects outer-ring minRadius on Zappy World scrap across unseen seeds', () => {
+  try {
+    // Zappy World seeds 314159, 271828, 161803: outer-ring scrap at R >= 120 must NOT be starved by inner patches
     for (const seed of [314159, 271828, 161803]) {
       setActiveCapytorioMapGen({ ...getActiveCapytorioMapGen(), seed }, 'zappy_world');
       const scrap = findNearestPlanetaryResourceCluster('scrap', 0, 0, 120, 320, 1);
@@ -794,10 +805,6 @@ test('findNearestPlanetaryResourceCluster respects outer-ring minRadius on Lava 
         assert.ok(dist >= 120, `Expected every Zappy World seed ${seed} scrap tile at R >= 120, got ${dist}`);
       }
     }
-
-    // 3. Boundary test: minRadius > maxRadius returns null / [] cleanly
-    assert.equal(findNearestPlanetaryResourceCluster('scrap', 0, 0, 300, 200, 1), null);
-    assert.deepEqual(findNearestCapytorioResourceTiles('scrap', 0, 0, 200, 12, 300), []);
   } finally {
     setActiveCapytorioPlanet('capys_world');
     resetActiveCapytorioMapGenToDefault();

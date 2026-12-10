@@ -1136,7 +1136,11 @@ test('CI workflows run lint and fast test:ci concurrently with strict exit-code 
     const wf = fs.readFileSync(wfPath, 'utf8');
     assert.equal(/^\t/m.test(wf), false, `${relPath} must not contain tab indentation`);
     assert.ok(wf.includes('set -euo pipefail'), `${relPath} must enable set -euo pipefail`);
-    assert.match(wf, /npm run lint &\s*\n\s*PID_LINT=\$!/, `${relPath} must background npm run lint`);
+    assert.match(
+      wf,
+      /npm run lint(?:\s+--[^\n&]*)?\s+&\s*\n\s*PID_LINT=\$!/,
+      `${relPath} must background npm run lint`
+    );
     assert.match(
       wf,
       /npm run test:ci[\s\S]*?PID_TEST=\$!/,
@@ -1152,11 +1156,24 @@ test('CI workflows run lint and fast test:ci concurrently with strict exit-code 
       /TEST_STATUS=0\s*\n\s*wait "\$PID_TEST" \|\| TEST_STATUS=\$\?/,
       `${relPath} must explicitly capture PID_TEST exit code`
     );
-    assert.match(
-      wf,
-      /if \[ "\$LINT_STATUS" -ne 0 \] \|\| \[ "\$TEST_STATUS" -ne 0 \]; then[\s\S]*?exit 1\s*\n\s*fi/,
-      `${relPath} must fail the job if either parallel check exits non-zero`
-    );
+    if (wf.includes('PID_BUILD=$!')) {
+      assert.match(
+        wf,
+        /BUILD_STATUS=0\s*\n\s*wait "\$PID_BUILD" \|\| BUILD_STATUS=\$\?/,
+        `${relPath} must explicitly capture PID_BUILD exit code`
+      );
+      assert.match(
+        wf,
+        /if \[ "\$LINT_STATUS" -ne 0 \] \|\| \[ "\$TEST_STATUS" -ne 0 \] \|\| \[ "\$BUILD_STATUS" -ne 0 \]; then[\s\S]*?exit 1\s*\n\s*fi/,
+        `${relPath} must fail the job if lint, tests, or parallel build exits non-zero`
+      );
+    } else {
+      assert.match(
+        wf,
+        /if \[ "\$LINT_STATUS" -ne 0 \] \|\| \[ "\$TEST_STATUS" -ne 0 \]; then[\s\S]*?exit 1\s*\n\s*fi/,
+        `${relPath} must fail the job if either parallel check exits non-zero`
+      );
+    }
     assert.match(wf, /^\s+npm run build:vite\s*$/m, `${relPath} must run npm run build:vite`);
     assert.equal(
       /^\s+npm run build\s*$/m.test(wf),
@@ -1901,22 +1918,54 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
   const {
     ALL_UNIT_SUITES,
     CI_SMOKE_SUITES,
+    DEFAULT_FAST_SLOW_REVIEW_MS,
+    DEFAULT_FAST_TEST_TIMEOUT_MS,
+    DEFAULT_HEAVY_SLOW_REVIEW_MS,
+    DEFAULT_HEAVY_TEST_TIMEOUT_MS,
     FAST_UNIT_SUITES,
+    HEAVY_TEST_AFFINITY_GROUPS,
+    HEAVY_TEST_WEIGHT_HINTS,
     HEAVY_TUTORIAL_SUITES,
+    buildWorkUnits,
     extractTopLevelTestPatterns,
+    groupHeavyPoolEntriesByAffinity,
     parseCliArgs,
     partitionSuitesForWorkers,
     resolveSuiteGroup,
+    resolveTestTimeBudgetMs,
   } = (await import(`file://${runnerPath}`)) as {
     ALL_UNIT_SUITES: string[];
     CI_SMOKE_SUITES: string[];
+    DEFAULT_FAST_SLOW_REVIEW_MS: number;
+    DEFAULT_FAST_TEST_TIMEOUT_MS: number;
+    DEFAULT_HEAVY_SLOW_REVIEW_MS: number;
+    DEFAULT_HEAVY_TEST_TIMEOUT_MS: number;
     FAST_UNIT_SUITES: string[];
+    HEAVY_TEST_AFFINITY_GROUPS: Record<string, string[][]>;
+    HEAVY_TEST_WEIGHT_HINTS: Record<string, Record<string, number>>;
     HEAVY_TUTORIAL_SUITES: string[];
-    extractTopLevelTestPatterns: (filePath: string) => Array<{ pattern: string; label: string }> | null;
+    buildWorkUnits: (
+      uniqueFiles: string[],
+      effectiveWorkers: number,
+      timingCache?: { suites?: Record<string, number>; heavyTests?: Record<string, Record<string, number>> }
+    ) => {
+      units: Array<{ files: string[]; patterns: string[] | null; weight: number }>;
+      hasShardedTutorial: boolean;
+      hasShardedUnits: boolean;
+    };
+    extractTopLevelTestPatterns: (
+      filePath: string
+    ) => Array<{ pattern: string; label: string; altLabel?: string }> | null;
+    groupHeavyPoolEntriesByAffinity: (
+      entries: Array<{ file: string; label: string; pattern: string; weight: number }>
+    ) => Array<{ files: string[]; patterns: string[]; weight: number }>;
     parseCliArgs: (args: string[]) => {
       bail: boolean;
+      failOnSlow: boolean;
       verbose: boolean;
       workers?: number;
+      testTimeoutMs?: number;
+      slowTestMs?: number;
       groups: string[];
       explicitFiles: string[];
     };
@@ -1926,6 +1975,10 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
       weightOverrides?: Record<string, number> | null
     ) => string[][];
     resolveSuiteGroup: (group: string) => string[];
+    resolveTestTimeBudgetMs: (
+      relFile: string,
+      options?: { testTimeoutMs?: number; slowTestMs?: number }
+    ) => { timeoutMs: number; slowReviewMs: number };
   };
 
   const modPath = path.resolve(root, 'scripts/test-changed.mjs');
@@ -1987,25 +2040,170 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
   assert.equal(overrideBatches[1][0], 'src/capygame/services/AudioSynthesisMath.test.ts');
 
   // Heavy tutorial virtual shard pattern extractor parses every top-level test cleanly across all heavy suites
+  const extractedByFile = new Map<string, Array<{ pattern: string; label: string; altLabel?: string }>>();
   for (const heavySuite of HEAVY_TUTORIAL_SUITES) {
     const patterns = extractTopLevelTestPatterns(heavySuite);
     assert.ok(
-      Array.isArray(patterns) && patterns.length >= 8,
+      Array.isArray(patterns) && patterns.length >= 10,
       `extractTopLevelTestPatterns must parse all top-level tests in ${heavySuite}`
     );
     const uniquePatterns = new Set(patterns.map((p) => p.pattern));
     assert.equal(uniquePatterns.size, patterns.length, `Shard patterns must be unique in ${heavySuite}`);
+    extractedByFile.set(heavySuite, patterns);
   }
 
-  // CLI argument parser supports --bail/-b and rejects unknown or malformed flags
-  const parsedBail = parseCliArgs(['--group=fast', '--bail', '--workers=4', '-v']);
+  // Title-drift contract: every test title in HEAVY_TEST_AFFINITY_GROUPS and HEAVY_TEST_WEIGHT_HINTS must exist verbatim
+  for (const [file, groups] of Object.entries(HEAVY_TEST_AFFINITY_GROUPS)) {
+    const entries = extractedByFile.get(file) ?? extractTopLevelTestPatterns(file);
+    assert.ok(Array.isArray(entries) && entries.length >= 2, `Affinity target file must be shardable: ${file}`);
+    const validLabels = new Set<string>();
+    for (const entry of entries) {
+      validLabels.add(entry.label);
+      if (entry.altLabel) validLabels.add(entry.altLabel);
+    }
+    for (const group of groups) {
+      assert.ok(group.length >= 2, `Affinity group in ${file} must contain at least 2 tests`);
+      for (const title of group) {
+        assert.equal(
+          validLabels.has(title),
+          true,
+          `HEAVY_TEST_AFFINITY_GROUPS title drift in ${file}: "${title}" was not found by extractTopLevelTestPatterns()`
+        );
+      }
+    }
+  }
+  for (const [file, hintMap] of Object.entries(HEAVY_TEST_WEIGHT_HINTS)) {
+    const entries = extractedByFile.get(file) ?? extractTopLevelTestPatterns(file);
+    assert.ok(Array.isArray(entries) && entries.length >= 2, `Weight-hint target file must be shardable: ${file}`);
+    const validLabels = new Set<string>();
+    for (const entry of entries) {
+      validLabels.add(entry.label);
+      if (entry.altLabel) validLabels.add(entry.altLabel);
+    }
+    for (const [title, weight] of Object.entries(hintMap)) {
+      assert.ok(typeof weight === 'number' && weight > 0, `Invalid weight hint for "${title}" in ${file}`);
+      assert.equal(
+        validLabels.has(title),
+        true,
+        `HEAVY_TEST_WEIGHT_HINTS title drift in ${file}: "${title}" was not found by extractTopLevelTestPatterns()`
+      );
+    }
+  }
+
+  // Sharding & affinity co-location contracts (including packableItems.length < effectiveWorkers)
+  const scienceFile = 'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts';
+  const scienceEntries = extractedByFile.get(scienceFile)!;
+  const scienceAffinityLabels = HEAVY_TEST_AFFINITY_GROUPS[scienceFile][0];
+  const scienceAffinityPatterns = scienceAffinityLabels.map((label) => {
+    const found = scienceEntries.find((e) => e.label === label || e.altLabel === label);
+    assert.ok(found, `Expected pattern for affinity label "${label}"`);
+    return found.pattern;
+  });
+
+  const groupedScience = groupHeavyPoolEntriesByAffinity(
+    scienceEntries.map((e) => ({ file: scienceFile, label: e.label, pattern: e.pattern, weight: 10 }))
+  );
+  const groupedAffinityBucket = groupedScience.find((item) =>
+    scienceAffinityPatterns.every((p) => item.patterns.includes(p))
+  );
+  assert.ok(groupedAffinityBucket, 'groupHeavyPoolEntriesByAffinity must bundle all Science affinity tests together');
+  assert.equal(
+    groupedAffinityBucket.patterns.length,
+    scienceAffinityPatterns.length,
+    'Affinity bundle should contain only its configured affinity tests'
+  );
+
+  if (process.env.CAPY_NO_SHARD !== '1') {
+    for (const [files, workers] of [
+      [HEAVY_TUTORIAL_SUITES, 4],
+      [[scienceFile], 16], // packableItems.length < effectiveWorkers
+    ] as const) {
+      const built = buildWorkUnits([...files], workers, { suites: {}, heavyTests: {} });
+      assert.equal(built.hasShardedTutorial, true, `Expected sharded tutorial units for workers=${workers}`);
+      const allUnitPatterns = built.units.flatMap((u) => u.patterns ?? []);
+      const expectedCount = files.reduce((sum, f) => sum + (extractedByFile.get(f)?.length ?? 0), 0);
+      assert.equal(
+        allUnitPatterns.length,
+        expectedCount,
+        `buildWorkUnits(workers=${workers}) must include every top-level test without drops or duplicates`
+      );
+      const matchingUnits = built.units.filter((u) =>
+        scienceAffinityPatterns.every((p) => u.patterns?.includes(p))
+      );
+      assert.equal(
+        matchingUnits.length,
+        1,
+        `All Science affinity tests must stay co-located in exactly 1 work unit (workers=${workers})`
+      );
+    }
+  }
+
+  // Unshardable files (describe(...) or dynamic title expressions) cleanly bail out to null without crashing
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'capy-shard-contract-'));
+  try {
+    const describeFile = path.join(tmpDir, 'describe.test.ts');
+    fs.writeFileSync(
+      describeFile,
+      `import { describe, test } from 'node:test';\ndescribe('suite', () => {\n  test('a', () => {});\n  test('b', () => {});\n});\n`,
+      'utf8'
+    );
+    assert.equal(
+      extractTopLevelTestPatterns(describeFile),
+      null,
+      'extractTopLevelTestPatterns must bail out cleanly to null on describe(...)'
+    );
+
+    const dynamicFile = path.join(tmpDir, 'dynamic.test.ts');
+    fs.writeFileSync(
+      dynamicFile,
+      `import test from 'node:test';\nconst name = 'dyn';\ntest(name, () => {});\ntest('static', () => {});\n`,
+      'utf8'
+    );
+    assert.equal(
+      extractTopLevelTestPatterns(dynamicFile),
+      null,
+      'extractTopLevelTestPatterns must bail out cleanly to null on dynamic test titles'
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // CLI argument parser supports --bail/-b, per-test timeouts, slow-review budgets, and rejects malformed flags
+  const parsedBail = parseCliArgs([
+    '--group=fast',
+    '--bail',
+    '--workers=4',
+    '-v',
+    '--test-timeout-ms=30000',
+    '--slow-test-ms=8000',
+    '--fail-on-slow',
+  ]);
   assert.equal(parsedBail.bail, true);
+  assert.equal(parsedBail.failOnSlow, true);
   assert.equal(parsedBail.verbose, true);
   assert.equal(parsedBail.workers, 4);
+  assert.equal(parsedBail.testTimeoutMs, 30000);
+  assert.equal(parsedBail.slowTestMs, 8000);
   assert.deepEqual(parsedBail.groups, ['fast']);
   assert.equal(parseCliArgs(['-b']).bail, true);
+  assert.equal(parseCliArgs(['--test-timeout-ms=0']).testTimeoutMs, 0);
   assert.throws(() => parseCliArgs(['--unknown-flag']), /Unknown CLI option/);
   assert.throws(() => parseCliArgs(['--workers=0']), /Invalid --workers/);
+  assert.throws(() => parseCliArgs(['--test-timeout-ms=-1']), /Invalid --test-timeout-ms/);
+  assert.throws(() => parseCliArgs(['--slow-test-ms=-5']), /Invalid --slow-test-ms/);
+
+  // Per-test time budgets apply distinct fast vs heavy tutorial defaults and honor explicit overrides
+  const fastBudget = resolveTestTimeBudgetMs('src/capygame/services/RepoContracts.test.ts');
+  assert.equal(fastBudget.timeoutMs, DEFAULT_FAST_TEST_TIMEOUT_MS);
+  assert.equal(fastBudget.slowReviewMs, DEFAULT_FAST_SLOW_REVIEW_MS);
+  const heavyBudget = resolveTestTimeBudgetMs(HEAVY_TUTORIAL_SUITES[0]);
+  assert.equal(heavyBudget.timeoutMs, DEFAULT_HEAVY_TEST_TIMEOUT_MS);
+  assert.equal(heavyBudget.slowReviewMs, DEFAULT_HEAVY_SLOW_REVIEW_MS);
+  const overrideBudget = resolveTestTimeBudgetMs(HEAVY_TUTORIAL_SUITES[0], {
+    testTimeoutMs: 15000,
+    slowTestMs: 5000,
+  });
+  assert.deepEqual(overrideBudget, { timeoutMs: 15000, slowReviewMs: 5000 });
 
   // Audio-only change runs both AudioSynthesisMath.test.ts and AudioAndNativeBridge.test.ts
   assert.deepEqual(selectTestSuitesForFiles(['src/capygame/services/AudioService.ts']).suites, [
@@ -2168,22 +2366,23 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
 
   // M3A / F12: Chunk headroom, lazy planet/spaceship chunks, test-changed routing & F12-T2-05 boundary check
   assert.ok(
-    viteSrc.includes("'worker-capytorio-belt'") &&
-      viteSrc.includes("'worker-capytorio-env'") &&
+    viteSrc.includes("'worker-capytorio-networks'") &&
+      viteSrc.includes("'worker-capytorio-sim-subsystems'") &&
+      viteSrc.includes("'worker-capytorio-sim'") &&
       viteSrc.includes("'feature-capytorio-tutorial-planet-lava'") &&
       viteSrc.includes("'feature-capytorio-tutorial-planet-zappy'") &&
       viteSrc.includes("'feature-capytorio-tutorial-planet-swamp'") &&
       viteSrc.includes("'feature-capytorio-tutorial-planet-penguin'") &&
       viteSrc.includes("'feature-capytorio-tutorial-spaceship'") &&
       viteSrc.includes('/src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialBase'),
-    'vite.config.ts must define worker-capytorio-belt/env, all 5 lazy planet/spaceship tutorial chunks, and route CapytorioPlanetTutorialBase to tutorial-core'
+    'vite.config.ts must define worker-capytorio-networks/sim-subsystems/sim, all 5 lazy planet/spaceship tutorial chunks, and route CapytorioPlanetTutorialBase to tutorial-core'
   );
   assert.ok(
-    preflightSrc.includes("'worker-capytorio-belt-'") &&
-      preflightSrc.includes("'worker-capytorio-env-'") &&
+    preflightSrc.includes("'worker-capytorio-networks-'") &&
+      preflightSrc.includes("'worker-capytorio-sim-'") &&
       preflightSrc.includes("'feature-capytorio-tutorial-planet-lava-'") &&
       preflightSrc.includes("'feature-capytorio-tutorial-planet-zappy-'"),
-    'verify-playstore-readiness.mjs esmSmokePrefixes must register worker-capytorio-belt/env and Wave 1 planet tutorial chunks'
+    'verify-playstore-readiness.mjs esmSmokePrefixes must register worker-capytorio-networks/sim and Wave 1 planet tutorial chunks'
   );
   assert.deepEqual(
     selectTestSuitesForFiles([
@@ -2643,6 +2842,35 @@ test('pr-review-gate.yml enforces strict 100% AI readiness auto-merge, fork bloc
   assert.ok(gateWf.includes("pr.head?.repo?.full_name === `${owner}/${repo}`"), 'must restrict auto-merge to same-repo PRs');
   assert.ok(gateWf.includes("labelNames.has('review:owner-required')"), 'must support explicit human intervention hold via review:owner-required');
   assert.ok(gateWf.includes('PR Readiness Score:'), 'must require 100% PR Readiness Score');
+  assert.ok(
+    gateWf.includes('hasUnwrappedModifiedFiles') &&
+      gateWf.includes('hasModifiedFilesBeforeReadiness') &&
+      gateWf.includes(".replace(/`[^`\\n]*`/g, '')"),
+    'must require Modified Files to be hidden inside <details> at the end after PR Readiness Score'
+  );
+  // Behavioral check: inline-code `<details>` before a bare `### Modified Files` must not bypass detection
+  const sampleBypassBody = [
+    '## Summary',
+    '- Mention `<details>` inline.',
+    '### Modified Files',
+    '- foo.ts',
+    '## Human Testing',
+    '1. Test.',
+    '### PR Readiness Score: 100%',
+    '<details>',
+    '<summary>PR Readiness Checklist</summary>',
+    '- **100%** — ok',
+    '</details>',
+  ].join('\n');
+  const strippedBypass = sampleBypassBody
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/`[^`\n]*`/g, '')
+    .replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, '');
+  assert.equal(
+    /^#{1,4}\s+Modified Files\b/mi.test(strippedBypass),
+    true,
+    'Inline-code `<details>` must not hide a bare ### Modified Files heading from review-gate'
+  );
   assert.ok(gateWf.includes('github.rest.pulls.merge'), 'must auto-merge 100% ready PRs as github-actions[bot]');
   assert.ok(
     gateWf.includes("safeDispatch('deploy-branch.yml'") &&
@@ -2680,6 +2908,10 @@ test('pr-review-gate.yml enforces strict 100% AI readiness auto-merge, fork bloc
   assert.ok(agentsSrc.includes('pr-review-gate.yml'), 'AGENTS.md must document pr-review-gate.yml');
   assert.ok(agentsSrc.includes('review:owner-required'), 'AGENTS.md must document review:owner-required hold');
   assert.ok(agentsSrc.includes('PR Readiness Score:'), 'AGENTS.md must document PR Readiness Score');
+  assert.ok(
+    agentsSrc.includes('<details><summary>Modified Files</summary>'),
+    'AGENTS.md must document hiding Modified Files behind a <details> tag'
+  );
   assert.ok(
     agentsSrc.includes('ec566d37-5975-45ad-93ae-80e6e32daaa5'),
     'AGENTS.md must document Antigravity session links on PRs'
@@ -2719,5 +2951,86 @@ test('exported unit tests never embed preview-scope URLs rewritten by rebrand-pe
   );
 });
 /* capy-dev-only:end */
+
+test('Vite 8 Rolldown build optimizations: direct lucide-react icon exports, DogPhysicsBridge worker stub parity, and fresh manifest guard', async () => {
+  const root = process.cwd();
+  const viteSrc = fs.readFileSync(path.resolve(root, 'vite.config.ts'), 'utf8');
+  assert.ok(viteSrc.includes('lucideDirectImportsPlugin'), 'vite.config.ts must wire lucideDirectImportsPlugin');
+  assert.ok(viteSrc.includes('skipNestedDogWorkerPlugin'), 'vite.config.ts must wire skipNestedDogWorkerPlugin');
+  assert.ok(viteSrc.includes('isCatalogManifestFresh'), 'vite.config.ts must guard catalog-manifest rebuilds by mtime');
+  assert.ok(viteSrc.includes('reportCompressedSize: false'), 'vite.config.ts must disable redundant gzip size reporting');
+  assert.ok(
+    viteSrc.includes('includeDependenciesRecursively: false'),
+    'vite.config.ts Rolldown codeSplitting must preserve non-recursive Rollup chunk boundaries'
+  );
+
+  // Worker stub must match every public method on CapytorioDogPhysicsBridge and disable nested workers cleanly
+  const { CapytorioDogPhysicsBridge } = await import('../capytorio/dogs/CapytorioDogPhysicsBridge');
+  const { CapytorioDogPhysicsBridge: WorkerStub } = await import(
+    '../capytorio/dogs/CapytorioDogPhysicsBridgeWorkerStub'
+  );
+  const realMethods = Object.getOwnPropertyNames(CapytorioDogPhysicsBridge.prototype)
+    .filter((name) => name !== 'constructor' && !name.startsWith('ensure') && !name.startsWith('clear') && !name.startsWith('schedule') && !name.startsWith('terminate'))
+    .sort();
+  const stubMethods = Object.getOwnPropertyNames(WorkerStub.prototype)
+    .filter((name) => name !== 'constructor')
+    .sort();
+  assert.deepEqual(
+    stubMethods,
+    realMethods,
+    'CapytorioDogPhysicsBridgeWorkerStub must expose the exact same public method set as CapytorioDogPhysicsBridge'
+  );
+  const stub = new WorkerStub();
+  assert.equal(stub.isAvailable(), false);
+  assert.equal(stub.isActive(), false);
+  assert.equal(stub.getCompletedStepCount(), 0);
+  assert.equal(stub.takeCompletedBuffer(), null);
+  assert.equal(stub.acquireWriteBuffer(), null);
+  assert.equal(stub.dispatchBuffer(new Float32Array(0)), false);
+
+  // Every named import from 'lucide-react' in src/ must resolve in lucide-react's ESM barrel
+  const lucideEntry = path.resolve(root, 'node_modules/lucide-react/dist/esm/lucide-react.mjs');
+  if (fs.existsSync(lucideEntry)) {
+    const barrelSrc = fs.readFileSync(lucideEntry, 'utf8');
+    const knownExports = new Set<string>();
+    const exportLineRe = /^export\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"];?$/gm;
+    let m: RegExpExecArray | null;
+    while ((m = exportLineRe.exec(barrelSrc))) {
+      for (const rawSpec of m[1].split(',')) {
+        const spec = rawSpec.trim();
+        if (!spec) continue;
+        const asMatch = /^(\w+)\s+as\s+(\w+)$/.exec(spec);
+        knownExports.add(asMatch ? asMatch[2] : spec);
+      }
+    }
+    const missing: string[] = [];
+    const importRe = /import\s*\{([^}]+)\}\s*from\s*['"]lucide-react['"]/g;
+    const walkSrc = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walkSrc(full);
+        else if (entry.isFile() && /\.(?:ts|tsx)$/.test(entry.name)) {
+          const code = fs.readFileSync(full, 'utf8');
+          if (!code.includes('lucide-react')) continue;
+          let im: RegExpExecArray | null;
+          importRe.lastIndex = 0;
+          while ((im = importRe.exec(code))) {
+            for (const rawSpec of im[1].split(',')) {
+              const spec = rawSpec.trim();
+              if (!spec || spec.startsWith('type ')) continue;
+              const asMatch = /^(\w+)\s+as\s+(\w+)$/.exec(spec);
+              const orig = asMatch ? asMatch[1] : spec;
+              if (!knownExports.has(orig)) {
+                missing.push(`${path.relative(root, full)}:${orig}`);
+              }
+            }
+          }
+        }
+      }
+    };
+    walkSrc(path.resolve(root, 'src'));
+    assert.deepEqual(missing, [], `Unresolved lucide-react icon exports found: ${missing.join(', ')}`);
+  }
+});
 
 

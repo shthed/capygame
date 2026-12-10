@@ -52,6 +52,7 @@ export const SUITE_GROUPS = {
   ],
   capytorio: [
     'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts',
+    'src/capygame/capytorio/sim/CapytorioBeltTransportLine.test.ts',
     'src/capygame/capytorio/render/Capytorio3DRenderer.test.ts',
     'src/capygame/capytorio/render/CapytorioInstancedMachineBatcher.test.ts',
     'src/capygame/capytorio/core/CapytorioCatalogSchema.test.ts',
@@ -91,6 +92,7 @@ export const SUITE_GROUPS = {
     'src/capygame/capytorio/core/CapytorioTechListModel.test.ts',
     'src/capygame/capytorio/render/CapytorioItemVisualAudit.test.ts',
     'src/capygame/capytorio/simlab/SimLabRunner.test.ts',
+    'src/capygame/capytorio/bio/CapytorioBioWorld.test.ts',
     ...HEAVY_TUTORIAL_SUITES,
   ],
 };
@@ -126,7 +128,7 @@ export const CI_SMOKE_SUITES = [
  * `node_modules/.cache/capygame-unit-timings.json` does not yet exist.
  */
 const SUITE_WEIGHT_HINT = {
-  'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts': 230,
+  'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts': 185,
   'src/capygame/capytorio/tutorial/CapytorioStarterTutorial.test.ts': 55,
   'src/capygame/capytorio/tutorial/CapytorioCoalPowerTutorial.test.ts': 25,
   'src/capygame/capytorio/mapgen/CapytorioMapGen.test.ts': 16.0,
@@ -137,15 +139,15 @@ const SUITE_WEIGHT_HINT = {
   'src/capygame/capytorio/render/CapytorioItemVisualAudit.test.ts': 4.4,
   'src/capygame/capytorio/dogs/CapytorioSausageDogs.test.ts': 2.7,
   'src/capygame/capytorio/tutorial/CapytorioTutorialPlannerCore.test.ts': 2.4,
-  'src/capygame/capytorio/tutorial/CapytorioTutorialSpineLayout.test.ts': 35.0,
+  'src/capygame/capytorio/tutorial/CapytorioTutorialSpineLayout.test.ts': 4.0,
   'src/capygame/capytorio/tutorial/CapytorioTutorialSpaceScience.test.ts': 3.5,
   'src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorials.test.ts': 4.0,
-  'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts': 1.5,
-  'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts': 16.0,
-  'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1MultiSeed.test.ts': 45.0,
+  'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts': 17.3,
+  'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts': 13.3,
+  'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1MultiSeed.test.ts': 50.0,
   'src/capygame/capytorio/sim/CapytorioUpsAndOptimization.test.ts': 2.2,
   'src/capygame/capytorio/networks/CapytorioFluidNetwork.test.ts': 1.8,
-  'src/capygame/capytorio/networks/CapytorioTilesAndCliffs.test.ts': 7.8,
+  'src/capygame/capytorio/networks/CapytorioTilesAndCliffs.test.ts': 4.8,
   'src/capygame/capytorio/planets/CapytorioPlanetsWave1.test.ts': 1.4,
   'src/capygame/capytorio/planets/CapytorioPlanetsWave2.test.ts': 1.2,
   'src/capygame/capytorio/rail/CapytorioRailwaysAndVehicles.test.ts': 1.2,
@@ -180,6 +182,175 @@ const SUITE_WEIGHT_HINT = {
   'src/capygame/universe/UniverseTierTransitionMath.test.ts': 0.2,
   'src/capygame/capytorio/simlab/SimLabRunner.test.ts': 0.1,
 };
+
+/**
+ * Built-in per-test weight hints (seconds) for cold runs before EMA timings are cached,
+ * preventing heavy tutorial tests from clustering into the same shard on first run.
+ */
+export const HEAVY_TEST_WEIGHT_HINTS = {
+  'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts': {
+    'Science & Labs tutorial adopts completed Starter Factory, feeds Red & Green into 4 powered Labs without overriding activeTechId, gates on Military techs, then automates Military Science (seed 424242)': 56,
+    'Science & Labs tutorial adopts completed Starter Factory, feeds Red & Green into 4 powered Labs without overriding activeTechId, gates on Military techs, then automates Military Science (seed 13371337)': 48,
+    'Science & Labs tutorial auto-bootstraps Starter Factory from a fresh empty map and transitions seamlessly into Labs + Red/Green/Military Science': 42,
+    'Starter + Coal Power + Science coexistence: Science respects >= 12-tile spacing & leaves Coal Power expansion runway 100% open for post-Science boiler scaling': 34,
+    'Science Stage 3A & 3B end-to-end: Oil Gathering pumpjack naturally triggers oil_processing and delivers Blue Science to 4 Labs': 34,
+    'Science & Labs tutorial completes in Free Build Mode with 0 UFO/pocket items and supports pause, tutorialSausageDogPause sync, and Undo + Resume': 28,
+    'Science in-place scaling: re-running completed 4-color factory enters expand_in_place and splices +2 Labs and wing extensions along runways': 18,
+    'Focused Red -> Green Science autopilot tutorials complete end-to-end along the dual-sided Spine': 15,
+    'Smart Coal Power headroom audit detects constrained grids and Science runner lazily invokes Coal Power expansion before building Red & Green Labs': 3.8,
+    'Science Stage 2 detects Lab Military input port across rotated Lab arrays when re-run without Stage 1 override': 2.5,
+    'All 18 Science & Labs declarative stamps (Stages 1-3 + dedicated ingredient lines + repeatable extension slices) have valid footprints, inserter reach, and full pole coverage across all rotations and allowed mirrors': 0.4,
+  },
+  'src/capygame/capytorio/tutorial/CapytorioStarterTutorial.test.ts': {
+    'CapytorioStarterTutorialPlanner: routed belts never cut in front of Iron or Copper smelting array expansion areas': 19,
+    'CapytorioStarterTutorialRunner: never stalls in a settle-beat treadmill on a moving belt at 1x speed': 12,
+    'CapytorioStarterTutorialRunner: 1000-seed regressions (Seed 184 tunnel non-reversal & Seed 840 center-tile ore purity) produce live Inserters': 6.5,
+    'CapytorioStarterTutorialRunner: Seed 1593868273 regression completes with 100% power efficiency, 0 unpowered machines, and all 4 output chests live': 6.2,
+    'Starter Tutorial deterministic Seed 135095573 regression: zero duplicate belt tiles and all 4 output chests produce without warm-up fallback': 5.5,
+    'CapytorioStarterTutorialRunner: collects UFO items first, walks while pocket-crafting, uses 3x3 direct-insertion Electric furnaces & extendable 3-assembler Iron gear wheel line, and completes cleanly': 5.4,
+    'CapytorioStarterTutorialRunner: re-running tutorial expands existing Iron & Copper mining and smelting lines without recreating Stone or Hub': 5.0,
+    'CapytorioStarterTutorialRunner: dynamically re-routes belts around mid-run player obstacles without pausing': 4.9,
+    'CapytorioStarterTutorialRunner: never enqueues pocket crafts or drains pre-existing starter pocket stock': 4.2,
+    'CapytorioStarterTutorialPlanner: builds scalable opposing Iron and Copper mining columns on-patch and separate off-patch counter-flow double-row smelting arrays with inline buffer chests and zero direct insertion': 3.8,
+    'CapytorioStarterTutorialRunner: completes in scoped Tutorial Free Build Mode with 0 UFO items, 0 pocket items, and engine.freeBuildMode === false preserved': 3.8,
+    'CapytorioStarterTutorialRunner: completes cleanly in Free Build Mode with 0 UFO items and 0 pocket items': 3.8,
+    'CapytorioStarterTutorialRunner: never stalls smelting iron plates when existing player smelters eject directly onto a belt with empty UFO pad': 2.1,
+  },
+  'src/capygame/capytorio/tutorial/CapytorioCoalPowerTutorial.test.ts': {
+    'CapytorioCoalPowerTutorialRunner: coexists cleanly alongside a live Smart Starter Factory without overwriting existing buildings': 8.1,
+    'CapytorioCoalPowerTutorialPlanner: calculates exact Boiler Coal demand, places plant neatly halfway between Water and Coal, and scales 2->4->8 Boilers in-place until full capacity': 4.6,
+    'CapytorioCoalPowerTutorialPlanner: cleanly rejects maps missing reachable Water or Coal': 2.2,
+    'CapytorioCoalPowerTutorialRunner: never stalls in a settle-beat treadmill on a moving belt at 1x speed': 2.2,
+    'CapytorioCoalPowerTutorialRunner: does NOT try to reconnect an existing Coal Power Plant already connected to an active grid': 2.2,
+    'CapytorioCoalPowerTutorialRunner: open expansion runway scales cleanly from 1:2:4 (3.6 MW) to full 1:20:40 (36 MW) capacity with zero obstructions': 2.1,
+    'CapytorioCoalPowerTutorialRunner: builds fresh 1:2:4 (3.6 MW) Coal Power Plant, links Main Grid, and doubles in-place to 1:4:8 (7.2 MW) on 2nd run without running a new belt': 1.8,
+    'Both tutorials provide rich goal summaries and action design thoughts for every planned step': 1.8,
+    'CapytorioCoalPowerTutorialRunner: builds a 6-drill dual-lane Coal mining site and cuts hero walking distance with single-circuit build order': 1.7,
+    'CapytorioCoalPowerTutorialRunner: runs out long straight Water pipe runs rapidly at 1x speed in both Free Build and survival modes': 1.6,
+  },
+  'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts': {
+    'F13-T1-02/05 & F13-T2-01/02: Lava World seed 1337 placement, big_mining_drill enforcement, 5-fluid segregation, DirectorBar, undo/resume & idempotent adoption': 7.1,
+    'F14-T1-02/05 & F14-T2-02/03/04: Zappy World seed 1337 placement, 100% lightning shield, 5 fluids, recipe gating, DirectorBar & idempotent adoption': 4.2,
+    'Engine Regression: Recycler salvage emits craft-item trigger unlocking holmium_processing in survival mode': 0.52,
+    'Engine Regression: Recycler inspect status reports Working (not Full) with all 12 scrap outputs partially filled': 0.47,
+    'F13-T2-03: Off-planet surface rejection, wrong-surface runner guard & survival tech gate on Lava World': 0.29,
+    'Regression: CapytorioSpoilageSystem spoils spoilable fuel in steam_engine while zero-inventory entities fast-return safely and idle scrap recycler is not falsely Full': 0.27,
+    'Regression: CapytorioPlanetTutorialBase batches step history and undoLastStep cleanly removes machines even on pre-saturated undoStack': 0.25,
+  },
+  'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1MultiSeed.test.ts': {
+    'F14-T1-04: Zappy World seed 1337 full 180s storm harvest & calm-phase accumulator survival': 22.0,
+    'F13-T1-03b: Lava World multi-seed adaptation on seed 2026': 10.8,
+    'F13-T1-04 & F13-T2-04: Lava World seed 1337 full 120s steady-state stone-drain & survival power soak': 8.2,
+    'F13-T1-03c: Lava World multi-seed adaptation on seed 424242 (far lava shore d=127t)': 7.8,
+    'F13-T2-05: Lava World mid-run abort/reset and seed 42 serialize/hydrate 30s crafting continuity': 7.4,
+    'F14-T1-03a & F14-T2-02: Zappy World multi-seed island adaptation & full lightning audit on seed 42': 7.1,
+    'F14-T1-03b: Zappy World multi-seed island adaptation on seed 2026': 6.3,
+    'F14-T1-03c: Zappy World multi-seed island adaptation on seed 13371337 (15x15 max square)': 6.1,
+    'F14-T2-01: Zappy World seed 1337 prolonged 500-scrap surge anti-deadlock soak': 6.0,
+    'F13-T1-03a: Lava World multi-seed adaptation on seed 42': 5.4,
+  },
+};
+
+/**
+ * Heavy tests that share serialized in-memory/disk factory checkpoints and therefore
+ * run much faster when co-located in the same worker shard (Node executes matched
+ * tests in file declaration order, so downstream tests reuse upstream checkpoints
+ * without rebuilding prerequisite stages). Each test still self-bootstraps when run solo.
+ */
+export const HEAVY_TEST_AFFINITY_GROUPS = {
+  'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts': [
+    [
+      'Starter + Coal Power + Science coexistence: Science respects >= 12-tile spacing & leaves Coal Power expansion runway 100% open for post-Science boiler scaling',
+      'Science Stage 3A & 3B end-to-end: Oil Gathering pumpjack naturally triggers oil_processing and delivers Blue Science to 4 Labs',
+      'Science in-place scaling: re-running completed 4-color factory enters expand_in_place and splices +2 Labs and wing extensions along runways',
+    ],
+  ],
+  'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1MultiSeed.test.ts': [
+    [
+      'F14-T1-04: Zappy World seed 1337 full 180s storm harvest & calm-phase accumulator survival',
+      'F14-T2-01: Zappy World seed 1337 prolonged 500-scrap surge anti-deadlock soak',
+    ],
+  ],
+};
+
+export function groupHeavyPoolEntriesByAffinity(entries) {
+  const affinityIndex = new Map();
+  for (const [file, groups] of Object.entries(HEAVY_TEST_AFFINITY_GROUPS)) {
+    for (let g = 0; g < groups.length; g++) {
+      const groupId = `${file}#affinity-${g}`;
+      for (const label of groups[g]) {
+        affinityIndex.set(`${file}::${label}`, groupId);
+      }
+    }
+  }
+  const grouped = [];
+  const bucketsByGroupId = new Map();
+  for (const item of entries) {
+    const groupId = affinityIndex.get(`${item.file}::${item.label}`);
+    if (!groupId) {
+      grouped.push({
+        files: [item.file],
+        patterns: [item.pattern],
+        weight: item.weight,
+      });
+      continue;
+    }
+    let grp = bucketsByGroupId.get(groupId);
+    if (!grp) {
+      grp = { files: [], patterns: [], weight: 0 };
+      bucketsByGroupId.set(groupId, grp);
+      grouped.push(grp);
+    }
+    if (!grp.files.includes(item.file)) grp.files.push(item.file);
+    grp.patterns.push(item.pattern);
+    grp.weight += item.weight;
+  }
+  return grouped;
+}
+
+export const DEFAULT_FAST_TEST_TIMEOUT_MS = 45_000;
+export const DEFAULT_HEAVY_TEST_TIMEOUT_MS = 120_000;
+export const DEFAULT_FAST_SLOW_REVIEW_MS = 10_000;
+export const DEFAULT_HEAVY_SLOW_REVIEW_MS = 30_000;
+
+function parseOptionalNonNegIntEnv(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return undefined;
+  const parsed = Number.parseInt(String(raw).trim(), 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+export function resolveTestTimeBudgetMs(relFile, options = {}) {
+  const isHeavy = HEAVY_TUTORIAL_SET.has(relFile);
+  const envTimeout = parseOptionalNonNegIntEnv(process.env.CAPY_TEST_TIMEOUT_MS);
+  const envSlow = parseOptionalNonNegIntEnv(process.env.CAPY_SLOW_TEST_MS);
+  const isFullSeedSoak = process.env.CAPY_TUTORIAL_FULL_SEEDS === '1';
+
+  let timeoutMs;
+  if (typeof options.testTimeoutMs === 'number' && Number.isFinite(options.testTimeoutMs) && options.testTimeoutMs >= 0) {
+    timeoutMs = Math.floor(options.testTimeoutMs);
+  } else if (envTimeout !== undefined) {
+    timeoutMs = envTimeout;
+  } else if (isFullSeedSoak) {
+    // 300/1000-seed soaks intentionally loop hundreds of seeds inside one test; disable default cap unless overridden
+    timeoutMs = 0;
+  } else {
+    timeoutMs = isHeavy ? DEFAULT_HEAVY_TEST_TIMEOUT_MS : DEFAULT_FAST_TEST_TIMEOUT_MS;
+  }
+
+  let slowReviewMs;
+  if (typeof options.slowTestMs === 'number' && Number.isFinite(options.slowTestMs) && options.slowTestMs >= 0) {
+    slowReviewMs = Math.floor(options.slowTestMs);
+  } else if (envSlow !== undefined) {
+    slowReviewMs = envSlow;
+  } else if (isFullSeedSoak) {
+    slowReviewMs = 0;
+  } else {
+    slowReviewMs = isHeavy ? DEFAULT_HEAVY_SLOW_REVIEW_MS : DEFAULT_FAST_SLOW_REVIEW_MS;
+  }
+
+  return { timeoutMs, slowReviewMs };
+}
+
 const DEFAULT_SUITE_WEIGHT = 0.25;
 const TIMING_CACHE_REL_PATH = path.join('node_modules', '.cache', 'capygame-unit-timings.json');
 const MIN_LOAD_SEC_PER_AUTO_WORKER = 1.5;
@@ -459,7 +630,23 @@ export function extractTopLevelTestPatterns(filePath) {
   return results.length >= 2 ? results : null;
 }
 
-function buildWorkUnits(uniqueFiles, effectiveWorkers, timingCache) {
+function resolveHeavyTestWeight(file, entry, cachedTests, fallbackPerTest) {
+  const cached =
+    cachedTests[entry.label] ?? (entry.altLabel ? cachedTests[entry.altLabel] : undefined);
+  if (typeof cached === 'number' && Number.isFinite(cached) && cached > 0) {
+    return cached;
+  }
+  const hints = HEAVY_TEST_WEIGHT_HINTS[file];
+  if (hints) {
+    const hinted = hints[entry.label] ?? (entry.altLabel ? hints[entry.altLabel] : undefined);
+    if (typeof hinted === 'number' && Number.isFinite(hinted) && hinted > 0) {
+      return hinted;
+    }
+  }
+  return fallbackPerTest;
+}
+
+export function buildWorkUnits(uniqueFiles, effectiveWorkers, timingCache) {
   const weightOverrides = timingCache?.suites ?? null;
   const heavyTestTimings = timingCache?.heavyTests ?? {};
   const allowSharding = effectiveWorkers >= 2 && process.env.CAPY_NO_SHARD !== '1';
@@ -468,41 +655,120 @@ function buildWorkUnits(uniqueFiles, effectiveWorkers, timingCache) {
 
   const shardedUnits = [];
   const unshardedFiles = [];
+  const heavyPoolEntries = [];
+  const heavyPoolFiles = [];
   let hasShardedTutorial = false;
 
+  // 1. Collect all eligible heavy tutorial suites for unified cross-file test-level LPT sharding.
+  // Packing anchored patterns from Starter + CoalPower + Science into shared worker units avoids
+  // paying redundant tsx/engine cold boots while giving near-100% load balance on 2..12 cores.
+  const heavyFilesInRun = allowSharding
+    ? uniqueFiles.filter((f) => HEAVY_TUTORIAL_SET.has(f))
+    : [];
+  const heavyGlobalPatterns = new Set();
+  let heavyCrossFileCollision = false;
+
+  if (heavyFilesInRun.length > 0) {
+    for (const file of heavyFilesInRun) {
+      const entries = extractTopLevelTestPatterns(file);
+      if (!entries || entries.length < 2) {
+        heavyCrossFileCollision = true;
+        break;
+      }
+      const fileWeight = resolveSuiteWeight(file, weightOverrides);
+      const cachedTests = heavyTestTimings[file] ?? {};
+      const fallbackPerTest = Math.max(0.2, fileWeight / entries.length);
+      for (const entry of entries) {
+        if (heavyGlobalPatterns.has(entry.pattern)) {
+          heavyCrossFileCollision = true;
+          break;
+        }
+        heavyGlobalPatterns.add(entry.pattern);
+        heavyPoolEntries.push({
+          file,
+          label: entry.label,
+          pattern: entry.pattern,
+          weight: resolveHeavyTestWeight(file, entry, cachedTests, fallbackPerTest),
+        });
+      }
+      if (heavyCrossFileCollision) break;
+      heavyPoolFiles.push(file);
+    }
+  }
+
+  const pooledHeavyFileSet = new Set();
+  if (!heavyCrossFileCollision && heavyPoolEntries.length >= 2) {
+    const packableItems = groupHeavyPoolEntriesByAffinity(heavyPoolEntries);
+    const totalHeavyWeight = packableItems.reduce((sum, item) => sum + item.weight, 0);
+    // Keep unit count high enough for dynamic work-stealing on slow/variant seeds,
+    // yet low enough to avoid excessive tsx/engine cold-start overhead.
+    const maxUnitsForPool = Math.min(packableItems.length, effectiveWorkers * 2);
+    const weightBasedUnits = Math.ceil(totalHeavyWeight / Math.max(18, targetBucketLoad * 0.45));
+    const bucketCount = Math.max(
+      Math.min(effectiveWorkers, packableItems.length),
+      Math.min(maxUnitsForPool, Math.max(effectiveWorkers, weightBasedUnits))
+    );
+
+    const buckets = Array.from({ length: bucketCount }, () => ({
+      files: new Set(),
+      patterns: [],
+      load: 0,
+    }));
+
+    packableItems.sort((a, b) => b.weight - a.weight);
+    for (const item of packableItems) {
+      let lightest = buckets[0];
+      for (let i = 1; i < buckets.length; i++) {
+        if (buckets[i].load < lightest.load) lightest = buckets[i];
+      }
+      for (const f of item.files) lightest.files.add(f);
+      for (const p of item.patterns) lightest.patterns.push(p);
+      lightest.load += item.weight;
+    }
+
+    const nonEmptyBuckets = buckets.filter((b) => b.patterns.length > 0);
+    if (nonEmptyBuckets.length >= 2) {
+      hasShardedTutorial = true;
+      for (const f of heavyPoolFiles) pooledHeavyFileSet.add(f);
+      for (const b of nonEmptyBuckets) {
+        shardedUnits.push({
+          files: Array.from(b.files),
+          patterns: b.patterns,
+          weight: Math.max(0.5, b.load),
+        });
+      }
+    }
+  }
+
   for (const file of uniqueFiles) {
+    if (pooledHeavyFileSet.has(file)) continue;
     const fileWeight = resolveSuiteWeight(file, weightOverrides);
     const isHeavyTutorial = HEAVY_TUTORIAL_SET.has(file);
-    const minShardWeight = isHeavyTutorial ? 20 : 4;
+    const minShardWeight = isHeavyTutorial ? 10 : 4;
     const shouldTryShard =
       allowSharding &&
-      fileWeight > Math.max(minShardWeight, targetBucketLoad * (isHeavyTutorial ? 0.65 : 0.75));
+      fileWeight > Math.max(minShardWeight, targetBucketLoad * (isHeavyTutorial ? 0.5 : 0.75));
 
     if (shouldTryShard) {
       const entries = extractTopLevelTestPatterns(file);
       if (entries && entries.length >= 2) {
         const desiredShards = Math.ceil(
-          fileWeight / Math.max(isHeavyTutorial ? 20 : 4, targetBucketLoad * 0.55)
+          fileWeight / Math.max(isHeavyTutorial ? 15 : 4, targetBucketLoad * 0.55)
         );
         const maxShards = Math.min(entries.length, Math.max(effectiveWorkers, 4));
         const shardCount = Math.max(2, Math.min(maxShards, desiredShards));
         const cachedTests = heavyTestTimings[file] ?? {};
         const fallbackPerTest = fileWeight / entries.length;
-        const hasCachedTests = Object.keys(cachedTests).length > 0;
+        const hasWeights =
+          Object.keys(cachedTests).length > 0 || Boolean(HEAVY_TEST_WEIGHT_HINTS[file]);
         const shards = Array.from({ length: shardCount }, () => ({ patterns: [], load: 0 }));
 
-        if (hasCachedTests) {
+        if (hasWeights) {
           const weightedEntries = entries
-            .map((entry) => {
-              const cached =
-                cachedTests[entry.label] ??
-                (entry.altLabel ? cachedTests[entry.altLabel] : undefined);
-              const weight =
-                typeof cached === 'number' && Number.isFinite(cached) && cached > 0
-                  ? cached
-                  : fallbackPerTest;
-              return { entry, weight };
-            })
+            .map((entry) => ({
+              entry,
+              weight: resolveHeavyTestWeight(file, entry, cachedTests, fallbackPerTest),
+            }))
             .sort((a, b) => b.weight - a.weight);
 
           for (const { entry, weight } of weightedEntries) {
@@ -553,31 +819,64 @@ function buildWorkUnits(uniqueFiles, effectiveWorkers, timingCache) {
   return { units, hasShardedTutorial, hasShardedUnits: shardedUnits.length > 0 };
 }
 
-async function runWorkerBatch(files, verbose, bail = false) {
+async function runWorkerBatch(files, verbose, bail = false, budgetOpts = {}) {
   const { run } = await import('node:test');
   const t0 = performance.now();
   let pass = 0;
   let fail = 0;
   let skipped = 0;
   const failures = [];
+  const slowTests = [];
   const fileDurationMs = {};
   const heavyTestDurationMs = {};
 
   let abortedByBail = false;
+  // Pass node:test timeout for async tests using the max per-test timeout across files in this batch
+  const batchMaxTimeoutMs = files.reduce((max, f) => {
+    const { timeoutMs } = resolveTestTimeBudgetMs(f, budgetOpts);
+    return timeoutMs > max ? timeoutMs : max;
+  }, 0);
   const stream = run({
     files: files.map((f) => path.resolve(process.cwd(), f)),
     isolation: 'none',
+    ...(batchMaxTimeoutMs > 0 ? { timeout: batchMaxTimeoutMs } : {}),
+  });
+  if (typeof process.send === 'function') {
+    process.send({
+      type: 'worker:ready',
+      batchMaxTimeoutMs,
+      files,
+    });
+  }
+
+  stream.on('test:start', (ev) => {
+    if (ev.nesting !== 0 || !ev.name) return;
+    const relFile = ev.file ? path.relative(process.cwd(), ev.file).replace(/\\/g, '/') : '';
+    const { timeoutMs } = resolveTestTimeBudgetMs(relFile, budgetOpts);
+    if (typeof process.send === 'function') {
+      process.send({
+        type: 'test:start',
+        file: relFile,
+        name: ev.name,
+        timeoutMs,
+      });
+    }
   });
 
   stream.on('test:pass', (ev) => {
     const relFile = ev.file ? path.relative(process.cwd(), ev.file).replace(/\\/g, '/') : '';
     const dur = typeof ev.details?.duration_ms === 'number' ? ev.details.duration_ms : 0;
 
-    if (ev.nesting === 0 && relFile) {
-      fileDurationMs[relFile] = (fileDurationMs[relFile] ?? 0) + dur;
-      if (HEAVY_TUTORIAL_SET.has(relFile) && ev.name && dur > 0) {
-        if (!heavyTestDurationMs[relFile]) heavyTestDurationMs[relFile] = {};
-        heavyTestDurationMs[relFile][normalizeHeavyTestTimingKey(ev.name)] = dur;
+    if (ev.nesting === 0) {
+      if (typeof process.send === 'function') {
+        process.send({ type: 'test:end' });
+      }
+      if (relFile) {
+        fileDurationMs[relFile] = (fileDurationMs[relFile] ?? 0) + dur;
+        if (HEAVY_TUTORIAL_SET.has(relFile) && ev.name && dur > 0) {
+          if (!heavyTestDurationMs[relFile]) heavyTestDurationMs[relFile] = {};
+          heavyTestDurationMs[relFile][normalizeHeavyTestTimingKey(ev.name)] = dur;
+        }
       }
     }
 
@@ -586,7 +885,43 @@ async function runWorkerBatch(files, verbose, bail = false) {
       skipped++;
       return;
     }
+
+    const { timeoutMs, slowReviewMs } = resolveTestTimeBudgetMs(relFile, budgetOpts);
+    if (ev.nesting === 0 && timeoutMs > 0 && dur > timeoutMs) {
+      fail++;
+      const failure = {
+        file: relFile,
+        name: ev.name,
+        message: `Test exceeded per-test time limit (${(timeoutMs / 1000).toFixed(2)}s; took ${(dur / 1000).toFixed(2)}s) and is flagged for review. Run with --test-timeout-ms=0 to debug without timeout.`,
+      };
+      failures.push(failure);
+      slowTests.push({
+        file: relFile,
+        name: ev.name,
+        ms: dur,
+        budgetMs: timeoutMs,
+        timedOut: true,
+      });
+      if (bail && !abortedByBail) {
+        abortedByBail = true;
+        if (typeof process.send === 'function') {
+          process.send({ type: 'bail', failure });
+        }
+      }
+      return;
+    }
+
     pass++;
+    if (ev.nesting === 0 && dur > 0) {
+      if (slowReviewMs > 0 && dur >= slowReviewMs) {
+        slowTests.push({
+          file: relFile,
+          name: ev.name,
+          ms: dur,
+          budgetMs: slowReviewMs,
+        });
+      }
+    }
     if (verbose) {
       const ms = typeof ev.details?.duration_ms === 'number' ? `${ev.details.duration_ms.toFixed(0)}ms` : '';
       console.log(`  ok - ${ev.name} ${ms}`);
@@ -596,8 +931,13 @@ async function runWorkerBatch(files, verbose, bail = false) {
   stream.on('test:fail', (ev) => {
     const relFile = ev.file ? path.relative(process.cwd(), ev.file).replace(/\\/g, '/') : '';
     const dur = typeof ev.details?.duration_ms === 'number' ? ev.details.duration_ms : 0;
-    if (ev.nesting === 0 && relFile) {
-      fileDurationMs[relFile] = (fileDurationMs[relFile] ?? 0) + dur;
+    if (ev.nesting === 0) {
+      if (typeof process.send === 'function') {
+        process.send({ type: 'test:end' });
+      }
+      if (relFile) {
+        fileDurationMs[relFile] = (fileDurationMs[relFile] ?? 0) + dur;
+      }
     }
 
     const err = ev.details?.error;
@@ -637,6 +977,7 @@ async function runWorkerBatch(files, verbose, bail = false) {
       skipped,
       ms,
       failures,
+      slowTests,
       files,
       fileDurationMs,
       heavyTestDurationMs,
@@ -654,12 +995,12 @@ export async function runUnitTestFiles(files, options = {}) {
   const uniqueFiles = Array.from(new Set(files));
   if (uniqueFiles.length === 0) {
     console.log('[unit-tests] No suites selected (0 tests).');
-    return { ok: true, pass: 0, fail: 0, skipped: 0, ms: 0 };
+    return { ok: true, pass: 0, fail: 0, skipped: 0, ms: 0, slowTests: [] };
   }
 
   const timingCache = loadTimingCache();
   const cores = Math.max(1, os.availableParallelism());
-  const cpuCap = cores <= 2 ? cores : Math.min(cores - 1, 10);
+  const cpuCap = cores <= 2 ? cores : Math.min(cores - 1, 12);
   const totalEstimatedSec = uniqueFiles.reduce(
     (sum, f) => sum + resolveSuiteWeight(f, timingCache.suites),
     0
@@ -673,6 +1014,15 @@ export async function runUnitTestFiles(files, options = {}) {
       : autoWorkers;
   const verbose = Boolean(options.verbose);
   const bail = Boolean(options.bail);
+  const failOnSlow = Boolean(options.failOnSlow);
+  const testTimeoutMs =
+    typeof options.testTimeoutMs === 'number' && Number.isFinite(options.testTimeoutMs) && options.testTimeoutMs >= 0
+      ? Math.floor(options.testTimeoutMs)
+      : undefined;
+  const slowTestMs =
+    typeof options.slowTestMs === 'number' && Number.isFinite(options.slowTestMs) && options.slowTestMs >= 0
+      ? Math.floor(options.slowTestMs)
+      : undefined;
 
   const { units, hasShardedTutorial, hasShardedUnits } = buildWorkUnits(
     uniqueFiles,
@@ -687,6 +1037,17 @@ export async function runUnitTestFiles(files, options = {}) {
     ...process.env,
     NODE_COMPILE_CACHE: compileCacheDir,
   };
+
+  // Share serialized tutorial setup checkpoints across sharded workers for this run only
+  let tutorialCheckpointDir = null;
+  if (hasShardedTutorial && !childEnv.CAPY_TUTORIAL_CHECKPOINT_DIR) {
+    try {
+      tutorialCheckpointDir = fs.mkdtempSync(path.join(os.tmpdir(), 'capygame-tut-cp-'));
+      childEnv.CAPY_TUTORIAL_CHECKPOINT_DIR = tutorialCheckpointDir;
+    } catch {
+      tutorialCheckpointDir = null;
+    }
+  }
 
   // Share one deterministic seed across all virtual shards of a heavy tutorial run
   if (
@@ -711,6 +1072,8 @@ export async function runUnitTestFiles(files, options = {}) {
         '--worker',
         ...(verbose ? ['--verbose'] : []),
         ...(bail ? ['--bail'] : []),
+        ...(testTimeoutMs !== undefined ? [`--test-timeout-ms=${testTimeoutMs}`] : []),
+        ...(slowTestMs !== undefined ? [`--slow-test-ms=${slowTestMs}`] : []),
         ...unit.files,
       ];
       // Node 22 `run({ isolation: 'none' })` honors `--test-name-pattern` via process.execArgv
@@ -731,6 +1094,54 @@ export async function runUnitTestFiles(files, options = {}) {
       let summary = null;
       let stderrBuf = '';
       let stdoutBuf = '';
+      let activeTest = null;
+      let timedOutTest = null;
+      let testWatchdog = null;
+      let killFallback = null;
+      let workerBatchTimeoutMs = 0;
+
+      const clearWatchdog = () => {
+        if (testWatchdog) {
+          clearTimeout(testWatchdog);
+          testWatchdog = null;
+        }
+        if (killFallback) {
+          clearTimeout(killFallback);
+          killFallback = null;
+        }
+      };
+
+      const armWatchdog = (file, name, limitMs) => {
+        clearWatchdog();
+        if (!(limitMs > 0)) return;
+        const startedAt = performance.now();
+        testWatchdog = setTimeout(() => {
+          if (timedOutTest) return;
+          timedOutTest = {
+            file,
+            name,
+            limitMs,
+            elapsedMs: performance.now() - startedAt,
+          };
+          try {
+            child.kill('SIGTERM');
+          } catch {
+            // Ignore already-exited worker
+          }
+          killFallback = setTimeout(() => {
+            if (!child.killed) {
+              try {
+                child.kill('SIGKILL');
+              } catch {
+                // Ignore already-exited worker
+              }
+            }
+          }, 2000);
+          killFallback.unref?.();
+        }, limitMs);
+        testWatchdog.unref?.();
+      };
+
       if (!verbose) {
         child.stdout?.on('data', (chunk) => {
           stdoutBuf += chunk.toString();
@@ -741,6 +1152,45 @@ export async function runUnitTestFiles(files, options = {}) {
       }
 
       child.on('message', (msg) => {
+        if (msg && msg.type === 'worker:ready') {
+          workerBatchTimeoutMs =
+            typeof msg.batchMaxTimeoutMs === 'number' && msg.batchMaxTimeoutMs > 0
+              ? msg.batchMaxTimeoutMs
+              : 0;
+          if (workerBatchTimeoutMs > 0) {
+            // Allow +15s cold module import grace before first test finishes
+            armWatchdog(
+              unit.files[0] ?? '',
+              `worker batch (${unit.files.map((f) => path.basename(f)).join(', ')})`,
+              workerBatchTimeoutMs + 15_000
+            );
+          }
+          return;
+        }
+        if (msg && msg.type === 'test:start') {
+          const limitMs = typeof msg.timeoutMs === 'number' && msg.timeoutMs > 0 ? msg.timeoutMs : 0;
+          activeTest = {
+            file: msg.file || '',
+            name: msg.name || 'unknown test',
+            limitMs,
+          };
+          armWatchdog(activeTest.file, activeTest.name, limitMs);
+          return;
+        }
+        if (msg && msg.type === 'test:end') {
+          activeTest = null;
+          if (workerBatchTimeoutMs > 0) {
+            // Re-arm stall watchdog while next synchronous test runs before its test:start flushes
+            armWatchdog(
+              unit.files[0] ?? '',
+              `next synchronous test in ${unit.files.map((f) => path.basename(f)).join(', ')}`,
+              workerBatchTimeoutMs + 5_000
+            );
+          } else {
+            clearWatchdog();
+          }
+          return;
+        }
         if (msg && msg.type === 'bail') {
           if (!bailed) {
             bailed = true;
@@ -758,16 +1208,19 @@ export async function runUnitTestFiles(files, options = {}) {
           return;
         }
         if (msg && (msg.type === 'summary' || typeof msg.pass === 'number')) {
+          clearWatchdog();
           summary = msg;
         }
       });
 
       child.on('close', (code, signal) => {
+        clearWatchdog();
         activeChildren.delete(child);
         resolve({
-          code: code ?? (signal ? 1 : 0),
+          code: timedOutTest ? 1 : (code ?? (signal ? 1 : 0)),
           signal,
           summary,
+          timedOutTest,
           batchFiles: unit.files,
           stdoutBuf,
           stderrBuf,
@@ -786,7 +1239,17 @@ export async function runUnitTestFiles(files, options = {}) {
     slotElapsedMs[slotIdx] = performance.now() - slotStart;
   });
 
-  await Promise.all(poolSlots);
+  try {
+    await Promise.all(poolSlots);
+  } finally {
+    if (tutorialCheckpointDir) {
+      try {
+        fs.rmSync(tutorialCheckpointDir, { recursive: true, force: true });
+      } catch {
+        // Ignore cleanup errors on tmpdir
+      }
+    }
+  }
   const totalMs = performance.now() - t0;
 
   let totalPass = 0;
@@ -796,14 +1259,37 @@ export async function runUnitTestFiles(files, options = {}) {
   const slowestWorkerMs = slotElapsedMs.reduce((max, ms) => (ms > max ? ms : max), 0);
   const mergedFileSec = {};
   const mergedHeavyTestsSec = {};
+  const slowTests = [];
   const printedFailures = new Set();
 
   for (const r of results) {
     if (r.code !== 0) anyNonZero = true;
+    if (r.timedOutTest) {
+      totalFail++;
+      const t = r.timedOutTest;
+      const timeoutMsg = `Test exceeded per-test time limit (${(t.limitMs / 1000).toFixed(1)}s) and was aborted for review. Run with --test-timeout-ms=0 to debug without timeout.`;
+      const key = `${t.file}::${t.name}`;
+      if (!printedFailures.has(key)) {
+        printedFailures.add(key);
+        console.error(`\nFAIL [${t.file || 'test'}] ${t.name}\n${timeoutMsg}`);
+      }
+      slowTests.push({
+        file: t.file,
+        name: t.name,
+        ms: t.elapsedMs,
+        budgetMs: t.limitMs,
+        timedOut: true,
+      });
+    }
     if (r.summary) {
       totalPass += r.summary.pass;
       totalFail += r.summary.fail;
       totalSkipped += r.summary.skipped;
+      if (Array.isArray(r.summary.slowTests)) {
+        for (const s of r.summary.slowTests) {
+          slowTests.push(s);
+        }
+      }
       if (r.summary.fileDurationMs) {
         for (const [f, ms] of Object.entries(r.summary.fileDurationMs)) {
           if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) {
@@ -826,7 +1312,7 @@ export async function runUnitTestFiles(files, options = {}) {
         printedFailures.add(key);
         console.error(`\nFAIL [${f.file || 'test'}] ${f.name}\n${f.message}`);
       }
-    } else if (r.code !== 0 && !bailed) {
+    } else if (r.code !== 0 && !bailed && !r.timedOutTest) {
       console.error(
         `\nWorker crashed (code=${r.code}, signal=${r.signal}) for batch: ${r.batchFiles.join(', ')}`
       );
@@ -841,6 +1327,12 @@ export async function runUnitTestFiles(files, options = {}) {
       console.error(`\nFAIL [${bailFailure.file || 'test'}] ${bailFailure.name}\n${bailFailure.message}`);
     }
     if (totalFail === 0) totalFail = 1;
+  }
+
+  slowTests.sort((a, b) => b.ms - a.ms);
+  const nonTimeoutSlowTests = slowTests.filter((s) => !s.timedOut);
+  if (failOnSlow && nonTimeoutSlowTests.length > 0) {
+    totalFail += nonTimeoutSlowTests.length;
   }
 
   const ok = !anyNonZero && totalFail === 0 && !bailed;
@@ -866,14 +1358,30 @@ export async function runUnitTestFiles(files, options = {}) {
     console.log(`[unit-tests] Slowest suites: ${topSlow}${workerNote}`);
   }
 
-  return { ok, pass: totalPass, fail: totalFail, skipped: totalSkipped, ms: totalMs };
+  if (slowTests.length > 0) {
+    const reviewHeader = failOnSlow
+      ? `[unit-tests] Slow tests FAILED budget (${slowTests.length} test(s) exceeded limit):`
+      : `[unit-tests] Slow tests flagged for review (${slowTests.length} test(s) exceeded budget):`;
+    console.log(reviewHeader);
+    for (const s of slowTests) {
+      const tag = s.timedOut ? 'TIMEOUT' : `budget ${(s.budgetMs / 1000).toFixed(1)}s`;
+      console.log(
+        `  - ${(s.ms / 1000).toFixed(2)}s (${tag}) [${path.basename(s.file || 'test')}] ${s.name}`
+      );
+    }
+  }
+
+  return { ok, pass: totalPass, fail: totalFail, skipped: totalSkipped, ms: totalMs, slowTests };
 }
 
 export function parseCliArgs(args) {
   let isWorker = false;
   let verbose = false;
   let bail = false;
+  let failOnSlow = false;
   let workers = undefined;
+  let testTimeoutMs = undefined;
+  let slowTestMs = undefined;
   const groups = [];
   const explicitFiles = [];
 
@@ -885,6 +1393,8 @@ export function parseCliArgs(args) {
       verbose = true;
     } else if (arg === '--bail' || arg === '-b') {
       bail = true;
+    } else if (arg === '--fail-on-slow') {
+      failOnSlow = true;
     } else if (arg.startsWith('--group=')) {
       const value = arg.slice('--group='.length);
       if (!value) throw new Error('Missing value for --group=<name>.');
@@ -907,25 +1417,69 @@ export function parseCliArgs(args) {
         throw new Error(`Invalid --workers value: "${raw ?? ''}". Expected a positive integer.`);
       }
       workers = parsed;
+    } else if (arg.startsWith('--test-timeout-ms=')) {
+      const parsed = Number.parseInt(arg.slice('--test-timeout-ms='.length), 10);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        throw new Error(`Invalid --test-timeout-ms value: "${arg}". Expected a non-negative integer.`);
+      }
+      testTimeoutMs = parsed;
+    } else if (arg === '--test-timeout-ms') {
+      const raw = args[++i];
+      const parsed = Number.parseInt(raw ?? '', 10);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        throw new Error(`Invalid --test-timeout-ms value: "${raw ?? ''}". Expected a non-negative integer.`);
+      }
+      testTimeoutMs = parsed;
+    } else if (arg.startsWith('--slow-test-ms=')) {
+      const parsed = Number.parseInt(arg.slice('--slow-test-ms='.length), 10);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        throw new Error(`Invalid --slow-test-ms value: "${arg}". Expected a non-negative integer.`);
+      }
+      slowTestMs = parsed;
+    } else if (arg === '--slow-test-ms') {
+      const raw = args[++i];
+      const parsed = Number.parseInt(raw ?? '', 10);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        throw new Error(`Invalid --slow-test-ms value: "${raw ?? ''}". Expected a non-negative integer.`);
+      }
+      slowTestMs = parsed;
     } else if (arg.startsWith('-')) {
       throw new Error(
-        `Unknown CLI option "${arg}". Supported flags: --group=<name>, --workers=<n>, --verbose (-v), --bail (-b).`
+        `Unknown CLI option "${arg}". Supported flags: --group=<name>, --workers=<n>, --verbose (-v), --bail (-b), --test-timeout-ms=<ms>, --slow-test-ms=<ms>, --fail-on-slow.`
       );
     } else {
       explicitFiles.push(arg);
     }
   }
 
-  return { isWorker, verbose, bail, workers, groups, explicitFiles };
+  return {
+    isWorker,
+    verbose,
+    bail,
+    failOnSlow,
+    workers,
+    testTimeoutMs,
+    slowTestMs,
+    groups,
+    explicitFiles,
+  };
 }
 
 async function main() {
-  const { isWorker, verbose, bail, workers, groups, explicitFiles } = parseCliArgs(
-    process.argv.slice(2)
-  );
+  const {
+    isWorker,
+    verbose,
+    bail,
+    failOnSlow,
+    workers,
+    testTimeoutMs,
+    slowTestMs,
+    groups,
+    explicitFiles,
+  } = parseCliArgs(process.argv.slice(2));
 
   if (isWorker) {
-    await runWorkerBatch(explicitFiles, verbose, bail);
+    await runWorkerBatch(explicitFiles, verbose, bail, { testTimeoutMs, slowTestMs });
     return;
   }
 
@@ -937,7 +1491,14 @@ async function main() {
     files = [...ALL_UNIT_SUITES];
   }
 
-  const res = await runUnitTestFiles(files, { workers, verbose, bail });
+  const res = await runUnitTestFiles(files, {
+    workers,
+    verbose,
+    bail,
+    failOnSlow,
+    testTimeoutMs,
+    slowTestMs,
+  });
   if (!res.ok) {
     process.exitCode = 1;
   }

@@ -322,7 +322,8 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     if (
       file.includes('CapytorioFluidNetwork') ||
       file.includes('CapytorioFluidPipeRenderer') ||
-      file.includes('CapytorioSmartDragPlanner')
+      file.includes('CapytorioSmartDragPlanner') ||
+      file.includes('CapytorioSmartDragController')
     ) {
       add(
         'src/capygame/capytorio/networks/CapytorioFluidNetwork.test.ts',
@@ -399,6 +400,14 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       );
       continue;
     }
+    if (file.includes('CapytorioBeltTransportLine')) {
+      add(
+        'src/capygame/capytorio/sim/CapytorioBeltTransportLine.test.ts',
+        'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts',
+        'src/capygame/capytorio/render/CapytorioInstancedMachineBatcher.test.ts'
+      );
+      continue;
+    }
     if (file.includes('CapytorioSpoilageSystem')) {
       add(
         'src/capygame/capytorio/sim/CapytorioSpoilageSystem.test.ts',
@@ -408,6 +417,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     }
     if (
       file.includes('CapytorioSmartDragPlanner') ||
+      file.includes('CapytorioSmartDragController') ||
       file.includes('CapytorioHeroPathfinder') ||
       file.includes('CapytorioPlayController')
     ) {

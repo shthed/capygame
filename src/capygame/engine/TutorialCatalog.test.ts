@@ -907,7 +907,7 @@ test('PR Preview Capypedia entry: resolves GitHub repo/URL, parses Human Testing
   );
   assert.equal(resolveCapyGamePrUrl(null, { owner: 'example-owner', repo: 'capygame' }), null);
 
-  // 2. Markdown parsing lifts Human Testing & Summary, strips comments, preserves nested steps & safe links
+  // 2. Markdown parsing lifts Human Testing & Summary, strips comments, preserves nested steps, <details> disclosures & safe links
   const sampleBody = [
     '**Live Preview:** [https://example-owner.github.io/capygame/pull/53/](https://example-owner.github.io/capygame/pull/53/)',
     '<!-- internal comment -->',
@@ -916,15 +916,28 @@ test('PR Preview Capypedia entry: resolves GitHub repo/URL, parses Human Testing
     '',
     'Adds an **in-game** PR testing guide inside `Capypedia`.',
     '',
-    '### Modified Files',
-    '- [CapytorioPediaView.tsx](https://github.com/example-owner/capygame/blob/abc/src/CapytorioPediaView.tsx)',
-    '',
     '## Human Testing',
     '',
     '1. Open **Capypedia** and click the `v1.50.0` or `PR #53` badge.',
     '   - Verify the PR entry opens with the Human Testing section at the top.',
     '   - Verify clicking [GitHub](https://github.com/example-owner/capygame/pull/53) and ignoring [Bad](javascript:alert(1)).',
     '2. Check off step 1, close Capypedia, and reopen it to verify session progress persists.',
+    '',
+    '### PR Readiness Score: 100%',
+    '',
+    '<details>',
+    '<summary>PR Readiness Checklist</summary>',
+    '',
+    '- **100%** — **Automated Tests**: Verified cleanly.',
+    '',
+    '</details>',
+    '',
+    '<details>',
+    '<summary>Modified Files</summary>',
+    '',
+    '- [CapytorioPediaView.tsx](https://github.com/example-owner/capygame/blob/abc/src/CapytorioPediaView.tsx)',
+    '',
+    '</details>',
     '',
     '## Verification',
     '',
@@ -936,6 +949,31 @@ test('PR Preview Capypedia entry: resolves GitHub repo/URL, parses Human Testing
   assert.ok(parsed.humanTestingSection, 'Must extract ## Human Testing section');
   assert.equal(parsed.humanTestingSection.heading, 'Human Testing');
   assert.ok(parsed.summarySection, 'Must extract ## Summary section');
+  const humanDetailsBlocks = parsed.humanTestingSection.blocks.filter((b) => b.kind === 'details');
+  assert.equal(
+    humanDetailsBlocks.length,
+    2,
+    'Must parse both PR Readiness Checklist and trailing Modified Files <details> blocks'
+  );
+  const readinessDetails = humanDetailsBlocks.find((b) => b.summary === 'PR Readiness Checklist');
+  assert.ok(readinessDetails, 'Must parse PR Readiness Checklist <details> block cleanly');
+  const modifiedFilesDetails = humanDetailsBlocks.find((b) => b.summary === 'Modified Files');
+  assert.ok(
+    modifiedFilesDetails,
+    'Must parse trailing <details><summary>Modified Files</summary>...</details> block cleanly'
+  );
+  const modifiedFilesList = modifiedFilesDetails.blocks.find((b) => b.kind === 'list');
+  assert.ok(
+    modifiedFilesList && modifiedFilesList.kind === 'list' && modifiedFilesList.items.length === 1,
+    'Modified Files details block must preserve nested file link list'
+  );
+  assert.equal(
+    parsed.humanTestingSection.blocks.some(
+      (b) => b.kind === 'paragraph' && /<\/?(?:details|summary)\b/i.test(b.text)
+    ),
+    false,
+    'Raw <details>/<summary> HTML tags must not leak into paragraph blocks'
+  );
   assert.equal(parsed.otherSections.length, 1);
   assert.equal(parsed.otherSections[0].heading, 'Verification');
   const testingList = parsed.humanTestingSection.blocks.find((b) => b.kind === 'list');
@@ -943,6 +981,71 @@ test('PR Preview Capypedia entry: resolves GitHub repo/URL, parses Human Testing
   assert.equal(testingList.ordered, true);
   assert.equal(testingList.items.length, 2);
   assert.equal(testingList.items[0].subItems.length, 2);
+
+  // 2b. Edge-case disclosures: inline-code `<details>`/`</details>`, ## headings inside details,
+  // nested <details>, fenced code containing </details>, and unclosed <details> must never loop or corrupt sections
+  const edgeBody = [
+    '## Summary',
+    '',
+    'Rejects bare headings outside `<details>` and parses `<details><summary>Modified Files</summary>...</details>` cleanly.',
+    '',
+    '<details>',
+    '<summary>Modified Files</summary>',
+    '',
+    '## Nested H2 Heading',
+    '',
+    '- Mentions inline `</details>` and `<details>` safely.',
+    '',
+    '```html',
+    '</details>',
+    '```',
+    '',
+    '<details>',
+    '<summary>Inner Details</summary>',
+    '',
+    '- Nested item inside inner disclosure',
+    '',
+    '</details>',
+    '',
+    '</details>',
+    '',
+    '## Human Testing',
+    '',
+    '1. Verify inline `<details>` in Summary does not swallow Human Testing.',
+    '',
+    '<details>',
+    '<summary>Unclosed Section</summary>',
+    '',
+    '- Still parses without looping.',
+  ].join('\n');
+
+  const edgeParsed = parsePrPreviewMarkdown(edgeBody);
+  assert.ok(edgeParsed.summarySection, 'Edge body must parse ## Summary');
+  assert.ok(
+    edgeParsed.humanTestingSection,
+    'Inline-code `<details>` in Summary must not swallow ## Human Testing'
+  );
+  const edgeOuterDetails = edgeParsed.summarySection.blocks.find((b) => b.kind === 'details');
+  assert.ok(edgeOuterDetails && edgeOuterDetails.kind === 'details');
+  assert.equal(edgeOuterDetails.summary, 'Modified Files');
+  assert.ok(
+    edgeOuterDetails.blocks.some((b) => b.kind === 'heading' && b.text === 'Nested H2 Heading'),
+    '## headings inside <details> must parse cleanly without looping'
+  );
+  assert.ok(
+    edgeOuterDetails.blocks.some((b) => b.kind === 'code' && b.code.includes('</details>')),
+    'Fenced code containing </details> must not prematurely close outer <details>'
+  );
+  const edgeInnerDetails = edgeOuterDetails.blocks.find((b) => b.kind === 'details');
+  assert.ok(
+    edgeInnerDetails && edgeInnerDetails.kind === 'details' && edgeInnerDetails.summary === 'Inner Details',
+    'Nested <details> must parse inside outer <details>'
+  );
+  const unclosedDetails = edgeParsed.humanTestingSection.blocks.find((b) => b.kind === 'details');
+  assert.ok(
+    unclosedDetails && unclosedDetails.kind === 'details' && unclosedDetails.summary === 'Unclosed Section',
+    'Unclosed <details> must terminate cleanly and preserve inner blocks'
+  );
 
   // Safe inline markdown drops javascript: URLs back to plain text
   const inlineTokens = parsePrInlineMarkdown(testingList.items[0].subItems[1].text);
@@ -1127,8 +1230,9 @@ test('PR Preview Capypedia entry: resolves GitHub repo/URL, parses Human Testing
   assert.ok(
     prViewSrc.includes('data-testid="capypedia-pr-preview-entry"') &&
       prViewSrc.includes('data-testid="pr-preview-human-testing-section"') &&
+      prViewSrc.includes('data-testid="pr-preview-details-block"') &&
       prViewSrc.includes('data-testid="pr-preview-refresh-btn"'),
-    'CapypediaPrPreviewView must render PR entry, Human Testing checklist section, and Refresh control'
+    'CapypediaPrPreviewView must render PR entry, Human Testing checklist section, collapsible details blocks, and Refresh control'
   );
 });
 

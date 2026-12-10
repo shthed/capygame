@@ -1264,3 +1264,103 @@ test('Capytorio desktop mouse-only controls: floating joystick movement, right-d
     'CapytorioHud must conditionally render capytorio-redo-btn only when snap.history.canRedo is true'
   );
 });
+
+test('Zoomed-out belt lane ribbons activate cleanly at wide altitude without leaking individual 3D belt item instances', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.addPocketItem('transport_belt', 16);
+  for (let x = 0; x < 12; x++) {
+    assert.equal(engine.placeMachine('transport_belt', x, 0, 1).ok, true);
+    const b = engine.getMachineAt(x, 0)!;
+    b.beltItems.push(
+      { item: 'iron_plate', progress: 0.25, lane: 0 },
+      { item: 'iron_plate', progress: 0.75, lane: 0 },
+      { item: 'copper_plate', progress: 0.5, lane: 1 }
+    );
+  }
+  engine.step(1 / 60);
+
+  const renderer = new Capytorio3DRenderer();
+  try {
+    const cx = CAPYTORIO_WORLD_ORIGIN_X + 6 * CAPYTORIO_TILE_SIZE;
+    const cz = CAPYTORIO_WORLD_ORIGIN_Z;
+
+    // Close zoom (alt = 30m): individual 3D items active, ribbons off
+    renderer.sync(engine, cx, cz, 1 / 60, 1.0, true, 30, undefined, 58, 900);
+    assert.equal(renderer.getBeltLaneRibbonCount(), 0, 'Close zoom must render individual 3D items, not ribbons');
+
+    // Wide zoom (alt = 150m -> itemScreenPx < 4px while renderBeltItems & useDetailedBelts remain active): ribbons ON!
+    renderer.sync(engine, cx, cz, 1 / 60, 1.1, true, 150, undefined, 58, 900);
+    const ribbonCount = renderer.getBeltLaneRibbonCount();
+    const expectedRibbons = engine.getBeltTransportLines().length * 2;
+    assert.ok(
+      ribbonCount === expectedRibbons && ribbonCount < 12,
+      `12-tile dual-lane straight belt (36 items) should coalesce into ${expectedRibbons} slope-aligned lane ribbons (got ${ribbonCount})`
+    );
+    assert.equal(
+      renderer.gpuBeltItemRenderer.getStats().activeItemCount,
+      0,
+      'GPU individual belt items must hide when zoomed-out ribbons are active'
+    );
+    const internal = renderer as unknown as {
+      itemInstancedByShape: Record<string, THREE.InstancedMesh>;
+    };
+    let cpuBeltItems = 0;
+    for (const mesh of Object.values(internal.itemInstancedByShape)) {
+      cpuBeltItems += mesh.count;
+    }
+    assert.equal(cpuBeltItems, 0, 'CPU individual belt items must not leak when zoomed-out ribbons are active');
+  } finally {
+    renderer.dispose();
+  }
+});
+
+test('CapytorioFluidPipeRenderer dirty-caches static pipe matrices on stationary frames and updates when topology or fluid changes', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.addPocketItem('pipe', 8);
+  for (let x = 0; x < 4; x++) {
+    assert.equal(engine.placeMachine('pipe', x, 0, 0).ok, true);
+  }
+
+  const renderer = new Capytorio3DRenderer();
+  try {
+    const pipeRenderer = renderer.fluidPipeRenderer;
+    const internal = pipeRenderer as unknown as {
+      hubMesh: THREE.InstancedMesh;
+      windowMesh: THREE.InstancedMesh;
+    };
+    const cx = CAPYTORIO_WORLD_ORIGIN_X;
+    const cz = CAPYTORIO_WORLD_ORIGIN_Z;
+
+    pipeRenderer.sync(engine, cx, cz, 200, 1.0);
+    const hubVer1 = internal.hubMesh.instanceMatrix.version;
+    const winColorVer1 = internal.windowMesh.instanceColor!.version;
+    assert.equal(internal.hubMesh.count, 4);
+
+    // Stationary frame with unchanged topology & fluid -> ZERO matrix or color uploads
+    pipeRenderer.sync(engine, cx + 1, cz + 1, 200, 1.016);
+    assert.equal(
+      internal.hubMesh.instanceMatrix.version,
+      hubVer1,
+      'Stationary frame must skip pipe hub instanceMatrix upload'
+    );
+    assert.equal(
+      internal.windowMesh.instanceColor!.version,
+      winColorVer1,
+      'Unchanged fluid must skip sight-glass instanceColor upload'
+    );
+
+    // Adding a pipe bumps topologyRevision -> static matrices refresh
+    assert.equal(engine.placeMachine('pipe', 4, 0, 0).ok, true);
+    pipeRenderer.sync(engine, cx + 1, cz + 1, 200, 1.032);
+    assert.equal(internal.hubMesh.count, 5);
+    assert.ok(
+      internal.hubMesh.instanceMatrix.version > hubVer1,
+      'Topology change must refresh static pipe hub matrices'
+    );
+  } finally {
+    renderer.dispose();
+  }
+});
+

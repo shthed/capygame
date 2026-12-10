@@ -691,12 +691,12 @@ export class CapytorioSpoilageSystem {
       this.machineInFreshness.size > 0 || this.machineOutFreshness.size > 0;
     const trackLiveSlots = this.slotStacks.size > 0;
 
-    // On large factories at 60 FPS with zero tracked spoilable items, sweep 1/8th of machines per tick
+    // On large factories with zero tracked spoilable items, sweep 1/8th of machines per tick
     // using exact per-slice accumulated dt (zero spike frames, 8x lower CPU, instant wake if any spoilable appears).
     const canSliceIdleSweep =
       Array.isArray(machines) &&
       machines.length > 64 &&
-      dtSec < 0.049 &&
+      dtSec <= 0.105 &&
       !this.hasActiveSpoilables &&
       !trackLiveMachines &&
       !trackLiveSlots &&
@@ -861,6 +861,44 @@ export class CapytorioSpoilageSystem {
     if (trackLiveSlots) _liveSlotKeysScratch.clear();
   }
 
+  private static readonly NON_INVENTORY_VARIANTS = new Set<string>([
+    'small_electric_pole',
+    'medium_electric_pole',
+    'big_electric_pole',
+    'substation',
+    'pipe',
+    'pipe_to_ground',
+    'storage_tank',
+    'pump',
+    'offshore_pump',
+    'pumpjack',
+    'stone_wall',
+    'gate',
+    'small_lamp',
+    'radar',
+    'beacon',
+    'solar_panel',
+    'accumulator',
+    'power_switch',
+    'heat_pipe',
+    'lightning_rod',
+    'lightning_collector',
+    'rail_signal',
+    'rail_chain_signal',
+    'train_stop',
+    'arithmetic_combinator',
+    'decider_combinator',
+    'constant_combinator',
+    'selector_combinator',
+    'programmable_speaker',
+    'display_panel',
+    'land_mine',
+    // Note: fuel-burning generators ('steam_engine', 'steam_turbine', default generator)
+    // can hold spoilable fuels in inputBuffer and are intentionally NOT listed here.
+    'heat_exchanger',
+    'fusion_generator',
+  ]);
+
   private stepSingleMachine(
     m: CapytorioSpoilageMachineRef,
     dtSec: number,
@@ -886,33 +924,15 @@ export class CapytorioSpoilageSystem {
       return;
     }
 
-    // Zero-inventory generators (solar_panel, accumulator, fusion_generator) and
-    // non-storage infrastructure (pipes, poles, lightning attractors, heat pipes) never hold spoilable items.
-    // Fuel-burning generators (steam_engine, steam_turbine, default generator) and reactors can hold fuel/items
-    // in inputBuffer/outputBuffer and must continue stepping spoilage.
-    if (m.type === 'generator') {
-      const v = m.variantItemId;
-      if (v === 'solar_panel' || v === 'accumulator' || v === 'fusion_generator') {
-        return;
-      }
-    }
-    if (m.type === 'chest') {
-      const v = m.variantItemId;
-      if (
-        v === 'pipe' ||
-        v === 'pipe_to_ground' ||
-        v === 'storage_tank' ||
-        v === 'pump' ||
-        v === 'heat_pipe' ||
-        v === 'small_electric_pole' ||
-        v === 'medium_electric_pole' ||
-        v === 'big_electric_pole' ||
-        v === 'substation' ||
-        v === 'lightning_rod' ||
-        v === 'lightning_collector'
-      ) {
-        return;
-      }
+    // Passive non-inventory entities (poles, pipes, walls, solar panels, accumulators,
+    // heat_exchanger, fusion_generator, etc.) never hold spoilable buffers.
+    // Fuel-burning generators (steam_engine, steam_turbine, default generator) and reactors
+    // are intentionally excluded from NON_INVENTORY_VARIANTS so spoilable fuels in inputBuffer still step.
+    if (
+      m.variantItemId !== undefined &&
+      CapytorioSpoilageSystem.NON_INVENTORY_VARIANTS.has(m.variantItemId)
+    ) {
+      return;
     }
 
     // 2. Machine input buffer (weighted average)

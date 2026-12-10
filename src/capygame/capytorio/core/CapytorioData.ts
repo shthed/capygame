@@ -2295,15 +2295,28 @@ export function isCapytorioFuelGenerator(m: {
 
 const _powerDemandByTypeCache: Record<string, Record<string, number>> = Object.create(null);
 
-export function getCapytorioMachineBasePowerDemandMw(m: {
+export interface CapytorioPowerCacheHost {
   type: CapytorioMachineType;
   variantItemId?: string;
-}): number {
+  _cachedBasePowerMw?: number;
+  _cachedRequiresElectric?: boolean;
+  _cachedPowerType?: CapytorioMachineType;
+  _cachedPowerVariantId?: string;
+}
+
+export function getCapytorioMachineBasePowerDemandMw(m: CapytorioPowerCacheHost): number {
+  const v = m.variantItemId;
+  if (
+    m._cachedBasePowerMw !== undefined &&
+    m._cachedPowerType === m.type &&
+    m._cachedPowerVariantId === v
+  ) {
+    return m._cachedBasePowerMw;
+  }
   const t = m.type;
   if (t === 'belt' || t === 'tunnel' || t === 'splitter' || t === 'boiler') {
     return 0;
   }
-  const v = m.variantItemId;
   if (t === 'generator') {
     return v === 'fusion_reactor' ? 10.0 : 0;
   }
@@ -2357,11 +2370,37 @@ export function getCapytorioMachineBasePowerDemandMw(m: {
   return mw;
 }
 
-export function doesCapytorioMachineRequireElectricPower(m: {
-  type: CapytorioMachineType;
-  variantItemId?: string;
-}): boolean {
+export function doesCapytorioMachineRequireElectricPower(m: CapytorioPowerCacheHost): boolean {
+  if (
+    m._cachedRequiresElectric !== undefined &&
+    m._cachedPowerType === m.type &&
+    m._cachedPowerVariantId === m.variantItemId
+  ) {
+    return m._cachedRequiresElectric;
+  }
   return getCapytorioMachineBasePowerDemandMw(m) > 0;
+}
+
+/**
+ * Populates runtime-only power demand & electric requirement fields on a live machine instance
+ * once per topology change so hot simulation loops avoid per-tick `${type}:${variant}` string GC.
+ */
+export function primeCapytorioMachinePowerCache(m: CapytorioPowerCacheHost): void {
+  if (
+    m._cachedBasePowerMw !== undefined &&
+    m._cachedRequiresElectric !== undefined &&
+    m._cachedPowerType === m.type &&
+    m._cachedPowerVariantId === m.variantItemId
+  ) {
+    return;
+  }
+  m._cachedBasePowerMw = undefined;
+  m._cachedRequiresElectric = undefined;
+  const mw = getCapytorioMachineBasePowerDemandMw(m);
+  m._cachedPowerType = m.type;
+  m._cachedPowerVariantId = m.variantItemId;
+  m._cachedBasePowerMw = mw;
+  m._cachedRequiresElectric = mw > 0;
 }
 
 export function formatCapytorioPowerMw(mw: number): string {
@@ -3396,11 +3435,62 @@ const QUALITY_LABEL_BY_ID: Readonly<Record<string, string>> = {
   legendary: 'Legendary',
 };
 
+const BIO_WORLD_ITEM_META: Readonly<Record<string, CapytorioItemMeta>> = {
+  flower_nectar: {
+    id: 'flower_nectar',
+    name: 'Flower nectar',
+    shortName: 'Nectar',
+    colorHex: 0xfef08a,
+    cssColor: '#fef08a',
+    category: 'ore',
+    shape: 'flask',
+  },
+  honey: {
+    id: 'honey',
+    name: 'Honey',
+    shortName: 'Honey',
+    colorHex: 0xf59e0b,
+    cssColor: '#f59e0b',
+    category: 'intermediate',
+    shape: 'flask',
+  },
+  royal_jelly: {
+    id: 'royal_jelly',
+    name: 'Royal jelly',
+    shortName: 'R.Jelly',
+    colorHex: 0xfbbf24,
+    cssColor: '#fbbf24',
+    category: 'intermediate',
+    shape: 'flask',
+  },
+  royal_jelly_biscuit: {
+    id: 'royal_jelly_biscuit',
+    name: 'Royal jelly biscuit',
+    shortName: 'Biscuit',
+    colorHex: 0xfde047,
+    cssColor: '#fde047',
+    category: 'intermediate',
+    shape: 'plate',
+  },
+  dog_shift_kennel: {
+    id: 'dog_shift_kennel',
+    name: 'Dog shift kennel',
+    shortName: 'Kennel',
+    colorHex: 0xb45309,
+    cssColor: '#b45309',
+    category: 'production',
+    shape: 'crate',
+  },
+};
+
 export function getCapytorioItemMeta(id: CapytorioItemId): CapytorioItemMeta {
   const existing = Object.prototype.hasOwnProperty.call(CAPYTORIO_ITEM_CATALOG, id)
     ? CAPYTORIO_ITEM_CATALOG[id]
     : undefined;
   if (existing) return existing;
+  if (Object.prototype.hasOwnProperty.call(BIO_WORLD_ITEM_META, id)) {
+    return BIO_WORLD_ITEM_META[id];
+  }
   const atIdx = id.indexOf('@');
   if (atIdx > 0) {
     const cached = _qualityMetaCache.get(id);

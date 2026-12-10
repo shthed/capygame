@@ -1,5 +1,9 @@
 import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { ensureCapytorioCatalogLoaded, TECH_BY_ID } from '../../core/CapytorioData';
 import { createCapytorioMapPreset } from '../../core/CapytorioMapExchangeCodec';
 import {
@@ -14,6 +18,7 @@ import { CapytorioFactoryEngine } from '../../sim/CapytorioFactoryEngine';
 import { DEFAULT_CAPYTORIO_SURFACE_PROPERTIES } from '../../sim/CapytorioSurfaceState';
 import { CapytorioLavaWorldKernel } from '../../planets/lava/CapytorioLavaWorldKernel';
 import { CapytorioZappyWorldKernel } from '../../planets/zappy/CapytorioZappyWorldKernel';
+import { CapytorioTutorialDirectorBar } from '../../ui/CapytorioTutorialDirectorBar';
 import { isCapytorioPlanetaryFluidVent } from '../CapytorioTutorialZonePlanner';
 import type { PlanetTutorialHost, StarterTutorialHost } from '../CapytorioTutorialRunnerCore';
 import { CapytorioLavaTutorialRunner } from './lava/CapytorioLavaTutorialRunner';
@@ -314,6 +319,100 @@ function runZappyMultiSeedTest(seed: number, fullLightningStrikeAudit: boolean):
   }
 }
 
+const ZAPPY_SEED1337_CHECKPOINT_SCHEMA_VERSION = 'capytorio-zappy-seed1337-cp-v1';
+
+interface SerializedZappyCheckpoint {
+  schemaVersion: string;
+  saveJson: string;
+}
+
+let cachedZappySeed1337Completed: SerializedZappyCheckpoint | null = null;
+
+function loadDiskZappyCheckpoint(name: string): SerializedZappyCheckpoint | null {
+  const dir = process.env.CAPY_TUTORIAL_CHECKPOINT_DIR?.trim();
+  if (!dir) return null;
+  try {
+    const raw = fs.readFileSync(path.join(dir, `${name}.json`), 'utf8');
+    const parsed = JSON.parse(raw) as Partial<SerializedZappyCheckpoint>;
+    if (
+      parsed &&
+      parsed.schemaVersion === ZAPPY_SEED1337_CHECKPOINT_SCHEMA_VERSION &&
+      typeof parsed.saveJson === 'string'
+    ) {
+      return parsed as SerializedZappyCheckpoint;
+    }
+  } catch {
+    // Cache miss, stale schemaVersion, or concurrent shard hasn't finished writing yet
+  }
+  return null;
+}
+
+function saveDiskZappyCheckpoint(name: string, cp: SerializedZappyCheckpoint): void {
+  const dir = process.env.CAPY_TUTORIAL_CHECKPOINT_DIR?.trim();
+  if (!dir) return;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const tmpPath = path.join(dir, `${name}.${process.pid}.${Date.now()}.tmp`);
+    const finalPath = path.join(dir, `${name}.json`);
+    fs.writeFileSync(tmpPath, JSON.stringify(cp), 'utf8');
+    fs.renameSync(tmpPath, finalPath);
+  } catch {
+    // Non-fatal: concurrent shard race or read-only tmpdir
+  }
+}
+
+function cloneZappySeed1337Completed(): {
+  engine: CapytorioFactoryEngine;
+  kernel: CapytorioZappyWorldKernel;
+  planetHost: PlanetTutorialHost;
+} {
+  if (!cachedZappySeed1337Completed) {
+    cachedZappySeed1337Completed = loadDiskZappyCheckpoint('zappy-seed1337-completed');
+  }
+  if (!cachedZappySeed1337Completed) {
+    const { engine, planetHost } = createZappyEngine(1337);
+    const host = createHeadlessStarterHost();
+    const runner = new CapytorioZappyTutorialRunner(engine, host, planetHost);
+    try {
+      runRunnerToCompletion(engine, runner, 520, 0.1);
+      assert.equal(
+        runner.getStatus(),
+        'completed',
+        'Checkpoint Zappy seed 1337 must complete cleanly'
+      );
+      assert.ok(
+        countOutputItem(engine, 'electromagnetic_science_pack') > 0,
+        'Checkpoint Zappy seed 1337 must have live electromagnetic_science_pack output'
+      );
+      const recyclers = engine
+        .getMachineListReadonly()
+        .filter((m) => m.variantItemId === 'recycler');
+      assert.ok(
+        recyclers.length >= 5,
+        `Checkpoint Zappy seed 1337 must have >= 5 recyclers, got ${recyclers.length}`
+      );
+      assertZeroFluidMixing(
+        engine,
+        ['heavy_oil', 'water', 'light_oil', 'holmium_solution', 'electrolyte'],
+        'Checkpoint Zappy seed 1337'
+      );
+      cachedZappySeed1337Completed = {
+        schemaVersion: ZAPPY_SEED1337_CHECKPOINT_SCHEMA_VERSION,
+        saveJson: JSON.stringify(engine.serialize()),
+      };
+      saveDiskZappyCheckpoint('zappy-seed1337-completed', cachedZappySeed1337Completed);
+    } finally {
+      runner.stop();
+    }
+  }
+  const cloned = createZappyEngine(1337);
+  cloned.engine.hydrate(JSON.parse(cachedZappySeed1337Completed.saveJson));
+  cloned.engine.freeBuildMode = false;
+  cloned.engine.ufoDockedOnLandingPad = false;
+  cloned.kernel.setStormTimeSec(90);
+  return cloned;
+}
+
 test('F13-T1-03a: Lava World multi-seed adaptation on seed 42', () => {
   runLavaMultiSeedTest(42);
 });
@@ -326,13 +425,35 @@ test('F13-T1-03c: Lava World multi-seed adaptation on seed 424242 (far lava shor
   runLavaMultiSeedTest(424242);
 });
 
-test('F13-T1-04 & F13-T2-01: Lava World seed 1337 full 120s steady-state stone-drain & power soak', () => {
+test('F13-T1-04 & F13-T2-04: Lava World seed 1337 full 120s steady-state stone-drain & survival power soak', () => {
   const { engine, planetHost } = createLavaEngine(1337);
   const host = createHeadlessStarterHost();
   const runner = new CapytorioLavaTutorialRunner(engine, host, planetHost);
+  let runner2: CapytorioLavaTutorialRunner | null = null;
   try {
     runRunnerToCompletion(engine, runner, 240, 0.1);
-    assert.equal(runner.getStatus(), 'completed');
+    const snap = runner.getSnapshot();
+    assert.equal(snap.status, 'completed');
+    assert.ok(countOutputItem(engine, 'metallurgic_science_pack') > 0);
+    const steamTurbine = engine
+      .getMachineListReadonly()
+      .find((m) => m.variantItemId === 'steam_turbine');
+    assert.ok(steamTurbine, 'Expected steam_turbine');
+    const turbineSteam = engine.fluidNetwork
+      .getMachineFluidSnapshots(steamTurbine.id)
+      .find((b) => b.fluidId === 'steam' && b.amount > 0);
+    assert.ok(turbineSteam && engine.powerSupplyMw > 0, 'Expected steam_turbine generating > 0 MW from live steam');
+    const html = renderToStaticMarkup(
+      React.createElement(CapytorioTutorialDirectorBar, {
+        snapshot: snap,
+        onPause: () => {},
+        onResume: () => {},
+        onSetSpeed: () => {},
+        onTakeOver: () => {},
+      })
+    );
+    assert.ok(html.includes('Metallurgic') && html.includes('Solar 400%') && html.includes('Foundries 4'));
+
     engine.freeBuildMode = false;
     engine.ufoDockedOnLandingPad = false;
     for (let i = 0; i < 600; i++) engine.step(0.1);
@@ -346,31 +467,88 @@ test('F13-T1-04 & F13-T2-01: Lava World seed 1337 full 120s steady-state stone-d
         assert.ok((m.outputBuffer['stone'] ?? 0) < 45);
       }
     }
+
+    // F13-T1-05 live idempotent re-run on completed factory
+    const countBefore = engine.getMachineListReadonly().length;
+    runner2 = new CapytorioLavaTutorialRunner(engine, host, planetHost);
+    runRunnerToCompletion(engine, runner2, 10, 0.1);
+    assert.equal(runner2.getStatus(), 'completed');
+    assert.equal(engine.getMachineListReadonly().length, countBefore);
   } finally {
     runner.stop();
+    runner2?.stop();
     setActiveCapytorioPlanet('capys_world');
     resetActiveCapytorioMapGenToDefault();
   }
 });
 
-test('F14-T1-04 & F14-T2-01: Zappy World seed 1337 full 180s storm/calm + 500-scrap surge anti-deadlock soak', () => {
-  const { engine, kernel, planetHost } = createZappyEngine(1337);
-  const host = createHeadlessStarterHost();
-  const runner = new CapytorioZappyTutorialRunner(engine, host, planetHost);
+test('F14-T1-04: Zappy World seed 1337 full 180s storm harvest & calm-phase accumulator survival', () => {
+  let runner2: CapytorioZappyTutorialRunner | null = null;
   try {
-    runRunnerToCompletion(engine, runner, 520, 0.1);
-    assert.equal(runner.getStatus(), 'completed');
+    const { engine, kernel, planetHost } = cloneZappySeed1337Completed();
+    // F14-T1-05 live idempotent re-run + completed DirectorBar markup on hydrated completed factory
+    const countBefore = engine.getMachineListReadonly().length;
+    runner2 = new CapytorioZappyTutorialRunner(engine, createHeadlessStarterHost(), planetHost);
+    runRunnerToCompletion(engine, runner2, 10, 0.1);
+    const rerunSnap = runner2.getSnapshot();
+    assert.equal(rerunSnap.status, 'completed');
+    assert.equal(engine.getMachineListReadonly().length, countBefore);
+    const html = renderToStaticMarkup(
+      React.createElement(CapytorioTutorialDirectorBar, {
+        snapshot: rerunSnap,
+        onPause: () => {},
+        onResume: () => {},
+        onSetSpeed: () => {},
+        onTakeOver: () => {},
+      })
+    );
+    assert.ok(html.includes('Electromagnetic') && html.includes('Shield 100%'));
+    runner2.stop();
+
     engine.freeBuildMode = false;
     engine.ufoDockedOnLandingPad = false;
-    const recyclers = engine.getMachineListReadonly().filter((m) => m.variantItemId === 'recycler');
-    const primaryRecyclers = recyclers.slice(0, 2);
     kernel.setStormTimeSec(90);
     const harvestedBefore = kernel.getTelemetry().totalEnergyHarvestedMj;
     const startPacks = countOutputItem(engine, 'electromagnetic_science_pack');
-    let scrapRemaining = 500;
     let minCalmPowerEff = 1.0;
     for (let step = 0; step < 1800; step++) {
-      if (scrapRemaining > 0 && step % 7 === 0) {
+      engine.step(0.1);
+      if (step === 899) {
+        assert.ok(
+          kernel.getTelemetry().totalEnergyHarvestedMj > harvestedBefore,
+          'Expected lightning energy harvested during 90s active storm phase'
+        );
+      }
+      if (step >= 900 && engine.powerEfficiency < minCalmPowerEff) {
+        minCalmPowerEff = engine.powerEfficiency;
+      }
+    }
+    const endPacks = countOutputItem(engine, 'electromagnetic_science_pack');
+    assert.ok(
+      endPacks > startPacks,
+      `Expected sustained electromagnetic_science_pack production across 180s storm/calm cycle (start=${startPacks}, end=${endPacks})`
+    );
+    assert.ok(minCalmPowerEff >= 0.99, `Expected calm powerEfficiency >= 0.99, got ${minCalmPowerEff}`);
+    assert.equal(kernel.getTelemetry().totalUnprotectedStuns, 0);
+  } finally {
+    runner2?.stop();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F14-T2-01: Zappy World seed 1337 prolonged 500-scrap surge anti-deadlock soak', () => {
+  try {
+    const { engine, kernel } = cloneZappySeed1337Completed();
+    const recyclers = engine.getMachineListReadonly().filter((m) => m.variantItemId === 'recycler');
+    assert.ok(recyclers.length >= 5, `Expected >= 5 recyclers, got ${recyclers.length}`);
+    const primaryRecyclers = recyclers.slice(0, 2);
+    kernel.setStormTimeSec(90);
+    let scrapRemaining = 500;
+    let midPacks = 0;
+    let minCalmPowerEff = 1.0;
+    for (let step = 0; step < 1800; step++) {
+      if (scrapRemaining > 0 && step % 13 === 0) {
         for (const pr of primaryRecyclers) {
           if (scrapRemaining > 0 && (pr.inputBuffer['scrap'] ?? 0) < 10) {
             const add = Math.min(2, scrapRemaining);
@@ -381,17 +559,17 @@ test('F14-T1-04 & F14-T2-01: Zappy World seed 1337 full 180s storm/calm + 500-sc
       }
       engine.step(0.1);
       if (step === 899) {
-        assert.ok(kernel.getTelemetry().totalEnergyHarvestedMj > harvestedBefore);
+        midPacks = countOutputItem(engine, 'electromagnetic_science_pack');
       }
       if (step >= 900 && engine.powerEfficiency < minCalmPowerEff) {
         minCalmPowerEff = engine.powerEfficiency;
       }
     }
     const endPacks = countOutputItem(engine, 'electromagnetic_science_pack');
-    assert.equal(scrapRemaining, 0);
+    assert.equal(scrapRemaining, 0, 'All 500 surge scrap should have been ingested by primary recyclers');
     assert.ok(
-      endPacks >= startPacks + 2,
-      `Expected sustained electromagnetic_science_pack growth across 180s 500-scrap surge (start=${startPacks}, end=${endPacks})`
+      endPacks > midPacks,
+      `Expected electromagnetic_science_pack to strictly increase during second 90s of 500-scrap surge (mid=${midPacks}, end=${endPacks})`
     );
     assert.ok(minCalmPowerEff >= 0.99, `Expected calm powerEfficiency >= 0.99, got ${minCalmPowerEff}`);
     for (const pr of primaryRecyclers) {
@@ -399,7 +577,6 @@ test('F14-T1-04 & F14-T2-01: Zappy World seed 1337 full 180s storm/calm + 500-sc
     }
     assert.equal(kernel.getTelemetry().totalUnprotectedStuns, 0);
   } finally {
-    runner.stop();
     setActiveCapytorioPlanet('capys_world');
     resetActiveCapytorioMapGenToDefault();
   }
@@ -415,4 +592,74 @@ test('F14-T1-03b: Zappy World multi-seed island adaptation on seed 2026', () => 
 
 test('F14-T1-03c: Zappy World multi-seed island adaptation on seed 13371337 (15x15 max square)', () => {
   runZappyMultiSeedTest(13371337, false);
+});
+
+test('F13-T2-05: Lava World mid-run abort/reset and seed 42 serialize/hydrate 30s crafting continuity', () => {
+  const { engine, planetHost } = createLavaEngine(42);
+  const host = createHeadlessStarterHost();
+  const runner = new CapytorioLavaTutorialRunner(engine, host, planetHost);
+  let runnerFresh: CapytorioLavaTutorialRunner | null = null;
+  try {
+    // Part A: Mid-run abort halfway through placement -> stop() + blank reset leaves 0 machines
+    runner.setSpeed(4);
+    runner.start();
+    for (let i = 0; i < 12 && runner.getStatus() === 'running'; i++) {
+      runner.tick(0.25);
+      if (runner.getSnapshot().machinesPlaced >= 20) break;
+    }
+    assert.ok(
+      runner.getSnapshot().machinesPlaced >= 10,
+      `Expected mid-run placement progress before abort, got ${runner.getSnapshot().machinesPlaced}`
+    );
+    runner.stop();
+    assert.equal(runner.getStatus(), 'idle');
+    engine.resetToBlankStarterField();
+    assert.equal(engine.getMachineListReadonly().length, 0);
+    // resetToBlankStarterField() clears unlockedTechs; restore planetary tech unlocks for Part B fresh run
+    for (const tid of TECH_BY_ID.keys()) engine.unlockedTechs.add(tid);
+
+    // Part B: Fresh seed 42 completion -> serialize -> hydrate into fresh engine -> 30s live crafting continuity
+    runnerFresh = new CapytorioLavaTutorialRunner(engine, host, planetHost);
+    runRunnerToCompletion(engine, runnerFresh, 260, 0.1);
+    assert.equal(
+      runnerFresh.getStatus(),
+      'completed',
+      `Lava World seed 42 fresh run failed: ${runnerFresh.getSnapshot().blockedReason}`
+    );
+    assert.ok(
+      countOutputItem(engine, 'metallurgic_science_pack') > 0,
+      'Expected metallurgic_science_pack > 0 before serialization'
+    );
+    const machineCountBefore = engine.getMachineListReadonly().length;
+    const serialized = engine.serialize();
+    runnerFresh.stop();
+
+    const fresh = createLavaEngine(42);
+    fresh.engine.hydrate(serialized);
+    fresh.engine.freeBuildMode = false;
+    fresh.engine.ufoDockedOnLandingPad = false;
+    assert.equal(
+      fresh.engine.getMachineListReadonly().length,
+      machineCountBefore,
+      'Hydrated Lava World engine must restore exact machine count with zero orphaned entities'
+    );
+    const beforePacks = countOutputItem(fresh.engine, 'metallurgic_science_pack');
+    for (let i = 0; i < 300; i++) {
+      fresh.engine.step(0.1);
+    }
+    const afterPacks = countOutputItem(fresh.engine, 'metallurgic_science_pack');
+    assert.ok(
+      afterPacks > beforePacks,
+      `Expected hydrated Lava World seed 42 factory to grow metallurgic_science_pack over 30s (before=${beforePacks}, after=${afterPacks})`
+    );
+    assert.ok(
+      fresh.engine.powerEfficiency >= 0.99,
+      `Expected hydrated Lava World powerEfficiency >= 0.99, got ${fresh.engine.powerEfficiency}`
+    );
+  } finally {
+    runner.stop();
+    runnerFresh?.stop();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
 });

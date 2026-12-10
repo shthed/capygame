@@ -234,6 +234,26 @@ const MarkdownBlocks: React.FC<MarkdownBlocksProps> = ({
             </ListTag>
           );
         }
+        if (block.kind === 'details') {
+          return (
+            <details
+              key={bIdx}
+              data-testid="pr-preview-details-block"
+              className="rounded-[2px] bg-[#0f1217] border border-[#2c303a] [&[open]>summary>svg]:rotate-90"
+            >
+              <summary className="px-2.5 py-1.5 text-xs font-semibold text-[#c5ccd9] hover:text-white cursor-pointer flex items-center gap-1.5 list-none">
+                <ChevronRight
+                  className="w-3.5 h-3.5 text-amber-300 transition-transform shrink-0"
+                  aria-hidden="true"
+                />
+                <span>{block.summary}</span>
+              </summary>
+              <div className="px-2.5 pb-2.5 pt-1.5 border-t border-white/8">
+                <MarkdownBlocks blocks={block.blocks} />
+              </div>
+            </details>
+          );
+        }
         return null;
       })}
     </div>
@@ -556,7 +576,10 @@ export const CapypediaPrPreviewView: React.FC<CapypediaPrPreviewViewProps> = ({
                 className="rounded-[2px] bg-[#121418] border border-[#2c303a] group"
               >
                 <summary className="px-3 py-2 text-xs font-semibold uppercase tracking-wider text-[#c5ccd9] hover:text-white cursor-pointer flex items-center gap-1.5 list-none">
-                  <ChevronRight className="w-3.5 h-3.5 text-amber-300 transition-transform group-open:rotate-90 shrink-0" />
+                  <ChevronRight
+                    className="w-3.5 h-3.5 text-amber-300 transition-transform group-open:rotate-90 shrink-0"
+                    aria-hidden="true"
+                  />
                   <span>{section.heading}</span>
                 </summary>
                 <div className="px-3 pb-3 pt-1 border-t border-white/8">

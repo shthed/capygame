@@ -9,6 +9,7 @@
  */
 
 import type * as THREE from 'three';
+import type { CapytorioVisualTheme } from '../bio/CapytorioBioContracts';
 import type { CapytorioFluidId, CapytorioItemId } from '../core/CapytorioData';
 import type { CircuitComparator, EntityCircuitBehavior } from '../networks/CapytorioCircuitNetwork';
 import type { CapytorioQualityId } from '../networks/CapytorioQualitySystem';
@@ -836,6 +837,7 @@ export interface CapytorioVehicleSystemHandle {
 
 export interface CapytorioRailRendererHandle {
   readonly root: THREE.Group;
+  setVisualTheme?(theme: CapytorioVisualTheme): void;
   sync(
     railNetwork: CapytorioRailNetworkHandle | null,
     vehicleSystem: CapytorioVehicleSystemHandle | null,

@@ -113,96 +113,91 @@ function buildStage1BaysForScope(
     bays.push(synthesizeLabArrayBay(SCIENCE_LAB_TARGET_COUNT, policy));
   }
 
-  // Synthesize stage bays with exact factorio-balanced ratios (and skip any recipe already met by live adopted rows!)
-  const hasGearsAdopted = (adoptedMachineCounts.get('iron_gear_wheel') ?? 0) >= 4;
-  const needGears =
-    !hasGearsAdopted && (scope === 'red_only' || scope === 'green_only' || scope === 'red_and_green');
+  // Synthesize stage bays with exact factorio-balanced ratios (and skip science bays already built!)
+  const needRed =
+    (scope === 'red_only' || scope === 'red_and_green') &&
+    (adoptedMachineCounts.get('automation_science_pack') ?? 0) < 4;
+  const needGreen =
+    (scope === 'green_only' || scope === 'red_and_green') &&
+    (adoptedMachineCounts.get('logistic_science_pack') ?? 0) < 4;
+  // Starter Mall gear/belt/inserter/circuit assemblers dump into mall chests rather than belting onto the
+  // Science spine, so any newly built Red or Green Science bay must synthesize its dedicated spine feeders.
+  const needGears = needRed || needGreen;
 
-  if (scope === 'red_only' || scope === 'red_and_green') {
-    if ((adoptedMachineCounts.get('automation_science_pack') ?? 0) < 4) {
-      bays.push(
-        synthesizeDualRowMirroredBay({
-          recipeId: 'automation_science_pack',
-          outputItemId: 'automation_science_pack',
-          solidInputs: [
-            { itemId: 'copper_plate', ratePerSec: 1.0 },
-            { itemId: 'iron_gear_wheel', ratePerSec: 1.0 },
-          ],
-          outputRatePerSec: 1.0,
-          machineCount: 10,
-          policy,
-          labelPrefix: 'Red Science',
-          thought:
-            'Ten mirrored Red Science assemblers sit flush against the slim corridor, sharing a half-belt of Copper + Gears and returning Red Science straight up to the Labs!',
-        })
-      );
-    }
+  if (needRed) {
+    bays.push(
+      synthesizeDualRowMirroredBay({
+        recipeId: 'automation_science_pack',
+        outputItemId: 'automation_science_pack',
+        solidInputs: [
+          { itemId: 'copper_plate', ratePerSec: 1.0 },
+          { itemId: 'iron_gear_wheel', ratePerSec: 1.0 },
+        ],
+        outputRatePerSec: 1.0,
+        machineCount: 10,
+        policy,
+        labelPrefix: 'Red Science',
+        thought:
+          'Ten mirrored Red Science assemblers sit flush against the slim corridor, sharing a half-belt of Copper + Gears and returning Red Science straight up to the Labs!',
+      })
+    );
   }
 
-  if (scope === 'green_only' || scope === 'red_and_green') {
-    if ((adoptedMachineCounts.get('logistic_science_pack') ?? 0) < 4) {
-      bays.push(
-        synthesizeDualRowMirroredBay({
-          recipeId: 'logistic_science_pack',
-          outputItemId: 'logistic_science_pack',
-          solidInputs: [
-            { itemId: 'transport_belt', ratePerSec: 1.0 },
-            { itemId: 'inserter', ratePerSec: 1.0 },
-          ],
-          outputRatePerSec: 1.0,
-          machineCount: 12,
-          policy,
-          labelPrefix: 'Green Science',
-          thought:
-            'Twelve mirrored Green Science assemblers sit directly above their Belt & Inserter feeders, keeping return belts short, straight, and infinitely extendable outward!',
-        })
-      );
-    }
+  if (needGreen) {
+    bays.push(
+      synthesizeDualRowMirroredBay({
+        recipeId: 'logistic_science_pack',
+        outputItemId: 'logistic_science_pack',
+        solidInputs: [
+          { itemId: 'transport_belt', ratePerSec: 1.0 },
+          { itemId: 'inserter', ratePerSec: 1.0 },
+        ],
+        outputRatePerSec: 1.0,
+        machineCount: 12,
+        policy,
+        labelPrefix: 'Green Science',
+        thought:
+          'Twelve mirrored Green Science assemblers sit directly above their Belt & Inserter feeders, keeping return belts short, straight, and infinitely extendable outward!',
+      })
+    );
 
-    const hasBeltAndInserter =
-      (adoptedMachineCounts.get('transport_belt') ?? 0) >= 2 &&
-      (adoptedMachineCounts.get('inserter') ?? 0) >= 2;
-    if (!hasBeltAndInserter) {
-      bays.push(
-        synthesizePairedSharedInputBay({
-          recipeA: 'transport_belt',
-          outputItemA: 'transport_belt',
-          outputRateA: 2.0,
-          countA: 2,
-          recipeB: 'inserter',
-          outputItemB: 'inserter',
-          outputRateB: 2.0,
-          countB: 2,
-          sharedInputs: [
-            { itemId: 'iron_plate', ratePerSec: 4.0 },
-            { itemId: 'iron_gear_wheel', ratePerSec: 4.0 },
-          ],
-          uniqueInputB: { itemId: 'electronic_circuit', ratePerSec: 2.0 },
-          policy,
-          thought:
-            'Transport Belt and Inserter rows pair back-to-back around shared Iron Plate and Iron Gear belts, keeping both rows flush on the corridor and expandable outward.',
-        })
-      );
-    }
+    bays.push(
+      synthesizePairedSharedInputBay({
+        recipeA: 'transport_belt',
+        outputItemA: 'transport_belt',
+        outputRateA: 2.0,
+        countA: 2,
+        recipeB: 'inserter',
+        outputItemB: 'inserter',
+        outputRateB: 2.0,
+        countB: 2,
+        sharedInputs: [
+          { itemId: 'iron_plate', ratePerSec: 4.0 },
+          { itemId: 'iron_gear_wheel', ratePerSec: 4.0 },
+        ],
+        uniqueInputB: { itemId: 'electronic_circuit', ratePerSec: 2.0 },
+        policy,
+        thought:
+          'Transport Belt and Inserter rows pair back-to-back around shared Iron Plate and Iron Gear belts, keeping both rows flush on the corridor and expandable outward.',
+      })
+    );
 
-    if ((adoptedMachineCounts.get('electronic_circuit') ?? 0) < 2) {
-      bays.push(
-        synthesizeDirectInsertionRatioBay({
-          producerRecipeId: 'copper_cable',
-          producerInputItem: 'copper_plate',
-          producerInputRatePerSec: 3.0,
-          consumerRecipeId: 'electronic_circuit',
-          consumerOutputItem: 'electronic_circuit',
-          consumerOutputRatePerSec: 2.0,
-          consumerExternalInputs: [{ itemId: 'iron_plate', ratePerSec: 2.0 }],
-          ratio: '3:2',
-          tileCount: 1,
-          policy,
-          thought:
-            'Classic 3:2 Copper Cable to Electronic Circuit direct insertion sits right below the Inserter row—zero cable belts and infinitely tileable outward!',
-        })
-      );
-    }
+    bays.push(
+      synthesizeDirectInsertionRatioBay({
+        producerRecipeId: 'copper_cable',
+        producerInputItem: 'copper_plate',
+        producerInputRatePerSec: 3.0,
+        consumerRecipeId: 'electronic_circuit',
+        consumerOutputItem: 'electronic_circuit',
+        consumerOutputRatePerSec: 2.0,
+        consumerExternalInputs: [{ itemId: 'iron_plate', ratePerSec: 2.0 }],
+        ratio: '3:2',
+        tileCount: 1,
+        policy,
+        thought:
+          'Classic 3:2 Copper Cable to Electronic Circuit direct insertion sits right below the Inserter row—zero cable belts and infinitely tileable outward!',
+      })
+    );
   }
 
   if (needGears) {
@@ -508,7 +503,9 @@ export function planSpineStage1ScienceForEngine(
       redPlaced.side,
       { gx: redInPort.gx, gz: redInPort.gz },
       'copper_plate',
-      'iron_gear_wheel'
+      'iron_gear_wheel',
+      'transport_belt',
+      1
     );
     for (let i = 0; i < redInputMerge.machines.length; i++) {
       const m = redInputMerge.machines[i];
@@ -528,7 +525,9 @@ export function planSpineStage1ScienceForEngine(
       greenPlaced.side,
       { gx: greenInPort.gx, gz: greenInPort.gz },
       'transport_belt',
-      'inserter'
+      'inserter',
+      'transport_belt',
+      1
     );
     for (let i = 0; i < greenInputMerge.machines.length; i++) {
       const m = greenInputMerge.machines[i];
@@ -539,7 +538,9 @@ export function planSpineStage1ScienceForEngine(
     halfBeltMerges.push(greenInputMerge);
   }
 
-  // Reserve all half-belt T-merger tiles so belt routing connects cleanly INTO entryA/entryB without colliding
+  // Reserve all half-belt T-merger tiles AND their 1-tile inline approach aprons so unrelated
+  // buses never walk through a merger entry tile before its own incoming belt connects
+  // (buildBeltDragAction automatically releases its own inline approach tile when routing to it).
   const mergerActions: ScienceTutorialAction[] = [];
   for (let i = 0; i < halfBeltMerges.length; i++) {
     const hm = halfBeltMerges[i];
@@ -547,6 +548,18 @@ export function planSpineStage1ScienceForEngine(
       mergerActions.push(hm.machines[j]);
       reserved.add(tileKey(hm.machines[j].gx, hm.machines[j].gz));
     }
+    reserved.add(
+      tileKey(
+        hm.entryA.coord.gx - CAPYTORIO_DIR_DX[hm.entryA.dir],
+        hm.entryA.coord.gz - CAPYTORIO_DIR_DZ[hm.entryA.dir]
+      )
+    );
+    reserved.add(
+      tileKey(
+        hm.entryB.coord.gx - CAPYTORIO_DIR_DX[hm.entryB.dir],
+        hm.entryB.coord.gz - CAPYTORIO_DIR_DZ[hm.entryB.dir]
+      )
+    );
   }
 
   // Build intra-corridor stream list for slim interval-allocated track assignment (on rootSegment)
@@ -668,12 +681,9 @@ export function planSpineStage1ScienceForEngine(
     );
   };
 
-  // Helper: incoming belts feeding a T-merger entry tile terminate 1 tile upstream facing into `ep.coord`
-  // so they never duplicate the merger tile and seamlessly feed pre-existing T-mergers on re-runs!
-  const getMergeApproachCoord = (ep: CorridorEndpoint): GridCoord => ({
-    gx: ep.coord.gx - CAPYTORIO_DIR_DX[ep.dir],
-    gz: ep.coord.gz - CAPYTORIO_DIR_DZ[ep.dir],
-  });
+  // Note: buildBeltDragAction(..., allowGoalOccupied = true) automatically routes up to
+  // `goal - dir` facing into `goal` without overwriting `goal`, so pass each T-merger's
+  // `entry.coord` directly to avoid leaving a 1-tile gap before the merger!
 
   // 2. Red Science Bay (if in scope)
   if (redPlaced && redInputMerge) {
@@ -689,13 +699,12 @@ export function planSpineStage1ScienceForEngine(
     );
     appendStampPowerNodes(powerNodes, rInst);
 
-    const redCopperApproach = getMergeApproachCoord(redInputMerge.entryA);
     const redCopperDestPort: ResolvedStampPort = {
       id: 'red_copper_merge_in',
       kind: 'belt',
       flow: 'input',
-      gx: redCopperApproach.gx,
-      gz: redCopperApproach.gz,
+      gx: redInputMerge.entryA.coord.gx,
+      gz: redInputMerge.entryA.coord.gz,
       dir: redInputMerge.entryA.dir,
       resourceTag: 'copper_plate',
     };
@@ -722,7 +731,7 @@ export function planSpineStage1ScienceForEngine(
         gx: gOut.gx + CAPYTORIO_DIR_DX[gOut.dir],
         gz: gOut.gz + CAPYTORIO_DIR_DZ[gOut.dir],
       };
-      const redGearGoal = getMergeApproachCoord(redInputMerge.entryB);
+      const redGearGoal = redInputMerge.entryB.coord;
       if (feederPlaced) {
         // Place clean 50/50 Gear splitter right outside Shared Gear Bay so Red Science and Belt/Inserter share evenly!
         const splitDir = gOut.dir;
@@ -812,7 +821,7 @@ export function planSpineStage1ScienceForEngine(
     const redToLabs = routeBayOutputToTarget(
       redPlaced,
       'out_0',
-      getMergeApproachCoord(labRedGreenMerge.entryA),
+      labRedGreenMerge.entryA.coord,
       labRedGreenMerge.entryA.dir,
       'Red Science -> Labs Half-Belt (Lane 0)',
       'Return Red Science straight up the corridor onto Lane 0 of the Labs combined belt.'
@@ -858,6 +867,63 @@ export function planSpineStage1ScienceForEngine(
     const greenPhaseActions: ScienceTutorialAction[] = [...mergerActions];
     if (!redPlaced && gearActions.length > 0) {
       greenPhaseActions.push(...gearActions);
+    }
+
+    // Route all short intra-corridor Green wing belts BEFORE external Starter plate taps
+    // so long iron/copper/gear tap belts cannot box in the slim corridor lanes on green_only runs.
+    const greenToLabs = routeBayOutputToTarget(
+      greenPlaced,
+      'out_0',
+      labRedGreenMerge.entryB.coord,
+      labRedGreenMerge.entryB.dir,
+      'Green Science -> Labs Half-Belt (Lane 1)',
+      'Return Green Science straight up the slim corridor onto Lane 1 of the Labs combined belt.'
+    );
+    if (!greenToLabs.ok) {
+      return { ok: false, plan: null, blockedReason: 'Could not route Green Science to Labs.' };
+    }
+
+    let circuitToFeederAction: PlannedBeltDrag | null = null;
+    if (circuitPlaced && feederPlaced) {
+      const fCircPort = getPort(feederPlaced.instance, 'unique_b_in');
+      const cToF = routeBayOutputToTarget(
+        circuitPlaced,
+        'out_0',
+        { gx: fCircPort.gx, gz: fCircPort.gz },
+        fCircPort.dir,
+        '3:2 Circuits -> Inserter Row',
+        'Short corridor return feeding Electronic Circuits right up into the Inserter row.'
+      );
+      if (!cToF.ok) {
+        return { ok: false, plan: null, blockedReason: 'Could not route Electronic Circuits to Inserter bay.' };
+      }
+      circuitToFeederAction = cToF.action;
+    }
+
+    let beltToGreenAction: PlannedBeltDrag | null = null;
+    let insToGreenAction: PlannedBeltDrag | null = null;
+    if (feederPlaced) {
+      const beltToGreen = routeBayOutputToTarget(
+        feederPlaced,
+        'out_a',
+        greenInputMerge.entryA.coord,
+        greenInputMerge.entryA.dir,
+        'Transport Belts -> Green Science Half-Belt (Lane 0)',
+        'Route Transport Belts right up the corridor onto Lane 0 of Green Science.'
+      );
+      const insToGreen = routeBayOutputToTarget(
+        feederPlaced,
+        'out_b',
+        greenInputMerge.entryB.coord,
+        greenInputMerge.entryB.dir,
+        'Inserters -> Green Science Half-Belt (Lane 1)',
+        'Route Inserters right up the corridor onto Lane 1 of Green Science.'
+      );
+      if (!beltToGreen.ok || !insToGreen.ok) {
+        return { ok: false, plan: null, blockedReason: 'Could not route Belts/Inserters to Green Science bay.' };
+      }
+      beltToGreenAction = beltToGreen.action;
+      insToGreenAction = insToGreen.action;
     }
 
     if (circuitPlaced) {
@@ -961,40 +1027,8 @@ export function planSpineStage1ScienceForEngine(
         adoptedGearTapActions.push(...fGearTap.actions);
       }
 
-      if (circuitPlaced) {
-        const fCircPort = getPort(fInst, 'unique_b_in');
-        const cToF = routeBayOutputToTarget(
-          circuitPlaced,
-          'out_0',
-          { gx: fCircPort.gx, gz: fCircPort.gz },
-          fCircPort.dir,
-          '3:2 Circuits -> Inserter Row',
-          'Short corridor return feeding Electronic Circuits right up into the Inserter row.'
-        );
-        if (!cToF.ok) {
-          return { ok: false, plan: null, blockedReason: 'Could not route Electronic Circuits to Inserter bay.' };
-        }
-        if (cToF.action) greenPhaseActions.push(cToF.action);
-      }
-
-      const beltToGreen = routeBayOutputToTarget(
-        feederPlaced,
-        'out_a',
-        getMergeApproachCoord(greenInputMerge.entryA),
-        greenInputMerge.entryA.dir,
-        'Transport Belts -> Green Science Half-Belt (Lane 0)',
-        'Route Transport Belts right up the corridor onto Lane 0 of Green Science.'
-      );
-      const insToGreen = routeBayOutputToTarget(
-        feederPlaced,
-        'out_b',
-        getMergeApproachCoord(greenInputMerge.entryB),
-        greenInputMerge.entryB.dir,
-        'Inserters -> Green Science Half-Belt (Lane 1)',
-        'Route Inserters right up the corridor onto Lane 1 of Green Science.'
-      );
-      if (!beltToGreen.ok || !insToGreen.ok) {
-        return { ok: false, plan: null, blockedReason: 'Could not route Belts/Inserters to Green Science bay.' };
+      if (circuitToFeederAction) {
+        greenPhaseActions.push(circuitToFeederAction);
       }
 
       greenPhaseActions.push(
@@ -1002,8 +1036,8 @@ export function planSpineStage1ScienceForEngine(
         ...fPowBridge,
         ...fIronTap.actions,
         ...adoptedGearTapActions,
-        ...(beltToGreen.action ? [beltToGreen.action] : []),
-        ...(insToGreen.action ? [insToGreen.action] : [])
+        ...(beltToGreenAction ? [beltToGreenAction] : []),
+        ...(insToGreenAction ? [insToGreenAction] : [])
       );
     }
 
@@ -1018,18 +1052,6 @@ export function planSpineStage1ScienceForEngine(
       poleBudget
     );
     appendStampPowerNodes(powerNodes, gInst);
-
-    const greenToLabs = routeBayOutputToTarget(
-      greenPlaced,
-      'out_0',
-      getMergeApproachCoord(labRedGreenMerge.entryB),
-      labRedGreenMerge.entryB.dir,
-      'Green Science -> Labs Half-Belt (Lane 1)',
-      'Return Green Science straight up the slim corridor onto Lane 1 of the Labs combined belt.'
-    );
-    if (!greenToLabs.ok) {
-      return { ok: false, plan: null, blockedReason: 'Could not route Green Science to Labs.' };
-    }
 
     greenPhaseActions.push(
       ...stampBeltMachinesFirstThenBuildings(gInst),

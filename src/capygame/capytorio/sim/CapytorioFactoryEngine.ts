@@ -1,6 +1,31 @@
 import { profGauge, profSubEnd, profSubStart } from '../../engine/gpu/ProfilerHooks';
 import { packNumericTileKey, SpatialHashGrid2D } from '../../engine/SpatialHashGrid2D';
 import {
+  DEFAULT_CAPYTORIO_BIO_WORLD_SETTINGS,
+  type CapytorioBioWorldSettings,
+} from '../../types';
+import {
+  isCapytorioDogPoweredVariant,
+  isCapytorioSausageDogMinerVariant,
+  type CapytorioBioActionPrompt,
+  type CapytorioBioSerializedState,
+} from '../bio/CapytorioBioContracts';
+import {
+  BIO_TREE_FORAGE_RADIUS_TILES,
+  CapytorioBioHoneySystem,
+  type BioHoneyStepContext,
+} from '../bio/CapytorioBioHoneySystem';
+import {
+  CapytorioBeeConstructionSystem,
+  type BeeConstructionStepContext,
+} from '../bio/CapytorioBeeConstructionSystem';
+import {
+  CapytorioDogMinerSystem,
+  rollDeepDigOreQuality,
+  type BioLiveDogCandidate,
+  type DogMinerStepContext,
+} from '../bio/CapytorioDogMinerSystem';
+import {
   hasSimLabObserver,
   notifySimLabAction,
   notifySimLabStep,
@@ -146,6 +171,7 @@ import {
   getCapytorioMachineBasePowerDemandMw,
   getCapytorioMachineBaseProductivity,
   getCapytorioMachinePowerSupplyMw,
+  primeCapytorioMachinePowerCache,
   getCapytorioRecyclerResultSlots,
   getCapytorioRocketPayloadWeightGrams,
   getCapytorioSmeltSpec,
@@ -388,6 +414,7 @@ import {
 } from '../networks/CapytorioBotNetwork';
 import {
   CapytorioFluidNetwork,
+  getMachineFluidBoxTemplates,
   isValidOffshorePumpShoreline,
   resolveOffshorePumpAutoDir,
   type CapytorioFluidBoxState,
@@ -414,6 +441,7 @@ import {
   sampleCapytorioCliffAt,
   sampleCapytorioCliffTerraceAt,
   sampleCapytorioCliffTerraceWeightAt,
+  sampleCapytorioChunkBaseHeightAt,
   sampleCapytorioFastUniformTerraceAt,
   sampleCapytorioTerrain,
   sampleCapytorioTerrainDetail,
@@ -425,6 +453,11 @@ import {
   type CapytorioTerrainType,
   type CapytorioTreeSample,
 } from '../mapgen/CapytorioTerrainGen';
+import {
+  GapTransportLineState,
+  stepGapEncodedTransportLine,
+  type GapBeltHeadTransferHooks,
+} from './CapytorioBeltTransportLine';
 import {
   computeCapytorioBaseGroundReliefY,
   computeCapytorioOreHeightDeltaY,
@@ -486,6 +519,13 @@ import {
   tryInstantAutoCraftStockInHost,
   type CapytorioCraftingQueueHost,
 } from '../core/CapytorioCraftingQueue';
+import {
+  stepSmartBeltDragInHost,
+  stepSmartPipeDragInHost,
+  stepSmartUndergroundBeltDragInHost,
+  stepSmartUndergroundPipeDragInHost,
+  type CapytorioSmartDragHost,
+} from '../core/CapytorioSmartDragController';
 import {
   canCapytorioToolFlip,
   computeBeltSideLoadZone,
@@ -929,6 +969,7 @@ export interface CapytorioMachine {
   _cachedOreGx?: number;
   _cachedOreGz?: number;
   _cachedOreResource?: CapytorioItemId | null;
+  _cachedOreScanned?: boolean;
   _cachedPrimaryOreResource?: CapytorioItemId | null;
   _cachedSplitterLeftOut?: CapytorioMachine | null;
   _cachedSplitterRightOut?: CapytorioMachine | null;
@@ -957,6 +998,11 @@ export interface CapytorioMachine {
   _simBeltLineIdx?: number;
   _simSleepInCount?: number;
   _simSleepOutCount?: number;
+  // Runtime-only zero-GC power demand cache (populated in ensureMachineList; never serialized)
+  _cachedBasePowerMw?: number;
+  _cachedRequiresElectric?: boolean;
+  _cachedPowerType?: CapytorioMachineType;
+  _cachedPowerVariantId?: string;
   activeFuelItemId?: CapytorioItemId | null;
   circuitIsWorking?: boolean;
   circuitRecipeFinishedPulse?: boolean;
@@ -977,11 +1023,13 @@ export interface CapytorioSimulationEfficiencyStats {
   pollutionRadiusTiles: number;
 }
 
-interface CapytorioBeltTransportLine {
+export interface CapytorioBeltTransportLine {
   /** Belt tiles ordered strictly downstream-to-upstream (index 0 is head/exit, last is tail/entry). */
   tiles: CapytorioMachine[];
   sleeping: boolean;
   idleTicks: number;
+  /** Factorio-style gap-encoded O(1) lane state + GPU steady-flow upload revision. */
+  gap: GapTransportLineState;
 }
 
 export interface CapytorioResourceTile {
@@ -1083,6 +1131,23 @@ export interface CapytorioInspectedMachineDetail {
   integrity?: number;
   overclockTimer?: number;
   beeportFleetCount?: number;
+  bioHiveInfo?: {
+    honeyLevel: number;
+    honeyCapacity: number;
+    nectarRatePerMin: number;
+    harmonyBonusPct: number;
+    nearbyBloomingTrees: number;
+    queenCount: number;
+  };
+  bioDogWorkerInfo?: {
+    assigned: boolean;
+    bodySegments: number;
+    stamina01: number;
+    dogQuality: CapytorioQualityId;
+    honeyGlazeSec: number;
+    isMiner: boolean;
+    excavationDepth01: number;
+  };
   isStorageChest?: boolean;
   isFunctionalInserter?: boolean;
   isResearchLab?: boolean;
@@ -1511,6 +1576,7 @@ export interface CapytorioUiSnapshot {
   milestonesCompletedCount: number;
   spilledItemCount: number;
   beltEndSpillEnabled: boolean;
+  bioActionPrompt?: CapytorioBioActionPrompt | null;
   freeBuildMode: boolean;
   clipboard: {
     toolState: CapytorioClipboardToolState;
@@ -1636,6 +1702,10 @@ export interface CapytorioStepCallbacks {
   onDogYip?: (lx: number, lz: number) => void;
   onDogTunnelWhoosh?: (lx: number, lz: number) => void;
   onDogBoopPop?: (lx: number, lz: number, poppedCount: number) => void;
+  onBioConstructionComplete?: (lx: number, lz: number) => void;
+  onBioInserterSlurp?: (lx: number, lz: number) => void;
+  onBioDogCrunch?: (lx: number, lz: number) => void;
+  onBioDogYawn?: (lx: number, lz: number) => void;
   onTreeGroundImpact?: (tree: CapytorioFallenTree) => void;
   onSpacePlatformCreated?: (
     surfaceId: string,
@@ -1645,6 +1715,14 @@ export interface CapytorioStepCallbacks {
   onSpacePlatformArrived?: (surfaceId: string, planetId: CapytorioSpaceLocationId) => void;
   onSpaceAgeVictoryReached?: (surfaceId: string, locationId: CapytorioSpaceLocationId) => void;
 }
+
+export type CapytorioBioActionKind =
+  | 'leash_dog'
+  | 'tether_miner'
+  | 'assign_dog'
+  | 'belly_rub'
+  | 'feed_treat'
+  | 'release_leash';
 
 export const DIR_DX: readonly [number, number, number, number] = [0, 1, 0, -1];
 export const DIR_DZ: readonly [number, number, number, number] = [-1, 0, 1, 0];
@@ -1720,6 +1798,47 @@ export function getBeltCurveShape(
   );
 
   const rightNb = machines.get(tileKey(m.gx + rightDx, m.gz + rightDz));
+  const rightFeed = Boolean(
+    rightNb &&
+      isBeltLineFeederType(rightNb.type) &&
+      DIR_DX[rightNb.dir] === -rightDx &&
+      DIR_DZ[rightNb.dir] === -rightDz
+  );
+
+  if (leftFeed && !rightFeed) return 'curve_from_left';
+  if (rightFeed && !leftFeed) return 'curve_from_right';
+  return 'straight';
+}
+
+function getBeltCurveShapeByNum(
+  occupancyByNum: ReadonlyMap<number, CapytorioMachine>,
+  m: CapytorioMachine
+): CapytorioBeltCurveShape {
+  if (m.type !== 'belt') return 'straight';
+  const fwdDx = DIR_DX[m.dir];
+  const fwdDz = DIR_DZ[m.dir];
+  const rightDx = -fwdDz;
+  const rightDz = fwdDx;
+
+  const backNb = occupancyByNum.get(packNumericTileKey(m.gx - fwdDx, m.gz - fwdDz));
+  if (
+    backNb &&
+    isBeltLineFeederType(backNb.type) &&
+    DIR_DX[backNb.dir] === fwdDx &&
+    DIR_DZ[backNb.dir] === fwdDz
+  ) {
+    return 'straight';
+  }
+
+  const leftNb = occupancyByNum.get(packNumericTileKey(m.gx - rightDx, m.gz - rightDz));
+  const leftFeed = Boolean(
+    leftNb &&
+      isBeltLineFeederType(leftNb.type) &&
+      DIR_DX[leftNb.dir] === rightDx &&
+      DIR_DZ[leftNb.dir] === rightDz
+  );
+
+  const rightNb = occupancyByNum.get(packNumericTileKey(m.gx + rightDx, m.gz + rightDz));
   const rightFeed = Boolean(
     rightNb &&
       isBeltLineFeederType(rightNb.type) &&
@@ -2361,6 +2480,7 @@ export class CapytorioFactoryEngine {
   private vehicleMoveZ = 0;
   private vehicleFireHeld = false;
   private activeStepCallbacks?: CapytorioStepCallbacks;
+  private emittedBioSlurpThisTick = false;
   private stashedRailsData: CapytorioRailsSerializedData | null = null;
   private stashedVehiclesData: CapytorioVehiclesSerializedData | null = null;
   private stashedSausageDogsData: CapytorioSausageDogsSerializedData | null = null;
@@ -2513,6 +2633,177 @@ export class CapytorioFactoryEngine {
       const slotKey = CapytorioSpoilageSystem.chestSlotKey(dstMachineId, item);
       this.spoilageSystem.insertIntoContainerSlots(slotKey, item, qty, freshness01);
     },
+    getBeeportFlightSpeedMult: (beeportId) =>
+      this.bioHoneySystem.getBeeFlightSpeedMultiplier(
+        beeportId,
+        this.bioSettings.honeyFuel
+      ),
+    pickBeeportQuality: (beeportId) =>
+      this.bioHoneySystem.pickBestBeeQualityForHive(beeportId),
+    onBeeSortieLaunched: (beeportId) => {
+      this.bioHoneySystem.consumeHoneyForSortie(beeportId, this.bioSettings.honeyFuel);
+    },
+    findForageFlowerTarget: (beeportId, gx, gz, out) => {
+      if (!this.bioSettings.honeyFuel) return false;
+      const hive = this.bioHoneySystem.getOrCreateHiveState(beeportId);
+      if (hive.honeyLevel >= hive.honeyCapacity * 0.88) return false;
+      return this.bioHoneySystem.findNearestBloomingTree(
+        gx + 2,
+        gz + 2,
+        BIO_TREE_FORAGE_RADIUS_TILES,
+        this.bioElapsedTimeSec,
+        (tgx, tgz) => this.hasTreeAt(tgx, tgz),
+        this.bioForageTargetScratch
+      )
+        ? ((out.gx = this.bioForageTargetScratch.gx),
+          (out.gz = this.bioForageTargetScratch.gz),
+          true)
+        : false;
+    },
+    onForageFlowerArrived: (beeportId, gx, gz) => {
+      const hive = this.bioHoneySystem.getOrCreateHiveState(beeportId);
+      this.bioHoneySystem.recordBeePollinationVisit(
+        gx,
+        gz,
+        this.bioElapsedTimeSec,
+        this.surfaceId,
+        hive.harmonyBonus01,
+        (dropGx, dropGz, fruitItem) => {
+          this.spawnFallenOrange(
+            (dropGx + 0.5) * CAPYTORIO_TILE_SIZE,
+            1.4,
+            (dropGz + 0.5) * CAPYTORIO_TILE_SIZE,
+            0,
+            1.2,
+            0,
+            0.9
+          );
+          void fruitItem;
+        }
+      );
+      return 3;
+    },
+    onForageNectarDelivered: (beeportId, nectarUnits) => {
+      this.bioHoneySystem.depositForagedNectar(beeportId, nectarUnits);
+    },
+    findDogHerdingTarget: (_beeportId, gx, gz, out) => {
+      if (!this.bioSettings.dogWorkShifts && !this.bioSettings.dogLeashMining) return false;
+      if (!this.sausageDogSystem) return false;
+      // Locate nearest vacant dog-powered machine within 55 tiles
+      let vacantM: CapytorioMachine | null = null;
+      let bestMDist = 55;
+      for (let i = 0; i < this.machineStepList.length; i++) {
+        const m = this.machineStepList[i];
+        if (this.bioDogMinerSystem.getAssignment(m.id)) continue;
+        if (
+          this.bioDogMinerSystem.canMachineOperate(
+            m.variantItemId,
+            m.quality,
+            m.id,
+            true,
+            true,
+            false
+          )
+        ) {
+          continue;
+        }
+        const d = Math.hypot(m.gx - gx, m.gz - gz);
+        if (d < bestMDist) {
+          bestMDist = d;
+          vacantM = m;
+        }
+      }
+      if (!vacantM) return false;
+      const dogs = this.sausageDogSystem.getActiveDogs();
+      let bestDog = null;
+      let bestDogDist = 65;
+      for (let i = 0; i < dogs.length; i++) {
+        const d = dogs[i];
+        if (
+          d.state === 'entering_kennel' ||
+          d.state === 'underground' ||
+          d.state === 'returning_to_nap' ||
+          d.state === 'bee_herded'
+        ) {
+          continue;
+        }
+        if ((d.stamina01 ?? 1) < 0.35) continue;
+        const dGx = d.lx / CAPYTORIO_TILE_SIZE;
+        const dGz = d.lz / CAPYTORIO_TILE_SIZE;
+        const dist = Math.hypot(dGx - gx, dGz - gz);
+        if (dist < bestDogDist) {
+          bestDogDist = dist;
+          bestDog = d;
+        }
+      }
+      if (!bestDog) return false;
+      bestDog.state = 'bee_herded';
+      out.dogId = bestDog.id;
+      out.dogGx = bestDog.lx / CAPYTORIO_TILE_SIZE;
+      out.dogGz = bestDog.lz / CAPYTORIO_TILE_SIZE;
+      out.machineId = vacantM.id;
+      out.machineGx = vacantM.gx;
+      out.machineGz = vacantM.gz;
+      out.teamSize = CapytorioDogMinerSystem.computeHerdingTeamSize(bestDog.bodySegments);
+      return true;
+    },
+    onBeeHerdingUpdate: (slot, dogId, beeGx, beeGz, targetMachineId, quality, teamSize) => {
+      if (!this.sausageDogSystem) return;
+      const dogs = this.sausageDogSystem.getActiveDogs();
+      for (let i = 0; i < dogs.length; i++) {
+        if (dogs[i].id === dogId) {
+          const d = dogs[i];
+          const beeLx = beeGx * CAPYTORIO_TILE_SIZE;
+          const beeLz = beeGz * CAPYTORIO_TILE_SIZE;
+          d.lx += (beeLx - d.lx) * 0.25;
+          d.lz += (beeLz - d.lz) * 0.25;
+          d.isTamed = true;
+          this.bioDogMinerSystem.setBeeHerdingTether(
+            slot % 64,
+            dogId,
+            targetMachineId,
+            teamSize,
+            beeLx,
+            2.65,
+            beeLz,
+            d.lx,
+            d.ly,
+            d.lz,
+            quality
+          );
+          break;
+        }
+      }
+    },
+    onBeeHerdingDelivered: (dogId, targetMachineId) => {
+      if (!this.sausageDogSystem) return;
+      let targetM: CapytorioMachine | null = null;
+      for (let i = 0; i < this.machineStepList.length; i++) {
+        if (this.machineStepList[i].id === targetMachineId) {
+          targetM = this.machineStepList[i];
+          break;
+        }
+      }
+      if (!targetM || this.bioDogMinerSystem.getAssignment(targetM.id)) {
+        this.sausageDogSystem.restoreDogFromAbortedHerding?.(dogId);
+        return;
+      }
+      const detached = this.sausageDogSystem.detachDogById?.(dogId);
+      if (!detached) return;
+      this.bioDogMinerSystem.assignDogToMachine(targetM, {
+        dogId: detached.id,
+        tier: detached.tier,
+        dogQuality: detached.dogQuality,
+        bodySegments: detached.bodySegments,
+        stamina01: detached.stamina01 ?? 1.0,
+        honeyGlazeSec: detached.honeyGlazeSec ?? 0,
+        homeKennelId: detached.kennelId,
+        bandanaColorHex: detached.bandanaColorHex,
+      });
+    },
+    onBeeHerdingAborted: (dogId) => {
+      this.sausageDogSystem?.restoreDogFromAbortedHerding?.(dogId);
+    },
   };
   private readonly stopEmissionsScratch: CapytorioTrainStopCircuitEmission[] = [];
   private readonly circuitExtraEmissionPool: CircuitExternalEmission[] = [];
@@ -2595,6 +2886,396 @@ export class CapytorioFactoryEngine {
   public configOreRichnessMult = 1.0;
   public beltEndSpillEnabled = false;
   public freeBuildMode = false;
+  /** Living Bio-World theme & independent gameplay toggles. */
+  public bioSettings: CapytorioBioWorldSettings = { ...DEFAULT_CAPYTORIO_BIO_WORLD_SETTINGS };
+  /**
+   * Deterministic test/tutorial bypass flags: raw headless `new CapytorioFactoryEngine()` keeps
+   * instant build & dog-free machine stepping for existing unit tests & Autopilot Tutorials;
+   * interactive browser sessions in `PlayStyleManager` disable both bypasses cleanly!
+   */
+  public bioInstantBuildBypass = true;
+  public bioDogShiftBypass = true;
+  private bioElapsedTimeSec = 0;
+  public readonly bioHoneySystem = new CapytorioBioHoneySystem();
+  public readonly bioBeeConstructionSystem = new CapytorioBeeConstructionSystem();
+  public readonly bioDogMinerSystem = new CapytorioDogMinerSystem();
+  private readonly bioForageTargetScratch = { gx: 0, gz: 0, bloom01: 0 };
+  private readonly bioDogCandidatesScratch: BioLiveDogCandidate[] = [];
+  private readonly bioHoneyStepCtx: BioHoneyStepContext = {
+    timeSec: 0,
+    dt: 0,
+    honeyFuelEnabled: true,
+    surfaceId: 'capys_world',
+    machines: [],
+    hasStandingFruitTreeAt: (tgx, tgz) => this.hasTreeAt(tgx, tgz),
+    sampleChunkPollutionAt: (gx, gz) => this.pollutionGrid.sampleAtTile(gx, gz),
+    onNaturalFruitDrop: (gx, gz) => {
+      this.spawnFallenOrange(
+        (gx + 0.5) * CAPYTORIO_TILE_SIZE,
+        1.4,
+        (gz + 0.5) * CAPYTORIO_TILE_SIZE,
+        0,
+        1.2,
+        0,
+        0.9
+      );
+    },
+  };
+  private readonly bioBeeStepCtx: BeeConstructionStepContext = {
+    dt: 0,
+    timeSec: 0,
+    heroLx: 0,
+    heroLz: 0,
+    onJobCompleted: (job) => {
+      // Restore paid pocket item right before real placeMachine validation so surface/collision rules stay enforced
+      // and failed completions leave the item safely refunded in pocket.
+      if (job.paidPocketItem && !this.freeBuildMode) {
+        this.addPocketItem(job.toolId, 1);
+      }
+      const placed = this.placeMachine(
+        job.toolId,
+        job.gx,
+        job.gz,
+        job.dir,
+        job.recipeId,
+        job.flipped,
+        job.quality
+      );
+      if (placed.ok && this.bioSettings.visualTheme === 'bio') {
+        this.activeStepCallbacks?.onBioConstructionComplete?.(
+          job.gx * CAPYTORIO_TILE_SIZE,
+          job.gz * CAPYTORIO_TILE_SIZE
+        );
+      }
+    },
+  };
+  private readonly bioDogStepCtx: DogMinerStepContext = {
+    dt: 0,
+    timeSec: 0,
+    surfaceId: 'capys_world',
+    dogWorkShiftsEnabled: false,
+    dogLeashMiningEnabled: true,
+    rippleOrePhysicsEnabled: true,
+    deepDigQualityEnabled: true,
+    hasNativeKennels: true,
+    heroLx: 0,
+    heroLy: 0,
+    heroLz: 0,
+    machines: [],
+    getMachineCenterWorld: (m, out) => {
+      const fp = this.getMachineFootprint(m as CapytorioMachine);
+      const cx = (m.gx + fp.width * 0.5) * CAPYTORIO_TILE_SIZE;
+      const cz = (m.gz + fp.height * 0.5) * CAPYTORIO_TILE_SIZE;
+      out.x = cx;
+      out.y = this.sampleGroundHeightContinuous(
+        cx / CAPYTORIO_TILE_SIZE,
+        cz / CAPYTORIO_TILE_SIZE
+      );
+      out.z = cz;
+    },
+    getTerrainHeightAt: (lx, lz) =>
+      this.sampleGroundHeightContinuous(lx / CAPYTORIO_TILE_SIZE, lz / CAPYTORIO_TILE_SIZE),
+    onRippleOreDelivered: (machineId, itemId, quality) => {
+      const mm = this.machineByIdMap.get(machineId);
+      if (mm) {
+        const outKey = encodeQualityItemKey(itemId, quality);
+        mm.outputBuffer[outKey] = (mm.outputBuffer[outKey] ?? 0) + 1;
+        this.totalProduced += 1;
+        this.statsHistory.recordItemProduced(itemId, 1);
+        this.score += 1;
+      }
+    },
+    onRippleOreSlipDrop: (lx, ly, lz, vx, vy, vz, itemId) => {
+      if (this.spilledItems.length < MAX_CAPYTORIO_SPILLED_ITEMS) {
+        this.spilledItems.push({
+          uid: this.nextSpilledItemUid++,
+          item: itemId,
+          lx,
+          y: Math.max(0.25, ly),
+          lz,
+          vx,
+          vy,
+          vz,
+          rx: 0,
+          ry: 0,
+          rz: 0,
+          vrx: 2.2,
+          vrz: 1.8,
+          squish: 0,
+          settled: false,
+          ageSec: 0,
+        });
+        this.spilledSpatialGridDirty = true;
+      }
+    },
+    onDogTiredExit: (assignment, exitLx, exitLz) => {
+      this.sausageDogSystem?.releaseTiredWorkerDog?.({
+        dogId: assignment.dogId,
+        kennelId: assignment.homeKennelId,
+        tier: assignment.dogTier,
+        bodySegments: assignment.bodySegments,
+        dogQuality: assignment.dogQuality,
+        bandanaColorHex: assignment.bandanaColorHex,
+        exitLx,
+        exitLz,
+      });
+      if (this.bioSettings.visualTheme === 'bio') {
+        this.activeStepCallbacks?.onBioDogYawn?.(exitLx, exitLz);
+      }
+    },
+    onDogEatTreat: (_machineId, _treatItem, lx, lz) => {
+      if (this.bioSettings.visualTheme === 'bio') {
+        this.activeStepCallbacks?.onBioDogCrunch?.(lx, lz);
+      }
+    },
+  };
+
+  /**
+   * Automatically staffs already-placed dog-powered workshops, smelters, and quality miners
+   * that have no assigned worker yet with fresh rested wild-identical Sausage Dogs so
+   * existing factories immediately run and animate with working dogs.
+   */
+  public autoStaffExistingBioWorkshops(): number {
+    let staffed = 0;
+    for (const m of this.machines.values()) {
+      if (!isCapytorioDogPoweredVariant(m.variantItemId, m.quality)) continue;
+      if (this.bioDogMinerSystem.getAssignment(m.id)) continue;
+      const syntheticDogId = 900_000 + m.id;
+      const staggeredStamina = 0.86 + ((staffed % 14) * 0.01);
+      const assigned = this.bioDogMinerSystem.assignDogToMachine(m, {
+        dogId: syntheticDogId,
+        tier: 'small',
+        dogQuality: m.quality ?? 'normal',
+        bodySegments: 4,
+        stamina01: staggeredStamina,
+        homeKennelId: 1,
+        bandanaColorHex: 0xdc2626,
+      });
+      if (assigned) {
+        m._simAwake = true;
+        staffed++;
+      }
+    }
+    return staffed;
+  }
+
+  public applyBioWorldSettings(next: Partial<CapytorioBioWorldSettings>): void {
+    const prevDogShifts = this.bioSettings.dogWorkShifts;
+    this.bioSettings = {
+      visualTheme: next.visualTheme === 'classic' ? 'classic' : next.visualTheme === 'bio' ? 'bio' : this.bioSettings.visualTheme,
+      honeyFuel: typeof next.honeyFuel === 'boolean' ? next.honeyFuel : this.bioSettings.honeyFuel,
+      dogWorkShifts: typeof next.dogWorkShifts === 'boolean' ? next.dogWorkShifts : this.bioSettings.dogWorkShifts,
+      dogLeashMining: typeof next.dogLeashMining === 'boolean' ? next.dogLeashMining : this.bioSettings.dogLeashMining,
+      rippleOrePhysics: typeof next.rippleOrePhysics === 'boolean' ? next.rippleOrePhysics : this.bioSettings.rippleOrePhysics,
+      deepDigQuality: typeof next.deepDigQuality === 'boolean' ? next.deepDigQuality : this.bioSettings.deepDigQuality,
+      beeConstruction: typeof next.beeConstruction === 'boolean' ? next.beeConstruction : this.bioSettings.beeConstruction,
+    };
+    if (this.bioSettings.dogWorkShifts !== prevDogShifts) {
+      if (this.bioSettings.dogWorkShifts) {
+        this.autoStaffExistingBioWorkshops();
+      }
+      for (const m of this.machines.values()) {
+        m._simAwake = true;
+      }
+    }
+  }
+
+  public getActiveBioActionPrompt(): CapytorioBioActionPrompt | null {
+    this.bioDogCandidatesScratch.length = 0;
+    const dogs = this.sausageDogSystem?.getActiveDogs() ?? [];
+    for (let i = 0; i < dogs.length; i++) {
+      const d = dogs[i];
+      this.bioDogCandidatesScratch.push({
+        id: d.id,
+        kennelId: d.kennelId,
+        tier: d.tier,
+        bodySegments: d.bodySegments,
+        lx: d.lx,
+        ly: d.ly,
+        lz: d.lz,
+        yaw: d.yaw,
+        isTamed: Boolean(d.isTamed),
+        stamina01: d.stamina01 ?? 1.0,
+        dogQuality: d.dogQuality ?? 'normal',
+        honeyGlazeSec: d.honeyGlazeSec ?? 0,
+        state: d.state,
+      });
+    }
+    return this.bioDogMinerSystem.evaluateActionPrompt({
+      heroLx: this.heroLx,
+      heroLz: this.heroLz,
+      machines: this.machineStepList,
+      liveDogs: this.bioDogCandidatesScratch,
+      hasHoneyInInventory: this.getPocketItemCount('honey') >= 1,
+      hasBiscuitInInventory: this.getPocketItemCount('royal_jelly_biscuit') >= 1,
+      dogWorkShiftsEnabled: this.bioSettings.dogWorkShifts,
+      dogLeashMiningEnabled: this.bioSettings.dogLeashMining,
+    });
+  }
+
+  public executeActiveBioAction(): {
+    ok: boolean;
+    message?: string;
+    actionKind?: CapytorioBioActionKind;
+  } {
+    const prompt = this.getActiveBioActionPrompt();
+    if (!prompt) return { ok: false };
+    if (prompt.kind === 'leash_dog' && prompt.dogId !== undefined && this.sausageDogSystem) {
+      const detached = this.sausageDogSystem.detachDogById?.(prompt.dogId);
+      if (!detached) return { ok: false };
+      this.bioDogMinerSystem.leashDogToHero({
+        id: detached.id,
+        kennelId: detached.kennelId,
+        tier: detached.tier,
+        bodySegments: detached.bodySegments,
+        lx: detached.lx,
+        ly: detached.ly,
+        lz: detached.lz,
+        yaw: detached.yaw,
+        isTamed: true,
+        stamina01: detached.stamina01 ?? 1.0,
+        dogQuality: detached.dogQuality ?? 'normal',
+        honeyGlazeSec: detached.honeyGlazeSec ?? 0,
+        state: detached.state,
+      });
+      return {
+        ok: true,
+        actionKind: 'leash_dog',
+        message: 'Leashed Sausage Dog — walk to a mine or machine!',
+      };
+    }
+    if (
+      (prompt.kind === 'tether_miner' || prompt.kind === 'assign_dog') &&
+      prompt.machineId !== undefined
+    ) {
+      for (let i = 0; i < this.machineStepList.length; i++) {
+        if (this.machineStepList[i].id === prompt.machineId) {
+          const assigned = this.bioDogMinerSystem.assignHeroLeashedDogToMachine(
+            this.machineStepList[i]
+          );
+          if (assigned) {
+            return {
+              ok: true,
+              actionKind: assigned.isMiner ? 'tether_miner' : 'assign_dog',
+              message: assigned.isMiner
+                ? 'Tethered Sausage Dog to Mine Rim!'
+                : 'Assigned Rested Sausage Dog to Workshop!',
+            };
+          }
+        }
+      }
+    }
+    if (prompt.kind === 'release_leash') {
+      const released = this.bioDogMinerSystem.releaseHeroLeash();
+      if (released && this.sausageDogSystem) {
+        this.sausageDogSystem.releaseTiredWorkerDog?.({
+          dogId: released.dogId,
+          kennelId: released.homeKennelId,
+          tier: released.tier,
+          bodySegments: released.bodySegments,
+          dogQuality: released.dogQuality,
+          bandanaColorHex: released.bandanaColorHex,
+          exitLx: released.lx,
+          exitLz: released.lz,
+        });
+        return { ok: true, actionKind: 'release_leash', message: 'Released Sausage Dog!' };
+      }
+    }
+    if (prompt.kind === 'belly_rub' && prompt.machineId !== undefined) {
+      if (this.bioDogMinerSystem.applyBellyRubToMachine(prompt.machineId)) {
+        return {
+          ok: true,
+          actionKind: 'belly_rub',
+          message: 'Belly Rubs! +25% Worker Dog Stamina!',
+        };
+      }
+    }
+    if (prompt.kind === 'feed_treat' && prompt.machineId !== undefined && prompt.treatItem) {
+      if (
+        (this.freeBuildMode || this.consumePocketItem(prompt.treatItem, 1)) &&
+        this.bioDogMinerSystem.feedTreatToMachineDog(prompt.machineId, prompt.treatItem)
+      ) {
+        return {
+          ok: true,
+          actionKind: 'feed_treat',
+          message:
+            prompt.treatItem === 'royal_jelly_biscuit'
+              ? 'Fed Royal Jelly Biscuit — Promoted Quality Dog!'
+              : 'Fed Honey Glaze — +40% Turbo Shift!',
+        };
+      }
+    }
+    return { ok: false };
+  }
+
+  public enqueuePlayerBioBuild(
+    toolId: string,
+    gx: number,
+    gz: number,
+    dir: CapytorioDirection = this.selectedDir,
+    recipeId?: CapytorioRecipeId,
+    flipped?: boolean,
+    quality?: CapytorioQualityId
+  ): { ok: boolean; reason?: string; queuedByBees?: boolean; machine?: CapytorioMachine } {
+    if (
+      this.bioInstantBuildBypass ||
+      !this.bioSettings.beeConstruction ||
+      this.tutorialAutopilotActiveFlag ||
+      this.surfaceId.startsWith('space_platform') ||
+      isCapytorioTileOverlayItem(toolId) ||
+      toolId === 'space_platform_foundation' ||
+      toolId === 'cliff_explosives' ||
+      toolId === 'offshore_pump' ||
+      toolId === 'pumpjack' ||
+      toolId === 'cargo_landing_pad' ||
+      toolId === 'rail' ||
+      toolId === 'rail_ramp' ||
+      toolId === 'rail_support' ||
+      toolId === 'elevated_rail' ||
+      toolId === 'train_stop' ||
+      toolId === 'rail_signal' ||
+      toolId === 'rail_chain_signal'
+    ) {
+      return this.placeMachine(toolId, gx, gz, dir, recipeId, flipped, quality);
+    }
+    const spec = resolveCapytorioPlaceableSpec(toolId);
+    if (!spec) {
+      return this.placeMachine(toolId, gx, gz, dir, recipeId, flipped, quality);
+    }
+    const fp = getCapytorioFootprint(spec.baseType, toolId, dir);
+    // Delegate fast-replacements (e.g. splitter/tunnel over existing belt) directly to placeMachine
+    if (this.getMachineAt(gx, gz)) {
+      return this.placeMachine(toolId, gx, gz, dir, recipeId, flipped, quality);
+    }
+    // Pre-validate footprint against water, cliffs, and existing machines BEFORE consuming item or spawning ghost
+    if (!this.canFootprintFit(gx, gz, fp.width, fp.height)) {
+      return { ok: false, reason: 'Cannot build here (blocked by water, cliff, or machine)' };
+    }
+    if (toolId === 'biolab' && this.surfaceId !== 'capys_world') {
+      return { ok: false, reason: 'Biolab can only be placed on Capys World' };
+    }
+    if (!this.freeBuildMode && this.getPocketItemCount(toolId) < 1) {
+      return { ok: false, reason: `Need 1 ${getCapytorioItemMeta(toolId).name}` };
+    }
+    const paidPocketItem = !this.freeBuildMode;
+    const job = this.bioBeeConstructionSystem.enqueueJob({
+      gx,
+      gz,
+      toolId,
+      dir,
+      recipeId,
+      flipped,
+      quality,
+      paidPocketItem,
+    });
+    if (!job) {
+      return this.placeMachine(toolId, gx, gz, dir, recipeId, flipped, quality);
+    }
+    if (paidPocketItem) {
+      this.consumePocketItem(toolId, 1);
+    }
+    return { ok: true, queuedByBees: true };
+  }
   public get peacefulSausageDogs(): boolean {
     return this.sausageDogSystem
       ? this.sausageDogSystem.isPeacefulMode()
@@ -2761,18 +3442,82 @@ export class CapytorioFactoryEngine {
   /** Contiguous downstream-to-upstream belt transport lines rebuilt on topologyRevision changes. */
   private beltTransportLines: CapytorioBeltTransportLine[] = [];
   private beltLinesTopoRev = -1;
+  private beltLinesGroundRev = -1;
+  private beltMutationRev = 0;
   private lastBeltJamCount = 0;
+  private readonly beltLineBeltsScratch: CapytorioMachine[] = [];
+  private readonly beltLineInFeedScratch = new Map<number, number>();
+  private readonly beltLineSingleBackScratch = new Map<number, CapytorioMachine>();
+  private readonly beltLineVisitedScratch = new Set<number>();
   /** Belt/splitter/tunnel subset of machineStepList (same order) for dog belt-target scans. */
   private beltLikeStepList: CapytorioMachine[] = [];
   private beaconStepList: CapytorioMachine[] = [];
   /** Pre-filtered boiler & generator subsets so capy_sim_networks skips scanning 1,900+ belts/inserters/chests every tick. */
   private boilerAndFuelGenStepList: CapytorioMachine[] = [];
   private generatorStepList: CapytorioMachine[] = [];
+  /** Pre-filtered assemblers + fusion machines whose crafting fluid output scale may vary per tick. */
+  private fluidScaleCandidateStepList: CapytorioMachine[] = [];
   private hasAnyOverclockedMachine = false;
   private machineListDirty = true;
   /** Enables Factorio-style entity & belt-line sleep/wake optimization (toggleable for parity tests). */
   public sleepWakeEnabled = true;
+  /** Enables Factorio-style gap-encoded O(1) TransportLine advancement (toggleable for parity tests). */
+  public useGapEncodedBelts = true;
   private simTickCounter = 0;
+  /** Monotonic simulation clock in seconds (pauses cleanly when simulation pauses; drives GPU belt-item shader). */
+  public simElapsedSec = 0;
+  private gapStepTopoRev = 0;
+  private readonly gapIsTileJammedFn = (m: CapytorioMachine): boolean =>
+    this.isMachineBeltTileJammed(m);
+  private readonly gapGetCurveFn = (m: CapytorioMachine): CapytorioBeltCurveShape =>
+    this.getCachedBeltCurveShape(m, this.gapStepTopoRev);
+  private readonly gapGetSlopeSpeedFn = (m: CapytorioMachine): number => {
+    const slopeRev = this.groundHeightRevision;
+    if (m._cachedBeltSlopeRev !== slopeRev) {
+      const sInfo = this.getBeltTileSlopeInfo(m, this.beltSlopeScratch);
+      m._cachedBeltSlopeSpeedMult = sInfo.speedMult;
+      m._cachedBeltBucketGrowth01 = sInfo.bucketGrowth01;
+      m._cachedBeltSlopeRev = slopeRev;
+    }
+    return m._cachedBeltSlopeSpeedMult ?? 1.0;
+  };
+  private readonly gapBeltHooks: GapBeltHeadTransferHooks = {
+    simTickCounter: 0,
+    beltEndSpillEnabled: false,
+    getFrontTarget: (headTile) => headTile._cachedFrontTarget ?? undefined,
+    isContinuousFront: (headTile) => Boolean(headTile._cachedIsContinuousBeltFront),
+    getFrontCurve: (headTile) => headTile._cachedFrontCurve ?? 'straight',
+    getFrontSplitterSide: (headTile) => (headTile._cachedFrontSplitterSide === 1 ? 1 : 0),
+    computeSideLoadFeederLaneMax: (ft, gx, gz, lane, arcM, endFlush) =>
+      this.computeSideLoadFeederLaneMax(ft, gx, gz, lane, arcM, endFlush),
+    tryAcceptItemIntoTarget: (
+      target,
+      item,
+      fromGx,
+      fromGz,
+      lane,
+      carryoverProg,
+      fromInserter,
+      stackCount,
+      spoilage01,
+      sideRemainM
+    ) =>
+      this.tryAcceptItemIntoTarget(
+        target,
+        item,
+        fromGx,
+        fromGz,
+        lane,
+        carryoverProg,
+        fromInserter,
+        stackCount,
+        spoilage01,
+        sideRemainM
+      ),
+    wakeNeighborsAroundTile: (gx, gz, radius) => this.wakeNeighborsAroundTile(gx, gz, radius),
+    wakeMachineAndNeighbors: (m) => this.wakeMachineAndNeighbors(m),
+    allocBeltItemUid: () => this.nextBeltItemUid++,
+  };
   private lastAwakeMachineCount = 0;
   private lastSleepingMachineCount = 0;
   private lastAwakeBeltLineCount = 0;
@@ -2842,6 +3587,7 @@ export class CapytorioFactoryEngine {
 
   // Cached zero-allocation subsystem host adapters & Milestone 2/3 step contexts
   private readonly craftingQueueHost: CapytorioCraftingQueueHost;
+  private readonly smartDragHost: CapytorioSmartDragHost;
   private readonly blueprintHost: CapytorioBlueprintHost;
   private readonly serializerHost: CapytorioSerializerHost;
   private readonly railStepCtx: CapytorioRailStepContext;
@@ -2958,6 +3704,64 @@ export class CapytorioFactoryEngine {
         this.statsHistory.recordItemProduced(itemId, count);
         this.emitTriggerEvent({ type: 'craft-item', targetId: itemId, count }, callbacks);
       },
+    };
+
+    this.smartDragHost = {
+      get selectedDir() {
+        return self.selectedDir;
+      },
+      set selectedDir(d) {
+        self.selectedDir = d;
+      },
+      get topologyRevision() {
+        return self.topologyRevision;
+      },
+      set topologyRevision(v) {
+        self.topologyRevision = v;
+      },
+      get freeBuildMode() {
+        return self.freeBuildMode;
+      },
+      get fluidNetwork() {
+        return self.fluidNetwork;
+      },
+      getMachineAt: (gx, gz) => this.getMachineAt(gx, gz),
+      getPocketItemCount: (id) => this.getPocketItemCount(id),
+      canAutoCraftSmartDragStock: (itemId, minRequired) =>
+        this.canAutoCraftSmartDragStock(itemId, minRequired),
+      ensureAutoCraftSmartDragStock: (itemId, minRequired) =>
+        this.ensureAutoCraftSmartDragStock(itemId, minRequired),
+      canFootprintFit: (
+        gx,
+        gz,
+        width,
+        height,
+        ignoreMachine,
+        allowWater,
+        allowReplaceBelts,
+        allowReplacePipes,
+        variantItemId
+      ) =>
+        this.canFootprintFit(
+          gx,
+          gz,
+          width,
+          height,
+          ignoreMachine,
+          allowWater,
+          allowReplaceBelts,
+          allowReplacePipes,
+          variantItemId
+        ),
+      hasCliffAt: (gx, gz) => this.hasCliffAt(gx, gz),
+      placeMachine: (toolOrType, gx, gz, dir, recipeId) =>
+        this.placeMachine(toolOrType, gx, gz, dir, recipeId),
+      demolishAt: (gx, gz, skipRefund) => this.demolishAt(gx, gz, skipRefund),
+      setBeltDirectionAt: (gx, gz, targetDir) => this.setBeltDirectionAt(gx, gz, targetDir),
+      snapshotMachineForUndo: (m) => this.snapshotMachineForUndo(m),
+      recordHistoryDelta: (label, gx, gz, before, after) =>
+        this.recordHistoryDelta(label, gx, gz, before, after),
+      ensureFluidNetworkSynced: () => this.ensureFluidNetworkSynced(),
     };
 
     this.blueprintHost = {
@@ -3409,6 +4213,29 @@ export class CapytorioFactoryEngine {
         this.sausageDogSystem
           ? this.sausageDogSystem.serialize()
           : (this.stashedSausageDogsData ?? undefined),
+      serializeBioWorld: (): CapytorioBioSerializedState | undefined => {
+        const beehives = this.bioHoneySystem.serialize();
+        const constructionJobs = this.bioBeeConstructionSystem.serialize();
+        const dogData = this.bioDogMinerSystem.serialize();
+        if (
+          beehives.length === 0 &&
+          constructionJobs.length === 0 &&
+          (dogData.dogWorkers?.length ?? 0) === 0 &&
+          !dogData.heroLeashedDog &&
+          !dogData.starterKennelSpawned
+        ) {
+          return undefined;
+        }
+        return {
+          ...(beehives.length > 0 ? { beehives } : {}),
+          ...(constructionJobs.length > 0 ? { constructionJobs } : {}),
+          ...(dogData.dogWorkers && dogData.dogWorkers.length > 0
+            ? { dogWorkers: dogData.dogWorkers }
+            : {}),
+          ...(dogData.heroLeashedDog ? { heroLeashedDog: dogData.heroLeashedDog } : {}),
+          ...(dogData.starterKennelSpawned ? { starterKennelSpawned: true } : {}),
+        };
+      },
       serializePlanetExtensions: () => {
         const vulcData = this.lavaWorldKernel
           ? this.lavaWorldKernel.serialize()
@@ -3513,6 +4340,32 @@ export class CapytorioFactoryEngine {
         } else {
           this.stashedSausageDogsData = data ?? null;
         }
+      },
+      hydrateBioWorld: (data, machineIdMap) => {
+        this.bioHoneySystem.reset();
+        this.bioBeeConstructionSystem.reset(this.heroLx, this.heroLz);
+        this.bioDogMinerSystem.reset();
+        if (data) {
+          const remapId = (oldId: number): number => machineIdMap?.get(oldId) ?? oldId;
+          if (data.beehives) {
+            this.bioHoneySystem.hydrate(
+              data.beehives.map((h) => ({ ...h, machineId: remapId(h.machineId) }))
+            );
+          }
+          if (data.constructionJobs) {
+            this.bioBeeConstructionSystem.hydrate(data.constructionJobs);
+          }
+          this.bioDogMinerSystem.hydrate({
+            starterKennelSpawned: data.starterKennelSpawned,
+            heroLeashedDog: data.heroLeashedDog,
+            dogWorkers: data.dogWorkers?.map((w) => ({
+              ...w,
+              machineId: remapId(w.machineId),
+            })),
+          });
+        }
+        // Automatically staff any already-placed workshops/smelters/miners without a worker yet
+        this.autoStaffExistingBioWorkshops();
       },
       hydratePlanetExtensions: (data) => {
         if (data?.tileOverlays && data.tileOverlays.length > 0) {
@@ -3793,6 +4646,11 @@ export class CapytorioFactoryEngine {
       },
       onDogBoopPop: (lx, lz, poppedCount) => {
         this.activeStepCallbacks?.onDogBoopPop?.(lx, lz, poppedCount);
+      },
+      onDogFruitCrunch: (lx, lz) => {
+        if (this.bioSettings.visualTheme === 'bio') {
+          this.activeStepCallbacks?.onBioDogCrunch?.(lx, lz);
+        }
       },
       onKennelItemsChanged: (_kennelId, gx, gz) => {
         this.wakeMachinesAroundKennel(gx, gz);
@@ -4961,7 +5819,7 @@ export class CapytorioFactoryEngine {
     topoRev: number
   ): CapytorioBeltCurveShape {
     if (m._cachedBeltCurveRev !== topoRev || !m._cachedBeltCurve) {
-      m._cachedBeltCurve = getBeltCurveShape(this.occupancyGrid, m);
+      m._cachedBeltCurve = getBeltCurveShapeByNum(this.occupancyGridByNum, m);
       m._cachedBeltCurveRev = topoRev;
     }
     return m._cachedBeltCurve;
@@ -5639,6 +6497,11 @@ export class CapytorioFactoryEngine {
     if (baseY !== undefined) {
       baseFlags = this.baseTerrainFlagsCache.get(key) ?? 0;
     } else {
+      const chunkBaseY = sampleCapytorioChunkBaseHeightAt(ix, iz, this.surfaceId);
+      if (chunkBaseY === chunkBaseY) {
+        baseY = chunkBaseY;
+        this.baseTerrainHeightCache.set(key, baseY);
+      } else {
       const fastTerrace = sampleCapytorioFastUniformTerraceAt(ix, iz);
       if (fastTerrace >= 0) {
         const seed = getActiveCapytorioMapGen().seed;
@@ -5777,6 +6640,7 @@ export class CapytorioFactoryEngine {
         if (baseFlags !== 0) {
           this.baseTerrainFlagsCache.set(key, baseFlags);
         }
+      }
       }
     }
 
@@ -8613,30 +9477,48 @@ export class CapytorioFactoryEngine {
     };
     this.machines.set(key, machine);
     this.registerMachineOccupancy(machine);
-    this.machineListDirty = true;
+    const prevTopoRev = this.topologyRevision;
     this.topologyRevision++;
-    this.heatNetwork.markDirty();
+    if (!this.machineListDirty) {
+      this.appendMachineToStepLists(machine);
+      this.wakeMachineAndNeighbors(machine);
+      if (this.beltLinesTopoRev === prevTopoRev && !this.doesMachineTouchBeltTopology(machine)) {
+        this.beltLinesTopoRev = this.topologyRevision;
+      }
+    }
+    if (
+      this.surfaceId === 'penguin_world' ||
+      variantItemId === 'nuclear_reactor' ||
+      variantItemId === 'heating_tower' ||
+      variantItemId === 'heat_pipe' ||
+      variantItemId === 'heat_exchanger'
+    ) {
+      this.heatNetwork.markDirty();
+    }
     this.circuitNetwork.markDirty();
     this.clearInspection();
     this.score += 10;
     this.recordRecentTool(resolved.id);
-    if (mayHaveFluidBoxes) {
+    if (
+      !this.fluidNetwork.isDirty() &&
+      this.lastFluidTopologyRevision === prevTopoRev &&
+      !this.isFluidRelevantMachine(machine)
+    ) {
+      this.lastFluidTopologyRevision = this.topologyRevision;
+    } else {
       this.ensureFluidNetworkSynced();
     }
-    const affectsElectricGrid = !(
-      baseType === 'belt' ||
-      baseType === 'tunnel' ||
-      baseType === 'splitter' ||
-      variantItemId === 'pipe' ||
-      variantItemId === 'pipe_to_ground' ||
-      variantItemId === 'storage_tank' ||
-      variantItemId === 'wooden_chest' ||
-      variantItemId === 'iron_chest' ||
-      variantItemId === 'steel_chest' ||
-      variantItemId === 'lightning_rod' ||
-      variantItemId === 'lightning_collector'
-    );
-    if (affectsElectricGrid) {
+    if (
+      !this.powerDirty &&
+      !this.electricNetwork.isDirty() &&
+      this.lastPowerTopologyRevision === prevTopoRev &&
+      !this.surfaceId.startsWith('space_platform') &&
+      !this.isElectricRelevantMachine(machine)
+    ) {
+      machine.powerNetworkId = 0;
+      machine.powerSatisfaction01 = 1;
+      this.lastPowerTopologyRevision = this.topologyRevision;
+    } else {
       this.recomputePowerMetrics();
     }
     this.emitTriggerEvent({ type: 'build-entity', targetId: variantItemId, count: 1 }, this.activeStepCallbacks);
@@ -12894,292 +13776,7 @@ export class CapytorioFactoryEngine {
     targetGx: number,
     targetGz: number
   ): SmartBeltDragStepResult {
-    const changedTiles: Array<{ gx: number; gz: number; kind: 'place' | 'reorient' }> = [];
-    if (targetGx === session.cursorGx && targetGz === session.cursorGz) {
-      return {
-        changed: false,
-        placedDelta: 0,
-        reorientedDelta: 0,
-        appliedDir: this.selectedDir,
-        changedTiles,
-      };
-    }
-
-    if (!session.touchedKeys) {
-      session.touchedKeys = new Set<string>();
-    }
-
-    const steps = computeSmartBeltDragSteps(
-      session.cursorGx,
-      session.cursorGz,
-      targetGx,
-      targetGz,
-      session.lastTravelDir
-    );
-    if (steps.length === 0) {
-      return {
-        changed: false,
-        placedDelta: 0,
-        reorientedDelta: 0,
-        appliedDir: this.selectedDir,
-        changedTiles,
-      };
-    }
-
-    let placedDelta = 0;
-    let reorientedDelta = 0;
-    const allowAutoCraft = session.autoCraft !== false;
-
-    if (!session.originHandled) {
-      const firstStep = steps[0];
-      const nextM = this.getMachineAt(firstStep.gx, firstStep.gz);
-      const nextBeltDir = nextM && nextM.type === 'belt' ? nextM.dir : null;
-      const resolvedMode = resolveSmartBeltDragFlowMode(
-        session.startBeltDir,
-        firstStep.travelDir,
-        nextBeltDir
-      );
-      session.flowMode = resolvedMode;
-      const originTargetDir = resolveSmartBeltStepTargetDir(resolvedMode, firstStep.travelDir);
-      this.selectedDir = originTargetDir;
-
-      const originM = this.getMachineAt(session.startGx, session.startGz);
-      if (originM && originM.type === 'belt') {
-        session.touchedKeys.add(tileKey(session.startGx, session.startGz));
-        session.lastStepHadBelt = true;
-        if (resolvedMode === 'forward') {
-          if (this.setBeltDirectionAt(session.startGx, session.startGz, originTargetDir)) {
-            reorientedDelta++;
-            session.reorientedCount++;
-            changedTiles.push({ gx: session.startGx, gz: session.startGz, kind: 'reorient' });
-          }
-        }
-      } else if (!originM && session.allowPlace) {
-        if (allowAutoCraft && this.canFootprintFit(session.startGx, session.startGz, 1, 1)) {
-          this.ensureAutoCraftSmartDragStock(session.toolId, 1);
-        }
-        const res = this.placeMachine(
-          session.toolId,
-          session.startGx,
-          session.startGz,
-          originTargetDir
-        );
-        if (res.ok) {
-          placedDelta++;
-          session.placedCount++;
-          session.touchedKeys.add(tileKey(session.startGx, session.startGz));
-          session.lastStepHadBelt = true;
-          changedTiles.push({ gx: session.startGx, gz: session.startGz, kind: 'place' });
-        }
-      }
-      session.originHandled = true;
-    }
-
-    const activeFlowMode: 'forward' | 'reverse_pull' =
-      session.flowMode === 'reverse_pull' ? 'reverse_pull' : 'forward';
-    const beltJumpMap = resolveSmartDragUndergroundMapping(session.toolId);
-
-    for (let i = 0; i < steps.length; i++) {
-      const step = steps[i];
-      const prevGx = session.cursorGx;
-      const prevGz = session.cursorGz;
-      const targetDir = resolveSmartBeltStepTargetDir(activeFlowMode, step.travelDir);
-
-      const existingM = this.getMachineAt(step.gx, step.gz);
-      const stepKey = tileKey(step.gx, step.gz);
-      let stepHasBelt = false;
-      let jumpedUnderground = false;
-      let skippedBacktrack = false;
-
-      if (existingM) {
-        if (existingM.type === 'belt') {
-          // Protect belts just laid during this same forward build drag from accidental
-          // 1-tile pointer/touch jitter backtracking 180 degrees onto our own fresh belt line.
-          const isSelfBacktrack =
-            session.allowPlace &&
-            activeFlowMode === 'forward' &&
-            session.touchedKeys.has(stepKey) &&
-            existingM.dir === oppositeCapytorioDir(targetDir);
-          const isPerpendicularCrossingBelt =
-            session.allowPlace &&
-            activeFlowMode === 'forward' &&
-            session.autoUnderground !== false &&
-            beltJumpMap !== null &&
-            existingM.dir !== targetDir &&
-            existingM.dir !== oppositeCapytorioDir(targetDir);
-          if (isSelfBacktrack) {
-            skippedBacktrack = true;
-          } else if (!isPerpendicularCrossingBelt) {
-            stepHasBelt = true;
-            session.touchedKeys.add(stepKey);
-            this.selectedDir = targetDir;
-            if (this.setBeltDirectionAt(step.gx, step.gz, targetDir)) {
-              reorientedDelta++;
-              session.reorientedCount++;
-              changedTiles.push({ gx: step.gx, gz: step.gz, kind: 'reorient' });
-            }
-          }
-        }
-      } else if (session.allowPlace) {
-        this.selectedDir = targetDir;
-        // Check if we crossed one or more obstacle tiles (buildings, water, cliffs, or
-        // perpendicular belts/tunnels) along this axis and can auto-jump with Underground belts!
-        if (
-          session.autoUnderground !== false &&
-          activeFlowMode === 'forward' &&
-          beltJumpMap &&
-          this.canFootprintFit(step.gx, step.gz, 1, 1)
-        ) {
-          const backDx = -DIR_DX[step.travelDir];
-          const backDz = -DIR_DZ[step.travelDir];
-          const behindGx = step.gx + backDx;
-          const behindGz = step.gz + backDz;
-          const behindM = this.getMachineAt(behindGx, behindGz);
-          const behindIsWater = isCapytorioWaterTerrain(
-            sampleCapytorioTerrain(behindGx, behindGz)
-          );
-          const behindIsCliff = this.hasCliffAt(behindGx, behindGz);
-          const behindIsObstacle =
-            behindIsWater ||
-            behindIsCliff ||
-            Boolean(behindM && behindM.type !== 'belt' && behindM.type !== 'tunnel') ||
-            Boolean(
-              behindM &&
-                (behindM.type === 'belt' || behindM.type === 'tunnel') &&
-                behindM.dir !== targetDir &&
-                behindM.dir !== oppositeCapytorioDir(targetDir)
-            );
-          if (behindIsObstacle) {
-            // Walk back along -travelDir to find the entry belt immediately before the obstacle
-            for (let span = 2; span <= beltJumpMap.maxCenterSpan; span++) {
-              const candEx = step.gx + backDx * span;
-              const candEz = step.gz + backDz * span;
-              const candM = this.getMachineAt(candEx, candEz);
-              if (candM && candM.type === 'belt' && candM.dir === targetDir) {
-                const ugStock = this.freeBuildMode
-                  ? 999
-                  : this.getPocketItemCount(beltJumpMap.undergroundToolId);
-                const ugAvailable =
-                  ugStock >= 2
-                    ? ugStock
-                    : allowAutoCraft &&
-                        this.canAutoCraftSmartDragStock(beltJumpMap.undergroundToolId, 2)
-                      ? 2
-                      : ugStock;
-                const jump = evaluateUndergroundObstacleJump({
-                  mapping: beltJumpMap,
-                  entryGx: candEx,
-                  entryGz: candEz,
-                  exitGx: step.gx,
-                  exitGz: step.gz,
-                  travelDir: step.travelDir,
-                  undergroundAvailableCount: ugAvailable,
-                  canPlaceEntry: (ex, ez) =>
-                    this.canFootprintFit(ex, ez, 1, 1, undefined, false, true),
-                  canPlaceExit: (ex, ez) => this.canFootprintFit(ex, ez, 1, 1),
-                });
-                if (jump) {
-                  // Demolish the pre-obstacle straight belt (100% refund) and install matched entry+exit tunnels
-                  const savedEntryToolId = candM.variantItemId ?? session.toolId;
-                  const savedEntryDir = candM.dir;
-                  this.demolishAt(jump.entryGx, jump.entryGz);
-                  if (allowAutoCraft) {
-                    this.ensureAutoCraftSmartDragStock(jump.undergroundToolId, 2);
-                  }
-                  const rEntry = this.placeMachine(
-                    jump.undergroundToolId,
-                    jump.entryGx,
-                    jump.entryGz,
-                    jump.entryDir
-                  );
-                  const rExit = rEntry.ok
-                    ? this.placeMachine(
-                        jump.undergroundToolId,
-                        jump.exitGx,
-                        jump.exitGz,
-                        jump.exitDir
-                      )
-                    : { ok: false };
-                  if (rEntry.ok && rExit.ok) {
-                    stepHasBelt = true;
-                    jumpedUnderground = true;
-                    placedDelta += 2;
-                    session.placedCount += 2;
-                    session.touchedKeys.add(tileKey(jump.entryGx, jump.entryGz));
-                    session.touchedKeys.add(stepKey);
-                    changedTiles.push(
-                      { gx: jump.entryGx, gz: jump.entryGz, kind: 'place' },
-                      { gx: jump.exitGx, gz: jump.exitGz, kind: 'place' }
-                    );
-                  } else {
-                    // Roll back partial failure so the original pre-obstacle belt stays intact
-                    if (rEntry.ok) this.demolishAt(jump.entryGx, jump.entryGz);
-                    this.placeMachine(savedEntryToolId, jump.entryGx, jump.entryGz, savedEntryDir);
-                  }
-                }
-                break;
-              }
-            }
-          }
-        }
-
-        if (!jumpedUnderground) {
-          if (allowAutoCraft && this.canFootprintFit(step.gx, step.gz, 1, 1)) {
-            this.ensureAutoCraftSmartDragStock(session.toolId, 1);
-          }
-          const placedRes = this.placeMachine(session.toolId, step.gx, step.gz, targetDir);
-          if (placedRes.ok) {
-            stepHasBelt = true;
-            placedDelta++;
-            session.placedCount++;
-            session.touchedKeys.add(stepKey);
-            changedTiles.push({ gx: step.gx, gz: step.gz, kind: 'place' });
-          }
-        }
-      }
-
-      if (
-        stepHasBelt &&
-        !jumpedUnderground &&
-        !skippedBacktrack &&
-        activeFlowMode === 'forward' &&
-        session.lastTravelDir !== null &&
-        step.travelDir !== session.lastTravelDir &&
-        step.travelDir !== oppositeCapytorioDir(session.lastTravelDir)
-      ) {
-        // Only pivot the corner tile if we actually placed/touched it in this drag or it was
-        // aligned with our prior travel leg — never corrupt an untouched perpendicular belt we hopped!
-        const prevKey = tileKey(prevGx, prevGz);
-        const prevM = this.getMachineAt(prevGx, prevGz);
-        const prevOwnedOrAligned = Boolean(
-          prevM &&
-            prevM.type === 'belt' &&
-            (session.touchedKeys.has(prevKey) ||
-              prevM.dir === session.lastTravelDir ||
-              session.lastStepHadBelt)
-        );
-        if (prevOwnedOrAligned && this.setBeltDirectionAt(prevGx, prevGz, targetDir)) {
-          reorientedDelta++;
-          session.reorientedCount++;
-          changedTiles.push({ gx: prevGx, gz: prevGz, kind: 'reorient' });
-        }
-      }
-
-      session.cursorGx = step.gx;
-      session.cursorGz = step.gz;
-      if (!skippedBacktrack) {
-        session.lastTravelDir = step.travelDir;
-      }
-      session.lastStepHadBelt = stepHasBelt;
-    }
-
-    return {
-      changed: placedDelta > 0 || reorientedDelta > 0,
-      placedDelta,
-      reorientedDelta,
-      appliedDir: this.selectedDir,
-      changedTiles,
-    };
+    return stepSmartBeltDragInHost(this.smartDragHost, session, targetGx, targetGz);
   }
 
   /**
@@ -13251,313 +13848,7 @@ export class CapytorioFactoryEngine {
     appliedDir: CapytorioDirection;
     placedTiles: Array<{ gx: number; gz: number }>;
   } {
-    const placedTiles: Array<{ gx: number; gz: number }> = [];
-    let placedDelta = 0;
-
-    let dx = cursorGx - session.anchorEntryGx;
-    let dz = cursorGz - session.anchorEntryGz;
-    if (dx === 0 && dz === 0) {
-      return { changed: false, placedDelta: 0, appliedDir: session.flowDir, placedTiles };
-    }
-
-    const pickAxis = (
-      ddx: number,
-      ddz: number
-    ): { travelDir: CapytorioDirection; spanDist: number } => {
-      if (Math.abs(ddx) >= Math.abs(ddz)) {
-        return { travelDir: ddx > 0 ? 1 : 3, spanDist: Math.abs(ddx) };
-      }
-      return { travelDir: ddz > 0 ? 2 : 0, spanDist: Math.abs(ddz) };
-    };
-
-    let { travelDir, spanDist } = pickAxis(dx, dz);
-    const resolveFlowDir = (tDir: CapytorioDirection): CapytorioDirection => {
-      if (
-        session.startBeltDir !== null &&
-        (tDir === session.startBeltDir || tDir === oppositeCapytorioDir(session.startBeltDir))
-      ) {
-        return session.startBeltDir;
-      }
-      return tDir;
-    };
-    let flowDir = resolveFlowDir(travelDir);
-
-    const ensureStock = (): boolean => {
-      if (this.freeBuildMode) return true;
-      if (this.getPocketItemCount(session.toolId) > 0) return true;
-      if (!session.autoCraft) return false;
-      return this.ensureAutoCraftSmartDragStock(session.toolId, 1) > 0;
-    };
-
-    // 1. Place entry hood on first drag step
-    if (!session.entryPlaced) {
-      if (
-        !this.canFootprintFit(
-          session.anchorEntryGx,
-          session.anchorEntryGz,
-          1,
-          1,
-          undefined,
-          false,
-          true
-        )
-      ) {
-        return { changed: false, placedDelta: 0, appliedDir: flowDir, placedTiles };
-      }
-      if (!ensureStock()) {
-        return { changed: false, placedDelta: 0, appliedDir: flowDir, placedTiles };
-      }
-      const entryRes = this.placeMachine(
-        session.toolId,
-        session.anchorEntryGx,
-        session.anchorEntryGz,
-        flowDir
-      );
-      if (!entryRes.ok || !entryRes.machine) {
-        return { changed: false, placedDelta: 0, appliedDir: flowDir, placedTiles };
-      }
-      if (entryRes.machine.dir !== flowDir) {
-        entryRes.machine.dir = flowDir;
-        this.topologyRevision++;
-      }
-      session.entryPlaced = true;
-      session.flowDir = flowDir;
-      session.travelDir = travelDir;
-      session.placedCount++;
-      placedDelta++;
-      placedTiles.push({ gx: session.anchorEntryGx, gz: session.anchorEntryGz });
-      this.selectedDir = flowDir;
-    }
-
-    // 2. Chain to a fresh underground pair if dragging straight past maxSpan
-    if (
-      session.travelDir !== null &&
-      travelDir === session.travelDir &&
-      spanDist > session.maxSpan &&
-      session.currentExitGx !== null &&
-      session.currentExitGz !== null
-    ) {
-      const nextEntryGx = session.currentExitGx + DIR_DX[travelDir];
-      const nextEntryGz = session.currentExitGz + DIR_DZ[travelDir];
-      if (
-        this.canFootprintFit(nextEntryGx, nextEntryGz, 1, 1, undefined, false, true) &&
-        ensureStock()
-      ) {
-        const nextM = this.getMachineAt(nextEntryGx, nextEntryGz);
-        const nextBeltDir = nextM && nextM.type === 'belt' ? nextM.dir : null;
-        const nextRes = this.placeMachine(session.toolId, nextEntryGx, nextEntryGz, flowDir);
-        if (nextRes.ok && nextRes.machine) {
-          if (nextRes.machine.dir !== flowDir) {
-            nextRes.machine.dir = flowDir;
-            this.topologyRevision++;
-          }
-          session.anchorEntryGx = nextEntryGx;
-          session.anchorEntryGz = nextEntryGz;
-          session.startBeltDir = nextBeltDir ?? session.startBeltDir;
-          session.currentExitGx = null;
-          session.currentExitGz = null;
-          session.currentExitReplacedBelt = null;
-          session.removedIntermediates = [];
-          session.placedCount++;
-          placedDelta++;
-          placedTiles.push({ gx: nextEntryGx, gz: nextEntryGz });
-          dx = cursorGx - session.anchorEntryGx;
-          dz = cursorGz - session.anchorEntryGz;
-          if (dx === 0 && dz === 0) {
-            return { changed: true, placedDelta, appliedDir: flowDir, placedTiles };
-          }
-          const nextAxis = pickAxis(dx, dz);
-          travelDir = nextAxis.travelDir;
-          spanDist = nextAxis.spanDist;
-          flowDir = resolveFlowDir(travelDir);
-        }
-      }
-    }
-
-    // 3. Slide exit hood to targetDist along straight axis (clamped strictly to maxSpan so resolveTunnelTopology pairs!)
-    const targetDist = Math.min(spanDist, session.maxSpan);
-    const tDx = DIR_DX[travelDir];
-    const tDz = DIR_DZ[travelDir];
-    const targetExitGx = session.anchorEntryGx + tDx * targetDist;
-    const targetExitGz = session.anchorEntryGz + tDz * targetDist;
-
-    if (
-      targetExitGx === session.currentExitGx &&
-      targetExitGz === session.currentExitGz &&
-      flowDir === session.flowDir
-    ) {
-      return {
-        changed: placedDelta > 0,
-        placedDelta,
-        appliedDir: session.flowDir,
-        placedTiles,
-      };
-    }
-
-    // Validate target exit tile (must be empty dry land or fast-replaceable regular belt, or our current exit)
-    const isCurrentExitTile =
-      targetExitGx === session.currentExitGx && targetExitGz === session.currentExitGz;
-    if (
-      !isCurrentExitTile &&
-      !this.canFootprintFit(targetExitGx, targetExitGz, 1, 1, undefined, false, true)
-    ) {
-      return {
-        changed: placedDelta > 0,
-        placedDelta,
-        appliedDir: session.flowDir,
-        placedTiles,
-      };
-    }
-
-    // Align entry hood if direction changed before locking span
-    const entryM = this.getMachineAt(session.anchorEntryGx, session.anchorEntryGz);
-    if (entryM && entryM.type === 'tunnel' && entryM.dir !== flowDir) {
-      const beforeSnap = this.snapshotMachineForUndo(entryM);
-      entryM.dir = flowDir;
-      this.topologyRevision++;
-      this.recordHistoryDelta(
-        'Align Underground Belt',
-        entryM.gx,
-        entryM.gz,
-        beforeSnap,
-        this.snapshotMachineForUndo(entryM)
-      );
-    }
-
-    // Helper: checks if a tile (gx, gz) sits strictly inside or on the new span [1..targetDist]
-    const isInsideNewSpan = (gx: number, gz: number): boolean => {
-      const rdx = gx - session.anchorEntryGx;
-      const rdz = gz - session.anchorEntryGz;
-      if (tDx !== 0) {
-        if (rdz !== 0) return false;
-        const proj = rdx * tDx;
-        return proj >= 1 && proj <= targetDist;
-      }
-      if (rdx !== 0) return false;
-      const proj = rdz * tDz;
-      return proj >= 1 && proj <= targetDist;
-    };
-
-    // Remove previous sliding exit hood so we can relocate cleanly (and restore replaced belt if pulled back)
-    const prevExitGx = session.currentExitGx;
-    const prevExitGz = session.currentExitGz;
-    const prevExitReplaced = session.currentExitReplacedBelt;
-    if (prevExitGx !== null && prevExitGz !== null) {
-      const prevM = this.getMachineAt(prevExitGx, prevExitGz);
-      if (prevM && prevM.type === 'tunnel') {
-        this.demolishAt(prevExitGx, prevExitGz);
-      }
-      if (prevExitReplaced) {
-        if (isInsideNewSpan(prevExitGx, prevExitGz)) {
-          // Still strictly inside the new span (user extended further): remember as removed intermediate
-          if (!session.removedIntermediates.some((r) => r.gx === prevExitGx && r.gz === prevExitGz)) {
-            session.removedIntermediates.push({
-              gx: prevExitGx,
-              gz: prevExitGz,
-              toolId: prevExitReplaced.toolId,
-              dir: prevExitReplaced.dir,
-            });
-          }
-        } else if (this.canFootprintFit(prevExitGx, prevExitGz, 1, 1)) {
-          // User pulled back shorter or switched axis: restore the regular belt!
-          this.placeMachine(prevExitReplaced.toolId, prevExitGx, prevExitGz, prevExitReplaced.dir);
-        }
-      }
-      session.currentExitGx = null;
-      session.currentExitGz = null;
-      session.currentExitReplacedBelt = null;
-    }
-
-    // Restore any previously removed intermediate belts that now lie outside the shortened span
-    if (session.removedIntermediates.length > 0) {
-      const stillRemoved: typeof session.removedIntermediates = [];
-      for (const rem of session.removedIntermediates) {
-        if (isInsideNewSpan(rem.gx, rem.gz)) {
-          stillRemoved.push(rem);
-        } else if (this.canFootprintFit(rem.gx, rem.gz, 1, 1)) {
-          this.placeMachine(rem.toolId, rem.gx, rem.gz, rem.dir);
-        }
-      }
-      session.removedIntermediates = stillRemoved;
-    }
-
-    // Save any regular belt currently at targetExit or strictly along the span (for clean pull-back restore)
-    const targetOcc = this.getMachineAt(targetExitGx, targetExitGz);
-    let savedTargetBelt: { toolId: string; dir: CapytorioDirection } | null = null;
-    if (targetOcc && targetOcc.type === 'belt') {
-      savedTargetBelt = {
-        toolId: targetOcc.variantItemId ?? 'transport_belt',
-        dir: targetOcc.dir,
-      };
-    } else {
-      const remIdx = session.removedIntermediates.findIndex(
-        (r) => r.gx === targetExitGx && r.gz === targetExitGz
-      );
-      if (remIdx >= 0) {
-        const pulled = session.removedIntermediates.splice(remIdx, 1)[0];
-        savedTargetBelt = { toolId: pulled.toolId, dir: pulled.dir };
-      }
-    }
-
-    for (let k = 1; k < targetDist; k++) {
-      const mx = session.anchorEntryGx + tDx * k;
-      const mz = session.anchorEntryGz + tDz * k;
-      const mid = this.getMachineAt(mx, mz);
-      if (mid && mid.type === 'belt' && mid.dir === flowDir) {
-        if (!session.removedIntermediates.some((r) => r.gx === mx && r.gz === mz)) {
-          session.removedIntermediates.push({
-            gx: mx,
-            gz: mz,
-            toolId: mid.variantItemId ?? 'transport_belt',
-            dir: mid.dir,
-          });
-        }
-      }
-    }
-
-    if (!ensureStock()) {
-      return {
-        changed: placedDelta > 0,
-        placedDelta,
-        appliedDir: flowDir,
-        placedTiles,
-      };
-    }
-
-    const exitRes = this.placeMachine(session.toolId, targetExitGx, targetExitGz, flowDir);
-    if (exitRes.ok && exitRes.machine) {
-      if (exitRes.machine.dir !== flowDir) {
-        exitRes.machine.dir = flowDir;
-        this.topologyRevision++;
-      }
-      // Also clear any remaining straight same-direction regular belts strictly between entry & exit
-      // (covers cases where the exit hood landed on an empty tile beyond the belt line)
-      for (let k = 1; k < targetDist; k++) {
-        const mx = session.anchorEntryGx + tDx * k;
-        const mz = session.anchorEntryGz + tDz * k;
-        const mid = this.getMachineAt(mx, mz);
-        if (mid && mid.type === 'belt' && mid.dir === flowDir) {
-          this.demolishAt(mx, mz);
-        }
-      }
-      session.currentExitGx = targetExitGx;
-      session.currentExitGz = targetExitGz;
-      session.currentExitReplacedBelt = savedTargetBelt;
-      session.travelDir = travelDir;
-      session.flowDir = flowDir;
-      session.placedCount++;
-      placedDelta++;
-      placedTiles.push({ gx: targetExitGx, gz: targetExitGz });
-      this.selectedDir = flowDir;
-      return { changed: true, placedDelta, appliedDir: flowDir, placedTiles };
-    }
-
-    return {
-      changed: placedDelta > 0,
-      placedDelta,
-      appliedDir: flowDir,
-      placedTiles,
-    };
+    return stepSmartUndergroundBeltDragInHost(this.smartDragHost, session, cursorGx, cursorGz);
   }
 
   public isPipeToolSelected(): boolean {
@@ -13680,361 +13971,7 @@ export class CapytorioFactoryEngine {
     appliedDir: CapytorioDirection;
     placedTiles: Array<{ gx: number; gz: number }>;
   } {
-    const placedTiles: Array<{ gx: number; gz: number }> = [];
-    let placedDelta = 0;
-
-    let dx = cursorGx - session.anchorEntryGx;
-    let dz = cursorGz - session.anchorEntryGz;
-    if (dx === 0 && dz === 0) {
-      return {
-        changed: false,
-        placedDelta: 0,
-        appliedDir: oppositeCapytorioDir(session.entryDir),
-        placedTiles,
-      };
-    }
-
-    const pickAxis = (
-      ddx: number,
-      ddz: number
-    ): { travelDir: CapytorioDirection; spanDist: number } => {
-      if (Math.abs(ddx) >= Math.abs(ddz)) {
-        return { travelDir: ddx > 0 ? 1 : 3, spanDist: Math.abs(ddx) };
-      }
-      return { travelDir: ddz > 0 ? 2 : 0, spanDist: Math.abs(ddz) };
-    };
-
-    let { travelDir, spanDist } = pickAxis(dx, dz);
-
-    // If anchored on an existing connected/paired underground pipe, only drag forward along its tunnel axis
-    if (session.anchoredOnExistingEntry && session.existingEntryLocked && travelDir !== session.entryDir) {
-      return {
-        changed: false,
-        placedDelta: 0,
-        appliedDir: oppositeCapytorioDir(session.entryDir),
-        placedTiles,
-      };
-    }
-
-    let entryDir: CapytorioDirection = travelDir;
-    let exitDir: CapytorioDirection = oppositeCapytorioDir(travelDir);
-
-    const ensureStock = (): boolean => {
-      if (this.freeBuildMode) return true;
-      if (this.getPocketItemCount(session.toolId) > 0) return true;
-      if (!session.autoCraft) return false;
-      return this.ensureAutoCraftSmartDragStock(session.toolId, 1) > 0;
-    };
-
-    // 1. Place entry pipe_to_ground on first drag step (facing travelDir)
-    if (!session.entryPlaced) {
-      if (
-        !this.canFootprintFit(
-          session.anchorEntryGx,
-          session.anchorEntryGz,
-          1,
-          1,
-          undefined,
-          false,
-          false,
-          true
-        )
-      ) {
-        return { changed: false, placedDelta: 0, appliedDir: exitDir, placedTiles };
-      }
-      if (!ensureStock()) {
-        return { changed: false, placedDelta: 0, appliedDir: exitDir, placedTiles };
-      }
-      const entryRes = this.placeMachine(
-        session.toolId,
-        session.anchorEntryGx,
-        session.anchorEntryGz,
-        entryDir
-      );
-      if (!entryRes.ok || !entryRes.machine) {
-        return { changed: false, placedDelta: 0, appliedDir: exitDir, placedTiles };
-      }
-      session.entryPlaced = true;
-      session.entryDir = entryDir;
-      session.travelDir = travelDir;
-      session.placedCount++;
-      placedDelta++;
-      placedTiles.push({ gx: session.anchorEntryGx, gz: session.anchorEntryGz });
-      this.selectedDir = exitDir;
-    }
-
-    // 2. Chain seamlessly past maxSpan (10 tiles) by placing the next entry right after currentExit
-    if (
-      session.travelDir !== null &&
-      travelDir === session.travelDir &&
-      spanDist > session.maxSpan &&
-      session.currentExitGx !== null &&
-      session.currentExitGz !== null
-    ) {
-      const nextEntryGx = session.currentExitGx + DIR_DX[travelDir];
-      const nextEntryGz = session.currentExitGz + DIR_DZ[travelDir];
-      if (
-        this.canFootprintFit(nextEntryGx, nextEntryGz, 1, 1, undefined, false, false, true) &&
-        ensureStock()
-      ) {
-        const nextRes = this.placeMachine(session.toolId, nextEntryGx, nextEntryGz, entryDir);
-        if (nextRes.ok && nextRes.machine) {
-          session.anchorEntryGx = nextEntryGx;
-          session.anchorEntryGz = nextEntryGz;
-          session.anchoredOnExistingEntry = false;
-          session.existingEntryLocked = false;
-          session.entryDir = entryDir;
-          session.currentExitGx = null;
-          session.currentExitGz = null;
-          session.currentExitReplacedPipe = false;
-          session.removedIntermediatePipes = [];
-          session.placedCount++;
-          placedDelta++;
-          placedTiles.push({ gx: nextEntryGx, gz: nextEntryGz });
-          dx = cursorGx - session.anchorEntryGx;
-          dz = cursorGz - session.anchorEntryGz;
-          if (dx === 0 && dz === 0) {
-            this.selectedDir = exitDir;
-            return { changed: true, placedDelta, appliedDir: exitDir, placedTiles };
-          }
-          const nextAxis = pickAxis(dx, dz);
-          travelDir = nextAxis.travelDir;
-          spanDist = nextAxis.spanDist;
-          entryDir = travelDir;
-          exitDir = oppositeCapytorioDir(travelDir);
-        }
-      }
-    }
-
-    // 3. Slide exit pipe_to_ground to targetDist along straight axis (clamped to maxSpan = 10)
-    const targetDist = Math.min(spanDist, session.maxSpan);
-    const tDx = DIR_DX[travelDir];
-    const tDz = DIR_DZ[travelDir];
-    const targetExitGx = session.anchorEntryGx + tDx * targetDist;
-    const targetExitGz = session.anchorEntryGz + tDz * targetDist;
-
-    if (
-      targetExitGx === session.currentExitGx &&
-      targetExitGz === session.currentExitGz &&
-      entryDir === session.entryDir
-    ) {
-      return {
-        changed: placedDelta > 0,
-        placedDelta,
-        appliedDir: exitDir,
-        placedTiles,
-      };
-    }
-
-    // Validate target exit tile (empty dry land, regular pipe, or our current sliding exit)
-    const isCurrentExitTile =
-      targetExitGx === session.currentExitGx && targetExitGz === session.currentExitGz;
-    if (
-      !isCurrentExitTile &&
-      !this.canFootprintFit(targetExitGx, targetExitGz, 1, 1, undefined, false, false, true)
-    ) {
-      return {
-        changed: placedDelta > 0,
-        placedDelta,
-        appliedDir: exitDir,
-        placedTiles,
-      };
-    }
-
-    // Pre-check fluid mixing at target exit before tearing down the previous sliding exit
-    this.ensureFluidNetworkSynced();
-    const targetOccPre = this.getMachineAt(targetExitGx, targetExitGz);
-    const ignoreTargetId =
-      targetOccPre && (targetOccPre.variantItemId === 'pipe' || isCurrentExitTile)
-        ? targetOccPre.id
-        : undefined;
-    const exitMixCheck = this.fluidNetwork.checkFluidMixingForPlacement(
-      'chest',
-      'pipe_to_ground',
-      targetExitGx,
-      targetExitGz,
-      exitDir,
-      undefined,
-      ignoreTargetId
-    );
-    if (!exitMixCheck.ok) {
-      return {
-        changed: placedDelta > 0,
-        placedDelta,
-        appliedDir: exitDir,
-        placedTiles,
-      };
-    }
-
-    // Auto-align entry pipe_to_ground if drag swung to another cardinal axis (when not locked)
-    const entryM = this.getMachineAt(session.anchorEntryGx, session.anchorEntryGz);
-    if (
-      entryM &&
-      entryM.variantItemId === 'pipe_to_ground' &&
-      !session.existingEntryLocked &&
-      entryM.dir !== entryDir
-    ) {
-      const entryMix = this.fluidNetwork.checkFluidMixingForPlacement(
-        'chest',
-        'pipe_to_ground',
-        entryM.gx,
-        entryM.gz,
-        entryDir,
-        undefined,
-        entryM.id
-      );
-      if (!entryMix.ok) {
-        return {
-          changed: placedDelta > 0,
-          placedDelta,
-          appliedDir: oppositeCapytorioDir(session.entryDir),
-          placedTiles,
-        };
-      }
-      const beforeSnap = this.snapshotMachineForUndo(entryM);
-      entryM.dir = entryDir;
-      this.topologyRevision++;
-      this.fluidNetwork.markDirty();
-      this.ensureFluidNetworkSynced();
-      this.recordHistoryDelta(
-        'Align Pipe to ground',
-        entryM.gx,
-        entryM.gz,
-        beforeSnap,
-        this.snapshotMachineForUndo(entryM)
-      );
-    }
-
-    // Helper: checks if a tile (gx, gz) sits strictly inside or on the new span [1..targetDist]
-    const isInsideNewSpan = (gx: number, gz: number): boolean => {
-      const rdx = gx - session.anchorEntryGx;
-      const rdz = gz - session.anchorEntryGz;
-      if (tDx !== 0) {
-        if (rdz !== 0) return false;
-        const proj = rdx * tDx;
-        return proj >= 1 && proj <= targetDist;
-      }
-      if (rdx !== 0) return false;
-      const proj = rdz * tDz;
-      return proj >= 1 && proj <= targetDist;
-    };
-
-    // Remove previous sliding exit pipe_to_ground so we can relocate cleanly
-    const prevExitGx = session.currentExitGx;
-    const prevExitGz = session.currentExitGz;
-    const prevExitReplaced = session.currentExitReplacedPipe;
-    const axisMask = (1 << travelDir) | (1 << exitDir);
-    if (prevExitGx !== null && prevExitGz !== null) {
-      const prevM = this.getMachineAt(prevExitGx, prevExitGz);
-      if (prevM && prevM.variantItemId === 'pipe_to_ground') {
-        this.demolishAt(prevExitGx, prevExitGz);
-      }
-      if (prevExitReplaced) {
-        this.ensureFluidNetworkSynced();
-        const hasPerpBranch =
-          (this.fluidNetwork.computePipePreviewNeighborMask(prevExitGx, prevExitGz) & ~axisMask) !==
-          0;
-        if (isInsideNewSpan(prevExitGx, prevExitGz) && !hasPerpBranch) {
-          if (
-            !session.removedIntermediatePipes.some(
-              (r) => r.gx === prevExitGx && r.gz === prevExitGz
-            )
-          ) {
-            session.removedIntermediatePipes.push({ gx: prevExitGx, gz: prevExitGz });
-          }
-        } else if (this.canFootprintFit(prevExitGx, prevExitGz, 1, 1)) {
-          this.placeMachine('pipe', prevExitGx, prevExitGz, 0);
-        }
-      }
-      session.currentExitGx = null;
-      session.currentExitGz = null;
-      session.currentExitReplacedPipe = false;
-    }
-
-    // Restore any previously cleared intermediate regular pipes now outside the shortened span
-    if (session.removedIntermediatePipes.length > 0) {
-      const stillRemoved: Array<{ gx: number; gz: number }> = [];
-      for (const rem of session.removedIntermediatePipes) {
-        if (isInsideNewSpan(rem.gx, rem.gz)) {
-          stillRemoved.push(rem);
-        } else if (this.canFootprintFit(rem.gx, rem.gz, 1, 1)) {
-          this.placeMachine('pipe', rem.gx, rem.gz, 0);
-        }
-      }
-      session.removedIntermediatePipes = stillRemoved;
-    }
-
-    // Remember if targetExit currently holds a regular pipe (for clean pull-back restore)
-    const targetOcc = this.getMachineAt(targetExitGx, targetExitGz);
-    let savedTargetPipe = false;
-    if (targetOcc && targetOcc.variantItemId === 'pipe') {
-      savedTargetPipe = true;
-    } else {
-      const remIdx = session.removedIntermediatePipes.findIndex(
-        (r) => r.gx === targetExitGx && r.gz === targetExitGz
-      );
-      if (remIdx >= 0) {
-        session.removedIntermediatePipes.splice(remIdx, 1);
-        savedTargetPipe = true;
-      }
-    }
-
-    // Identify straight-through regular pipes strictly between entry and exit (preserve T-branches!)
-    this.ensureFluidNetworkSynced();
-    const intermediatesToClear: Array<{ gx: number; gz: number }> = [];
-    for (let k = 1; k < targetDist; k++) {
-      const mx = session.anchorEntryGx + tDx * k;
-      const mz = session.anchorEntryGz + tDz * k;
-      const mid = this.getMachineAt(mx, mz);
-      if (mid && mid.variantItemId === 'pipe') {
-        const mask = this.fluidNetwork.getPipeNeighborMask(mid.id);
-        if ((mask & ~axisMask) === 0) {
-          intermediatesToClear.push({ gx: mx, gz: mz });
-          if (!session.removedIntermediatePipes.some((r) => r.gx === mx && r.gz === mz)) {
-            session.removedIntermediatePipes.push({ gx: mx, gz: mz });
-          }
-        }
-      }
-    }
-
-    if (!ensureStock()) {
-      return {
-        changed: placedDelta > 0,
-        placedDelta,
-        appliedDir: exitDir,
-        placedTiles,
-      };
-    }
-
-    // Place sliding exit pipe_to_ground automatically rotated to opposite(travelDir)!
-    const exitRes = this.placeMachine(session.toolId, targetExitGx, targetExitGz, exitDir);
-    if (exitRes.ok && exitRes.machine) {
-      for (let i = 0; i < intermediatesToClear.length; i++) {
-        const pt = intermediatesToClear[i];
-        const mid = this.getMachineAt(pt.gx, pt.gz);
-        if (mid && mid.variantItemId === 'pipe') {
-          this.demolishAt(pt.gx, pt.gz);
-        }
-      }
-      this.ensureFluidNetworkSynced();
-      session.currentExitGx = targetExitGx;
-      session.currentExitGz = targetExitGz;
-      session.currentExitReplacedPipe = savedTargetPipe;
-      session.travelDir = travelDir;
-      session.entryDir = entryDir;
-      session.placedCount++;
-      placedDelta++;
-      placedTiles.push({ gx: targetExitGx, gz: targetExitGz });
-      this.selectedDir = exitDir;
-      return { changed: true, placedDelta, appliedDir: exitDir, placedTiles };
-    }
-
-    return {
-      changed: placedDelta > 0,
-      placedDelta,
-      appliedDir: exitDir,
-      placedTiles,
-    };
+    return stepSmartUndergroundPipeDragInHost(this.smartDragHost, session, cursorGx, cursorGz);
   }
 
   /**
@@ -14142,188 +14079,7 @@ export class CapytorioFactoryEngine {
     jumpedDelta: number;
     placedTiles: Array<{ gx: number; gz: number; toolId: CapytorioItemId }>;
   } {
-    const placedTiles: Array<{ gx: number; gz: number; toolId: CapytorioItemId }> = [];
-    if (targetGx === session.lastGx && targetGz === session.lastGz) {
-      return { changed: false, placedDelta: 0, jumpedDelta: 0, placedTiles };
-    }
-    const isHeatPipe = session.toolId === 'heat_pipe';
-    const mapping = isHeatPipe ? null : resolveSmartDragUndergroundMapping(session.toolId);
-    if (!isHeatPipe && !mapping) {
-      return { changed: false, placedDelta: 0, jumpedDelta: 0, placedTiles };
-    }
-
-    const steps = computeSmartBeltDragSteps(
-      session.lastGx,
-      session.lastGz,
-      targetGx,
-      targetGz,
-      session.preferredAxisDir
-    );
-    let placedDelta = 0;
-    let jumpedDelta = 0;
-
-    for (let i = 0; i < steps.length; i++) {
-      const step = steps[i];
-      session.preferredAxisDir = step.travelDir;
-      const existing = this.getMachineAt(step.gx, step.gz);
-      const tileWater = isCapytorioWaterTerrain(sampleCapytorioTerrain(step.gx, step.gz));
-
-      // Check whether this tile is blocked (non-empty, water, or fluid-mix conflict for fluid pipes)
-      let isBlocked = Boolean(existing) || tileWater;
-      if (!isBlocked && !isHeatPipe) {
-        this.ensureFluidNetworkSynced();
-        const mix = this.fluidNetwork.checkFluidMixingForPlacement(
-          'chest',
-          'pipe',
-          step.gx,
-          step.gz,
-          0
-        );
-        if (!mix.ok) isBlocked = true;
-      }
-
-      if (isBlocked) {
-        if (!isHeatPipe) {
-          // Track straight obstacle run from last placed fluid pipe
-          if (
-            session.pendingObstacleStartGx === null &&
-            session.lastPlacedGx !== null &&
-            session.lastPlacedGz !== null
-          ) {
-            session.pendingObstacleStartGx = session.lastPlacedGx;
-            session.pendingObstacleStartGz = session.lastPlacedGz;
-            session.pendingObstacleDir = step.travelDir;
-            session.pendingObstacleLength = 1;
-          } else if (session.pendingObstacleDir === step.travelDir) {
-            session.pendingObstacleLength++;
-          } else {
-            // Turned while inside an obstacle — cancel pending straight jump
-            session.pendingObstacleStartGx = null;
-            session.pendingObstacleStartGz = null;
-            session.pendingObstacleDir = null;
-            session.pendingObstacleLength = 0;
-          }
-        }
-        session.lastGx = step.gx;
-        session.lastGz = step.gz;
-        continue;
-      }
-
-      // Tile is clear! Check if we just exited an obstacle and can jump with Pipe to ground
-      let didJump = false;
-      if (
-        !isHeatPipe &&
-        mapping &&
-        session.pendingObstacleStartGx !== null &&
-        session.pendingObstacleStartGz !== null &&
-        session.pendingObstacleDir === step.travelDir
-      ) {
-        const entryGx = session.pendingObstacleStartGx;
-        const entryGz = session.pendingObstacleStartGz;
-        const entryExisting = this.getMachineAt(entryGx, entryGz);
-        if (entryExisting && entryExisting.variantItemId === 'pipe') {
-          this.ensureFluidNetworkSynced();
-          const ugStock = this.freeBuildMode
-            ? 999
-            : this.getPocketItemCount(mapping.undergroundToolId);
-          const ugAvailable =
-            ugStock >= 2
-              ? ugStock
-              : this.canAutoCraftSmartDragStock(mapping.undergroundToolId, 2)
-                ? 2
-                : ugStock;
-          const jump = evaluateUndergroundObstacleJump({
-            mapping,
-            entryGx,
-            entryGz,
-            exitGx: step.gx,
-            exitGz: step.gz,
-            travelDir: step.travelDir,
-            undergroundAvailableCount: ugAvailable,
-            canPlaceEntry: (ex, ez, eDir) =>
-              this.fluidNetwork.checkFluidMixingForPlacement(
-                'chest',
-                'pipe_to_ground',
-                ex,
-                ez,
-                eDir,
-                undefined,
-                entryExisting.id
-              ).ok,
-            canPlaceExit: (xx, xz, xDir) =>
-              this.canFootprintFit(xx, xz, 1, 1) &&
-              this.fluidNetwork.checkFluidMixingForPlacement(
-                'chest',
-                'pipe_to_ground',
-                xx,
-                xz,
-                xDir
-              ).ok,
-          });
-          if (jump) {
-            this.demolishAt(jump.entryGx, jump.entryGz);
-            this.ensureAutoCraftSmartDragStock(jump.undergroundToolId, 2);
-            const rEntry = this.placeMachine(
-              jump.undergroundToolId,
-              jump.entryGx,
-              jump.entryGz,
-              jump.entryDir
-            );
-            const rExit = this.placeMachine(
-              jump.undergroundToolId,
-              jump.exitGx,
-              jump.exitGz,
-              jump.exitDir
-            );
-            if (rEntry.ok && rExit.ok) {
-              didJump = true;
-              placedDelta += 2;
-              jumpedDelta++;
-              session.placedCount += 2;
-              session.jumpedCount++;
-              session.lastPlacedGx = jump.exitGx;
-              session.lastPlacedGz = jump.exitGz;
-              session.lastPlacedWasThisDrag = true;
-              session.placedTileKeys.add(tileKey(jump.exitGx, jump.exitGz));
-              placedTiles.push(
-                { gx: jump.entryGx, gz: jump.entryGz, toolId: jump.undergroundToolId },
-                { gx: jump.exitGx, gz: jump.exitGz, toolId: jump.undergroundToolId }
-              );
-            }
-          }
-        }
-        session.pendingObstacleStartGx = null;
-        session.pendingObstacleStartGz = null;
-        session.pendingObstacleDir = null;
-        session.pendingObstacleLength = 0;
-      }
-
-      if (!didJump) {
-        if (this.canFootprintFit(step.gx, step.gz, 1, 1)) {
-          this.ensureAutoCraftSmartDragStock(session.toolId, 1);
-        }
-        const res = this.placeMachine(session.toolId, step.gx, step.gz, step.travelDir);
-        if (res.ok) {
-          placedDelta++;
-          session.placedCount++;
-          session.lastPlacedGx = step.gx;
-          session.lastPlacedGz = step.gz;
-          session.lastPlacedWasThisDrag = true;
-          session.placedTileKeys.add(tileKey(step.gx, step.gz));
-          placedTiles.push({ gx: step.gx, gz: step.gz, toolId: session.toolId });
-        }
-      }
-
-      session.lastGx = step.gx;
-      session.lastGz = step.gz;
-    }
-
-    return {
-      changed: placedDelta > 0,
-      placedDelta,
-      jumpedDelta,
-      placedTiles,
-    };
+    return stepSmartPipeDragInHost(this.smartDragHost, session, targetGx, targetGz);
   }
 
   /**
@@ -17358,6 +17114,13 @@ export class CapytorioFactoryEngine {
     callbacks?: CapytorioStepCallbacks
   ): void {
     if (this.completedMilestones.size >= 6) return;
+    if (
+      this.completedMilestones.size === 5 &&
+      !this.completedMilestones.has('launch_rocket') &&
+      this.rocketLaunches < 1
+    ) {
+      return;
+    }
     const totalSci = this.countPocketSciencePacks();
     const totalOreMined =
       (this.pocketItems.iron_ore ?? 0) +
@@ -17991,6 +17754,113 @@ export class CapytorioFactoryEngine {
     return true;
   }
 
+  private appendMachineToStepLists(m: CapytorioMachine): void {
+    m._simAwake = true;
+    m._simIdleTicks = 0;
+    primeCapytorioMachinePowerCache(m);
+    this.machineStepList.push(m);
+    if (
+      m.type === 'drill' ||
+      m.type === 'furnace' ||
+      m.type === 'assembler' ||
+      m.type === 'lab' ||
+      m.type === 'belt' ||
+      m.type === 'splitter' ||
+      m.type === 'tunnel' ||
+      isCapytorioFunctionalInserter(m) ||
+      isCapytorioGateVariant(m.variantItemId) ||
+      isCapytorioTurretVariant(m.variantItemId)
+    ) {
+      this.activeMachineStepList.push(m);
+      if (m.type !== 'belt') {
+        this.nonBeltActiveStepList.push(m);
+      }
+    }
+    if (m.type === 'belt' || m.type === 'splitter' || m.type === 'tunnel') {
+      this.beltLikeStepList.push(m);
+    }
+    if ((m.overclockTimer ?? 0) > 0) {
+      this.hasAnyOverclockedMachine = true;
+    }
+    this.machineByIdMap.set(m.id, m);
+    if (m.variantItemId === 'beacon') {
+      this.beaconStepList.push(m);
+    }
+    if (
+      m.type === 'assembler' ||
+      m.variantItemId === 'fusion_reactor' ||
+      m.variantItemId === 'fusion_generator'
+    ) {
+      this.fluidScaleCandidateStepList.push(m);
+    }
+    if (m.type === 'generator') {
+      this.generatorStepList.push(m);
+      if (isCapytorioFuelGenerator(m)) {
+        this.boilerAndFuelGenStepList.push(m);
+      }
+    } else if (
+      m.type === 'boiler' &&
+      m.variantItemId !== 'nuclear_reactor' &&
+      m.variantItemId !== 'heating_tower'
+    ) {
+      this.boilerAndFuelGenStepList.push(m);
+    }
+  }
+
+  private isFluidRelevantMachine(m: CapytorioMachine): boolean {
+    if (m.type === 'belt' || m.type === 'tunnel' || m.type === 'splitter' || m.type === 'inserter' || m.type === 'lab') {
+      return false;
+    }
+    return (
+      getMachineFluidBoxTemplates(
+        m.type,
+        m.variantItemId,
+        m.gx,
+        m.gz,
+        m.dir,
+        m.recipeId,
+        this.surfaceId,
+        m.type === 'drill' && this.doesMiningDrillRequireFluid(m.gx, m.gz, m.variantItemId),
+        Boolean(m.flipped),
+        m.turretDir8,
+        m.fluidOutputScale ?? 1
+      ).length > 0
+    );
+  }
+
+  private isElectricRelevantMachine(m: CapytorioMachine): boolean {
+    return (
+      m.type === 'generator' ||
+      m.variantItemId === 'power_switch' ||
+      m.variantItemId === 'accumulator' ||
+      m.variantItemId === 'solar_panel' ||
+      m.variantItemId === 'beacon' ||
+      isCapytorioElectricPoleVariant(m.variantItemId) ||
+      doesCapytorioMachineRequireElectricPower(m)
+    );
+  }
+
+  private doesMachineTouchBeltTopology(m: CapytorioMachine): boolean {
+    if (m.type === 'belt' || m.type === 'tunnel' || m.type === 'splitter') {
+      return true;
+    }
+    const fp = this.getMachineFootprint(m);
+    const minGx = m.gx - 1;
+    const maxGx = m.gx + fp.width;
+    const minGz = m.gz - 1;
+    const maxGz = m.gz + fp.height;
+    for (let tx = minGx; tx <= maxGx; tx++) {
+      for (let tz = minGz; tz <= maxGz; tz++) {
+        if (tx >= m.gx && tx < m.gx + fp.width && tz >= m.gz && tz < m.gz + fp.height) continue;
+        const nb = this.occupancyGridByNum.get(packNumericTileKey(tx, tz));
+        if (nb && (nb.type === 'belt' || nb.type === 'tunnel' || nb.type === 'splitter')) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   private ensureMachineList(): void {
     if (!this.machineListDirty) return;
     this.machineStepList.length = 0;
@@ -18000,50 +17870,10 @@ export class CapytorioFactoryEngine {
     this.beaconStepList.length = 0;
     this.boilerAndFuelGenStepList.length = 0;
     this.generatorStepList.length = 0;
+    this.fluidScaleCandidateStepList.length = 0;
     this.machineByIdMap.clear();
     for (const m of this.machines.values()) {
-      m._simAwake = true;
-      m._simIdleTicks = 0;
-      this.machineStepList.push(m);
-      if (
-        m.type === 'drill' ||
-        m.type === 'furnace' ||
-        m.type === 'assembler' ||
-        m.type === 'lab' ||
-        m.type === 'belt' ||
-        m.type === 'splitter' ||
-        m.type === 'tunnel' ||
-        isCapytorioFunctionalInserter(m) ||
-        isCapytorioGateVariant(m.variantItemId) ||
-        isCapytorioTurretVariant(m.variantItemId)
-      ) {
-        this.activeMachineStepList.push(m);
-        if (m.type !== 'belt') {
-          this.nonBeltActiveStepList.push(m);
-        }
-      }
-      if (m.type === 'belt' || m.type === 'splitter' || m.type === 'tunnel') {
-        this.beltLikeStepList.push(m);
-      }
-      if ((m.overclockTimer ?? 0) > 0) {
-        this.hasAnyOverclockedMachine = true;
-      }
-      this.machineByIdMap.set(m.id, m);
-      if (m.variantItemId === 'beacon') {
-        this.beaconStepList.push(m);
-      }
-      if (m.type === 'generator') {
-        this.generatorStepList.push(m);
-        if (isCapytorioFuelGenerator(m)) {
-          this.boilerAndFuelGenStepList.push(m);
-        }
-      } else if (
-        m.type === 'boiler' &&
-        m.variantItemId !== 'nuclear_reactor' &&
-        m.variantItemId !== 'heating_tower'
-      ) {
-        this.boilerAndFuelGenStepList.push(m);
-      }
+      this.appendMachineToStepLists(m);
     }
     this.beltLinesTopoRev = -1;
     this.machineListDirty = false;
@@ -18097,10 +17927,24 @@ export class CapytorioFactoryEngine {
       const maxGx = m.gx + fp.width + 1;
       const minGz = m.gz - 2;
       const maxGz = m.gz + fp.height + 1;
+      const selfBeltLineIdx = m.type === 'belt' ? m._simBeltLineIdx : undefined;
       for (let tx = minGx; tx <= maxGx; tx++) {
         for (let tz = minGz; tz <= maxGz; tz++) {
           const nb = this.occupancyGridByNum.get(packNumericTileKey(tx, tz));
-          if (nb && nb !== m && !neighbors.includes(nb)) {
+          if (
+            nb &&
+            nb !== m &&
+            nb.type !== 'chest' &&
+            nb.type !== 'generator' &&
+            nb.type !== 'boiler' &&
+            !(
+              selfBeltLineIdx !== undefined &&
+              selfBeltLineIdx >= 0 &&
+              nb.type === 'belt' &&
+              nb._simBeltLineIdx === selfBeltLineIdx
+            ) &&
+            !neighbors.includes(nb)
+          ) {
             neighbors.push(nb);
           }
         }
@@ -18108,7 +17952,18 @@ export class CapytorioFactoryEngine {
       m._lastWokeNeighborsTopoRev = topoRev;
     }
     for (let i = 0; i < neighbors.length; i++) {
-      this.wakeMachine(neighbors[i]);
+      const nb = neighbors[i];
+      if (nb._simAwake === false) {
+        nb._simAwake = true;
+        nb._simIdleTicks = 0;
+      }
+      if (nb.type === 'belt' && nb._simBeltLineIdx !== undefined) {
+        const line = this.beltTransportLines[nb._simBeltLineIdx];
+        if (line && line.sleeping) {
+          line.sleeping = false;
+          line.idleTicks = 0;
+        }
+      }
     }
   }
 
@@ -18242,14 +18097,37 @@ export class CapytorioFactoryEngine {
    * seamlessly across adjacent belts in a single tick, while empty or backed-up lines sleep in O(1).
    */
   private ensureBeltTransportLines(topoRev: number): void {
-    if (this.beltLinesTopoRev === topoRev) return;
+    const groundRev = this.groundHeightRevision;
+    const prevGroundRev = this.beltLinesGroundRev;
+    if (this.beltLinesTopoRev === topoRev && prevGroundRev === groundRev) return;
+    const groundChanged = prevGroundRev !== groundRev;
     this.beltLinesTopoRev = topoRev;
+    this.beltLinesGroundRev = groundRev;
+    this.beltMutationRev++;
+    this.gapStepTopoRev = topoRev;
+
+    // Index existing compiled belt lines by head tile id so unchanged chains keep their
+    // warm GapTransportLineState buffers (zero Float64Array reallocation or re-ingest).
+    const prevByHead = new Map<number, CapytorioBeltTransportLine>();
+    if (!groundChanged) {
+      for (let i = 0; i < this.beltTransportLines.length; i++) {
+        const line = this.beltTransportLines[i];
+        if (line.tiles.length > 0) {
+          prevByHead.set(line.tiles[0].id, line);
+        }
+      }
+    }
     this.beltTransportLines.length = 0;
 
     // 1. Resolve cached front targets and in-degree for every belt tile
-    const belts: CapytorioMachine[] = [];
-    const inFeedCount = new Map<number, number>();
-    const singleBackFeeder = new Map<number, CapytorioMachine>();
+    const belts = this.beltLineBeltsScratch;
+    const inFeedCount = this.beltLineInFeedScratch;
+    const singleBackFeeder = this.beltLineSingleBackScratch;
+    const visited = this.beltLineVisitedScratch;
+    belts.length = 0;
+    inFeedCount.clear();
+    singleBackFeeder.clear();
+    visited.clear();
 
     for (let i = 0; i < this.beltLikeStepList.length; i++) {
       const m = this.beltLikeStepList[i];
@@ -18303,21 +18181,78 @@ export class CapytorioFactoryEngine {
       m._simTopoRev = topoRev;
 
       if (continuous && ft && ft.type === 'belt') {
-        const nextCount = (inFeedCount.get(ft.id) ?? 0) + 1;
-        inFeedCount.set(ft.id, nextCount);
-        if (nextCount === 1) {
-          singleBackFeeder.set(ft.id, m);
-        } else {
-          singleBackFeeder.delete(ft.id);
+        // Segment chains cleanly across belt-tier or terrain-slope speed changes while keeping
+        // `_cachedIsContinuousBeltFront = true` so cross-segment handoffs remain seamless.
+        const sameSpeedChain =
+          Math.abs((m.tierMult ?? 1.0) - (ft.tierMult ?? 1.0)) <= 1e-4 &&
+          Math.abs(this.gapGetSlopeSpeedFn(m) - this.gapGetSlopeSpeedFn(ft)) <= 1e-4;
+        if (sameSpeedChain) {
+          const nextCount = (inFeedCount.get(ft.id) ?? 0) + 1;
+          inFeedCount.set(ft.id, nextCount);
+          if (nextCount === 1) {
+            singleBackFeeder.set(ft.id, m);
+          } else {
+            singleBackFeeder.delete(ft.id);
+          }
         }
       }
     }
 
     // 2. Trace chains upstream from each line head (a belt whose front is not a 1-to-1 continuous belt)
-    const visited = new Set<number>();
     const traceChain = (head: CapytorioMachine): void => {
       if (visited.has(head.id)) return;
       const lineIdx = this.beltTransportLines.length;
+      const prev = prevByHead.get(head.id);
+      if (
+        prev &&
+        prev.gap.initialized &&
+        (prev.gap.uniformDir < 0 || prev.gap.uniformDir === head.dir) &&
+        Math.abs(prev.gap.uniformTierMult - (head.tierMult ?? 1.0)) <= 1e-4
+      ) {
+        // Fast check: verify exact tile sequence, dir, tier, & curve shapes match the warm line
+        const prevTiles = prev.tiles;
+        const prevUniformDir = prev.gap.uniformDir;
+        const prevUniformTier = prev.gap.uniformTierMult;
+        let cur: CapytorioMachine | undefined = head;
+        let k = 0;
+        let exactMatch = true;
+        while (cur && !visited.has(cur.id)) {
+          if (
+            k >= prevTiles.length ||
+            prevTiles[k] !== cur ||
+            (prevUniformDir >= 0 && cur.dir !== prevUniformDir) ||
+            Math.abs((cur.tierMult ?? 1.0) - prevUniformTier) > 1e-4
+          ) {
+            exactMatch = false;
+            break;
+          }
+          const cCurve = this.getCachedBeltCurveShape(cur, topoRev);
+          const expectedArc0 = getBeltLaneArcMeters(cCurve, 0);
+          if (Math.abs(prev.gap.tileArc0[k] - expectedArc0) > 1e-4) {
+            exactMatch = false;
+            break;
+          }
+          k++;
+          const back = singleBackFeeder.get(cur.id);
+          if (!back || visited.has(back.id)) {
+            cur = undefined;
+            break;
+          }
+          cur = back;
+        }
+        if (exactMatch && k === prevTiles.length && cur === undefined) {
+          for (let j = 0; j < prevTiles.length; j++) {
+            const tile = prevTiles[j];
+            visited.add(tile.id);
+            tile._simBeltLineIdx = lineIdx;
+          }
+          prev.sleeping = false;
+          prev.idleTicks = 0;
+          this.beltTransportLines.push(prev);
+          return;
+        }
+      }
+
       const tiles: CapytorioMachine[] = [];
       let cur: CapytorioMachine | undefined = head;
       while (cur && !visited.has(cur.id)) {
@@ -18332,6 +18267,7 @@ export class CapytorioFactoryEngine {
         tiles,
         sleeping: false,
         idleTicks: 0,
+        gap: new GapTransportLineState(tiles),
       });
     };
 
@@ -18343,7 +18279,7 @@ export class CapytorioFactoryEngine {
         ft !== null &&
         ft !== undefined &&
         ft.type === 'belt' &&
-        (inFeedCount.get(ft.id) ?? 0) === 1;
+        singleBackFeeder.get(ft.id) === m;
       if (!feedsContinuousChain) {
         traceChain(m);
       }
@@ -18357,6 +18293,13 @@ export class CapytorioFactoryEngine {
     }
   }
 
+  /** Returns compiled contiguous BeltTransportLines (ensuring topology sync) for GPU belt rendering & tests. */
+  public getBeltTransportLines(): readonly CapytorioBeltTransportLine[] {
+    this.ensureMachineList();
+    this.ensureBeltTransportLines(this.topologyRevision);
+    return this.beltTransportLines;
+  }
+
   private stepBeltTransportLines(
     clampedDt: number,
     beltRate: number,
@@ -18367,6 +18310,9 @@ export class CapytorioFactoryEngine {
     let awakeBeltTiles = 0;
     let awakeLines = 0;
     const lines = this.beltTransportLines;
+    this.gapStepTopoRev = topoRev;
+    this.gapBeltHooks.simTickCounter = this.simTickCounter;
+    this.gapBeltHooks.beltEndSpillEnabled = this.beltEndSpillEnabled;
 
     // Wake all belt lines immediately whenever dog belt-jamming state changes (e.g. jam clears or Peaceful toggles)
     const currentBeltJamCount = this.sausageDogSystem
@@ -18377,6 +18323,7 @@ export class CapytorioFactoryEngine {
       for (let li = 0; li < lines.length; li++) {
         lines[li].sleeping = false;
         lines[li].idleTicks = 0;
+        lines[li].gap.markExternalMutation();
       }
     }
 
@@ -18387,9 +18334,45 @@ export class CapytorioFactoryEngine {
         line.sleeping &&
         ((li + this.simTickCounter) & 31) !== 0
       ) {
-        continue;
+        // O(1) guard: if external code pushed directly onto an empty sleeping head tile, wake immediately
+        if (
+          line.gap.syncedItemTotal !== 0 ||
+          line.tiles.length === 0 ||
+          line.tiles[0].beltItems.length === 0
+        ) {
+          continue;
+        }
+        line.sleeping = false;
+        line.idleTicks = 0;
       }
       awakeLines++;
+
+      if (this.useGapEncodedBelts) {
+        const gapRes = stepGapEncodedTransportLine(
+          line.gap,
+          clampedDt,
+          beltRate,
+          this.simElapsedSec,
+          hasActiveDogs,
+          this.gapIsTileJammedFn,
+          this.gapGetSlopeSpeedFn,
+          this.gapGetCurveFn,
+          this.gapBeltHooks
+        );
+        if (gapRes.handled) {
+          awakeBeltTiles += gapRes.awakeBeltTiles;
+          if (gapRes.lineActive) {
+            line.sleeping = false;
+            line.idleTicks = 0;
+          } else if (this.sleepWakeEnabled) {
+            line.idleTicks++;
+            if (line.idleTicks >= 2) {
+              line.sleeping = true;
+            }
+          }
+          continue;
+        }
+      }
 
       const tiles = line.tiles;
       let lineActive = false;
@@ -18415,7 +18398,7 @@ export class CapytorioFactoryEngine {
         const mTierMult = m.tierMult ?? 1.0;
         let slopeSpeedMult = 1.0;
         if (m.type === 'belt') {
-          const slopeRev = this.groundHeightRevision + topoRev * 7;
+          const slopeRev = this.groundHeightRevision;
           if (m._cachedBeltSlopeRev !== slopeRev) {
             const sInfo = this.getBeltTileSlopeInfo(m, this.beltSlopeScratch);
             m._cachedBeltSlopeSpeedMult = sInfo.speedMult;
@@ -19469,14 +19452,17 @@ export class CapytorioFactoryEngine {
     }
     this.ensureMachineList();
     let scaleChanged = false;
-    for (let i = 0; i < this.machineStepList.length; i++) {
-      const m = this.machineStepList[i];
-      if (m.type === 'assembler' || m.variantItemId === 'fusion_reactor' || m.variantItemId === 'fusion_generator') {
-        const nextScale = Math.round(this.computeCraftingFluidOutputScale(m) * 100) * 0.01;
-        if (Math.abs((m.fluidOutputScale ?? 1) - nextScale) > 0.05) {
-          m.fluidOutputScale = nextScale;
-          scaleChanged = true;
-        }
+    const scaleCandidates = this.fluidScaleCandidateStepList;
+    for (let i = 0; i < scaleCandidates.length; i++) {
+      const m = scaleCandidates[i];
+      if (m.type === 'assembler') {
+        const rec = m.recipeId ? RECIPE_BY_ID.get(m.recipeId) : undefined;
+        if (!rec || (!rec.fluidResults && !rec.fluidIngredients)) continue;
+      }
+      const nextScale = Math.round(this.computeCraftingFluidOutputScale(m) * 100) * 0.01;
+      if (Math.abs((m.fluidOutputScale ?? 1) - nextScale) > 0.05) {
+        m.fluidOutputScale = nextScale;
+        scaleChanged = true;
       }
     }
     this.lastFluidScaleCheckTick = this.simTickCounter;
@@ -20485,6 +20471,7 @@ export class CapytorioFactoryEngine {
       notifySimLabStep('factory', this, clampedDt);
     }
     this.activeStepCallbacks = callbacks;
+    this.emittedBioSlurpThisTick = false;
     this.ensureMachineList();
     this.stepCraftingQueue(clampedDt, callbacks);
     if (this.activeTechId && this.hasAnyTechDelivered()) {
@@ -20608,12 +20595,62 @@ export class CapytorioFactoryEngine {
       }
     }
     this.botRollingStockTargetsScratch.length = rsWrite;
+    this.bioDogMinerSystem.clearBeeHerdingTethers();
     this.botNetwork.step(
       clampedDt,
       this.machineStepList,
       this.botStepCallbacks,
       this.botRollingStockTargetsScratch
     );
+    // Living Bio-World: Spawn Starter Friendly Meadow Kennel near UFO Landing Pad once on Capys World
+    this.bioElapsedTimeSec += clampedDt;
+    if (
+      this.surfaceId === 'capys_world' &&
+      this.sausageDogSystem &&
+      !this.bioDogMinerSystem.starterKennelSpawned &&
+      !this.bioDogShiftBypass &&
+      !this.tutorialAutopilotActiveFlag &&
+      (this.mapGenConfig.sausageDogKennelFrequency ?? 1) > 0 &&
+      (this.bioSettings.dogWorkShifts || this.bioSettings.dogLeashMining)
+    ) {
+      this.bioDogMinerSystem.starterKennelSpawned = true;
+      this.sausageDogSystem.spawnStarterFriendlyKennel?.(12, 10, 5);
+    }
+    // Step Living Bio-World Honey / Flowering Trees / Meadow Harmony / Royal Jelly Queen Bees
+    this.bioHoneyStepCtx.timeSec = this.bioElapsedTimeSec;
+    this.bioHoneyStepCtx.dt = clampedDt;
+    this.bioHoneyStepCtx.honeyFuelEnabled = this.bioSettings.honeyFuel;
+    this.bioHoneyStepCtx.surfaceId = this.surfaceId;
+    this.bioHoneyStepCtx.machines = this.machineStepList;
+    this.bioHoneySystem.step(this.bioHoneyStepCtx);
+    // Step Universal 112-Building Physical Bee Construction System + 4 Starter Companion Bees
+    this.bioBeeStepCtx.dt = clampedDt;
+    this.bioBeeStepCtx.timeSec = this.bioElapsedTimeSec;
+    this.bioBeeStepCtx.heroLx = this.heroLx;
+    this.bioBeeStepCtx.heroLz = this.heroLz;
+    this.bioBeeConstructionSystem.step(this.bioBeeStepCtx);
+    // Step Symbiotic Dog Workforce Shifts, Physical Leash-Walk & Tethered Ripple-Drop Miners
+    const hasNativeBioKennels =
+      this.surfaceId === 'capys_world' ||
+      this.surfaceId === 'lava_world' ||
+      this.surfaceId === 'swamp_world';
+    this.bioDogStepCtx.dt = clampedDt;
+    this.bioDogStepCtx.timeSec = this.bioElapsedTimeSec;
+    this.bioDogStepCtx.surfaceId = this.surfaceId;
+    this.bioDogStepCtx.dogWorkShiftsEnabled =
+      this.bioSettings.dogWorkShifts && !this.bioDogShiftBypass;
+    this.bioDogStepCtx.dogLeashMiningEnabled = this.bioSettings.dogLeashMining;
+    this.bioDogStepCtx.rippleOrePhysicsEnabled = this.bioSettings.rippleOrePhysics;
+    this.bioDogStepCtx.deepDigQualityEnabled = this.bioSettings.deepDigQuality;
+    this.bioDogStepCtx.hasNativeKennels = hasNativeBioKennels;
+    this.bioDogStepCtx.heroLx = this.heroLx;
+    this.bioDogStepCtx.heroLy = this.sampleGroundHeightContinuous(
+      this.heroLx / CAPYTORIO_TILE_SIZE,
+      this.heroLz / CAPYTORIO_TILE_SIZE
+    );
+    this.bioDogStepCtx.heroLz = this.heroLz;
+    this.bioDogStepCtx.machines = this.machineStepList;
+    this.bioDogMinerSystem.step(this.bioDogStepCtx);
     this.stepBotCliffDeconstructions(clampedDt);
     // Step Personal Equipment Grid (portable solar/fission/fusion, batteries, shields, exoskeleton, belt immunity, personal beeports, lasers)
     stepPersonalEquipmentGrid(
@@ -20627,6 +20664,7 @@ export class CapytorioFactoryEngine {
     profSubEnd('capy_sim_circuit_bots');
     profSubStart('capy_sim_machines');
     this.simTickCounter = (this.simTickCounter + 1) >>> 0;
+    this.simElapsedSec += clampedDt;
     const hasActiveDogs =
       this.sausageDogsEnabled && (this.sausageDogSystem?.getActiveDogs().length ?? 0) > 0;
 
@@ -20726,6 +20764,18 @@ export class CapytorioFactoryEngine {
       if (m.frozen === true) {
         continue;
       }
+      if (
+        !this.bioDogMinerSystem.canMachineOperate(
+          m.variantItemId,
+          m.quality,
+          m.id,
+          this.bioSettings.dogWorkShifts,
+          hasNativeBioKennels,
+          this.bioDogShiftBypass || this.tutorialAutopilotActiveFlag
+        )
+      ) {
+        continue;
+      }
 
       if (m.type === 'drill') {
         if (m.variantItemId === 'offshore_pump' || m.variantItemId === 'pumpjack') {
@@ -20750,12 +20800,15 @@ export class CapytorioFactoryEngine {
           }
         } else {
           if (m._simTopoRev !== topoRev) {
-            const fp = this.getMachineFootprint(m);
-            const pick = this.drillPickScratch;
-            const found = this.pickNextOreTileForDrill(m, fp.width, fp.height, pick);
-            m._cachedOreResource = found ? pick.resource : null;
-            m._cachedOreGx = found ? pick.gx : 0;
-            m._cachedOreGz = found ? pick.gz : 0;
+            if (!m._cachedOreScanned) {
+              const fp = this.getMachineFootprint(m);
+              const pick = this.drillPickScratch;
+              const found = this.pickNextOreTileForDrill(m, fp.width, fp.height, pick);
+              m._cachedOreResource = found ? pick.resource : null;
+              m._cachedOreGx = found ? pick.gx : 0;
+              m._cachedOreGz = found ? pick.gz : 0;
+              m._cachedOreScanned = true;
+            }
             const eject = this.getMachineFrontEjectTileScratch(m);
             m._cachedEjectTarget = this.getMachineAt(eject.targetGx, eject.targetGz) ?? null;
             m._cachedEjectEdgeGx = eject.edgeGx;
@@ -20833,16 +20886,46 @@ export class CapytorioFactoryEngine {
                     m._cachedOreGz = hasMore ? nextPick.gz : 0;
                     m.depleted = !hasMore;
                   }
-                  const outQuality =
-                    mods.qualityBonus > 0
-                      ? rollCapytorioQualityUpgrade('normal', mods.qualityBonus, maxUnlockedQuality)
-                      : 'normal';
-                  const outKey = encodeQualityItemKey(mined, outQuality);
-                  m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + 1;
-                  this.totalProduced += 1;
-                  this.statsHistory.recordItemProduced(mined, 1);
-                  this.score += 1;
-                  this.emitTriggerEventFast('mine-entity', mined, 1, callbacks);
+                  const dogMinerWorker = isCapytorioSausageDogMinerVariant(
+                    m.variantItemId,
+                    m.quality
+                  )
+                    ? this.bioDogMinerSystem.getAssignment(m.id)
+                    : undefined;
+                  let outQuality: CapytorioQualityId;
+                  if (dogMinerWorker && this.bioSettings.deepDigQuality) {
+                    dogMinerWorker.excavationDepth01 = Math.min(
+                      1.0,
+                      dogMinerWorker.excavationDepth01 + 0.008
+                    );
+                    outQuality = rollDeepDigOreQuality(
+                      dogMinerWorker.excavationDepth01,
+                      dogMinerWorker.dogQuality,
+                      mods.qualityBonus,
+                      true,
+                      Math.random()
+                    );
+                  } else {
+                    outQuality =
+                      mods.qualityBonus > 0
+                        ? rollCapytorioQualityUpgrade('normal', mods.qualityBonus, maxUnlockedQuality)
+                        : 'normal';
+                  }
+                  if (
+                    dogMinerWorker &&
+                    this.bioSettings.rippleOrePhysics &&
+                    this.bioDogMinerSystem.spawnRippleOreChunk(m.id, mined, outQuality)
+                  ) {
+                    // Ore chunk physically rides dorsal ripples along the dog's back until it reaches the butt belt!
+                    this.emitTriggerEventFast('mine-entity', mined, 1, callbacks);
+                  } else {
+                    const outKey = encodeQualityItemKey(mined, outQuality);
+                    m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + 1;
+                    this.totalProduced += 1;
+                    this.statsHistory.recordItemProduced(mined, 1);
+                    this.score += 1;
+                    this.emitTriggerEventFast('mine-entity', mined, 1, callbacks);
+                  }
                   m.productivityProgress += miningProdBonus + mods.prodBonus;
                   if (m.productivityProgress >= 1.0) {
                     if (this.countMapValues(m.outputBuffer) + 1 <= CAPYTORIO_DRILL_OUTPUT_CAP) {
@@ -22359,6 +22442,20 @@ export class CapytorioFactoryEngine {
               m.inserterPhase = 'carrying';
               m.armExtend = 1.0;
               m.armSwing = 0;
+              if (
+                !this.emittedBioSlurpThisTick &&
+                this.bioSettings.visualTheme === 'bio' &&
+                this.activeStepCallbacks?.onBioInserterSlurp
+              ) {
+                const lx = m.gx * CAPYTORIO_TILE_SIZE;
+                const lz = m.gz * CAPYTORIO_TILE_SIZE;
+                const dx = lx - this.heroLx;
+                const dz = lz - this.heroLz;
+                if (dx * dx + dz * dz < 42 * 42) {
+                  this.emittedBioSlurpThisTick = true;
+                  this.activeStepCallbacks.onBioInserterSlurp(lx, lz);
+                }
+              }
             } else {
               m.armExtend = 1.0;
               m.targetBeltUid = undefined;
@@ -22615,7 +22712,12 @@ export class CapytorioFactoryEngine {
       if (this.fallenTrees.length > 0) {
         profSubStart('capy_world_trees');
         this.fallenTreeStepCallbacks.onTreeGroundImpact = callbacks?.onTreeGroundImpact;
-        stepFallenTrees(this.fallenTrees, clampedDt, this.fallenTreeStepCallbacks);
+        stepFallenTrees(
+          this.fallenTrees,
+          clampedDt,
+          this.fallenTreeStepCallbacks,
+          this.beltMutationRev
+        );
         profSubEnd('capy_world_trees');
       }
 
@@ -23482,6 +23584,8 @@ export class CapytorioFactoryEngine {
 
       if (!sp.settled) {
         const isOrange = sp.item === 'orange';
+        const prevY = sp.y;
+        const prevVy = sp.vy;
         sp.vy -= gravity * dt;
         const nextLx = sp.lx + sp.vx * dt;
         const nextLz = sp.lz + sp.vz * dt;
@@ -23511,8 +23615,9 @@ export class CapytorioFactoryEngine {
 
         if (sp.y <= 0) {
           sp.y = 0;
-          if (sp.vy < -0.55) {
-            sp.vy = -sp.vy * (isOrange ? orangeRestitution : baseRestitution);
+          const impactSpeed = Math.sqrt(prevVy * prevVy + 2 * gravity * Math.max(0, prevY));
+          if (impactSpeed > 0.55) {
+            sp.vy = impactSpeed * (isOrange ? orangeRestitution : baseRestitution);
             sp.squish = Math.min(1.0, Math.max(sp.squish, 0.72));
             const bounceHoriz = isOrange ? 0.84 : 0.72;
             sp.vx *= bounceHoriz;
@@ -24301,6 +24406,37 @@ export class CapytorioFactoryEngine {
         overclockTimer: +(machine.overclockTimer ?? 0).toFixed(1),
         beeportFleetCount:
           machine.variantItemId === 'beeport' ? this.getBeeportFleetCount(machine) : undefined,
+        bioHiveInfo:
+          machine.variantItemId === 'beeport'
+            ? (() => {
+                const hive = this.bioHoneySystem.getOrCreateHiveState(machine.id, machine.quality);
+                return {
+                  honeyLevel: Math.round(hive.honeyLevel),
+                  honeyCapacity: hive.honeyCapacity,
+                  nectarRatePerMin: hive.nectarRatePerMin,
+                  harmonyBonusPct: Math.round(hive.harmonyBonus01 * 100),
+                  nearbyBloomingTrees: hive.nearbyBloomingTrees,
+                  queenCount:
+                    (hive.qualityBees.uncommon ?? 0) +
+                    (hive.qualityBees.rare ?? 0) +
+                    (hive.qualityBees.epic ?? 0) +
+                    (hive.qualityBees.legendary ?? 0),
+                };
+              })()
+            : undefined,
+        bioDogWorkerInfo: (() => {
+          const a = this.bioDogMinerSystem.getAssignment(machine.id);
+          if (!a) return undefined;
+          return {
+            assigned: true,
+            bodySegments: a.bodySegments,
+            stamina01: Math.round(a.stamina01 * 100) / 100,
+            dogQuality: a.dogQuality,
+            honeyGlazeSec: Math.round(a.honeyGlazeSec),
+            isMiner: a.isMiner,
+            excavationDepth01: Math.round(a.excavationDepth01 * 100) / 100,
+          };
+        })(),
         isStorageChest: storageChest,
         isFunctionalInserter: functionalInserter,
         isResearchLab: researchLab,
@@ -25251,6 +25387,7 @@ export class CapytorioFactoryEngine {
       milestonesCompletedCount,
       spilledItemCount: this.spilledItems.length,
       beltEndSpillEnabled: this.beltEndSpillEnabled,
+      bioActionPrompt: this.getActiveBioActionPrompt(),
       freeBuildMode: this.freeBuildMode,
       clipboard: {
         toolState: this.clipboardToolState,
