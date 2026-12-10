@@ -25,8 +25,11 @@ import {
 } from '../capytorio/ui/CapytorioTutorialDirectorBar';
 import {
   isBioWorldAutopilotTutorialId,
+  isPlanetAutopilotTutorialId,
   isScienceAutopilotTutorialId,
+  isSpaceShipAutopilotTutorialId,
   isSystemsAutopilotTutorialId,
+  isValidCapytorioAutopilotTutorialKind,
   type CapytorioAutopilotTutorialKind,
   type StarterTutorialSnapshot,
 } from '../capytorio/tutorial/CapytorioTutorialRunnerCore';
@@ -929,6 +932,243 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
     assert.equal(blockedNuclearHtml.includes('data-testid="autopilot-systems-strip"'), false);
     assert.equal(blockedNuclearHtml.includes('data-testid="autopilot-systems-tech-gate"'), false);
     assert.ok(blockedNuclearHtml.includes('Paused · Map Issue'));
+  });
+
+  it('classifies planet and spaceship tutorial IDs and renders DirectorBar planet/spaceship strips & tech gates', () => {
+    const allKinds: CapytorioAutopilotTutorialKind[] = [
+      'starter_factory',
+      'coal_power',
+      'science_factory',
+      'red_science',
+      'green_science',
+      'military_science',
+      'blue_science',
+      'purple_science',
+      'yellow_science',
+      'space_science',
+      'logistics_network',
+      'rail_network',
+      'nuclear_power',
+      'lava_world',
+      'zappy_world',
+      'swamp_world',
+      'penguin_world',
+      'space_ship',
+    ];
+    for (const id of allKinds) {
+      assert.equal(isValidCapytorioAutopilotTutorialKind(id), true);
+      const expectPlanet =
+        id === 'lava_world' || id === 'zappy_world' || id === 'swamp_world' || id === 'penguin_world';
+      const expectShip = id === 'space_ship';
+      assert.equal(isPlanetAutopilotTutorialId(id), expectPlanet, `isPlanet(${id})`);
+      assert.equal(isSpaceShipAutopilotTutorialId(id), expectShip, `isSpaceShip(${id})`);
+    }
+    assert.equal(isPlanetAutopilotTutorialId(undefined), false);
+    assert.equal(isSpaceShipAutopilotTutorialId(undefined), false);
+    assert.equal(isValidCapytorioAutopilotTutorialKind('capytorio_nonexistent_autopilot'), false);
+
+    // 1. All 4 Planet tutorials render autopilot-planet-strip with planet-specific badges & zero starter output strip leak
+    const planetCases = [
+      {
+        tutorialId: 'lava_world' as const,
+        aria: 'Lava World Tutorial Autopilot',
+        close: 'Close Lava World Tutorial',
+        planet: {
+          planetId: 'lava_world' as const,
+          awaitingTech: false,
+          sciencePackLabel: 'Metallurgic',
+          sciencePackCount: 12,
+          solarPct: 400,
+          powerEfficiencyPct: 100,
+          foundryCount: 4,
+        },
+        expectTokens: ['Metallurgic 12', 'Solar 400%', 'Power 100%', 'Foundries 4'],
+      },
+      {
+        tutorialId: 'zappy_world' as const,
+        aria: 'Zappy World Tutorial Autopilot',
+        close: 'Close Zappy World Tutorial',
+        planet: {
+          planetId: 'zappy_world' as const,
+          awaitingTech: false,
+          sciencePackLabel: 'Electromagnetic',
+          sciencePackCount: 8,
+          solarPct: 20,
+          lightningProtectedPct: 100,
+          stormActive: true,
+        },
+        expectTokens: ['Electromagnetic 8', 'Solar 20%', 'Shield 100%', 'Storm'],
+      },
+      {
+        tutorialId: 'swamp_world' as const,
+        aria: 'Swamp World Tutorial Autopilot',
+        close: 'Close Swamp World Tutorial',
+        planet: {
+          planetId: 'swamp_world' as const,
+          awaitingTech: true,
+          techGateTitle: 'Swamp World Bio-Loop',
+          autoQueuePrereqsActive: true,
+          pendingPrereqs: [
+            { techId: 'planet_discovery_swamp_world', label: 'Planet discovery Swamp World', unlocked: false, active: true },
+          ],
+          sciencePackLabel: 'Agricultural',
+          sciencePackCount: 5,
+          biochamberCount: 6,
+          spoilagePurgedCount: 42,
+        },
+        expectTokens: [
+          'Agricultural 5',
+          'Biochambers 6',
+          'Purged 42',
+          'data-testid="autopilot-planet-tech-gate"',
+          'Queuing Swamp World Bio-Loop Prereqs...',
+        ],
+      },
+      {
+        tutorialId: 'penguin_world' as const,
+        aria: 'Penguin World Tutorial Autopilot',
+        close: 'Close Penguin World Tutorial',
+        planet: {
+          planetId: 'penguin_world' as const,
+          awaitingTech: false,
+          sciencePackLabel: 'Cryogenic',
+          sciencePackCount: 4,
+          solarPct: 1,
+          frozenMachineCount: 0,
+          fusionOutputMw: 50.0,
+        },
+        expectTokens: ['Cryogenic 4', 'Solar 1%', 'Frozen 0', 'Fusion 50.0 MW'],
+      },
+    ];
+
+    for (const c of planetCases) {
+      const html = renderDirectorBar(
+        buildBaseDirectorSnapshot({
+          tutorialId: c.tutorialId,
+          status: 'running',
+          phaseIndex: 4,
+          planet: c.planet,
+        }),
+        {
+          onOpenTechDrawer: noop,
+          onQueueSciencePrereqs: noop,
+        }
+      );
+      assert.ok(html.includes(`aria-label="${c.aria}"`), `Missing aria-label for ${c.tutorialId}`);
+      assert.ok(html.includes(`aria-label="${c.close}"`), `Missing close label for ${c.tutorialId}`);
+      assert.ok(html.includes('data-testid="autopilot-planet-strip"'), `Missing planet strip for ${c.tutorialId}`);
+      assert.equal(html.includes('data-testid="autopilot-output-strip"'), false, `${c.tutorialId} must never leak starter output strip`);
+      for (const token of c.expectTokens) {
+        assert.ok(html.includes(token), `Expected "${token}" in ${c.tutorialId} DirectorBar HTML`);
+      }
+    }
+
+    // Blocked planet snapshot suppresses planet strip & tech gate
+    const blockedPlanetHtml = renderDirectorBar(
+      buildBaseDirectorSnapshot({
+        tutorialId: 'lava_world',
+        status: 'blocked',
+        blockedReason: 'Wrong surface',
+        planet: {
+          planetId: 'lava_world',
+          awaitingTech: true,
+          sciencePackLabel: 'Metallurgic',
+          sciencePackCount: 0,
+        },
+      })
+    );
+    assert.equal(blockedPlanetHtml.includes('data-testid="autopilot-planet-strip"'), false);
+    assert.equal(blockedPlanetHtml.includes('data-testid="autopilot-planet-tech-gate"'), false);
+    assert.ok(blockedPlanetHtml.includes('Paused · Map Issue'));
+
+    // 2. Space Ship tutorial renders autopilot-spaceship-strip (orbiting & in-transit) and tech gate
+    const shipTransitHtml = renderDirectorBar(
+      buildBaseDirectorSnapshot({
+        tutorialId: 'space_ship',
+        status: 'running',
+        phaseIndex: 4,
+        spaceShip: {
+          awaitingTech: true,
+          techGateTitle: 'Space Platform Thruster',
+          autoQueuePrereqsActive: false,
+          pendingPrereqs: [
+            { techId: 'space_platform_thruster', label: 'Space platform thruster', unlocked: false, active: true },
+          ],
+          platformId: 'space_platform_2',
+          platformName: 'Capy Transport Ship',
+          foundationCount: 168,
+          solarPowerPct: 450,
+          thrusterCount: 2,
+          turretCount: 4,
+          locationLabel: 'Capys World',
+          destinationLabel: 'Lava World',
+          inTransit: true,
+          transitProgressPct: 52,
+          velocityKmPerSec: 185,
+          scheduleStops: 2,
+        },
+      }),
+      {
+        onOpenTechDrawer: noop,
+        onQueueSciencePrereqs: noop,
+      }
+    );
+    assert.ok(shipTransitHtml.includes('aria-label="Space Platform Transport Ship Tutorial Autopilot"'));
+    assert.ok(shipTransitHtml.includes('aria-label="Close Space Platform Transport Ship Tutorial"'));
+    assert.ok(shipTransitHtml.includes('data-testid="autopilot-spaceship-strip"'));
+    assert.ok(shipTransitHtml.includes('data-testid="autopilot-spaceship-tech-gate"'));
+    assert.ok(shipTransitHtml.includes('Hull 168'));
+    assert.ok(shipTransitHtml.includes('Solar 450%'));
+    assert.ok(shipTransitHtml.includes('Thrusters 2'));
+    assert.ok(shipTransitHtml.includes('Turrets 4'));
+    assert.ok(shipTransitHtml.includes('In Transit 52% · 185 km/s'));
+    assert.ok(shipTransitHtml.includes('Stops 2'));
+    assert.equal(shipTransitHtml.includes('data-testid="autopilot-output-strip"'), false);
+
+    const shipOrbitHtml = renderDirectorBar(
+      buildBaseDirectorSnapshot({
+        tutorialId: 'space_ship',
+        status: 'running',
+        phaseIndex: 2,
+        spaceShip: {
+          awaitingTech: false,
+          foundationCount: 120,
+          solarPowerPct: 300,
+          thrusterCount: 2,
+          turretCount: 2,
+          locationLabel: 'Capys World',
+          inTransit: false,
+          transitProgressPct: 0,
+          velocityKmPerSec: 0,
+          scheduleStops: 0,
+        },
+      })
+    );
+    assert.ok(shipOrbitHtml.includes('Orbit: Capys World'));
+    assert.equal(shipOrbitHtml.includes('data-testid="autopilot-spaceship-tech-gate"'), false);
+
+    const blockedShipHtml = renderDirectorBar(
+      buildBaseDirectorSnapshot({
+        tutorialId: 'space_ship',
+        status: 'blocked',
+        blockedReason: 'Space tier unavailable',
+        spaceShip: {
+          awaitingTech: true,
+          foundationCount: 0,
+          solarPowerPct: 300,
+          thrusterCount: 0,
+          turretCount: 0,
+          locationLabel: 'Capys World',
+          inTransit: false,
+          transitProgressPct: 0,
+          velocityKmPerSec: 0,
+          scheduleStops: 0,
+        },
+      })
+    );
+    assert.equal(blockedShipHtml.includes('data-testid="autopilot-spaceship-strip"'), false);
+    assert.equal(blockedShipHtml.includes('data-testid="autopilot-spaceship-tech-gate"'), false);
+    assert.ok(blockedShipHtml.includes('Paused · Map Issue'));
   });
 });
 

@@ -694,7 +694,13 @@ export class CapytorioElectricNetwork {
             m.accumulatorEnergyMj = 0;
           }
           rt.accumulatorMachines.push(m);
-        } else {
+        } else if (
+          m.variantItemId !== 'fusion_reactor' &&
+          m.variantItemId !== 'nuclear_reactor' &&
+          m.variantItemId !== 'heating_tower' &&
+          m.variantItemId !== 'heat_exchanger' &&
+          m.variantItemId !== 'boiler'
+        ) {
           rt.generatorMachines.push(m);
         }
       }
@@ -1016,7 +1022,9 @@ export class CapytorioElectricNetwork {
     telem.accumulatorCapacityMj = 0;
     telem.satisfaction01 = Math.max(0, Math.min(1, satisfaction01));
 
-    const safeSolar = Number.isFinite(solarOutput01) ? Math.max(0, solarOutput01) : 1;
+    const safeSolar = Number.isFinite(solarOutput01)
+      ? Math.max(0, Math.min(10, solarOutput01))
+      : 0;
     const activeDrawMw = Math.max(0, demandMw) * telem.satisfaction01;
     const genThrottle = maxSupplyMw > 1e-6 ? Math.min(1, activeDrawMw / maxSupplyMw) : 0;
 

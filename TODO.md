@@ -28,12 +28,14 @@ Every milestone below must preserve strict `<= 500 KB` per-chunk sizing for all 
 - **Space Age Progression with UFO Personal Synergy**: Space Platforms handle automated orbital science and bulk interplanetary freight; planets unlock for instant **Remote View (`M`)** once their planet-discovery technology is researched and first reached; the Capybara UFO can fly freely to any unlocked CapySol planet carrying personal pocket items while automated freight stays on Space Platforms.
 - **Factorio-Mod-Portable Autonomous Capybara Builder**: Keep all tutorial planners, declarative stamps, DAG ratio solvers, spatial/belt/pipe/power routers, and zone-spacing planners pure (zero Three.js/DOM) and faithful to canonical Factorio `2.1.26` entity footprints, fluidboxes, recipes, and trigger-tech semantics so the autonomous Capybara factory builder (plus optional Meadow Sausage Dog biter replacement) can also be packaged as a mod for original Factorio in Milestone 8.
 
-### Milestone 5 (`P1` | Next Up) -- Lazy Stage Tutorials & Full E2E
+### Milestone 5 (`P1` | Next Up) -- Space Platform Transport Ship Tutorial, Deep Tutorial Speedup & Full E2E
 
-**Target Lazy Chunks**: `feature-capytorio-tutorial-planet-{lava,zappy,swamp,penguin}` and `feature-capytorio-tutorial-spaceship` (each `<= 500 KB`).
+**Target Lazy Chunk**: `feature-capytorio-tutorial-spaceship` (`<= 500 KB`; all 4 outer-planet tutorial chunks `feature-capytorio-tutorial-planet-{lava,zappy,swamp,penguin}` are now live).
 
-- **Upcoming Lazy Stage Tutorials & Optimize Factory Advisor**:
-  - Build upcoming lazy stage tutorials (Interplanetary Transport Ship, Lava World, Zappy World, Swamp World, Penguin World) on the shared declarative stamp engine (`CapytorioTutorialStampEngine.ts`), unified routers (`CapytorioTutorialRouters.ts`), zone planner (`CapytorioTutorialZonePlanner.ts`), leaf layout engine (`feature-capytorio-tutorial-layout`), and `CapytorioRecipeDagSolver.ts`, and expose a live **Optimize Factory** bottleneck advisor in `CapytorioTutorialDirectorBar.tsx`.
+- **Interplanetary Space Platform Transport Ship Tutorial & Optimize Factory Advisor**:
+  - Build the Interplanetary Space Platform Transport Ship autopilot tutorial (`capytorio_space_ship_autopilot`, reusing `SpaceShipTutorialHost` and multi-stop `setPlatformSchedule` already landed on `main`) and expose a live **Optimize Factory** bottleneck advisor in `CapytorioTutorialDirectorBar.tsx`.
+- **Deep `--group=tutorials` Engine/Runner Speedup & Test Deduplication**:
+  - Profile and optimize `CapytorioFactoryEngine.step()`, Nauvis tutorial runners, and `planStarterFactoryForEngine()`, deduplicate redundant multi-tech waits in `CapytorioTutorialScience.test.ts` and `CapytorioStarterTutorial.test.ts`, and bring cold `--group=tutorials --fail-on-slow` wall-clock under `<= 45--60s` with zero `> 30s` slow-test warnings.
 - **Full E2E & Living Doc Sync**:
   - Expand `scripts/test-capygame.mjs` (desktop + `390px` mobile E2E covering Quality, Circuits/Bots, Rails, Sausage Dogs, Remote View, DAG Tech Tree, and Graphs), run `npm run test:unit:tutorial:soak:fast` and `npm run test:pwa`, and synchronize all docs.
 

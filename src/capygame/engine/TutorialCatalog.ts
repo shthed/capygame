@@ -15,6 +15,10 @@ export type TutorialLaunchTarget =
   | 'capytorio_logistics_autopilot'
   | 'capytorio_rail_autopilot'
   | 'capytorio_nuclear_autopilot'
+  | 'capytorio_lava_world_autopilot'
+  | 'capytorio_zappy_world_autopilot'
+  | 'capytorio_swamp_world_autopilot'
+  | 'capytorio_penguin_world_autopilot'
   | 'capytorio_bio_world_autopilot'
   | 'genesis_setup';
 
@@ -408,6 +412,134 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     ],
   },
   {
+    id: 'capytorio_lava_world_autopilot',
+    title: 'Lava World Foundry Outpost (Autopilot)',
+    badge: 'Planet',
+    summary:
+      'Watch your Capybara establish a volcanic Lava World outpost using 400% solar and Acid Neutralisation steam turbines, Big Mining Drills on distant Tungsten Ore, and 5x5 Foundries smelting Molten Iron, Molten Copper, and Metallurgic Science Packs.',
+    durationLabel: '5 phases · Interactive',
+    launchTarget: 'capytorio_lava_world_autopilot',
+    steps: [
+      {
+        id: 'lava_power_and_geysers',
+        title: 'Deploy 400% Solar, Sulfuric Acid Pumpjacks & Acid Steam Power',
+        instruction:
+          'Lands on Lava World, deploys high-yield 400% Solar Panels, taps Sulfuric Acid geysers and Calcite patches, and routes Acid Neutralisation steam directly into 500°C Steam Turbines.',
+        controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
+      },
+      {
+        id: 'lava_foundries_and_tungsten',
+        title: 'Pump Lava into 5x5 Foundries & Drill Tungsten Ore',
+        instruction:
+          'Pumps molten Lava from the shoreline into 5x5 Foundries for Molten Iron and Copper casting (clearing Stone byproducts automatically) while placing 5x5 Big Mining Drills on Tungsten Ore.',
+        controlHint: '5x5 Foundries · Zero Stone Backpressure',
+      },
+      {
+        id: 'lava_metallurgic_science',
+        title: 'Forge Tungsten Carbide, Tungsten Plate & Metallurgic Science',
+        instruction:
+          'Refines Carbon, Tungsten Carbide, and Tungsten Plates into live Metallurgic Science Packs under authentic 4,000 hPa volcanic pressure.',
+        controlHint: '400% Solar · Live Metallurgic Science',
+      },
+    ],
+  },
+  {
+    id: 'capytorio_zappy_world_autopilot',
+    title: 'Zappy World Lightning Outpost (Autopilot)',
+    badge: 'Planet',
+    summary:
+      'Watch your Capybara locate a Scrap plateau on Zappy World, blanket the outpost in Lightning Rods and Accumulators for nocturnal storms, recycle Scrap without belt jams, and run 4x4 Electromagnetic Plants for Electromagnetic Science Packs.',
+    durationLabel: '5 phases · Interactive',
+    launchTarget: 'capytorio_zappy_world_autopilot',
+    steps: [
+      {
+        id: 'zappy_lightning_and_scrap',
+        title: 'Locate Scrap Plateau & Erect Lightning Protection + Accumulator Bank',
+        instruction:
+          'Scans across the oil-ocean archipelago to locate a Scrap island, covers every building footprint with Lightning Rods / Collectors, and builds an Accumulator storm bank to survive calm intervals.',
+        controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
+      },
+      {
+        id: 'zappy_recyclers_and_oil',
+        title: 'Run Scrap Recyclers, Overflow Voiding & Heavy Oil Offshore Pump',
+        instruction:
+          'Feeds Scrap into 2x4 Recyclers with secondary overflow recycling so mixed outputs never stall belts, while pumping Heavy Oil from the shoreline for cracking and Ice melting.',
+        controlHint: 'Zero Recycler Jams · 100% Lightning Shielding',
+      },
+      {
+        id: 'zappy_electromagnetic_science',
+        title: 'Refine Holmium Solution & Craft Electromagnetic Science Packs',
+        instruction:
+          'Processes Holmium Ore into Holmium Solution, Holmium Plates, Electrolyte, Superconductors, Supercapacitors, and live Electromagnetic Science Packs inside 4x4 Electromagnetic Plants.',
+        controlHint: 'Storm Power · Live Electromagnetic Science',
+      },
+    ],
+  },
+  {
+    id: 'capytorio_swamp_world_autopilot',
+    title: 'Swamp World Bio-Factory (Autopilot)',
+    badge: 'Planet',
+    summary:
+      'Watch your Capybara harvest Yuzu Melon and Lotus Nut with 3x3 Agricultural Towers, power the grid with a Spoilage-burning Heating Tower and Steam Turbines, and run self-sustaining Biochamber loops for Agricultural Science Packs.',
+    durationLabel: '5 phases · Interactive',
+    launchTarget: 'capytorio_swamp_world_autopilot',
+    steps: [
+      {
+        id: 'swamp_towers_and_thermal',
+        title: 'Plant Agricultural Towers & Heating Tower Thermal Power',
+        instruction:
+          'Places 3x3 Agricultural Towers on fertile Yuzu and Lotus soils with seed return loops, taps marsh Water, and fires a Heating Tower burning Spoilage and organic fuels into Heat Exchangers and Steam Turbines.',
+        controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
+      },
+      {
+        id: 'swamp_biochambers_and_nutrients',
+        title: 'Bootstrap Nutrients, Bio-Nectar & Spoilage Purge',
+        instruction:
+          'Starts nutrient fuel generation via electric spoilage bootstrap, transitions to high-yield Bio-Nectar Nutrient loops inside 3x3 Biochambers, and routes expired Spoilage straight to the Heating Tower.',
+        controlHint: 'Spoilage Purge · Self-Sustaining Bio-Loops',
+      },
+      {
+        id: 'swamp_agricultural_science',
+        title: 'Breed Swamp Pups & Craft Fresh Agricultural Science Packs',
+        instruction:
+          'Runs a closed-loop Swamp Pup breeder feeding Bio-Nectar and fresh pups into an Agricultural Science Biochamber for continuous fresh packs.',
+        controlHint: 'Freshness Managed · Live Agricultural Science',
+      },
+    ],
+  },
+  {
+    id: 'capytorio_penguin_world_autopilot',
+    title: 'Penguin World Cryo-Thermal Outpost (Autopilot)',
+    badge: 'Planet',
+    summary:
+      'Watch your Capybara pave 2-step Ice Platform + Concrete bridges over the Ammoniacal Ocean, warm every machine with an orthogonal Heating Tower + Heat Pipe thaw lattice, and run 5x5 Cryogenic Plants and Fusion power for Cryogenic Science Packs.',
+    durationLabel: '5 phases · Interactive',
+    launchTarget: 'capytorio_penguin_world_autopilot',
+    steps: [
+      {
+        id: 'penguin_paving_and_thaw',
+        title: 'Build 2-Step Ocean Bridges & Orthogonal Heat-Pipe Thaw Lattice',
+        instruction:
+          'Pumps Ammoniacal Solution from the icy ocean, lays Ice Platform + Concrete bridges to Lithium Brine and Fluorine vents, and threads a >= 30°C Heating Tower + Heat Pipe lattice beside every machine so nothing freezes at -50°C.',
+        controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
+      },
+      {
+        id: 'penguin_ammonia_and_fusion',
+        title: 'Separate Ammonia, Synthesize Solid Fuel & Bring Fusion Online',
+        instruction:
+          'Runs Ammoniacal Separation, Ice Melting, and Solid Fuel from Ammonia to keep Heating Towers roaring, then adds a Fusion Reactor + Fusion Generator for abundant cold-world electricity.',
+        controlHint: 'Zero Frozen Machines · Thermal + Fusion Power',
+      },
+      {
+        id: 'penguin_cryogenic_science',
+        title: 'Run Closed Fluoroketone Cooling & Craft Cryogenic Science Packs',
+        instruction:
+          'Refines Lithium and Lithium Plate with imported Holmium Plates, closes the hot-to-cold Fluoroketone cooling loop, and produces live Cryogenic Science Packs in 5x5 Cryogenic Plants.',
+        controlHint: 'Closed Cooling Loop · Live Cryogenic Science',
+      },
+    ],
+  },
+  {
     id: 'capytorio_bio_world_autopilot',
     title: 'Living Bio-World (Autopilot)',
     badge: 'Autopilot',
@@ -578,6 +710,10 @@ export function isCapytorioTutorial(tutorial: Pick<CapyTutorial, 'launchTarget'>
     tutorial.launchTarget === 'capytorio_logistics_autopilot' ||
     tutorial.launchTarget === 'capytorio_rail_autopilot' ||
     tutorial.launchTarget === 'capytorio_nuclear_autopilot' ||
+    tutorial.launchTarget === 'capytorio_lava_world_autopilot' ||
+    tutorial.launchTarget === 'capytorio_zappy_world_autopilot' ||
+    tutorial.launchTarget === 'capytorio_swamp_world_autopilot' ||
+    tutorial.launchTarget === 'capytorio_penguin_world_autopilot' ||
     tutorial.launchTarget === 'capytorio_bio_world_autopilot'
   );
 }

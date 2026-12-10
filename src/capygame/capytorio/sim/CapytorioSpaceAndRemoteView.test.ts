@@ -40,14 +40,27 @@ import type {
   CapytorioBgSimInboundMessage,
   CapytorioBgSimOutboundMessage,
 } from '../workers/capytorioBackgroundSim.worker';
-import { CapytorioSpacePlatformEngine, MAX_ASTEROID_CHUNKS } from '../space/CapytorioSpacePlatformEngine';
+import {
+  CapytorioSpacePlatformEngine,
+  MAX_ASTEROID_CHUNKS,
+  MAX_SPACE_SCHEDULE_STOPS,
+} from '../space/CapytorioSpacePlatformEngine';
+import type { CapytorioSpaceRouteStop } from '../space/CapytorioSpaceContracts';
 import { CapytorioOrbitalLogistics, CAPYTORIO_ROCKET_PARTS_REQUIRED } from '../space/CapytorioOrbitalLogistics';
 import { CapytorioTriggerTechs, formatCapytorioResearchTrigger } from '../core/CapytorioTriggerTechs';
 import { CapytorioSpacePlatformRenderer } from '../space/CapytorioSpacePlatformRenderer';
 import { CapytorioPlayController } from './CapytorioPlayController';
 import { sanitizeCapytorioStateShallow } from '../CapytorioStateGuard';
-import { getActiveCapytorioPlanet, setActiveCapytorioPlanet } from '../mapgen/CapytorioTerrainGen';
-import type { CapytorioSurfaceId, CapytorioSurfaceProperties } from './CapytorioSurfaceState';
+import {
+  getActiveCapytorioPlanet,
+  resetActiveCapytorioMapGenToDefault,
+  setActiveCapytorioPlanet,
+} from '../mapgen/CapytorioTerrainGen';
+import {
+  DEFAULT_CAPYTORIO_SURFACE_PROPERTIES,
+  type CapytorioSurfaceId,
+  type CapytorioSurfaceProperties,
+} from './CapytorioSurfaceState';
 
 function createSpaceHarness() {
   const spaceEngine = new CapytorioSpacePlatformEngine();
@@ -1839,6 +1852,606 @@ test('Wave 5.1: Orbital cargo_bay scales bonus slots with quality (20 / 26 / 32 
     'Chained Legendary + Uncommon cargo bays must sum to 76 bonus slots'
   );
 });
+
+// ============================================================================
+// Feature #11 — Multi-Stop Space Platform Schedule (F11-T1-01..05 & F11-T2-01..06)
+// ============================================================================
+
+function setupFueledTransportShip() {
+  const h = createSpaceHarness();
+  const created = h.spaceEngine.createPlatformFromStarterPack(
+    'capys_world',
+    h.universe,
+    h.createSurfaceEngine,
+    'Schedule Express'
+  );
+  const sid = created.snapshot.surfaceId;
+  const plat = created.engine;
+  for (let gx = -5; gx <= 4; gx++) {
+    for (let gz = 5; gz <= 10; gz++) {
+      h.spaceEngine.placeFoundationTile(sid, gx, gz);
+    }
+  }
+  const t1 = plat.placeMachine('thruster', -4, 5, 0).machine!;
+  const t2 = plat.placeMachine('thruster', 0, 5, 0).machine!;
+  assert.ok(t1 && t2);
+  plat.step(0.1);
+
+  const fuelThrusters = () => {
+    for (const t of [t1, t2]) {
+      const fSeg = plat.fluidNetwork.getMachineBoxSegment(t.id, 0);
+      const oSeg = plat.fluidNetwork.getMachineBoxSegment(t.id, 1);
+      if (fSeg) plat.fluidNetwork.pushFluidToSegment(fSeg.segmentId, 'thruster_fuel', 250, 25);
+      if (oSeg) plat.fluidNetwork.pushFluidToSegment(oSeg.segmentId, 'thruster_oxidizer', 250, 25);
+    }
+  };
+
+  return { ...h, sid, plat, t1, t2, fuelThrusters };
+}
+
+test('F11-T1-01: Two-stop round-trip time_elapsed schedule capys_world <-> lava_world wraps cleanly', () => {
+  const rig = setupFueledTransportShip();
+  try {
+    const arrivals: string[] = [];
+    const callbacks: CapytorioStepCallbacks = {
+      onSpacePlatformArrived: (_sid, planetId) => arrivals.push(planetId),
+    };
+
+    const ok = rig.spaceEngine.setPlatformSchedule(
+      rig.sid,
+      [
+        { planetId: 'capys_world', waitCondition: 'time_elapsed', waitSec: 2 },
+        { planetId: 'lava_world', waitCondition: 'time_elapsed', waitSec: 2 },
+      ],
+      false
+    );
+    assert.equal(ok, true);
+
+    // Hold for 1.5s -> must still be parked at capys_world
+    for (let i = 0; i < 6; i++) {
+      rig.fuelThrusters();
+      rig.universe.step(0.25, callbacks);
+    }
+    assert.equal(rig.spaceEngine.getPlatform(rig.sid)!.inTransit, false);
+
+    // Step until Lava World arrival
+    let lavaSnapSolar = 0;
+    for (let i = 0; i < 600 && arrivals.length < 1; i++) {
+      rig.fuelThrusters();
+      rig.universe.step(0.25, callbacks);
+    }
+    assert.equal(arrivals[0], 'lava_world');
+    const atLava = rig.spaceEngine.getPlatform(rig.sid)!;
+    lavaSnapSolar = atLava.solarPowerPct;
+    assert.equal(lavaSnapSolar, 600);
+    assert.equal(rig.universe.visitedPlanets.has('lava_world'), true);
+    assert.equal(atLava.scheduleIndex, 1);
+
+    // Continue stepping through 2s wait at Lava World and return leg to Capys World
+    for (let i = 0; i < 600 && arrivals.length < 2; i++) {
+      rig.fuelThrusters();
+      rig.universe.step(0.25, callbacks);
+    }
+    assert.deepEqual(arrivals, ['lava_world', 'capys_world']);
+    const backHome = rig.spaceEngine.getPlatform(rig.sid)!;
+    assert.equal(backHome.locationPlanetId, 'capys_world');
+    assert.equal(backHome.solarPowerPct, 300);
+    assert.equal(backHome.scheduleIndex, 0);
+  } finally {
+    rig.universe.dispose();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F11-T1-02: Three-stop cyclic route capys_world -> lava_world -> swamp_world -> capys_world with orbital solar snaps', () => {
+  const rig = setupFueledTransportShip();
+  try {
+    rig.plat.freeBuildMode = false;
+    rig.plat.unlockedTechs.add('planet_discovery_lava_world');
+    rig.plat.unlockedTechs.add('planet_discovery_swamp_world');
+
+    const arrivals: Array<{ planetId: string; solarPct: number }> = [];
+    const callbacks: CapytorioStepCallbacks = {
+      onSpacePlatformArrived: (sid, planetId) => {
+        arrivals.push({
+          planetId,
+          solarPct: rig.spaceEngine.getPlatform(sid)?.solarPowerPct ?? 0,
+        });
+      },
+    };
+
+    assert.equal(
+      rig.spaceEngine.setPlatformSchedule(
+        rig.sid,
+        [
+          { planetId: 'capys_world', waitCondition: 'time_elapsed', waitSec: 1 },
+          { planetId: 'lava_world', waitCondition: 'time_elapsed', waitSec: 1 },
+          { planetId: 'swamp_world', waitCondition: 'time_elapsed', waitSec: 1 },
+        ],
+        false
+      ),
+      true
+    );
+
+    for (let i = 0; i < 1800 && arrivals.length < 3; i++) {
+      rig.fuelThrusters();
+      rig.universe.step(0.25, callbacks);
+    }
+
+    assert.deepEqual(
+      arrivals.map((a) => a.planetId),
+      ['lava_world', 'swamp_world', 'capys_world']
+    );
+    assert.deepEqual(
+      arrivals.map((a) => Math.round(a.solarPct)),
+      [600, 200, 300]
+    );
+  } finally {
+    rig.universe.dispose();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F11-T1-03: cargo_full (including attached cargo_bay slots) and cargo_empty wait-condition gating', () => {
+  const rig = setupFueledTransportShip();
+  try {
+    // Attach a normal cargo_bay (4x4 -> +20 slots => 79 total slots) adjacent to 8x8 hub (-4,-4..3,3)
+    for (let gx = 4; gx <= 7; gx++) {
+      for (let gz = -4; gz <= 3; gz++) {
+        rig.spaceEngine.placeFoundationTile(rig.sid, gx, gz);
+      }
+    }
+    const bay = rig.plat.placeMachine('cargo_bay', 4, -2, 0).machine!;
+    assert.ok(bay);
+    const hub = rig.plat.getMachineAt(0, 0)!;
+    assert.equal(hub.variantItemId, 'space_platform_hub');
+
+    // Register Lava World with a cargo_landing_pad requesting iron_plate so drop-pods drain the hub
+    setActiveCapytorioPlanet('lava_world');
+    const lavaEng = rig.createSurfaceEngine('lava_world', {
+      ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.lava_world,
+    });
+    lavaEng.resetToBlankStarterField();
+    const padPos = findDryRect(lavaEng, 8, 8, -4, -4);
+    const lavaPad = lavaEng.placeMachine('cargo_landing_pad', padPos.gx, padPos.gz, 0).machine!;
+    assert.ok(lavaPad);
+    lavaPad.orbitalRequests = [{ itemId: 'iron_plate', minCount: 8000 }];
+    rig.universe.registerSurface('lava_world', lavaEng, false);
+
+    assert.equal(
+      rig.spaceEngine.setPlatformSchedule(
+        rig.sid,
+        [
+          { planetId: 'capys_world', waitCondition: 'cargo_full' },
+          { planetId: 'lava_world', waitCondition: 'cargo_empty' },
+        ],
+        false
+      ),
+      true
+    );
+
+    // 5900 iron_plate fills 59 slots, NOT 79 slots (because cargo_bay added +20 slots) -> must hold!
+    hub.outputBuffer.iron_plate = 5900;
+    for (let i = 0; i < 12; i++) {
+      rig.fuelThrusters();
+      rig.universe.step(0.25);
+    }
+    assert.equal(rig.spaceEngine.getPlatform(rig.sid)!.hubSlotCount, 79);
+    assert.equal(
+      rig.spaceEngine.getPlatform(rig.sid)!.inTransit,
+      false,
+      'Must hold while cargo_bay slots remain partially unfilled (5900 < 7900)'
+    );
+
+    // 7899 -> 1 item shy of 79 full stacks -> still holds!
+    hub.outputBuffer.iron_plate = 7899;
+    rig.fuelThrusters();
+    rig.universe.step(0.25);
+    assert.equal(rig.spaceEngine.getPlatform(rig.sid)!.inTransit, false);
+
+    // 7900 -> all 79 slots full -> departs to Lava World!
+    hub.outputBuffer.iron_plate = 7900;
+    rig.fuelThrusters();
+    rig.universe.step(0.25);
+    assert.equal(rig.spaceEngine.getPlatform(rig.sid)!.inTransit, true);
+    assert.equal(rig.spaceEngine.getPlatform(rig.sid)!.destinationPlanetId, 'lava_world');
+
+    // Step until arrival at Lava World
+    for (let i = 0; i < 600 && rig.spaceEngine.getPlatform(rig.sid)!.locationPlanetId !== 'lava_world'; i++) {
+      rig.fuelThrusters();
+      rig.universe.step(0.25);
+    }
+    assert.equal(rig.spaceEngine.getPlatform(rig.sid)!.locationPlanetId, 'lava_world');
+
+    // Drop-pods drain iron_plate onto Lava World landing pad -> once empty, ship auto-departs back to Capys World!
+    for (let i = 0; i < 400 && !rig.spaceEngine.getPlatform(rig.sid)!.inTransit; i++) {
+      // Clear landing pad buffer if full so large cargo batch drains cleanly
+      if ((lavaPad.outputBuffer.iron_plate ?? 0) > 4000) {
+        lavaPad.outputBuffer.iron_plate = 100;
+      }
+      rig.fuelThrusters();
+      rig.universe.step(0.25);
+    }
+    const postDrain = rig.spaceEngine.getPlatform(rig.sid)!;
+    assert.equal(hub.outputBuffer.iron_plate ?? 0, 0, 'Hub must be empty before cargo_empty departure');
+    assert.equal(postDrain.inTransit, true);
+    assert.equal(postDrain.destinationPlanetId, 'capys_world');
+  } finally {
+    rig.universe.dispose();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F11-T1-04: Pause and resume schedule control via setPlatformSchedule(sid, stops, paused)', () => {
+  const rig = setupFueledTransportShip();
+  try {
+    const stops: CapytorioSpaceRouteStop[] = [
+      { planetId: 'capys_world', waitCondition: 'time_elapsed', waitSec: 1 },
+      { planetId: 'lava_world', waitCondition: 'time_elapsed', waitSec: 1 },
+    ];
+    assert.equal(rig.spaceEngine.setPlatformSchedule(rig.sid, stops, true), true);
+    assert.equal(rig.spaceEngine.getPlatform(rig.sid)!.schedulePaused, true);
+
+    for (let i = 0; i < 40; i++) {
+      rig.fuelThrusters();
+      rig.universe.step(0.25); // 10 s
+    }
+    assert.equal(rig.spaceEngine.getPlatform(rig.sid)!.inTransit, false);
+    assert.equal(rig.spaceEngine.getPlatform(rig.sid)!.schedulePaused, true);
+
+    // Resume schedule -> auto-departure triggers cleanly after waitSec
+    assert.equal(rig.spaceEngine.setPlatformSchedule(rig.sid, stops, false), true);
+    for (let i = 0; i < 10; i++) {
+      rig.fuelThrusters();
+      rig.universe.step(0.25);
+    }
+    assert.equal(rig.spaceEngine.getPlatform(rig.sid)!.inTransit, true);
+    assert.equal(rig.spaceEngine.getPlatform(rig.sid)!.destinationPlanetId, 'lava_world');
+  } finally {
+    rig.universe.dispose();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F11-T1-05: Mid-wait and mid-transit serialize/sanitize/hydrate preserves schedule + controller wiring works', () => {
+  const rig = setupFueledTransportShip();
+  const h2 = createSpaceHarness();
+  try {
+    // Also verify CapytorioPlayController.setSpacePlatformSchedule wiring
+    const ctrl = new CapytorioPlayController({
+      capytorioEngine: rig.capys_world,
+      capytorioUniverse: rig.universe,
+      emitCapytorioSnapshot: () => {},
+      markCapytorioDirty: () => {},
+      capytorioAutoSaveDirty: false,
+    } as unknown as ConstructorParameters<typeof CapytorioPlayController>[0]);
+
+    const ok = ctrl.setSpacePlatformSchedule(
+      rig.sid,
+      [
+        { planetId: 'capys_world', waitCondition: 'time_elapsed', waitSec: 3 },
+        { planetId: 'lava_world', waitCondition: 'time_elapsed', waitSec: 1 },
+      ],
+      false
+    );
+    assert.equal(ok, true);
+
+    // Advance 1.5s mid-wait, serialize & verify scheduleWaitElapsedSec round-trips
+    for (let i = 0; i < 6; i++) {
+      rig.fuelThrusters();
+      rig.universe.step(0.25);
+    }
+    const midWaitSaved = rig.universe.serializeUniverse();
+    const midWaitSanitized = sanitizeCapytorioState(JSON.parse(JSON.stringify(midWaitSaved)))!;
+    h2.universe.hydrateUniverse(midWaitSanitized, h2.createSurfaceEngine);
+    const h2MidWait = h2.spaceEngine.getPlatform(rig.sid)!;
+    assert.equal(h2MidWait.schedule.length, 2);
+    assert.equal(h2MidWait.scheduleIndex, 0);
+    assert.equal(h2MidWait.schedulePaused, false);
+    assert.ok(h2MidWait.scheduleWaitElapsedSec >= 1.4 && h2MidWait.scheduleWaitElapsedSec <= 1.6);
+
+    // Advance rig into mid-transit to Lava World, then serialize -> sanitize -> hydrate -> complete leg
+    for (let i = 0; i < 40 && !rig.spaceEngine.getPlatform(rig.sid)!.inTransit; i++) {
+      rig.fuelThrusters();
+      rig.universe.step(0.25);
+    }
+    for (let i = 0; i < 10; i++) {
+      rig.fuelThrusters();
+      rig.universe.step(0.25);
+    }
+    const preSave = rig.spaceEngine.getPlatform(rig.sid)!;
+    assert.equal(preSave.inTransit, true);
+    assert.equal(preSave.destinationPlanetId, 'lava_world');
+
+    const saved = rig.universe.serializeUniverse();
+    const sanitized = sanitizeCapytorioState(JSON.parse(JSON.stringify(saved)))!;
+    h2.universe.hydrateUniverse(sanitized, h2.createSurfaceEngine);
+    const restored = h2.spaceEngine.getPlatform(rig.sid)!;
+    assert.equal(restored.inTransit, true);
+    assert.equal(restored.destinationPlanetId, 'lava_world');
+    assert.equal(restored.schedule.length, 2);
+    assert.equal(restored.scheduleIndex, 1);
+
+    const h2Plat = h2.universe.getSurfaceEngine(rig.sid)!;
+    const h2Thrusters = h2Plat.getMachineListReadonly().filter((m) => m.variantItemId === 'thruster');
+    for (let i = 0; i < 600 && h2.spaceEngine.getPlatform(rig.sid)!.locationPlanetId !== 'lava_world'; i++) {
+      for (const t of h2Thrusters) {
+        const fSeg = h2Plat.fluidNetwork.getMachineBoxSegment(t.id, 0);
+        const oSeg = h2Plat.fluidNetwork.getMachineBoxSegment(t.id, 1);
+        if (fSeg) h2Plat.fluidNetwork.pushFluidToSegment(fSeg.segmentId, 'thruster_fuel', 250, 25);
+        if (oSeg) h2Plat.fluidNetwork.pushFluidToSegment(oSeg.segmentId, 'thruster_oxidizer', 250, 25);
+      }
+      h2.universe.step(0.25);
+    }
+    assert.equal(h2.spaceEngine.getPlatform(rig.sid)!.locationPlanetId, 'lava_world');
+  } finally {
+    rig.universe.dispose();
+    h2.universe.dispose();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F11-T2-01: Backward compatibility — single-hop setPlatformDestination with empty schedule never auto-departs', () => {
+  const rig = setupFueledTransportShip();
+  try {
+    let arrivalCount = 0;
+    const callbacks: CapytorioStepCallbacks = {
+      onSpacePlatformArrived: () => arrivalCount++,
+    };
+    const res = rig.spaceEngine.setPlatformDestination(rig.sid, 'lava_world', new Set(), true);
+    assert.equal(res.ok, true);
+
+    for (let i = 0; i < 600 && arrivalCount < 1; i++) {
+      rig.fuelThrusters();
+      rig.universe.step(0.25, callbacks);
+    }
+    assert.equal(arrivalCount, 1);
+
+    // Step 30s extra with full propellants -> must remain parked at lava_world!
+    for (let i = 0; i < 120; i++) {
+      rig.fuelThrusters();
+      rig.universe.step(0.25, callbacks);
+    }
+    const snap = rig.spaceEngine.getPlatform(rig.sid)!;
+    assert.equal(snap.inTransit, false);
+    assert.equal(snap.locationPlanetId, 'lava_world');
+    assert.equal(arrivalCount, 1);
+  } finally {
+    rig.universe.dispose();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F11-T2-02: Degenerate 0-stop and 1-stop schedules stay parked cleanly with zero NaN', () => {
+  const rig = setupFueledTransportShip();
+  try {
+    assert.equal(rig.spaceEngine.setPlatformSchedule(rig.sid, [], false), true);
+    for (let i = 0; i < 40; i++) {
+      rig.fuelThrusters();
+      rig.universe.step(0.25);
+    }
+    assert.equal(rig.spaceEngine.getPlatform(rig.sid)!.inTransit, false);
+
+    assert.equal(
+      rig.spaceEngine.setPlatformSchedule(
+        rig.sid,
+        [{ planetId: 'capys_world', waitCondition: 'time_elapsed', waitSec: 1 }],
+        false
+      ),
+      true
+    );
+    for (let i = 0; i < 80; i++) {
+      rig.fuelThrusters();
+      rig.universe.step(0.25);
+    }
+    const snap = rig.spaceEngine.getPlatform(rig.sid)!;
+    assert.equal(snap.inTransit, false);
+    assert.equal(Number.isFinite(snap.transitProgress01), true);
+    assert.equal(Number.isFinite(snap.velocityKmPerSec), true);
+    assert.equal(Number.isFinite(snap.solarPowerPct), true);
+  } finally {
+    rig.universe.dispose();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F11-T2-03: Locked planet discovery tech blocks scheduled departure safely until unlocked', () => {
+  const rig = setupFueledTransportShip();
+  try {
+    rig.plat.freeBuildMode = false;
+    rig.capys_world.freeBuildMode = false;
+    rig.plat.unlockedTechs.delete('planet_discovery_lava_world');
+    rig.capys_world.unlockedTechs.delete('planet_discovery_lava_world');
+
+    assert.equal(
+      rig.spaceEngine.setPlatformSchedule(
+        rig.sid,
+        [
+          { planetId: 'capys_world', waitCondition: 'time_elapsed', waitSec: 1 },
+          { planetId: 'lava_world', waitCondition: 'time_elapsed', waitSec: 1 },
+        ],
+        false
+      ),
+      true
+    );
+
+    for (let i = 0; i < 40; i++) {
+      rig.fuelThrusters();
+      rig.universe.step(0.25);
+    }
+    const held = rig.spaceEngine.getPlatform(rig.sid)!;
+    assert.equal(held.inTransit, false, 'Locked discovery tech must block illegal scheduled departure');
+    assert.equal(held.scheduleIndex, 0);
+
+    // Unlock planet_discovery_lava_world -> next tick departs immediately!
+    rig.plat.unlockedTechs.add('planet_discovery_lava_world');
+    rig.fuelThrusters();
+    rig.universe.step(0.25);
+    const departed = rig.spaceEngine.getPlatform(rig.sid)!;
+    assert.equal(departed.inTransit, true);
+    assert.equal(departed.destinationPlanetId, 'lava_world');
+  } finally {
+    rig.universe.dispose();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F11-T2-04: Malformed setPlatformSchedule inputs are sanitized or rejected safely with zero NaN', () => {
+  const rig = setupFueledTransportShip();
+  try {
+    assert.equal(rig.spaceEngine.setPlatformSchedule('space_platform_999', [], false), false);
+    assert.equal(
+      rig.spaceEngine.setPlatformSchedule(
+        rig.sid,
+        [{ planetId: 'invalid_planet' as CapytorioSpaceRouteStop['planetId'], waitSec: 5 }],
+        false
+      ),
+      false
+    );
+
+    const oversized: CapytorioSpaceRouteStop[] = [];
+    for (let i = 0; i < MAX_SPACE_SCHEDULE_STOPS + 6; i++) {
+      oversized.push({
+        planetId: i % 2 === 0 ? 'capys_world' : 'lava_world',
+        waitCondition: 'time_elapsed',
+        waitSec: i === 0 ? -50 : i === 1 ? Number.NaN : i === 2 ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY,
+      });
+    }
+    assert.equal(rig.spaceEngine.setPlatformSchedule(rig.sid, oversized, false), true);
+    const snap = rig.spaceEngine.getPlatform(rig.sid)!;
+    assert.equal(snap.schedule.length, MAX_SPACE_SCHEDULE_STOPS);
+    assert.equal(snap.schedule[0].waitSec, 0);
+    assert.equal(snap.schedule[1].waitSec, 5);
+    assert.equal(snap.schedule[2].waitSec, 3600);
+    assert.equal(snap.schedule[3].waitSec, 0);
+
+    rig.universe.step(0.25);
+    const post = rig.spaceEngine.getPlatform(rig.sid)!;
+    assert.equal(Number.isFinite(post.transitProgress01), true);
+    assert.equal(Number.isFinite(post.velocityKmPerSec), true);
+    assert.equal(Number.isFinite(post.solarPowerPct), true);
+  } finally {
+    rig.universe.dispose();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F11-T2-05: Dry-thruster stall holds at 0 velocity until propellants are supplied mid-transit', () => {
+  const rig = setupFueledTransportShip();
+  try {
+    assert.equal(
+      rig.spaceEngine.setPlatformSchedule(
+        rig.sid,
+        [
+          { planetId: 'capys_world', waitCondition: 'time_elapsed', waitSec: 0 },
+          { planetId: 'lava_world', waitCondition: 'time_elapsed', waitSec: 5 },
+        ],
+        false
+      ),
+      true
+    );
+
+    // Step WITHOUT fueling thrusters
+    for (let i = 0; i < 20; i++) {
+      rig.universe.step(0.25);
+    }
+    const stalled = rig.spaceEngine.getPlatform(rig.sid)!;
+    assert.equal(stalled.inTransit, true);
+    assert.equal(stalled.velocityKmPerSec, 0);
+    assert.equal(stalled.transitProgress01, 0);
+
+    // Supply propellants -> accelerates and completes arrival
+    for (let i = 0; i < 600 && rig.spaceEngine.getPlatform(rig.sid)!.locationPlanetId !== 'lava_world'; i++) {
+      rig.fuelThrusters();
+      rig.universe.step(0.25);
+    }
+    assert.equal(rig.spaceEngine.getPlatform(rig.sid)!.locationPlanetId, 'lava_world');
+  } finally {
+    rig.universe.dispose();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F11-T2-06: Duplicate consecutive stop avoids infinite loop and mid-transit overwrite preserves active transit', () => {
+  const rig = setupFueledTransportShip();
+  try {
+    let arrivals = 0;
+    const callbacks: CapytorioStepCallbacks = {
+      onSpacePlatformArrived: () => arrivals++,
+    };
+
+    // 1. Duplicate consecutive stops [capys_world, capys_world]
+    assert.equal(
+      rig.spaceEngine.setPlatformSchedule(
+        rig.sid,
+        [
+          { planetId: 'capys_world', waitCondition: 'time_elapsed', waitSec: 0 },
+          { planetId: 'capys_world', waitCondition: 'time_elapsed', waitSec: 0 },
+        ],
+        false
+      ),
+      true
+    );
+    for (let i = 0; i < 10; i++) {
+      rig.universe.step(0.25, callbacks);
+    }
+    assert.equal(arrivals, 0, 'Duplicate same-planet stops must not fire spurious arrivals');
+    assert.equal(rig.spaceEngine.getPlatform(rig.sid)!.inTransit, false);
+
+    // 2. Overwrite schedule while inTransit === true -> active transit preserved & scheduleIndex in bounds
+    assert.equal(
+      rig.spaceEngine.setPlatformSchedule(
+        rig.sid,
+        [
+          { planetId: 'capys_world', waitCondition: 'time_elapsed', waitSec: 0 },
+          { planetId: 'lava_world', waitCondition: 'time_elapsed', waitSec: 5 },
+        ],
+        false
+      ),
+      true
+    );
+    for (let i = 0; i < 10; i++) {
+      rig.fuelThrusters();
+      rig.universe.step(0.25, callbacks);
+    }
+    const mid = rig.spaceEngine.getPlatform(rig.sid)!;
+    assert.equal(mid.inTransit, true);
+    const prevProgress = mid.transitProgress01;
+    assert.ok(prevProgress > 0 && prevProgress < 1);
+
+    assert.equal(
+      rig.spaceEngine.setPlatformSchedule(
+        rig.sid,
+        [
+          { planetId: 'swamp_world', waitCondition: 'time_elapsed', waitSec: 2 },
+          { planetId: 'zappy_world', waitCondition: 'time_elapsed', waitSec: 2 },
+        ],
+        false
+      ),
+      true
+    );
+    const afterOverwrite = rig.spaceEngine.getPlatform(rig.sid)!;
+    assert.equal(afterOverwrite.inTransit, true);
+    assert.equal(afterOverwrite.destinationPlanetId, 'lava_world');
+    assert.equal(afterOverwrite.transitProgress01, prevProgress);
+    assert.ok(afterOverwrite.scheduleIndex >= 0 && afterOverwrite.scheduleIndex < 2);
+  } finally {
+    rig.universe.dispose();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 
 

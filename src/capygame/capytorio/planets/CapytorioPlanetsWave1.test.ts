@@ -16,13 +16,23 @@ import {
   getCapytorioMachineBasePowerDemandMw,
   getCapytorioMachineBaseProductivity,
 } from '../core/CapytorioData';
-import { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
+import {
+  CapytorioFactoryEngine,
+  sanitizeCapytorioState,
+} from '../sim/CapytorioFactoryEngine';
+import { CapytorioUniverseManager } from '../sim/CapytorioUniverseManager';
+import { CapytorioSpacePlatformEngine } from '../space/CapytorioSpacePlatformEngine';
+import { CapytorioOrbitalLogistics } from '../space/CapytorioOrbitalLogistics';
 import { DEFAULT_CAPYTORIO_SURFACE_PROPERTIES } from '../sim/CapytorioSurfaceState';
 import { isCapytorioBeltToolId } from '../core/CapytorioLogisticsMath';
 import { resolveSmartDragUndergroundMapping } from '../core/CapytorioSmartDragPlanner';
 import { CapytorioRailNetwork } from '../rail/CapytorioRailNetwork';
 import { CapytorioTriggerTechs } from '../core/CapytorioTriggerTechs';
-import { setActiveCapytorioPlanet } from '../mapgen/CapytorioTerrainGen';
+import {
+  resetActiveCapytorioMapGenToDefault,
+  setActiveCapytorioPlanet,
+} from '../mapgen/CapytorioTerrainGen';
+import type { CapytorioPlanetId } from '../../engine/OrbitalFlightPhysics';
 import {
   ARTILLERY_RANGE_TILES,
   CapytorioLavaWorldKernel,
@@ -925,3 +935,543 @@ test('Zappy World 3D silhouettes conform to exact canonical Factorio 2.1.26 THRE
   }
 });
 
+// ============================================================================
+// Feature #9 — Planetary Surface Solar Scaling (F9-T1-01..05 & F9-T2-01..05)
+// ============================================================================
+
+function setupPlanetSolarTestRig(planetId: CapytorioPlanetId): {
+  engine: CapytorioFactoryEngine;
+  substationId: number;
+  solarPanelGx: number;
+  solarPanelGz: number;
+} {
+  setActiveCapytorioPlanet(planetId);
+  const engine = new CapytorioFactoryEngine(null, undefined, { surfaceId: planetId });
+  engine.surfaceId = planetId;
+  engine.surfaceProperties = { ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES[planetId] };
+  engine.freeBuildMode = true;
+  engine.ufoDockedOnLandingPad = false;
+  engine.solarOutput01 = 1.0;
+  engine.resetToBlankStarterField();
+
+  // Place substation + solar panel + radar (~0.3 MW load) on dry tiles near origin (safe landing plateau)
+  const sub = engine.placeMachine('substation', 0, 0, 0);
+  assert.equal(sub.ok, true, `substation on ${planetId}: ${sub.reason}`);
+  const panel = engine.placeMachine('solar_panel', 3, 0, 0);
+  assert.equal(panel.ok, true, `solar_panel on ${planetId}: ${panel.reason}`);
+  const load = engine.placeMachine('radar', -3, 0, 0);
+  assert.equal(load.ok, true, `radar load on ${planetId}: ${load.reason}`);
+  engine.step(0.1);
+  return {
+    engine,
+    substationId: sub.machine!.powerNetworkId ?? 1,
+    solarPanelGx: 3,
+    solarPanelGz: 0,
+  };
+}
+
+test('F9-T1-01: Full-daylight solar parity across all 5 planets (100% / 400% / 50% / 20% / 1%)', () => {
+  try {
+    const expected: ReadonlyArray<{ planetId: CapytorioPlanetId; mw: number }> = [
+      { planetId: 'capys_world', mw: 0.06 },
+      { planetId: 'lava_world', mw: 0.24 },
+      { planetId: 'swamp_world', mw: 0.03 },
+      { planetId: 'zappy_world', mw: 0.012 },
+      { planetId: 'penguin_world', mw: 0.0006 },
+    ];
+    for (const c of expected) {
+      const rig = setupPlanetSolarTestRig(c.planetId);
+      const snap = rig.engine.electricNetwork.buildNetworkSnapshot(rig.substationId);
+      assert.ok(snap, `Electric network snapshot missing on ${c.planetId}`);
+      assert.ok(
+        Math.abs(snap.solarMaxMw - c.mw) <= 0.001,
+        `${c.planetId}: expected solarMaxMw ~${c.mw} MW, got ${snap.solarMaxMw}`
+      );
+      // Verify 1% Penguin World solar panel reports 'Working' (not 'Idle') in daylight
+      const inspect = rig.engine.inspectTileSnapshot(rig.solarPanelGx, rig.solarPanelGz);
+      assert.equal(
+        inspect.machine?.status,
+        'Working',
+        `${c.planetId} solar_panel must report Working at midday`
+      );
+    }
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F9-T1-02: Diurnal dawn/dusk proportional scaling on Lava World (400%) and Swamp World (50%)', () => {
+  try {
+    const lava = setupPlanetSolarTestRig('lava_world');
+    lava.engine.solarOutput01 = 0.5;
+    lava.engine.step(0.1);
+    const lavaSnap = lava.engine.electricNetwork.buildNetworkSnapshot(lava.substationId)!;
+    assert.ok(
+      Math.abs(lavaSnap.solarMaxMw - 0.12) <= 0.001,
+      `Lava World 50% daylight expected 0.120 MW, got ${lavaSnap.solarMaxMw}`
+    );
+
+    const swamp = setupPlanetSolarTestRig('swamp_world');
+    swamp.engine.solarOutput01 = 0.5;
+    swamp.engine.step(0.1);
+    const swampSnap = swamp.engine.electricNetwork.buildNetworkSnapshot(swamp.substationId)!;
+    assert.ok(
+      Math.abs(swampSnap.solarMaxMw - 0.015) <= 0.001,
+      `Swamp World 50% daylight expected 0.015 MW, got ${swampSnap.solarMaxMw}`
+    );
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F9-T1-03: Multi-surface planetary midnight vs orbital constant solar independence', () => {
+  let universe: CapytorioUniverseManager | null = null;
+  try {
+    const spaceEngine = new CapytorioSpacePlatformEngine();
+    const orbitalLogistics = new CapytorioOrbitalLogistics();
+    const triggerTechs = new CapytorioTriggerTechs();
+    setActiveCapytorioPlanet('capys_world');
+    const capys = new CapytorioFactoryEngine(null, { spacePlatformEngine: spaceEngine, orbitalLogistics, triggerTechs });
+    capys.freeBuildMode = true;
+    capys.ufoDockedOnLandingPad = false;
+    capys.resetToBlankStarterField();
+    capys.placeMachine('substation', 0, 0, 0);
+    capys.placeMachine('solar_panel', 3, 0, 0);
+    capys.placeMachine('radar', -3, 0, 0);
+
+    universe = new CapytorioUniverseManager(capys, 'capys_world', spaceEngine);
+
+    setActiveCapytorioPlanet('lava_world');
+    const lava = new CapytorioFactoryEngine(null, { spacePlatformEngine: spaceEngine, orbitalLogistics, triggerTechs }, { surfaceId: 'lava_world' });
+    lava.surfaceId = 'lava_world';
+    lava.surfaceProperties = { ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.lava_world };
+    lava.freeBuildMode = true;
+    lava.ufoDockedOnLandingPad = false;
+    lava.resetToBlankStarterField();
+    lava.placeMachine('substation', 0, 0, 0);
+    lava.placeMachine('solar_panel', 3, 0, 0);
+    lava.placeMachine('radar', -3, 0, 0);
+    universe.registerSurface('lava_world', lava, false);
+
+    const created = spaceEngine.createPlatformFromStarterPack(
+      'lava_world',
+      universe,
+      (sid, props) => {
+        const eng = new CapytorioFactoryEngine(null, { spacePlatformEngine: spaceEngine, orbitalLogistics, triggerTechs }, { surfaceId: sid });
+        eng.surfaceId = sid;
+        eng.surfaceProperties = { ...props };
+        eng.freeBuildMode = true;
+        eng.ufoDockedOnLandingPad = false;
+        return eng;
+      },
+      'Solar Orbit Station'
+    );
+    const plat = created.engine;
+    const platSid = created.snapshot.surfaceId;
+    for (let gx = -6; gx >= -9; gx--) {
+      for (let gz = -5; gz <= 2; gz++) {
+        spaceEngine.placeFoundationTile(platSid, gx, gz);
+      }
+    }
+    assert.equal(plat.placeMachine('solar_panel', -8, -5, 0).ok, true);
+    assert.equal(plat.placeMachine('radar', -8, -2, 0).ok, true);
+
+    // Midnight on both planets (solarOutput01 = 0)
+    capys.solarOutput01 = 0;
+    lava.solarOutput01 = 0;
+    for (let i = 0; i < 5; i++) {
+      universe.step(0.1);
+    }
+
+    assert.equal(capys.powerSupplyMw, 0, 'Capys World solar must be 0 MW at midnight');
+    assert.equal(lava.powerSupplyMw, 0, 'Lava World solar must be 0 MW at midnight');
+    assert.ok(
+      Math.abs(plat.powerSupplyMw - 0.36) <= 0.005,
+      `Space platform orbiting Lava World (600%) must sustain constant 0.360 MW, got ${plat.powerSupplyMw}`
+    );
+  } finally {
+    universe?.dispose();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F9-T1-04: Legendary quality solar_panel stacks multiplicatively with 400% Lava World solar (0.600 MW)', () => {
+  try {
+    setActiveCapytorioPlanet('lava_world');
+    const engine = new CapytorioFactoryEngine(null, undefined, { surfaceId: 'lava_world' });
+    engine.surfaceId = 'lava_world';
+    engine.surfaceProperties = { ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.lava_world };
+    engine.freeBuildMode = true;
+    engine.ufoDockedOnLandingPad = false;
+    engine.solarOutput01 = 1.0;
+    engine.resetToBlankStarterField();
+
+    const sub = engine.placeMachine('substation', 0, 0, 0);
+    const panel = engine.placeMachine('solar_panel', 3, 0, 0, undefined, false, 'legendary');
+    assert.equal(sub.ok && panel.ok, true);
+    engine.placeMachine('radar', -3, 0, 0);
+    engine.placeMachine('beacon', -3, -3, 0);
+    engine.placeMachine('beacon', 0, -3, 0);
+    engine.step(0.1);
+
+    const snap = engine.electricNetwork.buildNetworkSnapshot(sub.machine!.powerNetworkId ?? 1)!;
+    assert.ok(
+      Math.abs(snap.solarMaxMw - 0.6) <= 0.002,
+      `Legendary solar_panel on 400% Lava World expected 0.600 MW, got ${snap.solarMaxMw}`
+    );
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F9-T1-05: Accumulator charging ratio 20:1 between Lava World (400%) and Zappy World (20%)', () => {
+  try {
+    const runAccCharge = (planetId: CapytorioPlanetId): number => {
+      setActiveCapytorioPlanet(planetId);
+      const eng = new CapytorioFactoryEngine(null, undefined, { surfaceId: planetId });
+      eng.surfaceId = planetId;
+      eng.surfaceProperties = { ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES[planetId] };
+      eng.freeBuildMode = true;
+      eng.ufoDockedOnLandingPad = false;
+      eng.solarOutput01 = 1.0;
+      eng.resetToBlankStarterField();
+      assert.equal(eng.placeMachine('substation', 0, 0, 0).ok, true);
+      assert.equal(eng.placeMachine('solar_panel', 3, 0, 0).ok, true);
+      const acc = eng.placeMachine('accumulator', -3, 0, 0).machine!;
+      acc.accumulatorEnergyMj = 0;
+      for (let i = 0; i < 100; i++) {
+        eng.step(0.1);
+      }
+      return acc.accumulatorEnergyMj ?? 0;
+    };
+
+    const lavaMj = runAccCharge('lava_world');
+    const zappyMj = runAccCharge('zappy_world');
+    assert.ok(Math.abs(lavaMj - 2.4) <= 0.05, `Lava World 10s charge expected ~2.40 MJ, got ${lavaMj}`);
+    assert.ok(Math.abs(zappyMj - 0.12) <= 0.01, `Zappy World 10s charge expected ~0.12 MJ, got ${zappyMj}`);
+    assert.ok(
+      Math.abs(lavaMj / zappyMj - 20) <= 0.5,
+      `Expected ~20:1 charge ratio, got ${(lavaMj / zappyMj).toFixed(2)}:1`
+    );
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F9-T2-01: Zero daylight yields exact 0 MW even with 10 solar panels on 400% Lava World', () => {
+  try {
+    setActiveCapytorioPlanet('lava_world');
+    const engine = new CapytorioFactoryEngine(null, undefined, { surfaceId: 'lava_world' });
+    engine.surfaceId = 'lava_world';
+    engine.surfaceProperties = { ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.lava_world };
+    engine.freeBuildMode = true;
+    engine.ufoDockedOnLandingPad = false;
+    engine.solarOutput01 = 0;
+    engine.resetToBlankStarterField();
+
+    const sub = engine.placeMachine('substation', 0, 0, 0).machine!;
+    let placed = 0;
+    for (let x = -6; x <= 6 && placed < 10; x += 3) {
+      for (let z = -6; z <= 6 && placed < 10; z += 3) {
+        if (x === 0 && z === 0) continue;
+        if (engine.placeMachine('solar_panel', x, z, 0).ok) placed++;
+      }
+    }
+    assert.equal(placed, 10);
+    engine.step(0.1);
+
+    const snap = engine.electricNetwork.buildNetworkSnapshot(sub.powerNetworkId ?? 1)!;
+    assert.equal(snap.solarMaxMw, 0);
+    assert.equal(engine.powerSupplyMw, 0);
+    assert.equal(Number.isFinite(engine.powerEfficiency), true);
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F9-T2-02: 1% Penguin World solar is NOT clamped up to 10% floor via setSurfaceSolarPowerPct', () => {
+  let universe: CapytorioUniverseManager | null = null;
+  try {
+    setActiveCapytorioPlanet('penguin_world');
+    const penguin = new CapytorioFactoryEngine(null, undefined, { surfaceId: 'penguin_world' });
+    penguin.surfaceId = 'penguin_world';
+    penguin.surfaceProperties = { ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.penguin_world };
+    penguin.freeBuildMode = true;
+    penguin.ufoDockedOnLandingPad = false;
+    penguin.solarOutput01 = 1.0;
+    penguin.resetToBlankStarterField();
+
+    universe = new CapytorioUniverseManager(penguin, 'penguin_world');
+    universe.setSurfaceSolarPowerPct('penguin_world', 1);
+    assert.equal(
+      universe.getSurfaceProperties('penguin_world').solarPowerOnSurfacePct,
+      1,
+      'setSurfaceSolarPowerPct must allow 1% floor (not clamp up to 10%)'
+    );
+
+    const sub = penguin.placeMachine('substation', 0, 0, 0).machine!;
+    let placed = 0;
+    for (let x = -6; x <= 6 && placed < 10; x += 3) {
+      for (let z = -6; z <= 6 && placed < 10; z += 3) {
+        if (x === 0 && z === 0) continue;
+        if (penguin.placeMachine('solar_panel', x, z, 0).ok) placed++;
+      }
+    }
+    assert.equal(placed, 10);
+    penguin.placeMachine('radar', -6, 6, 0);
+    universe.step(0.1);
+
+    const snap = penguin.electricNetwork.buildNetworkSnapshot(sub.powerNetworkId ?? 1)!;
+    assert.ok(
+      Math.abs(snap.solarMaxMw - 0.006) <= 0.001 && snap.solarMaxMw < 0.01,
+      `10 solar panels at 1% Penguin World expected ~0.006 MW (< 0.01 MW), got ${snap.solarMaxMw}`
+    );
+  } finally {
+    universe?.dispose();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F9-T2-03: registerSurface and surface switching preserve 400% Lava World vs 100% Capys World', () => {
+  let universe: CapytorioUniverseManager | null = null;
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    const capys = new CapytorioFactoryEngine(null, undefined, { surfaceId: 'capys_world' });
+    capys.freeBuildMode = true;
+    capys.ufoDockedOnLandingPad = false;
+    capys.solarOutput01 = 1.0;
+    capys.resetToBlankStarterField();
+    const capysSub = capys.placeMachine('substation', 0, 0, 0).machine!;
+    capys.placeMachine('solar_panel', 3, 0, 0);
+    capys.placeMachine('radar', -3, 0, 0);
+
+    universe = new CapytorioUniverseManager(capys, 'capys_world');
+
+    setActiveCapytorioPlanet('lava_world');
+    const lava = new CapytorioFactoryEngine(null, undefined, { surfaceId: 'lava_world' });
+    lava.surfaceId = 'lava_world';
+    lava.surfaceProperties = { ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.lava_world };
+    lava.freeBuildMode = true;
+    lava.ufoDockedOnLandingPad = false;
+    lava.solarOutput01 = 1.0;
+    lava.resetToBlankStarterField();
+    const lavaSub = lava.placeMachine('substation', 0, 0, 0).machine!;
+    lava.placeMachine('solar_panel', 3, 0, 0);
+    lava.placeMachine('radar', -3, 0, 0);
+
+    universe.registerSurface('lava_world', lava, true);
+    universe.step(0.2);
+    universe.switchActiveSurface('capys_world');
+    universe.step(0.2);
+    universe.switchActiveSurface('lava_world');
+    universe.step(0.2);
+
+    const lavaSnap = lava.electricNetwork.buildNetworkSnapshot(lavaSub.powerNetworkId ?? 1)!;
+    const capysSnap = capys.electricNetwork.buildNetworkSnapshot(capysSub.powerNetworkId ?? 1)!;
+    assert.ok(Math.abs(lavaSnap.solarMaxMw - 0.24) <= 0.001, `Lava stayed ${lavaSnap.solarMaxMw}`);
+    assert.ok(Math.abs(capysSnap.solarMaxMw - 0.06) <= 0.001, `Capys stayed ${capysSnap.solarMaxMw}`);
+  } finally {
+    universe?.dispose();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F9-T2-04: Malformed solarOutput01 inputs (-5, NaN, 999) clamp safely with zero NaN/Infinity', () => {
+  try {
+    const rig = setupPlanetSolarTestRig('lava_world');
+
+    for (const bad of [-5, Number.NaN, 999]) {
+      rig.engine.solarOutput01 = bad;
+      rig.engine.step(0.1);
+      const snap = rig.engine.electricNetwork.buildNetworkSnapshot(rig.substationId)!;
+      assert.equal(Number.isFinite(snap.solarMaxMw), true, `solarMaxMw finite for input ${bad}`);
+      assert.equal(Number.isFinite(rig.engine.powerEfficiency), true);
+      assert.ok(rig.engine.powerEfficiency >= 0 && rig.engine.powerEfficiency <= 1);
+      if (bad === -5 || Number.isNaN(bad)) {
+        assert.equal(snap.solarMaxMw, 0, `input ${bad} must clamp to 0 MW`);
+      } else {
+        // 999 clamps daylight01 to 1.0 -> 1.0 * 4.0 = 4.0x = 0.240 MW (strictly <= 10x ceiling = 0.6 MW)
+        assert.ok(snap.solarMaxMw > 0 && snap.solarMaxMw <= 0.601, `input 999 clamped to ${snap.solarMaxMw}`);
+      }
+    }
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F9-T2-05: Save / hydrate universe preserves 400% Lava World and 1% Penguin World solar multipliers', () => {
+  let u1: CapytorioUniverseManager | null = null;
+  let u2: CapytorioUniverseManager | null = null;
+  try {
+    setActiveCapytorioPlanet('lava_world');
+    const lava = new CapytorioFactoryEngine(null, undefined, { surfaceId: 'lava_world' });
+    lava.surfaceId = 'lava_world';
+    lava.surfaceProperties = { ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.lava_world };
+    lava.freeBuildMode = true;
+    lava.ufoDockedOnLandingPad = false;
+    lava.solarOutput01 = 1.0;
+    lava.resetToBlankStarterField();
+    lava.placeMachine('substation', 0, 0, 0);
+    lava.placeMachine('solar_panel', 3, 0, 0);
+    lava.placeMachine('radar', -3, 0, 0);
+
+    u1 = new CapytorioUniverseManager(lava, 'lava_world');
+
+    setActiveCapytorioPlanet('penguin_world');
+    const penguin = new CapytorioFactoryEngine(null, undefined, { surfaceId: 'penguin_world' });
+    penguin.surfaceId = 'penguin_world';
+    penguin.surfaceProperties = { ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.penguin_world };
+    penguin.freeBuildMode = true;
+    penguin.ufoDockedOnLandingPad = false;
+    penguin.solarOutput01 = 1.0;
+    penguin.resetToBlankStarterField();
+    penguin.placeMachine('substation', 0, 0, 0);
+    penguin.placeMachine('solar_panel', 3, 0, 0);
+    penguin.placeMachine('radar', -3, 0, 0);
+    u1.registerSurface('penguin_world', penguin, false);
+
+    const saved = u1.serializeUniverse();
+    const sanitized = sanitizeCapytorioState(JSON.parse(JSON.stringify(saved)))!;
+
+    setActiveCapytorioPlanet('capys_world');
+    const bootEngine = new CapytorioFactoryEngine();
+    u2 = new CapytorioUniverseManager(bootEngine, 'capys_world');
+    u2.hydrateUniverse(sanitized, (sid, props) => {
+      const eng = new CapytorioFactoryEngine(null, undefined, { surfaceId: sid });
+      eng.surfaceId = sid;
+      eng.surfaceProperties = { ...props };
+      eng.freeBuildMode = true;
+      eng.ufoDockedOnLandingPad = false;
+      return eng;
+    });
+
+    const restoredLava = u2.getSurfaceEngine('lava_world')!;
+    const restoredPenguin = u2.getSurfaceEngine('penguin_world')!;
+    assert.ok(restoredLava && restoredPenguin);
+    restoredLava.ufoDockedOnLandingPad = false;
+    restoredPenguin.ufoDockedOnLandingPad = false;
+    restoredLava.solarOutput01 = 1.0;
+    restoredPenguin.solarOutput01 = 1.0;
+    restoredLava.step(0.1);
+    restoredPenguin.step(0.1);
+
+    const lavaSub = restoredLava.getMachineAt(0, 0)!;
+    const pengSub = restoredPenguin.getMachineAt(0, 0)!;
+    const lavaSnap = restoredLava.electricNetwork.buildNetworkSnapshot(lavaSub.powerNetworkId ?? 1)!;
+    const pengSnap = restoredPenguin.electricNetwork.buildNetworkSnapshot(pengSub.powerNetworkId ?? 1)!;
+    assert.ok(Math.abs(lavaSnap.solarMaxMw - 0.24) <= 0.001, `Restored Lava solarMaxMw=${lavaSnap.solarMaxMw}`);
+    assert.ok(Math.abs(pengSnap.solarMaxMw - 0.0006) <= 0.0002, `Restored Penguin solarMaxMw=${pengSnap.solarMaxMw}`);
+  } finally {
+    u1?.dispose();
+    u2?.dispose();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F9-T2-06: Personal equipment solar_panel_equipment stays scaled at 1% on Penguin World and 400% on Lava World across equipArmor, copySharedPlayerStateFrom, and hydrate', () => {
+  try {
+    // 1. Capys World baseline (100% solar -> 30 kW per solar_panel_equipment)
+    setActiveCapytorioPlanet('capys_world');
+    const capys = new CapytorioFactoryEngine(null, undefined, { surfaceId: 'capys_world' });
+    capys.freeBuildMode = true;
+    capys.solarOutput01 = 1.0;
+    capys.resetToBlankStarterField();
+    assert.equal(capys.equipArmor('power_armor_mk2'), true);
+    assert.equal(capys.installEquipmentModule('solar_panel_equipment', 0, 0), true);
+    assert.ok(
+      Math.abs(capys.equipmentEffects.powerGenKw - 30) <= 0.05,
+      `Capys World solar_panel_equipment expected ~30 kW, got ${capys.equipmentEffects.powerGenKw}`
+    );
+
+    // 2. Penguin World (1% solar -> 0.3 kW, NEVER 30 kW) across install, equipArmor, copySharedPlayerStateFrom, and hydrate
+    setActiveCapytorioPlanet('penguin_world');
+    const penguin = new CapytorioFactoryEngine(null, undefined, { surfaceId: 'penguin_world' });
+    penguin.surfaceId = 'penguin_world';
+    penguin.surfaceProperties = { ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.penguin_world };
+    penguin.freeBuildMode = true;
+    penguin.solarOutput01 = 1.0;
+    penguin.resetToBlankStarterField();
+
+    assert.equal(penguin.equipArmor('power_armor_mk2'), true);
+    assert.equal(penguin.installEquipmentModule('solar_panel_equipment', 0, 0), true);
+    assert.ok(
+      Math.abs(penguin.equipmentEffects.powerGenKw - 0.3) <= 0.01,
+      `Penguin World after install expected ~0.3 kW, got ${penguin.equipmentEffects.powerGenKw}`
+    );
+
+    assert.equal(penguin.equipArmor('mech_armor'), true);
+    assert.ok(
+      Math.abs(penguin.equipmentEffects.powerGenKw - 0.3) <= 0.01,
+      `Penguin World after equipArmor('mech_armor') expected ~0.3 kW, got ${penguin.equipmentEffects.powerGenKw}`
+    );
+
+    penguin.copySharedPlayerStateFrom(capys);
+    assert.ok(
+      Math.abs(penguin.equipmentEffects.powerGenKw - 0.3) <= 0.01,
+      `Penguin World after copySharedPlayerStateFrom expected ~0.3 kW, got ${penguin.equipmentEffects.powerGenKw}`
+    );
+
+    const savedPenguin = sanitizeCapytorioState(JSON.parse(JSON.stringify(penguin.serialize())))!;
+    const freshPenguin = new CapytorioFactoryEngine(null, undefined, { surfaceId: 'penguin_world' });
+    freshPenguin.surfaceId = 'penguin_world';
+    freshPenguin.surfaceProperties = { ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.penguin_world };
+    freshPenguin.solarOutput01 = 1.0;
+    freshPenguin.hydrate(savedPenguin);
+    assert.ok(
+      Math.abs(freshPenguin.equipmentEffects.powerGenKw - 0.3) <= 0.01,
+      `Penguin World immediately after hydrate expected ~0.3 kW, got ${freshPenguin.equipmentEffects.powerGenKw}`
+    );
+
+    // 3. Lava World (400% solar -> 120 kW) across install, equipArmor, copySharedPlayerStateFrom, and hydrate
+    setActiveCapytorioPlanet('lava_world');
+    const lava = new CapytorioFactoryEngine(null, undefined, { surfaceId: 'lava_world' });
+    lava.surfaceId = 'lava_world';
+    lava.surfaceProperties = { ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.lava_world };
+    lava.freeBuildMode = true;
+    lava.solarOutput01 = 1.0;
+    lava.resetToBlankStarterField();
+
+    assert.equal(lava.equipArmor('power_armor_mk2'), true);
+    assert.equal(lava.installEquipmentModule('solar_panel_equipment', 0, 0), true);
+    assert.ok(
+      Math.abs(lava.equipmentEffects.powerGenKw - 120) <= 0.1,
+      `Lava World after install expected ~120 kW, got ${lava.equipmentEffects.powerGenKw}`
+    );
+
+    assert.equal(lava.equipArmor('mech_armor'), true);
+    assert.ok(
+      Math.abs(lava.equipmentEffects.powerGenKw - 120) <= 0.1,
+      `Lava World after equipArmor('mech_armor') expected ~120 kW, got ${lava.equipmentEffects.powerGenKw}`
+    );
+
+    lava.copySharedPlayerStateFrom(capys);
+    assert.ok(
+      Math.abs(lava.equipmentEffects.powerGenKw - 120) <= 0.1,
+      `Lava World after copySharedPlayerStateFrom expected ~120 kW, got ${lava.equipmentEffects.powerGenKw}`
+    );
+
+    const savedLava = sanitizeCapytorioState(JSON.parse(JSON.stringify(lava.serialize())))!;
+    const freshLava = new CapytorioFactoryEngine(null, undefined, { surfaceId: 'lava_world' });
+    freshLava.surfaceId = 'lava_world';
+    freshLava.surfaceProperties = { ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.lava_world };
+    freshLava.solarOutput01 = 1.0;
+    freshLava.hydrate(savedLava);
+    assert.ok(
+      Math.abs(freshLava.equipmentEffects.powerGenKw - 120) <= 0.1,
+      `Lava World immediately after hydrate expected ~120 kW, got ${freshLava.equipmentEffects.powerGenKw}`
+    );
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});

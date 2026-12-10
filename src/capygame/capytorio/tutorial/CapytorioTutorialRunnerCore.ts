@@ -28,6 +28,13 @@ import type {
   CapytorioRailNetworkHandle,
   CapytorioRailPlannerHandle,
 } from '../rail/CapytorioRailContracts';
+import type { CapytorioTileOverlayKind } from '../planets/CapytorioPlanetContracts';
+import type {
+  CapytorioOrbitalRequest,
+  CapytorioSpaceLocationId,
+  CapytorioSpacePlatformSnapshot,
+  CapytorioSpaceRouteStop,
+} from '../space/CapytorioSpaceContracts';
 import {
   computeMachineSizeForDir,
   tileKey,
@@ -280,6 +287,24 @@ const COMPLEX_TUTORIAL_MACHINES: ReadonlySet<string> = new Set([
   'nuclear_reactor',
   'heat_exchanger',
   'centrifuge',
+  'foundry',
+  'big_mining_drill',
+  'recycler',
+  'electromagnetic_plant',
+  'lightning_rod',
+  'lightning_collector',
+  'agricultural_tower',
+  'biochamber',
+  'heating_tower',
+  'cryogenic_plant',
+  'fusion_reactor',
+  'fusion_generator',
+  'asteroid_collector',
+  'crusher',
+  'thruster',
+  'cargo_bay',
+  'rocket_silo',
+  'cargo_landing_pad',
 ]);
 
 export function isComplexTutorialMachineType(machineType: string): boolean {
@@ -310,6 +335,14 @@ export interface StarterTutorialProductionCounts {
   stoneBrick: number;
 }
 
+export type CapytorioPlanetAutopilotTutorialKind =
+  | 'lava_world'
+  | 'zappy_world'
+  | 'swamp_world'
+  | 'penguin_world';
+
+export type CapytorioSpaceShipAutopilotTutorialKind = 'space_ship';
+
 export type CapytorioAutopilotTutorialKind =
   | 'starter_factory'
   | 'coal_power'
@@ -324,12 +357,43 @@ export type CapytorioAutopilotTutorialKind =
   | 'logistics_network'
   | 'rail_network'
   | 'nuclear_power'
+  | CapytorioPlanetAutopilotTutorialKind
+  | CapytorioSpaceShipAutopilotTutorialKind
   | 'bio_world';
 
 export type CapytorioSystemsAutopilotTutorialKind =
   | 'logistics_network'
   | 'rail_network'
   | 'nuclear_power';
+
+const VALID_AUTOPILOT_TUTORIAL_KINDS: ReadonlySet<string> = new Set<CapytorioAutopilotTutorialKind>([
+  'starter_factory',
+  'coal_power',
+  'science_factory',
+  'red_science',
+  'green_science',
+  'military_science',
+  'blue_science',
+  'purple_science',
+  'yellow_science',
+  'space_science',
+  'logistics_network',
+  'rail_network',
+  'nuclear_power',
+  'lava_world',
+  'zappy_world',
+  'swamp_world',
+  'penguin_world',
+  'space_ship',
+  'bio_world',
+]);
+
+/** Returns true when `value` is a recognized Capytorio Autopilot tutorial kind. */
+export function isValidCapytorioAutopilotTutorialKind(
+  value: unknown
+): value is CapytorioAutopilotTutorialKind {
+  return typeof value === 'string' && VALID_AUTOPILOT_TUTORIAL_KINDS.has(value);
+}
 
 /** Returns true for the full Science Spine and all 7 focused per-pack Science autopilot tutorials. */
 export function isScienceAutopilotTutorialId(
@@ -356,6 +420,25 @@ export function isSystemsAutopilotTutorialId(
     tutorialId === 'rail_network' ||
     tutorialId === 'nuclear_power'
   );
+}
+
+/** Returns true for the 4 Space Age outer-planet autopilot tutorials (Lava, Zappy, Swamp, Penguin World). */
+export function isPlanetAutopilotTutorialId(
+  tutorialId: CapytorioAutopilotTutorialKind | undefined
+): tutorialId is CapytorioPlanetAutopilotTutorialKind {
+  return (
+    tutorialId === 'lava_world' ||
+    tutorialId === 'zappy_world' ||
+    tutorialId === 'swamp_world' ||
+    tutorialId === 'penguin_world'
+  );
+}
+
+/** Returns true for the Interplanetary Space Platform Transport Ship autopilot tutorial. */
+export function isSpaceShipAutopilotTutorialId(
+  tutorialId: CapytorioAutopilotTutorialKind | undefined
+): tutorialId is CapytorioSpaceShipAutopilotTutorialKind {
+  return tutorialId === 'space_ship';
 }
 
 /** Returns true for the 4-phase Living Bio-World autopilot tutorial. */
@@ -393,6 +476,68 @@ export interface SystemsTutorialRailHost {
   ensureRailsTierAttached?: () => Promise<void> | void;
   getRailNetwork?: () => CapytorioRailNetworkHandle | null;
   getRailPlanner?: () => CapytorioRailPlannerHandle | null;
+}
+
+/**
+ * Type-only planet callback bridge so lazy `feature-capytorio-tutorial-planet-*` chunks never
+ * statically import `feature-capytorio-planet-*` runtime kernels.
+ */
+export interface PlanetTutorialHost {
+  readonly planetId: CapytorioPlanetAutopilotTutorialKind;
+  getActivePlanetId?(): string;
+  ensurePlanetTierAttached?(): Promise<void> | void;
+  placeOverlayTile?(gx: number, gz: number, tileId: CapytorioTileOverlayKind | string): boolean;
+  isTileLightningProtected?(gx: number, gz: number): boolean;
+  getStormPhase?(): {
+    stormActive: boolean;
+    stormTimeSec: number;
+    totalEnergyHarvestedMj: number;
+  } | null;
+  getFrozenMachineCount?(): number;
+  seedStarterImportItems?(items: Partial<Record<CapytorioItemId, number>>): void;
+}
+
+/**
+ * Type-only Space Ship callback bridge so `feature-capytorio-tutorial-spaceship` never
+ * statically imports `feature-capytorio-space`.
+ */
+export interface SpaceShipTutorialHost {
+  ensureSpaceTierAttached?(): Promise<void> | void;
+  listPlatforms?(): CapytorioSpacePlatformSnapshot[];
+  ensureOrCreateTransportPlatform(
+    name: string
+  ): { surfaceId: string; engine: CapytorioFactoryEngine } | null;
+  renamePlatform?(surfaceId: string, name: string): boolean;
+  hasFoundationAt?(
+    surfaceId: string,
+    gx: number,
+    gz: number,
+    width?: number,
+    height?: number
+  ): boolean;
+  placeFoundationTile(surfaceId: string, gx: number, gz: number): boolean;
+  setPlatformOrbitalRequests(
+    surfaceId: string,
+    requests: ReadonlyArray<CapytorioOrbitalRequest>
+  ): boolean;
+  setLandingPadOrbitalRequests(
+    requests: ReadonlyArray<CapytorioOrbitalRequest>,
+    padGx?: number,
+    padGz?: number
+  ): boolean;
+  launchSiloCargo(siloGx: number, siloGz: number, targetPlatformId?: string): boolean;
+  setPlatformDestination(
+    surfaceId: string,
+    destPlanetId: CapytorioSpaceLocationId | null
+  ): boolean;
+  setPlatformSchedule(
+    surfaceId: string,
+    stops: ReadonlyArray<CapytorioSpaceRouteStop>,
+    paused?: boolean
+  ): boolean;
+  getPlatformSnapshot(surfaceId: string): CapytorioSpacePlatformSnapshot | null;
+  openRemoteViewSurface?(surfaceId: string): boolean;
+  closeRemoteViewSurface?(): boolean;
 }
 
 export interface StarterTutorialCoalPowerTelemetry {
@@ -478,6 +623,44 @@ export interface StarterTutorialSystemsTelemetry {
   turbinePowerMw?: number;
 }
 
+export interface StarterTutorialPlanetTelemetry {
+  planetId: CapytorioPlanetAutopilotTutorialKind;
+  awaitingTech: boolean;
+  techGateTitle?: string;
+  autoQueuePrereqsActive?: boolean;
+  pendingPrereqs?: StarterTutorialSciencePrereqItem[];
+  sciencePackLabel: string;
+  sciencePackCount: number;
+  solarPct?: number;
+  powerEfficiencyPct?: number;
+  foundryCount?: number;
+  lightningProtectedPct?: number;
+  stormActive?: boolean;
+  biochamberCount?: number;
+  spoilagePurgedCount?: number;
+  frozenMachineCount?: number;
+  fusionOutputMw?: number;
+}
+
+export interface StarterTutorialSpaceShipTelemetry {
+  awaitingTech: boolean;
+  techGateTitle?: string;
+  autoQueuePrereqsActive?: boolean;
+  pendingPrereqs?: StarterTutorialSciencePrereqItem[];
+  platformId?: string | null;
+  platformName?: string;
+  foundationCount: number;
+  solarPowerPct: number;
+  thrusterCount: number;
+  turretCount: number;
+  locationLabel: string;
+  destinationLabel?: string | null;
+  inTransit: boolean;
+  transitProgressPct: number;
+  velocityKmPerSec: number;
+  scheduleStops: number;
+}
+
 export interface StarterTutorialBioWorldTelemetry {
   beeJobsCompleted: number;
   staffedWorkshops: number;
@@ -510,6 +693,8 @@ export interface StarterTutorialSnapshot {
   coalPower?: StarterTutorialCoalPowerTelemetry | null;
   science?: StarterTutorialScienceTelemetry | null;
   systems?: StarterTutorialSystemsTelemetry | null;
+  planet?: StarterTutorialPlanetTelemetry | null;
+  spaceShip?: StarterTutorialSpaceShipTelemetry | null;
   bioWorld?: StarterTutorialBioWorldTelemetry | null;
   blockedReason: string | null;
   canUndoStep?: boolean;

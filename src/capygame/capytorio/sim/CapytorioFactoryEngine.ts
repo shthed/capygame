@@ -2356,6 +2356,7 @@ export class CapytorioFactoryEngine {
 
   // Full building action Undo / Redo history stack
   private undoStack: CapytorioHistoryEntry[] = [];
+  private undoHistorySeq = 0;
   private redoStack: CapytorioHistoryEntry[] = [];
   private activeHistoryBatch: {
     label: string;
@@ -2818,6 +2819,25 @@ export class CapytorioFactoryEngine {
   public unpoweredMachineCount = 0;
   public solarOutput01 = 1.0;
   public ufoDockedOnLandingPad = true;
+
+  /**
+   * Single source of truth for effective solar generation multiplier:
+   * - On `space_platform*`, `solarOutput01` stores the constant orbital multiplier (`solarPowerInSpacePct / 100`), clamped to `[0, 10]`.
+   * - On planetary surfaces, `solarOutput01` stays diurnal daylight `[0..1]` and is scaled by `surfaceProperties.solarPowerOnSurfacePct / 100`
+   *   (`capys_world` `100%`, `lava_world` `400%`, `swamp_world` `50%`, `zappy_world` `20%`, `penguin_world` `1%`), clamped to `[0, 10]`.
+   */
+  public getEffectiveSolarMultiplier(): number {
+    const raw = Number.isFinite(this.solarOutput01) ? this.solarOutput01 : 0;
+    if (raw <= 0) return 0;
+    if (this.surfaceId.startsWith('space_platform')) {
+      return Math.min(10, raw);
+    }
+    const surfacePct = Number.isFinite(this.surfaceProperties.solarPowerOnSurfacePct)
+      ? Math.max(0, Math.min(1000, this.surfaceProperties.solarPowerOnSurfacePct))
+      : 100;
+    const daylight01 = Math.min(1, raw);
+    return Math.max(0, Math.min(10, daylight01 * (surfacePct / 100)));
+  }
   /** Transient visual override while an idle inserter playfully lifts and moves an idling Capybara. */
   public readonly heroPlayfulInserterPose = {
     active: false,
@@ -2845,6 +2865,8 @@ export class CapytorioFactoryEngine {
   };
   private readonly isTileWaterFn = (gx: number, gz: number): boolean =>
     isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz));
+  private readonly isTileOpenWaterFn = (gx: number, gz: number): boolean =>
+    this.isTileOpenWater(gx, gz);
   private readonly isTileWaterMemoFn = (gx: number, gz: number): boolean => {
     if (!this.tileMemoActive || (gx | 0) !== gx || (gz | 0) !== gz) return this.isTileWaterFn(gx, gz);
     const s = this.tileMemoSlot(gx, gz);
@@ -4419,7 +4441,12 @@ export class CapytorioFactoryEngine {
         this.ensureFluidNetworkSynced();
         this.ensureHeatNetworkSynced();
         this.recomputePowerMetrics();
-        stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
+        stepPersonalEquipmentGrid(
+          this.equipmentGrid,
+          0,
+          this.getEffectiveSolarMultiplier(),
+          this.equipmentEffects
+        );
       },
     };
 
@@ -6943,7 +6970,12 @@ export class CapytorioFactoryEngine {
     this.railGhostLockedTarget = null;
     this.embarkedTrainId = null;
     this.syncSausageDogMapGenConfig();
-    stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
+    stepPersonalEquipmentGrid(
+      this.equipmentGrid,
+      0,
+      this.getEffectiveSolarMultiplier(),
+      this.equipmentEffects
+    );
     this.machineListDirty = true;
     this.recomputePowerMetrics();
   }
@@ -7102,7 +7134,9 @@ export class CapytorioFactoryEngine {
         kind === 'refined_concrete' ||
         kind === 'refined_hazard_concrete')
     ) {
-      return this.penguinWorldKernel.placeOverlayTile(this, kind, ix, iz, options);
+      const res = this.penguinWorldKernel.placeOverlayTile(this, kind, ix, iz, options);
+      if (res.ok) this.invalidateTileMemo();
+      return res;
     }
 
     const existing = this.getTileOverlayAt(ix, iz);
@@ -8290,7 +8324,12 @@ export class CapytorioFactoryEngine {
     } else {
       delete this.equipmentGrid.shieldHp;
     }
-    stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
+    stepPersonalEquipmentGrid(
+      this.equipmentGrid,
+      0,
+      this.getEffectiveSolarMultiplier(),
+      this.equipmentEffects
+    );
     if (snapshot.heroWeaponLoadout) {
       const cloned = this.cloneHeroWeaponLoadout(snapshot.heroWeaponLoadout);
       this.heroWeaponLoadout.activeSlotIndex = cloned.activeSlotIndex;
@@ -8926,7 +8965,7 @@ export class CapytorioFactoryEngine {
       }
     }
     if (variantItemId === 'offshore_pump') {
-      const autoDir = resolveOffshorePumpAutoDir(gx, gz, dir, this.isTileWaterFn);
+      const autoDir = resolveOffshorePumpAutoDir(gx, gz, dir, this.isTileOpenWaterFn);
       if (autoDir === null) {
         const shorelineLiquid =
           this.surfaceId === 'lava_world'
@@ -9253,23 +9292,45 @@ export class CapytorioFactoryEngine {
     }
 
     // Factorio 2.0/2.1 Fluid-Mixing Prevention check before committing placement
-    this.ensureFluidNetworkSynced();
+    // (Skip O(N) fluid network rebuild for entities guaranteed to have zero fluid boxes.)
+    const mayHaveFluidBoxes = !(
+      baseType === 'belt' ||
+      baseType === 'tunnel' ||
+      baseType === 'splitter' ||
+      baseType === 'inserter' ||
+      baseType === 'furnace' ||
+      baseType === 'lab' ||
+      variantItemId === 'solar_panel' ||
+      variantItemId === 'accumulator' ||
+      variantItemId === 'wooden_chest' ||
+      variantItemId === 'iron_chest' ||
+      variantItemId === 'steel_chest' ||
+      variantItemId === 'small_electric_pole' ||
+      variantItemId === 'medium_electric_pole' ||
+      variantItemId === 'big_electric_pole' ||
+      variantItemId === 'substation' ||
+      variantItemId === 'lightning_rod' ||
+      variantItemId === 'lightning_collector'
+    );
     const replacedPipeForMix =
       allowReplacePipes && existingAnchor?.variantItemId === 'pipe' ? existingAnchor : null;
-    const mixCheck = this.fluidNetwork.checkFluidMixingForPlacement(
-      baseType,
-      variantItemId,
-      gx,
-      gz,
-      placeDir,
-      resolvedRecipeId,
-      replacedPipeForMix?.id,
-      undefined,
-      resolvedFlipped,
-      resolvedTurretDir8
-    );
-    if (!mixCheck.ok) {
-      return { ok: false, reason: mixCheck.reason ?? 'Cannot mix different fluids' };
+    if (mayHaveFluidBoxes) {
+      this.ensureFluidNetworkSynced();
+      const mixCheck = this.fluidNetwork.checkFluidMixingForPlacement(
+        baseType,
+        variantItemId,
+        gx,
+        gz,
+        placeDir,
+        resolvedRecipeId,
+        replacedPipeForMix?.id,
+        undefined,
+        resolvedFlipped,
+        resolvedTurretDir8
+      );
+      if (!mixCheck.ok) {
+        return { ok: false, reason: mixCheck.reason ?? 'Cannot mix different fluids' };
+      }
     }
 
     const resolvedQuality = normalizeCapytorioQuality(quality);
@@ -10079,6 +10140,10 @@ export class CapytorioFactoryEngine {
           const effSpeed = this.getCraftSpeedMultiplier() * (m.tierMult ?? 1) * mods.speedMult;
           const craftsPerSec = effSpeed / Math.max(0.05, rec.craftTimeSec);
           const manualCap = Math.max(getCapytorioItemStackSize(ing.item), ing.count);
+          if (m.variantItemId === 'biochamber' && baseId === 'nutrients') {
+            const desired = Math.max(ing.count * 2 + 20, Math.ceil(ing.count * craftsPerSec) + 20);
+            return Math.min(Math.max(manualCap, ing.count + 20), desired);
+          }
           const desired = Math.max(ing.count * 2, Math.ceil(ing.count * craftsPerSec));
           return Math.min(manualCap, desired);
         }
@@ -10175,6 +10240,21 @@ export class CapytorioFactoryEngine {
       }
     }
     return true;
+  }
+
+  private isRecyclerOutputAtStackCap(m: CapytorioMachine): boolean {
+    const maxSlots = getCapytorioRecyclerResultSlots();
+    let usedSlots = 0;
+    for (const k in m.outputBuffer) {
+      const qty = m.outputBuffer[k] ?? 0;
+      if (qty <= 0) continue;
+      const stackSize = getCapytorioItemStackSize(k);
+      if (qty >= stackSize) {
+        return true;
+      }
+      usedSlots += Math.ceil(qty / stackSize);
+    }
+    return usedSlots > maxSlots;
   }
 
   private countBufferForBaseItem(
@@ -11070,7 +11150,12 @@ export class CapytorioFactoryEngine {
       this.equipmentGrid.armorQuality = undefined;
       this.equipmentGrid.modules.length = 0;
       this.equipmentGrid.storedEnergyMj = 0;
-      stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
+      stepPersonalEquipmentGrid(
+        this.equipmentGrid,
+        0,
+        this.getEffectiveSolarMultiplier(),
+        this.equipmentEffects
+      );
       return true;
     }
     const normQuality = normalizeCapytorioQuality(quality);
@@ -11097,7 +11182,12 @@ export class CapytorioFactoryEngine {
         this.addPocketItem(encodeQualityItemKey(mod.id, mod.quality), 1);
       }
     }
-    stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
+    stepPersonalEquipmentGrid(
+      this.equipmentGrid,
+      0,
+      this.getEffectiveSolarMultiplier(),
+      this.equipmentEffects
+    );
     return true;
   }
 
@@ -11114,7 +11204,12 @@ export class CapytorioFactoryEngine {
       this.consumePocketItem(key, 1);
     }
     this.equipmentGrid.modules.push({ id: moduleId, x, y, quality: normalizeCapytorioQuality(quality) });
-    stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
+    stepPersonalEquipmentGrid(
+      this.equipmentGrid,
+      0,
+      this.getEffectiveSolarMultiplier(),
+      this.equipmentEffects
+    );
     return true;
   }
 
@@ -11169,7 +11264,12 @@ export class CapytorioFactoryEngine {
     const [removed] = this.equipmentGrid.modules.splice(idx, 1);
     if (removed) {
       this.addPocketItem(encodeQualityItemKey(removed.id, removed.quality), 1);
-      stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
+      stepPersonalEquipmentGrid(
+        this.equipmentGrid,
+        0,
+        this.getEffectiveSolarMultiplier(),
+        this.equipmentEffects
+      );
       return removed.id;
     }
     return null;
@@ -13813,7 +13913,7 @@ export class CapytorioFactoryEngine {
    */
   public autoOrientOffshorePumpForTile(gx: number, gz: number): void {
     if (this.selectedTool !== 'offshore_pump') return;
-    const autoDir = resolveOffshorePumpAutoDir(gx, gz, this.selectedDir, this.isTileWaterFn);
+    const autoDir = resolveOffshorePumpAutoDir(gx, gz, this.selectedDir, this.isTileOpenWaterFn);
     if (autoDir !== null) {
       this.selectedDir = autoDir;
     }
@@ -14361,6 +14461,7 @@ export class CapytorioFactoryEngine {
   private pushHistoryEntry(entry: CapytorioHistoryEntry): void {
     if (entry.deltas.length === 0 && (!entry.railDeltas || entry.railDeltas.length === 0)) return;
     this.undoStack.push(entry);
+    this.undoHistorySeq++;
     if (this.undoStack.length > MAX_CAPYTORIO_UNDO_HISTORY) {
       this.undoStack.shift();
     }
@@ -14705,6 +14806,10 @@ export class CapytorioFactoryEngine {
 
   public getUndoCount(): number {
     return this.undoStack.length;
+  }
+
+  public getUndoHistorySeq(): number {
+    return this.undoHistorySeq;
   }
 
   public undoLastAction(): { ok: boolean; label: string; changedCount: number } {
@@ -19407,6 +19512,7 @@ export class CapytorioFactoryEngine {
 
   public ensureHeatNetworkSynced(): void {
     this.ensureMachineList();
+    this.heatNetwork.setAmbientTempC(this.surfaceProperties.ambientTempC);
     if (this.heatNetwork.isDirty()) {
       this.heatNetwork.syncFromMachines(this.machineStepList);
     }
@@ -19416,6 +19522,7 @@ export class CapytorioFactoryEngine {
     this.ensureMachineList();
     const genBonus = this.getGeneratorPowerBonusMultiplier();
     const biofluxUnlocked = genBonus > 1.001;
+    const effectiveSolar = this.getEffectiveSolarMultiplier();
 
     if (
       this.powerDirty ||
@@ -19440,7 +19547,7 @@ export class CapytorioFactoryEngine {
       for (let i = 0; i < this.machineStepList.length; i++) {
         const m = this.machineStepList[i];
         if (m.type === 'generator') {
-          supplyMw += getCapytorioMachinePowerSupplyMw(m, genBonus, this.solarOutput01);
+          supplyMw += getCapytorioMachinePowerSupplyMw(m, genBonus, effectiveSolar);
         }
         const baseDemand = getCapytorioMachineBasePowerDemandMw(m);
         if (baseDemand > 0) {
@@ -19466,7 +19573,7 @@ export class CapytorioFactoryEngine {
       this.electricNetwork.recordConductiveHullTelemetry(
         this.machineStepList,
         genBonus,
-        this.solarOutput01,
+        effectiveSolar,
         this.getMachinePowerDemandMult,
         sat,
         supplyMw,
@@ -19483,7 +19590,7 @@ export class CapytorioFactoryEngine {
       dt,
       this.machineStepList,
       genBonus,
-      this.solarOutput01,
+      effectiveSolar,
       this.getMachinePowerDemandMult,
       this.ufoDockedOnLandingPad,
       this.circuitNetwork.getCopperWireLinks()
@@ -20436,7 +20543,7 @@ export class CapytorioFactoryEngine {
     this.fluidNetwork.step(
       clampedDt,
       this.machineStepList,
-      this.isTileWaterFn,
+      this.isTileOpenWaterFn,
       this.sampleAndDepleteOilFn,
       this.drawHeatForExchangerFn,
       this.sampleShorelineFluidFn,
@@ -20581,7 +20688,12 @@ export class CapytorioFactoryEngine {
     this.bioDogMinerSystem.step(this.bioDogStepCtx);
     this.stepBotCliffDeconstructions(clampedDt);
     // Step Personal Equipment Grid (portable solar/fission/fusion, batteries, shields, exoskeleton, belt immunity, personal beeports, lasers)
-    stepPersonalEquipmentGrid(this.equipmentGrid, clampedDt, this.solarOutput01, this.equipmentEffects);
+    stepPersonalEquipmentGrid(
+      this.equipmentGrid,
+      clampedDt,
+      this.getEffectiveSolarMultiplier(),
+      this.equipmentEffects
+    );
     this.stepPersonalEquipmentActiveBehaviors(clampedDt);
     this.stepLandMineTriggers(clampedDt);
     profSubEnd('capy_sim_circuit_bots');
@@ -20948,6 +21060,7 @@ export class CapytorioFactoryEngine {
                   }
                   this.totalProduced += sOut.count;
                   this.statsHistory.recordItemProduced(sOut.item, sOut.count);
+                  this.emitTriggerEventFast('craft-item', sOut.item, sOut.count, callbacks);
                 }
               }
               if (
@@ -21114,8 +21227,16 @@ export class CapytorioFactoryEngine {
             let biochamberFuelOk = true;
             if (m.variantItemId === 'biochamber' && !this.freeBuildMode) {
               if (m.fuelTimer <= 0) {
+                let reqNutrIng = 0;
+                if (reqQuality === 'normal') {
+                  for (let j = 0; j < rec.ingredients.length; j++) {
+                    if (rec.ingredients[j].item === 'nutrients') {
+                      reqNutrIng += rec.ingredients[j].count;
+                    }
+                  }
+                }
                 const availNutr = m.inputBuffer.nutrients ?? 0;
-                if (availNutr >= 1) {
+                if (availNutr >= reqNutrIng + 1) {
                   if (availNutr <= 1) delete m.inputBuffer.nutrients;
                   else m.inputBuffer.nutrients = availNutr - 1;
                   m.fuelTimer = 4.0; // 2 MJ nutrient / 500 kW Biochamber draw = 4.0s
@@ -21644,13 +21765,15 @@ export class CapytorioFactoryEngine {
                 srcM.variantItemId === 'cargo_landing_pad' ||
                 srcM.variantItemId === 'space_platform_hub' ||
                 srcM.variantItemId === 'landing_pad_unloading_bay' ||
-                isCapytorioStorageChest(srcM)
+                isCapytorioStorageChest(srcM) ||
+                isCapytorioResearchLab(srcM)
               ) {
                 const storageSrc =
                   srcM.variantItemId === 'landing_pad_unloading_bay'
                     ? (this.orbitalLogistics?.resolveLinkedStorageAnchor(this, srcM) ?? null)
                     : srcM;
                 if (storageSrc) {
+                  let foundStorageCand = false;
                   for (const k in storageSrc.outputBuffer) {
                     const cand = k as CapytorioItemId;
                     if (
@@ -21674,8 +21797,32 @@ export class CapytorioFactoryEngine {
                       m.pickupLocalZ = defaultReachDist;
                       m.inserterPhase = 'reaching';
                       m.armExtend = 0.05;
+                      foundStorageCand = true;
                       break;
                     }
+                  }
+                  if (
+                    !foundStorageCand &&
+                    this.canExtractInputTrashSpoilage(storageSrc) &&
+                    this.doesInserterAllowItem(m, 'spoilage') &&
+                    this.canInserterAcceptTargetItem(
+                      dstTarget,
+                      dstIsLandingPad,
+                      dstCargoWagon,
+                      dstLoco,
+                      'spoilage',
+                      dropFromGx,
+                      dropFromGz,
+                      undefined,
+                      preferredDropLane
+                    )
+                  ) {
+                    m.targetBeltUid = undefined;
+                    m.pickupLane = 0;
+                    m.pickupLocalX = 0;
+                    m.pickupLocalZ = defaultReachDist;
+                    m.inserterPhase = 'reaching';
+                    m.armExtend = 0.05;
                   }
                 }
               }
@@ -21982,7 +22129,8 @@ export class CapytorioFactoryEngine {
                 srcM.variantItemId === 'cargo_landing_pad' ||
                 srcM.variantItemId === 'space_platform_hub' ||
                 srcM.variantItemId === 'landing_pad_unloading_bay' ||
-                isCapytorioStorageChest(srcM)
+                isCapytorioStorageChest(srcM) ||
+                isCapytorioResearchLab(srcM)
               ) {
                 const storageSrc =
                   srcM.variantItemId === 'landing_pad_unloading_bay'
@@ -21994,6 +22142,7 @@ export class CapytorioFactoryEngine {
                   const isSlotContainer = isSlotTrackedOutputContainer(storageSrc);
                   let chosenCand: CapytorioItemId | null = null;
                   let chosenFreshness: number | undefined = undefined;
+                  let chosenFromInput = false;
                   let bestScore = spoilPrio === 'spoiled_first' ? Infinity : -Infinity;
                   for (const k in storageSrc.outputBuffer) {
                     const cand = k as CapytorioItemId;
@@ -22034,15 +22183,48 @@ export class CapytorioFactoryEngine {
                       }
                     }
                   }
+                  if (
+                    this.canExtractInputTrashSpoilage(storageSrc) &&
+                    (!m.holdingItem || m.holdingItem === 'spoilage') &&
+                    this.doesInserterAllowItem(m, 'spoilage') &&
+                    this.canInserterAcceptTargetItem(
+                      dstTarget,
+                      dstIsLandingPad,
+                      dstCargoWagon,
+                      dstLoco,
+                      'spoilage',
+                      dropFromGx,
+                      dropFromGz,
+                      undefined,
+                      preferredDropLane
+                    )
+                  ) {
+                    if (!chosenCand) {
+                      chosenCand = 'spoilage';
+                      chosenFreshness = undefined;
+                      chosenFromInput = true;
+                    } else if (spoilPrio !== 'none') {
+                      const score = this.scoreInserterSpoilCandidate('spoilage', undefined, spoilPrio);
+                      if (spoilPrio === 'spoiled_first' ? score < bestScore : score > bestScore) {
+                        bestScore = score;
+                        chosenCand = 'spoilage';
+                        chosenFreshness = undefined;
+                        chosenFromInput = true;
+                      }
+                    }
+                  }
                   if (chosenCand) {
                     targetReady = true;
                     if (shouldGrabNow) {
-                      const avail = storageSrc.outputBuffer[chosenCand] ?? 0;
+                      const srcBuf = chosenFromInput
+                        ? storageSrc.inputBuffer
+                        : storageSrc.outputBuffer;
+                      const avail = srcBuf[chosenCand] ?? 0;
                       const take = Math.min(avail, remaining);
                       if (take > 0) {
                         const isSpoil = this.spoilageSystem.isItemSpoilable(chosenCand);
                         let takeFresh = chosenFreshness;
-                        if (isSlotContainer && isSpoil) {
+                        if (!chosenFromInput && isSlotContainer && isSpoil) {
                           this.spoilageSystem.extractFromContainerSlots(
                             CapytorioSpoilageSystem.chestSlotKey(storageSrc.id, chosenCand),
                             chosenCand,
@@ -22072,9 +22254,9 @@ export class CapytorioFactoryEngine {
                         remaining -= take;
                         const nextAvail = avail - take;
                         if (nextAvail <= 0) {
-                          delete storageSrc.outputBuffer[chosenCand];
+                          delete srcBuf[chosenCand];
                         } else {
-                          storageSrc.outputBuffer[chosenCand] = nextAvail;
+                          srcBuf[chosenCand] = nextAvail;
                         }
                       }
                     }
@@ -22955,6 +23137,27 @@ export class CapytorioFactoryEngine {
         : 1.0;
     }
     return mode === 'spoiled_first' ? 2.0 : -0.5;
+  }
+
+  /**
+   * Zero-allocation check for whether an inserter may purge trash `spoilage` created inside
+   * a machine's `inputBuffer` (expired spoilable ingredients or Biochamber `nutrients` fuel),
+   * while never stealing `spoilage` from fuel burners (`heating_tower`, boilers, generators) or
+   * recipes that consume `spoilage` as an active ingredient (`nutrients_from_spoilage`, `burnt_spoilage`, etc.).
+   */
+  private canExtractInputTrashSpoilage(src: CapytorioMachine): boolean {
+    if ((src.inputBuffer.spoilage ?? 0) <= 0) return false;
+    if (isCapytorioMachineFuelBufferItem(src, 'spoilage')) return false;
+    if (src.type === 'assembler') {
+      const rec = RECIPE_BY_ID.get(src.recipeId ?? getDefaultAssemblerRecipeId());
+      if (rec) {
+        for (let i = 0; i < rec.ingredients.length; i++) {
+          if (rec.ingredients[i].item === 'spoilage') return false;
+        }
+      }
+      return true;
+    }
+    return src.variantItemId === 'captive_sausage_dog_kennel' || isCapytorioResearchLab(src);
   }
 
   private canInserterAcceptTargetItem(
@@ -24027,7 +24230,8 @@ export class CapytorioFactoryEngine {
       const effectiveDemandMw =
         baseDemandMw > 0 ? +(baseDemandMw * this.getMachinePowerDemandMult(machine)).toFixed(3) : 0;
       const genBonus = this.getGeneratorPowerBonusMultiplier();
-      const effectiveSupplyMw = +getCapytorioMachinePowerSupplyMw(machine, genBonus, this.solarOutput01).toFixed(3);
+      const effectiveSolar = this.getEffectiveSolarMultiplier();
+      const effectiveSupplyMw = +getCapytorioMachinePowerSupplyMw(machine, genBonus, effectiveSolar).toFixed(3);
       const machineSat01 = doesCapytorioMachineRequireElectricPower(machine)
         ? (machine.powerSatisfaction01 ?? 0)
         : 1.0;
@@ -24050,7 +24254,7 @@ export class CapytorioFactoryEngine {
         }
       } else if (machine.type === 'generator') {
         if (machine.variantItemId === 'solar_panel') {
-          status = this.solarOutput01 > 0.01 ? 'Working' : 'Idle';
+          status = effectiveSolar > 0.0005 ? 'Working' : 'Idle';
         } else if (machine.variantItemId === 'accumulator') {
           status = (machine.powerNetworkId ?? 0) > 0 ? 'Working' : 'Idle';
         } else if (machine.variantItemId === 'nuclear_reactor') {
@@ -24116,9 +24320,23 @@ export class CapytorioFactoryEngine {
           status = machine.holdingItem || machine.inserterPhase !== 'idle_pickup' ? 'Working' : 'Idle';
         }
       } else if (machine.type === 'furnace') {
+        let activeRecycleBaseId: CapytorioItemId | undefined;
+        if (machine.variantItemId === 'recycler') {
+          for (const id in machine.inputBuffer) {
+            if ((machine.inputBuffer[id] ?? 0) >= 1) {
+              const dec = decodeQualityItemKey(id, _decodeKeyScratch);
+              if (!isCapytorioFluidId(dec.itemId)) {
+                activeRecycleBaseId = dec.itemId;
+                break;
+              }
+            }
+          }
+        }
         const furnaceFull =
           machine.variantItemId === 'recycler'
-            ? !this.hasRecyclerOutputRoom(machine)
+            ? activeRecycleBaseId !== undefined
+              ? !this.hasRecyclerOutputRoom(machine, activeRecycleBaseId)
+              : this.isRecyclerOutputAtStackCap(machine)
             : outputTotal >= this.getFurnaceOutputCap(machine);
         status = furnaceFull
           ? 'Full'
@@ -24709,7 +24927,7 @@ export class CapytorioFactoryEngine {
           subtitle = `${fpLabel} Accumulator · ${curMj.toFixed(2)}/${capMj.toFixed(0)} MJ`;
           actionHint = 'Stores surplus solar/grid power (300 kW max) and discharges at night';
         } else if (machineDetail.variantItemId === 'solar_panel') {
-          subtitle = `${fpLabel} Solar · ${formatCapytorioPowerMw(machineDetail.powerSupplyMw)} (${Math.round(this.solarOutput01 * 100)}% sun)`;
+          subtitle = `${fpLabel} Solar · ${formatCapytorioPowerMw(machineDetail.powerSupplyMw)} (${Math.round(this.getEffectiveSolarMultiplier() * 100)}% sun)`;
           actionHint = 'Generates up to 60 kW in daylight; pair with Accumulators for night power';
         } else {
           subtitle = `${fpLabel} Power · ${formatCapytorioPowerMw(machineDetail.powerSupplyMw)}`;
@@ -25221,7 +25439,7 @@ export class CapytorioFactoryEngine {
       powerDemandMw: this.powerDemandMw,
       powerEfficiency: +this.powerEfficiency.toFixed(2),
       unpoweredMachineCount: this.unpoweredMachineCount,
-      solarOutput01: +this.solarOutput01.toFixed(3),
+      solarOutput01: +this.getEffectiveSolarMultiplier().toFixed(3),
       selectedTool: this.selectedTool,
       inspectPipetteMode: this.inspectPipetteMode,
       selectedDir: this.selectedDir,

@@ -1727,23 +1727,31 @@ export function tryGetCachedCapytorioChunkCliffTileIndices(
 
 /**
  * Fast chunk-level scanner returning up to `maxResults` tiles of `resourceId` (e.g. `crude_oil`)
- * nearest to `(centerGx, centerGz)` within `maxRadius` tiles by inspecting each 32x32 chunk's
- * typed `resKind` array directly in expanding chunk rings.
+ * nearest to `(centerGx, centerGz)` within `[minRadius, maxRadius]` tiles by inspecting each 32x32
+ * chunk's typed `resKind` array directly in expanding chunk rings.
  */
 export function findNearestCapytorioResourceTiles(
   resourceId: CapytorioItemId,
   centerGx: number,
   centerGz: number,
   maxRadius: number = 420,
-  maxResults: number = 12
+  maxResults: number = 12,
+  minRadius: number = 0
 ): Array<{ gx: number; gz: number; amount: number; distSq: number }> {
   const rIdx = RESOURCE_ID_TO_INDEX[resourceId];
   if (rIdx === undefined) return [];
+  const safeMaxR = Number.isFinite(maxRadius) ? maxRadius : 0;
+  const safeMinR = Math.max(0, Number.isFinite(minRadius) ? minRadius : 0);
+  if (safeMaxR < 0 || safeMinR > safeMaxR || maxResults <= 0) return [];
   const k = ensureActiveKernel();
   const cCx = Math.floor(centerGx / CHUNK_SIZE);
   const cCz = Math.floor(centerGz / CHUNK_SIZE);
-  const maxChunkR = Math.ceil(maxRadius / CHUNK_SIZE) + 1;
-  const maxDistSq = maxRadius * maxRadius;
+  const maxChunkR = Math.ceil(safeMaxR / CHUNK_SIZE) + 1;
+  // Any tile in chunk ring `cr` has |dx|, |dz| < (cr + 1) * CHUNK_SIZE, so Euclidean dist < sqrt(2) * (cr + 1) * CHUNK_SIZE.
+  // Scaling by CHUNK_SIZE * Math.SQRT2 guarantees zero diagonal tiles with dist >= safeMinR can ever be skipped.
+  const startChunkR = Math.max(0, Math.floor(safeMinR / (CHUNK_SIZE * Math.SQRT2)) - 1);
+  const minDistSq = safeMinR * safeMinR;
+  const maxDistSq = safeMaxR * safeMaxR;
   const found: Array<{ gx: number; gz: number; amount: number; distSq: number }> = [];
 
   const scanChunk = (cx: number, cy: number): void => {
@@ -1763,12 +1771,12 @@ export function findNearestCapytorioResourceTiles(
       const dx = gx - centerGx;
       const dz = gz - centerGz;
       const distSq = dx * dx + dz * dz;
-      if (distSq > maxDistSq) continue;
+      if (distSq < minDistSq || distSq > maxDistSq) continue;
       found.push({ gx, gz, amount: amt, distSq });
     }
   };
 
-  for (let cr = 0; cr <= maxChunkR; cr++) {
+  for (let cr = startChunkR; cr <= maxChunkR; cr++) {
     if (cr === 0) {
       scanChunk(cCx, cCz);
     } else {

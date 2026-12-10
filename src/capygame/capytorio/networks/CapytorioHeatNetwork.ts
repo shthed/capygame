@@ -85,6 +85,7 @@ interface HeatNodeRuntime {
   neighborBonus: number;
   linkedReactors: number;
   active: boolean;
+  activeBurnSec: number;
   outputMw: number;
 }
 
@@ -95,7 +96,11 @@ const HEAT_FUEL_PRIORITY: readonly CapytorioItemId[] = [
   'coal',
   'yuzu_sap',
   'wood',
+  'carbon',
   'orange',
+  'lotus_jelly',
+  'yuzu_mash',
+  'spoilage',
 ];
 
 function tileKeyNum(gx: number, gz: number): number {
@@ -395,6 +400,7 @@ export class CapytorioHeatNetwork {
         neighborBonus: 0,
         linkedReactors: 0,
         active: m.fuelTimer > 0,
+        activeBurnSec: 0,
         outputMw: 0,
       };
       this.nodes.push(node);
@@ -540,33 +546,44 @@ export class CapytorioHeatNetwork {
           m.activeFuelItemId = null;
         }
       } else if (n.kind === 'tower') {
-        if (m.fuelTimer <= 0) {
-          m.activeFuelItemId = null;
-          for (let f = 0; f < HEAT_FUEL_PRIORITY.length; f++) {
-            const fId = HEAT_FUEL_PRIORITY[f];
-            const avail = m.inputBuffer[fId] ?? 0;
-            if (avail >= 1 && isCapytorioChemicalFuelItem(fId)) {
-              m.inputBuffer[fId] = avail - 1;
-              if ((m.inputBuffer[fId] ?? 0) <= 0) delete m.inputBuffer[fId];
-              // Heating tower draws fuel at 40 MW / 2.5 = 16 MW fuel energy rate via shared helper
-              m.fuelTimer = getCapytorioBurnerFuelDurationSec(fId, m);
-              m.activeFuelItemId = fId;
-              break;
+        let remainingDt = safeDt;
+        let activeSec = 0;
+        let guard = 0;
+        while (remainingDt > 1e-9 && guard < 64) {
+          guard++;
+          if (m.fuelTimer <= 1e-9) {
+            m.fuelTimer = 0;
+            m.activeFuelItemId = null;
+            let ignited = false;
+            for (let f = 0; f < HEAT_FUEL_PRIORITY.length; f++) {
+              const fId = HEAT_FUEL_PRIORITY[f];
+              const avail = m.inputBuffer[fId] ?? 0;
+              if (avail >= 1 && isCapytorioChemicalFuelItem(fId)) {
+                m.inputBuffer[fId] = avail - 1;
+                if ((m.inputBuffer[fId] ?? 0) <= 0) delete m.inputBuffer[fId];
+                // Heating tower draws fuel at 40 MW / 2.5 = 16 MW fuel energy rate via shared helper
+                m.fuelTimer = getCapytorioBurnerFuelDurationSec(fId, m);
+                m.activeFuelItemId = fId;
+                ignited = m.fuelTimer > 1e-9;
+                break;
+              }
             }
+            if (!ignited) break;
           }
-        }
-        if (m.fuelTimer > 0) {
-          n.active = true;
-          m.fuelTimer = Math.max(0, m.fuelTimer - safeDt);
-          if (m.fuelTimer <= 0) {
+          const burnDt = Math.min(remainingDt, m.fuelTimer);
+          activeSec += burnDt;
+          m.fuelTimer -= burnDt;
+          remainingDt -= burnDt;
+          if (m.fuelTimer <= 1e-9) {
+            m.fuelTimer = 0;
             m.activeFuelItemId = null;
           }
-        } else {
-          n.active = false;
-          m.activeFuelItemId = null;
         }
+        n.active = activeSec > 0;
+        n.activeBurnSec = activeSec;
       } else {
         n.active = n.tempC >= CAPYTORIO_HEAT_EXCHANGER_MIN_TEMP_C;
+        n.activeBurnSec = 0;
       }
     }
 
@@ -606,7 +623,7 @@ export class CapytorioHeatNetwork {
       } else if (n.kind === 'tower' && n.active) {
         const mw = CAPYTORIO_HEATING_TOWER_POWER_MW * qMult;
         n.outputMw = mw;
-        const deltaC = (mw * safeDt) / n.specificHeatMjPerC;
+        const deltaC = (mw * n.activeBurnSec) / n.specificHeatMjPerC;
         n.tempC = Math.min(CAPYTORIO_MAX_HEAT_TEMP_C, n.tempC + deltaC);
       } else {
         n.outputMw = 0;
@@ -617,9 +634,10 @@ export class CapytorioHeatNetwork {
     const nodeCount = this.nodes.length;
     const scratch =
       nodeCount <= this.tempScratch.length ? this.tempScratch : new Float32Array(nodeCount);
-    const substeps = 4;
-    const subDt = safeDt / substeps;
     const conductance = 28.0; // MJ/(s*C) fast thermal equalization across pipe chains
+    // Explicit Euler CFL stability for 4-neighbor heat pipes (specificHeat >= 1 MJ/C): subDt * conductance * 4 < 2.0
+    const substeps = Math.min(32, Math.max(4, Math.ceil((safeDt * conductance * 4) / 1.6)));
+    const subDt = safeDt / substeps;
 
     for (let s = 0; s < substeps; s++) {
       for (let i = 0; i < nodeCount; i++) {

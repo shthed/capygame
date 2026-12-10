@@ -108,8 +108,10 @@ import type {
   CapytorioSerializedState,
 } from './CapytorioFactoryEngine';
 import type {
+  CapytorioOrbitalRequest,
   CapytorioSpaceLocationId,
   CapytorioSpacePlatformOrbitVisual,
+  CapytorioSpaceRouteStop,
 } from '../space/CapytorioSpaceContracts';
 import type { CapytorioUniverseManager } from './CapytorioUniverseManager';
 import type { Capytorio3DRenderer } from '../render/CapytorioMeshBuilder';
@@ -118,7 +120,13 @@ import type {
   CapytorioMapGenConfig,
 } from '../core/CapytorioMapExchangeCodec';
 import type {
+  CapytorioAutopilotRunner,
   CapytorioAutopilotTutorialKind,
+  CapytorioPlanetAutopilotTutorialKind,
+  CapytorioSpaceShipAutopilotTutorialKind,
+  PlanetTutorialHost,
+  SpaceShipTutorialHost,
+  StarterTutorialHost,
   StarterTutorialSnapshot,
   StarterTutorialSpeed,
 } from '../tutorial/CapytorioTutorialRunnerCore';
@@ -200,6 +208,35 @@ const _charStepInputScratch = {
   dt: 0,
 };
 
+const VALID_CAPYTORIO_TUTORIAL_KINDS: ReadonlySet<string> = new Set<CapytorioAutopilotTutorialKind>([
+  'starter_factory',
+  'coal_power',
+  'science_factory',
+  'red_science',
+  'green_science',
+  'military_science',
+  'blue_science',
+  'purple_science',
+  'yellow_science',
+  'space_science',
+  'logistics_network',
+  'rail_network',
+  'nuclear_power',
+  'lava_world',
+  'zappy_world',
+  'swamp_world',
+  'penguin_world',
+  'space_ship',
+]);
+
+export type CapytorioExtendedTutorialRunnerLoader = (ctx: {
+  tutorialKind: CapytorioPlanetAutopilotTutorialKind | CapytorioSpaceShipAutopilotTutorialKind;
+  engine: CapytorioFactoryEngine;
+  host: StarterTutorialHost;
+  planetHost?: PlanetTutorialHost;
+  spaceShipHost?: SpaceShipTutorialHost;
+}) => Promise<CapytorioAutopilotRunner | null> | CapytorioAutopilotRunner | null;
+
 /**
  * Lazily-loaded Capytorio interaction, smart-drag, blueprint, tutorial, and frame-tick
  * controller extracted from PlayStyleManager so the core engine bundle stays lean (< 340 KB)
@@ -207,6 +244,8 @@ const _charStepInputScratch = {
  */
 export class CapytorioPlayController {
   private readonly host: CapytorioHostBridge;
+  private activeTutorialKind: CapytorioAutopilotTutorialKind | null = null;
+  private extendedTutorialRunnerLoader: CapytorioExtendedTutorialRunnerLoader | null = null;
   private tutorialTravelZoomActive: boolean = false;
   private tutorialUserZoomOverride: boolean = false;
   private tutorialAutoBaseZoomDist: number = TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST;
@@ -1027,6 +1066,20 @@ export class CapytorioPlayController {
     return res;
   }
 
+  public setSpacePlatformSchedule(
+    surfaceId: string,
+    stops: readonly CapytorioSpaceRouteStop[],
+    paused?: boolean
+  ): boolean {
+    const universe = this.host.capytorioUniverse;
+    if (!universe?.spacePlatformEngine) return false;
+    const ok = universe.spacePlatformEngine.setPlatformSchedule(surfaceId, stops, paused);
+    if (ok) {
+      this.markCapytorioDirty();
+    }
+    return ok;
+  }
+
   public renameSpacePlatform(surfaceId: string, name: string): boolean {
     const universe = this.host.capytorioUniverse;
     if (!universe?.spacePlatformEngine) return false;
@@ -1524,10 +1577,273 @@ export class CapytorioPlayController {
     return applied;
   }
 
+  public setExtendedTutorialRunnerLoader(
+    loader: CapytorioExtendedTutorialRunnerLoader | null
+  ): void {
+    this.extendedTutorialRunnerLoader = loader;
+  }
+
+  public buildPlanetTutorialHost(
+    planetId: CapytorioPlanetAutopilotTutorialKind
+  ): PlanetTutorialHost {
+    return {
+      planetId,
+      getActivePlanetId: () => this.physicalSurfaceId,
+      ensurePlanetTierAttached: () => this.ensurePlanetTierAttachedAsync(planetId),
+      placeOverlayTile: (gx, gz, tileId) => {
+        const eng =
+          this.host.capytorioUniverse?.getSurfaceEngine(planetId) ?? this.host.capytorioEngine;
+        if (!eng) return false;
+        const res = eng.placeTileOverlay(tileId, gx, gz, { freeBuild: true });
+        if (res.ok) this.markCapytorioDirty();
+        return res.ok;
+      },
+      isTileLightningProtected: (gx, gz) => {
+        const eng =
+          this.host.capytorioUniverse?.getSurfaceEngine(planetId) ?? this.host.capytorioEngine;
+        return Boolean(eng?.zappyWorldKernel?.isTileLightningProtected(eng, gx, gz));
+      },
+      getStormPhase: () => {
+        const eng =
+          this.host.capytorioUniverse?.getSurfaceEngine(planetId) ?? this.host.capytorioEngine;
+        const z = eng?.zappyWorldKernel;
+        if (!z) return null;
+        const t = z.getTelemetry();
+        return {
+          stormActive: t.stormActive,
+          stormTimeSec: t.stormTimeSec,
+          totalEnergyHarvestedMj: t.totalEnergyHarvestedMj,
+        };
+      },
+      getFrozenMachineCount: () => {
+        const eng =
+          this.host.capytorioUniverse?.getSurfaceEngine(planetId) ?? this.host.capytorioEngine;
+        return eng?.penguinWorldKernel?.getTelemetry().frozenMachineCount ?? 0;
+      },
+      seedStarterImportItems: (items) => {
+        const eng =
+          this.host.capytorioUniverse?.getSurfaceEngine(planetId) ?? this.host.capytorioEngine;
+        if (!eng) return;
+        for (const [id, qty] of Object.entries(items)) {
+          if (typeof qty === 'number' && qty > 0) {
+            eng.addPocketItem(id as CapytorioItemId, Math.floor(qty));
+          }
+        }
+        this.markCapytorioDirty();
+      },
+    };
+  }
+
+  public buildSpaceShipTutorialHost(): SpaceShipTutorialHost {
+    return {
+      ensureSpaceTierAttached: () => this.ensureSpaceTierAttachedAsync(),
+      listPlatforms: () => this.host.capytorioUniverse?.spacePlatformEngine?.listPlatforms() ?? [],
+      ensureOrCreateTransportPlatform: (name: string) => {
+        const universe = this.host.capytorioUniverse;
+        const rt: CapytorioRuntimeBundle | null = this.host.capytorioRuntime ?? null;
+        if (!universe?.spacePlatformEngine || !rt) return null;
+        const existing = universe.spacePlatformEngine.listPlatforms();
+        const trimmedName = name.trim();
+        // Adopt an existing platform matching name, or an existing dedicated transport platform
+        // (preserving PR 2's stationary space_platform_1 White Science station).
+        const matched =
+          existing.find((p) => p.name === trimmedName) ??
+          existing.find((p) => p.surfaceId !== 'space_platform_1');
+        if (matched) {
+          const eng = universe.getSurfaceEngine(matched.surfaceId);
+          if (eng) {
+            return { surfaceId: matched.surfaceId, engine: eng };
+          }
+        }
+        const capysEngine =
+          universe.getSurfaceEngine('capys_world') ??
+          universe.getSurfaceEngine(this.physicalSurfaceId) ??
+          this.host.capytorioEngine;
+        if (!capysEngine) return null;
+        const created = universe.spacePlatformEngine.createPlatformFromStarterPack(
+          'capys_world',
+          universe,
+          this.createPlatformSurfaceEngineFactory(capysEngine, universe, rt),
+          trimmedName || 'Capy Transport Ship',
+          this.host.capytorioStepCallbacks
+        );
+        this.markCapytorioDirty();
+        return { surfaceId: created.snapshot.surfaceId, engine: created.engine };
+      },
+      renamePlatform: (surfaceId: string, name: string) => this.renameSpacePlatform(surfaceId, name),
+      hasFoundationAt: (surfaceId: string, gx: number, gz: number, width = 1, height = 1) =>
+        this.host.capytorioUniverse?.spacePlatformEngine?.hasFoundationAt(
+          surfaceId,
+          gx,
+          gz,
+          width,
+          height
+        ) ?? false,
+      placeFoundationTile: (surfaceId: string, gx: number, gz: number) => {
+        const ok =
+          this.host.capytorioUniverse?.spacePlatformEngine?.placeFoundationTile(surfaceId, gx, gz) ??
+          false;
+        if (ok) this.markCapytorioDirty();
+        return ok;
+      },
+      setPlatformOrbitalRequests: (
+        surfaceId: string,
+        requests: ReadonlyArray<CapytorioOrbitalRequest>
+      ) => {
+        const ok =
+          this.host.capytorioUniverse?.spacePlatformEngine?.setPlatformOrbitalRequests(
+            surfaceId,
+            requests.map((r) => ({ ...r }))
+          ) ?? false;
+        if (ok) this.markCapytorioDirty();
+        return ok;
+      },
+      setLandingPadOrbitalRequests: (
+        requests: ReadonlyArray<CapytorioOrbitalRequest>,
+        padGx?: number,
+        padGz?: number
+      ) => {
+        const universe = this.host.capytorioUniverse;
+        // Always resolve the physical planetary surface (never the remote-viewed space platform)
+        const planetEng =
+          universe?.getSurfaceEngine(this.physicalSurfaceId) ??
+          universe?.getSurfaceEngine('capys_world') ??
+          this.host.capytorioEngine;
+        if (!planetEng) return false;
+        let pad =
+          typeof padGx === 'number' && typeof padGz === 'number'
+            ? planetEng.getMachineAt(padGx, padGz)
+            : null;
+        if (!pad || pad.variantItemId !== 'cargo_landing_pad') {
+          const machines = planetEng.getMachineListReadonly();
+          pad = null;
+          for (let i = 0; i < machines.length; i++) {
+            if (machines[i].variantItemId === 'cargo_landing_pad') {
+              pad = machines[i];
+              break;
+            }
+          }
+        }
+        if (!pad || pad.variantItemId !== 'cargo_landing_pad') return false;
+        pad.orbitalRequests = requests.map((r) => ({ ...r }));
+        this.markCapytorioDirty();
+        return true;
+      },
+      launchSiloCargo: (siloGx: number, siloGz: number, targetPlatformId?: string) => {
+        const universe = this.host.capytorioUniverse;
+        const rt: CapytorioRuntimeBundle | null = this.host.capytorioRuntime ?? null;
+        // Resolve the physical planetary engine so silo launches work even while Remote View is active on the ship
+        const planetEng =
+          universe?.getSurfaceEngine(this.physicalSurfaceId) ??
+          universe?.getSurfaceEngine('capys_world') ??
+          this.host.capytorioEngine;
+        if (!planetEng || !universe?.spacePlatformEngine || !planetEng.orbitalLogistics || !rt) {
+          return false;
+        }
+        const silo = planetEng.getMachineAt(siloGx, siloGz);
+        if (!silo || silo.variantItemId !== 'rocket_silo') return false;
+        const siloState = planetEng.orbitalLogistics.ensureSiloState(silo);
+        if (targetPlatformId !== undefined) {
+          siloState.targetPlatformId = targetPlatformId;
+        }
+        if (siloState.phase === 'building') {
+          siloState.rocketPartsBuilt = Math.max(siloState.rocketPartsBuilt, 100);
+          planetEng.orbitalLogistics.ensureSiloState(silo);
+          if (siloState.phase === 'building') {
+            siloState.phase = 'ready';
+          }
+        }
+        const res = planetEng.orbitalLogistics.launchSilo(
+          planetEng,
+          silo,
+          universe.spacePlatformEngine,
+          universe,
+          this.createPlatformSurfaceEngineFactory(planetEng, universe, rt),
+          this.host.capytorioStepCallbacks
+        );
+        if (res.ok) {
+          AudioService.playJump();
+          this.markCapytorioDirty();
+        }
+        return res.ok;
+      },
+      setPlatformDestination: (surfaceId: string, destPlanetId: CapytorioSpaceLocationId | null) =>
+        this.setSpacePlatformDestination(surfaceId, destPlanetId).ok,
+      setPlatformSchedule: (
+        surfaceId: string,
+        stops: ReadonlyArray<CapytorioSpaceRouteStop>,
+        paused?: boolean
+      ) => this.setSpacePlatformSchedule(surfaceId, stops, paused),
+      getPlatformSnapshot: (surfaceId: string) =>
+        this.host.capytorioUniverse?.spacePlatformEngine?.getPlatform(surfaceId) ?? null,
+      openRemoteViewSurface: (surfaceId: string) => this.openRemoteViewSurface(surfaceId).ok,
+      closeRemoteViewSurface: () => this.exitRemoteView(),
+    };
+  }
+
+  private hasPlanetKernelAttached(
+    engine: CapytorioFactoryEngine | null | undefined,
+    planetId: CapytorioPlanetAutopilotTutorialKind
+  ): boolean {
+    if (!engine) return false;
+    if (planetId === 'lava_world') return Boolean(engine.lavaWorldKernel);
+    if (planetId === 'zappy_world') return Boolean(engine.zappyWorldKernel);
+    if (planetId === 'swamp_world') return Boolean(engine.swampWorldKernel);
+    return Boolean(engine.penguinWorldKernel);
+  }
+
+  private async preparePlanetTutorialSurfaceAsync(
+    planetId: CapytorioPlanetAutopilotTutorialKind
+  ): Promise<CapytorioFactoryEngine | null> {
+    await this.ensurePlanetTierAttachedAsync(planetId);
+    if (this.host.disposed) return null;
+    this.switchCapytorioPlanetSurface(planetId);
+    const activeEng =
+      this.host.capytorioUniverse?.getSurfaceEngine(planetId) ?? this.host.capytorioEngine;
+    // Guarantee kernel attachment even when a newly created surface engine came from a mock/headless harness
+    if (activeEng && !this.hasPlanetKernelAttached(activeEng, planetId)) {
+      await this.ensurePlanetTierAttachedAsync(planetId);
+    }
+    return this.host.capytorioUniverse?.getSurfaceEngine(planetId) ?? this.host.capytorioEngine ?? null;
+  }
+
+  private async loadExtendedTutorialRunner(ctx: {
+    tutorialKind: CapytorioPlanetAutopilotTutorialKind | CapytorioSpaceShipAutopilotTutorialKind;
+    engine: CapytorioFactoryEngine;
+    host: StarterTutorialHost;
+    planetHost?: PlanetTutorialHost;
+    spaceShipHost?: SpaceShipTutorialHost;
+  }): Promise<CapytorioAutopilotRunner | null> {
+    if (this.extendedTutorialRunnerLoader) {
+      return await this.extendedTutorialRunnerLoader(ctx);
+    }
+    if (ctx.tutorialKind === 'lava_world' && ctx.planetHost) {
+      const mod = await import('../tutorial/planets/lava/CapytorioLavaTutorialRunner');
+      return new mod.CapytorioLavaTutorialRunner(ctx.engine, ctx.host, ctx.planetHost);
+    }
+    if (ctx.tutorialKind === 'zappy_world' && ctx.planetHost) {
+      const mod = await import('../tutorial/planets/zappy/CapytorioZappyTutorialRunner');
+      return new mod.CapytorioZappyTutorialRunner(ctx.engine, ctx.host, ctx.planetHost);
+    }
+    if (ctx.tutorialKind === 'swamp_world' && ctx.planetHost) {
+      const mod = await import('../tutorial/planets/swamp/CapytorioSwampTutorialRunner');
+      return new mod.CapytorioSwampTutorialRunner(ctx.engine, ctx.host, ctx.planetHost);
+    }
+    if (ctx.tutorialKind === 'penguin_world' && ctx.planetHost) {
+      const mod = await import('../tutorial/planets/penguin/CapytorioPenguinTutorialRunner');
+      return new mod.CapytorioPenguinTutorialRunner(ctx.engine, ctx.host, ctx.planetHost);
+    }
+    return null;
+  }
+
   public async startCapytorioStarterTutorial(
     tutorialKind: CapytorioAutopilotTutorialKind = 'starter_factory'
   ): Promise<StarterTutorialSnapshot | null> {
     if (this.host.disposed) return null;
+    // Strict runtime whitelist guard: unknown launch targets fail safely with zero side effects
+    if (!VALID_CAPYTORIO_TUTORIAL_KINDS.has(tutorialKind)) {
+      return null;
+    }
     const seq = ++this.host.capytorioStarterTutorialStartSeq;
     const isCoalPower = tutorialKind === 'coal_power';
     const scienceFocus:
@@ -1564,11 +1880,20 @@ export class CapytorioPlayController {
       tutorialKind === 'nuclear_power'
         ? tutorialKind
         : null;
+    const planetKind: CapytorioPlanetAutopilotTutorialKind | null =
+      tutorialKind === 'lava_world' ||
+      tutorialKind === 'zappy_world' ||
+      tutorialKind === 'swamp_world' ||
+      tutorialKind === 'penguin_world'
+        ? tutorialKind
+        : null;
+    const isSpaceShip = tutorialKind === 'space_ship';
     const isBioWorld = tutorialKind === 'bio_world';
 
     if (this.host.capytorioStarterTutorial) {
       this.host.capytorioStarterTutorial.stop();
       this.host.capytorioStarterTutorial = null;
+      this.activeTutorialKind = null;
     }
 
     // Disembark any drivable vehicle before starting Autopilot tutorials
@@ -1605,7 +1930,7 @@ export class CapytorioPlayController {
     );
     this.tutorialBuildZoomDist = this.tutorialAutoBaseZoomDist;
 
-    const host = {
+    const host: StarterTutorialHost = {
       getHeroLocalPos: (out: { x: number; z: number }) => {
         out.x = this.host.heroLocalPos.x;
         out.z = this.host.heroLocalPos.z;
@@ -1664,10 +1989,20 @@ export class CapytorioPlayController {
                   ? snap.actionDetail || 'Trains & Rail Online — Automatic ore shuttle is running!'
                   : systemsKind === 'nuclear_power'
                     ? snap.actionDetail || 'Nuclear Power Online — Twin 5x5 reactors generating 500°C steam!'
-                    : isBioWorld
-                      ? snap.actionDetail ||
-                        'Living Bio-World Online — Bees, Honey Hive, Bandana Workshop & Sausage-Dog Miner active!'
-                      : 'Starter Factory Online — Gears, Belts & Inserters are running live!'
+                    : planetKind === 'lava_world'
+                      ? snap.actionDetail || 'Lava World Online — Foundries forging Metallurgic Science!'
+                      : planetKind === 'zappy_world'
+                        ? snap.actionDetail || 'Zappy World Online — Lightning grid powering Electromagnetic Science!'
+                        : planetKind === 'swamp_world'
+                          ? snap.actionDetail || 'Swamp World Online — Biochambers brewing Agricultural Science!'
+                          : planetKind === 'penguin_world'
+                            ? snap.actionDetail || 'Penguin World Online — Heated Cryogenic Plants crafting Science!'
+                            : isSpaceShip
+                              ? snap.actionDetail || 'Transport Ship Online — Interplanetary schedule running live!'
+                              : isBioWorld
+                                ? snap.actionDetail ||
+                                  'Living Bio-World Online — Bees, Honey Hive, Bandana Workshop & Sausage-Dog Miner active!'
+                                : 'Starter Factory Online — Gears, Belts & Inserters are running live!'
         );
       },
     };
@@ -1711,61 +2046,129 @@ export class CapytorioPlayController {
       },
     };
 
-    const [engine, runner] = isCoalPower
-      ? await Promise.all([
-          this.host.ensureCapytorioLoaded(),
-          import('../tutorial/CapytorioCoalPowerTutorialRunner'),
-        ]).then(([eng, mod]) => [eng, eng ? new mod.CapytorioCoalPowerTutorialRunner(eng, host) : null] as const)
-      : isScience
+    let engine: CapytorioFactoryEngine | null = null;
+    let runner: CapytorioAutopilotRunner | null = null;
+
+    if (planetKind !== null) {
+      const loadedEng = await this.host.ensureCapytorioLoaded();
+      if (!loadedEng || this.host.disposed || seq !== this.host.capytorioStarterTutorialStartSeq) {
+        return null;
+      }
+      engine = await this.preparePlanetTutorialSurfaceAsync(planetKind);
+      if (!engine || this.host.disposed || seq !== this.host.capytorioStarterTutorialStartSeq) {
+        return null;
+      }
+      const planetHost = this.buildPlanetTutorialHost(planetKind);
+      runner = await this.loadExtendedTutorialRunner({
+        tutorialKind: planetKind,
+        engine,
+        host,
+        planetHost,
+      });
+    } else if (isSpaceShip) {
+      const loadedEng = await this.host.ensureCapytorioLoaded();
+      if (!loadedEng || this.host.disposed || seq !== this.host.capytorioStarterTutorialStartSeq) {
+        return null;
+      }
+      if (this.remoteViewActive) {
+        this.exitRemoteView();
+      }
+      if (this.physicalSurfaceId !== 'capys_world' && this.host.capytorioRuntime) {
+        this.switchCapytorioPlanetSurface('capys_world');
+      }
+      await this.ensureSpaceTierAttachedAsync();
+      if (this.host.disposed || seq !== this.host.capytorioStarterTutorialStartSeq) {
+        return null;
+      }
+      engine =
+        this.host.capytorioUniverse?.getSurfaceEngine('capys_world') ??
+        this.host.capytorioEngine ??
+        loadedEng;
+      const spaceShipHost = this.buildSpaceShipTutorialHost();
+      runner = await this.loadExtendedTutorialRunner({
+        tutorialKind: 'space_ship',
+        engine,
+        host,
+        spaceShipHost,
+      });
+    } else {
+      // Capys World tutorials: ensure Remote View exits and physical surface returns to capys_world
+      if (this.remoteViewActive) {
+        this.exitRemoteView();
+      }
+      if (this.physicalSurfaceId !== 'capys_world' && this.host.capytorioRuntime) {
+        this.switchCapytorioPlanetSurface('capys_world');
+      }
+      const pair = isCoalPower
         ? await Promise.all([
             this.host.ensureCapytorioLoaded(),
-            import('../tutorial/CapytorioTutorialScienceRunner'),
-          ]).then(([eng, mod]) => [
-            eng,
-            eng
-              ? new mod.CapytorioTutorialScienceRunner(eng, host, {
-                  focusScience: scienceFocus,
-                  orbitalHost,
-                })
-              : null,
-          ] as const)
-        : systemsKind !== null
+            import('../tutorial/CapytorioCoalPowerTutorialRunner'),
+          ]).then(
+            ([eng, mod]) =>
+              [eng, eng ? new mod.CapytorioCoalPowerTutorialRunner(eng, host) : null] as const
+          )
+        : isScience
           ? await Promise.all([
-              this.host.ensureCapytorioLoaded().then(async (eng) => {
-                if (eng && systemsKind === 'rail_network') {
-                  await this.ensureRailsTierAttachedAsync();
-                }
-                return eng;
-              }),
-              import('../tutorial/systems/CapytorioSystemsTutorialRunner'),
-            ]).then(([eng, mod]) => [
-              eng,
-              eng
-                ? new mod.CapytorioSystemsTutorialRunner(eng, host, {
-                    kind: systemsKind,
-                    railHost:
-                      systemsKind === 'rail_network'
-                        ? {
-                            ensureRailsTierAttached: () => this.ensureRailsTierAttachedAsync(),
-                            getRailNetwork: () => this.host.capytorioEngine?.railNetwork ?? null,
-                            getRailPlanner: () => this.host.capytorioEngine?.railPlanner ?? null,
-                          }
-                        : undefined,
-                  })
-                : null,
-            ] as const)
-          : isBioWorld
+              this.host.ensureCapytorioLoaded(),
+              import('../tutorial/CapytorioTutorialScienceRunner'),
+            ]).then(
+              ([eng, mod]) =>
+                [
+                  eng,
+                  eng
+                    ? new mod.CapytorioTutorialScienceRunner(eng, host, {
+                        focusScience: scienceFocus,
+                        orbitalHost,
+                      })
+                    : null,
+                ] as const
+            )
+          : systemsKind !== null
             ? await Promise.all([
-                this.host.ensureCapytorioLoaded(),
-                import('../tutorial/bio/CapytorioBioWorldTutorialRunner'),
-              ]).then(([eng, mod]) => [
-                eng,
-                eng ? new mod.CapytorioBioWorldTutorialRunner(eng, host) : null,
-              ] as const)
-            : await Promise.all([
-                this.host.ensureCapytorioLoaded(),
-                import('../tutorial/CapytorioStarterTutorialRunner'),
-              ]).then(([eng, mod]) => [eng, eng ? new mod.CapytorioStarterTutorialRunner(eng, host) : null] as const);
+                this.host.ensureCapytorioLoaded().then(async (eng) => {
+                  if (eng && systemsKind === 'rail_network') {
+                    await this.ensureRailsTierAttachedAsync();
+                  }
+                  return eng;
+                }),
+                import('../tutorial/systems/CapytorioSystemsTutorialRunner'),
+              ]).then(
+                ([eng, mod]) =>
+                  [
+                    eng,
+                    eng
+                      ? new mod.CapytorioSystemsTutorialRunner(eng, host, {
+                          kind: systemsKind,
+                          railHost:
+                            systemsKind === 'rail_network'
+                              ? {
+                                  ensureRailsTierAttached: () => this.ensureRailsTierAttachedAsync(),
+                                  getRailNetwork: () => this.host.capytorioEngine?.railNetwork ?? null,
+                                  getRailPlanner: () => this.host.capytorioEngine?.railPlanner ?? null,
+                                }
+                              : undefined,
+                        })
+                      : null,
+                  ] as const
+              )
+            : isBioWorld
+              ? await Promise.all([
+                  this.host.ensureCapytorioLoaded(),
+                  import('../tutorial/bio/CapytorioBioWorldTutorialRunner'),
+                ]).then(([eng, mod]) => [
+                  eng,
+                  eng ? new mod.CapytorioBioWorldTutorialRunner(eng, host) : null,
+                ] as const)
+              : await Promise.all([
+                  this.host.ensureCapytorioLoaded(),
+                  import('../tutorial/CapytorioStarterTutorialRunner'),
+                ]).then(
+                  ([eng, mod]) =>
+                    [eng, eng ? new mod.CapytorioStarterTutorialRunner(eng, host) : null] as const
+                );
+      engine = pair[0];
+      runner = pair[1];
+    }
 
     if (this.host.disposed || !engine || !runner || seq !== this.host.capytorioStarterTutorialStartSeq) {
       return null;
@@ -1777,6 +2180,7 @@ export class CapytorioPlayController {
     resetTutorialInteractiveProximityState(this.tutorialProximityState);
     engine.clearInspection();
     this.ensureTutorialInspectToolActive();
+    this.activeTutorialKind = tutorialKind;
     this.host.capytorioStarterTutorial = runner;
     const snap = runner.start();
     if (isBioWorld && snap.status !== 'blocked') {
@@ -1785,6 +2189,7 @@ export class CapytorioPlayController {
     if (isCoalPower && snap.status === 'blocked') {
       // End Coal Power Tutorial cleanly on maps missing Water or Coal
       this.host.capytorioStarterTutorial = null;
+      this.activeTutorialKind = null;
       runner.stop();
       this.host.emitCapytorioSnapshot();
       return snap;
@@ -1871,6 +2276,7 @@ export class CapytorioPlayController {
       this.host.capytorioStarterTutorial.stop();
       this.host.capytorioStarterTutorial = null;
     }
+    this.activeTutorialKind = null;
     if (this.host.capytorioEngine) {
       this.host.capytorioEngine.bioTutorialActive = false;
     }
@@ -6333,7 +6739,20 @@ export class CapytorioPlayController {
     }
 
     if (this.remoteViewActive || isDrivingAny) {
-      // Remote View camera panning or Vehicle / Train kinematics (stepped inside capytorioEngine.step()); skip on-foot walk/swim
+      // Remote View camera panning or Vehicle / Train kinematics (stepped inside capytorioEngine.step()); skip on-foot walk/swim.
+      // Keep Space Ship / Space Platform autopilot tutorials ticking cleanly while in Remote View (zero per-frame allocations).
+      if (
+        this.remoteViewActive &&
+        !isDrivingAny &&
+        tutorialActive &&
+        tutorialRunner &&
+        (this.activeTutorialKind === 'space_ship' ||
+          this.viewedSurfaceId.startsWith('space_platform'))
+      ) {
+        profSubStart('capy_tutorial_tick');
+        tutorialRunner.tick(dt);
+        profSubEnd('capy_tutorial_tick');
+      }
     } else if (this.host.heroTunnelTransit.active) {
       if (this.heroPathActive) this.cancelHeroPath();
       // Underground belt transit drives heroLocalPos smoothly at exact item speed below
@@ -7596,7 +8015,9 @@ export class CapytorioPlayController {
     const activeTutorialSimSpeed = this.host.capytorioStarterTutorial?.isRunning()
       ? this.host.capytorioStarterTutorial.getSpeed()
       : 1;
-    // Never overwrite constant orbital solar % on space_platform_* surfaces with Capys World day/night cycle
+    // Keep planetary solarOutput01 strictly diurnal [0..1]; CapytorioFactoryEngine.getEffectiveSolarMultiplier()
+    // applies surfaceProperties.solarPowerOnSurfacePct / 100 in one place (zero double-scaling), while
+    // space_platform_* retains its constant orbital solar multiplier.
     if (!this.host.capytorioEngine.surfaceId.startsWith('space_platform')) {
       this.host.capytorioEngine.solarOutput01 = this.host.worldEnv?.getSolarOutput01() ?? 1.0;
     }

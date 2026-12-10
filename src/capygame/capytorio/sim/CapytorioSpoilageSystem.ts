@@ -893,8 +893,8 @@ export class CapytorioSpoilageSystem {
     'programmable_speaker',
     'display_panel',
     'land_mine',
-    'steam_engine',
-    'steam_turbine',
+    // Note: fuel-burning generators ('steam_engine', 'steam_turbine', default generator)
+    // can hold spoilable fuels in inputBuffer and are intentionally NOT listed here.
     'heat_exchanger',
     'fusion_generator',
   ]);
@@ -924,7 +924,10 @@ export class CapytorioSpoilageSystem {
       return;
     }
 
-    // Passive non-inventory entities (poles, pipes, walls, solar panels, steam engines, etc.) never hold spoilable buffers
+    // Passive non-inventory entities (poles, pipes, walls, solar panels, accumulators,
+    // heat_exchanger, fusion_generator, etc.) never hold spoilable buffers.
+    // Fuel-burning generators (steam_engine, steam_turbine, default generator) and reactors
+    // are intentionally excluded from NON_INVENTORY_VARIANTS so spoilable fuels in inputBuffer still step.
     if (
       m.variantItemId !== undefined &&
       CapytorioSpoilageSystem.NON_INVENTORY_VARIANTS.has(m.variantItemId)

@@ -17,7 +17,9 @@ import {
 import {
   STARTER_TUTORIAL_SPEEDS,
   isBioWorldAutopilotTutorialId,
+  isPlanetAutopilotTutorialId,
   isScienceAutopilotTutorialId,
+  isSpaceShipAutopilotTutorialId,
   isSystemsAutopilotTutorialId,
   type CapytorioAutopilotTutorialKind,
   type StarterTutorialSnapshot,
@@ -53,6 +55,16 @@ export function getDirectorBarAccessibleTitle(
       return 'Trains & Rail Tutorial';
     case 'nuclear_power':
       return 'Nuclear Power Tutorial';
+    case 'lava_world':
+      return 'Lava World Tutorial';
+    case 'zappy_world':
+      return 'Zappy World Tutorial';
+    case 'swamp_world':
+      return 'Swamp World Tutorial';
+    case 'penguin_world':
+      return 'Penguin World Tutorial';
+    case 'space_ship':
+      return 'Space Platform Transport Ship Tutorial';
     case 'bio_world':
       return 'Living Bio-World Tutorial';
     default:
@@ -67,6 +79,8 @@ function getDirectorBarCloseLabel(
   if (
     isScienceAutopilotTutorialId(tutorialId) ||
     isSystemsAutopilotTutorialId(tutorialId) ||
+    isPlanetAutopilotTutorialId(tutorialId) ||
+    isSpaceShipAutopilotTutorialId(tutorialId) ||
     isBioWorldAutopilotTutorialId(tutorialId)
   ) {
     return `Close ${getDirectorBarAccessibleTitle(tutorialId)}`;
@@ -132,6 +146,8 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   const isCoalPower = snapshot.tutorialId === 'coal_power';
   const isScience = isScienceAutopilotTutorialId(snapshot.tutorialId);
   const isSystems = isSystemsAutopilotTutorialId(snapshot.tutorialId);
+  const isPlanet = isPlanetAutopilotTutorialId(snapshot.tutorialId);
+  const isSpaceShip = isSpaceShipAutopilotTutorialId(snapshot.tutorialId);
   const isBioWorld = isBioWorldAutopilotTutorialId(snapshot.tutorialId);
   const accessibleTitle = getDirectorBarAccessibleTitle(snapshot.tutorialId);
   const closeButtonLabel = getDirectorBarCloseLabel(snapshot.tutorialId);
@@ -139,6 +155,8 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   const coalTel = snapshot.coalPower ?? null;
   const sciTel = snapshot.science ?? null;
   const sysTel = snapshot.systems ?? null;
+  const planetTel = snapshot.planet ?? null;
+  const shipTel = snapshot.spaceShip ?? null;
   const bioTel = snapshot.bioWorld ?? null;
   const totalOutputs =
     snapshot.production.ironGear +
@@ -152,6 +170,8 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   const showCoalTelemetry = !isBlocked && isCoalPower && coalTel !== null;
   const showScienceTelemetry = !isBlocked && isScience && sciTel !== null;
   const showSystemsTelemetry = !isBlocked && isSystems && sysTel !== null;
+  const showPlanetTelemetry = !isBlocked && isPlanet && planetTel !== null;
+  const showSpaceShipTelemetry = !isBlocked && isSpaceShip && shipTel !== null;
   const showBioWorldTelemetry = !isBlocked && isBioWorld && bioTel !== null;
   const canTogglePhases = !isBlocked && Array.isArray(snapshot.phaseTitles) && snapshot.phaseTitles.length > 0;
   const actionThought = (snapshot.actionThought ?? '').trim();
@@ -605,6 +625,234 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                     <span>
                       {sysTel.autoQueuePrereqsActive
                         ? `Queuing ${sysTel.techGateTitle ?? 'Systems'} Prereqs...`
+                        : 'Queue Prereqs'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {showPlanetTelemetry && planetTel && (
+            <div
+              data-testid="autopilot-planet-strip"
+              className="flex flex-wrap items-center gap-1 text-[10px] font-mono pt-0.5"
+            >
+              <span
+                className={`px-1.5 py-0.5 rounded border ${
+                  planetTel.sciencePackCount > 0
+                    ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200 font-semibold'
+                    : 'bg-zinc-900/80 border-white/10 text-zinc-300'
+                }`}
+              >
+                {planetTel.sciencePackLabel} {Math.max(0, Math.floor(planetTel.sciencePackCount))}
+              </span>
+              {typeof planetTel.solarPct === 'number' && Number.isFinite(planetTel.solarPct) && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/30 text-amber-200">
+                  Solar {Math.round(planetTel.solarPct)}%
+                </span>
+              )}
+              {typeof planetTel.powerEfficiencyPct === 'number' &&
+                Number.isFinite(planetTel.powerEfficiencyPct) && (
+                  <span className="px-1.5 py-0.5 rounded bg-zinc-900/80 border border-white/10 text-zinc-200">
+                    Power {Math.round(planetTel.powerEfficiencyPct)}%
+                  </span>
+                )}
+              {typeof planetTel.foundryCount === 'number' && (
+                <span className="px-1.5 py-0.5 rounded bg-orange-500/15 border border-orange-400/30 text-orange-200">
+                  Foundries {Math.max(0, Math.floor(planetTel.foundryCount))}
+                </span>
+              )}
+              {typeof planetTel.lightningProtectedPct === 'number' && (
+                <span className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/30 text-violet-200">
+                  Shield {Math.round(planetTel.lightningProtectedPct)}%
+                </span>
+              )}
+              {typeof planetTel.stormActive === 'boolean' && (
+                <span
+                  className={`px-1.5 py-0.5 rounded border ${
+                    planetTel.stormActive
+                      ? 'bg-cyan-500/20 border-cyan-400/35 text-cyan-100'
+                      : 'bg-zinc-900/80 border-white/10 text-zinc-400'
+                  }`}
+                >
+                  {planetTel.stormActive ? 'Storm' : 'Calm'}
+                </span>
+              )}
+              {typeof planetTel.biochamberCount === 'number' && (
+                <span className="px-1.5 py-0.5 rounded bg-lime-500/15 border border-lime-400/30 text-lime-200">
+                  Biochambers {Math.max(0, Math.floor(planetTel.biochamberCount))}
+                </span>
+              )}
+              {typeof planetTel.spoilagePurgedCount === 'number' && (
+                <span className="px-1.5 py-0.5 rounded bg-zinc-900/80 border border-white/10 text-zinc-300">
+                  Purged {Math.max(0, Math.floor(planetTel.spoilagePurgedCount))}
+                </span>
+              )}
+              {typeof planetTel.frozenMachineCount === 'number' && (
+                <span
+                  className={`px-1.5 py-0.5 rounded border ${
+                    planetTel.frozenMachineCount === 0
+                      ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200'
+                      : 'bg-rose-500/15 border-rose-400/30 text-rose-200 font-semibold'
+                  }`}
+                >
+                  Frozen {Math.max(0, Math.floor(planetTel.frozenMachineCount))}
+                </span>
+              )}
+              {typeof planetTel.fusionOutputMw === 'number' &&
+                Number.isFinite(planetTel.fusionOutputMw) && (
+                  <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-sky-200">
+                    Fusion {planetTel.fusionOutputMw.toFixed(1)} MW
+                  </span>
+                )}
+            </div>
+          )}
+
+          {showPlanetTelemetry && planetTel && planetTel.awaitingTech && (
+            <div
+              data-testid="autopilot-planet-tech-gate"
+              className="mt-1 rounded-md bg-amber-500/10 border border-amber-400/25 px-2 py-1.5 space-y-1.5"
+            >
+              <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono">
+                {(planetTel.pendingPrereqs ?? []).map((p) => (
+                  <span
+                    key={p.techId}
+                    className={`px-1.5 py-0.5 rounded border ${
+                      p.unlocked
+                        ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200'
+                        : p.active
+                          ? 'bg-amber-400/20 border-amber-300/45 text-amber-100 font-semibold'
+                          : 'bg-zinc-900/80 border-white/10 text-zinc-400'
+                    }`}
+                  >
+                    {p.unlocked ? '✓ ' : p.active ? '▶ ' : ''}
+                    {p.label}
+                  </span>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {onOpenTechDrawer && (
+                  <button
+                    type="button"
+                    data-testid="autopilot-open-tech-btn"
+                    onClick={() => {
+                      AudioService.playUiClick('select');
+                      onOpenTechDrawer();
+                    }}
+                    className="px-2 py-1 rounded text-[11px] font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-white/12 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <FlaskConical className="w-3 h-3 text-amber-300" />
+                    <span>Open Tech (T)</span>
+                  </button>
+                )}
+                {handleQueuePrereqs && (
+                  <button
+                    type="button"
+                    data-testid="autopilot-queue-prereqs-btn"
+                    onClick={() => {
+                      AudioService.playUiClick('select');
+                      handleQueuePrereqs();
+                    }}
+                    className="px-2 py-1 rounded text-[11px] font-semibold bg-amber-400/20 hover:bg-amber-400/30 text-amber-100 border border-amber-300/35 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <span>
+                      {planetTel.autoQueuePrereqsActive
+                        ? `Queuing ${planetTel.techGateTitle ?? 'Planet'} Prereqs...`
+                        : 'Queue Prereqs'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {showSpaceShipTelemetry && shipTel && (
+            <div
+              data-testid="autopilot-spaceship-strip"
+              className="flex flex-wrap items-center gap-1 text-[10px] font-mono pt-0.5"
+            >
+              <span className="px-1.5 py-0.5 rounded bg-zinc-900/80 border border-white/10 text-zinc-200">
+                Hull {Math.max(0, Math.floor(shipTel.foundationCount))}
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/30 text-amber-200">
+                Solar {Math.round(shipTel.solarPowerPct)}%
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-sky-200">
+                Thrusters {Math.max(0, Math.floor(shipTel.thrusterCount))}
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-emerald-200">
+                Turrets {Math.max(0, Math.floor(shipTel.turretCount))}
+              </span>
+              <span
+                className={`px-1.5 py-0.5 rounded border ${
+                  shipTel.inTransit
+                    ? 'bg-cyan-500/20 border-cyan-400/35 text-cyan-100 font-semibold'
+                    : 'bg-zinc-900/80 border-white/10 text-zinc-200'
+                }`}
+              >
+                {shipTel.inTransit
+                  ? `In Transit ${Math.round(shipTel.transitProgressPct)}% · ${Math.round(shipTel.velocityKmPerSec)} km/s`
+                  : `Orbit: ${shipTel.locationLabel}`}
+              </span>
+              {shipTel.scheduleStops > 0 && (
+                <span className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/30 text-violet-200">
+                  Stops {Math.max(0, Math.floor(shipTel.scheduleStops))}
+                </span>
+              )}
+            </div>
+          )}
+
+          {showSpaceShipTelemetry && shipTel && shipTel.awaitingTech && (
+            <div
+              data-testid="autopilot-spaceship-tech-gate"
+              className="mt-1 rounded-md bg-sky-500/10 border border-sky-400/25 px-2 py-1.5 space-y-1.5"
+            >
+              <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono">
+                {(shipTel.pendingPrereqs ?? []).map((p) => (
+                  <span
+                    key={p.techId}
+                    className={`px-1.5 py-0.5 rounded border ${
+                      p.unlocked
+                        ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200'
+                        : p.active
+                          ? 'bg-sky-400/20 border-sky-300/45 text-sky-100 font-semibold'
+                          : 'bg-zinc-900/80 border-white/10 text-zinc-400'
+                    }`}
+                  >
+                    {p.unlocked ? '✓ ' : p.active ? '▶ ' : ''}
+                    {p.label}
+                  </span>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {onOpenTechDrawer && (
+                  <button
+                    type="button"
+                    data-testid="autopilot-open-tech-btn"
+                    onClick={() => {
+                      AudioService.playUiClick('select');
+                      onOpenTechDrawer();
+                    }}
+                    className="px-2 py-1 rounded text-[11px] font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-white/12 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <FlaskConical className="w-3 h-3 text-sky-300" />
+                    <span>Open Tech (T)</span>
+                  </button>
+                )}
+                {handleQueuePrereqs && (
+                  <button
+                    type="button"
+                    data-testid="autopilot-queue-prereqs-btn"
+                    onClick={() => {
+                      AudioService.playUiClick('select');
+                      handleQueuePrereqs();
+                    }}
+                    className="px-2 py-1 rounded text-[11px] font-semibold bg-sky-400/20 hover:bg-sky-400/30 text-sky-100 border border-sky-300/35 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <span>
+                      {shipTel.autoQueuePrereqsActive
+                        ? `Queuing ${shipTel.techGateTitle ?? 'Space Ship'} Prereqs...`
                         : 'Queue Prereqs'}
                     </span>
                   </button>

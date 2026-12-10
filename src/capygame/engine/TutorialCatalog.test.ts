@@ -265,6 +265,10 @@ test('About CapyGame version and SemVer sync across package.json, package-lock.j
     'capytorio_logistics_autopilot',
     'capytorio_rail_autopilot',
     'capytorio_nuclear_autopilot',
+    'capytorio_lava_world_autopilot',
+    'capytorio_zappy_world_autopilot',
+    'capytorio_swamp_world_autopilot',
+    'capytorio_penguin_world_autopilot',
     'capytorio_bio_world_autopilot',
   ] as const) {
     const tut = CAPYTORIO_TUTORIALS.find((t) => t.id === systemsTarget);

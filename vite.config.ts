@@ -207,9 +207,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.119.0';
+      : '1.120.0';
   } catch {
-    return '1.119.0';
+    return '1.120.0';
   }
 })();
 
@@ -620,7 +620,8 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialPowerRouter') ||
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialStampEngine') ||
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialRunnerCore') ||
-              norm.includes('/src/capygame/capytorio/tutorial/CapytorioRecipeDagSolver')
+              norm.includes('/src/capygame/capytorio/tutorial/CapytorioRecipeDagSolver') ||
+              norm.includes('/src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialBase')
             ) {
               return 'feature-capytorio-tutorial-core';
             }
@@ -639,6 +640,21 @@ export default defineConfig(({ command }) => {
             }
             if (norm.includes('/src/capygame/capytorio/tutorial/systems/')) {
               return 'feature-capytorio-tutorial-systems';
+            }
+            if (norm.includes('/src/capygame/capytorio/tutorial/planets/lava/')) {
+              return 'feature-capytorio-tutorial-planet-lava';
+            }
+            if (norm.includes('/src/capygame/capytorio/tutorial/planets/zappy/')) {
+              return 'feature-capytorio-tutorial-planet-zappy';
+            }
+            if (norm.includes('/src/capygame/capytorio/tutorial/planets/swamp/')) {
+              return 'feature-capytorio-tutorial-planet-swamp';
+            }
+            if (norm.includes('/src/capygame/capytorio/tutorial/planets/penguin/')) {
+              return 'feature-capytorio-tutorial-planet-penguin';
+            }
+            if (norm.includes('/src/capygame/capytorio/tutorial/space/')) {
+              return 'feature-capytorio-tutorial-spaceship';
             }
             if (norm.includes('/src/capygame/capytorio/tutorial/bio/')) {
               return 'feature-capytorio-tutorial-bio';

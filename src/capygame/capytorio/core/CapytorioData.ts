@@ -880,6 +880,10 @@ export const CAPYTORIO_FUEL_ENERGY_MJ: Readonly<Record<string, number>> = {
   nuclear_fuel: 1210.0,
   yuzu_sap: 3.0,
   orange: 2.0,
+  carbon: 2.0,
+  lotus_jelly: 1.0,
+  yuzu_mash: 1.0,
+  spoilage: 0.25,
 };
 
 /** Authentic Factorio 2.1.26 burner machine thermal power draw in Megawatts (MW) while active. */
@@ -1013,7 +1017,11 @@ export const CAPYTORIO_FUEL_PRIORITY_ORDER: readonly CapytorioItemId[] = [
   'coal',
   'yuzu_sap',
   'wood',
+  'carbon',
   'orange',
+  'lotus_jelly',
+  'yuzu_mash',
+  'spoilage',
 ];
 
 export function isCapytorioChemicalFuelItem(itemId: string | null | undefined): boolean {
@@ -2285,7 +2293,7 @@ export function isCapytorioFuelGenerator(m: {
   );
 }
 
-const _powerDemandByKeyCache: Record<string, number> = Object.create(null);
+const _powerDemandByTypeCache: Record<string, Record<string, number>> = Object.create(null);
 
 export interface CapytorioPowerCacheHost {
   type: CapytorioMachineType;
@@ -2305,9 +2313,20 @@ export function getCapytorioMachineBasePowerDemandMw(m: CapytorioPowerCacheHost)
   ) {
     return m._cachedBasePowerMw;
   }
-  if (m.type === 'boiler') return 0;
-  const cacheKey = v ? `${m.type}:${v}` : m.type;
-  const cached = _powerDemandByKeyCache[cacheKey];
+  const t = m.type;
+  if (t === 'belt' || t === 'tunnel' || t === 'splitter' || t === 'boiler') {
+    return 0;
+  }
+  if (t === 'generator') {
+    return v === 'fusion_reactor' ? 10.0 : 0;
+  }
+  let typeBucket = _powerDemandByTypeCache[t];
+  if (!typeBucket) {
+    typeBucket = Object.create(null) as Record<string, number>;
+    _powerDemandByTypeCache[t] = typeBucket;
+  }
+  const vKey = v || '_';
+  const cached = typeBucket[vKey];
   if (cached !== undefined) return cached;
   let mw: number;
   if (v && (PASSIVE_NO_POWER_VARIANTS.has(v) || BURNER_NO_ELECTRIC_VARIANTS.has(v))) {
@@ -2346,8 +2365,8 @@ export function getCapytorioMachineBasePowerDemandMw(m: CapytorioPowerCacheHost)
   else if (v === 'bulk_inserter') mw = 0.169;
   else if (v === 'stack_inserter') mw = 0.337;
   else if (v === 'long_handed_inserter') mw = 0.0214;
-  else mw = CAPYTORIO_MACHINE_SPECS[m.type].powerDemandMw;
-  _powerDemandByKeyCache[cacheKey] = mw;
+  else mw = CAPYTORIO_MACHINE_SPECS[t].powerDemandMw;
+  typeBucket[vKey] = mw;
   return mw;
 }
 

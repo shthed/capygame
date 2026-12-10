@@ -2039,7 +2039,7 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
   assert.equal(overrideBatches[0][0], 'src/capygame/engine/FocusGuard.test.ts');
   assert.equal(overrideBatches[1][0], 'src/capygame/services/AudioSynthesisMath.test.ts');
 
-  // Heavy tutorial virtual shard pattern extractor parses every top-level test cleanly across all 3 heavy suites
+  // Heavy tutorial virtual shard pattern extractor parses every top-level test cleanly across all heavy suites
   const extractedByFile = new Map<string, Array<{ pattern: string; label: string; altLabel?: string }>>();
   for (const heavySuite of HEAVY_TUTORIAL_SUITES) {
     const patterns = extractTopLevelTestPatterns(heavySuite);
@@ -2397,6 +2397,130 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
       false,
       `${bioTutFile} must NEVER have runtime imports from three, rail/, space/, planets/, or bio/render/`
     );
+  }
+
+  // M3A / F12: Chunk headroom, lazy planet/spaceship chunks, test-changed routing & F12-T2-05 boundary check
+  assert.ok(
+    viteSrc.includes("'worker-capytorio-networks'") &&
+      viteSrc.includes("'worker-capytorio-sim-subsystems'") &&
+      viteSrc.includes("'worker-capytorio-sim'") &&
+      viteSrc.includes("'feature-capytorio-tutorial-planet-lava'") &&
+      viteSrc.includes("'feature-capytorio-tutorial-planet-zappy'") &&
+      viteSrc.includes("'feature-capytorio-tutorial-planet-swamp'") &&
+      viteSrc.includes("'feature-capytorio-tutorial-planet-penguin'") &&
+      viteSrc.includes("'feature-capytorio-tutorial-spaceship'") &&
+      viteSrc.includes('/src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialBase'),
+    'vite.config.ts must define worker-capytorio-networks/sim-subsystems/sim, all 5 lazy planet/spaceship tutorial chunks, and route CapytorioPlanetTutorialBase to tutorial-core'
+  );
+  assert.ok(
+    preflightSrc.includes("'worker-capytorio-networks-'") &&
+      preflightSrc.includes("'worker-capytorio-sim-'") &&
+      preflightSrc.includes("'feature-capytorio-tutorial-planet-lava-'") &&
+      preflightSrc.includes("'feature-capytorio-tutorial-planet-zappy-'") &&
+      preflightSrc.includes("'feature-capytorio-tutorial-planet-swamp-'") &&
+      preflightSrc.includes("'feature-capytorio-tutorial-planet-penguin-'"),
+    'verify-playstore-readiness.mjs esmSmokePrefixes must register worker-capytorio-networks/sim and Wave 1+2 planet tutorial chunks'
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles([
+      'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialBase.ts',
+    ]).suites,
+    [
+      'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts',
+      'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts',
+      'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts',
+    ]
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles([
+      'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts',
+    ]).suites,
+    ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles([
+      'src/capygame/capytorio/tutorial/planets/lava/CapytorioLavaTutorialPlanner.ts',
+    ]).suites,
+    ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles(
+      ['src/capygame/capytorio/tutorial/planets/lava/CapytorioLavaTutorialRunner.ts'],
+      { ci: true }
+    ).suites,
+    ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles([
+      'src/capygame/capytorio/tutorial/planets/zappy/CapytorioZappyTutorialPlanner.ts',
+    ]).suites,
+    ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles(
+      ['src/capygame/capytorio/tutorial/planets/zappy/CapytorioZappyTutorialRunner.ts'],
+      { ci: true }
+    ).suites,
+    ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles([
+      'src/capygame/capytorio/tutorial/planets/swamp/CapytorioSwampTutorialPlanner.ts',
+    ]).suites,
+    ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles(
+      ['src/capygame/capytorio/tutorial/planets/swamp/CapytorioSwampTutorialRunner.ts'],
+      { ci: true }
+    ).suites,
+    ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles([
+      'src/capygame/capytorio/tutorial/planets/penguin/CapytorioPenguinTutorialPlanner.ts',
+    ]).suites,
+    ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles(
+      ['src/capygame/capytorio/tutorial/planets/penguin/CapytorioPenguinTutorialRunner.ts'],
+      { ci: true }
+    ).suites,
+    ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts']
+  );
+
+  // F12-T2-05: Recursively scan src/capygame/capytorio/tutorial/**/*.ts (non-test) using path resolution
+  // to assert ZERO non-type runtime imports targeting src/capygame/capytorio/(rail|space|planets)/
+  const tutorialDir = path.join(process.cwd(), 'src/capygame/capytorio/tutorial');
+  const tutorialTsFiles: string[] = [];
+  const walkTutorialFiles = (dir: string): void => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walkTutorialFiles(full);
+      } else if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')) {
+        tutorialTsFiles.push(full);
+      }
+    }
+  };
+  walkTutorialFiles(tutorialDir);
+  assert.ok(tutorialTsFiles.length >= 10, 'Expected at least 10 tutorial source files to audit');
+  const runtimeImportRe = /^\s*import\s+(?!type\b)[\s\S]*?\bfrom\s+['"]([^'"]+)['"]/gm;
+  for (const absFile of tutorialTsFiles) {
+    const src = fs.readFileSync(absFile, 'utf8');
+    let match: RegExpExecArray | null;
+    runtimeImportRe.lastIndex = 0;
+    while ((match = runtimeImportRe.exec(src)) !== null) {
+      const spec = match[1];
+      if (!spec.startsWith('.')) continue;
+      const resolvedNorm = path.resolve(path.dirname(absFile), spec).replace(/\\/g, '/');
+      assert.equal(
+        /\/src\/capygame\/capytorio\/(?:rail|space|planets)\//.test(resolvedNorm),
+        false,
+        `F12-T2-05 violation: ${path.relative(process.cwd(), absFile)} has runtime import "${spec}" resolving to ${resolvedNorm}`
+      );
+    }
   }
 
   // Privacy Policy edit runs SaveAndCloudSync.test.ts and AnalyticsAndWorker.test.ts
