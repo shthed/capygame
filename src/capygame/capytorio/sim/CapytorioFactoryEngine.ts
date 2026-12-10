@@ -5,6 +5,7 @@ import {
   type CapytorioBioWorldSettings,
 } from '../../types';
 import {
+  isCapytorioDogPoweredVariant,
   isCapytorioSausageDogMinerVariant,
   type CapytorioBioActionPrompt,
   type CapytorioBioSerializedState,
@@ -2918,7 +2919,37 @@ export class CapytorioFactoryEngine {
     },
   };
 
+  /**
+   * Automatically staffs already-placed dog-powered workshops, smelters, and quality miners
+   * that have no assigned worker yet with fresh rested wild-identical Sausage Dogs so
+   * existing factories immediately run and animate with working dogs.
+   */
+  public autoStaffExistingBioWorkshops(): number {
+    let staffed = 0;
+    for (const m of this.machines.values()) {
+      if (!isCapytorioDogPoweredVariant(m.variantItemId, m.quality)) continue;
+      if (this.bioDogMinerSystem.getAssignment(m.id)) continue;
+      const syntheticDogId = 900_000 + m.id;
+      const staggeredStamina = 0.86 + ((staffed % 14) * 0.01);
+      const assigned = this.bioDogMinerSystem.assignDogToMachine(m, {
+        dogId: syntheticDogId,
+        tier: 'small',
+        dogQuality: m.quality ?? 'normal',
+        bodySegments: 4,
+        stamina01: staggeredStamina,
+        homeKennelId: 1,
+        bandanaColorHex: 0xdc2626,
+      });
+      if (assigned) {
+        m._simAwake = true;
+        staffed++;
+      }
+    }
+    return staffed;
+  }
+
   public applyBioWorldSettings(next: Partial<CapytorioBioWorldSettings>): void {
+    const prevDogShifts = this.bioSettings.dogWorkShifts;
     this.bioSettings = {
       visualTheme: next.visualTheme === 'classic' ? 'classic' : next.visualTheme === 'bio' ? 'bio' : this.bioSettings.visualTheme,
       honeyFuel: typeof next.honeyFuel === 'boolean' ? next.honeyFuel : this.bioSettings.honeyFuel,
@@ -2928,6 +2959,14 @@ export class CapytorioFactoryEngine {
       deepDigQuality: typeof next.deepDigQuality === 'boolean' ? next.deepDigQuality : this.bioSettings.deepDigQuality,
       beeConstruction: typeof next.beeConstruction === 'boolean' ? next.beeConstruction : this.bioSettings.beeConstruction,
     };
+    if (this.bioSettings.dogWorkShifts !== prevDogShifts) {
+      if (this.bioSettings.dogWorkShifts) {
+        this.autoStaffExistingBioWorkshops();
+      }
+      for (const m of this.machines.values()) {
+        m._simAwake = true;
+      }
+    }
   }
 
   public getActiveBioActionPrompt(): CapytorioBioActionPrompt | null {
@@ -4058,24 +4097,27 @@ export class CapytorioFactoryEngine {
         this.bioHoneySystem.reset();
         this.bioBeeConstructionSystem.reset(this.heroLx, this.heroLz);
         this.bioDogMinerSystem.reset();
-        if (!data) return;
-        const remapId = (oldId: number): number => machineIdMap?.get(oldId) ?? oldId;
-        if (data.beehives) {
-          this.bioHoneySystem.hydrate(
-            data.beehives.map((h) => ({ ...h, machineId: remapId(h.machineId) }))
-          );
+        if (data) {
+          const remapId = (oldId: number): number => machineIdMap?.get(oldId) ?? oldId;
+          if (data.beehives) {
+            this.bioHoneySystem.hydrate(
+              data.beehives.map((h) => ({ ...h, machineId: remapId(h.machineId) }))
+            );
+          }
+          if (data.constructionJobs) {
+            this.bioBeeConstructionSystem.hydrate(data.constructionJobs);
+          }
+          this.bioDogMinerSystem.hydrate({
+            starterKennelSpawned: data.starterKennelSpawned,
+            heroLeashedDog: data.heroLeashedDog,
+            dogWorkers: data.dogWorkers?.map((w) => ({
+              ...w,
+              machineId: remapId(w.machineId),
+            })),
+          });
         }
-        if (data.constructionJobs) {
-          this.bioBeeConstructionSystem.hydrate(data.constructionJobs);
-        }
-        this.bioDogMinerSystem.hydrate({
-          starterKennelSpawned: data.starterKennelSpawned,
-          heroLeashedDog: data.heroLeashedDog,
-          dogWorkers: data.dogWorkers?.map((w) => ({
-            ...w,
-            machineId: remapId(w.machineId),
-          })),
-        });
+        // Automatically staff any already-placed workshops/smelters/miners without a worker yet
+        this.autoStaffExistingBioWorkshops();
       },
       hydratePlanetExtensions: (data) => {
         if (data?.tileOverlays && data.tileOverlays.length > 0) {

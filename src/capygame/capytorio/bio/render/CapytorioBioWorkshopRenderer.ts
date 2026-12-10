@@ -213,8 +213,8 @@ export class CapytorioBioWorkshopRenderer {
     const tailGeo = new THREE.CapsuleGeometry(0.044, 0.24, 4, 8);
     tailGeo.rotateX(Math.PI * 0.5);
 
-    // Molten liquid ore pour stream + square plate ingot inside cast-iron mould
-    const pourGeo = new THREE.CylinderGeometry(0.075, 0.11, 1.0, 8);
+    // Molten liquid ore pour stream (thick luminous arc from spout lip into square mould!) + square plate ingot
+    const pourGeo = new THREE.CylinderGeometry(0.11, 0.16, 1.0, 10);
     const mouldIngotGeo = new THREE.BoxGeometry(1.0, 1.0, 1.0);
 
     // Exact wild Sausage Dog materials from CapytorioSausageDogRenderer.ts
@@ -451,13 +451,13 @@ export class CapytorioBioWorkshopRenderer {
 
       if (isAssembler) {
         inLx = -2.42;
-        inLz = -0.28;
+        inLz = 0.48;
         outLx = 2.42;
-        outLz = -0.28;
-        // Dog sits directly on grass in front of the workbench facing +Z (toward workbench at z = +0.55)
+        outLz = 0.48;
+        // Dog sits directly on grass in front (+Z) facing -Z toward the workbench at z = -0.55
         dogLx = 0;
-        dogLz = -1.28;
-        dogBaseYawLocal = 0;
+        dogLz = 1.32;
+        dogBaseYawLocal = Math.PI;
       } else {
         const isElec = m.variantItemId === 'electric_furnace';
         inLx = isElec ? -2.35 : -1.68;
@@ -587,17 +587,17 @@ export class CapytorioBioWorkshopRenderer {
 
       if (isWorking) {
         if (isAssembler) {
-          // Assembler phases: 0..0.22 grab input (-X) -> 0.22..0.78 craft on bench -> 0.78..1.00 stack output (+X)
+          // Assembler phases: 0..0.22 grab input (-X) -> 0.22..0.78 craft on bench (-Z) -> 0.78..1.00 stack output (+X)
           if (p < 0.22) {
             const u = smoothstep01(p / 0.22);
             const lookInput = Math.sin(u * Math.PI);
-            // Facing +Z (yaw = 0): -X requires negative yaw
-            headTurnYaw = -0.92 * lookInput;
+            // Facing -Z (yaw = PI): -X requires positive yaw turn
+            headTurnYaw = 0.92 * lookInput;
             headNodPitch = 0.28 * Math.sin(u * Math.PI * 2);
             frontPawLiftL = 0.35 * lookInput;
             // Carried real 3D input item arcs from Input Stack -> Workbench center!
             const ix = inLx + (0 - inLx) * u;
-            const iz = inLz + (0.42 - inLz) * u;
+            const iz = inLz + (-0.42 - inLz) * u;
             const iy = 0.32 + (1.48 - 0.32) * u + Math.sin(u * Math.PI) * 0.45;
             toMachineWorld(wx, groundY, wz, cosR, sinR, ix, iy, iz, _localOut);
             itemPoolWriter.pushItemInstance(activeInputId, _localOut.x, _localOut.y, _localOut.z, 0, rotY + u * 1.5, 0, 0.96);
@@ -612,18 +612,18 @@ export class CapytorioBioWorkshopRenderer {
             // Active workpiece sits right on the workbench center transforming from input -> output!
             const workItemId = u < 0.55 ? activeInputId : activeOutputId;
             const jiggleY = 1.48 + Math.abs(tap) * 0.06;
-            toMachineWorld(wx, groundY, wz, cosR, sinR, 0, jiggleY, 0.42, _localOut);
+            toMachineWorld(wx, groundY, wz, cosR, sinR, 0, jiggleY, -0.42, _localOut);
             itemPoolWriter.pushItemInstance(workItemId, _localOut.x, _localOut.y, _localOut.z, 0, rotY + u * Math.PI * 2, 0, 1.02);
           } else {
             const u = smoothstep01((p - 0.78) / 0.22);
             const lookOutput = Math.sin(u * Math.PI);
-            // Facing +Z (yaw = 0): +X requires positive yaw
-            headTurnYaw = 0.92 * lookOutput;
+            // Facing -Z (yaw = PI): +X requires negative yaw turn
+            headTurnYaw = -0.92 * lookOutput;
             headNodPitch = 0.24 * Math.sin(u * Math.PI * 2);
             frontPawLiftR = 0.35 * lookOutput;
             // Carried finished 3D output item arcs from Workbench -> Output Stack!
             const ox = 0 + (outLx - 0) * u;
-            const oz = 0.42 + (outLz - 0.42) * u;
+            const oz = -0.42 + (outLz - -0.42) * u;
             const oy = 1.48 + (0.34 - 1.48) * u + Math.sin(u * Math.PI) * 0.45;
             toMachineWorld(wx, groundY, wz, cosR, sinR, ox, oy, oz, _localOut);
             itemPoolWriter.pushItemInstance(activeOutputId, _localOut.x, _localOut.y, _localOut.z, 0, rotY - u * 1.4, 0, 0.98);

@@ -366,7 +366,7 @@ export const DEFAULT_CAPYTORIO_BIO_WORLD_SETTINGS: Readonly<CapytorioBioWorldSet
   Object.freeze({
     visualTheme: 'bio',
     honeyFuel: true,
-    dogWorkShifts: true,
+    dogWorkShifts: false,
     dogLeashMining: true,
     rippleOrePhysics: true,
     deepDigQuality: true,
@@ -382,7 +382,7 @@ export interface CapyGameSettings {
   capytorioVisualTheme: CapytorioVisualTheme;
   /** Independent bio gameplay toggle: Beehive Beeports process flower nectar into Honey to fuel bees (default true). */
   capytorioBioHoneyFuel: boolean;
-  /** Independent bio gameplay toggle: Dog-powered machines require rested Sausage Dogs that return to Kennels when tired (default true). */
+  /** Independent bio gameplay toggle: Require putting dogs to work, feeding fruit/treats, and kennel rest breaks (default false for relaxed factory testing). */
   capytorioBioDogWorkShifts: boolean;
   /** Independent bio gameplay toggle: Catch/leash wild & rested Sausage Dogs to Quality Miner hitching posts (default true). */
   capytorioBioDogLeashMining: boolean;
@@ -456,7 +456,7 @@ export const DEFAULT_CAPY_SETTINGS: CapyGameSettings = {
   capytorioBeltEndSpill: false,
   capytorioVisualTheme: 'bio',
   capytorioBioHoneyFuel: true,
-  capytorioBioDogWorkShifts: true,
+  capytorioBioDogWorkShifts: false,
   capytorioBioDogLeashMining: true,
   capytorioBioRippleOrePhysics: true,
   capytorioBioDeepDigQuality: true,

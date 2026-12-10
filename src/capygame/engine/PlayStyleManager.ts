@@ -5908,7 +5908,7 @@ export class PlayStyleManager {
       const nextBioSettings = {
         visualTheme: nextVisualTheme,
         honeyFuel: newSettings.capytorioBioHoneyFuel !== false,
-        dogWorkShifts: newSettings.capytorioBioDogWorkShifts !== false,
+        dogWorkShifts: Boolean(newSettings.capytorioBioDogWorkShifts),
         dogLeashMining: newSettings.capytorioBioDogLeashMining !== false,
         rippleOrePhysics: newSettings.capytorioBioRippleOrePhysics !== false,
         deepDigQuality: newSettings.capytorioBioDeepDigQuality !== false,
@@ -8702,7 +8702,7 @@ export class PlayStyleManager {
             this.capytorioEngine.applyBioWorldSettings({
               visualTheme: this.settings.capytorioVisualTheme === 'classic' ? 'classic' : 'bio',
               honeyFuel: this.settings.capytorioBioHoneyFuel !== false,
-              dogWorkShifts: this.settings.capytorioBioDogWorkShifts !== false,
+              dogWorkShifts: Boolean(this.settings.capytorioBioDogWorkShifts),
               dogLeashMining: this.settings.capytorioBioDogLeashMining !== false,
               rippleOrePhysics: this.settings.capytorioBioRippleOrePhysics !== false,
               deepDigQuality: this.settings.capytorioBioDeepDigQuality !== false,

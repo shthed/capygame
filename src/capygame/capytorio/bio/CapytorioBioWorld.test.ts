@@ -40,16 +40,17 @@ import { getCapytorioItemMeta } from '../core/CapytorioData';
 test('1. Living Bio-World defaults and independent Settings sanitization', () => {
   assert.equal(DEFAULT_CAPY_SETTINGS.capytorioVisualTheme, 'bio');
   assert.equal(DEFAULT_CAPY_SETTINGS.capytorioBioHoneyFuel, true);
-  assert.equal(DEFAULT_CAPY_SETTINGS.capytorioBioDogWorkShifts, true);
+  assert.equal(DEFAULT_CAPY_SETTINGS.capytorioBioDogWorkShifts, false);
   assert.equal(DEFAULT_CAPY_SETTINGS.capytorioBioDogLeashMining, true);
   assert.equal(DEFAULT_CAPY_SETTINGS.capytorioBioRippleOrePhysics, true);
   assert.equal(DEFAULT_CAPY_SETTINGS.capytorioBioDeepDigQuality, true);
   assert.equal(DEFAULT_CAPY_SETTINGS.capytorioBioBeeConstruction, true);
 
-  // Legacy saves without bio fields cleanly upgrade to Living Bio-World defaults
+  // Legacy saves without bio fields cleanly upgrade to Living Bio-World defaults (relaxed dog shifts OFF)
   const upgraded = ProgressionService.sanitizeGameSettings({});
   assert.equal(upgraded.capytorioVisualTheme, 'bio');
   assert.equal(upgraded.capytorioBioHoneyFuel, true);
+  assert.equal(upgraded.capytorioBioDogWorkShifts, false);
   assert.equal(upgraded.capytorioBioBeeConstruction, true);
 
   // Explicit Classic Mechanical + mixed independent toggles are preserved
@@ -653,4 +654,49 @@ test('8. CapytorioBioWorkshopRenderer renders wild-identical working dogs, Input
 
   workshopRenderer.dispose();
 });
+
+test('9. Already-placed buildings auto-staff working Sausage Dogs on legacy save load and live shift toggle', () => {
+  const srcEng = new CapytorioFactoryEngine();
+  srcEng.freeBuildMode = true;
+  srcEng.bioInstantBuildBypass = true;
+  srcEng.bioDogShiftBypass = false;
+
+  const asmRes = srcEng.placeMachine('assembling_machine_2', 4, 4, 0);
+  const furRes = srcEng.placeMachine('electric_furnace', 10, 4, 0);
+  assert.equal(asmRes.ok, true);
+  assert.equal(furRes.ok, true);
+
+  // Simulate a pre-bio save (no bioWorld payload) hydrated into a fresh engine
+  const saved = srcEng.serialize();
+  const homeSurface = saved.surfaces?.capys_world;
+  if (homeSurface) {
+    delete homeSurface.bioWorld;
+  }
+
+  const loadedEng = new CapytorioFactoryEngine();
+  loadedEng.bioDogShiftBypass = false;
+  loadedEng.hydrate(saved);
+
+  let staffedCount = 0;
+  for (const m of loadedEng.machines.values()) {
+    if (m.variantItemId === 'assembling_machine_2' || m.variantItemId === 'electric_furnace') {
+      const worker = loadedEng.bioDogMinerSystem.getAssignment(m.id);
+      assert.ok(worker, `Already-placed ${m.variantItemId} must be auto-staffed with a working dog on load`);
+      staffedCount++;
+    }
+  }
+  assert.equal(staffedCount, 2);
+
+  // Toggling dogWorkShifts ON on a live engine with newly unstaffed buildings also auto-staffs them cleanly
+  const liveEng = new CapytorioFactoryEngine();
+  liveEng.freeBuildMode = true;
+  liveEng.bioInstantBuildBypass = true;
+  liveEng.bioDogShiftBypass = false;
+  liveEng.applyBioWorldSettings({ dogWorkShifts: false });
+  liveEng.placeMachine('stone_furnace', 6, 6, 0);
+  liveEng.applyBioWorldSettings({ dogWorkShifts: true });
+  const stoneM = Array.from(liveEng.machines.values()).find((m) => m.variantItemId === 'stone_furnace');
+  assert.ok(stoneM && liveEng.bioDogMinerSystem.getAssignment(stoneM.id), 'Enabling dogWorkShifts must auto-staff already-placed buildings');
+});
+
 
