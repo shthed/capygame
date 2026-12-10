@@ -62,6 +62,7 @@ export class CapytorioMyceliumRenderer {
   private readonly pulseMesh: THREE.InstancedMesh;
 
   public activeVeinEdgeCount = 0;
+  private disposed = false;
 
   constructor() {
     this.root.name = 'CapytorioMyceliumNetwork';
@@ -98,6 +99,7 @@ export class CapytorioMyceliumRenderer {
     previewTargets?: readonly ElectricPoleNode[];
     surfaceId?: string;
   }): void {
+    if (this.disposed) return;
     const { edges, getNetworkSatisfaction01, getTerrainYAtWorld, timeSec, brightHighlight } =
       params;
     const safeTimeSec = Number.isFinite(timeSec) ? timeSec : 0;
@@ -273,6 +275,8 @@ export class CapytorioMyceliumRenderer {
   }
 
   public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.veinGeo.dispose();
     this.veinMat.dispose();
     this.previewGeo.dispose();

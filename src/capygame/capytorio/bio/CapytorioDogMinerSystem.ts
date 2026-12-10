@@ -657,8 +657,8 @@ export class CapytorioDogMinerSystem {
   }
 
   public step(ctx: DogMinerStepContext): void {
-    const dt = Math.min(0.25, Math.max(0, ctx.dt));
-    if (dt <= 0) return;
+    if (!Number.isFinite(ctx.dt) || ctx.dt <= 0) return;
+    const dt = Math.min(0.25, ctx.dt);
 
     // 1. Update physical leash-walked dog trailing happily behind the Capybara
     if (this.heroLeashedDog) {

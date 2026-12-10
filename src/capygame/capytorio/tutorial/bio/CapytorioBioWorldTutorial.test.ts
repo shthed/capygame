@@ -238,63 +238,161 @@ test('Living Bio-World Autopilot Tutorial completes all 4 phases with physical b
   }
 });
 
-test('Living Bio-World Autopilot Tutorial adapts deterministically across seeds 13371337 and 7777 with zero solid-ore overlap on non-drills', () => {
-  for (const seed of [13371337, 7777]) {
-    let runner: CapytorioBioWorldTutorialRunner | null = null;
-    try {
-      const engine = createBioTutorialEngine(seed);
-      const { host, heroPos } = createHeadlessHost();
-      runner = new CapytorioBioWorldTutorialRunner(engine, host);
-      const startSnap = runner.start();
-      assert.equal(startSnap.status, 'running', `seed ${seed}: ${startSnap.blockedReason}`);
-      runner.setSpeed(4);
-
-      const finalSnap = stepBioTutorial(runner, engine, heroPos, 1600);
-      assert.equal(
-        finalSnap.status,
-        'completed',
-        `seed ${seed}: expected completed, got ${finalSnap.status} (${finalSnap.blockedReason ?? finalSnap.actionDetail})`
-      );
-      assert.ok((finalSnap.bioWorld?.beeJobsCompleted ?? 0) >= 1, `seed ${seed}: bee build`);
-      assert.ok((finalSnap.bioWorld?.workshopProducedGears ?? 0) >= 2, `seed ${seed}: workshop gears`);
-      assert.ok((finalSnap.bioWorld?.pollinatedFruitCount ?? 0) >= 1, `seed ${seed}: pollinated oranges`);
-      assert.ok((finalSnap.bioWorld?.tetheredMiners ?? 0) >= 1, `seed ${seed}: tethered miner`);
-      assert.ok((finalSnap.bioWorld?.beltOreDelivered ?? 0) >= 2, `seed ${seed}: belt ore`);
-      assertNoWaterOrSolidOreOverlap(engine, `seed ${seed}`);
-    } finally {
-      runner?.stop();
-      setActiveCapytorioPlanet('capys_world');
-      resetActiveCapytorioMapGenToDefault();
-    }
-  }
-});
-
-test('Living Bio-World Autopilot Tutorial supports pause/resume, undo, stop cleanup, and blocks cleanly on non-Capys surfaces without mutating legacy tutorial bypass', () => {
+function runBioTutorialSeedRegression(seed: number): void {
   let runner: CapytorioBioWorldTutorialRunner | null = null;
   try {
-    // 1. Peaceful mode temporary override + pause/resume/undo/stop cleanup on Capys World
+    const engine = createBioTutorialEngine(seed);
+    const { host, heroPos } = createHeadlessHost();
+    runner = new CapytorioBioWorldTutorialRunner(engine, host);
+    const startSnap = runner.start();
+    assert.equal(startSnap.status, 'running', `seed ${seed}: ${startSnap.blockedReason}`);
+    runner.setSpeed(4);
+
+    const finalSnap = stepBioTutorial(runner, engine, heroPos, 1600);
+    assert.equal(
+      finalSnap.status,
+      'completed',
+      `seed ${seed}: expected completed, got ${finalSnap.status} (${finalSnap.blockedReason ?? finalSnap.actionDetail})`
+    );
+    assert.equal(engine.freeBuildMode, false, `seed ${seed}: freeBuildMode must stay false`);
+    assert.equal(engine.bioTutorialActive, false, `seed ${seed}: bioTutorialActive must clear`);
+    assert.ok((finalSnap.bioWorld?.beeJobsCompleted ?? 0) >= 1, `seed ${seed}: bee build`);
+    assert.ok((finalSnap.bioWorld?.workshopProducedGears ?? 0) >= 2, `seed ${seed}: workshop gears`);
+    assert.ok((finalSnap.bioWorld?.pollinatedFruitCount ?? 0) >= 1, `seed ${seed}: pollinated oranges`);
+    assert.ok((finalSnap.bioWorld?.tetheredMiners ?? 0) >= 1, `seed ${seed}: tethered miner`);
+    assert.ok((finalSnap.bioWorld?.beltOreDelivered ?? 0) >= 2, `seed ${seed}: belt ore`);
+    assertNoWaterOrSolidOreOverlap(engine, `seed ${seed}`);
+  } finally {
+    runner?.stop();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+}
+
+test('Living Bio-World Autopilot Tutorial adapts deterministically on seed 13371337 with zero solid-ore overlap on non-drills', () => {
+  runBioTutorialSeedRegression(13371337);
+});
+
+test('Living Bio-World Autopilot Tutorial adapts deterministically on seed 7777 with zero solid-ore overlap on non-drills', () => {
+  runBioTutorialSeedRegression(7777);
+});
+
+test('Living Bio-World Autopilot Tutorial avoids Starter Friendly Kennel self-collision on seed 101', () => {
+  runBioTutorialSeedRegression(101);
+});
+
+test('Living Bio-World Autopilot Tutorial finds wide citrus grove fallback out to r <= 128 on seed 314159', () => {
+  runBioTutorialSeedRegression(314159);
+});
+
+test('Living Bio-World Autopilot Tutorial restores peaceful mode on pause/block/stop, preserves across double start(), cancels Phase 0 bee jobs on undo, and blocks cleanly on unsupported maps', () => {
+  let runner: CapytorioBioWorldTutorialRunner | null = null;
+  try {
+    // 1. Peaceful mode override, double start() preservation, pause/resume variants, and mid-Phase 0 bee-job undo cancellation
     const engine = createBioTutorialEngine(424242, { peaceful: true });
     assert.equal(engine.peacefulSausageDogs, true);
     const { host, heroPos } = createHeadlessHost();
     runner = new CapytorioBioWorldTutorialRunner(engine, host);
-    runner.start();
-    runner.setSpeed(4);
+
+    const s1 = runner.start();
+    assert.equal(s1.status, 'running');
     assert.equal(engine.bioTutorialActive, true);
     assert.equal(engine.peacefulSausageDogs, false, 'Runner temporarily clears peaceful mode so kennel dogs work');
 
-    // Step until workshop power is built so undo has at least one recorded step
-    stepBioTutorial(runner, engine, heroPos, 8);
-    assert.equal(runner.canUndoStep(), true, 'Undo journal should record completed build steps');
-    const undoRes = runner.undoLastStep();
-    assert.equal(undoRes.ok, true);
+    // Double start() without stop() must NOT clobber saved peacefulSausageDogs=true
+    const s2 = runner.start();
+    assert.equal(s2.status, 'running');
+    assert.equal(engine.peacefulSausageDogs, false);
+    runner.setSpeed(4);
 
+    // Pause variants must all restore peacefulSausageDogs=true and clear bioTutorialActive; resume() must re-disable peaceful mode
     runner.pause();
     assert.equal(runner.getStatus(), 'paused');
     assert.equal(engine.bioTutorialActive, false);
-
+    assert.equal(engine.peacefulSausageDogs, true, 'pause() must restore peacefulSausageDogs');
     runner.resume();
     assert.equal(runner.getStatus(), 'running');
     assert.equal(engine.bioTutorialActive, true);
+    assert.equal(engine.peacefulSausageDogs, false, 'resume() must re-disable peacefulSausageDogs');
+
+    runner.pauseByManualInput();
+    assert.equal(runner.getStatus(), 'paused_by_input');
+    assert.equal(engine.peacefulSausageDogs, true, 'pauseByManualInput() must restore peacefulSausageDogs');
+    runner.resume();
+    assert.equal(engine.peacefulSausageDogs, false);
+
+    runner.pauseByDistance();
+    assert.equal(runner.getStatus(), 'paused_by_distance');
+    assert.equal(engine.peacefulSausageDogs, true, 'pauseByDistance() must restore peacefulSausageDogs');
+    runner.resume();
+    assert.equal(engine.peacefulSausageDogs, false);
+
+    // Step until Starter Companion Bee job is actively queued for the Bio Workshop
+    let queuedWorkshop = false;
+    for (let i = 0; i < 20; i++) {
+      engine.setHeroRuntimeState(heroPos.x, heroPos.z);
+      engine.step(0.05);
+      runner.tick(0.05);
+      if (engine.bioBeeConstructionSystem.jobs.length > 0) {
+        queuedWorkshop = true;
+        break;
+      }
+    }
+    assert.equal(queuedWorkshop, true, 'Phase 0 must enqueue a pending Starter Bee job');
+
+    // Undoing mid-Phase 0 must cancel the pending bee job and pause cleanly so bees do NOT build while paused
+    const undoBeeRes = runner.undoLastStep();
+    assert.equal(undoBeeRes.ok, true);
+    assert.equal(undoBeeRes.label, 'Enqueue Bio Workshop');
+    assert.equal(runner.getStatus(), 'paused');
+    assert.equal(engine.bioTutorialActive, false);
+    assert.equal(engine.peacefulSausageDogs, true, 'undoLastStep() must restore peacefulSausageDogs');
+    assert.equal(
+      engine.bioBeeConstructionSystem.jobs.length,
+      0,
+      'undoLastStep() mid-Phase 0 must cancel pending bioBeeConstructionSystem job'
+    );
+
+    for (let i = 0; i < 120; i++) {
+      engine.step(0.05);
+    }
+    const builtWhilePaused = engine
+      .getMachineListReadonly()
+      .some((m) => m.variantItemId === 'assembling_machine_1');
+    assert.equal(builtWhilePaused, false, 'Cancelled Phase 0 bee job must not finish building while paused');
+
+    // Resume, let bees build workshop, leash a dog in Phase 1, then delete workshop to trigger mid-run blocked cleanup
+    runner.resume();
+    let reachedPhase1Leash = false;
+    for (let i = 0; i < 400; i++) {
+      const wt = runner.getWalkTarget();
+      if (wt) {
+        heroPos.x = wt.localX;
+        heroPos.z = wt.localZ;
+      }
+      engine.setHeroRuntimeState(heroPos.x, heroPos.z);
+      engine.step(0.05);
+      runner.tick(0.05);
+      if (engine.bioDogMinerSystem.heroLeashedDog) {
+        reachedPhase1Leash = true;
+        break;
+      }
+    }
+    assert.equal(reachedPhase1Leash, true, 'Must reach Phase 1 with a leashed bandana dog');
+    const ws = engine
+      .getMachineListReadonly()
+      .find((m) => m.variantItemId === 'assembling_machine_1');
+    assert.ok(ws, 'Bio Workshop must exist before simulated removal');
+    engine.deconstructAtTile(ws.gx, ws.gz);
+    const blockedSnap = runner.tick(0.05);
+    assert.equal(blockedSnap.status, 'blocked');
+    assert.equal(engine.bioTutorialActive, false, 'Mid-run block must clear bioTutorialActive');
+    assert.equal(engine.peacefulSausageDogs, true, 'Mid-run block must restore peacefulSausageDogs');
+    assert.equal(
+      engine.bioDogMinerSystem.heroLeashedDog,
+      null,
+      'Mid-run block must release heroLeashedDog cleanly'
+    );
 
     runner.stop();
     assert.equal(runner.getStatus(), 'idle');
@@ -337,6 +435,105 @@ test('Living Bio-World Autopilot Tutorial supports pause/resume, undo, stop clea
     assert.ok(treelessSnap.blockedReason && /trees/i.test(treelessSnap.blockedReason));
     assert.equal(treelessEngine.bioTutorialActive, false);
     treelessRunner.stop();
+  } finally {
+    runner?.stop();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Living Bio-World Autopilot Tutorial releases hero leash on mid-Phase 3 undo and transitions completed -> paused on post-completion undo so resume() rebuilds cleanly', () => {
+  let runner: CapytorioBioWorldTutorialRunner | null = null;
+  try {
+    const engine = createBioTutorialEngine(424242, { peaceful: true });
+    const { host, heroPos } = createHeadlessHost();
+    runner = new CapytorioBioWorldTutorialRunner(engine, host);
+    const startSnap = runner.start();
+    assert.equal(startSnap.status, 'running');
+    assert.equal(engine.peacefulSausageDogs, false);
+    runner.setSpeed(4);
+
+    // Advance into Phase 3 until hero is holding a leashed bandana dog for the Uncommon drill
+    let reachedPhase3Leash = false;
+    for (let i = 0; i < 1200; i++) {
+      const wt = runner.getWalkTarget();
+      if (wt) {
+        const dx = wt.localX - heroPos.x;
+        const dz = wt.localZ - heroPos.z;
+        const d = Math.hypot(dx, dz);
+        if (d <= 6.0) {
+          heroPos.x = wt.localX;
+          heroPos.z = wt.localZ;
+        } else {
+          heroPos.x += (dx / d) * 6.0;
+          heroPos.z += (dz / d) * 6.0;
+        }
+      }
+      engine.setHeroRuntimeState(heroPos.x, heroPos.z);
+      engine.step(0.05);
+      runner.tick(0.05);
+      const snap = runner.getSnapshot();
+      assert.notEqual(snap.status, 'blocked', `Unexpected block: ${snap.blockedReason}`);
+      if (snap.phaseIndex === 3 && engine.bioDogMinerSystem.heroLeashedDog) {
+        reachedPhase3Leash = true;
+        break;
+      }
+    }
+    assert.equal(reachedPhase3Leash, true, 'Must reach Phase 3 holding a leashed bandana dog');
+
+    // Undo mid-Phase 3 while leashing: must release heroLeashedDog, pause, and restore peaceful mode
+    const midUndo = runner.undoLastStep();
+    assert.equal(midUndo.ok, true);
+    assert.equal(runner.getStatus(), 'paused');
+    assert.equal(
+      engine.bioDogMinerSystem.heroLeashedDog,
+      null,
+      'undoLastStep() mid-Phase 3 must release heroLeashedDog'
+    );
+    assert.equal(engine.bioTutorialActive, false);
+    assert.equal(engine.peacefulSausageDogs, true);
+
+    // Resume and complete all 4 phases
+    runner.resume();
+    assert.equal(engine.peacefulSausageDogs, false);
+    const firstDone = stepBioTutorial(runner, engine, heroPos, 800);
+    assert.equal(
+      firstDone.status,
+      'completed',
+      `Expected first completion, got ${firstDone.status} (${firstDone.blockedReason ?? firstDone.actionDetail})`
+    );
+    assert.equal(engine.bioTutorialActive, false);
+    assert.equal(engine.peacefulSausageDogs, true, 'Completion must restore peacefulSausageDogs');
+
+    // Undo AFTER completion: must transition status to 'paused' so Resume can rebuild Phase 3
+    const postUndo = runner.undoLastStep();
+    assert.equal(postUndo.ok, true);
+    assert.equal(runner.getStatus(), 'paused', 'Post-completion undoLastStep() must transition to paused');
+    assert.equal(engine.bioTutorialActive, false);
+    assert.equal(engine.peacefulSausageDogs, true);
+    const drillAfterUndo = engine
+      .getMachineListReadonly()
+      .find((m) => m.variantItemId === 'electric_mining_drill');
+    assert.equal(drillAfterUndo, undefined, 'Post-completion undo must remove the Uncommon drill');
+
+    // Resume must rebuild Phase 3 cleanly back to completed with live ore on Sausage-Dog Belts
+    runner.resume();
+    assert.equal(runner.getStatus(), 'running');
+    assert.equal(engine.peacefulSausageDogs, false);
+    const rebuiltDone = stepBioTutorial(runner, engine, heroPos, 800);
+    assert.equal(
+      rebuiltDone.status,
+      'completed',
+      `Expected rebuilt completion, got ${rebuiltDone.status} (${rebuiltDone.blockedReason ?? rebuiltDone.actionDetail})`
+    );
+    assert.equal(engine.peacefulSausageDogs, true, 'Rebuilt completion must restore peacefulSausageDogs');
+    const rebuiltDrill = engine
+      .getMachineListReadonly()
+      .find((m) => m.variantItemId === 'electric_mining_drill' && m.quality === 'uncommon');
+    assert.ok(rebuiltDrill, 'Resumed Phase 3 must rebuild the Uncommon drill');
+    const rebuiltAssign = engine.bioDogMinerSystem.getAssignment(rebuiltDrill.id);
+    assert.ok(rebuiltAssign && rebuiltAssign.isMiner && rebuiltAssign.excavationDepth01 > 0);
+    assert.ok((rebuiltDone.bioWorld?.beltOreDelivered ?? 0) >= 2);
   } finally {
     runner?.stop();
     setActiveCapytorioPlanet('capys_world');

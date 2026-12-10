@@ -20396,7 +20396,7 @@ export class CapytorioFactoryEngine {
     Object.freeze([Object.freeze({ fluid: 'sulfuric_acid' as CapytorioFluidId, amount: 1 })]);
 
   public step(dt: number, callbacks?: CapytorioStepCallbacks): void {
-    if (dt <= 0) return;
+    if (!Number.isFinite(dt) || dt <= 0) return;
     const clampedDt = Math.min(0.1, dt);
     if (hasSimLabObserver()) {
       notifySimLabStep('factory', this, clampedDt);

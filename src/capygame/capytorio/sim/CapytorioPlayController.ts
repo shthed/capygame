@@ -1779,6 +1779,9 @@ export class CapytorioPlayController {
     this.ensureTutorialInspectToolActive();
     this.host.capytorioStarterTutorial = runner;
     const snap = runner.start();
+    if (isBioWorld && snap.status !== 'blocked') {
+      this.host.capytorioRenderer?.setVisualTheme('bio');
+    }
     if (isCoalPower && snap.status === 'blocked') {
       // End Coal Power Tutorial cleanly on maps missing Water or Coal
       this.host.capytorioStarterTutorial = null;
@@ -7559,9 +7562,9 @@ export class CapytorioPlayController {
     // (paused while autopilot is running; chest auto-collection can be turned OFF in Capytorio Settings for Factorio manual pickup)
     const tutorialRunning = Boolean(this.host.capytorioStarterTutorial?.isRunning());
     const safeDt = Math.max(dt, 0.016);
-    this.host.capytorioEngine.peacefulSausageDogs = Boolean(
-      this.host.settings.capytorioPeacefulSausageDogs
-    );
+    this.host.capytorioEngine.peacefulSausageDogs =
+      Boolean(this.host.settings.capytorioPeacefulSausageDogs) &&
+      !this.host.capytorioEngine.bioTutorialActive;
     this.host.capytorioEngine.maxSausageDogLength =
       this.host.settings.capytorioMaxSausageDogLength ?? 24;
     this.host.capytorioEngine.tutorialSausageDogPause = tutorialRunning;

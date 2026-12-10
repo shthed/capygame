@@ -277,7 +277,7 @@ export class CapytorioSausageDogBeltRenderer {
 
   private readonly cachedEntries: CachedBeltTileEntry[] = [];
   private lastTopologyRevision = -1;
-  private lastSurfaceId = '';
+  private lastSurfaceId: string | null = null;
   private disposed = false;
 
   public cachedTwinLaneCount = 0;

@@ -272,8 +272,96 @@ function countForageableCitrusTreesNear(
   return { totalTrees, parityTrees, bloomingParityTrees };
 }
 
+const STARTER_FRIENDLY_KENNEL_GX = 12;
+const STARTER_FRIENDLY_KENNEL_GZ = 10;
+// Matches SAUSAGE_DOG_KENNEL_PROTOTYPE.footprintTiles (4x4) without coupling to `feature-capytorio-dogs`.
+const STARTER_FRIENDLY_KENNEL_FOOTPRINT = 4;
+
+function tryPlanFallbackHiveAt(
+  engine: CapytorioFactoryEngine,
+  bx: number,
+  bz: number,
+  reserved: ReadonlySet<string>
+): BioHiveSite | null {
+  if (!isRectCleanDryOreFree(engine, bx, bz, 4, 4, reserved)) return null;
+  const counts = countForageableCitrusTreesNear(engine, bx, bz, 28, 0, reserved);
+  if (counts.parityTrees < 1) return null;
+
+  const tempRes = new Set<string>(reserved);
+  reserveRect(tempRes, bx, bz, 4, 4);
+  const power = planPowerClusterNear(engine, bx + 2, bz + 2, 3, tempRes);
+  if (!power) return null;
+
+  // Re-verify standing citrus trees remain outside the chosen power-cluster footprints
+  const powerExcl = new Set<string>(reserved);
+  reserveRect(powerExcl, power.substation.gx, power.substation.gz, 2, 2);
+  for (const s of power.solars) reserveRect(powerExcl, s.gx, s.gz, 3, 3);
+  const postCounts = countForageableCitrusTreesNear(engine, bx, bz, 28, 0, powerExcl);
+  if (postCounts.parityTrees < 1) return null;
+
+  return {
+    gx: bx,
+    gz: bz,
+    power,
+    nearbyBloomingTrees: postCounts.bloomingParityTrees,
+  };
+}
+
+function tryPlanFallbackHiveNearTree(
+  engine: CapytorioFactoryEngine,
+  treeGx: number,
+  treeGz: number,
+  reserved: ReadonlySet<string>
+): BioHiveSite | null {
+  let nonBloomingFallback: BioHiveSite | null = null;
+  // Use odd offsets around (treeGx - 2, treeGz - 2) so the anchor tree itself satisfies
+  // CapytorioBioHoneySystem.findNearestBloomingTree's odd-offset stride-2 parity.
+  for (let dist = 3; dist <= 15; dist += 2) {
+    for (let oz = -dist; oz <= dist; oz += 2) {
+      for (let ox = -dist; ox <= dist; ox += 2) {
+        if (Math.max(Math.abs(ox), Math.abs(oz)) !== dist) continue;
+        const bx = treeGx - 2 + ox;
+        const bz = treeGz - 2 + oz;
+        const candidate = tryPlanFallbackHiveAt(engine, bx, bz, reserved);
+        if (!candidate) continue;
+        if (candidate.nearbyBloomingTrees >= 1) {
+          return candidate;
+        }
+        if (!nonBloomingFallback) {
+          nonBloomingFallback = candidate;
+        }
+      }
+    }
+  }
+  return nonBloomingFallback;
+}
+
 function planBioWorldTutorialSites(engine: CapytorioFactoryEngine): BioPlanResult {
   const reserved = new Set<string>();
+
+  // Pre-reserve the Starter Friendly Meadow Kennel at (12, 10) with a 1-tile safety margin
+  // plus every already-spawned kennel so neither the Bio Workshop nor any power/hive/miner
+  // footprint can ever overlap the kennel spawned on tick 0.
+  reserveRect(
+    reserved,
+    STARTER_FRIENDLY_KENNEL_GX - 1,
+    STARTER_FRIENDLY_KENNEL_GZ - 1,
+    STARTER_FRIENDLY_KENNEL_FOOTPRINT + 2,
+    STARTER_FRIENDLY_KENNEL_FOOTPRINT + 2
+  );
+  const existingKennels = engine.sausageDogSystem?.getKennels();
+  if (existingKennels) {
+    for (let i = 0; i < existingKennels.length; i++) {
+      const k = existingKennels[i];
+      reserveRect(
+        reserved,
+        k.gx - 1,
+        k.gz - 1,
+        STARTER_FRIENDLY_KENNEL_FOOTPRINT + 2,
+        STARTER_FRIENDLY_KENNEL_FOOTPRINT + 2
+      );
+    }
+  }
 
   // 1. Plan Phase 0 Bio Workshop (3x3 dry, ore-free site near UFO Landing Pad & Friendly Kennel)
   let workshop: BioWorkshopSite | null = null;
@@ -284,7 +372,7 @@ function planBioWorldTutorialSites(engine: CapytorioFactoryEngine): BioPlanResul
         // Prefer SE quadrant near the Starter Friendly Kennel (12, 10) on early radii
         if (r <= 14 && (dx < -2 || dz < -2)) continue;
         if (!isRectCleanDryOreFree(engine, dx, dz, 3, 3, reserved)) continue;
-        const rim = findExteriorRimPoint(engine, dx, dz);
+        const rim = findExteriorRimPoint(engine, dx, dz, reserved);
         if (!rim) continue;
         const tempRes = new Set<string>(reserved);
         reserveRect(tempRes, dx, dz, 3, 3);
@@ -357,39 +445,57 @@ function planBioWorldTutorialSites(engine: CapytorioFactoryEngine): BioPlanResul
     if (bestHive !== null && bestHiveBlooming >= 2 && r >= 16) break;
   }
 
-  // Wider fallback check for standing trees if sparse map
+  // Wider fallback check for standing trees on sparse or desert-origin maps
   if (!bestHive) {
-    if (!anyStandingTreesFound) {
-      for (let tz = -56; tz <= 56 && !anyStandingTreesFound; tz += 4) {
-        for (let tx = -56; tx <= 56 && !anyStandingTreesFound; tx += 4) {
-          if (engine.hasTreeAt(tx, tz)) anyStandingTreesFound = true;
-        }
-      }
-    }
-    if (!anyStandingTreesFound) {
+    const mapCfg = engine.getMapGenConfig();
+    if ((mapCfg.treesFrequency ?? 1) <= 0 || (mapCfg.treesSize ?? 1) <= 0) {
       return {
         ok: false,
         blockedReason: 'No blooming citrus trees found nearby — enable trees in World Gen and retry.',
       };
     }
-    // Relax radius to 28 tiles for sparse forests
-    for (let r = 8; r <= 56 && !bestHive; r += 2) {
-      for (let dz = -r; dz <= r && !bestHive; dz += 2) {
-        for (let dx = -r; dx <= r && !bestHive; dx += 2) {
-          if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
-          if (!isRectCleanDryOreFree(engine, dx, dz, 4, 4, reserved)) continue;
-          const counts = countForageableCitrusTreesNear(engine, dx, dz, 28, 0, reserved);
-          if (counts.parityTrees < 1) continue;
-          const tempRes = new Set<string>(reserved);
-          reserveRect(tempRes, dx, dz, 4, 4);
-          const power = planPowerClusterNear(engine, dx + 2, dz + 2, 3, tempRes);
-          if (!power) continue;
-          bestHive = {
-            gx: dx,
-            gz: dz,
-            power,
-            nearbyBloomingTrees: Math.max(1, counts.bloomingParityTrees),
-          };
+
+    if (anyStandingTreesFound) {
+      // Relax radius to 28 tiles for sparse nearby forests (`r <= 56`)
+      for (let r = 8; r <= 56 && !bestHive; r += 2) {
+        for (let dz = -r; dz <= r && !bestHive; dz += 2) {
+          for (let dx = -r; dx <= r && !bestHive; dx += 2) {
+            if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+            bestHive = tryPlanFallbackHiveAt(engine, dx, dz, reserved);
+          }
+        }
+      }
+    }
+
+    // Fast coarse stride-4 outer citrus-grove scan out to r <= 128 (e.g. wide desert/plains starts)
+    if (!bestHive) {
+      let anchorsTried = 0;
+      const subOffsets: ReadonlyArray<readonly [number, number]> = [
+        [0, 0],
+        [2, 0],
+        [0, 2],
+        [2, 2],
+      ];
+      for (let r = 8; r <= 128 && !bestHive && anchorsTried < 24; r += 4) {
+        for (let dz = -r; dz <= r && !bestHive && anchorsTried < 24; dz += 4) {
+          for (let dx = -r; dx <= r && !bestHive && anchorsTried < 24; dx += 4) {
+            if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+            let hitTreeX: number | null = null;
+            let hitTreeZ: number | null = null;
+            for (let oi = 0; oi < subOffsets.length; oi++) {
+              const tx = dx + subOffsets[oi][0];
+              const tz = dz + subOffsets[oi][1];
+              if (engine.hasTreeAt(tx, tz)) {
+                hitTreeX = tx;
+                hitTreeZ = tz;
+                break;
+              }
+            }
+            if (hitTreeX === null || hitTreeZ === null) continue;
+            anyStandingTreesFound = true;
+            anchorsTried++;
+            bestHive = tryPlanFallbackHiveNearTree(engine, hitTreeX, hitTreeZ, reserved);
+          }
         }
       }
     }
@@ -460,13 +566,11 @@ function planBioWorldTutorialSites(engine: CapytorioFactoryEngine): BioPlanResul
 
           const tempRes = new Set<string>(reserved);
           reserveRect(tempRes, dx, dz, 3, 3);
-          const beltKeys = new Set<string>();
           for (const bt of beltTiles) {
             tempRes.add(tileKey(bt.gx, bt.gz));
-            beltKeys.add(tileKey(bt.gx, bt.gz));
           }
 
-          const rim = findExteriorRimPoint(engine, dx, dz, beltKeys);
+          const rim = findExteriorRimPoint(engine, dx, dz, tempRes);
           if (!rim) continue;
           const rimGx = Math.round(rim.lx / CAPYTORIO_TILE_SIZE);
           const rimGz = Math.round(rim.lz / CAPYTORIO_TILE_SIZE);
@@ -617,6 +721,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
   public start(): StarterTutorialSnapshot {
     this.navigator.reset();
     this.undoJournal.reset();
+    this.releaseHeroLeashSafely();
     this.hasDirectWalkTarget = false;
     this.phaseIndex = 0;
     this.step = 'p0_build_power';
@@ -644,6 +749,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
       this.actionThought =
         'Starter Companion Bees, Friendly Meadow Kennels, and blooming citrus groves are native to Capys World.';
       this.engine.bioTutorialActive = false;
+      this.restorePeacefulMode(true);
       this.emitSnapshot();
       return this.getSnapshot();
     }
@@ -656,6 +762,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
       this.actionThought =
         'Friendly Kennel bandana dogs staff Bio Workshops and tether onto Uncommon drills.';
       this.engine.bioTutorialActive = false;
+      this.restorePeacefulMode(true);
       this.emitSnapshot();
       return this.getSnapshot();
     }
@@ -668,13 +775,16 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
       this.actionThought =
         'Every Bio-World tutorial site avoids water, cliffs, the Landing Pad apron, and solid ore patches.';
       this.engine.bioTutorialActive = false;
+      this.restorePeacefulMode(true);
       this.emitSnapshot();
       return this.getSnapshot();
     }
     this.plan = planned.plan;
 
-    // Preserve peaceful mode state so we restore it cleanly on stop()
-    this.savedPeacefulSausageDogs = this.engine.peacefulSausageDogs;
+    // Preserve peaceful mode state once so double start() never clobbers the player's setting
+    if (this.savedPeacefulSausageDogs === null) {
+      this.savedPeacefulSausageDogs = this.engine.peacefulSausageDogs;
+    }
     if (this.savedPeacefulSausageDogs) {
       this.engine.setPeacefulSausageDogs(false);
     }
@@ -733,7 +843,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
         this.stepPhase1WaitKennelDog(safeDt);
         break;
       case 'p1_walk_to_dog':
-        this.stepWalkAndLeashDog('p1_walk_to_workshop', 1);
+        this.stepWalkAndLeashDog('p1_walk_to_workshop', 1, safeDt);
         break;
       case 'p1_walk_to_workshop':
         this.stepPhase1WalkAndAssignWorkshop();
@@ -751,7 +861,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
         this.stepPhase3BuildMinerAndBelts();
         break;
       case 'p3_walk_to_dog':
-        this.stepWalkAndLeashDog('p3_walk_to_drill', 3);
+        this.stepWalkAndLeashDog('p3_walk_to_drill', 3, safeDt);
         break;
       case 'p3_walk_to_drill':
         this.stepPhase3WalkAndTetherDrill();
@@ -782,7 +892,40 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     this.hasDirectWalkTarget = false;
   }
 
+  private restorePeacefulMode(clearSaved: boolean): void {
+    if (this.savedPeacefulSausageDogs !== null) {
+      if (this.savedPeacefulSausageDogs) {
+        this.engine.setPeacefulSausageDogs(true);
+      }
+      if (clearSaved) {
+        this.savedPeacefulSausageDogs = null;
+      }
+    }
+  }
+
+  private failBlocked(reason: string): void {
+    this.clearDirectWalkTarget();
+    this.navigator.reset();
+    this.releaseHeroLeashSafely();
+    this.engine.bioTutorialActive = false;
+    this.restorePeacefulMode(false);
+    this.status = 'blocked';
+    this.blockedReason = reason;
+    this.actionDetail = reason;
+  }
+
   private placePowerCluster(cluster: BioPowerCluster, label: string, phaseIdx: number): void {
+    let anyMissing = !this.engine.getMachineAt(cluster.substation.gx, cluster.substation.gz);
+    if (!anyMissing) {
+      for (const s of cluster.solars) {
+        if (!this.engine.getMachineAt(s.gx, s.gz)) {
+          anyMissing = true;
+          break;
+        }
+      }
+    }
+    if (!anyMissing) return;
+
     this.undoJournal.beginActionBatch();
     withTutorialFreeBuild(this.engine, () => {
       clearTreesForFootprint(this.engine, cluster.substation.gx, cluster.substation.gz, 2, 2);
@@ -851,10 +994,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
       this.engine.enqueuePlayerBioBuild('assembling_machine_1', ws.gx, ws.gz, 0, 'iron_gear_wheel')
     );
     if (!res.ok) {
-      this.status = 'blocked';
-      this.blockedReason = res.reason ?? 'Could not enqueue Bio Workshop for Starter Bees.';
-      this.actionDetail = this.blockedReason;
-      this.engine.bioTutorialActive = false;
+      this.failBlocked(res.reason ?? 'Could not enqueue Bio Workshop for Starter Bees.');
       return;
     }
     this.undoJournal.commitCompletedStep(0, 1, 'Enqueue Bio Workshop');
@@ -889,10 +1029,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
       return;
     }
     if (this.phaseWaitElapsedSec > 20) {
-      this.status = 'blocked';
-      this.blockedReason = 'Starter Companion Bees could not finish the Bio Workshop in time.';
-      this.actionDetail = this.blockedReason;
-      this.engine.bioTutorialActive = false;
+      this.failBlocked('Starter Companion Bees could not finish the Bio Workshop in time.');
     }
   }
 
@@ -905,7 +1042,11 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     const kennels = this.engine.sausageDogSystem?.getKennels() ?? [];
     const hasFriendly = kennels.some((k) => k.isFriendlyShiftKennel);
     if (!hasFriendly || this.phaseWaitElapsedSec > 0.4) {
-      this.engine.sausageDogSystem?.spawnStarterFriendlyKennel?.(12, 10, 5);
+      this.engine.sausageDogSystem?.spawnStarterFriendlyKennel?.(
+        STARTER_FRIENDLY_KENNEL_GX,
+        STARTER_FRIENDLY_KENNEL_GZ,
+        5
+      );
       dog = pickRestedBandanaDog(this.engine, this.heroPosScratch.x, this.heroPosScratch.z);
     }
     return dog;
@@ -916,10 +1057,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     const dog = this.ensureFriendlyKennelDogAvailable();
     if (!dog) {
       if (this.phaseWaitElapsedSec > 10) {
-        this.status = 'blocked';
-        this.blockedReason = 'No Friendly Kennel bandana Sausage Dogs spawned nearby.';
-        this.actionDetail = this.blockedReason;
-        this.engine.bioTutorialActive = false;
+        this.failBlocked('No Friendly Kennel bandana Sausage Dogs spawned nearby.');
       }
       return;
     }
@@ -936,7 +1074,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     };
   }
 
-  private stepWalkAndLeashDog(nextStep: BioPhaseStep, phaseIdx: number): void {
+  private stepWalkAndLeashDog(nextStep: BioPhaseStep, phaseIdx: number, safeDt: number): void {
     if (this.engine.bioDogMinerSystem.heroLeashedDog) {
       this.clearDirectWalkTarget();
       this.step = nextStep;
@@ -954,7 +1092,8 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
           d.id === this.targetDogId &&
           d.state !== 'entering_kennel' &&
           d.state !== 'underground' &&
-          d.state !== 'returning_to_nap'
+          d.state !== 'returning_to_nap' &&
+          d.state !== 'retreating'
         ) {
           dog = d;
           break;
@@ -962,12 +1101,17 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
       }
     }
     if (!dog) {
+      this.phaseWaitElapsedSec += safeDt;
       dog = this.ensureFriendlyKennelDogAvailable();
       this.targetDogId = dog ? dog.id : null;
     }
     if (!dog) {
+      if (this.phaseWaitElapsedSec > 10) {
+        this.failBlocked('No Friendly Kennel bandana Sausage Dogs spawned nearby.');
+      }
       return;
     }
+    this.phaseWaitElapsedSec = 0;
 
     const dist = Math.hypot(dog.lx - this.heroPosScratch.x, dog.lz - this.heroPosScratch.z);
     this.targetBeacon = {
@@ -1009,10 +1153,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     const ws = this.plan!.workshop;
     const workshop = this.getWorkshopMachine();
     if (!workshop) {
-      this.status = 'blocked';
-      this.blockedReason = 'Bio Workshop was removed before dog assignment completed.';
-      this.actionDetail = this.blockedReason;
-      this.engine.bioTutorialActive = false;
+      this.failBlocked('Bio Workshop was removed before dog assignment completed.');
       return;
     }
 
@@ -1065,10 +1206,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     this.phaseWaitElapsedSec += safeDt;
     const workshop = this.getWorkshopMachine();
     if (!workshop) {
-      this.status = 'blocked';
-      this.blockedReason = 'Bio Workshop was removed during gear verification.';
-      this.actionDetail = this.blockedReason;
-      this.engine.bioTutorialActive = false;
+      this.failBlocked('Bio Workshop was removed during gear verification.');
       return;
     }
     const assignment = this.engine.bioDogMinerSystem.getAssignment(workshop.id);
@@ -1090,10 +1228,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
       return;
     }
     if (this.phaseWaitElapsedSec > 25) {
-      this.status = 'blocked';
-      this.blockedReason = 'Staffed Bio Workshop did not produce Iron Gears in time.';
-      this.actionDetail = this.blockedReason;
-      this.engine.bioTutorialActive = false;
+      this.failBlocked('Staffed Bio Workshop did not produce Iron Gears in time.');
     }
   }
 
@@ -1122,18 +1257,12 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
       this.engine.placeMachine('beeport', hive.gx, hive.gz, 0)
     );
     if (!placeRes.ok) {
-      this.status = 'blocked';
-      this.blockedReason = placeRes.reason ?? 'Could not place Beehive Beeport beside citrus grove.';
-      this.actionDetail = this.blockedReason;
-      this.engine.bioTutorialActive = false;
+      this.failBlocked(placeRes.reason ?? 'Could not place Beehive Beeport beside citrus grove.');
       return;
     }
     const bp = placeRes.machine ?? this.engine.getMachineAt(hive.gx, hive.gz);
     if (!bp) {
-      this.status = 'blocked';
-      this.blockedReason = 'Beehive Beeport missing after placement.';
-      this.actionDetail = this.blockedReason;
-      this.engine.bioTutorialActive = false;
+      this.failBlocked('Beehive Beeport missing after placement.');
       return;
     }
     this.machinesPlaced++;
@@ -1162,10 +1291,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     this.phaseWaitElapsedSec += safeDt;
     const bp = this.getBeeportMachine();
     if (!bp) {
-      this.status = 'blocked';
-      this.blockedReason = 'Beehive Beeport was removed during pollination verification.';
-      this.actionDetail = this.blockedReason;
-      this.engine.bioTutorialActive = false;
+      this.failBlocked('Beehive Beeport was removed during pollination verification.');
       return;
     }
 
@@ -1193,10 +1319,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     }
 
     if (this.phaseWaitElapsedSec > 45) {
-      this.status = 'blocked';
-      this.blockedReason = 'Forager Bees did not complete citrus pollination and Honey brewing in time.';
-      this.actionDetail = this.blockedReason;
-      this.engine.bioTutorialActive = false;
+      this.failBlocked('Forager Bees did not complete citrus pollination and Honey brewing in time.');
     }
   }
 
@@ -1233,18 +1356,12 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
       )
     );
     if (!drillRes.ok) {
-      this.status = 'blocked';
-      this.blockedReason = drillRes.reason ?? 'Could not place Uncommon Electric Mining Drill.';
-      this.actionDetail = this.blockedReason;
-      this.engine.bioTutorialActive = false;
+      this.failBlocked(drillRes.reason ?? 'Could not place Uncommon Electric Mining Drill.');
       return;
     }
     const drill = drillRes.machine ?? this.engine.getMachineAt(mn.drillGx, mn.drillGz);
     if (!drill || !isCapytorioSausageDogMinerVariant(drill.variantItemId, drill.quality)) {
-      this.status = 'blocked';
-      this.blockedReason = 'Placed drill is not a valid Sausage-Dog Miner variant.';
-      this.actionDetail = this.blockedReason;
-      this.engine.bioTutorialActive = false;
+      this.failBlocked('Placed drill is not a valid Sausage-Dog Miner variant.');
       return;
     }
     this.machinesPlaced++;
@@ -1275,10 +1392,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     const mn = this.plan!.miner;
     const drill = this.getDrillMachine();
     if (!drill) {
-      this.status = 'blocked';
-      this.blockedReason = 'Uncommon Electric Mining Drill was removed before tethering.';
-      this.actionDetail = this.blockedReason;
-      this.engine.bioTutorialActive = false;
+      this.failBlocked('Uncommon Electric Mining Drill was removed before tethering.');
       return;
     }
 
@@ -1329,10 +1443,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     this.phaseWaitElapsedSec += safeDt;
     const drill = this.getDrillMachine();
     if (!drill) {
-      this.status = 'blocked';
-      this.blockedReason = 'Uncommon Electric Mining Drill was removed during extraction verification.';
-      this.actionDetail = this.blockedReason;
-      this.engine.bioTutorialActive = false;
+      this.failBlocked('Uncommon Electric Mining Drill was removed during extraction verification.');
       return;
     }
     const assignment = this.engine.bioDogMinerSystem.getAssignment(drill.id);
@@ -1353,7 +1464,9 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
       this.targetBeacon = null;
       this.clearDirectWalkTarget();
       this.navigator.reset();
+      this.releaseHeroLeashSafely();
       this.engine.bioTutorialActive = false;
+      this.restorePeacefulMode(false);
       this.actionDetail =
         'Living Bio-World Online — Bees, Bandana Workshop, Honey Hive & Sausage-Dog Miner all running live!';
       this.actionThought =
@@ -1365,10 +1478,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     }
 
     if (this.phaseWaitElapsedSec > 35) {
-      this.status = 'blocked';
-      this.blockedReason = 'Tethered Sausage-Dog Miner did not deliver ore onto the Sausage-Dog Belt in time.';
-      this.actionDetail = this.blockedReason;
-      this.engine.bioTutorialActive = false;
+      this.failBlocked('Tethered Sausage-Dog Miner did not deliver ore onto the Sausage-Dog Belt in time.');
     }
   }
 
@@ -1412,6 +1522,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     this.clearDirectWalkTarget();
     this.navigator.reset();
     this.engine.bioTutorialActive = false;
+    this.restorePeacefulMode(false);
     this.emitSnapshot();
   }
 
@@ -1421,6 +1532,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     this.clearDirectWalkTarget();
     this.navigator.reset();
     this.engine.bioTutorialActive = false;
+    this.restorePeacefulMode(false);
     this.emitSnapshot();
   }
 
@@ -1430,6 +1542,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     this.clearDirectWalkTarget();
     this.navigator.reset();
     this.engine.bioTutorialActive = false;
+    this.restorePeacefulMode(false);
     this.emitSnapshot();
   }
 
@@ -1442,6 +1555,9 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
       return;
     }
     this.status = 'running';
+    if (this.savedPeacefulSausageDogs === true) {
+      this.engine.setPeacefulSausageDogs(false);
+    }
     this.engine.tutorialSausageDogPause = false;
     this.engine.bioTutorialActive = true;
     this.emitSnapshot();
@@ -1457,12 +1573,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     this.navigator.reset();
     this.releaseHeroLeashSafely();
     this.engine.bioTutorialActive = false;
-    if (this.savedPeacefulSausageDogs !== null) {
-      if (this.savedPeacefulSausageDogs) {
-        this.engine.setPeacefulSausageDogs(true);
-      }
-      this.savedPeacefulSausageDogs = null;
-    }
+    this.restorePeacefulMode(true);
     this.status = 'idle';
     this.targetBeacon = null;
     this.emitSnapshot();
@@ -1509,12 +1620,34 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     if (!res.ok) {
       return { ok: false, label: '', changedCount: 0 };
     }
+    this.releaseHeroLeashSafely();
     this.clearDirectWalkTarget();
     this.navigator.reset();
     this.phaseWaitElapsedSec = 0;
+    this.blockedReason = null;
+    this.status = 'paused';
+    this.engine.bioTutorialActive = false;
+    this.restorePeacefulMode(false);
     this.phaseIndex = Math.max(0, Math.min(BIO_PHASE_TITLES.length - 1, res.restorePhaseIndex));
+    if (this.plan && (this.phaseIndex === 0 || res.label === 'Enqueue Bio Workshop')) {
+      this.engine.bioBeeConstructionSystem.cancelJobAtTile(
+        this.plan.workshop.gx,
+        this.plan.workshop.gz
+      );
+    }
     if (this.phaseIndex === 0) {
-      this.step = 'p0_build_power';
+      const workshopPowerPlaced =
+        this.plan !== null &&
+        Boolean(
+          this.engine.getMachineAt(
+            this.plan.workshop.power.substation.gx,
+            this.plan.workshop.power.substation.gz
+          )
+        );
+      this.step =
+        res.label === 'Enqueue Bio Workshop' && workshopPowerPlaced
+          ? 'p0_enqueue_workshop'
+          : 'p0_build_power';
     } else if (this.phaseIndex === 1) {
       this.step = 'p1_wait_kennel_dog';
     } else if (this.phaseIndex === 2) {
@@ -1522,6 +1655,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     } else {
       this.step = 'p3_build_miner_and_belts';
     }
+    this.actionDetail = `Undid ${res.label} — press Resume to rebuild or Take Over.`;
     this.emitSnapshot();
     return { ok: true, label: res.label, changedCount: res.changedCount };
   }

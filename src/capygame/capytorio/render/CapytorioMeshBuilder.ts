@@ -10369,8 +10369,9 @@ export class Capytorio3DRenderer {
       );
       this.dogMinerSyncCtx.heroLz = engine.heroLocalZ;
       this.dogMinerSyncCtx.timeSec = timeSec;
-      this.dogMinerSyncCtx.dogWorkShiftsEnabled =
-        engine.bioSettings.dogWorkShifts && !engine.bioDogShiftBypass;
+      const effectiveDogWorkShifts =
+        engine.bioSettings.dogWorkShifts && (!engine.bioDogShiftBypass || engine.bioTutorialActive);
+      this.dogMinerSyncCtx.dogWorkShiftsEnabled = effectiveDogWorkShifts;
       this.dogMinerSyncCtx.hasNativeKennels = hasNativeBioKennels;
       this.dogMinerSyncCtx.surfaceId = engine.surfaceId;
       this.dogMinerSyncCtx.itemPoolWriter = this.sharedItemPoolWriter;
@@ -10382,8 +10383,7 @@ export class Capytorio3DRenderer {
       this.bioWorkshopSyncCtx.camX = camX;
       this.bioWorkshopSyncCtx.camZ = camZ;
       this.bioWorkshopSyncCtx.timeSec = timeSec;
-      this.bioWorkshopSyncCtx.dogWorkShiftsEnabled =
-        engine.bioSettings.dogWorkShifts && !engine.bioDogShiftBypass;
+      this.bioWorkshopSyncCtx.dogWorkShiftsEnabled = effectiveDogWorkShifts;
       this.bioWorkshopSyncCtx.hasNativeKennels = hasNativeBioKennels;
       this.bioWorkshopSyncCtx.surfaceId = engine.surfaceId;
       this.bioWorkshopSyncCtx.maxViewDistMeters = Math.min(220, Math.max(95, lod.maxDogCullDistM));
