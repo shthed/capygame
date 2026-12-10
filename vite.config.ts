@@ -292,6 +292,7 @@ export default defineConfig(({ command }) => {
           includeDependenciesRecursively: false,
           groups: [
             {
+              debugName: 'worker-chunks',
               name(id) {
                 const norm = id.replace(/\\/g, '/');
           if (norm.includes('/src/capygame/capytorio/mapgen/noiseWasm/spaceAgeNoiseData')) {
@@ -411,6 +412,7 @@ export default defineConfig(({ command }) => {
           includeDependenciesRecursively: false,
           groups: [
             {
+              debugName: 'main-chunks',
               name(id) {
                 const norm = id.replace(/\\/g, '/');
           if (
