@@ -41,6 +41,9 @@ const _mElbow = new THREE.Matrix4();
 const _mWrist = new THREE.Matrix4();
 const _mPart = new THREE.Matrix4();
 const _mLocal = new THREE.Matrix4();
+const _solarEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _solarQuat = new THREE.Quaternion();
+const _solarScale = new THREE.Vector3(1, 1, 1);
 const _colorScratch = new THREE.Color();
 const _WHITE_RGB: readonly [number, number, number] = [1, 1, 1];
 
@@ -77,6 +80,7 @@ export interface CapytorioInstancedMachineDebugState {
   readonly jawClamped?: boolean;
   readonly tunnelRole?: 'input' | 'output';
   readonly splitSpin?: number;
+  readonly solarTiltX?: number;
 }
 
 type BatchMode =
@@ -87,7 +91,8 @@ type BatchMode =
   | 'drill'
   | 'furnace'
   | 'splitter'
-  | 'tunnel';
+  | 'tunnel'
+  | 'solar';
 
 interface InstancedPartPool {
   readonly geometry: THREE.BufferGeometry;
@@ -181,6 +186,18 @@ interface TunnelTemplateEntry {
   readonly output: TunnelRoleParts;
 }
 
+interface SolarHeadEntry {
+  readonly parentMatrix: THREE.Matrix4;
+  readonly pos: THREE.Vector3;
+  readonly parts: InstancedPartPool[];
+}
+
+interface SolarTemplateEntry {
+  readonly mode: 'solar';
+  readonly staticParts: InstancedPartPool[];
+  readonly heads: SolarHeadEntry[];
+}
+
 interface FallbackTemplateEntry {
   readonly mode: 'fallback';
 }
@@ -193,7 +210,8 @@ type BatchTemplateEntry =
   | DrillTemplateEntry
   | FurnaceTemplateEntry
   | SplitterTemplateEntry
-  | TunnelTemplateEntry;
+  | TunnelTemplateEntry
+  | SolarTemplateEntry;
 
 interface InserterAnimState {
   lastPlayful: boolean;
@@ -242,6 +260,7 @@ interface MachineAnimDebugRecord {
   jawClamped?: boolean;
   tunnelRole?: 'input' | 'output';
   splitSpin?: number;
+  solarTiltX?: number;
 }
 
 const DYNAMIC_USERDATA_KEYS: readonly string[] = [
@@ -281,6 +300,8 @@ const DYNAMIC_USERDATA_KEYS: readonly string[] = [
   'lampBulbMat',
   'powerSwitchLedMat',
   'speakerBeaconMat',
+  'solarTiltHeads',
+  'accumulatorGlowMat',
 ];
 
 function createMirroredXGeometry(src: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -1587,6 +1608,68 @@ export class CapytorioInstancedMachineBatcher {
       return { mode: 'fallback' };
     }
 
+    // 6b. GPU-Instanced Sun-Tracking Heliotrope Sunflowers (`solarTiltHeads`)
+    const solarTiltHeads = ud.solarTiltHeads as THREE.Object3D[] | undefined;
+    if (Array.isArray(solarTiltHeads) && solarTiltHeads.length > 0) {
+      let hasHeadMesh = false;
+      for (let hi = 0; hi < solarTiltHeads.length && !hasHeadMesh; hi++) {
+        const head = solarTiltHeads[hi];
+        for (let ci = 0; ci < head.children.length; ci++) {
+          const child = head.children[ci];
+          if (child instanceof THREE.Mesh && !Array.isArray(child.material)) {
+            hasHeadMesh = true;
+            break;
+          }
+        }
+      }
+      if (!hasHeadMesh) {
+        return { mode: 'fallback' };
+      }
+      template.updateMatrixWorld(true);
+      const excludeHeads = new Set<THREE.Object3D>();
+      for (let hi = 0; hi < solarTiltHeads.length; hi++) {
+        solarTiltHeads[hi].traverse((n) => excludeHeads.add(n));
+      }
+      const staticParts = this.collectSubtreeMeshPools(template, accentSet, excludeHeads);
+      if (!staticParts) {
+        return { mode: 'fallback' };
+      }
+      const heads: SolarHeadEntry[] = [];
+      for (let hi = 0; hi < solarTiltHeads.length; hi++) {
+        const head = solarTiltHeads[hi];
+        const parentMat = (head.parent ?? template).matrixWorld.clone();
+        const pos = head.position.clone();
+        const parts: InstancedPartPool[] = [];
+        for (let ci = 0; ci < head.children.length; ci++) {
+          const child = head.children[ci];
+          if (!(child instanceof THREE.Mesh) || Array.isArray(child.material)) continue;
+          child.updateMatrix();
+          parts.push(
+            this.createPool(
+              child.geometry,
+              child.material as THREE.Material,
+              child.matrix,
+              accentSet.has(child),
+              child.castShadow,
+              child.receiveShadow,
+              child.renderOrder,
+              false
+            )
+          );
+        }
+        if (parts.length > 0) {
+          heads.push({ parentMatrix: parentMat, pos, parts });
+        }
+      }
+      if (heads.length > 0) {
+        return { mode: 'solar', staticParts, heads };
+      }
+      for (let i = 0; i < staticParts.length; i++) {
+        this.disposeSinglePool(staticParts[i]);
+      }
+      return { mode: 'fallback' };
+    }
+
     // 7. Auto-detected 100% Static Buildings (poles, substations, chests, walls, solar, accumulators, etc.)
     for (let i = 0; i < DYNAMIC_USERDATA_KEYS.length; i++) {
       if (ud[DYNAMIC_USERDATA_KEYS[i]] !== undefined) {
@@ -1694,11 +1777,47 @@ export class CapytorioInstancedMachineBatcher {
     }
 
     const rgb = this.resolveTintRgb(m.type, m.variantItemId);
+    const safeTimeSec = Number.isFinite(timeSec) ? timeSec : 0;
     setBaseTRS_Y(wx, groundY, wz, rotY, sx, sy, sz, _mBase);
 
     if (entry.mode === 'static') {
       this.emitStaticParts(entry.parts, _mBase, rgb);
       this.getDebugRecord(key, 'static', meshKey);
+      return true;
+    }
+
+    if (entry.mode === 'solar') {
+      if (!this.skipStaticEmit) {
+        this.emitStaticParts(entry.staticParts, _mBase, rgb);
+      }
+      const rawSun = engine.solarOutput01;
+      const sun01 =
+        typeof rawSun === 'number' && Number.isFinite(rawSun)
+          ? Math.max(0, Math.min(1, rawSun))
+          : 1;
+      const baseTiltX = 0.68 - sun01 * 0.53;
+      const heads = entry.heads;
+      for (let hi = 0; hi < heads.length; hi++) {
+        const head = heads[hi];
+        _mWorld.multiplyMatrices(_mBase, head.parentMatrix);
+        _solarEuler.set(
+          baseTiltX + Math.sin(safeTimeSec * 1.35 + m.id + hi * 0.9) * 0.045,
+          hi * 0.4 + Math.sin(safeTimeSec * 0.75 + m.id * 0.5 + hi) * 0.08,
+          0,
+          'YXZ'
+        );
+        _solarQuat.setFromEuler(_solarEuler);
+        _mLocal.compose(head.pos, _solarQuat, _solarScale);
+        _mTurret.multiplyMatrices(_mWorld, _mLocal);
+        const parts = head.parts;
+        for (let pi = 0; pi < parts.length; pi++) {
+          const p = parts[pi];
+          _mPart.multiplyMatrices(_mTurret, p.localMatrix);
+          this.emitPart(p, _mPart, rgb);
+        }
+      }
+      const rec = this.getDebugRecord(key, 'solar', meshKey);
+      rec.solarTiltX = baseTiltX;
       return true;
     }
 
@@ -1713,7 +1832,7 @@ export class CapytorioInstancedMachineBatcher {
     }
 
     if (entry.mode === 'drill') {
-      this.pushDrill(key, meshKey, entry, m, engine, _mBase, rgb, dt, timeSec);
+      this.pushDrill(key, meshKey, entry, m, engine, _mBase, rgb, dt, safeTimeSec);
       return true;
     }
 
@@ -2018,7 +2137,7 @@ export class CapytorioInstancedMachineBatcher {
       this.emitStaticParts(entry.staticParts, baseMatrix, rgb);
     }
 
-    const animDt = Math.min(0.1, Math.max(0, dt));
+    const animDt = Number.isFinite(dt) ? Math.min(0.1, Math.max(0, dt)) : 0;
     const speedMult = engine.getCraftSpeedMultiplier() * engine.powerEfficiency;
     const isWorking = m.craftProgress > 0.005 && speedMult > 0.05;
 
@@ -2098,7 +2217,7 @@ export class CapytorioInstancedMachineBatcher {
       this.emitStaticParts(entry.staticParts, baseMatrix, rgb);
     }
 
-    const animDt = Math.min(0.1, Math.max(0, dt));
+    const animDt = Number.isFinite(dt) ? Math.min(0.1, Math.max(0, dt)) : 0;
     const isBurnerDrill = m.variantItemId === 'burner_mining_drill';
     const drillEnergy = isBurnerDrill
       ? m.fuelTimer > 0
@@ -2117,8 +2236,9 @@ export class CapytorioInstancedMachineBatcher {
 
     let augerY = entry.augerBaseY;
     if (drillWorking) {
+      const safeTimeSec = Number.isFinite(timeSec) ? timeSec : 0;
       st.augerAngle += animDt * 5.8 * drillEnergy;
-      augerY = entry.augerBaseY + Math.sin(timeSec * 14.0) * 0.045 * drillEnergy;
+      augerY = entry.augerBaseY + Math.sin(safeTimeSec * 14.0) * 0.045 * drillEnergy;
     }
 
     setBaseTRS_Y(0, augerY, 0, st.augerAngle, 1, 1, 1, _mLocal);

@@ -445,3 +445,308 @@ export function computeDogTunnelWhooshParams(
   out.peakGain = 0.078;
   return out;
 }
+
+/**
+ * Pure scalar, zero-allocation 2D world-space distance attenuation for Capytorio Bio SFX.
+ * Returns 0 for non-finite coordinates or distance >= maxAudibleMeters, 1 inside minFullMeters,
+ * and smooth quadratic falloff ((maxDist - dist) / (maxDist - minFull)) ** 2 in between.
+ */
+export function computeSpatialAudioGain(
+  sourceX: number,
+  sourceZ: number,
+  listenerX: number,
+  listenerZ: number,
+  maxAudibleMeters: number = 42,
+  minFullMeters: number = 8
+): number {
+  if (
+    !Number.isFinite(sourceX) ||
+    !Number.isFinite(sourceZ) ||
+    !Number.isFinite(listenerX) ||
+    !Number.isFinite(listenerZ)
+  ) {
+    return 0;
+  }
+  const maxDist = Number.isFinite(maxAudibleMeters) ? Math.max(0.001, maxAudibleMeters) : 42;
+  const minFull = Number.isFinite(minFullMeters) ? Math.max(0, minFullMeters) : 8;
+  const dx = sourceX - listenerX;
+  const dz = sourceZ - listenerZ;
+  const distSq = dx * dx + dz * dz;
+  if (!Number.isFinite(distSq) || distSq >= maxDist * maxDist) {
+    return 0;
+  }
+  if (distSq <= minFull * minFull || maxDist <= minFull) {
+    return 1;
+  }
+  const dist = Math.sqrt(distSq);
+  const t = (maxDist - dist) / (maxDist - minFull);
+  return t * t;
+}
+
+export interface BioBeeCompleteChimeParams {
+  noteAHz: number;
+  noteBHz: number;
+  noteDelaySec: number;
+  durationSec: number;
+  peakGain: number;
+}
+
+export interface BioFrogSlurpParams {
+  startHz: number;
+  peakHz: number;
+  endHz: number;
+  filterStartHz: number;
+  filterEndHz: number;
+  durationSec: number;
+  peakGain: number;
+}
+
+export interface BioDogHappyBarkParams {
+  bark1StartHz: number;
+  bark1PeakHz: number;
+  bark2StartHz: number;
+  bark2PeakHz: number;
+  gapSec: number;
+  durationSec: number;
+  peakGain: number;
+}
+
+export interface BioLeashClickParams {
+  clickHz: number;
+  ringHz: number;
+  durationSec: number;
+  peakGain: number;
+  noiseGain: number;
+}
+
+export interface BioDogOrangeCrunchParams {
+  popStartHz: number;
+  popEndHz: number;
+  filterHz: number;
+  durationSec: number;
+  peakGain: number;
+  noiseGain: number;
+}
+
+export interface BioDogSleepyYawnParams {
+  startHz: number;
+  endHz: number;
+  filterHz: number;
+  durationSec: number;
+  peakGain: number;
+}
+
+export interface BioMyceliumChimeParams {
+  rootHz: number;
+  fifthHz: number;
+  octaveHz: number;
+  durationSec: number;
+  peakGain: number;
+}
+
+export interface BioBeeAmbientMixParams {
+  targetGain: number;
+  baseHz: number;
+  harmonicHz: number;
+  filterHz: number;
+  filterQ: number;
+}
+
+const BIO_MYCELIUM_PENTATONIC_HZ: readonly number[] = [440.0, 493.88, 554.37, 659.25, 739.99];
+
+const _bioBeeCompleteScratch: BioBeeCompleteChimeParams = {
+  noteAHz: 523.25,
+  noteBHz: 659.25,
+  noteDelaySec: 0.068,
+  durationSec: 0.24,
+  peakGain: 0.072,
+};
+
+const _bioFrogSlurpScratch: BioFrogSlurpParams = {
+  startHz: 245,
+  peakHz: 615,
+  endHz: 315,
+  filterStartHz: 620,
+  filterEndHz: 1580,
+  durationSec: 0.105,
+  peakGain: 0.048,
+};
+
+const _bioDogHappyBarkScratch: BioDogHappyBarkParams = {
+  bark1StartHz: 510,
+  bark1PeakHz: 840,
+  bark2StartHz: 590,
+  bark2PeakHz: 990,
+  gapSec: 0.095,
+  durationSec: 0.24,
+  peakGain: 0.082,
+};
+
+const _bioLeashClickScratch: BioLeashClickParams = {
+  clickHz: 980,
+  ringHz: 1480,
+  durationSec: 0.075,
+  peakGain: 0.074,
+  noiseGain: 0.036,
+};
+
+const _bioDogOrangeCrunchScratch: BioDogOrangeCrunchParams = {
+  popStartHz: 420,
+  popEndHz: 195,
+  filterHz: 1520,
+  durationSec: 0.13,
+  peakGain: 0.064,
+  noiseGain: 0.076,
+};
+
+const _bioDogSleepyYawnScratch: BioDogSleepyYawnParams = {
+  startHz: 515,
+  endHz: 215,
+  filterHz: 940,
+  durationSec: 0.42,
+  peakGain: 0.056,
+};
+
+const _bioMyceliumChimeScratch: BioMyceliumChimeParams = {
+  rootHz: 440,
+  fifthHz: 659.25,
+  octaveHz: 880,
+  durationSec: 0.34,
+  peakGain: 0.064,
+};
+
+const _bioBeeAmbientScratch: BioBeeAmbientMixParams = {
+  targetGain: 0,
+  baseHz: 132,
+  harmonicHz: 263.34,
+  filterHz: 420,
+  filterQ: 2.4,
+};
+
+export function computeBioBeeCompleteChimeParams(
+  stepCounter: number = 0,
+  out: BioBeeCompleteChimeParams = _bioBeeCompleteScratch
+): BioBeeCompleteChimeParams {
+  const root = humanizePitch(523.25, stepCounter, 0.045); // Warm C5 marimba/pollen chime
+  out.noteAHz = root;
+  out.noteBHz = +(root * 1.2599).toFixed(3); // Major third bloom
+  out.noteDelaySec = 0.068;
+  out.durationSec = 0.24;
+  out.peakGain = 0.072;
+  return out;
+}
+
+export function computeBioFrogSlurpParams(
+  stepCounter: number = 0,
+  out: BioFrogSlurpParams = _bioFrogSlurpScratch
+): BioFrogSlurpParams {
+  const start = humanizePitch(245, stepCounter, 0.07);
+  out.startHz = start;
+  out.peakHz = +(start * 2.52).toFixed(3);
+  out.endHz = +(start * 1.28).toFixed(3);
+  out.filterStartHz = +(start * 2.55).toFixed(2);
+  out.filterEndHz = +(start * 6.45).toFixed(2);
+  out.durationSec = 0.105;
+  out.peakGain = 0.048;
+  return out;
+}
+
+export function computeBioDogHappyBarkParams(
+  stepCounter: number = 0,
+  out: BioDogHappyBarkParams = _bioDogHappyBarkScratch
+): BioDogHappyBarkParams {
+  const root = humanizePitch(510, stepCounter, 0.055);
+  out.bark1StartHz = root;
+  out.bark1PeakHz = +(root * 1.65).toFixed(3);
+  out.bark2StartHz = +(root * 1.16).toFixed(3);
+  out.bark2PeakHz = +(root * 1.94).toFixed(3);
+  out.gapSec = 0.095;
+  out.durationSec = 0.24;
+  out.peakGain = 0.082;
+  return out;
+}
+
+export function computeBioLeashClickParams(
+  stepCounter: number = 0,
+  out: BioLeashClickParams = _bioLeashClickScratch
+): BioLeashClickParams {
+  const click = humanizePitch(980, stepCounter, 0.04);
+  out.clickHz = click;
+  out.ringHz = +(click * 1.51).toFixed(3);
+  out.durationSec = 0.075;
+  out.peakGain = 0.074;
+  out.noiseGain = 0.036;
+  return out;
+}
+
+export function computeBioDogOrangeCrunchParams(
+  stepCounter: number = 0,
+  out: BioDogOrangeCrunchParams = _bioDogOrangeCrunchScratch
+): BioDogOrangeCrunchParams {
+  const pop = humanizePitch(420, stepCounter, 0.06);
+  out.popStartHz = pop;
+  out.popEndHz = +(pop * 0.46).toFixed(3);
+  out.filterHz = Math.round(humanizePitch(1520, stepCounter + 3, 0.08));
+  out.durationSec = 0.13;
+  out.peakGain = 0.064;
+  out.noiseGain = 0.076;
+  return out;
+}
+
+export function computeBioDogSleepyYawnParams(
+  stepCounter: number = 0,
+  out: BioDogSleepyYawnParams = _bioDogSleepyYawnScratch
+): BioDogSleepyYawnParams {
+  const start = humanizePitch(515, stepCounter, 0.05);
+  out.startHz = start;
+  out.endHz = +(start * 0.42).toFixed(3);
+  out.filterHz = 940;
+  out.durationSec = 0.42;
+  out.peakGain = 0.056;
+  return out;
+}
+
+export function computeBioMyceliumChimeParams(
+  stepCounter: number = 0,
+  out: BioMyceliumChimeParams = _bioMyceliumChimeScratch
+): BioMyceliumChimeParams {
+  const safeStep = Number.isFinite(stepCounter) ? Math.abs(Math.floor(stepCounter)) : 0;
+  const noteIdx = safeStep % BIO_MYCELIUM_PENTATONIC_HZ.length;
+  const root = humanizePitch(BIO_MYCELIUM_PENTATONIC_HZ[noteIdx], safeStep, 0.025);
+  out.rootHz = root;
+  out.fifthHz = +(root * 1.4983).toFixed(3);
+  out.octaveHz = +(root * 2.0).toFixed(3);
+  out.durationSec = 0.34;
+  out.peakGain = 0.064;
+  return out;
+}
+
+export function computeBioBeeAmbientMix(
+  activeBeeCount: number,
+  isBioTheme: boolean,
+  isInCapytorio: boolean,
+  isMuted: boolean,
+  out: BioBeeAmbientMixParams = _bioBeeAmbientScratch
+): BioBeeAmbientMixParams {
+  if (
+    isMuted ||
+    !isInCapytorio ||
+    !isBioTheme ||
+    !Number.isFinite(activeBeeCount) ||
+    activeBeeCount <= 0
+  ) {
+    out.targetGain = 0;
+    out.baseHz = 132;
+    out.harmonicHz = 263.34;
+    out.filterHz = 420;
+    out.filterQ = 2.4;
+    return out;
+  }
+  const activity = Math.min(1, Math.log2(activeBeeCount + 1) / 4.2);
+  out.targetGain = +(0.006 + activity * 0.016).toFixed(5);
+  out.baseHz = +(130 + activity * 24).toFixed(2);
+  out.harmonicHz = +(out.baseHz * 1.995).toFixed(2);
+  out.filterHz = Math.round(380 + activity * 260);
+  out.filterQ = +(2.2 + activity * 0.7).toFixed(2);
+  return out;
+}

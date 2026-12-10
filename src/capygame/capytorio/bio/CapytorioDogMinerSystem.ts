@@ -201,6 +201,13 @@ export interface DogMinerStepContext {
   ) => void;
   /** Called when a tired dog's stamina reaches 0 and it leaves the machine to trot back to its Kennel. */
   onDogTiredExit?: (assignment: CapytorioDogWorkerAssignment, exitLx: number, exitLz: number) => void;
+  /** Called when an assigned workshop/miner dog auto-snacks on a buffered orange or honey treat. */
+  onDogEatTreat?: (
+    machineId: number,
+    treatItem: CapytorioItemId,
+    lx: number,
+    lz: number
+  ) => void;
 }
 
 export class CapytorioDogMinerSystem {
@@ -683,12 +690,18 @@ export class CapytorioDogMinerSystem {
       if (a.stamina01 < 0.65 && (m.inputBuffer.orange ?? 0) >= 1) {
         m.inputBuffer.orange = (m.inputBuffer.orange ?? 1) - 1;
         if ((m.inputBuffer.orange ?? 0) <= 0) delete m.inputBuffer.orange;
-        this.feedTreatToMachineDog(m.id, 'orange');
+        if (this.feedTreatToMachineDog(m.id, 'orange') && ctx.onDogEatTreat) {
+          ctx.getMachineCenterWorld(m, this.centerScratch);
+          ctx.onDogEatTreat(m.id, 'orange', this.centerScratch.x, this.centerScratch.z);
+        }
       }
       if (a.honeyGlazeSec <= 1 && (m.inputBuffer.honey ?? 0) >= 1) {
         m.inputBuffer.honey = (m.inputBuffer.honey ?? 1) - 1;
         if ((m.inputBuffer.honey ?? 0) <= 0) delete m.inputBuffer.honey;
-        this.feedTreatToMachineDog(m.id, 'honey');
+        if (this.feedTreatToMachineDog(m.id, 'honey') && ctx.onDogEatTreat) {
+          ctx.getMachineCenterWorld(m, this.centerScratch);
+          ctx.onDogEatTreat(m.id, 'honey', this.centerScratch.x, this.centerScratch.z);
+        }
       }
 
       // Stamina drains while actively working (scaled by length-based maxShiftSec)

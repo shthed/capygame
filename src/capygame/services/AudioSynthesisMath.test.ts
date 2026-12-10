@@ -1,14 +1,23 @@
-import { describe, it } from 'node:test';
+import { describe, it, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_AUDIO_MIXER_SETTINGS,
   canTriggerVoice,
   computeAmbientPhrasePlan,
+  computeBioBeeAmbientMix,
+  computeBioBeeCompleteChimeParams,
+  computeBioDogHappyBarkParams,
+  computeBioDogOrangeCrunchParams,
+  computeBioDogSleepyYawnParams,
+  computeBioFrogSlurpParams,
+  computeBioLeashClickParams,
+  computeBioMyceliumChimeParams,
   computeCapytorioAmbientMix,
   computeCosmicDroneMix,
   computeDogBoopShooParams,
   computeDogTunnelWhooshParams,
   computeDogYipParams,
+  computeSpatialAudioGain,
   computeTrainWhistleParams,
   computeTurretPopParams,
   computeVehicleHornParams,
@@ -233,3 +242,89 @@ describe('AudioSynthesisMath (Studio 3-Bus Mixer & Anti-Fatigue DSP)', () => {
     }
   });
 });
+
+test('computeSpatialAudioGain: full inside minFull, smooth quadratic falloff, silent at/beyond maxDist, and non-finite safe', () => {
+  assert.equal(computeSpatialAudioGain(10, 10, 10, 10), 1, '0 m distance yields gain 1');
+  assert.equal(computeSpatialAudioGain(15, 10, 10, 10, 42, 8), 1, '5 m <= minFull (8 m) yields gain 1');
+  assert.equal(computeSpatialAudioGain(18, 10, 10, 10, 42, 8), 1, 'Exact minFull (8 m) yields gain 1');
+
+  // Midpoint (25 m between 8 m and 42 m): t = (42 - 25) / (42 - 8) = 0.5 -> t^2 = 0.25
+  const mid = computeSpatialAudioGain(35, 10, 10, 10, 42, 8);
+  assert.ok(Math.abs(mid - 0.25) < 1e-9, `Expected exact quadratic midpoint 0.25, got ${mid}`);
+
+  // Closer than midpoint (16.5 m): t = 0.75 -> 0.5625
+  const nearMid = computeSpatialAudioGain(26.5, 10, 10, 10, 42, 8);
+  assert.ok(Math.abs(nearMid - 0.5625) < 1e-9, `Expected 0.5625 at 16.5 m, got ${nearMid}`);
+  assert.ok(nearMid > mid && mid > 0, 'Falloff must decrease monotonically with distance');
+
+  assert.equal(computeSpatialAudioGain(52, 10, 10, 10, 42, 8), 0, 'Exact maxDist (42 m) yields gain 0');
+  assert.equal(computeSpatialAudioGain(120, 10, 10, 10, 42, 8), 0, 'Beyond maxDist yields gain 0');
+
+  // Non-finite coordinates always return 0 safely
+  assert.equal(computeSpatialAudioGain(Number.NaN, 0, 0, 0), 0);
+  assert.equal(computeSpatialAudioGain(0, Number.POSITIVE_INFINITY, 0, 0), 0);
+  assert.equal(computeSpatialAudioGain(0, 0, Number.NEGATIVE_INFINITY, 0), 0);
+  assert.equal(computeSpatialAudioGain(0, 0, 0, Number.NaN), 0);
+});
+
+test('Living Bio-World SFX param builders and computeBioBeeAmbientMix reuse scratch structs cleanly with finite outputs', () => {
+  // Default scratch reuse (zero allocation) & explicit out reuse
+  const beeA = computeBioBeeCompleteChimeParams(1);
+  const beeB = computeBioBeeCompleteChimeParams(2);
+  assert.equal(beeA, beeB, 'Default bee chime call reuses module scratch struct');
+  assert.ok(beeB.noteBHz > beeB.noteAHz && beeB.peakGain > 0 && beeB.durationSec > 0.1);
+
+  const frogOut = { startHz: 0, peakHz: 0, endHz: 0, filterStartHz: 0, filterEndHz: 0, durationSec: 0, peakGain: 0 };
+  assert.equal(computeBioFrogSlurpParams(3, frogOut), frogOut, 'Frog slurp populates caller out struct in-place');
+  assert.ok(frogOut.peakHz > frogOut.startHz && frogOut.filterEndHz > frogOut.filterStartHz);
+
+  const barkOut = { bark1StartHz: 0, bark1PeakHz: 0, bark2StartHz: 0, bark2PeakHz: 0, gapSec: 0, durationSec: 0, peakGain: 0 };
+  assert.equal(computeBioDogHappyBarkParams(4, barkOut), barkOut);
+  assert.ok(barkOut.bark2PeakHz > barkOut.bark1PeakHz && barkOut.gapSec > 0);
+
+  const leashOut = { clickHz: 0, ringHz: 0, durationSec: 0, peakGain: 0, noiseGain: 0 };
+  assert.equal(computeBioLeashClickParams(5, leashOut), leashOut);
+  assert.ok(leashOut.ringHz > leashOut.clickHz && leashOut.noiseGain > 0);
+
+  const crunchOut = { popStartHz: 0, popEndHz: 0, filterHz: 0, durationSec: 0, peakGain: 0, noiseGain: 0 };
+  assert.equal(computeBioDogOrangeCrunchParams(6, crunchOut), crunchOut);
+  assert.ok(crunchOut.popStartHz > crunchOut.popEndHz && crunchOut.noiseGain > 0);
+
+  const yawnOut = { startHz: 0, endHz: 0, filterHz: 0, durationSec: 0, peakGain: 0 };
+  assert.equal(computeBioDogSleepyYawnParams(7, yawnOut), yawnOut);
+  assert.ok(yawnOut.startHz > yawnOut.endHz && yawnOut.durationSec >= 0.35);
+
+  const mycOut = { rootHz: 0, fifthHz: 0, octaveHz: 0, durationSec: 0, peakGain: 0 };
+  assert.equal(computeBioMyceliumChimeParams(8, mycOut), mycOut);
+  assert.ok(mycOut.octaveHz > mycOut.fifthHz && mycOut.fifthHz > mycOut.rootHz);
+
+  // Bio bee ambient mix: zero-alloc out reuse + active/classic/muted/zero-bee gating
+  const ambOut = { targetGain: -1, baseHz: 0, harmonicHz: 0, filterHz: 0, filterQ: 0 };
+  assert.equal(computeBioBeeAmbientMix(6, true, true, false, ambOut), ambOut);
+  assert.ok(ambOut.targetGain > 0 && ambOut.targetGain <= 0.03, `Expected warm gentle bee hum gain, got ${ambOut.targetGain}`);
+  assert.ok(ambOut.harmonicHz > ambOut.baseHz && ambOut.filterHz >= 380);
+
+  computeBioBeeAmbientMix(6, false, true, false, ambOut);
+  assert.equal(ambOut.targetGain, 0, 'Classic theme must silence Bio bee hum');
+  computeBioBeeAmbientMix(6, true, false, false, ambOut);
+  assert.equal(ambOut.targetGain, 0, 'Outside Capytorio must silence Bio bee hum');
+  computeBioBeeAmbientMix(6, true, true, true, ambOut);
+  assert.equal(ambOut.targetGain, 0, 'Muted state must silence Bio bee hum');
+  computeBioBeeAmbientMix(0, true, true, false, ambOut);
+  assert.equal(ambOut.targetGain, 0, 'Zero active bees must silence Bio bee hum');
+
+  // Non-finite input hardening across all 8 helpers
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    for (const v of Object.values(computeBioBeeCompleteChimeParams(bad))) assert.ok(Number.isFinite(v));
+    for (const v of Object.values(computeBioFrogSlurpParams(bad))) assert.ok(Number.isFinite(v));
+    for (const v of Object.values(computeBioDogHappyBarkParams(bad))) assert.ok(Number.isFinite(v));
+    for (const v of Object.values(computeBioLeashClickParams(bad))) assert.ok(Number.isFinite(v));
+    for (const v of Object.values(computeBioDogOrangeCrunchParams(bad))) assert.ok(Number.isFinite(v));
+    for (const v of Object.values(computeBioDogSleepyYawnParams(bad))) assert.ok(Number.isFinite(v));
+    for (const v of Object.values(computeBioMyceliumChimeParams(bad))) assert.ok(Number.isFinite(v));
+    const badAmb = computeBioBeeAmbientMix(bad, true, true, false);
+    assert.equal(badAmb.targetGain, 0);
+    for (const v of Object.values(badAmb)) assert.ok(Number.isFinite(v));
+  }
+});
+

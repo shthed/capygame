@@ -1684,3 +1684,1169 @@ test('14. M1 Wave 3 regressions: bio underground tunnel lift/ramp continuity, co
     }
   }
 });
+
+test('21. M2 Extended Bio-World models: all 10 variants build with required userData hooks and ground-seating', async () => {
+  const {
+    CAPYTORIO_BIO_EXTENDED_MODEL_VARIANTS,
+    isCapytorioBioExtendedModelVariant,
+  } = await import('./render/CapytorioBioExtendedModels');
+  const { resolveMachineMeshKey, resolveMachineVisualScale } = await import(
+    '../render/CapytorioMeshBuilder'
+  );
+
+  const expectedExtended = [
+    'boiler',
+    'steam_engine',
+    'steam_turbine',
+    'offshore_pump',
+    'pipe_to_ground',
+    'storage_tank',
+    'gun_turret',
+    'laser_turret',
+    'flamethrower_turret',
+    'rocket_silo',
+  ] as const;
+
+  assert.equal(CAPYTORIO_BIO_EXTENDED_MODEL_VARIANTS.size, expectedExtended.length);
+
+  const scaleVec: [number, number, number] = [1, 1, 1];
+  const worldBox = new THREE.Box3();
+  const baseTypes: Record<(typeof expectedExtended)[number], 'boiler' | 'generator' | 'drill' | 'chest' | 'inserter' | 'assembler'> = {
+    boiler: 'boiler',
+    steam_engine: 'generator',
+    steam_turbine: 'generator',
+    offshore_pump: 'drill',
+    pipe_to_ground: 'chest',
+    storage_tank: 'chest',
+    gun_turret: 'inserter',
+    laser_turret: 'inserter',
+    flamethrower_turret: 'inserter',
+    rocket_silo: 'assembler',
+  };
+
+  for (const id of expectedExtended) {
+    assert.equal(isCapytorioBioExtendedModelVariant(id), true, `${id} registered as extended bio variant`);
+    assert.equal(isCapytorioBioModelVariant(id), true, `${id} delegated via CapytorioBioModels facade`);
+    assert.equal(
+      resolveMachineMeshKey(baseTypes[id], id, 'bio'),
+      id,
+      `resolveMachineMeshKey returns dedicated key '${id}' in bio mode`
+    );
+
+    const model = createBioMachineModel(id);
+    assert.ok(model, `createBioMachineModel('${id}') returns a THREE.Group`);
+
+    // Apply canonical resolveMachineVisualScale and verify world-space ground seating
+    const fp = id === 'rocket_silo' ? [9, 9] : id === 'steam_engine' || id === 'steam_turbine' ? [3, 5] : id === 'boiler' ? [3, 2] : id === 'flamethrower_turret' ? [2, 3] : id === 'storage_tank' ? [3, 3] : id === 'gun_turret' || id === 'laser_turret' ? [2, 2] : [1, 1];
+    resolveMachineVisualScale(baseTypes[id], id, fp[0], fp[1], scaleVec);
+    model.scale.set(scaleVec[0], scaleVec[1], scaleVec[2]);
+    model.updateMatrixWorld(true);
+    worldBox.setFromObject(model);
+    assert.ok(
+      Number.isFinite(worldBox.min.y) && Number.isFinite(worldBox.max.y) && worldBox.max.y > 0.5,
+      `${id} produces valid non-empty 3D bounding box (maxY=${worldBox.max.y.toFixed(2)})`
+    );
+    if (id !== 'offshore_pump') {
+      assert.ok(
+        worldBox.min.y >= -0.05,
+        `${id} must be ground-seated on bare grass (minY=${worldBox.min.y.toFixed(3)} >= -0.05)`
+      );
+    }
+
+    // Check required animation / behavioral userData hooks
+    if (id === 'boiler') {
+      assert.ok(model.userData.hearthMesh, 'boiler exposes userData.hearthMesh');
+    } else if (id === 'steam_engine') {
+      assert.ok(model.userData.flywheel, 'steam_engine exposes userData.flywheel');
+      assert.ok(!model.userData.flywheelAxisZ, 'steam_engine rotates flywheel around X');
+    } else if (id === 'steam_turbine') {
+      assert.ok(model.userData.flywheel, 'steam_turbine exposes userData.flywheel');
+      assert.equal(model.userData.flywheelAxisZ, true, 'steam_turbine sets flywheelAxisZ = true');
+    } else if (id === 'offshore_pump') {
+      assert.ok(model.userData.spinPart, 'offshore_pump exposes userData.spinPart');
+      assert.equal(model.userData.isPumpImpeller, true, 'offshore_pump sets isPumpImpeller = true');
+    } else if (id === 'gun_turret' || id === 'laser_turret' || id === 'flamethrower_turret') {
+      assert.ok(model.userData.turret, `${id} exposes userData.turret`);
+      assert.equal(model.userData.isSentryTurret, true, `${id} sets isSentryTurret = true`);
+    } else if (id === 'rocket_silo') {
+      assert.equal(model.userData.isRocketSilo, true, 'rocket_silo sets isRocketSilo = true');
+      assert.ok(model.userData.siloRocketGroup, 'rocket_silo exposes userData.siloRocketGroup');
+    }
+  }
+});
+
+test('22. M2 Carry-Forward fixes & dynamic Bio animations (offshore_pump/pumpjack miner exclusion, burner drill campfire, sunflowers, firefly jar, dandelion silo)', async () => {
+  const { Capytorio3DRenderer, resolveMachineMeshKey } = await import('../render/CapytorioMeshBuilder');
+
+  // 1) offshore_pump and pumpjack are NOT classified as stretched Sausage-Dog Miners
+  const workshopRenderer = new CapytorioBioWorkshopRenderer();
+  const minerSys = new CapytorioDogMinerSystem();
+  try {
+    workshopRenderer.sync({
+      machines: [
+        { id: 701, type: 'drill', variantItemId: 'offshore_pump', gx: 2, gz: 2, dir: 0, craftProgress: 0.5, inputBuffer: {}, outputBuffer: {} },
+        { id: 702, type: 'drill', variantItemId: 'pumpjack', gx: 6, gz: 2, dir: 0, craftProgress: 0.5, inputBuffer: {}, outputBuffer: {} },
+      ],
+      dogMinerSystem: minerSys,
+      itemPoolWriter: { pushItemInstance: () => {} },
+      camX: 1200 + 10,
+      camZ: 5,
+      timeSec: 1.5,
+      dogWorkShiftsEnabled: false,
+      hasNativeKennels: true,
+      getMachineFootprint: (m) =>
+        m.variantItemId === 'pumpjack' ? { width: 3, height: 3 } : { width: 1, height: 1 },
+      getTerrainYAtLocal: () => 0,
+    });
+    assert.equal(
+      workshopRenderer.lastActiveMinerDogCount,
+      0,
+      'offshore_pump and pumpjack must never render stretched Sausage-Dog Miners'
+    );
+  } finally {
+    workshopRenderer.dispose();
+  }
+
+  // 2) Live dynamic Bio animations: GPU-instanced solarTiltHeads, accumulatorGlowMat, rocket_silo progress & launch, burner_mining_drill hearthMesh
+  const eng = new CapytorioFactoryEngine();
+  eng.freeBuildMode = true;
+  eng.bioInstantBuildBypass = true;
+  eng.resetToBlankStarterField();
+  eng.applyBioWorldSettings({ visualTheme: 'bio', dogWorkShifts: false });
+
+  // Seed ore under (4..5, 8..9) so burner_mining_drill places cleanly on real resource tiles
+  const oreHost = eng as unknown as {
+    demoOreOverrides: Map<string, { resource: string; initialAmount: number }>;
+  };
+  for (let gx = 4; gx <= 5; gx++) {
+    for (let gz = 8; gz <= 9; gz++) {
+      oreHost.demoOreOverrides.set(`${gx},${gz}`, { resource: 'iron_ore', initialAmount: 5000 });
+    }
+  }
+
+  assert.equal(eng.placeMachine('solar_panel', 4, 4, 0).ok, true);
+  assert.equal(eng.placeMachine('accumulator', 8, 4, 0).ok, true);
+  assert.equal(eng.placeMachine('rocket_silo', 12, 4, 0).ok, true);
+  assert.equal(eng.placeMachine('burner_mining_drill', 4, 8, 0).ok, true);
+
+  const solarM = eng.getMachineAt(4, 4)!;
+  const accM = eng.getMachineAt(8, 4)!;
+  const siloM = eng.getMachineAt(12, 4)!;
+  const burnerM = eng.getMachineAt(4, 8)!;
+
+  const renderer = new Capytorio3DRenderer();
+  try {
+    renderer.setVisualTheme('bio');
+    const rPriv = renderer as unknown as {
+      activeMachineGroups: Map<string, THREE.Group>;
+      instancedMachineBatcher: {
+        getMachineDebugState(key: string): { mode: string; solarTiltX?: number } | undefined;
+      };
+      matFurnaceHearthActive: THREE.Material;
+      matFurnaceHearthIdle: THREE.Material;
+    };
+
+    // High midday sun + high accumulator charge + 0 silo parts + active burner fuel
+    eng.solarOutput01 = 1.0;
+    accM.accumulatorEnergyMj = 5.0;
+    if (siloM.siloState) {
+      siloM.siloState.rocketPartsBuilt = 0;
+      siloM.siloState.phase = 'building';
+    }
+    burnerM.fuelTimer = 10;
+    renderer.sync(eng, 1200 + 20, 12, 1 / 60, 1.0, true, 50);
+
+    const solarDebugMidday = rPriv.instancedMachineBatcher.getMachineDebugState(`${solarM.gx},${solarM.gz}`);
+    const accGroup = rPriv.activeMachineGroups.get(`${accM.gx},${accM.gz}`);
+    const siloGroup = rPriv.activeMachineGroups.get(`${siloM.gx},${siloM.gz}`);
+    const burnerGroup = rPriv.activeMachineGroups.get(`${burnerM.gx},${burnerM.gz}`);
+
+    assert.equal(solarDebugMidday?.mode, 'solar', 'Bio solar_panel renders via GPU-instanced solar batch mode');
+    assert.ok(typeof solarDebugMidday?.solarTiltX === 'number', 'Bio solar_panel exposes live solarTiltX');
+    assert.ok(accGroup && accGroup.userData.accumulatorGlowMat, 'Bio accumulator has active accumulatorGlowMat');
+    assert.ok(siloGroup && siloGroup.userData.siloRocketGroup, 'Bio rocket_silo has active siloRocketGroup');
+    assert.ok(burnerGroup && burnerGroup.userData.hearthMesh, 'Bio burner_mining_drill has active hearthMesh');
+
+    const middayTiltX = solarDebugMidday!.solarTiltX!;
+    const chargedGlow = (accGroup!.userData.accumulatorGlowMat as THREE.MeshStandardMaterial).emissiveIntensity;
+    const siloY0 = (siloGroup!.userData.siloRocketGroup as THREE.Object3D).position.y;
+    assert.equal(
+      (burnerGroup!.userData.hearthMesh as THREE.Mesh).material,
+      rPriv.matFurnaceHearthActive,
+      'Bio burner_mining_drill campfire uses active hearth material while fuelTimer > 0'
+    );
+
+    // Dusk sun + empty accumulator + 50/50 ready silo + exhausted burner fuel
+    eng.solarOutput01 = 0.0;
+    accM.accumulatorEnergyMj = 0;
+    if (siloM.siloState) {
+      siloM.siloState.rocketPartsBuilt = 50;
+      siloM.siloState.phase = 'ready';
+    }
+    burnerM.fuelTimer = 0;
+    renderer.sync(eng, 1200 + 20, 12, 1 / 60, 1.0, true, 50);
+
+    const solarDebugDusk = rPriv.instancedMachineBatcher.getMachineDebugState(`${solarM.gx},${solarM.gz}`);
+    const duskTiltX = solarDebugDusk!.solarTiltX!;
+    const emptyGlow = (accGroup!.userData.accumulatorGlowMat as THREE.MeshStandardMaterial).emissiveIntensity;
+    const siloYReady = (siloGroup!.userData.siloRocketGroup as THREE.Object3D).position.y;
+
+    assert.ok(duskTiltX > middayTiltX + 0.35, `Sunflower heads droop at dusk (midday=${middayTiltX.toFixed(2)}, dusk=${duskTiltX.toFixed(2)})`);
+    assert.ok(chargedGlow > emptyGlow + 1.2, `Firefly jar dims when discharged (charged=${chargedGlow.toFixed(2)}, empty=${emptyGlow.toFixed(2)})`);
+    assert.ok(siloYReady > siloY0 + 1.5, `Dandelion rocket rises as parts complete (0=${siloY0.toFixed(2)}, ready=${siloYReady.toFixed(2)})`);
+    assert.equal(
+      (burnerGroup!.userData.hearthMesh as THREE.Mesh).material,
+      rPriv.matFurnaceHearthIdle,
+      'Bio burner_mining_drill campfire switches to idle hearth material when fuelTimer === 0'
+    );
+
+    // Launching phase elevates the dandelion seedhead rocket skyward
+    if (siloM.siloState) {
+      siloM.siloState.phase = 'launching';
+      siloM.siloState.launchAnimTimer = 1.0;
+    }
+    renderer.sync(eng, 1200 + 20, 12, 1 / 60, 1.0, true, 50);
+    const siloYLaunching = (siloGroup!.userData.siloRocketGroup as THREE.Object3D).position.y;
+    assert.ok(siloYLaunching > 10.0, `Dandelion rocket elevates dramatically during launch (y=${siloYLaunching.toFixed(2)})`);
+
+    // Steam-powered Bio steam_engine lights up fireboxMesh via genActive even when fuelTimer === 0
+    assert.equal(eng.placeMachine('steam_engine', 24, 4, 0).ok, true);
+    const steamEngM = eng.getMachineAt(24, 4)!;
+    steamEngM.hasSteamConnection = true;
+    steamEngM.steamSupplyMw = 0.9;
+    steamEngM.fuelTimer = 0;
+    const rGenPriv = renderer as unknown as {
+      matGeneratorFireboxActive: THREE.Material;
+      matGeneratorFireboxIdle: THREE.Material;
+      instancedMachineBatcher: {
+        allPools?: Array<{ mesh: THREE.InstancedMesh }>;
+      };
+    };
+    renderer.sync(eng, 1200 + 20, 12, 1 / 60, 1.0, true, 50);
+    const steamEngGroup = rPriv.activeMachineGroups.get(`${steamEngM.gx},${steamEngM.gz}`);
+    assert.ok(steamEngGroup && steamEngGroup.userData.fireboxMesh, 'Bio steam_engine has active fireboxMesh');
+    assert.equal(
+      (steamEngGroup!.userData.fireboxMesh as THREE.Mesh).material,
+      rGenPriv.matGeneratorFireboxActive,
+      'Steam-powered Bio steam_engine uses active firebox material when steamSupplyMw > 0.001'
+    );
+
+    // Adversarial NaN regression guards: NaN solarOutput01, accumulatorEnergyMj, rocketPartsBuilt & launchAnimTimer must stay strictly finite
+    eng.solarOutput01 = Number.NaN;
+    accM.accumulatorEnergyMj = Number.NaN;
+    if (siloM.siloState) {
+      siloM.siloState.phase = 'building';
+      siloM.siloState.rocketPartsBuilt = Number.NaN;
+    }
+    renderer.sync(eng, 1200 + 20, 12, 1 / 60, 1.0, true, 50);
+
+    const solarDebugNan = rPriv.instancedMachineBatcher.getMachineDebugState(`${solarM.gx},${solarM.gz}`);
+    assert.equal(Number.isFinite(solarDebugNan?.solarTiltX), true, 'NaN solarOutput01 must produce finite solarTiltX');
+    for (const pool of rGenPriv.instancedMachineBatcher.allPools ?? []) {
+      const arr = pool.mesh.instanceMatrix.array;
+      const usedFloats = pool.mesh.count * 16;
+      for (let i = 0; i < usedFloats; i++) {
+        assert.equal(Number.isFinite(arr[i]), true, `GPU instanced matrix element ${i} must stay finite under NaN solarOutput01`);
+      }
+    }
+    const accMatNan = accGroup!.userData.accumulatorGlowMat as THREE.MeshStandardMaterial;
+    assert.equal(Number.isFinite(accMatNan.emissive.r), true, 'NaN accumulatorEnergyMj must produce finite emissive.r');
+    assert.equal(Number.isFinite(accMatNan.emissive.g), true, 'NaN accumulatorEnergyMj must produce finite emissive.g');
+    assert.equal(Number.isFinite(accMatNan.emissive.b), true, 'NaN accumulatorEnergyMj must produce finite emissive.b');
+    assert.equal(Number.isFinite(accMatNan.emissiveIntensity), true, 'NaN accumulatorEnergyMj must produce finite emissiveIntensity');
+    const siloNanBuildY = (siloGroup!.userData.siloRocketGroup as THREE.Object3D).position.y;
+    assert.equal(Number.isFinite(siloNanBuildY), true, 'NaN rocketPartsBuilt must produce finite siloRocketGroup.position.y');
+
+    if (siloM.siloState) {
+      siloM.siloState.phase = 'launching';
+      siloM.siloState.launchAnimTimer = Number.NaN;
+    }
+    renderer.sync(eng, 1200 + 20, 12, 1 / 60, 1.0, true, 50);
+    const siloNanLaunchY = (siloGroup!.userData.siloRocketGroup as THREE.Object3D).position.y;
+    assert.equal(Number.isFinite(siloNanLaunchY), true, 'NaN launchAnimTimer must produce finite siloRocketGroup.position.y');
+
+    // Adversarial non-finite timeSec (NaN, +Infinity, -Infinity) regression guards across ALL GPU-instanced & fallback M2 machines
+    for (let gx = 8; gx <= 10; gx++) {
+      for (let gz = 8; gz <= 10; gz++) {
+        oreHost.demoOreOverrides.set(`${gx},${gz}`, { resource: 'iron_ore', initialAmount: 5000 });
+      }
+    }
+    assert.equal(eng.placeMachine('electric_mining_drill', 8, 8, 0).ok, true);
+    assert.equal(eng.placeMachine('boiler', 28, 4, 0).ok, true);
+    assert.equal(eng.placeMachine('steam_turbine', 32, 4, 0).ok, true);
+    assert.equal(eng.placeMachine('gun_turret', 4, 14, 0).ok, true);
+    assert.equal(eng.placeMachine('laser_turret', 8, 14, 0).ok, true);
+    assert.equal(eng.placeMachine('flamethrower_turret', 12, 14, 0).ok, true);
+    assert.equal(eng.placeMachine('assembling_machine_1', 16, 14, 0).ok, true);
+
+    const drillM = eng.getMachineAt(8, 8)!;
+    const boilerM = eng.getMachineAt(28, 4)!;
+    const steamTurbM = eng.getMachineAt(32, 4)!;
+    const gunTurretM = eng.getMachineAt(4, 14)!;
+    const laserTurretM = eng.getMachineAt(8, 14)!;
+    const flameTurretM = eng.getMachineAt(12, 14)!;
+    const assemblerM = eng.getMachineAt(16, 14)!;
+
+    drillM.craftProgress = 0.5;
+    drillM.powerSatisfaction01 = 1.0;
+    assemblerM.craftProgress = 0.5;
+    assemblerM.powerSatisfaction01 = 1.0;
+    laserTurretM.powerSatisfaction01 = 0;
+    eng.powerEfficiency = 1.0;
+    boilerM.fuelTimer = 10;
+    steamTurbM.hasSteamConnection = true;
+    steamTurbM.steamSupplyMw = 0.9;
+    steamTurbM.fuelTimer = 0;
+
+    const assertSubtreeFinite = (obj: THREE.Object3D, label: string): void => {
+      obj.updateMatrixWorld(true);
+      obj.traverse((node) => {
+        assert.equal(
+          Number.isFinite(node.position.x) &&
+            Number.isFinite(node.position.y) &&
+            Number.isFinite(node.position.z),
+          true,
+          `${label} node position must be strictly finite`
+        );
+        assert.equal(
+          Number.isFinite(node.rotation.x) &&
+            Number.isFinite(node.rotation.y) &&
+            Number.isFinite(node.rotation.z),
+          true,
+          `${label} node rotation must be strictly finite`
+        );
+        assert.equal(
+          Number.isFinite(node.scale.x) &&
+            Number.isFinite(node.scale.y) &&
+            Number.isFinite(node.scale.z),
+          true,
+          `${label} node scale must be strictly finite`
+        );
+        const els = node.matrixWorld.elements;
+        for (let i = 0; i < 16; i++) {
+          assert.equal(Number.isFinite(els[i]), true, `${label} matrixWorld[${i}] must be strictly finite`);
+        }
+      });
+    };
+
+    const assertInstancedMeshFinite = (
+      mesh: THREE.InstancedMesh,
+      label: string,
+      minCount = 1
+    ): void => {
+      assert.ok(
+        mesh.count >= minCount,
+        `${label} must render at least ${minCount} active instance(s) (got ${mesh.count})`
+      );
+      const arr = mesh.instanceMatrix.array;
+      const usedFloats = mesh.count * 16;
+      for (let i = 0; i < usedFloats; i++) {
+        assert.equal(Number.isFinite(arr[i]), true, `${label} instanceMatrix[${i}] must be strictly finite`);
+      }
+    };
+
+    const rAdvPriv = renderer as unknown as {
+      root: THREE.Group;
+      matGeneratorFireboxActive: THREE.MeshStandardMaterial;
+      matFurnaceHearthActive: THREE.MeshStandardMaterial;
+      powerWireRenderer: {
+        elapsedSec: number;
+        noPowerMesh: THREE.InstancedMesh;
+        sync(engine: CapytorioFactoryEngine, dt: number): void;
+      };
+      instancedMachineBatcher: {
+        allPools: Array<{ mesh: THREE.InstancedMesh }>;
+        templates: Map<
+          string,
+          {
+            mode: string;
+            augerPool?: { mesh: THREE.InstancedMesh };
+            gearAPool?: { mesh: THREE.InstancedMesh };
+            gearBPool?: { mesh: THREE.InstancedMesh };
+            pressPool?: { mesh: THREE.InstancedMesh };
+          }
+        >;
+        beginFrame(skipStaticEmit?: boolean): void;
+        pushMachine(
+          key: string,
+          meshKey: string,
+          m: typeof solarM,
+          engine: CapytorioFactoryEngine,
+          wx: number,
+          groundY: number,
+          wz: number,
+          rotY: number,
+          sx: number,
+          sy: number,
+          sz: number,
+          dt: number,
+          timeSec: number,
+          lastBeltScrollPhase: number
+        ): boolean;
+        endFrame(): void;
+        getMachineDebugState(key: string): {
+          mode: string;
+          solarTiltX?: number;
+          augerRotY?: number;
+          gearARotY?: number;
+          pressY?: number;
+          statusActive?: boolean;
+        } | undefined;
+        buildTemplateEntry(
+          meshKey: string,
+          type: string,
+          template: THREE.Group,
+          accentSet: Set<THREE.Mesh>
+        ): { mode: string };
+      };
+    };
+
+    const badTimes = [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY] as const;
+    const siloPhases = ['building', 'ready', 'launching'] as const;
+    const wideCamX = 1200 + 45;
+    const wideCamZ = 22;
+
+    for (const badTime of badTimes) {
+      for (const siloPhase of siloPhases) {
+        eng.solarOutput01 = 0.75;
+        accM.accumulatorEnergyMj = 3.5;
+        drillM.craftProgress = 0.5;
+        drillM.powerSatisfaction01 = 1.0;
+        if (siloM.siloState) {
+          siloM.siloState.phase = siloPhase;
+          siloM.siloState.rocketPartsBuilt = 25;
+          siloM.siloState.launchAnimTimer = 2.0;
+        }
+        renderer.sync(eng, wideCamX, wideCamZ, 1 / 60, badTime, true, 90);
+
+        const solarDbg = rAdvPriv.instancedMachineBatcher.getMachineDebugState(`${solarM.gx},${solarM.gz}`);
+        const drillDbg = rAdvPriv.instancedMachineBatcher.getMachineDebugState(`${drillM.gx},${drillM.gz}`);
+        assert.equal(solarDbg?.mode, 'solar', `solar_panel batched in solar mode (timeSec=${badTime})`);
+        assert.equal(Number.isFinite(solarDbg?.solarTiltX), true, `solarTiltX finite (timeSec=${badTime})`);
+        assert.equal(drillDbg?.mode, 'drill', `electric_mining_drill batched in drill mode (timeSec=${badTime})`);
+        assert.equal(Number.isFinite(drillDbg?.augerRotY), true, `drill augerRotY finite (timeSec=${badTime})`);
+
+        let checkedInstances = 0;
+        for (const pool of rAdvPriv.instancedMachineBatcher.allPools) {
+          const arr = pool.mesh.instanceMatrix.array;
+          const usedFloats = pool.mesh.count * 16;
+          checkedInstances += pool.mesh.count;
+          for (let i = 0; i < usedFloats; i++) {
+            assert.equal(
+              Number.isFinite(arr[i]),
+              true,
+              `GPU instanced matrix element ${i} must stay finite under timeSec=${badTime} (${siloPhase})`
+            );
+          }
+        }
+        assert.ok(checkedInstances > 0, 'At least one GPU-instanced machine matrix must be checked');
+
+        // Shared generator/furnace emissive pulse materials
+        assert.equal(
+          Number.isFinite(rAdvPriv.matGeneratorFireboxActive.emissiveIntensity),
+          true,
+          `matGeneratorFireboxActive.emissiveIntensity finite under timeSec=${badTime}`
+        );
+        assert.equal(
+          Number.isFinite(rAdvPriv.matFurnaceHearthActive.emissiveIntensity),
+          true,
+          `matFurnaceHearthActive.emissiveIntensity finite under timeSec=${badTime}`
+        );
+
+        // Accumulator glow material + transforms
+        const accMat = accGroup!.userData.accumulatorGlowMat as THREE.MeshStandardMaterial;
+        assert.equal(Number.isFinite(accMat.emissiveIntensity), true, `accumulatorGlowMat.emissiveIntensity finite (timeSec=${badTime})`);
+        assertSubtreeFinite(accGroup!, `accumulator(timeSec=${badTime})`);
+
+        // Rocket silo across building / ready / launching
+        const rocketObj = siloGroup!.userData.siloRocketGroup as THREE.Object3D;
+        assert.equal(Number.isFinite(rocketObj.position.y), true, `siloRocketGroup.position.y finite (${siloPhase}, timeSec=${badTime})`);
+        assert.equal(Number.isFinite(rocketObj.rotation.x), true, `siloRocketGroup.rotation.x finite (${siloPhase}, timeSec=${badTime})`);
+        assert.equal(Number.isFinite(rocketObj.rotation.z), true, `siloRocketGroup.rotation.z finite (${siloPhase}, timeSec=${badTime})`);
+        assertSubtreeFinite(siloGroup!, `rocket_silo(${siloPhase}, timeSec=${badTime})`);
+
+        // Boiler, steam_engine, steam_turbine flywheels + transforms
+        const boilerGroup = rPriv.activeMachineGroups.get(`${boilerM.gx},${boilerM.gz}`);
+        const steamTurbGroup = rPriv.activeMachineGroups.get(`${steamTurbM.gx},${steamTurbM.gz}`);
+        assert.ok(boilerGroup, 'Bio boiler present in activeMachineGroups');
+        assert.ok(steamTurbGroup, 'Bio steam_turbine present in activeMachineGroups');
+        assert.equal(
+          Number.isFinite((steamEngGroup!.userData.flywheel as THREE.Object3D).rotation.x),
+          true,
+          `steam_engine flywheel.rotation.x finite (timeSec=${badTime})`
+        );
+        assert.equal(
+          Number.isFinite((steamTurbGroup!.userData.flywheel as THREE.Object3D).rotation.z),
+          true,
+          `steam_turbine flywheel.rotation.z finite (timeSec=${badTime})`
+        );
+        assertSubtreeFinite(boilerGroup!, `boiler(timeSec=${badTime})`);
+        assertSubtreeFinite(steamEngGroup!, `steam_engine(timeSec=${badTime})`);
+        assertSubtreeFinite(steamTurbGroup!, `steam_turbine(timeSec=${badTime})`);
+
+        // Bio turrets (gun_turret, laser_turret, flamethrower_turret)
+        for (const [label, tm] of [
+          ['gun_turret', gunTurretM],
+          ['laser_turret', laserTurretM],
+          ['flamethrower_turret', flameTurretM],
+        ] as const) {
+          const tGroup = rPriv.activeMachineGroups.get(`${tm.gx},${tm.gz}`);
+          assert.ok(tGroup && tGroup.userData.turret, `${label} present with turret hook`);
+          assert.equal(
+            Number.isFinite((tGroup!.userData.turret as THREE.Object3D).rotation.y),
+            true,
+            `${label} turret.rotation.y finite (timeSec=${badTime})`
+          );
+          assertSubtreeFinite(tGroup!, `${label}(timeSec=${badTime})`);
+        }
+      }
+
+      // Direct batcher call (bypassing Capytorio3DRenderer.sync) verifies pushMachine/pushDrill sanitize timeSec independently
+      const solarMeshKey = resolveMachineMeshKey(solarM.type, solarM.variantItemId, 'bio');
+      const drillMeshKey = resolveMachineMeshKey(drillM.type, drillM.variantItemId, 'bio');
+      rAdvPriv.instancedMachineBatcher.beginFrame(false);
+      assert.equal(
+        rAdvPriv.instancedMachineBatcher.pushMachine(
+          `${solarM.gx},${solarM.gz}`,
+          solarMeshKey,
+          solarM,
+          eng,
+          1210,
+          0,
+          10,
+          0,
+          1,
+          1,
+          1,
+          1 / 60,
+          badTime,
+          0
+        ),
+        true,
+        `Direct batcher pushMachine handles solar_panel (timeSec=${badTime})`
+      );
+      assert.equal(
+        rAdvPriv.instancedMachineBatcher.pushMachine(
+          `${drillM.gx},${drillM.gz}`,
+          drillMeshKey,
+          drillM,
+          eng,
+          1220,
+          0,
+          20,
+          0,
+          1,
+          1,
+          1,
+          1 / 60,
+          badTime,
+          0
+        ),
+        true,
+        `Direct batcher pushMachine handles active electric_mining_drill (timeSec=${badTime})`
+      );
+      rAdvPriv.instancedMachineBatcher.endFrame();
+      let directChecked = 0;
+      for (const pool of rAdvPriv.instancedMachineBatcher.allPools) {
+        const arr = pool.mesh.instanceMatrix.array;
+        const usedFloats = pool.mesh.count * 16;
+        directChecked += pool.mesh.count;
+        for (let i = 0; i < usedFloats; i++) {
+          assert.equal(
+            Number.isFinite(arr[i]),
+            true,
+            `Direct batcher matrix element ${i} must stay finite under timeSec=${badTime}`
+          );
+        }
+      }
+      assert.ok(directChecked > 0, 'Direct batcher pushMachine emitted finite instances');
+    }
+
+    // Adversarial non-finite dt (NaN, +Infinity, -Infinity) + finite recovery (dt=1/60) regression guards:
+    // verifies drill.augerPool, assembler gearAPool/gearBPool/pressPool, and powerWireRenderer.noPowerMesh/elapsedSec never latch NaN/Infinity
+    const drillMeshKeyDt = resolveMachineMeshKey(drillM.type, drillM.variantItemId, 'bio');
+    const assemblerMeshKeyDt = resolveMachineMeshKey(assemblerM.type, assemblerM.variantItemId, 'bio');
+    const assertDtPoolsFinite = (phaseLabel: string): void => {
+      const drillTpl = rAdvPriv.instancedMachineBatcher.templates.get(drillMeshKeyDt);
+      const asmTpl = rAdvPriv.instancedMachineBatcher.templates.get(assemblerMeshKeyDt);
+      assert.equal(drillTpl?.mode, 'drill', `${phaseLabel}: electric_mining_drill uses drill instanced template`);
+      assert.equal(asmTpl?.mode, 'assembler', `${phaseLabel}: assembling_machine_1 uses assembler instanced template`);
+      assertInstancedMeshFinite(drillTpl!.augerPool!.mesh, `${phaseLabel} drill.augerPool`, 1);
+      assertInstancedMeshFinite(asmTpl!.gearAPool!.mesh, `${phaseLabel} assembler.gearAPool`, 1);
+      assertInstancedMeshFinite(asmTpl!.gearBPool!.mesh, `${phaseLabel} assembler.gearBPool`, 1);
+      assertInstancedMeshFinite(asmTpl!.pressPool!.mesh, `${phaseLabel} assembler.pressPool`, 1);
+
+      const drillDbg = rAdvPriv.instancedMachineBatcher.getMachineDebugState(`${drillM.gx},${drillM.gz}`);
+      const asmDbg = rAdvPriv.instancedMachineBatcher.getMachineDebugState(`${assemblerM.gx},${assemblerM.gz}`);
+      assert.equal(drillDbg?.statusActive, true, `${phaseLabel}: Bio electric_mining_drill is active`);
+      assert.equal(Number.isFinite(drillDbg?.augerRotY), true, `${phaseLabel}: drill augerRotY strictly finite`);
+      assert.equal(asmDbg?.statusActive, true, `${phaseLabel}: assembling_machine_1 is active`);
+      assert.equal(Number.isFinite(asmDbg?.gearARotY), true, `${phaseLabel}: assembler gearARotY strictly finite`);
+      assert.equal(Number.isFinite(asmDbg?.pressY), true, `${phaseLabel}: assembler pressY strictly finite`);
+
+      assert.equal(
+        Number.isFinite(rAdvPriv.powerWireRenderer.elapsedSec),
+        true,
+        `${phaseLabel}: powerWireRenderer.elapsedSec strictly finite`
+      );
+      assertInstancedMeshFinite(
+        rAdvPriv.powerWireRenderer.noPowerMesh,
+        `${phaseLabel} powerWireRenderer.noPowerMesh`,
+        1
+      );
+    };
+
+    for (const badDt of badTimes) {
+      drillM.craftProgress = 0.5;
+      drillM.powerSatisfaction01 = 1.0;
+      assemblerM.craftProgress = 0.5;
+      assemblerM.powerSatisfaction01 = 1.0;
+      laserTurretM.powerSatisfaction01 = 0;
+      eng.powerEfficiency = 1.0;
+
+      // Warm-up finite frame -> adversarial non-finite dt frame -> finite recovery frame
+      renderer.sync(eng, wideCamX, wideCamZ, 1 / 60, 1.0, true, 90);
+      renderer.sync(eng, wideCamX, wideCamZ, badDt, 2.0, true, 90);
+      assertDtPoolsFinite(`Capytorio3DRenderer.sync(dt=${badDt})`);
+      renderer.sync(eng, wideCamX, wideCamZ, 1 / 60, 3.0, true, 90);
+      assertDtPoolsFinite(`Capytorio3DRenderer.sync recovery after dt=${badDt}`);
+
+      // Direct sub-renderer calls bypassing Capytorio3DRenderer.sync
+      for (const [stepLabel, stepDt] of [
+        [`direct(dt=${badDt})`, badDt],
+        [`direct recovery after dt=${badDt}`, 1 / 60],
+      ] as const) {
+        rAdvPriv.instancedMachineBatcher.beginFrame(false);
+        assert.equal(
+          rAdvPriv.instancedMachineBatcher.pushMachine(
+            `${drillM.gx},${drillM.gz}`,
+            drillMeshKeyDt,
+            drillM,
+            eng,
+            1220,
+            0,
+            20,
+            0,
+            1,
+            1,
+            1,
+            stepDt,
+            2.0,
+            0
+          ),
+          true,
+          `${stepLabel}: direct pushMachine handles active drill`
+        );
+        assert.equal(
+          rAdvPriv.instancedMachineBatcher.pushMachine(
+            `${assemblerM.gx},${assemblerM.gz}`,
+            assemblerMeshKeyDt,
+            assemblerM,
+            eng,
+            1240,
+            0,
+            35,
+            0,
+            1,
+            1,
+            1,
+            stepDt,
+            2.0,
+            0
+          ),
+          true,
+          `${stepLabel}: direct pushMachine handles active assembler`
+        );
+        rAdvPriv.instancedMachineBatcher.endFrame();
+        rAdvPriv.powerWireRenderer.sync(eng, stepDt);
+        assertDtPoolsFinite(stepLabel);
+      }
+    }
+
+    // Force solar_panel onto CapytorioMeshBuilder fallback path and verify solarTiltHeads stay finite under NaN/+Infinity/-Infinity timeSec
+    rAdvPriv.instancedMachineBatcher.templates.set('solar_panel', { mode: 'fallback' });
+    eng.topologyRevision++;
+    for (const badTime of badTimes) {
+      renderer.sync(eng, wideCamX, wideCamZ, 1 / 60, badTime, true, 90);
+      const fallbackSolarGroup = rPriv.activeMachineGroups.get(`${solarM.gx},${solarM.gz}`);
+      assert.ok(
+        fallbackSolarGroup && Array.isArray(fallbackSolarGroup.userData.solarTiltHeads),
+        `Fallback solar_panel renders via activeMachineGroups with solarTiltHeads (timeSec=${badTime})`
+      );
+      const heads = fallbackSolarGroup!.userData.solarTiltHeads as THREE.Object3D[];
+      assert.ok(heads.length > 0, 'Fallback solar_panel exposes non-empty solarTiltHeads');
+      for (let hi = 0; hi < heads.length; hi++) {
+        assert.equal(Number.isFinite(heads[hi].rotation.x), true, `Fallback solar head[${hi}].rotation.x finite (timeSec=${badTime})`);
+        assert.equal(Number.isFinite(heads[hi].rotation.y), true, `Fallback solar head[${hi}].rotation.y finite (timeSec=${badTime})`);
+      }
+      assertSubtreeFinite(fallbackSolarGroup!, `fallback_solar_panel(timeSec=${badTime})`);
+    }
+
+    // Defensive batcher fallback check: synthetic template with empty solarTiltHeads must not leave orphaned static pools
+    const syntheticGeo = new THREE.BoxGeometry(1, 1, 1);
+    const syntheticMat = new THREE.MeshStandardMaterial({ color: 0x4ade80 });
+    try {
+      const syntheticSolar = new THREE.Group();
+      syntheticSolar.add(new THREE.Mesh(syntheticGeo, syntheticMat));
+      const emptyHead = new THREE.Group();
+      syntheticSolar.add(emptyHead);
+      syntheticSolar.userData.solarTiltHeads = [emptyHead];
+      const poolsBefore = rAdvPriv.instancedMachineBatcher.allPools.length;
+      const rootChildrenBefore = rAdvPriv.root.children.length;
+      const syntheticEntry = rAdvPriv.instancedMachineBatcher.buildTemplateEntry(
+        'synthetic_empty_solar_heads',
+        'solar',
+        syntheticSolar,
+        new Set()
+      );
+      assert.equal(syntheticEntry.mode, 'fallback', 'Empty solarTiltHeads falls back cleanly');
+      assert.equal(
+        rAdvPriv.instancedMachineBatcher.allPools.length,
+        poolsBefore,
+        'Empty solarTiltHeads fallback leaves zero orphaned pools in allPools'
+      );
+      assert.equal(
+        rAdvPriv.root.children.length,
+        rootChildrenBefore,
+        'Empty solarTiltHeads fallback leaves zero orphaned InstancedMeshes on root'
+      );
+    } finally {
+      syntheticGeo.dispose();
+      syntheticMat.dispose();
+    }
+  } finally {
+    renderer.dispose();
+  }
+});
+
+test('23. M2 Living Vine Fluid Pipes & Bio Trains: O(1) bio<->classic hot-swap with zero leaks', async () => {
+  const { CapytorioFluidPipeRenderer } = await import('../render/CapytorioFluidPipeRenderer');
+  const { CapytorioRailRenderer } = await import('../rail/CapytorioRailRenderer');
+  const { Capytorio3DRenderer } = await import('../render/CapytorioMeshBuilder');
+
+  // 1) FluidPipeRenderer swaps classic iron <-> bio living vine hub/arm/window cleanly
+  const pipeRenderer = new CapytorioFluidPipeRenderer();
+  try {
+    const pPriv = pipeRenderer as unknown as {
+      hubMesh: THREE.InstancedMesh;
+      armMesh: THREE.InstancedMesh;
+      windowMesh: THREE.InstancedMesh;
+    };
+    const classicHubGeo = pPriv.hubMesh.geometry;
+    const classicArmGeo = pPriv.armMesh.geometry;
+    const classicWinGeo = pPriv.windowMesh.geometry;
+    const classicHubMat = pPriv.hubMesh.material;
+
+    pipeRenderer.setVisualTheme('bio');
+    assert.equal(pipeRenderer.getVisualTheme(), 'bio');
+    assert.notEqual(pPriv.hubMesh.geometry, classicHubGeo, 'Bio hub swaps to living vine root-knot geometry');
+    assert.notEqual(pPriv.armMesh.geometry, classicArmGeo, 'Bio arm swaps to leaf-budded living vine geometry');
+    assert.notEqual(pPriv.windowMesh.geometry, classicWinGeo, 'Bio window swaps to spherical sap-dewdrop geometry');
+    assert.notEqual(pPriv.hubMesh.material, classicHubMat, 'Bio hub swaps to organic vine material');
+    assert.equal((pPriv.windowMesh.material as THREE.MeshStandardMaterial).transparent, true, 'Bio sap dewdrop is translucent');
+
+    pipeRenderer.setVisualTheme('classic');
+    assert.equal(pipeRenderer.getVisualTheme(), 'classic');
+    assert.equal(pPriv.hubMesh.geometry, classicHubGeo, 'Classic swap restores iron hub geometry');
+    assert.equal(pPriv.armMesh.geometry, classicArmGeo, 'Classic swap restores iron arm geometry');
+    assert.equal(pPriv.windowMesh.geometry, classicWinGeo, 'Classic swap restores flat sight-glass geometry');
+  } finally {
+    pipeRenderer.dispose();
+  }
+
+  // 2) RailRenderer swaps classic diesel/boxcar/tanker <-> bio Caterpillar/Sled-Dog & Honeypot-Ant Fluid Wagon
+  const railRenderer = new CapytorioRailRenderer();
+  try {
+    const rPriv = railRenderer as unknown as {
+      locoInstanced: THREE.InstancedMesh;
+      cargoWagonInstanced: THREE.InstancedMesh;
+      fluidWagonInstanced: THREE.InstancedMesh;
+      fluidTankInstanced: THREE.InstancedMesh;
+    };
+    const classicLocoGeo = rPriv.locoInstanced.geometry;
+    const classicCargoGeo = rPriv.cargoWagonInstanced.geometry;
+    const classicFluidFrameGeo = rPriv.fluidWagonInstanced.geometry;
+    const classicFluidTankGeo = rPriv.fluidTankInstanced.geometry;
+
+    railRenderer.setVisualTheme('bio');
+    assert.equal(railRenderer.getVisualTheme(), 'bio');
+    assert.notEqual(rPriv.locoInstanced.geometry, classicLocoGeo, 'Bio locomotive swaps to Caterpillar/Sled-Dog Express');
+    assert.notEqual(rPriv.cargoWagonInstanced.geometry, classicCargoGeo, 'Bio cargo wagon swaps to Woven Acorn hull');
+    assert.notEqual(rPriv.fluidWagonInstanced.geometry, classicFluidFrameGeo, 'Bio fluid frame swaps to Honeypot-Ant chassis');
+    assert.notEqual(rPriv.fluidTankInstanced.geometry, classicFluidTankGeo, 'Bio fluid tanks swap to Honeypot-Ant abdomen bulbs');
+    assert.equal(
+      (rPriv.fluidTankInstanced.material as THREE.MeshStandardMaterial).transparent,
+      true,
+      'Bio Honeypot-Ant abdomen tanks are translucent'
+    );
+
+    railRenderer.setVisualTheme('classic');
+    assert.equal(railRenderer.getVisualTheme(), 'classic');
+    assert.equal(rPriv.locoInstanced.geometry, classicLocoGeo, 'Classic swap restores diesel locomotive');
+    assert.equal(rPriv.cargoWagonInstanced.geometry, classicCargoGeo, 'Classic swap restores boxcar cargo wagon');
+    assert.equal(rPriv.fluidWagonInstanced.geometry, classicFluidFrameGeo, 'Classic swap restores steel fluid wagon frame');
+    assert.equal(rPriv.fluidTankInstanced.geometry, classicFluidTankGeo, 'Classic swap restores steel fluid tanks');
+  } finally {
+    railRenderer.dispose();
+  }
+
+  // 3) Capytorio3DRenderer forwards visualTheme on attachRailRenderer & setVisualTheme bio <-> classic
+  const mainRenderer = new Capytorio3DRenderer();
+  const attachedRail = new CapytorioRailRenderer();
+  try {
+    mainRenderer.setVisualTheme('bio');
+    mainRenderer.attachRailRenderer(attachedRail);
+    assert.equal(mainRenderer.fluidPipeRenderer.getVisualTheme(), 'bio');
+    assert.equal(attachedRail.getVisualTheme(), 'bio');
+
+    mainRenderer.setVisualTheme('classic');
+    assert.equal(mainRenderer.fluidPipeRenderer.getVisualTheme(), 'classic');
+    assert.equal(attachedRail.getVisualTheme(), 'classic');
+
+    mainRenderer.setVisualTheme('bio');
+    assert.equal(mainRenderer.fluidPipeRenderer.getVisualTheme(), 'bio');
+    assert.equal(attachedRail.getVisualTheme(), 'bio');
+  } finally {
+    mainRenderer.dispose();
+    attachedRail.dispose();
+  }
+
+  // 4) Direct CapytorioFluidPipeRenderer.sync (hovered paired pipe_to_ground) & direct CapytorioRailRenderer.sync (active hoverGhost)
+  //    stay strictly finite across non-finite timeSec (NaN, +Infinity, -Infinity)
+  const badTimes = [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY] as const;
+  const assertRootTransformsAndOpacitiesFinite = (rootObj: THREE.Object3D, label: string): void => {
+    rootObj.updateMatrixWorld(true);
+    rootObj.traverse((node) => {
+      assert.equal(
+        Number.isFinite(node.position.x) &&
+          Number.isFinite(node.position.y) &&
+          Number.isFinite(node.position.z),
+        true,
+        `${label} position finite`
+      );
+      assert.equal(
+        Number.isFinite(node.scale.x) &&
+          Number.isFinite(node.scale.y) &&
+          Number.isFinite(node.scale.z),
+        true,
+        `${label} scale finite`
+      );
+      assert.equal(
+        Number.isFinite(node.quaternion.x) &&
+          Number.isFinite(node.quaternion.y) &&
+          Number.isFinite(node.quaternion.z) &&
+          Number.isFinite(node.quaternion.w),
+        true,
+        `${label} quaternion finite`
+      );
+      const mw = node.matrixWorld.elements;
+      for (let i = 0; i < 16; i++) {
+        assert.equal(Number.isFinite(mw[i]), true, `${label} matrixWorld[${i}] finite`);
+      }
+      if ((node as THREE.InstancedMesh).isInstancedMesh) {
+        const inst = node as THREE.InstancedMesh;
+        const arr = inst.instanceMatrix.array;
+        const usedFloats = inst.count * 16;
+        for (let i = 0; i < usedFloats; i++) {
+          assert.equal(Number.isFinite(arr[i]), true, `${label} instanceMatrix[${i}] finite`);
+        }
+      }
+      const meshNode = node as THREE.Mesh;
+      if (meshNode.material) {
+        const mats = Array.isArray(meshNode.material) ? meshNode.material : [meshNode.material];
+        for (let mi = 0; mi < mats.length; mi++) {
+          assert.equal(
+            Number.isFinite(mats[mi].opacity),
+            true,
+            `${label} material[${mi}].opacity finite`
+          );
+        }
+      }
+    });
+  };
+
+  const fluidEng = new CapytorioFactoryEngine();
+  fluidEng.freeBuildMode = true;
+  fluidEng.bioInstantBuildBypass = true;
+  fluidEng.resetToBlankStarterField();
+  fluidEng.applyBioWorldSettings({ visualTheme: 'bio', dogWorkShifts: false });
+  assert.equal(fluidEng.placeMachine('pipe_to_ground', 4, 4, 1).ok, true);
+  assert.equal(fluidEng.placeMachine('pipe_to_ground', 7, 4, 3).ok, true);
+  fluidEng.hoveredGx = 4;
+  fluidEng.hoveredGz = 4;
+
+  const directPipeRenderer = new CapytorioFluidPipeRenderer();
+  const directRailRenderer = new CapytorioRailRenderer();
+  try {
+    directPipeRenderer.setVisualTheme('bio');
+    directRailRenderer.setVisualTheme('bio');
+
+    const dpPriv = directPipeRenderer as unknown as {
+      root: THREE.Group;
+      networkTileMesh: THREE.InstancedMesh;
+      networkTileMat: THREE.MeshBasicMaterial;
+      networkTunnelDashMesh: THREE.InstancedMesh;
+      partnerRingMesh: THREE.Mesh;
+      partnerBeaconMesh: THREE.Mesh;
+      partnerBeaconMat: THREE.MeshBasicMaterial;
+      partnerPointerMesh: THREE.Mesh;
+    };
+    const drPriv = directRailRenderer as unknown as {
+      root: THREE.Group;
+      buildArrowInstanced: THREE.InstancedMesh;
+    };
+
+    const hoverGhost = {
+      gx: 6,
+      gz: 6,
+      dir16: 4,
+      elevated: false,
+      toolKind: 'rail' as const,
+      buildArrows: [
+        {
+          gx: 6,
+          gz: 6,
+          dir16: 4,
+          elevated: false,
+          segmentId: 1,
+          port: 0 as const,
+        },
+      ],
+      hoveredArrowIndex: 0,
+      locked: false,
+    };
+
+    for (const badTime of badTimes) {
+      directPipeRenderer.sync(fluidEng, 1200 + 14, 10, 120, badTime);
+      assert.ok(dpPriv.networkTileMesh.count > 0, `FluidPipe networkTileMesh active (timeSec=${badTime})`);
+      assert.ok(dpPriv.networkTunnelDashMesh.count > 0, `FluidPipe networkTunnelDashMesh active (timeSec=${badTime})`);
+      assert.equal(dpPriv.partnerRingMesh.visible, true, `FluidPipe partnerRingMesh visible (timeSec=${badTime})`);
+      assert.equal(dpPriv.partnerBeaconMesh.visible, true, `FluidPipe partnerBeaconMesh visible (timeSec=${badTime})`);
+      assert.equal(dpPriv.partnerPointerMesh.visible, true, `FluidPipe partnerPointerMesh visible (timeSec=${badTime})`);
+      assert.equal(Number.isFinite(dpPriv.networkTileMat.opacity), true, `FluidPipe networkTileMat.opacity finite (timeSec=${badTime})`);
+      assert.equal(Number.isFinite(dpPriv.partnerBeaconMat.opacity), true, `FluidPipe partnerBeaconMat.opacity finite (timeSec=${badTime})`);
+      assertRootTransformsAndOpacitiesFinite(dpPriv.root, `directFluidPipe(timeSec=${badTime})`);
+
+      directRailRenderer.sync(
+        null,
+        null,
+        null,
+        1200 + 14,
+        10,
+        badTime,
+        badTime,
+        true,
+        50,
+        false,
+        hoverGhost
+      );
+      assert.ok(drPriv.buildArrowInstanced.count >= 1, `Rail buildArrowInstanced active (timeSec=${badTime})`);
+      assert.equal(drPriv.buildArrowInstanced.visible, true, `Rail buildArrowInstanced visible (timeSec=${badTime})`);
+      assertRootTransformsAndOpacitiesFinite(drPriv.root, `directRail(timeSec=${badTime})`);
+    }
+  } finally {
+    directPipeRenderer.dispose();
+    directRailRenderer.dispose();
+  }
+});
+
+test('24. M2 Bio Audio hooks: bee chime, megabase-throttled frog slurp, dog crunch/yawn, Classic suppression, and actionKind', () => {
+  const eng = new CapytorioFactoryEngine();
+  eng.freeBuildMode = true;
+  eng.resetToBlankStarterField();
+  eng.applyBioWorldSettings({
+    visualTheme: 'bio',
+    beeConstruction: true,
+    dogWorkShifts: true,
+  });
+  eng.setHeroRuntimeState(0, 0, 0);
+
+  let beeCompleteCount = 0;
+  let slurpCount = 0;
+  let crunchCount = 0;
+  let yawnCount = 0;
+  const callbacks = {
+    onBioConstructionComplete: () => {
+      beeCompleteCount++;
+    },
+    onBioInserterSlurp: () => {
+      slurpCount++;
+    },
+    onBioDogCrunch: () => {
+      crunchCount++;
+    },
+    onBioDogYawn: () => {
+      yawnCount++;
+    },
+  };
+
+  // 1) Starter bee construction completes a building and fires onBioConstructionComplete in Bio mode
+  eng.bioInstantBuildBypass = false;
+  const queued = eng.enqueuePlayerBioBuild('wooden_chest', 2, 0, 0);
+  assert.equal(queued.ok, true, 'Wooden chest queued for physical starter bee construction');
+  assert.equal(queued.queuedByBees, true, 'Job queued onto bioBeeConstructionSystem');
+  for (let i = 0; i < 80 && beeCompleteCount === 0; i++) {
+    eng.step(0.1, callbacks);
+  }
+  assert.equal(beeCompleteCount, 1, 'Starter bee completion emits onBioConstructionComplete exactly once in Bio mode');
+
+  // Classic mode suppresses onBioConstructionComplete even when bees complete a queued job
+  eng.applyBioWorldSettings({ visualTheme: 'classic' });
+  const queuedClassic = eng.enqueuePlayerBioBuild('wooden_chest', 4, 0, 0);
+  assert.equal(queuedClassic.ok, true);
+  for (let i = 0; i < 80; i++) {
+    eng.step(0.1, callbacks);
+  }
+  assert.equal(beeCompleteCount, 1, 'Classic visualTheme suppresses onBioConstructionComplete');
+
+  // 2) Frog inserter slurp: fires <= 1 per tick near hero in Bio mode, culled beyond 42 m, suppressed in Classic mode
+  eng.applyBioWorldSettings({ visualTheme: 'bio', dogWorkShifts: false });
+  eng.bioInstantBuildBypass = true;
+
+  // Place two nearby inserter pairs (near hero at 0,0) and one distant pair (at gx=40 -> 100 m > 42 m)
+  assert.equal(eng.placeMachine('wooden_chest', 0, 3, 0).ok, true);
+  assert.equal(eng.placeMachine('inserter', 1, 3, 1).ok, true);
+  assert.equal(eng.placeMachine('wooden_chest', 2, 3, 0).ok, true);
+  assert.equal(eng.placeMachine('wooden_chest', 0, 5, 0).ok, true);
+  assert.equal(eng.placeMachine('inserter', 1, 5, 1).ok, true);
+  assert.equal(eng.placeMachine('wooden_chest', 2, 5, 0).ok, true);
+  assert.equal(eng.placeMachine('wooden_chest', 39, 3, 0).ok, true);
+  assert.equal(eng.placeMachine('inserter', 40, 3, 1).ok, true);
+  assert.equal(eng.placeMachine('wooden_chest', 41, 3, 0).ok, true);
+  // Power all inserters via solar + poles (or mark powered via electric network)
+  assert.equal(eng.placeMachine('solar_panel', -3, 3, 0).ok, true);
+  assert.equal(eng.placeMachine('small_electric_pole', 1, 4, 0).ok, true);
+  assert.equal(eng.placeMachine('solar_panel', 36, 3, 0).ok, true);
+  assert.equal(eng.placeMachine('small_electric_pole', 40, 4, 0).ok, true);
+  eng.solarOutput01 = 1.0;
+
+  const srcNearA = eng.getMachineAt(0, 3)!;
+  const srcNearB = eng.getMachineAt(0, 5)!;
+  const srcFar = eng.getMachineAt(39, 3)!;
+  srcNearA.outputBuffer.iron_plate = 5;
+  srcNearB.outputBuffer.iron_plate = 5;
+  srcFar.outputBuffer.iron_plate = 5;
+
+  // Step once while hero is far away (x = 200 m -> every inserter > 42 m): must emit 0 slurps
+  eng.setHeroRuntimeState(200, 0, 0);
+  const slurpBeforeFar = slurpCount;
+  for (let i = 0; i < 15; i++) {
+    eng.step(0.05, callbacks);
+  }
+  assert.equal(slurpCount, slurpBeforeFar, 'Distant inserters (> 42 m from hero) must not emit onBioInserterSlurp');
+
+  // Bring hero next to the two simultaneous nearby inserters and reset both to pick up on the same tick
+  eng.setHeroRuntimeState(2.5, 10, 0);
+  srcNearA.outputBuffer.iron_plate = 10;
+  srcNearB.outputBuffer.iron_plate = 10;
+  const insA = eng.getMachineAt(1, 3)!;
+  const insB = eng.getMachineAt(1, 5)!;
+  insA.inserterPhase = 'reaching';
+  insA.armExtend = 0.99;
+  insA.holdingItem = null;
+  insB.inserterPhase = 'reaching';
+  insB.armExtend = 0.99;
+  insB.holdingItem = null;
+
+  let maxSlurpsInSingleTick = 0;
+  const slurpBeforeNear = slurpCount;
+  for (let i = 0; i < 12; i++) {
+    const before = slurpCount;
+    eng.step(0.05, callbacks);
+    const delta = slurpCount - before;
+    if (delta > maxSlurpsInSingleTick) maxSlurpsInSingleTick = delta;
+  }
+  assert.ok(slurpCount > slurpBeforeNear, 'Nearby Bio inserter reaching->carrying transition emits onBioInserterSlurp');
+  assert.equal(maxSlurpsInSingleTick, 1, 'Megabase perf guard caps onBioInserterSlurp to at most 1 callback per tick');
+
+  // 2b) Exact 42.0 m boundary check: insA at exact 42.0 m must NOT consume the per-tick slurp slot or shadow closer insB (37.0 m)
+  const slurpCoords: Array<{ lx: number; lz: number }> = [];
+  const boundaryCallbacks = {
+    onBioInserterSlurp: (lx: number, lz: number) => {
+      slurpCoords.push({ lx, lz });
+    },
+  };
+  // insA is at (2.5, 7.5), insB is at (2.5, 12.5); hero at (2.5, 49.5) puts insA at exact 42.0 m and insB at 37.0 m
+  eng.setHeroRuntimeState(2.5, 49.5, 0);
+  srcNearA.outputBuffer.iron_plate = 5;
+  srcNearB.outputBuffer.iron_plate = 5;
+  insA.inserterPhase = 'reaching';
+  insA.armExtend = 0.99;
+  insA.holdingItem = null;
+  insB.inserterPhase = 'reaching';
+  insB.armExtend = 0.99;
+  insB.holdingItem = null;
+  eng.step(0.05, boundaryCallbacks);
+  assert.equal(insA.inserterPhase, 'carrying', 'Exact-42m insA completed pickup on the test tick');
+  assert.equal(insB.inserterPhase, 'carrying', 'Closer 37m insB completed pickup on the same tick');
+  assert.equal(slurpCoords.length, 1, 'Exactly one slurp emitted for the closer 37m inserter');
+  assert.equal(slurpCoords[0].lx, 2.5, 'Emitted slurp X belongs to closer insB');
+  assert.equal(slurpCoords[0].lz, 12.5, 'Exact-42m insA must not shadow closer insB (lz=12.5)');
+
+  // Classic mode suppresses inserter slurp even when standing right beside active inserters
+  eng.applyBioWorldSettings({ visualTheme: 'classic' });
+  eng.setHeroRuntimeState(2.5, 10, 0);
+  srcNearA.outputBuffer.iron_plate = 10;
+  insA.inserterPhase = 'reaching';
+  insA.armExtend = 0.99;
+  insA.holdingItem = null;
+  const slurpBeforeClassic = slurpCount;
+  for (let i = 0; i < 12; i++) {
+    eng.step(0.05, callbacks);
+  }
+  assert.equal(slurpCount, slurpBeforeClassic, 'Classic visualTheme suppresses onBioInserterSlurp');
+
+  // 3) Assigned workshop dog auto-snacks on buffered orange -> onBioDogCrunch; stamina hits 0 -> onBioDogYawn
+  eng.applyBioWorldSettings({ visualTheme: 'bio', dogWorkShifts: true });
+  eng.bioDogShiftBypass = false;
+  assert.equal(eng.placeMachine('assembling_machine_1', 6, 0, 0, 'iron_gear_wheel').ok, true);
+  const asm = eng.getMachineAt(6, 0)!;
+  const assigned = eng.bioDogMinerSystem.assignDogToMachine(asm, {
+    dogId: 77701,
+    tier: 'small',
+    dogQuality: 'normal',
+    bodySegments: 4,
+    stamina01: 0.4, // below 0.65 threshold so dog auto-snacks on orange
+    homeKennelId: 1,
+    bandanaColorHex: 0xdc2626,
+  });
+  assert.ok(assigned, 'Assigned worker dog to assembling machine');
+  asm.inputBuffer.orange = 1;
+  eng.step(0.05, callbacks);
+  assert.equal(crunchCount, 1, 'Assigned dog auto-snacking on buffered orange emits onBioDogCrunch');
+  assert.equal(asm.inputBuffer.orange ?? 0, 0, 'Buffered orange physically consumed by worker dog');
+
+  // Exhaust stamina -> dog leaves for Kennel and emits onBioDogYawn
+  assigned!.stamina01 = 0.0001;
+  for (let i = 0; i < 5 && yawnCount === 0; i++) {
+    eng.step(0.1, callbacks);
+  }
+  assert.equal(yawnCount, 1, 'Tired dog shift exit emits onBioDogYawn');
+  assert.equal(eng.bioDogMinerSystem.getAssignment(asm.id), undefined, 'Tired dog physically unassigned from workshop');
+
+  // 4) executeActiveBioAction() returns exact actionKind for belly_rub and feed_treat
+  const assigned2 = eng.bioDogMinerSystem.assignDogToMachine(asm, {
+    dogId: 77702,
+    tier: 'small',
+    dogQuality: 'normal',
+    bodySegments: 4,
+    stamina01: 0.5,
+    homeKennelId: 1,
+    bandanaColorHex: 0xdc2626,
+  });
+  assert.ok(assigned2);
+  // Stand right beside the assembler center (6 + 1.5)*2.5 = 18.75, (0 + 1.5)*2.5 = 3.75
+  eng.setHeroRuntimeState(18.75, 3.75, 0);
+  const rubRes = eng.executeActiveBioAction();
+  assert.equal(rubRes.ok, true, 'Belly rub action succeeds next to tired worker dog');
+  assert.equal(rubRes.actionKind, 'belly_rub', 'executeActiveBioAction returns actionKind="belly_rub"');
+
+  // Raise stamina above belly_rub threshold and give honey in pocket -> feed_treat
+  assigned2!.stamina01 = 0.95;
+  eng.addPocketItem('honey', 2);
+  const treatRes = eng.executeActiveBioAction();
+  assert.equal(treatRes.ok, true, 'Feed treat action succeeds with honey in pocket');
+  assert.equal(treatRes.actionKind, 'feed_treat', 'executeActiveBioAction returns actionKind="feed_treat"');
+});
+
+

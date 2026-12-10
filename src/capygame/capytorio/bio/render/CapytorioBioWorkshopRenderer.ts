@@ -102,6 +102,7 @@ function isBioWorkshopFurnace(variantId: string | undefined): boolean {
 }
 
 function isBioMinerDrill(type: string, variantId: string | undefined): boolean {
+  if (variantId === 'offshore_pump' || variantId === 'pumpjack') return false;
   if (type === 'drill') return true;
   return (
     variantId === 'burner_mining_drill' ||

@@ -23,6 +23,7 @@ import {
   resolveUndergroundPipeFocus,
   type UndergroundPipeFocusState,
 } from '../networks/CapytorioFluidNetwork';
+import type { CapytorioVisualTheme } from '../bio/CapytorioBioContracts';
 
 const MAX_PIPES = 2048;
 const MAX_PIPE_ARMS = 4096;
@@ -115,26 +116,86 @@ function writeDashedSegment(
   return vertOffset + DASHES_PER_LINK * 2;
 }
 
+function mergeFluidGeoParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  let totalVerts = 0;
+  let totalIndices = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const pos = parts[i].getAttribute('position');
+    const idx = parts[i].getIndex();
+    totalVerts += pos.count;
+    totalIndices += idx ? idx.count : pos.count;
+  }
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const indices =
+    totalVerts > 65535 ? new Uint32Array(totalIndices) : new Uint16Array(totalIndices);
+  let vOff = 0;
+  let iOff = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const g = parts[i];
+    const pos = g.getAttribute('position');
+    let norm = g.getAttribute('normal');
+    if (!norm) {
+      g.computeVertexNormals();
+      norm = g.getAttribute('normal');
+    }
+    const vc = pos.count;
+    for (let v = 0; v < vc; v++) {
+      const dst = (vOff + v) * 3;
+      positions[dst] = pos.getX(v);
+      positions[dst + 1] = pos.getY(v);
+      positions[dst + 2] = pos.getZ(v);
+      normals[dst] = norm.getX(v);
+      normals[dst + 1] = norm.getY(v);
+      normals[dst + 2] = norm.getZ(v);
+    }
+    const idx = g.getIndex();
+    if (idx) {
+      const ic = idx.count;
+      for (let k = 0; k < ic; k++) indices[iOff + k] = vOff + idx.getX(k);
+      iOff += ic;
+    } else {
+      for (let k = 0; k < vc; k++) indices[iOff + k] = vOff + k;
+      iOff += vc;
+    }
+    vOff += vc;
+    g.dispose();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  merged.setIndex(new THREE.BufferAttribute(indices, 1));
+  merged.computeBoundingSphere();
+  return merged;
+}
+
 /**
  * Zero-allocation 3D renderer for Capytorio Factorio 2.0/2.1 fluid networks:
  * - Auto-connecting 4-way bitmask instanced pipes (central hub + N/E/S/W flanged arms)
- * - Live fluid-tinted sight-glass windows on pipes, underground pipes, pumps & storage tanks
+ * - Live fluid-tinted sight-glass windows (classic) or translucent sap-dewdrops (Bio Living Vines)
  * - Dashed underground `pipe_to_ground` connector lines (existing + live hover placement preview)
  * - Fluid port arrow decals on fluid machines & hover ghosts (blue input / amber output / cyan omni)
  */
 export class CapytorioFluidPipeRenderer {
   public readonly root = new THREE.Group();
+  private visualTheme: CapytorioVisualTheme = 'classic';
 
   private readonly hubGeo: THREE.BufferGeometry;
   private readonly hubMat: THREE.MeshStandardMaterial;
+  private readonly vineHubGeo: THREE.BufferGeometry;
+  private readonly vineHubMat: THREE.MeshStandardMaterial;
   private readonly hubMesh: THREE.InstancedMesh;
 
   private readonly armGeo: THREE.BufferGeometry;
   private readonly armMat: THREE.MeshStandardMaterial;
+  private readonly vineArmGeo: THREE.BufferGeometry;
+  private readonly vineArmMat: THREE.MeshStandardMaterial;
   private readonly armMesh: THREE.InstancedMesh;
 
   private readonly windowGeo: THREE.BufferGeometry;
   private readonly windowMat: THREE.MeshStandardMaterial;
+  private readonly vineWindowGeo: THREE.BufferGeometry;
+  private readonly vineWindowMat: THREE.MeshStandardMaterial;
   private readonly windowMesh: THREE.InstancedMesh;
 
   private readonly linkPositions = new Float32Array(MAX_LINK_VERTS * 3);
@@ -257,13 +318,30 @@ export class CapytorioFluidPipeRenderer {
     this.root.name = 'CapytorioFluidPipeRoot';
     this.root.userData.ignoreCameraFade = true;
 
-    // 1. Central pipe hub (octagonal iron manifold body + ground pedestal)
+    // 1. Central pipe hub (octagonal iron manifold body + Bio gnarled root-knot vine hub)
     this.hubGeo = new THREE.CylinderGeometry(0.44, 0.48, 0.72, 10);
     this.hubGeo.translate(0, 0.36, 0);
     this.hubMat = new THREE.MeshStandardMaterial({
       color: 0x6c7785,
       roughness: 0.48,
       metalness: 0.76,
+    });
+    const vineKnotCore = new THREE.CylinderGeometry(0.42, 0.56, 0.68, 9);
+    vineKnotCore.translate(0, 0.34, 0);
+    const vineKnotRing = new THREE.TorusGeometry(0.48, 0.12, 6, 10);
+    vineKnotRing.rotateX(Math.PI * 0.5);
+    vineKnotRing.translate(0, 0.52, 0);
+    const vineRootA = new THREE.SphereGeometry(0.24, 7, 5);
+    vineRootA.scale(1.4, 0.55, 0.85);
+    vineRootA.translate(0.42, 0.12, 0.22);
+    const vineRootB = new THREE.SphereGeometry(0.24, 7, 5);
+    vineRootB.scale(1.4, 0.55, 0.85);
+    vineRootB.translate(-0.42, 0.12, -0.22);
+    this.vineHubGeo = mergeFluidGeoParts([vineKnotCore, vineKnotRing, vineRootA, vineRootB]);
+    this.vineHubMat = new THREE.MeshStandardMaterial({
+      color: 0x2f7d32,
+      roughness: 0.76,
+      metalness: 0.04,
     });
     this.hubMesh = new THREE.InstancedMesh(this.hubGeo, this.hubMat, MAX_PIPES);
     this.hubMesh.count = 0;
@@ -273,7 +351,7 @@ export class CapytorioFluidPipeRenderer {
     this.hubMesh.frustumCulled = false;
     this.root.add(this.hubMesh);
 
-    // 2. Directional pipe arm along -Z (from hub center to tile edge at -1.25m)
+    // 2. Directional pipe arm along -Z (iron cylinder + Bio hollow leaf-budded living vine)
     const armLen = HALF_TILE + 0.04;
     this.armGeo = new THREE.CylinderGeometry(0.32, 0.32, armLen, 10);
     this.armGeo.rotateX(Math.PI * 0.5);
@@ -283,6 +361,27 @@ export class CapytorioFluidPipeRenderer {
       roughness: 0.42,
       metalness: 0.78,
     });
+    const vineStem = new THREE.CylinderGeometry(0.29, 0.33, armLen, 9);
+    vineStem.rotateX(Math.PI * 0.5);
+    vineStem.translate(0, PIPE_CENTER_Y, -HALF_TILE * 0.5);
+    const vineRing = new THREE.TorusGeometry(0.33, 0.07, 6, 10);
+    vineRing.translate(0, PIPE_CENTER_Y, -HALF_TILE * 0.68);
+    const leafL = new THREE.SphereGeometry(0.2, 6, 5);
+    leafL.scale(1.35, 0.3, 0.75);
+    leafL.rotateZ(0.45);
+    leafL.rotateY(0.35);
+    leafL.translate(-0.34, PIPE_CENTER_Y + 0.18, -HALF_TILE * 0.48);
+    const leafR = new THREE.SphereGeometry(0.2, 6, 5);
+    leafR.scale(1.35, 0.3, 0.75);
+    leafR.rotateZ(-0.45);
+    leafR.rotateY(-0.35);
+    leafR.translate(0.34, PIPE_CENTER_Y + 0.16, -HALF_TILE * 0.82);
+    this.vineArmGeo = mergeFluidGeoParts([vineStem, vineRing, leafL, leafR]);
+    this.vineArmMat = new THREE.MeshStandardMaterial({
+      color: 0x4ca64c,
+      roughness: 0.7,
+      metalness: 0.04,
+    });
     this.armMesh = new THREE.InstancedMesh(this.armGeo, this.armMat, MAX_PIPE_ARMS);
     this.armMesh.count = 0;
     this.armMesh.visible = false;
@@ -291,7 +390,7 @@ export class CapytorioFluidPipeRenderer {
     this.armMesh.frustumCulled = false;
     this.root.add(this.armMesh);
 
-    // 3. Sight-glass fluid indicator lens (tinted per-instance to active fluid color)
+    // 3. Sight-glass fluid indicator lens (classic flat glass + Bio translucent sap-dewdrop sphere)
     this.windowGeo = new THREE.CylinderGeometry(0.28, 0.3, 0.16, 10);
     this.windowMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -299,6 +398,17 @@ export class CapytorioFluidPipeRenderer {
       metalness: 0.15,
       emissive: new THREE.Color(0x111827),
       emissiveIntensity: 0.35,
+    });
+    this.vineWindowGeo = new THREE.SphereGeometry(0.3, 10, 8);
+    this.vineWindowGeo.translate(0, 0.1, 0);
+    this.vineWindowMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.88,
+      roughness: 0.14,
+      metalness: 0.06,
+      emissive: new THREE.Color(0x111827),
+      emissiveIntensity: 0.28,
     });
     this.windowMesh = new THREE.InstancedMesh(this.windowGeo, this.windowMat, MAX_FLUID_WINDOWS);
     this.windowMesh.count = 0;
@@ -532,6 +642,7 @@ export class CapytorioFluidPipeRenderer {
     maxVisibleDist: number,
     timeSec: number = 0
   ): void {
+    timeSec = Number.isFinite(timeSec) ? timeSec : 0;
     engine.ensureFluidNetworkSynced();
     engine.ensureHeatNetworkSynced();
     const fluidNet = engine.fluidNetwork;
@@ -1459,13 +1570,40 @@ export class CapytorioFluidPipeRenderer {
     this.partnerHighlightVisible = this.partnerRingMesh.visible;
   }
 
+  public getVisualTheme(): CapytorioVisualTheme {
+    return this.visualTheme;
+  }
+
+  /**
+   * Swaps pre-allocated Classic Iron vs Bio Living Vine geometries & materials in O(1)
+   * with zero runtime allocations.
+   */
+  public setVisualTheme(theme: CapytorioVisualTheme): void {
+    const clean: CapytorioVisualTheme = theme === 'bio' ? 'bio' : 'classic';
+    if (clean === this.visualTheme) return;
+    this.visualTheme = clean;
+    const isBio = clean === 'bio';
+    this.hubMesh.geometry = isBio ? this.vineHubGeo : this.hubGeo;
+    this.hubMesh.material = isBio ? this.vineHubMat : this.hubMat;
+    this.armMesh.geometry = isBio ? this.vineArmGeo : this.armGeo;
+    this.armMesh.material = isBio ? this.vineArmMat : this.armMat;
+    this.windowMesh.geometry = isBio ? this.vineWindowGeo : this.windowGeo;
+    this.windowMesh.material = isBio ? this.vineWindowMat : this.windowMat;
+  }
+
   public dispose(): void {
     this.hubGeo.dispose();
     this.hubMat.dispose();
+    this.vineHubGeo.dispose();
+    this.vineHubMat.dispose();
     this.armGeo.dispose();
     this.armMat.dispose();
+    this.vineArmGeo.dispose();
+    this.vineArmMat.dispose();
     this.windowGeo.dispose();
     this.windowMat.dispose();
+    this.vineWindowGeo.dispose();
+    this.vineWindowMat.dispose();
     this.linkGeo.dispose();
     this.linkMat.dispose();
     this.previewGeo.dispose();

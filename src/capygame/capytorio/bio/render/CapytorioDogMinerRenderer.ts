@@ -266,10 +266,12 @@ export class CapytorioDogMinerRenderer {
       const buttLz = this.centerScratch.z;
 
       const isDrillMachine =
-        m.type === 'drill' ||
-        m.variantItemId === 'burner_mining_drill' ||
-        m.variantItemId === 'electric_mining_drill' ||
-        m.variantItemId === 'big_mining_drill';
+        m.variantItemId !== 'offshore_pump' &&
+        m.variantItemId !== 'pumpjack' &&
+        (m.type === 'drill' ||
+          m.variantItemId === 'burner_mining_drill' ||
+          m.variantItemId === 'electric_mining_drill' ||
+          m.variantItemId === 'big_mining_drill');
 
       if (a.isMiner && !isDrillMachine) {
         // Draw articulated stretching Sausage-Dog Miner from head to butt hitch post with dorsal ripples!

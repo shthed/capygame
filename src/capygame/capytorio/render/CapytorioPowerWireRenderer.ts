@@ -245,7 +245,7 @@ export class CapytorioPowerWireRenderer {
     cameraQuat?: THREE.Quaternion,
     hideOverheadWires: boolean = false
   ): void {
-    this.elapsedSec += dt;
+    if (Number.isFinite(dt) && dt > 0) this.elapsedSec += dt;
     const net = engine.electricNetwork;
     this.wireLines.visible = !hideOverheadWires;
     if (hideOverheadWires) {
