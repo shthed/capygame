@@ -26,8 +26,13 @@ Play right in your browser at [capyboop.com](https://capyboop.com/) with no acco
 <p align="center">
   <img src="./docs/gallery/capygame_capytorio.png" alt="Capytorio 3D Starter Factory on Capys World" width="92%" />
   <br>
-  <em>Capys World Automated Factory: electric mining drills, stone and electric furnaces, dual-lane transport belts, splitters, inserters, assembling machines with Alt-Mode medallions, steam and solar power, research labs, and live entity inspection.</em>
+  <em>Capys World Automated Factory (68-degree Oblique view): electric mining drills, stone and electric furnaces, dual-lane transport belts, splitters, inserters, assembling machines with Alt-Mode medallions, steam and solar power, research labs, and live entity inspection.</em>
 </p>
+
+| **3D Chase Camera (`Shift+V`)** | **Autopilot Tutorial Director** |
+| :---: | :---: |
+| <img src="./docs/gallery/capytorio_3d_chase.png" alt="Capytorio 3D Chase Camera Looking Over Capybara Hero Across Active Factory" width="100%" /> | <img src="./docs/gallery/capytorio_autopilot_tutorial.png" alt="Capytorio Autopilot Tutorial Director Building an Expandable Electric Smelting Array" width="100%" /> |
+| *Toggle seamlessly into over-the-shoulder 3D Chase view to walk alongside steam engines, belts, drills, assemblers, and labs* | *Built-in Autopilot walks and constructs expandable smelting columns and starter malls live while explaining each engineering decision* |
 
 | **16-Direction Ground & Elevated Railways & Vehicles** | **Nuclear Power, Heat/Fluid Networks & Beeport Bots** |
 | :---: | :---: |
@@ -39,10 +44,20 @@ Play right in your browser at [capyboop.com](https://capyboop.com/) with no acco
 | <img src="./docs/gallery/capytorio_sausage_dogs.png" alt="Capytorio Meadow Sausage Dogs Approaching Stone Walls, Gates, and Turrets" width="100%" /> | <img src="./docs/gallery/capytorio_tech_tree.png" alt="Capytorio 275-Node Visual DAG Tech Tree with Planet Tabs and Nuclear Power Highlighted" width="100%" /> |
 | *Non-lethal tubular Meadow Sausage Dogs approaching Stone Walls, Gates, Gun/Laser/Flamethrower turrets, and item-laden Fast Transport Belts* | *Pan/zoom 275-node dependency graph with CapySol planet filters, canonical SVG icons, Trigger tech badges, 7-slot research queue, and Capypedia links* |
 
-| **Space Age: Volcanic Lava World Foundry** | **Space Age: Frozen Penguin World Fusion Outpost** |
+| **Inventory & Factorio-Style Crafting Menu** | **Live Power & Production Statistics (`[P]`)** |
 | :---: | :---: |
-| <img src="./docs/gallery/capytorio_lava_world.png" alt="Capytorio Lava World Rocket Silo, Foundries, Big Mining Drills, Turbo Belts, and Artillery" width="100%" /> | <img src="./docs/gallery/capytorio_penguin_world.png" alt="Capytorio Penguin World Fusion Reactor, Fusion Generators, Cryogenic Plants, Railgun, and Heat Pipe Thaw Grid" width="100%" /> |
-| *9x9 Yuzu Rocket Silo, 5x5 Foundries casting molten metals, 5x5 Big Mining Drills, Turbo Transport Belts, and Artillery Turret on volcanic terrain* | *Paved Ice Platform and Concrete over Ammonia Ocean with Torus Fusion Reactor, Fusion Generators, Cryogenic Plants, Railgun Turret, and Heating Tower thaw grid* |
+| <img src="./docs/gallery/capytorio_crafting_menu.png" alt="Capytorio Character Inventory and Crafting Menu with Canonical SVG Icons" width="100%" /> | <img src="./docs/gallery/capytorio_stats_graphs.png" alt="Capytorio Power and Production Statistics Modal with Multi-Planet Tabs and Breakdown" width="100%" /> |
+| *Side-by-side Inventory, Armor Grid, and Crafting tabs with canonical SVG icons, live ingredient availability, and one-tap Craft / x5 / All controls* | *Multi-surface MW satisfaction charts and item/fluid throughput history across 5s, 1m, 10m, and 1h rolling windows with per-building breakdowns* |
+
+| **Space Age: Volcanic Lava World Foundry** | **Space Age: Stormy Zappy World Scrap Outpost** |
+| :---: | :---: |
+| <img src="./docs/gallery/capytorio_lava_world.png" alt="Capytorio Lava World Rocket Silo, Foundries, Big Mining Drills, Turbo Belts, and Artillery" width="100%" /> | <img src="./docs/gallery/capytorio_zappy_world.png" alt="Capytorio Zappy World Electromagnetic Plants, Recyclers, Lightning Collector, Accumulators, and Tesla Turrets" width="100%" /> |
+| *9x9 Yuzu Rocket Silo, 5x5 Foundries casting molten metals, 5x5 Big Mining Drills, Turbo Transport Belts, and Artillery Turret on volcanic terrain* | *4x4 Electromagnetic Plants, twin Scrap Recyclers, Lightning Collector and Rods charging an Accumulator bank, and Tesla Turrets beside Heavy Oil oceans* |
+
+| **Space Age: Living Swamp World Bio-Outpost** | **Space Age: Frozen Penguin World Fusion Outpost** |
+| :---: | :---: |
+| <img src="./docs/gallery/capytorio_swamp_world.png" alt="Capytorio Swamp World Agricultural Towers, Biochambers, Stack Inserters, Rocket Turrets, and Tesla Turret" width="100%" /> | <img src="./docs/gallery/capytorio_penguin_world.png" alt="Capytorio Penguin World Fusion Reactor, Fusion Generators, Cryogenic Plants, Railgun, and Heat Pipe Thaw Grid" width="100%" /> |
+| *Agricultural Towers, glowing Biochambers, Stack Inserters stacking organic produce on belts, Rocket Turrets, and a Tesla Turret in marshland* | *Paved Ice Platform and Concrete over Ammonia Ocean with Torus Fusion Reactor, Fusion Generators, Cryogenic Plants, Railgun Turret, and Heating Tower thaw grid* |
 
 <p align="center">
   <img src="./docs/gallery/capytorio_space_platform.png" alt="Capytorio Orbital Space Platform in Remote View" width="90%" />
