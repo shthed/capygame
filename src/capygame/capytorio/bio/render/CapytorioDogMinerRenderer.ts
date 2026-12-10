@@ -21,7 +21,10 @@ import {
   type BioDogWorkMachineLike,
   type CapytorioDogMinerSystem,
 } from '../CapytorioDogMinerSystem';
-import { isCapytorioDogPoweredVariant } from '../CapytorioBioContracts';
+import {
+  getBioCrewProfileForSurface,
+  isCapytorioDogPoweredVariant,
+} from '../CapytorioBioContracts';
 
 const MAX_LEASH_SEGMENTS = 96;
 const LEASH_SUBDIVS = 6;
@@ -29,6 +32,7 @@ const MAX_LEASH_VERTS = MAX_LEASH_SEGMENTS * LEASH_SUBDIVS * 2;
 const MAX_MINER_DOG_SPINE_CAPSULES = 1024;
 const MAX_VACANT_BADGES = 256;
 const MAX_COIL_SEGMENTS = 512;
+const MAX_MINER_HELMETS = 64;
 
 const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
@@ -72,7 +76,25 @@ export class CapytorioDogMinerRenderer {
   });
   private readonly badgeMesh: THREE.InstancedMesh;
 
+  // Translucent cyan glass EVA space helmets for orbital space_platform crews
+  private readonly helmetGeo = new THREE.SphereGeometry(0.62, 10, 8);
+  private readonly helmetMat = new THREE.MeshStandardMaterial({
+    color: 0xbae6fd,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.28,
+    roughness: 0.12,
+    metalness: 0.15,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+  });
+  private readonly helmetMesh: THREE.InstancedMesh;
+
   private readonly centerScratch = { x: 0, y: 0, z: 0 };
+  private lastAppliedSurfaceId = '';
+  private disposed = false;
+
+  public lastRenderedHelmetCount = 0;
 
   constructor() {
     this.root.name = 'CapytorioDogMinerRenderer';
@@ -106,6 +128,15 @@ export class CapytorioDogMinerRenderer {
     this.badgeMesh.frustumCulled = false;
     this.badgeMesh.count = 0;
     this.root.add(this.badgeMesh);
+
+    this.helmetMesh = new THREE.InstancedMesh(this.helmetGeo, this.helmetMat, MAX_MINER_HELMETS);
+    this.helmetMesh.frustumCulled = false;
+    this.helmetMesh.count = 0;
+    this.helmetMesh.visible = false;
+    this.helmetMesh.castShadow = false;
+    this.helmetMesh.receiveShadow = false;
+    this.helmetMesh.renderOrder = 3;
+    this.root.add(this.helmetMesh);
   }
 
   private writeLeashCurve(
@@ -160,7 +191,10 @@ export class CapytorioDogMinerRenderer {
     getMachineCenterWorld: (m: BioDogWorkMachineLike, out: { x: number; y: number; z: number }) => void;
     getTerrainYAtLocal: (lx: number, lz: number) => number;
     itemPoolWriter?: CapytorioSharedItemPoolWriter | null;
+    surfaceId?: string;
   }): void {
+    if (this.disposed) return;
+
     const {
       system,
       machines,
@@ -175,10 +209,20 @@ export class CapytorioDogMinerRenderer {
       itemPoolWriter,
     } = params;
 
+    const safeTimeSec = Number.isFinite(timeSec) ? timeSec : 0;
+    const resolvedSurfaceId = params.surfaceId ?? 'capys_world';
+    const profile = getBioCrewProfileForSurface(resolvedSurfaceId);
+    if (resolvedSurfaceId !== this.lastAppliedSurfaceId) {
+      this.lastAppliedSurfaceId = resolvedSurfaceId;
+      this.segMat.emissive.setHex(profile.stripeEmissiveHex);
+      this.segMat.emissiveIntensity = profile.emissiveIntensity;
+    }
+
     let leashVertIdx = 0;
     let segIdx = 0;
     let coilIdx = 0;
     let badgeIdx = 0;
+    let helmetIdx = 0;
 
     // 1. Player physical rope leash + trailing Sausage Dog!
     if (system.heroLeashedDog) {
@@ -199,7 +243,7 @@ export class CapytorioDogMinerRenderer {
         const backDist = s * 0.52;
         const sx = ld.lx - sinY * backDist;
         const sz = ld.lz - cosY * backDist;
-        const sy = getTerrainYAtLocal(sx, sz) + 0.42 + Math.abs(Math.sin(timeSec * 8 + s * 0.6)) * 0.08;
+        const sy = getTerrainYAtLocal(sx, sz) + 0.42 + Math.abs(Math.sin(safeTimeSec * 8 + s * 0.6)) * 0.08;
         _pos.set(CAPYTORIO_WORLD_ORIGIN_X + sx, sy, CAPYTORIO_WORLD_ORIGIN_Z + sz);
         _euler.set(0, ld.yaw, 0);
         _quat.setFromEuler(_euler);
@@ -207,8 +251,13 @@ export class CapytorioDogMinerRenderer {
         _scale.set(sc, sc, sc);
         _mat4.compose(_pos, _quat, _scale);
         this.segMesh.setMatrixAt(segIdx, _mat4);
-        _color.setHex(s === 1 ? ld.bandanaColorHex : 0xd97706);
+        _color.setHex(s === 1 ? ld.bandanaColorHex : profile.coatHex);
         this.segMesh.setColorAt(segIdx, _color);
+        if (s === 0 && profile.wearsSpaceHelmet && helmetIdx < MAX_MINER_HELMETS) {
+          _scale.set(1.05, 1.05, 1.05);
+          _mat4.compose(_pos, _quat, _scale);
+          this.helmetMesh.setMatrixAt(helmetIdx++, _mat4);
+        }
         segIdx++;
       }
     }
@@ -246,13 +295,13 @@ export class CapytorioDogMinerRenderer {
           badgeIdx < MAX_VACANT_BADGES
         ) {
           getMachineCenterWorld(m, this.centerScratch);
-          const bob = Math.sin(timeSec * 3.8 + m.id) * 0.22;
+          const bob = Math.sin(safeTimeSec * 3.8 + m.id) * 0.22;
           _pos.set(
             CAPYTORIO_WORLD_ORIGIN_X + this.centerScratch.x,
             this.centerScratch.y + 3.25 + bob,
             CAPYTORIO_WORLD_ORIGIN_Z + this.centerScratch.z
           );
-          _euler.set(0, timeSec * 1.4 + m.id, 0);
+          _euler.set(0, safeTimeSec * 1.4 + m.id, 0);
           _quat.setFromEuler(_euler);
           _scale.set(1, 1, 1);
           _mat4.compose(_pos, _quat, _scale);
@@ -293,7 +342,7 @@ export class CapytorioDogMinerRenderer {
                   ? 0x60a5fa
                   : a.dogQuality === 'uncommon'
                     ? 0x4ade80
-                    : 0xd97706;
+                    : profile.coatHex;
 
         for (let ni = 0; ni < nodeCount && segIdx < MAX_MINER_DOG_SPINE_CAPSULES; ni++) {
           const s = ni / (nodeCount - 1);
@@ -315,6 +364,11 @@ export class CapytorioDogMinerRenderer {
           this.segMesh.setMatrixAt(segIdx, _mat4);
           _color.setHex(ni === 1 || ni === nodeCount - 1 ? a.bandanaColorHex : coatHex);
           this.segMesh.setColorAt(segIdx, _color);
+          if (ni === 0 && profile.wearsSpaceHelmet && helmetIdx < MAX_MINER_HELMETS) {
+            _scale.set(1.18, 1.18, 1.18);
+            _mat4.compose(_pos, _quat, _scale);
+            this.helmetMesh.setMatrixAt(helmetIdx++, _mat4);
+          }
           segIdx++;
         }
       } else if (!a.isMiner && !isDrillMachine && a.bodySegments >= 6) {
@@ -322,7 +376,7 @@ export class CapytorioDogMinerRenderer {
         const extraSegs = Math.min(20, Math.floor((a.bodySegments - 4) * 0.5));
         for (let c = 0; c < extraSegs && coilIdx < MAX_COIL_SEGMENTS; c++) {
           const t = c / Math.max(1, extraSegs);
-          const ang = t * Math.PI * 3.5 + timeSec * 0.5;
+          const ang = t * Math.PI * 3.5 + safeTimeSec * 0.5;
           const rad = 0.55 + t * 0.95;
           const cx = buttLx + Math.cos(ang) * rad;
           const cz = buttLz - 1.25 + Math.sin(ang) * rad;
@@ -333,7 +387,7 @@ export class CapytorioDogMinerRenderer {
           _scale.set(0.75, 0.65, 0.95);
           _mat4.compose(_pos, _quat, _scale);
           this.coilMesh.setMatrixAt(coilIdx, _mat4);
-          _color.setHex(c === 0 ? a.bandanaColorHex : 0xd97706);
+          _color.setHex(c === 0 ? a.bandanaColorHex : profile.coatHex);
           this.coilMesh.setColorAt(coilIdx, _color);
           coilIdx++;
         }
@@ -350,8 +404,8 @@ export class CapytorioDogMinerRenderer {
           CAPYTORIO_WORLD_ORIGIN_X + system.chunkWorldX[i],
           system.chunkWorldY[i],
           CAPYTORIO_WORLD_ORIGIN_Z + system.chunkWorldZ[i],
-          0.18 * Math.sin(timeSec * 5 + i),
-          timeSec * 1.4 + i,
+          0.18 * Math.sin(safeTimeSec * 5 + i),
+          safeTimeSec * 1.4 + i,
           0,
           0.95
         );
@@ -382,9 +436,16 @@ export class CapytorioDogMinerRenderer {
     this.badgeMesh.count = badgeIdx;
     this.badgeMesh.visible = badgeIdx > 0;
     if (badgeIdx > 0) this.badgeMesh.instanceMatrix.needsUpdate = true;
+
+    this.lastRenderedHelmetCount = helmetIdx;
+    this.helmetMesh.count = helmetIdx;
+    this.helmetMesh.visible = helmetIdx > 0;
+    if (helmetIdx > 0) this.helmetMesh.instanceMatrix.needsUpdate = true;
   }
 
   public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.leashGeo.dispose();
     this.leashMat.dispose();
     this.segGeo.dispose();
@@ -394,5 +455,8 @@ export class CapytorioDogMinerRenderer {
     this.badgeGeo.dispose();
     this.badgeMat.dispose();
     this.badgeMesh.dispose();
+    this.helmetGeo.dispose();
+    this.helmetMat.dispose();
+    this.helmetMesh.dispose();
   }
 }

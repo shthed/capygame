@@ -17,7 +17,10 @@ import {
   CAPYTORIO_WORLD_ORIGIN_X,
   CAPYTORIO_WORLD_ORIGIN_Z,
 } from '../../core/CapytorioData';
-import type { CapytorioBeeConstructionJob } from '../CapytorioBioContracts';
+import {
+  getBioCrewProfileForSurface,
+  type CapytorioBeeConstructionJob,
+} from '../CapytorioBioContracts';
 import {
   STARTER_COMPANION_BEE_COUNT,
   type CapytorioBeeConstructionSystem,
@@ -94,7 +97,25 @@ export class CapytorioBeeConstructionAnimator {
   });
   private readonly starterWingMesh: THREE.InstancedMesh;
 
+  // Tiny translucent cyan-glass EVA space helmets for orbital starter companion bees
+  private readonly starterHelmetGeo = new THREE.SphereGeometry(0.42, 8, 6);
+  private readonly starterHelmetMat = new THREE.MeshStandardMaterial({
+    color: 0xbae6fd,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.28,
+    roughness: 0.12,
+    metalness: 0.15,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+  });
+  private readonly starterHelmetMesh: THREE.InstancedMesh;
+
   private readonly eulerScratch = new THREE.Euler();
+  private lastAppliedSurfaceId = '';
+  private disposed = false;
+
+  public lastRenderedStarterHelmetCount = 0;
 
   constructor() {
     this.root.name = 'CapytorioBeeConstructionAnimator';
@@ -127,6 +148,19 @@ export class CapytorioBeeConstructionAnimator {
     this.starterWingMesh.frustumCulled = false;
     this.starterWingMesh.count = 0;
     this.root.add(this.starterWingMesh);
+
+    this.starterHelmetMesh = new THREE.InstancedMesh(
+      this.starterHelmetGeo,
+      this.starterHelmetMat,
+      STARTER_COMPANION_BEE_COUNT
+    );
+    this.starterHelmetMesh.frustumCulled = false;
+    this.starterHelmetMesh.count = 0;
+    this.starterHelmetMesh.visible = false;
+    this.starterHelmetMesh.castShadow = false;
+    this.starterHelmetMesh.receiveShadow = false;
+    this.starterHelmetMesh.renderOrder = 3;
+    this.root.add(this.starterHelmetMesh);
   }
 
   /**
@@ -187,8 +221,20 @@ export class CapytorioBeeConstructionAnimator {
     showStarterBees: boolean;
     getTerrainYAtLocal: (lx: number, lz: number) => number;
     createBuildingTemplate: (job: CapytorioBeeConstructionJob) => THREE.Group;
+    surfaceId?: string;
   }): void {
+    if (this.disposed) return;
+
     const { system, timeSec, showStarterBees, getTerrainYAtLocal, createBuildingTemplate } = params;
+    const safeTimeSec = Number.isFinite(timeSec) ? timeSec : 0;
+    const resolvedSurfaceId = params.surfaceId ?? 'capys_world';
+    const profile = getBioCrewProfileForSurface(resolvedSurfaceId);
+    if (resolvedSurfaceId !== this.lastAppliedSurfaceId) {
+      this.lastAppliedSurfaceId = resolvedSurfaceId;
+      this.starterBeeMat.color.setHex(profile.beeBodyHex);
+      this.starterBeeMat.emissive.setHex(profile.beeEmissiveHex);
+    }
+
     this.seenJobIdsScratch.clear();
 
     let padIdx = 0;
@@ -266,11 +312,11 @@ export class CapytorioBeeConstructionAnimator {
       if (job.assignedBeeCount > 0 && sparkIdx + 3 < MAX_WELD_SPARKS) {
         const radius = Math.max(0.6, Math.max(job.width, job.height) * 0.42 * CAPYTORIO_TILE_SIZE);
         for (let sp = 0; sp < 3; sp++) {
-          const ang = timeSec * 5.4 + job.id * 1.7 + sp * 2.1;
-          const sx = wx + Math.cos(ang) * radius * (0.65 + 0.35 * Math.sin(timeSec * 9 + sp));
-          const sz = wz + Math.sin(ang) * radius * (0.65 + 0.35 * Math.cos(timeSec * 8 + sp));
-          const sy = groundY + 0.4 + job.progress01 * 1.9 + Math.abs(Math.sin(timeSec * 12 + sp)) * 0.45;
-          const sc = 0.6 + 0.65 * Math.abs(Math.sin(timeSec * 14 + sp * 1.3));
+          const ang = safeTimeSec * 5.4 + job.id * 1.7 + sp * 2.1;
+          const sx = wx + Math.cos(ang) * radius * (0.65 + 0.35 * Math.sin(safeTimeSec * 9 + sp));
+          const sz = wz + Math.sin(ang) * radius * (0.65 + 0.35 * Math.cos(safeTimeSec * 8 + sp));
+          const sy = groundY + 0.4 + job.progress01 * 1.9 + Math.abs(Math.sin(safeTimeSec * 12 + sp)) * 0.45;
+          const sc = 0.6 + 0.65 * Math.abs(Math.sin(safeTimeSec * 14 + sp * 1.3));
           _pos.set(sx, sy, sz);
           _quat.identity();
           _scale.set(sc, sc, sc);
@@ -297,8 +343,10 @@ export class CapytorioBeeConstructionAnimator {
     if (sparkIdx > 0) this.sparkMesh.instanceMatrix.needsUpdate = true;
 
     // 2. Render the 4 Starter Companion Bees orbiting Capybara / manufacturing buildings!
+    const showStarterHelmets = showStarterBees && profile.wearsSpaceHelmet;
     this.starterBeeMesh.visible = showStarterBees;
     this.starterWingMesh.visible = showStarterBees;
+    this.starterHelmetMesh.visible = showStarterHelmets;
     if (showStarterBees) {
       for (let b = 0; b < STARTER_COMPANION_BEE_COUNT; b++) {
         const bx = CAPYTORIO_WORLD_ORIGIN_X + system.starterBeeX[b];
@@ -311,7 +359,11 @@ export class CapytorioBeeConstructionAnimator {
         _mat4.compose(_pos, _quat, _scale);
         this.starterBeeMesh.setMatrixAt(b, _mat4);
 
-        const wingFlap = 0.6 + Math.abs(Math.sin(timeSec * 38.0 + b * 1.9)) * 0.6;
+        if (showStarterHelmets) {
+          this.starterHelmetMesh.setMatrixAt(b, _mat4);
+        }
+
+        const wingFlap = 0.6 + Math.abs(Math.sin(safeTimeSec * 38.0 + b * 1.9)) * 0.6;
         _pos.set(bx, by + 0.16, bz);
         _scale.set(1, wingFlap, 1);
         _mat4.compose(_pos, _quat, _scale);
@@ -321,10 +373,23 @@ export class CapytorioBeeConstructionAnimator {
       this.starterBeeMesh.instanceMatrix.needsUpdate = true;
       this.starterWingMesh.count = STARTER_COMPANION_BEE_COUNT;
       this.starterWingMesh.instanceMatrix.needsUpdate = true;
+      if (showStarterHelmets) {
+        this.starterHelmetMesh.count = STARTER_COMPANION_BEE_COUNT;
+        this.starterHelmetMesh.instanceMatrix.needsUpdate = true;
+        this.lastRenderedStarterHelmetCount = STARTER_COMPANION_BEE_COUNT;
+      } else {
+        this.starterHelmetMesh.count = 0;
+        this.lastRenderedStarterHelmetCount = 0;
+      }
+    } else {
+      this.starterHelmetMesh.count = 0;
+      this.lastRenderedStarterHelmetCount = 0;
     }
   }
 
   public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     for (const vis of this.activeVisuals.values()) {
       this.root.remove(vis.group);
     }
@@ -341,5 +406,8 @@ export class CapytorioBeeConstructionAnimator {
     this.starterWingGeo.dispose();
     this.starterWingMat.dispose();
     this.starterWingMesh.dispose();
+    this.starterHelmetGeo.dispose();
+    this.starterHelmetMat.dispose();
+    this.starterHelmetMesh.dispose();
   }
 }

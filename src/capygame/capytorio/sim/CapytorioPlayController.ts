@@ -699,12 +699,16 @@ export class CapytorioPlayController {
         targetEngine.applyMapGenConfig(prevEngine.getMapGenConfig(), true);
         targetEngine.freeBuildMode = prevEngine.freeBuildMode;
         targetEngine.beltEndSpillEnabled = prevEngine.beltEndSpillEnabled;
+        targetEngine.applyBioWorldSettings(prevEngine.bioSettings);
       }
       targetEngine.sausageDogsEnabled = surfaceId === 'capys_world';
       targetEngine.setPeacefulSausageDogs(Boolean(this.host.settings.capytorioPeacefulSausageDogs));
       targetEngine.setMaxSausageDogLength(this.host.settings.capytorioMaxSausageDogLength ?? 24);
       universe.registerSurface(surfaceId, targetEngine, true);
     } else if (targetEngine) {
+      if (prevEngine && prevEngine !== targetEngine) {
+        targetEngine.applyBioWorldSettings(prevEngine.bioSettings);
+      }
       universe.switchActiveSurface(surfaceId);
     } else {
       return { ok: false, reason: `Surface ${surfaceId} is not available` };
@@ -1322,6 +1326,7 @@ export class CapytorioPlayController {
           targetEngine.copySharedPlayerStateFrom(prevPhysicalEngine);
           targetEngine.freeBuildMode = prevPhysicalEngine.freeBuildMode;
           targetEngine.beltEndSpillEnabled = prevPhysicalEngine.beltEndSpillEnabled;
+          targetEngine.applyBioWorldSettings(prevPhysicalEngine.bioSettings);
         }
         targetEngine.setPeacefulSausageDogs(peacefulSetting);
         targetEngine.setMaxSausageDogLength(this.host.settings.capytorioMaxSausageDogLength ?? 24);
@@ -1337,6 +1342,7 @@ export class CapytorioPlayController {
           targetEngine.copySharedPlayerStateFrom(prevPhysicalEngine);
           targetEngine.freeBuildMode = prevPhysicalEngine.freeBuildMode;
           targetEngine.beltEndSpillEnabled = prevPhysicalEngine.beltEndSpillEnabled;
+          targetEngine.applyBioWorldSettings(prevPhysicalEngine.bioSettings);
         }
         targetEngine.sausageDogsEnabled = planetId === 'capys_world';
         targetEngine.setPeacefulSausageDogs(peacefulSetting);

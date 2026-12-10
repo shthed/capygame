@@ -5,9 +5,11 @@ import {
   type CapytorioBioWorldSettings,
 } from '../../types';
 import {
+  getBioCrewProfileForSurface,
   isCapytorioDogPoweredVariant,
   isCapytorioSausageDogMinerVariant,
   type CapytorioBioActionPrompt,
+  type CapytorioBioCrewProfile,
   type CapytorioBioSerializedState,
 } from '../bio/CapytorioBioContracts';
 import {
@@ -2686,6 +2688,7 @@ export class CapytorioFactoryEngine {
       this.bioHoneySystem.depositForagedNectar(beeportId, nectarUnits);
     },
     findDogHerdingTarget: (_beeportId, gx, gz, out) => {
+      if (!this.hasNativeBioShiftKennels()) return false;
       if (!this.bioSettings.dogWorkShifts && !this.bioSettings.dogLeashMining) return false;
       if (!this.sausageDogSystem) return false;
       // Locate nearest vacant dog-powered machine within 55 tiles
@@ -3010,12 +3013,23 @@ export class CapytorioFactoryEngine {
     },
   };
 
+  private static readonly EMPTY_LIVE_DOGS: readonly [] = Object.freeze([]);
+
+  public getBioCrewProfile(): CapytorioBioCrewProfile {
+    return getBioCrewProfileForSurface(this.surfaceId);
+  }
+
+  public hasNativeBioShiftKennels(): boolean {
+    return getBioCrewProfileForSurface(this.surfaceId).hasNativeShiftKennels && this.sausageDogsEnabled;
+  }
+
   /**
    * Automatically staffs already-placed dog-powered workshops, smelters, and quality miners
    * that have no assigned worker yet with fresh rested wild-identical Sausage Dogs so
    * existing factories immediately run and animate with working dogs.
    */
   public autoStaffExistingBioWorkshops(): number {
+    const crewProfile = this.getBioCrewProfile();
     let staffed = 0;
     for (const m of this.machines.values()) {
       if (!isCapytorioDogPoweredVariant(m.variantItemId, m.quality)) continue;
@@ -3029,7 +3043,7 @@ export class CapytorioFactoryEngine {
         bodySegments: 4,
         stamina01: staggeredStamina,
         homeKennelId: 1,
-        bandanaColorHex: 0xdc2626,
+        bandanaColorHex: crewProfile.collarHex,
       });
       if (assigned) {
         m._simAwake = true;
@@ -3062,7 +3076,9 @@ export class CapytorioFactoryEngine {
 
   public getActiveBioActionPrompt(): CapytorioBioActionPrompt | null {
     this.bioDogCandidatesScratch.length = 0;
-    const dogs = this.sausageDogSystem?.getActiveDogs() ?? [];
+    const dogs = this.sausageDogsEnabled
+      ? (this.sausageDogSystem?.getActiveDogs() ?? CapytorioFactoryEngine.EMPTY_LIVE_DOGS)
+      : CapytorioFactoryEngine.EMPTY_LIVE_DOGS;
     for (let i = 0; i < dogs.length; i++) {
       const d = dogs[i];
       this.bioDogCandidatesScratch.push({
@@ -20505,8 +20521,9 @@ export class CapytorioFactoryEngine {
     );
     // Living Bio-World: Spawn Starter Friendly Meadow Kennel near UFO Landing Pad once on Capys World
     this.bioElapsedTimeSec += clampedDt;
+    const hasNativeBioKennels = this.hasNativeBioShiftKennels();
     if (
-      this.surfaceId === 'capys_world' &&
+      hasNativeBioKennels &&
       this.sausageDogSystem &&
       !this.bioDogMinerSystem.starterKennelSpawned &&
       !this.bioDogShiftBypass &&
@@ -20531,10 +20548,6 @@ export class CapytorioFactoryEngine {
     this.bioBeeStepCtx.heroLz = this.heroLz;
     this.bioBeeConstructionSystem.step(this.bioBeeStepCtx);
     // Step Symbiotic Dog Workforce Shifts, Physical Leash-Walk & Tethered Ripple-Drop Miners
-    const hasNativeBioKennels =
-      this.surfaceId === 'capys_world' ||
-      this.surfaceId === 'lava_world' ||
-      this.surfaceId === 'swamp_world';
     this.bioDogStepCtx.dt = clampedDt;
     this.bioDogStepCtx.timeSec = this.bioElapsedTimeSec;
     this.bioDogStepCtx.surfaceId = this.surfaceId;

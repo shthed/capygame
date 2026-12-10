@@ -5,6 +5,9 @@ import * as THREE from 'three';
 import { DEFAULT_CAPY_SETTINGS } from '../../types';
 import { ProgressionService } from '../../services/ProgressionService';
 import {
+  CAPYTORIO_BIO_CREW_PROFILES,
+  FALLBACK_OFFWORLD_BIO_CREW_PROFILE,
+  getBioCrewProfileForSurface,
   getCapytorioBioQualityScale,
   getCapytorioBeeportHoneyCapacity,
   getCapytorioBeeportMaxBees,
@@ -38,7 +41,15 @@ import { CapytorioElectricNetwork } from '../networks/CapytorioElectricNetwork';
 import { CapytorioBotNetwork } from '../networks/CapytorioBotNetwork';
 import { CapytorioSausageDogSystem } from '../dogs/CapytorioSausageDogSystem';
 import { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
-import { getCapytorioItemMeta } from '../core/CapytorioData';
+import { CapytorioUniverseManager } from '../sim/CapytorioUniverseManager';
+import { CapytorioSpacePlatformEngine } from '../space/CapytorioSpacePlatformEngine';
+import { resetActiveCapytorioMapGenToDefault } from '../mapgen/CapytorioTerrainGen';
+import {
+  CAPYTORIO_WORLD_ORIGIN_X,
+  CAPYTORIO_WORLD_ORIGIN_Z,
+  getCapytorioItemMeta,
+  type CapytorioItemId,
+} from '../core/CapytorioData';
 
 test('1. Living Bio-World defaults and independent Settings sanitization', () => {
   assert.equal(DEFAULT_CAPY_SETTINGS.capytorioVisualTheme, 'bio');
@@ -2848,5 +2859,632 @@ test('24. M2 Bio Audio hooks: bee chime, megabase-throttled frog slurp, dog crun
   assert.equal(treatRes.ok, true, 'Feed treat action succeeds with honey in pocket');
   assert.equal(treatRes.actionKind, 'feed_treat', 'executeActiveBioAction returns actionKind="feed_treat"');
 });
+
+test('25. Multi-Planet Bio Crew profiles resolve zero-alloc across all 6 surfaces, safe fallbacks, and Swamp World yuzu_melon fruit', () => {
+  const expected = [
+    {
+      sid: 'capys_world',
+      species: 'meadow_dog',
+      hasNativeShiftKennels: true,
+      wearsSpaceHelmet: false,
+      isPenguinBody: false,
+      preferredFruitItem: 'orange',
+    },
+    {
+      sid: 'lava_world',
+      species: 'lava_dog',
+      hasNativeShiftKennels: false,
+      wearsSpaceHelmet: false,
+      isPenguinBody: false,
+      preferredFruitItem: 'orange',
+    },
+    {
+      sid: 'swamp_world',
+      species: 'swamp_dog',
+      hasNativeShiftKennels: false,
+      wearsSpaceHelmet: false,
+      isPenguinBody: false,
+      preferredFruitItem: 'yuzu_melon',
+    },
+    {
+      sid: 'zappy_world',
+      species: 'zappy_dog',
+      hasNativeShiftKennels: false,
+      wearsSpaceHelmet: false,
+      isPenguinBody: false,
+      preferredFruitItem: 'orange',
+    },
+    {
+      sid: 'penguin_world',
+      species: 'penguin_crew',
+      hasNativeShiftKennels: false,
+      wearsSpaceHelmet: false,
+      isPenguinBody: true,
+      preferredFruitItem: 'orange',
+    },
+    {
+      sid: 'space_platform_1',
+      species: 'orbital_helmet_crew',
+      hasNativeShiftKennels: false,
+      wearsSpaceHelmet: true,
+      isPenguinBody: false,
+      preferredFruitItem: 'orange',
+    },
+  ] as const;
+
+  const coatHexes = new Set<number>();
+  assert.equal(Object.isFrozen(CAPYTORIO_BIO_CREW_PROFILES), true, 'CAPYTORIO_BIO_CREW_PROFILES must be frozen');
+
+  for (const row of expected) {
+    const p1 = getBioCrewProfileForSurface(row.sid);
+    const p2 = getBioCrewProfileForSurface(row.sid);
+    assert.strictEqual(p1, p2, `Zero-alloc referential identity required for ${row.sid}`);
+    assert.equal(Object.isFrozen(p1), true, `Crew profile for ${row.sid} must be frozen`);
+    assert.equal(p1.species, row.species, `species for ${row.sid}`);
+    assert.equal(p1.hasNativeShiftKennels, row.hasNativeShiftKennels, `hasNativeShiftKennels for ${row.sid}`);
+    assert.equal(p1.wearsSpaceHelmet, row.wearsSpaceHelmet, `wearsSpaceHelmet for ${row.sid}`);
+    assert.equal(p1.isPenguinBody, row.isPenguinBody, `isPenguinBody for ${row.sid}`);
+    assert.equal(p1.preferredFruitItem, row.preferredFruitItem, `preferredFruitItem for ${row.sid}`);
+    assert.ok(p1.displayName.length > 0, `displayName populated for ${row.sid}`);
+    coatHexes.add(p1.coatHex);
+  }
+  assert.equal(coatHexes.size, 6, 'All 6 canonical surfaces must have distinct crew coat hex palettes');
+  assert.strictEqual(
+    getBioCrewProfileForSurface('space_platform_alpha'),
+    CAPYTORIO_BIO_CREW_PROFILES.space_platform,
+    'Any space_platform* prefix resolves to frozen orbital_helmet_crew singleton'
+  );
+
+  // Empty/nullish resolves to Capys World; unknown non-empty resolves to safe off-world fallback (hasNativeShiftKennels: false)
+  assert.strictEqual(getBioCrewProfileForSurface(undefined), CAPYTORIO_BIO_CREW_PROFILES.capys_world);
+  assert.strictEqual(getBioCrewProfileForSurface(null), CAPYTORIO_BIO_CREW_PROFILES.capys_world);
+  assert.strictEqual(getBioCrewProfileForSurface(''), CAPYTORIO_BIO_CREW_PROFILES.capys_world);
+  const unknown = getBioCrewProfileForSurface('booped_custom_planet');
+  assert.strictEqual(unknown, FALLBACK_OFFWORLD_BIO_CREW_PROFILE);
+  assert.equal(Object.isFrozen(unknown), true);
+  assert.equal(unknown.species, 'meadow_dog');
+  assert.equal(unknown.hasNativeShiftKennels, false, 'Unknown off-world surfaces must not deadlock under dogWorkShifts');
+
+  // Honey pollination fruit drop uses surface preferredFruitItem ('yuzu_melon' on swamp_world, 'orange' on capys_world)
+  const honey = new CapytorioBioHoneySystem();
+  const dropped: CapytorioItemId[] = [];
+  honey.recordBeePollinationVisit(4, 4, 1.0, 'swamp_world', 0.1, (_gx, _gz, item) => dropped.push(item));
+  honey.recordBeePollinationVisit(4, 4, 2.0, 'swamp_world', 0.1, (_gx, _gz, item) => dropped.push(item));
+  honey.recordBeePollinationVisit(8, 8, 1.0, 'capys_world', 0.1, (_gx, _gz, item) => dropped.push(item));
+  honey.recordBeePollinationVisit(8, 8, 2.0, 'capys_world', 0.1, (_gx, _gz, item) => dropped.push(item));
+  assert.deepEqual(dropped, ['yuzu_melon', 'orange'], 'Pollination drops yuzu_melon on swamp_world and orange on capys_world');
+
+  // DogMinerSystem auto-snacks on yuzu_melon on swamp_world (restoring stamina + growing bodySegments)
+  const dogSys = new CapytorioDogMinerSystem();
+  const swampMachine = {
+    id: 501,
+    variantItemId: 'assembling_machine_1',
+    gx: 0,
+    gz: 0,
+    dir: 0 as const,
+    inputBuffer: { yuzu_melon: 1 } as Partial<Record<CapytorioItemId, number>>,
+  };
+  const worker = dogSys.assignDogToMachine(swampMachine, {
+    dogId: 50101,
+    tier: 'small',
+    dogQuality: 'normal',
+    bodySegments: 4,
+    stamina01: 0.4,
+    homeKennelId: 1,
+    bandanaColorHex: CAPYTORIO_BIO_CREW_PROFILES.swamp_world.collarHex,
+  });
+  assert.ok(worker);
+  const eaten: CapytorioItemId[] = [];
+  dogSys.step({
+    dt: 0.05,
+    timeSec: 1.0,
+    surfaceId: 'swamp_world',
+    dogWorkShiftsEnabled: true,
+    dogLeashMiningEnabled: true,
+    rippleOrePhysicsEnabled: true,
+    deepDigQualityEnabled: true,
+    hasNativeKennels: false,
+    heroLx: 0,
+    heroLy: 0,
+    heroLz: 0,
+    machines: [swampMachine],
+    getMachineCenterWorld: (_m, out) => {
+      out.x = 0;
+      out.y = 0;
+      out.z = 0;
+    },
+    getTerrainHeightAt: () => 0,
+    onDogEatTreat: (_mid, item) => eaten.push(item),
+  });
+  assert.deepEqual(eaten, ['yuzu_melon'], 'Swamp World worker dog auto-snacks on buffered yuzu_melon');
+  assert.equal((swampMachine.inputBuffer as Record<string, number>).yuzu_melon ?? 0, 0, 'yuzu_melon physically consumed');
+  assert.ok(worker!.stamina01 > 0.7, 'yuzu_melon snack restores worker stamina');
+  assert.equal(worker!.bodySegments, 5, 'yuzu_melon snack grows worker bodySegments');
+});
+
+test('26. Multi-Planet dogWorkShifts zero-deadlock physical production on Lava, Swamp, Zappy, Penguin & Space vs Capys World shift gating', () => {
+  try {
+    // 1) Capys World shift gating MUST still physically block unstaffed furnace when dogWorkShifts=true & bioDogShiftBypass=false
+    const capys = new CapytorioFactoryEngine(null, undefined, {
+      surfaceId: 'capys_world',
+      preserveActiveMapGen: true,
+    });
+    capys.resetToBlankStarterField();
+    capys.freeBuildMode = true;
+    capys.bioInstantBuildBypass = true;
+    capys.bioDogShiftBypass = false;
+    capys.applyBioWorldSettings({ visualTheme: 'bio', dogWorkShifts: true });
+    assert.equal(capys.sausageDogsEnabled, true);
+    assert.equal(capys.hasNativeBioShiftKennels(), true);
+
+    assert.equal(capys.placeMachine('stone_furnace', 4, 4, 0).ok, true);
+    const capysFurnace = capys.getMachineAt(4, 4)!;
+    capysFurnace.inputBuffer.iron_ore = 6;
+    capysFurnace.inputBuffer.coal = 6;
+    for (let i = 0; i < 30; i++) {
+      capys.step(0.05);
+    }
+    assert.equal(
+      capysFurnace.outputBuffer.iron_plate ?? 0,
+      0,
+      'Capys World stone_furnace stays physically paused when dogWorkShifts=true and unstaffed'
+    );
+
+    const assignedCapys = capys.bioDogMinerSystem.assignDogToMachine(capysFurnace, {
+      dogId: 88001,
+      tier: 'small',
+      dogQuality: 'normal',
+      bodySegments: 4,
+      stamina01: 1.0,
+      homeKennelId: 1,
+      bandanaColorHex: capys.getBioCrewProfile().collarHex,
+    });
+    assert.ok(assignedCapys);
+    for (let i = 0; i < 90; i++) {
+      capys.step(0.05);
+    }
+    assert.ok(
+      (capysFurnace.outputBuffer.iron_plate ?? 0) >= 1,
+      `Capys World furnace resumes physical iron_plate production once staffed (got ${capysFurnace.outputBuffer.iron_plate ?? 0})`
+    );
+
+    // 2) Off-world planetary surfaces (Lava, Swamp, Zappy, Penguin): zero-deadlock physical production with ZERO manual staffing
+    const offworldPlanets = ['lava_world', 'swamp_world', 'zappy_world', 'penguin_world'] as const;
+    for (const sid of offworldPlanets) {
+      const eng = new CapytorioFactoryEngine(null, undefined, {
+        surfaceId: sid,
+        preserveActiveMapGen: true,
+      });
+      eng.resetToBlankStarterField();
+      eng.freeBuildMode = true;
+      eng.bioInstantBuildBypass = true;
+      eng.bioDogShiftBypass = false;
+      eng.applyBioWorldSettings({ visualTheme: 'bio', dogWorkShifts: true });
+      assert.equal(eng.sausageDogsEnabled, false, `${sid}: sausageDogsEnabled remains false`);
+      assert.equal(eng.hasNativeBioShiftKennels(), false, `${sid}: hasNativeBioShiftKennels is false`);
+
+      const placeRes = eng.placeMachine('stone_furnace', 2, 2, 0);
+      assert.equal(placeRes.ok, true, `${sid}: stone_furnace placed cleanly (${placeRes.reason ?? 'ok'})`);
+      const furnace = eng.getMachineAt(2, 2)!;
+      furnace.frozen = false;
+      furnace.inputBuffer.iron_ore = 6;
+      furnace.inputBuffer.coal = 6;
+      assert.equal(eng.bioDogMinerSystem.getAssignment(furnace.id), undefined, `${sid}: zero manual staffing`);
+
+      for (let i = 0; i < 90; i++) {
+        eng.step(0.05);
+      }
+      assert.ok(
+        (furnace.outputBuffer.iron_plate ?? 0) >= 1,
+        `${sid}: physically smelts iron_plate >= 1 with dogWorkShifts=true and zero manual staffing (got ${furnace.outputBuffer.iron_plate ?? 0})`
+      );
+
+      // Verify autoStaffExistingBioWorkshops stamps surface collarHex and off-world stamina does NOT evict worker
+      const staffedCount = eng.autoStaffExistingBioWorkshops();
+      assert.ok(staffedCount >= 1, `${sid}: autoStaffExistingBioWorkshops staffs placed furnace`);
+      const worker = eng.bioDogMinerSystem.getAssignment(furnace.id)!;
+      assert.equal(
+        worker.bandanaColorHex,
+        getBioCrewProfileForSurface(sid).collarHex,
+        `${sid}: autoStaff stamps surface collarHex`
+      );
+      worker.stamina01 = 0.01;
+      for (let i = 0; i < 100; i++) {
+        eng.step(0.05);
+      }
+      assert.ok(
+        eng.bioDogMinerSystem.getAssignment(furnace.id),
+        `${sid}: off-world crew is never evicted by Capys World stamina drain`
+      );
+
+      // Penguin World freezing coexistence: frozen machine stays paused, then resumes once thawed!
+      if (sid === 'penguin_world') {
+        const beforeFreeze = furnace.outputBuffer.iron_plate ?? 0;
+        furnace.inputBuffer.iron_ore = 6;
+        furnace.inputBuffer.coal = 6;
+        furnace.frozen = true;
+        for (let i = 0; i < 40; i++) {
+          eng.step(0.05);
+        }
+        assert.equal(
+          furnace.outputBuffer.iron_plate ?? 0,
+          beforeFreeze,
+          'penguin_world: frozen furnace produces zero plates while frozen even with self-sufficient Penguin Crew'
+        );
+        furnace.frozen = false;
+        for (let i = 0; i < 90; i++) {
+          eng.step(0.05);
+        }
+        assert.ok(
+          (furnace.outputBuffer.iron_plate ?? 0) > beforeFreeze,
+          'penguin_world: furnace resumes physical plate production immediately once thawed'
+        );
+      }
+    }
+
+    // 3) Space Platform (`space_platform_1`): assembling_machine_2 + solar_panel physically crafts iron_gear_wheel under dogWorkShifts=true
+    const spaceEngine = new CapytorioSpacePlatformEngine();
+    const universe = new CapytorioUniverseManager(capys, 'capys_world', spaceEngine);
+    const { engine: platEng } = spaceEngine.createPlatformFromStarterPack(
+      'capys_world',
+      universe,
+      (sid) =>
+        new CapytorioFactoryEngine(
+          null,
+          { spacePlatformEngine: spaceEngine },
+          { surfaceId: sid, preserveActiveMapGen: true }
+        )
+    );
+    for (let gx = 5; gx <= 12; gx++) {
+      for (let gz = -4; gz <= 4; gz++) {
+        spaceEngine.placeFoundationTile(platEng.surfaceId, gx, gz);
+      }
+    }
+    platEng.freeBuildMode = true;
+    platEng.bioInstantBuildBypass = true;
+    platEng.bioDogShiftBypass = false;
+    platEng.applyBioWorldSettings({ visualTheme: 'bio', dogWorkShifts: true });
+    assert.equal(platEng.sausageDogsEnabled, false, 'space_platform_1: sausageDogsEnabled is false');
+    assert.equal(platEng.hasNativeBioShiftKennels(), false, 'space_platform_1: hasNativeBioShiftKennels is false');
+
+    assert.equal(platEng.placeMachine('solar_panel', 5, 1, 0).ok, true, 'space_platform_1: solar_panel placed');
+    assert.equal(
+      platEng.placeMachine('assembling_machine_2', 5, -3, 0, 'iron_gear_wheel').ok,
+      true,
+      'space_platform_1: assembling_machine_2 placed'
+    );
+    const platAsm = platEng.getMachineAt(5, -3)!;
+    platAsm.inputBuffer.iron_plate = 10;
+    for (let i = 0; i < 80; i++) {
+      platEng.step(0.05);
+    }
+    assert.ok(
+      (platAsm.outputBuffer.iron_gear_wheel ?? 0) >= 1,
+      `space_platform_1: physically crafts iron_gear_wheel >= 1 with dogWorkShifts=true and zero manual staffing (got ${platAsm.outputBuffer.iron_gear_wheel ?? 0})`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('27. Multi-Planet 3D Bio Renderers: orbital EVA helmets, Penguin tuxedo bellies, surface-switch cache invalidation, non-finite safety & dispose', async () => {
+  const { Capytorio3DRenderer } = await import('../render/CapytorioMeshBuilder');
+  const workshop = new CapytorioBioWorkshopRenderer();
+  const beltRenderer = new CapytorioSausageDogBeltRenderer();
+  const dogMinerRenderer = new CapytorioDogMinerRenderer();
+  const beeAnim = new CapytorioBeeConstructionAnimator();
+  const mycelium = new CapytorioMyceliumRenderer();
+  const fullRenderer = new Capytorio3DRenderer();
+
+  const assertInstancedMatricesFinite = (root: THREE.Object3D, label: string): void => {
+    root.traverse((obj) => {
+      const im = obj as THREE.InstancedMesh;
+      if (im.isInstancedMesh && im.count > 0) {
+        const arr = im.instanceMatrix.array as Float32Array;
+        const limit = im.count * 16;
+        for (let i = 0; i < limit; i++) {
+          assert.equal(
+            Number.isFinite(arr[i]),
+            true,
+            `${label}: non-finite matrix element at idx=${i} on ${im.name || 'InstancedMesh'}`
+          );
+        }
+      }
+      const line = obj as THREE.LineSegments;
+      if (line.isLineSegments && line.geometry) {
+        const pos = line.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+        if (pos && line.geometry.drawRange.count > 0) {
+          const arr = pos.array as Float32Array;
+          const limit = line.geometry.drawRange.count * 3;
+          for (let i = 0; i < limit; i++) {
+            assert.equal(Number.isFinite(arr[i]), true, `${label}: non-finite line position at idx=${i}`);
+          }
+        }
+      }
+    });
+  };
+
+  try {
+    const dogSys = new CapytorioDogMinerSystem();
+    const beeSys = new CapytorioBeeConstructionSystem();
+    beeSys.step({
+      dt: 0.05,
+      timeSec: 1.0,
+      heroLx: 0,
+      heroLz: 0,
+      onJobCompleted: () => {},
+    });
+    const dummyItemPool = {
+      pushItemInstance: () => {},
+    };
+    const sampleAsm = {
+      id: 101,
+      type: 'assembler',
+      variantItemId: 'assembling_machine_2',
+      gx: 5,
+      gz: -3,
+      dir: 0 as const,
+      recipeId: 'iron_gear_wheel' as const,
+      craftProgress: 0.45,
+      inputBuffer: { iron_plate: 4 },
+      outputBuffer: { iron_gear_wheel: 2 },
+    };
+    const sampleBelts = [
+      { id: 201, type: 'belt' as const, variantItemId: 'transport_belt', gx: 5, gz: 1, dir: 1 as const },
+      { id: 202, type: 'belt' as const, variantItemId: 'transport_belt', gx: 6, gz: 1, dir: 1 as const },
+      { id: 203, type: 'belt' as const, variantItemId: 'turbo_transport_belt', gx: 5, gz: 2, dir: 1 as const },
+    ];
+    dogSys.heroLeashedDog = {
+      dogId: 901,
+      tier: 'small',
+      dogQuality: 'normal',
+      bodySegments: 4,
+      stamina01: 1.0,
+      honeyGlazeSec: 0,
+      homeKennelId: 1,
+      bandanaColorHex: CAPYTORIO_BIO_CREW_PROFILES.space_platform.collarHex,
+      lx: 2,
+      ly: 0.35,
+      lz: 2,
+      yaw: 0,
+    };
+
+    // 1) Space Platform EVA Glass Helmets across workshop, dog belts, dog miner, and starter companion bees
+    workshop.sync({
+      machines: [sampleAsm],
+      dogMinerSystem: dogSys,
+      itemPoolWriter: dummyItemPool,
+      camX: CAPYTORIO_WORLD_ORIGIN_X,
+      camZ: CAPYTORIO_WORLD_ORIGIN_Z,
+      timeSec: 2.0,
+      dogWorkShiftsEnabled: true,
+      hasNativeKennels: false,
+      getMachineFootprint: () => ({ width: 3, height: 3 }),
+      getTerrainYAtLocal: () => 0,
+      surfaceId: 'space_platform_1',
+    });
+    assert.equal(workshop.lastActiveDogCount, 1);
+    assert.equal(workshop.lastActiveHelmetCount, 1, 'space_platform_1 workshop emits EVA space helmet');
+    assert.equal(workshop.lastActivePenguinBellyCount, 0, 'space_platform_1 does not emit penguin bellies');
+
+    beltRenderer.sync({
+      machines: sampleBelts,
+      topologyRevision: 7,
+      timeSec: 2.0,
+      getTerrainYAtTile: () => 0,
+      surfaceId: 'space_platform_1',
+    });
+    assert.ok(beltRenderer.lastRenderedHeadCount >= 3, 'space_platform_1 belt intake heads rendered');
+    assert.equal(
+      beltRenderer.lastRenderedHelmetCount,
+      beltRenderer.lastRenderedHeadCount,
+      'Every orbital Sausage-Dog Belt intake head wears an EVA space helmet'
+    );
+
+    dogMinerRenderer.sync({
+      system: dogSys,
+      machines: [sampleAsm],
+      heroLx: 0,
+      heroLy: 0,
+      heroLz: 0,
+      timeSec: 2.0,
+      dogWorkShiftsEnabled: true,
+      hasNativeKennels: false,
+      getMachineCenterWorld: (_m, out) => {
+        out.x = 0;
+        out.y = 0;
+        out.z = 0;
+      },
+      getTerrainYAtLocal: () => 0,
+      surfaceId: 'space_platform_1',
+    });
+    assert.ok(dogMinerRenderer.lastRenderedHelmetCount >= 1, 'space_platform_1 leashed dog wears EVA space helmet');
+
+    beeAnim.sync({
+      system: beeSys,
+      timeSec: 2.0,
+      showStarterBees: true,
+      getTerrainYAtLocal: () => 0,
+      createBuildingTemplate: () => new THREE.Group(),
+      surfaceId: 'space_platform_1',
+    });
+    assert.equal(beeAnim.lastRenderedStarterHelmetCount, 4, 'All 4 orbital starter companion bees wear EVA helmets');
+
+    // 2) Penguin World tuxedo belly silhouette on workshops
+    workshop.sync({
+      machines: [sampleAsm],
+      dogMinerSystem: dogSys,
+      itemPoolWriter: dummyItemPool,
+      camX: CAPYTORIO_WORLD_ORIGIN_X,
+      camZ: CAPYTORIO_WORLD_ORIGIN_Z,
+      timeSec: 2.5,
+      dogWorkShiftsEnabled: true,
+      hasNativeKennels: false,
+      getMachineFootprint: () => ({ width: 3, height: 3 }),
+      getTerrainYAtLocal: () => 0,
+      surfaceId: 'penguin_world',
+    });
+    assert.equal(workshop.lastActivePenguinBellyCount, 1, 'penguin_world workshop emits snowy tuxedo penguin belly');
+    assert.equal(workshop.lastActiveHelmetCount, 0, 'penguin_world workshop emits zero space helmets');
+
+    // 3) Surface-switch cache invalidation on SausageDogBeltRenderer even when topologyRevision is IDENTICAL!
+    const tmpColor = new THREE.Color();
+    beltRenderer.sync({
+      machines: sampleBelts,
+      topologyRevision: 7,
+      timeSec: 3.0,
+      getTerrainYAtTile: () => 0,
+      surfaceId: 'lava_world',
+    });
+    assert.equal(beltRenderer.lastRenderedHelmetCount, 0, 'lava_world belt emits zero space helmets');
+    const beltBodyMesh = beltRenderer.root.children[0] as THREE.InstancedMesh;
+    beltBodyMesh.getColorAt(0, tmpColor);
+    const lavaBodyHex = tmpColor.getHex();
+    assert.equal(
+      lavaBodyHex,
+      CAPYTORIO_BIO_CREW_PROFILES.lava_world.coatHex,
+      'lava_world standard belt uses obsidian lava_dog coatHex'
+    );
+
+    // Same topologyRevision (7!), different surfaceId ('swamp_world') MUST invalidate cache and repaint!
+    beltRenderer.sync({
+      machines: sampleBelts,
+      topologyRevision: 7,
+      timeSec: 3.0,
+      getTerrainYAtTile: () => 0,
+      surfaceId: 'swamp_world',
+    });
+    beltBodyMesh.getColorAt(0, tmpColor);
+    const swampBodyHex = tmpColor.getHex();
+    assert.equal(
+      swampBodyHex,
+      CAPYTORIO_BIO_CREW_PROFILES.swamp_world.coatHex,
+      'swamp_world surface switch with identical topologyRevision repaints standard belt to marsh-olive coatHex'
+    );
+    assert.notEqual(lavaBodyHex, swampBodyHex);
+
+    // 4) Non-finite timeSec = NaN / Infinity safety across all 5 Bio renderers
+    for (const badTime of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      workshop.sync({
+        machines: [sampleAsm],
+        dogMinerSystem: dogSys,
+        itemPoolWriter: dummyItemPool,
+        camX: CAPYTORIO_WORLD_ORIGIN_X,
+        camZ: CAPYTORIO_WORLD_ORIGIN_Z,
+        timeSec: badTime,
+        dogWorkShiftsEnabled: true,
+        hasNativeKennels: false,
+        getMachineFootprint: () => ({ width: 3, height: 3 }),
+        getTerrainYAtLocal: () => 0,
+        surfaceId: 'space_platform_1',
+      });
+      assertInstancedMatricesFinite(workshop.root, `workshop(${badTime})`);
+
+      beltRenderer.sync({
+        machines: sampleBelts,
+        topologyRevision: 7,
+        timeSec: badTime,
+        getTerrainYAtTile: () => 0,
+        surfaceId: 'space_platform_1',
+      });
+      assertInstancedMatricesFinite(beltRenderer.root, `beltRenderer(${badTime})`);
+
+      dogMinerRenderer.sync({
+        system: dogSys,
+        machines: [sampleAsm],
+        heroLx: 0,
+        heroLy: 0,
+        heroLz: 0,
+        timeSec: badTime,
+        dogWorkShiftsEnabled: true,
+        hasNativeKennels: false,
+        getMachineCenterWorld: (_m, out) => {
+          out.x = 0;
+          out.y = 0;
+          out.z = 0;
+        },
+        getTerrainYAtLocal: () => 0,
+        surfaceId: 'space_platform_1',
+      });
+      assertInstancedMatricesFinite(dogMinerRenderer.root, `dogMinerRenderer(${badTime})`);
+
+      beeAnim.sync({
+        system: beeSys,
+        timeSec: badTime,
+        showStarterBees: true,
+        getTerrainYAtLocal: () => 0,
+        createBuildingTemplate: () => new THREE.Group(),
+        surfaceId: 'space_platform_1',
+      });
+      assertInstancedMatricesFinite(beeAnim.root, `beeAnim(${badTime})`);
+
+      mycelium.sync({
+        edges: [{ nodeAId: 1, nodeBId: 2, networkId: 1, ax: 0, ay: 0, az: 0, bx: 4, by: 0, bz: 0 }],
+        getNetworkSatisfaction01: () => 1.0,
+        getTerrainYAtWorld: () => 0,
+        timeSec: badTime,
+        brightHighlight: true,
+        surfaceId: 'lava_world',
+      });
+      assertInstancedMatricesFinite(mycelium.root, `mycelium(${badTime})`);
+    }
+
+    // 5) Full Capytorio3DRenderer on space_platform_1 enables orbital bio crews, helmets & starter bees without NaN
+    const spaceEngine = new CapytorioSpacePlatformEngine();
+    const rootCapys = new CapytorioFactoryEngine(null, { spacePlatformEngine: spaceEngine }, {
+      surfaceId: 'capys_world',
+      preserveActiveMapGen: true,
+    });
+    const universe = new CapytorioUniverseManager(rootCapys, 'capys_world', spaceEngine);
+    const { engine: platEng } = spaceEngine.createPlatformFromStarterPack(
+      'capys_world',
+      universe,
+      (sid) =>
+        new CapytorioFactoryEngine(
+          null,
+          { spacePlatformEngine: spaceEngine },
+          { surfaceId: sid, preserveActiveMapGen: true }
+        )
+    );
+    for (let gx = 5; gx <= 10; gx++) {
+      for (let gz = -4; gz <= 4; gz++) {
+        spaceEngine.placeFoundationTile(platEng.surfaceId, gx, gz);
+      }
+    }
+    platEng.freeBuildMode = true;
+    platEng.bioInstantBuildBypass = true;
+    platEng.applyBioWorldSettings({ visualTheme: 'bio', dogWorkShifts: true, beeConstruction: true });
+    assert.equal(platEng.placeMachine('assembling_machine_2', 5, -3, 0, 'iron_gear_wheel').ok, true);
+    assert.equal(platEng.placeMachine('transport_belt', 5, 1, 1).ok, true);
+    platEng.step(0.05);
+
+    fullRenderer.sync(
+      platEng,
+      CAPYTORIO_WORLD_ORIGIN_X + 12,
+      CAPYTORIO_WORLD_ORIGIN_Z,
+      0.05,
+      Number.NaN,
+      true,
+      28
+    );
+    assert.equal(fullRenderer.bioWorkshopRenderer.root.visible, true, 'Orbital bioWorkshopRenderer visible on space_platform_1');
+    assert.equal(fullRenderer.dogMinerRenderer.root.visible, true, 'Orbital dogMinerRenderer visible on space_platform_1');
+    assert.equal(fullRenderer.beeConstructionAnimator.root.visible, true, 'Orbital beeConstructionAnimator visible on space_platform_1');
+    assert.ok(fullRenderer.bioWorkshopRenderer.lastActiveHelmetCount >= 1, 'Full renderer emits orbital workshop EVA helmet');
+    assert.ok(fullRenderer.sausageDogBeltRenderer.lastRenderedHelmetCount >= 2, 'Full renderer emits orbital belt EVA helmets');
+    assert.equal(fullRenderer.beeConstructionAnimator.lastRenderedStarterHelmetCount, 4, 'Full renderer emits orbital starter bee EVA helmets');
+    assertInstancedMatricesFinite(fullRenderer.bioWorkshopRenderer.root, 'fullRenderer.bioWorkshop(NaN)');
+    assertInstancedMatricesFinite(fullRenderer.sausageDogBeltRenderer.root, 'fullRenderer.belt(NaN)');
+  } finally {
+    workshop.dispose();
+    beltRenderer.dispose();
+    dogMinerRenderer.dispose();
+    beeAnim.dispose();
+    mycelium.dispose();
+    fullRenderer.dispose();
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 
