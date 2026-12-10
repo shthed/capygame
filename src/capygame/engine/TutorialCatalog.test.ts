@@ -722,9 +722,47 @@ test('Capypedia clickable version/PR badges and bundled project documentation (R
     assert.equal(entry?.externalLinks, undefined, `Doc ${doc.id} should not attach Factorio Wiki links`);
   }
 
-  // Verify full CHANGELOG.md parses all release headings without truncation
+  // Verify full CHANGELOG.md parses all release headings without truncation and follows player-friendly standards
   const fullChangelogRaw = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
-  const parsedChangelog = parseProjectDocMarkdown(fullChangelogRaw);
+  const changelogNonEmptyLines = fullChangelogRaw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  assert.equal(changelogNonEmptyLines[0], '# Changelog', 'CHANGELOG.md must start with # Changelog');
+  assert.match(
+    changelogNonEmptyLines[1] ?? '',
+    /^## \[\d+\.\d+\.\d+\] - \d{4}-\d{2}-\d{2}/,
+    'CHANGELOG.md must jump directly from # Changelog to the latest release heading with no intro explainer paragraph'
+  );
+  const changelogTechLeak = fullChangelogRaw.match(
+    /(?:[A-Za-z0-9_-]+\.(?:tsx?|mjs|cjs|lua|yml|json|html)\b|feature-[a-z0-9-]+|worker-[a-z0-9-]+|THREE\.[A-Za-z0-9_]+|\b[a-z]+[A-Z][a-zA-Z0-9]+\()/
+  );
+  assert.equal(
+    changelogTechLeak,
+    null,
+    `CHANGELOG.md must stay player-friendly with zero source filenames or internal code jargon (found: ${changelogTechLeak?.[0] ?? ''})`
+  );
+
+  const sanitizedChangelogForPedia = sanitizeProjectDocMarkdown(fullChangelogRaw, {
+    repoUrl: CAPYGAME_PUBLIC_REPO_URL,
+    docKind: 'changelog',
+  });
+  assert.equal(
+    /\(Est\./i.test(sanitizedChangelogForPedia),
+    false,
+    'In-game Capypedia Changelog must strip internal (Est. ...) effort estimates'
+  );
+  const changelogDocSpec = CAPYPEDIA_PROJECT_DOCS.find(
+    (doc) => doc.id === CAPYPEDIA_DOC_CHANGELOG_ENTRY_ID
+  );
+  assert.ok(changelogDocSpec, 'Changelog doc spec must exist');
+  assert.equal(
+    /effort estimate/i.test(`${changelogDocSpec.subtitle} ${changelogDocSpec.summary}`),
+    false,
+    'Capypedia Changelog subtitle and summary must not mention Effort Estimates'
+  );
+
+  const parsedChangelog = parseProjectDocMarkdown(sanitizedChangelogForPedia);
   const rawReleaseHeadings = fullChangelogRaw.match(/^## \[/gm) ?? [];
   const parsedReleaseHeadings = parsedChangelog.headings.filter((h) => h.level === 2);
   assert.ok(rawReleaseHeadings.length >= 20, 'CHANGELOG.md should contain full multi-release history');
