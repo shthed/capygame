@@ -1466,7 +1466,19 @@ export class CapytorioPlayController {
     if (this.host.disposed) return null;
     const seq = ++this.host.capytorioStarterTutorialStartSeq;
     const isCoalPower = tutorialKind === 'coal_power';
-    const isScience = tutorialKind === 'science_factory';
+    const scienceFocus: 'all' | 'red' | 'green' | 'military' | 'blue' | null =
+      tutorialKind === 'science_factory'
+        ? 'all'
+        : tutorialKind === 'red_science'
+          ? 'red'
+          : tutorialKind === 'green_science'
+            ? 'green'
+            : tutorialKind === 'military_science'
+              ? 'military'
+              : tutorialKind === 'blue_science'
+                ? 'blue'
+                : null;
+    const isScience = scienceFocus !== null;
 
     if (this.host.capytorioStarterTutorial) {
       this.host.capytorioStarterTutorial.stop();
@@ -1559,7 +1571,7 @@ export class CapytorioPlayController {
           isCoalPower
             ? snap.actionDetail || 'Coal Power Plant Online — 3.6 MW Steam power linked!'
             : isScience
-              ? snap.actionDetail || 'Science & Labs Online — Red, Green & Military packs feeding Labs!'
+              ? snap.actionDetail || 'Science & Labs Online — packs are feeding your Labs!'
               : 'Starter Factory Online — Gears, Belts & Inserters are running live!'
         );
       },
@@ -1574,7 +1586,10 @@ export class CapytorioPlayController {
         ? await Promise.all([
             this.host.ensureCapytorioLoaded(),
             import('../tutorial/CapytorioTutorialScienceRunner'),
-          ]).then(([eng, mod]) => [eng, eng ? new mod.CapytorioTutorialScienceRunner(eng, host) : null] as const)
+          ]).then(([eng, mod]) => [
+            eng,
+            eng ? new mod.CapytorioTutorialScienceRunner(eng, host, { focusScience: scienceFocus }) : null,
+          ] as const)
         : await Promise.all([
             this.host.ensureCapytorioLoaded(),
             import('../tutorial/CapytorioStarterTutorialRunner'),

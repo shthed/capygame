@@ -706,3 +706,246 @@ function inferFurnaceRecipe(m: CapytorioMachine): CapytorioRecipeId | null {
   }
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// Layout Affinity & Grouping Analyzer (for Parametric Bay & Spine Synthesis)
+// ---------------------------------------------------------------------------
+
+export interface DagLayoutAffinityEdge {
+  producerRecipeId: CapytorioRecipeId;
+  consumerRecipeId: CapytorioRecipeId;
+  itemId: CapytorioItemId;
+  ratePerSec: number;
+  isFluid: boolean;
+  /** True when solid stream rate fits within a single belt half-lane (<= 50% belt capacity). */
+  canShareHalfBelt: boolean;
+}
+
+export interface DagDirectInsertionPair {
+  producerRecipeId: CapytorioRecipeId;
+  consumerRecipeId: CapytorioRecipeId;
+  itemId: CapytorioItemId;
+  /** Reduced small-integer ratio of producer machines per tileable block (e.g. 3 for copper_cable). */
+  producerPerTile: number;
+  /** Reduced small-integer ratio of consumer machines per tileable block (e.g. 2 for electronic_circuit). */
+  consumerPerTile: number;
+  /** Number of tileable ratio blocks needed to satisfy the DAG machine counts. */
+  tileCount: number;
+}
+
+export interface DagSharedInputPair {
+  recipeA: CapytorioRecipeId;
+  recipeB: CapytorioRecipeId;
+  sharedSolidInputs: CapytorioItemId[];
+}
+
+export interface DagLayoutAffinities {
+  edges: DagLayoutAffinityEdge[];
+  directInsertionPairs: DagDirectInsertionPair[];
+  sharedInputPairs: DagSharedInputPair[];
+  /** Per-recipe map of solid input itemIds that fit within half a belt (<= 50% belt capacity). */
+  halfBeltEligibleInputsByRecipe: Map<CapytorioRecipeId, Set<CapytorioItemId>>;
+}
+
+function gcdInt(a: number, b: number): number {
+  let x = Math.abs(Math.trunc(a));
+  let y = Math.abs(Math.trunc(b));
+  while (y !== 0) {
+    const t = x % y;
+    x = y;
+    y = t;
+  }
+  return x || 1;
+}
+
+/**
+ * Known high-volume / compact direct-insertion intermediate items that strongly benefit from
+ * direct machine-to-machine inserter handoff instead of belting (Factorio best practice).
+ */
+const DIRECT_INSERTION_PREFERRED_ITEMS: ReadonlySet<string> = new Set([
+  'copper_cable',
+  'iron_stick',
+  'firearm_magazine',
+  'pipe',
+]);
+
+/**
+ * Analyzes a solved `ProductionDagPlan` to extract spatial layout affinities:
+ * - Producer -> Consumer dependency edges (for proximity-driven dual-sided corridor placement)
+ * - Direct-insertion ratio pairs (e.g. 3:2 copper_cable -> electronic_circuit, 1:1 iron_stick -> rail)
+ * - Paired shared-input recipes (e.g. transport_belt + inserter sharing iron_plate + iron_gear_wheel)
+ * - Half-belt lane-sharing eligibility (<= 50% belt capacity per solid input)
+ */
+export function analyzeDagLayoutAffinities(plan: ProductionDagPlan): DagLayoutAffinities {
+  const halfBeltCap = Math.max(1, plan.beltCapacityPerSec * 0.5);
+  const producerByItem = new Map<CapytorioItemId, ProductionDagNode>();
+  const nodeByRecipe = new Map<CapytorioRecipeId, ProductionDagNode>();
+
+  for (let i = 0; i < plan.nodes.length; i++) {
+    const node = plan.nodes[i];
+    nodeByRecipe.set(node.recipeId, node);
+    for (let j = 0; j < node.outputs.length; j++) {
+      const out = node.outputs[j];
+      if (!producerByItem.has(out.itemId)) {
+        producerByItem.set(out.itemId, node);
+      }
+    }
+  }
+
+  const edges: DagLayoutAffinityEdge[] = [];
+  const consumersByProducer = new Map<CapytorioRecipeId, DagLayoutAffinityEdge[]>();
+  const halfBeltEligibleInputsByRecipe = new Map<CapytorioRecipeId, Set<CapytorioItemId>>();
+
+  for (let i = 0; i < plan.nodes.length; i++) {
+    const consumer = plan.nodes[i];
+    const halfSet = new Set<CapytorioItemId>();
+    halfBeltEligibleInputsByRecipe.set(consumer.recipeId, halfSet);
+
+    for (let j = 0; j < consumer.inputs.length; j++) {
+      const inp = consumer.inputs[j];
+      const canShareHalfBelt = !inp.isFluid && inp.ratePerSec <= halfBeltCap + 1e-6;
+      if (canShareHalfBelt) {
+        halfSet.add(inp.itemId);
+      }
+      const producer = producerByItem.get(inp.itemId);
+      if (!producer || producer.recipeId === consumer.recipeId) continue;
+
+      const edge: DagLayoutAffinityEdge = {
+        producerRecipeId: producer.recipeId,
+        consumerRecipeId: consumer.recipeId,
+        itemId: inp.itemId,
+        ratePerSec: inp.ratePerSec,
+        isFluid: inp.isFluid,
+        canShareHalfBelt,
+      };
+      edges.push(edge);
+      const list = consumersByProducer.get(producer.recipeId);
+      if (list) list.push(edge);
+      else consumersByProducer.set(producer.recipeId, [edge]);
+    }
+  }
+
+  // Detect direct-insertion pairs: single solid consumer, preferred high-volume/compact item,
+  // both assembler-sized (3x3), and a clean small integer ratio (e.g. 3:2, 2:1, 1:1).
+  const directInsertionPairs: DagDirectInsertionPair[] = [];
+  const pairedRecipeIds = new Set<CapytorioRecipeId>();
+
+  for (const [producerRecipeId, outEdges] of consumersByProducer.entries()) {
+    if (outEdges.length !== 1) continue;
+    const edge = outEdges[0];
+    if (edge.isFluid) continue;
+    if (!DIRECT_INSERTION_PREFERRED_ITEMS.has(edge.itemId)) continue;
+
+    const prod = nodeByRecipe.get(producerRecipeId);
+    const cons = nodeByRecipe.get(edge.consumerRecipeId);
+    if (!prod || !cons) continue;
+    if (prod.station !== 'assembler' || cons.station !== 'assembler') continue;
+    if (pairedRecipeIds.has(prod.recipeId) || pairedRecipeIds.has(cons.recipeId)) continue;
+
+    // Only direct-insert pure solid single-input producers so top row stays compact & tileable
+    const prodSolidInputs = prod.inputs.filter((i) => !i.isFluid);
+    const prodFluidInputs = prod.inputs.filter((i) => i.isFluid);
+    if (prodFluidInputs.length > 0 || prodSolidInputs.length !== 1) continue;
+
+    // Derive canonical small-integer ratio from exactMachines (e.g. 3:2 for copper_cable -> electronic_circuit)
+    let pTile = 1;
+    let cTile = 1;
+    const ratio = prod.exactMachines / Math.max(1e-6, cons.exactMachines);
+    if (Math.abs(ratio - 1.5) <= 0.12) {
+      pTile = 3;
+      cTile = 2;
+    } else if (Math.abs(ratio - 2.0) <= 0.15) {
+      pTile = 2;
+      cTile = 1;
+    } else if (Math.abs(ratio - 1.0) <= 0.15) {
+      pTile = 1;
+      cTile = 1;
+    } else if (Math.abs(ratio - 0.5) <= 0.12) {
+      pTile = 1;
+      cTile = 2;
+    } else {
+      const g = gcdInt(prod.machineCount, cons.machineCount);
+      const rp = Math.max(1, Math.round(prod.machineCount / g));
+      const rc = Math.max(1, Math.round(cons.machineCount / g));
+      if (rp <= 3 && rc <= 2) {
+        pTile = rp;
+        cTile = rc;
+      } else {
+        continue;
+      }
+    }
+
+    const tileCount = Math.max(
+      1,
+      Math.ceil(prod.machineCount / pTile),
+      Math.ceil(cons.machineCount / cTile)
+    );
+    directInsertionPairs.push({
+      producerRecipeId: prod.recipeId,
+      consumerRecipeId: cons.recipeId,
+      itemId: edge.itemId,
+      producerPerTile: pTile,
+      consumerPerTile: cTile,
+      tileCount,
+    });
+    pairedRecipeIds.add(prod.recipeId);
+    pairedRecipeIds.add(cons.recipeId);
+  }
+
+  // Detect paired shared-input assembler recipes (2+ shared solid inputs, neither already direct-inserted
+  // and neither a science pack or fluid recipe — e.g. transport_belt + inserter sharing iron_plate + iron_gear_wheel).
+  const sharedInputPairs: DagSharedInputPair[] = [];
+  const candidates = plan.nodes.filter((n) => {
+    if (pairedRecipeIds.has(n.recipeId)) return false;
+    if (n.station !== 'assembler') return false;
+    if (n.outputItemId.endsWith('_science_pack')) return false;
+    if (n.inputs.some((i) => i.isFluid) || n.outputs.some((o) => o.isFluid)) return false;
+    const solidCount = n.inputs.length;
+    return solidCount >= 2 && solidCount <= 3;
+  });
+
+  const usedInSharedPair = new Set<CapytorioRecipeId>();
+  for (let i = 0; i < candidates.length; i++) {
+    const a = candidates[i];
+    if (usedInSharedPair.has(a.recipeId)) continue;
+    const aSet = new Set(a.inputs.map((x) => x.itemId));
+
+    let bestB: ProductionDagNode | null = null;
+    let bestShared: CapytorioItemId[] = [];
+    for (let j = i + 1; j < candidates.length; j++) {
+      const b = candidates[j];
+      if (usedInSharedPair.has(b.recipeId)) continue;
+      // Avoid pairing a direct producer with its own consumer
+      const isDirectLink = edges.some(
+        (e) =>
+          (e.producerRecipeId === a.recipeId && e.consumerRecipeId === b.recipeId) ||
+          (e.producerRecipeId === b.recipeId && e.consumerRecipeId === a.recipeId)
+      );
+      if (isDirectLink) continue;
+
+      const shared = b.inputs.map((x) => x.itemId).filter((id) => aSet.has(id));
+      if (shared.length >= 2 && shared.length > bestShared.length) {
+        bestShared = shared;
+        bestB = b;
+      }
+    }
+
+    if (bestB && bestShared.length >= 2) {
+      sharedInputPairs.push({
+        recipeA: a.recipeId,
+        recipeB: bestB.recipeId,
+        sharedSolidInputs: bestShared,
+      });
+      usedInSharedPair.add(a.recipeId);
+      usedInSharedPair.add(bestB.recipeId);
+    }
+  }
+
+  return {
+    edges,
+    directInsertionPairs,
+    sharedInputPairs,
+    halfBeltEligibleInputsByRecipe,
+  };
+}
+

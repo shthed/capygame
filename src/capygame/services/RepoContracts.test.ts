@@ -2051,17 +2051,23 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
     ['src/capygame/capytorio/tutorial/CapytorioTutorialPlannerCore.test.ts']
   );
 
-  // Science tutorial change runs CapytorioTutorialScience.test.ts locally, but defers to fast PlannerCore in --ci mode
+  // Science tutorial change runs SpineLayout + Science suites locally, and SpineLayout + PlannerCore in --ci mode
   assert.deepEqual(
     selectTestSuitesForFiles(['src/capygame/capytorio/tutorial/CapytorioTutorialSciencePlanner.ts'])
       .suites,
-    ['src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts']
+    [
+      'src/capygame/capytorio/tutorial/CapytorioTutorialSpineLayout.test.ts',
+      'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts',
+    ]
   );
   assert.deepEqual(
     selectTestSuitesForFiles(['src/capygame/capytorio/tutorial/CapytorioTutorialSciencePlanner.ts'], {
       ci: true,
     }).suites,
-    ['src/capygame/capytorio/tutorial/CapytorioTutorialPlannerCore.test.ts']
+    [
+      'src/capygame/capytorio/tutorial/CapytorioTutorialPlannerCore.test.ts',
+      'src/capygame/capytorio/tutorial/CapytorioTutorialSpineLayout.test.ts',
+    ]
   );
 
   // Privacy Policy edit runs SaveAndCloudSync.test.ts and AnalyticsAndWorker.test.ts

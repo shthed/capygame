@@ -3448,16 +3448,14 @@ export interface DetectedLabArrayPorts {
   greenPort: ResolvedStampPort | null;
   militaryPort: ResolvedStampPort | null;
   bluePort: ResolvedStampPort | null;
+  purpleYellowPort: ResolvedStampPort | null;
   flowDir: CapytorioDirection;
   southOutwardDir: CapytorioDirection | null;
 }
 
 /**
- * Orientation-agnostic detector for all 4 belt inputs (`red_in`, `green_in`, `military_in`, `blue_in`)
- * on a live `SCIENCE_LAB_ARRAY_STAMP` across all 8 rotations/mirrors.
- * Inspects standard & long-handed inserters feeding Labs, checks belt item contents and whether
- * each belt head already has an external incoming feeder belt/tunnel, and cleanly distinguishes
- * the North Red/Green corridor from the South Military/Blue corridor.
+ * Orientation-agnostic detector for all 4 belt inputs (`red_in`, `green_in`, `military_in`, `blue_in`,
+ * plus North Outer `purple_yellow_in` on 8-pack Lab arrays) across all 8 rotations/mirrors.
  */
 export function detectLabArrayPortsFromEngine(
   engine: CapytorioFactoryEngine,
@@ -3468,6 +3466,7 @@ export function detectLabArrayPortsFromEngine(
     greenPort: null,
     militaryPort: null,
     bluePort: null,
+    purpleYellowPort: null,
     flowDir: 1,
     southOutwardDir: null,
   };
@@ -3680,13 +3679,18 @@ export function detectLabArrayPortsFromEngine(
         }
       : null;
 
+  const northRedHead =
+    northSide && (northSide.innerHasRedOrGreen || northSide.innerFedExternally)
+      ? northSide.innerHead
+      : northSide?.outerHead ?? northSide?.innerHead ?? null;
   return {
-    redPort: northSide
-      ? makePort('red_in', northSide.outerHead ?? northSide.innerHead, 'automation_science_pack')
-      : null,
+    redPort: makePort('red_in', northRedHead, 'automation_science_pack'),
     greenPort: northSide ? makePort('green_in', northSide.innerHead, 'logistic_science_pack') : null,
     militaryPort: makePort('military_in', southSide.innerHead, 'military_science_pack'),
     bluePort: makePort('blue_in', southSide.outerHead, 'chemical_science_pack'),
+    purpleYellowPort: northSide
+      ? makePort('purple_yellow_in', northSide.outerHead, 'production_science_pack')
+      : null,
     flowDir: southSide.innerHead.dir,
     southOutwardDir: (((southSide.inserterDir + 2) & 3) as CapytorioDirection),
   };
