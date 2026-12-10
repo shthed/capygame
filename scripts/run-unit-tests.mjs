@@ -125,7 +125,7 @@ export const CI_SMOKE_SUITES = [
  * `node_modules/.cache/capygame-unit-timings.json` does not yet exist.
  */
 const SUITE_WEIGHT_HINT = {
-  'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts': 230,
+  'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts': 185,
   'src/capygame/capytorio/tutorial/CapytorioStarterTutorial.test.ts': 55,
   'src/capygame/capytorio/tutorial/CapytorioCoalPowerTutorial.test.ts': 25,
   'src/capygame/capytorio/mapgen/CapytorioMapGen.test.ts': 16.0,
@@ -136,12 +136,12 @@ const SUITE_WEIGHT_HINT = {
   'src/capygame/capytorio/render/CapytorioItemVisualAudit.test.ts': 4.4,
   'src/capygame/capytorio/dogs/CapytorioSausageDogs.test.ts': 2.7,
   'src/capygame/capytorio/tutorial/CapytorioTutorialPlannerCore.test.ts': 2.4,
-  'src/capygame/capytorio/tutorial/CapytorioTutorialSpineLayout.test.ts': 35.0,
+  'src/capygame/capytorio/tutorial/CapytorioTutorialSpineLayout.test.ts': 4.0,
   'src/capygame/capytorio/tutorial/CapytorioTutorialSpaceScience.test.ts': 3.5,
   'src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorials.test.ts': 4.0,
   'src/capygame/capytorio/sim/CapytorioUpsAndOptimization.test.ts': 2.2,
   'src/capygame/capytorio/networks/CapytorioFluidNetwork.test.ts': 1.8,
-  'src/capygame/capytorio/networks/CapytorioTilesAndCliffs.test.ts': 7.8,
+  'src/capygame/capytorio/networks/CapytorioTilesAndCliffs.test.ts': 4.8,
   'src/capygame/capytorio/planets/CapytorioPlanetsWave1.test.ts': 1.4,
   'src/capygame/capytorio/planets/CapytorioPlanetsWave2.test.ts': 1.2,
   'src/capygame/capytorio/rail/CapytorioRailwaysAndVehicles.test.ts': 1.2,
@@ -183,15 +183,17 @@ const SUITE_WEIGHT_HINT = {
  */
 const HEAVY_TEST_WEIGHT_HINTS = {
   'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts': {
-    'Science Stage 3A & 3B end-to-end: Oil Gathering pumpjack naturally triggers oil_processing, delivers Blue Science to 4 Labs, then re-run scales Labs & wings in-place along runways': 102,
-    'Science & Labs tutorial adopts completed Starter Factory, feeds Red & Green into 4 powered Labs without overriding activeTechId, gates on Military techs, then automates Military Science (seed 424242)': 66,
-    'Science & Labs tutorial auto-bootstraps Starter Factory from a fresh empty map and transitions seamlessly into Labs + Red/Green/Military Science': 64,
-    'Science & Labs tutorial adopts completed Starter Factory, feeds Red & Green into 4 powered Labs without overriding activeTechId, gates on Military techs, then automates Military Science (seed 13371337)': 61,
-    'Science & Labs tutorial completes in Free Build Mode with 0 UFO/pocket items and supports pause, tutorialSausageDogPause sync, and Undo + Resume': 48,
-    'Starter + Coal Power + Science coexistence: Science respects >= 12-tile spacing & leaves Coal Power expansion runway 100% open for post-Science boiler scaling': 40,
-    'Science Stage 2 detects Lab Military input port across rotated Lab arrays when re-run without Stage 1 override': 14,
-    'Smart Coal Power headroom audit detects constrained grids and Science runner lazily invokes Coal Power expansion before building Red & Green Labs': 5.3,
-    'All 18 Science & Labs declarative stamps (Stages 1-3 + dedicated ingredient lines + repeatable extension slices) have valid footprints, inserter reach, and full pole coverage across all rotations and allowed mirrors': 0.7,
+    'Science & Labs tutorial adopts completed Starter Factory, feeds Red & Green into 4 powered Labs without overriding activeTechId, gates on Military techs, then automates Military Science (seed 424242)': 56,
+    'Science & Labs tutorial adopts completed Starter Factory, feeds Red & Green into 4 powered Labs without overriding activeTechId, gates on Military techs, then automates Military Science (seed 13371337)': 48,
+    'Science & Labs tutorial auto-bootstraps Starter Factory from a fresh empty map and transitions seamlessly into Labs + Red/Green/Military Science': 42,
+    'Starter + Coal Power + Science coexistence: Science respects >= 12-tile spacing & leaves Coal Power expansion runway 100% open for post-Science boiler scaling': 34,
+    'Science Stage 3A & 3B end-to-end: Oil Gathering pumpjack naturally triggers oil_processing and delivers Blue Science to 4 Labs': 34,
+    'Science & Labs tutorial completes in Free Build Mode with 0 UFO/pocket items and supports pause, tutorialSausageDogPause sync, and Undo + Resume': 28,
+    'Science in-place scaling: re-running completed 4-color factory enters expand_in_place and splices +2 Labs and wing extensions along runways': 18,
+    'Focused Red -> Green Science autopilot tutorials complete end-to-end along the dual-sided Spine': 15,
+    'Smart Coal Power headroom audit detects constrained grids and Science runner lazily invokes Coal Power expansion before building Red & Green Labs': 3.8,
+    'Science Stage 2 detects Lab Military input port across rotated Lab arrays when re-run without Stage 1 override': 2.5,
+    'All 18 Science & Labs declarative stamps (Stages 1-3 + dedicated ingredient lines + repeatable extension slices) have valid footprints, inserter reach, and full pole coverage across all rotations and allowed mirrors': 0.4,
   },
   'src/capygame/capytorio/tutorial/CapytorioStarterTutorial.test.ts': {
     'CapytorioStarterTutorialPlanner: routed belts never cut in front of Iron or Copper smelting array expansion areas': 19,
@@ -221,6 +223,57 @@ const HEAVY_TEST_WEIGHT_HINTS = {
     'CapytorioCoalPowerTutorialRunner: runs out long straight Water pipe runs rapidly at 1x speed in both Free Build and survival modes': 1.6,
   },
 };
+
+/**
+ * Heavy tests that share serialized in-memory/disk factory checkpoints and therefore
+ * run much faster when co-located in the same worker shard (Node executes matched
+ * tests in file declaration order, so downstream tests reuse upstream checkpoints
+ * without rebuilding prerequisite stages). Each test still self-bootstraps when run solo.
+ */
+const HEAVY_TEST_AFFINITY_GROUPS = {
+  'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts': [
+    [
+      'Starter + Coal Power + Science coexistence: Science respects >= 12-tile spacing & leaves Coal Power expansion runway 100% open for post-Science boiler scaling',
+      'Science Stage 3A & 3B end-to-end: Oil Gathering pumpjack naturally triggers oil_processing and delivers Blue Science to 4 Labs',
+      'Science in-place scaling: re-running completed 4-color factory enters expand_in_place and splices +2 Labs and wing extensions along runways',
+    ],
+  ],
+};
+
+function groupHeavyPoolEntriesByAffinity(entries) {
+  const affinityIndex = new Map();
+  for (const [file, groups] of Object.entries(HEAVY_TEST_AFFINITY_GROUPS)) {
+    for (let g = 0; g < groups.length; g++) {
+      const groupId = `${file}#affinity-${g}`;
+      for (const label of groups[g]) {
+        affinityIndex.set(`${file}::${label}`, groupId);
+      }
+    }
+  }
+  const grouped = [];
+  const bucketsByGroupId = new Map();
+  for (const item of entries) {
+    const groupId = affinityIndex.get(`${item.file}::${item.label}`);
+    if (!groupId) {
+      grouped.push({
+        files: [item.file],
+        patterns: [item.pattern],
+        weight: item.weight,
+      });
+      continue;
+    }
+    let grp = bucketsByGroupId.get(groupId);
+    if (!grp) {
+      grp = { files: [], patterns: [], weight: 0 };
+      bucketsByGroupId.set(groupId, grp);
+      grouped.push(grp);
+    }
+    if (!grp.files.includes(item.file)) grp.files.push(item.file);
+    grp.patterns.push(item.pattern);
+    grp.weight += item.weight;
+  }
+  return grouped;
+}
 
 export const DEFAULT_FAST_TEST_TIMEOUT_MS = 45_000;
 export const DEFAULT_HEAVY_TEST_TIMEOUT_MS = 120_000;
@@ -600,6 +653,7 @@ export function buildWorkUnits(uniqueFiles, effectiveWorkers, timingCache) {
         heavyGlobalPatterns.add(entry.pattern);
         heavyPoolEntries.push({
           file,
+          label: entry.label,
           pattern: entry.pattern,
           weight: resolveHeavyTestWeight(file, entry, cachedTests, fallbackPerTest),
         });
@@ -611,13 +665,14 @@ export function buildWorkUnits(uniqueFiles, effectiveWorkers, timingCache) {
 
   const pooledHeavyFileSet = new Set();
   if (!heavyCrossFileCollision && heavyPoolEntries.length >= 2) {
-    const totalHeavyWeight = heavyPoolEntries.reduce((sum, item) => sum + item.weight, 0);
+    const packableItems = groupHeavyPoolEntriesByAffinity(heavyPoolEntries);
+    const totalHeavyWeight = packableItems.reduce((sum, item) => sum + item.weight, 0);
     // Keep unit count high enough for dynamic work-stealing on slow/variant seeds,
     // yet low enough to avoid excessive tsx/engine cold-start overhead.
-    const maxUnitsForPool = Math.min(heavyPoolEntries.length, effectiveWorkers * 2);
+    const maxUnitsForPool = Math.min(packableItems.length, effectiveWorkers * 2);
     const weightBasedUnits = Math.ceil(totalHeavyWeight / Math.max(18, targetBucketLoad * 0.45));
     const bucketCount = Math.max(
-      Math.min(effectiveWorkers, heavyPoolEntries.length),
+      Math.min(effectiveWorkers, packableItems.length),
       Math.min(maxUnitsForPool, Math.max(effectiveWorkers, weightBasedUnits))
     );
 
@@ -627,14 +682,14 @@ export function buildWorkUnits(uniqueFiles, effectiveWorkers, timingCache) {
       load: 0,
     }));
 
-    heavyPoolEntries.sort((a, b) => b.weight - a.weight);
-    for (const item of heavyPoolEntries) {
+    packableItems.sort((a, b) => b.weight - a.weight);
+    for (const item of packableItems) {
       let lightest = buckets[0];
       for (let i = 1; i < buckets.length; i++) {
         if (buckets[i].load < lightest.load) lightest = buckets[i];
       }
-      lightest.files.add(item.file);
-      lightest.patterns.push(item.pattern);
+      for (const f of item.files) lightest.files.add(f);
+      for (const p of item.patterns) lightest.patterns.push(p);
       lightest.load += item.weight;
     }
 

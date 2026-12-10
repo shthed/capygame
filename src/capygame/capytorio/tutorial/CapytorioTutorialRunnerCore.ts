@@ -1844,6 +1844,7 @@ export class TutorialBeltOrangeCleaner {
   private readonly engine: CapytorioFactoryEngine;
   private nearSweepTimerSec = 0;
   private globalScanTimerSec = 0;
+  private detourCooldownSec = 0;
   private activeTarget: GridCoord | null = null;
   private detourElapsedSec = 0;
   private readonly skippedTileCooldowns = new Map<string, number>();
@@ -1855,6 +1856,7 @@ export class TutorialBeltOrangeCleaner {
   public reset(): void {
     this.nearSweepTimerSec = 0;
     this.globalScanTimerSec = 0;
+    this.detourCooldownSec = 0;
     this.activeTarget = null;
     this.detourElapsedSec = 0;
     this.skippedTileCooldowns.clear();
@@ -1867,6 +1869,10 @@ export class TutorialBeltOrangeCleaner {
   /**
    * Advances belt-orange hygiene. Returns `true` when the Capybara is actively detouring to
    * clear a clogged belt (caller should pause its primary action until this returns `false`).
+   *
+   * `maxDetourRangeTiles` defaults to `36` so active construction only detours for nearby
+   * jams rather than abandoning a wing to chase a moving orange 100+ tiles across the map;
+   * idle verification phases can pass `140` for a full-factory sweep.
    */
   public step(
     heroGx: number,
@@ -1874,8 +1880,12 @@ export class TutorialBeltOrangeCleaner {
     reachTiles: number,
     effDt: number,
     allowDetour: boolean,
-    callbacks: BeltOrangeCleanerCallbacks
+    callbacks: BeltOrangeCleanerCallbacks,
+    maxDetourRangeTiles: number = 36
   ): boolean {
+    if (this.detourCooldownSec > 0) {
+      this.detourCooldownSec = Math.max(0, this.detourCooldownSec - effDt);
+    }
     if (this.skippedTileCooldowns.size > 0) {
       for (const [k, rem] of this.skippedTileCooldowns.entries()) {
         const next = rem - effDt;
@@ -1891,7 +1901,9 @@ export class TutorialBeltOrangeCleaner {
       clearFallenOrangesOnBeltsInReach(this.engine, heroGx, heroGz, reachTiles + 2.0);
     }
 
-    // 2. If currently detouring to a clogged belt, validate it still has an orange
+    // 2. If currently detouring to a clogged belt, validate it still has an orange — and if
+    //    the belt carried the orange onto an adjacent tile while the hero was walking, follow
+    //    it smoothly instead of aborting and ping-ponging back and forth.
     if (this.activeTarget) {
       const m = this.engine.getMachineAt(this.activeTarget.gx, this.activeTarget.gz);
       const stillHasOrange = Boolean(
@@ -1900,13 +1912,27 @@ export class TutorialBeltOrangeCleaner {
           m.beltItems?.some((it) => it.item === 'orange')
       );
       if (!stillHasOrange) {
-        this.activeTarget = null;
-        this.detourElapsedSec = 0;
+        const movedTarget = findNearestBeltWithFallenOrange(
+          this.engine,
+          this.activeTarget.gx,
+          this.activeTarget.gz,
+          4,
+          this.skippedTileCooldowns
+        );
+        if (
+          movedTarget &&
+          Math.hypot(movedTarget.gx - heroGx, movedTarget.gz - heroGz) <= maxDetourRangeTiles + 8
+        ) {
+          this.activeTarget = movedTarget;
+        } else {
+          this.activeTarget = null;
+          this.detourElapsedSec = 0;
+        }
       }
     }
 
-    // 3. Periodically scan the factory for any distant belt jammed with fallen oranges
-    if (!this.activeTarget && allowDetour) {
+    // 3. Periodically scan within detour range for belts jammed with fallen oranges
+    if (!this.activeTarget && allowDetour && this.detourCooldownSec <= 0) {
       this.globalScanTimerSec += effDt;
       if (this.globalScanTimerSec >= 0.65) {
         this.globalScanTimerSec = 0;
@@ -1914,7 +1940,7 @@ export class TutorialBeltOrangeCleaner {
           this.engine,
           heroGx,
           heroGz,
-          140,
+          maxDetourRangeTiles,
           this.skippedTileCooldowns
         );
         if (found) {
@@ -1930,10 +1956,11 @@ export class TutorialBeltOrangeCleaner {
 
     // 4. Walk to the clogged belt and scoop all oranges within reach into pocket
     this.detourElapsedSec += effDt;
-    if (this.detourElapsedSec > 18) {
-      this.skippedTileCooldowns.set(tileKey(this.activeTarget.gx, this.activeTarget.gz), 15);
+    if (this.detourElapsedSec > 12) {
+      this.skippedTileCooldowns.set(tileKey(this.activeTarget.gx, this.activeTarget.gz), 20);
       this.activeTarget = null;
       this.detourElapsedSec = 0;
+      this.detourCooldownSec = 10;
       return false;
     }
 
@@ -1947,6 +1974,7 @@ export class TutorialBeltOrangeCleaner {
     clearFallenOrangesOnBeltsInReach(this.engine, heroGx, heroGz, reachTiles + 2.5);
     this.activeTarget = null;
     this.detourElapsedSec = 0;
+    this.detourCooldownSec = 2.0;
     return false;
   }
 }

@@ -56,8 +56,6 @@ import {
 import {
   planSpineStage1ScienceForEngine,
 } from './CapytorioTutorialScienceSpineBridge';
-import { CapytorioTutorialScienceRunner } from './CapytorioTutorialScienceRunner';
-import { CapytorioStarterTutorialRunner } from './CapytorioStarterTutorialRunner';
 import {
   detectLiveFactoryZones,
   detectRawOrePatchZones,
@@ -67,31 +65,6 @@ function createEngineForSeed(seed: number): CapytorioFactoryEngine {
   const engine = new CapytorioFactoryEngine(null);
   engine.applyMapGenConfig(createCapytorioMapPreset('default', seed), true);
   return engine;
-}
-
-function stepAutopilot(
-  engine: CapytorioFactoryEngine,
-  runner: {
-    getWalkTarget(): { localX: number; localZ: number } | null;
-    getSpeed(): number;
-    tick(dt: number): unknown;
-  },
-  hero: { x: number; z: number },
-  dt: number = 0.05
-): void {
-  const wt = runner.getWalkTarget();
-  if (wt) {
-    const dx = wt.localX - hero.x;
-    const dz = wt.localZ - hero.z;
-    const dist = Math.hypot(dx, dz);
-    const walkStep = Math.min(dist, 24 * runner.getSpeed() * dt);
-    if (dist > 1e-4) {
-      hero.x += (dx / dist) * walkStep;
-      hero.z += (dz / dist) * walkStep;
-    }
-  }
-  runner.tick(dt);
-  engine.step(dt * runner.getSpeed());
 }
 
 function assertParametricStampValid(stamp: TutorialStampSpec): void {
@@ -755,7 +728,7 @@ test('CapytorioTutorialSpinePlanner: infers live spine & adopts player-built ref
   }
 });
 
-test('TutorialCatalog splits Starter, Coal Power, Red, Green, Military & Blue Science into separate player choices and runs focused Red -> Green end-to-end', () => {
+test('TutorialCatalog splits Starter, Coal Power, Red, Green, Military & Blue Science into separate player choices', () => {
   const expectedIds = [
     'capytorio_starter_autopilot',
     'capytorio_red_science_autopilot',
@@ -770,77 +743,5 @@ test('TutorialCatalog splits Starter, Coal Power, Red, Green, Military & Blue Sc
       CAPYTORIO_TUTORIALS.some((t) => t.id === id),
       `Expected ${id} in CAPYTORIO_TUTORIALS`
     );
-  }
-
-  try {
-    const engine = createEngineForSeed(424242);
-    engine.freeBuildMode = true;
-    const hero = { x: 0, z: 4.35 };
-    const host = {
-      getHeroLocalPos: (out: { x: number; z: number }) => {
-        out.x = hero.x;
-        out.z = hero.z;
-      },
-      setSelectedTool: () => {},
-    };
-
-    // 1. Run focused Red Science & Labs tutorial (auto-bootstraps Starter -> builds dual-sided Spine + 8-pack Labs + Shared Gears + Red Science!)
-    const redRunner = new CapytorioTutorialScienceRunner(engine, host, {
-      focusScience: 'red',
-      createStarterRunner: (eng, h) => new CapytorioStarterTutorialRunner(eng, h),
-    });
-    redRunner.setSpeed(4);
-    redRunner.start();
-    for (let i = 0; i < 6000; i++) {
-      stepAutopilot(engine, redRunner, hero, 0.1);
-      const st = redRunner.getStatus();
-      if (st === 'completed' || st === 'blocked') break;
-    }
-    assert.equal(
-      redRunner.getStatus(),
-      'completed',
-      `Focused Red Science tutorial must complete cleanly (blockedReason=${redRunner.getSnapshot().blockedReason})`
-    );
-    const redLabs = Array.from(engine.machines.values()).filter((m) => m.type === 'lab');
-    assert.ok(redLabs.length >= 4, 'Focused Red Science tutorial must place >= 4 Labs');
-    assert.ok(
-      Array.from(engine.machines.values()).some(
-        (m) => m.type === 'assembler' && m.recipeId === 'automation_science_pack'
-      ),
-      'Focused Red Science tutorial must build Red Science assemblers'
-    );
-    assert.equal(
-      Array.from(engine.machines.values()).some(
-        (m) => m.type === 'assembler' && m.recipeId === 'logistic_science_pack'
-      ),
-      false,
-      'Focused Red Science tutorial must stop after Red Science without building Green Science yet'
-    );
-
-    // 2. Run focused Green Science tutorial on the live Red Science factory -> adopts Labs + Gears and adds Circuits, Belt/Inserter & Green Science!
-    const greenRunner = new CapytorioTutorialScienceRunner(engine, host, {
-      focusScience: 'green',
-      createStarterRunner: (eng, h) => new CapytorioStarterTutorialRunner(eng, h),
-    });
-    greenRunner.setSpeed(4);
-    greenRunner.start();
-    for (let i = 0; i < 6000; i++) {
-      stepAutopilot(engine, greenRunner, hero, 0.1);
-      const st = greenRunner.getStatus();
-      if (st === 'completed' || st === 'blocked') break;
-    }
-    assert.equal(
-      greenRunner.getStatus(),
-      'completed',
-      `Focused Green Science tutorial must complete cleanly (blockedReason=${greenRunner.getSnapshot().blockedReason})`
-    );
-    assert.ok(
-      Array.from(engine.machines.values()).some(
-        (m) => m.type === 'assembler' && m.recipeId === 'logistic_science_pack'
-      ),
-      'Focused Green Science tutorial must build Green Science assemblers'
-    );
-  } finally {
-    resetActiveCapytorioMapGenToDefault();
   }
 });

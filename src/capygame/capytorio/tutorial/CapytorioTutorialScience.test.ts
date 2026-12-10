@@ -142,6 +142,8 @@ interface SerializedTutorialCheckpoint {
 
 let cachedSeed424242FreeBuildStarter: SerializedTutorialCheckpoint | null = null;
 let cachedSeed424242FreeBuildStarterAndCoal: SerializedTutorialCheckpoint | null = null;
+let cachedSeed424242StarterCoalAndScienceStage2: SerializedTutorialCheckpoint | null = null;
+let cachedSeed424242StarterCoalAndScienceStage3B: SerializedTutorialCheckpoint | null = null;
 
 function loadDiskTutorialCheckpoint(name: string): SerializedTutorialCheckpoint | null {
   const dir = process.env.CAPY_TUTORIAL_CHECKPOINT_DIR?.trim();
@@ -243,6 +245,139 @@ function cloneSeed424242FreeBuildStarterAndCoal(): {
   return {
     engine: cloned,
     hero: { ...cachedSeed424242FreeBuildStarterAndCoal.hero },
+  };
+}
+
+function saveSeed424242StarterCoalAndScienceStage2Checkpoint(
+  engine: CapytorioFactoryEngine,
+  hero: { x: number; z: number }
+): void {
+  const cp: SerializedTutorialCheckpoint = {
+    saveJson: JSON.stringify(engine.serialize()),
+    hero: { x: hero.x, z: hero.z },
+  };
+  cachedSeed424242StarterCoalAndScienceStage2 = cp;
+  saveDiskTutorialCheckpoint('seed424242-freebuild-starter-coal-science-stage2', cp);
+}
+
+function cloneSeed424242StarterCoalAndScienceStage2(): {
+  engine: CapytorioFactoryEngine;
+  hero: { x: number; z: number };
+} {
+  if (!cachedSeed424242StarterCoalAndScienceStage2) {
+    cachedSeed424242StarterCoalAndScienceStage2 = loadDiskTutorialCheckpoint(
+      'seed424242-freebuild-starter-coal-science-stage2'
+    );
+  }
+  if (!cachedSeed424242StarterCoalAndScienceStage2) {
+    const { engine, hero } = cloneSeed424242FreeBuildStarterAndCoal();
+    for (const tech of MILITARY_SCIENCE_PREREQ_TECHS) {
+      engine.unlockedTechs.add(tech);
+    }
+    const sciRunner = new CapytorioTutorialScienceRunner(
+      engine,
+      {
+        getHeroLocalPos(out) {
+          out.x = hero.x;
+          out.z = hero.z;
+        },
+      },
+      {
+        maxStage: 'military',
+        createCoalPowerRunner: (eng, host) => new CapytorioCoalPowerTutorialRunner(eng, host),
+      }
+    );
+    sciRunner.setSpeed(4);
+    sciRunner.start();
+    for (let i = 0; i < 16000; i++) {
+      stepAutopilot(engine, sciRunner, hero, 0.05);
+      const st = sciRunner.getStatus();
+      if (st === 'completed' || st === 'blocked') break;
+    }
+    assert.equal(
+      sciRunner.getStatus(),
+      'completed',
+      `Checkpoint Science Stage 2 must complete cleanly: ${sciRunner.getSnapshot().blockedReason}`
+    );
+    saveSeed424242StarterCoalAndScienceStage2Checkpoint(engine, hero);
+  }
+  const cloned = createEngineForSeed(424242);
+  cloned.hydrate(JSON.parse(cachedSeed424242StarterCoalAndScienceStage2!.saveJson));
+  cloned.freeBuildMode = true;
+  return {
+    engine: cloned,
+    hero: { ...cachedSeed424242StarterCoalAndScienceStage2!.hero },
+  };
+}
+
+function saveSeed424242StarterCoalAndScienceStage3BCheckpoint(
+  engine: CapytorioFactoryEngine,
+  hero: { x: number; z: number }
+): void {
+  const cp: SerializedTutorialCheckpoint = {
+    saveJson: JSON.stringify(engine.serialize()),
+    hero: { x: hero.x, z: hero.z },
+  };
+  cachedSeed424242StarterCoalAndScienceStage3B = cp;
+  saveDiskTutorialCheckpoint('seed424242-freebuild-starter-coal-science-stage3b', cp);
+}
+
+function cloneSeed424242StarterCoalAndScienceStage3B(): {
+  engine: CapytorioFactoryEngine;
+  hero: { x: number; z: number };
+} {
+  if (!cachedSeed424242StarterCoalAndScienceStage3B) {
+    cachedSeed424242StarterCoalAndScienceStage3B = loadDiskTutorialCheckpoint(
+      'seed424242-freebuild-starter-coal-science-stage3b'
+    );
+  }
+  if (!cachedSeed424242StarterCoalAndScienceStage3B) {
+    const { engine, hero } = cloneSeed424242StarterCoalAndScienceStage2();
+    for (const tech of [
+      ...MILITARY_SCIENCE_PREREQ_TECHS,
+      ...BLUE_OIL_GATHERING_PREREQ_TECHS,
+    ]) {
+      engine.unlockedTechs.add(tech);
+    }
+    const sciRunner = new CapytorioTutorialScienceRunner(
+      engine,
+      {
+        getHeroLocalPos(out) {
+          out.x = hero.x;
+          out.z = hero.z;
+        },
+      },
+      {
+        createCoalPowerRunner: (eng, host) => new CapytorioCoalPowerTutorialRunner(eng, host),
+      }
+    );
+    sciRunner.setSpeed(4);
+    sciRunner.start();
+    let unlockedBlue = false;
+    for (let i = 0; i < 24000; i++) {
+      stepAutopilot(engine, sciRunner, hero, 0.05);
+      const snap = sciRunner.getSnapshot();
+      if (snap.science?.stage === 'await_blue_science_tech' && !unlockedBlue) {
+        for (const tech of BLUE_SCIENCE_PREREQ_TECHS) {
+          engine.unlockedTechs.add(tech);
+        }
+        unlockedBlue = true;
+      }
+      if (snap.status === 'completed' || snap.status === 'blocked') break;
+    }
+    assert.equal(
+      sciRunner.getStatus(),
+      'completed',
+      `Checkpoint Science Stage 3B must complete cleanly: ${sciRunner.getSnapshot().blockedReason}`
+    );
+    saveSeed424242StarterCoalAndScienceStage3BCheckpoint(engine, hero);
+  }
+  const cloned = createEngineForSeed(424242);
+  cloned.hydrate(JSON.parse(cachedSeed424242StarterCoalAndScienceStage3B!.saveJson));
+  cloned.freeBuildMode = true;
+  return {
+    engine: cloned,
+    hero: { ...cachedSeed424242StarterCoalAndScienceStage3B!.hero },
   };
 }
 
@@ -764,6 +899,15 @@ test('Science & Labs tutorial auto-bootstraps Starter Factory from a fresh empty
       if (snap.science?.awaitingMilitaryTech && !queuedMil) {
         queuedMil = true;
         runner.queueMilitaryPrereqs();
+        assert.ok(
+          engine.getUiSnapshot().activeTechId,
+          'queueMilitaryPrereqs() must start researching the first Military prerequisite'
+        );
+        // Live 4-tech research is already verified in both seed 424242 and seed 13371337;
+        // fast-forward the remaining prereqs here so this test focuses on bootstrap -> Stage 2 transition.
+        for (const tech of MILITARY_SCIENCE_PREREQ_TECHS) {
+          engine.unlockedTechs.add(tech);
+        }
       }
       if (snap.science?.stage === 'military_wing') sawMilitaryStage = true;
       if (snap.status === 'blocked') {
@@ -894,6 +1038,13 @@ test('Science & Labs tutorial completes in Free Build Mode with 0 UFO/pocket ite
       if (snap.science?.awaitingMilitaryTech && !queuedMil) {
         queuedMil = true;
         runner.queueSciencePrereqs();
+        assert.ok(
+          engine.getUiSnapshot().activeTechId,
+          'queueSciencePrereqs() must start researching the first Military prerequisite'
+        );
+        for (const tech of MILITARY_SCIENCE_PREREQ_TECHS) {
+          engine.unlockedTechs.add(tech);
+        }
       }
       if (snap.status === 'blocked') {
         assert.fail(`Free Build Science blocked: ${snap.blockedReason}`);
@@ -1000,6 +1151,11 @@ test('Starter + Coal Power + Science coexistence: Science respects >= 12-tile sp
     assert.ok(boilerCountBefore >= 2, `Expected >= 2 Boilers before Science, got ${boilerCountBefore}`);
 
     // 3. Run Science & Labs tutorial (Red + Green + Military) on the SAME map
+    // Pre-unlock Military prereqs here (live 4-tech research is verified in seeds 424242 & 13371337)
+    // so coexistence focuses on full Stage 1 + Stage 2 spatial clearance & Coal runway preservation.
+    for (const tech of MILITARY_SCIENCE_PREREQ_TECHS) {
+      engine.unlockedTechs.add(tech);
+    }
     const sciRunner = new CapytorioTutorialScienceRunner(
       engine,
       {
@@ -1012,20 +1168,16 @@ test('Starter + Coal Power + Science coexistence: Science respects >= 12-tile sp
     );
     sciRunner.setSpeed(4);
     sciRunner.start();
-    let queuedMil = false;
     for (let i = 0; i < 20000; i++) {
       stepAutopilot(engine, sciRunner, hero, 0.05);
       const snap = sciRunner.getSnapshot();
-      if (snap.science?.awaitingMilitaryTech && !queuedMil) {
-        queuedMil = true;
-        sciRunner.queueSciencePrereqs();
-      }
       if (snap.status === 'blocked') {
         assert.fail(`Coexistence Science blocked: ${snap.blockedReason}`);
       }
       if (snap.status === 'completed') break;
     }
     assert.equal(sciRunner.getStatus(), 'completed', 'Science tutorial must complete cleanly alongside Coal Power');
+    saveSeed424242StarterCoalAndScienceStage2Checkpoint(engine, hero);
 
     // Verify zero Science machines invaded Coal Power's reserved expansion runway
     let invadedRunwayTiles = 0;
@@ -1086,12 +1238,12 @@ test('Starter + Coal Power + Science coexistence: Science respects >= 12-tile sp
   }
 });
 
-test('Science Stage 3A & 3B end-to-end: Oil Gathering pumpjack naturally triggers oil_processing, delivers Blue Science to 4 Labs, then re-run scales Labs & wings in-place along runways', () => {
+test('Science Stage 3A & 3B end-to-end: Oil Gathering pumpjack naturally triggers oil_processing and delivers Blue Science to 4 Labs', () => {
   try {
-    const { engine, hero } = cloneSeed424242FreeBuildStarterAndCoal();
+    const { engine, hero } = cloneSeed424242StarterCoalAndScienceStage2();
 
-    // Pre-unlock Military + Oil Gathering prerequisites so the test exercises
-    // Stage 1 -> Stage 2 -> Stage 3A (live pumpjack triggering oil_processing) -> Stage 3B (Blue Science)!
+    // Ensure Military + Oil Gathering prerequisites are unlocked so the test jumps straight into
+    // Stage 3A (live pumpjack triggering oil_processing) -> Stage 3B (Blue Science)!
     // Deliberately leave oil_processing UNLOCKED=false so Stage 3A must earn it naturally by pumping crude_oil.
     for (const tech of [
       ...MILITARY_SCIENCE_PREREQ_TECHS,
@@ -1168,15 +1320,31 @@ test('Science Stage 3A & 3B end-to-end: Oil Gathering pumpjack naturally trigger
     assert.ok(finalLabs.military > 0 || sawMilInLabs, `Expected Military packs in Labs, got ${JSON.stringify(finalLabs)}`);
     assert.ok(finalLabs.blue > 0 || sawBlueInLabs, `Expected Blue (Chemical) packs in Labs, got ${JSON.stringify(finalLabs)}`);
 
-    // Re-run Science & Labs tutorial on the completed 4-color factory -> must enter expand_in_place
-    // and splice +2 Labs (4 -> 6) + double bottlenecked Science wing(s) along their open runways!
-    const labCountBeforeExpand = finalLabs.labs;
+    saveSeed424242StarterCoalAndScienceStage3BCheckpoint(engine, hero);
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Science in-place scaling: re-running completed 4-color factory enters expand_in_place and splices +2 Labs and wing extensions along runways', () => {
+  try {
+    const { engine, hero } = cloneSeed424242StarterCoalAndScienceStage3B();
+    const initialLabs = countLabScienceInventory(engine);
+    const labCountBeforeExpand = initialLabs.labs;
     const redAsmBefore = Array.from(engine.machines.values()).filter(
       (m) => m.type === 'assembler' && m.recipeId === 'automation_science_pack'
     ).length;
     const blueAsmBefore = Array.from(engine.machines.values()).filter(
       (m) => m.type === 'assembler' && m.recipeId === 'chemical_science_pack'
     ).length;
+    const totalScienceAsmBefore =
+      redAsmBefore +
+      blueAsmBefore +
+      Array.from(engine.machines.values()).filter(
+        (m) =>
+          m.type === 'assembler' &&
+          (m.recipeId === 'logistic_science_pack' || m.recipeId === 'military_science_pack')
+      ).length;
 
     const expandRunner = new CapytorioTutorialScienceRunner(
       engine,
@@ -1213,15 +1381,6 @@ test('Science Stage 3A & 3B end-to-end: Oil Gathering pumpjack naturally trigger
       labsAfterExpand.labs >= labCountBeforeExpand + 2,
       `In-place expansion must splice +2 Labs onto Lab runway (before=${labCountBeforeExpand}, after=${labsAfterExpand.labs})`
     );
-    const totalScienceAsmBefore =
-      redAsmBefore +
-      blueAsmBefore +
-      Array.from(engine.machines.values()).filter(
-        (m) =>
-          m.type === 'assembler' &&
-          (m.recipeId === 'logistic_science_pack' || m.recipeId === 'military_science_pack')
-      ).length;
-    // Count all 4-color science assemblers after expansion
     const redAsmAfter = Array.from(engine.machines.values()).filter(
       (m) => m.type === 'assembler' && m.recipeId === 'automation_science_pack'
     ).length;
@@ -1318,6 +1477,81 @@ test('Smart Coal Power headroom audit detects constrained grids and Science runn
       postAudit.needsPowerExpansion,
       false,
       `Post-expansion grid (+3.6 MW Coal Power) must satisfy Stage 1 power headroom audit: ${JSON.stringify(postAudit)}`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Focused Red -> Green Science autopilot tutorials complete end-to-end along the dual-sided Spine', () => {
+  try {
+    const { engine, hero } = cloneSeed424242FreeBuildStarter();
+    const host = {
+      getHeroLocalPos: (out: { x: number; z: number }) => {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+      setSelectedTool: () => {},
+    };
+
+    // 1. Run focused Red Science & Labs tutorial -> builds dual-sided Spine + Labs + Shared Gears + Red Science only
+    const redRunner = new CapytorioTutorialScienceRunner(engine, host, {
+      focusScience: 'red',
+      createStarterRunner: (eng, h) => new CapytorioStarterTutorialRunner(eng, h),
+    });
+    redRunner.setSpeed(4);
+    redRunner.start();
+    for (let i = 0; i < 6000; i++) {
+      stepAutopilot(engine, redRunner, hero, 0.05);
+      const st = redRunner.getStatus();
+      if (st === 'completed' || st === 'blocked') break;
+    }
+    assert.equal(
+      redRunner.getStatus(),
+      'completed',
+      `Focused Red Science tutorial must complete cleanly (blockedReason=${redRunner.getSnapshot().blockedReason})`
+    );
+    const redLabs = countLabScienceInventory(engine);
+    assert.ok(redLabs.labs >= SCIENCE_LAB_TARGET_COUNT, 'Focused Red Science tutorial must place >= 4 Labs');
+    assert.ok(redLabs.red > 0, `Focused Red Science tutorial must deliver Red Science to Labs, got ${JSON.stringify(redLabs)}`);
+    assert.ok(
+      Array.from(engine.machines.values()).some(
+        (m) => m.type === 'assembler' && m.recipeId === 'automation_science_pack'
+      ),
+      'Focused Red Science tutorial must build Red Science assemblers'
+    );
+    assert.equal(
+      Array.from(engine.machines.values()).some(
+        (m) => m.type === 'assembler' && m.recipeId === 'logistic_science_pack'
+      ),
+      false,
+      'Focused Red Science tutorial must stop after Red Science without building Green Science yet'
+    );
+
+    // 2. Run focused Green Science tutorial on the live Red Science factory -> adopts Labs + Gears and adds Circuits, Belt/Inserter & Green Science
+    const greenRunner = new CapytorioTutorialScienceRunner(engine, host, {
+      focusScience: 'green',
+      createStarterRunner: (eng, h) => new CapytorioStarterTutorialRunner(eng, h),
+    });
+    greenRunner.setSpeed(4);
+    greenRunner.start();
+    for (let i = 0; i < 6000; i++) {
+      stepAutopilot(engine, greenRunner, hero, 0.05);
+      const st = greenRunner.getStatus();
+      if (st === 'completed' || st === 'blocked') break;
+    }
+    assert.equal(
+      greenRunner.getStatus(),
+      'completed',
+      `Focused Green Science tutorial must complete cleanly (blockedReason=${greenRunner.getSnapshot().blockedReason})`
+    );
+    const greenLabs = countLabScienceInventory(engine);
+    assert.ok(greenLabs.green > 0, `Focused Green Science tutorial must deliver Green Science to Labs, got ${JSON.stringify(greenLabs)}`);
+    assert.ok(
+      Array.from(engine.machines.values()).some(
+        (m) => m.type === 'assembler' && m.recipeId === 'logistic_science_pack'
+      ),
+      'Focused Green Science tutorial must build Green Science assemblers'
     );
   } finally {
     resetActiveCapytorioMapGenToDefault();

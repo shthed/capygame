@@ -708,6 +708,46 @@ test('CapytorioTutorialRunnerCore: syncTutorialAutopilotEngineState, TutorialUnd
   );
   // Direct reach helper returns 0 when already clean
   assert.equal(clearFallenOrangesOnBeltsInReach(engine, baseGx, baseGz, 5), 0);
+
+  // Moving orange beyond default 36-tile mid-build detour range must NOT trigger cross-map ping-pong,
+  // while a moving orange within range is smoothly tracked across belt tiles and scooped into pocket.
+  const b2 = engine.placeMachine('transport_belt', baseGx + 2, baseGz, 1).machine!;
+  assert.ok(b2);
+  b0.beltItems = [{ item: 'orange', lane: 0, progress: 0.5 }];
+  const scopedCleaner = new TutorialBeltOrangeCleaner(engine);
+  const farBusy = scopedCleaner.step(baseGx + 80, baseGz, 4.0, 1.0, true, {
+    ensureHeroNear: () => false,
+  });
+  assert.equal(farBusy, false, 'Mid-build cleaner must ignore oranges beyond local 36-tile detour range');
+
+  // Within range: when the orange rides from b0 -> b1 -> b2 mid-detour, cleaner keeps tracking instead of aborting
+  let trackGx = baseGx + 20;
+  let trackGz = baseGz;
+  const trackBusy1 = scopedCleaner.step(trackGx, trackGz, 4.0, 1.0, true, {
+    ensureHeroNear(gx, gz, reachTiles) {
+      const d = Math.hypot(trackGx - gx, trackGz - gz);
+      if (d <= reachTiles) return true;
+      trackGx += ((gx - trackGx) / d) * Math.min(d, 4);
+      trackGz += ((gz - trackGz) / d) * Math.min(d, 4);
+      return false;
+    },
+  });
+  assert.equal(trackBusy1, true, 'Cleaner should engage detour for orange within 36-tile range');
+  // Simulate belt carrying orange onto b1 while hero is walking
+  b0.beltItems = [];
+  b1.beltItems = [{ item: 'orange', lane: 0, progress: 0.5 }];
+  const trackBusy2 = scopedCleaner.step(trackGx, trackGz, 4.0, 0.25, true, {
+    ensureHeroNear(gx, gz, reachTiles) {
+      const d = Math.hypot(trackGx - gx, trackGz - gz);
+      if (d <= reachTiles) return true;
+      trackGx += ((gx - trackGx) / d) * Math.min(d, 4);
+      trackGz += ((gz - trackGz) / d) * Math.min(d, 4);
+      return false;
+    },
+  });
+  assert.equal(trackBusy2, true, 'Cleaner must keep tracking a moving orange onto adjacent belt tiles without aborting');
+  assert.equal(scopedCleaner.isDetourActive(), true);
+
   // Reserve rect helper sanity check
   const rSet = new Set<string>();
   reserveRect(rSet, 0, 0, 2, 2);
