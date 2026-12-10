@@ -2235,6 +2235,7 @@ export class CapytorioFactoryEngine {
 
   // Full building action Undo / Redo history stack
   private undoStack: CapytorioHistoryEntry[] = [];
+  private undoHistorySeq = 0;
   private redoStack: CapytorioHistoryEntry[] = [];
   private activeHistoryBatch: {
     label: string;
@@ -8393,23 +8394,45 @@ export class CapytorioFactoryEngine {
     }
 
     // Factorio 2.0/2.1 Fluid-Mixing Prevention check before committing placement
-    this.ensureFluidNetworkSynced();
+    // (Skip O(N) fluid network rebuild for entities guaranteed to have zero fluid boxes.)
+    const mayHaveFluidBoxes = !(
+      baseType === 'belt' ||
+      baseType === 'tunnel' ||
+      baseType === 'splitter' ||
+      baseType === 'inserter' ||
+      baseType === 'furnace' ||
+      baseType === 'lab' ||
+      variantItemId === 'solar_panel' ||
+      variantItemId === 'accumulator' ||
+      variantItemId === 'wooden_chest' ||
+      variantItemId === 'iron_chest' ||
+      variantItemId === 'steel_chest' ||
+      variantItemId === 'small_electric_pole' ||
+      variantItemId === 'medium_electric_pole' ||
+      variantItemId === 'big_electric_pole' ||
+      variantItemId === 'substation' ||
+      variantItemId === 'lightning_rod' ||
+      variantItemId === 'lightning_collector'
+    );
     const replacedPipeForMix =
       allowReplacePipes && existingAnchor?.variantItemId === 'pipe' ? existingAnchor : null;
-    const mixCheck = this.fluidNetwork.checkFluidMixingForPlacement(
-      baseType,
-      variantItemId,
-      gx,
-      gz,
-      placeDir,
-      resolvedRecipeId,
-      replacedPipeForMix?.id,
-      undefined,
-      resolvedFlipped,
-      resolvedTurretDir8
-    );
-    if (!mixCheck.ok) {
-      return { ok: false, reason: mixCheck.reason ?? 'Cannot mix different fluids' };
+    if (mayHaveFluidBoxes) {
+      this.ensureFluidNetworkSynced();
+      const mixCheck = this.fluidNetwork.checkFluidMixingForPlacement(
+        baseType,
+        variantItemId,
+        gx,
+        gz,
+        placeDir,
+        resolvedRecipeId,
+        replacedPipeForMix?.id,
+        undefined,
+        resolvedFlipped,
+        resolvedTurretDir8
+      );
+      if (!mixCheck.ok) {
+        return { ok: false, reason: mixCheck.reason ?? 'Cannot mix different fluids' };
+      }
     }
 
     const resolvedQuality = normalizeCapytorioQuality(quality);
@@ -8597,8 +8620,25 @@ export class CapytorioFactoryEngine {
     this.clearInspection();
     this.score += 10;
     this.recordRecentTool(resolved.id);
-    this.ensureFluidNetworkSynced();
-    this.recomputePowerMetrics();
+    if (mayHaveFluidBoxes) {
+      this.ensureFluidNetworkSynced();
+    }
+    const affectsElectricGrid = !(
+      baseType === 'belt' ||
+      baseType === 'tunnel' ||
+      baseType === 'splitter' ||
+      variantItemId === 'pipe' ||
+      variantItemId === 'pipe_to_ground' ||
+      variantItemId === 'storage_tank' ||
+      variantItemId === 'wooden_chest' ||
+      variantItemId === 'iron_chest' ||
+      variantItemId === 'steel_chest' ||
+      variantItemId === 'lightning_rod' ||
+      variantItemId === 'lightning_collector'
+    );
+    if (affectsElectricGrid) {
+      this.recomputePowerMetrics();
+    }
     this.emitTriggerEvent({ type: 'build-entity', targetId: variantItemId, count: 1 }, this.activeStepCallbacks);
     this.recordHistoryDelta(
       `Place ${resolved.shortName}`,
@@ -9280,6 +9320,21 @@ export class CapytorioFactoryEngine {
       }
     }
     return true;
+  }
+
+  private isRecyclerOutputAtStackCap(m: CapytorioMachine): boolean {
+    const maxSlots = getCapytorioRecyclerResultSlots();
+    let usedSlots = 0;
+    for (const k in m.outputBuffer) {
+      const qty = m.outputBuffer[k] ?? 0;
+      if (qty <= 0) continue;
+      const stackSize = getCapytorioItemStackSize(k);
+      if (qty >= stackSize) {
+        return true;
+      }
+      usedSlots += Math.ceil(qty / stackSize);
+    }
+    return usedSlots > maxSlots;
   }
 
   private countBufferForBaseItem(
@@ -14612,6 +14667,7 @@ export class CapytorioFactoryEngine {
   private pushHistoryEntry(entry: CapytorioHistoryEntry): void {
     if (entry.deltas.length === 0 && (!entry.railDeltas || entry.railDeltas.length === 0)) return;
     this.undoStack.push(entry);
+    this.undoHistorySeq++;
     if (this.undoStack.length > MAX_CAPYTORIO_UNDO_HISTORY) {
       this.undoStack.shift();
     }
@@ -14956,6 +15012,10 @@ export class CapytorioFactoryEngine {
 
   public getUndoCount(): number {
     return this.undoStack.length;
+  }
+
+  public getUndoHistorySeq(): number {
+    return this.undoHistorySeq;
   }
 
   public undoLastAction(): { ok: boolean; label: string; changedCount: number } {
@@ -20880,6 +20940,7 @@ export class CapytorioFactoryEngine {
                   }
                   this.totalProduced += sOut.count;
                   this.statsHistory.recordItemProduced(sOut.item, sOut.count);
+                  this.emitTriggerEventFast('craft-item', sOut.item, sOut.count, callbacks);
                 }
               }
               if (
@@ -24027,9 +24088,23 @@ export class CapytorioFactoryEngine {
           status = machine.holdingItem || machine.inserterPhase !== 'idle_pickup' ? 'Working' : 'Idle';
         }
       } else if (machine.type === 'furnace') {
+        let activeRecycleBaseId: CapytorioItemId | undefined;
+        if (machine.variantItemId === 'recycler') {
+          for (const id in machine.inputBuffer) {
+            if ((machine.inputBuffer[id] ?? 0) >= 1) {
+              const dec = decodeQualityItemKey(id, _decodeKeyScratch);
+              if (!isCapytorioFluidId(dec.itemId)) {
+                activeRecycleBaseId = dec.itemId;
+                break;
+              }
+            }
+          }
+        }
         const furnaceFull =
           machine.variantItemId === 'recycler'
-            ? !this.hasRecyclerOutputRoom(machine)
+            ? activeRecycleBaseId !== undefined
+              ? !this.hasRecyclerOutputRoom(machine, activeRecycleBaseId)
+              : this.isRecyclerOutputAtStackCap(machine)
             : outputTotal >= this.getFurnaceOutputCap(machine);
         status = furnaceFull
           ? 'Full'

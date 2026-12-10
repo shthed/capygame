@@ -1756,6 +1756,14 @@ export class CapytorioPlayController {
     if (this.extendedTutorialRunnerLoader) {
       return await this.extendedTutorialRunnerLoader(ctx);
     }
+    if (ctx.tutorialKind === 'lava_world' && ctx.planetHost) {
+      const mod = await import('../tutorial/planets/lava/CapytorioLavaTutorialRunner');
+      return new mod.CapytorioLavaTutorialRunner(ctx.engine, ctx.host, ctx.planetHost);
+    }
+    if (ctx.tutorialKind === 'zappy_world' && ctx.planetHost) {
+      const mod = await import('../tutorial/planets/zappy/CapytorioZappyTutorialRunner');
+      return new mod.CapytorioZappyTutorialRunner(ctx.engine, ctx.host, ctx.planetHost);
+    }
     return null;
   }
 

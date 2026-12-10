@@ -188,9 +188,21 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       continue;
     }
     if (
-      file.startsWith('src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialBase') ||
-      file.startsWith('src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts')
+      file.startsWith('src/capygame/capytorio/tutorial/planets/lava/') ||
+      file.startsWith('src/capygame/capytorio/tutorial/planets/zappy/') ||
+      file.startsWith('src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials')
     ) {
+      add('src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts');
+      continue;
+    }
+    if (file.startsWith('src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialBase')) {
+      add(
+        'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts',
+        'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts'
+      );
+      continue;
+    }
+    if (file.startsWith('src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts')) {
       add('src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts');
       continue;
     }
@@ -282,7 +294,8 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
         'src/capygame/capytorio/tutorial/CapytorioCoalPowerTutorial.test.ts',
         'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts',
         'src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorials.test.ts',
-        'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts'
+        'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts',
+        'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts'
       );
       continue;
     }

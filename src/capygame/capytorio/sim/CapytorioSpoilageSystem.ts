@@ -886,6 +886,35 @@ export class CapytorioSpoilageSystem {
       return;
     }
 
+    // Zero-inventory generators (solar_panel, accumulator, fusion_generator) and
+    // non-storage infrastructure (pipes, poles, lightning attractors, heat pipes) never hold spoilable items.
+    // Fuel-burning generators (steam_engine, steam_turbine, default generator) and reactors can hold fuel/items
+    // in inputBuffer/outputBuffer and must continue stepping spoilage.
+    if (m.type === 'generator') {
+      const v = m.variantItemId;
+      if (v === 'solar_panel' || v === 'accumulator' || v === 'fusion_generator') {
+        return;
+      }
+    }
+    if (m.type === 'chest') {
+      const v = m.variantItemId;
+      if (
+        v === 'pipe' ||
+        v === 'pipe_to_ground' ||
+        v === 'storage_tank' ||
+        v === 'pump' ||
+        v === 'heat_pipe' ||
+        v === 'small_electric_pole' ||
+        v === 'medium_electric_pole' ||
+        v === 'big_electric_pole' ||
+        v === 'substation' ||
+        v === 'lightning_rod' ||
+        v === 'lightning_collector'
+      ) {
+        return;
+      }
+    }
+
     // 2. Machine input buffer (weighted average)
     const inMap = this.machineInFreshness.size > 0 ? this.machineInFreshness.get(m.id) : undefined;
     this.stepWeightedBuffer(

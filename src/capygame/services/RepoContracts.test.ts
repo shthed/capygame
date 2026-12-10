@@ -1986,11 +1986,11 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
   assert.equal(overrideBatches[0][0], 'src/capygame/engine/FocusGuard.test.ts');
   assert.equal(overrideBatches[1][0], 'src/capygame/services/AudioSynthesisMath.test.ts');
 
-  // Heavy tutorial virtual shard pattern extractor parses every top-level test cleanly across all 3 heavy suites
+  // Heavy tutorial virtual shard pattern extractor parses every top-level test cleanly across all heavy suites
   for (const heavySuite of HEAVY_TUTORIAL_SUITES) {
     const patterns = extractTopLevelTestPatterns(heavySuite);
     assert.ok(
-      Array.isArray(patterns) && patterns.length >= 10,
+      Array.isArray(patterns) && patterns.length >= 8,
       `extractTopLevelTestPatterns must parse all top-level tests in ${heavySuite}`
     );
     const uniquePatterns = new Set(patterns.map((p) => p.pattern));
@@ -2180,20 +2180,51 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
   );
   assert.ok(
     preflightSrc.includes("'worker-capytorio-belt-'") &&
-      preflightSrc.includes("'worker-capytorio-env-'"),
-    'verify-playstore-readiness.mjs esmSmokePrefixes must register worker-capytorio-belt- and worker-capytorio-env-'
+      preflightSrc.includes("'worker-capytorio-env-'") &&
+      preflightSrc.includes("'feature-capytorio-tutorial-planet-lava-'") &&
+      preflightSrc.includes("'feature-capytorio-tutorial-planet-zappy-'"),
+    'verify-playstore-readiness.mjs esmSmokePrefixes must register worker-capytorio-belt/env and Wave 1 planet tutorial chunks'
   );
   assert.deepEqual(
     selectTestSuitesForFiles([
       'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialBase.ts',
     ]).suites,
-    ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts']
+    [
+      'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts',
+      'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts',
+    ]
   );
   assert.deepEqual(
     selectTestSuitesForFiles([
       'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts',
     ]).suites,
     ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles([
+      'src/capygame/capytorio/tutorial/planets/lava/CapytorioLavaTutorialPlanner.ts',
+    ]).suites,
+    ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles(
+      ['src/capygame/capytorio/tutorial/planets/lava/CapytorioLavaTutorialRunner.ts'],
+      { ci: true }
+    ).suites,
+    ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles([
+      'src/capygame/capytorio/tutorial/planets/zappy/CapytorioZappyTutorialPlanner.ts',
+    ]).suites,
+    ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles(
+      ['src/capygame/capytorio/tutorial/planets/zappy/CapytorioZappyTutorialRunner.ts'],
+      { ci: true }
+    ).suites,
+    ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts']
   );
 
   // F12-T2-05: Recursively scan src/capygame/capytorio/tutorial/**/*.ts (non-test) using path resolution

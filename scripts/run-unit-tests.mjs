@@ -20,6 +20,7 @@ export const HEAVY_TUTORIAL_SUITES = [
   'src/capygame/capytorio/tutorial/CapytorioStarterTutorial.test.ts',
   'src/capygame/capytorio/tutorial/CapytorioCoalPowerTutorial.test.ts',
   'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts',
+  'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1MultiSeed.test.ts',
 ];
 
 export const SUITE_GROUPS = {
@@ -80,6 +81,7 @@ export const SUITE_GROUPS = {
     'src/capygame/capytorio/tutorial/CapytorioTutorialSpaceScience.test.ts',
     'src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorials.test.ts',
     'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts',
+    'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts',
     'src/capygame/capytorio/sim/CapytorioUpsAndOptimization.test.ts',
     'src/capygame/capytorio/sim/CapytorioQolImprovements.test.ts',
     'src/capygame/capytorio/core/CapytorioBlueprint20Parity.test.ts',
@@ -139,6 +141,8 @@ const SUITE_WEIGHT_HINT = {
   'src/capygame/capytorio/tutorial/CapytorioTutorialSpaceScience.test.ts': 3.5,
   'src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorials.test.ts': 4.0,
   'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts': 1.5,
+  'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts': 16.0,
+  'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1MultiSeed.test.ts': 45.0,
   'src/capygame/capytorio/sim/CapytorioUpsAndOptimization.test.ts': 2.2,
   'src/capygame/capytorio/networks/CapytorioFluidNetwork.test.ts': 1.8,
   'src/capygame/capytorio/networks/CapytorioTilesAndCliffs.test.ts': 7.8,

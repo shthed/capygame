@@ -258,12 +258,15 @@ export function findNearestPlanetaryResourceCluster(
   if (safeMaxR < 0 || safeMinR > safeMaxR) return null;
   const safeMinTiles = Math.max(1, Number.isFinite(minTiles) ? Math.floor(minTiles) : 1);
   const minDistSq = safeMinR * safeMinR;
+  const maxSearchTiles = isCapytorioPlanetaryFluidVent(resourceId)
+    ? Math.max(4, safeMinTiles * 2)
+    : Math.max(24, safeMinTiles * 8);
   const raw = findNearestCapytorioResourceTiles(
     resourceId,
     centerGx,
     centerGz,
     safeMaxR,
-    Math.max(48, safeMinTiles * 12),
+    maxSearchTiles,
     safeMinR
   );
   if (raw.length < safeMinTiles) return null;
@@ -366,41 +369,46 @@ export function findNearestPlanetaryShorelineSite(
   let best: PlanetaryShorelineSite | null = null;
   let bestDistSq = Number.POSITIVE_INFINITY;
 
+  const checkShoreTile = (dx: number, dz: number): void => {
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= bestDistSq) return;
+    const gx = cx + dx;
+    const gz = cz + dz;
+    const detail = sampleCapytorioTerrainDetail(gx, gz);
+    if (detail.isWater || isCapytorioWaterTerrain(detail.type) || isTargetLiquid(detail)) return;
+    if (sampleCapytorioCliffAt(gx, gz) > 0) return;
+    if (reserved.has(tileKey(gx, gz))) return;
+    if (!isRectAvailable(engine, reserved, gx, gz, 1, 1, false)) return;
+
+    for (let d = 0; d < CARDINAL_STEPS.length; d++) {
+      const step = CARDINAL_STEPS[d];
+      const lGx = gx + step.dx;
+      const lGz = gz + step.dz;
+      const lDetail = sampleCapytorioTerrainDetail(lGx, lGz);
+      if (!isTargetLiquid(lDetail)) continue;
+      bestDistSq = d2;
+      best = {
+        pumpGx: gx,
+        pumpGz: gz,
+        liquidGx: lGx,
+        liquidGz: lGz,
+        pumpDir: step.outDir,
+        liquidTerrain: lDetail.factorioTileName ?? lDetail.liquidKind ?? lDetail.type,
+        distanceTiles: Math.sqrt(d2),
+      };
+      break;
+    }
+  };
+
   for (let r = 1; r <= maxR; r++) {
     if (best && r * r > bestDistSq) break;
     for (let dx = -r; dx <= r; dx++) {
-      for (let dz = -r; dz <= r; dz++) {
-        if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
-        const gx = cx + dx;
-        const gz = cz + dz;
-        const detail = sampleCapytorioTerrainDetail(gx, gz);
-        if (detail.isWater || isCapytorioWaterTerrain(detail.type) || isTargetLiquid(detail)) continue;
-        if (sampleCapytorioCliffAt(gx, gz) > 0) continue;
-        if (reserved.has(tileKey(gx, gz))) continue;
-        if (!isRectAvailable(engine, reserved, gx, gz, 1, 1, false)) continue;
-
-        for (let d = 0; d < CARDINAL_STEPS.length; d++) {
-          const step = CARDINAL_STEPS[d];
-          const lGx = gx + step.dx;
-          const lGz = gz + step.dz;
-          const lDetail = sampleCapytorioTerrainDetail(lGx, lGz);
-          if (!isTargetLiquid(lDetail)) continue;
-          const d2 = dx * dx + dz * dz;
-          if (d2 < bestDistSq) {
-            bestDistSq = d2;
-            best = {
-              pumpGx: gx,
-              pumpGz: gz,
-              liquidGx: lGx,
-              liquidGz: lGz,
-              pumpDir: step.outDir,
-              liquidTerrain: lDetail.factorioTileName ?? lDetail.liquidKind ?? lDetail.type,
-              distanceTiles: Math.sqrt(d2),
-            };
-          }
-          break;
-        }
-      }
+      checkShoreTile(dx, -r);
+      checkShoreTile(dx, r);
+    }
+    for (let dz = -r + 1; dz <= r - 1; dz++) {
+      checkShoreTile(-r, dz);
+      checkShoreTile(r, dz);
     }
   }
   return best;
@@ -472,14 +480,12 @@ export function findClearDryBuildPad(
 
   for (let r = step; r <= maxR; r += step) {
     for (let dx = -r; dx <= r; dx += step) {
-      for (let dz = -r; dz <= r; dz += step) {
-        if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
-        const gx = cx + dx;
-        const gz = cz + dz;
-        if (isValidPad(gx, gz)) {
-          return { gx, gz };
-        }
-      }
+      if (isValidPad(cx + dx, cz - r)) return { gx: cx + dx, gz: cz - r };
+      if (isValidPad(cx + dx, cz + r)) return { gx: cx + dx, gz: cz + r };
+    }
+    for (let dz = -r + step; dz <= r - step; dz += step) {
+      if (isValidPad(cx - r, cz + dz)) return { gx: cx - r, gz: cz + dz };
+      if (isValidPad(cx + r, cz + dz)) return { gx: cx + r, gz: cz + dz };
     }
   }
   return null;
@@ -571,6 +577,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
   protected actions: PlanetTutorialStepAction[] = [];
 
   private lastEmitKey = '';
+  private stepUndoEntries: number[] = [];
 
   constructor(
     engine: CapytorioFactoryEngine,
@@ -650,6 +657,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
     this.autoQueuePrereqsActive = false;
     this.actions = [];
     this.lastEmitKey = '';
+    this.stepUndoEntries = [];
 
     // Wrong-surface guard BEFORE any planning or engine mutation
     if (this.engine.surfaceId !== expectedPlanet) {
@@ -754,51 +762,76 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
       }
 
       this.undoJournal.beginActionBatch();
+      const batchLabel = `Tutorial: ${act.label}`;
+      const undoSeqBefore = this.engine.getUndoHistorySeq();
+      const machinesPlacedBefore = this.machinesPlaced;
+      const startedHistoryBatch = !this.engine.isInHistoryBatch();
+      if (startedHistoryBatch) {
+        this.engine.beginHistoryBatch(batchLabel);
+      }
       let stepOk = true;
       let stepReason: string | undefined;
       let complexHold = false;
+      let stepCommitted = false;
 
-      if (act.kind === 'place_machine' && act.build) {
-        const res = placePlannedMachineOnEngine(this.engine, act.build, this.host);
-        stepOk = res.ok;
-        stepReason = res.reason;
-        if (res.ok && !res.alreadyMatched) {
-          this.machinesPlaced++;
-          complexHold = isComplexTutorialMachineType(act.build.toolId ?? act.build.machineType);
-        }
-      } else if (
-        act.kind === 'place_overlay' &&
-        typeof act.gx === 'number' &&
-        typeof act.gz === 'number' &&
-        act.overlayTileId
-      ) {
-        if (this.planetHost.placeOverlayTile) {
-          stepOk = this.planetHost.placeOverlayTile(act.gx, act.gz, act.overlayTileId);
-        } else {
-          const res = this.engine.placeTileOverlay(act.overlayTileId, act.gx, act.gz, {
-            freeBuild: true,
-          });
+      try {
+        if (act.kind === 'place_machine' && act.build) {
+          const res = placePlannedMachineOnEngine(this.engine, act.build, this.host);
+          stepOk = res.ok;
+          stepReason = res.reason;
+          if (res.ok && !res.alreadyMatched) {
+            this.machinesPlaced++;
+            complexHold = isComplexTutorialMachineType(act.build.toolId ?? act.build.machineType);
+          }
+        } else if (
+          act.kind === 'place_overlay' &&
+          typeof act.gx === 'number' &&
+          typeof act.gz === 'number' &&
+          act.overlayTileId
+        ) {
+          if (this.planetHost.placeOverlayTile) {
+            stepOk = this.planetHost.placeOverlayTile(act.gx, act.gz, act.overlayTileId);
+          } else {
+            const res = this.engine.placeTileOverlay(act.overlayTileId, act.gx, act.gz, {
+              freeBuild: true,
+            });
+            stepOk = res.ok;
+            stepReason = res.reason;
+          }
+        } else if (act.kind === 'seed_imports' && act.importItems) {
+          if (this.planetHost.seedStarterImportItems) {
+            this.planetHost.seedStarterImportItems(act.importItems);
+          } else {
+            for (const [itemId, qty] of Object.entries(act.importItems)) {
+              if (typeof qty === 'number' && qty > 0) {
+                this.engine.addPocketItem(itemId as CapytorioItemId, Math.floor(qty));
+              }
+            }
+          }
+        } else if (act.kind === 'custom') {
+          const res = this.executeCustomAction(act);
           stepOk = res.ok;
           stepReason = res.reason;
         }
-      } else if (act.kind === 'seed_imports' && act.importItems) {
-        if (this.planetHost.seedStarterImportItems) {
-          this.planetHost.seedStarterImportItems(act.importItems);
-        } else {
-          for (const [itemId, qty] of Object.entries(act.importItems)) {
-            if (typeof qty === 'number' && qty > 0) {
-              this.engine.addPocketItem(itemId as CapytorioItemId, Math.floor(qty));
-            }
-          }
+        if (stepOk) {
+          stepCommitted = true;
         }
-      } else if (act.kind === 'custom') {
-        const res = this.executeCustomAction(act);
-        stepOk = res.ok;
-        stepReason = res.reason;
+      } finally {
+        if (startedHistoryBatch) {
+          this.engine.commitHistoryBatch(batchLabel);
+        }
+        if (!stepCommitted) {
+          const partialEntries = Math.max(0, this.engine.getUndoHistorySeq() - undoSeqBefore);
+          for (let i = 0; i < partialEntries; i++) {
+            const rb = this.engine.undoLastAction();
+            if (!rb.ok) break;
+          }
+          this.machinesPlaced = machinesPlacedBefore;
+          this.undoJournal.clearActiveActionBatch();
+        }
       }
 
       if (!stepOk) {
-        this.undoJournal.clearActiveActionBatch();
         this.status = 'blocked';
         this.blockedReason = stepReason ?? `Step failed: ${act.label}`;
         this.actionDetail = this.blockedReason;
@@ -807,6 +840,8 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
         return this.getSnapshot();
       }
 
+      const pushedEntries = Math.max(0, this.engine.getUndoHistorySeq() - undoSeqBefore);
+      this.stepUndoEntries.push(pushedEntries);
       this.undoJournal.commitCompletedStep(act.phaseIndex, this.actionIndex, act.label);
       this.actionIndex++;
       this.actionCooldownSec = complexHold
@@ -943,9 +978,23 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
   public undoLastStep(): { ok: boolean; label: string; changedCount: number } {
     const curLabel =
       this.actionIndex < this.actions.length ? this.actions[this.actionIndex].label : null;
+    const undoCountBefore = this.engine.getUndoCount();
+    const prevActionIndex = this.actionIndex;
     const res = this.undoJournal.undoLastStep(this.phaseIndex, this.actionIndex, curLabel);
     if (!res.ok) {
       return { ok: false, label: res.label, changedCount: 0 };
+    }
+    const undidCompletedStep = res.restoreActionIndex < prevActionIndex;
+    const expectedEntries =
+      undidCompletedStep && this.stepUndoEntries.length > 0 ? this.stepUndoEntries.pop()! : 0;
+    let changedCount = res.changedCount;
+    const poppedByJournal = Math.max(0, undoCountBefore - this.engine.getUndoCount());
+    let remaining = expectedEntries - poppedByJournal;
+    while (remaining > 0 && this.engine.getUndoCount() > 0) {
+      const extra = this.engine.undoLastAction();
+      if (!extra.ok) break;
+      changedCount += Math.max(1, extra.changedCount);
+      remaining--;
     }
     this.phaseIndex = res.restorePhaseIndex;
     this.actionIndex = Math.max(0, Math.min(this.actions.length, res.restoreActionIndex));
@@ -954,7 +1003,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
       this.status = 'paused';
     }
     this.emitSnapshot(true);
-    return { ok: true, label: res.label, changedCount: res.changedCount };
+    return { ok: true, label: res.label, changedCount };
   }
 
   public queueSciencePrereqs(): boolean {

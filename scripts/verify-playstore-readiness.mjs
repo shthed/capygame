@@ -256,6 +256,8 @@ if (fs.existsSync(distIndexPath)) {
       'feature-capytorio-tutorial-coal-',
       'feature-capytorio-tutorial-science-',
       'feature-capytorio-tutorial-systems-',
+      'feature-capytorio-tutorial-planet-lava-',
+      'feature-capytorio-tutorial-planet-zappy-',
       'CapytorioBlueprintParamModal-',
       'CapytorioModuleLoader-',
       'PlayStyleManager-',

@@ -2293,16 +2293,27 @@ export function isCapytorioFuelGenerator(m: {
   );
 }
 
-const _powerDemandByKeyCache: Record<string, number> = Object.create(null);
+const _powerDemandByTypeCache: Record<string, Record<string, number>> = Object.create(null);
 
 export function getCapytorioMachineBasePowerDemandMw(m: {
   type: CapytorioMachineType;
   variantItemId?: string;
 }): number {
+  const t = m.type;
+  if (t === 'belt' || t === 'tunnel' || t === 'splitter' || t === 'boiler') {
+    return 0;
+  }
   const v = m.variantItemId;
-  if (m.type === 'boiler') return 0;
-  const cacheKey = v ? `${m.type}:${v}` : m.type;
-  const cached = _powerDemandByKeyCache[cacheKey];
+  if (t === 'generator') {
+    return v === 'fusion_reactor' ? 10.0 : 0;
+  }
+  let typeBucket = _powerDemandByTypeCache[t];
+  if (!typeBucket) {
+    typeBucket = Object.create(null) as Record<string, number>;
+    _powerDemandByTypeCache[t] = typeBucket;
+  }
+  const vKey = v || '_';
+  const cached = typeBucket[vKey];
   if (cached !== undefined) return cached;
   let mw: number;
   if (v && (PASSIVE_NO_POWER_VARIANTS.has(v) || BURNER_NO_ELECTRIC_VARIANTS.has(v))) {
@@ -2341,8 +2352,8 @@ export function getCapytorioMachineBasePowerDemandMw(m: {
   else if (v === 'bulk_inserter') mw = 0.169;
   else if (v === 'stack_inserter') mw = 0.337;
   else if (v === 'long_handed_inserter') mw = 0.0214;
-  else mw = CAPYTORIO_MACHINE_SPECS[m.type].powerDemandMw;
-  _powerDemandByKeyCache[cacheKey] = mw;
+  else mw = CAPYTORIO_MACHINE_SPECS[t].powerDemandMw;
+  typeBucket[vKey] = mw;
   return mw;
 }
 
