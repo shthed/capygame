@@ -90,9 +90,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.113.0';
+      : '1.114.0';
   } catch {
-    return '1.113.0';
+    return '1.114.0';
   }
 })();
 
@@ -457,11 +457,18 @@ export default defineConfig(({ command }) => {
               return 'feature-capytorio-tutorial-coal';
             }
             if (
-              norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialScience') ||
-              norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialSpaceScience') ||
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialBayGenerator') ||
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialSpinePlanner') ||
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialCorridorRouter')
+            ) {
+              return 'feature-capytorio-tutorial-layout';
+            }
+            if (norm.includes('/src/capygame/capytorio/tutorial/systems/')) {
+              return 'feature-capytorio-tutorial-systems';
+            }
+            if (
+              norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialScience') ||
+              norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialSpaceScience')
             ) {
               return 'feature-capytorio-tutorial-science';
             }

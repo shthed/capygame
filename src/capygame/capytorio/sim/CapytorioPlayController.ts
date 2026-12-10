@@ -1497,6 +1497,12 @@ export class CapytorioPlayController {
                       ? 'space'
                       : null;
     const isScience = scienceFocus !== null;
+    const systemsKind: 'logistics_network' | 'rail_network' | 'nuclear_power' | null =
+      tutorialKind === 'logistics_network' ||
+      tutorialKind === 'rail_network' ||
+      tutorialKind === 'nuclear_power'
+        ? tutorialKind
+        : null;
 
     if (this.host.capytorioStarterTutorial) {
       this.host.capytorioStarterTutorial.stop();
@@ -1590,7 +1596,13 @@ export class CapytorioPlayController {
             ? snap.actionDetail || 'Coal Power Plant Online — 3.6 MW Steam power linked!'
             : isScience
               ? snap.actionDetail || 'Science & Labs Online — packs are feeding your Labs!'
-              : 'Starter Factory Online — Gears, Belts & Inserters are running live!'
+              : systemsKind === 'logistics_network'
+                ? snap.actionDetail || 'Beeport Logistics Online — Forager & Worker Bees are delivering!'
+                : systemsKind === 'rail_network'
+                  ? snap.actionDetail || 'Trains & Rail Online — Automatic ore shuttle is running!'
+                  : systemsKind === 'nuclear_power'
+                    ? snap.actionDetail || 'Nuclear Power Online — Twin 5x5 reactors generating 500°C steam!'
+                    : 'Starter Factory Online — Gears, Belts & Inserters are running live!'
         );
       },
     };
@@ -1652,10 +1664,35 @@ export class CapytorioPlayController {
                 })
               : null,
           ] as const)
-        : await Promise.all([
-            this.host.ensureCapytorioLoaded(),
-            import('../tutorial/CapytorioStarterTutorialRunner'),
-          ]).then(([eng, mod]) => [eng, eng ? new mod.CapytorioStarterTutorialRunner(eng, host) : null] as const);
+        : systemsKind !== null
+          ? await Promise.all([
+              this.host.ensureCapytorioLoaded().then(async (eng) => {
+                if (eng && systemsKind === 'rail_network') {
+                  await this.ensureRailsTierAttachedAsync();
+                }
+                return eng;
+              }),
+              import('../tutorial/systems/CapytorioSystemsTutorialRunner'),
+            ]).then(([eng, mod]) => [
+              eng,
+              eng
+                ? new mod.CapytorioSystemsTutorialRunner(eng, host, {
+                    kind: systemsKind,
+                    railHost:
+                      systemsKind === 'rail_network'
+                        ? {
+                            ensureRailsTierAttached: () => this.ensureRailsTierAttachedAsync(),
+                            getRailNetwork: () => this.host.capytorioEngine?.railNetwork ?? null,
+                            getRailPlanner: () => this.host.capytorioEngine?.railPlanner ?? null,
+                          }
+                        : undefined,
+                  })
+                : null,
+            ] as const)
+          : await Promise.all([
+              this.host.ensureCapytorioLoaded(),
+              import('../tutorial/CapytorioStarterTutorialRunner'),
+            ]).then(([eng, mod]) => [eng, eng ? new mod.CapytorioStarterTutorialRunner(eng, host) : null] as const);
 
     if (this.host.disposed || !engine || !runner || seq !== this.host.capytorioStarterTutorialStartSeq) {
       return null;

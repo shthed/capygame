@@ -40,10 +40,19 @@ import {
   computeMinZoneClearance,
   computeRectGap,
   detectLiveFactoryZones,
+  detectRawOrePatchZones,
+  isCapytorioPlanetaryFluidVent,
   rectsOverlap,
   registerCustomZone,
   searchSpacedStampPlacements,
 } from './CapytorioTutorialZonePlanner';
+import { isRectClearOfOrePatches } from './CapytorioTutorialSpinePlanner';
+import {
+  resetActiveCapytorioMapGenToDefault,
+  sampleCapytorioBaseResource,
+  setActiveCapytorioMapGen,
+  setActiveCapytorioPlanet,
+} from '../mapgen/CapytorioTerrainGen';
 import {
   TutorialBeltOrangeCleaner,
   TutorialUndoJournal,
@@ -859,5 +868,242 @@ test('Fluid routing & Uranium-only drill fluidbox: non-Uranium drills allow adja
     'findExistingWaterPipeTaps must never return non-port side tiles of offshore_pump or pipe_to_ground'
   );
 });
+
+function findFirstResourceTileOnActivePlanet(
+  targetResource: string,
+  maxRadius: number = 220,
+  step: number = 2
+): { gx: number; gz: number } | null {
+  for (let r = 0; r <= maxRadius; r += step) {
+    for (let dx = -r; dx <= r; dx += step) {
+      const candidates: Array<[number, number]> =
+        r === 0
+          ? [[0, 0]]
+          : [
+              [dx, -r],
+              [dx, r],
+              [-r, dx],
+              [r, dx],
+            ];
+      for (const [gx, gz] of candidates) {
+        const sample = sampleCapytorioBaseResource(gx, gz);
+        if (sample && sample.resource === targetResource) {
+          return { gx, gz };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function extractOreResourceFromZoneId(zoneId: string): string {
+  return zoneId.replace(/^ore_patch_/, '').replace(/_\d+$/, '');
+}
+
+test('F4-T1-01 & F4-T2-01: same-seed planet switch invalidates detectRawOrePatchZones cache and back-and-forth toggling stays accurate', () => {
+  try {
+    setActiveCapytorioMapGen(createCapytorioMapPreset('default', 424242), 'capys_world');
+    const capys1 = detectRawOrePatchZones(0, 0, 112);
+    assert.ok(capys1.length > 0, 'capys_world should detect solid ore patches');
+    assert.ok(
+      capys1.some((z) => {
+        const res = extractOreResourceFromZoneId(z.id);
+        return res === 'iron_ore' || res === 'copper_ore';
+      }),
+      'capys_world ore zones must include iron_ore or copper_ore'
+    );
+
+    setActiveCapytorioPlanet('lava_world');
+    const lava1 = detectRawOrePatchZones(0, 0, 112);
+    assert.ok(lava1.length > 0, 'lava_world should detect volcanic solid ore patches');
+    assert.equal(
+      lava1.some((z) => {
+        const res = extractOreResourceFromZoneId(z.id);
+        return res === 'iron_ore' || res === 'copper_ore';
+      }),
+      false,
+      'lava_world must NEVER return stale capys_world iron_ore or copper_ore zones'
+    );
+    assert.ok(
+      lava1.some((z) => {
+        const res = extractOreResourceFromZoneId(z.id);
+        return res === 'coal' || res === 'calcite' || res === 'tungsten_ore';
+      }),
+      'lava_world ore zones must reflect volcanic solid ores (coal/calcite/tungsten_ore)'
+    );
+
+    setActiveCapytorioPlanet('capys_world');
+    const capys2 = detectRawOrePatchZones(0, 0, 112);
+    assert.deepEqual(capys2, capys1, 'Toggling back to capys_world must match original capys_world ore zones');
+    assert.notDeepEqual(lava1, capys1, 'lava_world and capys_world ore zones must differ');
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F4-T1-02 & F4-T2-05: all 5 planets yield planet-accurate solid ore zones and penguin_world / zero-radius return empty cleanly', () => {
+  try {
+    const allowedByPlanet: Record<string, ReadonlySet<string>> = {
+      capys_world: new Set(['iron_ore', 'copper_ore', 'coal', 'stone', 'uranium_ore']),
+      lava_world: new Set(['coal', 'calcite', 'tungsten_ore']),
+      zappy_world: new Set(['scrap']),
+      swamp_world: new Set(['stone']),
+      penguin_world: new Set([]),
+    };
+    setActiveCapytorioMapGen(createCapytorioMapPreset('default', 424242), 'capys_world');
+    for (const planetId of ['capys_world', 'lava_world', 'zappy_world', 'swamp_world', 'penguin_world'] as const) {
+      setActiveCapytorioPlanet(planetId);
+      const zones = detectRawOrePatchZones(0, 0, 112);
+      const allowed = allowedByPlanet[planetId];
+      for (const z of zones) {
+        const resName = extractOreResourceFromZoneId(z.id);
+        assert.ok(
+          allowed.has(resName),
+          `${planetId} returned unexpected solid ore zone ${z.id}`
+        );
+        assert.ok(
+          Number.isFinite(z.bounds.gx) &&
+            Number.isFinite(z.bounds.gz) &&
+            Number.isFinite(z.bounds.width) &&
+            Number.isFinite(z.bounds.height) &&
+            z.bounds.width > 0 &&
+            z.bounds.height > 0,
+          `${planetId} zone bounds must be finite and positive`
+        );
+      }
+      if (planetId === 'zappy_world') {
+        assert.ok(
+          zones.some((z) => extractOreResourceFromZoneId(z.id) === 'scrap'),
+          'zappy_world must detect scrap solid ore patches'
+        );
+      }
+      if (planetId === 'penguin_world') {
+        assert.equal(zones.length, 0, 'penguin_world has zero solid ores and must return []');
+        assert.deepEqual(detectRawOrePatchZones(0, 0, 64), []);
+        assert.deepEqual(detectRawOrePatchZones(0, 0, 0), []);
+      }
+    }
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F4-T1-03, F4-T1-04 & F4-T2-04: all planetary fluid vents are excluded from ore zones and isRectClearOfOrePatches while solid ores remain blocked', () => {
+  try {
+    assert.equal(isCapytorioPlanetaryFluidVent('crude_oil'), true);
+    assert.equal(isCapytorioPlanetaryFluidVent('sulfuric_acid'), true);
+    assert.equal(isCapytorioPlanetaryFluidVent('lithium_brine'), true);
+    assert.equal(isCapytorioPlanetaryFluidVent('fluorine'), true);
+    assert.equal(isCapytorioPlanetaryFluidVent('iron_ore'), false);
+    assert.equal(isCapytorioPlanetaryFluidVent('calcite'), false);
+    assert.equal(isCapytorioPlanetaryFluidVent('scrap'), false);
+
+    setActiveCapytorioMapGen(createCapytorioMapPreset('default', 424242), 'capys_world');
+    for (const planetId of ['capys_world', 'lava_world', 'penguin_world'] as const) {
+      setActiveCapytorioPlanet(planetId);
+      const zones = detectRawOrePatchZones(0, 0, 160);
+      for (const z of zones) {
+        const resName = extractOreResourceFromZoneId(z.id);
+        assert.equal(
+          isCapytorioPlanetaryFluidVent(resName),
+          false,
+          `${planetId} must never include planetary fluid vent ${resName} in solid ore zones`
+        );
+      }
+    }
+
+    // Verify sulfuric_acid vent vs calcite/coal solid ore on lava_world
+    setActiveCapytorioPlanet('lava_world');
+    const acidTile = findFirstResourceTileOnActivePlanet('sulfuric_acid', 220, 2);
+    assert.ok(acidTile, 'Should find a sulfuric_acid vent tile on lava_world');
+    assert.equal(
+      isRectClearOfOrePatches({ gx: acidTile.gx, gz: acidTile.gz, width: 1, height: 1 }, [], 0),
+      true,
+      'isRectClearOfOrePatches must exempt sulfuric_acid fluid vents'
+    );
+    const solidLavaTile =
+      findFirstResourceTileOnActivePlanet('calcite', 180, 2) ??
+      findFirstResourceTileOnActivePlanet('coal', 180, 2);
+    assert.ok(solidLavaTile, 'Should find a solid calcite/coal tile on lava_world');
+    assert.equal(
+      isRectClearOfOrePatches({ gx: solidLavaTile.gx, gz: solidLavaTile.gz, width: 1, height: 1 }, [], 0),
+      false,
+      'isRectClearOfOrePatches tile-level fallback must still reject solid lava_world ores when oreZones is empty'
+    );
+
+    // Verify lithium_brine & fluorine vents on penguin_world
+    setActiveCapytorioPlanet('penguin_world');
+    const brineTile = findFirstResourceTileOnActivePlanet('lithium_brine', 220, 2);
+    const fluorineTile = findFirstResourceTileOnActivePlanet('fluorine', 220, 2);
+    assert.ok(brineTile, 'Should find a lithium_brine vent tile on penguin_world');
+    assert.ok(fluorineTile, 'Should find a fluorine vent tile on penguin_world');
+    assert.equal(
+      isRectClearOfOrePatches({ gx: brineTile.gx, gz: brineTile.gz, width: 1, height: 1 }, [], 0),
+      true,
+      'isRectClearOfOrePatches must exempt lithium_brine fluid vents'
+    );
+    assert.equal(
+      isRectClearOfOrePatches({ gx: fluorineTile.gx, gz: fluorineTile.gz, width: 1, height: 1 }, [], 0),
+      true,
+      'isRectClearOfOrePatches must exempt fluorine fluid vents'
+    );
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('F4-T1-05, F4-T2-02 & F4-T2-03: ore zone memoization returns defensive copies and invalidates on seed and search-window changes', () => {
+  try {
+    // F4-T1-05: defensive copy integrity on lava_world
+    setActiveCapytorioMapGen(createCapytorioMapPreset('default', 424242), 'lava_world');
+    const z1 = detectRawOrePatchZones(0, 0, 112);
+    assert.ok(z1.length > 0, 'lava_world should have at least one ore zone');
+    const origGx = z1[0].bounds.gx;
+    z1[0].bounds.gx = -99999;
+    const z2 = detectRawOrePatchZones(0, 0, 112);
+    assert.equal(z2[0].bounds.gx, origGx, 'Cached ore zone bounds must be defensively copied');
+
+    // F4-T2-02: same planet, different seed invalidates cache
+    setActiveCapytorioMapGen(createCapytorioMapPreset('default', 101), 'lava_world');
+    const seed101 = detectRawOrePatchZones(0, 0, 112);
+    setActiveCapytorioMapGen(createCapytorioMapPreset('default', 202), 'lava_world');
+    const seed202 = detectRawOrePatchZones(0, 0, 112);
+    assert.notDeepEqual(seed202, seed101, 'Changing seed on lava_world must recompute ore zones');
+
+    // F4-T2-03: distinct windows invalidate cache and stay within their window
+    setActiveCapytorioMapGen(createCapytorioMapPreset('default', 424242), 'capys_world');
+    const small = detectRawOrePatchZones(0, 0, 32);
+    const large = detectRawOrePatchZones(0, 0, 112);
+    const shifted = detectRawOrePatchZones(64, 64, 64);
+    assert.ok(large.length >= small.length, 'Larger window should find at least as many patches as smaller window');
+    for (const z of small) {
+      assert.ok(
+        z.bounds.gx >= -32 && z.bounds.gx + z.bounds.width <= 36,
+        'Small window bounds must stay within radius 32'
+      );
+      assert.ok(
+        z.bounds.gz >= -32 && z.bounds.gz + z.bounds.height <= 36,
+        'Small window bounds must stay within radius 32'
+      );
+    }
+    for (const z of shifted) {
+      assert.ok(
+        z.bounds.gx >= 0 && z.bounds.gx + z.bounds.width <= 132,
+        'Shifted window bounds must stay within [0..132]'
+      );
+      assert.ok(
+        z.bounds.gz >= 0 && z.bounds.gz + z.bounds.height <= 132,
+        'Shifted window bounds must stay within [0..132]'
+      );
+    }
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 

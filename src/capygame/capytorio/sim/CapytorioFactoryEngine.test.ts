@@ -2654,6 +2654,23 @@ test('All 10 new infrastructure buildings place with exact footprints, round-tri
       assert.equal(fpE.height, spec.expectedW, `${spec.id} East height`);
     }
 
+    const isRailTierItem =
+      spec.id === 'rail' ||
+      spec.id === 'train_stop' ||
+      spec.id === 'locomotive' ||
+      spec.id === 'cargo_wagon';
+    if (isRailTierItem) {
+      const blockedRes = engine.placeMachine(spec.id, cursorGx, -12, 0);
+      assert.equal(
+        blockedRes.ok,
+        false,
+        `${spec.id} must reject placement when railNetwork is not attached`
+      );
+      assert.equal(blockedRes.reason, 'Railway system is still loading');
+      cursorGx += Math.max(5, fpN.width + 2);
+      continue;
+    }
+
     let placed = false;
     for (let gz = -12; gz <= 28 && !placed; gz += 4) {
       if (engine.canFootprintFit(cursorGx, gz, fpN.width, fpN.height)) {
@@ -5610,14 +5627,16 @@ test('PR 2 (FFF-442): Inserter spoilage priority (spoiled_first vs freshest_firs
   engine.rotateMachineAt(10, 10, false); // 3 (SE)
   assert.equal(ft.turretDir8, 3);
 
-  // 3. H/V flip rules on non-flippable train_stop/rail_signal vs fluid-active assembling_machine_2
-  const stop = engine.placeMachine('train_stop', 18, 2, 0).machine!;
-  const sig = engine.placeMachine('rail_signal', 18, 6, 0).machine!;
+  // 3. H/V flip rules on non-flippable entities vs fluid-active assembling_machine_2 (plus null-rail guard)
+  const stopBlocked = engine.placeMachine('train_stop', 18, 2, 0);
+  const sigBlocked = engine.placeMachine('rail_signal', 18, 6, 0);
+  assert.equal(stopBlocked.ok, false, 'train_stop must reject placement when railNetwork is not attached');
+  assert.equal(sigBlocked.ok, false, 'rail_signal must reject placement when railNetwork is not attached');
+  const chestNonFlip = engine.placeMachine('wooden_chest', 18, 2, 0).machine!;
   const am2Dry = engine.placeMachine('assembling_machine_2', 18, 10, 0, 'iron_gear_wheel').machine!;
   const am2Fluid = engine.placeMachine('assembling_machine_2', 18, 14, 0, 'electric_engine_unit').machine!;
-  assert.ok(stop && sig && am2Dry && am2Fluid);
-  assert.equal(engine.flipMachineAt(18, 2, 'horizontal'), null, 'train_stop must remain non-flippable');
-  assert.equal(engine.flipMachineAt(18, 6, 'vertical'), null, 'rail_signal must remain non-flippable');
+  assert.ok(chestNonFlip && am2Dry && am2Fluid);
+  assert.equal(engine.flipMachineAt(18, 2, 'horizontal'), null, 'wooden_chest must remain non-flippable');
   assert.equal(engine.flipMachineAt(18, 10, 'vertical'), null, 'assembling_machine_2 without fluid recipe is non-flippable');
   assert.equal(engine.flipMachineAt(18, 14, 'horizontal'), null, 'North-facing assembling_machine_2 does not flip perpendicular to its fluid axis');
   assert.equal(engine.flipMachineAt(18, 14, 'vertical'), false, 'North-facing assembling_machine_2 with fluid recipe flips vertically (dir 0 -> 2, flipped=false)');

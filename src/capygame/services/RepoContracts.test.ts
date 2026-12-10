@@ -2093,6 +2093,79 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
     ['src/capygame/components/UiMarkupContracts.test.ts']
   );
 
+  // PR 3 Systems tutorials route directly to CapytorioSystemsTutorials.test.ts (F8-T1-03 & F8-T2-01 catch-all ordering guard)
+  assert.deepEqual(
+    selectTestSuitesForFiles([
+      'src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorialRunner.ts',
+    ]).suites,
+    ['src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorials.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles([
+      'src/capygame/capytorio/tutorial/systems/CapytorioTutorialHelper.ts',
+    ]).suites,
+    ['src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorials.test.ts']
+  );
+
+  // PR 3 Leaf layout chunk modules route to PlannerCore + SpineLayout + SystemsTutorials without pulling heavy suites
+  assert.deepEqual(
+    selectTestSuitesForFiles(['src/capygame/capytorio/tutorial/CapytorioTutorialSpinePlanner.ts'])
+      .suites,
+    [
+      'src/capygame/capytorio/tutorial/CapytorioTutorialPlannerCore.test.ts',
+      'src/capygame/capytorio/tutorial/CapytorioTutorialSpineLayout.test.ts',
+      'src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorials.test.ts',
+    ]
+  );
+
+  // F3-T2-04 & F6-T2-03: Source-level chunk & static import boundary contracts for layout & systems chunks
+  const viteSrc = fs.readFileSync(path.join(process.cwd(), 'vite.config.ts'), 'utf8');
+  assert.ok(
+    viteSrc.includes("'feature-capytorio-tutorial-layout'") &&
+      viteSrc.includes("'feature-capytorio-tutorial-systems'"),
+    'vite.config.ts must define feature-capytorio-tutorial-layout and feature-capytorio-tutorial-systems manualChunks'
+  );
+  const preflightSrc = fs.readFileSync(
+    path.join(process.cwd(), 'scripts/verify-playstore-readiness.mjs'),
+    'utf8'
+  );
+  assert.ok(
+    preflightSrc.includes("'feature-capytorio-tutorial-layout-'") &&
+      preflightSrc.includes("'feature-capytorio-tutorial-systems-'"),
+    'verify-playstore-readiness.mjs esmSmokePrefixes must register layout and systems tutorial chunks'
+  );
+  for (const layoutFile of [
+    'src/capygame/capytorio/tutorial/CapytorioTutorialBayGenerator.ts',
+    'src/capygame/capytorio/tutorial/CapytorioTutorialSpinePlanner.ts',
+    'src/capygame/capytorio/tutorial/CapytorioTutorialCorridorRouter.ts',
+  ]) {
+    const src = fs.readFileSync(path.join(process.cwd(), layoutFile), 'utf8');
+    assert.equal(
+      /from\s+['"][^'"]*(?:CapytorioTutorialScience|tutorial\/systems\/|tutorial\/planets\/|tutorial\/space\/|capytorio\/rail\/|capytorio\/space\/|capytorio\/planets\/)/.test(
+        src
+      ),
+      false,
+      `${layoutFile} must never import upward or rail/space/planet modules`
+    );
+  }
+  for (const sysFile of [
+    'src/capygame/capytorio/tutorial/systems/CapytorioLogisticsTutorialPlanner.ts',
+    'src/capygame/capytorio/tutorial/systems/CapytorioRailTutorialPlanner.ts',
+    'src/capygame/capytorio/tutorial/systems/CapytorioNuclearTutorialPlanner.ts',
+    'src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorialRunner.ts',
+  ]) {
+    const src = fs.readFileSync(path.join(process.cwd(), sysFile), 'utf8');
+    const nonTypeImports = src
+      .split('\n')
+      .filter((line) => /^\s*import\s+(?!type\b)/.test(line))
+      .join('\n');
+    assert.equal(
+      /(?:\/rail\/|\/space\/|\/planets\/)/.test(nonTypeImports),
+      false,
+      `${sysFile} must NEVER have runtime imports from rail/, space/, or planets/ (type-only *Contracts imports only)`
+    );
+  }
+
   // Privacy Policy edit runs SaveAndCloudSync.test.ts and AnalyticsAndWorker.test.ts
   assert.deepEqual(selectTestSuitesForFiles(['public/privacy.html']).suites, [
     'src/capygame/services/SaveAndCloudSync.test.ts',

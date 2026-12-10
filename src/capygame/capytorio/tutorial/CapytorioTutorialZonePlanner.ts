@@ -11,7 +11,11 @@ import {
 } from '../core/CapytorioData';
 import type { CapytorioFactoryEngine, CapytorioMachine } from '../sim/CapytorioFactoryEngine';
 import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from '../core/CapytorioLogisticsMath';
-import { getActiveCapytorioMapGen, sampleCapytorioBaseResource } from '../mapgen/CapytorioTerrainGen';
+import {
+  getActiveCapytorioMapGen,
+  getActiveCapytorioPlanet,
+  sampleCapytorioBaseResource,
+} from '../mapgen/CapytorioTerrainGen';
 import {
   canPlaceDryRect,
   computeMachineSizeForDir,
@@ -736,20 +740,35 @@ function addRunwayToZoneMap(zoneMap: FactoryZoneMap, runway: WorldRect | null): 
 let cachedOreZonesKey = '';
 let cachedOreZonesResult: ReservedFactoryZone[] = [];
 
+const PLANETARY_FLUID_VENT_RESOURCES: ReadonlySet<string> = new Set([
+  'crude_oil',
+  'sulfuric_acid',
+  'lithium_brine',
+  'fluorine',
+]);
+
 /**
- * Scans solid resource patches (`iron_ore`, `copper_ore`, `coal`, `stone`) within `searchRadius`
- * tiles of the Landing Pad at stride 4 and clusters them into axis-aligned bounding zones so
- * non-mining factory districts (Starter Mall, Labs, Science Wings, Refineries) preserve a clean
- * `>= 12`-tile inter-section buffer around ore patches and their future miners.
- * Results are memoized per active mapgen config so repeated zone inspections are O(1).
+ * Returns true when a Capytorio base resource ID is a liquid/gas vent extracted by
+ * pumpjacks (exempt from solid-ore miner-apron exclusion across all 5 planets).
+ */
+export function isCapytorioPlanetaryFluidVent(resourceId: string): boolean {
+  return PLANETARY_FLUID_VENT_RESOURCES.has(resourceId);
+}
+
+/**
+ * Scans solid resource patches within `searchRadius` tiles of the Landing Pad at stride 4
+ * and clusters them into axis-aligned bounding zones so non-mining factory districts
+ * preserve a clean `>= 12`-tile inter-section buffer around ore patches and their future miners.
+ * Results are memoized per active planet and mapgen config so repeated zone inspections are O(1).
  */
 export function detectRawOrePatchZones(
   centerGx: number = CAPYTORIO_LANDING_PAD_GX,
   centerGz: number = CAPYTORIO_LANDING_PAD_GZ,
   searchRadius: number = 112
 ): ReservedFactoryZone[] {
+  const planetId = getActiveCapytorioPlanet();
   const cfg = getActiveCapytorioMapGen();
-  const cacheKey = `${centerGx},${centerGz},${searchRadius}|${JSON.stringify(cfg)}`;
+  const cacheKey = `${planetId}|${centerGx},${centerGz},${searchRadius}|${JSON.stringify(cfg)}`;
   if (cacheKey === cachedOreZonesKey) {
     return cachedOreZonesResult.map((z) => ({
       ...z,
@@ -772,7 +791,7 @@ export function detectRawOrePatchZones(
     for (let rx = 0; rx < cols; rx++) {
       const gx = minX + rx * step;
       const res = sampleCapytorioBaseResource(gx, gz);
-      if (res && res.resource !== 'crude_oil') {
+      if (res && !isCapytorioPlanetaryFluidVent(res.resource)) {
         grid[rowOff + rx] = res.resource;
       }
     }

@@ -275,14 +275,64 @@ export function serializeCapytorioSurfaceSnapshot(
     }
   }
 
+  const inFlightBotRecovery =
+    host.botNetwork && host.botNetwork.activeBotCount > 0
+      ? host.botNetwork.collectInFlightRecovery()
+      : null;
+  let fallbackBeeportId = -1;
+  const existingBeeportIds = inFlightBotRecovery ? new Set<number>() : null;
+  if (inFlightBotRecovery && existingBeeportIds) {
+    for (const m of host.machines.values()) {
+      if (m.variantItemId === 'beeport') {
+        if (fallbackBeeportId < 0) fallbackBeeportId = m.id;
+        existingBeeportIds.add(m.id);
+      }
+    }
+    if (fallbackBeeportId >= 0) {
+      for (const [bpId, rec] of inFlightBotRecovery.botsByBeeportId.entries()) {
+        if (!existingBeeportIds.has(bpId)) {
+          const fb = inFlightBotRecovery.botsByBeeportId.get(fallbackBeeportId) ?? {
+            forager_bee: 0,
+            worker_bee: 0,
+          };
+          fb.forager_bee += rec.forager_bee;
+          fb.worker_bee += rec.worker_bee;
+          inFlightBotRecovery.botsByBeeportId.set(fallbackBeeportId, fb);
+          inFlightBotRecovery.botsByBeeportId.delete(bpId);
+        }
+      }
+    }
+  }
+
   const machinesOut: CapytorioSerializedMachine[] = [];
   for (const m of host.machines.values()) {
     const starterVariant = CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type];
     const resolvedVariant = m.variantItemId ?? starterVariant;
     const defaultTierMult = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[resolvedVariant]?.tierMult ?? 1.0;
     const machineTierMult = m.tierMult ?? defaultTierMult;
-    const compactIn = compactItemBufferForSave(m.inputBuffer);
-    const compactOut = compactItemBufferForSave(m.outputBuffer);
+    let compactIn = compactItemBufferForSave(m.inputBuffer);
+    let compactOut = compactItemBufferForSave(m.outputBuffer);
+    if (inFlightBotRecovery) {
+      const recoveredBots = inFlightBotRecovery.botsByBeeportId.get(m.id);
+      if (recoveredBots && (recoveredBots.forager_bee > 0 || recoveredBots.worker_bee > 0)) {
+        compactIn = { ...(compactIn ?? {}) };
+        if (recoveredBots.forager_bee > 0) {
+          compactIn.forager_bee = (compactIn.forager_bee ?? 0) + recoveredBots.forager_bee;
+        }
+        if (recoveredBots.worker_bee > 0) {
+          compactIn.worker_bee = (compactIn.worker_bee ?? 0) + recoveredBots.worker_bee;
+        }
+      }
+      const recoveredCargo = inFlightBotRecovery.carriedByMachineId.get(m.id);
+      if (recoveredCargo) {
+        compactOut = { ...(compactOut ?? {}) };
+        for (const [itemKey, qty] of Object.entries(recoveredCargo)) {
+          if (qty > 0) {
+            compactOut[itemKey] = (compactOut[itemKey] ?? 0) + qty;
+          }
+        }
+      }
+    }
     const compactBeltItems =
       m.beltItems.length > 0
         ? m.beltItems.map((bi) => ({
@@ -555,9 +605,16 @@ export function serializeCapytorioSurfaceSnapshot(
     host.oreRemainingOverrides.size > 0
       ? Array.from(host.oreRemainingOverrides.entries())
       : undefined;
+  const allGhostsToSave: BotConstructionGhost[] = [];
+  if (host.botNetwork && host.botNetwork.pendingGhosts.length > 0) {
+    allGhostsToSave.push(...host.botNetwork.pendingGhosts);
+  }
+  if (inFlightBotRecovery && inFlightBotRecovery.inFlightGhosts.length > 0) {
+    allGhostsToSave.push(...inFlightBotRecovery.inFlightGhosts);
+  }
   const ghostsOut: BotConstructionGhost[] | undefined =
-    host.botNetwork && host.botNetwork.pendingGhosts.length > 0
-      ? host.botNetwork.pendingGhosts.map((g) => ({
+    allGhostsToSave.length > 0
+      ? allGhostsToSave.map((g) => ({
           gx: g.gx,
           gz: g.gz,
           toolId: g.toolId,
@@ -1260,7 +1317,7 @@ export function hydrateCapytorioSurfaceSnapshot(
   host.oreRemainingOverrides.clear();
   host.harvestedTrees.clear();
   host.foragedTiles?.clear();
-  host.botNetwork?.clearGhosts();
+  host.botNetwork?.reset();
   host.clearClearedCliffs?.();
   host.surfaceTileOverlays?.clear();
   host.pasteAnchor = null;

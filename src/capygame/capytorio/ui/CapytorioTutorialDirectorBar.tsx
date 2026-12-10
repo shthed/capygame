@@ -17,6 +17,7 @@ import {
 import {
   STARTER_TUTORIAL_SPEEDS,
   isScienceAutopilotTutorialId,
+  isSystemsAutopilotTutorialId,
   type CapytorioAutopilotTutorialKind,
   type StarterTutorialSnapshot,
   type StarterTutorialSpeed,
@@ -45,6 +46,12 @@ export function getDirectorBarAccessibleTitle(
       return 'Utility (Yellow) Science Tutorial';
     case 'space_science':
       return 'Space (White) Science Tutorial';
+    case 'logistics_network':
+      return 'Beeport Logistics Tutorial';
+    case 'rail_network':
+      return 'Trains & Rail Tutorial';
+    case 'nuclear_power':
+      return 'Nuclear Power Tutorial';
     default:
       return 'Smart Starter Factory Tutorial';
   }
@@ -54,7 +61,7 @@ function getDirectorBarCloseLabel(
   tutorialId: CapytorioAutopilotTutorialKind | undefined
 ): string {
   if (tutorialId === 'coal_power') return 'Close Coal Power Tutorial';
-  if (isScienceAutopilotTutorialId(tutorialId)) {
+  if (isScienceAutopilotTutorialId(tutorialId) || isSystemsAutopilotTutorialId(tutorialId)) {
     return `Close ${getDirectorBarAccessibleTitle(tutorialId)}`;
   }
   return 'Close Starter Factory Tutorial';
@@ -114,13 +121,16 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
             ? 'Paused'
             : 'Autopilot';
 
+  const isStarterFactory = !snapshot.tutorialId || snapshot.tutorialId === 'starter_factory';
   const isCoalPower = snapshot.tutorialId === 'coal_power';
   const isScience = isScienceAutopilotTutorialId(snapshot.tutorialId);
+  const isSystems = isSystemsAutopilotTutorialId(snapshot.tutorialId);
   const accessibleTitle = getDirectorBarAccessibleTitle(snapshot.tutorialId);
   const closeButtonLabel = getDirectorBarCloseLabel(snapshot.tutorialId);
   const handleQueuePrereqs = onQueueSciencePrereqs ?? onQueueMilitaryPrereqs;
   const coalTel = snapshot.coalPower ?? null;
   const sciTel = snapshot.science ?? null;
+  const sysTel = snapshot.systems ?? null;
   const totalOutputs =
     snapshot.production.ironGear +
     snapshot.production.transportBelt +
@@ -128,11 +138,11 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
     snapshot.production.stoneBrick;
   const showOutputStrip =
     !isBlocked &&
-    !isCoalPower &&
-    !isScience &&
+    isStarterFactory &&
     (totalOutputs > 0 || snapshot.phaseIndex >= 5 || isCompleted);
   const showCoalTelemetry = !isBlocked && isCoalPower && coalTel !== null;
   const showScienceTelemetry = !isBlocked && isScience && sciTel !== null;
+  const showSystemsTelemetry = !isBlocked && isSystems && sysTel !== null;
   const canTogglePhases = !isBlocked && Array.isArray(snapshot.phaseTitles) && snapshot.phaseTitles.length > 0;
   const actionThought = (snapshot.actionThought ?? '').trim();
   const phaseSummary = (snapshot.phaseSummary ?? '').trim();
@@ -444,6 +454,120 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                     <span>
                       {sciTel.autoQueuePrereqsActive
                         ? `Queuing ${sciTel.activeTechGateTitle ?? 'Science'} Prereqs...`
+                        : 'Queue Prereqs'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {showSystemsTelemetry && sysTel && (
+            <div
+              data-testid="autopilot-systems-strip"
+              className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-mono tabular-nums text-zinc-400"
+            >
+              {sysTel.kind === 'logistics_network' && (
+                <>
+                  <span className={(sysTel.beeportCount ?? 0) > 0 ? 'text-amber-200' : undefined}>
+                    Beeports {sysTel.beeportCount ?? 0}
+                  </span>
+                  <span className={(sysTel.foragerBees ?? 0) > 0 ? 'text-sky-200' : undefined}>
+                    Foragers {sysTel.foragerBees ?? 0}
+                  </span>
+                  <span className={(sysTel.workerBees ?? 0) > 0 ? 'text-emerald-200' : undefined}>
+                    Workers {sysTel.workerBees ?? 0}
+                  </span>
+                  <span className={(sysTel.deliveredItems ?? 0) > 0 ? 'text-emerald-300 font-semibold' : undefined}>
+                    Delivered {sysTel.deliveredItems ?? 0}
+                  </span>
+                </>
+              )}
+              {sysTel.kind === 'rail_network' && (
+                <>
+                  <span className={(sysTel.railSegmentCount ?? 0) > 0 ? 'text-amber-200' : undefined}>
+                    Rails {sysTel.railSegmentCount ?? 0}
+                  </span>
+                  <span className={(sysTel.signalBlockCount ?? 0) >= 2 ? 'text-sky-200' : undefined}>
+                    Blocks {sysTel.signalBlockCount ?? 0}
+                  </span>
+                  <span className={(sysTel.trainCount ?? 0) > 0 ? 'text-cyan-200' : undefined}>
+                    Trains {sysTel.trainCount ?? 0}
+                  </span>
+                  <span className={(sysTel.unloadedOre ?? 0) > 0 ? 'text-emerald-300 font-semibold' : undefined}>
+                    Unloaded {sysTel.unloadedOre ?? 0}
+                  </span>
+                </>
+              )}
+              {sysTel.kind === 'nuclear_power' && (
+                <>
+                  <span className={(sysTel.reactorCount ?? 0) >= 2 ? 'text-emerald-200' : undefined}>
+                    Reactors {sysTel.reactorCount ?? 0}
+                  </span>
+                  <span className={(sysTel.maxNeighborBonus ?? 0) >= 1 ? 'text-amber-200' : undefined}>
+                    Bonus +{Math.round((sysTel.maxNeighborBonus ?? 0) * 100)}%
+                  </span>
+                  <span className={(sysTel.reactorTempC ?? 15) >= 500 ? 'text-orange-300' : undefined}>
+                    {Math.round(sysTel.reactorTempC ?? 15)}°C
+                  </span>
+                  <span className={(sysTel.turbinePowerMw ?? 0) > 0 ? 'text-cyan-200 font-semibold' : undefined}>
+                    {(sysTel.turbinePowerMw ?? 0).toFixed(1)} MW
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+
+          {showSystemsTelemetry && sysTel && sysTel.awaitingTech && (
+            <div
+              data-testid="autopilot-systems-tech-gate"
+              className="mt-1 rounded-md bg-cyan-500/10 border border-cyan-400/25 px-2 py-1.5 space-y-1.5"
+            >
+              <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono">
+                {(sysTel.pendingPrereqs ?? []).map((p) => (
+                  <span
+                    key={p.techId}
+                    className={`px-1.5 py-0.5 rounded border ${
+                      p.unlocked
+                        ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200'
+                        : p.active
+                          ? 'bg-cyan-400/20 border-cyan-300/45 text-cyan-100 font-semibold'
+                          : 'bg-zinc-900/80 border-white/10 text-zinc-400'
+                    }`}
+                  >
+                    {p.unlocked ? '✓ ' : p.active ? '▶ ' : ''}
+                    {p.label}
+                  </span>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {onOpenTechDrawer && (
+                  <button
+                    type="button"
+                    data-testid="autopilot-open-tech-btn"
+                    onClick={() => {
+                      AudioService.playUiClick('select');
+                      onOpenTechDrawer();
+                    }}
+                    className="px-2 py-1 rounded text-[11px] font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-white/12 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <FlaskConical className="w-3 h-3 text-cyan-300" />
+                    <span>Open Tech (T)</span>
+                  </button>
+                )}
+                {handleQueuePrereqs && (
+                  <button
+                    type="button"
+                    data-testid="autopilot-queue-prereqs-btn"
+                    onClick={() => {
+                      AudioService.playUiClick('select');
+                      handleQueuePrereqs();
+                    }}
+                    className="px-2 py-1 rounded text-[11px] font-semibold bg-cyan-400/20 hover:bg-cyan-400/30 text-cyan-100 border border-cyan-300/35 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <span>
+                      {sysTel.autoQueuePrereqsActive
+                        ? `Queuing ${sysTel.techGateTitle ?? 'Systems'} Prereqs...`
                         : 'Queue Prereqs'}
                     </span>
                   </button>
