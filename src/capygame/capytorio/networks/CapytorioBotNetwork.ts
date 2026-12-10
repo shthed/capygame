@@ -305,6 +305,98 @@ export class CapytorioBotNetwork {
     this.pendingGhostWires.length = 0;
   }
 
+  private clearBotSlot(idx: number): void {
+    this.botState[idx] = BOT_STATE_IDLE;
+    this.botType[idx] = 0;
+    this.posX[idx] = 0;
+    this.posZ[idx] = 0;
+    this.targetX[idx] = 0;
+    this.targetZ[idx] = 0;
+    this.energyMj[idx] = 0;
+    this.homeBeeportId[idx] = 0;
+    this.sourceMachineId[idx] = 0;
+    this.targetMachineId[idx] = 0;
+    this.targetTrainId[idx] = 0;
+    this.targetCarId[idx] = 0;
+    this.carryCount[idx] = 0;
+    this.carryFreshness01[idx] = 1.0;
+    this.carryItem[idx] = null;
+    this.taskKind[idx] = null;
+    this.taskGhost[idx] = null;
+    this.taskUpgradeVariant[idx] = null;
+    this.taskUpgradeQuality[idx] = null;
+  }
+
+  /**
+   * Resets all flying bot SoA slots, pending ghosts/wires, and cached partition state.
+   * Called on surface reset and before hydrating a saved factory so ghost bots never leak.
+   */
+  public reset(): void {
+    this.clearGhosts();
+    for (let i = 0; i < this.maxBots; i++) {
+      this.clearBotSlot(i);
+    }
+    this.activeBotCount = 0;
+    this.dispatchAccum = 0;
+    this.partitionTopoRev = -1;
+    this.beeportsScratch.length = 0;
+    this.chestsScratch.length = 0;
+    this.machineByIdScratch.clear();
+    this.beeportNetworkById.clear();
+    this.beeportMembersByNet.clear();
+    this.providerChestsByNet.clear();
+    this.logisticContentsScratch.clear();
+  }
+
+  /**
+   * Non-destructively collects in-flight bees, carried logistic cargo, and in-flight
+   * construction ghosts so serialization credits them back without losing flying bots.
+   */
+  public collectInFlightRecovery(): {
+    botsByBeeportId: Map<number, { forager_bee: number; worker_bee: number }>;
+    carriedByMachineId: Map<number, Record<string, number>>;
+    inFlightGhosts: BotConstructionGhost[];
+  } {
+    const botsByBeeportId = new Map<number, { forager_bee: number; worker_bee: number }>();
+    const carriedByMachineId = new Map<number, Record<string, number>>();
+    const inFlightGhosts: BotConstructionGhost[] = [];
+    for (let i = 0; i < this.maxBots; i++) {
+      const state = this.botState[i];
+      if (state === BOT_STATE_IDLE) continue;
+      const bpId = this.homeBeeportId[i];
+      let rec = botsByBeeportId.get(bpId);
+      if (!rec) {
+        rec = { forager_bee: 0, worker_bee: 0 };
+        botsByBeeportId.set(bpId, rec);
+      }
+      if (this.botType[i] === BOT_TYPE_CONSTRUCTION) {
+        rec.worker_bee++;
+      } else {
+        rec.forager_bee++;
+      }
+      if (
+        state === BOT_STATE_TO_DROPOFF &&
+        this.taskKind[i] === 'logistic' &&
+        this.carryItem[i] &&
+        this.carryCount[i] > 0
+      ) {
+        const machineId = this.sourceMachineId[i] || this.targetMachineId[i];
+        if (machineId > 0) {
+          let buf = carriedByMachineId.get(machineId);
+          if (!buf) {
+            buf = {};
+            carriedByMachineId.set(machineId, buf);
+          }
+          const item = this.carryItem[i]!;
+          buf[item] = (buf[item] ?? 0) + this.carryCount[i];
+        }
+      } else if (state === BOT_STATE_TO_DROPOFF && this.taskKind[i] === 'build' && this.taskGhost[i]) {
+        inFlightGhosts.push(this.taskGhost[i]!);
+      }
+    }
+    return { botsByBeeportId, carriedByMachineId, inFlightGhosts };
+  }
+
   /**
    * Marks matching machines inside `[minGx..maxGx, minGz..maxGz]` for construction-bot deconstruction.
    * Supports Factorio 2.1.26 `depletedMinersOnly` filter.
@@ -415,15 +507,24 @@ export class CapytorioBotNetwork {
     return -1;
   }
 
-  private isInAnyBeeportRadius(gx: number, gz: number, radius: number): BotNetworkMachineRef | null {
+  private isInAnyBeeportRadius(
+    gx: number,
+    gz: number,
+    radius: number,
+    requiredBotKind?: 'forager_bee' | 'worker_bee'
+  ): BotNetworkMachineRef | null {
+    let fallback: BotNetworkMachineRef | null = null;
     for (let i = 0; i < this.beeportsScratch.length; i++) {
       const rp = this.beeportsScratch[i];
       if ((rp.powerSatisfaction01 ?? 1) <= 0) continue;
       if (Math.abs(gx - rp.gx) <= radius && Math.abs(gz - rp.gz) <= radius) {
-        return rp;
+        if (!requiredBotKind || this.getAvailableBeeCount(rp, requiredBotKind) >= 1) {
+          return rp;
+        }
+        if (!fallback) fallback = rp;
       }
     }
-    return null;
+    return fallback;
   }
 
   private ensureLogisticNetworkPartition(
@@ -717,7 +818,7 @@ export class CapytorioBotNetwork {
             continue;
           }
         }
-        this.sendBotHome(i);
+        if (!this.sendBotHome(i)) activeCount--;
       } else if (state === BOT_STATE_TO_DROPOFF) {
         const kind = this.taskKind[i];
         if (kind === 'logistic') {
@@ -760,7 +861,7 @@ export class CapytorioBotNetwork {
         } else if (kind === 'repair') {
           callbacks?.onRepairMachine?.(this.targetMachineId[i]);
         }
-        this.sendBotHome(i);
+        if (!this.sendBotHome(i)) activeCount--;
       } else if (state === BOT_STATE_RETURNING) {
         // Dock back into home beeport (or nearest available beeport)
         const home =
@@ -770,16 +871,7 @@ export class CapytorioBotNetwork {
             this.botType[i] === BOT_TYPE_CONSTRUCTION ? 'worker_bee' : 'forager_bee';
           home.inputBuffer[key] = (home.inputBuffer[key] ?? 0) + 1;
         }
-        this.botState[i] = BOT_STATE_IDLE;
-        this.carryItem[i] = null;
-        this.carryCount[i] = 0;
-        this.carryFreshness01[i] = 1.0;
-        this.taskKind[i] = null;
-        this.taskGhost[i] = null;
-        this.taskUpgradeVariant[i] = null;
-        this.taskUpgradeQuality[i] = null;
-        this.targetTrainId[i] = 0;
-        this.targetCarId[i] = 0;
+        this.clearBotSlot(i);
         activeCount--;
       }
     }
@@ -787,16 +879,21 @@ export class CapytorioBotNetwork {
     this.activeBotCount = activeCount;
   }
 
-  private sendBotHome(idx: number): void {
+  private sendBotHome(idx: number): boolean {
     const home =
       this.machineByIdScratch.get(this.homeBeeportId[idx]) ?? this.beeportsScratch[0];
     if (home) {
       this.targetX[idx] = home.gx;
       this.targetZ[idx] = home.gz;
       this.botState[idx] = BOT_STATE_RETURNING;
-    } else {
-      this.botState[idx] = BOT_STATE_IDLE;
+      return true;
     }
+    const ghost = this.taskGhost[idx];
+    this.clearBotSlot(idx);
+    if (ghost) {
+      this.addConstructionGhost(ghost);
+    }
+    return false;
   }
 
   private getAvailableBeeCount(
@@ -859,7 +956,7 @@ export class CapytorioBotNetwork {
       const requests = dst.logisticConfig?.requests;
       if (!requests || requests.length === 0) continue;
 
-      const rp = this.isInAnyBeeportRadius(dst.gx, dst.gz, CAPYTORIO_BEEPORT_LOGISTIC_RADIUS);
+      const rp = this.isInAnyBeeportRadius(dst.gx, dst.gz, CAPYTORIO_BEEPORT_LOGISTIC_RADIUS, 'forager_bee');
       if (!rp || this.getAvailableBeeCount(rp, 'forager_bee') < 1) continue;
 
       for (let r = 0; r < requests.length; r++) {
@@ -892,7 +989,7 @@ export class CapytorioBotNetwork {
     for (let i = 0; i < this.chestsScratch.length; i++) {
       const src = this.chestsScratch[i];
       if (src.variantItemId !== 'active_provider_chest') continue;
-      const rp = this.isInAnyBeeportRadius(src.gx, src.gz, CAPYTORIO_BEEPORT_LOGISTIC_RADIUS);
+      const rp = this.isInAnyBeeportRadius(src.gx, src.gz, CAPYTORIO_BEEPORT_LOGISTIC_RADIUS, 'forager_bee');
       if (!rp || this.getAvailableBeeCount(rp, 'forager_bee') < 1) continue;
 
       let firstItem: CapytorioItemId | null = null;
@@ -938,7 +1035,7 @@ export class CapytorioBotNetwork {
     // 1. Build pending ghosts
     for (let g = this.pendingGhosts.length - 1; g >= 0; g--) {
       const ghost = this.pendingGhosts[g];
-      const rp = this.isInAnyBeeportRadius(ghost.gx, ghost.gz, CAPYTORIO_BEEPORT_CONSTRUCTION_RADIUS);
+      const rp = this.isInAnyBeeportRadius(ghost.gx, ghost.gz, CAPYTORIO_BEEPORT_CONSTRUCTION_RADIUS, 'worker_bee');
       if (!rp || this.getAvailableBeeCount(rp, 'worker_bee') < 1) continue;
       const slot = this.checkoutBotFromBeeport(rp, 'worker_bee');
       if (slot < 0) return;
@@ -958,7 +1055,7 @@ export class CapytorioBotNetwork {
       const wantsRepair = typeof m.integrity === 'number' && m.integrity < 100;
       if (!wantsDecon && !wantsUpgrade && !wantsRepair) continue;
 
-      const rp = this.isInAnyBeeportRadius(m.gx, m.gz, CAPYTORIO_BEEPORT_CONSTRUCTION_RADIUS);
+      const rp = this.isInAnyBeeportRadius(m.gx, m.gz, CAPYTORIO_BEEPORT_CONSTRUCTION_RADIUS, 'worker_bee');
       if (!rp || this.getAvailableBeeCount(rp, 'worker_bee') < 1) continue;
       const slot = this.checkoutBotFromBeeport(rp, 'worker_bee');
       if (slot < 0) return;

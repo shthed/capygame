@@ -25,6 +25,7 @@ import {
 } from '../capytorio/ui/CapytorioTutorialDirectorBar';
 import {
   isScienceAutopilotTutorialId,
+  isSystemsAutopilotTutorialId,
   type CapytorioAutopilotTutorialKind,
   type StarterTutorialSnapshot,
 } from '../capytorio/tutorial/CapytorioTutorialRunnerCore';
@@ -607,7 +608,17 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
     }
     assert.equal(isScienceAutopilotTutorialId('starter_factory'), false);
     assert.equal(isScienceAutopilotTutorialId('coal_power'), false);
+    assert.equal(isScienceAutopilotTutorialId('logistics_network'), false);
+    assert.equal(isScienceAutopilotTutorialId('rail_network'), false);
+    assert.equal(isScienceAutopilotTutorialId('nuclear_power'), false);
     assert.equal(isScienceAutopilotTutorialId(undefined), false);
+
+    assert.equal(isSystemsAutopilotTutorialId('logistics_network'), true);
+    assert.equal(isSystemsAutopilotTutorialId('rail_network'), true);
+    assert.equal(isSystemsAutopilotTutorialId('nuclear_power'), true);
+    assert.equal(isSystemsAutopilotTutorialId('starter_factory'), false);
+    assert.equal(isSystemsAutopilotTutorialId('space_science'), false);
+    assert.equal(isSystemsAutopilotTutorialId(undefined), false);
   });
 
   it('renders autopilot-science-strip with all 7 pack badges and hides starter output strip across all 8 science tutorial IDs', () => {
@@ -791,6 +802,97 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
 
     const idleHtml = renderDirectorBar(buildBaseDirectorSnapshot({ status: 'idle' }));
     assert.equal(idleHtml, '');
+  });
+
+  it('renders dedicated systems telemetry & tech gate without leaking starter output strip across logistics_network, rail_network, and nuclear_power', () => {
+    const logisticsHtml = renderDirectorBar(
+      buildBaseDirectorSnapshot({
+        tutorialId: 'logistics_network',
+        status: 'completed',
+        phaseIndex: 3,
+        systems: {
+          kind: 'logistics_network',
+          awaitingTech: false,
+          beeportCount: 1,
+          foragerBees: 10,
+          workerBees: 5,
+          deliveredItems: 20,
+        },
+      })
+    );
+    assert.ok(logisticsHtml.includes('aria-label="Beeport Logistics Tutorial Autopilot"'));
+    assert.ok(logisticsHtml.includes('aria-label="Close Beeport Logistics Tutorial"'));
+    assert.ok(logisticsHtml.includes('data-testid="autopilot-systems-strip"'));
+    assert.ok(logisticsHtml.includes('Beeports 1') && logisticsHtml.includes('Delivered 20'));
+    assert.equal(logisticsHtml.includes('data-testid="autopilot-output-strip"'), false);
+
+    const railHtml = renderDirectorBar(
+      buildBaseDirectorSnapshot({
+        tutorialId: 'rail_network',
+        status: 'running',
+        phaseIndex: 4,
+        systems: {
+          kind: 'rail_network',
+          awaitingTech: true,
+          techGateTitle: 'Automated Railways',
+          autoQueuePrereqsActive: false,
+          pendingPrereqs: [
+            { techId: 'railway', label: 'Railway', unlocked: false, active: true },
+          ],
+          railSegmentCount: 34,
+          signalBlockCount: 2,
+          trainCount: 1,
+          unloadedOre: 24,
+        },
+      }),
+      {
+        onOpenTechDrawer: noop,
+        onQueueSciencePrereqs: noop,
+      }
+    );
+    assert.ok(railHtml.includes('aria-label="Trains &amp; Rail Tutorial Autopilot"'));
+    assert.ok(railHtml.includes('aria-label="Close Trains &amp; Rail Tutorial"'));
+    assert.ok(railHtml.includes('data-testid="autopilot-systems-strip"'));
+    assert.ok(railHtml.includes('data-testid="autopilot-systems-tech-gate"'));
+    assert.ok(railHtml.includes('Rails 34') && railHtml.includes('Blocks 2') && railHtml.includes('Unloaded 24'));
+    assert.equal(railHtml.includes('data-testid="autopilot-output-strip"'), false);
+
+    const nuclearHtml = renderDirectorBar(
+      buildBaseDirectorSnapshot({
+        tutorialId: 'nuclear_power',
+        status: 'running',
+        phaseIndex: 4,
+        systems: {
+          kind: 'nuclear_power',
+          awaitingTech: false,
+          reactorCount: 2,
+          maxNeighborBonus: 1,
+          reactorTempC: 540,
+          turbinePowerMw: 11.6,
+        },
+      })
+    );
+    assert.ok(nuclearHtml.includes('aria-label="Nuclear Power Tutorial Autopilot"'));
+    assert.ok(nuclearHtml.includes('aria-label="Close Nuclear Power Tutorial"'));
+    assert.ok(nuclearHtml.includes('Reactors 2') && nuclearHtml.includes('Bonus +100%') && nuclearHtml.includes('11.6 MW'));
+    assert.equal(nuclearHtml.includes('data-testid="autopilot-output-strip"'), false);
+
+    // Blocked systems snapshot must suppress systems telemetry & tech gate
+    const blockedNuclearHtml = renderDirectorBar(
+      buildBaseDirectorSnapshot({
+        tutorialId: 'nuclear_power',
+        status: 'blocked',
+        blockedReason: 'No reachable water shoreline',
+        systems: {
+          kind: 'nuclear_power',
+          awaitingTech: true,
+          reactorCount: 0,
+        },
+      })
+    );
+    assert.equal(blockedNuclearHtml.includes('data-testid="autopilot-systems-strip"'), false);
+    assert.equal(blockedNuclearHtml.includes('data-testid="autopilot-systems-tech-gate"'), false);
+    assert.ok(blockedNuclearHtml.includes('Paused · Map Issue'));
   });
 });
 

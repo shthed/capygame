@@ -261,6 +261,21 @@ test('About CapyGame version and SemVer sync across package.json, package-lock.j
       `Capytorio Tutorials searchText must match tutorial "${tut.title}"`
     );
   }
+  for (const systemsTarget of [
+    'capytorio_logistics_autopilot',
+    'capytorio_rail_autopilot',
+    'capytorio_nuclear_autopilot',
+  ] as const) {
+    const tut = CAPYTORIO_TUTORIALS.find((t) => t.id === systemsTarget);
+    assert.ok(tut, `CAPYTORIO_TUTORIALS must include ${systemsTarget}`);
+    assert.equal(tut.launchTarget, systemsTarget);
+    assert.ok(tut.steps.length >= 2, `${systemsTarget} must include at least 2 player-facing steps`);
+    assert.equal(
+      CAPYGAME_OTHER_TUTORIALS.some((t) => t.id === systemsTarget),
+      false,
+      `${systemsTarget} must not appear in CAPYGAME_OTHER_TUTORIALS`
+    );
+  }
   assert.equal(getCapytorioPediaEntry('', catalog)?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
   assert.equal(getCapytorioPediaEntry(null, catalog)?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
   assert.equal(getCapytorioPediaEntry(undefined, catalog)?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
