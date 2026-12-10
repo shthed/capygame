@@ -17,6 +17,43 @@ import {
   type CapytorioSpoilageWagonRef,
 } from './CapytorioSpoilageSystem';
 import {
+  analyzeBeltNetwork,
+  analyzeBeltNetworkFromSeeds,
+  countUpgradeableBeltsInNetwork,
+  createEmptyBeltNetworkHighlight,
+  findAllConnectedBeltsForMachine,
+  findConnectedBeltForMachine,
+  isBeltNetworkTransportMachine,
+  mapTransportMachineToTierTool,
+  resolveNetworkUpgradeTargetTier,
+  type BeltBaseTierId,
+} from '../belt/CapytorioBeltNetworkAnalyzer';
+import {
+  planBeltRoute,
+  resolveBeltEndpointSnap,
+  suggestOptimalBeltNetworkGhosts,
+} from '../belt/CapytorioBeltPlanner';
+import {
+  analyzeBeltCleanupArea,
+  isCleanupFindingActionable,
+  isUnusedCleanupFindingKind,
+  recomputeBeltCleanupSummary,
+} from '../belt/CapytorioBeltCleanupAnalyzer';
+import type {
+  BeltCleanupPreview,
+  BeltCleanupSelectionArea,
+  BeltEndpointSnap,
+  BeltNetworkHighlightState,
+  BeltNetworkInspectorSummary,
+  BeltNetworkScope,
+  BeltOptimizeStatus,
+  BeltPlannerElbowBias,
+  BeltPlannerMode,
+  BeltPlannerTierMode,
+  BeltPlannerUiSnapshot,
+  BeltRoutePreview,
+} from '../belt/CapytorioBeltPlannerContracts';
+import {
   CAPYTORIO_BELT_ITEMS_PER_LANE,
   CAPYTORIO_BELT_MAX_ITEMS_PER_TILE,
   CAPYTORIO_DRILL_OUTPUT_CAP,
@@ -1025,6 +1062,8 @@ export interface CapytorioInspectedMachineDetail {
   beltCurveShape: CapytorioBeltCurveShape;
   beltSpeedItemsPerSec: number;
   beltItemsByType: CapytorioTileItemCount[];
+  beltNetwork?: BeltNetworkInspectorSummary;
+  canTraceBelts?: boolean;
   moduleSlots?: number;
   modules?: CapytorioItemId[];
   integrity?: number;
@@ -1519,6 +1558,7 @@ export interface CapytorioUiSnapshot {
   railPreviewReason: string | null;
   railGhostLocked: boolean;
   railGhostCount: number;
+  beltPlanner: BeltPlannerUiSnapshot;
   hasEnterableVehicle: boolean;
   hasEnterableTrain: boolean;
   peacefulSausageDogs: boolean;
@@ -2263,6 +2303,31 @@ export class CapytorioFactoryEngine {
   } | null = null;
   public railGhostLocked = false;
   public railGhostLockedTarget: { gx: number; gz: number } | null = null;
+  // Intelligent Belt Planner state & cached network highlight
+  public beltPlannerMode: BeltPlannerMode = 'off';
+  public beltNetworkScope: BeltNetworkScope = 'connected';
+  public beltNetworkFilterItemId: CapytorioItemId | null = null;
+  public beltPlannerTierMode: BeltPlannerTierMode = 'auto';
+  public beltPlannerReplaceExisting = true;
+  public beltPlannerGhostMode = false;
+  public beltPlannerChainMode = false;
+  public beltPlannerElbowBias: BeltPlannerElbowBias = 'auto';
+  public beltPlannerStartSnap: BeltEndpointSnap | null = null;
+  public beltPlannerEndSnap: BeltEndpointSnap | null = null;
+  public activeBeltRoutePreview: BeltRoutePreview | null = null;
+  public activeBeltCleanupPreview: BeltCleanupPreview | null = null;
+  public beltCleanupFixBroken = true;
+  public beltCleanupRemoveUnused = true;
+  public beltCleanupKeepBeltsWithItems = true;
+  public beltCleanupPruneSpurs = false;
+  public beltOptimizeCheckedClean = false;
+  public tracedBeltMachineIds: number[] = [];
+  private tracedForInspectedKey: string | null = null;
+  private readonly tracedSourceBeltsScratch: CapytorioMachine[] = [];
+  private cachedBeltNetworkHighlight: BeltNetworkHighlightState = createEmptyBeltNetworkHighlight();
+  private cachedBeltNetworkSig = '';
+  private beltPlannerEngineViewCache: import('../belt/CapytorioBeltPlannerContracts').BeltPlannerEngineView | null =
+    null;
   public embarkedTrainId: number | null = null;
   public showRailSignalBlocks = false;
   private readonly turretTargetCountsScratch = new Map<number, number>();
@@ -5977,8 +6042,11 @@ export class CapytorioFactoryEngine {
   }
 
   public equipPlaceableTool(toolId: string, promoteToRecent: boolean = false): boolean {
-    if (toolId === 'mine' || toolId === 'demolish') {
+    if (toolId === 'mine' || toolId === 'demolish' || toolId === 'none') {
       this.selectedTool = toolId;
+      if (toolId === 'none' || toolId === 'demolish') {
+        this.inspectPipetteMode = false;
+      }
       this.activeRailPlannerPreview = null;
       this.railGhostLocked = false;
       this.railGhostLockedTarget = null;
@@ -14746,6 +14814,9 @@ export class CapytorioFactoryEngine {
       return { ok: false, label: '', changedCount: 0 };
     }
     let changedCount = 0;
+    const prevInspectedKey = this.inspectedKey;
+    const prevInspectedTile = this.inspectedTile;
+    const prevInspectedRawTile = this.inspectedRawTile;
     this.isReplayingHistory = true;
     try {
       for (let i = entry.deltas.length - 1; i >= 0; i--) {
@@ -14831,6 +14902,12 @@ export class CapytorioFactoryEngine {
       }
     } finally {
       this.isReplayingHistory = false;
+      if (prevInspectedKey && this.machines.has(prevInspectedKey)) {
+        this.inspectedKey = prevInspectedKey;
+        this.inspectedTile = prevInspectedTile;
+        this.inspectedRawTile = prevInspectedRawTile;
+      }
+      this.invalidateBeltNetworkCache();
     }
     this.redoStack.push(entry);
     if (this.redoStack.length > MAX_CAPYTORIO_UNDO_HISTORY) {
@@ -14857,6 +14934,9 @@ export class CapytorioFactoryEngine {
       return { ok: false, label: '', changedCount: 0 };
     }
     let changedCount = 0;
+    const prevInspectedKey = this.inspectedKey;
+    const prevInspectedTile = this.inspectedTile;
+    const prevInspectedRawTile = this.inspectedRawTile;
     this.isReplayingHistory = true;
     try {
       for (let i = 0; i < entry.deltas.length; i++) {
@@ -14942,6 +15022,12 @@ export class CapytorioFactoryEngine {
       }
     } finally {
       this.isReplayingHistory = false;
+      if (prevInspectedKey && this.machines.has(prevInspectedKey)) {
+        this.inspectedKey = prevInspectedKey;
+        this.inspectedTile = prevInspectedTile;
+        this.inspectedRawTile = prevInspectedRawTile;
+      }
+      this.invalidateBeltNetworkCache();
     }
     this.undoStack.push(entry);
     if (this.undoStack.length > MAX_CAPYTORIO_UNDO_HISTORY) {
@@ -23917,6 +24003,19 @@ export class CapytorioFactoryEngine {
         beltCurveShape: curveShape,
         beltSpeedItemsPerSec,
         beltItemsByType,
+        beltNetwork:
+          machine.type === 'belt' || machine.type === 'tunnel' || machine.type === 'splitter'
+            ? this.buildBeltNetworkInspectorSummaryForMachine(machine)
+            : this.tracedBeltMachineIds.length > 0 &&
+                this.inspectedKey !== null &&
+                this.tracedForInspectedKey === this.inspectedKey &&
+                this.machines.get(this.inspectedKey)?.id === machine.id
+              ? this.buildBeltNetworkInspectorSummaryFromActiveHighlight()
+              : undefined,
+        canTraceBelts:
+          machine.type !== 'belt' && machine.type !== 'tunnel' && machine.type !== 'splitter'
+            ? findConnectedBeltForMachine(this.getBeltPlannerEngineView(), machine) !== null
+            : false,
         moduleSlots: this.getMachineModuleSlotLimit(machine),
         modules: machine.modules ? [...machine.modules] : [],
         integrity: machine.integrity ?? 100,
@@ -24951,6 +25050,7 @@ export class CapytorioFactoryEngine {
       railPreviewReason: this.activeRailPlannerPreview?.reason ?? null,
       railGhostLocked: this.railGhostLocked,
       railGhostCount: this.railNetwork ? this.railNetwork.getTotalGhostCount() : 0,
+      beltPlanner: this.getBeltPlannerUiSnapshot(),
       hasEnterableVehicle: (() => {
         if (!this.vehicleSystem || this.vehicleSystem.getEmbarkedVehicle() !== null || this.getEmbarkedTrain() !== null) {
           return false;
@@ -25228,6 +25328,1189 @@ export class CapytorioFactoryEngine {
 
   public serializeSharedPlayer(): CapytorioSharedPlayerState {
     return serializeCapytorioSharedPlayerState(this.serializerHost);
+  }
+
+  // ===========================================================================
+  // Intelligent Belt Planner, Network Inspector & Area Cleanup / Auto-Repair
+  // ===========================================================================
+
+  private getBeltPlannerEngineView(): import('../belt/CapytorioBeltPlannerContracts').BeltPlannerEngineView {
+    let view = this.beltPlannerEngineViewCache;
+    if (!view) {
+      const self = this;
+      view = {
+        get machines() {
+          return self.machines;
+        },
+        get freeBuildMode() {
+          return self.freeBuildMode;
+        },
+        get topologyRevision() {
+          return self.topologyRevision;
+        },
+        getMachineAt: (gx, gz) => self.getMachineAt(gx, gz),
+        getMachineFootprint: (m) => self.getMachineFootprint(m as CapytorioMachine),
+        canFootprintFit: (gx, gz, w, h, ignoreIds, allowReplaceBelts, allowReplacePipes) => {
+          const occ = self.getMachineAt(gx, gz);
+          const ignoreM = occ && ignoreIds?.has(occ.id) ? occ : undefined;
+          return self.canFootprintFit(
+            gx,
+            gz,
+            w,
+            h,
+            ignoreM,
+            false,
+            Boolean(allowReplaceBelts),
+            Boolean(allowReplacePipes)
+          );
+        },
+        getTunnelRole: (m) => self.getTunnelRole(m as CapytorioMachine),
+        getTunnelPartner: (m) => self.getTunnelPartner(m as CapytorioMachine),
+        getPocketItemCount: (id) => self.getPocketItemCount(id),
+        getResourceAt: (gx, gz) => self.getResourceAt(gx, gz),
+        isTileWater: (gx, gz) => self.isTileWater(gx, gz),
+      };
+      this.beltPlannerEngineViewCache = view;
+    }
+    return view;
+  }
+
+  private invalidateBeltNetworkCache(): void {
+    this.cachedBeltNetworkSig = '';
+  }
+
+  private computeInspectedBeltHighlightSignature(m: CapytorioMachine): string {
+    let itemSig = '';
+    for (let i = 0; i < m.beltItems.length && i < 4; i++) {
+      itemSig += m.beltItems[i].item + ',';
+    }
+    return `${m.id}|${this.topologyRevision}|${this.beltNetworkScope}|${this.beltNetworkFilterItemId ?? ''}|${itemSig}|${m.splitterFilterItem ?? ''}`;
+  }
+
+  private findMachineById(id: number): CapytorioMachine | undefined {
+    for (const m of this.machines.values()) {
+      if (m.id === id) return m;
+    }
+    return undefined;
+  }
+
+  /**
+   * Returns the active Belt Network highlight state for the currently inspected belt,
+   * underground belt, or splitter — or for ALL input & output belts traced from an inspected
+   * Producer / Intermediary / Consumer machine (cached per topology/item signature).
+   */
+  public getActiveBeltNetworkHighlight(): BeltNetworkHighlightState {
+    const inspected = this.inspectedKey ? this.machines.get(this.inspectedKey) : undefined;
+    // Clear machine-sourced belt trace whenever the player inspects a different tile/entity
+    if (this.tracedBeltMachineIds.length > 0 && this.tracedForInspectedKey !== this.inspectedKey) {
+      this.tracedBeltMachineIds.length = 0;
+      this.tracedForInspectedKey = null;
+      this.invalidateBeltNetworkCache();
+    }
+
+    const sourceBelts = this.tracedSourceBeltsScratch;
+    sourceBelts.length = 0;
+    if (inspected && isBeltNetworkTransportMachine(inspected)) {
+      sourceBelts.push(inspected);
+    } else if (this.tracedBeltMachineIds.length > 0) {
+      for (let i = 0; i < this.tracedBeltMachineIds.length; i++) {
+        const traced = this.findMachineById(this.tracedBeltMachineIds[i]);
+        if (traced && isBeltNetworkTransportMachine(traced)) {
+          sourceBelts.push(traced);
+        }
+      }
+      // Auto-rebind if Undo/Redo or belt replacement reassigned numeric machine IDs
+      if (sourceBelts.length < this.tracedBeltMachineIds.length) {
+        if (inspected) {
+          const rebound = findAllConnectedBeltsForMachine(this.getBeltPlannerEngineView(), inspected);
+          sourceBelts.length = 0;
+          this.tracedBeltMachineIds.length = 0;
+          for (let i = 0; i < rebound.length; i++) {
+            const liveBelt = this.getMachineAt(rebound[i].gx, rebound[i].gz);
+            if (liveBelt && isBeltNetworkTransportMachine(liveBelt)) {
+              this.tracedBeltMachineIds.push(liveBelt.id);
+              sourceBelts.push(liveBelt);
+            }
+          }
+          if (sourceBelts.length === 0) {
+            this.tracedForInspectedKey = null;
+          }
+        } else if (sourceBelts.length === 0) {
+          this.tracedBeltMachineIds.length = 0;
+          this.tracedForInspectedKey = null;
+        }
+      }
+    }
+
+    if (sourceBelts.length === 0) {
+      if (this.cachedBeltNetworkHighlight.active) {
+        this.cachedBeltNetworkHighlight = createEmptyBeltNetworkHighlight();
+        this.cachedBeltNetworkSig = '';
+      }
+      return this.cachedBeltNetworkHighlight;
+    }
+
+    let sig: string;
+    if (sourceBelts.length === 1) {
+      sig = this.computeInspectedBeltHighlightSignature(sourceBelts[0]);
+    } else {
+      sig = '';
+      for (let i = 0; i < sourceBelts.length; i++) {
+        if (i > 0) sig += ';';
+        sig += this.computeInspectedBeltHighlightSignature(sourceBelts[i]);
+      }
+    }
+    if (sig === this.cachedBeltNetworkSig && this.cachedBeltNetworkHighlight.active) {
+      return this.cachedBeltNetworkHighlight;
+    }
+
+    const view = this.getBeltPlannerEngineView();
+    const next =
+      sourceBelts.length === 1
+        ? analyzeBeltNetwork(
+            view,
+            sourceBelts[0],
+            this.beltNetworkScope,
+            this.beltNetworkFilterItemId
+          )
+        : analyzeBeltNetworkFromSeeds(
+            view,
+            sourceBelts,
+            this.beltNetworkScope,
+            this.beltNetworkFilterItemId
+          );
+    // Keep filter synced if selected filter item is no longer present on the inspected belt(s)
+    if (this.beltNetworkFilterItemId && next.filterItemId !== this.beltNetworkFilterItemId) {
+      this.beltNetworkFilterItemId = next.filterItemId;
+    }
+    this.cachedBeltNetworkHighlight = next;
+    this.cachedBeltNetworkSig = sig;
+    return next;
+  }
+
+  private buildSummaryFromHighlightState(
+    state: BeltNetworkHighlightState
+  ): BeltNetworkInspectorSummary {
+    let firstBrokenCoord: { gx: number; gz: number } | null = null;
+    if (state.brokenMachineIds.length > 0) {
+      const brokenId = state.brokenMachineIds[0];
+      for (let i = 0; i < state.beltTiles.length; i++) {
+        const bt = state.beltTiles[i];
+        if (bt.machineId === brokenId) {
+          firstBrokenCoord = { gx: bt.gx, gz: bt.gz };
+          break;
+        }
+      }
+    }
+    return {
+      ...state.counts,
+      scope: state.scope,
+      detectedItems: state.detectedItems,
+      filterItemId: state.filterItemId,
+      hasSuggestedOptimization:
+        state.counts.brokenCount > 0 || state.beltMachineIds.length >= 4,
+      firstBrokenCoord,
+    };
+  }
+
+  private buildBeltNetworkInspectorSummaryFromActiveHighlight():
+    | BeltNetworkInspectorSummary
+    | undefined {
+    const state = this.getActiveBeltNetworkHighlight();
+    if (!state.active) return undefined;
+    return this.buildSummaryFromHighlightState(state);
+  }
+
+  private buildBeltNetworkInspectorSummaryForMachine(
+    machine: CapytorioMachine
+  ): BeltNetworkInspectorSummary {
+    const isCurrentlyInspected =
+      this.inspectedKey !== null && this.machines.get(this.inspectedKey)?.id === machine.id;
+    const state = isCurrentlyInspected
+      ? this.getActiveBeltNetworkHighlight()
+      : analyzeBeltNetwork(
+          this.getBeltPlannerEngineView(),
+          machine,
+          this.beltNetworkScope,
+          this.beltNetworkFilterItemId
+        );
+    return this.buildSummaryFromHighlightState(state);
+  }
+
+  /**
+   * Highlights ALL input and output belt networks connected to the currently inspected Producer,
+   * Intermediary, Consumer, or Inserter (toggles off cleanly if already tracing this machine).
+   */
+  public traceBeltNetworkFromInspectedMachine(): BeltNetworkHighlightState | null {
+    const inspected = this.inspectedKey ? this.machines.get(this.inspectedKey) : undefined;
+    if (!inspected) return null;
+    if (this.tracedBeltMachineIds.length > 0 && this.tracedForInspectedKey === this.inspectedKey) {
+      this.tracedBeltMachineIds = [];
+      this.tracedForInspectedKey = null;
+      this.invalidateBeltNetworkCache();
+      return this.getActiveBeltNetworkHighlight();
+    }
+    const belts = findAllConnectedBeltsForMachine(this.getBeltPlannerEngineView(), inspected);
+    if (belts.length === 0) return null;
+    this.tracedBeltMachineIds = belts.map((b) => b.id);
+    this.tracedForInspectedKey = this.inspectedKey;
+    this.invalidateBeltNetworkCache();
+    return this.getActiveBeltNetworkHighlight();
+  }
+
+  public setBeltPlannerMode(mode: BeltPlannerMode): void {
+    this.beltPlannerMode = mode;
+    this.beltOptimizeCheckedClean = false;
+    if (mode === 'off') {
+      this.beltPlannerStartSnap = null;
+      this.beltPlannerEndSnap = null;
+      this.activeBeltRoutePreview = null;
+      this.activeBeltCleanupPreview = null;
+      return;
+    }
+    if (mode === 'route') {
+      this.activeBeltCleanupPreview = null;
+      if (this.activeBeltRoutePreview?.kind === 'optimize') {
+        this.activeBeltRoutePreview = null;
+      }
+    } else if (mode === 'optimize') {
+      this.activeBeltCleanupPreview = null;
+      this.beltPlannerStartSnap = null;
+      this.beltPlannerEndSnap = null;
+      this.suggestOptimalBeltsForInspected();
+    } else if (mode === 'cleanup') {
+      this.beltPlannerStartSnap = null;
+      this.beltPlannerEndSnap = null;
+      this.activeBeltRoutePreview = null;
+    }
+  }
+
+  public clearBeltPlannerPreviews(): void {
+    this.beltPlannerStartSnap = null;
+    this.beltPlannerEndSnap = null;
+    this.activeBeltRoutePreview = null;
+    this.activeBeltCleanupPreview = null;
+    this.beltOptimizeCheckedClean = false;
+  }
+
+  public resetBeltPlannerStart(): void {
+    this.beltPlannerStartSnap = null;
+    this.beltPlannerEndSnap = null;
+    this.activeBeltRoutePreview = null;
+  }
+
+  public setBeltNetworkScope(scope: BeltNetworkScope): BeltNetworkHighlightState {
+    this.beltNetworkScope = scope;
+    this.invalidateBeltNetworkCache();
+    return this.getActiveBeltNetworkHighlight();
+  }
+
+  public setBeltNetworkFilterItem(itemId: CapytorioItemId | null): BeltNetworkHighlightState {
+    this.beltNetworkFilterItemId = itemId;
+    this.invalidateBeltNetworkCache();
+    return this.getActiveBeltNetworkHighlight();
+  }
+
+  public setBeltPlannerOptions(patch: {
+    tierMode?: BeltPlannerTierMode;
+    replaceExisting?: boolean;
+    ghostMode?: boolean;
+    chainMode?: boolean;
+    elbowBias?: BeltPlannerElbowBias;
+    fixBroken?: boolean;
+    removeUnused?: boolean;
+    keepBeltsWithItems?: boolean;
+    pruneDeadEndSpurs?: boolean;
+  }): void {
+    let routeChanged = false;
+    let cleanupSummaryChanged = false;
+    let cleanupReanalyze = false;
+
+    if (patch.tierMode !== undefined && patch.tierMode !== this.beltPlannerTierMode) {
+      this.beltPlannerTierMode = patch.tierMode;
+      routeChanged = true;
+    }
+    if (
+      patch.replaceExisting !== undefined &&
+      patch.replaceExisting !== this.beltPlannerReplaceExisting
+    ) {
+      this.beltPlannerReplaceExisting = patch.replaceExisting;
+      routeChanged = true;
+    }
+    if (patch.ghostMode !== undefined && patch.ghostMode !== this.beltPlannerGhostMode) {
+      this.beltPlannerGhostMode = patch.ghostMode;
+      routeChanged = true;
+    }
+    if (patch.chainMode !== undefined && patch.chainMode !== this.beltPlannerChainMode) {
+      this.beltPlannerChainMode = patch.chainMode;
+    }
+    if (patch.elbowBias !== undefined && patch.elbowBias !== this.beltPlannerElbowBias) {
+      this.beltPlannerElbowBias = patch.elbowBias;
+      routeChanged = true;
+    }
+    if (patch.fixBroken !== undefined && patch.fixBroken !== this.beltCleanupFixBroken) {
+      this.beltCleanupFixBroken = patch.fixBroken;
+      cleanupSummaryChanged = true;
+    }
+    if (patch.removeUnused !== undefined && patch.removeUnused !== this.beltCleanupRemoveUnused) {
+      this.beltCleanupRemoveUnused = patch.removeUnused;
+      cleanupSummaryChanged = true;
+    }
+    if (
+      patch.keepBeltsWithItems !== undefined &&
+      patch.keepBeltsWithItems !== this.beltCleanupKeepBeltsWithItems
+    ) {
+      this.beltCleanupKeepBeltsWithItems = patch.keepBeltsWithItems;
+      cleanupSummaryChanged = true;
+    }
+    if (
+      patch.pruneDeadEndSpurs !== undefined &&
+      patch.pruneDeadEndSpurs !== this.beltCleanupPruneSpurs
+    ) {
+      this.beltCleanupPruneSpurs = patch.pruneDeadEndSpurs;
+      cleanupReanalyze = true;
+    }
+
+    if (routeChanged) {
+      if (this.activeBeltRoutePreview?.kind === 'optimize') {
+        this.suggestOptimalBeltsForInspected();
+      } else if (this.beltPlannerStartSnap && this.beltPlannerEndSnap) {
+        this.activeBeltRoutePreview = planBeltRoute(
+          this.getBeltPlannerEngineView(),
+          this.beltPlannerStartSnap,
+          this.beltPlannerEndSnap,
+          {
+            tierMode: this.beltPlannerTierMode,
+            replaceExisting: this.beltPlannerReplaceExisting,
+            forceGhost: this.beltPlannerGhostMode,
+            elbowBias: this.beltPlannerElbowBias,
+            locked: Boolean(this.activeBeltRoutePreview?.locked),
+          }
+        );
+      }
+    }
+
+    if (cleanupReanalyze && this.activeBeltCleanupPreview) {
+      this.activeBeltCleanupPreview = analyzeBeltCleanupArea(
+        this.getBeltPlannerEngineView(),
+        this.activeBeltCleanupPreview.area,
+        {
+          fixBroken: this.beltCleanupFixBroken,
+          removeUnused: this.beltCleanupRemoveUnused,
+          keepBeltsWithItems: this.beltCleanupKeepBeltsWithItems,
+          pruneDeadEndSpurs: this.beltCleanupPruneSpurs,
+        }
+      );
+    } else if (cleanupSummaryChanged && this.activeBeltCleanupPreview) {
+      this.activeBeltCleanupPreview = {
+        ...this.activeBeltCleanupPreview,
+        fixBroken: this.beltCleanupFixBroken,
+        removeUnused: this.beltCleanupRemoveUnused,
+        keepBeltsWithItems: this.beltCleanupKeepBeltsWithItems,
+        pruneDeadEndSpurs: this.beltCleanupPruneSpurs,
+        summary: recomputeBeltCleanupSummary(
+          this.activeBeltCleanupPreview.findings,
+          this.beltCleanupFixBroken,
+          this.beltCleanupRemoveUnused,
+          this.beltCleanupKeepBeltsWithItems
+        ),
+      };
+    }
+  }
+
+  public setBeltPlannerStartAt(gx: number, gz: number): BeltEndpointSnap {
+    const snap = resolveBeltEndpointSnap(
+      this.getBeltPlannerEngineView(),
+      gx,
+      gz,
+      'start',
+      this.beltPlannerEndSnap
+    );
+    this.beltPlannerStartSnap = snap;
+    this.beltPlannerEndSnap = null;
+    this.activeBeltRoutePreview = null;
+    return snap;
+  }
+
+  public previewBeltPlannerEndAt(
+    gx: number,
+    gz: number,
+    forceGhost?: boolean,
+    allowWhileLocked = false
+  ): BeltRoutePreview | null {
+    if (!this.beltPlannerStartSnap) return null;
+    if (this.activeBeltRoutePreview?.locked && !allowWhileLocked) {
+      return this.activeBeltRoutePreview;
+    }
+    const view = this.getBeltPlannerEngineView();
+    // Re-resolve start snap if anchored on a machine so perimeter tile faces the hovered target
+    const startSnap =
+      this.beltPlannerStartSnap.sourceKind === 'machine' &&
+      this.beltPlannerStartSnap.sourceMachineId !== undefined
+        ? this.resolveMachineSnapById(this.beltPlannerStartSnap.sourceMachineId, 'start', { gx, gz }) ??
+          this.beltPlannerStartSnap
+        : this.beltPlannerStartSnap;
+    const endSnap = resolveBeltEndpointSnap(view, gx, gz, 'end', startSnap);
+    this.beltPlannerEndSnap = endSnap;
+    const preview = planBeltRoute(view, startSnap, endSnap, {
+      tierMode: this.beltPlannerTierMode,
+      replaceExisting: this.beltPlannerReplaceExisting,
+      forceGhost: Boolean(forceGhost ?? this.beltPlannerGhostMode),
+      elbowBias: this.beltPlannerElbowBias,
+      locked: false,
+    });
+    this.activeBeltRoutePreview = preview;
+    return preview;
+  }
+
+  public lockBeltPlannerEndAt(
+    gx: number,
+    gz: number,
+    forceGhost?: boolean
+  ): BeltRoutePreview | null {
+    if (!this.beltPlannerStartSnap) return null;
+    const view = this.getBeltPlannerEngineView();
+    const startSnap =
+      this.beltPlannerStartSnap.sourceKind === 'machine' &&
+      this.beltPlannerStartSnap.sourceMachineId !== undefined
+        ? this.resolveMachineSnapById(this.beltPlannerStartSnap.sourceMachineId, 'start', { gx, gz }) ??
+          this.beltPlannerStartSnap
+        : this.beltPlannerStartSnap;
+    this.beltPlannerStartSnap = startSnap;
+    const endSnap = resolveBeltEndpointSnap(view, gx, gz, 'end', startSnap);
+    this.beltPlannerEndSnap = endSnap;
+    const preview = planBeltRoute(view, startSnap, endSnap, {
+      tierMode: this.beltPlannerTierMode,
+      replaceExisting: this.beltPlannerReplaceExisting,
+      forceGhost: Boolean(forceGhost ?? this.beltPlannerGhostMode),
+      elbowBias: this.beltPlannerElbowBias,
+      locked: true,
+    });
+    this.activeBeltRoutePreview = preview;
+    return preview;
+  }
+
+  private resolveMachineSnapById(
+    machineId: number,
+    role: 'start' | 'end',
+    counterpart: { gx: number; gz: number }
+  ): BeltEndpointSnap | null {
+    for (const m of this.machines.values()) {
+      if (m.id === machineId) {
+        return resolveBeltEndpointSnap(
+          this.getBeltPlannerEngineView(),
+          m.gx,
+          m.gz,
+          role,
+          counterpart
+        );
+      }
+    }
+    return null;
+  }
+
+  public cycleBeltPlannerElbowBias(): BeltPlannerElbowBias {
+    const next: BeltPlannerElbowBias =
+      this.beltPlannerElbowBias === 'auto'
+        ? 'x'
+        : this.beltPlannerElbowBias === 'x'
+          ? 'z'
+          : 'auto';
+    this.setBeltPlannerOptions({ elbowBias: next });
+    return next;
+  }
+
+  public swapBeltPlannerEndpoints(): BeltRoutePreview | null {
+    if (!this.beltPlannerStartSnap || !this.beltPlannerEndSnap) return null;
+    const prevStart = this.beltPlannerStartSnap;
+    const prevEnd = this.beltPlannerEndSnap;
+    this.beltPlannerStartSnap = { ...prevEnd, dir: null };
+    this.beltPlannerEndSnap = { ...prevStart, dir: null };
+    const preview = planBeltRoute(
+      this.getBeltPlannerEngineView(),
+      this.beltPlannerStartSnap,
+      this.beltPlannerEndSnap,
+      {
+        tierMode: this.beltPlannerTierMode,
+        replaceExisting: this.beltPlannerReplaceExisting,
+        forceGhost: this.beltPlannerGhostMode,
+        elbowBias: this.beltPlannerElbowBias,
+        locked: true,
+      }
+    );
+    this.activeBeltRoutePreview = preview;
+    return preview;
+  }
+
+  public suggestOptimalBeltsForInspected(): BeltRoutePreview | null {
+    const highlight = this.getActiveBeltNetworkHighlight();
+    if (!highlight.active) {
+      this.activeBeltRoutePreview = null;
+      this.beltOptimizeCheckedClean = false;
+      return null;
+    }
+    const suggestion = suggestOptimalBeltNetworkGhosts(
+      this.getBeltPlannerEngineView(),
+      highlight,
+      {
+        tierMode: this.beltPlannerTierMode,
+        forceGhost: this.beltPlannerGhostMode,
+      }
+    );
+    this.activeBeltRoutePreview = suggestion;
+    this.beltOptimizeCheckedClean = suggestion === null;
+    if (suggestion) {
+      this.beltPlannerStartSnap = suggestion.startSnap;
+      this.beltPlannerEndSnap = suggestion.endSnap;
+    }
+    return suggestion;
+  }
+
+  public startRerouteFromInspectedBelt(): BeltEndpointSnap | null {
+    const inspected = this.inspectedKey ? this.machines.get(this.inspectedKey) : undefined;
+    let source: CapytorioMachine | undefined;
+    if (inspected && isBeltNetworkTransportMachine(inspected)) {
+      source = inspected;
+    } else if (this.tracedBeltMachineIds.length > 0) {
+      source = this.findMachineById(this.tracedBeltMachineIds[0]);
+    }
+    if (!source || !isBeltNetworkTransportMachine(source)) return null;
+    this.beltPlannerMode = 'route';
+    this.activeBeltCleanupPreview = null;
+    return this.setBeltPlannerStartAt(source.gx, source.gz);
+  }
+
+  public analyzeBeltCleanupInBox(
+    gxA: number,
+    gzA: number,
+    gxB: number,
+    gzB: number
+  ): BeltCleanupPreview {
+    const area: BeltCleanupSelectionArea = {
+      kind: 'box',
+      minGx: Math.min(Math.round(gxA), Math.round(gxB)),
+      maxGx: Math.max(Math.round(gxA), Math.round(gxB)),
+      minGz: Math.min(Math.round(gzA), Math.round(gzB)),
+      maxGz: Math.max(Math.round(gzA), Math.round(gzB)),
+    };
+    const preview = analyzeBeltCleanupArea(this.getBeltPlannerEngineView(), area, {
+      fixBroken: this.beltCleanupFixBroken,
+      removeUnused: this.beltCleanupRemoveUnused,
+      keepBeltsWithItems: this.beltCleanupKeepBeltsWithItems,
+      pruneDeadEndSpurs: this.beltCleanupPruneSpurs,
+    });
+    this.activeBeltCleanupPreview = preview;
+    return preview;
+  }
+
+  public analyzeBeltCleanupInPolygon(
+    points: Array<{ gx: number; gz: number }>
+  ): BeltCleanupPreview {
+    const area: BeltCleanupSelectionArea = {
+      kind: 'polygon',
+      points: points.map((p) => ({ gx: p.gx, gz: p.gz })),
+    };
+    const preview = analyzeBeltCleanupArea(this.getBeltPlannerEngineView(), area, {
+      fixBroken: this.beltCleanupFixBroken,
+      removeUnused: this.beltCleanupRemoveUnused,
+      keepBeltsWithItems: this.beltCleanupKeepBeltsWithItems,
+      pruneDeadEndSpurs: this.beltCleanupPruneSpurs,
+    });
+    this.activeBeltCleanupPreview = preview;
+    return preview;
+  }
+
+  /**
+   * Scans every belt, underground belt, and splitter on the current surface in one click.
+   */
+  public analyzeBeltCleanupSurface(): BeltCleanupPreview {
+    let minGx = Infinity;
+    let maxGx = -Infinity;
+    let minGz = Infinity;
+    let maxGz = -Infinity;
+    for (const m of this.machines.values()) {
+      if (!isBeltNetworkTransportMachine(m)) continue;
+      if (m.gx < minGx) minGx = m.gx;
+      if (m.gx + 1 > maxGx) maxGx = m.gx + 1;
+      if (m.gz < minGz) minGz = m.gz;
+      if (m.gz + 1 > maxGz) maxGz = m.gz + 1;
+    }
+    if (!Number.isFinite(minGx)) {
+      return this.analyzeBeltCleanupInBox(0, 0, 0, 0);
+    }
+    return this.analyzeBeltCleanupInBox(minGx, minGz, maxGx, maxGz);
+  }
+
+  private setMachineDirectionInPlaceForBeltRepair(
+    m: CapytorioMachine,
+    targetDir: CapytorioDirection
+  ): boolean {
+    if (m.dir === targetDir) return false;
+    const beforeSnap = this.snapshotMachineForUndo(m);
+    this.unregisterMachineOccupancy(m);
+    m.dir = targetDir;
+    if (m.beltItems.length > 0) {
+      this.clearTransientBeltItemGlide(m);
+    }
+    this.registerMachineOccupancy(m);
+    this.topologyRevision++;
+    const resolved = resolveCapytorioPlaceableSpec(m.variantItemId ?? m.type);
+    this.recordHistoryDelta(
+      `Repair ${resolved?.shortName ?? CAPYTORIO_MACHINE_SPECS[m.type].shortName}`,
+      m.gx,
+      m.gz,
+      beforeSnap,
+      this.snapshotMachineForUndo(m)
+    );
+    return true;
+  }
+
+  /**
+   * Atomically commits the active Belt Planner route or suggested optimal replacement:
+   * - Rescues all belt items + 100% refunds demolished belts into pocket (via `demolishAt`)
+   * - Builds every planned belt/underground tile using pocket + refunded stock
+   * - Falls back to visible `botNetwork.pendingGhosts` when short on stock or in Ghost Mode
+   * - Wrapped in a single `Ctrl+Z` Undo batch.
+   */
+  public commitBeltPlannerPreview(forceGhostOverride?: boolean): {
+    ok: boolean;
+    placedCount: number;
+    ghostCount: number;
+    removedCount: number;
+    rescuedItemCount: number;
+    reason?: string;
+  } {
+    const preview = this.activeBeltRoutePreview;
+    if (!preview || !preview.valid || preview.pieces.length === 0) {
+      return {
+        ok: false,
+        placedCount: 0,
+        ghostCount: 0,
+        removedCount: 0,
+        rescuedItemCount: 0,
+        reason: preview?.reason ?? 'No valid belt route preview to apply',
+      };
+    }
+
+    const forceGhost = Boolean(forceGhostOverride || preview.forceGhost || this.beltPlannerGhostMode);
+    let removedCount = 0;
+    let rescuedItemCount = 0;
+    let placedCount = 0;
+    let ghostCount = 0;
+
+    // Resolve machines scheduled for replacement before demolishing
+    const toRemove: CapytorioMachine[] = [];
+    if (preview.removeMachineIds.length > 0) {
+      const idSet = new Set<number>(preview.removeMachineIds);
+      for (const m of this.machines.values()) {
+        if (idSet.has(m.id)) {
+          toRemove.push(m);
+        }
+      }
+    }
+
+    const batchLabel =
+      preview.kind === 'optimize' ? 'Optimize Belt Network' : 'Build Planned Belt Route';
+    this.beginHistoryBatch(batchLabel);
+
+    // 1. Demolish superseded belts/tunnels (100% refunds building + rescues all beltItems to pocket)
+    if (!forceGhost) {
+      for (let i = 0; i < toRemove.length; i++) {
+        const rm = toRemove[i];
+        for (let b = 0; b < rm.beltItems.length; b++) {
+          rescuedItemCount += rm.beltItems[b].stackCount ?? 1;
+        }
+        if (this.demolishAt(rm.gx, rm.gz)) {
+          removedCount++;
+        }
+      }
+    }
+
+    // 2. Place planned pieces (or queue visible construction ghosts if Ghost Mode / short on stock)
+    for (let i = 0; i < preview.pieces.length; i++) {
+      const piece = preview.pieces[i];
+      const occ = this.getMachineAt(piece.gx, piece.gz);
+
+      if (occ) {
+        const curTool = (occ.variantItemId ??
+          (occ.type === 'tunnel' ? 'underground_belt' : 'transport_belt')) as CapytorioItemId;
+        if (curTool === piece.toolId && occ.dir === piece.dir) {
+          continue;
+        }
+        if (forceGhost) {
+          // In pure ghost mode, mark existing differing belt for deconstruction + queue replacement ghost
+          if (occ.type === 'belt' || occ.type === 'tunnel') {
+            occ.markedForDeconstruction = true;
+            this.botNetwork.addConstructionGhost({
+              gx: piece.gx,
+              gz: piece.gz,
+              toolId: piece.toolId,
+              dir: piece.dir,
+            });
+            ghostCount++;
+          }
+          continue;
+        }
+        if (occ.type === 'belt' || occ.type === 'tunnel') {
+          if (curTool === piece.toolId) {
+            if (this.setMachineDirectionInPlaceForBeltRepair(occ, piece.dir)) {
+              placedCount++;
+            }
+            continue;
+          }
+          for (let b = 0; b < occ.beltItems.length; b++) {
+            rescuedItemCount += occ.beltItems[b].stackCount ?? 1;
+          }
+          if (this.demolishAt(occ.gx, occ.gz)) {
+            removedCount++;
+          }
+        }
+      }
+
+      if (forceGhost) {
+        this.botNetwork.addConstructionGhost({
+          gx: piece.gx,
+          gz: piece.gz,
+          toolId: piece.toolId,
+          dir: piece.dir,
+        });
+        ghostCount++;
+        continue;
+      }
+
+      const hasStock = this.freeBuildMode || this.getPocketItemCount(piece.toolId) >= 1;
+      if (hasStock) {
+        const res = this.placeMachine(piece.toolId, piece.gx, piece.gz, piece.dir);
+        if (res.ok) {
+          placedCount++;
+        } else {
+          this.botNetwork.addConstructionGhost({
+            gx: piece.gx,
+            gz: piece.gz,
+            toolId: piece.toolId,
+            dir: piece.dir,
+          });
+          ghostCount++;
+        }
+      } else {
+        this.botNetwork.addConstructionGhost({
+          gx: piece.gx,
+          gz: piece.gz,
+          toolId: piece.toolId,
+          dir: piece.dir,
+        });
+        ghostCount++;
+      }
+    }
+
+    this.commitHistoryBatch(batchLabel);
+    this.invalidateBeltNetworkCache();
+    const committed = placedCount > 0 || ghostCount > 0 || removedCount > 0;
+    const chainEndSnap =
+      committed && this.beltPlannerChainMode && preview.kind === 'route' && preview.endSnap
+        ? { ...preview.endSnap, dir: null }
+        : null;
+    this.activeBeltRoutePreview = null;
+    this.beltPlannerStartSnap = chainEndSnap;
+    this.beltPlannerEndSnap = null;
+    if (preview.kind === 'optimize') {
+      this.beltOptimizeCheckedClean = false;
+    }
+
+    return {
+      ok: committed,
+      placedCount,
+      ghostCount,
+      removedCount,
+      rescuedItemCount,
+    };
+  }
+
+  /**
+   * Atomically upgrades all belts, underground belts, and splitters in the currently highlighted
+   * belt network to `targetTierOverride` (or the resolved next tier) in a single `Ctrl+Z` Undo batch.
+   * Preserves items on belts (rescued on tier swap), respects Ghost Mode / stock fallback, and 100% refunds old tiers.
+   */
+  public upgradeActiveBeltNetworkTier(
+    targetTierOverride?: BeltBaseTierId,
+    forceGhostOverride?: boolean
+  ): {
+    ok: boolean;
+    upgradedCount: number;
+    ghostCount: number;
+    rescuedItemCount: number;
+    targetTier: BeltBaseTierId | null;
+    reason?: string;
+  } {
+    const highlight = this.getActiveBeltNetworkHighlight();
+    if (!highlight.active || highlight.beltMachineIds.length === 0) {
+      return {
+        ok: false,
+        upgradedCount: 0,
+        ghostCount: 0,
+        rescuedItemCount: 0,
+        targetTier: null,
+        reason: 'Inspect a belt network first to upgrade its tier',
+      };
+    }
+
+    const view = this.getBeltPlannerEngineView();
+    const targetTier =
+      targetTierOverride ??
+      resolveNetworkUpgradeTargetTier(view, highlight, this.beltPlannerTierMode);
+    if (!targetTier) {
+      return {
+        ok: false,
+        upgradedCount: 0,
+        ghostCount: 0,
+        rescuedItemCount: 0,
+        targetTier: null,
+        reason: 'Belt network is already at Turbo tier',
+      };
+    }
+
+    const idSet = new Set<number>(highlight.beltMachineIds);
+    const targets: CapytorioMachine[] = [];
+    for (const m of this.machines.values()) {
+      if (!idSet.has(m.id) || !isBeltNetworkTransportMachine(m)) continue;
+      const desired = mapTransportMachineToTierTool(
+        m.type as 'belt' | 'tunnel' | 'splitter',
+        targetTier
+      );
+      const current = (m.variantItemId ??
+        (m.type === 'tunnel'
+          ? 'underground_belt'
+          : m.type === 'splitter'
+            ? 'splitter'
+            : 'transport_belt')) as CapytorioItemId;
+      if (current !== desired) {
+        targets.push(m);
+      }
+    }
+
+    if (targets.length === 0) {
+      return {
+        ok: false,
+        upgradedCount: 0,
+        ghostCount: 0,
+        rescuedItemCount: 0,
+        targetTier,
+        reason: 'All belts in this network already match the selected tier',
+      };
+    }
+
+    const forceGhost = Boolean(forceGhostOverride || this.beltPlannerGhostMode);
+    const prevInspectedKey = this.inspectedKey;
+    const prevTracedCoords: Array<{ gx: number; gz: number }> = [];
+    for (let i = 0; i < this.tracedBeltMachineIds.length; i++) {
+      const tm = this.findMachineById(this.tracedBeltMachineIds[i]);
+      if (tm) prevTracedCoords.push({ gx: tm.gx, gz: tm.gz });
+    }
+
+    let upgradedCount = 0;
+    let ghostCount = 0;
+    let rescuedItemCount = 0;
+
+    this.beginHistoryBatch('Upgrade Belt Network Tier');
+
+    for (let i = 0; i < targets.length; i++) {
+      const m = targets[i];
+      const desired = mapTransportMachineToTierTool(
+        m.type as 'belt' | 'tunnel' | 'splitter',
+        targetTier
+      );
+
+      if (forceGhost) {
+        m.markedForDeconstruction = true;
+        this.botNetwork.addConstructionGhost({
+          gx: m.gx,
+          gz: m.gz,
+          toolId: desired,
+          dir: m.dir,
+        });
+        ghostCount++;
+        continue;
+      }
+
+      const hasStock = this.freeBuildMode || this.getPocketItemCount(desired) >= 1;
+      if (!hasStock) {
+        m.markedForDeconstruction = true;
+        this.botNetwork.addConstructionGhost({
+          gx: m.gx,
+          gz: m.gz,
+          toolId: desired,
+          dir: m.dir,
+        });
+        ghostCount++;
+        continue;
+      }
+
+      // Preserve splitter config & belt items cleanly across upgrade
+      const savedDir = m.dir;
+      const savedGx = m.gx;
+      const savedGz = m.gz;
+      const savedBeltItems = m.beltItems.map((bi) => ({ ...bi }));
+      const savedSplitterFilter = m.splitterFilterItem;
+      const savedSplitterIn = m.splitterInputPriority;
+      const savedSplitterOut = m.splitterOutputPriority;
+
+      if (this.demolishAt(savedGx, savedGz)) {
+        const placed = this.placeMachine(desired, savedGx, savedGz, savedDir);
+        if (placed.ok) {
+          const nextM = this.getMachineAt(savedGx, savedGz);
+          if (nextM) {
+            // Re-place rescued belt items from pocket onto the upgraded belt if still available
+            for (let b = 0; b < savedBeltItems.length; b++) {
+              const bi = savedBeltItems[b];
+              const qty = bi.stackCount ?? 1;
+              if (this.getPocketItemCount(bi.item) >= qty) {
+                this.consumePocketItem(bi.item, qty);
+                nextM.beltItems.push({ ...bi });
+              } else {
+                rescuedItemCount += qty;
+              }
+            }
+            if (
+              nextM.type === 'splitter' &&
+              (savedSplitterFilter !== undefined ||
+                savedSplitterIn !== undefined ||
+                savedSplitterOut !== undefined)
+            ) {
+              const beforeSplitterSnap = this.snapshotMachineForUndo(nextM);
+              if (savedSplitterFilter !== undefined) nextM.splitterFilterItem = savedSplitterFilter;
+              if (savedSplitterIn !== undefined) nextM.splitterInputPriority = savedSplitterIn;
+              if (savedSplitterOut !== undefined) nextM.splitterOutputPriority = savedSplitterOut;
+              this.recordHistoryDelta(
+                'Preserve Splitter Config',
+                nextM.gx,
+                nextM.gz,
+                beforeSplitterSnap,
+                this.snapshotMachineForUndo(nextM)
+              );
+            }
+          }
+          upgradedCount++;
+        } else {
+          for (let b = 0; b < savedBeltItems.length; b++) {
+            rescuedItemCount += savedBeltItems[b].stackCount ?? 1;
+          }
+          this.botNetwork.addConstructionGhost({
+            gx: savedGx,
+            gz: savedGz,
+            toolId: desired,
+            dir: savedDir,
+          });
+          ghostCount++;
+        }
+      }
+    }
+
+    this.commitHistoryBatch('Upgrade Belt Network Tier');
+
+    // Keep the player's inspector card and active 3D belt highlight anchored after upgrading
+    if (prevInspectedKey && this.machines.has(prevInspectedKey)) {
+      this.inspectedKey = prevInspectedKey;
+    }
+    if (prevTracedCoords.length > 0) {
+      const nextTracedIds: number[] = [];
+      for (let i = 0; i < prevTracedCoords.length; i++) {
+        const upgradedTraced = this.getMachineAt(prevTracedCoords[i].gx, prevTracedCoords[i].gz);
+        if (upgradedTraced && isBeltNetworkTransportMachine(upgradedTraced)) {
+          nextTracedIds.push(upgradedTraced.id);
+        }
+      }
+      this.tracedBeltMachineIds = nextTracedIds;
+      this.tracedForInspectedKey = nextTracedIds.length > 0 ? this.inspectedKey : null;
+    }
+
+    this.invalidateBeltNetworkCache();
+    this.activeBeltRoutePreview = null;
+
+    return {
+      ok: upgradedCount > 0 || ghostCount > 0,
+      upgradedCount,
+      ghostCount,
+      rescuedItemCount,
+      targetTier,
+    };
+  }
+
+  /**
+   * Atomically commits the active Area Belt Cleanup & Auto-Repair preview in a single Undo batch:
+   * - Rotates misoriented / wrong-turn / reversed / unpaired-tunnel belts in-place (preserving items)
+   * - Demolishes unused disconnected belts & optional spurs with 100% refund + item rescue (respecting `keepBeltsWithItems`)
+   */
+  public commitBeltCleanupPreview(): {
+    ok: boolean;
+    fixedCount: number;
+    removedCount: number;
+    rescuedItemCount: number;
+    reason?: string;
+  } {
+    const preview = this.activeBeltCleanupPreview;
+    if (!preview || !preview.active) {
+      return {
+        ok: false,
+        fixedCount: 0,
+        removedCount: 0,
+        rescuedItemCount: 0,
+        reason: 'No belt cleanup preview active',
+      };
+    }
+
+    const actionable = preview.findings.filter((f) => isCleanupFindingActionable(f, preview));
+    if (actionable.length === 0) {
+      this.activeBeltCleanupPreview = null;
+      return {
+        ok: false,
+        fixedCount: 0,
+        removedCount: 0,
+        rescuedItemCount: 0,
+        reason: 'No actionable belt fixes or removals selected',
+      };
+    }
+
+    const byId = new Map<number, CapytorioMachine>();
+    for (const m of this.machines.values()) {
+      byId.set(m.id, m);
+    }
+
+    let fixedCount = 0;
+    let removedCount = 0;
+    let rescuedItemCount = 0;
+
+    this.beginHistoryBatch('Belt Cleanup & Auto-Repair');
+
+    for (let i = 0; i < actionable.length; i++) {
+      const f = actionable[i];
+      const m = byId.get(f.machineId);
+      if (!m) continue;
+      if (isUnusedCleanupFindingKind(f.kind)) {
+        for (let b = 0; b < m.beltItems.length; b++) {
+          rescuedItemCount += m.beltItems[b].stackCount ?? 1;
+        }
+        if (this.demolishAt(m.gx, m.gz)) {
+          removedCount++;
+        }
+      } else if (f.suggestedDir !== undefined) {
+        if (this.setMachineDirectionInPlaceForBeltRepair(m, f.suggestedDir)) {
+          fixedCount++;
+        }
+      }
+    }
+
+    this.commitHistoryBatch('Belt Cleanup & Auto-Repair');
+    this.invalidateBeltNetworkCache();
+    this.activeBeltCleanupPreview = null;
+
+    return {
+      ok: fixedCount > 0 || removedCount > 0,
+      fixedCount,
+      removedCount,
+      rescuedItemCount,
+    };
+  }
+
+  /**
+   * Allows a player to directly click a pending belt/tunnel construction ghost to build it
+   * immediately from pocket inventory (or Free Build Mode).
+   */
+  public materializeBeltGhostAt(gx: number, gz: number): boolean {
+    const ghosts = this.botNetwork.pendingGhosts;
+    for (let i = 0; i < ghosts.length; i++) {
+      const g = ghosts[i];
+      if (g.gx !== gx || g.gz !== gz) continue;
+      const spec = resolveCapytorioPlaceableSpec(g.toolId);
+      if (!spec || (spec.baseType !== 'belt' && spec.baseType !== 'tunnel' && spec.baseType !== 'splitter')) {
+        continue;
+      }
+      if (!this.freeBuildMode && this.getPocketItemCount(g.toolId) < 1) {
+        return false;
+      }
+      const occ = this.getMachineAt(gx, gz);
+      if (occ && occ.markedForDeconstruction && (occ.type === 'belt' || occ.type === 'tunnel')) {
+        this.demolishAt(gx, gz);
+      }
+      const res = this.placeMachine(g.toolId, g.gx, g.gz, g.dir);
+      if (res.ok) {
+        ghosts.splice(i, 1);
+        this.invalidateBeltNetworkCache();
+        return true;
+      }
+      return false;
+    }
+    return false;
+  }
+
+  public getBeltPlannerUiSnapshot(): BeltPlannerUiSnapshot {
+    const rp = this.activeBeltRoutePreview;
+    const cp = this.activeBeltCleanupPreview;
+    const hl = this.getActiveBeltNetworkHighlight();
+    const view = this.getBeltPlannerEngineView();
+    const upgradeTargetTier = hl.active
+      ? resolveNetworkUpgradeTargetTier(view, hl, this.beltPlannerTierMode)
+      : null;
+    const upgradeableNetworkCount = hl.active
+      ? countUpgradeableBeltsInNetwork(view, hl, upgradeTargetTier)
+      : 0;
+
+    let optimizeStatus: BeltOptimizeStatus = 'idle';
+    if (this.beltPlannerMode === 'optimize') {
+      if (rp && rp.kind === 'optimize' && rp.valid && rp.pieces.length > 0) {
+        optimizeStatus = 'suggested';
+      } else if (!hl.active) {
+        optimizeStatus = 'no_network';
+      } else if (this.beltOptimizeCheckedClean) {
+        optimizeStatus = 'clean';
+      }
+    }
+
+    let routeTunnelCount = 0;
+    if (rp) {
+      for (let i = 0; i < rp.pieces.length; i++) {
+        if (rp.pieces[i].isTunnel) routeTunnelCount++;
+      }
+    }
+    return {
+      mode: this.beltPlannerMode,
+      tierMode: this.beltPlannerTierMode,
+      replaceExisting: this.beltPlannerReplaceExisting,
+      ghostMode: this.beltPlannerGhostMode,
+      chainMode: this.beltPlannerChainMode,
+      elbowBias: this.beltPlannerElbowBias,
+      networkScope: this.beltNetworkScope,
+      networkFilterItemId: this.beltNetworkFilterItemId,
+      hasStartSnap: this.beltPlannerStartSnap !== null,
+      startLabel: this.beltPlannerStartSnap?.label ?? null,
+      endLabel: this.beltPlannerEndSnap?.label ?? null,
+      hasRoutePreview: rp !== null,
+      routePreviewKind: rp?.kind ?? null,
+      routePreviewValid: rp?.valid ?? true,
+      routePreviewLocked: Boolean(rp?.locked),
+      routePreviewReason: rp?.reason ?? null,
+      routePreviewIsGhost: Boolean(rp?.isGhostPlan),
+      routePreviewAffordable: Boolean(rp?.affordable ?? true),
+      routePieceCount: rp?.pieces.length ?? 0,
+      routeTunnelCount,
+      routeRemoveCount: rp?.removeMachineIds.length ?? 0,
+      routeNetBelts: rp?.netBelts ?? 0,
+      routeNetUndergrounds: rp?.netUndergrounds ?? 0,
+      routeMissingBelts: rp?.missingBelts ?? 0,
+      routeMissingUndergrounds: rp?.missingUndergrounds ?? 0,
+      routeSavingsTiles: rp?.savingsTiles ?? 0,
+      routeSavingsTurns: rp?.savingsTurns ?? 0,
+      routeFixedBrokenCount: rp?.fixedBrokenCount ?? 0,
+      optimizeStatus,
+      activeNetworkBeltCount: hl.active ? hl.beltMachineIds.length : 0,
+      upgradeableNetworkCount,
+      upgradeTargetTier,
+      hasCleanupPreview: cp !== null && cp.active,
+      cleanupFixBroken: this.beltCleanupFixBroken,
+      cleanupRemoveUnused: this.beltCleanupRemoveUnused,
+      cleanupKeepBeltsWithItems: this.beltCleanupKeepBeltsWithItems,
+      cleanupPruneSpurs: this.beltCleanupPruneSpurs,
+      cleanupSummary: cp ? cp.summary : null,
+    };
   }
 
   public hydrateSharedPlayer(

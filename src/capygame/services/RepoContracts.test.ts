@@ -2172,10 +2172,12 @@ test('Capytorio HUD layout, control wiring, touch action pills, and drawer scrol
   assert.ok(remoteSrc.includes('{isActivelyRemoteViewing && ('));
   assert.ok(remoteSrc.includes('{platforms.length > 0 && ('));
 
-  // Quickbar status line removed; Inspect/Pipette toggle & FREE badge wired
+  // Quickbar status line removed; 3-mode Inspect/Pipette/Unselected cycle & FREE badge wired
   assert.equal(quickbarSrc.includes('data-testid="capytorio-selected-status-bar"'), false);
   assert.ok(quickbarSrc.includes('data-testid="capytorio-quickbar-free-badge"'));
-  assert.ok(quickbarSrc.includes("data-inspect-mode={inspectPipetteMode ? 'inspect_pipette' : 'inspect'}"));
+  assert.ok(quickbarSrc.includes('data-inspect-mode={inspectMode}'));
+  assert.ok(quickbarSrc.includes("isUnselectedMoveMode\n                  ? 'unselected'"));
+  assert.ok(quickbarSrc.includes('onCycleInspectMode'));
 
   // Controller clears copy/paste on Q & inspect, and steps WASD smart drag without pointermove
   assert.ok(ctrlSrc.includes("label: 'Cleared copy / paste mode'"));

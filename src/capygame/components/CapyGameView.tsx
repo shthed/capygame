@@ -1299,6 +1299,7 @@ export const CapyGameView: React.FC = () => {
       | 'tile_paint_drag'
       | 'smart_belt'
       | 'reorient_belt'
+      | 'belt_route'
       | 'demolish'
       | 'select_box'
       | 'select_lasso'
@@ -1691,6 +1692,21 @@ export const CapyGameView: React.FC = () => {
     | 'onConfirmRailGhost'
     | 'onRotateRailGhost'
     | 'onCancelRailPlanner'
+    | 'onSetBeltPlannerMode'
+    | 'onSetBeltNetworkScope'
+    | 'onSetBeltNetworkFilterItem'
+    | 'onSetBeltPlannerOptions'
+    | 'onSuggestOptimalBelts'
+    | 'onStartBeltReroute'
+    | 'onResetBeltPlannerStart'
+    | 'onTraceMachineBelts'
+    | 'onUpgradeBeltNetworkTier'
+    | 'onScanBeltCleanupScreen'
+    | 'onScanBeltCleanupSurface'
+    | 'onCycleBeltPlannerElbow'
+    | 'onSwapBeltPlannerEndpoints'
+    | 'onConfirmBeltPlanner'
+    | 'onCancelBeltPlanner'
     | 'onSetTrainMode'
     | 'onSetTrainGroup'
     | 'onApplyTrainQuickPreset'
@@ -1945,7 +1961,7 @@ export const CapyGameView: React.FC = () => {
         setIsSettingsOpen(true);
       },
       onSelectTool: (toolId, promoteToRecent = false) => {
-        if (toolId !== 'mine' && toolId !== 'demolish') {
+        if (toolId !== 'mine' && toolId !== 'demolish' && toolId !== 'none') {
           lastCapytorioMachineRef.current = toolId;
         }
         managerRef.current?.setCapytorioTool(toolId, promoteToRecent);
@@ -1956,6 +1972,16 @@ export const CapyGameView: React.FC = () => {
           enabled
             ? 'Inspect / Pipette mode — tap a building in inventory to pipette it'
             : 'Inspect mode — tap tiles or buildings to inspect'
+        );
+      },
+      onCycleInspectMode: () => {
+        const mode = managerRef.current?.cycleCapytorioInspectMode() ?? 'inspect';
+        showToast(
+          mode === 'unselected'
+            ? 'Move mode (no tool active) — drag or tap to walk without inspecting'
+            : mode === 'inspect_pipette'
+              ? 'Inspect / Pipette mode — tap a building in inventory to pipette it'
+              : 'Inspect mode — tap tiles or buildings to inspect'
         );
       },
       onMineTileAt: (gx, gz) => {
@@ -2537,6 +2563,83 @@ export const CapyGameView: React.FC = () => {
         const cancelled = managerRef.current?.cancelCapytorioRailGhostPlanner();
         if (cancelled) {
           showToast('Rail preview cancelled');
+        }
+      },
+      onSetBeltPlannerMode: (mode) => {
+        const next = managerRef.current?.setCapytorioBeltPlannerMode(mode) ?? 'off';
+        if (next === 'route') {
+          showToast('Belt Planner: click Start (tile, belt, or machine) then End goal');
+        } else if (next === 'optimize') {
+          showToast('Belt Optimizer: inspect any belt to preview optimal replacement ghosts');
+        } else if (next === 'cleanup') {
+          showToast('Belt Cleanup / Fix: drag Box or Lasso to preview fixes & unused removals');
+        } else {
+          showToast('Belt Planner closed');
+        }
+      },
+      onSetBeltNetworkScope: (scope) => {
+        managerRef.current?.setCapytorioBeltNetworkScope(scope);
+        showToast(
+          scope === 'all_map'
+            ? 'Highlighting all belts across map carrying the same item(s)'
+            : 'Highlighting connected belt network only'
+        );
+      },
+      onSetBeltNetworkFilterItem: (itemId) => {
+        managerRef.current?.setCapytorioBeltNetworkFilterItem(itemId);
+      },
+      onSetBeltPlannerOptions: (patch) => {
+        managerRef.current?.setCapytorioBeltPlannerOptions(patch);
+      },
+      onSuggestOptimalBelts: () => {
+        const res = managerRef.current?.suggestCapytorioOptimalBelts();
+        if (res?.message) showToast(res.message);
+      },
+      onStartBeltReroute: () => {
+        const res = managerRef.current?.startCapytorioBeltRerouteFromInspected();
+        if (res?.ok) {
+          showToast(`Re-routing from ${res.label} — tap or drag to End goal`);
+        }
+      },
+      onResetBeltPlannerStart: () => {
+        if (managerRef.current?.resetCapytorioBeltPlannerStart()) {
+          showToast('Belt Start reset — tap or drag a fresh Start tile');
+        }
+      },
+      onTraceMachineBelts: () => {
+        const res = managerRef.current?.traceCapytorioBeltsForInspectedMachine();
+        if (res?.message) showToast(res.message);
+      },
+      onUpgradeBeltNetworkTier: () => {
+        const res = managerRef.current?.upgradeCapytorioBeltNetworkTier();
+        if (res?.message) showToast(res.message);
+      },
+      onScanBeltCleanupScreen: () => {
+        const res = managerRef.current?.scanCapytorioBeltCleanupVisibleScreen();
+        if (res?.message) showToast(res.message);
+      },
+      onScanBeltCleanupSurface: () => {
+        const res = managerRef.current?.scanCapytorioBeltCleanupSurface();
+        if (res?.message) showToast(res.message);
+      },
+      onCycleBeltPlannerElbow: () => {
+        const bias = managerRef.current?.cycleCapytorioBeltPlannerElbow();
+        if (bias) {
+          showToast(`Belt route elbow preference: ${bias.toUpperCase()}`);
+        }
+      },
+      onSwapBeltPlannerEndpoints: () => {
+        if (managerRef.current?.swapCapytorioBeltPlannerEndpoints()) {
+          showToast('Swapped Belt Planner Start and End');
+        }
+      },
+      onConfirmBeltPlanner: () => {
+        const res = managerRef.current?.confirmCapytorioBeltPlanner();
+        if (res?.message) showToast(res.message);
+      },
+      onCancelBeltPlanner: () => {
+        if (managerRef.current?.cancelCapytorioBeltPlanner()) {
+          showToast('Belt Planner cleared');
         }
       },
       onSetTrainMode: (trainId, mode) => {
@@ -3830,6 +3933,19 @@ export const CapyGameView: React.FC = () => {
             ) {
               return;
             }
+            if (
+              curCapytorioSnap?.beltPlanner &&
+              curCapytorioSnap.beltPlanner.mode !== 'off' &&
+              (curCapytorioSnap.beltPlanner.hasRoutePreview ||
+                curCapytorioSnap.beltPlanner.hasCleanupPreview)
+            ) {
+              e.preventDefault();
+              const res = managerRef.current.confirmCapytorioBeltPlanner(
+                e.shiftKey ? true : undefined
+              );
+              if (res.message) showToast(res.message);
+              return;
+            }
             const wasEmbarked = Boolean(
               curCapytorioSnap?.embarkedVehicle || curCapytorioSnap?.embarkedTrain
             );
@@ -3905,6 +4021,19 @@ export const CapyGameView: React.FC = () => {
             showToast('Deconstruct tool — toggle Buildings, Trees, or Ground items and drag');
             return;
           }
+          if (e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat && key === 'b') {
+            e.preventDefault();
+            const curMode = curCapytorioSnap?.beltPlanner?.mode ?? 'off';
+            const next = managerRef.current.setCapytorioBeltPlannerMode(
+              curMode === 'off' ? 'route' : 'off'
+            );
+            showToast(
+              next === 'route'
+                ? 'Belt Planner: click Start (tile, belt, or machine) then End goal'
+                : 'Belt Planner closed'
+            );
+            return;
+          }
           if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.repeat && key === 'f') {
             e.preventDefault();
             setCapytorioMapSearchOpen(true);
@@ -3920,6 +4049,13 @@ export const CapyGameView: React.FC = () => {
             }
           } else if (key === 'r' && !e.repeat) {
             const snapBefore = curCapytorioSnap;
+            if (snapBefore?.beltPlanner?.mode === 'route') {
+              const bias = managerRef.current.cycleCapytorioBeltPlannerElbow();
+              if (bias) {
+                showToast(`Belt route elbow preference: ${bias.toUpperCase()}`);
+                return;
+              }
+            }
             if (
               snapBefore &&
               (snapBefore.railGhostLocked ||
@@ -3943,6 +4079,7 @@ export const CapyGameView: React.FC = () => {
             const holdingPlaceable = Boolean(
               snapBefore &&
                 curClip?.toolState === 'off' &&
+                snapBefore.selectedTool !== 'none' &&
                 snapBefore.selectedTool !== 'mine' &&
                 snapBefore.selectedTool !== 'inspect' &&
                 snapBefore.selectedTool !== 'demolish' &&
@@ -4135,11 +4272,8 @@ export const CapyGameView: React.FC = () => {
             }
           }
           setFreeMouselookActive(false);
-          if (managerRef.current.cancelCapytorioRailGhostPlanner()) {
-            e.preventDefault();
-            showToast('Rail preview cancelled');
-            return;
-          }
+          if (managerRef.current.cancelCapytorioRailGhostPlanner()) { e.preventDefault(); showToast('Rail preview cancelled'); return; }
+          if (managerRef.current.cancelCapytorioBeltPlanner()) { e.preventDefault(); showToast('Belt Planner cleared'); return; }
           managerRef.current.cancelBuildingPlacementGhost();
           if (
             managerRef.current.getCapytorioSnapshot() &&
@@ -4893,6 +5027,67 @@ export const CapyGameView: React.FC = () => {
       }
 
       if (clipState === 'off') {
+        const beltPlanMode = cSnap.beltPlanner?.mode ?? 'off';
+        if (beltPlanMode !== 'off') {
+          if (pointerType === 'mouse' && e.button === 2) {
+            if (managerRef.current.cancelCapytorioBeltPlanner()) {
+              pointerGestureRef.current.pointerId = null;
+              showToast('Belt Planner cleared');
+              return;
+            }
+          }
+          if (
+            beltPlanMode === 'route' &&
+            (pointerType !== 'mouse' || e.button === 0)
+          ) {
+            const hit = managerRef.current.raycastCapytorioGridFloat(ndcX, ndcY);
+            if (hit) {
+              capytorioDragRef.current.active = true;
+              capytorioDragRef.current.mode = 'belt_route';
+              capytorioDragRef.current.originNdcX = ndcX;
+              capytorioDragRef.current.originNdcY = ndcY;
+              capytorioDragRef.current.currentNdcX = ndcX;
+              capytorioDragRef.current.currentNdcY = ndcY;
+              capytorioDragRef.current.startGx = hit.gx;
+              capytorioDragRef.current.startGz = hit.gz;
+              capytorioDragRef.current.lastGx = hit.gx;
+              capytorioDragRef.current.lastGz = hit.gz;
+              capytorioDragRef.current.placedAny = false;
+              capytorioDragRef.current.worldMoved = false;
+              return;
+            }
+          }
+          if (
+            beltPlanMode === 'cleanup' &&
+            (pointerType !== 'mouse' || e.button === 0)
+          ) {
+            const hit = managerRef.current.raycastCapytorioGridFloat(ndcX, ndcY);
+            if (hit) {
+              const selShape = cSnap.clipboard.selectionShape === 'lasso' ? 'select_lasso' : 'select_box';
+              capytorioDragRef.current.active = true;
+              capytorioDragRef.current.mode = selShape;
+              capytorioDragRef.current.clipMode = 'deconstruct';
+              capytorioDragRef.current.originNdcX = ndcX;
+              capytorioDragRef.current.originNdcY = ndcY;
+              capytorioDragRef.current.currentNdcX = ndcX;
+              capytorioDragRef.current.currentNdcY = ndcY;
+              capytorioDragRef.current.startGx = hit.gx;
+              capytorioDragRef.current.startGz = hit.gz;
+              capytorioDragRef.current.startFGx = hit.fGx;
+              capytorioDragRef.current.startFGz = hit.fGz;
+              capytorioDragRef.current.lastGx = hit.gx;
+              capytorioDragRef.current.lastGz = hit.gz;
+              capytorioDragRef.current.lastFGx = hit.fGx;
+              capytorioDragRef.current.lastFGz = hit.fGz;
+              capytorioDragRef.current.lastPreviewGx = null;
+              capytorioDragRef.current.lastPreviewGz = null;
+              capytorioDragRef.current.worldMoved = false;
+              capytorioDragRef.current.lassoGridPoints = [{ gx: hit.fGx, gz: hit.fGz }];
+              capytorioDragRef.current.lassoScreenPoints = [{ x: e.clientX, y: e.clientY }];
+              return;
+            }
+          }
+        }
         if (e.button === 1) {
           e.preventDefault();
         }
@@ -4901,14 +5096,17 @@ export const CapyGameView: React.FC = () => {
         const isUfoAirFlight = managerRef.current.isUfoAirFlightActive();
         const isDrivingVehicleOrTrain = Boolean(cSnap.embarkedVehicle || cSnap.embarkedTrain);
         const isSmartDragTool =
-          managerRef.current.isCapytorioBeltToolSelected() ||
-          managerRef.current.isCapytorioUndergroundBeltToolSelected() ||
-          managerRef.current.isCapytorioUndergroundPipeToolSelected() ||
-          managerRef.current.isCapytorioElectricPoleToolSelected() ||
-          managerRef.current.isCapytorioPipeToolSelected() ||
-          managerRef.current.isCapytorioRailToolSelected();
-        const isSurfaceTileTool = managerRef.current.isCapytorioSurfaceTileToolSelected();
-        const isLinearBuildTool = managerRef.current.isCapytorioLinearBuildToolSelected();
+          beltPlanMode === 'off' &&
+          (managerRef.current.isCapytorioBeltToolSelected() ||
+            managerRef.current.isCapytorioUndergroundBeltToolSelected() ||
+            managerRef.current.isCapytorioUndergroundPipeToolSelected() ||
+            managerRef.current.isCapytorioElectricPoleToolSelected() ||
+            managerRef.current.isCapytorioPipeToolSelected() ||
+            managerRef.current.isCapytorioRailToolSelected());
+        const isSurfaceTileTool =
+          beltPlanMode === 'off' && managerRef.current.isCapytorioSurfaceTileToolSelected();
+        const isLinearBuildTool =
+          beltPlanMode === 'off' && managerRef.current.isCapytorioLinearBuildToolSelected();
         const hasActiveRailPreview = Boolean(
           cSnap.hasRailPlannerPreview || cSnap.railPreviewSegments > 0
         );
@@ -4917,6 +5115,7 @@ export const CapyGameView: React.FC = () => {
             ? managerRef.current.hasCapytorioDemolishableAtNdc(ndcX, ndcY)
             : false;
         const canStartBeltReorient =
+          beltPlanMode === 'off' &&
           cameraMode === 'oblique' &&
           !isUfoAirFlight &&
           !isDrivingVehicleOrTrain &&
@@ -5175,6 +5374,17 @@ export const CapyGameView: React.FC = () => {
           }
 
           if (g.pinchDist !== null) {
+            return;
+          }
+
+          if (cDrag.mode === 'belt_route') {
+            if (dist >= 12) {
+              if (!cDrag.placedAny) {
+                managerRef.current.beginCapytorioBeltRouteDrag(cDrag.startGx, cDrag.startGz);
+                cDrag.placedAny = true;
+              }
+              managerRef.current.previewCapytorioBeltRouteEndFromNdc(ndcX, ndcY);
+            }
             return;
           }
 
@@ -5455,6 +5665,27 @@ export const CapyGameView: React.FC = () => {
     capytorioSelectionOverlayRef.current = null;
     setCapytorioSelectionOverlay(null);
 
+    if (
+      wasCapytorioPress &&
+      dragMode === 'belt_route' &&
+      wasDragPaint &&
+      shouldExecutePointerReleaseAction(e.type) &&
+      managerRef.current
+    ) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        const lockRes = managerRef.current.lockCapytorioBeltRouteEndFromNdc(ndcX, ndcY);
+        if (lockRes.message) {
+          showToast(lockRes.message);
+        }
+      }
+      g.pointerId = null;
+      setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
+      return;
+    }
+
     if (wasCapytorioPress && dragMode === 'stamp_blueprint' && managerRef.current) {
       const stampEnd = managerRef.current.endCapytorioBlueprintStampDrag();
       g.pointerId = null;
@@ -5651,7 +5882,11 @@ export const CapyGameView: React.FC = () => {
             )
           : managerRef.current.commitCapytorioSelectionLasso(selLassoPoints);
       if (res.count > 0) {
-        if (res.mode === 'deconstruct') {
+        if (res.mode === 'belt_cleanup') {
+          showToast(
+            `Belt cleanup preview: ${res.cleanupBroken ?? 0} broken · ${res.cleanupUnused ?? 0} unused — press Enter to apply`
+          );
+        } else if (res.mode === 'deconstruct') {
           const parts: string[] = [];
           if ((res.demolishedBuildings ?? 0) > 0) {
             const n = res.demolishedBuildings!;
@@ -5679,9 +5914,11 @@ export const CapyGameView: React.FC = () => {
         }
       } else {
         showToast(
-          res.mode === 'deconstruct'
-            ? 'Nothing matching enabled deconstruct filters inside selection'
-            : 'No buildings inside selection'
+          res.mode === 'belt_cleanup'
+            ? 'No broken or unused belts found inside selection'
+            : res.mode === 'deconstruct'
+              ? 'Nothing matching enabled deconstruct filters inside selection'
+              : 'No buildings inside selection'
         );
       }
       setTouchVisual((prev) => (prev.active ? { ...prev, active: false } : prev));
@@ -5751,13 +5988,14 @@ export const CapyGameView: React.FC = () => {
               if (
                 cSnap &&
                 cSnap.clipboard.toolState === 'off' &&
+                cSnap.selectedTool !== 'none' &&
                 cSnap.selectedTool !== 'mine' &&
                 cSnap.selectedTool !== 'inspect'
               ) {
                 managerRef.current.setCapytorioTool('mine', false);
                 showToast('Hand / Inspect — drag to move');
               } else {
-                if (cSnap?.inspectedTile) {
+                if (cSnap?.inspectedTile && cSnap.selectedTool !== 'none') {
                   managerRef.current.clearCapytorioInspection();
                 }
                 managerRef.current.commandCapytorioHeroPathToNdc(ndcX, ndcY);

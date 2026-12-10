@@ -90,9 +90,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.109.13';
+      : '1.110.0';
   } catch {
-    return '1.109.13';
+    return '1.110.0';
   }
 })();
 
@@ -486,6 +486,12 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/capytorio/ui/CapytorioVehicleHudBar.tsx')
             ) {
               return 'feature-capytorio-rails';
+            }
+            if (
+              norm.includes('/src/capygame/capytorio/belt/') ||
+              norm.includes('/src/capygame/capytorio/ui/CapytorioBeltPlannerBar.tsx')
+            ) {
+              return 'feature-capytorio-belt-planner';
             }
             if (norm.includes('/src/capygame/capytorio/space/')) {
               return 'feature-capytorio-space';
