@@ -51,6 +51,7 @@ export const SUITE_GROUPS = {
   ],
   capytorio: [
     'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts',
+    'src/capygame/capytorio/sim/CapytorioBeltTransportLine.test.ts',
     'src/capygame/capytorio/render/Capytorio3DRenderer.test.ts',
     'src/capygame/capytorio/render/CapytorioInstancedMachineBatcher.test.ts',
     'src/capygame/capytorio/core/CapytorioCatalogSchema.test.ts',

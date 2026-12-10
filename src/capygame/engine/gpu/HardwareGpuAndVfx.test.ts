@@ -41,9 +41,12 @@ import {
   type PbrSurfaceMaterialKind,
 } from './PbrTextureBakeKernel';
 import {
+  MIN_GPU_PROMOTION_LEVEL,
   PerformanceLogTracker,
   computeAdaptiveGpuMitigation,
   computeEffectivePixelRatio,
+  findNextEffectiveMitigationLevel,
+  findNextEffectivePromotionLevel,
   type AdaptiveGpuMitigationResult,
 } from './FramePerformanceGovernor';
 import { PerformanceProfiler } from './PerformanceProfiler';
@@ -1720,3 +1723,120 @@ test('Phase 4 perf invariants: static Forest caboose/ChronoPad matrix freeze, Au
   delayMatA.dispose();
   delayMatB.dispose();
 });
+
+test('Smart Auto-Opt Headroom Promotion (-1..-3): promotes scale, FXAA+Bloom, and desktop soft shadows cleanly with zero allocations and strict Auto-Opt OFF lock', () => {
+  assert.equal(MIN_GPU_PROMOTION_LEVEL, -3);
+
+  const perfBase = {
+    ...DEFAULT_GPU_PIPELINE_CONFIG,
+    qualityPreset: 'performance' as const,
+    resolutionScale: 0.7,
+    antiAliasing: 'none' as const,
+    postProcessingEnabled: false,
+    bloomEnabled: false,
+    bloomStrength: 0.12,
+    ssaoEnabled: false,
+    shadowQuality: 'off' as const,
+  };
+
+  // 1. Default allowHeadroomPromotion = false (Auto-Opt OFF / legacy contract) clamps negative levels strictly to 0
+  const locked = computeAdaptiveGpuMitigation(perfBase, true, 3, -3);
+  assert.equal(locked.level, 0);
+  assert.equal(locked.resolutionScale, 0.7);
+  assert.equal(locked.antiAliasing, 'none');
+  assert.equal(locked.bloomEnabled, false);
+  assert.equal(locked.shadowQuality, 'off');
+
+  // 2. Level -1 promotes resolutionScale smoothly (0.7 -> 0.85) with zero shader recompile
+  const out: AdaptiveGpuMitigationResult = {
+    level: 0,
+    postProcessingEnabled: false,
+    ssaoEnabled: false,
+    bloomEnabled: false,
+    bloomStrength: 0.12,
+    shadowQuality: 'off',
+    antiAliasing: 'none',
+    resolutionScale: 0.7,
+    maxCapyLodTier: 3,
+    disabledFeatures: [],
+    promotedFeatures: [],
+  };
+  const prevDisabledRef = out.disabledFeatures;
+  const prevPromotedRef = out.promotedFeatures;
+
+  const p1 = computeAdaptiveGpuMitigation(perfBase, true, 3, -1, out, true, false);
+  assert.equal(p1, out, 'Must reuse caller out struct with zero allocations');
+  assert.equal(p1.disabledFeatures, prevDisabledRef, 'Must reuse disabledFeatures array');
+  assert.equal(p1.promotedFeatures, prevPromotedRef, 'Must reuse promotedFeatures array');
+  assert.equal(p1.level, -1);
+  assert.equal(p1.resolutionScale, 0.85);
+  assert.equal(p1.antiAliasing, 'none');
+  assert.equal(p1.bloomEnabled, false);
+  assert.equal(p1.shadowQuality, 'off');
+  assert.ok(p1.promotedFeatures!.some((f) => f.includes('0.85x')));
+
+  // 3. Level -2 promotes to 1.0x + FXAA + selective half-res bloom (bloomStrength >= 0.22), still keeping shadows off
+  const p2 = computeAdaptiveGpuMitigation(perfBase, true, 3, -2, out, true, false);
+  assert.equal(p2.level, -2);
+  assert.equal(p2.resolutionScale, 1.0);
+  assert.equal(p2.antiAliasing, 'fxaa');
+  assert.equal(p2.postProcessingEnabled, true);
+  assert.equal(p2.bloomEnabled, true);
+  assert.ok((p2.bloomStrength ?? 0) >= 0.22);
+  assert.equal(p2.shadowQuality, 'off');
+  assert.ok(p2.promotedFeatures!.includes('FXAA'));
+  assert.ok(p2.promotedFeatures!.includes('Bloom'));
+
+  // 4. Level -3 clamps to -2 when allowShadowPromotion = false (mobile / locked out), unlocks pcf shadows when true
+  const p3Blocked = computeAdaptiveGpuMitigation(perfBase, true, 3, -3, out, true, false);
+  assert.equal(p3Blocked.level, -2);
+  assert.equal(p3Blocked.shadowQuality, 'off');
+
+  const p3Desktop = computeAdaptiveGpuMitigation(perfBase, true, 3, -3, out, true, true);
+  assert.equal(p3Desktop.level, -3);
+  assert.equal(p3Desktop.shadowQuality, 'pcf');
+  assert.ok(p3Desktop.promotedFeatures!.includes('Soft Shadows'));
+
+  // 5. Progressive promotion and immediate step-down sequence (-3 -> -2 -> -1 -> 0)
+  assert.equal(findNextEffectivePromotionLevel(0, perfBase, true, 3, true), -1);
+  assert.equal(findNextEffectivePromotionLevel(-1, perfBase, true, 3, true), -2);
+  assert.equal(findNextEffectivePromotionLevel(-2, perfBase, true, 3, true), -3);
+  assert.equal(findNextEffectivePromotionLevel(-3, perfBase, true, 3, true), -3);
+  assert.equal(findNextEffectiveMitigationLevel(-3, perfBase, true, 3, true, true), -2);
+  assert.equal(findNextEffectiveMitigationLevel(-2, perfBase, true, 3, true, true), -1);
+  assert.equal(findNextEffectiveMitigationLevel(-1, perfBase, true, 3, true, true), 0);
+
+  // Stepping down from -3 when baseConfig already has 1.0x + FXAA + Bloom (so -2 and -1 are no-ops) must jump straight to 0
+  const balancedNoShadows = {
+    ...DEFAULT_GPU_PIPELINE_CONFIG,
+    qualityPreset: 'balanced' as const,
+    resolutionScale: 1.0,
+    antiAliasing: 'fxaa' as const,
+    postProcessingEnabled: true,
+    bloomEnabled: true,
+    shadowQuality: 'off' as const,
+  };
+  assert.equal(
+    findNextEffectivePromotionLevel(0, balancedNoShadows, true, 3, true),
+    -3,
+    'Balanced config with 1.0x/FXAA/Bloom already enabled promotes directly to -3 soft shadows'
+  );
+  assert.equal(
+    findNextEffectiveMitigationLevel(-3, balancedNoShadows, true, 3, true, true),
+    0,
+    'Stepping down from -3 must skip no-op -2/-1 tiers and return directly to base level 0'
+  );
+
+  // PerformanceLogTracker.getP95WorkMs() isolates actual CPU+GL work time from 60Hz vsync wallIntervalMs (~16.67ms)
+  const tracker = new PerformanceLogTracker();
+  tracker.notifyTransitionWarmup(0);
+  for (let i = 0; i < 20; i++) {
+    tracker.recordFrame(4.2 + (i % 3) * 0.4, 16.67, false, 'capytorio', 1000 + i * 16.67);
+  }
+  assert.ok(tracker.getP95FrameMs() >= 16.0, '60Hz vsync wallIntervalMs remains ~16.67ms');
+  assert.ok(
+    tracker.getP95WorkMs() > 4.0 && tracker.getP95WorkMs() < 6.0,
+    `getP95WorkMs() must reflect actual work time (<6ms) on 60Hz displays (got ${tracker.getP95WorkMs()})`
+  );
+});
+

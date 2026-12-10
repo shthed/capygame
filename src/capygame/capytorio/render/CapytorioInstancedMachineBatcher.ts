@@ -42,6 +42,7 @@ const _mWrist = new THREE.Matrix4();
 const _mPart = new THREE.Matrix4();
 const _mLocal = new THREE.Matrix4();
 const _colorScratch = new THREE.Color();
+const _WHITE_RGB: readonly [number, number, number] = [1, 1, 1];
 
 export interface CapytorioInstancedBatchMaterials {
   readonly instancedAccent: THREE.MeshStandardMaterial;
@@ -467,6 +468,227 @@ function setLocalTS(
   e[15] = 1;
 }
 
+/** Column-major T(tx, ty, tz) * S(sx, sy, sz) for axis-aligned contact shadow AO decals. */
+function setLocalTS3(
+  tx: number,
+  ty: number,
+  tz: number,
+  sx: number,
+  sy: number,
+  sz: number,
+  out: THREE.Matrix4
+): void {
+  const e = out.elements;
+  e[0] = sx;
+  e[1] = 0;
+  e[2] = 0;
+  e[3] = 0;
+  e[4] = 0;
+  e[5] = sy;
+  e[6] = 0;
+  e[7] = 0;
+  e[8] = 0;
+  e[9] = 0;
+  e[10] = sz;
+  e[11] = 0;
+  e[12] = tx;
+  e[13] = ty;
+  e[14] = tz;
+  e[15] = 1;
+}
+
+interface RawSubMeshPart {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  localMatrix: THREE.Matrix4;
+  isAccent: boolean;
+  castShadow: boolean;
+  receiveShadow: boolean;
+  renderOrder: number;
+}
+
+const _vPosScratch = new THREE.Vector3();
+const _vNormScratch = new THREE.Vector3();
+const _normMatScratch = new THREE.Matrix3();
+
+function isOpaqueVertexColorMergeableMat(mat: THREE.Material): mat is THREE.MeshStandardMaterial {
+  const std = mat as THREE.MeshStandardMaterial;
+  if (!std.isMeshStandardMaterial) return false;
+  if (std.transparent || std.colorWrite === false) return false;
+  if (std.flatShading || std.wireframe || std.polygonOffset) return false;
+  if (
+    std.map !== null ||
+    std.alphaMap !== null ||
+    std.roughnessMap !== null ||
+    std.metalnessMap !== null ||
+    std.normalMap !== null ||
+    std.emissiveMap !== null
+  ) {
+    return false;
+  }
+  if (std.side !== THREE.FrontSide) return false;
+  if (
+    std.emissiveIntensity > 0 &&
+    (std.emissive.r > 1e-4 || std.emissive.g > 1e-4 || std.emissive.b > 1e-4)
+  ) {
+    return false;
+  }
+  if (std.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) {
+    return false;
+  }
+  return true;
+}
+
+function mergeBakedSubGeometries(
+  items: readonly RawSubMeshPart[],
+  bakeVertexColors: boolean
+): THREE.BufferGeometry | null {
+  let totalVerts = 0;
+  let totalIndices = 0;
+  for (let i = 0; i < items.length; i++) {
+    const pos = items[i].geometry.attributes.position as THREE.BufferAttribute | undefined;
+    if (!pos || pos.count <= 0) continue;
+    totalVerts += pos.count;
+    const idx = items[i].geometry.index;
+    totalIndices += idx ? idx.count : pos.count;
+  }
+  if (totalVerts <= 0 || totalIndices <= 0) return null;
+
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+  const colors = bakeVertexColors ? new Float32Array(totalVerts * 3) : null;
+  const indices =
+    totalVerts > 65535 ? new Uint32Array(totalIndices) : new Uint16Array(totalIndices);
+
+  let vOffset = 0;
+  let iOffset = 0;
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const geo = item.geometry;
+    const posAttr = geo.attributes.position as THREE.BufferAttribute | undefined;
+    if (!posAttr || posAttr.count <= 0) continue;
+    let normAttr = geo.attributes.normal as THREE.BufferAttribute | undefined;
+    let tempGeo: THREE.BufferGeometry | null = null;
+    if (!normAttr) {
+      tempGeo = geo.clone();
+      tempGeo.computeVertexNormals();
+      normAttr = tempGeo.attributes.normal as THREE.BufferAttribute | undefined;
+    }
+    const uvAttr = geo.attributes.uv as THREE.BufferAttribute | undefined;
+    const srcColorAttr = geo.attributes.color as THREE.BufferAttribute | undefined;
+
+    const matColor = (item.material as THREE.MeshStandardMaterial).color;
+    const mr = matColor ? matColor.r : 1;
+    const mg = matColor ? matColor.g : 1;
+    const mb = matColor ? matColor.b : 1;
+
+    _normMatScratch.getNormalMatrix(item.localMatrix);
+    const vCount = posAttr.count;
+    for (let v = 0; v < vCount; v++) {
+      const dst3 = (vOffset + v) * 3;
+      const dst2 = (vOffset + v) * 2;
+      _vPosScratch.set(posAttr.getX(v), posAttr.getY(v), posAttr.getZ(v));
+      _vPosScratch.applyMatrix4(item.localMatrix);
+      positions[dst3] = _vPosScratch.x;
+      positions[dst3 + 1] = _vPosScratch.y;
+      positions[dst3 + 2] = _vPosScratch.z;
+
+      if (normAttr) {
+        _vNormScratch.set(normAttr.getX(v), normAttr.getY(v), normAttr.getZ(v));
+        _vNormScratch.applyMatrix3(_normMatScratch).normalize();
+        normals[dst3] = _vNormScratch.x;
+        normals[dst3 + 1] = _vNormScratch.y;
+        normals[dst3 + 2] = _vNormScratch.z;
+      } else {
+        normals[dst3] = 0;
+        normals[dst3 + 1] = 1;
+        normals[dst3 + 2] = 0;
+      }
+
+      if (uvAttr) {
+        uvs[dst2] = uvAttr.getX(v);
+        uvs[dst2 + 1] = uvAttr.getY(v);
+      }
+
+      if (colors !== null) {
+        if (srcColorAttr) {
+          colors[dst3] = srcColorAttr.getX(v) * mr;
+          colors[dst3 + 1] = srcColorAttr.getY(v) * mg;
+          colors[dst3 + 2] = srcColorAttr.getZ(v) * mb;
+        } else {
+          colors[dst3] = mr;
+          colors[dst3 + 1] = mg;
+          colors[dst3 + 2] = mb;
+        }
+      }
+    }
+
+    const srcIdx = geo.index;
+    if (srcIdx) {
+      const cnt = srcIdx.count;
+      for (let k = 0; k < cnt; k++) {
+        indices[iOffset++] = srcIdx.getX(k) + vOffset;
+      }
+    } else {
+      for (let k = 0; k < vCount; k++) {
+        indices[iOffset++] = vOffset + k;
+      }
+    }
+
+    tempGeo?.dispose();
+    vOffset += vCount;
+  }
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  if (colors !== null) {
+    merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  }
+  merged.setIndex(new THREE.BufferAttribute(indices, 1));
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+/**
+ * Generates a 64x64 procedural soft rounded-rectangle contact shadow / ambient occlusion decal texture.
+ * Uses pure DataTexture so both WebGL2 browsers and headless Node.js unit tests produce identical output.
+ */
+function createContactShadowAoTexture(): THREE.DataTexture {
+  const size = 64;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const ny = ((y + 0.5) / size) * 2 - 1; // [-1, 1]
+    for (let x = 0; x < size; x++) {
+      const nx = ((x + 0.5) / size) * 2 - 1; // [-1, 1]
+      // Signed distance to a rounded square (half-extent 0.62, corner radius 0.22)
+      const qx = Math.abs(nx) - 0.56;
+      const qy = Math.abs(ny) - 0.56;
+      const outDist = Math.hypot(Math.max(qx, 0), Math.max(qy, 0));
+      const inDist = Math.min(Math.max(qx, qy), 0);
+      const sd = outDist + inDist - 0.16; // <= 0 inside machine base footprint, > 0 outside
+      // Soft ambient occlusion falloff from dense core under plinth to 0 at edge
+      const t = Math.max(0, Math.min(1, 1 - (sd + 0.08) / 0.36));
+      const smooth = t * t * (3 - 2 * t);
+      const alpha = Math.round(smooth * 255);
+      const off = (y * size + x) * 4;
+      data[off] = 255;
+      data[off + 1] = 255;
+      data[off + 2] = 255;
+      data[off + 3] = alpha;
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export class CapytorioInstancedMachineBatcher {
   private readonly host: CapytorioInstancedBatchHost;
   private readonly templates = new Map<string, BatchTemplateEntry>();
@@ -474,6 +696,10 @@ export class CapytorioInstancedMachineBatcher {
   private readonly staticPools: InstancedPartPool[] = [];
   private readonly dynamicPools: InstancedPartPool[] = [];
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
+  private readonly ownedMaterials: THREE.Material[] = [];
+  private readonly ownedTextures: THREE.Texture[] = [];
+  private readonly mergedVcMatCache = new Map<string, THREE.MeshStandardMaterial>();
+  private readonly contactShadowPool: InstancedPartPool;
   private readonly activeKeys = new Set<string>();
   private readonly debugStateByKey = new Map<string, MachineAnimDebugRecord>();
   private readonly tintRgbCache = new Map<string, readonly [number, number, number]>();
@@ -489,6 +715,34 @@ export class CapytorioInstancedMachineBatcher {
 
   constructor(host: CapytorioInstancedBatchHost) {
     this.host = host;
+
+    // Single shared static baked contact shadow / AO decal pool (1 draw call for all batched machines)
+    const aoGeo = new THREE.PlaneGeometry(1, 1);
+    aoGeo.rotateX(-Math.PI * 0.5);
+    const aoTex = createContactShadowAoTexture();
+    const aoMat = new THREE.MeshBasicMaterial({
+      map: aoTex,
+      color: 0x050912,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    this.ownedGeometries.push(aoGeo);
+    this.ownedTextures.push(aoTex);
+    this.ownedMaterials.push(aoMat);
+    this.contactShadowPool = this.createPool(
+      aoGeo,
+      aoMat,
+      new THREE.Matrix4(),
+      false,
+      false,
+      false,
+      1,
+      true
+    );
   }
 
   private resolveTintRgb(
@@ -732,13 +986,155 @@ export class CapytorioInstancedMachineBatcher {
     return entry;
   }
 
+  private getOrCreateMergedVertexColorMat(
+    sampleMat: THREE.MeshStandardMaterial,
+    avgRoughness: number,
+    avgMetalness: number
+  ): THREE.MeshStandardMaterial {
+    const rQ = Math.round(avgRoughness * 20);
+    const mQ = Math.round(avgMetalness * 20);
+    const bumpUuid = sampleMat.bumpMap ? sampleMat.bumpMap.uuid : 'none';
+    const key = `${bumpUuid}|${rQ}|${mQ}`;
+    let mat = this.mergedVcMatCache.get(key);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        bumpMap: sampleMat.bumpMap,
+        bumpScale: sampleMat.bumpScale,
+        roughness: rQ / 20,
+        metalness: mQ / 20,
+        envMapIntensity: sampleMat.envMapIntensity ?? 0.45,
+      });
+      this.mergedVcMatCache.set(key, mat);
+      this.ownedMaterials.push(mat);
+    }
+    return mat;
+  }
+
+  private buildMergedPoolsFromRawParts(
+    rawParts: readonly RawSubMeshPart[],
+    isStaticPool: boolean
+  ): InstancedPartPool[] {
+    if (rawParts.length === 0) return [];
+    const buckets = new Map<string, { bakeVertexColors: boolean; items: RawSubMeshPart[] }>();
+
+    for (let i = 0; i < rawParts.length; i++) {
+      const part = rawParts[i];
+      let bucketKey: string;
+      let bakeVertexColors = false;
+      if (part.isAccent) {
+        bucketKey = `accent|${part.renderOrder}`;
+      } else if (isOpaqueVertexColorMergeableMat(part.material)) {
+        const bumpUuid = part.material.bumpMap ? part.material.bumpMap.uuid : 'none';
+        bucketKey = `vc_std|${part.renderOrder}|${bumpUuid}`;
+        bakeVertexColors = true;
+      } else {
+        bucketKey = `mat|${part.material.uuid}|${part.renderOrder}|${part.castShadow ? 1 : 0}|${part.receiveShadow ? 1 : 0}`;
+      }
+      let bucket = buckets.get(bucketKey);
+      if (!bucket) {
+        bucket = { bakeVertexColors, items: [] };
+        buckets.set(bucketKey, bucket);
+      }
+      bucket.items.push(part);
+    }
+
+    const pools: InstancedPartPool[] = [];
+    const identity = new THREE.Matrix4();
+
+    for (const bucket of buckets.values()) {
+      const items = bucket.items;
+      if (items.length === 1) {
+        const p = items[0];
+        pools.push(
+          this.createPool(
+            p.geometry,
+            p.material,
+            p.localMatrix,
+            p.isAccent,
+            p.castShadow,
+            p.receiveShadow,
+            p.renderOrder,
+            isStaticPool
+          )
+        );
+        continue;
+      }
+
+      const mergedGeo = mergeBakedSubGeometries(items, bucket.bakeVertexColors);
+      if (!mergedGeo) {
+        for (let i = 0; i < items.length; i++) {
+          const p = items[i];
+          pools.push(
+            this.createPool(
+              p.geometry,
+              p.material,
+              p.localMatrix,
+              p.isAccent,
+              p.castShadow,
+              p.receiveShadow,
+              p.renderOrder,
+              isStaticPool
+            )
+          );
+        }
+        continue;
+      }
+      this.ownedGeometries.push(mergedGeo);
+
+      let anyCast = false;
+      let anyReceive = false;
+      let roughSum = 0;
+      let metalSum = 0;
+      let matWeight = 0;
+      for (let i = 0; i < items.length; i++) {
+        const p = items[i];
+        if (p.castShadow) anyCast = true;
+        if (p.receiveShadow) anyReceive = true;
+        if (bucket.bakeVertexColors) {
+          const std = p.material as THREE.MeshStandardMaterial;
+          const vCount =
+            (p.geometry.attributes.position as THREE.BufferAttribute | undefined)?.count ?? 1;
+          roughSum += std.roughness * vCount;
+          metalSum += std.metalness * vCount;
+          matWeight += vCount;
+        }
+      }
+
+      const first = items[0];
+      const finalMat = bucket.bakeVertexColors
+        ? this.getOrCreateMergedVertexColorMat(
+            first.material as THREE.MeshStandardMaterial,
+            matWeight > 0 ? roughSum / matWeight : 0.6,
+            matWeight > 0 ? metalSum / matWeight : 0.4
+          )
+        : first.material;
+
+      pools.push(
+        this.createPool(
+          mergedGeo,
+          finalMat,
+          identity,
+          first.isAccent,
+          anyCast,
+          anyReceive,
+          first.renderOrder,
+          isStaticPool
+        )
+      );
+    }
+
+    return pools;
+  }
+
   private collectDirectMeshPools(
     node: THREE.Object3D,
     accentSet: Set<THREE.Mesh>,
     exclude: Set<THREE.Object3D>,
     isStaticPool: boolean = false
   ): InstancedPartPool[] | null {
-    const pools: InstancedPartPool[] = [];
+    const rawParts: RawSubMeshPart[] = [];
     for (let i = 0; i < node.children.length; i++) {
       const child = node.children[i];
       if (exclude.has(child)) continue;
@@ -746,26 +1142,20 @@ export class CapytorioInstancedMachineBatcher {
         const m = child as THREE.Mesh;
         m.updateMatrix();
         if (Array.isArray(m.material) || m.matrix.determinant() <= 0) {
-          for (let j = 0; j < pools.length; j++) {
-            this.disposeSinglePool(pools[j]);
-          }
           return null;
         }
-        pools.push(
-          this.createPool(
-            m.geometry,
-            m.material,
-            m.matrix,
-            accentSet.has(m),
-            m.castShadow,
-            m.receiveShadow,
-            m.renderOrder,
-            isStaticPool
-          )
-        );
+        rawParts.push({
+          geometry: m.geometry,
+          material: m.material,
+          localMatrix: m.matrix.clone(),
+          isAccent: accentSet.has(m),
+          castShadow: m.castShadow,
+          receiveShadow: m.receiveShadow,
+          renderOrder: m.renderOrder,
+        });
       }
     }
-    return pools;
+    return this.buildMergedPoolsFromRawParts(rawParts, isStaticPool);
   }
 
   private collectSubtreeMeshPools(
@@ -775,7 +1165,7 @@ export class CapytorioInstancedMachineBatcher {
   ): InstancedPartPool[] | null {
     root.updateMatrixWorld(true);
     const invRoot = _mLocal.copy(root.matrixWorld).invert();
-    const pools: InstancedPartPool[] = [];
+    const rawParts: RawSubMeshPart[] = [];
     let valid = true;
 
     const walk = (node: THREE.Object3D): void => {
@@ -791,18 +1181,15 @@ export class CapytorioInstancedMachineBatcher {
           valid = false;
           return;
         }
-        pools.push(
-          this.createPool(
-            m.geometry,
-            m.material,
-            _mPart,
-            accentSet.has(m),
-            m.castShadow,
-            m.receiveShadow,
-            m.renderOrder,
-            true
-          )
-        );
+        rawParts.push({
+          geometry: m.geometry,
+          material: m.material,
+          localMatrix: _mPart.clone(),
+          isAccent: accentSet.has(m),
+          castShadow: m.castShadow,
+          receiveShadow: m.receiveShadow,
+          renderOrder: m.renderOrder,
+        });
       }
       for (let i = 0; i < node.children.length; i++) {
         walk(node.children[i]);
@@ -813,13 +1200,9 @@ export class CapytorioInstancedMachineBatcher {
       walk(root.children[i]);
     }
     if (!valid) {
-      // Clean up any pools created before aborting
-      for (let i = 0; i < pools.length; i++) {
-        this.disposeSinglePool(pools[i]);
-      }
       return null;
     }
-    return pools;
+    return this.buildMergedPoolsFromRawParts(rawParts, true);
   }
 
   private disposeSinglePool(pool: InstancedPartPool): void {
@@ -1269,7 +1652,9 @@ export class CapytorioInstancedMachineBatcher {
     sz: number,
     dt: number,
     timeSec: number,
-    lastBeltScrollPhase: number
+    lastBeltScrollPhase: number,
+    fpW?: number,
+    fpH?: number
   ): boolean {
     // Negative-scale flipped buildings (e.g. mirrored fluid refineries) stay on THREE.Group so
     // WebGL flips frontFace cleanly per mesh instead of inverting winding in an InstancedMesh.
@@ -1289,6 +1674,23 @@ export class CapytorioInstancedMachineBatcher {
     } else {
       this.activeKeys.add(key);
       this.activeMachineCount++;
+      let wTiles = fpW;
+      let hTiles = fpH;
+      if (wTiles === undefined || hTiles === undefined) {
+        const fp = engine.getMachineFootprint(m);
+        wTiles = fp.width;
+        hTiles = fp.height;
+      }
+      setLocalTS3(
+        wx,
+        groundY + 0.025,
+        wz,
+        wTiles * CAPYTORIO_TILE_SIZE * 1.12,
+        1,
+        hTiles * CAPYTORIO_TILE_SIZE * 1.12,
+        _mLocal
+      );
+      this.emitPart(this.contactShadowPool, _mLocal, _WHITE_RGB);
     }
 
     const rgb = this.resolveTintRgb(m.type, m.variantItemId);
@@ -1812,6 +2214,14 @@ export class CapytorioInstancedMachineBatcher {
     return draws;
   }
 
+  public getContactShadowCount(): number {
+    return this.contactShadowPool.mesh.count;
+  }
+
+  public getContactShadowMesh(): THREE.InstancedMesh {
+    return this.contactShadowPool.mesh;
+  }
+
   public dispose(): void {
     for (let i = 0; i < this.allPools.length; i++) {
       const pool = this.allPools[i];
@@ -1827,6 +2237,15 @@ export class CapytorioInstancedMachineBatcher {
       this.ownedGeometries[i].dispose();
     }
     this.ownedGeometries.length = 0;
+    for (let i = 0; i < this.ownedMaterials.length; i++) {
+      this.ownedMaterials[i].dispose();
+    }
+    this.ownedMaterials.length = 0;
+    for (let i = 0; i < this.ownedTextures.length; i++) {
+      this.ownedTextures[i].dispose();
+    }
+    this.ownedTextures.length = 0;
+    this.mergedVcMatCache.clear();
     this.templates.clear();
     this.activeKeys.clear();
     this.debugStateByKey.clear();

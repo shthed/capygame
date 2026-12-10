@@ -592,10 +592,14 @@ test('Capytorio3DRenderer always draws the entire factory regardless of horizont
       true,
       'Grown beltChassisInstanced must stay tracked by autoCullInstancedMeshes and remain visible'
     );
+    const renderedBeltItemsOrRibbons =
+      internal.itemInstancedByShape.plate.count +
+      renderer.gpuBeltItemRenderer.getStats().activeItemCount +
+      renderer.getBeltLaneRibbonCount();
     assert.equal(
-      internal.itemInstancedByShape.plate.count,
+      renderedBeltItemsOrRibbons,
       farBeltsPlaced,
-      'Belt items on far west/east belts must always render'
+      'Belt items on far west/east belts must always render (3D CPU/GPU items or wide-zoom lane ribbons)'
     );
     assert.equal(
       internal.fluidPipeRenderer.hubMesh.count,

@@ -35,6 +35,8 @@ import {
 } from '../core/CapytorioExternalIdCodec';
 import {
   CLIFF_TERRACE_SUPPORT_FADE_RADIUS_TILES,
+  computeCapytorioBaseGroundReliefY,
+  computeCapytorioTerraceElevationY,
   computeCliffTerraceSupportWeight,
 } from './CapytorioTerrainRelief';
 import {
@@ -970,6 +972,10 @@ interface CachedNauvisChunk {
   uniformTerrace: number;
   /** Uniform cliff-terrace support weight (`0` or `255`) across all 1024 tiles if uniform, otherwise `-1`. */
   uniformTerraceWeight: number;
+  /** Lazily populated 32x32 base ground height cache (relief + uniform terrace) for O(1) interior queries. */
+  baseHeightCache: Float32Array | null;
+  /** Surface ID for which `baseHeightCache` was computed. */
+  baseHeightCacheSurfaceId: string;
 }
 
 interface CompiledWorldKernel {
@@ -1639,6 +1645,8 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
     hasWater: summary.hasWater,
     uniformTerrace: summary.uniformTerrace,
     uniformTerraceWeight: summary.uniformTerraceWeight,
+    baseHeightCache: null,
+    baseHeightCacheSurfaceId: '',
   };
 
   k.fullChunks.set(key, chunk);
@@ -1889,6 +1897,63 @@ export function sampleCapytorioFastUniformTerraceAt(gx: number, gz: number): num
 }
 
 /**
+ * O(1) chunk-batched base ground height query for uniform, dry, cliff-free 32x32 chunks.
+ * Lazily bakes a `Float32Array(32 * 32)` on first interior query so subsequent queries read
+ * directly from the chunk typed array with zero trigonometric relief math or Map allocations.
+ * Returns `NaN` when water, cliffs, chunk borders, or weighted terrace transitions need 7x7 BFS.
+ */
+export function sampleCapytorioChunkBaseHeightAt(
+  gx: number,
+  gz: number,
+  surfaceId: string
+): number {
+  const k = ensureActiveKernel();
+  const ix = Math.floor(gx);
+  const iz = Math.floor(gz);
+  const cx = Math.floor(ix / CHUNK_SIZE);
+  const cy = Math.floor(iz / CHUNK_SIZE);
+  const lx = ix - cx * CHUNK_SIZE;
+  const ly = iz - cy * CHUNK_SIZE;
+  if (lx < 3 || lx > CHUNK_SIZE - 4 || ly < 3 || ly > CHUNK_SIZE - 4) {
+    return Number.NaN;
+  }
+  const chunk = getOrGenerateFullChunk(k, cx, cy);
+  if (chunk.hasWater || chunk.cliffTileIndices.length > 0 || chunk.uniformTerrace < 0) {
+    return Number.NaN;
+  }
+  let fastTerrace: number;
+  if (k.planetId === 'penguin_world' || (k.config.cliffRichness ?? 1) <= 0) {
+    fastTerrace = 0;
+  } else if (chunk.uniformTerrace === 0 || chunk.uniformTerraceWeight === 0) {
+    fastTerrace = 0;
+  } else if (chunk.uniformTerraceWeight === 255) {
+    fastTerrace = chunk.uniformTerrace;
+  } else {
+    return Number.NaN;
+  }
+  let heights = chunk.baseHeightCache;
+  if (heights === null || chunk.baseHeightCacheSurfaceId !== surfaceId) {
+    heights = heights ?? new Float32Array(CHUNK_TILES);
+    const seed = k.config.seed;
+    const terraceY =
+      surfaceId === 'penguin_world' ? 0 : computeCapytorioTerraceElevationY(fastTerrace);
+    const baseGx = cx * CHUNK_SIZE;
+    const baseGz = cy * CHUNK_SIZE;
+    for (let z = 0; z < CHUNK_SIZE; z++) {
+      const rowOff = z * CHUNK_SIZE;
+      const worldZ = baseGz + z;
+      for (let x = 0; x < CHUNK_SIZE; x++) {
+        heights[rowOff + x] =
+          computeCapytorioBaseGroundReliefY(baseGx + x, worldZ, seed, surfaceId) + terraceY;
+      }
+    }
+    chunk.baseHeightCache = heights;
+    chunk.baseHeightCacheSurfaceId = surfaceId;
+  }
+  return heights[ly * CHUNK_SIZE + lx];
+}
+
+/**
  * Returns true when the active planet kernel already has gameplay chunk (cx, cy) cached in O(1).
  */
 export function hasCachedCapytorioGameplayChunk(cx: number, cy: number): boolean {
@@ -1965,6 +2030,8 @@ export function injectPrebakedCapytorioGameplayChunk(
     hasWater: summary.hasWater,
     uniformTerrace: summary.uniformTerrace,
     uniformTerraceWeight: summary.uniformTerraceWeight,
+    baseHeightCache: null,
+    baseHeightCacheSurfaceId: '',
   };
   k.fullChunks.set(key, chunk);
   if (k.fullChunks.size > MAX_CACHED_FULL_CHUNKS) {
@@ -2286,10 +2353,19 @@ export function sampleCapytorioTreeAt(gx: number, gz: number): boolean {
 
 const MAX_CACHED_CLIPMAP_CHUNKS = 1024;
 
-function linearToSrgbByte(v: number): number {
-  const c = v <= 0 ? 0 : v >= 1 ? 1 : v;
+const LINEAR_TO_SRGB_LUT_SIZE = 4096;
+const LINEAR_TO_SRGB_LUT_MAX = LINEAR_TO_SRGB_LUT_SIZE - 1;
+const LINEAR_TO_SRGB_LUT = new Uint8Array(LINEAR_TO_SRGB_LUT_SIZE);
+for (let i = 0; i < LINEAR_TO_SRGB_LUT_SIZE; i++) {
+  const c = i / LINEAR_TO_SRGB_LUT_MAX;
   const s = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
-  return Math.max(0, Math.min(255, Math.round(s * 255)));
+  LINEAR_TO_SRGB_LUT[i] = Math.max(0, Math.min(255, Math.round(s * 255)));
+}
+
+export function linearToSrgbByte(v: number): number {
+  if (v <= 0) return 0;
+  if (v >= 1) return 255;
+  return LINEAR_TO_SRGB_LUT[(v * LINEAR_TO_SRGB_LUT_MAX + 0.5) | 0];
 }
 
 function fastTileHash01(x: number, z: number): number {
