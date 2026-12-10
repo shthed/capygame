@@ -165,6 +165,10 @@ export class CapytorioSpoilageSystem {
   // Telemetry & recent event ring buffer
   public totalItemsSpoiled = 0;
   public totalEggsHatched = 0;
+  private readonly sliceAccumDt = new Float64Array(8);
+  private nextSliceIdx = 0;
+  private hasActiveSpoilables = false;
+  private sawSpoilableThisStep = false;
   private readonly recentEvents: CapytorioSwampWorldSpoilageEvent[] = [];
 
   private getOrCreateMachineMap(
@@ -679,93 +683,102 @@ export class CapytorioSpoilageSystem {
   ): void {
     if (!Number.isFinite(dtSec) || dtSec <= 0) return;
 
+    for (let s = 0; s < 8; s++) {
+      this.sliceAccumDt[s] += dtSec;
+    }
+
     const trackLiveMachines =
       this.machineInFreshness.size > 0 || this.machineOutFreshness.size > 0;
     const trackLiveSlots = this.slotStacks.size > 0;
-    if (trackLiveMachines) _liveMachineIdsScratch.clear();
-    if (trackLiveSlots) _liveSlotKeysScratch.clear();
 
-    for (const m of machines) {
-      if (trackLiveMachines) {
-        _liveMachineIdsScratch.add(m.id);
+    // On large factories at 60 FPS with zero tracked spoilable items, sweep 1/8th of machines per tick
+    // using exact per-slice accumulated dt (zero spike frames, 8x lower CPU, instant wake if any spoilable appears).
+    const canSliceIdleSweep =
+      Array.isArray(machines) &&
+      machines.length > 64 &&
+      dtSec < 0.049 &&
+      !this.hasActiveSpoilables &&
+      !trackLiveMachines &&
+      !trackLiveSlots &&
+      this.pocketFreshness.size === 0;
+
+    if (canSliceIdleSweep) {
+      const s = this.nextSliceIdx;
+      const sliceDt = this.sliceAccumDt[s];
+      this.sliceAccumDt[s] = 0;
+      this.nextSliceIdx = (s + 1) & 7;
+      this.sawSpoilableThisStep = false;
+      const arr = machines as readonly CapytorioSpoilageMachineRef[];
+      for (let i = s; i < arr.length; i += 8) {
+        this.stepSingleMachine(arr[i], sliceDt, false, onHatchEgg);
       }
-
-      // 1. Belts (direct per-item spoilage01)
-      if (m.beltItems && m.beltItems.length > 0) {
-        this.stepBeltItems(m, dtSec, onHatchEgg);
+      if (wagons && wagons.length > 0) {
+        for (let wi = 0; wi < wagons.length; wi++) {
+          const w = wagons[wi];
+          this.stepSlotTrackedBuffer(
+            w.cargoInventory,
+            'w',
+            w.trainId,
+            w.carId,
+            w.gx,
+            w.gz,
+            dtSec,
+            onHatchEgg,
+            undefined
+          );
+        }
       }
-
-      // Belts/tunnels/splitters never store items in inputBuffer/outputBuffer
-      if (m.type === 'belt' || m.type === 'tunnel' || m.type === 'splitter') {
-        continue;
-      }
-
-      // 2. Machine input buffer (weighted average)
-      const inMap = this.machineInFreshness.size > 0 ? this.machineInFreshness.get(m.id) : undefined;
       this.stepWeightedBuffer(
-        m.inputBuffer,
-        inMap,
-        this.machineInFreshness,
-        'machine',
-        m.id,
-        m.gx,
-        m.gz,
+        pocketItems,
+        this.pocketFreshness,
+        null,
+        'pocket',
+        null,
+        heroGx,
+        heroGz,
         dtSec,
         onHatchEgg
       );
+      if (botNet) {
+        this.stepBotSpoilage(botNet, dtSec, onHatchEgg);
+      }
+      if (this.sawSpoilableThisStep) {
+        this.hasActiveSpoilables = true;
+      }
+      return;
+    }
 
-      // 3. Machine output buffer: per-slot sidecars for chests/hubs/landing pads, weighted average for others
-      const outMap = this.machineOutFreshness.size > 0 ? this.machineOutFreshness.get(m.id) : undefined;
-      const maybeSlotContainer =
-        m.type === 'chest' ||
-        m.variantItemId === 'cargo_landing_pad' ||
-        m.variantItemId === 'space_platform_hub';
-      if (maybeSlotContainer && isSlotTrackedOutputContainer(m)) {
-        this.stepSlotTrackedBuffer(
-          m.outputBuffer,
-          'c',
-          m.id,
-          0,
-          m.gx,
-          m.gz,
-          dtSec,
-          onHatchEgg,
-          outMap
-        );
-        // Clear any migrated legacy bucket after syncing into slotStacks
-        if (outMap && outMap.size > 0) {
-          outMap.clear();
-          this.machineOutFreshness.delete(m.id);
+    if (trackLiveMachines) _liveMachineIdsScratch.clear();
+    if (trackLiveSlots) _liveSlotKeysScratch.clear();
+    this.sawSpoilableThisStep = false;
+
+    if (Array.isArray(machines)) {
+      const arr = machines as readonly CapytorioSpoilageMachineRef[];
+      const dt0 = this.sliceAccumDt[0];
+      let uniformDt = true;
+      for (let s = 1; s < 8; s++) {
+        if (this.sliceAccumDt[s] !== dt0) {
+          uniformDt = false;
+          break;
+        }
+      }
+      if (uniformDt) {
+        for (let i = 0; i < arr.length; i++) {
+          this.stepSingleMachine(arr[i], dt0, trackLiveMachines, onHatchEgg);
         }
       } else {
-        this.stepWeightedBuffer(
-          m.outputBuffer,
-          outMap,
-          this.machineOutFreshness,
-          'machine',
-          m.id,
-          m.gx,
-          m.gz,
-          dtSec,
-          onHatchEgg
-        );
+        for (let i = 0; i < arr.length; i++) {
+          this.stepSingleMachine(arr[i], this.sliceAccumDt[i & 7], trackLiveMachines, onHatchEgg);
+        }
       }
-
-      // 4. Rocket silo cargo inventory (per-slot)
-      if (m.variantItemId === 'rocket_silo' && m.siloState?.cargoInventory) {
-        this.stepSlotTrackedBuffer(
-          m.siloState.cargoInventory,
-          'silo',
-          m.id,
-          0,
-          m.gx,
-          m.gz,
-          dtSec,
-          onHatchEgg,
-          undefined
-        );
+    } else {
+      const flushDt = Math.max(dtSec, this.sliceAccumDt[0]);
+      for (const m of machines) {
+        this.stepSingleMachine(m, flushDt, trackLiveMachines, onHatchEgg);
       }
     }
+    this.sliceAccumDt.fill(0);
+    this.nextSliceIdx = 0;
 
     // 5. Cargo wagons (per-slot)
     if (wagons && wagons.length > 0) {
@@ -802,6 +815,13 @@ export class CapytorioSpoilageSystem {
     if (botNet) {
       this.stepBotSpoilage(botNet, dtSec, onHatchEgg);
     }
+
+    this.hasActiveSpoilables =
+      this.sawSpoilableThisStep ||
+      this.machineInFreshness.size > 0 ||
+      this.machineOutFreshness.size > 0 ||
+      this.slotStacks.size > 0 ||
+      this.pocketFreshness.size > 0;
 
     // 8. Prune stale machine maps & slot keys for demolished entities
     if (trackLiveMachines && this.machineInFreshness.size > 0) {
@@ -841,6 +861,98 @@ export class CapytorioSpoilageSystem {
     if (trackLiveSlots) _liveSlotKeysScratch.clear();
   }
 
+  private stepSingleMachine(
+    m: CapytorioSpoilageMachineRef,
+    dtSec: number,
+    trackLiveMachines: boolean,
+    onHatchEgg: CapytorioSpoilageEggHatchCallback
+  ): void {
+    if (trackLiveMachines) {
+      _liveMachineIdsScratch.add(m.id);
+    }
+
+    // 1. Belts (direct per-item spoilage01)
+    if (m.beltItems && m.beltItems.length > 0) {
+      this.stepBeltItems(m, dtSec, onHatchEgg);
+    }
+
+    // Belts/tunnels/splitters never store items in inputBuffer/outputBuffer
+    if (m.type === 'belt' || m.type === 'tunnel' || m.type === 'splitter') {
+      return;
+    }
+
+    // Electric inserters never hold items in inputBuffer/outputBuffer (only burner_inserter burns fuel in inputBuffer)
+    if (m.type === 'inserter' && m.variantItemId !== 'burner_inserter') {
+      return;
+    }
+
+    // 2. Machine input buffer (weighted average)
+    const inMap = this.machineInFreshness.size > 0 ? this.machineInFreshness.get(m.id) : undefined;
+    this.stepWeightedBuffer(
+      m.inputBuffer,
+      inMap,
+      this.machineInFreshness,
+      'machine',
+      m.id,
+      m.gx,
+      m.gz,
+      dtSec,
+      onHatchEgg
+    );
+
+    // 3. Machine output buffer: per-slot sidecars for chests/hubs/landing pads, weighted average for others
+    const outMap = this.machineOutFreshness.size > 0 ? this.machineOutFreshness.get(m.id) : undefined;
+    const maybeSlotContainer =
+      m.type === 'chest' ||
+      m.variantItemId === 'cargo_landing_pad' ||
+      m.variantItemId === 'space_platform_hub';
+    if (maybeSlotContainer && isSlotTrackedOutputContainer(m)) {
+      this.stepSlotTrackedBuffer(
+        m.outputBuffer,
+        'c',
+        m.id,
+        0,
+        m.gx,
+        m.gz,
+        dtSec,
+        onHatchEgg,
+        outMap
+      );
+      // Clear any migrated legacy bucket after syncing into slotStacks
+      if (outMap && outMap.size > 0) {
+        outMap.clear();
+        this.machineOutFreshness.delete(m.id);
+      }
+    } else {
+      this.stepWeightedBuffer(
+        m.outputBuffer,
+        outMap,
+        this.machineOutFreshness,
+        'machine',
+        m.id,
+        m.gx,
+        m.gz,
+        dtSec,
+        onHatchEgg
+      );
+    }
+
+    // 4. Rocket silo cargo inventory (per-slot)
+    if (m.variantItemId === 'rocket_silo' && m.siloState?.cargoInventory) {
+      this.stepSlotTrackedBuffer(
+        m.siloState.cargoInventory,
+        'silo',
+        m.id,
+        0,
+        m.gx,
+        m.gz,
+        dtSec,
+        onHatchEgg,
+        undefined
+      );
+    }
+  }
+
   public drainRecentSpoilageEvents(): CapytorioSwampWorldSpoilageEvent[] {
     if (this.recentEvents.length === 0) return [];
     const copy = this.recentEvents.slice();
@@ -858,6 +970,7 @@ export class CapytorioSpoilageSystem {
       const bItem = items[bi];
       const baseSpoilSec = getCachedRawKeySpoilDurationSec(bItem.item);
       if (baseSpoilSec <= 0) continue;
+      this.sawSpoilableThisStep = true;
       decodeQualityItemKey(bItem.item, _decodeScratch);
       const baseId = _decodeScratch.itemId;
       const quality = bItem.quality ?? _decodeScratch.quality;
@@ -929,6 +1042,7 @@ export class CapytorioSpoilageSystem {
       if (count <= 0) continue;
       const spoilSec = getCachedRawKeySpoilDurationSec(rawKey);
       if (spoilSec <= 0) continue;
+      this.sawSpoilableThisStep = true;
       decodeQualityItemKey(rawKey, _decodeScratch);
       const baseId = _decodeScratch.itemId;
       const quality = _decodeScratch.quality;
@@ -1063,6 +1177,7 @@ export class CapytorioSpoilageSystem {
       if (count <= 0) continue;
       const spoilSec = getCachedRawKeySpoilDurationSec(rawKey);
       if (spoilSec <= 0) continue;
+      this.sawSpoilableThisStep = true;
       decodeQualityItemKey(rawKey, _decodeScratch);
       const baseId = _decodeScratch.itemId;
       const quality = _decodeScratch.quality;
@@ -1147,6 +1262,7 @@ export class CapytorioSpoilageSystem {
       const quality = _decodeScratch.quality;
       const spoilSec = getEffectiveSpoilDurationSec(baseId, quality);
       if (spoilSec <= 0) continue;
+      this.sawSpoilableThisStep = true;
 
       const curF = clampFreshness01(botNet.carryFreshness01[i]);
       const nextF = curF - dt / spoilSec;
@@ -1346,6 +1462,10 @@ export class CapytorioSpoilageSystem {
     this.machineOutFreshness.clear();
     this.pocketFreshness.clear();
     this.otherFreshness.clear();
+    this.sliceAccumDt.fill(0);
+    this.nextSliceIdx = 0;
+    this.hasActiveSpoilables = false;
+    this.sawSpoilableThisStep = false;
     this.totalItemsSpoiled = 0;
     this.totalEggsHatched = 0;
     this.recentEvents.length = 0;

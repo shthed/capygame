@@ -2285,50 +2285,57 @@ export function isCapytorioFuelGenerator(m: {
   );
 }
 
+const _powerDemandByKeyCache: Record<string, number> = Object.create(null);
+
 export function getCapytorioMachineBasePowerDemandMw(m: {
   type: CapytorioMachineType;
   variantItemId?: string;
 }): number {
   const v = m.variantItemId;
   if (m.type === 'boiler') return 0;
+  const cacheKey = v ? `${m.type}:${v}` : m.type;
+  const cached = _powerDemandByKeyCache[cacheKey];
+  if (cached !== undefined) return cached;
+  let mw: number;
   if (v && (PASSIVE_NO_POWER_VARIANTS.has(v) || BURNER_NO_ELECTRIC_VARIANTS.has(v))) {
-    return 0;
-  }
-  if (v === 'beeport') return 0.05;
-  if (v === 'beacon') return 0.48;
-  if (v === 'radar') return 0.3;
-  if (v === 'recycler') return 0.18;
-  if (v === 'arithmetic_combinator' || v === 'decider_combinator' || v === 'selector_combinator') return 0.001;
-  if (v === 'small_lamp') return 0.005;
-  if (v === 'programmable_speaker') return 0.002;
-  if (v === 'pump') return 0.029;
-  if (v === 'laser_turret') return 0.024;
-  if (v === 'assembling_machine_2') return 0.15;
-  if (v === 'assembling_machine_3') return 0.375;
-  if (v === 'foundry') return 2.5;
-  if (v === 'electromagnetic_plant') return 2.0;
-  if (v === 'cryogenic_plant') return 1.5;
-  if (v === 'fusion_reactor') return 10.0;
-  if (v === 'fusion_generator') return 0;
-  if (v === 'railgun_turret') return 5.0;
-  if (v === 'tesla_turret') return 1.0;
-  if (v === 'lightning_rod' || v === 'lightning_collector') return 0;
-  if (v === 'agricultural_tower') return 0.1;
-  if (v === 'biolab') return 0.3;
-  if (v === 'biochamber' || v === 'captive_sausage_dog_kennel' || v === 'rocket_turret') return 0;
-  if (v === 'big_mining_drill') return 0.3;
-  if (v === 'artillery_turret' || v === 'artillery_wagon') return 0;
-  if (v === 'oil_refinery') return 0.42;
-  if (v === 'chemical_plant') return 0.21;
-  if (v === 'centrifuge') return 0.35;
-  if (v === 'rocket_silo') return 4.0;
-  if (v === 'asteroid_collector') return 0.06;
-  if (v === 'crusher') return 0.54;
-  if (v === 'fast_inserter') return 0.0593;
-  if (v === 'bulk_inserter') return 0.169;
-  if (v === 'stack_inserter') return 0.337;
-  if (v === 'long_handed_inserter') return 0.0214;
-  return CAPYTORIO_MACHINE_SPECS[m.type].powerDemandMw;
+    mw = 0;
+  } else if (v === 'beeport') mw = 0.05;
+  else if (v === 'beacon') mw = 0.48;
+  else if (v === 'radar') mw = 0.3;
+  else if (v === 'recycler') mw = 0.18;
+  else if (v === 'arithmetic_combinator' || v === 'decider_combinator' || v === 'selector_combinator') mw = 0.001;
+  else if (v === 'small_lamp') mw = 0.005;
+  else if (v === 'programmable_speaker') mw = 0.002;
+  else if (v === 'pump') mw = 0.029;
+  else if (v === 'laser_turret') mw = 0.024;
+  else if (v === 'assembling_machine_2') mw = 0.15;
+  else if (v === 'assembling_machine_3') mw = 0.375;
+  else if (v === 'foundry') mw = 2.5;
+  else if (v === 'electromagnetic_plant') mw = 2.0;
+  else if (v === 'cryogenic_plant') mw = 1.5;
+  else if (v === 'fusion_reactor') mw = 10.0;
+  else if (v === 'fusion_generator') mw = 0;
+  else if (v === 'railgun_turret') mw = 5.0;
+  else if (v === 'tesla_turret') mw = 1.0;
+  else if (v === 'lightning_rod' || v === 'lightning_collector') mw = 0;
+  else if (v === 'agricultural_tower') mw = 0.1;
+  else if (v === 'biolab') mw = 0.3;
+  else if (v === 'biochamber' || v === 'captive_sausage_dog_kennel' || v === 'rocket_turret') mw = 0;
+  else if (v === 'big_mining_drill') mw = 0.3;
+  else if (v === 'artillery_turret' || v === 'artillery_wagon') mw = 0;
+  else if (v === 'oil_refinery') mw = 0.42;
+  else if (v === 'chemical_plant') mw = 0.21;
+  else if (v === 'centrifuge') mw = 0.35;
+  else if (v === 'rocket_silo') mw = 4.0;
+  else if (v === 'asteroid_collector') mw = 0.06;
+  else if (v === 'crusher') mw = 0.54;
+  else if (v === 'fast_inserter') mw = 0.0593;
+  else if (v === 'bulk_inserter') mw = 0.169;
+  else if (v === 'stack_inserter') mw = 0.337;
+  else if (v === 'long_handed_inserter') mw = 0.0214;
+  else mw = CAPYTORIO_MACHINE_SPECS[m.type].powerDemandMw;
+  _powerDemandByKeyCache[cacheKey] = mw;
+  return mw;
 }
 
 export function doesCapytorioMachineRequireElectricPower(m: {
@@ -2458,7 +2465,21 @@ const FP_9X9: CapytorioFootprint = Object.freeze({ width: 9, height: 9 });
  * Returns the canonical North/South (dir 0 or 2) tile footprint for a machine or placeable variant.
  * Zero-allocation: always returns a frozen singleton `CapytorioFootprint`.
  */
+const _baseFootprintCache: Record<string, CapytorioFootprint> = Object.create(null);
+
 export function getCapytorioBaseFootprint(
+  baseType: CapytorioMachineType,
+  variantItemId?: string
+): CapytorioFootprint {
+  const cacheKey = variantItemId ? `${baseType}:${variantItemId}` : baseType;
+  const cached = _baseFootprintCache[cacheKey];
+  if (cached !== undefined) return cached;
+  const fp = computeCapytorioBaseFootprintUncached(baseType, variantItemId);
+  _baseFootprintCache[cacheKey] = fp;
+  return fp;
+}
+
+function computeCapytorioBaseFootprintUncached(
   baseType: CapytorioMachineType,
   variantItemId?: string
 ): CapytorioFootprint {

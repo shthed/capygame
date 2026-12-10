@@ -259,3 +259,43 @@ test('CapytorioSpoilageSystem: cached non-spoilable belt/buffer items stay intac
   const chestFresh = engine.spoilageSystem.peekContainerSlotFreshness01(cKey, 'default');
   assert.ok(chestFresh < 0.5, `Spoilable chest item must decay (got ${chestFresh.toFixed(4)})`);
 });
+
+test('CapytorioSpoilageSystem: 8-slice idle sweep on large factories wakes immediately when a spoilable item appears and preserves exact elapsed time', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+
+  // Build >64 non-spoilable machines so the 8-slice idle sweep engages at 60 Hz (dt < 0.049)
+  const belts: Array<ReturnType<CapytorioFactoryEngine['placeMachine']>['machine']> = [];
+  for (let i = 0; i < 80; i++) {
+    const gx = (i % 16) * 2 - 16;
+    const gz = Math.floor(i / 16) * 2 - 6;
+    const placed = engine.placeMachine('transport_belt', gx, gz, 1).machine!;
+    placed.beltItems.push({ item: 'iron_plate', lane: 0, progress: 0.25 });
+    belts.push(placed);
+  }
+
+  // Step 24 idle 60 Hz ticks with zero spoilables
+  for (let i = 0; i < 24; i++) {
+    engine.step(1 / 60);
+  }
+
+  // Now inject a spoilable item onto the last belt (slice 7) and verify it wakes & decays cleanly
+  const targetBelt = belts[belts.length - 1]!;
+  targetBelt.beltItems.push({ item: 'yuzu_mash', lane: 1, progress: 0.5, spoilage01: 0.8 });
+
+  // Step 120 60 Hz ticks (2.0s total) -> must detect the spoilable within <=8 ticks and decay consistently
+  for (let i = 0; i < 120; i++) {
+    engine.step(1 / 60);
+  }
+
+  const mash = targetBelt.beltItems.find((it) => it.item === 'yuzu_mash');
+  assert.ok(mash, 'Injected spoilable item must remain on belt before full decay');
+  const spoilDuration = getEffectiveSpoilDurationSec('yuzu_mash', 'normal');
+  const expectedDecay = 2.0 / spoilDuration;
+  const actualDecay = 0.8 - (mash.spoilage01 ?? 0.8);
+  assert.ok(
+    actualDecay > expectedDecay * 0.8 && actualDecay < expectedDecay * 1.25,
+    `Spoilable decay over 2.0s at 60 Hz must match exact elapsed time (expected ~${expectedDecay.toFixed(4)}, got ${actualDecay.toFixed(4)})`
+  );
+});
