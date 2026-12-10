@@ -735,7 +735,8 @@ export class CapytorioInstancedMachineBatcher {
   private collectDirectMeshPools(
     node: THREE.Object3D,
     accentSet: Set<THREE.Mesh>,
-    exclude: Set<THREE.Object3D>
+    exclude: Set<THREE.Object3D>,
+    isStaticPool: boolean = false
   ): InstancedPartPool[] | null {
     const pools: InstancedPartPool[] = [];
     for (let i = 0; i < node.children.length; i++) {
@@ -758,7 +759,8 @@ export class CapytorioInstancedMachineBatcher {
             accentSet.has(m),
             m.castShadow,
             m.receiveShadow,
-            m.renderOrder
+            m.renderOrder,
+            isStaticPool
           )
         );
       }
@@ -863,7 +865,7 @@ export class CapytorioInstancedMachineBatcher {
       const wristExcl = new Set<THREE.Object3D>([jawL, jawR]);
       if (heldMount) wristExcl.add(heldMount);
 
-      const baseParts = this.collectDirectMeshPools(template, accentSet, baseExcl);
+      const baseParts = this.collectDirectMeshPools(template, accentSet, baseExcl, true);
       const turretParts = this.collectDirectMeshPools(turret, accentSet, turretExcl);
       const shoulderParts = this.collectDirectMeshPools(shoulderPivot, accentSet, shoulderExcl);
       const elbowParts = this.collectDirectMeshPools(elbowPivot, accentSet, elbowExcl);

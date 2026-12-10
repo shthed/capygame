@@ -772,7 +772,7 @@ export class CapytorioSpoilageSystem {
         }
       }
     } else {
-      const flushDt = this.sliceAccumDt[0];
+      const flushDt = Math.max(dtSec, this.sliceAccumDt[0]);
       for (const m of machines) {
         this.stepSingleMachine(m, flushDt, trackLiveMachines, onHatchEgg);
       }
@@ -1262,6 +1262,7 @@ export class CapytorioSpoilageSystem {
       const quality = _decodeScratch.quality;
       const spoilSec = getEffectiveSpoilDurationSec(baseId, quality);
       if (spoilSec <= 0) continue;
+      this.sawSpoilableThisStep = true;
 
       const curF = clampFreshness01(botNet.carryFreshness01[i]);
       const nextF = curF - dt / spoilSec;

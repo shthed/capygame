@@ -345,6 +345,23 @@ test('CapytorioInstancedMachineBatcher skips static GPU uploads on stationary ca
     );
     assert.equal(anyDynamicUpdated, true, 'Dynamic animated pools must still update on stationary frames');
 
+    // Verify inserter base pedestal pools are static and remain visible with count > 0 on stationary Frame 2
+    const insDebug = renderer.instancedMachineBatcher.getMachineDebugState(insKey);
+    assert.ok(insDebug !== null, 'Inserter debug state must be available on stationary frames');
+    const inserterEntry = (
+      renderer.instancedMachineBatcher as unknown as {
+        templates: Map<string, { mode: string; baseParts?: Array<{ mesh: THREE.InstancedMesh; isStaticPool: boolean; count: number }> }>;
+      }
+    ).templates.get(insDebug!.meshKey);
+    assert.ok(
+      inserterEntry && inserterEntry.mode === 'inserter' && inserterEntry.baseParts && inserterEntry.baseParts.length > 0,
+      'Inserter template must expose static baseParts'
+    );
+    for (const bp of inserterEntry.baseParts) {
+      assert.equal(bp.isStaticPool, true, 'Inserter baseParts must live in staticPools');
+      assert.ok(bp.mesh.visible && bp.mesh.count > 0, 'Inserter base pedestal must remain visible on stationary frames');
+    }
+
     // Metadata and debug queries remain valid on skipped-static frames
     assert.equal(renderer.instancedMachineBatcher.hasMachine(poleKey), true);
     assert.equal(renderer.instancedMachineBatcher.hasMachine(insKey), true);
@@ -360,15 +377,34 @@ test('CapytorioInstancedMachineBatcher skips static GPU uploads on stationary ca
     );
     assert.equal(anyStaticUpdatedOnPan, true, 'Camera movement must refresh static instanced pools');
 
-    // Frame 4: live flip of fluid-capable assembling_machine_2 (without topologyRevision bump) falls back cleanly
+    // Frame 4: live flip of fluid-capable assembling_machine_2 on a STATIONARY camera (no topologyRevision bump, no pan!)
     const asm2 = engine.getMachineAt(4, 8)!;
     asm2.flipped = true;
-    cam.position.x -= 2.5;
-    cam.lookAt(camX, 0, camZ);
-    cam.updateMatrixWorld();
-    renderer.sync(engine, camX, camZ, 1 / 60, 1.15, true, alt, cam.quaternion, 50, 720, 16 / 9, cam);
-    assert.equal(renderer.instancedMachineBatcher.hasMachine(asm2Key), false, 'Live-flipped assembling_machine_2 leaves instanced batcher');
-    assert.equal(rendererInternal.activeMachineGroups.has(asm2Key), true, 'Live-flipped assembling_machine_2 moves to activeMachineGroups');
+    renderer.sync(engine, camX + 2.5, camZ, 1 / 60, 1.15, true, alt, cam.quaternion, 50, 720, 16 / 9, cam);
+    assert.equal(
+      renderer.instancedMachineBatcher.hasMachine(asm2Key),
+      false,
+      'Live-flipped assembling_machine_2 leaves instanced batcher even on stationary camera'
+    );
+    assert.equal(
+      rendererInternal.activeMachineGroups.has(asm2Key),
+      true,
+      'Live-flipped assembling_machine_2 moves to activeMachineGroups even on stationary camera'
+    );
+
+    // Frame 5: unflipping back to false on a STATIONARY camera restores it cleanly to the instanced batcher
+    asm2.flipped = false;
+    renderer.sync(engine, camX + 2.5, camZ, 1 / 60, 1.2, true, alt, cam.quaternion, 50, 720, 16 / 9, cam);
+    assert.equal(
+      renderer.instancedMachineBatcher.hasMachine(asm2Key),
+      true,
+      'Live-unflipped assembling_machine_2 returns to instanced batcher on stationary camera'
+    );
+    assert.equal(
+      rendererInternal.activeMachineGroups.has(asm2Key),
+      false,
+      'Live-unflipped assembling_machine_2 releases fallback THREE.Group on stationary camera'
+    );
   } finally {
     renderer.dispose();
   }

@@ -240,6 +240,11 @@ interface CachedBeltRenderEntry {
   rightDx: number;
   rightDz: number;
   rotY: number;
+  hasBuckets: boolean;
+}
+interface CachedFluidMirrorWatchEntry {
+  m: CapytorioMachine;
+  lastFlipped: boolean;
 }
 interface CachedNonBeltRenderEntry {
   key: string;
@@ -2426,6 +2431,7 @@ export class Capytorio3DRenderer {
   private readonly renderSpatialChunkMap = new Map<number, MachineRenderSpatialChunk>();
   private readonly renderSpatialAllBelts: CachedBeltRenderEntry[] = [];
   private readonly renderSpatialFunctionalInserters: CachedNonBeltRenderEntry[] = [];
+  private readonly renderSpatialFluidMirrorWatch: CachedFluidMirrorWatchEntry[] = [];
   private readonly renderSpatialVisibleChunksScratch: MachineRenderSpatialChunk[] = [];
   // Cached static-batch camera & world state so stationary frames skip re-emitting & re-uploading static GPU buffers
   private readonly lastStaticFrustumProjMat = new Float64Array(16);
@@ -6572,6 +6578,7 @@ export class Capytorio3DRenderer {
     this.renderSpatialChunkMap.clear();
     this.renderSpatialAllBelts.length = 0;
     this.renderSpatialFunctionalInserters.length = 0;
+    this.renderSpatialFluidMirrorWatch.length = 0;
     this.lastStaticBatchValid = false;
 
     const halfChunkM = RENDER_SPATIAL_CHUNK_TILES * CAPYTORIO_TILE_SIZE * 0.5;
@@ -6606,6 +6613,7 @@ export class Capytorio3DRenderer {
           rightDx: -fwdDz,
           rightDz: fwdDx,
           rotY: dirToRotY(m.dir),
+          hasBuckets: false,
         };
         chunk.belts.push(entry);
         this.renderSpatialAllBelts.push(entry);
@@ -6655,6 +6663,9 @@ export class Capytorio3DRenderer {
         chunk.nonBelts.push(entry);
         if (isFunctionalInserter) {
           this.renderSpatialFunctionalInserters.push(entry);
+        }
+        if (canMirrorFluidX) {
+          this.renderSpatialFluidMirrorWatch.push({ m, lastFlipped: Boolean(m.flipped) });
         }
       }
     }
@@ -8022,9 +8033,22 @@ export class Capytorio3DRenderer {
         }
       }
     }
+    // Detect live m.flipped mutations on fluid-mirrorable buildings (even without a topologyRevision bump)
+    // so stationary frames immediately invalidate static instanced pools and move flipped buildings cleanly.
+    let anyFluidFlipChanged = false;
+    const fluidWatch = this.renderSpatialFluidMirrorWatch;
+    for (let fwi = 0; fwi < fluidWatch.length; fwi++) {
+      const fw = fluidWatch[fwi];
+      const curFlipped = Boolean(fw.m.flipped);
+      if (curFlipped !== fw.lastFlipped) {
+        fw.lastFlipped = curFlipped;
+        anyFluidFlipChanged = true;
+      }
+    }
     const skipStaticBatch =
       hasViewFrustum &&
       frustumSame &&
+      !anyFluidFlipChanged &&
       this.lastStaticBatchValid &&
       useDetailedMachines === this.lastStaticBatchUseDetailed &&
       isInMachineBlendBand === this.lastStaticBatchBlendBand &&
@@ -8072,41 +8096,47 @@ export class Capytorio3DRenderer {
         }
       }
 
-      // 3d. Belts pass: rebuild all belts only when beltsDirty, otherwise visit only visible chunks
-      const processBeltEntry = (be: CachedBeltRenderEntry): void => {
-        const m = be.m;
-        const wx = be.wx;
-        const wz = be.wz;
-        const hasBeltItems = renderItemsAtScale && m.beltItems.length > 0;
-        let beltInView = true;
-        if (hasViewFrustum && !beltsDirty) {
-          // Fast skip empty belts that have no items and no uphill buckets (skips frustum + curve + slope lookups!)
-          if (!hasBeltItems && (!useDetailedBelts || (m._cachedBeltBucketGrowth01 ?? 0) <= 0.01)) {
-            return;
+      // 3d. Belts pass: rebuild all belts only when beltsDirty, otherwise visit only visible chunks (zero per-frame closures)
+      const beltPassChunkCount = beltsDirty ? 1 : visChunks.length;
+      for (let bci = 0; bci < beltPassChunkCount; bci++) {
+        const beltList = beltsDirty ? this.renderSpatialAllBelts : visChunks[bci].belts;
+        for (let bli = 0; bli < beltList.length; bli++) {
+          const be = beltList[bli];
+          const m = be.m;
+          const wx = be.wx;
+          const wz = be.wz;
+          const hasBeltItems = renderItemsAtScale && m.beltItems.length > 0;
+          let beltInView = true;
+          if (hasViewFrustum && !beltsDirty) {
+            // Fast skip empty belts that have no items and no uphill scoop buckets (skips frustum + curve + slope lookups!)
+            if (!hasBeltItems && (!useDetailedBelts || !be.hasBuckets)) {
+              continue;
+            }
+            _cullSphereScratch.center.set(wx, 0.5, wz);
+            _cullSphereScratch.radius = 6.5;
+            beltInView = _viewFrustumScratch.intersectsSphere(_cullSphereScratch);
+            if (!beltInView) {
+              continue;
+            }
           }
-          _cullSphereScratch.center.set(wx, 0.5, wz);
-          _cullSphereScratch.radius = 6.5;
-          beltInView = _viewFrustumScratch.intersectsSphere(_cullSphereScratch);
-          if (!beltInView) {
-            return;
-          }
-        }
-        const fwdDx = be.fwdDx;
-        const fwdDz = be.fwdDz;
-        const rightDx = be.rightDx;
-        const rightDz = be.rightDz;
-        const rotY = be.rotY;
-        const curveShape =
-          beltsDirty || hasBeltItems || (useDetailedBelts && (m._cachedBeltBucketGrowth01 ?? 0) > 0.01)
+          const fwdDx = be.fwdDx;
+          const fwdDz = be.fwdDz;
+          const rightDx = be.rightDx;
+          const rightDz = be.rightDz;
+          const rotY = be.rotY;
+          const needsSlopeOrCurve = beltsDirty || hasBeltItems || (useDetailedBelts && be.hasBuckets);
+          const curveShape = needsSlopeOrCurve
             ? this.getCachedBeltCurveShape(engine, m)
             : 'straight';
-        const tierMult = m.tierMult ?? 1.0;
-        const slopeInfo =
-          (beltsDirty || hasBeltItems || (useDetailedBelts && (m._cachedBeltBucketGrowth01 ?? 0) > 0.01)) &&
-          curveShape === 'straight'
-            ? this.getCachedBeltSlopeInfo(engine, m)
-            : null;
-        const machineGroundY = beltsDirty ? engine.getTileGroundHeightAt(m.gx, m.gz) : 0;
+          const tierMult = m.tierMult ?? 1.0;
+          const slopeInfo =
+            needsSlopeOrCurve && curveShape === 'straight'
+              ? this.getCachedBeltSlopeInfo(engine, m)
+              : null;
+          if (beltsDirty) {
+            be.hasBuckets = Boolean(slopeInfo && slopeInfo.bucketGrowth01 > 0.01);
+          }
+          const machineGroundY = beltsDirty ? engine.getTileGroundHeightAt(m.gx, m.gz) : 0;
 
         // Animated industrial steel scoop buckets growing proportionally as uphill miner-pit ramps steepen
         if (
@@ -8398,19 +8428,6 @@ export class Capytorio3DRenderer {
             }
           }
         }
-      };
-
-      if (beltsDirty) {
-        const allBelts = this.renderSpatialAllBelts;
-        for (let bi = 0; bi < allBelts.length; bi++) {
-          processBeltEntry(allBelts[bi]);
-        }
-      } else {
-        for (let ci = 0; ci < visChunks.length; ci++) {
-          const cBelts = visChunks[ci].belts;
-          for (let bi = 0; bi < cBelts.length; bi++) {
-            processBeltEntry(cBelts[bi]);
-          }
         }
       }
 
