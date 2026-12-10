@@ -1,0 +1,579 @@
+// Pure Deterministic Beeport / Logistics Network Tutorial Planner
+// Plans a seed-adaptive, ore-clear, powered Beeport district with Passive Provider,
+// Active Provider, Storage, Buffer, and Requester chests inside the 50x50 logistic radius,
+// plus live-factory idempotent adoption so re-runs never spawn duplicate Beeports.
+// Zero Three.js dependencies — 100% unit-testable via node:test.
+
+import {
+  CAPYTORIO_LANDING_PAD_GX,
+  CAPYTORIO_LANDING_PAD_GZ,
+  type CapytorioItemId,
+} from '../../core/CapytorioData';
+import type { CapytorioFactoryEngine, CapytorioMachine } from '../../sim/CapytorioFactoryEngine';
+import {
+  canPlaceDryRect,
+  isLandingPadApron,
+  reserveRect,
+  tileKey,
+  type GridCoord,
+  type PlannedMachineBuild,
+  type WorldRect,
+} from '../CapytorioTutorialSpatialCore';
+import {
+  detectLiveFactoryZones,
+  detectRawOrePatchZones,
+} from '../CapytorioTutorialZonePlanner';
+import { isRectClearOfOrePatches } from '../CapytorioTutorialSpinePlanner';
+
+export const LOGISTICS_TUTORIAL_REQUIRED_TECHS = [
+  'forager_bee_robotics',
+  'worker_bee_robotics',
+  'logistic_system',
+] as const;
+
+export const LOGISTICS_TUTORIAL_REQUEST_ITEM: CapytorioItemId = 'iron_plate';
+export const LOGISTICS_TUTORIAL_REQUEST_COUNT = 20;
+export const LOGISTICS_TUTORIAL_BUFFER_ITEM: CapytorioItemId = 'electronic_circuit';
+export const LOGISTICS_TUTORIAL_BUFFER_COUNT = 10;
+export const LOGISTICS_TUTORIAL_ACTIVE_ITEM: CapytorioItemId = 'copper_plate';
+export const LOGISTICS_TUTORIAL_TARGET_FORAGER_BEES = 10;
+export const LOGISTICS_TUTORIAL_TARGET_WORKER_BEES = 5;
+export const LOGISTICS_BEEPORT_LOGISTIC_RADIUS = 25;
+
+export interface LogisticsChestSetup {
+  gx: number;
+  gz: number;
+  variant:
+    | 'passive_provider_chest'
+    | 'active_provider_chest'
+    | 'storage_chest'
+    | 'buffer_chest'
+    | 'requester_chest';
+  stock?: Partial<Record<CapytorioItemId, number>>;
+  requests?: Array<{ item: CapytorioItemId; count: number }>;
+  requestFromBuffers?: boolean;
+}
+
+export interface LogisticsTutorialPlan {
+  ok: true;
+  adoptedExistingBeeport: boolean;
+  origin: GridCoord;
+  beeportPos: GridCoord;
+  powerBuilds: PlannedMachineBuild[];
+  beeportBuilds: PlannedMachineBuild[];
+  chestBuilds: PlannedMachineBuild[];
+  chestSetups: LogisticsChestSetup[];
+  requesterPos: GridCoord;
+  passiveProviderPos: GridCoord;
+  activeProviderPos: GridCoord;
+  storagePos: GridCoord;
+  bufferPos: GridCoord;
+}
+
+export interface LogisticsTutorialPlanBlocked {
+  ok: false;
+  blockedReason: string;
+}
+
+const DISTRICT_W = 12;
+const DISTRICT_H = 10;
+const EMPTY_RESERVED: ReadonlySet<string> = new Set<string>();
+
+function isRectClearForLogistics(
+  engine: CapytorioFactoryEngine,
+  rect: WorldRect,
+  oreZones: ReturnType<typeof detectRawOrePatchZones>,
+  minOreBuffer: number
+): boolean {
+  for (let dz = 0; dz < rect.height; dz++) {
+    for (let dx = 0; dx < rect.width; dx++) {
+      if (isLandingPadApron(rect.gx + dx, rect.gz + dz)) return false;
+    }
+  }
+  if (!canPlaceDryRect(engine, rect.gx, rect.gz, rect.width, rect.height, EMPTY_RESERVED)) {
+    return false;
+  }
+  if (!isRectClearOfOrePatches(rect, oreZones, minOreBuffer)) {
+    return false;
+  }
+  return true;
+}
+
+function findFreeTileNearBeeport(
+  engine: CapytorioFactoryEngine,
+  beeportPos: GridCoord,
+  reserved: Set<string>,
+  oreZones: ReturnType<typeof detectRawOrePatchZones>,
+  preferredOffset: GridCoord
+): GridCoord | null {
+  const candidates: GridCoord[] = [
+    { gx: beeportPos.gx + preferredOffset.gx, gz: beeportPos.gz + preferredOffset.gz },
+  ];
+  for (let r = 1; r <= 12; r++) {
+    for (let dx = -r; dx <= r; dx++) {
+      candidates.push(
+        { gx: beeportPos.gx + dx, gz: beeportPos.gz - r },
+        { gx: beeportPos.gx + dx, gz: beeportPos.gz + r },
+        { gx: beeportPos.gx - r, gz: beeportPos.gz + dx },
+        { gx: beeportPos.gx + r, gz: beeportPos.gz + dx }
+      );
+    }
+  }
+  for (const c of candidates) {
+    if (
+      Math.abs(c.gx - beeportPos.gx) > LOGISTICS_BEEPORT_LOGISTIC_RADIUS ||
+      Math.abs(c.gz - beeportPos.gz) > LOGISTICS_BEEPORT_LOGISTIC_RADIUS
+    ) {
+      continue;
+    }
+    if (reserved.has(tileKey(c.gx, c.gz))) continue;
+    if (isLandingPadApron(c.gx, c.gz)) continue;
+    if (!canPlaceDryRect(engine, c.gx, c.gz, 1, 1, reserved)) continue;
+    if (!isRectClearOfOrePatches({ gx: c.gx, gz: c.gz, width: 1, height: 1 }, oreZones, 0)) continue;
+    return c;
+  }
+  return null;
+}
+
+function findExistingChestNear(
+  machines: Iterable<CapytorioMachine>,
+  beeportPos: GridCoord,
+  variant: LogisticsChestSetup['variant']
+): CapytorioMachine | null {
+  for (const m of machines) {
+    if (m.variantItemId !== variant) continue;
+    if (
+      Math.abs(m.gx - beeportPos.gx) <= LOGISTICS_BEEPORT_LOGISTIC_RADIUS &&
+      Math.abs(m.gz - beeportPos.gz) <= LOGISTICS_BEEPORT_LOGISTIC_RADIUS
+    ) {
+      return m;
+    }
+  }
+  return null;
+}
+
+function findBestFreshLogisticsOrigin(
+  engine: CapytorioFactoryEngine,
+  oreZones: ReturnType<typeof detectRawOrePatchZones>
+): GridCoord | null {
+  const liveZones = detectLiveFactoryZones(engine);
+  const bufferTiers = [6, 2, 0];
+  for (const oreBuf of bufferTiers) {
+    let bestOrigin: GridCoord | null = null;
+    let bestScore = Infinity;
+    for (let radius = 12; radius <= 116; radius += 4) {
+      for (let gx = -radius; gx <= radius; gx += 4) {
+        const ringPoints: Array<[number, number]> = [
+          [gx, -radius],
+          [gx, radius],
+          [-radius, gx],
+          [radius, gx],
+        ];
+        for (const [cx, cz] of ringPoints) {
+          const rect: WorldRect = {
+            gx: cx,
+            gz: cz,
+            width: DISTRICT_W,
+            height: DISTRICT_H,
+          };
+          if (!isRectClearForLogistics(engine, rect, oreZones, oreBuf)) continue;
+          const distFromOrigin = Math.hypot(
+            cx + DISTRICT_W * 0.5 - CAPYTORIO_LANDING_PAD_GX,
+            cz + DISTRICT_H * 0.5 - CAPYTORIO_LANDING_PAD_GZ
+          );
+          let crowdPenalty = 0;
+          for (const z of liveZones.zones) {
+            const zcx = z.bounds.gx + z.bounds.width * 0.5;
+            const zcz = z.bounds.gz + z.bounds.height * 0.5;
+            const d = Math.hypot(cx + DISTRICT_W * 0.5 - zcx, cz + DISTRICT_H * 0.5 - zcz);
+            if (d < 16) crowdPenalty += (16 - d) * 1.5;
+          }
+          const score = distFromOrigin + crowdPenalty;
+          if (score < bestScore) {
+            bestScore = score;
+            bestOrigin = { gx: cx, gz: cz };
+          }
+        }
+      }
+      if (bestOrigin && radius >= 48) {
+        return bestOrigin;
+      }
+    }
+    if (bestOrigin) return bestOrigin;
+  }
+  return null;
+}
+
+/**
+ * Plans a complete Beeport Logistics Network tutorial district.
+ * Automatically adopts an existing Beeport if present (idempotent re-run) or selects
+ * a dry, ore-clear site clear of existing factories on any Capys World seed.
+ */
+export function planCapytorioLogisticsTutorial(
+  engine: CapytorioFactoryEngine
+): LogisticsTutorialPlan | LogisticsTutorialPlanBlocked {
+  const oreZones = detectRawOrePatchZones(CAPYTORIO_LANDING_PAD_GX, CAPYTORIO_LANDING_PAD_GZ, 140);
+  const machines = engine.getMachineListReadonly();
+  const existingBeeport = machines.find((m) => m.variantItemId === 'beeport') ?? null;
+
+  if (existingBeeport) {
+    const bpPos: GridCoord = { gx: existingBeeport.gx, gz: existingBeeport.gz };
+    const reserved = new Set<string>();
+    reserveRect(reserved, bpPos.gx, bpPos.gz, 4, 4);
+
+    const powerBuilds: PlannedMachineBuild[] = [];
+    const chestBuilds: PlannedMachineBuild[] = [];
+    const chestSetups: LogisticsChestSetup[] = [];
+
+    // Ensure power covers existing beeport if it is unpowered
+    if ((existingBeeport.powerSatisfaction01 ?? 0) < 0.8) {
+      const subTile = findFreeRectNear(engine, bpPos, 2, 2, reserved, oreZones);
+      if (subTile) {
+        reserveRect(reserved, subTile.gx, subTile.gz, 2, 2);
+        powerBuilds.push({
+          kind: 'place_machine',
+          gx: subTile.gx,
+          gz: subTile.gz,
+          dir: 0,
+          machineType: 'chest',
+          toolId: 'substation',
+          label: 'Substation (Beeport power)',
+        });
+      }
+      for (let i = 0; i < 3; i++) {
+        const solTile = findFreeRectNear(engine, subTile ?? bpPos, 3, 3, reserved, oreZones);
+        if (solTile) {
+          reserveRect(reserved, solTile.gx, solTile.gz, 3, 3);
+          powerBuilds.push({
+            kind: 'place_machine',
+            gx: solTile.gx,
+            gz: solTile.gz,
+            dir: 0,
+            machineType: 'generator',
+            toolId: 'solar_panel',
+            label: `Solar Panel #${i + 1} (Beeport power)`,
+          });
+        }
+      }
+    }
+
+    const specs: Array<{
+      variant: LogisticsChestSetup['variant'];
+      label: string;
+      offset: GridCoord;
+      stock?: Partial<Record<CapytorioItemId, number>>;
+      requests?: Array<{ item: CapytorioItemId; count: number }>;
+      requestFromBuffers?: boolean;
+    }> = [
+      {
+        variant: 'passive_provider_chest',
+        label: 'Passive Provider Chest',
+        offset: { gx: -2, gz: -2 },
+        stock: {
+          [LOGISTICS_TUTORIAL_REQUEST_ITEM]: 40,
+          [LOGISTICS_TUTORIAL_BUFFER_ITEM]: 20,
+        },
+      },
+      {
+        variant: 'active_provider_chest',
+        label: 'Active Provider Chest',
+        offset: { gx: 0, gz: -2 },
+        stock: { [LOGISTICS_TUTORIAL_ACTIVE_ITEM]: 12 },
+      },
+      {
+        variant: 'storage_chest',
+        label: 'Storage Chest',
+        offset: { gx: 2, gz: -2 },
+      },
+      {
+        variant: 'buffer_chest',
+        label: 'Buffer Chest',
+        offset: { gx: 4, gz: -2 },
+        requests: [{ item: LOGISTICS_TUTORIAL_BUFFER_ITEM, count: LOGISTICS_TUTORIAL_BUFFER_COUNT }],
+      },
+      {
+        variant: 'requester_chest',
+        label: 'Requester Chest',
+        offset: { gx: 6, gz: -2 },
+        requests: [{ item: LOGISTICS_TUTORIAL_REQUEST_ITEM, count: LOGISTICS_TUTORIAL_REQUEST_COUNT }],
+        requestFromBuffers: true,
+      },
+    ];
+
+    const resolvedPos: Partial<Record<LogisticsChestSetup['variant'], GridCoord>> = {};
+    for (const s of specs) {
+      const existing = findExistingChestNear(machines, bpPos, s.variant);
+      if (existing) {
+        const pos = { gx: existing.gx, gz: existing.gz };
+        resolvedPos[s.variant] = pos;
+        reserveRect(reserved, pos.gx, pos.gz, 1, 1);
+        chestSetups.push({
+          gx: pos.gx,
+          gz: pos.gz,
+          variant: s.variant,
+          stock: s.stock,
+          requests: s.requests,
+          requestFromBuffers: s.requestFromBuffers,
+        });
+      } else {
+        const pos = findFreeTileNearBeeport(engine, bpPos, reserved, oreZones, s.offset);
+        if (!pos) {
+          return {
+            ok: false,
+            blockedReason: 'Not enough open dry tiles near the existing Beeport for logistic chests.',
+          };
+        }
+        resolvedPos[s.variant] = pos;
+        reserveRect(reserved, pos.gx, pos.gz, 1, 1);
+        chestBuilds.push({
+          kind: 'place_machine',
+          gx: pos.gx,
+          gz: pos.gz,
+          dir: 0,
+          machineType: 'chest',
+          toolId: s.variant,
+          label: s.label,
+        });
+        chestSetups.push({
+          gx: pos.gx,
+          gz: pos.gz,
+          variant: s.variant,
+          stock: s.stock,
+          requests: s.requests,
+          requestFromBuffers: s.requestFromBuffers,
+        });
+      }
+    }
+
+    return {
+      ok: true,
+      adoptedExistingBeeport: true,
+      origin: { gx: bpPos.gx - 4, gz: bpPos.gz - 2 },
+      beeportPos: bpPos,
+      powerBuilds,
+      beeportBuilds: [],
+      chestBuilds,
+      chestSetups,
+      passiveProviderPos: resolvedPos.passive_provider_chest!,
+      activeProviderPos: resolvedPos.active_provider_chest!,
+      storagePos: resolvedPos.storage_chest!,
+      bufferPos: resolvedPos.buffer_chest!,
+      requesterPos: resolvedPos.requester_chest!,
+    };
+  }
+
+  const origin = findBestFreshLogisticsOrigin(engine, oreZones);
+  if (!origin) {
+    return {
+      ok: false,
+      blockedReason:
+        'Could not locate an open dry 12x10 site clear of ore patches for the Beeport Logistics hub.',
+    };
+  }
+
+  const ox = origin.gx;
+  const oz = origin.gz;
+  const beeportPos: GridCoord = { gx: ox + 4, gz: oz + 2 };
+
+  const powerBuilds: PlannedMachineBuild[] = [
+    {
+      kind: 'place_machine',
+      gx: ox + 2,
+      gz: oz + 2,
+      dir: 0,
+      machineType: 'chest',
+      toolId: 'substation',
+      label: 'Substation (18x18 Beeport power grid)',
+    },
+    {
+      kind: 'place_machine',
+      gx: ox + 0,
+      gz: oz + 6,
+      dir: 0,
+      machineType: 'generator',
+      toolId: 'solar_panel',
+      label: 'Solar Panel #1 (Beeport power)',
+    },
+    {
+      kind: 'place_machine',
+      gx: ox + 3,
+      gz: oz + 6,
+      dir: 0,
+      machineType: 'generator',
+      toolId: 'solar_panel',
+      label: 'Solar Panel #2 (Beeport power)',
+    },
+    {
+      kind: 'place_machine',
+      gx: ox + 8,
+      gz: oz + 6,
+      dir: 0,
+      machineType: 'generator',
+      toolId: 'solar_panel',
+      label: 'Solar Panel #3 (Beeport power headroom)',
+    },
+    {
+      kind: 'place_machine',
+      gx: ox + 6,
+      gz: oz + 6,
+      dir: 0,
+      machineType: 'chest',
+      toolId: 'accumulator',
+      label: 'Accumulator (Beeport night buffer)',
+    },
+  ];
+
+  const beeportBuilds: PlannedMachineBuild[] = [
+    {
+      kind: 'place_machine',
+      gx: beeportPos.gx,
+      gz: beeportPos.gz,
+      dir: 0,
+      machineType: 'chest',
+      toolId: 'beeport',
+      label: 'Beeport (50x50 logistic / 110x110 construction hub)',
+    },
+  ];
+
+  const passiveProviderPos: GridCoord = { gx: ox + 1, gz: oz + 0 };
+  const activeProviderPos: GridCoord = { gx: ox + 3, gz: oz + 0 };
+  const storagePos: GridCoord = { gx: ox + 5, gz: oz + 0 };
+  const bufferPos: GridCoord = { gx: ox + 7, gz: oz + 0 };
+  const requesterPos: GridCoord = { gx: ox + 9, gz: oz + 0 };
+
+  const chestBuilds: PlannedMachineBuild[] = [
+    {
+      kind: 'place_machine',
+      gx: passiveProviderPos.gx,
+      gz: passiveProviderPos.gz,
+      dir: 0,
+      machineType: 'chest',
+      toolId: 'passive_provider_chest',
+      label: 'Passive Provider Chest (supplies on demand)',
+    },
+    {
+      kind: 'place_machine',
+      gx: activeProviderPos.gx,
+      gz: activeProviderPos.gz,
+      dir: 0,
+      machineType: 'chest',
+      toolId: 'active_provider_chest',
+      label: 'Active Provider Chest (pushes overflow to Storage)',
+    },
+    {
+      kind: 'place_machine',
+      gx: storagePos.gx,
+      gz: storagePos.gz,
+      dir: 0,
+      machineType: 'chest',
+      toolId: 'storage_chest',
+      label: 'Storage Chest (network warehouse)',
+    },
+    {
+      kind: 'place_machine',
+      gx: bufferPos.gx,
+      gz: bufferPos.gz,
+      dir: 0,
+      machineType: 'chest',
+      toolId: 'buffer_chest',
+      label: 'Buffer Chest (local staging hub)',
+    },
+    {
+      kind: 'place_machine',
+      gx: requesterPos.gx,
+      gz: requesterPos.gz,
+      dir: 0,
+      machineType: 'chest',
+      toolId: 'requester_chest',
+      label: 'Requester Chest (requests Iron Plates by Bee)',
+    },
+  ];
+
+  const chestSetups: LogisticsChestSetup[] = [
+    {
+      gx: passiveProviderPos.gx,
+      gz: passiveProviderPos.gz,
+      variant: 'passive_provider_chest',
+      stock: {
+        [LOGISTICS_TUTORIAL_REQUEST_ITEM]: 40,
+        [LOGISTICS_TUTORIAL_BUFFER_ITEM]: 20,
+      },
+    },
+    {
+      gx: activeProviderPos.gx,
+      gz: activeProviderPos.gz,
+      variant: 'active_provider_chest',
+      stock: { [LOGISTICS_TUTORIAL_ACTIVE_ITEM]: 12 },
+    },
+    {
+      gx: storagePos.gx,
+      gz: storagePos.gz,
+      variant: 'storage_chest',
+    },
+    {
+      gx: bufferPos.gx,
+      gz: bufferPos.gz,
+      variant: 'buffer_chest',
+      requests: [{ item: LOGISTICS_TUTORIAL_BUFFER_ITEM, count: LOGISTICS_TUTORIAL_BUFFER_COUNT }],
+    },
+    {
+      gx: requesterPos.gx,
+      gz: requesterPos.gz,
+      variant: 'requester_chest',
+      requests: [{ item: LOGISTICS_TUTORIAL_REQUEST_ITEM, count: LOGISTICS_TUTORIAL_REQUEST_COUNT }],
+      requestFromBuffers: true,
+    },
+  ];
+
+  return {
+    ok: true,
+    adoptedExistingBeeport: false,
+    origin,
+    beeportPos,
+    powerBuilds,
+    beeportBuilds,
+    chestBuilds,
+    chestSetups,
+    passiveProviderPos,
+    activeProviderPos,
+    storagePos,
+    bufferPos,
+    requesterPos,
+  };
+}
+
+function findFreeRectNear(
+  engine: CapytorioFactoryEngine,
+  anchor: GridCoord,
+  width: number,
+  height: number,
+  reserved: ReadonlySet<string>,
+  oreZones: ReturnType<typeof detectRawOrePatchZones>
+): GridCoord | null {
+  for (let r = 2; r <= 12; r++) {
+    for (let dx = -r; dx <= r; dx++) {
+      const candidates: Array<[number, number]> = [
+        [anchor.gx + dx, anchor.gz - r],
+        [anchor.gx + dx, anchor.gz + r],
+        [anchor.gx - r, anchor.gz + dx],
+        [anchor.gx + r, anchor.gz + dx],
+      ];
+      for (const [gx, gz] of candidates) {
+        let overlap = false;
+        for (let iz = 0; iz < height && !overlap; iz++) {
+          for (let ix = 0; ix < width; ix++) {
+            if (reserved.has(tileKey(gx + ix, gz + iz)) || isLandingPadApron(gx + ix, gz + iz)) {
+              overlap = true;
+              break;
+            }
+          }
+        }
+        if (overlap) continue;
+        if (!canPlaceDryRect(engine, gx, gz, width, height, reserved)) continue;
+        if (!isRectClearOfOrePatches({ gx, gz, width, height }, oreZones, 0)) continue;
+        return { gx, gz };
+      }
+    }
+  }
+  return null;
+}

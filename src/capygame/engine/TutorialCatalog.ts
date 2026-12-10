@@ -12,6 +12,9 @@ export type TutorialLaunchTarget =
   | 'capytorio_yellow_science_autopilot'
   | 'capytorio_space_science_autopilot'
   | 'capytorio_coal_power_autopilot'
+  | 'capytorio_logistics_autopilot'
+  | 'capytorio_rail_autopilot'
+  | 'capytorio_nuclear_autopilot'
   | 'genesis_setup';
 
 export interface TutorialStep {
@@ -329,6 +332,81 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     ],
   },
   {
+    id: 'capytorio_logistics_autopilot',
+    title: 'Beeport Logistics Network (Autopilot)',
+    badge: 'Autopilot',
+    summary:
+      'Watch your Capybara deploy a powered Beeport hub with Passive Provider, Active Provider, Storage, Buffer, and Requester chests inside its 50x50 logistic zone, launch Forager Bees and Worker Bees, and automate point-to-point item deliveries without belts.',
+    durationLabel: '4 phases · Interactive',
+    launchTarget: 'capytorio_logistics_autopilot',
+    steps: [
+      {
+        id: 'logistics_beeport_power',
+        title: 'Power a Beeport Hub on Clear Ground',
+        instruction:
+          'Locates an open dry site clear of ore patches and existing factories, connects dedicated substation power, and places a 4x4 Beeport covering a 50x50 logistic zone and 110x110 construction zone.',
+        controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
+      },
+      {
+        id: 'logistics_chests_and_bees',
+        title: 'Wire Logistic Chests & Deploy Forager and Worker Bees',
+        instruction:
+          'Places Passive Provider, Active Provider, Storage, Buffer, and Requester chests inside Beeport coverage, configures item requests, deploys Forager Bees and Worker Bees, and verifies live automated delivery into the Requester chest.',
+        controlHint: 'Re-Run Anytime · Adopts Existing Beeport Safely',
+      },
+    ],
+  },
+  {
+    id: 'capytorio_rail_autopilot',
+    title: 'Trains & 16-Direction Rail (Autopilot)',
+    badge: 'Autopilot',
+    summary:
+      'Watch your Capybara lay a one-way closed 16-direction Radius-13 rail loop across dry terrain, place Ore Load and Ore Unload train stops with rail signal blocks, couple a Locomotive and Cargo Wagon, and run live automatic scheduled ore deliveries.',
+    durationLabel: '5 phases · Interactive',
+    launchTarget: 'capytorio_rail_autopilot',
+    steps: [
+      {
+        id: 'rail_loop_and_signals',
+        title: 'Build a 16-Direction Closed Loop & Signal Blocks',
+        instruction:
+          'Finds clear, cliff-free dry ground, lays a smooth one-way Radius-13 rail loop with cardinal straight station legs, places named Ore Load and Ore Unload stops on the right-hand side, and partitions track blocks with Rail Signals.',
+        controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
+      },
+      {
+        id: 'rail_stations_and_schedule',
+        title: 'Couple Locomotive + Cargo Wagon & Automate Ore Shuttle',
+        instruction:
+          'Powers loading, unloading, and refueling inserters aligned to the parked Cargo Wagon, couples a fueled Locomotive + Cargo Wagon, sets a 2-stop automatic schedule, and verifies real ore unloading at Ore Unload.',
+        controlHint: 'Automatic Mode · Re-Run Adopts Existing Train',
+      },
+    ],
+  },
+  {
+    id: 'capytorio_nuclear_autopilot',
+    title: 'Nuclear Power Plant (Autopilot)',
+    badge: 'Autopilot',
+    summary:
+      'Watch your Capybara construct a flush twin-reactor Nuclear Power plant with +100% neighbor bonus (160 MW thermal), heat-pipe bus, shoreline cooling Water, 500°C Heat Exchangers, Steam Turbines, and Uranium Fuel Cell processing with spent-cell extraction.',
+    durationLabel: '5 phases · Interactive',
+    launchTarget: 'capytorio_nuclear_autopilot',
+    steps: [
+      {
+        id: 'nuclear_reactors_and_heat',
+        title: 'Align Twin 5x5 Reactors & Route Heat Pipes + Shoreline Water',
+        instruction:
+          'Finds a shoreline cooling site clear of ore patches, aligns two 5x5 Nuclear Reactors strictly flush for the +100% neighbor bonus, connects their corner/center heat ports with Heat Pipes, and pipes 15°C Water from an Offshore Pump into 500°C Heat Exchangers.',
+        controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
+      },
+      {
+        id: 'nuclear_fuel_and_turbines',
+        title: 'Couple Steam Turbines, Uranium Fuel Wing & Spent-Cell Extraction',
+        instruction:
+          'Couples 500°C Steam Turbines onto the electric grid, builds a Centrifuge and Uranium Fuel Cell assembler wing, fuels both reactors while extracting Depleted Uranium Fuel Cells so reactors never stall, and verifies live megawatt steam output.',
+        controlHint: '500°C Steam · Zero Water/Steam Mixing',
+      },
+    ],
+  },
+  {
     id: 'cosmic_tour',
     title: 'Cosmic Scale & Flight Tutorial',
     badge: 'Space',
@@ -470,7 +548,10 @@ export function isCapytorioTutorial(tutorial: Pick<CapyTutorial, 'launchTarget'>
     tutorial.launchTarget === 'capytorio_purple_science_autopilot' ||
     tutorial.launchTarget === 'capytorio_yellow_science_autopilot' ||
     tutorial.launchTarget === 'capytorio_space_science_autopilot' ||
-    tutorial.launchTarget === 'capytorio_coal_power_autopilot'
+    tutorial.launchTarget === 'capytorio_coal_power_autopilot' ||
+    tutorial.launchTarget === 'capytorio_logistics_autopilot' ||
+    tutorial.launchTarget === 'capytorio_rail_autopilot' ||
+    tutorial.launchTarget === 'capytorio_nuclear_autopilot'
   );
 }
 

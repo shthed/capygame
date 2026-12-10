@@ -43,6 +43,7 @@ import {
   DEFAULT_MODULE_CLEARANCE_TILES,
   detectLiveFactoryZones,
   detectRawOrePatchZones,
+  isCapytorioPlanetaryFluidVent,
   rectsOverlap,
   type FactoryZoneMap,
   type ReservedFactoryZone,
@@ -289,7 +290,7 @@ export function isRectClearOfOrePatches(
   for (let dz = 0; dz < rect.height; dz += 2) {
     for (let dx = 0; dx < rect.width; dx += 2) {
       const res = sampleCapytorioBaseResource(rect.gx + dx, rect.gz + dz);
-      if (res && res.resource !== 'crude_oil') return false;
+      if (res && !isCapytorioPlanetaryFluidVent(res.resource)) return false;
     }
   }
   return true;
@@ -426,7 +427,7 @@ export function selectOptimalSpineAnchorAndDirection(
     }
 
     const res = sampleCapytorioBaseResource(gx, gz);
-    const hasRawOre = Boolean(res && res.resource !== 'crude_oil');
+    const hasRawOre = Boolean(res && !isCapytorioPlanetaryFluidVent(res.resource));
     if (!hasRawOre) {
       probeRect.gx = gx;
       probeRect.gz = gz;

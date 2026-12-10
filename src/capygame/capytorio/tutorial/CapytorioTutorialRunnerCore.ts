@@ -24,6 +24,10 @@ import {
   type SmartBeltDragSession,
 } from '../sim/CapytorioFactoryEngine';
 import type { SmartPipeDragSession } from '../core/CapytorioSmartDragPlanner';
+import type {
+  CapytorioRailNetworkHandle,
+  CapytorioRailPlannerHandle,
+} from '../rail/CapytorioRailContracts';
 import {
   computeMachineSizeForDir,
   tileKey,
@@ -269,6 +273,13 @@ const COMPLEX_TUTORIAL_MACHINES: ReadonlySet<string> = new Set([
   'oil_refinery',
   'chemical_plant',
   'pumpjack',
+  'beeport',
+  'train_stop',
+  'locomotive',
+  'cargo_wagon',
+  'nuclear_reactor',
+  'heat_exchanger',
+  'centrifuge',
 ]);
 
 export function isComplexTutorialMachineType(machineType: string): boolean {
@@ -309,7 +320,15 @@ export type CapytorioAutopilotTutorialKind =
   | 'blue_science'
   | 'purple_science'
   | 'yellow_science'
-  | 'space_science';
+  | 'space_science'
+  | 'logistics_network'
+  | 'rail_network'
+  | 'nuclear_power';
+
+export type CapytorioSystemsAutopilotTutorialKind =
+  | 'logistics_network'
+  | 'rail_network'
+  | 'nuclear_power';
 
 /** Returns true for the full Science Spine and all 7 focused per-pack Science autopilot tutorials. */
 export function isScienceAutopilotTutorialId(
@@ -324,6 +343,17 @@ export function isScienceAutopilotTutorialId(
     tutorialId === 'purple_science' ||
     tutorialId === 'yellow_science' ||
     tutorialId === 'space_science'
+  );
+}
+
+/** Returns true for the 3 dedicated Systems autopilot tutorials (Beeport Logistics, Trains & Rail, Nuclear Power). */
+export function isSystemsAutopilotTutorialId(
+  tutorialId: CapytorioAutopilotTutorialKind | undefined
+): tutorialId is CapytorioSystemsAutopilotTutorialKind {
+  return (
+    tutorialId === 'logistics_network' ||
+    tutorialId === 'rail_network' ||
+    tutorialId === 'nuclear_power'
   );
 }
 
@@ -345,6 +375,16 @@ export interface ScienceTutorialOrbitalHost {
     gz: number,
     requests: ReadonlyArray<{ itemId: CapytorioItemId; minCount: number }>
   ) => boolean;
+}
+
+/**
+ * Type-only rail callback bridge so `feature-capytorio-tutorial-systems` never statically
+ * imports `feature-capytorio-rails` (keeping cold-boot lazy chunks strictly <= 500 KB).
+ */
+export interface SystemsTutorialRailHost {
+  ensureRailsTierAttached?: () => Promise<void> | void;
+  getRailNetwork?: () => CapytorioRailNetworkHandle | null;
+  getRailPlanner?: () => CapytorioRailPlannerHandle | null;
 }
 
 export interface StarterTutorialCoalPowerTelemetry {
@@ -410,6 +450,26 @@ export interface StarterTutorialScienceTelemetry {
   pendingPrereqs?: StarterTutorialSciencePrereqItem[];
 }
 
+export interface StarterTutorialSystemsTelemetry {
+  kind: CapytorioSystemsAutopilotTutorialKind;
+  awaitingTech: boolean;
+  techGateTitle?: string;
+  autoQueuePrereqsActive?: boolean;
+  pendingPrereqs?: StarterTutorialSciencePrereqItem[];
+  beeportCount?: number;
+  foragerBees?: number;
+  workerBees?: number;
+  deliveredItems?: number;
+  railSegmentCount?: number;
+  signalBlockCount?: number;
+  trainCount?: number;
+  unloadedOre?: number;
+  reactorCount?: number;
+  maxNeighborBonus?: number;
+  reactorTempC?: number;
+  turbinePowerMw?: number;
+}
+
 export interface StarterTutorialSnapshot {
   tutorialId?: CapytorioAutopilotTutorialKind;
   status: StarterTutorialStatus;
@@ -431,6 +491,7 @@ export interface StarterTutorialSnapshot {
   production: StarterTutorialProductionCounts;
   coalPower?: StarterTutorialCoalPowerTelemetry | null;
   science?: StarterTutorialScienceTelemetry | null;
+  systems?: StarterTutorialSystemsTelemetry | null;
   blockedReason: string | null;
   canUndoStep?: boolean;
   nextUndoStepLabel?: string | null;
@@ -464,6 +525,7 @@ export interface CapytorioAutopilotRunner {
   resume(): void;
   setSpeed(speed: StarterTutorialSpeed): void;
   stop(): void;
+  takeOver?(): void;
   getStatus(): StarterTutorialStatus;
   isRunning(): boolean;
   getSpeed(): StarterTutorialSpeed;

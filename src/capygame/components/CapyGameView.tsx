@@ -6310,6 +6310,9 @@ export const CapyGameView: React.FC = () => {
       purple_science: 'Production (Purple) Science Autopilot starting...',
       yellow_science: 'Utility (Yellow) Science Autopilot starting...',
       space_science: 'Space (White) Science & Rocket Silo Autopilot starting...',
+      logistics_network: 'Beeport Logistics Autopilot starting...',
+      rail_network: 'Trains & 16-Direction Rail Autopilot starting...',
+      nuclear_power: 'Nuclear Power Plant Autopilot starting...',
     };
     showToast(toastByKind[tutorialKind] ?? 'Capytorio Autopilot starting...');
     void mgr
@@ -6362,7 +6365,8 @@ export const CapyGameView: React.FC = () => {
       return;
     }
     const allowTechDrawerDuringScienceGate =
-      starterTutorialSnap?.science?.awaitingMilitaryTech === true &&
+      (starterTutorialSnap?.science?.awaitingMilitaryTech === true ||
+        starterTutorialSnap?.systems?.awaitingTech === true) &&
       capytorioDrawerTab === 'tech';
     if (
       (capytorioDrawerTab !== 'none' && !allowTechDrawerDuringScienceGate) ||
@@ -6377,6 +6381,7 @@ export const CapyGameView: React.FC = () => {
     starterTutorialSnap?.status,
     starterTutorialSnap?.tutorialId,
     starterTutorialSnap?.science?.awaitingMilitaryTech,
+    starterTutorialSnap?.systems?.awaitingTech,
     capytorioDrawerTab,
     isPediaOpen,
     isSettingsOpen,
@@ -6427,6 +6432,18 @@ export const CapyGameView: React.FC = () => {
     }
     if (tutorial.launchTarget === 'capytorio_coal_power_autopilot') {
       handleStartCapytorioStarterAutopilot('coal_power');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_logistics_autopilot') {
+      handleStartCapytorioStarterAutopilot('logistics_network');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_rail_autopilot') {
+      handleStartCapytorioStarterAutopilot('rail_network');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_nuclear_autopilot') {
+      handleStartCapytorioStarterAutopilot('nuclear_power');
       return;
     }
 

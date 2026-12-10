@@ -4161,6 +4161,7 @@ export class CapytorioFactoryEngine {
         this.heatNetwork.markDirty();
         this.circuitNetwork.markDirty();
         this.ensureFluidNetworkSynced();
+        this.ensureHeatNetworkSynced();
         this.recomputePowerMetrics();
         stepPersonalEquipmentGrid(this.equipmentGrid, 0, this.solarOutput01, this.equipmentEffects);
       },
@@ -6636,7 +6637,7 @@ export class CapytorioFactoryEngine {
     this.heroSplitterRideSide = 0;
     this.heatNetwork.markDirty();
     this.circuitNetwork.clearAllWires();
-    this.botNetwork.clearGhosts();
+    this.botNetwork.reset();
     this.equipmentGrid.armorId = null;
     this.equipmentGrid.modules.length = 0;
     this.equipmentGrid.storedEnergyMj = 0;
@@ -8626,9 +8627,8 @@ export class CapytorioFactoryEngine {
 
     // Intercept Milestone 2 Rail Structures, Rolling Stock, and Drivable Vehicles when subsystems are attached
     if (
-      (this.railNetwork !== null &&
-        (isCapytorioRailStructureVariant(variantItemId) ||
-          isCapytorioRollingStockVariant(variantItemId))) ||
+      isCapytorioRailStructureVariant(variantItemId) ||
+      isCapytorioRollingStockVariant(variantItemId) ||
       (this.vehicleSystem !== null && isCapytorioVehicleVariant(variantItemId))
     ) {
       const rvRes = this.placeRailOrVehicleVariant(variantItemId, gx, gz, dir, quality);
@@ -15450,6 +15450,8 @@ export class CapytorioFactoryEngine {
           existing.integrity = snap.integrity;
         }
         this.powerDirty = true;
+        this.heatNetwork.markDirty();
+        this.fluidNetwork.markDirty();
         this.topologyRevision++;
         this.recomputePowerMetrics();
         return true;
@@ -15630,6 +15632,8 @@ export class CapytorioFactoryEngine {
         this.inspectedRawTile = prevInspectedRawTile;
       }
       this.invalidateBeltNetworkCache();
+      this.ensureFluidNetworkSynced();
+      this.ensureHeatNetworkSynced();
     }
     this.redoStack.push(entry);
     if (this.redoStack.length > MAX_CAPYTORIO_UNDO_HISTORY) {
@@ -15750,6 +15754,8 @@ export class CapytorioFactoryEngine {
         this.inspectedRawTile = prevInspectedRawTile;
       }
       this.invalidateBeltNetworkCache();
+      this.ensureFluidNetworkSynced();
+      this.ensureHeatNetworkSynced();
     }
     this.undoStack.push(entry);
     if (this.undoStack.length > MAX_CAPYTORIO_UNDO_HISTORY) {
