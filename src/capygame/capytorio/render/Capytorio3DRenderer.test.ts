@@ -1239,7 +1239,7 @@ test('Capytorio desktop mouse-only controls: floating joystick movement, right-d
     path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioQuickbar.tsx'),
     'utf8'
   );
-  assert.match(quickbarSrc, /onSelectTool\(selected \? 'mine' : toolId, false\)/);
+  assert.match(quickbarSrc, /onSelectTool\(selected \? 'none' : toolId, false\)/);
   assert.match(quickbarSrc, /onRotateDir\(true\)/);
 
   const vehicleBarSrc = fs.readFileSync(

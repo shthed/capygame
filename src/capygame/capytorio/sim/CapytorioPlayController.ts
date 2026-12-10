@@ -1514,8 +1514,11 @@ export class CapytorioPlayController {
       },
       setSelectedTool: (_toolId: string) => {
         if (!this.host.capytorioEngine) return;
-        // Always keep Inspect active during tutorials so players can freely inspect buildings & tiles
-        if (this.host.capytorioEngine.selectedTool !== 'inspect') {
+        // Keep Inspect or Unselected/Move active during tutorials so players can freely inspect or roam
+        if (
+          this.host.capytorioEngine.selectedTool !== 'inspect' &&
+          this.host.capytorioEngine.selectedTool !== 'none'
+        ) {
           this.host.capytorioEngine.selectedTool = 'inspect';
           this.host.emitCapytorioSnapshot();
         }
@@ -2833,6 +2836,7 @@ export class CapytorioPlayController {
 
     // Materialize a pending belt construction ghost on direct click if in stock
     if (
+      this.host.capytorioEngine.selectedTool !== 'none' &&
       this.host.capytorioEngine.clipboardToolState === 'off' &&
       this.host.capytorioEngine.botNetwork.pendingGhosts.length > 0 &&
       this.host.capytorioEngine.materializeBeltGhostAt(gx, gz)

@@ -1046,6 +1046,11 @@ test('hasInspectModalDetails blocks bare terrain modals and Assembler Recipe pic
     quickbarSrc.includes("onSelectTool(selected ? 'none' : toolId, false)"),
     'Re-tapping an already-selected Quickbar item must unselect into Unselected / Move mode'
   );
+  assert.equal(
+    quickbarSrc.includes("onSelectTool(selected ? 'mine' : toolId, false)"),
+    false,
+    'Neither placeable nor pocket Quickbar slots may revert to Inspect (mine) on re-tap'
+  );
 });
 
 test('Free Build Mode unlocks zero-ingredient crafting counts, filterCraftCatalog, and inspected building Free Build state', () => {

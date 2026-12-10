@@ -157,7 +157,7 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                         onOpenPedia(toolId);
                         return;
                       }
-                      onSelectTool(selected ? 'mine' : toolId, false);
+                      onSelectTool(selected ? 'none' : toolId, false);
                     }}
                   />
                 );
@@ -297,10 +297,11 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                 !isClipboardActive &&
                 (snap.selectedTool === 'mine' || snap.selectedTool === 'inspect');
               const isUnselectedMoveMode = !isClipboardActive && snap.selectedTool === 'none';
+              const isPipetteActive = isInspectToolActive && inspectPipetteMode;
               const inspectMode: 'inspect' | 'inspect_pipette' | 'unselected' =
                 isUnselectedMoveMode
                   ? 'unselected'
-                  : inspectPipetteMode
+                  : isPipetteActive
                     ? 'inspect_pipette'
                     : 'inspect';
               return (
@@ -311,14 +312,14 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                   title={
                     isUnselectedMoveMode
                       ? 'Unselected / Move mode — drag to move or tap to walk without inspecting. Tap for Inspect mode'
-                      : inspectPipetteMode
+                      : isPipetteActive
                         ? 'Inspect / Pipette mode — tap a building to pipette it (if in inventory). Tap again for Unselected / Move mode'
                         : 'Inspect mode — tap tiles or buildings to inspect. Tap again while selected for Inspect / Pipette mode'
                   }
                   aria-label={
                     isUnselectedMoveMode
                       ? 'Unselected Move mode (tap to switch to Inspect)'
-                      : inspectPipetteMode
+                      : isPipetteActive
                         ? 'Inspect and Pipette mode (tap to switch to Unselected Move mode)'
                         : 'Inspect mode (tap again to enable Inspect and Pipette)'
                   }
@@ -340,18 +341,18 @@ export const CapytorioQuickbar: React.FC<CapytorioQuickbarProps> = React.memo(({
                   }}
                   className={`relative w-8 h-9 sm:w-9 sm:h-9 rounded-[2px] cursor-pointer flex items-center justify-center shrink-0 ${
                     drawerTab === 'inspect' || isInspectToolActive
-                      ? inspectPipetteMode
+                      ? isPipetteActive
                         ? 'bg-sky-500/30 hover:bg-sky-500/40 border border-sky-300/80 border-b-[#0c2d48] border-r-[#0c2d48] text-sky-100 font-bold'
                         : CAPYTORIO_BTN_ACTIVE
                       : CAPYTORIO_BTN_IDLE
                   }`}
                 >
-                  {isInspectToolActive && inspectPipetteMode ? (
+                  {isPipetteActive ? (
                     <Pipette className="w-4 h-4" />
                   ) : (
                     <Search className={`w-4 h-4 ${isUnselectedMoveMode ? 'opacity-55' : ''}`} />
                   )}
-                  {isInspectToolActive && inspectPipetteMode && (
+                  {isPipetteActive && (
                     <span
                       aria-hidden="true"
                       className="pointer-events-none absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-sky-300 shadow-[0_0_4px_rgba(125,211,252,0.9)]"
