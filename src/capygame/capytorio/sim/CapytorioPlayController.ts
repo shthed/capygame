@@ -690,7 +690,8 @@ export class CapytorioPlayController {
       rt.setActiveCapytorioPlanet(surfaceId as CapytorioPlanetId);
       targetEngine = new rt.CapytorioFactoryEngine(
         null,
-        rt.createFactoryExtensions(universe.spacePlatformEngine)
+        rt.createFactoryExtensions(universe.spacePlatformEngine),
+        { surfaceId, preserveActiveMapGen: true }
       );
       targetEngine.resetToBlankStarterField();
       if (prevEngine) {
@@ -873,7 +874,8 @@ export class CapytorioPlayController {
     ): CapytorioFactoryEngine => {
       const eng = new rt.CapytorioFactoryEngine(
         initial ?? null,
-        rt.createFactoryExtensions(universe.spacePlatformEngine)
+        rt.createFactoryExtensions(universe.spacePlatformEngine),
+        { surfaceId: sid, surfaceProperties: props, preserveActiveMapGen: true }
       );
       eng.surfaceId = sid;
       eng.surfaceProperties = props;
@@ -1252,7 +1254,8 @@ export class CapytorioPlayController {
       if (!targetEngine) {
         targetEngine = new rt.CapytorioFactoryEngine(
           null,
-          rt.createFactoryExtensions(universe.spacePlatformEngine)
+          rt.createFactoryExtensions(universe.spacePlatformEngine),
+          { surfaceId: planetId, preserveActiveMapGen: true }
         );
         targetEngine.surfaceId = planetId;
         targetEngine.sausageDogsEnabled = planetId === 'capys_world';
@@ -1466,7 +1469,16 @@ export class CapytorioPlayController {
     if (this.host.disposed) return null;
     const seq = ++this.host.capytorioStarterTutorialStartSeq;
     const isCoalPower = tutorialKind === 'coal_power';
-    const scienceFocus: 'all' | 'red' | 'green' | 'military' | 'blue' | null =
+    const scienceFocus:
+      | 'all'
+      | 'red'
+      | 'green'
+      | 'military'
+      | 'blue'
+      | 'purple'
+      | 'yellow'
+      | 'space'
+      | null =
       tutorialKind === 'science_factory'
         ? 'all'
         : tutorialKind === 'red_science'
@@ -1477,7 +1489,13 @@ export class CapytorioPlayController {
               ? 'military'
               : tutorialKind === 'blue_science'
                 ? 'blue'
-                : null;
+                : tutorialKind === 'purple_science'
+                  ? 'purple'
+                  : tutorialKind === 'yellow_science'
+                    ? 'yellow'
+                    : tutorialKind === 'space_science'
+                      ? 'space'
+                      : null;
     const isScience = scienceFocus !== null;
 
     if (this.host.capytorioStarterTutorial) {
@@ -1577,6 +1595,45 @@ export class CapytorioPlayController {
       },
     };
 
+    const orbitalHost = {
+      launchStarterPlatformRocket: async (gx: number, gz: number) => {
+        await this.ensureSpaceTierAttachedAsync();
+        const eng = this.host.capytorioEngine;
+        const silo = eng?.getMachineAt(gx, gz);
+        if (eng?.orbitalLogistics && silo && silo.variantItemId === 'rocket_silo') {
+          const siloState = eng.orbitalLogistics.ensureSiloState(silo);
+          // Prime rocket parts (ensureSiloState clamps cleanly to catalog rocket_parts_required) & starter pack
+          siloState.rocketPartsBuilt = Math.max(siloState.rocketPartsBuilt, 100);
+          eng.orbitalLogistics.ensureSiloState(silo);
+          if (siloState.phase === 'building') {
+            siloState.phase = 'ready';
+          }
+          siloState.cargoInventory.space_platform_starter_pack = Math.max(
+            1,
+            siloState.cargoInventory.space_platform_starter_pack ?? 0
+          );
+        }
+        const res = this.launchRocketSiloAt(gx, gz);
+        return { ok: res.ok, platformId: res.foundedPlatformId, reason: res.reason };
+      },
+      getSpacePlatformEngine: (platformId: string) =>
+        this.host.capytorioUniverse?.getSurfaceEngine(platformId) ?? null,
+      placePlatformFoundation: (platformId: string, gx: number, gz: number) =>
+        this.host.capytorioUniverse?.spacePlatformEngine?.placeFoundationTile(platformId, gx, gz) ??
+        false,
+      setLandingPadOrbitalRequests: (
+        gx: number,
+        gz: number,
+        requests: ReadonlyArray<{ itemId: CapytorioItemId; minCount: number }>
+      ) => {
+        const pad = this.host.capytorioEngine?.getMachineAt(gx, gz);
+        if (!pad || pad.variantItemId !== 'cargo_landing_pad') return false;
+        pad.orbitalRequests = requests.map((r) => ({ itemId: r.itemId, minCount: r.minCount }));
+        this.markCapytorioDirty();
+        return true;
+      },
+    };
+
     const [engine, runner] = isCoalPower
       ? await Promise.all([
           this.host.ensureCapytorioLoaded(),
@@ -1588,7 +1645,12 @@ export class CapytorioPlayController {
             import('../tutorial/CapytorioTutorialScienceRunner'),
           ]).then(([eng, mod]) => [
             eng,
-            eng ? new mod.CapytorioTutorialScienceRunner(eng, host, { focusScience: scienceFocus }) : null,
+            eng
+              ? new mod.CapytorioTutorialScienceRunner(eng, host, {
+                  focusScience: scienceFocus,
+                  orbitalHost,
+                })
+              : null,
           ] as const)
         : await Promise.all([
             this.host.ensureCapytorioLoaded(),

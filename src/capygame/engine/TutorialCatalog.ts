@@ -8,6 +8,9 @@ export type TutorialLaunchTarget =
   | 'capytorio_green_science_autopilot'
   | 'capytorio_military_science_autopilot'
   | 'capytorio_blue_science_autopilot'
+  | 'capytorio_purple_science_autopilot'
+  | 'capytorio_yellow_science_autopilot'
+  | 'capytorio_space_science_autopilot'
   | 'capytorio_coal_power_autopilot'
   | 'genesis_setup';
 
@@ -190,6 +193,81 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
         instruction:
           'Automates direct-insertion Red Circuits, splitter-balanced Engine Units, and head-fed Chemical Science packs feeding your Labs.',
         controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
+      },
+    ],
+  },
+  {
+    id: 'capytorio_purple_science_autopilot',
+    title: 'Production (Purple) Science (Autopilot)',
+    badge: 'Purple Science',
+    summary:
+      'Build 1:1 direct-insertion Rails, Electric Furnaces, and Productivity Modules on your dual-sided corridor spine, and feed Production (Purple) Science onto the North Outer Lab belt.',
+    durationLabel: '3 phases · Interactive',
+    launchTarget: 'capytorio_purple_science_autopilot',
+    steps: [
+      {
+        id: 'purple_ingredients',
+        title: 'Rails (1:1 DI), Electric Furnaces & Prod Modules',
+        instruction:
+          'Synthesizes flush, outward-expandable bays for 1:1 Iron Stick → Rail, Electric Furnaces, and Productivity Modules while adopting any existing lines.',
+        controlHint: 'Adopts Live Spine & Existing Bays',
+      },
+      {
+        id: 'purple_labs',
+        title: 'Production Science → North Outer Lab Belt',
+        instruction:
+          'Routes Rails, Electric Furnaces, and Productivity Modules into Production Science assemblers and feeds Lane 0 of the Labs North Outer belt.',
+        controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
+      },
+    ],
+  },
+  {
+    id: 'capytorio_yellow_science_autopilot',
+    title: 'Utility (Yellow) Science (Autopilot)',
+    badge: 'Yellow Science',
+    summary:
+      'Construct a non-mixing Lubricant and Sulfuric Acid chemical complex, fluid-fed Processing Units and Electric Engines, Low Density Structures, Bee Frames, and Utility (Yellow) Science.',
+    durationLabel: '3 phases · Interactive',
+    launchTarget: 'capytorio_yellow_science_autopilot',
+    steps: [
+      {
+        id: 'yellow_fluids',
+        title: 'Non-Mixing Lubricant, Sulfuric Acid, Batteries & Electric Engines',
+        instruction:
+          'Builds dedicated chemical plants and fluid-fed Assembly Machine 2 bays with strictly segregated pipe headers so fluids never contaminate.',
+        controlHint: 'Zero Fluid Mixing · Ore-Patch Protected',
+      },
+      {
+        id: 'yellow_labs',
+        title: 'Blue Circuits, LDS, Bee Frames & Utility Science',
+        instruction:
+          'Combines Low Density Structures, Processing Units, and Bee Frames into Utility Science merged onto Lane 1 of the Labs North Outer belt.',
+        controlHint: 'Unlocks Rocket Silo & Space Age',
+      },
+    ],
+  },
+  {
+    id: 'capytorio_space_science_autopilot',
+    title: 'Space (White) Science & Rocket Silo (Autopilot)',
+    badge: 'Space Science',
+    summary:
+      'Automate Rocket Fuel, build a 9x9 Rocket Silo and 8x8 Cargo Landing Pad with Unloading Bay, launch your first Space Platform Starter Pack, and craft zero-gravity White Science in orbit!',
+    durationLabel: '4 phases · Interactive',
+    launchTarget: 'capytorio_space_science_autopilot',
+    steps: [
+      {
+        id: 'space_surface_launchpad',
+        title: 'Rocket Fuel, 9x9 Rocket Silo & Cargo Landing Pad',
+        instruction:
+          'Places a powered 9x9 Rocket Silo and 8x8 Cargo Landing Pad + 4x5 Unloading Bay clear of ore patches, belted straight onto Lane 1 of the Labs South Outer belt.',
+        controlHint: 'Auto-Sets Orbital Drop-Pod Requests',
+      },
+      {
+        id: 'space_orbital_deck',
+        title: 'Launch space_platform_1 & Orbital White Science',
+        instruction:
+          'Launches the Starter Pack to found space_platform_1, expands conductive foundation with 300% solar panels, 3 Asteroid Collectors, 3 Crushers, an Electric Furnace, and zero-gravity Space Science drop-poding straight to your Labs.',
+        controlHint: 'Open Remote View [M] to Watch Orbit Live',
       },
     ],
   },
@@ -389,6 +467,9 @@ export function isCapytorioTutorial(tutorial: Pick<CapyTutorial, 'launchTarget'>
     tutorial.launchTarget === 'capytorio_green_science_autopilot' ||
     tutorial.launchTarget === 'capytorio_military_science_autopilot' ||
     tutorial.launchTarget === 'capytorio_blue_science_autopilot' ||
+    tutorial.launchTarget === 'capytorio_purple_science_autopilot' ||
+    tutorial.launchTarget === 'capytorio_yellow_science_autopilot' ||
+    tutorial.launchTarget === 'capytorio_space_science_autopilot' ||
     tutorial.launchTarget === 'capytorio_coal_power_autopilot'
   );
 }

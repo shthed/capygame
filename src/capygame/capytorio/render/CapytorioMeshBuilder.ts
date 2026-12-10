@@ -2422,7 +2422,11 @@ export class Capytorio3DRenderer {
         : 0,
     createBuildingTemplate: (job) => {
       const spec = resolveCapytorioPlaceableSpec(job.toolId);
-      return this.createCompositeMachineMesh(spec?.baseType ?? 'assembler', job.toolId);
+      const baseType = spec?.baseType ?? 'assembler';
+      const tpl = this.createCompositeMachineMesh(baseType, job.toolId);
+      resolveMachineVisualScale(baseType, job.toolId, job.width, job.height, _scaleScratch);
+      tpl.scale.set(_scaleScratch[0], _scaleScratch[1], _scaleScratch[2]);
+      return tpl;
     },
   };
   private readonly dogMinerSyncCtx: Parameters<CapytorioDogMinerRenderer['sync']>[0] = {

@@ -107,10 +107,11 @@ const DIR_DZ = [-1, 0, 1, 0] as const;
 export class CapytorioSausageDogBeltRenderer {
   public readonly root = new THREE.Group();
 
-  private readonly bodyGeo = new THREE.CapsuleGeometry(0.24, 0.92, 6, 10);
+  // Total length = 2.08 + 2*0.24 = 2.56 m (seamlessly bridges 2.5 m tiles into one continuous stretchy Sausage Dog!)
+  private readonly bodyGeo = new THREE.CapsuleGeometry(0.24, 2.08, 6, 10);
   private readonly bodyMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.65,
+    roughness: 0.58,
     metalness: 0.05,
   });
   private readonly bodyMesh: THREE.InstancedMesh;

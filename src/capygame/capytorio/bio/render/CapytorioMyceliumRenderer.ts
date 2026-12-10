@@ -101,7 +101,7 @@ export class CapytorioMyceliumRenderer {
       params;
 
     // Brighten subterranean mycelium web cleanly whenever holding or hovering a mushroom!
-    this.veinMat.opacity = brightHighlight ? 0.92 : 0.48;
+    this.veinMat.opacity = brightHighlight ? 0.96 : 0.72;
 
     let vertIdx = 0;
     let pulseIdx = 0;
@@ -124,20 +124,20 @@ export class CapytorioMyceliumRenderer {
       const phaseSeed = (e.nodeAId * 13 + e.nodeBId * 7) * 0.37;
 
       // Color reacts smoothly: cyan-teal healthy -> pulsing amber brownout -> dim red unpowered
-      const pulse = 0.65 + 0.35 * Math.sin(timeSec * (1.8 + sat * 2.4) + phaseSeed);
-      let r = 0.18;
-      let g = 0.85;
-      let b = 0.78;
+      const pulse = 0.72 + 0.28 * Math.sin(timeSec * (1.8 + sat * 2.4) + phaseSeed);
+      let r = 0.2;
+      let g = 0.92;
+      let b = 0.84;
       if (sat < 0.05) {
-        r = 0.9;
-        g = 0.22;
-        b = 0.24;
+        r = 0.95;
+        g = 0.24;
+        b = 0.26;
       } else if (sat < 0.85) {
-        r = 0.96;
-        g = 0.68;
-        b = 0.18;
+        r = 0.98;
+        g = 0.72;
+        b = 0.2;
       }
-      const glow = (brightHighlight ? 1.15 : 0.85) * pulse;
+      const glow = (brightHighlight ? 1.2 : 0.95) * pulse;
       r = Math.min(1, r * glow);
       g = Math.min(1, g * glow);
       b = Math.min(1, b * glow);
@@ -150,11 +150,11 @@ export class CapytorioMyceliumRenderer {
 
         const x0 = ax + dx * t0 + perpX * w0;
         const z0 = az + dz * t0 + perpZ * w0;
-        const y0 = getTerrainYAtWorld(x0, z0) + 0.05;
+        const y0 = getTerrainYAtWorld(x0, z0) + 0.09;
 
         const x1 = ax + dx * t1 + perpX * w1;
         const z1 = az + dz * t1 + perpZ * w1;
-        const y1 = getTerrainYAtWorld(x1, z1) + 0.05;
+        const y1 = getTerrainYAtWorld(x1, z1) + 0.09;
 
         const o = vertIdx * 3;
         this.veinPositions[o] = x0;

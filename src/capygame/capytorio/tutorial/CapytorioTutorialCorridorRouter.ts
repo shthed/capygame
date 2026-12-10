@@ -487,3 +487,434 @@ export function routeSlimCorridorStreams(
     overflowStreams: overflow,
   };
 }
+
+export interface LabHeadHalfBeltMergeCandidate {
+  kind: 'outward_t_merge' | 'inline_t_merge' | 'side_load_existing';
+  mergeWorld: GridCoord;
+  mergeDir: CapytorioDirection;
+  entryA: { coord: GridCoord; dir: CapytorioDirection };
+  entryB: { coord: GridCoord; dir: CapytorioDirection };
+  /** Only the MISSING 1x1 belt tiles (existing matching-dir belts are adopted, NEVER overwritten). */
+  machines: PlannedMachineBuild[];
+  /** All tiles belonging to this merger (reserved during A* routing so drag_belt_line never clobbers them). */
+  mergeFootprint: GridCoord[];
+  /** Approach tile 1 step behind the selected entry belt (A* goal). */
+  targetApproach: GridCoord;
+  /** Exact outgoing belt dir at `targetApproach` (`finalDirOverride`). */
+  targetFinalDir: CapytorioDirection;
+}
+
+function isBeltLikeFeederInto(
+  engine: CapytorioFactoryEngine,
+  gx: number,
+  gz: number,
+  expectedDir: CapytorioDirection
+): boolean {
+  const m = engine.getMachineAt(gx, gz);
+  if (!m) return false;
+  if (m.dir !== expectedDir) return false;
+  return m.type === 'belt' || m.type === 'tunnel' || m.type === 'splitter';
+}
+
+/**
+ * Enumerates direction-aware, seed-independent half-belt T-merger candidates directly at a Lab
+ * array belt head (`purple_yellow_in` or `blue_in`), with zero dependency on `rootSegment` or
+ * spine `'A'`/`'B'` side:
+ * 1. Outward perpendicular 3-tile T-merger (strict Lane 0 / Lane 1 split via 90-degree curve into `P`,
+ *    sits completely outside the Lab stamp so it never collides with adjacent Lab belts across all 4
+ *    rotations and mirrored stamps).
+ * 2. Inline 3-tile T-merger behind `P` (`k = 1`, then `k = 2`) when `P` has no inline back-feeder.
+ * 3. Direct outward side-load onto a live straight Lab belt tile `P + step * fwd` (when `P` already
+ *    has a live inline back-feeder such as Stage 3 Blue Science, or Priorities 1–2 are blocked).
+ */
+export function enumerateLabHeadHalfBeltMergeCandidates(
+  engine: CapytorioFactoryEngine,
+  labPort: { gx: number; gz: number; dir: CapytorioDirection },
+  preferredLane: 0 | 1,
+  itemA: CapytorioItemId,
+  itemB: CapytorioItemId,
+  reserved: ReadonlySet<string>,
+  beltTool:
+    | 'transport_belt'
+    | 'fast_transport_belt'
+    | 'express_transport_belt'
+    | 'turbo_transport_belt' = 'transport_belt',
+  sourceStart?: GridCoord
+): LabHeadHalfBeltMergeCandidate[] {
+  const candidates: LabHeadHalfBeltMergeCandidate[] = [];
+  const P: GridCoord = { gx: labPort.gx, gz: labPort.gz };
+  const fwdDir = labPort.dir;
+  const fwdDx = CAPYTORIO_DIR_DX[fwdDir];
+  const fwdDz = CAPYTORIO_DIR_DZ[fwdDir];
+  const rightDir = ((fwdDir + 1) & 3) as CapytorioDirection;
+  const leftDir = ((fwdDir + 3) & 3) as CapytorioDirection;
+  const sourceKey = sourceStart ? tileKey(sourceStart.gx, sourceStart.gz) : null;
+
+  const isMatchingBelt = (gx: number, gz: number, dir: CapytorioDirection): boolean => {
+    const m = engine.getMachineAt(gx, gz);
+    return Boolean(m && m.type === 'belt' && m.dir === dir);
+  };
+
+  const canUseBeltTile = (gx: number, gz: number, dir: CapytorioDirection): boolean => {
+    if (isMatchingBelt(gx, gz, dir)) return true;
+    const k = tileKey(gx, gz);
+    if (reserved.has(k)) return false;
+    if (engine.getMachineAt(gx, gz)) return false;
+    return engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false);
+  };
+
+  const isApproachClear = (gx: number, gz: number): boolean => {
+    const k = tileKey(gx, gz);
+    if (sourceKey !== null && k === sourceKey) return true;
+    if (reserved.has(k)) return false;
+    if (engine.getMachineAt(gx, gz)) return false;
+    return engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false);
+  };
+
+  const push3TileTMerge = (
+    kind: 'outward_t_merge' | 'inline_t_merge',
+    mergeWorld: GridCoord,
+    mergeDir: CapytorioDirection,
+    bridgeTiles: ReadonlyArray<{ coord: GridCoord; dir: CapytorioDirection }>
+  ): void => {
+    const mLeftDir = ((mergeDir + 3) & 3) as CapytorioDirection;
+    const mRightDir = ((mergeDir + 1) & 3) as CapytorioDirection;
+    const entryA = {
+      coord: {
+        gx: mergeWorld.gx + CAPYTORIO_DIR_DX[mLeftDir],
+        gz: mergeWorld.gz + CAPYTORIO_DIR_DZ[mLeftDir],
+      },
+      dir: mRightDir,
+    };
+    const entryB = {
+      coord: {
+        gx: mergeWorld.gx + CAPYTORIO_DIR_DX[mRightDir],
+        gz: mergeWorld.gz + CAPYTORIO_DIR_DZ[mRightDir],
+      },
+      dir: mLeftDir,
+    };
+
+    for (let i = 0; i < bridgeTiles.length; i++) {
+      const b = bridgeTiles[i];
+      if (!canUseBeltTile(b.coord.gx, b.coord.gz, b.dir)) return;
+    }
+    if (!canUseBeltTile(mergeWorld.gx, mergeWorld.gz, mergeDir)) return;
+
+    const mergeHasBackFeeder = isBeltLikeFeederInto(
+      engine,
+      mergeWorld.gx - CAPYTORIO_DIR_DX[mergeDir],
+      mergeWorld.gz - CAPYTORIO_DIR_DZ[mergeDir],
+      mergeDir
+    );
+    const canA = canUseBeltTile(entryA.coord.gx, entryA.coord.gz, entryA.dir);
+    const canB = canUseBeltTile(entryB.coord.gx, entryB.coord.gz, entryB.dir);
+    if (!mergeHasBackFeeder && (!canA || !canB)) return;
+    if (mergeHasBackFeeder && !canA && !canB) return;
+
+    const orderedEntries: Array<{
+      entry: { coord: GridCoord; dir: CapytorioDirection };
+      canUse: boolean;
+      otherCanUse: boolean;
+    }> =
+      preferredLane === 0
+        ? [
+            { entry: entryA, canUse: canA, otherCanUse: canB },
+            { entry: entryB, canUse: canB, otherCanUse: canA },
+          ]
+        : [
+            { entry: entryB, canUse: canB, otherCanUse: canA },
+            { entry: entryA, canUse: canA, otherCanUse: canB },
+          ];
+
+    for (let ei = 0; ei < orderedEntries.length; ei++) {
+      const choice = orderedEntries[ei];
+      if (!choice.canUse) continue;
+      const approach: GridCoord = {
+        gx: choice.entry.coord.gx - CAPYTORIO_DIR_DX[choice.entry.dir],
+        gz: choice.entry.coord.gz - CAPYTORIO_DIR_DZ[choice.entry.dir],
+      };
+      if (!isApproachClear(approach.gx, approach.gz)) continue;
+
+      const includeBothEntries = !mergeHasBackFeeder || (canA && canB);
+      const selectedTiles: Array<{ coord: GridCoord; dir: CapytorioDirection; label: string }> = [];
+      for (let i = 0; i < bridgeTiles.length; i++) {
+        selectedTiles.push({
+          coord: bridgeTiles[i].coord,
+          dir: bridgeTiles[i].dir,
+          label: `${itemA}+${itemB} Lab Merge Bridge`,
+        });
+      }
+      if (includeBothEntries || choice.entry === entryA) {
+        selectedTiles.push({
+          coord: entryA.coord,
+          dir: entryA.dir,
+          label: `${itemA} Lab Half-Belt Merge Entry`,
+        });
+      }
+      if (includeBothEntries || choice.entry === entryB) {
+        selectedTiles.push({
+          coord: entryB.coord,
+          dir: entryB.dir,
+          label: `${itemB} Lab Half-Belt Merge Entry`,
+        });
+      }
+      selectedTiles.push({
+        coord: mergeWorld,
+        dir: mergeDir,
+        label: `${itemA}+${itemB} Lab Half-Belt Merger`,
+      });
+
+      const machines: PlannedMachineBuild[] = [];
+      const mergeFootprint: GridCoord[] = [];
+      for (let i = 0; i < selectedTiles.length; i++) {
+        const st = selectedTiles[i];
+        mergeFootprint.push(st.coord);
+        if (!isMatchingBelt(st.coord.gx, st.coord.gz, st.dir)) {
+          machines.push({
+            kind: 'place_machine',
+            label: st.label,
+            machineType: 'belt',
+            toolId: beltTool,
+            gx: st.coord.gx,
+            gz: st.coord.gz,
+            dir: st.dir,
+          });
+        }
+      }
+
+      candidates.push({
+        kind,
+        mergeWorld,
+        mergeDir,
+        entryA,
+        entryB,
+        machines,
+        mergeFootprint,
+        targetApproach: approach,
+        targetFinalDir: choice.entry.dir,
+      });
+    }
+  };
+
+  // Detect outward side away from the adjacent inner Lab belt across all 4 rotations & mirrors
+  const leftNb = engine.getMachineAt(P.gx + CAPYTORIO_DIR_DX[leftDir], P.gz + CAPYTORIO_DIR_DZ[leftDir]);
+  const rightNb = engine.getMachineAt(
+    P.gx + CAPYTORIO_DIR_DX[rightDir],
+    P.gz + CAPYTORIO_DIR_DZ[rightDir]
+  );
+  const outwardDirs: readonly [CapytorioDirection, CapytorioDirection] =
+    leftNb?.type === 'belt' && leftNb.dir === fwdDir
+      ? [rightDir, leftDir]
+      : rightNb?.type === 'belt' && rightNb.dir === fwdDir
+        ? [leftDir, rightDir]
+        : [leftDir, rightDir];
+
+  const hasBackFeeder = isBeltLikeFeederInto(engine, P.gx - fwdDx, P.gz - fwdDz, fwdDir);
+
+  // Priority 1: Outward Perpendicular T-Merger
+  if (!hasBackFeeder) {
+    for (let i = 0; i < outwardDirs.length; i++) {
+      const outDir = outwardDirs[i];
+      const mergeWorld: GridCoord = {
+        gx: P.gx + CAPYTORIO_DIR_DX[outDir],
+        gz: P.gz + CAPYTORIO_DIR_DZ[outDir],
+      };
+      push3TileTMerge('outward_t_merge', mergeWorld, oppositeDir(outDir), []);
+    }
+
+    // Priority 2: Inline T-Merger Behind P (k = 1, then k = 2)
+    push3TileTMerge(
+      'inline_t_merge',
+      { gx: P.gx - fwdDx, gz: P.gz - fwdDz },
+      fwdDir,
+      []
+    );
+    push3TileTMerge(
+      'inline_t_merge',
+      { gx: P.gx - 2 * fwdDx, gz: P.gz - 2 * fwdDz },
+      fwdDir,
+      [{ coord: { gx: P.gx - fwdDx, gz: P.gz - fwdDz }, dir: fwdDir }]
+    );
+  }
+
+  // Priority 3: Direct Outward Side-Load onto a live straight Lab belt tile
+  for (let step = 0; step <= 8; step++) {
+    const tx = P.gx + step * fwdDx;
+    const tz = P.gz + step * fwdDz;
+    const tBelt = engine.getMachineAt(tx, tz);
+    if (!tBelt || tBelt.type !== 'belt' || tBelt.dir !== fwdDir) {
+      if (step > 0) break;
+      continue;
+    }
+    if (step === 0 && !hasBackFeeder) continue;
+
+    for (let i = 0; i < outwardDirs.length; i++) {
+      const outDir = outwardDirs[i];
+      const inwardDir = oppositeDir(outDir);
+      const sideTile: GridCoord = {
+        gx: tx + CAPYTORIO_DIR_DX[outDir],
+        gz: tz + CAPYTORIO_DIR_DZ[outDir],
+      };
+      const approach: GridCoord = {
+        gx: sideTile.gx + CAPYTORIO_DIR_DX[outDir],
+        gz: sideTile.gz + CAPYTORIO_DIR_DZ[outDir],
+      };
+      if (!canUseBeltTile(sideTile.gx, sideTile.gz, inwardDir)) continue;
+      if (!isApproachClear(approach.gx, approach.gz)) continue;
+
+      const sideMachines: PlannedMachineBuild[] = isMatchingBelt(sideTile.gx, sideTile.gz, inwardDir)
+        ? []
+        : [
+            {
+              kind: 'place_machine',
+              label: `${preferredLane === 0 ? itemA : itemB} Lab Side-Load Entry`,
+              machineType: 'belt',
+              toolId: beltTool,
+              gx: sideTile.gx,
+              gz: sideTile.gz,
+              dir: inwardDir,
+            },
+          ];
+
+      candidates.push({
+        kind: 'side_load_existing',
+        mergeWorld: { gx: tx, gz: tz },
+        mergeDir: fwdDir,
+        entryA: { coord: sideTile, dir: inwardDir },
+        entryB: { coord: sideTile, dir: inwardDir },
+        machines: sideMachines,
+        mergeFootprint: [sideTile],
+        targetApproach: approach,
+        targetFinalDir: inwardDir,
+      });
+    }
+  }
+
+  return candidates;
+}
+
+/**
+ * Atomically routes a science pack belt from `sourceStart` into a Lab array head port via
+ * `enumerateLabHeadHalfBeltMergeCandidates`, committing merger tiles ONLY after A* routing
+ * succeeds so zero orphaned T-merger tiles are ever left behind.
+ */
+export function routeBeltToLabHead(
+  engine: CapytorioFactoryEngine,
+  sourceStart: GridCoord,
+  labPort: { gx: number; gz: number; dir: CapytorioDirection },
+  preferredLane: 0 | 1,
+  itemA: CapytorioItemId,
+  itemB: CapytorioItemId,
+  label: string,
+  reserved: Set<string>,
+  softAvoid?: ReadonlySet<string>,
+  maxExpansions: number = 20000,
+  beltTool:
+    | 'transport_belt'
+    | 'fast_transport_belt'
+    | 'express_transport_belt'
+    | 'turbo_transport_belt' = 'transport_belt'
+): { ok: boolean; actions: Array<PlannedMachineBuild | PlannedBeltDrag> } {
+  const candidates = enumerateLabHeadHalfBeltMergeCandidates(
+    engine,
+    labPort,
+    preferredLane,
+    itemA,
+    itemB,
+    reserved,
+    beltTool,
+    sourceStart
+  );
+  const srcKey = tileKey(sourceStart.gx, sourceStart.gz);
+
+  for (let i = 0; i < candidates.length; i++) {
+    const cand = candidates[i];
+    const tryReserved = new Set<string>(reserved);
+    for (let f = 0; f < cand.mergeFootprint.length; f++) {
+      tryReserved.add(tileKey(cand.mergeFootprint[f].gx, cand.mergeFootprint[f].gz));
+    }
+    const goalKey = tileKey(cand.targetApproach.gx, cand.targetApproach.gz);
+    tryReserved.delete(srcKey);
+    tryReserved.delete(goalKey);
+
+    const routed = routeBeltWithTunnels(
+      engine,
+      sourceStart,
+      cand.targetApproach,
+      tryReserved,
+      true,
+      maxExpansions,
+      4,
+      softAvoid,
+      10
+    );
+    if (routed && routed.path.length > 0) {
+      const actions: Array<PlannedMachineBuild | PlannedBeltDrag> = [
+        ...cand.machines,
+        {
+          kind: 'drag_belt_line',
+          label,
+          path: routed.path,
+          tunnels: routed.tunnels.length > 0 ? routed.tunnels : undefined,
+          finalDirOverride: cand.targetFinalDir,
+        },
+      ];
+      for (let f = 0; f < cand.mergeFootprint.length; f++) {
+        reserved.add(tileKey(cand.mergeFootprint[f].gx, cand.mergeFootprint[f].gz));
+      }
+      for (let p = 0; p < routed.path.length; p++) {
+        reserved.add(tileKey(routed.path[p].gx, routed.path[p].gz));
+      }
+      if (routed.tunnels.length > 0) {
+        reserveBeltTunnelSpans(reserved, routed.tunnels);
+      }
+      return { ok: true, actions };
+    }
+  }
+
+  // Last-resort direct fallback onto the Lab belt along labPort.dir
+  const fwdDx = CAPYTORIO_DIR_DX[labPort.dir];
+  const fwdDz = CAPYTORIO_DIR_DZ[labPort.dir];
+  for (let step = 0; step <= 9; step++) {
+    const gx = labPort.gx + step * fwdDx;
+    const gz = labPort.gz + step * fwdDz;
+    if (step > 0) {
+      const m = engine.getMachineAt(gx, gz);
+      if (!m || m.type !== 'belt' || m.dir !== labPort.dir) break;
+    }
+    const tryReserved = new Set<string>(reserved);
+    const goalKey = tileKey(gx, gz);
+    tryReserved.delete(srcKey);
+    tryReserved.delete(goalKey);
+    const routed = routeBeltWithTunnels(
+      engine,
+      sourceStart,
+      { gx, gz },
+      tryReserved,
+      true,
+      maxExpansions,
+      4,
+      softAvoid,
+      10
+    );
+    if (routed && routed.path.length > 0) {
+      const drag: PlannedBeltDrag = {
+        kind: 'drag_belt_line',
+        label,
+        path: routed.path,
+        tunnels: routed.tunnels.length > 0 ? routed.tunnels : undefined,
+        finalDirOverride: labPort.dir,
+      };
+      for (let p = 0; p < routed.path.length; p++) {
+        reserved.add(tileKey(routed.path[p].gx, routed.path[p].gz));
+      }
+      if (routed.tunnels.length > 0) {
+        reserveBeltTunnelSpans(reserved, routed.tunnels);
+      }
+      return { ok: true, actions: [drag] };
+    }
+  }
+
+  return { ok: false, actions: [] };
+}
+

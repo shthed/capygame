@@ -159,6 +159,21 @@ function addCozySittingDog(
   }
 }
 
+/**
+ * Normalizes a multi-tile bio model authored in native world meters against
+ * `resolveMachineVisualScale(sx, sy, sz)` so every building fits its exact tile footprint
+ * cleanly with zero oversized overlap onto neighboring belts or inserters.
+ */
+function normalizeBioModel(root: THREE.Group, sx: number, sy: number, sz: number): THREE.Group {
+  const inner = new THREE.Group();
+  inner.scale.set(1 / sx, 1 / sy, 1 / sz);
+  while (root.children.length > 0) {
+    inner.add(root.children[0]);
+  }
+  root.add(inner);
+  return root;
+}
+
 export function createBioMachineModel(
   variantItemId: string,
   quality?: CapytorioQualityId | null
@@ -230,7 +245,7 @@ export function createBioMachineModel(
     // Tiered spore-relay shelf caps along the spire
     addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, 0, h * 0.52, 0, 0, 0, 0, r * 0.72, r * 0.32, r * 0.72);
     addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, 0, h * 0.92, 0, 0, 0, 0, r, r * 0.6, r);
-    return root;
+    return normalizeBioModel(root, 1.92, 1.44, 1.92);
   }
 
   if (variantItemId === 'substation') {
@@ -258,7 +273,7 @@ export function createBioMachineModel(
       addPart(root, cachedGeo('bio_stalk_s', () => new THREE.CylinderGeometry(0.11, 0.18, 1.0, 8)), stemMat, Math.cos(a) * 0.92, 0.45, Math.sin(a) * 0.92, 0, 0, 0, 0.75, 0.9, 0.75);
       addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, Math.cos(a) * 0.92, 0.88, Math.sin(a) * 0.92, 0, 0, 0, 0.38, 0.26, 0.38);
     }
-    return root;
+    return normalizeBioModel(root, 1.92, 1.44, 1.92);
   }
 
   if (variantItemId === 'beacon') {
@@ -281,7 +296,7 @@ export function createBioMachineModel(
     addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, 0, h * 0.88, 0, 0, 0, 0, r, r * 0.52, r);
     // Glowing spore-broadcast halo ring floating around the mushroom crown
     addPart(root, cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.08, 8, 24)), ringMat, 0, h * 1.15, 0, Math.PI * 0.5, 0, 0, r * 0.85, r * 0.85, 1);
-    return root;
+    return normalizeBioModel(root, 2.86, 1.72, 2.86);
   }
 
   // =========================================================================
@@ -298,6 +313,7 @@ export function createBioMachineModel(
     const coatHex = tier === 3 ? 0xd97706 : tier === 2 ? 0xb45309 : 0xc2410c;
 
     const woodMat = cachedMat(`bio_bench_top_${tier}`, { color: 0xb45309, roughness: 0.78 });
+    const padMat = cachedMat('bio_workshop_sandstone_mat', { color: 0xd6cbb8, roughness: 0.88 });
     const frameMat = cachedMat(`bio_bench_frame_${tier}`, { color: benchHex, roughness: 0.55, metalness: 0.25 });
     const ironMat = cachedMat('bio_tool_iron', { color: 0x94a3b8, roughness: 0.35, metalness: 0.75 });
     const blueprintMat = cachedMat('bio_blueprint_scroll', { color: 0x2563eb, roughness: 0.7 });
@@ -308,8 +324,8 @@ export function createBioMachineModel(
       roughness: 0.25,
     });
 
-    // Cozy 3x3 workshop floor mat & sturdy workbench table
-    addPart(root, cachedGeo('bio_workshop_pad', () => new THREE.BoxGeometry(CAPYTORIO_TILE_SIZE * 2.85, 0.16, CAPYTORIO_TILE_SIZE * 2.85)), frameMat, 0, 0.08, 0);
+    // Cozy inset 3x3 sandstone workshop mat so crisp green grass shows between adjacent buildings
+    addPart(root, cachedGeo('bio_workshop_pad', () => new THREE.BoxGeometry(CAPYTORIO_TILE_SIZE * 2.42, 0.14, CAPYTORIO_TILE_SIZE * 2.42)), padMat, 0, 0.07, 0);
     // Workbench tabletop + 4 sturdy legs
     addPart(root, cachedGeo('bio_workbench_top', () => new THREE.BoxGeometry(3.8, 0.26, 1.85)), woodMat, 0, 1.35, 0.55);
     addPart(root, cachedGeo('bio_workbench_leg', () => new THREE.BoxGeometry(0.26, 1.25, 0.26)), frameMat, -1.65, 0.68, 1.25);
@@ -324,15 +340,29 @@ export function createBioMachineModel(
     addPart(root, cachedGeo('bio_stool', () => new THREE.CylinderGeometry(0.45, 0.5, 0.65, 10)), woodMat, 0, 0.42, -1.05);
     addCozySittingDog(root, 0, 0.72, -1.02, 0, coatHex, goggleHex, tier >= 2 ? benchHex : undefined);
 
-    // Animated InstancedMachineBatcher `assembler` hooks:
-    // - gearA: spinning side flywheel grinder
+    // Normalize static 3x3 workshop geometry to compensate for resolveMachineVisualScale [2.86, 1.72, 2.86]
+    normalizeBioModel(root, 2.86, 1.72, 2.86);
+
+    // Animated InstancedMachineBatcher `assembler` hooks placed directly in root space (scaled by [2.86, 1.72, 2.86]):
+    // - gearA: spinning side flywheel grinder on pegboard
     // - gearB: pegboard cog
-    // - pressHead: the dog's animated hammering mallet / paw tool bobbing on the anvil!
-    // - statusLamp: cozy workbench lantern
-    const gearA = addPart(root, cachedGeo('bio_bench_wheel', () => new THREE.CylinderGeometry(0.42, 0.42, 0.14, 12)), ironMat, -1.4, 1.78, 1.22);
-    const gearB = addPart(root, cachedGeo('bio_bench_cog', () => new THREE.CylinderGeometry(0.3, 0.3, 0.12, 10)), ironMat, 1.32, 2.25, 1.24);
-    const pressHead = addPart(root, cachedGeo('bio_dog_mallet', () => new THREE.BoxGeometry(0.42, 0.28, 0.68)), ironMat, 0.05, 1.85, 0.35);
-    const statusLamp = addPart(root, cachedGeo('bio_lamp_bulb', () => new THREE.SphereGeometry(0.24, 10, 8)), lampMat, 0, 2.95, 1.38);
+    // - pressHead: dog's hammering mallet offset in Y so st.pressY (~1.66) hammers directly onto the workbench!
+    // - statusLamp: cozy workbench lantern above pegboard
+    const gearA = addPart(root, cachedGeo('bio_bench_wheel', () => new THREE.CylinderGeometry(0.14, 0.14, 0.08, 12)), ironMat, -0.49, 1.04, 0.43);
+    const gearB = addPart(root, cachedGeo('bio_bench_cog', () => new THREE.CylinderGeometry(0.1, 0.1, 0.07, 10)), ironMat, 0.46, 1.31, 0.43);
+    const pressHead = addPart(
+      root,
+      cachedGeo('bio_dog_mallet', () => {
+        const g = new THREE.BoxGeometry(0.15, 0.16, 0.24);
+        g.translate(0, -0.58, 0);
+        return g;
+      }),
+      ironMat,
+      0.02,
+      1.66,
+      0.12
+    );
+    const statusLamp = addPart(root, cachedGeo('bio_lamp_bulb', () => new THREE.SphereGeometry(0.09, 10, 8)), lampMat, 0, 1.72, 0.48);
     root.userData.gearA = gearA;
     root.userData.gearB = gearB;
     root.userData.pressHead = pressHead;
@@ -351,11 +381,16 @@ export function createBioMachineModel(
   ) {
     const isElec = variantItemId === 'electric_furnace';
     const isSteel = variantItemId === 'steel_furnace';
-    const span = isElec ? CAPYTORIO_TILE_SIZE * 2.8 : CAPYTORIO_TILE_SIZE * 1.88;
+    const span = isElec ? CAPYTORIO_TILE_SIZE * 2.42 : CAPYTORIO_TILE_SIZE * 1.66;
+    const padMat = cachedMat(`bio_forge_pad_mat_${variantItemId}`, {
+      color: isElec ? 0x64748b : isSteel ? 0x78716c : 0x9ca3af,
+      roughness: 0.86,
+      metalness: isElec ? 0.22 : 0.08,
+    });
     const bodyMat = cachedMat(`bio_smelter_body_${variantItemId}`, {
-      color: isElec ? 0x334155 : isSteel ? 0x475569 : 0x78716c,
-      roughness: isElec ? 0.4 : 0.82,
-      metalness: isElec ? 0.65 : isSteel ? 0.55 : 0.1,
+      color: isElec ? 0x475569 : isSteel ? 0x57534e : 0x78716c,
+      roughness: isElec ? 0.42 : 0.82,
+      metalness: isElec ? 0.6 : isSteel ? 0.52 : 0.1,
     });
     const trimMat = cachedMat(`bio_smelter_trim_${variantItemId}`, {
       color: isElec ? 0x38bdf8 : 0x9a3412,
@@ -372,12 +407,12 @@ export function createBioMachineModel(
     });
     const anvilMat = cachedMat('bio_anvil_dark', { color: 0x1e293b, roughness: 0.4, metalness: 0.8 });
 
-    // Stone/iron forge hearth base
-    addPart(root, cachedGeo(`bio_forge_pad_${isElec ? 3 : 2}`, () => new THREE.BoxGeometry(span, 0.18, span)), bodyMat, 0, 0.09, 0);
+    // Inset cobblestone forge hearth base so adjacent furnaces never merge into a dark slab
+    addPart(root, cachedGeo(`bio_forge_pad_${isElec ? 3 : 2}`, () => new THREE.BoxGeometry(span, 0.16, span)), padMat, 0, 0.08, 0);
     // Smelter kiln dome + chimney stack (offset slightly back so Blacksmith Dog stands clearly in front!)
     const kilnR = isElec ? 1.25 : 0.95;
     const kilnH = isElec ? 2.2 : 1.85;
-    addPart(root, cachedGeo(`bio_kiln_${isElec ? 3 : 2}`, () => new THREE.CylinderGeometry(kilnR * 0.82, kilnR, kilnH, 10)), bodyMat, -0.35, 0.18 + kilnH * 0.5, -0.35);
+    addPart(root, cachedGeo(`bio_kiln_${isElec ? 3 : 2}`, () => new THREE.CylinderGeometry(kilnR * 0.82, kilnR, kilnH, 10)), bodyMat, -0.35, 0.16 + kilnH * 0.5, -0.35);
     addPart(root, cachedGeo('bio_kiln_chimney', () => new THREE.CylinderGeometry(0.28, 0.36, 1.35, 8)), trimMat, -0.55, kilnH + 0.55, -0.45);
     // Glowing molten hearth crucible mouth (hooked to `hearthMesh` for live smelting glow!)
     const hearthMesh = addPart(root, cachedGeo('bio_kiln_mouth', () => new THREE.BoxGeometry(0.95, 0.72, 0.38)), hearthMat, -0.25, 0.78, kilnR * 0.58 - 0.15);
@@ -391,7 +426,7 @@ export function createBioMachineModel(
     // Blacksmith Sausage Dog wearing leather forge apron & bright welder goggles tending the smelter!
     addCozySittingDog(root, isElec ? 1.05 : 0.72, 0.18, 0.25, -Math.PI * 0.35, 0xb45309, 0xf97316, 0x451a03);
     root.userData.hearthMesh = hearthMesh;
-    return root;
+    return isElec ? normalizeBioModel(root, 2.86, 1.72, 2.86) : normalizeBioModel(root, 1.92, 1.44, 1.92);
   }
 
   // =========================================================================
@@ -580,6 +615,10 @@ export function createBioMachineModel(
       addPart(root, cachedGeo('bio_hive_hex_1', () => new THREE.CylinderGeometry(0.88, 1.0, 1.0, 6)), combMat, Math.cos(a) * 2.15, 0.34 + h * 0.26, Math.sin(a) * 2.15, 0, 0, 0, 0.75, h * 0.52, 0.75);
       addPart(root, cachedGeo('bio_hive_dome', () => new THREE.SphereGeometry(1.0, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.52)), honeyMat, Math.cos(a) * 2.15, 0.34 + h * 0.52, Math.sin(a) * 2.15, 0, 0, 0, 0.7, 0.45, 0.7);
     }
+
+    // Normalize 4x4 Hive structure before adding root-space orbiting patrol bees
+    normalizeBioModel(root, 3.8, 2.02, 3.8);
+
     // 6 Orbiting Golden Patrol Bees around the Beehive (wired to userData.roboDrones for live hover animation!)
     const beeBodyMat = cachedMat('bio_hive_patrol_bee', {
       color: 0xfacc15,
@@ -597,9 +636,10 @@ export function createBioMachineModel(
     for (let d = 0; d < 6; d++) {
       const beeGrp = new THREE.Group();
       const ang = (d / 6) * Math.PI * 2;
-      beeGrp.position.set(Math.cos(ang) * 2.4, h + 1.15 + (d % 2) * 0.32, Math.sin(ang) * 2.4);
-      addPart(beeGrp, cachedGeo('bio_patrol_bee_body', () => new THREE.CapsuleGeometry(0.14, 0.26, 4, 8)), beeBodyMat, 0, 0, 0, Math.PI * 0.5, 0, 0);
-      addPart(beeGrp, cachedGeo('bio_patrol_bee_wing', () => new THREE.BoxGeometry(0.42, 0.03, 0.16)), beeWingMat, 0, 0.14, 0);
+      beeGrp.position.set(Math.cos(ang) * 0.78, 1.55 + (d % 2) * 0.14, Math.sin(ang) * 0.78);
+      beeGrp.scale.set(1 / 3.8, 1 / 2.02, 1 / 3.8);
+      addPart(beeGrp, cachedGeo('bio_patrol_bee_body', () => new THREE.CapsuleGeometry(0.16, 0.3, 4, 8)), beeBodyMat, 0, 0, 0, Math.PI * 0.5, 0, 0);
+      addPart(beeGrp, cachedGeo('bio_patrol_bee_wing', () => new THREE.BoxGeometry(0.46, 0.03, 0.18)), beeWingMat, 0, 0.15, 0);
       beeGrp.visible = false;
       root.add(beeGrp);
       roboDrones.push(beeGrp);

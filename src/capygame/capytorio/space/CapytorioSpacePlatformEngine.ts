@@ -23,6 +23,11 @@ import {
   notifySimLabWorldCreated,
 } from '../simlab/SimLabObserver';
 import type { CapytorioPlanetId } from '../../engine/OrbitalFlightPhysics';
+import {
+  getActiveCapytorioMapGen,
+  getActiveCapytorioPlanet,
+  setActiveCapytorioMapGen,
+} from '../mapgen/CapytorioTerrainGen';
 import type {
   CapytorioFactoryEngine,
   CapytorioMachine,
@@ -420,7 +425,14 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
     this.platformList.push(rt);
 
     const props = createSpacePlatformSurfaceProperties(surfaceId, platformName, solarPowerPct);
-    const platformEngine = createSurfaceEngine(surfaceId, props, null);
+    const prevPlanet = getActiveCapytorioPlanet();
+    const prevMapGen = getActiveCapytorioMapGen();
+    let platformEngine: CapytorioFactoryEngine;
+    try {
+      platformEngine = createSurfaceEngine(surfaceId, props, null);
+    } finally {
+      setActiveCapytorioMapGen(prevMapGen, prevPlanet);
+    }
     platformEngine.surfaceId = surfaceId;
     platformEngine.surfaceProperties = props;
     platformEngine.solarOutput01 = solarPowerPct / 100;
