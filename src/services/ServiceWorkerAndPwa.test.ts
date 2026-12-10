@@ -522,4 +522,20 @@ describe('PwaService — Install prompt, SW registration, update lifecycle, and 
       else (globalThis as any).fetch = origFetch;
     }
   });
+
+  it('guards lazy ForestMicroDioramaBuilder dynamic import with a .catch() fallback for offline reloads', () => {
+    const simPath = path.resolve(
+      process.cwd(),
+      'src/capygame/universe/SeamlessUniverseSimulator.ts'
+    );
+    const simSrc = fs.readFileSync(simPath, 'utf8');
+    const importIdx = simSrc.indexOf("import('./ForestMicroDioramaBuilder')");
+    assert.ok(importIdx >= 0, 'Expected lazy ForestMicroDioramaBuilder dynamic import');
+    const windowSlice = simSrc.slice(importIdx, importIdx + 600);
+    assert.ok(
+      windowSlice.includes('.catch('),
+      'Lazy ForestMicroDioramaBuilder import must attach a .catch() fallback so offline loads never emit unhandled rejections'
+    );
+  });
 });
+

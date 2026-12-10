@@ -169,8 +169,15 @@ async function runPwaOfflineTest() {
     }
     console.log('   Service Worker registered and active.');
 
-    // Wait for lazy 3D runtime chunks (PlayStyleManager / Three.js / Universe) to finish fetching & caching
+    // Wait for lazy 3D runtime chunks (PlayStyleManager / Three.js / Universe / first-frame micro diorama)
+    // to finish fetching & caching before switching the context offline.
     await page.waitForFunction(() => Boolean(window.__capyManager), null, { timeout: 25000 });
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined)))
+        )
+    );
     await page.waitForLoadState('networkidle');
 
     // Warm-fetch unhashed Capytorio catalog manifest so network-first cache holds an offline fallback copy

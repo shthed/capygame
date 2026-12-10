@@ -1105,5 +1105,71 @@ test('F4-T1-05, F4-T2-02 & F4-T2-03: ore zone memoization returns defensive copi
   }
 });
 
+test('CapytorioStarterTutorialRunner: even-sized 2x2 footprint arrival matches findSafeTutorialStandTile floating center without oscillating', async () => {
+  const { findSafeTutorialStandTile } = await import('./CapytorioTutorialRouters');
+  const { CapytorioStarterTutorialRunner } = await import('./CapytorioStarterTutorialRunner');
+  const { CAPYTORIO_TILE_SIZE } = await import('../core/CapytorioData');
+  const engine = new CapytorioFactoryEngine();
+  const fpGx = 10;
+  const fpGz = 10;
+  const fpW = 2;
+  const fpH = 2;
+  const arriveRadius = 15.0;
+  const reachTiles = arriveRadius / CAPYTORIO_TILE_SIZE;
+  // Position hero on the +X/+Z side so findSafeTutorialStandTile chooses a tile whose distance to
+  // the floating center (10.5, 10.5) is <= reachTiles - 0.4, while its distance to floored (10, 10)
+  // exceeds arriveRadius (15.207m > 15.0m).
+  const stand = findSafeTutorialStandTile(
+    engine,
+    fpGx,
+    fpGz,
+    fpW,
+    fpH,
+    fpGx + 6,
+    fpGz + 1,
+    reachTiles,
+    undefined,
+    false
+  );
+  assert.ok(stand, 'Expected a safe stand tile on open ground');
+  const hero = {
+    x: stand.gx * CAPYTORIO_TILE_SIZE,
+    z: stand.gz * CAPYTORIO_TILE_SIZE,
+  };
+  const runner = new CapytorioStarterTutorialRunner(engine, {
+    getHeroLocalPos(out) {
+      out.x = hero.x;
+      out.z = hero.z;
+    },
+  });
+  const runnerAny = runner as unknown as {
+    heroPosScratch: { x: number; z: number };
+    setWalkGoalToGrid: (
+      gx: number,
+      gz: number,
+      arriveRadius: number,
+      beaconKind: string,
+      skipSettleBeat: boolean,
+      buildFootprint: { gx: number; gz: number; w: number; h: number; isSolid: boolean }
+    ) => boolean;
+  };
+  runnerAny.heroPosScratch.x = hero.x;
+  runnerAny.heroPosScratch.z = hero.z;
+  const arrived = runnerAny.setWalkGoalToGrid(
+    fpGx + Math.floor((fpW - 1) * 0.5),
+    fpGz + Math.floor((fpH - 1) * 0.5),
+    arriveRadius,
+    'build',
+    false,
+    { gx: fpGx, gz: fpGz, w: fpW, h: fpH, isSolid: false }
+  );
+  assert.equal(
+    arrived,
+    true,
+    'Hero already standing on a findSafeTutorialStandTile perimeter tile for a 2x2 footprint must arrive immediately'
+  );
+});
+
+
 
 

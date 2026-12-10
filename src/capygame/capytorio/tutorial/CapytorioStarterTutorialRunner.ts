@@ -303,6 +303,7 @@ export class CapytorioStarterTutorialRunner {
   private lastStuckCheckX = 0;
   private lastStuckCheckZ = 0;
   private stuckRetryCount = 0;
+  private bestGoalDistM = Infinity;
   private stuckDetourTimerSec = 0;
   private stuckDetourX = 0;
   private stuckDetourZ = 0;
@@ -792,6 +793,7 @@ export class CapytorioStarterTutorialRunner {
     this.lastStuckCheckX = 0;
     this.lastStuckCheckZ = 0;
     this.stuckRetryCount = 0;
+    this.bestGoalDistM = Infinity;
     this.machinesCrafted = 0;
     this.machinesFromUfo = 0;
     this.machinesPlaced = 0;
@@ -907,6 +909,7 @@ export class CapytorioStarterTutorialRunner {
     this.walkGoalGz = Number.NaN;
     this.stuckCheckTimerSec = 0;
     this.stuckRetryCount = 0;
+    this.bestGoalDistM = Infinity;
     this.stuckDetourTimerSec = 0;
   }
 
@@ -954,15 +957,20 @@ export class CapytorioStarterTutorialRunner {
     skipSettleBeat: boolean = false,
     buildFootprint?: TutorialBuildFootprint | null
   ): boolean {
-    const goalLx = gridToLocalX(gx);
-    const goalLz = gridToLocalZ(gz);
-    this.targetBeacon = { gx, gz, kind: beaconKind };
-    const floatGx = this.heroPosScratch.x / CAPYTORIO_TILE_SIZE;
-    const floatGz = this.heroPosScratch.z / CAPYTORIO_TILE_SIZE;
     const fpGx = buildFootprint ? buildFootprint.gx : gx;
     const fpGz = buildFootprint ? buildFootprint.gz : gz;
     const fpW = buildFootprint ? buildFootprint.w : 1;
     const fpH = buildFootprint ? buildFootprint.h : 1;
+    // Measure arrival against the exact floating footprint center (matching findSafeTutorialStandTile
+    // and CapytorioCoalPowerTutorialRunner) so even-sized 2x2/4x4 footprints cannot pick a stand tile
+    // slightly outside arriveRadius of a floored integer anchor.
+    const fpCenterGx = buildFootprint ? fpGx + (fpW - 1) * 0.5 : gx;
+    const fpCenterGz = buildFootprint ? fpGz + (fpH - 1) * 0.5 : gz;
+    const goalLx = gridToLocalX(fpCenterGx);
+    const goalLz = gridToLocalZ(fpCenterGz);
+    this.targetBeacon = { gx, gz, kind: beaconKind };
+    const floatGx = this.heroPosScratch.x / CAPYTORIO_TILE_SIZE;
+    const floatGz = this.heroPosScratch.z / CAPYTORIO_TILE_SIZE;
     const isSolidBuild = buildFootprint ? buildFootprint.isSolid !== false : false;
     const upcomingSolid = buildFootprint ? this.getUpcomingSolidKeys() : undefined;
     const inCurrentFootprint =
@@ -996,6 +1004,10 @@ export class CapytorioStarterTutorialRunner {
       ) <= 0.85;
 
     const directDist = Math.hypot(goalLx - this.heroPosScratch.x, goalLz - this.heroPosScratch.z);
+    if (!sameBuildTarget) {
+      this.bestGoalDistM = directDist;
+      this.stuckRetryCount = 0;
+    }
     if (directDist <= arriveRadius && !inCurrentFootprint && (!inUpcomingSolid || atChosenStand)) {
       const wasWalking = this.hasWalkTarget;
       this.hasWalkTarget = false;
@@ -1187,7 +1199,8 @@ export class CapytorioStarterTutorialRunner {
         );
         this.hasWalkTarget = true;
         return false;
-      } else {
+      } else if (directDist + 0.5 < this.bestGoalDistM) {
+        this.bestGoalDistM = directDist;
         this.stuckRetryCount = 0;
       }
     }

@@ -301,7 +301,8 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     if (
       file.includes('CapytorioFluidNetwork') ||
       file.includes('CapytorioFluidPipeRenderer') ||
-      file.includes('CapytorioSmartDragPlanner')
+      file.includes('CapytorioSmartDragPlanner') ||
+      file.includes('CapytorioSmartDragController')
     ) {
       add(
         'src/capygame/capytorio/networks/CapytorioFluidNetwork.test.ts',
@@ -395,6 +396,7 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
     }
     if (
       file.includes('CapytorioSmartDragPlanner') ||
+      file.includes('CapytorioSmartDragController') ||
       file.includes('CapytorioHeroPathfinder') ||
       file.includes('CapytorioPlayController')
     ) {

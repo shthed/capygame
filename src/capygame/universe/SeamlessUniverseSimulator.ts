@@ -3967,19 +3967,23 @@ export class SeamlessUniverseSimulator {
     glowWarm: THREE.CanvasTexture
   ): (dt: number, elapsed: number) => void {
     let loaded = false;
-    void import('./ForestMicroDioramaBuilder').then(({ buildForestMicroDiorama }) => {
-      if (loaded || this.disposed || !group.parent) return;
-      loaded = true;
-      const diorama = buildForestMicroDiorama(
-        group,
-        glowWarm,
-        this.isSoftwareGl,
-        this.activeForestSpecimenId
-      );
-      this.forestDiorama = diorama;
-      layer.materials = this.collectLayerMaterials(group);
-      diorama.setActiveSpecimen(this.activeForestSpecimenId);
-    });
+    void import('./ForestMicroDioramaBuilder')
+      .then(({ buildForestMicroDiorama }) => {
+        if (loaded || this.disposed || !group.parent) return;
+        loaded = true;
+        const diorama = buildForestMicroDiorama(
+          group,
+          glowWarm,
+          this.isSoftwareGl,
+          this.activeForestSpecimenId
+        );
+        this.forestDiorama = diorama;
+        layer.materials = this.collectLayerMaterials(group);
+        diorama.setActiveSpecimen(this.activeForestSpecimenId);
+      })
+      .catch(() => {
+        // Optional micro-scale diorama chunk may be uncached when starting offline; fail gracefully.
+      });
     return (dt, elapsed) => {
       this.forestDiorama?.tick(dt, elapsed);
     };
