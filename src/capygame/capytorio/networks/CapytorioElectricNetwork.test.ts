@@ -289,4 +289,75 @@ test('Smart substation drag auto-spaces at exact 18-tile grid intervals, respect
   assert.equal(poleWired, true, 'First dragged substation must remain wired to starting small pole');
 });
 
+test('Single-pass electric consumer category cache and cached neighbor wake list stay exact across power changes and topology edits', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+
+  // Substation + solar panels powering diverse consumer categories: drill, assembler, beacon, beeport, turret, inserter
+  assert.equal(engine.placeMachine('substation', 0, 0, 0).ok, true);
+  assert.equal(engine.placeMachine('solar_panel', -6, 0, 0).ok, true);
+  assert.equal(engine.placeMachine('solar_panel', -6, 4, 0).ok, true);
+  assert.equal(engine.placeMachine('electric_mining_drill', 3, -3, 0).ok, true);
+  assert.equal(engine.placeMachine('assembling_machine_1', 3, 2, 0).ok, true);
+  assert.equal(engine.placeMachine('beacon', 7, 2, 0).ok, true);
+  assert.equal(engine.placeMachine('beeport', -3, 5, 0).ok, true);
+  assert.equal(engine.placeMachine('laser_turret', 6, -4, 0).ok, true);
+  assert.equal(engine.placeMachine('inserter', 2, 2, 1).ok, true);
+
+  engine.step(0.05);
+  const net = engine.electricNetwork.networks[0];
+  assert.ok(net, 'Electric network must exist');
+  const snap = engine.getElectricNetworkSnapshot(net.networkId);
+  assert.ok(snap, 'Electric network snapshot must exist');
+
+  // Single-pass telemetryScratch.consumerMw[0..5] sum must match total satisfied demand
+  const consCats = engine.electricNetwork.getLastTelemetryScratch().consumerMw;
+  const catSumMw =
+    consCats[0] + consCats[1] + consCats[2] + consCats[3] + consCats[4] + consCats[5];
+  const expectedSatisfiedMw = snap.totalDemandMw * snap.satisfaction01;
+  assert.ok(snap.totalDemandMw > 0.5, `Diverse factory must draw >0.5 MW (got ${snap.totalDemandMw.toFixed(3)})`);
+  assert.ok(
+    Math.abs(catSumMw - expectedSatisfiedMw) < 1e-4,
+    `Category breakdown sum (${catSumMw.toFixed(5)} MW) must match demand*satisfaction (${expectedSatisfiedMw.toFixed(5)} MW)`
+  );
+  let activeCatCount = 0;
+  for (let c = 0; c < 6; c++) {
+    if (consCats[c] > 0) activeCatCount++;
+  }
+  assert.ok(
+    activeCatCount >= 5,
+    `Expected at least 5 active electric consumer categories in telemetryScratch, got ${activeCatCount}`
+  );
+
+  // Verify cached neighbor wake wakes a sleeping inserter when a neighboring chest receives items, and refreshes after topology edits
+  const chest = engine.placeMachine('steel_chest', 12, 0, 0).machine!;
+  const ins = engine.placeMachine('inserter', 13, 0, 1).machine!;
+  const outChest = engine.placeMachine('steel_chest', 14, 0, 0).machine!;
+  assert.equal(engine.placeMachine('substation', 13, 3, 0).ok, true);
+  assert.equal(engine.placeMachine('solar_panel', 16, 3, 0).ok, true);
+
+  // Let inserter fall asleep with empty chest
+  for (let i = 0; i < 90; i++) engine.step(0.05);
+  assert.equal(ins._simAwake, false, 'Idle inserter next to empty chest should fall asleep');
+
+  // Feed chest and wake via engine.wakeMachineAndNeighbors -> sleeping inserter must wake and move items
+  chest.outputBuffer.iron_plate = 5;
+  engine.wakeMachineAndNeighbors(chest);
+  assert.equal(ins._simAwake, true, 'Cached neighbor wake must wake adjacent sleeping inserter');
+  for (let i = 0; i < 40; i++) engine.step(0.05);
+  assert.ok((outChest.outputBuffer.iron_plate ?? 0) > 0, 'Woken inserter must transfer items to output chest');
+
+  // Demolish old inserter and place a fresh one at (13, 0) -> topology bump must invalidate chest's cached neighbor list
+  assert.ok(engine.demolishAt(13, 0) !== null, 'Demolish old inserter must succeed');
+  const ins2 = engine.placeMachine('inserter', 13, 0, 1).machine!;
+  chest.outputBuffer.iron_plate = 0;
+  for (let i = 0; i < 90; i++) engine.step(0.05);
+  assert.equal(ins2._simAwake, false, 'Replacement inserter should sleep when idle');
+
+  chest.outputBuffer.iron_plate = 3;
+  engine.wakeMachineAndNeighbors(chest);
+  assert.equal(ins2._simAwake, true, 'Topology-invalidated cached neighbor wake must wake replacement inserter');
+});
+
 

@@ -97,6 +97,7 @@ interface InstancedPartPool {
   readonly castShadow: boolean;
   readonly receiveShadow: boolean;
   readonly renderOrder: number;
+  readonly isStaticPool: boolean;
   mesh: THREE.InstancedMesh;
   capacity: number;
   matArr: Float32Array;
@@ -470,6 +471,8 @@ export class CapytorioInstancedMachineBatcher {
   private readonly host: CapytorioInstancedBatchHost;
   private readonly templates = new Map<string, BatchTemplateEntry>();
   private readonly allPools: InstancedPartPool[] = [];
+  private readonly staticPools: InstancedPartPool[] = [];
+  private readonly dynamicPools: InstancedPartPool[] = [];
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly activeKeys = new Set<string>();
   private readonly debugStateByKey = new Map<string, MachineAnimDebugRecord>();
@@ -480,6 +483,8 @@ export class CapytorioInstancedMachineBatcher {
   private readonly drillAnimById = new Map<number, DrillAnimState>();
 
   private frameCounter = 0;
+  private lastFullStaticFrame = -1;
+  private skipStaticEmit = false;
   private activeMachineCount = 0;
 
   constructor(host: CapytorioInstancedBatchHost) {
@@ -511,7 +516,8 @@ export class CapytorioInstancedMachineBatcher {
     isAccent: boolean,
     castShadow: boolean,
     receiveShadow: boolean,
-    renderOrder: number
+    renderOrder: number,
+    isStaticPool: boolean = false
   ): InstancedPartPool {
     const matToUse = isAccent ? this.host.materials.instancedAccent : material;
     const mesh = new THREE.InstancedMesh(geometry, matToUse, INITIAL_POOL_CAPACITY);
@@ -539,6 +545,7 @@ export class CapytorioInstancedMachineBatcher {
       castShadow,
       receiveShadow,
       renderOrder,
+      isStaticPool,
       mesh,
       capacity: INITIAL_POOL_CAPACITY,
       matArr: mesh.instanceMatrix.array as Float32Array,
@@ -548,6 +555,11 @@ export class CapytorioInstancedMachineBatcher {
       colorRange: { start: 0, count: 0 },
     };
     this.allPools.push(pool);
+    if (isStaticPool) {
+      this.staticPools.push(pool);
+    } else {
+      this.dynamicPools.push(pool);
+    }
     return pool;
   }
 
@@ -627,6 +639,61 @@ export class CapytorioInstancedMachineBatcher {
     pool.count = idx + 1;
   }
 
+  /**
+   * Specialized column-major `B * L` where `B = T(wx, wy, wz) * Ry(rotY) * S(sx, sy, sz)`
+   * (zeros in b1,b3,b4,b6,b7,b9,b11; 1 in b15) written directly into `pool.matArr`.
+   */
+  private emitPartMulBaseY(
+    pool: InstancedPartPool,
+    baseMatrix: THREE.Matrix4,
+    rgb: readonly [number, number, number]
+  ): void {
+    const idx = pool.count;
+    if (idx >= MAX_BATCH_CAPACITY) return;
+    if (idx >= pool.capacity) {
+      this.growPool(pool, idx + 1);
+    }
+    const b = baseMatrix.elements;
+    const l = pool.localMatrix.elements;
+    const b0 = b[0];
+    const b2 = b[2];
+    const b5 = b[5];
+    const b8 = b[8];
+    const b10 = b[10];
+    const b12 = b[12];
+    const b13 = b[13];
+    const b14 = b[14];
+    const arr = pool.matArr;
+    const off = idx << 4;
+    const l0 = l[0], l1 = l[1], l2 = l[2];
+    const l4 = l[4], l5 = l[5], l6 = l[6];
+    const l8 = l[8], l9 = l[9], l10 = l[10];
+    const l12 = l[12], l13 = l[13], l14 = l[14];
+    arr[off] = b0 * l0 + b8 * l2;
+    arr[off + 1] = b5 * l1;
+    arr[off + 2] = b2 * l0 + b10 * l2;
+    arr[off + 3] = 0;
+    arr[off + 4] = b0 * l4 + b8 * l6;
+    arr[off + 5] = b5 * l5;
+    arr[off + 6] = b2 * l4 + b10 * l6;
+    arr[off + 7] = 0;
+    arr[off + 8] = b0 * l8 + b8 * l10;
+    arr[off + 9] = b5 * l9;
+    arr[off + 10] = b2 * l8 + b10 * l10;
+    arr[off + 11] = 0;
+    arr[off + 12] = b0 * l12 + b8 * l14 + b12;
+    arr[off + 13] = b5 * l13 + b13;
+    arr[off + 14] = b2 * l12 + b10 * l14 + b14;
+    arr[off + 15] = 1;
+    if (pool.colArr !== null) {
+      const coff = idx * 3;
+      pool.colArr[coff] = rgb[0];
+      pool.colArr[coff + 1] = rgb[1];
+      pool.colArr[coff + 2] = rgb[2];
+    }
+    pool.count = idx + 1;
+  }
+
   private emitStaticParts(
     parts: readonly InstancedPartPool[],
     baseMatrix: THREE.Matrix4,
@@ -636,6 +703,8 @@ export class CapytorioInstancedMachineBatcher {
       const part = parts[i];
       if (part.isIdentity) {
         this.emitPart(part, baseMatrix, rgb);
+      } else if (baseMatrix === _mBase) {
+        this.emitPartMulBaseY(part, baseMatrix, rgb);
       } else {
         _mPart.multiplyMatrices(baseMatrix, part.localMatrix);
         this.emitPart(part, _mPart, rgb);
@@ -666,7 +735,8 @@ export class CapytorioInstancedMachineBatcher {
   private collectDirectMeshPools(
     node: THREE.Object3D,
     accentSet: Set<THREE.Mesh>,
-    exclude: Set<THREE.Object3D>
+    exclude: Set<THREE.Object3D>,
+    isStaticPool: boolean = false
   ): InstancedPartPool[] | null {
     const pools: InstancedPartPool[] = [];
     for (let i = 0; i < node.children.length; i++) {
@@ -689,7 +759,8 @@ export class CapytorioInstancedMachineBatcher {
             accentSet.has(m),
             m.castShadow,
             m.receiveShadow,
-            m.renderOrder
+            m.renderOrder,
+            isStaticPool
           )
         );
       }
@@ -728,7 +799,8 @@ export class CapytorioInstancedMachineBatcher {
             accentSet.has(m),
             m.castShadow,
             m.receiveShadow,
-            m.renderOrder
+            m.renderOrder,
+            true
           )
         );
       }
@@ -755,6 +827,9 @@ export class CapytorioInstancedMachineBatcher {
     pool.mesh.dispose();
     const idx = this.allPools.indexOf(pool);
     if (idx >= 0) this.allPools.splice(idx, 1);
+    const list = pool.isStaticPool ? this.staticPools : this.dynamicPools;
+    const sIdx = list.indexOf(pool);
+    if (sIdx >= 0) list.splice(sIdx, 1);
   }
 
   private buildTemplateEntry(
@@ -790,7 +865,7 @@ export class CapytorioInstancedMachineBatcher {
       const wristExcl = new Set<THREE.Object3D>([jawL, jawR]);
       if (heldMount) wristExcl.add(heldMount);
 
-      const baseParts = this.collectDirectMeshPools(template, accentSet, baseExcl);
+      const baseParts = this.collectDirectMeshPools(template, accentSet, baseExcl, true);
       const turretParts = this.collectDirectMeshPools(turret, accentSet, turretExcl);
       const shoulderParts = this.collectDirectMeshPools(shoulderPivot, accentSet, shoulderExcl);
       const elbowParts = this.collectDirectMeshPools(elbowPivot, accentSet, elbowExcl);
@@ -1041,7 +1116,8 @@ export class CapytorioInstancedMachineBatcher {
               false,
               deckMesh.castShadow,
               deckMesh.receiveShadow,
-              deckMesh.renderOrder
+              deckMesh.renderOrder,
+              true
             )
           );
         }
@@ -1103,7 +1179,8 @@ export class CapytorioInstancedMachineBatcher {
                 false,
                 dm.castShadow,
                 dm.receiveShadow,
-                dm.renderOrder
+                dm.renderOrder,
+                true
               )
             );
           }
@@ -1154,12 +1231,20 @@ export class CapytorioInstancedMachineBatcher {
     return rec;
   }
 
-  public beginFrame(): void {
+  public beginFrame(skipStaticEmit: boolean = false): void {
     this.frameCounter++;
-    this.activeMachineCount = 0;
-    this.activeKeys.clear();
-    for (let i = 0; i < this.allPools.length; i++) {
-      this.allPools[i].count = 0;
+    this.skipStaticEmit = skipStaticEmit && this.lastFullStaticFrame >= 0;
+    if (!this.skipStaticEmit) {
+      this.lastFullStaticFrame = this.frameCounter;
+      this.activeMachineCount = 0;
+      this.activeKeys.clear();
+      for (let i = 0; i < this.allPools.length; i++) {
+        this.allPools[i].count = 0;
+      }
+    } else {
+      for (let i = 0; i < this.dynamicPools.length; i++) {
+        this.dynamicPools[i].count = 0;
+      }
     }
   }
 
@@ -1194,11 +1279,17 @@ export class CapytorioInstancedMachineBatcher {
       return false;
     }
 
+    if (this.skipStaticEmit) {
+      if (entry.mode === 'static' || entry.mode === 'tunnel') {
+        return true;
+      }
+    } else {
+      this.activeKeys.add(key);
+      this.activeMachineCount++;
+    }
+
     const rgb = this.resolveTintRgb(m.type, m.variantItemId);
     setBaseTRS_Y(wx, groundY, wz, rotY, sx, sy, sz, _mBase);
-
-    this.activeKeys.add(key);
-    this.activeMachineCount++;
 
     if (entry.mode === 'static') {
       this.emitStaticParts(entry.parts, _mBase, rgb);
@@ -1222,14 +1313,15 @@ export class CapytorioInstancedMachineBatcher {
     }
 
     if (entry.mode === 'furnace') {
-      this.emitStaticParts(entry.staticParts, _mBase, rgb);
+      if (!this.skipStaticEmit) {
+        this.emitStaticParts(entry.staticParts, _mBase, rgb);
+      }
       const active = m.craftProgress > 0.01;
       const hearthPool = active ? entry.hearthActivePool : entry.hearthIdlePool;
       if (hearthPool.isIdentity) {
         this.emitPart(hearthPool, _mBase, rgb);
       } else {
-        _mPart.multiplyMatrices(_mBase, hearthPool.localMatrix);
-        this.emitPart(hearthPool, _mPart, rgb);
+        this.emitPartMulBaseY(hearthPool, _mBase, rgb);
       }
       const rec = this.getDebugRecord(key, 'furnace', meshKey);
       rec.hearthActive = active;
@@ -1237,17 +1329,18 @@ export class CapytorioInstancedMachineBatcher {
     }
 
     if (entry.mode === 'splitter') {
-      this.emitStaticParts(entry.staticParts, _mBase, rgb);
-      const tierMult = m.tierMult ?? 1.0;
-      const tierIdx = tierMult >= 2.8 ? 2 : tierMult >= 1.8 ? 1 : 0;
-      const deckPool =
-        entry.beltDeckPools[tierIdx] ?? entry.beltDeckPools[0];
-      if (deckPool) {
-        if (deckPool.isIdentity) {
-          this.emitPart(deckPool, _mBase, rgb);
-        } else {
-          _mPart.multiplyMatrices(_mBase, deckPool.localMatrix);
-          this.emitPart(deckPool, _mPart, rgb);
+      if (!this.skipStaticEmit) {
+        this.emitStaticParts(entry.staticParts, _mBase, rgb);
+        const tierMult = m.tierMult ?? 1.0;
+        const tierIdx = tierMult >= 2.8 ? 2 : tierMult >= 1.8 ? 1 : 0;
+        const deckPool =
+          entry.beltDeckPools[tierIdx] ?? entry.beltDeckPools[0];
+        if (deckPool) {
+          if (deckPool.isIdentity) {
+            this.emitPart(deckPool, _mBase, rgb);
+          } else {
+            this.emitPartMulBaseY(deckPool, _mBase, rgb);
+          }
         }
       }
       const splitSpin = lastBeltScrollPhase * Math.PI * 2;
@@ -1307,7 +1400,9 @@ export class CapytorioInstancedMachineBatcher {
     baseMatrix: THREE.Matrix4,
     rgb: readonly [number, number, number]
   ): void {
-    this.emitStaticParts(entry.baseParts, baseMatrix, rgb);
+    if (!this.skipStaticEmit) {
+      this.emitStaticParts(entry.baseParts, baseMatrix, rgb);
+    }
 
     const reachTiles = getCapytorioInserterReach(m.variantItemId);
     const reachScale = reachTiles === 2 ? LONG_INSERTER_REACH_SCALE : 1.0;
@@ -1514,7 +1609,9 @@ export class CapytorioInstancedMachineBatcher {
     rgb: readonly [number, number, number],
     dt: number
   ): void {
-    this.emitStaticParts(entry.staticParts, baseMatrix, rgb);
+    if (!this.skipStaticEmit) {
+      this.emitStaticParts(entry.staticParts, baseMatrix, rgb);
+    }
 
     const animDt = Math.min(0.1, Math.max(0, dt));
     const speedMult = engine.getCraftSpeedMultiplier() * engine.powerEfficiency;
@@ -1592,7 +1689,9 @@ export class CapytorioInstancedMachineBatcher {
     dt: number,
     timeSec: number
   ): void {
-    this.emitStaticParts(entry.staticParts, baseMatrix, rgb);
+    if (!this.skipStaticEmit) {
+      this.emitStaticParts(entry.staticParts, baseMatrix, rgb);
+    }
 
     const animDt = Math.min(0.1, Math.max(0, dt));
     const isBurnerDrill = m.variantItemId === 'burner_mining_drill';
@@ -1631,8 +1730,9 @@ export class CapytorioInstancedMachineBatcher {
   }
 
   public endFrame(): void {
-    for (let i = 0; i < this.allPools.length; i++) {
-      const pool = this.allPools[i];
+    const poolsToFlush = this.skipStaticEmit ? this.dynamicPools : this.allPools;
+    for (let i = 0; i < poolsToFlush.length; i++) {
+      const pool = poolsToFlush[i];
       const count = pool.count;
       const mesh = pool.mesh;
       if (count === 0) {
@@ -1658,7 +1758,7 @@ export class CapytorioInstancedMachineBatcher {
     }
 
     // Periodically prune animation & debug caches for demolished / culled machines
-    if ((this.frameCounter & 127) === 0) {
+    if ((this.frameCounter & 127) === 0 && !this.skipStaticEmit) {
       const cutoff = this.frameCounter - 120;
       for (const [id, st] of this.inserterAnimById) {
         if (st.seenFrame < cutoff) this.inserterAnimById.delete(id);
@@ -1685,7 +1785,10 @@ export class CapytorioInstancedMachineBatcher {
 
   public getMachineDebugState(key: string): CapytorioInstancedMachineDebugState | undefined {
     const rec = this.debugStateByKey.get(key);
-    return rec && rec.seenFrame === this.frameCounter ? rec : undefined;
+    if (!rec) return undefined;
+    if (rec.seenFrame === this.frameCounter) return rec;
+    if (this.skipStaticEmit && rec.seenFrame === this.lastFullStaticFrame) return rec;
+    return undefined;
   }
 
   public getInstancedMeshes(): THREE.InstancedMesh[] {
@@ -1713,6 +1816,10 @@ export class CapytorioInstancedMachineBatcher {
       pool.mesh.dispose();
     }
     this.allPools.length = 0;
+    this.staticPools.length = 0;
+    this.dynamicPools.length = 0;
+    this.lastFullStaticFrame = -1;
+    this.skipStaticEmit = false;
     for (let i = 0; i < this.ownedGeometries.length; i++) {
       this.ownedGeometries[i].dispose();
     }

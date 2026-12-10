@@ -231,6 +231,50 @@ interface CachedItemRenderInfo {
   g: number;
   b: number;
 }
+interface CachedBeltRenderEntry {
+  m: CapytorioMachine;
+  wx: number;
+  wz: number;
+  fwdDx: number;
+  fwdDz: number;
+  rightDx: number;
+  rightDz: number;
+  rotY: number;
+  hasBuckets: boolean;
+}
+interface CachedFluidMirrorWatchEntry {
+  m: CapytorioMachine;
+  lastFlipped: boolean;
+}
+interface CachedNonBeltRenderEntry {
+  key: string;
+  m: CapytorioMachine;
+  wx: number;
+  wz: number;
+  fpW: number;
+  fpH: number;
+  span: number;
+  cullRadius: number;
+  fwdDx: number;
+  fwdDz: number;
+  meshKey: string;
+  baseSxAbs: number;
+  baseSy: number;
+  baseSz: number;
+  canMirrorFluidX: boolean;
+  isPipeOrRail: boolean;
+  isFunctionalInserter: boolean;
+  isFlamethrower: boolean;
+  staticRotY: number;
+}
+interface MachineRenderSpatialChunk {
+  centerX: number;
+  centerZ: number;
+  radius: number;
+  belts: CachedBeltRenderEntry[];
+  nonBelts: CachedNonBeltRenderEntry[];
+}
+const RENDER_SPATIAL_CHUNK_TILES = 16;
 const _itemRenderInfoCache = new Map<string, CachedItemRenderInfo>();
 
 function getCachedItemRenderInfo(itemId: string): CachedItemRenderInfo {
@@ -2380,6 +2424,34 @@ export class Capytorio3DRenderer {
   private lastBatchedGroundHeightRev = -1;
   private lastBatchedGroundTopoRev = -1;
   private lastBatchedGroundEngine: CapytorioFactoryEngine | null = null;
+  // Spatial 16x16 tile chunk index rebuilt strictly on (engine, topologyRevision) for O(visible) rendering
+  private renderSpatialEngine: CapytorioFactoryEngine | null = null;
+  private renderSpatialTopoRev = -1;
+  private readonly renderSpatialChunks: MachineRenderSpatialChunk[] = [];
+  private readonly renderSpatialChunkMap = new Map<number, MachineRenderSpatialChunk>();
+  private readonly renderSpatialAllBelts: CachedBeltRenderEntry[] = [];
+  private readonly renderSpatialFunctionalInserters: CachedNonBeltRenderEntry[] = [];
+  private readonly renderSpatialFluidMirrorWatch: CachedFluidMirrorWatchEntry[] = [];
+  private readonly renderSpatialVisibleChunksScratch: MachineRenderSpatialChunk[] = [];
+  // Cached static-batch camera & world state so stationary frames skip re-emitting & re-uploading static GPU buffers
+  private readonly lastStaticFrustumProjMat = new Float64Array(16);
+  private lastStaticBatchValid = false;
+  private lastStaticBatchEngine: CapytorioFactoryEngine | null = null;
+  private lastStaticBatchTopoRev = -1;
+  private lastStaticBatchGroundRev = -1;
+  private lastStaticBatchScale = -1;
+  private lastStaticBatchUseDetailed = false;
+  private lastStaticBatchBlendBand = false;
+  private lastStaticBatchTransRadiusSq = -1;
+  private lastStaticBatchProxyCamX = Number.NaN;
+  private lastStaticBatchProxyCamZ = Number.NaN;
+  // Dirty-cached Alt-Mode inserter drop-lane chevrons
+  private lastDropArrowEngine: CapytorioFactoryEngine | null = null;
+  private lastDropArrowTopoRev = -1;
+  private lastDropArrowGroundRev = -1;
+  private lastDropArrowScale = -1;
+  private lastDropArrowShowAlt = false;
+  private lastDropArrowCount = 0;
 
   // Pooled transparent 3D blueprint ghost models (zero per-frame allocations)
   private readonly ghostRoot = new THREE.Group();
@@ -6495,6 +6567,110 @@ export class Capytorio3DRenderer {
     }
   }
 
+  private ensureRenderSpatialIndex(engine: CapytorioFactoryEngine): void {
+    const topoRev = engine.topologyRevision;
+    if (this.renderSpatialEngine === engine && this.renderSpatialTopoRev === topoRev) {
+      return;
+    }
+    this.renderSpatialEngine = engine;
+    this.renderSpatialTopoRev = topoRev;
+    this.renderSpatialChunks.length = 0;
+    this.renderSpatialChunkMap.clear();
+    this.renderSpatialAllBelts.length = 0;
+    this.renderSpatialFunctionalInserters.length = 0;
+    this.renderSpatialFluidMirrorWatch.length = 0;
+    this.lastStaticBatchValid = false;
+
+    const halfChunkM = RENDER_SPATIAL_CHUNK_TILES * CAPYTORIO_TILE_SIZE * 0.5;
+    const baseChunkRadius = Math.hypot(halfChunkM, halfChunkM) + 12.0;
+
+    for (const [k, m] of engine.machines) {
+      const cx = Math.floor(m.gx / RENDER_SPATIAL_CHUNK_TILES);
+      const cz = Math.floor(m.gz / RENDER_SPATIAL_CHUNK_TILES);
+      const cKey = ((cx + 32768) & 0xffff) | (((cz + 32768) & 0xffff) << 16);
+      let chunk = this.renderSpatialChunkMap.get(cKey);
+      if (!chunk) {
+        chunk = {
+          centerX: capytorioGridToWorldX(cx * RENDER_SPATIAL_CHUNK_TILES + RENDER_SPATIAL_CHUNK_TILES * 0.5),
+          centerZ: capytorioGridToWorldZ(cz * RENDER_SPATIAL_CHUNK_TILES + RENDER_SPATIAL_CHUNK_TILES * 0.5),
+          radius: baseChunkRadius,
+          belts: [],
+          nonBelts: [],
+        };
+        this.renderSpatialChunkMap.set(cKey, chunk);
+        this.renderSpatialChunks.push(chunk);
+      }
+
+      if (m.type === 'belt') {
+        const fwdDx = DIR_DX[m.dir];
+        const fwdDz = DIR_DZ[m.dir];
+        const entry: CachedBeltRenderEntry = {
+          m,
+          wx: capytorioGridToWorldX(m.gx),
+          wz: capytorioGridToWorldZ(m.gz),
+          fwdDx,
+          fwdDz,
+          rightDx: -fwdDz,
+          rightDz: fwdDx,
+          rotY: dirToRotY(m.dir),
+          hasBuckets: false,
+        };
+        chunk.belts.push(entry);
+        this.renderSpatialAllBelts.push(entry);
+      } else {
+        const fp = engine.getMachineFootprint(m);
+        const wx = capytorioMachineCenterWorldX(m.gx, fp.width);
+        const wz = capytorioMachineCenterWorldZ(m.gz, fp.height);
+        const span = Math.max(fp.width, fp.height);
+        const cullRadius = Math.max(10.0, span * CAPYTORIO_TILE_SIZE + 8.0);
+        const neededChunkRadius = Math.hypot(wx - chunk.centerX, wz - chunk.centerZ) + cullRadius + 18.0;
+        if (neededChunkRadius > chunk.radius) {
+          chunk.radius = neededChunkRadius;
+        }
+        resolveMachineVisualScale(m.type, m.variantItemId, fp.width, fp.height, _scaleScratch);
+        const canMirrorFluidX = shouldMirrorFluidBuildingX(m.variantItemId);
+        const v = m.variantItemId;
+        const isPipeOrRail =
+          v === 'pipe' ||
+          v === 'heat_pipe' ||
+          v === 'rail' ||
+          v === 'rail_ramp' ||
+          v === 'rail_support' ||
+          v === 'rail_signal' ||
+          v === 'rail_chain_signal';
+        const isFunctionalInserter = m.type === 'inserter' && isCapytorioFunctionalInserter(m);
+        const entry: CachedNonBeltRenderEntry = {
+          key: k,
+          m,
+          wx,
+          wz,
+          fpW: fp.width,
+          fpH: fp.height,
+          span,
+          cullRadius,
+          fwdDx: DIR_DX[m.dir],
+          fwdDz: DIR_DZ[m.dir],
+          meshKey: resolveMachineMeshKey(m.type, v),
+          baseSxAbs: _scaleScratch[0],
+          baseSy: _scaleScratch[1],
+          baseSz: _scaleScratch[2],
+          canMirrorFluidX,
+          isPipeOrRail,
+          isFunctionalInserter,
+          isFlamethrower: v === 'flamethrower_turret',
+          staticRotY: dirToRotY(m.dir),
+        };
+        chunk.nonBelts.push(entry);
+        if (isFunctionalInserter) {
+          this.renderSpatialFunctionalInserters.push(entry);
+        }
+        if (canMirrorFluidX) {
+          this.renderSpatialFluidMirrorWatch.push({ m, lastFlipped: Boolean(m.flipped) });
+        }
+      }
+    }
+  }
+
   public sync(
     engine: CapytorioFactoryEngine,
     camX: number,
@@ -7832,39 +8008,135 @@ export class Capytorio3DRenderer {
       this.lastBatchedGroundEngine = engine;
       this.lastBatchedGroundHeightRev = curBeltGroundHeightRev;
       this.lastBatchedGroundTopoRev = engine.topologyRevision;
+      this.lastStaticBatchValid = false;
     }
-    this.instancedMachineBatcher.beginFrame();
 
-    if (useDetailedMachines || useDetailedBelts || renderItemsAtScale) {
-    for (const [k, m] of engine.machines) {
-      if (m.type === 'belt') {
-        const wx = capytorioGridToWorldX(m.gx);
-        const wz = capytorioGridToWorldZ(m.gz);
-        const hasBeltItems = renderItemsAtScale && m.beltItems.length > 0;
-        let beltInView = true;
-        if (hasViewFrustum && !beltsDirty) {
-          _cullSphereScratch.center.set(wx, 0.5, wz);
-          _cullSphereScratch.radius = 6.5;
-          beltInView = _viewFrustumScratch.intersectsSphere(_cullSphereScratch);
-          if (!beltInView) {
-            continue;
+    this.ensureRenderSpatialIndex(engine);
+
+    // Check whether the static GPU instanced machine buffers are 100% identical to the previous frame
+    // (stationary live camera + unchanged engine/topology/height/LOD/scale -> skip re-emitting & re-uploading static pools!).
+    let frustumSame = false;
+    if (hasViewFrustum) {
+      const fpe = _frustumProjMatrixScratch.elements;
+      if (this.lastStaticBatchValid) {
+        frustumSame = true;
+        for (let fi = 0; fi < 16; fi++) {
+          if (Math.abs(fpe[fi] - this.lastStaticFrustumProjMat[fi]) > 1e-6) {
+            frustumSame = false;
+            break;
           }
         }
-        const fwdDx = DIR_DX[m.dir];
-        const fwdDz = DIR_DZ[m.dir];
-        const rightDx = -fwdDz;
-        const rightDz = fwdDx;
-        const rotY = dirToRotY(m.dir);
-        const curveShape =
-          beltsDirty || hasBeltItems || useDetailedBelts
+      }
+      if (!frustumSame) {
+        for (let fi = 0; fi < 16; fi++) {
+          this.lastStaticFrustumProjMat[fi] = fpe[fi];
+        }
+      }
+    }
+    // Detect live m.flipped mutations on fluid-mirrorable buildings (even without a topologyRevision bump)
+    // so stationary frames immediately invalidate static instanced pools and move flipped buildings cleanly.
+    let anyFluidFlipChanged = false;
+    const fluidWatch = this.renderSpatialFluidMirrorWatch;
+    for (let fwi = 0; fwi < fluidWatch.length; fwi++) {
+      const fw = fluidWatch[fwi];
+      const curFlipped = Boolean(fw.m.flipped);
+      if (curFlipped !== fw.lastFlipped) {
+        fw.lastFlipped = curFlipped;
+        anyFluidFlipChanged = true;
+      }
+    }
+    const skipStaticBatch =
+      hasViewFrustum &&
+      frustumSame &&
+      !anyFluidFlipChanged &&
+      this.lastStaticBatchValid &&
+      useDetailedMachines === this.lastStaticBatchUseDetailed &&
+      isInMachineBlendBand === this.lastStaticBatchBlendBand &&
+      transRadiusBandSq === this.lastStaticBatchTransRadiusSq &&
+      engine === this.lastStaticBatchEngine &&
+      engine.topologyRevision === this.lastStaticBatchTopoRev &&
+      curBeltGroundHeightRev === this.lastStaticBatchGroundRev &&
+      Math.abs(subPixelShrink - this.lastStaticBatchScale) <= 1e-5 &&
+      (!isInMachineBlendBand ||
+        (this.lastProxyCamX === this.lastStaticBatchProxyCamX &&
+          this.lastProxyCamZ === this.lastStaticBatchProxyCamZ));
+    this.instancedMachineBatcher.beginFrame(skipStaticBatch);
+    if (hasViewFrustum) {
+      this.lastStaticBatchValid = true;
+      this.lastStaticBatchEngine = engine;
+      this.lastStaticBatchTopoRev = engine.topologyRevision;
+      this.lastStaticBatchGroundRev = curBeltGroundHeightRev;
+      this.lastStaticBatchScale = subPixelShrink;
+      this.lastStaticBatchUseDetailed = useDetailedMachines;
+      this.lastStaticBatchBlendBand = isInMachineBlendBand;
+      this.lastStaticBatchTransRadiusSq = transRadiusBandSq;
+      this.lastStaticBatchProxyCamX = this.lastProxyCamX;
+      this.lastStaticBatchProxyCamZ = this.lastProxyCamZ;
+    } else {
+      this.lastStaticBatchValid = false;
+    }
+
+    if (useDetailedMachines || useDetailedBelts || renderItemsAtScale) {
+      // 3c. Select visible 16x16 tile spatial chunks (O(visible) instead of scanning all 1,958+ machines)
+      const visChunks = this.renderSpatialVisibleChunksScratch;
+      visChunks.length = 0;
+      const allChunks = this.renderSpatialChunks;
+      if (hasViewFrustum) {
+        for (let ci = 0; ci < allChunks.length; ci++) {
+          const ch = allChunks[ci];
+          _cullSphereScratch.center.set(ch.centerX, 1.5, ch.centerZ);
+          _cullSphereScratch.radius = ch.radius;
+          if (_viewFrustumScratch.intersectsSphere(_cullSphereScratch)) {
+            visChunks.push(ch);
+          }
+        }
+      } else {
+        for (let ci = 0; ci < allChunks.length; ci++) {
+          visChunks.push(allChunks[ci]);
+        }
+      }
+
+      // 3d. Belts pass: rebuild all belts only when beltsDirty, otherwise visit only visible chunks (zero per-frame closures)
+      const beltPassChunkCount = beltsDirty ? 1 : visChunks.length;
+      for (let bci = 0; bci < beltPassChunkCount; bci++) {
+        const beltList = beltsDirty ? this.renderSpatialAllBelts : visChunks[bci].belts;
+        for (let bli = 0; bli < beltList.length; bli++) {
+          const be = beltList[bli];
+          const m = be.m;
+          const wx = be.wx;
+          const wz = be.wz;
+          const hasBeltItems = renderItemsAtScale && m.beltItems.length > 0;
+          let beltInView = true;
+          if (hasViewFrustum && !beltsDirty) {
+            // Fast skip empty belts that have no items and no uphill scoop buckets (skips frustum + curve + slope lookups!)
+            if (!hasBeltItems && (!useDetailedBelts || !be.hasBuckets)) {
+              continue;
+            }
+            _cullSphereScratch.center.set(wx, 0.5, wz);
+            _cullSphereScratch.radius = 6.5;
+            beltInView = _viewFrustumScratch.intersectsSphere(_cullSphereScratch);
+            if (!beltInView) {
+              continue;
+            }
+          }
+          const fwdDx = be.fwdDx;
+          const fwdDz = be.fwdDz;
+          const rightDx = be.rightDx;
+          const rightDz = be.rightDz;
+          const rotY = be.rotY;
+          const needsSlopeOrCurve = beltsDirty || hasBeltItems || (useDetailedBelts && be.hasBuckets);
+          const curveShape = needsSlopeOrCurve
             ? this.getCachedBeltCurveShape(engine, m)
             : 'straight';
-        const tierMult = m.tierMult ?? 1.0;
-        const slopeInfo =
-          (useDetailedBelts || hasBeltItems) && curveShape === 'straight'
-            ? this.getCachedBeltSlopeInfo(engine, m)
-            : null;
-        const machineGroundY = beltsDirty ? engine.getTileGroundHeightAt(m.gx, m.gz) : 0;
+          const tierMult = m.tierMult ?? 1.0;
+          const slopeInfo =
+            needsSlopeOrCurve && curveShape === 'straight'
+              ? this.getCachedBeltSlopeInfo(engine, m)
+              : null;
+          if (beltsDirty) {
+            be.hasBuckets = Boolean(slopeInfo && slopeInfo.bucketGrowth01 > 0.01);
+          }
+          const machineGroundY = beltsDirty ? engine.getTileGroundHeightAt(m.gx, m.gz) : 0;
 
         // Animated industrial steel scoop buckets growing proportionally as uphill miner-pit ramps steepen
         if (
@@ -8156,105 +8428,101 @@ export class Capytorio3DRenderer {
             }
           }
         }
-        continue;
+        }
       }
 
-      const fp = engine.getMachineFootprint(m);
-      const wx = capytorioMachineCenterWorldX(m.gx, fp.width);
-      const wz = capytorioMachineCenterWorldZ(m.gz, fp.height);
-      const span = Math.max(fp.width, fp.height);
+      // 3e. Non-belt machines pass across visible spatial chunks only
+      for (let ci = 0; ci < visChunks.length; ci++) {
+        const cNonBelts = visChunks[ci].nonBelts;
+        for (let ni = 0; ni < cNonBelts.length; ni++) {
+          const ne = cNonBelts[ni];
+          const k = ne.key;
+          const m = ne.m;
+          const wx = ne.wx;
+          const wz = ne.wz;
+          const span = ne.span;
 
-      let machineInView = true;
-      if (hasViewFrustum) {
-        const cullRadius = Math.max(10.0, span * CAPYTORIO_TILE_SIZE + 8.0);
-        _cullSphereScratch.center.set(wx, 1.5, wz);
-        _cullSphereScratch.radius = cullRadius;
-        machineInView = _viewFrustumScratch.intersectsSphere(_cullSphereScratch);
-        if (!machineInView) {
-          const existingGroup = this.activeMachineGroups.get(k);
-          if (existingGroup) {
-            // Generous hysteresis band (+18m) keeps near-edge groups parked invisibly without pool churn
-            _cullSphereScratch.radius = cullRadius + 18.0;
-            if (_viewFrustumScratch.intersectsSphere(_cullSphereScratch)) {
-              _activeKeysScratch.add(k);
-              existingGroup.visible = false;
+          let machineInView = true;
+          if (hasViewFrustum) {
+            const cullRadius = ne.cullRadius;
+            _cullSphereScratch.center.set(wx, 1.5, wz);
+            _cullSphereScratch.radius = cullRadius;
+            machineInView = _viewFrustumScratch.intersectsSphere(_cullSphereScratch);
+            if (!machineInView) {
+              const existingGroup = this.activeMachineGroups.get(k);
+              if (existingGroup) {
+                // Generous hysteresis band (+18m) keeps near-edge groups parked invisibly without pool churn
+                _cullSphereScratch.radius = cullRadius + 18.0;
+                if (_viewFrustumScratch.intersectsSphere(_cullSphereScratch)) {
+                  _activeKeysScratch.add(k);
+                  existingGroup.visible = false;
+                }
+              }
+              continue;
             }
           }
-          continue;
-        }
-      }
 
-      const fwdDx = DIR_DX[m.dir];
-      const fwdDz = DIR_DZ[m.dir];
-      const rotY =
-        m.variantItemId === 'flamethrower_turret' && typeof m.turretDir8 === 'number'
-          ? -(m.turretDir8 * (Math.PI * 0.25))
-          : dirToRotY(m.dir);
-      const curveShape: CapytorioBeltCurveShape = 'straight';
-      let machineGroundY = 0;
-      let hasMachineGroundY = false;
+          const rotY =
+            ne.isFlamethrower && typeof m.turretDir8 === 'number'
+              ? -(m.turretDir8 * (Math.PI * 0.25))
+              : ne.staticRotY;
+          const curveShape: CapytorioBeltCurveShape = 'straight';
+          let machineGroundY = 0;
+          let hasMachineGroundY = false;
 
-      if (
-        useDetailedMachines &&
-        (!isInMachineBlendBand ||
-          (wx - this.lastProxyCamX) * (wx - this.lastProxyCamX) +
-            (wz - this.lastProxyCamZ) * (wz - this.lastProxyCamZ) <
-            transRadiusBandSq) &&
-        m.variantItemId !== 'pipe' &&
-        m.variantItemId !== 'heat_pipe' &&
-        m.variantItemId !== 'rail' &&
-        m.variantItemId !== 'rail_ramp' &&
-        m.variantItemId !== 'rail_support' &&
-        m.variantItemId !== 'rail_signal' &&
-        m.variantItemId !== 'rail_chain_signal'
-      ) {
-        const meshKey = resolveMachineMeshKey(m.type, m.variantItemId);
-        let cachedY = this.batchedGroundYCache.get(m.id);
-        if (cachedY === undefined) {
-          cachedY = engine.getMachineGroundHeight(m);
-          this.batchedGroundYCache.set(m.id, cachedY);
-        }
-        machineGroundY = cachedY;
-        hasMachineGroundY = true;
+          if (
+            useDetailedMachines &&
+            !ne.isPipeOrRail &&
+            (!isInMachineBlendBand ||
+              (wx - this.lastProxyCamX) * (wx - this.lastProxyCamX) +
+                (wz - this.lastProxyCamZ) * (wz - this.lastProxyCamZ) <
+                transRadiusBandSq)
+          ) {
+            const meshKey = ne.meshKey;
+            let cachedY = this.batchedGroundYCache.get(m.id);
+            if (cachedY === undefined) {
+              cachedY = engine.getMachineGroundHeight(m);
+              this.batchedGroundYCache.set(m.id, cachedY);
+            }
+            machineGroundY = cachedY;
+            hasMachineGroundY = true;
 
-        resolveMachineVisualScale(m.type, m.variantItemId, fp.width, fp.height, _scaleScratch);
-        const mirrorSignX = m.flipped && shouldMirrorFluidBuildingX(m.variantItemId) ? -1 : 1;
-        const sx = mirrorSignX * _scaleScratch[0] * subPixelShrink;
-        const sy = _scaleScratch[1] * subPixelShrink;
-        const sz = _scaleScratch[2] * subPixelShrink;
+            const sx = (m.flipped && ne.canMirrorFluidX ? -ne.baseSxAbs : ne.baseSxAbs) * subPixelShrink;
+            const sy = ne.baseSy * subPixelShrink;
+            const sz = ne.baseSz * subPixelShrink;
 
-        const handledByBatcher = this.instancedMachineBatcher.pushMachine(
-          k,
-          meshKey,
-          m,
-          engine,
-          wx,
-          machineGroundY,
-          wz,
-          rotY,
-          sx,
-          sy,
-          sz,
-          dt,
-          timeSec,
-          this.lastBeltScrollPhase
-        );
-        if (!handledByBatcher) {
-        _activeKeysScratch.add(k);
-        let group = this.activeMachineGroups.get(k);
-        if (!group || group.userData.meshKey !== meshKey) {
-          if (group) {
-            this.releaseMachineGroup(
-              (group.userData.meshKey as string) ?? (group.userData.machineType as string),
-              group
+            const handledByBatcher = this.instancedMachineBatcher.pushMachine(
+              k,
+              meshKey,
+              m,
+              engine,
+              wx,
+              machineGroundY,
+              wz,
+              rotY,
+              sx,
+              sy,
+              sz,
+              dt,
+              timeSec,
+              this.lastBeltScrollPhase
             );
-          }
-          group = this.acquireMachineGroup(m.type, m.variantItemId);
-          group.userData.meshKey = meshKey;
-          group.userData.machineType = m.type;
-          this.activeMachineGroups.set(k, group);
-          this.root.add(group);
-        }
+            if (!handledByBatcher) {
+            _activeKeysScratch.add(k);
+            let group = this.activeMachineGroups.get(k);
+            if (!group || group.userData.meshKey !== meshKey) {
+              if (group) {
+                this.releaseMachineGroup(
+                  (group.userData.meshKey as string) ?? (group.userData.machineType as string),
+                  group
+                );
+              }
+              group = this.acquireMachineGroup(m.type, m.variantItemId);
+              group.userData.meshKey = meshKey;
+              group.userData.machineType = m.type;
+              this.activeMachineGroups.set(k, group);
+              this.root.add(group);
+            }
         if (!group.visible) group.visible = true;
         if (
           group.position.x !== wx ||
@@ -8730,14 +8998,14 @@ export class Capytorio3DRenderer {
           if (sprite.material !== mat) {
             sprite.material = mat;
           }
-          const span = Math.max(fp.width, fp.height);
+          const badgeSpan = ne.span;
           const isPipeFluid =
             m.variantItemId === 'pipe' || m.variantItemId === 'pipe_to_ground';
           const badgeY = isPipeFluid
             ? 1.48
-            : span >= 3
+            : badgeSpan >= 3
               ? 3.55
-              : span === 2
+              : badgeSpan === 2
                 ? 2.85
                 : m.type === 'splitter'
                   ? 1.85
@@ -8747,64 +9015,22 @@ export class Capytorio3DRenderer {
               ? 1.0 + 0.16 * Math.sin(timeSec * 8.0)
               : 1.0;
           const badgeSize =
-            (isPipeFluid ? 1.04 : span >= 3 ? 1.88 : span === 2 ? 1.54 : 1.18) *
+            (isPipeFluid ? 1.04 : badgeSpan >= 3 ? 1.88 : badgeSpan === 2 ? 1.54 : 1.18) *
             subPixelShrink *
             pulseScale;
           if (!hasMachineGroundY) {
-            machineGroundY = engine.getMachineGroundHeight(m);
+            let cachedY = this.batchedGroundYCache.get(m.id);
+            if (cachedY === undefined) {
+              cachedY = engine.getMachineGroundHeight(m);
+              this.batchedGroundYCache.set(m.id, cachedY);
+            }
+            machineGroundY = cachedY;
             hasMachineGroundY = true;
           }
           sprite.position.set(wx, machineGroundY + badgeY, wz);
           sprite.scale.set(badgeSize, badgeSize, 1);
           sprite.visible = true;
           altSpriteCount++;
-        }
-      }
-
-      // FFF-442 Off-center yellow drop-lane chevron for placed inserters in Alt-mode (zero allocations)
-      if (
-        showAltMode &&
-        m.type === 'inserter' &&
-        isCapytorioFunctionalInserter(m)
-      ) {
-        this.inserterDropArrowInstanced = this.growInstancedPool(
-          this.inserterDropArrowInstanced,
-          dropArrowCount + 1,
-          dropArrowCount,
-          MAX_DYNAMIC_DROP_ARROW_CAPACITY,
-          false,
-          true
-        );
-        if (dropArrowCount < this.inserterDropArrowInstanced.instanceMatrix.count) {
-          const reach = getCapytorioInserterReach(m.variantItemId);
-          const tgtGx = m.gx + fwdDx * reach;
-          const tgtGz = m.gz + fwdDz * reach;
-          const tgtMachine = engine.getMachineAt(tgtGx, tgtGz);
-          const tgtBeltDir =
-            tgtMachine &&
-            (tgtMachine.type === 'belt' ||
-              tgtMachine.type === 'tunnel' ||
-              tgtMachine.type === 'splitter')
-              ? tgtMachine.dir
-              : null;
-          computeInserterDropOffsetInto(
-            m.dir,
-            tgtBeltDir,
-            Boolean(m.flipped),
-            CAPYTORIO_TILE_SIZE,
-            _dropOffsetScratch
-          );
-          const dropGroundY = engine.getTileGroundHeightAt(tgtGx, tgtGz);
-          _dummy.position.set(
-            capytorioGridToWorldX(tgtGx) + _dropOffsetScratch.dx,
-            dropGroundY + 0.38,
-            capytorioGridToWorldZ(tgtGz) + _dropOffsetScratch.dz
-          );
-          _dummy.rotation.set(0, rotY, 0);
-          _dummy.scale.setScalar(subPixelShrink);
-          _dummy.updateMatrix();
-          this.inserterDropArrowInstanced.setMatrixAt(dropArrowCount, _dummy.matrix);
-          dropArrowCount++;
         }
       }
 
@@ -8821,7 +9047,8 @@ export class Capytorio3DRenderer {
           _outerBeltItemCurveScratch.push(curveShape);
         }
       }
-    }
+        }
+      }
     const outerItemScale = subPixelShrink * lod.beltItemScale;
     for (let oi = 0; oi < _outerBeltItemMachinesScratch.length; oi++) {
       this.emitMachineBeltItems(
@@ -8840,15 +9067,84 @@ export class Capytorio3DRenderer {
     }
     this.instancedMachineBatcher.endFrame();
 
-    // Hide unused pooled Alt-Mode sprites & drop-lane chevrons
+    // FFF-442 Off-center yellow drop-lane chevron for placed inserters in Alt-mode (dirty-cached across frames!)
+    const dropArrowsDirty =
+      showAltMode !== this.lastDropArrowShowAlt ||
+      (showAltMode &&
+        (engine !== this.lastDropArrowEngine ||
+          engine.topologyRevision !== this.lastDropArrowTopoRev ||
+          curBeltGroundHeightRev !== this.lastDropArrowGroundRev ||
+          Math.abs(subPixelShrink - this.lastDropArrowScale) > 0.004));
+    if (dropArrowsDirty) {
+      this.lastDropArrowShowAlt = showAltMode;
+      this.lastDropArrowEngine = engine;
+      this.lastDropArrowTopoRev = engine.topologyRevision;
+      this.lastDropArrowGroundRev = curBeltGroundHeightRev;
+      this.lastDropArrowScale = subPixelShrink;
+      if (showAltMode) {
+        const funcIns = this.renderSpatialFunctionalInserters;
+        for (let ii = 0; ii < funcIns.length; ii++) {
+          const ie = funcIns[ii];
+          const im = ie.m;
+          this.inserterDropArrowInstanced = this.growInstancedPool(
+            this.inserterDropArrowInstanced,
+            dropArrowCount + 1,
+            dropArrowCount,
+            MAX_DYNAMIC_DROP_ARROW_CAPACITY,
+            false,
+            true
+          );
+          if (dropArrowCount < this.inserterDropArrowInstanced.instanceMatrix.count) {
+            const reach = getCapytorioInserterReach(im.variantItemId);
+            const tgtGx = im.gx + ie.fwdDx * reach;
+            const tgtGz = im.gz + ie.fwdDz * reach;
+            const tgtMachine = engine.getMachineAt(tgtGx, tgtGz);
+            const tgtBeltDir =
+              tgtMachine &&
+              (tgtMachine.type === 'belt' ||
+                tgtMachine.type === 'tunnel' ||
+                tgtMachine.type === 'splitter')
+                ? tgtMachine.dir
+                : null;
+            computeInserterDropOffsetInto(
+              im.dir,
+              tgtBeltDir,
+              Boolean(im.flipped),
+              CAPYTORIO_TILE_SIZE,
+              _dropOffsetScratch
+            );
+            const dropGroundY = engine.getTileGroundHeightAt(tgtGx, tgtGz);
+            _dummy.position.set(
+              capytorioGridToWorldX(tgtGx) + _dropOffsetScratch.dx,
+              dropGroundY + 0.38,
+              capytorioGridToWorldZ(tgtGz) + _dropOffsetScratch.dz
+            );
+            _dummy.rotation.set(0, ie.staticRotY, 0);
+            _dummy.scale.setScalar(subPixelShrink);
+            _dummy.updateMatrix();
+            this.inserterDropArrowInstanced.setMatrixAt(dropArrowCount, _dummy.matrix);
+            dropArrowCount++;
+          }
+        }
+        this.lastDropArrowCount = dropArrowCount;
+        this.inserterDropArrowInstanced.count = dropArrowCount;
+        this.inserterDropArrowInstanced.visible = dropArrowCount > 0;
+        if (dropArrowCount > 0) {
+          this.inserterDropArrowInstanced.instanceMatrix.needsUpdate = true;
+        }
+      } else {
+        this.lastDropArrowCount = 0;
+        this.inserterDropArrowInstanced.count = 0;
+        this.inserterDropArrowInstanced.visible = false;
+      }
+    } else {
+      this.inserterDropArrowInstanced.visible = showAltMode && this.lastDropArrowCount > 0;
+    }
+
+    // Hide unused pooled Alt-Mode sprites
     this.activeAltSpriteCount = altSpriteCount;
     for (let i = altSpriteCount; i < this.altModeSpritePool.length; i++) {
       this.altModeSpritePool[i].visible = false;
-    }
-    this.inserterDropArrowInstanced.count = dropArrowCount;
-    this.inserterDropArrowInstanced.visible = showAltMode && dropArrowCount > 0;
-    if (dropArrowCount > 0) {
-      this.inserterDropArrowInstanced.instanceMatrix.needsUpdate = true;
     }
 
     // Render spilled belt-end items tumbling and resting on the Capytorio meadow (rigid uniform scale, 0 extra draw calls)
@@ -10358,6 +10654,14 @@ export class Capytorio3DRenderer {
     this.planetarySurfaceLayer.dispose();
     this.instancedMachineBatcher.dispose();
     this.batchedGroundYCache.clear();
+    this.renderSpatialChunks.length = 0;
+    this.renderSpatialChunkMap.clear();
+    this.renderSpatialAllBelts.length = 0;
+    this.renderSpatialFunctionalInserters.length = 0;
+    this.renderSpatialVisibleChunksScratch.length = 0;
+    this.renderSpatialEngine = null;
+    this.lastStaticBatchEngine = null;
+    this.lastDropArrowEngine = null;
     this.root.traverse((obj) => {
       if ((obj as THREE.InstancedMesh).isInstancedMesh) {
         (obj as THREE.InstancedMesh).dispose();
