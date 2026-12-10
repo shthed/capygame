@@ -2,7 +2,7 @@
 
 **CapyGame** is a standalone hardware-accelerated 3D multi-scale universe simulator, sandbox world builder, and multiphysics mini-game archipelago at the repo root (`src/`, `public/`, `scripts/`, `worker/`), hosted at [github.com/shthed/capygame](https://github.com/shthed/capygame) (production at [capyboop.com](https://capyboop.com/), previews at [shthed.github.io/capygame](https://shthed.github.io/capygame/)). This file is auto-loaded every AI turn—keep it concise (`< 16 KB`) so zero rules are ever truncated.
 
-- **Private AI Specs**: [`docs/ai/pr-readiness.md`](./docs/ai/pr-readiness.md) | [`docs/ai/roadmap-and-prompts.md`](./docs/ai/roadmap-and-prompts.md).
+- **Private AI Specs**: [`docs/ai/pr-readiness.md`](./docs/ai/pr-readiness.md) | [`docs/ai/test-design.md`](./docs/ai/test-design.md) | [`docs/ai/roadmap-and-prompts.md`](./docs/ai/roadmap-and-prompts.md).
 
 ---
 
