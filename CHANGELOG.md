@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.115.1] - 2026-12-10 ([#181](https://github.com/shthed/capygame/pull/181))
+
+- **Cleaner collapsible sections in Capypedia PR previews:** Pull request preview guides inside Capypedia now render expandable disclosure sections (such as Modified Files and readiness checklists) as neat click-to-expand panels instead of raw markup, keeping the Human Testing checklist focused and easier to scan. *(Est. ~2h by hand / ~8m AI)*
+
 ## [1.115.0] - 2026-12-10 ([#178](https://github.com/shthed/capygame/pull/178))
 
 - **Living Bio-World default theme & dedicated Theme settings tab:** Capytorio now welcomes you into a sunlit, living biological factory by default while keeping every classic mechanical machine and copper wire intact as a live-switchable **Classic Mechanical** theme pack in its own dedicated **Settings -> Theme** tab. Mix and match freely with six independent gameplay toggles—**Dog Work Shifts, Feeding & Breaks** (OFF by default so you can test working factories freely, automatically staffing working dogs into every existing building when enabled), Honey Fuel, Dog Leash Mining, Ripple Ore Physics, Deep-Dig Quality Ore, and Bee Construction—or pick one-click **Relaxed Bio**, **Full Living Bio**, and **Classic Rules** presets anytime. See [Capytorio Reference](./CAPYTORIO.md) for the complete guide. *(Est. ~2d by hand / ~20m AI)*

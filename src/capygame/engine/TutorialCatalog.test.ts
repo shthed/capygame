@@ -902,7 +902,7 @@ test('PR Preview Capypedia entry: resolves GitHub repo/URL, parses Human Testing
   );
   assert.equal(resolveCapyGamePrUrl(null, { owner: 'example-owner', repo: 'capygame' }), null);
 
-  // 2. Markdown parsing lifts Human Testing & Summary, strips comments, preserves nested steps & safe links
+  // 2. Markdown parsing lifts Human Testing & Summary, strips comments, preserves nested steps, <details> disclosures & safe links
   const sampleBody = [
     '**Live Preview:** [https://example-owner.github.io/capygame/pull/53/](https://example-owner.github.io/capygame/pull/53/)',
     '<!-- internal comment -->',
@@ -911,8 +911,12 @@ test('PR Preview Capypedia entry: resolves GitHub repo/URL, parses Human Testing
     '',
     'Adds an **in-game** PR testing guide inside `Capypedia`.',
     '',
-    '### Modified Files',
+    '<details>',
+    '<summary>Modified Files</summary>',
+    '',
     '- [CapytorioPediaView.tsx](https://github.com/example-owner/capygame/blob/abc/src/CapytorioPediaView.tsx)',
+    '',
+    '</details>',
     '',
     '## Human Testing',
     '',
@@ -920,6 +924,15 @@ test('PR Preview Capypedia entry: resolves GitHub repo/URL, parses Human Testing
     '   - Verify the PR entry opens with the Human Testing section at the top.',
     '   - Verify clicking [GitHub](https://github.com/example-owner/capygame/pull/53) and ignoring [Bad](javascript:alert(1)).',
     '2. Check off step 1, close Capypedia, and reopen it to verify session progress persists.',
+    '',
+    '### PR Readiness Score: 100%',
+    '',
+    '<details>',
+    '<summary>PR Readiness Checklist</summary>',
+    '',
+    '- **100%** — **Automated Tests**: Verified cleanly.',
+    '',
+    '</details>',
     '',
     '## Verification',
     '',
@@ -931,6 +944,29 @@ test('PR Preview Capypedia entry: resolves GitHub repo/URL, parses Human Testing
   assert.ok(parsed.humanTestingSection, 'Must extract ## Human Testing section');
   assert.equal(parsed.humanTestingSection.heading, 'Human Testing');
   assert.ok(parsed.summarySection, 'Must extract ## Summary section');
+  const modifiedFilesDetails = parsed.summarySection.blocks.find((b) => b.kind === 'details');
+  assert.ok(
+    modifiedFilesDetails && modifiedFilesDetails.kind === 'details',
+    'Must parse <details><summary>Modified Files</summary>...</details> into a collapsible details block'
+  );
+  assert.equal(modifiedFilesDetails.summary, 'Modified Files');
+  const modifiedFilesList = modifiedFilesDetails.blocks.find((b) => b.kind === 'list');
+  assert.ok(
+    modifiedFilesList && modifiedFilesList.kind === 'list' && modifiedFilesList.items.length === 1,
+    'Modified Files details block must preserve nested file link list'
+  );
+  assert.equal(
+    parsed.summarySection.blocks.some(
+      (b) => b.kind === 'paragraph' && /<\/?(?:details|summary)\b/i.test(b.text)
+    ),
+    false,
+    'Raw <details>/<summary> HTML tags must not leak into paragraph blocks'
+  );
+  const readinessDetails = parsed.humanTestingSection.blocks.find((b) => b.kind === 'details');
+  assert.ok(
+    readinessDetails && readinessDetails.kind === 'details' && readinessDetails.summary === 'PR Readiness Checklist',
+    'Must parse PR Readiness Checklist <details> block cleanly'
+  );
   assert.equal(parsed.otherSections.length, 1);
   assert.equal(parsed.otherSections[0].heading, 'Verification');
   const testingList = parsed.humanTestingSection.blocks.find((b) => b.kind === 'list');
@@ -1122,8 +1158,9 @@ test('PR Preview Capypedia entry: resolves GitHub repo/URL, parses Human Testing
   assert.ok(
     prViewSrc.includes('data-testid="capypedia-pr-preview-entry"') &&
       prViewSrc.includes('data-testid="pr-preview-human-testing-section"') &&
+      prViewSrc.includes('data-testid="pr-preview-details-block"') &&
       prViewSrc.includes('data-testid="pr-preview-refresh-btn"'),
-    'CapypediaPrPreviewView must render PR entry, Human Testing checklist section, and Refresh control'
+    'CapypediaPrPreviewView must render PR entry, Human Testing checklist section, collapsible details blocks, and Refresh control'
   );
 });
 

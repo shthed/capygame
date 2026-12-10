@@ -407,8 +407,10 @@ jobs:
             const title = String(pr.title || '');
             const rawBody = String(pr.body || '');
             const strippedBody = rawBody.replace(/```[\s\S]*?```/g, '');
+            const strippedWithoutDetails = strippedBody.replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, '');
             const hasSummary = /^##\s+Summary\b/m.test(strippedBody);
             const hasHumanTesting = /^##\s+Human Testing\b/m.test(strippedBody);
+            const hasUnwrappedModifiedFiles = /^#{1,4}\s+Modified Files\b/mi.test(strippedWithoutDetails);
             const readinessMatch = strippedBody.match(/^###\s+PR Readiness Score:\s*(\d{1,3})%\s*$/m);
             const readinessScore = readinessMatch ? Number(readinessMatch[1]) : null;
             const hasSub100Bullet = /^-\s+\*\*(\d{1,2})%\*\*/m.test(strippedBody);
@@ -424,6 +426,9 @@ jobs:
             if (isDraft) blockers.push('PR is still in Draft');
             if (!hasSummary) blockers.push('Missing `## Summary` section');
             if (!hasHumanTesting) blockers.push('Missing `## Human Testing` section');
+            if (hasUnwrappedModifiedFiles) {
+              blockers.push('Hide `Modified Files` inside `<details><summary>Modified Files</summary>...</details>`');
+            }
             if (readinessScore !== 100) blockers.push('Missing `### PR Readiness Score: 100%`');
             if (hasSub100Bullet) blockers.push('PR Readiness Checklist contains `< 100%` item');
             if (hasUncheckedTask) blockers.push('Unchecked `- [ ]` task remains in PR description');
@@ -467,7 +472,7 @@ jobs:
                 `- **HEAD**: \`${headSha.slice(0, 7)}\``,
                 '',
                 `- [${aiApprovedHead ? 'x' : ' '}] **AI Review (100% + \`review:ai-approved\`)**`,
-                `- [${hasSummary && hasHumanTesting && readinessScore === 100 && !hasSub100Bullet && !hasUncheckedTask ? 'x' : ' '}] **PR Description & Readiness** (\`## Summary\`, \`## Human Testing\`, \`PR Readiness Score: 100%\`, zero unchecked tasks)`,
+                `- [${hasSummary && hasHumanTesting && !hasUnwrappedModifiedFiles && readinessScore === 100 && !hasSub100Bullet && !hasUncheckedTask ? 'x' : ' '}] **PR Description & Readiness** (\`## Summary\`, \`## Human Testing\`, collapsible \`Modified Files\`, \`PR Readiness Score: 100%\`, zero unchecked tasks)`,
                 `- [${!hasHold && !hasForbiddenCrossRef && !hasVersionInTitle ? 'x' : ' '}] **No Active Holds / Guardrail Violations**`,
                 ...(ownerRequired ? [`- [${ownerApprovedHead ? 'x' : ' '}] **Human Project Owner Approval**`] : []),
               ].join('\n');
