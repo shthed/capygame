@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.112.1] - 2026-12-10
+## [1.112.1] - 2026-12-10 ([#176](https://github.com/shthed/capygame/pull/176))
 
 - **Locked 60 FPS & 60 UPS on massive Capytorio factories:** Overhauled how large factories render and simulate so 2,000-machine megabases with thousands of belt items run smoothly at full 60 FPS and 60 UPS with zero visual downgrades. Stationary views now skip redundant static GPU buffer uploads while keeping animated inserter arms, spinning gears, furnace flames, and moving belt items completely fluid. See [Capytorio Reference](./CAPYTORIO.md) for details. *(Est. ~2d by hand / ~25m AI)*
 - **Faster panning & wide-area visibility culling:** Machines and belts are now indexed into 16x16 spatial map chunks so off-screen factory sectors are skipped in one quick check per chunk, empty flat belts bypass extra curve checks, and Alt-Mode inserter drop arrows only refresh when your factory layout or view changes. *(Est. ~1d by hand / ~15m AI)*
