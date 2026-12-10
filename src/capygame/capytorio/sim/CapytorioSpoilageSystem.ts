@@ -691,12 +691,12 @@ export class CapytorioSpoilageSystem {
       this.machineInFreshness.size > 0 || this.machineOutFreshness.size > 0;
     const trackLiveSlots = this.slotStacks.size > 0;
 
-    // On large factories at 60 FPS with zero tracked spoilable items, sweep 1/8th of machines per tick
+    // On large factories with zero tracked spoilable items, sweep 1/8th of machines per tick
     // using exact per-slice accumulated dt (zero spike frames, 8x lower CPU, instant wake if any spoilable appears).
     const canSliceIdleSweep =
       Array.isArray(machines) &&
       machines.length > 64 &&
-      dtSec < 0.049 &&
+      dtSec <= 0.105 &&
       !this.hasActiveSpoilables &&
       !trackLiveMachines &&
       !trackLiveSlots &&
@@ -861,6 +861,44 @@ export class CapytorioSpoilageSystem {
     if (trackLiveSlots) _liveSlotKeysScratch.clear();
   }
 
+  private static readonly NON_INVENTORY_VARIANTS = new Set<string>([
+    'small_electric_pole',
+    'medium_electric_pole',
+    'big_electric_pole',
+    'substation',
+    'pipe',
+    'pipe_to_ground',
+    'storage_tank',
+    'pump',
+    'offshore_pump',
+    'pumpjack',
+    'stone_wall',
+    'gate',
+    'small_lamp',
+    'radar',
+    'beacon',
+    'solar_panel',
+    'accumulator',
+    'power_switch',
+    'heat_pipe',
+    'lightning_rod',
+    'lightning_collector',
+    'rail_signal',
+    'rail_chain_signal',
+    'train_stop',
+    'arithmetic_combinator',
+    'decider_combinator',
+    'constant_combinator',
+    'selector_combinator',
+    'programmable_speaker',
+    'display_panel',
+    'land_mine',
+    'steam_engine',
+    'steam_turbine',
+    'heat_exchanger',
+    'fusion_generator',
+  ]);
+
   private stepSingleMachine(
     m: CapytorioSpoilageMachineRef,
     dtSec: number,
@@ -883,6 +921,14 @@ export class CapytorioSpoilageSystem {
 
     // Electric inserters never hold items in inputBuffer/outputBuffer (only burner_inserter burns fuel in inputBuffer)
     if (m.type === 'inserter' && m.variantItemId !== 'burner_inserter') {
+      return;
+    }
+
+    // Passive non-inventory entities (poles, pipes, walls, solar panels, steam engines, etc.) never hold spoilable buffers
+    if (
+      m.variantItemId !== undefined &&
+      CapytorioSpoilageSystem.NON_INVENTORY_VARIANTS.has(m.variantItemId)
+    ) {
       return;
     }
 

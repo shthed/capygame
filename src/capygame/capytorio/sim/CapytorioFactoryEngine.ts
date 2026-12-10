@@ -414,6 +414,7 @@ import {
 } from '../networks/CapytorioBotNetwork';
 import {
   CapytorioFluidNetwork,
+  getMachineFluidBoxTemplates,
   isValidOffshorePumpShoreline,
   resolveOffshorePumpAutoDir,
   type CapytorioFluidBoxState,
@@ -968,6 +969,7 @@ export interface CapytorioMachine {
   _cachedOreGx?: number;
   _cachedOreGz?: number;
   _cachedOreResource?: CapytorioItemId | null;
+  _cachedOreScanned?: boolean;
   _cachedPrimaryOreResource?: CapytorioItemId | null;
   _cachedSplitterLeftOut?: CapytorioMachine | null;
   _cachedSplitterRightOut?: CapytorioMachine | null;
@@ -1784,6 +1786,47 @@ export function getBeltCurveShape(
   );
 
   const rightNb = machines.get(tileKey(m.gx + rightDx, m.gz + rightDz));
+  const rightFeed = Boolean(
+    rightNb &&
+      isBeltLineFeederType(rightNb.type) &&
+      DIR_DX[rightNb.dir] === -rightDx &&
+      DIR_DZ[rightNb.dir] === -rightDz
+  );
+
+  if (leftFeed && !rightFeed) return 'curve_from_left';
+  if (rightFeed && !leftFeed) return 'curve_from_right';
+  return 'straight';
+}
+
+function getBeltCurveShapeByNum(
+  occupancyByNum: ReadonlyMap<number, CapytorioMachine>,
+  m: CapytorioMachine
+): CapytorioBeltCurveShape {
+  if (m.type !== 'belt') return 'straight';
+  const fwdDx = DIR_DX[m.dir];
+  const fwdDz = DIR_DZ[m.dir];
+  const rightDx = -fwdDz;
+  const rightDz = fwdDx;
+
+  const backNb = occupancyByNum.get(packNumericTileKey(m.gx - fwdDx, m.gz - fwdDz));
+  if (
+    backNb &&
+    isBeltLineFeederType(backNb.type) &&
+    DIR_DX[backNb.dir] === fwdDx &&
+    DIR_DZ[backNb.dir] === fwdDz
+  ) {
+    return 'straight';
+  }
+
+  const leftNb = occupancyByNum.get(packNumericTileKey(m.gx - rightDx, m.gz - rightDz));
+  const leftFeed = Boolean(
+    leftNb &&
+      isBeltLineFeederType(leftNb.type) &&
+      DIR_DX[leftNb.dir] === rightDx &&
+      DIR_DZ[leftNb.dir] === rightDz
+  );
+
+  const rightNb = occupancyByNum.get(packNumericTileKey(m.gx + rightDx, m.gz + rightDz));
   const rightFeed = Boolean(
     rightNb &&
       isBeltLineFeederType(rightNb.type) &&
@@ -3339,13 +3382,20 @@ export class CapytorioFactoryEngine {
   private beltTransportLines: CapytorioBeltTransportLine[] = [];
   private beltLinesTopoRev = -1;
   private beltLinesGroundRev = -1;
+  private beltMutationRev = 0;
   private lastBeltJamCount = 0;
+  private readonly beltLineBeltsScratch: CapytorioMachine[] = [];
+  private readonly beltLineInFeedScratch = new Map<number, number>();
+  private readonly beltLineSingleBackScratch = new Map<number, CapytorioMachine>();
+  private readonly beltLineVisitedScratch = new Set<number>();
   /** Belt/splitter/tunnel subset of machineStepList (same order) for dog belt-target scans. */
   private beltLikeStepList: CapytorioMachine[] = [];
   private beaconStepList: CapytorioMachine[] = [];
   /** Pre-filtered boiler & generator subsets so capy_sim_networks skips scanning 1,900+ belts/inserters/chests every tick. */
   private boilerAndFuelGenStepList: CapytorioMachine[] = [];
   private generatorStepList: CapytorioMachine[] = [];
+  /** Pre-filtered assemblers + fusion machines whose crafting fluid output scale may vary per tick. */
+  private fluidScaleCandidateStepList: CapytorioMachine[] = [];
   private hasAnyOverclockedMachine = false;
   private machineListDirty = true;
   /** Enables Factorio-style entity & belt-line sleep/wake optimization (toggleable for parity tests). */
@@ -3361,7 +3411,7 @@ export class CapytorioFactoryEngine {
   private readonly gapGetCurveFn = (m: CapytorioMachine): CapytorioBeltCurveShape =>
     this.getCachedBeltCurveShape(m, this.gapStepTopoRev);
   private readonly gapGetSlopeSpeedFn = (m: CapytorioMachine): number => {
-    const slopeRev = this.groundHeightRevision + this.gapStepTopoRev * 7;
+    const slopeRev = this.groundHeightRevision;
     if (m._cachedBeltSlopeRev !== slopeRev) {
       const sInfo = this.getBeltTileSlopeInfo(m, this.beltSlopeScratch);
       m._cachedBeltSlopeSpeedMult = sInfo.speedMult;
@@ -5698,7 +5748,7 @@ export class CapytorioFactoryEngine {
     topoRev: number
   ): CapytorioBeltCurveShape {
     if (m._cachedBeltCurveRev !== topoRev || !m._cachedBeltCurve) {
-      m._cachedBeltCurve = getBeltCurveShape(this.occupancyGrid, m);
+      m._cachedBeltCurve = getBeltCurveShapeByNum(this.occupancyGridByNum, m);
       m._cachedBeltCurveRev = topoRev;
     }
     return m._cachedBeltCurve;
@@ -9324,15 +9374,50 @@ export class CapytorioFactoryEngine {
     };
     this.machines.set(key, machine);
     this.registerMachineOccupancy(machine);
-    this.machineListDirty = true;
+    const prevTopoRev = this.topologyRevision;
     this.topologyRevision++;
-    this.heatNetwork.markDirty();
+    if (!this.machineListDirty) {
+      this.appendMachineToStepLists(machine);
+      this.wakeMachineAndNeighbors(machine);
+      if (this.beltLinesTopoRev === prevTopoRev && !this.doesMachineTouchBeltTopology(machine)) {
+        this.beltLinesTopoRev = this.topologyRevision;
+      }
+    }
+    if (
+      this.surfaceId === 'penguin_world' ||
+      variantItemId === 'nuclear_reactor' ||
+      variantItemId === 'heating_tower' ||
+      variantItemId === 'heat_pipe' ||
+      variantItemId === 'heat_exchanger'
+    ) {
+      this.heatNetwork.markDirty();
+    }
     this.circuitNetwork.markDirty();
     this.clearInspection();
     this.score += 10;
     this.recordRecentTool(resolved.id);
-    this.ensureFluidNetworkSynced();
-    this.recomputePowerMetrics();
+    if (
+      !this.fluidNetwork.isDirty() &&
+      this.lastFluidTopologyRevision === prevTopoRev &&
+      !this.isFluidRelevantMachine(machine)
+    ) {
+      this.lastFluidTopologyRevision = this.topologyRevision;
+    } else {
+      this.ensureFluidNetworkSynced();
+    }
+    if (
+      !this.powerDirty &&
+      !this.electricNetwork.isDirty() &&
+      this.lastPowerTopologyRevision === prevTopoRev &&
+      !this.surfaceId.startsWith('space_platform') &&
+      !this.isElectricRelevantMachine(machine)
+    ) {
+      machine.powerNetworkId = 0;
+      machine.powerSatisfaction01 = 1;
+      this.lastPowerTopologyRevision = this.topologyRevision;
+    } else {
+      this.recomputePowerMetrics();
+    }
     this.emitTriggerEvent({ type: 'build-entity', targetId: variantItemId, count: 1 }, this.activeStepCallbacks);
     this.recordHistoryDelta(
       `Place ${resolved.shortName}`,
@@ -16886,6 +16971,13 @@ export class CapytorioFactoryEngine {
     callbacks?: CapytorioStepCallbacks
   ): void {
     if (this.completedMilestones.size >= 6) return;
+    if (
+      this.completedMilestones.size === 5 &&
+      !this.completedMilestones.has('launch_rocket') &&
+      this.rocketLaunches < 1
+    ) {
+      return;
+    }
     const totalSci = this.countPocketSciencePacks();
     const totalOreMined =
       (this.pocketItems.iron_ore ?? 0) +
@@ -17519,6 +17611,113 @@ export class CapytorioFactoryEngine {
     return true;
   }
 
+  private appendMachineToStepLists(m: CapytorioMachine): void {
+    m._simAwake = true;
+    m._simIdleTicks = 0;
+    primeCapytorioMachinePowerCache(m);
+    this.machineStepList.push(m);
+    if (
+      m.type === 'drill' ||
+      m.type === 'furnace' ||
+      m.type === 'assembler' ||
+      m.type === 'lab' ||
+      m.type === 'belt' ||
+      m.type === 'splitter' ||
+      m.type === 'tunnel' ||
+      isCapytorioFunctionalInserter(m) ||
+      isCapytorioGateVariant(m.variantItemId) ||
+      isCapytorioTurretVariant(m.variantItemId)
+    ) {
+      this.activeMachineStepList.push(m);
+      if (m.type !== 'belt') {
+        this.nonBeltActiveStepList.push(m);
+      }
+    }
+    if (m.type === 'belt' || m.type === 'splitter' || m.type === 'tunnel') {
+      this.beltLikeStepList.push(m);
+    }
+    if ((m.overclockTimer ?? 0) > 0) {
+      this.hasAnyOverclockedMachine = true;
+    }
+    this.machineByIdMap.set(m.id, m);
+    if (m.variantItemId === 'beacon') {
+      this.beaconStepList.push(m);
+    }
+    if (
+      m.type === 'assembler' ||
+      m.variantItemId === 'fusion_reactor' ||
+      m.variantItemId === 'fusion_generator'
+    ) {
+      this.fluidScaleCandidateStepList.push(m);
+    }
+    if (m.type === 'generator') {
+      this.generatorStepList.push(m);
+      if (isCapytorioFuelGenerator(m)) {
+        this.boilerAndFuelGenStepList.push(m);
+      }
+    } else if (
+      m.type === 'boiler' &&
+      m.variantItemId !== 'nuclear_reactor' &&
+      m.variantItemId !== 'heating_tower'
+    ) {
+      this.boilerAndFuelGenStepList.push(m);
+    }
+  }
+
+  private isFluidRelevantMachine(m: CapytorioMachine): boolean {
+    if (m.type === 'belt' || m.type === 'tunnel' || m.type === 'splitter' || m.type === 'inserter' || m.type === 'lab') {
+      return false;
+    }
+    return (
+      getMachineFluidBoxTemplates(
+        m.type,
+        m.variantItemId,
+        m.gx,
+        m.gz,
+        m.dir,
+        m.recipeId,
+        this.surfaceId,
+        m.type === 'drill' && this.doesMiningDrillRequireFluid(m.gx, m.gz, m.variantItemId),
+        Boolean(m.flipped),
+        m.turretDir8,
+        m.fluidOutputScale ?? 1
+      ).length > 0
+    );
+  }
+
+  private isElectricRelevantMachine(m: CapytorioMachine): boolean {
+    return (
+      m.type === 'generator' ||
+      m.variantItemId === 'power_switch' ||
+      m.variantItemId === 'accumulator' ||
+      m.variantItemId === 'solar_panel' ||
+      m.variantItemId === 'beacon' ||
+      isCapytorioElectricPoleVariant(m.variantItemId) ||
+      doesCapytorioMachineRequireElectricPower(m)
+    );
+  }
+
+  private doesMachineTouchBeltTopology(m: CapytorioMachine): boolean {
+    if (m.type === 'belt' || m.type === 'tunnel' || m.type === 'splitter') {
+      return true;
+    }
+    const fp = this.getMachineFootprint(m);
+    const minGx = m.gx - 1;
+    const maxGx = m.gx + fp.width;
+    const minGz = m.gz - 1;
+    const maxGz = m.gz + fp.height;
+    for (let tx = minGx; tx <= maxGx; tx++) {
+      for (let tz = minGz; tz <= maxGz; tz++) {
+        if (tx >= m.gx && tx < m.gx + fp.width && tz >= m.gz && tz < m.gz + fp.height) continue;
+        const nb = this.occupancyGridByNum.get(packNumericTileKey(tx, tz));
+        if (nb && (nb.type === 'belt' || nb.type === 'tunnel' || nb.type === 'splitter')) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   private ensureMachineList(): void {
     if (!this.machineListDirty) return;
     this.machineStepList.length = 0;
@@ -17528,51 +17727,10 @@ export class CapytorioFactoryEngine {
     this.beaconStepList.length = 0;
     this.boilerAndFuelGenStepList.length = 0;
     this.generatorStepList.length = 0;
+    this.fluidScaleCandidateStepList.length = 0;
     this.machineByIdMap.clear();
     for (const m of this.machines.values()) {
-      m._simAwake = true;
-      m._simIdleTicks = 0;
-      primeCapytorioMachinePowerCache(m);
-      this.machineStepList.push(m);
-      if (
-        m.type === 'drill' ||
-        m.type === 'furnace' ||
-        m.type === 'assembler' ||
-        m.type === 'lab' ||
-        m.type === 'belt' ||
-        m.type === 'splitter' ||
-        m.type === 'tunnel' ||
-        isCapytorioFunctionalInserter(m) ||
-        isCapytorioGateVariant(m.variantItemId) ||
-        isCapytorioTurretVariant(m.variantItemId)
-      ) {
-        this.activeMachineStepList.push(m);
-        if (m.type !== 'belt') {
-          this.nonBeltActiveStepList.push(m);
-        }
-      }
-      if (m.type === 'belt' || m.type === 'splitter' || m.type === 'tunnel') {
-        this.beltLikeStepList.push(m);
-      }
-      if ((m.overclockTimer ?? 0) > 0) {
-        this.hasAnyOverclockedMachine = true;
-      }
-      this.machineByIdMap.set(m.id, m);
-      if (m.variantItemId === 'beacon') {
-        this.beaconStepList.push(m);
-      }
-      if (m.type === 'generator') {
-        this.generatorStepList.push(m);
-        if (isCapytorioFuelGenerator(m)) {
-          this.boilerAndFuelGenStepList.push(m);
-        }
-      } else if (
-        m.type === 'boiler' &&
-        m.variantItemId !== 'nuclear_reactor' &&
-        m.variantItemId !== 'heating_tower'
-      ) {
-        this.boilerAndFuelGenStepList.push(m);
-      }
+      this.appendMachineToStepLists(m);
     }
     this.beltLinesTopoRev = -1;
     this.machineListDirty = false;
@@ -17626,10 +17784,24 @@ export class CapytorioFactoryEngine {
       const maxGx = m.gx + fp.width + 1;
       const minGz = m.gz - 2;
       const maxGz = m.gz + fp.height + 1;
+      const selfBeltLineIdx = m.type === 'belt' ? m._simBeltLineIdx : undefined;
       for (let tx = minGx; tx <= maxGx; tx++) {
         for (let tz = minGz; tz <= maxGz; tz++) {
           const nb = this.occupancyGridByNum.get(packNumericTileKey(tx, tz));
-          if (nb && nb !== m && !neighbors.includes(nb)) {
+          if (
+            nb &&
+            nb !== m &&
+            nb.type !== 'chest' &&
+            nb.type !== 'generator' &&
+            nb.type !== 'boiler' &&
+            !(
+              selfBeltLineIdx !== undefined &&
+              selfBeltLineIdx >= 0 &&
+              nb.type === 'belt' &&
+              nb._simBeltLineIdx === selfBeltLineIdx
+            ) &&
+            !neighbors.includes(nb)
+          ) {
             neighbors.push(nb);
           }
         }
@@ -17637,7 +17809,18 @@ export class CapytorioFactoryEngine {
       m._lastWokeNeighborsTopoRev = topoRev;
     }
     for (let i = 0; i < neighbors.length; i++) {
-      this.wakeMachine(neighbors[i]);
+      const nb = neighbors[i];
+      if (nb._simAwake === false) {
+        nb._simAwake = true;
+        nb._simIdleTicks = 0;
+      }
+      if (nb.type === 'belt' && nb._simBeltLineIdx !== undefined) {
+        const line = this.beltTransportLines[nb._simBeltLineIdx];
+        if (line && line.sleeping) {
+          line.sleeping = false;
+          line.idleTicks = 0;
+        }
+      }
     }
   }
 
@@ -17772,16 +17955,36 @@ export class CapytorioFactoryEngine {
    */
   private ensureBeltTransportLines(topoRev: number): void {
     const groundRev = this.groundHeightRevision;
-    if (this.beltLinesTopoRev === topoRev && this.beltLinesGroundRev === groundRev) return;
+    const prevGroundRev = this.beltLinesGroundRev;
+    if (this.beltLinesTopoRev === topoRev && prevGroundRev === groundRev) return;
+    const groundChanged = prevGroundRev !== groundRev;
     this.beltLinesTopoRev = topoRev;
     this.beltLinesGroundRev = groundRev;
+    this.beltMutationRev++;
     this.gapStepTopoRev = topoRev;
+
+    // Index existing compiled belt lines by head tile id so unchanged chains keep their
+    // warm GapTransportLineState buffers (zero Float64Array reallocation or re-ingest).
+    const prevByHead = new Map<number, CapytorioBeltTransportLine>();
+    if (!groundChanged) {
+      for (let i = 0; i < this.beltTransportLines.length; i++) {
+        const line = this.beltTransportLines[i];
+        if (line.tiles.length > 0) {
+          prevByHead.set(line.tiles[0].id, line);
+        }
+      }
+    }
     this.beltTransportLines.length = 0;
 
     // 1. Resolve cached front targets and in-degree for every belt tile
-    const belts: CapytorioMachine[] = [];
-    const inFeedCount = new Map<number, number>();
-    const singleBackFeeder = new Map<number, CapytorioMachine>();
+    const belts = this.beltLineBeltsScratch;
+    const inFeedCount = this.beltLineInFeedScratch;
+    const singleBackFeeder = this.beltLineSingleBackScratch;
+    const visited = this.beltLineVisitedScratch;
+    belts.length = 0;
+    inFeedCount.clear();
+    singleBackFeeder.clear();
+    visited.clear();
 
     for (let i = 0; i < this.beltLikeStepList.length; i++) {
       const m = this.beltLikeStepList[i];
@@ -17853,10 +18056,60 @@ export class CapytorioFactoryEngine {
     }
 
     // 2. Trace chains upstream from each line head (a belt whose front is not a 1-to-1 continuous belt)
-    const visited = new Set<number>();
     const traceChain = (head: CapytorioMachine): void => {
       if (visited.has(head.id)) return;
       const lineIdx = this.beltTransportLines.length;
+      const prev = prevByHead.get(head.id);
+      if (
+        prev &&
+        prev.gap.initialized &&
+        (prev.gap.uniformDir < 0 || prev.gap.uniformDir === head.dir) &&
+        Math.abs(prev.gap.uniformTierMult - (head.tierMult ?? 1.0)) <= 1e-4
+      ) {
+        // Fast check: verify exact tile sequence, dir, tier, & curve shapes match the warm line
+        const prevTiles = prev.tiles;
+        const prevUniformDir = prev.gap.uniformDir;
+        const prevUniformTier = prev.gap.uniformTierMult;
+        let cur: CapytorioMachine | undefined = head;
+        let k = 0;
+        let exactMatch = true;
+        while (cur && !visited.has(cur.id)) {
+          if (
+            k >= prevTiles.length ||
+            prevTiles[k] !== cur ||
+            (prevUniformDir >= 0 && cur.dir !== prevUniformDir) ||
+            Math.abs((cur.tierMult ?? 1.0) - prevUniformTier) > 1e-4
+          ) {
+            exactMatch = false;
+            break;
+          }
+          const cCurve = this.getCachedBeltCurveShape(cur, topoRev);
+          const expectedArc0 = getBeltLaneArcMeters(cCurve, 0);
+          if (Math.abs(prev.gap.tileArc0[k] - expectedArc0) > 1e-4) {
+            exactMatch = false;
+            break;
+          }
+          k++;
+          const back = singleBackFeeder.get(cur.id);
+          if (!back || visited.has(back.id)) {
+            cur = undefined;
+            break;
+          }
+          cur = back;
+        }
+        if (exactMatch && k === prevTiles.length && cur === undefined) {
+          for (let j = 0; j < prevTiles.length; j++) {
+            const tile = prevTiles[j];
+            visited.add(tile.id);
+            tile._simBeltLineIdx = lineIdx;
+          }
+          prev.sleeping = false;
+          prev.idleTicks = 0;
+          this.beltTransportLines.push(prev);
+          return;
+        }
+      }
+
       const tiles: CapytorioMachine[] = [];
       let cur: CapytorioMachine | undefined = head;
       while (cur && !visited.has(cur.id)) {
@@ -18002,7 +18255,7 @@ export class CapytorioFactoryEngine {
         const mTierMult = m.tierMult ?? 1.0;
         let slopeSpeedMult = 1.0;
         if (m.type === 'belt') {
-          const slopeRev = this.groundHeightRevision + topoRev * 7;
+          const slopeRev = this.groundHeightRevision;
           if (m._cachedBeltSlopeRev !== slopeRev) {
             const sInfo = this.getBeltTileSlopeInfo(m, this.beltSlopeScratch);
             m._cachedBeltSlopeSpeedMult = sInfo.speedMult;
@@ -19056,14 +19309,17 @@ export class CapytorioFactoryEngine {
     }
     this.ensureMachineList();
     let scaleChanged = false;
-    for (let i = 0; i < this.machineStepList.length; i++) {
-      const m = this.machineStepList[i];
-      if (m.type === 'assembler' || m.variantItemId === 'fusion_reactor' || m.variantItemId === 'fusion_generator') {
-        const nextScale = Math.round(this.computeCraftingFluidOutputScale(m) * 100) * 0.01;
-        if (Math.abs((m.fluidOutputScale ?? 1) - nextScale) > 0.05) {
-          m.fluidOutputScale = nextScale;
-          scaleChanged = true;
-        }
+    const scaleCandidates = this.fluidScaleCandidateStepList;
+    for (let i = 0; i < scaleCandidates.length; i++) {
+      const m = scaleCandidates[i];
+      if (m.type === 'assembler') {
+        const rec = m.recipeId ? RECIPE_BY_ID.get(m.recipeId) : undefined;
+        if (!rec || (!rec.fluidResults && !rec.fluidIngredients)) continue;
+      }
+      const nextScale = Math.round(this.computeCraftingFluidOutputScale(m) * 100) * 0.01;
+      if (Math.abs((m.fluidOutputScale ?? 1) - nextScale) > 0.05) {
+        m.fluidOutputScale = nextScale;
+        scaleChanged = true;
       }
     }
     this.lastFluidScaleCheckTick = this.simTickCounter;
@@ -20393,12 +20649,15 @@ export class CapytorioFactoryEngine {
           }
         } else {
           if (m._simTopoRev !== topoRev) {
-            const fp = this.getMachineFootprint(m);
-            const pick = this.drillPickScratch;
-            const found = this.pickNextOreTileForDrill(m, fp.width, fp.height, pick);
-            m._cachedOreResource = found ? pick.resource : null;
-            m._cachedOreGx = found ? pick.gx : 0;
-            m._cachedOreGz = found ? pick.gz : 0;
+            if (!m._cachedOreScanned) {
+              const fp = this.getMachineFootprint(m);
+              const pick = this.drillPickScratch;
+              const found = this.pickNextOreTileForDrill(m, fp.width, fp.height, pick);
+              m._cachedOreResource = found ? pick.resource : null;
+              m._cachedOreGx = found ? pick.gx : 0;
+              m._cachedOreGz = found ? pick.gz : 0;
+              m._cachedOreScanned = true;
+            }
             const eject = this.getMachineFrontEjectTileScratch(m);
             m._cachedEjectTarget = this.getMachineAt(eject.targetGx, eject.targetGz) ?? null;
             m._cachedEjectEdgeGx = eject.edgeGx;
@@ -22287,7 +22546,12 @@ export class CapytorioFactoryEngine {
       if (this.fallenTrees.length > 0) {
         profSubStart('capy_world_trees');
         this.fallenTreeStepCallbacks.onTreeGroundImpact = callbacks?.onTreeGroundImpact;
-        stepFallenTrees(this.fallenTrees, clampedDt, this.fallenTreeStepCallbacks);
+        stepFallenTrees(
+          this.fallenTrees,
+          clampedDt,
+          this.fallenTreeStepCallbacks,
+          this.beltMutationRev
+        );
         profSubEnd('capy_world_trees');
       }
 
@@ -23154,6 +23418,8 @@ export class CapytorioFactoryEngine {
 
       if (!sp.settled) {
         const isOrange = sp.item === 'orange';
+        const prevY = sp.y;
+        const prevVy = sp.vy;
         sp.vy -= gravity * dt;
         const nextLx = sp.lx + sp.vx * dt;
         const nextLz = sp.lz + sp.vz * dt;
@@ -23183,8 +23449,9 @@ export class CapytorioFactoryEngine {
 
         if (sp.y <= 0) {
           sp.y = 0;
-          if (sp.vy < -0.55) {
-            sp.vy = -sp.vy * (isOrange ? orangeRestitution : baseRestitution);
+          const impactSpeed = Math.sqrt(prevVy * prevVy + 2 * gravity * Math.max(0, prevY));
+          if (impactSpeed > 0.55) {
+            sp.vy = impactSpeed * (isOrange ? orangeRestitution : baseRestitution);
             sp.squish = Math.min(1.0, Math.max(sp.squish, 0.72));
             const bounceHoriz = isOrange ? 0.84 : 0.72;
             sp.vx *= bounceHoriz;
