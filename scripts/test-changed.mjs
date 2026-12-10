@@ -378,6 +378,14 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       );
       continue;
     }
+    if (file.includes('CapytorioBeltTransportLine')) {
+      add(
+        'src/capygame/capytorio/sim/CapytorioBeltTransportLine.test.ts',
+        'src/capygame/capytorio/sim/CapytorioFactoryEngine.test.ts',
+        'src/capygame/capytorio/render/CapytorioInstancedMachineBatcher.test.ts'
+      );
+      continue;
+    }
     if (file.includes('CapytorioSpoilageSystem')) {
       add(
         'src/capygame/capytorio/sim/CapytorioSpoilageSystem.test.ts',

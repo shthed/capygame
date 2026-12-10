@@ -103,6 +103,7 @@ import {
   type CapytorioTileWindowBounds,
 } from './CapytorioAdaptiveLod';
 import { CapytorioInstancedMachineBatcher } from './CapytorioInstancedMachineBatcher';
+import { CapytorioGpuBeltItemRenderer } from './CapytorioGpuBeltItemRenderer';
 import {
   DEFAULT_CAPYTORIO_LOD_SETTINGS,
   type CapytorioLodSettings,
@@ -224,6 +225,74 @@ export const MAX_DYNAMIC_PROXY_MACHINE_CAPACITY = 32768;
 const MAX_DYNAMIC_DROP_ARROW_CAPACITY = 8192;
 /** Tree/ore prop rescan hysteresis (tiles); the scan radius is padded by the same amount to avoid pop-in. */
 const PROP_RESCAN_HYSTERESIS_TILES = 4;
+const PROP_CHUNK_SIZE = 16;
+const PROP_CHUNK_TILES = PROP_CHUNK_SIZE * PROP_CHUNK_SIZE;
+const MAX_CACHED_PROP_CHUNKS = 256;
+const PROP_BAKE_MAX_CHUNKS_PER_FRAME = 2;
+const PROP_BAKE_BUDGET_MS = 1.5;
+
+const _EMPTY_I32 = new Int32Array(0);
+const _EMPTY_F32 = new Float32Array(0);
+const _EMPTY_U8 = new Uint8Array(0);
+const _EMPTY_U32 = new Uint32Array(0);
+
+// Module-scoped scratch arrays for zero-GC 16x16 prop chunk baking
+const _bakeOreGx = new Int32Array(PROP_CHUNK_TILES);
+const _bakeOreGz = new Int32Array(PROP_CHUNK_TILES);
+const _bakeOreWx = new Float32Array(PROP_CHUNK_TILES);
+const _bakeOreWz = new Float32Array(PROP_CHUNK_TILES);
+const _bakeOreGroundY = new Float32Array(PROP_CHUNK_TILES);
+const _bakeOreHash = new Float32Array(PROP_CHUNK_TILES);
+const _bakeOreKind = new Uint8Array(PROP_CHUNK_TILES);
+const _bakeOreRichness = new Float32Array(PROP_CHUNK_TILES);
+const _bakeOreRemVisual = new Float32Array(PROP_CHUNK_TILES);
+const _bakeOreHasDrill = new Uint8Array(PROP_CHUNK_TILES);
+const _bakeOrePlateHex = new Uint32Array(PROP_CHUNK_TILES);
+const _bakeOreCrystalHex = new Uint32Array(PROP_CHUNK_TILES);
+
+const _bakeTreeGx = new Int32Array(PROP_CHUNK_TILES);
+const _bakeTreeGz = new Int32Array(PROP_CHUNK_TILES);
+const _bakeTreeX = new Float32Array(PROP_CHUNK_TILES);
+const _bakeTreeY = new Float32Array(PROP_CHUNK_TILES);
+const _bakeTreeZ = new Float32Array(PROP_CHUNK_TILES);
+const _bakeTreeScaleBase = new Float32Array(PROP_CHUNK_TILES);
+const _bakeTreeHash = new Float32Array(PROP_CHUNK_TILES);
+const _bakeTreeStyle = new Uint8Array(PROP_CHUNK_TILES);
+const _bakeTreeCanopyHex = new Uint32Array(PROP_CHUNK_TILES);
+
+interface CachedPropChunk {
+  cx: number;
+  cz: number;
+  surfaceId: string;
+  mapGenRev: number;
+  topoRev: number;
+  clearedCliffsRev: number;
+  groundHeightRev: number;
+  oreCount: number;
+  oreGx: Int32Array;
+  oreGz: Int32Array;
+  oreWx: Float32Array;
+  oreWz: Float32Array;
+  oreGroundY: Float32Array;
+  oreHash: Float32Array;
+  oreKind: Uint8Array;
+  oreRichness: Float32Array;
+  oreRemVisual: Float32Array;
+  oreHasDrill: Uint8Array;
+  orePlateHex: Uint32Array;
+  oreCrystalHex: Uint32Array;
+  treeCount: number;
+  treeGx: Int32Array;
+  treeGz: Int32Array;
+  treeX: Float32Array;
+  treeY: Float32Array;
+  treeZ: Float32Array;
+  treeScaleBase: Float32Array;
+  treeHash: Float32Array;
+  treeStyle: Uint8Array;
+  treeCanopyHex: Uint32Array;
+}
+
 const MAX_TREE_INSTANCES = CAPYTORIO_MAX_TREE_BUDGET;
 const MAX_TREE_ORANGE_INSTANCES = CAPYTORIO_MAX_ORANGE_BUDGET;
 const MAX_CLIFF_INSTANCES = 2048;
@@ -2724,6 +2793,10 @@ export class Capytorio3DRenderer {
   private lastTerrainRadius = -1;
   private lastTerrainTopoRev = -1;
   private lastTerrainSubPixel = -1;
+  // 16x16 tile LRU prop chunk cache & progressive time-sliced baker (eliminates panning spikes)
+  private readonly propChunkCache = new Map<number, CachedPropChunk>();
+  private propScanPending = false;
+  private lastPropChunksBakedCount = 0;
   // Decoupled viewport-wide chunk-indexed cliff dirty-cache
   private lastCliffMinGx = 1;
   private lastCliffMaxGx = 0;
@@ -2754,8 +2827,10 @@ export class Capytorio3DRenderer {
   public readonly sausageDogBeltRenderer: CapytorioSausageDogBeltRenderer;
   public readonly fluidPipeRenderer: CapytorioFluidPipeRenderer;
   public readonly beltOverlayRenderer: CapytorioBeltOverlayRenderer;
+  public readonly gpuBeltItemRenderer: CapytorioGpuBeltItemRenderer;
   private proxyMachineInstanced: THREE.InstancedMesh;
   private proxyBeltInstanced: THREE.InstancedMesh;
+  private beltLaneRibbonInstanced: THREE.InstancedMesh;
   private inserterDropArrowInstanced: THREE.InstancedMesh;
   private readonly flyingBotInstanced: THREE.InstancedMesh;
   private readonly flyingBeeWingInstanced: THREE.InstancedMesh;
@@ -2938,7 +3013,7 @@ export class Capytorio3DRenderer {
     this.matStatusLampOn = new THREE.MeshStandardMaterial({
       color: 0x4ade80,
       emissive: 0x22c55e,
-      emissiveIntensity: 1.45,
+      emissiveIntensity: 2.15,
       roughness: 0.24,
       metalness: 0.08,
       envMapIntensity: 0.4,
@@ -2953,7 +3028,7 @@ export class Capytorio3DRenderer {
     this.matFurnaceHearthActive = new THREE.MeshStandardMaterial({
       color: 0xfb923c,
       emissive: 0xea580c,
-      emissiveIntensity: 1.65,
+      emissiveIntensity: 2.35,
       roughness: 0.25,
       envMapIntensity: 0.35,
     });
@@ -2967,7 +3042,7 @@ export class Capytorio3DRenderer {
     this.matGeneratorFireboxActive = new THREE.MeshStandardMaterial({
       color: 0xfb923c,
       emissive: 0xf59e0b,
-      emissiveIntensity: 1.55,
+      emissiveIntensity: 2.2,
       roughness: 0.26,
       envMapIntensity: 0.35,
     });
@@ -2981,7 +3056,7 @@ export class Capytorio3DRenderer {
     this.matLabCoreActive = new THREE.MeshStandardMaterial({
       color: 0xc084fc,
       emissive: 0x9333ea,
-      emissiveIntensity: 1.9,
+      emissiveIntensity: 2.45,
       roughness: 0.2,
       envMapIntensity: 0.45,
     });
@@ -3008,7 +3083,7 @@ export class Capytorio3DRenderer {
     this.matCyanGlow = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x06b6d4,
-      emissiveIntensity: 1.35,
+      emissiveIntensity: 2.15,
       roughness: 0.22,
       metalness: 0.12,
       envMapIntensity: 0.45,
@@ -3016,7 +3091,7 @@ export class Capytorio3DRenderer {
     this.matEmeraldGlow = new THREE.MeshStandardMaterial({
       color: 0x34d399,
       emissive: 0x10b981,
-      emissiveIntensity: 1.65,
+      emissiveIntensity: 2.25,
       roughness: 0.2,
       metalness: 0.12,
       envMapIntensity: 0.45,
@@ -3024,7 +3099,7 @@ export class Capytorio3DRenderer {
     this.matRubyGlow = new THREE.MeshStandardMaterial({
       color: 0xfb7185,
       emissive: 0xe11d48,
-      emissiveIntensity: 1.6,
+      emissiveIntensity: 2.2,
       roughness: 0.2,
       metalness: 0.14,
       envMapIntensity: 0.45,
@@ -3763,6 +3838,30 @@ export class Capytorio3DRenderer {
     }
     this.itemGeosByShape = shapeGeos;
     this.itemInstancedByShape = shapePools;
+
+    // 4b. GPU-driven vertex-shader belt item pools for steady straight transport lines
+    this.gpuBeltItemRenderer = new CapytorioGpuBeltItemRenderer(this.itemGeosByShape);
+    this.root.add(this.gpuBeltItemRenderer.root);
+
+    // 4c. Zoomed-out belt lane ribbon strip pool (1 continuous colored strip per occupied lane run)
+    const ribbonGeo = new THREE.BoxGeometry(0.42, 0.14, CAPYTORIO_TILE_SIZE * 0.96);
+    ribbonGeo.translate(0, 0.07, 0);
+    const ribbonMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.48,
+      metalness: 0.16,
+      envMapIntensity: 0.42,
+    });
+    this.beltLaneRibbonInstanced = new THREE.InstancedMesh(ribbonGeo, ribbonMat, 2048);
+    this.beltLaneRibbonInstanced.frustumCulled = false;
+    this.beltLaneRibbonInstanced.count = 0;
+    this.beltLaneRibbonInstanced.visible = false;
+    this.beltLaneRibbonInstanced.userData.ignoreCameraFade = true;
+    _color.setHex(0xffffff);
+    this.beltLaneRibbonInstanced.setColorAt(0, _color);
+    this.root.add(this.beltLaneRibbonInstanced);
+    this.sharedGeometries.push(ribbonGeo);
+    this.sharedMaterials.push(ribbonMat);
     // Zero-allocation shared 3D item pool writer reused by CapytorioSausageDogRenderer
     this.sharedItemPoolWriter = {
       pushItemInstance: (
@@ -6906,6 +7005,322 @@ export class Capytorio3DRenderer {
     }
   }
 
+  public getPropChunkCacheStats(): {
+    cachedChunks: number;
+    pending: boolean;
+    lastBakedCount: number;
+    treeCount: number;
+    oreCount: number;
+  } {
+    return {
+      cachedChunks: this.propChunkCache.size,
+      pending: this.propScanPending,
+      lastBakedCount: this.lastPropChunksBakedCount,
+      treeCount: this.treeTrunkInstanced.count,
+      oreCount: this.orePlateInstanced.count,
+    };
+  }
+
+  public getBeltLaneRibbonCount(): number {
+    return this.beltLaneRibbonInstanced.count;
+  }
+
+  /**
+   * Emits coalesced colored lane ribbon strips across occupied belt runs at wide zoom altitudes
+   * where individual 3D belt items shrink below ~4 screen pixels (cuts belt-item instance load ~10x).
+   */
+  private emitBeltLaneRibbonRun(
+    engine: CapytorioFactoryEngine,
+    tiles: readonly CapytorioMachine[],
+    startIdx: number,
+    endIdx: number,
+    laneOffX: number,
+    itemId: string,
+    subPixelShrink: number,
+    ribbonCount: number,
+    maxRibbons: number
+  ): number {
+    if (ribbonCount >= maxRibbons) return ribbonCount;
+    const runLen = endIdx - startIdx + 1;
+    const firstTile = tiles[startIdx];
+    const lastTile = tiles[endIdx];
+    const dir = firstTile.dir;
+    const fwdDx = DIR_DX[dir];
+    const fwdDz = DIR_DZ[dir];
+    const rightDx = -fwdDz;
+    const rightDz = fwdDx;
+    const midWx =
+      (capytorioGridToWorldX(firstTile.gx) + capytorioGridToWorldX(lastTile.gx)) * 0.5 +
+      rightDx * laneOffX;
+    const midWz =
+      (capytorioGridToWorldZ(firstTile.gz) + capytorioGridToWorldZ(lastTile.gz)) * 0.5 +
+      rightDz * laneOffX;
+    const midY =
+      (engine.getTileGroundHeightAt(firstTile.gx, firstTile.gz) +
+        engine.getTileGroundHeightAt(lastTile.gx, lastTile.gz)) *
+        0.5 +
+      BELT_SURFACE_Y;
+    this.beltLaneRibbonInstanced = this.growInstancedPool(
+      this.beltLaneRibbonInstanced,
+      ribbonCount + 1,
+      ribbonCount,
+      maxRibbons,
+      true,
+      false
+    );
+    if (ribbonCount >= this.beltLaneRibbonInstanced.instanceMatrix.count) return ribbonCount;
+    _dummy.position.set(midWx, midY, midWz);
+    _dummy.rotation.order = 'YXZ';
+    _dummy.rotation.set(0, dirToRotY(dir), 0);
+    _dummy.scale.set(subPixelShrink, subPixelShrink, runLen * subPixelShrink);
+    _dummy.updateMatrix();
+    this.beltLaneRibbonInstanced.setMatrixAt(ribbonCount, _dummy.matrix);
+    const info = getCachedItemRenderInfo(itemId);
+    _color.setRGB(info.r, info.g, info.b);
+    this.beltLaneRibbonInstanced.setColorAt(ribbonCount, _color);
+    return ribbonCount + 1;
+  }
+
+  private syncBeltLaneRibbons(
+    engine: CapytorioFactoryEngine,
+    subPixelShrink: number,
+    hasViewFrustum: boolean
+  ): void {
+    const lines = engine.getBeltTransportLines();
+    let ribbonCount = 0;
+    const maxRibbons = MAX_DYNAMIC_BELT_CAPACITY;
+
+    for (let li = 0; li < lines.length; li++) {
+      const line = lines[li];
+      const tiles = line.tiles;
+      const n = tiles.length;
+      if (n === 0) continue;
+
+      if (hasViewFrustum) {
+        const head = tiles[0];
+        const tail = tiles[n - 1];
+        const midX = (capytorioGridToWorldX(head.gx) + capytorioGridToWorldX(tail.gx)) * 0.5;
+        const midZ = (capytorioGridToWorldZ(head.gz) + capytorioGridToWorldZ(tail.gz)) * 0.5;
+        const midY = engine.getTileGroundHeightAt(head.gx, head.gz) + 0.5;
+        _cullSphereScratch.center.set(midX, midY, midZ);
+        _cullSphereScratch.radius = n * CAPYTORIO_TILE_SIZE * 0.5 + 5.0;
+        if (!_viewFrustumScratch.intersectsSphere(_cullSphereScratch)) continue;
+      }
+
+      const canCoalesce = line.gap.isUniformStraight;
+      for (let laneIdx = 0; laneIdx < 2; laneIdx++) {
+        const laneOffX = laneIdx === 1 ? BELT_LANE_OFFSET_M : -BELT_LANE_OFFSET_M;
+        let runStart = -1;
+        let runItemId = '';
+
+        for (let ti = 0; ti < n; ti++) {
+          const items = tiles[ti].beltItems;
+          let foundItem = '';
+          for (let bi = 0; bi < items.length; bi++) {
+            const it = items[bi];
+            if ((it.lane === 1 ? 1 : 0) === laneIdx) {
+              foundItem = it.item;
+              break;
+            }
+          }
+          if (foundItem !== '') {
+            if (runStart < 0) {
+              runStart = ti;
+              runItemId = foundItem;
+            } else if (!canCoalesce || foundItem !== runItemId) {
+              ribbonCount = this.emitBeltLaneRibbonRun(
+                engine,
+                tiles,
+                runStart,
+                ti - 1,
+                laneOffX,
+                runItemId,
+                subPixelShrink,
+                ribbonCount,
+                maxRibbons
+              );
+              runStart = ti;
+              runItemId = foundItem;
+            }
+          } else if (runStart >= 0) {
+            ribbonCount = this.emitBeltLaneRibbonRun(
+              engine,
+              tiles,
+              runStart,
+              ti - 1,
+              laneOffX,
+              runItemId,
+              subPixelShrink,
+              ribbonCount,
+              maxRibbons
+            );
+            runStart = -1;
+            runItemId = '';
+          }
+        }
+        if (runStart >= 0) {
+          ribbonCount = this.emitBeltLaneRibbonRun(
+            engine,
+            tiles,
+            runStart,
+            n - 1,
+            laneOffX,
+            runItemId,
+            subPixelShrink,
+            ribbonCount,
+            maxRibbons
+          );
+        }
+      }
+    }
+
+    this.beltLaneRibbonInstanced.count = ribbonCount;
+    this.beltLaneRibbonInstanced.visible = ribbonCount > 0;
+    if (ribbonCount > 0) {
+      this.beltLaneRibbonInstanced.instanceMatrix.needsUpdate = true;
+      if (this.beltLaneRibbonInstanced.instanceColor) {
+        this.beltLaneRibbonInstanced.instanceColor.needsUpdate = true;
+      }
+    }
+  }
+
+  private bakePropChunk(
+    engine: CapytorioFactoryEngine,
+    cx: number,
+    cz: number,
+    surfaceId: string,
+    mapGenRev: number,
+    topoRev: number,
+    clearedCliffsRev: number,
+    groundHeightRev: number
+  ): CachedPropChunk {
+    const baseGx = cx * PROP_CHUNK_SIZE;
+    const baseGz = cz * PROP_CHUNK_SIZE;
+    let oCount = 0;
+    let tCount = 0;
+
+    for (let lz = 0; lz < PROP_CHUNK_SIZE; lz++) {
+      const gz = baseGz + lz;
+      const wz = capytorioGridToWorldZ(gz);
+      for (let lx = 0; lx < PROP_CHUNK_SIZE; lx++) {
+        const gx = baseGx + lx;
+        const wx = capytorioGridToWorldX(gx);
+        if (wx < 504) continue; // Keep Forest Island ocean shelf clean
+        const h = hashTile(gx, gz);
+
+        const res = engine.getResourceAt(gx, gz);
+        if (res) {
+          const groundY = engine.getTileGroundHeightAt(gx, gz);
+          const meta = getCapytorioItemMeta(res.resource);
+          const isOil = res.resource === 'crude_oil';
+          const isUranium = res.resource === 'uranium_ore';
+          const depState = engine.getOreTileDepletionStateInto(gx, gz, _oreDepletionScratch);
+          const remVisual = isOil ? 1.0 : 0.42 + 0.58 * depState.remFrac;
+          const richnessFactor = isOil
+            ? 1.0
+            : Math.max(
+                0.56,
+                Math.min(1.18, 0.50 + Math.sqrt(Math.max(0, res.richness) / 1600) * 0.54)
+              );
+          const miner = engine.getMachineAt(gx, gz);
+          const hasDrill = miner?.type === 'drill' ? 1 : 0;
+
+          let plateHex: number;
+          if (isOil) {
+            plateHex = 0x140b1c;
+          } else if (isUranium) {
+            plateHex = 0x15803d;
+          } else {
+            _color.setHex(meta.colorHex).multiplyScalar(0.55);
+            plateHex = _color.getHex();
+          }
+          const crystalHex = isOil ? 0x4c1d95 : isUranium ? 0x4ade80 : meta.colorHex;
+
+          _bakeOreGx[oCount] = gx;
+          _bakeOreGz[oCount] = gz;
+          _bakeOreWx[oCount] = wx;
+          _bakeOreWz[oCount] = wz;
+          _bakeOreGroundY[oCount] = groundY;
+          _bakeOreHash[oCount] = h;
+          _bakeOreKind[oCount] = isOil ? 1 : isUranium ? 2 : 0;
+          _bakeOreRichness[oCount] = richnessFactor;
+          _bakeOreRemVisual[oCount] = remVisual;
+          _bakeOreHasDrill[oCount] = hasDrill;
+          _bakeOrePlateHex[oCount] = plateHex;
+          _bakeOreCrystalHex[oCount] = crystalHex;
+          oCount++;
+          continue;
+        }
+
+        if (engine.hasTreeAt(gx, gz)) {
+          const td = sampleCapytorioTreeDetail(gx, gz, _treeSampleScratch);
+          const isDry = td.style === 5;
+          const scaleBase = isDry ? 0.68 + h * 0.26 : 0.85 + h * 0.32;
+          const tx = wx + td.offsetX * CAPYTORIO_TILE_SIZE;
+          const tz = wz + td.offsetZ * CAPYTORIO_TILE_SIZE;
+          const treeY = engine.sampleGroundHeightContinuous(gx + td.offsetX, gz + td.offsetZ);
+
+          let canopyHex: number;
+          if (td.style === 3) {
+            canopyHex = h < 0.5 ? 0x9c4529 : 0xb4532a;
+          } else if (td.style === 4) {
+            canopyHex = h < 0.5 ? 0x7c582b : 0x8f6734;
+          } else if (td.style === 5) {
+            canopyHex = h < 0.5 ? 0x78674c : 0x8c7a5b;
+          } else if (td.style === 2) {
+            canopyHex = h < 0.34 ? 0x1f6831 : h < 0.68 ? 0x2b7b35 : 0x398c3a;
+          } else {
+            canopyHex = h < 0.34 ? 0x22792c : h < 0.68 ? 0x2f8f34 : 0x3da33d;
+          }
+
+          _bakeTreeGx[tCount] = gx;
+          _bakeTreeGz[tCount] = gz;
+          _bakeTreeX[tCount] = tx;
+          _bakeTreeY[tCount] = treeY;
+          _bakeTreeZ[tCount] = tz;
+          _bakeTreeScaleBase[tCount] = scaleBase;
+          _bakeTreeHash[tCount] = h;
+          _bakeTreeStyle[tCount] = td.style;
+          _bakeTreeCanopyHex[tCount] = canopyHex;
+          tCount++;
+        }
+      }
+    }
+
+    return {
+      cx,
+      cz,
+      surfaceId,
+      mapGenRev,
+      topoRev,
+      clearedCliffsRev,
+      groundHeightRev,
+      oreCount: oCount,
+      oreGx: oCount > 0 ? _bakeOreGx.slice(0, oCount) : _EMPTY_I32,
+      oreGz: oCount > 0 ? _bakeOreGz.slice(0, oCount) : _EMPTY_I32,
+      oreWx: oCount > 0 ? _bakeOreWx.slice(0, oCount) : _EMPTY_F32,
+      oreWz: oCount > 0 ? _bakeOreWz.slice(0, oCount) : _EMPTY_F32,
+      oreGroundY: oCount > 0 ? _bakeOreGroundY.slice(0, oCount) : _EMPTY_F32,
+      oreHash: oCount > 0 ? _bakeOreHash.slice(0, oCount) : _EMPTY_F32,
+      oreKind: oCount > 0 ? _bakeOreKind.slice(0, oCount) : _EMPTY_U8,
+      oreRichness: oCount > 0 ? _bakeOreRichness.slice(0, oCount) : _EMPTY_F32,
+      oreRemVisual: oCount > 0 ? _bakeOreRemVisual.slice(0, oCount) : _EMPTY_F32,
+      oreHasDrill: oCount > 0 ? _bakeOreHasDrill.slice(0, oCount) : _EMPTY_U8,
+      orePlateHex: oCount > 0 ? _bakeOrePlateHex.slice(0, oCount) : _EMPTY_U32,
+      oreCrystalHex: oCount > 0 ? _bakeOreCrystalHex.slice(0, oCount) : _EMPTY_U32,
+      treeCount: tCount,
+      treeGx: tCount > 0 ? _bakeTreeGx.slice(0, tCount) : _EMPTY_I32,
+      treeGz: tCount > 0 ? _bakeTreeGz.slice(0, tCount) : _EMPTY_I32,
+      treeX: tCount > 0 ? _bakeTreeX.slice(0, tCount) : _EMPTY_F32,
+      treeY: tCount > 0 ? _bakeTreeY.slice(0, tCount) : _EMPTY_F32,
+      treeZ: tCount > 0 ? _bakeTreeZ.slice(0, tCount) : _EMPTY_F32,
+      treeScaleBase: tCount > 0 ? _bakeTreeScaleBase.slice(0, tCount) : _EMPTY_F32,
+      treeHash: tCount > 0 ? _bakeTreeHash.slice(0, tCount) : _EMPTY_F32,
+      treeStyle: tCount > 0 ? _bakeTreeStyle.slice(0, tCount) : _EMPTY_U8,
+      treeCanopyHex: tCount > 0 ? _bakeTreeCanopyHex.slice(0, tCount) : _EMPTY_U32,
+    };
+  }
+
   public sync(
     engine: CapytorioFactoryEngine,
     camX: number,
@@ -6944,6 +7359,9 @@ export class Capytorio3DRenderer {
       this.lastTerrainTopoRev = -1;
       this.lastTerrainClearedCliffsRev = -1;
       this.lastTerrainGroundHeightRev = -1;
+      this.propChunkCache.clear();
+      this.propScanPending = false;
+      this.lastPropChunksBakedCount = 0;
       this.lastCliffClearedCliffsRev = -1;
       this.cliffScanPending = false;
       this.batchedGroundYCache.clear();
@@ -7466,203 +7884,308 @@ export class Capytorio3DRenderer {
       this.lastTerrainGroundRebuildTimeSec = timeSec;
     }
 
-    if (terrainFullDirty) {
+    if (terrainFullDirty || this.propScanPending) {
       profCount('props_rebuilds');
-      this.lastTerrainCenterGx = centerGx;
-      this.lastTerrainCenterGz = centerGz;
-      this.lastTerrainRadius = terrainTileRadius;
-      const scanTileRadius = terrainTileRadius > 0 ? terrainTileRadius + PROP_RESCAN_HYSTERESIS_TILES : 0;
-      this.lastTerrainTopoRev = engine.topologyRevision;
-      this.lastTerrainMapGenRev = curMapGenRevForProps;
-      this.lastTerrainClearedCliffsRev = engine.clearedCliffsRev;
-      this.lastTerrainGroundHeightRev = curPropGroundHeightRev;
-      this.lastTerrainGroundRebuildTimeSec = timeSec;
-      this.lastTerrainQualityTier = this.adaptiveLod.qualityTier;
-      this.lastTerrainFruitsEnabled = showTreeFruits;
-      this.lastTerrainSubPixel = subPixelShrink;
+      if (terrainFullDirty) {
+        this.lastTerrainCenterGx = centerGx;
+        this.lastTerrainCenterGz = centerGz;
+        this.lastTerrainRadius = terrainTileRadius;
+        this.lastTerrainTopoRev = engine.topologyRevision;
+        this.lastTerrainMapGenRev = curMapGenRevForProps;
+        this.lastTerrainClearedCliffsRev = engine.clearedCliffsRev;
+        this.lastTerrainGroundHeightRev = curPropGroundHeightRev;
+        this.lastTerrainGroundRebuildTimeSec = timeSec;
+        this.lastTerrainQualityTier = this.adaptiveLod.qualityTier;
+        this.lastTerrainFruitsEnabled = showTreeFruits;
+        this.lastTerrainSubPixel = subPixelShrink;
+      }
+
+      const activeCenterGx = this.lastTerrainCenterGx;
+      const activeCenterGz = this.lastTerrainCenterGz;
+      const activeRadius = this.lastTerrainRadius;
+      const scanTileRadius =
+        activeRadius > 0 ? activeRadius + PROP_RESCAN_HYSTERESIS_TILES : 0;
 
       const maxOres = Math.min(MAX_ORE_INSTANCES, this.adaptiveLod.maxOreBudget);
       const maxTrees = Math.min(MAX_TREE_INSTANCES, this.adaptiveLod.maxTreeBudget);
       let oreCount = 0;
       let treeCount = 0;
       let orangeCount = 0;
+      let bakedThisFrame = 0;
+      let hadDeferredPropChunks = false;
 
-      const emitTileProps = (gx: number, gz: number, ringDist: number): void => {
-        const wx = capytorioGridToWorldX(gx);
-        if (wx < 504) return; // Keep Forest Island ocean shelf clean
-        const wz = capytorioGridToWorldZ(gz);
-        const h = hashTile(gx, gz);
-
-        if (oreCount < maxOres) {
-          const res = engine.getResourceAt(gx, gz);
-          if (res) {
-            const groundY = engine.getTileGroundHeightAt(gx, gz);
-            const meta = getCapytorioItemMeta(res.resource);
-            const isOil = res.resource === 'crude_oil';
-            const isUranium = res.resource === 'uranium_ore';
-            const depState = engine.getOreTileDepletionStateInto(gx, gz, _oreDepletionScratch);
-            const remVisual = isOil ? 1.0 : 0.42 + 0.58 * depState.remFrac;
-            const richnessFactor = isOil
-              ? 1.0
-              : Math.max(0.56, Math.min(1.18, 0.50 + Math.sqrt(Math.max(0, res.richness) / 1600) * 0.54));
-            const tileJitterX = isOil ? 0 : (h - 0.5) * 0.34;
-            const tileJitterZ = isOil ? 0 : (((h * 11) % 1) - 0.5) * 0.34;
-
-            _dummy.position.set(wx + tileJitterX, groundY + (isOil ? 0.032 : 0.025), wz + tileJitterZ);
-            _dummy.rotation.set(0, h * Math.PI * 2, 0);
-            if (isOil) {
-              _dummy.scale.set(1.22 * subPixelShrink, 0.75 * subPixelShrink, 1.22 * subPixelShrink);
-            } else {
-              const plateS = richnessFactor * (0.94 + h * 0.16) * subPixelShrink;
-              _dummy.scale.set(plateS, (0.7 + 0.6 * remVisual) * subPixelShrink, plateS);
-            }
-            _dummy.updateMatrix();
-            this.orePlateInstanced.setMatrixAt(oreCount, _dummy.matrix);
-            if (isOil) {
-              _color.setHex(0x140b1c);
-            } else if (isUranium) {
-              _color.setHex(0x15803d);
-            } else {
-              _color.setHex(meta.colorHex).multiplyScalar(0.55);
-            }
-            this.orePlateInstanced.setColorAt(oreCount, _color);
-
-            const miner = engine.getMachineAt(gx, gz);
-            const hasDrill = miner?.type === 'drill';
-            if (isOil) {
-              const oilScale = (hasDrill ? 0.42 : 0.76 + h * 0.28) * subPixelShrink;
-              _dummy.position.set(wx, groundY + (hasDrill ? 0.06 : 0.09), wz);
-              _dummy.rotation.set(0, h * 6.28, 0);
-              _dummy.scale.set(oilScale * 1.45, oilScale * 0.28, oilScale * 1.45);
-              _dummy.updateMatrix();
-              this.oreCrystalInstanced.setMatrixAt(oreCount, _dummy.matrix);
-              _color.setHex(0x4c1d95);
-              this.oreCrystalInstanced.setColorAt(oreCount, _color);
-            } else {
-              const crystalScale =
-                (hasDrill ? 0.34 : (0.62 + h * 0.38) * richnessFactor) * remVisual * subPixelShrink;
-              _dummy.position.set(
-                wx + tileJitterX + (h - 0.5) * 0.34,
-                groundY + (hasDrill ? 0.04 : 0.20 * crystalScale),
-                wz + tileJitterZ + (((h * 7) % 1) - 0.5) * 0.34
-              );
-              _dummy.rotation.set(h * 1.1, h * 5.2, h * 0.7);
-              _dummy.scale.setScalar(crystalScale);
-              _dummy.updateMatrix();
-              this.oreCrystalInstanced.setMatrixAt(oreCount, _dummy.matrix);
-              _color.setHex(isUranium ? 0x4ade80 : meta.colorHex);
-              this.oreCrystalInstanced.setColorAt(oreCount, _color);
-            }
-
-            this.cachedOrePropGx[oreCount] = gx;
-            this.cachedOrePropGz[oreCount] = gz;
-            oreCount++;
-            return;
-          }
-        }
-
-        if (treeCount < maxTrees && engine.hasTreeAt(gx, gz)) {
-          const td = sampleCapytorioTreeDetail(gx, gz, _treeSampleScratch);
-          const isDry = td.style === 5;
-          const treeScale = (isDry ? 0.68 + h * 0.26 : 0.85 + h * 0.32) * subPixelShrink;
-          const tx = wx + td.offsetX * CAPYTORIO_TILE_SIZE;
-          const tz = wz + td.offsetZ * CAPYTORIO_TILE_SIZE;
-          const treeY = engine.sampleGroundHeightContinuous(gx + td.offsetX, gz + td.offsetZ);
-
-          _dummy.position.set(tx, treeY, tz);
-          _dummy.rotation.set(0, h * Math.PI * 2, 0);
-          _dummy.scale.set(treeScale, treeScale, treeScale);
-          _dummy.updateMatrix();
-          this.treeTrunkInstanced.setMatrixAt(treeCount, _dummy.matrix);
-
-          _dummy.position.set(tx, treeY + (isDry ? 1.48 : 1.82) * treeScale, tz);
-          _dummy.rotation.set(h * 0.3, h * 6.28, 0);
-          if (isDry) {
-            _dummy.scale.set(treeScale * 0.52, treeScale * 0.38, treeScale * 0.52);
-          } else {
-            _dummy.scale.set(treeScale, treeScale * 0.88, treeScale);
-          }
-          _dummy.updateMatrix();
-          this.treeCanopyInstanced.setMatrixAt(treeCount, _dummy.matrix);
-
-          // Authentic Factorio Capys World tree species foliage tints (lush green, pine/olive, autumn red, warm brown, desert dry)
-          let canopyHex: number;
-          if (td.style === 3) {
-            canopyHex = h < 0.5 ? 0x9c4529 : 0xb4532a;
-          } else if (td.style === 4) {
-            canopyHex = h < 0.5 ? 0x7c582b : 0x8f6734;
-          } else if (td.style === 5) {
-            canopyHex = h < 0.5 ? 0x78674c : 0x8c7a5b;
-          } else if (td.style === 2) {
-            canopyHex = h < 0.34 ? 0x1f6831 : h < 0.68 ? 0x2b7b35 : 0x398c3a;
-          } else {
-            canopyHex = h < 0.34 ? 0x22792c : h < 0.68 ? 0x2f8f34 : 0x3da33d;
-          }
-          _color.setHex(canopyHex);
-          this.treeCanopyInstanced.setColorAt(treeCount, _color);
-
-          if (
-            showTreeFruits &&
-            !isDry &&
-            td.style <= 2 &&
-            ringDist <= 36 &&
-            orangeCount + 3 <= MAX_TREE_ORANGE_INSTANCES
-          ) {
-            const bloom01 = computeTreeBloomPhase(gx, gz, timeSec);
-            for (let oi = 0; oi < 3; oi++) {
-              const oAngle = h * 6.28 + oi * 2.094;
-              const oRad = 0.84 * treeScale;
-              _dummy.position.set(
-                tx + Math.cos(oAngle) * oRad,
-                treeY + (2.08 + (oi % 2) * 0.22) * treeScale,
-                tz + Math.sin(oAngle) * oRad
-              );
-              _dummy.rotation.set(0, 0, 0);
-              _dummy.scale.setScalar(treeScale);
-              _dummy.updateMatrix();
-              this.treeOrangeInstanced.setMatrixAt(orangeCount, _dummy.matrix);
-              if (bloom01 >= 0.25) {
-                const fAngle = oAngle + 0.95;
-                _dummy.position.set(
-                  tx + Math.cos(fAngle) * oRad * 1.04,
-                  treeY + (2.28 + (oi % 2) * 0.18) * treeScale,
-                  tz + Math.sin(fAngle) * oRad * 1.04
-                );
-                _dummy.scale.setScalar(treeScale * (0.75 + bloom01 * 0.45));
-                _dummy.updateMatrix();
-                this.treeBlossomInstanced.setMatrixAt(orangeCount, _dummy.matrix);
-              } else {
-                _dummy.scale.setScalar(0);
-                _dummy.updateMatrix();
-                this.treeBlossomInstanced.setMatrixAt(orangeCount, _dummy.matrix);
-              }
-              orangeCount++;
-            }
-          }
-          treeCount++;
-          return;
-        }
-      };
-
-      // Concentric square-ring outward scan so nearest tiles always fill symmetrically to the horizon
       if (scanTileRadius > 0) {
-        emitTileProps(centerGx, centerGz, 0);
-        for (let ring = 1; ring <= scanTileRadius; ring++) {
-          if (oreCount >= maxOres && treeCount >= maxTrees) break;
-          const minX = centerGx - ring;
-          const maxX = centerGx + ring;
-          const minZ = centerGz - ring;
-          const maxZ = centerGz + ring;
-          for (let gx = minX; gx <= maxX; gx++) {
-            emitTileProps(gx, minZ, ring);
-            emitTileProps(gx, maxZ, ring);
+        const minTileX = activeCenterGx - scanTileRadius;
+        const maxTileX = activeCenterGx + scanTileRadius;
+        const minTileZ = activeCenterGz - scanTileRadius;
+        const maxTileZ = activeCenterGz + scanTileRadius;
+        const minCx = Math.floor(minTileX / PROP_CHUNK_SIZE);
+        const maxCx = Math.floor(maxTileX / PROP_CHUNK_SIZE);
+        const minCz = Math.floor(minTileZ / PROP_CHUNK_SIZE);
+        const maxCz = Math.floor(maxTileZ / PROP_CHUNK_SIZE);
+        const centerCx = Math.floor(activeCenterGx / PROP_CHUNK_SIZE);
+        const centerCz = Math.floor(activeCenterGz / PROP_CHUNK_SIZE);
+        const maxChunkRing = Math.max(
+          centerCx - minCx,
+          maxCx - centerCx,
+          centerCz - minCz,
+          maxCz - centerCz
+        );
+        const surfaceId = engine.surfaceId;
+        const curTopoRev = engine.topologyRevision;
+        const curCliffRev = engine.clearedCliffsRev;
+        const propStartMs = hasViewFrustum ? performance.now() : 0;
+
+        const processPropChunk = (cx: number, cz: number): void => {
+          if (cx < minCx || cx > maxCx || cz < minCz || cz > maxCz) return;
+          if (oreCount >= maxOres && treeCount >= maxTrees) return;
+
+          const chunkKey = (cx + 32768) * 65536 + (cz + 32768);
+          let chunk = this.propChunkCache.get(chunkKey);
+          const isValid =
+            chunk !== undefined &&
+            chunk.surfaceId === surfaceId &&
+            chunk.mapGenRev === curMapGenRevForProps &&
+            chunk.clearedCliffsRev === curCliffRev &&
+            chunk.topoRev === curTopoRev &&
+            (chunk.oreCount === 0 || chunk.groundHeightRev === curPropGroundHeightRev);
+
+          if (!isValid) {
+            if (
+              hasViewFrustum &&
+              (bakedThisFrame >= PROP_BAKE_MAX_CHUNKS_PER_FRAME ||
+                (bakedThisFrame > 0 && performance.now() - propStartMs >= PROP_BAKE_BUDGET_MS))
+            ) {
+              hadDeferredPropChunks = true;
+              // Keep emitting the previous same-surface/same-seed chunk while its re-bake is queued
+              // so placing a machine or mining ore never flashes surrounding trees/ores out of view.
+              if (
+                chunk === undefined ||
+                chunk.surfaceId !== surfaceId ||
+                chunk.mapGenRev !== curMapGenRevForProps
+              ) {
+                return;
+              }
+            } else {
+              chunk = this.bakePropChunk(
+                engine,
+                cx,
+                cz,
+                surfaceId,
+                curMapGenRevForProps,
+                curTopoRev,
+                curCliffRev,
+                curPropGroundHeightRev
+              );
+              this.propChunkCache.delete(chunkKey);
+              this.propChunkCache.set(chunkKey, chunk);
+              if (this.propChunkCache.size > MAX_CACHED_PROP_CHUNKS) {
+                const oldestKey = this.propChunkCache.keys().next().value;
+                if (oldestKey !== undefined) {
+                  this.propChunkCache.delete(oldestKey);
+                }
+              }
+              bakedThisFrame++;
+            }
+          } else if (chunk !== undefined) {
+            // Refresh LRU recency on hit
+            this.propChunkCache.delete(chunkKey);
+            this.propChunkCache.set(chunkKey, chunk);
           }
-          for (let gz = minZ + 1; gz <= maxZ - 1; gz++) {
-            emitTileProps(minX, gz, ring);
-            emitTileProps(maxX, gz, ring);
+
+          if (!chunk) return;
+
+          // Emit cached ores in chunk
+          const cOreCount = chunk.oreCount;
+          if (cOreCount > 0 && oreCount < maxOres) {
+            const oGx = chunk.oreGx;
+            const oGz = chunk.oreGz;
+            const oWx = chunk.oreWx;
+            const oWz = chunk.oreWz;
+            const oY = chunk.oreGroundY;
+            const oH = chunk.oreHash;
+            const oKind = chunk.oreKind;
+            const oRich = chunk.oreRichness;
+            const oRem = chunk.oreRemVisual;
+            const oDrill = chunk.oreHasDrill;
+            const oPlateHex = chunk.orePlateHex;
+            const oCrystalHex = chunk.oreCrystalHex;
+            for (let i = 0; i < cOreCount && oreCount < maxOres; i++) {
+              const gx = oGx[i];
+              const gz = oGz[i];
+              if (gx < minTileX || gx > maxTileX || gz < minTileZ || gz > maxTileZ) continue;
+              const wx = oWx[i];
+              const wz = oWz[i];
+              const groundY = oY[i];
+              const h = oH[i];
+              const isOil = oKind[i] === 1;
+              const remVisual = oRem[i];
+              const richnessFactor = oRich[i];
+              const hasDrill = oDrill[i] === 1;
+              const tileJitterX = isOil ? 0 : (h - 0.5) * 0.34;
+              const tileJitterZ = isOil ? 0 : (((h * 11) % 1) - 0.5) * 0.34;
+
+              _dummy.position.set(
+                wx + tileJitterX,
+                groundY + (isOil ? 0.032 : 0.025),
+                wz + tileJitterZ
+              );
+              _dummy.rotation.set(0, h * Math.PI * 2, 0);
+              if (isOil) {
+                _dummy.scale.set(
+                  1.22 * subPixelShrink,
+                  0.75 * subPixelShrink,
+                  1.22 * subPixelShrink
+                );
+              } else {
+                const plateS = richnessFactor * (0.94 + h * 0.16) * subPixelShrink;
+                _dummy.scale.set(plateS, (0.7 + 0.6 * remVisual) * subPixelShrink, plateS);
+              }
+              _dummy.updateMatrix();
+              this.orePlateInstanced.setMatrixAt(oreCount, _dummy.matrix);
+              _color.setHex(oPlateHex[i]);
+              this.orePlateInstanced.setColorAt(oreCount, _color);
+
+              if (isOil) {
+                const oilScale = (hasDrill ? 0.42 : 0.76 + h * 0.28) * subPixelShrink;
+                _dummy.position.set(wx, groundY + (hasDrill ? 0.06 : 0.09), wz);
+                _dummy.rotation.set(0, h * 6.28, 0);
+                _dummy.scale.set(oilScale * 1.45, oilScale * 0.28, oilScale * 1.45);
+                _dummy.updateMatrix();
+                this.oreCrystalInstanced.setMatrixAt(oreCount, _dummy.matrix);
+                _color.setHex(oCrystalHex[i]);
+                this.oreCrystalInstanced.setColorAt(oreCount, _color);
+              } else {
+                const crystalScale =
+                  (hasDrill ? 0.34 : (0.62 + h * 0.38) * richnessFactor) *
+                  remVisual *
+                  subPixelShrink;
+                _dummy.position.set(
+                  wx + tileJitterX + (h - 0.5) * 0.34,
+                  groundY + (hasDrill ? 0.04 : 0.20 * crystalScale),
+                  wz + tileJitterZ + (((h * 7) % 1) - 0.5) * 0.34
+                );
+                _dummy.rotation.set(h * 1.1, h * 5.2, h * 0.7);
+                _dummy.scale.setScalar(crystalScale);
+                _dummy.updateMatrix();
+                this.oreCrystalInstanced.setMatrixAt(oreCount, _dummy.matrix);
+                _color.setHex(oCrystalHex[i]);
+                this.oreCrystalInstanced.setColorAt(oreCount, _color);
+              }
+
+              this.cachedOrePropGx[oreCount] = gx;
+              this.cachedOrePropGz[oreCount] = gz;
+              oreCount++;
+            }
+          }
+
+          // Emit cached trees in chunk
+          const cTreeCount = chunk.treeCount;
+          if (cTreeCount > 0 && treeCount < maxTrees) {
+            const tGx = chunk.treeGx;
+            const tGz = chunk.treeGz;
+            const tX = chunk.treeX;
+            const tY = chunk.treeY;
+            const tZ = chunk.treeZ;
+            const tScaleBase = chunk.treeScaleBase;
+            const tH = chunk.treeHash;
+            const tStyle = chunk.treeStyle;
+            const tCanopyHex = chunk.treeCanopyHex;
+            for (let i = 0; i < cTreeCount && treeCount < maxTrees; i++) {
+              const gx = tGx[i];
+              const gz = tGz[i];
+              if (gx < minTileX || gx > maxTileX || gz < minTileZ || gz > maxTileZ) continue;
+              const tx = tX[i];
+              const treeY = tY[i];
+              const tz = tZ[i];
+              const h = tH[i];
+              const style = tStyle[i];
+              const isDry = style === 5;
+              const treeScale = tScaleBase[i] * subPixelShrink;
+
+              _dummy.position.set(tx, treeY, tz);
+              _dummy.rotation.set(0, h * Math.PI * 2, 0);
+              _dummy.scale.set(treeScale, treeScale, treeScale);
+              _dummy.updateMatrix();
+              this.treeTrunkInstanced.setMatrixAt(treeCount, _dummy.matrix);
+
+              _dummy.position.set(tx, treeY + (isDry ? 1.48 : 1.82) * treeScale, tz);
+              _dummy.rotation.set(h * 0.3, h * 6.28, 0);
+              if (isDry) {
+                _dummy.scale.set(treeScale * 0.52, treeScale * 0.38, treeScale * 0.52);
+              } else {
+                _dummy.scale.set(treeScale, treeScale * 0.88, treeScale);
+              }
+              _dummy.updateMatrix();
+              this.treeCanopyInstanced.setMatrixAt(treeCount, _dummy.matrix);
+
+              _color.setHex(tCanopyHex[i]);
+              this.treeCanopyInstanced.setColorAt(treeCount, _color);
+
+              if (
+                showTreeFruits &&
+                !isDry &&
+                style <= 2 &&
+                Math.max(Math.abs(gx - activeCenterGx), Math.abs(gz - activeCenterGz)) <= 36 &&
+                orangeCount + 3 <= MAX_TREE_ORANGE_INSTANCES
+              ) {
+                const bloom01 = computeTreeBloomPhase(gx, gz, timeSec);
+                for (let oi = 0; oi < 3; oi++) {
+                  const oAngle = h * 6.28 + oi * 2.094;
+                  const oRad = 0.84 * treeScale;
+                  _dummy.position.set(
+                    tx + Math.cos(oAngle) * oRad,
+                    treeY + (2.08 + (oi % 2) * 0.22) * treeScale,
+                    tz + Math.sin(oAngle) * oRad
+                  );
+                  _dummy.rotation.set(0, 0, 0);
+                  _dummy.scale.setScalar(treeScale);
+                  _dummy.updateMatrix();
+                  this.treeOrangeInstanced.setMatrixAt(orangeCount, _dummy.matrix);
+                  if (bloom01 >= 0.25) {
+                    const fAngle = oAngle + 0.95;
+                    _dummy.position.set(
+                      tx + Math.cos(fAngle) * oRad * 1.04,
+                      treeY + (2.28 + (oi % 2) * 0.18) * treeScale,
+                      tz + Math.sin(fAngle) * oRad * 1.04
+                    );
+                    _dummy.scale.setScalar(treeScale * (0.75 + bloom01 * 0.45));
+                    _dummy.updateMatrix();
+                    this.treeBlossomInstanced.setMatrixAt(orangeCount, _dummy.matrix);
+                  } else {
+                    _dummy.scale.setScalar(0);
+                    _dummy.updateMatrix();
+                    this.treeBlossomInstanced.setMatrixAt(orangeCount, _dummy.matrix);
+                  }
+                  orangeCount++;
+                }
+              }
+              treeCount++;
+            }
+          }
+        };
+
+        // Concentric chunk-ring outward scan so nearest props always fill symmetrically first
+        processPropChunk(centerCx, centerCz);
+        for (let ring = 1; ring <= maxChunkRing; ring++) {
+          if (oreCount >= maxOres && treeCount >= maxTrees) break;
+          const rMinX = centerCx - ring;
+          const rMaxX = centerCx + ring;
+          const rMinZ = centerCz - ring;
+          const rMaxZ = centerCz + ring;
+          for (let cx = rMinX; cx <= rMaxX; cx++) {
+            processPropChunk(cx, rMinZ);
+            processPropChunk(cx, rMaxZ);
+          }
+          for (let cz = rMinZ + 1; cz <= rMaxZ - 1; cz++) {
+            processPropChunk(rMinX, cz);
+            processPropChunk(rMaxX, cz);
           }
         }
       }
+
+      this.propScanPending = hadDeferredPropChunks;
+      this.lastPropChunksBakedCount = bakedThisFrame;
       this.cachedOrePropCount = oreCount;
       this.orePlateInstanced.count = oreCount;
       this.orePlateInstanced.instanceMatrix.needsUpdate = true;
@@ -7679,6 +8202,8 @@ export class Capytorio3DRenderer {
       this.treeOrangeInstanced.instanceMatrix.needsUpdate = true;
       this.treeBlossomInstanced.count = orangeCount;
       this.treeBlossomInstanced.instanceMatrix.needsUpdate = true;
+    } else {
+      this.lastPropChunksBakedCount = 0;
     }
 
     // 2b. Decoupled viewport-wide cliff pass: spans the entire projected camera frustum regardless
@@ -8314,6 +8839,22 @@ export class Capytorio3DRenderer {
 
     const beltHalfSpanX = CAPYTORIO_TILE_SIZE * 0.88 * 0.5 - 0.055; // 1.045m from tile center
     const renderItemsAtScale = lod.renderBeltItems;
+    const halfFovTan = Math.tan(((fovDeg > 5 ? fovDeg : 58) * Math.PI) / 360);
+    const itemScreenPx =
+      (0.55 * viewportHeightPx) / (2 * Math.max(1, altitudeRadius) * halfFovTan);
+    const useBeltLaneRibbons = renderItemsAtScale && useDetailedBelts && itemScreenPx < 4.0;
+    const gpuHandledBeltLines = this.gpuBeltItemRenderer.sync(
+      engine,
+      renderItemsAtScale && !useBeltLaneRibbons,
+      subPixelShrink * lod.beltItemScale,
+      hasViewFrustum ? _viewFrustumScratch : null
+    );
+    if (useBeltLaneRibbons) {
+      this.syncBeltLaneRibbons(engine, subPixelShrink, hasViewFrustum);
+    } else if (this.beltLaneRibbonInstanced.count !== 0 || this.beltLaneRibbonInstanced.visible) {
+      this.beltLaneRibbonInstanced.count = 0;
+      this.beltLaneRibbonInstanced.visible = false;
+    }
     const showAltMode = engine.altModeEnabled && lod.showAltMode;
     this.altModeRoot.visible = showAltMode;
     let altSpriteCount = 0;
@@ -8430,7 +8971,11 @@ export class Capytorio3DRenderer {
           const m = be.m;
           const wx = be.wx;
           const wz = be.wz;
-          const hasBeltItems = renderItemsAtScale && m.beltItems.length > 0;
+          const hasBeltItems =
+            renderItemsAtScale &&
+            !useBeltLaneRibbons &&
+            m.beltItems.length > 0 &&
+            !(m._simBeltLineIdx !== undefined && gpuHandledBeltLines.has(m._simBeltLineIdx));
           let beltInView = true;
           if (hasViewFrustum && !beltsDirty) {
             // Fast skip empty belts that have no items and no uphill scoop buckets (skips frustum + curve + slope lookups!)
@@ -8841,7 +9386,9 @@ export class Capytorio3DRenderer {
               sz,
               dt,
               timeSec,
-              this.lastBeltScrollPhase
+              this.lastBeltScrollPhase,
+              ne.fpW,
+              ne.fpH
             );
             if (!handledByBatcher) {
             _activeKeysScratch.add(k);
@@ -9372,7 +9919,7 @@ export class Capytorio3DRenderer {
 
       // Render rigid 1:1 items riding along straight, curved, or 2x1 splitter lanes (zero shape distortion).
       // Emit near-camera belts immediately and defer outer-ring belts so nearby items always fill the pool first.
-      if (renderItemsAtScale && m.beltItems.length > 0) {
+      if (renderItemsAtScale && !useBeltLaneRibbons && m.beltItems.length > 0) {
         const itemScale = subPixelShrink * lod.beltItemScale;
         if (Math.abs(wx - camX) <= nearItemMeters && Math.abs(wz - camZ) <= nearItemMeters) {
           this.emitMachineBeltItems(engine, m, wx, wz, curveShape, itemScale);
@@ -11024,6 +11571,7 @@ export class Capytorio3DRenderer {
     this.wildlifeControllers.clear();
     this.planetarySurfaceLayer.dispose();
     this.instancedMachineBatcher.dispose();
+    this.gpuBeltItemRenderer.dispose();
     this.batchedGroundYCache.clear();
     // Dispose bio sub-renderers and detach before root.traverse so every InstancedMesh disposes once
     this.root.remove(this.myceliumRenderer.root);
@@ -11036,6 +11584,8 @@ export class Capytorio3DRenderer {
     this.bioWorkshopRenderer.dispose();
     this.root.remove(this.sausageDogBeltRenderer.root);
     this.sausageDogBeltRenderer.dispose();
+    this.propChunkCache.clear();
+    this.propScanPending = false;
     this.renderSpatialChunks.length = 0;
     this.renderSpatialChunkMap.clear();
     this.renderSpatialAllBelts.length = 0;

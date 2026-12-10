@@ -90,9 +90,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.115.0';
+      : '1.116.0';
   } catch {
-    return '1.115.0';
+    return '1.116.0';
   }
 })();
 
@@ -217,6 +217,10 @@ export default defineConfig(({ command }) => {
           }
           if (
             norm.includes('/src/capygame/capytorio/networks/') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioBeltTransportLine') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioPollutionGrid') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioSpoilageSystem') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioHeroPathfinder') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioCraftingQueue') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioLogisticsMath') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioSmartDragPlanner')
@@ -249,6 +253,9 @@ export default defineConfig(({ command }) => {
           }
           if (norm.includes('/src/capygame/capytorio/bio/')) {
             return 'worker-capytorio-bio-sim';
+          }
+          if (norm.includes('/src/capygame/capytorio/space/')) {
+            return 'worker-capytorio-space';
           }
           if (
             norm.includes('/src/capygame/capytorio/sim/CapytorioSpoilageSystem') ||
@@ -407,6 +414,7 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/capytorio/networks/CapytorioFluidNetwork.ts') ||
               norm.includes('/src/capygame/capytorio/networks/CapytorioSurfaceTileLayer.ts') ||
               norm.includes('/src/capygame/capytorio/networks/CapytorioStatsHistory.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioBeltTransportLine.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioSmartDragPlanner.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioLogisticsMath.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioCraftingQueue.ts')

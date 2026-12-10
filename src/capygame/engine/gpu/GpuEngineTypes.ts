@@ -207,6 +207,7 @@ export interface PerformanceLogSnapshot {
   autoOptimizerEnabled: boolean;
   activeGovernorTier: number;
   disabledFeatures: string[];
+  promotedFeatures?: string[];
   entries: PerformanceLogEntry[];
   /** True when Capytorio fixed-60-UPS simulation clock is active. */
   simUpsActive?: boolean;

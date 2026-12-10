@@ -171,6 +171,7 @@ import {
   getCapytorioMachineBasePowerDemandMw,
   getCapytorioMachineBaseProductivity,
   getCapytorioMachinePowerSupplyMw,
+  primeCapytorioMachinePowerCache,
   getCapytorioRecyclerResultSlots,
   getCapytorioRocketPayloadWeightGrams,
   getCapytorioSmeltSpec,
@@ -439,6 +440,7 @@ import {
   sampleCapytorioCliffAt,
   sampleCapytorioCliffTerraceAt,
   sampleCapytorioCliffTerraceWeightAt,
+  sampleCapytorioChunkBaseHeightAt,
   sampleCapytorioFastUniformTerraceAt,
   sampleCapytorioTerrain,
   sampleCapytorioTerrainDetail,
@@ -450,6 +452,11 @@ import {
   type CapytorioTerrainType,
   type CapytorioTreeSample,
 } from '../mapgen/CapytorioTerrainGen';
+import {
+  GapTransportLineState,
+  stepGapEncodedTransportLine,
+  type GapBeltHeadTransferHooks,
+} from './CapytorioBeltTransportLine';
 import {
   computeCapytorioBaseGroundReliefY,
   computeCapytorioOreHeightDeltaY,
@@ -982,6 +989,11 @@ export interface CapytorioMachine {
   _simBeltLineIdx?: number;
   _simSleepInCount?: number;
   _simSleepOutCount?: number;
+  // Runtime-only zero-GC power demand cache (populated in ensureMachineList; never serialized)
+  _cachedBasePowerMw?: number;
+  _cachedRequiresElectric?: boolean;
+  _cachedPowerType?: CapytorioMachineType;
+  _cachedPowerVariantId?: string;
   activeFuelItemId?: CapytorioItemId | null;
   circuitIsWorking?: boolean;
   circuitRecipeFinishedPulse?: boolean;
@@ -1002,11 +1014,13 @@ export interface CapytorioSimulationEfficiencyStats {
   pollutionRadiusTiles: number;
 }
 
-interface CapytorioBeltTransportLine {
+export interface CapytorioBeltTransportLine {
   /** Belt tiles ordered strictly downstream-to-upstream (index 0 is head/exit, last is tail/entry). */
   tiles: CapytorioMachine[];
   sleeping: boolean;
   idleTicks: number;
+  /** Factorio-style gap-encoded O(1) lane state + GPU steady-flow upload revision. */
+  gap: GapTransportLineState;
 }
 
 export interface CapytorioResourceTile {
@@ -3317,6 +3331,7 @@ export class CapytorioFactoryEngine {
   /** Contiguous downstream-to-upstream belt transport lines rebuilt on topologyRevision changes. */
   private beltTransportLines: CapytorioBeltTransportLine[] = [];
   private beltLinesTopoRev = -1;
+  private beltLinesGroundRev = -1;
   private lastBeltJamCount = 0;
   /** Belt/splitter/tunnel subset of machineStepList (same order) for dog belt-target scans. */
   private beltLikeStepList: CapytorioMachine[] = [];
@@ -3328,7 +3343,63 @@ export class CapytorioFactoryEngine {
   private machineListDirty = true;
   /** Enables Factorio-style entity & belt-line sleep/wake optimization (toggleable for parity tests). */
   public sleepWakeEnabled = true;
+  /** Enables Factorio-style gap-encoded O(1) TransportLine advancement (toggleable for parity tests). */
+  public useGapEncodedBelts = true;
   private simTickCounter = 0;
+  /** Monotonic simulation clock in seconds (pauses cleanly when simulation pauses; drives GPU belt-item shader). */
+  public simElapsedSec = 0;
+  private gapStepTopoRev = 0;
+  private readonly gapIsTileJammedFn = (m: CapytorioMachine): boolean =>
+    this.isMachineBeltTileJammed(m);
+  private readonly gapGetCurveFn = (m: CapytorioMachine): CapytorioBeltCurveShape =>
+    this.getCachedBeltCurveShape(m, this.gapStepTopoRev);
+  private readonly gapGetSlopeSpeedFn = (m: CapytorioMachine): number => {
+    const slopeRev = this.groundHeightRevision + this.gapStepTopoRev * 7;
+    if (m._cachedBeltSlopeRev !== slopeRev) {
+      const sInfo = this.getBeltTileSlopeInfo(m, this.beltSlopeScratch);
+      m._cachedBeltSlopeSpeedMult = sInfo.speedMult;
+      m._cachedBeltBucketGrowth01 = sInfo.bucketGrowth01;
+      m._cachedBeltSlopeRev = slopeRev;
+    }
+    return m._cachedBeltSlopeSpeedMult ?? 1.0;
+  };
+  private readonly gapBeltHooks: GapBeltHeadTransferHooks = {
+    simTickCounter: 0,
+    beltEndSpillEnabled: false,
+    getFrontTarget: (headTile) => headTile._cachedFrontTarget ?? undefined,
+    isContinuousFront: (headTile) => Boolean(headTile._cachedIsContinuousBeltFront),
+    getFrontCurve: (headTile) => headTile._cachedFrontCurve ?? 'straight',
+    getFrontSplitterSide: (headTile) => (headTile._cachedFrontSplitterSide === 1 ? 1 : 0),
+    computeSideLoadFeederLaneMax: (ft, gx, gz, lane, arcM, endFlush) =>
+      this.computeSideLoadFeederLaneMax(ft, gx, gz, lane, arcM, endFlush),
+    tryAcceptItemIntoTarget: (
+      target,
+      item,
+      fromGx,
+      fromGz,
+      lane,
+      carryoverProg,
+      fromInserter,
+      stackCount,
+      spoilage01,
+      sideRemainM
+    ) =>
+      this.tryAcceptItemIntoTarget(
+        target,
+        item,
+        fromGx,
+        fromGz,
+        lane,
+        carryoverProg,
+        fromInserter,
+        stackCount,
+        spoilage01,
+        sideRemainM
+      ),
+    wakeNeighborsAroundTile: (gx, gz, radius) => this.wakeNeighborsAroundTile(gx, gz, radius),
+    wakeMachineAndNeighbors: (m) => this.wakeMachineAndNeighbors(m),
+    allocBeltItemUid: () => this.nextBeltItemUid++,
+  };
   private lastAwakeMachineCount = 0;
   private lastSleepingMachineCount = 0;
   private lastAwakeBeltLineCount = 0;
@@ -6239,6 +6310,11 @@ export class CapytorioFactoryEngine {
     if (baseY !== undefined) {
       baseFlags = this.baseTerrainFlagsCache.get(key) ?? 0;
     } else {
+      const chunkBaseY = sampleCapytorioChunkBaseHeightAt(ix, iz, this.surfaceId);
+      if (chunkBaseY === chunkBaseY) {
+        baseY = chunkBaseY;
+        this.baseTerrainHeightCache.set(key, baseY);
+      } else {
       const fastTerrace = sampleCapytorioFastUniformTerraceAt(ix, iz);
       if (fastTerrace >= 0) {
         const seed = getActiveCapytorioMapGen().seed;
@@ -6377,6 +6453,7 @@ export class CapytorioFactoryEngine {
         if (baseFlags !== 0) {
           this.baseTerrainFlagsCache.set(key, baseFlags);
         }
+      }
       }
     }
 
@@ -18515,6 +18592,7 @@ export class CapytorioFactoryEngine {
     for (const m of this.machines.values()) {
       m._simAwake = true;
       m._simIdleTicks = 0;
+      primeCapytorioMachinePowerCache(m);
       this.machineStepList.push(m);
       if (
         m.type === 'drill' ||
@@ -18753,8 +18831,11 @@ export class CapytorioFactoryEngine {
    * seamlessly across adjacent belts in a single tick, while empty or backed-up lines sleep in O(1).
    */
   private ensureBeltTransportLines(topoRev: number): void {
-    if (this.beltLinesTopoRev === topoRev) return;
+    const groundRev = this.groundHeightRevision;
+    if (this.beltLinesTopoRev === topoRev && this.beltLinesGroundRev === groundRev) return;
     this.beltLinesTopoRev = topoRev;
+    this.beltLinesGroundRev = groundRev;
+    this.gapStepTopoRev = topoRev;
     this.beltTransportLines.length = 0;
 
     // 1. Resolve cached front targets and in-degree for every belt tile
@@ -18814,12 +18895,19 @@ export class CapytorioFactoryEngine {
       m._simTopoRev = topoRev;
 
       if (continuous && ft && ft.type === 'belt') {
-        const nextCount = (inFeedCount.get(ft.id) ?? 0) + 1;
-        inFeedCount.set(ft.id, nextCount);
-        if (nextCount === 1) {
-          singleBackFeeder.set(ft.id, m);
-        } else {
-          singleBackFeeder.delete(ft.id);
+        // Segment chains cleanly across belt-tier or terrain-slope speed changes while keeping
+        // `_cachedIsContinuousBeltFront = true` so cross-segment handoffs remain seamless.
+        const sameSpeedChain =
+          Math.abs((m.tierMult ?? 1.0) - (ft.tierMult ?? 1.0)) <= 1e-4 &&
+          Math.abs(this.gapGetSlopeSpeedFn(m) - this.gapGetSlopeSpeedFn(ft)) <= 1e-4;
+        if (sameSpeedChain) {
+          const nextCount = (inFeedCount.get(ft.id) ?? 0) + 1;
+          inFeedCount.set(ft.id, nextCount);
+          if (nextCount === 1) {
+            singleBackFeeder.set(ft.id, m);
+          } else {
+            singleBackFeeder.delete(ft.id);
+          }
         }
       }
     }
@@ -18843,6 +18931,7 @@ export class CapytorioFactoryEngine {
         tiles,
         sleeping: false,
         idleTicks: 0,
+        gap: new GapTransportLineState(tiles),
       });
     };
 
@@ -18854,7 +18943,7 @@ export class CapytorioFactoryEngine {
         ft !== null &&
         ft !== undefined &&
         ft.type === 'belt' &&
-        (inFeedCount.get(ft.id) ?? 0) === 1;
+        singleBackFeeder.get(ft.id) === m;
       if (!feedsContinuousChain) {
         traceChain(m);
       }
@@ -18868,6 +18957,13 @@ export class CapytorioFactoryEngine {
     }
   }
 
+  /** Returns compiled contiguous BeltTransportLines (ensuring topology sync) for GPU belt rendering & tests. */
+  public getBeltTransportLines(): readonly CapytorioBeltTransportLine[] {
+    this.ensureMachineList();
+    this.ensureBeltTransportLines(this.topologyRevision);
+    return this.beltTransportLines;
+  }
+
   private stepBeltTransportLines(
     clampedDt: number,
     beltRate: number,
@@ -18878,6 +18974,9 @@ export class CapytorioFactoryEngine {
     let awakeBeltTiles = 0;
     let awakeLines = 0;
     const lines = this.beltTransportLines;
+    this.gapStepTopoRev = topoRev;
+    this.gapBeltHooks.simTickCounter = this.simTickCounter;
+    this.gapBeltHooks.beltEndSpillEnabled = this.beltEndSpillEnabled;
 
     // Wake all belt lines immediately whenever dog belt-jamming state changes (e.g. jam clears or Peaceful toggles)
     const currentBeltJamCount = this.sausageDogSystem
@@ -18888,6 +18987,7 @@ export class CapytorioFactoryEngine {
       for (let li = 0; li < lines.length; li++) {
         lines[li].sleeping = false;
         lines[li].idleTicks = 0;
+        lines[li].gap.markExternalMutation();
       }
     }
 
@@ -18898,9 +18998,45 @@ export class CapytorioFactoryEngine {
         line.sleeping &&
         ((li + this.simTickCounter) & 31) !== 0
       ) {
-        continue;
+        // O(1) guard: if external code pushed directly onto an empty sleeping head tile, wake immediately
+        if (
+          line.gap.syncedItemTotal !== 0 ||
+          line.tiles.length === 0 ||
+          line.tiles[0].beltItems.length === 0
+        ) {
+          continue;
+        }
+        line.sleeping = false;
+        line.idleTicks = 0;
       }
       awakeLines++;
+
+      if (this.useGapEncodedBelts) {
+        const gapRes = stepGapEncodedTransportLine(
+          line.gap,
+          clampedDt,
+          beltRate,
+          this.simElapsedSec,
+          hasActiveDogs,
+          this.gapIsTileJammedFn,
+          this.gapGetSlopeSpeedFn,
+          this.gapGetCurveFn,
+          this.gapBeltHooks
+        );
+        if (gapRes.handled) {
+          awakeBeltTiles += gapRes.awakeBeltTiles;
+          if (gapRes.lineActive) {
+            line.sleeping = false;
+            line.idleTicks = 0;
+          } else if (this.sleepWakeEnabled) {
+            line.idleTicks++;
+            if (line.idleTicks >= 2) {
+              line.sleeping = true;
+            }
+          }
+          continue;
+        }
+      }
 
       const tiles = line.tiles;
       let lineActive = false;
@@ -21181,6 +21317,7 @@ export class CapytorioFactoryEngine {
     profSubEnd('capy_sim_circuit_bots');
     profSubStart('capy_sim_machines');
     this.simTickCounter = (this.simTickCounter + 1) >>> 0;
+    this.simElapsedSec += clampedDt;
     const hasActiveDogs =
       this.sausageDogsEnabled && (this.sausageDogSystem?.getActiveDogs().length ?? 0) > 0;
 
