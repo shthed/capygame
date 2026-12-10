@@ -34,7 +34,8 @@ export type ParsedPrMarkdownBlock =
   | { kind: 'paragraph'; text: string }
   | { kind: 'list'; ordered: boolean; items: ParsedPrListItem[] }
   | { kind: 'code'; language: string; code: string }
-  | { kind: 'quote'; text: string };
+  | { kind: 'quote'; text: string }
+  | { kind: 'details'; summary: string; blocks: ParsedPrMarkdownBlock[] };
 
 export interface ParsedPrSection {
   id: string;
@@ -162,17 +163,143 @@ function parseListLine(line: string): {
   return null;
 }
 
-function parseSectionBlocks(rawMarkdown: string, sectionId: string): ParsedPrMarkdownBlock[] {
+const DETAILS_OPEN_RE = /^<details(?:\s+[^>]*)?>(.*)$/i;
+const SUMMARY_BLOCK_RE = /<summary(?:\s+[^>]*)?>([\s\S]*?)<\/summary>/i;
+
+function stripInlineCode(text: string): string {
+  return text.replace(/`[^`\n]*`/g, '');
+}
+
+function countTagMatches(line: string, pattern: RegExp): number {
+  const matches = stripInlineCode(line).match(pattern);
+  return matches ? matches.length : 0;
+}
+
+/**
+ * Finds the start index of the first `</details>` tag outside inline backtick code spans,
+ * returning -1 if none exists.
+ */
+function findClosingDetailsIndex(text: string): number {
+  let inCode = false;
+  const lower = text.toLowerCase();
+  const needle = '</details>';
+  for (let idx = 0; idx < text.length; idx++) {
+    if (text[idx] === '`') {
+      inCode = !inCode;
+      continue;
+    }
+    if (!inCode && lower.startsWith(needle, idx)) {
+      return idx;
+    }
+  }
+  return -1;
+}
+
+function parseSectionBlocks(
+  rawMarkdown: string,
+  sectionId: string,
+  depth: number = 0
+): ParsedPrMarkdownBlock[] {
   const lines = rawMarkdown.replace(/\r\n?/g, '\n').split('\n');
   const blocks: ParsedPrMarkdownBlock[] = [];
   let i = 0;
   let itemSeq = 0;
+  let detailsSeq = 0;
 
   while (i < lines.length) {
     const rawLine = lines[i];
     const trimmed = rawLine.trim();
 
     if (!trimmed) {
+      i++;
+      continue;
+    }
+
+    // Collapsible <details><summary>...</summary>...</details> disclosure block
+    const detailsOpenMatch = DETAILS_OPEN_RE.exec(trimmed);
+    if (detailsOpenMatch) {
+      if (depth >= 4) {
+        i++;
+        continue;
+      }
+      detailsSeq++;
+      const remainder = detailsOpenMatch[1] || '';
+      const collectedLines: string[] = [];
+      let nestedDepth = 1;
+      let innerFence = false;
+
+      if (remainder) {
+        const closeIdx = findClosingDetailsIndex(remainder);
+        if (
+          closeIdx !== -1 &&
+          countTagMatches(remainder.slice(0, closeIdx), /<details(?:\s+[^>]*)?>/gi) === 0
+        ) {
+          collectedLines.push(remainder.slice(0, closeIdx));
+          nestedDepth = 0;
+        } else {
+          collectedLines.push(remainder);
+          nestedDepth += countTagMatches(remainder, /<details(?:\s+[^>]*)?>/gi);
+          nestedDepth -= countTagMatches(remainder, /<\/details>/gi);
+        }
+      }
+      i++;
+
+      while (i < lines.length && nestedDepth > 0) {
+        const dLine = lines[i];
+        const dTrim = dLine.trim();
+        if (/^```/.test(dTrim)) {
+          innerFence = !innerFence;
+          collectedLines.push(dLine);
+          i++;
+          continue;
+        }
+        if (!innerFence) {
+          const opens = countTagMatches(dLine, /<details(?:\s+[^>]*)?>/gi);
+          const closes = countTagMatches(dLine, /<\/details>/gi);
+          if (closes > 0 && nestedDepth + opens - closes <= 0) {
+            const closeIdx = findClosingDetailsIndex(dLine);
+            const beforeClose = closeIdx !== -1 ? dLine.slice(0, closeIdx) : '';
+            if (beforeClose.trim()) {
+              collectedLines.push(beforeClose);
+            }
+            nestedDepth = 0;
+            i++;
+            break;
+          }
+          nestedDepth += opens - closes;
+        }
+        collectedLines.push(dLine);
+        i++;
+      }
+
+      const rawInner = collectedLines.join('\n').trim();
+      let summary = 'Details';
+      let contentMarkdown = rawInner;
+      const summaryMatch = SUMMARY_BLOCK_RE.exec(rawInner);
+      if (summaryMatch) {
+        const cleanSummary = summaryMatch[1]
+          .replace(/<[^>]+>/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (cleanSummary) {
+          summary = cleanSummary;
+        }
+        contentMarkdown = (
+          rawInner.slice(0, summaryMatch.index) +
+          rawInner.slice(summaryMatch.index + summaryMatch[0].length)
+        ).trim();
+      }
+      const innerBlocks = contentMarkdown
+        ? parseSectionBlocks(contentMarkdown, `${sectionId}-details-${detailsSeq}`, depth + 1)
+        : [];
+      if (innerBlocks.length > 0) {
+        blocks.push({ kind: 'details', summary, blocks: innerBlocks });
+      }
+      continue;
+    }
+
+    // Stray closing </details> tag
+    if (/^<\/details>\s*$/i.test(trimmed)) {
       i++;
       continue;
     }
@@ -192,8 +319,8 @@ function parseSectionBlocks(rawMarkdown: string, sectionId: string): ParsedPrMar
       continue;
     }
 
-    // Subheading (### or ####)
-    const headingMatch = /^(#{3,6})\s+(.*)$/.exec(trimmed);
+    // Heading (# through ######)
+    const headingMatch = /^(#{1,6})\s+(.*)$/.exec(trimmed);
     if (headingMatch) {
       blocks.push({
         kind: 'heading',
@@ -303,8 +430,10 @@ function parseSectionBlocks(rawMarkdown: string, sectionId: string): ParsedPrMar
       if (
         !pTrim ||
         /^```/.test(pTrim) ||
-        /^#{2,6}\s+/.test(pTrim) ||
+        /^#{1,6}\s+/.test(pTrim) ||
         pTrim.startsWith('>') ||
+        DETAILS_OPEN_RE.test(pTrim) ||
+        /^<\/details>\s*$/i.test(pTrim) ||
         /^(?:---+|\*\*\*+|___+)$/.test(pTrim) ||
         parseListLine(pLine) !== null
       ) {
@@ -315,6 +444,8 @@ function parseSectionBlocks(rawMarkdown: string, sectionId: string): ParsedPrMar
     }
     if (paraLines.length > 0) {
       blocks.push({ kind: 'paragraph', text: paraLines.join(' ') });
+    } else {
+      i++;
     }
   }
 
@@ -342,6 +473,7 @@ export function parsePrPreviewMarkdown(body: string): ParsedPrPreviewDocument {
   const rawSections: RawSection[] = [];
   let current: RawSection | null = null;
   let inFence = false;
+  let detailsDepth = 0;
 
   for (const line of lines) {
     const trimmed = line.trim();
@@ -349,7 +481,7 @@ export function parsePrPreviewMarkdown(body: string): ParsedPrPreviewDocument {
       inFence = !inFence;
     }
 
-    if (!inFence && !current) {
+    if (!inFence && !current && detailsDepth === 0) {
       const previewMatch = LIVE_PREVIEW_LINE_RE.exec(trimmed);
       if (previewMatch) {
         livePreviewUrl = sanitizeExternalPrUrl(previewMatch[2] || previewMatch[3]);
@@ -357,7 +489,7 @@ export function parsePrPreviewMarkdown(body: string): ParsedPrPreviewDocument {
       }
     }
 
-    if (!inFence) {
+    if (!inFence && detailsDepth === 0) {
       const h2Match = /^(#{1,2})\s+(.*)$/.exec(trimmed);
       if (h2Match) {
         current = {
@@ -368,6 +500,15 @@ export function parsePrPreviewMarkdown(body: string): ParsedPrPreviewDocument {
         rawSections.push(current);
         continue;
       }
+    }
+
+    if (!inFence) {
+      detailsDepth = Math.max(
+        0,
+        detailsDepth +
+          countTagMatches(line, /<details(?:\s+[^>]*)?>/gi) -
+          countTagMatches(line, /<\/details>/gi)
+      );
     }
 
     if (!current) {

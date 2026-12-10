@@ -2549,6 +2549,35 @@ test('pr-review-gate.yml enforces strict 100% AI readiness auto-merge, fork bloc
   assert.ok(gateWf.includes("pr.head?.repo?.full_name === `${owner}/${repo}`"), 'must restrict auto-merge to same-repo PRs');
   assert.ok(gateWf.includes("labelNames.has('review:owner-required')"), 'must support explicit human intervention hold via review:owner-required');
   assert.ok(gateWf.includes('PR Readiness Score:'), 'must require 100% PR Readiness Score');
+  assert.ok(
+    gateWf.includes('hasUnwrappedModifiedFiles') &&
+      gateWf.includes('hasModifiedFilesBeforeReadiness') &&
+      gateWf.includes(".replace(/`[^`\\n]*`/g, '')"),
+    'must require Modified Files to be hidden inside <details> at the end after PR Readiness Score'
+  );
+  // Behavioral check: inline-code `<details>` before a bare `### Modified Files` must not bypass detection
+  const sampleBypassBody = [
+    '## Summary',
+    '- Mention `<details>` inline.',
+    '### Modified Files',
+    '- foo.ts',
+    '## Human Testing',
+    '1. Test.',
+    '### PR Readiness Score: 100%',
+    '<details>',
+    '<summary>PR Readiness Checklist</summary>',
+    '- **100%** — ok',
+    '</details>',
+  ].join('\n');
+  const strippedBypass = sampleBypassBody
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/`[^`\n]*`/g, '')
+    .replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, '');
+  assert.equal(
+    /^#{1,4}\s+Modified Files\b/mi.test(strippedBypass),
+    true,
+    'Inline-code `<details>` must not hide a bare ### Modified Files heading from review-gate'
+  );
   assert.ok(gateWf.includes('github.rest.pulls.merge'), 'must auto-merge 100% ready PRs as github-actions[bot]');
   assert.ok(
     gateWf.includes("safeDispatch('deploy-branch.yml'") &&
@@ -2586,6 +2615,10 @@ test('pr-review-gate.yml enforces strict 100% AI readiness auto-merge, fork bloc
   assert.ok(agentsSrc.includes('pr-review-gate.yml'), 'AGENTS.md must document pr-review-gate.yml');
   assert.ok(agentsSrc.includes('review:owner-required'), 'AGENTS.md must document review:owner-required hold');
   assert.ok(agentsSrc.includes('PR Readiness Score:'), 'AGENTS.md must document PR Readiness Score');
+  assert.ok(
+    agentsSrc.includes('<details><summary>Modified Files</summary>'),
+    'AGENTS.md must document hiding Modified Files behind a <details> tag'
+  );
   assert.ok(
     agentsSrc.includes('ec566d37-5975-45ad-93ae-80e6e32daaa5'),
     'AGENTS.md must document Antigravity session links on PRs'

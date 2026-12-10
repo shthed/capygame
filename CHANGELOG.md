@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.116.1] - 2026-12-10 ([#181](https://github.com/shthed/capygame/pull/181))
+
+- **Cleaner collapsible sections in Capypedia PR previews:** Pull request preview guides inside Capypedia now render expandable disclosure sections (such as Modified Files and readiness checklists) as neat click-to-expand panels instead of raw markup, keeping the Human Testing checklist focused and easier to scan. *(Est. ~2h by hand / ~8m AI)*
+
 ## [1.116.0] - 2026-12-10 ([#180](https://github.com/shthed/capygame/pull/180))
 
 - **Silky-smooth panning across huge factories & forests:** Trees, ore patches, and ground props now stream cleanly in cached map sectors across a few frames as you pan and zoom instead of freezing the camera during large view jumps, while fluid pipes, heat pipes, and copper power wires only rebuild when your layout or fill levels actually change. See [Capytorio Reference](./CAPYTORIO.md) for details. *(Est. ~2d by hand / ~20m AI)*
