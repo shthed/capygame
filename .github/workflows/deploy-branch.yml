@@ -193,6 +193,20 @@ jobs:
           cache: 'npm'
           cache-dependency-path: package-lock.json
 
+      - name: Install dependencies
+        if: steps.target.outputs.skip != 'true'
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Cache TypeScript, V8 compile & unit timing caches
+        if: steps.target.outputs.skip != 'true'
+        uses: actions/cache@v4
+        with:
+          path: node_modules/.cache
+          key: capygame-ci-cache-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            capygame-ci-cache-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-
+            capygame-ci-cache-${{ runner.os }}-
+
       - name: Build, lint & fast CI test CapyGame
         if: steps.target.outputs.skip != 'true'
         env:
@@ -200,10 +214,11 @@ jobs:
           VITE_GA_MEASUREMENT_ID: ${{ vars.VITE_GA_MEASUREMENT_ID }}
           PR_CHANGED_FILES_PATH: ${{ steps.target.outputs.pr_changed_files_path }}
           RUN_FULL_TESTS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_full_tests && 'true' || 'false' }}
+          NODE_COMPILE_CACHE: ${{ github.workspace }}/node_modules/.cache/capygame-node-compile-cache
         run: |
           set -euo pipefail
-          npm ci --prefer-offline --no-audit --no-fund
-          npm run lint &
+          mkdir -p node_modules/.cache
+          npm run lint -- --incremental --tsBuildInfoFile node_modules/.cache/capygame-tsc.tsbuildinfo &
           PID_LINT=$!
           if [ "${RUN_FULL_TESTS}" = "true" ]; then
             npm run test:unit &
@@ -213,17 +228,23 @@ jobs:
             npm run test:ci -- --smoke &
           fi
           PID_TEST=$!
+          (
+            export CAPY_SKIP_CATALOG_MANIFEST=1
+            npm run build:vite
+            npm run verify:playstore
+            npm run test:pwa
+          ) &
+          PID_BUILD=$!
           LINT_STATUS=0
           wait "$PID_LINT" || LINT_STATUS=$?
           TEST_STATUS=0
           wait "$PID_TEST" || TEST_STATUS=$?
-          if [ "$LINT_STATUS" -ne 0 ] || [ "$TEST_STATUS" -ne 0 ]; then
-            echo "::error::Parallel CI checks failed (lint=${LINT_STATUS}, tests=${TEST_STATUS})"
+          BUILD_STATUS=0
+          wait "$PID_BUILD" || BUILD_STATUS=$?
+          if [ "$LINT_STATUS" -ne 0 ] || [ "$TEST_STATUS" -ne 0 ] || [ "$BUILD_STATUS" -ne 0 ]; then
+            echo "::error::Parallel CI checks failed (lint=${LINT_STATUS}, tests=${TEST_STATUS}, build=${BUILD_STATUS})"
             exit 1
           fi
-          npm run build:vite
-          npm run verify:playstore
-          npm run test:pwa
 
       - name: Stage build artifacts
         if: steps.target.outputs.skip != 'true'

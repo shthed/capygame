@@ -32,7 +32,9 @@ const payload = JSON.stringify({
 
 const prev = fs.existsSync(OUT_PATH) ? fs.readFileSync(OUT_PATH, 'utf8') : '';
 if (prev !== payload) {
-  fs.writeFileSync(OUT_PATH, payload, 'utf8');
+  const tmpPath = `${OUT_PATH}.${process.pid}.tmp`;
+  fs.writeFileSync(tmpPath, payload, 'utf8');
+  fs.renameSync(tmpPath, OUT_PATH);
 }
 console.log(
   `[catalog-manifest] Built ${path.relative(process.cwd(), OUT_PATH)} (${(payload.length / 1024).toFixed(1)} KB, ${catalog.recipes.length} recipes, ${catalog.techs.length} techs)`

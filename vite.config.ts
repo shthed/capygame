@@ -35,6 +35,9 @@ function capytorioCatalogManifestPlugin(): Plugin {
       built = true;
       const dataDir = path.resolve(process.cwd(), 'public/data/capytorio');
       const manifestPath = path.join(dataDir, 'catalog-manifest.json');
+      if (process.env.CAPY_SKIP_CATALOG_MANIFEST === '1' && fs.existsSync(manifestPath)) {
+        return;
+      }
       const tsxCli = path.resolve(process.cwd(), 'node_modules/tsx/dist/cli.mjs');
       const scriptPath = path.resolve(process.cwd(), 'scripts/build-capytorio-catalog-manifest.mjs');
       if (isCatalogManifestFresh(manifestPath, dataDir, scriptPath)) {
@@ -204,9 +207,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.117.1';
+      : '1.117.2';
   } catch {
-    return '1.117.1';
+    return '1.117.2';
   }
 })();
 

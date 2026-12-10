@@ -1130,7 +1130,7 @@ test('Custom map seed preserved across space_platform_1 founding (both options a
   }
 });
 
-test('Multi-seed real-seed Lab delivery (421337, 42, 101): Stage 4->5 dual-lane T-merger adoption, Stage 6 ambient-drift Lab delivery & Stage 3 Blue coexistence', () => {
+test('Multi-seed real-seed Lab delivery (421337, 42, 101): Stage 4->5 dual-lane T-merger adoption and Stage 6 ambient-drift Lab delivery', () => {
   try {
     const seeds = [421337, 42, 101] as const;
 
@@ -1290,8 +1290,13 @@ test('Multi-seed real-seed Lab delivery (421337, 42, 101): Stage 4->5 dual-lane 
       assert.equal(univ.getSurfaceEngine('space_platform_1')!.freeBuildMode, false, `Seed ${seed} platEngine.freeBuildMode must stay false`);
       assert.equal(getActiveCapytorioMapGen().seed, seed, `Seed ${seed} active MapGen seed must be preserved across space_platform_1 founding`);
     }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
 
-    // C. Stage 6 coexistence with pre-existing live Stage 3 Blue Science belt (inline back-feeder AND perpendicular arrival)
+test('Stage 6 coexistence with pre-existing live Stage 3 Blue Science belt (inline and perpendicular arrivals)', () => {
+  try {
     for (const blueMode of ['inline', 'perpendicular'] as const) {
       const engineCoex = createSurfaceEngine(421337);
       const { labAnchors } = stagePowered8PackLabsAndStarterAnchor(engineCoex);
@@ -2042,10 +2047,11 @@ test('Stage 6 pure ambient asteroid drift at 4x speed (dt=0.25) on default seed 
   }
 });
 
-test('Stage 4/5 regression: zero Stage 5 fluid-mixing pipe failures, Acid->PU branching, sulfuric_acid Solid In power, and Stage 4 seed 2026 electric_furnace power across 8 seeds', () => {
+function runStage4And5FluidMixingAndPowerRegression(
+  stage4And5Seeds: readonly number[],
+  standaloneStage5Seeds: readonly number[]
+): void {
   try {
-    const allSeeds = [421337, 42, 101, 777, 2026, 1337, 8888, 31415] as const;
-
     const assertStage5LiveExecution = (seed: number, runStage4First: boolean): void => {
       const engine = createSurfaceEngine(seed);
       const { labAnchors } = stagePowered8PackLabsAndStarterAnchor(engine);
@@ -2184,17 +2190,27 @@ test('Stage 4/5 regression: zero Stage 5 fluid-mixing pipe failures, Acid->PU br
       );
     };
 
-    // Full Stage 4 -> Stage 5 across all 8 seeds (including unseen seeds 1337, 8888, 31415)
-    for (const seed of allSeeds) {
+    for (const seed of stage4And5Seeds) {
       assertStage5LiveExecution(seed, true);
     }
-    // Standalone Stage 5 across previously failing seeds (421337, 42, 2026, 31415)
-    for (const seed of [421337, 42, 2026, 31415] as const) {
+    for (const seed of standaloneStage5Seeds) {
       assertStage5LiveExecution(seed, false);
     }
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }
+}
+
+test('Stage 4/5 regression (core 4 seeds): zero Stage 5 fluid-mixing pipe failures, Acid->PU branching, sulfuric_acid Solid In power, and Stage 4 seed 2026 electric_furnace power', () => {
+  runStage4And5FluidMixingAndPowerRegression([421337, 42, 101, 2026], []);
+});
+
+test('Stage 4/5 regression (extended 4 seeds): zero Stage 5 fluid-mixing pipe failures, Acid->PU branching, and sulfuric_acid Solid In power', () => {
+  runStage4And5FluidMixingAndPowerRegression([777, 1337, 8888, 31415], []);
+});
+
+test('Stage 5 standalone regression (4 seeds): zero fluid-mixing pipe failures, Acid->PU branching, and sulfuric_acid Solid In power without Stage 4', () => {
+  runStage4And5FluidMixingAndPowerRegression([], [421337, 42, 2026, 31415]);
 });
 
 test('Stage 6 regression: seed 777 with 16 solar panels @ 4x speed (dt=0.25, ambient drift, freeBuildMode=false) powers Landing Pad unload inserter (sat >= 0.99) and delivers space_science_pack before 240s', () => {
