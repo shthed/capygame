@@ -1136,7 +1136,11 @@ test('CI workflows run lint and fast test:ci concurrently with strict exit-code 
     const wf = fs.readFileSync(wfPath, 'utf8');
     assert.equal(/^\t/m.test(wf), false, `${relPath} must not contain tab indentation`);
     assert.ok(wf.includes('set -euo pipefail'), `${relPath} must enable set -euo pipefail`);
-    assert.match(wf, /npm run lint &\s*\n\s*PID_LINT=\$!/, `${relPath} must background npm run lint`);
+    assert.match(
+      wf,
+      /npm run lint(?:\s+--[^\n&]*)?\s+&\s*\n\s*PID_LINT=\$!/,
+      `${relPath} must background npm run lint`
+    );
     assert.match(
       wf,
       /npm run test:ci[\s\S]*?PID_TEST=\$!/,
@@ -1152,11 +1156,24 @@ test('CI workflows run lint and fast test:ci concurrently with strict exit-code 
       /TEST_STATUS=0\s*\n\s*wait "\$PID_TEST" \|\| TEST_STATUS=\$\?/,
       `${relPath} must explicitly capture PID_TEST exit code`
     );
-    assert.match(
-      wf,
-      /if \[ "\$LINT_STATUS" -ne 0 \] \|\| \[ "\$TEST_STATUS" -ne 0 \]; then[\s\S]*?exit 1\s*\n\s*fi/,
-      `${relPath} must fail the job if either parallel check exits non-zero`
-    );
+    if (wf.includes('PID_BUILD=$!')) {
+      assert.match(
+        wf,
+        /BUILD_STATUS=0\s*\n\s*wait "\$PID_BUILD" \|\| BUILD_STATUS=\$\?/,
+        `${relPath} must explicitly capture PID_BUILD exit code`
+      );
+      assert.match(
+        wf,
+        /if \[ "\$LINT_STATUS" -ne 0 \] \|\| \[ "\$TEST_STATUS" -ne 0 \] \|\| \[ "\$BUILD_STATUS" -ne 0 \]; then[\s\S]*?exit 1\s*\n\s*fi/,
+        `${relPath} must fail the job if lint, tests, or parallel build exits non-zero`
+      );
+    } else {
+      assert.match(
+        wf,
+        /if \[ "\$LINT_STATUS" -ne 0 \] \|\| \[ "\$TEST_STATUS" -ne 0 \]; then[\s\S]*?exit 1\s*\n\s*fi/,
+        `${relPath} must fail the job if either parallel check exits non-zero`
+      );
+    }
     assert.match(wf, /^\s+npm run build:vite\s*$/m, `${relPath} must run npm run build:vite`);
     assert.equal(
       /^\s+npm run build\s*$/m.test(wf),
