@@ -911,13 +911,6 @@ test('PR Preview Capypedia entry: resolves GitHub repo/URL, parses Human Testing
     '',
     'Adds an **in-game** PR testing guide inside `Capypedia`.',
     '',
-    '<details>',
-    '<summary>Modified Files</summary>',
-    '',
-    '- [CapytorioPediaView.tsx](https://github.com/example-owner/capygame/blob/abc/src/CapytorioPediaView.tsx)',
-    '',
-    '</details>',
-    '',
     '## Human Testing',
     '',
     '1. Open **Capypedia** and click the `v1.50.0` or `PR #53` badge.',
@@ -934,6 +927,13 @@ test('PR Preview Capypedia entry: resolves GitHub repo/URL, parses Human Testing
     '',
     '</details>',
     '',
+    '<details>',
+    '<summary>Modified Files</summary>',
+    '',
+    '- [CapytorioPediaView.tsx](https://github.com/example-owner/capygame/blob/abc/src/CapytorioPediaView.tsx)',
+    '',
+    '</details>',
+    '',
     '## Verification',
     '',
     '- `npm run lint` passed',
@@ -944,28 +944,30 @@ test('PR Preview Capypedia entry: resolves GitHub repo/URL, parses Human Testing
   assert.ok(parsed.humanTestingSection, 'Must extract ## Human Testing section');
   assert.equal(parsed.humanTestingSection.heading, 'Human Testing');
   assert.ok(parsed.summarySection, 'Must extract ## Summary section');
-  const modifiedFilesDetails = parsed.summarySection.blocks.find((b) => b.kind === 'details');
-  assert.ok(
-    modifiedFilesDetails && modifiedFilesDetails.kind === 'details',
-    'Must parse <details><summary>Modified Files</summary>...</details> into a collapsible details block'
+  const humanDetailsBlocks = parsed.humanTestingSection.blocks.filter((b) => b.kind === 'details');
+  assert.equal(
+    humanDetailsBlocks.length,
+    2,
+    'Must parse both PR Readiness Checklist and trailing Modified Files <details> blocks'
   );
-  assert.equal(modifiedFilesDetails.summary, 'Modified Files');
+  const readinessDetails = humanDetailsBlocks.find((b) => b.summary === 'PR Readiness Checklist');
+  assert.ok(readinessDetails, 'Must parse PR Readiness Checklist <details> block cleanly');
+  const modifiedFilesDetails = humanDetailsBlocks.find((b) => b.summary === 'Modified Files');
+  assert.ok(
+    modifiedFilesDetails,
+    'Must parse trailing <details><summary>Modified Files</summary>...</details> block cleanly'
+  );
   const modifiedFilesList = modifiedFilesDetails.blocks.find((b) => b.kind === 'list');
   assert.ok(
     modifiedFilesList && modifiedFilesList.kind === 'list' && modifiedFilesList.items.length === 1,
     'Modified Files details block must preserve nested file link list'
   );
   assert.equal(
-    parsed.summarySection.blocks.some(
+    parsed.humanTestingSection.blocks.some(
       (b) => b.kind === 'paragraph' && /<\/?(?:details|summary)\b/i.test(b.text)
     ),
     false,
     'Raw <details>/<summary> HTML tags must not leak into paragraph blocks'
-  );
-  const readinessDetails = parsed.humanTestingSection.blocks.find((b) => b.kind === 'details');
-  assert.ok(
-    readinessDetails && readinessDetails.kind === 'details' && readinessDetails.summary === 'PR Readiness Checklist',
-    'Must parse PR Readiness Checklist <details> block cleanly'
   );
   assert.equal(parsed.otherSections.length, 1);
   assert.equal(parsed.otherSections[0].heading, 'Verification');

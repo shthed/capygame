@@ -2550,8 +2550,10 @@ test('pr-review-gate.yml enforces strict 100% AI readiness auto-merge, fork bloc
   assert.ok(gateWf.includes("labelNames.has('review:owner-required')"), 'must support explicit human intervention hold via review:owner-required');
   assert.ok(gateWf.includes('PR Readiness Score:'), 'must require 100% PR Readiness Score');
   assert.ok(
-    gateWf.includes('hasUnwrappedModifiedFiles') && gateWf.includes(".replace(/`[^`\\n]*`/g, '')"),
-    'must require Modified Files to be hidden inside <details> after stripping inline code spans'
+    gateWf.includes('hasUnwrappedModifiedFiles') &&
+      gateWf.includes('hasModifiedFilesBeforeReadiness') &&
+      gateWf.includes(".replace(/`[^`\\n]*`/g, '')"),
+    'must require Modified Files to be hidden inside <details> at the end after PR Readiness Score'
   );
   // Behavioral check: inline-code `<details>` before a bare `### Modified Files` must not bypass detection
   const sampleBypassBody = [

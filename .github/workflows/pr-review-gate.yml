@@ -239,6 +239,7 @@ jobs:
       needs.ai-review.result != 'failure' &&
       needs.ai-review.result != 'cancelled' &&
       github.repository == 'shthed/capygame' &&
+      (github.event_name != 'workflow_dispatch' || github.event.inputs.pr_number != 'normalize-all-modified-files') &&
       (github.event_name == 'workflow_dispatch' ||
         (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'pull_request') ||
         (github.actor != 'dependabot[bot]' &&
@@ -407,14 +408,21 @@ jobs:
             const title = String(pr.title || '');
             const rawBody = String(pr.body || '');
             const strippedBody = rawBody.replace(/```[\s\S]*?```/g, '');
-            const strippedWithoutDetails = strippedBody
-              .replace(/`[^`\n]*`/g, '')
-              .replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, '');
+            const strippedInline = strippedBody.replace(/`[^`\n]*`/g, '');
+            const strippedWithoutDetails = strippedInline.replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, '');
             const hasSummary = /^##\s+Summary\b/m.test(strippedBody);
             const hasHumanTesting = /^##\s+Human Testing\b/m.test(strippedBody);
             const hasUnwrappedModifiedFiles = /^#{1,4}\s+Modified Files\b/mi.test(strippedWithoutDetails);
             const readinessMatch = strippedBody.match(/^###\s+PR Readiness Score:\s*(\d{1,3})%\s*$/m);
             const readinessScore = readinessMatch ? Number(readinessMatch[1]) : null;
+            const readinessInlineMatch = strippedInline.match(/^###\s+PR Readiness Score:\s*(\d{1,3})%\s*$/m);
+            const modifiedDetailsMatch = strippedInline.match(
+              /<details\b[^>]*>\s*<summary\b[^>]*>\s*Modified Files\b/i
+            );
+            const hasModifiedFilesBeforeReadiness =
+              Boolean(readinessInlineMatch) &&
+              Boolean(modifiedDetailsMatch) &&
+              modifiedDetailsMatch.index < readinessInlineMatch.index;
             const hasSub100Bullet = /^-\s+\*\*(\d{1,2})%\*\*/m.test(strippedBody);
             const hasUncheckedTask = /^\s*-\s+\[\s\]\s+/m.test(strippedBody);
             const hasVersionInTitle = /\bv?\d+\.\d+\.\d+\b/i.test(title);
@@ -430,6 +438,9 @@ jobs:
             if (!hasHumanTesting) blockers.push('Missing `## Human Testing` section');
             if (hasUnwrappedModifiedFiles) {
               blockers.push('Hide `Modified Files` inside `<details><summary>Modified Files</summary>...</details>`');
+            }
+            if (hasModifiedFilesBeforeReadiness) {
+              blockers.push('Move `<details><summary>Modified Files</summary>...</details>` to the end of the PR description (after `PR Readiness Score`)');
             }
             if (readinessScore !== 100) blockers.push('Missing `### PR Readiness Score: 100%`');
             if (hasSub100Bullet) blockers.push('PR Readiness Checklist contains `< 100%` item');
@@ -474,7 +485,7 @@ jobs:
                 `- **HEAD**: \`${headSha.slice(0, 7)}\``,
                 '',
                 `- [${aiApprovedHead ? 'x' : ' '}] **AI Review (100% + \`review:ai-approved\`)**`,
-                `- [${hasSummary && hasHumanTesting && !hasUnwrappedModifiedFiles && readinessScore === 100 && !hasSub100Bullet && !hasUncheckedTask ? 'x' : ' '}] **PR Description & Readiness** (\`## Summary\`, \`## Human Testing\`, collapsible \`Modified Files\`, \`PR Readiness Score: 100%\`, zero unchecked tasks)`,
+                `- [${hasSummary && hasHumanTesting && !hasUnwrappedModifiedFiles && !hasModifiedFilesBeforeReadiness && readinessScore === 100 && !hasSub100Bullet && !hasUncheckedTask ? 'x' : ' '}] **PR Description & Readiness** (\`## Summary\`, \`## Human Testing\`, \`PR Readiness Score: 100%\`, trailing collapsible \`Modified Files\`, zero unchecked tasks)`,
                 `- [${!hasHold && !hasForbiddenCrossRef && !hasVersionInTitle ? 'x' : ' '}] **No Active Holds / Guardrail Violations**`,
                 ...(ownerRequired ? [`- [${ownerApprovedHead ? 'x' : ' '}] **Human Project Owner Approval**`] : []),
               ].join('\n');
@@ -533,7 +544,14 @@ jobs:
 
             const latestByName = new Map();
             for (const cr of rawCheckRuns) {
-              if (!cr?.name || cr.name === 'AI & Owner Review Gate' || cr.name === 'AI Review') continue;
+              if (
+                !cr?.name ||
+                cr.name === 'AI & Owner Review Gate' ||
+                cr.name === 'AI Review' ||
+                cr.name === 'Normalize PR Modified Files'
+              ) {
+                continue;
+              }
               const prev = latestByName.get(cr.name);
               const crTs = Date.parse(cr.started_at || '') || 0;
               const prevTs = prev ? Date.parse(prev.started_at || '') || 0 : -1;
@@ -621,3 +639,161 @@ jobs:
               pr_number: String(prNumber),
               head_ref: deletableHeadRef,
             });
+
+  normalize-modified-files:
+    name: Normalize PR Modified Files
+    if: >-
+      github.repository == 'shthed/capygame' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.event.inputs.pr_number == 'normalize-all-modified-files'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Wrap and move Modified Files to end of PR bodies as github-actions[bot]
+        uses: actions/github-script@v9
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+
+            const normalizePrBody = (rawBody) => {
+              const normalized = String(rawBody || '').replace(/\r\n?/g, '\n');
+              const lines = normalized.split('\n');
+
+              // Case 1: bare ### Modified Files (or ## Modified Files) outside fenced code blocks
+              let inFence = false;
+              let modStart = -1;
+              let modHeading = '';
+              for (let i = 0; i < lines.length; i++) {
+                const t = lines[i].trim();
+                if (/^```/.test(t)) {
+                  inFence = !inFence;
+                  continue;
+                }
+                if (!inFence && /^#{2,3}\s+Modified Files\b/i.test(t)) {
+                  modStart = i;
+                  modHeading = t.replace(/^#{2,3}\s+/, '').trim();
+                  break;
+                }
+              }
+
+              if (modStart !== -1) {
+                let modEnd = lines.length;
+                inFence = false;
+                for (let j = modStart + 1; j < lines.length; j++) {
+                  const t = lines[j].trim();
+                  if (/^```/.test(t)) {
+                    inFence = !inFence;
+                    continue;
+                  }
+                  if (!inFence && /^#{1,3}\s+/.test(t)) {
+                    modEnd = j;
+                    break;
+                  }
+                }
+                const modContent = lines.slice(modStart + 1, modEnd).join('\n').trim();
+                if (!modContent) return null;
+                const before = lines.slice(0, modStart).join('\n').replace(/\n+$/, '');
+                const after = lines.slice(modEnd).join('\n').replace(/^\n+/, '');
+                const base = [before, after].filter(Boolean).join('\n\n').replace(/\n+$/, '');
+                const summaryLabel = modHeading.replace(/`/g, '');
+                const nextBody = `${base}\n\n<details>\n<summary>${summaryLabel}</summary>\n\n${modContent}\n\n</details>`;
+                return nextBody !== normalized ? nextBody : null;
+              }
+
+              // Case 2: existing <details><summary>Modified Files...</summary>...</details> not yet at end
+              inFence = false;
+              let detStart = -1;
+              let detEnd = -1;
+              for (let i = 0; i < lines.length; i++) {
+                const t = lines[i].trim();
+                if (/^```/.test(t)) {
+                  inFence = !inFence;
+                  continue;
+                }
+                if (!inFence && /^<details\b[^>]*>$/i.test(t)) {
+                  const nextNonEmpty = lines.slice(i + 1).find((l) => l.trim().length > 0) || '';
+                  if (/^<summary\b[^>]*>\s*Modified Files\b/i.test(nextNonEmpty.trim())) {
+                    detStart = i;
+                    let innerFence = false;
+                    let depth = 1;
+                    for (let j = i + 1; j < lines.length; j++) {
+                      const dt = lines[j].trim();
+                      if (/^```/.test(dt)) {
+                        innerFence = !innerFence;
+                        continue;
+                      }
+                      if (!innerFence) {
+                        const clean = lines[j].replace(/`[^`\n]*`/g, '');
+                        depth += (clean.match(/<details(?:\s+[^>]*)?>/gi) || []).length;
+                        depth -= (clean.match(/<\/details>/gi) || []).length;
+                        if (depth <= 0) {
+                          detEnd = j + 1;
+                          break;
+                        }
+                      }
+                    }
+                    break;
+                  }
+                }
+              }
+
+              if (detStart !== -1 && detEnd !== -1) {
+                const after = lines.slice(detEnd).join('\n').trim();
+                if (!after) return null;
+                const block = lines.slice(detStart, detEnd).join('\n').trim();
+                const before = lines.slice(0, detStart).join('\n').replace(/\n+$/, '');
+                const base = [before, after].filter(Boolean).join('\n\n').replace(/\n+$/, '');
+                const nextBody = `${base}\n\n${block}`;
+                return nextBody !== normalized ? nextBody : null;
+              }
+
+              return null;
+            };
+
+            const allPrs = await github.paginate(github.rest.pulls.list, {
+              owner,
+              repo,
+              state: 'all',
+              per_page: 100,
+            });
+            allPrs.sort((a, b) => a.number - b.number);
+
+            const updated = [];
+            const failed = [];
+            for (const pr of allPrs) {
+              const nextBody = normalizePrBody(pr.body || '');
+              if (!nextBody) continue;
+              try {
+                await github.rest.pulls.update({
+                  owner,
+                  repo,
+                  pull_number: pr.number,
+                  body: nextBody,
+                });
+                updated.push(pr.number);
+                await new Promise((r) => setTimeout(r, 120));
+              } catch (err) {
+                failed.push(`#${pr.number}: ${err.message}`);
+                core.warning(`Failed to update PR #${pr.number}: ${err.message}`);
+              }
+            }
+
+            core.info(`Normalized Modified Files across ${updated.length}/${allPrs.length} PRs.`);
+            await core.summary
+              .addRaw(
+                [
+                  '### Normalized PR Modified Files',
+                  `- **Scanned**: ${allPrs.length} PRs`,
+                  `- **Updated**: ${updated.length} PRs`,
+                  ...(failed.length > 0 ? [`- **Failed**: ${failed.join('; ')}`] : []),
+                  '',
+                  updated.length > 0 ? `Updated PRs: ${updated.map((n) => `#${n}`).join(', ')}` : 'No PRs required updates.',
+                ].join('\n') + '\n'
+              )
+              .write();
+            if (failed.length > 0) {
+              core.setFailed(`${failed.length} PR updates failed.`);
+            }
+

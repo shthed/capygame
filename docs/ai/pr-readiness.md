@@ -17,20 +17,9 @@ All AI-performed GitHub actions (PRs, reviews, merges, and post-merge workflow d
 
 ---
 
-## 2. Collapsible `Modified Files` & Strict `100%` PR Readiness Score Spec
+## 2. Strict `100%` PR Readiness Score & Trailing Collapsible `Modified Files` Spec
 
-Keep PR bodies scannable by hiding the SHA-pinned **Modified Files** list inside a `<details>` tag (matching **PR Readiness Checklist**), with blank lines after `</summary>` and before `</details>`, and no bare `### Modified Files` heading outside `<details>`:
-
-```markdown
-<details>
-<summary>Modified Files</summary>
-
-- [`path/to/file.ts`](https://github.com/shthed/capygame/blob/<40-char-sha>/path/to/file.ts)
-
-</details>
-```
-
-Place `### PR Readiness Score: <N>%` at the **end** of every PR description, wrapping a variable-length, scope-relevant **PR Readiness Checklist** inside `<details><summary>PR Readiness Checklist</summary>...</details>` (with blank lines after `</summary>` and before `</details>`, and `%` at the start of each bullet):
+Place `### PR Readiness Score: <N>%` after `## Human Testing`, wrapping a variable-length, scope-relevant **PR Readiness Checklist** inside `<details><summary>PR Readiness Checklist</summary>...</details>` (with blank lines after `</summary>` and before `</details>`, and `%` at the start of each bullet), followed by a brief rationale, and place the SHA-pinned **Modified Files** list at the **very end** of the PR description inside `<details><summary>Modified Files</summary>...</details>` (with blank lines after `</summary>` and before `</details>`, and no bare `### Modified Files` heading outside `<details>`):
 
 ```markdown
 ### PR Readiness Score: 100%
@@ -42,11 +31,18 @@ Place `### PR Readiness Score: <N>%` at the **end** of every PR description, wra
 - **100%** — **Automated Tests**: `npm run lint`, `npm run test:changed` (or `npm run test:unit`), `npm run build:vite`, `npm run verify:playstore`, and `node scripts/rebrand-persona.mjs --dry-run` passed locally.
 - **100%** — **Performance & Golden Invariants**: Relative `./assets/`, off-thread Wasm physics, zero per-frame allocations, and lazy cold-boot chunk budgets preserved.
 - **100%** — **SemVer, Changelog & Docs Sync**: Version files, player-friendly `CHANGELOG.md` (covering all important points without source filenames or code jargon), and affected subsystem docs updated cleanly (or confirmed doc-only).
-- **100%** — **CI, Mergeability & Preview Verification**: `MERGEABLE` atop base, green `Build & Test`, clickable Live Preview, Session, Test Results, and collapsible SHA-pinned Modified Files links present.
+- **100%** — **CI, Mergeability & Preview Verification**: `MERGEABLE` atop base, green `Build & Test`, clickable Live Preview, Session, Test Results, and trailing collapsible SHA-pinned Modified Files links present.
 
 </details>
 
 All scoped requirements, local tests, CI checks, and docs updates are complete with zero open gaps.
+
+<details>
+<summary>Modified Files</summary>
+
+- [`path/to/file.ts`](https://github.com/shthed/capygame/blob/<40-char-sha>/path/to/file.ts)
+
+</details>
 ```
 
 - When `< 100%` (e.g., WIP Draft PRs), state exact gaps and list `- [ ]` subtasks for remaining work; resolve and remove all `- [ ]` items before marking Ready.
@@ -55,11 +51,11 @@ All scoped requirements, local tests, CI checks, and docs updates are complete w
 
 ## 3. Strict `100%` Auto-Approve & Auto-Merge Gate ([`pr-review-gate.yml`](../../.github/workflows/pr-review-gate.yml))
 
-1. After local verification passes and all Draft `- [ ]` items are resolved, update the PR body with the assigned `<pr-number>` Live Preview / Test Results / Session links, collapsible `<details><summary>Modified Files</summary>...</details>`, and `### PR Readiness Score: 100%`, then run `gh pr ready <num>` FIRST.
+1. After local verification passes and all Draft `- [ ]` items are resolved, update the PR body with the assigned `<pr-number>` Live Preview / Test Results / Session links, `### PR Readiness Score: 100%`, and trailing collapsible `<details><summary>Modified Files</summary>...</details>` at the end, then run `gh pr ready <num>` FIRST.
 2. An independent read-only Reviewer (e.g., a `research` subagent) audits the PR diff, tests, and guardrails, then dispatches the bot verdict:
    `gh workflow run pr-review-gate.yml -f pr_number=<num> -f head_sha=<40_CHAR_HEAD_SHA> -f ai_verdict=APPROVED -f ai_score=100 -f ai_summary="..."`
 3. `ai-review` verifies `head_sha === pr.head.sha`, enforces the `capyboop/capygame` cross-repo guardrail, posts `<!-- capy-review: actor=ai-agent verdict=APPROVED sha=<40_CHAR_HEAD_SHA> score=100% -->`, and applies `review:ai-approved`.
-4. `review-gate` verifies non-draft status, `## Summary`, `## Human Testing`, collapsible `Modified Files` (zero bare `Modified Files` headings outside `<details>`), `### PR Readiness Score: 100%`, zero `< 100%` checklist items, zero unchecked `- [ ]` tasks, version-free PR title, zero forbidden cross-references, `100%` AI approval on current HEAD, and zero active holds (`CHANGES_REQUESTED`, `HOLD`, `DO NOT MERGE`, `review:changes-requested`).
+4. `review-gate` verifies non-draft status, `## Summary`, `## Human Testing`, `### PR Readiness Score: 100%`, trailing collapsible `Modified Files` (zero bare `Modified Files` headings outside `<details>`, and placed at the end after `PR Readiness Score`), zero `< 100%` checklist items, zero unchecked `- [ ]` tasks, version-free PR title, zero forbidden cross-references, `100%` AI approval on current HEAD, and zero active holds (`CHANGES_REQUESTED`, `HOLD`, `DO NOT MERGE`, `review:changes-requested`).
 5. **Do NOT wait for human approval unless explicitly requiring human intervention**:
    - Apply `review:owner-required` ONLY when a change explicitly requires human Project Owner intervention (Major UI redesigns/overhauls, destructive/breaking migrations, secrets/Play Store/Cloudflare console actions, or an explicit Owner hold). When present, `capygame/review-gate` holds at `pending` until the Owner approves (`APPROVED` on HEAD or `review:owner-approved`).
    - All other `100%`-ready PRs targeting `main` (or `beta`) **auto-merge automatically (`--squash`) as `github-actions[bot]`** as soon as `Build & Test` is green, and immediately dispatch post-merge workflows (`deploy-branch.yml`, `deploy-cloudflare.yml`, `publish-capyboop.yml`, and `cleanup-closed-pr.yml`).
