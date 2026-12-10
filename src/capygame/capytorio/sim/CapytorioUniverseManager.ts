@@ -900,24 +900,24 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
         childEngine.hydrateSurface({ ...surfaceSnap, surfaceId: sid });
         this.registerSurface(sid, childEngine, false, props);
       }
+
+      // 6. Ensure every hydrated Space Platform has a registered engine even if `surfaces` omitted it
+      if (this.spacePlatformEngine) {
+        const plats = this.spacePlatformEngine.listPlatforms();
+        for (let i = 0; i < plats.length; i++) {
+          const plat = plats[i];
+          if (this.surfaces.has(plat.surfaceId)) continue;
+          const props = createSpacePlatformSurfaceProperties(
+            plat.surfaceId,
+            plat.name,
+            plat.solarPowerPct
+          );
+          const platEngine = createSurfaceEngine(plat.surfaceId, props, null);
+          this.registerSurface(plat.surfaceId, platEngine, false, props);
+        }
+      }
     } finally {
       setActiveCapytorioMapGen(prevMapGen, prevPlanet);
-    }
-
-    // 6. Ensure every hydrated Space Platform has a registered engine even if `surfaces` omitted it
-    if (this.spacePlatformEngine) {
-      const plats = this.spacePlatformEngine.listPlatforms();
-      for (let i = 0; i < plats.length; i++) {
-        const plat = plats[i];
-        if (this.surfaces.has(plat.surfaceId)) continue;
-        const props = createSpacePlatformSurfaceProperties(
-          plat.surfaceId,
-          plat.name,
-          plat.solarPowerPct
-        );
-        const platEngine = createSurfaceEngine(plat.surfaceId, props, null);
-        this.registerSurface(plat.surfaceId, platEngine, false, props);
-      }
     }
 
     // 7. Resolve canonical physicalSurfaceId, activeSurfaceId, and Remote View state

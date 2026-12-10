@@ -20,6 +20,15 @@ import type { SimLabPlaybackSnapshot } from '../capytorio/simlab/SimLabPlaybackC
 import { CapytorioFactoryEngine } from '../capytorio/sim/CapytorioFactoryEngine';
 import { CapytorioHud } from '../capytorio/ui/CapytorioHud';
 import {
+  CapytorioTutorialDirectorBar,
+  type CapytorioTutorialDirectorBarProps,
+} from '../capytorio/ui/CapytorioTutorialDirectorBar';
+import {
+  isScienceAutopilotTutorialId,
+  type CapytorioAutopilotTutorialKind,
+  type StarterTutorialSnapshot,
+} from '../capytorio/tutorial/CapytorioTutorialRunnerCore';
+import {
   ensureCapytorioCatalogLoaded,
   getCapytorioLuaCatalogInfo,
 } from '../capytorio/core/CapytorioData';
@@ -529,4 +538,260 @@ describe('UiMarkupContracts — CapytorioHud Assembling Machine Inspector', () =
     );
   });
 });
+
+function buildBaseDirectorSnapshot(
+  overrides: Partial<StarterTutorialSnapshot> = {}
+): StarterTutorialSnapshot {
+  return {
+    tutorialId: 'starter_factory',
+    status: 'running',
+    speed: 1,
+    phaseIndex: 0,
+    phaseCount: 4,
+    phaseTitle: 'Test Phase',
+    phaseSummary: 'Verify tutorial markup contracts.',
+    phaseTitles: ['Test Phase'],
+    actionDetail: 'Building test bay...',
+    actionThought: 'Checking accessible markup and live telemetry.',
+    progress01: 0.4,
+    machinesCrafted: 5,
+    machinesFromUfo: 0,
+    machinesPlaced: 12,
+    oreHandMined: 0,
+    production: {
+      ironGear: 4,
+      transportBelt: 6,
+      inserter: 3,
+      stoneBrick: 2,
+    },
+    blockedReason: null,
+    targetBeacon: null,
+    canUndoStep: false,
+    nextUndoStepLabel: null,
+    ...overrides,
+  };
+}
+
+function renderDirectorBar(
+  snapshot: StarterTutorialSnapshot,
+  extraProps: Partial<CapytorioTutorialDirectorBarProps> = {}
+): string {
+  return renderToStaticMarkup(
+    React.createElement(CapytorioTutorialDirectorBar, {
+      snapshot,
+      onPause: noop,
+      onResume: noop,
+      onSetSpeed: noop,
+      onTakeOver: noop,
+      onOpenTechDrawer: noop,
+      onQueueMilitaryPrereqs: noop,
+      ...extraProps,
+    })
+  );
+}
+
+describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
+  it('classifies all 10 CapytorioAutopilotTutorialKind values and undefined via isScienceAutopilotTutorialId', () => {
+    const scienceIds: CapytorioAutopilotTutorialKind[] = [
+      'science_factory',
+      'red_science',
+      'green_science',
+      'military_science',
+      'blue_science',
+      'purple_science',
+      'yellow_science',
+      'space_science',
+    ];
+    for (const id of scienceIds) {
+      assert.equal(isScienceAutopilotTutorialId(id), true, `${id} must be recognized as a science tutorial`);
+    }
+    assert.equal(isScienceAutopilotTutorialId('starter_factory'), false);
+    assert.equal(isScienceAutopilotTutorialId('coal_power'), false);
+    assert.equal(isScienceAutopilotTutorialId(undefined), false);
+  });
+
+  it('renders autopilot-science-strip with all 7 pack badges and hides starter output strip across all 8 science tutorial IDs', () => {
+    const scienceIds: CapytorioAutopilotTutorialKind[] = [
+      'science_factory',
+      'red_science',
+      'green_science',
+      'military_science',
+      'blue_science',
+      'purple_science',
+      'yellow_science',
+      'space_science',
+    ];
+
+    for (const tutorialId of scienceIds) {
+      const html = renderDirectorBar(
+        buildBaseDirectorSnapshot({
+          tutorialId,
+          science: {
+            stage: 'space_science_wing',
+            adoptedStarter: true,
+            redInLabs: 10,
+            greenInLabs: 8,
+            militaryInLabs: 4,
+            blueInLabs: 6,
+            purpleInLabs: 5,
+            yellowInLabs: 3,
+            spaceInLabs: 2,
+            poweredLabs: 4,
+            totalLabs: 4,
+            awaitingMilitaryTech: false,
+            activeTechGateStage: 'none',
+            autoQueuePrereqsActive: false,
+            militaryPrereqs: [],
+            pendingPrereqs: [],
+          },
+        })
+      );
+
+      assert.ok(
+        html.includes('data-testid="autopilot-science-strip"'),
+        `${tutorialId} must render autopilot-science-strip`
+      );
+      assert.equal(
+        html.includes('data-testid="autopilot-output-strip"'),
+        false,
+        `${tutorialId} must NOT render starter autopilot-output-strip`
+      );
+      assert.equal(
+        html.includes('aria-label="Smart Starter Factory Tutorial Autopilot"'),
+        false,
+        `${tutorialId} must not fall back to Starter Factory aria-label`
+      );
+      for (const expectedText of [
+        'Red 10',
+        'Green 8',
+        'Mil 4',
+        'Blue 6',
+        'Purple 5',
+        'Yellow 3',
+        'Space 2',
+        'Labs 4/4',
+      ]) {
+        assert.ok(html.includes(expectedText), `${tutorialId} must render "${expectedText}"`);
+      }
+      assert.ok(html.includes('text-purple-300'), `${tutorialId} must highlight Purple pack > 0`);
+      assert.ok(html.includes('text-yellow-300'), `${tutorialId} must highlight Yellow pack > 0`);
+      assert.ok(html.includes('text-zinc-100'), `${tutorialId} must highlight Space pack > 0`);
+      assert.equal(
+        html.includes('data-testid="autopilot-science-tech-gate"'),
+        false,
+        `${tutorialId} must hide tech gate when awaitingMilitaryTech is false`
+      );
+    }
+  });
+
+  it('renders tech gate pills, Open Tech (T), Queue Prereqs, and Queuing state for Purple, Yellow, and Space gates', () => {
+    const cases: Array<{
+      tutorialId: CapytorioAutopilotTutorialKind;
+      stage: 'await_purple_science_tech' | 'await_yellow_science_tech' | 'await_space_science_tech';
+      gateStage: 'production_science' | 'utility_science' | 'space_science';
+      gateTitle: string;
+      reqLabel: string;
+    }> = [
+      {
+        tutorialId: 'purple_science',
+        stage: 'await_purple_science_tech',
+        gateStage: 'production_science',
+        gateTitle: 'Production Science',
+        reqLabel: 'Production science pack',
+      },
+      {
+        tutorialId: 'yellow_science',
+        stage: 'await_yellow_science_tech',
+        gateStage: 'utility_science',
+        gateTitle: 'Utility Science',
+        reqLabel: 'Utility science pack',
+      },
+      {
+        tutorialId: 'space_science',
+        stage: 'await_space_science_tech',
+        gateStage: 'space_science',
+        gateTitle: 'Space Science',
+        reqLabel: 'Rocket silo',
+      },
+    ];
+
+    for (const tc of cases) {
+      const baseSci = {
+        stage: tc.stage,
+        adoptedStarter: true,
+        redInLabs: 0,
+        greenInLabs: 0,
+        militaryInLabs: 0,
+        blueInLabs: 0,
+        purpleInLabs: 0,
+        yellowInLabs: 0,
+        spaceInLabs: 0,
+        poweredLabs: 4,
+        totalLabs: 4,
+        awaitingMilitaryTech: true,
+        activeTechGateStage: tc.gateStage,
+        activeTechGateTitle: tc.gateTitle,
+        autoQueuePrereqsActive: false,
+        militaryPrereqs: [],
+        pendingPrereqs: [
+          { techId: 'railway' as const, label: tc.reqLabel, unlocked: false, active: false },
+        ],
+      };
+
+      const htmlIdle = renderDirectorBar(
+        buildBaseDirectorSnapshot({ tutorialId: tc.tutorialId, science: baseSci })
+      );
+      assert.ok(htmlIdle.includes('data-testid="autopilot-science-tech-gate"'));
+      assert.ok(htmlIdle.includes('data-testid="autopilot-open-tech-btn"'));
+      assert.ok(htmlIdle.includes('Open Tech (T)'));
+      assert.ok(htmlIdle.includes('data-testid="autopilot-queue-prereqs-btn"'));
+      assert.ok(htmlIdle.includes('Queue Prereqs'));
+      assert.ok(htmlIdle.includes(tc.reqLabel));
+
+      const htmlQueuing = renderDirectorBar(
+        buildBaseDirectorSnapshot({
+          tutorialId: tc.tutorialId,
+          science: { ...baseSci, autoQueuePrereqsActive: true },
+        })
+      );
+      assert.ok(
+        htmlQueuing.includes(`Queuing ${tc.gateTitle} Prereqs...`),
+        `${tc.tutorialId} must display active queuing label`
+      );
+    }
+  });
+
+  it('preserves starter_factory, coal_power, and idle rendering behavior', () => {
+    const starterHtml = renderDirectorBar(buildBaseDirectorSnapshot({ tutorialId: 'starter_factory' }));
+    assert.ok(starterHtml.includes('data-testid="autopilot-output-strip"'));
+    assert.equal(starterHtml.includes('data-testid="autopilot-science-strip"'), false);
+    assert.ok(starterHtml.includes('aria-label="Smart Starter Factory Tutorial Autopilot"'));
+    assert.ok(starterHtml.includes('aria-label="Close Starter Factory Tutorial"'));
+
+    const coalHtml = renderDirectorBar(
+      buildBaseDirectorSnapshot({
+        tutorialId: 'coal_power',
+        coalPower: {
+          mode: 'build_new',
+          waterFlowPerSec: 120,
+          steamTempC: 165,
+          steamPowerKw: 1800,
+          steamCapacityKw: 3600,
+          coalDrillsActive: 6,
+          coalDrillsTotal: 6,
+          gridLinked: true,
+          adoptedWaterNetwork: false,
+        },
+      })
+    );
+    assert.ok(coalHtml.includes('data-testid="autopilot-coal-power-strip"'));
+    assert.equal(coalHtml.includes('data-testid="autopilot-science-strip"'), false);
+    assert.ok(coalHtml.includes('aria-label="Coal Power Plant Tutorial Autopilot"'));
+    assert.ok(coalHtml.includes('aria-label="Close Coal Power Tutorial"'));
+
+    const idleHtml = renderDirectorBar(buildBaseDirectorSnapshot({ status: 'idle' }));
+    assert.equal(idleHtml, '');
+  });
+});
+
 

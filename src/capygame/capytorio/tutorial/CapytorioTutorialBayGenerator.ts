@@ -1711,7 +1711,7 @@ export function synthesizeFluidChemBay(opts: FluidChemBayOptions): SynthesizedBa
         }
       } else {
         const px = stride === 4 ? x0 + 3 : x0 + 2;
-        const pz = stride === 4 ? 2 : 0;
+        const pz = stride === 4 ? 3 : 0;
         poleXs.push(px);
         entries.push({
           machineType: 'chest',
@@ -1857,7 +1857,7 @@ export function synthesizeFluidChemBay(opts: FluidChemBayOptions): SynthesizedBa
       kind: 'power',
       flow: 'bidirectional',
       lx: poleXs[0] ?? 2,
-      lz: isFluidOutput ? (stride === 4 ? 2 : 0) : 1,
+      lz: isFluidOutput ? (stride === 4 ? 3 : 0) : 1,
       dir: 0,
     });
 

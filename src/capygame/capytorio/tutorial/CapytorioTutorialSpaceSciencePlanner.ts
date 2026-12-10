@@ -1,0 +1,877 @@
+// Pure Deterministic Spatial Planners for Capytorio Science Stage 6 (Space / White Science)
+// Stage 6A (Surface): Rocket Fuel bay, 9x9 Rocket Silo, 8x8 Cargo Landing Pad + 4x5 Unloading Bay
+//                     configured with orbital requests (`space_science_pack`) belted into Labs South Outer Belt.
+// Stage 6B (Orbital): Conductive `space_platform_foundation` deck on `space_platform_1`, 300% Solar wing,
+//                     3x Asteroid Collectors, 3x Crushers (Metallic/Carbonic/Oxide), Electric Furnace,
+//                     and `space_science_pack_orbital` Assembler direct-inserting into the 8x8 `space_platform_hub`!
+// Zero Three.js dependencies and zero static `feature-capytorio-space` imports (strict chunk isolation <= 500 KB).
+
+import {
+  CAPYTORIO_ELECTRIC_POLE_SPECS,
+  getCapytorioFootprint,
+  type CapytorioDirection,
+} from '../core/CapytorioData';
+import type { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
+import {
+  createPlannedPowerNode,
+  createTutorialPoleBudget,
+  getTutorialPoleCenter,
+  planMultiTierPoleBridge,
+  reservePoleFootprint,
+  type PlannedPowerNode,
+  type TutorialElectricPoleId,
+} from './CapytorioTutorialPowerRouter';
+import {
+  canPlaceDryRect,
+  isLandingPadApron,
+  reserveRect,
+  tileKey,
+  type GridCoord,
+} from './CapytorioTutorialSpatialCore';
+import { getMainGridNodes } from './CapytorioTutorialRouters';
+import { detectLiveFactoryZones } from './CapytorioTutorialZonePlanner';
+import {
+  detectLabArrayPortsFromEngine,
+  inspectScienceFactoryReadiness,
+  type ScienceTutorialAction,
+  type ScienceTutorialPhase,
+  type ScienceTutorialPlanResult,
+} from './CapytorioTutorialSciencePlanner';
+import {
+  resolveBayGenerationPolicy,
+  synthesizeFluidChemBay,
+} from './CapytorioTutorialBayGenerator';
+import {
+  DEFAULT_ORE_MINER_BUFFER_TILES,
+  isRectClearOfOrePatches,
+  planDualSidedSpineLayout,
+  resolveOrSelectRootSpineSegment,
+} from './CapytorioTutorialSpinePlanner';
+import { routeBeltToLabHead } from './CapytorioTutorialCorridorRouter';
+import { reserveInstantiatedStamp } from './CapytorioTutorialStampEngine';
+
+function isTutorialElectricPoleTool(toolId: string | undefined): toolId is TutorialElectricPoleId {
+  return (
+    toolId === 'small_electric_pole' ||
+    toolId === 'medium_electric_pole' ||
+    toolId === 'big_electric_pole' ||
+    toolId === 'substation'
+  );
+}
+
+function bridgePoleToMainGrid(
+  engine: CapytorioFactoryEngine,
+  powerNodes: PlannedPowerNode[],
+  destCoord: GridCoord,
+  destPoleTool: TutorialElectricPoleId,
+  reserved: Set<string>,
+  poleBudget: ReturnType<typeof createTutorialPoleBudget>,
+  label: string
+): ScienceTutorialAction[] {
+  if (powerNodes.length === 0) return [];
+  const destCenter = getTutorialPoleCenter(destCoord.gx, destCoord.gz, destPoleTool);
+  const wireReach = CAPYTORIO_ELECTRIC_POLE_SPECS[destPoleTool].maxWireDistance;
+  const bridge = planMultiTierPoleBridge(
+    engine,
+    powerNodes,
+    destCenter.cx,
+    destCenter.cz,
+    wireReach,
+    reserved,
+    poleBudget
+  );
+  if (bridge === null) return [];
+  const actions: ScienceTutorialAction[] = [];
+  for (let i = 0; i < bridge.length; i++) {
+    const p = bridge[i];
+    actions.push({
+      kind: 'place_machine',
+      machineType: 'chest',
+      toolId: p.toolId,
+      gx: p.gx,
+      gz: p.gz,
+      dir: 0,
+      label,
+    });
+    reservePoleFootprint(reserved, p.gx, p.gz, p.toolId);
+    powerNodes.push(createPlannedPowerNode(p.gx, p.gz, p.toolId));
+  }
+  powerNodes.push(createPlannedPowerNode(destCoord.gx, destCoord.gz, destPoleTool));
+  return actions;
+}
+
+function findDryOreClearRect(
+  engine: CapytorioFactoryEngine,
+  center: GridCoord,
+  width: number,
+  height: number,
+  reserved: ReadonlySet<string>,
+  oreZones: ReturnType<typeof detectLiveFactoryZones>['zones'],
+  maxRadius: number = 64
+): GridCoord | null {
+  for (let r = 8; r <= maxRadius; r += 4) {
+    for (let dz = -r; dz <= r; dz += 4) {
+      for (let dx = -r; dx <= r; dx += 4) {
+        if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+        const gx = center.gx + dx;
+        const gz = center.gz + dz;
+        let blocked = false;
+        for (let iz = 0; iz < height && !blocked; iz++) {
+          for (let ix = 0; ix < width; ix++) {
+            if (isLandingPadApron(gx + ix, gz + iz) || reserved.has(tileKey(gx + ix, gz + iz))) {
+              blocked = true;
+              break;
+            }
+          }
+        }
+        if (blocked) continue;
+        if (!canPlaceDryRect(engine, gx, gz, width, height, reserved, true)) continue;
+        if (
+          !isRectClearOfOrePatches(
+            { gx, gz, width, height },
+            oreZones,
+            Math.max(4, DEFAULT_ORE_MINER_BUFFER_TILES - 2)
+          )
+        ) {
+          continue;
+        }
+        return { gx, gz };
+      }
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Stage 6A — Surface Rocket Silo, Rocket Fuel & Cargo Landing Pad Planner
+// ---------------------------------------------------------------------------
+
+/**
+ * Plans Stage 6A (**Space / White Science** Surface Complex):
+ * - Optional `rocket_fuel` bay on the spine
+ * - `9x9` `rocket_silo` (`recipeId: 'rocket_part'`) powered and clear of all ore patches
+ * - `8x8` `cargo_landing_pad` + adjacent `4x5` `landing_pad_unloading_bay` + extraction inserters
+ *   configured with `orbitalRequests: [{ itemId: 'space_science_pack', minCount: 200 }]`
+ *   and belted cleanly into the Lab Array South Outer Belt (`blue_in` Lane 1)
+ * - Launches `space_platform_starter_pack` to found `space_platform_1` & stamps Stage 6B orbital deck!
+ */
+export function planSpaceScienceSurfaceStageForEngine(
+  engine: CapytorioFactoryEngine,
+  existingLabAnchors?: readonly GridCoord[]
+): ScienceTutorialPlanResult {
+  const readiness = inspectScienceFactoryReadiness(engine);
+  const labAnchors: GridCoord[] =
+    existingLabAnchors && existingLabAnchors.length > 0
+      ? [...existingLabAnchors]
+      : Array.from(engine.machines.values())
+          .filter((m) => m.type === 'lab' && (m.variantItemId ?? 'lab') === 'lab')
+          .map((m) => ({ gx: m.gx, gz: m.gz }));
+  const detectedLabs =
+    labAnchors.length > 0 ? detectLabArrayPortsFromEngine(engine, labAnchors) : null;
+  const labTargetPort =
+    detectedLabs?.bluePort ??
+    detectedLabs?.purpleYellowPort ??
+    detectedLabs?.militaryPort ??
+    null;
+
+  if (labAnchors.length === 0 || !labTargetPort) {
+    return {
+      ok: false,
+      plan: null,
+      blockedReason:
+        'No powered Research Lab array found. Build Science Labs before launching Space (White) Science.',
+    };
+  }
+
+  const { zoneMap, rootSegment } = resolveOrSelectRootSpineSegment(
+    engine,
+    readiness.factoryCenter,
+    [readiness.factoryCenter]
+  );
+  const oreZones = zoneMap.zones.filter((z) => z.kind === 'ore_patch');
+  const reserved = new Set<string>(zoneMap.hardReservedRunways);
+  const powerNodes: PlannedPowerNode[] = getMainGridNodes(engine);
+  const poleBudget = createTutorialPoleBudget(engine);
+  const policy = resolveBayGenerationPolicy(engine);
+
+  const phases: ScienceTutorialPhase[] = [];
+
+  // Phase 1: Optional Rocket Fuel bay along the spine (skipped if already present)
+  let hasRocketFuel = false;
+  let existingSilo: GridCoord | null = null;
+  let existingPad: GridCoord | null = null;
+  for (const m of engine.machines.values()) {
+    if (m.recipeId === 'rocket_fuel') hasRocketFuel = true;
+    if (m.variantItemId === 'rocket_silo' && !existingSilo) {
+      existingSilo = { gx: m.gx, gz: m.gz };
+    }
+    if (m.variantItemId === 'cargo_landing_pad' && !existingPad) {
+      existingPad = { gx: m.gx, gz: m.gz };
+    }
+  }
+
+  if (!hasRocketFuel && rootSegment) {
+    const rocketFuelBay = synthesizeFluidChemBay({
+      recipeId: 'rocket_fuel',
+      outputItemId: 'rocket_fuel',
+      machineVariant: 'assembling_machine_2',
+      solidInputs: [{ itemId: 'solid_fuel', ratePerSec: 1.0 }],
+      fluidInputs: [{ itemId: 'light_oil', ratePerSec: 1.0 }],
+      outputRatePerSec: 0.1,
+      isFluidOutput: false,
+      machineCount: 2,
+      policy,
+    });
+    const layout = planDualSidedSpineLayout(
+      engine,
+      [rocketFuelBay],
+      [],
+      rootSegment,
+      zoneMap,
+      reserved,
+      { intraSpineBayGap: 3, foreignZoneBufferTiles: 6 }
+    );
+    if (layout.bays.length > 0) {
+      const pb = layout.bays[0];
+      const rfActions: ScienceTutorialAction[] = [];
+      for (let i = 0; i < pb.instance.machines.length; i++) {
+        const m = pb.instance.machines[i];
+        rfActions.push({
+          kind: 'place_machine',
+          machineType: m.machineType,
+          toolId: m.toolId,
+          gx: m.gx,
+          gz: m.gz,
+          dir: m.dir,
+          recipeId: m.recipeId,
+          label: m.label,
+        });
+      }
+      reserveInstantiatedStamp(reserved, pb.instance);
+      const powerPort = pb.instance.ports.find((p) => p.id === 'power_in');
+      if (powerPort) {
+        const powerMachine = pb.instance.machines.find(
+          (m) => m.gx === powerPort.gx && m.gz === powerPort.gz && isTutorialElectricPoleTool(m.toolId)
+        );
+        const destPoleTool: TutorialElectricPoleId =
+          powerMachine && isTutorialElectricPoleTool(powerMachine.toolId)
+            ? powerMachine.toolId
+            : 'small_electric_pole';
+        rfActions.push(
+          ...bridgePoleToMainGrid(
+            engine,
+            powerNodes,
+            { gx: powerPort.gx, gz: powerPort.gz },
+            destPoleTool,
+            reserved,
+            poleBudget,
+            'Rocket Fuel Power Bridge'
+          )
+        );
+      }
+      phases.push({
+        id: 'space_rocket_fuel',
+        title: 'Automate Rocket Fuel',
+        summary: 'Build a clean fluid-fed Assembly Machine 2 bay crafting Rocket Fuel for orbital launches.',
+        actions: rfActions,
+      });
+    }
+  }
+
+  // Phase 2: 9x9 Rocket Silo + 8x8 Cargo Landing Pad + 4x5 Unloading Bay -> Labs Belt
+  const launchActions: ScienceTutorialAction[] = [];
+  const siloOrigin =
+    existingSilo ??
+    findDryOreClearRect(engine, readiness.factoryCenter, 11, 11, reserved, oreZones, 72);
+  if (!siloOrigin) {
+    return {
+      ok: false,
+      plan: null,
+      blockedReason:
+        'Could not locate an open 11x11 dry launchpad clear of ore patches for the 9x9 Rocket Silo.',
+    };
+  }
+  const siloCoord: GridCoord = existingSilo
+    ? existingSilo
+    : { gx: siloOrigin.gx + 1, gz: siloOrigin.gz + 1 };
+
+  // Always use a 1x1 strip pole adjacent to the Rocket Silo & Unloading Bay so 2x2 substations never overlap
+  const stripPoleTool =
+    policy.poleTier === 'substation' ? 'medium_electric_pole' : policy.poleTier;
+
+  if (!existingSilo) {
+    launchActions.push({
+      kind: 'place_machine',
+      machineType: 'assembler',
+      toolId: 'rocket_silo',
+      gx: siloCoord.gx,
+      gz: siloCoord.gz,
+      dir: 0,
+      recipeId: 'rocket_part',
+      label: '9x9 Rocket Silo',
+    });
+    reserveRect(reserved, siloCoord.gx, siloCoord.gz, 9, 9);
+
+    const siloPole: GridCoord = { gx: siloCoord.gx - 1, gz: siloCoord.gz + 4 };
+    launchActions.push({
+      kind: 'place_machine',
+      machineType: 'chest',
+      toolId: stripPoleTool,
+      gx: siloPole.gx,
+      gz: siloPole.gz,
+      dir: 0,
+      label: 'Rocket Silo Power Pole',
+    });
+    reservePoleFootprint(reserved, siloPole.gx, siloPole.gz, stripPoleTool);
+    launchActions.push(
+      ...bridgePoleToMainGrid(
+        engine,
+        powerNodes,
+        siloPole,
+        stripPoleTool,
+        reserved,
+        poleBudget,
+        'Rocket Silo Power Bridge'
+      )
+    );
+  } else {
+    launchActions.push({
+      kind: 'adopt_existing',
+      label: 'Adopt Existing 9x9 Rocket Silo',
+      targetTile: siloCoord,
+      thought: 'Reusing your existing Rocket Silo for the Space Platform Starter Pack launch.',
+    });
+  }
+
+  // Place 8x8 Cargo Landing Pad + adjacent 4x5 Unloading Bay (total footprint 14x10)
+  const padBlock = existingPad
+    ? existingPad
+    : findDryOreClearRect(engine, labAnchors[0], 14, 10, reserved, oreZones, 72);
+  if (!padBlock) {
+    return {
+      ok: false,
+      plan: null,
+      blockedReason:
+        'Could not locate open dry land clear of ore patches for the 8x8 Cargo Landing Pad & Unloading Bay.',
+    };
+  }
+  const padCoord: GridCoord = existingPad ? existingPad : { gx: padBlock.gx, gz: padBlock.gz + 1 };
+
+  // Candidate 4x5 Unloading Bay sides around the 8x8 Cargo Landing Pad (East preferred)
+  const unloadCandidates: Array<{
+    bay: GridCoord;
+    inserter: GridCoord;
+    inserterDir: CapytorioDirection;
+    beltStart: GridCoord;
+    pole: GridCoord;
+  }> = [
+    {
+      bay: { gx: padCoord.gx + 8, gz: padCoord.gz + 1 },
+      inserter: { gx: padCoord.gx + 12, gz: padCoord.gz + 3 },
+      inserterDir: 1,
+      beltStart: { gx: padCoord.gx + 13, gz: padCoord.gz + 3 },
+      pole: { gx: padCoord.gx + 12, gz: padCoord.gz + 2 },
+    },
+    {
+      bay: { gx: padCoord.gx - 4, gz: padCoord.gz + 1 },
+      inserter: { gx: padCoord.gx - 5, gz: padCoord.gz + 3 },
+      inserterDir: 3,
+      beltStart: { gx: padCoord.gx - 6, gz: padCoord.gz + 3 },
+      pole: { gx: padCoord.gx - 5, gz: padCoord.gz + 2 },
+    },
+    {
+      bay: { gx: padCoord.gx + 2, gz: padCoord.gz + 8 },
+      inserter: { gx: padCoord.gx + 4, gz: padCoord.gz + 13 },
+      inserterDir: 2,
+      beltStart: { gx: padCoord.gx + 4, gz: padCoord.gz + 14 },
+      pole: { gx: padCoord.gx + 3, gz: padCoord.gz + 13 },
+    },
+    {
+      bay: { gx: padCoord.gx + 2, gz: padCoord.gz - 5 },
+      inserter: { gx: padCoord.gx + 4, gz: padCoord.gz - 6 },
+      inserterDir: 0,
+      beltStart: { gx: padCoord.gx + 4, gz: padCoord.gz - 7 },
+      pole: { gx: padCoord.gx + 3, gz: padCoord.gz - 6 },
+    },
+  ];
+
+  // Detect any already-built adjacent 4x5 or 5x4 Landing Pad Unloading Bay around an adopted pad
+  type UnloadSide = 'east' | 'west' | 'south' | 'north';
+  let adoptedUnloadBay: {
+    gx: number;
+    gz: number;
+    width: number;
+    height: number;
+    side: UnloadSide;
+  } | null = null;
+  if (existingPad) {
+    for (const m of engine.machines.values()) {
+      if (m.variantItemId !== 'landing_pad_unloading_bay') continue;
+      const fp = getCapytorioFootprint(m.type, m.variantItemId, m.dir);
+      const overlapZ = m.gz < padCoord.gz + 8 && m.gz + fp.height > padCoord.gz;
+      const overlapX = m.gx < padCoord.gx + 8 && m.gx + fp.width > padCoord.gx;
+      let side: UnloadSide | null = null;
+      if (m.gx === padCoord.gx + 8 && overlapZ) side = 'east';
+      else if (m.gx + fp.width === padCoord.gx && overlapZ) side = 'west';
+      else if (m.gz === padCoord.gz + 8 && overlapX) side = 'south';
+      else if (m.gz + fp.height === padCoord.gz && overlapX) side = 'north';
+      if (side) {
+        adoptedUnloadBay = { gx: m.gx, gz: m.gz, width: fp.width, height: fp.height, side };
+        break;
+      }
+    }
+  }
+
+  let selectedUnload = unloadCandidates[0];
+  let unloadCandidateFits = !existingPad;
+  if (existingPad && !adoptedUnloadBay) {
+    for (let i = 0; i < unloadCandidates.length; i++) {
+      const cand = unloadCandidates[i];
+      let bayUnreserved = true;
+      for (let dx = 0; dx < 4 && bayUnreserved; dx++) {
+        for (let dz = 0; dz < 5; dz++) {
+          if (reserved.has(tileKey(cand.bay.gx + dx, cand.bay.gz + dz))) {
+            bayUnreserved = false;
+            break;
+          }
+        }
+      }
+      const bayFits =
+        bayUnreserved &&
+        engine.canFootprintFit(cand.bay.gx, cand.bay.gz, 4, 5, undefined, false, false) &&
+        !reserved.has(tileKey(cand.inserter.gx, cand.inserter.gz)) &&
+        engine.canFootprintFit(cand.inserter.gx, cand.inserter.gz, 1, 1, undefined, false, false) &&
+        !reserved.has(tileKey(cand.pole.gx, cand.pole.gz)) &&
+        engine.canFootprintFit(cand.pole.gx, cand.pole.gz, 1, 1, undefined, false, false);
+      if (bayFits) {
+        selectedUnload = cand;
+        unloadCandidateFits = true;
+        break;
+      }
+    }
+  }
+
+  let unloadBayCoord: GridCoord = selectedUnload.bay;
+  let extractInserterCoord: GridCoord = selectedUnload.inserter;
+  let extractInserterDir: CapytorioDirection = selectedUnload.inserterDir;
+  let extractBeltStart: GridCoord = selectedUnload.beltStart;
+  let padPoleCoord: GridCoord = selectedUnload.pole;
+
+  if (adoptedUnloadBay) {
+    const bx = adoptedUnloadBay.gx;
+    const bz = adoptedUnloadBay.gz;
+    const bayW = adoptedUnloadBay.width;
+    const bayH = adoptedUnloadBay.height;
+    const midX = bx + Math.floor(bayW / 2);
+    const midZ = bz + Math.floor(bayH / 2);
+    unloadBayCoord = { gx: bx, gz: bz };
+    if (adoptedUnloadBay.side === 'east') {
+      extractInserterCoord = { gx: bx + bayW, gz: midZ };
+      extractInserterDir = 1;
+      extractBeltStart = { gx: bx + bayW + 1, gz: midZ };
+      padPoleCoord = { gx: bx + bayW, gz: midZ - 1 };
+    } else if (adoptedUnloadBay.side === 'west') {
+      extractInserterCoord = { gx: bx - 1, gz: midZ };
+      extractInserterDir = 3;
+      extractBeltStart = { gx: bx - 2, gz: midZ };
+      padPoleCoord = { gx: bx - 1, gz: midZ - 1 };
+    } else if (adoptedUnloadBay.side === 'south') {
+      extractInserterCoord = { gx: midX, gz: bz + bayH };
+      extractInserterDir = 2;
+      extractBeltStart = { gx: midX, gz: bz + bayH + 1 };
+      padPoleCoord = { gx: midX - 1, gz: bz + bayH };
+    } else {
+      extractInserterCoord = { gx: midX, gz: bz - 1 };
+      extractInserterDir = 0;
+      extractBeltStart = { gx: midX, gz: bz - 2 };
+      padPoleCoord = { gx: midX - 1, gz: bz - 1 };
+    }
+  }
+
+  if (!existingPad) {
+    launchActions.push({
+      kind: 'place_machine',
+      machineType: 'chest',
+      toolId: 'cargo_landing_pad',
+      gx: padCoord.gx,
+      gz: padCoord.gz,
+      dir: 0,
+      label: '8x8 Cargo Landing Pad',
+    });
+    reserveRect(reserved, padCoord.gx, padCoord.gz, 8, 8);
+  }
+
+  const hasAdjacentUnloadBay = adoptedUnloadBay !== null;
+  if (!hasAdjacentUnloadBay && unloadCandidateFits) {
+    launchActions.push(
+      {
+        kind: 'place_machine',
+        machineType: 'chest',
+        toolId: 'landing_pad_unloading_bay',
+        gx: unloadBayCoord.gx,
+        gz: unloadBayCoord.gz,
+        dir: 0,
+        label: '4x5 Landing Pad Unloading Bay',
+      },
+      {
+        kind: 'place_machine',
+        machineType: 'inserter',
+        toolId: 'fast_inserter',
+        gx: extractInserterCoord.gx,
+        gz: extractInserterCoord.gz,
+        dir: extractInserterDir,
+        label: 'Space Science Unload Inserter',
+      },
+      {
+        kind: 'place_machine',
+        machineType: 'chest',
+        toolId: stripPoleTool,
+        gx: padPoleCoord.gx,
+        gz: padPoleCoord.gz,
+        dir: 0,
+        label: 'Landing Pad Unload Power Pole',
+      }
+    );
+    reserveRect(reserved, unloadBayCoord.gx, unloadBayCoord.gz, 4, 5);
+    reserved.add(tileKey(extractInserterCoord.gx, extractInserterCoord.gz));
+    reservePoleFootprint(reserved, padPoleCoord.gx, padPoleCoord.gz, stripPoleTool);
+    launchActions.push(
+      ...bridgePoleToMainGrid(
+        engine,
+        powerNodes,
+        padPoleCoord,
+        stripPoleTool,
+        reserved,
+        poleBudget,
+        'Landing Pad Power Bridge'
+      )
+    );
+  } else if (hasAdjacentUnloadBay) {
+    if (
+      !engine.getMachineAt(extractInserterCoord.gx, extractInserterCoord.gz) &&
+      !reserved.has(tileKey(extractInserterCoord.gx, extractInserterCoord.gz)) &&
+      engine.canFootprintFit(extractInserterCoord.gx, extractInserterCoord.gz, 1, 1, undefined, false, false)
+    ) {
+      launchActions.push({
+        kind: 'place_machine',
+        machineType: 'inserter',
+        toolId: 'fast_inserter',
+        gx: extractInserterCoord.gx,
+        gz: extractInserterCoord.gz,
+        dir: extractInserterDir,
+        label: 'Space Science Unload Inserter',
+      });
+      reserved.add(tileKey(extractInserterCoord.gx, extractInserterCoord.gz));
+    }
+    if (
+      !engine.getMachineAt(padPoleCoord.gx, padPoleCoord.gz) &&
+      !reserved.has(tileKey(padPoleCoord.gx, padPoleCoord.gz)) &&
+      engine.canFootprintFit(padPoleCoord.gx, padPoleCoord.gz, 1, 1, undefined, false, false)
+    ) {
+      launchActions.push({
+        kind: 'place_machine',
+        machineType: 'chest',
+        toolId: stripPoleTool,
+        gx: padPoleCoord.gx,
+        gz: padPoleCoord.gz,
+        dir: 0,
+        label: 'Landing Pad Unload Power Pole',
+      });
+      reservePoleFootprint(reserved, padPoleCoord.gx, padPoleCoord.gz, stripPoleTool);
+      launchActions.push(
+        ...bridgePoleToMainGrid(
+          engine,
+          powerNodes,
+          padPoleCoord,
+          stripPoleTool,
+          reserved,
+          poleBudget,
+          'Landing Pad Power Bridge'
+        )
+      );
+    }
+  }
+
+  // Route Space Science output belt from Landing Pad Unloading Bay -> Labs South Outer Belt (`blue_in` Lane 1)
+  if (hasAdjacentUnloadBay || unloadCandidateFits) {
+    const labRouted = routeBeltToLabHead(
+      engine,
+      extractBeltStart,
+      labTargetPort,
+      1,
+      'chemical_science_pack',
+      'space_science_pack',
+      'Route Space (White) Science from Cargo Landing Pad to Labs',
+      reserved,
+      zoneMap.runwayLogisticsAvoid
+    );
+    if (labRouted.ok) {
+      launchActions.push(...labRouted.actions);
+    }
+  }
+
+  phases.push({
+    id: 'space_surface_launchpad',
+    title: 'Build 9x9 Rocket Silo, 8x8 Cargo Landing Pad & Unloading Bay',
+    summary:
+      'Construct the orbital launch complex and belt Space Science from the Unloading Bay into your Labs.',
+    actions: launchActions,
+  });
+
+  // Phase 3: Configure Landing Pad Orbital Request + Launch Starter Pack + Build Orbital White Science Deck
+  phases.push({
+    id: 'space_orbital_launch',
+    title: 'Launch Space Platform & Build Orbital White Science Station',
+    summary:
+      'Configure Cargo Landing Pad drop-pod requests, launch the Starter Pack to found space_platform_1, and construct the zero-gravity White Science deck.',
+    actions: [
+      {
+        kind: 'configure_landing_pad',
+        label: 'Request Space Science Drop-Pods on Cargo Landing Pad',
+        padCoord,
+        requests: [{ itemId: 'space_science_pack', minCount: 200 }],
+        thought:
+          'Setting an orbital request on your Cargo Landing Pad tells orbiting Space Platforms to automatically drop-pod White Science packs down to the surface.',
+      },
+      {
+        kind: 'launch_orbital_platform',
+        label: 'Launch Space Platform Starter Pack & Assemble Orbital White Science Deck',
+        siloCoord,
+        padCoord,
+        thought:
+          'Space Science packs can only be crafted in zero gravity (gravity = 0). Launching a Starter Pack creates space_platform_1 with 300% solar yield and conductive foundation tiles.',
+      },
+    ],
+  });
+
+  // Phase 4: Verify Space (White) Science arrives in Surface Labs
+  phases.push({
+    id: 'space_verify_labs',
+    title: 'Verify Space (White) Science in Labs',
+    summary: 'Confirm orbital drop-pods deliver White Science into your Cargo Landing Pad and surface Labs.',
+    actions: [
+      {
+        kind: 'verify_science_labs',
+        label: 'Verify Space (White) Science Delivery',
+        stage: 'space',
+        requiredPacks: ['space_science_pack'],
+        labAnchors,
+        thought:
+          'Orbital drop-pods land in the Cargo Landing Pad, unload through the attached Unloading Bay, and ride Lane 1 of the South Outer Lab belt alongside Chemical (Blue) Science!',
+      },
+    ],
+  });
+
+  return {
+    ok: true,
+    plan: {
+      stage: 'space_science_wing',
+      phases,
+      labAnchors,
+      labStampBounds: null,
+      labMilitaryPort: detectedLabs?.militaryPort ?? null,
+      labBluePort: detectedLabs?.bluePort ?? null,
+      labPurpleYellowPort: detectedLabs?.purpleYellowPort ?? null,
+      powerNodes,
+      targetRatesPerMin: { red: 30, green: 30, military: 15, blue: 15, purple: 9, yellow: 9, space: 15 },
+    },
+    blockedReason: null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Stage 6B — Deterministic Orbital White Science Platform Builder (`space_platform_1`)
+// ---------------------------------------------------------------------------
+
+export interface OrbitalWhiteScienceBuildReport {
+  ok: boolean;
+  foundationsPlaced: number;
+  solarPanelsPlaced: number;
+  collectorsPlaced: number;
+  crushersPlaced: number;
+  furnacesPlaced: number;
+  assemblersPlaced: number;
+  insertersPlaced: number;
+  reason?: string;
+}
+
+/**
+ * Pure deterministic Stage 6B orbital station builder for `space_platform_1` (zero static imports of `feature-capytorio-space`).
+ * Expands conductive `space_platform_foundation` cleanly around the `10x10` starter deck (`-5..4, -5..4`),
+ * places 20x 300%-yield Solar Panels (`3.60 MW` total -> `100%` power satisfaction with zero electric poles needed),
+ * 3x perimeter `asteroid_collector`s feeding a closed shared `fast_transport_belt` chunk loop past all 3x `crusher`s
+ * (`metallic`, `carbonic`, `oxide`) so every collector feeds all 3 crushers under ambient asteroid drift,
+ * 1x `electric_furnace` (`iron_ore -> iron_plate`), and 1x `assembling_machine_2` (`space_science_pack_orbital`)
+ * direct-inserting straight into the `8x8` `space_platform_hub`!
+ */
+export function buildOrbitalWhiteSciencePlatform(
+  platformEngine: CapytorioFactoryEngine,
+  placeFoundationFn?: (gx: number, gz: number) => boolean
+): OrbitalWhiteScienceBuildReport {
+  const prevFree = platformEngine.freeBuildMode;
+  platformEngine.freeBuildMode = true;
+  let foundationsPlaced = 0;
+  let solarPanelsPlaced = 0;
+  let collectorsPlaced = 0;
+  let crushersPlaced = 0;
+  let furnacesPlaced = 0;
+  let assemblersPlaced = 0;
+  let insertersPlaced = 0;
+
+  try {
+    const placeTile = (gx: number, gz: number): boolean => {
+      if (placeFoundationFn) {
+        return placeFoundationFn(gx, gz);
+      }
+      return platformEngine.placeMachine('space_platform_foundation', gx, gz, 0).ok;
+    };
+
+    // Expand North solar wing (gz = -6..-8 row-by-row North from starter deck -5..4)
+    for (let gz = -6; gz >= -8; gz--) {
+      for (let gx = -5; gx <= 4; gx++) {
+        if (placeTile(gx, gz)) foundationsPlaced++;
+      }
+    }
+    // Expand South solar wing (gz = 5..7 row-by-row South)
+    for (let gz = 5; gz <= 7; gz++) {
+      for (let gx = -5; gx <= 4; gx++) {
+        if (placeTile(gx, gz)) foundationsPlaced++;
+      }
+    }
+    // Expand West solar wing (gx = -6..-8 col-by-col West across gz = -8..7)
+    for (let gx = -6; gx >= -8; gx--) {
+      for (let gz = -8; gz <= 7; gz++) {
+        if (placeTile(gx, gz)) foundationsPlaced++;
+      }
+    }
+    // Expand East production & solar hull (gx = 5..17 col-by-col East across gz = -8..7)
+    for (let gx = 5; gx <= 17; gx++) {
+      for (let gz = -8; gz <= 7; gz++) {
+        if (placeTile(gx, gz)) foundationsPlaced++;
+      }
+    }
+
+    // 20x 300%-yield orbital Solar Panels (3.60 MW total > ~2.78 MW peak demand -> 100% power satisfaction!)
+    const solarCoords: GridCoord[] = [
+      // West solar wing (gx = -8..-6)
+      { gx: -8, gz: -8 },
+      { gx: -8, gz: -5 },
+      { gx: -8, gz: -2 },
+      { gx: -8, gz: 1 },
+      { gx: -8, gz: 4 },
+      // North outer solar wing (gz = -8..-6)
+      { gx: -4, gz: -8 },
+      { gx: -1, gz: -8 },
+      { gx: 2, gz: -8 },
+      { gx: 5, gz: -8 },
+      { gx: 8, gz: -8 },
+      { gx: 11, gz: -8 },
+      { gx: 14, gz: -8 },
+      // North inner solar wing (gz = -5..-3, East of hub)
+      { gx: 5, gz: -5 },
+      { gx: 8, gz: -5 },
+      { gx: 11, gz: -5 },
+      { gx: 14, gz: -5 },
+      // South solar wing (gz = 5..7)
+      { gx: -4, gz: 5 },
+      { gx: -1, gz: 5 },
+      { gx: 2, gz: 5 },
+      { gx: 5, gz: 5 },
+    ];
+    for (let i = 0; i < solarCoords.length; i++) {
+      const c = solarCoords[i];
+      if (platformEngine.placeMachine('solar_panel', c.gx, c.gz, 0).ok) {
+        solarPanelsPlaced++;
+      }
+    }
+
+    // 3x perimeter Asteroid Collectors along East edge (gx = 15..17)
+    const collectorCoords: GridCoord[] = [
+      { gx: 15, gz: -2 },
+      { gx: 15, gz: 1 },
+      { gx: 15, gz: 4 },
+    ];
+    for (let i = 0; i < collectorCoords.length; i++) {
+      const c = collectorCoords[i];
+      if (platformEngine.placeMachine('asteroid_collector', c.gx, c.gz, 0).ok) {
+        collectorsPlaced++;
+      }
+    }
+
+    // Closed shared chunk carousel (`gx = 12..13, gz = -2..6`) so every collector feeds all 3 crushers
+    for (let gz = -2; gz <= 5; gz++) {
+      platformEngine.placeMachine('fast_transport_belt', 12, gz, 2);
+    }
+    platformEngine.placeMachine('fast_transport_belt', 12, 6, 1);
+    for (let gz = 6; gz >= -1; gz--) {
+      platformEngine.placeMachine('fast_transport_belt', 13, gz, 0);
+    }
+    platformEngine.placeMachine('fast_transport_belt', 13, -2, 3);
+
+    // 3x Crushers (2x3 each at gx = 9..10) pulling matching chunks off gx = 12 belt
+    const crusherSpecs: Array<{
+      gx: number;
+      gz: number;
+      recipeId: 'metallic_asteroid_crushing' | 'carbonic_asteroid_crushing' | 'oxide_asteroid_crushing';
+    }> = [
+      { gx: 9, gz: -2, recipeId: 'metallic_asteroid_crushing' },
+      { gx: 9, gz: 1, recipeId: 'carbonic_asteroid_crushing' },
+      { gx: 9, gz: 4, recipeId: 'oxide_asteroid_crushing' },
+    ];
+    for (let i = 0; i < crusherSpecs.length; i++) {
+      const s = crusherSpecs[i];
+      if (platformEngine.placeMachine('crusher', s.gx, s.gz, 0, s.recipeId).ok) {
+        crushersPlaced++;
+      }
+    }
+
+    if (platformEngine.placeMachine('electric_furnace', 5, -2, 0).ok) {
+      furnacesPlaced++;
+    }
+
+    if (platformEngine.placeMachine('assembling_machine_2', 5, 2, 0, 'space_science_pack_orbital').ok) {
+      assemblersPlaced++;
+    }
+
+    const inserterSpecs: Array<{ gx: number; gz: number; dir: CapytorioDirection }> = [
+      // Collector (gx = 15) -> shared chunk belt return column (gx = 13)
+      { gx: 14, gz: -1, dir: 3 },
+      { gx: 14, gz: 2, dir: 3 },
+      { gx: 14, gz: 5, dir: 3 },
+      // Shared chunk belt feed column (gx = 12) -> Crushers (gx = 9..10)
+      { gx: 11, gz: -1, dir: 3 },
+      { gx: 11, gz: 2, dir: 3 },
+      { gx: 11, gz: 5, dir: 3 },
+      // Crushers -> Furnace / Space Science Assembler -> Space Platform Hub
+      { gx: 8, gz: -1, dir: 3 },
+      { gx: 6, gz: 1, dir: 2 },
+      { gx: 8, gz: 2, dir: 3 },
+      { gx: 8, gz: 4, dir: 3 },
+      { gx: 4, gz: 3, dir: 3 },
+    ];
+    for (let i = 0; i < inserterSpecs.length; i++) {
+      const ins = inserterSpecs[i];
+      if (platformEngine.placeMachine('fast_inserter', ins.gx, ins.gz, ins.dir).ok) {
+        insertersPlaced++;
+      }
+    }
+
+    return {
+      ok:
+        solarPanelsPlaced >= 15 &&
+        collectorsPlaced === 3 &&
+        crushersPlaced === 3 &&
+        furnacesPlaced === 1 &&
+        assemblersPlaced === 1,
+      foundationsPlaced,
+      solarPanelsPlaced,
+      collectorsPlaced,
+      crushersPlaced,
+      furnacesPlaced,
+      assemblersPlaced,
+      insertersPlaced,
+    };
+  } finally {
+    platformEngine.freeBuildMode = prevFree;
+  }
+}

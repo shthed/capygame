@@ -99,6 +99,29 @@ export const BLUE_SCIENCE_PREREQ_TECHS: readonly CapytorioTechId[] = [
   'chemical_science_pack',
 ] as const;
 
+export const PURPLE_SCIENCE_PREREQ_TECHS: readonly CapytorioTechId[] = [
+  'railway',
+  'advanced_material_processing_2',
+  'productivity_module',
+  'production_science_pack',
+] as const;
+
+export const YELLOW_SCIENCE_PREREQ_TECHS: readonly CapytorioTechId[] = [
+  'advanced_oil_processing',
+  'lubricant',
+  'battery',
+  'electric_engine',
+  'robotics',
+  'processing_unit',
+  'low_density_structure',
+  'utility_science_pack',
+] as const;
+
+export const SPACE_SCIENCE_PREREQ_TECHS: readonly CapytorioTechId[] = [
+  'rocket_fuel',
+  'rocket_silo',
+] as const;
+
 export const SCIENCE_LAB_TARGET_COUNT = 4;
 
 export interface ScienceMilitaryTechGateAction {
@@ -109,8 +132,18 @@ export interface ScienceMilitaryTechGateAction {
 }
 
 export interface ScienceTechGateAction {
-  kind: 'await_oil_gathering_tech' | 'await_blue_science_tech';
-  gateStage: 'oil_gathering' | 'chemical_science';
+  kind:
+    | 'await_oil_gathering_tech'
+    | 'await_blue_science_tech'
+    | 'await_purple_science_tech'
+    | 'await_yellow_science_tech'
+    | 'await_space_science_tech';
+  gateStage:
+    | 'oil_gathering'
+    | 'chemical_science'
+    | 'production_science'
+    | 'utility_science'
+    | 'space_science';
   label: string;
   requiredTechs: readonly CapytorioTechId[];
   thought: string;
@@ -123,10 +156,26 @@ export interface ScienceVerifyOilTriggerAction {
   thought: string;
 }
 
+export interface ScienceConfigureLandingPadAction {
+  kind: 'configure_landing_pad';
+  label: string;
+  padCoord: GridCoord;
+  requests: ReadonlyArray<{ itemId: CapytorioItemId; minCount: number }>;
+  thought: string;
+}
+
+export interface ScienceLaunchOrbitalPlatformAction {
+  kind: 'launch_orbital_platform';
+  label: string;
+  siloCoord: GridCoord;
+  padCoord: GridCoord;
+  thought: string;
+}
+
 export interface ScienceVerifyLabsAction {
   kind: 'verify_science_labs';
   label: string;
-  stage: 'red_green' | 'all_three' | 'all_four';
+  stage: 'red_green' | 'all_three' | 'all_four' | 'purple' | 'yellow' | 'space';
   requiredPacks: readonly CapytorioItemId[];
   labAnchors: GridCoord[];
   thought: string;
@@ -142,6 +191,8 @@ export type ScienceTutorialAction =
   | ScienceMilitaryTechGateAction
   | ScienceTechGateAction
   | ScienceVerifyOilTriggerAction
+  | ScienceConfigureLandingPadAction
+  | ScienceLaunchOrbitalPlatformAction
   | ScienceVerifyLabsAction;
 
 export interface ScienceTutorialPhase {
@@ -165,6 +216,10 @@ export interface ScienceFactoryReadiness {
   existingGreenAssemblerCount: number;
   existingMilitaryAssemblerCount: number;
   existingBlueAssemblerCount: number;
+  existingPurpleAssemblerCount?: number;
+  existingYellowAssemblerCount?: number;
+  existingRocketSiloCount?: number;
+  existingCargoLandingPadCount?: number;
   existingPumpjackCount: number;
   existingRefineryCount: number;
   missingMilitaryTechs: CapytorioTechId[];
@@ -174,6 +229,12 @@ export interface ScienceFactoryReadiness {
   oilProcessingUnlocked: boolean;
   missingBlueScienceTechs: CapytorioTechId[];
   blueScienceTechReady: boolean;
+  missingPurpleScienceTechs?: CapytorioTechId[];
+  purpleScienceTechReady?: boolean;
+  missingYellowScienceTechs?: CapytorioTechId[];
+  yellowScienceTechReady?: boolean;
+  missingSpaceScienceTechs?: CapytorioTechId[];
+  spaceScienceTechReady?: boolean;
   factoryCenter: GridCoord;
 }
 
@@ -183,18 +244,25 @@ export interface ScienceTutorialPlan {
     | 'military_wing'
     | 'oil_gathering_pumpjack'
     | 'blue_science_wing'
+    | 'purple_science_wing'
+    | 'yellow_science_wing'
+    | 'space_science_wing'
     | 'expand_in_place';
   phases: ScienceTutorialPhase[];
   labAnchors: GridCoord[];
   labStampBounds: { gx: number; gz: number; width: number; height: number } | null;
   labMilitaryPort: ResolvedStampPort | null;
   labBluePort: ResolvedStampPort | null;
+  labPurpleYellowPort?: ResolvedStampPort | null;
   powerNodes: PlannedPowerNode[];
   targetRatesPerMin: {
     red: number;
     green: number;
     military: number;
     blue: number;
+    purple?: number;
+    yellow?: number;
+    space?: number;
   };
 }
 
@@ -1110,6 +1178,10 @@ export function inspectScienceFactoryReadiness(engine: CapytorioFactoryEngine): 
   let existingGreenAssemblerCount = 0;
   let existingMilitaryAssemblerCount = 0;
   let existingBlueAssemblerCount = 0;
+  let existingPurpleAssemblerCount = 0;
+  let existingYellowAssemblerCount = 0;
+  let existingRocketSiloCount = 0;
+  let existingCargoLandingPadCount = 0;
   let existingPumpjackCount = 0;
   let existingRefineryCount = 0;
 
@@ -1122,12 +1194,16 @@ export function inspectScienceFactoryReadiness(engine: CapytorioFactoryEngine): 
     if (m.type === 'lab' && (m.variantItemId ?? 'lab') === 'lab') {
       existingLabCount++;
     }
+    if (m.variantItemId === 'rocket_silo') existingRocketSiloCount++;
+    if (m.variantItemId === 'cargo_landing_pad') existingCargoLandingPadCount++;
     if (m.type === 'assembler') {
       if (m.variantItemId === 'oil_refinery') existingRefineryCount++;
       if (m.recipeId === 'automation_science_pack') existingRedAssemblerCount++;
       if (m.recipeId === 'logistic_science_pack') existingGreenAssemblerCount++;
       if (m.recipeId === 'military_science_pack') existingMilitaryAssemblerCount++;
       if (m.recipeId === 'chemical_science_pack') existingBlueAssemblerCount++;
+      if (m.recipeId === 'production_science_pack') existingPurpleAssemblerCount++;
+      if (m.recipeId === 'utility_science_pack') existingYellowAssemblerCount++;
       if (m.recipeId === 'iron_gear_wheel') hasGears = true;
       if (m.recipeId === 'transport_belt') hasBelts = true;
       if (m.recipeId === 'inserter') hasInserters = true;
@@ -1221,6 +1297,30 @@ export function inspectScienceFactoryReadiness(engine: CapytorioFactoryEngine): 
     engine.isRecipeUnlocked('engine_unit') &&
     engine.isRecipeUnlocked('chemical_science_pack');
 
+  const missingPurpleScienceTechs = PURPLE_SCIENCE_PREREQ_TECHS.filter((tid) => !unlockedSet.has(tid));
+  const purpleScienceTechReady =
+    engine.isRecipeUnlocked('production_science_pack') &&
+    engine.isRecipeUnlocked('rail') &&
+    engine.isRecipeUnlocked('electric_furnace') &&
+    engine.isRecipeUnlocked('productivity_module');
+
+  const missingYellowScienceTechs = YELLOW_SCIENCE_PREREQ_TECHS.filter((tid) => !unlockedSet.has(tid));
+  const yellowScienceTechReady =
+    engine.isRecipeUnlocked('utility_science_pack') &&
+    engine.isRecipeUnlocked('processing_unit') &&
+    engine.isRecipeUnlocked('low_density_structure') &&
+    engine.isRecipeUnlocked('bee_frame') &&
+    engine.isRecipeUnlocked('electric_engine_unit') &&
+    engine.isRecipeUnlocked('battery') &&
+    engine.isRecipeUnlocked('lubricant') &&
+    engine.isRecipeUnlocked('sulfuric_acid');
+
+  const missingSpaceScienceTechs = SPACE_SCIENCE_PREREQ_TECHS.filter((tid) => !unlockedSet.has(tid));
+  const spaceScienceTechReady =
+    engine.isRecipeUnlocked('rocket_silo') &&
+    engine.isRecipeUnlocked('rocket_fuel') &&
+    engine.isRecipeUnlocked('cargo_landing_pad');
+
   const factoryCenter: GridCoord =
     countCenter > 0
       ? { gx: Math.round(sumX / countCenter), gz: Math.round(sumZ / countCenter) }
@@ -1246,6 +1346,10 @@ export function inspectScienceFactoryReadiness(engine: CapytorioFactoryEngine): 
     existingGreenAssemblerCount,
     existingMilitaryAssemblerCount,
     existingBlueAssemblerCount,
+    existingPurpleAssemblerCount,
+    existingYellowAssemblerCount,
+    existingRocketSiloCount,
+    existingCargoLandingPadCount,
     existingPumpjackCount,
     existingRefineryCount,
     missingMilitaryTechs,
@@ -1255,6 +1359,12 @@ export function inspectScienceFactoryReadiness(engine: CapytorioFactoryEngine): 
     oilProcessingUnlocked,
     missingBlueScienceTechs,
     blueScienceTechReady,
+    missingPurpleScienceTechs,
+    purpleScienceTechReady,
+    missingYellowScienceTechs,
+    yellowScienceTechReady,
+    missingSpaceScienceTechs,
+    spaceScienceTechReady,
     factoryCenter,
   };
 }

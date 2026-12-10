@@ -6300,6 +6300,9 @@ export const CapyGameView: React.FC = () => {
       green_science: 'Logistic (Green) Science Autopilot starting...',
       military_science: 'Military Science Autopilot starting...',
       blue_science: 'Chemical (Blue) Science & Oil Autopilot starting...',
+      purple_science: 'Production (Purple) Science Autopilot starting...',
+      yellow_science: 'Utility (Yellow) Science Autopilot starting...',
+      space_science: 'Space (White) Science & Rocket Silo Autopilot starting...',
     };
     showToast(toastByKind[tutorialKind] ?? 'Capytorio Autopilot starting...');
     void mgr
@@ -6319,7 +6322,7 @@ export const CapyGameView: React.FC = () => {
           setUniverseScale(mgr.getUniverseScaleTelemetry());
           syncUrlHash(true);
           if (snap.status === 'blocked') {
-            showToast(snap.blockedReason ?? 'Starter Factory Autopilot blocked on this map.');
+            showToast(snap.blockedReason ?? 'Capytorio Autopilot blocked on this map.');
           }
         }
       })
@@ -6352,7 +6355,6 @@ export const CapyGameView: React.FC = () => {
       return;
     }
     const allowTechDrawerDuringScienceGate =
-      starterTutorialSnap?.tutorialId === 'science_factory' &&
       starterTutorialSnap?.science?.awaitingMilitaryTech === true &&
       capytorioDrawerTab === 'tech';
     if (
@@ -6402,6 +6404,18 @@ export const CapyGameView: React.FC = () => {
     }
     if (tutorial.launchTarget === 'capytorio_blue_science_autopilot') {
       handleStartCapytorioStarterAutopilot('blue_science');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_purple_science_autopilot') {
+      handleStartCapytorioStarterAutopilot('purple_science');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_yellow_science_autopilot') {
+      handleStartCapytorioStarterAutopilot('yellow_science');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_space_science_autopilot') {
+      handleStartCapytorioStarterAutopilot('space_science');
       return;
     }
     if (tutorial.launchTarget === 'capytorio_coal_power_autopilot') {
@@ -10065,9 +10079,11 @@ export const CapyGameView: React.FC = () => {
               onQueueMilitaryPrereqs={() => {
                 const queued = managerRef.current?.queueCapytorioSciencePrereqs() ?? false;
                 if (queued) {
-                  const nextReq = (starterTutorialSnap.science?.militaryPrereqs ?? []).find(
-                    (r) => !r.unlocked
-                  );
+                  const nextReq = (
+                    starterTutorialSnap.science?.pendingPrereqs ??
+                    starterTutorialSnap.science?.militaryPrereqs ??
+                    []
+                  ).find((r) => !r.unlocked);
                   showToast(
                     nextReq
                       ? `Queued Science prereqs: ${nextReq.label}`

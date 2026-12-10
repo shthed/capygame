@@ -306,7 +306,46 @@ export type CapytorioAutopilotTutorialKind =
   | 'red_science'
   | 'green_science'
   | 'military_science'
-  | 'blue_science';
+  | 'blue_science'
+  | 'purple_science'
+  | 'yellow_science'
+  | 'space_science';
+
+/** Returns true for the full Science Spine and all 7 focused per-pack Science autopilot tutorials. */
+export function isScienceAutopilotTutorialId(
+  tutorialId: CapytorioAutopilotTutorialKind | undefined
+): boolean {
+  return (
+    tutorialId === 'science_factory' ||
+    tutorialId === 'red_science' ||
+    tutorialId === 'green_science' ||
+    tutorialId === 'military_science' ||
+    tutorialId === 'blue_science' ||
+    tutorialId === 'purple_science' ||
+    tutorialId === 'yellow_science' ||
+    tutorialId === 'space_science'
+  );
+}
+
+/**
+ * Type-only orbital callback bridge so the Science tutorial chunk never statically imports
+ * `feature-capytorio-space` (keeping cold-boot lazy chunks strictly <= 500 KB).
+ */
+export interface ScienceTutorialOrbitalHost {
+  launchStarterPlatformRocket?: (
+    gx: number,
+    gz: number
+  ) =>
+    | Promise<{ ok: boolean; platformId?: string; reason?: string; error?: string }>
+    | { ok: boolean; platformId?: string; reason?: string; error?: string };
+  getSpacePlatformEngine?: (platformId: string) => CapytorioFactoryEngine | null;
+  placePlatformFoundation?: (platformId: string, gx: number, gz: number) => boolean;
+  setLandingPadOrbitalRequests?: (
+    gx: number,
+    gz: number,
+    requests: ReadonlyArray<{ itemId: CapytorioItemId; minCount: number }>
+  ) => boolean;
+}
 
 export interface StarterTutorialCoalPowerTelemetry {
   mode: 'build_new' | 'expand_existing' | 'repair_existing' | 'already_healthy';
@@ -338,6 +377,12 @@ export interface StarterTutorialScienceTelemetry {
     | 'oil_gathering_pumpjack'
     | 'await_blue_science_tech'
     | 'blue_science_wing'
+    | 'await_purple_science_tech'
+    | 'purple_science_wing'
+    | 'await_yellow_science_tech'
+    | 'yellow_science_wing'
+    | 'await_space_science_tech'
+    | 'space_science_wing'
     | 'expand_in_place'
     | 'complete';
   adoptedStarter: boolean;
@@ -345,10 +390,20 @@ export interface StarterTutorialScienceTelemetry {
   greenInLabs: number;
   militaryInLabs: number;
   blueInLabs?: number;
+  purpleInLabs?: number;
+  yellowInLabs?: number;
+  spaceInLabs?: number;
   poweredLabs: number;
   totalLabs: number;
   awaitingMilitaryTech: boolean;
-  activeTechGateStage?: 'none' | 'military' | 'oil_gathering' | 'chemical_science';
+  activeTechGateStage?:
+    | 'none'
+    | 'military'
+    | 'oil_gathering'
+    | 'chemical_science'
+    | 'production_science'
+    | 'utility_science'
+    | 'space_science';
   activeTechGateTitle?: string;
   autoQueuePrereqsActive: boolean;
   militaryPrereqs: StarterTutorialSciencePrereqItem[];

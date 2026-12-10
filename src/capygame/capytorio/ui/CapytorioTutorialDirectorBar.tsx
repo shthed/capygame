@@ -16,10 +16,49 @@ import {
 } from 'lucide-react';
 import {
   STARTER_TUTORIAL_SPEEDS,
+  isScienceAutopilotTutorialId,
+  type CapytorioAutopilotTutorialKind,
   type StarterTutorialSnapshot,
   type StarterTutorialSpeed,
 } from '../tutorial/CapytorioTutorialRunnerCore';
 import { AudioService } from '../../services/AudioService';
+
+export function getDirectorBarAccessibleTitle(
+  tutorialId: CapytorioAutopilotTutorialKind | undefined
+): string {
+  switch (tutorialId) {
+    case 'coal_power':
+      return 'Coal Power Plant Tutorial';
+    case 'science_factory':
+      return 'Science & Labs Tutorial';
+    case 'red_science':
+      return 'Automation (Red) Science Tutorial';
+    case 'green_science':
+      return 'Logistic (Green) Science Tutorial';
+    case 'military_science':
+      return 'Military Science Tutorial';
+    case 'blue_science':
+      return 'Chemical (Blue) Science Tutorial';
+    case 'purple_science':
+      return 'Production (Purple) Science Tutorial';
+    case 'yellow_science':
+      return 'Utility (Yellow) Science Tutorial';
+    case 'space_science':
+      return 'Space (White) Science Tutorial';
+    default:
+      return 'Smart Starter Factory Tutorial';
+  }
+}
+
+function getDirectorBarCloseLabel(
+  tutorialId: CapytorioAutopilotTutorialKind | undefined
+): string {
+  if (tutorialId === 'coal_power') return 'Close Coal Power Tutorial';
+  if (isScienceAutopilotTutorialId(tutorialId)) {
+    return `Close ${getDirectorBarAccessibleTitle(tutorialId)}`;
+  }
+  return 'Close Starter Factory Tutorial';
+}
 
 export interface CapytorioTutorialDirectorBarProps {
   snapshot: StarterTutorialSnapshot;
@@ -32,6 +71,7 @@ export interface CapytorioTutorialDirectorBarProps {
   onOpenWorldGen?: () => void;
   onOpenTechDrawer?: () => void;
   onQueueMilitaryPrereqs?: () => void;
+  onQueueSciencePrereqs?: () => void;
 }
 
 export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBarProps> = ({
@@ -45,6 +85,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   onOpenWorldGen,
   onOpenTechDrawer,
   onQueueMilitaryPrereqs,
+  onQueueSciencePrereqs,
 }) => {
   const [showPhases, setShowPhases] = useState(false);
   const [showNotes, setShowNotes] = useState(true);
@@ -74,7 +115,10 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
             : 'Autopilot';
 
   const isCoalPower = snapshot.tutorialId === 'coal_power';
-  const isScience = snapshot.tutorialId === 'science_factory';
+  const isScience = isScienceAutopilotTutorialId(snapshot.tutorialId);
+  const accessibleTitle = getDirectorBarAccessibleTitle(snapshot.tutorialId);
+  const closeButtonLabel = getDirectorBarCloseLabel(snapshot.tutorialId);
+  const handleQueuePrereqs = onQueueSciencePrereqs ?? onQueueMilitaryPrereqs;
   const coalTel = snapshot.coalPower ?? null;
   const sciTel = snapshot.science ?? null;
   const totalOutputs =
@@ -98,13 +142,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   return (
     <aside
       data-testid="capytorio-autopilot-bar"
-      aria-label={
-        isCoalPower
-          ? 'Coal Power Plant Tutorial Autopilot'
-          : isScience
-            ? 'Science & Labs Tutorial Autopilot'
-            : 'Smart Starter Factory Tutorial Autopilot'
-      }
+      aria-label={`${accessibleTitle} Autopilot`}
       className="fixed top-[calc(44px+var(--sat))] left-[calc(0.5rem+var(--sal))] right-[calc(0.5rem+var(--sar))] sm:right-auto sm:w-[356px] sm:max-w-[calc(100vw-1rem)] z-30 pointer-events-auto rounded-lg bg-zinc-950/88 backdrop-blur-md border border-white/12 shadow-2xl text-zinc-100 overflow-hidden"
     >
       {/* Hairline progress bar */}
@@ -196,13 +234,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                 AudioService.playUiClick('tap');
                 onTakeOver();
               }}
-              aria-label={
-                isCoalPower
-                  ? 'Close Coal Power Tutorial'
-                  : isScience
-                    ? 'Close Science & Labs Tutorial'
-                    : 'Close Starter Factory Tutorial'
-              }
+              aria-label={closeButtonLabel}
               className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer shrink-0"
             >
               <X className="w-3.5 h-3.5" />
@@ -308,6 +340,15 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                   <span className={(sciTel.blueInLabs ?? 0) > 0 ? 'text-sky-300' : 'text-zinc-500'}>
                     Blue {sciTel.blueInLabs ?? 0}
                   </span>
+                  <span className={(sciTel.purpleInLabs ?? 0) > 0 ? 'text-purple-300' : 'text-zinc-500'}>
+                    Purple {sciTel.purpleInLabs ?? 0}
+                  </span>
+                  <span className={(sciTel.yellowInLabs ?? 0) > 0 ? 'text-yellow-300' : 'text-zinc-500'}>
+                    Yellow {sciTel.yellowInLabs ?? 0}
+                  </span>
+                  <span className={(sciTel.spaceInLabs ?? 0) > 0 ? 'text-zinc-100' : 'text-zinc-500'}>
+                    Space {sciTel.spaceInLabs ?? 0}
+                  </span>
                   <span className={sciTel.poweredLabs > 0 ? 'text-cyan-300' : 'text-zinc-500'}>
                     Labs {sciTel.poweredLabs}/{Math.max(4, sciTel.totalLabs)}
                   </span>
@@ -390,13 +431,13 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                     <span>Open Tech (T)</span>
                   </button>
                 )}
-                {onQueueMilitaryPrereqs && (
+                {handleQueuePrereqs && (
                   <button
                     type="button"
                     data-testid="autopilot-queue-prereqs-btn"
                     onClick={() => {
                       AudioService.playUiClick('select');
-                      onQueueMilitaryPrereqs();
+                      handleQueuePrereqs();
                     }}
                     className="px-2 py-1 rounded text-[11px] font-semibold bg-cyan-400/20 hover:bg-cyan-400/30 text-cyan-100 border border-cyan-300/35 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
                   >

@@ -2051,12 +2051,13 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
     ['src/capygame/capytorio/tutorial/CapytorioTutorialPlannerCore.test.ts']
   );
 
-  // Science tutorial change runs SpineLayout + Science suites locally, and SpineLayout + PlannerCore in --ci mode
+  // Science tutorial change runs SpineLayout + SpaceScience + Science locally, and PlannerCore + SpineLayout + SpaceScience in --ci mode
   assert.deepEqual(
     selectTestSuitesForFiles(['src/capygame/capytorio/tutorial/CapytorioTutorialSciencePlanner.ts'])
       .suites,
     [
       'src/capygame/capytorio/tutorial/CapytorioTutorialSpineLayout.test.ts',
+      'src/capygame/capytorio/tutorial/CapytorioTutorialSpaceScience.test.ts',
       'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts',
     ]
   );
@@ -2067,7 +2068,29 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
     [
       'src/capygame/capytorio/tutorial/CapytorioTutorialPlannerCore.test.ts',
       'src/capygame/capytorio/tutorial/CapytorioTutorialSpineLayout.test.ts',
+      'src/capygame/capytorio/tutorial/CapytorioTutorialSpaceScience.test.ts',
     ]
+  );
+
+  // Stage 4-6 Space Science planners route directly to CapytorioTutorialSpaceScience.test.ts
+  assert.deepEqual(
+    selectTestSuitesForFiles([
+      'src/capygame/capytorio/tutorial/CapytorioTutorialSpaceSciencePlanner.ts',
+    ]).suites,
+    ['src/capygame/capytorio/tutorial/CapytorioTutorialSpaceScience.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles([
+      'src/capygame/capytorio/tutorial/CapytorioTutorialScienceStage45Planner.ts',
+    ]).suites,
+    ['src/capygame/capytorio/tutorial/CapytorioTutorialSpaceScience.test.ts']
+  );
+
+  // DirectorBar UI edits route cleanly to UiMarkupContracts.test.ts without pulling heavy tutorial simulations
+  assert.deepEqual(
+    selectTestSuitesForFiles(['src/capygame/capytorio/ui/CapytorioTutorialDirectorBar.tsx'])
+      .suites,
+    ['src/capygame/components/UiMarkupContracts.test.ts']
   );
 
   // Privacy Policy edit runs SaveAndCloudSync.test.ts and AnalyticsAndWorker.test.ts
