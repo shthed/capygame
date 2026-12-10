@@ -3624,16 +3624,21 @@ export class CapytorioPlayController {
         !isUndergroundPipeReplacingPipe
     );
     const placeDir = rotatingExisting ? this.host.capytorioEngine.selectedDir : smartPreview.dir;
-    const res = this.host.capytorioEngine.placeMachine(
-      tool,
-      rotatingExisting || isChestReplacingChest || isUndergroundPipeReplacingPipe
-        ? existing!.gx
-        : smartPreview.anchorGx,
-      rotatingExisting || isChestReplacingChest || isUndergroundPipeReplacingPipe
-        ? existing!.gz
-        : smartPreview.anchorGz,
-      placeDir
-    );
+    const isFreshPlacement =
+      !rotatingExisting && !isChestReplacingChest && !isUndergroundPipeReplacingPipe;
+    const res = isFreshPlacement
+      ? this.host.capytorioEngine.enqueuePlayerBioBuild(
+          tool,
+          smartPreview.anchorGx,
+          smartPreview.anchorGz,
+          placeDir
+        )
+      : this.host.capytorioEngine.placeMachine(
+          tool,
+          existing!.gx,
+          existing!.gz,
+          placeDir
+        );
     if (res.ok) {
       this.host.pauseCapytorioStarterTutorialByInput();
       if (!rotatingExisting && res.machine) {
@@ -9499,5 +9504,17 @@ export class CapytorioPlayController {
       this.host.markCapytorioDirty();
     }
     return ok;
+  }
+
+  public executeBioAction(): { ok: boolean; message?: string } {
+    const engine = this.host.capytorioEngine;
+    if (!engine) return { ok: false };
+    const res = engine.executeActiveBioAction();
+    if (res.ok) {
+      AudioService.playCapytorioUiClick('pipette');
+      this.host.markCapytorioDirty();
+      this.host.emitTelemetry();
+    }
+    return res;
   }
 }

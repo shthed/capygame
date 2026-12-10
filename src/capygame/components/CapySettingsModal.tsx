@@ -15,6 +15,7 @@ import {
   MessageSquare,
   Monitor,
   Moon,
+  Palette,
   RotateCcw,
   Settings as SettingsIcon,
   Shield,
@@ -51,7 +52,7 @@ import { PwaService } from '../../services/PwaService';
 import { CapySaveSyncPanel } from './CapySaveSyncPanel';
 import { CapyStorageAnalysisPanel } from './CapyStorageAnalysisPanel';
 
-export type SettingsTabId = 'gameplay' | 'capytorio' | 'graphics' | 'world' | 'audio' | 'saves';
+export type SettingsTabId = 'gameplay' | 'capytorio' | 'theme' | 'graphics' | 'world' | 'audio' | 'saves';
 
 const SETTINGS_TABS: readonly {
   id: SettingsTabId;
@@ -60,6 +61,7 @@ const SETTINGS_TABS: readonly {
 }[] = [
   { id: 'gameplay', label: 'Gameplay', Icon: Gamepad2 },
   { id: 'capytorio', label: 'Capytorio', Icon: Factory },
+  { id: 'theme', label: 'Theme', Icon: Palette },
   { id: 'graphics', label: 'Graphics', Icon: Monitor },
   { id: 'world', label: 'World', Icon: Sun },
   { id: 'audio', label: 'Audio', Icon: Volume2 },
@@ -2400,6 +2402,189 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
                   </div>
                 );
               })()}
+            </div>
+          )}
+          {activeTab === 'theme' && (
+            <div className="space-y-4">
+              <div className="rounded-xl bg-zinc-950/60 border border-white/10 divide-y divide-white/10 overflow-hidden">
+                <div className="p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-zinc-100">
+                        Visual Theme Pack
+                      </div>
+                      <p className="text-[11px] text-zinc-400 mt-0.5">
+                        Switch live with zero reload between Living Bio-World (mycelium mushrooms,
+                        dog workbenches &amp; molten-mould smelters, frog inserters, giant snail
+                        chests, sausage-dog belts) and the Classic Mechanical Factorio pack
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        data-testid="settings-capytorio-theme-bio"
+                        onClick={() => onUpdateGameSettings({ capytorioVisualTheme: 'bio' })}
+                        className={`min-h-8 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer border transition-colors ${
+                          gameSettings.capytorioVisualTheme !== 'classic'
+                            ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/45'
+                            : 'bg-zinc-900 text-zinc-400 border-white/10 hover:text-zinc-200'
+                        }`}
+                      >
+                        Living Bio-World
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="settings-capytorio-theme-classic"
+                        onClick={() => onUpdateGameSettings({ capytorioVisualTheme: 'classic' })}
+                        className={`min-h-8 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer border transition-colors ${
+                          gameSettings.capytorioVisualTheme === 'classic'
+                            ? 'bg-amber-500/20 text-amber-200 border-amber-400/45'
+                            : 'bg-zinc-900 text-zinc-400 border-white/10 hover:text-zinc-200'
+                        }`}
+                      >
+                        Classic Mechanical
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-zinc-100">
+                      Bio Gameplay Rules (Independent Toggles)
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-testid="settings-capytorio-bio-preset-relaxed"
+                        onClick={() =>
+                          onUpdateGameSettings({
+                            capytorioVisualTheme: 'bio',
+                            capytorioBioHoneyFuel: true,
+                            capytorioBioDogWorkShifts: false,
+                            capytorioBioDogLeashMining: true,
+                            capytorioBioRippleOrePhysics: true,
+                            capytorioBioDeepDigQuality: true,
+                            capytorioBioBeeConstruction: true,
+                          })
+                        }
+                        className="px-2 py-1 rounded-md text-[10px] font-semibold bg-sky-500/15 text-sky-200 border border-sky-400/35 hover:bg-sky-500/25 cursor-pointer"
+                      >
+                        Relaxed Bio
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="settings-capytorio-bio-preset-full"
+                        onClick={() =>
+                          onUpdateGameSettings({
+                            capytorioVisualTheme: 'bio',
+                            capytorioBioHoneyFuel: true,
+                            capytorioBioDogWorkShifts: true,
+                            capytorioBioDogLeashMining: true,
+                            capytorioBioRippleOrePhysics: true,
+                            capytorioBioDeepDigQuality: true,
+                            capytorioBioBeeConstruction: true,
+                          })
+                        }
+                        className="px-2 py-1 rounded-md text-[10px] font-semibold bg-emerald-500/15 text-emerald-200 border border-emerald-400/35 hover:bg-emerald-500/25 cursor-pointer"
+                      >
+                        Full Living Bio
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="settings-capytorio-bio-preset-classic"
+                        onClick={() =>
+                          onUpdateGameSettings({
+                            capytorioVisualTheme: 'classic',
+                            capytorioBioHoneyFuel: false,
+                            capytorioBioDogWorkShifts: false,
+                            capytorioBioDogLeashMining: false,
+                            capytorioBioRippleOrePhysics: false,
+                            capytorioBioDeepDigQuality: false,
+                            capytorioBioBeeConstruction: false,
+                          })
+                        }
+                        className="px-2 py-1 rounded-md text-[10px] font-semibold bg-zinc-800 text-zinc-300 border border-white/15 hover:bg-zinc-700 cursor-pointer"
+                      >
+                        Classic Rules
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 pt-1">
+                    {(
+                      [
+                        {
+                          key: 'capytorioBioDogWorkShifts',
+                          testId: 'settings-capytorio-bio-dog-shifts',
+                          label: 'Dog Work Shifts, Feeding & Breaks',
+                          desc: 'Require putting dogs to work, feeding fruit/treats, and kennel rest breaks. Turn OFF to auto-staff working dogs in every building while testing factories.',
+                        },
+                        {
+                          key: 'capytorioBioHoneyFuel',
+                          testId: 'settings-capytorio-bio-honey',
+                          label: 'Beeport Honey Fuel & Flower Pollination',
+                          desc: 'Bees forage blooming trees for nectar -> honey and pollinate trees to drop ripe fruit',
+                        },
+                        {
+                          key: 'capytorioBioDogLeashMining',
+                          testId: 'settings-capytorio-bio-dog-leash',
+                          label: 'Leashable Sausage-Dog Miners',
+                          desc: 'Tether wild & rested Sausage Dogs to Quality Miner hitch posts to stretch out and munch ore',
+                        },
+                        {
+                          key: 'capytorioBioRippleOrePhysics',
+                          testId: 'settings-capytorio-bio-ripple-ore',
+                          label: 'Physical Ripple Ore Drops',
+                          desc: 'Ore rides dorsal ripples on the dog back; sharp bends shake chunks loose to bounce & get re-eaten',
+                        },
+                        {
+                          key: 'capytorioBioDeepDigQuality',
+                          testId: 'settings-capytorio-bio-deep-dig',
+                          label: 'Deep-Dig Quality Ore',
+                          desc: 'Deeper quarry excavation by Sausage-Dog Miners naturally uncovers up to Legendary ore',
+                        },
+                        {
+                          key: 'capytorioBioBeeConstruction',
+                          testId: 'settings-capytorio-bio-bee-build',
+                          label: 'Physical Bee Building Assembly',
+                          desc: 'All placed buildings spawn ghosts assembled piece-by-piece by Worker & Queen Bees',
+                        },
+                      ] as const
+                    ).map((toggle) => {
+                      const enabled =
+                        toggle.key === 'capytorioBioDogWorkShifts'
+                          ? Boolean(gameSettings.capytorioBioDogWorkShifts)
+                          : gameSettings[toggle.key] !== false;
+                      return (
+                        <div
+                          key={toggle.key}
+                          className="flex items-center justify-between gap-3 rounded-lg bg-zinc-900/50 border border-white/5 px-2.5 py-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-semibold text-zinc-100">
+                              {toggle.label}
+                            </div>
+                            <p className="text-[10px] text-zinc-400 mt-0.5">{toggle.desc}</p>
+                          </div>
+                          <button
+                            type="button"
+                            data-testid={toggle.testId}
+                            onClick={() => onUpdateGameSettings({ [toggle.key]: !enabled })}
+                            className={`min-h-8 px-3 py-1 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0 border whitespace-nowrap transition-colors ${
+                              enabled
+                                ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/45'
+                                : 'bg-zinc-900 text-zinc-400 border-white/10 hover:text-zinc-200'
+                            }`}
+                          >
+                            {enabled ? 'ON' : 'OFF'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
             </div>
           )}
           {activeTab === 'graphics' && renderGraphicsTab()}

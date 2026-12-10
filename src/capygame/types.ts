@@ -350,17 +350,54 @@ export const CAPYTORIO_MAX_SAUSAGE_DOG_LENGTH_DEFAULT = 24;
 export const CAPYTORIO_MAX_SAUSAGE_DOG_LENGTH_MAX = 63;
 export const CAPYTORIO_KENNEL_CHEST_SOFT_LIMIT = 200;
 
+export type CapytorioVisualTheme = 'bio' | 'classic';
+
+export interface CapytorioBioWorldSettings {
+  visualTheme: CapytorioVisualTheme;
+  honeyFuel: boolean;
+  dogWorkShifts: boolean;
+  dogLeashMining: boolean;
+  rippleOrePhysics: boolean;
+  deepDigQuality: boolean;
+  beeConstruction: boolean;
+}
+
+export const DEFAULT_CAPYTORIO_BIO_WORLD_SETTINGS: Readonly<CapytorioBioWorldSettings> =
+  Object.freeze({
+    visualTheme: 'bio',
+    honeyFuel: true,
+    dogWorkShifts: false,
+    dogLeashMining: true,
+    rippleOrePhysics: true,
+    deepDigQuality: true,
+    beeConstruction: true,
+  });
+
 export interface CapyGameSettings {
   advancedMode: boolean;
   cameraFollowBehind: boolean;
   capytorioCameraMode: 'oblique' | 'chase';
   capytorioBeltEndSpill: boolean;
+  /** Capytorio visual theme pack: Living Bio-World (default) or Classic Mechanical Factorio pack. */
+  capytorioVisualTheme: CapytorioVisualTheme;
+  /** Independent bio gameplay toggle: Beehive Beeports process flower nectar into Honey to fuel bees (default true). */
+  capytorioBioHoneyFuel: boolean;
+  /** Independent bio gameplay toggle: Require putting dogs to work, feeding fruit/treats, and kennel rest breaks (default false for relaxed factory testing). */
+  capytorioBioDogWorkShifts: boolean;
+  /** Independent bio gameplay toggle: Catch/leash wild & rested Sausage Dogs to Quality Miner hitching posts (default true). */
+  capytorioBioDogLeashMining: boolean;
+  /** Independent bio gameplay toggle: Simulate traveling dorsal ripples and slip-drop bouncing ore on Sausage-Dog Miners (default true). */
+  capytorioBioRippleOrePhysics: boolean;
+  /** Independent bio gameplay toggle: Deeper quarry excavation by Sausage-Dog Miners naturally discovers up to Legendary ore (default true). */
+  capytorioBioDeepDigQuality: boolean;
+  /** Independent bio gameplay toggle: All placed buildings spawn construction ghosts physically assembled by Worker & Queen Bees (default true). */
+  capytorioBioBeeConstruction: boolean;
   /** Cheat/Creative sandbox mode: freely craft & place any building or item without ingredients or tech unlocks (default false). */
   capytorioFreeBuildMode?: boolean;
   capytorioAutoCollectChests: boolean;
   /** Non-lethal Sausage Dogs peaceful mode: pauses wild kennel raids and orange-chasing and recalls active pups home (default false). */
   capytorioPeacefulSausageDogs: boolean;
-  /** Maximum body segment length that Capytorio Meadow Sausage Dogs can grow to before returning home (2..63, default 24). */
+  /** Maximum body segment length that Capytorio Meadow Sausage Dogs can grow to before returning home (2..63, default 24; Living Bio-World dogs eating fruit have no hard cap). */
   capytorioMaxSausageDogLength: number;
   /** Capytorio dynamic zoom-out Level of Detail preset, FPS governor target, and advanced per-category altitude caps. */
   capytorioLod: CapytorioLodSettings;
@@ -417,6 +454,13 @@ export const DEFAULT_CAPY_SETTINGS: CapyGameSettings = {
   cameraFollowBehind: true,
   capytorioCameraMode: 'oblique',
   capytorioBeltEndSpill: false,
+  capytorioVisualTheme: 'bio',
+  capytorioBioHoneyFuel: true,
+  capytorioBioDogWorkShifts: false,
+  capytorioBioDogLeashMining: true,
+  capytorioBioRippleOrePhysics: true,
+  capytorioBioDeepDigQuality: true,
+  capytorioBioBeeConstruction: true,
   capytorioFreeBuildMode: false,
   capytorioAutoCollectChests: true,
   capytorioPeacefulSausageDogs: false,

@@ -809,10 +809,15 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       const dog = this.dogs[this.queryDogIdsScratch[qi]];
       if (
         !dog ||
+        dog.isTamed ||
         dog.state === 'sleeping' ||
         dog.state === 'underground' ||
         dog.state === 'retreating' ||
-        dog.state === 'entering_kennel'
+        dog.state === 'entering_kennel' ||
+        dog.state === 'returning_to_nap' ||
+        dog.state === 'foraging_fruit' ||
+        dog.state === 'shift_seeking' ||
+        dog.state === 'bee_herded'
       ) {
         continue;
       }
@@ -3402,7 +3407,8 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         this.slotPathLen[slot] = 0;
       }
     }
-    const isRetreating = dog.state === 'retreating';
+    const isReturningToNap = dog.state === 'returning_to_nap';
+    const isRetreating = dog.state === 'retreating' || isReturningToNap;
     const isStunned = (dog.stunSec ?? 0) > 0;
     const statusSpeedMult =
       isStunned
@@ -3431,7 +3437,9 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
 
     if (isRetreating) {
       dog.retreatTimerSec = (dog.retreatTimerSec ?? 0) + dt;
-      const homeKennel = this.findKennelById(dog.kennelId);
+      const homeKennel =
+        this.findKennelById(dog.kennelId) ??
+        (isReturningToNap ? this.findNearestKennel(dog.lx, dog.lz) : null);
       if (homeKennel) {
         const klx = kennelCenterLocal(homeKennel.gx);
         const klz = kennelCenterLocal(homeKennel.gz);
@@ -3449,6 +3457,18 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           Number.isFinite(distCenter) &&
           distCenter <= perimeterArrivalDist &&
           (dog.lz >= doorLz - 1.2 || distCenter <= halfW + 1.0 || (dog.retreatTimerSec ?? 0) >= 6);
+
+        if (isReturningToNap && (arrivedAtDoor || arrivedAtPerimeter || (dog.retreatTimerSec ?? 0) >= 45)) {
+          // Rested nap complete! Recharge stamina to 100% and step outside ready for the next shift or Bee Herding.
+          dog.kennelId = homeKennel.id;
+          dog.stamina01 = 1.0;
+          dog.state = 'shift_seeking';
+          dog.retreatTimerSec = 0;
+          this.slotPathLen[slot] = 0;
+          dog.lx = klx;
+          dog.lz = doorLz + 2.2;
+          return false;
+        }
 
         if ((dog.retreatTimerSec ?? 0) >= 90) {
           // 90s stuck-retreat failsafe: flush items safely to dry ground so zero items are ever lost
@@ -3480,6 +3500,17 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         targetLx = clampWorldCoord(this.slotHomeLx[slot], dog.lx);
         targetLz = clampWorldCoord(this.slotHomeLz[slot], dog.lz);
         const distHome = Math.hypot(targetLx - dog.lx, targetLz - dog.lz);
+        if (
+          isReturningToNap &&
+          ((Number.isFinite(distHome) && distHome <= KENNEL_ARRIVAL_DIST_METERS) ||
+            (dog.retreatTimerSec ?? 0) >= 20)
+        ) {
+          dog.stamina01 = 1.0;
+          dog.state = 'shift_seeking';
+          dog.retreatTimerSec = 0;
+          this.slotPathLen[slot] = 0;
+          return false;
+        }
         if (
           (Number.isFinite(distHome) && distHome <= KENNEL_ARRIVAL_DIST_METERS) ||
           (dog.retreatTimerSec ?? 0) >= 90
@@ -4133,17 +4164,33 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       }
 
       // 3) Belt & ground item snacking -> linear Snake-like PBD spine growth
+      // Living Bio-World: tamed bandana dogs never raid belts, and eating fallen ripe fruit
+      // recharges stamina and grows bodySegments with NO hard length cap!
       const effectiveMaxSegments = Math.max(
         dog.naturalSegments,
         Math.min(dog.maxSegments, this.maxDogLength)
       );
       const maxStolen = Math.max(0, effectiveMaxSegments - dog.naturalSegments);
-      if (this.slotSnackCooldown[slot] <= 0 && dog.stolenItems.length < maxStolen) {
+      if (this.slotSnackCooldown[slot] <= 0 && !dog.isTamed && dog.stolenItems.length < maxStolen) {
         const stolen = ctx.tryStealBeltOrSpilledItemAt(headGx, headGz);
         if (stolen) {
           const prevGrowNodes = this.getDogNodeCount(dog);
+          const isFruit =
+            stolen === 'orange' ||
+            (stolen as string) === 'yuzu_melon' ||
+            (stolen as string) === 'lotus_nut';
           dog.stolenItems.push(stolen);
-          dog.bodySegments = Math.min(dog.maxSegments, dog.naturalSegments + dog.stolenItems.length);
+          if (isFruit) {
+            dog.stamina01 = Math.min(1.0, (dog.stamina01 ?? 0.65) + 0.35);
+            // Unbounded length growth when eating fallen ripe fruit!
+            dog.bodySegments += 1;
+            dog.maxSegments = Math.max(dog.maxSegments, dog.bodySegments);
+          } else {
+            dog.bodySegments = Math.max(
+              dog.bodySegments,
+              Math.min(dog.maxSegments, dog.naturalSegments + dog.stolenItems.length)
+            );
+          }
           const nextNodeCount = this.getDogNodeCount(dog);
           if (nextNodeCount > prevGrowNodes) {
             this.appendSpineTailNodes(slot, prevGrowNodes, nextNodeCount);
@@ -4169,7 +4216,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
           }
           this.slotSnackCooldown[slot] = SAUSAGE_DOG_SNACK_COOLDOWN_SEC;
           this.slotTargetCooldown[slot] = 0;
-          dog.state = dog.stolenItems.length >= maxStolen ? 'retreating' : 'snacking';
+          dog.state = !isFruit && dog.stolenItems.length >= maxStolen ? 'retreating' : 'snacking';
           if (dog.state === 'retreating') {
             this.slotPathLen[slot] = 0;
           }
@@ -6138,5 +6185,188 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
       }
     }
     return best;
+  }
+
+  /**
+   * Living Bio-World: Spawns the cozy Starter Friendly Meadow Kennel near the UFO Landing Pad
+   * with `dogCount` rested, bandana-wearing tamed Meadow Sausage Dogs ready for minute-1 shifts!
+   */
+  public spawnStarterFriendlyKennel(
+    gx: number,
+    gz: number,
+    dogCount: number = 5
+  ): CapytorioSausageDogKennelState {
+    const kennelId = this.nextKennelId++;
+    const kennel: CapytorioSausageDogKennelState = {
+      id: kennelId,
+      gx,
+      gz,
+      factionId: 'capy_meadow_friendly',
+      cooldownSec: 0,
+      activeDogIds: [],
+      sleeping: false,
+      isFriendlyShiftKennel: true,
+      storage: { orange: 12 },
+      absorbedPollution: 0,
+    };
+    this.kennels.push(kennel);
+    this.kennelSpatialGridDirty = true;
+
+    const klx = kennelCenterLocal(gx);
+    const klz = kennelCenterLocal(gz);
+    const palette = [0xef4444, 0x3b82f6, 0x22c55e, 0xf59e0b, 0xa855f7, 0xec4899];
+    const count = Math.max(1, Math.min(8, Math.floor(dogCount)));
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2;
+      const lx = klx + Math.cos(ang) * 4.2;
+      const lz = klz + Math.sin(ang) * 4.2;
+      const dog = this.spawnDogInternal(kennelId, lx, lz, ang);
+      if (!dog) break;
+      dog.state = 'shift_seeking';
+      dog.naturalSegments = 2;
+      dog.maxSegments = 1024;
+      dog.bodySegments = 2 + (i % 2);
+      dog.isTamed = true;
+      dog.stamina01 = 1.0;
+      dog.dogQuality = 'normal';
+      dog.honeyGlazeSec = 0;
+      dog.bandanaColorHex = palette[i % palette.length];
+      kennel.activeDogIds.push(dog.id);
+    }
+    return kennel;
+  }
+
+  /**
+   * Living Bio-World: Feeds a live Sausage Dog a ripe fruit directly (recharging stamina +0.35
+   * and growing `bodySegments` with NO hard length cap!).
+   */
+  public feedDogFruitUnbounded(dogId: number, fruitCount: number = 1): number {
+    const dog = this.findDogById(dogId);
+    if (!dog) return 0;
+    const count = Math.max(1, Math.floor(fruitCount));
+    dog.bodySegments += count;
+    dog.maxSegments = Math.max(dog.maxSegments, dog.bodySegments);
+    dog.stamina01 = Math.min(1.0, (dog.stamina01 ?? 0.5) + 0.35 * count);
+    dog.isTamed = true;
+    if (!dog.bandanaColorHex) {
+      dog.bandanaColorHex = 0x22c55e;
+    }
+    const slot = this.dogSlotById.get(dogId);
+    if (slot !== undefined) {
+      const prevNodes = this.slotSpineViews[slot].nodeCount;
+      const nextNodes = this.getDogNodeCount(dog);
+      if (nextNodes > prevNodes) {
+        this.appendSpineTailNodes(slot, prevNodes, nextNodes);
+      }
+    }
+    return dog.bodySegments;
+  }
+
+  /**
+   * Living Bio-World: Tames a wild Sausage Dog into a friendly bandana-wearing worker dog.
+   */
+  public tameDogById(dogId: number): boolean {
+    const dog = this.findDogById(dogId);
+    if (!dog) return false;
+    dog.isTamed = true;
+    dog.stamina01 = Math.max(0.5, dog.stamina01 ?? 1.0);
+    if (!dog.bandanaColorHex) {
+      dog.bandanaColorHex = 0x3b82f6;
+    }
+    if (dog.state === 'raiding' || dog.state === 'snacking') {
+      dog.state = 'shift_seeking';
+    }
+    return true;
+  }
+
+  /**
+   * Living Bio-World: Detaches a live dog from free roaming (when leashed by the Capybara,
+   * pushed into a machine, or delivered by a Herding Bee) and returns its state snapshot.
+   */
+  public detachDogById(dogId: number): CapytorioSausageDogState | null {
+    const idx = this.dogs.findIndex((d) => d.id === dogId);
+    if (idx < 0) return null;
+    const [removed] = this.dogs.splice(idx, 1);
+    const k = this.findKennelById(removed.kennelId);
+    if (k) {
+      const kIdx = k.activeDogIds.indexOf(dogId);
+      if (kIdx >= 0) k.activeDogIds.splice(kIdx, 1);
+    }
+    const slot = this.dogSlotById.get(dogId);
+    if (slot !== undefined) {
+      this.slotUsed[slot] = 0;
+      this.dogSlotById.delete(dogId);
+    }
+    return removed;
+  }
+
+  /**
+   * Living Bio-World: Releases a tired dog worker out of a machine so it visibly trots back
+   * across the factory to eat fallen fruit and nap inside its nearest Kennel!
+   */
+  public releaseTiredWorkerDog(params: {
+    dogId: number;
+    kennelId: number;
+    tier: CapytorioSausageDogEvolutionTier;
+    bodySegments: number;
+    dogQuality?: 'normal' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+    bandanaColorHex?: number;
+    exitLx: number;
+    exitLz: number;
+  }): CapytorioSausageDogState {
+    const nearestK =
+      this.findKennelById(params.kennelId) ?? this.findNearestKennel(params.exitLx, params.exitLz);
+    const spawned = this.spawnDogInternal(
+      nearestK?.id ?? params.kennelId,
+      params.exitLx,
+      params.exitLz,
+      0
+    );
+    const dog: CapytorioSausageDogState = spawned ?? {
+      id: params.dogId > 0 ? params.dogId : this.nextDogId++,
+      kennelId: nearestK?.id ?? params.kennelId,
+      prototypeId: 'capys_world-meadow-sausage-dog',
+      tier: params.tier,
+      state: 'returning_to_nap',
+      lx: params.exitLx,
+      ly: 0,
+      lz: params.exitLz,
+      yaw: 0,
+      gaitPhase: 0,
+      naturalSegments: Math.max(1, Math.min(4, params.bodySegments)),
+      maxSegments: Math.max(1024, params.bodySegments),
+      bodySegments: Math.max(1, params.bodySegments),
+      segmentHp: 30,
+      damageAccum: 0,
+      stolenItems: [],
+    };
+    dog.tier = params.tier;
+    dog.state = 'returning_to_nap';
+    dog.maxSegments = Math.max(1024, params.bodySegments);
+    dog.bodySegments = Math.max(1, params.bodySegments);
+    dog.isTamed = true;
+    dog.stamina01 = 0;
+    dog.dogQuality = params.dogQuality ?? 'normal';
+    dog.honeyGlazeSec = 0;
+    dog.bandanaColorHex = params.bandanaColorHex ?? 0xf59e0b;
+    if (!spawned) {
+      this.dogs.push(dog);
+    }
+    if (nearestK && !nearestK.activeDogIds.includes(dog.id)) {
+      nearestK.activeDogIds.push(dog.id);
+    }
+    return dog;
+  }
+
+  /**
+   * Living Bio-World: Restores a dog back to normal roaming if a Herding Bee aborts
+   * or if the target workshop was demolished/filled mid-flight.
+   */
+  public restoreDogFromAbortedHerding(dogId: number): void {
+    const dog = this.findDogById(dogId);
+    if (!dog) return;
+    if (dog.state === 'bee_herded') {
+      dog.state = dog.isTamed ? 'shift_seeking' : 'raiding';
+    }
   }
 }

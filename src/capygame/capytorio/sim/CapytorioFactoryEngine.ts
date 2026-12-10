@@ -1,6 +1,31 @@
 import { profGauge, profSubEnd, profSubStart } from '../../engine/gpu/ProfilerHooks';
 import { packNumericTileKey, SpatialHashGrid2D } from '../../engine/SpatialHashGrid2D';
 import {
+  DEFAULT_CAPYTORIO_BIO_WORLD_SETTINGS,
+  type CapytorioBioWorldSettings,
+} from '../../types';
+import {
+  isCapytorioDogPoweredVariant,
+  isCapytorioSausageDogMinerVariant,
+  type CapytorioBioActionPrompt,
+  type CapytorioBioSerializedState,
+} from '../bio/CapytorioBioContracts';
+import {
+  BIO_TREE_FORAGE_RADIUS_TILES,
+  CapytorioBioHoneySystem,
+  type BioHoneyStepContext,
+} from '../bio/CapytorioBioHoneySystem';
+import {
+  CapytorioBeeConstructionSystem,
+  type BeeConstructionStepContext,
+} from '../bio/CapytorioBeeConstructionSystem';
+import {
+  CapytorioDogMinerSystem,
+  rollDeepDigOreQuality,
+  type BioLiveDogCandidate,
+  type DogMinerStepContext,
+} from '../bio/CapytorioDogMinerSystem';
+import {
   hasSimLabObserver,
   notifySimLabAction,
   notifySimLabStep,
@@ -1083,6 +1108,23 @@ export interface CapytorioInspectedMachineDetail {
   integrity?: number;
   overclockTimer?: number;
   beeportFleetCount?: number;
+  bioHiveInfo?: {
+    honeyLevel: number;
+    honeyCapacity: number;
+    nectarRatePerMin: number;
+    harmonyBonusPct: number;
+    nearbyBloomingTrees: number;
+    queenCount: number;
+  };
+  bioDogWorkerInfo?: {
+    assigned: boolean;
+    bodySegments: number;
+    stamina01: number;
+    dogQuality: CapytorioQualityId;
+    honeyGlazeSec: number;
+    isMiner: boolean;
+    excavationDepth01: number;
+  };
   isStorageChest?: boolean;
   isFunctionalInserter?: boolean;
   isResearchLab?: boolean;
@@ -1511,6 +1553,7 @@ export interface CapytorioUiSnapshot {
   milestonesCompletedCount: number;
   spilledItemCount: number;
   beltEndSpillEnabled: boolean;
+  bioActionPrompt?: CapytorioBioActionPrompt | null;
   freeBuildMode: boolean;
   clipboard: {
     toolState: CapytorioClipboardToolState;
@@ -2512,6 +2555,177 @@ export class CapytorioFactoryEngine {
       const slotKey = CapytorioSpoilageSystem.chestSlotKey(dstMachineId, item);
       this.spoilageSystem.insertIntoContainerSlots(slotKey, item, qty, freshness01);
     },
+    getBeeportFlightSpeedMult: (beeportId) =>
+      this.bioHoneySystem.getBeeFlightSpeedMultiplier(
+        beeportId,
+        this.bioSettings.honeyFuel
+      ),
+    pickBeeportQuality: (beeportId) =>
+      this.bioHoneySystem.pickBestBeeQualityForHive(beeportId),
+    onBeeSortieLaunched: (beeportId) => {
+      this.bioHoneySystem.consumeHoneyForSortie(beeportId, this.bioSettings.honeyFuel);
+    },
+    findForageFlowerTarget: (beeportId, gx, gz, out) => {
+      if (!this.bioSettings.honeyFuel) return false;
+      const hive = this.bioHoneySystem.getOrCreateHiveState(beeportId);
+      if (hive.honeyLevel >= hive.honeyCapacity * 0.88) return false;
+      return this.bioHoneySystem.findNearestBloomingTree(
+        gx + 2,
+        gz + 2,
+        BIO_TREE_FORAGE_RADIUS_TILES,
+        this.bioElapsedTimeSec,
+        (tgx, tgz) => this.hasTreeAt(tgx, tgz),
+        this.bioForageTargetScratch
+      )
+        ? ((out.gx = this.bioForageTargetScratch.gx),
+          (out.gz = this.bioForageTargetScratch.gz),
+          true)
+        : false;
+    },
+    onForageFlowerArrived: (beeportId, gx, gz) => {
+      const hive = this.bioHoneySystem.getOrCreateHiveState(beeportId);
+      this.bioHoneySystem.recordBeePollinationVisit(
+        gx,
+        gz,
+        this.bioElapsedTimeSec,
+        this.surfaceId,
+        hive.harmonyBonus01,
+        (dropGx, dropGz, fruitItem) => {
+          this.spawnFallenOrange(
+            (dropGx + 0.5) * CAPYTORIO_TILE_SIZE,
+            1.4,
+            (dropGz + 0.5) * CAPYTORIO_TILE_SIZE,
+            0,
+            1.2,
+            0,
+            0.9
+          );
+          void fruitItem;
+        }
+      );
+      return 3;
+    },
+    onForageNectarDelivered: (beeportId, nectarUnits) => {
+      this.bioHoneySystem.depositForagedNectar(beeportId, nectarUnits);
+    },
+    findDogHerdingTarget: (_beeportId, gx, gz, out) => {
+      if (!this.bioSettings.dogWorkShifts && !this.bioSettings.dogLeashMining) return false;
+      if (!this.sausageDogSystem) return false;
+      // Locate nearest vacant dog-powered machine within 55 tiles
+      let vacantM: CapytorioMachine | null = null;
+      let bestMDist = 55;
+      for (let i = 0; i < this.machineStepList.length; i++) {
+        const m = this.machineStepList[i];
+        if (this.bioDogMinerSystem.getAssignment(m.id)) continue;
+        if (
+          this.bioDogMinerSystem.canMachineOperate(
+            m.variantItemId,
+            m.quality,
+            m.id,
+            true,
+            true,
+            false
+          )
+        ) {
+          continue;
+        }
+        const d = Math.hypot(m.gx - gx, m.gz - gz);
+        if (d < bestMDist) {
+          bestMDist = d;
+          vacantM = m;
+        }
+      }
+      if (!vacantM) return false;
+      const dogs = this.sausageDogSystem.getActiveDogs();
+      let bestDog = null;
+      let bestDogDist = 65;
+      for (let i = 0; i < dogs.length; i++) {
+        const d = dogs[i];
+        if (
+          d.state === 'entering_kennel' ||
+          d.state === 'underground' ||
+          d.state === 'returning_to_nap' ||
+          d.state === 'bee_herded'
+        ) {
+          continue;
+        }
+        if ((d.stamina01 ?? 1) < 0.35) continue;
+        const dGx = d.lx / CAPYTORIO_TILE_SIZE;
+        const dGz = d.lz / CAPYTORIO_TILE_SIZE;
+        const dist = Math.hypot(dGx - gx, dGz - gz);
+        if (dist < bestDogDist) {
+          bestDogDist = dist;
+          bestDog = d;
+        }
+      }
+      if (!bestDog) return false;
+      bestDog.state = 'bee_herded';
+      out.dogId = bestDog.id;
+      out.dogGx = bestDog.lx / CAPYTORIO_TILE_SIZE;
+      out.dogGz = bestDog.lz / CAPYTORIO_TILE_SIZE;
+      out.machineId = vacantM.id;
+      out.machineGx = vacantM.gx;
+      out.machineGz = vacantM.gz;
+      out.teamSize = CapytorioDogMinerSystem.computeHerdingTeamSize(bestDog.bodySegments);
+      return true;
+    },
+    onBeeHerdingUpdate: (slot, dogId, beeGx, beeGz, targetMachineId, quality, teamSize) => {
+      if (!this.sausageDogSystem) return;
+      const dogs = this.sausageDogSystem.getActiveDogs();
+      for (let i = 0; i < dogs.length; i++) {
+        if (dogs[i].id === dogId) {
+          const d = dogs[i];
+          const beeLx = beeGx * CAPYTORIO_TILE_SIZE;
+          const beeLz = beeGz * CAPYTORIO_TILE_SIZE;
+          d.lx += (beeLx - d.lx) * 0.25;
+          d.lz += (beeLz - d.lz) * 0.25;
+          d.isTamed = true;
+          this.bioDogMinerSystem.setBeeHerdingTether(
+            slot % 64,
+            dogId,
+            targetMachineId,
+            teamSize,
+            beeLx,
+            2.65,
+            beeLz,
+            d.lx,
+            d.ly,
+            d.lz,
+            quality
+          );
+          break;
+        }
+      }
+    },
+    onBeeHerdingDelivered: (dogId, targetMachineId) => {
+      if (!this.sausageDogSystem) return;
+      let targetM: CapytorioMachine | null = null;
+      for (let i = 0; i < this.machineStepList.length; i++) {
+        if (this.machineStepList[i].id === targetMachineId) {
+          targetM = this.machineStepList[i];
+          break;
+        }
+      }
+      if (!targetM || this.bioDogMinerSystem.getAssignment(targetM.id)) {
+        this.sausageDogSystem.restoreDogFromAbortedHerding?.(dogId);
+        return;
+      }
+      const detached = this.sausageDogSystem.detachDogById?.(dogId);
+      if (!detached) return;
+      this.bioDogMinerSystem.assignDogToMachine(targetM, {
+        dogId: detached.id,
+        tier: detached.tier,
+        dogQuality: detached.dogQuality,
+        bodySegments: detached.bodySegments,
+        stamina01: detached.stamina01 ?? 1.0,
+        honeyGlazeSec: detached.honeyGlazeSec ?? 0,
+        homeKennelId: detached.kennelId,
+        bandanaColorHex: detached.bandanaColorHex,
+      });
+    },
+    onBeeHerdingAborted: (dogId) => {
+      this.sausageDogSystem?.restoreDogFromAbortedHerding?.(dogId);
+    },
   };
   private readonly stopEmissionsScratch: CapytorioTrainStopCircuitEmission[] = [];
   private readonly circuitExtraEmissionPool: CircuitExternalEmission[] = [];
@@ -2575,6 +2789,368 @@ export class CapytorioFactoryEngine {
   public configOreRichnessMult = 1.0;
   public beltEndSpillEnabled = false;
   public freeBuildMode = false;
+  /** Living Bio-World theme & independent gameplay toggles. */
+  public bioSettings: CapytorioBioWorldSettings = { ...DEFAULT_CAPYTORIO_BIO_WORLD_SETTINGS };
+  /**
+   * Deterministic test/tutorial bypass flags: raw headless `new CapytorioFactoryEngine()` keeps
+   * instant build & dog-free machine stepping for existing unit tests & Autopilot Tutorials;
+   * interactive browser sessions in `PlayStyleManager` disable both bypasses cleanly!
+   */
+  public bioInstantBuildBypass = true;
+  public bioDogShiftBypass = true;
+  private bioElapsedTimeSec = 0;
+  public readonly bioHoneySystem = new CapytorioBioHoneySystem();
+  public readonly bioBeeConstructionSystem = new CapytorioBeeConstructionSystem();
+  public readonly bioDogMinerSystem = new CapytorioDogMinerSystem();
+  private readonly bioForageTargetScratch = { gx: 0, gz: 0, bloom01: 0 };
+  private readonly bioDogCandidatesScratch: BioLiveDogCandidate[] = [];
+  private readonly bioHoneyStepCtx: BioHoneyStepContext = {
+    timeSec: 0,
+    dt: 0,
+    honeyFuelEnabled: true,
+    surfaceId: 'capys_world',
+    machines: [],
+    hasStandingFruitTreeAt: (tgx, tgz) => this.hasTreeAt(tgx, tgz),
+    sampleChunkPollutionAt: (gx, gz) => this.pollutionGrid.sampleAtTile(gx, gz),
+    onNaturalFruitDrop: (gx, gz) => {
+      this.spawnFallenOrange(
+        (gx + 0.5) * CAPYTORIO_TILE_SIZE,
+        1.4,
+        (gz + 0.5) * CAPYTORIO_TILE_SIZE,
+        0,
+        1.2,
+        0,
+        0.9
+      );
+    },
+  };
+  private readonly bioBeeStepCtx: BeeConstructionStepContext = {
+    dt: 0,
+    timeSec: 0,
+    heroLx: 0,
+    heroLz: 0,
+    onJobCompleted: (job) => {
+      // Restore paid pocket item right before real placeMachine validation so surface/collision rules stay enforced
+      // and failed completions leave the item safely refunded in pocket.
+      if (job.paidPocketItem && !this.freeBuildMode) {
+        this.addPocketItem(job.toolId, 1);
+      }
+      this.placeMachine(
+        job.toolId,
+        job.gx,
+        job.gz,
+        job.dir,
+        job.recipeId,
+        job.flipped,
+        job.quality
+      );
+    },
+  };
+  private readonly bioDogStepCtx: DogMinerStepContext = {
+    dt: 0,
+    timeSec: 0,
+    surfaceId: 'capys_world',
+    dogWorkShiftsEnabled: false,
+    dogLeashMiningEnabled: true,
+    rippleOrePhysicsEnabled: true,
+    deepDigQualityEnabled: true,
+    hasNativeKennels: true,
+    heroLx: 0,
+    heroLy: 0,
+    heroLz: 0,
+    machines: [],
+    getMachineCenterWorld: (m, out) => {
+      const fp = this.getMachineFootprint(m as CapytorioMachine);
+      const cx = (m.gx + fp.width * 0.5) * CAPYTORIO_TILE_SIZE;
+      const cz = (m.gz + fp.height * 0.5) * CAPYTORIO_TILE_SIZE;
+      out.x = cx;
+      out.y = this.sampleGroundHeightContinuous(
+        cx / CAPYTORIO_TILE_SIZE,
+        cz / CAPYTORIO_TILE_SIZE
+      );
+      out.z = cz;
+    },
+    getTerrainHeightAt: (lx, lz) =>
+      this.sampleGroundHeightContinuous(lx / CAPYTORIO_TILE_SIZE, lz / CAPYTORIO_TILE_SIZE),
+    onRippleOreDelivered: (machineId, itemId, quality) => {
+      const mm = this.machineByIdMap.get(machineId);
+      if (mm) {
+        const outKey = encodeQualityItemKey(itemId, quality);
+        mm.outputBuffer[outKey] = (mm.outputBuffer[outKey] ?? 0) + 1;
+        this.totalProduced += 1;
+        this.statsHistory.recordItemProduced(itemId, 1);
+        this.score += 1;
+      }
+    },
+    onRippleOreSlipDrop: (lx, ly, lz, vx, vy, vz, itemId) => {
+      if (this.spilledItems.length < MAX_CAPYTORIO_SPILLED_ITEMS) {
+        this.spilledItems.push({
+          uid: this.nextSpilledItemUid++,
+          item: itemId,
+          lx,
+          y: Math.max(0.25, ly),
+          lz,
+          vx,
+          vy,
+          vz,
+          rx: 0,
+          ry: 0,
+          rz: 0,
+          vrx: 2.2,
+          vrz: 1.8,
+          squish: 0,
+          settled: false,
+          ageSec: 0,
+        });
+        this.spilledSpatialGridDirty = true;
+      }
+    },
+    onDogTiredExit: (assignment, exitLx, exitLz) => {
+      this.sausageDogSystem?.releaseTiredWorkerDog?.({
+        dogId: assignment.dogId,
+        kennelId: assignment.homeKennelId,
+        tier: assignment.dogTier,
+        bodySegments: assignment.bodySegments,
+        dogQuality: assignment.dogQuality,
+        bandanaColorHex: assignment.bandanaColorHex,
+        exitLx,
+        exitLz,
+      });
+    },
+  };
+
+  /**
+   * Automatically staffs already-placed dog-powered workshops, smelters, and quality miners
+   * that have no assigned worker yet with fresh rested wild-identical Sausage Dogs so
+   * existing factories immediately run and animate with working dogs.
+   */
+  public autoStaffExistingBioWorkshops(): number {
+    let staffed = 0;
+    for (const m of this.machines.values()) {
+      if (!isCapytorioDogPoweredVariant(m.variantItemId, m.quality)) continue;
+      if (this.bioDogMinerSystem.getAssignment(m.id)) continue;
+      const syntheticDogId = 900_000 + m.id;
+      const staggeredStamina = 0.86 + ((staffed % 14) * 0.01);
+      const assigned = this.bioDogMinerSystem.assignDogToMachine(m, {
+        dogId: syntheticDogId,
+        tier: 'small',
+        dogQuality: m.quality ?? 'normal',
+        bodySegments: 4,
+        stamina01: staggeredStamina,
+        homeKennelId: 1,
+        bandanaColorHex: 0xdc2626,
+      });
+      if (assigned) {
+        m._simAwake = true;
+        staffed++;
+      }
+    }
+    return staffed;
+  }
+
+  public applyBioWorldSettings(next: Partial<CapytorioBioWorldSettings>): void {
+    const prevDogShifts = this.bioSettings.dogWorkShifts;
+    this.bioSettings = {
+      visualTheme: next.visualTheme === 'classic' ? 'classic' : next.visualTheme === 'bio' ? 'bio' : this.bioSettings.visualTheme,
+      honeyFuel: typeof next.honeyFuel === 'boolean' ? next.honeyFuel : this.bioSettings.honeyFuel,
+      dogWorkShifts: typeof next.dogWorkShifts === 'boolean' ? next.dogWorkShifts : this.bioSettings.dogWorkShifts,
+      dogLeashMining: typeof next.dogLeashMining === 'boolean' ? next.dogLeashMining : this.bioSettings.dogLeashMining,
+      rippleOrePhysics: typeof next.rippleOrePhysics === 'boolean' ? next.rippleOrePhysics : this.bioSettings.rippleOrePhysics,
+      deepDigQuality: typeof next.deepDigQuality === 'boolean' ? next.deepDigQuality : this.bioSettings.deepDigQuality,
+      beeConstruction: typeof next.beeConstruction === 'boolean' ? next.beeConstruction : this.bioSettings.beeConstruction,
+    };
+    if (this.bioSettings.dogWorkShifts !== prevDogShifts) {
+      if (this.bioSettings.dogWorkShifts) {
+        this.autoStaffExistingBioWorkshops();
+      }
+      for (const m of this.machines.values()) {
+        m._simAwake = true;
+      }
+    }
+  }
+
+  public getActiveBioActionPrompt(): CapytorioBioActionPrompt | null {
+    this.bioDogCandidatesScratch.length = 0;
+    const dogs = this.sausageDogSystem?.getActiveDogs() ?? [];
+    for (let i = 0; i < dogs.length; i++) {
+      const d = dogs[i];
+      this.bioDogCandidatesScratch.push({
+        id: d.id,
+        kennelId: d.kennelId,
+        tier: d.tier,
+        bodySegments: d.bodySegments,
+        lx: d.lx,
+        ly: d.ly,
+        lz: d.lz,
+        yaw: d.yaw,
+        isTamed: Boolean(d.isTamed),
+        stamina01: d.stamina01 ?? 1.0,
+        dogQuality: d.dogQuality ?? 'normal',
+        honeyGlazeSec: d.honeyGlazeSec ?? 0,
+        state: d.state,
+      });
+    }
+    return this.bioDogMinerSystem.evaluateActionPrompt({
+      heroLx: this.heroLx,
+      heroLz: this.heroLz,
+      machines: this.machineStepList,
+      liveDogs: this.bioDogCandidatesScratch,
+      hasHoneyInInventory: this.getPocketItemCount('honey') >= 1,
+      hasBiscuitInInventory: this.getPocketItemCount('royal_jelly_biscuit') >= 1,
+      dogWorkShiftsEnabled: this.bioSettings.dogWorkShifts,
+      dogLeashMiningEnabled: this.bioSettings.dogLeashMining,
+    });
+  }
+
+  public executeActiveBioAction(): { ok: boolean; message?: string } {
+    const prompt = this.getActiveBioActionPrompt();
+    if (!prompt) return { ok: false };
+    if (prompt.kind === 'leash_dog' && prompt.dogId !== undefined && this.sausageDogSystem) {
+      const detached = this.sausageDogSystem.detachDogById?.(prompt.dogId);
+      if (!detached) return { ok: false };
+      this.bioDogMinerSystem.leashDogToHero({
+        id: detached.id,
+        kennelId: detached.kennelId,
+        tier: detached.tier,
+        bodySegments: detached.bodySegments,
+        lx: detached.lx,
+        ly: detached.ly,
+        lz: detached.lz,
+        yaw: detached.yaw,
+        isTamed: true,
+        stamina01: detached.stamina01 ?? 1.0,
+        dogQuality: detached.dogQuality ?? 'normal',
+        honeyGlazeSec: detached.honeyGlazeSec ?? 0,
+        state: detached.state,
+      });
+      return { ok: true, message: 'Leashed Sausage Dog — walk to a mine or machine!' };
+    }
+    if (
+      (prompt.kind === 'tether_miner' || prompt.kind === 'assign_dog') &&
+      prompt.machineId !== undefined
+    ) {
+      for (let i = 0; i < this.machineStepList.length; i++) {
+        if (this.machineStepList[i].id === prompt.machineId) {
+          const assigned = this.bioDogMinerSystem.assignHeroLeashedDogToMachine(
+            this.machineStepList[i]
+          );
+          if (assigned) {
+            return {
+              ok: true,
+              message: assigned.isMiner
+                ? 'Tethered Sausage Dog to Mine Rim!'
+                : 'Assigned Rested Sausage Dog to Workshop!',
+            };
+          }
+        }
+      }
+    }
+    if (prompt.kind === 'release_leash') {
+      const released = this.bioDogMinerSystem.releaseHeroLeash();
+      if (released && this.sausageDogSystem) {
+        this.sausageDogSystem.releaseTiredWorkerDog?.({
+          dogId: released.dogId,
+          kennelId: released.homeKennelId,
+          tier: released.tier,
+          bodySegments: released.bodySegments,
+          dogQuality: released.dogQuality,
+          bandanaColorHex: released.bandanaColorHex,
+          exitLx: released.lx,
+          exitLz: released.lz,
+        });
+        return { ok: true, message: 'Released Sausage Dog!' };
+      }
+    }
+    if (prompt.kind === 'belly_rub' && prompt.machineId !== undefined) {
+      if (this.bioDogMinerSystem.applyBellyRubToMachine(prompt.machineId)) {
+        return { ok: true, message: 'Belly Rubs! +25% Worker Dog Stamina!' };
+      }
+    }
+    if (prompt.kind === 'feed_treat' && prompt.machineId !== undefined && prompt.treatItem) {
+      if (
+        (this.freeBuildMode || this.consumePocketItem(prompt.treatItem, 1)) &&
+        this.bioDogMinerSystem.feedTreatToMachineDog(prompt.machineId, prompt.treatItem)
+      ) {
+        return {
+          ok: true,
+          message:
+            prompt.treatItem === 'royal_jelly_biscuit'
+              ? 'Fed Royal Jelly Biscuit — Promoted Quality Dog!'
+              : 'Fed Honey Glaze — +40% Turbo Shift!',
+        };
+      }
+    }
+    return { ok: false };
+  }
+
+  public enqueuePlayerBioBuild(
+    toolId: string,
+    gx: number,
+    gz: number,
+    dir: CapytorioDirection = this.selectedDir,
+    recipeId?: CapytorioRecipeId,
+    flipped?: boolean,
+    quality?: CapytorioQualityId
+  ): { ok: boolean; reason?: string; queuedByBees?: boolean; machine?: CapytorioMachine } {
+    if (
+      this.bioInstantBuildBypass ||
+      !this.bioSettings.beeConstruction ||
+      this.tutorialAutopilotActiveFlag ||
+      this.surfaceId.startsWith('space_platform') ||
+      isCapytorioTileOverlayItem(toolId) ||
+      toolId === 'space_platform_foundation' ||
+      toolId === 'cliff_explosives' ||
+      toolId === 'offshore_pump' ||
+      toolId === 'pumpjack' ||
+      toolId === 'cargo_landing_pad' ||
+      toolId === 'rail' ||
+      toolId === 'rail_ramp' ||
+      toolId === 'rail_support' ||
+      toolId === 'elevated_rail' ||
+      toolId === 'train_stop' ||
+      toolId === 'rail_signal' ||
+      toolId === 'rail_chain_signal'
+    ) {
+      return this.placeMachine(toolId, gx, gz, dir, recipeId, flipped, quality);
+    }
+    const spec = resolveCapytorioPlaceableSpec(toolId);
+    if (!spec) {
+      return this.placeMachine(toolId, gx, gz, dir, recipeId, flipped, quality);
+    }
+    const fp = getCapytorioFootprint(spec.baseType, toolId, dir);
+    // Delegate fast-replacements (e.g. splitter/tunnel over existing belt) directly to placeMachine
+    if (this.getMachineAt(gx, gz)) {
+      return this.placeMachine(toolId, gx, gz, dir, recipeId, flipped, quality);
+    }
+    // Pre-validate footprint against water, cliffs, and existing machines BEFORE consuming item or spawning ghost
+    if (!this.canFootprintFit(gx, gz, fp.width, fp.height)) {
+      return { ok: false, reason: 'Cannot build here (blocked by water, cliff, or machine)' };
+    }
+    if (toolId === 'biolab' && this.surfaceId !== 'capys_world') {
+      return { ok: false, reason: 'Biolab can only be placed on Capys World' };
+    }
+    if (!this.freeBuildMode && this.getPocketItemCount(toolId) < 1) {
+      return { ok: false, reason: `Need 1 ${getCapytorioItemMeta(toolId).name}` };
+    }
+    const paidPocketItem = !this.freeBuildMode;
+    const job = this.bioBeeConstructionSystem.enqueueJob({
+      gx,
+      gz,
+      toolId,
+      dir,
+      recipeId,
+      flipped,
+      quality,
+      paidPocketItem,
+    });
+    if (!job) {
+      return this.placeMachine(toolId, gx, gz, dir, recipeId, flipped, quality);
+    }
+    if (paidPocketItem) {
+      this.consumePocketItem(toolId, 1);
+    }
+    return { ok: true, queuedByBees: true };
+  }
   public get peacefulSausageDogs(): boolean {
     return this.sausageDogSystem
       ? this.sausageDogSystem.isPeacefulMode()
@@ -3389,6 +3965,29 @@ export class CapytorioFactoryEngine {
         this.sausageDogSystem
           ? this.sausageDogSystem.serialize()
           : (this.stashedSausageDogsData ?? undefined),
+      serializeBioWorld: (): CapytorioBioSerializedState | undefined => {
+        const beehives = this.bioHoneySystem.serialize();
+        const constructionJobs = this.bioBeeConstructionSystem.serialize();
+        const dogData = this.bioDogMinerSystem.serialize();
+        if (
+          beehives.length === 0 &&
+          constructionJobs.length === 0 &&
+          (dogData.dogWorkers?.length ?? 0) === 0 &&
+          !dogData.heroLeashedDog &&
+          !dogData.starterKennelSpawned
+        ) {
+          return undefined;
+        }
+        return {
+          ...(beehives.length > 0 ? { beehives } : {}),
+          ...(constructionJobs.length > 0 ? { constructionJobs } : {}),
+          ...(dogData.dogWorkers && dogData.dogWorkers.length > 0
+            ? { dogWorkers: dogData.dogWorkers }
+            : {}),
+          ...(dogData.heroLeashedDog ? { heroLeashedDog: dogData.heroLeashedDog } : {}),
+          ...(dogData.starterKennelSpawned ? { starterKennelSpawned: true } : {}),
+        };
+      },
       serializePlanetExtensions: () => {
         const vulcData = this.lavaWorldKernel
           ? this.lavaWorldKernel.serialize()
@@ -3493,6 +4092,32 @@ export class CapytorioFactoryEngine {
         } else {
           this.stashedSausageDogsData = data ?? null;
         }
+      },
+      hydrateBioWorld: (data, machineIdMap) => {
+        this.bioHoneySystem.reset();
+        this.bioBeeConstructionSystem.reset(this.heroLx, this.heroLz);
+        this.bioDogMinerSystem.reset();
+        if (data) {
+          const remapId = (oldId: number): number => machineIdMap?.get(oldId) ?? oldId;
+          if (data.beehives) {
+            this.bioHoneySystem.hydrate(
+              data.beehives.map((h) => ({ ...h, machineId: remapId(h.machineId) }))
+            );
+          }
+          if (data.constructionJobs) {
+            this.bioBeeConstructionSystem.hydrate(data.constructionJobs);
+          }
+          this.bioDogMinerSystem.hydrate({
+            starterKennelSpawned: data.starterKennelSpawned,
+            heroLeashedDog: data.heroLeashedDog,
+            dogWorkers: data.dogWorkers?.map((w) => ({
+              ...w,
+              machineId: remapId(w.machineId),
+            })),
+          });
+        }
+        // Automatically staff any already-placed workshops/smelters/miners without a worker yet
+        this.autoStaffExistingBioWorkshops();
       },
       hydratePlanetExtensions: (data) => {
         if (data?.tileOverlays && data.tileOverlays.length > 0) {
@@ -20492,12 +21117,62 @@ export class CapytorioFactoryEngine {
       }
     }
     this.botRollingStockTargetsScratch.length = rsWrite;
+    this.bioDogMinerSystem.clearBeeHerdingTethers();
     this.botNetwork.step(
       clampedDt,
       this.machineStepList,
       this.botStepCallbacks,
       this.botRollingStockTargetsScratch
     );
+    // Living Bio-World: Spawn Starter Friendly Meadow Kennel near UFO Landing Pad once on Capys World
+    this.bioElapsedTimeSec += clampedDt;
+    if (
+      this.surfaceId === 'capys_world' &&
+      this.sausageDogSystem &&
+      !this.bioDogMinerSystem.starterKennelSpawned &&
+      !this.bioDogShiftBypass &&
+      !this.tutorialAutopilotActiveFlag &&
+      (this.mapGenConfig.sausageDogKennelFrequency ?? 1) > 0 &&
+      (this.bioSettings.dogWorkShifts || this.bioSettings.dogLeashMining)
+    ) {
+      this.bioDogMinerSystem.starterKennelSpawned = true;
+      this.sausageDogSystem.spawnStarterFriendlyKennel?.(12, 10, 5);
+    }
+    // Step Living Bio-World Honey / Flowering Trees / Meadow Harmony / Royal Jelly Queen Bees
+    this.bioHoneyStepCtx.timeSec = this.bioElapsedTimeSec;
+    this.bioHoneyStepCtx.dt = clampedDt;
+    this.bioHoneyStepCtx.honeyFuelEnabled = this.bioSettings.honeyFuel;
+    this.bioHoneyStepCtx.surfaceId = this.surfaceId;
+    this.bioHoneyStepCtx.machines = this.machineStepList;
+    this.bioHoneySystem.step(this.bioHoneyStepCtx);
+    // Step Universal 112-Building Physical Bee Construction System + 4 Starter Companion Bees
+    this.bioBeeStepCtx.dt = clampedDt;
+    this.bioBeeStepCtx.timeSec = this.bioElapsedTimeSec;
+    this.bioBeeStepCtx.heroLx = this.heroLx;
+    this.bioBeeStepCtx.heroLz = this.heroLz;
+    this.bioBeeConstructionSystem.step(this.bioBeeStepCtx);
+    // Step Symbiotic Dog Workforce Shifts, Physical Leash-Walk & Tethered Ripple-Drop Miners
+    const hasNativeBioKennels =
+      this.surfaceId === 'capys_world' ||
+      this.surfaceId === 'lava_world' ||
+      this.surfaceId === 'swamp_world';
+    this.bioDogStepCtx.dt = clampedDt;
+    this.bioDogStepCtx.timeSec = this.bioElapsedTimeSec;
+    this.bioDogStepCtx.surfaceId = this.surfaceId;
+    this.bioDogStepCtx.dogWorkShiftsEnabled =
+      this.bioSettings.dogWorkShifts && !this.bioDogShiftBypass;
+    this.bioDogStepCtx.dogLeashMiningEnabled = this.bioSettings.dogLeashMining;
+    this.bioDogStepCtx.rippleOrePhysicsEnabled = this.bioSettings.rippleOrePhysics;
+    this.bioDogStepCtx.deepDigQualityEnabled = this.bioSettings.deepDigQuality;
+    this.bioDogStepCtx.hasNativeKennels = hasNativeBioKennels;
+    this.bioDogStepCtx.heroLx = this.heroLx;
+    this.bioDogStepCtx.heroLy = this.sampleGroundHeightContinuous(
+      this.heroLx / CAPYTORIO_TILE_SIZE,
+      this.heroLz / CAPYTORIO_TILE_SIZE
+    );
+    this.bioDogStepCtx.heroLz = this.heroLz;
+    this.bioDogStepCtx.machines = this.machineStepList;
+    this.bioDogMinerSystem.step(this.bioDogStepCtx);
     this.stepBotCliffDeconstructions(clampedDt);
     // Step Personal Equipment Grid (portable solar/fission/fusion, batteries, shields, exoskeleton, belt immunity, personal beeports, lasers)
     stepPersonalEquipmentGrid(this.equipmentGrid, clampedDt, this.solarOutput01, this.equipmentEffects);
@@ -20603,6 +21278,18 @@ export class CapytorioFactoryEngine {
       }
       // Penguin World < 30 C freezing pauses unheated buildings cleanly until thawed by an adjacent Heat pipe
       if (m.frozen === true) {
+        continue;
+      }
+      if (
+        !this.bioDogMinerSystem.canMachineOperate(
+          m.variantItemId,
+          m.quality,
+          m.id,
+          this.bioSettings.dogWorkShifts,
+          hasNativeBioKennels,
+          this.bioDogShiftBypass || this.tutorialAutopilotActiveFlag
+        )
+      ) {
         continue;
       }
 
@@ -20712,16 +21399,46 @@ export class CapytorioFactoryEngine {
                     m._cachedOreGz = hasMore ? nextPick.gz : 0;
                     m.depleted = !hasMore;
                   }
-                  const outQuality =
-                    mods.qualityBonus > 0
-                      ? rollCapytorioQualityUpgrade('normal', mods.qualityBonus, maxUnlockedQuality)
-                      : 'normal';
-                  const outKey = encodeQualityItemKey(mined, outQuality);
-                  m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + 1;
-                  this.totalProduced += 1;
-                  this.statsHistory.recordItemProduced(mined, 1);
-                  this.score += 1;
-                  this.emitTriggerEventFast('mine-entity', mined, 1, callbacks);
+                  const dogMinerWorker = isCapytorioSausageDogMinerVariant(
+                    m.variantItemId,
+                    m.quality
+                  )
+                    ? this.bioDogMinerSystem.getAssignment(m.id)
+                    : undefined;
+                  let outQuality: CapytorioQualityId;
+                  if (dogMinerWorker && this.bioSettings.deepDigQuality) {
+                    dogMinerWorker.excavationDepth01 = Math.min(
+                      1.0,
+                      dogMinerWorker.excavationDepth01 + 0.008
+                    );
+                    outQuality = rollDeepDigOreQuality(
+                      dogMinerWorker.excavationDepth01,
+                      dogMinerWorker.dogQuality,
+                      mods.qualityBonus,
+                      true,
+                      Math.random()
+                    );
+                  } else {
+                    outQuality =
+                      mods.qualityBonus > 0
+                        ? rollCapytorioQualityUpgrade('normal', mods.qualityBonus, maxUnlockedQuality)
+                        : 'normal';
+                  }
+                  if (
+                    dogMinerWorker &&
+                    this.bioSettings.rippleOrePhysics &&
+                    this.bioDogMinerSystem.spawnRippleOreChunk(m.id, mined, outQuality)
+                  ) {
+                    // Ore chunk physically rides dorsal ripples along the dog's back until it reaches the butt belt!
+                    this.emitTriggerEventFast('mine-entity', mined, 1, callbacks);
+                  } else {
+                    const outKey = encodeQualityItemKey(mined, outQuality);
+                    m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + 1;
+                    this.totalProduced += 1;
+                    this.statsHistory.recordItemProduced(mined, 1);
+                    this.score += 1;
+                    this.emitTriggerEventFast('mine-entity', mined, 1, callbacks);
+                  }
                   m.productivityProgress += miningProdBonus + mods.prodBonus;
                   if (m.productivityProgress >= 1.0) {
                     if (this.countMapValues(m.outputBuffer) + 1 <= CAPYTORIO_DRILL_OUTPUT_CAP) {
@@ -24164,6 +24881,37 @@ export class CapytorioFactoryEngine {
         overclockTimer: +(machine.overclockTimer ?? 0).toFixed(1),
         beeportFleetCount:
           machine.variantItemId === 'beeport' ? this.getBeeportFleetCount(machine) : undefined,
+        bioHiveInfo:
+          machine.variantItemId === 'beeport'
+            ? (() => {
+                const hive = this.bioHoneySystem.getOrCreateHiveState(machine.id, machine.quality);
+                return {
+                  honeyLevel: Math.round(hive.honeyLevel),
+                  honeyCapacity: hive.honeyCapacity,
+                  nectarRatePerMin: hive.nectarRatePerMin,
+                  harmonyBonusPct: Math.round(hive.harmonyBonus01 * 100),
+                  nearbyBloomingTrees: hive.nearbyBloomingTrees,
+                  queenCount:
+                    (hive.qualityBees.uncommon ?? 0) +
+                    (hive.qualityBees.rare ?? 0) +
+                    (hive.qualityBees.epic ?? 0) +
+                    (hive.qualityBees.legendary ?? 0),
+                };
+              })()
+            : undefined,
+        bioDogWorkerInfo: (() => {
+          const a = this.bioDogMinerSystem.getAssignment(machine.id);
+          if (!a) return undefined;
+          return {
+            assigned: true,
+            bodySegments: a.bodySegments,
+            stamina01: Math.round(a.stamina01 * 100) / 100,
+            dogQuality: a.dogQuality,
+            honeyGlazeSec: Math.round(a.honeyGlazeSec),
+            isMiner: a.isMiner,
+            excavationDepth01: Math.round(a.excavationDepth01 * 100) / 100,
+          };
+        })(),
         isStorageChest: storageChest,
         isFunctionalInserter: functionalInserter,
         isResearchLab: researchLab,
@@ -25114,6 +25862,7 @@ export class CapytorioFactoryEngine {
       milestonesCompletedCount,
       spilledItemCount: this.spilledItems.length,
       beltEndSpillEnabled: this.beltEndSpillEnabled,
+      bioActionPrompt: this.getActiveBioActionPrompt(),
       freeBuildMode: this.freeBuildMode,
       clipboard: {
         toolState: this.clipboardToolState,

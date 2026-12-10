@@ -431,7 +431,19 @@ export class CapytorioElectricNetwork {
       const spec = getCapytorioElectricPoleSpec(m.variantItemId);
       if (!spec) continue;
       const fp = getCapytorioFootprint(m.type, m.variantItemId, m.dir);
-      computePoleSupplyBounds(m.gx, m.gz, fp.width, fp.height, spec.supplyAreaDistance, _boundsScratch);
+      const qLevel =
+        m.quality === 'legendary'
+          ? 5
+          : m.quality === 'epic'
+            ? 3
+            : m.quality === 'rare'
+              ? 2
+              : m.quality === 'uncommon'
+                ? 1
+                : 0;
+      const supplyDist = spec.supplyAreaDistance + qLevel;
+      const wireDist = spec.maxWireDistance + qLevel * 2;
+      computePoleSupplyBounds(m.gx, m.gz, fp.width, fp.height, supplyDist, _boundsScratch);
       const node: ElectricPoleNode = {
         nodeId: m.id,
         variantId: spec.variantId,
@@ -441,8 +453,8 @@ export class CapytorioElectricNetwork {
         height: fp.height,
         cx: _boundsScratch.cx,
         cz: _boundsScratch.cz,
-        supplyAreaDistance: spec.supplyAreaDistance,
-        maxWireDistance: spec.maxWireDistance,
+        supplyAreaDistance: supplyDist,
+        maxWireDistance: wireDist,
         wireAnchorY: spec.wireAnchorY,
         minSupplyGx: _boundsScratch.minGx,
         maxSupplyGx: _boundsScratch.maxGx,

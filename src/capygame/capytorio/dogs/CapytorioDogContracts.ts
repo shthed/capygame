@@ -21,7 +21,11 @@ export type CapytorioSausageDogBehaviorState =
   | 'splitter'
   | 'retreating'
   | 'entering_kennel'
-  | 'sleeping';
+  | 'sleeping'
+  | 'returning_to_nap'
+  | 'foraging_fruit'
+  | 'shift_seeking'
+  | 'bee_herded';
 
 export type CapytorioDamageType = 'physical' | 'laser' | 'fire' | 'electric' | 'explosion';
 
@@ -47,6 +51,8 @@ export interface CapytorioSausageDogKennelState {
   cooldownSec: number;
   activeDogIds: number[];
   sleeping: boolean;
+  /** True for the cozy Starter Friendly Kennel & player-built Shift Kennels (spawns rested tamed bandana dogs). */
+  isFriendlyShiftKennel?: boolean;
   /** Stored items deposited by returning Sausage Dogs (acts as a soft-limited chest with no hard overfill cap). */
   storage?: Partial<Record<CapytorioItemId, number>>;
   /** Factorio-style pollution absorbed from this kennel's local 32x32 chunk toward the next raid wave. */
@@ -85,6 +91,12 @@ export interface CapytorioSausageDogState {
   stunSec?: number;
   repelSec?: number;
   walkDir?: 1 | -1;
+  // Living Bio-World: tamed worker bandana dogs, stamina, treats & unbounded fruit growth
+  isTamed?: boolean;
+  stamina01?: number;
+  dogQuality?: 'normal' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+  honeyGlazeSec?: number;
+  bandanaColorHex?: number;
 }
 
 export interface CapytorioSausageDogsSerializedData {
@@ -316,6 +328,25 @@ export interface CapytorioSausageDogSystemHandle {
     nearGz: number,
     ctx: Pick<CapytorioDogStepContext, 'isTileWater' | 'isTileSolidForDogs'>
   ): number;
+  spawnStarterFriendlyKennel?(
+    gx: number,
+    gz: number,
+    dogCount?: number
+  ): CapytorioSausageDogKennelState;
+  feedDogFruitUnbounded?(dogId: number, fruitCount?: number): number;
+  tameDogById?(dogId: number): boolean;
+  detachDogById?(dogId: number): CapytorioSausageDogState | null;
+  releaseTiredWorkerDog?(params: {
+    dogId: number;
+    kennelId: number;
+    tier: CapytorioSausageDogEvolutionTier;
+    bodySegments: number;
+    dogQuality?: 'normal' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+    bandanaColorHex?: number;
+    exitLx: number;
+    exitLz: number;
+  }): CapytorioSausageDogState;
+  restoreDogFromAbortedHerding?(dogId: number): void;
   setPeacefulMode(peaceful: boolean): void;
   isPeacefulMode(): boolean;
   setMaxDogLength?(maxLength: number): void;

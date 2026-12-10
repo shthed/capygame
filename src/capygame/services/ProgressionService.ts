@@ -1018,6 +1018,31 @@ export class ProgressionService {
       cameraFollowBehind: cleanBool(parsed.cameraFollowBehind, DEFAULT_CAPY_SETTINGS.cameraFollowBehind),
       capytorioCameraMode: parsed.capytorioCameraMode === 'chase' ? 'chase' : 'oblique',
       capytorioBeltEndSpill: Boolean(parsed.capytorioBeltEndSpill),
+      capytorioVisualTheme: parsed.capytorioVisualTheme === 'classic' ? 'classic' : 'bio',
+      capytorioBioHoneyFuel: cleanBool(
+        parsed.capytorioBioHoneyFuel,
+        DEFAULT_CAPY_SETTINGS.capytorioBioHoneyFuel
+      ),
+      capytorioBioDogWorkShifts: cleanBool(
+        parsed.capytorioBioDogWorkShifts,
+        DEFAULT_CAPY_SETTINGS.capytorioBioDogWorkShifts
+      ),
+      capytorioBioDogLeashMining: cleanBool(
+        parsed.capytorioBioDogLeashMining,
+        DEFAULT_CAPY_SETTINGS.capytorioBioDogLeashMining
+      ),
+      capytorioBioRippleOrePhysics: cleanBool(
+        parsed.capytorioBioRippleOrePhysics,
+        DEFAULT_CAPY_SETTINGS.capytorioBioRippleOrePhysics
+      ),
+      capytorioBioDeepDigQuality: cleanBool(
+        parsed.capytorioBioDeepDigQuality,
+        DEFAULT_CAPY_SETTINGS.capytorioBioDeepDigQuality
+      ),
+      capytorioBioBeeConstruction: cleanBool(
+        parsed.capytorioBioBeeConstruction,
+        DEFAULT_CAPY_SETTINGS.capytorioBioBeeConstruction
+      ),
       capytorioFreeBuildMode: Boolean(parsed.capytorioFreeBuildMode),
       capytorioAutoCollectChests: parsed.capytorioAutoCollectChests !== false,
       capytorioPeacefulSausageDogs: parsed.capytorioPeacefulSausageDogs === true,

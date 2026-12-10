@@ -204,6 +204,7 @@ export interface CapytorioSurfaceSnapshot {
   rails?: CapytorioRailsSerializedData;
   vehicles?: CapytorioVehiclesSerializedData;
   sausageDogs?: CapytorioSausageDogsSerializedData;
+  bioWorld?: import('../bio/CapytorioBioContracts').CapytorioBioSerializedState;
   planetExtensions?: CapytorioPlanetSerializedExtensions;
   spoilageState?: CapytorioSavedSpoilageState;
   tileOverlays?: Array<[number, number, CapytorioTileOverlayKind]>;

@@ -5904,12 +5904,40 @@ export class PlayStyleManager {
         this.capytorioEngine.setMaxSausageDogLength(nextMaxDogLength);
         capytorioSettingChanged = true;
       }
+      const nextVisualTheme = newSettings.capytorioVisualTheme === 'classic' ? 'classic' : 'bio';
+      const nextBioSettings = {
+        visualTheme: nextVisualTheme,
+        honeyFuel: newSettings.capytorioBioHoneyFuel !== false,
+        dogWorkShifts: Boolean(newSettings.capytorioBioDogWorkShifts),
+        dogLeashMining: newSettings.capytorioBioDogLeashMining !== false,
+        rippleOrePhysics: newSettings.capytorioBioRippleOrePhysics !== false,
+        deepDigQuality: newSettings.capytorioBioDeepDigQuality !== false,
+        beeConstruction: newSettings.capytorioBioBeeConstruction !== false,
+      } as const;
+      const curBio = this.capytorioEngine.bioSettings;
+      if (
+        curBio.visualTheme !== nextBioSettings.visualTheme ||
+        curBio.honeyFuel !== nextBioSettings.honeyFuel ||
+        curBio.dogWorkShifts !== nextBioSettings.dogWorkShifts ||
+        curBio.dogLeashMining !== nextBioSettings.dogLeashMining ||
+        curBio.rippleOrePhysics !== nextBioSettings.rippleOrePhysics ||
+        curBio.deepDigQuality !== nextBioSettings.deepDigQuality ||
+        curBio.beeConstruction !== nextBioSettings.beeConstruction
+      ) {
+        this.capytorioEngine.applyBioWorldSettings(nextBioSettings);
+        capytorioSettingChanged = true;
+      }
       if (capytorioSettingChanged) {
         this.emitCapytorioSnapshot();
       }
     }
-    if (this.capytorioRenderer && newSettings.capytorioLod) {
-      this.capytorioRenderer.setLodSettings(newSettings.capytorioLod);
+    if (this.capytorioRenderer) {
+      this.capytorioRenderer.setVisualTheme(
+        newSettings.capytorioVisualTheme === 'classic' ? 'classic' : 'bio'
+      );
+      if (newSettings.capytorioLod) {
+        this.capytorioRenderer.setLodSettings(newSettings.capytorioLod);
+      }
     }
     this.performanceLog.lock60FpsEnabled = newSettings.lock60FpsGovernor !== false;
     this.performanceLog.fpsTarget = newSettings.fpsTarget ?? 60;
@@ -8668,6 +8696,20 @@ export class PlayStyleManager {
             );
             this.capytorioEngine.setMaxSausageDogLength(
               this.settings.capytorioMaxSausageDogLength ?? 24
+            );
+            this.capytorioEngine.bioInstantBuildBypass = false;
+            this.capytorioEngine.bioDogShiftBypass = false;
+            this.capytorioEngine.applyBioWorldSettings({
+              visualTheme: this.settings.capytorioVisualTheme === 'classic' ? 'classic' : 'bio',
+              honeyFuel: this.settings.capytorioBioHoneyFuel !== false,
+              dogWorkShifts: Boolean(this.settings.capytorioBioDogWorkShifts),
+              dogLeashMining: this.settings.capytorioBioDogLeashMining !== false,
+              rippleOrePhysics: this.settings.capytorioBioRippleOrePhysics !== false,
+              deepDigQuality: this.settings.capytorioBioDeepDigQuality !== false,
+              beeConstruction: this.settings.capytorioBioBeeConstruction !== false,
+            });
+            this.capytorioRenderer?.setVisualTheme(
+              this.settings.capytorioVisualTheme === 'classic' ? 'classic' : 'bio'
             );
             this.capytorioUniverse = new runtime.CapytorioUniverseManager(
               this.capytorioEngine,

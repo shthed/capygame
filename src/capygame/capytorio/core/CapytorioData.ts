@@ -3377,11 +3377,62 @@ const QUALITY_LABEL_BY_ID: Readonly<Record<string, string>> = {
   legendary: 'Legendary',
 };
 
+const BIO_WORLD_ITEM_META: Readonly<Record<string, CapytorioItemMeta>> = {
+  flower_nectar: {
+    id: 'flower_nectar',
+    name: 'Flower nectar',
+    shortName: 'Nectar',
+    colorHex: 0xfef08a,
+    cssColor: '#fef08a',
+    category: 'ore',
+    shape: 'flask',
+  },
+  honey: {
+    id: 'honey',
+    name: 'Honey',
+    shortName: 'Honey',
+    colorHex: 0xf59e0b,
+    cssColor: '#f59e0b',
+    category: 'intermediate',
+    shape: 'flask',
+  },
+  royal_jelly: {
+    id: 'royal_jelly',
+    name: 'Royal jelly',
+    shortName: 'R.Jelly',
+    colorHex: 0xfbbf24,
+    cssColor: '#fbbf24',
+    category: 'intermediate',
+    shape: 'flask',
+  },
+  royal_jelly_biscuit: {
+    id: 'royal_jelly_biscuit',
+    name: 'Royal jelly biscuit',
+    shortName: 'Biscuit',
+    colorHex: 0xfde047,
+    cssColor: '#fde047',
+    category: 'intermediate',
+    shape: 'plate',
+  },
+  dog_shift_kennel: {
+    id: 'dog_shift_kennel',
+    name: 'Dog shift kennel',
+    shortName: 'Kennel',
+    colorHex: 0xb45309,
+    cssColor: '#b45309',
+    category: 'production',
+    shape: 'crate',
+  },
+};
+
 export function getCapytorioItemMeta(id: CapytorioItemId): CapytorioItemMeta {
   const existing = Object.prototype.hasOwnProperty.call(CAPYTORIO_ITEM_CATALOG, id)
     ? CAPYTORIO_ITEM_CATALOG[id]
     : undefined;
   if (existing) return existing;
+  if (Object.prototype.hasOwnProperty.call(BIO_WORLD_ITEM_META, id)) {
+    return BIO_WORLD_ITEM_META[id];
+  }
   const atIdx = id.indexOf('@');
   if (atIdx > 0) {
     const cached = _qualityMetaCache.get(id);

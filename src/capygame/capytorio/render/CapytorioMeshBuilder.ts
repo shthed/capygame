@@ -1,5 +1,30 @@
 import * as THREE from 'three';
 import { profCount, profGauge, profSubEnd, profSubStart } from '../../engine/gpu/ProfilerHooks';
+import type { CapytorioVisualTheme } from '../../types';
+import {
+  getCapytorioBioQualityScale,
+  getCapytorioQueenBeeStats,
+} from '../bio/CapytorioBioContracts';
+import { computeTreeBloomPhase } from '../bio/CapytorioBioHoneySystem';
+import {
+  createBioMachineModel,
+  isCapytorioBioModelVariant,
+} from '../bio/render/CapytorioBioModels';
+import { CapytorioMyceliumRenderer } from '../bio/render/CapytorioMyceliumRenderer';
+import { CapytorioBeeConstructionAnimator } from '../bio/render/CapytorioBeeConstructionAnimator';
+import { CapytorioDogMinerRenderer } from '../bio/render/CapytorioDogMinerRenderer';
+import { CapytorioBioWorkshopRenderer } from '../bio/render/CapytorioBioWorkshopRenderer';
+import { CapytorioSausageDogBeltRenderer } from '../bio/render/CapytorioSausageDogBeltRenderer';
+
+const BIO_BOT_QUALITY_IDS = ['normal', 'uncommon', 'rare', 'epic', 'legendary'] as const;
+const BIO_QUALITY_SCALED_VARIANTS = new Set<string>([
+  'small_electric_pole',
+  'medium_electric_pole',
+  'big_electric_pole',
+  'substation',
+  'beacon',
+  'beeport',
+]);
 import {
   CAPYTORIO_FLUID_SPECS,
   CAPYTORIO_ITEM_SHAPES,
@@ -748,11 +773,23 @@ function hasRegisteredPlanetModel(variantItemId?: string): boolean {
   return false;
 }
 
-function resolveMachineMeshKey(type: CapytorioMachineType, variantItemId?: string): string {
+function resolveMachineMeshKey(
+  type: CapytorioMachineType,
+  variantItemId?: string,
+  visualTheme: CapytorioVisualTheme = 'bio'
+): string {
   if (
     variantItemId &&
     (DEDICATED_CAPYTORIO_VARIANT_MODELS.has(variantItemId) ||
-      hasRegisteredPlanetModel(variantItemId))
+      hasRegisteredPlanetModel(variantItemId) ||
+      (visualTheme === 'bio' &&
+        (variantItemId === 'passive_provider_chest' ||
+          variantItemId === 'requester_chest' ||
+          variantItemId === 'active_provider_chest' ||
+          variantItemId === 'storage_chest' ||
+          variantItemId === 'buffer_chest' ||
+          variantItemId === 'hitch_post' ||
+          variantItemId === 'dog_shift_kennel')))
   ) {
     return variantItemId;
   }
@@ -2336,6 +2373,121 @@ export class Capytorio3DRenderer {
     startDisplayRefreshRateProbe();
   }
 
+  public visualTheme: CapytorioVisualTheme = 'bio';
+
+  public setVisualTheme(theme: CapytorioVisualTheme): void {
+    const clean: CapytorioVisualTheme = theme === 'classic' ? 'classic' : 'bio';
+    if (clean === this.visualTheme) return;
+    this.visualTheme = clean;
+    this.instancedMachineBatcher?.dispose();
+    this.activeMachineGroups.forEach((group) => {
+      this.root.remove(group);
+      this.disposeMachineGroupPerInstanceMaterials(group);
+    });
+    this.inactivePoolByType.forEach((pool) => {
+      for (let i = 0; i < pool.length; i++) {
+        this.disposeMachineGroupPerInstanceMaterials(pool[i]);
+      }
+    });
+    this.activeMachineGroups.clear();
+    this.inactivePoolByType.clear();
+    this.lastStaticBatchEngine = null;
+    this.renderSpatialEngine = null;
+  }
+
+  private activeSyncEngine: CapytorioFactoryEngine | null = null;
+  private readonly myceliumSyncCtx: Parameters<CapytorioMyceliumRenderer['sync']>[0] = {
+    edges: [],
+    getNetworkSatisfaction01: (netId) =>
+      this.activeSyncEngine?.electricNetwork.getNetworkById(netId)?.satisfaction01 ?? 1,
+    getTerrainYAtWorld: (wx, wz) =>
+      this.activeSyncEngine
+        ? this.activeSyncEngine.sampleGroundHeightContinuous(
+            (wx - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE,
+            (wz - CAPYTORIO_WORLD_ORIGIN_Z) / CAPYTORIO_TILE_SIZE
+          )
+        : 0,
+    timeSec: 0,
+    brightHighlight: false,
+  };
+  private readonly beeConstructionSyncCtx: Parameters<CapytorioBeeConstructionAnimator['sync']>[0] = {
+    system: null as unknown as CapytorioFactoryEngine['bioBeeConstructionSystem'],
+    timeSec: 0,
+    showStarterBees: false,
+    getTerrainYAtLocal: (lx, lz) =>
+      this.activeSyncEngine
+        ? this.activeSyncEngine.sampleGroundHeightContinuous(
+            lx / CAPYTORIO_TILE_SIZE,
+            lz / CAPYTORIO_TILE_SIZE
+          )
+        : 0,
+    createBuildingTemplate: (job) => {
+      const spec = resolveCapytorioPlaceableSpec(job.toolId);
+      const baseType = spec?.baseType ?? 'assembler';
+      const tpl = this.createCompositeMachineMesh(baseType, job.toolId);
+      resolveMachineVisualScale(baseType, job.toolId, job.width, job.height, _scaleScratch);
+      tpl.scale.set(_scaleScratch[0], _scaleScratch[1], _scaleScratch[2]);
+      return tpl;
+    },
+  };
+  private readonly dogMinerSyncCtx: Parameters<CapytorioDogMinerRenderer['sync']>[0] = {
+    system: null as unknown as CapytorioFactoryEngine['bioDogMinerSystem'],
+    machines: [],
+    heroLx: 0,
+    heroLy: 0,
+    heroLz: 0,
+    timeSec: 0,
+    dogWorkShiftsEnabled: false,
+    hasNativeKennels: true,
+    getMachineCenterWorld: (m, out) => {
+      const eng = this.activeSyncEngine;
+      if (!eng) return;
+      const fp = eng.getMachineFootprint(m as CapytorioMachine);
+      const cx = (m.gx + (fp.width - 1) * 0.5) * CAPYTORIO_TILE_SIZE;
+      const cz = (m.gz + (fp.height - 1) * 0.5) * CAPYTORIO_TILE_SIZE;
+      out.x = cx;
+      out.y = eng.sampleGroundHeightContinuous(cx / CAPYTORIO_TILE_SIZE, cz / CAPYTORIO_TILE_SIZE);
+      out.z = cz;
+    },
+    getTerrainYAtLocal: (lx, lz) =>
+      this.activeSyncEngine
+        ? this.activeSyncEngine.sampleGroundHeightContinuous(
+            lx / CAPYTORIO_TILE_SIZE,
+            lz / CAPYTORIO_TILE_SIZE
+          )
+        : 0,
+    itemPoolWriter: null as unknown as CapytorioSharedItemPoolWriter,
+  };
+  private readonly bioWorkshopSyncCtx: Parameters<CapytorioBioWorkshopRenderer['sync']>[0] = {
+    machines: [],
+    dogMinerSystem: null as unknown as CapytorioFactoryEngine['bioDogMinerSystem'],
+    itemPoolWriter: null as unknown as CapytorioSharedItemPoolWriter,
+    camX: 0,
+    camZ: 0,
+    timeSec: 0,
+    dogWorkShiftsEnabled: false,
+    hasNativeKennels: true,
+    getMachineFootprint: (m) =>
+      this.activeSyncEngine
+        ? this.activeSyncEngine.getMachineFootprint(m as CapytorioMachine)
+        : { width: 1, height: 1 },
+    getTerrainYAtLocal: (lx, lz) =>
+      this.activeSyncEngine
+        ? this.activeSyncEngine.sampleGroundHeightContinuous(
+            lx / CAPYTORIO_TILE_SIZE,
+            lz / CAPYTORIO_TILE_SIZE
+          )
+        : 0,
+    maxViewDistMeters: 185,
+  };
+  private readonly sausageDogBeltSyncCtx: Parameters<CapytorioSausageDogBeltRenderer['sync']>[0] = {
+    machines: [],
+    topologyRevision: -1,
+    timeSec: 0,
+    getTerrainYAtTile: (gx, gz) =>
+      this.activeSyncEngine ? this.activeSyncEngine.sampleGroundHeightContinuous(gx, gz) : 0,
+  };
+
   public fillLodTelemetry(out: CapytorioLodTelemetrySnapshot): CapytorioLodTelemetrySnapshot {
     out.smoothedFps = Math.round(this.adaptiveLod.smoothedFps);
     out.effectiveTargetFps = this.adaptiveLod.effectiveTargetFps;
@@ -2382,6 +2534,7 @@ export class Capytorio3DRenderer {
   private treeTrunkInstanced: THREE.InstancedMesh;
   private treeCanopyInstanced: THREE.InstancedMesh;
   private treeOrangeInstanced: THREE.InstancedMesh;
+  private treeBlossomInstanced: THREE.InstancedMesh;
   private cliffInstanced: THREE.InstancedMesh;
   private cliffCapInstanced: THREE.InstancedMesh;
   private cliffScreeInstanced: THREE.InstancedMesh;
@@ -2594,6 +2747,11 @@ export class Capytorio3DRenderer {
   private readonly altitudeLod = createCapytorioAltitudeLodState();
   public readonly planetarySurfaceLayer: CapytorioPlanetarySurfaceLayer;
   public readonly powerWireRenderer: CapytorioPowerWireRenderer;
+  public readonly myceliumRenderer: CapytorioMyceliumRenderer;
+  public readonly beeConstructionAnimator: CapytorioBeeConstructionAnimator;
+  public readonly dogMinerRenderer: CapytorioDogMinerRenderer;
+  public readonly bioWorkshopRenderer: CapytorioBioWorkshopRenderer;
+  public readonly sausageDogBeltRenderer: CapytorioSausageDogBeltRenderer;
   public readonly fluidPipeRenderer: CapytorioFluidPipeRenderer;
   public readonly beltOverlayRenderer: CapytorioBeltOverlayRenderer;
   private proxyMachineInstanced: THREE.InstancedMesh;
@@ -2601,6 +2759,7 @@ export class Capytorio3DRenderer {
   private inserterDropArrowInstanced: THREE.InstancedMesh;
   private readonly flyingBotInstanced: THREE.InstancedMesh;
   private readonly flyingBeeWingInstanced: THREE.InstancedMesh;
+  private readonly flyingQueenCrownInstanced: THREE.InstancedMesh;
   private readonly wildlifeControllers = new Map<
     string,
     import('../planets/CapytorioPlanetContracts').CapytorioSurfaceWildlifeController
@@ -3361,12 +3520,22 @@ export class Capytorio3DRenderer {
     this.root.add(this.planetarySurfaceLayer.root);
     this.powerWireRenderer = new CapytorioPowerWireRenderer();
     this.root.add(this.powerWireRenderer.root);
+    this.myceliumRenderer = new CapytorioMyceliumRenderer();
+    this.root.add(this.myceliumRenderer.root);
+    this.beeConstructionAnimator = new CapytorioBeeConstructionAnimator();
+    this.root.add(this.beeConstructionAnimator.root);
+    this.dogMinerRenderer = new CapytorioDogMinerRenderer();
+    this.root.add(this.dogMinerRenderer.root);
+    this.bioWorkshopRenderer = new CapytorioBioWorkshopRenderer();
+    this.root.add(this.bioWorkshopRenderer.root);
+    this.sausageDogBeltRenderer = new CapytorioSausageDogBeltRenderer();
+    this.root.add(this.sausageDogBeltRenderer.root);
     this.fluidPipeRenderer = new CapytorioFluidPipeRenderer();
     this.root.add(this.fluidPipeRenderer.root);
     this.beltOverlayRenderer = new CapytorioBeltOverlayRenderer();
     this.root.add(this.beltOverlayRenderer.root);
 
-    // 3b2. Zero-allocation Instanced Flying Worker & Forager Bees (up to 512 simultaneous)
+    // 3b2. Zero-allocation Instanced Flying Worker & Forager Bees + Quality Queen Crowns
     const flyingBotGeo = new THREE.SphereGeometry(0.32, 10, 8);
     flyingBotGeo.scale(0.92, 0.78, 1.38);
     const flyingBotMat = new THREE.MeshStandardMaterial({
@@ -3383,6 +3552,22 @@ export class Capytorio3DRenderer {
     this.root.add(this.flyingBotInstanced);
     this.sharedGeometries.push(flyingBotGeo);
     this.sharedMaterials.push(flyingBotMat);
+
+    const queenCrownGeo = new THREE.ConeGeometry(0.24, 0.32, 5);
+    const queenCrownMat = new THREE.MeshStandardMaterial({
+      color: 0xfde047,
+      emissive: 0xeab308,
+      emissiveIntensity: 0.75,
+      roughness: 0.2,
+      metalness: 0.85,
+    });
+    this.flyingQueenCrownInstanced = new THREE.InstancedMesh(queenCrownGeo, queenCrownMat, 512);
+    this.flyingQueenCrownInstanced.frustumCulled = false;
+    this.flyingQueenCrownInstanced.count = 0;
+    this.flyingQueenCrownInstanced.visible = false;
+    this.root.add(this.flyingQueenCrownInstanced);
+    this.sharedGeometries.push(queenCrownGeo);
+    this.sharedMaterials.push(queenCrownMat);
 
     const flyingBeeWingGeo = new THREE.BoxGeometry(0.86, 0.04, 0.28);
     flyingBeeWingGeo.translate(0, 0.24, 0.04);
@@ -3669,6 +3854,25 @@ export class Capytorio3DRenderer {
     this.treeOrangeInstanced.count = 0;
     this.treeOrangeInstanced.userData.ignoreCameraFade = true;
     this.root.add(this.treeOrangeInstanced);
+
+    const blossomGeo = new THREE.OctahedronGeometry(0.18, 0);
+    const blossomMat = new THREE.MeshStandardMaterial({
+      color: 0xfef9c3,
+      emissive: 0xfde047,
+      emissiveIntensity: 0.48,
+      roughness: 0.32,
+    });
+    this.treeBlossomInstanced = new THREE.InstancedMesh(
+      blossomGeo,
+      blossomMat,
+      MAX_TREE_ORANGE_INSTANCES
+    );
+    this.treeBlossomInstanced.frustumCulled = false;
+    this.treeBlossomInstanced.count = 0;
+    this.treeBlossomInstanced.userData.ignoreCameraFade = true;
+    this.root.add(this.treeBlossomInstanced);
+    this.sharedGeometries.push(blossomGeo);
+    this.sharedMaterials.push(blossomMat);
 
     // Pooled 3-layer sculpted 3D geological cliff escarpments, sunlit mesa caps & talus scree
     // (Capys World limestone, Lava World volcanic basalt, Swamp World mossy shale, Zappy World red sandstone)
@@ -4792,7 +4996,7 @@ export class Capytorio3DRenderer {
   }
 
   private acquireMachineGroup(type: CapytorioMachineType, variantItemId?: string): THREE.Group {
-    const meshKey = resolveMachineMeshKey(type, variantItemId);
+    const meshKey = resolveMachineMeshKey(type, variantItemId, this.visualTheme);
     const pool = this.inactivePoolByType.get(meshKey);
     if (pool && pool.length > 0) {
       const g = pool.pop()!;
@@ -4843,7 +5047,7 @@ export class Capytorio3DRenderer {
   ): THREE.Group {
     const g = new THREE.Group();
     const spec = CAPYTORIO_MACHINE_SPECS[type];
-    const meshKey = resolveMachineMeshKey(type, variantItemId);
+    const meshKey = resolveMachineMeshKey(type, variantItemId, this.visualTheme);
     const variantSpec = variantItemId ? resolveCapytorioPlaceableSpec(variantItemId) : null;
     const initialTint = variantSpec?.tintHex ?? spec.colorHex;
     const accentMat = this.getCachedAccentMat(initialTint);
@@ -4854,6 +5058,37 @@ export class Capytorio3DRenderer {
     g.userData.appliedTintHex = initialTint;
     g.userData.__occluderRoot = g;
     g.userData.ignoreCameraFade = true;
+
+    // Living Bio-World default theme pack models (Classic Mechanical theme pack bypasses cleanly!)
+    if (this.visualTheme === 'bio' && variantItemId && isCapytorioBioModelVariant(variantItemId)) {
+      const bioGroup = createBioMachineModel(variantItemId);
+      if (bioGroup) {
+        while (bioGroup.children.length > 0) {
+          g.add(bioGroup.children[0]);
+        }
+        const ud = bioGroup.userData;
+        if (ud.gearA) g.userData.gearA = ud.gearA;
+        if (ud.gearB) g.userData.gearB = ud.gearB;
+        if (ud.pressHead) g.userData.pressHead = ud.pressHead;
+        if (ud.statusLamp) g.userData.statusLamp = ud.statusLamp;
+        if (ud.roboDrones) g.userData.roboDrones = ud.roboDrones;
+        if (ud.isRadarDish) g.userData.isRadarDish = ud.isRadarDish;
+        if (Array.isArray(ud.accentMeshes)) {
+          for (let ai = 0; ai < ud.accentMeshes.length; ai++) {
+            accentMeshes.push(ud.accentMeshes[ai] as THREE.Mesh);
+          }
+        }
+        if (ud.hearthMesh) g.userData.hearthMesh = ud.hearthMesh;
+        if (ud.turret) g.userData.turret = ud.turret;
+        if (ud.shoulderPivot) g.userData.shoulderPivot = ud.shoulderPivot;
+        if (ud.elbowPivot) g.userData.elbowPivot = ud.elbowPivot;
+        if (ud.wristPivot) g.userData.wristPivot = ud.wristPivot;
+        if (ud.jawL) g.userData.jawL = ud.jawL;
+        if (ud.jawR) g.userData.jawR = ud.jawR;
+        if (ud.heldMount) g.userData.heldMount = ud.heldMount;
+        return g;
+      }
+    }
 
     // Stepped cast-iron plinth with corner anchor bolts sitting flush on y = 0
     let planetSkipsPlinth = false;
@@ -6416,7 +6651,7 @@ export class Capytorio3DRenderer {
   }
 
   private acquireGhostGroup(type: CapytorioMachineType, variantItemId?: string): THREE.Group {
-    const meshKey = resolveMachineMeshKey(type, variantItemId);
+    const meshKey = resolveMachineMeshKey(type, variantItemId, this.visualTheme);
     let pool = this.ghostPoolByType.get(meshKey);
     if (!pool) {
       pool = [];
@@ -6650,7 +6885,7 @@ export class Capytorio3DRenderer {
           cullRadius,
           fwdDx: DIR_DX[m.dir],
           fwdDz: DIR_DZ[m.dir],
-          meshKey: resolveMachineMeshKey(m.type, v),
+          meshKey: resolveMachineMeshKey(m.type, v, this.visualTheme),
           baseSxAbs: _scaleScratch[0],
           baseSy: _scaleScratch[1],
           baseSz: _scaleScratch[2],
@@ -6785,12 +7020,64 @@ export class Capytorio3DRenderer {
       );
     }
 
-    // 1c. 3D copper catenary wires, pole supply-area overlays & pulsing No-Power icons
+    // 1c. 3D Power Network: Subterranean Mycelium Hyphae in Living Bio-World OR Copper Catenary Wires in Classic Mechanical
     profSubStart('capy_sync_wires_pipes');
+    const isBioTheme = this.visualTheme === 'bio';
+    this.activeSyncEngine = engine;
     const showPowerWires = lod.showPowerWires;
     this.powerWireRenderer.root.visible = showPowerWires;
     if (showPowerWires) {
-      this.powerWireRenderer.sync(engine, dt, cameraQuat);
+      this.powerWireRenderer.sync(engine, dt, cameraQuat, isBioTheme);
+    }
+    this.myceliumRenderer.root.visible = showPowerWires && isBioTheme;
+    if (showPowerWires && isBioTheme) {
+      const sel = engine.selectedTool;
+      const brightWeb =
+        sel === 'small_electric_pole' ||
+        sel === 'medium_electric_pole' ||
+        sel === 'big_electric_pole' ||
+        sel === 'substation' ||
+        sel === 'beacon';
+      this.myceliumSyncCtx.edges = engine.electricNetwork.wires;
+      this.myceliumSyncCtx.timeSec = timeSec;
+      this.myceliumSyncCtx.brightHighlight = brightWeb;
+      this.myceliumRenderer.sync(this.myceliumSyncCtx);
+    }
+
+    // 1c2. Universal 112-Building Physical Bee Construction Animator + Starter Companion Bees
+    this.beeConstructionAnimator.root.visible = visible && !isSpacePlatform;
+    if (visible && !isSpacePlatform) {
+      this.beeConstructionSyncCtx.system = engine.bioBeeConstructionSystem;
+      this.beeConstructionSyncCtx.timeSec = timeSec;
+      this.beeConstructionSyncCtx.showStarterBees =
+        engine.bioSettings.beeConstruction || engine.bioBeeConstructionSystem.jobs.length > 0;
+      this.beeConstructionAnimator.sync(this.beeConstructionSyncCtx);
+    }
+
+    // 1c3. dogMinerRenderer + bioWorkshopRenderer sync right after sausageDogRenderer (before shared itemInstancedByShape flush)
+
+    // 1c4. Living Bio-World Twin-Lane & Turbo/Legendary Mega-Sausage-Dog Belts!
+    const useBioSausageDogBelts = visible && isBioTheme && lod.useDetailedBelts;
+    this.sausageDogBeltRenderer.root.visible = useBioSausageDogBelts;
+    const showClassicBeltMeshes = !useBioSausageDogBelts;
+    this.beltChassisInstanced.visible = showClassicBeltMeshes;
+    this.beltRailSideInstanced.visible = showClassicBeltMeshes;
+    this.beltSideBridgeInstanced.visible = showClassicBeltMeshes;
+    this.beltRampSkirtInstanced.visible = showClassicBeltMeshes;
+    this.beltChassisCurveLeftInstanced.visible = showClassicBeltMeshes;
+    this.beltChassisCurveRightInstanced.visible = showClassicBeltMeshes;
+    this.beltRailCurveLeftInstanced.visible = showClassicBeltMeshes;
+    this.beltRailCurveRightInstanced.visible = showClassicBeltMeshes;
+    for (let t = 0; t < 3; t++) {
+      this.beltDeckInstancedByTier[t].visible = showClassicBeltMeshes;
+      this.beltDeckCurveLeftByTier[t].visible = showClassicBeltMeshes;
+      this.beltDeckCurveRightByTier[t].visible = showClassicBeltMeshes;
+    }
+    if (useBioSausageDogBelts) {
+      this.sausageDogBeltSyncCtx.machines = engine.machines.values();
+      this.sausageDogBeltSyncCtx.topologyRevision = engine.topologyRevision;
+      this.sausageDogBeltSyncCtx.timeSec = timeSec;
+      this.sausageDogBeltRenderer.sync(this.sausageDogBeltSyncCtx);
     }
 
     // 1d. Auto-connecting 4-way instanced fluid pipes, sight-glass tints & port overlays (always draw entire factory)
@@ -6802,13 +7089,15 @@ export class Capytorio3DRenderer {
     this.beltOverlayRenderer.sync(engine, timeSec, altitudeRadius);
     profSubEnd('capy_sync_wires_pipes');
 
-    // 1e. Zero-allocation Instanced Flying Worker & Forager Bees
+    // 1e. Zero-allocation Instanced Flying Worker, Forager & Quality Queen Bees
     const botNet = engine.botNetwork;
     const showBots = lod.showFlyingBots && botNet.activeBotCount > 0;
     this.flyingBotInstanced.visible = showBots;
     this.flyingBeeWingInstanced.visible = showBots;
+    this.flyingQueenCrownInstanced.visible = false;
     if (showBots) {
       let visibleBotIdx = 0;
+      let visibleCrownIdx = 0;
       for (let bi = 0; bi < botNet.maxBots; bi++) {
         if (botNet.botState[bi] === 0) continue;
         const bx = botNet.posX[bi] * CAPYTORIO_TILE_SIZE;
@@ -6818,18 +7107,30 @@ export class Capytorio3DRenderer {
           botNet.targetX[bi] - botNet.posX[bi],
           botNet.targetZ[bi] - botNet.posZ[bi]
         );
+        const qStats = getCapytorioQueenBeeStats(
+          BIO_BOT_QUALITY_IDS[Math.min(4, botNet.botQuality[bi])]
+        );
+        const bScale = qStats.bodyScale;
         this.botPosScratch.set(bx, hoverY, bz);
         this.botEulerScratch.set(0, yaw, 0);
         this.botQuatScratch.setFromEuler(this.botEulerScratch);
-        this.botScaleScratch.set(1, 1, 1);
+        this.botScaleScratch.set(bScale, bScale, bScale);
         this.botMatrixScratch.compose(this.botPosScratch, this.botQuatScratch, this.botScaleScratch);
         this.flyingBotInstanced.setMatrixAt(visibleBotIdx, this.botMatrixScratch);
         const wingFlap = 0.65 + Math.abs(Math.sin(timeSec * 36.0 + bi * 1.7)) * 0.55;
-        this.botScaleScratch.set(1, wingFlap, 1);
+        this.botScaleScratch.set(bScale, wingFlap * bScale, bScale);
         this.botMatrixScratch.compose(this.botPosScratch, this.botQuatScratch, this.botScaleScratch);
         this.flyingBeeWingInstanced.setMatrixAt(visibleBotIdx, this.botMatrixScratch);
-        // 0 = Forager bee (warm honey-amber), 1 = Worker bee (bright bumblebee yellow)
-        this.botColorScratch.setHex(botNet.botType[bi] === 1 ? 0xfacc15 : 0xf59e0b);
+        if (qStats.isQueen) {
+          this.botPosScratch.set(bx, hoverY + 0.36 * bScale, bz);
+          this.botScaleScratch.set(bScale * 0.85, bScale * 0.85, bScale * 0.85);
+          this.botMatrixScratch.compose(this.botPosScratch, this.botQuatScratch, this.botScaleScratch);
+          this.flyingQueenCrownInstanced.setMatrixAt(visibleCrownIdx++, this.botMatrixScratch);
+        }
+        // Quality Queen Bees shimmer bright royal gold; Worker = bumblebee yellow; Forager = warm amber
+        this.botColorScratch.setHex(
+          qStats.isQueen ? 0xfde047 : botNet.botType[bi] === 1 ? 0xfacc15 : 0xf59e0b
+        );
         this.flyingBotInstanced.setColorAt(visibleBotIdx, this.botColorScratch);
         visibleBotIdx++;
       }
@@ -6838,6 +7139,11 @@ export class Capytorio3DRenderer {
       this.flyingBotInstanced.instanceMatrix.needsUpdate = true;
       this.flyingBeeWingInstanced.count = visibleBotIdx;
       this.flyingBeeWingInstanced.instanceMatrix.needsUpdate = true;
+      this.flyingQueenCrownInstanced.count = visibleCrownIdx;
+      this.flyingQueenCrownInstanced.visible = visibleCrownIdx > 0;
+      if (visibleCrownIdx > 0) {
+        this.flyingQueenCrownInstanced.instanceMatrix.needsUpdate = true;
+      }
       if (this.flyingBotInstanced.instanceColor) {
         this.flyingBotInstanced.instanceColor.needsUpdate = true;
       }
@@ -7302,6 +7608,7 @@ export class Capytorio3DRenderer {
             ringDist <= 36 &&
             orangeCount + 3 <= MAX_TREE_ORANGE_INSTANCES
           ) {
+            const bloom01 = computeTreeBloomPhase(gx, gz, timeSec);
             for (let oi = 0; oi < 3; oi++) {
               const oAngle = h * 6.28 + oi * 2.094;
               const oRad = 0.84 * treeScale;
@@ -7314,6 +7621,21 @@ export class Capytorio3DRenderer {
               _dummy.scale.setScalar(treeScale);
               _dummy.updateMatrix();
               this.treeOrangeInstanced.setMatrixAt(orangeCount, _dummy.matrix);
+              if (bloom01 >= 0.25) {
+                const fAngle = oAngle + 0.95;
+                _dummy.position.set(
+                  tx + Math.cos(fAngle) * oRad * 1.04,
+                  treeY + (2.28 + (oi % 2) * 0.18) * treeScale,
+                  tz + Math.sin(fAngle) * oRad * 1.04
+                );
+                _dummy.scale.setScalar(treeScale * (0.75 + bloom01 * 0.45));
+                _dummy.updateMatrix();
+                this.treeBlossomInstanced.setMatrixAt(orangeCount, _dummy.matrix);
+              } else {
+                _dummy.scale.setScalar(0);
+                _dummy.updateMatrix();
+                this.treeBlossomInstanced.setMatrixAt(orangeCount, _dummy.matrix);
+              }
               orangeCount++;
             }
           }
@@ -7355,6 +7677,8 @@ export class Capytorio3DRenderer {
       if (this.treeCanopyInstanced.instanceColor) this.treeCanopyInstanced.instanceColor.needsUpdate = true;
       this.treeOrangeInstanced.count = orangeCount;
       this.treeOrangeInstanced.instanceMatrix.needsUpdate = true;
+      this.treeBlossomInstanced.count = orangeCount;
+      this.treeBlossomInstanced.instanceMatrix.needsUpdate = true;
     }
 
     // 2b. Decoupled viewport-wide cliff pass: spans the entire projected camera frustum regardless
@@ -7667,6 +7991,7 @@ export class Capytorio3DRenderer {
       !isSpacePlatform && lod.showDetailedTrees && this.treeTrunkInstanced.count > 0;
     this.treeCanopyInstanced.visible = showAny3dProps && this.treeCanopyInstanced.count > 0;
     this.treeOrangeInstanced.visible = showTreeFruits && this.treeOrangeInstanced.count > 0;
+    this.treeBlossomInstanced.visible = showTreeFruits && this.treeBlossomInstanced.count > 0;
     this.orePlateInstanced.visible = showAny3dProps && this.orePlateInstanced.count > 0;
     this.oreCrystalInstanced.visible =
       !isSpacePlatform && lod.showOreCrystals && this.oreCrystalInstanced.count > 0;
@@ -8487,9 +8812,20 @@ export class Capytorio3DRenderer {
             machineGroundY = cachedY;
             hasMachineGroundY = true;
 
-            const sx = (m.flipped && ne.canMirrorFluidX ? -ne.baseSxAbs : ne.baseSxAbs) * subPixelShrink;
-            const sy = ne.baseSy * subPixelShrink;
-            const sz = ne.baseSz * subPixelShrink;
+            const bioQScale =
+              isBioTheme &&
+              m.variantItemId &&
+              m.quality &&
+              m.quality !== 'normal' &&
+              BIO_QUALITY_SCALED_VARIANTS.has(m.variantItemId)
+                ? getCapytorioBioQualityScale(m.quality)
+                : 1.0;
+            const sx =
+              (m.flipped && ne.canMirrorFluidX ? -ne.baseSxAbs : ne.baseSxAbs) *
+              subPixelShrink *
+              bioQScale;
+            const sy = ne.baseSy * subPixelShrink * bioQScale;
+            const sz = ne.baseSz * subPixelShrink * bioQScale;
 
             const handledByBatcher = this.instancedMachineBatcher.pushMachine(
               k,
@@ -9253,6 +9589,41 @@ export class Capytorio3DRenderer {
         lod.renderBeltItems,
         lod.showDogIntermediatePaws
       );
+    }
+    const hasNativeBioKennels =
+      engine.surfaceId === 'capys_world' ||
+      engine.surfaceId === 'lava_world' ||
+      engine.surfaceId === 'swamp_world';
+    const bioVisibleNow = visible && isBioTheme && !isSpacePlatform;
+    this.dogMinerRenderer.root.visible = bioVisibleNow;
+    this.bioWorkshopRenderer.root.visible = bioVisibleNow;
+    if (bioVisibleNow) {
+      this.dogMinerSyncCtx.system = engine.bioDogMinerSystem;
+      this.dogMinerSyncCtx.machines = engine.machines.values();
+      this.dogMinerSyncCtx.heroLx = engine.heroLocalX;
+      this.dogMinerSyncCtx.heroLy = engine.sampleGroundHeightContinuous(
+        engine.heroLocalX / CAPYTORIO_TILE_SIZE,
+        engine.heroLocalZ / CAPYTORIO_TILE_SIZE
+      );
+      this.dogMinerSyncCtx.heroLz = engine.heroLocalZ;
+      this.dogMinerSyncCtx.timeSec = timeSec;
+      this.dogMinerSyncCtx.dogWorkShiftsEnabled =
+        engine.bioSettings.dogWorkShifts && !engine.bioDogShiftBypass;
+      this.dogMinerSyncCtx.hasNativeKennels = hasNativeBioKennels;
+      this.dogMinerSyncCtx.itemPoolWriter = this.sharedItemPoolWriter;
+      this.dogMinerRenderer.sync(this.dogMinerSyncCtx);
+
+      this.bioWorkshopSyncCtx.machines = engine.machines.values();
+      this.bioWorkshopSyncCtx.dogMinerSystem = engine.bioDogMinerSystem;
+      this.bioWorkshopSyncCtx.itemPoolWriter = this.sharedItemPoolWriter;
+      this.bioWorkshopSyncCtx.camX = camX;
+      this.bioWorkshopSyncCtx.camZ = camZ;
+      this.bioWorkshopSyncCtx.timeSec = timeSec;
+      this.bioWorkshopSyncCtx.dogWorkShiftsEnabled =
+        engine.bioSettings.dogWorkShifts && !engine.bioDogShiftBypass;
+      this.bioWorkshopSyncCtx.hasNativeKennels = hasNativeBioKennels;
+      this.bioWorkshopSyncCtx.maxViewDistMeters = Math.min(220, Math.max(95, lod.maxDogCullDistM));
+      this.bioWorkshopRenderer.sync(this.bioWorkshopSyncCtx);
     }
     if (this.railRenderer) {
       const st = engine.clipboardToolState === 'off' ? engine.selectedTool : 'mine';
@@ -10654,6 +11025,17 @@ export class Capytorio3DRenderer {
     this.planetarySurfaceLayer.dispose();
     this.instancedMachineBatcher.dispose();
     this.batchedGroundYCache.clear();
+    // Dispose bio sub-renderers and detach before root.traverse so every InstancedMesh disposes once
+    this.root.remove(this.myceliumRenderer.root);
+    this.myceliumRenderer.dispose();
+    this.root.remove(this.beeConstructionAnimator.root);
+    this.beeConstructionAnimator.dispose();
+    this.root.remove(this.dogMinerRenderer.root);
+    this.dogMinerRenderer.dispose();
+    this.root.remove(this.bioWorkshopRenderer.root);
+    this.bioWorkshopRenderer.dispose();
+    this.root.remove(this.sausageDogBeltRenderer.root);
+    this.sausageDogBeltRenderer.dispose();
     this.renderSpatialChunks.length = 0;
     this.renderSpatialChunkMap.clear();
     this.renderSpatialAllBelts.length = 0;
