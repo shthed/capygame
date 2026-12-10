@@ -2305,6 +2305,23 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
     ['src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorials.test.ts']
   );
 
+  // M3 Living Bio-World tutorial routes directly to CapytorioBioWorldTutorial.test.ts without pulling heavy suites
+  assert.deepEqual(
+    selectTestSuitesForFiles([
+      'src/capygame/capytorio/tutorial/bio/CapytorioBioWorldTutorialRunner.ts',
+    ]).suites,
+    ['src/capygame/capytorio/tutorial/bio/CapytorioBioWorldTutorial.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles([
+      'src/capygame/capytorio/bio/CapytorioBioContracts.ts',
+    ]).suites,
+    [
+      'src/capygame/capytorio/tutorial/bio/CapytorioBioWorldTutorial.test.ts',
+      'src/capygame/capytorio/bio/CapytorioBioWorld.test.ts',
+    ]
+  );
+
   // PR 3 Leaf layout chunk modules route to PlannerCore + SpineLayout + SystemsTutorials without pulling heavy suites
   assert.deepEqual(
     selectTestSuitesForFiles(['src/capygame/capytorio/tutorial/CapytorioTutorialSpinePlanner.ts'])
@@ -2316,12 +2333,13 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
     ]
   );
 
-  // F3-T2-04 & F6-T2-03: Source-level chunk & static import boundary contracts for layout & systems chunks
+  // F3-T2-04 & F6-T2-03: Source-level chunk & static import boundary contracts for layout, systems & bio chunks
   const viteSrc = fs.readFileSync(path.join(process.cwd(), 'vite.config.ts'), 'utf8');
   assert.ok(
     viteSrc.includes("'feature-capytorio-tutorial-layout'") &&
-      viteSrc.includes("'feature-capytorio-tutorial-systems'"),
-    'vite.config.ts must define feature-capytorio-tutorial-layout and feature-capytorio-tutorial-systems manualChunks'
+      viteSrc.includes("'feature-capytorio-tutorial-systems'") &&
+      viteSrc.includes("'feature-capytorio-tutorial-bio'"),
+    'vite.config.ts must define feature-capytorio-tutorial-layout, systems, and bio manualChunks'
   );
   const preflightSrc = fs.readFileSync(
     path.join(process.cwd(), 'scripts/verify-playstore-readiness.mjs'),
@@ -2329,8 +2347,9 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
   );
   assert.ok(
     preflightSrc.includes("'feature-capytorio-tutorial-layout-'") &&
-      preflightSrc.includes("'feature-capytorio-tutorial-systems-'"),
-    'verify-playstore-readiness.mjs esmSmokePrefixes must register layout and systems tutorial chunks'
+      preflightSrc.includes("'feature-capytorio-tutorial-systems-'") &&
+      preflightSrc.includes("'feature-capytorio-tutorial-bio-'"),
+    'verify-playstore-readiness.mjs esmSmokePrefixes must register layout, systems, and bio tutorial chunks'
   );
   for (const layoutFile of [
     'src/capygame/capytorio/tutorial/CapytorioTutorialBayGenerator.ts',
@@ -2361,6 +2380,22 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
       /(?:\/rail\/|\/space\/|\/planets\/)/.test(nonTypeImports),
       false,
       `${sysFile} must NEVER have runtime imports from rail/, space/, or planets/ (type-only *Contracts imports only)`
+    );
+  }
+  for (const bioTutFile of [
+    'src/capygame/capytorio/tutorial/bio/CapytorioBioWorldTutorialRunner.ts',
+  ]) {
+    const src = fs.readFileSync(path.join(process.cwd(), bioTutFile), 'utf8');
+    const nonTypeImports = src
+      .split('\n')
+      .filter((line) => /^\s*import\s+(?!type\b)/.test(line))
+      .join('\n');
+    assert.equal(
+      /(?:from\s+['"]three['"]|\/rail\/|\/space\/|\/planets\/|\/bio\/render\/)/.test(
+        nonTypeImports
+      ),
+      false,
+      `${bioTutFile} must NEVER have runtime imports from three, rail/, space/, planets/, or bio/render/`
     );
   }
 

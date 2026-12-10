@@ -6313,6 +6313,7 @@ export const CapyGameView: React.FC = () => {
       logistics_network: 'Beeport Logistics Autopilot starting...',
       rail_network: 'Trains & 16-Direction Rail Autopilot starting...',
       nuclear_power: 'Nuclear Power Plant Autopilot starting...',
+      bio_world: 'Living Bio-World Autopilot starting...',
     };
     showToast(toastByKind[tutorialKind] ?? 'Capytorio Autopilot starting...');
     void mgr
@@ -6444,6 +6445,10 @@ export const CapyGameView: React.FC = () => {
     }
     if (tutorial.launchTarget === 'capytorio_nuclear_autopilot') {
       handleStartCapytorioStarterAutopilot('nuclear_power');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_bio_world_autopilot') {
+      handleStartCapytorioStarterAutopilot('bio_world');
       return;
     }
 

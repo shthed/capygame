@@ -24,6 +24,7 @@ import {
   type CapytorioTutorialDirectorBarProps,
 } from '../capytorio/ui/CapytorioTutorialDirectorBar';
 import {
+  isBioWorldAutopilotTutorialId,
   isScienceAutopilotTutorialId,
   isSystemsAutopilotTutorialId,
   type CapytorioAutopilotTutorialKind,
@@ -611,14 +612,49 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
     assert.equal(isScienceAutopilotTutorialId('logistics_network'), false);
     assert.equal(isScienceAutopilotTutorialId('rail_network'), false);
     assert.equal(isScienceAutopilotTutorialId('nuclear_power'), false);
+    assert.equal(isScienceAutopilotTutorialId('bio_world'), false);
     assert.equal(isScienceAutopilotTutorialId(undefined), false);
 
     assert.equal(isSystemsAutopilotTutorialId('logistics_network'), true);
     assert.equal(isSystemsAutopilotTutorialId('rail_network'), true);
     assert.equal(isSystemsAutopilotTutorialId('nuclear_power'), true);
+    assert.equal(isSystemsAutopilotTutorialId('bio_world'), false);
     assert.equal(isSystemsAutopilotTutorialId('starter_factory'), false);
     assert.equal(isSystemsAutopilotTutorialId('space_science'), false);
     assert.equal(isSystemsAutopilotTutorialId(undefined), false);
+
+    assert.equal(isBioWorldAutopilotTutorialId('bio_world'), true);
+    assert.equal(isBioWorldAutopilotTutorialId('starter_factory'), false);
+    assert.equal(isBioWorldAutopilotTutorialId('logistics_network'), false);
+    assert.equal(isBioWorldAutopilotTutorialId(undefined), false);
+  });
+
+  it('renders autopilot-bio-strip and hides starter output strip for bio_world tutorial', () => {
+    const html = renderDirectorBar(
+      buildBaseDirectorSnapshot({
+        tutorialId: 'bio_world',
+        phaseCount: 4,
+        phaseTitle: 'Tether Sausage-Dog Miner',
+        bioWorld: {
+          beeJobsCompleted: 1,
+          staffedWorkshops: 1,
+          workshopProducedGears: 3,
+          hiveHoneyLevel: 44,
+          pollinatedFruitCount: 2,
+          tetheredMiners: 1,
+          beltOreDelivered: 4,
+        },
+      })
+    );
+    assert.ok(html.includes('data-testid="autopilot-bio-strip"'));
+    assert.ok(html.includes('Bees 1'));
+    assert.ok(html.includes('Workshop 3g'));
+    assert.ok(html.includes('Honey 44'));
+    assert.ok(html.includes('Fruit 2'));
+    assert.ok(html.includes('Miner 4 ore'));
+    assert.ok(html.includes('aria-label="Living Bio-World Tutorial Autopilot"'));
+    assert.ok(html.includes('aria-label="Close Living Bio-World Tutorial"'));
+    assert.equal(html.includes('data-testid="autopilot-output-strip"'), false);
   });
 
   it('renders autopilot-science-strip with all 7 pack badges and hides starter output strip across all 8 science tutorial IDs', () => {

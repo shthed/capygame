@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import {
   STARTER_TUTORIAL_SPEEDS,
+  isBioWorldAutopilotTutorialId,
   isScienceAutopilotTutorialId,
   isSystemsAutopilotTutorialId,
   type CapytorioAutopilotTutorialKind,
@@ -52,6 +53,8 @@ export function getDirectorBarAccessibleTitle(
       return 'Trains & Rail Tutorial';
     case 'nuclear_power':
       return 'Nuclear Power Tutorial';
+    case 'bio_world':
+      return 'Living Bio-World Tutorial';
     default:
       return 'Smart Starter Factory Tutorial';
   }
@@ -61,7 +64,11 @@ function getDirectorBarCloseLabel(
   tutorialId: CapytorioAutopilotTutorialKind | undefined
 ): string {
   if (tutorialId === 'coal_power') return 'Close Coal Power Tutorial';
-  if (isScienceAutopilotTutorialId(tutorialId) || isSystemsAutopilotTutorialId(tutorialId)) {
+  if (
+    isScienceAutopilotTutorialId(tutorialId) ||
+    isSystemsAutopilotTutorialId(tutorialId) ||
+    isBioWorldAutopilotTutorialId(tutorialId)
+  ) {
     return `Close ${getDirectorBarAccessibleTitle(tutorialId)}`;
   }
   return 'Close Starter Factory Tutorial';
@@ -125,12 +132,14 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   const isCoalPower = snapshot.tutorialId === 'coal_power';
   const isScience = isScienceAutopilotTutorialId(snapshot.tutorialId);
   const isSystems = isSystemsAutopilotTutorialId(snapshot.tutorialId);
+  const isBioWorld = isBioWorldAutopilotTutorialId(snapshot.tutorialId);
   const accessibleTitle = getDirectorBarAccessibleTitle(snapshot.tutorialId);
   const closeButtonLabel = getDirectorBarCloseLabel(snapshot.tutorialId);
   const handleQueuePrereqs = onQueueSciencePrereqs ?? onQueueMilitaryPrereqs;
   const coalTel = snapshot.coalPower ?? null;
   const sciTel = snapshot.science ?? null;
   const sysTel = snapshot.systems ?? null;
+  const bioTel = snapshot.bioWorld ?? null;
   const totalOutputs =
     snapshot.production.ironGear +
     snapshot.production.transportBelt +
@@ -143,6 +152,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   const showCoalTelemetry = !isBlocked && isCoalPower && coalTel !== null;
   const showScienceTelemetry = !isBlocked && isScience && sciTel !== null;
   const showSystemsTelemetry = !isBlocked && isSystems && sysTel !== null;
+  const showBioWorldTelemetry = !isBlocked && isBioWorld && bioTel !== null;
   const canTogglePhases = !isBlocked && Array.isArray(snapshot.phaseTitles) && snapshot.phaseTitles.length > 0;
   const actionThought = (snapshot.actionThought ?? '').trim();
   const phaseSummary = (snapshot.phaseSummary ?? '').trim();
@@ -515,6 +525,33 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                   </span>
                 </>
               )}
+            </div>
+          )}
+
+          {showBioWorldTelemetry && bioTel && (
+            <div
+              data-testid="autopilot-bio-strip"
+              className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-mono tabular-nums text-zinc-400"
+            >
+              <span className={bioTel.beeJobsCompleted > 0 ? 'text-amber-200' : undefined}>
+                Bees {bioTel.beeJobsCompleted}
+              </span>
+              <span className={bioTel.staffedWorkshops > 0 ? 'text-emerald-200' : undefined}>
+                Workshop {bioTel.workshopProducedGears}g
+              </span>
+              <span className={bioTel.hiveHoneyLevel > 35 ? 'text-amber-300' : undefined}>
+                Honey {Math.round(bioTel.hiveHoneyLevel)}
+              </span>
+              <span className={bioTel.pollinatedFruitCount > 0 ? 'text-orange-300' : undefined}>
+                Fruit {bioTel.pollinatedFruitCount}
+              </span>
+              <span
+                className={
+                  bioTel.beltOreDelivered > 0 ? 'text-emerald-300 font-semibold' : undefined
+                }
+              >
+                Miner {bioTel.beltOreDelivered} ore
+              </span>
             </div>
           )}
 

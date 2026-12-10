@@ -10,6 +10,7 @@ import {
   type CapytorioQualityId,
 } from '../networks/CapytorioQualitySystem';
 import {
+  getBioCrewProfileForSurface,
   getCapytorioBeeportHoneyCapacity,
   getCapytorioBeeportMaxBees,
   type CapytorioBeehiveState,
@@ -225,8 +226,7 @@ export class CapytorioBioHoneySystem {
       }
     }
     if (nextCount % BIO_POLLINATION_DROPS_EVERY === 0) {
-      const fruitItem: CapytorioItemId =
-        surfaceId === 'swamp_world' ? ('yuzu_melon' as CapytorioItemId) : 'orange';
+      const fruitItem: CapytorioItemId = getBioCrewProfileForSurface(surfaceId).preferredFruitItem;
       // Higher Meadow Harmony can drop juicier Uncommon/Rare ripe fruit!
       const roll = hashTile2D(gx + nextCount * 7, gz - nextCount * 11);
       let fruitQuality: CapytorioQualityId = 'normal';

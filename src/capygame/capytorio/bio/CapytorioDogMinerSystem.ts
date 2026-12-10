@@ -13,6 +13,7 @@ import {
   type CapytorioQualityId,
 } from '../networks/CapytorioQualitySystem';
 import {
+  getBioCrewProfileForSurface,
   isCapytorioDogPoweredVariant,
   isCapytorioSausageDogMinerVariant,
   type CapytorioBeeHerdingTether,
@@ -434,7 +435,7 @@ export class CapytorioDogMinerSystem {
   public feedTreatToMachineDog(machineId: number, treatItem: CapytorioItemId): boolean {
     const a = this.assignments.get(machineId);
     if (!a) return false;
-    if (treatItem === 'orange') {
+    if (treatItem === 'orange' || treatItem === ('yuzu_melon' as CapytorioItemId)) {
       a.stamina01 = Math.min(1.0, a.stamina01 + 0.35);
       a.bodySegments += 1; // Unlimited dog growth!
       a.maxShiftSec = computeDogShiftDurationSec(a.bodySegments, a.dogQuality);
@@ -656,8 +657,8 @@ export class CapytorioDogMinerSystem {
   }
 
   public step(ctx: DogMinerStepContext): void {
-    const dt = Math.min(0.25, Math.max(0, ctx.dt));
-    if (dt <= 0) return;
+    if (!Number.isFinite(ctx.dt) || ctx.dt <= 0) return;
+    const dt = Math.min(0.25, ctx.dt);
 
     // 1. Update physical leash-walked dog trailing happily behind the Capybara
     if (this.heroLeashedDog) {
@@ -677,6 +678,7 @@ export class CapytorioDogMinerSystem {
     }
 
     // 2. Step every staffed dog worker (stamina drain, treat auto-snacking, miner head sweep)
+    const preferredFruit = getBioCrewProfileForSurface(ctx.surfaceId).preferredFruitItem;
     this.activeMachineIdsScratch.length = 0;
     for (const m of ctx.machines) {
       this.activeMachineIdsScratch.push(m.id);
@@ -686,13 +688,22 @@ export class CapytorioDogMinerSystem {
       if (a.bellyRubSparkleSec > 0) a.bellyRubSparkleSec = Math.max(0, a.bellyRubSparkleSec - dt);
       if (a.honeyGlazeSec > 0) a.honeyGlazeSec = Math.max(0, a.honeyGlazeSec - dt);
 
-      // Auto-snack on Honey or Oranges fed directly into the machine buffer!
-      if (a.stamina01 < 0.65 && (m.inputBuffer.orange ?? 0) >= 1) {
-        m.inputBuffer.orange = (m.inputBuffer.orange ?? 1) - 1;
-        if ((m.inputBuffer.orange ?? 0) <= 0) delete m.inputBuffer.orange;
-        if (this.feedTreatToMachineDog(m.id, 'orange') && ctx.onDogEatTreat) {
-          ctx.getMachineCenterWorld(m, this.centerScratch);
-          ctx.onDogEatTreat(m.id, 'orange', this.centerScratch.x, this.centerScratch.z);
+      // Auto-snack on surface preferred fruit (e.g. yuzu_melon on Swamp World), Oranges, or Honey fed into the machine buffer!
+      if (a.stamina01 < 0.65) {
+        let snackItem: CapytorioItemId | null = null;
+        if ((m.inputBuffer[preferredFruit] ?? 0) >= 1) {
+          snackItem = preferredFruit;
+        } else if (preferredFruit !== 'orange' && (m.inputBuffer.orange ?? 0) >= 1) {
+          snackItem = 'orange';
+        }
+        if (snackItem !== null) {
+          const nextCount = (m.inputBuffer[snackItem] ?? 1) - 1;
+          if (nextCount <= 0) delete m.inputBuffer[snackItem];
+          else m.inputBuffer[snackItem] = nextCount;
+          if (this.feedTreatToMachineDog(m.id, snackItem) && ctx.onDogEatTreat) {
+            ctx.getMachineCenterWorld(m, this.centerScratch);
+            ctx.onDogEatTreat(m.id, snackItem, this.centerScratch.x, this.centerScratch.z);
+          }
         }
       }
       if (a.honeyGlazeSec <= 1 && (m.inputBuffer.honey ?? 0) >= 1) {
