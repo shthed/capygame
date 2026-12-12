@@ -3,6 +3,7 @@
 // zero static imports from Starter or Coal Power chunks).
 
 import {
+  CAPYTORIO_ELECTRIC_POLE_SPECS,
   CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN,
   type CapytorioDirection,
   type CapytorioFluidId,
@@ -12,7 +13,12 @@ import {
 import type { CapytorioFactoryEngine, CapytorioMachine } from '../sim/CapytorioFactoryEngine';
 import { getMachineFluidBoxTemplates } from '../networks/CapytorioFluidNetwork';
 import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from '../core/CapytorioLogisticsMath';
-import { findNearestCapytorioResourceTiles } from '../mapgen/CapytorioTerrainGen';
+import {
+  findNearestCapytorioResourceTiles,
+  isCapytorioWaterTerrain,
+  sampleCapytorioCliffAt,
+  sampleCapytorioTerrain,
+} from '../mapgen/CapytorioTerrainGen';
 import { auditFactoryBottlenecks } from './CapytorioRecipeDagSolver';
 import {
   resolveBayGenerationPolicy,
@@ -21,6 +27,7 @@ import {
 import {
   createPlannedPowerNode,
   createTutorialPoleBudget,
+  planMultiTierPoleBridge,
   reservePoleFootprint,
   type PlannedPowerNode,
   type TutorialPoleBudget,
@@ -482,70 +489,185 @@ function findExistingPumpjack(engine: CapytorioFactoryEngine): CapytorioMachine 
   return null;
 }
 
-function findBestPumpjackPlacement(
-  engine: CapytorioFactoryEngine,
-  center: GridCoord,
-  reserved: ReadonlySet<string>,
-  maxRadius: number = 460
-): {
+const CRUDE_OIL_SEARCH_RING_CAPS: readonly number[] = [480, 640, 860, 1200, 1600, 2400];
+
+export interface PlannedPumpjackSite {
   gx: number;
   gz: number;
   dir: CapytorioDirection;
   pipeOutTile: GridCoord;
   poleTile: GridCoord;
-} | null {
-  const spots = findNearestCapytorioResourceTiles('crude_oil', center.gx, center.gz, maxRadius, 24);
-  for (let i = 0; i < spots.length; i++) {
-    const spot = spots[i];
-    // Try centered placement first (ox - 1, oz - 1), then remaining 3x3 offsets covering the well
-    const offsets: Array<[number, number]> = [
-      [-1, -1],
-      [-1, 0],
-      [0, -1],
-      [0, 0],
-      [-2, -1],
-      [-1, -2],
-      [-2, 0],
-      [0, -2],
-      [-2, -2],
-    ];
-    for (let oi = 0; oi < offsets.length; oi++) {
-      const gx = spot.gx + offsets[oi][0];
-      const gz = spot.gz + offsets[oi][1];
-      if (!isRectAvailable(engine, reserved, gx, gz, 3, 3)) continue;
+}
 
-      // Prefer dir whose pipe outlet points toward factoryCenter
-      const dirOrder: CapytorioDirection[] = ([0, 1, 2, 3] as CapytorioDirection[]).sort((a, b) => {
-        const pa = computePumpjackPipeStartTile(gx, gz, a);
-        const pb = computePumpjackPipeStartTile(gx, gz, b);
-        const da = pa ? manhattan(pa, center) : Infinity;
-        const db = pb ? manhattan(pb, center) : Infinity;
-        return da - db;
-      });
+function hasMainlandDryAccess(startGx: number, startGz: number, minCells: number = 64): boolean {
+  // Fast stride-2 BFS over dry non-cliff terrain: a tiny ~20x15 lake island fails immediately
+  // (< 64 stride-2 cells = ~256 tiles), while mainland oilfields expand past 64 cells in <0.1 ms.
+  const startX = startGx & ~1;
+  const startZ = startGz & ~1;
+  const visited = new Set<number>();
+  const queueX: number[] = [startX];
+  const queueZ: number[] = [startZ];
+  const encode = (x: number, z: number): number => (x + 131072) * 262144 + (z + 131072);
+  visited.add(encode(startX, startZ));
 
-      for (let di = 0; di < dirOrder.length; di++) {
-        const dir = dirOrder[di];
-        const pipeOut = computePumpjackPipeStartTile(gx, gz, dir);
-        if (!pipeOut || !isTileAvailable(engine, reserved, pipeOut.gx, pipeOut.gz)) continue;
+  for (let head = 0; head < queueX.length && visited.size < minCells; head++) {
+    const cx = queueX[head];
+    const cz = queueZ[head];
+    for (let d = 0; d < 4; d++) {
+      const nx = cx + CAPYTORIO_DIR_DX[d] * 2;
+      const nz = cz + CAPYTORIO_DIR_DZ[d] * 2;
+      const key = encode(nx, nz);
+      if (visited.has(key)) continue;
+      if (isCapytorioWaterTerrain(sampleCapytorioTerrain(nx, nz))) continue;
+      if (sampleCapytorioCliffAt(nx, nz) > 0) continue;
+      visited.add(key);
+      queueX.push(nx);
+      queueZ.push(nz);
+    }
+  }
+  return visited.size >= minCells;
+}
 
-        // Find an open small_electric_pole tile adjacent to the 3x3 pumpjack (not blocking pipeOut)
-        let poleTile: GridCoord | null = null;
-        for (let pz = gz - 1; pz <= gz + 3 && !poleTile; pz++) {
-          for (let px = gx - 1; px <= gx + 3; px++) {
-            if (px >= gx && px < gx + 3 && pz >= gz && pz < gz + 3) continue;
-            if (px === pipeOut.gx && pz === pipeOut.gz) continue;
-            if (!isTileAvailable(engine, reserved, px, pz)) continue;
-            poleTile = { gx: px, gz: pz };
-            break;
-          }
+function tryBuildPumpjackSiteForSpot(
+  engine: CapytorioFactoryEngine,
+  center: GridCoord,
+  reserved: ReadonlySet<string>,
+  spot: { gx: number; gz: number },
+  requireMainland: boolean = true
+): PlannedPumpjackSite | null {
+  if (requireMainland && !hasMainlandDryAccess(spot.gx, spot.gz)) {
+    return null;
+  }
+  // Try centered placement first (ox - 1, oz - 1), then remaining 3x3 offsets covering the well
+  const offsets: Array<[number, number]> = [
+    [-1, -1],
+    [-1, 0],
+    [0, -1],
+    [0, 0],
+    [-2, -1],
+    [-1, -2],
+    [-2, 0],
+    [0, -2],
+    [-2, -2],
+  ];
+  for (let oi = 0; oi < offsets.length; oi++) {
+    const gx = spot.gx + offsets[oi][0];
+    const gz = spot.gz + offsets[oi][1];
+    if (!isRectAvailable(engine, reserved, gx, gz, 3, 3)) continue;
+
+    // Prefer dir whose pipe outlet points toward factoryCenter
+    const dirOrder: CapytorioDirection[] = ([0, 1, 2, 3] as CapytorioDirection[]).sort((a, b) => {
+      const pa = computePumpjackPipeStartTile(gx, gz, a);
+      const pb = computePumpjackPipeStartTile(gx, gz, b);
+      const da = pa ? manhattan(pa, center) : Infinity;
+      const db = pb ? manhattan(pb, center) : Infinity;
+      return da - db;
+    });
+
+    for (let di = 0; di < dirOrder.length; di++) {
+      const dir = dirOrder[di];
+      const pipeOut = computePumpjackPipeStartTile(gx, gz, dir);
+      if (!pipeOut || !isTileAvailable(engine, reserved, pipeOut.gx, pipeOut.gz)) continue;
+
+      // Find an open small_electric_pole tile adjacent to the 3x3 pumpjack (not blocking pipeOut)
+      let poleTile: GridCoord | null = null;
+      for (let pz = gz - 1; pz <= gz + 3 && !poleTile; pz++) {
+        for (let px = gx - 1; px <= gx + 3; px++) {
+          if (px >= gx && px < gx + 3 && pz >= gz && pz < gz + 3) continue;
+          if (px === pipeOut.gx && pz === pipeOut.gz) continue;
+          if (!isTileAvailable(engine, reserved, px, pz)) continue;
+          poleTile = { gx: px, gz: pz };
+          break;
         }
-        if (!poleTile) continue;
-
-        return { gx, gz, dir, pipeOutTile: pipeOut, poleTile };
       }
+      if (!poleTile) continue;
+
+      return { gx, gz, dir, pipeOutTile: pipeOut, poleTile };
     }
   }
   return null;
+}
+
+function findPumpjackSitesInRing(
+  engine: CapytorioFactoryEngine,
+  center: GridCoord,
+  reserved: ReadonlySet<string>,
+  minRadius: number,
+  maxRadius: number,
+  existingSites: readonly PlannedPumpjackSite[],
+  maxNewSites: number,
+  maxRawSpots: number = 6
+): PlannedPumpjackSite[] {
+  const spots = findNearestCapytorioResourceTiles(
+    'crude_oil',
+    center.gx,
+    center.gz,
+    maxRadius,
+    maxRawSpots,
+    minRadius
+  );
+  const added: PlannedPumpjackSite[] = [];
+  for (let i = 0; i < spots.length; i++) {
+    const site = tryBuildPumpjackSiteForSpot(engine, center, reserved, spots[i], true);
+    if (!site) continue;
+    const tooClose =
+      existingSites.some(
+        (existing) => Math.abs(existing.gx - site.gx) + Math.abs(existing.gz - site.gz) < 48
+      ) ||
+      added.some(
+        (existing) => Math.abs(existing.gx - site.gx) + Math.abs(existing.gz - site.gz) < 48
+      );
+    if (tooClose) continue;
+    added.push(site);
+    if (added.length >= maxNewSites) break;
+  }
+  return added;
+}
+
+/**
+ * Progressively scans expanding rings around `center` for open mainland Crude Oil pumpjack sites.
+ * Stops as soon as `maxSites` spatially distinct sites are found (or an inner ring yields sites
+ * when `maxSites === 1`), avoiding unnecessary far-chunk generation on near/default seeds.
+ */
+function findPumpjackPlacementCandidates(
+  engine: CapytorioFactoryEngine,
+  center: GridCoord,
+  reserved: ReadonlySet<string>,
+  maxRadius: number = 2400,
+  maxSites: number = 4
+): PlannedPumpjackSite[] {
+  const sites: PlannedPumpjackSite[] = [];
+  let prevMaxR = 0;
+  for (let ri = 0; ri < CRUDE_OIL_SEARCH_RING_CAPS.length; ri++) {
+    const ringMax = Math.min(maxRadius, CRUDE_OIL_SEARCH_RING_CAPS[ri]);
+    if (ringMax <= prevMaxR) break;
+    const rawLimit = maxSites === 1 ? 6 : 16;
+    const added = findPumpjackSitesInRing(
+      engine,
+      center,
+      reserved,
+      prevMaxR,
+      ringMax,
+      sites,
+      maxSites - sites.length,
+      rawLimit
+    );
+    for (let i = 0; i < added.length; i++) sites.push(added[i]);
+    if (sites.length >= maxSites || (maxSites === 1 && sites.length > 0)) return sites;
+    prevMaxR = ringMax;
+    if (ringMax >= maxRadius) break;
+  }
+  return sites;
+}
+
+export function findBestPumpjackPlacement(
+  engine: CapytorioFactoryEngine,
+  center: GridCoord,
+  reserved: ReadonlySet<string>,
+  maxRadius: number = 2400
+): PlannedPumpjackSite | null {
+  const sites = findPumpjackPlacementCandidates(engine, center, reserved, maxRadius, 1);
+  return sites.length > 0 ? sites[0] : null;
 }
 
 /**
@@ -593,13 +715,54 @@ export function planOilGatheringPumpjackForEngine(
     );
     actions.push(...link);
   } else {
-    const site = findBestPumpjackPlacement(engine, readiness.factoryCenter, reserved, 480);
+    const smallReach = CAPYTORIO_ELECTRIC_POLE_SPECS.small_electric_pole.maxWireDistance;
+    let site: PlannedPumpjackSite | null = null;
+    const seenSites: PlannedPumpjackSite[] = [];
+    let prevMaxR = 0;
+    for (let ri = 0; ri < CRUDE_OIL_SEARCH_RING_CAPS.length && !site; ri++) {
+      const ringMax = CRUDE_OIL_SEARCH_RING_CAPS[ri];
+      const ringSites = findPumpjackSitesInRing(
+        engine,
+        readiness.factoryCenter,
+        reserved,
+        prevMaxR,
+        ringMax,
+        seenSites,
+        3,
+        6
+      );
+      for (let ci = 0; ci < ringSites.length; ci++) {
+        const cand = ringSites[ci];
+        seenSites.push(cand);
+        const testRes = new Set(reserved);
+        reserveRect(testRes, cand.gx, cand.gz, 3, 3);
+        reservePoleFootprint(testRes, cand.poleTile.gx, cand.poleTile.gz, 'small_electric_pole');
+        const reachable = planMultiTierPoleBridge(
+          engine,
+          powerNodes,
+          cand.poleTile.gx,
+          cand.poleTile.gz,
+          smallReach,
+          testRes,
+          { ...poleBudget },
+          false
+        );
+        if (reachable !== null) {
+          site = cand;
+          break;
+        }
+      }
+      prevMaxR = ringMax;
+    }
+    if (!site && seenSites.length > 0) {
+      site = seenSites[0];
+    }
     if (!site) {
       return {
         ok: false,
         plan: null,
         blockedReason:
-          'Could not find an accessible Crude Oil spot within 480 tiles of the factory on this map.',
+          'Could not find an accessible Crude Oil spot within 2,400 tiles of the factory on this map.',
       };
     }
     pumpjackTile = { gx: site.gx, gz: site.gz };
@@ -782,71 +945,23 @@ export function planChemicalScienceWingForEngine(
     };
   }
 
-  // Locate active Pumpjack (or plan one inline if player unlocked techs without placing one)
   const phases: ScienceTutorialPhase[] = [];
   const existingPj = findExistingPumpjack(engine);
-  let crudePipeStart: GridCoord | null = null;
-  let pumpjackCenter: GridCoord;
-  const inlinePumpjackActions: ScienceTutorialAction[] = [];
-
+  let existingCrudePipeStart: GridCoord | null = null;
   if (existingPj) {
-    crudePipeStart = computePumpjackPipeStartTile(
+    existingCrudePipeStart = computePumpjackPipeStartTile(
       existingPj.gx,
       existingPj.gz,
       existingPj.dir,
       Boolean(existingPj.flipped)
     );
-    pumpjackCenter = { gx: existingPj.gx + 1, gz: existingPj.gz + 1 };
-    if (!crudePipeStart) {
+    if (!existingCrudePipeStart) {
       return {
         ok: false,
         plan: null,
         blockedReason: 'Existing Pumpjack has no accessible fluid output port.',
       };
     }
-  } else {
-    const site = findBestPumpjackPlacement(engine, readiness.factoryCenter, reserved, 480);
-    if (!site) {
-      return {
-        ok: false,
-        plan: null,
-        blockedReason: 'Could not find an open Crude Oil well for Chemical Science.',
-      };
-    }
-    reserveRect(reserved, site.gx, site.gz, 3, 3);
-    reservePoleFootprint(reserved, site.poleTile.gx, site.poleTile.gz, 'small_electric_pole');
-    const pjPow = planPowerLink(
-      engine,
-      powerNodes,
-      site.poleTile,
-      reserved,
-      'Oilfield Power Pole',
-      poleBudget
-    );
-    powerNodes.push(createPlannedPowerNode(site.poleTile.gx, site.poleTile.gz, 'small_electric_pole'));
-    inlinePumpjackActions.push(
-      {
-        kind: 'place_machine',
-        label: 'Place Crude Oil Pumpjack',
-        machineType: 'drill',
-        toolId: 'pumpjack',
-        gx: site.gx,
-        gz: site.gz,
-        dir: site.dir,
-      },
-      {
-        kind: 'place_machine',
-        label: 'Place Pumpjack Pole',
-        machineType: 'chest',
-        toolId: 'small_electric_pole',
-        gx: site.poleTile.gx,
-        gz: site.poleTile.gz,
-        dir: 0,
-      },
-      ...pjPow
-    );
-    crudePipeStart = site.pipeOutTile;
-    pumpjackCenter = { gx: site.gx + 1, gz: site.gz + 1 };
   }
 
   // 1. Place Blue Science Pack Wing (head-fed, spaced >= 12 tiles, runway reserved) and link -> Lab `blue_in`
@@ -990,74 +1105,54 @@ export function planChemicalScienceWingForEngine(
     };
   }
 
-  // 2. Place Oil Refinery + Sulfur/Plastic Chemical Complex (keeping Crude Oil pipeline short & well below 320 extent!)
-  const pjToFactory = manhattan(pumpjackCenter, readiness.factoryCenter);
-  let refineryAnchor: GridCoord;
-  if (pjToFactory <= 160) {
-    refineryAnchor = {
-      gx: Math.round(readiness.factoryCenter.gx * 0.6 + pumpjackCenter.gx * 0.4),
-      gz: Math.round(readiness.factoryCenter.gz * 0.6 + pumpjackCenter.gz * 0.4),
-    };
-  } else {
-    // Keep Refinery within ~115 tiles of the Pumpjack so Crude Oil piping routes reliably around lakes & cliffs
-    const frac = 115 / Math.max(1, pjToFactory);
-    refineryAnchor = {
-      gx: Math.round(pumpjackCenter.gx + (readiness.factoryCenter.gx - pumpjackCenter.gx) * frac),
-      gz: Math.round(pumpjackCenter.gz + (readiness.factoryCenter.gz - pumpjackCenter.gz) * frac),
-    };
-  }
+  // 2. Locate Pumpjack lazily ring-by-ring (existing or mainland Crude Oil clusters up to 2,400 tiles)
+  //    and place Oil Refinery & Chemical Complex. Only scans outer rings if inner rings fail!
+  type PumpjackCandidateEntry =
+    | { kind: 'existing'; pipeStart: GridCoord; center: GridCoord }
+    | { kind: 'planned'; site: PlannedPumpjackSite; pipeStart: GridCoord; center: GridCoord };
 
-  const refSearch = searchSpacedStampPlacements(
-    engine,
-    BLUE_OIL_REFINERY_CHEM_STAMP,
-    refineryAnchor,
-    72,
-    reserved,
-    zoneMap,
-    {
-      stride: 3,
-      rotations: [0, 1, 2, 3],
-      anchors: [
-        { target: refineryAnchor, weight: 1.5 },
-        { portId: 'crude_oil_in', target: pumpjackCenter, weight: 1.2 },
-        { portId: 'sulfur_out', target: chosenBluePack.sulfurPort, weight: 0.9 },
-      ],
-      maxResults: 10,
-      preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
-    }
-  );
-  // Secondary Pumpjack-local fallback candidates guarantee short Crude Oil piping even when lakes divide the midpoint
-  const refFallbackSearch =
-    pjToFactory > 80
-      ? searchSpacedStampPlacements(
+  const pumpjackRingBatches: Array<() => PumpjackCandidateEntry[]> = [];
+  const seenPlannedSites: PlannedPumpjackSite[] = [];
+  if (existingPj && existingCrudePipeStart) {
+    pumpjackRingBatches.push(() => [
+      {
+        kind: 'existing',
+        pipeStart: existingCrudePipeStart!,
+        center: { gx: existingPj.gx + 1, gz: existingPj.gz + 1 },
+      },
+    ]);
+  } else {
+    let prevR = 0;
+    for (let ri = 0; ri < CRUDE_OIL_SEARCH_RING_CAPS.length; ri++) {
+      const ringMin = prevR;
+      const ringMax = CRUDE_OIL_SEARCH_RING_CAPS[ri];
+      const rawLimit = ri <= 1 ? 6 : 16;
+      pumpjackRingBatches.push(() => {
+        const added = findPumpjackSitesInRing(
           engine,
-          BLUE_OIL_REFINERY_CHEM_STAMP,
-          pumpjackCenter,
-          78,
+          readiness.factoryCenter,
           reserved,
-          zoneMap,
-          {
-            stride: 3,
-            rotations: [0, 1, 2, 3],
-            anchors: [
-              { portId: 'crude_oil_in', target: pumpjackCenter, weight: 2.0 },
-              { portId: 'sulfur_out', target: chosenBluePack.sulfurPort, weight: 0.8 },
-            ],
-            maxResults: 10,
-            preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
-          }
-        )
-      : null;
-  const refCandidates = [
-    ...refSearch.candidates,
-    ...(refFallbackSearch ? refFallbackSearch.candidates : []),
-  ];
-  if (refCandidates.length === 0) {
-    return {
-      ok: false,
-      plan: null,
-      blockedReason: 'Could not find open dry ground for the Oil Refinery & Chemical Plants.',
-    };
+          ringMin,
+          ringMax,
+          seenPlannedSites,
+          3,
+          rawLimit
+        );
+        const batch: PumpjackCandidateEntry[] = [];
+        for (let i = 0; i < added.length; i++) {
+          const s = added[i];
+          seenPlannedSites.push(s);
+          batch.push({
+            kind: 'planned',
+            site: s,
+            pipeStart: s.pipeOutTile,
+            center: { gx: s.gx + 1, gz: s.gz + 1 },
+          });
+        }
+        return batch;
+      });
+      prevR = ringMax;
+    }
   }
 
   let chosenRefinery: {
@@ -1067,34 +1162,165 @@ export function planChemicalScienceWingForEngine(
     plasticOutPort: ResolvedStampPort;
     sulfurBelt: PlannedBeltDrag | null;
   } | null = null;
-  let refFailReason = 'Could not route Crude Oil, Water, and Coal to the Oil Refinery complex.';
+  let refFailReason = 'Could not find an open Crude Oil well for Chemical Science.';
+  let testedAnyPumpjackSite = false;
+  const smallWireReach = CAPYTORIO_ELECTRIC_POLE_SPECS.small_electric_pole.maxWireDistance;
 
-  for (let ci = 0; ci < refCandidates.length; ci++) {
-    const candInst = refCandidates[ci].instance;
-    if (!areStampBeltPortApronsOpen(engine, candInst, reserved, 5)) continue;
-    const crudePort = getPort(candInst, 'crude_oil_in');
-    const crudeApproach = getPipePortApproachTile(crudePort);
-    // Enforce Factorio 2.1 320-tile fluid segment extent safety margin
-    const crudeDx = Math.abs(crudePipeStart.gx - crudeApproach.gx);
-    const crudeDz = Math.abs(crudePipeStart.gz - crudeApproach.gz);
-    if (crudeDx > 275 || crudeDz > 275) {
-      refFailReason = 'Oil Refinery candidate exceeded 275-tile Crude Oil pipeline extent safety cap.';
+  for (let bi = 0; bi < pumpjackRingBatches.length && !chosenRefinery; bi++) {
+    const pumpjackCandidates = pumpjackRingBatches[bi]();
+    for (let pji = 0; pji < pumpjackCandidates.length && !chosenRefinery; pji++) {
+      testedAnyPumpjackSite = true;
+      const pjCand = pumpjackCandidates[pji];
+    const crudePipeStart = pjCand.pipeStart;
+    const pumpjackCenter = pjCand.center;
+
+    const siteReserved = new Set(reserved);
+    const sitePowerNodes = [...powerNodes];
+    const siteBudget = { ...poleBudget };
+    const inlinePumpjackActions: ScienceTutorialAction[] = [];
+
+    if (pjCand.kind === 'planned') {
+      const site = pjCand.site;
+      reserveRect(siteReserved, site.gx, site.gz, 3, 3);
+      reservePoleFootprint(siteReserved, site.poleTile.gx, site.poleTile.gz, 'small_electric_pole');
+      const bridgeCheck = planMultiTierPoleBridge(
+        engine,
+        sitePowerNodes,
+        site.poleTile.gx,
+        site.poleTile.gz,
+        smallWireReach,
+        siteReserved,
+        { ...siteBudget },
+        false
+      );
+      if (bridgeCheck === null) {
+        refFailReason = 'Could not bridge electric power to Crude Oil well.';
+        continue;
+      }
+      const pjPow = planPowerLink(
+        engine,
+        sitePowerNodes,
+        site.poleTile,
+        siteReserved,
+        'Oilfield Power Pole',
+        siteBudget
+      );
+      sitePowerNodes.push(createPlannedPowerNode(site.poleTile.gx, site.poleTile.gz, 'small_electric_pole'));
+      inlinePumpjackActions.push(
+        {
+          kind: 'place_machine',
+          label: 'Place Crude Oil Pumpjack',
+          machineType: 'drill',
+          toolId: 'pumpjack',
+          gx: site.gx,
+          gz: site.gz,
+          dir: site.dir,
+        },
+        {
+          kind: 'place_machine',
+          label: 'Place Pumpjack Pole',
+          machineType: 'chest',
+          toolId: 'small_electric_pole',
+          gx: site.poleTile.gx,
+          gz: site.poleTile.gz,
+          dir: 0,
+        },
+        ...pjPow
+      );
+    }
+
+    const pjToFactory = manhattan(pumpjackCenter, readiness.factoryCenter);
+    let refineryAnchor: GridCoord;
+    if (pjToFactory <= 160) {
+      refineryAnchor = {
+        gx: Math.round(readiness.factoryCenter.gx * 0.6 + pumpjackCenter.gx * 0.4),
+        gz: Math.round(readiness.factoryCenter.gz * 0.6 + pumpjackCenter.gz * 0.4),
+      };
+    } else {
+      // Keep Refinery within ~115 tiles of the Pumpjack so Crude Oil piping routes reliably around lakes & cliffs
+      const frac = 115 / Math.max(1, pjToFactory);
+      refineryAnchor = {
+        gx: Math.round(pumpjackCenter.gx + (readiness.factoryCenter.gx - pumpjackCenter.gx) * frac),
+        gz: Math.round(pumpjackCenter.gz + (readiness.factoryCenter.gz - pumpjackCenter.gz) * frac),
+      };
+    }
+
+    const refSearch = searchSpacedStampPlacements(
+      engine,
+      BLUE_OIL_REFINERY_CHEM_STAMP,
+      refineryAnchor,
+      72,
+      siteReserved,
+      zoneMap,
+      {
+        stride: 3,
+        rotations: [0, 1, 2, 3],
+        anchors: [
+          { target: refineryAnchor, weight: 1.5 },
+          { portId: 'crude_oil_in', target: pumpjackCenter, weight: 1.2 },
+          { portId: 'sulfur_out', target: chosenBluePack.sulfurPort, weight: 0.9 },
+        ],
+        maxResults: 10,
+        preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
+      }
+    );
+    // Secondary Pumpjack-local fallback candidates guarantee short Crude Oil piping even when lakes divide the midpoint
+    const refFallbackSearch =
+      pjToFactory > 80
+        ? searchSpacedStampPlacements(
+            engine,
+            BLUE_OIL_REFINERY_CHEM_STAMP,
+            pumpjackCenter,
+            78,
+            siteReserved,
+            zoneMap,
+            {
+              stride: 3,
+              rotations: [0, 1, 2, 3],
+              anchors: [
+                { portId: 'crude_oil_in', target: pumpjackCenter, weight: 2.0 },
+                { portId: 'sulfur_out', target: chosenBluePack.sulfurPort, weight: 0.8 },
+              ],
+              maxResults: 10,
+              preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
+            }
+          )
+        : null;
+    const refCandidates = [
+      ...refSearch.candidates,
+      ...(refFallbackSearch ? refFallbackSearch.candidates : []),
+    ];
+    if (refCandidates.length === 0) {
+      refFailReason = 'Could not find open dry ground for the Oil Refinery & Chemical Plants.';
       continue;
     }
 
-    const tryRes = new Set(reserved);
-    const tryPow = [...powerNodes];
-    const tryTapped = new Set(tappedSources);
-    const tryBudget = { ...poleBudget };
-    reserveInstantiatedStamp(tryRes, candInst, false);
-    reserveStampPortAprons(tryRes, candInst);
+    for (let ci = 0; ci < refCandidates.length; ci++) {
+      const candInst = refCandidates[ci].instance;
+      if (!areStampBeltPortApronsOpen(engine, candInst, siteReserved, 5)) continue;
+      const crudePort = getPort(candInst, 'crude_oil_in');
+      const crudeApproach = getPipePortApproachTile(crudePort);
+      // Enforce Factorio 2.1 320-tile fluid segment extent safety margin
+      const crudeDx = Math.abs(crudePipeStart.gx - crudeApproach.gx);
+      const crudeDz = Math.abs(crudePipeStart.gz - crudeApproach.gz);
+      if (crudeDx > 275 || crudeDz > 275) {
+        refFailReason = 'Oil Refinery candidate exceeded 275-tile Crude Oil pipeline extent safety cap.';
+        continue;
+      }
 
-    const waterPort = getPort(candInst, 'water_in');
-    const waterApproach = getPipePortApproachTile(waterPort);
-    const coalPort = getPort(candInst, 'coal_in');
-    const sulfurOutPort = getPort(candInst, 'sulfur_out');
-    const plasticOutPort = getPort(candInst, 'plastic_out');
-    const refPowerPort = getPort(candInst, 'power_in');
+      const tryRes = new Set(siteReserved);
+      const tryPow = [...sitePowerNodes];
+      const tryTapped = new Set(tappedSources);
+      const tryBudget = { ...siteBudget };
+      reserveInstantiatedStamp(tryRes, candInst, false);
+      reserveStampPortAprons(tryRes, candInst);
+
+      const waterPort = getPort(candInst, 'water_in');
+      const waterApproach = getPipePortApproachTile(waterPort);
+      const coalPort = getPort(candInst, 'coal_in');
+      const sulfurOutPort = getPort(candInst, 'sulfur_out');
+      const plasticOutPort = getPort(candInst, 'plastic_out');
+      const refPowerPort = getPort(candInst, 'power_in');
 
     if (
       !isTileAvailable(engine, tryRes, crudeApproach.gx, crudeApproach.gz) ||
@@ -1121,7 +1347,7 @@ export function planChemicalScienceWingForEngine(
 
     // Route Water pipe (prefer tapping an existing offshore_pump water line, else place a shoreline offshore_pump)
     let waterActions: ScienceTutorialAction[] = [];
-    const existingWaterTaps = findExistingWaterPipeTaps(engine, waterApproach, tryRes, 220);
+    const existingWaterTaps = findExistingWaterPipeTaps(engine, waterApproach, tryRes, 260);
     for (let wi = 0; wi < existingWaterTaps.length && waterActions.length === 0; wi++) {
       const tapTile = existingWaterTaps[wi];
       const waterDrag = buildPipeDragAction(
@@ -1139,7 +1365,7 @@ export function planChemicalScienceWingForEngine(
       }
     }
     if (waterActions.length === 0) {
-      const shores = findShorelineOffshorePumpSites(engine, waterApproach, tryRes, 240, 16);
+      const shores = findShorelineOffshorePumpSites(engine, waterApproach, tryRes, 275, 20);
       for (let si = 0; si < shores.length && waterActions.length === 0; si++) {
         const s = shores[si];
         const trialW = new Set(tryRes);
@@ -1275,13 +1501,17 @@ export function planChemicalScienceWingForEngine(
       sulfurBelt,
     };
     break;
+    }
+    }
   }
 
   if (!chosenRefinery) {
     return {
       ok: false,
       plan: null,
-      blockedReason: refFailReason,
+      blockedReason: testedAnyPumpjackSite
+        ? refFailReason
+        : 'Could not find an open Crude Oil well for Chemical Science.',
     };
   }
 
@@ -1294,22 +1524,30 @@ export function planChemicalScienceWingForEngine(
   });
 
   // 3. Place Advanced (Red) Circuit Cell (spaced >= 12 tiles) -> links Plastic, Copper, Iron -> Blue Pack `red_circuit_in`
+  const plasticToBlueDist = manhattan(chosenRefinery.plasticOutPort, chosenBluePack.redCircuitPort);
+  const redCircuitSearchCenter: GridCoord =
+    plasticToBlueDist > 160
+      ? {
+          gx: Math.round(readiness.factoryCenter.gx * 0.55 + chosenBluePack.redCircuitPort.gx * 0.45),
+          gz: Math.round(readiness.factoryCenter.gz * 0.55 + chosenBluePack.redCircuitPort.gz * 0.45),
+        }
+      : {
+          gx: Math.round((chosenRefinery.plasticOutPort.gx + chosenBluePack.redCircuitPort.gx) * 0.5),
+          gz: Math.round((chosenRefinery.plasticOutPort.gz + chosenBluePack.redCircuitPort.gz) * 0.5),
+        };
   const redCircuitSearch = searchSpacedStampPlacements(
     engine,
     BLUE_RED_CIRCUIT_STAMP,
-    {
-      gx: Math.round((chosenRefinery.plasticOutPort.gx + chosenBluePack.redCircuitPort.gx) * 0.5),
-      gz: Math.round((chosenRefinery.plasticOutPort.gz + chosenBluePack.redCircuitPort.gz) * 0.5),
-    },
-    68,
+    redCircuitSearchCenter,
+    72,
     reserved,
     zoneMap,
     {
       stride: 2,
       anchors: [
-        { portId: 'plastic_in', target: chosenRefinery.plasticOutPort, weight: 1.4 },
+        { portId: 'plastic_in', target: chosenRefinery.plasticOutPort, weight: plasticToBlueDist > 160 ? 0.5 : 1.4 },
         { portId: 'red_circuit_out', target: chosenBluePack.redCircuitPort, weight: 1.5 },
-        { target: readiness.factoryCenter, weight: 1.0 },
+        { target: readiness.factoryCenter, weight: 1.1 },
       ],
       maxResults: 14,
       preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,

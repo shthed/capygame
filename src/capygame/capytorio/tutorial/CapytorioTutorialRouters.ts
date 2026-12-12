@@ -217,10 +217,13 @@ export function routeBeltWithTunnels(
     return { path: [{ gx: start.gx, gz: start.gz }], tunnels: [] };
   }
 
-  const minGx = Math.min(start.gx, goal.gx) - 48;
-  const maxGx = Math.max(start.gx, goal.gx) + 48;
-  const minGz = Math.min(start.gz, goal.gz) - 48;
-  const maxGz = Math.max(start.gz, goal.gz) + 48;
+  const spanHint = Math.abs(start.gx - goal.gx) + Math.abs(start.gz - goal.gz);
+  const pad = spanHint > 200 ? 64 : 48;
+  const hWeight = spanHint > 180 ? 1.08 : 1.0;
+  const minGx = Math.min(start.gx, goal.gx) - pad;
+  const maxGx = Math.max(start.gx, goal.gx) + pad;
+  const minGz = Math.min(start.gz, goal.gz) - pad;
+  const maxGz = Math.max(start.gz, goal.gz) + pad;
   const spanX = maxGx - minGx + 1;
   const spanZ = maxGz - minGz + 1;
   const totalCells = spanX * spanZ;
@@ -540,7 +543,7 @@ export function routeBeltWithTunnels(
               gz: nz,
               dir: d,
               g: ng,
-              f: ng + h,
+              f: ng + h * hWeight,
               parent: cur,
               prevTunnel: curPrevTunnel,
             });
@@ -639,7 +642,7 @@ export function routeBeltWithTunnels(
             gz: afterGz,
             dir: d,
             g: ng,
-            f: ng + h,
+            f: ng + h * hWeight,
             parent: cur,
             prevTunnel: curPrevTunnel,
             tunnelFrom: {
@@ -843,10 +846,12 @@ export function routePipeWithUndergrounds(
   expectedFluidId?: CapytorioFluidId | null
 ): PipeRouteWithUndergroundsResult | null {
   engine.ensureFluidNetworkSynced();
-  const minGx = Math.min(start.gx, goal.gx) - 24;
-  const maxGx = Math.max(start.gx, goal.gx) + 24;
-  const minGz = Math.min(start.gz, goal.gz) - 24;
-  const maxGz = Math.max(start.gz, goal.gz) + 24;
+  const pipeSpanHint = Math.abs(start.gx - goal.gx) + Math.abs(start.gz - goal.gz);
+  const pipePad = pipeSpanHint > 80 ? 40 : 24;
+  const minGx = Math.min(start.gx, goal.gx) - pipePad;
+  const maxGx = Math.max(start.gx, goal.gx) + pipePad;
+  const minGz = Math.min(start.gz, goal.gz) - pipePad;
+  const maxGz = Math.max(start.gz, goal.gz) + pipePad;
   const spanX = maxGx - minGx + 1;
   const spanZ = maxGz - minGz + 1;
   const totalCells = spanX * spanZ;

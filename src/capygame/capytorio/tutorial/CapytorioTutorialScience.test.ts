@@ -25,7 +25,10 @@ import {
 } from '../networks/CapytorioElectricNetwork';
 import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from '../core/CapytorioLogisticsMath';
 import { resetActiveCapytorioMapGenToDefault } from '../mapgen/CapytorioTerrainGen';
-import { createCapytorioMapPreset } from '../core/CapytorioMapExchangeCodec';
+import {
+  DEFAULT_CAPYTORIO_MAP_GEN_CONFIG,
+  createCapytorioMapPreset,
+} from '../core/CapytorioMapExchangeCodec';
 import {
   computeMachineSizeForDir,
   tileKey,
@@ -67,7 +70,15 @@ import {
   BLUE_RED_CIRCUIT_STAMP,
   BLUE_SCIENCE_PACK_EXTENSION_STAMP,
   BLUE_SCIENCE_PACK_STAMP,
+  findBestPumpjackPlacement,
+  planChemicalScienceWingForEngine,
+  planOilGatheringPumpjackForEngine,
 } from './CapytorioTutorialScienceStage3Planner';
+import {
+  planProductionScienceStageForEngine,
+  planUtilityScienceStageForEngine,
+} from './CapytorioTutorialScienceStage45Planner';
+import { planSpaceScienceSurfaceStageForEngine } from './CapytorioTutorialSpaceSciencePlanner';
 import { CapytorioTutorialScienceRunner } from './CapytorioTutorialScienceRunner';
 import {
   computeRectGap,
@@ -1635,5 +1646,93 @@ test('Focused Red -> Green Science autopilot tutorials complete end-to-end along
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('Chemical & Oil Pumpjack & Stage 3A search finds mainland Crude Oil past 480 tiles on default seed 421337, island-oil seed 5362, far-oil seed 9061, and Rail World', () => {
+  try {
+    const cases: Array<{ label: string; preset: 'default' | 'rail_world'; seed: number; center: { gx: number; gz: number } }> = [
+      { label: 'default-seed-421337-shifted-center', preset: 'default', seed: DEFAULT_CAPYTORIO_MAP_GEN_CONFIG.seed, center: { gx: 45, gz: 55 } },
+      { label: 'island-oil-seed-5362', preset: 'default', seed: 5362, center: { gx: 0, gz: 0 } },
+      { label: 'far-oil-seed-9061', preset: 'default', seed: 9061, center: { gx: 0, gz: 0 } },
+      { label: 'rail-world-default-seed', preset: 'rail_world', seed: DEFAULT_CAPYTORIO_MAP_GEN_CONFIG.seed, center: { gx: 45, gz: 55 } },
+    ];
+
+    for (const tc of cases) {
+      const engine = new CapytorioFactoryEngine();
+      const cfg = createCapytorioMapPreset(tc.preset, tc.seed);
+      engine.applyMapGenConfig(cfg, true);
+      const site = findBestPumpjackPlacement(engine, tc.center, new Set());
+      assert.ok(site, `${tc.label}: findBestPumpjackPlacement must locate an open mainland Crude Oil well`);
+      if (tc.seed === 5362) {
+        const stage3A = planOilGatheringPumpjackForEngine(engine);
+        assert.equal(
+          stage3A.ok,
+          true,
+          `Seed 5362: Stage 3A Oil Gathering must locate and bridge power to a mainland Pumpjack (${stage3A.blockedReason})`
+        );
+      }
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Chemical & Oil tutorial (Stage 3A & 3B) and all downstream Science stages plan cleanly on default seed 421337 with zero techs unlocked', () => {
+  try {
+    const engine = createEngineForSeed(DEFAULT_CAPYTORIO_MAP_GEN_CONFIG.seed);
+    const hero = { x: 0, z: 0 };
+    const host = {
+      getHeroLocalPos(out: { x: number; z: number }) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+      setSelectedTool: () => {},
+    };
+
+    const rgRunner = new CapytorioTutorialScienceRunner(engine, host, {
+      focusScience: 'green',
+      createStarterRunner: (eng, h) => new CapytorioStarterTutorialRunner(eng, h),
+      createCoalPowerRunner: (eng, h) => new CapytorioCoalPowerTutorialRunner(eng, h),
+    });
+    rgRunner.setSpeed(4);
+    rgRunner.start();
+    for (let i = 0; i < 15000; i++) {
+      stepAutopilot(engine, rgRunner, hero, 0.05);
+      const st = rgRunner.getStatus();
+      if (st === 'completed' || st === 'blocked') break;
+    }
+    assert.equal(
+      rgRunner.getStatus(),
+      'completed',
+      `Default seed: Starter + Red/Green bootstrap must complete (${rgRunner.getSnapshot().blockedReason})`
+    );
+
+    // Keep tech tree completely unresearched — tutorials must still plan cleanly
+    const stage3A = planOilGatheringPumpjackForEngine(engine);
+    assert.equal(
+      stage3A.ok,
+      true,
+      `Default seed: Stage 3A Oil Gathering must find and power a Pumpjack past 480 tiles (${stage3A.blockedReason})`
+    );
+
+    const stage3B = planChemicalScienceWingForEngine(engine);
+    assert.equal(
+      stage3B.ok,
+      true,
+      `Default seed: Stage 3B Chemical & Oil must find mainland Crude Oil and route Refinery + Blue Science (${stage3B.blockedReason})`
+    );
+
+    const mil = planMilitaryScienceWingForEngine(engine);
+    assert.equal(mil.ok, true, `Default seed: Military Science must plan cleanly (${mil.blockedReason})`);
+    const purple = planProductionScienceStageForEngine(engine);
+    assert.equal(purple.ok, true, `Default seed: Production (Purple) Science must plan cleanly (${purple.blockedReason})`);
+    const yellow = planUtilityScienceStageForEngine(engine);
+    assert.equal(yellow.ok, true, `Default seed: Utility (Yellow) Science must plan cleanly (${yellow.blockedReason})`);
+    const space = planSpaceScienceSurfaceStageForEngine(engine);
+    assert.equal(space.ok, true, `Default seed: Space Science must plan cleanly (${space.blockedReason})`);
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 

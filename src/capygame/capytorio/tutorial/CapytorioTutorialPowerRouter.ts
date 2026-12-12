@@ -481,7 +481,7 @@ export function planMultiTierPoleBridge(
   const ANGLES_PRIMARY = [0, 0.35, -0.35, 0.78, -0.78, 1.3, -1.3, 1.95, -1.95, Math.PI];
 
   let expansions = 0;
-  const maxExpansions = 900;
+  const maxExpansions = Math.max(900, Math.min(3600, Math.ceil(nearest.dist * 4)));
 
   while (open.length > 0 && expansions < maxExpansions) {
     const cur = poleHeapPop(open);

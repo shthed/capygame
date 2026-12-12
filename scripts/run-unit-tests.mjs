@@ -195,14 +195,16 @@ const SUITE_WEIGHT_HINT = {
  */
 export const HEAVY_TEST_WEIGHT_HINTS = {
   'src/capygame/capytorio/tutorial/CapytorioTutorialScience.test.ts': {
-    'Science & Labs tutorial adopts completed Starter Factory, feeds Red & Green into 4 powered Labs without overriding activeTechId, gates on Military techs, then automates Military Science (seed 424242)': 56,
-    'Science & Labs tutorial adopts completed Starter Factory, feeds Red & Green into 4 powered Labs without overriding activeTechId, gates on Military techs, then automates Military Science (seed 13371337)': 48,
+    'Science & Labs tutorial adopts completed Starter Factory and automates Red, Green, and Military Science freely without requiring or mutating tech unlocks (seed 424242)': 56,
+    'Science & Labs tutorial adopts completed Starter Factory and automates Red, Green, and Military Science freely without requiring or mutating tech unlocks (seed 13371337)': 48,
     'Science & Labs tutorial auto-bootstraps Starter Factory from a fresh empty map and transitions seamlessly into Labs + Red/Green/Military Science': 42,
     'Starter + Coal Power + Science coexistence: Science respects >= 12-tile spacing & leaves Coal Power expansion runway 100% open for post-Science boiler scaling': 34,
     'Science Stage 3A & 3B end-to-end: Oil Gathering pumpjack naturally triggers oil_processing and delivers Blue Science to 4 Labs': 34,
     'Science & Labs tutorial completes in Free Build Mode with 0 UFO/pocket items and supports pause, tutorialSausageDogPause sync, and Undo + Resume': 28,
     'Science in-place scaling: re-running completed 4-color factory enters expand_in_place and splices +2 Labs and wing extensions along runways': 18,
     'Focused Red -> Green Science autopilot tutorials complete end-to-end along the dual-sided Spine': 15,
+    'Chemical & Oil tutorial (Stage 3A & 3B) and all downstream Science stages plan cleanly on default seed 421337 with zero techs unlocked': 32,
+    'Chemical & Oil Pumpjack & Stage 3A search finds mainland Crude Oil past 480 tiles on default seed 421337, island-oil seed 5362, far-oil seed 9061, and Rail World': 12,
     'Smart Coal Power headroom audit detects constrained grids and Science runner lazily invokes Coal Power expansion before building Red & Green Labs': 3.8,
     'Science Stage 2 detects Lab Military input port across rotated Lab arrays when re-run without Stage 1 override': 2.5,
     'All 18 Science & Labs declarative stamps (Stages 1-3 + dedicated ingredient lines + repeatable extension slices) have valid footprints, inserter reach, and full pole coverage across all rotations and allowed mirrors': 0.4,
@@ -239,7 +241,7 @@ export const HEAVY_TEST_WEIGHT_HINTS = {
     'F14-T1-02/05 & F14-T2-02/03/04: Zappy World seed 1337 placement, 100% lightning shield, 5 fluids, recipe gating, DirectorBar & idempotent adoption': 4.2,
     'Engine Regression: Recycler salvage emits craft-item trigger unlocking holmium_processing in survival mode': 0.52,
     'Engine Regression: Recycler inspect status reports Working (not Full) with all 12 scrap outputs partially filled': 0.47,
-    'F13-T2-03: Off-planet surface rejection, wrong-surface runner guard & survival tech gate on Lava World': 0.29,
+    'F13-T2-03: Off-planet surface rejection, wrong-surface runner guard & zero-tech free building on Lava World': 0.29,
     'Regression: CapytorioSpoilageSystem spoils spoilable fuel in steam_engine while zero-inventory entities fast-return safely and idle scrap recycler is not falsely Full': 0.27,
     'Regression: CapytorioPlanetTutorialBase batches step history and undoLastStep cleanly removes machines even on pre-saturated undoStack': 0.25,
   },

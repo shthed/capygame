@@ -24,7 +24,10 @@ import {
   CAPYTORIO_DIR_DZ,
   computeMachineFrontEjectTile,
 } from '../core/CapytorioLogisticsMath';
-import { sampleCapytorioBaseResource } from '../mapgen/CapytorioTerrainGen';
+import {
+  findNearestCapytorioResourceTiles,
+  sampleCapytorioBaseResource,
+} from '../mapgen/CapytorioTerrainGen';
 import {
   createPlannedPowerNode,
   createTutorialPoleBudget,
@@ -1657,6 +1660,24 @@ export function planFallbackCoalDrillAndBelt(
     }
   }
   if (candidates.length === 0) {
+    const distantCoal = findNearestCapytorioResourceTiles('coal', nearTarget.gx, nearTarget.gz, 360, 48);
+    const seenCoal = new Set<string>();
+    for (let i = 0; i < distantCoal.length; i++) {
+      const sp = distantCoal[i];
+      for (const [ox, oz] of [
+        [-1, -1],
+        [0, 0],
+        [-2, -1],
+        [-1, -2],
+      ] as const) {
+        const key = `${sp.gx + ox},${sp.gz + oz}`;
+        if (seenCoal.has(key)) continue;
+        seenCoal.add(key);
+        tryDrillAt(sp.gx + ox, sp.gz + oz);
+      }
+    }
+  }
+  if (candidates.length === 0) {
     for (let dz = -120; dz <= 120; dz += 2) {
       for (let dx = -120; dx <= 120; dx += 2) {
         tryDrillAt(CAPYTORIO_LANDING_PAD_GX + dx, CAPYTORIO_LANDING_PAD_GZ + dz);
@@ -2112,8 +2133,17 @@ export function buildBeltDragAction(
       blocked.delete(candKey);
     }
     const spanDist = manhattan(start, cand);
-    const distBudget =
-      spanDist > 140 ? 140000 : spanDist > 60 ? 72000 : spanDist > 30 ? 48000 : 28000;
+    const baseBudget =
+      spanDist > 260
+        ? Math.min(180000, spanDist * 350)
+        : spanDist > 140
+          ? 140000
+          : spanDist > 60
+            ? 72000
+            : spanDist > 30
+              ? 48000
+              : 28000;
+    const distBudget = c === 0 ? baseBudget : Math.min(baseBudget, 80000);
     const res = routeBeltWithTunnels(
       engine,
       start,
