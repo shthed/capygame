@@ -644,39 +644,23 @@ test('Stage 6 (Space / White Science): end-to-end Rocket Silo launch -> space_pl
   }
 });
 
-test('Stage 4/5/6 tech gates emit dynamic 1-phase snapshots and queue deepest missing transitive prerequisite', () => {
+test('Stage 4/5/6 (Purple, Yellow, Space) tutorials launch immediately on a zero-tech save without blocking at tech gates or mutating unlockedTechs', () => {
   try {
     const cases: Array<{
       focus: 'purple' | 'yellow' | 'space';
       expectedTutorialId: 'purple_science' | 'yellow_science' | 'space_science';
-      expectedGateStage: 'production_science' | 'utility_science' | 'space_science';
-      expectedTitleFragment: string;
     }> = [
-      {
-        focus: 'purple',
-        expectedTutorialId: 'purple_science',
-        expectedGateStage: 'production_science',
-        expectedTitleFragment: 'Production (Purple) Science Techs',
-      },
-      {
-        focus: 'yellow',
-        expectedTutorialId: 'yellow_science',
-        expectedGateStage: 'utility_science',
-        expectedTitleFragment: 'Utility (Yellow) Science Techs',
-      },
-      {
-        focus: 'space',
-        expectedTutorialId: 'space_science',
-        expectedGateStage: 'space_science',
-        expectedTitleFragment: 'Rocket Silo & Space Science Techs',
-      },
+      { focus: 'purple', expectedTutorialId: 'purple_science' },
+      { focus: 'yellow', expectedTutorialId: 'yellow_science' },
+      { focus: 'space', expectedTutorialId: 'space_science' },
     ];
 
     for (const tc of cases) {
       const engine = createSurfaceEngine(424242);
       stagePowered8PackLabsAndStarterAnchor(engine);
-      // Leave Stage 4/5/6 prereqs AND their intermediate ancestors locked so transitive DFS is exercised!
       engine.freeBuildMode = false;
+      engine.unlockedTechs.clear();
+      const unlockedBefore = new Set(engine.unlockedTechs);
 
       const heroPos = { x: 0, z: 0 };
       const runner = new CapytorioTutorialScienceRunner(
@@ -689,28 +673,23 @@ test('Stage 4/5/6 tech gates emit dynamic 1-phase snapshots and queue deepest mi
         },
         { focusScience: tc.focus }
       );
+      runner.setSpeed(4);
       const snap = runner.start();
       assert.equal(snap.tutorialId, tc.expectedTutorialId);
-      assert.equal(snap.phaseCount, 1, `${tc.focus} tech gate must use 1-phase dynamic plan`);
-      assert.equal(snap.phaseIndex, 0);
-      assert.ok(
-        snap.phaseTitles[0]?.includes(tc.expectedTitleFragment),
-        `${tc.focus} phaseTitles[0] must describe its gate (got "${snap.phaseTitles[0]}")`
-      );
-      assert.equal(snap.science?.awaitingMilitaryTech, true);
-      assert.equal(snap.science?.activeTechGateStage, tc.expectedGateStage);
-      assert.ok((snap.science?.pendingPrereqs?.length ?? 0) > 0);
+      assert.equal(snap.status, 'running', `${tc.focus} tutorial must start running immediately on zero-tech save`);
+      assert.ok(snap.phaseCount >= 2, `${tc.focus} tutorial must launch its full build plan immediately`);
+      assert.equal(snap.science?.awaitingMilitaryTech, false, `${tc.focus} must never block on awaitingMilitaryTech`);
+      assert.equal(snap.science?.activeTechGateStage ?? 'none', 'none', `${tc.focus} must never enter a tech gate`);
 
-      // Clicking "Queue Prereqs" must walk transitive ancestors and select an available unlockable tech!
-      const queued = runner.queueSciencePrereqs();
-      assert.equal(queued, true, `${tc.focus} queueSciencePrereqs must queue a missing ancestor tech`);
-      const uiAfter = engine.getUiSnapshot();
-      assert.ok(uiAfter.activeTechId !== null, `${tc.focus} must select an active ancestor tech`);
-      assert.equal(
-        engine.isTechAvailable(uiAfter.activeTechId!),
-        true,
-        `${tc.focus} selected tech ${uiAfter.activeTechId} must be immediately researchable`
+      for (let i = 0; i < 40; i++) {
+        runner.tick(0.1);
+      }
+      assert.deepEqual(
+        [...engine.unlockedTechs].sort(),
+        [...unlockedBefore].sort(),
+        `${tc.focus} tutorial must leave unlockedTechs completely untouched`
       );
+      assert.equal(engine.freeBuildMode, false);
       runner.stop();
     }
   } finally {
