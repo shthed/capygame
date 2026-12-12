@@ -20,6 +20,7 @@ import {
   TutorialUndoJournal,
   computeTutorialActionCooldownDt,
   computeTutorialReadingHoldSec,
+  formatTutorialResearchTrigger,
   placePlannedMachineOnEngine,
   syncTutorialAutopilotEngineState,
   type CapytorioAutopilotRunner,
@@ -34,7 +35,6 @@ import {
   type StarterTutorialWalkTarget,
   type SystemsTutorialRailHost,
 } from '../CapytorioTutorialRunnerCore';
-import { formatTutorialResearchTrigger } from '../planets/CapytorioPlanetTutorialBase';
 import {
   withTutorialFreeBuild,
   type PlannedMachineBuild,

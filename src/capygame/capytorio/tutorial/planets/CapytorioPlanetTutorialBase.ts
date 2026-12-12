@@ -7,7 +7,6 @@ import {
   TECH_BY_ID,
   type CapytorioDirection,
   type CapytorioItemId,
-  type CapytorioResearchTrigger,
 } from '../../core/CapytorioData';
 import {
   findNearestCapytorioResourceTiles,
@@ -25,6 +24,7 @@ import {
   TutorialUndoJournal,
   computeTutorialActionCooldownDt,
   computeTutorialReadingHoldSec,
+  formatTutorialResearchTrigger,
   isComplexTutorialMachineType,
   isValidStarterTutorialSpeed,
   placePlannedMachineOnEngine,
@@ -57,37 +57,7 @@ import { isCapytorioPlanetaryFluidVent } from '../CapytorioTutorialZonePlanner';
 // Pure Tech-Gate Helpers (reusable by Planet & Space Ship Tutorial Runners)
 // ============================================================================
 
-function humanizeTriggerTarget(raw: string | undefined): string {
-  if (!raw) return 'target';
-  const clean = raw.replace(/[_-]+/g, ' ').trim();
-  return clean.length > 0 ? clean.charAt(0).toUpperCase() + clean.slice(1) : 'target';
-}
-
-export function formatTutorialResearchTrigger(trigger: CapytorioResearchTrigger): string {
-  const count = Math.max(1, Math.floor(trigger.count ?? 1));
-  switch (trigger.type) {
-    case 'mine-entity':
-      return `Mine ${count} ${humanizeTriggerTarget(trigger.entity)}`;
-    case 'craft-item':
-      return `Craft ${count} ${humanizeTriggerTarget(trigger.item)}`;
-    case 'build-entity':
-      return count > 1
-        ? `Build ${count} ${humanizeTriggerTarget(trigger.entity)}`
-        : `Build ${humanizeTriggerTarget(trigger.entity)}`;
-    case 'craft-fluid':
-      return `Craft ${count} ${humanizeTriggerTarget(trigger.fluid)}`;
-    case 'capture-spawner':
-      return count > 1
-        ? `Capture ${count} ${humanizeTriggerTarget(trigger.entity || 'spawner')}`
-        : `Capture ${humanizeTriggerTarget(trigger.entity || 'spawner')}`;
-    case 'send-item-to-orbit':
-      return `Send ${count} ${humanizeTriggerTarget(trigger.item)} to orbit`;
-    case 'create-space-platform':
-      return 'Launch a Space platform starter pack';
-    default:
-      return `${humanizeTriggerTarget(trigger.type)} (${count})`;
-  }
-}
+export { formatTutorialResearchTrigger };
 
 export function resolveNextPrereqResearchSkippingTriggers(
   engine: CapytorioFactoryEngine,

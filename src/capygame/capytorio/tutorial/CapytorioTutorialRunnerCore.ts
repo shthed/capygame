@@ -14,6 +14,7 @@ import {
   type CapytorioItemId,
   type CapytorioMachineType,
   type CapytorioRecipeId,
+  type CapytorioResearchTrigger,
 } from '../core/CapytorioData';
 import {
   capytorioGridToWorldX,
@@ -858,6 +859,38 @@ export function syncTutorialAutopilotEngineState(
 ): void {
   engine.tutorialSausageDogPause = active;
   engine.sausageDogSystem?.setAutopilotTutorialActive(active);
+}
+
+function humanizeTutorialTriggerTarget(raw: string | undefined): string {
+  if (!raw) return 'target';
+  const clean = raw.replace(/[_-]+/g, ' ').trim();
+  return clean.length > 0 ? clean.charAt(0).toUpperCase() + clean.slice(1) : 'target';
+}
+
+export function formatTutorialResearchTrigger(trigger: CapytorioResearchTrigger): string {
+  const count = Math.max(1, Math.floor(trigger.count ?? 1));
+  switch (trigger.type) {
+    case 'mine-entity':
+      return `Mine ${count} ${humanizeTutorialTriggerTarget(trigger.entity)}`;
+    case 'craft-item':
+      return `Craft ${count} ${humanizeTutorialTriggerTarget(trigger.item)}`;
+    case 'build-entity':
+      return count > 1
+        ? `Build ${count} ${humanizeTutorialTriggerTarget(trigger.entity)}`
+        : `Build ${humanizeTutorialTriggerTarget(trigger.entity)}`;
+    case 'craft-fluid':
+      return `Craft ${count} ${humanizeTutorialTriggerTarget(trigger.fluid)}`;
+    case 'capture-spawner':
+      return count > 1
+        ? `Capture ${count} ${humanizeTutorialTriggerTarget(trigger.entity || 'spawner')}`
+        : `Capture ${humanizeTutorialTriggerTarget(trigger.entity || 'spawner')}`;
+    case 'send-item-to-orbit':
+      return `Send ${count} ${humanizeTutorialTriggerTarget(trigger.item)} to orbit`;
+    case 'create-space-platform':
+      return 'Launch a Space platform starter pack';
+    default:
+      return `${humanizeTutorialTriggerTarget(trigger.type)} (${count})`;
+  }
 }
 
 /**
