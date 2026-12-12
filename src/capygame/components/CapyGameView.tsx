@@ -10150,6 +10150,9 @@ export const CapyGameView: React.FC = () => {
                   setCapytorioDrawerTab('tech');
                 }
               }}
+              onSkipTransit={() => {
+                managerRef.current?.skipCapytorioTutorialTransit();
+              }}
               onTakeOver={() => {
                 managerRef.current?.stopCapytorioStarterTutorial(
                   starterTutorialSnap.status !== 'completed' &&

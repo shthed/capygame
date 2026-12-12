@@ -671,6 +671,12 @@ export interface StarterTutorialBioWorldTelemetry {
   beltOreDelivered: number;
 }
 
+export interface StarterTutorialTransitTelemetry {
+  targetPlanetId: CapytorioPlanetAutopilotTutorialKind;
+  targetPlanetName: string;
+  stage: 'walking_to_ufo' | 'flying_to_planet';
+}
+
 export interface StarterTutorialSnapshot {
   tutorialId?: CapytorioAutopilotTutorialKind;
   status: StarterTutorialStatus;
@@ -696,6 +702,7 @@ export interface StarterTutorialSnapshot {
   planet?: StarterTutorialPlanetTelemetry | null;
   spaceShip?: StarterTutorialSpaceShipTelemetry | null;
   bioWorld?: StarterTutorialBioWorldTelemetry | null;
+  transit?: StarterTutorialTransitTelemetry | null;
   blockedReason: string | null;
   canUndoStep?: boolean;
   nextUndoStepLabel?: string | null;
@@ -894,8 +901,11 @@ export function placePlannedMachineOnEngine(
     existing.type === build.machineType &&
     (existing.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[existing.type]) === toolId
   ) {
+    existing.tutorialRecipeBypass = true;
     if (build.recipeId && existing.type === 'assembler' && existing.recipeId !== build.recipeId) {
-      engine.setAssemblerRecipeAt(build.gx, build.gz, build.recipeId);
+      withTutorialFreeBuild(engine, () =>
+        engine.setAssemblerRecipeAt(build.gx, build.gz, build.recipeId!)
+      );
     }
     if (
       build.chestSlotLimit !== undefined &&
@@ -922,8 +932,11 @@ export function placePlannedMachineOnEngine(
   }
   const placed = res.machine ?? engine.getMachineAt(build.gx, build.gz);
   if (placed) {
+    placed.tutorialRecipeBypass = true;
     if (build.recipeId && placed.type === 'assembler' && placed.recipeId !== build.recipeId) {
-      engine.setAssemblerRecipeAt(build.gx, build.gz, build.recipeId);
+      withTutorialFreeBuild(engine, () =>
+        engine.setAssemblerRecipeAt(build.gx, build.gz, build.recipeId!)
+      );
     }
     if (
       build.chestSlotLimit !== undefined &&

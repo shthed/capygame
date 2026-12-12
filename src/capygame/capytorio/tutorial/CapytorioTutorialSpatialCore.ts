@@ -27,9 +27,11 @@ import type { TutorialElectricPoleId } from './CapytorioTutorialPowerRouter';
 export function withTutorialFreeBuild<T>(engine: CapytorioFactoryEngine, fn: () => T): T {
   const prev = engine.freeBuildMode;
   engine.freeBuildMode = true;
+  engine.tutorialFreeBuildDepth = (engine.tutorialFreeBuildDepth ?? 0) + 1;
   try {
     return fn();
   } finally {
+    engine.tutorialFreeBuildDepth = Math.max(0, (engine.tutorialFreeBuildDepth ?? 1) - 1);
     engine.freeBuildMode = prev;
   }
 }

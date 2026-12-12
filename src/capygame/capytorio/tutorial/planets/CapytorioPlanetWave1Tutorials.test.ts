@@ -579,7 +579,7 @@ test('F13-T1-02/05 & F13-T2-01/02: Lava World seed 1337 placement, big_mining_dr
   }
 });
 
-test('F13-T2-03: Off-planet surface rejection, wrong-surface runner guard & survival tech gate on Lava World', () => {
+test('F13-T2-03: Off-planet surface rejection, wrong-surface runner guard & zero-tech free building on Lava World', () => {
   const cfg = createCapytorioMapPreset('default', 1337);
   setActiveCapytorioMapGen(cfg, 'capys_world');
   setActiveCapytorioPlanet('capys_world');
@@ -611,21 +611,29 @@ test('F13-T2-03: Off-planet surface rejection, wrong-surface runner guard & surv
   }
 
   const { engine, planetHost } = createLavaEngine(1337);
-  const gatedRunner = new CapytorioLavaTutorialRunner(engine, host, planetHost);
+  const zeroTechRunner = new CapytorioLavaTutorialRunner(engine, host, planetHost);
   try {
     engine.freeBuildMode = false;
-    engine.unlockedTechs.delete(LAVA_WORLD_REQUIRED_TECHS[LAVA_WORLD_REQUIRED_TECHS.length - 1]);
-    const snap = gatedRunner.start();
+    engine.unlockedTechs.clear();
+    zeroTechRunner.setSpeed(4);
+    const snap = zeroTechRunner.start();
     assert.equal(snap.status, 'running');
-    assert.equal(snap.planet?.awaitingTech, true);
-    gatedRunner.tick(0.2);
-    assert.equal(
-      engine.getMachineListReadonly().length,
-      0,
-      'Must not place locked machines while awaiting tech'
+    assert.equal(snap.planet?.awaitingTech, false);
+    for (let i = 0; i < 40; i++) {
+      zeroTechRunner.tick(0.2);
+    }
+    assert.ok(
+      engine.getMachineListReadonly().length > 0,
+      'Lava World tutorial must build freely on a zero-tech save'
     );
+    assert.equal(
+      engine.unlockedTechs.size,
+      0,
+      'Lava World tutorial must leave unlockedTechs completely untouched'
+    );
+    assert.equal(engine.freeBuildMode, false);
   } finally {
-    gatedRunner.stop();
+    zeroTechRunner.stop();
     setActiveCapytorioPlanet('capys_world');
     resetActiveCapytorioMapGenToDefault();
   }
@@ -781,7 +789,7 @@ test('F14-T1-02/05 & F14-T2-02/03/04: Zappy World seed 1337 placement, 100% ligh
   }
 });
 
-test('F14-T2-03 & F14-T2-05: Zappy World wrong-planet guard, capys_world magnetic-field rejection, zero-enemy invariant & tech gate', () => {
+test('F14-T2-03 & F14-T2-05: Zappy World wrong-planet guard, capys_world magnetic-field rejection, zero-enemy invariant & zero-tech free building', () => {
   const cfg = createCapytorioMapPreset('default', 1337);
   setActiveCapytorioMapGen(cfg, 'capys_world');
   setActiveCapytorioPlanet('capys_world');
@@ -821,7 +829,7 @@ test('F14-T2-03 & F14-T2-05: Zappy World wrong-planet guard, capys_world magneti
   const { engine, planetHost } = createZappyEngine(1337);
   const dogSystem = new CapytorioSausageDogSystem();
   engine.attachSausageDogModule(dogSystem);
-  const gatedRunner = new CapytorioZappyTutorialRunner(engine, host, planetHost);
+  const zeroTechRunner = new CapytorioZappyTutorialRunner(engine, host, planetHost);
   try {
     assert.equal(engine.surfaceProperties.enemyFaction, null);
     engine.step(1.0);
@@ -829,14 +837,26 @@ test('F14-T2-03 & F14-T2-05: Zappy World wrong-planet guard, capys_world magneti
     assert.equal(dogSystem.getKennels().length, 0);
 
     engine.freeBuildMode = false;
-    engine.unlockedTechs.delete(ZAPPY_WORLD_REQUIRED_TECHS[ZAPPY_WORLD_REQUIRED_TECHS.length - 1]);
-    const snap = gatedRunner.start();
+    engine.unlockedTechs.clear();
+    zeroTechRunner.setSpeed(4);
+    const snap = zeroTechRunner.start();
     assert.equal(snap.status, 'running');
-    assert.equal(snap.planet?.awaitingTech, true);
-    gatedRunner.tick(0.2);
-    assert.equal(engine.getMachineListReadonly().length, 0);
+    assert.equal(snap.planet?.awaitingTech, false);
+    for (let i = 0; i < 40; i++) {
+      zeroTechRunner.tick(0.2);
+    }
+    assert.ok(
+      engine.getMachineListReadonly().length > 0,
+      'Zappy World tutorial must build freely on a zero-tech save'
+    );
+    assert.equal(
+      engine.unlockedTechs.size,
+      0,
+      'Zappy World tutorial must leave unlockedTechs completely untouched'
+    );
+    assert.equal(engine.freeBuildMode, false);
   } finally {
-    gatedRunner.stop();
+    zeroTechRunner.stop();
     setActiveCapytorioPlanet('capys_world');
     resetActiveCapytorioMapGenToDefault();
   }

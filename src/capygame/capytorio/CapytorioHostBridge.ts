@@ -247,9 +247,14 @@ export interface CapytorioHostBridge {
   emitTelemetry(): void;
   ensureCapytorioLoaded(): Promise<CapytorioFactoryEngine | null>;
   ensureCapytorioRenderer(): Capytorio3DRenderer | null;
+  applyActiveCapytorioPlanetSurface?(planetId: CapytorioPlanetId): void;
   enterCapytorio(
     instant?: boolean,
     targetCoords?: { gx: number; gz: number; hasCoords?: boolean }
+  ): void;
+  flyToCapytorioPlanet?(
+    targetPlanetId: CapytorioPlanetId,
+    options?: { autoLand?: boolean }
   ): void;
   flushCapytorioAutosave(): boolean;
   getActiveLandingSite(mode: 'sanctuary' | 'capytorio'): UfoLandingSiteSpec;

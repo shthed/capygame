@@ -546,6 +546,7 @@ export function serializeCapytorioSurfaceSnapshot(
       ...(m.orbitalRequests && m.orbitalRequests.length > 0
         ? { orbitalRequests: m.orbitalRequests.map((r) => ({ ...r })) }
         : {}),
+      ...(m.tutorialRecipeBypass ? { tutorialRecipeBypass: true } : {}),
       ...(compactIn ? { inputBuffer: compactIn } : {}),
       ...(compactOut ? { outputBuffer: compactOut } : {}),
       ...(compactBeltItems ? { beltItems: compactBeltItems } : {}),
@@ -1896,6 +1897,7 @@ export function hydrateCapytorioSurfaceSnapshot(
                   : {}),
               }))
           : undefined,
+        ...(sm.tutorialRecipeBypass ? { tutorialRecipeBypass: true } : {}),
         inputBuffer: sanitizeItemBuffer(sm.inputBuffer),
         outputBuffer: sanitizeItemBuffer(sm.outputBuffer),
         beltItems: cleanBeltItems,

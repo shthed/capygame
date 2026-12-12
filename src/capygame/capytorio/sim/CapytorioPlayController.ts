@@ -227,6 +227,7 @@ const VALID_CAPYTORIO_TUTORIAL_KINDS: ReadonlySet<string> = new Set<CapytorioAut
   'swamp_world',
   'penguin_world',
   'space_ship',
+  'bio_world',
 ]);
 
 export type CapytorioExtendedTutorialRunnerLoader = (ctx: {
@@ -245,6 +246,15 @@ export type CapytorioExtendedTutorialRunnerLoader = (ctx: {
 export class CapytorioPlayController {
   private readonly host: CapytorioHostBridge;
   private activeTutorialKind: CapytorioAutopilotTutorialKind | null = null;
+  private pendingPlanetTutorialTransit: {
+    seq: number;
+    planetKind: CapytorioPlanetAutopilotTutorialKind;
+    planetName: string;
+    stage: 'walking_to_ufo' | 'flying_to_planet';
+    host: StarterTutorialHost;
+    speed: StarterTutorialSpeed;
+    completing: boolean;
+  } | null = null;
   private extendedTutorialRunnerLoader: CapytorioExtendedTutorialRunnerLoader | null = null;
   private tutorialTravelZoomActive: boolean = false;
   private tutorialUserZoomOverride: boolean = false;
@@ -1767,8 +1777,21 @@ export class CapytorioPlayController {
         }
         return res.ok;
       },
-      setPlatformDestination: (surfaceId: string, destPlanetId: CapytorioSpaceLocationId | null) =>
-        this.setSpacePlatformDestination(surfaceId, destPlanetId).ok,
+      setPlatformDestination: (surfaceId: string, destPlanetId: CapytorioSpaceLocationId | null) => {
+        const engine = this.host.capytorioEngine;
+        const universe = this.host.capytorioUniverse;
+        if (!engine || !universe?.spacePlatformEngine) return false;
+        const res = universe.spacePlatformEngine.setPlatformDestination(
+          surfaceId,
+          destPlanetId,
+          engine.unlockedTechs,
+          true
+        );
+        if (res.ok) {
+          this.markCapytorioDirty();
+        }
+        return res.ok;
+      },
       setPlatformSchedule: (
         surfaceId: string,
         stops: ReadonlyArray<CapytorioSpaceRouteStop>,
@@ -1895,28 +1918,41 @@ export class CapytorioPlayController {
       this.host.capytorioStarterTutorial = null;
       this.activeTutorialKind = null;
     }
+    this.pendingPlanetTutorialTransit = null;
 
     // Disembark any drivable vehicle before starting Autopilot tutorials
     if (this.host.capytorioEngine?.vehicleSystem?.getEmbarkedVehicle()) {
       this.disembarkVehicle();
     }
 
-    // Ensure we are on the Capytorio planet surface with the Capybara on foot
-    if (this.host.currentMode !== 'capytorio' || this.host.seamlessZoomActive) {
-      this.host.enterCapytorio(true);
+    const canFlyViaUfo =
+      planetKind !== null && typeof this.host.flyToCapytorioPlanet === 'function';
+    const alreadyOnTargetPlanet =
+      planetKind !== null &&
+      this.physicalSurfaceId === planetKind &&
+      this.host.currentMode === 'capytorio' &&
+      !this.host.seamlessZoomActive &&
+      this.host.activeCapytorioPlanetId === planetKind;
+    const needsRemotePlanetFlight = planetKind !== null && canFlyViaUfo && !alreadyOnTargetPlanet;
+
+    if (!needsRemotePlanetFlight) {
+      // Ensure we are on the Capytorio planet surface with the Capybara on foot
+      if (this.host.currentMode !== 'capytorio' || this.host.seamlessZoomActive) {
+        this.host.enterCapytorio(true);
+      }
+      if (this.host.ufoFlightState.phase !== 'parked_on_ground') {
+        setParkedOnGroundImmediate(
+          this.host.ufoFlightState,
+          this.host.getActiveLandingSite('capytorio'),
+          CHRONO_VESSEL_ONE_TO_ONE_SCALE
+        );
+        this.host.heroLocalPos.set(0, 0, 4.35);
+        this.host.heroVelocity.set(0, 0, 0);
+        this.host.heroCapy.visible = true;
+        this.host.syncUfoDomDataset();
+      }
+      this.host.capytorioWalkHomeActive = false;
     }
-    if (this.host.ufoFlightState.phase !== 'parked_on_ground') {
-      setParkedOnGroundImmediate(
-        this.host.ufoFlightState,
-        this.host.getActiveLandingSite('capytorio'),
-        CHRONO_VESSEL_ONE_TO_ONE_SCALE
-      );
-      this.host.heroLocalPos.set(0, 0, 4.35);
-      this.host.heroVelocity.set(0, 0, 0);
-      this.host.heroCapy.visible = true;
-      this.host.syncUfoDomDataset();
-    }
-    this.host.capytorioWalkHomeActive = false;
     this.tutorialUserZoomOverride = false;
     this.tutorialElapsedSec = 0;
     this.tutorialRecentActionCount = 0;
@@ -2054,6 +2090,66 @@ export class CapytorioPlayController {
       if (!loadedEng || this.host.disposed || seq !== this.host.capytorioStarterTutorialStartSeq) {
         return null;
       }
+      if (needsRemotePlanetFlight) {
+        if (this.remoteViewActive) {
+          this.exitRemoteView();
+        }
+        if (this.host.currentMode !== 'capytorio' && !this.host.seamlessZoomActive) {
+          this.host.enterCapytorio(true);
+        }
+        const planetName = this.getPlanetTutorialDisplayName(planetKind);
+        const onFootSurface =
+          !this.host.seamlessZoomActive && this.host.ufoFlightState.phase === 'parked_on_ground';
+        let stage: 'walking_to_ufo' | 'flying_to_planet' = 'flying_to_planet';
+        if (
+          onFootSurface &&
+          this.host.ufoFlightState.site &&
+          this.host.capytorioWalkHomeTargetScratch
+        ) {
+          const ufoTarget = resolveCapytorioWalkHomeTarget(
+            this.host.ufoFlightState.site,
+            CAPYTORIO_WORLD_ORIGIN_X,
+            CAPYTORIO_WORLD_ORIGIN_Z,
+            this.host.capytorioWalkHomeTargetScratch
+          );
+          const distToUfo = Math.hypot(
+            ufoTarget.targetLocalX - this.host.heroLocalPos.x,
+            ufoTarget.targetLocalZ - this.host.heroLocalPos.z
+          );
+          if (distToUfo > CAPYTORIO_WALK_HOME_STOP_RADIUS + 0.5) {
+            stage = 'walking_to_ufo';
+          }
+        }
+        const transit = {
+          seq,
+          planetKind,
+          planetName,
+          stage,
+          host,
+          speed: 1 as StarterTutorialSpeed,
+          completing: false,
+        };
+        this.pendingPlanetTutorialTransit = transit;
+        this.activeTutorialKind = planetKind;
+        this.host.moveInput.x = 0;
+        this.host.moveInput.z = 0;
+        this.host.pointerTargetX = null;
+        const transitSnap = this.buildPendingPlanetTransitSnapshot(transit);
+        this.host.callbacks.onCapytorioStarterTutorialUpdate?.(transitSnap);
+        if (stage === 'walking_to_ufo') {
+          this.host.capytorioWalkHomeActive = true;
+          this.walkHomePathActive = false;
+          this.host.callbacks.onModeNotification?.(
+            `Walking to Home UFO to fly to ${planetName}...`
+          );
+        } else {
+          this.host.capytorioWalkHomeActive = false;
+          this.host.callbacks.onModeNotification?.(`Launching UFO to ${planetName}...`);
+          this.host.flyToCapytorioPlanet?.(planetKind, { autoLand: true });
+        }
+        this.host.emitCapytorioSnapshot();
+        return transitSnap;
+      }
       engine = await this.preparePlanetTutorialSurfaceAsync(planetKind);
       if (!engine || this.host.disposed || seq !== this.host.capytorioStarterTutorialStartSeq) {
         return null;
@@ -2186,16 +2282,132 @@ export class CapytorioPlayController {
     if (isBioWorld && snap.status !== 'blocked') {
       this.host.capytorioRenderer?.setVisualTheme('bio');
     }
-    if (isCoalPower && snap.status === 'blocked') {
-      // End Coal Power Tutorial cleanly on maps missing Water or Coal
-      this.host.capytorioStarterTutorial = null;
-      this.activeTutorialKind = null;
-      runner.stop();
-      this.host.emitCapytorioSnapshot();
-      return snap;
-    }
     this.host.emitCapytorioSnapshot();
     return snap;
+  }
+
+  private getPlanetTutorialDisplayName(planetId: CapytorioPlanetAutopilotTutorialKind): string {
+    if (planetId === 'lava_world') return 'Lava World';
+    if (planetId === 'zappy_world') return 'Zappy World';
+    if (planetId === 'swamp_world') return 'Swamp World';
+    return 'Penguin World';
+  }
+
+  private buildPendingPlanetTransitSnapshot(
+    transit: NonNullable<CapytorioPlayController['pendingPlanetTutorialTransit']>,
+    status: StarterTutorialSnapshot['status'] = 'running'
+  ): StarterTutorialSnapshot {
+    const isWalking = transit.stage === 'walking_to_ufo';
+    return {
+      tutorialId: transit.planetKind,
+      status,
+      speed: transit.speed,
+      phaseIndex: 0,
+      phaseCount: 1,
+      phaseTitle: isWalking ? 'Walking to Home UFO' : `Flying to ${transit.planetName}`,
+      phaseSummary: isWalking
+        ? `Heading to your parked UFO to launch for ${transit.planetName}.`
+        : `Cruising across CapySol and auto-landing on ${transit.planetName}.`,
+      phaseTitles: [isWalking ? 'Walk to UFO' : `Fly to ${transit.planetName}`],
+      actionDetail: isWalking
+        ? `Walking to Home UFO to fly to ${transit.planetName}...`
+        : `In UFO transit to ${transit.planetName} — auto-landing on arrival...`,
+      actionThought: isWalking
+        ? `Outer-planet tutorials run live on ${transit.planetName} — your Capybara boards the UFO to travel there first.`
+        : `The Chrono Vessel handles orbital ascent, interplanetary cruise, and touchdown on ${transit.planetName}.`,
+      progress01: isWalking ? 0.05 : 0.5,
+      targetBeacon: null,
+      machinesCrafted: 0,
+      machinesFromUfo: 0,
+      machinesPlaced: 0,
+      oreHandMined: 0,
+      production: { ironGear: 0, transportBelt: 0, inserter: 0, stoneBrick: 0 },
+      transit: {
+        targetPlanetId: transit.planetKind,
+        targetPlanetName: transit.planetName,
+        stage: transit.stage,
+      },
+      blockedReason: null,
+    };
+  }
+
+  private async completePendingPlanetTutorialTransit(
+    transit: NonNullable<CapytorioPlayController['pendingPlanetTutorialTransit']>
+  ): Promise<StarterTutorialSnapshot | null> {
+    if (transit.completing) return null;
+    transit.completing = true;
+    const engine = await this.preparePlanetTutorialSurfaceAsync(transit.planetKind);
+    if (
+      this.host.disposed ||
+      !engine ||
+      this.pendingPlanetTutorialTransit !== transit ||
+      transit.seq !== this.host.capytorioStarterTutorialStartSeq
+    ) {
+      return null;
+    }
+    const planetHost = this.buildPlanetTutorialHost(transit.planetKind);
+    const runner = await this.loadExtendedTutorialRunner({
+      tutorialKind: transit.planetKind,
+      engine,
+      host: transit.host,
+      planetHost,
+    });
+    if (
+      this.host.disposed ||
+      !runner ||
+      this.pendingPlanetTutorialTransit !== transit ||
+      transit.seq !== this.host.capytorioStarterTutorialStartSeq
+    ) {
+      return null;
+    }
+    this.pendingPlanetTutorialTransit = null;
+    this.host.capytorioWalkHomeActive = false;
+    this.host.moveInput.x = 0;
+    this.host.moveInput.z = 0;
+    this.host.pointerTargetX = null;
+    resetTutorialInteractiveProximityState(this.tutorialProximityState);
+    engine.clearInspection();
+    this.ensureTutorialInspectToolActive();
+    this.activeTutorialKind = transit.planetKind;
+    this.host.capytorioStarterTutorial = runner;
+    if (transit.speed !== 1) {
+      runner.setSpeed(transit.speed);
+    }
+    const snap = runner.start();
+    this.host.emitCapytorioSnapshot();
+    return snap;
+  }
+
+  public skipCapytorioTutorialTransit(): void {
+    const transit = this.pendingPlanetTutorialTransit;
+    if (!transit || transit.completing) return;
+    this.host.capytorioWalkHomeActive = false;
+    this.walkHomePathActive = false;
+    this.heroPathHasMoreLegs = false;
+    this.host.applyActiveCapytorioPlanetSurface?.(transit.planetKind);
+    this.host.enterCapytorio(true);
+    if (this.host.ufoFlightState.phase !== 'parked_on_ground') {
+      setParkedOnGroundImmediate(
+        this.host.ufoFlightState,
+        this.host.getActiveLandingSite('capytorio'),
+        CHRONO_VESSEL_ONE_TO_ONE_SCALE
+      );
+      this.host.heroLocalPos.set(0, 0, 4.35);
+      this.host.heroVelocity.set(0, 0, 0);
+      this.host.heroCapy.visible = true;
+      this.host.syncUfoDomDataset();
+    }
+    void this.completePendingPlanetTutorialTransit(transit);
+  }
+
+  public getCapytorioStarterTutorialSnapshot(): StarterTutorialSnapshot | null {
+    if (this.host.capytorioStarterTutorial) {
+      return this.host.capytorioStarterTutorial.getSnapshot();
+    }
+    if (this.pendingPlanetTutorialTransit) {
+      return this.buildPendingPlanetTransitSnapshot(this.pendingPlanetTutorialTransit);
+    }
+    return null;
   }
 
   private isTutorialInteractiveActive(): boolean {
@@ -2253,6 +2465,13 @@ export class CapytorioPlayController {
   }
 
   public setCapytorioStarterTutorialSpeed(speed: StarterTutorialSpeed): void {
+    if (this.pendingPlanetTutorialTransit) {
+      this.pendingPlanetTutorialTransit.speed = speed;
+      this.host.callbacks.onCapytorioStarterTutorialUpdate?.(
+        this.buildPendingPlanetTransitSnapshot(this.pendingPlanetTutorialTransit)
+      );
+      return;
+    }
     this.host.capytorioStarterTutorial?.setSpeed(speed);
   }
 
@@ -2269,12 +2488,24 @@ export class CapytorioPlayController {
   public stopCapytorioStarterTutorial(notifyTakeover: boolean = false): void {
     resetTutorialInteractiveProximityState(this.tutorialProximityState);
     this.host.capytorioStarterTutorialStartSeq++;
+    const hadTransit = this.pendingPlanetTutorialTransit !== null;
+    const prevTransit = this.pendingPlanetTutorialTransit;
+    if (this.pendingPlanetTutorialTransit) {
+      this.pendingPlanetTutorialTransit = null;
+      this.host.capytorioWalkHomeActive = false;
+      this.walkHomePathActive = false;
+    }
     const hadActive =
-      this.host.capytorioStarterTutorial !== null &&
-      this.host.capytorioStarterTutorial.getStatus() !== 'idle';
+      hadTransit ||
+      (this.host.capytorioStarterTutorial !== null &&
+        this.host.capytorioStarterTutorial.getStatus() !== 'idle');
     if (this.host.capytorioStarterTutorial) {
       this.host.capytorioStarterTutorial.stop();
       this.host.capytorioStarterTutorial = null;
+    } else if (prevTransit) {
+      this.host.callbacks.onCapytorioStarterTutorialUpdate?.(
+        this.buildPendingPlanetTransitSnapshot(prevTransit, 'idle')
+      );
     }
     this.activeTutorialKind = null;
     if (this.host.capytorioEngine) {
@@ -6623,6 +6854,20 @@ export class CapytorioPlayController {
     const tutorialInteractive = tutorialActive || tutorialDistancePaused;
     const tutorialSimSpeed = tutorialActive ? tutorialRunner.getSpeed() : 1;
 
+    const pendingTransit = this.pendingPlanetTutorialTransit;
+    if (
+      pendingTransit &&
+      pendingTransit.stage === 'flying_to_planet' &&
+      !pendingTransit.completing &&
+      !this.host.seamlessZoomActive &&
+      this.host.currentMode === 'capytorio' &&
+      this.host.ufoFlightState.phase === 'parked_on_ground' &&
+      (this.physicalSurfaceId === pendingTransit.planetKind ||
+        this.host.activeCapytorioPlanetId === pendingTransit.planetKind)
+    ) {
+      void this.completePendingPlanetTutorialTransit(pendingTransit);
+    }
+
     if (this.host.capytorioEngine) {
       this.host.capytorioEngine.setHeroRuntimeState(
         this.host.heroLocalPos.x,
@@ -6907,7 +7152,10 @@ export class CapytorioPlayController {
         this.heroPathLen = 0;
         this.heroPathIdx = 0;
       }
-      const hasManualMove = Math.hypot(this.host.moveInput.x, this.host.moveInput.z) > 0.04;
+      const isTutorialUfoWalk =
+        this.pendingPlanetTutorialTransit?.stage === 'walking_to_ufo';
+      const hasManualMove =
+        !isTutorialUfoWalk && Math.hypot(this.host.moveInput.x, this.host.moveInput.z) > 0.04;
       if (hasManualMove || this.host.ufoFlightState.phase !== 'parked_on_ground') {
         this.host.capytorioWalkHomeActive = false;
         this.walkHomePathActive = false;
@@ -6932,11 +7180,23 @@ export class CapytorioPlayController {
           this.host.resetCapyLegs(this.host.heroCapy, dt);
           this.host.syncUfoDomDataset();
           this.host.emitTelemetry();
-          this.host.callbacks.onModeNotification?.(
-            target.isOnLandingPad
-              ? 'Arrived at Home UFO — press Board.'
-              : 'Arrived at landed UFO — press Board.'
-          );
+          const transit = this.pendingPlanetTutorialTransit;
+          if (transit && transit.stage === 'walking_to_ufo') {
+            transit.stage = 'flying_to_planet';
+            this.host.callbacks.onCapytorioStarterTutorialUpdate?.(
+              this.buildPendingPlanetTransitSnapshot(transit)
+            );
+            this.host.callbacks.onModeNotification?.(
+              `Boarding UFO — flying to ${transit.planetName}...`
+            );
+            this.host.flyToCapytorioPlanet?.(transit.planetKind, { autoLand: true });
+          } else {
+            this.host.callbacks.onModeNotification?.(
+              target.isOnLandingPad
+                ? 'Arrived at Home UFO — press Board.'
+                : 'Arrived at landed UFO — press Board.'
+            );
+          }
         } else {
           const runHomeSpeed = Math.max(moveSpeed * 2.1, 28.0);
           const invDist = 1 / Math.max(1e-4, distToUfo);

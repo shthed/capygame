@@ -1,6 +1,8 @@
 import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CAPYTORIO_WORLD_ORIGIN_X,
+  CAPYTORIO_WORLD_ORIGIN_Z,
   ensureCapytorioCatalogLoaded,
   type CapytorioItemId,
 } from '../../core/CapytorioData';
@@ -632,20 +634,17 @@ test('F12-T2-03: Unknown / invalid tutorial launch target returns null with zero
   }
 });
 
-test('F12-T2-04 & CapytorioPlanetTutorialBase contracts: wrong-surface guard, tech-gate DFS without snapshot storm, pause/undo/takeOver, and minimal host degradation', () => {
+test('F12-T2-04 & CapytorioPlanetTutorialBase contracts: wrong-surface guard, zero-tech building without mutating tech tree, physical hero walking, pause/undo/takeOver, and minimal host degradation', () => {
   try {
     // 1. Wrong-surface guard transitions cleanly to blocked with zero throws or mutations
     setActiveCapytorioPlanet('capys_world');
     const capysEng = new CapytorioFactoryEngine();
     capysEng.resetToBlankStarterField();
-    let emitCount = 0;
+    const heroPos = { x: 80, z: 80 };
     const minimalHost: StarterTutorialHost = {
       getHeroLocalPos: (out) => {
-        out.x = 0;
-        out.z = 0;
-      },
-      onSnapshotChanged: () => {
-        emitCount++;
+        out.x = heroPos.x;
+        out.z = heroPos.z;
       },
     };
     const wrongRunner = new ConcreteTestPlanetRunner(capysEng, minimalHost, {
@@ -655,58 +654,61 @@ test('F12-T2-04 & CapytorioPlanetTutorialBase contracts: wrong-surface guard, te
     assert.equal(wrongSnap.status, 'blocked');
     assert.ok(wrongSnap.blockedReason?.includes('Lava World'));
 
-    // 2. Survival tech-gate skips trigger-blocked branch with ZERO idle snapshot storm
+    // 2. Zero-tech unrestricted build + physical hero walking at speed 1x
     setActiveCapytorioPlanet('lava_world');
     const lavaEng = new CapytorioFactoryEngine(null, undefined, { surfaceId: 'lava_world' });
     lavaEng.surfaceId = 'lava_world';
     lavaEng.surfaceProperties = { ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.lava_world };
     lavaEng.freeBuildMode = false;
+    lavaEng.unlockedTechs.clear();
     lavaEng.resetToBlankStarterField();
 
     const dfsRes = resolveNextPrereqResearchSkippingTriggers(lavaEng, ['metallurgic_science_pack']);
     assert.ok(
       dfsRes.researchableTechId !== null || dfsRes.triggerBlockedTechId !== null,
-      'Tech gate DFS must classify deep Space Age prerequisites cleanly'
+      'Tech gate DFS helper must still classify deep Space Age prerequisites cleanly'
     );
 
-    emitCount = 0;
-    const gatedRunner = new ConcreteTestPlanetRunner(
+    const runner = new ConcreteTestPlanetRunner(
       lavaEng,
       minimalHost,
       { planetId: 'lava_world' },
       { requiredTechs: ['automation'] }
     );
-    const gateSnap = gatedRunner.start();
-    assert.equal(gateSnap.status, 'running');
-    assert.equal(gateSnap.planet?.awaitingTech, true);
-    const emitsAfterStart = emitCount;
-    for (let i = 0; i < 30; i++) {
-      gatedRunner.tick(0.05);
-    }
-    assert.equal(emitCount, emitsAfterStart, 'Waiting at tech gate must produce ZERO idle snapshot spam');
+    runner.setSpeed(1);
+    const startSnap = runner.start();
+    assert.equal(startSnap.status, 'running');
+    assert.equal(startSnap.planet?.awaitingTech, false);
 
-    // Queue prereq -> unlocks -> builds -> pause/resume/speed/undo/takeOver & minimal host fallback
-    assert.equal(gatedRunner.queueSciencePrereqs(), true);
-    lavaEng.unlockedTechs.add('automation');
-    gatedRunner.setSpeed(4);
-    gatedRunner.tick(0.05); // plans
-    gatedRunner.tick(0.05); // executes place_machine
-    assert.equal(gatedRunner.getSnapshot().machinesPlaced, 1);
-    assert.equal(gatedRunner.canUndoStep(), true);
+    // At 1x speed with hero far from build pad (80, 80), runner must set a walkTarget before placing
+    runner.tick(0.05);
+    const wt = runner.getWalkTarget();
+    assert.ok(wt !== null, 'Outer-planet runner at 1x speed must walk the Capybara toward the build site');
+    assert.equal(runner.getSnapshot().machinesPlaced, 0, 'Must not teleport-place before hero walks within reach at 1x');
 
-    gatedRunner.pause();
-    assert.equal(gatedRunner.getStatus(), 'paused');
+    // Walk hero to target -> executes place_machine freely while leaving unlockedTechs untouched
+    heroPos.x = wt.localX;
+    heroPos.z = wt.localZ;
+    runner.tick(0.05);
+    assert.equal(runner.getSnapshot().machinesPlaced, 1);
+    assert.equal(lavaEng.unlockedTechs.size, 0, 'Planet tutorial must leave unlockedTechs completely untouched');
+    assert.equal(lavaEng.freeBuildMode, false);
+    assert.equal(runner.canUndoStep(), true);
+
+    runner.pause();
+    assert.equal(runner.getStatus(), 'paused');
     const countBeforePausedTicks = lavaEng.machines.size;
-    for (let i = 0; i < 10; i++) gatedRunner.tick(0.05);
+    for (let i = 0; i < 10; i++) runner.tick(0.05);
     assert.equal(lavaEng.machines.size, countBeforePausedTicks);
 
-    const undoRes = gatedRunner.undoLastStep();
+    const undoRes = runner.undoLastStep();
     assert.equal(undoRes.ok, true);
-    gatedRunner.resume();
-    gatedRunner.tick(0.05); // re-places solar panel
-    gatedRunner.verifyDone = true;
-    gatedRunner.tick(0.05);
-    assert.equal(gatedRunner.getStatus(), 'completed');
+    runner.setSpeed(4);
+    runner.resume();
+    runner.tick(0.05); // re-places solar panel
+    runner.verifyDone = true;
+    runner.tick(0.05);
+    assert.equal(runner.getStatus(), 'completed');
 
     // Idempotent adoption helper finds placed solar panel cleanly
     const placedSolar = lavaEng.getMachineListReadonly().find((m) => m.variantItemId === 'solar_panel')!;
@@ -714,8 +716,8 @@ test('F12-T2-04 & CapytorioPlanetTutorialBase contracts: wrong-surface guard, te
     const adopted = adoptExistingMachineByVariant(lavaEng, 'solar_panel', placedSolar.gx, placedSolar.gz, 4);
     assert.equal(adopted?.id, placedSolar.id);
 
-    gatedRunner.takeOver();
-    assert.equal(gatedRunner.getStatus(), 'idle');
+    runner.takeOver();
+    assert.equal(runner.getStatus(), 'idle');
   } finally {
     setActiveCapytorioPlanet('capys_world');
     resetActiveCapytorioMapGenToDefault();
@@ -810,4 +812,225 @@ test('findNearestPlanetaryResourceCluster respects outer-ring minRadius on Zappy
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('Remote planet UFO flight choreography walks to UFO, launches flyToCapytorioPlanet, starts immediately if already on planet, and supports Skip Flight & clean stop', async () => {
+  const h = createControllerHarness();
+  try {
+    const flyCalls: Array<{ planetId: string; autoLand?: boolean }> = [];
+    const appliedSurfaces: string[] = [];
+    let runnerStartCount = 0;
+
+    // Attach flight, surface, UFO pad, and minimal tickCapytorio stubs on the controller host
+    const flightHost = h.host as Record<string, unknown>;
+    (h.host.ufoFlightState as Record<string, unknown>).site = {
+      id: 'capytorio',
+      padX: CAPYTORIO_WORLD_ORIGIN_X,
+      padZ: CAPYTORIO_WORLD_ORIGIN_Z,
+      disembarkX: CAPYTORIO_WORLD_ORIGIN_X,
+      disembarkZ: CAPYTORIO_WORLD_ORIGIN_Z + 4.35,
+    };
+    flightHost.capytorioWalkHomeTargetScratch = {
+      targetLocalX: 0,
+      targetLocalZ: 0,
+      disembarkLocalX: 0,
+      disembarkLocalZ: 4.35,
+      isOnLandingPad: true,
+    };
+    flightHost.getCapytorioCameraMode = () => 'oblique';
+    flightHost.getEffectiveSpeedMultiplier = () => 1;
+    flightHost.heroWaterSwimState = { phase: 'dry', inWater: false };
+    flightHost.heroTunnelTransit = { active: false };
+    flightHost.heroTunnelWarpCooldown = 0;
+    flightHost.heroLastTunnelExitId = null;
+    flightHost.heroInserterPickup = { active: false };
+    flightHost.heroDashActiveTimer = 0;
+    flightHost.heroYaw = 0;
+    flightHost.isJumping = false;
+    flightHost.isGroundPounding = false;
+    (h.host.heroCapy as Record<string, unknown>).rotation = { x: 0, y: 0, z: 0 };
+    (h.host.heroCapy as Record<string, unknown>).position = { x: 0, y: 0, z: 0, set() {} };
+    flightHost.resetCapyLegs = () => {};
+    flightHost.animateCapyLegs = () => {};
+    flightHost.applyPlayerMovementAndCamera = () => {};
+    flightHost.syncCapytorioConfigMultipliers = () => {};
+    flightHost.updateHeroWaterSwim = () => {};
+    flightHost.updateCapytorioCamera = () => {};
+    flightHost.updateHeroGroundY = () => {};
+    flightHost.syncHeroMeshFromLocalPos = () => {};
+    flightHost.stats = { activeMutations: [] };
+    flightHost.proceduralConfig = { player: { jumpImpulseMultiplier: 1, gravityScale: 1 } };
+    flightHost.coyoteGroundedTimer = 0;
+    flightHost.isGrounded = true;
+    flightHost.isSwimmingInPool = false;
+    flightHost.heroDashDirX = 0;
+    flightHost.heroDashDirZ = 0;
+    flightHost.heroPipeHopTimer = 0;
+    flightHost.heroPipeHopDuration = 0;
+    flightHost.heroPoleWeaveOffsetX = 0;
+    flightHost.heroPoleWeaveOffsetZ = 0;
+    flightHost.heroPoleWeaveRoll = 0;
+    flightHost.heroInserterIdleTimer = 0;
+    flightHost.heroTunnelDustTimer = 0;
+    flightHost.heroLastPipeGx = null;
+    flightHost.heroLastPipeGz = null;
+    flightHost.heroLastHandledInserterId = null;
+    flightHost.heroLastHandledDropX = 0;
+    flightHost.heroLastHandledDropZ = 0;
+    flightHost.hasCapytorioPointerNdc = false;
+    flightHost.capytorioInspectDragActive = false;
+    flightHost.smartDragFollowActive = false;
+    flightHost.hammerWorldScratch = { x: 0, y: 0, z: 0 };
+    flightHost.poleWeaveScratch = { offsetX: 0, offsetZ: 0, roll: 0 };
+    flightHost.pipeVaultScratch = { active: false };
+    flightHost.tunnelExitScratch = { x: 0, z: 0 };
+    flightHost.inserterHeroTargetScratch = { x: 0, z: 0 };
+    flightHost.physicsBridge = {
+      setActiveDistrict: () => {},
+      stepContiguousCharacterAndWorld: (inp: { wx: number; wy: number; wz: number }) => ({
+        wx: inp.wx,
+        wy: inp.wy,
+        wz: inp.wz,
+        vy: 0,
+        grounded: true,
+        inFluid: false,
+      }),
+    };
+    flightHost.resolveCapytorioHeroCollisions = () => {};
+    flightHost.handleGroundPoundImpact = () => {};
+    flightHost.popHeroSafelyToCapytorioSurface = () => {};
+    flightHost.applyHeroWaterSwimEffects = () => {};
+    flightHost.applyHeroSkeletalAndAnatomyTick = () => {};
+    flightHost.updateWorldHeroAndCamera = () => {};
+    flightHost.updateCapytorioHoverFromNdc = () => {};
+    flightHost.camera = { position: { x: 0, y: 20, z: 20 } };
+    flightHost.performanceLog = { getEffectiveTargetFps: () => 60 };
+    flightHost.advanceCapytorioSimRenderTime = () => {};
+    flightHost.getCapytorioSimRenderTimeSec = () => 0;
+    flightHost.noteCapytorioSimulationStepped = () => {};
+    flightHost.scheduleIdleCapytorioAutosave = () => {};
+    flightHost.nearbySolidMachinesScratch = [];
+    flightHost.capytorioUiAccum = 0;
+    flightHost.capytorioAutoSaveTimer = 0;
+    flightHost.capytorioSimSaveTimer = 0;
+    flightHost.worldEnv = null;
+    flightHost.collisionPushScratch = { x: 0, z: 0 };
+    (h.host.seamlessUniverse as Record<string, unknown>).syncSpacePlatformMarkers = () => {};
+    flightHost.flyToCapytorioPlanet = (planetId: string, opts?: { autoLand?: boolean }) => {
+      flyCalls.push({ planetId, autoLand: opts?.autoLand });
+      h.host.ufoFlightState.phase = 'orbit_transfer';
+      return true;
+    };
+    flightHost.applyActiveCapytorioPlanetSurface = (planetId: string) => {
+      appliedSurfaces.push(planetId);
+      h.host.activeCapytorioPlanetId = planetId;
+      h.host.activeOrbitalPlanetId = planetId;
+      h.host.ufoFlightState.phase = 'parked_on_ground';
+      setActiveCapytorioPlanet(planetId as 'capys_world' | 'lava_world');
+    };
+
+    const customLoader: CapytorioExtendedTutorialRunnerLoader = (ctx) => {
+      if (ctx.tutorialKind === 'lava_world' && ctx.planetHost) {
+        runnerStartCount++;
+        return new ConcreteTestPlanetRunner(ctx.engine, ctx.host, ctx.planetHost);
+      }
+      return null;
+    };
+    h.controller.setExtendedTutorialRunnerLoader(customLoader);
+
+    // 1. Starting lava_world while on capys_world with hero away from UFO begins walking_to_ufo transit
+    h.host.heroLocalPos.set(18, 0, 18);
+    const startSnap = await h.controller.startCapytorioStarterTutorial('lava_world');
+    assert.ok(startSnap?.transit, 'Expected active transit telemetry when launching remote planet tutorial off-planet');
+    assert.equal(startSnap.transit.stage, 'walking_to_ufo');
+    assert.equal(startSnap.transit.targetPlanetId, 'lava_world');
+    assert.equal(flyCalls.length, 0, 'Must walk to UFO before launching flight');
+
+    // 2. Hero arrives at UFO pad -> tickCapytorio triggers flyToCapytorioPlanet('lava_world', { autoLand: true })
+    h.host.heroLocalPos.set(0.5, 0, 0.5);
+    h.controller.tickCapytorio(0.05);
+    assert.equal(flyCalls.length, 1);
+    assert.equal(flyCalls[0].planetId, 'lava_world');
+    assert.equal(flyCalls[0].autoLand, true);
+    const inFlightSnap = h.controller.getCapytorioStarterTutorialSnapshot();
+    assert.equal(inFlightSnap?.transit?.stage, 'flying_to_planet');
+
+    // 3. UFO lands on lava_world -> tickCapytorio hands off to Lava World tutorial runner
+    h.host.activeCapytorioPlanetId = 'lava_world';
+    h.host.activeOrbitalPlanetId = 'lava_world';
+    h.host.ufoFlightState.phase = 'parked_on_ground';
+    h.controller.tickCapytorio(0.05);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(runnerStartCount, 1, 'Expected Lava World tutorial runner to launch upon UFO landing');
+    assert.equal(h.controller.getCapytorioStarterTutorialSnapshot()?.transit ?? null, null);
+
+    // 4. Starting lava_world again while ALREADY on lava_world starts immediately without calling flyToCapytorioPlanet
+    h.controller.stopCapytorioStarterTutorial(false);
+    const alreadyThere = await h.controller.startCapytorioStarterTutorial('lava_world');
+    assert.ok(alreadyThere, 'Expected snapshot when starting Lava World while already on Lava World');
+    assert.equal(alreadyThere.transit ?? null, null, 'Must not enter transit when already on target planet');
+    assert.equal(flyCalls.length, 1, 'Must NOT fly again when already on target planet');
+    assert.equal(runnerStartCount, 2, 'Must launch Lava World runner immediately when already on planet');
+
+    // 5. Skip Flight during transit immediately applies surface and launches runner
+    h.controller.stopCapytorioStarterTutorial(false);
+    h.host.activeCapytorioPlanetId = 'capys_world';
+    h.host.activeOrbitalPlanetId = 'capys_world';
+    h.host.heroLocalPos.set(14, 0, 14);
+    await h.controller.startCapytorioStarterTutorial('lava_world');
+    assert.equal(h.controller.getCapytorioStarterTutorialSnapshot()?.transit?.stage, 'walking_to_ufo');
+    h.controller.skipCapytorioTutorialTransit();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(appliedSurfaces.includes('lava_world'), 'Skip Flight must land directly on Lava World');
+    assert.equal(runnerStartCount, 3, 'Skip Flight must immediately start Lava World tutorial runner');
+
+    // 6. Stopping tutorial during transit cancels transit cleanly
+    h.controller.stopCapytorioStarterTutorial(false);
+    h.host.activeCapytorioPlanetId = 'capys_world';
+    h.host.heroLocalPos.set(14, 0, 14);
+    await h.controller.startCapytorioStarterTutorial('lava_world');
+    assert.ok(h.controller.getCapytorioStarterTutorialSnapshot()?.transit);
+    h.controller.stopCapytorioStarterTutorial(false);
+    assert.equal(h.controller.getCapytorioStarterTutorialSnapshot(), null);
+  } finally {
+    h.controller.stopCapytorioStarterTutorial(false);
+    h.universe.dispose();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('CapytorioPlayController preserves Coal Power blocked state for HUD visibility and accepts bio_world tutorial kind', async () => {
+  const h = createControllerHarness();
+  try {
+    // Verify bio_world is accepted by startCapytorioStarterTutorial and launches Bio-World runner
+    const bioSnap = await h.controller.startCapytorioStarterTutorial('bio_world');
+    assert.ok(bioSnap, 'bio_world must be recognized as a valid Capytorio tutorial kind and return a snapshot');
+    assert.equal(bioSnap.tutorialId, 'bio_world');
+    h.controller.stopCapytorioStarterTutorial(false);
+
+    // Verify Coal Power blocked state stays attached instead of getting silently cleared to null
+    const dryCfg = { ...getActiveCapytorioMapGen(), waterCoverage: 0, waterScale: 0 };
+    setActiveCapytorioMapGen(dryCfg, 'capys_world');
+    h.capysEngine.applyMapGenConfig(dryCfg, true);
+    for (let gz = -48; gz <= 48; gz++) {
+      for (let gx = -48; gx <= 48; gx++) {
+        h.capysEngine.placeMachine('iron_chest', gx, gz, 0);
+      }
+    }
+    const coalSnap = await h.controller.startCapytorioStarterTutorial('coal_power');
+    assert.ok(coalSnap, 'Blocked Coal Power tutorial must return snapshot');
+    assert.equal(coalSnap.status, 'blocked');
+    assert.ok((coalSnap.blockedReason ?? '').length > 0);
+    assert.ok(
+      h.controller.getCapytorioStarterTutorialSnapshot(),
+      'Blocked Coal Power tutorial must remain attached so Director Bar shows blocked reason'
+    );
+  } finally {
+    h.controller.stopCapytorioStarterTutorial(false);
+    h.universe.dispose();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 

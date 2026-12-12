@@ -1,14 +1,17 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   ChevronDown,
   ChevronUp,
-  FlaskConical,
+  FastForward,
   Globe,
   Hand,
   Lightbulb,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
+  Rocket,
   RotateCcw,
   Target,
   Undo2,
@@ -100,6 +103,8 @@ export interface CapytorioTutorialDirectorBarProps {
   onOpenTechDrawer?: () => void;
   onQueueMilitaryPrereqs?: () => void;
   onQueueSciencePrereqs?: () => void;
+  onSkipTransit?: () => void;
+  initialMinimised?: boolean;
 }
 
 export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBarProps> = ({
@@ -111,15 +116,21 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   onTakeOver,
   onRetry,
   onOpenWorldGen,
-  onOpenTechDrawer,
-  onQueueMilitaryPrereqs,
-  onQueueSciencePrereqs,
+  onSkipTransit,
+  initialMinimised = false,
 }) => {
   const [showPhases, setShowPhases] = useState(false);
   const [showNotes, setShowNotes] = useState(true);
+  const [isMinimised, setIsMinimised] = useState(initialMinimised);
+
+  useEffect(() => {
+    setIsMinimised(initialMinimised);
+  }, [snapshot.tutorialId, initialMinimised]);
 
   if (snapshot.status === 'idle') return null;
 
+  const transit = snapshot.transit ?? null;
+  const isTransit = transit !== null;
   const isRunning = snapshot.status === 'running';
   const isPaused =
     snapshot.status === 'paused' ||
@@ -128,19 +139,23 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   const isCompleted = snapshot.status === 'completed';
   const isBlocked = snapshot.status === 'blocked';
   const pct = Math.round(Math.max(0, Math.min(1, snapshot.progress01)) * 100);
-  const canUndoTutorialStep = Boolean(onUndoStep && snapshot.canUndoStep);
+  const canUndoTutorialStep = Boolean(onUndoStep && snapshot.canUndoStep && !isTransit);
 
   const statusLabel = isCompleted
     ? 'Complete'
     : isBlocked
       ? 'Paused · Map Issue'
-      : snapshot.status === 'paused_by_distance'
-        ? 'Paused · Return to Resume'
-        : snapshot.status === 'paused_by_input'
-          ? 'Paused · Manual Control'
-          : isPaused
-            ? 'Paused'
-            : 'Autopilot';
+      : isTransit
+        ? transit.stage === 'walking_to_ufo'
+          ? 'Walk to UFO'
+          : 'UFO Transit'
+        : snapshot.status === 'paused_by_distance'
+          ? 'Paused · Return to Resume'
+          : snapshot.status === 'paused_by_input'
+            ? 'Paused · Manual Control'
+            : isPaused
+              ? 'Paused'
+              : 'Autopilot';
 
   const isStarterFactory = !snapshot.tutorialId || snapshot.tutorialId === 'starter_factory';
   const isCoalPower = snapshot.tutorialId === 'coal_power';
@@ -151,7 +166,6 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   const isBioWorld = isBioWorldAutopilotTutorialId(snapshot.tutorialId);
   const accessibleTitle = getDirectorBarAccessibleTitle(snapshot.tutorialId);
   const closeButtonLabel = getDirectorBarCloseLabel(snapshot.tutorialId);
-  const handleQueuePrereqs = onQueueSciencePrereqs ?? onQueueMilitaryPrereqs;
   const coalTel = snapshot.coalPower ?? null;
   const sciTel = snapshot.science ?? null;
   const sysTel = snapshot.systems ?? null;
@@ -165,52 +179,162 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
     snapshot.production.stoneBrick;
   const showOutputStrip =
     !isBlocked &&
+    !isTransit &&
     isStarterFactory &&
     (totalOutputs > 0 || snapshot.phaseIndex >= 5 || isCompleted);
-  const showCoalTelemetry = !isBlocked && isCoalPower && coalTel !== null;
-  const showScienceTelemetry = !isBlocked && isScience && sciTel !== null;
-  const showSystemsTelemetry = !isBlocked && isSystems && sysTel !== null;
-  const showPlanetTelemetry = !isBlocked && isPlanet && planetTel !== null;
-  const showSpaceShipTelemetry = !isBlocked && isSpaceShip && shipTel !== null;
-  const showBioWorldTelemetry = !isBlocked && isBioWorld && bioTel !== null;
-  const canTogglePhases = !isBlocked && Array.isArray(snapshot.phaseTitles) && snapshot.phaseTitles.length > 0;
+  const showCoalTelemetry = !isBlocked && !isTransit && isCoalPower && coalTel !== null;
+  const showScienceTelemetry = !isBlocked && !isTransit && isScience && sciTel !== null;
+  const showSystemsTelemetry = !isBlocked && !isTransit && isSystems && sysTel !== null;
+  const showPlanetTelemetry = !isBlocked && !isTransit && isPlanet && planetTel !== null;
+  const showSpaceShipTelemetry = !isBlocked && !isTransit && isSpaceShip && shipTel !== null;
+  const showBioWorldTelemetry = !isBlocked && !isTransit && isBioWorld && bioTel !== null;
+  const canTogglePhases =
+    !isBlocked &&
+    !isTransit &&
+    Array.isArray(snapshot.phaseTitles) &&
+    snapshot.phaseTitles.length > 0;
   const actionThought = (snapshot.actionThought ?? '').trim();
   const phaseSummary = (snapshot.phaseSummary ?? '').trim();
   const hasNotes = !isBlocked && (actionThought.length > 0 || phaseSummary.length > 0);
   const showGoalLine = phaseSummary.length > 0 && phaseSummary !== actionThought;
 
+  if (isMinimised) {
+    return (
+      <aside
+        data-testid="capytorio-autopilot-bar"
+        aria-label={`${accessibleTitle} Autopilot`}
+        className="fixed top-[calc(44px+var(--sat))] left-[calc(0.5rem+var(--sal))] max-w-[calc(100vw-1rem-var(--sal)-var(--sar))] sm:max-w-[356px] z-30 pointer-events-auto rounded-lg bg-[#111317]/95 border border-white/14 shadow-2xl text-zinc-100 overflow-hidden"
+      >
+        <div className="h-[2px] w-full bg-white/8">
+          <div
+            className={`h-full transition-transform duration-200 origin-left ${
+              isCompleted
+                ? 'bg-emerald-400'
+                : isBlocked
+                  ? 'bg-rose-400'
+                  : isTransit
+                    ? 'bg-sky-400'
+                    : 'bg-amber-400'
+            }`}
+            style={{ transform: `scaleX(${Math.max(0.02, snapshot.progress01)})` }}
+          />
+        </div>
+        <div
+          data-testid="tutorial-director-minimised"
+          className="px-2.5 py-1.5 flex items-center gap-2 min-w-0"
+        >
+          <span
+            aria-hidden="true"
+            className={`w-2 h-2 rounded-full shrink-0 ${
+              isCompleted
+                ? 'bg-emerald-400'
+                : isBlocked
+                  ? 'bg-rose-400'
+                  : isTransit
+                    ? 'bg-sky-400'
+                    : isPaused
+                      ? 'bg-zinc-400'
+                      : 'bg-amber-400'
+            }`}
+          />
+          <span className="text-[11px] font-semibold text-zinc-100 truncate min-w-0">
+            {isTransit ? snapshot.phaseTitle : accessibleTitle.replace(/ Tutorial$/, '')}
+          </span>
+          <span className="text-[11px] font-mono tabular-nums text-zinc-400 shrink-0">
+            {pct}%
+          </span>
+
+          <div className="flex items-center gap-1 ml-auto shrink-0">
+            {isTransit && onSkipTransit && (
+              <button
+                type="button"
+                data-testid="tutorial-skip-flight-btn"
+                onClick={() => {
+                  AudioService.playUiClick('select');
+                  onSkipTransit();
+                }}
+                aria-label="Skip UFO flight"
+                className="min-h-[32px] px-2 py-1 rounded text-[11px] font-semibold bg-sky-400 hover:bg-sky-300 text-zinc-950 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <FastForward className="w-3 h-3" />
+                <span>Skip</span>
+              </button>
+            )}
+            {!isCompleted && !isBlocked && !isTransit && (
+              <button
+                type="button"
+                data-testid="autopilot-pause-resume-btn"
+                onClick={() => {
+                  AudioService.playUiClick('select');
+                  if (isRunning) onPause();
+                  else onResume();
+                }}
+                aria-label={isRunning ? 'Pause tutorial' : 'Resume tutorial'}
+                className="min-h-[32px] min-w-[32px] p-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-white/10 inline-flex items-center justify-center transition-colors cursor-pointer"
+              >
+                {isRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="tutorial-expand-btn"
+              onClick={() => {
+                AudioService.playUiClick('tap');
+                setIsMinimised(false);
+              }}
+              aria-expanded={false}
+              aria-label="Expand tutorial panel"
+              className="min-h-[32px] min-w-[32px] p-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-amber-300 border border-white/10 inline-flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </aside>
+    );
+  }
+
   return (
     <aside
       data-testid="capytorio-autopilot-bar"
       aria-label={`${accessibleTitle} Autopilot`}
-      className="fixed top-[calc(44px+var(--sat))] left-[calc(0.5rem+var(--sal))] right-[calc(0.5rem+var(--sar))] sm:right-auto sm:w-[356px] sm:max-w-[calc(100vw-1rem)] z-30 pointer-events-auto rounded-lg bg-zinc-950/88 backdrop-blur-md border border-white/12 shadow-2xl text-zinc-100 overflow-hidden"
+      className="fixed top-[calc(44px+var(--sat))] left-[calc(0.5rem+var(--sal))] right-[calc(0.5rem+var(--sar))] sm:right-auto sm:w-[356px] sm:max-w-[calc(100vw-1rem)] z-30 pointer-events-auto rounded-lg bg-[#111317]/95 border border-white/14 shadow-2xl text-zinc-100 overflow-hidden"
     >
       {/* Hairline progress bar */}
       <div className="h-[2px] w-full bg-white/8">
         <div
           className={`h-full transition-transform duration-200 origin-left ${
-            isCompleted ? 'bg-emerald-400' : isBlocked ? 'bg-rose-400' : 'bg-amber-400'
+            isCompleted
+              ? 'bg-emerald-400'
+              : isBlocked
+                ? 'bg-rose-400'
+                : isTransit
+                  ? 'bg-sky-400'
+                  : 'bg-amber-400'
           }`}
           style={{ transform: `scaleX(${Math.max(0.02, snapshot.progress01)})` }}
         />
       </div>
 
       <div className="px-2.5 py-2 space-y-1.5">
-        {/* Row 1: Top header — status, step index, phase title, notes & steps toggles, close */}
+        {/* Row 1: Top header — status, step index, phase title, notes, steps, minimise, close */}
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0 text-[11px] leading-tight">
             <span
-              className={`font-semibold whitespace-nowrap shrink-0 ${
+              className={`font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
                 isCompleted
                   ? 'text-emerald-300'
                   : isBlocked
                     ? 'text-rose-300'
-                    : 'text-amber-300'
+                    : isTransit
+                      ? 'text-sky-300'
+                      : 'text-amber-300'
               }`}
             >
-              {statusLabel}
+              {isTransit && <Rocket className="w-3 h-3 shrink-0" />}
+              <span>{statusLabel}</span>
             </span>
-            {snapshot.phaseCount > 0 && !isBlocked && (
+            {snapshot.phaseCount > 0 && !isBlocked && !isTransit && (
               <>
                 <span aria-hidden="true" className="text-zinc-500">
                   ·
@@ -228,7 +352,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
             </span>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-0.5 shrink-0">
             {hasNotes && (
               <button
                 type="button"
@@ -239,7 +363,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                 }}
                 aria-expanded={showNotes}
                 aria-label={showNotes ? 'Hide design thoughts' : 'Show design thoughts'}
-                className={`px-1.5 py-0.5 rounded hover:bg-white/10 text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                className={`px-1.5 py-1 rounded hover:bg-white/10 text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
                   showNotes ? 'text-amber-200' : 'text-zinc-400 hover:text-zinc-100'
                 }`}
               >
@@ -257,7 +381,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                 }}
                 aria-expanded={showPhases}
                 aria-label={showPhases ? 'Hide tutorial steps' : 'Show tutorial steps'}
-                className="px-1.5 py-0.5 rounded hover:bg-white/10 text-[11px] text-zinc-300 hover:text-zinc-100 inline-flex items-center gap-0.5 transition-colors cursor-pointer whitespace-nowrap"
+                className="px-1.5 py-1 rounded hover:bg-white/10 text-[11px] text-zinc-300 hover:text-zinc-100 inline-flex items-center gap-0.5 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <span>Steps</span>
                 {showPhases ? (
@@ -269,13 +393,27 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
             )}
             <button
               type="button"
+              data-testid="tutorial-minimise-btn"
+              onClick={() => {
+                AudioService.playUiClick('tap');
+                setIsMinimised(true);
+              }}
+              aria-expanded={true}
+              aria-label="Minimise tutorial panel"
+              title="Minimise tutorial panel"
+              className="p-1.5 rounded hover:bg-white/10 text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer shrink-0"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
               data-testid="autopilot-close-btn"
               onClick={() => {
                 AudioService.playUiClick('tap');
                 onTakeOver();
               }}
               aria-label={closeButtonLabel}
-              className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer shrink-0"
+              className="p-1.5 rounded hover:bg-white/10 text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer shrink-0"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -321,174 +459,118 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
               )}
             </div>
           )}
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] font-mono tabular-nums text-zinc-400">
-            <span>{pct}%</span>
-            <span aria-hidden="true">·</span>
-            <span>Crafted {snapshot.machinesCrafted}</span>
-            <span aria-hidden="true">·</span>
-            <span>Built {snapshot.machinesPlaced}</span>
-            {showCoalTelemetry && coalTel && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span
-                  data-testid="autopilot-coal-power-strip"
-                  className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5"
-                >
+
+          {!isTransit && (
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] font-mono tabular-nums text-zinc-400">
+              <span>{pct}%</span>
+              <span aria-hidden="true">·</span>
+              <span>Built {snapshot.machinesPlaced}</span>
+              {showCoalTelemetry && coalTel && (
+                <>
+                  <span aria-hidden="true">·</span>
                   <span
-                    className={
-                      coalTel.waterFlowPerSec > 0 ? 'text-sky-300' : 'text-zinc-500'
-                    }
+                    data-testid="autopilot-coal-power-strip"
+                    className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5"
                   >
-                    Water {Math.round(coalTel.waterFlowPerSec)}/s
-                  </span>
-                  <span
-                    className={
-                      coalTel.steamTempC >= 165 ? 'text-amber-300' : 'text-zinc-500'
-                    }
-                  >
-                    Steam {Math.round(coalTel.steamTempC)}°C
-                  </span>
-                  <span
-                    className={
-                      coalTel.steamPowerKw > 0 ? 'text-emerald-300' : 'text-zinc-500'
-                    }
-                  >
-                    {(coalTel.steamCapacityKw / 1000).toFixed(1)} MW
-                  </span>
-                  {coalTel.gridLinked && (
-                    <span className="text-emerald-300">Grid Linked</span>
-                  )}
-                </span>
-              </>
-            )}
-            {showScienceTelemetry && sciTel && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span
-                  data-testid="autopilot-science-strip"
-                  className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5"
-                >
-                  <span className={sciTel.redInLabs > 0 ? 'text-rose-300' : 'text-zinc-500'}>
-                    Red {sciTel.redInLabs}
-                  </span>
-                  <span className={sciTel.greenInLabs > 0 ? 'text-emerald-300' : 'text-zinc-500'}>
-                    Green {sciTel.greenInLabs}
-                  </span>
-                  <span className={sciTel.militaryInLabs > 0 ? 'text-slate-200' : 'text-zinc-500'}>
-                    Mil {sciTel.militaryInLabs}
-                  </span>
-                  <span className={(sciTel.blueInLabs ?? 0) > 0 ? 'text-sky-300' : 'text-zinc-500'}>
-                    Blue {sciTel.blueInLabs ?? 0}
-                  </span>
-                  <span className={(sciTel.purpleInLabs ?? 0) > 0 ? 'text-purple-300' : 'text-zinc-500'}>
-                    Purple {sciTel.purpleInLabs ?? 0}
-                  </span>
-                  <span className={(sciTel.yellowInLabs ?? 0) > 0 ? 'text-yellow-300' : 'text-zinc-500'}>
-                    Yellow {sciTel.yellowInLabs ?? 0}
-                  </span>
-                  <span className={(sciTel.spaceInLabs ?? 0) > 0 ? 'text-zinc-100' : 'text-zinc-500'}>
-                    Space {sciTel.spaceInLabs ?? 0}
-                  </span>
-                  <span className={sciTel.poweredLabs > 0 ? 'text-cyan-300' : 'text-zinc-500'}>
-                    Labs {sciTel.poweredLabs}/{Math.max(4, sciTel.totalLabs)}
-                  </span>
-                </span>
-              </>
-            )}
-            {showOutputStrip && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span
-                  data-testid="autopilot-output-strip"
-                  className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5"
-                >
-                  <span
-                    className={
-                      snapshot.production.ironGear > 0 ? 'text-emerald-300' : 'text-zinc-500'
-                    }
-                  >
-                    Gears {snapshot.production.ironGear}
-                  </span>
-                  <span
-                    className={
-                      snapshot.production.transportBelt > 0 ? 'text-emerald-300' : 'text-zinc-500'
-                    }
-                  >
-                    Belts {snapshot.production.transportBelt}
-                  </span>
-                  <span
-                    className={
-                      snapshot.production.inserter > 0 ? 'text-emerald-300' : 'text-zinc-500'
-                    }
-                  >
-                    Ins {snapshot.production.inserter}
-                  </span>
-                  <span
-                    className={
-                      snapshot.production.stoneBrick > 0 ? 'text-emerald-300' : 'text-zinc-500'
-                    }
-                  >
-                    Bricks {snapshot.production.stoneBrick}
-                  </span>
-                </span>
-              </>
-            )}
-          </div>
-          {showScienceTelemetry && sciTel && sciTel.awaitingMilitaryTech && (
-            <div
-              data-testid="autopilot-science-tech-gate"
-              className="rounded-md bg-cyan-500/10 border border-cyan-400/25 px-2 py-1.5 space-y-1.5"
-            >
-              <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
-                {(sciTel.pendingPrereqs ?? sciTel.militaryPrereqs).map((req) => (
-                  <span
-                    key={req.techId}
-                    className={`px-1.5 py-0.5 rounded border ${
-                      req.unlocked
-                        ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
-                        : req.active
-                          ? 'bg-amber-400/20 border-amber-400/45 text-amber-200'
-                          : 'bg-zinc-900/70 border-white/10 text-zinc-400'
-                    }`}
-                  >
-                    {req.unlocked ? '✓ ' : req.active ? '▶ ' : ''}
-                    {req.label}
-                  </span>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {onOpenTechDrawer && (
-                  <button
-                    type="button"
-                    data-testid="autopilot-open-tech-btn"
-                    onClick={() => {
-                      AudioService.playUiClick('select');
-                      onOpenTechDrawer();
-                    }}
-                    className="px-2 py-1 rounded text-[11px] font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-white/12 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <FlaskConical className="w-3 h-3 text-cyan-300" />
-                    <span>Open Tech (T)</span>
-                  </button>
-                )}
-                {handleQueuePrereqs && (
-                  <button
-                    type="button"
-                    data-testid="autopilot-queue-prereqs-btn"
-                    onClick={() => {
-                      AudioService.playUiClick('select');
-                      handleQueuePrereqs();
-                    }}
-                    className="px-2 py-1 rounded text-[11px] font-semibold bg-cyan-400/20 hover:bg-cyan-400/30 text-cyan-100 border border-cyan-300/35 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <span>
-                      {sciTel.autoQueuePrereqsActive
-                        ? `Queuing ${sciTel.activeTechGateTitle ?? 'Science'} Prereqs...`
-                        : 'Queue Prereqs'}
+                    <span
+                      className={
+                        coalTel.waterFlowPerSec > 0 ? 'text-sky-300' : 'text-zinc-500'
+                      }
+                    >
+                      Water {Math.round(coalTel.waterFlowPerSec)}/s
                     </span>
-                  </button>
-                )}
-              </div>
+                    <span
+                      className={
+                        coalTel.steamTempC >= 165 ? 'text-amber-300' : 'text-zinc-500'
+                      }
+                    >
+                      Steam {Math.round(coalTel.steamTempC)}°C
+                    </span>
+                    <span
+                      className={
+                        coalTel.steamPowerKw > 0 ? 'text-emerald-300' : 'text-zinc-500'
+                      }
+                    >
+                      {(coalTel.steamCapacityKw / 1000).toFixed(1)} MW
+                    </span>
+                    {coalTel.gridLinked && (
+                      <span className="text-emerald-300">Grid Linked</span>
+                    )}
+                  </span>
+                </>
+              )}
+              {showScienceTelemetry && sciTel && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span
+                    data-testid="autopilot-science-strip"
+                    className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5"
+                  >
+                    <span className={sciTel.redInLabs > 0 ? 'text-rose-300' : 'text-zinc-500'}>
+                      Red {sciTel.redInLabs}
+                    </span>
+                    <span className={sciTel.greenInLabs > 0 ? 'text-emerald-300' : 'text-zinc-500'}>
+                      Green {sciTel.greenInLabs}
+                    </span>
+                    <span className={sciTel.militaryInLabs > 0 ? 'text-slate-200' : 'text-zinc-500'}>
+                      Mil {sciTel.militaryInLabs}
+                    </span>
+                    <span className={(sciTel.blueInLabs ?? 0) > 0 ? 'text-sky-300' : 'text-zinc-500'}>
+                      Blue {sciTel.blueInLabs ?? 0}
+                    </span>
+                    <span className={(sciTel.purpleInLabs ?? 0) > 0 ? 'text-purple-300' : 'text-zinc-500'}>
+                      Purple {sciTel.purpleInLabs ?? 0}
+                    </span>
+                    <span className={(sciTel.yellowInLabs ?? 0) > 0 ? 'text-yellow-300' : 'text-zinc-500'}>
+                      Yellow {sciTel.yellowInLabs ?? 0}
+                    </span>
+                    <span className={(sciTel.spaceInLabs ?? 0) > 0 ? 'text-zinc-100' : 'text-zinc-500'}>
+                      Space {sciTel.spaceInLabs ?? 0}
+                    </span>
+                    <span className={sciTel.poweredLabs > 0 ? 'text-cyan-300' : 'text-zinc-500'}>
+                      Labs {sciTel.poweredLabs}/{Math.max(4, sciTel.totalLabs)}
+                    </span>
+                  </span>
+                </>
+              )}
+              {showOutputStrip && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span
+                    data-testid="autopilot-output-strip"
+                    className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5"
+                  >
+                    <span
+                      className={
+                        snapshot.production.ironGear > 0 ? 'text-emerald-300' : 'text-zinc-500'
+                      }
+                    >
+                      Gears {snapshot.production.ironGear}
+                    </span>
+                    <span
+                      className={
+                        snapshot.production.transportBelt > 0 ? 'text-emerald-300' : 'text-zinc-500'
+                      }
+                    >
+                      Belts {snapshot.production.transportBelt}
+                    </span>
+                    <span
+                      className={
+                        snapshot.production.inserter > 0 ? 'text-emerald-300' : 'text-zinc-500'
+                      }
+                    >
+                      Ins {snapshot.production.inserter}
+                    </span>
+                    <span
+                      className={
+                        snapshot.production.stoneBrick > 0 ? 'text-emerald-300' : 'text-zinc-500'
+                      }
+                    >
+                      Bricks {snapshot.production.stoneBrick}
+                    </span>
+                  </span>
+                </>
+              )}
             </div>
           )}
 
@@ -575,294 +657,104 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
             </div>
           )}
 
-          {showSystemsTelemetry && sysTel && sysTel.awaitingTech && (
-            <div
-              data-testid="autopilot-systems-tech-gate"
-              className="mt-1 rounded-md bg-cyan-500/10 border border-cyan-400/25 px-2 py-1.5 space-y-1.5"
-            >
-              <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono">
-                {(sysTel.pendingPrereqs ?? []).map((p) => (
-                  <span
-                    key={p.techId}
-                    className={`px-1.5 py-0.5 rounded border ${
-                      p.unlocked
-                        ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200'
-                        : p.active
-                          ? 'bg-cyan-400/20 border-cyan-300/45 text-cyan-100 font-semibold'
-                          : 'bg-zinc-900/80 border-white/10 text-zinc-400'
-                    }`}
-                  >
-                    {p.unlocked ? '✓ ' : p.active ? '▶ ' : ''}
-                    {p.label}
-                  </span>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {onOpenTechDrawer && (
-                  <button
-                    type="button"
-                    data-testid="autopilot-open-tech-btn"
-                    onClick={() => {
-                      AudioService.playUiClick('select');
-                      onOpenTechDrawer();
-                    }}
-                    className="px-2 py-1 rounded text-[11px] font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-white/12 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <FlaskConical className="w-3 h-3 text-cyan-300" />
-                    <span>Open Tech (T)</span>
-                  </button>
-                )}
-                {handleQueuePrereqs && (
-                  <button
-                    type="button"
-                    data-testid="autopilot-queue-prereqs-btn"
-                    onClick={() => {
-                      AudioService.playUiClick('select');
-                      handleQueuePrereqs();
-                    }}
-                    className="px-2 py-1 rounded text-[11px] font-semibold bg-cyan-400/20 hover:bg-cyan-400/30 text-cyan-100 border border-cyan-300/35 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <span>
-                      {sysTel.autoQueuePrereqsActive
-                        ? `Queuing ${sysTel.techGateTitle ?? 'Systems'} Prereqs...`
-                        : 'Queue Prereqs'}
-                    </span>
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
           {showPlanetTelemetry && planetTel && (
             <div
               data-testid="autopilot-planet-strip"
-              className="flex flex-wrap items-center gap-1 text-[10px] font-mono pt-0.5"
+              className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-mono tabular-nums text-zinc-400 pt-0.5"
             >
               <span
-                className={`px-1.5 py-0.5 rounded border ${
+                className={
                   planetTel.sciencePackCount > 0
-                    ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200 font-semibold'
-                    : 'bg-zinc-900/80 border-white/10 text-zinc-300'
-                }`}
+                    ? 'text-emerald-300 font-semibold'
+                    : 'text-zinc-300'
+                }
               >
                 {planetTel.sciencePackLabel} {Math.max(0, Math.floor(planetTel.sciencePackCount))}
               </span>
               {typeof planetTel.solarPct === 'number' && Number.isFinite(planetTel.solarPct) && (
-                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/30 text-amber-200">
-                  Solar {Math.round(planetTel.solarPct)}%
-                </span>
+                <span className="text-amber-200">Solar {Math.round(planetTel.solarPct)}%</span>
               )}
               {typeof planetTel.powerEfficiencyPct === 'number' &&
                 Number.isFinite(planetTel.powerEfficiencyPct) && (
-                  <span className="px-1.5 py-0.5 rounded bg-zinc-900/80 border border-white/10 text-zinc-200">
+                  <span className="text-zinc-200">
                     Power {Math.round(planetTel.powerEfficiencyPct)}%
                   </span>
                 )}
               {typeof planetTel.foundryCount === 'number' && (
-                <span className="px-1.5 py-0.5 rounded bg-orange-500/15 border border-orange-400/30 text-orange-200">
+                <span className="text-orange-200">
                   Foundries {Math.max(0, Math.floor(planetTel.foundryCount))}
                 </span>
               )}
               {typeof planetTel.lightningProtectedPct === 'number' && (
-                <span className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/30 text-violet-200">
+                <span className="text-violet-200">
                   Shield {Math.round(planetTel.lightningProtectedPct)}%
                 </span>
               )}
               {typeof planetTel.stormActive === 'boolean' && (
-                <span
-                  className={`px-1.5 py-0.5 rounded border ${
-                    planetTel.stormActive
-                      ? 'bg-cyan-500/20 border-cyan-400/35 text-cyan-100'
-                      : 'bg-zinc-900/80 border-white/10 text-zinc-400'
-                  }`}
-                >
+                <span className={planetTel.stormActive ? 'text-cyan-200 font-semibold' : 'text-zinc-400'}>
                   {planetTel.stormActive ? 'Storm' : 'Calm'}
                 </span>
               )}
               {typeof planetTel.biochamberCount === 'number' && (
-                <span className="px-1.5 py-0.5 rounded bg-lime-500/15 border border-lime-400/30 text-lime-200">
+                <span className="text-lime-200">
                   Biochambers {Math.max(0, Math.floor(planetTel.biochamberCount))}
                 </span>
               )}
               {typeof planetTel.spoilagePurgedCount === 'number' && (
-                <span className="px-1.5 py-0.5 rounded bg-zinc-900/80 border border-white/10 text-zinc-300">
+                <span className="text-zinc-300">
                   Purged {Math.max(0, Math.floor(planetTel.spoilagePurgedCount))}
                 </span>
               )}
               {typeof planetTel.frozenMachineCount === 'number' && (
                 <span
-                  className={`px-1.5 py-0.5 rounded border ${
+                  className={
                     planetTel.frozenMachineCount === 0
-                      ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200'
-                      : 'bg-rose-500/15 border-rose-400/30 text-rose-200 font-semibold'
-                  }`}
+                      ? 'text-emerald-200'
+                      : 'text-rose-300 font-semibold'
+                  }
                 >
                   Frozen {Math.max(0, Math.floor(planetTel.frozenMachineCount))}
                 </span>
               )}
               {typeof planetTel.fusionOutputMw === 'number' &&
                 Number.isFinite(planetTel.fusionOutputMw) && (
-                  <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-sky-200">
+                  <span className="text-sky-200">
                     Fusion {planetTel.fusionOutputMw.toFixed(1)} MW
                   </span>
                 )}
             </div>
           )}
 
-          {showPlanetTelemetry && planetTel && planetTel.awaitingTech && (
-            <div
-              data-testid="autopilot-planet-tech-gate"
-              className="mt-1 rounded-md bg-amber-500/10 border border-amber-400/25 px-2 py-1.5 space-y-1.5"
-            >
-              <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono">
-                {(planetTel.pendingPrereqs ?? []).map((p) => (
-                  <span
-                    key={p.techId}
-                    className={`px-1.5 py-0.5 rounded border ${
-                      p.unlocked
-                        ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200'
-                        : p.active
-                          ? 'bg-amber-400/20 border-amber-300/45 text-amber-100 font-semibold'
-                          : 'bg-zinc-900/80 border-white/10 text-zinc-400'
-                    }`}
-                  >
-                    {p.unlocked ? '✓ ' : p.active ? '▶ ' : ''}
-                    {p.label}
-                  </span>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {onOpenTechDrawer && (
-                  <button
-                    type="button"
-                    data-testid="autopilot-open-tech-btn"
-                    onClick={() => {
-                      AudioService.playUiClick('select');
-                      onOpenTechDrawer();
-                    }}
-                    className="px-2 py-1 rounded text-[11px] font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-white/12 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <FlaskConical className="w-3 h-3 text-amber-300" />
-                    <span>Open Tech (T)</span>
-                  </button>
-                )}
-                {handleQueuePrereqs && (
-                  <button
-                    type="button"
-                    data-testid="autopilot-queue-prereqs-btn"
-                    onClick={() => {
-                      AudioService.playUiClick('select');
-                      handleQueuePrereqs();
-                    }}
-                    className="px-2 py-1 rounded text-[11px] font-semibold bg-amber-400/20 hover:bg-amber-400/30 text-amber-100 border border-amber-300/35 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <span>
-                      {planetTel.autoQueuePrereqsActive
-                        ? `Queuing ${planetTel.techGateTitle ?? 'Planet'} Prereqs...`
-                        : 'Queue Prereqs'}
-                    </span>
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
           {showSpaceShipTelemetry && shipTel && (
             <div
               data-testid="autopilot-spaceship-strip"
-              className="flex flex-wrap items-center gap-1 text-[10px] font-mono pt-0.5"
+              className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-mono tabular-nums text-zinc-400 pt-0.5"
             >
-              <span className="px-1.5 py-0.5 rounded bg-zinc-900/80 border border-white/10 text-zinc-200">
+              <span className="text-zinc-200">
                 Hull {Math.max(0, Math.floor(shipTel.foundationCount))}
               </span>
-              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/30 text-amber-200">
-                Solar {Math.round(shipTel.solarPowerPct)}%
-              </span>
-              <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-sky-200">
+              <span className="text-amber-200">Solar {Math.round(shipTel.solarPowerPct)}%</span>
+              <span className="text-sky-200">
                 Thrusters {Math.max(0, Math.floor(shipTel.thrusterCount))}
               </span>
-              <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-emerald-200">
+              <span className="text-emerald-200">
                 Turrets {Math.max(0, Math.floor(shipTel.turretCount))}
               </span>
-              <span
-                className={`px-1.5 py-0.5 rounded border ${
-                  shipTel.inTransit
-                    ? 'bg-cyan-500/20 border-cyan-400/35 text-cyan-100 font-semibold'
-                    : 'bg-zinc-900/80 border-white/10 text-zinc-200'
-                }`}
-              >
+              <span className={shipTel.inTransit ? 'text-cyan-200 font-semibold' : 'text-zinc-200'}>
                 {shipTel.inTransit
                   ? `In Transit ${Math.round(shipTel.transitProgressPct)}% · ${Math.round(shipTel.velocityKmPerSec)} km/s`
                   : `Orbit: ${shipTel.locationLabel}`}
               </span>
               {shipTel.scheduleStops > 0 && (
-                <span className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/30 text-violet-200">
+                <span className="text-violet-200">
                   Stops {Math.max(0, Math.floor(shipTel.scheduleStops))}
                 </span>
               )}
             </div>
           )}
-
-          {showSpaceShipTelemetry && shipTel && shipTel.awaitingTech && (
-            <div
-              data-testid="autopilot-spaceship-tech-gate"
-              className="mt-1 rounded-md bg-sky-500/10 border border-sky-400/25 px-2 py-1.5 space-y-1.5"
-            >
-              <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono">
-                {(shipTel.pendingPrereqs ?? []).map((p) => (
-                  <span
-                    key={p.techId}
-                    className={`px-1.5 py-0.5 rounded border ${
-                      p.unlocked
-                        ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200'
-                        : p.active
-                          ? 'bg-sky-400/20 border-sky-300/45 text-sky-100 font-semibold'
-                          : 'bg-zinc-900/80 border-white/10 text-zinc-400'
-                    }`}
-                  >
-                    {p.unlocked ? '✓ ' : p.active ? '▶ ' : ''}
-                    {p.label}
-                  </span>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {onOpenTechDrawer && (
-                  <button
-                    type="button"
-                    data-testid="autopilot-open-tech-btn"
-                    onClick={() => {
-                      AudioService.playUiClick('select');
-                      onOpenTechDrawer();
-                    }}
-                    className="px-2 py-1 rounded text-[11px] font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-white/12 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <FlaskConical className="w-3 h-3 text-sky-300" />
-                    <span>Open Tech (T)</span>
-                  </button>
-                )}
-                {handleQueuePrereqs && (
-                  <button
-                    type="button"
-                    data-testid="autopilot-queue-prereqs-btn"
-                    onClick={() => {
-                      AudioService.playUiClick('select');
-                      handleQueuePrereqs();
-                    }}
-                    className="px-2 py-1 rounded text-[11px] font-semibold bg-sky-400/20 hover:bg-sky-400/30 text-sky-100 border border-sky-300/35 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <span>
-                      {shipTel.autoQueuePrereqsActive
-                        ? `Queuing ${shipTel.techGateTitle ?? 'Space Ship'} Prereqs...`
-                        : 'Queue Prereqs'}
-                    </span>
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
         </div>
 
-        {/* Row 3: Compact playback speed dropdown (0.1x–4x), Step Undo, Pause/Resume & Take Over */}
+        {/* Row 3: Playback speed dropdown (0.1x–4x), Step Undo, Skip Flight, Pause/Resume & Take Over */}
         <div
           data-testid="autopilot-controls-row"
           className="pt-1.5 border-t border-white/8 flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5"
@@ -907,6 +799,34 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                 className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-white/10 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <span>Dismiss</span>
+              </button>
+            </div>
+          ) : isTransit ? (
+            <div className="flex items-center justify-end gap-1.5 w-full">
+              {onSkipTransit && (
+                <button
+                  type="button"
+                  data-testid="tutorial-skip-flight-btn"
+                  onClick={() => {
+                    AudioService.playUiClick('select');
+                    onSkipTransit();
+                  }}
+                  className="px-2.5 py-1.5 rounded-md text-xs font-semibold bg-sky-400 hover:bg-sky-300 text-zinc-950 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <FastForward className="w-3.5 h-3.5" />
+                  <span>Skip Flight</span>
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="autopilot-takeover-btn"
+                onClick={() => {
+                  AudioService.playUiClick('tap');
+                  onTakeOver();
+                }}
+                className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-white/10 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span>Cancel</span>
               </button>
             </div>
           ) : (

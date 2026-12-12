@@ -3520,23 +3520,6 @@ export function planRedGreenScienceForEngine(
     ],
   });
 
-  // Phase 5: Respectful Military Science Tech Gate
-  phases.push({
-    id: 'science_military_gate',
-    title: 'Unlock Military Science Techs',
-    summary:
-      'Research Stone Wall, Military, Steel Processing, and Military 2 at your own pace (17 Red + 4 Green) before building the Military wing.',
-    actions: [
-      {
-        kind: 'await_military_tech',
-        label: 'Awaiting Military 2 unlock to build Military Science wing',
-        requiredTechs: MILITARY_SCIENCE_PREREQ_TECHS,
-        thought:
-          'Steel, Walls, Grenades, and Piercing Rounds require Military 2. Choose your own research in Tech (T), or click Queue Prereqs to auto-step through them.',
-      },
-    ],
-  });
-
   return {
     ok: true,
     plan: {

@@ -1095,25 +1095,6 @@ export function planSpineStage1ScienceForEngine(
     });
   }
 
-  // Only append Military tech gate when running full multi-stage pipeline (`red_and_green`)
-  if (scope === 'red_and_green') {
-    phases.push({
-      id: 'science_military_gate',
-      title: 'Unlock Military Science Techs',
-      summary:
-        'Research Stone Wall, Military, Steel Processing, and Military 2 at your own pace before building the Military wing.',
-      actions: [
-        {
-          kind: 'await_military_tech',
-          label: 'Awaiting Military 2 unlock to build Military Science wing',
-          requiredTechs: MILITARY_SCIENCE_PREREQ_TECHS,
-          thought:
-            'Steel, Walls, Grenades, and Piercing Rounds require Military 2. Choose your own research in Tech (T), or click Queue Prereqs to auto-step through them.',
-        },
-      ],
-    });
-  }
-
   return {
     ok: true,
     plan: {

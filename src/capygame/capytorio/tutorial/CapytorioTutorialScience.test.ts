@@ -766,7 +766,15 @@ function runScienceAdoptAndMilitaryForSeed(seed: number): void {
       assert.equal(startSnap.science?.adoptedStarter, true);
       assert.equal(startSnap.science?.stage, 'red_green_labs');
 
-      // Spy on selectActiveTech to verify Science tutorial NEVER forces a tech choice before the user clicks Queue Prereqs
+      // Clear any active player research so live Labs do not advance background techs during the immutability check
+      engine.applySharedPlayerStateSnapshot({
+        ...engine.exportSharedPlayerStateSnapshot(),
+        activeTechId: null,
+        researchQueue: [],
+      });
+
+      // Capture initial unlocked techs & spy on selectActiveTech to verify Science tutorial NEVER mutates the player's tech tree
+      const unlockedBefore = new Set(engine.getUiSnapshot().unlockedTechs);
       const origSelectActiveTech = engine.selectActiveTech.bind(engine);
       let forcedTechSelections = 0;
       engine.selectActiveTech = ((techId) => {
@@ -774,83 +782,24 @@ function runScienceAdoptAndMilitaryForSeed(seed: number): void {
         return origSelectActiveTech(techId);
       }) as typeof engine.selectActiveTech;
 
-      // Step until Stage 2 (Military Tech Unlock Gate)
-      let reachedGate = false;
-      for (let tick = 0; tick < 8000; tick++) {
+      // Step straight through Red + Green + Military completion on a zero-tech save without any tech gate
+      let completed = false;
+      for (let tick = 0; tick < 18000; tick++) {
         stepAutopilot(engine, runner, hero, 0.05);
         const snap = runner.getSnapshot();
         assert.equal(
           forcedTechSelections,
           0,
-          `Seed ${seed}: Science tutorial must never call selectActiveTech before player clicks Queue Prereqs`
+          `Seed ${seed}: Science tutorial must never override selectActiveTech`
+        );
+        assert.equal(
+          snap.science?.awaitingMilitaryTech,
+          false,
+          `Seed ${seed}: Science tutorial must never stall at a tech gate`
         );
         if (snap.status === 'blocked') {
           assert.fail(
-            `Seed ${seed}: Science tutorial blocked before Military Gate at phase "${snap.phaseTitle}" (${snap.actionDetail}): ${snap.blockedReason}`
-          );
-        }
-        if (snap.science?.awaitingMilitaryTech) {
-          reachedGate = true;
-          break;
-        }
-      }
-      engine.selectActiveTech = origSelectActiveTech;
-
-      assert.equal(
-        reachedGate,
-        true,
-        `Seed ${seed}: Science tutorial must reach await_military_tech gate after feeding Red & Green into Labs (phase=${runner.getSnapshot().phaseTitle}, detail=${runner.getSnapshot().actionDetail})`
-      );
-
-      const labStateAtGate = countLabScienceInventory(engine);
-      assert.ok(
-        labStateAtGate.labs >= SCIENCE_LAB_TARGET_COUNT,
-        `Seed ${seed}: Expected at least ${SCIENCE_LAB_TARGET_COUNT} Labs, got ${labStateAtGate.labs}`
-      );
-      assert.ok(
-        labStateAtGate.poweredLabs >= SCIENCE_LAB_TARGET_COUNT,
-        `Seed ${seed}: Expected at least ${SCIENCE_LAB_TARGET_COUNT} powered Labs, got ${labStateAtGate.poweredLabs}`
-      );
-      assert.ok(
-        labStateAtGate.red > 0 || engine.getUiSnapshot().unlockedTechs.length > 0,
-        `Seed ${seed}: Expected Red science delivered to Labs at gate, got ${JSON.stringify(labStateAtGate)}`
-      );
-      assert.ok(
-        labStateAtGate.green > 0,
-        `Seed ${seed}: Expected Green science buffered in Labs at gate, got ${labStateAtGate.green}`
-      );
-      const readinessAtGate = inspectScienceFactoryReadiness(engine);
-      assert.ok(
-        readinessAtGate.existingRedAssemblerCount >= 10,
-        `Seed ${seed}: Expected >= 10 extendable Red Science assemblers, got ${readinessAtGate.existingRedAssemblerCount}`
-      );
-      assert.ok(
-        readinessAtGate.existingGreenAssemblerCount >= 12,
-        `Seed ${seed}: Expected >= 12 extendable Green Science assemblers, got ${readinessAtGate.existingGreenAssemblerCount}`
-      );
-      const labAnchorsAtGate = Array.from(engine.machines.values())
-        .filter((m) => isCapytorioResearchLab(m))
-        .map((m) => ({ gx: m.gx, gz: m.gz }));
-      const detectedPortsAtGate = detectLabArrayPortsFromEngine(engine, labAnchorsAtGate);
-      assert.ok(
-        detectedPortsAtGate.redPort &&
-          detectedPortsAtGate.greenPort &&
-          detectedPortsAtGate.redPort.gx === detectedPortsAtGate.greenPort.gx &&
-          detectedPortsAtGate.redPort.gz === detectedPortsAtGate.greenPort.gz,
-        `Seed ${seed}: Red and Green science must merge into 1 combined belt feeding Labs`
-      );
-
-      // Explicitly invoke the user-clicked "Queue Prereqs" helper — Labs should research all 4 prereqs live
-      runner.queueMilitaryPrereqs();
-
-      // Continue ticking through live research -> automatic Stage 3 Military Wing -> completion
-      let completed = false;
-      for (let tick = 0; tick < 14000; tick++) {
-        stepAutopilot(engine, runner, hero, 0.05);
-        const snap = runner.getSnapshot();
-        if (snap.status === 'blocked') {
-          assert.fail(
-            `Seed ${seed}: Science tutorial blocked during Military stage at phase "${snap.phaseTitle}" (${snap.actionDetail}): ${snap.blockedReason}`
+            `Seed ${seed}: Science tutorial blocked at phase "${snap.phaseTitle}" (${snap.actionDetail}): ${snap.blockedReason}`
           );
         }
         if (snap.status === 'completed') {
@@ -858,28 +807,53 @@ function runScienceAdoptAndMilitaryForSeed(seed: number): void {
           break;
         }
       }
+      engine.selectActiveTech = origSelectActiveTech;
 
       assert.equal(
         completed,
         true,
-        `Seed ${seed}: Science tutorial did not complete within tick budget (stage=${runner.getSnapshot().science?.stage}, phase=${runner.getSnapshot().phaseTitle}, detail=${runner.getSnapshot().actionDetail}, milReady=${inspectScienceFactoryReadiness(engine).militaryTechReady}, activeTech=${engine.getUiSnapshot().activeTechId})`
+        `Seed ${seed}: Science tutorial did not complete within tick budget (stage=${runner.getSnapshot().science?.stage}, phase=${runner.getSnapshot().phaseTitle}, detail=${runner.getSnapshot().actionDetail})`
       );
 
-      const unlockedSet = new Set(engine.getUiSnapshot().unlockedTechs);
-      for (const techId of MILITARY_SCIENCE_PREREQ_TECHS) {
-        assert.equal(
-          unlockedSet.has(techId),
-          true,
-          `Seed ${seed}: Expected ${techId} to be unlocked upon Science completion`
-        );
-      }
+      // Verify the player's tech tree was left completely untouched (no permanent unlocks injected)
+      const unlockedAfter = new Set(engine.getUiSnapshot().unlockedTechs);
+      assert.deepEqual(
+        [...unlockedAfter].sort(),
+        [...unlockedBefore].sort(),
+        `Seed ${seed}: Science tutorial must leave the player's unlockedTechs untouched`
+      );
+      assert.equal(
+        engine.freeBuildMode,
+        false,
+        `Seed ${seed}: Science tutorial must restore engine.freeBuildMode === false`
+      );
+
+      const readinessAtComplete = inspectScienceFactoryReadiness(engine);
+      assert.ok(
+        readinessAtComplete.existingRedAssemblerCount >= 10,
+        `Seed ${seed}: Expected >= 10 extendable Red Science assemblers, got ${readinessAtComplete.existingRedAssemblerCount}`
+      );
+      assert.ok(
+        readinessAtComplete.existingGreenAssemblerCount >= 12,
+        `Seed ${seed}: Expected >= 12 extendable Green Science assemblers, got ${readinessAtComplete.existingGreenAssemblerCount}`
+      );
+      const labAnchors = Array.from(engine.machines.values())
+        .filter((m) => isCapytorioResearchLab(m))
+        .map((m) => ({ gx: m.gx, gz: m.gz }));
+      const detectedPorts = detectLabArrayPortsFromEngine(engine, labAnchors);
+      assert.ok(
+        detectedPorts.redPort &&
+          detectedPorts.greenPort &&
+          detectedPorts.redPort.gx === detectedPorts.greenPort.gx &&
+          detectedPorts.redPort.gz === detectedPorts.greenPort.gz,
+        `Seed ${seed}: Red and Green science must merge into 1 combined belt feeding Labs`
+      );
 
       const finalLabState = countLabScienceInventory(engine);
+      assert.ok(finalLabState.labs >= SCIENCE_LAB_TARGET_COUNT);
       assert.ok(finalLabState.poweredLabs >= SCIENCE_LAB_TARGET_COUNT);
       assert.ok(
-        finalLabState.military > 0 &&
-          (finalLabState.red > 0 || unlockedSet.has('military_2')) &&
-          (finalLabState.green > 0 || unlockedSet.has('military_2')),
+        finalLabState.red > 0 && finalLabState.green > 0 && finalLabState.military > 0,
         `Seed ${seed}: Expected Red, Green, and Military science flowing into Labs at completion, got ${JSON.stringify(finalLabState)}`
       );
 
@@ -917,11 +891,11 @@ function runScienceAdoptAndMilitaryForSeed(seed: number): void {
   }
 }
 
-test('Science & Labs tutorial adopts completed Starter Factory, feeds Red & Green into 4 powered Labs without overriding activeTechId, gates on Military techs, then automates Military Science (seed 424242)', () => {
+test('Science & Labs tutorial adopts completed Starter Factory and automates Red, Green, and Military Science freely without requiring or mutating tech unlocks (seed 424242)', () => {
   runScienceAdoptAndMilitaryForSeed(424242);
 });
 
-test('Science & Labs tutorial adopts completed Starter Factory, feeds Red & Green into 4 powered Labs without overriding activeTechId, gates on Military techs, then automates Military Science (seed 13371337)', () => {
+test('Science & Labs tutorial adopts completed Starter Factory and automates Red, Green, and Military Science freely without requiring or mutating tech unlocks (seed 13371337)', () => {
   runScienceAdoptAndMilitaryForSeed(13371337);
 });
 

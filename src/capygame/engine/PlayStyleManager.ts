@@ -4884,6 +4884,10 @@ export class PlayStyleManager {
     this.orbitalAscentFromSurfaceActive = false;
     this.capytorioRenderer?.setLandingPadDeployProgress(1.0);
     this.resetCapytorioZoomToGroundLevel();
+    if (this.interplanetaryFlight.active) {
+      cancelInterplanetaryTransfer(this.interplanetaryFlight);
+      this.interplanetaryAutoLandOnArrival = false;
+    }
     this.activeOrbitalPlanetId = this.activeCapytorioPlanetId;
     this.seamlessUniverse?.setInterplanetarySolarFocus(
       this.activeCapytorioPlanetId,
@@ -9195,12 +9199,19 @@ export class PlayStyleManager {
     return this.capytorioController ? this.capytorioController.queueCapytorioSciencePrereqs() : false;
   }
 
+  public skipCapytorioTutorialTransit(): void {
+    this.capytorioController?.skipCapytorioTutorialTransit();
+  }
+
   public stopCapytorioStarterTutorial(notifyTakeover: boolean = false): void {
     this.capytorioController?.stopCapytorioStarterTutorial(notifyTakeover);
   }
 
   public getCapytorioStarterTutorialSnapshot(): StarterTutorialSnapshot | null {
-    return this.capytorioStarterTutorial ? this.capytorioStarterTutorial.getSnapshot() : null;
+    return (
+      this.capytorioController?.getCapytorioStarterTutorialSnapshot() ??
+      (this.capytorioStarterTutorial ? this.capytorioStarterTutorial.getSnapshot() : null)
+    );
   }
 
   public updateCapytorioHoverFromNdc(ndcX: number, ndcY: number): void {

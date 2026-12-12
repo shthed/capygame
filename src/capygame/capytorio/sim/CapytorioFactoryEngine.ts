@@ -950,6 +950,8 @@ export interface CapytorioMachine {
   landMineArmTimerSec?: number;
   siloState?: CapytorioRocketSiloState;
   orbitalRequests?: CapytorioOrbitalRequest[];
+  /** True for machines placed by an autopilot tutorial so unresearched furnace recipes keep running without mutating unlockedTechs. */
+  tutorialRecipeBypass?: boolean;
   tileKeyCached?: string;
   // Runtime-only topology caches (never serialized; invalidated when topologyRevision changes)
   _simTopoRev?: number;
@@ -2891,6 +2893,8 @@ export class CapytorioFactoryEngine {
   public configOreRichnessMult = 1.0;
   public beltEndSpillEnabled = false;
   public freeBuildMode = false;
+  /** Re-entrant counter incremented by withTutorialFreeBuild so tutorial-placed machines get tutorialRecipeBypass. */
+  public tutorialFreeBuildDepth = 0;
   /** Living Bio-World theme & independent gameplay toggles. */
   public bioSettings: CapytorioBioWorldSettings = { ...DEFAULT_CAPYTORIO_BIO_WORLD_SETTINGS };
   /**
@@ -8371,6 +8375,13 @@ export class CapytorioFactoryEngine {
     return rec.requiredTechId ? this.unlockedTechs.has(rec.requiredTechId) : true;
   }
 
+  private isMachineSmeltRecipeAllowed(
+    machine: CapytorioMachine,
+    recipeId: CapytorioRecipeId
+  ): boolean {
+    return machine.tutorialRecipeBypass === true || this.isRecipeUnlocked(recipeId);
+  }
+
   public grantFreePocketItem(itemId: CapytorioItemId, count: number = 10): boolean {
     if (!this.freeBuildMode || !itemId || isCapytorioFluidId(itemId)) return false;
     const safeCount = Math.max(1, Math.min(500, Math.round(count)));
@@ -9505,6 +9516,7 @@ export class CapytorioFactoryEngine {
           : undefined,
       orbitalRequests:
         variantItemId === 'cargo_landing_pad' ? [] : undefined,
+      tutorialRecipeBypass: this.tutorialFreeBuildDepth > 0 ? true : undefined,
       inputBuffer: {},
       outputBuffer: {},
       beltItems: [],
@@ -16595,7 +16607,7 @@ export class CapytorioFactoryEngine {
       if (preferredItemId) {
         const qty = this.getPocketItemCount(preferredItemId);
         const spec = getCapytorioSmeltSpec(preferredItemId);
-        if (qty > 0 && spec && this.isRecipeUnlocked(spec.recipeId)) {
+        if (qty > 0 && spec && this.isMachineSmeltRecipeAllowed(m, spec.recipeId)) {
           const cur = m.inputBuffer[preferredItemId] ?? 0;
           const cap = this.getMachineManualInputSlotCap(m, preferredItemId);
           const take = Math.min(qty, batches * spec.inputCount, Math.max(0, cap - cur));
@@ -16609,7 +16621,7 @@ export class CapytorioFactoryEngine {
       for (const [itemId, qty] of Object.entries(this.pocketItems) as Array<[CapytorioItemId, number]>) {
         if (!qty || qty <= 0) continue;
         const spec = getCapytorioSmeltSpec(itemId);
-        if (!spec || !this.isRecipeUnlocked(spec.recipeId)) continue;
+        if (!spec || !this.isMachineSmeltRecipeAllowed(m, spec.recipeId)) continue;
         const cur = m.inputBuffer[itemId] ?? 0;
         const cap = this.getMachineManualInputSlotCap(m, itemId);
         const take = Math.min(qty, batches * spec.inputCount, Math.max(0, cap - cur));
@@ -20176,7 +20188,7 @@ export class CapytorioFactoryEngine {
       }
       const decoded = decodeQualityItemKey(item, _decodeKeyScratch);
       const spec = getCapytorioSmeltSpec(decoded.itemId);
-      if (!spec || !this.isRecipeUnlocked(spec.recipeId)) return false;
+      if (!spec || !this.isMachineSmeltRecipeAllowed(target, spec.recipeId)) return false;
       const cur = target.inputBuffer[item] ?? 0;
       if (cur >= this.getMachineAutoInsertInputCap(target, item)) return false;
       target.inputBuffer[item] = cur + 1;
@@ -21081,7 +21093,7 @@ export class CapytorioFactoryEngine {
             const id = k as CapytorioItemId;
             const decoded = decodeQualityItemKey(id, _decodeKeyScratch);
             const spec = getCapytorioSmeltSpec(decoded.itemId);
-            if (spec && this.isRecipeUnlocked(spec.recipeId) && (m.inputBuffer[id] ?? 0) >= spec.inputCount) {
+            if (spec && this.isMachineSmeltRecipeAllowed(m, spec.recipeId) && (m.inputBuffer[id] ?? 0) >= spec.inputCount) {
               activeInput = id;
               activeInputQuality = decoded.quality;
               smeltSpec = spec;
@@ -24000,7 +24012,7 @@ export class CapytorioFactoryEngine {
       const decoded = decodeQualityItemKey(item, _decodeKeyScratch);
       const spec = getCapytorioSmeltSpec(decoded.itemId);
       return (
-        Boolean(spec && this.isRecipeUnlocked(spec.recipeId)) &&
+        Boolean(spec && this.isMachineSmeltRecipeAllowed(target, spec.recipeId)) &&
         (target.inputBuffer[item] ?? 0) < this.getMachineAutoInsertInputCap(target, item)
       );
     }

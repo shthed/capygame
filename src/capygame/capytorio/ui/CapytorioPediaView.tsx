@@ -1541,12 +1541,9 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                     </div>
                   )}
 
-                  {/* Interactive Tutorials Grid */}
-                  <div
-                    data-testid="about-tutorials-list"
-                    className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
-                  >
-                    {pageTutorials.map((tut) => (
+                  {/* Interactive Tutorials Grid (grouped by progression on Capytorio Tutorials page) */}
+                  {(() => {
+                    const renderTutorialCard = (tut: (typeof pageTutorials)[number]) => (
                       <div
                         key={tut.id}
                         data-testid={`tutorial-card-${tut.id}`}
@@ -1557,7 +1554,7 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                             <h3 className="text-xs sm:text-[13px] font-semibold text-zinc-100 leading-snug">
                               {tut.title}
                             </h3>
-                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/30 shrink-0">
+                            <span className="text-[10px] font-mono text-amber-300/90 shrink-0">
                               {tut.badge}
                             </span>
                           </div>
@@ -1583,8 +1580,131 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                           </button>
                         </div>
                       </div>
-                    ))}
-                  </div>
+                    );
+
+                    if (!isCapytorioTutorialsPage) {
+                      return (
+                        <div
+                          data-testid="about-tutorials-list"
+                          className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+                        >
+                          {pageTutorials.map(renderTutorialCard)}
+                        </div>
+                      );
+                    }
+
+                    const groupDefs: ReadonlyArray<{
+                      slug: string;
+                      title: string;
+                      subtitle: string;
+                      ids: ReadonlySet<string>;
+                    }> = [
+                      {
+                        slug: 'foundations',
+                        title: 'Foundations',
+                        subtitle: 'Core automation, steam power & first steps',
+                        ids: new Set([
+                          'capytorio_starter_autopilot',
+                          'capytorio_coal_power_autopilot',
+                          'capytorio_basics',
+                        ]),
+                      },
+                      {
+                        slug: 'science',
+                        title: 'Science Packs',
+                        subtitle: 'All 7 science packs plus the full end-to-end lab spine',
+                        ids: new Set([
+                          'capytorio_red_science_autopilot',
+                          'capytorio_green_science_autopilot',
+                          'capytorio_military_science_autopilot',
+                          'capytorio_blue_science_autopilot',
+                          'capytorio_purple_science_autopilot',
+                          'capytorio_yellow_science_autopilot',
+                          'capytorio_space_science_autopilot',
+                          'capytorio_science_autopilot',
+                        ]),
+                      },
+                      {
+                        slug: 'systems',
+                        title: 'Factory Systems',
+                        subtitle: 'Beeport drones, rail networks & nuclear steam',
+                        ids: new Set([
+                          'capytorio_logistics_autopilot',
+                          'capytorio_rail_autopilot',
+                          'capytorio_nuclear_autopilot',
+                        ]),
+                      },
+                      {
+                        slug: 'planets',
+                        title: 'Alien Planets',
+                        subtitle: 'Fly your UFO to distant worlds and build orbital logistics',
+                        ids: new Set([
+                          'capytorio_lava_world_autopilot',
+                          'capytorio_zappy_world_autopilot',
+                          'capytorio_swamp_world_autopilot',
+                          'capytorio_penguin_world_autopilot',
+                          'capytorio_space_ship_autopilot',
+                        ]),
+                      },
+                      {
+                        slug: 'bio',
+                        title: 'Living Bio-World',
+                        subtitle: 'Bees, honey hives, bandana crafters & sausage-dog miners',
+                        ids: new Set(['capytorio_bio_world_autopilot']),
+                      },
+                    ];
+
+                    const assigned = new Set<string>();
+                    const sections = groupDefs
+                      .map((g) => {
+                        const items = pageTutorials.filter((t) => {
+                          if (!g.ids.has(t.id)) return false;
+                          assigned.add(t.id);
+                          return true;
+                        });
+                        return { ...g, items };
+                      })
+                      .filter((s) => s.items.length > 0);
+                    const remainder = pageTutorials.filter((t) => !assigned.has(t.id));
+                    if (remainder.length > 0) {
+                      sections.push({
+                        slug: 'more',
+                        title: 'More Tutorials',
+                        subtitle: 'Additional guided walkthroughs',
+                        ids: new Set<string>(),
+                        items: remainder,
+                      });
+                    }
+
+                    return (
+                      <div data-testid="about-tutorials-list" className="space-y-4">
+                        {sections.map((section) => (
+                          <section
+                            key={section.slug}
+                            data-testid={`tutorial-group-${section.slug}`}
+                            className="space-y-2"
+                          >
+                            <div className="flex items-baseline justify-between gap-2 pb-1 border-b border-white/10">
+                              <div className="flex items-baseline gap-2 min-w-0">
+                                <h2 className="text-[11px] font-mono font-bold uppercase tracking-wider text-amber-300 shrink-0">
+                                  {section.title}
+                                </h2>
+                                <span className="text-[11px] text-zinc-500 truncate">
+                                  {section.subtitle}
+                                </span>
+                              </div>
+                              <span className="text-[10px] font-mono tabular-nums text-zinc-500 shrink-0">
+                                {section.items.length}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              {section.items.map(renderTutorialCard)}
+                            </div>
+                          </section>
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })()

@@ -19,6 +19,8 @@ import { SimLabDirectorBar } from '../capytorio/simlab/ui/SimLabDirectorBar';
 import type { SimLabPlaybackSnapshot } from '../capytorio/simlab/SimLabPlaybackController';
 import { CapytorioFactoryEngine } from '../capytorio/sim/CapytorioFactoryEngine';
 import { CapytorioHud } from '../capytorio/ui/CapytorioHud';
+import { CapytorioPediaView } from '../capytorio/ui/CapytorioPediaView';
+import { CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID } from '../capytorio/core/CapytorioPedia';
 import {
   CapytorioTutorialDirectorBar,
   type CapytorioTutorialDirectorBarProps,
@@ -734,81 +736,100 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
     }
   });
 
-  it('renders tech gate pills, Open Tech (T), Queue Prereqs, and Queuing state for Purple, Yellow, and Space gates', () => {
+  it('never renders obsolete tech-gate banners, Crafted 0 readout, or backdrop-blur, and supports expanded/minimised toggle + UFO transit Skip Flight', () => {
     const cases: Array<{
       tutorialId: CapytorioAutopilotTutorialKind;
       stage: 'await_purple_science_tech' | 'await_yellow_science_tech' | 'await_space_science_tech';
       gateStage: 'production_science' | 'utility_science' | 'space_science';
       gateTitle: string;
-      reqLabel: string;
     }> = [
       {
         tutorialId: 'purple_science',
         stage: 'await_purple_science_tech',
         gateStage: 'production_science',
         gateTitle: 'Production Science',
-        reqLabel: 'Production science pack',
       },
       {
         tutorialId: 'yellow_science',
         stage: 'await_yellow_science_tech',
         gateStage: 'utility_science',
         gateTitle: 'Utility Science',
-        reqLabel: 'Utility science pack',
       },
       {
         tutorialId: 'space_science',
         stage: 'await_space_science_tech',
         gateStage: 'space_science',
         gateTitle: 'Space Science',
-        reqLabel: 'Rocket silo',
       },
     ];
 
     for (const tc of cases) {
-      const baseSci = {
-        stage: tc.stage,
-        adoptedStarter: true,
-        redInLabs: 0,
-        greenInLabs: 0,
-        militaryInLabs: 0,
-        blueInLabs: 0,
-        purpleInLabs: 0,
-        yellowInLabs: 0,
-        spaceInLabs: 0,
-        poweredLabs: 4,
-        totalLabs: 4,
-        awaitingMilitaryTech: true,
-        activeTechGateStage: tc.gateStage,
-        activeTechGateTitle: tc.gateTitle,
-        autoQueuePrereqsActive: false,
-        militaryPrereqs: [],
-        pendingPrereqs: [
-          { techId: 'railway' as const, label: tc.reqLabel, unlocked: false, active: false },
-        ],
-      };
-
-      const htmlIdle = renderDirectorBar(
-        buildBaseDirectorSnapshot({ tutorialId: tc.tutorialId, science: baseSci })
-      );
-      assert.ok(htmlIdle.includes('data-testid="autopilot-science-tech-gate"'));
-      assert.ok(htmlIdle.includes('data-testid="autopilot-open-tech-btn"'));
-      assert.ok(htmlIdle.includes('Open Tech (T)'));
-      assert.ok(htmlIdle.includes('data-testid="autopilot-queue-prereqs-btn"'));
-      assert.ok(htmlIdle.includes('Queue Prereqs'));
-      assert.ok(htmlIdle.includes(tc.reqLabel));
-
-      const htmlQueuing = renderDirectorBar(
+      const html = renderDirectorBar(
         buildBaseDirectorSnapshot({
           tutorialId: tc.tutorialId,
-          science: { ...baseSci, autoQueuePrereqsActive: true },
+          science: {
+            stage: tc.stage,
+            adoptedStarter: true,
+            redInLabs: 0,
+            greenInLabs: 0,
+            militaryInLabs: 0,
+            blueInLabs: 0,
+            purpleInLabs: 0,
+            yellowInLabs: 0,
+            spaceInLabs: 0,
+            poweredLabs: 4,
+            totalLabs: 4,
+            awaitingMilitaryTech: true,
+            activeTechGateStage: tc.gateStage,
+            activeTechGateTitle: tc.gateTitle,
+            autoQueuePrereqsActive: false,
+            militaryPrereqs: [],
+            pendingPrereqs: [],
+          },
         })
       );
-      assert.ok(
-        htmlQueuing.includes(`Queuing ${tc.gateTitle} Prereqs...`),
-        `${tc.tutorialId} must display active queuing label`
-      );
+      assert.equal(html.includes('data-testid="autopilot-science-tech-gate"'), false);
+      assert.equal(html.includes('Crafted'), false, 'Crafted 0 readout must not be rendered');
+      assert.equal(html.includes('backdrop-blur'), false, 'DirectorBar must use matte surfaces without backdrop-blur');
+      assert.ok(html.includes('data-testid="tutorial-minimise-btn"'), 'Expanded DirectorBar must include manual minimise button');
     }
+
+    // Minimised state collapses cleanly to a compact single-row bar with Expand button
+    const minHtml = renderDirectorBar(
+      buildBaseDirectorSnapshot({
+        tutorialId: 'starter_factory',
+        progress01: 0.42,
+      }),
+      { initialMinimised: true }
+    );
+    assert.ok(minHtml.includes('data-testid="tutorial-director-minimised"'));
+    assert.ok(minHtml.includes('data-testid="tutorial-expand-btn"'));
+    assert.ok(minHtml.includes('42%'));
+    assert.equal(minHtml.includes('data-testid="autopilot-output-strip"'), false);
+    assert.equal(minHtml.includes('backdrop-blur'), false);
+
+    // UFO transit snapshot renders Skip Flight button in both expanded and minimised views
+    const transitSnap = buildBaseDirectorSnapshot({
+      tutorialId: 'lava_world',
+      phaseTitle: 'Travel to Lava World',
+      actionDetail: 'Flying UFO across interplanetary space to Lava World...',
+      transit: {
+        stage: 'flying_to_planet',
+        targetPlanetId: 'lava_world',
+        targetPlanetName: 'Lava World',
+      },
+    });
+    const expandedTransitHtml = renderDirectorBar(transitSnap, { onSkipTransit: noop });
+    assert.ok(expandedTransitHtml.includes('data-testid="tutorial-skip-flight-btn"'));
+    assert.ok(expandedTransitHtml.includes('UFO Transit'));
+    assert.ok(expandedTransitHtml.includes('Travel to Lava World'));
+
+    const minimisedTransitHtml = renderDirectorBar(transitSnap, {
+      initialMinimised: true,
+      onSkipTransit: noop,
+    });
+    assert.ok(minimisedTransitHtml.includes('data-testid="tutorial-director-minimised"'));
+    assert.ok(minimisedTransitHtml.includes('data-testid="tutorial-skip-flight-btn"'));
   });
 
   it('preserves starter_factory, coal_power, and idle rendering behavior', () => {
@@ -843,7 +864,7 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
     assert.equal(idleHtml, '');
   });
 
-  it('renders dedicated systems telemetry & tech gate without leaking starter output strip across logistics_network, rail_network, and nuclear_power', () => {
+  it('renders dedicated systems telemetry without leaking starter output strip or tech gates across logistics_network, rail_network, and nuclear_power', () => {
     const logisticsHtml = renderDirectorBar(
       buildBaseDirectorSnapshot({
         tutorialId: 'logistics_network',
@@ -872,27 +893,18 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
         phaseIndex: 4,
         systems: {
           kind: 'rail_network',
-          awaitingTech: true,
-          techGateTitle: 'Automated Railways',
-          autoQueuePrereqsActive: false,
-          pendingPrereqs: [
-            { techId: 'railway', label: 'Railway', unlocked: false, active: true },
-          ],
+          awaitingTech: false,
           railSegmentCount: 34,
           signalBlockCount: 2,
           trainCount: 1,
           unloadedOre: 24,
         },
-      }),
-      {
-        onOpenTechDrawer: noop,
-        onQueueSciencePrereqs: noop,
-      }
+      })
     );
     assert.ok(railHtml.includes('aria-label="Trains &amp; Rail Tutorial Autopilot"'));
     assert.ok(railHtml.includes('aria-label="Close Trains &amp; Rail Tutorial"'));
     assert.ok(railHtml.includes('data-testid="autopilot-systems-strip"'));
-    assert.ok(railHtml.includes('data-testid="autopilot-systems-tech-gate"'));
+    assert.equal(railHtml.includes('data-testid="autopilot-systems-tech-gate"'), false);
     assert.ok(railHtml.includes('Rails 34') && railHtml.includes('Blocks 2') && railHtml.includes('Unloaded 24'));
     assert.equal(railHtml.includes('data-testid="autopilot-output-strip"'), false);
 
@@ -916,7 +928,7 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
     assert.ok(nuclearHtml.includes('Reactors 2') && nuclearHtml.includes('Bonus +100%') && nuclearHtml.includes('11.6 MW'));
     assert.equal(nuclearHtml.includes('data-testid="autopilot-output-strip"'), false);
 
-    // Blocked systems snapshot must suppress systems telemetry & tech gate
+    // Blocked systems snapshot must suppress systems telemetry
     const blockedNuclearHtml = renderDirectorBar(
       buildBaseDirectorSnapshot({
         tutorialId: 'nuclear_power',
@@ -924,7 +936,7 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
         blockedReason: 'No reachable water shoreline',
         systems: {
           kind: 'nuclear_power',
-          awaitingTech: true,
+          awaitingTech: false,
           reactorCount: 0,
         },
       })
@@ -934,7 +946,7 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
     assert.ok(blockedNuclearHtml.includes('Paused · Map Issue'));
   });
 
-  it('classifies planet and spaceship tutorial IDs and renders DirectorBar planet/spaceship strips & tech gates', () => {
+  it('classifies planet and spaceship tutorial IDs and renders DirectorBar planet/spaceship strips without tech gates', () => {
     const allKinds: CapytorioAutopilotTutorialKind[] = [
       'starter_factory',
       'coal_power',
@@ -954,6 +966,7 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
       'swamp_world',
       'penguin_world',
       'space_ship',
+      'bio_world',
     ];
     for (const id of allKinds) {
       assert.equal(isValidCapytorioAutopilotTutorialKind(id), true);
@@ -967,7 +980,7 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
     assert.equal(isSpaceShipAutopilotTutorialId(undefined), false);
     assert.equal(isValidCapytorioAutopilotTutorialKind('capytorio_nonexistent_autopilot'), false);
 
-    // 1. All 4 Planet tutorials render autopilot-planet-strip with planet-specific badges & zero starter output strip leak
+    // 1. All 4 Planet tutorials render autopilot-planet-strip with planet-specific badges & zero tech-gate or starter-output leak
     const planetCases = [
       {
         tutorialId: 'lava_world' as const,
@@ -1005,24 +1018,13 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
         close: 'Close Swamp World Tutorial',
         planet: {
           planetId: 'swamp_world' as const,
-          awaitingTech: true,
-          techGateTitle: 'Swamp World Bio-Loop',
-          autoQueuePrereqsActive: true,
-          pendingPrereqs: [
-            { techId: 'planet_discovery_swamp_world', label: 'Planet discovery Swamp World', unlocked: false, active: true },
-          ],
+          awaitingTech: false,
           sciencePackLabel: 'Agricultural',
           sciencePackCount: 5,
           biochamberCount: 6,
           spoilagePurgedCount: 42,
         },
-        expectTokens: [
-          'Agricultural 5',
-          'Biochambers 6',
-          'Purged 42',
-          'data-testid="autopilot-planet-tech-gate"',
-          'Queuing Swamp World Bio-Loop Prereqs...',
-        ],
+        expectTokens: ['Agricultural 5', 'Biochambers 6', 'Purged 42'],
       },
       {
         tutorialId: 'penguin_world' as const,
@@ -1048,22 +1050,19 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
           status: 'running',
           phaseIndex: 4,
           planet: c.planet,
-        }),
-        {
-          onOpenTechDrawer: noop,
-          onQueueSciencePrereqs: noop,
-        }
+        })
       );
       assert.ok(html.includes(`aria-label="${c.aria}"`), `Missing aria-label for ${c.tutorialId}`);
       assert.ok(html.includes(`aria-label="${c.close}"`), `Missing close label for ${c.tutorialId}`);
       assert.ok(html.includes('data-testid="autopilot-planet-strip"'), `Missing planet strip for ${c.tutorialId}`);
+      assert.equal(html.includes('data-testid="autopilot-planet-tech-gate"'), false);
       assert.equal(html.includes('data-testid="autopilot-output-strip"'), false, `${c.tutorialId} must never leak starter output strip`);
       for (const token of c.expectTokens) {
         assert.ok(html.includes(token), `Expected "${token}" in ${c.tutorialId} DirectorBar HTML`);
       }
     }
 
-    // Blocked planet snapshot suppresses planet strip & tech gate
+    // Blocked planet snapshot suppresses planet strip
     const blockedPlanetHtml = renderDirectorBar(
       buildBaseDirectorSnapshot({
         tutorialId: 'lava_world',
@@ -1071,7 +1070,7 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
         blockedReason: 'Wrong surface',
         planet: {
           planetId: 'lava_world',
-          awaitingTech: true,
+          awaitingTech: false,
           sciencePackLabel: 'Metallurgic',
           sciencePackCount: 0,
         },
@@ -1081,19 +1080,14 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
     assert.equal(blockedPlanetHtml.includes('data-testid="autopilot-planet-tech-gate"'), false);
     assert.ok(blockedPlanetHtml.includes('Paused · Map Issue'));
 
-    // 2. Space Ship tutorial renders autopilot-spaceship-strip (orbiting & in-transit) and tech gate
+    // 2. Space Ship tutorial renders autopilot-spaceship-strip (orbiting & in-transit) without tech gate
     const shipTransitHtml = renderDirectorBar(
       buildBaseDirectorSnapshot({
         tutorialId: 'space_ship',
         status: 'running',
         phaseIndex: 4,
         spaceShip: {
-          awaitingTech: true,
-          techGateTitle: 'Space Platform Thruster',
-          autoQueuePrereqsActive: false,
-          pendingPrereqs: [
-            { techId: 'space_platform_thruster', label: 'Space platform thruster', unlocked: false, active: true },
-          ],
+          awaitingTech: false,
           platformId: 'space_platform_2',
           platformName: 'Capy Transport Ship',
           foundationCount: 168,
@@ -1107,16 +1101,12 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
           velocityKmPerSec: 185,
           scheduleStops: 2,
         },
-      }),
-      {
-        onOpenTechDrawer: noop,
-        onQueueSciencePrereqs: noop,
-      }
+      })
     );
     assert.ok(shipTransitHtml.includes('aria-label="Space Platform Transport Ship Tutorial Autopilot"'));
     assert.ok(shipTransitHtml.includes('aria-label="Close Space Platform Transport Ship Tutorial"'));
     assert.ok(shipTransitHtml.includes('data-testid="autopilot-spaceship-strip"'));
-    assert.ok(shipTransitHtml.includes('data-testid="autopilot-spaceship-tech-gate"'));
+    assert.equal(shipTransitHtml.includes('data-testid="autopilot-spaceship-tech-gate"'), false);
     assert.ok(shipTransitHtml.includes('Hull 168'));
     assert.ok(shipTransitHtml.includes('Solar 450%'));
     assert.ok(shipTransitHtml.includes('Thrusters 2'));
@@ -1153,7 +1143,7 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
         status: 'blocked',
         blockedReason: 'Space tier unavailable',
         spaceShip: {
-          awaitingTech: true,
+          awaitingTech: false,
           foundationCount: 0,
           solarPowerPct: 300,
           thrusterCount: 0,
@@ -1170,6 +1160,27 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
     assert.equal(blockedShipHtml.includes('data-testid="autopilot-spaceship-tech-gate"'), false);
     assert.ok(blockedShipHtml.includes('Paused · Map Issue'));
   });
+
+  it('renders Capypedia Capytorio Tutorials grouped into 5 progression sections with preserved test IDs', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(CapytorioPediaView, {
+        entryId: CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID,
+        onNavigateEntry: noop,
+        onClose: noop,
+        onStartTutorial: noop,
+      })
+    );
+    assert.ok(html.includes('data-testid="about-tutorials-list"'));
+    assert.ok(html.includes('data-testid="tutorial-group-foundations"'));
+    assert.ok(html.includes('data-testid="tutorial-group-science"'));
+    assert.ok(html.includes('data-testid="tutorial-group-systems"'));
+    assert.ok(html.includes('data-testid="tutorial-group-planets"'));
+    assert.ok(html.includes('data-testid="tutorial-group-bio"'));
+    assert.ok(html.includes('data-testid="start-tutorial-capytorio_starter_autopilot"'));
+    assert.ok(html.includes('data-testid="start-tutorial-capytorio_lava_world_autopilot"'));
+    assert.ok(html.includes('data-testid="start-tutorial-capytorio_bio_world_autopilot"'));
+  });
 });
+
 
 

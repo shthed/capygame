@@ -264,29 +264,23 @@ test('F5-T1-03 & F5-T1-05: Beeport Logistics adapts cleanly across seeds 1337133
   }
 });
 
-test('F5-T2-01 & F5-T2-02: Beeport Logistics enforces locked robotics tech gate with zero illegal placements and avoids crowded starter origin', () => {
+test('F5-T2-01 & F5-T2-02: Beeport Logistics builds freely on a zero-tech save without mutating unlockedTechs and avoids crowded starter origin', () => {
   try {
-    // F5-T2-01: Locked tech gate (freeBuildMode = false, no robotics techs)
-    const { engine: lockedEng } = createSystemsEngine(424242);
-    lockedEng.freeBuildMode = false;
-    const { host: lockHost, heroPos: lockHero } = createHeadlessHost();
-    const lockRunner = new CapytorioSystemsTutorialRunner(lockedEng, lockHost, {
+    // F5-T2-01: Zero-tech unrestricted build (freeBuildMode = false, no robotics techs)
+    const { engine: zeroTechEng } = createSystemsEngine(424242);
+    zeroTechEng.freeBuildMode = false;
+    zeroTechEng.unlockedTechs.clear();
+    const { host: ztHost, heroPos: ztHero } = createHeadlessHost();
+    const ztRunner = new CapytorioSystemsTutorialRunner(zeroTechEng, ztHost, {
       kind: 'logistics_network',
     });
-    lockRunner.setSpeed(4);
-    lockRunner.start();
-    const lockSnap = stepRunnerAndEngine(lockRunner, lockedEng, lockHero, 50, 0.1);
-    assert.equal(lockSnap.systems?.awaitingTech, true, 'Must hold at tech gate when robotics techs are locked');
-    assert.ok((lockSnap.systems?.pendingPrereqs?.length ?? 0) >= 3);
-    const illegalMachines = Array.from(lockedEng.getMachineListReadonly()).filter(
-      (m) => m.variantItemId === 'beeport' || m.variantItemId === 'requester_chest'
-    );
-    assert.equal(illegalMachines.length, 0, 'Must place ZERO illegal beeports/requester chests when locked');
-
-    // Unlock required techs -> runner proceeds to completion automatically
-    unlockAllTechs(lockedEng, LOGISTICS_TUTORIAL_REQUIRED_TECHS);
-    const unlockedSnap = stepRunnerAndEngine(lockRunner, lockedEng, lockHero, 400, 0.1);
-    assert.equal(unlockedSnap.status, 'completed', 'Runner must advance to completion after unlocking robotics techs');
+    ztRunner.setSpeed(4);
+    const startSnap = ztRunner.start();
+    assert.equal(startSnap.systems?.awaitingTech, false, 'Logistics tutorial must never hold at a tech gate');
+    const doneSnap = stepRunnerAndEngine(ztRunner, zeroTechEng, ztHero, 400, 0.1);
+    assert.equal(doneSnap.status, 'completed', 'Logistics tutorial must complete freely on a zero-tech save');
+    assert.equal(zeroTechEng.unlockedTechs.size, 0, 'Logistics tutorial must leave unlockedTechs untouched');
+    assert.equal(zeroTechEng.freeBuildMode, false, 'Logistics tutorial must preserve engine.freeBuildMode === false');
 
     // F5-T2-02: Crowded origin around (0, 0)
     const { engine: crowdedEng } = createSystemsEngine(424242);
@@ -516,7 +510,7 @@ test('F6-T1-03: Trains & Rail adapts cleanly across seeds 13371337 and 9001 with
   }
 });
 
-test('F6-T2-01, F6-T2-02 & F6-T2-04: Trains & Rail blocks cleanly when railNetwork is null, enforces locked railway tech gate, and re-runs idempotently', () => {
+test('F6-T2-01, F6-T2-02 & F6-T2-04: Trains & Rail blocks cleanly when railNetwork is null, builds freely on a zero-tech save, and re-runs idempotently', () => {
   try {
     // F6-T2-01: Engine without railNetwork attached -> blocks cleanly with zero TypeError
     const { engine: noRailEng } = createSystemsEngine(424242, false);
@@ -533,31 +527,30 @@ test('F6-T2-01, F6-T2-02 & F6-T2-04: Trains & Rail blocks cleanly when railNetwo
       'Missing rail tier must provide actionable blockedReason'
     );
 
-    // F6-T2-02: Locked railway tech gate (freeBuildMode = false)
-    const { engine: lockedEng, rn: lockedRn } = createSystemsEngine(424242, true);
-    assert.ok(lockedRn);
-    lockedEng.freeBuildMode = false;
+    // F6-T2-02: Zero-tech unrestricted build (freeBuildMode = false, empty unlockedTechs)
+    const { engine: zeroTechEng, rn: zeroTechRn } = createSystemsEngine(424242, true);
+    assert.ok(zeroTechRn);
+    zeroTechEng.freeBuildMode = false;
+    zeroTechEng.unlockedTechs.clear();
     const { host, heroPos } = createHeadlessHost();
-    const lockRunner = new CapytorioSystemsTutorialRunner(lockedEng, host, { kind: 'rail_network' });
-    lockRunner.setSpeed(4);
-    lockRunner.start();
-    const lockSnap = stepRunnerAndEngine(lockRunner, lockedEng, heroPos, 50, 0.1);
-    assert.equal(lockSnap.systems?.awaitingTech, true, 'Must hold at railway tech gate when locked');
-    assert.equal(lockedRn.getAllSegments().length, 0, 'Must lay 0 rails while railway tech is locked');
-    assert.equal(lockedRn.getAllTrains().length, 0, 'Must spawn 0 trains while railway tech is locked');
+    const ztRunner = new CapytorioSystemsTutorialRunner(zeroTechEng, host, { kind: 'rail_network' });
+    ztRunner.setSpeed(4);
+    const startSnap = ztRunner.start();
+    assert.equal(startSnap.systems?.awaitingTech, false, 'Trains & Rail tutorial must never hold at a tech gate');
+    const doneSnap = stepRunnerAndEngine(ztRunner, zeroTechEng, heroPos, 1200, 0.1);
+    assert.equal(doneSnap.status, 'completed', 'Trains & Rail must complete freely on a zero-tech save');
+    assert.equal(zeroTechEng.unlockedTechs.size, 0, 'Trains & Rail must leave unlockedTechs untouched');
+    assert.equal(zeroTechEng.freeBuildMode, false);
 
-    // Unlock techs -> complete -> F6-T2-04 idempotent re-run without duplicate rolling stock
-    unlockAllTechs(lockedEng, RAIL_TUTORIAL_REQUIRED_TECHS);
-    const doneSnap = stepRunnerAndEngine(lockRunner, lockedEng, heroPos, 1200, 0.1);
-    assert.equal(doneSnap.status, 'completed');
-    const trainCountBefore = lockedRn.getAllTrains().length;
-    const carCountBefore = lockedRn.getAllTrains().reduce((acc, t) => acc + t.cars.length, 0);
+    // F6-T2-04: Idempotent re-run without duplicate rolling stock
+    const trainCountBefore = zeroTechRn.getAllTrains().length;
+    const carCountBefore = zeroTechRn.getAllTrains().reduce((acc, t) => acc + t.cars.length, 0);
 
-    const rerun = runSystemToCompletion('rail_network', lockedEng, 400, 0.1);
+    const rerun = runSystemToCompletion('rail_network', zeroTechEng, 400, 0.1);
     assert.equal(rerun.snap.status, 'completed', 'Rail re-run must adopt cleanly');
-    assert.equal(lockedRn.getAllTrains().length, trainCountBefore, 'Re-run must spawn 0 duplicate trains');
+    assert.equal(zeroTechRn.getAllTrains().length, trainCountBefore, 'Re-run must spawn 0 duplicate trains');
     assert.equal(
-      lockedRn.getAllTrains().reduce((acc, t) => acc + t.cars.length, 0),
+      zeroTechRn.getAllTrains().reduce((acc, t) => acc + t.cars.length, 0),
       carCountBefore,
       'Re-run must spawn 0 duplicate rolling stock cars'
     );
@@ -779,26 +772,19 @@ test('F7-T2-01, F7-T2-02 & F7-T2-03: Nuclear Power blocks on waterless seed, enf
       `Blocked reason must cite missing water shoreline (got "${waterlessRes.snap.blockedReason}")`
     );
 
-    // F7-T2-02: Locked nuclear_power tech gate
-    const { engine: lockEng } = createSystemsEngine(424242);
-    lockEng.freeBuildMode = false;
+    // F7-T2-02: Zero-tech unrestricted Nuclear Power build (freeBuildMode = false, empty unlockedTechs)
+    const { engine: ztEng } = createSystemsEngine(424242);
+    ztEng.freeBuildMode = false;
+    ztEng.unlockedTechs.clear();
     const { host, heroPos } = createHeadlessHost();
-    const lockRunner = new CapytorioSystemsTutorialRunner(lockEng, host, { kind: 'nuclear_power' });
-    lockRunner.setSpeed(4);
-    lockRunner.start();
-    const lockSnap = stepRunnerAndEngine(lockRunner, lockEng, heroPos, 50, 0.1);
-    assert.equal(lockSnap.systems?.awaitingTech, true, 'Must hold at nuclear_power tech gate when locked');
-    assert.equal(
-      Array.from(lockEng.getMachineListReadonly()).filter(
-        (m) =>
-          m.variantItemId === 'nuclear_reactor' ||
-          m.variantItemId === 'heat_exchanger' ||
-          m.variantItemId === 'steam_turbine'
-      ).length,
-      0,
-      'Must place 0 illegal nuclear structures when locked'
-    );
-    unlockAllTechs(lockEng, NUCLEAR_TUTORIAL_REQUIRED_TECHS);
+    const ztRunner = new CapytorioSystemsTutorialRunner(ztEng, host, { kind: 'nuclear_power' });
+    ztRunner.setSpeed(4);
+    const startSnap = ztRunner.start();
+    assert.equal(startSnap.systems?.awaitingTech, false, 'Nuclear Power tutorial must never hold at a tech gate');
+    const doneSnap = stepRunnerAndEngine(ztRunner, ztEng, heroPos, 1800, 0.1);
+    assert.equal(doneSnap.status, 'completed', 'Nuclear Power tutorial must complete freely on a zero-tech save');
+    assert.equal(ztEng.unlockedTechs.size, 0, 'Nuclear Power tutorial must leave unlockedTechs untouched');
+    assert.equal(ztEng.freeBuildMode, false);
 
     // F7-T2-03: Off-axis shifted 5x5 control pair yields neighbor bonus === 0
     const { engine: ctrlEng } = createSystemsEngine(424242);
@@ -919,200 +905,39 @@ test('F7-T2-04 & F7-T2-05: Nuclear Power pause/undo removes ghost heat nodes imm
   }
 });
 
-test('C2-01 Regression: Trigger-gated prerequisites (uranium_processing, oil_processing) never trap autoQueuePrereqsActive or cause idle snapshot storms', () => {
+test('C2-01 Regression: Trigger-gated technologies (uranium_processing, oil_processing) never block Systems tutorials or mutate player tech tree', () => {
   try {
-    // Helper: unlock every non-trigger ancestor tech that does NOT depend on `blockedTriggerId`
-    const unlockIndependentBranches = (
-      engine: CapytorioFactoryEngine,
-      roots: readonly string[],
-      blockedTriggerId: string
-    ): void => {
-      const dependsOnTrigger = (techId: string, seen = new Set<string>()): boolean => {
-        if (techId === blockedTriggerId) return true;
-        if (seen.has(techId)) return false;
-        seen.add(techId);
-        const spec = TECH_BY_ID.get(techId);
-        if (!spec) return false;
-        return spec.prerequisites.some((p) => dependsOnTrigger(p, seen));
-      };
-      const visited = new Set<string>();
-      const unlockTree = (techId: string): void => {
-        if (visited.has(techId)) return;
-        visited.add(techId);
-        const spec = TECH_BY_ID.get(techId);
-        if (!spec) return;
-        for (const p of spec.prerequisites) {
-          unlockTree(p);
-        }
-        if (techId === blockedTriggerId) return;
-        if (dependsOnTrigger(techId)) return;
-        engine.unlockedTechs.add(techId);
-      };
-      for (const r of roots) unlockTree(r);
-      // Also ensure all direct prerequisites of the trigger tech itself are unlocked
-      const trigSpec = TECH_BY_ID.get(blockedTriggerId);
-      if (trigSpec) {
-        const unlockAllAncestors = (id: string, seen = new Set<string>()): void => {
-          if (seen.has(id)) return;
-          seen.add(id);
-          const s = TECH_BY_ID.get(id);
-          if (!s) return;
-          for (const p of s.prerequisites) unlockAllAncestors(p, seen);
-          engine.unlockedTechs.add(id);
-        };
-        for (const p of trigSpec.prerequisites) unlockAllAncestors(p);
-      }
-    };
-
-    const clearActiveResearch = (engine: CapytorioFactoryEngine): void => {
-      engine.applySharedPlayerStateSnapshot({
-        ...engine.exportSharedPlayerStateSnapshot(),
-        activeTechId: null,
-        researchQueue: [],
-      });
-    };
-
-    const unlockAllAncestors = (
-      engine: CapytorioFactoryEngine,
-      techId: string,
-      includeSelf: boolean,
-      seen = new Set<string>()
-    ): void => {
-      if (seen.has(techId)) return;
-      seen.add(techId);
-      const spec = TECH_BY_ID.get(techId);
-      if (!spec) return;
-      for (const p of spec.prerequisites) {
-        unlockAllAncestors(engine, p, true, seen);
-      }
-      if (includeSelf) {
-        engine.unlockedTechs.add(techId);
-      }
-    };
-
-    // 1A. Nuclear Power with `oil_processing` trigger-blocked (all its prereqs unlocked),
-    //     while sibling non-trigger science branch (`advanced_material_processing` -> `concrete`) is still locked:
-    //     queueSciencePrereqs() must skip the trigger branch and queue a real non-trigger tech!
-    const { engine: nucBranchEng } = createSystemsEngine(424242);
-    nucBranchEng.freeBuildMode = false;
-    nucBranchEng.unlockedTechs.clear();
-    unlockAllAncestors(nucBranchEng, 'oil_processing', false);
-    clearActiveResearch(nucBranchEng);
-    const { host: nucBranchHost } = createHeadlessHost();
-    const nucBranchRunner = new CapytorioSystemsTutorialRunner(nucBranchEng, nucBranchHost, {
+    // Nuclear Power with empty unlockedTechs and freeBuildMode = false starts building immediately
+    const { engine: nucEng } = createSystemsEngine(424242);
+    nucEng.freeBuildMode = false;
+    nucEng.unlockedTechs.clear();
+    const { host: nucHost, heroPos: nucHero } = createHeadlessHost();
+    const nucRunner = new CapytorioSystemsTutorialRunner(nucEng, nucHost, {
       kind: 'nuclear_power',
     });
-    nucBranchRunner.start();
-    const queuedBranch = nucBranchRunner.queueSciencePrereqs();
-    const activeAfterBranch = nucBranchEng.getActiveTechId();
-    assert.equal(
-      queuedBranch,
-      true,
-      'Must queue sibling lab-researchable branch (e.g. advanced_material_processing/concrete) when oil_processing is trigger-gated'
-    );
-    assert.ok(activeAfterBranch, 'Must set a non-null lab-researchable activeTechId');
-    assert.equal(
-      Boolean(TECH_BY_ID.get(activeAfterBranch)?.researchTrigger),
-      false,
-      `Queued tech ${activeAfterBranch} must not be a trigger tech`
-    );
-    assert.equal(nucBranchRunner.getSnapshot().systems?.autoQueuePrereqsActive, true);
+    nucRunner.setSpeed(4);
+    const nucStart = nucRunner.start();
+    assert.equal(nucStart.status, 'running');
+    assert.equal(nucStart.systems?.awaitingTech, false);
+    stepRunnerAndEngine(nucRunner, nucEng, nucHero, 80, 0.1);
+    assert.ok(nucEng.getMachineListReadonly().length > 0, 'Nuclear tutorial must place structures without waiting on uranium_processing');
+    assert.equal(nucEng.unlockedTechs.size, 0, 'Nuclear tutorial must leave unlockedTechs untouched');
 
-    // 1B. Nuclear Power with `uranium_mining` unlocked (so ONLY trigger tech `uranium_processing`
-    //     and `nuclear_power` behind it remain):
-    const { engine: nucTrigEng } = createSystemsEngine(424242);
-    nucTrigEng.freeBuildMode = false;
-    nucTrigEng.unlockedTechs.clear();
-    nucTrigEng.unlockedTechs.add('uranium_mining');
-    clearActiveResearch(nucTrigEng);
-    const { host: nucTrigHost, snapshots: nucTrigSnaps } = createHeadlessHost();
-    const nucTrigRunner = new CapytorioSystemsTutorialRunner(nucTrigEng, nucTrigHost, {
-      kind: 'nuclear_power',
-    });
-    nucTrigRunner.start();
-    const nucTrigQueued = nucTrigRunner.queueSciencePrereqs();
-    const nucTrigSnap = nucTrigRunner.getSnapshot();
-    assert.equal(nucTrigQueued, false, 'Trigger-only nuclear prereq must return false');
-    assert.equal(
-      nucTrigSnap.systems?.autoQueuePrereqsActive,
-      false,
-      'autoQueuePrereqsActive must be false when blocked on uranium_processing trigger'
-    );
-    assert.ok(
-      nucTrigSnap.actionDetail.toLowerCase().includes('uranium') &&
-        nucTrigSnap.actionDetail.toLowerCase().includes('trigger'),
-      `actionDetail must provide clear uranium trigger guidance (got "${nucTrigSnap.actionDetail}")`
-    );
-    nucTrigSnaps.length = 0;
-    for (let i = 0; i < 20; i++) {
-      nucTrigRunner.tick(0.1);
-    }
-    assert.equal(
-      nucTrigSnaps.length,
-      0,
-      `Stepping 20 idle ticks while trigger-blocked must emit 0 spurious snapshots (got ${nucTrigSnaps.length})`
-    );
-    // Repeated click while trigger-blocked must stay clean with 0 redundant snapshot emissions
-    assert.equal(nucTrigRunner.queueSciencePrereqs(), false);
-    assert.equal(nucTrigSnaps.length, 0);
-
-    // 2A. Logistics Network with `oil_processing` trigger-blocked while sibling `advanced_material_processing`
-    //     branch (under logistic_system -> utility_science_pack -> low_density_structure) is still locked:
-    const { engine: logBranchEng } = createSystemsEngine(424242);
-    logBranchEng.freeBuildMode = false;
-    logBranchEng.unlockedTechs.clear();
-    unlockAllAncestors(logBranchEng, 'oil_processing', false);
-    clearActiveResearch(logBranchEng);
-    const { host: logBranchHost } = createHeadlessHost();
-    const logBranchRunner = new CapytorioSystemsTutorialRunner(logBranchEng, logBranchHost, {
+    // Logistics Network with empty unlockedTechs and freeBuildMode = false starts building immediately
+    const { engine: logEng } = createSystemsEngine(424242);
+    logEng.freeBuildMode = false;
+    logEng.unlockedTechs.clear();
+    const { host: logHost, heroPos: logHero } = createHeadlessHost();
+    const logRunner = new CapytorioSystemsTutorialRunner(logEng, logHost, {
       kind: 'logistics_network',
     });
-    logBranchRunner.start();
-    const queuedLogBranch = logBranchRunner.queueSciencePrereqs();
-    const activeLogBranch = logBranchEng.getActiveTechId();
-    assert.equal(
-      queuedLogBranch,
-      true,
-      'Logistics must queue sibling non-trigger branch when oil_processing is trigger-gated'
-    );
-    assert.ok(activeLogBranch && !TECH_BY_ID.get(activeLogBranch)?.researchTrigger);
-    assert.equal(logBranchRunner.getSnapshot().systems?.autoQueuePrereqsActive, true);
-
-    // 2B. Logistics Network when ONLY trigger tech `oil_processing` blocks all remaining prereqs:
-    const { engine: logTrigEng } = createSystemsEngine(424242);
-    logTrigEng.freeBuildMode = false;
-    logTrigEng.unlockedTechs.clear();
-    const oilSpec = TECH_BY_ID.get('oil_processing');
-    assert.ok(oilSpec?.researchTrigger, 'oil_processing must be a trigger tech in catalog');
-    unlockIndependentBranches(logTrigEng, LOGISTICS_TUTORIAL_REQUIRED_TECHS, 'oil_processing');
-    clearActiveResearch(logTrigEng);
-    const { host: logTrigHost, snapshots: logTrigSnaps } = createHeadlessHost();
-    const logTrigRunner = new CapytorioSystemsTutorialRunner(logTrigEng, logTrigHost, {
-      kind: 'logistics_network',
-    });
-    logTrigRunner.start();
-    const logTrigQueued = logTrigRunner.queueSciencePrereqs();
-    const logTrigSnap = logTrigRunner.getSnapshot();
-    assert.equal(logTrigQueued, false, 'Trigger-only oil_processing prereq must return false');
-    assert.equal(
-      logTrigSnap.systems?.autoQueuePrereqsActive,
-      false,
-      'autoQueuePrereqsActive must be false when blocked on oil_processing trigger'
-    );
-    assert.ok(
-      logTrigSnap.actionDetail.toLowerCase().includes('oil') &&
-        logTrigSnap.actionDetail.toLowerCase().includes('trigger'),
-      `actionDetail must provide clear oil trigger guidance (got "${logTrigSnap.actionDetail}")`
-    );
-    logTrigSnaps.length = 0;
-    for (let i = 0; i < 20; i++) {
-      logTrigRunner.tick(0.1);
-    }
-    assert.equal(
-      logTrigSnaps.length,
-      0,
-      `Stepping 20 idle ticks while oil_processing trigger-blocked must emit 0 spurious snapshots (got ${logTrigSnaps.length})`
-    );
+    logRunner.setSpeed(4);
+    const logStart = logRunner.start();
+    assert.equal(logStart.status, 'running');
+    assert.equal(logStart.systems?.awaitingTech, false);
+    stepRunnerAndEngine(logRunner, logEng, logHero, 80, 0.1);
+    assert.ok(logEng.getMachineListReadonly().length > 0, 'Logistics tutorial must place structures without waiting on oil_processing');
+    assert.equal(logEng.unlockedTechs.size, 0, 'Logistics tutorial must leave unlockedTechs untouched');
   } finally {
     setActiveCapytorioPlanet('capys_world');
     resetActiveCapytorioMapGenToDefault();

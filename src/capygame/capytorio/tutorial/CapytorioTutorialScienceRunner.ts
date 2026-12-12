@@ -544,11 +544,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         this.beginRedGreenStage();
         return this.emitSnapshot();
       }
-      if (readiness.militaryTechReady) {
-        this.beginMilitaryStage();
-        return this.emitSnapshot();
-      }
-      this.enterMilitaryTechGateOnly();
+      this.beginMilitaryStage();
       return this.emitSnapshot();
     }
 
@@ -567,22 +563,10 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         this.beginRedGreenStage();
         return this.emitSnapshot();
       }
-      if (readiness.blueScienceTechReady) {
-        if (this.maybeRunPowerAuditBefore('blue_science_wing', 2.2)) {
-          return this.emitSnapshot();
-        }
-        this.beginBlueScienceStage();
+      if (this.maybeRunPowerAuditBefore('blue_science_wing', 2.2)) {
         return this.emitSnapshot();
       }
-      if (readiness.oilProcessingUnlocked) {
-        this.enterBlueScienceTechGate();
-        return this.emitSnapshot();
-      }
-      if (readiness.oilGatheringTechReady) {
-        this.beginOilGatheringStage();
-        return this.emitSnapshot();
-      }
-      this.enterOilGatheringTechGate();
+      this.beginBlueScienceStage();
       return this.emitSnapshot();
     }
 
@@ -601,14 +585,10 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         this.beginRedGreenStage();
         return this.emitSnapshot();
       }
-      if (readiness.purpleScienceTechReady) {
-        if (this.maybeRunPowerAuditBefore('purple_science_wing', 2.4)) {
-          return this.emitSnapshot();
-        }
-        this.beginPurpleScienceStage();
+      if (this.maybeRunPowerAuditBefore('purple_science_wing', 2.4)) {
         return this.emitSnapshot();
       }
-      this.enterPurpleScienceTechGate();
+      this.beginPurpleScienceStage();
       return this.emitSnapshot();
     }
 
@@ -627,14 +607,10 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         this.beginRedGreenStage();
         return this.emitSnapshot();
       }
-      if (readiness.yellowScienceTechReady) {
-        if (this.maybeRunPowerAuditBefore('yellow_science_wing', 3.0)) {
-          return this.emitSnapshot();
-        }
-        this.beginYellowScienceStage();
+      if (this.maybeRunPowerAuditBefore('yellow_science_wing', 3.0)) {
         return this.emitSnapshot();
       }
-      this.enterYellowScienceTechGate();
+      this.beginYellowScienceStage();
       return this.emitSnapshot();
     }
 
@@ -646,14 +622,10 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         this.beginRedGreenStage();
         return this.emitSnapshot();
       }
-      if (readiness.spaceScienceTechReady) {
-        if (this.maybeRunPowerAuditBefore('space_science_wing', 4.5)) {
-          return this.emitSnapshot();
-        }
-        this.beginSpaceScienceStage();
+      if (this.maybeRunPowerAuditBefore('space_science_wing', 4.5)) {
         return this.emitSnapshot();
       }
-      this.enterSpaceScienceTechGate();
+      this.beginSpaceScienceStage();
       return this.emitSnapshot();
     }
 
@@ -680,30 +652,13 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
           this.beginInPlaceExpansionStage();
           return this.emitSnapshot();
         }
-        if (readiness.blueScienceTechReady) {
-          if (this.maybeRunPowerAuditBefore('blue_science_wing', 2.2)) {
-            return this.emitSnapshot();
-          }
-          this.beginBlueScienceStage();
+        if (this.maybeRunPowerAuditBefore('blue_science_wing', 2.2)) {
           return this.emitSnapshot();
         }
-        if (readiness.oilProcessingUnlocked) {
-          this.enterBlueScienceTechGate();
-          return this.emitSnapshot();
-        }
-        if (readiness.oilGatheringTechReady) {
-          this.beginOilGatheringStage();
-          return this.emitSnapshot();
-        }
-        this.enterOilGatheringTechGate();
+        this.beginBlueScienceStage();
         return this.emitSnapshot();
       }
-      if (readiness.militaryTechReady) {
-        this.beginMilitaryStage();
-        return this.emitSnapshot();
-      }
-      // Red + Green + Labs exist, waiting on Military unlock
-      this.enterMilitaryTechGateOnly();
+      this.beginMilitaryStage();
       return this.emitSnapshot();
     }
 
@@ -828,18 +783,10 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       return;
     }
     this.stage = 'red_green_labs';
-    this.plan =
-      focus === 'red' ||
-      focus === 'green' ||
-      focus === 'blue' ||
-      focus === 'purple' ||
-      focus === 'yellow' ||
-      focus === 'space'
-        ? {
-            ...res.plan,
-            phases: res.plan.phases.filter((p) => p.id !== 'science_military_gate'),
-          }
-        : res.plan;
+    this.plan = {
+      ...res.plan,
+      phases: res.plan.phases.filter((p) => p.id !== 'science_military_gate'),
+    };
     this.labAnchors = res.plan.labAnchors;
     this.labMilitaryPort = res.plan.labMilitaryPort;
     this.labBluePort = res.plan.labBluePort;
@@ -1752,53 +1699,29 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         return;
       }
       if (focus === 'blue') {
-        const readiness = inspectScienceFactoryReadiness(this.engine);
-        if (readiness.blueScienceTechReady) {
-          if (!this.maybeRunPowerAuditBefore('blue_science_wing', 2.2)) {
-            this.beginBlueScienceStage();
-          }
-        } else if (readiness.oilProcessingUnlocked) {
-          this.enterBlueScienceTechGate();
-        } else if (readiness.oilGatheringTechReady) {
-          this.beginOilGatheringStage();
-        } else {
-          this.enterOilGatheringTechGate();
+        if (!this.maybeRunPowerAuditBefore('blue_science_wing', 2.2)) {
+          this.beginBlueScienceStage();
         }
         this.emitSnapshot();
         return;
       }
       if (focus === 'purple') {
-        const readiness = inspectScienceFactoryReadiness(this.engine);
-        if (readiness.purpleScienceTechReady) {
-          if (!this.maybeRunPowerAuditBefore('purple_science_wing', 2.4)) {
-            this.beginPurpleScienceStage();
-          }
-        } else {
-          this.enterPurpleScienceTechGate();
+        if (!this.maybeRunPowerAuditBefore('purple_science_wing', 2.4)) {
+          this.beginPurpleScienceStage();
         }
         this.emitSnapshot();
         return;
       }
       if (focus === 'yellow') {
-        const readiness = inspectScienceFactoryReadiness(this.engine);
-        if (readiness.yellowScienceTechReady) {
-          if (!this.maybeRunPowerAuditBefore('yellow_science_wing', 3.0)) {
-            this.beginYellowScienceStage();
-          }
-        } else {
-          this.enterYellowScienceTechGate();
+        if (!this.maybeRunPowerAuditBefore('yellow_science_wing', 3.0)) {
+          this.beginYellowScienceStage();
         }
         this.emitSnapshot();
         return;
       }
       if (focus === 'space') {
-        const readiness = inspectScienceFactoryReadiness(this.engine);
-        if (readiness.spaceScienceTechReady) {
-          if (!this.maybeRunPowerAuditBefore('space_science_wing', 4.5)) {
-            this.beginSpaceScienceStage();
-          }
-        } else {
-          this.enterSpaceScienceTechGate();
+        if (!this.maybeRunPowerAuditBefore('space_science_wing', 4.5)) {
+          this.beginSpaceScienceStage();
         }
         this.emitSnapshot();
         return;
@@ -1818,17 +1741,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         );
         return;
       }
-      const readiness = inspectScienceFactoryReadiness(this.engine);
-      if (readiness.blueScienceTechReady) {
-        if (!this.maybeRunPowerAuditBefore('blue_science_wing', 2.2)) {
-          this.beginBlueScienceStage();
-        }
-      } else if (readiness.oilProcessingUnlocked) {
-        this.enterBlueScienceTechGate();
-      } else if (readiness.oilGatheringTechReady) {
-        this.beginOilGatheringStage();
-      } else {
-        this.enterOilGatheringTechGate();
+      if (!this.maybeRunPowerAuditBefore('blue_science_wing', 2.2)) {
+        this.beginBlueScienceStage();
       }
       this.emitSnapshot();
       return;
@@ -1841,13 +1755,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     }
 
     if (this.stage === 'oil_gathering_pumpjack') {
-      const readiness = inspectScienceFactoryReadiness(this.engine);
-      if (readiness.blueScienceTechReady) {
-        if (!this.maybeRunPowerAuditBefore('blue_science_wing', 2.2)) {
-          this.beginBlueScienceStage();
-        }
-      } else {
-        this.enterBlueScienceTechGate();
+      if (!this.maybeRunPowerAuditBefore('blue_science_wing', 2.2)) {
+        this.beginBlueScienceStage();
       }
       this.emitSnapshot();
       return;
@@ -1863,13 +1772,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
     if (this.stage === 'blue_science_wing') {
       if (focus !== 'blue' && maxStage === 'space') {
-        const readiness = inspectScienceFactoryReadiness(this.engine);
-        if (readiness.purpleScienceTechReady) {
-          if (!this.maybeRunPowerAuditBefore('purple_science_wing', 2.4)) {
-            this.beginPurpleScienceStage();
-          }
-        } else {
-          this.enterPurpleScienceTechGate();
+        if (!this.maybeRunPowerAuditBefore('purple_science_wing', 2.4)) {
+          this.beginPurpleScienceStage();
         }
         this.emitSnapshot();
         return;
@@ -1893,13 +1797,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
     if (this.stage === 'purple_science_wing') {
       if (focus !== 'purple' && maxStage === 'space') {
-        const readiness = inspectScienceFactoryReadiness(this.engine);
-        if (readiness.yellowScienceTechReady) {
-          if (!this.maybeRunPowerAuditBefore('yellow_science_wing', 3.0)) {
-            this.beginYellowScienceStage();
-          }
-        } else {
-          this.enterYellowScienceTechGate();
+        if (!this.maybeRunPowerAuditBefore('yellow_science_wing', 3.0)) {
+          this.beginYellowScienceStage();
         }
         this.emitSnapshot();
         return;
@@ -1921,13 +1820,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
     if (this.stage === 'yellow_science_wing') {
       if (focus !== 'yellow' && maxStage === 'space') {
-        const readiness = inspectScienceFactoryReadiness(this.engine);
-        if (readiness.spaceScienceTechReady) {
-          if (!this.maybeRunPowerAuditBefore('space_science_wing', 4.5)) {
-            this.beginSpaceScienceStage();
-          }
-        } else {
-          this.enterSpaceScienceTechGate();
+        if (!this.maybeRunPowerAuditBefore('space_science_wing', 4.5)) {
+          this.beginSpaceScienceStage();
         }
         this.emitSnapshot();
         return;
@@ -2303,8 +2197,11 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       existing.gx === act.gx &&
       existing.gz === act.gz
     ) {
+      existing.tutorialRecipeBypass = true;
       if (act.recipeId && existing.type === 'assembler' && existing.recipeId !== act.recipeId) {
-        this.engine.setAssemblerRecipeAt(act.gx, act.gz, act.recipeId);
+        withTutorialFreeBuild(this.engine, () =>
+          this.engine.setAssemblerRecipeAt(act.gx, act.gz, act.recipeId!)
+        );
       }
       this.advanceAction();
       return;
@@ -2512,17 +2409,17 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
   private tickVerifyOilTrigger(act: ScienceVerifyOilTriggerAction, simDt: number): void {
     this.verifyElapsed += simDt;
-    if (this.engine.unlockedTechs.has('oil_processing')) {
-      this.actionDetail = 'Crude Oil extracted — Oil Processing technology unlocked automatically!';
+    const pj = this.engine.getMachineAt(act.pumpjackTile.gx, act.pumpjackTile.gz);
+    const hasOilFlow = Boolean(
+      pj?.fluidBoxes?.some((b) => b.fluidId === 'crude_oil' && b.amount > 0)
+    );
+    if (hasOilFlow || this.engine.unlockedTechs.has('oil_processing') || this.verifyElapsed >= 4) {
+      this.actionDetail = 'Crude Oil pumpjack online — proceeding to Oil Refinery!';
       this.advanceAction();
       return;
     }
     this.ensureWalkNear(act.pumpjackTile.gx, act.pumpjackTile.gz, 12);
-    if (this.verifyElapsed >= 60) {
-      this.advanceAction();
-      return;
-    }
-    this.actionDetail = 'Pumping Crude Oil to trigger Oil Processing technology...';
+    this.actionDetail = 'Pumping Crude Oil from oilfield well...';
   }
 
   private tickVerifyScienceLabs(act: ScienceVerifyLabsAction, simDt: number): void {
@@ -2767,86 +2664,15 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   }
 
   private tickMilitaryTechGate(): void {
-    this.stage = 'await_military_tech';
-    this.clearWalk();
-
-    // Only auto-select the next prerequisite if the user explicitly clicked "Queue Prereqs" AND no tech is active
-    this.tryQueueNextPrereqIfIdle();
-
-    let remaining = 0;
-    for (let i = 0; i < MILITARY_SCIENCE_PREREQ_TECHS.length; i++) {
-      if (!this.engine.unlockedTechs.has(MILITARY_SCIENCE_PREREQ_TECHS[i])) remaining++;
-    }
-    if (remaining === 0) {
-      this.actionDetail = 'Military Science techs unlocked — building Military Science wing!';
-      this.advanceAction();
-      return;
-    }
-
-    const activeTechId = this.engine.getActiveTechId();
-    this.actionDetail = activeTechId
-      ? `Researching (${remaining} Military prereq${remaining === 1 ? '' : 's'} remaining) — Military wing builds automatically once ready`
-      : `Choose research in Tech (T) — ${remaining} prereq${remaining === 1 ? '' : 's'} left before Military Science wing builds`;
+    // Tutorials build unrestricted without requiring any science or tech unlocks.
+    this.actionDetail = 'Building Military Science wing...';
+    this.advanceAction();
   }
 
-  private tickScienceTechGate(act: ScienceTechGateAction): void {
-    this.stage =
-      act.gateStage === 'oil_gathering'
-        ? 'await_oil_gathering_tech'
-        : act.gateStage === 'production_science'
-          ? 'await_purple_science_tech'
-          : act.gateStage === 'utility_science'
-            ? 'await_yellow_science_tech'
-            : act.gateStage === 'space_science'
-              ? 'await_space_science_tech'
-              : 'await_blue_science_tech';
-    this.clearWalk();
-
-    this.tryQueueNextPrereqIfIdle();
-
-    const prereqList =
-      act.gateStage === 'oil_gathering'
-        ? BLUE_OIL_GATHERING_PREREQ_TECHS
-        : act.gateStage === 'production_science'
-          ? PURPLE_SCIENCE_PREREQ_TECHS
-          : act.gateStage === 'utility_science'
-            ? YELLOW_SCIENCE_PREREQ_TECHS
-            : act.gateStage === 'space_science'
-              ? SPACE_SCIENCE_PREREQ_TECHS
-              : BLUE_SCIENCE_PREREQ_TECHS;
-    let remaining = 0;
-    for (let i = 0; i < prereqList.length; i++) {
-      if (!this.engine.unlockedTechs.has(prereqList[i])) remaining++;
-    }
-    if (remaining === 0) {
-      this.actionDetail =
-        act.gateStage === 'oil_gathering'
-          ? 'Oil Gathering unlocked — heading to nearest Crude Oil well to place Pumpjack!'
-          : act.gateStage === 'production_science'
-            ? 'Production Science techs unlocked — building Purple Science bays!'
-            : act.gateStage === 'utility_science'
-              ? 'Utility Science techs unlocked — building Yellow Science & non-mixing chemistry!'
-              : act.gateStage === 'space_science'
-                ? 'Rocket Silo unlocked — building Space Launchpad & Orbital Station!'
-                : 'Chemical Science techs unlocked — building Oil Refinery & Blue Science complex!';
-      this.advanceAction();
-      return;
-    }
-
-    const activeTechId = this.engine.getActiveTechId();
-    const gateLabel =
-      act.gateStage === 'oil_gathering'
-        ? 'Oil Gathering'
-        : act.gateStage === 'production_science'
-          ? 'Production Science'
-          : act.gateStage === 'utility_science'
-            ? 'Utility Science'
-            : act.gateStage === 'space_science'
-              ? 'Space Science'
-              : 'Chemical Science';
-    this.actionDetail = activeTechId
-      ? `Researching (${remaining} ${gateLabel} prereq${remaining === 1 ? '' : 's'} remaining) — next stage builds automatically once ready`
-      : `Choose research in Tech (T) — ${remaining} ${gateLabel} prereq${remaining === 1 ? '' : 's'} remaining (or tap Queue Prereqs)`;
+  private tickScienceTechGate(_act: ScienceTechGateAction): void {
+    // Tutorials build unrestricted without requiring any science or tech unlocks.
+    this.actionDetail = 'Proceeding to next Science stage...';
+    this.advanceAction();
   }
 
   public tick(dtSeconds: number): StarterTutorialSnapshot {

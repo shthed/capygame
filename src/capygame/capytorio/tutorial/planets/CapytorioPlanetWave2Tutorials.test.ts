@@ -398,28 +398,34 @@ test('F15-T2-04: Swamp World off-planet surface rejection, wrong-surface guard &
   assert.equal(capysEngine.getMachineListReadonly().length, 0);
   wrongRunner.stop();
 
-  // Survival tech gate pauses before placing locked buildings & queues prereqs
+  // Unrestricted zero-tech tutorial building leaves unlockedTechs completely untouched
   const { engine: swampEngine, planetHost } = createSwampEngine(1337);
   try {
+    swampEngine.freeBuildMode = false;
     swampEngine.unlockedTechs.clear();
-    const gatedRunner = new CapytorioSwampTutorialRunner(
+    const zeroTechRunner = new CapytorioSwampTutorialRunner(
       swampEngine,
       createHeadlessStarterHost(),
       planetHost
     );
-    const gateSnap = gatedRunner.start();
-    assert.equal(gateSnap.status, 'running');
-    assert.equal(gateSnap.planet?.awaitingTech, true);
-    assert.equal(swampEngine.getMachineListReadonly().length, 0);
-    gatedRunner.queueSciencePrereqs();
+    zeroTechRunner.setSpeed(4);
+    const startSnap = zeroTechRunner.start();
+    assert.equal(startSnap.status, 'running');
+    assert.equal(startSnap.planet?.awaitingTech, false);
+    for (let i = 0; i < 40; i++) {
+      zeroTechRunner.tick(0.2);
+    }
     assert.ok(
-      swampEngine.researchQueue.length > 0 || swampEngine.getActiveTechId() !== null,
-      'queueSciencePrereqs should queue Swamp World prerequisite tech'
+      swampEngine.getMachineListReadonly().length > 0,
+      'Swamp World tutorial must build freely on a zero-tech save'
     );
-    for (const req of SWAMP_WORLD_REQUIRED_TECHS) swampEngine.unlockedTechs.add(req);
-    gatedRunner.tick(0.1);
-    assert.equal(gatedRunner.getSnapshot().planet?.awaitingTech, false);
-    gatedRunner.stop();
+    assert.equal(
+      swampEngine.unlockedTechs.size,
+      0,
+      'Swamp World tutorial must leave unlockedTechs completely untouched'
+    );
+    assert.equal(swampEngine.freeBuildMode, false);
+    zeroTechRunner.stop();
   } finally {
     setActiveCapytorioPlanet('capys_world');
     resetActiveCapytorioMapGenToDefault();
@@ -680,27 +686,34 @@ test('F16-T2-03: Penguin World crafting category guard (ice_melting in chemical_
   assert.equal(capysEngine.getMachineListReadonly().length, 0);
   wrongRunner.stop();
 
-  // Survival tech gate & real holmium_plate consumption check
+  // Unrestricted zero-tech tutorial building leaves unlockedTechs completely untouched
   const { engine: pengEngine, planetHost } = createPenguinEngine(1337);
   try {
+    pengEngine.freeBuildMode = false;
     pengEngine.unlockedTechs.clear();
-    const gatedRunner = new CapytorioPenguinTutorialRunner(
+    const zeroTechRunner = new CapytorioPenguinTutorialRunner(
       pengEngine,
       createHeadlessStarterHost(),
       planetHost
     );
-    const gateSnap = gatedRunner.start();
-    assert.equal(gateSnap.status, 'running');
-    assert.equal(gateSnap.planet?.awaitingTech, true);
-    gatedRunner.queueSciencePrereqs();
+    zeroTechRunner.setSpeed(4);
+    const startSnap = zeroTechRunner.start();
+    assert.equal(startSnap.status, 'running');
+    assert.equal(startSnap.planet?.awaitingTech, false);
+    for (let i = 0; i < 60; i++) {
+      zeroTechRunner.tick(0.2);
+    }
     assert.ok(
-      pengEngine.researchQueue.length > 0 || pengEngine.getActiveTechId() !== null,
-      'queueSciencePrereqs should queue Penguin World prerequisite tech'
+      pengEngine.getMachineListReadonly().length > 0,
+      'Penguin World tutorial must build freely on a zero-tech save'
     );
-    for (const req of PENGUIN_WORLD_REQUIRED_TECHS) pengEngine.unlockedTechs.add(req);
-    gatedRunner.tick(0.1);
-    assert.equal(gatedRunner.getSnapshot().planet?.awaitingTech, false);
-    gatedRunner.stop();
+    assert.equal(
+      pengEngine.unlockedTechs.size,
+      0,
+      'Penguin World tutorial must leave unlockedTechs completely untouched'
+    );
+    assert.equal(pengEngine.freeBuildMode, false);
+    zeroTechRunner.stop();
   } finally {
     setActiveCapytorioPlanet('capys_world');
     resetActiveCapytorioMapGenToDefault();

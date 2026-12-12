@@ -9,7 +9,6 @@
 import {
   TECH_BY_ID,
   type CapytorioItemId,
-  type CapytorioResearchTrigger,
 } from '../../core/CapytorioData';
 import type {
   CapytorioRailNetworkHandle,
@@ -20,6 +19,7 @@ import {
   TutorialHeroNavigator,
   TutorialUndoJournal,
   computeTutorialActionCooldownDt,
+  computeTutorialReadingHoldSec,
   placePlannedMachineOnEngine,
   syncTutorialAutopilotEngineState,
   type CapytorioAutopilotRunner,
@@ -34,6 +34,7 @@ import {
   type StarterTutorialWalkTarget,
   type SystemsTutorialRailHost,
 } from '../CapytorioTutorialRunnerCore';
+import { formatTutorialResearchTrigger } from '../planets/CapytorioPlanetTutorialBase';
 import {
   withTutorialFreeBuild,
   type PlannedMachineBuild,
@@ -156,38 +157,6 @@ function getTechGateTitleForKind(kind: CapytorioSystemsAutopilotTutorialKind): s
   if (kind === 'logistics_network') return 'Beeport Logistics';
   if (kind === 'rail_network') return 'Automated Railways';
   return 'Nuclear Power';
-}
-
-function humanizeTriggerTarget(raw: string | undefined): string {
-  if (!raw) return 'target';
-  const clean = raw.replace(/[_-]+/g, ' ').trim();
-  return clean.length > 0 ? clean.charAt(0).toUpperCase() + clean.slice(1) : 'target';
-}
-
-function formatTriggerRequirement(trigger: CapytorioResearchTrigger): string {
-  const count = Math.max(1, Math.floor(trigger.count ?? 1));
-  switch (trigger.type) {
-    case 'mine-entity':
-      return `Mine ${count} ${humanizeTriggerTarget(trigger.entity)}`;
-    case 'craft-item':
-      return `Craft ${count} ${humanizeTriggerTarget(trigger.item)}`;
-    case 'build-entity':
-      return count > 1
-        ? `Build ${count} ${humanizeTriggerTarget(trigger.entity)}`
-        : `Build ${humanizeTriggerTarget(trigger.entity)}`;
-    case 'craft-fluid':
-      return `Craft ${count} ${humanizeTriggerTarget(trigger.fluid)}`;
-    case 'capture-spawner':
-      return count > 1
-        ? `Capture ${count} ${humanizeTriggerTarget(trigger.entity || 'spawner')}`
-        : `Capture ${humanizeTriggerTarget(trigger.entity || 'spawner')}`;
-    case 'send-item-to-orbit':
-      return `Send ${count} ${humanizeTriggerTarget(trigger.item)} to orbit`;
-    case 'create-space-platform':
-      return 'Launch a Space platform starter pack';
-    default:
-      return `${humanizeTriggerTarget(trigger.type)} (${count})`;
-  }
 }
 
 export class CapytorioSystemsTutorialRunner implements CapytorioAutopilotRunner {
@@ -339,7 +308,7 @@ export class CapytorioSystemsTutorialRunner implements CapytorioAutopilotRunner 
         const triggerTech = TECH_BY_ID.get(triggerBlockedTechId);
         const techName = triggerTech?.name ?? triggerBlockedTechId.replace(/_/g, ' ');
         const reqText = triggerTech?.researchTrigger
-          ? formatTriggerRequirement(triggerTech.researchTrigger)
+          ? formatTutorialResearchTrigger(triggerTech.researchTrigger)
           : 'complete its gameplay trigger';
         this.actionDetail = `Unlock ${techName} via gameplay trigger (${reqText}) — labs cannot queue trigger technologies.`;
         this.actionThought = `${techName} unlocks automatically when you ${reqText.toLowerCase()} instead of researching in Labs.`;
@@ -405,23 +374,8 @@ export class CapytorioSystemsTutorialRunner implements CapytorioAutopilotRunner 
       return snap;
     }
 
-    // 2. Strict Tech-Gate check BEFORE planning/building any locked structures
-    const missingTechs = this.getMissingRequiredTechs();
-    if (missingTechs.length > 0) {
-      this.awaitingTech = true;
-      this.status = 'running';
-      const missingLabels = missingTechs
-        .map((id) => TECH_BY_ID.get(id)?.name ?? id.replace(/_/g, ' '))
-        .join(', ');
-      this.actionDetail = `Research required technologies (${missingLabels}) or enable Free Build to begin.`;
-      this.actionThought = `Unlocking ${missingLabels} keeps your survival tech progression authentic before Autopilot builds.`;
-      syncTutorialAutopilotEngineState(this.engine, true);
-      const snap = this.getSnapshot();
-      this.host.onSnapshotChanged?.(snap);
-      return snap;
-    }
-
-    // 3. Plan the target system
+    // 2. Tutorials build unrestricted without requiring tech unlocks or mutating unlockedTechs.
+    // Plan the target system directly.
     const planned = this.buildPlanAndActions();
     if (!planned.ok) {
       this.status = 'blocked';
@@ -666,32 +620,7 @@ export class CapytorioSystemsTutorialRunner implements CapytorioAutopilotRunner 
     }
     const safeDt = Number.isFinite(dtSeconds) && dtSeconds > 0 ? Math.min(dtSeconds, 0.25) : 0.05;
 
-    // 1. Tech gate check: hold safely with ZERO illegal placements until techs unlock or freeBuildMode enabled
-    if (this.awaitingTech) {
-      const missing = this.getMissingRequiredTechs();
-      if (missing.length > 0) {
-        if (this.autoQueuePrereqsActive && !this.engine.getActiveTechId()) {
-          this.queueSciencePrereqs();
-        }
-        return this.getSnapshot();
-      }
-      // Techs unlocked! Transition into planning & execution cleanly
-      this.awaitingTech = false;
-      this.autoQueuePrereqsActive = false;
-      const planned = this.buildPlanAndActions();
-      if (!planned.ok) {
-        this.status = 'blocked';
-        this.blockedReason = planned.blockedReason;
-        this.actionDetail = planned.blockedReason;
-        syncTutorialAutopilotEngineState(this.engine, false);
-        this.emitSnapshot();
-        return this.getSnapshot();
-      }
-      this.host.onPhaseAdvanced?.(0, PHASE_TITLES_BY_KIND[this.kind][0]);
-      this.emitSnapshot();
-    }
-
-    // 2. Execute queued construction / setup actions with hero navigation & speed pacing
+    // 1. Execute queued construction / setup actions with hero navigation & speed pacing
     if (this.actionIndex < this.actions.length) {
       this.actionCooldownSec = Math.max(0, this.actionCooldownSec - computeTutorialActionCooldownDt(safeDt, this.speed));
       if (this.actionCooldownSec > 0) {
@@ -707,6 +636,14 @@ export class CapytorioSystemsTutorialRunner implements CapytorioAutopilotRunner 
             this.phaseIndex,
             PHASE_TITLES_BY_KIND[this.kind][this.phaseIndex] ?? ''
           );
+          const phaseHold = computeTutorialReadingHoldSec('new_phase', this.speed);
+          if (phaseHold > 0) {
+            this.actionCooldownSec = phaseHold;
+            this.actionDetail = act.label;
+            this.actionThought = act.thought;
+            this.emitSnapshot();
+            return this.getSnapshot();
+          }
         }
         this.targetBeacon = { gx: act.targetGx, gz: act.targetGz, kind: 'build' };
         this.actionDetail = act.label;
@@ -773,6 +710,7 @@ export class CapytorioSystemsTutorialRunner implements CapytorioAutopilotRunner 
       const b = act.build;
       const existing = this.engine.getMachineAt(b.gx, b.gz);
       if (existing && (existing.variantItemId === b.toolId || existing.type === b.machineType)) {
+        existing.tutorialRecipeBypass = true;
         if (b.recipeId && existing.recipeId !== b.recipeId) {
           withTutorialFreeBuild(this.engine, () => {
             this.engine.setAssemblerRecipeAt(existing.gx, existing.gz, b.recipeId!);

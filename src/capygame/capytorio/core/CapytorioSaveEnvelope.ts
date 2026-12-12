@@ -128,6 +128,7 @@ export interface CapytorioSerializedMachine {
   fluidBoxes?: CapytorioFluidBoxState[];
   siloState?: CapytorioRocketSiloState;
   orbitalRequests?: CapytorioOrbitalRequest[];
+  tutorialRecipeBypass?: boolean;
   inputBuffer?: Partial<Record<CapytorioItemId, number>>;
   outputBuffer?: Partial<Record<CapytorioItemId, number>>;
   scienceDrainRemainder?: number;

@@ -40,14 +40,17 @@ import {
   type StarterTutorialStatus,
   type StarterTutorialTargetBeacon,
   type StarterTutorialWalkTarget,
+  type TutorialBuildFootprint,
 } from '../CapytorioTutorialRunnerCore';
 import {
   canPlaceDryRect,
+  computeMachineSizeForDir,
   isRectAvailable,
   tileKey,
   type GridCoord,
   type PlannedMachineBuild,
 } from '../CapytorioTutorialSpatialCore';
+import { isCapytorioMachineSolid } from '../../../engine/SurfaceCollisionMath';
 import { isCapytorioPlanetaryFluidVent } from '../CapytorioTutorialZonePlanner';
 
 // ============================================================================
@@ -633,6 +636,13 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
   private structuralCacheDirty = true;
   private verifyCheckAccumSec = 0;
   private verifyCheckPending = true;
+  private readonly buildFootprintScratch: TutorialBuildFootprint = {
+    gx: 0,
+    gz: 0,
+    w: 1,
+    h: 1,
+    isSolid: false,
+  };
 
   constructor(
     engine: CapytorioFactoryEngine,
@@ -747,17 +757,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
       return this.emitSnapshot(true);
     }
 
-    // Tech-gate check before placing any locked machines
-    const missingTechs = this.getMissingRequiredTechs();
-    if (missingTechs.length > 0) {
-      this.status = 'running';
-      this.awaitingTech = true;
-      this.actionDetail = `Research ${this.getTechGateTitle()} prerequisites to begin building on ${planetName}.`;
-      this.actionThought = `Unlock the required technologies in the Tech Tree (T) or click Queue Prereqs.`;
-      syncTutorialAutopilotEngineState(this.engine, true);
-      return this.emitSnapshot(true);
-    }
-
+    // Tutorials build unrestricted without requiring tech unlocks or mutating unlockedTechs.
     return this.planAndBeginRunning();
   }
 
@@ -798,21 +798,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
     const safeDt = Number.isFinite(dtSeconds) ? Math.max(0, Math.min(0.25, dtSeconds)) : 0;
     if (safeDt <= 0) return;
 
-    // 1. Tech-gate polling (zero idle snapshot storm)
-    if (this.awaitingTech) {
-      const missing = this.getMissingRequiredTechs();
-      if (missing.length === 0) {
-        this.awaitingTech = false;
-        this.autoQueuePrereqsActive = false;
-        return this.planAndBeginRunning();
-      }
-      if (this.autoQueuePrereqsActive) {
-        this.queueSciencePrereqs();
-      }
-      return;
-    }
-
-    // 2. Execute planned build actions
+    // 1. Execute planned build actions with hero walking & reading holds
     if (this.actionIndex < this.actions.length) {
       if (this.actionCooldownSec > 0) {
         this.actionCooldownSec -= computeTutorialActionCooldownDt(safeDt, this.speed);
@@ -827,12 +813,45 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
           this.phaseIndex,
           titles[this.phaseIndex] ?? `Phase ${this.phaseIndex + 1}`
         );
+        const phaseHold = computeTutorialReadingHoldSec('new_phase', this.speed);
+        if (phaseHold > 0) {
+          this.actionCooldownSec = phaseHold;
+          this.actionDetail = act.label;
+          this.actionThought = act.thought;
+          return this.emitSnapshot(false);
+        }
       }
 
       this.actionDetail = act.label;
       this.actionThought = act.thought;
-      if (typeof act.gx === 'number' && typeof act.gz === 'number') {
-        this.targetBeacon = { gx: act.gx, gz: act.gz, kind: 'build' };
+      const targetGx = act.build ? act.build.gx : act.gx;
+      const targetGz = act.build ? act.build.gz : act.gz;
+      if (typeof targetGx === 'number' && typeof targetGz === 'number') {
+        this.targetBeacon = { gx: targetGx, gz: targetGz, kind: 'build' };
+        // Walk the Capybara physically to each outer-planet build site (fast-paths at 4x speed)
+        if (this.speed < 4 && (act.kind === 'place_machine' || act.kind === 'place_overlay')) {
+          let fp: TutorialBuildFootprint | null = null;
+          if (act.kind === 'place_machine' && act.build) {
+            const size = computeMachineSizeForDir(
+              act.build.machineType,
+              act.build.dir,
+              act.build.toolId
+            );
+            this.buildFootprintScratch.gx = act.build.gx;
+            this.buildFootprintScratch.gz = act.build.gz;
+            this.buildFootprintScratch.w = size.w;
+            this.buildFootprintScratch.h = size.h;
+            this.buildFootprintScratch.isSolid = isCapytorioMachineSolid(
+              act.build.machineType,
+              act.build.toolId
+            );
+            fp = this.buildFootprintScratch;
+          }
+          const near = this.navigator.ensureHeroNear(targetGx, targetGz, 10, undefined, fp);
+          if (!near) {
+            return this.emitSnapshot(false);
+          }
+        }
       }
 
       this.undoJournal.beginActionBatch();

@@ -26,6 +26,7 @@ import {
   isLandingPadApron,
   reserveRect,
   tileKey,
+  withTutorialFreeBuild,
   type GridCoord,
 } from './CapytorioTutorialSpatialCore';
 import { getMainGridNodes } from './CapytorioTutorialRouters';
@@ -708,8 +709,6 @@ export function buildOrbitalWhiteSciencePlatform(
   platformEngine: CapytorioFactoryEngine,
   placeFoundationFn?: (gx: number, gz: number) => boolean
 ): OrbitalWhiteScienceBuildReport {
-  const prevFree = platformEngine.freeBuildMode;
-  platformEngine.freeBuildMode = true;
   let foundationsPlaced = 0;
   let solarPanelsPlaced = 0;
   let collectorsPlaced = 0;
@@ -718,7 +717,7 @@ export function buildOrbitalWhiteSciencePlatform(
   let assemblersPlaced = 0;
   let insertersPlaced = 0;
 
-  try {
+  return withTutorialFreeBuild(platformEngine, () => {
     const placeTile = (gx: number, gz: number): boolean => {
       if (placeFoundationFn) {
         return placeFoundationFn(gx, gz);
@@ -871,7 +870,5 @@ export function buildOrbitalWhiteSciencePlatform(
       assemblersPlaced,
       insertersPlaced,
     };
-  } finally {
-    platformEngine.freeBuildMode = prevFree;
-  }
+  });
 }
