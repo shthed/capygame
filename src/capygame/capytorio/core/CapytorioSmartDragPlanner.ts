@@ -15,11 +15,11 @@
  */
 
 import {
-  CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN,
   CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN,
   type CapytorioDirection,
   type CapytorioItemId,
 } from './CapytorioData';
+import { getBeltTierSpecById } from './CapytorioBeltTiers';
 import {
   computeSmartBeltDragSteps,
   isCapytorioBeltToolId,
@@ -86,37 +86,16 @@ export function resolveSmartDragUndergroundMapping(
       maxCenterSpan: CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN,
     };
   }
-  if (toolId === 'belt' || toolId === 'transport_belt') {
-    return {
-      kind: 'belt',
-      straightToolId: 'transport_belt',
-      undergroundToolId: 'underground_belt',
-      maxCenterSpan: CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN.underground_belt,
-    };
-  }
-  if (toolId === 'fast_transport_belt') {
-    return {
-      kind: 'belt',
-      straightToolId: 'fast_transport_belt',
-      undergroundToolId: 'fast_underground_belt',
-      maxCenterSpan: CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN.fast_underground_belt,
-    };
-  }
-  if (toolId === 'express_transport_belt') {
-    return {
-      kind: 'belt',
-      straightToolId: 'express_transport_belt',
-      undergroundToolId: 'express_underground_belt',
-      maxCenterSpan: CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN.express_underground_belt,
-    };
-  }
-  if (toolId === 'turbo_transport_belt') {
-    return {
-      kind: 'belt',
-      straightToolId: 'turbo_transport_belt',
-      undergroundToolId: 'turbo_underground_belt',
-      maxCenterSpan: CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN.turbo_underground_belt,
-    };
+  if (toolId === 'belt' || isCapytorioBeltToolId(toolId)) {
+    const spec = getBeltTierSpecById(toolId);
+    if (spec) {
+      return {
+        kind: 'belt',
+        straightToolId: spec.beltToolId,
+        undergroundToolId: spec.undergroundToolId,
+        maxCenterSpan: spec.maxCenterSpan,
+      };
+    }
   }
   return null;
 }

@@ -207,9 +207,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.124.1';
+      : '1.124.2';
   } catch {
-    return '1.124.1';
+    return '1.124.2';
   }
 })();
 
@@ -352,6 +352,8 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/capytorio/core/CapytorioCraftingQueue') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioLogisticsMath') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioBeltConnectivity') ||
+            norm.includes('/src/capygame/capytorio/core/CapytorioMinHeap') ||
+            norm.includes('/src/capygame/capytorio/core/CapytorioBeltTiers') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioSmartDragPlanner') ||
             norm.includes('/src/capygame/capytorio/core/CapytorioSmartDragController')
           ) {
@@ -560,6 +562,8 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/capytorio/core/CapytorioSmartDragController.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioLogisticsMath.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioBeltConnectivity.ts') ||
+              norm.includes('/src/capygame/capytorio/core/CapytorioMinHeap.ts') ||
+              norm.includes('/src/capygame/capytorio/core/CapytorioBeltTiers.ts') ||
               norm.includes('/src/capygame/capytorio/core/CapytorioCraftingQueue.ts')
             ) {
               return 'feature-capytorio-networks';

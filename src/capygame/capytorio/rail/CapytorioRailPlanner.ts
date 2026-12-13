@@ -13,6 +13,7 @@
  */
 
 import type { CapytorioItemId } from '../core/CapytorioData';
+import { ObjectMinHeap } from '../core/CapytorioMinHeap';
 import type {
   CapytorioRailNetworkHandle,
   CapytorioRailPlannerContext,
@@ -53,52 +54,7 @@ interface AStarNode {
   readonly viaRamp: { gx: number; gz: number; dir16: number } | null;
 }
 
-class MinHeap {
-  private readonly items: AStarNode[] = [];
-
-  public get size(): number {
-    return this.items.length;
-  }
-
-  public push(node: AStarNode): void {
-    const arr = this.items;
-    arr.push(node);
-    let idx = arr.length - 1;
-    while (idx > 0) {
-      const parentIdx = (idx - 1) >> 1;
-      if (arr[parentIdx].f <= arr[idx].f) break;
-      const tmp = arr[parentIdx];
-      arr[parentIdx] = arr[idx];
-      arr[idx] = tmp;
-      idx = parentIdx;
-    }
-  }
-
-  public pop(): AStarNode | undefined {
-    const arr = this.items;
-    if (arr.length === 0) return undefined;
-    const top = arr[0];
-    const last = arr.pop()!;
-    if (arr.length > 0) {
-      arr[0] = last;
-      let idx = 0;
-      const len = arr.length;
-      while (true) {
-        const left = (idx << 1) + 1;
-        const right = left + 1;
-        let smallest = idx;
-        if (left < len && arr[left].f < arr[smallest].f) smallest = left;
-        if (right < len && arr[right].f < arr[smallest].f) smallest = right;
-        if (smallest === idx) break;
-        const tmp = arr[idx];
-        arr[idx] = arr[smallest];
-        arr[smallest] = tmp;
-        idx = smallest;
-      }
-    }
-    return top;
-  }
-}
+const _scratchRailOpenHeap = new ObjectMinHeap<AStarNode>(256);
 
 function stateKey(gx: number, gz: number, dir16: number, elevated: boolean): string {
   return `${gx},${gz},${dir16},${elevated ? 1 : 0}`;
@@ -529,7 +485,8 @@ export class CapytorioRailPlanner implements CapytorioRailPlannerHandle {
         ? Math.min(20000, Math.floor(ctx.maxSteps))
         : DEFAULT_MAX_STEPS;
 
-    const open = new MinHeap();
+    const open = _scratchRailOpenHeap;
+    open.reset();
     const bestG = new Map<string, number>();
 
     const heuristic = (nx: number, nz: number, ndir: number, nelev: boolean): number => {
@@ -557,9 +514,6 @@ export class CapytorioRailPlanner implements CapytorioRailPlannerHandle {
       viaPiece: null,
       viaRamp: null,
     };
-    open.push(startNode);
-    bestG.set(startNode.key, 0);
-
     let goalNode: AStarNode | null = null;
     let bestFallbackNode: AStarNode | null = null;
     let bestFallbackDistSq = Infinity;
@@ -569,125 +523,140 @@ export class CapytorioRailPlanner implements CapytorioRailPlannerHandle {
     // (< 2 tiles so straight 2-tile runs always hit the exact target tile while curved free-heading allows 1-tile parity)
     const exactGoalDistSq = desiredEndDir !== undefined ? 0.01 : 2.25;
 
-    while (open.size > 0 && expanded < maxSteps) {
-      const curr = open.pop()!;
-      const knownG = bestG.get(curr.key);
-      if (knownG !== undefined && curr.g > knownG + 1e-6) continue;
-      expanded++;
+    try {
+      open.push(startNode, startNode.f);
+      bestG.set(startNode.key, 0);
 
-      const dgxGoal = goalGx - curr.gx;
-      const dgzGoal = goalGz - curr.gz;
-      const distSq = dgxGoal * dgxGoal + dgzGoal * dgzGoal;
-      const headingOk = desiredEndDir === undefined || curr.dir16 === desiredEndDir;
+      while (open.size > 0 && expanded < maxSteps) {
+        const curr = open.pop()!;
+        const knownG = bestG.get(curr.key);
+        if (knownG !== undefined && curr.g > knownG + 1e-6) continue;
+        expanded++;
 
-      if (curr.elevated === targetElev && headingOk && distSq <= exactGoalDistSq) {
-        goalNode = curr;
-        break;
-      }
+        const dgxGoal = goalGx - curr.gx;
+        const dgzGoal = goalGz - curr.gz;
+        const distSq = dgxGoal * dgxGoal + dgzGoal * dgzGoal;
+        const headingOk = desiredEndDir === undefined || curr.dir16 === desiredEndDir;
 
-      if (curr.elevated === targetElev && headingOk && distSq < bestFallbackDistSq && curr.parent !== null) {
-        bestFallbackDistSq = distSq;
-        bestFallbackNode = curr;
-      }
-
-      // Generate Factorio 2.1 piece transitions: Straight, Curve Right (+1), Curve Left (-1)
-      const transitions: Array<number | undefined> = [
-        undefined,
-        (curr.dir16 + 1) & 15,
-        (curr.dir16 + 15) & 15,
-      ];
-
-      for (let t = 0; t < 3; t++) {
-        const endDirOpt = transitions[t];
-        const tpl = getRailPieceTemplate(curr.dir16, endDirOpt);
-        const nx = curr.gx + tpl.dgx;
-        const nz = curr.gz + tpl.dgz;
-        if (nx < minX || nx > maxX || nz < minZ || nz > maxZ) continue;
-
-        const outDir = tpl.curveEndDir16 ?? tpl.dir16;
-        if (!curr.elevated && isPieceFootprintBlockedGround(curr.gx, curr.gz, curr.dir16, endDirOpt, ctx)) {
-          continue;
+        if (curr.elevated === targetElev && headingOk && distSq <= exactGoalDistSq) {
+          goalNode = curr;
+          break;
         }
 
-        const nKey = stateKey(nx, nz, outDir, curr.elevated);
-        const alreadyExists = ctx.railNetwork.hasEquivalentSegment(
-          curr.gx,
-          curr.gz,
-          curr.dir16,
-          curr.elevated,
-          endDirOpt
-        );
-        // Gentle smoothness weighting: prefer straight runs when aligned, smooth R=13 curves when turning
-        const turnPenalty = endDirOpt !== undefined ? 0.35 : tpl.kind === 'half_diagonal' ? 0.2 : 0;
-        const elevPenalty = curr.elevated && !targetElev ? 0.45 : 0;
-        const stepCost = alreadyExists
-          ? tpl.arcLengthTiles * 0.5
-          : tpl.arcLengthTiles + turnPenalty + elevPenalty;
-        const ng = curr.g + stepCost;
-        const prevBest = bestG.get(nKey);
-        if (prevBest !== undefined && ng >= prevBest - 1e-6) continue;
+        if (curr.elevated === targetElev && headingOk && distSq < bestFallbackDistSq && curr.parent !== null) {
+          bestFallbackDistSq = distSq;
+          bestFallbackNode = curr;
+        }
 
-        bestG.set(nKey, ng);
-        const piece: CapytorioRailPlannerPiece = {
-          gx: curr.gx,
-          gz: curr.gz,
-          dir16: curr.dir16,
-          elevated: curr.elevated,
-          kind: tpl.kind,
-          ...(tpl.curveEndDir16 !== undefined ? { curveEndDir16: tpl.curveEndDir16 } : {}),
-          railCost: tpl.itemCost,
-        };
-        open.push({
-          key: nKey,
-          gx: nx,
-          gz: nz,
-          dir16: outDir,
-          elevated: curr.elevated,
-          g: ng,
-          f: ng + heuristic(nx, nz, outDir, curr.elevated),
-          parent: curr,
-          viaPiece: piece,
-          viaRamp: null,
-        });
-      }
+        // Generate Factorio 2.1 piece transitions: Straight, Curve Right (+1), Curve Left (-1)
+        const transitions: Array<number | undefined> = [
+          undefined,
+          (curr.dir16 + 1) & 15,
+          (curr.dir16 + 15) & 15,
+        ];
 
-      // 4x16 Ramp transition (ground <-> elevated on cardinal headings)
-      if (ctx.elevatedRailUnlocked && isCardinalDir16(curr.dir16)) {
-        const { ux, uz } = getCardinalUnit(curr.dir16);
-        const nx = curr.gx + ux * CAPYTORIO_RAIL_RAMP_LENGTH_TILES;
-        const nz = curr.gz + uz * CAPYTORIO_RAIL_RAMP_LENGTH_TILES;
-        if (nx >= minX && nx <= maxX && nz >= minZ && nz <= maxZ) {
-          const nextElev = !curr.elevated;
-          // Ramp entity always stores its ground port & ground->elevated heading
-          const rampGx = curr.elevated ? nx : curr.gx;
-          const rampGz = curr.elevated ? nz : curr.gz;
-          const rampDir = curr.elevated ? oppositeDir16(curr.dir16) : curr.dir16;
+        for (let t = 0; t < 3; t++) {
+          const endDirOpt = transitions[t];
+          const tpl = getRailPieceTemplate(curr.dir16, endDirOpt);
+          const nx = curr.gx + tpl.dgx;
+          const nz = curr.gz + tpl.dgz;
+          if (nx < minX || nx > maxX || nz < minZ || nz > maxZ) continue;
 
-          const overlapsParentRamp =
-            curr.viaRamp !== null && curr.viaRamp.gx === rampGx && curr.viaRamp.gz === rampGz;
-          if (!overlapsParentRamp && !isRampFootprintBlocked(rampGx, rampGz, rampDir, ctx)) {
-            const nKey = stateKey(nx, nz, curr.dir16, nextElev);
-            const rampCost = CAPYTORIO_RAIL_RAMP_LENGTH_TILES + 2.5;
-            const ng = curr.g + rampCost;
-            const prevBest = bestG.get(nKey);
-            if (prevBest === undefined || ng < prevBest - 1e-6) {
-              bestG.set(nKey, ng);
-              open.push({
-                key: nKey,
-                gx: nx,
-                gz: nz,
-                dir16: curr.dir16,
-                elevated: nextElev,
-                g: ng,
-                f: ng + heuristic(nx, nz, curr.dir16, nextElev),
-                parent: curr,
-                viaPiece: null,
-                viaRamp: { gx: rampGx, gz: rampGz, dir16: rampDir },
-              });
+          const outDir = tpl.curveEndDir16 ?? tpl.dir16;
+          if (!curr.elevated && isPieceFootprintBlockedGround(curr.gx, curr.gz, curr.dir16, endDirOpt, ctx)) {
+            continue;
+          }
+
+          const nKey = stateKey(nx, nz, outDir, curr.elevated);
+          const alreadyExists = ctx.railNetwork.hasEquivalentSegment(
+            curr.gx,
+            curr.gz,
+            curr.dir16,
+            curr.elevated,
+            endDirOpt
+          );
+          // Gentle smoothness weighting: prefer straight runs when aligned, smooth R=13 curves when turning
+          const turnPenalty = endDirOpt !== undefined ? 0.35 : tpl.kind === 'half_diagonal' ? 0.2 : 0;
+          const elevPenalty = curr.elevated && !targetElev ? 0.45 : 0;
+          const stepCost = alreadyExists
+            ? tpl.arcLengthTiles * 0.5
+            : tpl.arcLengthTiles + turnPenalty + elevPenalty;
+          const ng = curr.g + stepCost;
+          const prevBest = bestG.get(nKey);
+          if (prevBest !== undefined && ng >= prevBest - 1e-6) continue;
+
+          bestG.set(nKey, ng);
+          const piece: CapytorioRailPlannerPiece = {
+            gx: curr.gx,
+            gz: curr.gz,
+            dir16: curr.dir16,
+            elevated: curr.elevated,
+            kind: tpl.kind,
+            ...(tpl.curveEndDir16 !== undefined ? { curveEndDir16: tpl.curveEndDir16 } : {}),
+            railCost: tpl.itemCost,
+          };
+          const nf = ng + heuristic(nx, nz, outDir, curr.elevated);
+          open.push(
+            {
+              key: nKey,
+              gx: nx,
+              gz: nz,
+              dir16: outDir,
+              elevated: curr.elevated,
+              g: ng,
+              f: nf,
+              parent: curr,
+              viaPiece: piece,
+              viaRamp: null,
+            },
+            nf
+          );
+        }
+
+        // 4x16 Ramp transition (ground <-> elevated on cardinal headings)
+        if (ctx.elevatedRailUnlocked && isCardinalDir16(curr.dir16)) {
+          const { ux, uz } = getCardinalUnit(curr.dir16);
+          const nx = curr.gx + ux * CAPYTORIO_RAIL_RAMP_LENGTH_TILES;
+          const nz = curr.gz + uz * CAPYTORIO_RAIL_RAMP_LENGTH_TILES;
+          if (nx >= minX && nx <= maxX && nz >= minZ && nz <= maxZ) {
+            const nextElev = !curr.elevated;
+            // Ramp entity always stores its ground port & ground->elevated heading
+            const rampGx = curr.elevated ? nx : curr.gx;
+            const rampGz = curr.elevated ? nz : curr.gz;
+            const rampDir = curr.elevated ? oppositeDir16(curr.dir16) : curr.dir16;
+
+            const overlapsParentRamp =
+              curr.viaRamp !== null && curr.viaRamp.gx === rampGx && curr.viaRamp.gz === rampGz;
+            if (!overlapsParentRamp && !isRampFootprintBlocked(rampGx, rampGz, rampDir, ctx)) {
+              const nKey = stateKey(nx, nz, curr.dir16, nextElev);
+              const rampCost = CAPYTORIO_RAIL_RAMP_LENGTH_TILES + 2.5;
+              const ng = curr.g + rampCost;
+              const prevBest = bestG.get(nKey);
+              if (prevBest === undefined || ng < prevBest - 1e-6) {
+                bestG.set(nKey, ng);
+                const nf = ng + heuristic(nx, nz, curr.dir16, nextElev);
+                open.push(
+                  {
+                    key: nKey,
+                    gx: nx,
+                    gz: nz,
+                    dir16: curr.dir16,
+                    elevated: nextElev,
+                    g: ng,
+                    f: nf,
+                    parent: curr,
+                    viaPiece: null,
+                    viaRamp: { gx: rampGx, gz: rampGz, dir16: rampDir },
+                  },
+                  nf
+                );
+              }
             }
           }
         }
       }
+    } finally {
+      open.reset();
     }
 
     // Allow close fallback within 2.5 tiles only when exact tile couldn't be hit within budget

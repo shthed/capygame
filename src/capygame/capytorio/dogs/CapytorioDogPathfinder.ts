@@ -12,6 +12,8 @@
  *   so smoothed paths never graze building corners, walls, or water.
  */
 
+import { IndexedMinHeap } from '../core/CapytorioMinHeap';
+
 export const DOG_PATH_TILE_SIZE = 2.5;
 export const DOG_PATH_MAX_WAYPOINTS = 64;
 
@@ -41,8 +43,7 @@ const _tileCacheClass = new Uint8Array(GRID_CELLS);
 const _gScore = new Float32Array(GRID_CELLS);
 const _fScore = new Float32Array(GRID_CELLS);
 const _parentCell = new Int32Array(GRID_CELLS);
-const _heapCell = new Int32Array(GRID_CELLS + 1);
-const _heapPos = new Int32Array(GRID_CELLS);
+const _dogHeap = new IndexedMinHeap(GRID_CELLS, _fScore);
 const _rawGx = new Int32Array(GRID_CELLS);
 const _rawGz = new Int32Array(GRID_CELLS);
 const _rawClass = new Uint8Array(GRID_CELLS);
@@ -81,47 +82,6 @@ function octileHeuristic(dx: number, dz: number): number {
   const minD = ax < az ? ax : az;
   const maxD = ax > az ? ax : az;
   return maxD + (DIAG_COST - 1) * minD;
-}
-
-function heapSwap(a: number, b: number): void {
-  const cellA = _heapCell[a];
-  const cellB = _heapCell[b];
-  _heapCell[a] = cellB;
-  _heapCell[b] = cellA;
-  _heapPos[cellB] = a;
-  _heapPos[cellA] = b;
-}
-
-function heapSiftUp(pos: number): void {
-  let i = pos;
-  while (i > 0) {
-    const parent = (i - 1) >> 1;
-    if (_fScore[_heapCell[i]] < _fScore[_heapCell[parent]]) {
-      heapSwap(i, parent);
-      i = parent;
-    } else {
-      break;
-    }
-  }
-}
-
-function heapSiftDown(pos: number, size: number): void {
-  let i = pos;
-  while (true) {
-    const left = (i << 1) + 1;
-    if (left >= size) break;
-    const right = left + 1;
-    let smallest = left;
-    if (right < size && _fScore[_heapCell[right]] < _fScore[_heapCell[left]]) {
-      smallest = right;
-    }
-    if (_fScore[_heapCell[smallest]] < _fScore[_heapCell[i]]) {
-      heapSwap(i, smallest);
-      i = smallest;
-    } else {
-      break;
-    }
-  }
 }
 
 function getCachedTileClass(
@@ -365,24 +325,16 @@ export function computeCapytorioDogPath(
   const startH = octileHeuristic(goalGx - startGx, goalGz - startGz);
   _fScore[startCell] = startH;
   _parentCell[startCell] = -1;
-  _heapCell[0] = startCell;
-  _heapPos[startCell] = 0;
-  let heapSize = 1;
+  _dogHeap.reset();
+  _dogHeap.push(startCell);
 
   let bestCell = startCell;
   let bestH = startH;
   let reachedGoal = false;
   let expansions = 0;
 
-  while (heapSize > 0 && expansions < MAX_ASTAR_EXPANSIONS) {
-    const current = _heapCell[0];
-    heapSize -= 1;
-    if (heapSize > 0) {
-      const last = _heapCell[heapSize];
-      _heapCell[0] = last;
-      _heapPos[last] = 0;
-      heapSiftDown(0, heapSize);
-    }
+  while (_dogHeap.size > 0 && expansions < MAX_ASTAR_EXPANSIONS) {
+    const current = _dogHeap.pop();
     _closedStamp[current] = stamp;
 
     if (current === goalCell) {
@@ -438,14 +390,7 @@ export function computeCapytorioDogPath(
           bestH = h;
           bestCell = nCell;
         }
-        if (!isSeen) {
-          _heapCell[heapSize] = nCell;
-          _heapPos[nCell] = heapSize;
-          heapSiftUp(heapSize);
-          heapSize += 1;
-        } else {
-          heapSiftUp(_heapPos[nCell]);
-        }
+        _dogHeap.pushOrDecrease(nCell, isSeen);
       }
     }
   }

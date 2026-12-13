@@ -12,6 +12,7 @@
  */
 
 import type { CapytorioDirection } from './CapytorioData';
+import { resolveUndergroundVariantItemId } from './CapytorioBeltTiers';
 import {
   CAPYTORIO_DIR_DX,
   CAPYTORIO_DIR_DZ,
@@ -197,7 +198,7 @@ export function isTunnelSpanSafe<T extends BeltConnectivityMachineView>(
       (!replaceableIds || !replaceableIds.has(occ.id)) &&
       occ.type === 'tunnel' &&
       occ.dir === dir &&
-      (occ.variantItemId ?? 'underground_belt') === undergroundToolId
+      resolveUndergroundVariantItemId(occ.variantItemId) === undergroundToolId
     ) {
       return false;
     }
@@ -213,7 +214,7 @@ export function isTunnelSpanSafe<T extends BeltConnectivityMachineView>(
       (!replaceableIds || !replaceableIds.has(pre.id)) &&
       pre.type === 'tunnel' &&
       pre.dir === dir &&
-      (pre.variantItemId ?? 'underground_belt') === undergroundToolId &&
+      resolveUndergroundVariantItemId(pre.variantItemId) === undergroundToolId &&
       getTunnelRole(pre) === 'input' &&
       !getTunnelPartner(pre)
     ) {
@@ -225,7 +226,7 @@ export function isTunnelSpanSafe<T extends BeltConnectivityMachineView>(
       (!replaceableIds || !replaceableIds.has(post.id)) &&
       post.type === 'tunnel' &&
       post.dir === dir &&
-      (post.variantItemId ?? 'underground_belt') === undergroundToolId &&
+      resolveUndergroundVariantItemId(post.variantItemId) === undergroundToolId &&
       getTunnelRole(post) === 'output' &&
       !getTunnelPartner(post)
     ) {
