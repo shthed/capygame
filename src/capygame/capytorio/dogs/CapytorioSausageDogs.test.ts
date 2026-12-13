@@ -1220,7 +1220,7 @@ test('14. Version 7 serialize/hydrate round-trip standalone AND attached to real
   engineA.attachSausageDogModule(sysB);
   const savedState = engineA.serialize();
   assert.equal(savedState.format, 'capytorio-save-envelope');
-  assert.equal(savedState.schemaVersion, 1);
+  assert.equal(savedState.schemaVersion, 2);
   assert.ok(savedState.surfaces.capys_world.sausageDogs);
 
   const sysC = new CapytorioSausageDogSystem();

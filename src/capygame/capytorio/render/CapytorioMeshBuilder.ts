@@ -5190,6 +5190,16 @@ export class Capytorio3DRenderer {
       accumulatorGlowMat.dispose();
       delete group.userData.accumulatorGlowMat;
     }
+    const powerSwitchLedMat = group.userData.powerSwitchLedMat as THREE.Material | undefined;
+    if (powerSwitchLedMat && !powerSwitchLedMat.userData?.sharedAsset) {
+      powerSwitchLedMat.dispose();
+      delete group.userData.powerSwitchLedMat;
+    }
+    const speakerBeaconMat = group.userData.speakerBeaconMat as THREE.Material | undefined;
+    if (speakerBeaconMat && !speakerBeaconMat.userData?.sharedAsset) {
+      speakerBeaconMat.dispose();
+      delete group.userData.speakerBeaconMat;
+    }
   }
 
   private releaseMachineGroup(meshKey: string, group: THREE.Group): void {

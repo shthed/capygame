@@ -266,6 +266,7 @@ export class CapytorioDogMinerSystem {
     this.assignments.clear();
     this.heroLeashedDog = null;
     this.starterKennelSpawned = false;
+    this.rngState = 0x51a7f3c9;
     this.chunkActive.fill(0);
     this.droppedActive.fill(0);
     this.activeRippleChunkCount = 0;
@@ -280,8 +281,8 @@ export class CapytorioDogMinerSystem {
     x ^= x << 13;
     x ^= x >>> 17;
     x ^= x << 5;
-    this.rngState = x;
-    return ((x >>> 0) % 1000000) / 1000000;
+    this.rngState = x === 0 ? 0x51a7f3c9 : x;
+    return ((this.rngState >>> 0) % 1000000) / 1000000;
   }
 
   public getAssignment(machineId: number): CapytorioDogWorkerAssignment | undefined {
@@ -926,7 +927,7 @@ export class CapytorioDogMinerSystem {
 
   public serialize(): Pick<
     CapytorioBioSerializedState,
-    'dogWorkers' | 'heroLeashedDog' | 'starterKennelSpawned'
+    'dogWorkers' | 'heroLeashedDog' | 'starterKennelSpawned' | 'dogMinerRngState'
   > {
     const dogWorkers: NonNullable<CapytorioBioSerializedState['dogWorkers']> = [];
     for (const a of this.assignments.values()) {
@@ -944,19 +945,31 @@ export class CapytorioDogMinerSystem {
         bandanaColorHex: a.bandanaColorHex,
       });
     }
+    const rngVal = this.rngState >>> 0;
     return {
       dogWorkers,
       heroLeashedDog: this.heroLeashedDog ? { ...this.heroLeashedDog } : null,
       starterKennelSpawned: this.starterKennelSpawned,
+      ...(rngVal !== 0x51a7f3c9 ? { dogMinerRngState: rngVal } : {}),
     };
   }
 
   public hydrate(
-    raw: Pick<CapytorioBioSerializedState, 'dogWorkers' | 'heroLeashedDog' | 'starterKennelSpawned'>
+    raw: Pick<
+      CapytorioBioSerializedState,
+      'dogWorkers' | 'heroLeashedDog' | 'starterKennelSpawned' | 'dogMinerRngState'
+    >
   ): void {
     this.reset();
     if (!raw) return;
     this.starterKennelSpawned = Boolean(raw.starterKennelSpawned);
+    if (
+      typeof raw.dogMinerRngState === 'number' &&
+      Number.isFinite(raw.dogMinerRngState) &&
+      (raw.dogMinerRngState >>> 0) !== 0
+    ) {
+      this.rngState = raw.dogMinerRngState >>> 0;
+    }
     if (raw.heroLeashedDog && typeof raw.heroLeashedDog.dogId === 'number') {
       this.heroLeashedDog = { ...raw.heroLeashedDog };
     }

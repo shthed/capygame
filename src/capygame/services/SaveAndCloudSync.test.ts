@@ -842,7 +842,7 @@ test('Off-thread Factory Save Worker pipeline: prebaked JSON assembly, IDB overf
   const shellJson = JSON.stringify({ coins: 42, dna: 7 });
   const factoryJson = JSON.stringify({
     format: 'capytorio-save-envelope',
-    schemaVersion: 1,
+    schemaVersion: 2,
     universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
     player: { pocketItems: {}, unlockedTechs: [], activeTechId: null, techDelivered: {}, rocketLaunches: 0, totalProduced: 0, score: 0 },
     surfaces: { capys_world: { surfaceId: 'capys_world', mapGen: { seed: 1 }, machines: [{ id: 1, type: 'belt' }] } },
@@ -856,12 +856,12 @@ test('Off-thread Factory Save Worker pipeline: prebaked JSON assembly, IDB overf
   assert.equal(parsed.coins, 42);
   assert.equal(parsed.dna, 7);
   assert.equal(parsed.capytorioFactory.format, 'capytorio-save-envelope');
-  assert.equal(parsed.capytorioFactory.schemaVersion, 1);
+  assert.equal(parsed.capytorioFactory.schemaVersion, 2);
   assert.equal(parsed.capytorioFactory.surfaces.capys_world.machines.length, 1);
 
   // Empty shell edge case
   const fromEmpty = ProgressionService.assembleStatsJsonWithPrebakedFactory('{}', factoryJson);
-  assert.equal(JSON.parse(fromEmpty).capytorioFactory.schemaVersion, 1);
+  assert.equal(JSON.parse(fromEmpty).capytorioFactory.schemaVersion, 2);
 
   // 2. End-to-end off-thread save staging (below threshold inline + above threshold IDB overflow + multi-tab guard)
   const idbRecords = new Map<number, FactoryIdbRevisionRecord>();
@@ -911,7 +911,7 @@ test('Off-thread Factory Save Worker pipeline: prebaked JSON assembly, IDB overf
     // 2a. Small factory stays inline via prebaked assembly (no IDB write)
     const smallFactory = {
       format: 'capytorio-save-envelope',
-      schemaVersion: 1,
+      schemaVersion: 2,
       meta: { savedAtMs: 1000, totalMachineCount: 0, surfaceIds: ['capys_world'], requiredTiers: { rails: false, space: false, planets: [] } },
       universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
       player: { pocketItems: {}, unlockedTechs: [], activeTechId: null, techDelivered: {}, rocketLaunches: 0, totalProduced: 0, score: 0 },
@@ -940,7 +940,7 @@ test('Off-thread Factory Save Worker pipeline: prebaked JSON assembly, IDB overf
     const savedInline = JSON.parse(store.get('capy_game_save_v3')!);
     assert.equal(savedInline.coins, 555);
     assert.equal(savedInline.capytorioFactory.format, 'capytorio-save-envelope');
-    assert.equal(savedInline.capytorioFactory.schemaVersion, 1);
+    assert.equal(savedInline.capytorioFactory.schemaVersion, 2);
     assert.equal(savedInline.capytorioFactoryOverflow, undefined);
 
     // 2b. Large multi-surface factory overflows to IndexedDB off-thread and writes compact pointer with total multi-surface machineCount
@@ -957,7 +957,7 @@ test('Off-thread Factory Save Worker pipeline: prebaked JSON assembly, IDB overf
     ];
     const bigFactory = {
       format: 'capytorio-save-envelope',
-      schemaVersion: 1,
+      schemaVersion: 2,
       meta: { savedAtMs: 3000, totalMachineCount: 12, surfaceIds: ['capys_world', 'lava_world'], requiredTiers: { rails: false, space: false, planets: ['lava_world'] } },
       universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
       player: { pocketItems: { iron_ore: 99 }, unlockedTechs: [], activeTechId: null, techDelivered: {}, rocketLaunches: 0, totalProduced: 0, score: 0 },
@@ -1045,7 +1045,7 @@ test('Regression: non-factory saveStats preserves active capytorioFactory & newe
     // 1. Overflow a Capytorio megabase snapshot into IndexedDB
     const bigFactory = {
       format: 'capytorio-save-envelope',
-      schemaVersion: 1,
+      schemaVersion: 2,
       meta: { savedAtMs: 10_000, totalMachineCount: 14, surfaceIds: ['capys_world'], requiredTiers: { rails: false, space: false, planets: [] } },
       universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
       player: { pocketItems: {}, unlockedTechs: [], activeTechId: null, techDelivered: {}, rocketLaunches: 0, totalProduced: 0, score: 0 },
@@ -1144,7 +1144,7 @@ test('SaveStorageAnalyzer: reports exact byte breakdown by data type & compacts 
     // Seed verbose multi-surface Capytorio Envelope v1 save, legacy v2 save, pretty-printed procedural config, settings, ghost & stale IDB record
     const verboseFactory = {
       format: 'capytorio-save-envelope',
-      schemaVersion: 1,
+      schemaVersion: 2,
       meta: { savedAtMs: 1000, totalMachineCount: 13, surfaceIds: ['capys_world', 'lava_world'], requiredTiers: { rails: false, space: false, planets: ['lava_world'] } },
       universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
       player: {
@@ -1210,7 +1210,7 @@ test('SaveStorageAnalyzer: reports exact byte breakdown by data type & compacts 
       updatedAtMs: 1000,
       bytes: 200,
       machineCount: 1,
-      factoryJson: JSON.stringify({ format: 'capytorio-save-envelope', schemaVersion: 1, stale: 'x'.repeat(160) }),
+      factoryJson: JSON.stringify({ format: 'capytorio-save-envelope', schemaVersion: 2, stale: 'x'.repeat(160) }),
     });
 
     const before = await analyzeBrowserSaveStorageAsync();
@@ -1280,7 +1280,7 @@ test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B),
     // 1. Inline save with circuit wires using canonical machineIdA/machineIdB and altModeEnabled: false
     const inlineFactory = {
       format: 'capytorio-save-envelope',
-      schemaVersion: 1,
+      schemaVersion: 2,
       meta: { savedAtMs: 1000, totalMachineCount: 3, surfaceIds: ['capys_world'], requiredTiers: { rails: false, space: false, planets: [] } },
       universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
       player: {
@@ -1335,7 +1335,7 @@ test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B),
     const multiByteTag = '\u6c34'.repeat(24);
     const verboseIdbFactory = {
       format: 'capytorio-save-envelope',
-      schemaVersion: 1,
+      schemaVersion: 2,
       meta: { savedAtMs: 5000, totalMachineCount: 22, surfaceIds: ['capys_world', 'lava_world'], requiredTiers: { rails: false, space: false, planets: ['lava_world'] } },
       universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
       player: {
@@ -1466,7 +1466,7 @@ test('Regression: same-tab resetStats invalidates in-flight async IDB save so de
 
     const hugeFactory = {
       format: 'capytorio-save-envelope' as const,
-      schemaVersion: 1 as const,
+      schemaVersion: 2 as const,
       meta: { savedAtMs: 1000, totalMachineCount: 15, surfaceIds: ['capys_world'], requiredTiers: { rails: false, space: false, planets: [] } },
       universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' as const },
       player: {
@@ -1534,7 +1534,7 @@ test('Regression: concurrent other-tab IDB save during compaction is never overw
         // Tab B concurrently writes authoritative rev 7 to IDB and advances save meta before Tab A commits
         const tabBJson = JSON.stringify({
           format: 'capytorio-save-envelope',
-          schemaVersion: 1,
+          schemaVersion: 2,
           universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
           player: { pocketItems: {}, unlockedTechs: [], activeTechId: null, techDelivered: {}, rocketLaunches: 0, totalProduced: 0, score: 0 },
           surfaces: { capys_world: { surfaceId: 'capys_world', mapGen: { seed: 7 }, machines: [{ type: 'chest', gx: 9, gz: 9, dir: 0 }] } },
@@ -1572,7 +1572,7 @@ test('Regression: concurrent other-tab IDB save during compaction is never overw
 
     const verboseFactory = {
       format: 'capytorio-save-envelope',
-      schemaVersion: 1,
+      schemaVersion: 2,
       meta: { savedAtMs: 5000, totalMachineCount: 15, surfaceIds: ['capys_world'], requiredTiers: { rails: false, space: false, planets: [] } },
       universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
       player: {
@@ -1619,7 +1619,7 @@ test('Regression: concurrent other-tab IDB save during compaction is never overw
       updatedAtMs: 6000,
       bytes: 120,
       machineCount: 2,
-      factoryJson: JSON.stringify({ format: 'capytorio-save-envelope', schemaVersion: 1, tabB: true }),
+      factoryJson: JSON.stringify({ format: 'capytorio-save-envelope', schemaVersion: 2, tabB: true }),
     });
     env.store.set(
       'capy_game_save_v3',
@@ -1838,7 +1838,7 @@ test('Phase 2: Non-worker IDB overflow advances SAVE_META_KEY once matching poin
 
     const multiSurfaceEnvelope = {
       format: 'capytorio-save-envelope' as const,
-      schemaVersion: 1 as const,
+      schemaVersion: 2 as const,
       meta: {
         savedAtMs: 5000,
         totalMachineCount: 15,

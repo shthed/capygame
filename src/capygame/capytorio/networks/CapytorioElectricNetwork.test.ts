@@ -161,7 +161,7 @@ test('Factorio 7-minute Solar day/night curve and Accumulator 5 MJ charge/discha
   // Verify Envelope v1 save round-trip preserves accumulatorEnergyMj and rejects legacy v4/v5/v6/v7 saves
   const serialized = engine.serialize();
   assert.equal(serialized.format, 'capytorio-save-envelope');
-  assert.equal(serialized.schemaVersion, 1);
+  assert.equal(serialized.schemaVersion, 2);
   const accSaved = serialized.surfaces.capys_world.machines.find((m) => m.variantItemId === 'accumulator');
   assert.ok(accSaved && (accSaved.accumulatorEnergyMj ?? 0) > 0, 'Serialized Envelope v1 state must persist accumulatorEnergyMj');
 

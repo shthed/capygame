@@ -270,6 +270,7 @@ export interface CapytorioBioSerializedState {
   }>;
   heroLeashedDog?: CapytorioHeroLeashedDog | null;
   starterKennelSpawned?: boolean;
+  dogMinerRngState?: number;
 }
 
 export function isCapytorioDogPoweredVariant(

@@ -62,7 +62,7 @@ import type {
 } from '../sim/CapytorioFactoryEngine';
 
 export const CAPYTORIO_SAVE_ENVELOPE_FORMAT = 'capytorio-save-envelope' as const;
-export const CAPYTORIO_SAVE_ENVELOPE_VERSION = 1 as const;
+export const CAPYTORIO_SAVE_ENVELOPE_VERSION = 2 as const;
 
 export interface CapytorioSerializedBeltItem {
   item: CapytorioItemId;
@@ -85,6 +85,7 @@ export interface CapytorioSerializedMachine {
   gx: number;
   gz: number;
   dir: CapytorioDirection;
+  tunnelType?: 'input' | 'output';
   turretDir8?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
   turretMagShotsLeft?: number;
   turretLoadedAmmoKey?: CapytorioItemId;
@@ -96,8 +97,10 @@ export interface CapytorioSerializedMachine {
   splitterInputPriority?: CapytorioSplitterPriority;
   splitterOutputPriority?: CapytorioSplitterPriority;
   splitterFilterItem?: CapytorioItemId | null;
+  splitterFilterQuality?: CapytorioQualityId | null;
   inserterFilterMode?: CapytorioInserterFilterMode;
   inserterFilters?: CapytorioItemId[];
+  inserterFilterQualities?: Array<CapytorioQualityId | null>;
   inserterStackLimit?: number | null;
   inserterSpoilPriority?: 'none' | 'spoiled_first' | 'freshest_first';
   holdingItem?: CapytorioItemId | null;
@@ -129,8 +132,15 @@ export interface CapytorioSerializedMachine {
   siloState?: CapytorioRocketSiloState;
   orbitalRequests?: CapytorioOrbitalRequest[];
   tutorialRecipeBypass?: boolean;
+  pendingRecyclerSalvage?: Array<{
+    item: CapytorioItemId;
+    count: number;
+    quality: CapytorioQualityId;
+  }>;
   inputBuffer?: Partial<Record<CapytorioItemId, number>>;
   outputBuffer?: Partial<Record<CapytorioItemId, number>>;
+  craftProgress?: number;
+  productivityProgress?: number;
   scienceDrainRemainder?: number;
   scienceDrainByPack?: Partial<Record<CapytorioItemId, number>>;
   beltItems?: CapytorioSerializedBeltItem[];
@@ -198,6 +208,8 @@ export interface CapytorioSavedSpoilageState {
 export interface CapytorioSurfaceSnapshot {
   surfaceId: CapytorioSurfaceId;
   mapGen?: CapytorioMapGenConfig;
+  simRngState?: number;
+  daytimePhase01?: number;
   machines: CapytorioSerializedMachine[];
   circuitWires?: CircuitWireLink[];
   spilledItems?: CapytorioSerializedSpilledItem[];

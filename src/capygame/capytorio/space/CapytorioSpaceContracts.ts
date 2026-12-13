@@ -75,6 +75,7 @@ export interface CapytorioSpacePlatformSerialized {
   scheduleWaitElapsedSec?: number;
   solarSystemEdgeReached?: boolean;
   maxShatteredDistanceKm?: number;
+  rngState?: number;
 }
 
 export interface CapytorioSpacePlatformSnapshot {

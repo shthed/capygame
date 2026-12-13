@@ -526,7 +526,7 @@ test('Clean v6 save schema persists fluid levels/temperatures and cleanly discar
 
   const saved = engine.serialize();
   assert.equal(saved.format, 'capytorio-save-envelope', 'Serialized save must use Envelope v1 format');
-  assert.equal(saved.schemaVersion, 1, 'Serialized save schemaVersion must be 1');
+  assert.equal(saved.schemaVersion, 2, 'Serialized save schemaVersion must be 2');
 
   const restored = new CapytorioFactoryEngine();
   restored.hydrate(saved);

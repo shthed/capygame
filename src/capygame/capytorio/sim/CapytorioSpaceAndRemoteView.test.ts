@@ -634,7 +634,7 @@ test('Feature #13 & #14: Multi-surface v7 save round-trip, legacy v7 compatibili
   // Serialize full multi-surface universe in CapytorioSaveEnvelope v1
   const saved = universe.serializeUniverse();
   assert.equal(saved.format, 'capytorio-save-envelope');
-  assert.equal(saved.schemaVersion, 1);
+  assert.equal(saved.schemaVersion, 2);
   assert.equal(saved.universe.activeSurfaceId, 'capys_world');
   assert.ok(saved.surfaces[snapshot.surfaceId], 'Secondary Space Platform must serialize in surfaces map');
   assert.equal(saved.spacePlatforms?.length, 1);

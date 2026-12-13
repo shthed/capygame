@@ -274,13 +274,11 @@ export function createBackgroundSimWorkerRuntime(
       let checkpoints: CapytorioBgSurfaceCheckpoint[] | undefined;
       for (const entry of surfaces.values()) {
         activateWorkerTerrainForSurface(entry.surfaceId, entry.engine.getMapGenConfig());
-        if (typeof msg.solarOutput01 === 'number' && Number.isFinite(msg.solarOutput01)) {
-          entry.engine.solarOutput01 = msg.solarOutput01;
-        }
         // Sub-step in 0.1 s max quanta matching CapytorioFactoryEngine's stability clamp
         let rem = safeDt;
         while (rem > 1e-4) {
           const q = Math.min(0.1, rem);
+          entry.engine.advanceBackgroundDaylight(q);
           entry.engine.step(q);
           rem -= q;
         }

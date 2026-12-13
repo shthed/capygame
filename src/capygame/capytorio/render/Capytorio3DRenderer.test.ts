@@ -839,7 +839,7 @@ test('Factorio 2.1.26 Catalog Integrity: zero banned legacy names, zero duplicat
   // 5. Clean rejection of legacy version: 2..7 saves by BOTH shallow & full sanitizers + Envelope v1 acceptance
   const validEnv = freshEngine.serialize();
   assert.equal(validEnv.format, 'capytorio-save-envelope');
-  assert.equal(validEnv.schemaVersion, 1);
+  assert.equal(validEnv.schemaVersion, 2);
   assert.equal(
     sanitizeCapytorioStateShallow(validEnv),
     validEnv,
@@ -1363,4 +1363,45 @@ test('CapytorioFluidPipeRenderer dirty-caches static pipe matrices on stationary
     renderer.dispose();
   }
 });
+
+test('Capytorio3DRenderer disposes per-instance powerSwitchLedMat and speakerBeaconMat on teardown (NEW-3)', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+  assert.equal(engine.placeMachine('power_switch', 2, 0, 0).ok, true);
+  assert.equal(engine.placeMachine('programmable_speaker', 5, 0, 0).ok, true);
+
+  const renderer = new Capytorio3DRenderer();
+  let switchMatDisposed = false;
+  let speakerMatDisposed = false;
+  try {
+    renderer.sync(engine, CAPYTORIO_WORLD_ORIGIN_X, CAPYTORIO_WORLD_ORIGIN_Z, 0.016, 1.0, true);
+    const activeGroups = (
+      renderer as unknown as { activeMachineGroups: Map<number, THREE.Group> }
+    ).activeMachineGroups;
+    for (const grp of activeGroups.values()) {
+      const swMat = grp.userData.powerSwitchLedMat as THREE.Material | undefined;
+      if (swMat) {
+        const orig = swMat.dispose.bind(swMat);
+        swMat.dispose = () => {
+          switchMatDisposed = true;
+          orig();
+        };
+      }
+      const spMat = grp.userData.speakerBeaconMat as THREE.Material | undefined;
+      if (spMat) {
+        const orig = spMat.dispose.bind(spMat);
+        spMat.dispose = () => {
+          speakerMatDisposed = true;
+          orig();
+        };
+      }
+    }
+  } finally {
+    renderer.dispose();
+  }
+  assert.equal(switchMatDisposed, true, 'power_switch per-instance powerSwitchLedMat must be disposed');
+  assert.equal(speakerMatDisposed, true, 'programmable_speaker per-instance speakerBeaconMat must be disposed');
+});
+
 

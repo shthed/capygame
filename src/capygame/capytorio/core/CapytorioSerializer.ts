@@ -195,6 +195,10 @@ export interface CapytorioSerializerHost {
   registerMachineOccupancy(m: CapytorioMachine): void;
   getMapGenConfig(): CapytorioMapGenConfig;
   setMapGenConfig(config: CapytorioMapGenConfig): void;
+  getSimRngState?(): number;
+  setSimRngState?(state: number): void;
+  getDaytimePhase01?(): number;
+  setDaytimePhase01?(phase01: number): void;
   serializeRails?(): CapytorioRailsSerializedData | undefined;
   serializeVehicles?(): CapytorioVehiclesSerializedData | undefined;
   serializeSausageDogs?(): CapytorioSausageDogsSerializedData | undefined;
@@ -213,7 +217,6 @@ export interface CapytorioSerializerHost {
   ): void;
   hydrateSpoilageState?(
     data: CapytorioSavedSpoilageState | undefined,
-    legacyFreshnessBuckets: ReadonlyArray<[string, number]> | undefined,
     machineIdMap: ReadonlyMap<number, number>
   ): void;
   markHydratedAndRecomputePower(): void;
@@ -309,8 +312,10 @@ export function serializeCapytorioSurfaceSnapshot(
     }
   }
 
+  const sortedMachines = Array.from(host.machines.values()).sort((a, b) => a.id - b.id);
   const machinesOut: CapytorioSerializedMachine[] = [];
-  for (const m of host.machines.values()) {
+  for (let mi = 0; mi < sortedMachines.length; mi++) {
+    const m = sortedMachines[mi];
     const starterVariant = CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type];
     const resolvedVariant = m.variantItemId ?? starterVariant;
     const defaultTierMult = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[resolvedVariant]?.tierMult ?? 1.0;
@@ -385,6 +390,16 @@ export function serializeCapytorioSurfaceSnapshot(
       ...(m.recipeId ? { recipeId: m.recipeId } : {}),
       ...(m.recipeQuality && m.recipeQuality !== 'normal' ? { recipeQuality: m.recipeQuality } : {}),
       ...(m.quality && m.quality !== 'normal' ? { quality: m.quality } : {}),
+      ...(typeof m.craftProgress === 'number' &&
+      Number.isFinite(m.craftProgress) &&
+      m.craftProgress > 0
+        ? { craftProgress: Math.max(0, Math.min(10, m.craftProgress)) }
+        : {}),
+      ...(typeof m.productivityProgress === 'number' &&
+      Number.isFinite(m.productivityProgress) &&
+      m.productivityProgress > 0
+        ? { productivityProgress: Math.max(0, Math.min(10, m.productivityProgress)) }
+        : {}),
       ...(m.scienceDrainRemainder && m.scienceDrainRemainder > 0.001
         ? { scienceDrainRemainder: +Math.max(0, Math.min(1, m.scienceDrainRemainder)).toFixed(3) }
         : {}),
@@ -645,9 +660,17 @@ export function serializeCapytorioSurfaceSnapshot(
         }))
       : undefined;
   const isSpacePlatform = resolvedSurfaceId.startsWith('space_platform');
+  const simRngState = host.getSimRngState?.();
+  const daytimePhase01 = host.getDaytimePhase01?.();
   return {
     surfaceId: resolvedSurfaceId,
     ...(isSpacePlatform ? {} : { mapGen: cloneCapytorioMapGenConfig(host.getMapGenConfig()) }),
+    ...(typeof simRngState === 'number' && Number.isFinite(simRngState)
+      ? { simRngState: simRngState >>> 0 }
+      : {}),
+    ...(!isSpacePlatform && typeof daytimePhase01 === 'number' && Number.isFinite(daytimePhase01)
+      ? { daytimePhase01: Math.round((((daytimePhase01 % 1) + 1) % 1) * 1e6) / 1e6 }
+      : {}),
     machines: machinesOut,
     ...(circuitWiresOut ? { circuitWires: circuitWiresOut } : {}),
     ...(spilledOut ? { spilledItems: spilledOut } : {}),
@@ -1318,6 +1341,12 @@ export function hydrateCapytorioSurfaceSnapshot(
   if (raw.mapGen && typeof raw.mapGen === 'object') {
     host.setMapGenConfig(sanitizeCapytorioMapGenConfig(raw.mapGen));
   }
+  if (typeof raw.simRngState === 'number' && Number.isFinite(raw.simRngState)) {
+    host.setSimRngState?.(raw.simRngState);
+  }
+  if (typeof raw.daytimePhase01 === 'number' && Number.isFinite(raw.daytimePhase01)) {
+    host.setDaytimePhase01?.(raw.daytimePhase01);
+  }
   host.machines.clear();
   host.occupancyGrid.clear();
   host.spilledItems.length = 0;
@@ -1614,8 +1643,14 @@ export function hydrateCapytorioSurfaceSnapshot(
         recipeId: cleanRecipeId,
         quality: cleanQuality,
         recipeQuality: cleanRecipeQuality,
-        craftProgress: 0,
-        productivityProgress: 0,
+        craftProgress:
+          typeof sm.craftProgress === 'number' && Number.isFinite(sm.craftProgress)
+            ? Math.max(0, Math.min(10, sm.craftProgress))
+            : 0,
+        productivityProgress:
+          typeof sm.productivityProgress === 'number' && Number.isFinite(sm.productivityProgress)
+            ? Math.max(0, Math.min(10, sm.productivityProgress))
+            : 0,
         fuelTimer:
           typeof sm.fuelTimer === 'number' && Number.isFinite(sm.fuelTimer) && sm.fuelTimer > 0
             ? Math.min(3600, sm.fuelTimer)
@@ -1939,11 +1974,7 @@ export function hydrateCapytorioSurfaceSnapshot(
     }
   }
 
-  host.hydrateSpoilageState?.(
-    raw.spoilageState,
-    raw.planetExtensions?.swampWorld?.freshnessBuckets,
-    serializedMachineIdMap
-  );
+  host.hydrateSpoilageState?.(raw.spoilageState, serializedMachineIdMap);
 
   if (host.circuitNetwork) {
     host.circuitNetwork.clearAllWires();

@@ -153,6 +153,43 @@ export function createSpacePlatformSurfaceProperties(
   };
 }
 
+/**
+ * Pure Factorio diurnal solar multiplier [0..1] from normalized surface daytime phase [0..1)
+ * where 0.0 = midnight (00:00), 0.25 = dawn end (06:00), 0.5 = midday (12:00), 0.75 = dusk start (18:00).
+ * Matches `computeFactorioSolarOutput01(phase01 * 24)` identically with zero DOM/Three.js dependencies.
+ */
+export function computeSurfaceSolarOutput01FromPhase(daytimePhase01: number): number {
+  const safe = Number.isFinite(daytimePhase01) ? daytimePhase01 : 0.5;
+  const p = ((safe % 1) + 1) % 1;
+  if (p >= 0.25 && p < 0.75) {
+    return 1.0;
+  }
+  if (p >= 0.75 && p < 0.95) {
+    return 1.0 - (p - 0.75) / 0.2;
+  }
+  if (p >= 0.05 && p < 0.25) {
+    return (p - 0.05) / 0.2;
+  }
+  return 0.0;
+}
+
+/**
+ * Advances a planetary surface's normalized daytime phase [0..1) by `dtSec` according to its
+ * canonical `dayNightCycleSec`. Surfaces with `dayNightCycleSec <= 0` (Space Platforms) stay at 0.5.
+ */
+export function advanceSurfaceDaytimePhase01(
+  phase01: number,
+  dtSec: number,
+  dayNightCycleSec: number
+): number {
+  if (!Number.isFinite(dayNightCycleSec) || dayNightCycleSec <= 0) {
+    return 0.5;
+  }
+  const base = Number.isFinite(phase01) ? phase01 : 0.5;
+  const safeDt = Number.isFinite(dtSec) && dtSec > 0 ? dtSec : 0;
+  return (((base + safeDt / dayNightCycleSec) % 1) + 1) % 1;
+}
+
 export interface CapytorioSurfaceSummary {
   surfaceId: CapytorioSurfaceId;
   properties: CapytorioSurfaceProperties;

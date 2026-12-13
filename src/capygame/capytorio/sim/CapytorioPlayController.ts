@@ -8280,6 +8280,10 @@ export class CapytorioPlayController {
     // space_platform_* retains its constant orbital solar multiplier.
     if (!this.host.capytorioEngine.surfaceId.startsWith('space_platform')) {
       this.host.capytorioEngine.solarOutput01 = this.host.worldEnv?.getSolarOutput01() ?? 1.0;
+      const envHours = (this.host.worldEnv as { timeOfDayHours?: number } | null)?.timeOfDayHours;
+      if (typeof envHours === 'number' && Number.isFinite(envHours)) {
+        this.host.capytorioEngine.daytimePhase01 = (((envHours / 24) % 1) + 1) % 1;
+      }
     }
     this.host.capytorioEngine.ufoDockedOnLandingPad =
       !this.host.capytorioEngine.surfaceId.startsWith('space_platform') &&

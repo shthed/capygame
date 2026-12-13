@@ -342,7 +342,7 @@ test('Non-Capys World surfaces disable Capys World Meadow Sausage Dogs and v7 hy
   assert.ok(dogSystem.getActiveDogs().length >= 1);
   const saved = engine.serialize();
   assert.equal(saved.format, 'capytorio-save-envelope');
-  assert.equal(saved.schemaVersion, 1);
+  assert.equal(saved.schemaVersion, 2);
   assert.ok(
     saved.surfaces.capys_world.sausageDogs && saved.surfaces.capys_world.sausageDogs.dogs.length >= 1,
     'Envelope v1 save persists active Sausage Dogs'

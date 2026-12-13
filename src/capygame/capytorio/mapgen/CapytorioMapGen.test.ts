@@ -645,7 +645,7 @@ test('CapytorioFactoryEngine: Pumpjack oil extraction, Uranium & Oil recipes/fue
 
     const savedEnv = engine.serialize();
     assert.equal(savedEnv.format, 'capytorio-save-envelope');
-    assert.equal(savedEnv.schemaVersion, 1);
+    assert.equal(savedEnv.schemaVersion, 2);
     assert.equal(savedEnv.surfaces.capys_world.mapGen?.seed, 654321);
     assert.equal(savedEnv.surfaces.capys_world.mapGen?.preset, 'rail_world');
     assert.ok(sanitizeCapytorioStateShallow(savedEnv), 'Shallow guard accepts Envelope v1 saves');

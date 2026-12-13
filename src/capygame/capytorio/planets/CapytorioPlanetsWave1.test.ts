@@ -341,7 +341,7 @@ test('Lava World 64-segment Lava Mega-Sausage-Dogs, Lava Mega-Sausage-Dog territ
     // 5. Envelope v1 Save round-trip preserves claimed territories, Foundry, Big Mining Drill, Turbo belt, and Artillery wagon
     const saved = engine.serialize();
     assert.equal(saved.format, 'capytorio-save-envelope');
-    assert.equal(saved.schemaVersion, 1);
+    assert.equal(saved.schemaVersion, 2);
     const savedSurface = saved.surfaces[saved.universe.activeSurfaceId];
     assert.ok(savedSurface?.planetExtensions?.lavaWorld?.claimedTerritoryIds.includes(terr.id));
 

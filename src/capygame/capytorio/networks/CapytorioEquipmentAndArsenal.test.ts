@@ -530,7 +530,7 @@ test('PR 3B all 8 handheld weapons, 3-slot loadout cycling, v7 persistence, and 
   engine.selectHeroWeaponSlot(2);
   const saved = engine.serialize();
   assert.equal(saved.format, 'capytorio-save-envelope');
-  assert.equal(saved.schemaVersion, 1);
+  assert.equal(saved.schemaVersion, 2);
   assert.equal(saved.player.heroWeaponLoadout?.activeSlotIndex, 2);
   assert.equal(saved.player.heroWeaponLoadout?.slots[1].weaponId, 'combat_shotgun');
   assert.equal(saved.player.heroWeaponLoadout?.slots[2].weaponId, 'railgun');

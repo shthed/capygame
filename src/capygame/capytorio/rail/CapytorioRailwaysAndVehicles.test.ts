@@ -3112,7 +3112,7 @@ test('PR #69: Smart Rail Dragging, auto-inferred heading, tangent snap, persiste
   // 6. Envelope v1 serialize/hydrate round-trip preserves committed ghostRails (plus ramps/supports)
   const saved = engine.serialize();
   assert.equal(saved.format, 'capytorio-save-envelope');
-  assert.equal(saved.schemaVersion, 1);
+  assert.equal(saved.schemaVersion, 2);
   assert.ok((saved.surfaces.capys_world.rails?.ghostRails?.length ?? 0) > 0);
   const hydratedNet = new CapytorioRailNetwork();
   const hydrated = new CapytorioFactoryEngine(saved, {

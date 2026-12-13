@@ -368,6 +368,8 @@ import {
 } from '../core/CapytorioTechListModel';
 import { isCapytorioPlanetId, type CapytorioPlanetId } from '../../engine/OrbitalFlightPhysics';
 import {
+  advanceSurfaceDaytimePhase01,
+  computeSurfaceSolarOutput01FromPhase,
   DEFAULT_CAPYTORIO_SURFACE_PROPERTIES,
   resolveCapytorioSurfaceProperties,
   type CapytorioSurfaceId,
@@ -2430,6 +2432,68 @@ export class CapytorioFactoryEngine {
   public surfaceId: CapytorioSurfaceId = 'capys_world';
   public surfaceProperties: CapytorioSurfaceProperties =
     DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.capys_world;
+  /** Deterministic xorshift32 PRNG state driving drill drain, quality rolls, and probabilistic recipes (persisted in Save v2). */
+  private simRngState = 0x6d2b79f5;
+  /** Normalized per-surface daytime phase [0..1) where 0.5 = midday (12:00). Independent per planet (persisted in Save v2). */
+  public daytimePhase01 = 0.5;
+  private readonly machineSortScratch: CapytorioMachine[] = [];
+
+  private static seedSimRngFromMapSeed(seed: number): number {
+    const mixed = ((Math.trunc(Number.isFinite(seed) ? seed : 421337) ^ 0x9e3779b9) * 2654435761) >>> 0;
+    return mixed === 0 ? 0x6d2b79f5 : mixed;
+  }
+
+  public nextSimRandom(): number {
+    let x = this.simRngState | 0;
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    this.simRngState = x === 0 ? 0x6d2b79f5 : x;
+    return (this.simRngState >>> 0) / 4294967296;
+  }
+
+  private readonly boundNextSimRandom = (): number => this.nextSimRandom();
+
+  public getSimRngState(): number {
+    return this.simRngState >>> 0;
+  }
+
+  public setSimRngState(state: number): void {
+    const u = Number.isFinite(state) ? state >>> 0 : 0;
+    this.simRngState = u === 0 ? 0x6d2b79f5 : u;
+  }
+
+  public getDaytimePhase01(): number {
+    return this.daytimePhase01;
+  }
+
+  public setDaytimePhase01(phase01: number): void {
+    if (!Number.isFinite(phase01)) return;
+    this.daytimePhase01 = (((phase01 % 1) + 1) % 1);
+    if (!this.surfaceId.startsWith('space_platform')) {
+      this.solarOutput01 = computeSurfaceSolarOutput01FromPhase(this.daytimePhase01);
+    }
+  }
+
+  /**
+   * Advances this planetary surface's own diurnal clock independently using its canonical
+   * `dayNightCycleSec` (no-op on Space Platforms, which retain constant orbital solar power).
+   */
+  public advanceBackgroundDaylight(dtSec: number): void {
+    if (this.surfaceId.startsWith('space_platform')) return;
+    const cycleSec = this.surfaceProperties.dayNightCycleSec;
+    if (!Number.isFinite(cycleSec) || cycleSec <= 0) return;
+    const expectedSolar = computeSurfaceSolarOutput01FromPhase(this.daytimePhase01);
+    if (
+      Number.isFinite(this.solarOutput01) &&
+      Math.abs(this.solarOutput01 - expectedSolar) > 1e-4
+    ) {
+      const clamped = Math.max(0, Math.min(1, this.solarOutput01));
+      this.daytimePhase01 = clamped <= 0 ? 0.0 : clamped >= 1 ? 0.5 : 0.05 + clamped * 0.2;
+    }
+    this.daytimePhase01 = advanceSurfaceDaytimePhase01(this.daytimePhase01, dtSec, cycleSec);
+    this.solarOutput01 = computeSurfaceSolarOutput01FromPhase(this.daytimePhase01);
+  }
   public readonly triggerProgress: Record<string, number> = {};
   public readonly visitedPlanets = new Set<CapytorioPlanetId>(['capys_world']);
   public railDir16 = 4;
@@ -4235,8 +4299,13 @@ export class CapytorioFactoryEngine {
             : 'capys_world';
           this.mapGenConfig = setActiveCapytorioMapGen(cfg, targetPlanet);
         }
+        this.simRngState = CapytorioFactoryEngine.seedSimRngFromMapSeed(this.mapGenConfig.seed);
         this.syncSausageDogMapGenConfig();
       },
+      getSimRngState: () => this.getSimRngState(),
+      setSimRngState: (state) => this.setSimRngState(state),
+      getDaytimePhase01: () => this.getDaytimePhase01(),
+      setDaytimePhase01: (phase01) => this.setDaytimePhase01(phase01),
       serializeRails: () =>
         this.railNetwork ? this.railNetwork.serialize() : (this.stashedRailsData ?? undefined),
       serializeVehicles: () =>
@@ -4256,7 +4325,8 @@ export class CapytorioFactoryEngine {
           constructionJobs.length === 0 &&
           (dogData.dogWorkers?.length ?? 0) === 0 &&
           !dogData.heroLeashedDog &&
-          !dogData.starterKennelSpawned
+          !dogData.starterKennelSpawned &&
+          dogData.dogMinerRngState === undefined
         ) {
           return undefined;
         }
@@ -4268,6 +4338,9 @@ export class CapytorioFactoryEngine {
             : {}),
           ...(dogData.heroLeashedDog ? { heroLeashedDog: dogData.heroLeashedDog } : {}),
           ...(dogData.starterKennelSpawned ? { starterKennelSpawned: true } : {}),
+          ...(dogData.dogMinerRngState !== undefined
+            ? { dogMinerRngState: dogData.dogMinerRngState }
+            : {}),
         };
       },
       serializePlanetExtensions: () => {
@@ -4392,14 +4465,17 @@ export class CapytorioFactoryEngine {
           this.bioDogMinerSystem.hydrate({
             starterKennelSpawned: data.starterKennelSpawned,
             heroLeashedDog: data.heroLeashedDog,
+            dogMinerRngState: data.dogMinerRngState,
             dogWorkers: data.dogWorkers?.map((w) => ({
               ...w,
               machineId: remapId(w.machineId),
             })),
           });
         }
-        // Automatically staff any already-placed workshops/smelters/miners without a worker yet
-        this.autoStaffExistingBioWorkshops();
+        // Automatically staff any already-placed workshops/smelters/miners when Dog Work Shifts are active or live bio staffing is enabled
+        if (!this.bioDogShiftBypass || this.bioSettings.dogWorkShifts) {
+          this.autoStaffExistingBioWorkshops();
+        }
       },
       hydratePlanetExtensions: (data) => {
         if (data?.tileOverlays && data.tileOverlays.length > 0) {
@@ -4430,11 +4506,8 @@ export class CapytorioFactoryEngine {
         this.stashedPlanetExtensions = data ? { ...data } : null;
       },
       serializeSpoilageState: () => this.spoilageSystem.serialize(),
-      hydrateSpoilageState: (data, legacyBuckets, machineIdMap) => {
+      hydrateSpoilageState: (data, machineIdMap) => {
         this.spoilageSystem.hydrate(data, machineIdMap);
-        if (legacyBuckets && legacyBuckets.length > 0) {
-          this.spoilageSystem.mergeLegacyFreshnessBuckets(legacyBuckets, machineIdMap);
-        }
       },
       markHydratedAndRecomputePower: () => {
         this.machineListDirty = true;
@@ -6835,6 +6908,8 @@ export class CapytorioFactoryEngine {
   }
 
   public resetToBlankStarterField(): void {
+    this.simRngState = CapytorioFactoryEngine.seedSimRngFromMapSeed(this.mapGenConfig.seed);
+    this.daytimePhase01 = 0.5;
     this.machines.clear();
     this.occupancyGrid.clear();
     this.occupancyGridByNum.clear();
@@ -9894,7 +9969,7 @@ export class CapytorioFactoryEngine {
         candidateRec = mappedId ? RECIPE_BY_ID.get(mappedId) : undefined;
       }
       if (!candidateRec || candidateRec.station !== 'assembler') continue;
-      if (!this.isRecipeUnlocked(candidateRec.id)) continue;
+      if (!m.tutorialRecipeBypass && !this.isRecipeUnlocked(candidateRec.id)) continue;
       if (!canMachineCraftRecipe(m.variantItemId, candidateRec)) continue;
       if (!doesRecipeMeetSurfaceConditions(candidateRec, this.surfaceProperties)) continue;
 
@@ -17922,9 +17997,18 @@ export class CapytorioFactoryEngine {
     this.generatorStepList.length = 0;
     this.fluidScaleCandidateStepList.length = 0;
     this.machineByIdMap.clear();
+    const sorted = this.machineSortScratch;
+    sorted.length = 0;
     for (const m of this.machines.values()) {
-      this.appendMachineToStepLists(m);
+      sorted.push(m);
     }
+    if (sorted.length > 1) {
+      sorted.sort((a, b) => a.id - b.id);
+    }
+    for (let i = 0; i < sorted.length; i++) {
+      this.appendMachineToStepLists(sorted[i]);
+    }
+    sorted.length = 0;
     this.beltLinesTopoRev = -1;
     this.machineListDirty = false;
   }
@@ -20904,7 +20988,7 @@ export class CapytorioFactoryEngine {
                     : 1.0;
                 const drainMult =
                   getCapytorioQualityInfo(m.quality).miningDrillDrainMultiplier * drillDrainFactor;
-                const shouldDeplete = drainMult >= 0.999 || Math.random() < drainMult;
+                const shouldDeplete = drainMult >= 0.999 || this.nextSimRandom() < drainMult;
                 let mined = shouldDeplete
                   ? this.depleteOreAt(m._cachedOreGx!, m._cachedOreGz!, 1)
                   : oreRes;
@@ -20952,12 +21036,17 @@ export class CapytorioFactoryEngine {
                       dogMinerWorker.dogQuality,
                       mods.qualityBonus,
                       true,
-                      Math.random()
+                      this.nextSimRandom()
                     );
                   } else {
                     outQuality =
                       mods.qualityBonus > 0
-                        ? rollCapytorioQualityUpgrade('normal', mods.qualityBonus, maxUnlockedQuality)
+                        ? rollCapytorioQualityUpgrade(
+                            'normal',
+                            mods.qualityBonus,
+                            maxUnlockedQuality,
+                            this.boundNextSimRandom
+                          )
                         : 'normal';
                   }
                   if (
@@ -20981,7 +21070,12 @@ export class CapytorioFactoryEngine {
                       m.productivityProgress -= 1.0;
                       const prodQuality =
                         mods.qualityBonus > 0
-                          ? rollCapytorioQualityUpgrade('normal', mods.qualityBonus, maxUnlockedQuality)
+                          ? rollCapytorioQualityUpgrade(
+                              'normal',
+                              mods.qualityBonus,
+                              maxUnlockedQuality,
+                              this.boundNextSimRandom
+                            )
                           : 'normal';
                       const prodKey = encodeQualityItemKey(mined, prodQuality);
                       m.outputBuffer[prodKey] = (m.outputBuffer[prodKey] ?? 0) + 1;
@@ -21053,7 +21147,8 @@ export class CapytorioFactoryEngine {
                 decodedIn.itemId,
                 decodedIn.quality,
                 mods.qualityBonus,
-                maxUnlockedQuality
+                maxUnlockedQuality,
+                this.boundNextSimRandom
               );
               for (let si = 0; si < salvage.length; si++) {
                 const sOut = salvage[si];
@@ -21123,7 +21218,12 @@ export class CapytorioFactoryEngine {
                 );
                 const outQuality =
                   mods.qualityBonus > 0
-                    ? rollCapytorioQualityUpgrade(activeInputQuality, mods.qualityBonus, maxUnlockedQuality)
+                    ? rollCapytorioQualityUpgrade(
+                        activeInputQuality,
+                        mods.qualityBonus,
+                        maxUnlockedQuality,
+                        this.boundNextSimRandom
+                      )
                     : activeInputQuality;
                 const outKey = encodeQualityItemKey(smeltSpec.result, outQuality);
                 m.outputBuffer[outKey] = (m.outputBuffer[outKey] ?? 0) + resultCount;
@@ -21137,7 +21237,12 @@ export class CapytorioFactoryEngine {
                     m.productivityProgress -= 1.0;
                     const prodQuality =
                       mods.qualityBonus > 0
-                        ? rollCapytorioQualityUpgrade(activeInputQuality, mods.qualityBonus, maxUnlockedQuality)
+                        ? rollCapytorioQualityUpgrade(
+                            activeInputQuality,
+                            mods.qualityBonus,
+                            maxUnlockedQuality,
+                            this.boundNextSimRandom
+                          )
                         : activeInputQuality;
                     const prodKey = encodeQualityItemKey(smeltSpec.result, prodQuality);
                     m.outputBuffer[prodKey] = (m.outputBuffer[prodKey] ?? 0) + resultCount;
@@ -21344,7 +21449,7 @@ export class CapytorioFactoryEngine {
                   }
                   let emitted = 0;
                   if (rec.solidResults && rec.solidResults.length > 0) {
-                    const sharedRoll = Math.random();
+                    const sharedRoll = this.nextSimRandom();
                     for (let sr = 0; sr < rec.solidResults.length; sr++) {
                       const res = rec.solidResults[sr];
                       if (res.count <= 0) continue;
@@ -21355,12 +21460,17 @@ export class CapytorioFactoryEngine {
                       ) {
                         hit = sharedRoll >= res.sharedProbabilityMin && sharedRoll < res.sharedProbabilityMax;
                       } else if (typeof res.probability === 'number' && res.probability < 1) {
-                        hit = Math.random() < res.probability;
+                        hit = this.nextSimRandom() < res.probability;
                       }
                       if (!hit) continue;
                       const outQ =
                         effectiveQualityBonus > 0
-                          ? rollCapytorioQualityUpgrade(reqQuality, effectiveQualityBonus, maxUnlockedQuality)
+                          ? rollCapytorioQualityUpgrade(
+                              reqQuality,
+                              effectiveQualityBonus,
+                              maxUnlockedQuality,
+                              this.boundNextSimRandom
+                            )
                           : reqQuality;
                       const outKey = encodeQualityItemKey(res.item, outQ);
                       const prevOut = m.outputBuffer[outKey] ?? 0;
@@ -21384,7 +21494,12 @@ export class CapytorioFactoryEngine {
                   } else if (!isCapytorioFluidId(rec.result)) {
                     const outQ =
                       effectiveQualityBonus > 0
-                        ? rollCapytorioQualityUpgrade(reqQuality, effectiveQualityBonus, maxUnlockedQuality)
+                        ? rollCapytorioQualityUpgrade(
+                            reqQuality,
+                            effectiveQualityBonus,
+                            maxUnlockedQuality,
+                            this.boundNextSimRandom
+                          )
                         : reqQuality;
                     const outKey = encodeQualityItemKey(rec.result, outQ);
                     const prevOut = m.outputBuffer[outKey] ?? 0;

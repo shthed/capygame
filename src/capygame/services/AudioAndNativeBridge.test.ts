@@ -497,12 +497,32 @@ test('AudioService Bio Soundscape: cooldown anti-spam, gainScale suppression, mu
     AudioService.playBioLeashClick(1.0);
     assert.equal(ctx.oscillators.length, oscWhilePaused, 'Paused AudioService suppresses Bio SFX');
 
-    // Resume, recreate hum, then verify mute suppression and dispose() cleanup
+    // Resume, recreate hum, then verify exiting Capytorio stops oscillators cleanly (NEW-1 / B-2)
     AudioService.resumeFromPause();
     AudioService.updateCapytorioBioBeeHum(3, true, true);
     const oscA2 = ctx.oscillators[ctx.oscillators.length - 2];
     const oscB2 = ctx.oscillators[ctx.oscillators.length - 1];
     assert.equal(oscA2.started, true);
+    assert.equal(oscA2.stopped, false);
+
+    AudioService.updateCapytorioBioBeeHum(0, false, false);
+    assert.equal(oscA2.stopped, true, 'Exiting Capytorio stops Bio bee hum oscillator A');
+    assert.equal(oscB2.stopped, true, 'Exiting Capytorio stops Bio bee hum oscillator B');
+
+    // Recreate hum and verify updateCapytorioAmbient(..., false) also stops Bio bee hum as safeguard
+    AudioService.updateCapytorioBioBeeHum(4, true, true);
+    const oscA3 = ctx.oscillators[ctx.oscillators.length - 2];
+    const oscB3 = ctx.oscillators[ctx.oscillators.length - 1];
+    assert.equal(oscA3.started, true);
+    AudioService.updateCapytorioAmbient(0, 0, false);
+    assert.equal(oscA3.stopped, true, 'updateCapytorioAmbient(..., false) stops Bio bee hum oscillator A');
+    assert.equal(oscB3.stopped, true, 'updateCapytorioAmbient(..., false) stops Bio bee hum oscillator B');
+
+    // Recreate hum, then verify mute suppression and dispose() cleanup
+    AudioService.updateCapytorioBioBeeHum(3, true, true);
+    const oscA4 = ctx.oscillators[ctx.oscillators.length - 2];
+    const oscB4 = ctx.oscillators[ctx.oscillators.length - 1];
+    assert.equal(oscA4.started, true);
 
     AudioService.setMuted(true);
     const oscWhileMuted = ctx.oscillators.length;
@@ -510,8 +530,8 @@ test('AudioService Bio Soundscape: cooldown anti-spam, gainScale suppression, mu
     assert.equal(ctx.oscillators.length, oscWhileMuted, 'Muted AudioService suppresses Bio SFX');
 
     AudioService.dispose();
-    assert.equal(oscA2.stopped, true, 'dispose() stops Bio bee hum oscillator A');
-    assert.equal(oscB2.stopped, true, 'dispose() stops Bio bee hum oscillator B');
+    assert.equal(oscA4.stopped, true, 'dispose() stops Bio bee hum oscillator A');
+    assert.equal(oscB4.stopped, true, 'dispose() stops Bio bee hum oscillator B');
     assert.equal(ctx.closeCalls, 1);
   } finally {
     AudioService.setMuted(false);

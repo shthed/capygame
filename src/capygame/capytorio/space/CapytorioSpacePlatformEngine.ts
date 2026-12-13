@@ -1281,6 +1281,7 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
                 : {}),
             }
           : {}),
+        rngState: rt.rngState >>> 0,
       });
     }
     return out;
@@ -1310,12 +1311,16 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
           : resolveSpacePlatformOrbitSolarPct(loc);
       const name =
         typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : `Space platform ${i + 1}`;
+      const savedRng =
+        typeof raw.rngState === 'number' && Number.isFinite(raw.rngState) && (raw.rngState >>> 0) !== 0
+          ? raw.rngState >>> 0
+          : (0x51a7f00d ^ ((i + 1) * 2654435761)) >>> 0;
       const rt = createRuntimeRecord(
         raw.surfaceId,
         name,
         loc,
         solarPct,
-        0x51a7f00d ^ ((i + 1) * 2654435761)
+        savedRng
       );
       rt.destinationPlanetId = dest;
       rt.inTransit = Boolean(raw.inTransit && dest);

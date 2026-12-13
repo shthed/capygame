@@ -608,11 +608,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       ? ticksExecuted * this.upsScheduler.getFixedStepSec()
       : safeWallDt * Math.max(0, Math.min(8, simSpeedMultiplier));
     if (bgStepDt > 0) {
-      const bgDaylight01 =
-        activeEntry && !activeEntry.surfaceId.startsWith('space_platform')
-          ? Math.max(0, Math.min(1, Number.isFinite(activeEntry.engine.solarOutput01) ? activeEntry.engine.solarOutput01 : 1.0))
-          : 1.0;
-      this.stepInactiveSurfaces(bgStepDt, bgDaylight01, callbacks);
+      this.stepInactiveSurfaces(bgStepDt, callbacks);
     }
 
     const upsTele = this.upsScheduler.getTelemetry();
@@ -640,16 +636,11 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       profSubEnd('capy_sim_active');
     }
 
-    const bgDaylight01 =
-      activeEntry && !activeEntry.surfaceId.startsWith('space_platform')
-        ? Math.max(0, Math.min(1, Number.isFinite(activeEntry.engine.solarOutput01) ? activeEntry.engine.solarOutput01 : 1.0))
-        : 1.0;
-    this.stepInactiveSurfaces(safeDt, bgDaylight01, callbacks);
+    this.stepInactiveSurfaces(safeDt, callbacks);
   }
 
   private stepInactiveSurfaces(
     safeDt: number,
-    solarOutput01: number,
     callbacks?: CapytorioStepCallbacks
   ): void {
     if (safeDt <= 0 || this.surfaces.size <= 1) return;
@@ -672,7 +663,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
         );
         const stepDt = steps * CAPYTORIO_BACKGROUND_SURFACE_QUANTUM_SEC;
         this.workerBgAccumSec -= stepDt;
-        this.bgWorkerBridge.dispatchBackgroundStep(stepDt, solarOutput01, this.universeSimSec);
+        this.bgWorkerBridge.dispatchBackgroundStep(stepDt, undefined, this.universeSimSec);
       }
     }
 
@@ -692,6 +683,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
         profSubStart('capy_sim_background');
         profSuspend();
         try {
+          entry.engine.advanceBackgroundDaylight(stepDt);
           this.stepSurfaceEntry(entry, stepDt, callbacks);
         } finally {
           profResume();
