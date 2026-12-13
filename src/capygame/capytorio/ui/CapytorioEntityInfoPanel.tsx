@@ -22,7 +22,6 @@ import {
 import {
   CAPYTORIO_CHEST_ITEMS_PER_SLOT,
   CAPYTORIO_ITEM_CATALOG,
-  CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   formatCapytorioPowerMw,
   getCapytorioChestSlotCount,
   getCapytorioItemMeta,

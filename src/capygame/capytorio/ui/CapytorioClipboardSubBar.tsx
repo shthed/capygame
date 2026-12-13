@@ -36,28 +36,42 @@ import {
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
-interface ClipboardSubBarSlice {
+export interface ClipboardSubBarSlice {
   clipboard: CapytorioUiSnapshot['clipboard'];
   beltPlannerMode: BeltPlannerMode | null;
 }
 
-function isClipboardSliceEqual(a: ClipboardSubBarSlice | null, b: ClipboardSubBarSlice | null): boolean {
+export function isClipboardSliceEqual(
+  a: ClipboardSubBarSlice | null,
+  b: ClipboardSubBarSlice | null
+): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
   if (a.beltPlannerMode !== b.beltPlannerMode) return false;
   const ca = a.clipboard;
   const cb = b.clipboard;
+  if (ca === cb) return true;
+  const pa = ca.pasteAnchor;
+  const pb = cb.pasteAnchor;
+  const pasteAnchorEqual =
+    pa === pb || (pa !== null && pb !== null && pa.gx === pb.gx && pa.gz === pb.gz);
+  const fa = ca.deconstructFilters;
+  const fb = cb.deconstructFilters;
+  const filtersEqual =
+    fa === fb ||
+    (fa.buildings === fb.buildings &&
+      fa.trees === fb.trees &&
+      fa.groundItems === fb.groundItems);
   return (
-    ca === cb ||
-    (ca.toolState === cb.toolState &&
-      ca.selectionShape === cb.selectionShape &&
-      ca.canUndoCut === cb.canUndoCut &&
-      ca.hasRememberedSelection === cb.hasRememberedSelection &&
-      ca.count === cb.count &&
-      ca.libraryCount === cb.libraryCount &&
-      ca.previewCount === cb.previewCount &&
-      ca.pasteAnchor === cb.pasteAnchor &&
-      ca.deconstructFilters === cb.deconstructFilters)
+    ca.toolState === cb.toolState &&
+    ca.selectionShape === cb.selectionShape &&
+    ca.canUndoCut === cb.canUndoCut &&
+    ca.hasRememberedSelection === cb.hasRememberedSelection &&
+    ca.count === cb.count &&
+    ca.libraryCount === cb.libraryCount &&
+    ca.previewCount === cb.previewCount &&
+    pasteAnchorEqual &&
+    filtersEqual
   );
 }
 
@@ -340,7 +354,7 @@ export const CapytorioClipboardSubBar: React.FC<CapytorioClipboardSubBarProps> =
                     <button
                       type="button"
                       data-testid="capytorio-belt-planner-btn"
-                      aria-pressed={snap.beltPlanner?.mode !== 'off'}
+                      aria-pressed={Boolean(snap.beltPlanner?.mode && snap.beltPlanner.mode !== 'off')}
                       onClick={() =>
                         onSetBeltPlannerMode(
                           snap.beltPlanner?.mode && snap.beltPlanner.mode !== 'off'

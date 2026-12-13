@@ -13,7 +13,6 @@ import {
   CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_TILE_SIZE,
   getCapytorioBaseFootprint,
-  getCapytorioInserterReach,
   type CapytorioDirection,
   type CapytorioItemShape,
   type CapytorioMachineType,
@@ -31,11 +30,8 @@ import {
   type CapytorioVariantMaterials,
 } from './CapytorioVariantModels';
 import {
-  BELT_SURFACE_Y,
   INSERTER_FOREARM_LEN,
-  INSERTER_SHOULDER_Y,
   INSERTER_UPPER_ARM_LEN,
-  LONG_INSERTER_REACH_SCALE,
   UNDERGROUND_RAMP_DROP_M,
   UNDERGROUND_RAMP_SLOPE_RAD,
   createChamferedBoxGeometry,
@@ -43,8 +39,6 @@ import {
   createSlopedCheekWallGeometry,
   createSpurGearGeometry,
   dirToRotY,
-  freezeStaticMachineGroupMatrices,
-  groundGeometryBottomAtZero,
   mergeSimpleIndexedGeometries,
 } from './CapytorioProceduralGeometry';
 

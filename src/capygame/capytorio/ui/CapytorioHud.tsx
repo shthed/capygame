@@ -1,31 +1,24 @@
-import React, { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
-  ArrowLeft,
-  ArrowRight,
-  BookOpen,
-  Check,
-  ChevronDown,
-  ChevronRight,
   ClipboardPaste,
   Copy,
-  Cpu,
-  Flame,
   FlipHorizontal2,
   FlipVertical2,
   Hammer,
   Move,
-  Package,
   Redo2,
-  RefreshCw,
   RotateCcw,
-  Scissors,
-  Search,
-  Trash2,
-  Trees,
-  Undo2,
-  Wrench,
   Route,
-  X,
+  Search,
+  Undo2,
   Zap,
 } from 'lucide-react';
 import type {
@@ -34,33 +27,10 @@ import type {
   BeltPlannerTierMode,
 } from '../belt/CapytorioBeltPlannerContracts';
 import {
-  CAPYTORIO_CHEST_ITEMS_PER_SLOT,
-  CAPYTORIO_FLUID_SPECS,
-  CAPYTORIO_ITEM_CATALOG,
-  CAPYTORIO_MACHINE_SPECS,
-  CAPYTORIO_MODULE_IDS,
-  CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_RECIPES,
   CAPYTORIO_TILE_SIZE,
-  buildChestStorageSlots,
-  canMachineCraftRecipe,
-  computeEffectiveFuelInventoryCapacity,
   formatCapytorioPowerMw,
-  getCapytorioBeeportMaterialSlots,
-  getCapytorioBeeportRobotSlots,
-  getCapytorioBurntInventoryMaxCount,
-  getCapytorioChestSlotCount,
-  getCapytorioFootprint,
-  getCapytorioFuelInventoryMaxCount,
   getCapytorioItemMeta,
-  getCapytorioItemStackSize,
-  getCapytorioTurretAllowedAmmoIds,
-  getCapytorioTurretAmmoSlotStackLimit,
-  isCapytorioAmmoTurretVariant,
-  isCapytorioBeeportAllowedItem,
-  isCapytorioBurnerMachine,
-  isCapytorioFluidId,
-  resolveCapytorioItemShape,
   type CapytorioFluidId,
   type CapytorioItemId,
   type CapytorioLuaCatalogInfo,
@@ -68,19 +38,15 @@ import {
   type CapytorioRecipeId,
   type CapytorioTechId,
 } from '../core/CapytorioData';
-import { matchesExternalSearchAlias } from '../core/CapytorioExternalIdCodec';
-import type { ElectricNetworkInfoSnapshot } from '../networks/CapytorioElectricNetwork';
-import {
-  CAPYTORIO_DRILL_OUTPUT_CAP,
-  resolveCapytorioPlaceableSpec,
-  type CapytorioClipboardToolState,
-  type CapytorioDeconstructFilters,
-  type CapytorioInserterFilterMode,
-  type CapytorioInserterSpoilPriority,
-  type CapytorioSelectionShape,
-  type CapytorioSplitterPriority,
-  type CapytorioTileInspection,
-  type CapytorioUiSnapshot,
+import type {
+  CapytorioClipboardToolState,
+  CapytorioDeconstructFilters,
+  CapytorioInserterFilterMode,
+  CapytorioInserterSpoilPriority,
+  CapytorioSelectionShape,
+  CapytorioSplitterPriority,
+  CapytorioTileInspection,
+  CapytorioUiSnapshot,
 } from '../sim/CapytorioFactoryEngine';
 import {
   canCapytorioToolFlip,
@@ -98,12 +64,6 @@ import {
   readDocumentFocusState,
   shouldRunDeferredSearchFocus,
 } from '../../engine/FocusGuard';
-import {
-  CapytorioItemIcon,
-  CapytorioMachineIcon,
-  CapytorioSlotTile,
-  CapytorioWorldIcon,
-} from './CapytorioSlotIcon';
 const LazyCapytorioEntityInfoPanel = React.lazy(() =>
   import('./CapytorioEntityInfoPanel').then((m) => ({ default: m.CapytorioEntityInfoPanel }))
 );
@@ -162,42 +122,21 @@ import {
   DIR_LABELS,
   CAPYTORIO_BTN_ACTIVE,
   CAPYTORIO_BTN_IDLE,
-  CAPYTORIO_HEADER_BAR,
   CAPYTORIO_PANEL_FRAME,
-  CAPYTORIO_WELL,
-  hexToCss,
   type CapytorioHoverTooltipState,
   type CapytorioSlotTooltipData,
 } from './CapytorioTooltip';
 import { CapytorioQuickbar } from './CapytorioQuickbar';
+import { CapytorioInventoryCraftDrawer } from './CapytorioInventoryCraftDrawer';
 import {
-  CAPYTORIO_CRAFT_GROUP_TABS,
-  CapytorioInventoryCraftDrawer,
-} from './CapytorioInventoryCraftDrawer';
-import {
-  CapytorioEquipmentGridPanel,
-  type UnifiedPlacedGridModule,
-} from './CapytorioEquipmentGridPanel';
-import {
-  EQUIPMENT_GRID_SPECS,
-  isEquipmentItemId,
-  type EquipmentItemId,
-} from '../networks/CapytorioEquipmentGrid';
-import {
-  buildAssemblerCraftingFlowSlots,
   createInspectOpenTapGuard,
   disarmInspectOpenTapGuard,
   hasInspectModalDetails,
   resolveInspectedBuildingBuildState,
-  shouldSuppressInspectorGhostClick,
   shouldSuppressInspectorHoverTooltip,
   type InspectOpenTapGuardState,
   type InspectedBuildingBuildState,
 } from './CapytorioInventoryLogic';
-import {
-  CAPYPEDIA_ABOUT_ENTRY_ID,
-  resolveTilePediaEntryId,
-} from '../CapytorioStateGuard';
 import { CapytorioTechDrawer } from './CapytorioTechDrawer';
 import { CapytorioBlueprintLibraryDrawer } from './CapytorioBlueprintLibraryDrawer';
 import type { LiveTelemetryStore } from '../../components/TelemetryReadout';
@@ -499,155 +438,6 @@ export interface CapytorioHudProps {
   showToast: (msg: string) => void;
 }
 
-const formatElectricEntityName = (variantId: string): string => {
-  if (variantId === 'landing_pad') return 'UFO Landing Pad';
-  const meta = getCapytorioItemMeta(variantId as CapytorioItemId);
-  return meta?.name ?? variantId.replace(/_/g, ' ');
-};
-
-const ElectricNetworkInfoCard: React.FC<{
-  network: ElectricNetworkInfoSnapshot;
-  poleSupplyArea?: string;
-  poleWireReach?: number;
-}> = React.memo(({ network, poleSupplyArea, poleWireReach }) => {
-  const satPct = Math.round(network.satisfaction01 * 100);
-  const satBarColor =
-    satPct >= 99 ? 'bg-[#45b649]' : satPct >= 50 ? 'bg-[#e58926]' : 'bg-[#ef4444]';
-  const satTextColor =
-    satPct >= 99 ? 'text-[#7ce680]' : satPct >= 50 ? 'text-[#f4b054]' : 'text-[#fca5a5]';
-  const accPct =
-    network.accumulatorCapacityMj > 0
-      ? Math.min(100, Math.round((network.accumulatorChargeMj / network.accumulatorCapacityMj) * 100))
-      : 0;
-
-  return (
-    <div
-      data-testid="capytorio-electric-network-panel"
-      className="p-2 rounded-[2px] bg-[#121417] border border-[#2b303a] space-y-2 text-[10px]"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-[#242830] pb-1">
-        <span className="inline-flex items-center gap-1 font-bold uppercase tracking-wider text-[#38bdf8]">
-          <Zap className="w-3 h-3 text-[#facc15]" />
-          Electric Network #{network.networkId}
-        </span>
-        <span className="font-mono tabular-nums text-[9.5px] text-[#9aa0ac]">
-          {network.poleCount} pole{network.poleCount === 1 ? '' : 's'}
-          {network.hasLandingPad ? ' + Hub' : ''} · {network.connectedMachineCount} linked
-        </span>
-      </div>
-
-      {(poleSupplyArea || poleWireReach) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums text-[9.5px] text-[#c4c9d4]">
-          {poleSupplyArea && (
-            <span>
-              Supply Area: <strong className="text-[#7dd3fc]">{poleSupplyArea}</strong>
-            </span>
-          )}
-          {poleWireReach && (
-            <span>
-              Wire Reach: <strong className="text-[#f4b054]">{poleWireReach} tiles</strong>
-            </span>
-          )}
-        </div>
-      )}
-
-      {/* Satisfaction bar */}
-      <div className="space-y-1">
-        <div className="flex items-center justify-between font-mono tabular-nums">
-          <span className="text-[#9aa0ac]">Satisfaction</span>
-          <span className={`font-bold ${satTextColor}`}>
-            {satPct}% · {formatCapytorioPowerMw(network.totalDemandMw)} /{' '}
-            {formatCapytorioPowerMw(network.maxCapacityMw)}
-          </span>
-        </div>
-        <div className="h-2 w-full rounded-[1px] bg-[#0b0d10] border border-[#2b2f38] overflow-hidden">
-          <div className={`h-full ${satBarColor}`} style={{ width: `${satPct}%` }} />
-        </div>
-      </div>
-
-      {/* Accumulator & Solar telemetry */}
-      {(network.accumulatorCount > 0 || network.solarMaxMw > 0) && (
-        <div className="space-y-1 pt-0.5">
-          {network.accumulatorCount > 0 && (
-            <div className="space-y-0.5">
-              <div className="flex items-center justify-between font-mono tabular-nums text-[9.5px]">
-                <span className="text-[#9aa0ac]">
-                  Accumulators (×{network.accumulatorCount})
-                </span>
-                <span className="text-[#7dd3fc] font-bold">
-                  {network.accumulatorChargeMj.toFixed(1)} / {network.accumulatorCapacityMj.toFixed(0)}{' '}
-                  MJ ({accPct}%)
-                  {Math.abs(network.accumulatorFlowMw) >= 0.001
-                    ? network.accumulatorFlowMw > 0
-                      ? ` · -${formatCapytorioPowerMw(network.accumulatorFlowMw)}`
-                      : ` · +${formatCapytorioPowerMw(-network.accumulatorFlowMw)}`
-                    : ''}
-                </span>
-              </div>
-              <div className="h-1.5 w-full rounded-[1px] bg-[#0b0d10] border border-[#2b2f38] overflow-hidden">
-                <div className="h-full bg-[#38bdf8]" style={{ width: `${accPct}%` }} />
-              </div>
-            </div>
-          )}
-          {network.solarMaxMw > 0 && (
-            <div className="flex items-center justify-between font-mono tabular-nums text-[9.5px] text-[#fde68a]">
-              <span>Solar Daylight Output</span>
-              <span>
-                {Math.round(network.solarOutput01 * 100)}% sun ·{' '}
-                {formatCapytorioPowerMw(network.solarMaxMw)}
-              </span>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Production & Consumption breakdown */}
-      <div className="grid grid-cols-2 gap-2 pt-1 border-t border-[#242830]">
-        <div className="space-y-0.5 min-w-0">
-          <div className="text-[9px] font-mono uppercase tracking-wider text-[#7ce680]">
-            Production ({formatCapytorioPowerMw(network.totalSupplyMw)})
-          </div>
-          {network.producers.length > 0 ? (
-            network.producers.slice(0, 5).map((p) => (
-              <div
-                key={p.variantId}
-                className="flex items-center justify-between gap-1 font-mono tabular-nums text-[9px] text-[#dce0e8]"
-              >
-                <span className="truncate">
-                  {formatElectricEntityName(p.variantId)} ×{p.count}
-                </span>
-                <span className="text-[#7ce680] shrink-0">{formatCapytorioPowerMw(p.maxMw)}</span>
-              </div>
-            ))
-          ) : (
-            <div className="text-[9px] text-[#6d7380]">No generators connected</div>
-          )}
-        </div>
-        <div className="space-y-0.5 min-w-0">
-          <div className="text-[9px] font-mono uppercase tracking-wider text-[#f4b054]">
-            Consumption ({formatCapytorioPowerMw(network.totalDemandMw)})
-          </div>
-          {network.consumers.length > 0 ? (
-            network.consumers.slice(0, 5).map((c) => (
-              <div
-                key={c.variantId}
-                className="flex items-center justify-between gap-1 font-mono tabular-nums text-[9px] text-[#dce0e8]"
-              >
-                <span className="truncate">
-                  {formatElectricEntityName(c.variantId)} ×{c.count}
-                </span>
-                <span className="text-[#f4b054] shrink-0">{formatCapytorioPowerMw(c.maxMw)}</span>
-              </div>
-            ))
-          ) : (
-            <div className="text-[9px] text-[#6d7380]">No active load</div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-});
-
 type CapytorioHudInnerProps = Omit<CapytorioHudProps, 'snap'> & {
   snap: CapytorioUiSnapshot;
 };
@@ -906,23 +696,26 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
   }, [drawerTab]);
 
 
-  const showSlotTooltip = (el: HTMLElement, data: CapytorioSlotTooltipData) => {
-    if (
-      drawerTab === 'inspect' &&
-      shouldSuppressInspectorHoverTooltip(inspectTapGuardRef.current, Date.now())
-    ) {
-      return;
-    }
-    const r = el.getBoundingClientRect();
-    setHoverTooltip({
-      ...data,
-      anchorRect: { left: r.left, right: r.right, top: r.top, bottom: r.bottom },
-    });
-  };
+  const showSlotTooltip = useCallback(
+    (el: HTMLElement, data: CapytorioSlotTooltipData) => {
+      if (
+        drawerTab === 'inspect' &&
+        shouldSuppressInspectorHoverTooltip(inspectTapGuardRef.current, Date.now())
+      ) {
+        return;
+      }
+      const r = el.getBoundingClientRect();
+      setHoverTooltip({
+        ...data,
+        anchorRect: { left: r.left, right: r.right, top: r.top, bottom: r.bottom },
+      });
+    },
+    [drawerTab]
+  );
 
-  const hideSlotTooltip = () => {
+  const hideSlotTooltip = useCallback(() => {
     setHoverTooltip(null);
-  };
+  }, []);
 
   const lastHandledSearchFocusNonceRef = useRef<number>(searchFocusNonce);
 
@@ -1036,21 +829,31 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
     : null;
   const isInfoPinned = inspectedTile !== null;
 
-  const handlePlaceMoreBuilding = (state: InspectedBuildingBuildState) => {
-    onSelectTool(state.toolId, true);
-    setDrawerTab('none');
-    showToast(
-      snap.freeBuildMode && state.stockCount === 0
-        ? `Equipped ${state.displayName} (Free Build)`
-        : `Equipped ${state.displayName} (×${state.stockCount})`
-    );
-  };
+  const handlePlaceMoreBuilding = useCallback(
+    (state: InspectedBuildingBuildState) => {
+      onSelectTool(state.toolId, true);
+      setDrawerTab('none');
+      showToast(
+        snap.freeBuildMode && state.stockCount === 0
+          ? `Equipped ${state.displayName} (Free Build)`
+          : `Equipped ${state.displayName} (×${state.stockCount})`
+      );
+    },
+    [onSelectTool, setDrawerTab, showToast, snap.freeBuildMode]
+  );
 
-  const handleCraftMoreBuilding = (state: InspectedBuildingBuildState) => {
-    if (state.craftKind === 'recipe' && state.recipeId) {
-      onCraftRecipe(state.recipeId, 1, true);
-    }
-  };
+  const handleCraftMoreBuilding = useCallback(
+    (state: InspectedBuildingBuildState) => {
+      if (state.craftKind === 'recipe' && state.recipeId) {
+        onCraftRecipe(state.recipeId, 1, true);
+      }
+    },
+    [onCraftRecipe]
+  );
+
+  const handleOpenBlueprintLibrary = useCallback(() => {
+    setDrawerTab('blueprints');
+  }, [setDrawerTab]);
   const recentSlots = snap.recentTools.slice(0, 10);
 
   useLayoutEffect(() => {
@@ -1409,7 +1212,7 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
             <Suspense fallback={null}>
               <LazyCapytorioMachineInspectorModal
                 capytorioUiStore={capytorioUiStore}
-                snap={snap}
+                snap={capytorioUiStore ? undefined : snap}
                 drawerTab={drawerTab}
                 setDrawerTab={setDrawerTab}
                 luaCatalogInfo={luaCatalogInfo}
@@ -1764,7 +1567,7 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
       {/* BOTTOM-LEFT REAL-TIME HAND-CRAFTING QUEUE STRIP (Slice-subscribed) */}
       <CapytorioCraftingQueueStrip
         capytorioUiStore={capytorioUiStore}
-        snap={snap}
+        snap={capytorioUiStore ? undefined : snap}
         onCancelCraftQueueItem={onCancelCraftQueueItem}
         showSlotTooltip={showSlotTooltip}
         hideSlotTooltip={hideSlotTooltip}
@@ -1773,7 +1576,7 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
       {/* CONTEXTUAL CUT / COPY / PASTE SUB-BAR (Slice-subscribed) */}
       <CapytorioClipboardSubBar
         capytorioUiStore={capytorioUiStore}
-        snap={snap}
+        snap={capytorioUiStore ? undefined : snap}
         visible={drawerTab === 'none'}
         clipboardMoveMode={clipboardMoveMode}
         onToggleClipboardMoveMode={onToggleClipboardMoveMode}
@@ -1787,7 +1590,7 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
         onUndoCut={onUndoCut}
         onActivateLastBlueprint={onActivateLastBlueprint}
         onSetBeltPlannerMode={onSetBeltPlannerMode}
-        onOpenBlueprintLibrary={() => setDrawerTab('blueprints')}
+        onOpenBlueprintLibrary={handleOpenBlueprintLibrary}
       />
 
       {/* CONTEXTUAL PLACEMENT & TOUCH ACTION PILL (Build Drag · Rotate · Flip H/V · Copy/Paste Config) */}

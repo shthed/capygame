@@ -6,11 +6,6 @@ import {
   getCapytorioQueenBeeStats,
 } from '../bio/CapytorioBioContracts';
 import { computeTreeBloomPhase } from '../bio/CapytorioBioHoneySystem';
-import {
-  createBioMachineModel,
-  isCapytorioBioDedicatedMeshKey,
-  isCapytorioBioModelVariant,
-} from '../bio/render/CapytorioBioModels';
 import { CapytorioMyceliumRenderer } from '../bio/render/CapytorioMyceliumRenderer';
 import { CapytorioBeeConstructionAnimator } from '../bio/render/CapytorioBeeConstructionAnimator';
 import { CapytorioDogMinerRenderer } from '../bio/render/CapytorioDogMinerRenderer';
@@ -30,21 +25,14 @@ const BIO_QUALITY_SCALED_VARIANTS = new Set<string>([
   'beeport',
 ]);
 import {
-  CAPYTORIO_FLUID_SPECS,
   CAPYTORIO_ITEM_SHAPES,
   CAPYTORIO_MACHINE_SPECS,
-  CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_TILE_SIZE,
   CAPYTORIO_WORLD_ORIGIN_X,
   CAPYTORIO_WORLD_ORIGIN_Z,
-  RECIPE_BY_ID,
   getCapytorioAccumulatorCapacityMj,
-  getCapytorioBaseFootprint,
   getCapytorioInserterReach,
   getCapytorioItemMeta,
-  getCapytorioMachineBasePowerDemandMw,
-  getCapytorioSmeltSpec,
-  isCapytorioFluidId,
   isCapytorioFunctionalInserter,
   isCapytorioStorageChest,
   resolveCapytorioItemShape,
@@ -59,7 +47,6 @@ import {
   CapytorioFactoryEngine,
   DIR_DX,
   DIR_DZ,
-  canCapytorioToolFlip,
   capytorioGridToWorldX,
   capytorioGridToWorldZ,
   capytorioMachineCenterWorldX,
@@ -123,14 +110,8 @@ import type {
   CapytorioSharedItemPoolWriter,
 } from '../dogs/CapytorioDogContracts';
 import type { CapytorioSpacePlatformRendererHandle } from '../space/CapytorioSpaceContracts';
-import type { CapytorioPlanetModelRegistry } from '../planets/CapytorioPlanetContracts';
 import { MAX_CAPYTORIO_FALLEN_TREES } from '../dogs/CapytorioFallenTreeSystem';
-import {
-  DEDICATED_CAPYTORIO_VARIANT_MODELS,
-  buildDedicatedVariantModel,
-  variantSkipsDefaultPlinth,
-  type CapytorioVariantMaterials,
-} from './CapytorioVariantModels';
+import type { CapytorioVariantMaterials } from './CapytorioVariantModels';
 import { CapytorioPowerWireRenderer } from './CapytorioPowerWireRenderer';
 import { CapytorioFluidPipeRenderer } from './CapytorioFluidPipeRenderer';
 import { CapytorioBeltOverlayRenderer } from '../belt/CapytorioBeltOverlayRenderer';
@@ -162,12 +143,10 @@ import {
   INSERTER_SHOULDER_Y,
   INSERTER_UPPER_ARM_LEN,
   LONG_INSERTER_REACH_SCALE,
+  TERRAIN_DECK_BASE_TILES,
   UNDERGROUND_RAMP_DROP_M,
-  UNDERGROUND_RAMP_SLOPE_RAD,
   createBeltBucketScoopGeometry,
   createBrushedSteelTexture,
-  createChamferedBoxGeometry,
-  createConveyorDeckStripGeometry,
   createCurvedArcBandGeometry,
   createCurvedBeltDeckGeometry,
   createDeckBumpTexture,
@@ -183,8 +162,6 @@ import {
   createSculptedCliffEscarpmentGeometry,
   createSculptedCliffMesaCapGeometry,
   createSculptedCliffScreeGeometry,
-  createSlopedCheekWallGeometry,
-  createSpurGearGeometry,
   createWaterRippleTexture,
   dirToRotY,
   evalUndergroundBeltItemRampPose,
@@ -193,10 +170,7 @@ import {
   hashTile,
   mergeSimpleIndexedGeometries,
 } from './CapytorioProceduralGeometry';
-import {
-  populateAltBadgeForItem,
-  populateCapytorioAltBadgeSpec,
-} from './CapytorioAltBadgeResolver';
+import { populateCapytorioAltBadgeSpec } from './CapytorioAltBadgeResolver';
 import {
   CapytorioBuildingMeshFactory,
   REGISTERED_PLANET_MODEL_REGISTRIES,
@@ -215,7 +189,6 @@ export {
 };
 
 const TERRAIN_DECK_SEGS = 128;
-const TERRAIN_DECK_BASE_TILES = 128;
 const TERRAIN_DECK_TILES_PER_SEG = TERRAIN_DECK_BASE_TILES / TERRAIN_DECK_SEGS; // 1 tile/seg -> crisp exact shorelines!
 const TERRAIN_DECK_BASE_SIZE = TERRAIN_DECK_BASE_TILES * CAPYTORIO_TILE_SIZE; // 320m at lodStep = 1 (preserved!)
 const WATER_SURFACE_Y = -0.20;
@@ -375,7 +348,6 @@ const _viewFrustumScratch = new THREE.Frustum();
 const _frustumProjMatrixScratch = new THREE.Matrix4();
 const _invCamMatrixScratch = new THREE.Matrix4();
 const _cullSphereScratch = new THREE.Sphere();
-const _animPartSetScratch = new Set<THREE.Object3D>();
 interface CachedItemRenderInfo {
   shape: CapytorioItemShape;
   r: number;

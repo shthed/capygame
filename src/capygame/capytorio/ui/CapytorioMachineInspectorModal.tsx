@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
-  Check,
   ChevronDown,
   ChevronRight,
   ClipboardPaste,
@@ -11,14 +10,11 @@ import {
   Cpu,
   Flame,
   FlipHorizontal2,
-  FlipVertical2,
   Hammer,
   Move,
   Package,
   RefreshCw,
-  RotateCcw,
   Search,
-  Trash2,
   Wrench,
   X,
   Zap,
@@ -31,7 +27,6 @@ import {
   CAPYTORIO_MODULE_IDS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_RECIPES,
-  CAPYTORIO_TILE_SIZE,
   buildChestStorageSlots,
   canMachineCraftRecipe,
   computeEffectiveFuelInventoryCapacity,
@@ -53,7 +48,6 @@ import {
   resolveCapytorioItemShape,
   type CapytorioFluidId,
   type CapytorioItemId,
-  type CapytorioLuaCatalogInfo,
   type CapytorioRecipeGroup,
   type CapytorioRecipeId,
 } from '../core/CapytorioData';
@@ -64,10 +58,6 @@ import {
   resolveCapytorioPlaceableSpec,
   type CapytorioUiSnapshot,
 } from '../sim/CapytorioFactoryEngine';
-import {
-  canCapytorioToolFlip,
-  describeInserterDropLaneBadge,
-} from '../core/CapytorioLogisticsMath';
 import {
   CapytorioItemIcon,
   CapytorioMachineIcon,
@@ -97,7 +87,6 @@ import {
 import {
   buildAssemblerCraftingFlowSlots,
   disarmInspectOpenTapGuard,
-  hasInspectModalDetails,
   resolveInspectedBuildingBuildState,
   shouldSuppressInspectorGhostClick,
   type InspectOpenTapGuardState,
@@ -107,11 +96,8 @@ import {
   CAPYPEDIA_ABOUT_ENTRY_ID,
   resolveTilePediaEntryId,
 } from '../CapytorioStateGuard';
-import {
-  useCapytorioOptionalSlice,
-  type CapytorioUiStore,
-} from '../../components/CapytorioUiStore';
-import type { CapytorioDrawerTab, CapytorioHudProps } from './CapytorioHud';
+import { useCapytorioOptionalSlice } from '../../components/CapytorioUiStore';
+import type { CapytorioHudProps } from './CapytorioHud';
 
 const formatElectricEntityName = (variantId: string): string => {
   if (variantId === 'landing_pad') return 'UFO Landing Pad';
@@ -309,7 +295,7 @@ export type CapytorioMachineInspectorModalProps = Pick<
   | 'onAddVehicleEquipment'
   | 'onRemoveVehicleEquipment'
 > & {
-  snap: CapytorioUiSnapshot;
+  snap?: CapytorioUiSnapshot | null;
   inspectTapGuardRef: React.MutableRefObject<InspectOpenTapGuardState>;
   assemblerSearchInputRef: React.MutableRefObject<HTMLInputElement | null>;
   showSlotTooltip: (el: HTMLElement, data: CapytorioSlotTooltipData) => void;
@@ -318,80 +304,105 @@ export type CapytorioMachineInspectorModalProps = Pick<
   handleCraftMoreBuilding: (state: InspectedBuildingBuildState) => void;
 };
 
-export const CapytorioMachineInspectorModal: React.FC<CapytorioMachineInspectorModalProps> = React.memo(
-  ({
-    capytorioUiStore,
-    snap: fallbackSnap,
-    drawerTab,
-    setDrawerTab,
-    luaCatalogInfo,
-    searchFocusNonce = 0,
-    inspectTapGuardRef,
-    assemblerSearchInputRef,
-    showSlotTooltip,
-    hideSlotTooltip,
-    handlePlaceMoreBuilding,
-    handleCraftMoreBuilding,
-    onOpenPedia,
-    onSelectTool,
-    onMineTileAt,
-    onMoveMachineAt,
-    onCollectAllOutputs,
-    onFuelGenerator,
-    onInsertInputs,
-    onTakeOutputs,
-    onTakeLandingPadItems,
-    onDepositLandingPadItems,
-    onTakeKennelItems,
-    onDepositKennelItems,
-    onRotateMachineAt,
-    onFlipMachineAt,
-    onSelectAssemblerRecipe,
-    onCopyEntitySettings,
-    onPasteEntitySettings,
-    onSetSplitterConfig,
-    onSetInserterConfig,
-    onSetChestSlotLimit,
-    onDepositChestItem,
-    onWithdrawChestItem,
-    onFlushFluidAt,
-    onSetPumpFilterAt,
-    onInstallModule,
-    onRemoveModule,
-    onSetRecipeQuality,
-    onSetMachineCircuitConfig,
-    onTriggerDischargeDefense,
-    onRepairMachine,
-    onRenameTrainStop,
-    onSetTrainStopLimit,
-    onUpdateTrainStopConfig,
-    onEmbarkVehicle,
-    onSetVehicleAutoFire,
-    onClearCapytronWaypoints,
-    onAddVehicleEquipment,
-    onRemoveVehicleEquipment,
-  }) => {
+function isInspectorModalSliceEqual(
+  a: CapytorioUiSnapshot | null,
+  b: CapytorioUiSnapshot | null
+): boolean {
+  return (
+    a === b ||
+    (a !== null &&
+      b !== null &&
+      a.inspectedMachine === b.inspectedMachine &&
+      a.inspectedTile === b.inspectedTile &&
+      a.pocketItems === b.pocketItems &&
+      a.unlockedRecipes === b.unlockedRecipes &&
+      a.freeBuildMode === b.freeBuildMode &&
+      a.selectedRecipeId === b.selectedRecipeId &&
+      a.selectedDir === b.selectedDir &&
+      a.entitySettingsClipboard === b.entitySettingsClipboard &&
+      a.embarkedVehicle === b.embarkedVehicle &&
+      a.powerEfficiency === b.powerEfficiency &&
+      a.craftingQueue === b.craftingQueue &&
+      a.maxUnlockedQuality === b.maxUnlockedQuality &&
+      a.solarOutput01 === b.solarOutput01 &&
+      a.selectedTool === b.selectedTool)
+  );
+}
+
+type CapytorioMachineInspectorModalBodyProps = Omit<
+  CapytorioMachineInspectorModalProps,
+  'capytorioUiStore' | 'snap'
+> & {
+  snap: CapytorioUiSnapshot;
+};
+
+export const CapytorioMachineInspectorModal: React.FC<CapytorioMachineInspectorModalProps> =
+  React.memo((props) => {
+    const { capytorioUiStore, snap: fallbackSnap = null, ...rest } = props;
     const snap =
       useCapytorioOptionalSlice(
         capytorioUiStore,
         fallbackSnap,
         (s) => s,
-        (a, b) =>
-          a === b ||
-          (a !== null &&
-            b !== null &&
-            a.inspectedMachine === b.inspectedMachine &&
-            a.inspectedTile === b.inspectedTile &&
-            a.pocketItems === b.pocketItems &&
-            a.unlockedRecipes === b.unlockedRecipes &&
-            a.freeBuildMode === b.freeBuildMode &&
-            a.selectedRecipeId === b.selectedRecipeId &&
-            a.selectedDir === b.selectedDir &&
-            a.entitySettingsClipboard === b.entitySettingsClipboard &&
-            a.embarkedVehicle === b.embarkedVehicle &&
-            a.powerEfficiency === b.powerEfficiency)
+        isInspectorModalSliceEqual
       ) ?? fallbackSnap;
+    if (!snap) return null;
+    return <CapytorioMachineInspectorModalBody {...rest} snap={snap} />;
+  });
 
+const CapytorioMachineInspectorModalBody: React.FC<CapytorioMachineInspectorModalBodyProps> =
+  React.memo(
+    ({
+      snap,
+      drawerTab,
+      setDrawerTab,
+      luaCatalogInfo,
+      searchFocusNonce = 0,
+      inspectTapGuardRef,
+      assemblerSearchInputRef,
+      showSlotTooltip,
+      hideSlotTooltip,
+      handlePlaceMoreBuilding,
+      handleCraftMoreBuilding,
+      onOpenPedia,
+      onSelectTool,
+      onMineTileAt,
+      onMoveMachineAt,
+      onCollectAllOutputs,
+      onFuelGenerator,
+      onInsertInputs,
+      onTakeOutputs,
+      onTakeLandingPadItems,
+      onDepositLandingPadItems,
+      onTakeKennelItems,
+      onDepositKennelItems,
+      onRotateMachineAt,
+      onFlipMachineAt,
+      onSelectAssemblerRecipe,
+      onCopyEntitySettings,
+      onPasteEntitySettings,
+      onSetSplitterConfig,
+      onSetInserterConfig,
+      onSetChestSlotLimit,
+      onDepositChestItem,
+      onWithdrawChestItem,
+      onFlushFluidAt,
+      onSetPumpFilterAt,
+      onInstallModule,
+      onRemoveModule,
+      onSetRecipeQuality,
+      onSetMachineCircuitConfig,
+      onTriggerDischargeDefense,
+      onRepairMachine,
+      onRenameTrainStop,
+      onSetTrainStopLimit,
+      onUpdateTrainStopConfig,
+      onEmbarkVehicle,
+      onSetVehicleAutoFire,
+      onClearCapytronWaypoints,
+      onAddVehicleEquipment,
+      onRemoveVehicleEquipment,
+    }) => {
     const filterableItems = useMemo(() => {
       const order: Record<string, number> = {
         raw: 0,
@@ -465,15 +476,7 @@ export const CapytorioMachineInspectorModal: React.FC<CapytorioMachineInspectorM
     const inspectedBuildState = inspected
       ? resolveInspectedBuildingBuildState(snap, inspected)
       : null;
-    const dirLabel = DIR_LABELS[inspected ? inspected.dir : snap.selectedDir] ?? 'E';
     const inspectedTile = snap.inspectedTile;
-    const hasMilestone2InspectDetails = Boolean(
-      inspectedTile?.train ||
-        inspectedTile?.vehicle ||
-        inspectedTile?.trainStop ||
-        inspectedTile?.railSignal ||
-        inspectedTile?.kennel
-    );
     const activeAssemblerRecipeId =
       inspected?.type === 'assembler' ? inspected.recipeId : snap.selectedRecipeId;
     const assemblerGroupTabs = useMemo(

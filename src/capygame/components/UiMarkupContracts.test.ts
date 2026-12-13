@@ -25,7 +25,10 @@ import { CapytorioFactoryEngine } from '../capytorio/sim/CapytorioFactoryEngine'
 import { CapytorioHud } from '../capytorio/ui/CapytorioHud';
 import { CapytorioMachineInspectorModal } from '../capytorio/ui/CapytorioMachineInspectorModal';
 import { CapytorioCraftingQueueStrip } from '../capytorio/ui/CapytorioCraftingQueueStrip';
-import { CapytorioClipboardSubBar } from '../capytorio/ui/CapytorioClipboardSubBar';
+import {
+  CapytorioClipboardSubBar,
+  isClipboardSliceEqual,
+} from '../capytorio/ui/CapytorioClipboardSubBar';
 import { CapytorioPediaView } from '../capytorio/ui/CapytorioPediaView';
 import { CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID } from '../capytorio/core/CapytorioPedia';
 import {
@@ -1345,6 +1348,86 @@ describe('UiMarkupContracts — CapytorioUiStore (U-2)', () => {
     assert.ok(
       clipHtml.includes('data-testid="capytorio-blueprint-library-btn"'),
       'CapytorioClipboardSubBar must expose blueprint library button'
+    );
+
+    // Value equality for freshly-cloned 10 Hz pasteAnchor / deconstructFilters
+    const sliceA = {
+      clipboard: {
+        ...baseSnap.clipboard,
+        toolState: 'paste' as const,
+        pasteAnchor: { gx: 10, gz: -4 },
+        deconstructFilters: { buildings: true, trees: true, groundItems: false },
+      },
+      beltPlannerMode: 'off' as const,
+    };
+    const sliceB = {
+      clipboard: {
+        ...baseSnap.clipboard,
+        toolState: 'paste' as const,
+        pasteAnchor: { gx: 10, gz: -4 },
+        deconstructFilters: { buildings: true, trees: true, groundItems: false },
+      },
+      beltPlannerMode: 'off' as const,
+    };
+    assert.equal(
+      isClipboardSliceEqual(sliceA, sliceB),
+      true,
+      'isClipboardSliceEqual must return true when pasteAnchor and deconstructFilters are freshly cloned with identical values'
+    );
+    assert.equal(
+      isClipboardSliceEqual(sliceA, {
+        ...sliceB,
+        clipboard: { ...sliceB.clipboard, pasteAnchor: { gx: 11, gz: -4 } },
+      }),
+      false,
+      'isClipboardSliceEqual must detect pasteAnchor coordinate changes'
+    );
+    assert.equal(
+      isClipboardSliceEqual(sliceA, {
+        ...sliceB,
+        clipboard: {
+          ...sliceB.clipboard,
+          deconstructFilters: { buildings: false, trees: true, groundItems: false },
+        },
+      }),
+      false,
+      'isClipboardSliceEqual must detect deconstructFilters flag changes'
+    );
+
+    // Legacy fallbackSnap mode when capytorioUiStore is null
+    const fallbackSnap = store.getSnapshot();
+    const fallbackQueueHtml = renderToStaticMarkup(
+      React.createElement(CapytorioCraftingQueueStrip, {
+        capytorioUiStore: null,
+        snap: fallbackSnap,
+        onCancelCraftQueueItem: noop,
+        showSlotTooltip: noop,
+        hideSlotTooltip: noop,
+      })
+    );
+    assert.ok(
+      fallbackQueueHtml.includes('data-testid="capytorio-craft-queue"'),
+      'CapytorioCraftingQueueStrip must render cleanly via fallbackSnap when store is null'
+    );
+    const fallbackClipHtml = renderToStaticMarkup(
+      React.createElement(CapytorioClipboardSubBar, {
+        capytorioUiStore: null,
+        snap: fallbackSnap,
+        visible: true,
+        onSetClipboardMode: noop,
+        onClearClipboard: noop,
+        onRotateDir: noop,
+        onFlipBlueprintH: noop,
+        onFlipBlueprintV: noop,
+        onPlaceBlueprint: noop,
+        onUndoCut: noop,
+        onActivateLastBlueprint: noop,
+        onOpenBlueprintLibrary: noop,
+      })
+    );
+    assert.ok(
+      fallbackClipHtml.includes('data-testid="capytorio-clipboard-bar"'),
+      'CapytorioClipboardSubBar must render cleanly via fallbackSnap when store is null'
     );
   });
 });

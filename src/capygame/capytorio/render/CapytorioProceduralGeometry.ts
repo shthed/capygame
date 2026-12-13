@@ -7,7 +7,6 @@ import {
   CAPYTORIO_TILE_SIZE,
   type CapytorioDirection,
 } from '../core/CapytorioData';
-import { BELT_LANE_OFFSET_M } from '../sim/CapytorioBeltTransportLine';
 
 export const BELT_SURFACE_Y = 0.145;
 export const INSERTER_UPPER_ARM_LEN = 1.65;
