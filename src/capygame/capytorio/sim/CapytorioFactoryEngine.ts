@@ -4527,6 +4527,9 @@ export class CapytorioFactoryEngine {
       hydrateSpoilageState: (data, machineIdMap) => {
         this.spoilageSystem.hydrate(data, machineIdMap);
       },
+      backfillLegacyCopperWires: () => {
+        this.backfillLegacyCopperWires();
+      },
       markHydratedAndRecomputePower: () => {
         this.machineListDirty = true;
         this.powerDirty = true;
@@ -11142,6 +11145,20 @@ export class CapytorioFactoryEngine {
     }
     if (targets.length > 0) {
       this.electricNetwork.markDirty();
+    }
+  }
+
+  private backfillLegacyCopperWires(): void {
+    const poles: CapytorioMachine[] = [];
+    for (const m of this.machines.values()) {
+      if (isCapytorioElectricPoleVariant(m.variantItemId)) {
+        poles.push(m);
+      }
+    }
+    if (poles.length === 0) return;
+    poles.sort((a, b) => a.id - b.id);
+    for (let i = 0; i < poles.length; i++) {
+      this.autoConnectPoleCopperWires(poles[i]);
     }
   }
 

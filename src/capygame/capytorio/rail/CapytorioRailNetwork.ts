@@ -4432,6 +4432,8 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     this.blockedOneWayEdges.clear();
     this.stopBindings.clear();
     this.stopBindingsByNodeId.clear();
+    this.reservedBlocks.clear();
+    this.reservedBlocksByTrain.clear();
 
     const portBuckets = new Map<string, Array<{ node: TrackNodeRecord; port: 0 | 1 }>>();
     const registerPort = (gx: number, gz: number, elevated: boolean, node: TrackNodeRecord, port: 0 | 1) => {
@@ -5221,6 +5223,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     if (!route || route.builtAtRevision !== this.topologyRevision) {
       const nextScheduleStop = train.schedule.stops[train.currentStopIndex];
       if (!nextScheduleStop) {
+        this.releaseTrainReservations(train.id);
         this.trainRoutes.delete(train.id);
         train.state = 'stopped';
         return;
@@ -5905,17 +5908,6 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
 
     const currentBlockId = currNode.blockId;
 
-    const finishBlocked = (stopDist: number, blueChain: boolean): ScratchSignalCheckResult => {
-      if (commitOnBlocked) {
-        this.setTrainReservations(train.id, this.pendingReserveScratch);
-      }
-      this.pendingReserveScratch.length = 0;
-      SCRATCH_SIGNAL_CHECK.blocked = true;
-      SCRATCH_SIGNAL_CHECK.blockedByBlueChain = blueChain;
-      SCRATCH_SIGNAL_CHECK.stopDistanceMeters = stopDist;
-      return SCRATCH_SIGNAL_CHECK;
-    };
-
     for (let idx = route.stepIndex + 1; idx < route.steps.length; idx++) {
       if (distAccum > lookaheadMeters) break;
       const step = route.steps[idx];
@@ -5924,13 +5916,13 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
 
       const stepEdgeKey = edgeStateKey(step.nodeId, step.travelDir);
       if (this.blockedOneWayEdges.has(stepEdgeKey)) {
-        return finishBlocked(Math.max(0, distAccum - 1.5), false);
+        return this.finishBlockedSignalCheck(train.id, commitOnBlocked, Math.max(0, distAccum - 1.5), false);
       }
 
       const sigBinding = this.signalByEdgeKey.get(stepEdgeKey);
       if (sigBinding) {
         if (sigBinding.signal.circuitClosed) {
-          return finishBlocked(Math.max(0, distAccum - 1.5), false);
+          return this.finishBlockedSignalCheck(train.id, commitOnBlocked, Math.max(0, distAccum - 1.5), false);
         }
 
         if (sigBinding.signal.isChain) {
@@ -5974,7 +5966,12 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
           }
 
           if (!chainClear) {
-            return finishBlocked(Math.max(0, distAccum - 1.5), sigBinding.signal.color === 'blue');
+            return this.finishBlockedSignalCheck(
+              train.id,
+              commitOnBlocked,
+              Math.max(0, distAccum - 1.5),
+              sigBinding.signal.color === 'blue'
+            );
           }
           // Stage the entire chain + exit block for transactional commit
           for (let b = 0; b < SCRATCH_CHAIN_BLOCKS.length; b++) {
@@ -5993,7 +5990,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
           if (bId > 0 && bId !== currentBlockId) {
             const resOwner = this.reservedBlocks.get(bId);
             if (this.occupiedBlocks.has(bId) || (resOwner !== undefined && resOwner !== train.id)) {
-              return finishBlocked(Math.max(0, distAccum - 1.5), false);
+              return this.finishBlockedSignalCheck(train.id, commitOnBlocked, Math.max(0, distAccum - 1.5), false);
             }
             if (!this.pendingReserveScratch.includes(bId)) {
               this.pendingReserveScratch.push(bId);
@@ -6010,6 +6007,22 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     this.pendingReserveScratch.length = 0;
     SCRATCH_SIGNAL_CHECK.blocked = false;
     SCRATCH_SIGNAL_CHECK.stopDistanceMeters = lookaheadMeters;
+    return SCRATCH_SIGNAL_CHECK;
+  }
+
+  private finishBlockedSignalCheck(
+    trainId: number,
+    commitOnBlocked: boolean,
+    stopDist: number,
+    blueChain: boolean
+  ): ScratchSignalCheckResult {
+    if (commitOnBlocked) {
+      this.setTrainReservations(trainId, this.pendingReserveScratch);
+    }
+    this.pendingReserveScratch.length = 0;
+    SCRATCH_SIGNAL_CHECK.blocked = true;
+    SCRATCH_SIGNAL_CHECK.blockedByBlueChain = blueChain;
+    SCRATCH_SIGNAL_CHECK.stopDistanceMeters = stopDist;
     return SCRATCH_SIGNAL_CHECK;
   }
 

@@ -219,6 +219,7 @@ export interface CapytorioSerializerHost {
     data: CapytorioSavedSpoilageState | undefined,
     machineIdMap: ReadonlyMap<number, number>
   ): void;
+  backfillLegacyCopperWires?(): void;
   markHydratedAndRecomputePower(): void;
 }
 
@@ -688,6 +689,7 @@ export function serializeCapytorioSurfaceSnapshot(
       : {}),
     machines: machinesOut,
     ...(circuitWiresOut ? { circuitWires: circuitWiresOut } : {}),
+    copperWiresPersistent: true,
     ...(spilledOut ? { spilledItems: spilledOut } : {}),
     ...(host.fallenTrees.length > 0 ? { fallenTrees: serializeFallenTrees(host.fallenTrees) } : {}),
     ...(railsOut ? { rails: railsOut } : {}),
@@ -2025,6 +2027,7 @@ export function hydrateCapytorioSurfaceSnapshot(
 
   if (host.circuitNetwork) {
     host.circuitNetwork.clearAllWires();
+    let hydratedCopperWireCount = 0;
     if (Array.isArray(raw.circuitWires)) {
       for (let i = 0; i < raw.circuitWires.length && i < 32768; i++) {
         const w = raw.circuitWires[i];
@@ -2051,8 +2054,14 @@ export function hydrateCapytorioSurfaceSnapshot(
             : undefined;
         if (mappedA !== mappedB || (connA !== undefined && connB !== undefined && connA !== connB)) {
           host.circuitNetwork.connectWire(mappedA, mappedB, w.color, connA, connB);
+          if (w.color === 'copper') {
+            hydratedCopperWireCount++;
+          }
         }
       }
+    }
+    if (raw.copperWiresPersistent !== true && hydratedCopperWireCount === 0) {
+      host.backfillLegacyCopperWires?.();
     }
   }
 

@@ -404,6 +404,7 @@ export class CapytorioElectricNetwork {
   private readonly runtimePool: ElectricNetworkRuntime[] = [];
   private readonly ufParent: number[] = [];
   private readonly wireAdj: number[][] = [];
+  private readonly wireEdgeIdxAScratch: number[] = [];
   private readonly candidatesScratch: WireCandidate[] = [];
   private readonly machineNetworkCandidatesScratch: number[] = [];
 
@@ -541,6 +542,7 @@ export class CapytorioElectricNetwork {
     this.nodes.length = 0;
     this.nodeById.clear();
     this.wires.length = 0;
+    this.wireEdgeIdxAScratch.length = 0;
 
     // 1. Add UFO Landing Pad built-in Substation hub at (0, 0) (3x3 footprint: -1..+1, centered on 0, 0)
     const hubSpec = CAPYTORIO_LANDING_PAD_ELECTRIC_HUB_SPEC;
@@ -723,6 +725,7 @@ export class CapytorioElectricNetwork {
           by: b.wireAnchorY,
           networkId: 0,
         });
+        this.wireEdgeIdxAScratch.push(idxA);
       }
     }
 
@@ -756,7 +759,7 @@ export class CapytorioElectricNetwork {
 
     for (let w = 0; w < this.wires.length; w++) {
       const edge = this.wires[w];
-      const nodeA = this.nodeById.get(edge.nodeAId);
+      const nodeA = this.nodes[this.wireEdgeIdxAScratch[w]];
       edge.networkId = nodeA ? nodeA.networkId : 1;
     }
 

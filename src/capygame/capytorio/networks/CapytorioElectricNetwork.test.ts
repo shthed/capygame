@@ -456,6 +456,58 @@ test('PR 1.4: Persistent copper wires & two-terminal power switches isolate clos
   assert.equal(rA.powerNetworkId, rB.powerNetworkId, 'Closed power switch bridges connectors 5 and 6');
 });
 
+test('PR 1.4: Open Power Switch right-terminal copper wire gets right terminal networkId and legacy snapshots backfill copper wires', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+
+  const pL = engine.placeMachine('small_electric_pole', 30, 0, 0).machine!;
+  const pR = engine.placeMachine('small_electric_pole', 36, 0, 0).machine!;
+  const sw = engine.placeMachine('power_switch', 32, -2, 0).machine!;
+  engine.disconnectCircuitWireAt(30, 0, 36, 0, 'copper');
+  // Connect FROM switch (nodeAId = sw.id) to pR on connector 6 (right terminal) and to pL on connector 5 (left terminal)
+  assert.equal(engine.connectCircuitWireAt(32, -2, 30, 0, 'copper', 5, 5), true);
+  assert.equal(engine.connectCircuitWireAt(32, -2, 36, 0, 'copper', 6, 5), true);
+  assert.equal(engine.togglePowerSwitchAt(32, -2), false); // open
+  engine.step(0.05);
+
+  assert.notEqual(pL.powerNetworkId, pR.powerNetworkId);
+  const rightWire = engine.electricNetwork.wires.find(
+    (w) => (w.nodeAId === sw.id && w.nodeBId === pR.id) || (w.nodeAId === pR.id && w.nodeBId === sw.id)
+  );
+  assert.ok(rightWire, 'Expected rendered copper wire between switch right terminal and pR');
+  assert.equal(
+    rightWire!.networkId,
+    pR.powerNetworkId,
+    'Wire attached to Power Switch connector 6 (right terminal) must report right terminal networkId when open'
+  );
+
+  // Legacy pre-v1.122.3 save (copperWiresPersistent absent, zero copper wires) MUST backfill pole copper wires
+  const saved = engine.serialize();
+  const legacySave = structuredClone(saved);
+  delete legacySave.surfaces.capys_world.copperWiresPersistent;
+  legacySave.surfaces.capys_world.circuitWires = [];
+  const legacyLoaded = new CapytorioFactoryEngine(legacySave);
+  legacyLoaded.step(0.05);
+  assert.equal(
+    legacyLoaded.getMachineAt(30, 0)!.powerNetworkId,
+    legacyLoaded.getMachineAt(36, 0)!.powerNetworkId,
+    'Legacy save without copperWiresPersistent must backfill nearby pole copper wires'
+  );
+
+  // Modern v1.122.3+ save with copperWiresPersistent: true and 0 copper wires MUST preserve intentional 0-wire cut state
+  const modernZeroWires = structuredClone(saved);
+  modernZeroWires.surfaces.capys_world.copperWiresPersistent = true;
+  modernZeroWires.surfaces.capys_world.circuitWires = [];
+  const modernLoaded = new CapytorioFactoryEngine(modernZeroWires);
+  modernLoaded.step(0.05);
+  assert.notEqual(
+    modernLoaded.getMachineAt(30, 0)!.powerNetworkId,
+    modernLoaded.getMachineAt(36, 0)!.powerNetworkId,
+    'v1.122.3+ save with copperWiresPersistent=true and empty wires must stay disconnected'
+  );
+});
+
 
 
 

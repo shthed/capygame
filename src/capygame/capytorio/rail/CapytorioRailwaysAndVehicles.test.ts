@@ -4952,6 +4952,16 @@ test('PR 1.4: Rail reservations persist across ticks with fair round-robin stepp
   net.step(0.05, defaultRailStepCtx());
   const afterOffset = (net as unknown as { trainStepOffset: number }).trainStepOffset;
   assert.notEqual(afterOffset, beforeOffset, 'Round-robin trainStepOffset must rotate each tick');
+
+  // Verify topology rebuild clears stale persistent reservations so renumbered blockIds never alias
+  reservedMap.set(999, train.id);
+  net.placeSignal(24, 0, 4, false, false);
+  net.step(0.05, defaultRailStepCtx());
+  assert.equal(
+    reservedMap.has(999),
+    false,
+    'rebuildTopologyGraph must clear stale persistent block reservations before renumbering blocks'
+  );
 });
 
 
