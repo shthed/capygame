@@ -19,6 +19,7 @@ import {
   type SmartPipeDragSession,
 } from './CapytorioSmartDragPlanner';
 import { isCapytorioWaterTerrain, sampleCapytorioTerrain } from '../mapgen/CapytorioTerrainGen';
+import { isTunnelSpanSafe } from './CapytorioBeltConnectivity';
 import type { CapytorioFluidNetwork } from '../networks/CapytorioFluidNetwork';
 import type {
   CapytorioMachine,
@@ -35,6 +36,8 @@ export interface CapytorioSmartDragHost {
   readonly freeBuildMode: boolean;
   readonly fluidNetwork: CapytorioFluidNetwork;
   getMachineAt(gx: number, gz: number): CapytorioMachine | undefined;
+  getTunnelRole(m: CapytorioMachine): 'input' | 'output';
+  getTunnelPartner(m: CapytorioMachine): CapytorioMachine | null;
   getPocketItemCount(id: CapytorioItemId): number;
   canAutoCraftSmartDragStock(itemId: CapytorioItemId, minRequired?: number): boolean;
   ensureAutoCraftSmartDragStock(itemId: CapytorioItemId, minRequired?: number): number;
@@ -68,6 +71,27 @@ export interface CapytorioSmartDragHost {
     after: CapytorioMachineUndoSnapshot | null
   ): void;
   ensureFluidNetworkSynced(): void;
+}
+
+/**
+ * Aligns an underground belt hood's direction while recording an undo history delta (L-17).
+ */
+function alignUndergroundDirWithUndo(
+  host: CapytorioSmartDragHost,
+  machine: CapytorioMachine,
+  flowDir: CapytorioDirection
+): void {
+  if (machine.dir === flowDir) return;
+  const beforeSnap = host.snapshotMachineForUndo(machine);
+  machine.dir = flowDir;
+  host.topologyRevision++;
+  host.recordHistoryDelta(
+    'Align Underground Belt',
+    machine.gx,
+    machine.gz,
+    beforeSnap,
+    host.snapshotMachineForUndo(machine)
+  );
 }
 
 export function stepSmartBeltDragInHost(
@@ -260,7 +284,20 @@ export function stepSmartBeltDragInHost(
                   host.canFootprintFit(ex, ez, 1, 1, undefined, false, true),
                 canPlaceExit: (ex, ez) => host.canFootprintFit(ex, ez, 1, 1),
               });
-              if (jump) {
+              if (
+                jump &&
+                isTunnelSpanSafe({
+                  getMachineAt: (gx, gz) => host.getMachineAt(gx, gz),
+                  getTunnelRole: (m) => host.getTunnelRole(m),
+                  getTunnelPartner: (m) => host.getTunnelPartner(m),
+                  entryGx: jump.entryGx,
+                  entryGz: jump.entryGz,
+                  dir: jump.entryDir,
+                  span,
+                  undergroundToolId: jump.undergroundToolId,
+                  maxCenterSpan: beltJumpMap.maxCenterSpan,
+                })
+              ) {
                 // Demolish the pre-obstacle straight belt (100% refund) and install matched entry+exit tunnels
                 const savedEntryToolId = candM.variantItemId ?? session.toolId;
                 const savedEntryDir = candM.dir;
@@ -440,10 +477,7 @@ export function stepSmartUndergroundBeltDragInHost(
     if (!entryRes.ok || !entryRes.machine) {
       return { changed: false, placedDelta: 0, appliedDir: flowDir, placedTiles };
     }
-    if (entryRes.machine.dir !== flowDir) {
-      entryRes.machine.dir = flowDir;
-      host.topologyRevision++;
-    }
+    alignUndergroundDirWithUndo(host, entryRes.machine, flowDir);
     session.entryPlaced = true;
     session.flowDir = flowDir;
     session.travelDir = travelDir;
@@ -471,10 +505,7 @@ export function stepSmartUndergroundBeltDragInHost(
       const nextBeltDir = nextM && nextM.type === 'belt' ? nextM.dir : null;
       const nextRes = host.placeMachine(session.toolId, nextEntryGx, nextEntryGz, flowDir);
       if (nextRes.ok && nextRes.machine) {
-        if (nextRes.machine.dir !== flowDir) {
-          nextRes.machine.dir = flowDir;
-          host.topologyRevision++;
-        }
+        alignUndergroundDirWithUndo(host, nextRes.machine, flowDir);
         session.anchorEntryGx = nextEntryGx;
         session.anchorEntryGz = nextEntryGz;
         session.startBeltDir = nextBeltDir ?? session.startBeltDir;
@@ -533,19 +564,43 @@ export function stepSmartUndergroundBeltDragInHost(
     };
   }
 
+  // Guard against collinear same-tier underground interleaving or pairing hijacks (L-7)
+  if (targetDist >= 2) {
+    const spanEntryGx = flowDir === travelDir ? session.anchorEntryGx : targetExitGx;
+    const spanEntryGz = flowDir === travelDir ? session.anchorEntryGz : targetExitGz;
+    const sessionReplaceableIds = new Set<number>();
+    const existingAnchor = host.getMachineAt(session.anchorEntryGx, session.anchorEntryGz);
+    if (existingAnchor) sessionReplaceableIds.add(existingAnchor.id);
+    if (session.currentExitGx !== null && session.currentExitGz !== null) {
+      const existingCurExit = host.getMachineAt(session.currentExitGx, session.currentExitGz);
+      if (existingCurExit) sessionReplaceableIds.add(existingCurExit.id);
+    }
+    const spanSafe = isTunnelSpanSafe({
+      getMachineAt: (gx, gz) => host.getMachineAt(gx, gz),
+      getTunnelRole: (m) => host.getTunnelRole(m),
+      getTunnelPartner: (m) => host.getTunnelPartner(m),
+      entryGx: spanEntryGx,
+      entryGz: spanEntryGz,
+      dir: flowDir,
+      span: targetDist,
+      undergroundToolId: session.toolId,
+      maxCenterSpan: session.maxSpan,
+      replaceableIds: sessionReplaceableIds,
+    });
+    if (!spanSafe) {
+      return {
+        changed: placedDelta > 0,
+        placedDelta,
+        appliedDir: session.flowDir,
+        placedTiles,
+      };
+    }
+  }
+
   // Align entry hood if direction changed before locking span
   const entryM = host.getMachineAt(session.anchorEntryGx, session.anchorEntryGz);
   if (entryM && entryM.type === 'tunnel' && entryM.dir !== flowDir) {
-    const beforeSnap = host.snapshotMachineForUndo(entryM);
-    entryM.dir = flowDir;
-    host.topologyRevision++;
-    host.recordHistoryDelta(
-      'Align Underground Belt',
-      entryM.gx,
-      entryM.gz,
-      beforeSnap,
-      host.snapshotMachineForUndo(entryM)
-    );
+    alignUndergroundDirWithUndo(host, entryM, flowDir);
   }
 
   // Helper: checks if a tile (gx, gz) sits strictly inside or on the new span [1..targetDist]
@@ -650,10 +705,7 @@ export function stepSmartUndergroundBeltDragInHost(
 
   const exitRes = host.placeMachine(session.toolId, targetExitGx, targetExitGz, flowDir);
   if (exitRes.ok && exitRes.machine) {
-    if (exitRes.machine.dir !== flowDir) {
-      exitRes.machine.dir = flowDir;
-      host.topologyRevision++;
-    }
+    alignUndergroundDirWithUndo(host, exitRes.machine, flowDir);
     // Also clear any remaining straight same-direction regular belts strictly between entry & exit
     // (covers cases where the exit hood landed on an empty tile beyond the belt line)
     for (let k = 1; k < targetDist; k++) {
