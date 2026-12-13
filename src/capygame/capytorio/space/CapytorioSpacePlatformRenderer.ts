@@ -38,7 +38,10 @@ const ASTEROID_COLORS = [
   0x94a3b8, // Metallic
   0x475569, // Carbonic
   0x7dd3fc, // Oxide
+  0xf43f5e, // Promethium
 ] as const;
+
+const ASTEROID_TIER_SCALES = [0.65, 1.0, 1.45, 2.05] as const;
 
 export class CapytorioSpacePlatformRenderer implements CapytorioSpacePlatformRendererHandle {
   public readonly root: THREE.Group;
@@ -242,7 +245,8 @@ export class CapytorioSpacePlatformRenderer implements CapytorioSpacePlatformRen
       const wx = capytorioGridToWorldX(view.chunkX[i]);
       const wz = capytorioGridToWorldZ(view.chunkZ[i]);
       const tumble = timeSec * (0.7 + (i % 5) * 0.18) + i * 1.1;
-      const sc = 0.85 + (i % 3) * 0.25;
+      const tierScale = ASTEROID_TIER_SCALES[view.chunkTier[i]] ?? ASTEROID_TIER_SCALES[0];
+      const sc = (0.85 + (i % 3) * 0.25) * tierScale;
       _dummy.position.set(wx, 0.95 + Math.sin(tumble) * 0.25, wz);
       _dummy.rotation.set(tumble * 0.8, tumble, tumble * 0.5);
       _dummy.scale.set(sc, sc * 0.82, sc);

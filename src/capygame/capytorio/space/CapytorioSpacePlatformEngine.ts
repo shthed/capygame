@@ -183,6 +183,7 @@ interface SpacePlatformRuntime {
   scheduleIndex: number;
   schedulePaused: boolean;
   scheduleWaitElapsedSec: number;
+  tutorialScheduleBypass: boolean;
   hubMachineId: number | null;
   hubSlotCount: number;
   solarSystemEdgeReached: boolean;
@@ -285,6 +286,7 @@ function createRuntimeRecord(
     scheduleIndex: 0,
     schedulePaused: false,
     scheduleWaitElapsedSec: 0,
+    tutorialScheduleBypass: false,
     hubMachineId: null,
     hubSlotCount: 59,
     solarSystemEdgeReached: false,
@@ -361,19 +363,33 @@ function sanitizeScheduleStops(
   return out;
 }
 
+function isSpaceLocationTechUnlocked(
+  dest: CapytorioSpaceLocationId,
+  unlockedTechs: ReadonlySet<string>
+): boolean {
+  if (dest === 'capys_world') return true;
+  if (dest === 'solar_system_edge') {
+    return (
+      unlockedTechs.has('stellar_discovery_solar_system_edge') ||
+      unlockedTechs.has('promethium_science_pack')
+    );
+  }
+  if (dest === 'booped_planet') {
+    return unlockedTechs.has('promethium_science_pack');
+  }
+  return unlockedTechs.has(`planet_discovery_${dest}`);
+}
+
 function isSpaceDestinationUnlocked(
   dest: CapytorioSpaceLocationId,
   engine: CapytorioFactoryEngine,
-  universeHost?: CapytorioUniverseHostLike | null
+  universeHost?: CapytorioUniverseHostLike | null,
+  tutorialScheduleBypass = false
 ): boolean {
-  if (dest === 'capys_world' || engine.freeBuildMode) return true;
-  const techId =
-    dest === 'solar_system_edge' || dest === 'booped_planet'
-      ? 'promethium_science_pack'
-      : `planet_discovery_${dest}`;
-  if (engine.unlockedTechs.has(techId)) return true;
+  if (dest === 'capys_world' || engine.freeBuildMode || tutorialScheduleBypass) return true;
+  if (isSpaceLocationTechUnlocked(dest, engine.unlockedTechs)) return true;
   const activeEng = universeHost?.getSurfaceEngine(universeHost.getActiveSurfaceId());
-  return Boolean(activeEng && activeEng.unlockedTechs.has(techId));
+  return Boolean(activeEng && isSpaceLocationTechUnlocked(dest, activeEng.unlockedTechs));
 }
 
 function isHubCargoEmpty(hub: CapytorioMachine | null): boolean {
@@ -637,18 +653,16 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
       return { ok: false, reason: `Already orbiting ${destinationPlanetId}` };
     }
 
-    if (destinationPlanetId !== 'capys_world' && !freeBuildMode) {
-      const discoveryTech =
-        destinationPlanetId === 'solar_system_edge' || destinationPlanetId === 'booped_planet'
-          ? 'promethium_science_pack'
-          : `planet_discovery_${destinationPlanetId}`;
-      if (!unlockedTechs.has(discoveryTech)) {
+    if (destinationPlanetId !== 'capys_world' && !freeBuildMode && !rt.tutorialScheduleBypass) {
+      if (!isSpaceLocationTechUnlocked(destinationPlanetId, unlockedTechs)) {
         return {
           ok: false,
           reason:
-            discoveryTech === 'promethium_science_pack'
-              ? 'Research Promethium science pack before plotting deep-space routes beyond Penguin World'
-              : `Research Planet discovery ${destinationPlanetId} before plotting this route`,
+            destinationPlanetId === 'solar_system_edge'
+              ? 'Research Solar system edge discovery before plotting this route'
+              : destinationPlanetId === 'booped_planet'
+                ? 'Research Promethium science pack before plotting deep-space routes beyond Penguin World'
+                : `Research Planet discovery ${destinationPlanetId} before plotting this route`,
         };
       }
     }
@@ -673,7 +687,8 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
   public setPlatformSchedule(
     surfaceId: string,
     stops: readonly CapytorioSpaceRouteStop[],
-    paused?: boolean
+    paused?: boolean,
+    tutorialScheduleBypass?: boolean
   ): boolean {
     const rt = this.platforms.get(surfaceId);
     if (!rt) return false;
@@ -687,6 +702,9 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
     rt.schedule = cleanStops;
     if (typeof paused === 'boolean') {
       rt.schedulePaused = paused;
+    }
+    if (typeof tutorialScheduleBypass === 'boolean') {
+      rt.tutorialScheduleBypass = tutorialScheduleBypass;
     }
     rt.scheduleWaitElapsedSec = 0;
 
@@ -878,7 +896,14 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
         const curStop = rt.schedule[rt.scheduleIndex];
         if (curStop) {
           if (curStop.planetId !== rt.locationPlanetId) {
-            if (isSpaceDestinationUnlocked(curStop.planetId, engine, universeHost)) {
+            if (
+              isSpaceDestinationUnlocked(
+                curStop.planetId,
+                engine,
+                universeHost,
+                rt.tutorialScheduleBypass
+              )
+            ) {
               rt.destinationPlanetId = curStop.planetId;
               rt.routeDistanceKm = Math.max(
                 1_000,
@@ -923,7 +948,14 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
                   // Duplicate consecutive stop: advance index once per tick with zero transit or spurious arrivals
                   rt.scheduleIndex = nextIdx;
                   rt.scheduleWaitElapsedSec = 0;
-                } else if (isSpaceDestinationUnlocked(nextStop.planetId, engine, universeHost)) {
+                } else if (
+                  isSpaceDestinationUnlocked(
+                    nextStop.planetId,
+                    engine,
+                    universeHost,
+                    rt.tutorialScheduleBypass
+                  )
+                ) {
                   rt.scheduleIndex = nextIdx;
                   rt.destinationPlanetId = nextStop.planetId;
                   rt.routeDistanceKm = Math.max(
@@ -1030,7 +1062,9 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
           v === 'railgun_turret'
             ? 'railgun_ammo'
             : v === 'rocket_turret'
-              ? 'rocket'
+              ? (m.inputBuffer.explosive_rocket ?? 0) > 0
+                ? 'explosive_rocket'
+                : 'rocket'
               : (m.inputBuffer.uranium_rounds_magazine ?? 0) > 0
                 ? 'uranium_rounds_magazine'
                 : (m.inputBuffer.piercing_rounds_magazine ?? 0) > 0
@@ -1043,30 +1077,50 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
         const rangeSq = rangeTiles * rangeTiles;
         const damage = v === 'railgun_turret' ? 1200 : v === 'rocket_turret' ? 320 : 80;
 
+        // Prioritize the highest threat tier within this turret's maxTier (e.g. Railgun -> Huge first,
+        // Rocket -> Big first), tie-breaking by closest distance so scarce heavy ammo isn't wasted.
+        let bestIdx = -1;
+        let bestTier = 0;
+        let bestDistSq = Number.POSITIVE_INFINITY;
         for (let i = 0; i < MAX_ASTEROID_CHUNKS; i++) {
-          if (rt.chunkActive[i] === 0 || rt.chunkTier[i] === 0 || rt.chunkTier[i] > maxTier) continue;
+          const tier = rt.chunkTier[i];
+          if (rt.chunkActive[i] === 0 || tier === 0 || tier > maxTier) continue;
           const dx = rt.chunkX[i] - m.gx;
           const dz = rt.chunkZ[i] - m.gz;
-          if (dx * dx + dz * dz > rangeSq) continue;
-
+          const distSq = dx * dx + dz * dz;
+          if (distSq > rangeSq) continue;
+          if (tier > bestTier || (tier === bestTier && distSq < bestDistSq)) {
+            bestIdx = i;
+            bestTier = tier;
+            bestDistSq = distSq;
+          }
+        }
+        if (bestIdx >= 0) {
           if (!engine.freeBuildMode) {
             const rem = ammo - 1;
             if (rem <= 0) delete m.inputBuffer[ammoKey];
             else m.inputBuffer[ammoKey] = rem;
           }
-          rt.chunkHp[i] -= damage;
-          if (rt.chunkHp[i] <= 0) {
+          rt.chunkHp[bestIdx] -= damage;
+          if (rt.chunkHp[bestIdx] <= 0) {
             // Shatter asteroid into collectable Chunk (tier 0) + spawn bonus chunk for Big/Huge!
-            const origTier = rt.chunkTier[i];
-            const origKind = rt.chunkKind[i];
-            rt.chunkTier[i] = 0;
-            rt.chunkHp[i] = 0;
+            const origTier = rt.chunkTier[bestIdx];
+            const origKind = rt.chunkKind[bestIdx];
+            rt.chunkTier[bestIdx] = 0;
+            rt.chunkHp[bestIdx] = 0;
             if (origTier >= 2) {
-              this.spawnShatteredChunkAt(rt, origKind, rt.chunkX[i] + 1.2, rt.chunkZ[i] - 0.8);
-              activeCount = Math.min(MAX_ASTEROID_CHUNKS, activeCount + 1);
+              if (
+                this.spawnShatteredChunkAt(
+                  rt,
+                  origKind,
+                  rt.chunkX[bestIdx] + 1.2,
+                  rt.chunkZ[bestIdx] - 0.8
+                )
+              ) {
+                activeCount = Math.min(MAX_ASTEROID_CHUNKS, activeCount + 1);
+              }
             }
           }
-          break;
         }
       }
     }
@@ -1135,7 +1189,7 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
     return slot;
   }
 
-  private spawnShatteredChunkAt(rt: SpacePlatformRuntime, kind: number, x: number, z: number): void {
+  private spawnShatteredChunkAt(rt: SpacePlatformRuntime, kind: number, x: number, z: number): boolean {
     for (let i = 0; i < MAX_ASTEROID_CHUNKS; i++) {
       if (rt.chunkActive[i] === 0) {
         rt.chunkActive[i] = 1;
@@ -1146,9 +1200,10 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
         rt.chunkZ[i] = z;
         rt.chunkVx[i] = 0;
         rt.chunkVz[i] = 1.2;
-        return;
+        return true;
       }
     }
+    return false;
   }
 
   private spawnAsteroidChunk(rt: SpacePlatformRuntime): void {
@@ -1169,8 +1224,14 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
       rt.locationPlanetId === 'penguin_world' || rt.destinationPlanetId === 'penguin_world';
 
     const rKind = nextPlatformRng(rt);
-    const kind = isShatteredRoute && rKind < 0.42
-      ? 3 // Promethium asteroid!
+    const kind = isShatteredRoute
+      ? rKind < 0.42
+        ? 3 // Promethium asteroid (42%)
+        : rKind < 0.62
+          ? 0 // Metallic asteroid (20%)
+          : rKind < 0.82
+            ? 1 // Carbonic asteroid (20%)
+            : 2 // Oxide asteroid (18%)
       : rKind < 0.36
         ? 0
         : rKind < 0.68
@@ -1281,6 +1342,7 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
                 : {}),
             }
           : {}),
+        ...(rt.tutorialScheduleBypass ? { tutorialScheduleBypass: true } : {}),
         rngState: rt.rngState >>> 0,
       });
     }
@@ -1343,6 +1405,7 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
         typeof raw.maxShatteredDistanceKm === 'number' && Number.isFinite(raw.maxShatteredDistanceKm)
           ? Math.max(0, Math.round(raw.maxShatteredDistanceKm))
           : 0;
+      rt.tutorialScheduleBypass = Boolean(raw.tutorialScheduleBypass);
 
       if (Array.isArray(raw.foundationTiles) && raw.foundationTiles.length > 0) {
         for (let t = 0; t < raw.foundationTiles.length; t++) {
@@ -1431,6 +1494,7 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
       scheduleIndex: rt.scheduleIndex,
       schedulePaused: rt.schedulePaused,
       scheduleWaitElapsedSec: rt.scheduleWaitElapsedSec,
+      ...(rt.tutorialScheduleBypass ? { tutorialScheduleBypass: true } : {}),
       activeAsteroidCount: rt.activeChunkCount,
       ...(rt.solarSystemEdgeReached ? { solarSystemEdgeReached: true } : {}),
       ...(rt.maxShatteredDistanceKm > 0

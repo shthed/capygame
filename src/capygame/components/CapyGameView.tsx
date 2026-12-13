@@ -6639,6 +6639,10 @@ export const CapyGameView: React.FC = () => {
       handleStartCapytorioStarterAutopilot('penguin_world');
       return;
     }
+    if (tutorial.launchTarget === 'capytorio_space_ship_autopilot') {
+      handleStartCapytorioStarterAutopilot('space_ship');
+      return;
+    }
     if (tutorial.launchTarget === 'capytorio_bio_world_autopilot') {
       handleStartCapytorioStarterAutopilot('bio_world');
       return;

@@ -230,6 +230,13 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       add('src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts');
       continue;
     }
+    if (file.startsWith('src/capygame/capytorio/tutorial/space/')) {
+      add(
+        'src/capygame/capytorio/tutorial/space/CapytorioSpaceShipTutorial.test.ts',
+        'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts'
+      );
+      continue;
+    }
     if (
       file.includes('CapytorioFactorySupplyRegistry') ||
       file.includes('CapytorioFactoryLibrary') ||

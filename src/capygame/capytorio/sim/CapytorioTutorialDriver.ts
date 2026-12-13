@@ -131,7 +131,8 @@ export interface CapytorioTutorialDriverHost {
   setSpacePlatformSchedule(
     platformId: string,
     schedule: ReadonlyArray<CapytorioSpaceRouteStop>,
-    paused?: boolean
+    paused?: boolean,
+    tutorialScheduleBypass?: boolean
   ): boolean;
   switchCapytorioPlanetSurface(planetId: CapytorioPlanetId): void;
 }
@@ -200,17 +201,19 @@ export class CapytorioTutorialDriver {
     return {
       ensureSpaceTierAttached: () => this.ctrl.ensureSpaceTierAttachedAsync(),
       listPlatforms: () => this.ctrl.host.capytorioUniverse?.spacePlatformEngine?.listPlatforms() ?? [],
-      ensureOrCreateTransportPlatform: (name: string) => {
+      ensureOrCreateTransportPlatform: (name: string, options?: { preferExactName?: boolean }) => {
         const universe = this.ctrl.host.capytorioUniverse;
         const rt: CapytorioRuntimeBundle | null = this.ctrl.host.capytorioRuntime ?? null;
         if (!universe?.spacePlatformEngine || !rt) return null;
         const existing = universe.spacePlatformEngine.listPlatforms();
         const trimmedName = name.trim();
-        // Adopt an existing platform matching name, or an existing dedicated transport platform
-        // (preserving PR 2's stationary space_platform_1 White Science station).
+        // Adopt an existing platform matching name, or (unless preferExactName) an existing
+        // dedicated transport platform (preserving stationary space_platform_1 White Science station).
         const matched =
           existing.find((p) => p.name === trimmedName) ??
-          existing.find((p) => p.surfaceId !== 'space_platform_1');
+          (options?.preferExactName
+            ? undefined
+            : existing.find((p) => p.surfaceId !== 'space_platform_1'));
         if (matched) {
           const eng = universe.getSurfaceEngine(matched.surfaceId);
           if (eng) {
@@ -347,8 +350,9 @@ export class CapytorioTutorialDriver {
       setPlatformSchedule: (
         surfaceId: string,
         stops: ReadonlyArray<CapytorioSpaceRouteStop>,
-        paused?: boolean
-      ) => this.ctrl.setSpacePlatformSchedule(surfaceId, stops, paused),
+        paused?: boolean,
+        tutorialScheduleBypass?: boolean
+      ) => this.ctrl.setSpacePlatformSchedule(surfaceId, stops, paused, tutorialScheduleBypass),
       getPlatformSnapshot: (surfaceId: string) =>
         this.ctrl.host.capytorioUniverse?.spacePlatformEngine?.getPlatform(surfaceId) ?? null,
       openRemoteViewSurface: (surfaceId: string) => this.ctrl.openRemoteViewSurface(surfaceId).ok,
@@ -407,6 +411,10 @@ export class CapytorioTutorialDriver {
     if (ctx.tutorialKind === 'penguin_world' && ctx.planetHost) {
       const mod = await import('../tutorial/planets/penguin/CapytorioPenguinTutorialRunner');
       return new mod.CapytorioPenguinTutorialRunner(ctx.engine, ctx.host, ctx.planetHost);
+    }
+    if (ctx.tutorialKind === 'space_ship' && ctx.spaceShipHost) {
+      const mod = await import('../tutorial/space/CapytorioSpaceShipTutorialRunner');
+      return new mod.CapytorioSpaceShipTutorialRunner(ctx.engine, ctx.host, ctx.spaceShipHost);
     }
     return null;
   }

@@ -312,16 +312,16 @@ export function loadCapytorioRuntime(): Promise<CapytorioRuntimeBundle> {
                 sharedSpacePlatformEngine ?? loadedSpaceTier?.createSpacePlatformEngine(),
               orbitalLogistics: loadedSpaceTier?.createOrbitalLogistics(),
               triggerTechs: new triggerTechsMod.CapytorioTriggerTechs(),
-              vulcanusKernel: loadedPlanetTiers.get('lava_world')?.createKernel() as
+              lavaWorldKernel: loadedPlanetTiers.get('lava_world')?.createKernel() as
                 | CapytorioLavaWorldKernelHandle
                 | undefined,
-              fulgoraKernel: loadedPlanetTiers.get('zappy_world')?.createKernel() as
+              zappyWorldKernel: loadedPlanetTiers.get('zappy_world')?.createKernel() as
                 | CapytorioZappyWorldKernelHandle
                 | undefined,
-              glebaKernel: loadedPlanetTiers.get('swamp_world')?.createKernel() as
+              swampWorldKernel: loadedPlanetTiers.get('swamp_world')?.createKernel() as
                 | CapytorioSwampWorldKernelHandle
                 | undefined,
-              aquiloKernel: loadedPlanetTiers.get('penguin_world')?.createKernel() as
+              penguinWorldKernel: loadedPlanetTiers.get('penguin_world')?.createKernel() as
                 | CapytorioPenguinWorldKernelHandle
                 | undefined,
             }),

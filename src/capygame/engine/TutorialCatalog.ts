@@ -19,6 +19,7 @@ export type TutorialLaunchTarget =
   | 'capytorio_zappy_world_autopilot'
   | 'capytorio_swamp_world_autopilot'
   | 'capytorio_penguin_world_autopilot'
+  | 'capytorio_space_ship_autopilot'
   | 'capytorio_bio_world_autopilot'
   | 'genesis_setup';
 
@@ -540,6 +541,38 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     ],
   },
   {
+    id: 'capytorio_space_ship_autopilot',
+    title: 'Space Platform Transport Ship (Autopilot)',
+    badge: 'Space Ship',
+    summary:
+      'Watch your Capybara expand a conductive Space Platform hull with 22 solar panels (zero poles needed) and a 4x4 Cargo Bay, mount bow gun turrets fed by an asteroid chunk carousel, plumb isolated Water, Fuel & Oxidizer plants into twin daisy-chained stern thrusters, and fly an automated Capys <-> Lava round-trip.',
+    durationLabel: '5 phases · Interactive',
+    launchTarget: 'capytorio_space_ship_autopilot',
+    steps: [
+      {
+        id: 'spaceship_hull_and_defense',
+        title: 'Expand Conductive Hull, Solar Wings & Bow Turret Defense',
+        instruction:
+          'Expands the orbital foundation deck around a dedicated transport Hub, mounts 22 solar panels and a 4x4 Cargo Bay, and builds 3 perimeter asteroid collectors feeding a shared chunk carousel and onboard bow gun-turret ammo line.',
+        controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
+      },
+      {
+        id: 'spaceship_propellant_and_thrusters',
+        title: 'Plumb Isolated Propellant Chemistry & Twin Stern Thrusters',
+        instruction:
+          'Crushes Carbonic and Oxide chunks for Water, Thruster Fuel, and Thruster Oxidizer on 3 separate zero-mix fluid lines, then fires twin daisy-chained 4x5 stern thrusters.',
+        controlHint: 'Zero Fluid Mixing · Daisy-Chained Twin Thrusters',
+      },
+      {
+        id: 'spaceship_schedule_and_flight',
+        title: 'Adopt Rocket Silo, Launch Cargo & Fly Automated Interplanetary Route',
+        instruction:
+          'Adopts your Capys World Rocket Silo & Cargo Landing Pad (or places them on a fresh map), configures outer-planet science requests, launches starter cargo, and flies an automated Capys <-> Lava round-trip that keeps running after Take Over.',
+        controlHint: 'Live Round-Trip Transit · Persistent Schedule',
+      },
+    ],
+  },
+  {
     id: 'capytorio_bio_world_autopilot',
     title: 'Living Bio-World (Autopilot)',
     badge: 'Autopilot',
@@ -714,6 +747,7 @@ export function isCapytorioTutorial(tutorial: Pick<CapyTutorial, 'launchTarget'>
     tutorial.launchTarget === 'capytorio_zappy_world_autopilot' ||
     tutorial.launchTarget === 'capytorio_swamp_world_autopilot' ||
     tutorial.launchTarget === 'capytorio_penguin_world_autopilot' ||
+    tutorial.launchTarget === 'capytorio_space_ship_autopilot' ||
     tutorial.launchTarget === 'capytorio_bio_world_autopilot'
   );
 }

@@ -471,7 +471,8 @@ export class CapytorioPlayController {
       recordTutorialActionPoint: (lx, lz) => self.recordTutorialActionPoint(lx, lz),
       renameSpacePlatform: (pid, name) => self.renameSpacePlatform(pid, name),
       setRailPlannerAnchor: (a) => self.setRailPlannerAnchor(a),
-      setSpacePlatformSchedule: (pid, sched, paused) => self.setSpacePlatformSchedule(pid, sched, paused),
+      setSpacePlatformSchedule: (pid, sched, paused, tutorialScheduleBypass) =>
+        self.setSpacePlatformSchedule(pid, sched, paused, tutorialScheduleBypass),
       switchCapytorioPlanetSurface: (p) => self.switchCapytorioPlanetSurface(p),
     });
     this.heroMovement = new CapytorioHeroMovementController({
@@ -1134,11 +1135,17 @@ export class CapytorioPlayController {
   public setSpacePlatformSchedule(
     surfaceId: string,
     stops: readonly CapytorioSpaceRouteStop[],
-    paused?: boolean
+    paused?: boolean,
+    tutorialScheduleBypass?: boolean
   ): boolean {
     const universe = this.host.capytorioUniverse;
     if (!universe?.spacePlatformEngine) return false;
-    const ok = universe.spacePlatformEngine.setPlatformSchedule(surfaceId, stops, paused);
+    const ok = universe.spacePlatformEngine.setPlatformSchedule(
+      surfaceId,
+      stops,
+      paused,
+      tutorialScheduleBypass
+    );
     if (ok) {
       this.markCapytorioDirty();
     }

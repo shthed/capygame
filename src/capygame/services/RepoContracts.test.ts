@@ -2428,8 +2428,9 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
       preflightSrc.includes("'feature-capytorio-tutorial-planet-lava-'") &&
       preflightSrc.includes("'feature-capytorio-tutorial-planet-zappy-'") &&
       preflightSrc.includes("'feature-capytorio-tutorial-planet-swamp-'") &&
-      preflightSrc.includes("'feature-capytorio-tutorial-planet-penguin-'"),
-    'verify-playstore-readiness.mjs esmSmokePrefixes must register worker-capytorio-networks/sim and Wave 1+2 planet tutorial chunks'
+      preflightSrc.includes("'feature-capytorio-tutorial-planet-penguin-'") &&
+      preflightSrc.includes("'feature-capytorio-tutorial-spaceship-'"),
+    'verify-playstore-readiness.mjs esmSmokePrefixes must register worker-capytorio-networks/sim and Wave 1+2 planet + spaceship tutorial chunks'
   );
   assert.deepEqual(
     selectTestSuitesForFiles([
@@ -2447,6 +2448,15 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
       'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts',
     ]).suites,
     ['src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts']
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles([
+      'src/capygame/capytorio/tutorial/space/CapytorioSpaceShipTutorialPlanner.ts',
+    ]).suites,
+    [
+      'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts',
+      'src/capygame/capytorio/tutorial/space/CapytorioSpaceShipTutorial.test.ts',
+    ]
   );
   assert.deepEqual(
     selectTestSuitesForFiles([

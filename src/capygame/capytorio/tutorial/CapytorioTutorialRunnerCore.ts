@@ -506,7 +506,8 @@ export interface SpaceShipTutorialHost {
   ensureSpaceTierAttached?(): Promise<void> | void;
   listPlatforms?(): CapytorioSpacePlatformSnapshot[];
   ensureOrCreateTransportPlatform(
-    name: string
+    name: string,
+    options?: { preferExactName?: boolean }
   ): { surfaceId: string; engine: CapytorioFactoryEngine } | null;
   renamePlatform?(surfaceId: string, name: string): boolean;
   hasFoundationAt?(
@@ -534,7 +535,8 @@ export interface SpaceShipTutorialHost {
   setPlatformSchedule(
     surfaceId: string,
     stops: ReadonlyArray<CapytorioSpaceRouteStop>,
-    paused?: boolean
+    paused?: boolean,
+    tutorialScheduleBypass?: boolean
   ): boolean;
   getPlatformSnapshot(surfaceId: string): CapytorioSpacePlatformSnapshot | null;
   openRemoteViewSurface?(surfaceId: string): boolean;
