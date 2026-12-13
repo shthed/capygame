@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.124.4] - 2026-12-13 ([#204](https://github.com/shthed/capygame/pull/204))
+
+- **Modular Railway & Play Controller Architecture:** Split Capytorio's railway network into focused modules for signal-block pathfinding, train schedules & wildcard interrupts, cargo/fluid/artillery wagon handling, and shared track constants, and split the Capytorio play controller into dedicated modules for rail/belt planning, blueprint clipboard & stamp-dragging, autopilot tutorial direction, and Capybara pathfinding & collisions. Gameplay, train schedules, blueprints, and saves remain 100% unchanged while keeping all bundles lean and cycle-free. *(Est. ~2d by hand / ~35m AI)*
+
 ## [1.124.3] - 2026-12-13 ([#203](https://github.com/shthed/capygame/pull/203))
 
 - **Modular Capytorio Simulation & Lighter Factory Bundles:** Split Capytorio's core factory simulation engine into dedicated belt-planning, inserter, belt-topology, and production-step modules—shrinking the main simulation bundle by nearly 80 KB (under 380 KB) for faster factory loading while keeping all gameplay, belt speeds, and save files 100% compatible. Also unified inserter hand-pickup freshness blending and underground belt chain-parity checks into shared, zero-allocation helpers so conveyor lines, smart placement previews, and Meadow Sausage Dogs always follow the exact same rules. *(Est. ~2.5d by hand / ~45m AI)*
