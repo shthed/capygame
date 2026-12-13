@@ -390,7 +390,7 @@ The remainder of this document is written for engineers, modders, and contributo
 
 ### Dedicated Capytorio Unit Tests
 
-Run `npm run test:unit` to execute all `71` CapyGame unit suites, `npm run test:unit:capytorio` for these `49` Capytorio-specific suites, or `npm run test:unit:tutorial:soak1000` for the parallel 1,000-seed autopilot tutorial soak:
+Run `npm run test:unit` to execute all `72` CapyGame unit suites, `npm run test:unit:capytorio` for these `50` Capytorio-specific suites, or `npm run test:unit:tutorial:soak1000` for the parallel 1,000-seed autopilot tutorial soak:
 
 - **Core, Catalog, Blueprints & Tech Tree**:
   - [`core/CapytorioCatalogSchema.test.ts`](./src/capygame/capytorio/core/CapytorioCatalogSchema.test.ts) — All 10 lazy `.lua` packs, Lua parser escape/precedence hardening, 22 fluids, dynamic barrel/recycler synthesis, `sw.js` precaching, and Capypedia 2.0 integrity.

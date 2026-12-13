@@ -2059,7 +2059,6 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
     const validLabels = new Set<string>();
     for (const entry of entries) {
       validLabels.add(entry.label);
-      if (entry.altLabel) validLabels.add(entry.altLabel);
     }
     for (const group of groups) {
       assert.ok(group.length >= 2, `Affinity group in ${file} must contain at least 2 tests`);
@@ -2095,7 +2094,7 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
   const scienceEntries = extractedByFile.get(scienceFile)!;
   const scienceAffinityLabels = HEAVY_TEST_AFFINITY_GROUPS[scienceFile][0];
   const scienceAffinityPatterns = scienceAffinityLabels.map((label) => {
-    const found = scienceEntries.find((e) => e.label === label || e.altLabel === label);
+    const found = scienceEntries.find((e) => e.label === label);
     assert.ok(found, `Expected pattern for affinity label "${label}"`);
     return found.pattern;
   });

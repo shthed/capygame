@@ -116,6 +116,17 @@ export interface ElectricNetworkRuntime {
   readonly solarMachines: ElectricMachineRef[];
   readonly generatorMachines: ElectricMachineRef[];
   readonly accumulatorMachines: ElectricMachineRef[];
+  /** Last satisfaction01 written to `machines` since the last rebuild (-1 = unwritten). */
+  lastAppliedSat01: number;
+  /** Precomputed static demand (MW) when no machine on this network has beacons, modules, or laser turrets. */
+  baseTotalDemandMw: number;
+  baseConsCat0: number;
+  baseConsCat1: number;
+  baseConsCat2: number;
+  baseConsCat3: number;
+  baseConsCat4: number;
+  baseConsCat5: number;
+  hasDynamicDemand: boolean;
 }
 
 export interface ElectricNetworkInfoSnapshot {
@@ -244,7 +255,8 @@ function getPoleQualityLevel(quality?: string): number {
 export function computeAutoCopperWireTargets(
   newPole: AutoCopperWireMachineView,
   allMachines: Iterable<AutoCopperWireMachineView>,
-  existingCopperWires: ReadonlyArray<{ machineIdA: number; machineIdB: number }>
+  existingCopperWires: ReadonlyArray<{ machineIdA: number; machineIdB: number }>,
+  excludeNodeIds?: ReadonlySet<number>
 ): number[] {
   if (!isCapytorioElectricPoleVariant(newPole.variantItemId)) return [];
   const newSpec = getCapytorioElectricPoleSpec(newPole.variantItemId);
@@ -289,6 +301,7 @@ export function computeAutoCopperWireTargets(
 
   for (const m of allMachines) {
     if (m.id === newPole.id) continue;
+    if (excludeNodeIds?.has(m.id)) continue;
     if (!isCapytorioElectricPoleVariant(m.variantItemId)) continue;
     const spec = getCapytorioElectricPoleSpec(m.variantItemId);
     if (!spec) continue;
@@ -419,6 +432,7 @@ export class CapytorioElectricNetwork {
   public summaryDemandMw: number = 0;
   public summarySatisfaction01: number = 1.0;
   public unpoweredMachineCount: number = 0;
+  private unpoweredTopologyCount: number = 0;
   public lastSolarOutput01: number = 1.0;
   private readonly telemetryScratch: ElectricTelemetryScratch = createElectricTelemetryScratch();
 
@@ -489,6 +503,15 @@ export class CapytorioElectricNetwork {
         solarMachines: [],
         generatorMachines: [],
         accumulatorMachines: [],
+        lastAppliedSat01: -1,
+        baseTotalDemandMw: 0,
+        baseConsCat0: 0,
+        baseConsCat1: 0,
+        baseConsCat2: 0,
+        baseConsCat3: 0,
+        baseConsCat4: 0,
+        baseConsCat5: 0,
+        hasDynamicDemand: false,
       };
     } else {
       rt.networkId = networkId;
@@ -516,9 +539,20 @@ export class CapytorioElectricNetwork {
       rt.solarMachines.length = 0;
       rt.generatorMachines.length = 0;
       rt.accumulatorMachines.length = 0;
+      rt.lastAppliedSat01 = -1;
+      rt.baseTotalDemandMw = 0;
+      rt.baseConsCat0 = 0;
+      rt.baseConsCat1 = 0;
+      rt.baseConsCat2 = 0;
+      rt.baseConsCat3 = 0;
+      rt.baseConsCat4 = 0;
+      rt.baseConsCat5 = 0;
+      rt.hasDynamicDemand = false;
     }
     return rt;
   }
+
+  private anyBeaconInFactory = false;
 
   /**
    * Rebuilds electric pole nodes, two-terminal power-switch nodes (connectors 5/6),
@@ -536,6 +570,7 @@ export class CapytorioElectricNetwork {
   ): void {
     profCount('electric_rebuilds');
     this.dirty = false;
+    this.anyBeaconInFactory = false;
     this.revision++;
 
     // Recycle runtime objects
@@ -798,6 +833,7 @@ export class CapytorioElectricNetwork {
     }
 
     // 6. Assign every machine (consumers, generators, solar, accumulators, poles, switches) to its covering network
+    let unpoweredTopo = 0;
     for (let i = 0; i < machines.length; i++) {
       const m = machines[i];
       if (isCapytorioElectricPoleVariant(m.variantItemId) || m.variantItemId === 'power_switch') {
@@ -809,6 +845,9 @@ export class CapytorioElectricNetwork {
 
       const needsPower = doesCapytorioMachineRequireElectricPower(m);
       const isGen = m.type === 'generator';
+      if (m.variantItemId === 'beacon') {
+        this.anyBeaconInFactory = true;
+      }
       if (!needsPower && !isGen) {
         m.powerNetworkId = 0;
         m.powerSatisfaction01 = 1;
@@ -855,6 +894,7 @@ export class CapytorioElectricNetwork {
       if (chosenNetId === 0) {
         m.powerNetworkId = 0;
         m.powerSatisfaction01 = needsPower ? 0 : 1;
+        if (needsPower) unpoweredTopo++;
         continue;
       }
 
@@ -881,8 +921,9 @@ export class CapytorioElectricNetwork {
         }
       }
       if (needsPower) {
+        const baseMw = getCapytorioMachineBasePowerDemandMw(m);
         rt.machines.push(m);
-        rt.machineBaseDemandMw.push(getCapytorioMachineBasePowerDemandMw(m));
+        rt.machineBaseDemandMw.push(baseMw);
         const cat =
           m.type === 'drill' || m.variantItemId === 'pumpjack'
             ? 0
@@ -896,9 +937,28 @@ export class CapytorioElectricNetwork {
                     ? 4
                     : 5;
         rt.machineConsCat.push(cat);
+        if (baseMw > 0) {
+          rt.baseTotalDemandMw += baseMw;
+          if (cat === 0) rt.baseConsCat0 += baseMw;
+          else if (cat === 1) rt.baseConsCat1 += baseMw;
+          else if (cat === 2) rt.baseConsCat2 += baseMw;
+          else if (cat === 3) rt.baseConsCat3 += baseMw;
+          else if (cat === 4) rt.baseConsCat4 += baseMw;
+          else rt.baseConsCat5 += baseMw;
+        }
+        if (m.variantItemId === 'beacon') {
+          this.anyBeaconInFactory = true;
+          rt.hasDynamicDemand = true;
+        } else if (
+          m.variantItemId === 'laser_turret' ||
+          ((m as { modules?: readonly unknown[] }).modules?.length ?? 0) > 0
+        ) {
+          rt.hasDynamicDemand = true;
+        }
       }
       rt.connectedMachineCount++;
     }
+    this.unpoweredTopologyCount = unpoweredTopo;
   }
 
   /**
@@ -932,6 +992,7 @@ export class CapytorioElectricNetwork {
     let globalMaxCap = 0;
     let globalDemand = 0;
     let globalSatisfiedDemand = 0;
+    let unpowered = this.unpoweredTopologyCount;
     const telem = this.telemetryScratch;
     resetElectricTelemetryScratch(telem);
     const prodCats = telem.producerMw;
@@ -941,7 +1002,7 @@ export class CapytorioElectricNetwork {
       const rt = this.networks[nIdx];
       rt.solarOutput01 = safeSolar;
 
-      // 1. Sum consumer demand & category breakdown on this network in a single pass
+      // 1. Sum consumer demand & category breakdown on this network in O(1) when static, or single pass when dynamic
       let demandMw = 0;
       let netCat0 = 0;
       let netCat1 = 0;
@@ -950,22 +1011,32 @@ export class CapytorioElectricNetwork {
       let netCat4 = 0;
       let netCat5 = 0;
       const rtMachines = rt.machines;
-      const rtBaseDemand = rt.machineBaseDemandMw;
-      const rtConsCat = rt.machineConsCat;
-      for (let i = 0; i < rtMachines.length; i++) {
-        const m = rtMachines[i];
-        const baseMw = rtBaseDemand[i];
-        if (baseMw <= 0) continue;
-        const mult = machineDemandMultFn ? machineDemandMultFn(m) : 1.0;
-        const mDemand = baseMw * mult;
-        demandMw += mDemand;
-        const cat = rtConsCat[i];
-        if (cat === 0) netCat0 += mDemand;
-        else if (cat === 1) netCat1 += mDemand;
-        else if (cat === 2) netCat2 += mDemand;
-        else if (cat === 3) netCat3 += mDemand;
-        else if (cat === 4) netCat4 += mDemand;
-        else netCat5 += mDemand;
+      if (!machineDemandMultFn || (!rt.hasDynamicDemand && !this.anyBeaconInFactory)) {
+        demandMw = rt.baseTotalDemandMw;
+        netCat0 = rt.baseConsCat0;
+        netCat1 = rt.baseConsCat1;
+        netCat2 = rt.baseConsCat2;
+        netCat3 = rt.baseConsCat3;
+        netCat4 = rt.baseConsCat4;
+        netCat5 = rt.baseConsCat5;
+      } else {
+        const rtBaseDemand = rt.machineBaseDemandMw;
+        const rtConsCat = rt.machineConsCat;
+        for (let i = 0; i < rtMachines.length; i++) {
+          const m = rtMachines[i];
+          const baseMw = rtBaseDemand[i];
+          if (baseMw <= 0) continue;
+          const mult = machineDemandMultFn(m);
+          const mDemand = baseMw * mult;
+          demandMw += mDemand;
+          const cat = rtConsCat[i];
+          if (cat === 0) netCat0 += mDemand;
+          else if (cat === 1) netCat1 += mDemand;
+          else if (cat === 2) netCat2 += mDemand;
+          else if (cat === 3) netCat3 += mDemand;
+          else if (cat === 4) netCat4 += mDemand;
+          else netCat5 += mDemand;
+        }
       }
       rt.totalDemandMw = demandMw;
 
@@ -1108,14 +1179,21 @@ export class CapytorioElectricNetwork {
       }
 
       const sat01 = rt.satisfaction01;
+      const appliedSat01 = sat01 <= 1e-4 ? 0 : sat01;
       consCats[0] += netCat0 * sat01;
       consCats[1] += netCat1 * sat01;
       consCats[2] += netCat2 * sat01;
       consCats[3] += netCat3 * sat01;
       consCats[4] += netCat4 * sat01;
       consCats[5] += netCat5 * sat01;
-      for (let i = 0; i < rtMachines.length; i++) {
-        rtMachines[i].powerSatisfaction01 = sat01;
+      if (appliedSat01 === 0) {
+        unpowered += rtMachines.length;
+      }
+      if (rt.lastAppliedSat01 !== appliedSat01) {
+        for (let i = 0; i < rtMachines.length; i++) {
+          rtMachines[i].powerSatisfaction01 = appliedSat01;
+        }
+        rt.lastAppliedSat01 = appliedSat01;
       }
       for (let i = 0; i < rt.solarMachines.length; i++) {
         rt.solarMachines[i].powerSatisfaction01 = safeSolar > 0 ? 1 : 0;
@@ -1147,16 +1225,6 @@ export class CapytorioElectricNetwork {
           ? 1
           : 0;
 
-    // Count unpowered machines (covered by zero poles, or on a 0-supply isolated network)
-    let unpowered = 0;
-    for (let i = 0; i < machines.length; i++) {
-      const m = machines[i];
-      if (!doesCapytorioMachineRequireElectricPower(m)) continue;
-      if ((m.powerNetworkId ?? 0) === 0 || (m.powerSatisfaction01 ?? 0) <= 1e-4) {
-        m.powerSatisfaction01 = 0;
-        unpowered++;
-      }
-    }
     this.unpoweredMachineCount = unpowered;
 
     // Publish summary metrics (focused on Landing Pad network #1 when active, or global aggregate)

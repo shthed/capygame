@@ -46,8 +46,11 @@ import {
   DEFAULT_ORE_MINER_BUFFER_TILES,
   isRectClearOfOrePatches,
   planDualSidedSpineLayout,
-  resolveOrSelectRootSpineSegment,
 } from './CapytorioTutorialSpinePlanner';
+import {
+  createFactoryLibraryContext,
+  resolveOrExpandSupply,
+} from './CapytorioFactoryLibrary';
 import { routeBeltToLabHead } from './CapytorioTutorialCorridorRouter';
 import { reserveInstantiatedStamp } from './CapytorioTutorialStampEngine';
 
@@ -184,25 +187,24 @@ export function planSpaceScienceSurfaceStageForEngine(
     };
   }
 
-  const { zoneMap, rootSegment } = resolveOrSelectRootSpineSegment(
-    engine,
-    readiness.factoryCenter,
-    [readiness.factoryCenter]
-  );
+  const libCtx = createFactoryLibraryContext(engine, {
+    searchCenter: readiness.factoryCenter,
+    feederTargets: [readiness.factoryCenter],
+  });
+  const zoneMap = libCtx.supply.zoneMap;
+  const rootSegment = libCtx.rootSegment;
   const oreZones = zoneMap.zones.filter((z) => z.kind === 'ore_patch');
-  const reserved = new Set<string>(zoneMap.hardReservedRunways);
+  const reserved = new Set<string>(libCtx.reservedTiles);
   const powerNodes: PlannedPowerNode[] = getMainGridNodes(engine);
   const poleBudget = createTutorialPoleBudget(engine);
-  const policy = resolveBayGenerationPolicy(engine);
+  const policy = libCtx.policy;
 
   const phases: ScienceTutorialPhase[] = [];
 
-  // Phase 1: Optional Rocket Fuel bay along the spine (skipped if already present)
-  let hasRocketFuel = false;
+  // Phase 1: Optional Rocket Fuel bay along the spine (consult FactoryLibrary: Adopt -> Expand -> Synthesize)
   let existingSilo: GridCoord | null = null;
   let existingPad: GridCoord | null = null;
   for (const m of engine.machines.values()) {
-    if (m.recipeId === 'rocket_fuel') hasRocketFuel = true;
     if (m.variantItemId === 'rocket_silo' && !existingSilo) {
       existingSilo = { gx: m.gx, gz: m.gz };
     }
@@ -211,7 +213,20 @@ export function planSpaceScienceSurfaceStageForEngine(
     }
   }
 
-  if (!hasRocketFuel && rootSegment) {
+  const rocketFuelRes = resolveOrExpandSupply(
+    engine,
+    {
+      itemId: 'rocket_fuel',
+      recipeId: 'rocket_fuel',
+      targetRatePerSec: 0.1,
+      minMachineCount: 1,
+      allowMallAdoption: false,
+      placeOnSpine: false,
+    },
+    libCtx
+  );
+
+  if (rocketFuelRes.strategy === 'synthesize_new_bay' && rootSegment) {
     const rocketFuelBay = synthesizeFluidChemBay({
       recipeId: 'rocket_fuel',
       outputItemId: 'rocket_fuel',

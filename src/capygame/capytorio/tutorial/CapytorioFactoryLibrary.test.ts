@@ -332,18 +332,23 @@ test('NEW-6: TutorialBeltOrangeCleaner fast-skips machine scans after clean base
   const busy1 = cleaner.step(spot.gx, spot.gz, 4, 1.0, true, { ensureHeroNear: () => true });
   assert.equal(busy1, false);
 
-  // Instrument engine.machines.values() to verify zero scans occur on subsequent clean ticks
+  // Instrument engine.getBeltLikeMachines() & machines.values() to verify zero scans occur on subsequent clean ticks
   let scanCount = 0;
   const origValues = engine.machines.values.bind(engine.machines);
   engine.machines.values = (() => {
     scanCount++;
     return origValues();
   }) as typeof engine.machines.values;
+  const origBeltLikes = engine.getBeltLikeMachines.bind(engine);
+  engine.getBeltLikeMachines = (() => {
+    scanCount++;
+    return origBeltLikes();
+  }) as typeof engine.getBeltLikeMachines;
 
   for (let i = 0; i < 20; i++) {
     cleaner.step(spot.gx, spot.gz, 4, 1.0, true, { ensureHeroNear: () => true });
   }
-  assert.equal(scanCount, 0, 'Clean factory must incur 0 engine.machines.values() scans after baseline');
+  assert.equal(scanCount, 0, 'Clean factory must incur 0 belt scans after baseline');
 
   // Once an orange lands on a belt (beltOrangeCount > 0), cleaner immediately resumes scanning & clears it!
   const b = engine.getMachineAt(spot.gx, spot.gz)!;

@@ -41,6 +41,8 @@ export interface BioHoneyStepContext {
   honeyFuelEnabled: boolean;
   surfaceId: string;
   machines: Iterable<BioBeeportMachineLike>;
+  beeports?: ReadonlyArray<BioBeeportMachineLike>;
+  mushroomPoleCount?: number;
   hasStandingFruitTreeAt?: (gx: number, gz: number) => boolean;
   sampleChunkPollutionAt?: (gx: number, gz: number) => number;
   onNaturalFruitDrop?: (
@@ -284,20 +286,30 @@ export class CapytorioBioHoneySystem {
     if (doHarmonyScan) this.harmonyScanTimer = 0;
 
     this.activeHiveIdsScratch.length = 0;
+    const beeportSource = ctx.beeports;
+    if (beeportSource !== undefined && beeportSource.length === 0 && this.hives.size === 0) {
+      return;
+    }
+
     let totalMushrooms = 0;
-    for (const m of ctx.machines) {
-      if (
-        m.variantItemId === 'small_electric_pole' ||
-        m.variantItemId === 'medium_electric_pole' ||
-        m.variantItemId === 'big_electric_pole' ||
-        m.variantItemId === 'substation' ||
-        m.variantItemId === 'beacon'
-      ) {
-        totalMushrooms++;
+    if (ctx.mushroomPoleCount !== undefined) {
+      totalMushrooms = ctx.mushroomPoleCount;
+    } else if (doHarmonyScan) {
+      for (const m of ctx.machines) {
+        if (
+          m.variantItemId === 'small_electric_pole' ||
+          m.variantItemId === 'medium_electric_pole' ||
+          m.variantItemId === 'big_electric_pole' ||
+          m.variantItemId === 'substation' ||
+          m.variantItemId === 'beacon'
+        ) {
+          totalMushrooms++;
+        }
       }
     }
 
-    for (const m of ctx.machines) {
+    const hiveIter = beeportSource !== undefined ? beeportSource : ctx.machines;
+    for (const m of hiveIter) {
       if (m.variantItemId !== 'beeport') continue;
       this.activeHiveIdsScratch.push(m.id);
       const st = this.getOrCreateHiveState(m.id, m.quality);

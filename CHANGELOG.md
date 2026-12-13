@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.125.1] - 2026-12-13 ([#208](https://github.com/shthed/capygame/pull/208))
+
+- **Zero-Duplication Expandable Tutorials Across Science, Power, Logistics, Rail, Nuclear & Outer Planets:** Migrated Capytorio's Starter, Coal Power, Science (Red through Space Science), Beeport Logistics, Trains & Rail, Nuclear Power, and Penguin World autopilot tutorials onto the shared expandable factory library. Running tutorials in sequence now detects, taps, and expands your existing production bays and Research Lab rows in-place without building duplicate factories, while every individual tutorial remains 100% playable standalone on a fresh map (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~3d by hand / ~50m AI)*
+- **Faster Large-Factory Simulation & Snappier 4x Autopilot Belt Runs:** Accelerated conveyor belt transport lines, electric power grid demand tracking, sleeping inserters and machines, settled rolling trees and ground items, and factory layout planners—cutting tick overhead on large multi-science bases and making 4x fast-forward tutorial belt runs lay straight conveyor lines smoothly at true 4x speed. *(Est. ~2.5d by hand / ~45m AI)*
+- **Blueprint Power-Pole Auto-Wiring & Cleaner Coal Power Undo:** Fixed an edge case where pasting a blueprint containing electric poles could leave newly pasted poles unlinked to adjacent poles on the grid, and aligned Coal Power autopilot Undo behavior with the rest of the tutorial suite. *(Est. ~4h by hand / ~15m AI)*
+
 ## [1.125.0] - 2026-12-13 ([#207](https://github.com/shthed/capygame/pull/207))
 
 - **Unified Expandable Factory Library for Tutorials:** Introduced Capytorio's shared modular factory library and live supply registry so autopilot tutorials inspect what your factory already produces, tap existing belt and pipe surplus, expand production bays and Research Lab rows in-place along their reserved outward runways, and build new spine bays only when a line does not yet exist—laying the groundwork for running every tutorial in sequence toward a single cohesive, zero-duplication endgame factory (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~3d by hand / ~45m AI)*

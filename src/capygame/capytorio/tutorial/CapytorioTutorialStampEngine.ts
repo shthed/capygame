@@ -465,6 +465,31 @@ function isRectInPrefixGrid(
   );
 }
 
+export interface StampSearchStats {
+  prefixGridBuilds: number;
+  prefixGridTilesScanned: number;
+  candidatePositionsEvaluated: number;
+  fallbackRectScans: number;
+}
+
+const _stampSearchStats: StampSearchStats = {
+  prefixGridBuilds: 0,
+  prefixGridTilesScanned: 0,
+  candidatePositionsEvaluated: 0,
+  fallbackRectScans: 0,
+};
+
+export function resetStampSearchStats(): void {
+  _stampSearchStats.prefixGridBuilds = 0;
+  _stampSearchStats.prefixGridTilesScanned = 0;
+  _stampSearchStats.candidatePositionsEvaluated = 0;
+  _stampSearchStats.fallbackRectScans = 0;
+}
+
+export function getStampSearchStats(): Readonly<StampSearchStats> {
+  return { ..._stampSearchStats };
+}
+
 function buildStampSearchPrefixGrid(
   engine: CapytorioFactoryEngine,
   minGx: number,
@@ -475,6 +500,8 @@ function buildStampSearchPrefixGrid(
   hardRunways: ReadonlySet<string> | undefined,
   strictApron: boolean
 ): StampSearchPrefixGrid {
+  _stampSearchStats.prefixGridBuilds++;
+  _stampSearchStats.prefixGridTilesScanned += width * height;
   const stride = width + 1;
   const blockedSum = new Int32Array(stride * (height + 1));
   const oreSum = new Int32Array(stride * (height + 1));
@@ -618,6 +645,7 @@ export function searchBestStampPlacements(
     const oz = searchCenter.gz + dz;
     for (let dx = -searchRadius; dx <= searchRadius; dx += stride) {
       const ox = searchCenter.gx + dx;
+      _stampSearchStats.candidatePositionsEvaluated++;
 
       // Cache even-rot (W x H) and odd-rot (H x W) box clearance & zone scores once per (ox, oz)
       let evenChecked = false;

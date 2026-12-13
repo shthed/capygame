@@ -1025,3 +1025,33 @@ test('PR 1.4: Blueprint tunnelType, shuffled legacy pairing, quality filters, bo
   );
 });
 
+test('Copied tileable pole slices auto-wire to pre-existing live factory poles when pasted adjacent to an existing grid', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  // Build a powered 2-pole slice connected to the Landing Pad hub (network 1)
+  const p1 = engine.placeMachine('small_electric_pole', 4, 0, 0).machine!;
+  const p2 = engine.placeMachine('small_electric_pole', 4, 5, 0).machine!;
+  engine.step(0.1);
+  assert.equal(p1.powerNetworkId, 1);
+  assert.equal(p2.powerNetworkId, 1);
+
+  // Copy the 2-pole slice (captures explicit internal copper wire p1 <-> p2) and paste 5 tiles East (within 7.5 reach)
+  engine.captureBlueprint([p1, p2], 'copy');
+  assert.ok((engine.clipboard?.wires?.length ?? 0) >= 1, 'Copied 2-pole slice should record internal copper wire');
+  const pasteRes = engine.pasteBlueprintAt(9, 0);
+  assert.equal(pasteRes.placedCount, 2);
+  engine.step(0.1);
+
+  const pastedPoles = Array.from(engine.machines.values()).filter(
+    (m) => m.id !== p1.id && m.id !== p2.id && m.variantItemId === 'small_electric_pole'
+  );
+  assert.equal(pastedPoles.length, 2, 'Expected 2 newly pasted electric poles');
+  assert.equal(
+    pastedPoles[0].powerNetworkId,
+    1,
+    'Pasted tileable pole slice without power_switch must auto-wire to pre-existing external live poles'
+  );
+  assert.equal(pastedPoles[1].powerNetworkId, 1, 'Second pole in pasted slice must share main power network 1');
+});
+
+

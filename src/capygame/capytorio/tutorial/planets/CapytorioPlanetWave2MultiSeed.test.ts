@@ -301,6 +301,15 @@ function hydrateSwampSeed1337Checkpoint(peacefulDogs = true): {
   // Standalone solo fallback when running this test in isolation
   const built = runSwampToCompletion(1337, peacefulDogs);
   built.runner.stop();
+  const builtCp: SerializedWave2Checkpoint = {
+    schemaVersion: SWAMP_SEED1337_CHECKPOINT_SCHEMA_VERSION,
+    planetId: 'swamp_world',
+    seed: 1337,
+    sciencePackCount: 1,
+    saveJson: JSON.stringify(built.engine.serialize()),
+  };
+  inMemSwampCp = builtCp;
+  saveDiskCheckpoint('swamp-seed1337-completed.json', builtCp);
   return { engine: built.engine, kernel: built.kernel };
 }
 
@@ -329,6 +338,15 @@ function hydratePenguinSeed1337Checkpoint(): {
   // Standalone solo fallback when running this test in isolation
   const built = runPenguinToCompletion(1337);
   built.runner.stop();
+  const builtCp: SerializedWave2Checkpoint = {
+    schemaVersion: PENGUIN_SEED1337_CHECKPOINT_SCHEMA_VERSION,
+    planetId: 'penguin_world',
+    seed: 1337,
+    sciencePackCount: 1,
+    saveJson: JSON.stringify(built.engine.serialize()),
+  };
+  inMemPenguinCp = builtCp;
+  saveDiskCheckpoint('penguin-seed1337-completed.json', builtCp);
   return { engine: built.engine, kernel: built.kernel };
 }
 

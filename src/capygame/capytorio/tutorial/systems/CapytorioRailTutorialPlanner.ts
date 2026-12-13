@@ -28,7 +28,7 @@ import {
   type PlannedMachineBuild,
   type WorldRect,
 } from '../CapytorioTutorialSpatialCore';
-import { detectRawOrePatchZones } from '../CapytorioTutorialZonePlanner';
+import { detectLiveFactoryZones, detectRawOrePatchZones } from '../CapytorioTutorialZonePlanner';
 import { isRectClearOfOrePatches } from '../CapytorioTutorialSpinePlanner';
 
 export const RAIL_TUTORIAL_REQUIRED_TECHS = [
@@ -230,7 +230,8 @@ function isOvalSiteValid(
   x0: number,
   z0: number,
   oreZones: ReturnType<typeof detectRawOrePatchZones>,
-  minOreBuffer: number
+  minOreBuffer: number,
+  reservedRunways: ReadonlySet<string> = new Set<string>()
 ): boolean {
   const segs = buildOvalSegments(x0, z0);
   for (const seg of segs) {
@@ -250,14 +251,13 @@ function isOvalSiteValid(
     { gx: x0 + 1, gz: z0 + 23, width: 5, height: 3 },
   ];
 
-  const emptyReserved: ReadonlySet<string> = new Set<string>();
   for (const pad of pads) {
     for (let dz = 0; dz < pad.height; dz++) {
       for (let dx = 0; dx < pad.width; dx++) {
         if (isLandingPadApron(pad.gx + dx, pad.gz + dz)) return false;
       }
     }
-    if (!canPlaceDryRect(engine, pad.gx, pad.gz, pad.width, pad.height, emptyReserved)) return false;
+    if (!canPlaceDryRect(engine, pad.gx, pad.gz, pad.width, pad.height, reservedRunways)) return false;
     if (!isRectClearOfOrePatches(pad, oreZones, minOreBuffer)) return false;
   }
 
@@ -352,6 +352,7 @@ export function planCapytorioRailTutorial(
     };
   }
 
+  const liveZones = detectLiveFactoryZones(engine);
   const oreZones = detectRawOrePatchZones(CAPYTORIO_LANDING_PAD_GX, CAPYTORIO_LANDING_PAD_GZ, 160);
   let chosenOrigin: GridCoord | null = null;
   let bestDist = Infinity;
@@ -374,7 +375,7 @@ export function planCapytorioRailTutorial(
             z0 + 13 - CAPYTORIO_LANDING_PAD_GZ
           );
           if (centerDist >= bestDist) continue;
-          if (!isOvalSiteValid(engine, x0, z0, oreZones, oreBuf)) continue;
+          if (!isOvalSiteValid(engine, x0, z0, oreZones, oreBuf, liveZones.hardReservedRunways)) continue;
           bestDist = centerDist;
           chosenOrigin = { gx: x0, gz: z0 };
         }

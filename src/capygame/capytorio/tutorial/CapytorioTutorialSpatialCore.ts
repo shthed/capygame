@@ -223,7 +223,7 @@ export function isTileAvailable(
   strictApron: boolean = true
 ): boolean {
   if (strictApron ? isLandingPadApron(gx, gz) : isLandingPadCenter(gx, gz)) return false;
-  if (reserved.has(tileKey(gx, gz))) return false;
+  if (reserved.size > 0 && reserved.has(tileKey(gx, gz))) return false;
   return engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false);
 }
 

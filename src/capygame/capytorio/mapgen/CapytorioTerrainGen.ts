@@ -866,7 +866,7 @@ function classifyCapytorioTreeStyle(name: string): CapytorioTreeStyleCode {
 
 const CHUNK_SIZE = 32;
 const CHUNK_TILES = CHUNK_SIZE * CHUNK_SIZE;
-const MAX_CACHED_FULL_CHUNKS = 1024;
+const MAX_CACHED_FULL_CHUNKS = 2048;
 const MAX_CACHED_OVERVIEW_CHUNKS = 128;
 
 const EMPTY_SPAWNER_COORDS = new Int16Array(0);
@@ -972,11 +972,16 @@ interface CachedNauvisChunk {
   uniformTerrace: number;
   /** Uniform cliff-terrace support weight (`0` or `255`) across all 1024 tiles if uniform, otherwise `-1`. */
   uniformTerraceWeight: number;
+  /** True once procedural cliff mask, terrace levels, and uniform terrace summaries have been materialized. */
+  cliffsReady: boolean;
   /** Lazily populated 32x32 base ground height cache (relief + uniform terrace) for O(1) interior queries. */
   baseHeightCache: Float32Array | null;
   /** Surface ID for which `baseHeightCache` was computed. */
   baseHeightCacheSurfaceId: string;
 }
+
+const EMPTY_SPARSE_RESOURCES = new Int32Array(0);
+const MAX_CACHED_RESOURCE_CHUNKS = 8192;
 
 interface CompiledWorldKernel {
   planetId: CapytorioPlanetId;
@@ -992,6 +997,9 @@ interface CompiledWorldKernel {
   tileMetaById: FactorioTileMeta[];
   safeSolidTileId: number;
   fullChunks: Map<number, CachedNauvisChunk>;
+  /** Lightweight sparse `[tileIdx, rIdx, amount, ...]` cache for far-ring resource scans without cliff/tree overhead. */
+  resourceChunks: Map<number, Int32Array>;
+  resourceChunkScanCount: number;
   overviewChunks: Map<string, Int16Array>;
   clipmapRgbaChunks: Map<string, Uint8Array>;
   lastFullCx: number;
@@ -1186,6 +1194,8 @@ function compileWorldKernel(
     tileMetaById,
     safeSolidTileId,
     fullChunks: new Map(),
+    resourceChunks: new Map(),
+    resourceChunkScanCount: 0,
     overviewChunks: new Map(),
     clipmapRgbaChunks: new Map(),
     lastFullCx: Number.NaN,
@@ -1418,6 +1428,52 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
     }
   }
 
+  const chunk: CachedNauvisChunk = {
+    cx,
+    cy,
+    tileIds: tiles,
+    resKind,
+    resAmount,
+    treeStyle,
+    treeOffX,
+    treeOffZ,
+    spawnerCoords: spawnerCoordsTemp ? Int16Array.from(spawnerCoordsTemp) : EMPTY_SPAWNER_COORDS,
+    cliffMask: EMPTY_CLIFF_MASK,
+    cliffTileIndices: EMPTY_CLIFF_TILE_INDICES,
+    cliffTerrace: EMPTY_CLIFF_TERRACE,
+    cliffTerraceWeight: EMPTY_ZERO_TERRACE_WEIGHT,
+    hasWater: false,
+    uniformTerrace: -1,
+    uniformTerraceWeight: -1,
+    cliffsReady: false,
+    baseHeightCache: null,
+    baseHeightCacheSurfaceId: '',
+  };
+
+  k.fullChunks.set(key, chunk);
+  if (k.fullChunks.size > MAX_CACHED_FULL_CHUNKS) {
+    const oldestKey = k.fullChunks.keys().next().value;
+    if (oldestKey !== undefined) k.fullChunks.delete(oldestKey);
+    k.fullRenderer.trim(MAX_CACHED_FULL_CHUNKS);
+  }
+  k.lastFullCx = cx;
+  k.lastFullCy = cy;
+  k.lastFullChunk = chunk;
+  return chunk;
+}
+
+function ensureChunkCliffs(k: CompiledWorldKernel, chunk: CachedNauvisChunk): void {
+  if (chunk.cliffsReady) return;
+  chunk.cliffsReady = true;
+
+  const cx = chunk.cx;
+  const cy = chunk.cy;
+  const x0 = cx * CHUNK_SIZE;
+  const y0 = cy * CHUNK_SIZE;
+  const tiles = chunk.tileIds;
+  const resKind = chunk.resKind;
+  const treeStyle = chunk.treeStyle;
+
   const cliffRich = k.config.cliffRichness ?? 1;
   const sanctuaryRadius =
     k.planetId === 'capys_world'
@@ -1546,119 +1602,98 @@ function getOrGenerateFullChunk(k: CompiledWorldKernel, cx: number, cy: number):
     }
   }
 
-  const cliffMask = new Uint8Array(CHUNK_TILES);
+  let cliffMask: Uint8Array = EMPTY_CLIFF_MASK;
   if (k.planetId !== 'penguin_world' && cliffRich > 0 && typeof k.fullRenderer._cliffs === 'function') {
     const rawCliffs = k.fullRenderer._cliffs(cx, cy);
-    for (let ci = 0; ci < rawCliffs.length; ci++) {
-      const c = rawCliffs[ci];
-      if (!c) continue;
-      let xMin = Math.floor(c.x);
-      let xMax = xMin;
-      let yMin = Math.floor(c.y);
-      let yMax = yMin;
-      let obbCx = c.x;
-      let obbCz = c.y;
-      let hw = 0.5;
-      let hh = 0.5;
-      let cosNeg = 1;
-      let sinNeg = 0;
-      let hasRot = false;
-      if (c.box && c.box.length >= 2) {
-        let bx0 = c.box[0][0];
-        let by0 = c.box[0][1];
-        let bx1 = c.box[1][0];
-        let by1 = c.box[1][1];
-        const cxBox = (bx0 + bx1) * 0.5;
-        const cyBox = (by0 + by1) * 0.5;
-        hw = Math.abs(bx1 - bx0) * 0.5;
-        hh = Math.abs(by1 - by0) * 0.5;
-        obbCx = c.x + cxBox;
-        obbCz = c.y + cyBox;
-        const rot = typeof c.box[2] === 'number' ? c.box[2] : 0;
-        if (rot) {
-          hasRot = true;
-          const a = rot * Math.PI * 2;
-          const cosA = Math.abs(Math.cos(a));
-          const sinA = Math.abs(Math.sin(a));
-          cosNeg = Math.cos(-a);
-          sinNeg = Math.sin(-a);
-          const ex = hw * cosA + hh * sinA;
-          const ey = hw * sinA + hh * cosA;
-          bx0 = cxBox - ex;
-          bx1 = cxBox + ex;
-          by0 = cyBox - ey;
-          by1 = cyBox + ey;
-        }
-        xMin = Math.floor(c.x + Math.min(bx0, bx1));
-        xMax = Math.floor(c.x + Math.max(bx0, bx1) - 0.01);
-        yMin = Math.floor(c.y + Math.min(by0, by1));
-        yMax = Math.floor(c.y + Math.max(by0, by1) - 0.01);
-      }
-      // Exact Factorio CliffOrientation code (1..20 -> c.o = cliffCode - 1)
-      const orientCode = typeof c.o === 'number' ? ((c.o | 0) % 20) + 1 : 1;
-      for (let tz = yMin; tz <= yMax; tz++) {
-        const ly = tz - y0;
-        if (ly < 0 || ly >= CHUNK_SIZE) continue;
-        for (let tx = xMin; tx <= xMax; tx++) {
-          const lx = tx - x0;
-          if (lx < 0 || lx >= CHUNK_SIZE) continue;
-          if (hasRot) {
-            // Exact rotated OBB test against tile center (tx + 0.5, tz + 0.5) so diagonal cliffs
-            // stay razor-sharp 1..2 tiles wide matching Factorio instead of bloated AABB squares
-            const dx = tx + 0.5 - obbCx;
-            const dz = tz + 0.5 - obbCz;
-            const ux = dx * cosNeg - dz * sinNeg;
-            const uz = dx * sinNeg + dz * cosNeg;
-            if (Math.abs(ux) > hw + 0.36 || Math.abs(uz) > hh + 0.36) continue;
+    if (rawCliffs.length > 0) {
+      cliffMask = new Uint8Array(CHUNK_TILES);
+      for (let ci = 0; ci < rawCliffs.length; ci++) {
+        const c = rawCliffs[ci];
+        if (!c) continue;
+        let xMin = Math.floor(c.x);
+        let xMax = xMin;
+        let yMin = Math.floor(c.y);
+        let yMax = yMin;
+        let obbCx = c.x;
+        let obbCz = c.y;
+        let hw = 0.5;
+        let hh = 0.5;
+        let cosNeg = 1;
+        let sinNeg = 0;
+        let hasRot = false;
+        if (c.box && c.box.length >= 2) {
+          let bx0 = c.box[0][0];
+          let by0 = c.box[0][1];
+          let bx1 = c.box[1][0];
+          let by1 = c.box[1][1];
+          const cxBox = (bx0 + bx1) * 0.5;
+          const cyBox = (by0 + by1) * 0.5;
+          hw = Math.abs(bx1 - bx0) * 0.5;
+          hh = Math.abs(by1 - by0) * 0.5;
+          obbCx = c.x + cxBox;
+          obbCz = c.y + cyBox;
+          const rot = typeof c.box[2] === 'number' ? c.box[2] : 0;
+          if (rot) {
+            hasRot = true;
+            const a = rot * Math.PI * 2;
+            const cosA = Math.abs(Math.cos(a));
+            const sinA = Math.abs(Math.sin(a));
+            cosNeg = Math.cos(-a);
+            sinNeg = Math.sin(-a);
+            const ex = hw * cosA + hh * sinA;
+            const ey = hw * sinA + hh * cosA;
+            bx0 = cxBox - ex;
+            bx1 = cxBox + ex;
+            by0 = cyBox - ey;
+            by1 = cyBox + ey;
           }
-          // Guaranteed cliff-free starting sanctuary around (0, 0)
-          if (tx * tx + tz * tz < sanctuaryRadiusSq) continue;
-          const idx = ly * CHUNK_SIZE + lx;
-          // Never cover resource ore patches or water/ocean tiles
-          if (resKind[idx] >= 0) continue;
-          const tileMeta = k.tileMetaById[tiles[idx] ?? 0];
-          if (tileMeta?.isWater) continue;
-          cliffMask[idx] = orientCode;
-          // Clear overlapping tree on a cliff tile
-          treeStyle[idx] = 0;
+          xMin = Math.floor(c.x + Math.min(bx0, bx1));
+          xMax = Math.floor(c.x + Math.max(bx0, bx1) - 0.01);
+          yMin = Math.floor(c.y + Math.min(by0, by1));
+          yMax = Math.floor(c.y + Math.max(by0, by1) - 0.01);
+        }
+        // Exact Factorio CliffOrientation code (1..20 -> c.o = cliffCode - 1)
+        const orientCode = typeof c.o === 'number' ? ((c.o | 0) % 20) + 1 : 1;
+        for (let tz = yMin; tz <= yMax; tz++) {
+          const ly = tz - y0;
+          if (ly < 0 || ly >= CHUNK_SIZE) continue;
+          for (let tx = xMin; tx <= xMax; tx++) {
+            const lx = tx - x0;
+            if (lx < 0 || lx >= CHUNK_SIZE) continue;
+            if (hasRot) {
+              // Exact rotated OBB test against tile center (tx + 0.5, tz + 0.5) so diagonal cliffs
+              // stay razor-sharp 1..2 tiles wide matching Factorio instead of bloated AABB squares
+              const dx = tx + 0.5 - obbCx;
+              const dz = tz + 0.5 - obbCz;
+              const ux = dx * cosNeg - dz * sinNeg;
+              const uz = dx * sinNeg + dz * cosNeg;
+              if (Math.abs(ux) > hw + 0.36 || Math.abs(uz) > hh + 0.36) continue;
+            }
+            // Guaranteed cliff-free starting sanctuary around (0, 0)
+            if (tx * tx + tz * tz < sanctuaryRadiusSq) continue;
+            const idx = ly * CHUNK_SIZE + lx;
+            // Never cover resource ore patches or water/ocean tiles
+            if (resKind[idx] >= 0) continue;
+            const tileMeta = k.tileMetaById[tiles[idx] ?? 0];
+            if (tileMeta?.isWater) continue;
+            cliffMask[idx] = orientCode;
+            // Clear overlapping tree on a cliff tile
+            treeStyle[idx] = 0;
+          }
         }
       }
     }
   }
 
-  const cliffTileIndices = buildChunkCliffTileIndices(cliffMask);
+  const cliffTileIndices = cliffMask === EMPTY_CLIFF_MASK ? EMPTY_CLIFF_TILE_INDICES : buildChunkCliffTileIndices(cliffMask);
   const summary = computeChunkUniformSummary(k.tileMetaById, tiles, cliffTerrace, cliffTerraceWeight);
-  const chunk: CachedNauvisChunk = {
-    cx,
-    cy,
-    tileIds: tiles,
-    resKind,
-    resAmount,
-    treeStyle,
-    treeOffX,
-    treeOffZ,
-    spawnerCoords: spawnerCoordsTemp ? Int16Array.from(spawnerCoordsTemp) : EMPTY_SPAWNER_COORDS,
-    cliffMask,
-    cliffTileIndices,
-    cliffTerrace,
-    cliffTerraceWeight,
-    hasWater: summary.hasWater,
-    uniformTerrace: summary.uniformTerrace,
-    uniformTerraceWeight: summary.uniformTerraceWeight,
-    baseHeightCache: null,
-    baseHeightCacheSurfaceId: '',
-  };
-
-  k.fullChunks.set(key, chunk);
-  if (k.fullChunks.size > MAX_CACHED_FULL_CHUNKS) {
-    const oldestKey = k.fullChunks.keys().next().value;
-    if (oldestKey !== undefined) k.fullChunks.delete(oldestKey);
-    k.fullRenderer.trim(MAX_CACHED_FULL_CHUNKS);
-  }
-  k.lastFullCx = cx;
-  k.lastFullCy = cy;
-  k.lastFullChunk = chunk;
-  return chunk;
+  chunk.cliffMask = cliffMask;
+  chunk.cliffTileIndices = cliffTileIndices;
+  chunk.cliffTerrace = cliffTerrace;
+  chunk.cliffTerraceWeight = cliffTerraceWeight;
+  chunk.hasWater = summary.hasWater;
+  chunk.uniformTerrace = summary.uniformTerrace;
+  chunk.uniformTerraceWeight = summary.uniformTerraceWeight;
 }
 
 export interface CapytorioGameplayChunkPayload {
@@ -1699,7 +1734,9 @@ export function getCapytorioChunkCliffTileIndices(cx: number, cy: number): Uint1
   if (k.planetId === 'penguin_world' || (k.config.cliffRichness ?? 1) <= 0) {
     return EMPTY_CLIFF_TILE_INDICES;
   }
-  return getOrGenerateFullChunk(k, Math.trunc(cx), Math.trunc(cy)).cliffTileIndices;
+  const chunk = getOrGenerateFullChunk(k, Math.trunc(cx), Math.trunc(cy));
+  ensureChunkCliffs(k, chunk);
+  return chunk.cliffTileIndices;
 }
 
 /**
@@ -1718,17 +1755,100 @@ export function tryGetCachedCapytorioChunkCliffTileIndices(
   const tcx = Math.trunc(cx);
   const tcy = Math.trunc(cy);
   if (k.lastFullChunk && k.lastFullCx === tcx && k.lastFullCy === tcy) {
+    ensureChunkCliffs(k, k.lastFullChunk);
     return k.lastFullChunk.cliffTileIndices;
   }
   const key = (tcx + 32768) * 65536 + (tcy + 32768);
   const existing = k.fullChunks.get(key);
-  return existing ? existing.cliffTileIndices : null;
+  if (!existing) return null;
+  ensureChunkCliffs(k, existing);
+  return existing.cliffTileIndices;
+}
+
+const _sparseResKindScratch = new Int8Array(CHUNK_TILES).fill(-1);
+const _sparseResAmountScratch = new Int32Array(CHUNK_TILES);
+const _sparseResTouchedScratch = new Uint16Array(CHUNK_TILES);
+
+function getOrScanChunkResourcesSparse(
+  k: CompiledWorldKernel,
+  cx: number,
+  cy: number
+): Int32Array {
+  const key = (cx + 32768) * 65536 + (cy + 32768);
+  const cachedSparse = k.resourceChunks.get(key);
+  if (cachedSparse) return cachedSparse;
+
+  const sampled = k.fullRenderer._sampleChunk!(cx, cy);
+  const placed = sampled.placed;
+  const x0 = cx * CHUNK_SIZE;
+  const y0 = cy * CHUNK_SIZE;
+  let touchedCount = 0;
+
+  for (let i = 0; i < placed.length; i++) {
+    const entry = placed[i];
+    const ent = entry[0];
+    if (ent.kind !== 'resource') continue;
+    const mappedId = SPACE_AGE_ENTITY_TO_RESOURCE[ent.name];
+    if (!mappedId) continue;
+    const rIdx = RESOURCE_ID_TO_INDEX[mappedId];
+    if (rIdx === undefined) continue;
+    const tx = Math.floor(entry[1]);
+    const ty = Math.floor(entry[2]);
+    const lx = tx - x0;
+    const ly = ty - y0;
+    if (lx < 0 || lx >= CHUNK_SIZE || ly < 0 || ly >= CHUNK_SIZE) continue;
+    const idx = ly * CHUNK_SIZE + lx;
+    const rv = entry[3];
+    const isFluidWell =
+      mappedId === 'crude_oil' ||
+      mappedId === 'sulfuric_acid' ||
+      mappedId === 'lithium_brine' ||
+      mappedId === 'fluorine';
+    const amount = isFluidWell
+      ? Math.max(800, Math.round(Math.max(10000, rv) / 60))
+      : Math.max(1, Math.round(rv));
+    if (_sparseResKindScratch[idx] < 0) {
+      _sparseResKindScratch[idx] = rIdx;
+      _sparseResAmountScratch[idx] = amount;
+      _sparseResTouchedScratch[touchedCount++] = idx;
+    } else if (amount > _sparseResAmountScratch[idx]) {
+      _sparseResKindScratch[idx] = rIdx;
+      _sparseResAmountScratch[idx] = amount;
+    }
+  }
+
+  let sparse: Int32Array;
+  if (touchedCount === 0) {
+    sparse = EMPTY_SPARSE_RESOURCES;
+  } else {
+    sparse = new Int32Array(touchedCount * 3);
+    for (let t = 0; t < touchedCount; t++) {
+      const idx = _sparseResTouchedScratch[t];
+      const off = t * 3;
+      sparse[off] = idx;
+      sparse[off + 1] = _sparseResKindScratch[idx];
+      sparse[off + 2] = _sparseResAmountScratch[idx];
+      _sparseResKindScratch[idx] = -1;
+      _sparseResAmountScratch[idx] = 0;
+    }
+  }
+
+  k.resourceChunks.set(key, sparse);
+  if (k.resourceChunks.size > MAX_CACHED_RESOURCE_CHUNKS) {
+    const oldestKey = k.resourceChunks.keys().next().value;
+    if (oldestKey !== undefined) k.resourceChunks.delete(oldestKey);
+  }
+  k.resourceChunkScanCount++;
+  if ((k.resourceChunkScanCount & 255) === 0) {
+    k.fullRenderer.trim(MAX_CACHED_FULL_CHUNKS);
+  }
+  return sparse;
 }
 
 /**
  * Fast chunk-level scanner returning up to `maxResults` tiles of `resourceId` (e.g. `crude_oil`)
  * nearest to `(centerGx, centerGz)` within `[minRadius, maxRadius]` tiles by inspecting each 32x32
- * chunk's typed `resKind` array directly in expanding chunk rings.
+ * chunk's typed `resKind` array (or lightweight sparse resource cache) in expanding chunk rings.
  */
 export function findNearestCapytorioResourceTiles(
   resourceId: CapytorioItemId,
@@ -1736,7 +1856,8 @@ export function findNearestCapytorioResourceTiles(
   centerGz: number,
   maxRadius: number = 420,
   maxResults: number = 12,
-  minRadius: number = 0
+  minRadius: number = 0,
+  candidateFilter?: (gx: number, gz: number) => boolean
 ): Array<{ gx: number; gz: number; amount: number; distSq: number }> {
   const rIdx = RESOURCE_ID_TO_INDEX[resourceId];
   if (rIdx === undefined) return [];
@@ -1755,15 +1876,49 @@ export function findNearestCapytorioResourceTiles(
   const found: Array<{ gx: number; gz: number; amount: number; distSq: number }> = [];
 
   const scanChunk = (cx: number, cy: number): void => {
-    const chunk = getOrGenerateFullChunk(k, cx, cy);
-    const rk = chunk.resKind;
-    const ra = chunk.resAmount;
     const x0 = cx * CHUNK_SIZE;
     const z0 = cy * CHUNK_SIZE;
-    for (let idx = 0; idx < CHUNK_TILES; idx++) {
-      if (rk[idx] !== rIdx) continue;
-      const amt = ra[idx];
+    const x1 = x0 + CHUNK_SIZE - 1;
+    const z1 = z0 + CHUNK_SIZE - 1;
+    // Prune corner chunks completely outside [minRadius, maxRadius] before invoking WASM chunk generation!
+    const nearestX = centerGx < x0 ? x0 : centerGx > x1 ? x1 : centerGx;
+    const nearestZ = centerGz < z0 ? z0 : centerGz > z1 ? z1 : centerGz;
+    const minChunkDistSq = (nearestX - centerGx) * (nearestX - centerGx) + (nearestZ - centerGz) * (nearestZ - centerGz);
+    if (minChunkDistSq > maxDistSq) return;
+    if (minDistSq > 0) {
+      const farX = Math.abs(x0 - centerGx) >= Math.abs(x1 - centerGx) ? x0 : x1;
+      const farZ = Math.abs(z0 - centerGz) >= Math.abs(z1 - centerGz) ? z0 : z1;
+      const maxChunkDistSq = (farX - centerGx) * (farX - centerGx) + (farZ - centerGz) * (farZ - centerGz);
+      if (maxChunkDistSq < minDistSq) return;
+    }
+    const key = (cx + 32768) * 65536 + (cy + 32768);
+    const fullCached = k.fullChunks.get(key);
+    if (fullCached) {
+      const rk = fullCached.resKind;
+      const ra = fullCached.resAmount;
+      for (let idx = 0; idx < CHUNK_TILES; idx++) {
+        if (rk[idx] !== rIdx) continue;
+        const amt = ra[idx];
+        if (amt <= 0) continue;
+        const lx = idx & (CHUNK_SIZE - 1);
+        const ly = idx >>> 5;
+        const gx = x0 + lx;
+        const gz = z0 + ly;
+        const dx = gx - centerGx;
+        const dz = gz - centerGz;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < minDistSq || distSq > maxDistSq) continue;
+        if (candidateFilter && !candidateFilter(gx, gz)) continue;
+        found.push({ gx, gz, amount: amt, distSq });
+      }
+      return;
+    }
+    const sparse = getOrScanChunkResourcesSparse(k, cx, cy);
+    for (let s = 0; s < sparse.length; s += 3) {
+      if (sparse[s + 1] !== rIdx) continue;
+      const amt = sparse[s + 2];
       if (amt <= 0) continue;
+      const idx = sparse[s];
       const lx = idx & (CHUNK_SIZE - 1);
       const ly = idx >>> 5;
       const gx = x0 + lx;
@@ -1772,6 +1927,7 @@ export function findNearestCapytorioResourceTiles(
       const dz = gz - centerGz;
       const distSq = dx * dx + dz * dz;
       if (distSq < minDistSq || distSq > maxDistSq) continue;
+      if (candidateFilter && !candidateFilter(gx, gz)) continue;
       found.push({ gx, gz, amount: amt, distSq });
     }
   };
@@ -1827,6 +1983,7 @@ export function sampleCapytorioCliffAt(gx: number, gz: number): number {
   const cx = Math.floor(ix / CHUNK_SIZE);
   const cy = Math.floor(iz / CHUNK_SIZE);
   const chunk = getOrGenerateFullChunk(k, cx, cy);
+  ensureChunkCliffs(k, chunk);
   const lx = ix - cx * CHUNK_SIZE;
   const ly = iz - cy * CHUNK_SIZE;
   return chunk.cliffMask[ly * CHUNK_SIZE + lx] ?? 0;
@@ -1847,6 +2004,7 @@ export function sampleCapytorioCliffTerraceAt(gx: number, gz: number): number {
   const cx = Math.floor(ix / CHUNK_SIZE);
   const cy = Math.floor(iz / CHUNK_SIZE);
   const chunk = getOrGenerateFullChunk(k, cx, cy);
+  ensureChunkCliffs(k, chunk);
   const lx = ix - cx * CHUNK_SIZE;
   const ly = iz - cy * CHUNK_SIZE;
   return chunk.cliffTerrace[ly * CHUNK_SIZE + lx] ?? 0;
@@ -1868,6 +2026,7 @@ export function sampleCapytorioCliffTerraceWeightAt(gx: number, gz: number): num
   const cx = Math.floor(ix / CHUNK_SIZE);
   const cy = Math.floor(iz / CHUNK_SIZE);
   const chunk = getOrGenerateFullChunk(k, cx, cy);
+  ensureChunkCliffs(k, chunk);
   const lx = ix - cx * CHUNK_SIZE;
   const ly = iz - cy * CHUNK_SIZE;
   const w8 = chunk.cliffTerraceWeight[ly * CHUNK_SIZE + lx] ?? 0;
@@ -1892,6 +2051,7 @@ export function sampleCapytorioFastUniformTerraceAt(gx: number, gz: number): num
     return -1;
   }
   const chunk = getOrGenerateFullChunk(k, cx, cy);
+  ensureChunkCliffs(k, chunk);
   if (chunk.hasWater || chunk.cliffTileIndices.length > 0 || chunk.uniformTerrace < 0) {
     return -1;
   }
@@ -1926,6 +2086,7 @@ export function sampleCapytorioChunkBaseHeightAt(
     return Number.NaN;
   }
   const chunk = getOrGenerateFullChunk(k, cx, cy);
+  ensureChunkCliffs(k, chunk);
   if (chunk.hasWater || chunk.cliffTileIndices.length > 0 || chunk.uniformTerrace < 0) {
     return Number.NaN;
   }
@@ -2038,6 +2199,7 @@ export function injectPrebakedCapytorioGameplayChunk(
     hasWater: summary.hasWater,
     uniformTerrace: summary.uniformTerrace,
     uniformTerraceWeight: summary.uniformTerraceWeight,
+    cliffsReady: true,
     baseHeightCache: null,
     baseHeightCacheSurfaceId: '',
   };
@@ -2061,7 +2223,9 @@ export function bakeCapytorioGameplayChunkForWorker(
   cy: number
 ): CapytorioGameplayChunkPayload {
   activateKernelForConfigAndPlanet(config, planetId);
-  const chunk = getOrGenerateFullChunk(ensureActiveKernel(), Math.trunc(cx), Math.trunc(cy));
+  const k = ensureActiveKernel();
+  const chunk = getOrGenerateFullChunk(k, Math.trunc(cx), Math.trunc(cy));
+  ensureChunkCliffs(k, chunk);
   return {
     cx: chunk.cx,
     cy: chunk.cy,
@@ -2336,7 +2500,22 @@ export function sampleCapytorioTreeDetail(
   const lx = ix - cx * CHUNK_SIZE;
   const ly = iz - cy * CHUNK_SIZE;
   const idx = ly * CHUNK_SIZE + lx;
-  const style = chunk.treeStyle[idx] as CapytorioTreeStyleCode;
+  let style = chunk.treeStyle[idx] as CapytorioTreeStyleCode;
+  if (
+    style !== 0 &&
+    !chunk.cliffsReady &&
+    k.planetId !== 'penguin_world' &&
+    (k.config.cliffRichness ?? 1) > 0
+  ) {
+    const sanctuaryRadius =
+      k.planetId === 'capys_world'
+        ? CAPYTORIO_CAPYS_WORLD_CLIFF_SANCTUARY_RADIUS
+        : CAPYTORIO_PLANET_CLIFF_SANCTUARY_RADIUS;
+    if (ix * ix + iz * iz >= sanctuaryRadius * sanctuaryRadius) {
+      ensureChunkCliffs(k, chunk);
+      style = chunk.treeStyle[idx] as CapytorioTreeStyleCode;
+    }
+  }
   if (style === 0 || chunk.resKind[idx] >= 0) {
     out.hasTree = false;
     out.style = 0;
@@ -2447,6 +2626,7 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
 
   if (safeScale === 1) {
     const chunk = getOrGenerateFullChunk(k, cx, cy);
+    ensureChunkCliffs(k, chunk);
     const tileIds = chunk.tileIds;
     const resKind = chunk.resKind;
     const treeStyle = chunk.treeStyle;
@@ -2837,6 +3017,8 @@ export function renderCapytorioPlanetPreviewRgba(
     tileMetaById,
     safeSolidTileId: Math.max(0, tileMetaById.findIndex((m) => !m.isWater)),
     fullChunks: new Map(),
+    resourceChunks: new Map(),
+    resourceChunkScanCount: 0,
     overviewChunks: new Map(),
     clipmapRgbaChunks: new Map(),
     lastFullCx: Number.NaN,

@@ -275,7 +275,14 @@ export function routeBeltWithTunnels(
 
   const maxCheckSpan = maxTunnelGap + 1;
   if (engine.machines.size > 0) {
+    const cullMinGx = minGx - 12;
+    const cullMaxGx = maxGx + 12;
+    const cullMinGz = minGz - 12;
+    const cullMaxGz = maxGz + 12;
     for (const m of engine.machines.values()) {
+      if (m.gx < cullMinGx || m.gx > cullMaxGx || m.gz < cullMinGz || m.gz > cullMaxGz) {
+        continue;
+      }
       if (m.type === 'belt') {
         markForeignEjectorTile(
           m.gx + CAPYTORIO_DIR_DX[m.dir],

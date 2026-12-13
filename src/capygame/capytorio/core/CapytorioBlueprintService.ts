@@ -5,6 +5,7 @@ import {
 import {
   CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
+  isCapytorioElectricPoleVariant,
   RECIPE_BY_ID,
   type CapytorioDirection,
   type CapytorioItemId,
@@ -104,7 +105,7 @@ export interface CapytorioBlueprintHost {
     flipped?: boolean,
     quality?: CapytorioQualityId,
     turretDir8?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7,
-    skipAutoCopperWire?: boolean
+    skipAutoCopperWire?: boolean | ReadonlySet<number>
   ): { ok: boolean; reason?: string; missingStock?: boolean; machine?: CapytorioMachine };
   setAssemblerRecipeAt(gx: number, gz: number, recipeId: CapytorioRecipeId): boolean;
   applyConfigSnapshotToMachine(
@@ -791,18 +792,30 @@ export function pasteBlueprintAt(
   }
 
   // 3. Place buildings, apply full configs & modules, and record placed machine references
-  // L-2: When a blueprint carries explicit copper wires (connector 5/6), skip placement-time
-  // pole auto-wiring on those entries so poles separated by a power_switch never short-circuit!
+  // L-2: When a blueprint carries explicit copper wires (connector 5/6):
+  // - Poles wired to a `power_switch` skip all placement-time auto-wiring so poles separated by
+  //   a breaker never short-circuit each other or an external grid.
+  // - All other poles with explicit blueprint copper wires exclude only other poles placed by THIS
+  //   paste so Step 4 restores exact intra-blueprint copper topology while STILL auto-wiring the
+  //   pasted slice to pre-existing external factory poles!
   const bpCopperEntryIndices = new Set<number>();
+  const powerSwitchCopperIndices = new Set<number>();
   if (clip.wires && clip.wires.length > 0) {
     for (let wi = 0; wi < clip.wires.length; wi++) {
       const w = clip.wires[wi];
       if (w.fromConnector === 5 || w.fromConnector === 6 || w.toConnector === 5 || w.toConnector === 6) {
         bpCopperEntryIndices.add(w.fromIndex);
         bpCopperEntryIndices.add(w.toIndex);
+        const fromEntry = entries[w.fromIndex];
+        const toEntry = entries[w.toIndex];
+        if (fromEntry?.toolId === 'power_switch' || toEntry?.toolId === 'power_switch') {
+          powerSwitchCopperIndices.add(w.fromIndex);
+          powerSwitchCopperIndices.add(w.toIndex);
+        }
       }
     }
   }
+  const pastedPoleIds = new Set<number>();
   const ghostCoordByEntryIndex = new Map<number, { gx: number; gz: number }>();
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
@@ -849,6 +862,11 @@ export function pasteBlueprintAt(
       continue;
     }
 
+    const copperAutoWireOpt: boolean | ReadonlySet<number> = powerSwitchCopperIndices.has(i)
+      ? true
+      : bpCopperEntryIndices.has(i)
+        ? pastedPoleIds
+        : false;
     const placed = host.placeMachine(
       entry.toolId,
       gx,
@@ -858,11 +876,14 @@ export function pasteBlueprintAt(
       entry.flipped,
       entry.quality,
       entry.turretDir8,
-      bpCopperEntryIndices.has(i)
+      copperAutoWireOpt
     );
     if (placed.ok && placed.machine) {
       placedCount++;
       placedMachineByEntryIndex.set(i, placed.machine);
+      if (isCapytorioElectricPoleVariant(placed.machine.variantItemId)) {
+        pastedPoleIds.add(placed.machine.id);
+      }
       if (entry.baseType === 'assembler' && entry.recipeId) {
         host.setAssemblerRecipeAt(gx, gz, entry.recipeId);
       }

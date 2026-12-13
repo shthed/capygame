@@ -362,9 +362,10 @@ export function stepFallenTrees(
   if (count === 0) return false;
 
   const gravity = 15.0;
-  const rollDrag = Math.exp(-1.15 * dt);
-  const axialDrag = Math.exp(-3.4 * dt);
-  const yawDrag = Math.exp(-2.8 * dt);
+  let dragComputed = false;
+  let rollDrag = 0;
+  let axialDrag = 0;
+  let yawDrag = 0;
 
   let anyActive = false;
 
@@ -408,6 +409,12 @@ export function stepFallenTrees(
     if (t.settled) continue;
     t._settledBeltTopoRev = undefined;
     anyActive = true;
+    if (!dragComputed) {
+      rollDrag = Math.exp(-1.15 * dt);
+      axialDrag = Math.exp(-3.4 * dt);
+      yawDrag = Math.exp(-2.8 * dt);
+      dragComputed = true;
+    }
 
     const restGroundY = 0.42 * t.treeScale;
 

@@ -62,10 +62,13 @@ import {
 } from './CapytorioTutorialBayGenerator';
 import {
   planDualSidedSpineLayout,
-  resolveOrSelectRootSpineSegment,
   type PlacedSpineBay,
   type SpineSegment,
 } from './CapytorioTutorialSpinePlanner';
+import {
+  createFactoryLibraryContext,
+  resolveOrExpandSupply,
+} from './CapytorioFactoryLibrary';
 import {
   planCorridorHalfBeltMerge,
   routeBeltToLabHead,
@@ -845,11 +848,12 @@ export function planProductionScienceStageForEngine(
     };
   }
 
-  const { inferred, zoneMap, rootSegment } = resolveOrSelectRootSpineSegment(
-    engine,
-    readiness.factoryCenter,
-    [readiness.factoryCenter]
-  );
+  const libCtx = createFactoryLibraryContext(engine, {
+    searchCenter: readiness.factoryCenter,
+    feederTargets: [readiness.factoryCenter],
+  });
+  const zoneMap = libCtx.supply.zoneMap;
+  const rootSegment = libCtx.rootSegment;
   if (!rootSegment) {
     return {
       ok: false,
@@ -859,8 +863,8 @@ export function planProductionScienceStageForEngine(
     };
   }
 
-  const policy = resolveBayGenerationPolicy(engine);
-  const reserved = new Set<string>(zoneMap.hardReservedRunways);
+  const policy = libCtx.policy;
+  const reserved = new Set<string>(libCtx.reservedTiles);
   const powerNodes: PlannedPowerNode[] = getMainGridNodes(engine);
   const poleBudget = createTutorialPoleBudget(engine);
   const tappedSources = new Set<string>();
@@ -868,10 +872,62 @@ export function planProductionScienceStageForEngine(
   const baysToPlace: SynthesizedBayPlan[] = [];
   const adoptedNotes: string[] = [];
 
-  const needRail = (inferred.adoptedMachineCounts.get('rail') ?? 0) < 1;
-  const needFurnace = (inferred.adoptedMachineCounts.get('electric_furnace') ?? 0) < 1;
-  const needProdMod = (inferred.adoptedMachineCounts.get('productivity_module') ?? 0) < 1;
-  const needPurple = (inferred.adoptedMachineCounts.get('production_science_pack') ?? 0) < 1;
+  const railRes = resolveOrExpandSupply(
+    engine,
+    {
+      itemId: 'rail',
+      recipeId: 'rail',
+      targetRatePerSec: 0,
+      minMachineCount: 1,
+      allowMallAdoption: false,
+      sharedSupplier: true,
+      placeOnSpine: false,
+    },
+    libCtx
+  );
+  const furnaceRes = resolveOrExpandSupply(
+    engine,
+    {
+      itemId: 'electric_furnace',
+      recipeId: 'electric_furnace',
+      targetRatePerSec: 0,
+      minMachineCount: 1,
+      allowMallAdoption: false,
+      sharedSupplier: true,
+      placeOnSpine: false,
+    },
+    libCtx
+  );
+  const prodModRes = resolveOrExpandSupply(
+    engine,
+    {
+      itemId: 'productivity_module',
+      recipeId: 'productivity_module',
+      targetRatePerSec: 0,
+      minMachineCount: 1,
+      allowMallAdoption: false,
+      sharedSupplier: true,
+      placeOnSpine: false,
+    },
+    libCtx
+  );
+  const purpleRes = resolveOrExpandSupply(
+    engine,
+    {
+      itemId: 'production_science_pack',
+      recipeId: 'production_science_pack',
+      targetRatePerSec: 0,
+      minMachineCount: 1,
+      allowMallAdoption: false,
+      placeOnSpine: false,
+    },
+    libCtx
+  );
+
+  const needRail = railRes.strategy === 'synthesize_new_bay';
+  const needFurnace = furnaceRes.strategy === 'synthesize_new_bay';
+  const needProdMod = prodModRes.strategy === 'synthesize_new_bay';
+  const needPurple = purpleRes.strategy === 'synthesize_new_bay';
 
   if (needPurple) {
     baysToPlace.push(
@@ -1165,6 +1221,27 @@ export function planProductionScienceStageForEngine(
           );
           if (drag) purpleActions.push(drag);
         }
+      } else if (!railPlaced && purpleIn0) {
+        purpleActions.push(
+          ...withReleasedPortAprons(
+            reserved,
+            stage4Aprons,
+            [purpleIn0],
+            () =>
+              planExternalTapIfLive(
+                engine,
+                'rail',
+                'Rail',
+                purpleIn0,
+                reserved,
+                powerNodes,
+                tappedSources,
+                zoneMap.runwayLogisticsAvoid,
+                poleBudget
+              ),
+            (acts) => acts.length > 0
+          )
+        );
       }
       if (furnacePlaced && purpleIn1) {
         const furnOut = findPort(furnacePlaced.instance, 'out_0');
@@ -1187,6 +1264,27 @@ export function planProductionScienceStageForEngine(
           );
           if (drag) purpleActions.push(drag);
         }
+      } else if (!furnacePlaced && purpleIn1) {
+        purpleActions.push(
+          ...withReleasedPortAprons(
+            reserved,
+            stage4Aprons,
+            [purpleIn1],
+            () =>
+              planExternalTapIfLive(
+                engine,
+                'electric_furnace',
+                'Electric furnace',
+                purpleIn1,
+                reserved,
+                powerNodes,
+                tappedSources,
+                zoneMap.runwayLogisticsAvoid,
+                poleBudget
+              ),
+            (acts) => acts.length > 0
+          )
+        );
       }
       if (prodModPlaced && purpleIn2) {
         const modOut = findPort(prodModPlaced.instance, 'out_0');
@@ -1209,6 +1307,27 @@ export function planProductionScienceStageForEngine(
           );
           if (drag) purpleActions.push(drag);
         }
+      } else if (!prodModPlaced && purpleIn2) {
+        purpleActions.push(
+          ...withReleasedPortAprons(
+            reserved,
+            stage4Aprons,
+            [purpleIn2],
+            () =>
+              planExternalTapIfLive(
+                engine,
+                'productivity_module',
+                'Productivity module',
+                purpleIn2,
+                reserved,
+                powerNodes,
+                tappedSources,
+                zoneMap.runwayLogisticsAvoid,
+                poleBudget
+              ),
+            (acts) => acts.length > 0
+          )
+        );
       }
 
       // Release all remaining Stage 4 unused port aprons BEFORE routing Purple Science to Labs
@@ -1304,11 +1423,12 @@ export function planUtilityScienceStageForEngine(
     };
   }
 
-  const { inferred, zoneMap, rootSegment } = resolveOrSelectRootSpineSegment(
-    engine,
-    readiness.factoryCenter,
-    [readiness.factoryCenter]
-  );
+  const libCtx = createFactoryLibraryContext(engine, {
+    searchCenter: readiness.factoryCenter,
+    feederTargets: [readiness.factoryCenter],
+  });
+  const zoneMap = libCtx.supply.zoneMap;
+  const rootSegment = libCtx.rootSegment;
   if (!rootSegment) {
     return {
       ok: false,
@@ -1318,8 +1438,8 @@ export function planUtilityScienceStageForEngine(
     };
   }
 
-  const policy = resolveBayGenerationPolicy(engine);
-  const reserved = new Set<string>(zoneMap.hardReservedRunways);
+  const policy = libCtx.policy;
+  const reserved = new Set<string>(libCtx.reservedTiles);
   const powerNodes: PlannedPowerNode[] = getMainGridNodes(engine);
   const poleBudget = createTutorialPoleBudget(engine);
   const tappedSources = new Set<string>();
@@ -1327,14 +1447,31 @@ export function planUtilityScienceStageForEngine(
   const baysToPlace: SynthesizedBayPlan[] = [];
   const adoptedNotes: string[] = [];
 
-  const needLube = (inferred.adoptedMachineCounts.get('lubricant') ?? 0) < 1;
-  const needAcid = (inferred.adoptedMachineCounts.get('sulfuric_acid') ?? 0) < 1;
-  const needBattery = (inferred.adoptedMachineCounts.get('battery') ?? 0) < 1;
-  const needElecEng = (inferred.adoptedMachineCounts.get('electric_engine_unit') ?? 0) < 1;
-  const needBeeFrame = (inferred.adoptedMachineCounts.get('bee_frame') ?? 0) < 1;
-  const needBlueCirc = (inferred.adoptedMachineCounts.get('processing_unit') ?? 0) < 1;
-  const needLds = (inferred.adoptedMachineCounts.get('low_density_structure') ?? 0) < 1;
-  const needYellow = (inferred.adoptedMachineCounts.get('utility_science_pack') ?? 0) < 1;
+  const needRecipe = (itemId: CapytorioItemId, recipeId: CapytorioRecipeId, _rate: number, shared = true): boolean => {
+    const res = resolveOrExpandSupply(
+      engine,
+      {
+        itemId,
+        recipeId,
+        targetRatePerSec: 0,
+        minMachineCount: 1,
+        allowMallAdoption: false,
+        sharedSupplier: shared,
+        placeOnSpine: false,
+      },
+      libCtx
+    );
+    return res.strategy === 'synthesize_new_bay';
+  };
+
+  const needLube = (libCtx.supply.baysByRecipe.get('lubricant')?.length ?? 0) === 0;
+  const needAcid = (libCtx.supply.baysByRecipe.get('sulfuric_acid')?.length ?? 0) === 0;
+  const needBattery = needRecipe('battery', 'battery', 0.2);
+  const needElecEng = needRecipe('electric_engine_unit', 'electric_engine_unit', 0.1);
+  const needBeeFrame = needRecipe('bee_frame', 'bee_frame', 0.05);
+  const needBlueCirc = needRecipe('processing_unit', 'processing_unit', 0.1);
+  const needLds = needRecipe('low_density_structure', 'low_density_structure', 0.15);
+  const needYellow = needRecipe('utility_science_pack', 'utility_science_pack', 0.15, false);
 
   if (needYellow) {
     baysToPlace.push(

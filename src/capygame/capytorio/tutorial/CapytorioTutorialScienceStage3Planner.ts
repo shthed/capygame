@@ -64,6 +64,7 @@ import {
   searchSpacedStampPlacements,
   type FactoryZoneMap,
 } from './CapytorioTutorialZonePlanner';
+import { inspectLiveFactorySupply } from './CapytorioFactorySupplyRegistry';
 import {
   GREEN_SCIENCE_WING_EXTENSION_STAMP,
   MILITARY_SCIENCE_PACK_EXTENSION_STAMP,
@@ -489,7 +490,7 @@ function findExistingPumpjack(engine: CapytorioFactoryEngine): CapytorioMachine 
   return null;
 }
 
-const CRUDE_OIL_SEARCH_RING_CAPS: readonly number[] = [480, 640, 860, 1200, 1600, 2400];
+const CRUDE_OIL_SEARCH_RING_CAPS: readonly number[] = [220, 380, 560, 860, 1280, 1760, 2400];
 
 export interface PlannedPumpjackSite {
   gx: number;
@@ -596,7 +597,7 @@ function findPumpjackSitesInRing(
   maxRadius: number,
   existingSites: readonly PlannedPumpjackSite[],
   maxNewSites: number,
-  maxRawSpots: number = 6
+  maxRawSpots: number = 3
 ): PlannedPumpjackSite[] {
   const spots = findNearestCapytorioResourceTiles(
     'crude_oil',
@@ -604,11 +605,12 @@ function findPumpjackSitesInRing(
     center.gz,
     maxRadius,
     maxRawSpots,
-    minRadius
+    minRadius,
+    (gx, gz) => hasMainlandDryAccess(gx, gz)
   );
   const added: PlannedPumpjackSite[] = [];
   for (let i = 0; i < spots.length; i++) {
-    const site = tryBuildPumpjackSiteForSpot(engine, center, reserved, spots[i], true);
+    const site = tryBuildPumpjackSiteForSpot(engine, center, reserved, spots[i], false);
     if (!site) continue;
     const tooClose =
       existingSites.some(
@@ -626,8 +628,8 @@ function findPumpjackSitesInRing(
 
 /**
  * Progressively scans expanding rings around `center` for open mainland Crude Oil pumpjack sites.
- * Stops as soon as `maxSites` spatially distinct sites are found (or an inner ring yields sites
- * when `maxSites === 1`), avoiding unnecessary far-chunk generation on near/default seeds.
+ * Stops as soon as an inner ring yields at least one valid mainland oilfield (or `maxSites` are found),
+ * avoiding thousands of unnecessary far-ring chunk generations on near/default seeds.
  */
 function findPumpjackPlacementCandidates(
   engine: CapytorioFactoryEngine,
@@ -641,7 +643,7 @@ function findPumpjackPlacementCandidates(
   for (let ri = 0; ri < CRUDE_OIL_SEARCH_RING_CAPS.length; ri++) {
     const ringMax = Math.min(maxRadius, CRUDE_OIL_SEARCH_RING_CAPS[ri]);
     if (ringMax <= prevMaxR) break;
-    const rawLimit = maxSites === 1 ? 6 : 16;
+    const rawLimit = maxSites === 1 ? 2 : 6;
     const added = findPumpjackSitesInRing(
       engine,
       center,
@@ -653,7 +655,7 @@ function findPumpjackPlacementCandidates(
       rawLimit
     );
     for (let i = 0; i < added.length; i++) sites.push(added[i]);
-    if (sites.length >= maxSites || (maxSites === 1 && sites.length > 0)) return sites;
+    if (sites.length > 0) return sites;
     prevMaxR = ringMax;
     if (ringMax >= maxRadius) break;
   }
@@ -915,7 +917,8 @@ export function planChemicalScienceWingForEngine(
   labAnchorsOverride: GridCoord[] | null = null
 ): ScienceTutorialPlanResult {
   const readiness = inspectScienceFactoryReadiness(engine);
-  const zoneMap: FactoryZoneMap = detectLiveFactoryZones(engine);
+  const supply = inspectLiveFactorySupply(engine);
+  const zoneMap: FactoryZoneMap = supply.zoneMap;
   const reserved = new Set<string>(zoneMap.hardReservedRunways);
   const powerNodes = collectExistingPowerNodes(engine);
   const poleBudget = createTutorialPoleBudget(engine);
@@ -942,6 +945,48 @@ export function planChemicalScienceWingForEngine(
       plan: null,
       blockedReason:
         'Could not locate the Lab array’s Chemical (Blue) Science input belt — ensure your Labs have a 4-color south belt.',
+    };
+  }
+
+  // Zero-duplication guard: if live belt-fed Chemical (Blue) Science assemblers already exist, adopt & verify!
+  const existingBlueBusCount = supply.items.get('chemical_science_pack')?.busProducerMachineCount ?? 0;
+  if (existingBlueBusCount >= 2) {
+    return {
+      ok: true,
+      plan: {
+        stage: 'blue_science_wing',
+        phases: [
+          {
+            id: 'chemical_adopt_existing',
+            title: 'Adopt Existing Chemical (Blue) Science Wing',
+            summary: `Reusing ${existingBlueBusCount} live Chemical Science assemblers without duplicating oil/chemical stamps.`,
+            actions: [
+              {
+                kind: 'adopt_existing',
+                label: `Adopt ${existingBlueBusCount} Chemical Science assemblers`,
+                targetTile: labAnchors[0],
+                thought:
+                  'Your factory already has a live Chemical (Blue) Science production wing — reusing it cleanly with zero duplication!',
+              },
+              {
+                kind: 'verify_science_labs',
+                label: 'Verify Chemical (Blue) Science in Labs',
+                stage: 'all_four',
+                requiredPacks: ['chemical_science_pack'],
+                labAnchors,
+                thought: 'Confirming Chemical (Blue) Science packs continue flowing into the Research Labs.',
+              },
+            ],
+          },
+        ],
+        labAnchors,
+        labStampBounds: null,
+        labMilitaryPort: null,
+        labBluePort,
+        powerNodes,
+        targetRatesPerMin: computeScienceTargetRates(),
+      },
+      blockedReason: null,
     };
   }
 

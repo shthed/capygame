@@ -59,6 +59,7 @@ import {
   reserveBeltTunnelSpans,
   routeBeltWithTunnels,
 } from './CapytorioTutorialRouters';
+import { inspectLiveFactorySupply } from './CapytorioFactorySupplyRegistry';
 import {
   reserveInstantiatedStamp,
   type InstantiatedTutorialStamp,
@@ -2295,7 +2296,8 @@ export function buildPlateSplitterTapAndBeltActions(
   powerNodes: PlannedPowerNode[],
   tappedSources?: Set<string>,
   softAvoidRunways?: ReadonlySet<string>,
-  poleBudget?: TutorialPoleBudget
+  poleBudget?: TutorialPoleBudget,
+  preferredBeltTiles?: readonly GridCoord[]
 ): { actions: ScienceTutorialAction[]; ok: boolean } {
   interface SplitterTapCand {
     splitterGx: number;
@@ -2309,17 +2311,31 @@ export function buildPlateSplitterTapAndBeltActions(
     score: number;
   }
 
+  let preferredKeys: Set<string> | null = null;
+  if (preferredBeltTiles && preferredBeltTiles.length > 0) {
+    preferredKeys = new Set<string>();
+    for (let i = 0; i < preferredBeltTiles.length; i++) {
+      preferredKeys.add(tileKey(preferredBeltTiles[i].gx, preferredBeltTiles[i].gz));
+    }
+  }
+
   const cands: SplitterTapCand[] = [];
   for (const m of engine.machines.values()) {
-    if (m.type !== 'belt' || m.beltItems.length === 0) continue;
-    let allMatch = true;
-    for (let bi = 0; bi < m.beltItems.length; bi++) {
-      if (m.beltItems[bi].item !== itemId) {
-        allMatch = false;
-        break;
+    if (m.type !== 'belt') continue;
+    const beltKey = tileKey(m.gx, m.gz);
+    const isPreferred = preferredKeys !== null && preferredKeys.has(beltKey);
+    if (m.beltItems.length === 0) {
+      if (!isPreferred) continue;
+    } else {
+      let allMatch = true;
+      for (let bi = 0; bi < m.beltItems.length; bi++) {
+        if (m.beltItems[bi].item !== itemId) {
+          allMatch = false;
+          break;
+        }
       }
+      if (!allMatch) continue;
     }
-    if (!allMatch) continue;
 
     const dir = m.dir;
     const dx = CAPYTORIO_DIR_DX[dir];
@@ -2328,7 +2344,7 @@ export function buildPlateSplitterTapAndBeltActions(
     const next = engine.getMachineAt(m.gx + dx, m.gz + dz);
     if (!prev || prev.type !== 'belt' || prev.dir !== dir) continue;
     if (!next || next.type !== 'belt' || next.dir !== dir) continue;
-    if (reserved.has(tileKey(m.gx, m.gz))) continue;
+    if (reserved.has(beltKey)) continue;
 
     // Avoid belts sitting immediately beside an inserter (e.g. inside the Starter Mall)
     let nearInserter = false;
@@ -2341,7 +2357,6 @@ export function buildPlateSplitterTapAndBeltActions(
     }
     if (nearInserter) continue;
 
-    const beltKey = tileKey(m.gx, m.gz);
     const prevKey = tileKey(m.gx - dx, m.gz - dz);
     const nextKey = tileKey(m.gx + dx, m.gz + dz);
     if (tappedSources?.has(beltKey) || tappedSources?.has(prevKey) || tappedSources?.has(nextKey)) continue;
@@ -2367,7 +2382,9 @@ export function buildPlateSplitterTapAndBeltActions(
       if (rearAdj && (rearAdj.type === 'belt' || rearAdj.type === 'splitter' || rearAdj.type === 'tunnel')) {
         continue;
       }
-      const dist = manhattan({ gx: exitGx, gz: exitGz }, destPort);
+      // Strongly prefer full/saturated main bus belts over starved downstream sub-branches (prevents cascaded 1/16 splitter starvation)
+      const saturationBonus = Math.min(8, m.beltItems.length) * 4;
+      const dist = manhattan({ gx: exitGx, gz: exitGz }, destPort) - (isPreferred ? 12 : 0) - saturationBonus;
       cands.push({
         splitterGx: o.sGx,
         splitterGz: o.sGz,
@@ -2727,73 +2744,95 @@ export function planRedGreenScienceForEngine(
     gz: Math.round((readiness.factoryCenter.gz + CAPYTORIO_LANDING_PAD_GZ) * 0.5),
   };
 
-  // Phase 2: 4-Lab Combined Red+Green Single-Belt Research Array (spaced >= 12 tiles from existing districts & ore patches)
-  const labAnchorsInput: StampAnchorTarget[] = [
-    { target: readiness.factoryCenter, weight: 1.4 },
-    { target: { gx: CAPYTORIO_LANDING_PAD_GX, gz: CAPYTORIO_LANDING_PAD_GZ }, weight: 0.6 },
-  ];
-  const labSearch = searchSpacedStampPlacements(
-    engine,
-    SCIENCE_LAB_ARRAY_STAMP,
-    searchCenter,
-    64,
-    reserved,
-    zoneMap,
-    {
-      stride: 2,
-      anchors: labAnchorsInput,
-      maxResults: 24,
-      preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
-    }
-  );
-  const labCands = labSearch.candidates;
-  if (labCands.length === 0) {
-    return {
-      ok: false,
-      plan: null,
-      blockedReason:
-        'Could not find open dry ground near the Starter Factory for the 4-Lab research array.',
-    };
+  // Phase 2: Adopt existing >= 4 live Labs if already built, otherwise place the 4-Lab Combined Red+Green Research Array
+  const existingLabs: GridCoord[] = [];
+  for (const m of engine.machines.values()) {
+    if (m.type === 'lab') existingLabs.push({ gx: m.gx, gz: m.gz });
   }
-  const chosenLabCand =
-    labCands.find((c) => areStampBeltPortApronsOpen(engine, c.instance, reserved)) ?? labCands[0];
-  const labInst = chosenLabCand.instance;
-  registerStampZone(zoneMap, labInst, 'science_labs', reserved, {
-    id: 'science_labs_planned',
-    preferredBufferTiles: INTRA_SCIENCE_WING_BUFFER_TILES,
-    reserveRunwayInHardSet: true,
-  });
-  reserveStampPortAprons(reserved, labInst);
-  const labRedPort = getPort(labInst, 'red_in');
-  const labGreenPort = getPort(labInst, 'green_in');
-  const labMilitaryPort = getPort(labInst, 'military_in');
-  const labBluePort = getPort(labInst, 'blue_in');
-  const labPowerPort = getPort(labInst, 'power_in');
+  const existingLabPorts =
+    existingLabs.length >= SCIENCE_LAB_TARGET_COUNT
+      ? detectLabArrayPortsFromEngine(engine, existingLabs)
+      : null;
+
+  let labInst: InstantiatedTutorialStamp | null = null;
+  let labRedPort: ResolvedStampPort;
+  let labGreenPort: ResolvedStampPort;
+  let labMilitaryPort: ResolvedStampPort | null;
+  let labBluePort: ResolvedStampPort | null;
+  let labCoords: GridCoord[];
+
+  if (existingLabPorts && existingLabPorts.redPort && existingLabPorts.greenPort) {
+    labCoords = existingLabs;
+    labRedPort = existingLabPorts.redPort;
+    labGreenPort = existingLabPorts.greenPort;
+    labMilitaryPort = existingLabPorts.militaryPort;
+    labBluePort = existingLabPorts.bluePort;
+  } else {
+    const labAnchorsInput: StampAnchorTarget[] = [
+      { target: readiness.factoryCenter, weight: 1.4 },
+      { target: { gx: CAPYTORIO_LANDING_PAD_GX, gz: CAPYTORIO_LANDING_PAD_GZ }, weight: 0.6 },
+    ];
+    const labSearch = searchSpacedStampPlacements(
+      engine,
+      SCIENCE_LAB_ARRAY_STAMP,
+      searchCenter,
+      64,
+      reserved,
+      zoneMap,
+      {
+        stride: 2,
+        anchors: labAnchorsInput,
+        maxResults: 24,
+        preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
+      }
+    );
+    const labCands = labSearch.candidates;
+    if (labCands.length === 0) {
+      return {
+        ok: false,
+        plan: null,
+        blockedReason:
+          'Could not find open dry ground near the Starter Factory for the 4-Lab research array.',
+      };
+    }
+    const chosenLabCand =
+      labCands.find((c) => areStampBeltPortApronsOpen(engine, c.instance, reserved)) ?? labCands[0];
+    labInst = chosenLabCand.instance;
+    registerStampZone(zoneMap, labInst, 'science_labs', reserved, {
+      id: 'science_labs_planned',
+      preferredBufferTiles: INTRA_SCIENCE_WING_BUFFER_TILES,
+      reserveRunwayInHardSet: true,
+    });
+    reserveStampPortAprons(reserved, labInst);
+    labRedPort = getPort(labInst, 'red_in');
+    labGreenPort = getPort(labInst, 'green_in');
+    labMilitaryPort = getPort(labInst, 'military_in');
+    labBluePort = getPort(labInst, 'blue_in');
+    const labPowerPort = getPort(labInst, 'power_in');
+    const labPowerBridge = planPowerLink(
+      engine,
+      powerNodes,
+      { gx: labPowerPort.gx, gz: labPowerPort.gz },
+      reserved,
+      'Lab Array Grid Pole',
+      poleBudget
+    );
+    appendStampPowerNodes(powerNodes, labInst);
+    labCoords = labInst.machines
+      .filter((m) => m.machineType === 'lab')
+      .map((m) => ({ gx: m.gx, gz: m.gz }));
+    phases.push({
+      id: 'science_lab_array',
+      title: 'Build 4-Lab Combined-Belt Research Array',
+      summary:
+        'Place 4 powered Labs with a built-in Red + Green half-belt T-merger combining both packs onto 1 shared Lab belt, plus south belts ready for Military & Blue Science.',
+      actions: [...stampBeltMachinesFirstThenBuildings(labInst), ...labPowerBridge],
+    });
+  }
+
   const labGreenCorridor = reservePortCorridor(reserved, labGreenPort, 5);
-  reservePortCorridor(reserved, labMilitaryPort, 5);
-  reservePortCorridor(reserved, labBluePort, 5);
-
-  const labPowerBridge = planPowerLink(
-    engine,
-    powerNodes,
-    { gx: labPowerPort.gx, gz: labPowerPort.gz },
-    reserved,
-    'Lab Array Grid Pole',
-    poleBudget
-  );
-  appendStampPowerNodes(powerNodes, labInst);
-
-  const labCoords: GridCoord[] = labInst.machines
-    .filter((m) => m.machineType === 'lab')
-    .map((m) => ({ gx: m.gx, gz: m.gz }));
-
-  phases.push({
-    id: 'science_lab_array',
-    title: 'Build 4-Lab Combined-Belt Research Array',
-    summary:
-      'Place 4 powered Labs with a built-in Red + Green half-belt T-merger combining both packs onto 1 shared Lab belt, plus south belts ready for Military & Blue Science.',
-    actions: [...stampBeltMachinesFirstThenBuildings(labInst), ...labPowerBridge],
-  });
+  if (labMilitaryPort) reservePortCorridor(reserved, labMilitaryPort, 5);
+  if (labBluePort) reservePortCorridor(reserved, labBluePort, 5);
 
   const routePortToPort = (
     outPort: ResolvedStampPort,
@@ -3556,7 +3595,7 @@ export function planRedGreenScienceForEngine(
       stage: 'red_green_labs',
       phases,
       labAnchors: labCoords,
-      labStampBounds: labInst.bounds,
+      labStampBounds: labInst ? labInst.bounds : null,
       labMilitaryPort,
       labBluePort,
       powerNodes,
@@ -3845,7 +3884,8 @@ export function planMilitaryScienceWingForEngine(
   labAnchorsOverride: GridCoord[] | null = null
 ): ScienceTutorialPlanResult {
   const readiness = inspectScienceFactoryReadiness(engine);
-  const zoneMap: FactoryZoneMap = detectLiveFactoryZones(engine);
+  const supply = inspectLiveFactorySupply(engine);
+  const zoneMap: FactoryZoneMap = supply.zoneMap;
   const reserved = new Set<string>(zoneMap.hardReservedRunways);
   const powerNodes = collectExistingPowerNodes(engine);
   const poleBudget = createTutorialPoleBudget(engine);
@@ -3870,8 +3910,51 @@ export function planMilitaryScienceWingForEngine(
       blockedReason: 'Could not locate the Lab array Military Science input belt.',
     };
   }
-  // Protect the Labs' Blue Science intake funnel throughout Stage 2 so Military belts/poles never seal it off
   const labBluePortForReserve = labAnchors.length > 0 ? detectLabBluePortFromEngine(engine, labAnchors) : null;
+
+  // Zero-duplication guard: if live belt-fed Military Science assemblers already exist, adopt & verify!
+  const existingMilBusCount = supply.items.get('military_science_pack')?.busProducerMachineCount ?? 0;
+  if (existingMilBusCount >= 2 && labAnchors.length > 0) {
+    return {
+      ok: true,
+      plan: {
+        stage: 'military_wing',
+        phases: [
+          {
+            id: 'military_adopt_existing',
+            title: 'Adopt Existing Military Science Wing',
+            summary: `Reusing ${existingMilBusCount} live Military Science assemblers without duplicating production.`,
+            actions: [
+              {
+                kind: 'adopt_existing',
+                label: `Adopt ${existingMilBusCount} Military Science assemblers`,
+                targetTile: labAnchors[0],
+                thought:
+                  'Your factory already has a live Military Science production wing — reusing it cleanly without building duplicate lines!',
+              },
+              {
+                kind: 'verify_science_labs',
+                label: 'Verify Military Science in Labs',
+                stage: 'all_three',
+                requiredPacks: ['military_science_pack'],
+                labAnchors,
+                thought: 'Confirming Military Science packs continue flowing into the Research Labs.',
+              },
+            ],
+          },
+        ],
+        labAnchors,
+        labStampBounds: null,
+        labMilitaryPort,
+        labBluePort: labBluePortForReserve,
+        powerNodes,
+        targetRatesPerMin: computeScienceTargetRates(),
+      },
+      blockedReason: null,
+    };
+  }
+
+  // Protect the Labs' Blue Science intake funnel throughout Stage 2 so Military belts/poles never seal it off
   if (labBluePortForReserve) {
     reservePortCorridor(reserved, labBluePortForReserve, 5);
   }

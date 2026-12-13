@@ -169,6 +169,10 @@ export interface GapBeltLineTileInfo {
 export interface GapBeltHeadTransferHooks {
   simTickCounter: number;
   beltEndSpillEnabled: boolean;
+  hasCircuitWires?: boolean;
+  wakeCacheEpoch?: number;
+  beltTransportLines?: readonly { sleeping: boolean; idleTicks: number }[];
+  beltSlopeRev?: number;
   readonly getFrontTarget: (headTile: CapytorioMachine) => CapytorioMachine | undefined;
   readonly isContinuousFront: (headTile: CapytorioMachine) => boolean;
   readonly getFrontCurve: (headTile: CapytorioMachine) => CapytorioBeltCurveShape;
@@ -224,8 +228,12 @@ export class GapBeltLaneQueue {
   public firstPosGapIdx = 0;
   /** Number of items that were moving on the previous tick (for GPU upload change detection). */
   public lastMovingCount = -1;
+  /** Previous stoppedPrefixEnd to avoid redundant movingFlag rewrites on partially-backed-up lanes. */
+  public lastStoppedPrefixEnd = -1;
   /** Cumulative meters advanced since last GPU anchor upload. */
   public gpuAnchorSimTimeSec = 0;
+  /** Exact cumulative arc position (m) of the last item (`items[count - 1]`), or 0 when empty. */
+  public tailS = 0;
 
   public ensureCapacity(needed: number): void {
     if (needed <= this.capacity) return;
@@ -255,6 +263,8 @@ export class GapBeltLaneQueue {
     this.count = 0;
     this.firstPosGapIdx = 0;
     this.lastMovingCount = -1;
+    this.lastStoppedPrefixEnd = -1;
+    this.tailS = 0;
   }
 
   public recomputeFirstPosGap(): void {
@@ -275,6 +285,8 @@ export class GapTransportLineState {
   public tileDirs: Uint8Array;
   public tileArc0: Float64Array;
   public tileArc1: Float64Array;
+  public tileInvArc0: Float64Array;
+  public tileInvArc1: Float64Array;
   public tileStart0: Float64Array;
   public tileStart1: Float64Array;
   public tileEnd0: Float64Array;
@@ -304,6 +316,8 @@ export class GapTransportLineState {
     this.tileDirs = new Uint8Array(n);
     this.tileArc0 = new Float64Array(n);
     this.tileArc1 = new Float64Array(n);
+    this.tileInvArc0 = new Float64Array(n);
+    this.tileInvArc1 = new Float64Array(n);
     this.tileStart0 = new Float64Array(n);
     this.tileStart1 = new Float64Array(n);
     this.tileEnd0 = new Float64Array(n);
@@ -326,6 +340,8 @@ export class GapTransportLineState {
       this.tileDirs = new Uint8Array(n);
       this.tileArc0 = new Float64Array(n);
       this.tileArc1 = new Float64Array(n);
+      this.tileInvArc0 = new Float64Array(n);
+      this.tileInvArc1 = new Float64Array(n);
       this.tileStart0 = new Float64Array(n);
       this.tileStart1 = new Float64Array(n);
       this.tileEnd0 = new Float64Array(n);
@@ -354,6 +370,8 @@ export class GapTransportLineState {
       }
       this.tileArc0[i] = a0;
       this.tileArc1[i] = a1;
+      this.tileInvArc0[i] = 1.0 / a0;
+      this.tileInvArc1[i] = 1.0 / a1;
       this.tileStart0[i] = s0;
       this.tileStart1[i] = s1;
       s0 += a0;
@@ -518,12 +536,210 @@ export class GapTransportLineState {
       }
     }
 
+    this.lane0.tailS = prevS0;
+    this.lane1.tailS = prevS1;
     this.lane0.recomputeFirstPosGap();
     this.lane1.recomputeFirstPosGap();
     this.syncedItemTotal = totalItems;
     this.syncedUidSum = uidSum;
     this.syncedUidXor = uidXor;
     this.dirtyFromExternal = false;
+    return true;
+  }
+
+  /**
+   * Incremental insertion when an item is dropped anywhere along a clean gap-encoded lane
+   * (tail feed from upstream belt/splitter/tunnel, OR mid-line / head drop from drills, furnaces,
+   * and inserters) without re-scanning or re-sorting every tile on the line.
+   * Returns `false` if the line is dirty/uninitialized or the item overlaps an adjacent item
+   * within spacing tolerance (caller falls back to `markExternalMutation()`).
+   */
+  public tryInsertItemIncremental(
+    tileIdx: number,
+    item: CapytorioBeltItem
+  ): boolean {
+    if (!this.initialized || this.dirtyFromExternal) return false;
+    if (tileIdx < 0 || tileIdx >= this.tiles.length) return false;
+    if (item.sideGlideX !== undefined || item.sideGlideZ !== undefined) return false;
+    if ((item.edgeProgress ?? 0) > 1e-5) return false;
+    if (item.uid === undefined) return false;
+
+    const lane: 0 | 1 = item.lane === 1 ? 1 : 0;
+    const q = lane === 0 ? this.lane0 : this.lane1;
+    const arc = lane === 0 ? this.tileArc0[tileIdx] : this.tileArc1[tileIdx];
+    const start = lane === 0 ? this.tileStart0[tileIdx] : this.tileStart1[tileIdx];
+    const s = Math.max(0, start + (1.0 - item.progress) * arc);
+    const count = q.count;
+
+    if (count === 0) {
+      q.ensureCapacity(1);
+      q.items[0] = item;
+      q.gapsM[0] = s;
+      q.tileIdx[0] = tileIdx;
+      q.movingFlag[0] = 0;
+      q.count = 1;
+      q.firstPosGapIdx = 1;
+      q.tailS = s;
+    } else {
+      const minTailS = q.tailS + CAPYTORIO_BELT_ITEM_SPACING_M;
+      if (s >= minTailS - 1e-4) {
+        // O(1) tail append fast path
+        const gap = s > minTailS ? s - minTailS : 0;
+        q.ensureCapacity(count + 1);
+        q.items[count] = item;
+        q.gapsM[count] = gap;
+        q.tileIdx[count] = tileIdx;
+        q.movingFlag[count] = 0;
+        q.count = count + 1;
+        if (q.firstPosGapIdx >= count && gap <= 1e-7) {
+          q.firstPosGapIdx = count + 1;
+        }
+        q.tailS = minTailS + gap;
+      } else {
+        // Locate exact insertion index `insertIdx` in cumulative-s order
+        let curS = q.gapsM[0];
+        let prevS = -Infinity;
+        let insertIdx = count;
+        for (let k = 0; k < count; k++) {
+          if (k > 0) {
+            prevS = curS;
+            curS = prevS + CAPYTORIO_BELT_ITEM_SPACING_M + q.gapsM[k];
+          }
+          if (s < curS) {
+            insertIdx = k;
+            break;
+          }
+        }
+
+        if (insertIdx === count) {
+          // s was between tailS and tailS + SPACING - 1e-4 (overlap) -> fall back
+          return false;
+        }
+
+        if (insertIdx === 0) {
+          // Insert ahead of current head item
+          const spaceAhead = curS - s;
+          if (spaceAhead < CAPYTORIO_BELT_ITEM_SPACING_M - 1e-4) {
+            return false;
+          }
+          const gapAfter = Math.max(0, spaceAhead - CAPYTORIO_BELT_ITEM_SPACING_M);
+          q.ensureCapacity(count + 1);
+          for (let i = count; i > 0; i--) {
+            q.items[i] = q.items[i - 1];
+            q.tileIdx[i] = q.tileIdx[i - 1];
+            q.movingFlag[i] = q.movingFlag[i - 1];
+            q.gapsM[i] = q.gapsM[i - 1];
+          }
+          q.items[0] = item;
+          q.tileIdx[0] = tileIdx;
+          q.movingFlag[0] = 0;
+          q.gapsM[0] = s;
+          q.gapsM[1] = gapAfter;
+          q.count = count + 1;
+          q.recomputeFirstPosGap();
+        } else {
+          // Insert strictly between `insertIdx - 1` (at prevS) and `insertIdx` (at curS)
+          const minAllowedS = prevS + CAPYTORIO_BELT_ITEM_SPACING_M;
+          if (s < minAllowedS - 1e-4) {
+            return false;
+          }
+          const gapBefore = s > minAllowedS ? s - minAllowedS : 0;
+          const placedS = minAllowedS + gapBefore;
+          const spaceAfter = curS - placedS;
+          if (spaceAfter < CAPYTORIO_BELT_ITEM_SPACING_M - 1e-4) {
+            return false;
+          }
+          const gapAfter = Math.max(0, spaceAfter - CAPYTORIO_BELT_ITEM_SPACING_M);
+          q.ensureCapacity(count + 1);
+          for (let i = count; i > insertIdx; i--) {
+            q.items[i] = q.items[i - 1];
+            q.tileIdx[i] = q.tileIdx[i - 1];
+            q.movingFlag[i] = q.movingFlag[i - 1];
+            q.gapsM[i] = q.gapsM[i - 1];
+          }
+          q.items[insertIdx] = item;
+          q.tileIdx[insertIdx] = tileIdx;
+          q.movingFlag[insertIdx] = 0;
+          q.gapsM[insertIdx] = gapBefore;
+          q.gapsM[insertIdx + 1] = gapAfter;
+          q.count = count + 1;
+          q.recomputeFirstPosGap();
+        }
+      }
+    }
+
+    q.lastStoppedPrefixEnd = -1;
+    this.syncedItemTotal++;
+    this.syncedUidSum = (this.syncedUidSum + item.uid) | 0;
+    this.syncedUidXor ^= item.uid;
+    this.gpuUploadRev = (this.gpuUploadRev + 1) | 0;
+    return true;
+  }
+
+  public tryAppendItemIncremental(
+    tileIdx: number,
+    item: CapytorioBeltItem
+  ): boolean {
+    return this.tryInsertItemIncremental(tileIdx, item);
+  }
+
+  /**
+   * Incremental removal when an inserter picks up a single item from a clean gap-encoded lane,
+   * preserving exact cumulative gaps without re-ingesting all tiles on the line.
+   */
+  public tryRemoveItemIncremental(item: CapytorioBeltItem): boolean {
+    if (!this.initialized || this.dirtyFromExternal) return false;
+    if (item.uid === undefined) return false;
+
+    const lane: 0 | 1 = item.lane === 1 ? 1 : 0;
+    const q = lane === 0 ? this.lane0 : this.lane1;
+    const count = q.count;
+    let found = -1;
+    for (let i = 0; i < count; i++) {
+      if (q.items[i] === item) {
+        found = i;
+        break;
+      }
+    }
+    if (found < 0) return false;
+
+    const newCount = count - 1;
+    if (newCount === 0) {
+      q.items[0] = null;
+      q.count = 0;
+      q.firstPosGapIdx = 0;
+      q.lastMovingCount = 0;
+      q.lastStoppedPrefixEnd = -1;
+      q.tailS = 0;
+    } else if (found === newCount) {
+      // Removed tail item: shrink tailS by its spacing + gap
+      q.tailS = Math.max(0, q.tailS - (CAPYTORIO_BELT_ITEM_SPACING_M + q.gapsM[found]));
+      q.items[newCount] = null;
+      q.count = newCount;
+      if (q.firstPosGapIdx > newCount) q.firstPosGapIdx = newCount;
+      q.lastStoppedPrefixEnd = -1;
+    } else {
+      // Absorb removed item's spacing + gap into the next trailing item's gap
+      const mergedGap =
+        found === 0
+          ? q.gapsM[0] + CAPYTORIO_BELT_ITEM_SPACING_M + q.gapsM[1]
+          : q.gapsM[found] + CAPYTORIO_BELT_ITEM_SPACING_M + q.gapsM[found + 1];
+      for (let i = found; i < newCount; i++) {
+        q.items[i] = q.items[i + 1];
+        q.tileIdx[i] = q.tileIdx[i + 1];
+        q.movingFlag[i] = q.movingFlag[i + 1];
+        q.gapsM[i] = i === found ? mergedGap : q.gapsM[i + 1];
+      }
+      q.items[newCount] = null;
+      q.count = newCount;
+      q.recomputeFirstPosGap();
+      q.lastStoppedPrefixEnd = -1;
+    }
+
+    this.syncedItemTotal = Math.max(0, this.syncedItemTotal - 1);
+    this.syncedUidSum = (this.syncedUidSum - item.uid) | 0;
+    this.syncedUidXor ^= item.uid;
+    this.gpuUploadRev = (this.gpuUploadRev + 1) | 0;
     return true;
   }
 }
@@ -537,6 +753,10 @@ const _stepResultScratch: GapBeltStepResult = {
 function removeBeltItemFromTile(tile: CapytorioMachine, target: CapytorioBeltItem): void {
   const arr = tile.beltItems;
   const len = arr.length;
+  if (len === 1 && arr[0] === target) {
+    arr.length = 0;
+    return;
+  }
   for (let i = 0; i < len; i++) {
     if (arr[i] === target) {
       for (let j = i; j < len - 1; j++) {
@@ -571,9 +791,9 @@ function computeHeadLaneLimits(
   hooks: GapBeltHeadTransferHooks,
   outLimits: Float64Array
 ): void {
-  const frontTarget = hooks.getFrontTarget(headTile);
-  const isContinuous = hooks.isContinuousFront(headTile);
-  const frontCurve = hooks.getFrontCurve(headTile);
+  const frontTarget = headTile._cachedFrontTarget ?? undefined;
+  const isContinuous = Boolean(headTile._cachedIsContinuousBeltFront);
+  const frontCurve = headTile._cachedFrontCurve ?? 'straight';
   const endFlush0 = Math.max(0.5, 1.0 - CAPYTORIO_BELT_HALF_ITEM_M / headArc0);
   const endFlush1 = Math.max(0.5, 1.0 - CAPYTORIO_BELT_HALF_ITEM_M / headArc1);
 
@@ -582,7 +802,7 @@ function computeHeadLaneLimits(
 
   if (isContinuous && frontTarget) {
     const isSplitterFront = frontTarget.type === 'splitter';
-    const targetSplitSide = hooks.getFrontSplitterSide(headTile);
+    const targetSplitSide = headTile._cachedFrontSplitterSide === 1 ? 1 : 0;
     const frontArc0 = isSplitterFront ? CAPYTORIO_TILE_SIZE : getBeltLaneArcMeters(frontCurve, 0);
     const frontArc1 = isSplitterFront ? CAPYTORIO_TILE_SIZE : getBeltLaneArcMeters(frontCurve, 1);
     const frontCap0 = isSplitterFront
@@ -679,6 +899,9 @@ function stepSingleGapLane(
   headMaxAllow: number,
   endFlush: number,
   simTimeSec: number,
+  frontTarget: CapytorioMachine | undefined,
+  isContinuous: boolean,
+  frontCurve: CapytorioBeltCurveShape,
   hooks: GapBeltHeadTransferHooks
 ): { moved: boolean; transferredOut: boolean; gpuDirty: boolean } {
   const q = lane === 0 ? state.lane0 : state.lane1;
@@ -694,14 +917,13 @@ function stepSingleGapLane(
   const n = tiles.length;
   const headTile = tiles[0];
   const tileArc = lane === 0 ? state.tileArc0 : state.tileArc1;
+  const tileInvArc = lane === 0 ? state.tileInvArc0 : state.tileInvArc1;
   const tileStart = lane === 0 ? state.tileStart0 : state.tileStart1;
   const tileEnd = lane === 0 ? state.tileEnd0 : state.tileEnd1;
   const headArc = tileArc[0];
+  const headInvArc = tileInvArc[0];
   const headMinS = Math.max(0, (1.0 - headMaxAllow) * headArc);
 
-  const frontTarget = hooks.getFrontTarget(headTile);
-  const isContinuous = hooks.isContinuousFront(headTile);
-  const frontCurve = hooks.getFrontCurve(headTile);
   const canHeadSpill =
     frontTarget === undefined &&
     hooks.beltEndSpillEnabled &&
@@ -723,6 +945,7 @@ function stepSingleGapLane(
     if (q.lastMovingCount !== 0) {
       for (let i = 0; i < count; i++) q.movingFlag[i] = 0;
       q.lastMovingCount = 0;
+      q.lastStoppedPrefixEnd = count;
       q.gpuAnchorSimTimeSec = simTimeSec;
       gpuDirty = true;
     }
@@ -775,8 +998,8 @@ function stepSingleGapLane(
       headItem.edgeProgress = Math.max(0, (headItem.edgeProgress ?? 0) - clampedDt * 6.0);
       moved = true;
     }
-    const curProg0 = 1.0 - q.gapsM[0] / headArc;
-    const rawNextProg0 = 1.0 - rawNextS0 / headArc;
+    const curProg0 = 1.0 - q.gapsM[0] * headInvArc;
+    const rawNextProg0 = 1.0 - rawNextS0 * headInvArc;
     if (isContinuous) {
       if (headMaxAllow >= 0.999 && (rawNextProg0 >= 1.0 || curProg0 >= 0.995)) {
         const frontArcMeters = getBeltLaneArcMeters(frontCurve, lane);
@@ -812,12 +1035,12 @@ function stepSingleGapLane(
       );
     }
   } else if (canHeadSpill) {
-    const curProg0 = 1.0 - q.gapsM[0] / headArc;
+    const curProg0 = 1.0 - q.gapsM[0] * headInvArc;
     if (curProg0 >= 0.99) {
       const pushedFromBehind =
         count > 1 &&
         q.tileIdx[1] === 0 &&
-        1.0 - (q.gapsM[0] + CAPYTORIO_BELT_ITEM_SPACING_M + q.gapsM[1]) / headArc >= 0.65;
+        1.0 - (q.gapsM[0] + CAPYTORIO_BELT_ITEM_SPACING_M + q.gapsM[1]) * headInvArc >= 0.65;
       const edgeRate = effectiveRate * (pushedFromBehind ? 3.2 : 2.1);
       const nextEdge = (headItem.edgeProgress ?? 0) + clampedDt * edgeRate;
       headItem.edgeProgress = nextEdge;
@@ -855,16 +1078,22 @@ function stepSingleGapLane(
     const newCount = count - 1;
     activeCount = newCount;
     if (newCount > 0) {
-      let newHeadS = poppedS0 + CAPYTORIO_BELT_ITEM_SPACING_M + q.gapsM[1];
+      const newHeadS = poppedS0 + CAPYTORIO_BELT_ITEM_SPACING_M + q.gapsM[1];
+      const qItems = q.items;
       for (let i = 0; i < newCount; i++) {
-        q.items[i] = q.items[i + 1];
-        q.tileIdx[i] = q.tileIdx[i + 1];
-        q.movingFlag[i] = q.movingFlag[i + 1];
-        q.gapsM[i] = i === 0 ? newHeadS : q.gapsM[i + 1];
+        qItems[i] = qItems[i + 1];
       }
-      q.items[newCount] = null;
+      qItems[newCount] = null;
+      q.tileIdx.copyWithin(0, 1, count);
+      q.movingFlag.copyWithin(0, 1, count);
+      q.gapsM.copyWithin(0, 1, count);
+      q.gapsM[0] = newHeadS;
       q.count = newCount;
-      q.recomputeFirstPosGap();
+      if (q.firstPosGapIdx > 1) {
+        q.firstPosGapIdx--;
+      } else {
+        q.recomputeFirstPosGap();
+      }
 
       // Advance newly promoted head item by the remaining unspent stepM into the freed space
       const remHeadStep = stepM - headAdvanceM;
@@ -906,6 +1135,8 @@ function stepSingleGapLane(
       q.count = 0;
       q.firstPosGapIdx = 0;
       q.lastMovingCount = 0;
+      q.lastStoppedPrefixEnd = -1;
+      q.tailS = 0;
       remM = 0;
     }
     // If frontTarget is in the same line (closed loop!), force re-ingest next tick so wrapped item joins tail
@@ -920,7 +1151,9 @@ function stepSingleGapLane(
     moved = true;
     gpuDirty = true;
     q.gpuAnchorSimTimeSec = simTimeSec;
-    hooks.wakeMachineAndNeighbors(headTile);
+    if (headTile._lastWokeNeighborsTick !== hooks.simTickCounter || hooks.simTickCounter === 0) {
+      wakeBeltTileNeighborsFast(headTile, hooks);
+    }
   }
 
   // 3. Compress trailing positive gaps once with remaining `remM` (O(1) stops at first absorbing gap!)
@@ -961,54 +1194,158 @@ function stepSingleGapLane(
         : stoppedPrefixEnd === 0
           ? activeCount
           : Math.max(0, activeCount - stoppedPrefixEnd);
-    if (nextMovingCount !== q.lastMovingCount) {
+    const movingCountChanged = nextMovingCount !== q.lastMovingCount;
+    if (movingCountChanged) {
       q.lastMovingCount = nextMovingCount;
       q.gpuAnchorSimTimeSec = simTimeSec;
       gpuDirty = true;
     }
-    for (let i = 0; i < activeCount; i++) {
-      q.movingFlag[i] = i >= stoppedPrefixEnd && moved ? 1 : 0;
+    const effectiveStoppedEnd = moved ? stoppedPrefixEnd : activeCount;
+    if (movingCountChanged || transferredOut || effectiveStoppedEnd !== q.lastStoppedPrefixEnd) {
+      const mFlag = q.movingFlag;
+      for (let i = 0; i < activeCount; i++) {
+        mFlag[i] = i >= effectiveStoppedEnd ? 1 : 0;
+      }
+      q.lastStoppedPrefixEnd = effectiveStoppedEnd;
     }
   }
 
   // Sync updated `progress` and tile membership ONLY for items that moved (or all when movedFromIdx === 0)
   const finalCount = q.count;
   if (moved && finalCount > 0) {
-    let s = q.gapsM[0];
+    const qGaps = q.gapsM;
+    const qItems = q.items;
+    const qTileIdx = q.tileIdx;
+    let s = qGaps[0];
     const startSync = transferredOut ? 0 : movedFromIdx;
-    // Fast-forward cumulative `s` up to `startSync`
-    for (let i = 1; i < startSync && i < finalCount; i++) {
-      s += CAPYTORIO_BELT_ITEM_SPACING_M + q.gapsM[i];
-    }
-    for (let i = startSync; i < finalCount; i++) {
-      if (i > 0 && i === startSync) {
-        s += CAPYTORIO_BELT_ITEM_SPACING_M + q.gapsM[i];
-      } else if (i > startSync) {
-        s += CAPYTORIO_BELT_ITEM_SPACING_M + q.gapsM[i];
+    const tickNow = hooks.simTickCounter;
+    let loopStart = startSync;
+    if (startSync === 0) {
+      const item = qItems[0]!;
+      const oldTi = qTileIdx[0];
+      const oldSt = tileStart[oldTi];
+      if (s >= oldSt) {
+        const rawProg = 1.0 - (s - oldSt) * tileInvArc[oldTi];
+        item.progress = rawProg <= 0 ? 0 : rawProg >= 1 ? 1 : rawProg;
+        if (item.squish !== 0) item.squish = 0;
+      } else {
+        const newTi =
+          oldTi > 0 && s >= tileStart[oldTi - 1]
+            ? oldTi - 1
+            : findTileIndexForS(s, tileEnd, n, oldTi);
+        const rawProg = 1.0 - (s - tileStart[newTi]) * tileInvArc[newTi];
+        item.progress = rawProg <= 0 ? 0 : rawProg >= 1 ? 1 : rawProg;
+        if (item.squish !== 0) item.squish = 0;
+        if (newTi !== oldTi) {
+          const oldTile = tiles[oldTi];
+          const newTile = tiles[newTi];
+          removeBeltItemFromTile(oldTile, item);
+          newTile.beltItems.push(item);
+          qTileIdx[0] = newTi;
+          if (newTile._lastWokeNeighborsTick !== tickNow || tickNow === 0) {
+            wakeBeltTileNeighborsFast(newTile, hooks);
+          }
+          if (oldTile._lastWokeNeighborsTick !== tickNow || tickNow === 0) {
+            wakeBeltTileNeighborsFast(oldTile, hooks);
+          }
+        }
       }
-      const item = q.items[i]!;
-      const oldTi = q.tileIdx[i];
-      const newTi = findTileIndexForS(s, tileEnd, n, oldTi);
-      const localS = s - tileStart[newTi];
-      const arc = tileArc[newTi];
-      const nextProg = Math.max(0, Math.min(1, 1.0 - localS / arc));
-      item.progress = nextProg;
-      item.squish = 0;
-      if (newTi !== oldTi) {
-        removeBeltItemFromTile(tiles[oldTi], item);
-        tiles[newTi].beltItems.push(item);
-        q.tileIdx[i] = newTi;
-        // Wake O(1) cached neighbors (including radius-2 long-handed inserters) on both entered & vacated tiles
-        hooks.wakeMachineAndNeighbors(tiles[newTi]);
-        hooks.wakeMachineAndNeighbors(tiles[oldTi]);
+      loopStart = 1;
+    } else {
+      // Fast-forward cumulative `s` up to `startSync`
+      for (let i = 1; i < startSync && i < finalCount; i++) {
+        s += CAPYTORIO_BELT_ITEM_SPACING_M + qGaps[i];
       }
     }
+    for (let i = loopStart; i < finalCount; i++) {
+      s += CAPYTORIO_BELT_ITEM_SPACING_M + qGaps[i];
+      const item = qItems[i]!;
+      const oldTi = qTileIdx[i];
+      const oldSt = tileStart[oldTi];
+      if (s >= oldSt) {
+        const rawProg = 1.0 - (s - oldSt) * tileInvArc[oldTi];
+        item.progress = rawProg <= 0 ? 0 : rawProg >= 1 ? 1 : rawProg;
+        if (item.squish !== 0) item.squish = 0;
+      } else {
+        const newTi =
+          oldTi > 0 && s >= tileStart[oldTi - 1]
+            ? oldTi - 1
+            : findTileIndexForS(s, tileEnd, n, oldTi);
+        const rawProg = 1.0 - (s - tileStart[newTi]) * tileInvArc[newTi];
+        item.progress = rawProg <= 0 ? 0 : rawProg >= 1 ? 1 : rawProg;
+        if (item.squish !== 0) item.squish = 0;
+        if (newTi !== oldTi) {
+          const oldTile = tiles[oldTi];
+          const newTile = tiles[newTi];
+          removeBeltItemFromTile(oldTile, item);
+          newTile.beltItems.push(item);
+          qTileIdx[i] = newTi;
+          // Wake O(1) cached neighbors (including radius-2 long-handed inserters) on both entered & vacated tiles
+          if (newTile._lastWokeNeighborsTick !== tickNow || tickNow === 0) {
+            wakeBeltTileNeighborsFast(newTile, hooks);
+          }
+          if (oldTile._lastWokeNeighborsTick !== tickNow || tickNow === 0) {
+            wakeBeltTileNeighborsFast(oldTile, hooks);
+          }
+        }
+      }
+    }
+    q.tailS = s;
   }
 
   _laneStepScratch.moved = moved;
   _laneStepScratch.transferredOut = transferredOut;
   _laneStepScratch.gpuDirty = gpuDirty;
   return _laneStepScratch;
+}
+
+function wakeBeltTileNeighborsFast(tile: CapytorioMachine, hooks: GapBeltHeadTransferHooks): void {
+  const tickNow = hooks.simTickCounter;
+  const wakeRev = hooks.wakeCacheEpoch;
+  if (wakeRev !== undefined) {
+    if (tile._noWakeNeighborsTopoRev === wakeRev) {
+      tile._lastWokeNeighborsTick = tickNow;
+      if (tile._simAwake === false) {
+        tile._simAwake = true;
+        tile._simIdleTicks = 0;
+      }
+      return;
+    }
+    if (tile._lastWokeNeighborsTopoRev === wakeRev && tile._cachedWakeNeighbors) {
+      tile._lastWokeNeighborsTick = tickNow;
+      if (tile._simAwake === false) {
+        tile._simAwake = true;
+        tile._simIdleTicks = 0;
+      }
+      const neighbors = tile._cachedWakeNeighbors;
+      const selfBeltLineIdx = tile._simBeltLineIdx;
+      const lines = hooks.beltTransportLines;
+      for (let i = 0; i < neighbors.length; i++) {
+        const nb = neighbors[i];
+        if (
+          selfBeltLineIdx !== undefined &&
+          selfBeltLineIdx >= 0 &&
+          nb.type === 'belt' &&
+          nb._simBeltLineIdx === selfBeltLineIdx
+        ) {
+          continue;
+        }
+        if (nb._simAwake === false) {
+          nb._simAwake = true;
+          nb._simIdleTicks = 0;
+        }
+        if (nb.type === 'belt' && nb._simBeltLineIdx !== undefined && lines) {
+          const line = lines[nb._simBeltLineIdx];
+          if (line && line.sleeping) {
+            line.sleeping = false;
+            line.idleTicks = 0;
+          }
+        }
+      }
+      return;
+    }
+  }
+  hooks.wakeMachineAndNeighbors(tile);
 }
 
 /**
@@ -1044,8 +1381,11 @@ export function stepGapEncodedTransportLine(
   // Reject ticks with circuit disable, active dog jams, or unhandled open-end spill in an O(tiles) pass (S-5, S-17).
   const headTile = tiles[0];
   const headTier = headTile.tierMult ?? 1.0;
-  const headSlope = getSlopeSpeedMult(headTile);
-  const frontTarget = hooks.getFrontTarget(headTile);
+  const headSlope =
+    hooks.beltSlopeRev !== undefined && headTile._cachedBeltSlopeRev === hooks.beltSlopeRev
+      ? (headTile._cachedBeltSlopeSpeedMult ?? 1.0)
+      : getSlopeSpeedMult(headTile);
+  const frontTarget = headTile._cachedFrontTarget ?? undefined;
   const allowHeadSpill = !frontTarget && hooks.beltEndSpillEnabled && hooks.onSpillHeadItem !== undefined;
   if (hooks.beltEndSpillEnabled && !frontTarget && !hooks.onSpillHeadItem) {
     state.markExternalMutation();
@@ -1054,24 +1394,30 @@ export function stepGapEncodedTransportLine(
   }
 
   let totalTileItems = 0;
-  for (let i = 0; i < n; i++) {
-    const m = tiles[i];
-    if (m.circuitEnabled === false) {
+  if (!hasActiveDogs && hooks.hasCircuitWires === false) {
+    for (let i = 0; i < n; i++) {
+      totalTileItems += tiles[i].beltItems.length;
+    }
+  } else {
+    for (let i = 0; i < n; i++) {
+      const m = tiles[i];
+      if (m.circuitEnabled === false) {
+        state.markExternalMutation();
+        _stepResultScratch.handled = false;
+        return _stepResultScratch;
+      }
+      if (hasActiveDogs && isTileJammed(m)) {
+        state.markExternalMutation();
+        _stepResultScratch.handled = false;
+        return _stepResultScratch;
+      }
+      totalTileItems += m.beltItems.length;
+    }
+    if (hasActiveDogs && frontTarget && isTileJammed(frontTarget)) {
       state.markExternalMutation();
       _stepResultScratch.handled = false;
       return _stepResultScratch;
     }
-    if (hasActiveDogs && isTileJammed(m)) {
-      state.markExternalMutation();
-      _stepResultScratch.handled = false;
-      return _stepResultScratch;
-    }
-    totalTileItems += m.beltItems.length;
-  }
-  if (hasActiveDogs && frontTarget && isTileJammed(frontTarget)) {
-    state.markExternalMutation();
-    _stepResultScratch.handled = false;
-    return _stepResultScratch;
   }
 
   // O(1) empty-line fast exit (zero ingest/lane work)
@@ -1094,7 +1440,9 @@ export function stepGapEncodedTransportLine(
     state.gpuUploadRev = (state.gpuUploadRev + 1) | 0;
   }
 
-  if (state.lane0.count === 0 && state.lane1.count === 0) {
+  const hasLane0 = state.lane0.count > 0;
+  const hasLane1 = state.lane1.count > 0;
+  if (!hasLane0 && !hasLane1) {
     state.lastStepBeltRateTilesPerSec = beltRate * headTier * headSlope;
     state.lastSimTimeSec = simTimeSec;
     _stepResultScratch.handled = true;
@@ -1111,36 +1459,76 @@ export function stepGapEncodedTransportLine(
   state.lastSimTimeSec = simTimeSec;
 
   const stepM = clampedDt * effectiveRate * CAPYTORIO_TILE_SIZE;
-  computeHeadLaneLimits(headTile, state.tileArc0[0], state.tileArc1[0], hooks, _headLimitsScratch);
+  let lim0: number;
+  let lim1: number;
+  let flush0: number;
+  let flush1: number;
+  let isContinuous = false;
+  let frontCurve: CapytorioBeltCurveShape = 'straight';
+  if (frontTarget !== undefined) {
+    computeHeadLaneLimits(headTile, state.tileArc0[0], state.tileArc1[0], hooks, _headLimitsScratch);
+    lim0 = _headLimitsScratch[0];
+    lim1 = _headLimitsScratch[1];
+    flush0 = _headLimitsScratch[2];
+    flush1 = _headLimitsScratch[3];
+    isContinuous = Boolean(headTile._cachedIsContinuousBeltFront);
+    if (isContinuous) {
+      frontCurve = headTile._cachedFrontCurve ?? 'straight';
+    }
+  } else {
+    flush0 = Math.max(0.5, 1.0 - CAPYTORIO_BELT_HALF_ITEM_M * state.tileInvArc0[0]);
+    flush1 = Math.max(0.5, 1.0 - CAPYTORIO_BELT_HALF_ITEM_M * state.tileInvArc1[0]);
+    lim0 = hooks.beltEndSpillEnabled ? 1.0 : flush0;
+    lim1 = hooks.beltEndSpillEnabled ? 1.0 : flush1;
+  }
 
-  const r0 = stepSingleGapLane(
-    state,
-    0,
-    stepM,
-    clampedDt,
-    effectiveRate,
-    _headLimitsScratch[0],
-    _headLimitsScratch[2],
-    simTimeSec,
-    hooks
-  );
-  const r0Moved = r0.moved;
-  const r0Transferred = r0.transferredOut;
-  const r0GpuDirty = r0.gpuDirty;
+  let r0Moved = false;
+  let r0Transferred = false;
+  let r0GpuDirty = false;
+  if (hasLane0) {
+    const r0 = stepSingleGapLane(
+      state,
+      0,
+      stepM,
+      clampedDt,
+      effectiveRate,
+      lim0,
+      flush0,
+      simTimeSec,
+      frontTarget,
+      isContinuous,
+      frontCurve,
+      hooks
+    );
+    r0Moved = r0.moved;
+    r0Transferred = r0.transferredOut;
+    r0GpuDirty = r0.gpuDirty;
+  }
 
-  const r1 = stepSingleGapLane(
-    state,
-    1,
-    stepM,
-    clampedDt,
-    effectiveRate,
-    _headLimitsScratch[1],
-    _headLimitsScratch[3],
-    simTimeSec,
-    hooks
-  );
+  let r1Moved = false;
+  let r1Transferred = false;
+  let r1GpuDirty = false;
+  if (hasLane1) {
+    const r1 = stepSingleGapLane(
+      state,
+      1,
+      stepM,
+      clampedDt,
+      effectiveRate,
+      lim1,
+      flush1,
+      simTimeSec,
+      frontTarget,
+      isContinuous,
+      frontCurve,
+      hooks
+    );
+    r1Moved = r1.moved;
+    r1Transferred = r1.transferredOut;
+    r1GpuDirty = r1.gpuDirty;
+  }
 
-  if (r0GpuDirty || r1.gpuDirty) {
+  if (r0GpuDirty || r1GpuDirty) {
     state.gpuUploadRev = (state.gpuUploadRev + 1) | 0;
   }
 
@@ -1148,7 +1536,7 @@ export function stepGapEncodedTransportLine(
   state.syncedItemTotal = totalRemaining;
 
   _stepResultScratch.handled = true;
-  _stepResultScratch.lineActive = r0Moved || r1.moved || r0Transferred || r1.transferredOut;
+  _stepResultScratch.lineActive = r0Moved || r1Moved || r0Transferred || r1Transferred;
   _stepResultScratch.awakeBeltTiles = totalRemaining > 0 ? n : 0;
   return _stepResultScratch;
 }

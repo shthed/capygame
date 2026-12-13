@@ -15,6 +15,7 @@ import {
   type CapytorioRecipeId,
   type CapytorioRecipeSpec,
 } from '../core/CapytorioData';
+import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from '../core/CapytorioLogisticsMath';
 import type { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
 import {
   analyzeDagLayoutAffinities,
@@ -391,6 +392,37 @@ export function planInPlaceBayTailExtension(
   }
 
   const rot = expandDirToStampRotation(bay.expandDir);
+  const expandDx = CAPYTORIO_DIR_DX[bay.expandDir];
+  const expandDz = CAPYTORIO_DIR_DZ[bay.expandDir];
+
+  // Auto-detect whether the live bay was placed mirrored by scoring belt continuity across the splice seam
+  let chosenMirror = false;
+  let bestSeamScore = -Infinity;
+  const firstOrigin = computeTailSpliceOrigin(bay.bounds, bay.expandDir, extensionStamp, 0, crossOffset);
+  for (const candMirror of [false, true]) {
+    if (candMirror && !extensionStamp.allowMirror) continue;
+    const probe = instantiateTutorialStamp(extensionStamp, firstOrigin.gx, firstOrigin.gz, rot, candMirror);
+    let seamScore = 0;
+    for (let mi = 0; mi < probe.machines.length; mi++) {
+      const pm = probe.machines[mi];
+      if (pm.machineType !== 'belt' && pm.machineType !== 'tunnel') continue;
+      const nb = engine.getMachineAt(pm.gx - expandDx, pm.gz - expandDz);
+      if (!nb || (nb.type !== 'belt' && nb.type !== 'tunnel' && nb.type !== 'splitter')) continue;
+      if (nb.dir === pm.dir) {
+        seamScore += 10;
+      } else if (nb.dir === ((pm.dir + 2) & 3)) {
+        seamScore -= 100;
+      }
+    }
+    if (seamScore > bestSeamScore) {
+      bestSeamScore = seamScore;
+      chosenMirror = candMirror;
+    }
+  }
+  if (bestSeamScore < 0) {
+    return null;
+  }
+
   const instances: InstantiatedTutorialStamp[] = [];
   const tempReserved = new Set<string>(reservedTiles);
 
@@ -412,7 +444,7 @@ export function planInPlaceBayTailExtension(
 
   for (let s = 0; s < slicesNeeded; s++) {
     const origin = computeTailSpliceOrigin(bay.bounds, bay.expandDir, extensionStamp, s, crossOffset);
-    const inst = instantiateTutorialStamp(extensionStamp, origin.gx, origin.gz, rot, false);
+    const inst = instantiateTutorialStamp(extensionStamp, origin.gx, origin.gz, rot, chosenMirror);
     if (
       !canPlaceDryRect(
         engine,

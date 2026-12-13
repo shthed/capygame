@@ -405,21 +405,53 @@ export function inspectLiveFactorySupply(
   const baysByRecipe = new Map<CapytorioRecipeId | 'lab', LiveProductionBaySummary[]>();
   const labBays: LiveProductionBaySummary[] = [];
 
-  // Map machine ID -> whether it belongs to a mall-chest-fed bay
+  // Map machine ID -> whether it belongs to a mall-chest-fed or Starter Mall (`starter_hub` with mall chests) bay
   const mallMachineIds = new Set<number>();
+  const starterHubZones = zoneMap.zones.filter((z) => z.kind === 'starter_hub');
+  const rectOverlapsZone = (r: WorldRect, b: WorldRect): boolean =>
+    r.gx < b.gx + b.width + 2 &&
+    r.gx + r.width + 2 > b.gx &&
+    r.gz < b.gz + b.height + 2 &&
+    r.gz + r.height + 2 > b.gz;
 
-  // 1. Summarize every inferred live bay (assemblers & labs)
-  for (let i = 0; i < spine.bays.length; i++) {
-    const rawBay = spine.bays[i];
-    const firstVariant =
-      rawBay.machines.length > 0 ? getMachineVariant(rawBay.machines[0]) : 'assembling_machine_1';
+  // First pass: analyze direct chest-vs-belt outputs for every inferred live bay
+  const analyzedBays = spine.bays.map((rawBay) => {
     const recipe = rawBay.recipeId === 'lab' ? undefined : lookupRecipe(rawBay.recipeId);
     const outputItemIds = recipe ? getRecipeOutputItemIds(recipe) : [];
-    const { beltTapTiles, fluidPipeTapTiles, isMallChestFed } = analyzeBayOutputs(
-      engine,
-      rawBay,
-      outputItemIds
-    );
+    const analysis = analyzeBayOutputs(engine, rawBay, outputItemIds);
+    return { rawBay, outputItemIds, analysis };
+  });
+
+  // Identify starter_hub zones that actually contain chest-fed mall production (true Starter Mall),
+  // distinguishing them from a standalone belt-fed intermediate bus bay on an otherwise empty map.
+  const activeStarterMallZones: WorldRect[] = [];
+  for (let z = 0; z < starterHubZones.length; z++) {
+    const zb = starterHubZones[z].bounds;
+    let hasChestMallBay = false;
+    for (let i = 0; i < analyzedBays.length; i++) {
+      const ab = analyzedBays[i];
+      if (ab.rawBay.recipeId !== 'lab' && ab.analysis.isMallChestFed && rectOverlapsZone(ab.rawBay.bounds, zb)) {
+        hasChestMallBay = true;
+        break;
+      }
+    }
+    if (hasChestMallBay) activeStarterMallZones.push(zb);
+  }
+  const overlapsActiveStarterMall = (r: WorldRect): boolean => {
+    for (let z = 0; z < activeStarterMallZones.length; z++) {
+      if (rectOverlapsZone(r, activeStarterMallZones[z])) return true;
+    }
+    return false;
+  };
+
+  // 1. Summarize every inferred live bay (assemblers & labs)
+  for (let i = 0; i < analyzedBays.length; i++) {
+    const { rawBay, outputItemIds, analysis } = analyzedBays[i];
+    const firstVariant =
+      rawBay.machines.length > 0 ? getMachineVariant(rawBay.machines[0]) : 'assembling_machine_1';
+    const { beltTapTiles, fluidPipeTapTiles, isMallChestFed: analyzedMallChestFed } = analysis;
+    const isMallChestFed =
+      analyzedMallChestFed || (rawBay.recipeId !== 'lab' && overlapsActiveStarterMall(rawBay.bounds));
 
     let prodRate = 0;
     if (rawBay.recipeId !== 'lab') {
