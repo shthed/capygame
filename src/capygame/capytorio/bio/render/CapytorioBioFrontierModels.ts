@@ -187,7 +187,7 @@ export function createBioFrontierMachineModel(variantItemId: string): THREE.Grou
     addPart(root, cachedGeo('frt_rec_chute', () => new THREE.BoxGeometry(2.05, 0.82, 2.25)), timberMat, 0, 0.72, -3.25);
     // Twin curved chitin termite/beetle munching mandible jaws flanking the crushing mouth
     for (const sx of [-1.15, 1.15]) {
-      addPart(root, cachedGeo('frt_rec_jaw_g', () => new THREE.ConeGeometry(0.42, 2.05, 7)), jawMat, sx, 1.42, -1.65, -Math.PI * 0.48, sx > 0 ? 0.38 : -0.38, 0);
+      addPart(root, cachedGeo('frt_rec_jaw_g', () => new THREE.ConeGeometry(0.42, 2.05, 7)), jawMat, sx, 1.42, -1.65, -Math.PI * 0.48, 0, sx > 0 ? 0.34 : -0.34);
     }
     // Active glowing scrap-munching furnace hearth core (`hearthMesh` -> batched in furnace mode!)
     const hearth = addPart(root, cachedGeo('frt_rec_hearth', () => new THREE.CylinderGeometry(0.88, 0.88, 2.35, 10)), glowMat, 0, 1.38, -0.45, 0, 0, Math.PI * 0.5);
@@ -263,7 +263,7 @@ export function createBioFrontierMachineModel(variantItemId: string): THREE.Grou
     addPart(root, cachedGeo('frt_lr_stalk', () => new THREE.CylinderGeometry(0.24, 0.38, 3.65, 8)), reedMat, 0, 1.82, 0);
     // Cute cactus side arms
     addPart(root, cachedGeo('frt_lr_arm', () => new THREE.CylinderGeometry(0.14, 0.18, 0.85, 7)), reedMat, 0.44, 2.05, 0, 0, 0, -0.55);
-    addPart(root, cachedGeo('frt_lr_arm', () => new THREE.CylinderGeometry(0.14, 0.18, 0.72, 7)), reedMat, -0.42, 1.55, 0, 0, 0, 0.58);
+    addPart(root, cachedGeo('frt_lr_arm_l', () => new THREE.CylinderGeometry(0.14, 0.18, 0.72, 7)), reedMat, -0.42, 1.55, 0, 0, 0, 0.58);
     // Coiled copper lightning needle tip + glowing spark dewdrop
     addPart(root, cachedGeo('frt_lr_coil', () => new THREE.TorusGeometry(0.32, 0.08, 6, 12)), copperMat, 0, 3.55, 0, Math.PI * 0.5, 0, 0);
     addPart(root, cachedGeo('frt_lr_tip', () => new THREE.ConeGeometry(0.14, 0.95, 8)), copperMat, 0, 4.12, 0);
@@ -384,13 +384,15 @@ export function createBioFrontierMachineModel(variantItemId: string): THREE.Grou
     }
 
     // Swiveling articulated leafy vine harvester crane arm (`spinPart` + `isRadarDish` gentle sweep)
+    // Connected joints: hub (0, 0.42, 0) -> boom -> elbow (0, 2.27, -2.91) -> forearm -> claw (0, 0.85, -4.15)
     const crane = new THREE.Group();
     crane.position.set(0, 3.55, 0);
     addPart(crane, cachedGeo('frt_ag_hub', () => new THREE.CylinderGeometry(0.68, 0.82, 0.65, 10)), trunkMat, 0, 0.32, 0);
-    addPart(crane, cachedGeo('frt_ag_boom', () => new THREE.CylinderGeometry(0.22, 0.3, 3.45, 8)), trunkMat, 0, 1.18, -1.25, Math.PI * 0.36, 0, 0);
-    addPart(crane, cachedGeo('frt_ag_fore', () => new THREE.CylinderGeometry(0.16, 0.2, 2.25, 8)), mossMat, 0, 1.35, -3.15, Math.PI * 0.62, 0, 0);
-    addPart(crane, cachedGeo('frt_ag_claw', () => new THREE.SphereGeometry(0.45, 8, 6)), leafMat, 0, 0.72, -3.95, 0, 0, 0, 1.25, 0.55, 1.25);
-    const lantern = addPart(crane, cachedGeo('frt_ag_fruit_g', () => new THREE.SphereGeometry(0.32, 8, 6)), fruitMat, 0, 0.35, -3.95);
+    addPart(crane, cachedGeo('frt_ag_boom', () => new THREE.CylinderGeometry(0.22, 0.3, 3.45, 8)), trunkMat, 0, 1.34, -1.46, -Math.PI * 0.32, 0, 0);
+    addPart(crane, cachedGeo('frt_ag_elbow', () => new THREE.SphereGeometry(0.32, 8, 6)), mossMat, 0, 2.27, -2.91);
+    addPart(crane, cachedGeo('frt_ag_fore', () => new THREE.CylinderGeometry(0.16, 0.22, 1.92, 8)), mossMat, 0, 1.56, -3.53, -Math.PI * 0.77, 0, 0);
+    addPart(crane, cachedGeo('frt_ag_claw', () => new THREE.SphereGeometry(0.45, 8, 6)), leafMat, 0, 0.85, -4.15, 0, 0, 0, 1.25, 0.55, 1.25);
+    const lantern = addPart(crane, cachedGeo('frt_ag_fruit_g', () => new THREE.SphereGeometry(0.32, 8, 6)), fruitMat, 0, 0.48, -4.15);
     lantern.castShadow = false;
     root.add(crane);
     root.userData.spinPart = crane;
@@ -431,25 +433,27 @@ export function createBioFrontierMachineModel(variantItemId: string): THREE.Grou
       const a = (i / 12) * Math.PI * 2;
       addPart(root, cachedGeo('frt_bl_stone_g', () => new THREE.DodecahedronGeometry(0.75, 0)), i % 2 === 0 ? stoneMat : mossMat, Math.cos(a) * 5.25, 0.42, Math.sin(a) * 5.25, 0, a, 0, 1.2, 0.65, 1.0);
     }
+    // Scale oak arches vertically (sy = 1.18) to frame the exterior of the glass dome cleanly to y = 6.09m
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI;
-      addPart(root, cachedGeo('frt_bl_arch', () => new THREE.TorusGeometry(4.95, 0.24, 8, 22, Math.PI)), oakMat, 0, 0.25, 0, 0, a, 0);
+      addPart(root, cachedGeo('frt_bl_arch', () => new THREE.TorusGeometry(4.95, 0.24, 8, 22, Math.PI)), oakMat, 0, 0.25, 0, 0, a, 0, 1.0, 1.18, 1.0);
     }
-    // Towering translucent crystal-veined greenhouse conservatory dome
+    // Towering translucent crystal-veined greenhouse conservatory dome (apex y = 5.86m)
     const dome = addPart(root, cachedGeo('frt_bl_dome', () => new THREE.SphereGeometry(4.78, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.5)), glassDomeMat, 0, 0.22, 0, 0, 0, 0, 1.0, 1.18, 1.0);
     dome.castShadow = false;
-    addPart(root, cachedGeo('frt_bl_finial', () => new THREE.SphereGeometry(0.65, 9, 7)), oakMat, 0, 5.75, 0);
+    addPart(root, cachedGeo('frt_bl_finial', () => new THREE.SphereGeometry(0.62, 9, 7)), oakMat, 0, 6.08, 0);
 
     // Floating botanical spore heart (`spinPart` + `labCoreMesh`) + dual gyro spore rings (`labRingA`, `labRingB`)
+    // Centered at y = 2.75m (max gyro extent 2.75 + 2.36 = 5.11m < 5.86m dome apex at all angles!)
     const corePivot = new THREE.Group();
     corePivot.position.set(0, 1.18, 0);
-    const coreCrystal = addPart(corePivot, cachedGeo('frt_bl_crys', () => new THREE.IcosahedronGeometry(1.25, 1)), coreMat, 0, 1.85, 0);
+    const coreCrystal = addPart(corePivot, cachedGeo('frt_bl_crys', () => new THREE.IcosahedronGeometry(1.12, 1)), coreMat, 0, 1.57, 0);
     coreCrystal.castShadow = false;
     root.add(corePivot);
 
-    const ringA = addPart(root, cachedGeo('frt_bl_ra', () => new THREE.TorusGeometry(2.35, 0.14, 7, 22)), ringMat, 0, 3.35, 0);
+    const ringA = addPart(root, cachedGeo('frt_bl_ra', () => new THREE.TorusGeometry(1.85, 0.12, 7, 22)), ringMat, 0, 2.75, 0);
     ringA.castShadow = false;
-    const ringB = addPart(root, cachedGeo('frt_bl_rb', () => new THREE.TorusGeometry(2.85, 0.12, 7, 24)), coreMat, 0, 3.35, 0);
+    const ringB = addPart(root, cachedGeo('frt_bl_rb', () => new THREE.TorusGeometry(2.25, 0.11, 7, 24)), coreMat, 0, 2.75, 0);
     ringB.castShadow = false;
 
     root.userData.spinPart = corePivot;
@@ -649,9 +653,9 @@ export function createBioFrontierMachineModel(variantItemId: string): THREE.Grou
     for (const pz of [-4.45, 0, 4.45]) {
       addPart(root, cachedGeo('frt_ub_arch', () => new THREE.TorusGeometry(3.75, 0.34, 8, 18, Math.PI)), oakMat, 0, 2.85, pz);
     }
-    // Central woven bamboo cargo-pod funnel chute + output slide toward -Z
+    // Central woven bamboo cargo-pod funnel chute + downhill output slide toward -Z
     addPart(root, cachedGeo('frt_ub_hopper', () => new THREE.CylinderGeometry(3.15, 1.65, 2.25, 10)), bambooMat, 0, 2.55, 0.55);
-    addPart(root, cachedGeo('frt_ub_slide', () => new THREE.BoxGeometry(3.05, 0.48, 4.85)), oakMat, 0, 1.02, -3.15, 0.24, 0, 0);
+    addPart(root, cachedGeo('frt_ub_slide', () => new THREE.BoxGeometry(3.05, 0.48, 4.85)), oakMat, 0, 1.02, -3.15, -0.24, 0, 0);
     const guideGlow = addPart(root, cachedGeo('frt_ub_glow', () => new THREE.SphereGeometry(0.45, 8, 6)), amberMat, 0, 6.65, -4.45);
     guideGlow.castShadow = false;
     return root;
@@ -751,10 +755,10 @@ export function createBioFrontierMachineModel(variantItemId: string): THREE.Grou
     // Pressurized translucent EVA glass bubble helmet
     const bubble = addPart(podHead, cachedGeo('frt_ac_bubble', () => new THREE.SphereGeometry(2.05, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.62)), glassMat, 0, 0.82, 0);
     bubble.castShadow = false;
-    // Twin extendable sticky bio-tendril grabber arms reaching forward (-Z)
+    // Twin extendable sticky bio-tendril grabber arms reaching inward directly to the tongue pads (-Z)
     for (const sx of [-1.25, 1.25]) {
-      addPart(podHead, cachedGeo('frt_ac_arm', () => new THREE.CylinderGeometry(0.14, 0.18, 2.55, 8)), chamMat, sx, 0.85, -1.75, Math.PI * 0.5, sx > 0 ? -0.22 : 0.22, 0);
-      const pad = addPart(podHead, cachedGeo('frt_ac_pad', () => new THREE.SphereGeometry(0.36, 8, 6)), tongueMat, sx * 0.78, 0.85, -3.05);
+      addPart(podHead, cachedGeo('frt_ac_arm', () => new THREE.CylinderGeometry(0.14, 0.18, 2.55, 8)), chamMat, sx, 0.85, -1.75, Math.PI * 0.5, 0, sx > 0 ? -0.22 : 0.22);
+      const pad = addPart(podHead, cachedGeo('frt_ac_pad', () => new THREE.SphereGeometry(0.36, 8, 6)), tongueMat, sx * 0.78, 0.85, -3.0);
       pad.castShadow = false;
     }
     root.add(podHead);
@@ -793,9 +797,9 @@ export function createBioFrontierMachineModel(variantItemId: string): THREE.Grou
     addPart(root, cachedGeo('frt_cr_body', () => new THREE.SphereGeometry(2.02, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52)), carapaceMat, 0, 0.32, 0.45, 0, 0, 0, 1.02, 0.85, 1.48);
     const canopy = addPart(root, cachedGeo('frt_cr_canopy', () => new THREE.SphereGeometry(1.85, 14, 9, 0, Math.PI * 2, 0, Math.PI * 0.5)), glassMat, 0, 1.38, -0.35, 0, 0, 0, 1.0, 0.85, 1.35);
     canopy.castShadow = false;
-    // Heavy front twin beetle mandibles framing the crusher mouth (-Z)
+    // Heavy front twin beetle mandibles pinching inward around the crusher mouth (-Z)
     for (const sx of [-1.12, 1.12]) {
-      addPart(root, cachedGeo('frt_cr_mand', () => new THREE.ConeGeometry(0.42, 2.25, 7)), jawMat, sx, 0.95, -2.55, -Math.PI * 0.5, sx > 0 ? 0.32 : -0.32, 0);
+      addPart(root, cachedGeo('frt_cr_mand', () => new THREE.ConeGeometry(0.42, 2.25, 7)), jawMat, sx, 0.95, -2.55, -Math.PI * 0.5, 0, sx > 0 ? 0.32 : -0.32);
     }
 
     // Spinning twin-jaw pulverizer wheel inside the pressurized canopy (`spinPart`) + statusLamp
@@ -847,12 +851,12 @@ export function createBioFrontierMachineModel(variantItemId: string): THREE.Grou
     // Forward fuel-bulb chamber (-Z) banded with golden nectar rings
     addPart(root, cachedGeo('frt_th_chamber', () => new THREE.SphereGeometry(2.65, 14, 10)), rootTimberMat, 0, 3.55, -2.45, 0, 0, 0, 1.15, 0.88, 1.15);
     addPart(root, cachedGeo('frt_th_band', () => new THREE.TorusGeometry(2.75, 0.24, 8, 20)), goldMat, 0, 3.55, -0.85);
-    // Flared coral-petal thruster nozzle bell opening cleanly toward +Z exhaust!
-    addPart(root, cachedGeo('frt_th_bell', () => new THREE.CylinderGeometry(2.05, 3.35, 5.2, 14, 1, true)), coralMat, 0, 3.55, 2.25, Math.PI * 0.5, 0, 0);
-    // 6 sculpted coral blossom petals hugging the thruster lip
+    // Flared coral-petal thruster nozzle bell opening cleanly toward +Z exhaust (r=2.05 throat -> r=3.35 lip)
+    addPart(root, cachedGeo('frt_th_bell', () => new THREE.CylinderGeometry(3.35, 2.05, 5.2, 14, 1, true)), coralMat, 0, 3.55, 2.25, Math.PI * 0.5, 0, 0);
+    // 6 sculpted coral blossom petals hugging the circular flared +Z lip cleanly above ground
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
-      addPart(root, cachedGeo('frt_th_petal', () => new THREE.SphereGeometry(1.22, 9, 7)), coralMat, Math.cos(a) * 3.15, 3.55 + Math.sin(a) * 1.95, 4.15, 0, 0, a, 0.45, 1.08, 1.38);
+      addPart(root, cachedGeo('frt_th_petal', () => new THREE.SphereGeometry(1.12, 9, 7)), coralMat, Math.cos(a) * 3.05, 3.55 + Math.sin(a) * 2.85, 4.45, 0, 0, a, 0.45, 1.05, 1.35);
     }
     // Radiant cyan-gold firefly-plasma exhaust core inside the blossom bell
     const core = addPart(root, cachedGeo('frt_th_core', () => new THREE.ConeGeometry(2.05, 4.0, 12)), plasmaMat, 0, 3.55, 3.35, Math.PI * 0.5, 0, 0);

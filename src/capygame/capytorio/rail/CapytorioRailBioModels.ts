@@ -316,18 +316,19 @@ function forLeg(x: number, z: number): StaticGeoPart {
 
 /**
  * Timber-Tie Mossy Meadow Track (`rail` sleepers): 3 warm weathered cedar sleepers
- * spaced evenly across a unit segment (`[-0.33, 0, +0.33]`) with organic moss-tuft shoulders.
+ * matching canonical spacing (`[-0.82, 0, +0.82]`) and low height (`y <= 0.055`)
+ * so the burnished-bronze rail bars sit crisply atop the ties without clipping.
  */
 export function buildBioMultiSleeperGeometry(): THREE.BufferGeometry {
   const parts: StaticGeoPart[] = [];
-  const offsets = [-0.33, 0, 0.33];
+  const offsets = [-0.82, 0, 0.82];
   for (let i = 0; i < offsets.length; i++) {
     const z = offsets[i];
-    // Rounded organic cedar log tie
-    parts.push(cyl(0.11, 0.12, 2.7, 7, 0, 0.02, z, 0, 0, Math.PI * 0.5));
-    // Subtle moss shoulder pads gripping outer rail edges
-    parts.push(sph(0.14, 6, 5, -1.24, 0.04, z, 1.25, 0.65, 0.95));
-    parts.push(sph(0.14, 6, 5, 1.24, 0.04, z, 1.25, 0.65, 0.95));
+    // Rounded organic cedar log tie matching classic 2.18m width & low rail clearance
+    parts.push(cyl(0.052, 0.06, 2.18, 7, 0, -0.005, z, 0, 0, Math.PI * 0.5));
+    // Subtle moss shoulder pads tucked cleanly at the outer tie ends
+    parts.push(sph(0.09, 6, 5, -1.0, 0.015, z, 1.1, 0.55, 0.9));
+    parts.push(sph(0.09, 6, 5, 1.0, 0.015, z, 1.1, 0.55, 0.9));
   }
   return mergeStaticParts(parts);
 }
@@ -364,16 +365,17 @@ export function buildBioRailSupportGeometry(elevatedHeight: number): THREE.Buffe
     // Top timber corbel cap cradling the elevated track deck
     box(4.15, 0.58, 2.65, 0, halfH - 0.29, 0),
   ];
-  // 4 Splayed root buttresses anchoring cleanly at ground (-halfH) + 4 upper arch braces
+  // 4 Splayed root buttresses (wide feet splayed out at ground, tapering inward into trunk)
+  // + 4 upper arch braces (flaring outward from trunk to cradle the corbel cap)
   for (let i = 0; i < 4; i++) {
     const a = (i * Math.PI) / 2 + Math.PI / 4;
     const cosA = Math.cos(a);
     const sinA = Math.sin(a);
     parts.push(
-      cyl(0.34, 0.62, 2.15, 7, cosA * 1.38, -halfH + 0.96, sinA * 1.38, sinA * 0.45, 0, -cosA * 0.45)
+      cyl(0.34, 0.62, 2.15, 7, cosA * 1.38, -halfH + 0.96, sinA * 1.38, -sinA * 0.45, 0, cosA * 0.45)
     );
     parts.push(
-      cyl(0.28, 0.34, 1.85, 7, cosA * 1.18, halfH - 1.15, sinA * 1.18, -sinA * 0.5, 0, cosA * 0.5)
+      cyl(0.28, 0.34, 1.85, 7, cosA * 1.18, halfH - 1.15, sinA * 1.18, sinA * 0.5, 0, -cosA * 0.5)
     );
   }
   return mergeStaticParts(parts);
@@ -452,8 +454,8 @@ export function buildClassicArtilleryWagonGeometries(): CargoWagonGeometrySet {
     box(3.72, 0.42, 13.4, 0, 0.72, 0),
     box(3.48, 0.44, 0.42, 0, 0.68, -6.85),
     box(3.48, 0.44, 0.42, 0, 0.68, 6.85),
-    // Elevated long steel railway cannon barrel pointing skyward toward -Z
-    cyl(0.36, 0.48, 7.6, 12, 0, 2.85, -3.25, Math.PI * 0.5 + 0.18, 0, 0),
+    // Elevated long steel railway cannon barrel pointing skyward toward -Z (wide breech, tapered muzzle)
+    cyl(0.48, 0.36, 7.6, 12, 0, 2.85, -3.25, Math.PI * 0.5 + 0.18, 0, 0),
     cyl(0.56, 0.56, 0.95, 12, 0, 3.5, -6.85, Math.PI * 0.5 + 0.18, 0, 0),
   ];
   pushBioTimberBogies(darkParts, [-5.1, -3.7, 3.7, 5.1]);
@@ -479,8 +481,8 @@ export function buildBioArtilleryWagonGeometries(): CargoWagonGeometrySet {
     box(3.05, 1.48, 4.45, 0, 1.78, 0.75),
     sph(0.88, 10, 8, -0.82, 1.82, 4.45, 0.92, 0.92, 1.25),
     sph(0.88, 10, 8, 0.82, 1.82, 4.45, 0.92, 0.92, 1.25),
-    // Reinforced bamboo mortar cannon barrel angled skyward toward -Z
-    cyl(0.44, 0.62, 6.85, 12, 0, 2.95, -2.95, Math.PI * 0.5 + 0.24, 0, 0),
+    // Reinforced bamboo mortar cannon barrel angled skyward toward -Z (thick breech, tapered muzzle)
+    cyl(0.62, 0.44, 6.85, 12, 0, 2.95, -2.95, Math.PI * 0.5 + 0.24, 0, 0),
   ];
   const darkParts: StaticGeoPart[] = [
     // Oak flatbed carriage, end beams & couplers
@@ -534,9 +536,9 @@ export function buildBioCarGeometries(): CarGeometrySet {
     box(0.58, 0.16, 1.28, 1.3, 1.14, -1.42),
     box(0.58, 0.16, 1.28, -1.3, 1.14, 1.42),
     box(0.58, 0.16, 1.28, 1.3, 1.14, 1.42),
-    // Playful curved beetle-mandible prow bumper (-Z)
-    cyl(0.11, 0.18, 0.92, 7, -0.58, 0.74, -2.38, Math.PI * 0.42, 0.35, 0),
-    cyl(0.11, 0.18, 0.92, 7, 0.58, 0.74, -2.38, Math.PI * 0.42, -0.35, 0),
+    // Playful curved beetle-mandible prow bumper (-Z, tapered tips curving gently inward)
+    cyl(0.11, 0.18, 0.92, 7, -0.58, 0.74, -2.38, -Math.PI * 0.42, 0, -0.28),
+    cyl(0.11, 0.18, 0.92, 7, 0.58, 0.74, -2.38, -Math.PI * 0.42, 0, 0.28),
     // 4 chunky wooden-tread meadow buggy wheels seated at y = 0
     cyl(0.56, 0.56, 0.46, 14, -1.32, 0.56, -1.42, 0, 0, Math.PI * 0.5),
     cyl(0.56, 0.56, 0.46, 14, 1.32, 0.56, -1.42, 0, 0, Math.PI * 0.5),
@@ -637,11 +639,11 @@ export function buildBioTankGeometries(): TankGeometrySet {
   const turretSteelParts: StaticGeoPart[] = [
     // Ironwood gun mantlet & long reinforced-bamboo Acorn Cannon barrel pointing -Z
     box(1.24, 0.54, 0.56, 0, 0.5, -1.38),
-    cyl(0.2, 0.25, 3.75, 12, 0, 0.52, -3.35, Math.PI * 0.5, 0, 0),
-    // Bamboo node rings + flared acorn-launcher muzzle bell
+    cyl(0.25, 0.2, 3.75, 12, 0, 0.52, -3.35, Math.PI * 0.5, 0, 0),
+    // Bamboo node rings + flared acorn-launcher muzzle bell (opening cleanly toward -Z)
     { geo: new THREE.TorusGeometry(0.26, 0.06, 6, 12), x: 0, y: 0.52, z: -2.45 },
     { geo: new THREE.TorusGeometry(0.24, 0.06, 6, 12), x: 0, y: 0.52, z: -3.75 },
-    cyl(0.34, 0.24, 0.48, 10, 0, 0.52, -5.25, Math.PI * 0.5, 0, 0),
+    cyl(0.24, 0.34, 0.48, 10, 0, 0.52, -5.25, Math.PI * 0.5, 0, 0),
     // Side reed twig antenna
     cyl(0.035, 0.055, 1.85, 6, -0.82, 1.55, 1.25),
   ];
