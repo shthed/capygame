@@ -93,22 +93,24 @@ export const CAPYTORIO_BELT_TIER_SPECS: readonly [
   }),
 ] as const);
 
-const BELT_TIER_SPEC_BY_ID: Readonly<Record<string, CapytorioBeltTierSpec>> = Object.freeze({
-  belt: CAPYTORIO_BELT_TIER_SPECS[0],
-  tunnel: CAPYTORIO_BELT_TIER_SPECS[0],
-  transport_belt: CAPYTORIO_BELT_TIER_SPECS[0],
-  underground_belt: CAPYTORIO_BELT_TIER_SPECS[0],
-  splitter: CAPYTORIO_BELT_TIER_SPECS[0],
-  fast_transport_belt: CAPYTORIO_BELT_TIER_SPECS[1],
-  fast_underground_belt: CAPYTORIO_BELT_TIER_SPECS[1],
-  fast_splitter: CAPYTORIO_BELT_TIER_SPECS[1],
-  express_transport_belt: CAPYTORIO_BELT_TIER_SPECS[2],
-  express_underground_belt: CAPYTORIO_BELT_TIER_SPECS[2],
-  express_splitter: CAPYTORIO_BELT_TIER_SPECS[2],
-  turbo_transport_belt: CAPYTORIO_BELT_TIER_SPECS[3],
-  turbo_underground_belt: CAPYTORIO_BELT_TIER_SPECS[3],
-  turbo_splitter: CAPYTORIO_BELT_TIER_SPECS[3],
-});
+const BELT_TIER_SPEC_BY_ID: Readonly<Record<string, CapytorioBeltTierSpec>> = Object.freeze(
+  Object.assign(Object.create(null), {
+    belt: CAPYTORIO_BELT_TIER_SPECS[0],
+    tunnel: CAPYTORIO_BELT_TIER_SPECS[0],
+    transport_belt: CAPYTORIO_BELT_TIER_SPECS[0],
+    underground_belt: CAPYTORIO_BELT_TIER_SPECS[0],
+    splitter: CAPYTORIO_BELT_TIER_SPECS[0],
+    fast_transport_belt: CAPYTORIO_BELT_TIER_SPECS[1],
+    fast_underground_belt: CAPYTORIO_BELT_TIER_SPECS[1],
+    fast_splitter: CAPYTORIO_BELT_TIER_SPECS[1],
+    express_transport_belt: CAPYTORIO_BELT_TIER_SPECS[2],
+    express_underground_belt: CAPYTORIO_BELT_TIER_SPECS[2],
+    express_splitter: CAPYTORIO_BELT_TIER_SPECS[2],
+    turbo_transport_belt: CAPYTORIO_BELT_TIER_SPECS[3],
+    turbo_underground_belt: CAPYTORIO_BELT_TIER_SPECS[3],
+    turbo_splitter: CAPYTORIO_BELT_TIER_SPECS[3],
+  })
+);
 
 /** Returns the tier spec for any belt, underground belt, or splitter tool ID (or null if unrelated). */
 export function getBeltTierSpecById(id?: string | null): CapytorioBeltTierSpec | null {

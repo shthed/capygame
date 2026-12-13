@@ -207,9 +207,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.124.2';
+      : '1.124.3';
   } catch {
-    return '1.124.2';
+    return '1.124.3';
   }
 })();
 
@@ -398,6 +398,13 @@ export default defineConfig(({ command }) => {
             norm.includes('/src/capygame/capytorio/sim/CapytorioQuality')
           ) {
             return 'worker-capytorio-sim-subsystems';
+          }
+          if (
+            norm.includes('/src/capygame/capytorio/sim/CapytorioInserterStep') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioProductionSteps') ||
+            norm.includes('/src/capygame/capytorio/sim/CapytorioBeltTopologyManager')
+          ) {
+            return 'worker-capytorio-sim-steps';
           }
           if (norm.includes('/src/capygame/capytorio/sim/CapytorioFactoryEngine')) {
             return 'worker-capytorio-sim';
@@ -736,6 +743,13 @@ export default defineConfig(({ command }) => {
             }
             if (norm.includes('/src/capygame/capytorio/ui/')) {
               return 'feature-capytorio-hud';
+            }
+            if (
+              norm.includes('/src/capygame/capytorio/sim/CapytorioInserterStep.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioProductionSteps.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioBeltTopologyManager.ts')
+            ) {
+              return 'feature-capytorio-sim-steps';
             }
             if (norm.includes('/src/capygame/capytorio/')) {
               return 'feature-capytorio-sim';

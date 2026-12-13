@@ -15,6 +15,8 @@ import {
 } from '../../services/AudioService';
 import { ProgressionService } from '../../services/ProgressionService';
 import { CapytorioPlayController } from './CapytorioPlayController';
+import { takeIntoHand } from './CapytorioInserterStep';
+import { scanCollinearTunnelParity, type TunnelParityScanResult } from './CapytorioBeltTopologyManager';
 import {
   BELT_CURVE_INNER_ARC_M,
   BELT_CURVE_OUTER_ARC_M,
@@ -6696,5 +6698,90 @@ test('PR 2.2 (S-18 & S-19): CapytorioPlayController coalesces rapid UI snapshots
     ProgressionService.resetMultiTabSyncStateForTest();
   }
 });
+
+test('CapytorioInserterStep takeIntoHand merges counts and blends weighted spoilage freshness cleanly', () => {
+  const m = {
+    holdingItem: null,
+    inserterHeldCount: 0,
+    holdingSpoilage01: undefined,
+  } as unknown as import('./CapytorioFactoryEngine').CapytorioMachine;
+
+  // Fresh initial pickup overwrites hand
+  const h1 = takeIntoHand(m, 'nutrients', 2, 0, true, 0.8);
+  assert.equal(h1, 2);
+  assert.equal(m.holdingItem, 'nutrients');
+  assert.equal(m.inserterHeldCount, 2);
+  assert.ok(Math.abs((m.holdingSpoilage01 ?? 0) - 0.8) < 1e-6);
+
+  // Additional pickup of same spoilable item computes exact weighted average: (0.8*2 + 0.2*1) / 3 = 0.6
+  const h2 = takeIntoHand(m, 'nutrients', 1, h1, true, 0.2);
+  assert.equal(h2, 3);
+  assert.equal(m.inserterHeldCount, 3);
+  assert.ok(Math.abs((m.holdingSpoilage01 ?? 0) - 0.6) < 1e-6);
+
+  // Zero-held state with stale holdingItem overwrites cleanly instead of blending
+  const h3 = takeIntoHand(m, 'nutrients', 1, 0, true, 0.95);
+  assert.equal(h3, 1);
+  assert.ok(Math.abs((m.holdingSpoilage01 ?? 0) - 0.95) < 1e-6);
+
+  // Non-spoilable item clears spoilage freshness
+  const h4 = takeIntoHand(m, 'iron_plate', 4, 0, false, undefined);
+  assert.equal(h4, 4);
+  assert.equal(m.holdingItem, 'iron_plate');
+  assert.equal(m.holdingSpoilage01, undefined);
+});
+
+test('CapytorioBeltTopologyManager scanCollinearTunnelParity enforces Factorio chain parity, span, and tier isolation', () => {
+  const mkTunnel = (id: number, gx: number, gz: number, dir: 0 | 1 | 2 | 3, variantItemId: string) =>
+    ({
+      id,
+      type: 'tunnel',
+      gx,
+      gz,
+      dir,
+      variantItemId,
+    }) as unknown as import('./CapytorioFactoryEngine').CapytorioMachine;
+
+  // East-facing (dir=1) chain of 3 yellow underground belts within max center span (5):
+  // t1 at x=0 (input -> t2), t2 at x=4 (output -> t1), t3 at x=7 (input -> null), plus red tunnel at x=10 (tier mismatch)
+  const t1 = mkTunnel(1, 0, 0, 1, 'underground_belt');
+  const t2 = mkTunnel(2, 4, 0, 1, 'underground_belt');
+  const t3 = mkTunnel(3, 7, 0, 1, 'underground_belt');
+  const tRed = mkTunnel(4, 10, 0, 1, 'fast_underground_belt');
+  const grid = new Map<string, import('./CapytorioFactoryEngine').CapytorioMachine>([
+    ['0,0', t1],
+    ['4,0', t2],
+    ['7,0', t3],
+    ['10,0', tRed],
+  ]);
+  const getAt = (gx: number, gz: number) => grid.get(`${gx},${gz}`);
+  const out: TunnelParityScanResult = { role: 'input', partner: null };
+
+  // t1: 0 upstream -> input partnered with t2
+  scanCollinearTunnelParity(getAt, 0, 0, 1, 'underground_belt', out);
+  assert.equal(out.role, 'input');
+  assert.equal(out.partner, t2);
+
+  // t2: 1 upstream -> output partnered with t1
+  scanCollinearTunnelParity(getAt, 4, 0, 1, 'underground_belt', out);
+  assert.equal(out.role, 'output');
+  assert.equal(out.partner, t1);
+
+  // t3: 2 upstream -> input, must NOT pair with mismatched-tier red tunnel at x=10
+  scanCollinearTunnelParity(getAt, 7, 0, 1, 'underground_belt', out);
+  assert.equal(out.role, 'input');
+  assert.equal(out.partner, null);
+
+  // Hypothetical yellow tunnel at x=12 (distance 5 from t3, max center span for yellow) -> output partnered with t3
+  scanCollinearTunnelParity(getAt, 12, 0, 1, 'underground_belt', out);
+  assert.equal(out.role, 'output');
+  assert.equal(out.partner, t3);
+
+  // Hypothetical yellow tunnel at x=13 (distance 6 from t3, exceeds max span 5) -> unpaired input
+  scanCollinearTunnelParity(getAt, 13, 0, 1, 'underground_belt', out);
+  assert.equal(out.role, 'input');
+  assert.equal(out.partner, null);
+});
+
 
 

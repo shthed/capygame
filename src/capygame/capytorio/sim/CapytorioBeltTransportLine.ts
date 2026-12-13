@@ -20,19 +20,73 @@ import {
   type CapytorioDirection,
 } from '../core/CapytorioData';
 import { CAPYTORIO_BELT_ITEMS_PER_LANE } from '../core/CapytorioSimConstants';
+import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from '../core/CapytorioLogisticsMath';
 import type {
   CapytorioBeltCurveShape,
   CapytorioBeltItem,
   CapytorioMachine,
 } from './CapytorioFactoryEngine';
 
-const BELT_LANE_OFFSET_M = 0.49;
-const BELT_CURVE_INNER_ARC_M = Math.PI * 0.5 * (CAPYTORIO_TILE_SIZE * 0.5 - BELT_LANE_OFFSET_M);
-const BELT_CURVE_OUTER_ARC_M = Math.PI * 0.5 * (CAPYTORIO_TILE_SIZE * 0.5 + BELT_LANE_OFFSET_M);
-const CAPYTORIO_BELT_ITEM_SPACING_M = CAPYTORIO_TILE_SIZE / CAPYTORIO_BELT_ITEMS_PER_LANE;
-const CAPYTORIO_BELT_HALF_ITEM_M = CAPYTORIO_BELT_ITEM_SPACING_M * 0.5;
+function isBeltLineFeederType(type: string): boolean {
+  return type === 'belt' || type === 'splitter' || type === 'tunnel';
+}
 
-function getBeltLaneArcMeters(curve: CapytorioBeltCurveShape, lane: 0 | 1): number {
+/**
+ * Factorio-accurate orthogonal belt neighbor evaluation:
+ * - A transport belt curves 90° ONLY when fed from a single perpendicular side (left OR right)
+ *   AND not fed straight from behind (`!backFeed && (leftFeed !== rightFeed)`).
+ * - Adding a straight back belt or an opposite side belt dynamically straightens it into a T-merge.
+ */
+export function getBeltCurveShape(
+  machines: ReadonlyMap<string, CapytorioMachine>,
+  m: CapytorioMachine
+): CapytorioBeltCurveShape {
+  if (m.type !== 'belt') return 'straight';
+  const fwdDx = CAPYTORIO_DIR_DX[m.dir];
+  const fwdDz = CAPYTORIO_DIR_DZ[m.dir];
+  const rightDx = -fwdDz;
+  const rightDz = fwdDx;
+
+  const backNb = machines.get(`${m.gx - fwdDx},${m.gz - fwdDz}`);
+  const backFeed = Boolean(
+    backNb &&
+      isBeltLineFeederType(backNb.type) &&
+      CAPYTORIO_DIR_DX[backNb.dir] === fwdDx &&
+      CAPYTORIO_DIR_DZ[backNb.dir] === fwdDz
+  );
+  if (backFeed) return 'straight';
+
+  const leftNb = machines.get(`${m.gx - rightDx},${m.gz - rightDz}`);
+  const leftFeed = Boolean(
+    leftNb &&
+      isBeltLineFeederType(leftNb.type) &&
+      CAPYTORIO_DIR_DX[leftNb.dir] === rightDx &&
+      CAPYTORIO_DIR_DZ[leftNb.dir] === rightDz
+  );
+
+  const rightNb = machines.get(`${m.gx + rightDx},${m.gz + rightDz}`);
+  const rightFeed = Boolean(
+    rightNb &&
+      isBeltLineFeederType(rightNb.type) &&
+      CAPYTORIO_DIR_DX[rightNb.dir] === -rightDx &&
+      CAPYTORIO_DIR_DZ[rightNb.dir] === -rightDz
+  );
+
+  if (leftFeed && !rightFeed) return 'curve_from_left';
+  if (rightFeed && !leftFeed) return 'curve_from_right';
+  return 'straight';
+}
+
+export const BELT_LANE_OFFSET_M = 0.49;
+export const BELT_SIDE_GLIDE_SEAM_DIST_M = CAPYTORIO_TILE_SIZE * 0.5 - BELT_LANE_OFFSET_M; // 0.76m
+export const BELT_CURVE_INNER_RADIUS_M = CAPYTORIO_TILE_SIZE * 0.5 - BELT_LANE_OFFSET_M; // 0.76m
+export const BELT_CURVE_OUTER_RADIUS_M = CAPYTORIO_TILE_SIZE * 0.5 + BELT_LANE_OFFSET_M; // 1.74m
+export const BELT_CURVE_INNER_ARC_M = Math.PI * 0.5 * BELT_CURVE_INNER_RADIUS_M;
+export const BELT_CURVE_OUTER_ARC_M = Math.PI * 0.5 * BELT_CURVE_OUTER_RADIUS_M;
+export const CAPYTORIO_BELT_ITEM_SPACING_M = CAPYTORIO_TILE_SIZE / CAPYTORIO_BELT_ITEMS_PER_LANE;
+export const CAPYTORIO_BELT_HALF_ITEM_M = CAPYTORIO_BELT_ITEM_SPACING_M * 0.5;
+
+export function getBeltLaneArcMeters(curve: CapytorioBeltCurveShape, lane: 0 | 1): number {
   if (curve === 'curve_from_left') {
     return lane === 0 ? BELT_CURVE_INNER_ARC_M : BELT_CURVE_OUTER_ARC_M;
   }
@@ -42,9 +96,63 @@ function getBeltLaneArcMeters(curve: CapytorioBeltCurveShape, lane: 0 | 1): numb
   return CAPYTORIO_TILE_SIZE;
 }
 
-function getBeltLaneCapacity(curve: CapytorioBeltCurveShape, lane: 0 | 1): number {
+export function getBeltLaneCapacity(curve: CapytorioBeltCurveShape, lane: 0 | 1): number {
   const arcMeters = getBeltLaneArcMeters(curve, lane);
   return Math.max(2, Math.floor(arcMeters / CAPYTORIO_BELT_ITEM_SPACING_M + 0.15));
+}
+
+export function evalBeltItemLocalPose(
+  curve: CapytorioBeltCurveShape,
+  lane: 0 | 1,
+  progress: number,
+  outPose: [number, number, number]
+): void {
+  const halfTile = CAPYTORIO_TILE_SIZE * 0.5;
+  const p = progress < 0 ? 0 : progress > 1 ? 1 : progress;
+
+  if (curve === 'straight') {
+    outPose[0] = lane === 1 ? BELT_LANE_OFFSET_M : -BELT_LANE_OFFSET_M;
+    outPose[1] = (0.5 - p) * CAPYTORIO_TILE_SIZE;
+    outPose[2] = 0;
+    return;
+  }
+
+  const theta = (1 - p) * (Math.PI * 0.5);
+  const cosT = Math.cos(theta);
+  const sinT = Math.sin(theta);
+
+  if (curve === 'curve_from_left') {
+    const r = lane === 0 ? BELT_CURVE_INNER_RADIUS_M : BELT_CURVE_OUTER_RADIUS_M;
+    outPose[0] = -halfTile + r * cosT;
+    outPose[1] = -halfTile + r * sinT;
+    outPose[2] = -theta;
+    return;
+  }
+
+  const r = lane === 0 ? BELT_CURVE_OUTER_RADIUS_M : BELT_CURVE_INNER_RADIUS_M;
+  outPose[0] = halfTile - r * cosT;
+  outPose[1] = -halfTile + r * sinT;
+  outPose[2] = theta;
+}
+
+export function applyBeltItemSideGlideToPose(
+  bItem: CapytorioBeltItem,
+  outPose: [number, number, number]
+): number {
+  const gx = bItem.sideGlideX;
+  if (gx === undefined || (gx <= 1e-4 && gx >= -1e-4)) {
+    return 0;
+  }
+  outPose[0] += gx;
+  if (bItem.sideGlideZ !== undefined) {
+    outPose[1] += bItem.sideGlideZ;
+  }
+  const absX = gx < 0 ? -gx : gx;
+  const turnT = absX >= BELT_SIDE_GLIDE_SEAM_DIST_M ? 1 : absX / BELT_SIDE_GLIDE_SEAM_DIST_M;
+  const smoothTurn = turnT * turnT * (3 - 2 * turnT);
+  const feederYaw = gx < 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
+  outPose[2] += feederYaw * smoothTurn;
+  return smoothTurn;
 }
 
 export interface GapBeltLineTileInfo {
