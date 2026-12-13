@@ -502,3 +502,102 @@ test('PR 6.1 Sequential Adoption & Step Undo: preserves space_platform_1 and ado
     'Stationary White Science station must remain intact'
   );
 });
+
+test('PR 6.1 Undo & Adoption Edge Cases: repeated Phase 0 undo, mid-phase undo, post-completion undo, Hub safety after manual Ctrl+Z & adopted recipe bypass', () => {
+  const h = createSpaceShipTestHarness(421337);
+  const runner = new CapytorioSpaceShipTutorialRunner(
+    h.capysEngine,
+    h.starterHost,
+    h.spaceShipHost
+  );
+  runner.setSpeed(4);
+  const startSnap = runner.start();
+  const sid = startSnap.spaceShip!.platformId!;
+  const shipEng = h.universe.getSurfaceEngine(sid)!;
+
+  // Pre-place an adopted player crusher without tutorialRecipeBypass on zero-tech save
+  // (expand foundation first to (6, -9) via tutorial start + phase 0)
+  for (let i = 0; i < 40; i++) {
+    h.universe.step(0.25);
+    runner.tick(0.25);
+    if (runner.getSnapshot().phaseIndex >= 1) break;
+  }
+
+  // 1. Repeated Phase 0 Undo -> rebuild -> Undo -> rebuild must stay aligned to Phase 0 and keep Hub intact
+  const u1 = runner.undoLastStep();
+  assert.equal(u1.ok, true);
+  assert.equal(runner.getSnapshot().phaseIndex, 0);
+  runner.resume();
+  for (let i = 0; i < 30; i++) {
+    h.universe.step(0.25);
+    runner.tick(0.25);
+    if (runner.getSnapshot().phaseIndex >= 1) break;
+  }
+  assert.equal(runner.getNextUndoStepLabel(), '1. Hull, Solar Wings & Cargo Bay');
+  // Simulate manual Ctrl+Z on the platform before calling tutorial Undo
+  shipEng.undoLastAction();
+  const u2 = runner.undoLastStep();
+  assert.equal(u2.ok, true);
+  assert.equal(runner.getSnapshot().phaseIndex, 0);
+  assert.ok(
+    shipEng.getMachineListReadonly().some((m) => m.variantItemId === 'space_platform_hub'),
+    'space_platform_hub must survive tutorial Undo even after manual Ctrl+Z'
+  );
+
+  // 2. Rebuild Phase 0 + start Phase 1 mid-phase -> Undo mid-phase -> verify fresh activeUndoRecord on rebuild
+  runner.resume();
+  for (let i = 0; i < 30; i++) {
+    h.universe.step(0.25);
+    runner.tick(0.25);
+    if (
+      runner.getSnapshot().phaseIndex === 1 &&
+      runner.getNextUndoStepLabel()?.startsWith('2.')
+    ) {
+      break;
+    }
+  }
+  // Place a pre-existing Metallic Crusher manually (zero-tech) to test adopted tutorialRecipeBypass
+  shipEng.freeBuildMode = true;
+  const preCrusher = shipEng.placeMachine('crusher', 6, -9, 0);
+  shipEng.freeBuildMode = false;
+  if (preCrusher.ok && preCrusher.machine) {
+    preCrusher.machine.tutorialRecipeBypass = false;
+  }
+
+  const uMid = runner.undoLastStep();
+  assert.equal(uMid.ok, true);
+  assert.equal(runner.getSnapshot().phaseIndex, 1);
+
+  // Run full tutorial to completion
+  runner.resume();
+  for (let i = 0; i < 950; i++) {
+    h.universe.step(0.25);
+    runner.tick(0.25);
+    if (runner.getStatus() === 'completed') break;
+  }
+  assert.equal(runner.getStatus(), 'completed');
+  const adoptedCrusher = shipEng.getMachineAt(6, -9);
+  assert.equal(adoptedCrusher?.recipeId, 'metallic_asteroid_crushing');
+  assert.equal(
+    adoptedCrusher?.tutorialRecipeBypass,
+    true,
+    'Adopted zero-tech crusher must receive tutorialRecipeBypass = true'
+  );
+
+  // 3. Post-completion Undo + Resume must NOT immediately re-complete on stale flags
+  const completionsBefore = h.getCompletedCount();
+  const uPost = runner.undoLastStep();
+  assert.equal(uPost.ok, true);
+  assert.equal(runner.getSnapshot().phaseIndex, 3);
+  runner.resume();
+  for (let i = 0; i < 10; i++) {
+    h.universe.step(0.25);
+    runner.tick(0.25);
+  }
+  assert.equal(
+    h.getCompletedCount(),
+    completionsBefore,
+    'Post-completion undo + resume must rebuild & re-charge thrusters rather than instantly firing onCompleted'
+  );
+  assert.notEqual(runner.getStatus(), 'completed');
+});

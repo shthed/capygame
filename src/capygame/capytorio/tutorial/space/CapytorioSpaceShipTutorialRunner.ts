@@ -122,7 +122,10 @@ export class CapytorioSpaceShipTutorialRunner implements CapytorioAutopilotRunne
 
   private readonly undoStack: UndoPhaseRecord[] = [];
   private activeUndoRecord: UndoPhaseRecord | null = null;
+  private initialUndoCount = 0;
   private targetBeacon: StarterTutorialTargetBeacon | null = null;
+  private readonly seenFluidSegsScratch = new Set<number>();
+  private readonly propellantScratch = { fuelTotal: 0, oxTotal: 0 };
 
   constructor(
     private readonly capysEngine: CapytorioFactoryEngine,
@@ -161,6 +164,7 @@ export class CapytorioSpaceShipTutorialRunner implements CapytorioAutopilotRunne
     this.transitMonitorSec = 0;
     this.undoStack.length = 0;
     this.activeUndoRecord = null;
+    this.initialUndoCount = 0;
     this.capysPadPlan = null;
 
     void this.spaceShipHost.ensureSpaceTierAttached?.();
@@ -178,6 +182,7 @@ export class CapytorioSpaceShipTutorialRunner implements CapytorioAutopilotRunne
 
     this.platformSurfaceId = ensured.surfaceId;
     this.platformEngine = ensured.engine;
+    this.initialUndoCount = ensured.engine.getUndoCount();
     this.spaceShipHost.openRemoteViewSurface?.(ensured.surfaceId);
     this.actionDetail = 'Expanding conductive space platform hull...';
     this.actionThought = PHASE_THOUGHTS[0];
@@ -207,7 +212,7 @@ export class CapytorioSpaceShipTutorialRunner implements CapytorioAutopilotRunne
     if (dt <= 0) return;
 
     const scaledDt = dt * this.speed;
-    this.buildActionAccumSec += scaledDt;
+    this.buildActionAccumSec = Math.min(this.buildActionAccumSec + scaledDt, 0.5);
     this.snapshotEmitAccumSec += dt;
 
     if (this.phaseIndex === 0) {
@@ -222,7 +227,11 @@ export class CapytorioSpaceShipTutorialRunner implements CapytorioAutopilotRunne
       this.stepPhaseOrbitalAndFlight(scaledDt);
     }
 
-    if (this.getStatus() === 'completed' || this.snapshotEmitAccumSec >= 0.25) {
+    if (
+      this.getStatus() === 'completed' ||
+      this.getStatus() === 'blocked' ||
+      this.snapshotEmitAccumSec >= 0.25
+    ) {
       this.snapshotEmitAccumSec = 0;
       const snap = this.getSnapshot();
       this.host.onSnapshotChanged?.(snap);
@@ -247,6 +256,9 @@ export class CapytorioSpaceShipTutorialRunner implements CapytorioAutopilotRunne
         }
         placedNow++;
       }
+      if (this.foundationCursor >= this.plan.foundationOrder.length) {
+        this.buildActionAccumSec = 0;
+      }
       const pct = Math.round((this.foundationCursor / Math.max(1, this.plan.foundationOrder.length)) * 100);
       this.actionDetail = `Expanding conductive hull foundation (${pct}%)...`;
       return;
@@ -254,6 +266,64 @@ export class CapytorioSpaceShipTutorialRunner implements CapytorioAutopilotRunne
 
     // 2. Place Cargo Bay and 22x Solar Panels
     this.stepEntityPhase('hull_and_power', 1, 'Mounting Cargo Bay & 22x Solar Wings...');
+  }
+
+  private placeBurstWithHistoryBatch(
+    list: readonly SpaceShipEntitySpec[],
+    stepInterval: number,
+    maxPerTick: number,
+    batchLabel: string
+  ): void {
+    if (!this.platformEngine) return;
+    if (this.entityCursor >= list.length || this.buildActionAccumSec < stepInterval) return;
+
+    const undoBefore = this.platformEngine.getUndoCount();
+    const openedBatch = !this.platformEngine.isInHistoryBatch();
+    if (openedBatch) {
+      this.platformEngine.beginHistoryBatch(batchLabel);
+    }
+    let builtThisTick = 0;
+    try {
+      while (
+        this.entityCursor < list.length &&
+        this.buildActionAccumSec >= stepInterval &&
+        builtThisTick < maxPerTick
+      ) {
+        this.buildActionAccumSec -= stepInterval;
+        const spec = list[this.entityCursor++];
+        const before = this.platformEngine.getMachineAt(spec.gx, spec.gz);
+        const ok = placeOrAdoptSpaceShipEntity(this.platformEngine, spec);
+        if (ok) {
+          const after = this.platformEngine.getMachineAt(spec.gx, spec.gz);
+          if (!before && after) {
+            this.machinesPlaced++;
+            this.host.onMachinePlaced?.(spec.gx, spec.gz, after.type);
+          }
+          this.targetBeacon = {
+            gx: spec.gx,
+            gz: spec.gz,
+            kind: 'build',
+          };
+        }
+        builtThisTick++;
+      }
+    } finally {
+      if (openedBatch) {
+        this.platformEngine.commitHistoryBatch();
+      }
+    }
+
+    const undoDelta = Math.max(0, this.platformEngine.getUndoCount() - undoBefore);
+    if (undoDelta > 0) {
+      if (!this.activeUndoRecord || this.activeUndoRecord.phaseIndex !== this.phaseIndex) {
+        this.activeUndoRecord = {
+          label: PHASE_TITLES[this.phaseIndex] ?? `Phase ${this.phaseIndex + 1}`,
+          phaseIndex: this.phaseIndex,
+          undoEntries: 0,
+        };
+      }
+      this.activeUndoRecord.undoEntries += undoDelta;
+    }
   }
 
   private stepEntityPhase(
@@ -265,36 +335,12 @@ export class CapytorioSpaceShipTutorialRunner implements CapytorioAutopilotRunne
     const list = this.phaseEntities[phaseKey];
     const stepInterval = this.speed >= 4 ? 0.04 : this.speed >= 2 ? 0.08 : 0.14;
     const maxPerTick = this.speed >= 4 ? 8 : this.speed >= 2 ? 4 : 2;
-    let builtThisTick = 0;
-
-    while (
-      this.entityCursor < list.length &&
-      this.buildActionAccumSec >= stepInterval &&
-      builtThisTick < maxPerTick
-    ) {
-      this.buildActionAccumSec -= stepInterval;
-      const spec = list[this.entityCursor++];
-      const before = this.platformEngine.getMachineAt(spec.gx, spec.gz);
-      const undoBefore = this.platformEngine.getUndoCount();
-      const ok = placeOrAdoptSpaceShipEntity(this.platformEngine, spec);
-      if (ok) {
-        const after = this.platformEngine.getMachineAt(spec.gx, spec.gz);
-        const undoDelta = Math.max(0, this.platformEngine.getUndoCount() - undoBefore);
-        if (!before && after) {
-          this.machinesPlaced++;
-          if (this.activeUndoRecord) {
-            this.activeUndoRecord.undoEntries += Math.max(1, undoDelta);
-          }
-          this.host.onMachinePlaced?.(spec.gx, spec.gz, after.type);
-        }
-        this.targetBeacon = {
-          gx: spec.gx,
-          gz: spec.gz,
-          kind: 'build',
-        };
-      }
-      builtThisTick++;
-    }
+    this.placeBurstWithHistoryBatch(
+      list,
+      stepInterval,
+      maxPerTick,
+      PHASE_TITLES[this.phaseIndex] ?? 'Space Ship Build'
+    );
 
     this.actionDetail = `${verbLabel} (${Math.min(this.entityCursor, list.length)}/${list.length})`;
 
@@ -308,28 +354,8 @@ export class CapytorioSpaceShipTutorialRunner implements CapytorioAutopilotRunne
     const list = this.phaseEntities.stern_thrusters;
     if (this.entityCursor < list.length) {
       const stepInterval = this.speed >= 4 ? 0.04 : this.speed >= 2 ? 0.08 : 0.14;
-      while (this.entityCursor < list.length && this.buildActionAccumSec >= stepInterval) {
-        this.buildActionAccumSec -= stepInterval;
-        const spec = list[this.entityCursor++];
-        const before = this.platformEngine.getMachineAt(spec.gx, spec.gz);
-        const undoBefore = this.platformEngine.getUndoCount();
-        if (placeOrAdoptSpaceShipEntity(this.platformEngine, spec)) {
-          const after = this.platformEngine.getMachineAt(spec.gx, spec.gz);
-          const undoDelta = Math.max(0, this.platformEngine.getUndoCount() - undoBefore);
-          if (!before && after) {
-            this.machinesPlaced++;
-            if (this.activeUndoRecord) {
-              this.activeUndoRecord.undoEntries += Math.max(1, undoDelta);
-            }
-            this.host.onMachinePlaced?.(spec.gx, spec.gz, after.type);
-          }
-          this.targetBeacon = {
-            gx: spec.gx,
-            gz: spec.gz,
-            kind: 'build',
-          };
-        }
-      }
+      const maxPerTick = this.speed >= 4 ? 8 : this.speed >= 2 ? 4 : 2;
+      this.placeBurstWithHistoryBatch(list, stepInterval, maxPerTick, PHASE_TITLES[3]);
       this.actionDetail = `Installing twin stern thrusters & propellant pipes (${Math.min(this.entityCursor, list.length)}/${list.length})...`;
       return;
     }
@@ -431,12 +457,18 @@ export class CapytorioSpaceShipTutorialRunner implements CapytorioAutopilotRunne
 
     // Step 5C: Arm 2-stop Capys <-> Lava schedule with tutorialScheduleBypass: true
     if (!this.scheduleArmed) {
-      this.spaceShipHost.setPlatformSchedule(
+      const schedOk = this.spaceShipHost.setPlatformSchedule(
         this.platformSurfaceId,
         this.plan.routeStops,
         false,
         true
       );
+      if (!schedOk) {
+        this.status = 'blocked';
+        this.blockedReason = 'Could not arm interplanetary schedule on the Transport Ship.';
+        this.actionDetail = this.blockedReason;
+        return;
+      }
       this.scheduleArmed = true;
       this.transitMonitorSec = 0;
       this.actionDetail = 'Armed Capys World <-> Lava World interplanetary schedule...';
@@ -446,7 +478,12 @@ export class CapytorioSpaceShipTutorialRunner implements CapytorioAutopilotRunne
     // Step 5D: Monitor live outbound transit -> Lava World arrival -> return to Capys World
     this.transitMonitorSec += scaledDt;
     const pSnap = this.spaceShipHost.getPlatformSnapshot(this.platformSurfaceId);
-    if (!pSnap) return;
+    if (!pSnap) {
+      this.status = 'blocked';
+      this.blockedReason = 'Transport ship platform surface lost.';
+      this.actionDetail = this.blockedReason;
+      return;
+    }
 
     if (pSnap.locationPlanetId === 'lava_world') {
       this.visitedLavaWorld = true;
@@ -479,27 +516,29 @@ export class CapytorioSpaceShipTutorialRunner implements CapytorioAutopilotRunne
   }
 
   private measureThrusterPropellants(): { fuelTotal: number; oxTotal: number } {
-    if (!this.platformEngine) return { fuelTotal: 0, oxTotal: 0 };
+    const out = this.propellantScratch;
+    out.fuelTotal = 0;
+    out.oxTotal = 0;
+    if (!this.platformEngine) return out;
     const machines = this.platformEngine.getMachineListReadonly();
     const fluidNet = this.platformEngine.fluidNetwork;
-    let fuelTotal = 0;
-    let oxTotal = 0;
-    const seenSegs = new Set<number>();
+    const seenSegs = this.seenFluidSegsScratch;
+    seenSegs.clear();
     for (let i = 0; i < machines.length; i++) {
       const m = machines[i];
       if (m.variantItemId !== 'thruster') continue;
       const fuelSeg = fluidNet.getMachineBoxSegment(m.id, 0);
       if (fuelSeg && fuelSeg.fluidId === 'thruster_fuel' && !seenSegs.has(fuelSeg.segmentId)) {
         seenSegs.add(fuelSeg.segmentId);
-        fuelTotal += fuelSeg.amount;
+        out.fuelTotal += fuelSeg.amount;
       }
       const oxSeg = fluidNet.getMachineBoxSegment(m.id, 1);
       if (oxSeg && oxSeg.fluidId === 'thruster_oxidizer' && !seenSegs.has(oxSeg.segmentId)) {
         seenSegs.add(oxSeg.segmentId);
-        oxTotal += oxSeg.amount;
+        out.oxTotal += oxSeg.amount;
       }
     }
-    return { fuelTotal, oxTotal };
+    return out;
   }
 
   private commitActiveUndoRecord(): void {
@@ -616,12 +655,9 @@ export class CapytorioSpaceShipTutorialRunner implements CapytorioAutopilotRunne
     if (!record) {
       return { ok: false, label: '', changedCount: 0 };
     }
-    if (record === this.activeUndoRecord) {
-      this.activeUndoRecord = null;
-    }
     let removed = 0;
     let remaining = record.undoEntries;
-    while (remaining > 0 && this.platformEngine.getUndoCount() > 0) {
+    while (remaining > 0 && this.platformEngine.getUndoCount() > this.initialUndoCount) {
       const res = this.platformEngine.undoLastAction();
       if (!res.ok) break;
       removed += Math.max(1, res.changedCount);
@@ -629,6 +665,29 @@ export class CapytorioSpaceShipTutorialRunner implements CapytorioAutopilotRunne
     }
     this.phaseIndex = Math.max(0, record.phaseIndex);
     this.entityCursor = 0;
+    this.buildActionAccumSec = 0;
+    this.targetBeacon = null;
+    this.blockedReason = null;
+    this.actionThought =
+      PHASE_THOUGHTS[this.phaseIndex] ?? PHASE_THOUGHTS[PHASE_THOUGHTS.length - 1];
+    this.activeUndoRecord = {
+      label: PHASE_TITLES[this.phaseIndex] ?? `Phase ${this.phaseIndex + 1}`,
+      phaseIndex: this.phaseIndex,
+      undoEntries: 0,
+    };
+    if (this.phaseIndex <= 3) {
+      this.primedPropellantChunks = false;
+      this.propellantReady = false;
+      this.transitMonitorSec = 0;
+    }
+    if (this.phaseIndex <= 4) {
+      this.orbitalLogisticsWired = false;
+      this.cargoLaunched = false;
+      this.scheduleArmed = false;
+      this.visitedLavaWorld = false;
+      this.returnedToCapysWorld = false;
+      this.transitMonitorSec = 0;
+    }
     this.status = 'paused';
     this.actionDetail = `Undid ${record.label} (${removed} entities removed).`;
     this.host.onSnapshotChanged?.(this.getSnapshot());

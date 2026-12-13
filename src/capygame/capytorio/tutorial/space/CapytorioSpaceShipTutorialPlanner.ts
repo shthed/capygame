@@ -635,10 +635,13 @@ export function placeOrAdoptSpaceShipEntity(
   };
   const existing = platformEngine.getMachineAt(spec.gx, spec.gz);
   if (existing && existing.variantItemId === spec.variantItemId) {
-    if (spec.recipeId && existing.recipeId !== spec.recipeId) {
-      withTutorialFreeBuild(platformEngine, () => {
-        platformEngine.setAssemblerRecipeAt(existing.gx, existing.gz, spec.recipeId!);
-      });
+    if (spec.recipeId) {
+      existing.tutorialRecipeBypass = true;
+      if (existing.recipeId !== spec.recipeId) {
+        withTutorialFreeBuild(platformEngine, () => {
+          platformEngine.setAssemblerRecipeAt(existing.gx, existing.gz, spec.recipeId!);
+        });
+      }
     }
     applyFilters(existing);
     return true;
