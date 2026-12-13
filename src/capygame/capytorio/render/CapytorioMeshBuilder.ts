@@ -5295,6 +5295,15 @@ export class Capytorio3DRenderer {
         if (ud.siloRocketGroup) g.userData.siloRocketGroup = ud.siloRocketGroup;
         if (ud.solarTiltHeads) g.userData.solarTiltHeads = ud.solarTiltHeads;
         if (ud.accumulatorGlowMat) g.userData.accumulatorGlowMat = ud.accumulatorGlowMat;
+        if (ud.gateLeaf) g.userData.gateLeaf = ud.gateLeaf;
+        if (ud.nuclearCore) g.userData.nuclearCore = ud.nuclearCore;
+        if (ud.heatGlowMat) g.userData.heatGlowMat = ud.heatGlowMat;
+        if (ud.lampBulbMat) g.userData.lampBulbMat = ud.lampBulbMat;
+        if (ud.powerSwitchLedMat) g.userData.powerSwitchLedMat = ud.powerSwitchLedMat;
+        if (ud.speakerBeaconMat) g.userData.speakerBeaconMat = ud.speakerBeaconMat;
+        if (ud.labCoreMesh) g.userData.labCoreMesh = ud.labCoreMesh;
+        if (ud.isRefinery) g.userData.isRefinery = ud.isRefinery;
+        if (ud.isChemPlant) g.userData.isChemPlant = ud.isChemPlant;
         if (ud.turret) g.userData.turret = ud.turret;
         if (ud.shoulderPivot) g.userData.shoulderPivot = ud.shoulderPivot;
         if (ud.elbowPivot) g.userData.elbowPivot = ud.elbowPivot;

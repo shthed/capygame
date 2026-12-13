@@ -222,20 +222,26 @@ export class CapytorioFluidPipeRenderer {
   private readonly arrowMat: THREE.MeshBasicMaterial;
   private readonly arrowMesh: THREE.InstancedMesh;
 
-  // Auto-connecting 4-way copper heat pipes (matching regular pipe architecture)
+  // Auto-connecting 4-way copper heat pipes (Classic) & Glowing Amber Ember-Root conduits (Bio)
   private readonly heatHubGeo: THREE.BufferGeometry;
   private readonly heatHubMat: THREE.MeshStandardMaterial;
+  private readonly bioHeatHubGeo: THREE.BufferGeometry;
+  private readonly bioHeatHubMat: THREE.MeshStandardMaterial;
   private readonly heatHubMesh: THREE.InstancedMesh;
 
   private readonly heatArmGeo: THREE.BufferGeometry;
   private readonly heatArmMat: THREE.MeshStandardMaterial;
+  private readonly bioHeatArmGeo: THREE.BufferGeometry;
+  private readonly bioHeatArmMat: THREE.MeshStandardMaterial;
   private readonly heatArmMesh: THREE.InstancedMesh;
 
   private readonly heatCoreGeo: THREE.BufferGeometry;
+  private readonly bioHeatCoreGeo: THREE.BufferGeometry;
   private readonly heatCoreMat: THREE.MeshBasicMaterial;
   private readonly heatCoreMesh: THREE.InstancedMesh;
 
   private readonly heatArmGlowGeo: THREE.BufferGeometry;
+  private readonly bioHeatArmGlowGeo: THREE.BufferGeometry;
   private readonly heatArmGlowMesh: THREE.InstancedMesh;
 
   // Fluid network highlight & connected underground pipe partner overlays (zero per-frame allocs)
@@ -456,13 +462,30 @@ export class CapytorioFluidPipeRenderer {
     this.arrowMesh.frustumCulled = false;
     this.root.add(this.arrowMesh);
 
-    // 7. Ground-level flat copper Heat Pipe hub plate (Factorio-style low-profile floor heat conduit)
+    // 7. Ground-level flat copper Heat Pipe hub (Classic) + Bio gnarled Ember-Root knot hub
     this.heatHubGeo = new THREE.BoxGeometry(1.16, 0.16, 1.16);
     this.heatHubGeo.translate(0, 0.08, 0);
     this.heatHubMat = new THREE.MeshStandardMaterial({
       color: 0xc8743a,
       roughness: 0.36,
       metalness: 0.82,
+    });
+    const emberKnotCenter = new THREE.CylinderGeometry(0.46, 0.62, 0.24, 9);
+    emberKnotCenter.translate(0, 0.12, 0);
+    const emberToeParts: THREE.BufferGeometry[] = [emberKnotCenter];
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2 + Math.PI / 4;
+      const toe = new THREE.SphereGeometry(0.24, 7, 5);
+      toe.scale(1.45, 0.55, 0.85);
+      toe.rotateY(-a);
+      toe.translate(Math.cos(a) * 0.48, 0.09, Math.sin(a) * 0.48);
+      emberToeParts.push(toe);
+    }
+    this.bioHeatHubGeo = mergeFluidGeoParts(emberToeParts);
+    this.bioHeatHubMat = new THREE.MeshStandardMaterial({
+      color: 0x4b2e19,
+      roughness: 0.86,
+      metalness: 0.06,
     });
     this.heatHubMesh = new THREE.InstancedMesh(this.heatHubGeo, this.heatHubMat, MAX_PIPES);
     this.heatHubMesh.count = 0;
@@ -472,7 +495,7 @@ export class CapytorioFluidPipeRenderer {
     this.heatHubMesh.frustumCulled = false;
     this.root.add(this.heatHubMesh);
 
-    // 8. Directional ground-level flat copper Heat Pipe arm along -Z (lays flat on terrain, connects flush)
+    // 8. Directional Heat Pipe arm along -Z (Classic flat copper + Bio ground-hugging ember-root tendril)
     const heatArmLen = HALF_TILE + 0.06;
     this.heatArmGeo = new THREE.BoxGeometry(0.82, 0.16, heatArmLen);
     this.heatArmGeo.translate(0, 0.08, -HALF_TILE * 0.5);
@@ -480,6 +503,22 @@ export class CapytorioFluidPipeRenderer {
       color: 0xd98546,
       roughness: 0.34,
       metalness: 0.84,
+    });
+    const emberTrunk = new THREE.CylinderGeometry(0.24, 0.3, heatArmLen, 8);
+    emberTrunk.rotateX(Math.PI * 0.5);
+    emberTrunk.scale(1.18, 0.72, 1.0);
+    emberTrunk.translate(0, 0.13, -HALF_TILE * 0.5);
+    const emberBarkRingA = new THREE.TorusGeometry(0.26, 0.065, 6, 9);
+    emberBarkRingA.scale(1.15, 0.72, 1.0);
+    emberBarkRingA.translate(0, 0.14, -HALF_TILE * 0.35);
+    const emberBarkRingB = new THREE.TorusGeometry(0.25, 0.06, 6, 9);
+    emberBarkRingB.scale(1.15, 0.72, 1.0);
+    emberBarkRingB.translate(0, 0.14, -HALF_TILE * 0.78);
+    this.bioHeatArmGeo = mergeFluidGeoParts([emberTrunk, emberBarkRingA, emberBarkRingB]);
+    this.bioHeatArmMat = new THREE.MeshStandardMaterial({
+      color: 0x5c381f,
+      roughness: 0.84,
+      metalness: 0.06,
     });
     this.heatArmMesh = new THREE.InstancedMesh(this.heatArmGeo, this.heatArmMat, MAX_PIPE_ARMS);
     this.heatArmMesh.count = 0;
@@ -489,9 +528,12 @@ export class CapytorioFluidPipeRenderer {
     this.heatArmMesh.frustumCulled = false;
     this.root.add(this.heatArmMesh);
 
-    // 9. Per-instance glowing ground-level thermal core plate & arm rib (cool bronze -> cherry red -> bright gold)
+    // 9. Per-instance glowing thermal core & arm vein (Classic flat plate + Bio faceted amber ember-sap vein)
     this.heatCoreGeo = new THREE.BoxGeometry(0.64, 0.05, 0.64);
     this.heatCoreGeo.translate(0, 0.175, 0);
+    this.bioHeatCoreGeo = new THREE.OctahedronGeometry(0.32, 0);
+    this.bioHeatCoreGeo.scale(1.12, 0.52, 1.12);
+    this.bioHeatCoreGeo.translate(0, 0.25, 0);
     this.heatCoreMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
     });
@@ -503,6 +545,10 @@ export class CapytorioFluidPipeRenderer {
 
     this.heatArmGlowGeo = new THREE.BoxGeometry(0.36, 0.05, HALF_TILE + 0.04);
     this.heatArmGlowGeo.translate(0, 0.175, -HALF_TILE * 0.5);
+    this.bioHeatArmGlowGeo = new THREE.CylinderGeometry(0.14, 0.15, HALF_TILE + 0.06, 7);
+    this.bioHeatArmGlowGeo.rotateX(Math.PI * 0.5);
+    this.bioHeatArmGlowGeo.scale(1.2, 0.65, 1.0);
+    this.bioHeatArmGlowGeo.translate(0, 0.26, -HALF_TILE * 0.5);
     this.heatArmGlowMesh = new THREE.InstancedMesh(
       this.heatArmGlowGeo,
       this.heatCoreMat,
@@ -1589,6 +1635,12 @@ export class CapytorioFluidPipeRenderer {
     this.armMesh.material = isBio ? this.vineArmMat : this.armMat;
     this.windowMesh.geometry = isBio ? this.vineWindowGeo : this.windowGeo;
     this.windowMesh.material = isBio ? this.vineWindowMat : this.windowMat;
+    this.heatHubMesh.geometry = isBio ? this.bioHeatHubGeo : this.heatHubGeo;
+    this.heatHubMesh.material = isBio ? this.bioHeatHubMat : this.heatHubMat;
+    this.heatArmMesh.geometry = isBio ? this.bioHeatArmGeo : this.heatArmGeo;
+    this.heatArmMesh.material = isBio ? this.bioHeatArmMat : this.heatArmMat;
+    this.heatCoreMesh.geometry = isBio ? this.bioHeatCoreGeo : this.heatCoreGeo;
+    this.heatArmGlowMesh.geometry = isBio ? this.bioHeatArmGlowGeo : this.heatArmGlowGeo;
   }
 
   public dispose(): void {
@@ -1613,11 +1665,17 @@ export class CapytorioFluidPipeRenderer {
     this.arrowTex?.dispose();
     this.heatHubGeo.dispose();
     this.heatHubMat.dispose();
+    this.bioHeatHubGeo.dispose();
+    this.bioHeatHubMat.dispose();
     this.heatArmGeo.dispose();
     this.heatArmMat.dispose();
+    this.bioHeatArmGeo.dispose();
+    this.bioHeatArmMat.dispose();
     this.heatCoreGeo.dispose();
+    this.bioHeatCoreGeo.dispose();
     this.heatCoreMat.dispose();
     this.heatArmGlowGeo.dispose();
+    this.bioHeatArmGlowGeo.dispose();
     this.networkTileGeo.dispose();
     this.networkTileMat.dispose();
     this.networkHubGlowGeo.dispose();
