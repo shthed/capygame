@@ -1002,6 +1002,30 @@ test('PR 2.2 (L-11): previewBeltPlannerEndAt memoizes identical hover inputs and
   const pAfterPocket = engine.previewBeltPlannerEndAt(ox + 9, oz + 5);
   assert.ok(pAfterPocket);
   assert.notStrictEqual(pAfterPocket, pAfterGhost, 'Belt inventory change must invalidate hover cache');
+
+  // 6. Review regression: preview(A) -> lock(B) -> preview(A, allowWhileLocked=true) keeps beltPlannerEndSnap synced with A
+  const tileAx = ox + 8;
+  const tileAz = oz + 3;
+  const tileBx = ox + 10;
+  const tileBz = oz + 6;
+  const prevA = engine.previewBeltPlannerEndAt(tileAx, tileAz);
+  assert.ok(prevA);
+  const lockedB = engine.lockBeltPlannerEndAt(tileBx, tileBz);
+  assert.ok(lockedB);
+  assert.equal(engine.beltPlannerEndSnap?.gx, tileBx);
+  assert.equal(engine.beltPlannerEndSnap?.gz, tileBz);
+  const prevAAgain = engine.previewBeltPlannerEndAt(tileAx, tileAz, undefined, true);
+  assert.ok(prevAAgain);
+  assert.equal(
+    engine.beltPlannerEndSnap?.gx,
+    tileAx,
+    'beltPlannerEndSnap must stay synced with tile A after re-previewing over locked tile B'
+  );
+  assert.equal(
+    engine.beltPlannerEndSnap?.gz,
+    tileAz,
+    'beltPlannerEndSnap.gz must stay synced with tile A after re-previewing over locked tile B'
+  );
 });
 
 

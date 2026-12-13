@@ -4548,6 +4548,7 @@ export class CapytorioFactoryEngine {
       markHydratedAndRecomputePower: () => {
         this.machineListDirty = true;
         this.powerDirty = true;
+        this.invalidateBeltRoutePreviewCache();
         this.fluidNetwork.markDirty();
         this.heatNetwork.markDirty();
         this.circuitNetwork.markDirty();
@@ -26823,6 +26824,7 @@ export class CapytorioFactoryEngine {
   public setBeltPlannerMode(mode: BeltPlannerMode): void {
     this.beltPlannerMode = mode;
     this.beltOptimizeCheckedClean = false;
+    this.invalidateBeltRoutePreviewCache();
     if (mode === 'off') {
       this.beltPlannerStartSnap = null;
       this.beltPlannerEndSnap = null;
@@ -27018,8 +27020,9 @@ export class CapytorioFactoryEngine {
     const pocketSig = this.freeBuildMode
       ? 'free'
       : `${this.getPocketItemCount('transport_belt')},${this.getPocketItemCount('underground_belt')},${this.getPocketItemCount('fast_transport_belt')},${this.getPocketItemCount('fast_underground_belt')},${this.getPocketItemCount('express_transport_belt')},${this.getPocketItemCount('express_underground_belt')},${this.getPocketItemCount('turbo_transport_belt')},${this.getPocketItemCount('turbo_underground_belt')}`;
-    const cacheKey = `${baseStart.gx},${baseStart.gz},${baseStart.dir ?? ''},${baseStart.sourceKind},${baseStart.sourceMachineId ?? ''}|${gx},${gz}|${this.topologyRevision}|${this.beltPlannerTierMode}|${this.beltPlannerReplaceExisting ? 1 : 0}|${resolvedForceGhost ? 1 : 0}|${this.beltPlannerElbowBias}|${pocketSig}`;
+    const cacheKey = `${baseStart.gx},${baseStart.gz},${baseStart.dir ?? ''},${baseStart.sourceKind},${baseStart.sourceMachineId ?? ''},${baseStart.tierToolId ?? ''}|${gx},${gz}|${this.topologyRevision}|${this.beltPlannerTierMode}|${this.beltPlannerReplaceExisting ? 1 : 0}|${resolvedForceGhost ? 1 : 0}|${this.beltPlannerElbowBias}|${pocketSig}`;
     if (cacheKey === this.beltRoutePreviewCacheKey && this.beltRoutePreviewCacheResult) {
+      this.beltPlannerEndSnap = this.beltRoutePreviewCacheResult.endSnap;
       this.activeBeltRoutePreview = this.beltRoutePreviewCacheResult;
       return this.beltRoutePreviewCacheResult;
     }
@@ -27050,6 +27053,7 @@ export class CapytorioFactoryEngine {
     forceGhost?: boolean
   ): BeltRoutePreview | null {
     if (!this.beltPlannerStartSnap) return null;
+    this.invalidateBeltRoutePreviewCache();
     const view = this.getBeltPlannerEngineView();
     const startSnap =
       this.beltPlannerStartSnap.sourceKind === 'machine' &&
@@ -27100,6 +27104,7 @@ export class CapytorioFactoryEngine {
 
   public swapBeltPlannerEndpoints(): BeltRoutePreview | null {
     if (!this.beltPlannerStartSnap || !this.beltPlannerEndSnap) return null;
+    this.invalidateBeltRoutePreviewCache();
     const prevStart = this.beltPlannerStartSnap;
     const prevEnd = this.beltPlannerEndSnap;
     this.beltPlannerStartSnap = { ...prevEnd, dir: null };
@@ -27272,6 +27277,7 @@ export class CapytorioFactoryEngine {
         reason: preview?.reason ?? 'No valid belt route preview to apply',
       };
     }
+    this.invalidateBeltRoutePreviewCache();
 
     const forceGhost = Boolean(forceGhostOverride || preview.forceGhost || this.beltPlannerGhostMode);
     let removedCount = 0;

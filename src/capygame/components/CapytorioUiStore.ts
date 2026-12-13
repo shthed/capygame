@@ -102,24 +102,39 @@ export function useCapytorioSlice<T>(
     store: CapytorioUiStore;
     hasValue: boolean;
     lastSnap: CapytorioUiSnapshot | null;
+    lastSelector: (snap: CapytorioUiSnapshot | null) => T;
     lastValue: T;
   } | null>(null);
 
   const getSlice = useCallback(() => {
     const snap = store.getSnapshot();
+    const sel = selectorRef.current;
     const cache = cacheRef.current;
-    if (cache && cache.store === store && cache.hasValue && Object.is(cache.lastSnap, snap)) {
+    if (
+      cache &&
+      cache.store === store &&
+      cache.hasValue &&
+      Object.is(cache.lastSnap, snap) &&
+      Object.is(cache.lastSelector, sel)
+    ) {
       return cache.lastValue;
     }
-    const nextValue = selectorRef.current(snap);
-    if (cache && cache.store === store && cache.hasValue && isEqualRef.current(cache.lastValue, nextValue)) {
+    const nextValue = sel(snap);
+    if (
+      cache &&
+      cache.store === store &&
+      cache.hasValue &&
+      isEqualRef.current(cache.lastValue, nextValue)
+    ) {
       cache.lastSnap = snap;
+      cache.lastSelector = sel;
       return cache.lastValue;
     }
     cacheRef.current = {
       store,
       hasValue: true,
       lastSnap: snap,
+      lastSelector: sel,
       lastValue: nextValue,
     };
     return nextValue;
