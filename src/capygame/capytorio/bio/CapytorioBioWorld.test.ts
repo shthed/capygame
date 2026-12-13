@@ -32,6 +32,7 @@ import {
   isCapytorioBioModelVariant,
 } from './render/CapytorioBioModels';
 import { CAPYTORIO_BIO_INDUSTRY_MODEL_VARIANTS } from './render/CapytorioBioIndustryModels';
+import { CAPYTORIO_BIO_FRONTIER_MODEL_VARIANTS } from './render/CapytorioBioFrontierModels';
 import { CapytorioMyceliumRenderer } from './render/CapytorioMyceliumRenderer';
 import { CapytorioBeeConstructionAnimator } from './render/CapytorioBeeConstructionAnimator';
 import {
@@ -50,6 +51,7 @@ import { CapytorioUniverseManager } from '../sim/CapytorioUniverseManager';
 import { CapytorioSpacePlatformEngine } from '../space/CapytorioSpacePlatformEngine';
 import { resetActiveCapytorioMapGenToDefault } from '../mapgen/CapytorioTerrainGen';
 import {
+  CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_WORLD_ORIGIN_X,
   CAPYTORIO_WORLD_ORIGIN_Z,
   getCapytorioItemMeta,
@@ -3799,6 +3801,235 @@ test('36. Living Bio-World Wave 3 (PR 1): 27 Industry, Nuclear/Fusion, Defense &
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('37. Living Bio-World Wave 4 (PR 2): 17 Space Age/Orbital models, 10 Bio Rail/Vehicle O(1) swaps, Penguin Mega-Dog tuxedo coat & exhaustive 112/112 coverage contract', async () => {
+  const expectedFrontierModels = [
+    // Space Age Planets (10)
+    'foundry',
+    'recycler',
+    'electromagnetic_plant',
+    'lightning_rod',
+    'lightning_collector',
+    'biochamber',
+    'agricultural_tower',
+    'biolab',
+    'captive_sausage_dog_kennel',
+    'cryogenic_plant',
+    // Orbital & Interplanetary Logistics (7)
+    'cargo_landing_pad',
+    'cargo_bay',
+    'landing_pad_unloading_bay',
+    'space_platform_hub',
+    'asteroid_collector',
+    'crusher',
+    'thruster',
+  ] as const;
+
+  assert.equal(expectedFrontierModels.length, 17);
+  assert.equal(CAPYTORIO_BIO_FRONTIER_MODEL_VARIANTS.size, 17);
+
+  const bbox = new THREE.Box3();
+  for (const id of expectedFrontierModels) {
+    assert.equal(isCapytorioBioModelVariant(id), true, `${id} registered as Bio model variant`);
+    assert.equal(isCapytorioBioDedicatedMeshKey(id), true, `${id} receives dedicated Bio meshKey`);
+    const model = createBioMachineModel(id);
+    assert.ok(model, `${id} builds non-null Bio 3D model`);
+
+    let meshCount = 0;
+    let totalVerts = 0;
+    model!.updateMatrixWorld(true);
+    model!.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        meshCount++;
+        const pos = mesh.geometry.getAttribute('position');
+        assert.ok(pos && pos.count > 0, `${id} mesh has vertices`);
+        totalVerts += pos.count;
+        for (let i = 0; i < pos.count; i++) {
+          assert.equal(Number.isFinite(pos.getX(i)), true, `${id} finite X`);
+          assert.equal(Number.isFinite(pos.getY(i)), true, `${id} finite Y`);
+          assert.equal(Number.isFinite(pos.getZ(i)), true, `${id} finite Z`);
+        }
+      }
+    });
+    assert.ok(meshCount >= 4, `${id} has rich multi-part procedural geometry (got ${meshCount})`);
+    assert.ok(totalVerts >= 80, `${id} has non-trivial vertex detail (got ${totalVerts})`);
+    bbox.setFromObject(model!);
+    assert.ok(bbox.min.y >= -0.35, `${id} sits grounded near y=0 (min.y=${bbox.min.y.toFixed(2)})`);
+    assert.ok(bbox.max.y > 0.35, `${id} has visible positive height (max.y=${bbox.max.y.toFixed(2)})`);
+
+    if (
+      id === 'foundry' ||
+      id === 'electromagnetic_plant' ||
+      id === 'biochamber' ||
+      id === 'cryogenic_plant' ||
+      id === 'crusher'
+    ) {
+      assert.ok(model!.userData.spinPart, `${id} exposes spinPart`);
+      assert.ok(model!.userData.statusLamp, `${id} exposes statusLamp`);
+    } else if (id === 'recycler') {
+      assert.ok(model!.userData.hearthMesh, 'recycler exposes hearthMesh for furnace batching');
+    } else if (id === 'agricultural_tower' || id === 'asteroid_collector') {
+      assert.ok(model!.userData.spinPart, `${id} exposes sweeping spinPart`);
+      assert.equal(model!.userData.isRadarDish, true, `${id} flags isRadarDish for continuous sweep`);
+    } else if (id === 'biolab') {
+      assert.ok(model!.userData.spinPart, 'biolab exposes spinPart');
+      assert.ok(model!.userData.labCoreMesh, 'biolab exposes labCoreMesh');
+      assert.ok(model!.userData.labRingA, 'biolab exposes labRingA');
+      assert.ok(model!.userData.labRingB, 'biolab exposes labRingB');
+    }
+  }
+
+  // Verify all 10 PR 2 Bio Rail & Vehicle O(1) theme swaps in CapytorioRailRenderer
+  const { CapytorioRailRenderer } = await import('../rail/CapytorioRailRenderer');
+  const railRenderer = new CapytorioRailRenderer();
+  const beltRenderer = new CapytorioSausageDogBeltRenderer();
+  try {
+    const r = railRenderer as unknown as Record<string, THREE.InstancedMesh>;
+    const swappedMeshKeys = [
+      'tieInstanced',
+      'railBarInstanced',
+      'viaductInstanced',
+      'rampInstanced',
+      'supportInstanced',
+      'stopInstanced',
+      'stopFrameInstanced',
+      'signalPostInstanced',
+      'signalLampInstanced',
+      'artilleryWagonInstanced',
+      'carInstanced',
+      'tankHullInstanced',
+      'tankTurretInstanced',
+      'spiderBodyInstanced',
+      'spiderLegInstanced',
+      'spiderFootInstanced',
+    ] as const;
+
+    const classicSnapshot = swappedMeshKeys.map((k) => ({
+      key: k,
+      geo: r[k].geometry,
+      mat: r[k].material,
+    }));
+
+    railRenderer.setVisualTheme('bio');
+    assert.equal(railRenderer.getVisualTheme(), 'bio');
+    for (const snap of classicSnapshot) {
+      const mesh = r[snap.key];
+      const changed = mesh.geometry !== snap.geo || mesh.material !== snap.mat;
+      assert.equal(changed, true, `Bio theme swaps geometry or material on ${snap.key}`);
+      // Verify finite Bio vertices on every swapped pool
+      const pos = mesh.geometry.getAttribute('position');
+      assert.ok(pos && pos.count > 0, `${snap.key} Bio geometry has vertices`);
+      for (let i = 0; i < pos.count; i++) {
+        assert.equal(Number.isFinite(pos.getX(i)), true, `${snap.key} finite Bio X`);
+        assert.equal(Number.isFinite(pos.getY(i)), true, `${snap.key} finite Bio Y`);
+        assert.equal(Number.isFinite(pos.getZ(i)), true, `${snap.key} finite Bio Z`);
+      }
+    }
+
+    // Revert back to classic and verify exact reference restoration
+    railRenderer.setVisualTheme('classic');
+    assert.equal(railRenderer.getVisualTheme(), 'classic');
+    for (const snap of classicSnapshot) {
+      assert.equal(r[snap.key].geometry, snap.geo, `Classic restores exact geometry on ${snap.key}`);
+      assert.equal(r[snap.key].material, snap.mat, `Classic restores exact material on ${snap.key}`);
+    }
+
+    // Bonus polish: Penguin World turbo_transport_belt Mega-Dog uses tuxedo-black coat + crimson collar!
+    const tmpColor = new THREE.Color();
+    const turboBelt = [
+      {
+        id: 7001,
+        type: 'belt',
+        variantItemId: 'turbo_transport_belt',
+        gx: 2,
+        gz: 2,
+        dir: 1,
+        craftProgress: 0,
+        fuelTimer: 0,
+        inputBuffer: {},
+        outputBuffer: {},
+        itemOnBelt: null,
+        beltProgress: 0,
+      },
+    ] as unknown as import('../sim/CapytorioFactoryEngine').CapytorioMachine[];
+    beltRenderer.sync({
+      machines: turboBelt,
+      topologyRevision: 11,
+      timeSec: 1.0,
+      getTerrainYAtTile: () => 0,
+      surfaceId: 'penguin_world',
+    });
+    const bodyInst = beltRenderer.root.children[0] as THREE.InstancedMesh;
+    bodyInst.getColorAt(0, tmpColor);
+    assert.equal(
+      tmpColor.getHex(),
+      0x111827,
+      'Penguin World turbo_transport_belt Mega-Dog renders with tuxedo-black arctic coat (0x111827)'
+    );
+    // Find collar instanced mesh (crimson collar 0xdc2626)
+    let foundCrimsonCollar = false;
+    beltRenderer.root.traverse((o) => {
+      if ((o as THREE.InstancedMesh).isInstancedMesh) {
+        const im = o as THREE.InstancedMesh;
+        if (im.count > 0 && im.instanceColor) {
+          im.getColorAt(0, tmpColor);
+          if (tmpColor.getHex() === 0xdc2626) foundCrimsonCollar = true;
+        }
+      }
+    });
+    assert.equal(
+      foundCrimsonCollar,
+      true,
+      'Penguin World turbo_transport_belt Mega-Dog wears crimson arctic collar (0xdc2626)'
+    );
+
+    // Exhaustive 112 / 112 Bio-World Coverage Contract Test!
+    const beltRendererVariants = new Set<string>([
+      'transport_belt',
+      'fast_transport_belt',
+      'express_transport_belt',
+      'turbo_transport_belt',
+    ]);
+    const fluidPipeRendererVariants = new Set<string>(['pipe', 'heat_pipe']);
+    const railRendererBioVariants = new Set<string>([
+      'rail',
+      'rail_ramp',
+      'rail_support',
+      'train_stop',
+      'rail_signal',
+      'rail_chain_signal',
+      'locomotive',
+      'cargo_wagon',
+      'fluid_wagon',
+      'artillery_wagon',
+      'car',
+      'tank',
+      'capytron',
+    ]);
+
+    const allVariants = Object.keys(CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE);
+    assert.ok(allVariants.length >= 112, `Expected at least 112 placeable variants, got ${allVariants.length}`);
+    const uncovered: string[] = [];
+    for (const vid of allVariants) {
+      const covered =
+        isCapytorioBioModelVariant(vid) ||
+        beltRendererVariants.has(vid) ||
+        fluidPipeRendererVariants.has(vid) ||
+        railRendererBioVariants.has(vid);
+      if (!covered) uncovered.push(vid);
+    }
+    assert.deepEqual(
+      uncovered,
+      [],
+      `100% Bio-World coverage contract violated — unskinned variants: ${uncovered.join(', ')}`
+    );
+  } finally {
+    railRenderer.dispose();
+    beltRenderer.dispose();
+  }
+});
+
 
 
 

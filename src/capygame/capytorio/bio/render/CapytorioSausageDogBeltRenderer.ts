@@ -168,6 +168,15 @@ function resolveBioBeltSurfacePalette(
     out.collarHex = baseCls.collarColorHex;
     return;
   }
+  if (
+    profile.surfaceId === 'penguin_world' &&
+    (variantItemId === 'turbo_transport_belt' || variantItemId === 'turbo_splitter')
+  ) {
+    // Tuxedo-black arctic Mega-Dog coat with crimson scarf/collar matching Penguin World belts
+    out.coatHex = 0x111827;
+    out.collarHex = 0xdc2626;
+    return;
+  }
   const isStandard =
     !baseCls.isMegaDualLane &&
     variantItemId !== 'fast_transport_belt' &&
