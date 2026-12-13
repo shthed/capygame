@@ -508,6 +508,25 @@ test('PR 1.4: Open Power Switch right-terminal copper wire gets right terminal n
   );
 });
 
+test('PR 2.1: Spatial-hash electric coverage matches exact supply bounds across negative/positive cells and prefers Landing Pad network (L-10)', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
 
+  // Negative-cell isolated pole cluster (-34, -20)
+  const negPole = engine.placeMachine('medium_electric_pole', -34, -20, 0).machine!;
+  const negAsm = engine.placeMachine('assembling_machine_1', -32, -20, 0).machine!;
+  // Overlapping zone: machine at (8, 0) is covered by Landing Pad (net 1: [-9..9]) AND an isolated pole at (12, 0) (net > 1)
+  const isoPole = engine.placeMachine('medium_electric_pole', 12, 0, 0).machine!;
+  engine.disconnectCircuitWireAt(12, 0, 0, 0, 'copper');
+  const overlapAsm = engine.placeMachine('assembling_machine_1', 8, 0, 0).machine!;
+  // Out-of-range machine in far positive cell
+  const farAsm = engine.placeMachine('assembling_machine_1', 64, 64, 0).machine!;
+  engine.step(0.05);
 
-
+  assert.ok(negPole.powerNetworkId && negPole.powerNetworkId > 1);
+  assert.equal(negAsm.powerNetworkId, negPole.powerNetworkId, 'Negative-cell machine must match negative-cell pole');
+  assert.notEqual(isoPole.powerNetworkId, 1, 'Disconnected pole at (12, 0) must be on its own network');
+  assert.equal(overlapAsm.powerNetworkId, 1, 'Machine covered by Landing Pad and isolated pole must prefer network 1');
+  assert.equal(farAsm.powerNetworkId, 0, 'Uncovered far machine must report powerNetworkId = 0');
+});

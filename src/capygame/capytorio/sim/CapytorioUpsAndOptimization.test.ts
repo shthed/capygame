@@ -11,6 +11,9 @@ import {
 import { CapytorioUniverseManager } from './CapytorioUniverseManager';
 import { CapytorioBackgroundSimBridge } from './CapytorioBackgroundSimBridge';
 import { CapytorioFactoryEngine } from './CapytorioFactoryEngine';
+import { computeCapytorioHeroPath } from './CapytorioHeroPathfinder';
+import { CapytorioSpoilageSystem } from './CapytorioSpoilageSystem';
+import { encodeQualityItemKey } from '../networks/CapytorioQualitySystem';
 import { CapytorioPlayController } from './CapytorioPlayController';
 import { SpatialHashGrid2D, packNumericTileKey } from '../../engine/SpatialHashGrid2D';
 import { PhysicsWorldBridge } from '../../engine/physics/PhysicsWorldBridge';
@@ -906,6 +909,35 @@ test('PR 1.1: Background planets advance their own independent day/night cycle i
     uni.dispose();
     resetActiveCapytorioMapGenToDefault();
   }
+});
+
+test('PR 2.1: Memoized quality & spoilage slot keys (S-9) and sub-quadratic hero LoS path smoothing (S-15)', () => {
+  // S-9: encodeQualityItemKey and spoilage container slot keys return exact stable memoized strings
+  assert.equal(encodeQualityItemKey('iron_plate', 'normal'), 'iron_plate');
+  assert.equal(encodeQualityItemKey('iron_plate', undefined), 'iron_plate');
+  assert.equal(encodeQualityItemKey('iron_plate', 'rare'), 'iron_plate@rare');
+  assert.equal(encodeQualityItemKey('iron_plate', 'legendary'), 'iron_plate@legendary');
+  assert.equal(CapytorioSpoilageSystem.chestSlotKey(42, 'yuzu_melon'), 'c:42:yuzu_melon');
+  assert.equal(CapytorioSpoilageSystem.siloSlotKey(7, 'agricultural_science_pack'), 'silo:7:agricultural_science_pack');
+  assert.equal(CapytorioSpoilageSystem.wagonSlotKey(3, 5, 'swamp_pup'), 'w:3:5:swamp_pup');
+
+  // S-15: Long winding path around a 36-tile barrier wall stays well within sub-quadratic tile-check budget
+  let tileChecks = 0;
+  const isBlocked = (gx: number, gz: number): boolean => {
+    tileChecks++;
+    // Vertical wall at gx=15 spanning gz=-18..+18
+    return gx === 15 && gz >= -18 && gz <= 18;
+  };
+  const outX = new Float32Array(256);
+  const outZ = new Float32Array(256);
+  const meta = { reachedUltimateGoal: false, hasMoreLegs: false, legGoalGx: 0, legGoalGz: 0 };
+  const wpCount = computeCapytorioHeroPath(0, 0, 30 * 2.5, 0, isBlocked, outX, outZ, 256, 2.5, meta);
+  assert.ok(wpCount >= 2 && wpCount < 15, `Smoothed path around wall should collapse to compact waypoints (got ${wpCount})`);
+  assert.equal(meta.reachedUltimateGoal, true, 'Hero pathfinder must reach goal around 36-tile wall');
+  assert.ok(
+    tileChecks < 25000,
+    `Sub-quadratic gallop+binary LoS smoothing must keep tile checks bounded (got ${tileChecks})`
+  );
 });
 
 

@@ -88,6 +88,14 @@ export interface GapBeltHeadTransferHooks {
   readonly wakeNeighborsAroundTile: (gx: number, gz: number, radius: number) => void;
   readonly wakeMachineAndNeighbors: (m: CapytorioMachine) => void;
   readonly allocBeltItemUid: () => number;
+  readonly onSpillHeadItem?: (
+    headTile: CapytorioMachine,
+    curve: CapytorioBeltCurveShape,
+    lane: 0 | 1,
+    item: CapytorioBeltItem,
+    tileBeltRate: number,
+    pushedFromBehind: boolean
+  ) => void;
 }
 
 export interface GapBeltStepResult {
@@ -156,6 +164,7 @@ export class GapTransportLineState {
   public readonly lane1 = new GapBeltLaneQueue();
 
   public tileCurves: CapytorioBeltCurveShape[] = [];
+  public tileDirs: Uint8Array;
   public tileArc0: Float64Array;
   public tileArc1: Float64Array;
   public tileStart0: Float64Array;
@@ -167,7 +176,8 @@ export class GapTransportLineState {
 
   /** True when the entire line is flat straight belts sharing one direction & uniform tierMult. */
   public isUniformStraight = false;
-  public uniformDir: CapytorioDirection = 0;
+  /** Direction (0..3) when uniform straight, or -1 for curved/multi-direction lines (NEW-4). */
+  public uniformDir: CapytorioDirection | -1 = -1;
   public uniformTierMult = 1.0;
   public lastStepBeltRateTilesPerSec = 0;
   public lastSimTimeSec = 0;
@@ -183,6 +193,7 @@ export class GapTransportLineState {
   constructor(tiles: CapytorioMachine[]) {
     this.tiles = tiles;
     const n = tiles.length;
+    this.tileDirs = new Uint8Array(n);
     this.tileArc0 = new Float64Array(n);
     this.tileArc1 = new Float64Array(n);
     this.tileStart0 = new Float64Array(n);
@@ -201,6 +212,18 @@ export class GapTransportLineState {
   ): void {
     const tiles = this.tiles;
     const n = tiles.length;
+    const prevInitialized = this.initialized;
+    let changed = !prevInitialized || this.tileCurves.length !== n;
+    if (this.tileArc0.length !== n) {
+      this.tileDirs = new Uint8Array(n);
+      this.tileArc0 = new Float64Array(n);
+      this.tileArc1 = new Float64Array(n);
+      this.tileStart0 = new Float64Array(n);
+      this.tileStart1 = new Float64Array(n);
+      this.tileEnd0 = new Float64Array(n);
+      this.tileEnd1 = new Float64Array(n);
+      changed = true;
+    }
     this.tileCurves.length = n;
     let s0 = 0;
     let s1 = 0;
@@ -211,9 +234,16 @@ export class GapTransportLineState {
     for (let i = 0; i < n; i++) {
       const m = tiles[i];
       const curve = getCurve(m);
+      if (this.tileCurves[i] !== curve || this.tileDirs[i] !== m.dir) {
+        changed = true;
+      }
       this.tileCurves[i] = curve;
+      this.tileDirs[i] = m.dir;
       const a0 = getBeltLaneArcMeters(curve, 0);
       const a1 = getBeltLaneArcMeters(curve, 1);
+      if (Math.abs(this.tileArc0[i] - a0) > 1e-6 || Math.abs(this.tileArc1[i] - a1) > 1e-6) {
+        changed = true;
+      }
       this.tileArc0[i] = a0;
       this.tileArc1[i] = a1;
       this.tileStart0[i] = s0;
@@ -230,14 +260,24 @@ export class GapTransportLineState {
         uniformStraight = false;
       }
     }
+    const nextUniformDir: CapytorioDirection | -1 = uniformStraight ? dir0 : -1;
+    if (
+      this.isUniformStraight !== uniformStraight ||
+      this.uniformDir !== nextUniformDir ||
+      Math.abs(this.uniformTierMult - tier0) > 1e-4
+    ) {
+      changed = true;
+    }
     this.totalArc0 = s0;
     this.totalArc1 = s1;
     this.isUniformStraight = uniformStraight;
-    this.uniformDir = dir0;
+    this.uniformDir = nextUniformDir;
     this.uniformTierMult = tier0;
     this.initialized = true;
-    this.dirtyFromExternal = true;
-    this.gpuUploadRev = (this.gpuUploadRev + 1) | 0;
+    if (changed) {
+      this.dirtyFromExternal = true;
+      this.gpuUploadRev = (this.gpuUploadRev + 1) | 0;
+    }
   }
 
   /**
@@ -266,9 +306,9 @@ export class GapTransportLineState {
 
   /**
    * Ingests all items from `tiles[0..N-1].beltItems` into the gap-encoded lane queues.
-   * Returns `false` if any item requires the per-tile legacy path (active sideGlide or edgeProgress).
+   * Returns `false` if any item requires the per-tile legacy path (active sideGlide or non-head edgeProgress).
    */
-  public ingestFromTiles(allocUid: () => number): boolean {
+  public ingestFromTiles(allocUid: () => number, allowHeadSpill = false): boolean {
     const tiles = this.tiles;
     const n = tiles.length;
     this.lane0.clear();
@@ -289,7 +329,7 @@ export class GapTransportLineState {
           this.dirtyFromExternal = true;
           return false;
         }
-        if ((it.edgeProgress ?? 0) > 1e-5) {
+        if ((it.edgeProgress ?? 0) > 1e-5 && !(allowHeadSpill && ti === 0)) {
           this.dirtyFromExternal = true;
           return false;
         }
@@ -526,6 +566,8 @@ function stepSingleGapLane(
   state: GapTransportLineState,
   lane: 0 | 1,
   stepM: number,
+  clampedDt: number,
+  effectiveRate: number,
   headMaxAllow: number,
   endFlush: number,
   simTimeSec: number,
@@ -552,14 +594,21 @@ function stepSingleGapLane(
   const frontTarget = hooks.getFrontTarget(headTile);
   const isContinuous = hooks.isContinuousFront(headTile);
   const frontCurve = hooks.getFrontCurve(headTile);
+  const canHeadSpill =
+    frontTarget === undefined &&
+    hooks.beltEndSpillEnabled &&
+    hooks.onSpillHeadItem !== undefined;
 
   // O(1) Fast Exit for completely backed-up / compressed lanes!
   const headItem = q.items[0]!;
+  const headHasEdge = (headItem.edgeProgress ?? 0) > 1e-5;
   const headCanTryTransfer =
-    frontTarget !== undefined &&
-    (isContinuous
-      ? headMaxAllow >= 0.999 && (q.gapsM[0] - stepM <= 0.005 * headArc)
-      : headMaxAllow >= endFlush - 0.005 && q.gapsM[0] - stepM <= (1.0 - (endFlush - 0.005)) * headArc);
+    (frontTarget !== undefined &&
+      (isContinuous
+        ? headMaxAllow >= 0.999 && q.gapsM[0] - stepM <= 0.005 * headArc
+        : headMaxAllow >= endFlush - 0.005 && q.gapsM[0] - stepM <= (1.0 - (endFlush - 0.005)) * headArc)) ||
+    (canHeadSpill && q.gapsM[0] - stepM <= 0.015 * headArc) ||
+    headHasEdge;
 
   if (q.gapsM[0] <= headMinS + 1e-7 && q.firstPosGapIdx >= count && !headCanTryTransfer) {
     let gpuDirty = false;
@@ -609,13 +658,17 @@ function stepSingleGapLane(
     movedFromIdx = q.firstPosGapIdx;
   }
 
-  // 2. Attempt head transfer out of tiles[0] into frontTarget BEFORE trailing gap compression
+  // 2. Attempt head transfer out of tiles[0] into frontTarget OR open-ended spill BEFORE trailing gap compression
   //    so newly promoted trailing items advance cleanly by at most `stepM` with zero double-advance.
   let activeCount = count;
+  let accepted = false;
   if (frontTarget) {
+    if (headHasEdge) {
+      headItem.edgeProgress = Math.max(0, (headItem.edgeProgress ?? 0) - clampedDt * 6.0);
+      moved = true;
+    }
     const curProg0 = 1.0 - q.gapsM[0] / headArc;
     const rawNextProg0 = 1.0 - rawNextS0 / headArc;
-    let accepted = false;
     if (isContinuous) {
       if (headMaxAllow >= 0.999 && (rawNextProg0 >= 1.0 || curProg0 >= 0.995)) {
         const frontArcMeters = getBeltLaneArcMeters(frontCurve, lane);
@@ -650,33 +703,66 @@ function stepSingleGapLane(
         sideRemainM
       );
     }
+  } else if (canHeadSpill) {
+    const curProg0 = 1.0 - q.gapsM[0] / headArc;
+    if (curProg0 >= 0.99) {
+      const pushedFromBehind =
+        count > 1 &&
+        q.tileIdx[1] === 0 &&
+        1.0 - (q.gapsM[0] + CAPYTORIO_BELT_ITEM_SPACING_M + q.gapsM[1]) / headArc >= 0.65;
+      const edgeRate = effectiveRate * (pushedFromBehind ? 3.2 : 2.1);
+      const nextEdge = (headItem.edgeProgress ?? 0) + clampedDt * edgeRate;
+      headItem.edgeProgress = nextEdge;
+      headItem.squish = 0;
+      moved = true;
+      gpuDirty = true;
+      if (nextEdge >= 1.0) {
+        hooks.onSpillHeadItem!(
+          headTile,
+          state.tileCurves[0] ?? 'straight',
+          lane,
+          headItem,
+          effectiveRate,
+          pushedFromBehind
+        );
+        accepted = true;
+      }
+    } else if (headHasEdge) {
+      headItem.edgeProgress = Math.max(0, (headItem.edgeProgress ?? 0) - clampedDt * 6.0);
+      moved = true;
+    }
+  } else if (headHasEdge) {
+    headItem.edgeProgress = Math.max(0, (headItem.edgeProgress ?? 0) - clampedDt * 6.0);
+    moved = true;
+  }
 
-    if (accepted) {
-      // Remove head item from its tile & pop from lane queue
-      const oldHeadTileIdx = q.tileIdx[0];
-      removeBeltItemFromTile(tiles[oldHeadTileIdx], headItem);
-      const poppedUid = headItem.uid ?? 0;
-      state.syncedUidSum = (state.syncedUidSum - poppedUid) | 0;
-      state.syncedUidXor ^= poppedUid;
-      const poppedS0 = q.gapsM[0];
-      const newCount = count - 1;
-      activeCount = newCount;
-      if (newCount > 0) {
-        let newHeadS = poppedS0 + CAPYTORIO_BELT_ITEM_SPACING_M + q.gapsM[1];
-        for (let i = 0; i < newCount; i++) {
-          q.items[i] = q.items[i + 1];
-          q.tileIdx[i] = q.tileIdx[i + 1];
-          q.movingFlag[i] = q.movingFlag[i + 1];
-          q.gapsM[i] = i === 0 ? newHeadS : q.gapsM[i + 1];
-        }
-        q.items[newCount] = null;
-        q.count = newCount;
-        q.recomputeFirstPosGap();
+  if (accepted) {
+    // Remove head item from its tile & pop from lane queue
+    const oldHeadTileIdx = q.tileIdx[0];
+    removeBeltItemFromTile(tiles[oldHeadTileIdx], headItem);
+    const poppedUid = headItem.uid ?? 0;
+    state.syncedUidSum = (state.syncedUidSum - poppedUid) | 0;
+    state.syncedUidXor ^= poppedUid;
+    const poppedS0 = q.gapsM[0];
+    const newCount = count - 1;
+    activeCount = newCount;
+    if (newCount > 0) {
+      let newHeadS = poppedS0 + CAPYTORIO_BELT_ITEM_SPACING_M + q.gapsM[1];
+      for (let i = 0; i < newCount; i++) {
+        q.items[i] = q.items[i + 1];
+        q.tileIdx[i] = q.tileIdx[i + 1];
+        q.movingFlag[i] = q.movingFlag[i + 1];
+        q.gapsM[i] = i === 0 ? newHeadS : q.gapsM[i + 1];
+      }
+      q.items[newCount] = null;
+      q.count = newCount;
+      q.recomputeFirstPosGap();
 
-        // Advance newly promoted head item by the remaining unspent stepM into the freed space
-        const remHeadStep = stepM - headAdvanceM;
-        if (remHeadStep > 1e-7) {
-          let afterMinS = 0;
+      // Advance newly promoted head item by the remaining unspent stepM into the freed space
+      const remHeadStep = stepM - headAdvanceM;
+      if (remHeadStep > 1e-7) {
+        let afterMinS = headMinS;
+        if (frontTarget) {
           if (!isContinuous) {
             const afterMax = hooks.computeSideLoadFeederLaneMax(
               frontTarget,
@@ -698,34 +784,35 @@ function stepSingleGapLane(
             const afterMax = lane === 0 ? _afterHeadLimitsScratch[0] : _afterHeadLimitsScratch[1];
             afterMinS = Math.max(0, (1.0 - afterMax) * headArc);
           }
-          const availAfter = Math.max(0, q.gapsM[0] - afterMinS);
-          const extraAdv = remHeadStep <= availAfter ? remHeadStep : availAfter;
-          q.gapsM[0] -= extraAdv;
-          remM = remHeadStep - extraAdv;
-          movedFromIdx = 0;
-        } else {
-          remM = 0;
         }
+        const availAfter = Math.max(0, q.gapsM[0] - afterMinS);
+        const extraAdv = remHeadStep <= availAfter ? remHeadStep : availAfter;
+        q.gapsM[0] -= extraAdv;
+        remM = remHeadStep - extraAdv;
+        movedFromIdx = 0;
       } else {
-        q.items[0] = null;
-        q.count = 0;
-        q.firstPosGapIdx = 0;
-        q.lastMovingCount = 0;
         remM = 0;
       }
-      // If frontTarget is in the same line (closed loop!), force re-ingest next tick so wrapped item joins tail
-      if (
-        frontTarget._simBeltLineIdx !== undefined &&
-        frontTarget._simBeltLineIdx === headTile._simBeltLineIdx
-      ) {
-        state.dirtyFromExternal = true;
-      }
-      transferredOut = true;
-      moved = true;
-      gpuDirty = true;
-      q.gpuAnchorSimTimeSec = simTimeSec;
-      hooks.wakeMachineAndNeighbors(headTile);
+    } else {
+      q.items[0] = null;
+      q.count = 0;
+      q.firstPosGapIdx = 0;
+      q.lastMovingCount = 0;
+      remM = 0;
     }
+    // If frontTarget is in the same line (closed loop!), force re-ingest next tick so wrapped item joins tail
+    if (
+      frontTarget &&
+      frontTarget._simBeltLineIdx !== undefined &&
+      frontTarget._simBeltLineIdx === headTile._simBeltLineIdx
+    ) {
+      state.dirtyFromExternal = true;
+    }
+    transferredOut = true;
+    moved = true;
+    gpuDirty = true;
+    q.gpuAnchorSimTimeSec = simTimeSec;
+    hooks.wakeMachineAndNeighbors(headTile);
   }
 
   // 3. Compress trailing positive gaps once with remaining `remM` (O(1) stops at first absorbing gap!)
@@ -846,20 +933,19 @@ export function stepGapEncodedTransportLine(
   }
 
   // Fast pre-check: ensureBeltTransportLines already guarantees uniform tierMult & slopeSpeedMult per line.
-  // Reject ticks with open-end spill, circuit disable, or active dog jams in a single tight pass.
+  // Reject ticks with circuit disable, active dog jams, or unhandled open-end spill in an O(tiles) pass (S-5, S-17).
   const headTile = tiles[0];
   const headTier = headTile.tierMult ?? 1.0;
   const headSlope = getSlopeSpeedMult(headTile);
-  if (hooks.beltEndSpillEnabled && !hooks.getFrontTarget(headTile)) {
+  const frontTarget = hooks.getFrontTarget(headTile);
+  const allowHeadSpill = !frontTarget && hooks.beltEndSpillEnabled && hooks.onSpillHeadItem !== undefined;
+  if (hooks.beltEndSpillEnabled && !frontTarget && !hooks.onSpillHeadItem) {
     state.markExternalMutation();
     _stepResultScratch.handled = false;
     return _stepResultScratch;
   }
 
   let totalTileItems = 0;
-  let tileUidSum = 0;
-  let tileUidXor = 0;
-  let missingUid = false;
   for (let i = 0; i < n; i++) {
     const m = tiles[i];
     if (m.circuitEnabled === false) {
@@ -872,36 +958,12 @@ export function stepGapEncodedTransportLine(
       _stepResultScratch.handled = false;
       return _stepResultScratch;
     }
-    const bi = m.beltItems;
-    const len = bi.length;
-    totalTileItems += len;
-    for (let k = 0; k < len; k++) {
-      const it = bi[k];
-      if (
-        it.sideGlideX !== undefined ||
-        it.sideGlideZ !== undefined ||
-        (it.edgeProgress ?? 0) > 1e-5
-      ) {
-        state.markExternalMutation();
-        _stepResultScratch.handled = false;
-        return _stepResultScratch;
-      }
-      const u = it.uid;
-      if (u === undefined) {
-        missingUid = true;
-      } else {
-        tileUidSum = (tileUidSum + u) | 0;
-        tileUidXor ^= u;
-      }
-    }
+    totalTileItems += m.beltItems.length;
   }
-  if (hasActiveDogs) {
-    const ft = hooks.getFrontTarget(headTile);
-    if (ft && isTileJammed(ft)) {
-      state.markExternalMutation();
-      _stepResultScratch.handled = false;
-      return _stepResultScratch;
-    }
+  if (hasActiveDogs && frontTarget && isTileJammed(frontTarget)) {
+    state.markExternalMutation();
+    _stepResultScratch.handled = false;
+    return _stepResultScratch;
   }
 
   // O(1) empty-line fast exit (zero ingest/lane work)
@@ -914,15 +976,10 @@ export function stepGapEncodedTransportLine(
     return _stepResultScratch;
   }
 
-  // Re-ingest whenever tiles were externally mutated (inserters, drills, splitters, direct edits)
-  const needsIngest =
-    state.dirtyFromExternal ||
-    missingUid ||
-    totalTileItems !== state.syncedItemTotal ||
-    tileUidSum !== state.syncedUidSum ||
-    tileUidXor !== state.syncedUidXor;
+  // Re-ingest only when explicitly marked externally mutated or tile item count changed (S-5)
+  const needsIngest = state.dirtyFromExternal || totalTileItems !== state.syncedItemTotal;
   if (needsIngest) {
-    if (!state.ingestFromTiles(hooks.allocBeltItemUid)) {
+    if (!state.ingestFromTiles(hooks.allocBeltItemUid, allowHeadSpill)) {
       _stepResultScratch.handled = false;
       return _stepResultScratch;
     }
@@ -952,6 +1009,8 @@ export function stepGapEncodedTransportLine(
     state,
     0,
     stepM,
+    clampedDt,
+    effectiveRate,
     _headLimitsScratch[0],
     _headLimitsScratch[2],
     simTimeSec,
@@ -965,6 +1024,8 @@ export function stepGapEncodedTransportLine(
     state,
     1,
     stepM,
+    clampedDt,
+    effectiveRate,
     _headLimitsScratch[1],
     _headLimitsScratch[3],
     simTimeSec,

@@ -219,16 +219,63 @@ export class CapytorioSpoilageSystem {
     rec.data = nextData;
   }
 
+  private static readonly chestKeyCache = new Map<number, Map<string, string>>();
+  private static readonly siloKeyCache = new Map<number, Map<string, string>>();
+  private static readonly wagonKeyCache = new Map<number, Map<string, string>>();
+
   public static chestSlotKey(machineId: number, itemKey: string): string {
-    return `c:${machineId}:${itemKey}`;
+    if (CapytorioSpoilageSystem.chestKeyCache.size > 4096) {
+      CapytorioSpoilageSystem.chestKeyCache.clear();
+    }
+    let inner = CapytorioSpoilageSystem.chestKeyCache.get(machineId);
+    if (!inner) {
+      inner = new Map<string, string>();
+      CapytorioSpoilageSystem.chestKeyCache.set(machineId, inner);
+    }
+    let key = inner.get(itemKey);
+    if (key === undefined) {
+      key = `c:${machineId}:${itemKey}`;
+      inner.set(itemKey, key);
+    }
+    return key;
   }
 
   public static siloSlotKey(machineId: number, itemKey: string): string {
-    return `silo:${machineId}:${itemKey}`;
+    if (CapytorioSpoilageSystem.siloKeyCache.size > 1024) {
+      CapytorioSpoilageSystem.siloKeyCache.clear();
+    }
+    let inner = CapytorioSpoilageSystem.siloKeyCache.get(machineId);
+    if (!inner) {
+      inner = new Map<string, string>();
+      CapytorioSpoilageSystem.siloKeyCache.set(machineId, inner);
+    }
+    let key = inner.get(itemKey);
+    if (key === undefined) {
+      key = `silo:${machineId}:${itemKey}`;
+      inner.set(itemKey, key);
+    }
+    return key;
   }
 
   public static wagonSlotKey(trainId: number, carId: number, itemKey: string): string {
-    return `w:${trainId}:${carId}:${itemKey}`;
+    if (carId < 0 || carId > 0xffff) {
+      return `w:${trainId}:${carId}:${itemKey}`;
+    }
+    if (CapytorioSpoilageSystem.wagonKeyCache.size > 2048) {
+      CapytorioSpoilageSystem.wagonKeyCache.clear();
+    }
+    const pairKey = trainId * 65536 + (carId & 0xffff);
+    let inner = CapytorioSpoilageSystem.wagonKeyCache.get(pairKey);
+    if (!inner) {
+      inner = new Map<string, string>();
+      CapytorioSpoilageSystem.wagonKeyCache.set(pairKey, inner);
+    }
+    let key = inner.get(itemKey);
+    if (key === undefined) {
+      key = `w:${trainId}:${carId}:${itemKey}`;
+      inner.set(itemKey, key);
+    }
+    return key;
   }
 
   /**
@@ -694,7 +741,8 @@ export class CapytorioSpoilageSystem {
     heroGz: number,
     wagons: readonly CapytorioSpoilageWagonRef[] | null,
     botNet: CapytorioSpoilageBotNetRef | null,
-    onHatchEgg: CapytorioSpoilageEggHatchCallback
+    onHatchEgg: CapytorioSpoilageEggHatchCallback,
+    onBeltTileMutated?: (tile: CapytorioSpoilageMachineRef) => void
   ): void {
     if (!Number.isFinite(dtSec) || dtSec <= 0) return;
 
@@ -727,7 +775,7 @@ export class CapytorioSpoilageSystem {
       this.sawSpoilableThisStep = false;
       const arr = machines as readonly CapytorioSpoilageMachineRef[];
       for (let i = s; i < arr.length; i += 8) {
-        this.stepSingleMachine(arr[i], sliceDt, false, onHatchEgg);
+        this.stepSingleMachine(arr[i], sliceDt, false, onHatchEgg, onBeltTileMutated);
       }
       if (wagons && wagons.length > 0) {
         for (let wi = 0; wi < wagons.length; wi++) {
@@ -781,17 +829,23 @@ export class CapytorioSpoilageSystem {
       }
       if (uniformDt) {
         for (let i = 0; i < arr.length; i++) {
-          this.stepSingleMachine(arr[i], dt0, trackLiveMachines, onHatchEgg);
+          this.stepSingleMachine(arr[i], dt0, trackLiveMachines, onHatchEgg, onBeltTileMutated);
         }
       } else {
         for (let i = 0; i < arr.length; i++) {
-          this.stepSingleMachine(arr[i], this.sliceAccumDt[i & 7], trackLiveMachines, onHatchEgg);
+          this.stepSingleMachine(
+            arr[i],
+            this.sliceAccumDt[i & 7],
+            trackLiveMachines,
+            onHatchEgg,
+            onBeltTileMutated
+          );
         }
       }
     } else {
       const flushDt = Math.max(dtSec, this.sliceAccumDt[0]);
       for (const m of machines) {
-        this.stepSingleMachine(m, flushDt, trackLiveMachines, onHatchEgg);
+        this.stepSingleMachine(m, flushDt, trackLiveMachines, onHatchEgg, onBeltTileMutated);
       }
     }
     this.sliceAccumDt.fill(0);
@@ -1036,7 +1090,8 @@ export class CapytorioSpoilageSystem {
     m: CapytorioSpoilageMachineRef,
     dtSec: number,
     trackLiveMachines: boolean,
-    onHatchEgg: CapytorioSpoilageEggHatchCallback
+    onHatchEgg: CapytorioSpoilageEggHatchCallback,
+    onBeltTileMutated?: (tile: CapytorioSpoilageMachineRef) => void
   ): void {
     if (trackLiveMachines) {
       _liveMachineIdsScratch.add(m.id);
@@ -1044,7 +1099,7 @@ export class CapytorioSpoilageSystem {
 
     // 1. Belts (direct per-item spoilage01)
     if (m.beltItems && m.beltItems.length > 0) {
-      this.stepBeltItems(m, dtSec, onHatchEgg);
+      this.stepBeltItems(m, dtSec, onHatchEgg, onBeltTileMutated);
     }
 
     // Belts/tunnels/splitters never store items in inputBuffer/outputBuffer
@@ -1151,7 +1206,8 @@ export class CapytorioSpoilageSystem {
   private stepBeltItems(
     belt: CapytorioSpoilageMachineRef,
     dt: number,
-    onHatchEgg: CapytorioSpoilageEggHatchCallback
+    onHatchEgg: CapytorioSpoilageEggHatchCallback,
+    onBeltTileMutated?: (tile: CapytorioSpoilageMachineRef) => void
   ): void {
     const items = belt.beltItems!;
     for (let bi = items.length - 1; bi >= 0; bi--) {
@@ -1185,8 +1241,10 @@ export class CapytorioSpoilageSystem {
           bItem.stackCount = hatch.spoilageRemainder > 1 ? hatch.spoilageRemainder : undefined;
           bItem.quality = undefined;
           bItem.spoilage01 = undefined;
+          onBeltTileMutated?.(belt);
         } else {
           items.splice(bi, 1);
+          onBeltTileMutated?.(belt);
         }
         this.recordEvent({
           location: 'belt',
@@ -1200,6 +1258,7 @@ export class CapytorioSpoilageSystem {
         const resultId: CapytorioItemId = meta.spoilResult ?? 'spoilage';
         bItem.item = encodeQualityItemKey(resultId, quality);
         bItem.spoilage01 = undefined;
+        onBeltTileMutated?.(belt);
         this.recordEvent({
           location: 'belt',
           machineId: belt.id,

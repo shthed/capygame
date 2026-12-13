@@ -499,6 +499,7 @@ export class CapytorioGpuBeltItemRenderer {
       const gap = line.gap;
       const tiles = line.tiles;
       const dir = gap.uniformDir;
+      if (dir === -1) continue;
       const fwdDx = DIR_DX[dir];
       const fwdDz = DIR_DZ[dir];
       const rightDx = -fwdDz;

@@ -462,18 +462,34 @@ function isGridLineWalkable(
   const pad = 0.42;
   let prevGx = Math.round(x0);
   let prevGz = Math.round(z0);
+  let lastGx = 0x7fffffff;
+  let lastGz = 0x7fffffff;
+  let lastGxMin = 0x7fffffff;
+  let lastGxMax = 0x7fffffff;
+  let lastGzMin = 0x7fffffff;
+  let lastGzMax = 0x7fffffff;
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
     const fx = x0 + dx * t;
     const fz = z0 + dz * t;
     const gx = Math.round(fx);
     const gz = Math.round(fz);
-    if (isTileBlocked(gx, gz)) return false;
     // Check both cardinal AND diagonal sub-tile clearance corners so smoothing never grazes a building or cliff corner
     const gxMin = Math.round(fx - pad);
     const gxMax = Math.round(fx + pad);
     const gzMin = Math.round(fz - pad);
     const gzMax = Math.round(fz + pad);
+    if (
+      gx === lastGx &&
+      gz === lastGz &&
+      gxMin === lastGxMin &&
+      gxMax === lastGxMax &&
+      gzMin === lastGzMin &&
+      gzMax === lastGzMax
+    ) {
+      continue;
+    }
+    if (isTileBlocked(gx, gz)) return false;
     if (
       (gxMin !== gx && isTileBlocked(gxMin, gz)) ||
       (gxMax !== gx && isTileBlocked(gxMax, gz)) ||
@@ -493,6 +509,12 @@ function isGridLineWalkable(
     }
     prevGx = gx;
     prevGz = gz;
+    lastGx = gx;
+    lastGz = gz;
+    lastGxMin = gxMin;
+    lastGxMax = gxMax;
+    lastGzMin = gzMin;
+    lastGzMax = gzMax;
   }
   return true;
 }
@@ -718,25 +740,42 @@ function runFineAStarLeg(
     return setFineLegResult(0, reachedGoal);
   }
 
-  // Line-of-sight greedy smoothing so open spans become crisp straight runs
+  // Line-of-sight greedy smoothing so open spans become crisp straight runs (S-15: O(N log N) gallop + binary search)
   const cap = Math.min(maxWaypoints, outX.length, outZ.length, HERO_PATH_MAX_WAYPOINTS);
   let smoothCount = 0;
   let anchor = 0;
   while (anchor < rawLen - 1 && smoothCount < cap) {
     let furthest = anchor + 1;
-    for (let probe = rawLen - 1; probe > anchor + 1; probe--) {
-      if (
-        isGridLineWalkable(
-          _rawGx[anchor],
-          _rawGz[anchor],
-          _rawGx[probe],
-          _rawGz[probe],
-          isTileBlocked
-        )
-      ) {
-        furthest = probe;
-        break;
+    const ax = _rawGx[anchor];
+    const az = _rawGz[anchor];
+    if (
+      rawLen - 1 > anchor + 1 &&
+      isGridLineWalkable(ax, az, _rawGx[rawLen - 1], _rawGz[rawLen - 1], isTileBlocked)
+    ) {
+      furthest = rawLen - 1;
+    } else if (anchor + 2 < rawLen) {
+      // Exponential gallop forward to bracket the furthest directly visible waypoint
+      let lo = anchor + 1;
+      let step = 1;
+      while (lo + step < rawLen) {
+        const probe = lo + step;
+        if (isGridLineWalkable(ax, az, _rawGx[probe], _rawGz[probe], isTileBlocked)) {
+          lo = probe;
+          step <<= 1;
+        } else {
+          break;
+        }
       }
+      let hi = Math.min(rawLen - 1, lo + step);
+      while (lo + 1 < hi) {
+        const mid = (lo + hi) >> 1;
+        if (isGridLineWalkable(ax, az, _rawGx[mid], _rawGz[mid], isTileBlocked)) {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      furthest = lo;
     }
     _smoothIdx[smoothCount] = furthest;
     smoothCount += 1;
