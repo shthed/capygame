@@ -7,20 +7,14 @@
 // Zero Three.js dependencies — 100% unit-testable via node:test.
 
 import {
-  CAPYTORIO_LANDING_PAD_GX,
-  CAPYTORIO_LANDING_PAD_GZ,
   RECIPE_BY_ID,
   TECH_BY_ID,
-  isCapytorioStorageChest,
   type CapytorioItemId,
-  type CapytorioRecipeId,
   type CapytorioTechId,
 } from '../core/CapytorioData';
 import type { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
-import { isCapytorioWaterTerrain, sampleCapytorioTerrain } from '../mapgen/CapytorioTerrainGen';
 import {
   computeMachineSizeForDir,
-  isRectAvailable,
   tileKey,
   withTutorialFreeBuild,
   type GridCoord,
@@ -28,7 +22,6 @@ import {
   type PlannedCopyPasteModule,
   type PlannedMachineBuild,
   type PlannedPipeDrag,
-  type StarterResourceType,
 } from './CapytorioTutorialSpatialCore';
 import { isCapytorioMachineSolid } from '../../engine/SurfaceCollisionMath';
 import {
@@ -38,10 +31,8 @@ import {
   TutorialSmartPipeExecutor,
   TutorialUndoJournal,
   collectUpcomingPlannedSolidKeys,
-  computeRawMaterialsForItem,
   computeTutorialActionCooldownDt,
   computeTutorialReadingHoldSec,
-  findPocketCraftRecipe,
   isComplexTutorialMachineType,
   isValidStarterTutorialSpeed,
   placePlannedMachineOnEngine,
@@ -129,43 +120,6 @@ const SCIENCE_PREREQ_LABELS: Readonly<Record<string, string>> = {
   rocket_fuel: 'Rocket Fuel (R+G+B)',
   rocket_silo: 'Rocket Silo (R+G+B+P+Y)',
 };
-
-const SALVAGE_ITEMS: readonly CapytorioItemId[] = [
-  'lab',
-  'assembling_machine_1',
-  'assembling_machine_2',
-  'oil_refinery',
-  'chemical_plant',
-  'pumpjack',
-  'offshore_pump',
-  'pipe',
-  'pipe_to_ground',
-  'long_handed_inserter',
-  'inserter',
-  'transport_belt',
-  'underground_belt',
-  'electric_mining_drill',
-  'stone_furnace',
-  'electric_furnace',
-  'small_electric_pole',
-  'medium_electric_pole',
-  'big_electric_pole',
-  'substation',
-  'iron_plate',
-  'copper_plate',
-  'steel_plate',
-  'iron_gear_wheel',
-  'electronic_circuit',
-  'copper_cable',
-  'stone_brick',
-  'stone',
-  'wood',
-  'coal',
-];
-
-function findRecipeProducingItem(itemId: CapytorioItemId): CapytorioRecipeId | null {
-  return findPocketCraftRecipe(itemId);
-}
 
 import {
   planSpineStage1ScienceForEngine,
@@ -268,14 +222,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   private targetBeacon: StarterTutorialTargetBeacon | null = null;
 
   private verifyElapsed: number = 0;
-  private rawWaitElapsedSec: number = 0;
   private actionCooldown: number = 0;
   private readHoldSec: number = 0;
-  private activeRawBatchTarget: {
-    rawItem: 'iron_plate' | 'copper_plate' | 'stone' | 'wood' | 'steel_plate' | 'stone_brick';
-    targetCount: number;
-  } | null = null;
-  private helperSteelFurnacesPlaced: number = 0;
 
   // Counters & UI captions
   private actionDetail: string = '';
@@ -286,6 +234,11 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   private machinesPlaced: number = 0;
   private oreHandMined: number = 0;
   private snapshotEmitTimer: number = 0;
+  private cachedDynamicPlan: ScienceTutorialPlan | null = null;
+  private cachedDynamicPhaseTitles: string[] = [];
+  private cachedSnapshotPlan: ScienceTutorialPlan | null = null;
+  private cachedSnapshotKey: string = '';
+  private cachedSnapshot: StarterTutorialSnapshot | null = null;
   private observedRedDelivered: boolean = false;
   private observedGreenDelivered: boolean = false;
   private observedMilitaryDelivered: boolean = false;
@@ -379,8 +332,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.blockedReason = null;
     this.autoQueuePrereqsRequested = false;
     this.lastQueuedPrereqId = null;
-    this.rawWaitElapsedSec = 0;
-    this.helperSteelFurnacesPlaced = 0;
+    this.cachedSnapshot = null;
+    this.cachedSnapshotKey = '';
     this.undoJournal.reset();
     this.beltExecutor.reset();
     this.pipeExecutor.reset();
@@ -805,45 +758,6 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     return anchors;
   }
 
-  private enterMilitaryTechGateOnly(): void {
-    if (this.labAnchors.length === 0) {
-      this.labAnchors = this.collectExistingLabAnchors();
-    }
-    this.stage = 'await_military_tech';
-    this.autoQueuePrereqsRequested = false;
-    this.lastQueuedPrereqId = null;
-    this.undoJournal.reset();
-    this.plan = {
-      stage: 'red_green_labs',
-      phases: [
-        {
-          id: 'science_military_gate',
-          title: 'Unlock Military Science Techs',
-          summary:
-            'Research Stone Wall, Military, Steel Processing, Military 2, and Military Science Pack at your own pace before building the Military Science wing.',
-          actions: [
-            {
-              kind: 'await_military_tech',
-              label: 'Awaiting Military Science unlock to build Military Science wing',
-              requiredTechs: MILITARY_SCIENCE_PREREQ_TECHS,
-              thought:
-                'Red & Green Science are already feeding your Labs. Research the Military prerequisites in Tech (T) or click Queue Prereqs to auto-step through them.',
-            },
-          ],
-        },
-      ],
-      labAnchors: this.labAnchors,
-      labStampBounds: null,
-      labMilitaryPort: this.labMilitaryPort,
-      labBluePort: this.labBluePort,
-      powerNodes: [],
-      targetRatesPerMin: { red: 12, green: 10, military: 12, blue: 5 },
-    };
-    this.phaseIndex = 0;
-    this.actionIndex = 0;
-    this.prepareCurrentAction(true);
-  }
-
   private beginMilitaryStage(): void {
     if (this.labAnchors.length === 0) {
       this.labAnchors = this.collectExistingLabAnchors();
@@ -879,46 +793,6 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     );
   }
 
-  private enterOilGatheringTechGate(): void {
-    if (this.labAnchors.length === 0) {
-      this.labAnchors = this.collectExistingLabAnchors();
-    }
-    this.stage = 'await_oil_gathering_tech';
-    this.autoQueuePrereqsRequested = false;
-    this.lastQueuedPrereqId = null;
-    this.undoJournal.reset();
-    this.plan = {
-      stage: 'oil_gathering_pumpjack',
-      phases: [
-        {
-          id: 'science_oil_gathering_gate',
-          title: 'Unlock Oil Gathering Techs',
-          summary:
-            'Research Automation 2, Engine, Fluid Handling, and Oil Gathering to unlock the Pumpjack for Crude Oil extraction.',
-          actions: [
-            {
-              kind: 'await_oil_gathering_tech',
-              gateStage: 'oil_gathering',
-              label: 'Awaiting Oil Gathering unlock to place Crude Oil Pumpjack',
-              requiredTechs: BLUE_OIL_GATHERING_PREREQ_TECHS,
-              thought:
-                'Oil Gathering unlocks Pumpjacks — pumping Crude Oil will automatically trigger Factorio 2.1 Oil Processing. Research at your own pace in Tech (T) or click Queue Prereqs.',
-            },
-          ],
-        },
-      ],
-      labAnchors: this.labAnchors,
-      labStampBounds: null,
-      labMilitaryPort: this.labMilitaryPort,
-      labBluePort: this.labBluePort,
-      powerNodes: [],
-      targetRatesPerMin: { red: 12, green: 10, military: 12, blue: 5 },
-    };
-    this.phaseIndex = 0;
-    this.actionIndex = 0;
-    this.prepareCurrentAction(true);
-  }
-
   private beginOilGatheringStage(): void {
     if (this.labAnchors.length === 0) {
       this.labAnchors = this.collectExistingLabAnchors();
@@ -943,46 +817,6 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       this.computeGlobalPhaseIndex(),
       res.plan.phases[0]?.title ?? 'Tap Crude Oil & Trigger Oil Processing'
     );
-  }
-
-  private enterBlueScienceTechGate(): void {
-    if (this.labAnchors.length === 0) {
-      this.labAnchors = this.collectExistingLabAnchors();
-    }
-    this.stage = 'await_blue_science_tech';
-    this.autoQueuePrereqsRequested = false;
-    this.lastQueuedPrereqId = null;
-    this.undoJournal.reset();
-    this.plan = {
-      stage: 'blue_science_wing',
-      phases: [
-        {
-          id: 'science_blue_tech_gate',
-          title: 'Unlock Chemical Science Techs',
-          summary:
-            'Research Sulfur Processing, Plastics, Advanced Circuits, and Chemical Science Pack before automating Blue Science.',
-          actions: [
-            {
-              kind: 'await_blue_science_tech',
-              gateStage: 'chemical_science',
-              label: 'Awaiting Chemical Science unlock to build Oil Refinery & Blue Science wing',
-              requiredTechs: BLUE_SCIENCE_PREREQ_TECHS,
-              thought:
-                'Oil Processing is unlocked! Research Sulfur, Plastics, Advanced Circuits, and Chemical Science in Tech (T) or click Queue Prereqs.',
-            },
-          ],
-        },
-      ],
-      labAnchors: this.labAnchors,
-      labStampBounds: null,
-      labMilitaryPort: this.labMilitaryPort,
-      labBluePort: this.labBluePort,
-      powerNodes: [],
-      targetRatesPerMin: { red: 12, green: 10, military: 12, blue: 5 },
-    };
-    this.phaseIndex = 0;
-    this.actionIndex = 0;
-    this.prepareCurrentAction(true);
   }
 
   private beginBlueScienceStage(): void {
@@ -1012,41 +846,6 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     );
   }
 
-  private enterPurpleScienceTechGate(): void {
-    this.stage = 'await_purple_science_tech';
-    this.labAnchors = this.collectExistingLabAnchors();
-    this.plan = {
-      stage: 'purple_science_wing',
-      phases: [
-        {
-          id: 'purple_science_tech_gate',
-          title: 'Unlock Production (Purple) Science Techs',
-          summary:
-            'Research Railway, Electric Furnace, Productivity Module, and Production Science Pack (or tap Queue Prereqs).',
-          actions: [
-            {
-              kind: 'await_purple_science_tech',
-              gateStage: 'production_science',
-              label: 'Research Production (Purple) Science Techs',
-              requiredTechs: PURPLE_SCIENCE_PREREQ_TECHS,
-              thought:
-                'Production Science combines Rails, Electric Furnaces, and Productivity Modules — once unlocked, we build all 4 bays along your dual-sided spine!',
-            },
-          ],
-        },
-      ],
-      labAnchors: this.labAnchors,
-      labStampBounds: null,
-      labMilitaryPort: this.labMilitaryPort,
-      labBluePort: this.labBluePort,
-      powerNodes: [],
-      targetRatesPerMin: { red: 30, green: 30, military: 15, blue: 15, purple: 9 },
-    };
-    this.phaseIndex = 0;
-    this.actionIndex = 0;
-    this.prepareCurrentAction(true);
-  }
-
   private beginPurpleScienceStage(): void {
     if (this.labAnchors.length === 0) this.labAnchors = this.collectExistingLabAnchors();
     const res = planProductionScienceStageForEngine(this.engine, this.labAnchors);
@@ -1071,41 +870,6 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     );
   }
 
-  private enterYellowScienceTechGate(): void {
-    this.stage = 'await_yellow_science_tech';
-    this.labAnchors = this.collectExistingLabAnchors();
-    this.plan = {
-      stage: 'yellow_science_wing',
-      phases: [
-        {
-          id: 'yellow_science_tech_gate',
-          title: 'Unlock Utility (Yellow) Science Techs',
-          summary:
-            'Research Advanced Oil, Lubricant, Battery, Electric Engine, Robotics, Processing Unit, LDS, and Utility Science Pack.',
-          actions: [
-            {
-              kind: 'await_yellow_science_tech',
-              gateStage: 'utility_science',
-              label: 'Research Utility (Yellow) Science Techs',
-              requiredTechs: YELLOW_SCIENCE_PREREQ_TECHS,
-              thought:
-                'Utility Science unlocks Rocket Silo, Beeports, and Space Age exploration — we keep Lubricant and Sulfuric Acid strictly non-mixing along your spine!',
-            },
-          ],
-        },
-      ],
-      labAnchors: this.labAnchors,
-      labStampBounds: null,
-      labMilitaryPort: this.labMilitaryPort,
-      labBluePort: this.labBluePort,
-      powerNodes: [],
-      targetRatesPerMin: { red: 30, green: 30, military: 15, blue: 15, purple: 9, yellow: 9 },
-    };
-    this.phaseIndex = 0;
-    this.actionIndex = 0;
-    this.prepareCurrentAction(true);
-  }
-
   private beginYellowScienceStage(): void {
     if (this.labAnchors.length === 0) this.labAnchors = this.collectExistingLabAnchors();
     const res = planUtilityScienceStageForEngine(this.engine, this.labAnchors);
@@ -1128,40 +892,6 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       this.computeGlobalPhaseIndex(),
       res.plan.phases[0]?.title ?? 'Build Utility (Yellow) Science'
     );
-  }
-
-  private enterSpaceScienceTechGate(): void {
-    this.stage = 'await_space_science_tech';
-    this.labAnchors = this.collectExistingLabAnchors();
-    this.plan = {
-      stage: 'space_science_wing',
-      phases: [
-        {
-          id: 'space_science_tech_gate',
-          title: 'Unlock Rocket Silo & Space Science Techs',
-          summary: 'Research Rocket Fuel and Rocket Silo to launch your first Space Platform.',
-          actions: [
-            {
-              kind: 'await_space_science_tech',
-              gateStage: 'space_science',
-              label: 'Research Rocket Fuel & Rocket Silo',
-              requiredTechs: SPACE_SCIENCE_PREREQ_TECHS,
-              thought:
-                'Once Rocket Silo is unlocked, we build a 9x9 Rocket Silo, 8x8 Cargo Landing Pad + Unloading Bay, launch a Space Platform Starter Pack, and craft White Science in zero gravity!',
-            },
-          ],
-        },
-      ],
-      labAnchors: this.labAnchors,
-      labStampBounds: null,
-      labMilitaryPort: this.labMilitaryPort,
-      labBluePort: this.labBluePort,
-      powerNodes: [],
-      targetRatesPerMin: { red: 30, green: 30, military: 15, blue: 15, purple: 9, yellow: 9, space: 15 },
-    };
-    this.phaseIndex = 0;
-    this.actionIndex = 0;
-    this.prepareCurrentAction(true);
   }
 
   private beginSpaceScienceStage(): void {
@@ -1398,7 +1128,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.orbitalLaunchFinished = false;
     this.orbitalLaunchError = null;
     this.orbitalLaunchSeq++;
-    this.rawWaitElapsedSec = 0;
+    this.cachedSnapshot = null;
+    this.cachedSnapshotKey = '';
     this.clearWalk();
     this.targetBeacon = null;
     this.emitSnapshot();
@@ -1863,324 +1594,10 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     );
   }
 
-  // ============================================================================
-  // Salvage, Recursive Pocket-Crafting & Raw Material Acquisition
-  // ============================================================================
-
-  private salvageFromUfoAndChests(priorityItems: readonly CapytorioItemId[] = SALVAGE_ITEMS): number {
-    let gained = 0;
-    for (let i = 0; i < priorityItems.length; i++) {
-      const id = priorityItems[i];
-      const taken = this.engine.takeLandingPadItemsToPocket(id);
-      if (taken > 0) {
-        gained += taken;
-        this.machinesFromUfo += taken;
-      }
-    }
-    // Also draw surplus supplies from existing Starter Factory chests (leaving a small buffer so the Starter Mall keeps running)
-    for (const m of this.engine.machines.values()) {
-      if (!isCapytorioStorageChest(m)) continue;
-      for (let j = 0; j < priorityItems.length; j++) {
-        const id = priorityItems[j];
-        const avail = m.outputBuffer[id] ?? 0;
-        const keepBuffer =
-          id === 'iron_gear_wheel' || id === 'transport_belt' || id === 'inserter' ? 4 : 2;
-        if (avail > keepBuffer && this.engine.getPocketItemCount(id) < 32) {
-          const take = Math.min(avail - keepBuffer, 16);
-          m.outputBuffer[id] = avail - take;
-          if (m.outputBuffer[id]! <= 0) delete m.outputBuffer[id];
-          this.engine.addPocketItem(id, take);
-          gained += take;
-        }
-      }
-    }
-    return gained;
-  }
-
   private stepEnsurePocketItem(_targetItem: CapytorioItemId, _needCount: number = 1): boolean {
     // Tutorial rule: autopilot tutorials always run in scoped Free Build Mode — zero crafting,
     // zero UFO salvage, and zero dependency on starter items or Starter smelter plates.
     return true;
-  }
-
-  private findNearestResourceTile(resource: StarterResourceType, maxRadius: number = 140): GridCoord | null {
-    const hero = this.getHeroGridTile();
-    for (let r = 0; r <= maxRadius; r++) {
-      const step = r > 32 ? 2 : 1;
-      for (let dx = -r; dx <= r; dx += step) {
-        for (const dz of r === 0 ? [0] : [-r, r]) {
-          const gx = hero.gx + dx;
-          const gz = hero.gz + dz;
-          if (isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz))) continue;
-          const live = this.engine.getResourceAt(gx, gz);
-          if (live && live.resource === resource && live.richness > 0 && !this.engine.getMachineAt(gx, gz)) {
-            return { gx, gz };
-          }
-        }
-      }
-      for (let dz = -r + 1; dz <= r - 1; dz += step) {
-        for (const dx of [-r, r]) {
-          const gx = hero.gx + dx;
-          const gz = hero.gz + dz;
-          if (isCapytorioWaterTerrain(sampleCapytorioTerrain(gx, gz))) continue;
-          const live = this.engine.getResourceAt(gx, gz);
-          if (live && live.resource === resource && live.richness > 0 && !this.engine.getMachineAt(gx, gz)) {
-            return { gx, gz };
-          }
-        }
-      }
-    }
-    return null;
-  }
-
-  private findNearestTreeTile(maxRadius: number = 96): GridCoord | null {
-    const hero = this.getHeroGridTile();
-    for (let r = 1; r <= maxRadius; r++) {
-      for (let dx = -r; dx <= r; dx++) {
-        for (const dz of [-r, r]) {
-          if (this.engine.hasTreeAt(hero.gx + dx, hero.gz + dz)) {
-            return { gx: hero.gx + dx, gz: hero.gz + dz };
-          }
-        }
-      }
-      for (let dz = -r + 1; dz <= r - 1; dz++) {
-        for (const dx of [-r, r]) {
-          if (this.engine.hasTreeAt(hero.gx + dx, hero.gz + dz)) {
-            return { gx: hero.gx + dx, gz: hero.gz + dz };
-          }
-        }
-      }
-    }
-    return null;
-  }
-
-  private tryPlaceHelperSteelFurnace(): boolean {
-    if (this.helperSteelFurnacesPlaced >= 2) return false;
-    this.salvageFromUfoAndChests(['electric_furnace', 'stone_furnace']);
-    const useElectric = this.engine.getPocketItemCount('electric_furnace') >= 1;
-    const toolId: CapytorioItemId = useElectric ? 'electric_furnace' : 'stone_furnace';
-    if (this.engine.getPocketItemCount(toolId) < 1) return false;
-    const size = useElectric ? 3 : 2;
-    const emptyRes = new Set<string>();
-    const originGx = CAPYTORIO_LANDING_PAD_GX;
-    const originGz = CAPYTORIO_LANDING_PAD_GZ;
-
-    for (let r = 4; r <= 24; r++) {
-      for (let dz = -r; dz <= r; dz++) {
-        for (let dx = -r; dx <= r; dx++) {
-          if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
-          const gx = originGx + dx;
-          const gz = originGz + dz;
-          if (!isRectAvailable(this.engine, emptyRes, gx, gz, size, size)) continue;
-          // Prefer tiles inside the Landing Pad's 17x17 power zone when placing an electric furnace
-          if (useElectric && (Math.abs(dx) > 7 || Math.abs(dz) > 7)) continue;
-          if (!this.ensureWalkNear(gx, gz, PLACE_REACH_TILES)) return true;
-          const placed = placePlannedMachineOnEngine(
-            this.engine,
-            {
-              kind: 'place_machine',
-              label: 'Helper Steel Smelting Furnace',
-              machineType: 'furnace',
-              toolId,
-              gx,
-              gz,
-              dir: 0,
-            },
-            this.host
-          );
-          if (placed.ok) {
-            this.helperSteelFurnacesPlaced++;
-            this.machinesPlaced++;
-            return true;
-          }
-        }
-      }
-    }
-    return false;
-  }
-
-  private stepAcquireRaw(
-    rawItem: 'iron_plate' | 'copper_plate' | 'stone' | 'wood' | 'steel_plate' | 'stone_brick',
-    shortfall: number
-  ): boolean {
-    const pocketHave = this.engine.getPocketItemCount(rawItem);
-    const targetCount = Math.min(
-      rawItem === 'wood' ? 12 : 40,
-      Math.max(pocketHave + shortfall, rawItem === 'wood' ? 8 : 24)
-    );
-    if (!this.activeRawBatchTarget || this.activeRawBatchTarget.rawItem !== rawItem) {
-      this.activeRawBatchTarget = { rawItem, targetCount };
-    }
-
-    if (rawItem === 'stone_brick') {
-      // Pull directly from live Starter stone brick chests, furnaces, or belts
-      for (const m of this.engine.machines.values()) {
-        if (m.type === 'furnace' && (m.outputBuffer.stone_brick ?? 0) > 0) {
-          this.engine.takeMachineOutputsToPocket(m.gx, m.gz);
-          this.rawWaitElapsedSec = 0;
-          if (this.engine.getPocketItemCount('stone_brick') >= shortfall) {
-            this.activeRawBatchTarget = null;
-            return true;
-          }
-        }
-      }
-      for (const m of this.engine.machines.values()) {
-        if (isCapytorioStorageChest(m) && (m.outputBuffer.stone_brick ?? 0) > 1) {
-          const take = Math.min((m.outputBuffer.stone_brick ?? 0) - 1, Math.max(1, shortfall));
-          m.outputBuffer.stone_brick = (m.outputBuffer.stone_brick ?? 0) - take;
-          this.engine.addPocketItem('stone_brick', take);
-          this.rawWaitElapsedSec = 0;
-          if (this.engine.getPocketItemCount('stone_brick') >= shortfall) {
-            this.activeRawBatchTarget = null;
-            return true;
-          }
-        }
-      }
-      this.rawWaitElapsedSec += 1 / 60;
-      if (this.rawWaitElapsedSec >= 35) {
-        this.setStatus('blocked');
-        this.blockedReason =
-          'No Stone Bricks available from Starter smelters. Check Stone furnace power/ore or enable Free Build Mode to resume.';
-        this.emitSnapshot();
-        return false;
-      }
-      this.actionDetail = 'Waiting for Starter smelters to output Stone Bricks...';
-      return false;
-    }
-
-    if (rawItem === 'steel_plate') {
-      // 1. Collect any ready steel_plate from furnaces or chests
-      for (const m of this.engine.machines.values()) {
-        if (m.type === 'furnace' && (m.outputBuffer.steel_plate ?? 0) > 0) {
-          this.engine.takeMachineOutputsToPocket(m.gx, m.gz);
-          this.rawWaitElapsedSec = 0;
-          if (this.engine.getPocketItemCount('steel_plate') >= shortfall) {
-            this.activeRawBatchTarget = null;
-            return true;
-          }
-        }
-      }
-      // 2. Find furnaces already smelting iron_plate -> steel_plate (or idle electric furnaces) and keep them loaded!
-      let activeSteelFurnaces = 0;
-      for (const m of this.engine.machines.values()) {
-        if (m.type !== 'furnace') continue;
-        const hasIronIn = (m.inputBuffer.iron_plate ?? 0) > 0;
-        const hasSteelOut = (m.outputBuffer.steel_plate ?? 0) > 0;
-        const isIdleElectric =
-          m.variantItemId === 'electric_furnace' &&
-          Object.keys(m.inputBuffer).length === 0 &&
-          Object.keys(m.outputBuffer).length === 0 &&
-          (m.powerSatisfaction01 ?? 0) > 0.5;
-        if (!hasIronIn && !hasSteelOut && !isIdleElectric) continue;
-        activeSteelFurnaces++;
-        if ((m.inputBuffer.iron_plate ?? 0) < 25) {
-          if (this.engine.getPocketItemCount('iron_plate') < 10) {
-            this.stepAcquireRaw('iron_plate', 25);
-          }
-          if (this.engine.getPocketItemCount('iron_plate') >= 5) {
-            this.engine.insertPocketInputsForMachine(m.gx, m.gz, 5, 'iron_plate');
-          }
-        }
-      }
-      // 3. If fewer than 2 dedicated steel furnaces are running, place up to 2 spare UFO electric furnaces near the Landing Pad!
-      if (activeSteelFurnaces < 2 && this.helperSteelFurnacesPlaced < 2) {
-        this.tryPlaceHelperSteelFurnace();
-      }
-      this.rawWaitElapsedSec += 1 / 60;
-      if (this.rawWaitElapsedSec >= 90) {
-        this.setStatus('blocked');
-        this.blockedReason =
-          'Steel smelting is taking too long — supply Steel Plates to your pocket or enable Free Build Mode to resume.';
-        this.emitSnapshot();
-        return false;
-      }
-      this.actionDetail = `Smelting Steel Plates for Oil & Chemical equipment (${pocketHave}/${pocketHave + shortfall})...`;
-      return false;
-    }
-
-    if (rawItem === 'iron_plate' || rawItem === 'copper_plate') {
-      // Pull directly from live Starter furnaces!
-      for (const m of this.engine.machines.values()) {
-        if (m.type === 'furnace' && (m.outputBuffer[rawItem] ?? 0) > 0) {
-          this.engine.takeMachineOutputsToPocket(m.gx, m.gz);
-          this.rawWaitElapsedSec = 0;
-          if (this.engine.getPocketItemCount(rawItem) >= shortfall) {
-            this.activeRawBatchTarget = null;
-            return true;
-          }
-        }
-      }
-      // Pull at most excess items from belts so Starter Mall lanes never run completely dry
-      for (const m of this.engine.machines.values()) {
-        if (m.type !== 'belt' && m.type !== 'splitter' && m.type !== 'tunnel') continue;
-        if (m.beltItems.length <= 1) continue;
-        for (let bi = m.beltItems.length - 1; bi >= 1; bi--) {
-          if (m.beltItems[bi].item === rawItem) {
-            m.beltItems.splice(bi, 1);
-            this.engine.markBeltTileExternallyMutated(m);
-            this.engine.addPocketItem(rawItem, 1);
-            this.rawWaitElapsedSec = 0;
-            if (this.engine.getPocketItemCount(rawItem) >= shortfall) {
-              this.activeRawBatchTarget = null;
-              return true;
-            }
-          }
-        }
-      }
-      // Wait briefly for live Starter furnaces to smelt the next plate, with bounded stall detection
-      this.rawWaitElapsedSec += 1 / 60;
-      if (this.rawWaitElapsedSec >= 30) {
-        this.setStatus('blocked');
-        this.blockedReason = `No ${rawItem === 'iron_plate' ? 'Iron' : 'Copper'} plates available from Starter smelters. Check furnace power/ore or enable Free Build Mode to resume.`;
-        this.emitSnapshot();
-        return false;
-      }
-      this.actionDetail = `Waiting for Starter smelters to output ${rawItem === 'iron_plate' ? 'Iron' : 'Copper'} plates...`;
-      return false;
-    }
-
-    if (rawItem === 'wood') {
-      const tree = this.findNearestTreeTile();
-      if (!tree) {
-        this.setStatus('blocked');
-        this.blockedReason =
-          'No reachable trees found for Wood. Supply Wood/Electric poles or enable Free Build Mode to continue.';
-        this.emitSnapshot();
-        return false;
-      }
-      this.rawWaitElapsedSec = 0;
-      this.actionDetail = `Chopping tree for electric poles (${pocketHave}/${targetCount} Wood)`;
-      this.targetBeacon = { gx: tree.gx, gz: tree.gz, kind: 'mine' };
-      if (!this.ensureWalkNear(tree.gx, tree.gz, MINE_REACH_TILES)) return false;
-      if (this.actionCooldown > 0) return false;
-      if (this.engine.harvestTreeAt(tree.gx, tree.gz)) {
-        this.host.onHandMineStrike?.(tree.gx, tree.gz, 'wood');
-        this.actionCooldown = 0.2;
-      }
-      return this.engine.getPocketItemCount('wood') >= shortfall;
-    }
-
-    // Stone
-    const stoneTile = this.findNearestResourceTile('stone');
-    if (!stoneTile) {
-      this.setStatus('blocked');
-      this.blockedReason =
-        'No reachable Stone deposit found. Supply Stone or enable Free Build Mode to continue.';
-      this.emitSnapshot();
-      return false;
-    }
-    this.rawWaitElapsedSec = 0;
-    this.actionDetail = `Hand-mining Stone (${pocketHave}/${targetCount})`;
-    this.targetBeacon = { gx: stoneTile.gx, gz: stoneTile.gz, kind: 'mine' };
-    if (!this.ensureWalkNear(stoneTile.gx, stoneTile.gz, MINE_REACH_TILES)) return false;
-    if (this.actionCooldown > 0) return false;
-    const mined = this.engine.handMineAt(stoneTile.gx, stoneTile.gz, 2);
-    if (mined) {
-      this.oreHandMined += 2;
-      this.host.onHandMineStrike?.(stoneTile.gx, stoneTile.gz, mined);
-      this.actionCooldown = 0.2;
-    }
-    return this.engine.getPocketItemCount('stone') >= shortfall;
   }
 
   // ============================================================================
@@ -3073,6 +2490,102 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   }
 
   public getSnapshot(): StarterTutorialSnapshot {
+    if (this.stage !== 'bootstrap_starter' && this.stage !== 'bootstrap_power') {
+      const beacon = this.getTargetBeacon();
+      const canUndo = this.canUndoStep();
+      const undoLabel = this.getNextUndoStepLabel();
+      const activeTechId = this.engine.getActiveTechId() ?? '';
+      if (this.cachedSnapshotPlan !== this.plan) {
+        this.cachedSnapshotPlan = this.plan;
+        this.cachedSnapshot = null;
+        this.cachedSnapshotKey = '';
+      }
+      const snapKey = `${this.engine.topologyRevision}|${this.engine.getSimTickCounter()}|${this.stage}|${this.status}|${this.speed}|${this.phaseIndex}|${this.actionIndex}|${this.starterPhaseOffset}|${this.machinesPlaced}|${this.machinesCrafted}|${this.machinesFromUfo}|${this.oreHandMined}|${this.adoptedStarter ? 1 : 0}|${this.actionDetail}|${this.actionThought}|${this.blockedReason ?? ''}|${canUndo ? 1 : 0}|${undoLabel ?? ''}|${beacon ? `${beacon.gx},${beacon.gz},${beacon.kind}` : ''}|${this.engine.unlockedTechs.size}|${activeTechId}|${this.autoQueuePrereqsRequested ? 1 : 0}|${this.engine.freeBuildMode ? 1 : 0}`;
+      if (this.cachedSnapshot && this.cachedSnapshotKey === snapKey) {
+        return this.cachedSnapshot;
+      }
+      const science = this.computeScienceTelemetry();
+      const tutorialId = this.resolveTutorialId();
+      const isDynamicPlanMode =
+        (this.stage === 'expand_in_place' ||
+          this.stage === 'await_purple_science_tech' ||
+          this.stage === 'purple_science_wing' ||
+          this.stage === 'await_yellow_science_tech' ||
+          this.stage === 'yellow_science_wing' ||
+          this.stage === 'await_space_science_tech' ||
+          this.stage === 'space_science_wing') &&
+        this.plan !== null;
+      if (isDynamicPlanMode && this.cachedDynamicPlan !== this.plan) {
+        this.cachedDynamicPlan = this.plan;
+        this.cachedDynamicPhaseTitles = this.plan!.phases.map((p) => p.title);
+      }
+      const activePhaseTitles = isDynamicPlanMode
+        ? this.cachedDynamicPhaseTitles
+        : this.sciencePhaseTitles;
+      const totalPhases = isDynamicPlanMode
+        ? activePhaseTitles.length
+        : this.starterPhaseOffset + activePhaseTitles.length;
+      const globalPhaseIdx = isDynamicPlanMode
+        ? Math.min(totalPhases - 1, this.phaseIndex)
+        : Math.min(totalPhases - 1, this.computeGlobalPhaseIndex());
+      const phase = this.plan?.phases[this.phaseIndex];
+      const phaseActionCount = Math.max(1, phase?.actions.length ?? 1);
+      const subProgress = Math.min(1, this.actionIndex / phaseActionCount);
+      const progress01 =
+        this.status === 'completed'
+          ? 1
+          : Math.max(0.02, Math.min(0.99, (globalPhaseIdx + subProgress) / Math.max(1, totalPhases)));
+
+      const phaseTitles =
+        !isDynamicPlanMode && this.starterPhaseOffset > 0
+          ? [
+              ...Array.from(
+                { length: this.starterPhaseOffset },
+                (_, i) => `Starter Bootstrap #${i + 1}`
+              ),
+              ...activePhaseTitles,
+            ]
+          : activePhaseTitles;
+
+      const snap: StarterTutorialSnapshot = {
+        tutorialId,
+        status: this.status,
+        speed: this.speed,
+        phaseIndex: globalPhaseIdx,
+        phaseCount: totalPhases,
+        phaseTitle:
+          this.status === 'completed'
+            ? 'Science & Labs Complete'
+            : phase?.title ?? 'Science & Labs',
+        phaseSummary:
+          phase?.summary ??
+          'Automate Science packs feeding expandable powered Labs along your factory spine.',
+        phaseTitles,
+        actionDetail: this.actionDetail || 'Preparing Science & Labs expansion...',
+        actionThought: this.actionThought,
+        progress01,
+        targetBeacon: beacon,
+        machinesCrafted: this.machinesCrafted,
+        machinesFromUfo: this.machinesFromUfo,
+        machinesPlaced: this.machinesPlaced,
+        oreHandMined: this.oreHandMined,
+        production: {
+          ironGear: science.redInLabs,
+          transportBelt: science.greenInLabs,
+          inserter: science.militaryInLabs,
+          stoneBrick: science.blueInLabs ?? 0,
+        },
+        coalPower: null,
+        science,
+        blockedReason: this.blockedReason,
+        canUndoStep: canUndo,
+        nextUndoStepLabel: undoLabel,
+      };
+      this.cachedSnapshotKey = snapKey;
+      this.cachedSnapshot = snap;
+      return snap;
+    }
+
     const science = this.computeScienceTelemetry();
     const tutorialId = this.resolveTutorialId();
 
@@ -3106,60 +2619,19 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       };
     }
 
-    const isDynamicPlanMode =
-      (this.stage === 'expand_in_place' ||
-        this.stage === 'await_purple_science_tech' ||
-        this.stage === 'purple_science_wing' ||
-        this.stage === 'await_yellow_science_tech' ||
-        this.stage === 'yellow_science_wing' ||
-        this.stage === 'await_space_science_tech' ||
-        this.stage === 'space_science_wing') &&
-      this.plan !== null;
-    const activePhaseTitles = isDynamicPlanMode
-      ? this.plan!.phases.map((p) => p.title)
-      : this.sciencePhaseTitles;
-    const totalPhases = isDynamicPlanMode
-      ? activePhaseTitles.length
-      : this.starterPhaseOffset + activePhaseTitles.length;
-    const globalPhaseIdx = isDynamicPlanMode
-      ? Math.min(totalPhases - 1, this.phaseIndex)
-      : Math.min(totalPhases - 1, this.computeGlobalPhaseIndex());
-    const phase = this.plan?.phases[this.phaseIndex];
-    const phaseActionCount = Math.max(1, phase?.actions.length ?? 1);
-    const subProgress = Math.min(1, this.actionIndex / phaseActionCount);
-    const progress01 =
-      this.status === 'completed'
-        ? 1
-        : Math.max(0.02, Math.min(0.99, (globalPhaseIdx + subProgress) / Math.max(1, totalPhases)));
-
-    const phaseTitles =
-      !isDynamicPlanMode && this.starterPhaseOffset > 0
-        ? [
-            ...Array.from(
-              { length: this.starterPhaseOffset },
-              (_, i) => `Starter Bootstrap #${i + 1}`
-            ),
-            ...activePhaseTitles,
-          ]
-        : [...activePhaseTitles];
-
     return {
       tutorialId,
       status: this.status,
       speed: this.speed,
-      phaseIndex: globalPhaseIdx,
-      phaseCount: totalPhases,
-      phaseTitle:
-        this.status === 'completed'
-          ? 'Science & Labs Complete'
-          : phase?.title ?? 'Science & Labs',
+      phaseIndex: 0,
+      phaseCount: this.sciencePhaseTitles.length,
+      phaseTitle: 'Science & Labs',
       phaseSummary:
-        phase?.summary ??
         'Automate Science packs feeding expandable powered Labs along your factory spine.',
-      phaseTitles,
+      phaseTitles: this.sciencePhaseTitles,
       actionDetail: this.actionDetail || 'Preparing Science & Labs expansion...',
       actionThought: this.actionThought,
-      progress01,
+      progress01: 0.02,
       targetBeacon: this.getTargetBeacon(),
       machinesCrafted: this.machinesCrafted,
       machinesFromUfo: this.machinesFromUfo,

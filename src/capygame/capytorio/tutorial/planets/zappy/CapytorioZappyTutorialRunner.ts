@@ -6,17 +6,15 @@ import type {
   CapytorioFactoryEngine,
   CapytorioMachine,
 } from '../../../sim/CapytorioFactoryEngine';
-import {
-  placePlannedMachineOnEngine,
-  type CapytorioPlanetAutopilotTutorialKind,
-  type PlanetTutorialHost,
-  type StarterTutorialHost,
-  type StarterTutorialPlanetTelemetry,
+import type {
+  CapytorioPlanetAutopilotTutorialKind,
+  PlanetTutorialHost,
+  StarterTutorialHost,
+  StarterTutorialPlanetTelemetry,
 } from '../../CapytorioTutorialRunnerCore';
 import {
   withTutorialFreeBuild,
   type GridCoord,
-  type PlannedMachineBuild,
 } from '../../CapytorioTutorialSpatialCore';
 import {
   CapytorioPlanetTutorialBase,
@@ -47,7 +45,6 @@ const ZAPPY_PHASE_SUMMARIES: readonly string[] = [
 ];
 
 export class CapytorioZappyTutorialRunner extends CapytorioPlanetTutorialBase {
-  private batches = new Map<string, PlannedMachineBuild[]>();
   private inserterFilters: ZappyInserterFilterSpec[] = [];
   private moduleInstalls: ZappyModuleInstallSpec[] = [];
   private circuitReserves: ZappyCircuitReserveSpec[] = [];
@@ -160,23 +157,7 @@ export class CapytorioZappyTutorialRunner extends CapytorioPlanetTutorialBase {
       return { ok: true };
     }
 
-    const builds = this.batches.get(action.customTag);
-    if (!builds || builds.length === 0) return { ok: true };
-
-    for (let i = 0; i < builds.length; i++) {
-      const b = builds[i];
-      const res = placePlannedMachineOnEngine(this.engine, b, this.host);
-      if (!res.ok) {
-        return {
-          ok: false,
-          reason: res.reason ?? `Failed placing ${b.toolId ?? b.machineType} at (${b.gx},${b.gz})`,
-        };
-      }
-      if (!res.alreadyMatched) {
-        this.machinesPlaced++;
-      }
-    }
-    return { ok: true };
+    return super.executeCustomAction(action);
   }
 
   protected override onTopologyChanged(_topoRev: number): void {

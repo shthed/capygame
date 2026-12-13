@@ -26,6 +26,7 @@ import {
   resolveOffshorePumpAutoDir,
 } from '../networks/CapytorioFluidNetwork';
 import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from '../core/CapytorioLogisticsMath';
+import { ObjectMinHeap } from '../core/CapytorioMinHeap';
 import { isCapytorioWaterTerrain, sampleCapytorioTerrain } from '../mapgen/CapytorioTerrainGen';
 import {
   createTutorialPoleBudget,
@@ -73,42 +74,6 @@ interface AStarNode {
   parent: AStarNode | null;
   prevTunnel?: AStarNode | null;
   tunnelFrom?: PlannedTunnelPair;
-}
-
-function heapPush<T extends { f: number }>(heap: T[], node: T): void {
-  heap.push(node);
-  let idx = heap.length - 1;
-  while (idx > 0) {
-    const parent = (idx - 1) >> 1;
-    if (heap[parent].f <= heap[idx].f) break;
-    const tmp = heap[parent];
-    heap[parent] = heap[idx];
-    heap[idx] = tmp;
-    idx = parent;
-  }
-}
-
-function heapPop<T extends { f: number }>(heap: T[]): T {
-  const top = heap[0];
-  const last = heap.pop()!;
-  if (heap.length > 0) {
-    heap[0] = last;
-    let idx = 0;
-    const len = heap.length;
-    while (true) {
-      const left = (idx << 1) + 1;
-      const right = left + 1;
-      let smallest = idx;
-      if (left < len && heap[left].f < heap[smallest].f) smallest = left;
-      if (right < len && heap[right].f < heap[smallest].f) smallest = right;
-      if (smallest === idx) break;
-      const tmp = heap[idx];
-      heap[idx] = heap[smallest];
-      heap[smallest] = tmp;
-      idx = smallest;
-    }
-  }
-  return top;
 }
 
 // ---------------------------------------------------------------------------
@@ -465,24 +430,28 @@ export function routeBeltWithTunnels(
   }
   if (!goalHasEntry) return null;
 
-  const open: AStarNode[] = [];
-  heapPush(open, {
-    gx: start.gx,
-    gz: start.gz,
-    dir: -1,
-    g: 0,
-    f: Math.abs(goal.gx - start.gx) + Math.abs(goal.gz - start.gz),
-    parent: null,
-    prevTunnel: null,
-  });
+  const open = new ObjectMinHeap<AStarNode>(256);
+  const startF = Math.abs(goal.gx - start.gx) + Math.abs(goal.gz - start.gz);
+  open.push(
+    {
+      gx: start.gx,
+      gz: start.gz,
+      dir: -1,
+      g: 0,
+      f: startF,
+      parent: null,
+      prevTunnel: null,
+    },
+    startF
+  );
   const startState = startIdx * 5;
   bestGStamp[startState] = stamp;
   bestG[startState] = 0;
   visitedStamp[startIdx] = stamp;
 
   let expansions = 0;
-  while (open.length > 0 && expansions < maxExpansions) {
-    const cur = heapPop(open);
+  while (open.size > 0 && expansions < maxExpansions) {
+    const cur = open.pop()!;
     const curIdx = (cur.gz - minGz) * spanX + (cur.gx - minGx);
     const curState = curIdx * 5 + (cur.dir + 1);
     if (bestGStamp[curState] === stamp && cur.g > bestG[curState] + 1e-6) continue;
@@ -538,15 +507,19 @@ export function routeBeltWithTunnels(
             bestG[nState] = ng;
             visitedStamp[nIdx] = stamp;
             const h = Math.abs(goal.gx - nx) + Math.abs(goal.gz - nz);
-            heapPush(open, {
-              gx: nx,
-              gz: nz,
-              dir: d,
-              g: ng,
-              f: ng + h * hWeight,
-              parent: cur,
-              prevTunnel: curPrevTunnel,
-            });
+            const nf = ng + h * hWeight;
+            open.push(
+              {
+                gx: nx,
+                gz: nz,
+                dir: d,
+                g: ng,
+                f: nf,
+                parent: cur,
+                prevTunnel: curPrevTunnel,
+              },
+              nf
+            );
           }
         }
       }
@@ -637,20 +610,24 @@ export function routeBeltWithTunnels(
           visitedStamp[afterIdx] = stamp;
 
           const h = Math.abs(goal.gx - afterGx) + Math.abs(goal.gz - afterGz);
-          heapPush(open, {
-            gx: afterGx,
-            gz: afterGz,
-            dir: d,
-            g: ng,
-            f: ng + h * hWeight,
-            parent: cur,
-            prevTunnel: curPrevTunnel,
-            tunnelFrom: {
-              entry: { gx: cur.gx, gz: cur.gz },
-              exit: { gx: exitGx, gz: exitGz },
-              dir: d as CapytorioDirection,
+          const nf = ng + h * hWeight;
+          open.push(
+            {
+              gx: afterGx,
+              gz: afterGz,
+              dir: d,
+              g: ng,
+              f: nf,
+              parent: cur,
+              prevTunnel: curPrevTunnel,
+              tunnelFrom: {
+                entry: { gx: cur.gx, gz: cur.gz },
+                exit: { gx: exitGx, gz: exitGz },
+                dir: d as CapytorioDirection,
+              },
             },
-          });
+            nf
+          );
         }
       }
     }
@@ -925,23 +902,27 @@ export function routePipeWithUndergrounds(
   const startCellIdx = (start.gz - minGz) * spanX + (start.gx - minGx);
   bestG[startCellIdx * 5] = 0;
 
-  const open: PipeAStarNode[] = [];
-  heapPush(open, {
-    gx: start.gx,
-    gz: start.gz,
-    dir: -1,
-    g: 0,
-    f: (Math.abs(start.gx - goal.gx) + Math.abs(start.gz - goal.gz)) * hScale,
-    parent: null,
-    tunnelFrom: null,
-    tunnelDir: null,
-  });
+  const open = new ObjectMinHeap<PipeAStarNode>(256);
+  const startF = (Math.abs(start.gx - goal.gx) + Math.abs(start.gz - goal.gz)) * hScale;
+  open.push(
+    {
+      gx: start.gx,
+      gz: start.gz,
+      dir: -1,
+      g: 0,
+      f: startF,
+      parent: null,
+      tunnelFrom: null,
+      tunnelDir: null,
+    },
+    startF
+  );
 
   let expanded = 0;
   let goalNode: PipeAStarNode | null = null;
 
-  while (open.length > 0 && expanded < maxSteps) {
-    const cur = heapPop(open);
+  while (open.size > 0 && expanded < maxSteps) {
+    const cur = open.pop()!;
     expanded++;
 
     if (cur.gx === goal.gx && cur.gz === goal.gz) {
@@ -973,16 +954,20 @@ export function routePipeWithUndergrounds(
         const nStateIdx = ((nz - minGz) * spanX + (nx - minGx)) * 5 + (d + 1);
         if (ng < bestG[nStateIdx]) {
           bestG[nStateIdx] = ng;
-          heapPush(open, {
-            gx: nx,
-            gz: nz,
-            dir: d,
-            g: ng,
-            f: ng + (Math.abs(nx - goal.gx) + Math.abs(nz - goal.gz)) * hScale,
-            parent: cur,
-            tunnelFrom: null,
-            tunnelDir: null,
-          });
+          const nf = ng + (Math.abs(nx - goal.gx) + Math.abs(nz - goal.gz)) * hScale;
+          open.push(
+            {
+              gx: nx,
+              gz: nz,
+              dir: d,
+              g: ng,
+              f: nf,
+              parent: cur,
+              tunnelFrom: null,
+              tunnelDir: null,
+            },
+            nf
+          );
         }
         if (!preferUnderground) continue;
       }
@@ -1042,16 +1027,20 @@ export function routePipeWithUndergrounds(
         const nStateIdx = ((ez - minGz) * spanX + (ex - minGx)) * 5 + (d + 1);
         if (ng < bestG[nStateIdx]) {
           bestG[nStateIdx] = ng;
-          heapPush(open, {
-            gx: ex,
-            gz: ez,
-            dir: d,
-            g: ng,
-            f: ng + (Math.abs(ex - goal.gx) + Math.abs(ez - goal.gz)) * hScale,
-            parent: cur,
-            tunnelFrom: { gx: cur.gx, gz: cur.gz },
-            tunnelDir: d,
-          });
+          const nf = ng + (Math.abs(ex - goal.gx) + Math.abs(ez - goal.gz)) * hScale;
+          open.push(
+            {
+              gx: ex,
+              gz: ez,
+              dir: d,
+              g: ng,
+              f: nf,
+              parent: cur,
+              tunnelFrom: { gx: cur.gx, gz: cur.gz },
+              tunnelDir: d,
+            },
+            nf
+          );
         }
         return true;
       };
@@ -1179,21 +1168,25 @@ export function routeHeatPipePath(
   const startCellIdx = (start.gz - minGz) * spanX + (start.gx - minGx);
   bestG[startCellIdx * 5] = 0;
 
-  const open: AStarNode[] = [];
-  heapPush(open, {
-    gx: start.gx,
-    gz: start.gz,
-    dir: -1,
-    g: 0,
-    f: Math.abs(start.gx - goal.gx) + Math.abs(start.gz - goal.gz),
-    parent: null,
-  });
+  const open = new ObjectMinHeap<AStarNode>(128);
+  const startF = Math.abs(start.gx - goal.gx) + Math.abs(start.gz - goal.gz);
+  open.push(
+    {
+      gx: start.gx,
+      gz: start.gz,
+      dir: -1,
+      g: 0,
+      f: startF,
+      parent: null,
+    },
+    startF
+  );
 
   let expanded = 0;
   let goalNode: AStarNode | null = null;
 
-  while (open.length > 0 && expanded < maxSteps) {
-    const cur = heapPop(open);
+  while (open.size > 0 && expanded < maxSteps) {
+    const cur = open.pop()!;
     expanded++;
 
     if (cur.gx === goal.gx && cur.gz === goal.gz) {
@@ -1220,14 +1213,18 @@ export function routeHeatPipePath(
       const nStateIdx = ((nz - minGz) * spanX + (nx - minGx)) * 5 + (d + 1);
       if (ng < bestG[nStateIdx]) {
         bestG[nStateIdx] = ng;
-        heapPush(open, {
-          gx: nx,
-          gz: nz,
-          dir: d,
-          g: ng,
-          f: ng + Math.abs(nx - goal.gx) + Math.abs(nz - goal.gz),
-          parent: cur,
-        });
+        const nf = ng + Math.abs(nx - goal.gx) + Math.abs(nz - goal.gz);
+        open.push(
+          {
+            gx: nx,
+            gz: nz,
+            dir: d,
+            g: ng,
+            f: nf,
+            parent: cur,
+          },
+          nf
+        );
       }
     }
   }
@@ -1598,25 +1595,26 @@ export function routeWalkableHeroPath(
   const minGz = Math.min(effectiveStart.gz, goal.gz) - 36;
   const maxGz = Math.max(effectiveStart.gz, goal.gz) + 36;
 
-  const open: AStarNode[] = [];
-  heapPush(open, {
+  const open = new ObjectMinHeap<AStarNode>(256);
+  const startNode: AStarNode = {
     gx: effectiveStart.gx,
     gz: effectiveStart.gz,
     dir: -1,
     g: 0,
     f: startEuclid,
     parent: null,
-  });
+  };
+  open.push(startNode, startEuclid);
   const bestG = new Map<string, number>();
   bestG.set(tileKey(effectiveStart.gx, effectiveStart.gz), 0);
 
-  let bestReached: AStarNode = open[0];
+  let bestReached: AStarNode = startNode;
   let bestReachedDist = startEuclid;
   let expansions = 0;
   const stopRadius = Math.max(0.5, arriveTileRadius);
 
-  while (open.length > 0 && expansions < maxExpansions) {
-    const cur = heapPop(open);
+  while (open.size > 0 && expansions < maxExpansions) {
+    const cur = open.pop()!;
     expansions++;
 
     const distToGoal = Math.hypot(goal.gx - cur.gx, goal.gz - cur.gz);
@@ -1686,7 +1684,8 @@ export function routeWalkableHeroPath(
       const adx = Math.abs(goal.gx - nx);
       const adz = Math.abs(goal.gz - nz);
       const h = Math.max(adx, adz) + (Math.SQRT2 - 1) * Math.min(adx, adz);
-      heapPush(open, { gx: nx, gz: nz, dir: d, g: ng, f: ng + h, parent: cur });
+      const nf = ng + h;
+      open.push({ gx: nx, gz: nz, dir: d, g: ng, f: nf, parent: cur }, nf);
     }
   }
 

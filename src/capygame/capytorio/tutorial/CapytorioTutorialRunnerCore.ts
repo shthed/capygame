@@ -641,6 +641,8 @@ export interface StarterTutorialPlanetTelemetry {
   spoilagePurgedCount?: number;
   frozenMachineCount?: number;
   fusionOutputMw?: number;
+  /** Optional record of starter items granted via `seed_imports` during this planet tutorial run. */
+  seededImports?: Readonly<Partial<Record<CapytorioItemId, number>>>;
 }
 
 export interface StarterTutorialSpaceShipTelemetry {
@@ -2002,6 +2004,7 @@ export function clearFallenOrangesOnBeltsInReach(
     }
     if (removedOnTile > 0) {
       cleared += removedOnTile;
+      engine.beltOrangeCount = Math.max(0, engine.beltOrangeCount - removedOnTile);
       engine.wakeBeltAreaAt(m.gx, m.gz);
     }
   }
@@ -2089,6 +2092,8 @@ export interface BeltOrangeCleanerCallbacks {
  * - Opportunistically scoops any belt oranges within hero reach as the Capybara builds & walks.
  * - Periodically scans the factory for distant belts jammed by fallen oranges, walks over to
  *   pick them up into the player's pocket, and immediately hands control back to the tutorial.
+ * - Fast-skips full `engine.machines` scans in O(1) once a baseline scan confirms zero oranges
+ *   and `engine.beltOrangeCount === 0 && spilledItems.length === 0 && fallenTrees.length === 0`.
  */
 export class TutorialBeltOrangeCleaner {
   private readonly engine: CapytorioFactoryEngine;
@@ -2097,6 +2102,7 @@ export class TutorialBeltOrangeCleaner {
   private detourCooldownSec = 0;
   private activeTarget: GridCoord | null = null;
   private detourElapsedSec = 0;
+  private hasCompletedZeroOrangeBaselineScan = false;
   private readonly skippedTileCooldowns = new Map<string, number>();
 
   constructor(engine: CapytorioFactoryEngine) {
@@ -2109,6 +2115,7 @@ export class TutorialBeltOrangeCleaner {
     this.detourCooldownSec = 0;
     this.activeTarget = null;
     this.detourElapsedSec = 0;
+    this.hasCompletedZeroOrangeBaselineScan = false;
     this.skippedTileCooldowns.clear();
   }
 
@@ -2142,6 +2149,17 @@ export class TutorialBeltOrangeCleaner {
         if (next <= 0) this.skippedTileCooldowns.delete(k);
         else this.skippedTileCooldowns.set(k, next);
       }
+    }
+
+    const anyPotentialOranges =
+      this.engine.beltOrangeCount > 0 ||
+      this.engine.spilledItems.length > 0 ||
+      this.engine.fallenTrees.length > 0;
+    if (anyPotentialOranges) {
+      this.hasCompletedZeroOrangeBaselineScan = false;
+    } else if (this.hasCompletedZeroOrangeBaselineScan && !this.activeTarget) {
+      // O(1) fast-skip: zero oranges on belts, zero spilled items, zero fallen trees
+      return false;
     }
 
     // 1. Fast opportunistic sweep of any belt oranges already within reach
@@ -2196,6 +2214,18 @@ export class TutorialBeltOrangeCleaner {
         if (found) {
           this.activeTarget = found;
           this.detourElapsedSec = 0;
+        } else if (
+          this.engine.spilledItems.length === 0 &&
+          this.engine.fallenTrees.length === 0 &&
+          this.skippedTileCooldowns.size === 0
+        ) {
+          // Verify globally once before healing beltOrangeCount to 0 and enabling O(1) fast-skip
+          // (handles oranges removed externally by player pickup, dogs, or belt deconstruction).
+          const anyGlobal = findNearestBeltWithFallenOrange(this.engine, heroGx, heroGz, 10000);
+          if (!anyGlobal) {
+            this.engine.beltOrangeCount = 0;
+            this.hasCompletedZeroOrangeBaselineScan = true;
+          }
         }
       }
     }

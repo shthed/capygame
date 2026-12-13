@@ -6,22 +6,15 @@ import type {
   CapytorioFactoryEngine,
   CapytorioMachine,
 } from '../../../sim/CapytorioFactoryEngine';
-import type { CapytorioItemId } from '../../../core/CapytorioData';
-import {
-  placePlannedMachineOnEngine,
-  type CapytorioPlanetAutopilotTutorialKind,
-  type PlanetTutorialHost,
-  type StarterTutorialHost,
-  type StarterTutorialPlanetTelemetry,
+import type {
+  CapytorioPlanetAutopilotTutorialKind,
+  PlanetTutorialHost,
+  StarterTutorialHost,
+  StarterTutorialPlanetTelemetry,
 } from '../../CapytorioTutorialRunnerCore';
-import {
-  withTutorialFreeBuild,
-  type GridCoord,
-  type PlannedMachineBuild,
-} from '../../CapytorioTutorialSpatialCore';
+import type { GridCoord } from '../../CapytorioTutorialSpatialCore';
 import {
   CapytorioPlanetTutorialBase,
-  isPlanetaryOverlaySatisfied,
   type PlanetTutorialStepAction,
 } from '../CapytorioPlanetTutorialBase';
 import {
@@ -49,7 +42,6 @@ const PENGUIN_PHASE_SUMMARIES: readonly string[] = [
 ];
 
 export class CapytorioPenguinTutorialRunner extends CapytorioPlanetTutorialBase {
-  private batches = new Map<string, PlannedMachineBuild[]>();
   private inserterConfigs: PenguinInserterConfigSpec[] = [];
   private circuitLinks: PenguinCircuitLinkSpec[] = [];
   private initialStocks: PenguinInitialStockSpec[] = [];
@@ -118,16 +110,8 @@ export class CapytorioPenguinTutorialRunner extends CapytorioPlanetTutorialBase 
     if (action.customTag === 'pave_ocean_bridges') {
       const iceBuilds = this.batches.get('__pave_ice') ?? [];
       const concBuilds = this.batches.get('__pave_concrete') ?? [];
-      const paveTile = (gx: number, gz: number, tileId: 'ice_platform' | 'concrete'): boolean => {
-        const existing = this.engine.getTileOverlayAt(gx, gz);
-        if (isPlanetaryOverlaySatisfied(existing, tileId)) return true;
-        if (this.planetHost.placeOverlayTile) {
-          return this.planetHost.placeOverlayTile(gx, gz, tileId);
-        }
-        return this.engine.placeTileOverlay(tileId, gx, gz, { freeBuild: true }).ok;
-      };
       for (let i = 0; i < iceBuilds.length; i++) {
-        if (!paveTile(iceBuilds[i].gx, iceBuilds[i].gz, 'ice_platform')) {
+        if (!this.placePlanetaryOverlayTile(iceBuilds[i].gx, iceBuilds[i].gz, 'ice_platform')) {
           return {
             ok: false,
             reason: `Failed paving ice_platform at (${iceBuilds[i].gx},${iceBuilds[i].gz})`,
@@ -135,7 +119,7 @@ export class CapytorioPenguinTutorialRunner extends CapytorioPlanetTutorialBase 
         }
       }
       for (let i = 0; i < concBuilds.length; i++) {
-        if (!paveTile(concBuilds[i].gx, concBuilds[i].gz, 'concrete')) {
+        if (!this.placePlanetaryOverlayTile(concBuilds[i].gx, concBuilds[i].gz, 'concrete')) {
           return {
             ok: false,
             reason: `Failed paving concrete over ice_platform at (${concBuilds[i].gx},${concBuilds[i].gz})`,
@@ -146,72 +130,11 @@ export class CapytorioPenguinTutorialRunner extends CapytorioPlanetTutorialBase 
     }
 
     if (action.customTag === 'configure_penguin_controls') {
-      withTutorialFreeBuild(this.engine, () => {
-        for (let i = 0; i < this.inserterConfigs.length; i++) {
-          const cfg = this.inserterConfigs[i];
-          this.engine.setInserterConfigAt(cfg.gx, cfg.gz, {
-            filterMode: cfg.filterMode === 'none' ? undefined : (cfg.filterMode ?? 'whitelist'),
-            filters: cfg.filters,
-          });
-        }
-        for (let i = 0; i < this.circuitLinks.length; i++) {
-          const link = this.circuitLinks[i];
-          this.engine.connectCircuitWireAt(
-            link.sourceGx,
-            link.sourceGz,
-            link.targetGx,
-            link.targetGz,
-            'red'
-          );
-          this.engine.setMachineCircuitConfigAt(link.sourceGx, link.sourceGz, {
-            circuitBehavior: { readContents: true },
-          });
-          this.engine.setMachineCircuitConfigAt(link.targetGx, link.targetGz, {
-            circuitBehavior: {
-              enableDisable: true,
-              condition: {
-                leftSignal: link.signal,
-                comparator: link.comparator,
-                rightConstant: link.constant,
-              },
-            },
-          });
-        }
-        for (let i = 0; i < this.initialStocks.length; i++) {
-          const st = this.initialStocks[i];
-          const m = this.engine.getMachineAt(st.gx, st.gz);
-          if (!m) continue;
-          const targetBuf = st.buffer === 'input' ? m.inputBuffer : m.outputBuffer;
-          for (const [k, qty] of Object.entries(st.items)) {
-            if (typeof qty !== 'number' || qty <= 0) continue;
-            const itemId = k as CapytorioItemId;
-            const cur = targetBuf[itemId] ?? 0;
-            if (cur < qty) {
-              targetBuf[itemId] = qty;
-            }
-          }
-        }
-      });
+      this.applyPlanetControlSpecs(this.inserterConfigs, this.circuitLinks, this.initialStocks);
       return { ok: true };
     }
 
-    const builds = this.batches.get(action.customTag);
-    if (!builds || builds.length === 0) return { ok: true };
-
-    for (let i = 0; i < builds.length; i++) {
-      const b = builds[i];
-      const res = placePlannedMachineOnEngine(this.engine, b, this.host);
-      if (!res.ok) {
-        return {
-          ok: false,
-          reason: res.reason ?? `Failed placing ${b.toolId ?? b.machineType} at (${b.gx},${b.gz})`,
-        };
-      }
-      if (!res.alreadyMatched) {
-        this.machinesPlaced++;
-      }
-    }
-    return { ok: true };
+    return super.executeCustomAction(action);
   }
 
   protected override onTopologyChanged(_topoRev: number): void {

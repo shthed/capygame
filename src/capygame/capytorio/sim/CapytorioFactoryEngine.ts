@@ -3460,8 +3460,15 @@ export class CapytorioFactoryEngine {
   /** Enables Factorio-style gap-encoded O(1) TransportLine advancement (toggleable for parity tests). */
   public useGapEncodedBelts = true;
   private simTickCounter = 0;
+  /** Live upper-bound counter of `'orange'` items resting on belts/tunnels/splitters for O(1) cleaner fast-skip. */
+  public beltOrangeCount = 0;
   /** Monotonic simulation clock in seconds (pauses cleanly when simulation pauses; drives GPU belt-item shader). */
   public simElapsedSec = 0;
+
+  /** Returns the monotonic simulation tick counter for runner snapshot memoization. */
+  public getSimTickCounter(): number {
+    return this.simTickCounter;
+  }
   private readonly spoilageBeltMutatedCallback = (tile: { id: number; type?: string; _simBeltLineIdx?: number }): void => {
     const m = this.machineByIdMap.get(tile.id);
     if (m) {
@@ -6982,6 +6989,7 @@ export class CapytorioFactoryEngine {
     this.tileMemoMachine.fill(null);
     this.hasAnyOverclockedMachine = false;
     this.spilledItems.length = 0;
+    this.beltOrangeCount = 0;
     this.fallenTrees.length = 0;
     this.fallenTreeSpatialGrid.clear();
     this.fallenTreeSpatialGridDirty = true;
@@ -18182,6 +18190,14 @@ export class CapytorioFactoryEngine {
     if (!tile) return;
     tile._simAwake = true;
     tile._simIdleTicks = 0;
+    if (tile.beltItems && tile.beltItems.length > 0 && this.beltOrangeCount === 0) {
+      for (let i = 0; i < tile.beltItems.length; i++) {
+        if (tile.beltItems[i].item === 'orange') {
+          this.beltOrangeCount = 1;
+          break;
+        }
+      }
+    }
     if (tile.type === 'belt' && tile._simBeltLineIdx !== undefined) {
       const line = this.beltTransportLines[tile._simBeltLineIdx];
       if (line) {
@@ -20003,12 +20019,14 @@ export class CapytorioFactoryEngine {
     const lat = relX * rightDx + relZ * rightDz;
     const primaryLane: 0 | 1 = lat >= 0 ? 1 : 0;
     if (this.tryAcceptItemIntoTarget(belt, sp.item, belt.gx, belt.gz, primaryLane, undefined, true)) {
+      if (sp.item === 'orange') this.beltOrangeCount++;
       return true;
     }
     // If the item landed near the belt centerline and the primary lane is full, try the opposite lane
     if (Math.abs(lat) <= 0.55) {
       const altLane: 0 | 1 = primaryLane === 0 ? 1 : 0;
       if (this.tryAcceptItemIntoTarget(belt, sp.item, belt.gx, belt.gz, altLane, undefined, true)) {
+        if (sp.item === 'orange') this.beltOrangeCount++;
         return true;
       }
     }
@@ -22243,6 +22261,22 @@ export class CapytorioFactoryEngine {
     hydrateCapytorioSurfaceSnapshot(this.serializerHost, raw);
     this.spilledSpatialGridDirty = true;
     this.fallenTreeSpatialGridDirty = true;
+    this.recountBeltOranges();
+  }
+
+  private recountBeltOranges(): void {
+    let count = 0;
+    for (const m of this.machines.values()) {
+      if (m.type !== 'belt' && m.type !== 'tunnel' && m.type !== 'splitter') continue;
+      const items = m.beltItems;
+      if (!items || items.length === 0) continue;
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].item === 'orange') {
+          count += items[i].stackCount ?? 1;
+        }
+      }
+    }
+    this.beltOrangeCount = count;
   }
 
   public serialize(): CapytorioSaveEnvelope {
@@ -22276,6 +22310,7 @@ export class CapytorioFactoryEngine {
     hydrateCapytorioEngineState(this.serializerHost, raw);
     this.spilledSpatialGridDirty = true;
     this.fallenTreeSpatialGridDirty = true;
+    this.recountBeltOranges();
   }
 }
 

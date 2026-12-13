@@ -6,14 +6,13 @@ import type {
   CapytorioFactoryEngine,
   CapytorioMachine,
 } from '../../../sim/CapytorioFactoryEngine';
-import {
-  placePlannedMachineOnEngine,
-  type CapytorioPlanetAutopilotTutorialKind,
-  type PlanetTutorialHost,
-  type StarterTutorialHost,
-  type StarterTutorialPlanetTelemetry,
+import type {
+  CapytorioPlanetAutopilotTutorialKind,
+  PlanetTutorialHost,
+  StarterTutorialHost,
+  StarterTutorialPlanetTelemetry,
 } from '../../CapytorioTutorialRunnerCore';
-import type { GridCoord, PlannedMachineBuild } from '../../CapytorioTutorialSpatialCore';
+import type { GridCoord } from '../../CapytorioTutorialSpatialCore';
 import {
   CapytorioPlanetTutorialBase,
   type PlanetTutorialStepAction,
@@ -40,7 +39,6 @@ const LAVA_PHASE_SUMMARIES: readonly string[] = [
 ];
 
 export class CapytorioLavaTutorialRunner extends CapytorioPlanetTutorialBase {
-  private batches = new Map<string, PlannedMachineBuild[]>();
   private scienceChestPos: GridCoord | null = null;
   private metallurgicFoundryPos: GridCoord | null = null;
   private steamTurbinePositions: GridCoord[] = [];
@@ -94,30 +92,6 @@ export class CapytorioLavaTutorialRunner extends CapytorioPlanetTutorialBase {
       actions: plan.actions,
       blockedReason: plan.blockedReason,
     };
-  }
-
-  protected override executeCustomAction(action: PlanetTutorialStepAction): {
-    ok: boolean;
-    reason?: string;
-  } {
-    if (!action.customTag) return { ok: true };
-    const builds = this.batches.get(action.customTag);
-    if (!builds || builds.length === 0) return { ok: true };
-
-    for (let i = 0; i < builds.length; i++) {
-      const b = builds[i];
-      const res = placePlannedMachineOnEngine(this.engine, b, this.host);
-      if (!res.ok) {
-        return {
-          ok: false,
-          reason: res.reason ?? `Failed placing ${b.toolId ?? b.machineType} at (${b.gx},${b.gz})`,
-        };
-      }
-      if (!res.alreadyMatched) {
-        this.machinesPlaced++;
-      }
-    }
-    return { ok: true };
   }
 
   protected override onTopologyChanged(_topoRev: number): void {

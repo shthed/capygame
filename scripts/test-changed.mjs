@@ -214,8 +214,12 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       add('src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts');
       continue;
     }
-    if (file.startsWith('src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialBase')) {
+    if (
+      file.startsWith('src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialBase') ||
+      file.startsWith('src/capygame/capytorio/tutorial/planets/CapytorioPlanetBuildHelpers')
+    ) {
       add(
+        'src/capygame/capytorio/tutorial/CapytorioFactoryLibrary.test.ts',
         'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts',
         'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts',
         'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts'
@@ -227,11 +231,14 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       continue;
     }
     if (
+      file.includes('CapytorioFactorySupplyRegistry') ||
+      file.includes('CapytorioFactoryLibrary') ||
       file.includes('CapytorioTutorialBayGenerator') ||
       file.includes('CapytorioTutorialSpinePlanner') ||
       file.includes('CapytorioTutorialCorridorRouter')
     ) {
       add(
+        'src/capygame/capytorio/tutorial/CapytorioFactoryLibrary.test.ts',
         'src/capygame/capytorio/tutorial/CapytorioTutorialPlannerCore.test.ts',
         'src/capygame/capytorio/tutorial/CapytorioTutorialSpineLayout.test.ts',
         'src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorials.test.ts'

@@ -17,6 +17,7 @@ import {
   type PoleSupplyBounds,
 } from '../networks/CapytorioElectricNetwork';
 import { sampleCapytorioBaseResource } from '../mapgen/CapytorioTerrainGen';
+import { ObjectMinHeap } from '../core/CapytorioMinHeap';
 
 export type TutorialElectricPoleId =
   | 'small_electric_pole'
@@ -221,42 +222,6 @@ interface PoleSearchNode {
   parent: PoleSearchNode | null;
 }
 
-function poleHeapPush(heap: PoleSearchNode[], node: PoleSearchNode): void {
-  heap.push(node);
-  let idx = heap.length - 1;
-  while (idx > 0) {
-    const p = (idx - 1) >> 1;
-    if (heap[p].f <= heap[idx].f) break;
-    const tmp = heap[p];
-    heap[p] = heap[idx];
-    heap[idx] = tmp;
-    idx = p;
-  }
-}
-
-function poleHeapPop(heap: PoleSearchNode[]): PoleSearchNode {
-  const top = heap[0];
-  const last = heap.pop()!;
-  if (heap.length > 0) {
-    heap[0] = last;
-    let idx = 0;
-    const len = heap.length;
-    while (true) {
-      const l = (idx << 1) + 1;
-      const r = l + 1;
-      let smallest = idx;
-      if (l < len && heap[l].f < heap[smallest].f) smallest = l;
-      if (r < len && heap[r].f < heap[smallest].f) smallest = r;
-      if (smallest === idx) break;
-      const tmp = heap[idx];
-      heap[idx] = heap[smallest];
-      heap[smallest] = tmp;
-      idx = smallest;
-    }
-  }
-  return top;
-}
-
 function findDryTileNear(
   engine: CapytorioFactoryEngine,
   occupiedKeys: ReadonlySet<string>,
@@ -428,7 +393,7 @@ export function planMultiTierPoleBridge(
     return d > 1e-4 ? Infinity : cost;
   };
 
-  const open: PoleSearchNode[] = [];
+  const open = new ObjectMinHeap<PoleSearchNode>(128);
   // Seed search from the top 6 closest powered nodes (always including Hub if present)
   const seeded = poweredNodes
     .map((pn) => {
@@ -458,22 +423,26 @@ export function planMultiTierPoleBridge(
       pn.wireReach
     );
     if (!Number.isFinite(seedH)) continue;
-    poleHeapPush(open, {
-      gx: Math.floor(pn.cx),
-      gz: Math.floor(pn.cz),
-      cx: pn.cx,
-      cz: pn.cz,
-      toolId: pn.isHub ? 'hub' : (pn.toolId ?? 'small_electric_pole'),
-      wireReach: pn.wireReach,
-      isHub: pn.isHub,
-      g: 0,
-      f: seedH * 1.15,
-      usedSmall: 0,
-      usedMedium: 0,
-      usedBig: 0,
-      usedSubstation: 0,
-      parent: null,
-    });
+    const seedF = seedH * 1.15;
+    open.push(
+      {
+        gx: Math.floor(pn.cx),
+        gz: Math.floor(pn.cz),
+        cx: pn.cx,
+        cz: pn.cz,
+        toolId: pn.isHub ? 'hub' : (pn.toolId ?? 'small_electric_pole'),
+        wireReach: pn.wireReach,
+        isHub: pn.isHub,
+        g: 0,
+        f: seedF,
+        usedSmall: 0,
+        usedMedium: 0,
+        usedBig: 0,
+        usedSubstation: 0,
+        parent: null,
+      },
+      seedF
+    );
   }
 
   // Quantized visited cell map (3-tile cells per tier) keeps A* fast and prevents revisiting detours
@@ -483,8 +452,8 @@ export function planMultiTierPoleBridge(
   let expansions = 0;
   const maxExpansions = Math.max(900, Math.min(3600, Math.ceil(nearest.dist * 4)));
 
-  while (open.length > 0 && expansions < maxExpansions) {
-    const cur = poleHeapPop(open);
+  while (open.size > 0 && expansions < maxExpansions) {
+    const cur = open.pop()!;
     expansions++;
 
     const distToDest = Math.hypot(destCx - cur.cx, destCz - cur.cz);
@@ -670,22 +639,26 @@ export function planMultiTierPoleBridge(
         if (prevCellG === undefined || ng < prevCellG) {
           bestCellG.set(cellKey, ng);
         }
-        poleHeapPush(open, {
-          gx: placed.gx,
-          gz: placed.gz,
-          cx: placed.cx,
-          cz: placed.cz,
-          toolId: nextTier,
-          wireReach: nextSpec.maxWireDistance,
-          isHub: false,
-          g: ng,
-          f: ng + h * 1.15,
-          usedSmall: nextUsedSmall,
-          usedMedium: nextUsedMedium,
-          usedBig: nextUsedBig,
-          usedSubstation: nextUsedSub,
-          parent: cur,
-        });
+        const nf = ng + h * 1.15;
+        open.push(
+          {
+            gx: placed.gx,
+            gz: placed.gz,
+            cx: placed.cx,
+            cz: placed.cz,
+            toolId: nextTier,
+            wireReach: nextSpec.maxWireDistance,
+            isHub: false,
+            g: ng,
+            f: nf,
+            usedSmall: nextUsedSmall,
+            usedMedium: nextUsedMedium,
+            usedBig: nextUsedBig,
+            usedSubstation: nextUsedSub,
+            parent: cur,
+          },
+          nf
+        );
       }
     }
   }

@@ -238,6 +238,10 @@ export class CapytorioStarterTutorialRunner {
   private verifyElapsedSec = 0;
   private snapshotEmitTimerSec = 0;
   private snapshotDirty = false;
+  private cachedPhaseTitlesPlan: StarterTutorialPlan | null = null;
+  private cachedPhaseTitles: string[] = [];
+  private cachedSnapshotKey = '';
+  private cachedSnapshot: StarterTutorialSnapshot | null = null;
   private currentActionHistoryStart = 0;
   private undoSteps: Array<{
     phaseIndex: number;
@@ -547,14 +551,28 @@ export class CapytorioStarterTutorialRunner {
 
   public getSnapshot(): StarterTutorialSnapshot {
     const phases = this.plan?.phases ?? [];
+    if (this.cachedPhaseTitlesPlan !== this.plan) {
+      this.cachedPhaseTitlesPlan = this.plan;
+      this.cachedPhaseTitles = phases.map((p) => p.title);
+      this.cachedSnapshot = null;
+      this.cachedSnapshotKey = '';
+    }
     const safePhaseIdx = Math.min(this.phaseIndex, Math.max(0, phases.length - 1));
+    const beacon = this.getTargetBeacon();
+    const canUndo = this.canUndoStep();
+    const undoLabel = this.getNextUndoStepLabel();
+    const snapKey = `${this.engine.topologyRevision}|${this.engine.getSimTickCounter()}|${this.status}|${this.speed}|${safePhaseIdx}|${this.actionIndex}|${this.completedActionCount}|${this.totalActionCount}|${this.machinesCrafted}|${this.machinesFromUfo}|${this.machinesPlaced}|${this.oreHandMined}|${this.actionDetail}|${this.actionThought}|${this.blockedReason ?? ''}|${canUndo ? 1 : 0}|${undoLabel ?? ''}|${beacon ? `${beacon.gx},${beacon.gz},${beacon.kind}` : ''}`;
+    if (this.cachedSnapshot && this.cachedSnapshotKey === snapKey) {
+      return this.cachedSnapshot;
+    }
+
     const phase = phases[safePhaseIdx];
     const progress01 =
       this.status === 'completed'
         ? 1
         : Math.min(0.99, this.completedActionCount / Math.max(1, this.totalActionCount));
 
-    return {
+    const snap: StarterTutorialSnapshot = {
       status: this.status,
       speed: this.speed,
       phaseIndex: safePhaseIdx,
@@ -571,7 +589,7 @@ export class CapytorioStarterTutorialRunner {
           : this.status === 'blocked'
             ? (this.blockedReason ?? 'Check World Gen ore settings.')
             : (phase?.summary ?? ''),
-      phaseTitles: phases.map((p) => p.title),
+      phaseTitles: this.cachedPhaseTitles,
       actionDetail: this.actionDetail,
       actionThought:
         this.actionThought ||
@@ -579,16 +597,19 @@ export class CapytorioStarterTutorialRunner {
         phase?.summary ||
         '',
       progress01,
-      targetBeacon: this.getTargetBeacon(),
+      targetBeacon: beacon,
       machinesCrafted: this.machinesCrafted,
       machinesFromUfo: this.machinesFromUfo,
       machinesPlaced: this.machinesPlaced,
       oreHandMined: this.oreHandMined,
       production: this.readProductionCounts(),
       blockedReason: this.blockedReason,
-      canUndoStep: this.canUndoStep(),
-      nextUndoStepLabel: this.getNextUndoStepLabel(),
+      canUndoStep: canUndo,
+      nextUndoStepLabel: undoLabel,
     };
+    this.cachedSnapshotKey = snapKey;
+    this.cachedSnapshot = snap;
+    return snap;
   }
 
   /**

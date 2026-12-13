@@ -376,6 +376,7 @@ export class CapytorioInserterStepper {
             ...(clampedStack ? { stackCount: clampedStack } : {}),
             ...(spoilage01 !== undefined ? { spoilage01 } : {}),
           });
+          this.host.markBeltTileExternallyMutated(target);
           return true;
         }
       }
