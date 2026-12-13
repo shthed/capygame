@@ -1081,4 +1081,131 @@ test('PR 1 Catalog Schema: 9 live barrel items, 18 live barrel recipes, and cano
   }
 });
 
+test('CapytorioLuaParser (L-14 & L-15): binary arithmetic precedence, prototype-safe tables, and full Lua string escapes', async () => {
+  const { parseLuaExtendTables, parseCapytorioLuaCatalog } = await import(
+    './CapytorioLuaParser.ts'
+  );
+
+  // 1. L-14: Arithmetic operators, precedence, right-associative ^, unary -, floor div //, Lua modulo %, # length, concat ..
+  const mathSrc = `
+    local base = 2 + 3 * 4
+    data:extend({
+      {
+        addMul = 2 + 3 * 4,
+        paren = (2 + 3) * 4,
+        subTight = 10-3-2,
+        div = 15 / 4,
+        floorDiv = 7 // 2,
+        floorDivNeg = -7 // 2,
+        modPos = 10 % 3,
+        modNeg = -1 % 4,
+        powRightAssoc = 2 ^ 3 ^ 2,
+        negPowPrec = -2 ^ 2,
+        parenNegPow = (-2) ^ 2,
+        powNegExp = 2 ^ -3,
+        divZero = 5 / 0,
+        modZero = 5 % 0,
+        concatAfterAdd = 1 + 2 .. "x" .. base,
+        lenStr = #"capy",
+        lenTbl = #{10, 20, 30},
+        negList = {-1, -2.5, +4},
+      }
+    })
+  `;
+  const [mathRoot] = parseLuaExtendTables(mathSrc);
+  assert.ok(mathRoot && mathRoot.array.length === 1);
+  const entry = mathRoot.array[0];
+  assert.ok(entry && typeof entry === 'object' && entry.kind === 'table');
+  assert.equal(entry.map.addMul, 14);
+  assert.equal(entry.map.paren, 20);
+  assert.equal(entry.map.subTight, 5);
+  assert.equal(entry.map.div, 3.75);
+  assert.equal(entry.map.floorDiv, 3);
+  assert.equal(entry.map.floorDivNeg, -4);
+  assert.equal(entry.map.modPos, 1);
+  assert.equal(entry.map.modNeg, 3);
+  assert.equal(entry.map.powRightAssoc, 512);
+  assert.equal(entry.map.negPowPrec, -4);
+  assert.equal(entry.map.parenNegPow, 4);
+  assert.equal(entry.map.powNegExp, 0.125);
+  assert.equal(entry.map.divZero, 0);
+  assert.equal(entry.map.modZero, 0);
+  assert.equal(entry.map.concatAfterAdd, '3x14');
+  assert.equal(entry.map.lenStr, 4);
+  assert.equal(entry.map.lenTbl, 3);
+  const negList = entry.map.negList;
+  assert.ok(negList && typeof negList === 'object' && negList.kind === 'table');
+  assert.deepEqual(negList.array, [-1, -2.5, 4]);
+
+  // 2. L-14: Prototype-safe Object.create(null) maps immune to __proto__ / constructor / toString pollution
+  const protoSrc = `
+    data:extend({
+      {
+        ["__proto__"] = { polluted = true },
+        constructor = "safe-ctor",
+        normal = 42,
+      }
+    })
+  `;
+  const [protoRoot] = parseLuaExtendTables(protoSrc);
+  const protoEntry = protoRoot.array[0];
+  assert.ok(protoEntry && typeof protoEntry === 'object' && protoEntry.kind === 'table');
+  assert.equal(Object.getPrototypeOf(protoEntry.map), null, 'Lua table map must use null prototype');
+  assert.equal(protoEntry.map.toString, undefined, 'Null-prototype map must not inherit Object.prototype.toString');
+  assert.equal(protoEntry.map.constructor, 'safe-ctor');
+  assert.equal(({} as Record<string, unknown>).polluted, undefined, 'Object.prototype must not be polluted');
+
+  // 3. L-15: Full Lua string escape sequences (\ddd, \xXX, \z, \u{...}, \a, \b, \f, \v, \<newline>)
+  const escSrc = [
+    'data:extend({',
+    '  {',
+    '    dec = "\\65\\66\\067",',
+    '    hex = "\\x48\\x69",',
+    '    zskip = "hello \\z',
+    '        world",',
+    '    ctrl = "\\a\\b\\f\\v\\t\\n\\r\\\\\\"\\\'",',
+    '    uni = "\\u{2605}",',
+    '    cont = "line1\\',
+    'line2",',
+    '  }',
+    '})',
+  ].join('\n');
+  const [escRoot] = parseLuaExtendTables(escSrc);
+  const escEntry = escRoot.array[0];
+  assert.ok(escEntry && typeof escEntry === 'object' && escEntry.kind === 'table');
+  assert.equal(escEntry.map.dec, 'ABC');
+  assert.equal(escEntry.map.hex, 'Hi');
+  assert.equal(escEntry.map.zskip, 'hello world');
+  assert.equal(escEntry.map.ctrl, '\x07\b\f\v\t\n\r\\"\'');
+  assert.equal(escEntry.map.uni, '★');
+  assert.equal(escEntry.map.cont, 'line1\nline2');
+
+  // 4. End-to-end parseCapytorioLuaCatalog with arithmetic expressions in recipe costs/durations
+  const customParsed = parseCapytorioLuaCatalog(
+    `
+    local mult = 2 + 1
+    data:extend({
+      {
+        type = "recipe",
+        name = "yuzu-widget",
+        energy_required = 0.5 * (2 + 2),
+        ingredients = {
+          { type = "item", name = "iron-plate", amount = 2 ^ 3 },
+        },
+        results = {
+          { type = "item", name = "yuzu-widget", amount = mult + 1 },
+        },
+      }
+    })
+    `,
+    `data:extend({})`
+  );
+  const widgetRec = customParsed.recipes.find((r) => r.id === 'yuzu_widget');
+  assert.ok(widgetRec, 'Custom Lua recipe using arithmetic expressions must parse');
+  assert.equal(widgetRec.craftTimeSec, 2);
+  assert.deepEqual(widgetRec.ingredients, [{ item: 'iron_plate', count: 8 }]);
+  assert.equal(widgetRec.resultCount, 4);
+});
+
+
 

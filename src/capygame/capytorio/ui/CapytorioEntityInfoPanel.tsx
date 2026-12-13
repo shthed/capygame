@@ -648,6 +648,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                 <button
                   type="button"
                   data-testid="capytorio-info-belt-compact-broken-btn"
+                  aria-label={`Jump to first of ${m.beltNetwork.brokenCount} broken belts`}
                   onClick={() =>
                     onJumpToBrokenBelt(
                       m.beltNetwork!.firstBrokenCoord!.gx,
@@ -1161,6 +1162,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
         <div className="px-1.5 py-1 bg-[#292c34] flex items-center justify-between gap-1">
           <button
             type="button"
+            aria-expanded={isExpanded}
             onClick={() => setIsExpanded((prev) => !prev)}
             title={isExpanded ? 'Collapse info window' : 'Expand for full details'}
             className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
@@ -1239,6 +1241,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                 <button
                   type="button"
                   data-testid="capytorio-info-header-flip-h-btn"
+                  aria-pressed={Boolean(m.flipped)}
                   onClick={() => onFlipMachineAt(m.gx, m.gz, 'horizontal')}
                   title="Flip horizontal [H]"
                   aria-label="Flip Horizontal"
@@ -2535,6 +2538,7 @@ export const CapytorioEntityInfoPanel: React.FC<CapytorioEntityInfoPanelProps> =
                       <button
                         type="button"
                         data-testid="capytorio-info-flip-btn"
+                        aria-pressed={Boolean(m.flipped)}
                         onClick={() => onFlipMachineAt(m.gx, m.gz)}
                         title={`Flip output side (${m.flipped ? 'Right' : 'Left'}) [H]`}
                         aria-label="Flip output side"

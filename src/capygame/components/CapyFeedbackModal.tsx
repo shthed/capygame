@@ -10,6 +10,7 @@ import {
   PUBLIC_ISSUES_URL,
   submitAnonymousFeedback,
 } from '../services/FeedbackService';
+import { useDialogFocusTrap } from './useDialogFocusTrap';
 
 export interface CapyFeedbackModalProps {
   activeMode?: string;
@@ -23,12 +24,12 @@ export const CapyFeedbackModal: React.FC<CapyFeedbackModalProps> = ({ activeMode
   const [honeypot, setHoneypot] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<FeedbackSubmitResult | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
-    titleInputRef.current?.focus();
     return () => {
       mountedRef.current = false;
     };
@@ -47,6 +48,10 @@ export const CapyFeedbackModal: React.FC<CapyFeedbackModalProps> = ({ activeMode
     window.addEventListener('keydown', handleEscape, true);
     return () => window.removeEventListener('keydown', handleEscape, true);
   }, [onClose, submitting]);
+
+  useDialogFocusTrap(dialogRef, {
+    initialFocusRef: titleInputRef,
+  });
 
   const activeCategoryMeta =
     FEEDBACK_CATEGORIES.find((entry) => entry.id === category) ?? FEEDBACK_CATEGORIES[0];
@@ -92,10 +97,13 @@ export const CapyFeedbackModal: React.FC<CapyFeedbackModalProps> = ({ activeMode
       }}
       className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-zinc-950/90"
     >
-      <div className="relative w-full max-w-lg max-h-[90vh] supports-[height:1dvh]:max-h-[90dvh] bg-zinc-900 rounded-xl shadow-2xl border border-white/15 overflow-hidden text-zinc-100 flex flex-col">
+      <div
+        ref={dialogRef}
+        className="relative w-full max-w-lg max-h-[90vh] supports-[height:1dvh]:max-h-[90dvh] bg-zinc-900 rounded-xl shadow-2xl border border-white/15 overflow-hidden text-zinc-100 flex flex-col"
+      >
         <div className="bg-zinc-950 px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <MessageSquare className="w-4 h-4 text-amber-300 shrink-0" />
+            <MessageSquare className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
             <div className="min-w-0">
               <h2
                 id="capygame-feedback-modal-title"
@@ -115,7 +123,7 @@ export const CapyFeedbackModal: React.FC<CapyFeedbackModalProps> = ({ activeMode
               AudioService.playUiClick('tap');
               onClose();
             }}
-            className="min-h-10 min-w-10 flex items-center justify-center rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 border border-white/10 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70"
+            className="min-h-11 min-w-11 flex items-center justify-center rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 border border-white/10 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70"
             aria-label="Close Feedback Modal"
           >
             <X className="w-4 h-4" />
@@ -222,7 +230,7 @@ export const CapyFeedbackModal: React.FC<CapyFeedbackModalProps> = ({ activeMode
               type="submit"
               data-testid="feedback-submit-btn"
               disabled={submitting}
-              className="min-h-9 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-50 disabled:cursor-not-allowed text-zinc-950 text-xs font-bold shadow transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70"
+              className="min-h-11 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-50 disabled:cursor-not-allowed text-zinc-950 text-xs font-bold shadow transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70"
             >
               <MessageSquare className="w-3.5 h-3.5" />
               <span>{submitting ? 'Sending...' : 'Submit Feedback'}</span>

@@ -20,8 +20,8 @@
     "path": "./android-release.keystore",
     "alias": "capygame"
   },
-  "appVersionName": "1.124.5",
-  "appVersionCode": 422,
+  "appVersionName": "1.124.6",
+  "appVersionCode": 423,
   "shortcuts": [
     {
       "name": "Infinite Zoom",

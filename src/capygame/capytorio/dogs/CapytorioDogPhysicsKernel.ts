@@ -93,17 +93,18 @@ function refreshWorkerDogBounds(
 ): void {
   const xOff = recOff + DOG_PHYS_REC_X_OFF;
   const zOff = recOff + DOG_PHYS_REC_Z_OFF;
-  let minX = buf[xOff];
-  let maxX = minX;
-  let minZ = buf[zOff];
-  let maxZ = minZ;
-  for (let n = 1; n < nodeCount; n++) {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (let n = 0; n < nodeCount; n++) {
     const x = buf[xOff + n];
     const z = buf[zOff + n];
+    if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
     if (x < minX) minX = x;
-    else if (x > maxX) maxX = x;
+    if (x > maxX) maxX = x;
     if (z < minZ) minZ = z;
-    else if (z > maxZ) maxZ = z;
+    if (z > maxZ) maxZ = z;
   }
   const bo = dogIdx * 4;
   _pairBounds[bo] = minX;
@@ -240,6 +241,8 @@ export function stepDogPhysicsBuffer(buf: Float32Array): number {
           const ao = ia * 4;
           const bo = ib * 4;
           if (
+            !Number.isFinite(_pairBounds[ao]) ||
+            !Number.isFinite(_pairBounds[bo]) ||
             _pairBounds[bo] - _pairBounds[ao + 1] >= pairPad ||
             _pairBounds[ao] - _pairBounds[bo + 1] >= pairPad ||
             _pairBounds[bo + 2] - _pairBounds[ao + 3] >= pairPad ||
@@ -256,19 +259,27 @@ export function stepDogPhysicsBuffer(buf: Float32Array): number {
           const bzOff = recB + DOG_PHYS_REC_Z_OFF;
 
           for (let na = 0; na < countA; na++) {
+            const ax = buf[axOff + na];
+            const az = buf[azOff + na];
+            const ay = buf[ayOff + na];
+            if (!Number.isFinite(ax) || !Number.isFinite(az) || !Number.isFinite(ay)) continue;
             const rA = na === 0 ? DOG_PHYS_HEAD_RADIUS_M : DOG_PHYS_BODY_RADIUS_M;
-            const aMinY = Math.max(0, buf[ayOff + na]);
+            const aMinY = Math.max(0, ay);
             const aMaxY = aMinY + DOG_PHYS_CLIMB_CLEARANCE_H;
             for (let nb = 0; nb < countB; nb++) {
-              const bMinY = Math.max(0, buf[byOff + nb]);
+              const bx = buf[bxOff + nb];
+              const bz = buf[bzOff + nb];
+              const by = buf[byOff + nb];
+              if (!Number.isFinite(bx) || !Number.isFinite(bz) || !Number.isFinite(by)) continue;
+              const bMinY = Math.max(0, by);
               const bMaxY = bMinY + DOG_PHYS_CLIMB_CLEARANCE_H;
               if (aMinY >= bMaxY || bMinY >= aMaxY) continue;
               const rB = nb === 0 ? DOG_PHYS_HEAD_RADIUS_M : DOG_PHYS_BODY_RADIUS_M;
               const minD = rA + rB;
-              const dx = buf[axOff + na] - buf[bxOff + nb];
-              const dz = buf[azOff + na] - buf[bzOff + nb];
+              const dx = buf[axOff + na] - bx;
+              const dz = buf[azOff + na] - bz;
               const distSq = dx * dx + dz * dz;
-              if (distSq >= minD * minD) continue;
+              if (!Number.isFinite(distSq) || distSq >= minD * minD) continue;
               let nx = 1;
               let nz = 0;
               let dist = 0;

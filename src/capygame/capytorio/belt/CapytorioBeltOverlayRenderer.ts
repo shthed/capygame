@@ -655,6 +655,14 @@ export class CapytorioBeltOverlayRenderer {
   }
 
   public dispose(): void {
+    this.padMesh.dispose();
+    this.chevronMesh.dispose();
+    this.tunnelDashMesh.dispose();
+    this.rolePadMesh.dispose();
+    this.roleOutlineMesh.dispose();
+    this.ghostBeltMesh.dispose();
+    this.ghostHoodMesh.dispose();
+    this.anchorRingMesh.dispose();
     this.padGeo.dispose();
     this.chevronGeo.dispose();
     this.dashGeo.dispose();

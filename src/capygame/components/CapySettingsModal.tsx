@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { useDialogFocusTrap } from './useDialogFocusTrap';
 import {
   AlertTriangle,
   Bug,
@@ -171,6 +172,29 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
   const [isConfirmDeleteSaveOpen, setIsConfirmDeleteSaveOpen] = useState(false);
+  const modalRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
+  const cancelDeleteBtnRef = useRef<HTMLButtonElement | null>(null);
+  const tabButtonRefs = useRef<Partial<Record<SettingsTabId, HTMLButtonElement | null>>>({});
+
+  useDialogFocusTrap(modalRef, {
+    active: !isConfirmDeleteSaveOpen,
+    initialFocusRef: closeBtnRef,
+    onEscape: () => {
+      AudioService.playUiClick('tap');
+      onClose();
+    },
+  });
+
+  useDialogFocusTrap(confirmDialogRef, {
+    active: isConfirmDeleteSaveOpen,
+    initialFocusRef: cancelDeleteBtnRef,
+    onEscape: () => {
+      AudioService.playUiClick('tap');
+      setIsConfirmDeleteSaveOpen(false);
+    },
+  });
 
   const handleTabSelect = (nextTab: SettingsTabId) => {
     if (nextTab === activeTab) return;
@@ -197,6 +221,7 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
     e.preventDefault();
     const nextTab = SETTINGS_TABS[nextIndex].id;
     handleTabSelect(nextTab);
+    tabButtonRefs.current[nextTab]?.focus();
   };
 
   const renderGameplayTab = () => (
@@ -1736,15 +1761,30 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
   return (
     <div
       data-testid="capygame-settings-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="capygame-settings-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isConfirmDeleteSaveOpen) {
+          AudioService.playUiClick('tap');
+          onClose();
+        }
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-zinc-950/85"
     >
-      <div className="relative w-full max-w-2xl max-h-[88vh] flex flex-col bg-zinc-900 rounded-xl shadow-2xl border border-white/15 overflow-hidden text-zinc-100">
+      <div
+        ref={modalRef}
+        className="relative w-full max-w-2xl max-h-[88vh] flex flex-col bg-zinc-900 rounded-xl shadow-2xl border border-white/15 overflow-hidden text-zinc-100"
+      >
         {/* Header with integrated Basic / Advanced complexity switch */}
         <div className="bg-zinc-950 px-4 sm:px-5 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <SettingsIcon className="w-4 h-4 text-sky-400 shrink-0" />
+            <SettingsIcon className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
             <div className="min-w-0">
-              <h2 className="text-sm font-semibold text-zinc-100 truncate">
+              <h2
+                id="capygame-settings-modal-title"
+                className="text-sm font-semibold text-zinc-100 truncate"
+              >
                 {isAdvancedMode ? 'Simulation Settings' : 'Game Settings'}
               </h2>
               <p className="text-[11px] text-zinc-400 truncate">
@@ -1758,14 +1798,16 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
           <div className="flex items-center gap-2 shrink-0 ml-auto">
             <div
               data-testid="settings-mode-panel"
+              role="group"
               className="flex items-center p-0.5 rounded-lg bg-zinc-900 border border-white/10"
               aria-label="Interface Complexity"
             >
               <button
                 type="button"
                 data-testid="settings-mode-basic-btn"
+                aria-pressed={!isAdvancedMode}
                 onClick={onSwitchToBasicMode}
-                className={`min-h-8 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-9 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
                   !isAdvancedMode
                     ? 'bg-sky-500/25 text-sky-100'
                     : 'text-zinc-400 hover:text-zinc-200'
@@ -1776,8 +1818,9 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
               <button
                 type="button"
                 data-testid="settings-mode-advanced-btn"
+                aria-pressed={isAdvancedMode}
                 onClick={() => onUpdateGameSettings({ advancedMode: true })}
-                className={`min-h-8 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-9 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70 ${
                   isAdvancedMode
                     ? 'bg-amber-500/25 text-amber-100'
                     : 'text-zinc-400 hover:text-zinc-200'
@@ -1788,10 +1831,11 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
             </div>
 
             <button
+              ref={closeBtnRef}
               type="button"
               data-testid="close-settings-btn"
               onClick={onClose}
-              className="min-h-10 min-w-10 flex items-center justify-center rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 border border-white/10 cursor-pointer transition-colors"
+              className="min-h-11 min-w-11 flex items-center justify-center rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 border border-white/10 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
               aria-label="Close Settings Modal"
             >
               <X className="w-4 h-4" />
@@ -1812,6 +1856,9 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
             return (
               <button
                 key={id}
+                ref={(el) => {
+                  tabButtonRefs.current[id] = el;
+                }}
                 id={`settings-tab-${id}`}
                 role="tab"
                 type="button"
@@ -1824,7 +1871,7 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
                   isActive ? 'text-sky-200' : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-sky-400' : 'text-zinc-500'}`} />
+                <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-sky-400' : 'text-zinc-500'}`} aria-hidden="true" />
                 <span>{label}</span>
                 {isActive && (
                   <span
@@ -2607,12 +2654,13 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
             }}
           >
             <div
+              ref={confirmDialogRef}
               className="w-full max-w-sm rounded-xl bg-zinc-900 border border-rose-500/35 shadow-2xl p-4 sm:p-5 space-y-3.5 text-zinc-100"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-start gap-3">
                 <div className="w-9 h-9 rounded-lg bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
-                  <AlertTriangle className="w-4.5 h-4.5 text-rose-400" />
+                  <AlertTriangle className="w-4.5 h-4.5 text-rose-400" aria-hidden="true" />
                 </div>
                 <div className="min-w-0">
                   <h3
@@ -2632,13 +2680,14 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
 
               <div className="flex items-center justify-end gap-2 pt-1">
                 <button
+                  ref={cancelDeleteBtnRef}
                   type="button"
                   data-testid="cancel-delete-save-btn"
                   onClick={() => {
                     AudioService.playUiClick('tap');
                     setIsConfirmDeleteSaveOpen(false);
                   }}
-                  className="min-h-9 px-3.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium border border-white/10 cursor-pointer whitespace-nowrap"
+                  className="min-h-11 px-3.5 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium border border-white/10 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
                 >
                   Cancel
                 </button>
@@ -2649,9 +2698,9 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
                     setIsConfirmDeleteSaveOpen(false);
                     onResetProgress();
                   }}
-                  className="min-h-9 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  className="min-h-11 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/70"
                 >
-                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span>Delete all save data</span>
                 </button>
               </div>

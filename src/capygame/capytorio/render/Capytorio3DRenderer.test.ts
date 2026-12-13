@@ -1410,4 +1410,143 @@ test('Capytorio3DRenderer disposes per-instance powerSwitchLedMat and speakerBea
   assert.equal(speakerMatDisposed, true, 'programmable_speaker per-instance speakerBeaconMat must be disposed');
 });
 
+test('Phase 4 Audit 1: bee construction template disposal, sub-renderer InstancedMesh teardown, and fallen-tree culling', async () => {
+  const { CapytorioBeeConstructionAnimator } = await import(
+    '../bio/render/CapytorioBeeConstructionAnimator'
+  );
+  const { CapytorioBeeConstructionSystem } = await import(
+    '../bio/CapytorioBeeConstructionSystem'
+  );
+  const { CapytorioPowerWireRenderer } = await import('./CapytorioPowerWireRenderer');
+  const { CapytorioFluidPipeRenderer } = await import('./CapytorioFluidPipeRenderer');
+  const { CapytorioBeltOverlayRenderer } = await import('../belt/CapytorioBeltOverlayRenderer');
+  const { CapytorioSpacePlatformRenderer } = await import('../space/CapytorioSpacePlatformRenderer');
+
+  // 1. CapytorioBeeConstructionAnimator invokes disposeBuildingTemplate on job removal & dispose
+  const animator = new CapytorioBeeConstructionAnimator();
+  const beeSys = new CapytorioBeeConstructionSystem();
+  const disposedGroups: THREE.Group[] = [];
+  const createTemplate = () => {
+    const g = new THREE.Group();
+    g.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial()));
+    return g;
+  };
+  const job = beeSys.enqueueJob({
+    toolId: 'assembling_machine_1',
+    gx: 2,
+    gz: 2,
+    dir: 0,
+  });
+  assert.ok(job, 'enqueueJob must create a bee construction job');
+  animator.sync({
+    system: beeSys,
+    timeSec: 0.1,
+    showStarterBees: false,
+    getTerrainYAtLocal: () => 0,
+    createBuildingTemplate: createTemplate,
+    disposeBuildingTemplate: (g) => {
+      disposedGroups.push(g);
+    },
+  });
+  assert.equal(disposedGroups.length, 0);
+  // Remove the job -> sync must dispose its template group
+  beeSys.removeJobById(job.id);
+  animator.sync({
+    system: beeSys,
+    timeSec: 0.2,
+    showStarterBees: false,
+    getTerrainYAtLocal: () => 0,
+    createBuildingTemplate: createTemplate,
+    disposeBuildingTemplate: (g) => {
+      disposedGroups.push(g);
+    },
+  });
+  assert.equal(disposedGroups.length, 1, 'Completed/canceled bee job must dispose building template');
+  // Enqueue another job and dispose animator -> must also invoke disposeBuildingTemplate
+  beeSys.enqueueJob({
+    toolId: 'stone_furnace',
+    gx: 6,
+    gz: 2,
+    dir: 0,
+  });
+  animator.sync({
+    system: beeSys,
+    timeSec: 0.3,
+    showStarterBees: false,
+    getTerrainYAtLocal: () => 0,
+    createBuildingTemplate: createTemplate,
+    disposeBuildingTemplate: (g) => {
+      disposedGroups.push(g);
+    },
+  });
+  animator.dispose();
+  assert.equal(disposedGroups.length, 2, 'Animator dispose() must dispose active building templates');
+
+  // 2. PowerWireRenderer hides noPowerMesh when zero unpowered machines exist & disposes cleanly
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+  const powerWire = new CapytorioPowerWireRenderer();
+  powerWire.sync(engine, 1.0);
+  const pwInternal = powerWire as unknown as { noPowerMesh: THREE.InstancedMesh };
+  assert.equal(pwInternal.noPowerMesh.visible, false, 'noPowerMesh must hide when unpowered count is 0');
+  powerWire.dispose();
+
+  const pipeRenderer = new CapytorioFluidPipeRenderer();
+  pipeRenderer.dispose();
+  const beltOverlay = new CapytorioBeltOverlayRenderer();
+  beltOverlay.dispose();
+  const spacePlatform = new CapytorioSpacePlatformRenderer();
+  spacePlatform.dispose();
+
+  // 3. Fallen-tree distance culling hides instanced meshes when all trees are beyond camera range
+  const rendererA = new Capytorio3DRenderer();
+  const rendererB = new Capytorio3DRenderer();
+  try {
+    engine.fallenTrees.push({
+      uid: 9991,
+      originGx: 0,
+      originGz: 0,
+      lx: 5000,
+      y: 0,
+      lz: 5000,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      fallYaw: 0,
+      tipAngle: Math.PI * 0.5,
+      tipVel: 0,
+      rollAngle: 0,
+      rollVel: 0,
+      yawVel: 0,
+      style: 1,
+      treeScale: 1,
+      canopyHex: 0x3b7a3a,
+      isDry: false,
+      orangesRemaining: 2,
+      rollDropAccum: 0,
+      hasLanded: true,
+      settled: true,
+      ageSec: 5,
+      nudgeCooldownSec: 0,
+    });
+    rendererA.sync(engine, CAPYTORIO_WORLD_ORIGIN_X, CAPYTORIO_WORLD_ORIGIN_Z, 0.016, 1.0, true);
+    const rInternal = rendererA as unknown as {
+      fallenTreeTrunkInstanced: THREE.InstancedMesh;
+      fallenTreeCanopyInstanced: THREE.InstancedMesh;
+      fallenTreeOrangeInstanced: THREE.InstancedMesh;
+    };
+    assert.equal(rInternal.fallenTreeTrunkInstanced.count, 0);
+    assert.equal(rInternal.fallenTreeTrunkInstanced.visible, false);
+    assert.equal(rInternal.fallenTreeCanopyInstanced.visible, false);
+    assert.equal(rInternal.fallenTreeOrangeInstanced.visible, false);
+  } finally {
+    // Double dispose on rendererA must not prematurely drop activeRendererCount below 1
+    rendererA.dispose();
+    rendererA.dispose();
+    rendererB.dispose();
+  }
+});
+
+
 

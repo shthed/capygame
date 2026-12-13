@@ -66,6 +66,10 @@ export class CapytorioDogPhysicsBridge {
         this.workerDisabled = true;
         this.dispose();
       };
+      worker.onmessageerror = () => {
+        this.workerDisabled = true;
+        this.dispose();
+      };
       this.worker = worker;
       if (this.freeBuffers.length === 0 && !this.completedBuffer) {
         this.freeBuffers.push(createDogPhysicsBuffer(), createDogPhysicsBuffer());
@@ -171,14 +175,22 @@ export class CapytorioDogPhysicsBridge {
   }
 
   /**
-   * Invalidates any in-flight worker result (called on `reset()` or `hydrate()`).
+   * Invalidates any in-flight worker result after a synchronous main-thread fallback
+   * without wiping `completedSteps`, so late responses cannot overwrite newer spines.
    */
-  public invalidateGeneration(): void {
+  public invalidateInFlightGeneration(): void {
     this.validGeneration = ++this.nextDispatchGen;
     if (this.completedBuffer) {
       this.releaseBuffer(this.completedBuffer);
       this.completedBuffer = null;
     }
+  }
+
+  /**
+   * Invalidates any in-flight worker result (called on `reset()` or `hydrate()`).
+   */
+  public invalidateGeneration(): void {
+    this.invalidateInFlightGeneration();
     this.completedSteps = 0;
   }
 

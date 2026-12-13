@@ -291,6 +291,10 @@ export class CapytorioSpacePlatformRenderer implements CapytorioSpacePlatformRen
   }
 
   public dispose(): void {
+    this.foundationMesh.dispose();
+    this.foundationFrameMesh.dispose();
+    this.asteroidMesh.dispose();
+    this.plumeMesh.dispose();
     this.voidPlane.geometry.dispose();
     (this.voidPlane.material as THREE.Material).dispose();
     this.starPoints.geometry.dispose();

@@ -97,6 +97,7 @@ import {
   resolveTilePediaEntryId,
 } from '../CapytorioStateGuard';
 import { useCapytorioOptionalSlice } from '../../components/CapytorioUiStore';
+import { useDialogFocusTrap } from '../../components/useDialogFocusTrap';
 import type { CapytorioHudProps } from './CapytorioHud';
 
 const formatElectricEntityName = (variantId: string): string => {
@@ -499,31 +500,28 @@ const CapytorioMachineInspectorModalBody: React.FC<CapytorioMachineInspectorModa
       // Sync tab only when opening inspect or switching inspected machine
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [drawerTab, inspectedKey]);
-    useEffect(() => {
-      if (
-        drawerTab !== 'inspect' ||
-        inspected?.type !== 'assembler' ||
-        !assemblerRecipePickerOpen ||
-        typeof window === 'undefined'
-      ) {
-        return;
-      }
-      const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key !== 'Escape') return;
-        if (
-          document.activeElement === assemblerSearchInputRef.current &&
-          assemblerSearchQuery.length > 0
-        ) {
+    const dialogRef = React.useRef<HTMLDivElement | null>(null);
+    const closeBtnRef = React.useRef<HTMLButtonElement | null>(null);
+    useDialogFocusTrap(dialogRef, {
+      active: drawerTab === 'inspect',
+      initialFocusRef: closeBtnRef,
+      onEscape: () => {
+        if (inspected?.type === 'assembler' && assemblerRecipePickerOpen) {
+          if (
+            document.activeElement === assemblerSearchInputRef.current &&
+            assemblerSearchQuery.length > 0
+          ) {
+            setAssemblerSearchQuery('');
+            return;
+          }
+          hideSlotTooltip();
+          setAssemblerRecipePickerOpen(false);
           return;
         }
-        e.preventDefault();
-        e.stopImmediatePropagation();
         hideSlotTooltip();
-        setAssemblerRecipePickerOpen(false);
-      };
-      window.addEventListener('keydown', onKeyDown, true);
-      return () => window.removeEventListener('keydown', onKeyDown, true);
-    }, [drawerTab, inspected?.type, assemblerRecipePickerOpen, assemblerSearchQuery, assemblerSearchInputRef, hideSlotTooltip]);
+        setDrawerTab('none');
+      },
+    });
 
     const effectiveAssemblerGroup: CapytorioRecipeGroup = assemblerGroupTabs.some(
       (t) => t.id === assemblerRecipeGroup
@@ -552,8 +550,10 @@ const CapytorioMachineInspectorModalBody: React.FC<CapytorioMachineInspectorModa
 
     return (
             <div
+              ref={dialogRef}
               data-testid="capytorio-drawer-inspect"
               role="dialog"
+              aria-modal="true"
               aria-label="Factorio Entity Inspector"
               onPointerDownCapture={() => {
                 inspectTapGuardRef.current = disarmInspectOpenTapGuard(inspectTapGuardRef.current);
@@ -647,16 +647,17 @@ const CapytorioMachineInspectorModalBody: React.FC<CapytorioMachineInspectorModa
                       }}
                       title="Open in Capypedia"
                       aria-label="Open inspected entity in Capypedia"
-                      className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
+                      className={`min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 rounded-[2px] flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70 ${CAPYTORIO_BTN_IDLE}`}
                     >
                       <BookOpen className="w-3.5 h-3.5 text-[#f4b054]" />
                     </button>
                   )}
                   <button
+                    ref={closeBtnRef}
                     type="button"
                     onClick={() => setDrawerTab('none')}
                     aria-label="Close Entity Inspector"
-                    className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
+                    className={`min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 rounded-[2px] flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70 ${CAPYTORIO_BTN_IDLE}`}
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>

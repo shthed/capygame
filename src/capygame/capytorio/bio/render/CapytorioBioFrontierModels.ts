@@ -37,6 +37,13 @@ function cachedMat(
   return m;
 }
 
+export function disposeBioFrontierModelCaches(): void {
+  for (const geo of frtBioGeoCache.values()) geo.dispose();
+  frtBioGeoCache.clear();
+  for (const mat of frtBioMatCache.values()) mat.dispose();
+  frtBioMatCache.clear();
+}
+
 function addPart(
   parent: THREE.Object3D,
   geo: THREE.BufferGeometry,

@@ -27,16 +27,49 @@ interface LuaToken {
   value: string;
 }
 
-interface LuaTableValue {
+export interface LuaTableValue {
   kind: 'table';
   array: LuaVal[];
   map: Record<string, LuaVal>;
 }
 
-type LuaVal = string | number | boolean | null | LuaTableValue;
+export type LuaVal = string | number | boolean | null | LuaTableValue;
 
 function isTable(v: LuaVal | undefined): v is LuaTableValue {
   return typeof v === 'object' && v !== null && v.kind === 'table';
+}
+
+function isHexDigit(ch: string | undefined): boolean {
+  if (!ch) return false;
+  return (
+    (ch >= '0' && ch <= '9') ||
+    (ch >= 'a' && ch <= 'f') ||
+    (ch >= 'A' && ch <= 'F')
+  );
+}
+
+function isLuaWhitespace(ch: string | undefined): boolean {
+  return (
+    ch === ' ' ||
+    ch === '\t' ||
+    ch === '\n' ||
+    ch === '\r' ||
+    ch === '\f' ||
+    ch === '\v'
+  );
+}
+
+function toLuaNumber(val: LuaVal): number | null {
+  if (typeof val === 'number') {
+    return Number.isFinite(val) ? val : null;
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (trimmed.length === 0) return null;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
 }
 
 export function normalizeCapytorioId(rawName: string): string {
@@ -77,7 +110,7 @@ function tokenizeLua(src: string): LuaToken[] {
     const ch = src[i];
 
     // Whitespace
-    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
+    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v') {
       i++;
       continue;
     }
@@ -107,7 +140,7 @@ function tokenizeLua(src: string): LuaToken[] {
       }
     }
 
-    // Quoted strings "..." or '...'
+    // Quoted strings "..." or '...' with full Lua escape sequences (\a,\b,\f,\n,\r,\t,\v,\\,\",\' , \<newline>, \z, \xXX, \u{...}, \ddd)
     if (ch === '"' || ch === "'") {
       const quote = ch;
       i++;
@@ -116,11 +149,76 @@ function tokenizeLua(src: string): LuaToken[] {
         if (src[i] === '\\') {
           if (i + 1 < len) {
             const esc = src[i + 1];
-            if (esc === 'n') out += '\n';
-            else if (esc === 't') out += '\t';
-            else if (esc === 'r') out += '\r';
-            else out += esc;
-            i += 2;
+            if (esc === 'a') {
+              out += '\x07';
+              i += 2;
+            } else if (esc === 'b') {
+              out += '\b';
+              i += 2;
+            } else if (esc === 'f') {
+              out += '\f';
+              i += 2;
+            } else if (esc === 'n') {
+              out += '\n';
+              i += 2;
+            } else if (esc === 'r') {
+              out += '\r';
+              i += 2;
+            } else if (esc === 't') {
+              out += '\t';
+              i += 2;
+            } else if (esc === 'v') {
+              out += '\v';
+              i += 2;
+            } else if (esc === '\\' || esc === '"' || esc === "'") {
+              out += esc;
+              i += 2;
+            } else if (esc === '\n') {
+              out += '\n';
+              i += 2;
+            } else if (esc === '\r') {
+              out += '\n';
+              i += src[i + 2] === '\n' ? 3 : 2;
+            } else if (esc === 'z') {
+              i += 2;
+              while (i < len && isLuaWhitespace(src[i])) {
+                i++;
+              }
+            } else if (esc === 'x' && i + 3 < len && isHexDigit(src[i + 2]) && isHexDigit(src[i + 3])) {
+              const byteVal = parseInt(src.slice(i + 2, i + 4), 16);
+              out += String.fromCharCode(byteVal);
+              i += 4;
+            } else if (esc === 'u' && src[i + 2] === '{') {
+              let p = i + 3;
+              while (p < len && isHexDigit(src[p])) p++;
+              if (p > i + 3 && p < len && src[p] === '}') {
+                const cp = parseInt(src.slice(i + 3, p), 16);
+                if (Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff) {
+                  out += String.fromCodePoint(cp);
+                }
+                i = p + 1;
+              } else {
+                out += esc;
+                i += 2;
+              }
+            } else if (esc >= '0' && esc <= '9') {
+              let p = i + 1;
+              let digits = 0;
+              while (p < len && digits < 3 && src[p] >= '0' && src[p] <= '9') {
+                p++;
+                digits++;
+              }
+              const byteVal = parseInt(src.slice(i + 1, p), 10);
+              if (Number.isFinite(byteVal) && byteVal >= 0 && byteVal <= 255) {
+                out += String.fromCharCode(byteVal);
+              } else {
+                out += String.fromCharCode(byteVal & 0xff);
+              }
+              i = p;
+            } else {
+              out += esc;
+              i += 2;
+            }
           } else {
             out += '\\';
             i++;
@@ -143,24 +241,22 @@ function tokenizeLua(src: string): LuaToken[] {
       continue;
     }
 
-    // Signed or unsigned numeric literal
-    const isNegNum =
-      ch === '-' &&
-      ((src[i + 1] >= '0' && src[i + 1] <= '9') ||
-        (src[i + 1] === '.' && src[i + 2] >= '0' && src[i + 2] <= '9')) &&
-      (tokens.length === 0 ||
-        (tokens[tokens.length - 1].type === 'punct' &&
-          ['=', ',', ';', '{', '(', '['].includes(tokens[tokens.length - 1].value)));
+    // Lua integer floor division `//`
+    if (ch === '/' && src[i + 1] === '/') {
+      tokens.push({ type: 'punct', value: '//' });
+      i += 2;
+      continue;
+    }
+
+    // Unsigned numeric literal (unary `-` is parsed in LuaDataExtendParser so `-2^2 == -(2^2) == -4` and `10-3 == 7`)
     if (
-      isNegNum ||
       (ch >= '0' && ch <= '9') ||
       (ch === '.' && src[i + 1] >= '0' && src[i + 1] <= '9')
     ) {
       const start = i;
-      if (ch === '-') i++;
       if (src[i] === '0' && (src[i + 1] === 'x' || src[i + 1] === 'X')) {
         i += 2;
-        while (i < len && /[0-9a-fA-F]/.test(src[i])) i++;
+        while (i < len && isHexDigit(src[i])) i++;
       } else {
         let seenDot = false;
         while (i < len) {
@@ -289,14 +385,117 @@ class LuaDataExtendParser {
   }
 
   private parseExpression(): LuaVal {
-    let val = this.parsePrimaryExpression();
-    // Binary Lua string concatenation `..` works on strings, numbers, identifiers, and member accesses
-    while (this.peek().value === '.' && this.peek(1).value === '.') {
+    return this.parseConcatExpression();
+  }
+
+  // Right-associative `..` (lower precedence than `+`, `-` in Lua)
+  private parseConcatExpression(): LuaVal {
+    const lhs = this.parseAdditiveExpression();
+    if (this.peek().type === 'punct' && this.peek().value === '.' && this.peek(1).type === 'punct' && this.peek(1).value === '.') {
       this.pos += 2;
-      const rhs = this.parsePrimaryExpression();
-      val = `${val ?? ''}${rhs ?? ''}`;
+      const rhs = this.parseConcatExpression();
+      return `${lhs ?? ''}${rhs ?? ''}`;
+    }
+    return lhs;
+  }
+
+  // Left-associative `+`, `-`
+  private parseAdditiveExpression(): LuaVal {
+    let val = this.parseMultiplicativeExpression();
+    while (this.peek().type === 'punct' && (this.peek().value === '+' || this.peek().value === '-')) {
+      const op = this.consume().value;
+      const rhs = this.parseMultiplicativeExpression();
+      const a = toLuaNumber(val);
+      const b = toLuaNumber(rhs);
+      if (a !== null && b !== null) {
+        const res = op === '+' ? a + b : a - b;
+        val = Number.isFinite(res) ? res : 0;
+      } else {
+        val = 0;
+      }
     }
     return val;
+  }
+
+  // Left-associative `*`, `/`, `//`, `%`
+  private parseMultiplicativeExpression(): LuaVal {
+    let val = this.parseUnaryExpression();
+    while (
+      this.peek().type === 'punct' &&
+      (this.peek().value === '*' ||
+        this.peek().value === '/' ||
+        this.peek().value === '//' ||
+        this.peek().value === '%')
+    ) {
+      const op = this.consume().value;
+      const rhs = this.parseUnaryExpression();
+      const a = toLuaNumber(val);
+      const b = toLuaNumber(rhs);
+      if (a !== null && b !== null) {
+        let res = 0;
+        if (op === '*') {
+          res = a * b;
+        } else if (op === '/') {
+          res = b === 0 ? 0 : a / b;
+        } else if (op === '//') {
+          res = b === 0 ? 0 : Math.floor(a / b);
+        } else {
+          // Lua modulo: a - floor(a / b) * b
+          res = b === 0 ? 0 : a - Math.floor(a / b) * b;
+        }
+        val = Number.isFinite(res) ? res : 0;
+      } else {
+        val = 0;
+      }
+    }
+    return val;
+  }
+
+  // Unary `-`, `+`, `not`, `#` (lower precedence than `^` in Lua so `-2^2 == -4`)
+  private parseUnaryExpression(): LuaVal {
+    const t = this.peek();
+    if (t.type === 'punct' && t.value === '-') {
+      this.consume();
+      const inner = this.parseUnaryExpression();
+      const n = toLuaNumber(inner);
+      return n !== null ? (n === 0 ? 0 : -n) : 0;
+    }
+    if (t.type === 'punct' && t.value === '+') {
+      this.consume();
+      const inner = this.parseUnaryExpression();
+      const n = toLuaNumber(inner);
+      return n !== null ? n : 0;
+    }
+    if (t.type === 'ident' && t.value === 'not') {
+      this.consume();
+      const inner = this.parseUnaryExpression();
+      return inner === false || inner === null;
+    }
+    if (t.type === 'punct' && t.value === '#') {
+      this.consume();
+      const inner = this.parseUnaryExpression();
+      if (typeof inner === 'string') return inner.length;
+      if (isTable(inner)) return inner.array.length;
+      return 0;
+    }
+    return this.parsePowerExpression();
+  }
+
+  // Right-associative `^` (higher precedence than unary `-`, RHS allows unary so `2^-3 == 0.125`)
+  private parsePowerExpression(): LuaVal {
+    const base = this.parsePrimaryExpression();
+    if (this.peek().type === 'punct' && this.peek().value === '^') {
+      this.consume();
+      const exp = this.parseUnaryExpression();
+      const a = toLuaNumber(base);
+      const b = toLuaNumber(exp);
+      if (a !== null && b !== null) {
+        const res = Math.pow(a, b);
+        return Number.isFinite(res) ? res : 0;
+      }
+      return 0;
+    }
+    return base;
   }
 
   private parsePrimaryExpression(): LuaVal {
@@ -315,20 +514,16 @@ class LuaDataExtendParser {
       if (t.value === 'true') return true;
       if (t.value === 'false') return false;
       if (t.value === 'nil') return null;
-      if (t.value === 'not') {
-        const inner = this.parsePrimaryExpression();
-        return inner === false || inner === null;
-      }
       let curVal: LuaVal | undefined = this.env.has(t.value) ? this.env.get(t.value) : undefined;
       let hadPostfix = false;
       while (true) {
         const next = this.peek();
-        if (next.value === '.' && this.peek(1).value !== '.') {
+        if (next.type === 'punct' && next.value === '.' && this.peek(1).value !== '.') {
           hadPostfix = true;
           this.consume();
           const prop = this.peek().type === 'ident' ? this.consume().value : '';
           curVal = isTable(curVal) && prop ? curVal.map[prop] : undefined;
-        } else if (next.value === ':') {
+        } else if (next.type === 'punct' && next.value === ':') {
           hadPostfix = true;
           this.consume();
           if (this.peek().type === 'ident') this.consume();
@@ -336,7 +531,7 @@ class LuaDataExtendParser {
             this.consumeBalanced('(', ')');
           }
           curVal = undefined;
-        } else if (next.value === '[') {
+        } else if (next.type === 'punct' && next.value === '[') {
           hadPostfix = true;
           this.consume();
           const keyExpr = this.parseExpression();
@@ -352,7 +547,7 @@ class LuaDataExtendParser {
           } else {
             curVal = undefined;
           }
-        } else if (next.value === '(') {
+        } else if (next.type === 'punct' && next.value === '(') {
           hadPostfix = true;
           this.consumeBalanced('(', ')');
           curVal = undefined;
@@ -363,19 +558,14 @@ class LuaDataExtendParser {
       if (curVal !== undefined) return curVal;
       return hadPostfix ? null : t.value;
     }
-    if (t.value === '{') {
+    if (t.type === 'punct' && t.value === '{') {
       return this.parseTable();
     }
-    if (t.value === '(') {
+    if (t.type === 'punct' && t.value === '(') {
       this.consume();
       const inner = this.parseExpression();
       if (this.peek().value === ')') this.consume();
       return inner;
-    }
-    if (t.value === '-') {
-      this.consume();
-      const inner = this.parsePrimaryExpression();
-      return typeof inner === 'number' ? -inner : 0;
     }
     this.consume();
     return null;
@@ -395,7 +585,11 @@ class LuaDataExtendParser {
   }
 
   private parseTable(): LuaTableValue {
-    const out: LuaTableValue = { kind: 'table', array: [], map: {} };
+    const out: LuaTableValue = {
+      kind: 'table',
+      array: [],
+      map: Object.create(null) as Record<string, LuaVal>,
+    };
     if (this.peek().value !== '{') return out;
     this.consume(); // '{'
 
@@ -403,7 +597,7 @@ class LuaDataExtendParser {
       const t = this.peek();
 
       // `[keyExpr] = valueExpr`
-      if (t.value === '[') {
+      if (t.type === 'punct' && t.value === '[') {
         this.consume();
         const keyVal = this.parseExpression();
         if (this.peek().value === ']') this.consume();
@@ -432,6 +626,10 @@ class LuaDataExtendParser {
     }
     return out;
   }
+}
+
+export function parseLuaExtendTables(src: string): LuaTableValue[] {
+  return new LuaDataExtendParser(tokenizeLua(src)).extractExtendTables();
 }
 
 function getString(tbl: LuaTableValue, key: string): string | undefined {

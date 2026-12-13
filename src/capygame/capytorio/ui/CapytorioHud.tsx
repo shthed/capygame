@@ -921,6 +921,7 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
             <button
               type="button"
               data-testid="capytorio-remote-view-btn"
+              aria-pressed={Boolean(snap.remoteView?.active)}
               onClick={onToggleRemoteView}
               title="Toggle Instant Remote View [M] across CapySol planets & Space Platforms"
               aria-label="Toggle Remote View"
@@ -1682,6 +1683,7 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
                     <button
                       type="button"
                       data-testid="capytorio-touch-flip-h-btn"
+                      aria-pressed={Boolean(snap.selectedFlipped)}
                       onClick={() => onFlipDir('horizontal')}
                       title="Flip horizontal [H]"
                       className={`h-6 px-2 rounded-[2px] cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
