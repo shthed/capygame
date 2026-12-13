@@ -13466,6 +13466,15 @@ export class CapytorioFactoryEngine {
     for (const [k, v] of Object.entries(m.outputBuffer) as Array<[CapytorioItemId, number]>) {
       if (v > 0) this.addPocketItem(k, v);
     }
+    if (m.pendingRecyclerSalvage && m.pendingRecyclerSalvage.length > 0) {
+      for (let i = 0; i < m.pendingRecyclerSalvage.length; i++) {
+        const p = m.pendingRecyclerSalvage[i];
+        if (p.count > 0) {
+          this.addPocketItem(encodeQualityItemKey(p.item, p.quality), p.count);
+        }
+      }
+      m.pendingRecyclerSalvage = undefined;
+    }
     for (let i = 0; i < m.beltItems.length; i++) {
       this.addPocketItem(m.beltItems[i].item, m.beltItems[i].stackCount ?? 1);
     }
@@ -24589,12 +24598,14 @@ export class CapytorioFactoryEngine {
         }
       } else if (machine.type === 'furnace') {
         let activeRecycleBaseId: CapytorioItemId | undefined;
+        let activeRecycleQuality: CapytorioQualityId = 'normal';
         if (machine.variantItemId === 'recycler') {
           for (const id in machine.inputBuffer) {
             if ((machine.inputBuffer[id] ?? 0) >= 1) {
               const dec = decodeQualityItemKey(id, _decodeKeyScratch);
               if (!isCapytorioFluidId(dec.itemId)) {
                 activeRecycleBaseId = dec.itemId;
+                activeRecycleQuality = dec.quality;
                 break;
               }
             }
@@ -24603,7 +24614,7 @@ export class CapytorioFactoryEngine {
         const furnaceFull =
           machine.variantItemId === 'recycler'
             ? activeRecycleBaseId !== undefined
-              ? !this.hasRecyclerOutputRoom(machine, activeRecycleBaseId)
+              ? !this.hasRecyclerOutputRoom(machine, activeRecycleBaseId, activeRecycleQuality)
               : this.isRecyclerOutputAtStackCap(machine)
             : outputTotal >= this.getFurnaceOutputCap(machine);
         status = furnaceFull

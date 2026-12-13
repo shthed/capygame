@@ -6453,6 +6453,16 @@ test('PR 1.2: Recycler queues overflow salvage without deleting items, stalls un
     'Save Envelope v2 round-trip must preserve pendingRecyclerSalvage'
   );
 
+  // Deconstructing a stalled recycler must refund queued pendingRecyclerSalvage to pocket without loss
+  const removeCheckEngine = new CapytorioFactoryEngine(saved);
+  const steelBeforeRemove = removeCheckEngine.getPocketItemCount('steel_plate');
+  assert.equal(removeCheckEngine.demolishAt(8, 0), 'furnace');
+  assert.equal(
+    removeCheckEngine.getPocketItemCount('steel_plate'),
+    steelBeforeRemove + 100 + stashedTotal,
+    'Deconstructing a stalled recycler must refund both outputBuffer and pendingRecyclerSalvage'
+  );
+
   // Clear output buffer -> pending salvage drains completely into outputBuffer without loss
   for (const k of Object.keys(reloadedRec.outputBuffer)) {
     delete reloadedRec.outputBuffer[k];
