@@ -132,7 +132,7 @@ export class CapytorioBeltPlannerBridge {
     return findConnectedBeltForMachine(this.getBeltPlannerEngineView(), m) !== null;
   }
 
-  public getBeltPlannerEngineView(): import('../belt/CapytorioBeltPlannerContracts').BeltPlannerEngineView {
+  public getBeltPlannerEngineView(): BeltPlannerEngineView {
     let view = this.beltPlannerEngineViewCache;
     if (!view) {
       const self = this;

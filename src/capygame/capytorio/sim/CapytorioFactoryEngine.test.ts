@@ -6783,5 +6783,55 @@ test('CapytorioBeltTopologyManager scanCollinearTunnelParity enforces Factorio c
   assert.equal(out.partner, null);
 });
 
+test('CapytorioInserterStep preserves sleep/wake parity on unpowered, circuit-disabled, hero-posed, and unfueled burner inserters', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  engine.sleepWakeEnabled = true;
+
+  // 1. Unpowered electric inserter far from landing pad hub
+  const unpoweredRes = engine.placeMachine('inserter', 40, 40, 1);
+  assert.equal(unpoweredRes.ok, true);
+  const unpoweredIns = engine.getMachineAt(40, 40)!;
+  assert.ok(unpoweredIns);
+
+  // 2. Powered electric inserter disabled by circuit network near landing pad
+  const circuitRes = engine.placeMachine('inserter', 2, 2, 1);
+  assert.equal(circuitRes.ok, true);
+  const combRes = engine.placeMachine('constant_combinator', 2, 1, 1);
+  assert.equal(combRes.ok, true);
+  assert.ok(engine.connectCircuitWireAt(2, 1, 2, 2, 'red'));
+  engine.setMachineCircuitConfigAt(2, 2, {
+    circuitBehavior: {
+      enableDisable: true,
+      condition: { leftSignal: 'signal_green', comparator: '>', rightConstant: 10 },
+    },
+  });
+  const circuitIns = engine.getMachineAt(2, 2)!;
+
+  // 3. Powered electric inserter locked in hero playful pose
+  const posedRes = engine.placeMachine('inserter', 2, 4, 1);
+  assert.equal(posedRes.ok, true);
+  const posedIns = engine.getMachineAt(2, 4)!;
+  engine.heroPlayfulInserterPose.active = true;
+  engine.heroPlayfulInserterPose.inserterId = posedIns.id;
+
+  // 4. Unfueled burner inserter
+  const burnerRes = engine.placeMachine('burner_inserter', 42, 40, 1);
+  assert.equal(burnerRes.ok, true);
+  const burnerIns = engine.getMachineAt(42, 40)!;
+  burnerIns.fuelTimer = 0;
+
+  // Step 8 ticks (past the 3-tick idle sleep threshold)
+  for (let i = 0; i < 8; i++) {
+    engine.step(0.05);
+  }
+
+  assert.notEqual(unpoweredIns._simAwake, false, 'Unpowered inserter must stay awake to respond immediately on power restore');
+  assert.notEqual(circuitIns._simAwake, false, 'Circuit-disabled inserter must stay awake to catch short circuit pulses');
+  assert.notEqual(posedIns._simAwake, false, 'Hero-posed inserter must stay awake');
+  assert.notEqual(burnerIns._simAwake, false, 'Unfueled burner inserter must stay awake to self-fuel immediately');
+});
+
+
 
 

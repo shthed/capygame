@@ -52,6 +52,8 @@ const _tunnelParityScratch: TunnelParityScanResult = {
   partner: null,
 };
 
+const _beltStepResultScratch = { awakeBeltTiles: 0, awakeLines: 0 };
+
 /**
  * Canonical zero-allocation 32-hop collinear underground-belt chain parity walk.
  * Shared by tunnel topology resolution, smart-placement ghost preview, and sausage-dog tunnel traversal.
@@ -979,7 +981,9 @@ export class CapytorioBeltTopologyManager {
         }
       }
     }
-    return { awakeBeltTiles, awakeLines };
+    _beltStepResultScratch.awakeBeltTiles = awakeBeltTiles;
+    _beltStepResultScratch.awakeLines = awakeLines;
+    return _beltStepResultScratch;
   }
 
   private isContinuousFrontHandoff(

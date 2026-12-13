@@ -1206,14 +1206,14 @@ export class CapytorioInserterStepper {
     mTierMult: number,
     hasRailTrains: boolean,
     topoRev: number
-  ): void {
+  ): boolean {
     const poseScratch = _inserterPoseScratch;
-        if (mPower <= 0 || m.circuitEnabled === false) return;
+        if (mPower <= 0 || m.circuitEnabled === false) return true;
         if (
           this.host.heroPlayfulInserterPose.active &&
           this.host.heroPlayfulInserterPose.inserterId === m.id
         ) {
-          return;
+          return true;
         }
         const iFwdDx = CAPYTORIO_DIR_DX[m.dir];
         const iFwdDz = CAPYTORIO_DIR_DZ[m.dir];
@@ -1268,7 +1268,7 @@ export class CapytorioInserterStepper {
         const srcIsLandingPad = Boolean(m._cachedInsSrcLandingPad);
         if (m.variantItemId === 'burner_inserter') {
           this.trySelfFuelBurnerInserter(m, srcM, srcIsLandingPad);
-          if (!this.host.ensureBurnerIgnited(m)) return;
+          if (!this.host.ensureBurnerIgnited(m)) return true;
           if (m.inserterPhase && m.inserterPhase !== 'idle_pickup') {
             m.fuelTimer = Math.max(0, m.fuelTimer - clampedDt);
           }
@@ -2241,5 +2241,6 @@ export class CapytorioInserterStepper {
             m.inserterPhase = 'idle_pickup';
           }
         }
+    return false;
   }
 }

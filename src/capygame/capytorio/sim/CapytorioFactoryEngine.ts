@@ -18502,15 +18502,6 @@ export class CapytorioFactoryEngine {
     this.powerDirty = false;
   }
 
-  private isBeltLaneProgressClear(
-    target: CapytorioMachine,
-    lane: 0 | 1,
-    entryProg: number,
-    arcMeters: number
-  ): boolean {
-    return this.inserterStepper.isBeltLaneProgressClear(target, lane, entryProg, arcMeters);
-  }
-
   private tryAcceptItemIntoTarget(
     target: CapytorioMachine,
     item: CapytorioItemId,
@@ -18839,8 +18830,6 @@ export class CapytorioFactoryEngine {
     // Advance belt surface phase strictly 1:1 with simulation item advancement
     this.beltScrollPhase = (this.beltScrollPhase + clampedDt * beltRate) % 1000.0;
 
-    // Reusable scratch tuple for zero-allocation inserter pickup target calculation
-    const poseScratch = _inserterPoseScratch;
     const topoRev = this.topologyRevision;
     const hasRailTrains =
       this.railNetwork !== null && this.railNetwork.getAllTrains().length > 0;
@@ -19004,14 +18993,18 @@ export class CapytorioFactoryEngine {
       } else if (m.type === 'tunnel') {
         this.stepTunnelMachine(m, clampedDt, beltRate, hasActiveDogs, topoRev);
       } else if (isCapytorioFunctionalInserter(m)) {
-        this.inserterStepper.stepInserterMachine(
-          m,
-          clampedDt,
-          mPower,
-          mTierMult,
-          hasRailTrains,
-          topoRev
-        );
+        if (
+          this.inserterStepper.stepInserterMachine(
+            m,
+            clampedDt,
+            mPower,
+            mTierMult,
+            hasRailTrains,
+            topoRev
+          )
+        ) {
+          continue;
+        }
       } else if (isCapytorioGateVariant(m.variantItemId)) {
         // Gate auto-open for Capybara hero, friendly vehicles, and trains — NEVER for Sausage Dogs!
         const gateLx = m.gx * CAPYTORIO_TILE_SIZE;
