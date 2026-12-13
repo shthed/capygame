@@ -33,6 +33,12 @@ import {
   findNearestPlanetaryShorelineSite,
   type PlanetTutorialStepAction,
 } from '../CapytorioPlanetTutorialBase';
+import {
+  buildPlanetMachine as buildMachine,
+  type PlanetCircuitLinkSpec,
+  type PlanetInitialStockSpec,
+  type PlanetInserterConfigSpec,
+} from '../CapytorioPlanetBuildHelpers';
 
 export const SWAMP_WORLD_REQUIRED_TECHS: readonly string[] = [
   'planet_discovery_swamp_world',
@@ -47,30 +53,9 @@ export const SWAMP_WORLD_REQUIRED_TECHS: readonly string[] = [
   'agricultural_science_pack',
 ];
 
-export interface SwampInserterConfigSpec {
-  gx: number;
-  gz: number;
-  filterMode?: 'none' | 'whitelist' | 'blacklist';
-  filters?: CapytorioItemId[];
-  spoilPriority?: 'none' | 'spoiled_first' | 'freshest_first';
-}
-
-export interface SwampCircuitLinkSpec {
-  sourceGx: number;
-  sourceGz: number;
-  targetGx: number;
-  targetGz: number;
-  signal: CapytorioItemId;
-  comparator: '>' | '<' | '=' | '>=' | '<=' | '!=';
-  constant: number;
-}
-
-export interface SwampInitialStockSpec {
-  gx: number;
-  gz: number;
-  buffer: 'input' | 'output';
-  items: Partial<Record<CapytorioItemId, number>>;
-}
+export type SwampInserterConfigSpec = PlanetInserterConfigSpec;
+export type SwampCircuitLinkSpec = PlanetCircuitLinkSpec;
+export type SwampInitialStockSpec = PlanetInitialStockSpec;
 
 export interface SwampWorldTutorialPlan {
   ok: boolean;
@@ -105,28 +90,6 @@ const MARSH_TERRAINS: ReadonlySet<string> = new Set([
   'wetland-yuzu-melon',
   'wetland-lotus-nut',
 ]);
-
-function buildMachine(
-  machineType: CapytorioMachineType | 'pipe' | 'pole',
-  toolId: CapytorioItemId,
-  gx: number,
-  gz: number,
-  dir: CapytorioDirection = 0,
-  recipeId?: CapytorioRecipeId
-): PlannedMachineBuild {
-  const resolvedType: CapytorioMachineType =
-    machineType === 'pipe' || machineType === 'pole' ? 'chest' : machineType;
-  return {
-    kind: 'place_machine',
-    label: `Place ${toolId.replace(/_/g, ' ')}`,
-    machineType: resolvedType,
-    toolId,
-    gx,
-    gz,
-    dir,
-    recipeId,
-  };
-}
 
 function appendPipeSegmentBuilds(
   path: GridCoord[],

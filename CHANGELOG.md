@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.125.0] - 2026-12-13 ([#207](https://github.com/shthed/capygame/pull/207))
+
+- **Unified Expandable Factory Library for Tutorials:** Introduced Capytorio's shared modular factory library and live supply registry so autopilot tutorials inspect what your factory already produces, tap existing belt and pipe surplus, expand production bays and Research Lab rows in-place along their reserved outward runways, and build new spine bays only when a line does not yet exist—laying the groundwork for running every tutorial in sequence toward a single cohesive, zero-duplication endgame factory (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~3d by hand / ~45m AI)*
+- **Starter Imports Transparency Badge on Outer-Planet Tutorials:** Outer-planet tutorials that grant bootstrap starter items (such as Holmium plates or Concrete on Penguin World) now display a clear **Starter imports granted** badge with an itemized tooltip right inside the Autopilot Director Bar, and undo cleanly clears the indicator if you step back before the grant. *(Est. ~4h by hand / ~15m AI)*
+- **Faster Autopilot Routing, Lighter Director Bar Updates & Unified Planet Helpers:** Migrated the remaining belt, pipe, heat-pipe, hero, power-pole, and Penguin World ocean-pipe routers onto the shared zero-allocation priority queue with cycle-safe path guards, added an instant skip for clean factories during fallen-orange belt sweeps, memoized Director Bar snapshot updates, and consolidated shared planetary build, routing, and control helpers across Lava, Zappy, Swamp, and Penguin World tutorials. *(Est. ~2d by hand / ~35m AI)*
+
 ## [1.124.6] - 2026-12-13 ([#206](https://github.com/shthed/capygame/pull/206))
 
 - **Accessible Dialogs, Keyboard Focus & Mobile Tap Targets:** Settings, Privacy, Terms, Feedback, and the Capytorio Machine Inspector now behave as proper accessible dialogs with keyboard focus trapping, `Escape` dismissal (closing confirmation prompts before the parent dialog and restoring focus cleanly to the button you opened them from), and comfortable 44 px minimum touch targets on mobile close and confirmation buttons; Settings and Genesis Setup also add arrow-key tab navigation that moves focus directly across tabs plus `Escape` dismissal and full screen-reader labels on Genesis Setup controls. *(Est. ~1.5d by hand / ~25m AI)*

@@ -2322,11 +2322,22 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
     ]
   );
 
-  // PR 3 Leaf layout chunk modules route to PlannerCore + SpineLayout + SystemsTutorials without pulling heavy suites
+  // PR 3 & Phase 5 Leaf layout chunk modules route to FactoryLibrary + PlannerCore + SpineLayout + SystemsTutorials without pulling heavy suites
   assert.deepEqual(
     selectTestSuitesForFiles(['src/capygame/capytorio/tutorial/CapytorioTutorialSpinePlanner.ts'])
       .suites,
     [
+      'src/capygame/capytorio/tutorial/CapytorioFactoryLibrary.test.ts',
+      'src/capygame/capytorio/tutorial/CapytorioTutorialPlannerCore.test.ts',
+      'src/capygame/capytorio/tutorial/CapytorioTutorialSpineLayout.test.ts',
+      'src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorials.test.ts',
+    ]
+  );
+  assert.deepEqual(
+    selectTestSuitesForFiles(['src/capygame/capytorio/tutorial/CapytorioFactoryLibrary.ts'])
+      .suites,
+    [
+      'src/capygame/capytorio/tutorial/CapytorioFactoryLibrary.test.ts',
       'src/capygame/capytorio/tutorial/CapytorioTutorialPlannerCore.test.ts',
       'src/capygame/capytorio/tutorial/CapytorioTutorialSpineLayout.test.ts',
       'src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorials.test.ts',
@@ -2426,6 +2437,7 @@ test('Modular test scripts, scripts/run-unit-tests.mjs, and scripts/test-changed
       'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialBase.ts',
     ]).suites,
     [
+      'src/capygame/capytorio/tutorial/CapytorioFactoryLibrary.test.ts',
       'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts',
       'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1Tutorials.test.ts',
       'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave2Tutorials.test.ts',

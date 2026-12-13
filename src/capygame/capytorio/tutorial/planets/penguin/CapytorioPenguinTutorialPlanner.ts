@@ -10,6 +10,7 @@ import {
   type CapytorioRecipeId,
 } from '../../../core/CapytorioData';
 import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from '../../../core/CapytorioLogisticsMath';
+import { ObjectMinHeap } from '../../../core/CapytorioMinHeap';
 import {
   isCapytorioWaterTerrain,
   sampleCapytorioBaseResource,
@@ -31,6 +32,12 @@ import {
   parseTutorialEntityHeatingEnergyKw,
   type PlanetTutorialStepAction,
 } from '../CapytorioPlanetTutorialBase';
+import {
+  buildPlanetMachine as buildMachine,
+  type PlanetCircuitLinkSpec,
+  type PlanetInitialStockSpec,
+  type PlanetInserterConfigSpec,
+} from '../CapytorioPlanetBuildHelpers';
 
 export const PENGUIN_WORLD_REQUIRED_TECHS: readonly string[] = [
   'planet_discovery_penguin_world',
@@ -43,29 +50,9 @@ export const PENGUIN_WORLD_REQUIRED_TECHS: readonly string[] = [
   'fusion_reactor',
 ];
 
-export interface PenguinInserterConfigSpec {
-  gx: number;
-  gz: number;
-  filterMode?: 'none' | 'whitelist' | 'blacklist';
-  filters?: CapytorioItemId[];
-}
-
-export interface PenguinCircuitLinkSpec {
-  sourceGx: number;
-  sourceGz: number;
-  targetGx: number;
-  targetGz: number;
-  signal: CapytorioItemId;
-  comparator: '>' | '<' | '=' | '>=' | '<=' | '!=';
-  constant: number;
-}
-
-export interface PenguinInitialStockSpec {
-  gx: number;
-  gz: number;
-  buffer: 'input' | 'output';
-  items: Partial<Record<CapytorioItemId, number>>;
-}
+export type PenguinInserterConfigSpec = PlanetInserterConfigSpec;
+export type PenguinCircuitLinkSpec = PlanetCircuitLinkSpec;
+export type PenguinInitialStockSpec = PlanetInitialStockSpec;
 
 export interface PenguinWorldTutorialPlan {
   ok: boolean;
@@ -91,28 +78,6 @@ const AMMONIA_TERRAINS: ReadonlySet<string> = new Set([
   'brash-ice',
   'ammonia',
 ]);
-
-function buildMachine(
-  machineType: CapytorioMachineType | 'pipe' | 'pole',
-  toolId: CapytorioItemId,
-  gx: number,
-  gz: number,
-  dir: CapytorioDirection = 0,
-  recipeId?: CapytorioRecipeId
-): PlannedMachineBuild {
-  const resolvedType: CapytorioMachineType =
-    machineType === 'pipe' || machineType === 'pole' ? 'chest' : machineType;
-  return {
-    kind: 'place_machine',
-    label: `Place ${toolId.replace(/_/g, ' ')}`,
-    machineType: resolvedType,
-    toolId,
-    gx,
-    gz,
-    dir,
-    recipeId,
-  };
-}
 
 function getBuildFootprint(b: PlannedMachineBuild): { width: number; height: number } {
   return getCapytorioFootprint(b.machineType, b.toolId, b.dir ?? 0);
@@ -307,6 +272,41 @@ interface PenguinOceanPipeRoute {
   spineTiles: GridCoord[];
 }
 
+export interface PenguinCameFromEntry {
+  prev: GridCoord;
+  jumpDir?: CapytorioDirection;
+}
+
+/**
+ * Bounded, cycle-safe path reconstruction for Penguin World ocean pipe A* (`T-6`).
+ * Returns `null` if a cycle is detected or `maxSteps` is exceeded before reaching `startKey`.
+ */
+export function reconstructPenguinCameFromPath(
+  startKey: string,
+  goal: GridCoord,
+  cameFrom: ReadonlyMap<string, PenguinCameFromEntry>,
+  maxSteps: number = 45016
+): Array<{ coord: GridCoord; jumpDir?: CapytorioDirection; prev?: GridCoord }> | null {
+  const rawSteps: Array<{ coord: GridCoord; jumpDir?: CapytorioDirection; prev?: GridCoord }> = [];
+  const visited = new Set<string>();
+  let trace: GridCoord = goal;
+  const limit = Math.max(1, Math.trunc(maxSteps));
+
+  for (let steps = 0; steps < limit; steps++) {
+    const tk = tileKey(trace.gx, trace.gz);
+    if (visited.has(tk)) return null;
+    visited.add(tk);
+    const cf = cameFrom.get(tk);
+    rawSteps.push({ coord: trace, jumpDir: cf?.jumpDir, prev: cf?.prev });
+    if (tk === startKey || !cf) {
+      rawSteps.reverse();
+      return rawSteps;
+    }
+    trace = cf.prev;
+  }
+  return null;
+}
+
 /**
  * A* orthogonal pipe router across both dry land and ocean (water tiles receive 2-step paving),
  * strictly avoiding `blockedKeys` (machines + 1-tile segregation around other fluid networks),
@@ -339,48 +339,20 @@ function routePenguinOceanPipe(
     jumpDir?: CapytorioDirection;
   }
 
-  const open: AStarNode[] = [
+  const open = new ObjectMinHeap<AStarNode>(256);
+  const startF = Math.abs(goal.gx - start.gx) + Math.abs(goal.gz - start.gz);
+  open.push(
     {
       gx: start.gx,
       gz: start.gz,
       g: 0,
-      f: Math.abs(goal.gx - start.gx) + Math.abs(goal.gz - start.gz),
+      f: startF,
       dir: -1,
     },
-  ];
+    startF
+  );
   const pushOpen = (node: AStarNode): void => {
-    let idx = open.length;
-    open.push(node);
-    while (idx > 0) {
-      const parent = (idx - 1) >> 1;
-      if (open[parent].f <= open[idx].f) break;
-      const tmp = open[parent];
-      open[parent] = open[idx];
-      open[idx] = tmp;
-      idx = parent;
-    }
-  };
-  const popOpen = (): AStarNode => {
-    const top = open[0];
-    const last = open.pop()!;
-    if (open.length > 0) {
-      open[0] = last;
-      let idx = 0;
-      const len = open.length;
-      while (true) {
-        let smallest = idx;
-        const left = (idx << 1) + 1;
-        const right = left + 1;
-        if (left < len && open[left].f < open[smallest].f) smallest = left;
-        if (right < len && open[right].f < open[smallest].f) smallest = right;
-        if (smallest === idx) break;
-        const tmp = open[idx];
-        open[idx] = open[smallest];
-        open[smallest] = tmp;
-        idx = smallest;
-      }
-    }
-    return top;
+    open.push(node, node.f);
   };
   const cameFrom = new Map<string, CameFromEntry>();
   const bestG = new Map<string, number>([[startKey, 0]]);
@@ -400,25 +372,17 @@ function routePenguinOceanPipe(
   const maxGz = Math.max(start.gz, goal.gz) + 42;
 
   let expansions = 0;
-  while (open.length > 0 && expansions < maxExpansions) {
+  while (open.size > 0 && expansions < maxExpansions) {
     expansions++;
-    const cur = popOpen();
+    const cur = open.pop()!;
 
     const curKey = tileKey(cur.gx, cur.gz);
     if (curKey === goalKey) {
       const surfaceTiles: GridCoord[] = [];
       const tunnels: PenguinPipeJump[] = [];
       const tunnelEndKeys = new Set<string>();
-      const rawSteps: Array<{ coord: GridCoord; jumpDir?: CapytorioDirection; prev?: GridCoord }> = [];
-      let trace: GridCoord = goal;
-      while (true) {
-        const tk = tileKey(trace.gx, trace.gz);
-        const cf = cameFrom.get(tk);
-        rawSteps.push({ coord: trace, jumpDir: cf?.jumpDir, prev: cf?.prev });
-        if (tk === startKey || !cf) break;
-        trace = cf.prev;
-      }
-      rawSteps.reverse();
+      const rawSteps = reconstructPenguinCameFromPath(startKey, goal, cameFrom, maxExpansions + 16);
+      if (!rawSteps) return null;
       for (let i = 0; i < rawSteps.length; i++) {
         const st = rawSteps[i];
         if (st.jumpDir !== undefined && st.prev) {

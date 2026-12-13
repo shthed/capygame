@@ -5,8 +5,6 @@
 import {
   type CapytorioDirection,
   type CapytorioItemId,
-  type CapytorioMachineType,
-  type CapytorioRecipeId,
 } from '../../../core/CapytorioData';
 import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from '../../../core/CapytorioLogisticsMath';
 import {
@@ -17,27 +15,29 @@ import {
 } from '../../../mapgen/CapytorioTerrainGen';
 import type { CapytorioFactoryEngine } from '../../../sim/CapytorioFactoryEngine';
 import {
-  canPlaceDryRect,
   isRectAvailable,
   reserveRect,
   tileKey,
   type GridCoord,
   type PlannedMachineBuild,
-  type PlannedTunnelPair,
 } from '../../CapytorioTutorialSpatialCore';
-import {
-  reserveBeltTunnelSpans,
-  reservePipeTunnelSpans,
-  routeBeltWithTunnels,
-  routePipeWithUndergrounds,
-} from '../../CapytorioTutorialRouters';
 import { isCapytorioPlanetaryFluidVent } from '../../CapytorioTutorialZonePlanner';
 import {
-  countSolidOreTilesInPlanetaryRect,
   findClearDryBuildPad,
   findNearestPlanetaryResourceCluster,
   type PlanetTutorialStepAction,
 } from '../CapytorioPlanetTutorialBase';
+import {
+  buildPlanetMachine as buildMachine,
+  getDrillDropTile,
+  hasSolidOreAt,
+  isDryCliffFreeAvailable,
+  isRectCoveredByPole,
+  makePoleNode,
+  routePlanetBelt,
+  routePlanetPipe,
+  type PlanetPoleNode as PoleNode,
+} from '../CapytorioPlanetBuildHelpers';
 
 export const LAVA_WORLD_REQUIRED_TECHS: readonly string[] = [
   'planet_discovery_lava_world',
@@ -68,30 +68,6 @@ export interface LavaWorldTutorialPlan {
 }
 
 const LAVA_TERRAINS: ReadonlySet<string> = new Set(['lava', 'lava-hot']);
-
-function hasSolidOreAt(gx: number, gz: number): boolean {
-  const sample = sampleCapytorioBaseResource(gx, gz);
-  return Boolean(sample && sample.initialAmount > 0 && !isCapytorioPlanetaryFluidVent(sample.resource));
-}
-
-function isDryCliffFreeAvailable(
-  engine: CapytorioFactoryEngine,
-  reserved: ReadonlySet<string>,
-  gx: number,
-  gz: number,
-  w: number,
-  h: number,
-  avoidSolidOres: boolean
-): boolean {
-  if (!canPlaceDryRect(engine, gx, gz, w, h, reserved, false)) return false;
-  for (let dx = 0; dx < w; dx++) {
-    for (let dz = 0; dz < h; dz++) {
-      if (sampleCapytorioCliffAt(gx + dx, gz + dz) > 0) return false;
-    }
-  }
-  if (avoidSolidOres && countSolidOreTilesInPlanetaryRect(gx, gz, w, h) > 0) return false;
-  return true;
-}
 
 function isLavaLiquidTile(gx: number, gz: number): boolean {
   const d = sampleCapytorioTerrainDetail(gx, gz);
@@ -197,19 +173,6 @@ function getPumpjackOutputTile(gx: number, gz: number, dir: CapytorioDirection):
   if (dir === 1) return { gx: gx + 3, gz: gz + 2 };
   if (dir === 2) return { gx, gz: gz + 3 };
   return { gx: gx - 1, gz };
-}
-
-function getDrillDropTile(
-  gx: number,
-  gz: number,
-  size: number,
-  dir: CapytorioDirection
-): GridCoord {
-  const half = size >> 1;
-  if (dir === 0) return { gx: gx + half, gz: gz - 1 };
-  if (dir === 1) return { gx: gx + size, gz: gz + half };
-  if (dir === 2) return { gx: gx + half, gz: gz + size };
-  return { gx: gx - 1, gz: gz + half };
 }
 
 interface PlacedMinerCandidate {
@@ -353,198 +316,6 @@ function findSolidDrillPlacements(
   return results;
 }
 
-function floodSolidOreIntoBlocked(blocked: Set<string>, startGx: number, startGz: number): void {
-  const queue: GridCoord[] = [{ gx: startGx, gz: startGz }];
-  const visited = new Set<string>([tileKey(startGx, startGz)]);
-  let head = 0;
-  while (head < queue.length && visited.size < 256) {
-    const cur = queue[head++];
-    blocked.add(tileKey(cur.gx, cur.gz));
-    for (let d = 0; d < 4; d++) {
-      const nx = cur.gx + CAPYTORIO_DIR_DX[d];
-      const nz = cur.gz + CAPYTORIO_DIR_DZ[d];
-      const nk = tileKey(nx, nz);
-      if (visited.has(nk)) continue;
-      if (hasSolidOreAt(nx, nz)) {
-        visited.add(nk);
-        queue.push({ gx: nx, gz: nz });
-      }
-    }
-  }
-}
-
-function convertBeltRouteToBuilds(
-  path: readonly GridCoord[],
-  tunnels: readonly PlannedTunnelPair[],
-  beltTool: CapytorioItemId,
-  tunnelTool: CapytorioItemId,
-  finalDirOverride?: CapytorioDirection,
-  compressRuns = true
-): PlannedMachineBuild[] {
-  const tunnelEntryByKey = new Map<string, PlannedTunnelPair>();
-  const tunnelExitByKey = new Map<string, PlannedTunnelPair>();
-  for (let i = 0; i < tunnels.length; i++) {
-    const t = tunnels[i];
-    tunnelEntryByKey.set(tileKey(t.entry.gx, t.entry.gz), t);
-    tunnelExitByKey.set(tileKey(t.exit.gx, t.exit.gz), t);
-  }
-  const isTunnelAt = (idx: number): boolean => {
-    const k = tileKey(path[idx].gx, path[idx].gz);
-    return tunnelEntryByKey.has(k) || tunnelExitByKey.has(k);
-  };
-  const stepDir = (a: GridCoord, b: GridCoord): CapytorioDirection | null => {
-    const dx = b.gx - a.gx;
-    const dz = b.gz - a.gz;
-    if (dx === 1 && dz === 0) return 1;
-    if (dx === -1 && dz === 0) return 3;
-    if (dx === 0 && dz === 1) return 2;
-    if (dx === 0 && dz === -1) return 0;
-    return null;
-  };
-
-  const builds: PlannedMachineBuild[] = [];
-  for (let i = 0; i < path.length; i++) {
-    const pt = path[i];
-    const k = tileKey(pt.gx, pt.gz);
-    const tPair = tunnelEntryByKey.get(k) ?? tunnelExitByKey.get(k);
-    if (tPair) {
-      builds.push(buildMachine('tunnel', tunnelTool, pt.gx, pt.gz, tPair.dir));
-      continue;
-    }
-    // Compress interior straight runs of >= 4 surface belts on long external highways (>= 30 tiles)
-    if (compressRuns && path.length >= 30 && i >= 2 && i + 4 <= path.length - 2 && !isTunnelAt(i - 1)) {
-      const inDir = stepDir(path[i - 1], pt);
-      const outDir = stepDir(pt, path[i + 1]);
-      if (inDir !== null && inDir === outDir) {
-        let end = i;
-        while (
-          end + 1 <= path.length - 3 &&
-          end - i < 9 &&
-          !isTunnelAt(end + 1) &&
-          stepDir(path[end], path[end + 1]) === inDir
-        ) {
-          end++;
-        }
-        // Ensure exit also flows straight into path[end + 1] (never right into a tunnel or corner)
-        if (end - i >= 4 && !isTunnelAt(end + 1) && stepDir(path[end], path[end + 1]) === inDir) {
-          builds.push(buildMachine('tunnel', tunnelTool, pt.gx, pt.gz, inDir));
-          builds.push(buildMachine('tunnel', tunnelTool, path[end].gx, path[end].gz, inDir));
-          i = end;
-          continue;
-        }
-      }
-    }
-    let dir: CapytorioDirection = finalDirOverride ?? 0;
-    if (i < path.length - 1) {
-      const next = path[i + 1];
-      const dx = next.gx - pt.gx;
-      const dz = next.gz - pt.gz;
-      if (dx > 0) dir = 1;
-      else if (dx < 0) dir = 3;
-      else if (dz > 0) dir = 2;
-      else dir = 0;
-    } else if (finalDirOverride === undefined && i > 0) {
-      const prev = path[i - 1];
-      const dx = pt.gx - prev.gx;
-      const dz = pt.gz - prev.gz;
-      if (dx > 0) dir = 1;
-      else if (dx < 0) dir = 3;
-      else if (dz > 0) dir = 2;
-      else dir = 0;
-    }
-    builds.push(buildMachine('belt', beltTool, pt.gx, pt.gz, dir));
-  }
-  return builds;
-}
-
-function convertPipeRouteToBuilds(
-  path: readonly GridCoord[],
-  tunnels: readonly PlannedTunnelPair[]
-): PlannedMachineBuild[] {
-  const tunnelEntryByKey = new Map<string, PlannedTunnelPair>();
-  const tunnelExitByKey = new Map<string, PlannedTunnelPair>();
-  for (let i = 0; i < tunnels.length; i++) {
-    const t = tunnels[i];
-    tunnelEntryByKey.set(tileKey(t.entry.gx, t.entry.gz), t);
-    tunnelExitByKey.set(tileKey(t.exit.gx, t.exit.gz), t);
-  }
-  const isTunnelAt = (idx: number): boolean => {
-    const k = tileKey(path[idx].gx, path[idx].gz);
-    return tunnelEntryByKey.has(k) || tunnelExitByKey.has(k);
-  };
-  const stepDir = (a: GridCoord, b: GridCoord): CapytorioDirection | null => {
-    const dx = b.gx - a.gx;
-    const dz = b.gz - a.gz;
-    if (dx === 1 && dz === 0) return 1;
-    if (dx === -1 && dz === 0) return 3;
-    if (dx === 0 && dz === 1) return 2;
-    if (dx === 0 && dz === -1) return 0;
-    return null;
-  };
-  const builds: PlannedMachineBuild[] = [];
-  for (let i = 0; i < path.length; i++) {
-    const pt = path[i];
-    const k = tileKey(pt.gx, pt.gz);
-    const tEntry = tunnelEntryByKey.get(k);
-    const tExit = tunnelExitByKey.get(k);
-    if (tEntry || tExit) {
-      const pair = tEntry ?? tExit!;
-      const dir = (tEntry ? pair.dir : ((pair.dir + 2) & 3)) as CapytorioDirection;
-      builds.push(buildMachine('chest', 'pipe_to_ground', pt.gx, pt.gz, dir));
-      continue;
-    }
-    // Compress interior straight runs of >= 4 surface pipes into pipe_to_ground spans (up to 9-tile gap)
-    if (i >= 2 && i + 4 <= path.length - 2) {
-      const inDir = stepDir(path[i - 1], pt);
-      const outDir = stepDir(pt, path[i + 1]);
-      if (inDir !== null && inDir === outDir) {
-        let end = i;
-        while (
-          end + 1 <= path.length - 3 &&
-          end - i < 10 &&
-          !isTunnelAt(end + 1) &&
-          stepDir(path[end], path[end + 1]) === inDir
-        ) {
-          end++;
-        }
-        if (end - i >= 4 && !isTunnelAt(end + 1) && stepDir(path[end], path[end + 1]) === inDir) {
-          builds.push(buildMachine('chest', 'pipe_to_ground', pt.gx, pt.gz, inDir));
-          builds.push(
-            buildMachine('chest', 'pipe_to_ground', path[end].gx, path[end].gz, ((inDir + 2) & 3) as CapytorioDirection)
-          );
-          i = end;
-          continue;
-        }
-      }
-    }
-    builds.push(buildMachine('chest', 'pipe', pt.gx, pt.gz, 0));
-  }
-  return builds;
-}
-
-function findClearMidpointTile(
-  engine: CapytorioFactoryEngine,
-  blocked: ReadonlySet<string>,
-  start: GridCoord,
-  goal: GridCoord
-): GridCoord | null {
-  const mx = Math.round((start.gx + goal.gx) / 2);
-  const mz = Math.round((start.gz + goal.gz) / 2);
-  for (let r = 0; r <= 14; r++) {
-    for (let dx = -r; dx <= r; dx++) {
-      for (let dz = -r; dz <= r; dz++) {
-        if (r > 0 && Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
-        const gx = mx + dx;
-        const gz = mz + dz;
-        if (blocked.has(tileKey(gx, gz))) continue;
-        if (!isDryCliffFreeAvailable(engine, blocked, gx, gz, 1, 1, true)) continue;
-        return { gx, gz };
-      }
-    }
-  }
-  return null;
-}
-
 function routeOreFreeBelt(
   engine: CapytorioFactoryEngine,
   start: GridCoord,
@@ -555,96 +326,14 @@ function routeOreFreeBelt(
   allowTiles?: readonly GridCoord[],
   allowMidpointSplit = true
 ): PlannedMachineBuild[] | null {
-  const blocked = new Set<string>(reserved);
-  for (const k of extraOreBlocked) blocked.add(k);
-  blocked.delete(tileKey(start.gx, start.gz));
-  blocked.delete(tileKey(goal.gx, goal.gz));
-  if (allowTiles) {
-    for (const pt of allowTiles) blocked.delete(tileKey(pt.gx, pt.gz));
-  }
-
-  // Split long >95-tile highways into two bounded A* legs through a verified clear dry midpoint
-  const dist = Math.abs(start.gx - goal.gx) + Math.abs(start.gz - goal.gz);
-  if (allowMidpointSplit && dist > 95) {
-    const mid = findClearMidpointTile(engine, blocked, start, goal);
-    if (mid) {
-      const tempReserved = new Set<string>(reserved);
-      const leg1 = routeOreFreeBelt(
-        engine,
-        start,
-        mid,
-        tempReserved,
-        extraOreBlocked,
-        undefined,
-        undefined,
-        false
-      );
-      if (leg1 && leg1.length > 0 && leg1[leg1.length - 1].machineType !== 'tunnel') {
-        // Free the midpoint tile itself so leg2 can start cleanly from mid, and merge seam tile
-        tempReserved.delete(tileKey(mid.gx, mid.gz));
-        const leg2 = routeOreFreeBelt(
-          engine,
-          mid,
-          goal,
-          tempReserved,
-          extraOreBlocked,
-          finalDirOverride,
-          allowTiles,
-          false
-        );
-        if (leg2 && leg2.length > 0 && leg2[0].machineType !== 'tunnel') {
-          const lastLeg1 = leg1[leg1.length - 1];
-          const trimmedLeg1 =
-            lastLeg1.gx === mid.gx && lastLeg1.gz === mid.gz ? leg1.slice(0, -1) : leg1;
-          const seen = new Set<string>();
-          let overlap = false;
-          for (let i = 0; i < trimmedLeg1.length; i++) {
-            seen.add(tileKey(trimmedLeg1[i].gx, trimmedLeg1[i].gz));
-          }
-          for (let i = 0; i < leg2.length; i++) {
-            if (seen.has(tileKey(leg2[i].gx, leg2[i].gz))) {
-              overlap = true;
-              break;
-            }
-          }
-          if (!overlap) {
-            for (const k of tempReserved) reserved.add(k);
-            reserved.add(tileKey(mid.gx, mid.gz));
-            return [...trimmedLeg1, ...leg2];
-          }
-        }
-      }
-    }
-  }
-
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const res = routeBeltWithTunnels(engine, start, goal, blocked, true, 160000, 8);
-    if (!res) return null;
-
-    let hitOre = false;
-    for (let i = 0; i < res.path.length; i++) {
-      const pt = res.path[i];
-      if (hasSolidOreAt(pt.gx, pt.gz)) {
-        hitOre = true;
-        floodSolidOreIntoBlocked(blocked, pt.gx, pt.gz);
-        floodSolidOreIntoBlocked(extraOreBlocked, pt.gx, pt.gz);
-      }
-    }
-    if (!hitOre) {
-      for (let i = 0; i < res.path.length; i++) {
-        reserved.add(tileKey(res.path[i].gx, res.path[i].gz));
-      }
-      reserveBeltTunnelSpans(reserved, res.tunnels);
-      return convertBeltRouteToBuilds(
-        res.path,
-        res.tunnels,
-        'express_transport_belt',
-        'express_underground_belt',
-        finalDirOverride
-      );
-    }
-  }
-  return null;
+  return routePlanetBelt(engine, start, goal, reserved, extraOreBlocked, {
+    finalDirOverride,
+    allowTiles,
+    allowOre: false,
+    allowMidpointSplit,
+    minCompressPathLength: 30,
+    floodCap: 256,
+  });
 }
 
 function routeOreFreePipe(
@@ -656,86 +345,11 @@ function routeOreFreePipe(
   otherFluidPipeTiles: ReadonlySet<string>,
   allowTiles?: readonly GridCoord[]
 ): { builds: PlannedMachineBuild[]; pipeTiles: GridCoord[] } | null {
-  const blocked = new Set<string>(reserved);
-  for (const k of extraOreBlocked) blocked.add(k);
-  // Keep 1-tile clearance around pipes carrying a DIFFERENT fluid so orthogonal pipes never merge!
-  for (const fk of otherFluidPipeTiles) {
-    const [fxStr, fzStr] = fk.split(',');
-    const fx = Number(fxStr);
-    const fz = Number(fzStr);
-    blocked.add(fk);
-    blocked.add(tileKey(fx + 1, fz));
-    blocked.add(tileKey(fx - 1, fz));
-    blocked.add(tileKey(fx, fz + 1));
-    blocked.add(tileKey(fx, fz - 1));
-  }
-  blocked.delete(tileKey(start.gx, start.gz));
-  blocked.delete(tileKey(goal.gx, goal.gz));
-  if (allowTiles) {
-    for (const pt of allowTiles) blocked.delete(tileKey(pt.gx, pt.gz));
-  }
-
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const res = routePipeWithUndergrounds(
-      engine,
-      start,
-      goal,
-      blocked,
-      90000,
-      10,
-      undefined,
-      0,
-      false
-    );
-    if (!res) return null;
-
-    let hitOre = false;
-    for (let i = 0; i < res.path.length; i++) {
-      const pt = res.path[i];
-      if (hasSolidOreAt(pt.gx, pt.gz)) {
-        hitOre = true;
-        floodSolidOreIntoBlocked(blocked, pt.gx, pt.gz);
-        floodSolidOreIntoBlocked(extraOreBlocked, pt.gx, pt.gz);
-      }
-    }
-    if (!hitOre) {
-      for (let i = 0; i < res.path.length; i++) {
-        reserved.add(tileKey(res.path[i].gx, res.path[i].gz));
-      }
-      reservePipeTunnelSpans(reserved, res.tunnels);
-      return {
-        builds: convertPipeRouteToBuilds(res.path, res.tunnels),
-        pipeTiles: res.path,
-      };
-    }
-  }
-  return null;
-}
-
-interface PoleNode {
-  gx: number;
-  gz: number;
-  cx: number;
-  cz: number;
-  toolId: 'substation' | 'big_electric_pole' | 'medium_electric_pole';
-  maxWire: number;
-}
-
-function makePoleNode(
-  gx: number,
-  gz: number,
-  toolId: 'substation' | 'big_electric_pole' | 'medium_electric_pole'
-): PoleNode {
-  const is2x2 = toolId === 'substation' || toolId === 'big_electric_pole';
-  const maxWire = toolId === 'big_electric_pole' ? 32 : toolId === 'substation' ? 18 : 9;
-  return {
-    gx,
-    gz,
-    cx: gx + (is2x2 ? 0.5 : 0),
-    cz: gz + (is2x2 ? 0.5 : 0),
-    toolId,
-    maxWire,
-  };
+  return routePlanetPipe(engine, start, goal, reserved, extraOreBlocked, otherFluidPipeTiles, {
+    allowTiles,
+    maxNodes: 90000,
+    floodCap: 256,
+  });
 }
 
 function findNearestOreFreePoleSpot(
@@ -802,20 +416,7 @@ function connectTargetWithPoleChain(
   const tCz = targetRect.gz + (targetRect.h - 1) * 0.5;
 
   // Check if any existing grid node already supplies targetRect
-  const isCoveredBy = (n: PoleNode): boolean => {
-    const reach = n.toolId === 'substation' ? 9 : n.toolId === 'medium_electric_pole' ? 3.5 : 2;
-    const is2x2 = n.toolId !== 'medium_electric_pole';
-    const minX = is2x2 ? n.gx - (reach - 1) : n.gx - Math.floor(reach);
-    const maxX = is2x2 ? n.gx + reach : n.gx + Math.floor(reach);
-    const minZ = is2x2 ? n.gz - (reach - 1) : n.gz - Math.floor(reach);
-    const maxZ = is2x2 ? n.gz + reach : n.gz + Math.floor(reach);
-    return (
-      targetRect.gx + targetRect.w - 1 >= minX &&
-      targetRect.gx <= maxX &&
-      targetRect.gz + targetRect.h - 1 >= minZ &&
-      targetRect.gz <= maxZ
-    );
-  };
+  const isCoveredBy = (n: PoleNode): boolean => isRectCoveredByPole(n, targetRect);
 
   for (let i = 0; i < gridNodes.length; i++) {
     if (isCoveredBy(gridNodes[i])) return true;
@@ -972,28 +573,6 @@ function connectTargetWithPoleChain(
     }
   }
   return false;
-}
-
-function buildMachine(
-  machineType: CapytorioMachineType,
-  toolId: CapytorioItemId,
-  gx: number,
-  gz: number,
-  dir: CapytorioDirection = 0,
-  recipeId?: CapytorioRecipeId,
-  chestSlotLimit?: number
-): PlannedMachineBuild {
-  return {
-    kind: 'place_machine',
-    label: `Place ${toolId.replace(/_/g, ' ')}`,
-    machineType,
-    toolId,
-    gx,
-    gz,
-    dir,
-    recipeId,
-    chestSlotLimit,
-  };
 }
 
 /**

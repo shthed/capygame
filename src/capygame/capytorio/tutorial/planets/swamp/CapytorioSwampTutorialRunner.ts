@@ -6,19 +6,13 @@ import type {
   CapytorioFactoryEngine,
   CapytorioMachine,
 } from '../../../sim/CapytorioFactoryEngine';
-import type { CapytorioItemId } from '../../../core/CapytorioData';
-import {
-  placePlannedMachineOnEngine,
-  type CapytorioPlanetAutopilotTutorialKind,
-  type PlanetTutorialHost,
-  type StarterTutorialHost,
-  type StarterTutorialPlanetTelemetry,
+import type {
+  CapytorioPlanetAutopilotTutorialKind,
+  PlanetTutorialHost,
+  StarterTutorialHost,
+  StarterTutorialPlanetTelemetry,
 } from '../../CapytorioTutorialRunnerCore';
-import {
-  withTutorialFreeBuild,
-  type GridCoord,
-  type PlannedMachineBuild,
-} from '../../CapytorioTutorialSpatialCore';
+import type { GridCoord } from '../../CapytorioTutorialSpatialCore';
 import {
   CapytorioPlanetTutorialBase,
   type PlanetTutorialStepAction,
@@ -48,7 +42,6 @@ const SWAMP_PHASE_SUMMARIES: readonly string[] = [
 ];
 
 export class CapytorioSwampTutorialRunner extends CapytorioPlanetTutorialBase {
-  private batches = new Map<string, PlannedMachineBuild[]>();
   private inserterConfigs: SwampInserterConfigSpec[] = [];
   private circuitLinks: SwampCircuitLinkSpec[] = [];
   private initialStocks: SwampInitialStockSpec[] = [];
@@ -121,74 +114,11 @@ export class CapytorioSwampTutorialRunner extends CapytorioPlanetTutorialBase {
     if (!action.customTag) return { ok: true };
 
     if (action.customTag === 'configure_swamp_controls') {
-      withTutorialFreeBuild(this.engine, () => {
-        for (let i = 0; i < this.inserterConfigs.length; i++) {
-          const cfg = this.inserterConfigs[i];
-          this.engine.setInserterConfigAt(cfg.gx, cfg.gz, {
-            filterMode: cfg.filterMode === 'none' ? undefined : (cfg.filterMode ?? 'whitelist'),
-            filters: cfg.filters,
-            spoilPriority: cfg.spoilPriority,
-          });
-        }
-        for (let i = 0; i < this.circuitLinks.length; i++) {
-          const link = this.circuitLinks[i];
-          this.engine.connectCircuitWireAt(
-            link.sourceGx,
-            link.sourceGz,
-            link.targetGx,
-            link.targetGz,
-            'red'
-          );
-          this.engine.setMachineCircuitConfigAt(link.sourceGx, link.sourceGz, {
-            circuitBehavior: { readContents: true },
-          });
-          this.engine.setMachineCircuitConfigAt(link.targetGx, link.targetGz, {
-            circuitBehavior: {
-              enableDisable: true,
-              condition: {
-                leftSignal: link.signal,
-                comparator: link.comparator,
-                rightConstant: link.constant,
-              },
-            },
-          });
-        }
-        // One-time starter bio-stock loading (never refilled post-build)
-        for (let i = 0; i < this.initialStocks.length; i++) {
-          const st = this.initialStocks[i];
-          const m = this.engine.getMachineAt(st.gx, st.gz);
-          if (!m) continue;
-          const targetBuf = st.buffer === 'input' ? m.inputBuffer : m.outputBuffer;
-          for (const [k, qty] of Object.entries(st.items)) {
-            if (typeof qty !== 'number' || qty <= 0) continue;
-            const itemId = k as CapytorioItemId;
-            const cur = targetBuf[itemId] ?? 0;
-            if (cur < qty) {
-              targetBuf[itemId] = qty;
-            }
-          }
-        }
-      });
+      this.applyPlanetControlSpecs(this.inserterConfigs, this.circuitLinks, this.initialStocks);
       return { ok: true };
     }
 
-    const builds = this.batches.get(action.customTag);
-    if (!builds || builds.length === 0) return { ok: true };
-
-    for (let i = 0; i < builds.length; i++) {
-      const b = builds[i];
-      const res = placePlannedMachineOnEngine(this.engine, b, this.host);
-      if (!res.ok) {
-        return {
-          ok: false,
-          reason: res.reason ?? `Failed placing ${b.toolId ?? b.machineType} at (${b.gx},${b.gz})`,
-        };
-      }
-      if (!res.alreadyMatched) {
-        this.machinesPlaced++;
-      }
-    }
-    return { ok: true };
+    return super.executeCustomAction(action);
   }
 
   protected override onTopologyChanged(_topoRev: number): void {

@@ -207,9 +207,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.124.6';
+      : '1.125.0';
   } catch {
-    return '1.124.6';
+    return '1.125.0';
   }
 })();
 
@@ -643,7 +643,8 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialStampEngine') ||
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialRunnerCore') ||
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioRecipeDagSolver') ||
-              norm.includes('/src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialBase')
+              norm.includes('/src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialBase') ||
+              norm.includes('/src/capygame/capytorio/tutorial/planets/CapytorioPlanetBuildHelpers')
             ) {
               return 'feature-capytorio-tutorial-core';
             }
@@ -656,7 +657,9 @@ export default defineConfig(({ command }) => {
             if (
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialBayGenerator') ||
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialSpinePlanner') ||
-              norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialCorridorRouter')
+              norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialCorridorRouter') ||
+              norm.includes('/src/capygame/capytorio/tutorial/CapytorioFactorySupplyRegistry') ||
+              norm.includes('/src/capygame/capytorio/tutorial/CapytorioFactoryLibrary')
             ) {
               return 'feature-capytorio-tutorial-layout';
             }

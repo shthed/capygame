@@ -691,6 +691,47 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
     }
   });
 
+  it('renders Starter imports granted badge in planet telemetry strip only when seededImports is present (T-3)', () => {
+    const htmlWithImports = renderDirectorBar(
+      buildBaseDirectorSnapshot({
+        tutorialId: 'penguin_world',
+        planet: {
+          planetId: 'penguin_world',
+          awaitingTech: false,
+          sciencePackLabel: 'Cryogenic',
+          sciencePackCount: 0,
+          frozenMachineCount: 0,
+          fusionOutputMw: 50,
+          seededImports: { holmium_plate: 20, lithium_plate: 10 },
+        },
+      })
+    );
+    assert.ok(
+      htmlWithImports.includes('data-testid="autopilot-planet-seeded-imports-badge"'),
+      'Expected seeded imports badge when planet telemetry includes seededImports'
+    );
+    assert.ok(htmlWithImports.includes('Starter imports granted'));
+    assert.ok(htmlWithImports.includes('holmium plate x20'));
+
+    const htmlWithoutImports = renderDirectorBar(
+      buildBaseDirectorSnapshot({
+        tutorialId: 'lava_world',
+        planet: {
+          planetId: 'lava_world',
+          awaitingTech: false,
+          sciencePackLabel: 'Metallurgic',
+          sciencePackCount: 1,
+          solarPct: 400,
+        },
+      })
+    );
+    assert.equal(
+      htmlWithoutImports.includes('data-testid="autopilot-planet-seeded-imports-badge"'),
+      false,
+      'Must not render seeded imports badge when no starter imports were granted'
+    );
+  });
+
   it('never renders obsolete tech-gate banners, Crafted 0 readout, or backdrop-blur, and supports expanded/minimised toggle + UFO transit Skip Flight', () => {
     const cases: Array<{
       tutorialId: CapytorioAutopilotTutorialKind;

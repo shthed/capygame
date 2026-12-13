@@ -47,11 +47,17 @@ import {
   computeMachineSizeForDir,
   isRectAvailable,
   tileKey,
+  withTutorialFreeBuild,
   type GridCoord,
   type PlannedMachineBuild,
 } from '../CapytorioTutorialSpatialCore';
 import { isCapytorioMachineSolid } from '../../../engine/SurfaceCollisionMath';
 import { isCapytorioPlanetaryFluidVent } from '../CapytorioTutorialZonePlanner';
+import type {
+  PlanetCircuitLinkSpec,
+  PlanetInitialStockSpec,
+  PlanetInserterConfigSpec,
+} from './CapytorioPlanetBuildHelpers';
 
 // ============================================================================
 // Pure Tech-Gate Helpers (reusable by Planet & Space Ship Tutorial Runners)
@@ -599,6 +605,9 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
   protected awaitingTech = false;
   protected autoQueuePrereqsActive = false;
   protected actions: PlanetTutorialStepAction[] = [];
+  protected batches = new Map<string, PlannedMachineBuild[]>();
+  protected seededImports: Partial<Record<CapytorioItemId, number>> | null = null;
+  private seededImportActionIndices: number[] = [];
 
   private lastEmitKey = '';
   private stepUndoEntries: number[] = [];
@@ -643,11 +652,105 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
   };
   protected abstract buildPlanetTelemetry(): StarterTutorialPlanetTelemetry;
 
-  protected executeCustomAction(_action: PlanetTutorialStepAction): {
+  /**
+   * Default custom-action executor for planet tutorial runners: executes any planned build batch
+   * registered in `this.batches` under `action.customTag`. Subclasses with custom tags (e.g.
+   * circuit controls, modules, or ocean paving) handle their tags and delegate to `super`.
+   */
+  protected executeCustomAction(action: PlanetTutorialStepAction): {
     ok: boolean;
     reason?: string;
   } {
+    if (!action.customTag) return { ok: true };
+    const builds = this.batches.get(action.customTag);
+    if (!builds || builds.length === 0) return { ok: true };
+
+    for (let i = 0; i < builds.length; i++) {
+      const b = builds[i];
+      const res = placePlannedMachineOnEngine(this.engine, b, this.host);
+      if (!res.ok) {
+        return {
+          ok: false,
+          reason: res.reason ?? `Failed placing ${b.toolId ?? b.machineType} at (${b.gx},${b.gz})`,
+        };
+      }
+      if (!res.alreadyMatched) {
+        this.machinesPlaced++;
+      }
+    }
     return { ok: true };
+  }
+
+  /**
+   * Shared helper applying inserter filters/spoilage priority, red-wire circuit links, and
+   * one-time initial starter machine stocks (used by Swamp World and Penguin World runners).
+   */
+  protected applyPlanetControlSpecs(
+    inserterConfigs: readonly PlanetInserterConfigSpec[],
+    circuitLinks: readonly PlanetCircuitLinkSpec[],
+    initialStocks: readonly PlanetInitialStockSpec[]
+  ): void {
+    withTutorialFreeBuild(this.engine, () => {
+      for (let i = 0; i < inserterConfigs.length; i++) {
+        const cfg = inserterConfigs[i];
+        this.engine.setInserterConfigAt(cfg.gx, cfg.gz, {
+          filterMode: cfg.filterMode === 'none' ? undefined : (cfg.filterMode ?? 'whitelist'),
+          filters: cfg.filters,
+          ...(cfg.spoilPriority !== undefined ? { spoilPriority: cfg.spoilPriority } : {}),
+        });
+      }
+      for (let i = 0; i < circuitLinks.length; i++) {
+        const link = circuitLinks[i];
+        this.engine.connectCircuitWireAt(
+          link.sourceGx,
+          link.sourceGz,
+          link.targetGx,
+          link.targetGz,
+          'red'
+        );
+        this.engine.setMachineCircuitConfigAt(link.sourceGx, link.sourceGz, {
+          circuitBehavior: { readContents: true },
+        });
+        this.engine.setMachineCircuitConfigAt(link.targetGx, link.targetGz, {
+          circuitBehavior: {
+            enableDisable: true,
+            condition: {
+              leftSignal: link.signal,
+              comparator: link.comparator,
+              rightConstant: link.constant,
+            },
+          },
+        });
+      }
+      for (let i = 0; i < initialStocks.length; i++) {
+        const st = initialStocks[i];
+        const m = this.engine.getMachineAt(st.gx, st.gz);
+        if (!m) continue;
+        const targetBuf = st.buffer === 'input' ? m.inputBuffer : m.outputBuffer;
+        for (const [k, qty] of Object.entries(st.items)) {
+          if (typeof qty !== 'number' || qty <= 0) continue;
+          const itemId = k as CapytorioItemId;
+          const cur = targetBuf[itemId] ?? 0;
+          if (cur < qty) {
+            targetBuf[itemId] = qty;
+          }
+        }
+      }
+    });
+  }
+
+  /** Places a planetary tile overlay (ice_platform, concrete, artificial soil) if not already satisfied. */
+  protected placePlanetaryOverlayTile(
+    gx: number,
+    gz: number,
+    tileId: 'artificial_yuzu_soil' | 'artificial_lotus_soil' | 'ice_platform' | 'concrete'
+  ): boolean {
+    const existing = this.engine.getTileOverlayAt(gx, gz);
+    if (isPlanetaryOverlaySatisfied(existing, tileId)) return true;
+    if (this.planetHost.placeOverlayTile) {
+      return this.planetHost.placeOverlayTile(gx, gz, tileId);
+    }
+    return this.engine.placeTileOverlay(tileId, gx, gz, { freeBuild: true }).ok;
   }
 
   protected getMissingRequiredTechs(): string[] {
@@ -713,6 +816,9 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
     this.awaitingTech = false;
     this.autoQueuePrereqsActive = false;
     this.actions = [];
+    this.batches.clear();
+    this.seededImports = null;
+    this.seededImportActionIndices = [];
     this.lastEmitKey = '';
     this.stepUndoEntries = [];
     this.invalidateStatusCache();
@@ -874,6 +980,21 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
               }
             }
           }
+          const nextSeeded: Partial<Record<CapytorioItemId, number>> = this.seededImports
+            ? { ...this.seededImports }
+            : {};
+          let grantedAny = false;
+          for (const [itemId, qty] of Object.entries(act.importItems)) {
+            if (typeof qty === 'number' && qty > 0) {
+              const id = itemId as CapytorioItemId;
+              nextSeeded[id] = (nextSeeded[id] ?? 0) + Math.floor(qty);
+              grantedAny = true;
+            }
+          }
+          if (grantedAny) {
+            this.seededImports = nextSeeded;
+            this.seededImportActionIndices.push(this.actionIndex);
+          }
         } else if (act.kind === 'custom') {
           const res = this.executeCustomAction(act);
           stepOk = res.ok;
@@ -1017,6 +1138,8 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
     this.blockedReason = null;
     this.awaitingTech = false;
     this.autoQueuePrereqsActive = false;
+    this.seededImports = null;
+    this.seededImportActionIndices = [];
     this.navigator.reset();
     this.invalidateStatusCache();
     syncTutorialAutopilotEngineState(this.engine, false);
@@ -1080,6 +1203,35 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
     }
     this.phaseIndex = res.restorePhaseIndex;
     this.actionIndex = Math.max(0, Math.min(this.actions.length, res.restoreActionIndex));
+    if (this.seededImportActionIndices.length > 0) {
+      let pruned = false;
+      while (
+        this.seededImportActionIndices.length > 0 &&
+        this.seededImportActionIndices[this.seededImportActionIndices.length - 1] >= this.actionIndex
+      ) {
+        this.seededImportActionIndices.pop();
+        pruned = true;
+      }
+      if (pruned) {
+        if (this.seededImportActionIndices.length === 0) {
+          this.seededImports = null;
+        } else {
+          const rebuilt: Partial<Record<CapytorioItemId, number>> = {};
+          for (let i = 0; i < this.seededImportActionIndices.length; i++) {
+            const act = this.actions[this.seededImportActionIndices[i]];
+            if (act?.kind === 'seed_imports' && act.importItems) {
+              for (const [itemId, qty] of Object.entries(act.importItems)) {
+                if (typeof qty === 'number' && qty > 0) {
+                  const id = itemId as CapytorioItemId;
+                  rebuilt[id] = (rebuilt[id] ?? 0) + Math.floor(qty);
+                }
+              }
+            }
+          }
+          this.seededImports = Object.keys(rebuilt).length > 0 ? rebuilt : null;
+        }
+      }
+    }
     this.actionCooldownSec = 0;
     if (this.status === 'completed' || this.status === 'blocked') {
       this.status = 'paused';
@@ -1128,6 +1280,10 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
           : totalActions > 0
             ? Math.min(0.95, this.actionIndex / totalActions)
             : 0.9;
+    const planetTelemetry = this.buildPlanetTelemetry();
+    const planet: StarterTutorialPlanetTelemetry = this.seededImports
+      ? { ...planetTelemetry, seededImports: { ...this.seededImports } }
+      : planetTelemetry;
 
     return {
       tutorialId: this.getExpectedPlanetId(),
@@ -1152,7 +1308,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
         inserter: 0,
         stoneBrick: 0,
       },
-      planet: this.buildPlanetTelemetry(),
+      planet,
       blockedReason: this.blockedReason,
       canUndoStep: this.canUndoStep(),
       nextUndoStepLabel: this.getNextUndoStepLabel(),

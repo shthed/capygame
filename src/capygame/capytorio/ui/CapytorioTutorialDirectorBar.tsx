@@ -722,6 +722,19 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                     Fusion {planetTel.fusionOutputMw.toFixed(1)} MW
                   </span>
                 )}
+              {planetTel.seededImports &&
+                Object.keys(planetTel.seededImports).length > 0 && (
+                  <span
+                    data-testid="autopilot-planet-seeded-imports-badge"
+                    title={Object.entries(planetTel.seededImports)
+                      .filter(([, qty]) => typeof qty === 'number' && qty > 0)
+                      .map(([item, qty]) => `${item.replace(/_/g, ' ')} x${qty}`)
+                      .join(', ')}
+                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-sky-200 font-semibold"
+                  >
+                    Starter imports granted
+                  </span>
+                )}
             </div>
           )}
 
