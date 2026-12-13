@@ -40,6 +40,10 @@ export interface CapytorioSpoilageMachineRef {
   variantItemId?: string;
   gx: number;
   gz: number;
+  holdingItem?: CapytorioItemId | null;
+  inserterHeldCount?: number;
+  holdingSpoilage01?: number;
+  inserterPhase?: 'idle_pickup' | 'reaching' | 'carrying' | 'returning';
   beltItems?: Array<{
     uid?: number;
     item: CapytorioItemId;
@@ -87,10 +91,21 @@ const MAX_SLOTS_PER_KEY = 64;
 const INITIAL_SLOTS_CAP = 8;
 const SLOT_MERGE_FRESHNESS_EPS = 0.02;
 const BOT_STATE_TO_DROPOFF_CODE = 2;
+/** Per-event live-spawn cap so huge expired stacks (e.g. 200 pocket pups) never spawn 200 pathfinders in 1 frame; any remainder turns into spoilage rather than vanishing. */
+const MAX_PUP_HATCH_PER_EVENT = 12;
 
 const _decodeScratch: { itemId: CapytorioItemId; quality: CapytorioQualityId } = {
   itemId: 'iron_ore',
   quality: 'normal',
+};
+const _hatchResultScratch: {
+  outcome: 'hatch_meadow_dog' | 'hatch_swamp_dog' | 'spoilage';
+  hatchedCount: number;
+  spoilageRemainder: number;
+} = {
+  outcome: 'spoilage',
+  hatchedCount: 0,
+  spoilageRemainder: 0,
 };
 /** Fast O(1) null-prototype cache mapping raw item keys (e.g. 'iron_plate', 'yuzu_melon@rare') to spoil duration in seconds (0 = non-spoilable). */
 const _rawKeySpoilDurationCache: Record<string, number> = Object.create(null);
@@ -688,7 +703,9 @@ export class CapytorioSpoilageSystem {
     }
 
     const trackLiveMachines =
-      this.machineInFreshness.size > 0 || this.machineOutFreshness.size > 0;
+      this.machineInFreshness.size > 0 ||
+      this.machineOutFreshness.size > 0 ||
+      this.otherFreshness.size > 0;
     const trackLiveSlots = this.slotStacks.size > 0;
 
     // On large factories with zero tracked spoilable items, sweep 1/8th of machines per tick
@@ -857,8 +874,124 @@ export class CapytorioSpoilageSystem {
       }
       _pruneKeysScratch.length = 0;
     }
+    if (trackLiveMachines && this.otherFreshness.size > 0) {
+      _pruneKeysScratch.length = 0;
+      for (const key of this.otherFreshness.keys()) {
+        let midStr: string | null = null;
+        if (key.startsWith('c:') || key.startsWith('m:')) {
+          const c2 = key.indexOf(':', 2);
+          if (c2 > 2) midStr = key.slice(2, c2);
+        } else if (key.startsWith('silo:')) {
+          const c2 = key.indexOf(':', 5);
+          if (c2 > 5) midStr = key.slice(5, c2);
+        }
+        if (midStr !== null) {
+          const mid = Number(midStr);
+          if (Number.isFinite(mid) && !_liveMachineIdsScratch.has(mid)) {
+            _pruneKeysScratch.push(key);
+          }
+        }
+      }
+      for (let i = 0; i < _pruneKeysScratch.length; i++) {
+        this.otherFreshness.delete(_pruneKeysScratch[i]);
+      }
+      _pruneKeysScratch.length = 0;
+    }
     if (trackLiveMachines) _liveMachineIdsScratch.clear();
     if (trackLiveSlots) _liveSlotKeysScratch.clear();
+  }
+
+  private hatchPupStack(
+    baseId: 'sausage_pup' | 'swamp_pup',
+    count: number,
+    gx: number,
+    gz: number,
+    onHatchEgg: CapytorioSpoilageEggHatchCallback
+  ): typeof _hatchResultScratch {
+    const safeCount = Math.max(1, Math.floor(count));
+    const maxHatches = Math.min(safeCount, MAX_PUP_HATCH_PER_EVENT);
+    const first = onHatchEgg(baseId, gx, gz);
+    if (first === 'spoilage') {
+      _hatchResultScratch.outcome = 'spoilage';
+      _hatchResultScratch.hatchedCount = 0;
+      _hatchResultScratch.spoilageRemainder = safeCount;
+      return _hatchResultScratch;
+    }
+    let hatchedCount = 1;
+    for (let h = 1; h < maxHatches; h++) {
+      const res = onHatchEgg(baseId, gx, gz);
+      if (res !== 'spoilage') {
+        hatchedCount++;
+      }
+    }
+    this.totalEggsHatched += hatchedCount;
+    _hatchResultScratch.outcome = first;
+    _hatchResultScratch.hatchedCount = hatchedCount;
+    _hatchResultScratch.spoilageRemainder = safeCount - hatchedCount;
+    return _hatchResultScratch;
+  }
+
+  private stepInserterHeldItem(
+    m: CapytorioSpoilageMachineRef,
+    dt: number,
+    onHatchEgg: CapytorioSpoilageEggHatchCallback
+  ): void {
+    const held = m.holdingItem;
+    if (!held) return;
+    const spoilSec = getCachedRawKeySpoilDurationSec(held);
+    if (spoilSec <= 0) return;
+    this.sawSpoilableThisStep = true;
+    decodeQualityItemKey(held, _decodeScratch);
+    const baseId = _decodeScratch.itemId;
+    const quality = _decodeScratch.quality;
+
+    const cur =
+      typeof m.holdingSpoilage01 === 'number' && Number.isFinite(m.holdingSpoilage01)
+        ? clampFreshness01(m.holdingSpoilage01)
+        : 1.0;
+    const next = cur - dt / spoilSec;
+    if (next > 0) {
+      m.holdingSpoilage01 = next;
+      return;
+    }
+
+    const count = Math.max(1, Math.min(16, Math.round(m.inserterHeldCount ?? 1)));
+    this.totalItemsSpoiled += count;
+
+    if (baseId === 'sausage_pup' || baseId === 'swamp_pup') {
+      const hatch = this.hatchPupStack(baseId, count, m.gx, m.gz, onHatchEgg);
+      if (hatch.spoilageRemainder > 0) {
+        m.holdingItem = 'spoilage';
+        m.inserterHeldCount = hatch.spoilageRemainder;
+        m.holdingSpoilage01 = undefined;
+      } else {
+        m.holdingItem = null;
+        m.inserterHeldCount = 0;
+        m.holdingSpoilage01 = undefined;
+        if (m.inserterPhase === 'carrying' || m.inserterPhase === 'reaching') {
+          m.inserterPhase = 'returning';
+        }
+      }
+      this.recordEvent({
+        location: 'machine',
+        machineId: m.id,
+        itemId: baseId,
+        spoiledInto: hatch.outcome,
+        count,
+      });
+    } else {
+      const meta = getCapytorioItemMeta(baseId);
+      const resultId: CapytorioItemId = meta.spoilResult ?? 'spoilage';
+      m.holdingItem = encodeQualityItemKey(resultId, quality);
+      m.holdingSpoilage01 = undefined;
+      this.recordEvent({
+        location: 'machine',
+        machineId: m.id,
+        itemId: baseId,
+        spoiledInto: resultId,
+        count,
+      });
+    }
   }
 
   private static readonly NON_INVENTORY_VARIANTS = new Set<string>([
@@ -919,9 +1052,15 @@ export class CapytorioSpoilageSystem {
       return;
     }
 
-    // Electric inserters never hold items in inputBuffer/outputBuffer (only burner_inserter burns fuel in inputBuffer)
-    if (m.type === 'inserter' && m.variantItemId !== 'burner_inserter') {
-      return;
+    // Inserters of every tier (electric, bulk, stack, burner) must spoil items held in their claw (S-3)
+    if (m.type === 'inserter') {
+      if (m.holdingItem) {
+        this.stepInserterHeldItem(m, dtSec, onHatchEgg);
+      }
+      // Non-burner inserters never hold items in inputBuffer/outputBuffer
+      if (m.variantItemId !== 'burner_inserter') {
+        return;
+      }
     }
 
     // Passive non-inventory entities (poles, pipes, walls, solar panels, accumulators,
@@ -1040,20 +1179,20 @@ export class CapytorioSpoilageSystem {
       this.totalItemsSpoiled += count;
 
       if (baseId === 'sausage_pup' || baseId === 'swamp_pup') {
-        const outcome = onHatchEgg(baseId, belt.gx, belt.gz);
-        if (outcome !== 'spoilage') {
-          this.totalEggsHatched += 1;
-          items.splice(bi, 1);
-        } else {
+        const hatch = this.hatchPupStack(baseId, count, belt.gx, belt.gz, onHatchEgg);
+        if (hatch.spoilageRemainder > 0) {
           bItem.item = 'spoilage';
+          bItem.stackCount = hatch.spoilageRemainder > 1 ? hatch.spoilageRemainder : undefined;
           bItem.quality = undefined;
           bItem.spoilage01 = undefined;
+        } else {
+          items.splice(bi, 1);
         }
         this.recordEvent({
           location: 'belt',
           machineId: belt.id,
           itemId: baseId,
-          spoiledInto: outcome,
+          spoiledInto: hatch.outcome,
           count,
         });
       } else {
@@ -1149,18 +1288,16 @@ export class CapytorioSpoilageSystem {
         this.totalItemsSpoiled += actualExpired;
 
         if (baseId === 'sausage_pup' || baseId === 'swamp_pup') {
-          const outcome = onHatchEgg(baseId, originGx, originGz);
-          if (outcome !== 'spoilage') {
-            this.totalEggsHatched += 1;
-          } else {
+          const hatch = this.hatchPupStack(baseId, actualExpired, originGx, originGz, onHatchEgg);
+          if (hatch.spoilageRemainder > 0) {
             _addItemKeysScratch.push('spoilage');
-            _addItemCountsScratch.push(actualExpired);
+            _addItemCountsScratch.push(hatch.spoilageRemainder);
           }
           this.recordEvent({
             location: 'machine',
             machineId: prefix === 'w' ? null : idA,
             itemId: baseId,
-            spoiledInto: outcome,
+            spoiledInto: hatch.outcome,
             count: actualExpired,
           });
         } else {
@@ -1249,18 +1386,16 @@ export class CapytorioSpoilageSystem {
       this.totalItemsSpoiled += count;
 
       if (baseId === 'sausage_pup' || baseId === 'swamp_pup') {
-        const outcome = onHatchEgg(baseId, originGx, originGz);
-        if (outcome !== 'spoilage') {
-          this.totalEggsHatched += 1;
-        } else {
+        const hatch = this.hatchPupStack(baseId, count, originGx, originGz, onHatchEgg);
+        if (hatch.spoilageRemainder > 0) {
           _addItemKeysScratch.push('spoilage');
-          _addItemCountsScratch.push(count);
+          _addItemCountsScratch.push(hatch.spoilageRemainder);
         }
         this.recordEvent({
           location,
           machineId,
           itemId: baseId,
-          spoiledInto: outcome,
+          spoiledInto: hatch.outcome,
           count,
         });
       } else {
@@ -1322,20 +1457,26 @@ export class CapytorioSpoilageSystem {
 
       this.totalItemsSpoiled += count;
       if (baseId === 'sausage_pup' || baseId === 'swamp_pup') {
-        const outcome = onHatchEgg(baseId, Math.round(botNet.posX[i]), Math.round(botNet.posZ[i]));
-        if (outcome !== 'spoilage') {
-          this.totalEggsHatched += 1;
+        const hatch = this.hatchPupStack(
+          baseId,
+          count,
+          Math.round(botNet.posX[i]),
+          Math.round(botNet.posZ[i]),
+          onHatchEgg
+        );
+        if (hatch.spoilageRemainder > 0) {
+          botNet.carryItem[i] = 'spoilage';
+          botNet.carryCount[i] = hatch.spoilageRemainder;
+        } else {
           botNet.carryItem[i] = null;
           botNet.carryCount[i] = 0;
-        } else {
-          botNet.carryItem[i] = 'spoilage';
         }
         botNet.carryFreshness01[i] = 1.0;
         this.recordEvent({
           location: 'machine',
           machineId: null,
           itemId: baseId,
-          spoiledInto: outcome,
+          spoiledInto: hatch.outcome,
           count,
         });
       } else {

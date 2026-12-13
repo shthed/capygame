@@ -6384,3 +6384,179 @@ test('PR 1.1: Save Envelope v2 cleanly rejects legacy v1 factory saves and respe
   assert.equal(engine.unlockedTechs.has('solar_energy'), false, 'Unlocked techs must remain untouched');
 });
 
+test('PR 1.2: Recycler queues overflow salvage without deleting items, stalls until cleared, and round-trips pending salvage (S-4)', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+  engine.solarOutput01 = 1.0;
+
+  assert.equal(engine.placeMachine('solar_panel', 4, 0, 0).ok, true);
+  assert.equal(engine.placeMachine('medium_electric_pole', 7, 0, 0).ok, true);
+  assert.equal(engine.placeMachine('recycler', 8, 0, 0).ok, true);
+  const rec = engine.getMachineAt(8, 0)!;
+
+  // Fill 11 slots with distinct placeholder items and 1 slot with steel_plate at stackSize - 1 (99/100).
+  // Recycling steel_chest (8 steel_plate -> deterministic 2 steel_plate at 25%) has room to start
+  // (1 unit fits in the existing steel_plate stack), then the 2nd unit overflows into pendingRecyclerSalvage
+  // without deleting any item!
+  const fillers = [
+    'copper_plate',
+    'iron_plate',
+    'coal',
+    'stone',
+    'stone_brick',
+    'wood',
+    'copper_cable',
+    'plastic_bar',
+    'sulfur',
+    'battery',
+    'engine_unit',
+  ] as const;
+  for (const id of fillers) {
+    rec.outputBuffer[id] = 1;
+  }
+  rec.outputBuffer.steel_plate = 99;
+  rec.inputBuffer.steel_chest = 5;
+
+  // Step until the recycler finishes 1 cycle and stalls with pendingRecyclerSalvage
+  for (let i = 0; i < 80 && (rec.pendingRecyclerSalvage?.length ?? 0) === 0; i++) {
+    engine.step(0.05);
+  }
+  assert.ok(
+    (rec.pendingRecyclerSalvage?.length ?? 0) > 0,
+    'Recycler must stash unemitted salvage in pendingRecyclerSalvage instead of deleting it'
+  );
+  assert.equal(rec.outputBuffer.steel_plate, 100, 'First salvage unit must top off the existing steel_plate stack');
+  const stashedTotal = rec.pendingRecyclerSalvage!.reduce((s, e) => s + e.count, 0);
+  assert.equal(stashedTotal, 1, 'Remaining salvage unit must wait in pendingRecyclerSalvage');
+  const inputAfterStall = rec.inputBuffer.steel_chest ?? 0;
+
+  // Stepping further while stalled must NOT consume additional inputs or delete pending salvage
+  for (let i = 0; i < 40; i++) {
+    engine.step(0.05);
+  }
+  assert.equal(
+    rec.inputBuffer.steel_chest ?? 0,
+    inputAfterStall,
+    'Stalled recycler must not consume more inputs while pending salvage is blocked'
+  );
+
+  // Save/load round-trip preserves pendingRecyclerSalvage
+  const saved = engine.serialize();
+  const reloaded = new CapytorioFactoryEngine(saved);
+  reloaded.freeBuildMode = true;
+  reloaded.solarOutput01 = 1.0;
+  const reloadedRec = reloaded.getMachineAt(8, 0)!;
+  assert.equal(
+    reloadedRec.pendingRecyclerSalvage?.reduce((s, e) => s + e.count, 0),
+    stashedTotal,
+    'Save Envelope v2 round-trip must preserve pendingRecyclerSalvage'
+  );
+
+  // Deconstructing a stalled recycler must refund queued pendingRecyclerSalvage to pocket without loss
+  const removeCheckEngine = new CapytorioFactoryEngine(saved);
+  const steelBeforeRemove = removeCheckEngine.getPocketItemCount('steel_plate');
+  assert.equal(removeCheckEngine.demolishAt(8, 0), 'furnace');
+  assert.equal(
+    removeCheckEngine.getPocketItemCount('steel_plate'),
+    steelBeforeRemove + 100 + stashedTotal,
+    'Deconstructing a stalled recycler must refund both outputBuffer and pendingRecyclerSalvage'
+  );
+
+  // Clear output buffer -> pending salvage drains completely into outputBuffer without loss
+  for (const k of Object.keys(reloadedRec.outputBuffer)) {
+    delete reloadedRec.outputBuffer[k];
+  }
+  delete reloadedRec.inputBuffer.steel_chest;
+  reloaded.wakeMachine(reloadedRec);
+  reloaded.step(0.05);
+  assert.equal(reloadedRec.pendingRecyclerSalvage, undefined, 'Pending salvage must drain completely once space opens');
+  const drainedCount = Object.values(reloadedRec.outputBuffer).reduce<number>((s, v) => s + (v ?? 0), 0);
+  assert.equal(drainedCount, stashedTotal, 'Every single queued salvage item must drain into outputBuffer');
+});
+
+test('PR 1.2: Wake-neighbor cache wakes split belt lines immediately and drill ore cache invalidates on ore changes (S-7, S-8)', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+  engine.solarOutput01 = 1.0;
+
+  // S-7: Build a 4-tile belt line, wake neighbors so _cachedWakeNeighbors populates,
+  // then split/reassign belt line indices and confirm adjacent belt wakes immediately without 31-tick wait.
+  assert.equal(engine.placeMachine('transport_belt', 10, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 11, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 12, 0, 1).ok, true);
+  engine.step(0.05);
+  const b0 = engine.getMachineAt(10, 0)!;
+  const b1 = engine.getMachineAt(11, 0)!;
+  engine.wakeMachineAndNeighbors(b0);
+  // Simulate belt line split (e.g. from groundHeightRevision) reassigning b1 to a different belt line index
+  const origLineIdx = b0._simBeltLineIdx ?? 0;
+  const lines = (engine as unknown as { beltTransportLines: Array<{ sleeping: boolean; idleTicks: number }> }).beltTransportLines;
+  lines.push({ sleeping: true, idleTicks: 50 });
+  const splitLineIdx = lines.length - 1;
+  b1._simBeltLineIdx = splitLineIdx;
+  b1._simAwake = false;
+  (engine as unknown as { simTickCounter: number }).simTickCounter++;
+  engine.wakeMachineAndNeighbors(b0);
+  assert.equal(b1._simAwake, true, 'Adjacent belt moved to a new line index must wake immediately');
+  assert.equal(lines[splitLineIdx].sleeping, false, 'Split neighbor belt line must wake immediately');
+  b1._simBeltLineIdx = origLineIdx;
+  lines.pop();
+
+  // S-8: Place electric mining drill on a tile with no ore -> becomes depleted.
+  // Then inject ore via demoOreOverrides -> drill must invalidate its ore cache and mine iron_ore!
+  let barrenX = 20;
+  let barrenZ = 20;
+  outer: for (let gx = 16; gx <= 48; gx++) {
+    for (let gz = 16; gz <= 48; gz++) {
+      let usable = true;
+      for (let dx = -4; dx <= 3 && usable; dx++) {
+        for (let dz = -1; dz <= 3; dz++) {
+          if (isCapytorioWaterTerrain(sampleCapytorioTerrain(gx + dx, gz + dz))) {
+            usable = false;
+            break;
+          }
+          if (dx >= -1 && sampleCapytorioBaseResource(gx + dx, gz + dz)) {
+            usable = false;
+            break;
+          }
+        }
+      }
+      if (usable) {
+        barrenX = gx;
+        barrenZ = gz;
+        break outer;
+      }
+    }
+  }
+  // Seed 1 coal so drill placement succeeds, let it mine out to depleted=true,
+  // then inject iron_ore in its footprint via demoOreOverrides -> drill must invalidate its ore cache and mine!
+  const demoMap = (
+    engine as unknown as {
+      demoOreOverrides: Map<string, { resource: string; initialAmount: number }>;
+    }
+  ).demoOreOverrides;
+  demoMap.set(`${barrenX},${barrenZ}`, { resource: 'coal', initialAmount: 1 });
+  engine.oreFieldRevision++;
+
+  assert.equal(engine.placeMachine('solar_panel', barrenX - 4, barrenZ, 0).ok, true);
+  assert.equal(engine.placeMachine('medium_electric_pole', barrenX - 1, barrenZ, 0).ok, true);
+  assert.equal(engine.placeMachine('electric_mining_drill', barrenX, barrenZ, 0).ok, true);
+  const drill = engine.getMachineAt(barrenX, barrenZ)!;
+  for (let i = 0; i < 80 && !drill.depleted; i++) {
+    engine.step(0.05);
+  }
+  assert.equal(drill.depleted, true, 'Drill must report depleted after exhausting its single ore tile');
+
+  // Inject new ore in the drill footprint (Sim Lab / runtime override pattern)
+  demoMap.set(`${barrenX + 1},${barrenZ}`, { resource: 'iron_ore', initialAmount: 500 });
+  engine.wakeMachine(drill);
+  for (let i = 0; i < 80; i++) {
+    engine.step(0.05);
+  }
+  assert.equal(drill.depleted, false, 'Drill must invalidate ore cache and clear depleted after ore appears');
+  assert.ok((drill.outputBuffer.iron_ore ?? 0) > 0, 'Drill must resume mining newly added ore');
+});
+
+

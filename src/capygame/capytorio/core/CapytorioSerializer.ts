@@ -562,6 +562,15 @@ export function serializeCapytorioSurfaceSnapshot(
         ? { orbitalRequests: m.orbitalRequests.map((r) => ({ ...r })) }
         : {}),
       ...(m.tutorialRecipeBypass ? { tutorialRecipeBypass: true } : {}),
+      ...(m.pendingRecyclerSalvage && m.pendingRecyclerSalvage.length > 0
+        ? {
+            pendingRecyclerSalvage: m.pendingRecyclerSalvage.map((s) => ({
+              item: s.item,
+              count: s.count,
+              quality: s.quality,
+            })),
+          }
+        : {}),
       ...(compactIn ? { inputBuffer: compactIn } : {}),
       ...(compactOut ? { outputBuffer: compactOut } : {}),
       ...(compactBeltItems ? { beltItems: compactBeltItems } : {}),
@@ -1933,6 +1942,26 @@ export function hydrateCapytorioSurfaceSnapshot(
               }))
           : undefined,
         ...(sm.tutorialRecipeBypass ? { tutorialRecipeBypass: true } : {}),
+        ...(Array.isArray(sm.pendingRecyclerSalvage) && sm.pendingRecyclerSalvage.length > 0
+          ? {
+              pendingRecyclerSalvage: sm.pendingRecyclerSalvage
+                .filter(
+                  (s) =>
+                    s &&
+                    typeof s.item === 'string' &&
+                    s.item.length > 0 &&
+                    typeof s.count === 'number' &&
+                    Number.isFinite(s.count) &&
+                    s.count > 0
+                )
+                .slice(0, 32)
+                .map((s) => ({
+                  item: s.item,
+                  count: Math.max(1, Math.floor(s.count)),
+                  quality: normalizeCapytorioQuality(s.quality),
+                })),
+            }
+          : {}),
         inputBuffer: sanitizeItemBuffer(sm.inputBuffer),
         outputBuffer: sanitizeItemBuffer(sm.outputBuffer),
         beltItems: cleanBeltItems,

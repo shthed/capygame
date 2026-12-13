@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.122.1] - 2026-12-13 ([#195](https://github.com/shthed/capygame/pull/195))
+
+- **Accurate Spoilage & Pup Hatching Everywhere:** Fixed several spoilage edge cases across Swamp World and Bio-World factories—perishable items held in stalled electric or burner inserter claws now continue spoiling instead of staying frozen, stacked Sausage Pups and Swamp Pups hatching on belts, in chests, in machines, or mid-flight with logistic bots now hatch every pup in the stack (up to a safe per-event limit, converting any excess cleanly to spoilage rather than vanishing), downsizing a chest now preserves the exact freshness of overflow items refunded to your pocket, and demolished machine spoilage records are pruned cleanly from saves. *(Est. ~1.5d by hand / ~25m AI)*
+- **Zero-Loss Recycler Overflow & Smarter Factory Wakeups:** Recyclers whose 12-slot output buffer fills mid-cycle now hold any remaining salvage safely in a persistent overflow queue and pause until space opens—eliminating silent item loss when recycling multi-output or quality-upgraded gear, even across save/reload. Also fixed two subtle simulation cache bugs so split conveyor lines wake immediately without delay and mining drills automatically clear their depleted status when ore deposits are refreshed or changed. *(Est. ~1d by hand / ~25m AI)*
+
 ## [1.122.0] - 2026-12-13 ([#194](https://github.com/shthed/capygame/pull/194))
 
 - **Deterministic Factory Simulation & Upgraded Capytorio Save Format (v2):** Upgraded Capytorio's factory simulation so quality upgrades, productivity bonuses, mining drill depletion, and probabilistic recipes run from a persisted per-planet random sequence with exact mid-craft progress and consistent machine update order across reloads. Because this clean v2 save format adds first-class per-planet time, crafting progress, and deterministic simulation state, older v1 Capytorio factory saves start fresh while your Infinite Zoom, Forest Games, and Settings progress remain intact. See [Capytorio Reference](./CAPYTORIO.md) for details. *(Est. ~2d by hand / ~35m AI)*
