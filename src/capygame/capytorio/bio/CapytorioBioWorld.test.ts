@@ -3569,6 +3569,7 @@ test('36. Living Bio-World Wave 3 (PR 1): 27 Industry, Nuclear/Fusion, Defense &
     // Verify required animation & renderer userData hooks
     if (id === 'pumpjack') {
       assert.ok(model!.userData.spinPart, 'pumpjack exposes spinPart walking beam');
+      assert.equal(model!.userData.isPumpjackBeam, true, 'pumpjack flags isPumpjackBeam for pitch nod');
       assert.ok(model!.userData.statusLamp, 'pumpjack exposes statusLamp');
     } else if (id === 'oil_refinery') {
       assert.ok(model!.userData.spinPart, 'oil_refinery exposes spinPart');
@@ -3586,11 +3587,11 @@ test('36. Living Bio-World Wave 3 (PR 1): 27 Industry, Nuclear/Fusion, Defense &
       assert.equal(model!.userData.isPumpImpeller, true, 'pump flags isPumpImpeller');
     } else if (id === 'nuclear_reactor') {
       assert.ok(model!.userData.nuclearCore, 'nuclear_reactor exposes nuclearCore');
-      assert.ok(model!.userData.hearthMesh, 'nuclear_reactor exposes hearthMesh');
+      assert.equal(model!.userData.hearthMesh, undefined, 'nuclear_reactor avoids hearthMesh clobber');
       assert.ok(model!.userData.heatGlowMat, 'nuclear_reactor exposes heatGlowMat');
     } else if (id === 'heat_exchanger' || id === 'heating_tower') {
       assert.ok(model!.userData.heatGlowMat, `${id} exposes heatGlowMat`);
-      assert.ok(model!.userData.hearthMesh, `${id} exposes hearthMesh`);
+      assert.equal(model!.userData.hearthMesh, undefined, `${id} avoids hearthMesh clobber`);
     } else if (id === 'fusion_reactor') {
       assert.ok(model!.userData.nuclearCore, 'fusion_reactor exposes nuclearCore');
       assert.ok(model!.userData.spinPart, 'fusion_reactor exposes spinPart');
@@ -3728,12 +3729,69 @@ test('36. Living Bio-World Wave 3 (PR 1): 27 Industry, Nuclear/Fusion, Defense &
     assert.equal(dogInstances, 0, 'pumpjack remains excluded from Dog Miner overlay');
     dogRenderer.dispose();
 
-    // Multi-cycle Bio <-> Classic theme hot-swap + NaN/Infinity safety
+    // Verify post-sync animation hooks: heatGlowMat preserved, assembler spinPart rotates, fusion_reactor orbits
+    const placedCent = engine.placeMachine('centrifuge', 16, 12, 0).machine;
+    const placedFusion = engine.placeMachine('fusion_reactor', 24, 12, 0).machine;
+    const placedHx = engine.placeMachine('heat_exchanger', 10, 12, 0).machine;
+    if (placedCent) placedCent.craftProgress = 0.5;
+    engine.powerEfficiency = 1.0;
+
+    // Multi-cycle Bio <-> Classic theme hot-swap + animation verification + NaN/Infinity safety
     for (const theme of ['bio', 'classic', 'bio'] as const) {
       fullRenderer.setVisualTheme(theme);
-      fullRenderer.sync(engine, CAPYTORIO_WORLD_ORIGIN_X, CAPYTORIO_WORLD_ORIGIN_Z, 0.016, 1.5, true, 64);
+      fullRenderer.sync(engine, CAPYTORIO_WORLD_ORIGIN_X, CAPYTORIO_WORLD_ORIGIN_Z, 0.05, 1.5, true, 160);
     }
-    fullRenderer.sync(engine, CAPYTORIO_WORLD_ORIGIN_X, CAPYTORIO_WORLD_ORIGIN_Z, Number.NaN, Number.POSITIVE_INFINITY, true, 64);
+    const groupsMap = (fullRenderer as unknown as { activeMachineGroups: Map<string, THREE.Group> }).activeMachineGroups;
+    if (placedCent) {
+      const cg = groupsMap.get(`${placedCent.gx},${placedCent.gz}`);
+      assert.ok(cg && cg.userData.spinPart, 'centrifuge mesh rendered with spinPart');
+      assert.ok(
+        Math.abs((cg!.userData.spinPart as THREE.Object3D).rotation.y) > 0.01,
+        'working centrifuge rotates its nautilus spinPart rotor'
+      );
+    }
+    if (placedFusion) {
+      const fg = groupsMap.get(`${placedFusion.gx},${placedFusion.gz}`);
+      assert.ok(fg && fg.userData.spinPart, 'fusion_reactor mesh rendered with spinPart');
+      assert.ok(
+        Math.abs((fg!.userData.spinPart as THREE.Object3D).rotation.y) > 0.1,
+        'fusion_reactor orbits its starlight stamen ring'
+      );
+    }
+    if (placedHx) {
+      const hxg = groupsMap.get(`${placedHx.gx},${placedHx.gz}`);
+      assert.ok(hxg && hxg.userData.heatGlowMat, 'heat_exchanger mesh exposes heatGlowMat');
+      let usesHeatMat = false;
+      hxg!.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh && (o as THREE.Mesh).material === hxg!.userData.heatGlowMat) {
+          usesHeatMat = true;
+        }
+      });
+      assert.equal(usesHeatMat, true, 'heat_exchanger retains heatGlowMat after sync without firebox clobber');
+    }
+    // Verify pumpjack walking beam pitch-nods around X (and never helicopter-spins around Y)
+    const fakePjKey = '4,12';
+    const synthPj = {
+      ...fakePumpjack,
+      id: 888888,
+      gx: 4,
+      gz: 12,
+      craftProgress: 0.5,
+      powerSatisfaction01: 1.0,
+    } as unknown as import('../sim/CapytorioFactoryEngine').CapytorioMachine;
+    engine.machines.set(fakePjKey, synthPj);
+    engine.topologyRevision++;
+    fullRenderer.sync(engine, CAPYTORIO_WORLD_ORIGIN_X, CAPYTORIO_WORLD_ORIGIN_Z, 0.08, 2.0, true, 160);
+    const pjg = groupsMap.get(fakePjKey);
+    assert.ok(pjg && pjg.userData.spinPart, 'pumpjack mesh rendered with walking beam spinPart');
+    assert.equal(pjg!.userData.isPumpjackBeam, true, 'pumpjack mesh forwards isPumpjackBeam');
+    const beamObj = pjg!.userData.spinPart as THREE.Object3D;
+    assert.ok(Math.abs(beamObj.rotation.x) > 0.01, 'working pumpjack nods walking beam around X');
+    assert.equal(beamObj.rotation.y, 0, 'working pumpjack does not helicopter-spin around Y');
+    engine.machines.delete(fakePjKey);
+    engine.topologyRevision++;
+
+    fullRenderer.sync(engine, CAPYTORIO_WORLD_ORIGIN_X, CAPYTORIO_WORLD_ORIGIN_Z, Number.NaN, Number.POSITIVE_INFINITY, true, 160);
     assert.equal(fullRenderer.visualTheme, 'bio');
   } finally {
     fluidRenderer.dispose();

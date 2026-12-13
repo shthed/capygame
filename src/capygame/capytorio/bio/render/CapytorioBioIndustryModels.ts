@@ -422,6 +422,7 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
     statusLamp.castShadow = false;
     root.userData.spinPart = beamPivot;
     root.userData.spinBaseY = 3.35;
+    root.userData.isPumpjackBeam = true;
     root.userData.statusLamp = statusLamp;
     return root;
   }
@@ -775,7 +776,6 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
     const statusLamp = addPart(inner, cachedGeo('ind_nuc_lamp', () => new THREE.SphereGeometry(0.45, 8, 6)), coreMat, 0, 5.55, 0);
     statusLamp.castShadow = false;
     root.userData.nuclearCore = coreGroup;
-    root.userData.hearthMesh = hearth;
     root.userData.heatGlowMat = emberMat;
     root.userData.statusLamp = statusLamp;
     return root;
@@ -835,7 +835,6 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
     hGlowStub.castShadow = false;
 
     root.userData.heatGlowMat = heatGlowMat;
-    root.userData.hearthMesh = thermalRing;
     return root;
   }
 
@@ -876,7 +875,6 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
     crownEmber.castShadow = false;
 
     root.userData.heatGlowMat = heatGlowMat;
-    root.userData.hearthMesh = grate;
     return root;
   }
 
