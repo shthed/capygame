@@ -845,6 +845,9 @@ export class CapytorioElectricNetwork {
 
       const needsPower = doesCapytorioMachineRequireElectricPower(m);
       const isGen = m.type === 'generator';
+      if (m.variantItemId === 'beacon') {
+        this.anyBeaconInFactory = true;
+      }
       if (!needsPower && !isGen) {
         m.powerNetworkId = 0;
         m.powerSatisfaction01 = 1;

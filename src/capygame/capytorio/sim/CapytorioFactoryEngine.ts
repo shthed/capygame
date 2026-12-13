@@ -2991,6 +2991,7 @@ export class CapytorioFactoryEngine {
           ageSec: 0,
         });
         this.spilledSpatialGridDirty = true;
+        this.spilledSeparationDirty = true;
       }
     },
     onDogTiredExit: (assignment, exitLx, exitLz) => {
