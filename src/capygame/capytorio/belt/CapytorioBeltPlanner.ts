@@ -39,6 +39,7 @@ import {
   isBeltNetworkTransportMachine,
   isLogisticsRoleMachine,
 } from './CapytorioBeltNetworkAnalyzer';
+import { isTunnelSpanSafe as checkTunnelSpanSafe } from '../core/CapytorioBeltConnectivity';
 import type {
   BeltEndpointSnap,
   BeltNetworkHighlightState,
@@ -338,10 +339,58 @@ export function resolveBeltEndpointSnap(
   };
 }
 
+function findDirectedBeltChain(
+  engine: BeltPlannerEngineView,
+  fromM: BeltPlannerMachineView,
+  toM: BeltPlannerMachineView,
+  maxHops: number
+): BeltPlannerMachineView[] {
+  const parent = new Map<number, number | null>();
+  const machineById = new Map<number, BeltPlannerMachineView>();
+  const depth = new Map<number, number>();
+  const queue: BeltPlannerMachineView[] = [fromM];
+  parent.set(fromM.id, null);
+  machineById.set(fromM.id, fromM);
+  depth.set(fromM.id, 0);
+
+  const downScratch: BeltPlannerMachineView[] = [];
+
+  for (let head = 0; head < queue.length; head++) {
+    const cur = queue[head];
+    const curDepth = depth.get(cur.id) ?? 0;
+    if (cur.id === toM.id) break;
+    if (curDepth >= maxHops) continue;
+
+    // Strictly follow directed downstream belt/tunnel connections (L-1: never hop onto adjacent parallel bus lanes)
+    collectDownstreamBeltNeighbors(engine, cur, downScratch);
+    for (let i = 0; i < downScratch.length; i++) {
+      const nb = downScratch[i];
+      if (nb.type === 'splitter') continue; // Never silently destroy splitters during section replacement
+      if (parent.has(nb.id)) continue;
+      parent.set(nb.id, cur.id);
+      machineById.set(nb.id, nb);
+      depth.set(nb.id, curDepth + 1);
+      queue.push(nb);
+    }
+  }
+
+  if (!parent.has(toM.id)) return [];
+
+  const chain: BeltPlannerMachineView[] = [];
+  let curId: number | null = toM.id;
+  while (curId !== null) {
+    const m = machineById.get(curId);
+    if (m) chain.push(m);
+    curId = parent.get(curId) ?? null;
+  }
+  chain.reverse();
+  return chain;
+}
+
 /**
- * Finds the shortest existing belt/tunnel chain connecting two belt anchors (if any),
- * so `replaceExisting` mode can treat those tiles as replaceable and accurately compute
- * refunded belts and tile/turn savings.
+ * Finds the shortest connected existing belt/tunnel chain between two belt anchors (if any),
+ * so `replaceExisting` mode can treat only that connected chain as replaceable without ever
+ * crossing onto neighboring parallel bus lanes (L-1).
  */
 function findExistingBeltChainBetween(
   engine: BeltPlannerEngineView,
@@ -363,62 +412,9 @@ function findExistingBeltChainBetween(
     return [];
   }
 
-  // BFS following both directed and undirected adjacency (so broken/reversed chains can still be found & replaced!)
-  const parent = new Map<number, number | null>();
-  const machineById = new Map<number, BeltPlannerMachineView>();
-  const depth = new Map<number, number>();
-  const queue: BeltPlannerMachineView[] = [startM];
-  parent.set(startM.id, null);
-  machineById.set(startM.id, startM);
-  depth.set(startM.id, 0);
-
-  const downScratch: BeltPlannerMachineView[] = [];
-  const upScratch: BeltPlannerMachineView[] = [];
-
-  for (let head = 0; head < queue.length; head++) {
-    const cur = queue[head];
-    const curDepth = depth.get(cur.id) ?? 0;
-    if (cur.id === endM.id) break;
-    if (curDepth >= maxHops) continue;
-
-    // 1. Standard connected neighbors
-    collectDownstreamBeltNeighbors(engine, cur, downScratch);
-    collectUpstreamBeltNeighbors(engine, cur, upScratch);
-    const candidates: BeltPlannerMachineView[] = [...downScratch, ...upScratch];
-
-    // 2. Also allow stepping across orthogonally adjacent belts (to bridge locally misoriented/broken tiles!)
-    for (let d = 0 as CapytorioDirection; d < 4; d = (d + 1) as CapytorioDirection) {
-      const nb = engine.getMachineAt(
-        cur.gx + CAPYTORIO_DIR_DX[d],
-        cur.gz + CAPYTORIO_DIR_DZ[d]
-      );
-      if (nb && (nb.type === 'belt' || nb.type === 'tunnel')) {
-        candidates.push(nb);
-      }
-    }
-
-    for (let i = 0; i < candidates.length; i++) {
-      const nb = candidates[i];
-      if (nb.type === 'splitter') continue; // Never silently destroy splitters during section replacement
-      if (parent.has(nb.id)) continue;
-      parent.set(nb.id, cur.id);
-      machineById.set(nb.id, nb);
-      depth.set(nb.id, curDepth + 1);
-      queue.push(nb);
-    }
-  }
-
-  if (!parent.has(endM.id)) return [];
-
-  const chain: BeltPlannerMachineView[] = [];
-  let curId: number | null = endM.id;
-  while (curId !== null) {
-    const m = machineById.get(curId);
-    if (m) chain.push(m);
-    curId = parent.get(curId) ?? null;
-  }
-  chain.reverse();
-  return chain;
+  const forward = findDirectedBeltChain(engine, startM, endM, maxHops);
+  if (forward.length > 0) return forward;
+  return findDirectedBeltChain(engine, endM, startM, maxHops);
 }
 
 function countTurnsInMachineChain(chain: readonly BeltPlannerMachineView[]): number {
@@ -713,80 +709,47 @@ export function planBeltRoute(
     return emptyFailure('End tile is blocked');
   }
 
-  // Helper: check collinear same-direction underground belt safety along tunnel span
+  // Helper: delegate collinear same-direction underground belt safety to shared predicate (L-7)
+  const searchBounds = { minX, maxX, minZ, maxZ };
+  const isObstacleAt = (mx: number, mz: number): boolean =>
+    tileStatus[(mz - minZ) * width + (mx - minX)] !== 1;
+  const getRole = (m: BeltPlannerMachineView) => engine.getTunnelRole(m);
+  const getPartner = (m: BeltPlannerMachineView) => engine.getTunnelPartner(m);
   const isTunnelSpanSafe = (
     entryGx: number,
     entryGz: number,
     dir: CapytorioDirection,
     span: number
-  ): boolean => {
-    const dx = CAPYTORIO_DIR_DX[dir];
-    const dz = CAPYTORIO_DIR_DZ[dir];
-    // Must jump over at least 1 obstacle/hazard tile so we don't waste tunnels on empty grass
-    let hasObstacle = false;
-    for (let step = 1; step < span; step++) {
-      const mx = entryGx + dx * step;
-      const mz = entryGz + dz * step;
-      if (mx < minX || mx > maxX || mz < minZ || mz > maxZ) return false;
-      const cIdx = (mz - minZ) * width + (mx - minX);
-      if (tileStatus[cIdx] !== 1) hasObstacle = true;
-      const occ = engine.getMachineAt(mx, mz);
-      // Never interleave a collinear same-tier same-direction underground belt inside our span!
-      if (
-        occ &&
-        !replaceableIds.has(occ.id) &&
-        occ.type === 'tunnel' &&
-        occ.dir === dir &&
-        (occ.variantItemId ?? 'underground_belt') === tierSpec.undergroundToolId
-      ) {
-        return false;
-      }
-    }
-    if (!hasObstacle) return false;
-
-    // Also guard against existing collinear same-tier same-direction tunnels just outside entry/exit
-    // within maxCenterSpan that could hijack pairing.
-    const exitGx = entryGx + dx * span;
-    const exitGz = entryGz + dz * span;
-    for (let step = 1; step <= tierSpec.maxCenterSpan; step++) {
-      const pre = engine.getMachineAt(entryGx - dx * step, entryGz - dz * step);
-      if (
-        pre &&
-        !replaceableIds.has(pre.id) &&
-        pre.type === 'tunnel' &&
-        pre.dir === dir &&
-        (pre.variantItemId ?? 'underground_belt') === tierSpec.undergroundToolId &&
-        engine.getTunnelRole(pre) === 'input' &&
-        !engine.getTunnelPartner(pre)
-      ) {
-        return false;
-      }
-      const post = engine.getMachineAt(exitGx + dx * step, exitGz + dz * step);
-      if (
-        post &&
-        !replaceableIds.has(post.id) &&
-        post.type === 'tunnel' &&
-        post.dir === dir &&
-        (post.variantItemId ?? 'underground_belt') === tierSpec.undergroundToolId &&
-        engine.getTunnelRole(post) === 'output' &&
-        !engine.getTunnelPartner(post)
-      ) {
-        return false;
-      }
-    }
-    return true;
-  };
+  ): boolean =>
+    checkTunnelSpanSafe({
+      getMachineAt: (gx, gz) => engine.getMachineAt(gx, gz),
+      getTunnelRole: getRole,
+      getTunnelPartner: getPartner,
+      entryGx,
+      entryGz,
+      dir,
+      span,
+      undergroundToolId: tierSpec.undergroundToolId,
+      maxCenterSpan: tierSpec.maxCenterSpan,
+      replaceableIds,
+      requireObstacle: true,
+      isObstacleTile: isObstacleAt,
+      bounds: searchBounds,
+    });
 
   // Directional state space: `stateIdx = (cellIdx << 2) | dir`
   const stateCount = cellCount * 4;
   const bestG = new Float64Array(stateCount);
   bestG.fill(Infinity);
+  const closed = new Uint8Array(stateCount);
   const parentState = new Int32Array(stateCount);
   parentState.fill(-1);
   // parentEdgeKind: 0 = root, 1 = surface step, 2..15 = underground tunnel jump of `span = parentEdgeKind`
   const parentEdgeSpan = new Int8Array(stateCount);
 
   const heap = new AStarMinHeap();
+  // Admissible & consistent heuristic factor matching minimum per-tile stepCost (0.75) (L-16)
+  const MIN_STEP_COST = 0.75;
 
   // Seed initial directions at start tile
   const dxTotal = endGx - startGx;
@@ -803,7 +766,7 @@ export function planBeltRoute(
     bestG[sIdx] = initCost;
     parentState[sIdx] = -1;
     parentEdgeSpan[sIdx] = 0;
-    heap.push(sIdx, initCost + manhattan);
+    heap.push(sIdx, initCost + manhattan * MIN_STEP_COST);
   }
 
   let goalState = -1;
@@ -813,6 +776,9 @@ export function planBeltRoute(
 
   while (heap.size > 0 && expansions < maxExpansions) {
     const curState = heap.pop();
+    // Skip stale duplicate heap entries without charging maxExpansions (L-16)
+    if (closed[curState]) continue;
+    closed[curState] = 1;
     const curG = bestG[curState];
     const curCell = curState >> 2;
     const curDir = (curState & 3) as CapytorioDirection;
@@ -854,19 +820,25 @@ export function planBeltRoute(
             : (nextDir === 0 || nextDir === 2) && parallelBonusZ[nCell]
               ? -0.12
               : 0;
-        const stepCost = Math.max(0.75, 1.0 + turnPenalty + parallelDiscount);
+        const stepCost = Math.max(MIN_STEP_COST, 1.0 + turnPenalty + parallelDiscount);
         const ng = curG + stepCost;
         const nState = (nCell << 2) | nextDir;
         if (ng < bestG[nState]) {
           bestG[nState] = ng;
           parentState[nState] = curState;
           parentEdgeSpan[nState] = 1;
-          const h = Math.abs(endGx - nx) + Math.abs(endGz - nz);
+          const h = (Math.abs(endGx - nx) + Math.abs(endGz - nz)) * MIN_STEP_COST;
           heap.push(nState, ng + h);
         }
-      } else if (allowTunnels && !curCameFromTunnel && tileStatus[curCell] === 1) {
-        // Option B: Underground belt jump starting on `curCell` (becomes input tunnel) and landing on `exitCell` (output tunnel)
-        // Only jump straight along `nextDir` across blocked/hazard tiles up to `tierSpec.maxCenterSpan`
+      } else if (
+        allowTunnels &&
+        !curCameFromTunnel &&
+        tileStatus[curCell] === 1 &&
+        (nextDir === curDir || curCell === startCellIdx)
+      ) {
+        // Option B: Underground belt jump starting on `curCell` (becomes input tunnel) and landing on `exitCell` (output tunnel).
+        // L-4: Require straight approach (`nextDir === curDir`) unless starting at `startCellIdx`, so we never turn
+        // directly into an underground entrance and accidentally side-load onto a single belt lane!
         for (let span = 2; span <= tierSpec.maxCenterSpan; span++) {
           const ex = curX + stepDx * span;
           const ez = curZ + stepDz * span;
@@ -881,7 +853,7 @@ export function planBeltRoute(
             bestG[eState] = ng;
             parentState[eState] = curState;
             parentEdgeSpan[eState] = span;
-            const h = Math.abs(endGx - ex) + Math.abs(endGz - ez);
+            const h = (Math.abs(endGx - ex) + Math.abs(endGz - ez)) * MIN_STEP_COST;
             heap.push(eState, ng + h);
           }
           // Shortest clean landing span is almost always optimal; keep searching only if next tile is blocked

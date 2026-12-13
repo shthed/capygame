@@ -769,6 +769,198 @@ test('Unselected / Move mode (selectedTool = none) preserves inspected building 
   );
 });
 
+test('PR 1.3: replaceExisting never demolishes adjacent parallel bus lanes (L-1)', () => {
+  const engine = createCleanEngine();
+  const { ox, oz } = findDryOrigin(engine, 16, 10);
+
+  // Lane A (north, z=oz): two disconnected segments separated by a 1-tile gap at ox+2
+  assert.equal(engine.placeMachine('transport_belt', ox, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 1, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 3, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', ox + 4, oz, 1).ok, true);
+
+  // Lane B (adjacent parallel bus lane, z=oz+1): continuous eastbound bus carrying copper_plate
+  const laneBIds: number[] = [];
+  for (let i = 0; i <= 4; i++) {
+    assert.equal(engine.placeMachine('transport_belt', ox + i, oz + 1, 1).ok, true);
+    const m = engine.getMachineAt(ox + i, oz + 1)!;
+    m.beltItems.push({ uid: 500 + i, item: 'copper_plate', progress: 0.5, lane: 0 });
+    laneBIds.push(m.id);
+  }
+
+  engine.setBeltPlannerMode('route');
+  engine.setBeltPlannerOptions({ tierMode: 'transport_belt', replaceExisting: true });
+  engine.setBeltPlannerStartAt(ox, oz);
+  const preview = engine.lockBeltPlannerEndAt(ox + 4, oz);
+  assert.ok(preview && preview.valid);
+
+  for (const bid of laneBIds) {
+    assert.equal(
+      preview.removeMachineIds.includes(bid),
+      false,
+      `Adjacent parallel bus belt id=${bid} must NEVER be marked for removal by replaceExisting`
+    );
+  }
+  const commit = engine.commitBeltPlannerPreview();
+  assert.equal(commit.ok, true);
+  for (let i = 0; i <= 4; i++) {
+    assert.ok(engine.getMachineAt(ox + i, oz + 1), `Parallel bus tile (${ox + i},${oz + 1}) must survive intact`);
+  }
+});
+
+test('PR 1.3: Belt planner never turns perpendicularly directly into an underground entrance (L-4, L-16)', () => {
+  const engine = createCleanEngine();
+  const { ox, oz } = findDryOrigin(engine, 18, 12);
+
+  // Start at (ox+1, oz+1) heading South, turn East toward (ox+10, oz+4) across a furnace barrier at x=ox+5
+  assert.equal(engine.placeMachine('stone_furnace', ox + 5, oz + 3, 0).ok, true);
+  assert.equal(engine.placeMachine('stone_furnace', ox + 5, oz + 5, 0).ok, true);
+  // Also place a parallel eastbound bus at z=oz+2 to exercise the 0.88 parallel-bus step cost (L-16)
+  for (let i = 2; i <= 9; i++) {
+    if (i === 5 || i === 6) continue;
+    assert.equal(engine.placeMachine('transport_belt', ox + i, oz + 2, 1).ok, true);
+  }
+
+  const startSnap = resolveBeltEndpointSnap(
+    engine as unknown as Parameters<typeof resolveBeltEndpointSnap>[0],
+    ox + 4,
+    oz + 1,
+    'start'
+  );
+  const endSnap = resolveBeltEndpointSnap(
+    engine as unknown as Parameters<typeof resolveBeltEndpointSnap>[0],
+    ox + 9,
+    oz + 4,
+    'end',
+    startSnap
+  );
+  const preview = planBeltRoute(
+    engine as unknown as Parameters<typeof planBeltRoute>[0],
+    startSnap,
+    endSnap,
+    { tierMode: 'transport_belt', allowTunnels: true, elbowBias: 'z' }
+  );
+  assert.equal(preview.valid, true);
+  for (let i = 1; i < preview.pieces.length; i++) {
+    const p = preview.pieces[i];
+    if (p.isTunnel && p.tunnelRole === 'input') {
+      const prev = preview.pieces[i - 1];
+      assert.equal(
+        prev.dir,
+        p.dir,
+        `Underground entrance at (${p.gx},${p.gz}) dir=${p.dir} must be approached straight, not turned from dir=${prev.dir}`
+      );
+    }
+  }
+});
+
+test('PR 1.3: Belt analyzer matches engine connectivity for output-tunnel rear bulkheads, tunnels, and splitters (L-5)', () => {
+  const engine = createCleanEngine();
+  const { ox, oz } = findDryOrigin(engine, 18, 12);
+
+  // Build paired eastbound tunnel: input at (ox+1, oz) -> output at (ox+4, oz)
+  assert.equal(engine.placeMachine('underground_belt', ox + 1, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('underground_belt', ox + 4, oz, 1).ok, true);
+  // Place surface belt directly behind the OUTPUT tunnel's closed rear bulkhead at (ox+3, oz) facing East
+  assert.equal(engine.placeMachine('transport_belt', ox + 3, oz, 1).ok, true);
+  const rearBelt = engine.getMachineAt(ox + 3, oz)!;
+  const outTunnel = engine.getMachineAt(ox + 4, oz)!;
+  assert.equal(engine.getTunnelRole(outTunnel), 'output');
+
+  const hlRear = analyzeBeltNetwork(
+    engine as unknown as Parameters<typeof analyzeBeltNetwork>[0],
+    rearBelt,
+    'connected',
+    null
+  );
+  assert.equal(
+    hlRear.beltMachineIds.includes(outTunnel.id),
+    false,
+    'Belt pointing into closed rear bulkhead of an output tunnel must NOT connect in analyzer'
+  );
+
+  // Output tunnel feeding into an opposing output tunnel / opposing belt must NOT connect
+  assert.equal(engine.placeMachine('underground_belt', ox + 5, oz, 3).ok, true); // West-facing tunnel
+  const oppTunnel = engine.getMachineAt(ox + 5, oz)!;
+  const hlOut = analyzeBeltNetwork(
+    engine as unknown as Parameters<typeof analyzeBeltNetwork>[0],
+    outTunnel,
+    'connected',
+    null
+  );
+  assert.equal(
+    hlOut.beltMachineIds.includes(oppTunnel.id),
+    false,
+    'Output tunnel must NOT connect head-on into an opposing tunnel'
+  );
+
+  // Splitter facing East at (ox+2, oz+4) (occupies (ox+2,oz+4) and (ox+2,oz+5); exits at ox+3,oz+4 and ox+3,oz+5)
+  assert.equal(engine.placeMachine('splitter', ox + 2, oz + 4, 1).ok, true);
+  // Opposing splitter facing West directly at its exit at (ox+3, oz+4)
+  assert.equal(engine.placeMachine('splitter', ox + 3, oz + 4, 3).ok, true);
+  const spA = engine.getMachineAt(ox + 2, oz + 4)!;
+  const spB = engine.getMachineAt(ox + 3, oz + 4)!;
+  const hlSp = analyzeBeltNetwork(
+    engine as unknown as Parameters<typeof analyzeBeltNetwork>[0],
+    spA,
+    'connected',
+    null
+  );
+  assert.equal(
+    hlSp.beltMachineIds.includes(spB.id),
+    false,
+    'Splitter must NOT connect head-on into an opposing splitter exit'
+  );
+});
+
+test('PR 1.3: Smart-drag respects isTunnelSpanSafe (L-7) and records undo for underground direction fixes (L-17)', () => {
+  const engine = createCleanEngine();
+  const { ox, oz } = findDryOrigin(engine, 18, 12);
+
+  // Place an existing eastbound underground pair from (ox+4, oz) to (ox+7, oz)
+  assert.equal(engine.placeMachine('underground_belt', ox + 4, oz, 1).ok, true);
+  assert.equal(engine.placeMachine('underground_belt', ox + 7, oz, 1).ok, true);
+  const existingIn = engine.getMachineAt(ox + 4, oz)!;
+  const existingOut = engine.getMachineAt(ox + 7, oz)!;
+  assert.equal(engine.getTunnelPartner(existingIn)?.id, existingOut.id);
+
+  // Start a smart belt drag at (ox+2, oz) -> (ox+3, oz) -> jump over (ox+4, oz) to (ox+5, oz)
+  // Because (ox+4, oz) is a collinear same-tier same-direction tunnel, smart-drag auto-jump MUST NOT interleave!
+  engine.selectedDir = 1;
+  const beltSession = engine.createSmartBeltDragSession('transport_belt', ox + 2, oz);
+  engine.stepSmartBeltDrag(beltSession, ox + 3, oz);
+  engine.stepSmartBeltDrag(beltSession, ox + 5, oz);
+  assert.notEqual(
+    engine.getMachineAt(ox + 3, oz)?.type,
+    'tunnel',
+    'Smart-drag auto-jump must not place an interleaving collinear underground belt over an existing pair'
+  );
+  assert.equal(
+    engine.getTunnelPartner(existingIn)?.id,
+    existingOut.id,
+    'Existing underground pair must stay intact after blocked smart-drag auto-jump'
+  );
+
+  // L-17: Underground belt drag direction alignment records undo history cleanly
+  const ugSession = engine.createSmartUndergroundBeltDragSession('underground_belt', ox + 2, oz + 4)!;
+  engine.selectedDir = 0; // North initially, drag East -> aligns to dir=1
+  const stepRes = engine.stepSmartUndergroundBeltDrag(ugSession, ox + 5, oz + 4);
+  assert.equal(stepRes.changed, true);
+  const placedEntry = engine.getMachineAt(ox + 2, oz + 4);
+  const placedExit = engine.getMachineAt(ox + 5, oz + 4);
+  assert.ok(placedEntry && placedEntry.type === 'tunnel' && placedEntry.dir === 1);
+  assert.ok(placedExit && placedExit.type === 'tunnel' && placedExit.dir === 1);
+
+  // Undo should cleanly revert actions without leaving orphaned aligned tunnels
+  let safety = 0;
+  while (engine.getMachineAt(ox + 2, oz + 4) && safety++ < 10) {
+    const u = engine.undoLastAction();
+    if (!u.ok) break;
+  }
+  assert.equal(engine.getMachineAt(ox + 2, oz + 4), undefined, 'Undo must cleanly revert underground smart-drag');
+});
+
+
 
 
 

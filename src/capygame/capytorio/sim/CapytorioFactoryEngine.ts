@@ -530,6 +530,7 @@ import {
   stepSmartUndergroundPipeDragInHost,
   type CapytorioSmartDragHost,
 } from '../core/CapytorioSmartDragController';
+import { canBeltTileAcceptFrom } from '../core/CapytorioBeltConnectivity';
 import {
   canCapytorioToolFlip,
   computeBeltSideLoadZone,
@@ -2460,6 +2461,8 @@ export class CapytorioFactoryEngine {
   }
 
   private readonly boundNextSimRandom = (): number => this.nextSimRandom();
+  private readonly boundGetTunnelRole = (m: CapytorioMachine): 'input' | 'output' =>
+    this.getTunnelRole(m);
 
   public getSimRngState(): number {
     return this.simRngState >>> 0;
@@ -3831,6 +3834,8 @@ export class CapytorioFactoryEngine {
         return self.fluidNetwork;
       },
       getMachineAt: (gx, gz) => this.getMachineAt(gx, gz),
+      getTunnelRole: (m) => this.getTunnelRole(m),
+      getTunnelPartner: (m) => this.getTunnelPartner(m),
       getPocketItemCount: (id) => this.getPocketItemCount(id),
       canAutoCraftSmartDragStock: (itemId, minRequired) =>
         this.canAutoCraftSmartDragStock(itemId, minRequired),
@@ -19909,12 +19914,8 @@ export class CapytorioFactoryEngine {
       const rightInGz = ports.rightGz - tDz;
       const isLeftBehind = fromGx === leftInGx && fromGz === leftInGz;
       const isRightBehind = fromGx === rightInGx && fromGz === rightInGz;
-      // Reject head-on belt feed into the front exit ports of a splitter
-      if (
-        !isInserterDrop &&
-        ((fromGx === ports.leftOutGx && fromGz === ports.leftOutGz) ||
-          (fromGx === ports.rightOutGx && fromGz === ports.rightOutGz))
-      ) {
+      // Reject head-on belt feed into the front exit ports of a splitter via canonical predicate (L-5)
+      if (!isInserterDrop && !canBeltTileAcceptFrom(target, fromGx, fromGz, this.boundGetTunnelRole)) {
         return false;
       }
 
@@ -20051,8 +20052,11 @@ export class CapytorioFactoryEngine {
         );
       }
 
-      // Reject head-on belt-to-belt feed into the front exit of an opposing belt or tunnel
-      if (!isInserterDrop && !isPairedTunnelHandoff && relX === tDx && relZ === tDz) {
+      // Reject head-on belt/tunnel feed and rear-bulkhead feed into output tunnels via canonical predicate (L-5)
+      if (
+        !isInserterDrop &&
+        !canBeltTileAcceptFrom(target, fromGx, fromGz, this.boundGetTunnelRole, isPairedTunnelHandoff)
+      ) {
         return false;
       }
       const rightDx = -tDz;
@@ -20061,17 +20065,6 @@ export class CapytorioFactoryEngine {
       const isInlineBehind = isPairedTunnelHandoff || (relX === -tDx && relZ === -tDz);
       const isLeftSide = !isPairedTunnelHandoff && relX === -rightDx && relZ === -rightDz;
       const isRightSide = !isPairedTunnelHandoff && relX === rightDx && relZ === rightDz;
-
-      // Surface belts cannot push straight through the closed rear bulkhead of a paired exit underground belt
-      if (
-        !isInserterDrop &&
-        !isPairedTunnelHandoff &&
-        target.type === 'tunnel' &&
-        tunnelRole === 'output' &&
-        isInlineBehind
-      ) {
-        return false;
-      }
 
       const targetCurve = target.type === 'belt' ? getBeltCurveShape(this.occupancyGrid, target) : 'straight';
       const isCurveEntry =

@@ -35,6 +35,8 @@ import {
 } from '../core/CapytorioData';
 
 export const CAPYTORIO_FLUID_SEGMENT_MAX_EXTENT = 320;
+/** Minimum fluid volume considered non-empty by both mixing-lock union and segment restore (L-9). */
+export const CAPYTORIO_FLUID_TRACE_EPSILON = 1e-4;
 export const CAPYTORIO_OFFSHORE_PUMP_RATE_PER_SEC = 1200;
 export const CAPYTORIO_PUMP_RATE_PER_SEC = 1200;
 export const CAPYTORIO_WATER_TO_STEAM_RATIO = 10;
@@ -1432,7 +1434,7 @@ export class CapytorioFluidNetwork {
       this.ufAllowedFluids[i] = box.allowedFluidIds ?? null;
       const saved = box.machine.fluidBoxes?.[box.boxIndex];
       let savedFluid: CapytorioFluidId | null = null;
-      if (saved && saved.fluidId && saved.amount > 1e-4) {
+      if (saved && saved.fluidId && saved.amount > CAPYTORIO_FLUID_TRACE_EPSILON) {
         const okFilter = !box.filterFluidId || box.filterFluidId === saved.fluidId;
         const okAllowed = !box.allowedFluidIds || box.allowedFluidIds.includes(saved.fluidId);
         if (okFilter && okAllowed) {
@@ -1752,7 +1754,7 @@ export class CapytorioFluidNetwork {
       if (!seg) continue;
       const savedBox = box.machine.fluidBoxes?.[box.boxIndex];
       const filterId = box.filterFluidId ?? seg.filterFluidId;
-      if (savedBox && savedBox.fluidId && savedBox.amount > 1e-6) {
+      if (savedBox && savedBox.fluidId && savedBox.amount > CAPYTORIO_FLUID_TRACE_EPSILON) {
         const allowedByBox =
           (!filterId || filterId === savedBox.fluidId) &&
           (!box.allowedFluidIds || box.allowedFluidIds.includes(savedBox.fluidId));

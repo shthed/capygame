@@ -2490,6 +2490,35 @@ test('Factorio parity wave 2: heat_capacity thermodynamics, 15C steam zero-outpu
   assert.ok(Math.abs(restoredPlasma.temperature - 2_500_000) < 100, `Fusion plasma 2.5M C must survive v7 save/load (got ${restoredPlasma.temperature})`);
 });
 
+test('PR 1.3: Fluid mixing lock and restore share CAPYTORIO_FLUID_TRACE_EPSILON so trace fluid never wipes a merged segment (L-9)', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+
+  const p1 = engine.placeMachine('pipe', 4, 0, 0).machine!;
+  const p2 = engine.placeMachine('pipe', 6, 0, 0).machine!;
+  engine.ensureFluidNetworkSynced();
+
+  // Push a sub-epsilon trace (5e-5 < 1e-4) of crude_oil into p1 and 50 water into p2
+  const initSeg1 = engine.fluidNetwork.getMachineBoxSegment(p1.id, 0)!;
+  const initSeg2 = engine.fluidNetwork.getMachineBoxSegment(p2.id, 0)!;
+  engine.fluidNetwork.pushFluidToSegment(initSeg1.segmentId, 'crude_oil', 5e-5, 25);
+  engine.fluidNetwork.pushFluidToSegment(initSeg2.segmentId, 'water', 50, 15);
+
+  // Bridge p1 and p2 with a connecting pipe at (5, 0):
+  // Mixing lock treats p1 (<= 1e-4) as empty so both merge into one segment; restore must
+  // also ignore <= 1e-4 trace instead of restoring crude_oil first and wiping all 50 water!
+  assert.equal(engine.placeMachine('pipe', 5, 0, 0).ok, true);
+  engine.ensureFluidNetworkSynced();
+
+  const seg1 = engine.fluidNetwork.getMachineBoxSegment(p1.id, 0)!;
+  const seg2 = engine.fluidNetwork.getMachineBoxSegment(p2.id, 0)!;
+  assert.equal(seg1.segmentId, seg2.segmentId, 'Trace-only pipe merges with adjacent water pipe');
+  assert.equal(seg1.fluidId, 'water', 'Sub-epsilon trace crude_oil must NOT overwrite water on restore');
+  assert.ok(Math.abs(seg1.amount - 50) < 1e-3, `All 50 units of water must be preserved (got ${seg1.amount})`);
+});
+
+
 
 
 

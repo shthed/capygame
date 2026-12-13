@@ -37,6 +37,7 @@ import type {
   BeltPlannerEngineView,
   BeltPlannerMachineView,
 } from './CapytorioBeltPlannerContracts';
+import { canBeltFeedTarget } from '../core/CapytorioBeltConnectivity';
 
 const _ejectScratch: MachineFrontEjectCoords = {
   targetGx: 0,
@@ -114,6 +115,7 @@ export function getBeltMachineOccupiedTiles(
 
 /**
  * Returns downstream transport machines (`belt` / `tunnel` / `splitter`) that `m` directly feeds into.
+ * Uses the canonical `canBeltFeedTarget` predicate shared with `CapytorioFactoryEngine` (L-5).
  */
 export function collectDownstreamBeltNeighbors(
   engine: BeltPlannerEngineView,
@@ -121,18 +123,15 @@ export function collectDownstreamBeltNeighbors(
   out: BeltPlannerMachineView[]
 ): void {
   out.length = 0;
+  const getRole = (x: BeltPlannerMachineView) => engine.getTunnelRole(x);
+  const getPartner = (x: BeltPlannerMachineView) => engine.getTunnelPartner(x);
+
   if (m.type === 'belt') {
     const front = engine.getMachineAt(
       m.gx + CAPYTORIO_DIR_DX[m.dir],
       m.gz + CAPYTORIO_DIR_DZ[m.dir]
     );
-    if (front && isBeltNetworkTransportMachine(front) && front.id !== m.id) {
-      // Do not connect head-on into an opposite-facing belt or opposite-facing tunnel exit
-      if (front.type === 'belt' && front.dir === oppositeCapytorioDir(m.dir)) return;
-      if (front.type === 'tunnel' && engine.getTunnelRole(front) === 'output' && front.dir === oppositeCapytorioDir(m.dir)) {
-        return;
-      }
-      if (front.type === 'splitter' && front.dir !== m.dir) return;
+    if (front && canBeltFeedTarget(m, front, m.gx, m.gz, getRole, getPartner)) {
       out.push(front);
     }
     return;
@@ -142,7 +141,7 @@ export function collectDownstreamBeltNeighbors(
     const role = engine.getTunnelRole(m);
     if (role === 'input') {
       const partner = engine.getTunnelPartner(m);
-      if (partner && partner.id !== m.id) {
+      if (partner && canBeltFeedTarget(m, partner, m.gx, m.gz, getRole, getPartner)) {
         out.push(partner);
       }
     } else {
@@ -150,9 +149,7 @@ export function collectDownstreamBeltNeighbors(
         m.gx + CAPYTORIO_DIR_DX[m.dir],
         m.gz + CAPYTORIO_DIR_DZ[m.dir]
       );
-      if (front && isBeltNetworkTransportMachine(front) && front.id !== m.id) {
-        if (front.type === 'belt' && front.dir === oppositeCapytorioDir(m.dir)) return;
-        if (front.type === 'splitter' && front.dir !== m.dir) return;
+      if (front && canBeltFeedTarget(m, front, m.gx, m.gz, getRole, getPartner)) {
         out.push(front);
       }
     }
@@ -161,24 +158,28 @@ export function collectDownstreamBeltNeighbors(
 
   if (m.type === 'splitter') {
     computeSplitterPortsInto(m.gx, m.gz, m.dir, _splitterScratch);
-    const seen = new Set<number>();
-    const leftFront = engine.getMachineAt(_splitterScratch.leftOutGx, _splitterScratch.leftOutGz);
-    if (leftFront && isBeltNetworkTransportMachine(leftFront) && leftFront.id !== m.id) {
-      if (!(leftFront.type === 'belt' && leftFront.dir === oppositeCapytorioDir(m.dir))) {
-        seen.add(leftFront.id);
-        out.push(leftFront);
-      }
+    const leftGx = _splitterScratch.leftGx;
+    const leftGz = _splitterScratch.leftGz;
+    const rightGx = _splitterScratch.rightGx;
+    const rightGz = _splitterScratch.rightGz;
+    const leftOutGx = _splitterScratch.leftOutGx;
+    const leftOutGz = _splitterScratch.leftOutGz;
+    const rightOutGx = _splitterScratch.rightOutGx;
+    const rightOutGz = _splitterScratch.rightOutGz;
+
+    let firstId = -1;
+    const leftFront = engine.getMachineAt(leftOutGx, leftOutGz);
+    if (leftFront && canBeltFeedTarget(m, leftFront, leftGx, leftGz, getRole, getPartner)) {
+      firstId = leftFront.id;
+      out.push(leftFront);
     }
-    const rightFront = engine.getMachineAt(_splitterScratch.rightOutGx, _splitterScratch.rightOutGz);
+    const rightFront = engine.getMachineAt(rightOutGx, rightOutGz);
     if (
       rightFront &&
-      isBeltNetworkTransportMachine(rightFront) &&
-      rightFront.id !== m.id &&
-      !seen.has(rightFront.id)
+      rightFront.id !== firstId &&
+      canBeltFeedTarget(m, rightFront, rightGx, rightGz, getRole, getPartner)
     ) {
-      if (!(rightFront.type === 'belt' && rightFront.dir === oppositeCapytorioDir(m.dir))) {
-        out.push(rightFront);
-      }
+      out.push(rightFront);
     }
   }
 }
