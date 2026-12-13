@@ -299,3 +299,171 @@ test('CapytorioSpoilageSystem: 8-slice idle sweep on large factories wakes immed
     `Spoilable decay over 2.0s at 60 Hz must match exact elapsed time (expected ~${expectedDecay.toFixed(4)}, got ${actualDecay.toFixed(4)})`
   );
 });
+
+test('PR 1.2: Stacked pup hatching hatches full stack across belts, slots, buffers, and bots with safe overflow cap (S-2, NEW-2)', () => {
+  const sys = new CapytorioSpoilageSystem();
+  let hatchCalls = 0;
+  const onHatch = (): 'hatch_meadow_dog' => {
+    hatchCalls++;
+    return 'hatch_meadow_dog';
+  };
+
+  // 1. Belt stack of 3 sausage_pup
+  const belt: {
+    id: number;
+    type: string;
+    gx: number;
+    gz: number;
+    beltItems: Array<{ item: 'sausage_pup' | 'spoilage'; stackCount?: number; spoilage01?: number }>;
+    inputBuffer: Record<string, number>;
+    outputBuffer: Record<string, number>;
+  } = {
+    id: 1,
+    type: 'belt',
+    gx: 2,
+    gz: 2,
+    beltItems: [{ item: 'sausage_pup', stackCount: 3, spoilage01: 0.001 }],
+    inputBuffer: {},
+    outputBuffer: {},
+  };
+
+  // 2. Slot-tracked chest with 4 sausage_pup
+  const chest = {
+    id: 2,
+    type: 'chest',
+    variantItemId: 'iron_chest',
+    gx: 4,
+    gz: 2,
+    inputBuffer: {},
+    outputBuffer: { sausage_pup: 4 } as Record<string, number>,
+  };
+  sys.insertIntoContainerSlots(CapytorioSpoilageSystem.chestSlotKey(2, 'sausage_pup'), 'sausage_pup', 4, 0.001);
+
+  // 3. Weighted buffer machine with 15 sausage_pup (exceeds per-event live cap of 12 -> 12 hatch, 3 become spoilage)
+  const asm = {
+    id: 3,
+    type: 'assembler',
+    variantItemId: 'assembling_machine_2',
+    gx: 6,
+    gz: 2,
+    inputBuffer: { sausage_pup: 15 } as Record<string, number>,
+    outputBuffer: {} as Record<string, number>,
+  };
+  sys.setContainerFreshness01('m:3:in:sausage_pup', 0.001);
+
+  // 4. Logistic bot carrying 3 sausage_pup
+  const botNet = {
+    botState: new Uint8Array([2]),
+    carryItem: ['sausage_pup' as string | null],
+    carryCount: new Int32Array([3]),
+    carryFreshness01: new Float32Array([0.001]),
+    posX: new Float32Array([8]),
+    posZ: new Float32Array([2]),
+  };
+
+  sys.step(10, [belt, chest, asm], {}, 0, 0, null, botNet, onHatch);
+
+  assert.equal(belt.beltItems.length, 0, 'Hatched belt pup stack must be removed');
+  assert.equal(chest.outputBuffer.sausage_pup ?? 0, 0, 'Hatched chest pup stack must be removed');
+  assert.equal(asm.inputBuffer.sausage_pup ?? 0, 0, 'Expired weighted buffer pups must be removed');
+  assert.equal(asm.inputBuffer.spoilage ?? 0, 3, 'Remainder above per-event hatch cap must convert to spoilage instead of vanishing');
+  assert.equal(botNet.carryItem[0], null, 'Hatched bot pup stack must clear carryItem');
+  assert.equal(botNet.carryCount[0], 0, 'Hatched bot pup stack must clear carryCount');
+  assert.equal(hatchCalls, 3 + 4 + 12 + 3, 'onHatchEgg must fire for every hatched pup across belt, chest, buffer, and bot');
+  assert.equal(sys.totalEggsHatched, 3 + 4 + 12 + 3, 'totalEggsHatched must credit all hatched pups');
+});
+
+test('PR 1.2: Inserter-held items spoil on both electric and burner inserters, and demolished otherFreshness keys prune cleanly (S-3, S-12)', () => {
+  const sys = new CapytorioSpoilageSystem();
+  let hatchCalls = 0;
+  const onHatch = (): 'hatch_meadow_dog' => {
+    hatchCalls++;
+    return 'hatch_meadow_dog';
+  };
+
+  const electricInserter = {
+    id: 10,
+    type: 'inserter',
+    variantItemId: 'fast_inserter',
+    gx: 1,
+    gz: 1,
+    holdingItem: 'yuzu_mash' as string | null,
+    inserterHeldCount: 2,
+    holdingSpoilage01: 0.01,
+    inserterPhase: 'carrying' as const,
+    inputBuffer: {},
+    outputBuffer: {},
+  };
+  const burnerInserter = {
+    id: 11,
+    type: 'inserter',
+    variantItemId: 'burner_inserter',
+    gx: 2,
+    gz: 1,
+    holdingItem: 'sausage_pup' as string | null,
+    inserterHeldCount: 3,
+    holdingSpoilage01: 0.001,
+    inserterPhase: 'carrying' as 'carrying' | 'returning',
+    inputBuffer: {},
+    outputBuffer: {},
+  };
+
+  // Seed stale otherFreshness key for demolished chest id=999
+  sys.setContainerFreshness01('c:999:yuzu_mash', 0.42);
+  assert.ok(
+    (sys.serialize()?.buckets ?? []).some(([k]) => k === 'c:999:yuzu_mash'),
+    'Precondition: stale otherFreshness key is present before prune'
+  );
+
+  // Step enough seconds to expire both held items and trigger full-list machine pruning
+  sys.step(10, [electricInserter, burnerInserter], {}, 0, 0, null, null, onHatch);
+
+  assert.equal(
+    electricInserter.holdingItem,
+    'spoilage',
+    'Stuck electric inserter must spoil held yuzu_mash into spoilage'
+  );
+  assert.equal(electricInserter.inserterHeldCount, 2, 'Spoiled held item preserves stack count');
+  assert.equal(electricInserter.holdingSpoilage01, undefined);
+
+  assert.equal(burnerInserter.holdingItem, null, 'Hatched pups in burner inserter hand must clear holdingItem');
+  assert.equal(burnerInserter.inserterHeldCount, 0);
+  assert.equal(burnerInserter.inserterPhase, 'returning', 'Empty inserter claw must transition to returning');
+  assert.equal(hatchCalls, 3, 'All 3 held pups in burner inserter hand must hatch');
+
+  // Verify stale demolished machine key was pruned from otherFreshness (S-12)
+  assert.equal(
+    (sys.serialize()?.buckets ?? []).some(([k]) => k === 'c:999:yuzu_mash'),
+    false,
+    'Demolished machine key in otherFreshness must be pruned and omitted from serialize()'
+  );
+});
+
+test('PR 1.2: Downsizing a chest preserves item freshness on overflow refunded to player pocket (S-13)', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+
+  assert.equal(engine.placeMachine('steel_chest', 6, 0, 0).ok, true);
+  const chest = engine.getMachineAt(6, 0)!;
+  // Steel chest has 48 slots; Wooden chest has 16 slots. Put 17 stacks (17 * 50 = 850 yuzu_melon) at 0.25 freshness.
+  const stackSize = 50;
+  const totalQty = stackSize * 17;
+  chest.outputBuffer.yuzu_melon = totalQty;
+  engine.spoilageSystem.insertIntoContainerSlots(
+    CapytorioSpoilageSystem.chestSlotKey(chest.id, 'yuzu_melon'),
+    'yuzu_melon',
+    totalQty,
+    0.25
+  );
+
+  // Downsize steel_chest -> wooden_chest in-place
+  assert.equal(engine.placeMachine('wooden_chest', 6, 0, 0).ok, true);
+  assert.equal(engine.getPocketItemCount('yuzu_melon'), stackSize, 'Overflow stack must refund to pocket');
+  const pocketFresh = engine.spoilageSystem.getPocketFreshness01('yuzu_melon');
+  assert.ok(
+    Math.abs(pocketFresh - 0.25) < 0.03,
+    `Pocket overflow freshness must preserve chest freshness (~0.25), got ${pocketFresh.toFixed(4)}`
+  );
+});
+
