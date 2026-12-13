@@ -568,7 +568,9 @@ export function resolveOrExpandSupply(
       (itemSummary && (allowMall ? itemSummary.producerMachineCount : itemSummary.busProducerMachineCount) > 0) ||
       alreadyPlannedBay !== undefined)
   ) {
-    activeCtx.committedDemandByItem.set(request.itemId, committedSoFar + request.targetRatePerSec);
+    if (!request.sharedSupplier) {
+      activeCtx.committedDemandByItem.set(request.itemId, committedSoFar + request.targetRatePerSec);
+    }
     return {
       itemId: request.itemId,
       recipeId,

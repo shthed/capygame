@@ -236,6 +236,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   private snapshotEmitTimer: number = 0;
   private cachedDynamicPlan: ScienceTutorialPlan | null = null;
   private cachedDynamicPhaseTitles: string[] = [];
+  private cachedSnapshotPlan: ScienceTutorialPlan | null = null;
   private cachedSnapshotKey: string = '';
   private cachedSnapshot: StarterTutorialSnapshot | null = null;
   private observedRedDelivered: boolean = false;
@@ -2494,7 +2495,12 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       const canUndo = this.canUndoStep();
       const undoLabel = this.getNextUndoStepLabel();
       const activeTechId = this.engine.getActiveTechId() ?? '';
-      const snapKey = `${this.engine.topologyRevision}|${this.engine.getSimTickCounter()}|${this.stage}|${this.status}|${this.speed}|${this.phaseIndex}|${this.actionIndex}|${this.starterPhaseOffset}|${this.machinesPlaced}|${this.machinesCrafted}|${this.actionDetail}|${this.actionThought}|${this.blockedReason ?? ''}|${canUndo ? 1 : 0}|${undoLabel ?? ''}|${beacon ? `${beacon.gx},${beacon.gz},${beacon.kind}` : ''}|${this.engine.unlockedTechs.size}|${activeTechId}|${this.autoQueuePrereqsRequested ? 1 : 0}|${this.engine.freeBuildMode ? 1 : 0}`;
+      if (this.cachedSnapshotPlan !== this.plan) {
+        this.cachedSnapshotPlan = this.plan;
+        this.cachedSnapshot = null;
+        this.cachedSnapshotKey = '';
+      }
+      const snapKey = `${this.engine.topologyRevision}|${this.engine.getSimTickCounter()}|${this.stage}|${this.status}|${this.speed}|${this.phaseIndex}|${this.actionIndex}|${this.starterPhaseOffset}|${this.machinesPlaced}|${this.machinesCrafted}|${this.machinesFromUfo}|${this.oreHandMined}|${this.adoptedStarter ? 1 : 0}|${this.actionDetail}|${this.actionThought}|${this.blockedReason ?? ''}|${canUndo ? 1 : 0}|${undoLabel ?? ''}|${beacon ? `${beacon.gx},${beacon.gz},${beacon.kind}` : ''}|${this.engine.unlockedTechs.size}|${activeTechId}|${this.autoQueuePrereqsRequested ? 1 : 0}|${this.engine.freeBuildMode ? 1 : 0}`;
       if (this.cachedSnapshot && this.cachedSnapshotKey === snapKey) {
         return this.cachedSnapshot;
       }

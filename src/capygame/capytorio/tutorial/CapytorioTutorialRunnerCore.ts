@@ -2215,14 +2215,12 @@ export class TutorialBeltOrangeCleaner {
           this.activeTarget = found;
           this.detourElapsedSec = 0;
         } else if (
-          !anyPotentialOranges &&
-          this.skippedTileCooldowns.size === 0 &&
-          maxDetourRangeTiles >= 120
+          this.engine.spilledItems.length === 0 &&
+          this.engine.fallenTrees.length === 0 &&
+          this.skippedTileCooldowns.size === 0
         ) {
-          this.engine.beltOrangeCount = 0;
-          this.hasCompletedZeroOrangeBaselineScan = true;
-        } else if (!anyPotentialOranges && this.skippedTileCooldowns.size === 0) {
-          // Verify globally once when entering baseline so mid-build 36-tile scan can also fast-skip cleanly
+          // Verify globally once before healing beltOrangeCount to 0 and enabling O(1) fast-skip
+          // (handles oranges removed externally by player pickup, dogs, or belt deconstruction).
           const anyGlobal = findNearestBeltWithFallenOrange(this.engine, heroGx, heroGz, 10000);
           if (!anyGlobal) {
             this.engine.beltOrangeCount = 0;

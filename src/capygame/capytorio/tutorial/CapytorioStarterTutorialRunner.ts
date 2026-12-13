@@ -554,6 +554,8 @@ export class CapytorioStarterTutorialRunner {
     if (this.cachedPhaseTitlesPlan !== this.plan) {
       this.cachedPhaseTitlesPlan = this.plan;
       this.cachedPhaseTitles = phases.map((p) => p.title);
+      this.cachedSnapshot = null;
+      this.cachedSnapshotKey = '';
     }
     const safePhaseIdx = Math.min(this.phaseIndex, Math.max(0, phases.length - 1));
     const beacon = this.getTargetBeacon();

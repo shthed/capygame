@@ -354,4 +354,51 @@ test('NEW-6: TutorialBeltOrangeCleaner fast-skips machine scans after clean base
   cleaner.step(spot.gx, spot.gz, 4, 1.0, true, { ensureHeroNear: () => true });
   assert.ok(scanCount >= 1, 'Cleaner must resume scanning immediately when beltOrangeCount > 0');
   assert.equal(b.beltItems.length, 0, 'Orange must be scooped off belt within reach');
+
+  // External removal (e.g. player/dog pickup) leaving stale beltOrangeCount > 0 must self-heal back to O(1) fast-skip
+  engine.beltOrangeCount = 2;
+  cleaner.step(spot.gx, spot.gz, 4, 1.0, true, { ensureHeroNear: () => true });
+  assert.equal(engine.beltOrangeCount, 0, 'Global scan with zero oranges must heal stale beltOrangeCount to 0');
+  const scansAfterHeal = scanCount;
+  for (let i = 0; i < 10; i++) {
+    cleaner.step(spot.gx, spot.gz, 4, 1.0, true, { ensureHeroNear: () => true });
+  }
+  assert.equal(scanCount, scansAfterHeal, 'O(1) fast-skip must re-enable automatically after beltOrangeCount heals');
 });
+
+test('CapytorioFactoryLibrary: resolveSupplyBatch with sharedSupplier adopts live bay without duplicating it for downstream consumers', () => {
+  const engine = createCleanEngine(424299);
+  const policy = resolveBayGenerationPolicy(engine);
+  const gearBayPlan = synthesizeDualRowMirroredBay({
+    recipeId: 'iron_gear_wheel',
+    outputItemId: 'iron_gear_wheel',
+    solidInputs: [{ itemId: 'iron_plate', ratePerSec: 8.0 }],
+    outputRatePerSec: 4.0,
+    machineCount: 4,
+    policy,
+  });
+  const area = findClearArea(engine, 24, 12, 18, -14);
+  const inst = instantiateTutorialStamp(gearBayPlan.baseStamp, area.gx, area.gz, 0, false);
+  const placed = stampMachinesIntoEngine(engine, inst.machines);
+  assert.ok(placed >= 12, `Expected live gear bay placed, got ${placed}`);
+
+  const batch = resolveSupplyBatch(engine, [
+    { itemId: 'iron_gear_wheel', targetRatePerSec: 4.0, sharedSupplier: true },
+    { itemId: 'automation_science_pack', targetRatePerSec: 1.0 },
+  ]);
+
+  assert.equal(batch.results.length, 2);
+  assert.equal(batch.results[0].strategy, 'adopt_tap', 'Live 4.0/s gear bay should be adopted as sharedSupplier');
+  assert.equal(batch.results[1].strategy, 'synthesize_new_bay', 'Red Science should synthesize its own bay');
+  assert.equal(
+    batch.results[1].synthesizedBays.some((b) => b.outputItems.includes('iron_gear_wheel')),
+    false,
+    'Adopted sharedSupplier gear surplus must remain visible to Red Science so zero duplicate gear bays are built'
+  );
+  assert.ok(
+    batch.results[1].skippedUpstreamRecipes.includes('iron_gear_wheel'),
+    'Red Science DAG must prune iron_gear_wheel when live adopted sharedSupplier covers it'
+  );
+});
+
+
