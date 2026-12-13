@@ -239,6 +239,7 @@ if (fs.existsSync(distIndexPath)) {
       'feature-capytorio-bio-sim-',
       'feature-capytorio-bio-models-',
       'feature-capytorio-bio-extended-models-',
+      'feature-capytorio-bio-industry-models-',
       'feature-capytorio-rails-',
       'feature-capytorio-space-',
       'feature-capytorio-planet-lava-',

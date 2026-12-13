@@ -5295,6 +5295,16 @@ export class Capytorio3DRenderer {
         if (ud.siloRocketGroup) g.userData.siloRocketGroup = ud.siloRocketGroup;
         if (ud.solarTiltHeads) g.userData.solarTiltHeads = ud.solarTiltHeads;
         if (ud.accumulatorGlowMat) g.userData.accumulatorGlowMat = ud.accumulatorGlowMat;
+        if (ud.gateLeaf) g.userData.gateLeaf = ud.gateLeaf;
+        if (ud.nuclearCore) g.userData.nuclearCore = ud.nuclearCore;
+        if (ud.heatGlowMat) g.userData.heatGlowMat = ud.heatGlowMat;
+        if (ud.lampBulbMat) g.userData.lampBulbMat = ud.lampBulbMat;
+        if (ud.powerSwitchLedMat) g.userData.powerSwitchLedMat = ud.powerSwitchLedMat;
+        if (ud.speakerBeaconMat) g.userData.speakerBeaconMat = ud.speakerBeaconMat;
+        if (ud.labCoreMesh) g.userData.labCoreMesh = ud.labCoreMesh;
+        if (ud.isRefinery) g.userData.isRefinery = ud.isRefinery;
+        if (ud.isChemPlant) g.userData.isChemPlant = ud.isChemPlant;
+        if (ud.isPumpjackBeam) g.userData.isPumpjackBeam = ud.isPumpjackBeam;
         if (ud.turret) g.userData.turret = ud.turret;
         if (ud.shoulderPivot) g.userData.shoulderPivot = ud.shoulderPivot;
         if (ud.elbowPivot) g.userData.elbowPivot = ud.elbowPivot;
@@ -9754,9 +9764,15 @@ export class Capytorio3DRenderer {
               const augerAngle =
                 ((group.userData.augerAngle as number) || 0) + animDt * 5.8 * drillEnergy;
               group.userData.augerAngle = augerAngle;
-              auger.rotation.y = augerAngle;
-              auger.position.y = baseY + Math.sin(timeSec * 14.0) * 0.045 * drillEnergy;
+              if (group.userData.isPumpjackBeam) {
+                auger.rotation.x = Math.sin(augerAngle * 0.55) * 0.22;
+                auger.position.y = baseY;
+              } else {
+                auger.rotation.y = augerAngle;
+                auger.position.y = baseY + Math.sin(timeSec * 14.0) * 0.045 * drillEnergy;
+              }
             } else {
+              if (group.userData.isPumpjackBeam) auger.rotation.x = 0;
               auger.position.y = baseY;
             }
           }
@@ -9783,6 +9799,7 @@ export class Capytorio3DRenderer {
             if (group.userData.gearA) (group.userData.gearA as THREE.Object3D).rotation.y = gearAngle;
             // Exact 10:8 gear tooth meshing ratio
             if (group.userData.gearB) (group.userData.gearB as THREE.Object3D).rotation.y = -gearAngle * 1.25 + 0.24;
+            if (group.userData.spinPart) (group.userData.spinPart as THREE.Object3D).rotation.y = gearAngle;
             if (group.userData.pressHead) {
               const pressObj = group.userData.pressHead as THREE.Object3D;
               const stroke = Math.pow(Math.max(0, Math.sin(pressPhase)), 2);
@@ -9809,8 +9826,14 @@ export class Capytorio3DRenderer {
               fw.rotation.x = timeSec * genRate;
             }
           }
+          if (group.userData.spinPart) {
+            const safeTime = Number.isFinite(timeSec) ? timeSec : 0;
+            (group.userData.spinPart as THREE.Object3D).rotation.y =
+              safeTime * (genActive ? 1.8 : 0.45);
+          }
           if (group.userData.nuclearCore) {
-            const pulse = 1 + Math.sin(timeSec * 2.8 + m.id) * 0.032;
+            const safeTime = Number.isFinite(timeSec) ? timeSec : 0;
+            const pulse = 1 + Math.sin(safeTime * 2.8 + m.id) * 0.032;
             (group.userData.nuclearCore as THREE.Object3D).scale.set(pulse, 1, pulse);
           }
           const fireboxMesh = (group.userData.fireboxMesh ?? group.userData.hearthMesh) as
