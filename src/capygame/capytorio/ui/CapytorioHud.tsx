@@ -1046,7 +1046,10 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
                 visible
                 platformName={edgePlatform.name}
                 shatteredDistanceKm={edgePlatform.maxShatteredDistanceKm ?? 0}
-                promethiumChunks={snap.pocketItems.promethium_asteroid_chunk ?? 0}
+                promethiumChunks={
+                  (edgePlatform.promethiumChunksHarvested ?? 0) +
+                  (snap.pocketItems.promethium_asteroid_chunk ?? 0)
+                }
                 onContinueShatteredPlanet={
                   onSetSpacePlatformDestination
                     ? () => {

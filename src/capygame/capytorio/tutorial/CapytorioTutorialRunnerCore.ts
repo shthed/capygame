@@ -342,7 +342,7 @@ export type CapytorioPlanetAutopilotTutorialKind =
   | 'swamp_world'
   | 'penguin_world';
 
-export type CapytorioSpaceShipAutopilotTutorialKind = 'space_ship';
+export type CapytorioSpaceShipAutopilotTutorialKind = 'space_ship' | 'booped_planet';
 
 export type CapytorioAutopilotTutorialKind =
   | 'starter_factory'
@@ -386,6 +386,7 @@ const VALID_AUTOPILOT_TUTORIAL_KINDS: ReadonlySet<string> = new Set<CapytorioAut
   'swamp_world',
   'penguin_world',
   'space_ship',
+  'booped_planet',
   'bio_world',
 ]);
 
@@ -435,11 +436,11 @@ export function isPlanetAutopilotTutorialId(
   );
 }
 
-/** Returns true for the Interplanetary Space Platform Transport Ship autopilot tutorial. */
+/** Returns true for the Interplanetary Space Platform Transport Ship & Booped Planet endgame tutorials. */
 export function isSpaceShipAutopilotTutorialId(
   tutorialId: CapytorioAutopilotTutorialKind | undefined
 ): tutorialId is CapytorioSpaceShipAutopilotTutorialKind {
-  return tutorialId === 'space_ship';
+  return tutorialId === 'space_ship' || tutorialId === 'booped_planet';
 }
 
 /** Returns true for the 4-phase Living Bio-World autopilot tutorial. */
@@ -499,11 +500,12 @@ export interface PlanetTutorialHost {
 }
 
 /**
- * Type-only Space Ship callback bridge so `feature-capytorio-tutorial-spaceship` never
- * statically imports `feature-capytorio-space`.
+ * Type-only Space Ship callback bridge so `feature-capytorio-tutorial-spaceship` and
+ * `feature-capytorio-tutorial-endgame` never statically import `feature-capytorio-space`.
  */
 export interface SpaceShipTutorialHost {
   ensureSpaceTierAttached?(): Promise<void> | void;
+  ensurePenguinTierAttached?(): Promise<void> | void;
   listPlatforms?(): CapytorioSpacePlatformSnapshot[];
   ensureOrCreateTransportPlatform(
     name: string,

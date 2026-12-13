@@ -5649,6 +5649,7 @@ export class CapytorioPlayController {
         tutorialActive &&
         tutorialRunner &&
         (this.activeTutorialKind === 'space_ship' ||
+          this.activeTutorialKind === 'booped_planet' ||
           this.viewedSurfaceId.startsWith('space_platform'))
       ) {
         profSubStart('capy_tutorial_tick');

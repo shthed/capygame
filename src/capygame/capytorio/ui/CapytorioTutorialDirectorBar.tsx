@@ -68,6 +68,8 @@ export function getDirectorBarAccessibleTitle(
       return 'Penguin World Tutorial';
     case 'space_ship':
       return 'Space Platform Transport Ship Tutorial';
+    case 'booped_planet':
+      return 'Booped Planet Promethium Endgame Tutorial';
     case 'bio_world':
       return 'Living Bio-World Tutorial';
     default:

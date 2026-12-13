@@ -962,13 +962,14 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
       'swamp_world',
       'penguin_world',
       'space_ship',
+      'booped_planet',
       'bio_world',
     ];
     for (const id of allKinds) {
       assert.equal(isValidCapytorioAutopilotTutorialKind(id), true);
       const expectPlanet =
         id === 'lava_world' || id === 'zappy_world' || id === 'swamp_world' || id === 'penguin_world';
-      const expectShip = id === 'space_ship';
+      const expectShip = id === 'space_ship' || id === 'booped_planet';
       assert.equal(isPlanetAutopilotTutorialId(id), expectPlanet, `isPlanet(${id})`);
       assert.equal(isSpaceShipAutopilotTutorialId(id), expectShip, `isSpaceShip(${id})`);
     }
@@ -1076,7 +1077,7 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
     assert.equal(blockedPlanetHtml.includes('data-testid="autopilot-planet-tech-gate"'), false);
     assert.ok(blockedPlanetHtml.includes('Paused · Map Issue'));
 
-    // 2. Space Ship tutorial renders autopilot-spaceship-strip (orbiting & in-transit) without tech gate
+    // 2. Space Ship & Booped Planet Endgame tutorials render autopilot-spaceship-strip (orbiting & in-transit) without tech gate
     const shipTransitHtml = renderDirectorBar(
       buildBaseDirectorSnapshot({
         tutorialId: 'space_ship',
@@ -1110,6 +1111,34 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
     assert.ok(shipTransitHtml.includes('In Transit 52% · 185 km/s'));
     assert.ok(shipTransitHtml.includes('Stops 2'));
     assert.equal(shipTransitHtml.includes('data-testid="autopilot-output-strip"'), false);
+
+    const endgameTransitHtml = renderDirectorBar(
+      buildBaseDirectorSnapshot({
+        tutorialId: 'booped_planet',
+        status: 'running',
+        phaseIndex: 3,
+        spaceShip: {
+          awaitingTech: false,
+          platformId: 'space_platform_3',
+          platformName: 'Capy Promethium Flagship',
+          foundationCount: 380,
+          solarPowerPct: 1,
+          thrusterCount: 3,
+          turretCount: 6,
+          locationLabel: 'Solar System Edge',
+          destinationLabel: 'Booped Planet',
+          inTransit: true,
+          transitProgressPct: 8,
+          velocityKmPerSec: 450,
+          scheduleStops: 4,
+        },
+      })
+    );
+    assert.ok(endgameTransitHtml.includes('aria-label="Booped Planet Promethium Endgame Tutorial Autopilot"'));
+    assert.ok(endgameTransitHtml.includes('aria-label="Close Booped Planet Promethium Endgame Tutorial"'));
+    assert.ok(endgameTransitHtml.includes('data-testid="autopilot-spaceship-strip"'));
+    assert.ok(endgameTransitHtml.includes('Thrusters 3'));
+    assert.ok(endgameTransitHtml.includes('Turrets 6'));
 
     const shipOrbitHtml = renderDirectorBar(
       buildBaseDirectorSnapshot({
@@ -1174,7 +1203,10 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
     assert.ok(html.includes('data-testid="tutorial-group-bio"'));
     assert.ok(html.includes('data-testid="start-tutorial-capytorio_starter_autopilot"'));
     assert.ok(html.includes('data-testid="start-tutorial-capytorio_lava_world_autopilot"'));
+    assert.ok(html.includes('data-testid="start-tutorial-capytorio_booped_planet_autopilot"'));
     assert.ok(html.includes('data-testid="start-tutorial-capytorio_bio_world_autopilot"'));
+    assert.ok(html.includes('data-testid="tutorial-campaign-order-1"'));
+    assert.ok(html.includes('data-testid="tutorial-campaign-order-18"'));
   });
 });
 
