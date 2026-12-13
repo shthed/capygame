@@ -201,6 +201,10 @@ import {
 import { CapytorioTechDrawer } from './CapytorioTechDrawer';
 import { CapytorioBlueprintLibraryDrawer } from './CapytorioBlueprintLibraryDrawer';
 import type { LiveTelemetryStore } from '../../components/TelemetryReadout';
+import {
+  useCapytorioSnapshot,
+  type CapytorioUiStore,
+} from '../../components/CapytorioUiStore';
 
 const LazyCapytorioBlueprintParamModal = React.lazy(() =>
   import('./CapytorioBlueprintParamModal').then((m) => ({
@@ -224,7 +228,8 @@ export type CapytorioDrawerTab =
 export type CapytorioCraftGroupTab = CapytorioRecipeGroup | 'lua';
 
 export interface CapytorioHudProps {
-  snap: CapytorioUiSnapshot;
+  snap?: CapytorioUiSnapshot;
+  capytorioUiStore?: CapytorioUiStore;
   isTopBarVisible: boolean;
   telemetryStore?: LiveTelemetryStore;
   onToggleTopBar: () => void;
@@ -636,7 +641,11 @@ const ElectricNetworkInfoCard: React.FC<{
   );
 });
 
-export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
+type CapytorioHudInnerProps = Omit<CapytorioHudProps, 'snap' | 'capytorioUiStore'> & {
+  snap: CapytorioUiSnapshot;
+};
+
+const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
   snap,
   isTopBarVisible,
   telemetryStore,
@@ -6772,3 +6781,13 @@ export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(({
     </>
   );
 });
+
+export const CapytorioHud: React.FC<CapytorioHudProps> = React.memo(
+  ({ snap, capytorioUiStore, ...rest }) => {
+    const storeSnap = useCapytorioSnapshot(capytorioUiStore, snap ?? null);
+    const resolvedSnap = snap ?? storeSnap;
+    if (!resolvedSnap) return null;
+    return <CapytorioHudInner {...rest} snap={resolvedSnap} />;
+  }
+);
+

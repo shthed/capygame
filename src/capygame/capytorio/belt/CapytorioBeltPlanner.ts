@@ -459,6 +459,11 @@ class AStarMinHeap {
     this.scores[i] = fScore;
   }
 
+  public reset(): void {
+    this.nodes.length = 0;
+    this.scores.length = 0;
+  }
+
   public pop(): number {
     const top = this.nodes[0];
     const lastNode = this.nodes.pop()!;
@@ -488,6 +493,49 @@ class AStarMinHeap {
     }
     return top;
   }
+}
+
+// Reusable module-scoped scratch buffers for zero-allocation hover A* route planning (L-11)
+let _scratchTileStatus = new Int8Array(0);
+let _scratchParallelX = new Int8Array(0);
+let _scratchParallelZ = new Int8Array(0);
+let _scratchBestG = new Float64Array(0);
+let _scratchClosed = new Uint8Array(0);
+let _scratchParentState = new Int32Array(0);
+let _scratchParentEdgeSpan = new Int8Array(0);
+const _scratchAStarHeap = new AStarMinHeap();
+const _scratchReplaceableIds = new Set<number>();
+const _scratchForeignEjectorTiles = new Set<number>();
+
+function packPlannerTileKey(gx: number, gz: number): number {
+  return (gx + 32768) * 65536 + (gz + 32768);
+}
+
+function ensurePlannerCellBuffers(cellCount: number): void {
+  if (_scratchTileStatus.length < cellCount) {
+    const cap = Math.max(cellCount, 4096);
+    _scratchTileStatus = new Int8Array(cap);
+    _scratchParallelX = new Int8Array(cap);
+    _scratchParallelZ = new Int8Array(cap);
+  } else {
+    _scratchTileStatus.fill(0, 0, cellCount);
+    _scratchParallelX.fill(0, 0, cellCount);
+    _scratchParallelZ.fill(0, 0, cellCount);
+  }
+}
+
+function ensurePlannerStateBuffers(stateCount: number): void {
+  if (_scratchBestG.length < stateCount) {
+    const cap = Math.max(stateCount, 16384);
+    _scratchBestG = new Float64Array(cap);
+    _scratchClosed = new Uint8Array(cap);
+    _scratchParentState = new Int32Array(cap);
+    _scratchParentEdgeSpan = new Int8Array(cap);
+  }
+  _scratchBestG.fill(Infinity, 0, stateCount);
+  _scratchClosed.fill(0, 0, stateCount);
+  _scratchParentState.fill(-1, 0, stateCount);
+  _scratchParentEdgeSpan.fill(0, 0, stateCount);
 }
 
 export interface PlanBeltRouteOptions {
@@ -569,8 +617,14 @@ export function planBeltRoute(
     return emptyFailure('Route exceeds 120-tile planner range');
   }
 
-  // Determine existing belt chain that can be replaced
-  const replaceableIds = new Set<number>(options.extraReplaceableIds ?? []);
+  // Determine existing belt chain that can be replaced (reusing module-scoped Set, L-11)
+  const replaceableIds = _scratchReplaceableIds;
+  replaceableIds.clear();
+  if (options.extraReplaceableIds) {
+    for (const id of options.extraReplaceableIds) {
+      replaceableIds.add(id);
+    }
+  }
   const existingChain = replaceExisting
     ? findExistingBeltChainBetween(engine, startGx, startGz, endGx, endGz)
     : [];
@@ -606,9 +660,9 @@ export function planBeltRoute(
   const height = maxZ - minZ + 1;
   const cellCount = width * height;
 
-  // Build foreign-ejector hazard set (empty tiles directly fed by foreign belts/splitters/output-inserters)
-  // so surface belts avoid getting accidentally side-loaded/contaminated, while undergrounds can jump over them.
-  const foreignEjectorTiles = new Set<string>();
+  // Build foreign-ejector hazard set using packed numeric keys (zero string allocs, L-11)
+  const foreignEjectorTiles = _scratchForeignEjectorTiles;
+  foreignEjectorTiles.clear();
   const targetItem = options.targetItemId ?? null;
   for (const m of engine.machines.values()) {
     if (replaceableIds.has(m.id)) continue;
@@ -624,36 +678,43 @@ export function planBeltRoute(
           m.beltItems.length > 0 &&
           m.beltItems.every((bi) => bi.item === targetItem);
         if (!sameItem) {
-          foreignEjectorTiles.add(coordKey(fx, fz));
+          foreignEjectorTiles.add(packPlannerTileKey(fx, fz));
         }
       }
     } else if (m.type === 'splitter') {
       computeSplitterPortsInto(m.gx, m.gz, m.dir, _splitterScratch);
-      const outs = [
-        { x: _splitterScratch.leftOutGx, z: _splitterScratch.leftOutGz },
-        { x: _splitterScratch.rightOutGx, z: _splitterScratch.rightOutGz },
-      ];
-      for (let i = 0; i < outs.length; i++) {
-        const o = outs[i];
-        if ((o.x === startGx && o.z === startGz) || (o.x === endGx && o.z === endGz)) continue;
-        if (!engine.getMachineAt(o.x, o.z)) {
-          foreignEjectorTiles.add(coordKey(o.x, o.z));
+      const lox = _splitterScratch.leftOutGx;
+      const loz = _splitterScratch.leftOutGz;
+      if (!((lox === startGx && loz === startGz) || (lox === endGx && loz === endGz))) {
+        if (!engine.getMachineAt(lox, loz)) {
+          foreignEjectorTiles.add(packPlannerTileKey(lox, loz));
+        }
+      }
+      const rox = _splitterScratch.rightOutGx;
+      const roz = _splitterScratch.rightOutGz;
+      if (!((rox === startGx && roz === startGz) || (rox === endGx && roz === endGz))) {
+        if (!engine.getMachineAt(rox, roz)) {
+          foreignEjectorTiles.add(packPlannerTileKey(rox, roz));
         }
       }
     }
   }
 
-  // Precompute tile passability and parallel-bus bonus mask
+  // Precompute tile passability and parallel-bus bonus mask (reusable scratch typed arrays, L-11)
   // 0 = blocked, 1 = clear surface, 2 = foreign-ejector (avoid on surface, jumpable via tunnel)
-  const tileStatus = new Int8Array(cellCount);
-  const parallelBonusX = new Int8Array(cellCount); // moving E/W alongside an E/W belt
-  const parallelBonusZ = new Int8Array(cellCount); // moving N/S alongside an N/S belt
+  ensurePlannerCellBuffers(cellCount);
+  const tileStatus = _scratchTileStatus;
+  const parallelBonusX = _scratchParallelX;
+  const parallelBonusZ = _scratchParallelZ;
+  const extraBlocked =
+    options.extraBlockedTiles && options.extraBlockedTiles.size > 0
+      ? options.extraBlockedTiles
+      : null;
 
   for (let z = minZ; z <= maxZ; z++) {
     for (let x = minX; x <= maxX; x++) {
       const idx = (z - minZ) * width + (x - minX);
-      const key = coordKey(x, z);
-      if (options.extraBlockedTiles?.has(key)) {
+      if (extraBlocked && extraBlocked.has(coordKey(x, z))) {
         tileStatus[idx] = 0;
         continue;
       }
@@ -671,7 +732,7 @@ export function planBeltRoute(
       } else {
         if (!engine.canFootprintFit(x, z, 1, 1, replaceableIds)) {
           tileStatus[idx] = 0;
-        } else if (!isEndpoint && foreignEjectorTiles.has(key)) {
+        } else if (!isEndpoint && foreignEjectorTiles.has(packPlannerTileKey(x, z))) {
           tileStatus[idx] = 2;
         } else {
           tileStatus[idx] = 1;
@@ -737,17 +798,17 @@ export function planBeltRoute(
       bounds: searchBounds,
     });
 
-  // Directional state space: `stateIdx = (cellIdx << 2) | dir`
+  // Directional state space: `stateIdx = (cellIdx << 2) | dir` (reusable scratch buffers, L-11)
   const stateCount = cellCount * 4;
-  const bestG = new Float64Array(stateCount);
-  bestG.fill(Infinity);
-  const closed = new Uint8Array(stateCount);
-  const parentState = new Int32Array(stateCount);
-  parentState.fill(-1);
+  ensurePlannerStateBuffers(stateCount);
+  const bestG = _scratchBestG;
+  const closed = _scratchClosed;
+  const parentState = _scratchParentState;
   // parentEdgeKind: 0 = root, 1 = surface step, 2..15 = underground tunnel jump of `span = parentEdgeKind`
-  const parentEdgeSpan = new Int8Array(stateCount);
+  const parentEdgeSpan = _scratchParentEdgeSpan;
 
-  const heap = new AStarMinHeap();
+  const heap = _scratchAStarHeap;
+  heap.reset();
   // Admissible & consistent heuristic factor matching minimum per-tile stepCost (0.75) (L-16)
   const MIN_STEP_COST = 0.75;
 

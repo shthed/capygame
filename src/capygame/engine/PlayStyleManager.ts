@@ -19123,6 +19123,7 @@ export class PlayStyleManager {
     this.yuzuGhostRecorder.stopRun();
     this.exitCapytorioSimLabSandbox();
     this.stopCapytorioStarterTutorial(false);
+    this.capytorioController?.cancelPendingUiSnapshot();
     this.flushCapytorioAutosave();
     ProgressionService.flushPendingSave();
     AudioService.dispose();

@@ -13,6 +13,8 @@ import {
   computeCapytorioAmbientMix,
   selectCapytorioPlacementProfile,
 } from '../../services/AudioService';
+import { ProgressionService } from '../../services/ProgressionService';
+import { CapytorioPlayController } from './CapytorioPlayController';
 import {
   BELT_CURVE_INNER_ARC_M,
   BELT_CURVE_OUTER_ARC_M,
@@ -6557,6 +6559,142 @@ test('PR 1.2: Wake-neighbor cache wakes split belt lines immediately and drill o
   }
   assert.equal(drill.depleted, false, 'Drill must invalidate ore cache and clear depleted after ore appears');
   assert.ok((drill.outputBuffer.iron_ore ?? 0) > 0, 'Drill must resume mining newly added ore');
+});
+
+test('PR 2.2 (L-12): O(1) findMachineById stays live on place/demolish/reset and sliding belt items keep highlight cached', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+
+  // 1. Live O(1) findMachineById immediately after placeMachine (before step())
+  assert.equal(engine.placeMachine('transport_belt', 10, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 11, 0, 1).ok, true);
+  assert.equal(engine.placeMachine('transport_belt', 12, 0, 1).ok, true);
+  const b0 = engine.getMachineAt(10, 0)!;
+  const b1 = engine.getMachineAt(11, 0)!;
+  assert.strictEqual(engine.findMachineById(b0.id), b0);
+  assert.strictEqual(engine.findMachineById(b1.id), b1);
+
+  // 2. Belt highlight signature ignores sliding beltItems (same object ref across steps)
+  b0.beltItems.push({ uid: 9001, item: 'iron_ore', lane: 0, progress: 0.1 });
+  engine.inspectTileAt(10, 0);
+  const hl1 = engine.getActiveBeltNetworkHighlight();
+  assert.ok(hl1, 'Expected active belt network highlight on inspected belt');
+  engine.step(0.05);
+  engine.step(0.05);
+  const hl2 = engine.getActiveBeltNetworkHighlight();
+  assert.strictEqual(
+    hl2,
+    hl1,
+    'Sliding belt items must NOT invalidate the cached belt highlight BFS'
+  );
+
+  // 3. Topology change (placing another connected belt) invalidates the highlight cache
+  assert.equal(engine.placeMachine('transport_belt', 13, 0, 1).ok, true);
+  const hl3 = engine.getActiveBeltNetworkHighlight();
+  assert.ok(hl3);
+  assert.notStrictEqual(hl3, hl1, 'Belt topology change must invalidate highlight cache');
+
+  // 4. Demolish removes id from findMachineById immediately
+  const b1Id = b1.id;
+  assert.equal(engine.demolishAt(11, 0), 'belt');
+  assert.equal(engine.findMachineById(b1Id), undefined, 'Demolished machine must vanish from findMachineById');
+
+  // 5. resetToBlankStarterField clears stale machine IDs
+  const b0Id = b0.id;
+  engine.resetToBlankStarterField();
+  assert.equal(engine.findMachineById(b0Id), undefined, 'Reset must clear machineByIdMap');
+});
+
+test('PR 2.2 (S-18 & S-19): CapytorioPlayController coalesces rapid UI snapshots to 1 RAF flush and guards autosave dirty in SimLab', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+
+  let emitCount = 0;
+  let simLabActive = false;
+  const hostStub = {
+    capytorioEngine: engine,
+    capytorioUiAccum: 0,
+    capytorioAutoSaveDirty: false,
+    capytorioStarterTutorial: null,
+    capytorioUniverse: null,
+    isSimLabSandboxActive: () => simLabActive,
+    callbacks: {
+      onCapytorioChange: () => {
+        emitCount++;
+      },
+    },
+    emitCapytorioSnapshot: () => {
+      controller.emitCapytorioSnapshot();
+    },
+  };
+  const controller = new CapytorioPlayController(
+    hostStub as unknown as ConstructorParameters<typeof CapytorioPlayController>[0]
+  );
+
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+  const queued = new Map<number, FrameRequestCallback>();
+  let nextRafId = 1;
+  try {
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      queued.set(id, cb);
+      return id;
+    }) as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      queued.delete(id);
+    }) as typeof cancelAnimationFrame;
+
+    // 1. Rapid calls coalesce to a single queued RAF callback
+    controller.emitCapytorioSnapshot();
+    controller.emitCapytorioSnapshot();
+    controller.emitCapytorioSnapshot();
+    assert.equal(emitCount, 0, 'Snapshots must wait for RAF tick when requestAnimationFrame exists');
+    assert.equal(queued.size, 1, 'Multiple snapshot requests in one frame must coalesce to 1 RAF');
+
+    // Fire the queued RAF -> exactly 1 emit
+    const callbacks = Array.from(queued.values());
+    queued.clear();
+    callbacks.forEach((cb) => cb(16));
+    assert.equal(emitCount, 1, 'RAF flush must emit exactly once');
+
+    // 2. flushUiSnapshotNow() cancels pending RAF and dispatches synchronously
+    controller.emitCapytorioSnapshot();
+    assert.equal(queued.size, 1);
+    controller.flushUiSnapshotNow();
+    assert.equal(emitCount, 2, 'flushUiSnapshotNow must dispatch synchronously');
+    assert.equal(queued.size, 0, 'flushUiSnapshotNow must cancel any queued RAF');
+
+    // 3. cancelPendingUiSnapshot() drops queued RAF cleanly
+    controller.emitCapytorioSnapshot();
+    assert.equal(queued.size, 1);
+    controller.cancelPendingUiSnapshot();
+    assert.equal(queued.size, 0, 'cancelPendingUiSnapshot must cancel queued RAF');
+
+    // 4. S-18: markCapytorioAutoSaveDirtyOnly() respects SimLab sandbox flag
+    simLabActive = true;
+    hostStub.capytorioAutoSaveDirty = false;
+    controller.markCapytorioAutoSaveDirtyOnly();
+    assert.equal(
+      hostStub.capytorioAutoSaveDirty,
+      false,
+      'SimLab sandbox must suppress autosave dirty marking'
+    );
+
+    simLabActive = false;
+    controller.markCapytorioAutoSaveDirtyOnly();
+    assert.equal(
+      hostStub.capytorioAutoSaveDirty,
+      true,
+      'Normal play must mark capytorioAutoSaveDirty via single choke point'
+    );
+  } finally {
+    controller.cancelPendingUiSnapshot();
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCancelRaf;
+    ProgressionService.resetMultiTabSyncStateForTest();
+  }
 });
 
 

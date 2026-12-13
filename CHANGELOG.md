@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.123.2] - 2026-12-13 ([#201](https://github.com/shthed/capygame/pull/201))
+
+- **Zero-Hitch Capytorio HUD & Coalesced UI Updates:** Moved live Capytorio factory snapshots onto a lightweight subscription store so the outer game shell no longer re-renders 10 times per second during active factory play, with targeted subscriptions for the Tech progress pill, Alt-Mode button, and open modals. Rapid back-to-back build, mine, and drag events now coalesce to a single UI refresh per frame and route autosave dirty-flagging cleanly through one sandbox-safe guard. *(Est. ~1.5d by hand / ~25m AI)*
+- **Silky Belt Planner Hover & Instant Belt Network Inspection:** Cached Belt Planner route previews across repeated pointer hovers on the same tile, reused pathfinding scratch buffers across drags for zero per-hover memory churn, switched internal machine lookups to instant ID indexing, and stopped moving belt items from invalidating the cached belt network highlight every frame while inspecting active conveyor lines. *(Est. ~1d by hand / ~20m AI)*
+
 ## [1.123.1] - 2026-12-13 ([#199](https://github.com/shthed/capygame/pull/199))
 
 - **Faster Megabase Conveyor Belts & Zero-Stutter Factory Editing:** Upgraded Capytorio's belt simulation so curved conveyor chains reuse their compiled transport buffers without rebuilding from scratch, placing or removing walls, poles, or assemblers skips belt topology rebuilds completely, belt edits only recompile the local connected belt neighborhood instead of the whole map, open-ended belts with item spilling stay on the fast O(1) belt stepper without falling back to per-tile sorting, and clean belt lines skip per-item scans each tick. *(Est. ~2d by hand / ~35m AI)*

@@ -1487,7 +1487,44 @@ export class CapytorioPlayController {
     );
   }
 
+  private uiSnapshotPending = false;
+  private uiSnapshotRafId: number | null = null;
+  private readonly boundFlushUiSnapshotRaf = (): void => {
+    this.uiSnapshotRafId = null;
+    if (this.uiSnapshotPending) {
+      this.flushUiSnapshotNow();
+    }
+  };
+
+  public cancelPendingUiSnapshot(): void {
+    this.uiSnapshotPending = false;
+    if (this.uiSnapshotRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.uiSnapshotRafId);
+    }
+    this.uiSnapshotRafId = null;
+  }
+
+  /** Coalesces rapid UI snapshot requests to at most 1 build/dispatch per animation frame (S-19). */
   public emitCapytorioSnapshot(): void {
+    if (!this.host.capytorioEngine) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      this.flushUiSnapshotNow();
+      return;
+    }
+    this.uiSnapshotPending = true;
+    if (this.uiSnapshotRafId === null) {
+      this.uiSnapshotRafId = requestAnimationFrame(this.boundFlushUiSnapshotRaf);
+    }
+  }
+
+  /** Synchronously builds and dispatches the Capytorio UI snapshot immediately (modal/sync boundaries, S-19). */
+  public flushUiSnapshotNow(): void {
+    if (this.uiSnapshotRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.uiSnapshotRafId);
+      this.uiSnapshotRafId = null;
+    }
+    this.uiSnapshotPending = false;
+    this.host.capytorioUiAccum = 0;
     if (!this.host.capytorioEngine) return;
     const snap = this.host.capytorioEngine.getUiSnapshot();
     const tutorial = this.host.capytorioStarterTutorial;
@@ -1519,14 +1556,17 @@ export class CapytorioPlayController {
     this.host.callbacks.onCapytorioChange?.(snap);
   }
 
-  public markCapytorioDirty(): void {
+  /** Marks autosave + multi-tab local state dirty without forcing an immediate UI snapshot (S-18). */
+  public markCapytorioAutoSaveDirtyOnly(): void {
     if (!this.host.capytorioEngine) return;
-    if (this.host.isSimLabSandboxActive?.()) {
-      this.host.emitCapytorioSnapshot();
-      return;
-    }
+    if (this.host.isSimLabSandboxActive?.()) return;
     this.host.capytorioAutoSaveDirty = true;
     ProgressionService.markLocalStateDirty();
+  }
+
+  public markCapytorioDirty(): void {
+    if (!this.host.capytorioEngine) return;
+    this.markCapytorioAutoSaveDirtyOnly();
     this.host.emitCapytorioSnapshot();
   }
 
@@ -1984,22 +2024,17 @@ export class CapytorioPlayController {
       },
       onHandMineStrike: () => {
         AudioService.playCapytorioMine('ore');
-        this.host.capytorioAutoSaveDirty = true;
-        ProgressionService.markLocalStateDirty();
+        this.markCapytorioAutoSaveDirtyOnly();
       },
       onMachinePlaced: (gx: number, gz: number, machineType: CapytorioMachineType) => {
         this.recordTutorialActionPoint(gx * CAPYTORIO_TILE_SIZE, gz * CAPYTORIO_TILE_SIZE);
         AudioService.playCapytorioPlace(machineType);
-        this.host.capytorioAutoSaveDirty = true;
-        ProgressionService.markLocalStateDirty();
-        this.host.emitCapytorioSnapshot();
+        this.host.markCapytorioDirty();
       },
       onBlueprintAction: (mode: 'copy' | 'paste', gx: number, gz: number) => {
         this.recordTutorialActionPoint(gx * CAPYTORIO_TILE_SIZE, gz * CAPYTORIO_TILE_SIZE);
         AudioService.playCapytorioBlueprint(mode, 16);
-        this.host.capytorioAutoSaveDirty = true;
-        ProgressionService.markLocalStateDirty();
-        this.host.emitCapytorioSnapshot();
+        this.host.markCapytorioDirty();
       },
       onPhaseAdvanced: (_idx: number, phaseTitle: string) => {
         AudioService.playCapytorioUiClick('tool');
@@ -2010,10 +2045,9 @@ export class CapytorioPlayController {
       },
       onCompleted: (snap: StarterTutorialSnapshot) => {
         AudioService.playCapytorioTechComplete();
-        this.host.capytorioAutoSaveDirty = true;
-        ProgressionService.markLocalStateDirty();
+        this.markCapytorioAutoSaveDirtyOnly();
         this.host.flushCapytorioAutosave();
-        this.host.emitCapytorioSnapshot();
+        this.flushUiSnapshotNow();
         this.host.callbacks.onModeNotification?.(
           isCoalPower
             ? snap.actionDetail || 'Coal Power Plant Online — 3.6 MW Steam power linked!'
@@ -5742,7 +5776,6 @@ export class CapytorioPlayController {
     }
     if (sess.placedCount > 0) {
       this.host.markCapytorioDirty();
-      this.host.emitCapytorioSnapshot();
     }
     return {
       placedCount: sess.placedCount,
@@ -5788,7 +5821,6 @@ export class CapytorioPlayController {
     if (ok) {
       AudioService.playCapytorioRotate();
       this.host.markCapytorioDirty();
-      this.host.emitCapytorioSnapshot();
     }
     return ok;
   }
@@ -8266,8 +8298,7 @@ export class CapytorioPlayController {
         );
         if (pickedUp > 0) {
           AudioService.playCapytorioPickup();
-          this.host.capytorioAutoSaveDirty = true;
-          ProgressionService.markLocalStateDirty();
+          this.markCapytorioAutoSaveDirtyOnly();
         }
       }
     }
@@ -9046,8 +9077,9 @@ export class CapytorioPlayController {
         engine.topologyRevision++;
         this.host.markCapytorioDirty();
         this.host.emitTelemetry();
+      } else {
+        this.host.emitCapytorioSnapshot();
       }
-      this.host.emitCapytorioSnapshot();
       return {
         ok: added > 0,
         placedCount: added,
@@ -9073,8 +9105,9 @@ export class CapytorioPlayController {
       );
       this.host.markCapytorioDirty();
       this.host.emitTelemetry();
+    } else {
+      this.host.emitCapytorioSnapshot();
     }
-    this.host.emitCapytorioSnapshot();
     return {
       ok: commitRes.placedCount > 0,
       placedCount: commitRes.placedCount,
@@ -9186,8 +9219,9 @@ export class CapytorioPlayController {
       AudioService.playCapytorioPlace('chest', true);
       this.host.markCapytorioDirty();
       this.host.emitTelemetry();
+    } else {
+      this.host.emitCapytorioSnapshot();
     }
-    this.host.emitCapytorioSnapshot();
     return { built, remaining: res.remaining };
   }
 
@@ -9197,7 +9231,6 @@ export class CapytorioPlayController {
     if (cleared > 0) {
       AudioService.playCapytorioDemolish();
       this.host.markCapytorioDirty();
-      this.host.emitCapytorioSnapshot();
     }
     return cleared;
   }
@@ -9763,7 +9796,6 @@ export class CapytorioPlayController {
     engine.clearInspection();
     AudioService.playTrainWhistle();
     this.host.markCapytorioDirty();
-    this.host.emitCapytorioSnapshot();
     return true;
   }
 
@@ -9827,7 +9859,6 @@ export class CapytorioPlayController {
     engine.setHeroRuntimeState(exitLx, exitLz);
     AudioService.playCapytorioUiClick('tool');
     this.host.markCapytorioDirty();
-    this.host.emitCapytorioSnapshot();
     return true;
   }
 
@@ -9859,7 +9890,6 @@ export class CapytorioPlayController {
     if (res.coupled) {
       AudioService.playCapytorioPlace('chest', true);
       this.host.markCapytorioDirty();
-      this.host.emitCapytorioSnapshot();
     } else {
       AudioService.playCapytorioUiClick('alt_off');
     }
@@ -9890,7 +9920,6 @@ export class CapytorioPlayController {
       }
       AudioService.playCapytorioUiClick('tool');
       this.host.markCapytorioDirty();
-      this.host.emitCapytorioSnapshot();
     } else {
       AudioService.playCapytorioUiClick('alt_off');
     }
@@ -9912,7 +9941,6 @@ export class CapytorioPlayController {
     if (res.inserted > 0) {
       AudioService.playCapytorioPickup();
       this.host.markCapytorioDirty();
-      this.host.emitCapytorioSnapshot();
       const label = res.itemId
         ? (this.host.capytorioRuntime?.getCapytorioItemMeta(res.itemId)?.name ?? res.itemId)
         : 'fuel';
@@ -10045,7 +10073,6 @@ export class CapytorioPlayController {
     if (!engine) return;
     engine.setMaxSausageDogLength(maxLength);
     this.host.markCapytorioDirty();
-    this.host.emitCapytorioSnapshot();
   }
 
   public setTrainMode(trainId: number, mode: CapytorioTrainMode): boolean {
@@ -10155,7 +10182,6 @@ export class CapytorioPlayController {
     const ok = rn.setTrainStopConfig(stopId, patch);
     if (ok) {
       this.host.markCapytorioDirty();
-      this.host.emitCapytorioSnapshot();
     }
     return ok;
   }
@@ -10172,7 +10198,6 @@ export class CapytorioPlayController {
     if (ok) {
       AudioService.playCapytorioUiClick('pipette');
       this.host.markCapytorioDirty();
-      this.host.emitCapytorioSnapshot();
     }
     return ok;
   }
@@ -10191,7 +10216,6 @@ export class CapytorioPlayController {
     if (ok) {
       AudioService.playCapytorioUiClick('tool');
       this.host.markCapytorioDirty();
-      this.host.emitCapytorioSnapshot();
     }
     return ok;
   }
