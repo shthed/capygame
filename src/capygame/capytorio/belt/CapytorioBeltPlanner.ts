@@ -16,12 +16,18 @@
  */
 
 import {
-  CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN,
   getCapytorioInserterReach,
   getCapytorioItemMeta,
   type CapytorioDirection,
   type CapytorioItemId,
 } from '../core/CapytorioData';
+import { NumericMinHeap } from '../core/CapytorioMinHeap';
+import {
+  BELT_TIERS_DESC,
+  getBeltTierSpecById,
+  resolveBeltTierSpecById,
+  resolveTransportMachineToolId,
+} from '../core/CapytorioBeltTiers';
 import {
   CAPYTORIO_DIR_DX,
   CAPYTORIO_DIR_DZ,
@@ -69,13 +75,6 @@ const _splitterScratch: SplitterPortCoords = {
   rightOutGz: 0,
 };
 
-const BELT_TIERS_DESC: readonly CapytorioItemId[] = [
-  'turbo_transport_belt',
-  'express_transport_belt',
-  'fast_transport_belt',
-  'transport_belt',
-];
-
 export interface BeltTierSpec {
   beltToolId: CapytorioItemId;
   undergroundToolId: CapytorioItemId;
@@ -87,58 +86,22 @@ export function resolveBeltTierSpec(
   engine: BeltPlannerEngineView,
   hintToolId?: CapytorioItemId
 ): BeltTierSpec {
-  const fromId = (id?: string): BeltTierSpec | null => {
-    if (id === 'turbo_transport_belt' || id === 'turbo_underground_belt' || id === 'turbo_splitter') {
-      return {
-        beltToolId: 'turbo_transport_belt',
-        undergroundToolId: 'turbo_underground_belt',
-        maxCenterSpan: CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN.turbo_underground_belt,
-      };
-    }
-    if (
-      id === 'express_transport_belt' ||
-      id === 'express_underground_belt' ||
-      id === 'express_splitter'
-    ) {
-      return {
-        beltToolId: 'express_transport_belt',
-        undergroundToolId: 'express_underground_belt',
-        maxCenterSpan: CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN.express_underground_belt,
-      };
-    }
-    if (id === 'fast_transport_belt' || id === 'fast_underground_belt' || id === 'fast_splitter') {
-      return {
-        beltToolId: 'fast_transport_belt',
-        undergroundToolId: 'fast_underground_belt',
-        maxCenterSpan: CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN.fast_underground_belt,
-      };
-    }
-    if (id === 'transport_belt' || id === 'underground_belt' || id === 'splitter' || id === 'belt') {
-      return {
-        beltToolId: 'transport_belt',
-        undergroundToolId: 'underground_belt',
-        maxCenterSpan: CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN.underground_belt,
-      };
-    }
-    return null;
-  };
-
   if (tierMode !== 'auto') {
-    const explicit = fromId(tierMode);
+    const explicit = getBeltTierSpecById(tierMode);
     if (explicit) return explicit;
   }
 
-  const hinted = fromId(hintToolId);
+  const hinted = getBeltTierSpecById(hintToolId);
   if (hinted) return hinted;
 
   for (let i = 0; i < BELT_TIERS_DESC.length; i++) {
     const tid = BELT_TIERS_DESC[i];
     if (engine.getPocketItemCount(tid) > 0) {
-      return fromId(tid)!;
+      return resolveBeltTierSpecById(tid);
     }
   }
 
-  return fromId('transport_belt')!;
+  return resolveBeltTierSpecById('transport_belt');
 }
 
 function coordKey(gx: number, gz: number): string {
@@ -433,68 +396,6 @@ function countTurnsInPlannedPieces(pieces: readonly BeltPlannedPiece[]): number 
   return turns;
 }
 
-/**
- * Compact binary min-heap for deterministic typed-array A* pathfinding.
- */
-class AStarMinHeap {
-  private readonly nodes: number[] = [];
-  private readonly scores: number[] = [];
-
-  public get size(): number {
-    return this.nodes.length;
-  }
-
-  public push(nodeIdx: number, fScore: number): void {
-    let i = this.nodes.length;
-    this.nodes.push(nodeIdx);
-    this.scores.push(fScore);
-    while (i > 0) {
-      const p = (i - 1) >> 1;
-      if (this.scores[p] <= fScore) break;
-      this.nodes[i] = this.nodes[p];
-      this.scores[i] = this.scores[p];
-      i = p;
-    }
-    this.nodes[i] = nodeIdx;
-    this.scores[i] = fScore;
-  }
-
-  public reset(): void {
-    this.nodes.length = 0;
-    this.scores.length = 0;
-  }
-
-  public pop(): number {
-    const top = this.nodes[0];
-    const lastNode = this.nodes.pop()!;
-    const lastScore = this.scores.pop()!;
-    const len = this.nodes.length;
-    if (len > 0) {
-      let i = 0;
-      while (true) {
-        const left = (i << 1) + 1;
-        const right = left + 1;
-        let smallest = i;
-        let smallestScore = lastScore;
-        if (left < len && this.scores[left] < smallestScore) {
-          smallest = left;
-          smallestScore = this.scores[left];
-        }
-        if (right < len && this.scores[right] < smallestScore) {
-          smallest = right;
-        }
-        if (smallest === i) break;
-        this.nodes[i] = this.nodes[smallest];
-        this.scores[i] = this.scores[smallest];
-        i = smallest;
-      }
-      this.nodes[i] = lastNode;
-      this.scores[i] = lastScore;
-    }
-    return top;
-  }
-}
-
 // Reusable module-scoped scratch buffers for zero-allocation hover A* route planning (L-11)
 let _scratchTileStatus = new Int8Array(0);
 let _scratchParallelX = new Int8Array(0);
@@ -503,7 +404,7 @@ let _scratchBestG = new Float64Array(0);
 let _scratchClosed = new Uint8Array(0);
 let _scratchParentState = new Int32Array(0);
 let _scratchParentEdgeSpan = new Int8Array(0);
-const _scratchAStarHeap = new AStarMinHeap();
+const _scratchAStarHeap = new NumericMinHeap(256);
 const _scratchReplaceableIds = new Set<number>();
 const _scratchForeignEjectorTiles = new Set<number>();
 
@@ -1003,7 +904,7 @@ export function planBeltRoute(
     for (let i = 0; i < existingChain.length; i++) {
       const oldM = existingChain[i];
       const plannedAtOld = plannedTileMap.get(coordKey(oldM.gx, oldM.gz));
-      const oldTool = (oldM.variantItemId ?? (oldM.type === 'tunnel' ? 'underground_belt' : 'transport_belt')) as CapytorioItemId;
+      const oldTool = resolveTransportMachineToolId(oldM);
       if (!plannedAtOld || plannedAtOld.toolId !== oldTool || plannedAtOld.dir !== oldM.dir) {
         removeMachinesMap.set(oldM.id, oldM);
       }
@@ -1013,7 +914,7 @@ export function planBeltRoute(
       const p = pieces[i];
       const occ = engine.getMachineAt(p.gx, p.gz);
       if (!occ || !replaceableIds.has(occ.id)) continue;
-      const oldTool = (occ.variantItemId ?? (occ.type === 'tunnel' ? 'underground_belt' : 'transport_belt')) as CapytorioItemId;
+      const oldTool = resolveTransportMachineToolId(occ);
       if (oldTool !== p.toolId || occ.dir !== p.dir) {
         removeMachinesMap.set(occ.id, occ);
       }
@@ -1030,7 +931,7 @@ export function planBeltRoute(
     removeMachineIds.push(rm.id);
     removeTiles.push({ machineId: rm.id, gx: rm.gx, gz: rm.gz });
     if (isBeltMachineLocallyBroken(engine, rm)) fixedBrokenCount++;
-    const oldTool = (rm.variantItemId ?? (rm.type === 'tunnel' ? 'underground_belt' : 'transport_belt')) as CapytorioItemId;
+    const oldTool = resolveTransportMachineToolId(rm);
     if (oldTool === tierSpec.beltToolId) refundedBelts++;
     else if (oldTool === tierSpec.undergroundToolId) refundedUndergrounds++;
   }
@@ -1042,7 +943,7 @@ export function planBeltRoute(
     const p = pieces[i];
     const occ = engine.getMachineAt(p.gx, p.gz);
     if (occ && !removeMachinesMap.has(occ.id)) {
-      const oldTool = (occ.variantItemId ?? (occ.type === 'tunnel' ? 'underground_belt' : 'transport_belt')) as CapytorioItemId;
+      const oldTool = resolveTransportMachineToolId(occ);
       if (oldTool === p.toolId && occ.dir === p.dir) continue;
     }
     if (p.isTunnel) requiredUndergrounds++;
@@ -1371,7 +1272,7 @@ export function suggestOptimalBeltNetworkGhosts(
   for (const rmId of mergedRemoveIds) {
     const rm = beltMachines.get(rmId);
     if (!rm) continue;
-    const oldTool = (rm.variantItemId ?? (rm.type === 'tunnel' ? 'underground_belt' : 'transport_belt')) as CapytorioItemId;
+    const oldTool = resolveTransportMachineToolId(rm);
     if (oldTool === primaryTierSpec.beltToolId) refundedBelts++;
     else if (oldTool === primaryTierSpec.undergroundToolId) refundedUndergrounds++;
   }
@@ -1380,7 +1281,7 @@ export function suggestOptimalBeltNetworkGhosts(
     const p = mergedPieces[i];
     const occ = engine.getMachineAt(p.gx, p.gz);
     if (occ && !mergedRemoveIds.has(occ.id)) {
-      const oldTool = (occ.variantItemId ?? (occ.type === 'tunnel' ? 'underground_belt' : 'transport_belt')) as CapytorioItemId;
+      const oldTool = resolveTransportMachineToolId(occ);
       if (oldTool === p.toolId && occ.dir === p.dir) continue;
     }
     if (p.isTunnel) requiredUndergrounds++;

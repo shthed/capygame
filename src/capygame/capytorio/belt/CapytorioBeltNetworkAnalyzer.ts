@@ -12,13 +12,20 @@
 
 import {
   RECIPE_BY_ID,
-  CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN,
   getCapytorioInserterReach,
   getCapytorioItemMeta,
   isCapytorioStorageChest,
   type CapytorioDirection,
   type CapytorioItemId,
 } from '../core/CapytorioData';
+import {
+  BELT_TIER_ORDER,
+  getBeltTierIndex,
+  getBeltTierMaxCenterSpan,
+  mapTransportMachineToTierTool,
+  resolveTransportMachineToolId,
+  type BeltBaseTierId,
+} from '../core/CapytorioBeltTiers';
 import {
   CAPYTORIO_DIR_DX,
   CAPYTORIO_DIR_DZ,
@@ -66,16 +73,7 @@ export function isBeltNetworkTransportMachine(m: BeltPlannerMachineView | undefi
 }
 
 export function getBeltTierMaxTunnelSpan(variantItemId?: string): number {
-  if (variantItemId === 'fast_underground_belt' || variantItemId === 'fast_transport_belt') {
-    return CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN.fast_underground_belt;
-  }
-  if (variantItemId === 'express_underground_belt' || variantItemId === 'express_transport_belt') {
-    return CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN.express_underground_belt;
-  }
-  if (variantItemId === 'turbo_underground_belt' || variantItemId === 'turbo_transport_belt') {
-    return CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN.turbo_underground_belt;
-  }
-  return CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN.underground_belt;
+  return getBeltTierMaxCenterSpan(variantItemId);
 }
 
 export function isLogisticsRoleMachine(m: BeltPlannerMachineView | undefined): boolean {
@@ -914,50 +912,11 @@ export function analyzeBeltNetworkFromSeeds(
   };
 }
 
-const BELT_TIER_ORDER = [
-  'transport_belt',
-  'fast_transport_belt',
-  'express_transport_belt',
-  'turbo_transport_belt',
-] as const;
-
-export type BeltBaseTierId = (typeof BELT_TIER_ORDER)[number];
+export type { BeltBaseTierId };
+export { mapTransportMachineToTierTool };
 
 export function getBeltMachineTierRank(m: BeltPlannerMachineView): number {
-  const v = m.variantItemId ?? '';
-  if (v === 'turbo_transport_belt' || v === 'turbo_underground_belt' || v === 'turbo_splitter') {
-    return 3;
-  }
-  if (
-    v === 'express_transport_belt' ||
-    v === 'express_underground_belt' ||
-    v === 'express_splitter'
-  ) {
-    return 2;
-  }
-  if (v === 'fast_transport_belt' || v === 'fast_underground_belt' || v === 'fast_splitter') {
-    return 1;
-  }
-  return 0;
-}
-
-export function mapTransportMachineToTierTool(
-  machineType: 'belt' | 'tunnel' | 'splitter',
-  targetTier: BeltBaseTierId
-): CapytorioItemId {
-  if (machineType === 'tunnel') {
-    if (targetTier === 'fast_transport_belt') return 'fast_underground_belt';
-    if (targetTier === 'express_transport_belt') return 'express_underground_belt';
-    if (targetTier === 'turbo_transport_belt') return 'turbo_underground_belt';
-    return 'underground_belt';
-  }
-  if (machineType === 'splitter') {
-    if (targetTier === 'fast_transport_belt') return 'fast_splitter';
-    if (targetTier === 'express_transport_belt') return 'express_splitter';
-    if (targetTier === 'turbo_transport_belt') return 'turbo_splitter';
-    return 'splitter';
-  }
-  return targetTier;
+  return getBeltTierIndex(m.variantItemId);
 }
 
 /**
@@ -1003,12 +962,7 @@ export function countUpgradeableBeltsInNetwork(
       m.type as 'belt' | 'tunnel' | 'splitter',
       targetTier
     );
-    const current = (m.variantItemId ??
-      (m.type === 'tunnel'
-        ? 'underground_belt'
-        : m.type === 'splitter'
-          ? 'splitter'
-          : 'transport_belt')) as CapytorioItemId;
+    const current = resolveTransportMachineToolId(m);
     if (current !== desired) count++;
   }
   return count;

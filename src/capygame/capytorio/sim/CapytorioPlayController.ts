@@ -79,6 +79,7 @@ import type {
   CapytorioRecipeId,
   CapytorioTechId,
 } from '../core/CapytorioData';
+import { resolveBeltTierSpecById } from '../core/CapytorioBeltTiers';
 import type {
   CapytorioBioActionKind,
   CapytorioClipboardToolState,
@@ -9389,14 +9390,7 @@ export class CapytorioPlayController {
       const parts: string[] = [];
       if (res.upgradedCount > 0) parts.push(`upgraded ${res.upgradedCount}`);
       if (res.ghostCount > 0) parts.push(`${res.ghostCount} upgrade ghosts`);
-      const tierName =
-        res.targetTier === 'turbo_transport_belt'
-          ? 'Turbo'
-          : res.targetTier === 'express_transport_belt'
-            ? 'Express'
-            : res.targetTier === 'fast_transport_belt'
-              ? 'Fast'
-              : 'Yellow';
+      const tierName = resolveBeltTierSpecById(res.targetTier).displayName;
       return { ok: true, message: `Belt network -> ${tierName}: ${parts.join(', ')}` };
     }
     this.host.emitCapytorioSnapshot();

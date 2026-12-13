@@ -9,6 +9,7 @@
  */
 
 import type { CapytorioDirection, CapytorioItemId } from '../core/CapytorioData';
+import { resolveUndergroundVariantItemId } from '../core/CapytorioBeltTiers';
 import {
   hasSimLabObserver,
   notifySimLabStep,
@@ -4107,7 +4108,7 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
         const fdx = DOG_DIR_DX[dirIdx];
         const fdz = DOG_DIR_DZ[dirIdx];
         const dot = Math.sin(dog.yaw) * fdx + Math.cos(dog.yaw) * fdz;
-        const variantId: CapytorioItemId = headBeltInfo.variantItemId ?? 'underground_belt';
+        const variantId: CapytorioItemId = resolveUndergroundVariantItemId(headBeltInfo.variantItemId);
         const exit = ctx.findPairedTunnelExit(headGx, headGz, headBeltInfo.dir, variantId);
         if (exit && dot >= -0.35) {
           const spanMeters = Math.max(

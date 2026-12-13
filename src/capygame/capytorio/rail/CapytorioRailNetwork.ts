@@ -18,6 +18,9 @@ import {
   type CapytorioFluidId,
   type CapytorioItemId,
 } from '../core/CapytorioData';
+import { ObjectMinHeap } from '../core/CapytorioMinHeap';
+
+const _railNetworkOpenHeap = new ObjectMinHeap<unknown>(128);
 import {
   hasSimLabObserver,
   notifySimLabAction,
@@ -6151,7 +6154,8 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
 
     const gScore = new Map<string, number>();
     const parentMap = new Map<string, { prevKey: string | null; nodeId: number; travelDir: 1 | -1 }>();
-    const openHeap: OpenItem[] = [];
+    const openHeap = _railNetworkOpenHeap as ObjectMinHeap<OpenItem>;
+    openHeap.reset();
 
     const heuristic = (nodeId: number): number => {
       const n = this.trackNodes.get(nodeId);
@@ -6167,145 +6171,117 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       return Number.isFinite(best) ? best : 0;
     };
 
-    const pushOpen = (item: OpenItem) => {
-      openHeap.push(item);
-      let idx = openHeap.length - 1;
-      while (idx > 0) {
-        const parent = (idx - 1) >> 1;
-        if (openHeap[parent].f <= openHeap[idx].f) break;
-        const tmp = openHeap[parent];
-        openHeap[parent] = openHeap[idx];
-        openHeap[idx] = tmp;
-        idx = parent;
+    try {
+      for (let i = 0; i < startDirections.length; i++) {
+        const d = startDirections[i];
+        const key = `${startNode.id}:${d}`;
+        const startPenalty = d === train.travelDir ? 0 : 15;
+        gScore.set(key, startPenalty);
+        parentMap.set(key, { prevKey: null, nodeId: startNode.id, travelDir: d });
+        const f = startPenalty + heuristic(startNode.id);
+        openHeap.push({ key, nodeId: startNode.id, travelDir: d, g: startPenalty, f }, f);
       }
-    };
 
-    const popOpen = (): OpenItem | undefined => {
-      if (openHeap.length === 0) return undefined;
-      const top = openHeap[0];
-      const last = openHeap.pop()!;
-      if (openHeap.length > 0) {
-        openHeap[0] = last;
-        let idx = 0;
-        const len = openHeap.length;
-        while (true) {
-          let smallest = idx;
-          const l = idx * 2 + 1;
-          const r = l + 1;
-          if (l < len && openHeap[l].f < openHeap[smallest].f) smallest = l;
-          if (r < len && openHeap[r].f < openHeap[smallest].f) smallest = r;
-          if (smallest === idx) break;
-          const tmp = openHeap[idx];
-          openHeap[idx] = openHeap[smallest];
-          openHeap[smallest] = tmp;
-          idx = smallest;
+      let expansions = 0;
+      const maxExpansions = 4096;
+
+      while (openHeap.size > 0 && expansions < maxExpansions) {
+        const curr = openHeap.pop()!;
+        expansions++;
+        if (curr.g > (gScore.get(curr.key) ?? Number.POSITIVE_INFINITY) + 1e-6) continue;
+
+        const matchedStopId = goalKeyToStopId.get(curr.key);
+        if (matchedStopId !== undefined) {
+          // Reconstruct path
+          const steps: RouteStep[] = [];
+          let cursorKey: string | null = curr.key;
+          while (cursorKey) {
+            const rec = parentMap.get(cursorKey);
+            if (!rec) break;
+            steps.push({ nodeId: rec.nodeId, travelDir: rec.travelDir });
+            cursorKey = rec.prevKey;
+          }
+          steps.reverse();
+          return {
+            targetStopId: matchedStopId,
+            steps,
+            builtAtRevision: this.topologyRevision,
+            stepIndex: 0,
+          };
         }
-      }
-      return top;
-    };
 
-    for (let i = 0; i < startDirections.length; i++) {
-      const d = startDirections[i];
-      const key = `${startNode.id}:${d}`;
-      const startPenalty = d === train.travelDir ? 0 : 15;
-      gScore.set(key, startPenalty);
-      parentMap.set(key, { prevKey: null, nodeId: startNode.id, travelDir: d });
-      pushOpen({ key, nodeId: startNode.id, travelDir: d, g: startPenalty, f: startPenalty + heuristic(startNode.id) });
-    }
+        const currNode = this.trackNodes.get(curr.nodeId);
+        if (!currNode) continue;
+        const edges = curr.travelDir === 1 ? currNode.fwdEdges : currNode.revEdges;
 
-    let expansions = 0;
-    const maxExpansions = 4096;
+        for (let e = 0; e < edges.length; e++) {
+          const edge = edges[e];
+          const nextEdgeKey = edgeStateKey(edge.toNodeId, edge.toTravelDir);
+          // Strict unpaired opposing signal no-entry barrier
+          if (this.blockedOneWayEdges.has(nextEdgeKey)) continue;
 
-    while (openHeap.length > 0 && expansions < maxExpansions) {
-      const curr = popOpen()!;
-      expansions++;
-      if (curr.g > (gScore.get(curr.key) ?? Number.POSITIVE_INFINITY) + 1e-6) continue;
+          const nextNode = this.trackNodes.get(edge.toNodeId);
+          if (!nextNode) continue;
 
-      const matchedStopId = goalKeyToStopId.get(curr.key);
-      if (matchedStopId !== undefined) {
-        // Reconstruct path
-        const steps: RouteStep[] = [];
-        let cursorKey: string | null = curr.key;
-        while (cursorKey) {
-          const rec = parentMap.get(cursorKey);
-          if (!rec) break;
-          steps.push({ nodeId: rec.nodeId, travelDir: rec.travelDir });
-          cursorKey = rec.prevKey;
-        }
-        steps.reverse();
-        return {
-          targetStopId: matchedStopId,
-          steps,
-          builtAtRevision: this.topologyRevision,
-          stepIndex: 0,
-        };
-      }
+          let edgeCost = nextNode.lengthMeters;
 
-      const currNode = this.trackNodes.get(curr.nodeId);
-      if (!currNode) continue;
-      const edges = curr.travelDir === 1 ? currNode.fwdEdges : currNode.revEdges;
-
-      for (let e = 0; e < edges.length; e++) {
-        const edge = edges[e];
-        const nextEdgeKey = edgeStateKey(edge.toNodeId, edge.toTravelDir);
-        // Strict unpaired opposing signal no-entry barrier
-        if (this.blockedOneWayEdges.has(nextEdgeKey)) continue;
-
-        const nextNode = this.trackNodes.get(edge.toNodeId);
-        if (!nextNode) continue;
-
-        let edgeCost = nextNode.lengthMeters;
-
-        // Non-target Train Stop penalty (+2000m eq.)
-        const stopsOnNext = this.stopBindingsByNodeId.get(nextNode.id);
-        if (stopsOnNext) {
-          for (let s = 0; s < stopsOnNext.length; s++) {
-            const sb = stopsOnNext[s];
-            if (sb.travelDir === edge.toTravelDir && sb.stop.name !== targetStationName) {
-              edgeCost += 2000;
+          // Non-target Train Stop penalty (+2000m eq.)
+          const stopsOnNext = this.stopBindingsByNodeId.get(nextNode.id);
+          if (stopsOnNext) {
+            for (let s = 0; s < stopsOnNext.length; s++) {
+              const sb = stopsOnNext[s];
+              if (sb.travelDir === edge.toTravelDir && sb.stop.name !== targetStationName) {
+                edgeCost += 2000;
+              }
             }
           }
-        }
 
-        // Occupied or reserved block penalty (higher when dynamically re-pathing around a blue chain signal)
-        if (nextNode.blockId > 0 && nextNode.blockId !== startNode.blockId) {
-          if (this.occupiedBlocks.has(nextNode.blockId)) {
-            edgeCost += avoidBusyExits ? 3500 : 500;
-          } else {
-            const resOwner = this.reservedBlocks.get(nextNode.blockId);
-            if (resOwner !== undefined && resOwner !== train.id) {
-              edgeCost += avoidBusyExits ? 3000 : 600;
+          // Occupied or reserved block penalty (higher when dynamically re-pathing around a blue chain signal)
+          if (nextNode.blockId > 0 && nextNode.blockId !== startNode.blockId) {
+            if (this.occupiedBlocks.has(nextNode.blockId)) {
+              edgeCost += avoidBusyExits ? 3500 : 500;
+            } else {
+              const resOwner = this.reservedBlocks.get(nextNode.blockId);
+              if (resOwner !== undefined && resOwner !== train.id) {
+                edgeCost += avoidBusyExits ? 3000 : 600;
+              }
             }
           }
-        }
 
-        // Circuit-closed or blocked red signal penalty
-        const sigBinding = this.signalByEdgeKey.get(nextEdgeKey);
-        if (sigBinding) {
-          if (sigBinding.signal.circuitClosed) {
-            edgeCost += avoidBusyExits ? 4000 : 1000;
-          } else if (avoidBusyExits && !sigBinding.signal.isChain && sigBinding.signal.color !== 'green') {
-            edgeCost += 2500;
+          // Circuit-closed or blocked red signal penalty
+          const sigBinding = this.signalByEdgeKey.get(nextEdgeKey);
+          if (sigBinding) {
+            if (sigBinding.signal.circuitClosed) {
+              edgeCost += avoidBusyExits ? 4000 : 1000;
+            } else if (avoidBusyExits && !sigBinding.signal.isChain && sigBinding.signal.color !== 'green') {
+              edgeCost += 2500;
+            }
+          }
+
+          const nextKey = `${edge.toNodeId}:${edge.toTravelDir}`;
+          const tentativeG = curr.g + edgeCost;
+          if (tentativeG < (gScore.get(nextKey) ?? Number.POSITIVE_INFINITY)) {
+            gScore.set(nextKey, tentativeG);
+            parentMap.set(nextKey, { prevKey: curr.key, nodeId: edge.toNodeId, travelDir: edge.toTravelDir });
+            const f = tentativeG + heuristic(edge.toNodeId);
+            openHeap.push(
+              {
+                key: nextKey,
+                nodeId: edge.toNodeId,
+                travelDir: edge.toTravelDir,
+                g: tentativeG,
+                f,
+              },
+              f
+            );
           }
         }
-
-        const nextKey = `${edge.toNodeId}:${edge.toTravelDir}`;
-        const tentativeG = curr.g + edgeCost;
-        if (tentativeG < (gScore.get(nextKey) ?? Number.POSITIVE_INFINITY)) {
-          gScore.set(nextKey, tentativeG);
-          parentMap.set(nextKey, { prevKey: curr.key, nodeId: edge.toNodeId, travelDir: edge.toTravelDir });
-          pushOpen({
-            key: nextKey,
-            nodeId: edge.toNodeId,
-            travelDir: edge.toTravelDir,
-            g: tentativeG,
-            f: tentativeG + heuristic(edge.toNodeId),
-          });
-        }
       }
-    }
 
-    return null;
+      return null;
+    } finally {
+      openHeap.reset();
+    }
   }
 
   private countTrainsAssignedToStop(stopId: number, excludeTrainId: number): number {

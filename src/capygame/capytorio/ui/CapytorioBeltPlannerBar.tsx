@@ -24,6 +24,10 @@ import type {
   BeltPlannerUiSnapshot,
 } from '../belt/CapytorioBeltPlannerContracts';
 import type { CapytorioSelectionShape } from '../sim/CapytorioFactoryEngine';
+import {
+  CAPYTORIO_BELT_TIER_SPECS,
+  resolveBeltTierSpecById,
+} from '../core/CapytorioBeltTiers';
 
 export interface CapytorioBeltPlannerBarProps {
   beltPlanner: BeltPlannerUiSnapshot;
@@ -52,19 +56,19 @@ export interface CapytorioBeltPlannerBarProps {
   onOpenHelp?: () => void;
 }
 
+const TIER_SHORT_CODES: readonly string[] = ['Y', 'R', 'B', 'G'];
+const TIER_COLOR_NAMES: readonly string[] = ['Yellow', 'Red', 'Blue', 'Green'];
 const TIER_OPTIONS: ReadonlyArray<{ id: BeltPlannerTierMode; label: string; title: string }> = [
   { id: 'auto', label: 'Auto', title: 'Match existing belt tier or highest in pocket' },
-  { id: 'transport_belt', label: 'Y', title: 'Yellow Transport belt (15/s, span 5)' },
-  { id: 'fast_transport_belt', label: 'R', title: 'Red Fast transport belt (30/s, span 7)' },
-  { id: 'express_transport_belt', label: 'B', title: 'Blue Express transport belt (45/s, span 9)' },
-  { id: 'turbo_transport_belt', label: 'G', title: 'Green Turbo transport belt (60/s, span 11)' },
+  ...CAPYTORIO_BELT_TIER_SPECS.map((spec) => ({
+    id: spec.beltToolId,
+    label: TIER_SHORT_CODES[spec.tierIndex],
+    title: `${TIER_COLOR_NAMES[spec.tierIndex]} ${spec.tierIndex === 0 ? 'Transport' : `${spec.displayName} transport`} belt (${spec.itemsPerSec}/s, span ${spec.maxCenterSpan})`,
+  })),
 ];
 
 function formatTierShortLabel(tier: Exclude<BeltPlannerTierMode, 'auto'>): string {
-  if (tier === 'turbo_transport_belt') return 'Turbo';
-  if (tier === 'express_transport_belt') return 'Blue';
-  if (tier === 'fast_transport_belt') return 'Red';
-  return 'Yellow';
+  return resolveBeltTierSpecById(tier).shortLabel;
 }
 
 export const CapytorioBeltPlannerBar: React.FC<CapytorioBeltPlannerBarProps> = ({

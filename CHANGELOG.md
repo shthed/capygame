@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.124.2] - 2026-12-13 ([#202](https://github.com/shthed/capygame/pull/202))
+
+- **Unified Pathfinding Queues & Conveyor Belt Tier Definitions:** Consolidated five separate A* priority queues across belt routing, hero navigation, Meadow Sausage Dog pathfinding, train routing, and the rail planner onto one shared zero-allocation heap module, and unified all Yellow, Red, Blue, and Turbo conveyor belt tier specs and underground span rules into a single canonical lookup so belt planning, smart drag, blueprints, and upgrades always agree. *(Est. ~1d by hand / ~20m AI)*
+
 ## [1.124.1] - 2026-12-13 ([#201](https://github.com/shthed/capygame/pull/201))
 
 - **Zero-Hitch Capytorio HUD & Coalesced UI Updates:** Moved live Capytorio factory snapshots onto a lightweight subscription store so the outer game shell no longer re-renders 10 times per second during active factory play, with targeted subscriptions for the Tech progress pill, Alt-Mode button, and open modals. Rapid back-to-back build, mine, and drag events now coalesce to a single UI refresh per frame and route autosave dirty-flagging cleanly through one sandbox-safe guard. *(Est. ~1.5d by hand / ~25m AI)*

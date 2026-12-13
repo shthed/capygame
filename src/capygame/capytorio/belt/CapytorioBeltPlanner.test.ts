@@ -14,6 +14,22 @@ import {
   analyzeBeltCleanupArea,
   isCleanupFindingActionable,
 } from './CapytorioBeltCleanupAnalyzer';
+import {
+  IndexedMinHeap,
+  NumericMinHeap,
+  ObjectMinHeap,
+} from '../core/CapytorioMinHeap';
+import {
+  CAPYTORIO_BELT_TIER_SPECS,
+  getBeltTierIndex,
+  getBeltTierMaxCenterSpan,
+  getBeltTierSpecById,
+  getBeltTierSpecByIndex,
+  mapTransportMachineToTierTool,
+  resolveBeltTierSpecById,
+  resolveTransportMachineToolId,
+  resolveUndergroundVariantItemId,
+} from '../core/CapytorioBeltTiers';
 
 function createCleanEngine(): CapytorioFactoryEngine {
   const engine = new CapytorioFactoryEngine();
@@ -1026,6 +1042,103 @@ test('PR 2.2 (L-11): previewBeltPlannerEndAt memoizes identical hover inputs and
     tileAz,
     'beltPlannerEndSnap.gz must stay synced with tile A after re-previewing over locked tile B'
   );
+});
+
+test('PR 3.1: CapytorioMinHeap primitives (NumericMinHeap, IndexedMinHeap, ObjectMinHeap) preserve min-order, grow, decrease-key & reset cleanly', () => {
+  // 1. NumericMinHeap: growth past initial capacity + min-order + reset reuse
+  const numHeap = new NumericMinHeap(16);
+  for (let i = 40; i >= 1; i--) {
+    numHeap.push(i * 10, (i * 17) % 41);
+  }
+  assert.equal(numHeap.size, 40);
+  let prevScore = -Infinity;
+  let poppedCount = 0;
+  while (numHeap.size > 0) {
+    const id = numHeap.pop();
+    const score = ((id / 10) * 17) % 41;
+    assert.ok(score >= prevScore, 'NumericMinHeap must pop in non-decreasing score order');
+    prevScore = score;
+    poppedCount++;
+  }
+  assert.equal(poppedCount, 40);
+  assert.equal(numHeap.pop(), -1);
+  numHeap.push(99, 5);
+  numHeap.reset();
+  assert.equal(numHeap.size, 0);
+  assert.equal(numHeap.pop(), -1);
+
+  // 2. IndexedMinHeap: in-place O(log n) decreaseKey + pushOrDecrease + reset
+  const scores = new Float32Array(32);
+  const idxHeap = new IndexedMinHeap(32, scores);
+  scores[3] = 20;
+  scores[7] = 15;
+  scores[11] = 25;
+  scores[2] = 10;
+  idxHeap.push(3);
+  idxHeap.push(7);
+  idxHeap.push(11);
+  idxHeap.push(2);
+  // Decrease cell 11 from 25 -> 1 so it must surface to root immediately
+  idxHeap.pushOrDecrease(11, true, 1);
+  assert.equal(idxHeap.pop(), 11);
+  assert.equal(idxHeap.pop(), 2);
+  idxHeap.decreaseKey(3, 5);
+  assert.equal(idxHeap.pop(), 3);
+  assert.equal(idxHeap.pop(), 7);
+  assert.equal(idxHeap.pop(), -1);
+
+  // 3. ObjectMinHeap: dynamic growth + min-order + reset reuse
+  const objHeap = new ObjectMinHeap<{ id: number; f: number }>(16);
+  for (let i = 0; i < 35; i++) {
+    const f = ((i * 29) % 35) + 0.5;
+    objHeap.push({ id: i, f }, f);
+  }
+  let prevObjF = -Infinity;
+  while (objHeap.size > 0) {
+    const top = objHeap.pop()!;
+    assert.ok(top.f >= prevObjF, 'ObjectMinHeap must pop in non-decreasing score order');
+    prevObjF = top.f;
+  }
+  assert.equal(objHeap.pop(), undefined);
+  objHeap.push({ id: 1, f: 2 }, 2);
+  objHeap.reset();
+  assert.equal(objHeap.size, 0);
+  assert.equal(objHeap.pop(), undefined);
+});
+
+test('PR 3.1 (L-20): CapytorioBeltTiers provides canonical tier specs, underground spans, and variant fallbacks', () => {
+  assert.equal(CAPYTORIO_BELT_TIER_SPECS.length, 4);
+  assert.equal(getBeltTierSpecById('unknown_item'), null);
+  assert.equal(resolveBeltTierSpecById(undefined).beltToolId, 'transport_belt');
+  assert.equal(getBeltTierSpecByIndex(-5).tierIndex, 0);
+  assert.equal(getBeltTierSpecByIndex(99).tierIndex, 3);
+
+  assert.equal(getBeltTierIndex('transport_belt'), 0);
+  assert.equal(getBeltTierIndex('fast_underground_belt'), 1);
+  assert.equal(getBeltTierIndex('express_splitter'), 2);
+  assert.equal(getBeltTierIndex('turbo_transport_belt'), 3);
+
+  assert.equal(getBeltTierMaxCenterSpan('underground_belt'), 5);
+  assert.equal(getBeltTierMaxCenterSpan('fast_transport_belt'), 7);
+  assert.equal(getBeltTierMaxCenterSpan('express_underground_belt'), 9);
+  assert.equal(getBeltTierMaxCenterSpan('turbo_splitter'), 11);
+  assert.equal(getBeltTierMaxCenterSpan(undefined), 5);
+
+  assert.equal(resolveUndergroundVariantItemId(undefined), 'underground_belt');
+  assert.equal(resolveUndergroundVariantItemId('fast_transport_belt'), 'fast_underground_belt');
+  assert.equal(resolveUndergroundVariantItemId('turbo_underground_belt'), 'turbo_underground_belt');
+
+  assert.equal(resolveTransportMachineToolId({ type: 'belt' }), 'transport_belt');
+  assert.equal(resolveTransportMachineToolId({ type: 'tunnel' }), 'underground_belt');
+  assert.equal(resolveTransportMachineToolId({ type: 'splitter' }), 'splitter');
+  assert.equal(
+    resolveTransportMachineToolId({ type: 'tunnel', variantItemId: 'express_underground_belt' }),
+    'express_underground_belt'
+  );
+
+  assert.equal(mapTransportMachineToTierTool('tunnel', 'fast_transport_belt'), 'fast_underground_belt');
+  assert.equal(mapTransportMachineToTierTool('splitter', 'turbo_transport_belt'), 'turbo_splitter');
+  assert.equal(mapTransportMachineToTierTool('belt', 'express_transport_belt'), 'express_transport_belt');
 });
 
 

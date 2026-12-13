@@ -101,6 +101,11 @@ import {
   type CapytorioPlaceableToolId,
 } from '../core/CapytorioSimConstants';
 import {
+  getBeltTierMaxCenterSpan,
+  resolveTransportMachineToolId,
+  resolveUndergroundVariantItemId,
+} from '../core/CapytorioBeltTiers';
+import {
   CAPYTORIO_ACCUMULATOR_CAPACITY_MJ,
   CAPYTORIO_BEACON_SPEC,
   CAPYTORIO_CHEST_ITEMS_PER_SLOT,
@@ -5439,7 +5444,7 @@ export class CapytorioFactoryEngine {
     dir: CapytorioDirection,
     variantItemId: CapytorioItemId
   ): { machineId: number; gx: number; gz: number; speedMetersPerSec: number } | null {
-    const maxSpan = CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[variantItemId] ?? 5;
+    const maxSpan = getBeltTierMaxCenterSpan(variantItemId);
     const dx = DIR_DX[dir];
     const dz = DIR_DZ[dir];
     // Walk upstream along (-dx, -dz) across collinear same-tier/same-direction tunnels within maxSpan
@@ -5455,7 +5460,7 @@ export class CapytorioFactoryEngine {
           prevM &&
           prevM.type === 'tunnel' &&
           prevM.dir === dir &&
-          (prevM.variantItemId ?? 'underground_belt') === variantItemId
+          resolveUndergroundVariantItemId(prevM.variantItemId) === variantItemId
         ) {
           upstreamCount++;
           curGx = prevM.gx;
@@ -5475,7 +5480,7 @@ export class CapytorioFactoryEngine {
         exitM &&
         exitM.type === 'tunnel' &&
         exitM.dir === dir &&
-        (exitM.variantItemId ?? 'underground_belt') === variantItemId
+        resolveUndergroundVariantItemId(exitM.variantItemId) === variantItemId
       ) {
         this.dogTunnelExitScratch.machineId = exitM.id;
         this.dogTunnelExitScratch.gx = exitM.gx;
@@ -9553,12 +9558,11 @@ export class CapytorioFactoryEngine {
     // regular belts between the two hoods while preserving perpendicular crossing belts and
     // Factorio belt-weaving (placing tunnels on empty tiles leaves existing middle belts alone).
     if (baseType === 'tunnel' && existingAnchor?.type === 'belt' && !this.isReplayingHistory) {
-      const maxSpan = CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[variantItemId] ?? 5;
+      const maxSpan = getBeltTierMaxCenterSpan(variantItemId);
       const fwdDx = DIR_DX[placeDir];
       const fwdDz = DIR_DZ[placeDir];
       const hasPartnerInDir = (origin: CapytorioMachine, sign: 1 | -1): boolean => {
-        const oSpan =
-          CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[origin.variantItemId ?? 'underground_belt'] ?? 5;
+        const oSpan = getBeltTierMaxCenterSpan(origin.variantItemId);
         const limit = Math.min(maxSpan, oSpan);
         for (let d = 1; d <= limit; d++) {
           const other = this.getMachineAt(
@@ -13933,7 +13937,7 @@ export class CapytorioFactoryEngine {
     dir: CapytorioDirection,
     out: CapytorioSmartPlacementPreview
   ): void {
-    const maxSpan = CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[variantId] ?? 5;
+    const maxSpan = getBeltTierMaxCenterSpan(variantId);
     const dx = DIR_DX[dir];
     const dz = DIR_DZ[dir];
     let upstreamCount = 0;
@@ -13948,7 +13952,7 @@ export class CapytorioFactoryEngine {
           prevM &&
           prevM.type === 'tunnel' &&
           prevM.dir === dir &&
-          (prevM.variantItemId ?? 'underground_belt') === variantId
+          resolveUndergroundVariantItemId(prevM.variantItemId) === variantId
         ) {
           if (upstreamCount === 0) nearestUpstream = prevM;
           upstreamCount++;
@@ -13971,7 +13975,7 @@ export class CapytorioFactoryEngine {
         nextM &&
         nextM.type === 'tunnel' &&
         nextM.dir === dir &&
-        (nextM.variantItemId ?? 'underground_belt') === variantId
+        resolveUndergroundVariantItemId(nextM.variantItemId) === variantId
       ) {
         out.tunnelRole = 'input';
         out.tunnelPartner = nextM;
@@ -14041,7 +14045,7 @@ export class CapytorioFactoryEngine {
           dir = hoveredM.dir;
         } else {
           // Check if an unpaired same-tier entrance tunnel is directly upstream within maxSpan
-          const maxSpan = CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[resolved.id] ?? 5;
+          const maxSpan = getBeltTierMaxCenterSpan(resolved.id);
           let matchedUpstreamDir: CapytorioDirection | null = null;
           let matchedDist = Infinity;
           for (let d = 0; d < 4; d++) {
@@ -14054,7 +14058,7 @@ export class CapytorioFactoryEngine {
                 candM &&
                 candM.type === 'tunnel' &&
                 candM.dir === candDir &&
-                (candM.variantItemId ?? 'underground_belt') === resolved.id
+                resolveUndergroundVariantItemId(candM.variantItemId) === resolved.id
               ) {
                 const role = this.getTunnelRole(candM);
                 const partner = this.getTunnelPartner(candM);
@@ -14228,7 +14232,7 @@ export class CapytorioFactoryEngine {
     return {
       toolId: resolved.id,
       autoCraft,
-      maxSpan: CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[resolved.id] ?? 5,
+      maxSpan: getBeltTierMaxCenterSpan(resolved.id),
       anchorEntryGx: startGx,
       anchorEntryGz: startGz,
       entryPlaced: false,
@@ -17853,8 +17857,8 @@ export class CapytorioFactoryEngine {
     const m = this.getMachineAt(gx, gz);
     if (!m || m.type !== 'tunnel') return false;
 
-    const variantKey = m.variantItemId ?? 'underground_belt';
-    const maxSpan = CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[variantKey] ?? 5;
+    const variantKey = resolveUndergroundVariantItemId(m.variantItemId);
+    const maxSpan = getBeltTierMaxCenterSpan(variantKey);
     const dx = DIR_DX[m.dir];
     const dz = DIR_DZ[m.dir];
 
@@ -17866,7 +17870,7 @@ export class CapytorioFactoryEngine {
         exitM &&
         exitM.type === 'tunnel' &&
         exitM.dir === m.dir &&
-        (exitM.variantItemId ?? 'underground_belt') === variantKey
+        resolveUndergroundVariantItemId(exitM.variantItemId) === variantKey
       ) {
         const tierMult = m.tierMult && m.tierMult > 0 ? m.tierMult : 1;
         outExit.entryId = m.id;
@@ -18612,8 +18616,8 @@ export class CapytorioFactoryEngine {
    */
   private resolveTunnelTopology(m: CapytorioMachine, topoRev: number): void {
     if (m._simTopoRev === topoRev) return;
-    const tunnelVariant = m.variantItemId ?? 'underground_belt';
-    const maxSpan = CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[tunnelVariant] ?? 5;
+    const tunnelVariant = resolveUndergroundVariantItemId(m.variantItemId);
+    const maxSpan = getBeltTierMaxCenterSpan(tunnelVariant);
     const dx = DIR_DX[m.dir];
     const dz = DIR_DZ[m.dir];
 
@@ -18629,7 +18633,7 @@ export class CapytorioFactoryEngine {
           prevM &&
           prevM.type === 'tunnel' &&
           prevM.dir === m.dir &&
-          (prevM.variantItemId ?? 'underground_belt') === tunnelVariant
+          resolveUndergroundVariantItemId(prevM.variantItemId) === tunnelVariant
         ) {
           if (upstreamCount === 0) nearestUpstream = prevM;
           upstreamCount++;
@@ -18660,7 +18664,7 @@ export class CapytorioFactoryEngine {
         exitM &&
         exitM.type === 'tunnel' &&
         exitM.dir === m.dir &&
-        (exitM.variantItemId ?? 'underground_belt') === tunnelVariant
+        resolveUndergroundVariantItemId(exitM.variantItemId) === tunnelVariant
       ) {
         exitFound = exitM;
         afterFound = this.getMachineAt(exitM.gx + dx, exitM.gz + dz) ?? null;
@@ -27464,12 +27468,7 @@ export class CapytorioFactoryEngine {
         m.type as 'belt' | 'tunnel' | 'splitter',
         targetTier
       );
-      const current = (m.variantItemId ??
-        (m.type === 'tunnel'
-          ? 'underground_belt'
-          : m.type === 'splitter'
-            ? 'splitter'
-            : 'transport_belt')) as CapytorioItemId;
+      const current = resolveTransportMachineToolId(m);
       if (current !== desired) {
         targets.push(m);
       }

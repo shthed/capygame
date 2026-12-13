@@ -1,7 +1,6 @@
 import {
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
-  CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN,
   RECIPE_BY_ID,
   getCapytorioChestSlotCount,
   getCapytorioFootprint,
@@ -12,6 +11,7 @@ import {
   type CapytorioMachineType,
   type CapytorioRecipeId,
 } from './CapytorioData';
+import { getBeltTierMaxCenterSpan } from './CapytorioBeltTiers';
 import {
   toExternalFactorioHyphenId,
   toNativeCapyId,
@@ -2482,7 +2482,7 @@ function buildFactorioBlueprintPayload(input: FactorioBlueprintEncodeInput): Fac
     const e = input.entries[i];
     const dxStep = dirDx[e.dir];
     const dzStep = dirDz[e.dir];
-    const maxSpan = CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[e.toolId] ?? 5;
+    const maxSpan = getBeltTierMaxCenterSpan(e.toolId);
     let pairedIdx = -1;
     for (let dist = 1; dist <= maxSpan; dist++) {
       const candIdx = tunnelLookup.get(`${e.dx + dxStep * dist},${e.dz + dzStep * dist}`);
