@@ -960,6 +960,74 @@ test('PR 1.3: Smart-drag respects isTunnelSpanSafe (L-7) and records undo for un
   assert.equal(engine.getMachineAt(ox + 2, oz + 4), undefined, 'Undo must cleanly revert underground smart-drag');
 });
 
+test('PR 2.2 (L-11): previewBeltPlannerEndAt memoizes identical hover inputs and invalidates on move/topology/options/pocket changes', () => {
+  const engine = createCleanEngine();
+  const { ox, oz } = findDryOrigin(engine, 20, 14);
+  engine.freeBuildMode = false;
+  engine.addPocketItem('transport_belt', 50);
+  engine.addPocketItem('underground_belt', 20);
+  engine.addPocketItem('wooden_chest', 5);
+
+  engine.setBeltPlannerMode('route');
+  assert.ok(engine.setBeltPlannerStartAt(ox + 1, oz + 2));
+
+  // 1. Identical hover queries return the exact cached preview reference (zero A* re-run)
+  const p1 = engine.previewBeltPlannerEndAt(ox + 9, oz + 2);
+  const p2 = engine.previewBeltPlannerEndAt(ox + 9, oz + 2);
+  assert.ok(p1, 'Expected a valid belt planner route preview');
+  assert.strictEqual(p1, p2, 'Repeated hover on identical tile/state must return cached preview object');
+
+  // 2. Cursor move invalidates cache and reuses module-scoped scratch buffers cleanly
+  const p3 = engine.previewBeltPlannerEndAt(ox + 9, oz + 5);
+  assert.ok(p3);
+  assert.notStrictEqual(p3, p1, 'Moving cursor to a new tile must compute a fresh preview');
+  const p3Cached = engine.previewBeltPlannerEndAt(ox + 9, oz + 5);
+  assert.strictEqual(p3, p3Cached, 'Second hover on new tile must hit cache');
+
+  // 3. Topology revision bump (placing an obstacle machine) invalidates preview cache
+  assert.equal(engine.placeMachine('wooden_chest', ox + 5, oz + 5, 0).ok, true);
+  const pAfterObstacle = engine.previewBeltPlannerEndAt(ox + 9, oz + 5);
+  assert.ok(pAfterObstacle);
+  assert.notStrictEqual(pAfterObstacle, p3, 'Topology change must invalidate belt planner hover cache');
+
+  // 4. Planner option toggle (ghost mode) invalidates cache
+  engine.setBeltPlannerOptions({ ghostMode: true });
+  const pAfterGhost = engine.previewBeltPlannerEndAt(ox + 9, oz + 5);
+  assert.ok(pAfterGhost);
+  assert.notStrictEqual(pAfterGhost, pAfterObstacle, 'Planner option change must invalidate hover cache');
+
+  // 5. Pocket belt inventory count change invalidates cache (affects ghost vs buildable cost)
+  const haveBelts = engine.getPocketItemCount('transport_belt');
+  if (haveBelts > 0) engine.consumePocketItem('transport_belt', haveBelts);
+  const pAfterPocket = engine.previewBeltPlannerEndAt(ox + 9, oz + 5);
+  assert.ok(pAfterPocket);
+  assert.notStrictEqual(pAfterPocket, pAfterGhost, 'Belt inventory change must invalidate hover cache');
+
+  // 6. Review regression: preview(A) -> lock(B) -> preview(A, allowWhileLocked=true) keeps beltPlannerEndSnap synced with A
+  const tileAx = ox + 8;
+  const tileAz = oz + 3;
+  const tileBx = ox + 10;
+  const tileBz = oz + 6;
+  const prevA = engine.previewBeltPlannerEndAt(tileAx, tileAz);
+  assert.ok(prevA);
+  const lockedB = engine.lockBeltPlannerEndAt(tileBx, tileBz);
+  assert.ok(lockedB);
+  assert.equal(engine.beltPlannerEndSnap?.gx, tileBx);
+  assert.equal(engine.beltPlannerEndSnap?.gz, tileBz);
+  const prevAAgain = engine.previewBeltPlannerEndAt(tileAx, tileAz, undefined, true);
+  assert.ok(prevAAgain);
+  assert.equal(
+    engine.beltPlannerEndSnap?.gx,
+    tileAx,
+    'beltPlannerEndSnap must stay synced with tile A after re-previewing over locked tile B'
+  );
+  assert.equal(
+    engine.beltPlannerEndSnap?.gz,
+    tileAz,
+    'beltPlannerEndSnap.gz must stay synced with tile A after re-previewing over locked tile B'
+  );
+});
+
 
 
 

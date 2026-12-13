@@ -147,6 +147,12 @@ import {
   type LongPressController,
 } from '@capytorio/ui/CapytorioLongPress';
 import { createLiveTelemetryStore, TelemetryReadout } from './TelemetryReadout';
+import {
+  createCapytorioUiStore,
+  useCapytorioSlice,
+  useCapytorioSnapshot,
+  type CapytorioUiStore,
+} from './CapytorioUiStore';
 import { CapyWebGlContextBanner } from './hud/CapyWebGlContextBanner';
 import { CapySaveConflictBanner } from './hud/CapySaveConflictBanner';
 
@@ -326,6 +332,134 @@ interface TouchDragVisualState {
   currentY: number;
 }
 
+interface CapytorioTechPillSlice {
+  activeTechIsTrigger: boolean;
+  activeTechTriggerLabel: string | null;
+  progressPct: number;
+}
+
+const selectTechPillSlice = (snap: CapytorioUiSnapshot | null): CapytorioTechPillSlice => ({
+  activeTechIsTrigger: Boolean(snap?.activeTechIsTrigger),
+  activeTechTriggerLabel: snap?.activeTechTriggerLabel ?? null,
+  progressPct: Math.round((snap?.activeTechProgress ?? 0) * 100),
+});
+
+const techPillSliceEqual = (a: CapytorioTechPillSlice, b: CapytorioTechPillSlice): boolean =>
+  a.activeTechIsTrigger === b.activeTechIsTrigger &&
+  a.activeTechTriggerLabel === b.activeTechTriggerLabel &&
+  a.progressPct === b.progressPct;
+
+const CapytorioTechPillButton: React.FC<{
+  store: CapytorioUiStore;
+  isOpen: boolean;
+  onClick: () => void;
+}> = React.memo(({ store, isOpen, onClick }) => {
+  const slice = useCapytorioSlice(store, selectTechPillSlice, techPillSliceEqual);
+  return (
+    <button
+      type="button"
+      data-testid="capytorio-drawer-tech-btn"
+      title={
+        slice.activeTechIsTrigger && slice.activeTechTriggerLabel
+          ? `Trigger Tech: ${slice.activeTechTriggerLabel}`
+          : 'Technology Research'
+      }
+      onClick={onClick}
+      className={`h-7 px-2 rounded-md border text-[11px] font-mono font-semibold flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
+        isOpen
+          ? 'bg-[#e58926] border-[#f8c173] text-[#151618]'
+          : slice.activeTechIsTrigger
+            ? 'bg-sky-950/90 hover:bg-sky-900 border-sky-400/50 text-sky-100'
+            : 'bg-zinc-950/90 hover:bg-zinc-900 border-white/15 text-zinc-100'
+      }`}
+    >
+      <span>{slice.activeTechIsTrigger ? 'Trigger' : 'Tech'}</span>
+      <span className="opacity-80 tabular-nums">{slice.progressPct}%</span>
+    </button>
+  );
+});
+
+const selectAltModeEnabled = (snap: CapytorioUiSnapshot | null): boolean =>
+  snap?.altModeEnabled ?? true;
+
+const CapytorioAltModeButton: React.FC<{
+  store: CapytorioUiStore;
+  onToggleAltMode: () => void;
+}> = React.memo(({ store, onToggleAltMode }) => {
+  const altModeEnabled = useCapytorioSlice(store, selectAltModeEnabled);
+  return (
+    <button
+      type="button"
+      data-testid="capytorio-alt-mode-btn"
+      aria-pressed={altModeEnabled}
+      title={
+        altModeEnabled
+          ? 'Alt-Mode ON — Click or press [Alt] to hide 3D recipe/filter overlays'
+          : 'Alt-Mode OFF — Click or press [Alt] to show 3D recipe/filter overlays'
+      }
+      onClick={onToggleAltMode}
+      className={`h-8 px-2 rounded-lg border text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+        altModeEnabled
+          ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+          : 'bg-zinc-900/90 hover:bg-zinc-800 border-white/10 text-zinc-300'
+      }`}
+    >
+      <Eye className="w-3.5 h-3.5 shrink-0" />
+      <span className="truncate">Alt-Mode</span>
+    </button>
+  );
+});
+
+type LazyPediaModalProps = Omit<React.ComponentProps<typeof LazyCapytorioPediaView>, 'snap'> & {
+  store: CapytorioUiStore;
+  isCapytorioGame: boolean;
+};
+
+const CapytorioPediaSnapshotBridge: React.FC<LazyPediaModalProps> = React.memo(
+  ({ store, isCapytorioGame, ...rest }) => {
+    const snap = useCapytorioSnapshot(isCapytorioGame ? store : null, null);
+    return <LazyCapytorioPediaView {...rest} snap={isCapytorioGame ? snap : null} />;
+  }
+);
+
+interface CapytorioSettingsSlice {
+  altModeEnabled: boolean;
+  mapPreset: NonNullable<CapytorioUiSnapshot['mapGen']>['preset'] | undefined;
+  mapSeed: number | undefined;
+}
+
+const selectSettingsSlice = (snap: CapytorioUiSnapshot | null): CapytorioSettingsSlice => ({
+  altModeEnabled: snap?.altModeEnabled ?? true,
+  mapPreset: snap?.mapGen?.preset,
+  mapSeed: snap?.mapGen?.seed,
+});
+
+const settingsSliceEqual = (a: CapytorioSettingsSlice, b: CapytorioSettingsSlice): boolean =>
+  a.altModeEnabled === b.altModeEnabled &&
+  a.mapPreset === b.mapPreset &&
+  a.mapSeed === b.mapSeed;
+
+type LazySettingsModalBridgeProps = Omit<
+  React.ComponentProps<typeof LazyCapySettingsModal>,
+  'capytorioAltModeEnabled' | 'capytorioMapPreset' | 'capytorioMapSeed'
+> & {
+  store: CapytorioUiStore;
+};
+
+const CapytorioSettingsSnapshotBridge: React.FC<LazySettingsModalBridgeProps> = React.memo(
+  ({ store, ...rest }) => {
+    const slice = useCapytorioSlice(store, selectSettingsSlice, settingsSliceEqual);
+    return (
+      <LazyCapySettingsModal
+        {...rest}
+        capytorioAltModeEnabled={slice.altModeEnabled}
+        capytorioMapPreset={slice.mapPreset}
+        capytorioMapSeed={slice.mapSeed}
+      />
+    );
+  }
+);
+
 export const CapyGameView: React.FC = () => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const managerRef = useRef<PlayStyleManager | null>(null);
@@ -405,9 +539,18 @@ export const CapyGameView: React.FC = () => {
   const [activeTab, setActiveTab] = useState<DockTab>(
     () => initialWindowState?.dockTab ?? 'modes'
   );
-  const [capytorioSnap, setCapytorioSnap] = useState<CapytorioUiSnapshot | null>(null);
+  const [capytorioUiStore] = useState<CapytorioUiStore>(() => createCapytorioUiStore(null));
+  const [hasCapytorioSnap, setHasCapytorioSnap] = useState<boolean>(false);
   const capytorioSnapRef = useRef<CapytorioUiSnapshot | null>(null);
-  capytorioSnapRef.current = capytorioSnap;
+  const publishCapytorioSnap = useCallback(
+    (next: CapytorioUiSnapshot | null) => {
+      capytorioSnapRef.current = next;
+      capytorioUiStore.publish(next);
+      const nextHas = next !== null;
+      setHasCapytorioSnap((prev) => (prev === nextHas ? prev : nextHas));
+    },
+    [capytorioUiStore]
+  );
   const [capytorioDrawerTab, setCapytorioDrawerTab] = useState<CapytorioDrawerTab>(
     () => initialWindowState?.capytorioDrawerTab ?? 'none'
   );
@@ -928,7 +1071,7 @@ export const CapyGameView: React.FC = () => {
   // Re-inspect a persisted Capytorio tile once the factory snapshot becomes available
   useEffect(() => {
     const pending = pendingRestoredInspectTileRef.current;
-    if (!pending || !capytorioSnap || !managerRef.current) return;
+    if (!pending || !hasCapytorioSnap || !managerRef.current) return;
     pendingRestoredInspectTileRef.current = null;
     if (capytorioDrawerTabRef.current === 'inspect') {
       const restored = managerRef.current.inspectCapytorioTileAt(pending.gx, pending.gz);
@@ -936,12 +1079,26 @@ export const CapyGameView: React.FC = () => {
         setCapytorioDrawerTab('none');
       }
     }
-  }, [capytorioSnap]);
+  }, [hasCapytorioSnap]);
 
   const skipWindowStatePersistRef = useRef<boolean>(false);
   const flushWindowUiStateRef = useRef<() => void>(() => {});
-  const inspectedTileGx = capytorioSnap?.inspectedTile?.gx ?? null;
-  const inspectedTileGz = capytorioSnap?.inspectedTile?.gz ?? null;
+  const [inspectedTileCoords, setInspectedTileCoords] = useState<{
+    gx: number | null;
+    gz: number | null;
+  }>({ gx: null, gz: null });
+  useEffect(() => {
+    const sync = () => {
+      const tile = capytorioUiStore.getSnapshot()?.inspectedTile ?? null;
+      const gx = tile?.gx ?? null;
+      const gz = tile?.gz ?? null;
+      setInspectedTileCoords((prev) => (prev.gx === gx && prev.gz === gz ? prev : { gx, gz }));
+    };
+    sync();
+    return capytorioUiStore.subscribe(sync);
+  }, [capytorioUiStore]);
+  const inspectedTileGx = inspectedTileCoords.gx;
+  const inspectedTileGz = inspectedTileCoords.gz;
 
   const persistCurrentWindowUiState = useCallback(() => {
     if (skipWindowStatePersistRef.current) return;
@@ -3035,7 +3192,7 @@ export const CapyGameView: React.FC = () => {
         void managerRef.current.ensureCapytorioLoaded().then(() => {
           if (cancelled || !managerRef.current) return;
           const snap = managerRef.current.getCapytorioSnapshot();
-          if (snap) setCapytorioSnap(snap);
+          if (snap) publishCapytorioSnap(snap);
         });
       }
     });
@@ -3251,7 +3408,7 @@ export const CapyGameView: React.FC = () => {
           }
         },
         onCapytorioChange: (snap: CapytorioUiSnapshot) => {
-          setCapytorioSnap(snap);
+          publishCapytorioSnap(snap);
         },
         onCapytorioFactorySaved: (serialized, immediate = false) => {
           const baseStats = ProgressionService.loadStats();
@@ -3363,7 +3520,7 @@ export const CapyGameView: React.FC = () => {
       setUniverseScale(manager.getUniverseScaleTelemetry());
       setGpuTelemetry(manager.getGpuEngineTelemetry());
       setPerfLog(manager.getPerformanceLogSnapshot());
-      setCapytorioSnap(manager.getCapytorioSnapshot());
+      publishCapytorioSnap(manager.getCapytorioSnapshot());
 
       const initialHash = readCurrentWindowHashRoute();
       if (initialHash?.kind === 'simlab') {
@@ -4653,7 +4810,7 @@ export const CapyGameView: React.FC = () => {
           void mgr.ensureCapytorioLoaded().then(() => {
             if (cancelled || !managerRef.current) return;
             const snap = managerRef.current.getCapytorioSnapshot();
-            if (snap) setCapytorioSnap(snap);
+            if (snap) publishCapytorioSnap(snap);
           });
         }
         syncUrlHash(true);
@@ -4763,16 +4920,26 @@ export const CapyGameView: React.FC = () => {
   }, [allFeaturesUnlocked]);
 
   useEffect(() => {
-    if (capytorioSnap?.clipboard.toolState === 'off' && capytorioClipboardMoveMode) {
-      setCapytorioClipboardMoveMode(false);
-    }
-  }, [capytorioSnap?.clipboard.toolState, capytorioClipboardMoveMode]);
+    if (!capytorioClipboardMoveMode) return;
+    const sync = () => {
+      if (capytorioUiStore.getSnapshot()?.clipboard.toolState === 'off') {
+        setCapytorioClipboardMoveMode(false);
+      }
+    };
+    sync();
+    return capytorioUiStore.subscribe(sync);
+  }, [capytorioUiStore, capytorioClipboardMoveMode]);
 
   useEffect(() => {
-    if (!capytorioSnap?.entitySettingsClipboard && capytorioPasteConfigMode) {
-      setCapytorioPasteConfigMode(false);
-    }
-  }, [capytorioSnap?.entitySettingsClipboard, capytorioPasteConfigMode]);
+    if (!capytorioPasteConfigMode) return;
+    const sync = () => {
+      if (!capytorioUiStore.getSnapshot()?.entitySettingsClipboard) {
+        setCapytorioPasteConfigMode(false);
+      }
+    };
+    sync();
+    return capytorioUiStore.subscribe(sync);
+  }, [capytorioUiStore, capytorioPasteConfigMode]);
 
   useEffect(() => {
     const ctrl = createLongPressController({
@@ -7027,7 +7194,7 @@ export const CapyGameView: React.FC = () => {
       if (managerRef.current) {
         setGpuTelemetry(managerRef.current.getGpuEngineTelemetry());
         const snap = managerRef.current.getCapytorioSnapshot();
-        if (snap) setCapytorioSnap(snap);
+        if (snap) publishCapytorioSnap(snap);
       }
       showToast(toastMsg);
     },
@@ -7341,27 +7508,36 @@ export const CapyGameView: React.FC = () => {
   }, [gameSettings.capytorioFreeBuildMode]);
 
   useEffect(() => {
-    if (activeGame !== 'capytorio' || !capytorioSnap) {
+    if (activeGame !== 'capytorio') {
       analyticsPrevMachineCountRef.current = null;
       return;
     }
-    const nextCount = capytorioSnap.machineCount;
-    const prevCount = analyticsPrevMachineCountRef.current;
-    analyticsPrevMachineCountRef.current = nextCount;
-    if (prevCount === null || nextCount === prevCount) return;
-    if (starterTutorialSnap?.status === 'running') return;
-    const delta = nextCount - prevCount;
-    if (nextCount === 0 && prevCount > 10) return;
-    if (Math.abs(delta) > 250) return;
-    const toolSlug = capytorioSnap.selectedTool || (delta > 0 ? 'machine' : 'demolish');
-    accumulateGameCounter(
-      'building_action',
-      delta > 0 ? 'capytorio_place' : 'capytorio_demolish',
-      toolSlug,
-      Math.abs(delta),
-      { valuePrimary: nextCount }
-    );
-  }, [activeGame, capytorioSnap, starterTutorialSnap?.status]);
+    const handleSnapshot = () => {
+      const snap = capytorioUiStore.getSnapshot();
+      if (!snap) {
+        analyticsPrevMachineCountRef.current = null;
+        return;
+      }
+      const nextCount = snap.machineCount;
+      const prevCount = analyticsPrevMachineCountRef.current;
+      analyticsPrevMachineCountRef.current = nextCount;
+      if (prevCount === null || nextCount === prevCount) return;
+      if (starterTutorialSnap?.status === 'running') return;
+      const delta = nextCount - prevCount;
+      if (nextCount === 0 && prevCount > 10) return;
+      if (Math.abs(delta) > 250) return;
+      const toolSlug = snap.selectedTool || (delta > 0 ? 'machine' : 'demolish');
+      accumulateGameCounter(
+        'building_action',
+        delta > 0 ? 'capytorio_place' : 'capytorio_demolish',
+        toolSlug,
+        Math.abs(delta),
+        { valuePrimary: nextCount }
+      );
+    };
+    handleSnapshot();
+    return capytorioUiStore.subscribe(handleSnapshot);
+  }, [activeGame, capytorioUiStore, starterTutorialSnap?.status]);
 
   useEffect(() => {
     const nextCount = stats.buildings.length;
@@ -8230,7 +8406,7 @@ export const CapyGameView: React.FC = () => {
           className="flex items-center gap-1.5 shrink-0 pointer-events-auto"
         >
           {isCapytorioGame &&
-            capytorioSnap &&
+            hasCapytorioSnap &&
             !webglError &&
             !isSettingsOpen &&
             !isPediaOpen &&
@@ -8238,32 +8414,15 @@ export const CapyGameView: React.FC = () => {
             !isTermsOpen &&
             !isFeedbackOpen &&
             !isJsonEditorOpen && (
-              <button
-                type="button"
-                data-testid="capytorio-drawer-tech-btn"
-                title={
-                  capytorioSnap.activeTechIsTrigger && capytorioSnap.activeTechTriggerLabel
-                    ? `Trigger Tech: ${capytorioSnap.activeTechTriggerLabel}`
-                    : 'Technology Research'
-                }
+              <CapytorioTechPillButton
+                store={capytorioUiStore}
+                isOpen={capytorioDrawerTab === 'tech'}
                 onClick={() => {
                   AudioService.playCapytorioUiClick('tool');
                   setIsTopBarVisible(false);
                   setCapytorioDrawerTab((prev) => (prev === 'tech' ? 'none' : 'tech'));
                 }}
-                className={`h-7 px-2 rounded-md border text-[11px] font-mono font-semibold flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap transition-colors ${
-                  capytorioDrawerTab === 'tech'
-                    ? 'bg-[#e58926] border-[#f8c173] text-[#151618]'
-                    : capytorioSnap.activeTechIsTrigger
-                      ? 'bg-sky-950/90 hover:bg-sky-900 border-sky-400/50 text-sky-100'
-                      : 'bg-zinc-950/90 hover:bg-zinc-900 border-white/15 text-zinc-100'
-                }`}
-              >
-                <span>{capytorioSnap.activeTechIsTrigger ? 'Trigger' : 'Tech'}</span>
-                <span className="opacity-80 tabular-nums">
-                  {Math.round(capytorioSnap.activeTechProgress * 100)}%
-                </span>
-              </button>
+              />
             )}
 
           {isAdvancedMode && gameSettings.showFpsButton !== false && (
@@ -8331,7 +8490,7 @@ export const CapyGameView: React.FC = () => {
           )}
 
           {isCapytorioGame &&
-          capytorioSnap &&
+          hasCapytorioSnap &&
           !webglError &&
           !isSettingsOpen &&
           !isPediaOpen &&
@@ -8347,11 +8506,12 @@ export const CapyGameView: React.FC = () => {
               onClick={() => {
                 AudioService.playCapytorioUiClick('tool');
                 setIsTopBarVisible(false);
+                const liveSnap = capytorioUiStore.getSnapshot();
                 const target = resolveContextualHelpPediaTarget({
                   drawerTab: capytorioDrawerTab,
                   activeDrawerPediaEntryId: activeDrawerPediaEntryIdRef.current,
-                  inspectedMachine: capytorioSnap?.inspectedMachine ?? null,
-                  inspectedTile: capytorioSnap?.inspectedTile ?? null,
+                  inspectedMachine: liveSnap?.inspectedMachine ?? null,
+                  inspectedTile: liveSnap?.inspectedTile ?? null,
                   fallbackEntryId: CAPYPEDIA_ABOUT_ENTRY_ID,
                   fallbackContextInfo: null,
                 });
@@ -8539,7 +8699,7 @@ export const CapyGameView: React.FC = () => {
                 <span>{isFullscreen ? 'Window' : 'Full'}</span>
               </button>
 
-              {isCapytorioGame && !universeScale.active && capytorioSnap && (
+              {isCapytorioGame && !universeScale.active && hasCapytorioSnap && (
                 <>
                   <button
                     type="button"
@@ -8557,25 +8717,10 @@ export const CapyGameView: React.FC = () => {
                     <span className="truncate">World Gen</span>
                   </button>
 
-                  <button
-                    type="button"
-                    data-testid="capytorio-alt-mode-btn"
-                    aria-pressed={capytorioSnap.altModeEnabled}
-                    title={
-                      capytorioSnap.altModeEnabled
-                        ? 'Alt-Mode ON — Click or press [Alt] to hide 3D recipe/filter overlays'
-                        : 'Alt-Mode OFF — Click or press [Alt] to show 3D recipe/filter overlays'
-                    }
-                    onClick={capytorioHudActions.onToggleAltMode}
-                    className={`h-8 px-2 rounded-lg border text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                      capytorioSnap.altModeEnabled
-                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
-                        : 'bg-zinc-900/90 hover:bg-zinc-800 border-white/10 text-zinc-300'
-                    }`}
-                  >
-                    <Eye className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">Alt-Mode</span>
-                  </button>
+                  <CapytorioAltModeButton
+                    store={capytorioUiStore}
+                    onToggleAltMode={capytorioHudActions.onToggleAltMode}
+                  />
                 </>
               )}
             </div>
@@ -9357,10 +9502,10 @@ export const CapyGameView: React.FC = () => {
         !isTermsOpen &&
         !isFeedbackOpen &&
         !isJsonEditorOpen &&
-        capytorioSnap && (
+        hasCapytorioSnap && (
           <Suspense fallback={null}>
             <LazyCapytorioHud
-              snap={capytorioSnap}
+              capytorioUiStore={capytorioUiStore}
               isTopBarVisible={false}
               telemetryStore={telemetryStore}
               isPaused={isGamePaused}
@@ -9478,12 +9623,13 @@ export const CapyGameView: React.FC = () => {
           className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-zinc-950/85"
         >
           <Suspense fallback={null}>
-            <LazyCapytorioPediaView
+            <CapytorioPediaSnapshotBridge
+              store={capytorioUiStore}
+              isCapytorioGame={isCapytorioGame}
               entryId={capytorioPediaEntryId}
               initialCategoryFilter={capytorioPediaCategory}
               onCategoryFilterChange={setCapytorioPediaCategory}
               contextInfo={capytorioPediaContextInfo}
-              snap={isCapytorioGame ? capytorioSnap : null}
               luaCatalogInfo={luaCatalogInfo}
               searchFocusNonce={pediaSearchFocusNonce}
               isCapytorioMode={isCapytorioGame}
@@ -9522,7 +9668,8 @@ export const CapyGameView: React.FC = () => {
       {/* SETTINGS MODAL (Lazily Loaded) */}
       {isSettingsOpen && (
         <Suspense fallback={null}>
-          <LazyCapySettingsModal
+          <CapytorioSettingsSnapshotBridge
+            store={capytorioUiStore}
             stats={stats}
             isAdvancedMode={isAdvancedMode}
             gameSettings={gameSettings}
@@ -9537,9 +9684,6 @@ export const CapyGameView: React.FC = () => {
             savePortabilityFeedback={savePortabilityFeedback}
             initialTab={settingsInitialTab}
             onTabChange={setSettingsInitialTab}
-            capytorioAltModeEnabled={capytorioSnap?.altModeEnabled ?? true}
-            capytorioMapPreset={capytorioSnap?.mapGen?.preset}
-            capytorioMapSeed={capytorioSnap?.mapGen?.seed}
             onClose={() => setIsSettingsOpen(false)}
             onUpdateGameSettings={updateGameSettings}
             onSwitchToBasicMode={() => {

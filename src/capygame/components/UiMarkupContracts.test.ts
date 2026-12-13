@@ -7,6 +7,10 @@ import {
   TelemetryReadout,
   createLiveTelemetryStore,
 } from './TelemetryReadout';
+import {
+  createCapytorioSliceGetter,
+  createCapytorioUiStore,
+} from './CapytorioUiStore';
 import { CapyOrgansMenu } from './CapyOrgansMenu';
 import { ANATOMY_SUBSYSTEM_SPECS } from '../engine/physics/CapyAnatomyExplorerMath';
 import { CapytorioVictoryBanner } from '../capytorio/ui/CapytorioVictoryBanner';
@@ -1179,6 +1183,138 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
     assert.ok(html.includes('data-testid="start-tutorial-capytorio_starter_autopilot"'));
     assert.ok(html.includes('data-testid="start-tutorial-capytorio_lava_world_autopilot"'));
     assert.ok(html.includes('data-testid="start-tutorial-capytorio_bio_world_autopilot"'));
+  });
+});
+
+describe('UiMarkupContracts — CapytorioUiStore (U-2)', () => {
+  it('short-circuits identical publishes, caches unchanged derived slices, and renders CapytorioHud from store', () => {
+    const engine = new CapytorioFactoryEngine();
+    engine.resetToBlankStarterField();
+    const snapA = engine.getUiSnapshot();
+    const store = createCapytorioUiStore(snapA);
+
+    let notifications = 0;
+    const unsub = store.subscribe(() => {
+      notifications++;
+    });
+
+    // Identical reference publish is a no-op
+    store.publish(snapA);
+    assert.equal(notifications, 0, 'Publishing the exact same snapshot ref must not notify');
+
+    // Derived slice getter preserves referential stability when slice fields stay identical
+    const getTechSlice = createCapytorioSliceGetter(
+      store,
+      (s) => ({
+        isTrigger: Boolean(s?.activeTechIsTrigger),
+        pct: Math.round((s?.activeTechProgress ?? 0) * 100),
+      }),
+      (a, b) => a.isTrigger === b.isTrigger && a.pct === b.pct
+    );
+    const slice1 = getTechSlice();
+    const snapB = { ...snapA, machineCount: snapA.machineCount + 1 };
+    store.publish(snapB);
+    assert.equal(notifications, 1);
+    const slice2 = getTechSlice();
+    assert.strictEqual(
+      slice2,
+      slice1,
+      'Unchanged slice fields across new snapshot references must preserve referential stability'
+    );
+
+    // Changing a watched slice field produces a new slice object
+    const snapC = { ...snapB, activeTechProgress: 0.42 };
+    store.publish(snapC);
+    const slice3 = getTechSlice();
+    assert.notStrictEqual(slice3, slice1);
+    assert.equal(slice3.pct, 42);
+    unsub();
+
+    // Store-backed CapytorioHud renders cleanly without legacy snap prop
+    const asyncImportNoop = async () => ({
+      ok: false,
+      kind: 'blueprint' as const,
+      label: '',
+      blueprints: [],
+      importedEntityCount: 0,
+      skippedEntities: [],
+      skippedTotalCount: 0,
+      addedIds: [],
+    });
+    const asyncExportNoop = async () => ({
+      ok: false,
+      label: '',
+      encoded: '',
+      entityCount: 0,
+    });
+    const asyncBookExportNoop = async () => ({
+      ok: false,
+      label: '',
+      encoded: '',
+      blueprintCount: 0,
+      entityCount: 0,
+    });
+    const storeHtml = renderToStaticMarkup(
+      React.createElement(CapytorioHud, {
+        capytorioUiStore: store,
+        isTopBarVisible: true,
+        onToggleTopBar: noop,
+        onOpenSettings: noop,
+        pointerHoverActive: false,
+        drawerTab: 'none',
+        setDrawerTab: noop,
+        craftGroup: 'logistics',
+        setCraftGroup: noop,
+        selectedCraftRecipeId: 'transport_belt',
+        setSelectedCraftRecipeId: noop,
+        luaCatalogInfo: getCapytorioLuaCatalogInfo(),
+        setLuaCatalogInfo: noop,
+        onOpenPedia: noop,
+        onSelectTool: noop,
+        onMineTileAt: noop,
+        onInspectTileAt: noop,
+        onClearInspection: noop,
+        onDemolishMachineAt: noop,
+        onMoveMachineAt: noop,
+        onRotateDir: noop,
+        onFlipBlueprintH: noop,
+        onFlipBlueprintV: noop,
+        onActivateLastBlueprint: noop,
+        onSelectBlueprint: noop,
+        onDeleteBlueprint: noop,
+        onClearBlueprintLibrary: noop,
+        onBuildSampleStarterMall: noop,
+        onImportFactorioString: asyncImportNoop,
+        onExportBlueprintString: asyncExportNoop,
+        onExportFactoryString: asyncExportNoop,
+        onExportBlueprintBookString: asyncBookExportNoop,
+        onSetClipboardMode: noop,
+        onClearClipboard: noop,
+        onPlaceBlueprint: noop,
+        onUndoCut: noop,
+        onUndoAction: noop,
+        onRedoAction: noop,
+        onCollectAllOutputs: noop,
+        onFeedScience: noop,
+        onLaunchRocket: noop,
+        onCraftRecipe: noop,
+        onCancelCraftQueueItem: noop,
+        onSelectTech: noop,
+        onFuelGenerator: noop,
+        onInsertInputs: noop,
+        onTakeOutputs: noop,
+        onRotateMachineAt: noop,
+        onSelectAssemblerRecipe: noop,
+        onToggleAltMode: noop,
+        onCopyEntitySettings: noop,
+        onPasteEntitySettings: noop,
+        onSetSplitterConfig: noop,
+        onSetInserterConfig: noop,
+        onSetChestSlotLimit: noop,
+        showToast: noop,
+      })
+    );
+    assert.ok(storeHtml.length > 0, 'CapytorioHud must render markup when provided capytorioUiStore');
   });
 });
 
