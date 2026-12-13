@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.122.4] - 2026-12-13
+
+- **Faster Megabase Conveyor Belts & Zero-Stutter Factory Editing:** Upgraded Capytorio's belt simulation so curved conveyor chains reuse their compiled transport buffers without rebuilding from scratch, placing or removing walls, poles, or assemblers skips belt topology rebuilds completely, belt edits only recompile the local connected belt neighborhood instead of the whole map, open-ended belts with item spilling stay on the fast O(1) belt stepper without falling back to per-tile sorting, and clean belt lines skip per-item scans each tick. *(Est. ~2d by hand / ~35m AI)*
+- **Smoother Power Grids, Sleeping Machines, Quality Keys & Hero Pathfinding:** Replaced the electric grid's full machine-to-pole scan with a pooled spatial grid for faster power rebuilds on large bases, eliminated per-tick key string allocations for quality-tiered items and perishable containers, removed per-craft closures in assemblers, optimized sleeping machine wake checks so idle electric inserters and buffered machines skip redundant scans, and accelerated long-range Capybara obstacle path smoothing from quadratic to logarithmic line-of-sight search. *(Est. ~1.5d by hand / ~25m AI)*
+
 ## [1.122.3] - 2026-12-13 ([#197](https://github.com/shthed/capygame/pull/197))
 
 - **True Factorio-Parity Power Switches & Persistent Copper Wires:** Upgraded electric grids so copper wires connect once when placing electric poles (up to 5 nearby poles) and persist cleanly across reloads—manually cutting a copper wire now stays cut instead of snapping back on the next tick. Power Switches now model separate left and right copper terminals that bridge only when the switch is closed and never auto-wire across an open breaker, so nearby poles just 2–4 tiles apart stay completely isolated until you close the switch. *(Est. ~2d by hand / ~35m AI)*

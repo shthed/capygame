@@ -305,3 +305,96 @@ test('Gap-encoded TransportLine never double-advances gapped trailing item when 
     `Gapped trailing item2 must NEVER double-advance beyond 1*stepM (got deltaProg=${steelDelta.toFixed(5)}, max=${maxAllowedDeltaProg.toFixed(5)})`
   );
 });
+
+test('PR 2.1: Curved belt lines reuse warm GapTransportLineState (NEW-4) and incremental belt rebuild skips untouched lines (S-6)', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+  engine.useGapEncodedBelts = true;
+
+  // Build an L-shaped curved belt line (East into North corner)
+  engine.placeMachine('transport_belt', 10, 0, 1);
+  engine.placeMachine('transport_belt', 11, 0, 1);
+  engine.placeMachine('transport_belt', 12, 0, 0);
+  engine.placeMachine('transport_belt', 12, -1, 0);
+  // Build a second completely separate belt line far away
+  engine.placeMachine('transport_belt', 25, 0, 1);
+  engine.placeMachine('transport_belt', 26, 0, 1);
+  engine.step(0.05);
+
+  const lines0 = engine.getBeltTransportLines();
+  const curvedBefore = lines0.find((l) => l.tiles.some((t) => t.gx === 12 && t.gz === -1))!;
+  const farBefore = lines0.find((l) => l.tiles.some((t) => t.gx === 26 && t.gz === 0))!;
+  assert.ok(curvedBefore && farBefore);
+  assert.equal(curvedBefore.gap.isUniformStraight, false, 'L-shaped belt must be non-straight');
+  assert.equal(curvedBefore.gap.uniformDir, -1, 'Curved line must report uniformDir = -1 (NEW-4)');
+  const curvedGapRef = curvedBefore.gap;
+  const farLineRef = farBefore;
+
+  // Placing and removing a non-belt machine must NOT trigger any belt transport line rebuild
+  const wallRes = engine.placeMachine('stone_wall', 40, 40, 0);
+  assert.equal(wallRes.ok, true);
+  engine.step(0.05);
+  assert.equal(engine.getBeltTransportLines().includes(farLineRef), true);
+  assert.equal(
+    engine.getBeltTransportLines().find((l) => l.tiles.some((t) => t.gx === 12 && t.gz === -1))?.gap,
+    curvedGapRef,
+    'Placing non-belt machine must keep curved GapTransportLineState intact'
+  );
+  engine.demolishAt(40, 40);
+  engine.step(0.05);
+  assert.equal(
+    engine.getBeltTransportLines().find((l) => l.tiles.some((t) => t.gx === 12 && t.gz === -1))?.gap,
+    curvedGapRef,
+    'Demolishing non-belt machine must keep curved GapTransportLineState intact (S-6)'
+  );
+
+  // Extending the far line incrementally must NOT disturb the curved line reference
+  engine.placeMachine('transport_belt', 27, 0, 1);
+  engine.step(0.05);
+  const curvedAfterInc = engine.getBeltTransportLines().find((l) => l.tiles.some((t) => t.gx === 12 && t.gz === -1))!;
+  assert.equal(curvedAfterInc.gap, curvedGapRef, 'Incremental edit on far belt must leave curved line untouched');
+
+  // Even a full rebuild (triggered via tunnel placement elsewhere) must warm-reuse the curved line's GapTransportLineState!
+  engine.placeMachine('underground_belt', 35, 10, 1);
+  engine.step(0.05);
+  const curvedAfterFull = engine.getBeltTransportLines().find((l) => l.tiles.some((t) => t.gx === 12 && t.gz === -1))!;
+  assert.equal(
+    curvedAfterFull.gap,
+    curvedGapRef,
+    'Full rebuild must warm-reuse curved GapTransportLineState without reallocating Float64Arrays (NEW-4)'
+  );
+});
+
+test('PR 2.1: Open-ended belt spilling runs inside gap-encoded lane stepper without legacy fallback (S-17)', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+  engine.useGapEncodedBelts = true;
+  engine.beltEndSpillEnabled = true;
+  engine.sleepWakeEnabled = false;
+
+  const b0 = engine.placeMachine('transport_belt', 8, 0, 1).machine!;
+  const b1 = engine.placeMachine('transport_belt', 9, 0, 1).machine!;
+  b0.beltItems.push({ item: 'iron_plate', lane: 0, progress: 0.7 });
+  b1.beltItems.push({ item: 'copper_plate', lane: 0, progress: 0.92 });
+  engine.markBeltTileExternallyMutated(b0);
+  engine.markBeltTileExternallyMutated(b1);
+
+  for (let i = 0; i < 60; i++) {
+    engine.step(0.05);
+  }
+  assert.ok(
+    engine.spilledItems.some((sp) => sp.item === 'copper_plate') &&
+      engine.spilledItems.some((sp) => sp.item === 'iron_plate'),
+    'Open-ended belt items must spill off the end smoothly under gap-encoded mode'
+  );
+  assert.equal(b0.beltItems.length + b1.beltItems.length, 0, 'Spilled items must be removed from belt tiles');
+  const line = engine.getBeltTransportLines().find((l) => l.tiles.includes(b1))!;
+  assert.equal(
+    line.gap.dirtyFromExternal,
+    false,
+    'Gap-encoded open-ended spill must NOT force legacy fallback (dirtyFromExternal stays false)'
+  );
+});
+

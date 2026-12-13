@@ -302,8 +302,29 @@ export function computeAutoCopperWireTargets(
     });
   }
 
-  // Build existing copper adjacency + UF components across electric poles
+  // Fast-path AABB + distance pre-filter before allocating UF/adjacency structures (L-10)
   const count = endpoints.length;
+  const candidates: Array<{ idx: number; distSq: number }> = [];
+  for (let j = 0; j < count; j++) {
+    if (j === newIdx) continue;
+    const ep = endpoints[j];
+    const maxReach =
+      ep.nodeId === CAPYTORIO_LANDING_PAD_NODE_ID
+        ? ep.maxWireDistance
+        : Math.min(newReach, ep.maxWireDistance);
+    const dx = newCx - ep.cx;
+    if (dx > maxReach + 1e-4 || dx < -(maxReach + 1e-4)) continue;
+    const dz = newCz - ep.cz;
+    if (dz > maxReach + 1e-4 || dz < -(maxReach + 1e-4)) continue;
+    const distSq = dx * dx + dz * dz;
+    if (distSq <= maxReach * maxReach + 1e-6) {
+      candidates.push({ idx: j, distSq });
+    }
+  }
+  if (candidates.length === 0) return [];
+  candidates.sort((a, b) => a.distSq - b.distSq);
+
+  // Build existing copper adjacency + UF components across electric poles
   const uf = new Int32Array(count);
   const adj: number[][] = new Array(count);
   for (let i = 0; i < count; i++) {
@@ -338,24 +359,6 @@ export function computeAutoCopperWireTargets(
     }
     ufUnion(ia, ib);
   }
-
-  // Collect in-reach candidates sorted by distance ascending
-  const candidates: Array<{ idx: number; distSq: number }> = [];
-  for (let j = 0; j < count; j++) {
-    if (j === newIdx) continue;
-    const ep = endpoints[j];
-    const maxReach =
-      ep.nodeId === CAPYTORIO_LANDING_PAD_NODE_ID
-        ? ep.maxWireDistance
-        : Math.min(newReach, ep.maxWireDistance);
-    const dx = newCx - ep.cx;
-    const dz = newCz - ep.cz;
-    const distSq = dx * dx + dz * dz;
-    if (distSq <= maxReach * maxReach + 1e-6) {
-      candidates.push({ idx: j, distSq });
-    }
-  }
-  candidates.sort((a, b) => a.distSq - b.distSq);
 
   const selectedIds: number[] = [];
   const adjNew = adj[newIdx];
@@ -407,6 +410,8 @@ export class CapytorioElectricNetwork {
   private readonly wireEdgeIdxAScratch: number[] = [];
   private readonly candidatesScratch: WireCandidate[] = [];
   private readonly machineNetworkCandidatesScratch: number[] = [];
+  private readonly supplySpatialGrid = new Map<number, number[]>();
+  private readonly supplyCellPool: number[][] = [];
 
   /** Global aggregate metrics for HUD/telemetry summary (derived from Landing Pad / active networks). */
   public summarySupplyMw: number = CAPYTORIO_LANDING_PAD_POWER_MW;
@@ -763,7 +768,36 @@ export class CapytorioElectricNetwork {
       edge.networkId = nodeA ? nodeA.networkId : 1;
     }
 
-    // 5. Assign every machine (consumers, generators, solar, accumulators, poles, switches) to its covering network
+    // 5. Build pooled 16-tile spatial hash grid over pole supply bounds (L-10) for O(1)-amortized coverage lookup
+    const CELL_SHIFT = 4; // 16-tile cells
+    for (const bucket of this.supplySpatialGrid.values()) {
+      bucket.length = 0;
+      this.supplyCellPool.push(bucket);
+    }
+    this.supplySpatialGrid.clear();
+
+    for (let p = 0; p < n; p++) {
+      const node = this.nodes[p];
+      if (node.supplyAreaDistance <= 0) continue;
+      const cx0 = Math.floor(node.minSupplyGx) >> CELL_SHIFT;
+      const cx1 = Math.floor(node.maxSupplyGx) >> CELL_SHIFT;
+      const cz0 = Math.floor(node.minSupplyGz) >> CELL_SHIFT;
+      const cz1 = Math.floor(node.maxSupplyGz) >> CELL_SHIFT;
+      for (let cx = cx0; cx <= cx1; cx++) {
+        const keyBase = (cx + 32768) * 65536;
+        for (let cz = cz0; cz <= cz1; cz++) {
+          const cellKey = keyBase + (cz + 32768);
+          let bucket = this.supplySpatialGrid.get(cellKey);
+          if (!bucket) {
+            bucket = this.supplyCellPool.pop() ?? [];
+            this.supplySpatialGrid.set(cellKey, bucket);
+          }
+          bucket.push(p);
+        }
+      }
+    }
+
+    // 6. Assign every machine (consumers, generators, solar, accumulators, poles, switches) to its covering network
     for (let i = 0; i < machines.length; i++) {
       const m = machines[i];
       if (isCapytorioElectricPoleVariant(m.variantItemId) || m.variantItemId === 'power_switch') {
@@ -782,41 +816,48 @@ export class CapytorioElectricNetwork {
       }
 
       const fp = getCapytorioFootprint(m.type, m.variantItemId, m.dir);
-      this.machineNetworkCandidatesScratch.length = 0;
-      for (let p = 0; p < n; p++) {
-        const node = this.nodes[p];
-        if (node.supplyAreaDistance <= 0) continue;
-        if (
-          doesFootprintOverlapSupplyBounds(
-            m.gx,
-            m.gz,
-            fp.width,
-            fp.height,
-            node.minSupplyGx,
-            node.maxSupplyGx,
-            node.minSupplyGz,
-            node.maxSupplyGz
-          )
-        ) {
-          if (!this.machineNetworkCandidatesScratch.includes(node.networkId)) {
-            this.machineNetworkCandidatesScratch.push(node.networkId);
+      const mCx0 = Math.floor(m.gx) >> CELL_SHIFT;
+      const mCx1 = Math.floor(m.gx + fp.width - 1) >> CELL_SHIFT;
+      const mCz0 = Math.floor(m.gz) >> CELL_SHIFT;
+      const mCz1 = Math.floor(m.gz + fp.height - 1) >> CELL_SHIFT;
+
+      // Prefer Landing Pad network (1) if covered by multiple networks, otherwise lowest networkId
+      let chosenNetId = 0;
+      for (let cx = mCx0; cx <= mCx1; cx++) {
+        const keyBase = (cx + 32768) * 65536;
+        for (let cz = mCz0; cz <= mCz1; cz++) {
+          const bucket = this.supplySpatialGrid.get(keyBase + (cz + 32768));
+          if (!bucket) continue;
+          for (let b = 0; b < bucket.length; b++) {
+            const node = this.nodes[bucket[b]];
+            if (chosenNetId !== 0 && node.networkId >= chosenNetId) continue;
+            if (
+              doesFootprintOverlapSupplyBounds(
+                m.gx,
+                m.gz,
+                fp.width,
+                fp.height,
+                node.minSupplyGx,
+                node.maxSupplyGx,
+                node.minSupplyGz,
+                node.maxSupplyGz
+              )
+            ) {
+              chosenNetId = node.networkId;
+              if (chosenNetId === 1) break;
+            }
           }
+          if (chosenNetId === 1) break;
         }
+        if (chosenNetId === 1) break;
       }
 
-      if (this.machineNetworkCandidatesScratch.length === 0) {
+      if (chosenNetId === 0) {
         m.powerNetworkId = 0;
         m.powerSatisfaction01 = needsPower ? 0 : 1;
         continue;
       }
 
-      // Prefer the Landing Pad network (1) if covered by multiple networks, otherwise lowest networkId
-      let chosenNetId = this.machineNetworkCandidatesScratch[0];
-      for (let c = 1; c < this.machineNetworkCandidatesScratch.length; c++) {
-        if (this.machineNetworkCandidatesScratch[c] < chosenNetId) {
-          chosenNetId = this.machineNetworkCandidatesScratch[c];
-        }
-      }
       m.powerNetworkId = chosenNetId;
       const rt = this.networkById.get(chosenNetId);
       if (!rt) continue;

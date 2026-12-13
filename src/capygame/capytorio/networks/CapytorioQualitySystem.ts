@@ -157,16 +157,37 @@ export function getMaxUnlockedQuality(unlockedTechs: ReadonlySet<string>): Capyt
   return 'normal';
 }
 
+const QUALITY_KEY_CACHE_UNCOMMON = new Map<string, string>();
+const QUALITY_KEY_CACHE_RARE = new Map<string, string>();
+const QUALITY_KEY_CACHE_EPIC = new Map<string, string>();
+const QUALITY_KEY_CACHE_LEGENDARY = new Map<string, string>();
+
 /**
  * Encodes an `(itemId, quality)` pair into a compact string key.
  * Normal quality returns the bare `itemId` for 100% zero-overhead backward compatibility.
+ * Non-normal keys are memoized per quality tier to eliminate hot-path template allocations (S-9).
  */
 export function encodeQualityItemKey(
   itemId: CapytorioItemId,
   quality?: CapytorioQualityId | null
 ): string {
-  const q = normalizeCapytorioQuality(quality);
-  return q === 'normal' ? itemId : `${itemId}@${q}`;
+  if (!quality || quality === 'normal') return itemId;
+  let cache: Map<string, string> | null = null;
+  if (quality === 'uncommon') cache = QUALITY_KEY_CACHE_UNCOMMON;
+  else if (quality === 'rare') cache = QUALITY_KEY_CACHE_RARE;
+  else if (quality === 'epic') cache = QUALITY_KEY_CACHE_EPIC;
+  else if (quality === 'legendary') cache = QUALITY_KEY_CACHE_LEGENDARY;
+  else {
+    const q = normalizeCapytorioQuality(quality);
+    if (q === 'normal') return itemId;
+    return encodeQualityItemKey(itemId, q);
+  }
+  let cached = cache.get(itemId);
+  if (cached === undefined) {
+    cached = `${itemId}@${quality}`;
+    cache.set(itemId, cached);
+  }
+  return cached;
 }
 
 export interface DecodedQualityItemKey {

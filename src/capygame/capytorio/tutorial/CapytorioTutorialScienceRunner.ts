@@ -2117,6 +2117,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         for (let bi = m.beltItems.length - 1; bi >= 1; bi--) {
           if (m.beltItems[bi].item === rawItem) {
             m.beltItems.splice(bi, 1);
+            this.engine.markBeltTileExternallyMutated(m);
             this.engine.addPocketItem(rawItem, 1);
             this.rawWaitElapsedSec = 0;
             if (this.engine.getPocketItemCount(rawItem) >= shortfall) {
