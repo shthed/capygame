@@ -3529,6 +3529,18 @@ export function getCapytorioSmeltSpec(itemId: CapytorioItemId): CapytorioSmeltSp
   return _smeltableMap.get(itemId);
 }
 
+export function getDefaultAssemblerRecipeId(): CapytorioRecipeId {
+  const ironGear = RECIPE_BY_ID.get('iron_gear_wheel');
+  if (ironGear && ironGear.station === 'assembler' && ironGear.unlockedByDefault) {
+    return ironGear.id;
+  }
+  for (let i = 0; i < CAPYTORIO_RECIPES.length; i++) {
+    const r = CAPYTORIO_RECIPES[i];
+    if (r.station === 'assembler' && r.unlockedByDefault) return r.id;
+  }
+  return CAPYTORIO_RECIPES[0]?.id ?? 'iron_gear_wheel';
+}
+
 export function isCapytorioCatalogHydrated(): boolean {
   return catalogHydrated;
 }
