@@ -4435,8 +4435,11 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     }
   }
 
-  public hasAnyStationaryArtilleryWagon(): boolean {
-    return this.cargoHandler.hasAnyStationaryArtilleryWagon();
+  public hasAnyStationaryArtilleryWagon(
+    freeBuild = false,
+    isCarReady?: (carId: number) => boolean
+  ): boolean {
+    return this.cargoHandler.hasAnyStationaryArtilleryWagon(freeBuild, isCarReady);
   }
 
   public findReadyArtilleryWagonInRange(

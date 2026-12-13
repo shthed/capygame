@@ -2,7 +2,6 @@
  * Rail Planner, Ghost Rail Manager, and Intelligent Belt Planner controller façade
  * extracted from CapytorioPlayController.
  */
-import * as THREE from 'three';
 import { AudioService } from '../../services/AudioService';
 import type {
   BeltNetworkScope,

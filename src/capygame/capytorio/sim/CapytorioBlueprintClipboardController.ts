@@ -3,7 +3,6 @@
  * box/lasso selection, undo/redo batches, and tiled blueprint stamp-drag controller
  * extracted from CapytorioPlayController.
  */
-import * as THREE from 'three';
 import { AudioService } from '../../services/AudioService';
 import type { CapytorioMachineType } from '../core/CapytorioData';
 import type {
@@ -27,12 +26,6 @@ import type {
   LockedRailGhostOriginState,
   RailPlannerAnchorState,
 } from './CapytorioRailAndBeltPlannerController';
-
-const _raycaster = new THREE.Raycaster();
-const _capyGroundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-const _capyGroundHit = new THREE.Vector3();
-const _capyPointerNdc = new THREE.Vector2();
-const _selectionViewProjMat = new THREE.Matrix4();
 
 export interface CapytorioBlueprintClipboardHost {
   readonly host: CapytorioHostBridge;
