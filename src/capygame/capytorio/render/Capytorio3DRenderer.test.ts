@@ -615,10 +615,16 @@ test('Capytorio3DRenderer.dispose() disposes every InstancedMesh GPU buffer and 
   );
   assert.equal(renderer.root.children.length, 0, 'Capytorio3DRenderer.root cleared after dispose');
 
-  const hudSrc = fs.readFileSync(
-    path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioHud.tsx'),
-    'utf8'
-  );
+  const hudSrc =
+    fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioHud.tsx'),
+      'utf8'
+    ) +
+    '\n' +
+    fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioMachineInspectorModal.tsx'),
+      'utf8'
+    );
   assert.ok(
     hudSrc.includes('{Math.round(inspectedTile.machine.integrity ?? 100)}%'),
     'CapytorioHud renders machine.integrity directly on 0..100 scale'

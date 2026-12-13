@@ -376,11 +376,16 @@ test('CapytorioInventoryCraftDrawer UI guard: unified single inventory, no Machi
     'Empty-state Show All Recipes button must stay hidden during zero-match Crafting searches'
   );
 
-  const hudPath = path.resolve(
-    process.cwd(),
-    'src/capygame/capytorio/ui/CapytorioHud.tsx'
-  );
-  const hudSrc = fs.readFileSync(hudPath, 'utf8');
+  const hudSrc =
+    fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioHud.tsx'),
+      'utf8'
+    ) +
+    '\n' +
+    fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioMachineInspectorModal.tsx'),
+      'utf8'
+    );
   assert.ok(
     hudSrc.includes('snap.freeBuildMode && (chestPocketShowAll || Boolean(needle))'),
     'Chest pocket search in Free Build Mode must expand across All Free items whenever a search query is non-empty'
@@ -1015,10 +1020,16 @@ test('hasInspectModalDetails blocks bare terrain modals and Assembler Recipe pic
   assert.equal(hasInspectModalDetails({ tree: { name: 'Grove Tree' } }), true);
   assert.equal(hasInspectModalDetails({ spilledTotalCount: 2 }), true);
 
-  const hudSrc = fs.readFileSync(
-    path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioHud.tsx'),
-    'utf8'
-  );
+  const hudSrc =
+    fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioHud.tsx'),
+      'utf8'
+    ) +
+    '\n' +
+    fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioMachineInspectorModal.tsx'),
+      'utf8'
+    );
   const quickbarSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioQuickbar.tsx'),
     'utf8'
@@ -1115,14 +1126,26 @@ test('Free Build Mode unlocks zero-ingredient crafting counts, filterCraftCatalo
   assert.ok(drawerSrc.includes('capytorio-inv-pin-quickbar'));
   assert.ok(quickbarSrc.includes('capytorio-quickbar-free-badge'));
 
-  const hudSrc = fs.readFileSync(
-    path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioHud.tsx'),
-    'utf8'
-  );
-  const infoPanelSrc = fs.readFileSync(
-    path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioEntityInfoPanel.tsx'),
-    'utf8'
-  );
+  const hudSrc =
+    fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioHud.tsx'),
+      'utf8'
+    ) +
+    '\n' +
+    fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioMachineInspectorModal.tsx'),
+      'utf8'
+    );
+  const infoPanelSrc =
+    fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioEntityInfoPanel.tsx'),
+      'utf8'
+    ) +
+    '\n' +
+    fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioEntityInfoFluidChestSection.tsx'),
+      'utf8'
+    );
   assert.ok(hudSrc.includes('capytorio-chest-put-selected'));
   assert.ok(!hudSrc.includes('capytorio-chest-deposit-quickbar'));
   assert.ok(hudSrc.includes('capytorio-chest-pocket-toggle'));
@@ -1138,14 +1161,31 @@ test('Free Build Mode unlocks zero-ingredient crafting counts, filterCraftCatalo
 
 test('Task 4 & Task 5: Move-to-ghost wiring, standard-size EntityInfoPanel icon buttons, UI/Text scale sliders, and distortion-free CSS variables', () => {
   const root = process.cwd();
-  const infoPanelSrc = fs.readFileSync(
-    path.resolve(root, 'src/capygame/capytorio/ui/CapytorioEntityInfoPanel.tsx'),
-    'utf8'
-  );
-  const hudSrc = fs.readFileSync(
-    path.resolve(root, 'src/capygame/capytorio/ui/CapytorioHud.tsx'),
-    'utf8'
-  );
+  const infoPanelSrc =
+    fs.readFileSync(
+      path.resolve(root, 'src/capygame/capytorio/ui/CapytorioEntityInfoPanel.tsx'),
+      'utf8'
+    ) +
+    '\n' +
+    fs.readFileSync(
+      path.resolve(root, 'src/capygame/capytorio/ui/CapytorioEntityInfoBeltSection.tsx'),
+      'utf8'
+    ) +
+    '\n' +
+    fs.readFileSync(
+      path.resolve(root, 'src/capygame/capytorio/ui/CapytorioEntityInfoFluidChestSection.tsx'),
+      'utf8'
+    );
+  const hudSrc =
+    fs.readFileSync(
+      path.resolve(root, 'src/capygame/capytorio/ui/CapytorioHud.tsx'),
+      'utf8'
+    ) +
+    '\n' +
+    fs.readFileSync(
+      path.resolve(root, 'src/capygame/capytorio/ui/CapytorioMachineInspectorModal.tsx'),
+      'utf8'
+    );
   const gameViewSrc = fs.readFileSync(
     path.resolve(root, 'src/capygame/components/CapyGameView.tsx'),
     'utf8'
@@ -1614,10 +1654,16 @@ test('buildAssemblerCraftingFlowSlots maps recipe ingredients, leftover buffers,
 });
 
 test('CapytorioHud assembler inspector wires tap-through capture guard, top Factorio recipe overview, and Change recipe gate', () => {
-  const hudSrc = fs.readFileSync(
-    path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioHud.tsx'),
-    'utf8'
-  );
+  const hudSrc =
+    fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioHud.tsx'),
+      'utf8'
+    ) +
+    '\n' +
+    fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioMachineInspectorModal.tsx'),
+      'utf8'
+    );
 
   // 1. Capture-phase ghost-click guard on inspector dialog
   assert.match(

@@ -23,6 +23,12 @@ import { SimLabDirectorBar } from '../capytorio/simlab/ui/SimLabDirectorBar';
 import type { SimLabPlaybackSnapshot } from '../capytorio/simlab/SimLabPlaybackController';
 import { CapytorioFactoryEngine } from '../capytorio/sim/CapytorioFactoryEngine';
 import { CapytorioHud } from '../capytorio/ui/CapytorioHud';
+import { CapytorioMachineInspectorModal } from '../capytorio/ui/CapytorioMachineInspectorModal';
+import { CapytorioCraftingQueueStrip } from '../capytorio/ui/CapytorioCraftingQueueStrip';
+import {
+  CapytorioClipboardSubBar,
+  isClipboardSliceEqual,
+} from '../capytorio/ui/CapytorioClipboardSubBar';
 import { CapytorioPediaView } from '../capytorio/ui/CapytorioPediaView';
 import { CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID } from '../capytorio/core/CapytorioPedia';
 import {
@@ -430,88 +436,33 @@ describe('UiMarkupContracts — CapytorioHud Assembling Machine Inspector', () =
     const snap = engine.getUiSnapshot();
     assert.equal(snap.inspectedMachine?.type, 'assembler');
 
-    const asyncImportNoop = async () => ({
-      ok: false,
-      kind: 'blueprint' as const,
-      label: '',
-      blueprints: [],
-      importedEntityCount: 0,
-      skippedEntities: [],
-      skippedTotalCount: 0,
-      addedIds: [],
-    });
-    const asyncExportNoop = async () => ({
-      ok: false,
-      label: '',
-      encoded: '',
-      entityCount: 0,
-    });
-    const asyncBookExportNoop = async () => ({
-      ok: false,
-      label: '',
-      encoded: '',
-      blueprintCount: 0,
-      entityCount: 0,
-    });
-
     const html = renderToStaticMarkup(
-      React.createElement(CapytorioHud, {
+      React.createElement(CapytorioMachineInspectorModal, {
         snap,
-        isTopBarVisible: true,
-        onToggleTopBar: noop,
-        onOpenSettings: noop,
-        pointerHoverActive: false,
         drawerTab: 'inspect',
         setDrawerTab: noop,
-        craftGroup: 'logistics',
-        setCraftGroup: noop,
-        selectedCraftRecipeId: 'transport_belt',
-        setSelectedCraftRecipeId: noop,
         luaCatalogInfo: getCapytorioLuaCatalogInfo(),
-        setLuaCatalogInfo: noop,
+        inspectTapGuardRef: { current: { armed: false, openedAtMs: 0, hoverSuppressed: false } },
+        assemblerSearchInputRef: { current: null },
+        showSlotTooltip: noop,
+        hideSlotTooltip: noop,
+        handlePlaceMoreBuilding: noop,
+        handleCraftMoreBuilding: noop,
         onOpenPedia: noop,
         onSelectTool: noop,
         onMineTileAt: noop,
-        onInspectTileAt: noop,
-        onClearInspection: noop,
-        onDemolishMachineAt: noop,
         onMoveMachineAt: noop,
-        onRotateDir: noop,
-        onFlipBlueprintH: noop,
-        onFlipBlueprintV: noop,
-        onActivateLastBlueprint: noop,
-        onSelectBlueprint: noop,
-        onDeleteBlueprint: noop,
-        onClearBlueprintLibrary: noop,
-        onBuildSampleStarterMall: noop,
-        onImportFactorioString: asyncImportNoop,
-        onExportBlueprintString: asyncExportNoop,
-        onExportFactoryString: asyncExportNoop,
-        onExportBlueprintBookString: asyncBookExportNoop,
-        onSetClipboardMode: noop,
-        onClearClipboard: noop,
-        onPlaceBlueprint: noop,
-        onUndoCut: noop,
-        onUndoAction: noop,
-        onRedoAction: noop,
         onCollectAllOutputs: noop,
-        onFeedScience: noop,
-        onLaunchRocket: noop,
-        onCraftRecipe: noop,
-        onCancelCraftQueueItem: noop,
-        onSelectTech: noop,
         onFuelGenerator: noop,
         onInsertInputs: noop,
         onTakeOutputs: noop,
         onRotateMachineAt: noop,
         onSelectAssemblerRecipe: noop,
-        onToggleAltMode: noop,
         onCopyEntitySettings: noop,
         onPasteEntitySettings: noop,
         onSetSplitterConfig: noop,
         onSetInserterConfig: noop,
         onSetChestSlotLimit: noop,
-        showToast: noop,
       })
     );
 
@@ -1316,7 +1267,171 @@ describe('UiMarkupContracts — CapytorioUiStore (U-2)', () => {
     );
     assert.ok(storeHtml.length > 0, 'CapytorioHud must render markup when provided capytorioUiStore');
   });
+
+  it('CapytorioCraftingQueueStrip and CapytorioClipboardSubBar subscribe cleanly via capytorioUiStore slices', () => {
+    const engine = new CapytorioFactoryEngine();
+    engine.resetToBlankStarterField();
+    const baseSnap = engine.getUiSnapshot();
+    const store = createCapytorioUiStore({
+      ...baseSnap,
+      craftingQueue: [
+        {
+          uid: 7,
+          kind: 'recipe',
+          resultId: 'transport_belt',
+          resultName: 'Transport belt',
+          remainingCount: 2,
+          batchesRemaining: 1,
+          progress: 0.5,
+          isIntermediate: false,
+        },
+      ],
+      clipboard: {
+        ...baseSnap.clipboard,
+        toolState: 'paste',
+        count: 4,
+        previewCount: 4,
+        libraryCount: 2,
+      },
+    });
+
+    const queueHtml = renderToStaticMarkup(
+      React.createElement(CapytorioCraftingQueueStrip, {
+        capytorioUiStore: store,
+        onCancelCraftQueueItem: noop,
+        showSlotTooltip: noop,
+        hideSlotTooltip: noop,
+      })
+    );
+    assert.ok(
+      queueHtml.includes('data-testid="capytorio-craft-queue"'),
+      'CapytorioCraftingQueueStrip must render craft queue bar when queue has items'
+    );
+    assert.ok(
+      queueHtml.includes('data-testid="capytorio-craft-queue-item-transport_belt"'),
+      'CapytorioCraftingQueueStrip must render queued item slot from store slice'
+    );
+
+    const emptyQueueStore = createCapytorioUiStore({
+      ...baseSnap,
+      craftingQueue: [],
+    });
+    const emptyQueueHtml = renderToStaticMarkup(
+      React.createElement(CapytorioCraftingQueueStrip, {
+        capytorioUiStore: emptyQueueStore,
+        onCancelCraftQueueItem: noop,
+        showSlotTooltip: noop,
+        hideSlotTooltip: noop,
+      })
+    );
+    assert.equal(emptyQueueHtml, '', 'CapytorioCraftingQueueStrip must render empty when queue is empty');
+
+    const clipHtml = renderToStaticMarkup(
+      React.createElement(CapytorioClipboardSubBar, {
+        capytorioUiStore: store,
+        visible: true,
+        onSetClipboardMode: noop,
+        onClearClipboard: noop,
+        onRotateDir: noop,
+        onFlipBlueprintH: noop,
+        onFlipBlueprintV: noop,
+        onPlaceBlueprint: noop,
+        onUndoCut: noop,
+        onActivateLastBlueprint: noop,
+        onOpenBlueprintLibrary: noop,
+      })
+    );
+    assert.ok(
+      clipHtml.includes('data-testid="capytorio-clipboard-bar"'),
+      'CapytorioClipboardSubBar must render active clipboard bar from store slice'
+    );
+    assert.ok(
+      clipHtml.includes('data-testid="capytorio-blueprint-library-btn"'),
+      'CapytorioClipboardSubBar must expose blueprint library button'
+    );
+
+    // Value equality for freshly-cloned 10 Hz pasteAnchor / deconstructFilters
+    const sliceA = {
+      clipboard: {
+        ...baseSnap.clipboard,
+        toolState: 'paste' as const,
+        pasteAnchor: { gx: 10, gz: -4 },
+        deconstructFilters: { buildings: true, trees: true, groundItems: false },
+      },
+      beltPlannerMode: 'off' as const,
+    };
+    const sliceB = {
+      clipboard: {
+        ...baseSnap.clipboard,
+        toolState: 'paste' as const,
+        pasteAnchor: { gx: 10, gz: -4 },
+        deconstructFilters: { buildings: true, trees: true, groundItems: false },
+      },
+      beltPlannerMode: 'off' as const,
+    };
+    assert.equal(
+      isClipboardSliceEqual(sliceA, sliceB),
+      true,
+      'isClipboardSliceEqual must return true when pasteAnchor and deconstructFilters are freshly cloned with identical values'
+    );
+    assert.equal(
+      isClipboardSliceEqual(sliceA, {
+        ...sliceB,
+        clipboard: { ...sliceB.clipboard, pasteAnchor: { gx: 11, gz: -4 } },
+      }),
+      false,
+      'isClipboardSliceEqual must detect pasteAnchor coordinate changes'
+    );
+    assert.equal(
+      isClipboardSliceEqual(sliceA, {
+        ...sliceB,
+        clipboard: {
+          ...sliceB.clipboard,
+          deconstructFilters: { buildings: false, trees: true, groundItems: false },
+        },
+      }),
+      false,
+      'isClipboardSliceEqual must detect deconstructFilters flag changes'
+    );
+
+    // Legacy fallbackSnap mode when capytorioUiStore is null
+    const fallbackSnap = store.getSnapshot();
+    const fallbackQueueHtml = renderToStaticMarkup(
+      React.createElement(CapytorioCraftingQueueStrip, {
+        capytorioUiStore: null,
+        snap: fallbackSnap,
+        onCancelCraftQueueItem: noop,
+        showSlotTooltip: noop,
+        hideSlotTooltip: noop,
+      })
+    );
+    assert.ok(
+      fallbackQueueHtml.includes('data-testid="capytorio-craft-queue"'),
+      'CapytorioCraftingQueueStrip must render cleanly via fallbackSnap when store is null'
+    );
+    const fallbackClipHtml = renderToStaticMarkup(
+      React.createElement(CapytorioClipboardSubBar, {
+        capytorioUiStore: null,
+        snap: fallbackSnap,
+        visible: true,
+        onSetClipboardMode: noop,
+        onClearClipboard: noop,
+        onRotateDir: noop,
+        onFlipBlueprintH: noop,
+        onFlipBlueprintV: noop,
+        onPlaceBlueprint: noop,
+        onUndoCut: noop,
+        onActivateLastBlueprint: noop,
+        onOpenBlueprintLibrary: noop,
+      })
+    );
+    assert.ok(
+      fallbackClipHtml.includes('data-testid="capytorio-clipboard-bar"'),
+      'CapytorioClipboardSubBar must render cleanly via fallbackSnap when store is null'
+    );
+  });
 });
+
 
 
 

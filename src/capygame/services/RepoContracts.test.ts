@@ -2655,7 +2655,7 @@ test('Capytorio HUD layout, control wiring, touch action pills, and drawer scrol
     'src/capygame/capytorio/ui/CapytorioPediaView.tsx',
     'src/capygame/capytorio/ui/CapytorioMapSearchPanel.tsx',
     'src/capygame/capytorio/ui/CapytorioWorldGenDrawer.tsx',
-    'src/capygame/capytorio/ui/CapytorioHud.tsx',
+    'src/capygame/capytorio/ui/CapytorioMachineInspectorModal.tsx',
   ];
   for (const rel of scrollCheckedFiles) {
     const src = fs.readFileSync(path.resolve(root, rel), 'utf8');

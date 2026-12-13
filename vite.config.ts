@@ -207,9 +207,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.124.4';
+      : '1.124.5';
   } catch {
-    return '1.124.4';
+    return '1.124.5';
   }
 })();
 
@@ -534,6 +534,9 @@ export default defineConfig(({ command }) => {
             !norm.includes('/src/capygame/capytorio/CapytorioStateGuard.ts') &&
             !norm.includes('/src/capygame/capytorio/CapytorioModuleLoader.ts') &&
             !norm.includes('/src/capygame/capytorio/ui/CapytorioEntityInfoPanel.tsx') &&
+            !norm.includes('/src/capygame/capytorio/ui/CapytorioEntityInfoBeltSection.tsx') &&
+            !norm.includes('/src/capygame/capytorio/ui/CapytorioEntityInfoFluidChestSection.tsx') &&
+            !norm.includes('/src/capygame/capytorio/ui/CapytorioMachineInspectorModal.tsx') &&
             !norm.includes('/src/capygame/capytorio/ui/CapytorioCircuitConfigSection.tsx') &&
             !norm.includes('/src/capygame/capytorio/ui/CapytorioPediaView.tsx') &&
             !norm.includes('/src/capygame/capytorio/ui/CapytorioWorldGenDrawer.tsx') &&
