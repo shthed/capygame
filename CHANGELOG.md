@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.122.0] - 2026-12-13
+## [1.122.0] - 2026-12-13 ([#194](https://github.com/shthed/capygame/pull/194))
 
 - **Deterministic Factory Simulation & Upgraded Capytorio Save Format (v2):** Upgraded Capytorio's factory simulation so quality upgrades, productivity bonuses, mining drill depletion, and probabilistic recipes run from a persisted per-planet random sequence with exact mid-craft progress and consistent machine update order across reloads. Because this clean v2 save format adds first-class per-planet time, crafting progress, and deterministic simulation state, older v1 Capytorio factory saves start fresh while your Infinite Zoom, Forest Games, and Settings progress remain intact. See [Capytorio Reference](./CAPYTORIO.md) for details. *(Est. ~2d by hand / ~35m AI)*
 - **Independent Day/Night Cycles Across Background Planets:** Fixed an issue where off-world planets running in the background could copy your active planet's time of day or stay frozen at a single sun level. Every planet in the CapySol system now advances its own authentic solar cycle independently whether you are on another world or aboard an orbital Space Platform. *(Est. ~1d by hand / ~20m AI)*
