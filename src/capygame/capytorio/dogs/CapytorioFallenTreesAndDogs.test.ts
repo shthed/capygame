@@ -3054,5 +3054,36 @@ test('Phase 4 Audit 2: SausageDogSystem detach dirty flag, full-pool releaseTire
   const scratch = createCirclePushScratch();
   assert.equal(engine.resolveFallenTreePush(20, 20.5, 0.7, 0, 1.5, scratch), true);
   assert.equal(engine.resolveFallenTreePush(80, 80, 0.7, 0, 1.5, scratch), false);
+
+  // 5. Hydrating a snapshot with the exact same fallen-tree count at different coordinates
+  // must invalidate fallenTreeSpatialGrid so settled logs at the new locations collide immediately
+  const relocatedEngine = new CapytorioFactoryEngine();
+  relocatedEngine.resetToBlankStarterField();
+  relocatedEngine.fallenTrees.push(
+    { ...engine.fallenTrees[0], uid: 601, lx: 100, lz: 100 },
+    { ...engine.fallenTrees[1], uid: 602, lx: 260, lz: 260 }
+  );
+  const relocatedSave = relocatedEngine.serialize();
+  engine.hydrate(relocatedSave);
+  assert.equal(
+    engine.resolveFallenTreePush(100, 100.5, 0.7, 0, 1.5, scratch),
+    true,
+    'hydrate() must invalidate fallenTreeSpatialGrid even when fallenTrees.length is unchanged'
+  );
+  assert.equal(
+    engine.resolveFallenTreePush(20, 20.5, 0.7, 0, 1.5, scratch),
+    false,
+    'hydrate() must clear old fallenTreeSpatialGrid entries'
+  );
+  const relocatedSurface = relocatedEngine.serializeSurface();
+  relocatedSurface.fallenTrees = (relocatedSurface.fallenTrees ?? []).map((ft, idx) =>
+    idx === 0 ? { ...ft, lx: 140, lz: 140 } : ft
+  );
+  engine.hydrateSurface(relocatedSurface);
+  assert.equal(
+    engine.resolveFallenTreePush(140, 140.5, 0.7, 0, 1.5, scratch),
+    true,
+    'hydrateSurface() must invalidate fallenTreeSpatialGrid even when fallenTrees.length is unchanged'
+  );
 });
 

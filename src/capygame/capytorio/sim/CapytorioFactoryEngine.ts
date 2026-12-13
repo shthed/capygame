@@ -22229,6 +22229,9 @@ export class CapytorioFactoryEngine {
     this.dirtyBeltSeedTiles.clear();
     this.dirtyBeltSeedLines.clear();
     this.spilledSpatialGridDirty = true;
+    this.fallenTreeSpatialGrid.clear();
+    this.fallenTreeSpatialGridDirty = true;
+    this.fallenTreeSpatialGridCount = 0;
     this.lastBeltJamCount = 0;
     this.pollutionGrid.reset();
     this.pollutionUnits = 0;
@@ -22239,6 +22242,7 @@ export class CapytorioFactoryEngine {
     this.hasAnyOverclockedMachine = false;
     hydrateCapytorioSurfaceSnapshot(this.serializerHost, raw);
     this.spilledSpatialGridDirty = true;
+    this.fallenTreeSpatialGridDirty = true;
   }
 
   public serialize(): CapytorioSaveEnvelope {
@@ -22257,6 +22261,9 @@ export class CapytorioFactoryEngine {
     this.dirtyBeltSeedTiles.clear();
     this.dirtyBeltSeedLines.clear();
     this.spilledSpatialGridDirty = true;
+    this.fallenTreeSpatialGrid.clear();
+    this.fallenTreeSpatialGridDirty = true;
+    this.fallenTreeSpatialGridCount = 0;
     this.lastBeltJamCount = 0;
     this.pollutionGrid.reset();
     this.statsHistory.reset();
@@ -22268,6 +22275,7 @@ export class CapytorioFactoryEngine {
     this.hasAnyOverclockedMachine = false;
     hydrateCapytorioEngineState(this.serializerHost, raw);
     this.spilledSpatialGridDirty = true;
+    this.fallenTreeSpatialGridDirty = true;
   }
 }
 
