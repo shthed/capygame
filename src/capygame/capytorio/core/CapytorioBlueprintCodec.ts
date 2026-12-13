@@ -854,13 +854,66 @@ interface FactorioRootPayload {
   blueprint_book?: FactorioRawBlueprintBook;
 }
 
+const FACTORIO_20_EXCLUSIVE_ENTITY_NAMES = new Set<string>([
+  'elevated-straight-rail',
+  'elevated-half-diagonal-rail',
+  'elevated-curved-rail-a',
+  'elevated-curved-rail-b',
+  'half-diagonal-rail',
+  'curved-rail-a',
+  'curved-rail-b',
+  'rail-ramp',
+  'rail-support',
+  'selector-combinator',
+  'display-panel',
+  'foundry',
+  'electromagnetic-plant',
+  'biochamber',
+  'cryogenic-plant',
+  'recycler',
+  'big-mining-drill',
+  'turbo-transport-belt',
+  'turbo-underground-belt',
+  'turbo-splitter',
+  'stack-inserter',
+  'heating-tower',
+  'fusion-reactor',
+  'fusion-generator',
+  'agricultural-tower',
+  'biolab',
+  'thruster',
+  'asteroid-collector',
+  'crusher',
+  'space-platform-hub',
+  'cargo-landing-pad',
+  'cargo-bay',
+  'lightning-rod',
+  'lightning-collector',
+  'tesla-turret',
+  'railgun-turret',
+  'rocket-turret',
+  'captive-biter-spawner',
+  'bulk-inserter',
+]);
+
 function isFactorio2Version(version: unknown, entities: FactorioRawEntity[], bp?: FactorioRawBlueprint): boolean {
   // Factorio 2.0 encodes major version 2 in bits 48..63 (>= 2 * 2^48 = 562949953421312)
   if (typeof version === 'number' && Number.isFinite(version) && version >= 562949953421312) {
     return true;
   }
-  if (bp && (Array.isArray(bp.wires) || Array.isArray(bp.parameters))) {
-    return true;
+  if (bp) {
+    if (Array.isArray(bp.wires) || Array.isArray(bp.parameters)) {
+      return true;
+    }
+    if (Array.isArray(bp.schedules)) {
+      for (let i = 0; i < bp.schedules.length; i++) {
+        const sc = bp.schedules[i] as unknown as Record<string, unknown> | undefined;
+        const inner = sc?.schedule as Record<string, unknown> | undefined;
+        if (inner && (Array.isArray(inner.interrupts) || typeof inner.group === 'string')) {
+          return true;
+        }
+      }
+    }
   }
   for (let i = 0; i < entities.length; i++) {
     const ent = entities[i];
@@ -868,7 +921,45 @@ function isFactorio2Version(version: unknown, entities: FactorioRawEntity[], bp?
     if (typeof dir === 'number' && dir >= 8) {
       return true;
     }
-    if (ent.quality || ent.recipe_quality || Array.isArray(ent.items)) {
+    const rawEnt = ent as unknown as Record<string, unknown>;
+    if (
+      ent.quality ||
+      ent.recipe_quality ||
+      Array.isArray(ent.items) ||
+      ent.spoil_priority ||
+      rawEnt.use_filters !== undefined ||
+      ent.mirror !== undefined ||
+      (typeof ent.name === 'string' && FACTORIO_20_EXCLUSIVE_ENTITY_NAMES.has(ent.name))
+    ) {
+      return true;
+    }
+    if (ent.filter && typeof ent.filter === 'object') {
+      return true;
+    }
+    if (Array.isArray(ent.filters)) {
+      for (let fi = 0; fi < ent.filters.length; fi++) {
+        const f = ent.filters[fi];
+        if (f && typeof f === 'object' && ('quality' in f || 'comparator' in f)) {
+          return true;
+        }
+      }
+    }
+    const cb = ent.control_behavior as Record<string, unknown> | undefined;
+    if (
+      cb &&
+      (cb.decider_conditions !== undefined ||
+        cb.selector_combinator_parameters !== undefined ||
+        cb.sections !== undefined ||
+        cb.circuit_set_recipe !== undefined ||
+        cb.circuit_read_ingredients !== undefined ||
+        cb.read_working !== undefined ||
+        cb.circuit_read_recipe_finished !== undefined ||
+        cb.read_belt_mode !== undefined)
+    ) {
+      return true;
+    }
+    const rf = ent.request_filters as Record<string, unknown> | undefined;
+    if (rf && Array.isArray(rf.sections)) {
       return true;
     }
   }
@@ -2111,13 +2202,21 @@ function decodeSingleBlueprintObject(
   };
 }
 
+const MAX_BLUEPRINT_JSON_BYTES = 4 * 1024 * 1024;
+const MAX_BOOK_RECURSION_DEPTH = 16;
+const MAX_BOOK_BLUEPRINTS = 512;
+
 function collectBookBlueprints(
   book: FactorioRawBlueprintBook,
   prefixLabel: string,
   outBlueprints: DecodedFactorioBlueprint[],
   skippedMap: Map<string, number>,
-  nestedSegments: string[] = []
+  nestedSegments: string[] = [],
+  depth: number = 0
 ): CapytorioBlueprintBookTreeNode {
+  if (depth > MAX_BOOK_RECURSION_DEPTH) {
+    throw new Error(`Blueprint book nesting exceeds maximum depth of ${MAX_BOOK_RECURSION_DEPTH}.`);
+  }
   const items = Array.isArray(book.blueprints) ? [...book.blueprints] : [];
   items.sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
   const node: CapytorioBlueprintBookTreeNode = {
@@ -2130,6 +2229,7 @@ function collectBookBlueprints(
   };
 
   for (let i = 0; i < items.length; i++) {
+    if (outBlueprints.length >= MAX_BOOK_BLUEPRINTS) break;
     const slot = items[i];
     if (!slot || typeof slot !== 'object') continue;
     const slotIndex = typeof slot.index === 'number' ? Math.trunc(slot.index) : i;
@@ -2158,7 +2258,8 @@ function collectBookBlueprints(
         rawSubLabel || prefixLabel,
         outBlueprints,
         skippedMap,
-        nextSegments
+        nextSegments,
+        depth + 1
       );
       node.children.push({ index: slotIndex, book: subTree });
     }
@@ -2190,6 +2291,11 @@ export async function decodeFactorioBlueprintString(
   let parsed: FactorioRootPayload;
   try {
     if (trimmed.startsWith('{')) {
+      if (trimmed.length > MAX_BLUEPRINT_JSON_BYTES) {
+        throw new Error(
+          `Blueprint JSON exceeds ${Math.round(MAX_BLUEPRINT_JSON_BYTES / (1024 * 1024))} MB limit.`
+        );
+      }
       parsed = JSON.parse(trimmed) as FactorioRootPayload;
     } else {
       if (trimmed[0] !== '0') {
@@ -2239,26 +2345,40 @@ export async function decodeFactorioBlueprintString(
   let bookLabel: string | undefined;
   let bookTree: CapytorioBlueprintBookTreeNode | undefined;
 
-  if (parsed.blueprint && typeof parsed.blueprint === 'object') {
-    kind = 'blueprint';
-    const single = decodeSingleBlueprintObject(parsed.blueprint, 'Imported Blueprint', skippedMap);
-    if (single) blueprints.push(single);
-  } else if (parsed.blueprint_book && typeof parsed.blueprint_book === 'object') {
-    kind = 'blueprint_book';
-    bookLabel =
-      typeof parsed.blueprint_book.label === 'string' && parsed.blueprint_book.label.trim()
-        ? parsed.blueprint_book.label.trim().slice(0, 64)
-        : 'Imported Blueprint Book';
-    bookTree = collectBookBlueprints(parsed.blueprint_book, bookLabel, blueprints, skippedMap);
-  } else {
+  try {
+    if (parsed.blueprint && typeof parsed.blueprint === 'object') {
+      kind = 'blueprint';
+      const single = decodeSingleBlueprintObject(parsed.blueprint, 'Imported Blueprint', skippedMap);
+      if (single) blueprints.push(single);
+    } else if (parsed.blueprint_book && typeof parsed.blueprint_book === 'object') {
+      kind = 'blueprint_book';
+      bookLabel =
+        typeof parsed.blueprint_book.label === 'string' && parsed.blueprint_book.label.trim()
+          ? parsed.blueprint_book.label.trim().slice(0, 64)
+          : 'Imported Blueprint Book';
+      bookTree = collectBookBlueprints(parsed.blueprint_book, bookLabel, blueprints, skippedMap, [], 0);
+    } else {
+      return {
+        ok: false,
+        kind: 'blueprint',
+        blueprints: [],
+        importedEntityCount: 0,
+        skippedEntities: [],
+        skippedTotalCount: 0,
+        error: 'JSON does not contain a "blueprint" or "blueprint_book" object.',
+      };
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to decode blueprint structure';
     return {
       ok: false,
-      kind: 'blueprint',
+      kind,
+      bookLabel,
       blueprints: [],
       importedEntityCount: 0,
       skippedEntities: [],
       skippedTotalCount: 0,
-      error: 'JSON does not contain a "blueprint" or "blueprint_book" object.',
+      error: `Invalid Factorio blueprint structure: ${msg}`,
     };
   }
 
@@ -2328,23 +2448,38 @@ function buildFactorioBlueprintPayload(input: FactorioBlueprintEncodeInput): Fac
   const entities: FactorioRawEntity[] = [];
   const iconCounts = new Map<string, number>();
 
-  // Pair aligned underground belts per-tier (`5 / 7 / 9 / 11`) while honoring explicit `tunnelType`
+  // Pair aligned underground belts per-tier (`5 / 7 / 9 / 11`) while honoring explicit `tunnelType`.
+  // L-3: Sort unlabelled legacy tunnels upstream-first along their facing axis so shuffled entry
+  // orders (e.g., [A_out, A_in, B_in, B_out]) pair (A_in->A_out) & (B_in->B_out) instead of cross-pairing!
   const tunnelRoleByIndex = new Map<number, 'input' | 'output'>();
   const dirDx = [0, 1, 0, -1] as const;
   const dirDz = [-1, 0, 1, 0] as const;
   const tunnelLookup = new Map<string, number>();
+  const unlabelledTunnelIndices: number[] = [];
   for (let i = 0; i < input.entries.length; i++) {
     const e = input.entries[i];
     if (e.baseType === 'tunnel') {
       if (e.tunnelType === 'input' || e.tunnelType === 'output') {
         tunnelRoleByIndex.set(i, e.tunnelType);
+      } else {
+        unlabelledTunnelIndices.push(i);
       }
       tunnelLookup.set(`${e.dx},${e.dz}`, i);
     }
   }
-  for (let i = 0; i < input.entries.length; i++) {
+  unlabelledTunnelIndices.sort((ia, ib) => {
+    const a = input.entries[ia];
+    const b = input.entries[ib];
+    if (a.dir !== b.dir) return a.dir - b.dir;
+    const projA = a.dx * dirDx[a.dir] + a.dz * dirDz[a.dir];
+    const projB = b.dx * dirDx[b.dir] + b.dz * dirDz[b.dir];
+    if (projA !== projB) return projA - projB;
+    return a.dx !== b.dx ? a.dx - b.dx : a.dz - b.dz;
+  });
+  for (let ti = 0; ti < unlabelledTunnelIndices.length; ti++) {
+    const i = unlabelledTunnelIndices[ti];
+    if (tunnelRoleByIndex.has(i)) continue;
     const e = input.entries[i];
-    if (e.baseType !== 'tunnel' || tunnelRoleByIndex.has(i)) continue;
     const dxStep = dirDx[e.dir];
     const dzStep = dirDz[e.dir];
     const maxSpan = CAPYTORIO_UNDERGROUND_BELT_MAX_SPAN[e.toolId] ?? 5;

@@ -160,7 +160,8 @@ test('2. Hero Living Bio 3D Models, Quality Mushroom Scaling & Subterranean Myce
         dir: 0,
         fuelTimer: 0,
       },
-    ]
+    ],
+    [{ machineIdA: 1, machineIdB: 2, connectorA: 5, connectorB: 5 }]
   );
   const normalNode = net.nodes.find((n) => n.nodeId === 1)!;
   const legendaryNode = net.nodes.find((n) => n.nodeId === 2)!;

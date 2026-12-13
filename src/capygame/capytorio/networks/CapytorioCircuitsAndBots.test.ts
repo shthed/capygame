@@ -499,6 +499,8 @@ test('Portable fusion reactor (4x4, 2.5 MW), Power switch (2x2 breaker), Program
   const pRight = engine.placeMachine('small_electric_pole', 28, 0, 0);
   const swRes = engine.placeMachine('power_switch', 24, 0, 0);
   assert.ok(pLeft.ok && pRight.ok && swRes.ok, 'Poles and 2x2 power_switch must place cleanly');
+  assert.equal(engine.connectCircuitWireAt(20, 0, 24, 0, 'copper', 5, 5), true);
+  assert.equal(engine.connectCircuitWireAt(28, 0, 24, 0, 'copper', 5, 6), true);
   engine.step(0.05);
 
   const leftNetClosed = pLeft.machine!.powerNetworkId ?? 0;

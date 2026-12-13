@@ -239,6 +239,7 @@ import {
 import {
   CAPYTORIO_LANDING_PAD_NODE_ID,
   CapytorioElectricNetwork,
+  computeAutoCopperWireTargets,
   doesPolePlacementCoverUnpoweredMachine,
   type ElectricMachineRef,
   type ElectricNetworkInfoSnapshot,
@@ -895,8 +896,10 @@ export interface CapytorioMachine {
   splitterInputPriority?: CapytorioSplitterPriority;
   splitterOutputPriority?: CapytorioSplitterPriority;
   splitterFilterItem?: CapytorioItemId | null;
+  splitterFilterQuality?: CapytorioQualityId | null;
   inserterFilterMode?: CapytorioInserterFilterMode;
   inserterFilters?: CapytorioItemId[];
+  inserterFilterQualities?: Array<CapytorioQualityId | undefined>;
   inserterStackLimit?: number | null;
   inserterSpoilPriority?: CapytorioInserterSpoilPriority;
   pumpFilterFluidId?: CapytorioFluidId | null;
@@ -1462,8 +1465,10 @@ export interface CapytorioMachineUndoSnapshot {
   splitterInputPriority?: CapytorioSplitterPriority;
   splitterOutputPriority?: CapytorioSplitterPriority;
   splitterFilterItem?: CapytorioItemId | null;
+  filterQuality?: CapytorioQualityId;
   inserterFilterMode?: CapytorioInserterFilterMode;
   inserterFilters?: CapytorioItemId[];
+  inserterFilterQualities?: Array<CapytorioQualityId | undefined>;
   inserterStackLimit?: number | null;
   inserterSpoilPriority?: CapytorioInserterSpoilPriority;
   pumpFilterFluidId?: CapytorioFluidId | null;
@@ -3922,6 +3927,7 @@ export class CapytorioFactoryEngine {
       isFreeBuildMode: () => this.freeBuildMode,
       getMachineFootprint: (m) => this.getMachineFootprint(m),
       getMachineAt: (gx, gz) => this.getMachineAt(gx, gz),
+      getTunnelRole: (m) => this.getTunnelRole(m),
       canFootprintFit: (gx, gz, width, height, ignoreMachine, allowWater, allowReplaceBelts) =>
         this.canFootprintFit(gx, gz, width, height, ignoreMachine, allowWater, allowReplaceBelts),
       canFastReplaceChestAt: (gx, gz, toolOrType) =>
@@ -3933,8 +3939,8 @@ export class CapytorioFactoryEngine {
       selectBlueprintFromLibrary: (id) => this.selectBlueprintFromLibrary(id),
       beginHistoryBatch: (label) => this.beginHistoryBatch(label),
       commitHistoryBatch: (overrideLabel) => this.commitHistoryBatch(overrideLabel),
-      placeMachine: (toolOrType, gx, gz, dir, recipeId, flipped, quality) =>
-        this.placeMachine(toolOrType, gx, gz, dir, recipeId, flipped, quality),
+      placeMachine: (toolOrType, gx, gz, dir, recipeId, flipped, quality, turretDir8, skipAutoCopperWire) =>
+        this.placeMachine(toolOrType, gx, gz, dir, recipeId, flipped, quality, turretDir8, skipAutoCopperWire),
       setAssemblerRecipeAt: (gx, gz, recipeId) => this.setAssemblerRecipeAt(gx, gz, recipeId),
       applyConfigSnapshotToMachine: (m, src) => this.applyConfigSnapshotToMachine(m, src),
       reinstallModulesFromPocket: (m, modules, moduleQualities) =>
@@ -4520,6 +4526,9 @@ export class CapytorioFactoryEngine {
       serializeSpoilageState: () => this.spoilageSystem.serialize(),
       hydrateSpoilageState: (data, machineIdMap) => {
         this.spoilageSystem.hydrate(data, machineIdMap);
+      },
+      backfillLegacyCopperWires: () => {
+        this.backfillLegacyCopperWires();
       },
       markHydratedAndRecomputePower: () => {
         this.machineListDirty = true;
@@ -8950,7 +8959,8 @@ export class CapytorioFactoryEngine {
     recipeId?: CapytorioRecipeId,
     flipped?: boolean,
     quality?: CapytorioQualityId,
-    turretDir8?: CapytorioDir8
+    turretDir8?: CapytorioDir8,
+    skipAutoCopperWire?: boolean
   ): { ok: boolean; reason?: string; missingStock?: boolean; machine?: CapytorioMachine } {
     // Intercept Space platform foundation tile placement on space_platform_* surfaces
     if (toolOrType === 'space_platform_foundation') {
@@ -9663,6 +9673,9 @@ export class CapytorioFactoryEngine {
       this.lastFluidTopologyRevision = this.topologyRevision;
     } else {
       this.ensureFluidNetworkSynced();
+    }
+    if (isCapytorioElectricPoleVariant(variantItemId) && !skipAutoCopperWire) {
+      this.autoConnectPoleCopperWires(machine);
     }
     if (
       !this.powerDirty &&
@@ -10599,7 +10612,25 @@ export class CapytorioFactoryEngine {
   public doesInserterAllowItem(m: CapytorioMachine, item: CapytorioItemId): boolean {
     const filters = m.inserterFilters;
     if (!filters || filters.length === 0) return true;
-    const listed = filters.includes(item);
+    const fQuals = m.inserterFilterQualities;
+    let listed = false;
+    if (fQuals && fQuals.length > 0) {
+      const dec = decodeQualityItemKey(item, _qualityDecodeScratch);
+      for (let i = 0; i < filters.length; i++) {
+        const fq = fQuals[i];
+        if (fq && fq !== 'normal') {
+          if (dec.itemId === filters[i] && dec.quality === fq) {
+            listed = true;
+            break;
+          }
+        } else if (filters[i] === item) {
+          listed = true;
+          break;
+        }
+      }
+    } else {
+      listed = filters.includes(item);
+    }
     return m.inserterFilterMode === 'blacklist' ? !listed : listed;
   }
 
@@ -11103,6 +11134,56 @@ export class CapytorioFactoryEngine {
     return null;
   }
 
+  private autoConnectPoleCopperWires(pole: CapytorioMachine): void {
+    const targets = computeAutoCopperWireTargets(
+      pole,
+      this.machines.values(),
+      this.circuitNetwork.getCopperWireLinks()
+    );
+    for (let i = 0; i < targets.length; i++) {
+      this.circuitNetwork.connectWire(pole.id, targets[i], 'copper', 5, 5);
+    }
+    if (targets.length > 0) {
+      this.electricNetwork.markDirty();
+    }
+  }
+
+  private backfillLegacyCopperWires(): void {
+    const poles: CapytorioMachine[] = [];
+    for (const m of this.machines.values()) {
+      if (isCapytorioElectricPoleVariant(m.variantItemId)) {
+        poles.push(m);
+      }
+    }
+    if (poles.length === 0) return;
+    poles.sort((a, b) => a.id - b.id);
+    for (let i = 0; i < poles.length; i++) {
+      this.autoConnectPoleCopperWires(poles[i]);
+    }
+  }
+
+  private resolveCopperOrCircuitEndpointAt(
+    gx: number,
+    gz: number,
+    color: CircuitWireColor
+  ): { id: number; gx: number; gz: number; isPowerSwitch: boolean } | null {
+    const m = this.getMachineAt(gx, gz);
+    if (m) {
+      return {
+        id: m.id,
+        gx: m.gx,
+        gz: m.gz,
+        isPowerSwitch: m.variantItemId === 'power_switch',
+      };
+    }
+    if (color === 'copper' && Math.abs(gx) <= 1 && Math.abs(gz) <= 1) {
+      return { id: CAPYTORIO_LANDING_PAD_NODE_ID, gx: 0, gz: 0, isPowerSwitch: false };
+    }
+    const ep = this.resolveCircuitEndpointAt(gx, gz, color);
+    if (!ep) return null;
+    return { id: ep.id, gx: ep.gx, gz: ep.gz, isPowerSwitch: false };
+  }
+
   public connectCircuitWireAt(
     gxA: number,
     gzA: number,
@@ -11112,15 +11193,28 @@ export class CapytorioFactoryEngine {
     connectorA?: FactorioWireConnectorId,
     connectorB?: FactorioWireConnectorId
   ): boolean {
-    const a = this.resolveCircuitEndpointAt(gxA, gzA, color);
-    const b = this.resolveCircuitEndpointAt(gxB, gzB, color);
+    const a = this.resolveCopperOrCircuitEndpointAt(gxA, gzA, color);
+    const b = this.resolveCopperOrCircuitEndpointAt(gxB, gzB, color);
     if (!a || !b) return false;
-    if (a.id === b.id && (connectorA === undefined || connectorB === undefined || connectorA === connectorB)) {
+    let resolvedConnA = connectorA;
+    let resolvedConnB = connectorB;
+    if (color === 'copper') {
+      if (resolvedConnA === undefined) {
+        resolvedConnA = a.isPowerSwitch ? (b.gx > a.gx ? 6 : 5) : 5;
+      }
+      if (resolvedConnB === undefined) {
+        resolvedConnB = b.isPowerSwitch ? (a.gx > b.gx ? 6 : 5) : 5;
+      }
+    }
+    if (
+      a.id === b.id &&
+      (resolvedConnA === undefined || resolvedConnB === undefined || resolvedConnA === resolvedConnB)
+    ) {
       return false;
     }
     const dist = Math.hypot(a.gx - b.gx, a.gz - b.gz);
     if (dist > 32) return false;
-    const ok = this.circuitNetwork.connectWire(a.id, b.id, color, connectorA, connectorB);
+    const ok = this.circuitNetwork.connectWire(a.id, b.id, color, resolvedConnA, resolvedConnB);
     if (ok) {
       this.topologyRevision++;
       if (color === 'copper') {
@@ -11133,7 +11227,15 @@ export class CapytorioFactoryEngine {
           `Connect ${color} wire (${a.gx},${a.gz}) -> (${b.gx},${b.gz})`,
           a.gx,
           a.gz,
-          { gxA: a.gx, gzA: a.gz, gxB: b.gx, gzB: b.gz, color, connectorA, connectorB }
+          {
+            gxA: a.gx,
+            gzA: a.gz,
+            gxB: b.gx,
+            gzB: b.gz,
+            color,
+            connectorA: resolvedConnA,
+            connectorB: resolvedConnB,
+          }
         );
       }
     }
@@ -11149,8 +11251,8 @@ export class CapytorioFactoryEngine {
     connectorA?: FactorioWireConnectorId,
     connectorB?: FactorioWireConnectorId
   ): boolean {
-    const a = this.resolveCircuitEndpointAt(gxA, gzA, color);
-    const b = this.resolveCircuitEndpointAt(gxB, gzB, color);
+    const a = this.resolveCopperOrCircuitEndpointAt(gxA, gzA, color);
+    const b = this.resolveCopperOrCircuitEndpointAt(gxB, gzB, color);
     if (!a || !b) return false;
     const ok = this.circuitNetwork.disconnectWire(a.id, b.id, color, connectorA, connectorB);
     if (ok) {
@@ -14597,8 +14699,14 @@ export class CapytorioFactoryEngine {
       splitterInputPriority: m.splitterInputPriority,
       splitterOutputPriority: m.splitterOutputPriority,
       splitterFilterItem: m.splitterFilterItem,
+      ...(m.splitterFilterQuality && m.splitterFilterQuality !== 'normal'
+        ? { filterQuality: m.splitterFilterQuality }
+        : {}),
       inserterFilterMode: m.inserterFilterMode,
       inserterFilters: m.inserterFilters ? [...m.inserterFilters] : undefined,
+      ...(m.inserterFilterQualities && m.inserterFilterQualities.some((q) => q && q !== 'normal')
+        ? { inserterFilterQualities: [...m.inserterFilterQualities] }
+        : {}),
       inserterStackLimit: m.inserterStackLimit,
       inserterSpoilPriority: m.inserterSpoilPriority,
       pumpFilterFluidId: m.pumpFilterFluidId,
@@ -14742,8 +14850,10 @@ export class CapytorioFactoryEngine {
       | 'splitterInputPriority'
       | 'splitterOutputPriority'
       | 'splitterFilterItem'
+      | 'filterQuality'
       | 'inserterFilterMode'
       | 'inserterFilters'
+      | 'inserterFilterQualities'
       | 'inserterStackLimit'
       | 'inserterSpoilPriority'
       | 'pumpFilterFluidId'
@@ -14783,10 +14893,18 @@ export class CapytorioFactoryEngine {
       m.splitterInputPriority = snap.splitterInputPriority ?? 'none';
       m.splitterOutputPriority = snap.splitterOutputPriority ?? 'none';
       m.splitterFilterItem = snap.splitterFilterItem ?? null;
+      m.splitterFilterQuality =
+        snap.filterQuality && snap.filterQuality !== 'normal'
+          ? normalizeCapytorioQuality(snap.filterQuality)
+          : null;
     }
     if (m.type === 'inserter') {
       m.inserterFilterMode = snap.inserterFilterMode ?? 'whitelist';
       m.inserterFilters = snap.inserterFilters ? [...snap.inserterFilters] : [];
+      m.inserterFilterQualities =
+        snap.inserterFilterQualities && snap.inserterFilterQualities.some((q) => q && q !== 'normal')
+          ? snap.inserterFilterQualities.map((q) => (q && q !== 'normal' ? normalizeCapytorioQuality(q) : undefined))
+          : undefined;
       m.inserterStackLimit = snap.inserterStackLimit ?? null;
       m.inserterSpoilPriority = snap.inserterSpoilPriority ?? 'none';
     }
@@ -15986,6 +16104,7 @@ export class CapytorioFactoryEngine {
         toolId,
         baseType: m.type,
         dir: m.dir,
+        ...(m.type === 'tunnel' ? { tunnelType: this.getTunnelRole(m) } : {}),
         turretDir8: m.turretDir8,
         flipped: m.flipped ? true : undefined,
         quality: m.quality && m.quality !== 'normal' ? m.quality : undefined,
@@ -15994,8 +16113,14 @@ export class CapytorioFactoryEngine {
         splitterInputPriority: m.splitterInputPriority,
         splitterOutputPriority: m.splitterOutputPriority,
         splitterFilterItem: m.splitterFilterItem,
+        ...(m.splitterFilterQuality && m.splitterFilterQuality !== 'normal'
+          ? { filterQuality: m.splitterFilterQuality }
+          : {}),
         inserterFilterMode: m.inserterFilterMode,
         inserterFilters: m.inserterFilters ? [...m.inserterFilters] : undefined,
+        ...(m.inserterFilterQualities && m.inserterFilterQualities.some((q) => q && q !== 'normal')
+          ? { inserterFilterQualities: [...m.inserterFilterQualities] }
+          : {}),
         inserterStackLimit: m.inserterStackLimit,
         inserterSpoilPriority: m.inserterSpoilPriority,
         pumpFilterFluidId: m.pumpFilterFluidId,
@@ -19199,6 +19324,10 @@ export class CapytorioFactoryEngine {
     const minGapProg = CAPYTORIO_BELT_ITEM_SPACING_M / CAPYTORIO_TILE_SIZE;
     const endFlush = Math.max(0.5, 1.0 - CAPYTORIO_BELT_HALF_ITEM_M / CAPYTORIO_TILE_SIZE);
     const filterItem = m.splitterFilterItem ?? null;
+    const filterQuality =
+      m.splitterFilterQuality && m.splitterFilterQuality !== 'normal'
+        ? m.splitterFilterQuality
+        : null;
     const outPrio = m.splitterOutputPriority ?? 'none';
     const inPrio = m.splitterInputPriority ?? 'none';
 
@@ -19391,7 +19520,14 @@ export class CapytorioFactoryEngine {
           let routedSide: -1 | 0 | 1 = -1;
           if (filterItem) {
             const filterSideIsRight = outPrio === 'right';
-            const wantsRight = bItem.item === filterItem ? filterSideIsRight : !filterSideIsRight;
+            let matchesFilter = false;
+            if (filterQuality) {
+              const dec = decodeQualityItemKey(bItem.item, _decodeKeyScratch);
+              matchesFilter = dec.itemId === filterItem && dec.quality === filterQuality;
+            } else {
+              matchesFilter = bItem.item === filterItem;
+            }
+            const wantsRight = matchesFilter ? filterSideIsRight : !filterSideIsRight;
             const candSide: 0 | 1 = wantsRight ? 1 : 0;
             const candIdx = candSide * 2 + lane;
             const candTgt = candSide === 0 ? leftOut : rightOut;

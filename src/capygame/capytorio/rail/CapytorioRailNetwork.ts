@@ -811,6 +811,11 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
   // Per-step reusable runtime state (ZERO allocations in step())
   private occupiedBlocks: Set<number> = new Set();
   private reservedBlocks: Map<number, number> = new Map();
+  private reservedBlocksByTrain: Map<number, number[]> = new Map();
+  private readonly liveTrainIdsScratch: Set<number> = new Set();
+  private readonly pendingReserveScratch: number[] = [];
+  private readonly staleTrainIdsScratch: number[] = [];
+  private trainStepOffset: number = 0;
   private trainRoutes: Map<number, TrainRoutePlan> = new Map();
   /** Effective per-stop runtime overrides from circuit network (`limit = -1` means unlimited, `0` means closed). */
   private stopEffectiveEnabled: Map<number, boolean> = new Map();
@@ -3539,9 +3544,24 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       this.stopEffectivePriority.set(stop.id, effPriority);
     }
 
-    // Recompute current occupied blocks and clear stale braking reservations
+    // Recompute current occupied blocks and prune reservations only for removed trains (L-6: preserve active reservations across ticks)
     this.rebuildOccupiedBlocks();
-    this.reservedBlocks.clear();
+    if (this.reservedBlocksByTrain.size > 0) {
+      this.liveTrainIdsScratch.clear();
+      for (let i = 0; i < this.trains.length; i++) {
+        this.liveTrainIdsScratch.add(this.trains[i].id);
+      }
+      this.staleTrainIdsScratch.length = 0;
+      for (const tid of this.reservedBlocksByTrain.keys()) {
+        if (!this.liveTrainIdsScratch.has(tid)) {
+          this.staleTrainIdsScratch.push(tid);
+        }
+      }
+      for (let i = 0; i < this.staleTrainIdsScratch.length; i++) {
+        this.releaseTrainReservations(this.staleTrainIdsScratch[i]);
+      }
+      this.staleTrainIdsScratch.length = 0;
+    }
 
     // Decrement playful boop cooldowns (zero-alloc indexed loop with swap-remove)
     for (let i = this.boopCooldownTrainIds.length - 1; i >= 0; i--) {
@@ -3559,10 +3579,15 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       }
     }
 
-    // Step each train
-    for (let i = 0; i < this.trains.length; i++) {
-      const train = this.trains[i];
-      this.stepSingleTrain(train, clampedDt, ctx);
+    // Step each train in fair round-robin order so low-index trains never starve higher-index trains (L-6)
+    const trainCount = this.trains.length;
+    if (trainCount > 0) {
+      const offset = this.trainStepOffset % trainCount;
+      for (let i = 0; i < trainCount; i++) {
+        const train = this.trains[(offset + i) % trainCount];
+        this.stepSingleTrain(train, clampedDt, ctx);
+      }
+      this.trainStepOffset = (offset + 1) % trainCount;
     }
 
     // Refresh all signal lamp colors after reservations & movement
@@ -4126,6 +4151,8 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
 
     this.occupiedBlocks.clear();
     this.reservedBlocks.clear();
+    this.reservedBlocksByTrain.clear();
+    this.trainStepOffset = 0;
     this.trainRoutes.clear();
     this.stopEffectiveEnabled.clear();
     this.stopEffectiveLimit.clear();
@@ -4405,6 +4432,8 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     this.blockedOneWayEdges.clear();
     this.stopBindings.clear();
     this.stopBindingsByNodeId.clear();
+    this.reservedBlocks.clear();
+    this.reservedBlocksByTrain.clear();
 
     const portBuckets = new Map<string, Array<{ node: TrackNodeRecord; port: 0 | 1 }>>();
     const registerPort = (gx: number, gz: number, elevated: boolean, node: TrackNodeRecord, port: 0 | 1) => {
@@ -5070,6 +5099,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
   private stepSingleTrain(train: CapytorioTrainState, dt: number, ctx: CapytorioRailStepContext): void {
     if (train.cars.length === 0) {
       this.trainRoutes.delete(train.id);
+      this.releaseTrainReservations(train.id);
       return;
     }
 
@@ -5083,6 +5113,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       train.waitTimerSec = 0;
       train.inactivityTimerSec = 0;
       this.trainRoutes.delete(train.id);
+      this.releaseTrainReservations(train.id);
       const throttle = train.manualThrottle ?? 0;
       this.stepTrainKinematics(train, dt, throttle, Number.POSITIVE_INFINITY, Boolean(ctx.freeBuildMode));
       train.state = Math.abs(train.speedMps) > 0.05 ? 'moving' : 'stopped';
@@ -5098,6 +5129,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
         train.waitTimerSec = 0;
         train.inactivityTimerSec = 0;
         this.trainRoutes.delete(train.id);
+        this.releaseTrainReservations(train.id);
         this.stepTrainKinematics(train, dt, 0, 0);
         train.state = 'stopped';
         return;
@@ -5191,6 +5223,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     if (!route || route.builtAtRevision !== this.topologyRevision) {
       const nextScheduleStop = train.schedule.stops[train.currentStopIndex];
       if (!nextScheduleStop) {
+        this.releaseTrainReservations(train.id);
         this.trainRoutes.delete(train.id);
         train.state = 'stopped';
         return;
@@ -5220,6 +5253,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
         }
         if (!route) {
           this.trainRoutes.delete(train.id);
+          this.releaseTrainReservations(train.id);
           this.stepTrainKinematics(train, dt, 0, 0);
           train.state = 'no_path';
           return;
@@ -5232,7 +5266,12 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
     const brakingDecel = this.computeBrakingDecel(train);
     const brakingDist = (train.speedMps * train.speedMps) / (2 * brakingDecel);
 
-    let signalCheck = this.checkAndReserveAheadSignals(train, route, Math.max(brakingDist + 6.0, 12.0));
+    let signalCheck = this.checkAndReserveAheadSignals(
+      train,
+      route,
+      Math.max(brakingDist + 6.0, 12.0),
+      true
+    );
 
     // Blue chain signal dynamic re-pathing: seek an alternate open platform / bypass lane
     if (signalCheck.blocked && signalCheck.blockedByBlueChain && (train.repathCooldownSec ?? 0) <= 0) {
@@ -5241,10 +5280,12 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       if (curSchedStop) {
         const altRoute = this.computeAStarRouteForScheduleStop(train, curSchedStop, true);
         if (altRoute) {
+          // Transactional probe (`commitOnBlocked = false`): never leak partial reservations if altRoute is blocked (L-6)
           const altCheck = this.checkAndReserveAheadSignals(
             train,
             altRoute,
-            Math.max(brakingDist + 6.0, 12.0)
+            Math.max(brakingDist + 6.0, 12.0),
+            false
           );
           if (!altCheck.blocked) {
             route = altRoute;
@@ -5263,6 +5304,7 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       train.inactivityTimerSec = 0;
       train.parkedAtStopId = route.targetStopId;
       this.trainRoutes.delete(train.id);
+      this.releaseTrainReservations(train.id);
       this.syncTrainCarPoses(train);
       this.syncTrainUpgradeHoldFlag(train);
       return;
@@ -5384,6 +5426,12 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       rawDelta > 0
         ? Math.min(rawDelta, Math.max(0, maxForwardMeters))
         : rawDelta;
+    if (rawDelta > 0 && cappedDelta < rawDelta - 1e-6) {
+      train.speedMps =
+        maxForwardMeters <= 1e-4
+          ? 0
+          : Math.min(train.speedMps, cappedDelta / Math.max(dt, 1e-4));
+    }
 
     // Anti-overlap bumper stop in manual mode: halt cleanly at coupling distance before colliding
     if (train.mode === 'manual' && this.trains.length > 1) {
@@ -5799,14 +5847,56 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
   // Signal Lookahead & Atomic Chain-Signal Reservation
   // =========================================================================
 
+  private releaseTrainReservations(trainId: number): void {
+    const held = this.reservedBlocksByTrain.get(trainId);
+    if (!held) return;
+    for (let i = 0; i < held.length; i++) {
+      const bId = held[i];
+      if (this.reservedBlocks.get(bId) === trainId) {
+        this.reservedBlocks.delete(bId);
+      }
+    }
+    held.length = 0;
+    this.reservedBlocksByTrain.delete(trainId);
+  }
+
+  private setTrainReservations(trainId: number, blocks: readonly number[]): void {
+    const prev = this.reservedBlocksByTrain.get(trainId);
+    if (prev) {
+      for (let i = 0; i < prev.length; i++) {
+        const bId = prev[i];
+        if (this.reservedBlocks.get(bId) === trainId) {
+          this.reservedBlocks.delete(bId);
+        }
+      }
+      prev.length = 0;
+    }
+    if (blocks.length === 0) {
+      if (prev) this.reservedBlocksByTrain.delete(trainId);
+      return;
+    }
+    const target = prev ?? [];
+    for (let i = 0; i < blocks.length; i++) {
+      const bId = blocks[i];
+      this.reservedBlocks.set(bId, trainId);
+      target.push(bId);
+    }
+    if (!prev) {
+      this.reservedBlocksByTrain.set(trainId, target);
+    }
+  }
+
   private checkAndReserveAheadSignals(
     train: CapytorioTrainState,
     route: TrainRoutePlan,
-    lookaheadMeters: number
+    lookaheadMeters: number,
+    commitOnBlocked: boolean = true
   ): ScratchSignalCheckResult {
     SCRATCH_SIGNAL_CHECK.blockedByBlueChain = false;
+    this.pendingReserveScratch.length = 0;
     const currNode = this.trackNodes.get(train.currentSegmentId);
     if (!currNode) {
+      if (commitOnBlocked) this.releaseTrainReservations(train.id);
       SCRATCH_SIGNAL_CHECK.blocked = false;
       SCRATCH_SIGNAL_CHECK.stopDistanceMeters = lookaheadMeters;
       return SCRATCH_SIGNAL_CHECK;
@@ -5826,17 +5916,13 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
 
       const stepEdgeKey = edgeStateKey(step.nodeId, step.travelDir);
       if (this.blockedOneWayEdges.has(stepEdgeKey)) {
-        SCRATCH_SIGNAL_CHECK.blocked = true;
-        SCRATCH_SIGNAL_CHECK.stopDistanceMeters = Math.max(0, distAccum - 1.5);
-        return SCRATCH_SIGNAL_CHECK;
+        return this.finishBlockedSignalCheck(train.id, commitOnBlocked, Math.max(0, distAccum - 1.5), false);
       }
 
       const sigBinding = this.signalByEdgeKey.get(stepEdgeKey);
       if (sigBinding) {
         if (sigBinding.signal.circuitClosed) {
-          SCRATCH_SIGNAL_CHECK.blocked = true;
-          SCRATCH_SIGNAL_CHECK.stopDistanceMeters = Math.max(0, distAccum - 1.5);
-          return SCRATCH_SIGNAL_CHECK;
+          return this.finishBlockedSignalCheck(train.id, commitOnBlocked, Math.max(0, distAccum - 1.5), false);
         }
 
         if (sigBinding.signal.isChain) {
@@ -5880,14 +5966,19 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
           }
 
           if (!chainClear) {
-            SCRATCH_SIGNAL_CHECK.blocked = true;
-            SCRATCH_SIGNAL_CHECK.blockedByBlueChain = sigBinding.signal.color === 'blue';
-            SCRATCH_SIGNAL_CHECK.stopDistanceMeters = Math.max(0, distAccum - 1.5);
-            return SCRATCH_SIGNAL_CHECK;
+            return this.finishBlockedSignalCheck(
+              train.id,
+              commitOnBlocked,
+              Math.max(0, distAccum - 1.5),
+              sigBinding.signal.color === 'blue'
+            );
           }
-          // Atomically reserve the entire chain + exit block
+          // Stage the entire chain + exit block for transactional commit
           for (let b = 0; b < SCRATCH_CHAIN_BLOCKS.length; b++) {
-            this.reservedBlocks.set(SCRATCH_CHAIN_BLOCKS[b], train.id);
+            const bId = SCRATCH_CHAIN_BLOCKS[b];
+            if (!this.pendingReserveScratch.includes(bId)) {
+              this.pendingReserveScratch.push(bId);
+            }
           }
           if (foundRegularExit) {
             distAccum += nextNode.lengthMeters;
@@ -5899,11 +5990,11 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
           if (bId > 0 && bId !== currentBlockId) {
             const resOwner = this.reservedBlocks.get(bId);
             if (this.occupiedBlocks.has(bId) || (resOwner !== undefined && resOwner !== train.id)) {
-              SCRATCH_SIGNAL_CHECK.blocked = true;
-              SCRATCH_SIGNAL_CHECK.stopDistanceMeters = Math.max(0, distAccum - 1.5);
-              return SCRATCH_SIGNAL_CHECK;
+              return this.finishBlockedSignalCheck(train.id, commitOnBlocked, Math.max(0, distAccum - 1.5), false);
             }
-            this.reservedBlocks.set(bId, train.id);
+            if (!this.pendingReserveScratch.includes(bId)) {
+              this.pendingReserveScratch.push(bId);
+            }
           }
         }
       }
@@ -5911,8 +6002,27 @@ export class CapytorioRailNetwork implements CapytorioRailNetworkHandle {
       distAccum += nextNode.lengthMeters;
     }
 
+    // All signals within lookahead are clear: atomically commit staged reservations
+    this.setTrainReservations(train.id, this.pendingReserveScratch);
+    this.pendingReserveScratch.length = 0;
     SCRATCH_SIGNAL_CHECK.blocked = false;
     SCRATCH_SIGNAL_CHECK.stopDistanceMeters = lookaheadMeters;
+    return SCRATCH_SIGNAL_CHECK;
+  }
+
+  private finishBlockedSignalCheck(
+    trainId: number,
+    commitOnBlocked: boolean,
+    stopDist: number,
+    blueChain: boolean
+  ): ScratchSignalCheckResult {
+    if (commitOnBlocked) {
+      this.setTrainReservations(trainId, this.pendingReserveScratch);
+    }
+    this.pendingReserveScratch.length = 0;
+    SCRATCH_SIGNAL_CHECK.blocked = true;
+    SCRATCH_SIGNAL_CHECK.blockedByBlueChain = blueChain;
+    SCRATCH_SIGNAL_CHECK.stopDistanceMeters = stopDist;
     return SCRATCH_SIGNAL_CHECK;
   }
 

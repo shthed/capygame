@@ -212,6 +212,8 @@ export interface CapytorioSurfaceSnapshot {
   daytimePhase01?: number;
   machines: CapytorioSerializedMachine[];
   circuitWires?: CircuitWireLink[];
+  /** True on v1.122.3+ saves where electric copper wires are persisted explicitly (L-2). */
+  copperWiresPersistent?: boolean;
   spilledItems?: CapytorioSerializedSpilledItem[];
   fallenTrees?: CapytorioFallenTreeSerialized[];
   rails?: CapytorioRailsSerializedData;

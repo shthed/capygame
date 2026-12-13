@@ -214,6 +214,184 @@ interface WireCandidate {
  * Rebuilds graph topology lazily only when poles or machines change (`markDirty()`),
  * and runs zero-allocation power stepping every simulation tick.
  */
+export interface AutoCopperWireMachineView {
+  readonly id: number;
+  readonly variantItemId?: string;
+  readonly gx: number;
+  readonly gz: number;
+  readonly dir: number;
+  readonly quality?: string;
+}
+
+function getPoleQualityLevel(quality?: string): number {
+  return quality === 'legendary'
+    ? 5
+    : quality === 'epic'
+      ? 3
+      : quality === 'rare'
+        ? 2
+        : quality === 'uncommon'
+          ? 1
+          : 0;
+}
+
+/**
+ * Placement-time Factorio-parity copper auto-wiring for a newly placed electric pole (L-2).
+ * Connects the new pole to up to `MAX_AUTO_WIRES_PER_POLE` (5) closest in-reach electric poles
+ * (and the built-in UFO Landing Pad hub) with Gabriel triangle pruning. Never auto-wires
+ * `power_switch` entities — switches must be wired explicitly to connector 5 (left) and 6 (right).
+ */
+export function computeAutoCopperWireTargets(
+  newPole: AutoCopperWireMachineView,
+  allMachines: Iterable<AutoCopperWireMachineView>,
+  existingCopperWires: ReadonlyArray<{ machineIdA: number; machineIdB: number }>
+): number[] {
+  if (!isCapytorioElectricPoleVariant(newPole.variantItemId)) return [];
+  const newSpec = getCapytorioElectricPoleSpec(newPole.variantItemId);
+  if (!newSpec) return [];
+
+  const newFp = getCapytorioFootprint('chest', newPole.variantItemId, newPole.dir as 0 | 1 | 2 | 3);
+  const newReach = newSpec.maxWireDistance + getPoleQualityLevel(newPole.quality) * 2;
+  const newCx = newPole.gx + (newFp.width - 1) * 0.5;
+  const newCz = newPole.gz + (newFp.height - 1) * 0.5;
+
+  interface PoleEndpoint {
+    nodeId: number;
+    cx: number;
+    cz: number;
+    maxWireDistance: number;
+  }
+
+  const endpoints: PoleEndpoint[] = [];
+  const idxById = new Map<number, number>();
+  const addEndpoint = (ep: PoleEndpoint) => {
+    const idx = endpoints.length;
+    endpoints.push(ep);
+    idxById.set(ep.nodeId, idx);
+  };
+
+  // Index 0: UFO Landing Pad built-in hub
+  addEndpoint({
+    nodeId: CAPYTORIO_LANDING_PAD_NODE_ID,
+    cx: CAPYTORIO_LANDING_PAD_GX,
+    cz: CAPYTORIO_LANDING_PAD_GZ,
+    maxWireDistance: CAPYTORIO_LANDING_PAD_ELECTRIC_HUB_SPEC.maxWireDistance,
+  });
+
+  // Index 1: newly placed pole
+  const newIdx = endpoints.length;
+  addEndpoint({
+    nodeId: newPole.id,
+    cx: newCx,
+    cz: newCz,
+    maxWireDistance: newReach,
+  });
+
+  for (const m of allMachines) {
+    if (m.id === newPole.id) continue;
+    if (!isCapytorioElectricPoleVariant(m.variantItemId)) continue;
+    const spec = getCapytorioElectricPoleSpec(m.variantItemId);
+    if (!spec) continue;
+    const fp = getCapytorioFootprint('chest', m.variantItemId, m.dir as 0 | 1 | 2 | 3);
+    const reach = spec.maxWireDistance + getPoleQualityLevel(m.quality) * 2;
+    addEndpoint({
+      nodeId: m.id,
+      cx: m.gx + (fp.width - 1) * 0.5,
+      cz: m.gz + (fp.height - 1) * 0.5,
+      maxWireDistance: reach,
+    });
+  }
+
+  // Build existing copper adjacency + UF components across electric poles
+  const count = endpoints.length;
+  const uf = new Int32Array(count);
+  const adj: number[][] = new Array(count);
+  for (let i = 0; i < count; i++) {
+    uf[i] = i;
+    adj[i] = [];
+  }
+  const ufFind = (x: number): number => {
+    let r = x;
+    while (uf[r] !== r) r = uf[r];
+    let c = x;
+    while (uf[c] !== r) {
+      const p = uf[c];
+      uf[c] = r;
+      c = p;
+    }
+    return r;
+  };
+  const ufUnion = (a: number, b: number) => {
+    const ra = ufFind(a);
+    const rb = ufFind(b);
+    if (ra !== rb) uf[rb] = ra;
+  };
+
+  for (let i = 0; i < existingCopperWires.length; i++) {
+    const w = existingCopperWires[i];
+    const ia = idxById.get(w.machineIdA);
+    const ib = idxById.get(w.machineIdB);
+    if (ia === undefined || ib === undefined || ia === ib) continue;
+    if (!adj[ia].includes(ib)) {
+      adj[ia].push(ib);
+      adj[ib].push(ia);
+    }
+    ufUnion(ia, ib);
+  }
+
+  // Collect in-reach candidates sorted by distance ascending
+  const candidates: Array<{ idx: number; distSq: number }> = [];
+  for (let j = 0; j < count; j++) {
+    if (j === newIdx) continue;
+    const ep = endpoints[j];
+    const maxReach =
+      ep.nodeId === CAPYTORIO_LANDING_PAD_NODE_ID
+        ? ep.maxWireDistance
+        : Math.min(newReach, ep.maxWireDistance);
+    const dx = newCx - ep.cx;
+    const dz = newCz - ep.cz;
+    const distSq = dx * dx + dz * dz;
+    if (distSq <= maxReach * maxReach + 1e-6) {
+      candidates.push({ idx: j, distSq });
+    }
+  }
+  candidates.sort((a, b) => a.distSq - b.distSq);
+
+  const selectedIds: number[] = [];
+  const adjNew = adj[newIdx];
+  for (let k = 0; k < candidates.length; k++) {
+    const cand = candidates[k];
+    const j = cand.idx;
+    const adjB = adj[j];
+    if (adjNew.includes(j)) continue;
+    const sameComp = ufFind(newIdx) === ufFind(j);
+    if (sameComp && (adjNew.length >= MAX_AUTO_WIRES_PER_POLE || adjB.length >= MAX_AUTO_WIRES_PER_POLE)) {
+      continue;
+    }
+    // Gabriel triangle pruning: skip redundant chord when an already-connected pole lies strictly closer to both
+    if (sameComp) {
+      let redundant = false;
+      const b = endpoints[j];
+      for (let m = 0; m < adjNew.length; m++) {
+        const midIdx = adjNew[m];
+        const mid = endpoints[midIdx];
+        const dAM = (newCx - mid.cx) * (newCx - mid.cx) + (newCz - mid.cz) * (newCz - mid.cz);
+        const dBM = (b.cx - mid.cx) * (b.cx - mid.cx) + (b.cz - mid.cz) * (b.cz - mid.cz);
+        if (dAM < cand.distSq - 0.05 && dBM < cand.distSq - 0.05 && adjB.includes(midIdx)) {
+          redundant = true;
+          break;
+        }
+      }
+      if (redundant) continue;
+    }
+    adjNew.push(j);
+    adjB.push(newIdx);
+    ufUnion(newIdx, j);
+    selectedIds.push(endpoints[j].nodeId);
+  }
+  return selectedIds;
+}
+
 export class CapytorioElectricNetwork {
   public revision: number = 1;
   private dirty: boolean = true;
@@ -226,6 +404,7 @@ export class CapytorioElectricNetwork {
   private readonly runtimePool: ElectricNetworkRuntime[] = [];
   private readonly ufParent: number[] = [];
   private readonly wireAdj: number[][] = [];
+  private readonly wireEdgeIdxAScratch: number[] = [];
   private readonly candidatesScratch: WireCandidate[] = [];
   private readonly machineNetworkCandidatesScratch: number[] = [];
 
@@ -337,9 +516,9 @@ export class CapytorioElectricNetwork {
   }
 
   /**
-   * Rebuilds electric pole nodes, copper wire edges, connected components, and machine coverage
-   * whenever poles or machines are added/removed. Honors explicit blueprint/manual copper wires
-   * (e.g., Factorio 2.0 connector 5/6 on Power switches) while keeping spatial auto-reach fallback.
+   * Rebuilds electric pole nodes, two-terminal power-switch nodes (connectors 5/6),
+   * persistent copper wire edges, connected components, and machine coverage (L-2, L-19).
+   * Strictly honors explicit persistent copper wires — never re-wires poles or power switches by distance.
    */
   public rebuild(
     machines: readonly ElectricMachineRef[],
@@ -363,6 +542,7 @@ export class CapytorioElectricNetwork {
     this.nodes.length = 0;
     this.nodeById.clear();
     this.wires.length = 0;
+    this.wireEdgeIdxAScratch.length = 0;
 
     // 1. Add UFO Landing Pad built-in Substation hub at (0, 0) (3x3 footprint: -1..+1, centered on 0, 0)
     const hubSpec = CAPYTORIO_LANDING_PAD_ELECTRIC_HUB_SPEC;
@@ -395,23 +575,27 @@ export class CapytorioElectricNetwork {
     this.nodes.push(hubNode);
     this.nodeById.set(hubNode.nodeId, hubNode);
 
-    // 2. Collect all placed electric poles, substations, and 2x2 Power switch breakers
+    const switchLeftIdxById = new Map<number, number>();
+    const switchRightIdxById = new Map<number, number>();
+    const closedSwitchPairs: Array<[number, number]> = [];
+
+    // 2. Collect all placed electric poles, substations, and 2-terminal 2x2 Power switch breakers (L-19)
     for (let i = 0; i < machines.length; i++) {
       const m = machines[i];
       const isPowerSwitch = m.variantItemId === 'power_switch';
       if (!isPowerSwitch && !isCapytorioElectricPoleVariant(m.variantItemId)) continue;
       if (isPowerSwitch) {
         const fp = getCapytorioFootprint(m.type, m.variantItemId, m.dir);
-        const cx = m.gx + fp.width * 0.5;
+        const isClosed = m.powerSwitchClosed !== false && m.circuitEnabled !== false;
         const cz = m.gz + fp.height * 0.5;
-        const node: ElectricPoleNode = {
+        const leftNode: ElectricPoleNode = {
           nodeId: m.id,
           variantId: 'power_switch',
           gx: m.gx,
           gz: m.gz,
           width: fp.width,
           height: fp.height,
-          cx,
+          cx: m.gx + 0.45,
           cz,
           supplyAreaDistance: 0,
           maxWireDistance: 9.0,
@@ -422,25 +606,44 @@ export class CapytorioElectricNetwork {
           maxSupplyGz: m.gz - 1,
           networkId: 0,
           isPowerSwitch: true,
-          powerSwitchClosed: m.powerSwitchClosed !== false && m.circuitEnabled !== false,
+          powerSwitchClosed: isClosed,
         };
-        this.nodes.push(node);
-        this.nodeById.set(node.nodeId, node);
+        const rightNode: ElectricPoleNode = {
+          nodeId: m.id,
+          variantId: 'power_switch',
+          gx: m.gx,
+          gz: m.gz,
+          width: fp.width,
+          height: fp.height,
+          cx: m.gx + fp.width - 0.45,
+          cz,
+          supplyAreaDistance: 0,
+          maxWireDistance: 9.0,
+          wireAnchorY: 1.55,
+          minSupplyGx: m.gx,
+          maxSupplyGx: m.gx - 1,
+          minSupplyGz: m.gz,
+          maxSupplyGz: m.gz - 1,
+          networkId: 0,
+          isPowerSwitch: true,
+          powerSwitchClosed: isClosed,
+        };
+        const leftIdx = this.nodes.length;
+        this.nodes.push(leftNode);
+        const rightIdx = this.nodes.length;
+        this.nodes.push(rightNode);
+        this.nodeById.set(m.id, leftNode);
+        switchLeftIdxById.set(m.id, leftIdx);
+        switchRightIdxById.set(m.id, rightIdx);
+        if (isClosed) {
+          closedSwitchPairs.push([leftIdx, rightIdx]);
+        }
         continue;
       }
       const spec = getCapytorioElectricPoleSpec(m.variantItemId);
       if (!spec) continue;
       const fp = getCapytorioFootprint(m.type, m.variantItemId, m.dir);
-      const qLevel =
-        m.quality === 'legendary'
-          ? 5
-          : m.quality === 'epic'
-            ? 3
-            : m.quality === 'rare'
-              ? 2
-              : m.quality === 'uncommon'
-                ? 1
-                : 0;
+      const qLevel = getPoleQualityLevel(m.quality);
       const supplyDist = spec.supplyAreaDistance + qLevel;
       const wireDist = spec.maxWireDistance + qLevel * 2;
       computePoleSupplyBounds(m.gx, m.gz, fp.width, fp.height, supplyDist, _boundsScratch);
@@ -469,10 +672,12 @@ export class CapytorioElectricNetwork {
     const n = this.nodes.length;
     this.ufParent.length = n;
     this.wireAdj.length = n;
-    const nodeIdxById = new Map<number, number>();
+    const poleIdxById = new Map<number, number>();
     for (let i = 0; i < n; i++) {
       this.ufParent[i] = i;
-      nodeIdxById.set(this.nodes[i].nodeId, i);
+      if (!this.nodes[i].isPowerSwitch) {
+        poleIdxById.set(this.nodes[i].nodeId, i);
+      }
       if (!this.wireAdj[i]) {
         this.wireAdj[i] = [];
       } else {
@@ -480,29 +685,35 @@ export class CapytorioElectricNetwork {
       }
     }
 
-    // 2b. Apply explicit Factorio 2.0 copper wires (connector 5/6 on poles and power switches)
-    const explicitSwitchNodes = new Set<number>();
+    // 2a. Bridge internal left (connector 5) <-> right (connector 6) terminals ONLY for closed switches (L-19)
+    for (let i = 0; i < closedSwitchPairs.length; i++) {
+      this.ufUnion(closedSwitchPairs[i][0], closedSwitchPairs[i][1]);
+    }
+
+    const resolveEndpointIdx = (machineId: number, connector?: number): number | undefined => {
+      const leftSw = switchLeftIdxById.get(machineId);
+      if (leftSw !== undefined) {
+        return connector === 6 ? switchRightIdxById.get(machineId) : leftSw;
+      }
+      return poleIdxById.get(machineId);
+    };
+
+    // 2b. Apply persistent copper wires strictly (L-2: zero distance-based auto-rewiring during rebuild)
     if (explicitCopperWires && explicitCopperWires.length > 0) {
       for (let w = 0; w < explicitCopperWires.length; w++) {
         const link = explicitCopperWires[w];
-        const idxA = nodeIdxById.get(link.machineIdA);
-        const idxB = nodeIdxById.get(link.machineIdB);
+        const idxA = resolveEndpointIdx(link.machineIdA, link.connectorA);
+        const idxB = resolveEndpointIdx(link.machineIdB, link.connectorB);
         if (idxA === undefined || idxB === undefined || idxA === idxB) continue;
         const a = this.nodes[idxA];
         const b = this.nodes[idxB];
-        if (a.isPowerSwitch) explicitSwitchNodes.add(idxA);
-        if (b.isPowerSwitch) explicitSwitchNodes.add(idxB);
         const adjA = this.wireAdj[idxA];
         const adjB = this.wireAdj[idxB];
         if (adjA.includes(idxB)) continue;
         adjA.push(idxB);
         adjB.push(idxA);
-        const edgeConductive =
-          (!a.isPowerSwitch || a.powerSwitchClosed !== false) &&
-          (!b.isPowerSwitch || b.powerSwitchClosed !== false);
-        if (edgeConductive) {
-          this.ufUnion(idxA, idxB);
-        }
+        // Copper wire always conducts to its attached terminal; switch open/close isolation lives between terminals 5 & 6
+        this.ufUnion(idxA, idxB);
         this.wires.push({
           nodeAId: a.nodeId,
           nodeBId: b.nodeId,
@@ -514,83 +725,7 @@ export class CapytorioElectricNetwork {
           by: b.wireAnchorY,
           networkId: 0,
         });
-      }
-    }
-
-    // 3. Build clean Factorio-style copper wire edges (closest up to 5 wires, Gabriel triangle pruning)
-    for (let i = 0; i < n; i++) {
-      const a = this.nodes[i];
-      if (a.isPowerSwitch && explicitSwitchNodes.has(i)) continue;
-      this.candidatesScratch.length = 0;
-      for (let j = 0; j < n; j++) {
-        if (i === j) continue;
-        const b = this.nodes[j];
-        if (b.isPowerSwitch && explicitSwitchNodes.has(j)) continue;
-        const maxReach =
-          a.nodeId === CAPYTORIO_LANDING_PAD_NODE_ID
-            ? a.maxWireDistance
-            : b.nodeId === CAPYTORIO_LANDING_PAD_NODE_ID
-              ? b.maxWireDistance
-              : Math.min(a.maxWireDistance, b.maxWireDistance);
-        const dx = a.cx - b.cx;
-        const dz = a.cz - b.cz;
-        const distSq = dx * dx + dz * dz;
-        if (distSq <= maxReach * maxReach + 1e-6) {
-          this.candidatesScratch.push({ idx: j, distSq });
-        }
-      }
-      if (this.candidatesScratch.length === 0) continue;
-      this.candidatesScratch.sort((p, q) => p.distSq - q.distSq);
-
-      for (let k = 0; k < this.candidatesScratch.length; k++) {
-        const cand = this.candidatesScratch[k];
-        const j = cand.idx;
-        if (j < i) continue; // Undirected edge added once from lower index
-        const b = this.nodes[j];
-        const adjA = this.wireAdj[i];
-        const adjB = this.wireAdj[j];
-        if (adjA.includes(j)) continue;
-        const edgeConductive =
-          (!a.isPowerSwitch || a.powerSwitchClosed !== false) &&
-          (!b.isPowerSwitch || b.powerSwitchClosed !== false);
-        // Allow connecting if at least one side hasn't hit the soft 5-wire cap, OR if they're not yet in the same component
-        const sameComp = this.ufFind(i) === this.ufFind(j);
-        if (sameComp && (adjA.length >= MAX_AUTO_WIRES_PER_POLE || adjB.length >= MAX_AUTO_WIRES_PER_POLE)) {
-          continue;
-        }
-        // Skip redundant diagonal chord if an already-connected intermediate node lies strictly closer to both endpoints
-        if (sameComp) {
-          let redundant = false;
-          for (let m = 0; m < adjA.length; m++) {
-            const midIdx = adjA[m];
-            const mid = this.nodes[midIdx];
-            if (mid.isPowerSwitch && !mid.powerSwitchClosed) continue;
-            const dAM = (a.cx - mid.cx) * (a.cx - mid.cx) + (a.cz - mid.cz) * (a.cz - mid.cz);
-            const dBM = (b.cx - mid.cx) * (b.cx - mid.cx) + (b.cz - mid.cz) * (b.cz - mid.cz);
-            if (dAM < cand.distSq - 0.05 && dBM < cand.distSq - 0.05 && adjB.includes(midIdx)) {
-              redundant = true;
-              break;
-            }
-          }
-          if (redundant) continue;
-        }
-
-        adjA.push(j);
-        adjB.push(i);
-        if (edgeConductive) {
-          this.ufUnion(i, j);
-        }
-        this.wires.push({
-          nodeAId: a.nodeId,
-          nodeBId: b.nodeId,
-          ax: a.cx,
-          az: a.cz,
-          ay: a.wireAnchorY,
-          bx: b.cx,
-          bz: b.cz,
-          by: b.wireAnchorY,
-          networkId: 0,
-        });
+        this.wireEdgeIdxAScratch.push(idxA);
       }
     }
 
@@ -624,7 +759,7 @@ export class CapytorioElectricNetwork {
 
     for (let w = 0; w < this.wires.length; w++) {
       const edge = this.wires[w];
-      const nodeA = this.nodeById.get(edge.nodeAId);
+      const nodeA = this.nodes[this.wireEdgeIdxAScratch[w]];
       edge.networkId = nodeA ? nodeA.networkId : 1;
     }
 

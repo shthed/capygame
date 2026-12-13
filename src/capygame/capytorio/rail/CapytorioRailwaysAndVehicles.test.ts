@@ -4909,6 +4909,62 @@ test('PR 3.5: FFF-442 Legendary Cargo (100 slots) / Fluid (125k) / Loco / Artill
   );
 });
 
+test('PR 1.4: Rail reservations persist across ticks with fair round-robin stepping and zeroed speed on red-signal clamp (L-6)', () => {
+  const net = new CapytorioRailNetwork();
+  for (let gx = 0; gx <= 40; gx += 2) {
+    net.placeRail(gx, 0, 4, false);
+  }
+  const destStop = net.placeTrainStop(36, 0, 4, 'Dest')!;
+  const sig = net.placeSignal(18, 0, 4, false, false)!;
+  sig.circuitClosed = true; // Force red signal at gx=18
+
+  const train = net.placeRollingStock('locomotive', 4, 0, false)!;
+  train.cars[0].fuelInventory = { coal: 20 };
+  net.updateTrainSchedule(train.id, {
+    stops: [{ stationName: destStop.name, waitConditions: [{ type: 'time_passed', seconds: 5 }] }],
+    interrupts: [],
+  });
+  net.setTrainMode(train.id, 'automatic');
+  // Give the train high speed right up against the red signal so clamping engages
+  train.speedMps = 20;
+  for (let i = 0; i < 60; i++) {
+    net.step(0.1, defaultRailStepCtx());
+  }
+  assert.equal(train.state, 'wait_signal', 'Train must stop at circuit-closed red signal');
+  assert.equal(
+    train.speedMps,
+    0,
+    'Train clamped at a red signal must zero speedMps instead of retaining phantom velocity'
+  );
+
+  // Also verify manual mode releases any ahead reservations cleanly
+  const reservedMap = (net as unknown as { reservedBlocks: Map<number, number> }).reservedBlocks;
+  net.setTrainMode(train.id, 'manual');
+  net.step(0.05, defaultRailStepCtx());
+  for (const owner of reservedMap.values()) {
+    assert.notEqual(owner, train.id, 'Manual train must not retain ahead block reservations');
+  }
+
+  // Verify round-robin stepping offset rotates across ticks when 2+ trains exist
+  const t2 = net.placeRollingStock('locomotive', 28, 0, false)!;
+  assert.ok(t2);
+  const beforeOffset = (net as unknown as { trainStepOffset: number }).trainStepOffset;
+  net.step(0.05, defaultRailStepCtx());
+  const afterOffset = (net as unknown as { trainStepOffset: number }).trainStepOffset;
+  assert.notEqual(afterOffset, beforeOffset, 'Round-robin trainStepOffset must rotate each tick');
+
+  // Verify topology rebuild clears stale persistent reservations so renumbered blockIds never alias
+  reservedMap.set(999, train.id);
+  net.placeSignal(24, 0, 4, false, false);
+  net.step(0.05, defaultRailStepCtx());
+  assert.equal(
+    reservedMap.has(999),
+    false,
+    'rebuildTopologyGraph must clear stale persistent block reservations before renumbering blocks'
+  );
+});
+
+
 
 
 
