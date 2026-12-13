@@ -893,3 +893,135 @@ test('Wave 5.5: Programmable speaker signal_value_is_pitch and instrument_id rou
   assert.equal(e1.speakerConfig?.instrumentId, 'piano');
   assert.equal(e1.speakerConfig?.noteMidi, 60);
 });
+
+test('PR 1.4: Blueprint tunnelType, shuffled legacy pairing, quality filters, book/JSON limits, and versionless 2.0 detection (L-3, L-8, L-13, L-18)', async () => {
+  // L-3: Shuffled unlabelled legacy tunnel entries [A_out, A_in, B_in, B_out] pair spatially upstream-first without cross-pairing
+  const shuffledEncoded = await encodeFactorioBlueprintString({
+    label: 'Shuffled Tunnels',
+    entries: [
+      { dx: 4, dz: 0, toolId: 'underground_belt', baseType: 'tunnel', dir: 1 }, // A_out
+      { dx: 1, dz: 0, toolId: 'underground_belt', baseType: 'tunnel', dir: 1 }, // A_in
+      { dx: 6, dz: 0, toolId: 'underground_belt', baseType: 'tunnel', dir: 1 }, // B_in
+      { dx: 9, dz: 0, toolId: 'underground_belt', baseType: 'tunnel', dir: 1 }, // B_out
+    ],
+  });
+  const shuffledDec = await decodeFactorioBlueprintString(shuffledEncoded);
+  assert.equal(shuffledDec.ok, true);
+  const sortedTunnels = [...shuffledDec.blueprints[0].entries].sort((a, b) => a.dx - b.dx);
+  assert.deepEqual(
+    sortedTunnels.map((e) => e.tunnelType),
+    ['input', 'output', 'input', 'output'],
+    'Shuffled legacy tunnel entries must pair spatially upstream-first without cross-pairing'
+  );
+
+  // L-3 + L-8: Live captureBlueprint + paste + Save Envelope v2 + runtime quality filter matching
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+
+  // Paste Factorio 2.0 JSON with rare splitter filter and epic inserter filter
+  const qualityFilterJson = JSON.stringify({
+    blueprint: {
+      item: 'blueprint',
+      label: 'Quality Filters',
+      version: FACTORIO_EXPORT_VERSION,
+      entities: [
+        {
+          entity_number: 1,
+          name: 'splitter',
+          position: { x: 0.5, y: 0 },
+          direction: 4,
+          output_priority: 'right',
+          filter: { name: 'iron-plate', quality: 'rare' },
+        },
+        {
+          entity_number: 2,
+          name: 'fast-inserter',
+          position: { x: 3, y: 0 },
+          direction: 4,
+          filter_mode: 'whitelist',
+          filters: [{ index: 1, name: 'copper-plate', quality: 'epic' }],
+        },
+        {
+          entity_number: 3,
+          name: 'underground-belt',
+          position: { x: 5, y: 0 },
+          direction: 4,
+          type: 'input',
+        },
+        {
+          entity_number: 4,
+          name: 'underground-belt',
+          position: { x: 8, y: 0 },
+          direction: 4,
+          type: 'output',
+        },
+      ],
+    },
+  });
+  const imp = await engine.importFactorioBlueprintString(qualityFilterJson);
+  assert.equal(imp.ok, true);
+  const pasted = engine.pasteBlueprintAt(10, 10);
+  assert.equal(pasted.placedCount, 4);
+
+  const sp = Array.from(engine.machines.values()).find((m) => m.type === 'splitter')!;
+  const ins = Array.from(engine.machines.values()).find((m) => m.type === 'inserter')!;
+  assert.equal(sp.splitterFilterItem, 'iron_plate');
+  assert.equal(sp.splitterFilterQuality, 'rare', 'Splitter filterQuality must persist onto CapytorioMachine');
+  assert.deepEqual(ins.inserterFilters, ['copper_plate']);
+  assert.deepEqual(ins.inserterFilterQualities, ['epic'], 'Inserter filterQualities must persist onto CapytorioMachine');
+
+  // Runtime inserter quality matching (L-8)
+  assert.equal(engine.doesInserterAllowItem(ins, 'copper_plate@epic'), true, 'Epic copper_plate matches epic filter');
+  assert.equal(engine.doesInserterAllowItem(ins, 'copper_plate'), false, 'Normal copper_plate rejected by epic filter');
+  assert.equal(engine.doesInserterAllowItem(ins, 'copper_plate@rare'), false, 'Rare copper_plate rejected by epic filter');
+
+  // Save Envelope v2 round-trip preserves quality filters
+  const reloaded = new CapytorioFactoryEngine(engine.serialize());
+  const sp2 = Array.from(reloaded.machines.values()).find((m) => m.type === 'splitter')!;
+  const ins2 = Array.from(reloaded.machines.values()).find((m) => m.type === 'inserter')!;
+  assert.equal(sp2.splitterFilterQuality, 'rare');
+  assert.deepEqual(ins2.inserterFilterQualities, ['epic']);
+
+  // captureBlueprint preserves explicit tunnelType + quality filters
+  reloaded.captureBlueprint(Array.from(reloaded.machines.values()), 'copy');
+  const captured = reloaded.clipboard!.entries;
+  assert.equal(captured.find((e) => e.baseType === 'splitter')?.filterQuality, 'rare');
+  assert.deepEqual(captured.find((e) => e.baseType === 'inserter')?.inserterFilterQualities, ['epic']);
+  const capturedTunnels = captured.filter((e) => e.baseType === 'tunnel');
+  assert.equal(capturedTunnels.length, 2);
+  assert.ok(capturedTunnels.some((e) => e.tunnelType === 'input') && capturedTunnels.some((e) => e.tunnelType === 'output'));
+
+  // L-13: Deeply nested blueprint book (> 16 levels) & oversized raw JSON (> 4 MB) fail cleanly without throwing
+  let deepBook: Record<string, unknown> = { item: 'blueprint-book', label: 'Leaf', blueprints: [] };
+  for (let d = 0; d < 20; d++) {
+    deepBook = { item: 'blueprint-book', label: `L${d}`, blueprints: [{ index: 0, blueprint_book: deepBook }] };
+  }
+  const deepRes = await decodeFactorioBlueprintString(JSON.stringify({ blueprint_book: deepBook }));
+  assert.equal(deepRes.ok, false, 'Exceeding max book recursion depth must return ok: false cleanly');
+  assert.ok(deepRes.error && deepRes.error.includes('depth'));
+
+  const hugeJson = `{"blueprint":{"label":"${'A'.repeat(4 * 1024 * 1024 + 64)}"}}`;
+  const hugeRes = await decodeFactorioBlueprintString(hugeJson);
+  assert.equal(hugeRes.ok, false, 'Oversized raw JSON (> 4 MB) must return ok: false cleanly');
+
+  // L-18: Versionless Factorio 2.0 JSON with only North (0) and East (4) entities + 2.0 marker decodes dir=4 as East (1), not 1.1 South (2)
+  const versionlessV2 = JSON.stringify({
+    blueprint: {
+      item: 'blueprint',
+      label: 'Versionless 2.0',
+      entities: [
+        { entity_number: 1, name: 'foundry', position: { x: 0, y: 0 }, direction: 4 },
+        { entity_number: 2, name: 'transport-belt', position: { x: 4, y: 0 }, direction: 4 },
+      ],
+    },
+  });
+  const v2Res = await decodeFactorioBlueprintString(versionlessV2);
+  assert.equal(v2Res.ok, true);
+  assert.equal(
+    v2Res.blueprints[0].entries.find((e) => e.toolId === 'transport_belt')?.dir,
+    1,
+    'Versionless Factorio 2.0 blueprint must decode direction=4 as East (1), not 1.1 South (2)'
+  );
+});
+

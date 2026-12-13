@@ -428,11 +428,17 @@ export function serializeCapytorioSurfaceSnapshot(
         ? { splitterOutputPriority: m.splitterOutputPriority }
         : {}),
       ...(m.splitterFilterItem ? { splitterFilterItem: m.splitterFilterItem } : {}),
+      ...(m.splitterFilterQuality && m.splitterFilterQuality !== 'normal'
+        ? { splitterFilterQuality: m.splitterFilterQuality }
+        : {}),
       ...(m.inserterFilterMode && m.inserterFilterMode !== 'whitelist'
         ? { inserterFilterMode: m.inserterFilterMode }
         : {}),
       ...(m.inserterFilters && m.inserterFilters.length > 0
         ? { inserterFilters: [...m.inserterFilters] }
+        : {}),
+      ...(m.inserterFilterQualities && m.inserterFilterQualities.some((q) => q && q !== 'normal')
+        ? { inserterFilterQualities: m.inserterFilterQualities.map((q) => (q && q !== 'normal' ? q : null)) }
         : {}),
       ...(typeof m.inserterStackLimit === 'number'
         ? { inserterStackLimit: m.inserterStackLimit }
@@ -1799,6 +1805,12 @@ export function hydrateCapytorioSurfaceSnapshot(
               ? 'none'
               : undefined,
         splitterFilterItem: resolvedType === 'splitter' ? (sm.splitterFilterItem ?? null) : undefined,
+        splitterFilterQuality:
+          resolvedType === 'splitter' && sm.splitterFilterQuality
+            ? normalizeCapytorioQuality(sm.splitterFilterQuality)
+            : resolvedType === 'splitter'
+              ? null
+              : undefined,
         inserterFilterMode:
           functionalInserter
             ? sm.inserterFilterMode === 'blacklist'
@@ -1811,6 +1823,12 @@ export function hydrateCapytorioSurfaceSnapshot(
             : functionalInserter
               ? []
               : undefined,
+        inserterFilterQualities:
+          functionalInserter && Array.isArray(sm.inserterFilterQualities)
+            ? sm.inserterFilterQualities
+                .slice(0, 5)
+                .map((q) => (typeof q === 'string' && q !== 'normal' ? normalizeCapytorioQuality(q) : undefined))
+            : undefined,
         inserterStackLimit:
           functionalInserter &&
           typeof sm.inserterStackLimit === 'number' &&
@@ -2008,7 +2026,7 @@ export function hydrateCapytorioSurfaceSnapshot(
   if (host.circuitNetwork) {
     host.circuitNetwork.clearAllWires();
     if (Array.isArray(raw.circuitWires)) {
-      for (let i = 0; i < raw.circuitWires.length && i < 2048; i++) {
+      for (let i = 0; i < raw.circuitWires.length && i < 32768; i++) {
         const w = raw.circuitWires[i];
         if (!w || (w.color !== 'red' && w.color !== 'green' && w.color !== 'copper')) continue;
         const mappedA = serializedMachineIdMap.get(w.machineIdA) ?? w.machineIdA;

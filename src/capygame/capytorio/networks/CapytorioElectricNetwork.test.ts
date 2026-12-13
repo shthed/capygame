@@ -396,5 +396,66 @@ test('Per-machine _cachedBasePowerMw and _cachedRequiresElectric stay exact acro
   assert.equal(doesCapytorioMachineRequireElectricPower(asm), false);
 });
 
+test('PR 1.4: Persistent copper wires & two-terminal power switches isolate close poles (3 tiles apart) and distinguish connectors 5 vs 6 (L-2, L-19)', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+
+  // Place two poles only 3 tiles apart (well inside 7.5m small pole auto-wire reach!)
+  const pA = engine.placeMachine('small_electric_pole', 20, 0, 0).machine!;
+  const pB = engine.placeMachine('small_electric_pole', 23, 0, 0).machine!;
+  const pA2 = engine.placeMachine('small_electric_pole', 20, 3, 0).machine!;
+  const sw = engine.placeMachine('power_switch', 21, -3, 0).machine!;
+  engine.step(0.05);
+
+  // Initially pA and pB auto-wired on placement, and pA2 auto-wired to pA (and possibly pB)
+  assert.equal(pA.powerNetworkId, pB.powerNetworkId, 'Placement-time auto-wire connects pA and pB');
+
+  // Manually cut copper wires between pA/pA2 and pB -> cut MUST persist across step() and save/reload!
+  engine.disconnectCircuitWireAt(20, 0, 23, 0, 'copper');
+  engine.disconnectCircuitWireAt(20, 3, 23, 0, 'copper');
+  engine.step(0.05);
+  assert.notEqual(
+    pA.powerNetworkId,
+    pB.powerNetworkId,
+    'Manually cut copper wire between poles 3 tiles apart must stay cut after rebuild'
+  );
+
+  // Wire pA and pA2 to SAME terminal (left = connector 5), and pB to OPPOSITE terminal (right = connector 6)
+  engine.disconnectCircuitWireAt(20, 0, 20, 3, 'copper');
+  assert.equal(engine.connectCircuitWireAt(20, 0, 21, -3, 'copper', 5, 5), true);
+  assert.equal(engine.connectCircuitWireAt(20, 3, 21, -3, 'copper', 5, 5), true);
+  assert.equal(engine.connectCircuitWireAt(23, 0, 21, -3, 'copper', 5, 6), true);
+
+  // Open the power switch -> pA & pA2 (both on connector 5) MUST remain connected, while pB (connector 6) MUST be isolated!
+  assert.equal(engine.togglePowerSwitchAt(21, -3), false);
+  engine.step(0.05);
+  assert.equal(
+    pA.powerNetworkId,
+    pA2.powerNetworkId,
+    'Two poles wired to the same power switch terminal (5) must stay connected when switch is open'
+  );
+  assert.notEqual(
+    pA.powerNetworkId,
+    pB.powerNetworkId,
+    'Poles only 3 tiles apart wired to opposite switch terminals (5 vs 6) must be isolated when switch is open'
+  );
+
+  // Save Envelope v2 round-trip must preserve the cut wire and open-switch isolation
+  const reloaded = new CapytorioFactoryEngine(engine.serialize());
+  reloaded.step(0.05);
+  const rA = reloaded.getMachineAt(20, 0)!;
+  const rA2 = reloaded.getMachineAt(20, 3)!;
+  const rB = reloaded.getMachineAt(23, 0)!;
+  assert.equal(rA.powerNetworkId, rA2.powerNetworkId, 'Same-side switch terminal connection survives save/load');
+  assert.notEqual(rA.powerNetworkId, rB.powerNetworkId, 'Cut copper wire & open switch isolation survive save/load');
+
+  // Closing switch bridges pA/pA2 and pB into one network
+  assert.equal(reloaded.togglePowerSwitchAt(21, -3), true);
+  reloaded.step(0.05);
+  assert.equal(rA.powerNetworkId, rB.powerNetworkId, 'Closed power switch bridges connectors 5 and 6');
+});
+
+
 
 

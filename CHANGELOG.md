@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.122.3] - 2026-12-13
+
+- **True Factorio-Parity Power Switches & Persistent Copper Wires:** Upgraded electric grids so copper wires connect once when placing electric poles (up to 5 nearby poles) and persist cleanly across reloads—manually cutting a copper wire now stays cut instead of snapping back on the next tick. Power Switches now model separate left and right copper terminals that bridge only when the switch is closed and never auto-wire across an open breaker, so nearby poles just 2–4 tiles apart stay completely isolated until you close the switch. *(Est. ~2d by hand / ~35m AI)*
+- **Accurate Blueprint Underground Pairing, Quality Filters & Import Hardening:** Blueprint captures and factory exports now save explicit underground belt input/output roles (and pair legacy strings by spatial order so shuffled underground belts never cross-pair), splitter and inserter quality filters now persist on pasted machines, survive save/reload, and filter by quality tier at runtime, versionless Factorio 2.0 blueprint JSONs now detect 16-way directions accurately, and deeply nested blueprint books or oversized raw JSON strings (> 4 MB) fail gracefully with clear messages. *(Est. ~1.5d by hand / ~30m AI)*
+- **Fair Rail Block Reservations & Clean Red-Signal Stops:** Upgraded train signaling so active braking reservations persist across ticks and trains update in rotating round-robin order—eliminating array-order starvation at busy merges. Alternate-route probes no longer leak partial reservations when blocked, and trains stopping at red signals zero their speed cleanly instead of retaining phantom velocity. *(Est. ~1d by hand / ~20m AI)*
+
 ## [1.122.2] - 2026-12-13 ([#196](https://github.com/shthed/capygame/pull/196))
 
 - **Safer Belt Planner Replacement & Full Dual-Lane Underground Routing:** Fixed an issue where the Belt Planner's **Replace Existing** mode could accidentally step onto and demolish an adjacent parallel bus lane—replacement now strictly follows the connected belt chain between your endpoints. Underground routes planned by the Belt Planner also now enter underground hoods straight-on instead of turning directly into an entrance, preserving full dual-lane throughput, with cleaner optimal pathfinding alongside existing buses. *(Est. ~1.5d by hand / ~25m AI)*

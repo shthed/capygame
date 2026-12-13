@@ -67,6 +67,7 @@ export interface CapytorioBlueprintHost {
   isFreeBuildMode?: () => boolean;
   getMachineFootprint(m: CapytorioMachine): { width: number; height: number };
   getMachineAt(gx: number, gz: number): CapytorioMachine | undefined;
+  getTunnelRole?(m: CapytorioMachine): 'input' | 'output';
   canFootprintFit(
     gx: number,
     gz: number,
@@ -102,7 +103,8 @@ export interface CapytorioBlueprintHost {
     recipeId?: CapytorioRecipeId,
     flipped?: boolean,
     quality?: CapytorioQualityId,
-    turretDir8?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7
+    turretDir8?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7,
+    skipAutoCopperWire?: boolean
   ): { ok: boolean; reason?: string; missingStock?: boolean; machine?: CapytorioMachine };
   setAssemblerRecipeAt(gx: number, gz: number, recipeId: CapytorioRecipeId): boolean;
   applyConfigSnapshotToMachine(
@@ -116,8 +118,10 @@ export interface CapytorioBlueprintHost {
       | 'splitterInputPriority'
       | 'splitterOutputPriority'
       | 'splitterFilterItem'
+      | 'filterQuality'
       | 'inserterFilterMode'
       | 'inserterFilters'
+      | 'inserterFilterQualities'
       | 'inserterStackLimit'
       | 'inserterSpoilPriority'
       | 'pumpFilterFluidId'
@@ -787,6 +791,18 @@ export function pasteBlueprintAt(
   }
 
   // 3. Place buildings, apply full configs & modules, and record placed machine references
+  // L-2: When a blueprint carries explicit copper wires (connector 5/6), skip placement-time
+  // pole auto-wiring on those entries so poles separated by a power_switch never short-circuit!
+  const bpCopperEntryIndices = new Set<number>();
+  if (clip.wires && clip.wires.length > 0) {
+    for (let wi = 0; wi < clip.wires.length; wi++) {
+      const w = clip.wires[wi];
+      if (w.fromConnector === 5 || w.fromConnector === 6 || w.toConnector === 5 || w.toConnector === 6) {
+        bpCopperEntryIndices.add(w.fromIndex);
+        bpCopperEntryIndices.add(w.toIndex);
+      }
+    }
+  }
   const ghostCoordByEntryIndex = new Map<number, { gx: number; gz: number }>();
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
@@ -841,7 +857,8 @@ export function pasteBlueprintAt(
       entry.recipeId,
       entry.flipped,
       entry.quality,
-      entry.turretDir8
+      entry.turretDir8,
+      bpCopperEntryIndices.has(i)
     );
     if (placed.ok && placed.machine) {
       placedCount++;
@@ -1110,6 +1127,7 @@ export async function exportFactoryToFactorioStringFromHost(
       toolId: m.variantItemId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.type],
       baseType: m.type,
       dir: m.dir,
+      ...(m.type === 'tunnel' && host.getTunnelRole ? { tunnelType: host.getTunnelRole(m) } : {}),
       flipped: m.flipped ? true : undefined,
       quality: m.quality && m.quality !== 'normal' ? m.quality : undefined,
       recipeId: m.recipeId,
@@ -1117,8 +1135,14 @@ export async function exportFactoryToFactorioStringFromHost(
       splitterInputPriority: m.splitterInputPriority,
       splitterOutputPriority: m.splitterOutputPriority,
       splitterFilterItem: m.splitterFilterItem,
+      ...(m.splitterFilterQuality && m.splitterFilterQuality !== 'normal'
+        ? { filterQuality: m.splitterFilterQuality }
+        : {}),
       inserterFilterMode: m.inserterFilterMode,
       inserterFilters: m.inserterFilters ? [...m.inserterFilters] : undefined,
+      ...(m.inserterFilterQualities && m.inserterFilterQualities.some((q) => q && q !== 'normal')
+        ? { inserterFilterQualities: [...m.inserterFilterQualities] }
+        : {}),
       inserterStackLimit: m.inserterStackLimit,
       chestSlotLimit: m.chestSlotLimit,
       ...(() => {
