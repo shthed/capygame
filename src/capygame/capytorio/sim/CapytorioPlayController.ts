@@ -209,35 +209,20 @@ const _charStepInputScratch = {
   dt: 0,
 };
 
-const VALID_CAPYTORIO_TUTORIAL_KINDS: ReadonlySet<string> = new Set<CapytorioAutopilotTutorialKind>([
-  'starter_factory',
-  'coal_power',
-  'science_factory',
-  'red_science',
-  'green_science',
-  'military_science',
-  'blue_science',
-  'purple_science',
-  'yellow_science',
-  'space_science',
-  'logistics_network',
-  'rail_network',
-  'nuclear_power',
-  'lava_world',
-  'zappy_world',
-  'swamp_world',
-  'penguin_world',
-  'space_ship',
-  'bio_world',
-]);
-
-export type CapytorioExtendedTutorialRunnerLoader = (ctx: {
-  tutorialKind: CapytorioPlanetAutopilotTutorialKind | CapytorioSpaceShipAutopilotTutorialKind;
-  engine: CapytorioFactoryEngine;
-  host: StarterTutorialHost;
-  planetHost?: PlanetTutorialHost;
-  spaceShipHost?: SpaceShipTutorialHost;
-}) => Promise<CapytorioAutopilotRunner | null> | CapytorioAutopilotRunner | null;
+import {
+  CapytorioRailAndBeltPlannerController,
+  type LockedRailGhostOriginState,
+  type RailPlannerAnchorState,
+  type SmartRailDragOriginState,
+} from './CapytorioRailAndBeltPlannerController';
+import { CapytorioBlueprintClipboardController } from './CapytorioBlueprintClipboardController';
+import {
+  CapytorioTutorialDriver,
+  type CapytorioExtendedTutorialRunnerLoader,
+  type PendingPlanetTutorialTransitState,
+} from './CapytorioTutorialDriver';
+import { CapytorioHeroMovementController } from './CapytorioHeroMovementController';
+export type { CapytorioExtendedTutorialRunnerLoader };
 
 /**
  * Lazily-loaded Capytorio interaction, smart-drag, blueprint, tutorial, and frame-tick
@@ -390,8 +375,138 @@ export class CapytorioPlayController {
     return false;
   };
 
+  private readonly railAndBeltPlanner: CapytorioRailAndBeltPlannerController;
+  private readonly blueprintClipboard: CapytorioBlueprintClipboardController;
+  private readonly tutorialDriver: CapytorioTutorialDriver;
+  private readonly heroMovement: CapytorioHeroMovementController;
+
   public constructor(host: CapytorioHostBridge) {
     this.host = host;
+    const self = this;
+    this.railAndBeltPlanner = new CapytorioRailAndBeltPlannerController({
+      get host() { return self.host; },
+      get railPlannerAnchor() { return self.railPlannerAnchor; },
+      set railPlannerAnchor(v) { self.railPlannerAnchor = v; },
+      get railGhostModeEnabled() { return self.railGhostModeEnabled; },
+      set railGhostModeEnabled(v) { self.railGhostModeEnabled = v; },
+      get activeSmartRailDragOrigin() { return self.activeSmartRailDragOrigin; },
+      set activeSmartRailDragOrigin(v) { self.activeSmartRailDragOrigin = v; },
+      get lockedRailGhostOrigin() { return self.lockedRailGhostOrigin; },
+      set lockedRailGhostOrigin(v) { self.lockedRailGhostOrigin = v; },
+      raycastCapytorioGridFloat: (nx, ny) => self.raycastCapytorioGridFloat(nx, ny),
+    });
+    this.blueprintClipboard = new CapytorioBlueprintClipboardController({
+      get host() { return self.host; },
+      get blueprintStampDragActive() { return self.blueprintStampDragActive; },
+      set blueprintStampDragActive(v) { self.blueprintStampDragActive = v; },
+      get blueprintStampOriginGx() { return self.blueprintStampOriginGx; },
+      set blueprintStampOriginGx(v) { self.blueprintStampOriginGx = v; },
+      get blueprintStampOriginGz() { return self.blueprintStampOriginGz; },
+      set blueprintStampOriginGz(v) { self.blueprintStampOriginGz = v; },
+      get blueprintStampStrideX() { return self.blueprintStampStrideX; },
+      set blueprintStampStrideX(v) { self.blueprintStampStrideX = v; },
+      get blueprintStampStrideZ() { return self.blueprintStampStrideZ; },
+      set blueprintStampStrideZ(v) { self.blueprintStampStrideZ = v; },
+      get blueprintStampLastStepX() { return self.blueprintStampLastStepX; },
+      set blueprintStampLastStepX(v) { self.blueprintStampLastStepX = v; },
+      get blueprintStampLastStepZ() { return self.blueprintStampLastStepZ; },
+      set blueprintStampLastStepZ(v) { self.blueprintStampLastStepZ = v; },
+      get blueprintStampPointerNdcX() { return self.blueprintStampPointerNdcX; },
+      set blueprintStampPointerNdcX(v) { self.blueprintStampPointerNdcX = v; },
+      get blueprintStampPointerNdcY() { return self.blueprintStampPointerNdcY; },
+      set blueprintStampPointerNdcY(v) { self.blueprintStampPointerNdcY = v; },
+      get blueprintStampTotalCopies() { return self.blueprintStampTotalCopies; },
+      set blueprintStampTotalCopies(v) { self.blueprintStampTotalCopies = v; },
+      get blueprintStampTotalPlaced() { return self.blueprintStampTotalPlaced; },
+      set blueprintStampTotalPlaced(v) { self.blueprintStampTotalPlaced = v; },
+      get blueprintStampTotalUpdated() { return self.blueprintStampTotalUpdated; },
+      set blueprintStampTotalUpdated(v) { self.blueprintStampTotalUpdated = v; },
+      get blueprintStampTotalSkipped() { return self.blueprintStampTotalSkipped; },
+      set blueprintStampTotalSkipped(v) { self.blueprintStampTotalSkipped = v; },
+      get blueprintStampedSteps() { return self.blueprintStampedSteps; },
+      get lockedRailGhostOrigin() { return self.lockedRailGhostOrigin; },
+      set lockedRailGhostOrigin(v) { self.lockedRailGhostOrigin = v; },
+      setRailPlannerAnchor: (a) => self.setRailPlannerAnchor(a),
+    });
+    this.tutorialDriver = new CapytorioTutorialDriver({
+      get host() { return self.host; },
+      get activeTutorialKind() { return self.activeTutorialKind; },
+      set activeTutorialKind(v) { self.activeTutorialKind = v; },
+      get pendingPlanetTutorialTransit() { return self.pendingPlanetTutorialTransit; },
+      set pendingPlanetTutorialTransit(v) { self.pendingPlanetTutorialTransit = v; },
+      get extendedTutorialRunnerLoader() { return self.extendedTutorialRunnerLoader; },
+      set extendedTutorialRunnerLoader(v) { self.extendedTutorialRunnerLoader = v; },
+      get tutorialUserZoomOverride() { return self.tutorialUserZoomOverride; },
+      set tutorialUserZoomOverride(v) { self.tutorialUserZoomOverride = v; },
+      get tutorialAutoBaseZoomDist() { return self.tutorialAutoBaseZoomDist; },
+      set tutorialAutoBaseZoomDist(v) { self.tutorialAutoBaseZoomDist = v; },
+      get tutorialBuildZoomDist() { return self.tutorialBuildZoomDist; },
+      set tutorialBuildZoomDist(v) { self.tutorialBuildZoomDist = v; },
+      get tutorialElapsedSec() { return self.tutorialElapsedSec; },
+      set tutorialElapsedSec(v) { self.tutorialElapsedSec = v; },
+      get tutorialRecentActionCount() { return self.tutorialRecentActionCount; },
+      set tutorialRecentActionCount(v) { self.tutorialRecentActionCount = v; },
+      get tutorialRecentActionCursor() { return self.tutorialRecentActionCursor; },
+      set tutorialRecentActionCursor(v) { self.tutorialRecentActionCursor = v; },
+      get tutorialProximityState() { return self.tutorialProximityState; },
+      get heroPathHasMoreLegs() { return self.heroPathHasMoreLegs; },
+      set heroPathHasMoreLegs(v) { self.heroPathHasMoreLegs = v; },
+      get walkHomePathActive() { return self.walkHomePathActive; },
+      set walkHomePathActive(v) { self.walkHomePathActive = v; },
+      get physicalSurfaceId() { return self.physicalSurfaceId; },
+      get remoteViewActive() { return self.remoteViewActive; },
+      get railPlannerAnchor() { return self.railPlannerAnchor; },
+      set railPlannerAnchor(v) { self.railPlannerAnchor = v; },
+      createPlatformSurfaceEngineFactory: (srcEng, uni, rt) => self.createPlatformSurfaceEngineFactory(srcEng, uni, rt),
+      disembarkVehicle: () => self.disembarkVehicle(),
+      ensurePlanetTierAttachedAsync: (p) => self.ensurePlanetTierAttachedAsync(p),
+      ensureRailsTierAttachedAsync: () => self.ensureRailsTierAttachedAsync(),
+      ensureSpaceTierAttachedAsync: () => self.ensureSpaceTierAttachedAsync(),
+      exitRemoteView: () => self.exitRemoteView(),
+      flushUiSnapshotNow: () => self.flushUiSnapshotNow(),
+      launchRocketSiloAt: (gx, gz) => self.launchRocketSiloAt(gx, gz),
+      markCapytorioAutoSaveDirtyOnly: () => self.markCapytorioAutoSaveDirtyOnly(),
+      markCapytorioDirty: () => self.markCapytorioDirty(),
+      openRemoteViewSurface: (sid) => self.openRemoteViewSurface(sid),
+      recordTutorialActionPoint: (lx, lz) => self.recordTutorialActionPoint(lx, lz),
+      renameSpacePlatform: (pid, name) => self.renameSpacePlatform(pid, name),
+      setRailPlannerAnchor: (a) => self.setRailPlannerAnchor(a),
+      setSpacePlatformSchedule: (pid, sched, paused) => self.setSpacePlatformSchedule(pid, sched, paused),
+      switchCapytorioPlanetSurface: (p) => self.switchCapytorioPlanetSurface(p),
+    });
+    this.heroMovement = new CapytorioHeroMovementController({
+      get host() { return self.host; },
+      get heroPathActive() { return self.heroPathActive; },
+      set heroPathActive(v) { self.heroPathActive = v; },
+      get walkHomePathActive() { return self.walkHomePathActive; },
+      set walkHomePathActive(v) { self.walkHomePathActive = v; },
+      get heroPathHasMoreLegs() { return self.heroPathHasMoreLegs; },
+      set heroPathHasMoreLegs(v) { self.heroPathHasMoreLegs = v; },
+      get heroPathX() { return self.heroPathX; },
+      get heroPathZ() { return self.heroPathZ; },
+      get heroPathLen() { return self.heroPathLen; },
+      set heroPathLen(v) { self.heroPathLen = v; },
+      get heroPathIdx() { return self.heroPathIdx; },
+      set heroPathIdx(v) { self.heroPathIdx = v; },
+      get heroPathGoalX() { return self.heroPathGoalX; },
+      set heroPathGoalX(v) { self.heroPathGoalX = v; },
+      get heroPathGoalZ() { return self.heroPathGoalZ; },
+      set heroPathGoalZ(v) { self.heroPathGoalZ = v; },
+      get heroPathTopoRev() { return self.heroPathTopoRev; },
+      set heroPathTopoRev(v) { self.heroPathTopoRev = v; },
+      get heroPathStuckSec() { return self.heroPathStuckSec; },
+      set heroPathStuckSec(v) { self.heroPathStuckSec = v; },
+      get heroPathLastX() { return self.heroPathLastX; },
+      set heroPathLastX(v) { self.heroPathLastX = v; },
+      get heroPathLastZ() { return self.heroPathLastZ; },
+      set heroPathLastZ(v) { self.heroPathLastZ = v; },
+      get heroPathReplanCount() { return self.heroPathReplanCount; },
+      set heroPathReplanCount(v) { self.heroPathReplanCount = v; },
+      get heroPathMetaScratch() { return self.heroPathMetaScratch; },
+      get remoteViewActive() { return self.remoteViewActive; },
+      get isHeroPathTileBlocked() { return self.isHeroPathTileBlocked; },
+      isTutorialInteractiveActive: () => self.isTutorialInteractiveActive(),
+    });
   }
 
   /**
@@ -439,84 +554,23 @@ export class CapytorioPlayController {
   }
 
   public cancelHeroPath(): void {
-    this.heroPathActive = false;
-    this.walkHomePathActive = false;
-    this.heroPathHasMoreLegs = false;
-    this.heroPathLen = 0;
-    this.heroPathIdx = 0;
-    this.heroPathStuckSec = 0;
-    this.heroPathReplanCount = 0;
+    this.heroMovement.cancelHeroPath();
   }
 
   public isHeroPathActive(): boolean {
-    return this.heroPathActive && this.heroPathIdx < this.heroPathLen;
+    return this.heroMovement.isHeroPathActive();
   }
 
   private planNextHeroPathLeg(goalLocalX: number, goalLocalZ: number): boolean {
-    if (!this.host.capytorioEngine) return false;
-    const count = computeCapytorioHeroPath(
-      this.host.heroLocalPos.x,
-      this.host.heroLocalPos.z,
-      goalLocalX,
-      goalLocalZ,
-      this.isHeroPathTileBlocked,
-      this.heroPathX,
-      this.heroPathZ,
-      HERO_PATH_MAX_WAYPOINTS,
-      CAPYTORIO_TILE_SIZE,
-      this.heroPathMetaScratch
-    );
-    if (count <= 0) {
-      return false;
-    }
-    this.heroPathLen = count;
-    this.heroPathIdx = 0;
-    this.heroPathGoalX = goalLocalX;
-    this.heroPathGoalZ = goalLocalZ;
-    this.heroPathHasMoreLegs = this.heroPathMetaScratch.hasMoreLegs;
-    this.heroPathTopoRev = this.host.capytorioEngine.topologyRevision;
-    this.heroPathStuckSec = 0;
-    this.heroPathLastX = this.host.heroLocalPos.x;
-    this.heroPathLastZ = this.host.heroLocalPos.z;
-    return true;
+    return this.heroMovement.planNextHeroPathLeg(goalLocalX, goalLocalZ);
   }
 
   public commandHeroPathToLocal(goalLocalX: number, goalLocalZ: number): boolean {
-    if (
-      !this.host.capytorioEngine ||
-      this.host.currentMode !== 'capytorio' ||
-      this.host.cosmicStage !== 'playing' ||
-      this.remoteViewActive ||
-      this.host.ufoFlightState.phase !== 'parked_on_ground' ||
-      Boolean(this.host.capytorioEngine.vehicleSystem?.getEmbarkedVehicle()) ||
-      Boolean(this.host.capytorioEngine.getEmbarkedTrain())
-    ) {
-      return false;
-    }
-    if (this.isTutorialInteractiveActive()) {
-      return false;
-    }
-    if (!this.planNextHeroPathLeg(goalLocalX, goalLocalZ)) {
-      this.cancelHeroPath();
-      return false;
-    }
-    this.host.capytorioWalkHomeActive = false;
-    this.walkHomePathActive = false;
-    this.heroPathReplanCount = 0;
-    this.heroPathActive = true;
-    return true;
+    return this.heroMovement.commandHeroPathToLocal(goalLocalX, goalLocalZ);
   }
 
   public commandHeroPathToNdc(ndcX: number, ndcY: number): boolean {
-    if (!this.host.capytorioEngine) return false;
-    _pointerNdc.set(ndcX, ndcY);
-    _raycaster.setFromCamera(_pointerNdc, this.host.camera);
-    if (!_raycaster.ray.intersectPlane(_capyGroundPlane, _capyGroundHit)) {
-      return false;
-    }
-    const localX = _capyGroundHit.x - CAPYTORIO_WORLD_ORIGIN_X;
-    const localZ = _capyGroundHit.z - CAPYTORIO_WORLD_ORIGIN_Z;
-    return this.commandHeroPathToLocal(localX, localZ);
+    return this.heroMovement.commandHeroPathToNdc(ndcX, ndcY);
   }
 
   public toggleInspectPipetteMode(): boolean {
@@ -1631,244 +1685,30 @@ export class CapytorioPlayController {
   public setExtendedTutorialRunnerLoader(
     loader: CapytorioExtendedTutorialRunnerLoader | null
   ): void {
-    this.extendedTutorialRunnerLoader = loader;
+    this.tutorialDriver.setExtendedTutorialRunnerLoader(loader);
   }
 
   public buildPlanetTutorialHost(
     planetId: CapytorioPlanetAutopilotTutorialKind
   ): PlanetTutorialHost {
-    return {
-      planetId,
-      getActivePlanetId: () => this.physicalSurfaceId,
-      ensurePlanetTierAttached: () => this.ensurePlanetTierAttachedAsync(planetId),
-      placeOverlayTile: (gx, gz, tileId) => {
-        const eng =
-          this.host.capytorioUniverse?.getSurfaceEngine(planetId) ?? this.host.capytorioEngine;
-        if (!eng) return false;
-        const res = eng.placeTileOverlay(tileId, gx, gz, { freeBuild: true });
-        if (res.ok) this.markCapytorioDirty();
-        return res.ok;
-      },
-      isTileLightningProtected: (gx, gz) => {
-        const eng =
-          this.host.capytorioUniverse?.getSurfaceEngine(planetId) ?? this.host.capytorioEngine;
-        return Boolean(eng?.zappyWorldKernel?.isTileLightningProtected(eng, gx, gz));
-      },
-      getStormPhase: () => {
-        const eng =
-          this.host.capytorioUniverse?.getSurfaceEngine(planetId) ?? this.host.capytorioEngine;
-        const z = eng?.zappyWorldKernel;
-        if (!z) return null;
-        const t = z.getTelemetry();
-        return {
-          stormActive: t.stormActive,
-          stormTimeSec: t.stormTimeSec,
-          totalEnergyHarvestedMj: t.totalEnergyHarvestedMj,
-        };
-      },
-      getFrozenMachineCount: () => {
-        const eng =
-          this.host.capytorioUniverse?.getSurfaceEngine(planetId) ?? this.host.capytorioEngine;
-        return eng?.penguinWorldKernel?.getTelemetry().frozenMachineCount ?? 0;
-      },
-      seedStarterImportItems: (items) => {
-        const eng =
-          this.host.capytorioUniverse?.getSurfaceEngine(planetId) ?? this.host.capytorioEngine;
-        if (!eng) return;
-        for (const [id, qty] of Object.entries(items)) {
-          if (typeof qty === 'number' && qty > 0) {
-            eng.addPocketItem(id as CapytorioItemId, Math.floor(qty));
-          }
-        }
-        this.markCapytorioDirty();
-      },
-    };
+    return this.tutorialDriver.buildPlanetTutorialHost(planetId);
   }
 
   public buildSpaceShipTutorialHost(): SpaceShipTutorialHost {
-    return {
-      ensureSpaceTierAttached: () => this.ensureSpaceTierAttachedAsync(),
-      listPlatforms: () => this.host.capytorioUniverse?.spacePlatformEngine?.listPlatforms() ?? [],
-      ensureOrCreateTransportPlatform: (name: string) => {
-        const universe = this.host.capytorioUniverse;
-        const rt: CapytorioRuntimeBundle | null = this.host.capytorioRuntime ?? null;
-        if (!universe?.spacePlatformEngine || !rt) return null;
-        const existing = universe.spacePlatformEngine.listPlatforms();
-        const trimmedName = name.trim();
-        // Adopt an existing platform matching name, or an existing dedicated transport platform
-        // (preserving PR 2's stationary space_platform_1 White Science station).
-        const matched =
-          existing.find((p) => p.name === trimmedName) ??
-          existing.find((p) => p.surfaceId !== 'space_platform_1');
-        if (matched) {
-          const eng = universe.getSurfaceEngine(matched.surfaceId);
-          if (eng) {
-            return { surfaceId: matched.surfaceId, engine: eng };
-          }
-        }
-        const capysEngine =
-          universe.getSurfaceEngine('capys_world') ??
-          universe.getSurfaceEngine(this.physicalSurfaceId) ??
-          this.host.capytorioEngine;
-        if (!capysEngine) return null;
-        const created = universe.spacePlatformEngine.createPlatformFromStarterPack(
-          'capys_world',
-          universe,
-          this.createPlatformSurfaceEngineFactory(capysEngine, universe, rt),
-          trimmedName || 'Capy Transport Ship',
-          this.host.capytorioStepCallbacks
-        );
-        this.markCapytorioDirty();
-        return { surfaceId: created.snapshot.surfaceId, engine: created.engine };
-      },
-      renamePlatform: (surfaceId: string, name: string) => this.renameSpacePlatform(surfaceId, name),
-      hasFoundationAt: (surfaceId: string, gx: number, gz: number, width = 1, height = 1) =>
-        this.host.capytorioUniverse?.spacePlatformEngine?.hasFoundationAt(
-          surfaceId,
-          gx,
-          gz,
-          width,
-          height
-        ) ?? false,
-      placeFoundationTile: (surfaceId: string, gx: number, gz: number) => {
-        const ok =
-          this.host.capytorioUniverse?.spacePlatformEngine?.placeFoundationTile(surfaceId, gx, gz) ??
-          false;
-        if (ok) this.markCapytorioDirty();
-        return ok;
-      },
-      setPlatformOrbitalRequests: (
-        surfaceId: string,
-        requests: ReadonlyArray<CapytorioOrbitalRequest>
-      ) => {
-        const ok =
-          this.host.capytorioUniverse?.spacePlatformEngine?.setPlatformOrbitalRequests(
-            surfaceId,
-            requests.map((r) => ({ ...r }))
-          ) ?? false;
-        if (ok) this.markCapytorioDirty();
-        return ok;
-      },
-      setLandingPadOrbitalRequests: (
-        requests: ReadonlyArray<CapytorioOrbitalRequest>,
-        padGx?: number,
-        padGz?: number
-      ) => {
-        const universe = this.host.capytorioUniverse;
-        // Always resolve the physical planetary surface (never the remote-viewed space platform)
-        const planetEng =
-          universe?.getSurfaceEngine(this.physicalSurfaceId) ??
-          universe?.getSurfaceEngine('capys_world') ??
-          this.host.capytorioEngine;
-        if (!planetEng) return false;
-        let pad =
-          typeof padGx === 'number' && typeof padGz === 'number'
-            ? planetEng.getMachineAt(padGx, padGz)
-            : null;
-        if (!pad || pad.variantItemId !== 'cargo_landing_pad') {
-          const machines = planetEng.getMachineListReadonly();
-          pad = null;
-          for (let i = 0; i < machines.length; i++) {
-            if (machines[i].variantItemId === 'cargo_landing_pad') {
-              pad = machines[i];
-              break;
-            }
-          }
-        }
-        if (!pad || pad.variantItemId !== 'cargo_landing_pad') return false;
-        pad.orbitalRequests = requests.map((r) => ({ ...r }));
-        this.markCapytorioDirty();
-        return true;
-      },
-      launchSiloCargo: (siloGx: number, siloGz: number, targetPlatformId?: string) => {
-        const universe = this.host.capytorioUniverse;
-        const rt: CapytorioRuntimeBundle | null = this.host.capytorioRuntime ?? null;
-        // Resolve the physical planetary engine so silo launches work even while Remote View is active on the ship
-        const planetEng =
-          universe?.getSurfaceEngine(this.physicalSurfaceId) ??
-          universe?.getSurfaceEngine('capys_world') ??
-          this.host.capytorioEngine;
-        if (!planetEng || !universe?.spacePlatformEngine || !planetEng.orbitalLogistics || !rt) {
-          return false;
-        }
-        const silo = planetEng.getMachineAt(siloGx, siloGz);
-        if (!silo || silo.variantItemId !== 'rocket_silo') return false;
-        const siloState = planetEng.orbitalLogistics.ensureSiloState(silo);
-        if (targetPlatformId !== undefined) {
-          siloState.targetPlatformId = targetPlatformId;
-        }
-        if (siloState.phase === 'building') {
-          siloState.rocketPartsBuilt = Math.max(siloState.rocketPartsBuilt, 100);
-          planetEng.orbitalLogistics.ensureSiloState(silo);
-          if (siloState.phase === 'building') {
-            siloState.phase = 'ready';
-          }
-        }
-        const res = planetEng.orbitalLogistics.launchSilo(
-          planetEng,
-          silo,
-          universe.spacePlatformEngine,
-          universe,
-          this.createPlatformSurfaceEngineFactory(planetEng, universe, rt),
-          this.host.capytorioStepCallbacks
-        );
-        if (res.ok) {
-          AudioService.playJump();
-          this.markCapytorioDirty();
-        }
-        return res.ok;
-      },
-      setPlatformDestination: (surfaceId: string, destPlanetId: CapytorioSpaceLocationId | null) => {
-        const engine = this.host.capytorioEngine;
-        const universe = this.host.capytorioUniverse;
-        if (!engine || !universe?.spacePlatformEngine) return false;
-        const res = universe.spacePlatformEngine.setPlatformDestination(
-          surfaceId,
-          destPlanetId,
-          engine.unlockedTechs,
-          true
-        );
-        if (res.ok) {
-          this.markCapytorioDirty();
-        }
-        return res.ok;
-      },
-      setPlatformSchedule: (
-        surfaceId: string,
-        stops: ReadonlyArray<CapytorioSpaceRouteStop>,
-        paused?: boolean
-      ) => this.setSpacePlatformSchedule(surfaceId, stops, paused),
-      getPlatformSnapshot: (surfaceId: string) =>
-        this.host.capytorioUniverse?.spacePlatformEngine?.getPlatform(surfaceId) ?? null,
-      openRemoteViewSurface: (surfaceId: string) => this.openRemoteViewSurface(surfaceId).ok,
-      closeRemoteViewSurface: () => this.exitRemoteView(),
-    };
+    return this.tutorialDriver.buildSpaceShipTutorialHost();
   }
 
   private hasPlanetKernelAttached(
     engine: CapytorioFactoryEngine | null | undefined,
     planetId: CapytorioPlanetAutopilotTutorialKind
   ): boolean {
-    if (!engine) return false;
-    if (planetId === 'lava_world') return Boolean(engine.lavaWorldKernel);
-    if (planetId === 'zappy_world') return Boolean(engine.zappyWorldKernel);
-    if (planetId === 'swamp_world') return Boolean(engine.swampWorldKernel);
-    return Boolean(engine.penguinWorldKernel);
+    return this.tutorialDriver.hasPlanetKernelAttached(engine, planetId);
   }
 
   private async preparePlanetTutorialSurfaceAsync(
     planetId: CapytorioPlanetAutopilotTutorialKind
   ): Promise<CapytorioFactoryEngine | null> {
-    await this.ensurePlanetTierAttachedAsync(planetId);
-    if (this.host.disposed) return null;
-    this.switchCapytorioPlanetSurface(planetId);
-    const activeEng =
-      this.host.capytorioUniverse?.getSurfaceEngine(planetId) ?? this.host.capytorioEngine;
-    // Guarantee kernel attachment even when a newly created surface engine came from a mock/headless harness
-    if (activeEng && !this.hasPlanetKernelAttached(activeEng, planetId)) {
-      await this.ensurePlanetTierAttachedAsync(planetId);
-    }
-    return this.host.capytorioUniverse?.getSurfaceEngine(planetId) ?? this.host.capytorioEngine ?? null;
+    return this.tutorialDriver.preparePlanetTutorialSurfaceAsync(planetId);
   }
 
   private async loadExtendedTutorialRunner(ctx: {
@@ -1878,686 +1718,62 @@ export class CapytorioPlayController {
     planetHost?: PlanetTutorialHost;
     spaceShipHost?: SpaceShipTutorialHost;
   }): Promise<CapytorioAutopilotRunner | null> {
-    if (this.extendedTutorialRunnerLoader) {
-      return await this.extendedTutorialRunnerLoader(ctx);
-    }
-    if (ctx.tutorialKind === 'lava_world' && ctx.planetHost) {
-      const mod = await import('../tutorial/planets/lava/CapytorioLavaTutorialRunner');
-      return new mod.CapytorioLavaTutorialRunner(ctx.engine, ctx.host, ctx.planetHost);
-    }
-    if (ctx.tutorialKind === 'zappy_world' && ctx.planetHost) {
-      const mod = await import('../tutorial/planets/zappy/CapytorioZappyTutorialRunner');
-      return new mod.CapytorioZappyTutorialRunner(ctx.engine, ctx.host, ctx.planetHost);
-    }
-    if (ctx.tutorialKind === 'swamp_world' && ctx.planetHost) {
-      const mod = await import('../tutorial/planets/swamp/CapytorioSwampTutorialRunner');
-      return new mod.CapytorioSwampTutorialRunner(ctx.engine, ctx.host, ctx.planetHost);
-    }
-    if (ctx.tutorialKind === 'penguin_world' && ctx.planetHost) {
-      const mod = await import('../tutorial/planets/penguin/CapytorioPenguinTutorialRunner');
-      return new mod.CapytorioPenguinTutorialRunner(ctx.engine, ctx.host, ctx.planetHost);
-    }
-    return null;
+    return this.tutorialDriver.loadExtendedTutorialRunner(ctx);
   }
 
   public async startCapytorioStarterTutorial(
     tutorialKind: CapytorioAutopilotTutorialKind = 'starter_factory'
   ): Promise<StarterTutorialSnapshot | null> {
-    if (this.host.disposed) return null;
-    // Strict runtime whitelist guard: unknown launch targets fail safely with zero side effects
-    if (!VALID_CAPYTORIO_TUTORIAL_KINDS.has(tutorialKind)) {
-      return null;
-    }
-    const seq = ++this.host.capytorioStarterTutorialStartSeq;
-    const isCoalPower = tutorialKind === 'coal_power';
-    const scienceFocus:
-      | 'all'
-      | 'red'
-      | 'green'
-      | 'military'
-      | 'blue'
-      | 'purple'
-      | 'yellow'
-      | 'space'
-      | null =
-      tutorialKind === 'science_factory'
-        ? 'all'
-        : tutorialKind === 'red_science'
-          ? 'red'
-          : tutorialKind === 'green_science'
-            ? 'green'
-            : tutorialKind === 'military_science'
-              ? 'military'
-              : tutorialKind === 'blue_science'
-                ? 'blue'
-                : tutorialKind === 'purple_science'
-                  ? 'purple'
-                  : tutorialKind === 'yellow_science'
-                    ? 'yellow'
-                    : tutorialKind === 'space_science'
-                      ? 'space'
-                      : null;
-    const isScience = scienceFocus !== null;
-    const systemsKind: 'logistics_network' | 'rail_network' | 'nuclear_power' | null =
-      tutorialKind === 'logistics_network' ||
-      tutorialKind === 'rail_network' ||
-      tutorialKind === 'nuclear_power'
-        ? tutorialKind
-        : null;
-    const planetKind: CapytorioPlanetAutopilotTutorialKind | null =
-      tutorialKind === 'lava_world' ||
-      tutorialKind === 'zappy_world' ||
-      tutorialKind === 'swamp_world' ||
-      tutorialKind === 'penguin_world'
-        ? tutorialKind
-        : null;
-    const isSpaceShip = tutorialKind === 'space_ship';
-    const isBioWorld = tutorialKind === 'bio_world';
-
-    if (this.host.capytorioStarterTutorial) {
-      this.host.capytorioStarterTutorial.stop();
-      this.host.capytorioStarterTutorial = null;
-      this.activeTutorialKind = null;
-    }
-    this.pendingPlanetTutorialTransit = null;
-
-    // Disembark any drivable vehicle before starting Autopilot tutorials
-    if (this.host.capytorioEngine?.vehicleSystem?.getEmbarkedVehicle()) {
-      this.disembarkVehicle();
-    }
-
-    const canFlyViaUfo =
-      planetKind !== null && typeof this.host.flyToCapytorioPlanet === 'function';
-    const alreadyOnTargetPlanet =
-      planetKind !== null &&
-      this.physicalSurfaceId === planetKind &&
-      this.host.currentMode === 'capytorio' &&
-      !this.host.seamlessZoomActive &&
-      this.host.activeCapytorioPlanetId === planetKind;
-    const needsRemotePlanetFlight = planetKind !== null && canFlyViaUfo && !alreadyOnTargetPlanet;
-
-    if (!needsRemotePlanetFlight) {
-      // Ensure we are on the Capytorio planet surface with the Capybara on foot
-      if (this.host.currentMode !== 'capytorio' || this.host.seamlessZoomActive) {
-        this.host.enterCapytorio(true);
-      }
-      if (this.host.ufoFlightState.phase !== 'parked_on_ground') {
-        setParkedOnGroundImmediate(
-          this.host.ufoFlightState,
-          this.host.getActiveLandingSite('capytorio'),
-          CHRONO_VESSEL_ONE_TO_ONE_SCALE
-        );
-        this.host.heroLocalPos.set(0, 0, 4.35);
-        this.host.heroVelocity.set(0, 0, 0);
-        this.host.heroCapy.visible = true;
-        this.host.syncUfoDomDataset();
-      }
-      this.host.capytorioWalkHomeActive = false;
-    }
-    this.tutorialUserZoomOverride = false;
-    this.tutorialElapsedSec = 0;
-    this.tutorialRecentActionCount = 0;
-    this.tutorialRecentActionCursor = 0;
-    const initTutorialZoom = this.host.capytorioObliqueZoomDist;
-    this.tutorialAutoBaseZoomDist = Math.max(
-      TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST,
-      Number.isFinite(initTutorialZoom) && initTutorialZoom > 0
-        ? initTutorialZoom
-        : TUTORIAL_AUTO_FRAME_MIN_ZOOM_DIST
-    );
-    this.tutorialBuildZoomDist = this.tutorialAutoBaseZoomDist;
-
-    const host: StarterTutorialHost = {
-      getHeroLocalPos: (out: { x: number; z: number }) => {
-        out.x = this.host.heroLocalPos.x;
-        out.z = this.host.heroLocalPos.z;
-      },
-      setSelectedTool: (_toolId: string) => {
-        if (!this.host.capytorioEngine) return;
-        // Keep Inspect or Unselected/Move active during tutorials so players can freely inspect or roam
-        if (
-          this.host.capytorioEngine.selectedTool !== 'inspect' &&
-          this.host.capytorioEngine.selectedTool !== 'none'
-        ) {
-          this.host.capytorioEngine.selectedTool = 'inspect';
-          this.host.emitCapytorioSnapshot();
-        }
-      },
-      onHandMineStrike: () => {
-        AudioService.playCapytorioMine('ore');
-        this.markCapytorioAutoSaveDirtyOnly();
-      },
-      onMachinePlaced: (gx: number, gz: number, machineType: CapytorioMachineType) => {
-        this.recordTutorialActionPoint(gx * CAPYTORIO_TILE_SIZE, gz * CAPYTORIO_TILE_SIZE);
-        AudioService.playCapytorioPlace(machineType);
-        this.host.markCapytorioDirty();
-      },
-      onBlueprintAction: (mode: 'copy' | 'paste', gx: number, gz: number) => {
-        this.recordTutorialActionPoint(gx * CAPYTORIO_TILE_SIZE, gz * CAPYTORIO_TILE_SIZE);
-        AudioService.playCapytorioBlueprint(mode, 16);
-        this.host.markCapytorioDirty();
-      },
-      onPhaseAdvanced: (_idx: number, phaseTitle: string) => {
-        AudioService.playCapytorioUiClick('tool');
-        this.host.callbacks.onModeNotification?.(`Tutorial: ${phaseTitle}`);
-      },
-      onSnapshotChanged: (snap: StarterTutorialSnapshot) => {
-        this.host.callbacks.onCapytorioStarterTutorialUpdate?.(snap);
-      },
-      onCompleted: (snap: StarterTutorialSnapshot) => {
-        AudioService.playCapytorioTechComplete();
-        this.markCapytorioAutoSaveDirtyOnly();
-        this.host.flushCapytorioAutosave();
-        this.flushUiSnapshotNow();
-        this.host.callbacks.onModeNotification?.(
-          isCoalPower
-            ? snap.actionDetail || 'Coal Power Plant Online — 3.6 MW Steam power linked!'
-            : isScience
-              ? snap.actionDetail || 'Science & Labs Online — packs are feeding your Labs!'
-              : systemsKind === 'logistics_network'
-                ? snap.actionDetail || 'Beeport Logistics Online — Forager & Worker Bees are delivering!'
-                : systemsKind === 'rail_network'
-                  ? snap.actionDetail || 'Trains & Rail Online — Automatic ore shuttle is running!'
-                  : systemsKind === 'nuclear_power'
-                    ? snap.actionDetail || 'Nuclear Power Online — Twin 5x5 reactors generating 500°C steam!'
-                    : planetKind === 'lava_world'
-                      ? snap.actionDetail || 'Lava World Online — Foundries forging Metallurgic Science!'
-                      : planetKind === 'zappy_world'
-                        ? snap.actionDetail || 'Zappy World Online — Lightning grid powering Electromagnetic Science!'
-                        : planetKind === 'swamp_world'
-                          ? snap.actionDetail || 'Swamp World Online — Biochambers brewing Agricultural Science!'
-                          : planetKind === 'penguin_world'
-                            ? snap.actionDetail || 'Penguin World Online — Heated Cryogenic Plants crafting Science!'
-                            : isSpaceShip
-                              ? snap.actionDetail || 'Transport Ship Online — Interplanetary schedule running live!'
-                              : isBioWorld
-                                ? snap.actionDetail ||
-                                  'Living Bio-World Online — Bees, Honey Hive, Bandana Workshop & Sausage-Dog Miner active!'
-                                : 'Starter Factory Online — Gears, Belts & Inserters are running live!'
-        );
-      },
-    };
-
-    const orbitalHost = {
-      launchStarterPlatformRocket: async (gx: number, gz: number) => {
-        await this.ensureSpaceTierAttachedAsync();
-        const eng = this.host.capytorioEngine;
-        const silo = eng?.getMachineAt(gx, gz);
-        if (eng?.orbitalLogistics && silo && silo.variantItemId === 'rocket_silo') {
-          const siloState = eng.orbitalLogistics.ensureSiloState(silo);
-          // Prime rocket parts (ensureSiloState clamps cleanly to catalog rocket_parts_required) & starter pack
-          siloState.rocketPartsBuilt = Math.max(siloState.rocketPartsBuilt, 100);
-          eng.orbitalLogistics.ensureSiloState(silo);
-          if (siloState.phase === 'building') {
-            siloState.phase = 'ready';
-          }
-          siloState.cargoInventory.space_platform_starter_pack = Math.max(
-            1,
-            siloState.cargoInventory.space_platform_starter_pack ?? 0
-          );
-        }
-        const res = this.launchRocketSiloAt(gx, gz);
-        return { ok: res.ok, platformId: res.foundedPlatformId, reason: res.reason };
-      },
-      getSpacePlatformEngine: (platformId: string) =>
-        this.host.capytorioUniverse?.getSurfaceEngine(platformId) ?? null,
-      placePlatformFoundation: (platformId: string, gx: number, gz: number) =>
-        this.host.capytorioUniverse?.spacePlatformEngine?.placeFoundationTile(platformId, gx, gz) ??
-        false,
-      setLandingPadOrbitalRequests: (
-        gx: number,
-        gz: number,
-        requests: ReadonlyArray<{ itemId: CapytorioItemId; minCount: number }>
-      ) => {
-        const pad = this.host.capytorioEngine?.getMachineAt(gx, gz);
-        if (!pad || pad.variantItemId !== 'cargo_landing_pad') return false;
-        pad.orbitalRequests = requests.map((r) => ({ itemId: r.itemId, minCount: r.minCount }));
-        this.markCapytorioDirty();
-        return true;
-      },
-    };
-
-    let engine: CapytorioFactoryEngine | null = null;
-    let runner: CapytorioAutopilotRunner | null = null;
-
-    if (planetKind !== null) {
-      const loadedEng = await this.host.ensureCapytorioLoaded();
-      if (!loadedEng || this.host.disposed || seq !== this.host.capytorioStarterTutorialStartSeq) {
-        return null;
-      }
-      if (needsRemotePlanetFlight) {
-        if (this.remoteViewActive) {
-          this.exitRemoteView();
-        }
-        if (this.host.currentMode !== 'capytorio' && !this.host.seamlessZoomActive) {
-          this.host.enterCapytorio(true);
-        }
-        const planetName = this.getPlanetTutorialDisplayName(planetKind);
-        const onFootSurface =
-          !this.host.seamlessZoomActive && this.host.ufoFlightState.phase === 'parked_on_ground';
-        let stage: 'walking_to_ufo' | 'flying_to_planet' = 'flying_to_planet';
-        if (
-          onFootSurface &&
-          this.host.ufoFlightState.site &&
-          this.host.capytorioWalkHomeTargetScratch
-        ) {
-          const ufoTarget = resolveCapytorioWalkHomeTarget(
-            this.host.ufoFlightState.site,
-            CAPYTORIO_WORLD_ORIGIN_X,
-            CAPYTORIO_WORLD_ORIGIN_Z,
-            this.host.capytorioWalkHomeTargetScratch
-          );
-          const distToUfo = Math.hypot(
-            ufoTarget.targetLocalX - this.host.heroLocalPos.x,
-            ufoTarget.targetLocalZ - this.host.heroLocalPos.z
-          );
-          if (distToUfo > CAPYTORIO_WALK_HOME_STOP_RADIUS + 0.5) {
-            stage = 'walking_to_ufo';
-          }
-        }
-        const transit = {
-          seq,
-          planetKind,
-          planetName,
-          stage,
-          host,
-          speed: 1 as StarterTutorialSpeed,
-          completing: false,
-        };
-        this.pendingPlanetTutorialTransit = transit;
-        this.activeTutorialKind = planetKind;
-        this.host.moveInput.x = 0;
-        this.host.moveInput.z = 0;
-        this.host.pointerTargetX = null;
-        const transitSnap = this.buildPendingPlanetTransitSnapshot(transit);
-        this.host.callbacks.onCapytorioStarterTutorialUpdate?.(transitSnap);
-        if (stage === 'walking_to_ufo') {
-          this.host.capytorioWalkHomeActive = true;
-          this.walkHomePathActive = false;
-          this.host.callbacks.onModeNotification?.(
-            `Walking to Home UFO to fly to ${planetName}...`
-          );
-        } else {
-          this.host.capytorioWalkHomeActive = false;
-          this.host.callbacks.onModeNotification?.(`Launching UFO to ${planetName}...`);
-          this.host.flyToCapytorioPlanet?.(planetKind, { autoLand: true });
-        }
-        this.host.emitCapytorioSnapshot();
-        return transitSnap;
-      }
-      engine = await this.preparePlanetTutorialSurfaceAsync(planetKind);
-      if (!engine || this.host.disposed || seq !== this.host.capytorioStarterTutorialStartSeq) {
-        return null;
-      }
-      const planetHost = this.buildPlanetTutorialHost(planetKind);
-      runner = await this.loadExtendedTutorialRunner({
-        tutorialKind: planetKind,
-        engine,
-        host,
-        planetHost,
-      });
-    } else if (isSpaceShip) {
-      const loadedEng = await this.host.ensureCapytorioLoaded();
-      if (!loadedEng || this.host.disposed || seq !== this.host.capytorioStarterTutorialStartSeq) {
-        return null;
-      }
-      if (this.remoteViewActive) {
-        this.exitRemoteView();
-      }
-      if (this.physicalSurfaceId !== 'capys_world' && this.host.capytorioRuntime) {
-        this.switchCapytorioPlanetSurface('capys_world');
-      }
-      await this.ensureSpaceTierAttachedAsync();
-      if (this.host.disposed || seq !== this.host.capytorioStarterTutorialStartSeq) {
-        return null;
-      }
-      engine =
-        this.host.capytorioUniverse?.getSurfaceEngine('capys_world') ??
-        this.host.capytorioEngine ??
-        loadedEng;
-      const spaceShipHost = this.buildSpaceShipTutorialHost();
-      runner = await this.loadExtendedTutorialRunner({
-        tutorialKind: 'space_ship',
-        engine,
-        host,
-        spaceShipHost,
-      });
-    } else {
-      // Capys World tutorials: ensure Remote View exits and physical surface returns to capys_world
-      if (this.remoteViewActive) {
-        this.exitRemoteView();
-      }
-      if (this.physicalSurfaceId !== 'capys_world' && this.host.capytorioRuntime) {
-        this.switchCapytorioPlanetSurface('capys_world');
-      }
-      const pair = isCoalPower
-        ? await Promise.all([
-            this.host.ensureCapytorioLoaded(),
-            import('../tutorial/CapytorioCoalPowerTutorialRunner'),
-          ]).then(
-            ([eng, mod]) =>
-              [eng, eng ? new mod.CapytorioCoalPowerTutorialRunner(eng, host) : null] as const
-          )
-        : isScience
-          ? await Promise.all([
-              this.host.ensureCapytorioLoaded(),
-              import('../tutorial/CapytorioTutorialScienceRunner'),
-            ]).then(
-              ([eng, mod]) =>
-                [
-                  eng,
-                  eng
-                    ? new mod.CapytorioTutorialScienceRunner(eng, host, {
-                        focusScience: scienceFocus,
-                        orbitalHost,
-                      })
-                    : null,
-                ] as const
-            )
-          : systemsKind !== null
-            ? await Promise.all([
-                this.host.ensureCapytorioLoaded().then(async (eng) => {
-                  if (eng && systemsKind === 'rail_network') {
-                    await this.ensureRailsTierAttachedAsync();
-                  }
-                  return eng;
-                }),
-                import('../tutorial/systems/CapytorioSystemsTutorialRunner'),
-              ]).then(
-                ([eng, mod]) =>
-                  [
-                    eng,
-                    eng
-                      ? new mod.CapytorioSystemsTutorialRunner(eng, host, {
-                          kind: systemsKind,
-                          railHost:
-                            systemsKind === 'rail_network'
-                              ? {
-                                  ensureRailsTierAttached: () => this.ensureRailsTierAttachedAsync(),
-                                  getRailNetwork: () => this.host.capytorioEngine?.railNetwork ?? null,
-                                  getRailPlanner: () => this.host.capytorioEngine?.railPlanner ?? null,
-                                }
-                              : undefined,
-                        })
-                      : null,
-                  ] as const
-              )
-            : isBioWorld
-              ? await Promise.all([
-                  this.host.ensureCapytorioLoaded(),
-                  import('../tutorial/bio/CapytorioBioWorldTutorialRunner'),
-                ]).then(([eng, mod]) => [
-                  eng,
-                  eng ? new mod.CapytorioBioWorldTutorialRunner(eng, host) : null,
-                ] as const)
-              : await Promise.all([
-                  this.host.ensureCapytorioLoaded(),
-                  import('../tutorial/CapytorioStarterTutorialRunner'),
-                ]).then(
-                  ([eng, mod]) =>
-                    [eng, eng ? new mod.CapytorioStarterTutorialRunner(eng, host) : null] as const
-                );
-      engine = pair[0];
-      runner = pair[1];
-    }
-
-    if (this.host.disposed || !engine || !runner || seq !== this.host.capytorioStarterTutorialStartSeq) {
-      return null;
-    }
-
-    this.host.moveInput.x = 0;
-    this.host.moveInput.z = 0;
-    this.host.pointerTargetX = null;
-    resetTutorialInteractiveProximityState(this.tutorialProximityState);
-    engine.clearInspection();
-    this.ensureTutorialInspectToolActive();
-    this.activeTutorialKind = tutorialKind;
-    this.host.capytorioStarterTutorial = runner;
-    const snap = runner.start();
-    if (isBioWorld && snap.status !== 'blocked') {
-      this.host.capytorioRenderer?.setVisualTheme('bio');
-    }
-    this.host.emitCapytorioSnapshot();
-    return snap;
+    return this.tutorialDriver.startCapytorioStarterTutorial(tutorialKind);
   }
 
   private getPlanetTutorialDisplayName(planetId: CapytorioPlanetAutopilotTutorialKind): string {
-    if (planetId === 'lava_world') return 'Lava World';
-    if (planetId === 'zappy_world') return 'Zappy World';
-    if (planetId === 'swamp_world') return 'Swamp World';
-    return 'Penguin World';
+    return this.tutorialDriver.getPlanetTutorialDisplayName(planetId);
   }
 
   private buildPendingPlanetTransitSnapshot(
     transit: NonNullable<CapytorioPlayController['pendingPlanetTutorialTransit']>,
     status: StarterTutorialSnapshot['status'] = 'running'
   ): StarterTutorialSnapshot {
-    const isWalking = transit.stage === 'walking_to_ufo';
-    return {
-      tutorialId: transit.planetKind,
-      status,
-      speed: transit.speed,
-      phaseIndex: 0,
-      phaseCount: 1,
-      phaseTitle: isWalking ? 'Walking to Home UFO' : `Flying to ${transit.planetName}`,
-      phaseSummary: isWalking
-        ? `Heading to your parked UFO to launch for ${transit.planetName}.`
-        : `Cruising across CapySol and auto-landing on ${transit.planetName}.`,
-      phaseTitles: [isWalking ? 'Walk to UFO' : `Fly to ${transit.planetName}`],
-      actionDetail: isWalking
-        ? `Walking to Home UFO to fly to ${transit.planetName}...`
-        : `In UFO transit to ${transit.planetName} — auto-landing on arrival...`,
-      actionThought: isWalking
-        ? `Outer-planet tutorials run live on ${transit.planetName} — your Capybara boards the UFO to travel there first.`
-        : `The Chrono Vessel handles orbital ascent, interplanetary cruise, and touchdown on ${transit.planetName}.`,
-      progress01: isWalking ? 0.05 : 0.5,
-      targetBeacon: null,
-      machinesCrafted: 0,
-      machinesFromUfo: 0,
-      machinesPlaced: 0,
-      oreHandMined: 0,
-      production: { ironGear: 0, transportBelt: 0, inserter: 0, stoneBrick: 0 },
-      transit: {
-        targetPlanetId: transit.planetKind,
-        targetPlanetName: transit.planetName,
-        stage: transit.stage,
-      },
-      blockedReason: null,
-    };
+    return this.tutorialDriver.buildPendingPlanetTransitSnapshot(transit, status);
   }
 
   private async completePendingPlanetTutorialTransit(
     transit: NonNullable<CapytorioPlayController['pendingPlanetTutorialTransit']>
   ): Promise<StarterTutorialSnapshot | null> {
-    if (transit.completing) return null;
-    transit.completing = true;
-    const engine = await this.preparePlanetTutorialSurfaceAsync(transit.planetKind);
-    if (
-      this.host.disposed ||
-      !engine ||
-      this.pendingPlanetTutorialTransit !== transit ||
-      transit.seq !== this.host.capytorioStarterTutorialStartSeq
-    ) {
-      return null;
-    }
-    const planetHost = this.buildPlanetTutorialHost(transit.planetKind);
-    const runner = await this.loadExtendedTutorialRunner({
-      tutorialKind: transit.planetKind,
-      engine,
-      host: transit.host,
-      planetHost,
-    });
-    if (
-      this.host.disposed ||
-      !runner ||
-      this.pendingPlanetTutorialTransit !== transit ||
-      transit.seq !== this.host.capytorioStarterTutorialStartSeq
-    ) {
-      return null;
-    }
-    this.pendingPlanetTutorialTransit = null;
-    this.host.capytorioWalkHomeActive = false;
-    this.host.moveInput.x = 0;
-    this.host.moveInput.z = 0;
-    this.host.pointerTargetX = null;
-    resetTutorialInteractiveProximityState(this.tutorialProximityState);
-    engine.clearInspection();
-    this.ensureTutorialInspectToolActive();
-    this.activeTutorialKind = transit.planetKind;
-    this.host.capytorioStarterTutorial = runner;
-    if (transit.speed !== 1) {
-      runner.setSpeed(transit.speed);
-    }
-    const snap = runner.start();
-    this.host.emitCapytorioSnapshot();
-    return snap;
+    return this.tutorialDriver.completePendingPlanetTutorialTransit(transit);
   }
 
   public skipCapytorioTutorialTransit(): void {
-    const transit = this.pendingPlanetTutorialTransit;
-    if (!transit || transit.completing) return;
-    this.host.capytorioWalkHomeActive = false;
-    this.walkHomePathActive = false;
-    this.heroPathHasMoreLegs = false;
-    this.host.applyActiveCapytorioPlanetSurface?.(transit.planetKind);
-    this.host.enterCapytorio(true);
-    if (this.host.ufoFlightState.phase !== 'parked_on_ground') {
-      setParkedOnGroundImmediate(
-        this.host.ufoFlightState,
-        this.host.getActiveLandingSite('capytorio'),
-        CHRONO_VESSEL_ONE_TO_ONE_SCALE
-      );
-      this.host.heroLocalPos.set(0, 0, 4.35);
-      this.host.heroVelocity.set(0, 0, 0);
-      this.host.heroCapy.visible = true;
-      this.host.syncUfoDomDataset();
-    }
-    void this.completePendingPlanetTutorialTransit(transit);
+    this.tutorialDriver.skipCapytorioTutorialTransit();
   }
 
   public getCapytorioStarterTutorialSnapshot(): StarterTutorialSnapshot | null {
-    if (this.host.capytorioStarterTutorial) {
-      return this.host.capytorioStarterTutorial.getSnapshot();
-    }
-    if (this.pendingPlanetTutorialTransit) {
-      return this.buildPendingPlanetTransitSnapshot(this.pendingPlanetTutorialTransit);
-    }
-    return null;
-  }
-
-  private isTutorialInteractiveActive(): boolean {
-    const runner = this.host.capytorioStarterTutorial;
-    if (!runner) return false;
-    const st = runner.getStatus();
-    return st === 'running' || st === 'paused_by_distance';
-  }
-
-  private ensureTutorialInspectToolActive(): void {
-    const engine = this.host.capytorioEngine;
-    if (!engine) return;
-    let changed = false;
-    if (engine.selectedTool !== 'inspect' && engine.selectedTool !== 'none') {
-      engine.selectedTool = 'inspect';
-      changed = true;
-    }
-    if (engine.clipboardToolState !== 'off') {
-      engine.clipboardToolState = 'off';
-      engine.previewSelectedKeys.clear();
-      changed = true;
-    }
-    if (this.railPlannerAnchor || engine.activeRailPlannerPreview) {
-      this.setRailPlannerAnchor(null);
-      engine.activeRailPlannerPreview = null;
-      changed = true;
-    }
-    if (changed) {
-      this.host.emitCapytorioSnapshot();
-    }
+    return this.tutorialDriver.getCapytorioStarterTutorialSnapshot();
   }
 
   public pauseCapytorioStarterTutorial(): void {
-    resetTutorialInteractiveProximityState(this.tutorialProximityState);
-    this.host.capytorioStarterTutorial?.pause();
-    this.host.capytorioEngine?.sausageDogSystem?.setAutopilotTutorialActive(false);
+    this.tutorialDriver.pauseCapytorioStarterTutorial();
   }
 
   public pauseCapytorioStarterTutorialByInput(): void {
-    resetTutorialInteractiveProximityState(this.tutorialProximityState);
-    this.host.capytorioStarterTutorial?.pauseByManualInput();
-    this.host.capytorioEngine?.sausageDogSystem?.setAutopilotTutorialActive(false);
+    this.tutorialDriver.pauseCapytorioStarterTutorialByInput();
   }
 
   public resumeCapytorioStarterTutorial(): void {
-    if (!this.host.capytorioStarterTutorial) return;
-    this.host.capytorioWalkHomeActive = false;
-    resetTutorialInteractiveProximityState(this.tutorialProximityState);
-    this.ensureTutorialInspectToolActive();
-    this.host.capytorioStarterTutorial.resume();
-    this.host.capytorioEngine?.sausageDogSystem?.setAutopilotTutorialActive(
-      this.host.capytorioStarterTutorial.isRunning() &&
-        !this.host.capytorioEngine.bioTutorialActive
-    );
+    this.tutorialDriver.resumeCapytorioStarterTutorial();
   }
 
   public setCapytorioStarterTutorialSpeed(speed: StarterTutorialSpeed): void {
-    if (this.pendingPlanetTutorialTransit) {
-      this.pendingPlanetTutorialTransit.speed = speed;
-      this.host.callbacks.onCapytorioStarterTutorialUpdate?.(
-        this.buildPendingPlanetTransitSnapshot(this.pendingPlanetTutorialTransit)
-      );
-      return;
-    }
-    this.host.capytorioStarterTutorial?.setSpeed(speed);
+    this.tutorialDriver.setCapytorioStarterTutorialSpeed(speed);
   }
 
   public queueCapytorioSciencePrereqs(): boolean {
-    const runner = this.host.capytorioStarterTutorial;
-    if (!runner) return false;
-    const fn = runner.queueSciencePrereqs ?? runner.queueMilitaryPrereqs;
-    if (!fn) return false;
-    const ok = fn.call(runner);
-    this.host.emitCapytorioSnapshot();
-    return ok;
+    return this.tutorialDriver.queueCapytorioSciencePrereqs();
   }
 
   public stopCapytorioStarterTutorial(notifyTakeover: boolean = false): void {
-    resetTutorialInteractiveProximityState(this.tutorialProximityState);
-    this.host.capytorioStarterTutorialStartSeq++;
-    const hadTransit = this.pendingPlanetTutorialTransit !== null;
-    const prevTransit = this.pendingPlanetTutorialTransit;
-    if (this.pendingPlanetTutorialTransit) {
-      this.pendingPlanetTutorialTransit = null;
-      this.host.capytorioWalkHomeActive = false;
-      this.walkHomePathActive = false;
-    }
-    const hadActive =
-      hadTransit ||
-      (this.host.capytorioStarterTutorial !== null &&
-        this.host.capytorioStarterTutorial.getStatus() !== 'idle');
-    if (this.host.capytorioStarterTutorial) {
-      this.host.capytorioStarterTutorial.stop();
-      this.host.capytorioStarterTutorial = null;
-    } else if (prevTransit) {
-      this.host.callbacks.onCapytorioStarterTutorialUpdate?.(
-        this.buildPendingPlanetTransitSnapshot(prevTransit, 'idle')
-      );
-    }
-    this.activeTutorialKind = null;
-    if (this.host.capytorioEngine) {
-      this.host.capytorioEngine.bioTutorialActive = false;
-    }
-    this.host.capytorioEngine?.sausageDogSystem?.setAutopilotTutorialActive(false);
-    this.host.capytorioRenderer?.setAutopilotTargetBeacon(null, null, 'build', 0);
-    if (hadActive) {
-      if (this.host.capytorioAutoSaveDirty) {
-        this.host.flushCapytorioAutosave();
-      }
-      if (notifyTakeover) {
-        this.host.callbacks.onModeNotification?.(
-          'You have full control — your live starter factory stays running.'
-        );
-      }
-    }
+    this.tutorialDriver.stopCapytorioStarterTutorial(notifyTakeover);
   }
 
   public updateCapytorioHoverFromNdc(ndcX: number, ndcY: number): void {
@@ -2851,255 +2067,78 @@ export class CapytorioPlayController {
     mode: CapytorioClipboardToolState,
     shape?: CapytorioSelectionShape
   ): void {
-    if (!this.host.capytorioEngine) return;
-    if (mode !== 'off') {
-      this.setRailPlannerAnchor(null);
-      this.lockedRailGhostOrigin = null;
-    }
-    this.host.capytorioEngine.setClipboardToolMode(mode, shape);
-    AudioService.playCapytorioUiClick('tool');
-    this.host.emitCapytorioSnapshot();
+    this.blueprintClipboard.setCapytorioClipboardMode(mode, shape);
   }
 
   public clearCapytorioClipboard(): void {
-    if (!this.host.capytorioEngine) return;
-    this.host.capytorioEngine.clearClipboard();
-    this.host.emitCapytorioSnapshot();
+    this.blueprintClipboard.clearCapytorioClipboard();
   }
 
   public rotateCapytorioBlueprint(ccw: boolean = false): boolean {
-    if (
-      !this.host.capytorioEngine ||
-      this.host.capytorioEngine.clipboardToolState !== 'paste' ||
-      !this.host.capytorioEngine.clipboard ||
-      this.host.capytorioEngine.clipboard.entries.length === 0
-    ) {
-      return false;
-    }
-    this.host.capytorioEngine.rotateBlueprint90(ccw);
-    AudioService.playCapytorioRotate();
-    this.host.emitCapytorioSnapshot();
-    return true;
+    return this.blueprintClipboard.rotateCapytorioBlueprint(ccw);
   }
 
   public flipCapytorioBlueprintHorizontal(): boolean {
-    if (
-      !this.host.capytorioEngine ||
-      this.host.capytorioEngine.clipboardToolState !== 'paste' ||
-      !this.host.capytorioEngine.clipboard ||
-      this.host.capytorioEngine.clipboard.entries.length === 0
-    ) {
-      return false;
-    }
-    const ok = this.host.capytorioEngine.flipBlueprintHorizontal();
-    if (ok) {
-      AudioService.playCapytorioBlueprint('flip');
-      this.host.emitCapytorioSnapshot();
-    }
-    return ok;
+    return this.blueprintClipboard.flipCapytorioBlueprintHorizontal();
   }
 
   public flipCapytorioBlueprintVertical(): boolean {
-    if (
-      !this.host.capytorioEngine ||
-      this.host.capytorioEngine.clipboardToolState !== 'paste' ||
-      !this.host.capytorioEngine.clipboard ||
-      this.host.capytorioEngine.clipboard.entries.length === 0
-    ) {
-      return false;
-    }
-    const ok = this.host.capytorioEngine.flipBlueprintVertical();
-    if (ok) {
-      AudioService.playCapytorioBlueprint('flip');
-      this.host.emitCapytorioSnapshot();
-    }
-    return ok;
+    return this.blueprintClipboard.flipCapytorioBlueprintVertical();
   }
 
   public activateLastCapytorioBlueprint(): boolean {
-    if (!this.host.capytorioEngine) return false;
-    const ok = this.host.capytorioEngine.activateLastBlueprint();
-    if (ok) {
-      this.setRailPlannerAnchor(null);
-      this.lockedRailGhostOrigin = null;
-      AudioService.playCapytorioUiClick('tool');
-      this.host.emitCapytorioSnapshot();
-    }
-    return ok;
+    return this.blueprintClipboard.activateLastCapytorioBlueprint();
   }
 
   public selectCapytorioBlueprint(id: string): CapytorioSavedBlueprint | null {
-    if (!this.host.capytorioEngine) return null;
-    const picked = this.host.capytorioEngine.selectBlueprintFromLibrary(id);
-    if (picked) {
-      this.setRailPlannerAnchor(null);
-      this.lockedRailGhostOrigin = null;
-      AudioService.playCapytorioUiClick('tool');
-      this.host.emitCapytorioSnapshot();
-    }
-    return picked;
+    return this.blueprintClipboard.selectCapytorioBlueprint(id);
   }
 
   public applyCapytorioBlueprintParameters(values: Record<string, string>): boolean {
-    if (!this.host.capytorioEngine) return false;
-    const ok = this.host.capytorioEngine.applyClipboardBlueprintParameters(values);
-    if (ok) {
-      AudioService.playCapytorioUiClick('tool');
-      this.host.emitCapytorioSnapshot();
-    }
-    return ok;
+    return this.blueprintClipboard.applyCapytorioBlueprintParameters(values);
   }
 
   public deleteCapytorioBlueprint(id: string): boolean {
-    if (!this.host.capytorioEngine) return false;
-    const removed = this.host.capytorioEngine.deleteBlueprintFromLibrary(id);
-    if (removed) {
-      AudioService.playCapytorioDemolish();
-      this.host.markCapytorioDirty();
-    }
-    return removed;
+    return this.blueprintClipboard.deleteCapytorioBlueprint(id);
   }
 
   public clearCapytorioBlueprintLibrary(): void {
-    if (!this.host.capytorioEngine) return;
-    this.host.capytorioEngine.clearBlueprintLibrary();
-    AudioService.playCapytorioDemolish();
-    this.host.markCapytorioDirty();
+    this.blueprintClipboard.clearCapytorioBlueprintLibrary();
   }
 
-  public buildCapytorioSampleStarterMall(): {
-    ok: boolean;
-    placedCount: number;
-    clearedCount: number;
-    message: string;
-  } {
-    if (!this.host.capytorioEngine) {
-      return { ok: false, placedCount: 0, clearedCount: 0, message: 'Capytorio is still loading' };
-    }
-    const res = this.host.capytorioEngine.buildSampleStarterMall();
-    if (res.ok) {
-      AudioService.playCapytorioBlueprint('paste', res.placedCount);
-      this.host.markCapytorioDirty();
-      this.host.emitTelemetry();
-    } else {
-      this.host.emitCapytorioSnapshot();
-    }
-    return res;
+  public buildCapytorioSampleStarterMall() {
+    return this.blueprintClipboard.buildCapytorioSampleStarterMall();
   }
 
   public async importCapytorioFactorioBlueprintString(rawInput: string) {
-    const engine = await this.host.ensureCapytorioLoaded();
-    if (!engine) {
-      return {
-        ok: false,
-        kind: 'blueprint' as const,
-        blueprints: [],
-        importedEntityCount: 0,
-        skippedTotalCount: 0,
-        skippedEntities: [],
-        addedIds: [],
-        error: 'Factory engine is unavailable.',
-      };
-    }
-    const res = await engine.importFactorioBlueprintString(rawInput);
-    if (res.ok) {
-      this.setRailPlannerAnchor(null);
-      this.lockedRailGhostOrigin = null;
-      AudioService.playCapytorioBlueprint('copy', res.importedEntityCount);
-      this.host.markCapytorioDirty();
-    } else {
-      AudioService.playCapytorioUiClick('alt_off');
-      this.host.emitCapytorioSnapshot();
-    }
-    return res;
+    return this.blueprintClipboard.importCapytorioFactorioBlueprintString(rawInput);
   }
 
   public async exportCapytorioBlueprintToFactorioString(id: string) {
-    const engine = await this.host.ensureCapytorioLoaded();
-    if (!engine) {
-      return { ok: false, label: '', encoded: '', entityCount: 0, error: 'Factory engine is unavailable.' };
-    }
-    const res = await engine.exportBlueprintToFactorioString(id);
-    if (res.ok) {
-      AudioService.playCapytorioUiClick('tool');
-    }
-    return res;
+    return this.blueprintClipboard.exportCapytorioBlueprintToFactorioString(id);
   }
 
   public async exportCapytorioFactoryToFactorioString(label?: string) {
-    const engine = await this.host.ensureCapytorioLoaded();
-    if (!engine) {
-      return { ok: false, label: '', encoded: '', entityCount: 0, error: 'Factory engine is unavailable.' };
-    }
-    const res = await engine.exportFactoryToFactorioString(label);
-    if (res.ok) {
-      AudioService.playCapytorioUiClick('tool');
-    }
-    return res;
+    return this.blueprintClipboard.exportCapytorioFactoryToFactorioString(label);
   }
 
   public async exportCapytorioBlueprintBookToFactorioString(bookLabel?: string) {
-    const engine = await this.host.ensureCapytorioLoaded();
-    if (!engine) {
-      return {
-        ok: false,
-        label: '',
-        encoded: '',
-        blueprintCount: 0,
-        entityCount: 0,
-        error: 'Factory engine is unavailable.',
-      };
-    }
-    const res = await engine.exportBlueprintLibraryAsFactorioBookString(bookLabel);
-    if (res.ok) {
-      AudioService.playCapytorioUiClick('tool');
-    }
-    return res;
+    return this.blueprintClipboard.exportCapytorioBlueprintBookToFactorioString(bookLabel);
   }
 
   public undoCapytorioCut(): { restoredCount: number } {
-    if (!this.host.capytorioEngine) return { restoredCount: 0 };
-    const res = this.host.capytorioEngine.undoCut();
-    if (res.restoredCount > 0) {
-      AudioService.playCapytorioBlueprint('paste', res.restoredCount);
-      this.host.markCapytorioDirty();
-      this.host.emitTelemetry();
-    } else {
-      this.host.emitCapytorioSnapshot();
-    }
-    return res;
+    return this.blueprintClipboard.undoCapytorioCut();
   }
 
   public demolishCapytorioTileAt(gx: number, gz: number): CapytorioMachineType | null {
-    if (!this.host.capytorioEngine) return null;
-    const removed = this.host.capytorioEngine.demolishAt(gx, gz);
-    if (removed) {
-      this.host.pauseCapytorioStarterTutorialByInput();
-      AudioService.playCapytorioDemolish();
-      this.host.capytorioEngine.inspectTileAt(gx, gz);
-      this.host.markCapytorioDirty();
-      this.host.emitTelemetry();
-    }
-    return removed;
+    return this.blueprintClipboard.demolishCapytorioTileAt(gx, gz);
   }
 
   public moveCapytorioMachineAt(
     gx: number,
     gz: number
   ): { ok: boolean; label?: string; anchorGx?: number; anchorGz?: number; reason?: string } {
-    if (!this.host.capytorioEngine) {
-      return { ok: false, reason: 'Factory engine is unavailable' };
-    }
-    const res = this.host.capytorioEngine.moveMachineAt(gx, gz);
-    if (res.ok) {
-      this.host.pauseCapytorioStarterTutorialByInput();
-      AudioService.playCapytorioBlueprint('cut', 1);
-      this.host.markCapytorioDirty();
-      this.host.emitTelemetry();
-    } else {
-      this.host.emitCapytorioSnapshot();
-    }
-    return res;
+    return this.blueprintClipboard.moveCapytorioMachineAt(gx, gz);
   }
 
   public previewCapytorioSelectionBox(
@@ -3108,19 +2147,13 @@ export class CapytorioPlayController {
     gxB: number,
     gzB: number
   ): number {
-    if (!this.host.capytorioEngine) return 0;
-    const count = this.host.capytorioEngine.previewSelectionBox(gxA, gzA, gxB, gzB);
-    this.host.emitCapytorioSnapshot();
-    return count;
+    return this.blueprintClipboard.previewCapytorioSelectionBox(gxA, gzA, gxB, gzB);
   }
 
   public previewCapytorioSelectionLasso(
     points: ReadonlyArray<{ gx: number; gz: number }>
   ): number {
-    if (!this.host.capytorioEngine) return 0;
-    const count = this.host.capytorioEngine.previewSelectionPolygon(points);
-    this.host.emitCapytorioSnapshot();
-    return count;
+    return this.blueprintClipboard.previewCapytorioSelectionLasso(points);
   }
 
   public setCapytorioDeconstructFilters(patch: {
@@ -3128,10 +2161,7 @@ export class CapytorioPlayController {
     trees?: boolean;
     groundItems?: boolean;
   }): void {
-    if (!this.host.capytorioEngine) return;
-    this.host.capytorioEngine.setDeconstructFilters(patch);
-    AudioService.playCapytorioUiClick('tool');
-    this.host.emitCapytorioSnapshot();
+    this.blueprintClipboard.setCapytorioDeconstructFilters(patch);
   }
 
   public commitCapytorioSelectionBox(
@@ -3139,432 +2169,67 @@ export class CapytorioPlayController {
     gzA: number,
     gxB: number,
     gzB: number
-  ): {
-    count: number;
-    mode: 'copy' | 'cut' | 'deconstruct' | 'belt_cleanup';
-    demolishedBuildings?: number;
-    choppedTrees?: number;
-    collectedGroundItems?: number;
-    cleanupBroken?: number;
-    cleanupUnused?: number;
-  } {
-    if (!this.host.capytorioEngine) return { count: 0, mode: 'copy' };
-    if (this.host.capytorioEngine.beltPlannerMode === 'cleanup') {
-      const preview = this.host.capytorioEngine.analyzeBeltCleanupInBox(gxA, gzA, gxB, gzB);
-      this.host.capytorioEngine.previewSelectedKeys.clear();
-      this.host.capytorioEngine.previewSelectedExtraTiles.clear();
-      AudioService.playCapytorioUiClick('tool');
-      this.host.emitCapytorioSnapshot();
-      return {
-        count: preview.findings.length,
-        mode: 'belt_cleanup',
-        cleanupBroken: preview.summary.totalBroken,
-        cleanupUnused: preview.summary.totalUnused,
-      };
-    }
-    if (this.host.capytorioEngine.clipboardToolState === 'select_deconstruct') {
-      const res = this.host.capytorioEngine.deconstructInBox(gxA, gzA, gxB, gzB);
-      if (res.totalCount > 0) {
-        this.host.pauseCapytorioStarterTutorialByInput();
-        if (res.demolishedBuildings > 0) AudioService.playCapytorioDemolish();
-        else if (res.choppedTrees > 0) AudioService.playCapytorioMine('tree');
-        else AudioService.playCapytorioPickup();
-        this.host.markCapytorioDirty();
-        this.host.emitTelemetry();
-      } else {
-        this.host.emitCapytorioSnapshot();
-      }
-      return {
-        count: res.totalCount,
-        mode: 'deconstruct',
-        demolishedBuildings: res.demolishedBuildings,
-        choppedTrees: res.choppedTrees,
-        collectedGroundItems: res.collectedGroundItems,
-      };
-    }
-    const mode: 'copy' | 'cut' =
-      this.host.capytorioEngine.clipboardToolState === 'select_cut' ? 'cut' : 'copy';
-    const keys = this.host.capytorioEngine.selectMachinesInBox(gxA, gzA, gxB, gzB);
-    const res = this.host.capytorioEngine.captureBlueprint(keys, mode);
-    if (res.count > 0) {
-      AudioService.playCapytorioBlueprint(mode, res.count);
-      this.host.markCapytorioDirty();
-      if (mode === 'cut') {
-        this.host.emitTelemetry();
-      }
-    } else {
-      this.host.emitCapytorioSnapshot();
-    }
-    return { count: res.count, mode };
+  ) {
+    return this.blueprintClipboard.commitCapytorioSelectionBox(gxA, gzA, gxB, gzB);
   }
 
   public commitCapytorioSelectionLasso(
     points: ReadonlyArray<{ gx: number; gz: number }>
-  ): {
-    count: number;
-    mode: 'copy' | 'cut' | 'deconstruct' | 'belt_cleanup';
-    demolishedBuildings?: number;
-    choppedTrees?: number;
-    collectedGroundItems?: number;
-    cleanupBroken?: number;
-    cleanupUnused?: number;
-  } {
-    if (!this.host.capytorioEngine) return { count: 0, mode: 'copy' };
-    if (this.host.capytorioEngine.beltPlannerMode === 'cleanup') {
-      const preview = this.host.capytorioEngine.analyzeBeltCleanupInPolygon([...points]);
-      this.host.capytorioEngine.previewSelectedKeys.clear();
-      this.host.capytorioEngine.previewSelectedExtraTiles.clear();
-      AudioService.playCapytorioUiClick('tool');
-      this.host.emitCapytorioSnapshot();
-      return {
-        count: preview.findings.length,
-        mode: 'belt_cleanup',
-        cleanupBroken: preview.summary.totalBroken,
-        cleanupUnused: preview.summary.totalUnused,
-      };
-    }
-    if (this.host.capytorioEngine.clipboardToolState === 'select_deconstruct') {
-      const res = this.host.capytorioEngine.deconstructInPolygon(points);
-      if (res.totalCount > 0) {
-        this.host.pauseCapytorioStarterTutorialByInput();
-        if (res.demolishedBuildings > 0) AudioService.playCapytorioDemolish();
-        else if (res.choppedTrees > 0) AudioService.playCapytorioMine('tree');
-        else AudioService.playCapytorioPickup();
-        this.host.markCapytorioDirty();
-        this.host.emitTelemetry();
-      } else {
-        this.host.emitCapytorioSnapshot();
-      }
-      return {
-        count: res.totalCount,
-        mode: 'deconstruct',
-        demolishedBuildings: res.demolishedBuildings,
-        choppedTrees: res.choppedTrees,
-        collectedGroundItems: res.collectedGroundItems,
-      };
-    }
-    const mode: 'copy' | 'cut' =
-      this.host.capytorioEngine.clipboardToolState === 'select_cut' ? 'cut' : 'copy';
-    const keys = this.host.capytorioEngine.selectMachinesInPolygon(points);
-    const res = this.host.capytorioEngine.captureBlueprint(keys, mode);
-    if (res.count > 0) {
-      AudioService.playCapytorioBlueprint(mode, res.count);
-      this.host.markCapytorioDirty();
-      if (mode === 'cut') {
-        this.host.emitTelemetry();
-      }
-    } else {
-      this.host.emitCapytorioSnapshot();
-    }
-    return { count: res.count, mode };
+  ) {
+    return this.blueprintClipboard.commitCapytorioSelectionLasso(points);
   }
 
   public beginCapytorioHistoryBatch(label: string): void {
-    this.host.capytorioEngine?.beginHistoryBatch(label);
+    this.blueprintClipboard.beginCapytorioHistoryBatch(label);
   }
 
   public commitCapytorioHistoryBatch(labelOverride?: string): void {
-    if (!this.host.capytorioEngine) return;
-    this.host.capytorioEngine.commitHistoryBatch(labelOverride);
-    this.host.emitCapytorioSnapshot();
+    this.blueprintClipboard.commitCapytorioHistoryBatch(labelOverride);
   }
 
   public undoCapytorioAction(): { ok: boolean; label: string; changedCount: number } {
-    if (!this.host.capytorioEngine) return { ok: false, label: '', changedCount: 0 };
-    const tutorial = this.host.capytorioStarterTutorial;
-    if (tutorial && tutorial.getStatus() !== 'idle' && tutorial.canUndoStep()) {
-      const res = tutorial.undoLastStep();
-      if (res.ok) {
-        AudioService.playCapytorioDemolish();
-        this.host.markCapytorioDirty();
-        this.host.emitTelemetry();
-      } else {
-        this.host.emitCapytorioSnapshot();
-      }
-      return res;
-    }
-    const res = this.host.capytorioEngine.undoLastAction();
-    if (res.ok) {
-      AudioService.playCapytorioDemolish();
-      this.host.markCapytorioDirty();
-      this.host.emitTelemetry();
-    } else {
-      this.host.emitCapytorioSnapshot();
-    }
-    return res;
+    return this.blueprintClipboard.undoCapytorioAction();
   }
 
   public redoCapytorioAction(): { ok: boolean; label: string; changedCount: number } {
-    if (!this.host.capytorioEngine) return { ok: false, label: '', changedCount: 0 };
-    const res = this.host.capytorioEngine.redoLastAction();
-    if (res.ok) {
-      AudioService.playCapytorioBlueprint('paste', res.changedCount);
-      this.host.markCapytorioDirty();
-      this.host.emitTelemetry();
-    } else {
-      this.host.emitCapytorioSnapshot();
-    }
-    return res;
+    return this.blueprintClipboard.redoCapytorioAction();
   }
 
   public setCapytorioBlueprintAnchorFromNdc(
     ndcX: number,
     ndcY: number
   ): { gx: number; gz: number } | null {
-    if (!this.host.capytorioEngine || this.host.currentMode !== 'capytorio' || this.host.cosmicStage !== 'playing') {
-      return null;
-    }
-    const prevAnchor = this.host.capytorioEngine.pasteAnchor;
-    this.host.updateCapytorioHoverFromNdc(ndcX, ndcY);
-    const gx = this.host.capytorioEngine.hoveredGx;
-    const gz = this.host.capytorioEngine.hoveredGz;
-    this.host.capytorioEngine.setBlueprintAnchor(gx, gz);
-    if (!prevAnchor || prevAnchor.gx !== gx || prevAnchor.gz !== gz) {
-      this.host.emitCapytorioSnapshot();
-    }
-    return { gx, gz };
+    return this.blueprintClipboard.setCapytorioBlueprintAnchorFromNdc(ndcX, ndcY);
   }
 
-  public placeCapytorioBlueprintAtPositionedGhost(): {
-    ok: boolean;
-    placedCount: number;
-    updatedRecipesCount: number;
-    skippedCount: number;
-    message: string;
-  } {
-    if (!this.host.capytorioEngine || this.host.currentMode !== 'capytorio' || this.host.cosmicStage !== 'playing') {
-      return { ok: false, placedCount: 0, updatedRecipesCount: 0, skippedCount: 0, message: '' };
-    }
-    const res = this.host.capytorioEngine.pasteBlueprintAtAnchor();
-    const totalApplied = res.placedCount + res.updatedRecipesCount;
-    if (totalApplied > 0) {
-      this.host.pauseCapytorioStarterTutorialByInput();
-      AudioService.playCapytorioBlueprint('paste', totalApplied);
-      this.host.vfxEngine?.emitBurst(
-        capytorioGridToWorldX(res.anchorGx),
-        0.55,
-        capytorioGridToWorldZ(res.anchorGz),
-        'citrus_burst',
-        6,
-        0x22c55e
-      );
-      this.host.markCapytorioDirty();
-      this.host.emitTelemetry();
-      const skippedNote = res.skippedCount > 0 ? ` (${res.skippedCount} skipped)` : '';
-      return {
-        ok: true,
-        placedCount: res.placedCount,
-        updatedRecipesCount: res.updatedRecipesCount,
-        skippedCount: res.skippedCount,
-        message: `Placed ${totalApplied} building${totalApplied === 1 ? '' : 's'}${skippedNote}`,
-      };
-    }
-    AudioService.playCapytorioError();
-    this.host.emitCapytorioSnapshot();
-    return {
-      ok: false,
-      placedCount: res.placedCount,
-      updatedRecipesCount: res.updatedRecipesCount,
-      skippedCount: res.skippedCount,
-      message: 'Could not place blueprint here (blocked or missing stock)',
-    };
+  public placeCapytorioBlueprintAtPositionedGhost() {
+    return this.blueprintClipboard.placeCapytorioBlueprintAtPositionedGhost();
   }
 
   public pasteCapytorioBlueprintAtNdc(
     ndcX: number,
     ndcY: number
   ): { ok: boolean; placedCount: number; updatedRecipesCount: number; skippedCount: number; message: string } {
-    if (!this.host.capytorioEngine || this.host.currentMode !== 'capytorio' || this.host.cosmicStage !== 'playing') {
-      return { ok: false, placedCount: 0, updatedRecipesCount: 0, skippedCount: 0, message: '' };
-    }
-    this.host.updateCapytorioHoverFromNdc(ndcX, ndcY);
-    this.host.capytorioEngine.setBlueprintAnchor(
-      this.host.capytorioEngine.hoveredGx,
-      this.host.capytorioEngine.hoveredGz
-    );
-    return this.host.placeCapytorioBlueprintAtPositionedGhost();
+    return this.blueprintClipboard.pasteCapytorioBlueprintAtNdc(ndcX, ndcY);
   }
 
   private stampBlueprintAtGridCell(stepX: number, stepZ: number): number {
-    const engine = this.host.capytorioEngine;
-    if (!engine) return 0;
-    const key = `${stepX},${stepZ}`;
-    if (this.blueprintStampedSteps.has(key)) return 0;
-    this.blueprintStampedSteps.add(key);
-
-    const anchorGx = this.blueprintStampOriginGx + stepX * this.blueprintStampStrideX;
-    const anchorGz = this.blueprintStampOriginGz + stepZ * this.blueprintStampStrideZ;
-    engine.setBlueprintAnchor(anchorGx, anchorGz);
-    const res = engine.pasteBlueprintAt(anchorGx, anchorGz);
-    const applied = res.placedCount + res.updatedRecipesCount;
-    this.blueprintStampTotalPlaced += res.placedCount;
-    this.blueprintStampTotalUpdated += res.updatedRecipesCount;
-    this.blueprintStampTotalSkipped += res.skippedCount;
-    if (applied > 0) {
-      this.blueprintStampTotalCopies += 1;
-      this.host.pauseCapytorioStarterTutorialByInput();
-      AudioService.playCapytorioBlueprint('paste', applied);
-      this.host.vfxEngine?.emitBurst(
-        capytorioGridToWorldX(anchorGx),
-        0.55,
-        capytorioGridToWorldZ(anchorGz),
-        'citrus_burst',
-        5,
-        0x22c55e
-      );
-      this.host.markCapytorioDirty();
-      this.host.emitTelemetry();
-    }
-    return applied;
+    return this.blueprintClipboard.stampBlueprintAtGridCell(stepX, stepZ);
   }
 
   public beginCapytorioBlueprintStampDrag(
     ndcX: number,
     ndcY: number
   ): { ok: boolean; applied: number } {
-    const engine = this.host.capytorioEngine;
-    if (
-      !engine ||
-      this.host.currentMode !== 'capytorio' ||
-      this.host.cosmicStage !== 'playing' ||
-      engine.clipboardToolState !== 'paste'
-    ) {
-      this.blueprintStampDragActive = false;
-      return { ok: false, applied: 0 };
-    }
-    const stride = engine.getActiveBlueprintStride();
-    if (!stride) {
-      this.blueprintStampDragActive = false;
-      return { ok: false, applied: 0 };
-    }
-    this.host.updateCapytorioHoverFromNdc(ndcX, ndcY);
-    const gx = engine.hoveredGx;
-    const gz = engine.hoveredGz;
-
-    this.blueprintStampDragActive = true;
-    this.blueprintStampOriginGx = gx;
-    this.blueprintStampOriginGz = gz;
-    this.blueprintStampStrideX = stride.width;
-    this.blueprintStampStrideZ = stride.height;
-    this.blueprintStampLastStepX = 0;
-    this.blueprintStampLastStepZ = 0;
-    this.blueprintStampPointerNdcX = ndcX;
-    this.blueprintStampPointerNdcY = ndcY;
-    this.blueprintStampTotalCopies = 0;
-    this.blueprintStampTotalPlaced = 0;
-    this.blueprintStampTotalUpdated = 0;
-    this.blueprintStampTotalSkipped = 0;
-    this.blueprintStampedSteps.clear();
-
-    if (!engine.isInHistoryBatch()) {
-      engine.beginHistoryBatch('Paste blueprint');
-    }
-    const applied = this.stampBlueprintAtGridCell(0, 0);
-    if (applied === 0) {
-      AudioService.playCapytorioError();
-      this.host.emitCapytorioSnapshot();
-    }
-    return { ok: true, applied };
+    return this.blueprintClipboard.beginCapytorioBlueprintStampDrag(ndcX, ndcY);
   }
 
   public stepCapytorioBlueprintStampDrag(ndcX: number, ndcY: number): { appliedDelta: number } {
-    const engine = this.host.capytorioEngine;
-    if (
-      !this.blueprintStampDragActive ||
-      !engine ||
-      engine.clipboardToolState !== 'paste'
-    ) {
-      return { appliedDelta: 0 };
-    }
-    this.blueprintStampPointerNdcX = ndcX;
-    this.blueprintStampPointerNdcY = ndcY;
-    this.host.updateCapytorioHoverFromNdc(ndcX, ndcY);
-
-    const curGx = engine.hoveredGx;
-    const curGz = engine.hoveredGz;
-    const targetStepX = Math.round(
-      (curGx - this.blueprintStampOriginGx) / this.blueprintStampStrideX
-    );
-    const targetStepZ = Math.round(
-      (curGz - this.blueprintStampOriginGz) / this.blueprintStampStrideZ
-    );
-
-    if (
-      targetStepX === this.blueprintStampLastStepX &&
-      targetStepZ === this.blueprintStampLastStepZ
-    ) {
-      return { appliedDelta: 0 };
-    }
-
-    const dx = targetStepX - this.blueprintStampLastStepX;
-    const dz = targetStepZ - this.blueprintStampLastStepZ;
-    const steps = Math.min(16, Math.max(Math.abs(dx), Math.abs(dz)));
-    let appliedDelta = 0;
-    const startX = this.blueprintStampLastStepX;
-    const startZ = this.blueprintStampLastStepZ;
-    for (let s = 1; s <= steps; s++) {
-      const sx = Math.round(startX + (dx * s) / steps);
-      const sz = Math.round(startZ + (dz * s) / steps);
-      appliedDelta += this.stampBlueprintAtGridCell(sx, sz);
-    }
-    this.blueprintStampLastStepX = targetStepX;
-    this.blueprintStampLastStepZ = targetStepZ;
-    return { appliedDelta };
+    return this.blueprintClipboard.stepCapytorioBlueprintStampDrag(ndcX, ndcY);
   }
 
-  public endCapytorioBlueprintStampDrag(): {
-    ok: boolean;
-    stampCount: number;
-    placedCount: number;
-    updatedRecipesCount: number;
-    skippedCount: number;
-    message: string;
-  } {
-    const engine = this.host.capytorioEngine;
-    const wasActive = this.blueprintStampDragActive;
-    this.blueprintStampDragActive = false;
-    this.blueprintStampedSteps.clear();
-
-    const stampCount = this.blueprintStampTotalCopies;
-    const placedCount = this.blueprintStampTotalPlaced;
-    const updatedRecipesCount = this.blueprintStampTotalUpdated;
-    const skippedCount = this.blueprintStampTotalSkipped;
-    const totalApplied = placedCount + updatedRecipesCount;
-
-    if (engine) {
-      if (wasActive && engine.isInHistoryBatch()) {
-        const batchLabel =
-          stampCount > 1
-            ? `Paste blueprint ×${stampCount} (${totalApplied} buildings)`
-            : `Paste blueprint (${totalApplied} building${totalApplied === 1 ? '' : 's'})`;
-        engine.commitHistoryBatch(batchLabel);
-      }
-      // Unlock anchor so hover-following blueprint ghost immediately tracks cursor for the next click
-      engine.clearBlueprintAnchor();
-      this.host.emitCapytorioSnapshot();
-    }
-
-    if (totalApplied > 0) {
-      const skippedNote = skippedCount > 0 ? ` (${skippedCount} skipped)` : '';
-      const copyNote = stampCount > 1 ? ` ×${stampCount}` : '';
-      return {
-        ok: true,
-        stampCount,
-        placedCount,
-        updatedRecipesCount,
-        skippedCount,
-        message: `Placed${copyNote} (${totalApplied} building${totalApplied === 1 ? '' : 's'})${skippedNote}`,
-      };
-    }
-
-    return {
-      ok: false,
-      stampCount: 0,
-      placedCount,
-      updatedRecipesCount,
-      skippedCount,
-      message: 'Could not place blueprint here (blocked or missing stock)',
-    };
+  public endCapytorioBlueprintStampDrag() {
+    return this.blueprintClipboard.endCapytorioBlueprintStampDrag();
   }
 
   public handleCapytorioPrimaryClick(
@@ -6763,55 +5428,7 @@ export class CapytorioPlayController {
   }
 
   public popHeroSafelyToCapytorioSurface(preferredLocalX: number, preferredLocalZ: number): void {
-    const startX = this.host.heroTunnelTransit.startX;
-    const startZ = this.host.heroTunnelTransit.startZ;
-    resetUndergroundBeltTransitState(this.host.heroTunnelTransit);
-    this.host.heroTunnelDustTimer = 0;
-    this.host.heroCapy.visible = true;
-    this.host.heroLocalPos.y = 0;
-    this.host.heroVelocity.set(0, 0, 0);
-
-    let safeX = preferredLocalX;
-    let safeZ = preferredLocalZ;
-    if (this.host.isCapytorioSmartDragLocalBlocked(safeX, safeZ)) {
-      if (!this.host.isCapytorioSmartDragLocalBlocked(startX, startZ)) {
-        safeX = startX;
-        safeZ = startZ;
-      } else {
-        const baseGx = Math.round(preferredLocalX / CAPYTORIO_TILE_SIZE);
-        const baseGz = Math.round(preferredLocalZ / CAPYTORIO_TILE_SIZE);
-        let found = false;
-        for (let r = 1; r <= 6 && !found; r++) {
-          for (let dx = -r; dx <= r && !found; dx++) {
-            for (let dz = -r; dz <= r && !found; dz++) {
-              if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
-              const cx = (baseGx + dx) * CAPYTORIO_TILE_SIZE;
-              const cz = (baseGz + dz) * CAPYTORIO_TILE_SIZE;
-              if (!this.host.isCapytorioSmartDragLocalBlocked(cx, cz)) {
-                safeX = cx;
-                safeZ = cz;
-                found = true;
-              }
-            }
-          }
-        }
-      }
-    }
-
-    this.host.heroLocalPos.x = safeX;
-    this.host.heroLocalPos.z = safeZ;
-    this.host.heroPipeHopTimer = 0.001;
-    this.host.heroPipeHopDuration = 0.26;
-    this.host.heroTunnelWarpCooldown = 0.55;
-    this.host.heroLastTunnelExitId = -1;
-    AudioService.playJump();
-    this.host.vfxEngine?.emitBurst(
-      CAPYTORIO_WORLD_ORIGIN_X + safeX,
-      0.25,
-      CAPYTORIO_WORLD_ORIGIN_Z + safeZ,
-      'turf_dust',
-      6
-    );
+    this.heroMovement.popHeroSafelyToCapytorioSurface(preferredLocalX, preferredLocalZ);
   }
 
   public tickCapytorio(dt: number) {
@@ -8529,746 +7146,83 @@ export class CapytorioPlayController {
     prevLocalX: number = this.host.heroLocalPos.x,
     prevLocalZ: number = this.host.heroLocalPos.z
   ): void {
-    const targetWx = originX + this.host.heroLocalPos.x;
-    const targetWz = originZ + this.host.heroLocalPos.z;
-    const startWx = originX + prevLocalX;
-    const startWz = originZ + prevLocalZ;
-    const moveDx = targetWx - startWx;
-    const moveDz = targetWz - startWz;
-    const moveDist = Math.hypot(moveDx, moveDz);
-    const substeps = moveDist > 0.35 ? Math.min(6, Math.ceil(moveDist / 0.35)) : 1;
-    const stepDx = moveDx / substeps;
-    const stepDz = moveDz / substeps;
-    let wx = substeps > 1 ? startWx : targetWx;
-    let wz = substeps > 1 ? startWz : targetWz;
-
-    const engine = this.host.capytorioEngine;
-    const jetpackHoverActive = Boolean(engine?.isHeroJetpackHoverActive());
-    const ufoParkedHere =
-      this.host.ufoFlightState.phase === 'parked_on_ground' &&
-      this.host.ufoFlightState.site.id === 'capytorio';
-    const site = this.host.ufoFlightState.site;
-
-    for (let sub = 0; sub < substeps; sub++) {
-      if (substeps > 1) {
-        wx += stepDx;
-        wz += stepDz;
-      }
-
-      for (let pass = 0; pass < 3; pass++) {
-        let anyPush = false;
-        if (engine) {
-          const heroGx = worldToCapytorioGridX(wx);
-          const heroGz = worldToCapytorioGridZ(wz);
-          this.host.nearbySolidMachinesScratch.length = 0;
-
-          if (!jetpackHoverActive) {
-            for (let dx = -2; dx <= 2; dx++) {
-              for (let dz = -2; dz <= 2; dz++) {
-                const m = engine.getMachineAt(heroGx + dx, heroGz + dz);
-                if (!m || !isCapytorioMachineSolid(m.type, m.variantItemId)) continue;
-                if (engine.isGateOpen(m)) continue;
-                let seen = false;
-                for (let k = 0; k < this.host.nearbySolidMachinesScratch.length; k++) {
-                  if (this.host.nearbySolidMachinesScratch[k] === m) {
-                    seen = true;
-                    break;
-                  }
-                }
-                if (seen) continue;
-                this.host.nearbySolidMachinesScratch.push(m);
-
-                const fp = engine.getMachineFootprint(m);
-                computeCapytorioMachineWorldAabb(
-                  originX,
-                  originZ,
-                  m.gx,
-                  m.gz,
-                  fp.width,
-                  fp.height,
-                  this.host.buildingAabbScratch
-                );
-                if (
-                  resolveCircleRoundedAabbPush(
-                    wx,
-                    wz,
-                    HERO_BUILDING_SQUEEZE_RADIUS,
-                    this.host.buildingAabbScratch.minX,
-                    this.host.buildingAabbScratch.minZ,
-                    this.host.buildingAabbScratch.maxX,
-                    this.host.buildingAabbScratch.maxZ,
-                    CAPYTORIO_BUILDING_CORNER_RADIUS,
-                    this.host.collisionPushScratch
-                  )
-                ) {
-                  wx = this.host.collisionPushScratch.x;
-                  wz = this.host.collisionPushScratch.z;
-                  anyPush = true;
-                }
-              }
-            }
-          }
-
-          // Strict 3D solid-body collisions against standing grove trees, wild Kennels,
-          // Meadow Sausage Dog articulated bodies, and grounded felled rolling trees.
-          let lx = wx - originX;
-          let lz = wz - originZ;
-          const heroMinY = this.host.heroLocalPos.y;
-          const heroMaxY = heroMinY + 1.55;
-
-          const moveDirX = moveDist > 1e-4 ? moveDx / moveDist : this.host.moveInput.x;
-          const moveDirZ = moveDist > 1e-4 ? moveDz / moveDist : this.host.moveInput.z;
-          if (
-            engine.resolveStandingTreePush(
-              lx,
-              lz,
-              HERO_TREE_SQUEEZE_RADIUS,
-              this.host.collisionPushScratch,
-              true,
-              moveDirX,
-              moveDirZ
-            )
-          ) {
-            lx = this.host.collisionPushScratch.x;
-            lz = this.host.collisionPushScratch.z;
-            anyPush = true;
-          }
-          if (engine.resolveKennelPush(lx, lz, HERO_COLLISION_RADIUS, this.host.collisionPushScratch)) {
-            lx = this.host.collisionPushScratch.x;
-            lz = this.host.collisionPushScratch.z;
-            anyPush = true;
-          }
-          if (
-            engine.resolveSausageDogPush(
-              lx,
-              lz,
-              HERO_COLLISION_RADIUS,
-              heroMinY,
-              heroMaxY,
-              this.host.collisionPushScratch,
-              true
-            )
-          ) {
-            lx = this.host.collisionPushScratch.x;
-            lz = this.host.collisionPushScratch.z;
-            anyPush = true;
-          }
-          if (
-            engine.resolveFallenTreePush(
-              lx,
-              lz,
-              HERO_COLLISION_RADIUS,
-              heroMinY,
-              heroMaxY,
-              this.host.collisionPushScratch
-            )
-          ) {
-            lx = this.host.collisionPushScratch.x;
-            lz = this.host.collisionPushScratch.z;
-            anyPush = true;
-          }
-          wx = originX + lx;
-          wz = originZ + lz;
-        }
-
-        if (ufoParkedHere) {
-          if (
-            resolveCircleCirclePush(
-              wx,
-              wz,
-              HERO_COLLISION_RADIUS,
-              site.padX,
-              site.padZ,
-              UFO_HULL_COLLISION_RADIUS,
-              this.host.collisionPushScratch
-            )
-          ) {
-            wx = this.host.collisionPushScratch.x;
-            wz = this.host.collisionPushScratch.z;
-            anyPush = true;
-          }
-        }
-        if (!anyPush) break;
-      }
-    }
-
-    this.host.heroLocalPos.x = wx - originX;
-    this.host.heroLocalPos.z = wz - originZ;
+    this.heroMovement.resolveCapytorioHeroCollisions(originX, originZ, prevLocalX, prevLocalZ);
   }
-
-  // =========================================================================
-  // Milestone 2: Hybrid Smart Rail Planner, Train Inspector, Vehicles & Dogs
-  // =========================================================================
 
   private buildRailPlannerContext(): CapytorioRailPlannerContext | null {
-    const engine = this.host.capytorioEngine;
-    if (!engine?.railNetwork) return null;
-    return {
-      railNetwork: engine.railNetwork,
-      elevatedRailUnlocked: engine.freeBuildMode || engine.unlockedTechs.has('elevated_rail'),
-      freeBuildMode: engine.freeBuildMode,
-      isTileBlockedGround: (gx: number, gz: number) =>
-        Boolean(engine.getMachineAt(gx, gz)) ||
-        engine.isTileWaterBlockedForPlacement(gx, gz, 'rail') ||
-        engine.hasCliffAt(gx, gz),
-      isTileWater: (gx: number, gz: number) => engine.isTileWaterBlockedForPlacement(gx, gz, 'rail'),
-      getPocketItemCount: (itemId: CapytorioItemId) => engine.getPocketItemCount(itemId),
-    };
+    return this.railAndBeltPlanner.buildRailPlannerContext();
   }
 
-  private setRailPlannerAnchor(
-    anchor: { gx: number; gz: number; dir16: number; elevated: boolean } | null
-  ): void {
-    this.railPlannerAnchor = anchor;
-    if (this.host.capytorioEngine) {
-      this.host.capytorioEngine.activeRailPlannerAnchor = anchor;
-    }
-  }
-
-  private chainRailPlannerAnchorFromPreview(preview: CapytorioRailPlannerPreview): void {
-    if (preview.endGx !== undefined && preview.endGz !== undefined && preview.endDir16 !== undefined) {
-      this.setRailPlannerAnchor({
-        gx: preview.endGx,
-        gz: preview.endGz,
-        dir16: preview.endDir16,
-        elevated: Boolean(preview.endElevated),
-      });
-      if (this.host.capytorioEngine) {
-        this.host.capytorioEngine.railDir16 = preview.endDir16;
-        this.host.capytorioEngine.railElevatedLayer = Boolean(preview.endElevated);
-      }
-    } else {
-      this.setRailPlannerAnchor(null);
-    }
+  private setRailPlannerAnchor(anchor: RailPlannerAnchorState | null): void {
+    this.railAndBeltPlanner.setRailPlannerAnchor(anchor);
   }
 
   private refreshRailPlannerPreview(targetGx: number, targetGz: number): void {
-    const engine = this.host.capytorioEngine;
-    const hadPreview = Boolean(engine?.activeRailPlannerPreview);
-    if (!engine?.railPlanner || !this.railPlannerAnchor) {
-      if (engine) {
-        engine.activeRailPlannerPreview = null;
-        if (hadPreview) this.host.emitCapytorioSnapshot();
-      }
-      return;
-    }
-    const ctx = this.buildRailPlannerContext();
-    if (!ctx) {
-      engine.activeRailPlannerPreview = null;
-      if (hadPreview) this.host.emitCapytorioSnapshot();
-      return;
-    }
-    const planned = engine.railPlanner.planPath(
-      this.railPlannerAnchor,
-      {
-        gx: targetGx,
-        gz: targetGz,
-        dir16: engine.railDir16,
-        elevated: engine.railElevatedLayer && engine.isElevatedRailsUnlocked(),
-      },
-      ctx
-    );
-    engine.activeRailPlannerPreview = engine.evaluateRailPreviewAffordability(
-      planned,
-      this.railGhostModeEnabled
-    );
-    if ((engine.activeRailPlannerPreview !== null) !== hadPreview) {
-      this.host.emitCapytorioSnapshot();
-    }
-  }
-
-  private commitActiveRailPlannerPreview(): { placedCount: number } {
-    const engine = this.host.capytorioEngine;
-    const preview = engine?.activeRailPlannerPreview;
-    const rn = engine?.railNetwork;
-    if (!engine || !preview || !preview.valid || !rn) {
-      return { placedCount: 0 };
-    }
-    let placedCount = 0;
-    engine.beginHistoryBatch('Build Rail Path');
-    for (let i = 0; i < preview.supports.length; i++) {
-      const s = preview.supports[i];
-      if (!engine.freeBuildMode && engine.getPocketItemCount('rail_support') < 1) continue;
-      const sup = rn.placeSupport(s.gx, s.gz);
-      if (sup) {
-        const consumedPocket = !engine.freeBuildMode;
-        if (consumedPocket) engine.consumePocketItem('rail_support', 1);
-        engine.recordRailHistoryDelta('Build Rail Path', {
-          entityKind: 'support',
-          action: 'place',
-          gx: sup.gx,
-          gz: sup.gz,
-          dir16: sup.dir16 ?? 0,
-          elevated: false,
-          consumedPocket,
-        });
-        placedCount++;
-      }
-    }
-    for (let i = 0; i < preview.ramps.length; i++) {
-      const r = preview.ramps[i];
-      if (!engine.freeBuildMode && engine.getPocketItemCount('rail_ramp') < 1) continue;
-      const ramp = rn.placeRamp(r.gx, r.gz, r.dir16);
-      if (ramp) {
-        const consumedPocket = !engine.freeBuildMode;
-        if (consumedPocket) engine.consumePocketItem('rail_ramp', 1);
-        engine.recordRailHistoryDelta('Build Rail Path', {
-          entityKind: 'ramp',
-          action: 'place',
-          gx: ramp.gx,
-          gz: ramp.gz,
-          dir16: ramp.dir16,
-          elevated: false,
-          consumedPocket,
-        });
-        placedCount++;
-      }
-    }
-    for (let i = 0; i < preview.pieces.length; i++) {
-      const p = preview.pieces[i];
-      if (rn.hasEquivalentSegment(p.gx, p.gz, p.dir16, p.elevated, p.curveEndDir16)) {
-        continue;
-      }
-      const pieceCost = p.railCost ?? rn.getRailItemCostForKind(p.kind);
-      if (!engine.freeBuildMode && engine.getPocketItemCount('rail') < pieceCost) continue;
-      const seg = rn.placeRail(p.gx, p.gz, p.dir16, p.elevated, p.kind, p.curveEndDir16);
-      if (seg) {
-        const consumedPocket = !engine.freeBuildMode;
-        if (consumedPocket) engine.consumePocketItem('rail', pieceCost);
-        engine.recordRailHistoryDelta('Build Rail Path', {
-          entityKind: 'rail',
-          action: 'place',
-          gx: seg.gx,
-          gz: seg.gz,
-          dir16: seg.dir16,
-          elevated: seg.elevated,
-          railKind: seg.kind,
-          ...(seg.curveEndDir16 !== undefined ? { curveEndDir16: seg.curveEndDir16 } : {}),
-          railCost: pieceCost,
-          consumedPocket,
-        });
-        placedCount++;
-      }
-    }
-    engine.commitHistoryBatch();
-    if (preview.pieces.length > 0) {
-      this.chainRailPlannerAnchorFromPreview(preview);
-    } else {
-      this.setRailPlannerAnchor(null);
-    }
-    engine.activeRailPlannerPreview = null;
-    if (placedCount > 0) {
-      engine.topologyRevision++;
-    } else {
-      this.host.emitCapytorioSnapshot();
-    }
-    return { placedCount };
+    this.railAndBeltPlanner.refreshRailPlannerPreview(targetGx, targetGz);
   }
 
   private refreshSmartRailDragPreview(): void {
-    const engine = this.host.capytorioEngine;
-    const origin = this.activeSmartRailDragOrigin;
-    if (!engine?.railPlanner || !engine.railNetwork || !origin) {
-      if (engine) engine.activeRailPlannerPreview = null;
-      return;
-    }
-    const ctx = this.buildRailPlannerContext();
-    if (!ctx) {
-      engine.activeRailPlannerPreview = null;
-      return;
-    }
-    const elevated = engine.railElevatedLayer && engine.isElevatedRailsUnlocked();
-    const forceGhost = Boolean(origin.forceGhost || this.railGhostModeEnabled);
-
-    if (origin.anchoredDir16 !== undefined && (origin.anchoredClickCommit || origin.moved)) {
-      const planned = engine.railPlanner.planPath(
-        {
-          gx: origin.gx,
-          gz: origin.gz,
-          dir16: origin.anchoredDir16,
-          elevated: Boolean(origin.anchoredElevated),
-        },
-        {
-          gx: origin.lastEndGx,
-          gz: origin.lastEndGz,
-          ...(origin.targetDir16 !== null ? { dir16: origin.targetDir16 } : {}),
-          elevated,
-        },
-        {
-          ...ctx,
-          autoInferStartHeading: false,
-        }
-      );
-      engine.activeRailPlannerPreview = engine.evaluateRailPreviewAffordability(planned, forceGhost);
-      return;
-    }
-
-    if (origin.startedOnArrow && !origin.moved) {
-      engine.activeRailPlannerPreview = null;
-      return;
-    }
-
-    if (!origin.moved || (origin.gx === origin.lastEndGx && origin.gz === origin.lastEndGz)) {
-      const preview = engine.railPlanner.planSinglePiece(
-        origin.gx,
-        origin.gz,
-        origin.targetDir16 ?? engine.railDir16,
-        elevated,
-        ctx
-      );
-      engine.activeRailPlannerPreview = engine.evaluateRailPreviewAffordability(
-        preview,
-        forceGhost
-      );
-      return;
-    }
-
-    const planned = engine.railPlanner.planPath(
-      {
-        gx: origin.gx,
-        gz: origin.gz,
-        dir16: engine.railDir16,
-        elevated,
-      },
-      {
-        gx: origin.lastEndGx,
-        gz: origin.lastEndGz,
-        ...(origin.targetDir16 !== null ? { dir16: origin.targetDir16 } : {}),
-        elevated,
-      },
-      {
-        ...ctx,
-        autoInferStartHeading: true,
-      }
-    );
-    engine.activeRailPlannerPreview = engine.evaluateRailPreviewAffordability(planned, forceGhost);
+    this.railAndBeltPlanner.refreshSmartRailDragPreview();
   }
 
   private refreshLockedRailGhostPreview(): void {
-    const engine = this.host.capytorioEngine;
-    const locked = this.lockedRailGhostOrigin;
-    if (!engine?.railPlanner || !engine.railNetwork || !locked) {
-      if (engine) {
-        engine.railGhostLocked = false;
-        engine.railGhostLockedTarget = null;
-        engine.activeRailPlannerPreview = null;
-      }
-      return;
-    }
-    const ctx = this.buildRailPlannerContext();
-    if (!ctx) {
-      engine.activeRailPlannerPreview = null;
-      return;
-    }
-    const elevated = engine.railElevatedLayer && engine.isElevatedRailsUnlocked();
-    const forceGhost = Boolean(locked.forceGhost || this.railGhostModeEnabled);
-
-    let planned: CapytorioRailPlannerPreview;
-    if (locked.mode === 'single') {
-      planned = engine.railPlanner.planSinglePiece(
-        locked.endGx,
-        locked.endGz,
-        engine.railDir16,
-        elevated,
-        ctx
-      );
-    } else if (locked.mode === 'anchored' && locked.anchoredDir16 !== undefined) {
-      planned = engine.railPlanner.planPath(
-        {
-          gx: locked.startGx,
-          gz: locked.startGz,
-          dir16: locked.anchoredDir16,
-          elevated: Boolean(locked.anchoredElevated),
-        },
-        {
-          gx: locked.endGx,
-          gz: locked.endGz,
-          dir16: engine.railDir16,
-          elevated,
-        },
-        {
-          ...ctx,
-          autoInferStartHeading: false,
-        }
-      );
-    } else {
-      planned = engine.railPlanner.planPath(
-        {
-          gx: locked.startGx,
-          gz: locked.startGz,
-          dir16: engine.railDir16,
-          elevated,
-        },
-        {
-          gx: locked.endGx,
-          gz: locked.endGz,
-          dir16: engine.railDir16,
-          elevated,
-        },
-        {
-          ...ctx,
-          autoInferStartHeading: true,
-        }
-      );
-    }
-
-    const evaluated = engine.evaluateRailPreviewAffordability(planned, forceGhost);
-    evaluated.locked = true;
-    engine.activeRailPlannerPreview = evaluated;
-    engine.railGhostLocked = true;
-    engine.railGhostLockedTarget = {
-      gx: evaluated.endGx ?? locked.endGx,
-      gz: evaluated.endGz ?? locked.endGz,
-    };
+    this.railAndBeltPlanner.refreshLockedRailGhostPreview();
   }
 
-  public confirmCapytorioRailGhost(): {
-    ok: boolean;
-    placedCount: number;
-    isGhost: boolean;
-    message: string;
-  } {
-    const engine = this.host.capytorioEngine;
-    const rn = engine?.railNetwork;
-    if (!engine || !rn) {
-      return { ok: false, placedCount: 0, isGhost: false, message: 'Rail network unavailable' };
-    }
-    if (engine.railGhostLocked && this.lockedRailGhostOrigin && !engine.activeRailPlannerPreview) {
-      this.refreshLockedRailGhostPreview();
-    }
-    const preview = engine.activeRailPlannerPreview;
-    if (!preview) {
-      return { ok: false, placedCount: 0, isGhost: false, message: 'Position a ghost rail first' };
-    }
-    if (!preview.valid) {
-      AudioService.playCapytorioUiClick('alt_off');
-      return {
-        ok: false,
-        placedCount: 0,
-        isGhost: false,
-        message: preview.reason ?? 'Cannot build rail at this position',
-      };
-    }
+  private isTutorialInteractiveActive(): boolean {
+    return this.tutorialDriver.isTutorialInteractiveActive();
+  }
 
-    const endGx = preview.endGx ?? engine.railGhostLockedTarget?.gx ?? engine.hoveredGx;
-    const endGz = preview.endGz ?? engine.railGhostLockedTarget?.gz ?? engine.hoveredGz;
-    const shouldCommitGhost = Boolean(
-      this.railGhostModeEnabled || preview.isGhostPlan || preview.affordable === false
-    );
+  private ensureTutorialInspectToolActive(): void {
+    this.tutorialDriver.ensureTutorialInspectToolActive();
+  }
 
-    engine.railGhostLocked = false;
-    engine.railGhostLockedTarget = null;
-    this.lockedRailGhostOrigin = null;
+  private chainRailPlannerAnchorFromPreview(preview: CapytorioRailPlannerPreview): void {
+    this.railAndBeltPlanner.chainRailPlannerAnchorFromPreview(preview);
+  }
 
-    if (shouldCommitGhost) {
-      const added = rn.commitPlannerPreviewAsGhosts(preview);
-      this.chainRailPlannerAnchorFromPreview(preview);
-      engine.activeRailPlannerPreview = null;
-      if (added > 0) {
-        this.host.pauseCapytorioStarterTutorialByInput();
-        AudioService.playCapytorioPlace('chest', true);
-        this.host.vfxEngine?.emitBurst(
-          capytorioGridToWorldX(endGx),
-          0.55,
-          capytorioGridToWorldZ(endGz),
-          'citrus_burst',
-          6,
-          0x60a5fa
-        );
-        engine.topologyRevision++;
-        this.host.markCapytorioDirty();
-        this.host.emitTelemetry();
-      } else {
-        this.host.emitCapytorioSnapshot();
-      }
-      return {
-        ok: added > 0,
-        placedCount: added,
-        isGhost: true,
-        message:
-          added > 0
-            ? `Placed ${added} rail ghost${added === 1 ? '' : 's'} for bots — click next tile or [Esc] to finish`
-            : 'Rail ghosts already present here',
-      };
-    }
-
-    const commitRes = this.commitActiveRailPlannerPreview();
-    if (commitRes.placedCount > 0) {
-      this.host.pauseCapytorioStarterTutorialByInput();
-      AudioService.playCapytorioPlace('chest', true);
-      this.host.vfxEngine?.emitBurst(
-        capytorioGridToWorldX(endGx),
-        0.55,
-        capytorioGridToWorldZ(endGz),
-        'citrus_burst',
-        6,
-        0x38bdf8
-      );
-      this.host.markCapytorioDirty();
-      this.host.emitTelemetry();
-    } else {
-      this.host.emitCapytorioSnapshot();
-    }
-    return {
-      ok: commitRes.placedCount > 0,
-      placedCount: commitRes.placedCount,
-      isGhost: false,
-      message:
-        commitRes.placedCount > 0
-          ? `Built ${commitRes.placedCount} rail piece${commitRes.placedCount === 1 ? '' : 's'} — click next tile or [Esc] to finish`
-          : 'Rail already exists at this position',
-    };
+  public confirmCapytorioRailGhost() {
+    return this.railAndBeltPlanner.confirmCapytorioRailGhost();
   }
 
   public toggleRailElevatedLayer(): boolean {
-    const engine = this.host.capytorioEngine;
-    if (!engine) return false;
-    engine.railElevatedLayer = !engine.railElevatedLayer;
-    if (engine.railGhostLocked && this.lockedRailGhostOrigin) {
-      this.refreshLockedRailGhostPreview();
-    } else if (this.activeSmartRailDragOrigin) {
-      this.refreshSmartRailDragPreview();
-    } else if (this.railPlannerAnchor) {
-      this.refreshRailPlannerPreview(engine.hoveredGx, engine.hoveredGz);
-    }
-    AudioService.playCapytorioUiClick('tool');
-    this.host.emitCapytorioSnapshot();
-    return engine.railElevatedLayer;
+    return this.railAndBeltPlanner.toggleRailElevatedLayer();
   }
 
   public toggleCapytorioRailGhostMode(): boolean {
-    this.railGhostModeEnabled = !this.railGhostModeEnabled;
-    if (this.host.capytorioEngine?.railGhostLocked && this.lockedRailGhostOrigin) {
-      this.refreshLockedRailGhostPreview();
-    } else if (this.activeSmartRailDragOrigin) {
-      this.refreshSmartRailDragPreview();
-    } else if (this.railPlannerAnchor && this.host.capytorioEngine) {
-      this.refreshRailPlannerPreview(
-        this.host.capytorioEngine.hoveredGx,
-        this.host.capytorioEngine.hoveredGz
-      );
-    }
-    AudioService.playCapytorioUiClick('tool');
-    this.host.emitCapytorioSnapshot();
-    return this.railGhostModeEnabled;
+    return this.railAndBeltPlanner.toggleCapytorioRailGhostMode();
   }
 
   public rotateCapytorioRailPlannerTarget(ccw: boolean = false): number | null {
-    const engine = this.host.capytorioEngine;
-    if (!engine) return null;
-    if (
-      !engine.railGhostLocked &&
-      !this.activeSmartRailDragOrigin &&
-      !this.railPlannerAnchor &&
-      !engine.activeRailPlannerPreview
-    ) {
-      return null;
-    }
-    const delta16 = ccw ? 15 : 1;
-    engine.railDir16 = (engine.railDir16 + delta16) & 15;
-    engine.selectedDir = (Math.floor(engine.railDir16 / 4) & 3) as CapytorioDirection;
-    if (engine.railGhostLocked && this.lockedRailGhostOrigin) {
-      this.refreshLockedRailGhostPreview();
-    } else if (this.activeSmartRailDragOrigin) {
-      this.activeSmartRailDragOrigin.targetDir16 = engine.railDir16;
-      this.refreshSmartRailDragPreview();
-    } else if (this.railPlannerAnchor) {
-      this.refreshRailPlannerPreview(engine.hoveredGx, engine.hoveredGz);
-    }
-    AudioService.playCapytorioRotate();
-    this.host.emitCapytorioSnapshot();
-    return engine.railDir16;
+    return this.railAndBeltPlanner.rotateCapytorioRailPlannerTarget(ccw);
   }
 
   public cancelRailPlanner(): boolean {
-    const engine = this.host.capytorioEngine;
-    const wasActive = Boolean(
-      this.activeSmartRailDragOrigin ||
-        this.lockedRailGhostOrigin ||
-        this.railPlannerAnchor ||
-        engine?.railGhostLocked ||
-        engine?.activeRailPlannerPreview ||
-        engine?.activeRailPlannerAnchor
-    );
-    this.activeSmartRailDragOrigin = null;
-    this.lockedRailGhostOrigin = null;
-    this.setRailPlannerAnchor(null);
-    if (engine) {
-      engine.railGhostLocked = false;
-      engine.railGhostLockedTarget = null;
-      engine.activeRailPlannerPreview = null;
-      if (wasActive) {
-        AudioService.playCapytorioUiClick('tool');
-      }
-      this.host.emitCapytorioSnapshot();
-    }
-    return wasActive;
+    return this.railAndBeltPlanner.cancelRailPlanner();
   }
 
   public cancelCapytorioRailGhostPlanner(): boolean {
-    return this.cancelRailPlanner();
+    return this.railAndBeltPlanner.cancelCapytorioRailGhostPlanner();
   }
 
   public buildCapytorioRailGhosts(): { built: number; remaining: number } {
-    if (!this.host.capytorioEngine || this.host.currentMode !== 'capytorio') {
-      return { built: 0, remaining: 0 };
-    }
-    const res = this.host.capytorioEngine.buildRailGhosts();
-    const built = res.builtRails + res.builtRamps + res.builtSupports;
-    if (built > 0) {
-      this.host.pauseCapytorioStarterTutorialByInput();
-      AudioService.playCapytorioPlace('chest', true);
-      this.host.markCapytorioDirty();
-      this.host.emitTelemetry();
-    } else {
-      this.host.emitCapytorioSnapshot();
-    }
-    return { built, remaining: res.remaining };
+    return this.railAndBeltPlanner.buildCapytorioRailGhosts();
   }
 
   public clearCapytorioRailGhosts(): number {
-    if (!this.host.capytorioEngine || this.host.currentMode !== 'capytorio') return 0;
-    const cleared = this.host.capytorioEngine.clearAllRailGhosts();
-    if (cleared > 0) {
-      AudioService.playCapytorioDemolish();
-      this.host.markCapytorioDirty();
-    }
-    return cleared;
+    return this.railAndBeltPlanner.clearCapytorioRailGhosts();
   }
 
-  // ===========================================================================
-  // Intelligent Belt Planner Controls
-  // ===========================================================================
-
   public setCapytorioBeltPlannerMode(mode: BeltPlannerMode): BeltPlannerMode {
-    const engine = this.host.capytorioEngine;
-    if (!engine) return 'off';
-    if (mode !== 'off') {
-      this.cancelRailPlanner();
-      if (engine.clipboardToolState !== 'off') {
-        engine.clipboardToolState = 'off';
-      }
-    }
-    engine.setBeltPlannerMode(mode);
-    AudioService.playCapytorioUiClick('tool');
-    this.host.emitCapytorioSnapshot();
-    return engine.beltPlannerMode;
+    return this.railAndBeltPlanner.setCapytorioBeltPlannerMode(mode);
   }
 
   public setCapytorioBeltNetworkScope(scope: BeltNetworkScope): void {
-    const engine = this.host.capytorioEngine;
-    if (!engine) return;
-    engine.setBeltNetworkScope(scope);
-    AudioService.playCapytorioUiClick('tool');
-    this.host.emitCapytorioSnapshot();
+    this.railAndBeltPlanner.setCapytorioBeltNetworkScope(scope);
   }
 
   public setCapytorioBeltNetworkFilterItem(itemId: CapytorioItemId | null): void {
-    const engine = this.host.capytorioEngine;
-    if (!engine) return;
-    engine.setBeltNetworkFilterItem(itemId);
-    AudioService.playCapytorioUiClick('tool');
-    this.host.emitCapytorioSnapshot();
+    this.railAndBeltPlanner.setCapytorioBeltNetworkFilterItem(itemId);
   }
 
   public setCapytorioBeltPlannerOptions(patch: {
@@ -9282,388 +7236,66 @@ export class CapytorioPlayController {
     keepBeltsWithItems?: boolean;
     pruneDeadEndSpurs?: boolean;
   }): void {
-    const engine = this.host.capytorioEngine;
-    if (!engine) return;
-    engine.setBeltPlannerOptions(patch);
-    AudioService.playCapytorioUiClick('tool');
-    this.host.emitCapytorioSnapshot();
+    this.railAndBeltPlanner.setCapytorioBeltPlannerOptions(patch);
   }
 
   public resetCapytorioBeltPlannerStart(): boolean {
-    const engine = this.host.capytorioEngine;
-    if (!engine || engine.beltPlannerMode !== 'route') return false;
-    engine.resetBeltPlannerStart();
-    AudioService.playCapytorioUiClick('tool');
-    this.host.emitCapytorioSnapshot();
-    return true;
+    return this.railAndBeltPlanner.resetCapytorioBeltPlannerStart();
   }
 
   public beginCapytorioBeltRouteDrag(gx: number, gz: number): boolean {
-    const engine = this.host.capytorioEngine;
-    if (!engine || engine.beltPlannerMode !== 'route') return false;
-    if (!engine.beltPlannerStartSnap) {
-      engine.setBeltPlannerStartAt(gx, gz);
-    }
-    engine.previewBeltPlannerEndAt(gx, gz, engine.beltPlannerGhostMode, true);
-    this.host.emitCapytorioSnapshot();
-    return true;
+    return this.railAndBeltPlanner.beginCapytorioBeltRouteDrag(gx, gz);
   }
 
   public previewCapytorioBeltRouteEndFromNdc(ndcX: number, ndcY: number): boolean {
-    const engine = this.host.capytorioEngine;
-    if (!engine || engine.beltPlannerMode !== 'route' || !engine.beltPlannerStartSnap) return false;
-    const hit = this.raycastCapytorioGridFloat(ndcX, ndcY);
-    if (!hit) return false;
-    if (
-      engine.beltPlannerEndSnap &&
-      engine.beltPlannerEndSnap.gx === hit.gx &&
-      engine.beltPlannerEndSnap.gz === hit.gz &&
-      engine.activeBeltRoutePreview
-    ) {
-      return false;
-    }
-    engine.previewBeltPlannerEndAt(hit.gx, hit.gz, engine.beltPlannerGhostMode, true);
-    this.host.emitCapytorioSnapshot();
-    return true;
+    return this.railAndBeltPlanner.previewCapytorioBeltRouteEndFromNdc(ndcX, ndcY);
   }
 
   public lockCapytorioBeltRouteEndFromNdc(
     ndcX: number,
     ndcY: number
   ): { ok: boolean; message: string } {
-    const engine = this.host.capytorioEngine;
-    if (!engine || engine.beltPlannerMode !== 'route' || !engine.beltPlannerStartSnap) {
-      return { ok: false, message: '' };
-    }
-    const hit = this.raycastCapytorioGridFloat(ndcX, ndcY);
-    const endGx = hit ? hit.gx : (engine.beltPlannerEndSnap?.gx ?? engine.beltPlannerStartSnap.gx);
-    const endGz = hit ? hit.gz : (engine.beltPlannerEndSnap?.gz ?? engine.beltPlannerStartSnap.gz);
-    const preview = engine.lockBeltPlannerEndAt(endGx, endGz, engine.beltPlannerGhostMode);
-    AudioService.playCapytorioUiClick('tool');
-    this.host.emitCapytorioSnapshot();
-    if (preview && preview.valid) {
-      const saveBits: string[] = [];
-      if (preview.savingsTiles > 0) saveBits.push(`-${preview.savingsTiles} tiles`);
-      if (preview.savingsTurns > 0) saveBits.push(`-${preview.savingsTurns} turns`);
-      return {
-        ok: true,
-        message: `Belt route locked (${preview.pieces.length} pcs${saveBits.length ? `, ${saveBits.join(', ')}` : ''}) — tap Apply`,
-      };
-    }
-    return {
-      ok: false,
-      message: preview?.reason ?? 'No valid belt path found between Start and End',
-    };
+    return this.railAndBeltPlanner.lockCapytorioBeltRouteEndFromNdc(ndcX, ndcY);
   }
 
   public traceCapytorioBeltsForInspectedMachine(): { ok: boolean; message: string } {
-    const engine = this.host.capytorioEngine;
-    if (!engine) return { ok: false, message: 'Belt planner unavailable' };
-    const wasTracing = engine.tracedBeltMachineIds.length > 0;
-    const hl = engine.traceBeltNetworkFromInspectedMachine();
-    AudioService.playCapytorioUiClick('tool');
-    this.host.emitCapytorioSnapshot();
-    if (!hl) {
-      return { ok: false, message: 'No connected belt found next to this machine' };
-    }
-    if (!hl.active) {
-      return { ok: true, message: wasTracing ? 'Belt trace cleared' : 'No connected belt found next to this machine' };
-    }
-    const total = hl.counts.belts + hl.counts.tunnels + hl.counts.splitters;
-    return {
-      ok: true,
-      message: `Traced ${total} input/output belt${total === 1 ? '' : 's'} (Prod ${hl.counts.producers} · Mid ${hl.counts.intermediaries} · Cons ${hl.counts.consumers})`,
-    };
+    return this.railAndBeltPlanner.traceCapytorioBeltsForInspectedMachine();
   }
 
   public upgradeCapytorioBeltNetworkTier(forceGhost?: boolean): { ok: boolean; message: string } {
-    const engine = this.host.capytorioEngine;
-    if (!engine || this.host.currentMode !== 'capytorio') {
-      return { ok: false, message: 'Belt planner unavailable' };
-    }
-    const res = engine.upgradeActiveBeltNetworkTier(undefined, forceGhost);
-    if (res.ok) {
-      this.host.pauseCapytorioStarterTutorialByInput();
-      AudioService.playCapytorioPlace('belt', true);
-      this.host.markCapytorioDirty();
-      this.host.emitTelemetry();
-      const parts: string[] = [];
-      if (res.upgradedCount > 0) parts.push(`upgraded ${res.upgradedCount}`);
-      if (res.ghostCount > 0) parts.push(`${res.ghostCount} upgrade ghosts`);
-      const tierName = resolveBeltTierSpecById(res.targetTier).displayName;
-      return { ok: true, message: `Belt network -> ${tierName}: ${parts.join(', ')}` };
-    }
-    this.host.emitCapytorioSnapshot();
-    return { ok: false, message: res.reason ?? 'No belts upgraded' };
+    return this.railAndBeltPlanner.upgradeCapytorioBeltNetworkTier(forceGhost);
   }
 
-  public scanCapytorioBeltCleanupVisibleScreen(): {
-    ok: boolean;
-    broken: number;
-    unused: number;
-    message: string;
-  } {
-    const engine = this.host.capytorioEngine;
-    if (!engine) {
-      return { ok: false, broken: 0, unused: 0, message: 'Belt planner unavailable' };
-    }
-    this.cancelRailPlanner();
-    if (engine.clipboardToolState !== 'off') {
-      engine.clipboardToolState = 'off';
-    }
-    engine.beltPlannerMode = 'cleanup';
-    engine.activeBeltRoutePreview = null;
-
-    // Sample viewport corners + edges to compute visible ground tile bounds cleanly
-    const samples: ReadonlyArray<readonly [number, number]> = [
-      [-0.92, -0.82],
-      [0.92, -0.82],
-      [0.92, 0.82],
-      [-0.92, 0.82],
-      [0, 0],
-      [-0.92, 0],
-      [0.92, 0],
-      [0, -0.82],
-      [0, 0.82],
-    ];
-    let minGx = Infinity;
-    let maxGx = -Infinity;
-    let minGz = Infinity;
-    let maxGz = -Infinity;
-    let centerGx = 0;
-    let centerGz = 0;
-    let hasCenter = false;
-
-    for (let i = 0; i < samples.length; i++) {
-      const hit = this.raycastCapytorioGridFloat(samples[i][0], samples[i][1]);
-      if (!hit) continue;
-      if (i === 4) {
-        centerGx = hit.gx;
-        centerGz = hit.gz;
-        hasCenter = true;
-      }
-      if (hit.gx < minGx) minGx = hit.gx;
-      if (hit.gx > maxGx) maxGx = hit.gx;
-      if (hit.gz < minGz) minGz = hit.gz;
-      if (hit.gz > maxGz) maxGz = hit.gz;
-    }
-
-    if (!Number.isFinite(minGx)) {
-      minGx = centerGx - 22;
-      maxGx = centerGx + 22;
-      minGz = centerGz - 22;
-      maxGz = centerGz + 22;
-    } else {
-      if (!hasCenter) {
-        centerGx = Math.round((minGx + maxGx) * 0.5);
-        centerGz = Math.round((minGz + maxGz) * 0.5);
-      }
-      // Clamp extreme horizon raycasts so oblique angles don't scan 400+ distant tiles unintentionally
-      minGx = Math.max(minGx, centerGx - 60);
-      maxGx = Math.min(maxGx, centerGx + 60);
-      minGz = Math.max(minGz, centerGz - 60);
-      maxGz = Math.min(maxGz, centerGz + 60);
-    }
-
-    const preview = engine.analyzeBeltCleanupInBox(minGx, minGz, maxGx, maxGz);
-    AudioService.playCapytorioUiClick('tool');
-    this.host.emitCapytorioSnapshot();
-    const s = preview.summary;
-    return {
-      ok: true,
-      broken: s.totalBroken,
-      unused: s.totalUnused,
-      message:
-        preview.findings.length > 0
-          ? `Screen scan: ${s.totalBroken} broken · ${s.totalUnused} unused — tap Apply`
-          : 'Screen scan clean — 0 broken or unused belts in view',
-    };
+  public scanCapytorioBeltCleanupVisibleScreen() {
+    return this.railAndBeltPlanner.scanCapytorioBeltCleanupVisibleScreen();
   }
 
-  public scanCapytorioBeltCleanupSurface(): {
-    ok: boolean;
-    broken: number;
-    unused: number;
-    message: string;
-  } {
-    const engine = this.host.capytorioEngine;
-    if (!engine) {
-      return { ok: false, broken: 0, unused: 0, message: 'Belt planner unavailable' };
-    }
-    this.cancelRailPlanner();
-    if (engine.clipboardToolState !== 'off') {
-      engine.clipboardToolState = 'off';
-    }
-    engine.beltPlannerMode = 'cleanup';
-    engine.activeBeltRoutePreview = null;
-
-    const preview = engine.analyzeBeltCleanupSurface();
-    AudioService.playCapytorioUiClick('tool');
-    this.host.emitCapytorioSnapshot();
-    const s = preview.summary;
-    return {
-      ok: true,
-      broken: s.totalBroken,
-      unused: s.totalUnused,
-      message:
-        preview.findings.length > 0
-          ? `Surface scan: ${s.totalBroken} broken · ${s.totalUnused} unused — tap Apply`
-          : 'Surface scan clean — 0 broken or unused belts on this surface',
-    };
+  public scanCapytorioBeltCleanupSurface() {
+    return this.railAndBeltPlanner.scanCapytorioBeltCleanupSurface();
   }
 
-  public suggestCapytorioOptimalBelts(): {
-    ok: boolean;
-    savingsTiles: number;
-    savingsTurns: number;
-    fixedBrokenCount: number;
-    message: string;
-  } {
-    const engine = this.host.capytorioEngine;
-    if (!engine) {
-      return {
-        ok: false,
-        savingsTiles: 0,
-        savingsTurns: 0,
-        fixedBrokenCount: 0,
-        message: 'Belt planner unavailable',
-      };
-    }
-    this.cancelRailPlanner();
-    if (engine.clipboardToolState !== 'off') {
-      engine.clipboardToolState = 'off';
-    }
-    engine.beltPlannerMode = 'optimize';
-    engine.activeBeltCleanupPreview = null;
-    const suggestion = engine.suggestOptimalBeltsForInspected();
-    AudioService.playCapytorioUiClick('tool');
-    this.host.emitCapytorioSnapshot();
-    if (!suggestion) {
-      return {
-        ok: false,
-        savingsTiles: 0,
-        savingsTurns: 0,
-        fixedBrokenCount: 0,
-        message: 'Inspected belt network is already well-organized',
-      };
-    }
-    const bits: string[] = [];
-    if (suggestion.savingsTiles > 0) bits.push(`-${suggestion.savingsTiles} tiles`);
-    if (suggestion.savingsTurns > 0) bits.push(`-${suggestion.savingsTurns} turns`);
-    if (suggestion.fixedBrokenCount > 0) bits.push(`${suggestion.fixedBrokenCount} broken fixed`);
-    return {
-      ok: true,
-      savingsTiles: suggestion.savingsTiles,
-      savingsTurns: suggestion.savingsTurns,
-      fixedBrokenCount: suggestion.fixedBrokenCount,
-      message: `Suggested optimal ghosts (${bits.join(' · ') || `${suggestion.pieces.length} pcs`}) — press Enter to apply`,
-    };
+  public suggestCapytorioOptimalBelts() {
+    return this.railAndBeltPlanner.suggestCapytorioOptimalBelts();
   }
 
   public startCapytorioBeltRerouteFromInspected(): { ok: boolean; label: string } {
-    const engine = this.host.capytorioEngine;
-    if (!engine) return { ok: false, label: '' };
-    this.cancelRailPlanner();
-    if (engine.clipboardToolState !== 'off') {
-      engine.clipboardToolState = 'off';
-    }
-    const snap = engine.startRerouteFromInspectedBelt();
-    AudioService.playCapytorioUiClick('tool');
-    this.host.emitCapytorioSnapshot();
-    return snap ? { ok: true, label: snap.label } : { ok: false, label: '' };
+    return this.railAndBeltPlanner.startCapytorioBeltRerouteFromInspected();
   }
 
   public cycleCapytorioBeltPlannerElbow(): BeltPlannerElbowBias | null {
-    const engine = this.host.capytorioEngine;
-    if (!engine || engine.beltPlannerMode !== 'route') return null;
-    const next = engine.cycleBeltPlannerElbowBias();
-    AudioService.playCapytorioUiClick('tool');
-    this.host.emitCapytorioSnapshot();
-    return next;
+    return this.railAndBeltPlanner.cycleCapytorioBeltPlannerElbow();
   }
 
   public swapCapytorioBeltPlannerEndpoints(): boolean {
-    const engine = this.host.capytorioEngine;
-    if (!engine || engine.beltPlannerMode !== 'route') return false;
-    const res = engine.swapBeltPlannerEndpoints();
-    if (!res) return false;
-    AudioService.playCapytorioUiClick('tool');
-    this.host.emitCapytorioSnapshot();
-    return true;
+    return this.railAndBeltPlanner.swapCapytorioBeltPlannerEndpoints();
   }
 
-  public confirmCapytorioBeltPlanner(forceGhost?: boolean): {
-    ok: boolean;
-    message: string;
-  } {
-    const engine = this.host.capytorioEngine;
-    if (!engine || this.host.currentMode !== 'capytorio') {
-      return { ok: false, message: 'Belt planner unavailable' };
-    }
-
-    if (engine.beltPlannerMode === 'cleanup' && engine.activeBeltCleanupPreview) {
-      const res = engine.commitBeltCleanupPreview();
-      if (res.ok) {
-        this.host.pauseCapytorioStarterTutorialByInput();
-        if (res.removedCount > 0) AudioService.playCapytorioDemolish();
-        else AudioService.playCapytorioPlace('belt', true);
-        this.host.markCapytorioDirty();
-        this.host.emitTelemetry();
-        const parts: string[] = [];
-        if (res.fixedCount > 0) parts.push(`fixed ${res.fixedCount} broken`);
-        if (res.removedCount > 0) parts.push(`removed ${res.removedCount} unused`);
-        if (res.rescuedItemCount > 0) parts.push(`rescued ${res.rescuedItemCount} items`);
-        return { ok: true, message: `Belt cleanup: ${parts.join(', ')}` };
-      }
-      this.host.emitCapytorioSnapshot();
-      return { ok: false, message: res.reason ?? 'Nothing to apply' };
-    }
-
-    if (engine.activeBeltRoutePreview) {
-      const res = engine.commitBeltPlannerPreview(forceGhost);
-      if (res.ok) {
-        this.host.pauseCapytorioStarterTutorialByInput();
-        AudioService.playCapytorioPlace('belt', true);
-        this.host.markCapytorioDirty();
-        this.host.emitTelemetry();
-        const parts: string[] = [];
-        if (res.placedCount > 0) parts.push(`built ${res.placedCount}`);
-        if (res.ghostCount > 0) parts.push(`placed ${res.ghostCount} ghosts`);
-        if (res.removedCount > 0) parts.push(`replaced ${res.removedCount} old`);
-        if (res.rescuedItemCount > 0) parts.push(`rescued ${res.rescuedItemCount} items`);
-        if (engine.beltPlannerChainMode && engine.beltPlannerStartSnap) {
-          parts.push(`chained from ${engine.beltPlannerStartSnap.label}`);
-        }
-        return { ok: true, message: `Belt planner: ${parts.join(', ')}` };
-      }
-      this.host.emitCapytorioSnapshot();
-      return { ok: false, message: res.reason ?? 'Cannot apply belt route' };
-    }
-
-    return { ok: false, message: 'No active belt planner preview' };
+  public confirmCapytorioBeltPlanner(forceGhost?: boolean) {
+    return this.railAndBeltPlanner.confirmCapytorioBeltPlanner(forceGhost);
   }
 
   public cancelCapytorioBeltPlanner(): boolean {
-    const engine = this.host.capytorioEngine;
-    if (!engine) return false;
-    const hadPreview = Boolean(
-      engine.activeBeltRoutePreview ||
-        engine.activeBeltCleanupPreview ||
-        engine.beltPlannerStartSnap
-    );
-    if (hadPreview) {
-      engine.clearBeltPlannerPreviews();
-      AudioService.playCapytorioUiClick('tool');
-      this.host.emitCapytorioSnapshot();
-      return true;
-    }
-    if (engine.beltPlannerMode !== 'off') {
-      engine.setBeltPlannerMode('off');
-      AudioService.playCapytorioUiClick('tool');
-      this.host.emitCapytorioSnapshot();
-      return true;
-    }
-    return false;
+    return this.railAndBeltPlanner.cancelCapytorioBeltPlanner();
   }
 
   public embarkVehicle(vehicleId?: number): boolean {

@@ -207,9 +207,9 @@ const PACKAGE_VERSION = (() => {
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim()
       ? parsed.version.trim()
-      : '1.124.3';
+      : '1.124.4';
   } catch {
-    return '1.124.3';
+    return '1.124.4';
   }
 })();
 
@@ -686,6 +686,10 @@ export default defineConfig(({ command }) => {
             }
             if (
               norm.includes('/src/capygame/capytorio/sim/CapytorioPlayController.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioRailAndBeltPlannerController.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioBlueprintClipboardController.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioTutorialDriver.ts') ||
+              norm.includes('/src/capygame/capytorio/sim/CapytorioHeroMovementController.ts') ||
               norm.includes('/src/capygame/capytorio/sim/CapytorioHeroPathfinder.ts') ||
               norm.includes('/src/capygame/capytorio/sim/CapytorioUniverseManager.ts') ||
               norm.includes('/src/capygame/capytorio/sim/CapytorioUpsScheduler.ts') ||
