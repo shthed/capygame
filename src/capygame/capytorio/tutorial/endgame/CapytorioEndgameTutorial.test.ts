@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import { after, test } from 'node:test';
 import { CapytorioFactoryEngine } from '../../sim/CapytorioFactoryEngine';
 import { CapytorioUniverseManager } from '../../sim/CapytorioUniverseManager';
 import {
@@ -13,7 +13,10 @@ import { CapytorioSpacePlatformEngine } from '../../space/CapytorioSpacePlatform
 import { CapytorioOrbitalLogistics } from '../../space/CapytorioOrbitalLogistics';
 import { CapytorioTriggerTechs } from '../../core/CapytorioTriggerTechs';
 import { CapytorioPenguinWorldKernel } from '../../planets/penguin/CapytorioPenguinWorldKernel';
-import { setActiveCapytorioMapGen } from '../../mapgen/CapytorioTerrainGen';
+import {
+  resetActiveCapytorioMapGenToDefault,
+  setActiveCapytorioMapGen,
+} from '../../mapgen/CapytorioTerrainGen';
 import {
   DEFAULT_CAPYTORIO_MAP_GEN_CONFIG,
   cloneCapytorioMapGenConfig,
@@ -29,6 +32,10 @@ import type {
 } from '../CapytorioTutorialRunnerCore';
 import { CapytorioEndgameTutorialRunner } from './CapytorioEndgameTutorialRunner';
 import { planEndgameFlagshipDeck } from './CapytorioEndgameTutorialPlanner';
+
+after(() => {
+  resetActiveCapytorioMapGenToDefault();
+});
 
 function createEndgameTestHarness(seed = 421337) {
   const mapCfg = cloneCapytorioMapGenConfig(DEFAULT_CAPYTORIO_MAP_GEN_CONFIG);
@@ -325,6 +332,46 @@ test('Booped Planet Endgame runs full 5-phase 75 MW Fusion Flagship expedition, 
   // Verify zero fluid mixing on the Flagship (5 distinct fluid networks: cold, hot, water, fuel, oxidizer)
   const flagshipEngine = h.universe.getSurfaceEngine('space_platform_3')!;
   const allFlagshipMachines = flagshipEngine.getMachineListReadonly();
+  for (const m of allFlagshipMachines) {
+    assert.equal(
+      flagshipEngine.fluidNetwork.hasMixingWarningForMachine(m.id),
+      false,
+      `Flagship machine ${m.variantItemId} at (${m.gx},${m.gz}) must not have a fluid mixing warning`
+    );
+  }
+  const fluidProbes: ReadonlyArray<{ gx: number; gz: number; expectedFluid: string; label: string }> = [
+    { gx: -13, gz: 6, expectedFluid: 'fluoroketone_cold', label: 'Cold Fluoroketone' },
+    { gx: -15, gz: 0, expectedFluid: 'fluoroketone_hot', label: 'Hot Fluoroketone' },
+    { gx: 0, gz: 6, expectedFluid: 'water', label: 'Water Header' },
+    { gx: -3, gz: 10, expectedFluid: 'thruster_fuel', label: 'Thruster Fuel' },
+    { gx: 2, gz: 10, expectedFluid: 'thruster_oxidizer', label: 'Thruster Oxidizer' },
+  ];
+  const seenFluidSegIds = new Set<number>();
+  for (const probe of fluidProbes) {
+    const pipe = flagshipEngine.getMachineAt(probe.gx, probe.gz);
+    assert.ok(pipe, `Expected ${probe.label} pipe at (${probe.gx},${probe.gz})`);
+    const segId = flagshipEngine.fluidNetwork.getPrimarySegmentIdForMachine(pipe.id);
+    assert.ok(
+      segId !== null && segId !== undefined && segId >= 0,
+      `Expected valid fluid segment for ${probe.label} pipe at (${probe.gx},${probe.gz})`
+    );
+    assert.equal(
+      seenFluidSegIds.has(segId),
+      false,
+      `${probe.label} segment ${segId} collided with another Flagship fluid network`
+    );
+    seenFluidSegIds.add(segId);
+    const seg = flagshipEngine.fluidNetwork.getSegmentById(segId);
+    assert.ok(seg, `Expected fluid segment metadata for ${probe.label}`);
+    if (seg.fluidId !== null) {
+      assert.equal(
+        seg.fluidId,
+        probe.expectedFluid,
+        `Expected ${probe.label} segment to carry ${probe.expectedFluid}, got ${seg.fluidId}`
+      );
+    }
+  }
+  assert.equal(seenFluidSegIds.size, 5, 'Expected 5 isolated fluid segments on the Flagship');
   assert.equal(
     allFlagshipMachines.filter((m) => m.variantItemId === 'railgun_turret').length,
     2,

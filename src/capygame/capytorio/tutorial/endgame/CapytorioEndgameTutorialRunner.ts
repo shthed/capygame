@@ -107,6 +107,11 @@ export class CapytorioEndgameTutorialRunner implements CapytorioAutopilotRunner 
   private activeUndoRecord: UndoPhaseRecord | null = null;
   private initialUndoCount = 0;
   private targetBeacon: StarterTutorialTargetBeacon | null = null;
+  private readonly targetBeaconScratch: StarterTutorialTargetBeacon = {
+    gx: 0,
+    gz: 0,
+    kind: 'build',
+  };
   private readonly seenFluidSegsScratch = new Set<number>();
   private readonly propellantScratch = { fuelTotal: 0, oxTotal: 0 };
 
@@ -125,6 +130,13 @@ export class CapytorioEndgameTutorialRunner implements CapytorioAutopilotRunner 
       const spec = this.plan.entities[i];
       this.phaseEntities[spec.phase].push(spec);
     }
+  }
+
+  private setTargetBeacon(gx: number, gz: number): void {
+    this.targetBeaconScratch.gx = gx;
+    this.targetBeaconScratch.gz = gz;
+    this.targetBeaconScratch.kind = 'build';
+    this.targetBeacon = this.targetBeaconScratch;
   }
 
   public start(): StarterTutorialSnapshot {
@@ -239,7 +251,7 @@ export class CapytorioEndgameTutorialRunner implements CapytorioAutopilotRunner 
       ) {
         const tile = this.plan.foundationOrder[this.foundationCursor++];
         this.spaceShipHost.placeFoundationTile(this.platformSurfaceId, tile.gx, tile.gz);
-        this.targetBeacon = { gx: tile.gx, gz: tile.gz, kind: 'build' };
+        this.setTargetBeacon(tile.gx, tile.gz);
         placedNow++;
       }
       this.actionDetail = `Expanding Flagship hull (${this.foundationCursor}/${this.plan.foundationOrder.length} tiles)...`;
@@ -261,7 +273,7 @@ export class CapytorioEndgameTutorialRunner implements CapytorioAutopilotRunner 
     const fusionMw = this.readFusionOutputMw();
     if (fusionMw < 10) {
       this.actionDetail = `Igniting 75 MW Deep-Space Fusion Core (${fusionMw.toFixed(0)} MW)...`;
-      this.targetBeacon = { gx: -12, gz: 2, kind: 'build' };
+      this.setTargetBeacon(-12, 2);
       return;
     }
 
@@ -303,7 +315,7 @@ export class CapytorioEndgameTutorialRunner implements CapytorioAutopilotRunner 
       this.propellantReady = true;
     } else if (scaledDt > 0) {
       this.actionDetail = `Charging triple stern thrusters (Fuel ${Math.round(fuelTotal)} / Ox ${Math.round(oxTotal)})...`;
-      this.targetBeacon = { gx: 0, gz: 12, kind: 'build' };
+      this.setTargetBeacon(0, 12);
       return;
     }
 
@@ -335,7 +347,7 @@ export class CapytorioEndgameTutorialRunner implements CapytorioAutopilotRunner 
       }
       this.outboundScheduleArmed = true;
       this.actionDetail = 'Outbound to Penguin World & Solar System Edge...';
-      this.targetBeacon = { gx: 0, gz: -16, kind: 'build' };
+      this.setTargetBeacon(0, -16);
       return;
     }
 
@@ -393,7 +405,7 @@ export class CapytorioEndgameTutorialRunner implements CapytorioAutopilotRunner 
     } else {
       this.actionDetail = `Solar System Edge reached! Booped Planet excursion: ${distKm.toLocaleString()} km · ${harvested} Promethium chunks · ${hubPromSci} Promethium Science in Hub...`;
     }
-    this.targetBeacon = { gx: 0, gz: -8, kind: 'build' };
+    this.setTargetBeacon(0, -8);
   }
 
   private stepPhaseCapysReturnAndDelivery(scaledDt: number): void {
@@ -420,42 +432,54 @@ export class CapytorioEndgameTutorialRunner implements CapytorioAutopilotRunner 
         return;
       }
       this.actionDetail = 'Promethium Science aboard! Returning Flagship to Capys World orbit...';
-      this.targetBeacon = { gx: 0, gz: 0, kind: 'build' };
+      this.setTargetBeacon(0, 0);
       return;
     }
 
     if (!this.capysDeliveryWired) {
       this.capysDeliveryPlan = ensureCapysWorldPromethiumDelivery(this.capysEngine);
-      if (this.capysDeliveryPlan) {
-        // Merge promethium_science_pack request with existing orbital requests so White/Outer Science requests stay intact
-        const pad = this.capysEngine.getMachineAt(
-          this.capysDeliveryPlan.landingPadGx,
-          this.capysDeliveryPlan.landingPadGz
-        );
-        const mergedRequests: CapytorioOrbitalRequest[] = [];
-        const existingReqs = pad?.orbitalRequests ?? [];
-        let hasPromReq = false;
-        for (let i = 0; i < existingReqs.length; i++) {
-          const req = existingReqs[i];
-          if (req.itemId === 'promethium_science_pack') {
-            hasPromReq = true;
-            mergedRequests.push({
-              itemId: 'promethium_science_pack',
-              minCount: Math.max(req.minCount, 200),
-              importFromPlanet: req.importFromPlanet,
-            });
-          } else {
-            mergedRequests.push(req);
-          }
+      if (!this.capysDeliveryPlan) {
+        this.status = 'blocked';
+        this.blockedReason =
+          'Could not locate or place a Capys World Cargo Landing Pad for Promethium delivery.';
+        this.actionDetail = this.blockedReason;
+        return;
+      }
+      // Merge promethium_science_pack request with existing orbital requests so White/Outer Science requests stay intact
+      const pad = this.capysEngine.getMachineAt(
+        this.capysDeliveryPlan.landingPadGx,
+        this.capysDeliveryPlan.landingPadGz
+      );
+      const mergedRequests: CapytorioOrbitalRequest[] = [];
+      const existingReqs = pad?.orbitalRequests ?? [];
+      let hasPromReq = false;
+      for (let i = 0; i < existingReqs.length; i++) {
+        const req = existingReqs[i];
+        if (req.itemId === 'promethium_science_pack') {
+          hasPromReq = true;
+          mergedRequests.push({
+            itemId: 'promethium_science_pack',
+            minCount: Math.max(req.minCount, 200),
+            importFromPlanet: req.importFromPlanet,
+          });
+        } else {
+          mergedRequests.push(req);
         }
-        if (!hasPromReq) {
-          mergedRequests.push({ itemId: 'promethium_science_pack', minCount: 200 });
-        }
-        this.spaceShipHost.setLandingPadOrbitalRequests(
-          mergedRequests,
-          this.capysDeliveryPlan.landingPadGx,
-          this.capysDeliveryPlan.landingPadGz
-        );
+      }
+      if (!hasPromReq) {
+        mergedRequests.push({ itemId: 'promethium_science_pack', minCount: 200 });
+      }
+      const reqOk = this.spaceShipHost.setLandingPadOrbitalRequests(
+        mergedRequests,
+        this.capysDeliveryPlan.landingPadGx,
+        this.capysDeliveryPlan.landingPadGz
+      );
+      if (!reqOk) {
+        this.status = 'blocked';
+        this.blockedReason =
+          'Unable to configure Promethium Science orbital requests on the Capys World Cargo Landing Pad.';
+        this.actionDetail = this.blockedReason;
+        return;
       }
       this.capysDeliveryWired = true;
     }
@@ -533,11 +557,7 @@ export class CapytorioEndgameTutorialRunner implements CapytorioAutopilotRunner 
             this.host.onMachinePlaced?.(spec.gx, spec.gz, after.type);
           }
         }
-        this.targetBeacon = {
-          gx: spec.gx,
-          gz: spec.gz,
-          kind: 'build',
-        };
+        this.setTargetBeacon(spec.gx, spec.gz);
         placedNow++;
       }
     } finally {
@@ -1029,7 +1049,7 @@ export class CapytorioEndgameTutorialRunner implements CapytorioAutopilotRunner 
       actionDetail: this.actionDetail,
       actionThought: this.actionThought,
       progress01: this.computeProgress01(),
-      targetBeacon: this.targetBeacon,
+      targetBeacon: this.targetBeacon ? { ...this.targetBeacon } : null,
       machinesCrafted: 0,
       machinesFromUfo: 0,
       machinesPlaced: this.machinesPlaced,

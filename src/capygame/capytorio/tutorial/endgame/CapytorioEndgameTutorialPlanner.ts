@@ -97,9 +97,9 @@ export const ENDGAME_FLAGSHIP_BOUNDS: SpaceShipDeckBounds = {
 
 /**
  * Pure deterministic blueprint for the **Capy Promethium Flagship**:
- * - Phase 1 (`fusion_and_hull`): Conductive hull, 16x startup Solar Panels (`2.88 MW` @ 300% Capys
+ * - Phase 1 (`fusion_and_hull`): Conductive hull, 18x startup Solar Panels (`3.24 MW` @ 300% Capys
  *   to ignite the 10 MW Fusion Reactor), flush `4x4` Cargo Bay, `6x6` Fusion Reactor + twin flush
- *   `3x5` Fusion Generators (`100 MW` deep-space power immune to 1% solar!), and a closed-loop
+ *   `3x5` Fusion Generators (`75 MW` deep-space power immune to 1% solar!), and a closed-loop
  *   `5x5` `fluoroketone_cooling` Cryogenic Plant with strictly separated Cold (`gz = 6`, `gx = -13..-10`)
  *   and Hot (`gx = -15`, `gz = -6..12`) pipes.
  * - Phase 2 (`bow_defense`): Layered bow armament (`2x railgun_turret`, `2x rocket_turret`,
@@ -115,7 +115,7 @@ export function planEndgameFlagshipDeck(): EndgameFlagshipDeckPlan {
   const entities: EndgameEntitySpec[] = [];
 
   // ---------------------------------------------------------------------------
-  // Phase 1: Conductive Hull, Cargo Bay, Startup Solar & 100 MW Closed-Loop Fusion Core
+  // Phase 1: Conductive Hull, Cargo Bay, Startup Solar & 75 MW Closed-Loop Fusion Core
   // ---------------------------------------------------------------------------
   entities.push({
     phase: 'fusion_and_hull',
@@ -219,7 +219,7 @@ export function planEndgameFlagshipDeck(): EndgameFlagshipDeckPlan {
   entities.push({ phase: 'fusion_and_hull', variantItemId: 'pipe', gx: -14, gz: 12, dir: 0 });
   entities.push({ phase: 'fusion_and_hull', variantItemId: 'pipe', gx: -13, gz: 12, dir: 0 });
 
-  // 16x Startup Solar Panels (2.88 MW @ 300% Capys > 2.5 MW Fusion Reactor ignition threshold)
+  // 18x Startup Solar Panels (3.24 MW @ 300% Capys > 2.5 MW Fusion Reactor ignition threshold)
   const solarCoords: GridCoord[] = [
     // North-West (2x 3x3, clears z = -12 Promethium belt and z = -6 Hot pipe)
     { gx: -15, gz: -10 },
