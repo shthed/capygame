@@ -76,6 +76,7 @@ export interface CapytorioSpacePlatformSerialized {
   tutorialScheduleBypass?: boolean;
   solarSystemEdgeReached?: boolean;
   maxShatteredDistanceKm?: number;
+  promethiumChunksHarvested?: number;
   rngState?: number;
 }
 
@@ -102,6 +103,7 @@ export interface CapytorioSpacePlatformSnapshot {
   activeAsteroidCount: number;
   solarSystemEdgeReached?: boolean;
   maxShatteredDistanceKm?: number;
+  promethiumChunksHarvested?: number;
 }
 
 export interface CapytorioSpacePlatformLogisticsView {

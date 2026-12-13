@@ -516,7 +516,29 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
       }
 
       if (remainingUnits > 1e-6) {
-        for (let g = 0; g < genCount && remainingUnits > 1e-6; g++) {
+        let eligibleTouchGens = 0;
+        for (let g = 0; g < genCount; g++) {
+          const gen = this.cachedFusionGenerators[g];
+          const gFp = getCapytorioFootprint(gen.type, gen.variantItemId, gen.dir);
+          if (!this.areMachinesTouchingOrFluidCoupled(r, 6, 6, gen, gFp.width, gFp.height)) continue;
+          const plasmaSegG = fluidNet.getMachineBoxSegment(gen.id, 0);
+          if (
+            !plasmaSegG ||
+            plasmaSegG.overExtent ||
+            (plasmaSegR && plasmaSegG.segmentId === plasmaSegR.segmentId) ||
+            (plasmaSegG.filterFluidId && plasmaSegG.filterFluidId !== 'fusion_plasma') ||
+            (plasmaSegG.allowedFluidIds && !plasmaSegG.allowedFluidIds.includes('fusion_plasma')) ||
+            (plasmaSegG.fluidId && plasmaSegG.fluidId !== 'fusion_plasma' && plasmaSegG.amount > 1e-4)
+          ) {
+            continue;
+          }
+          if (plasmaSegG.capacity - plasmaSegG.amount > 1e-6) {
+            eligibleTouchGens++;
+          }
+        }
+
+        let remainingTouchGens = eligibleTouchGens;
+        for (let g = 0; g < genCount && remainingUnits > 1e-6 && remainingTouchGens > 0; g++) {
           const gen = this.cachedFusionGenerators[g];
           const gFp = getCapytorioFootprint(gen.type, gen.variantItemId, gen.dir);
           if (!this.areMachinesTouchingOrFluidCoupled(r, 6, 6, gen, gFp.width, gFp.height)) continue;
@@ -533,7 +555,9 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
           }
           const freeG = Math.max(0, plasmaSegG.capacity - plasmaSegG.amount);
           if (freeG <= 1e-6) continue;
-          const wantG = Math.min(remainingUnits, freeG);
+          const fairShare = remainingUnits / remainingTouchGens;
+          remainingTouchGens--;
+          const wantG = Math.min(fairShare, freeG);
           const pulledCold = fluidNet.pullFluidFromSegment(coldSeg.segmentId, 'fluoroketone_cold', wantG);
           if (pulledCold > 1e-6) {
             const pushed = fluidNet.pushFluidToSegment(
@@ -548,9 +572,32 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
         }
       }
 
-      // Also bridge plasma already buffered in `plasmaSegR` into any directly-touching Fusion generator's plasma box
+      // Also bridge plasma already buffered in `plasmaSegR` fairly across all directly-touching Fusion generators
       if (plasmaSegR && plasmaSegR.fluidId === 'fusion_plasma' && plasmaSegR.amount > 1e-6) {
-        for (let g = 0; g < genCount && plasmaSegR.amount > 1e-6; g++) {
+        let eligibleBridgeGens = 0;
+        for (let g = 0; g < genCount; g++) {
+          const gen = this.cachedFusionGenerators[g];
+          const gFp = getCapytorioFootprint(gen.type, gen.variantItemId, gen.dir);
+          if (!this.areMachinesTouchingOrFluidCoupled(r, 6, 6, gen, gFp.width, gFp.height)) continue;
+          const plasmaSegG = fluidNet.getMachineBoxSegment(gen.id, 0);
+          if (
+            !plasmaSegG ||
+            plasmaSegG.overExtent ||
+            plasmaSegG.segmentId === plasmaSegR.segmentId ||
+            (plasmaSegG.filterFluidId && plasmaSegG.filterFluidId !== 'fusion_plasma') ||
+            (plasmaSegG.allowedFluidIds && !plasmaSegG.allowedFluidIds.includes('fusion_plasma')) ||
+            (plasmaSegG.fluidId && plasmaSegG.fluidId !== 'fusion_plasma' && plasmaSegG.amount > 1e-4)
+          ) {
+            continue;
+          }
+          if (plasmaSegG.capacity - plasmaSegG.amount > 1e-6) {
+            eligibleBridgeGens++;
+          }
+        }
+        const totalBridgeBudget = Math.min(plasmaSegR.amount, maxPlasmaUnitsThisTick);
+        let remainingBridge = totalBridgeBudget;
+        let remainingBridgeGens = eligibleBridgeGens;
+        for (let g = 0; g < genCount && remainingBridge > 1e-6 && remainingBridgeGens > 0; g++) {
           const gen = this.cachedFusionGenerators[g];
           const gFp = getCapytorioFootprint(gen.type, gen.variantItemId, gen.dir);
           if (!this.areMachinesTouchingOrFluidCoupled(r, 6, 6, gen, gFp.width, gFp.height)) continue;
@@ -567,11 +614,14 @@ export class CapytorioPenguinWorldKernel implements CapytorioPenguinWorldKernelH
           }
           const freeG = Math.max(0, plasmaSegG.capacity - plasmaSegG.amount);
           if (freeG <= 1e-6) continue;
-          const move = Math.min(plasmaSegR.amount, freeG, maxPlasmaUnitsThisTick);
+          const fairShare = remainingBridge / remainingBridgeGens;
+          remainingBridgeGens--;
+          const move = Math.min(plasmaSegR.amount, freeG, fairShare);
           const temp = plasmaSegR.temperature;
           const pulled = fluidNet.pullFluidFromSegment(plasmaSegR.segmentId, 'fusion_plasma', move);
           if (pulled > 1e-6) {
             fluidNet.pushFluidToSegment(plasmaSegG.segmentId, 'fusion_plasma', pulled, temp);
+            remainingBridge -= pulled;
           }
         }
       }

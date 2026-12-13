@@ -237,6 +237,13 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       );
       continue;
     }
+    if (file.startsWith('src/capygame/capytorio/tutorial/endgame/')) {
+      add(
+        'src/capygame/capytorio/tutorial/endgame/CapytorioEndgameTutorial.test.ts',
+        'src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialHosts.test.ts'
+      );
+      continue;
+    }
     if (
       file.includes('CapytorioFactorySupplyRegistry') ||
       file.includes('CapytorioFactoryLibrary') ||

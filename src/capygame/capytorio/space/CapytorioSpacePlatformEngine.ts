@@ -188,6 +188,7 @@ interface SpacePlatformRuntime {
   hubSlotCount: number;
   solarSystemEdgeReached: boolean;
   maxShatteredDistanceKm: number;
+  promethiumChunksHarvested: number;
   // Pre-allocated zero-alloc SoA asteroid chunk/hazard pool
   chunkActive: Uint8Array;
   chunkKind: Uint8Array;
@@ -291,6 +292,7 @@ function createRuntimeRecord(
     hubSlotCount: 59,
     solarSystemEdgeReached: false,
     maxShatteredDistanceKm: 0,
+    promethiumChunksHarvested: 0,
     chunkActive,
     chunkKind,
     chunkTier,
@@ -1135,15 +1137,29 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
       if (sat <= 0.05) continue;
       const cx = m.gx + 1.0;
       const cz = m.gz + 1.0;
+      const collectorFilters = m.inserterFilters;
+      const hasCollectorFilters = Boolean(collectorFilters && collectorFilters.length > 0);
+      const isBlacklist = m.inserterFilterMode === 'blacklist';
       for (let i = 0; i < MAX_ASTEROID_CHUNKS; i++) {
         if (rt.chunkActive[i] === 0 || rt.chunkTier[i] !== 0) continue;
         const dx = rt.chunkX[i] - cx;
         const dz = rt.chunkZ[i] - cz;
         if (dx * dx + dz * dz > collectRadiusSq) continue;
         const chunkItem = ASTEROID_KIND_ITEMS[rt.chunkKind[i]] ?? 'metallic_asteroid_chunk';
+        if (hasCollectorFilters && collectorFilters) {
+          let matchedFilter = false;
+          for (let fi = 0; fi < collectorFilters.length; fi++) {
+            if (collectorFilters[fi] === chunkItem) {
+              matchedFilter = true;
+              break;
+            }
+          }
+          if (isBlacklist ? matchedFilter : !matchedFilter) continue;
+        }
         if (!canChestAcceptItem(m.outputBuffer, chunkItem, 1, null, collectorSlots)) continue;
         m.outputBuffer[chunkItem] = (m.outputBuffer[chunkItem] ?? 0) + 1;
         if (chunkItem === 'promethium_asteroid_chunk') {
+          rt.promethiumChunksHarvested++;
           engine.getPenguinWorldKernel()?.recordPromethiumProgress(rt.maxShatteredDistanceKm, 1);
         }
         rt.chunkActive[i] = 0;
@@ -1329,6 +1345,9 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
         ...(rt.maxShatteredDistanceKm > 0
           ? { maxShatteredDistanceKm: rt.maxShatteredDistanceKm }
           : {}),
+        ...(rt.promethiumChunksHarvested > 0
+          ? { promethiumChunksHarvested: rt.promethiumChunksHarvested }
+          : {}),
         ...(rt.orbitalRequests.length > 0
           ? { orbitalRequests: rt.orbitalRequests.map((r) => ({ ...r })) }
           : {}),
@@ -1404,6 +1423,10 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
       rt.maxShatteredDistanceKm =
         typeof raw.maxShatteredDistanceKm === 'number' && Number.isFinite(raw.maxShatteredDistanceKm)
           ? Math.max(0, Math.round(raw.maxShatteredDistanceKm))
+          : 0;
+      rt.promethiumChunksHarvested =
+        typeof raw.promethiumChunksHarvested === 'number' && Number.isFinite(raw.promethiumChunksHarvested)
+          ? Math.max(0, Math.floor(raw.promethiumChunksHarvested))
           : 0;
       rt.tutorialScheduleBypass = Boolean(raw.tutorialScheduleBypass);
 
@@ -1499,6 +1522,9 @@ export class CapytorioSpacePlatformEngine implements CapytorioSpacePlatformEngin
       ...(rt.solarSystemEdgeReached ? { solarSystemEdgeReached: true } : {}),
       ...(rt.maxShatteredDistanceKm > 0
         ? { maxShatteredDistanceKm: rt.maxShatteredDistanceKm }
+        : {}),
+      ...(rt.promethiumChunksHarvested > 0
+        ? { promethiumChunksHarvested: rt.promethiumChunksHarvested }
         : {}),
     };
   }

@@ -270,6 +270,7 @@ test('About CapyGame version and SemVer sync across package.json, package-lock.j
     'capytorio_swamp_world_autopilot',
     'capytorio_penguin_world_autopilot',
     'capytorio_space_ship_autopilot',
+    'capytorio_booped_planet_autopilot',
     'capytorio_bio_world_autopilot',
   ] as const) {
     const tut = CAPYTORIO_TUTORIALS.find((t) => t.id === systemsTarget);
@@ -282,6 +283,16 @@ test('About CapyGame version and SemVer sync across package.json, package-lock.j
       `${systemsTarget} must not appear in CAPYGAME_OTHER_TUTORIALS`
     );
   }
+  const orderedCampaignSteps = CAPYTORIO_TUTORIALS.filter(
+    (t) => typeof t.campaignOrder === 'number'
+  )
+    .map((t) => t.campaignOrder!)
+    .sort((a, b) => a - b);
+  assert.deepEqual(
+    orderedCampaignSteps,
+    Array.from({ length: 18 }, (_, i) => i + 1),
+    'CAPYTORIO_TUTORIALS campaignOrder must form a unique contiguous sequence 1..18'
+  );
   assert.equal(getCapytorioPediaEntry('', catalog)?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
   assert.equal(getCapytorioPediaEntry(null, catalog)?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
   assert.equal(getCapytorioPediaEntry(undefined, catalog)?.id, CAPYPEDIA_ABOUT_ENTRY_ID);

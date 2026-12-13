@@ -260,7 +260,7 @@ The remainder of this document is written for engineers, modders, and contributo
 - **`feature-capytorio-bio-{sim,3d,models,extended-models,industry-models,frontier-models}`**: Living Bio-World simulation, Mycelium/Bee/Dog 3D renderers, and all `112/112` procedural organic building models.
 - **`feature-capytorio-space`** & **`feature-capytorio-planet-{lava,zappy,swamp,penguin}`**: Orbital logistics, Space Platforms, and 4 decoupled Space Age planet kernels + 3D model packs behind type-only contracts.
 - **`feature-capytorio-3d`**, **`feature-capytorio-mapgen`**, **`feature-capytorio-mapgen-data`**: Pooled 3D factory renderer, Alt-Mode icons, orbital clipmap, and WASM 5-planet Space Age noise generator.
-- **`feature-capytorio-tutorial-{core,layout,starter,coal,science,systems,bio,planet-lava,planet-zappy,planet-swamp,planet-penguin,spaceship}`**: Modular zero-Three.js Autopilot planners, pure DAG leaf layout engine (`BayGenerator`/`SpinePlanner`/`CorridorRouter`), and runners loaded only when launching a tutorial.
+- **`feature-capytorio-tutorial-{core,layout,starter,coal,science,systems,bio,planet-lava,planet-zappy,planet-swamp,planet-penguin,spaceship,endgame}`**: Modular zero-Three.js Autopilot planners, pure DAG leaf layout engine (`BayGenerator`/`SpinePlanner`/`CorridorRouter`), and runners loaded only when launching a tutorial.
 - **`feature-capytorio-simlab`**, **`feature-capytorio-simlab-ui`**, **`simlab-suite-*`** (24 dynamic suite chunks): In-browser automated 3D test playback lab (`#simlab`).
 
 ### Core Data, Lua Packs & Capypedia 2.0

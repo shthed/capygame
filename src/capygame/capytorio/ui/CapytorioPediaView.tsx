@@ -1554,9 +1554,20 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                             <h3 className="text-xs sm:text-[13px] font-semibold text-zinc-100 leading-snug">
                               {tut.title}
                             </h3>
-                            <span className="text-[10px] font-mono text-amber-300/90 shrink-0">
-                              {tut.badge}
-                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {typeof tut.campaignOrder === 'number' && (
+                                <span
+                                  data-testid={`tutorial-campaign-order-${tut.campaignOrder}`}
+                                  title={`Campaign Step ${tut.campaignOrder}`}
+                                  className="px-1.5 py-0.5 rounded-[2px] bg-amber-500/15 border border-amber-400/35 text-[9.5px] font-mono font-bold tabular-nums text-amber-200"
+                                >
+                                  #{tut.campaignOrder}
+                                </span>
+                              )}
+                              <span className="text-[10px] font-mono text-amber-300/90 shrink-0">
+                                {tut.badge}
+                              </span>
+                            </div>
                           </div>
                           <p className="text-[11px] text-zinc-400 leading-relaxed">
                             {tut.summary}
@@ -1637,13 +1648,14 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                       {
                         slug: 'planets',
                         title: 'Alien Planets',
-                        subtitle: 'Fly your UFO to distant worlds and build orbital logistics',
+                        subtitle: 'Fly your UFO to distant worlds, build ships & reach the Booped Planet',
                         ids: new Set([
                           'capytorio_lava_world_autopilot',
                           'capytorio_zappy_world_autopilot',
                           'capytorio_swamp_world_autopilot',
                           'capytorio_penguin_world_autopilot',
                           'capytorio_space_ship_autopilot',
+                          'capytorio_booped_planet_autopilot',
                         ]),
                       },
                       {
@@ -1657,11 +1669,17 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                     const assigned = new Set<string>();
                     const sections = groupDefs
                       .map((g) => {
-                        const items = pageTutorials.filter((t) => {
-                          if (!g.ids.has(t.id)) return false;
-                          assigned.add(t.id);
-                          return true;
-                        });
+                        const items = pageTutorials
+                          .filter((t) => {
+                            if (!g.ids.has(t.id)) return false;
+                            assigned.add(t.id);
+                            return true;
+                          })
+                          .sort(
+                            (a, b) =>
+                              (a.campaignOrder ?? Number.MAX_SAFE_INTEGER) -
+                              (b.campaignOrder ?? Number.MAX_SAFE_INTEGER)
+                          );
                         return { ...g, items };
                       })
                       .filter((s) => s.items.length > 0);

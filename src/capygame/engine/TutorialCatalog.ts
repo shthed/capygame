@@ -20,6 +20,7 @@ export type TutorialLaunchTarget =
   | 'capytorio_swamp_world_autopilot'
   | 'capytorio_penguin_world_autopilot'
   | 'capytorio_space_ship_autopilot'
+  | 'capytorio_booped_planet_autopilot'
   | 'capytorio_bio_world_autopilot'
   | 'genesis_setup';
 
@@ -34,6 +35,8 @@ export interface CapyTutorial {
   id: string;
   title: string;
   badge: string;
+  /** Optional 1-based sequential campaign progression step (1..18) for ordered full-game playthroughs. */
+  campaignOrder?: number;
   summary: string;
   durationLabel: string;
   launchTarget: TutorialLaunchTarget;
@@ -84,6 +87,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_starter_autopilot',
     title: 'Starter Factory: Mining, Smelting & Mall (Autopilot)',
     badge: 'Autopilot',
+    campaignOrder: 1,
     summary:
       'Watch your Capybara locate starter Iron, Copper, Coal, and Stone patches, build scalable mining & Electric furnace smelting arrays, and automate a dedicated Starter Mall (Gears, Belts, Inserters, Drills & Assemblers).',
     durationLabel: '9 phases · Interactive',
@@ -109,6 +113,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_red_science_autopilot',
     title: 'Automation (Red) Science & Labs (Autopilot)',
     badge: 'Red Science',
+    campaignOrder: 3,
     summary:
       'Orient a slim dual-sided logistics corridor into open ground clear of ore patches, place an 8-pack-ready expandable Lab array, build a shared Iron Gear bay across the corridor, and automate 10 mirrored Red Science assemblers.',
     durationLabel: '3 phases · Interactive',
@@ -134,6 +139,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_green_science_autopilot',
     title: 'Logistic (Green) Science (Autopilot)',
     badge: 'Green Science',
+    campaignOrder: 4,
     summary:
       'Adopt your live Lab spine and add a flush-aligned 3:2 direct-insertion Copper Cable -> Electronic Circuit bay, a paired Belt & Inserter bay sharing central Iron & Gear belts, and 12 mirrored Green Science assemblers.',
     durationLabel: '3 phases · Interactive',
@@ -159,6 +165,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_military_science_autopilot',
     title: 'Military (Black) Science (Autopilot)',
     badge: 'Military Science',
+    campaignOrder: 5,
     summary:
       'Research Military 2 prerequisites at your own pace, then automate Steel & Piercing Rounds, Grenades & Stone Walls, and Military Science packs routed straight onto the Labs south belt.',
     durationLabel: '4 phases · Interactive',
@@ -184,6 +191,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_blue_science_autopilot',
     title: 'Chemical (Blue) Science & Oil (Autopilot)',
     badge: 'Blue Science',
+    campaignOrder: 6,
     summary:
       'Pump Crude Oil to trigger Oil Processing naturally, audit electric power headroom, refine Sulfur & Plastic, build Advanced (Red) Circuits & Engine Units, and deliver Chemical (Blue) Science to your Labs.',
     durationLabel: '5 phases · Interactive',
@@ -209,6 +217,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_purple_science_autopilot',
     title: 'Production (Purple) Science (Autopilot)',
     badge: 'Purple Science',
+    campaignOrder: 10,
     summary:
       'Build 1:1 direct-insertion Rails, Electric Furnaces, and Productivity Modules on your dual-sided corridor spine, and feed Production (Purple) Science onto the North Outer Lab belt.',
     durationLabel: '3 phases · Interactive',
@@ -234,6 +243,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_yellow_science_autopilot',
     title: 'Utility (Yellow) Science (Autopilot)',
     badge: 'Yellow Science',
+    campaignOrder: 11,
     summary:
       'Construct a non-mixing Lubricant and Sulfuric Acid chemical complex, fluid-fed Processing Units and Electric Engines, Low Density Structures, Bee Frames, and Utility (Yellow) Science.',
     durationLabel: '3 phases · Interactive',
@@ -259,6 +269,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_space_science_autopilot',
     title: 'Space (White) Science & Rocket Silo (Autopilot)',
     badge: 'Space Science',
+    campaignOrder: 12,
     summary:
       'Automate Rocket Fuel, build a 9x9 Rocket Silo and 8x8 Cargo Landing Pad with Unloading Bay, launch your first Space Platform Starter Pack, and craft zero-gravity White Science in orbit!',
     durationLabel: '4 phases · Interactive',
@@ -316,6 +327,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_coal_power_autopilot',
     title: 'Coal Power Plant (Autopilot)',
     badge: 'Autopilot',
+    campaignOrder: 2,
     summary:
       'Watch your Capybara build a self-powering 6-drill dual-lane Coal mining site with Burner inserters, place an infinitely expandable 1:2:4 (3.6 MW) Steam power row neatly halfway between Water and Coal with an open runway toward 1:20:40 (36 MW), and double your existing Coal mine and power row in-place (4 Boilers, 8 Steam engines, 12 drills) when run again without laying a second trunk belt.',
     durationLabel: '5 phases · Interactive',
@@ -341,6 +353,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_logistics_autopilot',
     title: 'Beeport Logistics Network (Autopilot)',
     badge: 'Autopilot',
+    campaignOrder: 7,
     summary:
       'Watch your Capybara deploy a powered Beeport hub with Passive Provider, Active Provider, Storage, Buffer, and Requester chests inside its 50x50 logistic zone, launch Forager Bees and Worker Bees, and automate point-to-point item deliveries without belts.',
     durationLabel: '4 phases · Interactive',
@@ -366,6 +379,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_rail_autopilot',
     title: 'Trains & 16-Direction Rail (Autopilot)',
     badge: 'Autopilot',
+    campaignOrder: 8,
     summary:
       'Watch your Capybara lay a one-way closed 16-direction Radius-13 rail loop across dry terrain, place Ore Load and Ore Unload train stops with rail signal blocks, couple a Locomotive and Cargo Wagon, and run live automatic scheduled ore deliveries.',
     durationLabel: '5 phases · Interactive',
@@ -391,6 +405,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_nuclear_autopilot',
     title: 'Nuclear Power Plant (Autopilot)',
     badge: 'Autopilot',
+    campaignOrder: 9,
     summary:
       'Watch your Capybara construct a flush twin-reactor Nuclear Power plant with +100% neighbor bonus (160 MW thermal), heat-pipe bus, shoreline cooling Water, 500°C Heat Exchangers, Steam Turbines, and Uranium Fuel Cell processing with spent-cell extraction.',
     durationLabel: '5 phases · Interactive',
@@ -416,6 +431,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_lava_world_autopilot',
     title: 'Lava World Foundry Outpost (Autopilot)',
     badge: 'Planet',
+    campaignOrder: 13,
     summary:
       'Watch your Capybara establish a volcanic Lava World outpost using 400% solar and Acid Neutralisation steam turbines, Big Mining Drills on distant Tungsten Ore, and 5x5 Foundries smelting Molten Iron, Molten Copper, and Metallurgic Science Packs.',
     durationLabel: '5 phases · Interactive',
@@ -448,6 +464,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_zappy_world_autopilot',
     title: 'Zappy World Lightning Outpost (Autopilot)',
     badge: 'Planet',
+    campaignOrder: 14,
     summary:
       'Watch your Capybara locate a Scrap plateau on Zappy World, blanket the outpost in Lightning Rods and Accumulators for nocturnal storms, recycle Scrap without belt jams, and run 4x4 Electromagnetic Plants for Electromagnetic Science Packs.',
     durationLabel: '5 phases · Interactive',
@@ -480,6 +497,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_swamp_world_autopilot',
     title: 'Swamp World Bio-Factory (Autopilot)',
     badge: 'Planet',
+    campaignOrder: 15,
     summary:
       'Watch your Capybara harvest Yuzu Melon and Lotus Nut with 3x3 Agricultural Towers, power the grid with a Spoilage-burning Heating Tower and Steam Turbines, and run self-sustaining Biochamber loops for Agricultural Science Packs.',
     durationLabel: '5 phases · Interactive',
@@ -512,6 +530,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_penguin_world_autopilot',
     title: 'Penguin World Cryo-Thermal Outpost (Autopilot)',
     badge: 'Planet',
+    campaignOrder: 16,
     summary:
       'Watch your Capybara pave 2-step Ice Platform + Concrete bridges over the Ammoniacal Ocean, warm every machine with an orthogonal Heating Tower + Heat Pipe thaw lattice, and run 5x5 Cryogenic Plants and Fusion power for Cryogenic Science Packs.',
     durationLabel: '5 phases · Interactive',
@@ -544,6 +563,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_space_ship_autopilot',
     title: 'Space Platform Transport Ship (Autopilot)',
     badge: 'Space Ship',
+    campaignOrder: 17,
     summary:
       'Watch your Capybara expand a conductive Space Platform hull with 22 solar panels (zero poles needed) and a 4x4 Cargo Bay, mount bow gun turrets fed by an asteroid chunk carousel, plumb isolated Water, Fuel & Oxidizer plants into twin daisy-chained stern thrusters, and fly an automated Capys <-> Lava round-trip.',
     durationLabel: '5 phases · Interactive',
@@ -569,6 +589,39 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
         instruction:
           'Adopts your Capys World Rocket Silo & Cargo Landing Pad (or places them on a fresh map), configures outer-planet science requests, launches starter cargo, and flies an automated Capys <-> Lava round-trip that keeps running after Take Over.',
         controlHint: 'Live Round-Trip Transit · Persistent Schedule',
+      },
+    ],
+  },
+  {
+    id: 'capytorio_booped_planet_autopilot',
+    title: 'Booped Planet Promethium Endgame (Autopilot)',
+    badge: 'Endgame',
+    campaignOrder: 18,
+    summary:
+      'Construct a 75 MW Fusion-powered Flagship armed with Railgun, Rocket, and Gun turrets, fly beyond Penguin World to reach the Solar System Edge (Space Age Victory!), shatter Huge Promethium asteroids toward the Booped Planet, craft Promethium Science Packs onboard, and drop-pod them straight into Capys World Labs.',
+    durationLabel: '5 phases · Interactive',
+    launchTarget: 'capytorio_booped_planet_autopilot',
+    steps: [
+      {
+        id: 'endgame_fusion_flagship',
+        title: 'Build 75 MW Fusion Core & Layered Railgun / Rocket / Gun Bow',
+        instruction:
+          'Founds a dedicated deep-space Flagship powered by a closed-loop 6x6 Fusion Reactor, twin flush 3x5 Fusion Generators (75 MW immune to 1% deep-space solar), and layered Railgun, Rocket, and Gun turret defenses.',
+        controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
+      },
+      {
+        id: 'endgame_edge_and_promethium',
+        title: 'Reach Solar System Edge Victory & Harvest Promethium Chunks',
+        instruction:
+          'Fires triple stern thrusters to cross Penguin World and reach the Solar System Edge (triggering Space Age Victory), then ventures toward the Booped Planet to shatter Huge Promethium asteroids and craft Promethium Science onboard.',
+        controlHint: '75 MW Deep-Space Fusion · Space Age Victory',
+      },
+      {
+        id: 'endgame_lab_delivery',
+        title: 'Return to Capys World & Drop-Pod Promethium Science to Labs',
+        instruction:
+          'Returns to Capys World orbit, adopts your Cargo Landing Pad and Lab array with zero duplication, and drop-pods Promethium Science Packs straight into your powered Labs.',
+        controlHint: '12th Science Pack · Full Campaign Finale',
       },
     ],
   },
@@ -748,6 +801,7 @@ export function isCapytorioTutorial(tutorial: Pick<CapyTutorial, 'launchTarget'>
     tutorial.launchTarget === 'capytorio_swamp_world_autopilot' ||
     tutorial.launchTarget === 'capytorio_penguin_world_autopilot' ||
     tutorial.launchTarget === 'capytorio_space_ship_autopilot' ||
+    tutorial.launchTarget === 'capytorio_booped_planet_autopilot' ||
     tutorial.launchTarget === 'capytorio_bio_world_autopilot'
   );
 }

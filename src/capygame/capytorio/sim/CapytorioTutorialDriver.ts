@@ -72,6 +72,7 @@ export const VALID_CAPYTORIO_TUTORIAL_KINDS: ReadonlySet<string> = new Set<Capyt
   'swamp_world',
   'penguin_world',
   'space_ship',
+  'booped_planet',
   'bio_world',
 ]);
 
@@ -200,6 +201,7 @@ export class CapytorioTutorialDriver {
   public buildSpaceShipTutorialHost(): SpaceShipTutorialHost {
     return {
       ensureSpaceTierAttached: () => this.ctrl.ensureSpaceTierAttachedAsync(),
+      ensurePenguinTierAttached: () => this.ctrl.ensurePlanetTierAttachedAsync('penguin_world'),
       listPlatforms: () => this.ctrl.host.capytorioUniverse?.spacePlatformEngine?.listPlatforms() ?? [],
       ensureOrCreateTransportPlatform: (name: string, options?: { preferExactName?: boolean }) => {
         const universe = this.ctrl.host.capytorioUniverse;
@@ -416,6 +418,10 @@ export class CapytorioTutorialDriver {
       const mod = await import('../tutorial/space/CapytorioSpaceShipTutorialRunner');
       return new mod.CapytorioSpaceShipTutorialRunner(ctx.engine, ctx.host, ctx.spaceShipHost);
     }
+    if (ctx.tutorialKind === 'booped_planet' && ctx.spaceShipHost) {
+      const mod = await import('../tutorial/endgame/CapytorioEndgameTutorialRunner');
+      return new mod.CapytorioEndgameTutorialRunner(ctx.engine, ctx.host, ctx.spaceShipHost);
+    }
     return null;
   }
 
@@ -470,7 +476,7 @@ export class CapytorioTutorialDriver {
       tutorialKind === 'penguin_world'
         ? tutorialKind
         : null;
-    const isSpaceShip = tutorialKind === 'space_ship';
+    const isSpaceShip = tutorialKind === 'space_ship' || tutorialKind === 'booped_planet';
     const isBioWorld = tutorialKind === 'bio_world';
 
     if (this.ctrl.host.capytorioStarterTutorial) {
@@ -727,6 +733,9 @@ export class CapytorioTutorialDriver {
         this.ctrl.switchCapytorioPlanetSurface('capys_world');
       }
       await this.ctrl.ensureSpaceTierAttachedAsync();
+      if (tutorialKind === 'booped_planet') {
+        await this.ctrl.ensurePlanetTierAttachedAsync('penguin_world');
+      }
       if (this.ctrl.host.disposed || seq !== this.ctrl.host.capytorioStarterTutorialStartSeq) {
         return null;
       }
@@ -736,7 +745,7 @@ export class CapytorioTutorialDriver {
         loadedEng;
       const spaceShipHost = this.buildSpaceShipTutorialHost();
       runner = await this.loadExtendedTutorialRunner({
-        tutorialKind: 'space_ship',
+        tutorialKind: tutorialKind as CapytorioSpaceShipAutopilotTutorialKind,
         engine,
         host,
         spaceShipHost,
