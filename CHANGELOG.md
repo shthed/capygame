@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.122.2] - 2026-12-13
+## [1.122.2] - 2026-12-13 ([#196](https://github.com/shthed/capygame/pull/196))
 
 - **Safer Belt Planner Replacement & Full Dual-Lane Underground Routing:** Fixed an issue where the Belt Planner's **Replace Existing** mode could accidentally step onto and demolish an adjacent parallel bus lane—replacement now strictly follows the connected belt chain between your endpoints. Underground routes planned by the Belt Planner also now enter underground hoods straight-on instead of turning directly into an entrance, preserving full dual-lane throughput, with cleaner optimal pathfinding alongside existing buses. *(Est. ~1.5d by hand / ~25m AI)*
 - **Unified Belt Highlighting, Smarter Underground Drag Safety & Undo:** Unified belt, underground hood, and splitter feed rules across the live factory simulation and belt network highlighter so closed underground rear bulkheads and opposing hoods or splitters are never misreported as connected. Smart-drag obstacle jumps and underground belt drags now check for collinear same-tier underground pairs before placing so existing tunnels are never hijacked, and every underground alignment adjustment records cleanly in your Undo history. *(Est. ~1d by hand / ~20m AI)*
