@@ -17,6 +17,10 @@ import {
   createBioIndustryMachineModel,
   isCapytorioBioIndustryModelVariant,
 } from './CapytorioBioIndustryModels';
+import {
+  createBioFrontierMachineModel,
+  isCapytorioBioFrontierModelVariant,
+} from './CapytorioBioFrontierModels';
 
 const bioGeoCache = new Map<string, THREE.BufferGeometry>();
 const bioMatCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -103,7 +107,8 @@ export function isCapytorioBioModelVariant(variantItemId: string | undefined): b
     typeof variantItemId === 'string' &&
     (BIO_MODEL_VARIANTS.has(variantItemId) ||
       isCapytorioBioExtendedModelVariant(variantItemId) ||
-      isCapytorioBioIndustryModelVariant(variantItemId))
+      isCapytorioBioIndustryModelVariant(variantItemId) ||
+      isCapytorioBioFrontierModelVariant(variantItemId))
   );
 }
 
@@ -117,7 +122,8 @@ export function isCapytorioBioDedicatedMeshKey(variantItemId: string | undefined
     typeof variantItemId === 'string' &&
     (BIO_DEDICATED_MESH_KEY_VARIANTS.has(variantItemId) ||
       isCapytorioBioExtendedModelVariant(variantItemId) ||
-      isCapytorioBioIndustryModelVariant(variantItemId))
+      isCapytorioBioIndustryModelVariant(variantItemId) ||
+      isCapytorioBioFrontierModelVariant(variantItemId))
   );
 }
 
@@ -206,6 +212,9 @@ export function createBioMachineModel(
   }
   if (isCapytorioBioIndustryModelVariant(variantItemId)) {
     return createBioIndustryMachineModel(variantItemId);
+  }
+  if (isCapytorioBioFrontierModelVariant(variantItemId)) {
+    return createBioFrontierMachineModel(variantItemId);
   }
   const root = new THREE.Group();
   const qScale = isCapytorioBioQualityScaledVariant(variantItemId)
