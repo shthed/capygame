@@ -522,6 +522,7 @@ import {
   hashCapytorioTreeTile,
   nudgeFallenTreesFromCircle,
   pushFallenTreesOutOfFootprint,
+  rebuildFallenTreeSpatialGrid,
   resolveCircleAgainstFallenTree,
   spawnFallenTreeFromHarvest,
   stepFallenTrees,
@@ -3495,6 +3496,11 @@ export class CapytorioFactoryEngine {
   private readonly spilledSpatialGrid = new SpatialHashGrid2D(5.0, 512, 128, 256);
   private readonly spilledQueryScratch: number[] = [];
   private spilledSpatialGridDirty = true;
+  /** Zero-allocation uniform spatial grid for O(1) felled-tree solid push & nudge queries. */
+  private readonly fallenTreeSpatialGrid = new SpatialHashGrid2D(8.0, 256, 256, 160);
+  private readonly fallenTreeQueryScratch: number[] = [];
+  private fallenTreeSpatialGridDirty = true;
+  private fallenTreeSpatialGridCount = 0;
   private readonly triggerEventScratch: CapytorioTriggerEvent = {
     type: 'craft-item',
     targetId: '',
@@ -6977,6 +6983,9 @@ export class CapytorioFactoryEngine {
     this.hasAnyOverclockedMachine = false;
     this.spilledItems.length = 0;
     this.fallenTrees.length = 0;
+    this.fallenTreeSpatialGrid.clear();
+    this.fallenTreeSpatialGridDirty = true;
+    this.fallenTreeSpatialGridCount = 0;
     this.oreRemainingOverrides.clear();
     this.demoOreOverrides.clear();
     this.oreFieldRevision++;
@@ -7227,6 +7236,7 @@ export class CapytorioFactoryEngine {
       pushFromLocalX,
       pushFromLocalZ
     );
+    this.fallenTreeSpatialGridDirty = true;
     return true;
   }
 
@@ -7618,7 +7628,8 @@ export class CapytorioFactoryEngine {
     this.heroLocalY = heroLocalY;
     this.heroLocalZ = heroLocalZ;
     if (this.fallenTrees.length === 0) return 0;
-    return nudgeFallenTreesFromCircle(
+    this.ensureFallenTreeSpatialGrid();
+    const nudged = nudgeFallenTreesFromCircle(
       this.fallenTrees,
       heroLocalX,
       heroLocalZ,
@@ -7628,8 +7639,14 @@ export class CapytorioFactoryEngine {
       3.8,
       this.spawnFallenOrangeFn,
       heroLocalY,
-      heroLocalY + 1.55
+      heroLocalY + 1.55,
+      this.fallenTreeSpatialGrid,
+      this.fallenTreeQueryScratch
     );
+    if (nudged > 0) {
+      this.fallenTreeSpatialGridDirty = true;
+    }
+    return nudged;
   }
 
   /**
@@ -7877,6 +7894,18 @@ export class CapytorioFactoryEngine {
     return hitAny;
   }
 
+  private ensureFallenTreeSpatialGrid(): void {
+    if (
+      !this.fallenTreeSpatialGridDirty &&
+      this.fallenTreeSpatialGridCount === this.fallenTrees.length
+    ) {
+      return;
+    }
+    this.fallenTreeSpatialGridDirty = false;
+    this.fallenTreeSpatialGridCount = this.fallenTrees.length;
+    rebuildFallenTreeSpatialGrid(this.fallenTrees, this.fallenTreeSpatialGrid);
+  }
+
   /**
    * Resolves strict 3D tapered-capsule non-penetration against all grounded felled trees.
    * Zero heap allocations.
@@ -7889,13 +7918,30 @@ export class CapytorioFactoryEngine {
     maxY: number,
     out: CirclePushScratch
   ): boolean {
+    if (this.fallenTrees.length === 0) {
+      out.x = lx;
+      out.z = lz;
+      out.hit = false;
+      out.nx = 0;
+      out.nz = 0;
+      return false;
+    }
+    this.ensureFallenTreeSpatialGrid();
+    const hitCount = this.fallenTreeSpatialGrid.queryRectInto(
+      lx - radius,
+      lz - radius,
+      lx + radius,
+      lz + radius,
+      this.fallenTreeQueryScratch
+    );
     let cx = lx;
     let cz = lz;
     let hitAny = false;
     let lastNx = 0;
     let lastNz = 0;
-    for (let i = 0; i < this.fallenTrees.length; i++) {
-      const ft = this.fallenTrees[i];
+    for (let hi = 0; hi < hitCount; hi++) {
+      const ft = this.fallenTrees[this.fallenTreeQueryScratch[hi]];
+      if (!ft) continue;
       const maxReach = radius + 3.2 * Math.max(1, ft.treeScale) + 0.75;
       if (Math.abs(cx - ft.lx) > maxReach || Math.abs(cz - ft.lz) > maxReach) {
         continue;
@@ -9617,7 +9663,10 @@ export class CapytorioFactoryEngine {
         this.harvestTreeAt(gx + dx, gz + dz);
       }
     }
-    pushFallenTreesOutOfFootprint(this.fallenTrees, gx, gz, fp.width, fp.height);
+    if (this.fallenTrees.length > 0) {
+      pushFallenTreesOutOfFootprint(this.fallenTrees, gx, gz, fp.width, fp.height);
+      this.fallenTreeSpatialGridDirty = true;
+    }
 
     const machine: CapytorioMachine = {
       id: this.nextMachineId++,
@@ -19180,12 +19229,16 @@ export class CapytorioFactoryEngine {
       if (this.fallenTrees.length > 0) {
         profSubStart('capy_world_trees');
         this.fallenTreeStepCallbacks.onTreeGroundImpact = callbacks?.onTreeGroundImpact;
-        stepFallenTrees(
-          this.fallenTrees,
-          clampedDt,
-          this.fallenTreeStepCallbacks,
-          this.beltMutationRev
-        );
+        if (
+          stepFallenTrees(
+            this.fallenTrees,
+            clampedDt,
+            this.fallenTreeStepCallbacks,
+            this.beltMutationRev
+          )
+        ) {
+          this.fallenTreeSpatialGridDirty = true;
+        }
         profSubEnd('capy_world_trees');
       }
 
@@ -22176,6 +22229,9 @@ export class CapytorioFactoryEngine {
     this.dirtyBeltSeedTiles.clear();
     this.dirtyBeltSeedLines.clear();
     this.spilledSpatialGridDirty = true;
+    this.fallenTreeSpatialGrid.clear();
+    this.fallenTreeSpatialGridDirty = true;
+    this.fallenTreeSpatialGridCount = 0;
     this.lastBeltJamCount = 0;
     this.pollutionGrid.reset();
     this.pollutionUnits = 0;
@@ -22186,6 +22242,7 @@ export class CapytorioFactoryEngine {
     this.hasAnyOverclockedMachine = false;
     hydrateCapytorioSurfaceSnapshot(this.serializerHost, raw);
     this.spilledSpatialGridDirty = true;
+    this.fallenTreeSpatialGridDirty = true;
   }
 
   public serialize(): CapytorioSaveEnvelope {
@@ -22204,6 +22261,9 @@ export class CapytorioFactoryEngine {
     this.dirtyBeltSeedTiles.clear();
     this.dirtyBeltSeedLines.clear();
     this.spilledSpatialGridDirty = true;
+    this.fallenTreeSpatialGrid.clear();
+    this.fallenTreeSpatialGridDirty = true;
+    this.fallenTreeSpatialGridCount = 0;
     this.lastBeltJamCount = 0;
     this.pollutionGrid.reset();
     this.statsHistory.reset();
@@ -22215,6 +22275,7 @@ export class CapytorioFactoryEngine {
     this.hasAnyOverclockedMachine = false;
     hydrateCapytorioEngineState(this.serializerHost, raw);
     this.spilledSpatialGridDirty = true;
+    this.fallenTreeSpatialGridDirty = true;
   }
 }
 

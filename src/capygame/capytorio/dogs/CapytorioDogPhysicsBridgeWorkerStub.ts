@@ -40,6 +40,10 @@ export class CapytorioDogPhysicsBridge {
     return false;
   }
 
+  public invalidateInFlightGeneration(): void {
+    // No-op in worker stub
+  }
+
   public invalidateGeneration(): void {
     // No-op in worker stub
   }

@@ -113,6 +113,7 @@ export class CapytorioBeeConstructionAnimator {
 
   private readonly eulerScratch = new THREE.Euler();
   private lastAppliedSurfaceId = '';
+  private disposeBuildingTemplateFn: ((group: THREE.Group) => void) | null = null;
   private disposed = false;
 
   public lastRenderedStarterHelmetCount = 0;
@@ -221,11 +222,15 @@ export class CapytorioBeeConstructionAnimator {
     showStarterBees: boolean;
     getTerrainYAtLocal: (lx: number, lz: number) => number;
     createBuildingTemplate: (job: CapytorioBeeConstructionJob) => THREE.Group;
+    disposeBuildingTemplate?: (group: THREE.Group) => void;
     surfaceId?: string;
   }): void {
     if (this.disposed) return;
 
     const { system, timeSec, showStarterBees, getTerrainYAtLocal, createBuildingTemplate } = params;
+    if (params.disposeBuildingTemplate) {
+      this.disposeBuildingTemplateFn = params.disposeBuildingTemplate;
+    }
     const safeTimeSec = Number.isFinite(timeSec) ? timeSec : 0;
     const resolvedSurfaceId = params.surfaceId ?? 'capys_world';
     const profile = getBioCrewProfileForSurface(resolvedSurfaceId);
@@ -330,6 +335,7 @@ export class CapytorioBeeConstructionAnimator {
     for (const [jobId, vis] of this.activeVisuals.entries()) {
       if (!this.seenJobIdsScratch.has(jobId)) {
         this.root.remove(vis.group);
+        this.disposeBuildingTemplateFn?.(vis.group);
         this.activeVisuals.delete(jobId);
       }
     }
@@ -387,13 +393,19 @@ export class CapytorioBeeConstructionAnimator {
     }
   }
 
+  public clearActiveVisuals(): void {
+    for (const vis of this.activeVisuals.values()) {
+      this.root.remove(vis.group);
+      this.disposeBuildingTemplateFn?.(vis.group);
+    }
+    this.activeVisuals.clear();
+  }
+
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    for (const vis of this.activeVisuals.values()) {
-      this.root.remove(vis.group);
-    }
-    this.activeVisuals.clear();
+    this.clearActiveVisuals();
+    this.disposeBuildingTemplateFn = null;
     this.waxPadGeo.dispose();
     this.waxPadMat.dispose();
     this.waxPadMesh.dispose();

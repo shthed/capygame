@@ -30,6 +30,7 @@ Place `### PR Readiness Score: <N>%` after `## Human Testing`, wrapping a variab
 - **100%** — **Functionality & Edge Cases**: Behavior, saves, and edge-case fallbacks verified.
 - **100%** — **Automated Tests**: `npm run lint`, `npm run test:changed` (or `npm run test:unit`), `npm run build:vite`, `npm run verify:playstore`, and `node scripts/rebrand-persona.mjs --dry-run` passed locally.
 - **100%** — **Performance & Golden Invariants**: Relative `./assets/`, off-thread Wasm physics, zero per-frame allocations, and lazy cold-boot chunk budgets preserved.
+- **100%** — **Perf & Big-O Claims Check**: Every claimed O(1)/spatial/dirty-cache optimization or chunk-size reduction is verified directly in the diff and build output (no hidden linear scans, stale uninvalidated caches, or unmeasured complexity claims).
 - **100%** — **SemVer, Changelog & Docs Sync**: Version files, player-friendly `CHANGELOG.md` (covering all important points without source filenames or code jargon), and affected subsystem docs updated cleanly (or confirmed doc-only).
 - **100%** — **CI, Mergeability & Preview Verification**: `MERGEABLE` atop base, green `Build & Test`, clickable Live Preview, Session, Test Results, and trailing collapsible SHA-pinned Modified Files links present.
 
@@ -52,7 +53,7 @@ All scoped requirements, local tests, CI checks, and docs updates are complete w
 ## 3. Strict `100%` Auto-Approve & Auto-Merge Gate ([`pr-review-gate.yml`](../../.github/workflows/pr-review-gate.yml))
 
 1. After local verification passes and all Draft `- [ ]` items are resolved, update the PR body with the assigned `<pr-number>` Live Preview / Test Results / Session links, `### PR Readiness Score: 100%`, and trailing collapsible `<details><summary>Modified Files</summary>...</details>` at the end, then run `gh pr ready <num>` FIRST.
-2. An independent read-only Reviewer (e.g., a `research` subagent) audits the PR diff, tests, and guardrails, then dispatches the bot verdict:
+2. An independent read-only Reviewer (e.g., a `research` subagent) audits the PR diff, tests, guardrails, and any claimed performance/Big-O complexity improvements (verifying hot paths, cache invalidation, and measured build chunk sizes directly against the code), then dispatches the bot verdict:
    `gh workflow run pr-review-gate.yml -f pr_number=<num> -f head_sha=<40_CHAR_HEAD_SHA> -f ai_verdict=APPROVED -f ai_score=100 -f ai_summary="..."`
 3. `ai-review` verifies `head_sha === pr.head.sha`, enforces the `capyboop/capygame` cross-repo guardrail, posts `<!-- capy-review: actor=ai-agent verdict=APPROVED sha=<40_CHAR_HEAD_SHA> score=100% -->`, and applies `review:ai-approved`.
 4. `review-gate` verifies non-draft status, `## Summary`, `## Human Testing`, `### PR Readiness Score: 100%`, trailing collapsible `Modified Files` (zero bare `Modified Files` headings outside `<details>`, and placed at the end after `PR Readiness Score`), zero `< 100%` checklist items, zero unchecked `- [ ]` tasks, version-free PR title, zero forbidden cross-references, `100%` AI approval on current HEAD, and zero active holds (`CHANGES_REQUESTED`, `HOLD`, `DO NOT MERGE`, `review:changes-requested`).

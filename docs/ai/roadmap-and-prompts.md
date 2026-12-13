@@ -1,6 +1,6 @@
 # CapyGame & Capytorio -- Working AI Studio Implementation Plan
 
-**Current Verified Release Baseline**: `v1.88.0` (Factorio `2.1.26` 100% Parity Complete: Blueprint 2.0 parity in `feature-capytorio-blueprints`, all `12` Surface Tile Overlays & Procedural Cliffs, Unified Equipment Grids + Land mines + all `8` handheld weapons & `7` non-lethal throwable capsules, all `275/275` live technologies + `25` repeatable/infinite modifier families + tick-1 Nauvis triggers + interactive Visual DAG Tech Tree & 7-Slot Research Queue in `feature-capytorio-dag-graphs`, `112` live placeables, `317` live recipes, `CapytorioSaveEnvelope v1` multi-surface saves, `appVersionCode: 342`, `40` unit suites) | **Repo**: `shthed/capygame` (public mirror `capyboop/capygame` -- `CapyBoop Games Noncommercial Share-Alike v1.0` + `CC BY-NC-SA 4.0`, `has_issues: true`) | **Live**: [capyboop.com](https://capyboop.com/) | **Beta / Previews**: [shthed.github.io/capygame/beta/](https://shthed.github.io/capygame/beta/)
+**Current Verified Release Baseline**: `v1.124.6` (Factorio `2.1.26` 100% Parity + 100% Living Bio-World + Phases 1--4 Hardening Complete: Blueprint 2.0 parity in `feature-capytorio-blueprints`, all `12` Surface Tile Overlays & Procedural Cliffs, Unified Equipment Grids + Land mines + all `8` handheld weapons & `7` non-lethal throwable capsules, all `275/275` live technologies + `25` repeatable/infinite modifier families + tick-1 Nauvis triggers + interactive Visual DAG Tech Tree & `[P]` Power/Production Graphs in `feature-capytorio-dag-graphs`, `112` live placeables, `317` live recipes, `CapytorioSaveEnvelope v2` multi-surface saves with seeded deterministic RNG, `CapytorioUiStore` selector-sliced HUD, modular sim/controller/rail/render/UI architecture, hardened Lua parser, GPU/dog-physics/a11y audits, `appVersionCode: 423`, `71` unit suites) | **Repo**: `shthed/capygame` (public mirror `capyboop/capygame` -- `CapyBoop Games Noncommercial Share-Alike v1.0` + `CC BY-NC-SA 4.0`, `has_issues: true`) | **Live**: [capyboop.com](https://capyboop.com/) | **Beta / Previews**: [shthed.github.io/capygame/beta/](https://shthed.github.io/capygame/beta/)
 
 > [!NOTE]
 > All remaining milestones below are synchronized with [`TODO.md`](../../TODO.md). PRs prepared here use `gh workflow run open-pr.yml` as `github-actions[bot]` with version-free titles, a clickable top **Live Preview** link (`/capygame/pull/<N>/`), a `## Human Testing` section, independent AI review (`pr-review-gate.yml`), and clickable links to all modified files hidden inside `<details><summary>Modified Files</summary>...</details>` at the end of the PR description.
@@ -8,53 +8,41 @@
 
 ---
 
-## Master Execution Plan: Faithful Space Age Tribute to Shattered Planet
+## Master Execution Plan: Faithful Space Age Tribute to Booped Planet
 
-This plan structures all remaining Capytorio work from `v1.85.0` through **Power/Production Graphs & Full E2E**, **on-the-fly procedural generation from `wube/factorio-data`**, **Intelligent End-to-End Tutorial & Factory-Optimizer Agent**, and **Factorio Save / Official-Server Bridge**.
+This plan structures all remaining Capytorio work from `v1.124.6` through **Unified Modular Factory Library & Tutorial Speedup**, **Space Transport Ship & Booped Planet Endgame**, **on-the-fly procedural generation from `wube/factorio-data`**, **Factory-Optimizer Advisor**, and **Factorio Save / Official-Server Bridge**.
 
 ### Estimated Remaining Burn & Swarm Sizing (Recommended Complete Build)
 
 - **Total Remaining Effort (Milestones 5--8 with Mod-Bridge Saves & Live Server Bridge)**:
-  - **Tokens**: `~4.1B -- 9.2B` total tokens (realistic midpoint `~6.0B`, assuming ~80% agentic prompt caching).
-  - **Swarm Calendar Effort**: `~5 -- 9 weeks` (equivalent to `~3 -- 4+` solo engineer-years by hand).
-  - **API-Equivalent Cost (Gemini 4 Neon blended `~$2.50--$4.50 / 1M` cached+output tokens)**: `~$10k -- $36k` (midpoint `~$18k`).
-  - **Google AI Ultra 20x (`$199.99/mo`) Cash Outlay**: `~$400 -- $1,000` over `2 -- 5` months paced within 5-hour/weekly caps (or `~$600 -- $1,400` with API burst overflow).
+  - **Tokens**: `~3.2B -- 7.5B` total tokens (realistic midpoint `~4.8B`, assuming ~80% agentic prompt caching).
+  - **Swarm Calendar Effort**: `~4 -- 7 weeks` (equivalent to `~2.5 -- 3.5+` solo engineer-years by hand).
 - **Swarm Cost-Reduction Rules**:
-  - Build all new tutorial stages on [`CapytorioTutorialSpatialCore.ts`](../../src/capygame/capytorio/tutorial/CapytorioTutorialSpatialCore.ts), [`CapytorioTutorialRouters.ts`](../../src/capygame/capytorio/tutorial/CapytorioTutorialRouters.ts), [`CapytorioTutorialStampEngine.ts`](../../src/capygame/capytorio/tutorial/CapytorioTutorialStampEngine.ts), and [`CapytorioRecipeDagSolver.ts`](../../src/capygame/capytorio/tutorial/CapytorioRecipeDagSolver.ts) instead of authoring monolithic multi-thousand-LOC imperative planners per stage.
-  - Keep parallel swarm tasks partitioned by lazy chunk (`feature-capytorio-dag-graphs`, `feature-capytorio-lua-vm`, `feature-capytorio-tutorial-*`) instead of concurrently editing [`CapytorioFactoryEngine.ts`](../../src/capygame/capytorio/sim/CapytorioFactoryEngine.ts) to preserve prompt cache hits and eliminate rebase loops.
-  - Tier models intentionally: reserve Gemini 4 Carbon/Neon for the Lua 5.2 VM/compiler, spatial/DAG solvers, and multi-seed soak debugging; use Flash/Hydrogen tiers for UI drawers, unit test expansion, doc sync, and read-only research subagents.
+  - Build all tutorial stages on a unified modular factory library (`CapytorioFactoryLibrary`) atop [`CapytorioTutorialSpatialCore.ts`](../../src/capygame/capytorio/tutorial/CapytorioTutorialSpatialCore.ts), [`CapytorioTutorialRouters.ts`](../../src/capygame/capytorio/tutorial/CapytorioTutorialRouters.ts), [`CapytorioTutorialStampEngine.ts`](../../src/capygame/capytorio/tutorial/CapytorioTutorialStampEngine.ts), and [`CapytorioRecipeDagSolver.ts`](../../src/capygame/capytorio/tutorial/CapytorioRecipeDagSolver.ts) instead of duplicating per-stage imperative builders.
+  - Keep parallel swarm tasks partitioned by lazy chunk (`feature-capytorio-lua-vm`, `feature-capytorio-tutorial-*`) instead of concurrently editing [`CapytorioFactoryEngine.ts`](../../src/capygame/capytorio/sim/CapytorioFactoryEngine.ts) to preserve prompt cache hits and eliminate rebase loops.
 
 ---
 
 ## Prioritized Execution Order
 
-1. **Tutorial Planner Core Refactor -- Phase 2 (`P1` | Phase 1 Shipped in PR #66)**: Migrate Starter, Coal Power, and upcoming stage tutorials onto reusable `TutorialStampSpec` templates, a unified stage runner base, and an optional **Optimize Factory** bottleneck advisor backed by `auditFactoryBottlenecks()` inside lazy `feature-capytorio-tutorial`.
-2. **Milestone 5 Remaining (`P1` | Next Up)**: `5s`--`1h` Power/Production Graphs (`CapytorioStatsHistory.ts`, `CapytorioGraphsModal.tsx` in `feature-capytorio-dag-graphs`) & Full Desktop/Mobile E2E.
-3. **Milestone 6 (`P1` -- Procedural `wube/factorio-data` Runtime)**: Embedded Lua 5.2 WASM VM executing upstream `wube/factorio-data` 3-stage lifecycle (`data.lua` -> `data-updates.lua` -> `data-final-fixes.lua`), dynamic noise-expression mapgen compilation, and prototype-driven procedural 3D mesh & icon synthesis (`feature-capytorio-lua-vm`).
-4. **Milestone 7 (`P1` -- Intelligent End-to-End Tutorial/Optimizer Agent)**: Composable guided-tour & factory-optimizer autopilot covering Oil -> Science -> Bots -> Trains -> Nuclear -> Space Platforms -> Vulcanus/Fulgora/Gleba/Aquilo -> Shattered Planet (`feature-capytorio-tutorial-*`).
-5. **Milestone 8 (`P2` -- Factorio Save & Official-Server Interoperability Bridge)**: Thin companion Factorio Lua mod bridge for version-proof `.zip` save import/export + RCON/WebSocket live co-op bridge to official Factorio headless servers (avoiding brittle closed-source C++ `level.dat0` binary dumps and bit-for-bit lockstep UDP CRC desync walls), plus P2 polish (Home Landing Pad `(0, 0)` overwrite protection & `CapySettingsModal` keyboard tab focus / `?mode=` shortcuts).
+1. **Milestone 5 Remaining (`P1` | Next Up, gated on Owner verification of Phases 1--4)**: Build unified modular `CapytorioFactoryLibrary`, migrate tutorials to zero-duplication expandable factory layouts, optimize `--group=tutorials` wall-clock (`<= 45--60s`, zero `> 30s` slow tests), ship the Interplanetary Space Platform Transport Ship & Booped Planet Endgame tutorial + full-campaign sequential playthrough test, and expand full Desktop/Mobile E2E.
+2. **Milestone 6 (`P1` -- Procedural `wube/factorio-data` Runtime)**: Embedded Lua 5.2 WASM VM executing upstream `wube/factorio-data` 3-stage lifecycle (`data.lua` -> `data-updates.lua` -> `data-final-fixes.lua`), dynamic noise-expression mapgen compilation, and prototype-driven procedural 3D mesh & icon synthesis (`feature-capytorio-lua-vm`).
+3. **Milestone 7 (`P1` -- Intelligent Factory-Optimizer Agent)**: Surface live **Optimize Factory** bottleneck diagnosis (`auditFactoryBottlenecks`) and automated factory upgrade proposals in `CapytorioTutorialDirectorBar.tsx` across all planets and platforms.
+4. **Milestone 8 (`P2` -- Factorio Save & Official-Server Interoperability Bridge)**: Thin companion Factorio Lua mod bridge for version-proof `.zip` save import/export + RCON/WebSocket live co-op bridge to official Factorio headless servers (avoiding brittle closed-source C++ `level.dat0` binary dumps and bit-for-bit lockstep UDP CRC desync walls), plus P2 polish (Home Landing Pad `(0, 0)` overwrite protection & `?mode=` query/manifest shortcut alignment).
 
 ---
 
 ## Remaining Milestone Execution Prompts
 
-### Tutorial Planner Core Refactor -- Phase 2 (Declarative Stage Migration & Optimizer Director)
+### Milestone 5 Remaining (`P1` | Next Up) -- Modular Factory Library, Tutorial Speedup & Space Transport Ship Endgame
 
 ```text
-Build on the shared tutorial planner core (`CapytorioTutorialSpatialCore.ts`, `CapytorioTutorialRouters.ts`, `CapytorioTutorialStampEngine.ts`, `CapytorioRecipeDagSolver.ts`) inside `feature-capytorio-tutorial`:
+Build on the hardened Phases 1--4 engine and shared tutorial planner core (`CapytorioTutorialSpatialCore.ts`, `CapytorioTutorialRouters.ts`, `CapytorioTutorialStampEngine.ts`, `CapytorioRecipeDagSolver.ts`):
 
-1. Extract reusable declarative `TutorialStampSpec` templates (Counter-Flow Electric Smelter Stack, Direct-Insertion Copper/Stone Outpost, Expandable 1:2:4 Coal Power Head & Column, Starter Mall Hub) and wire an optional "Optimize Factory" mode into `CapytorioTutorialDirectorBar.tsx` backed by `auditFactoryBottlenecks()`.
-2. Add a unified stage runner base (`CapytorioTutorialStageRunner.ts`) sharing walking, belt/pipe/heat-pipe dragging, pole relays, pocket crafting, undo snapshots, and travel-zoom pacing across Starter, Coal Power, and all upcoming stage tutorials (Oil, Nuclear, Space Platform, Planets).
-3. Verify zero regressions across `npm run test:unit:capytorio` and `npm run test:unit:tutorial:soak:fast` (100-seed parallel soak).
-```
-
-### Milestone 5 Remaining (`P1` | Next Up | `~0.1B--0.2B` tokens) -- Power/Production Graphs & Full E2E
-
-```text
-Complete remaining Capytorio Milestone 5 deliverables inside lazy chunk `feature-capytorio-dag-graphs` (<= 500 KB; Visual 275-Node DAG Tech Tree & 7-Slot Research Queue shipped in v1.85.0):
-
-1. `CapytorioStatsHistory.ts` & `CapytorioGraphsModal.tsx`: zero-allocation `Float32Array` ring buffers across 5s, 1m, 10m, and 1h windows rendering per-surface MW Production/Consumption and Items/min + Fluids/min graphs.
-2. Expand `scripts/test-capygame.mjs` (desktop + 390px mobile E2E), run `npm run test:unit:tutorial:soak:fast` and `npm run test:pwa`, and synchronize all repo docs.
+1. Create a reusable `CapytorioFactoryLibrary` of expandable factory-block modules so running every tutorial in sequence reuses and scales existing production without duplicating builds.
+2. Profile and speed up `--group=tutorials` so cold runs finish under `<= 45--60s` with zero `> 30s` slow-test warnings.
+3. Build the Interplanetary Space Platform Transport Ship & Booped Planet Endgame tutorial (`feature-capytorio-tutorial-spaceship`, <= 500 KB) plus a full-campaign sequential playthrough test.
+4. Expand `scripts/test-capygame.mjs` (desktop + 390px mobile E2E), run `npm run test:unit:tutorial:soak:fast` and `npm run test:pwa`, and synchronize all repo docs.
 ```
 
 ### Milestone 6 (`P1` | `~0.8B--1.8B` tokens) -- On-the-Fly Procedural Generation from Raw `wube/factorio-data`
@@ -68,18 +56,12 @@ Implement Capytorio Milestone 6 in lazy chunk `feature-capytorio-lua-vm` (<= 500
 4. Verification: Add `CapytorioLuaVmCompiler.test.ts` validating live `data.raw` compilation, zero missing recipes/items, and deterministic procedural `THREE.Box3` footprint conformance.
 ```
 
-### Milestone 7 (`P1` | `~2.3B--5.2B` tokens) -- Shattered Planet Tutorial / Optimizer Agent (Factorio-Mod-Portable)
+### Milestone 7 (`P1`) -- Live Factory-Optimizer Advisor & Automated Upgrade Director
 
 ```text
-Implement Capytorio Milestone 7 across modular lazy stage tutorial chunks (`feature-capytorio-tutorial-*`, each <= 500 KB), keeping all planners, stamps, DAG solvers, routers, and zone-spacing modules strictly pure (zero Three.js/DOM) and faithful to Factorio 2.1.26 entity/recipe/fluid/trigger semantics so every tutorial remains portable to an original Factorio mod:
+Implement Capytorio Milestone 7 inside modular lazy tutorial chunks (`feature-capytorio-tutorial-*`, each <= 500 KB):
 
-1. Intelligent End-to-End Tutorial & Factory-Optimizer Agent:
-   - Compose modular stage planners on `CapytorioRecipeDagSolver.ts`, `CapytorioTutorialStampEngine.ts`, `CapytorioTutorialZonePlanner.ts`, and `CapytorioTutorialRouters.ts` covering:
-     (a) Purple/Yellow Science & Construction Bots (building on shipped Stage 3 Oil/Blue Science + in-place Lab/Wing scaling);
-     (b) Rail Outposts & Nuclear Power (480 MW 2x2 Reactor + Heat Pipe routing via `routeHeatPipePath`);
-     (c) First Rocket Silo & Space Platform orbital science;
-     (d) Vulcanus Foundry & Big Drill bootstrap, Fulgora Scrap Recycling & Lightning Accumulators, Gleba Spoilage-Safe Biochamber Loops, Aquilo Heat-Wrapped Freezing Defense & Fusion, and Promethium / Shattered Planet ship.
-   - Surface live factory bottleneck diagnosis (`auditFactoryBottlenecks`) in the Director Bar so the agent can inspect any player factory, explain bottlenecks in plain English, and automatically apply targeted upgrades on request.
+1. Expose the live **Optimize Factory** bottleneck advisor in `CapytorioTutorialDirectorBar.tsx` backed by `auditFactoryBottlenecks()` so the agent can inspect any player factory across all 5 planets and orbital platforms, explain bottlenecks in plain English, and apply targeted in-place upgrades on request.
 2. Verification: Per-stage multi-seed coexistence soak tests (`100`--`1000` seeds) via `scripts/soak-capytorio-tutorials.mjs`.
 ```
 
@@ -106,6 +88,8 @@ Implement Capytorio Milestone 8 using the version-proof Factorio Lua Companion M
 
 ## Shipped & Verified Release Log (Summary)
 
+- **`v1.122.0`--`v1.124.6` (PRs #194--#206, Phases 1--4 Hardening, Perf & Modular Architecture)**: Upgraded saves to `CapytorioSaveEnvelope v2` with seeded deterministic sim RNG & independent per-surface daylight; fixed pup hatching, inserter freshness, zero-loss recycler salvage, belt connectivity/A* admissibility, 2-terminal Power Switches, blueprint underground pairing/4 MB hardening, and fair round-robin rail block reservations; accelerated belt topology/sleep/pathing/electric-grid spatial hashing and moved Capytorio HUD onto selector-sliced `CapytorioUiStore`; unified `CapytorioMinHeap` & `CapytorioBeltTiers` and decomposed `CapytorioFactoryEngine`, `CapytorioRailNetwork`, `CapytorioPlayController`, `CapytorioMeshBuilder`, `CapytorioHud`, and `CapytorioEntityInfoPanel` (shrinking `feature-capytorio-hud` by `42%` via lazy `CapytorioMachineInspectorModal`); hardened `CapytorioLuaParser` with full Lua escapes & operator precedence, fixed render GPU teardown/culling, hardened Sausage Dog physics/worker bridge & fallen-tree spatial hashing, and shipped accessible modal focus trapping (`useDialogFocusTrap`) + tablist keyboard focus (`71` unit suites).
+- **`v1.89.0`--`v1.121.0` (Living Bio-World 100%, `[P]` Power/Production Graphs & All Planet/Systems Tutorials)**: Shipped 100% Living Bio-World (`112/112` procedural organic building models across `feature-capytorio-bio-*`, Mycelium Power, Companion/Construction/Herding Bees, Sausage Dog mining/workshop/belt shifts, and Bio-World 4-phase tutorial), `[P]` Power & Production Statistics Graphs (`CapytorioStatsHistory.ts`, `CapytorioGraphsModal.tsx`), dual-sided corridor spine layout engine (`CapytorioTutorialBayGenerator`/`SpinePlanner`/`CorridorRouter`), Production/Utility/Space Science + orbital drop-pod tutorials, Beeport Logistics / Trains & Rail / Nuclear Power systems tutorials, all 4 Space Age outer-planet tutorials (`lava_world`, `zappy_world`, `swamp_world`, `penguin_world`), in-browser 3D Sim Lab (`#simlab`), and fast sharded `scripts/run-unit-tests.mjs` runner.
 - **`v1.69.0`--`v1.73.0` (PRs #90--#94, Milestone 4 Complete)**: Shipped all 4 Space Age planets and the Promethium / Shattered Planet endgame in isolated lazy chunks (`feature-capytorio-planet-vulcanus`, `feature-capytorio-planet-fulgora`, `feature-capytorio-planet-gleba`, `feature-capytorio-planet-aquilo`), alongside dynamic zoom-out LOD & 6-tier FPS governor (`v1.72.0`, PR #94): **Vulcanus** (Lava pumping, `5x5` Foundry `+50%` prod, `5x5` Big mining drill `50%` drain, Turbo belts/11-tile undergrounds/splitters, Artillery turret & wagon, 64-segment non-lethal Lava Mega-Sausage-Dogs), **Fulgora** (Heavy oil oceans & elevated rail piers, 12-output `shared_probability` Scrap recycling, nocturnal lightning storms + Rod/Collector Accumulator harvesting, `4x4` Electromagnetic plant, Tesla turret, Mech armor jetpack hover), **Gleba** (`Agricultural tower` orchard planting & soil overlays, `Biochamber` nutrient burning, real-time Quality-scaled Spoilage & egg hatching, `Captive kennel`, 4-high `Stack inserter`, `Biolab`, `Rocket turret` & Marsh Hounds), and **Aquilo & Shattered Planet Endgame** (2-step Ammonia Ocean `Ice platform`+`Concrete` & 1-step `Foundation`, `< 30 C` freezing & orthogonal `Heat pipe`/`Heating tower` thaw grid, `5x5` `Cryogenic plant`, closed `Fluoroketone` cooling loops, `6x6` `Fusion reactor` + direct-coupled `3x5` `Fusion generator`, `3x5` `Railgun turret`, `Solar System Edge` -> `Shattered Planet` Promethium asteroid harvesting, Space Age Victory Banner, infinite Research Productivity, plus surface-switch power-wire reset, lazy Vulcanus orbital globe styling, and 102-tile worldgen inspection fixes), bringing the live catalog to `108` placeables, `244` recipes, `68` technologies, `81` `THREE.Box3`-verified 3D models, and `35` deterministic unit suites (`CapytorioPlanetsWave1.test.ts` + `CapytorioPlanetsWave2.test.ts`).
 - **`v1.61.0` (Milestone 3 Complete)**: Lazy `feature-capytorio-space` (`31.49 kB`) + standalone `CapytorioRemoteViewBar.tsx` (`4.88 kB`) decoupled behind type-only `CapytorioSpaceContracts.ts`: authentic Space Age `9x9` Rocket silo (`50` Rocket parts, `1,000 kg` payload weight cap from `items.lua`, auto-fulfill requests, Space platform starter pack founding), `8x8` Cargo landing pad + orthogonally chained BFS `4x4` Cargo bays (`+20` slots, `+2` drop-pod hatches) & directional `4x5`/`5x4` Unloading bays + automated orbital drop-pods, zero-gravity Space Platforms with conductive `space_platform_foundation` decks, `8x8` Space platform hub, `3x3` Asteroid collectors harvesting zero-alloc SoA asteroid chunks, `2x3` Crushers, `surface_conditions` orbital white science, daisy-chainable dual-propellant `4x5` Thrusters (`Thruster fuel` + `Thruster oxidizer`) with continuous `60%`--`600%` solar scaling, pooled 3D CapySol orbital platform markers, all 6 Factorio 2.1 `research_trigger` tech types, Instant Remote View (`M`), `60` dedicated 3D models (`87` live placeables, `183` live recipes, `52` live techs), backward-compatible `v7` multi-surface universe saves, and `CapytorioSpaceAndRemoteView.test.ts` (`31` unit suites).
 - **`v1.60.0`--`v1.60.1` (Milestone 2 Complete)**: Unified lazy `feature-capytorio-rails` (`145.98 kB`) and `feature-capytorio-dogs` (`67.10 kB`) with `QuadrupedGaitSolver.ts` pinned in `capy-shared-core`, `version: 7` factory save schema (persisting `rails`, `railGhosts`, `vehicles`, `fallenTrees`, `sausageDogs`), `CapytorioTrainInspectorModal` with Factorio 2.0 Train Groups/Interrupts & 1-tap Quick Presets, playful non-lethal train-hero boop-hop, explicit `Drive` / `[Enter]` boarding & dual auto-target/manual firing for Car/Tank/8-leg IK Spidertron, full non-lethal Sausage Dog factory raids (pollution-scaled `Small`--`Behemoth` waves, belt jamming, underground tunnel suction & `2x1` splitter squeeze-through, Walls/Gates/Gun/Laser/Flamethrower turret counterplay, on-foot Boop/Shoo, `isProtectedRecovery`, Free Build `Spawn Raid`), `53`-model `THREE.Box3` footprint guard (`80` live placeables), `30` deterministic unit suites (`16` Capytorio, adding `CapytorioSausageDogs.test.ts`), and full `390px` mobile Playwright 3D E2E Section 14H.

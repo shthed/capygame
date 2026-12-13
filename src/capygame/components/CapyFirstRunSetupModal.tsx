@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Crown, Rocket, RotateCcw, Sparkles, X } from 'lucide-react';
 import { PLAYABLE_CAPY_HEROES } from '../types';
 import {
@@ -22,6 +22,8 @@ export interface CapyFirstRunSetupModalProps {
   onPreviewScale: (logScaleMeters: number) => void;
   onCompleteSetup: (launchPlay: boolean) => void;
 }
+
+const SETUP_TABS = ['pilot', 'vessel', 'universe'] as const;
 
 const FUR_PRESETS = [
   { hex: '#b47442', secondary: '#6d3f1d', label: 'Classic' },
@@ -52,6 +54,35 @@ export const CapyFirstRunSetupModal: React.FC<CapyFirstRunSetupModalProps> = ({
   onPreviewScale,
   onCompleteSetup,
 }) => {
+  const tabButtonRefs = useRef<Partial<Record<'pilot' | 'vessel' | 'universe', HTMLButtonElement | null>>>({});
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCompleteSetup(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onCompleteSetup]);
+
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const idx = SETUP_TABS.indexOf(firstRunTab);
+    if (idx < 0) return;
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % SETUP_TABS.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + SETUP_TABS.length) % SETUP_TABS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = SETUP_TABS.length - 1;
+    if (nextIdx === null) return;
+    e.preventDefault();
+    const nextTab = SETUP_TABS[nextIdx];
+    AudioService.playCoin();
+    onSelectTab(nextTab);
+    tabButtonRefs.current[nextTab]?.focus();
+  };
+
   const alphaPhysics = computeFineStructurePhysics(
     proceduralConfig.universe.fineStructureInverse
   );
@@ -82,22 +113,35 @@ export const CapyFirstRunSetupModal: React.FC<CapyFirstRunSetupModalProps> = ({
           data-testid="setup-skip-btn"
           onClick={() => onCompleteSetup(false)}
           aria-label="Close Genesis Setup"
-          className="p-1 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-400 border border-white/10 cursor-pointer shrink-0"
+          className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 flex items-center justify-center p-1 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-400 border border-white/10 cursor-pointer shrink-0"
         >
           <X className="w-3.5 h-3.5" />
         </button>
       </div>
 
       {/* 3 Crisp Navigation Tabs */}
-      <div className="grid grid-cols-3 gap-1 p-1.5 border-b border-white/10 bg-zinc-950 shrink-0">
+      <div
+        role="tablist"
+        aria-label="Genesis setup sections"
+        onKeyDown={handleTabKeyDown}
+        className="grid grid-cols-3 gap-1 p-1.5 border-b border-white/10 bg-zinc-950 shrink-0"
+      >
         <button
+          ref={(el) => {
+            tabButtonRefs.current.pilot = el;
+          }}
           type="button"
+          role="tab"
+          id="setup-tab-pilot"
+          aria-selected={firstRunTab === 'pilot'}
+          aria-controls="setup-panel-pilot"
+          tabIndex={firstRunTab === 'pilot' ? 0 : -1}
           data-testid="setup-tab-pilot"
           onClick={() => {
             AudioService.playCoin();
             onSelectTab('pilot');
           }}
-          className={`py-1.5 px-2 rounded text-[11px] font-medium flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer border transition-colors ${
+          className={`min-h-10 sm:min-h-8 py-1.5 px-2 rounded text-[11px] font-medium flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer border transition-colors ${
             firstRunTab === 'pilot'
               ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
               : 'bg-zinc-900 hover:bg-zinc-800 border-white/10 text-zinc-400'
@@ -107,13 +151,21 @@ export const CapyFirstRunSetupModal: React.FC<CapyFirstRunSetupModalProps> = ({
           <span>Pilot</span>
         </button>
         <button
+          ref={(el) => {
+            tabButtonRefs.current.vessel = el;
+          }}
           type="button"
+          role="tab"
+          id="setup-tab-vessel"
+          aria-selected={firstRunTab === 'vessel'}
+          aria-controls="setup-panel-vessel"
+          tabIndex={firstRunTab === 'vessel' ? 0 : -1}
           data-testid="setup-tab-vessel"
           onClick={() => {
             AudioService.playCoin();
             onSelectTab('vessel');
           }}
-          className={`py-1.5 px-2 rounded text-[11px] font-medium flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer border transition-colors ${
+          className={`min-h-10 sm:min-h-8 py-1.5 px-2 rounded text-[11px] font-medium flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer border transition-colors ${
             firstRunTab === 'vessel'
               ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
               : 'bg-zinc-900 hover:bg-zinc-800 border-white/10 text-zinc-400'
@@ -123,13 +175,21 @@ export const CapyFirstRunSetupModal: React.FC<CapyFirstRunSetupModalProps> = ({
           <span>Spaceship</span>
         </button>
         <button
+          ref={(el) => {
+            tabButtonRefs.current.universe = el;
+          }}
           type="button"
+          role="tab"
+          id="setup-tab-universe"
+          aria-selected={firstRunTab === 'universe'}
+          aria-controls="setup-panel-universe"
+          tabIndex={firstRunTab === 'universe' ? 0 : -1}
           data-testid="setup-tab-universe"
           onClick={() => {
             AudioService.playCoin();
             onSelectTab('universe');
           }}
-          className={`py-1.5 px-2 rounded text-[11px] font-medium flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer border transition-colors ${
+          className={`min-h-10 sm:min-h-8 py-1.5 px-2 rounded text-[11px] font-medium flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer border transition-colors ${
             firstRunTab === 'universe'
               ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
               : 'bg-zinc-900 hover:bg-zinc-800 border-white/10 text-zinc-400'
@@ -143,7 +203,13 @@ export const CapyFirstRunSetupModal: React.FC<CapyFirstRunSetupModalProps> = ({
       {/* Active Tab Body */}
       <div className="p-2.5 sm:p-3 overflow-y-auto flex-1 space-y-2.5">
         {firstRunTab === 'pilot' && (
-          <div data-testid="setup-panel-pilot" className="space-y-2.5">
+          <div
+            role="tabpanel"
+            id="setup-panel-pilot"
+            aria-labelledby="setup-tab-pilot"
+            data-testid="setup-panel-pilot"
+            className="space-y-2.5"
+          >
             <div>
               <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">
                 Pilot Archetype &amp; Perks
@@ -167,6 +233,7 @@ export const CapyFirstRunSetupModal: React.FC<CapyFirstRunSetupModalProps> = ({
                     <button
                       key={hero.id}
                       type="button"
+                      aria-pressed={isSelected}
                       data-testid={`setup-hero-${hero.id}`}
                       onClick={() => {
                         AudioService.playCoin();
@@ -209,6 +276,8 @@ export const CapyFirstRunSetupModal: React.FC<CapyFirstRunSetupModalProps> = ({
                     <button
                       key={preset.label}
                       type="button"
+                      aria-label={`Select ${preset.label} fur color`}
+                      aria-pressed={isActive}
                       data-testid={`setup-fur-preset-${preset.label.toLowerCase()}`}
                       onClick={() => {
                         AudioService.playCoin();
@@ -311,7 +380,13 @@ export const CapyFirstRunSetupModal: React.FC<CapyFirstRunSetupModalProps> = ({
         )}
 
         {firstRunTab === 'vessel' && (
-          <div data-testid="setup-panel-vessel" className="space-y-2.5">
+          <div
+            role="tabpanel"
+            id="setup-panel-vessel"
+            aria-labelledby="setup-tab-vessel"
+            data-testid="setup-panel-vessel"
+            className="space-y-2.5"
+          >
             <div>
               <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">
                 <span>Cherenkov Thruster &amp; Visor</span>
@@ -320,27 +395,31 @@ export const CapyFirstRunSetupModal: React.FC<CapyFirstRunSetupModalProps> = ({
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                {['#06b6d4', '#38bdf8', '#f59e0b', '#ec4899', '#34d399', '#a855f7'].map((hex) => (
-                  <button
-                    key={hex}
-                    type="button"
-                    onClick={() => {
-                      AudioService.playCoin();
-                      onApplyDraftUpdate((draft) => {
-                        draft.player.vesselCherenkovHex = hex;
-                      });
-                    }}
-                    className={`w-6 h-6 rounded border cursor-pointer ${
-                      proceduralConfig.player.vesselCherenkovHex.toLowerCase() === hex
-                        ? 'border-white ring-1 ring-cyan-400'
-                        : 'border-white/20'
-                    }`}
-                    style={{ backgroundColor: hex }}
-                  />
-                ))}
+                {['#06b6d4', '#38bdf8', '#f59e0b', '#ec4899', '#34d399', '#a855f7'].map((hex) => {
+                  const isActive = proceduralConfig.player.vesselCherenkovHex.toLowerCase() === hex;
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      aria-label={`Set Cherenkov thruster color to ${hex}`}
+                      aria-pressed={isActive}
+                      onClick={() => {
+                        AudioService.playCoin();
+                        onApplyDraftUpdate((draft) => {
+                          draft.player.vesselCherenkovHex = hex;
+                        });
+                      }}
+                      className={`w-6 h-6 rounded border cursor-pointer ${
+                        isActive ? 'border-white ring-1 ring-cyan-400' : 'border-white/20'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  );
+                })}
                 <input
                   type="color"
                   data-testid="setup-vessel-cherenkov-input"
+                  aria-label="Custom Cherenkov thruster color"
                   value={proceduralConfig.player.vesselCherenkovHex}
                   onChange={(e) => {
                     const val = e.target.value;
@@ -361,27 +440,31 @@ export const CapyFirstRunSetupModal: React.FC<CapyFirstRunSetupModalProps> = ({
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                {['#eab308', '#cbd5e1', '#f97316', '#2dd4bf', '#f43f5e'].map((hex) => (
-                  <button
-                    key={hex}
-                    type="button"
-                    onClick={() => {
-                      AudioService.playCoin();
-                      onApplyDraftUpdate((draft) => {
-                        draft.player.vesselBrassHex = hex;
-                      });
-                    }}
-                    className={`w-6 h-6 rounded border cursor-pointer ${
-                      proceduralConfig.player.vesselBrassHex.toLowerCase() === hex
-                        ? 'border-white ring-1 ring-amber-400'
-                        : 'border-white/20'
-                    }`}
-                    style={{ backgroundColor: hex }}
-                  />
-                ))}
+                {['#eab308', '#cbd5e1', '#f97316', '#2dd4bf', '#f43f5e'].map((hex) => {
+                  const isActive = proceduralConfig.player.vesselBrassHex.toLowerCase() === hex;
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      aria-label={`Set alloy trim color to ${hex}`}
+                      aria-pressed={isActive}
+                      onClick={() => {
+                        AudioService.playCoin();
+                        onApplyDraftUpdate((draft) => {
+                          draft.player.vesselBrassHex = hex;
+                        });
+                      }}
+                      className={`w-6 h-6 rounded border cursor-pointer ${
+                        isActive ? 'border-white ring-1 ring-amber-400' : 'border-white/20'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  );
+                })}
                 <input
                   type="color"
                   data-testid="setup-vessel-brass-input"
+                  aria-label="Custom alloy trim color"
                   value={proceduralConfig.player.vesselBrassHex}
                   onChange={(e) => {
                     const val = e.target.value;
@@ -402,27 +485,31 @@ export const CapyFirstRunSetupModal: React.FC<CapyFirstRunSetupModalProps> = ({
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                {['#38bdf8', '#22d3ee', '#fde047', '#c084fc', '#e2e8f0'].map((hex) => (
-                  <button
-                    key={hex}
-                    type="button"
-                    onClick={() => {
-                      AudioService.playCoin();
-                      onApplyDraftUpdate((draft) => {
-                        draft.player.vesselCanopyHex = hex;
-                      });
-                    }}
-                    className={`w-6 h-6 rounded border cursor-pointer ${
-                      proceduralConfig.player.vesselCanopyHex.toLowerCase() === hex
-                        ? 'border-white ring-1 ring-sky-400'
-                        : 'border-white/20'
-                    }`}
-                    style={{ backgroundColor: hex }}
-                  />
-                ))}
+                {['#38bdf8', '#22d3ee', '#fde047', '#c084fc', '#e2e8f0'].map((hex) => {
+                  const isActive = proceduralConfig.player.vesselCanopyHex.toLowerCase() === hex;
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      aria-label={`Set optical canopy tint to ${hex}`}
+                      aria-pressed={isActive}
+                      onClick={() => {
+                        AudioService.playCoin();
+                        onApplyDraftUpdate((draft) => {
+                          draft.player.vesselCanopyHex = hex;
+                        });
+                      }}
+                      className={`w-6 h-6 rounded border cursor-pointer ${
+                        isActive ? 'border-white ring-1 ring-sky-400' : 'border-white/20'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  );
+                })}
                 <input
                   type="color"
                   data-testid="setup-vessel-canopy-input"
+                  aria-label="Custom optical canopy tint color"
                   value={proceduralConfig.player.vesselCanopyHex}
                   onChange={(e) => {
                     const val = e.target.value;
@@ -445,6 +532,7 @@ export const CapyFirstRunSetupModal: React.FC<CapyFirstRunSetupModalProps> = ({
               <input
                 type="range"
                 data-testid="setup-vessel-scale-slider"
+                aria-label="Chrono-Vessel Hull Scale"
                 min={0.6}
                 max={1.6}
                 step={0.05}
@@ -504,7 +592,13 @@ export const CapyFirstRunSetupModal: React.FC<CapyFirstRunSetupModalProps> = ({
         )}
 
         {firstRunTab === 'universe' && (
-          <div data-testid="setup-panel-universe" className="space-y-2.5">
+          <div
+            role="tabpanel"
+            id="setup-panel-universe"
+            aria-labelledby="setup-tab-universe"
+            data-testid="setup-panel-universe"
+            className="space-y-2.5"
+          >
             <div className="p-2 rounded-lg bg-zinc-900/90 border border-white/10 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
@@ -520,6 +614,7 @@ export const CapyFirstRunSetupModal: React.FC<CapyFirstRunSetupModalProps> = ({
               <input
                 type="range"
                 data-testid="setup-alpha-slider"
+                aria-label="Fine-Structure Constant inverse alpha"
                 min={FINE_STRUCTURE_MIN_INVERSE}
                 max={FINE_STRUCTURE_MAX_INVERSE}
                 step={0.1}
@@ -646,9 +741,9 @@ export const CapyFirstRunSetupModal: React.FC<CapyFirstRunSetupModalProps> = ({
               draft.player.startingVesselMode = 'chase_pod';
             }, true);
           }}
-          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 text-[11px] font-mono border border-white/10 cursor-pointer whitespace-nowrap"
+          className="min-h-11 flex items-center gap-1 px-2.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 text-[11px] font-mono border border-white/10 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/70"
         >
-          <RotateCcw className="w-3 h-3" />
+          <RotateCcw className="w-3 h-3" aria-hidden="true" />
           <span>Defaults</span>
         </button>
 
@@ -656,9 +751,9 @@ export const CapyFirstRunSetupModal: React.FC<CapyFirstRunSetupModalProps> = ({
           type="button"
           data-testid="setup-launch-btn"
           onClick={() => onCompleteSetup(true)}
-          className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-zinc-950 text-xs font-semibold cursor-pointer whitespace-nowrap"
+          className="min-h-11 flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-zinc-950 text-xs font-semibold cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/70"
         >
-          <Rocket className="w-3.5 h-3.5 shrink-0" />
+          <Rocket className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>Launch Chrono-Vessel</span>
         </button>
       </div>

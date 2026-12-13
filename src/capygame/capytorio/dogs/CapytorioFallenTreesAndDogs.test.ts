@@ -2903,3 +2903,187 @@ test('Rapid multi-dog Boop sweeps across all nearby Sausage Dogs instead of stal
     assert.equal(dog.state, 'retreating', `Dog #${dog.id} must be retreating after rapid Boop sweep`);
   }
 });
+
+test('Phase 4 Audit 2: SausageDogSystem detach dirty flag, full-pool releaseTiredWorkerDog slot safety, and NaN kernel guard', async () => {
+  const {
+    createDogPhysicsBuffer,
+    dogPhysicsRecordOffset,
+    stepDogPhysicsBuffer,
+    DOG_PHYS_HDR_COUNT,
+    DOG_PHYS_HDR_FLAGS,
+    DOG_PHYS_HDR_FLAG_RUN_PAIR_SEP,
+    DOG_PHYS_REC_DOG_ID,
+    DOG_PHYS_REC_NODE_COUNT,
+    DOG_PHYS_REC_X_OFF,
+    DOG_PHYS_REC_Y_OFF,
+    DOG_PHYS_REC_Z_OFF,
+  } = await import('./CapytorioDogPhysicsKernel');
+
+  // 1. detachDogById marks dogSpatialGridDirty and clears slotDogs
+  const dogSys = new CapytorioSausageDogSystem();
+  const kennel = dogSys.spawnStarterFriendlyKennel(4, 4, 2);
+  const dogsBefore = dogSys.getActiveDogs();
+  assert.equal(dogsBefore.length, 2);
+  // Starter kennel dogs must have spine nodes synced to bodySegments + 1
+  for (const d of dogsBefore) {
+    const view = dogSys.getDogSpineViews(d.id);
+    assert.ok(view, 'Starter dog must have a valid spine view');
+    assert.equal(view.nodeCount, d.bodySegments + 1, 'Starter dog spine nodeCount must match bodySegments + 1');
+  }
+  const sysInternal = dogSys as unknown as {
+    dogSpatialGridDirty: boolean;
+    dogSlotById: Map<number, number>;
+    slotDogs: Array<unknown>;
+  };
+  sysInternal.dogSpatialGridDirty = false;
+  const detachedId = dogsBefore[0].id;
+  const detachedSlot = sysInternal.dogSlotById.get(detachedId)!;
+  const detached = dogSys.detachDogById(detachedId);
+  assert.ok(detached);
+  assert.equal(sysInternal.dogSpatialGridDirty, true, 'detachDogById must mark dogSpatialGridDirty');
+  assert.equal(sysInternal.slotDogs[detachedSlot], null, 'detachDogById must clear slotDogs entry');
+
+  // 2. releaseTiredWorkerDog at full 48-dog capacity evicts instead of creating a slotless zombie,
+  // clamps non-finite coordinates, and syncs spine tail nodes
+  for (let i = 0; i < 60; i++) {
+    dogSys.spawnStarterFriendlyKennel(12 + (i % 6) * 6, 12 + Math.floor(i / 6) * 6, 4);
+  }
+  assert.equal(dogSys.getActiveDogs().length, 48, 'Pool should saturate at MAX_SAUSAGE_DOGS (48)');
+  const released = dogSys.releaseTiredWorkerDog({
+    dogId: 99999,
+    kennelId: kennel.id,
+    tier: 'medium',
+    bodySegments: 7,
+    exitLx: Number.NaN,
+    exitLz: Number.POSITIVE_INFINITY,
+  });
+  assert.equal(dogSys.getActiveDogs().length, 48, 'Pool must never exceed 48 via slotless zombie push');
+  assert.equal(Number.isFinite(released.lx) && Number.isFinite(released.lz), true, 'exitLx/exitLz must be clamped finite');
+  const releasedView = dogSys.getDogSpineViews(released.id);
+  assert.ok(releasedView, 'Released worker dog must own a valid physics slot');
+  assert.equal(releasedView.nodeCount, 8, 'Released worker dog spine nodeCount must match bodySegments + 1');
+
+  // 3. stepDogPhysicsBuffer must ignore NaN coordinates without corrupting neighbor dogs
+  const buf = createDogPhysicsBuffer();
+  buf[DOG_PHYS_HDR_COUNT] = 2;
+  buf[DOG_PHYS_HDR_FLAGS] = DOG_PHYS_HDR_FLAG_RUN_PAIR_SEP;
+  const r0 = dogPhysicsRecordOffset(0);
+  buf[r0 + DOG_PHYS_REC_DOG_ID] = 1;
+  buf[r0 + DOG_PHYS_REC_NODE_COUNT] = 2;
+  buf[r0 + DOG_PHYS_REC_X_OFF] = Number.NaN;
+  buf[r0 + DOG_PHYS_REC_Y_OFF] = 0;
+  buf[r0 + DOG_PHYS_REC_Z_OFF] = Number.NaN;
+  buf[r0 + DOG_PHYS_REC_X_OFF + 1] = Number.NaN;
+  buf[r0 + DOG_PHYS_REC_Y_OFF + 1] = 0;
+  buf[r0 + DOG_PHYS_REC_Z_OFF + 1] = Number.NaN;
+
+  const r1 = dogPhysicsRecordOffset(1);
+  buf[r1 + DOG_PHYS_REC_DOG_ID] = 2;
+  buf[r1 + DOG_PHYS_REC_NODE_COUNT] = 2;
+  buf[r1 + DOG_PHYS_REC_X_OFF] = 10;
+  buf[r1 + DOG_PHYS_REC_Y_OFF] = 0;
+  buf[r1 + DOG_PHYS_REC_Z_OFF] = 10;
+  buf[r1 + DOG_PHYS_REC_X_OFF + 1] = 11;
+  buf[r1 + DOG_PHYS_REC_Y_OFF + 1] = 0;
+  buf[r1 + DOG_PHYS_REC_Z_OFF + 1] = 10;
+
+  const seps = stepDogPhysicsBuffer(buf);
+  assert.equal(seps, 0, 'NaN dog record must not trigger bogus pair separations');
+  assert.equal(buf[r1 + DOG_PHYS_REC_X_OFF], 10, 'Healthy neighbor dog must remain untouched');
+  assert.equal(buf[r1 + DOG_PHYS_REC_Z_OFF], 10, 'Healthy neighbor dog Z must remain untouched');
+
+  // 4. Spatial-hashed resolveFallenTreePush matches exact geometry and skips distant logs
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.fallenTrees.push(
+    {
+      uid: 501,
+      originGx: 0,
+      originGz: 0,
+      lx: 20,
+      y: 0,
+      lz: 20,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      fallYaw: 0,
+      tipAngle: Math.PI * 0.5,
+      tipVel: 0,
+      rollAngle: 0,
+      rollVel: 0,
+      yawVel: 0,
+      style: 1,
+      treeScale: 1,
+      canopyHex: 0x3b7a3a,
+      isDry: false,
+      orangesRemaining: 0,
+      rollDropAccum: 0,
+      hasLanded: true,
+      settled: true,
+      ageSec: 3,
+      nudgeCooldownSec: 0,
+    },
+    {
+      uid: 502,
+      originGx: 50,
+      originGz: 50,
+      lx: 200,
+      y: 0,
+      lz: 200,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      fallYaw: 0,
+      tipAngle: Math.PI * 0.5,
+      tipVel: 0,
+      rollAngle: 0,
+      rollVel: 0,
+      yawVel: 0,
+      style: 1,
+      treeScale: 1,
+      canopyHex: 0x3b7a3a,
+      isDry: false,
+      orangesRemaining: 0,
+      rollDropAccum: 0,
+      hasLanded: true,
+      settled: true,
+      ageSec: 3,
+      nudgeCooldownSec: 0,
+    }
+  );
+  const scratch = createCirclePushScratch();
+  assert.equal(engine.resolveFallenTreePush(20, 20.5, 0.7, 0, 1.5, scratch), true);
+  assert.equal(engine.resolveFallenTreePush(80, 80, 0.7, 0, 1.5, scratch), false);
+
+  // 5. Hydrating a snapshot with the exact same fallen-tree count at different coordinates
+  // must invalidate fallenTreeSpatialGrid so settled logs at the new locations collide immediately
+  const relocatedEngine = new CapytorioFactoryEngine();
+  relocatedEngine.resetToBlankStarterField();
+  relocatedEngine.fallenTrees.push(
+    { ...engine.fallenTrees[0], uid: 601, lx: 100, lz: 100 },
+    { ...engine.fallenTrees[1], uid: 602, lx: 260, lz: 260 }
+  );
+  const relocatedSave = relocatedEngine.serialize();
+  engine.hydrate(relocatedSave);
+  assert.equal(
+    engine.resolveFallenTreePush(100, 100.5, 0.7, 0, 1.5, scratch),
+    true,
+    'hydrate() must invalidate fallenTreeSpatialGrid even when fallenTrees.length is unchanged'
+  );
+  assert.equal(
+    engine.resolveFallenTreePush(20, 20.5, 0.7, 0, 1.5, scratch),
+    false,
+    'hydrate() must clear old fallenTreeSpatialGrid entries'
+  );
+  const relocatedSurface = relocatedEngine.serializeSurface();
+  relocatedSurface.fallenTrees = (relocatedSurface.fallenTrees ?? []).map((ft, idx) =>
+    idx === 0 ? { ...ft, lx: 140, lz: 140 } : ft
+  );
+  engine.hydrateSurface(relocatedSurface);
+  assert.equal(
+    engine.resolveFallenTreePush(140, 140.5, 0.7, 0, 1.5, scratch),
+    true,
+    'hydrateSurface() must invalidate fallenTreeSpatialGrid even when fallenTrees.length is unchanged'
+  );
+});
+

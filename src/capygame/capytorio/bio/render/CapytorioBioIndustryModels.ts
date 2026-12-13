@@ -41,6 +41,13 @@ function cachedMat(
   return m;
 }
 
+export function disposeBioIndustryModelCaches(): void {
+  for (const geo of indBioGeoCache.values()) geo.dispose();
+  indBioGeoCache.clear();
+  for (const mat of indBioMatCache.values()) mat.dispose();
+  indBioMatCache.clear();
+}
+
 function addPart(
   parent: THREE.Object3D,
   geo: THREE.BufferGeometry,

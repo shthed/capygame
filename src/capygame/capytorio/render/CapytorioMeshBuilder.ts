@@ -174,12 +174,15 @@ import { populateCapytorioAltBadgeSpec } from './CapytorioAltBadgeResolver';
 import {
   CapytorioBuildingMeshFactory,
   REGISTERED_PLANET_MODEL_REGISTRIES,
+  disposeBioModelCaches,
   registerCapytorioPlanetModelRegistry,
   resolveMachineMeshKey,
   resolveMachineVisualScale,
   shouldMirrorFluidBuildingX,
   syncAsymmetricBuildingFlip,
 } from './CapytorioBuildingMeshFactory';
+
+let activeCapytorioRendererCount = 0;
 export {
   evalUndergroundBeltItemRampPose,
   populateCapytorioAltBadgeSpec,
@@ -570,6 +573,7 @@ export class Capytorio3DRenderer {
     if (clean === this.visualTheme) return;
     this.visualTheme = clean;
     this.instancedMachineBatcher?.resetTemplatesForThemeSwap();
+    this.beeConstructionAnimator?.clearActiveVisuals();
     this.activeMachineGroups.forEach((group) => {
       this.root.remove(group);
       this.disposeMachineGroupPerInstanceMaterials(group);
@@ -629,6 +633,9 @@ export class Capytorio3DRenderer {
       resolveMachineVisualScale(baseType, job.toolId, job.width, job.height, _scaleScratch);
       tpl.scale.set(_scaleScratch[0], _scaleScratch[1], _scaleScratch[2]);
       return tpl;
+    },
+    disposeBuildingTemplate: (group) => {
+      this.disposeMachineGroupPerInstanceMaterials(group);
     },
   };
   private readonly dogMinerSyncCtx: Parameters<CapytorioDogMinerRenderer['sync']>[0] = {
@@ -1003,8 +1010,10 @@ export class Capytorio3DRenderer {
   private readonly autoCullInstancedMeshes: THREE.InstancedMesh[] = [];
 
   private readonly buildingMeshFactory: CapytorioBuildingMeshFactory;
+  private disposed = false;
 
   constructor() {
+    activeCapytorioRendererCount++;
     this.root.name = 'Capytorio3DRendererRoot';
     this.root.userData.ignoreCameraFade = true;
 
@@ -5200,9 +5209,6 @@ export class Capytorio3DRenderer {
 
     // Dynamic felled rolling trees (never destroyed on chop; topple, bounce, roll & shed oranges!)
     const fallenTrees = engine.fallenTrees;
-    this.fallenTreeTrunkInstanced.visible = showAny3dProps && fallenTrees.length > 0;
-    this.fallenTreeCanopyInstanced.visible = showAny3dProps && fallenTrees.length > 0;
-    this.fallenTreeOrangeInstanced.visible = showTreeFruits && fallenTrees.length > 0;
     if (showAny3dProps && fallenTrees.length > 0) {
       const maxFallenDist = Math.max(84, (terrainTileRadius + 8) * CAPYTORIO_TILE_SIZE);
       const camLocalX = camX - CAPYTORIO_WORLD_ORIGIN_X;
@@ -5287,18 +5293,28 @@ export class Capytorio3DRenderer {
       }
 
       this.fallenTreeTrunkInstanced.count = fTreeCount;
-      this.fallenTreeTrunkInstanced.instanceMatrix.needsUpdate = true;
+      this.fallenTreeTrunkInstanced.visible = fTreeCount > 0;
       this.fallenTreeCanopyInstanced.count = fTreeCount;
-      this.fallenTreeCanopyInstanced.instanceMatrix.needsUpdate = true;
-      if (this.fallenTreeCanopyInstanced.instanceColor) {
-        this.fallenTreeCanopyInstanced.instanceColor.needsUpdate = true;
+      this.fallenTreeCanopyInstanced.visible = fTreeCount > 0;
+      if (fTreeCount > 0) {
+        this.fallenTreeTrunkInstanced.instanceMatrix.needsUpdate = true;
+        this.fallenTreeCanopyInstanced.instanceMatrix.needsUpdate = true;
+        if (this.fallenTreeCanopyInstanced.instanceColor) {
+          this.fallenTreeCanopyInstanced.instanceColor.needsUpdate = true;
+        }
       }
       this.fallenTreeOrangeInstanced.count = fOrangeCount;
-      this.fallenTreeOrangeInstanced.instanceMatrix.needsUpdate = true;
+      this.fallenTreeOrangeInstanced.visible = showTreeFruits && fOrangeCount > 0;
+      if (fOrangeCount > 0) {
+        this.fallenTreeOrangeInstanced.instanceMatrix.needsUpdate = true;
+      }
     } else {
       this.fallenTreeTrunkInstanced.count = 0;
+      this.fallenTreeTrunkInstanced.visible = false;
       this.fallenTreeCanopyInstanced.count = 0;
+      this.fallenTreeCanopyInstanced.visible = false;
       this.fallenTreeOrangeInstanced.count = 0;
+      this.fallenTreeOrangeInstanced.visible = false;
     }
     profSubEnd('capy_sync_terrain_props');
 
@@ -8350,6 +8366,8 @@ export class Capytorio3DRenderer {
   }
 
   public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.unsubscribeLua?.();
     this.unsubscribeLua = null;
     for (let wi = 0; wi < this.wildlifeControllerList.length; wi++) {
@@ -8361,7 +8379,7 @@ export class Capytorio3DRenderer {
     this.instancedMachineBatcher.dispose();
     this.gpuBeltItemRenderer.dispose();
     this.batchedGroundYCache.clear();
-    // Dispose bio sub-renderers and detach before root.traverse so every InstancedMesh disposes once
+    // Dispose sub-renderers and detach before root.traverse so every InstancedMesh disposes once
     this.root.remove(this.myceliumRenderer.root);
     this.myceliumRenderer.dispose();
     this.root.remove(this.beeConstructionAnimator.root);
@@ -8372,6 +8390,27 @@ export class Capytorio3DRenderer {
     this.bioWorkshopRenderer.dispose();
     this.root.remove(this.sausageDogBeltRenderer.root);
     this.sausageDogBeltRenderer.dispose();
+    this.root.remove(this.powerWireRenderer.root);
+    this.powerWireRenderer.dispose();
+    this.root.remove(this.fluidPipeRenderer.root);
+    this.fluidPipeRenderer.dispose();
+    this.root.remove(this.beltOverlayRenderer.root);
+    this.beltOverlayRenderer.dispose();
+    if (this.railRenderer) {
+      this.root.remove(this.railRenderer.root);
+      this.railRenderer.dispose();
+      this.railRenderer = null;
+    }
+    if (this.sausageDogRenderer) {
+      this.root.remove(this.sausageDogRenderer.root);
+      this.sausageDogRenderer.dispose();
+      this.sausageDogRenderer = null;
+    }
+    if (this.spacePlatformRenderer) {
+      this.root.remove(this.spacePlatformRenderer.root);
+      this.spacePlatformRenderer.dispose();
+      this.spacePlatformRenderer = null;
+    }
     this.propChunkCache.clear();
     this.propScanPending = false;
     this.renderSpatialChunks.length = 0;
@@ -8418,15 +8457,10 @@ export class Capytorio3DRenderer {
     this.machineGeoCache.clear();
     this.accentMatCache.clear();
     this.heldItemMatCache.clear();
-    this.powerWireRenderer.dispose();
-    this.fluidPipeRenderer.dispose();
-    this.beltOverlayRenderer.dispose();
-    this.railRenderer?.dispose();
-    this.railRenderer = null;
-    this.sausageDogRenderer?.dispose();
-    this.sausageDogRenderer = null;
-    this.spacePlatformRenderer?.dispose();
-    this.spacePlatformRenderer = null;
     this.root.clear();
+    activeCapytorioRendererCount = Math.max(0, activeCapytorioRendererCount - 1);
+    if (activeCapytorioRendererCount === 0) {
+      disposeBioModelCaches();
+    }
   }
 }

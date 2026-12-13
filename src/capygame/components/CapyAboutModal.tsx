@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -14,92 +14,149 @@ import {
   stepTutorialState,
 } from '../engine/TutorialCatalog';
 import { AudioService } from '../services/AudioService';
+import { useDialogFocusTrap } from './useDialogFocusTrap';
 
 export interface CapyPrivacyModalProps {
   onClose: () => void;
 }
 
-export const CapyPrivacyModal: React.FC<CapyPrivacyModalProps> = ({ onClose }) => (
-  <div
-    data-testid="privacy-policy-modal"
-    className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-zinc-950/90"
-  >
-    <div className="relative w-full max-w-2xl bg-zinc-900 rounded-xl shadow-2xl border border-white/15 overflow-hidden text-zinc-100 flex flex-col max-h-[90vh]">
-      <div className="bg-zinc-950 px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2">
-          <Shield className="w-4 h-4 text-emerald-400 shrink-0" />
-          <div>
-            <h2 className="text-sm font-semibold tracking-wider uppercase text-zinc-100">
-              CapyGame · Privacy Policy
-            </h2>
-            <p className="text-[11px] font-mono text-zinc-400">
-              100% On-Device Saves · Zero Tracking SDKs
-            </p>
+export const CapyPrivacyModal: React.FC<CapyPrivacyModalProps> = ({ onClose }) => {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  useDialogFocusTrap(dialogRef, {
+    initialFocusRef: closeBtnRef,
+    onEscape: () => {
+      AudioService.playUiClick('tap');
+      onClose();
+    },
+  });
+
+  return (
+    <div
+      data-testid="privacy-policy-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="privacy-policy-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          AudioService.playUiClick('tap');
+          onClose();
+        }
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-zinc-950/90"
+    >
+      <div
+        ref={dialogRef}
+        className="relative w-full max-w-2xl bg-zinc-900 rounded-xl shadow-2xl border border-white/15 overflow-hidden text-zinc-100 flex flex-col max-h-[90vh]"
+      >
+        <div className="bg-zinc-950 px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2">
+            <Shield className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+            <div>
+              <h2
+                id="privacy-policy-modal-title"
+                className="text-sm font-semibold tracking-wider uppercase text-zinc-100"
+              >
+                CapyGame · Privacy Policy
+              </h2>
+              <p className="text-[11px] font-mono text-zinc-400">
+                100% On-Device Saves · Zero Tracking SDKs
+              </p>
+            </div>
           </div>
+          <button
+            ref={closeBtnRef}
+            type="button"
+            data-testid="close-privacy-policy-btn"
+            onClick={onClose}
+            className="min-h-11 min-w-11 flex items-center justify-center rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 border border-white/10 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70"
+            aria-label="Close Privacy Policy"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
-        <button
-          type="button"
-          data-testid="close-privacy-policy-btn"
-          onClick={onClose}
-          className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 border border-white/10 cursor-pointer"
-          aria-label="Close Privacy Policy"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
-      <div className="p-3 bg-zinc-950 flex-1 min-h-0">
-        <iframe
-          src="./privacy.html"
-          title="CapyGame Privacy Policy"
-          className="w-full h-[64vh] rounded-lg border border-white/10 bg-zinc-950"
-        />
+        <div className="p-3 bg-zinc-950 flex-1 min-h-0">
+          <iframe
+            src="./privacy.html"
+            title="CapyGame Privacy Policy"
+            className="w-full h-[64vh] rounded-lg border border-white/10 bg-zinc-950"
+          />
+        </div>
       </div>
     </div>
-  </div>
-);
+  );
+};
 
 export interface CapyTermsModalProps {
   onClose: () => void;
 }
 
-export const CapyTermsModal: React.FC<CapyTermsModalProps> = ({ onClose }) => (
-  <div
-    data-testid="terms-of-service-modal"
-    className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-zinc-950/90"
-  >
-    <div className="relative w-full max-w-2xl bg-zinc-900 rounded-xl shadow-2xl border border-white/15 overflow-hidden text-zinc-100 flex flex-col max-h-[90vh]">
-      <div className="bg-zinc-950 px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2">
-          <FileText className="w-4 h-4 text-sky-400 shrink-0" />
-          <div>
-            <h2 className="text-sm font-semibold tracking-wider uppercase text-zinc-100">
-              CapyGame · Terms of Service
-            </h2>
-            <p className="text-[11px] font-mono text-zinc-400">
-              Free Client-Side Game · Player-Owned Saves
-            </p>
+export const CapyTermsModal: React.FC<CapyTermsModalProps> = ({ onClose }) => {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  useDialogFocusTrap(dialogRef, {
+    initialFocusRef: closeBtnRef,
+    onEscape: () => {
+      AudioService.playUiClick('tap');
+      onClose();
+    },
+  });
+
+  return (
+    <div
+      data-testid="terms-of-service-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="terms-of-service-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          AudioService.playUiClick('tap');
+          onClose();
+        }
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-zinc-950/90"
+    >
+      <div
+        ref={dialogRef}
+        className="relative w-full max-w-2xl bg-zinc-900 rounded-xl shadow-2xl border border-white/15 overflow-hidden text-zinc-100 flex flex-col max-h-[90vh]"
+      >
+        <div className="bg-zinc-950 px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2">
+            <FileText className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
+            <div>
+              <h2
+                id="terms-of-service-modal-title"
+                className="text-sm font-semibold tracking-wider uppercase text-zinc-100"
+              >
+                CapyGame · Terms of Service
+              </h2>
+              <p className="text-[11px] font-mono text-zinc-400">
+                Free Client-Side Game · Player-Owned Saves
+              </p>
+            </div>
           </div>
+          <button
+            ref={closeBtnRef}
+            type="button"
+            data-testid="close-terms-of-service-btn"
+            onClick={onClose}
+            className="min-h-11 min-w-11 flex items-center justify-center rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 border border-white/10 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
+            aria-label="Close Terms of Service"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
-        <button
-          type="button"
-          data-testid="close-terms-of-service-btn"
-          onClick={onClose}
-          className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 border border-white/10 cursor-pointer"
-          aria-label="Close Terms of Service"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
-      <div className="p-3 bg-zinc-950 flex-1 min-h-0">
-        <iframe
-          src="./terms.html"
-          title="CapyGame Terms of Service"
-          className="w-full h-[64vh] rounded-lg border border-white/10 bg-zinc-950"
-        />
+        <div className="p-3 bg-zinc-950 flex-1 min-h-0">
+          <iframe
+            src="./terms.html"
+            title="CapyGame Terms of Service"
+            className="w-full h-[64vh] rounded-lg border border-white/10 bg-zinc-950"
+          />
+        </div>
       </div>
     </div>
-  </div>
-);
+  );
+};
 
 export interface CapyTutorialBannerProps {
   activeTutorial: ActiveTutorialState;

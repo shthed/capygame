@@ -6,9 +6,11 @@ import * as THREE from 'three';
 import type { CapytorioVisualTheme } from '../../types';
 import {
   createBioMachineModel,
+  disposeBioModelCaches,
   isCapytorioBioDedicatedMeshKey,
   isCapytorioBioModelVariant,
 } from '../bio/render/CapytorioBioModels';
+export { disposeBioModelCaches };
 import {
   CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_TILE_SIZE,

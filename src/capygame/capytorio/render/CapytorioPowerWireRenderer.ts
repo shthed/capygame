@@ -405,6 +405,9 @@ export class CapytorioPowerWireRenderer {
       if (this.noPowerMesh.count !== 0) {
         this.noPowerMesh.count = 0;
       }
+      if (this.noPowerMesh.visible) {
+        this.noPowerMesh.visible = false;
+      }
       return;
     }
 
@@ -458,6 +461,8 @@ export class CapytorioPowerWireRenderer {
   }
 
   public dispose(): void {
+    this.supplyMesh.dispose();
+    this.noPowerMesh.dispose();
     this.wireGeo.dispose();
     this.wireMat.dispose();
     this.previewGeo.dispose();

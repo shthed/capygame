@@ -17,8 +17,11 @@ import {
   type CirclePushScratch,
 } from '../../engine/SurfaceCollisionMath';
 import type { CapytorioTreeSample } from '../mapgen/CapytorioTerrainGen';
+import { SpatialHashGrid2D } from '../../engine/SpatialHashGrid2D';
 
 export const MAX_CAPYTORIO_FALLEN_TREES = 160;
+const _fallenTreeStepGrid = new SpatialHashGrid2D(6.0, 256, 256, MAX_CAPYTORIO_FALLEN_TREES);
+const _fallenTreeStepQueryScratch: number[] = [];
 
 export interface CapytorioFallenTree {
   uid: number;
@@ -354,9 +357,9 @@ export function stepFallenTrees(
   dt: number,
   callbacks: CapytorioFallenTreeStepCallbacks,
   beltTopoRev?: number
-): void {
+): boolean {
   const count = fallenTrees.length;
-  if (count === 0) return;
+  if (count === 0) return false;
 
   const gravity = 15.0;
   const rollDrag = Math.exp(-1.15 * dt);
@@ -647,19 +650,41 @@ export function stepFallenTrees(
       if (!t.settled) landedUnsettled++;
     }
     if (landedUnsettled > 0) {
+      _fallenTreeStepGrid.clear();
+      let maxTreeRad = 0.78;
+      for (let i = 0; i < count; i++) {
+        const t = fallenTrees[i];
+        if (!t.hasLanded) continue;
+        const rad = 0.78 * t.treeScale;
+        if (rad > maxTreeRad) maxTreeRad = rad;
+        const mx = _pairMidXScratch[i];
+        const mz = _pairMidZScratch[i];
+        _fallenTreeStepGrid.insertAabb(i, mx - rad, mz - rad, mx + rad, mz + rad);
+      }
       for (let i = 0; i < count; i++) {
         const a = fallenTrees[i];
-        if (!a.hasLanded) continue;
+        if (!a.hasLanded || a.settled) continue;
         const radA = 0.78 * a.treeScale;
         const ax = _pairMidXScratch[i];
         const az = _pairMidZScratch[i];
-        for (let j = i + 1; j < count; j++) {
+        const queryPad = radA + maxTreeRad;
+        const hitCount = _fallenTreeStepGrid.queryRectInto(
+          ax - queryPad,
+          az - queryPad,
+          ax + queryPad,
+          az + queryPad,
+          _fallenTreeStepQueryScratch
+        );
+        for (let hi = 0; hi < hitCount; hi++) {
+          const j = _fallenTreeStepQueryScratch[hi];
+          if (j === i) continue;
           const b = fallenTrees[j];
           if (!b.hasLanded) continue;
-          if (a.settled && b.settled) continue;
+          // Resolve each unsettled-unsettled pair once (j > i); always resolve unsettled vs settled
+          if (!b.settled && j < i) continue;
           const minSep = radA + 0.78 * b.treeScale;
-          let dx = _pairMidXScratch[j] - ax;
-          let dz = _pairMidZScratch[j] - az;
+          let dx = _pairMidXScratch[j] - _pairMidXScratch[i];
+          let dz = _pairMidZScratch[j] - _pairMidZScratch[i];
           const distSq = dx * dx + dz * dz;
           if (distSq < minSep * minSep) {
             const dist = Math.sqrt(distSq);
@@ -701,6 +726,26 @@ export function stepFallenTrees(
       }
     }
   }
+  return anyActive;
+}
+
+/**
+ * Rebuilds a `SpatialHashGrid2D` broadphase covering every fallen tree's loose capsule reach.
+ * Returns the maximum tree reach inserted (for caller query padding).
+ */
+export function rebuildFallenTreeSpatialGrid(
+  fallenTrees: readonly CapytorioFallenTree[],
+  grid: SpatialHashGrid2D
+): number {
+  grid.clear();
+  let maxReach = 3.95;
+  for (let i = 0; i < fallenTrees.length; i++) {
+    const ft = fallenTrees[i];
+    const reach = 3.2 * Math.max(1, ft.treeScale) + 0.75;
+    if (reach > maxReach) maxReach = reach;
+    grid.insertAabb(i, ft.lx - reach, ft.lz - reach, ft.lx + reach, ft.lz + reach);
+  }
+  return maxReach;
 }
 
 /**
@@ -718,11 +763,29 @@ export function nudgeFallenTreesFromCircle(
   pushStrength: number = 3.6,
   spawnFallenOrange?: CapytorioFallenTreeStepCallbacks['spawnFallenOrange'],
   actorMinY: number = 0,
-  actorMaxY: number = 1.55
+  actorMaxY: number = 1.55,
+  spatialGrid?: SpatialHashGrid2D,
+  queryScratch?: number[]
 ): number {
   let nudged = 0;
-  for (let i = 0; i < fallenTrees.length; i++) {
-    const t = fallenTrees[i];
+  let candidateCount = fallenTrees.length;
+  let useQuery = false;
+  if (spatialGrid && candidateCount > 0) {
+    const buf = queryScratch ?? _fallenTreeStepQueryScratch;
+    candidateCount = spatialGrid.queryRectInto(
+      actorLocalX - actorRadius,
+      actorLocalZ - actorRadius,
+      actorLocalX + actorRadius,
+      actorLocalZ + actorRadius,
+      buf
+    );
+    useQuery = true;
+  }
+  const activeQuery = queryScratch ?? _fallenTreeStepQueryScratch;
+  for (let ci = 0; ci < candidateCount; ci++) {
+    const idx = useQuery ? activeQuery[ci] : ci;
+    const t = fallenTrees[idx];
+    if (!t) continue;
     if (
       !resolveCircleAgainstFallenTree(
         actorLocalX,

@@ -11,14 +11,17 @@ import type { CapytorioQualityId } from '../../networks/CapytorioQualitySystem';
 import { getCapytorioBioQualityScale } from '../CapytorioBioContracts';
 import {
   createBioExtendedMachineModel,
+  disposeBioExtendedModelCaches,
   isCapytorioBioExtendedModelVariant,
 } from './CapytorioBioExtendedModels';
 import {
   createBioIndustryMachineModel,
+  disposeBioIndustryModelCaches,
   isCapytorioBioIndustryModelVariant,
 } from './CapytorioBioIndustryModels';
 import {
   createBioFrontierMachineModel,
+  disposeBioFrontierModelCaches,
   isCapytorioBioFrontierModelVariant,
 } from './CapytorioBioFrontierModels';
 
@@ -44,6 +47,16 @@ function cachedMat(
     bioMatCache.set(key, m);
   }
   return m;
+}
+
+export function disposeBioModelCaches(): void {
+  for (const geo of bioGeoCache.values()) geo.dispose();
+  bioGeoCache.clear();
+  for (const mat of bioMatCache.values()) mat.dispose();
+  bioMatCache.clear();
+  disposeBioExtendedModelCaches();
+  disposeBioIndustryModelCaches();
+  disposeBioFrontierModelCaches();
 }
 
 const BIO_MODEL_VARIANTS = new Set<string>([

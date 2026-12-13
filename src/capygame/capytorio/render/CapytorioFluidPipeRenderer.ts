@@ -1644,6 +1644,18 @@ export class CapytorioFluidPipeRenderer {
   }
 
   public dispose(): void {
+    this.hubMesh.dispose();
+    this.armMesh.dispose();
+    this.windowMesh.dispose();
+    this.arrowMesh.dispose();
+    this.heatHubMesh.dispose();
+    this.heatArmMesh.dispose();
+    this.heatCoreMesh.dispose();
+    this.heatArmGlowMesh.dispose();
+    this.networkTileMesh.dispose();
+    this.networkHubGlowMesh.dispose();
+    this.networkArmGlowMesh.dispose();
+    this.networkTunnelDashMesh.dispose();
     this.hubGeo.dispose();
     this.hubMat.dispose();
     this.vineHubGeo.dispose();

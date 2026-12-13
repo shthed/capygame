@@ -1430,7 +1430,77 @@ describe('UiMarkupContracts — CapytorioUiStore (U-2)', () => {
       'CapytorioClipboardSubBar must render cleanly via fallbackSnap when store is null'
     );
   });
+
+  it('Phase 4 Audit 3: modal dialogs expose ARIA dialog semantics, 44px close targets, tablist roles, and focus trap hooks', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { CapyPrivacyModal, CapyTermsModal } = await import('./CapyAboutModal');
+    const { CapyFeedbackModal } = await import('./CapyFeedbackModal');
+    const { CapyFirstRunSetupModal } = await import('./CapyFirstRunSetupModal');
+    const { DEFAULT_PROCEDURAL_GAME_CONFIG } = await import('../config/ProceduralGameConfig');
+
+    const privacyHtml = renderToStaticMarkup(
+      React.createElement(CapyPrivacyModal, { onClose: noop })
+    );
+    assert.ok(privacyHtml.includes('role="dialog"'), 'CapyPrivacyModal must render role="dialog"');
+    assert.ok(privacyHtml.includes('aria-modal="true"'), 'CapyPrivacyModal must render aria-modal="true"');
+    assert.ok(privacyHtml.includes('aria-labelledby="privacy-policy-modal-title"'));
+    assert.ok(privacyHtml.includes('min-h-11 min-w-11'), 'CapyPrivacyModal close button must meet 44px touch target');
+
+    const termsHtml = renderToStaticMarkup(
+      React.createElement(CapyTermsModal, { onClose: noop })
+    );
+    assert.ok(termsHtml.includes('role="dialog"'), 'CapyTermsModal must render role="dialog"');
+    assert.ok(termsHtml.includes('aria-modal="true"'), 'CapyTermsModal must render aria-modal="true"');
+    assert.ok(termsHtml.includes('aria-labelledby="terms-of-service-modal-title"'));
+    assert.ok(termsHtml.includes('min-h-11 min-w-11'), 'CapyTermsModal close button must meet 44px touch target');
+
+    const feedbackHtml = renderToStaticMarkup(
+      React.createElement(CapyFeedbackModal, { activeMode: 'capytorio', onClose: noop })
+    );
+    assert.ok(feedbackHtml.includes('role="dialog"'), 'CapyFeedbackModal must render role="dialog"');
+    assert.ok(feedbackHtml.includes('aria-modal="true"'), 'CapyFeedbackModal must render aria-modal="true"');
+    assert.ok(feedbackHtml.includes('min-h-11 min-w-11'), 'CapyFeedbackModal close button must meet 44px touch target');
+
+    const firstRunHtml = renderToStaticMarkup(
+      React.createElement(CapyFirstRunSetupModal, {
+        proceduralConfig: DEFAULT_PROCEDURAL_GAME_CONFIG,
+        firstRunTab: 'pilot',
+        universeScaleLogMeters: 0,
+        onSelectTab: noop,
+        onApplyDraftUpdate: noop,
+        onPreviewScale: noop,
+        onCompleteSetup: noop,
+      })
+    );
+    assert.ok(firstRunHtml.includes('role="tablist"'), 'CapyFirstRunSetupModal must expose role="tablist"');
+    assert.ok(firstRunHtml.includes('role="tab"'), 'CapyFirstRunSetupModal must expose role="tab"');
+    assert.ok(firstRunHtml.includes('role="tabpanel"'), 'CapyFirstRunSetupModal must expose role="tabpanel"');
+    assert.ok(firstRunHtml.includes('aria-pressed='), 'CapyFirstRunSetupModal hero/fur buttons must expose aria-pressed');
+    assert.ok(firstRunHtml.includes('min-h-11 min-w-11'), 'CapyFirstRunSetupModal skip button must meet 44px mobile touch target');
+
+    // Source contracts for interactive focus trapping & Settings tablist DOM focus movement
+    const settingsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/components/CapySettingsModal.tsx'),
+      'utf8'
+    );
+    assert.ok(settingsSrc.includes('useDialogFocusTrap'), 'CapySettingsModal must wire useDialogFocusTrap');
+    assert.ok(settingsSrc.includes('role="dialog"'), 'CapySettingsModal must declare role="dialog"');
+    assert.ok(settingsSrc.includes('aria-modal="true"'), 'CapySettingsModal must declare aria-modal="true"');
+    assert.ok(
+      settingsSrc.includes('tabButtonRefs.current[nextTab]?.focus()'),
+      'CapySettingsModal must move DOM focus to newly selected tab on arrow-key navigation'
+    );
+
+    const inspectorSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioMachineInspectorModal.tsx'),
+      'utf8'
+    );
+    assert.ok(inspectorSrc.includes('useDialogFocusTrap'), 'CapytorioMachineInspectorModal must wire useDialogFocusTrap');
+    assert.ok(inspectorSrc.includes('aria-modal="true"'), 'CapytorioMachineInspectorModal must declare aria-modal="true"');
+  });
 });
+
 
 
 
