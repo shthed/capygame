@@ -210,7 +210,7 @@ test('Phase 0B: Burner Fuel Contract across all 5 burners (active-only burn, MJ 
   // Persist fuelTimer across Envelope v1 serialize/hydrate
   const snap = engine.serialize();
   assert.equal(snap.format, 'capytorio-save-envelope');
-  assert.equal(snap.schemaVersion, 1);
+  assert.equal(snap.schemaVersion, 2);
   const rehydrated = new CapytorioFactoryEngine(snap);
   const reFurnace = rehydrated.getMachineAt(6, 0);
   assert.ok(reFurnace);
@@ -452,7 +452,7 @@ test('Phase 0B: Two-phase IndexedDB factory overflow (capy_game_factory_idb_v1),
     const hydrated = await ProgressionService.hydrateOverflowFactoryAsync(rawSaved);
     assert.ok(hydrated.capytorioFactory, 'hydrateOverflowFactoryAsync must restore full factory from IDB');
     assert.equal(hydrated.capytorioFactory.format, 'capytorio-save-envelope');
-    assert.equal(hydrated.capytorioFactory.schemaVersion, 1);
+    assert.equal(hydrated.capytorioFactory.schemaVersion, 2);
     assert.equal(hydrated.capytorioFactory.player.blueprintLibrary?.length, 120);
 
     // Compact async export (>= 512 KB -> minified JSON) includes full hydrated factory

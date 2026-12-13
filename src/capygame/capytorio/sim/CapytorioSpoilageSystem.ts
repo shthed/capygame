@@ -1484,27 +1484,6 @@ export class CapytorioSpoilageSystem {
     }
   }
 
-  /**
-   * Migrates legacy `swampWorld.freshnessBuckets` entries into this universal spoilage system
-   * without overwriting already-hydrated `spoilageState` entries.
-   */
-  public mergeLegacyFreshnessBuckets(
-    entries?: ReadonlyArray<[string, number]>,
-    machineIdMap?: ReadonlyMap<number, number>
-  ): void {
-    if (!Array.isArray(entries)) return;
-    for (let i = 0; i < entries.length; i++) {
-      const entry = entries[i];
-      if (!Array.isArray(entry) || typeof entry[0] !== 'string' || typeof entry[1] !== 'number') {
-        continue;
-      }
-      const key = this.remapKeyMachineId(entry[0], machineIdMap);
-      if (this.getContainerFreshness01(key) >= 0.9999) {
-        this.setContainerFreshness01(key, entry[1]);
-      }
-    }
-  }
-
   public reset(): void {
     this.slotStacks.clear();
     this.machineInFreshness.clear();

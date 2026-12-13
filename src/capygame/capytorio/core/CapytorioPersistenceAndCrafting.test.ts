@@ -189,7 +189,7 @@ describe('CapytorioSerializer — Save envelope round-trip, corrupt data & unkno
 
     const envelope = engine.serialize();
     assert.equal(envelope.format, 'capytorio-save-envelope');
-    assert.equal(envelope.schemaVersion, 1);
+    assert.equal(envelope.schemaVersion, 2);
 
     const createSurfaceHost = (sid: string) => {
       const eng = new CapytorioFactoryEngine();

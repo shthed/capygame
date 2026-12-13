@@ -3088,11 +3088,11 @@ test('Phase 2: Drag placement allows offshore_pump on water, getUiSnapshot is re
 });
 
 test('Phase 2: Save hydration sanitizes corrupted data, Factorio codec pairs tunnels, Lua parser handles concat/index/not, and Pedia matches CapytorioData', async () => {
-  // 1. Save hydration sanitization (Envelope v1)
+  // 1. Save hydration sanitization (Envelope v2)
   const engine = new CapytorioFactoryEngine();
   const sanitized = sanitizeCapytorioState({
     format: 'capytorio-save-envelope',
-    schemaVersion: 1,
+    schemaVersion: 2,
     universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
     player: {
       pocketItems: {},
@@ -6249,3 +6249,138 @@ test('Side-loading items glide smoothly and continuously across belt/tunnel seam
   assert.equal(undoneGear.sideGlideX, undefined, 'Undo snapshot must never restore stale sideGlideX');
   assert.equal(undoneGear.sideGlideTick, undefined, 'Undo snapshot must never restore stale sideGlideTick');
 });
+
+test('PR 1.1: Seeded sim RNG produces byte-equal serialize() across two engines and save/load mid-run with quality & productivity (S-1, S-16)', () => {
+  const buildRichFactory = (): CapytorioFactoryEngine => {
+    const e = new CapytorioFactoryEngine();
+    e.resetToBlankStarterField();
+    e.freeBuildMode = true;
+    // Hydrate once with our tech set so prerequisite expansion is identical before stepping
+    const seedSnap = e.serialize();
+    seedSnap.player.unlockedTechs = [
+      'quality_module',
+      'epic_quality',
+      'legendary_quality',
+      'uranium_processing',
+    ];
+    e.hydrate(seedSnap);
+    e.freeBuildMode = true;
+
+    // Place a Solar Panel + Medium Pole for power, an Assembler with Quality + Productivity modules,
+    // a Recycler processing iron_gear_wheel with Quality modules, and a Centrifuge running probabilistic uranium_processing
+    assert.equal(e.placeMachine('solar_panel', 4, 0, 0).ok, true);
+    assert.equal(e.placeMachine('medium_electric_pole', 7, 0, 0).ok, true);
+    assert.equal(e.placeMachine('assembling_machine_3', 8, 0, 0).ok, true);
+    const asm = e.getMachineAt(8, 0)!;
+    assert.equal(e.setAssemblerRecipeAt(8, 0, 'iron_gear_wheel'), true);
+    asm.modules = ['quality_module_3', 'quality_module_3', 'productivity_module_3'];
+    asm.inputBuffer.iron_plate = 120;
+
+    assert.equal(e.placeMachine('recycler', 8, 4, 0).ok, true);
+    const rec = e.getMachineAt(8, 4)!;
+    rec.modules = ['quality_module_3', 'quality_module_3'];
+    rec.inputBuffer.iron_gear_wheel = 40;
+
+    assert.equal(e.placeMachine('centrifuge', 12, 0, 0).ok, true);
+    const cent = e.getMachineAt(12, 0)!;
+    assert.equal(e.setAssemblerRecipeAt(12, 0, 'uranium_processing'), true);
+    cent.modules = ['quality_module_3'];
+    cent.inputBuffer.uranium_ore = 200;
+
+    e.solarOutput01 = 1.0;
+    return e;
+  };
+
+  const e1 = buildRichFactory();
+  const e2 = buildRichFactory();
+
+  // Step both engines identically for 120 ticks (6s sim time)
+  for (let i = 0; i < 120; i++) {
+    e1.step(0.05);
+    e2.step(0.05);
+  }
+
+  const snap1Mid = e1.serialize();
+  const snap2Mid = e2.serialize();
+  // Normalize only wall-clock savedAtMs before byte-equal comparison
+  snap1Mid.meta.savedAtMs = 1000;
+  snap2Mid.meta.savedAtMs = 1000;
+  assert.equal(
+    JSON.stringify(snap1Mid),
+    JSON.stringify(snap2Mid),
+    'Two identical engines stepped with quality, productivity, and probabilistic recipes must produce byte-equal serialize()'
+  );
+  assert.equal(snap1Mid.schemaVersion, 2, 'Serialized envelope must use schemaVersion 2');
+  assert.ok(
+    typeof snap1Mid.surfaces.capys_world.simRngState === 'number',
+    'Surface snapshot must persist simRngState'
+  );
+
+  // Hydrate e2 from mid-run save, then step both another 120 ticks and verify byte-equal continuation
+  const e2Reloaded = new CapytorioFactoryEngine(snap2Mid);
+  e2Reloaded.freeBuildMode = true;
+  e2Reloaded.solarOutput01 = 1.0;
+  for (let i = 0; i < 120; i++) {
+    e1.step(0.05);
+    e2Reloaded.step(0.05);
+  }
+  const snap1End = e1.serialize();
+  const snap2End = e2Reloaded.serialize();
+  snap1End.meta.savedAtMs = 2000;
+  snap2End.meta.savedAtMs = 2000;
+  assert.equal(
+    JSON.stringify(snap1End),
+    JSON.stringify(snap2End),
+    'Mid-run save -> hydrate -> continue must remain byte-equal to uninterrupted engine'
+  );
+});
+
+test('PR 1.1: Save Envelope v2 cleanly rejects legacy v1 factory saves and respects tutorialRecipeBypass in circuit signals', () => {
+  const legacyV1 = {
+    format: 'capytorio-save-envelope',
+    schemaVersion: 1,
+    universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
+    player: {
+      pocketItems: {},
+      unlockedTechs: [],
+      activeTechId: null,
+      techDelivered: {},
+      rocketLaunches: 0,
+      totalProduced: 0,
+      score: 0,
+    },
+    surfaces: {
+      capys_world: { surfaceId: 'capys_world', machines: [] },
+    },
+  };
+  assert.equal(sanitizeCapytorioStateShallow(legacyV1), undefined, 'Shallow guard must reject v1 envelopes');
+  assert.equal(sanitizeCapytorioState(legacyV1), undefined, 'Full sanitizer must reject v1 envelopes');
+
+  // Circuit-driven recipe selection respects tutorialRecipeBypass even when tech is locked (NEW-8)
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.unlockedTechs.clear();
+  engine.freeBuildMode = true;
+  assert.equal(engine.placeMachine('assembling_machine_2', 6, 0, 0).ok, true);
+  assert.equal(engine.placeMachine('constant_combinator', 4, 0, 0).ok, true);
+  engine.freeBuildMode = false;
+
+  const asm = engine.getMachineAt(6, 0)!;
+  const comb = engine.getMachineAt(4, 0)!;
+  asm.tutorialRecipeBypass = true;
+  asm.circuitBehavior = { setRecipe: true };
+  comb.constantConfig = {
+    enabled: true,
+    signals: [{ signal: 'solar_panel', count: 1 }],
+  };
+  assert.equal(engine.circuitNetwork.connectWire(comb.id, asm.id, 'red'), true);
+  engine.topologyRevision++;
+  engine.step(0.05);
+  assert.equal(
+    asm.recipeId,
+    'solar_panel',
+    'Assembler with tutorialRecipeBypass must accept locked recipe via circuit setRecipe signal'
+  );
+  assert.equal(engine.unlockedTechs.has('solar_energy'), false, 'Unlocked techs must remain untouched');
+});
+

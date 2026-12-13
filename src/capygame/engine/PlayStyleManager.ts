@@ -2063,6 +2063,7 @@ export class PlayStyleManager {
     if (next) {
       this.heroInserterIdleTimer = 0;
       AudioService.updateCapytorioAmbient(0, 0, false);
+      AudioService.updateCapytorioBioBeeHum(0, false, false);
       ProgressionService.flushPendingSave();
     } else {
       this.capytorioUniverse?.upsScheduler.reset();
@@ -4261,6 +4262,7 @@ export class PlayStyleManager {
     if (this.currentMode === 'capytorio') {
       this.flushCapytorioAutosave();
       AudioService.updateCapytorioAmbient(0, 0, false);
+      AudioService.updateCapytorioBioBeeHum(0, false, false);
     }
 
     this.moveInput.x = 0;
@@ -4715,6 +4717,7 @@ export class PlayStyleManager {
     this.stopCapytorioStarterTutorial(false);
     this.flushCapytorioAutosave();
     AudioService.updateCapytorioAmbient(0, 0, false);
+      AudioService.updateCapytorioBioBeeHum(0, false, false);
     AudioService.setAmbientMode('cosmic');
 
     this.autoLandAtForestPending = false;
@@ -4780,6 +4783,7 @@ export class PlayStyleManager {
     this.stopCapytorioStarterTutorial(false);
     this.flushCapytorioAutosave();
     AudioService.updateCapytorioAmbient(0, 0, false);
+      AudioService.updateCapytorioBioBeeHum(0, false, false);
     AudioService.updateCosmicAmbient(0, false);
     AudioService.updateReentryAudio(0, 0, false);
     AudioService.setAmbientMode('forest');
@@ -6362,6 +6366,7 @@ export class PlayStyleManager {
     }
     if (mode !== 'capytorio') {
       AudioService.updateCapytorioAmbient(0, 0, false);
+      AudioService.updateCapytorioBioBeeHum(0, false, false);
     }
     this.physicsBridge?.setActiveDistrict(mode);
 
@@ -6958,6 +6963,7 @@ export class PlayStyleManager {
     } else {
       this.flushCapytorioAutosave();
       AudioService.updateCapytorioAmbient(0, 0, false);
+      AudioService.updateCapytorioBioBeeHum(0, false, false);
       this.dockedChronoVesselVisible = false;
       this.nearParkedUfoCached = false;
       this.descentRingsGroup.visible = false;
@@ -7576,6 +7582,7 @@ export class PlayStyleManager {
     }
     this.flushCapytorioAutosave();
     AudioService.updateCapytorioAmbient(0, 0, false);
+      AudioService.updateCapytorioBioBeeHum(0, false, false);
     const clampedTarget = THREE.MathUtils.clamp(
       targetLogMeters,
       MIN_UNIVERSE_LOG_METERS,

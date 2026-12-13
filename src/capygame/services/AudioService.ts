@@ -2568,6 +2568,9 @@ class CapyAudioService {
       if (this.factoryHumGain) {
         this.factoryHumGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.14);
       }
+      if (!isInCapytorio) {
+        this.stopBioBeeHumOscillators();
+      }
       return;
     }
 
@@ -2925,15 +2928,42 @@ class CapyAudioService {
     }
   }
 
+  private stopBioBeeHumOscillators(stopDelaySec: number = 0.18): void {
+    const oscA = this.bioBeeHumOscA;
+    const oscB = this.bioBeeHumOscB;
+    const gain = this.bioBeeHumGain;
+    this.bioBeeHumOscA = null;
+    this.bioBeeHumOscB = null;
+    this.bioBeeHumFilter = null;
+    this.bioBeeHumGain = null;
+    if (!oscA && !oscB && !gain) return;
+    try {
+      const t = this.ctx && this.ctx.state !== 'closed' ? this.ctx.currentTime : 0;
+      if (gain && this.ctx && this.ctx.state !== 'closed') {
+        gain.gain.setTargetAtTime(0, t, 0.04);
+      }
+      const stopAt = t + Math.max(0, stopDelaySec);
+      oscA?.stop(stopAt);
+      oscB?.stop(stopAt);
+    } catch {
+      // Ignore already-stopped or closed AudioContext errors
+    }
+  }
+
   /**
    * Gentle warm bandpass bee-buzz drone when bees are actively flying in Living Bio-World mode.
-   * Zero allocations in steady-state updates; ramps cleanly to 0 when paused, muted, Classic mode, or idle.
+   * Zero allocations in steady-state updates; ramps cleanly to 0 when paused, muted, Classic mode, or idle,
+   * and stops oscillators completely on Capytorio mode exit so no audio-thread CPU or hum leaks outside Capytorio.
    */
   public updateCapytorioBioBeeHum(
     activeBeeCount: number,
     isBioTheme: boolean,
     isInCapytorio: boolean
   ): void {
+    if (!isInCapytorio) {
+      this.stopBioBeeHumOscillators();
+      return;
+    }
     if (!this.ctx || !this.musicBus) return;
     const mix = computeBioBeeAmbientMix(
       activeBeeCount,

@@ -231,7 +231,7 @@ export class CapytorioBackgroundSimBridge {
 
   public dispatchBackgroundStep(
     dtSec: number,
-    solarOutput01: number,
+    solarOutput01: number | undefined,
     universeSimSec: number,
     includeCheckpoints = false
   ): boolean {
@@ -243,7 +243,7 @@ export class CapytorioBackgroundSimBridge {
     const msg: CapytorioBgSimInboundMessage = {
       type: 'step_tick',
       dtSec,
-      solarOutput01,
+      ...(typeof solarOutput01 === 'number' ? { solarOutput01 } : {}),
       universeSimSec,
       ...(includeCheckpoints ? { includeCheckpoints: true } : {}),
     };

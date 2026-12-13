@@ -854,4 +854,59 @@ test('7. Regression (Bug 1): background sim worker async-injects alien planet ke
   }
 });
 
+test('PR 1.1: Background planets advance their own independent day/night cycle instead of copying active surface daylight (S-11)', () => {
+  const capys = new CapytorioFactoryEngine();
+  capys.resetToBlankStarterField();
+  capys.solarOutput01 = 0.0; // Force active Capys World to midnight
+
+  const lava = new CapytorioFactoryEngine(null, undefined, { surfaceId: 'lava_world' });
+  lava.resetToBlankStarterField();
+  lava.setDaytimePhase01(0.5); // Start Lava World at midday (90s cycle)
+  assert.equal(lava.solarOutput01, 1.0);
+
+  const uni = new CapytorioUniverseManager(capys, 'capys_world');
+  uni.registerSurface('lava_world', lava, false);
+
+  try {
+    // Advance 45s (half of Lava World's 90s cycle: 0.5 midday -> 0.0 midnight)
+    // While Capys World stays frozen at solarOutput01 = 0.0
+    for (let i = 0; i < 225; i++) {
+      capys.solarOutput01 = 0.0;
+      uni.step(0.2);
+    }
+    assert.ok(
+      lava.daytimePhase01 < 0.05 || lava.daytimePhase01 > 0.95,
+      `Lava World should reach midnight after 45s of its 90s cycle, got phase=${lava.daytimePhase01.toFixed(3)}`
+    );
+    assert.equal(lava.solarOutput01, 0.0, 'Lava World solarOutput01 must drop to 0 at its own midnight');
+
+    // Advance another 45s -> Lava World returns to midday (1.0) even while Capys World stays at 0.0!
+    for (let i = 0; i < 225; i++) {
+      capys.solarOutput01 = 0.0;
+      uni.step(0.2);
+    }
+    assert.ok(
+      Math.abs(lava.daytimePhase01 - 0.5) < 0.05,
+      `Lava World should return to midday after 90s cycle, got phase=${lava.daytimePhase01.toFixed(3)}`
+    );
+    assert.equal(
+      lava.solarOutput01,
+      1.0,
+      'Lava World solarOutput01 must recover to 1.0 independently of active Capys World midnight'
+    );
+
+    // Verify daytimePhase01 persists across serialize/hydrate
+    const saved = uni.serializeUniverse();
+    assert.equal(saved.schemaVersion, 2);
+    assert.ok(
+      typeof saved.surfaces.lava_world.daytimePhase01 === 'number',
+      'Serialized surface snapshot must include daytimePhase01'
+    );
+  } finally {
+    uni.dispose();
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+
 

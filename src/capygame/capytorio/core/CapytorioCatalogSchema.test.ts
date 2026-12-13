@@ -941,7 +941,7 @@ test('Phase 2 perf invariants: precompiled catalog-manifest.json parity, tiered 
   uni.hydrateUniverse(
     {
       format: 'capytorio-save-envelope',
-      schemaVersion: 1,
+      schemaVersion: 2,
       universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
       player: {
         pocketItems: {},

@@ -11,7 +11,7 @@ import {
 export { getCapytorioPlanetDisplayName };
 
 export const CAPYTORIO_SAVE_ENVELOPE_FORMAT_CONST = 'capytorio-save-envelope' as const;
-export const CAPYTORIO_SAVE_ENVELOPE_VERSION_CONST = 1 as const;
+export const CAPYTORIO_SAVE_ENVELOPE_VERSION_CONST = 2 as const;
 
 export const CAPYTORIO_WORLD_ORIGIN_X_CONST = 1200;
 export const CAPYTORIO_WORLD_ORIGIN_Z_CONST = 0;
