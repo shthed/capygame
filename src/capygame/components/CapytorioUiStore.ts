@@ -142,3 +142,68 @@ export function useCapytorioSlice<T>(
 
   return useSyncExternalStore(store.subscribe, getSlice, getSlice);
 }
+
+/**
+ * Subscribes to a narrow derived slice of `CapytorioUiSnapshot` when a store is
+ * supplied, or derives the slice from `fallbackSnap` when rendered with a direct
+ * `snap` prop (preserving SSR and unit-test compatibility).
+ */
+export function useCapytorioOptionalSlice<T>(
+  store: CapytorioUiStore | null | undefined,
+  fallbackSnap: CapytorioUiSnapshot | null,
+  selector: (snap: CapytorioUiSnapshot | null) => T,
+  isEqual: (a: T, b: T) => boolean = Object.is
+): T {
+  const selectorRef = useRef(selector);
+  selectorRef.current = selector;
+  const isEqualRef = useRef(isEqual);
+  isEqualRef.current = isEqual;
+  const fallbackRef = useRef(fallbackSnap);
+  fallbackRef.current = fallbackSnap;
+
+  const cacheRef = useRef<{
+    store: CapytorioUiStore | null | undefined;
+    hasValue: boolean;
+    lastSnap: CapytorioUiSnapshot | null;
+    lastSelector: (snap: CapytorioUiSnapshot | null) => T;
+    lastValue: T;
+  } | null>(null);
+
+  const subscribe = store ? store.subscribe : NOOP_SUBSCRIBE;
+  const getSlice = useCallback(() => {
+    const snap = store ? store.getSnapshot() : fallbackRef.current;
+    const sel = selectorRef.current;
+    const cache = cacheRef.current;
+    if (
+      cache &&
+      cache.store === store &&
+      cache.hasValue &&
+      Object.is(cache.lastSnap, snap) &&
+      Object.is(cache.lastSelector, sel)
+    ) {
+      return cache.lastValue;
+    }
+    const nextValue = sel(snap);
+    if (
+      cache &&
+      cache.store === store &&
+      cache.hasValue &&
+      isEqualRef.current(cache.lastValue, nextValue)
+    ) {
+      cache.lastSnap = snap;
+      cache.lastSelector = sel;
+      return cache.lastValue;
+    }
+    cacheRef.current = {
+      store,
+      hasValue: true,
+      lastSnap: snap,
+      lastSelector: sel,
+      lastValue: nextValue,
+    };
+    return nextValue;
+  }, [store]);
+
+  return useSyncExternalStore(subscribe, getSlice, getSlice);
+}
+

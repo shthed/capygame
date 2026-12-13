@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.124.5] - 2026-12-13 ([#205](https://github.com/shthed/capygame/pull/205))
+
+- **Faster Capytorio HUD Startup & Slice-Isolated Live Controls:** Lazy-loaded the full machine inspector modal into its own on-demand bundle—shrinking the main Capytorio HUD bundle by over 100 KB (40% smaller)—and moved the live hand-crafting queue strip, blueprint cut/copy/paste bar, and Entity Info belt, fluid, and chest sections onto targeted slice subscriptions and memoized panels so active crafting, clipboard drags, and chest transfers stay silky-smooth with minimal UI work. *(Est. ~2d by hand / ~35m AI)*
+- **Modular 3D Building Geometry & Alt-Mode Badge Pipeline:** Split Capytorio's 3D mesh builder into focused procedural geometry/texture, Alt-Mode icon badge, and composite building factory modules while keeping every Classic Mechanical and Living Bio-World model, animation, and visual detail 100% identical. *(Est. ~1.5d by hand / ~30m AI)*
+
 ## [1.124.4] - 2026-12-13 ([#204](https://github.com/shthed/capygame/pull/204))
 
 - **Modular Railway & Play Controller Architecture:** Split Capytorio's railway network into focused modules for signal-block pathfinding, train schedules & wildcard interrupts, cargo/fluid/artillery wagon handling, and shared track constants, and split the Capytorio play controller into dedicated modules for rail/belt planning, blueprint clipboard & stamp-dragging, autopilot tutorial direction, and Capybara pathfinding & collisions. Gameplay, train schedules, blueprints, and saves remain 100% unchanged while keeping all bundles lean and cycle-free. *(Est. ~2d by hand / ~35m AI)*

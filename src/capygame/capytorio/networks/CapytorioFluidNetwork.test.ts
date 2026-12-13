@@ -1792,14 +1792,26 @@ test('Selecting an underground pipe highlights its fluid network segment and sho
   }
 
   // Verify HUD & Entity Info Panel render connected partner readouts
-  const infoPanelSrc = readFileSync(
-    resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioEntityInfoPanel.tsx'),
-    'utf8'
-  );
-  const hudSrc = readFileSync(
-    resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioHud.tsx'),
-    'utf8'
-  );
+  const infoPanelSrc =
+    readFileSync(
+      resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioEntityInfoPanel.tsx'),
+      'utf8'
+    ) +
+    '\n' +
+    readFileSync(
+      resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioEntityInfoFluidChestSection.tsx'),
+      'utf8'
+    );
+  const hudSrc =
+    readFileSync(
+      resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioHud.tsx'),
+      'utf8'
+    ) +
+    '\n' +
+    readFileSync(
+      resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioMachineInspectorModal.tsx'),
+      'utf8'
+    );
   assert.ok(
     infoPanelSrc.includes('data-testid="capytorio-info-ug-pipe-partner"'),
     'CapytorioEntityInfoPanel must render linked underground pipe readout'
