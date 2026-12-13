@@ -180,7 +180,7 @@ export class CapytorioSpoilageSystem {
   // Telemetry & recent event ring buffer
   public totalItemsSpoiled = 0;
   public totalEggsHatched = 0;
-  private readonly sliceAccumDt = new Float64Array(8);
+  private readonly sliceAccumDt = new Float64Array(32);
   private nextSliceIdx = 0;
   private hasActiveSpoilables = false;
   private sawSpoilableThisStep = false;
@@ -746,7 +746,7 @@ export class CapytorioSpoilageSystem {
   ): void {
     if (!Number.isFinite(dtSec) || dtSec <= 0) return;
 
-    for (let s = 0; s < 8; s++) {
+    for (let s = 0; s < 32; s++) {
       this.sliceAccumDt[s] += dtSec;
     }
 
@@ -756,25 +756,24 @@ export class CapytorioSpoilageSystem {
       this.otherFreshness.size > 0;
     const trackLiveSlots = this.slotStacks.size > 0;
 
-    // On large factories with zero tracked spoilable items, sweep 1/8th of machines per tick
-    // using exact per-slice accumulated dt (zero spike frames, 8x lower CPU, instant wake if any spoilable appears).
+    // On large factories with zero tracked spoilable items, sweep 1/32nd of machines per tick
+    // using exact per-slice accumulated dt (zero spike frames, 32x lower CPU, instant wake if any spoilable appears).
     const canSliceIdleSweep =
       Array.isArray(machines) &&
       machines.length > 64 &&
       dtSec <= 0.105 &&
       !this.hasActiveSpoilables &&
       !trackLiveMachines &&
-      !trackLiveSlots &&
-      this.pocketFreshness.size === 0;
+      !trackLiveSlots;
 
     if (canSliceIdleSweep) {
       const s = this.nextSliceIdx;
       const sliceDt = this.sliceAccumDt[s];
       this.sliceAccumDt[s] = 0;
-      this.nextSliceIdx = (s + 1) & 7;
+      this.nextSliceIdx = (s + 1) & 31;
       this.sawSpoilableThisStep = false;
       const arr = machines as readonly CapytorioSpoilageMachineRef[];
-      for (let i = s; i < arr.length; i += 8) {
+      for (let i = s; i < arr.length; i += 32) {
         this.stepSingleMachine(arr[i], sliceDt, false, onHatchEgg, onBeltTileMutated);
       }
       if (wagons && wagons.length > 0) {
@@ -821,7 +820,7 @@ export class CapytorioSpoilageSystem {
       const arr = machines as readonly CapytorioSpoilageMachineRef[];
       const dt0 = this.sliceAccumDt[0];
       let uniformDt = true;
-      for (let s = 1; s < 8; s++) {
+      for (let s = 1; s < 32; s++) {
         if (this.sliceAccumDt[s] !== dt0) {
           uniformDt = false;
           break;
@@ -835,7 +834,7 @@ export class CapytorioSpoilageSystem {
         for (let i = 0; i < arr.length; i++) {
           this.stepSingleMachine(
             arr[i],
-            this.sliceAccumDt[i & 7],
+            this.sliceAccumDt[i & 31],
             trackLiveMachines,
             onHatchEgg,
             onBeltTileMutated

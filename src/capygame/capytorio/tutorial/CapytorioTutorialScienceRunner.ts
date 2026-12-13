@@ -175,8 +175,8 @@ export interface ScienceTutorialRunnerOptions {
     engine: CapytorioFactoryEngine,
     host: StarterTutorialHost
   ) => CapytorioAutopilotRunner;
-  /** Optional stage cap: `'chemical'` (default Red..Blue), `'military'`, or `'space'` (full Red..Space). */
-  maxStage?: 'military' | 'chemical' | 'space';
+  /** Optional stage cap: `'red_green'`, `'military'`, `'chemical'` (default Red..Blue), or `'space'` (full Red..Space). */
+  maxStage?: 'red_green' | 'military' | 'chemical' | 'space';
   /** Optional focused single-science tutorial mode. */
   focusScience?: ScienceTutorialFocus;
   /** Optional decoupled orbital callback host for Stage 6 Rocket Silo launch & `space_platform_1` deck building. */
@@ -239,6 +239,12 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   private cachedSnapshotPlan: ScienceTutorialPlan | null = null;
   private cachedSnapshotKey: string = '';
   private cachedSnapshot: StarterTutorialSnapshot | null = null;
+  private cachedNoLabsTopoRev: number = -1;
+  private cachedBootstrapSnapshot: StarterTutorialSnapshot | null = null;
+  private cachedBootstrapSubSnap: StarterTutorialSnapshot | null = null;
+  private cachedBootstrapStage: RunnerStage | null = null;
+  private cachedBootstrapStatus: StarterTutorialStatus | null = null;
+  private cachedBootstrapSpeed: number = -1;
   private observedRedDelivered: boolean = false;
   private observedGreenDelivered: boolean = false;
   private observedMilitaryDelivered: boolean = false;
@@ -252,6 +258,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   private orbitalLaunchSeq: number = 0;
   private lastVerifyUnlockedCount: number = 0;
   private lastVerifyTechProgress: number = 0;
+  private lastVerifyActiveTechId: CapytorioTechId | null = null;
+  private lastVerifySimSec: number = -1;
 
   // All phase titles for the Director Bar checklist
   private readonly sciencePhaseTitles: string[] = [
@@ -1287,6 +1295,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.pipeExecutor.reset();
     this.resetCopyPasteState();
     this.verifyElapsed = 0;
+    this.lastVerifySimSec = -1;
+    this.lastVerifyActiveTechId = this.engine.getActiveTechId();
     this.clearWalk();
     this.undoJournal.beginActionBatch();
 
@@ -1455,6 +1465,13 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
           this.beginSpaceScienceStage();
         }
         this.emitSnapshot();
+        return;
+      }
+      if (maxStage === 'red_green') {
+        this.finishCompleted(
+          'Red & Green Science Online — Labs are researching cleanly!',
+          'Automation (Red) and Logistic (Green) Science packs are feeding your powered Research Lab array.'
+        );
         return;
       }
       this.beginMilitaryStage();
@@ -1840,28 +1857,77 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.actionDetail = 'Pumping Crude Oil from oilfield well...';
   }
 
+  private readonly lastVerifyDelivered = new Float64Array(7);
+
   private tickVerifyScienceLabs(act: ScienceVerifyLabsAction, simDt: number): void {
-    this.verifyElapsed += simDt;
+    const curSimSec = this.engine.simElapsedSec;
+    const isFirstTick = this.lastVerifySimSec < 0;
+    if (!isFirstTick && curSimSec >= this.lastVerifySimSec) {
+      this.verifyElapsed += curSimSec - this.lastVerifySimSec;
+    } else {
+      this.verifyElapsed += simDt;
+    }
+    this.lastVerifySimSec = curSimSec;
     const tel = this.computeLabInventoryFast();
 
     // Active research consumes Science packs immediately upon arrival in powered Labs:
-    // detect both buffered packs AND active research consumption via O(1) engine getters.
+    // detect both buffered packs AND exact per-pack active research consumption via O(1) engine getters.
     const unlockedCount = this.engine.unlockedTechs.size;
     const techProg = this.engine.getActiveTechProgress();
-    const researchAdvanced =
-      tel.poweredLabs > 0 &&
-      (unlockedCount > this.lastVerifyUnlockedCount ||
-        techProg > this.lastVerifyTechProgress + 1e-4);
-    this.lastVerifyUnlockedCount = unlockedCount;
-    this.lastVerifyTechProgress = techProg;
+    const activeTechId = this.engine.getActiveTechId();
+    const techCompleted = unlockedCount > this.lastVerifyUnlockedCount;
+    const prevTechId = this.lastVerifyActiveTechId;
+    const dRed = this.engine.getActiveTechDeliveredCount('automation_science_pack');
+    const dGreen = this.engine.getActiveTechDeliveredCount('logistic_science_pack');
+    const dMil = this.engine.getActiveTechDeliveredCount('military_science_pack');
+    const dBlue = this.engine.getActiveTechDeliveredCount('chemical_science_pack');
+    const dPurple = this.engine.getActiveTechDeliveredCount('production_science_pack');
+    const dYellow = this.engine.getActiveTechDeliveredCount('utility_science_pack');
+    const dSpace = this.engine.getActiveTechDeliveredCount('space_science_pack');
 
-    if (tel.redInLabs > 0 || researchAdvanced) this.observedRedDelivered = true;
+    if (tel.redInLabs > 0) this.observedRedDelivered = true;
     if (tel.greenInLabs > 0) this.observedGreenDelivered = true;
     if (tel.militaryInLabs > 0) this.observedMilitaryDelivered = true;
     if (tel.blueInLabs > 0) this.observedBlueDelivered = true;
     if (tel.purpleInLabs > 0) this.observedPurpleDelivered = true;
     if (tel.yellowInLabs > 0) this.observedYellowDelivered = true;
     if (tel.spaceInLabs > 0) this.observedSpaceDelivered = true;
+
+    if (!isFirstTick && tel.poweredLabs > 0) {
+      if (activeTechId === prevTechId) {
+        if (dRed > this.lastVerifyDelivered[0] + 1e-4) this.observedRedDelivered = true;
+        if (dGreen > this.lastVerifyDelivered[1] + 1e-4) this.observedGreenDelivered = true;
+        if (dMil > this.lastVerifyDelivered[2] + 1e-4) this.observedMilitaryDelivered = true;
+        if (dBlue > this.lastVerifyDelivered[3] + 1e-4) this.observedBlueDelivered = true;
+        if (dPurple > this.lastVerifyDelivered[4] + 1e-4) this.observedPurpleDelivered = true;
+        if (dYellow > this.lastVerifyDelivered[5] + 1e-4) this.observedYellowDelivered = true;
+        if (dSpace > this.lastVerifyDelivered[6] + 1e-4) this.observedSpaceDelivered = true;
+      }
+      if (techCompleted) {
+        const completedId = prevTechId ?? activeTechId;
+        const spec = completedId ? TECH_BY_ID.get(completedId) : undefined;
+        if (spec?.cost) {
+          if ((spec.cost.automation_science_pack ?? 0) > 0) this.observedRedDelivered = true;
+          if ((spec.cost.logistic_science_pack ?? 0) > 0) this.observedGreenDelivered = true;
+          if ((spec.cost.military_science_pack ?? 0) > 0) this.observedMilitaryDelivered = true;
+          if ((spec.cost.chemical_science_pack ?? 0) > 0) this.observedBlueDelivered = true;
+          if ((spec.cost.production_science_pack ?? 0) > 0) this.observedPurpleDelivered = true;
+          if ((spec.cost.utility_science_pack ?? 0) > 0) this.observedYellowDelivered = true;
+          if ((spec.cost.space_science_pack ?? 0) > 0) this.observedSpaceDelivered = true;
+        }
+      }
+    }
+
+    this.lastVerifyUnlockedCount = unlockedCount;
+    this.lastVerifyTechProgress = techProg;
+    this.lastVerifyActiveTechId = activeTechId;
+    this.lastVerifyDelivered[0] = dRed;
+    this.lastVerifyDelivered[1] = dGreen;
+    this.lastVerifyDelivered[2] = dMil;
+    this.lastVerifyDelivered[3] = dBlue;
+    this.lastVerifyDelivered[4] = dPurple;
+    this.lastVerifyDelivered[5] = dYellow;
+    this.lastVerifyDelivered[6] = dSpace;
 
     const redOk = tel.redInLabs > 0 || this.observedRedDelivered;
     const greenOk = tel.greenInLabs > 0 || this.observedGreenDelivered;
@@ -1925,16 +1991,16 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       return;
     }
 
-    // Generous unscaled real-sim safety timeout independent of tutorial speed (1x/2x/4x)
+    // Generous sim-time safety timeout independent of tick size or tutorial speed (1x/2x/4x)
     // so long multi-stage chains and ambient orbital asteroid drift complete genuinely before timeout
     const verifyTimeoutSec =
       act.stage === 'all_four'
-        ? 360
+        ? 600
         : act.stage === 'purple' || act.stage === 'yellow'
-          ? 300
+          ? 540
           : act.stage === 'space'
-            ? 240
-            : 180;
+            ? 480
+            : 450;
     if (this.verifyElapsed >= verifyTimeoutSec) {
       this.advanceAction();
       return;
@@ -2104,18 +2170,16 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         return this.getSnapshot();
       }
       this.starterBootstrapRunner.tick(dtSeconds);
-      const subSnap = this.starterBootstrapRunner.getSnapshot();
-      if (subSnap.status === 'blocked') {
+      const subStatus = this.starterBootstrapRunner.getStatus();
+      if (subStatus === 'blocked') {
+        const subSnap = this.starterBootstrapRunner.getSnapshot();
         this.setStatus('blocked');
         this.blockedReason =
           subSnap.blockedReason ?? 'Starter Factory bootstrap blocked on this map.';
         this.starterBootstrapRunner = null;
         return this.emitSnapshot();
       }
-      if (
-        subSnap.status === 'completed' ||
-        this.starterBootstrapRunner.getStatus() === 'completed'
-      ) {
+      if (subStatus === 'completed') {
         this.starterBootstrapRunner = null;
         if (!this.maybeRunPowerAuditBefore('red_green_labs', 1.4)) {
           this.beginRedGreenStage();
@@ -2125,9 +2189,11 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       this.snapshotEmitTimer += dtSeconds;
       if (this.snapshotEmitTimer >= 0.25) {
         this.snapshotEmitTimer = 0;
-        return this.emitSnapshot();
+        if (this.host.onSnapshotChanged) {
+          return this.emitSnapshot();
+        }
       }
-      return this.getSnapshot();
+      return this.cachedBootstrapSnapshot ?? this.getSnapshot();
     }
 
     // Optional Power Audit Stage: lazily invoke Coal Power bootstrap/expansion when grid headroom is tight
@@ -2136,21 +2202,19 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         return this.getSnapshot();
       }
       this.powerBootstrapRunner.tick(dtSeconds);
-      const subSnap = this.powerBootstrapRunner.getSnapshot();
-      if (
-        subSnap.status === 'completed' ||
-        subSnap.status === 'blocked' ||
-        this.powerBootstrapRunner.getStatus() === 'completed'
-      ) {
+      const subStatus = this.powerBootstrapRunner.getStatus();
+      if (subStatus === 'completed' || subStatus === 'blocked') {
         this.resumeAfterPowerAudit();
         return this.emitSnapshot();
       }
       this.snapshotEmitTimer += dtSeconds;
       if (this.snapshotEmitTimer >= 0.25) {
         this.snapshotEmitTimer = 0;
-        return this.emitSnapshot();
+        if (this.host.onSnapshotChanged) {
+          return this.emitSnapshot();
+        }
       }
-      return this.getSnapshot();
+      return this.cachedBootstrapSnapshot ?? this.getSnapshot();
     }
 
     const clampedDt = Math.max(0.001, Math.min(0.25, dtSeconds));
@@ -2332,7 +2396,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
           spaceInLabs += m.inputBuffer.space_science_pack ?? 0;
         }
       }
-    } else {
+    } else if (this.cachedNoLabsTopoRev !== this.engine.topologyRevision) {
       for (const m of this.engine.machines.values()) {
         if (m.type === 'lab' && (m.variantItemId ?? 'lab') === 'lab') {
           totalLabs++;
@@ -2345,6 +2409,9 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
           yellowInLabs += m.inputBuffer.utility_science_pack ?? 0;
           spaceInLabs += m.inputBuffer.space_science_pack ?? 0;
         }
+      }
+      if (totalLabs === 0) {
+        this.cachedNoLabsTopoRev = this.engine.topologyRevision;
       }
     }
 
@@ -2500,7 +2567,13 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         this.cachedSnapshot = null;
         this.cachedSnapshotKey = '';
       }
-      const snapKey = `${this.engine.topologyRevision}|${this.engine.getSimTickCounter()}|${this.stage}|${this.status}|${this.speed}|${this.phaseIndex}|${this.actionIndex}|${this.starterPhaseOffset}|${this.machinesPlaced}|${this.machinesCrafted}|${this.machinesFromUfo}|${this.oreHandMined}|${this.adoptedStarter ? 1 : 0}|${this.actionDetail}|${this.actionThought}|${this.blockedReason ?? ''}|${canUndo ? 1 : 0}|${undoLabel ?? ''}|${beacon ? `${beacon.gx},${beacon.gz},${beacon.kind}` : ''}|${this.engine.unlockedTechs.size}|${activeTechId}|${this.autoQueuePrereqsRequested ? 1 : 0}|${this.engine.freeBuildMode ? 1 : 0}`;
+      const curAct = this.currentAction();
+      const tickTag = this.stage.startsWith('await_')
+        ? Math.round(this.engine.getActiveTechProgress() * 100)
+        : curAct?.kind === 'verify_science_labs' || curAct?.kind === 'verify_oil_trigger'
+          ? Math.floor(this.verifyElapsed)
+          : 0;
+      const snapKey = `${this.engine.topologyRevision}|${tickTag}|${this.stage}|${this.status}|${this.speed}|${this.phaseIndex}|${this.actionIndex}|${this.starterPhaseOffset}|${this.machinesPlaced}|${this.machinesCrafted}|${this.machinesFromUfo}|${this.oreHandMined}|${this.adoptedStarter ? 1 : 0}|${this.actionDetail}|${this.actionThought}|${this.blockedReason ?? ''}|${canUndo ? 1 : 0}|${undoLabel ?? ''}|${beacon ? `${beacon.gx},${beacon.gz},${beacon.kind}` : ''}|${this.engine.unlockedTechs.size}|${activeTechId}|${this.autoQueuePrereqsRequested ? 1 : 0}|${this.engine.freeBuildMode ? 1 : 0}`;
       if (this.cachedSnapshot && this.cachedSnapshotKey === snapKey) {
         return this.cachedSnapshot;
       }
@@ -2586,15 +2659,23 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       return snap;
     }
 
-    const science = this.computeScienceTelemetry();
-    const tutorialId = this.resolveTutorialId();
-
     if (this.stage === 'bootstrap_starter' && this.starterBootstrapRunner) {
       const sub = this.starterBootstrapRunner.getSnapshot();
+      if (
+        this.cachedBootstrapSnapshot &&
+        this.cachedBootstrapStage === this.stage &&
+        this.cachedBootstrapSubSnap === sub &&
+        this.cachedBootstrapStatus === this.status &&
+        this.cachedBootstrapSpeed === this.speed
+      ) {
+        return this.cachedBootstrapSnapshot;
+      }
+      const science = this.computeScienceTelemetry();
+      const tutorialId = this.resolveTutorialId();
       const allTitles = [...sub.phaseTitles, ...this.sciencePhaseTitles];
       const totalCount = allTitles.length;
       const progress01 = Math.min(0.35, (sub.progress01 * sub.phaseCount) / Math.max(1, totalCount));
-      return {
+      const wrapped: StarterTutorialSnapshot = {
         ...sub,
         tutorialId,
         status: this.status,
@@ -2605,11 +2686,28 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         progress01,
         science,
       };
+      this.cachedBootstrapStage = this.stage;
+      this.cachedBootstrapSubSnap = sub;
+      this.cachedBootstrapStatus = this.status;
+      this.cachedBootstrapSpeed = this.speed;
+      this.cachedBootstrapSnapshot = wrapped;
+      return wrapped;
     }
 
     if (this.stage === 'bootstrap_power' && this.powerBootstrapRunner) {
       const sub = this.powerBootstrapRunner.getSnapshot();
-      return {
+      if (
+        this.cachedBootstrapSnapshot &&
+        this.cachedBootstrapStage === this.stage &&
+        this.cachedBootstrapSubSnap === sub &&
+        this.cachedBootstrapStatus === this.status &&
+        this.cachedBootstrapSpeed === this.speed
+      ) {
+        return this.cachedBootstrapSnapshot;
+      }
+      const science = this.computeScienceTelemetry();
+      const tutorialId = this.resolveTutorialId();
+      const wrapped: StarterTutorialSnapshot = {
         ...sub,
         tutorialId,
         status: this.status,
@@ -2617,7 +2715,16 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         phaseTitle: `Coal Power Audit · ${sub.phaseTitle}`,
         science,
       };
+      this.cachedBootstrapStage = this.stage;
+      this.cachedBootstrapSubSnap = sub;
+      this.cachedBootstrapStatus = this.status;
+      this.cachedBootstrapSpeed = this.speed;
+      this.cachedBootstrapSnapshot = wrapped;
+      return wrapped;
     }
+
+    const science = this.computeScienceTelemetry();
+    const tutorialId = this.resolveTutorialId();
 
     return {
       tutorialId,

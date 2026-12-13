@@ -12,6 +12,7 @@ import {
 import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from '../../../core/CapytorioLogisticsMath';
 import { ObjectMinHeap } from '../../../core/CapytorioMinHeap';
 import {
+  findNearestCapytorioResourceTiles,
   isCapytorioWaterTerrain,
   sampleCapytorioBaseResource,
   sampleCapytorioCliffAt,
@@ -1725,53 +1726,18 @@ export function buildPenguinWorldTutorialPlan(
     ReturnType<typeof findNearestPlanetaryResourceCluster>
   >();
   const prelocatedVents: Array<{ fluid: string; gx: number; gz: number }> = [];
-  const wantedVents = new Set<'crude_oil' | 'lithium_brine' | 'fluorine'>([
-    'crude_oil',
-    'lithium_brine',
-    'fluorine',
-  ]);
-  const foundVentTiles: Record<'crude_oil' | 'lithium_brine' | 'fluorine', Array<{ gx: number; gz: number; amount: number }>> = {
-    crude_oil: [],
-    lithium_brine: [],
-    fluorine: [],
-  };
-  const checkVentTile = (gx: number, gz: number): void => {
-    const res = sampleCapytorioBaseResource(gx, gz);
-    if (!res || res.initialAmount <= 0) return;
-    const rid = res.resource as 'crude_oil' | 'lithium_brine' | 'fluorine';
-    if (!wantedVents.has(rid)) return;
-    foundVentTiles[rid].push({ gx, gz, amount: res.initialAmount });
-    if (foundVentTiles[rid].length >= 1) {
-      wantedVents.delete(rid);
-    }
-  };
-  const scanVentsWithStride = (stride: number): void => {
-    for (let r = stride; r <= 240 && wantedVents.size > 0; r += stride) {
-      for (let dx = -r; dx <= r && wantedVents.size > 0; dx += stride) {
-        checkVentTile(coreCenterGx + dx, coreCenterGz - r);
-        checkVentTile(coreCenterGx + dx, coreCenterGz + r);
-      }
-      for (let dz = -r + stride; dz <= r - stride && wantedVents.size > 0; dz += stride) {
-        checkVentTile(coreCenterGx - r, coreCenterGz + dz);
-        checkVentTile(coreCenterGx + r, coreCenterGz + dz);
-      }
-    }
-  };
-  scanVentsWithStride(2);
-  if (wantedVents.size > 0) {
-    scanVentsWithStride(1);
-  }
   for (const vid of ['crude_oil', 'lithium_brine', 'fluorine'] as const) {
-    const tiles = foundVentTiles[vid];
-    if (tiles.length > 0) {
+    const nearest = findNearestCapytorioResourceTiles(vid, coreCenterGx, coreCenterGz, 240, 1);
+    if (nearest.length > 0) {
+      const t = nearest[0];
       ventClusterMap.set(vid, {
         resourceId: vid,
-        anchorGx: tiles[0].gx,
-        anchorGz: tiles[0].gz,
-        distanceTiles: Math.hypot(tiles[0].gx - ox, tiles[0].gz - oz),
-        tiles,
+        anchorGx: t.gx,
+        anchorGz: t.gz,
+        distanceTiles: Math.hypot(t.gx - ox, t.gz - oz),
+        tiles: [{ gx: t.gx, gz: t.gz, amount: t.amount }],
       });
-      prelocatedVents.push({ fluid: vid, gx: tiles[0].gx, gz: tiles[0].gz });
+      prelocatedVents.push({ fluid: vid, gx: t.gx, gz: t.gz });
     } else {
       ventClusterMap.set(vid, null);
     }

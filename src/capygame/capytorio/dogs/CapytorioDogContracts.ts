@@ -406,6 +406,7 @@ export interface CapytorioSausageDogSystemHandle {
   reset(): void;
   dispose?(): void;
   getSnapshot(): CapytorioSausageDogSnapshot;
+  getJammedBeltTileCount?(): number;
   getCombatPool?(): CapytorioCombatProjectilePoolHandle;
   applyDogStatus?(dogId: number, slowdownSec: number, stunSec: number, repelSec: number): boolean;
 }

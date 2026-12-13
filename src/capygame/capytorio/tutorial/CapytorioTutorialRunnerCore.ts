@@ -1629,7 +1629,9 @@ export class TutorialSmartBeltExecutor {
   }
 
   /**
-   * Advances one step of `action`. Returns `{ done, cooldownSec, blockedReason? }`.
+   * Advances one step of `action` (or up to 4 consecutive in-reach straight surface belt tiles
+   * per tick at `4x` fast-forward so long trunk runs match true 4x speed).
+   * Returns `{ done, cooldownSec, blockedReason? }`.
    */
   public step(
     action: PlannedBeltDrag,
@@ -1637,13 +1639,55 @@ export class TutorialSmartBeltExecutor {
     reachTiles: number,
     callbacks: BeltDragStepCallbacks
   ): { done: boolean; cooldownSec: number; blockedReason?: string } {
+    const first = this.stepOnce(action, speed, reachTiles, callbacks);
+    if (first.done || !first.placedStraightSurface || speed < 4) {
+      return { done: first.done, cooldownSec: first.cooldownSec, blockedReason: first.blockedReason };
+    }
+    let last = first;
+    for (let burst = 0; burst < 5; burst++) {
+      if (this.cursor >= this.activePath.length - 1) break;
+      const nextTile = this.activePath[this.cursor];
+      const nextKey = tileKey(nextTile.gx, nextTile.gz);
+      if (this.tunnelTileKeys.has(nextKey)) break;
+      const nextStraightEnd = findStraightBeltRunEndIndex(
+        this.activePath,
+        this.cursor,
+        this.tunnelTileKeys
+      );
+      if (
+        this.cursor >= nextStraightEnd ||
+        !isStraightBeltDragStep(this.activePath, this.cursor, nextStraightEnd, this.tunnelTileKeys)
+      ) {
+        break;
+      }
+      if (!this.nav.ensureHeroNear(nextTile.gx, nextTile.gz, reachTiles)) {
+        break;
+      }
+      const nextExisting = this.engine.getMachineAt(nextTile.gx, nextTile.gz);
+      if (nextExisting && nextExisting.type !== 'belt') {
+        break;
+      }
+      last = this.stepOnce(action, speed, reachTiles, callbacks);
+      if (last.done || !last.placedStraightSurface) {
+        break;
+      }
+    }
+    return { done: last.done, cooldownSec: last.cooldownSec, blockedReason: last.blockedReason };
+  }
+
+  private stepOnce(
+    action: PlannedBeltDrag,
+    speed: StarterTutorialSpeed,
+    reachTiles: number,
+    callbacks: BeltDragStepCallbacks
+  ): { done: boolean; cooldownSec: number; blockedReason?: string; placedStraightSurface: boolean } {
     if (this.activeAction !== action) {
       this.initAction(action);
     }
 
     if (this.cursor >= this.activePath.length) {
       this.reset();
-      return { done: true, cooldownSec: 0 };
+      return { done: true, cooldownSec: 0, placedStraightSurface: false };
     }
 
     const tile = this.activePath[this.cursor];
@@ -1666,7 +1710,7 @@ export class TutorialSmartBeltExecutor {
       isStraightBeltDragStep(this.activePath, this.cursor, straightEnd, this.tunnelTileKeys);
 
     if (!this.nav.ensureHeroNear(tile.gx, tile.gz, reachTiles)) {
-      return { done: false, cooldownSec: 0 };
+      return { done: false, cooldownSec: 0, placedStraightSurface: false };
     }
     if (isStraight && straightEnd > this.cursor + 2) {
       const lookIdx = Math.min(straightEnd, this.cursor + 5);
@@ -1676,7 +1720,7 @@ export class TutorialSmartBeltExecutor {
     // Ensure required item (underground_belt for tunnels, transport_belt for surface tiles)
     const neededTool: CapytorioItemId = isTunnel ? 'underground_belt' : 'transport_belt';
     if (!callbacks.ensurePocketItem(neededTool)) {
-      return { done: false, cooldownSec: 0 };
+      return { done: false, cooldownSec: 0, placedStraightSurface: false };
     }
 
     clearTreesForFootprint(this.engine, tile.gx, tile.gz, 1, 1);
@@ -1701,9 +1745,9 @@ export class TutorialSmartBeltExecutor {
         this.cursor++;
         if (this.cursor >= this.activePath.length) {
           this.reset();
-          return { done: true, cooldownSec: computeTutorialBeltStepCooldownSec(false, speed) };
+          return { done: true, cooldownSec: computeTutorialBeltStepCooldownSec(false, speed), placedStraightSurface: false };
         }
-        return { done: false, cooldownSec: computeTutorialBeltStepCooldownSec(false, speed) };
+        return { done: false, cooldownSec: computeTutorialBeltStepCooldownSec(false, speed), placedStraightSurface: false };
       }
       this.host.setSelectedTool?.('underground_belt');
       const res = withTutorialFreeBuild(this.engine, () =>
@@ -1716,9 +1760,9 @@ export class TutorialSmartBeltExecutor {
       this.cursor++;
       if (this.cursor >= this.activePath.length) {
         this.reset();
-        return { done: true, cooldownSec: computeTutorialBeltStepCooldownSec(false, speed) };
+        return { done: true, cooldownSec: computeTutorialBeltStepCooldownSec(false, speed), placedStraightSurface: false };
       }
-      return { done: false, cooldownSec: computeTutorialBeltStepCooldownSec(false, speed) };
+      return { done: false, cooldownSec: computeTutorialBeltStepCooldownSec(false, speed), placedStraightSurface: false };
     }
 
     // Surface transport belt tile: drive real SmartBeltDragSession and enforce exact planned dir!
@@ -1737,9 +1781,9 @@ export class TutorialSmartBeltExecutor {
       this.cursor++;
       if (this.cursor >= this.activePath.length) {
         this.reset();
-        return { done: true, cooldownSec: computeTutorialBeltStepCooldownSec(isStraight, speed) };
+        return { done: true, cooldownSec: computeTutorialBeltStepCooldownSec(isStraight, speed), placedStraightSurface: isStraight };
       }
-      return { done: false, cooldownSec: computeTutorialBeltStepCooldownSec(isStraight, speed) };
+      return { done: false, cooldownSec: computeTutorialBeltStepCooldownSec(isStraight, speed), placedStraightSurface: isStraight };
     }
 
     if (existing && existing.type !== 'belt') {
@@ -1764,15 +1808,15 @@ export class TutorialSmartBeltExecutor {
           this.activeTunnels = rerouted.tunnels;
           this.rebuildTunnelLookups();
           this.cursor = 0;
-          return { done: false, cooldownSec: 0 };
+          return { done: false, cooldownSec: 0, placedStraightSurface: false };
         }
       }
       this.cursor++;
       if (this.cursor >= this.activePath.length) {
         this.reset();
-        return { done: true, cooldownSec: 0 };
+        return { done: true, cooldownSec: 0, placedStraightSurface: false };
       }
-      return { done: false, cooldownSec: computeTutorialBeltStepCooldownSec(false, speed) };
+      return { done: false, cooldownSec: computeTutorialBeltStepCooldownSec(false, speed), placedStraightSurface: false };
     }
 
     this.host.setSelectedTool?.('transport_belt');
@@ -1830,9 +1874,9 @@ export class TutorialSmartBeltExecutor {
     this.cursor++;
     if (this.cursor >= this.activePath.length) {
       this.reset();
-      return { done: true, cooldownSec: computeTutorialBeltStepCooldownSec(isStraight, speed) };
+      return { done: true, cooldownSec: computeTutorialBeltStepCooldownSec(isStraight, speed), placedStraightSurface: isStraight };
     }
-    return { done: false, cooldownSec: computeTutorialBeltStepCooldownSec(isStraight, speed) };
+    return { done: false, cooldownSec: computeTutorialBeltStepCooldownSec(isStraight, speed), placedStraightSurface: isStraight };
   }
 }
 
@@ -1982,30 +2026,34 @@ export function clearFallenOrangesOnBeltsInReach(
   engine: CapytorioFactoryEngine,
   heroGx: number,
   heroGz: number,
-  reachTiles: number
+  reachTiles: number,
+  skipBeltScan: boolean = false
 ): number {
   let cleared = 0;
   const maxDistSq = reachTiles * reachTiles;
 
-  for (const m of engine.machines.values()) {
-    if (m.type !== 'belt' && m.type !== 'tunnel' && m.type !== 'splitter') continue;
-    const items = m.beltItems;
-    if (!items || items.length === 0) continue;
-    const dx = m.gx - heroGx;
-    const dz = m.gz - heroGz;
-    if (dx * dx + dz * dz > maxDistSq) continue;
+  if (!skipBeltScan) {
+    const belts = engine.getBeltLikeMachines();
+    for (let bi = 0; bi < belts.length; bi++) {
+      const m = belts[bi];
+      const items = m.beltItems;
+      if (!items || items.length === 0) continue;
+      const dx = m.gx - heroGx;
+      const dz = m.gz - heroGz;
+      if (dx * dx + dz * dz > maxDistSq) continue;
 
-    let removedOnTile = 0;
-    for (let i = items.length - 1; i >= 0; i--) {
-      if (items[i].item === 'orange') {
-        removedOnTile += items[i].stackCount ?? 1;
-        items.splice(i, 1);
+      let removedOnTile = 0;
+      for (let i = items.length - 1; i >= 0; i--) {
+        if (items[i].item === 'orange') {
+          removedOnTile += items[i].stackCount ?? 1;
+          items.splice(i, 1);
+        }
       }
-    }
-    if (removedOnTile > 0) {
-      cleared += removedOnTile;
-      engine.beltOrangeCount = Math.max(0, engine.beltOrangeCount - removedOnTile);
-      engine.wakeBeltAreaAt(m.gx, m.gz);
+      if (removedOnTile > 0) {
+        cleared += removedOnTile;
+        engine.beltOrangeCount = Math.max(0, engine.beltOrangeCount - removedOnTile);
+        engine.wakeBeltAreaAt(m.gx, m.gz);
+      }
     }
   }
 
@@ -2054,8 +2102,9 @@ export function findNearestBeltWithFallenOrange(
   let bestDistSq = maxRangeTiles * maxRangeTiles;
   let found = false;
 
-  for (const m of engine.machines.values()) {
-    if (m.type !== 'belt' && m.type !== 'tunnel' && m.type !== 'splitter') continue;
+  const belts = engine.getBeltLikeMachines();
+  for (let bi = 0; bi < belts.length; bi++) {
+    const m = belts[bi];
     const items = m.beltItems;
     if (!items || items.length === 0) continue;
     let hasOrange = false;
@@ -2151,14 +2200,15 @@ export class TutorialBeltOrangeCleaner {
       }
     }
 
-    const anyPotentialOranges =
-      this.engine.beltOrangeCount > 0 ||
-      this.engine.spilledItems.length > 0 ||
-      this.engine.fallenTrees.length > 0;
-    if (anyPotentialOranges) {
+    const hasBeltOranges = this.engine.beltOrangeCount > 0;
+    if (hasBeltOranges) {
       this.hasCompletedZeroOrangeBaselineScan = false;
-    } else if (this.hasCompletedZeroOrangeBaselineScan && !this.activeTarget) {
-      // O(1) fast-skip: zero oranges on belts, zero spilled items, zero fallen trees
+    } else if (
+      this.hasCompletedZeroOrangeBaselineScan &&
+      !this.activeTarget &&
+      this.engine.spilledItems.length === 0
+    ) {
+      // O(1) fast-skip: zero oranges on belts and zero spilled items
       return false;
     }
 
@@ -2166,7 +2216,15 @@ export class TutorialBeltOrangeCleaner {
     this.nearSweepTimerSec += effDt;
     if (this.activeTarget !== null || this.nearSweepTimerSec >= 0.25) {
       this.nearSweepTimerSec = 0;
-      clearFallenOrangesOnBeltsInReach(this.engine, heroGx, heroGz, reachTiles + 2.0);
+      if (hasBeltOranges || !this.hasCompletedZeroOrangeBaselineScan || this.engine.spilledItems.length > 0) {
+        clearFallenOrangesOnBeltsInReach(
+          this.engine,
+          heroGx,
+          heroGz,
+          reachTiles + 2.0,
+          !hasBeltOranges && this.hasCompletedZeroOrangeBaselineScan
+        );
+      }
     }
 
     // 2. If currently detouring to a clogged belt, validate it still has an orange — and if
@@ -2200,7 +2258,12 @@ export class TutorialBeltOrangeCleaner {
     }
 
     // 3. Periodically scan within detour range for belts jammed with fallen oranges
-    if (!this.activeTarget && allowDetour && this.detourCooldownSec <= 0) {
+    if (
+      !this.activeTarget &&
+      allowDetour &&
+      this.detourCooldownSec <= 0 &&
+      (hasBeltOranges || !this.hasCompletedZeroOrangeBaselineScan)
+    ) {
       this.globalScanTimerSec += effDt;
       if (this.globalScanTimerSec >= 0.65) {
         this.globalScanTimerSec = 0;
@@ -2214,13 +2277,9 @@ export class TutorialBeltOrangeCleaner {
         if (found) {
           this.activeTarget = found;
           this.detourElapsedSec = 0;
-        } else if (
-          this.engine.spilledItems.length === 0 &&
-          this.engine.fallenTrees.length === 0 &&
-          this.skippedTileCooldowns.size === 0
-        ) {
-          // Verify globally once before healing beltOrangeCount to 0 and enabling O(1) fast-skip
-          // (handles oranges removed externally by player pickup, dogs, or belt deconstruction).
+        } else if (this.skippedTileCooldowns.size === 0) {
+          // Verify globally once before healing beltOrangeCount to 0 and enabling O(1) belt-scan fast-skip
+          // (any future orange landing on a belt re-increments engine.beltOrangeCount immediately).
           const anyGlobal = findNearestBeltWithFallenOrange(this.engine, heroGx, heroGz, 10000);
           if (!anyGlobal) {
             this.engine.beltOrangeCount = 0;

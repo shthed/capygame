@@ -27,7 +27,7 @@ import {
   planMultiTierPoleRelayOrNull,
   routePipeWithUndergrounds,
 } from '../CapytorioTutorialRouters';
-import { detectRawOrePatchZones } from '../CapytorioTutorialZonePlanner';
+import { detectLiveFactoryZones, detectRawOrePatchZones } from '../CapytorioTutorialZonePlanner';
 import { isRectClearOfOrePatches } from '../CapytorioTutorialSpinePlanner';
 
 export const NUCLEAR_TUTORIAL_REQUIRED_TECHS = [
@@ -73,7 +73,8 @@ function isPlantPadClear(
   ox: number,
   oz: number,
   oreZones: ReturnType<typeof detectRawOrePatchZones>,
-  minOreBuffer: number
+  minOreBuffer: number,
+  reservedRunways: ReadonlySet<string> = EMPTY_RESERVED
 ): boolean {
   const rect: WorldRect = { gx: ox, gz: oz, width: PLANT_W, height: PLANT_H };
   for (let dz = 0; dz < rect.height; dz++) {
@@ -81,7 +82,7 @@ function isPlantPadClear(
       if (isLandingPadApron(ox + dx, oz + dz)) return false;
     }
   }
-  if (!canPlaceDryRect(engine, ox, oz, PLANT_W, PLANT_H, EMPTY_RESERVED)) return false;
+  if (!canPlaceDryRect(engine, ox, oz, PLANT_W, PLANT_H, reservedRunways)) return false;
   if (!isRectClearOfOrePatches(rect, oreZones, minOreBuffer)) return false;
   return true;
 }
@@ -162,12 +163,12 @@ export function planCapytorioNuclearTutorial(
     }
   }
 
+  const liveZones = detectLiveFactoryZones(engine);
   const oreZones = detectRawOrePatchZones(CAPYTORIO_LANDING_PAD_GX, CAPYTORIO_LANDING_PAD_GZ, 160);
-  const emptyReserved = new Set<string>();
   const shorelineSites = findShorelineOffshorePumpSites(
     engine,
     { gx: CAPYTORIO_LANDING_PAD_GX, gz: CAPYTORIO_LANDING_PAD_GZ },
-    emptyReserved,
+    liveZones.hardReservedRunways,
     160,
     24
   );
@@ -197,7 +198,7 @@ export function planCapytorioNuclearTutorial(
         for (let dx = -44; dx <= 44; dx += 4) {
           const ox = pump.gx + dx - 8;
           const oz = pump.gz + dz - 9;
-          if (!isPlantPadClear(engine, ox, oz, oreZones, oreBuf)) continue;
+          if (!isPlantPadClear(engine, ox, oz, oreZones, oreBuf, liveZones.hardReservedRunways)) continue;
           // Ensure pump tile itself isn't swallowed by the plant pad
           if (
             pump.gx >= ox - 1 &&

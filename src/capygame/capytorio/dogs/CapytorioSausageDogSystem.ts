@@ -5116,6 +5116,10 @@ export class CapytorioSausageDogSystem implements CapytorioSausageDogSystemHandl
     this.slotWorkerDeferredSpine.fill(0);
   }
 
+  public getJammedBeltTileCount(): number {
+    return this.beltJamPacked.size;
+  }
+
   public getSnapshot(): CapytorioSausageDogSnapshot {
     let raidingDogCount = 0;
     let retreatingDogCount = 0;

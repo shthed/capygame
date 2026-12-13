@@ -4143,26 +4143,52 @@ function findOffPatchSmeltingArrayCandidates(
     targetBaseOreSum &&
     targetAnyOreSum
   ) {
+    // Pre-mark reserved tiles in O(reserved.size) instead of allocating tileKey strings per grid cell
+    if (reserved.size > 0) {
+      for (const key of reserved) {
+        const comma = key.indexOf(',');
+        if (comma <= 0) continue;
+        const rx = Number(key.slice(0, comma));
+        const rz = Number(key.slice(comma + 1));
+        if (rx >= minGx && rx <= maxGx && rz >= minGz && rz <= maxGz) {
+          blockedGrid[(rz - minGz) * gridW + (rx - minGx)] = 1;
+        }
+      }
+    }
+    const hasDemoOreOverrides = engine.getDemoOreOverridesSnapshot().length > 0;
     for (let iz = 0; iz < gridH; iz++) {
       const gz = minGz + iz;
       const rowOffset = iz * gridW;
       const sumRowOffset = (iz + 1) * stride;
       const prevSumRowOffset = iz * stride;
+      const inPadZ = Math.abs(gz - CAPYTORIO_LANDING_PAD_GZ) <= 2;
       let rowBlocked = 0;
       let rowAnyOre = 0;
       let rowTargetBase = 0;
       let rowTargetAny = 0;
       for (let ix = 0; ix < gridW; ix++) {
         const gx = minGx + ix;
-        const isBlocked = isTileAvailable(engine, reserved, gx, gz) ? 0 : 1;
+        const cellIdx = rowOffset + ix;
+        let isBlocked = blockedGrid[cellIdx];
+        if (isBlocked === 0) {
+          if (inPadZ && Math.abs(gx - CAPYTORIO_LANDING_PAD_GX) <= 2) {
+            isBlocked = 1;
+          } else if (!engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false)) {
+            isBlocked = 1;
+          }
+          blockedGrid[cellIdx] = isBlocked;
+        }
         const baseRes = sampleCapytorioBaseResource(gx, gz);
         const hasAnyOre = baseRes !== null ? 1 : 0;
-        const isTargetBase = baseRes?.resource === targetResource ? 1 : 0;
+        const isTargetBase = baseRes !== null && baseRes.resource === targetResource ? 1 : 0;
         const isTargetAny =
-          isTargetBase || engine.getResourceAt(gx, gz)?.resource === targetResource ? 1 : 0;
+          isTargetBase === 1
+            ? 1
+            : hasDemoOreOverrides && baseRes === null && engine.getResourceAt(gx, gz)?.resource === targetResource
+              ? 1
+              : 0;
 
-        blockedGrid[rowOffset + ix] = isBlocked;
-        anyOreGrid[rowOffset + ix] = hasAnyOre;
+        anyOreGrid[cellIdx] = hasAnyOre;
         rowBlocked += isBlocked;
         rowAnyOre += hasAnyOre;
         rowTargetBase += isTargetBase;
@@ -4216,11 +4242,40 @@ function findOffPatchSmeltingArrayCandidates(
     sym: HubSymmetryTransform,
     furnaceCoords: ReadonlyArray<[number, number]>
   ): boolean => {
+    const { originGx, originGz, canonW, canonH, rot, mirrorX } = sym;
     for (let i = 0; i < furnaceCoords.length; i++) {
-      const a = transformHubPoint(sym, furnaceCoords[i][0], furnaceCoords[i][1]);
-      const b = transformHubPoint(sym, furnaceCoords[i][0] + 2, furnaceCoords[i][1] + 2);
-      const fMinGx = Math.min(a.gx, b.gx);
-      const fMinGz = Math.min(a.gz, b.gz);
+      const fx0 = furnaceCoords[i][0];
+      const fz0 = furnaceCoords[i][1];
+      const mx0 = mirrorX ? canonW - 1 - fx0 : fx0;
+      const mx1 = mirrorX ? canonW - 3 - fx0 : fx0 + 2;
+      const mz1 = fz0 + 2;
+      let ax: number;
+      let az: number;
+      let bx: number;
+      let bz: number;
+      if (rot === 0) {
+        ax = originGx + mx0;
+        az = originGz + fz0;
+        bx = originGx + mx1;
+        bz = originGz + mz1;
+      } else if (rot === 1) {
+        ax = originGx + (canonH - 1 - fz0);
+        az = originGz + mx0;
+        bx = originGx + (canonH - 1 - mz1);
+        bz = originGz + mx1;
+      } else if (rot === 2) {
+        ax = originGx + (canonW - 1 - mx0);
+        az = originGz + (canonH - 1 - fz0);
+        bx = originGx + (canonW - 1 - mx1);
+        bz = originGz + (canonH - 1 - mz1);
+      } else {
+        ax = originGx + fz0;
+        az = originGz + (canonW - 1 - mx0);
+        bx = originGx + mz1;
+        bz = originGz + (canonW - 1 - mx1);
+      }
+      const fMinGx = ax < bx ? ax : bx;
+      const fMinGz = az < bz ? az : bz;
       if (targetAnyOreSum && inCacheRect(fMinGx, fMinGz, 3, 3)) {
         if (rectPrefixSum(targetAnyOreSum, fMinGx, fMinGz, 3, 3) > 0) return false;
       } else {
@@ -4243,6 +4298,48 @@ function findOffPatchSmeltingArrayCandidates(
     canonH: number
   ): number => {
     const checkW = canonW >= 13 ? 13 : canonW;
+    const { originGx, originGz, rot, mirrorX } = sym;
+    // Inline affine step vectors for (lx, canonH + dz) -> (wx, wz) with zero object allocations
+    let baseWx: number;
+    let baseWz: number;
+    let stepLxX: number;
+    let stepLxZ: number;
+    let stepDzX: number;
+    let stepDzZ: number;
+    const m0 = mirrorX ? canonW - 1 : 0;
+    const dm = mirrorX ? -1 : 1;
+    if (rot === 0) {
+      baseWx = originGx + m0;
+      baseWz = originGz + canonH;
+      stepLxX = dm;
+      stepLxZ = 0;
+      stepDzX = 0;
+      stepDzZ = 1;
+    } else if (rot === 1) {
+      baseWx = originGx - 1;
+      baseWz = originGz + m0;
+      stepLxX = 0;
+      stepLxZ = dm;
+      stepDzX = -1;
+      stepDzZ = 0;
+    } else if (rot === 2) {
+      baseWx = originGx + (canonW - 1 - m0);
+      baseWz = originGz - 1;
+      stepLxX = -dm;
+      stepLxZ = 0;
+      stepDzX = 0;
+      stepDzZ = -1;
+    } else {
+      baseWx = originGx + canonH;
+      baseWz = originGz + (canonW - 1 - m0);
+      stepLxX = 0;
+      stepLxZ = -dm;
+      stepDzX = 1;
+      stepDzZ = 0;
+    }
+    const step2LxX = stepLxX * 2;
+    const step2LxZ = stepLxZ * 2;
+
     let clear3 = 0;
     let total3 = 0;
     let clear12 = 0;
@@ -4250,32 +4347,35 @@ function findOffPatchSmeltingArrayCandidates(
     let clear24 = 0;
     let total24 = 0;
     for (let dz = 0; dz < 24; dz++) {
+      let wx = baseWx + dz * stepDzX;
+      let wz = baseWz + dz * stepDzZ;
       for (let lx = 0; lx < checkW; lx += 2) {
         total24++;
         if (dz < 12) total12++;
         if (dz < 3) total3++;
-        const pt = transformHubPoint(sym, lx, canonH + dz);
         let clearAndOffOre: boolean;
         if (
           blockedGrid &&
           anyOreGrid &&
-          pt.gx >= minGx &&
-          pt.gx <= maxGx &&
-          pt.gz >= minGz &&
-          pt.gz <= maxGz
+          wx >= minGx &&
+          wx <= maxGx &&
+          wz >= minGz &&
+          wz <= maxGz
         ) {
-          const idx = (pt.gz - minGz) * gridW + (pt.gx - minGx);
+          const idx = (wz - minGz) * gridW + (wx - minGx);
           clearAndOffOre = blockedGrid[idx] === 0 && anyOreGrid[idx] === 0;
         } else {
           clearAndOffOre =
-            isTileAvailable(engine, reserved, pt.gx, pt.gz) &&
-            sampleCapytorioBaseResource(pt.gx, pt.gz) === null;
+            isTileAvailable(engine, reserved, wx, wz) &&
+            sampleCapytorioBaseResource(wx, wz) === null;
         }
         if (clearAndOffOre) {
           clear24++;
           if (dz < 12) clear12++;
           if (dz < 3) clear3++;
         }
+        wx += step2LxX;
+        wz += step2LxZ;
       }
     }
     let bonus = 0;
@@ -4296,7 +4396,8 @@ function findOffPatchSmeltingArrayCandidates(
     exitLocal: [number, number],
     layoutBonus: number,
     alignAnchor: GridCoord,
-    alignedExitKey?: string
+    alignedExitKey?: string,
+    rectAlreadyClear: boolean = false
   ): void => {
     const { originGx: gx, originGz: gz, boxW, boxH, rot: dirRot, mirrorX } = sym;
     const bucketKey = alignedExitKey
@@ -4304,7 +4405,7 @@ function findOffPatchSmeltingArrayCandidates(
       : `${layout}:${furnaceCount}:${dirRot}:${mirrorX ? 1 : 0}:${Math.floor(gx / 3)},${Math.floor(gz / 3)}`;
     if (seenBuckets.has(bucketKey)) return;
 
-    if (!isRectClearCached(gx, gz, boxW, boxH)) return;
+    if (!rectAlreadyClear && !isRectClearCached(gx, gz, boxW, boxH)) return;
     if (!isFurnaceOffTargetOre(sym, furnaceLocalOrigins)) return;
 
     let targetOreTiles = 0;
@@ -4473,7 +4574,8 @@ function findOffPatchSmeltingArrayCandidates(
               const dirRot = rot as CapytorioDirection;
               const gx = oddRot ? rotGx : normGx;
               const gz = oddRot ? rotGz : normGz;
-              for (const mirrorX of [false, true]) {
+              for (let mi = 0; mi < 2; mi++) {
+                const mirrorX = mi === 1;
                 const sym = createHubSymmetry(gx, gz, canonW, canonH, dirRot, mirrorX);
                 evaluateCandidateSym(
                   sym,
@@ -4483,7 +4585,9 @@ function findOffPatchSmeltingArrayCandidates(
                   intakeLocal,
                   exitLocal,
                   layoutBonus,
-                  miningAnchor
+                  miningAnchor,
+                  undefined,
+                  true
                 );
               }
             }
@@ -4876,6 +4980,8 @@ function computeMinRectGapToZones(rect: WorldRect, zones: readonly WorldRect[]):
   return minGap;
 }
 
+const EMPTY_STARTER_RESERVED: ReadonlySet<string> = new Set<string>();
+
 function searchBoxSymmetrySites(
   engine: CapytorioFactoryEngine,
   baseReserved: ReadonlySet<string>,
@@ -4890,16 +4996,103 @@ function searchBoxSymmetrySites(
   preferredBufferTiles: number = DEFAULT_MODULE_CLEARANCE_TILES
 ): HubSiteCandidate[] {
   const candidates: HubSiteCandidate[] = [];
-  const seenPos = new Set<string>();
+  const seenPosOverflow = new Set<string>();
+
+  // Compute tight bounding box covering all spiral centers + fallback (0,0) window and build
+  // one 2D summed-area table (blockedSum + oreSum) so every footprint & ore check is O(1)!
+  const maxDim = Math.max(canonW, canonH);
+  const halfW = Math.floor(canonW * 0.5);
+  const halfH = Math.floor(canonH * 0.5);
+  let minGx = -62 - halfW;
+  let maxGx = 62 - halfW + maxDim;
+  let minGz = -62 - halfH;
+  let maxGz = 62 - halfH + maxDim;
+  for (let ci = 0; ci < centers.length; ci++) {
+    const c = centers[ci];
+    const r = ci === 0 ? 72 : 52;
+    if (c.gx - r - halfW < minGx) minGx = c.gx - r - halfW;
+    if (c.gx + r - halfW + maxDim > maxGx) maxGx = c.gx + r - halfW + maxDim;
+    if (c.gz - r - halfH < minGz) minGz = c.gz - r - halfH;
+    if (c.gz + r - halfH + maxDim > maxGz) maxGz = c.gz + r - halfH + maxDim;
+  }
+  const gridW = maxGx - minGx + 1;
+  const gridH = maxGz - minGz + 1;
+  const stride = gridW + 1;
+  const seenGrid = new Uint8Array(gridW * gridH);
+  const blockedSum = new Int32Array(stride * (gridH + 1));
+  const oreSum = new Int32Array(stride * (gridH + 1));
+  const reservedGrid = baseReserved.size > 0 ? new Uint8Array(gridW * gridH) : null;
+  if (reservedGrid) {
+    for (const key of baseReserved) {
+      const comma = key.indexOf(',');
+      if (comma <= 0) continue;
+      const rx = Number(key.slice(0, comma));
+      const rz = Number(key.slice(comma + 1));
+      if (rx >= minGx && rx <= maxGx && rz >= minGz && rz <= maxGz) {
+        reservedGrid[(rz - minGz) * gridW + (rx - minGx)] = 1;
+      }
+    }
+  }
+  for (let dz = 0; dz < gridH; dz++) {
+    const gz = minGz + dz;
+    const rowOff = (dz + 1) * stride;
+    const prevRowOff = dz * stride;
+    const resRowOff = dz * gridW;
+    const inPadZ = Math.abs(gz - CAPYTORIO_LANDING_PAD_GZ) <= 2;
+    let rowBlocked = 0;
+    let rowOre = 0;
+    for (let dx = 0; dx < gridW; dx++) {
+      const gx = minGx + dx;
+      const isBlocked =
+        (reservedGrid !== null && reservedGrid[resRowOff + dx] === 1) ||
+        (inPadZ && Math.abs(gx - CAPYTORIO_LANDING_PAD_GX) <= 2) ||
+        !engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false);
+      if (isBlocked) rowBlocked++;
+      blockedSum[rowOff + dx + 1] = blockedSum[prevRowOff + dx + 1] + rowBlocked;
+      if (sampleCapytorioBaseResource(gx, gz) !== null) rowOre++;
+      oreSum[rowOff + dx + 1] = oreSum[prevRowOff + dx + 1] + rowOre;
+    }
+  }
+  const queryGridSum = (sum: Int32Array, gx: number, gz: number, w: number, h: number): number => {
+    const x0 = gx - minGx;
+    const z0 = gz - minGz;
+    const x1 = x0 + w;
+    const z1 = z0 + h;
+    return sum[z1 * stride + x1] - sum[z0 * stride + x1] - sum[z1 * stride + x0] + sum[z0 * stride + x0];
+  };
+  const fastRectFits = (gx: number, gz: number, w: number, h: number): boolean => {
+    if (gx >= minGx && gz >= minGz && gx + w <= minGx + gridW && gz + h <= minGz + gridH) {
+      return queryGridSum(blockedSum, gx, gz, w, h) === 0;
+    }
+    return isRectAvailable(engine, baseReserved, gx, gz, w, h);
+  };
+  const fastRectOre = (gx: number, gz: number, w: number, h: number): number => {
+    if (gx >= minGx && gz >= minGz && gx + w <= minGx + gridW && gz + h <= minGz + gridH) {
+      return queryGridSum(oreSum, gx, gz, w, h);
+    }
+    let overlap = 0;
+    for (let ix = 0; ix < w; ix++) {
+      for (let iz = 0; iz < h; iz++) {
+        if (sampleCapytorioBaseResource(gx + ix, gz + iz)) overlap++;
+      }
+    }
+    return overlap;
+  };
 
   const evalSite = (hx: number, hz: number): void => {
-    const key = tileKey(hx, hz);
-    if (seenPos.has(key)) return;
-    seenPos.add(key);
+    if (hx >= minGx && hx <= maxGx && hz >= minGz && hz <= maxGz) {
+      const sIdx = (hz - minGz) * gridW + (hx - minGx);
+      if (seenGrid[sIdx] === 1) return;
+      seenGrid[sIdx] = 1;
+    } else {
+      const key = tileKey(hx, hz);
+      if (seenPosOverflow.has(key)) return;
+      seenPosOverflow.add(key);
+    }
 
-    // Check normal (canonW x canonH) and 90-deg rotated (canonH x canonW) footprints once
-    const fitsNormal = isRectAvailable(engine, baseReserved, hx, hz, canonW, canonH);
-    const fitsRotated = isRectAvailable(engine, baseReserved, hx, hz, canonH, canonW);
+    // Check normal (canonW x canonH) and 90-deg rotated (canonH x canonW) footprints in O(1)
+    const fitsNormal = fastRectFits(hx, hz, canonW, canonH);
+    const fitsRotated = fastRectFits(hx, hz, canonH, canonW);
     if (!fitsNormal && !fitsRotated) return;
 
     const gapNormal = fitsNormal
@@ -4909,32 +5102,8 @@ function searchBoxSymmetrySites(
       ? computeMinRectGapToZones({ gx: hx, gz: hz, width: canonH, height: canonW }, sectionZones)
       : -1;
 
-    // Fast gap-gated ore check: coarse stride-4 probe when >= 4 tiles from every known zone,
-    // falling back to exact stride-1 count when near any ore patch or coarse probe hits ore.
-    const countOre = (w: number, h: number, zoneGap: number): number => {
-      if (sectionZones.length > 0 && zoneGap >= 4) {
-        let coarseHit = false;
-        for (let ix = 0; ix < w && !coarseHit; ix += 4) {
-          for (let iz = 0; iz < h; iz += 4) {
-            if (sampleCapytorioBaseResource(hx + ix, hz + iz)) {
-              coarseHit = true;
-              break;
-            }
-          }
-        }
-        if (!coarseHit) return 0;
-      }
-      let overlap = 0;
-      for (let ix = 0; ix < w; ix++) {
-        for (let iz = 0; iz < h; iz++) {
-          if (sampleCapytorioBaseResource(hx + ix, hz + iz)) overlap++;
-        }
-      }
-      return overlap;
-    };
-
-    const oreNormal = fitsNormal ? countOre(canonW, canonH, gapNormal) : 999;
-    const oreRotated = fitsRotated ? countOre(canonH, canonW, gapRotated) : 999;
+    const oreNormal = fitsNormal ? fastRectOre(hx, hz, canonW, canonH) : 999;
+    const oreRotated = fitsRotated ? fastRectOre(hx, hz, canonH, canonW) : 999;
 
     let bestSym: HubSymmetryTransform | null = null;
     let bestScore = Infinity;
@@ -5717,29 +5886,15 @@ function buildExpansionModeStarterPlan(
  *    branched off the Main Iron Plate Bus via a Splitter (plus automatic 2-block split fallback on cramped seeds)
  *  - Underground belt-capable A* belt routing and spatial column-sweep build order
  */
+interface StarterPlanPrecomputed {
+  oreTiles: ReturnType<typeof findNearestOreTiles>;
+  adopted: ReturnType<typeof detectExistingPlayerFactory>;
+  liveZones: ReturnType<typeof detectLiveFactoryZones>;
+}
+
 export function planStarterFactoryForEngine(
   engine: CapytorioFactoryEngine,
   scanRadius: number = DEFAULT_SCAN_RADIUS
-): StarterTutorialPlanResult {
-  const full = planStarterFactoryForEngineWithCaps(
-    engine,
-    scanRadius,
-    STARTER_FULL_BELT_TARGET_DRILLS,
-    24
-  );
-  if (full.ok || (full.missingResources && full.missingResources.length > 0)) {
-    return full;
-  }
-  const medium = planStarterFactoryForEngineWithCaps(engine, scanRadius, 8, 8);
-  if (medium.ok) return medium;
-  return planStarterFactoryForEngineWithCaps(engine, scanRadius, 4, 4);
-}
-
-function planStarterFactoryForEngineWithCaps(
-  engine: CapytorioFactoryEngine,
-  scanRadius: number,
-  maxDrillCap: number,
-  maxFurnaceCap: number
 ): StarterTutorialPlanResult {
   const oreTiles = findNearestOreTiles(engine, scanRadius);
   const requiredStarterResources: readonly StarterResourceType[] = ['iron_ore', 'copper_ore', 'stone'];
@@ -5755,10 +5910,54 @@ function planStarterFactoryForEngineWithCaps(
       reason: `Could not find nearby ${missing.map((m) => m.replace('_', ' ')).join(', ')} patches within ${scanRadius} tiles of the Landing Pad. Enable Iron, Copper, and Stone in World Gen to run the Starter Factory tutorial.`,
     };
   }
+  const precomputed: StarterPlanPrecomputed = {
+    oreTiles,
+    adopted: detectExistingPlayerFactory(engine, oreTiles),
+    liveZones: detectLiveFactoryZones(engine),
+  };
 
-  const adopted = detectExistingPlayerFactory(engine, oreTiles);
+  const full = planStarterFactoryForEngineWithCaps(
+    engine,
+    scanRadius,
+    STARTER_FULL_BELT_TARGET_DRILLS,
+    24,
+    precomputed
+  );
+  if (full.ok || (full.missingResources && full.missingResources.length > 0)) {
+    return full;
+  }
+  const medium = planStarterFactoryForEngineWithCaps(engine, scanRadius, 8, 8, precomputed);
+  if (medium.ok) return medium;
+  return planStarterFactoryForEngineWithCaps(engine, scanRadius, 4, 4, precomputed);
+}
+
+function planStarterFactoryForEngineWithCaps(
+  engine: CapytorioFactoryEngine,
+  scanRadius: number,
+  maxDrillCap: number,
+  maxFurnaceCap: number,
+  precomputed?: StarterPlanPrecomputed
+): StarterTutorialPlanResult {
+  const oreTiles = precomputed?.oreTiles ?? findNearestOreTiles(engine, scanRadius);
+  if (!precomputed) {
+    const requiredStarterResources: readonly StarterResourceType[] = ['iron_ore', 'copper_ore', 'stone'];
+    const missing: StarterResourceType[] = [];
+    for (let i = 0; i < requiredStarterResources.length; i++) {
+      const r = requiredStarterResources[i];
+      if (oreTiles[r].length === 0) missing.push(r);
+    }
+    if (missing.length > 0) {
+      return {
+        ok: false,
+        missingResources: missing,
+        reason: `Could not find nearby ${missing.map((m) => m.replace('_', ' ')).join(', ')} patches within ${scanRadius} tiles of the Landing Pad. Enable Iron, Copper, and Stone in World Gen to run the Starter Factory tutorial.`,
+      };
+    }
+  }
+
+  const adopted = precomputed?.adopted ?? detectExistingPlayerFactory(engine, oreTiles);
   const baseReserved = new Set<string>();
-  const liveZones = detectLiveFactoryZones(engine);
+  const liveZones = precomputed?.liveZones ?? detectLiveFactoryZones(engine);
   for (let zi = 0; zi < liveZones.zones.length; zi++) {
     const z = liveZones.zones[zi];
     if (
@@ -6297,7 +6496,9 @@ function planStarterFactoryForEngineWithCaps(
       const orePen = s.oreOverlap * 45;
       return dist + outwardBonus + corridorBonus + doubleBonus + furnBonus + orePen;
     };
-    return pool.sort((a, b) => scoreSmelter(a) - scoreSmelter(b)).slice(0, limit);
+    const scoredSmelters = pool.map((s) => ({ s, score: scoreSmelter(s) }));
+    scoredSmelters.sort((a, b) => a.score - b.score);
+    return scoredSmelters.slice(0, limit).map((x) => x.s);
   };
 
   const pickBestMiningForSmelter = (
@@ -6359,7 +6560,9 @@ function planStarterFactoryForEngineWithCaps(
       return furnaceMismatchPenalty + oreDist + wrongWayPenalty + alignedBonus + drillBonus;
     };
 
-    return candidates.sort((a, b) => scoreMineForSmelt(a) - scoreMineForSmelt(b)).slice(0, limit);
+    const scoredMines = candidates.map((m) => ({ m, score: scoreMineForSmelt(m) }));
+    scoredMines.sort((a, b) => a.score - b.score);
+    return scoredMines.slice(0, limit).map((x) => x.m);
   };
 
   const computePipelineBounds = (pipe: SelectedPipeline): WorldRect[] => {

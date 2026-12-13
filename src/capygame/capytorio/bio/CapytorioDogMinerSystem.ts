@@ -181,6 +181,7 @@ export interface DogMinerStepContext {
   heroLy: number;
   heroLz: number;
   machines: Iterable<BioDogWorkMachineLike>;
+  getMachineById?: (id: number) => BioDogWorkMachineLike | undefined;
   getMachineCenterWorld: (m: BioDogWorkMachineLike, out: { x: number; y: number; z: number }) => void;
   getTerrainHeightAt: (lx: number, lz: number) => number;
   /** Emits a finished ripple ore chunk from the dog's butt onto the output belt/buffer. */
@@ -679,13 +680,13 @@ export class CapytorioDogMinerSystem {
     }
 
     // 2. Step every staffed dog worker (stamina drain, treat auto-snacking, miner head sweep)
-    const preferredFruit = getBioCrewProfileForSurface(ctx.surfaceId).preferredFruitItem;
-    this.activeMachineIdsScratch.length = 0;
-    for (const m of ctx.machines) {
-      this.activeMachineIdsScratch.push(m.id);
-      const a = this.assignments.get(m.id);
-      if (!a) continue;
+    if (this.assignments.size === 0) {
+      this.activeRippleChunkCount = 0;
+      return;
+    }
 
+    const preferredFruit = getBioCrewProfileForSurface(ctx.surfaceId).preferredFruitItem;
+    const stepStaffedMachine = (m: BioDogWorkMachineLike, a: CapytorioDogWorkerAssignment): void => {
       if (a.bellyRubSparkleSec > 0) a.bellyRubSparkleSec = Math.max(0, a.bellyRubSparkleSec - dt);
       if (a.honeyGlazeSec > 0) a.honeyGlazeSec = Math.max(0, a.honeyGlazeSec - dt);
 
@@ -725,7 +726,7 @@ export class CapytorioDogMinerSystem {
           this.assignments.delete(m.id);
           this.clearChunksForMachine(m.id);
           ctx.onDogTiredExit?.(a, this.centerScratch.x, this.centerScratch.z);
-          continue;
+          return;
         }
       }
 
@@ -781,6 +782,27 @@ export class CapytorioDogMinerSystem {
         }
         a.minerHeadLy = ctx.getTerrainHeightAt(a.minerHeadLx, a.minerHeadLz) + 0.36;
       }
+    };
+
+    const getById = ctx.getMachineById;
+    if (getById) {
+      for (const [mId, a] of this.assignments) {
+        const m = getById(mId);
+        if (!m) {
+          this.assignments.delete(mId);
+          this.clearChunksForMachine(mId);
+          continue;
+        }
+        stepStaffedMachine(m, a);
+      }
+    } else {
+      this.activeMachineIdsScratch.length = 0;
+      for (const m of ctx.machines) {
+        this.activeMachineIdsScratch.push(m.id);
+        const a = this.assignments.get(m.id);
+        if (!a) continue;
+        stepStaffedMachine(m, a);
+      }
     }
 
     // 3. Step all active traveling-wave dorsal ripple ore chunks (zero allocations)
@@ -797,13 +819,23 @@ export class CapytorioDogMinerSystem {
       let buttX = a.minerHeadLx - 3.0;
       let buttY = a.minerHeadLy;
       let buttZ = a.minerHeadLz;
-      for (const m of ctx.machines) {
-        if (m.id === mId) {
+      if (getById) {
+        const m = getById(mId);
+        if (m) {
           ctx.getMachineCenterWorld(m, this.centerScratch);
           buttX = this.centerScratch.x;
           buttY = this.centerScratch.y;
           buttZ = this.centerScratch.z;
-          break;
+        }
+      } else {
+        for (const m of ctx.machines) {
+          if (m.id === mId) {
+            ctx.getMachineCenterWorld(m, this.centerScratch);
+            buttX = this.centerScratch.x;
+            buttY = this.centerScratch.y;
+            buttZ = this.centerScratch.z;
+            break;
+          }
         }
       }
 
@@ -881,8 +913,8 @@ export class CapytorioDogMinerSystem {
     }
     this.activeRippleChunkCount = activeCount;
 
-    // 4. Prune demolished machines cleanly
-    if (this.assignments.size > 0) {
+    // 4. Prune demolished machines cleanly (already pruned in O(assignments) when getById is supplied)
+    if (!getById && this.assignments.size > 0) {
       for (const id of this.assignments.keys()) {
         if (!this.activeMachineIdsScratch.includes(id)) {
           this.assignments.delete(id);

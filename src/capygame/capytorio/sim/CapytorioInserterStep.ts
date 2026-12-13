@@ -177,7 +177,11 @@ export interface CapytorioInserterStepHost {
   isLandingPadTile(gx: number, gz: number): boolean;
   isMachineBeltTileJammed(m: CapytorioMachine): boolean;
   isMachineSmeltRecipeAllowed(m: CapytorioMachine, item: CapytorioItemId): boolean;
-  markBeltTileExternallyMutated(m: CapytorioMachine): void;
+  markBeltTileExternallyMutated(
+    m: CapytorioMachine,
+    insertedItem?: CapytorioBeltItem,
+    removedItem?: CapytorioBeltItem
+  ): void;
   recordLabSciencePackProvided(itemId: CapytorioItemId): void;
   resolveTunnelTopology(m: CapytorioMachine, topoRev: number): void;
   tryAcceptItemIntoLandingPad(item: CapytorioItemId, count?: number): boolean;
@@ -364,7 +368,7 @@ export class CapytorioInserterStepper {
           if (preferredLane === undefined) {
             target.splitterInputToggle = ((target.splitterInputToggle ?? 0) + 1) & 1;
           }
-          target.beltItems.push({
+          const createdSplitItem: CapytorioBeltItem = {
             uid: this.host.nextBeltItemUid++,
             item,
             progress: isInserterDrop ? Math.min(0.45, chosenProgress) : chosenProgress,
@@ -373,9 +377,10 @@ export class CapytorioInserterStepper {
             splitterRouted: false,
             squish: 0,
             edgeProgress: 0,
-            ...(clampedStack ? { stackCount: clampedStack } : {}),
-            ...(spoilage01 !== undefined ? { spoilage01 } : {}),
-          });
+          };
+          if (clampedStack) createdSplitItem.stackCount = clampedStack;
+          if (spoilage01 !== undefined) createdSplitItem.spoilage01 = spoilage01;
+          target.beltItems.push(createdSplitItem);
           this.host.markBeltTileExternallyMutated(target);
           return true;
         }
@@ -416,7 +421,10 @@ export class CapytorioInserterStepper {
       const isLeftSide = !isPairedTunnelHandoff && relX === -rightDx && relZ === -rightDz;
       const isRightSide = !isPairedTunnelHandoff && relX === rightDx && relZ === rightDz;
 
-      const targetCurve = target.type === 'belt' ? getBeltCurveShape(this.host.occupancyGrid, target) : 'straight';
+      const targetCurve =
+        target.type === 'belt'
+          ? this.host.getCachedBeltCurveShape(target, this.host.topologyRevision)
+          : 'straight';
       const isCurveEntry =
         (targetCurve === 'curve_from_left' && isLeftSide) ||
         (targetCurve === 'curve_from_right' && isRightSide);
@@ -476,17 +484,18 @@ export class CapytorioInserterStepper {
             if (minExistingProg < Infinity) {
               progress = Math.max(0.002, Math.min(progress, minExistingProg - minGapProg));
             }
-            target.beltItems.push({
+            const createdItem: CapytorioBeltItem = {
               uid: this.host.nextBeltItemUid++,
               item,
               progress,
               lane,
               squish: 0,
               edgeProgress: 0,
-              ...(clampedStack ? { stackCount: clampedStack } : {}),
-              ...(spoilage01 !== undefined ? { spoilage01 } : {}),
-            });
-            this.host.markBeltTileExternallyMutated(target);
+            };
+            if (clampedStack) createdItem.stackCount = clampedStack;
+            if (spoilage01 !== undefined) createdItem.spoilage01 = spoilage01;
+            target.beltItems.push(createdItem);
+            this.host.markBeltTileExternallyMutated(target, createdItem);
             return true;
           }
 
@@ -501,17 +510,18 @@ export class CapytorioInserterStepper {
             }
           }
           if (!blocked) {
-            target.beltItems.push({
+            const createdItem: CapytorioBeltItem = {
               uid: this.host.nextBeltItemUid++,
               item,
               progress: inlineProg,
               lane,
               squish: 0,
               edgeProgress: 0,
-              ...(clampedStack ? { stackCount: clampedStack } : {}),
-              ...(spoilage01 !== undefined ? { spoilage01 } : {}),
-            });
-            this.host.markBeltTileExternallyMutated(target);
+            };
+            if (clampedStack) createdItem.stackCount = clampedStack;
+            if (spoilage01 !== undefined) createdItem.spoilage01 = spoilage01;
+            target.beltItems.push(createdItem);
+            this.host.markBeltTileExternallyMutated(target, createdItem);
             return true;
           }
           continue;
@@ -669,7 +679,7 @@ export class CapytorioInserterStepper {
             }
           }
           target.beltItems.push(createdItem);
-          this.host.markBeltTileExternallyMutated(target);
+          this.host.markBeltTileExternallyMutated(target, createdItem);
           return true;
         }
       }
@@ -905,13 +915,16 @@ export class CapytorioInserterStepper {
             isCapytorioChemicalFuelItem(item) &&
             getCapytorioFuelInventoryRemainingCapacity(m, m.inputBuffer, item) > 0
           ) {
-            const sc = srcM.beltItems[bi].stackCount ?? 1;
+            const bItemFuel = srcM.beltItems[bi];
+            const sc = bItemFuel.stackCount ?? 1;
+            let removedFuelItem: CapytorioBeltItem | undefined = undefined;
             if (sc > 1) {
-              srcM.beltItems[bi].stackCount = sc - 1;
+              bItemFuel.stackCount = sc - 1;
             } else {
               srcM.beltItems.splice(bi, 1);
+              removedFuelItem = bItemFuel;
             }
-            this.host.markBeltTileExternallyMutated(srcM);
+            this.host.markBeltTileExternallyMutated(srcM, undefined, removedFuelItem);
             m.inputBuffer[item] = (m.inputBuffer[item] ?? 0) + 1;
             this.host.ensureBurnerIgnited(m);
             return;
@@ -1067,7 +1080,7 @@ export class CapytorioInserterStepper {
     if (target.type === 'belt') {
       if (this.host.isMachineBeltTileJammed(target)) return false;
       if (isInserterDrop && (preferredLane === 0 || preferredLane === 1)) {
-        const targetCurve = getBeltCurveShape(this.host.occupancyGrid, target);
+        const targetCurve = this.host.getCachedBeltCurveShape(target, this.host.topologyRevision);
         const laneCap = getBeltLaneCapacity(targetCurve, preferredLane);
         let laneCount = 0;
         for (let i = 0; i < target.beltItems.length; i++) {
@@ -1086,7 +1099,7 @@ export class CapytorioInserterStepper {
         const isRightSide = relX === tRightDx && relZ === tRightDz;
         if (isLeftSide || isRightSide) {
           const targetLane: 0 | 1 = isLeftSide ? 1 : 0;
-          const targetCurve = getBeltCurveShape(this.host.occupancyGrid, target);
+          const targetCurve = this.host.getCachedBeltCurveShape(target, this.host.topologyRevision);
           const laneCap = getBeltLaneCapacity(targetCurve, targetLane);
           let laneCount = 0;
           for (let i = 0; i < target.beltItems.length; i++) {
@@ -1220,7 +1233,7 @@ export class CapytorioInserterStepper {
         const iFwdDz = CAPYTORIO_DIR_DZ[m.dir];
         const iRightDx = -iFwdDz;
         const iRightDz = iFwdDx;
-        const reach = getCapytorioInserterReach(m.variantItemId);
+        const reach: 1 | 2 = m.variantItemId === 'long_handed_inserter' ? 2 : 1;
         const srcGx = m.gx - iFwdDx * reach;
         const srcGz = m.gz - iFwdDz * reach;
         const dstGx = m.gx + iFwdDx * reach;
@@ -1228,13 +1241,15 @@ export class CapytorioInserterStepper {
         const dropFromGx = dstGx - iFwdDx;
         const dropFromGz = dstGz - iFwdDz;
         const defaultReachDist = CAPYTORIO_TILE_SIZE * (reach - 0.1);
-        if (m._simTopoRev !== topoRev) {
+        const curFlipped = Boolean(m.flipped);
+        if (m._simTopoRev !== topoRev || m._cachedInsFlipped !== curFlipped) {
           const sM = this.host.getMachineAt(srcGx, srcGz) ?? null;
           const dM = this.host.getMachineAt(dstGx, dstGz) ?? null;
           m._cachedInsSrc = sM;
           m._cachedInsDst = dM;
           m._cachedInsSrcLandingPad = !sM && this.host.isLandingPadTile(srcGx, srcGz);
           m._cachedInsDstLandingPad = !dM && this.host.isLandingPadTile(dstGx, dstGz);
+          m._cachedInsFlipped = curFlipped;
           if (dM && (dM.type === 'belt' || dM.type === 'splitter' || dM.type === 'tunnel')) {
             const tDx = CAPYTORIO_DIR_DX[dM.dir];
             const tDz = CAPYTORIO_DIR_DZ[dM.dir];
@@ -1244,7 +1259,8 @@ export class CapytorioInserterStepper {
             const tRightDz = tDx;
             const isLeft = relX === -tRightDx && relZ === -tRightDz;
             const isRight = relX === tRightDx && relZ === tRightDz;
-            const dropLane: 0 | 1 = computeInserterBeltDropLane(m.dir, dM.dir, Boolean(m.flipped));
+            const dropLane: 0 | 1 = computeInserterBeltDropLane(m.dir, dM.dir, curFlipped);
+            m._cachedInsDropLane = dropLane;
             const fCurve = dM.type === 'belt' ? this.host.getCachedBeltCurveShape(dM, topoRev) : 'straight';
             const dropProg = dM.type === 'splitter' ? 0.22 : isLeft || isRight ? 0.45 : 0.22;
             evalBeltItemLocalPose(fCurve, dropLane, dropProg, poseScratch);
@@ -1253,6 +1269,7 @@ export class CapytorioInserterStepper {
             m._cachedInsDropLocalX = iRightDx * tgtDx + iRightDz * tgtDz;
             m._cachedInsDropLocalZ = -(iFwdDx * tgtDx + iFwdDz * tgtDz);
           } else {
+            m._cachedInsDropLane = undefined;
             m._cachedInsDropLocalX = 0;
             m._cachedInsDropLocalZ = -defaultReachDist;
           }
@@ -1260,11 +1277,7 @@ export class CapytorioInserterStepper {
         }
         const srcM = m._cachedInsSrc ?? undefined;
         const dstTarget = m._cachedInsDst ?? undefined;
-        const preferredDropLane: 0 | 1 | undefined =
-          dstTarget &&
-          (dstTarget.type === 'belt' || dstTarget.type === 'splitter' || dstTarget.type === 'tunnel')
-            ? computeInserterBeltDropLane(m.dir, dstTarget.dir, Boolean(m.flipped))
-            : undefined;
+        const preferredDropLane: 0 | 1 | undefined = m._cachedInsDropLane;
         const spoilPrio = m.inserterSpoilPriority ?? 'none';
         const srcIsLandingPad = Boolean(m._cachedInsSrcLandingPad);
         if (m.variantItemId === 'burner_inserter') {
@@ -1300,7 +1313,8 @@ export class CapytorioInserterStepper {
           dstTarget || dstIsLandingPad || dstCargoWagon || dstLoco || dstKennel
         );
         const effectiveStack = this.host.getEffectiveInserterStack(m);
-        const insQualityMult = getCapytorioQualityInfo(m.quality).statMultiplier;
+        const insQualityMult =
+          !m.quality || m.quality === 'normal' ? 1.0 : getCapytorioQualityInfo(m.quality).statMultiplier;
         const swingSpeed = 2.05 * mTierMult * insQualityMult * mPower;
         const reachSpeed = 4.6 * mTierMult * insQualityMult * mPower;
         const returnSpeed = 2.3 * mTierMult * insQualityMult * mPower;
@@ -1330,64 +1344,68 @@ export class CapytorioInserterStepper {
           if (!m.holdingItem && hasValidDst) {
             if (srcM) {
               if (srcM.type === 'belt' || srcM.type === 'splitter' || srcM.type === 'tunnel') {
-                let chosenBeltIdx = -1;
-                let bestScore = spoilPrio === 'spoiled_first' ? Infinity : -Infinity;
-                let bestInputCount = Infinity;
-                const preferLeastBuffered =
-                  spoilPrio === 'none' &&
-                  dstTarget != null &&
-                  (dstTarget.type === 'lab' || dstTarget.type === 'assembler');
-                for (let bi = 0; bi < srcM.beltItems.length; bi++) {
-                  const candItem = srcM.beltItems[bi];
-                  if (
-                    this.host.doesInserterAllowItem(m, candItem.item) &&
-                    this.canInserterAcceptTargetItem(
-                      dstTarget,
-                      dstIsLandingPad,
-                      dstCargoWagon,
-                      dstLoco,
-                      candItem.item,
-                      dropFromGx,
-                      dropFromGz,
-                      undefined,
-                      preferredDropLane
-                    )
-                  ) {
-                    if (spoilPrio === 'none') {
-                      if (!preferLeastBuffered) {
-                        chosenBeltIdx = bi;
-                        break;
-                      }
-                      const curCnt = dstTarget!.inputBuffer[candItem.item] ?? 0;
-                      if (curCnt < bestInputCount) {
-                        bestInputCount = curCnt;
-                        chosenBeltIdx = bi;
-                        if (curCnt === 0) break;
-                      }
-                      continue;
-                    }
-                    const score = this.scoreInserterSpoilCandidate(
-                      candItem.item,
-                      candItem.spoilage01,
-                      spoilPrio
-                    );
+                const srcBeltLen = srcM.beltItems.length;
+                if (srcBeltLen > 0) {
+                  let chosenBeltIdx = -1;
+                  let bestScore = spoilPrio === 'spoiled_first' ? Infinity : -Infinity;
+                  let bestInputCount = Infinity;
+                  const preferLeastBuffered =
+                    spoilPrio === 'none' &&
+                    dstTarget != null &&
+                    (dstTarget.type === 'lab' || dstTarget.type === 'assembler');
+                  const hasFilters = Boolean(m.inserterFilters && m.inserterFilters.length > 0);
+                  for (let bi = 0; bi < srcBeltLen; bi++) {
+                    const candItem = srcM.beltItems[bi];
                     if (
-                      spoilPrio === 'spoiled_first'
-                        ? score < bestScore
-                        : score > bestScore
+                      (!hasFilters || this.host.doesInserterAllowItem(m, candItem.item)) &&
+                      this.canInserterAcceptTargetItem(
+                        dstTarget,
+                        dstIsLandingPad,
+                        dstCargoWagon,
+                        dstLoco,
+                        candItem.item,
+                        dropFromGx,
+                        dropFromGz,
+                        undefined,
+                        preferredDropLane
+                      )
                     ) {
-                      bestScore = score;
-                      chosenBeltIdx = bi;
+                      if (spoilPrio === 'none') {
+                        if (!preferLeastBuffered) {
+                          chosenBeltIdx = bi;
+                          break;
+                        }
+                        const curCnt = dstTarget!.inputBuffer[candItem.item] ?? 0;
+                        if (curCnt < bestInputCount) {
+                          bestInputCount = curCnt;
+                          chosenBeltIdx = bi;
+                          if (curCnt === 0) break;
+                        }
+                        continue;
+                      }
+                      const score = this.scoreInserterSpoilCandidate(
+                        candItem.item,
+                        candItem.spoilage01,
+                        spoilPrio
+                      );
+                      if (
+                        spoilPrio === 'spoiled_first'
+                          ? score < bestScore
+                          : score > bestScore
+                      ) {
+                        bestScore = score;
+                        chosenBeltIdx = bi;
+                      }
                     }
                   }
-                }
-                if (chosenBeltIdx !== -1) {
-                  const candItem = srcM.beltItems[chosenBeltIdx];
-                  if (candItem.uid === undefined) candItem.uid = this.host.nextBeltItemUid++;
-                  m.targetBeltUid = candItem.uid;
-                  m.pickupLane = candItem.lane === 1 ? 1 : 0;
-                  m.inserterPhase = 'reaching';
-                  m.armExtend = 0.05;
+                  if (chosenBeltIdx !== -1) {
+                    const candItem = srcM.beltItems[chosenBeltIdx];
+                    if (candItem.uid === undefined) candItem.uid = this.host.nextBeltItemUid++;
+                    m.targetBeltUid = candItem.uid;
+                    m.pickupLane = candItem.lane === 1 ? 1 : 0;
+                    m.inserterPhase = 'reaching';
+                    m.armExtend = 0.05;
+                  }
                 }
               } else if (
                 srcM.type === 'drill' ||
@@ -1704,12 +1722,14 @@ export class CapytorioInserterStepper {
                       if (takeFirst > 0) {
                         heldNow = takeIntoHand(m, pickedId, takeFirst, heldNow, pickedSpoilable, bItem.spoilage01);
                         remaining -= takeFirst;
+                        let removedFirst: CapytorioBeltItem | undefined = undefined;
                         if (firstSc > takeFirst) {
                           bItem.stackCount = firstSc - takeFirst;
                         } else {
                           srcM.beltItems.splice(foundIdx, 1);
+                          removedFirst = bItem;
                         }
-                        this.host.markBeltTileExternallyMutated(srcM);
+                        this.host.markBeltTileExternallyMutated(srcM, undefined, removedFirst);
                       }
                       // Gather additional matching items currently on the belt tile up to targetHandCount
                       for (let bi = srcM.beltItems.length - 1; bi >= 0 && remaining > 0; bi--) {
@@ -1720,12 +1740,14 @@ export class CapytorioInserterStepper {
                         if (takeExtra <= 0) continue;
                         heldNow = takeIntoHand(m, pickedId, takeExtra, heldNow, pickedSpoilable, extraB.spoilage01);
                         remaining -= takeExtra;
+                        let removedExtra: CapytorioBeltItem | undefined = undefined;
                         if (sc > takeExtra) {
                           extraB.stackCount = sc - takeExtra;
                         } else {
                           srcM.beltItems.splice(bi, 1);
+                          removedExtra = extraB;
                         }
-                        this.host.markBeltTileExternallyMutated(srcM);
+                        this.host.markBeltTileExternallyMutated(srcM, undefined, removedExtra);
                       }
                     }
                   }

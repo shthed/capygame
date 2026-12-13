@@ -132,7 +132,9 @@ export interface CapytorioBeltTopologyHost {
   readonly beltTransportLines: CapytorioBeltTransportLine[];
   readonly dirtyBeltSeedLines: Set<CapytorioBeltTransportLine>;
   readonly dirtyBeltSeedTiles: Set<number>;
+  readonly beltGlobalGroundRevision?: number;
   readonly groundHeightRevision: number;
+  readonly wakeCacheEpoch?: number;
   lastBeltJamCount: number;
   readonly machineByIdMap: Map<number, CapytorioMachine>;
   readonly machineListDirty: boolean;
@@ -145,6 +147,7 @@ export interface CapytorioBeltTopologyHost {
   spilledSpatialGridDirty: boolean;
   readonly topologyRevision: number;
   readonly useGapEncodedBelts: boolean;
+  hasAnyCircuitWires?(): boolean;
   ensureMachineList(): void;
   getBeltTileSlopeInfo(m: CapytorioMachine, out: CapytorioBeltSlopeInfo): CapytorioBeltSlopeInfo;
   getCachedBeltCurveShape(m: CapytorioMachine, topoRev: number): CapytorioBeltCurveShape;
@@ -204,7 +207,7 @@ export class CapytorioBeltTopologyManager {
     this.gapIsTileJammedFn = (m) => this.host.isMachineBeltTileJammed(m);
     this.gapGetCurveFn = (m) => this.host.getCachedBeltCurveShape(m, this.gapStepTopoRev);
     this.gapGetSlopeSpeedFn = (m) => {
-      const slopeRev = this.host.groundHeightRevision;
+      const slopeRev = this.host.beltGlobalGroundRevision ?? this.host.groundHeightRevision;
       if (m._cachedBeltSlopeRev !== slopeRev) {
         const sInfo = this.host.getBeltTileSlopeInfo(m, this.host.beltSlopeScratch);
         m._cachedBeltSlopeSpeedMult = sInfo.speedMult;
@@ -220,34 +223,10 @@ export class CapytorioBeltTopologyManager {
       isContinuousFront: (headTile) => Boolean(headTile._cachedIsContinuousBeltFront),
       getFrontCurve: (headTile) => headTile._cachedFrontCurve ?? 'straight',
       getFrontSplitterSide: (headTile) => (headTile._cachedFrontSplitterSide === 1 ? 1 : 0),
-      computeSideLoadFeederLaneMax: (ft, gx, gz, lane, arcM, endFlush) =>
-        this.computeSideLoadFeederLaneMax(ft, gx, gz, lane, arcM, endFlush),
-      tryAcceptItemIntoTarget: (
-        target,
-        item,
-        fromGx,
-        fromGz,
-        lane,
-        carryoverProg,
-        fromInserter,
-        stackCount,
-        spoilage01,
-        sideRemainM
-      ) =>
-        this.host.tryAcceptItemIntoTarget(
-          target,
-          item,
-          fromGx,
-          fromGz,
-          lane,
-          carryoverProg,
-          fromInserter,
-          stackCount,
-          spoilage01,
-          sideRemainM
-        ),
-      wakeNeighborsAroundTile: (gx, gz, radius) => this.host.wakeNeighborsAroundTile(gx, gz, radius),
-      wakeMachineAndNeighbors: (m) => this.host.wakeMachineAndNeighbors(m),
+      computeSideLoadFeederLaneMax: this.computeSideLoadFeederLaneMax.bind(this),
+      tryAcceptItemIntoTarget: this.host.tryAcceptItemIntoTarget,
+      wakeNeighborsAroundTile: this.host.wakeNeighborsAroundTile,
+      wakeMachineAndNeighbors: this.host.wakeMachineAndNeighbors,
       allocBeltItemUid: () => this.host.nextBeltItemUid++,
       onSpillHeadItem: (headTile, curve, lane, item, tileBeltRate, pushedFromBehind) => {
         this.host.spawnSpilledItemFromBelt(headTile, curve, lane, item.item, tileBeltRate, pushedFromBehind);
@@ -312,7 +291,7 @@ export class CapytorioBeltTopologyManager {
    * seamlessly across adjacent belts in a single tick, while empty or backed-up lines sleep in O(1).
    */
   public ensureBeltTransportLines(topoRev: number): void {
-    const groundRev = this.host.groundHeightRevision;
+    const groundRev = this.host.beltGlobalGroundRevision ?? this.host.groundHeightRevision;
     const prevGroundRev = this.host.beltLinesGroundRev;
     if (this.host.beltLinesTopoRev === topoRev && prevGroundRev === groundRev) return;
     if (this.host.machineListDirty) {
@@ -463,6 +442,8 @@ export class CapytorioBeltTopologyManager {
     for (let i = 0; i < belts.length; i++) {
       const m = belts[i];
       m._simBeltLineIdx = -1;
+      m._lastWokeNeighborsTopoRev = -1;
+      m._noWakeNeighborsTopoRev = -1;
 
       const ft = this.host.getMachineAt(m.gx + CAPYTORIO_DIR_DX[m.dir], m.gz + CAPYTORIO_DIR_DZ[m.dir]) ?? null;
       let ftCurve: CapytorioBeltCurveShape = 'straight';
@@ -598,6 +579,7 @@ export class CapytorioBeltTopologyManager {
           const tile = prevTiles[j];
           visited.add(tile.id);
           tile._simBeltLineIdx = lineIdx;
+          tile._simBeltTileIdx = j;
         }
         prev.sleeping = false;
         prev.idleTicks = 0;
@@ -611,6 +593,7 @@ export class CapytorioBeltTopologyManager {
     while (cur && !visited.has(cur.id)) {
       visited.add(cur.id);
       cur._simBeltLineIdx = lineIdx;
+      cur._simBeltTileIdx = tiles.length;
       tiles.push(cur);
       const back = singleBackFeeder.get(cur.id);
       if (!back || visited.has(back.id)) break;
@@ -644,10 +627,20 @@ export class CapytorioBeltTopologyManager {
     this.gapStepTopoRev = topoRev;
     this.gapBeltHooks.simTickCounter = this.host.simTickCounter;
     this.gapBeltHooks.beltEndSpillEnabled = this.host.beltEndSpillEnabled;
+    this.gapBeltHooks.hasCircuitWires = this.host.hasAnyCircuitWires
+      ? this.host.hasAnyCircuitWires()
+      : true;
+    this.gapBeltHooks.wakeCacheEpoch = this.host.wakeCacheEpoch;
+    this.gapBeltHooks.beltTransportLines = lines;
+    this.gapBeltHooks.beltSlopeRev =
+      this.host.beltGlobalGroundRevision ?? this.host.groundHeightRevision;
 
     // Wake all belt lines immediately whenever dog belt-jamming state changes (e.g. jam clears or Peaceful toggles)
-    const currentBeltJamCount = this.host.sausageDogSystem
-      ? this.host.sausageDogSystem.getSnapshot().jammedBeltTileCount
+    const dogSys = this.host.sausageDogSystem;
+    const currentBeltJamCount = dogSys
+      ? dogSys.getJammedBeltTileCount
+        ? dogSys.getJammedBeltTileCount()
+        : dogSys.getSnapshot().jammedBeltTileCount
       : 0;
     if (currentBeltJamCount !== this.host.lastBeltJamCount) {
       this.host.lastBeltJamCount = currentBeltJamCount;
@@ -729,7 +722,7 @@ export class CapytorioBeltTopologyManager {
         const mTierMult = m.tierMult ?? 1.0;
         let slopeSpeedMult = 1.0;
         if (m.type === 'belt') {
-          const slopeRev = this.host.groundHeightRevision;
+          const slopeRev = this.host.beltGlobalGroundRevision ?? this.host.groundHeightRevision;
           if (m._cachedBeltSlopeRev !== slopeRev) {
             const sInfo = this.host.getBeltTileSlopeInfo(m, this.host.beltSlopeScratch);
             m._cachedBeltSlopeSpeedMult = sInfo.speedMult;
@@ -1579,55 +1572,70 @@ export class CapytorioBeltTopologyManager {
       }
     }
 
-    // Compute per-lane ceilings independently so one blocked lane NEVER stalls the opposite lane
-    let lane0Max: number;
-    let lane1Max: number;
+    let hasLane0 = false;
+    let hasLane1 = false;
+    const itemCount = m.beltItems.length;
+    for (let bi = 0; bi < itemCount; bi++) {
+      if (m.beltItems[bi].lane === 1) hasLane1 = true;
+      else hasLane0 = true;
+    }
+
+    // Compute per-lane ceilings independently only for populated lanes so one blocked lane NEVER stalls the opposite lane
+    let lane0Max = endFlush;
+    let lane1Max = endFlush;
     if (isContinuousTransfer && transferTarget) {
-      lane0Max = this.computeContinuousLaneMaxForTarget(
-        transferTarget,
-        targetCurve,
-        targetSplitSide,
-        0,
-        CAPYTORIO_TILE_SIZE
-      );
-      lane1Max = this.computeContinuousLaneMaxForTarget(
-        transferTarget,
-        targetCurve,
-        targetSplitSide,
-        1,
-        CAPYTORIO_TILE_SIZE
-      );
+      if (hasLane0) {
+        lane0Max = this.computeContinuousLaneMaxForTarget(
+          transferTarget,
+          targetCurve,
+          targetSplitSide,
+          0,
+          CAPYTORIO_TILE_SIZE
+        );
+      }
+      if (hasLane1) {
+        lane1Max = this.computeContinuousLaneMaxForTarget(
+          transferTarget,
+          targetCurve,
+          targetSplitSide,
+          1,
+          CAPYTORIO_TILE_SIZE
+        );
+      }
     } else if (transferTarget) {
-      lane0Max = this.computeSideLoadFeederLaneMax(
-        transferTarget,
-        m.gx,
-        m.gz,
-        0,
-        CAPYTORIO_TILE_SIZE,
-        endFlush
-      );
-      lane1Max = this.computeSideLoadFeederLaneMax(
-        transferTarget,
-        m.gx,
-        m.gz,
-        1,
-        CAPYTORIO_TILE_SIZE,
-        endFlush
-      );
-    } else {
-      lane0Max = endFlush;
-      lane1Max = endFlush;
+      if (hasLane0) {
+        lane0Max = this.computeSideLoadFeederLaneMax(
+          transferTarget,
+          m.gx,
+          m.gz,
+          0,
+          CAPYTORIO_TILE_SIZE,
+          endFlush
+        );
+      }
+      if (hasLane1) {
+        lane1Max = this.computeSideLoadFeederLaneMax(
+          transferTarget,
+          m.gx,
+          m.gz,
+          1,
+          CAPYTORIO_TILE_SIZE,
+          endFlush
+        );
+      }
     }
 
     // Sort highest progress first (<= 8 items, zero-allocation insertion sort)
-    for (let a = 1; a < m.beltItems.length; a++) {
-      const cur = m.beltItems[a];
-      let b = a - 1;
-      while (b >= 0 && m.beltItems[b].progress < cur.progress) {
-        m.beltItems[b + 1] = m.beltItems[b];
-        b--;
+    if (itemCount > 1) {
+      for (let a = 1; a < itemCount; a++) {
+        const cur = m.beltItems[a];
+        let b = a - 1;
+        while (b >= 0 && m.beltItems[b].progress < cur.progress) {
+          m.beltItems[b + 1] = m.beltItems[b];
+          b--;
+        }
+        m.beltItems[b + 1] = cur;
       }
-      m.beltItems[b + 1] = cur;
     }
 
     const worldStepMeters = stepProg * CAPYTORIO_TILE_SIZE;

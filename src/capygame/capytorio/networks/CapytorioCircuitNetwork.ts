@@ -427,6 +427,11 @@ export class CapytorioCircuitNetwork {
   };
   private topologyDirty = true;
   private needsEmptyCircuitReset = true;
+  private circuitWireCount = 0;
+
+  public hasAnyCircuitWires(): boolean {
+    return this.circuitWireCount > 0;
+  }
   private tickCounter = 0;
   private readonly speakerPrevActive = new Map<number, boolean>();
   private readonly speakerPrevNote = new Map<number, number>();
@@ -534,7 +539,10 @@ export class CapytorioCircuitNetwork {
     if (connLo !== undefined) link.connectorA = connLo;
     if (connHi !== undefined) link.connectorB = connHi;
     this.wires.push(link);
-    this.topologyDirty = true;
+    if (color !== 'copper') {
+      this.circuitWireCount++;
+      this.topologyDirty = true;
+    }
     return true;
   }
 
@@ -563,7 +571,10 @@ export class CapytorioCircuitNetwork {
           : w.connectorA === connLo && w.connectorB === connHi;
       if (w.machineIdA === lo && w.machineIdB === hi && w.color === color && matchConn) {
         this.wires.splice(i, 1);
-        this.topologyDirty = true;
+        if (w.color !== 'copper') {
+          this.circuitWireCount = Math.max(0, this.circuitWireCount - 1);
+          this.topologyDirty = true;
+        }
         return true;
       }
     }
@@ -571,12 +582,15 @@ export class CapytorioCircuitNetwork {
   }
 
   public removeMachineWires(machineId: number): void {
-    let removed = false;
+    let removedCircuit = false;
     for (let i = this.wires.length - 1; i >= 0; i--) {
       const w = this.wires[i];
       if (w.machineIdA === machineId || w.machineIdB === machineId) {
         this.wires.splice(i, 1);
-        removed = true;
+        if (w.color !== 'copper') {
+          this.circuitWireCount = Math.max(0, this.circuitWireCount - 1);
+          removedCircuit = true;
+        }
       }
     }
     this.combinatorLastOutput.delete(machineId);
@@ -587,11 +601,12 @@ export class CapytorioCircuitNetwork {
     this.powerSwitchPrevClosed.delete(machineId);
     this.beltPulsePrevUids.delete(machineId);
     this.beltPulseCurUids.delete(machineId);
-    if (removed) this.topologyDirty = true;
+    if (removedCircuit) this.topologyDirty = true;
   }
 
   public clearAllWires(): void {
     this.wires.length = 0;
+    this.circuitWireCount = 0;
     this.redNetworkByMachine.clear();
     this.greenNetworkByMachine.clear();
     this.redOutputNetworkByMachine.clear();
@@ -1074,7 +1089,19 @@ export class CapytorioCircuitNetwork {
     callbacks?: CircuitStepCallbacks
   ): void {
     this.tickCounter++;
-    if (this.wires.length === 0 && !this.topologyDirty && !this.needsEmptyCircuitReset) {
+    if (this.circuitWireCount === 0) {
+      this.topologyDirty = false;
+      if (!this.needsEmptyCircuitReset) {
+        return;
+      }
+      for (const m of this.writeRed.values()) m.clear();
+      for (const m of this.writeGreen.values()) m.clear();
+      for (const m of this.readRed.values()) m.clear();
+      for (const m of this.readGreen.values()) m.clear();
+      for (let i = 0; i < machines.length; i++) {
+        this.resetUnwiredMachineState(machines[i]);
+      }
+      this.needsEmptyCircuitReset = false;
       return;
     }
     if (this.topologyDirty) {
@@ -1084,16 +1111,6 @@ export class CapytorioCircuitNetwork {
     // Clear write buffers while reusing inner maps
     for (const m of this.writeRed.values()) m.clear();
     for (const m of this.writeGreen.values()) m.clear();
-
-    if (this.wires.length === 0) {
-      for (const m of this.readRed.values()) m.clear();
-      for (const m of this.readGreen.values()) m.clear();
-      for (let i = 0; i < machines.length; i++) {
-        this.resetUnwiredMachineState(machines[i]);
-      }
-      this.needsEmptyCircuitReset = false;
-      return;
-    }
     this.needsEmptyCircuitReset = true;
 
     // 1. Publish sources onto write buffers

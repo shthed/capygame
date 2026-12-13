@@ -2004,6 +2004,17 @@ function tryPlanExistingStationExpansion(
   );
 
   const expansionReserved = new Set<string>();
+  const liveZones = detectLiveFactoryZones(engine);
+  for (let zi = 0; zi < liveZones.zones.length; zi++) {
+    const z = liveZones.zones[zi];
+    if (z.kind === 'coal_power_plant' || !z.expansionRunway) continue;
+    const r = z.expansionRunway;
+    for (let rz = r.gz; rz < r.gz + r.height; rz++) {
+      for (let rx = r.gx; rx < r.gx + r.width; rx++) {
+        expansionReserved.add(tileKey(rx, rz));
+      }
+    }
+  }
   const columnHeight = row.usesCentralCorridor ? BLOCK_H : BLOCK_H - 1;
   const columnStartLz = row.usesCentralCorridor ? 0 : 1;
 

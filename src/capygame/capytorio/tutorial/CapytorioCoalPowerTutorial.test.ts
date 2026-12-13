@@ -932,8 +932,17 @@ test('CapytorioTutorialDirectorBar & CapytorioPlayController wire normal walk sp
 
   const psmPath = path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts');
   const ctrlPath = path.resolve(process.cwd(), 'src/capygame/capytorio/sim/CapytorioPlayController.ts');
+  const clipCtrlPath = path.resolve(
+    process.cwd(),
+    'src/capygame/capytorio/sim/CapytorioBlueprintClipboardController.ts'
+  );
   const ctrlSrc = fs.readFileSync(ctrlPath, 'utf8');
-  const psmSrc = fs.readFileSync(psmPath, 'utf8') + '\n' + ctrlSrc;
+  const psmSrc =
+    fs.readFileSync(psmPath, 'utf8') +
+    '\n' +
+    ctrlSrc +
+    '\n' +
+    fs.readFileSync(clipCtrlPath, 'utf8');
   assert.ok(
     psmSrc.includes('tutorial.undoLastStep()'),
     'PlayStyleManager/CapytorioPlayController.undoCapytorioAction must delegate active tutorial steps to undoLastStep()'

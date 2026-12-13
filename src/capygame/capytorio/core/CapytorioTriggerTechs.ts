@@ -141,6 +141,82 @@ function doesTriggerMatchEvent(
   }
 }
 
+const _triggerCatalogIndexCache = new WeakMap<
+  readonly CapytorioTechSpec[],
+  Map<string, CapytorioTechSpec[]>
+>();
+
+const MINE_ENTITY_TRIGGER_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  big_volcanic_rock: ['tungsten_ore', 'tungsten'],
+  yuzu_melon_tree: ['yuzu_melon', 'yuzu_mash'],
+  lotus_stem: ['lotus_nut', 'lotus_jelly'],
+  lithium_iceberg_big: ['lithium_brine', 'lithium', 'ice'],
+  iron_stromatolite: ['iron_ore', 'iron_bacteria'],
+  copper_stromatolite: ['copper_ore', 'copper_bacteria'],
+};
+
+function addTriggerIndexEntry(
+  index: Map<string, CapytorioTechSpec[]>,
+  key: string,
+  tech: CapytorioTechSpec
+): void {
+  let bucket = index.get(key);
+  if (!bucket) {
+    bucket = [];
+    index.set(key, bucket);
+  }
+  if (!bucket.includes(tech)) {
+    bucket.push(tech);
+  }
+}
+
+function getTriggerCatalogIndex(
+  techCatalog: readonly CapytorioTechSpec[]
+): Map<string, CapytorioTechSpec[]> {
+  let index = _triggerCatalogIndexCache.get(techCatalog);
+  if (index) return index;
+  index = new Map<string, CapytorioTechSpec[]>();
+  for (let i = 0; i < techCatalog.length; i++) {
+    const tech = techCatalog[i];
+    const trigger = tech.researchTrigger;
+    if (!trigger) continue;
+    const tType = trigger.type;
+    let rawTarget: string | undefined;
+    if (tType === 'craft-item' || tType === 'send-item-to-orbit') {
+      rawTarget = trigger.item;
+    } else if (tType === 'build-entity' || tType === 'mine-entity' || tType === 'capture-spawner') {
+      rawTarget = trigger.entity;
+    } else if (tType === 'craft-fluid') {
+      rawTarget = trigger.fluid;
+    }
+    const normTarget = normalizeTriggerTargetId(rawTarget);
+    if (!normTarget) {
+      addTriggerIndexEntry(index, `${tType}:*`, tech);
+      if (tType === 'create-space-platform') {
+        addTriggerIndexEntry(index, 'build-entity:space_platform_hub', tech);
+      }
+    } else {
+      addTriggerIndexEntry(index, `${tType}:${normTarget}`, tech);
+      if (tType === 'create-space-platform') {
+        addTriggerIndexEntry(index, 'build-entity:space_platform_hub', tech);
+      }
+      if (tType === 'mine-entity') {
+        const aliases = MINE_ENTITY_TRIGGER_ALIASES[normTarget];
+        if (aliases) {
+          for (let a = 0; a < aliases.length; a++) {
+            addTriggerIndexEntry(index, `mine-entity:${aliases[a]}`, tech);
+          }
+        }
+      }
+      if (tType === 'build-entity' && normTarget === 'space_platform_hub') {
+        addTriggerIndexEntry(index, 'create-space-platform:*', tech);
+      }
+    }
+  }
+  _triggerCatalogIndexCache.set(techCatalog, index);
+  return index;
+}
+
 export class CapytorioTriggerTechs implements CapytorioTriggerTechsHandle {
   public formatTriggerLabel(trigger: CapytorioResearchTrigger): string {
     return formatCapytorioResearchTrigger(trigger);
@@ -176,49 +252,60 @@ export class CapytorioTriggerTechs implements CapytorioTriggerTechsHandle {
         : 1;
     if (delta <= 0) return EMPTY_UNLOCKS;
 
-    let unlocked: CapytorioTriggerUnlockResult[] | null = null;
-    for (let i = 0; i < techCatalog.length; i++) {
-      const tech = techCatalog[i];
-      const trigger = tech.researchTrigger;
-      if (!trigger) continue;
-      if (unlockedTechs.has(tech.id)) continue;
+    const index = getTriggerCatalogIndex(techCatalog);
+    const normEvTarget = normalizeTriggerTargetId(event.targetId);
+    const exactBucket = normEvTarget ? index.get(`${event.type}:${normEvTarget}`) : undefined;
+    const wildBucket = index.get(`${event.type}:*`);
+    if (!exactBucket && !wildBucket) return EMPTY_UNLOCKS;
 
-      // Enforce technology DAG prerequisites
-      let prereqsMet = true;
-      for (let p = 0; p < tech.prerequisites.length; p++) {
-        if (!unlockedTechs.has(tech.prerequisites[p])) {
-          prereqsMet = false;
-          break;
+    let unlocked: CapytorioTriggerUnlockResult[] | null = null;
+    const processBucket = (bucket: readonly CapytorioTechSpec[]): void => {
+      for (let i = 0; i < bucket.length; i++) {
+        const tech = bucket[i];
+        const trigger = tech.researchTrigger;
+        if (!trigger) continue;
+        if (unlockedTechs.has(tech.id)) continue;
+
+        // Enforce technology DAG prerequisites
+        let prereqsMet = true;
+        for (let p = 0; p < tech.prerequisites.length; p++) {
+          if (!unlockedTechs.has(tech.prerequisites[p])) {
+            prereqsMet = false;
+            break;
+          }
+        }
+        if (!prereqsMet) continue;
+
+        if (!doesTriggerMatchEvent(trigger, event)) continue;
+
+        const required = Math.max(1, Math.floor(trigger.count ?? 1));
+        const prev = Number.isFinite(triggerProgress[tech.id]) ? Math.max(0, triggerProgress[tech.id]) : 0;
+        const next = Math.min(required, prev + delta);
+        triggerProgress[tech.id] = next;
+
+        if (next >= required) {
+          unlockedTechs.add(tech.id);
+          if (!unlocked) unlocked = [];
+          unlocked.push({
+            techId: tech.id,
+            techName: tech.name,
+            rewardDna: tech.rewardDna,
+            rewardCoins: tech.rewardCoins,
+            unlocksSpaceLocations: tech.unlocksSpaceLocations,
+          });
+          callbacks?.onTechCompleted?.(
+            tech.id,
+            tech.name,
+            tech.rewardDna,
+            tech.rewardCoins,
+            false
+          );
         }
       }
-      if (!prereqsMet) continue;
+    };
 
-      if (!doesTriggerMatchEvent(trigger, event)) continue;
-
-      const required = Math.max(1, Math.floor(trigger.count ?? 1));
-      const prev = Number.isFinite(triggerProgress[tech.id]) ? Math.max(0, triggerProgress[tech.id]) : 0;
-      const next = Math.min(required, prev + delta);
-      triggerProgress[tech.id] = next;
-
-      if (next >= required) {
-        unlockedTechs.add(tech.id);
-        if (!unlocked) unlocked = [];
-        unlocked.push({
-          techId: tech.id,
-          techName: tech.name,
-          rewardDna: tech.rewardDna,
-          rewardCoins: tech.rewardCoins,
-          unlocksSpaceLocations: tech.unlocksSpaceLocations,
-        });
-        callbacks?.onTechCompleted?.(
-          tech.id,
-          tech.name,
-          tech.rewardDna,
-          tech.rewardCoins,
-          false
-        );
-      }
-    }
+    if (exactBucket) processBucket(exactBucket);
+    if (wildBucket) processBucket(wildBucket);
 
     return unlocked ?? EMPTY_UNLOCKS;
   }

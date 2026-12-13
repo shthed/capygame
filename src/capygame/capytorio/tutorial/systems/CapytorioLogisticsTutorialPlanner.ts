@@ -83,14 +83,15 @@ function isRectClearForLogistics(
   engine: CapytorioFactoryEngine,
   rect: WorldRect,
   oreZones: ReturnType<typeof detectRawOrePatchZones>,
-  minOreBuffer: number
+  minOreBuffer: number,
+  reservedRunways: ReadonlySet<string> = EMPTY_RESERVED
 ): boolean {
   for (let dz = 0; dz < rect.height; dz++) {
     for (let dx = 0; dx < rect.width; dx++) {
       if (isLandingPadApron(rect.gx + dx, rect.gz + dz)) return false;
     }
   }
-  if (!canPlaceDryRect(engine, rect.gx, rect.gz, rect.width, rect.height, EMPTY_RESERVED)) {
+  if (!canPlaceDryRect(engine, rect.gx, rect.gz, rect.width, rect.height, reservedRunways)) {
     return false;
   }
   if (!isRectClearOfOrePatches(rect, oreZones, minOreBuffer)) {
@@ -176,7 +177,7 @@ function findBestFreshLogisticsOrigin(
             width: DISTRICT_W,
             height: DISTRICT_H,
           };
-          if (!isRectClearForLogistics(engine, rect, oreZones, oreBuf)) continue;
+          if (!isRectClearForLogistics(engine, rect, oreZones, oreBuf, liveZones.hardReservedRunways)) continue;
           const distFromOrigin = Math.hypot(
             cx + DISTRICT_W * 0.5 - CAPYTORIO_LANDING_PAD_GX,
             cz + DISTRICT_H * 0.5 - CAPYTORIO_LANDING_PAD_GZ
