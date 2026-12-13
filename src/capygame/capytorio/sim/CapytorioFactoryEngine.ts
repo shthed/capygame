@@ -5395,6 +5395,7 @@ export class CapytorioFactoryEngine {
       const sc = top.stackCount ?? 1;
       if (sc > 1) {
         top.stackCount = sc - 1;
+        this.markBeltTileExternallyMutated(m);
         this.wakeMachineAndNeighbors(m);
         return top.item;
       }
@@ -9779,10 +9780,15 @@ export class CapytorioFactoryEngine {
     }
     const beforeSnap = this.snapshotMachineForUndo(m);
     const dirChanged = nextDir !== m.dir;
+    const touchedBeltsBefore = this.doesMachineTouchBeltTopology(m);
+    if (touchedBeltsBefore) {
+      this.markBeltTopologyDirtyForMachine(m);
+    }
     this.unregisterMachineOccupancy(m);
     m.dir = nextDir;
     if (dirChanged && m.beltItems.length > 0) {
       this.clearTransientBeltItemGlide(m);
+      this.markBeltTileExternallyMutated(m);
     }
     if (is8WayTurret) {
       m.turretDir8 = nextDir8;
@@ -9798,9 +9804,10 @@ export class CapytorioFactoryEngine {
     }
     const prevTopoRev = this.topologyRevision;
     this.topologyRevision++;
-    if (this.doesMachineTouchBeltTopology(m)) {
+    const touchedBeltsAfter = this.doesMachineTouchBeltTopology(m);
+    if (touchedBeltsAfter) {
       this.markBeltTopologyDirtyForMachine(m);
-    } else if (this.beltLinesTopoRev === prevTopoRev) {
+    } else if (!touchedBeltsBefore && this.beltLinesTopoRev === prevTopoRev) {
       this.beltLinesTopoRev = this.topologyRevision;
     }
     this.fluidNetwork.markDirty();
@@ -9883,16 +9890,28 @@ export class CapytorioFactoryEngine {
       }
     }
     const beforeSnap = this.snapshotMachineForUndo(m);
+    const touchedBeltsBefore = this.doesMachineTouchBeltTopology(m);
+    if (touchedBeltsBefore) {
+      this.markBeltTopologyDirtyForMachine(m);
+    }
     if (next.dir !== m.dir) {
       this.unregisterMachineOccupancy(m);
       m.dir = next.dir;
       if (m.beltItems.length > 0) {
         this.clearTransientBeltItemGlide(m);
+        this.markBeltTileExternallyMutated(m);
       }
       this.registerMachineOccupancy(m);
     }
     m.flipped = next.flipped ? true : undefined;
+    const prevTopoRev = this.topologyRevision;
     this.topologyRevision++;
+    const touchedBeltsAfter = this.doesMachineTouchBeltTopology(m);
+    if (touchedBeltsAfter) {
+      this.markBeltTopologyDirtyForMachine(m);
+    } else if (!touchedBeltsBefore && this.beltLinesTopoRev === prevTopoRev) {
+      this.beltLinesTopoRev = this.topologyRevision;
+    }
     this.fluidNetwork.markDirty();
     this.heatNetwork.markDirty();
     this.ensureFluidNetworkSynced();
@@ -13707,6 +13726,7 @@ export class CapytorioFactoryEngine {
           const prevM = this.getMachineAt(prevPlacedGx, prevPlacedGz);
           if (prevM && prevM.type === 'belt' && prevM.dir !== targetDir) {
             const beforePrev = this.snapshotMachineForUndo(prevM);
+            this.markBeltTopologyDirtyForMachine(prevM);
             prevM.dir = targetDir;
             this.topologyRevision++;
             this.recordHistoryDelta(
@@ -13793,6 +13813,7 @@ export class CapytorioFactoryEngine {
     }
     const beforeSnap = this.snapshotMachineForUndo(m);
     const isReverse180 = targetDir === oppositeCapytorioDir(m.dir);
+    this.markBeltTopologyDirtyForMachine(m);
     m.dir = targetDir;
     if (m.beltItems.length > 0) {
       this.clearTransientBeltItemGlide(m);
@@ -13804,6 +13825,7 @@ export class CapytorioFactoryEngine {
           bi.progress = flipped < 0 ? 0 : flipped > 1 ? 1 : flipped;
         }
       }
+      this.markBeltTileExternallyMutated(m);
     }
     this.topologyRevision++;
     this.recordHistoryDelta(
@@ -15085,9 +15107,19 @@ export class CapytorioFactoryEngine {
             return false;
           }
         }
+        const touchedBeltsBefore = this.doesMachineTouchBeltTopology(existing);
+        if (touchedBeltsBefore) {
+          this.markBeltTopologyDirtyForMachine(existing);
+        }
         this.unregisterMachineOccupancy(existing);
         existing.dir = snap.dir;
         this.registerMachineOccupancy(existing);
+        if (this.doesMachineTouchBeltTopology(existing)) {
+          this.markBeltTopologyDirtyForMachine(existing);
+        }
+        if (existing.type === 'belt') {
+          this.markBeltTileExternallyMutated(existing);
+        }
         this.applyConfigSnapshotToMachine(existing, snap);
         if (existing.modules && existing.modules.length > 0) {
           for (let i = 0; i < existing.modules.length; i++) {
@@ -18677,6 +18709,9 @@ export class CapytorioFactoryEngine {
     const groundRev = this.groundHeightRevision;
     const prevGroundRev = this.beltLinesGroundRev;
     if (this.beltLinesTopoRev === topoRev && prevGroundRev === groundRev) return;
+    if (this.machineListDirty) {
+      this.ensureMachineList();
+    }
     const groundChanged = prevGroundRev !== groundRev;
     this.beltLinesTopoRev = topoRev;
     this.beltLinesGroundRev = groundRev;
@@ -18747,7 +18782,11 @@ export class CapytorioFactoryEngine {
         }
         for (let t = 0; t < line.tiles.length; t++) {
           const tile = line.tiles[t];
-          if (this.machineByIdMap.has(tile.id) && !affectedBeltIds.has(tile.id)) {
+          if (
+            this.machineByIdMap.has(tile.id) &&
+            this.occupancyGridByNum.get(packNumericTileKey(tile.gx, tile.gz)) === tile &&
+            !affectedBeltIds.has(tile.id)
+          ) {
             affectedBeltIds.add(tile.id);
             belts.push(tile);
           }
@@ -20562,6 +20601,7 @@ export class CapytorioFactoryEngine {
               ...(clampedStack ? { stackCount: clampedStack } : {}),
               ...(spoilage01 !== undefined ? { spoilage01 } : {}),
             });
+            this.markBeltTileExternallyMutated(target);
             return true;
           }
 
@@ -20586,6 +20626,7 @@ export class CapytorioFactoryEngine {
               ...(clampedStack ? { stackCount: clampedStack } : {}),
               ...(spoilage01 !== undefined ? { spoilage01 } : {}),
             });
+            this.markBeltTileExternallyMutated(target);
             return true;
           }
           continue;
@@ -27184,12 +27225,15 @@ export class CapytorioFactoryEngine {
   ): boolean {
     if (m.dir === targetDir) return false;
     const beforeSnap = this.snapshotMachineForUndo(m);
+    this.markBeltTopologyDirtyForMachine(m);
     this.unregisterMachineOccupancy(m);
     m.dir = targetDir;
     if (m.beltItems.length > 0) {
       this.clearTransientBeltItemGlide(m);
+      this.markBeltTileExternallyMutated(m);
     }
     this.registerMachineOccupancy(m);
+    this.markBeltTopologyDirtyForMachine(m);
     this.topologyRevision++;
     const resolved = resolveCapytorioPlaceableSpec(m.variantItemId ?? m.type);
     this.recordHistoryDelta(

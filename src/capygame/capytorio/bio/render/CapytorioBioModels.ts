@@ -13,6 +13,10 @@ import {
   createBioExtendedMachineModel,
   isCapytorioBioExtendedModelVariant,
 } from './CapytorioBioExtendedModels';
+import {
+  createBioIndustryMachineModel,
+  isCapytorioBioIndustryModelVariant,
+} from './CapytorioBioIndustryModels';
 
 const bioGeoCache = new Map<string, THREE.BufferGeometry>();
 const bioMatCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -97,7 +101,9 @@ const BIO_DEDICATED_MESH_KEY_VARIANTS = new Set<string>([
 export function isCapytorioBioModelVariant(variantItemId: string | undefined): boolean {
   return (
     typeof variantItemId === 'string' &&
-    (BIO_MODEL_VARIANTS.has(variantItemId) || isCapytorioBioExtendedModelVariant(variantItemId))
+    (BIO_MODEL_VARIANTS.has(variantItemId) ||
+      isCapytorioBioExtendedModelVariant(variantItemId) ||
+      isCapytorioBioIndustryModelVariant(variantItemId))
   );
 }
 
@@ -110,7 +116,8 @@ export function isCapytorioBioDedicatedMeshKey(variantItemId: string | undefined
   return (
     typeof variantItemId === 'string' &&
     (BIO_DEDICATED_MESH_KEY_VARIANTS.has(variantItemId) ||
-      isCapytorioBioExtendedModelVariant(variantItemId))
+      isCapytorioBioExtendedModelVariant(variantItemId) ||
+      isCapytorioBioIndustryModelVariant(variantItemId))
   );
 }
 
@@ -196,6 +203,9 @@ export function createBioMachineModel(
   if (!isCapytorioBioModelVariant(variantItemId)) return null;
   if (isCapytorioBioExtendedModelVariant(variantItemId)) {
     return createBioExtendedMachineModel(variantItemId);
+  }
+  if (isCapytorioBioIndustryModelVariant(variantItemId)) {
+    return createBioIndustryMachineModel(variantItemId);
   }
   const root = new THREE.Group();
   const qScale = isCapytorioBioQualityScaledVariant(variantItemId)

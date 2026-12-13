@@ -398,3 +398,45 @@ test('PR 2.1: Open-ended belt spilling runs inside gap-encoded lane stepper with
   );
 });
 
+test('PR 2.1: Demolished belt never resurrects during incremental rebuild, in-place reorient updates lines, and in-place belt spoilage bumps gpuUploadRev', () => {
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+  engine.useGapEncodedBelts = true;
+
+  const b0 = engine.placeMachine('transport_belt', 12, 5, 1).machine!;
+  const b1 = engine.placeMachine('transport_belt', 13, 5, 1).machine!;
+  const b2 = engine.placeMachine('transport_belt', 14, 5, 1).machine!;
+  engine.step(0.05);
+
+  // Demolishing middle belt leaves machineListDirty=true; stepping must NOT resurrect b1 in beltTransportLines
+  assert.equal(engine.demolishAt(13, 5), 'belt');
+  engine.step(0.05);
+  const allTilesAfterDemolish = engine.getBeltTransportLines().flatMap((l) => l.tiles);
+  assert.equal(allTilesAfterDemolish.includes(b1), false, 'Demolished belt must never resurrect into beltTransportLines');
+  assert.equal(allTilesAfterDemolish.includes(b0) && allTilesAfterDemolish.includes(b2), true);
+
+  // In-place reorientation via setBeltDirectionAt must incrementally re-evaluate belt topology
+  const b3 = engine.placeMachine('transport_belt', 15, 5, 2).machine!; // South
+  engine.step(0.05);
+  assert.equal(engine.setBeltDirectionAt(15, 5, 1), true); // Reorient East so b2 -> b3 joins one line
+  engine.step(0.05);
+  const joinedLine = engine.getBeltTransportLines().find((l) => l.tiles.includes(b3))!;
+  assert.equal(joinedLine.tiles.includes(b2), true, 'setBeltDirectionAt must trigger incremental belt line merge');
+
+  // In-place spoilage on a belt tile must increment line.gap.gpuUploadRev so GPU renderer refreshes mesh
+  b0.beltItems.push({ item: 'yuzu_mash', lane: 0, progress: 0.5, spoilage01: 0.0001 });
+  engine.markBeltTileExternallyMutated(b0);
+  engine.step(0.05);
+  const b0Line = engine.getBeltTransportLines().find((l) => l.tiles.includes(b0))!;
+  const revBeforeSpoil = b0Line.gap.gpuUploadRev;
+  b0.beltItems[0].spoilage01 = 0.00001;
+  engine.step(0.2);
+  assert.equal(b0.beltItems[0]?.item, 'spoilage', 'Expired yuzu_mash must spoil in-place into spoilage');
+  assert.ok(
+    b0Line.gap.gpuUploadRev > revBeforeSpoil,
+    'In-place belt spoilage must increment line.gap.gpuUploadRev'
+  );
+});
+
+

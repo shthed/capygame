@@ -258,6 +258,9 @@ export class CapytorioSpoilageSystem {
   }
 
   public static wagonSlotKey(trainId: number, carId: number, itemKey: string): string {
+    if (carId < 0 || carId > 0xffff) {
+      return `w:${trainId}:${carId}:${itemKey}`;
+    }
     if (CapytorioSpoilageSystem.wagonKeyCache.size > 2048) {
       CapytorioSpoilageSystem.wagonKeyCache.clear();
     }
@@ -1238,6 +1241,7 @@ export class CapytorioSpoilageSystem {
           bItem.stackCount = hatch.spoilageRemainder > 1 ? hatch.spoilageRemainder : undefined;
           bItem.quality = undefined;
           bItem.spoilage01 = undefined;
+          onBeltTileMutated?.(belt);
         } else {
           items.splice(bi, 1);
           onBeltTileMutated?.(belt);
@@ -1254,6 +1258,7 @@ export class CapytorioSpoilageSystem {
         const resultId: CapytorioItemId = meta.spoilResult ?? 'spoilage';
         bItem.item = encodeQualityItemKey(resultId, quality);
         bItem.spoilage01 = undefined;
+        onBeltTileMutated?.(belt);
         this.recordEvent({
           location: 'belt',
           machineId: belt.id,
