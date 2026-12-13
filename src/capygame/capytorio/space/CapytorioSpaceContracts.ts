@@ -73,6 +73,7 @@ export interface CapytorioSpacePlatformSerialized {
   scheduleIndex?: number;
   schedulePaused?: boolean;
   scheduleWaitElapsedSec?: number;
+  tutorialScheduleBypass?: boolean;
   solarSystemEdgeReached?: boolean;
   maxShatteredDistanceKm?: number;
   rngState?: number;
@@ -97,6 +98,7 @@ export interface CapytorioSpacePlatformSnapshot {
   scheduleIndex: number;
   schedulePaused: boolean;
   scheduleWaitElapsedSec: number;
+  tutorialScheduleBypass?: boolean;
   activeAsteroidCount: number;
   solarSystemEdgeReached?: boolean;
   maxShatteredDistanceKm?: number;
@@ -245,7 +247,8 @@ export interface CapytorioSpacePlatformEngineHandle {
   setPlatformSchedule(
     surfaceId: string,
     stops: readonly CapytorioSpaceRouteStop[],
-    paused?: boolean
+    paused?: boolean,
+    tutorialScheduleBypass?: boolean
   ): boolean;
   setPlatformOrbitalRequests(surfaceId: string, requests: CapytorioOrbitalRequest[]): boolean;
   renamePlatform(surfaceId: string, name: string): boolean;
